@@ -1,6 +1,8 @@
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import {
+	applyPublishedCredentialMappingPrune,
+	planPublishedCredentialMappingPrune,
 	pruneCredentialMappingsAfterPublish,
 	prunePublishedCredentialMappings,
 } from '#worker/repo/prune-published-credential-mappings.ts'
@@ -8,12 +10,16 @@ import { createAuditTestDb } from '#worker/test-support/create-audit-db.ts'
 import { optionalOrgAuditWriter } from '#worker/orgs/org-audit.ts'
 import { adminStaleCredentialMappingsCleanupCapability } from '#mcp/capabilities/admin/admin-stale-credential-mappings-cleanup.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
+import { openCredentialClient } from '#worker/credentials/credential-client.ts'
+import { verifyCredentialClientHandle } from '#worker/credentials/credential-client-handle.ts'
 import {
 	buildPublishedCredentialNeedsKvKey,
 	buildPublishedSourceManifestSnapshotKvKey,
 	buildPublishedSourceSnapshotKvKey,
 } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import { scanCredentialSourceUsage } from '#worker/package-transfer/credentials.ts'
+import { resolveSavedPackageImport } from '#worker/package-runtime/package-import-resolution.ts'
+import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import {
 	dst,
 	now,
@@ -57,6 +63,327 @@ vi.mock('#worker/mcp-client/hub-transfer.ts', () => ({
 		listServerIdsForTransfer: async () => [],
 	}),
 }))
+
+test.each([
+	{ target: 'org', ids: 'moved', directKind: 'mapping' },
+	{ target: 'mine', ids: 'moved', directKind: 'mapping' },
+	{ target: 'enablement', ids: 'moved', directKind: 'mapping' },
+	{ target: 'org', ids: 'missing', directKind: 'code' },
+	{ target: 'org', ids: 'none', directKind: null },
+	{ target: null, ids: 'none', directKind: 'code' },
+])(
+	'scan reports direct need resolution for $target/$ids',
+	async ({ target, ids, directKind }) => {
+		const { sqlite, db, credentialId } = await seedCredential()
+		declareExampleNeed(sqlite, 'beta')
+		if (target === 'enablement')
+			sqlite.exec(`
+				INSERT INTO enablements (
+					id, org_id, package_id, trigger_kind, trigger_name, instance_id,
+					enabler_user_id, origin, enabled_at, updated_at
+				) VALUES ('enablement-fixture', '${src}', '${pkgB}', 'cron',
+					'fixture', 'fixture', 'person-brad', 'enabled', '${now}', '${now}');
+			`)
+		if (target) {
+			sqlite
+				.prepare(
+					`INSERT INTO credential_mappings (
+					id, org_id, package_id, need_key, target, person_user_id,
+					enablement_id, credential_ids_json, created_at, updated_at
+				) VALUES ('fixture-mapping', ?, ?, 'example', ?, ?, ?, ?, ?, ?)`,
+				)
+				.run(
+					src,
+					pkgB,
+					target,
+					target === 'org' ? '' : 'person-brad',
+					target === 'enablement' ? 'enablement-fixture' : '',
+					JSON.stringify(
+						ids === 'none' ? [] : [ids === 'moved' ? credentialId : 'missing'],
+					),
+					now,
+					now,
+				)
+		}
+		const { source_users, unknown } = await scanCredentialSourceUsage({
+			env: testEnv(db),
+			from: { id: src, slug: 'source-fixture' },
+			credentialIds: new Set([credentialId]),
+			packageIds: new Set([pkgA, pkgC]),
+			cursor: null,
+		})
+		expect(unknown).toEqual([])
+		expect(source_users).toEqual(
+			directKind
+				? [
+						{
+							credential: 'API_KEY',
+							kind: directKind,
+							subject: expect.stringMatching(/\/beta$/),
+						},
+					]
+				: [],
+		)
+		if (target === 'enablement') return
+		const env = testEnv(db)
+		const callerContext = createMcpCallerContext({
+			source: { kind: 'session' },
+			baseUrl: 'https://kody.test',
+			orgBinding: { org: { id: src, slug: 'source-fixture' }, role: 'owner' },
+			user: {
+				userId: personIdFromStored('person-brad'),
+				username: 'fixture',
+				email: 'fixture@example.test',
+				displayName: 'Fixture',
+				roles: [],
+			},
+		})
+		const binding = 'run:fixture'
+		const runtime = openCredentialClient(
+			{ env, callerContext, binding, packageId: pkgB },
+			{ key: 'example' },
+		)
+		if (!directKind) {
+			await expect(runtime).rejects.toThrow('credential_unbound')
+			return
+		}
+		const opened = await runtime
+		const handle = await verifyCredentialClientHandle({
+			env,
+			token: opened.handle,
+			request: callerContext.request,
+			binding,
+		})
+		expect(handle.id).toBe(credentialId)
+		expect(source_users[0]?.credential).toBe(opened.name)
+	},
+)
+
+test('the scan counts provider picks that differ by caller scope', async () => {
+	const { sqlite, db, credentialId } = await seedCredential()
+	declareExampleNeed(sqlite, 'beta')
+	sqlite.exec(`
+		INSERT INTO users (username, email, password_hash, stable_user_id, personal_org_id)
+		VALUES ('fixture-member', 'member@example.test', 'x', 'person-fixture', '${dst}');
+		INSERT INTO org_memberships (org_id, user_id, role, created_at)
+		VALUES ('${src}', 'person-fixture', 'member', '${now}');
+		INSERT INTO grants (
+			id, org_id, resource_type, resource_id, subject_type, subject_id,
+			created_by_user_id, created_at, updated_at
+		) VALUES ('fixture-package', '${src}', 'package', '${pkgB}', 'user',
+			'person-fixture', 'person-brad', '${now}', '${now}');
+		INSERT INTO grant_permissions (grant_id, permission)
+		VALUES ('fixture-package', 'package:execute');
+		INSERT INTO secret_buckets (id, user_id, scope, binding_key)
+		VALUES ('fixture-personal', '${dst}', 'user', '');
+		INSERT INTO secret_entries (bucket_id, name, encrypted_value, provider)
+		VALUES ('fixture-personal', 'PERSONAL_KEY', 'fixture-value', 'example');
+		INSERT INTO credential_org_grants (credential_id, user_id, org_id, created_at)
+		SELECT id, 'person-fixture', '${src}', '${now}' FROM secret_entries
+		WHERE name = 'PERSONAL_KEY';
+	`)
+	const env = testEnv(db)
+	const openAs = (userId: string, role: 'owner' | 'member') =>
+		openCredentialClient(
+			{
+				env,
+				callerContext: createMcpCallerContext({
+					source: { kind: 'session' },
+					baseUrl: 'https://kody.test',
+					orgBinding: { org: { id: src, slug: 'source-fixture' }, role },
+					user: {
+						userId: personIdFromStored(userId),
+						username: 'fixture',
+						email: 'fixture@example.test',
+						displayName: 'Fixture',
+						roles: [],
+					},
+				}),
+				binding: 'run:fixture',
+				packageId: pkgB,
+			},
+			{ key: 'example' },
+		)
+	await expect(openAs('person-brad', 'owner')).resolves.toMatchObject({
+		name: 'API_KEY',
+	})
+	await expect(openAs('person-fixture', 'member')).resolves.toMatchObject({
+		name: 'PERSONAL_KEY',
+	})
+	const scan = await scanCredentialSourceUsage({
+		env,
+		from: { id: src, slug: 'source-fixture' },
+		credentialIds: new Set([credentialId]),
+		packageIds: new Set([pkgA, pkgC]),
+		cursor: null,
+	})
+	expect(scan.source_users).toEqual([
+		{ credential: 'API_KEY', kind: 'code', subject: '@bradhave/beta' },
+	])
+})
+
+test('a visible org mapping prevents an unmapped provider match in every caller pool', async () => {
+	const { sqlite, db, credentialId } = await seedCredential()
+	declareExampleNeed(sqlite, 'beta')
+	sqlite.exec(`
+		INSERT INTO secret_entries (bucket_id, name, encrypted_value, provider)
+		SELECT bucket_id, 'MAPPED_KEY', encrypted_value, provider
+		FROM secret_entries WHERE id = '${credentialId}';
+		INSERT INTO credential_mappings (id, org_id, package_id, need_key, target,
+			credential_ids_json, created_at, updated_at)
+		SELECT 'fixture-mapping', '${src}', '${pkgB}', 'example', 'org',
+			json_array(id), '${now}', '${now}'
+		FROM secret_entries WHERE name = 'MAPPED_KEY';
+	`)
+	const scan = await scanCredentialSourceUsage({
+		env: testEnv(db),
+		from: { id: src, slug: 'source-fixture' },
+		credentialIds: new Set([credentialId]),
+		packageIds: new Set([pkgA, pkgC]),
+		cursor: null,
+	})
+	expect(scan.unknown).toEqual([])
+	expect(scan.source_users).toEqual([])
+})
+
+test.each([
+	{ label: 'dependency opens', packageId: pkgC, keyPackageId: pkgB },
+	{ label: 'importer opens', packageId: pkgB, keyPackageId: pkgC },
+])(
+	'an inherited credential is reported when the $label it',
+	async ({ packageId, keyPackageId }) => {
+		const { sqlite, db, credentialId } = await seedCredential()
+		const need = {
+			key: 'example',
+			provider: 'example',
+			description: 'Example.',
+			multiple: false,
+		}
+		insertArtifact(sqlite, { kodyId: 'gamma', needs: [need] })
+		insertArtifact(sqlite, {
+			kodyId: 'beta',
+			dependencies: [gammaDependency],
+			needs: [{ ...need, from: gammaDependency.packageName }],
+		})
+		sqlite.exec(`
+		INSERT INTO secret_buckets (id, user_id, scope, binding_key)
+		VALUES ('package-key', '${src}', 'package', '${keyPackageId}');
+		INSERT INTO secret_entries (bucket_id, name, encrypted_value, provider)
+		VALUES ('package-key', 'example', 'fixture-value', 'example');
+	`)
+		const env = testEnv(db)
+		const callerContext = createMcpCallerContext({
+			source: { kind: 'session' },
+			baseUrl: 'https://kody.test',
+			orgBinding: { org: { id: src, slug: 'source-fixture' }, role: 'owner' },
+			user: {
+				userId: personIdFromStored('person-brad'),
+				username: 'fixture',
+				email: 'fixture@example.test',
+				displayName: 'Fixture',
+				roles: [],
+			},
+		})
+		await expect(
+			openCredentialClient(
+				{
+					env,
+					callerContext,
+					binding: 'run:fixture',
+					packageId,
+					runEntries: async () => ({
+						packageIds: [pkgB],
+						entryByKey: new Map([['example', pkgB]]),
+					}),
+				},
+				{ key: 'example' },
+			),
+		).resolves.toMatchObject({ name: 'API_KEY' })
+		const { source_users, unknown } = await scanCredentialSourceUsage({
+			env,
+			from: { id: src, slug: 'source-fixture' },
+			credentialIds: new Set([credentialId]),
+			packageIds: new Set([pkgA, pkgC]),
+			cursor: null,
+		})
+		expect(unknown).toEqual([])
+		expect(source_users).toEqual([
+			{
+				credential: 'API_KEY',
+				kind: 'code',
+				subject: `@bradhave/beta through ${gammaDependency.packageName}`,
+			},
+		])
+	},
+)
+
+test('a republished importer matches a redirected need to the recorded dependency', async () => {
+	const { sqlite, db, credentialId } = await seedCredential()
+	consoleWarn.mockImplementation(() => {})
+	const oldName = '@haveman/gamma'
+	sqlite.exec(`
+		INSERT INTO package_owner_redirects
+			(old_owner_id, old_slug, package_id, transfer_id, created_at)
+		VALUES ('${dst}', 'gamma', '${pkgC}', 'fixture-transfer', '${now}');
+		INSERT INTO secret_buckets (id, user_id, scope, binding_key)
+		VALUES ('importer-key', '${src}', 'package', '${pkgB}');
+		INSERT INTO secret_entries (bucket_id, name, encrypted_value, provider)
+		VALUES ('importer-key', 'example', 'fixture-value', 'example');
+	`)
+	await expect(
+		resolveSavedPackageImport({
+			db,
+			userId: src,
+			specifier: `kody:${oldName}`,
+		}),
+	).resolves.toMatchObject({
+		row: { id: pkgC, name: gammaDependency.packageName },
+	})
+	expect(consoleWarn).toHaveBeenCalledWith(
+		'package-import-redirect',
+		expect.objectContaining({ deprecation: expect.stringContaining(oldName) }),
+	)
+	const need = {
+		key: 'example',
+		provider: 'example',
+		description: 'Example.',
+		multiple: false,
+	}
+	insertArtifact(sqlite, { kodyId: 'gamma', needs: [need] })
+	insertArtifact(sqlite, {
+		kodyId: 'beta',
+		dependencies: [gammaDependency],
+		needs: [{ ...need, from: oldName }],
+	})
+	const args = {
+		env: testEnv(db),
+		from: { id: src, slug: 'source-fixture' },
+		credentialIds: new Set([credentialId]),
+		packageIds: new Set([pkgA, pkgC]),
+		cursor: null,
+	}
+	const { source_users, unknown, digests } =
+		await scanCredentialSourceUsage(args)
+	expect(unknown).toEqual([])
+	expect(source_users).toEqual([
+		{
+			credential: 'API_KEY',
+			kind: 'code',
+			subject: `@bradhave/beta through ${oldName}`,
+		},
+	])
+	sqlite.exec(
+		`DELETE FROM package_owner_redirects WHERE transfer_id = 'fixture-transfer'`,
+	)
+	const rescanned = await scanCredentialSourceUsage(args)
+	expect(rescanned.digests).not.toEqual(digests)
+	expect(rescanned.unknown).toEqual([
+		{
+			package: '@bradhave/beta',
+			reason: `could not identify the credential need's declaring package: ${oldName}`,
+		},
+	])
+})
 
 test('a legacy importer resolves a republished dependency without its old nested pins', async () => {
 	const { sqlite, db, credentialId } = await seedCredential()
@@ -575,11 +902,82 @@ test('pruning keeps mappings declared by nested pinned or pending dependencies',
 		sourceId: 'src-beta',
 		publishedCommit: 'commit-1',
 	}
+	const auditWriter = optionalOrgAuditWriter(input.env, {
+		userId: 'person-brad',
+	})!
+	const cleanup = adminStaleCredentialMappingsCleanupCapability.handler
+	const ctx = {
+		env: input.env,
+		callerContext: createMcpCallerContext({
+			source: { kind: 'session' },
+			baseUrl: 'https://kody.test',
+			user: {
+				userId: personIdFromStored('person-brad'),
+				username: 'fixture',
+				email: 'fixture@example.test',
+				displayName: 'Fixture',
+				roles: ['admin'],
+			},
+		}),
+	}
+	const plan = await planPublishedCredentialMappingPrune(input)
+	expect(plan.rows.map((row) => row.id)).toEqual(['removed'])
+	const preview = await cleanup({ org_id: src }, ctx)
+	sqlite.exec(
+		"UPDATE entity_sources SET held_commit = NULL WHERE id = 'src-gamma'",
+	)
+	const changed = await cleanup({ org_id: src }, ctx)
+	expect(changed.stale_mappings).toEqual(preview.stale_mappings)
+	expect(changed.fingerprint).not.toBe(preview.fingerprint)
+	await expect(
+		cleanup(
+			{
+				org_id: src,
+				apply: true,
+				expectedFingerprint: preview.fingerprint,
+			},
+			ctx,
+		),
+	).rejects.toThrow('Stale credential mappings changed since preview.')
+	sqlite.exec(`
+		UPDATE entity_sources SET held_commit = 'commit-3' WHERE id = 'src-gamma';
+		INSERT INTO published_bundle_artifacts (
+			id, user_id, source_id, published_commit, artifact_kind, entry_point,
+			kv_key, dependencies_json, created_at, updated_at
+		)
+		SELECT 'next-gamma', user_id, source_id, 'commit-3', artifact_kind, 'next.ts',
+			'kv-next-gamma', dependencies_json, created_at, updated_at
+		FROM published_bundle_artifacts WHERE id = 'pending-gamma';
+	`)
+	const next = { sourceId: 'src-gamma', publishedCommit: 'commit-3' }
+	const manifest = kvValues.get(
+		buildPublishedSourceManifestSnapshotKvKey(pending),
+	)!
+	kvValues.set(
+		buildPublishedSourceManifestSnapshotKvKey(next),
+		manifest.replace('commit-2', 'commit-3'),
+	)
+	kvValues.set(
+		buildPublishedCredentialNeedsKvKey(next),
+		JSON.stringify([
+			{ key: 'removed', provider: 'example', description: '', multiple: false },
+		]),
+	)
+	expect((await planPublishedCredentialMappingPrune(input)).rows).toEqual([])
+	expect(
+		await applyPublishedCredentialMappingPrune(
+			{ ...input, audit: auditWriter },
+			plan,
+		),
+	).toEqual([])
+	sqlite.exec(
+		"UPDATE entity_sources SET held_commit = 'commit-2' WHERE id = 'src-gamma'",
+	)
 	expect(
 		await prunePublishedCredentialMappings({
 			...input,
 			apply: true,
-			audit: optionalOrgAuditWriter(input.env, { userId: 'person-brad' }),
+			audit: auditWriter,
 		}),
 	).toEqual({ stale: 1, deleted: 1, unreadable: false })
 	expect(
@@ -736,17 +1134,70 @@ test('stale mapping cleanup preserves an unreadable importer and returns the nex
 			},
 		}),
 	}
-	const apply = (cursor?: string) =>
+	const cleanup = adminStaleCredentialMappingsCleanupCapability.handler
+	const preview = await cleanup({ org_id: src, apply: false }, ctx)
+	expect(preview).toMatchObject({ applied: false, deleted_count: 0 })
+	expect(preview.fingerprint).toMatch(/^[a-f0-9]{64}$/)
+	expect(await cleanup({ org_id: src }, ctx)).toEqual(preview)
+	expect(preview.stale_mappings).toHaveLength(preview.stale_count)
+	expect(preview.stale_mappings[0]).toEqual({
+		package: expect.stringMatching(/\/cleanup-\d+$/),
+		need: 'removed',
+		credentials: [{ id: credentialId, name: 'API_KEY' }],
+		mapping_id: expect.stringMatching(/^map-cleanup-\d+$/),
+		target: 'org',
+		reason:
+			'The need is no longer declared by the published package or its dependencies.',
+	})
+	const changedId = preview.stale_mappings[0]!.mapping_id
+	sqlite
+		.prepare(
+			'UPDATE credential_mappings SET credential_ids_json = ? WHERE id = ?',
+		)
+		.run(JSON.stringify([credentialId, 'missing-fixture-key']), changedId)
+	await expect(
+		cleanup(
+			{ org_id: src, apply: true, expectedFingerprint: preview.fingerprint },
+			ctx,
+		),
+	).rejects.toThrow(
+		'Stale credential mappings changed since preview. Run a new preview before applying. No mappings were deleted.',
+	)
+	expect(
+		sqlite.prepare('SELECT COUNT(*) AS count FROM credential_mappings').get(),
+	).toEqual({ count: 21 })
+	const fresh = await cleanup({ org_id: src }, ctx)
+	expect(fresh.fingerprint).not.toBe(preview.fingerprint)
+	expect(
+		fresh.stale_mappings.find((row) => row.mapping_id === changedId)
+			?.credentials,
+	).toEqual([
+		{ id: credentialId, name: 'API_KEY' },
+		{ id: 'missing-fixture-key', name: null },
+	])
+	const apply = (cursor?: string, expectedFingerprint?: string) =>
 		adminStaleCredentialMappingsCleanupCapability.handler(
-			{ org_id: src, apply: true, cursor },
+			{ org_id: src, apply: true, cursor, expectedFingerprint },
 			ctx,
 		)
-	const first = await apply()
+	const first = await apply(undefined, fresh.fingerprint)
+	expect(first.fingerprint).toBe(fresh.fingerprint)
+	expect(first.stale_mappings).toEqual(fresh.stale_mappings)
 	expect(first.next_cursor).not.toBeNull()
 	const second = await apply(first.next_cursor!)
 	expect(second.next_cursor).toBeNull()
 	expect(first.packages_unreadable + second.packages_unreadable).toBe(1)
+	expect([...first.unreadable_packages, ...second.unreadable_packages]).toEqual(
+		[
+			{
+				package: expect.stringMatching(/\/beta$/),
+				reason:
+					'Published credential needs or dependency needs could not be fully determined.',
+			},
+		],
+	)
 	expect(first.deleted_count + second.deleted_count).toBe(20)
+	expect(first.stale_mappings.length + second.stale_mappings.length).toBe(20)
 	expect(sqlite.prepare('SELECT id FROM credential_mappings').all()).toEqual([
 		{ id: 'map-beta' },
 	])

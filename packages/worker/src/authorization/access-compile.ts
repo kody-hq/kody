@@ -6,6 +6,7 @@
  * normalize stored permission names and use the derived access_cache keyed by
  * access_epoch.
  */
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	chunkArray,
@@ -38,6 +39,12 @@ import { memoizePerRequest } from '#worker/request-context.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 
 const allOrgPermissions: ReadonlySet<OrgPermission> = new Set(orgPermissions)
+
+const readOnlyCompiles = new AsyncLocalStorage<boolean>()
+
+export function withoutAccessCacheWrites<T>(run: () => T): T {
+	return readOnlyCompiles.run(true, run)
+}
 
 /**
  * Admin holds every Owner permission except deleting the org. The Owner-only
@@ -724,7 +731,7 @@ export async function compileAccessForActorInOrgs(input: {
 			if (org.role === 'owner') return ownerCompiledAccess(org.orgId, 0)
 			if (org.role === 'admin') return adminCompiledAccess(org.orgId, 0)
 			return await memoizePerRequest({
-				key: `compiled-access:${org.orgId}:${userId}:${org.role ?? 'none'}`,
+				key: `compiled-access:${org.orgId}:${userId}:${org.role ?? 'none'}:${readOnlyCompiles.getStore() ? 'live' : 'cached'}`,
 				load: () => load(org),
 				isFresh: (compiled) => !compiledAccessExpired(compiled),
 			})
@@ -753,7 +760,10 @@ async function compileUncached(
 	const epochs = new Map([...orgRows].map(([orgId, row]) => [orgId, row.epoch]))
 	if (epochs.size === 0) return results
 	const now = new Date().toISOString()
-	const cached = await readAccessCaches(db, userId, epochs, now)
+	const readOnly = readOnlyCompiles.getStore()
+	const cached = readOnly
+		? new Map<string, CompiledAccess>()
+		: await readAccessCaches(db, userId, epochs, now)
 	for (const [orgId, compiled] of cached) results.set(orgId, compiled)
 	const misses = [...epochs.keys()].filter((orgId) => !cached.has(orgId))
 	if (misses.length === 0) return results
@@ -778,6 +788,7 @@ async function compileUncached(
 		}),
 	)
 	for (const entry of compiled) results.set(entry.orgId, entry)
+	if (readOnly) return results
 	try {
 		await writeAccessCaches(db, compiled, userId)
 	} catch (error) {

@@ -738,7 +738,7 @@ export async function movedPackagesCredentialUse(input: {
 			}
 			warnings.push({
 				code: 'credential_stays_behind',
-				message: `${usage.package} uses ${use.credential}${via} (${use.how === 'auto' ? `need ${use.ref} auto-resolves to it` : `{{secret:${use.ref}}}`}) in @${input.fromSlug}; it does not move unless you add it to the batch (adminCredentialTransfer credentialIds). Otherwise set it in @${input.toSlug}: ${connectUrl}`,
+				message: `${usage.package} uses ${use.credential}${via} (${use.how === 'auto' ? `need ${use.ref} can auto-resolve to it` : `{{secret:${use.ref}}}`}) in @${input.fromSlug}; it does not move unless you add it to the batch (adminCredentialTransfer credentialIds). Otherwise set it in @${input.toSlug}: ${connectUrl}`,
 				table: 'secret_entries',
 				subject: `${usage.package} -> ${use.credential}`,
 			})

@@ -45,7 +45,7 @@ type Row = {
  * Null when the stored JSON is not an array of ids: a corrupt row must not
  * read as `[]`, which means "none on purpose".
  */
-function parseIds(json: string): Array<string> | null {
+export function parseCredentialMappingIds(json: string): Array<string> | null {
 	try {
 		const parsed: unknown = JSON.parse(json)
 		if (
@@ -203,7 +203,7 @@ async function queryCredentialMappings(input: {
 	return (result.results ?? []).flatMap((row): Array<CredentialMappingRow> => {
 		const target = toTarget(row)
 		if (!target) return []
-		const credentialIds = parseIds(row.credential_ids_json)
+		const credentialIds = parseCredentialMappingIds(row.credential_ids_json)
 		if (!credentialIds) {
 			console.error(
 				JSON.stringify({
@@ -381,7 +381,7 @@ export async function loadAllCredentialMappingsForPackage(input: {
 		.all<Row>()
 	return (result.results ?? []).flatMap((row): Array<CredentialMappingRow> => {
 		const target = toTarget(row)
-		const credentialIds = parseIds(row.credential_ids_json)
+		const credentialIds = parseCredentialMappingIds(row.credential_ids_json)
 		if (!target || !credentialIds) return []
 		return [
 			{

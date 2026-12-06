@@ -328,6 +328,7 @@ export async function computeCredentialNeedsClosure(input: {
 				need.kind,
 				need.provider,
 				need.supplier,
+				need.from,
 			])
 			if (!needs.has(key)) needs.set(key, need)
 		}

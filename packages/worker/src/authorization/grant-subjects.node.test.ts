@@ -86,6 +86,10 @@ const handWrittenSubjectMatches: Record<
 		count: 1,
 		reason: 'Joins profile metadata for transfer planning and reporting.',
 	},
+	'package-transfer/credential-caller-scopes.ts': {
+		count: 2,
+		reason: 'Enumerates guest callers by expanding live user and team grants.',
+	},
 	'package-runtime/package-app-profile.ts': {
 		count: 1,
 		reason:
