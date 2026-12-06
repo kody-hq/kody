@@ -548,7 +548,7 @@ test('pruning keeps mappings declared by nested pinned or pending dependencies',
 		['src-gamma', 'commit-1', 'gamma'],
 		['src-gamma', 'commit-2', 'gamma'],
 		['src-alpha', 'commit-1', 'alpha'],
-	]) {
+	] as const) {
 		kvValues.set(
 			buildPublishedSourceManifestSnapshotKvKey({ sourceId, publishedCommit }),
 			JSON.stringify({
