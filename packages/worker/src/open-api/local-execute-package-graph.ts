@@ -287,7 +287,7 @@ export const localExecutePackageGraphOperationDefinitions: Record<
 										ownerId,
 										buildPackageStorageId(packageId),
 									)
-									return storage.get(storage.idFromName(id)).prewarm()
+									return storage.get(storage.idFromName(id)).prewarm(runId)
 								})
 								.catch((error: unknown) => {
 									console.warn(

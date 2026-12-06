@@ -1132,6 +1132,8 @@ test.each([
 			ms: 10,
 			writeLeaseMs: 8,
 			storageSetToDoEntryMs: 2,
+			storageWakeSeenBeforeWrite: atMs % 2 === 0,
+			...(atMs % 2 === 0 ? { storageWakeToWriteMs: 7 } : {}),
 			storageInventoryPrimary: false,
 			storageInventoryRegion: 'WNAM',
 			payload: 'discarded',

@@ -119,6 +119,7 @@ test('the startup graph returns while the owner/package storage wake is still pe
 		),
 	)
 	expect(prewarm).toHaveBeenCalledTimes(1)
+	expect(prewarm).toHaveBeenCalledWith('run_1')
 	expect(waitUntil).toHaveBeenCalledTimes(1)
 	wake.resolve()
 	await waitUntil.mock.calls[0]![0]
