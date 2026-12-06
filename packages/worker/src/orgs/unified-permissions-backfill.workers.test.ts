@@ -282,17 +282,24 @@ test('populated preflight gates activation until the Owner grants Use', async ()
 		email: 'owner@example.invalid',
 		displayName: 'Owner',
 	}
-	const user = {
+	const user: AuthenticatedAppUser = {
+		sessionUserId: String(1),
 		userId: 1,
 		username: mcpUser.username,
 		email: mcpUser.email,
+		emailVerified: true,
+		emailVerificationDelivery: null,
+		displayName: mcpUser.displayName,
+		roles: [],
+		permissions: [],
 		mcpUser,
+		artifactOwnerIds: [orgId],
 		request: deriveRequestContext({
 			user: mcpUser,
 			source: { kind: 'session' },
 			orgBinding: orgBinding!,
 		}),
-	} as AuthenticatedAppUser
+	}
 	expect(
 		(
 			await grantAtRiskCredentialUse({

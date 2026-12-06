@@ -421,7 +421,8 @@ export async function authorizeActorUse(
 			error instanceof AuthorizationError &&
 			error.code === 'missing_permission' &&
 			credentialId &&
-			input.actor?.org.id === input.orgId
+			input.actor?.org.id === input.orgId &&
+			input.actor.org.slug
 		) {
 			const grants = new URL(orgGrantsPath(input.actor.org.slug), input.baseUrl)
 			throw new AuthorizationError({
