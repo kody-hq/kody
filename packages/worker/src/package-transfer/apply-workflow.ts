@@ -5,6 +5,7 @@ import {
 	type WorkflowStep,
 } from 'cloudflare:workers'
 import type { OrgTransferFinding } from '#worker/org-transfer/findings.ts'
+import { isActiveSiteAdmin } from '#worker/identity/permissions-db.ts'
 import { buildSentryOptions } from '#worker/sentry-options.ts'
 import { packageTransferCredentialUseBudget } from './credential-use.ts'
 import { scanCredentialSourceUsage } from './credentials.ts'
@@ -222,6 +223,10 @@ export async function runOrgTransferApply(input: {
 			expectedFingerprint: payload.expectedFingerprint,
 			transferId: input.instanceId,
 			applyGate: async () => {
+				// Under both write leases: the actor may have lost admin or
+				// ownership since the request that started this instance.
+				const denied = await actorDenied(env, payload)
+				if (denied) return [denied]
 				const now = await scanCredentialSourceUsage({
 					env,
 					from: planned.from,
@@ -296,6 +301,33 @@ async function committedTransfer(env: Env, instanceId: string) {
 	)
 		.bind(instanceId)
 		.first<{ backup_key: string | null }>()
+}
+
+async function actorDenied(
+	env: Env,
+	payload: OrgTransferApplyPayload,
+): Promise<OrgTransferFinding | null> {
+	const [admin, owners] = await Promise.all([
+		isActiveSiteAdmin(env.APP_DB, payload.actor.userId),
+		env.APP_DB.prepare(
+			`SELECT org_id FROM org_memberships
+			 WHERE user_id = ?1 AND role = 'owner' AND deleted_at IS NULL
+			   AND org_id IN (?2, ?3)`,
+		)
+			.bind(payload.actor.userId, payload.fromOrgId, payload.toOrgId)
+			.all<{ org_id: string }>(),
+	])
+	const owned = new Set(owners.results.map((row) => row.org_id))
+	if (admin && owned.has(payload.fromOrgId) && owned.has(payload.toOrgId)) {
+		return null
+	}
+	return {
+		code: 'actor_not_authorized',
+		message:
+			'The admin who started this transfer is no longer a site admin and Owner of both orgs; nothing moved.',
+		table: 'org_memberships',
+		subject: payload.actor.userId,
+	}
 }
 
 function unknownFinding(

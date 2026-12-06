@@ -164,9 +164,10 @@ packages that cannot be read are listed in `unknown`.
 Apply does not rescan inside the request. It checks the plan against
 `expectedFingerprint` (refusing `plan_drifted` right away), then starts an
 `OrgTransferApplyWorkflow` instance on `kody-platform`
-(`ORG_TRANSFER_WORKFLOWS`) and returns `outcome: started` with
-`workflow.instance_id`. Poll `adminOrgTransferApplyStatus({ instanceId })` until
-`status` is `complete` or `errored`. The workflow runs:
+(`ORG_TRANSFER_WORKFLOWS`; the origin worker binds it cross-script, so CLI calls
+through `api.kody.codes` start and poll it too) and returns `outcome: started`
+with `workflow.instance_id`. Poll `adminOrgTransferApplyStatus({ instanceId })`
+until `status` is `complete` or `errored`. The workflow runs:
 
 1. `plan`: the same plan and fingerprint check.
 2. `scan page N`: one durable step per page of the scan, following
@@ -174,7 +175,11 @@ Apply does not rescan inside the request. It checks the plan against
    ids, findings and each package's input digest.
 3. `apply`: under both write leases, recomputes every staying package's digest
    from D1 and rescans only the ones that changed (or appeared) since their
-   page, then moves in one D1 batch.
+   page, rechecks that the admin who started it is still a site admin and Owner
+   of both orgs (`actor_not_authorized`), then moves in one D1 batch. The batch
+   writes a `package_transfers` row keyed by the instance id, even for a
+   credential-only move, so a replayed step returns that row's backup key
+   instead of mistaking someone else's move for its own.
 
 It ends refused on any use (`credential_used_in_source`), unknown package
 (`credential_use_unknown`), or unfinished scan (`credential_use_unscanned`),

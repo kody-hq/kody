@@ -112,6 +112,11 @@ async function seedCredential() {
 			 VALUES ('bradhave', 'brad@example.com', 'x', 'person-brad', ?)`,
 		)
 		.run(src)
+	sqlite.exec(
+		`INSERT INTO user_roles (user_id, role_id)
+		 SELECT u.id, r.id FROM users u, roles r
+		 WHERE u.stable_user_id = 'person-brad' AND r.name = 'admin'`,
+	)
 	sqlite
 		.prepare(
 			`INSERT INTO org_memberships (org_id, user_id, role, created_at) VALUES (?, 'person-brad', 'owner', ?)`,
@@ -1525,4 +1530,43 @@ test('a committed move by another transfer is not this instance applying', async
 	})
 	expect(second.applied).toBe(false)
 	expect(second.outcome).toBe('refused')
+})
+
+test('apply refuses when the actor lost ownership after the workflow started', async () => {
+	const { db, credentialId } = await seedCredential()
+	const planned = await transfer({
+		db,
+		from: src,
+		to: dst,
+		credentialIds: [credentialId],
+		mode: 'dry-run',
+	})
+	const step = fakeStep({
+		before: async (name) => {
+			if (name !== 'apply') return
+			await db
+				.prepare(
+					`UPDATE org_memberships SET role = 'member' WHERE org_id = ? AND user_id = 'person-brad'`,
+				)
+				.bind(src)
+				.run()
+		},
+	})
+	const result = await startWorkflow({
+		db,
+		credentialId,
+		expectedFingerprint: planned.fingerprint,
+		step: step.step,
+	})
+	expect(result.applied).toBe(false)
+	expect(result.refusals.map((finding) => finding.code)).toEqual([
+		'actor_not_authorized',
+	])
+	const owner = await db
+		.prepare(
+			`SELECT b.user_id FROM secret_entries e JOIN secret_buckets b ON b.id = e.bucket_id WHERE e.id = ?`,
+		)
+		.bind(credentialId)
+		.first<{ user_id: string }>()
+	expect(owner?.user_id).toBe(src)
 })
