@@ -5,7 +5,10 @@ import {
 	maxD1BoundParameters,
 } from '@kody-internal/shared/chunk.ts'
 import { runD1WithRetry } from '#worker/d1-retry.ts'
-import { deletePublishedSourceSnapshotsForSource } from '#worker/package-runtime/published-runtime-artifacts.ts'
+import {
+	deletePublishedSourceSnapshotsForSource,
+	deleteUnreferencedPublishedBundlesForSource,
+} from '#worker/package-runtime/published-runtime-artifacts.ts'
 import {
 	repoSessionIndexNamespace,
 	type RepoSessionIndexEnv,
@@ -663,6 +666,16 @@ export async function deleteEntitySource(
 			.first()
 		if (!owned) return false
 		await deletePublishedSourceSnapshotsForSource(kv, input.id)
+		const { results } = await env.APP_DB.prepare(
+			`SELECT kv_key FROM published_bundle_artifacts WHERE source_id = ?`,
+		)
+			.bind(input.id)
+			.all<{ kv_key: string }>()
+		await deleteUnreferencedPublishedBundlesForSource({
+			kv,
+			sourceId: input.id,
+			referencedKeys: (results ?? []).map((row) => row.kv_key),
+		})
 	}
 	if (repoSessionIndexNamespace(env as RepoSessionIndexEnv)) {
 		await deleteRepoSessionsBySourceForUser(env as RepoSessionIndexEnv, {

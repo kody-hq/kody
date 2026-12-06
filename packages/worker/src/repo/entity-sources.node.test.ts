@@ -5,6 +5,7 @@ import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.t
 import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
 import { createInMemoryRepoSessionIndexEnv } from '#worker/test-support/repo-session-index.ts'
 import { runWithRequestContext } from '#worker/request-context.ts'
+import { publishedPayloadChunkPrefix } from '#worker/package-runtime/published-payload-kv.ts'
 import type { RepoSessionIndexRpc } from './repo-session-index-do.ts'
 import type { RepoSessionRow } from './types.ts'
 import {
@@ -167,6 +168,7 @@ test('deleting a source clears failed snapshot writes before losing its ownershi
 			manifest_path, source_root, created_at, updated_at)
 		VALUES ('source-a', 'user-a', 'package', 'package-a', 'repo-a',
 			'package.json', '/', '2026-06-24', '2026-06-24');
+		CREATE TABLE published_bundle_artifacts (source_id TEXT, kv_key TEXT);
 	`)
 	const orphan = 'source-snapshot:v1:source-a:attempt:chunk:key:generation:0'
 	const manifest = 'source-manifest-snapshot:v1:source-a:attempt'
@@ -198,6 +200,41 @@ test('deleting a source clears failed snapshot writes before losing its ownershi
 	expect(await getEntitySourceById(db, source.id)).not.toBeNull()
 	await expect(deleteEntitySource(env, source)).resolves.toBe(true)
 	expect([...store.keys()]).toEqual([neighbor])
+})
+
+test('deleting a source removes failed reuse payloads but preserves referenced bundles', async () => {
+	const sqlite = entitySourcesSqlite()
+	sqlite.exec(`
+		INSERT INTO entity_sources (id, user_id, entity_kind, entity_id, repo_id,
+			manifest_path, source_root, created_at, updated_at)
+		VALUES ('source-a', 'user-a', 'package', 'package-a', 'repo-a',
+			'package.json', '/', '2026-06-24', '2026-06-24');
+		CREATE TABLE published_bundle_artifacts (source_id TEXT, kv_key TEXT);
+	`)
+	const retained = 'bundle-artifact:v1:source-a:old:module:.:main.ts'
+	const orphan = 'bundle-artifact:v1:source-a:new:module:.:main.ts'
+	const neighbor = 'bundle-artifact:v1:source-ab:new:module:.:main.ts'
+	const retainedChunk =
+		(await publishedPayloadChunkPrefix(retained)) + 'generation:0'
+	const orphanChunk =
+		(await publishedPayloadChunkPrefix(orphan)) + 'generation:0'
+	sqlite
+		.prepare('INSERT INTO published_bundle_artifacts VALUES (?, ?)')
+		.run('source-a', retained)
+	const { kv, store } = createMemoryKvNamespace({
+		[retained]: 'referenced pointer',
+		[retainedChunk]: 'referenced chunk',
+		[orphan]: 'unreferenced pointer',
+		[orphanChunk]: 'unreferenced chunk',
+		[neighbor]: 'other source',
+	})
+	await expect(
+		deleteEntitySource(
+			{ APP_DB: createD1FromSqlite(sqlite), BUNDLE_ARTIFACTS_KV: kv },
+			{ id: 'source-a', userId: ownerIdFromStored('user-a') },
+		),
+	).resolves.toBe(true)
+	expect([...store.keys()]).toEqual([retained, retainedChunk, neighbor])
 })
 
 test('external reconcile selects token-pending packages and the daily backstop covers the fleet', async () => {

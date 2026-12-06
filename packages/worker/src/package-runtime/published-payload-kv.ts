@@ -26,7 +26,7 @@ function chunkManifest(value: unknown): ChunkManifest | null {
 		: null
 }
 
-async function chunkPrefix(key: string) {
+export async function publishedPayloadChunkPrefix(key: string) {
 	const scope = key.split(':', 4).join(':')
 	return `${scope}:chunk:${await sha256Hex(key)}:`
 }
@@ -43,7 +43,7 @@ async function writeChunkGeneration(
 	byteLength: number,
 	write: (chunkKey: (index: number) => string, count: number) => Promise<void>,
 ) {
-	const prefix = await chunkPrefix(key)
+	const prefix = await publishedPayloadChunkPrefix(key)
 	const hash = toHex(crypto.getRandomValues(new Uint8Array(32)))
 	const manifest: ChunkManifest = {
 		publishedPayloadChunks: 1,
@@ -155,7 +155,7 @@ async function openChunks(
 	key: string,
 	manifest: ChunkManifest,
 ) {
-	const prefix = await chunkPrefix(key)
+	const prefix = await publishedPayloadChunkPrefix(key)
 	const count = chunkCount(manifest)
 	let index = 0
 	let reader: ReadableStreamDefaultReader<Uint8Array> | undefined
@@ -256,6 +256,9 @@ export async function readPublishedPayloadBytes(kv: KVNamespace, key: string) {
 export async function deletePublishedPayload(kv: KVNamespace, key: string) {
 	await kv.delete(key)
 	if (typeof kv.list === 'function') {
-		await deleteKvKeysByPrefix({ kv, prefix: await chunkPrefix(key) })
+		await deleteKvKeysByPrefix({
+			kv,
+			prefix: await publishedPayloadChunkPrefix(key),
+		})
 	}
 }

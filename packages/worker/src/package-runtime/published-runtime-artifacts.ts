@@ -17,6 +17,7 @@ import {
 import { repairInlinedFacadeBindingsInArtifact } from './inlined-facade-binding-repair.ts'
 import {
 	deletePublishedPayload,
+	publishedPayloadChunkPrefix,
 	putPublishedPayload,
 	readPublishedPayloadJson,
 } from './published-payload-kv.ts'
@@ -1127,4 +1128,24 @@ export async function deletePublishedBundleArtifact(input: {
 	kvKey: string
 }) {
 	await deletePublishedPayload(getBundleArtifactsKv(input.env), input.kvKey)
+}
+
+export async function deleteUnreferencedPublishedBundlesForSource(input: {
+	kv: KVNamespace
+	sourceId: string
+	referencedKeys: ReadonlyArray<string>
+}) {
+	const retainedKeys = new Set(input.referencedKeys)
+	const retainedChunkPrefixes = new Set(
+		await Promise.all(input.referencedKeys.map(publishedPayloadChunkPrefix)),
+	)
+	await deleteKvKeysByPrefix({
+		kv: input.kv,
+		prefix: `${bundleArtifactPrefix}:v${bundleArtifactVersion}:${input.sourceId}:`,
+		shouldDelete(key) {
+			if (retainedKeys.has(key)) return false
+			const chunkPrefix = key.split(':', 6).join(':') + ':'
+			return !retainedChunkPrefixes.has(chunkPrefix)
+		},
+	})
 }
