@@ -358,4 +358,31 @@ test('a site admin can dry-run, resume apply, and verify a closure-only backfill
 		nextCursor: null,
 	})
 	expect(await publishedState()).toEqual(beforeIncompleteApply)
+
+	await writePublishedCredentialNeeds({
+		...identity(
+			manifestOnlyDependency.id,
+			manifestOnlyDependency.published_commit,
+		),
+		needs: [
+			{
+				key: 'root',
+				provider: 'another-provider',
+				description: 'Example credential.',
+				multiple: false,
+			},
+		],
+	})
+	const beforeConflictedApply = await publishedState()
+	expect(await handle({ mode: 'apply', limit: 10 }, admin)).toEqual({
+		totalScanned: 8,
+		alreadyStored: 5,
+		totalLegacy: 3,
+		backfillable: 1,
+		noSnapshot: 2,
+		written: 0,
+		failed: 1,
+		nextCursor: null,
+	})
+	expect(await publishedState()).toEqual(beforeConflictedApply)
 })

@@ -150,7 +150,7 @@ export async function runCredentialNeedsBackfill(input: {
 				manifestPath: snapshot.manifestPath,
 				mode: 'published',
 			})
-			const { needs } = await runWithoutRequestPermissions(() =>
+			const { needs, conflicts } = await runWithoutRequestPermissions(() =>
 				computeCredentialNeedsClosure({
 					env,
 					userId: row.user_id,
@@ -160,6 +160,11 @@ export async function runCredentialNeedsBackfill(input: {
 					persistRecoveredSnapshots: false,
 				}),
 			)
+			if (conflicts.length > 0) {
+				throw new Error(
+					'Published credential needs conflict with a dependency.',
+				)
+			}
 			if ((await readPublishedCredentialNeeds(artifact)) !== null) continue
 			await writePublishedCredentialNeeds({ ...artifact, needs })
 			counts.written++
