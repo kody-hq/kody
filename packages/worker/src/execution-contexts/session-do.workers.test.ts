@@ -362,6 +362,37 @@ test('packages served to a committed run are kept on its lease, and refused for 
 	})
 })
 
+test('only one concurrent graph registration per run can request a storage wake', async () => {
+	const ecid = 'ec_run_storage_prewarm'
+	const runId = 'run_prewarm'
+	const { stub, next, send, ws } = await connect(ecid)
+	const dispatching = stub.dispatch({
+		request: runRequest(runId),
+		lease: lease(ecid, runId),
+		runRecord: null,
+		position: 1,
+	})
+	const request = await next('run.request')
+	await send('run.accept', { runId }, { re: request.seq })
+	expect(await dispatching).toEqual({ outcome: 'committed' })
+	await next('run.commit')
+
+	const packages = {
+		runId,
+		entryPackageIds: ['pkg_a'],
+		packageIds: ['pkg_a'],
+	}
+	const recorded = await Promise.all([
+		stub.recordRunPackages(packages),
+		stub.recordRunPackages(packages),
+	])
+	expect(recorded.every((result) => result.ok)).toBe(true)
+	expect(recorded.flatMap((result) => result.prewarmPackageId ?? [])).toEqual([
+		'pkg_a',
+	])
+	ws.close()
+})
+
 test('two-phase dispatch: accept, commit, result, then per-hop authorization ends with the lease', async () => {
 	const ecid = 'ec_two_phase'
 	const { stub, next, send, key } = await connect(ecid)

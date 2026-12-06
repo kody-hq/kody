@@ -117,6 +117,12 @@ Use `runList` and read `metadata.executionContext.timing`:
   caller bookkeeping after RPC resolution, not completion of the asynchronous
   inventory update. Unattributed time can include DO validation, durable write
   confirmation and response transport.
+- When a run's first nonempty package graph identifies exactly one package, the
+  Worker sends one background no-op to that package's StorageRunner before
+  returning the graph. StorageRunner is keyed by owner and storage ID, so a
+  graph with multiple packages does not identify which bucket to wake. The
+  daemon can start its sandbox and check usage for the first write without
+  waiting for the wake. Quota reads remain fresh for each hop.
 - Within `storageUsageInventoryMs`, `storageInventorySqlMs`,
   `storageInventoryRegion`, `storageInventoryPrimary`, and
   `storageInventoryRowsRead` describe the last successful D1 result when
