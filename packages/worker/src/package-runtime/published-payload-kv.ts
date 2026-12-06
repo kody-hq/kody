@@ -126,7 +126,7 @@ export async function putPublishedPayload(
 	kv: KVNamespace,
 	key: string,
 	value: string | PayloadChunks,
-	options?: { omitIfOversized: true },
+	options?: { omitIfOversized: true } | { reuseImmutable: true },
 ) {
 	if (typeof value !== 'string') {
 		await putStreamedPayload(kv, key, value)
@@ -141,9 +141,16 @@ export async function putPublishedPayload(
 		await kv.put(key, value)
 		return
 	}
-	if (options?.omitIfOversized) {
+	if (options && 'omitIfOversized' in options) {
 		await kv.delete(key)
 		return
+	}
+	if (options && 'reuseImmutable' in options) {
+		const existing = await kv.get(key, 'stream')
+		if (existing !== null) {
+			await existing.cancel()
+			return
+		}
 	}
 	await writeChunkGeneration(kv, key, bytes.byteLength, (chunkKey) =>
 		putKvChunks({ kv, bytes, chunkKey }),
