@@ -303,4 +303,59 @@ test('a site admin can dry-run, resume apply, and verify a closure-only backfill
 		backfillable: 0,
 		noSnapshot: 2,
 	})
+
+	const incompleteRoot = await seedSource({
+		id: 'source-incomplete-root',
+		name: '@example/incomplete-root',
+		owner: 'org-example',
+		current: 'current',
+	})
+	const manifestOnlyDependency = await seedSource({
+		id: 'source-manifest-only',
+		name: '@example/manifest-only',
+		owner: 'org-example',
+		current: 'current',
+	})
+	await writePublishedSourceSnapshot({
+		env,
+		source: incompleteRoot,
+		files: files(
+			'@example/incomplete-root',
+			'root',
+			"import dependency from 'kody:@example/manifest-only'; export default dependency",
+		),
+	})
+	await writePublishedSourceSnapshot({
+		env,
+		source: manifestOnlyDependency,
+		files: files('@example/manifest-only', 'dependency'),
+	})
+	await env.BUNDLE_ARTIFACTS_KV.delete(
+		buildPublishedSourceSnapshotKvKey(
+			identity(
+				manifestOnlyDependency.id,
+				manifestOnlyDependency.published_commit,
+			),
+		),
+	)
+
+	const beforeIncompleteApply = await publishedState()
+	expect(await handle({}, admin)).toMatchObject({
+		totalLegacy: 4,
+		backfillable: 1,
+		noSnapshot: 3,
+		written: 0,
+		failed: 0,
+	})
+	expect(await handle({ mode: 'apply', limit: 10 }, admin)).toEqual({
+		totalScanned: 8,
+		alreadyStored: 4,
+		totalLegacy: 4,
+		backfillable: 1,
+		noSnapshot: 3,
+		written: 0,
+		failed: 1,
+		nextCursor: null,
+	})
+	expect(await publishedState()).toEqual(beforeIncompleteApply)
 })

@@ -163,7 +163,7 @@ export async function loadPublishedCredentialNeeds(input: {
 		snapshot?.files ??
 		(input.persistRecoveredSnapshots === false ? recoveredFiles : undefined)
 	if (!files) {
-		if (input.readOnly)
+		if (input.readOnly || input.persistRecoveredSnapshots === false)
 			throw new Error(
 				'Published credential needs source snapshot is unavailable.',
 			)
