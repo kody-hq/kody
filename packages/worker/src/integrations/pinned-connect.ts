@@ -398,7 +398,7 @@ export async function listPinnedConnectableApps(input: {
 	env: Env
 	request: RequestContext
 	mcpUser: McpUserContext
-}): Promise<{ orgSlug: string; apps: Array<UserOauthApp> } | null> {
+}) {
 	const gate = await resolvePinnedConnectOrg(input)
 	if (!gate.ok) return null
 	const [apps, org] = await Promise.all([
@@ -410,9 +410,36 @@ export async function listPinnedConnectableApps(input: {
 	])
 	if (!org) return null
 	return {
+		orgId: gate.orgId,
+		personalOrgId: gate.personalOrgId,
 		orgSlug: org.slug,
 		apps: apps.filter(
 			(app) => app.flow !== 'device' && Boolean(app.authorizeUrl?.trim()),
 		),
 	}
+}
+
+export async function loadOwnPinnedConnection(input: {
+	env: Pick<Env, 'APP_DB'>
+	org: Pick<PinnedConnectTarget, 'orgId' | 'personalOrgId'>
+	appSlug: string
+}) {
+	const { env, org, appSlug } = input
+	const name = await getPinnedConnectionName({
+		db: env.APP_DB,
+		userId: org.personalOrgId,
+		appOwnerId: org.orgId,
+		appSlug,
+	})
+	if (!name) return null
+	const joined = await getJoinedIntegrationByName({
+		db: env.APP_DB,
+		userId: org.personalOrgId,
+		name,
+	})
+	return joined?.lane === 'user' &&
+		joined.app.userId === org.orgId &&
+		joined.app.slug === appSlug
+		? joined
+		: null
 }

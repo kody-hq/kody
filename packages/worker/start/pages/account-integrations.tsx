@@ -547,6 +547,7 @@ export function AccountIntegrationsPage({
 						record={
 							selectedApp
 								? renderIntegrationRecord({
+										canWriteShared: payload.canWriteShared ?? false,
 										selectedApp,
 										integrations,
 										apps,

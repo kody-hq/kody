@@ -51,6 +51,7 @@ export const integrationGetCapability = defineDomainCapability(
 				env: ctx.env,
 				userId: ownerIdFromCaller(ctx.callerContext),
 				name: args.name,
+				managedOnly: true,
 			})
 			return { integration }
 		},

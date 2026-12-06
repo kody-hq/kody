@@ -4,7 +4,8 @@ import { Field } from '../components/field.tsx'
 import { Button } from '../components/button.tsx'
 
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
-import type { FormEvent } from 'react'
+import { useState, type FormEvent } from 'react'
+import { revokeOrgAppMemberConnectionFn } from '#start/server/org-member-connections'
 import { normalizeProviderKey } from '@kody-internal/shared/url-hosts.ts'
 import { SiteLink } from '../components/site-link.tsx'
 import type {
@@ -313,6 +314,7 @@ export function renderChooser(input: {
 	onFilterChange: (value: string) => void
 	onFilterInput?: (node: HTMLInputElement) => void
 	onFilterDetach?: (node: HTMLInputElement) => void
+	pinnedOnly?: boolean
 }) {
 	const showFilter =
 		input.chooserOptions.length > connectOauthChooserFilterMinOptions
@@ -325,7 +327,9 @@ export function renderChooser(input: {
 	return (
 		<section css={cardCss} data-testid="connect-oauth-chooser">
 			<p css={{ margin: 0, color: colors.text }}>
-				Pick a service to connect. Saved integrations start from a name alone.
+				{input.pinnedOnly
+					? 'Choose an organization app to connect your own account.'
+					: 'Pick a service to connect. Saved integrations start from a name alone.'}
 			</p>
 			{showFilter ? (
 				<Input
@@ -391,10 +395,12 @@ export function renderChooser(input: {
 			) : (
 				<p css={descriptionCss}>No saved connections are ready yet.</p>
 			)}
-			<p css={descriptionCss}>
-				Need a service that is not listed?{' '}
-				<TextLink href={docHref('oauth')}>Bring your own OAuth app</TextLink>.
-			</p>
+			{input.pinnedOnly ? null : (
+				<p css={descriptionCss}>
+					Need a service that is not listed?{' '}
+					<TextLink href={docHref('oauth')}>Bring your own OAuth app</TextLink>.
+				</p>
+			)}
 		</section>
 	)
 }
@@ -462,10 +468,6 @@ export function renderStatusCallout(input: {
 	return null
 }
 
-/**
- * `mode=personal`: says whose account this is and what the org can do with
- * it (ADR 0068 amendment 2026-10-29).
- */
 export function renderPinnedConnectNotice(input: {
 	pinnedConnect: NonNullable<ConnectOauthLoaderData['pinnedConnect']>
 }) {
@@ -475,13 +477,102 @@ export function renderPinnedConnectNotice(input: {
 			<p css={{ margin: 0, fontWeight: 600 }}>Connect your own account</p>
 			<p css={{ margin: 0 }}>
 				You are connecting your own account through the {appName} OAuth app of
-				the {input.pinnedConnect.orgSlug} org. The connection is yours and is
-				saved in your personal org. It works only in{' '}
-				{input.pinnedConnect.orgSlug}, only in your own runs. Org admins can see
-				that it exists and revoke it, but never use it or read its tokens.
-				Leaving the org removes it.
+				the {input.pinnedConnect.orgSlug} org. The connection is yours. It works
+				only in {input.pinnedConnect.orgSlug}, only in your own runs. Org admins
+				can see that it exists and revoke it, but never use it or read its
+				tokens. Leaving the org removes it.
 			</p>
 		</div>
+	)
+}
+
+export function PinnedConnectionActions({
+	pinnedConnect,
+	onReconnect,
+	onDisconnect,
+}: {
+	pinnedConnect: NonNullable<ConnectOauthLoaderData['pinnedConnect']>
+	onReconnect: () => void
+	onDisconnect: () => void
+}) {
+	const [confirming, setConfirming] = useState(false)
+	const [disconnecting, setDisconnecting] = useState(false)
+	const [message, setMessage] = useState<string | null>(null)
+	const existing = pinnedConnect.existing
+	if (!existing) return null
+	const { credentialId, accountLabel } = existing
+	async function disconnect() {
+		if (!confirming) {
+			setConfirming(true)
+			return
+		}
+		setConfirming(false)
+		setDisconnecting(true)
+		try {
+			await revokeOrgAppMemberConnectionFn({
+				data: { orgSlug: pinnedConnect.orgSlug, credentialId },
+			})
+			onDisconnect()
+		} catch (error) {
+			setMessage(
+				error instanceof Error
+					? error.message
+					: 'Unable to disconnect your account.',
+			)
+		} finally {
+			setDisconnecting(false)
+		}
+	}
+	return (
+		<section css={cardCss} data-testid="pinned-connection-actions">
+			<p>
+				Your account{accountLabel ? ` (${accountLabel})` : ''} is already
+				connected.
+			</p>
+			<p css={descriptionCss}>
+				Use this credential as it is, or reconnect to sign in again.
+			</p>
+			<div css={{ display: 'flex', gap: spacing.sm, flexWrap: 'wrap' }}>
+				<Button
+					type="button"
+					variant="primary"
+					disabled={disconnecting}
+					onClick={() =>
+						setMessage(
+							'Your existing credential is ready to use in your runs in this organization.',
+						)
+					}
+				>
+					Use existing credential
+				</Button>
+				<Button
+					type="button"
+					variant="secondary"
+					disabled={disconnecting}
+					onClick={onReconnect}
+				>
+					Reconnect
+				</Button>
+				<Button
+					type="button"
+					variant="danger"
+					disabled={disconnecting}
+					onBlur={() => setConfirming(false)}
+					onClick={() => void disconnect()}
+				>
+					{disconnecting
+						? 'Disconnecting…'
+						: confirming
+							? 'Confirm disconnect'
+							: 'Disconnect'}
+				</Button>
+			</div>
+			{message ? (
+				<p role="status" css={descriptionCss}>
+					{message}
+				</p>
+			) : null}
+		</section>
 	)
 }
 

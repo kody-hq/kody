@@ -25,6 +25,7 @@ import {
 	loadPinnedOrgId,
 } from '#worker/credentials/personal-credentials.ts'
 import { createOrganization } from '#worker/orgs/create-organization.ts'
+import { offboardOrgMember } from '#worker/orgs/offboarding.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
@@ -475,6 +476,41 @@ test('leaving or removal wipes the member’s pinned connections and revokes ups
 		.bind(t.personalOf('ann'))
 		.first<{ n: number }>()
 	expect(remaining!.n).toBe(0)
+})
+
+test('offboarding a Member deletes the connection and its stored tokens', async () => {
+	const t = await setup()
+	const saved = await t.connect('ann', t.orgs.acme)
+	if (!saved.ok) throw new Error(saved.error)
+	const readCiphertexts = () =>
+		t.db
+			.prepare(
+				'SELECT access_token_encrypted, refresh_token_encrypted FROM user_integrations WHERE id = ?',
+			)
+			.bind(saved.credentialId)
+			.first<{
+				access_token_encrypted: string | null
+				refresh_token_encrypted: string | null
+			}>()
+	const before = await readCiphertexts()
+	expect(before?.access_token_encrypted).toBeTruthy()
+	expect(before?.refresh_token_encrypted).toBeTruthy()
+	const fetchMock = stubUpstream(204)
+	await offboardOrgMember({
+		appDb: t.db,
+		env: t.env,
+		orgId: t.orgs.acme.id,
+		memberUserId: t.ids.ann,
+		memberLeftVoluntarily: true,
+	})
+	expect(await readCiphertexts()).toBeNull()
+	expect(
+		await listPinnedConnectionsForOrg({
+			db: t.db,
+			pinnedOrgId: t.orgs.acme.id,
+		}),
+	).toEqual([])
+	expect(fetchMock).toHaveBeenCalledTimes(1)
 })
 
 test('deleting the org app cuts members off: wiped and revoked upstream', async () => {
