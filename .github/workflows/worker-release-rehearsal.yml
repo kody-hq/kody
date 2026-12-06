@@ -35,6 +35,7 @@ permissions:
 concurrency:
   group: worker-release-rehearsal
   cancel-in-progress: false
+  queue: max
 
 jobs:
   rehearse:

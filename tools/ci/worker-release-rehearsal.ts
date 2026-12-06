@@ -25,11 +25,26 @@ function git(...args: Array<string>) {
 	}).trim()
 }
 
-function pushRehearsalRef(source: string, ref: string) {
-	execFileSync('git', ['push', 'origin', `${source}:${ref}`], {
-		stdio: 'inherit',
-	})
+function pushRehearsalRef(
+	source: string,
+	ref: string,
+	options: { force?: boolean } = {},
+) {
+	execFileSync(
+		'git',
+		[
+			'push',
+			...(options.force ? ['--force'] : []),
+			'origin',
+			`${source}:${ref}`,
+		],
+		{
+			stdio: 'inherit',
+		},
+	)
 }
+
+const prRehearsalStateRef = 'refs/heads/deploy-state/pr-rehearsal'
 
 function rehearsalRef(kind: 'freeze' | 'tuple', id: string) {
 	if (!runIdPattern.test(id))
@@ -88,7 +103,9 @@ async function run(mode: string, root: string) {
 				ref !== 'refs/heads/main') ||
 			(event === 'pull_request' && /^refs\/pull\/\d+\/merge$/.test(ref ?? ''))
 		) ||
-		!['normal', 'broken-package', 'rollback', 'human-rollback'].includes(mode)
+		!['normal', 'pr', 'broken-package', 'rollback', 'human-rollback'].includes(
+			mode,
+		)
 	)
 		throw new Error(
 			'Rehearsals require a non-main branch or same-repository PR.',
@@ -135,18 +152,19 @@ async function run(mode: string, root: string) {
 		)
 		return
 	}
+	const isNormalDeploy = mode === 'normal' || mode === 'pr'
 	const gateTarget = await deployGate({
 		stack: rehearsalProbeStack,
 		root,
 		tree,
 		commit,
-		migrateRehearsal: mode === 'normal',
+		migrateRehearsal: isNormalDeploy,
 	})
 	let gate = await seedCandidateProbe({ ...gateTarget, broken: false })
 	if (mode === 'broken-package') {
 		await runPackageProbes(gate)
 		gate = await seedCandidateProbe({ ...gateTarget, broken: true })
-	} else if (mode === 'normal') {
+	} else if (isNormalDeploy) {
 		await runPackageProbes(gate)
 	}
 	const target = await prepareCandidateStack({
@@ -154,8 +172,8 @@ async function run(mode: string, root: string) {
 		root,
 		tree,
 		commit,
-		requireExisting: mode !== 'normal',
-		migrateRehearsal: mode === 'normal',
+		requireExisting: !isNormalDeploy,
+		migrateRehearsal: isNormalDeploy,
 	})
 	const starting = await target.readLive()
 	const live = await seedCandidateProbe({ ...target, broken: false })
@@ -187,30 +205,50 @@ async function run(mode: string, root: string) {
 				pushRehearsalRef('HEAD', freeze)
 			},
 		})
-		if (mode !== 'normal' || !promoted)
+		if (!isNormalDeploy || !promoted)
 			throw new Error('Expected a different rehearsal result.')
 		assertTuple(await target.readLive(), candidate)
 		console.log(
 			`Both probe lanes passed before and after ${promoted} isolated Worker promotions: ${JSON.stringify({ starting, candidate })}`,
 		)
-		const seedCommit = git(
-			'-c',
-			'user.name=Kody Deploy',
-			'-c',
-			'user.email=41898282+github-actions[bot]@users.noreply.github.com',
-			'commit-tree',
-			tree,
-			'-p',
-			commit,
-			'-m',
-			JSON.stringify({
-				starting,
-				validateRunId: process.env.REHEARSAL_VALIDATE_RUN_ID,
-			}),
-		)
-		const tupleRef = rehearsalRef('tuple', id)
-		pushRehearsalRef(seedCommit, tupleRef)
-		console.log(`Recorded rehearsal tuple: ${tupleRef}`)
+		if (mode === 'pr') {
+			const stateCommit = git(
+				'-c',
+				'user.name=Kody Deploy',
+				'-c',
+				'user.email=41898282+github-actions[bot]@users.noreply.github.com',
+				'commit-tree',
+				tree,
+				'-m',
+				JSON.stringify({
+					commit,
+					runId: id,
+					starting,
+					candidate,
+				}),
+			)
+			pushRehearsalRef(stateCommit, prRehearsalStateRef, { force: true })
+			console.log(`Recorded PR rehearsal state: ${prRehearsalStateRef}`)
+		} else {
+			const seedCommit = git(
+				'-c',
+				'user.name=Kody Deploy',
+				'-c',
+				'user.email=41898282+github-actions[bot]@users.noreply.github.com',
+				'commit-tree',
+				tree,
+				'-p',
+				commit,
+				'-m',
+				JSON.stringify({
+					starting,
+					validateRunId: process.env.REHEARSAL_VALIDATE_RUN_ID,
+				}),
+			)
+			const tupleRef = rehearsalRef('tuple', id)
+			pushRehearsalRef(seedCommit, tupleRef)
+			console.log(`Recorded rehearsal tuple: ${tupleRef}`)
+		}
 	} catch (error) {
 		if (mode === 'broken-package' && failedBefore && !promoted) {
 			assertTuple(await target.readLive(), starting)

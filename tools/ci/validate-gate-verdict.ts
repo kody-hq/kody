@@ -25,6 +25,11 @@ export type JobVerdict = { job: string; verdict: Verdict; detail: string }
 
 const neverAssigned = 'abandoned'
 export const macosOnMainDetail = 'skipped on main; covered by Nightly Validate'
+export const deployRehearsalNotRequiredDetail =
+	'skipped (no deploy-path changes)'
+export const deployRehearsalForkPrDetail =
+	'skipped on fork PR (rehearsal secrets are restricted to same-repo PRs)'
+const deployRehearsalBlockedByStaticDetail = 'skipped (static did not succeed)'
 const workersShards = [1, 2, 3]
 const recoveryJobs = new Set([
 	'tested_tree',
@@ -32,6 +37,7 @@ const recoveryJobs = new Set([
 	'workers_retry',
 	'host_commands_macos',
 	'host_commands_macos_fallback',
+	'deploy_rehearsal',
 ])
 
 function plain(job: string, need: Need | undefined): JobVerdict {
@@ -132,10 +138,52 @@ function macos(
 	return classifyMacosNeeds(needs)
 }
 
+function deployRehearsal(
+	needs: Needs,
+	options: { event?: string; ref?: string; isForkPr?: boolean },
+): JobVerdict | null {
+	const required = needs.static?.outputs?.deploy_rehearsal_required === 'true'
+	const job = 'deploy_rehearsal'
+	const need = needs.deploy_rehearsal
+	if (!need && !required) return null
+	const result = need?.result ?? 'missing'
+	if (!required) {
+		if (result === 'skipped') {
+			return {
+				job,
+				verdict: 'pass',
+				detail: deployRehearsalNotRequiredDetail,
+			}
+		}
+		return plain(job, need)
+	}
+	if (options.isForkPr && result === 'skipped') {
+		return {
+			job,
+			verdict: 'pass',
+			detail: deployRehearsalForkPrDetail,
+		}
+	}
+	if (needs.static?.result !== 'success' && result === 'skipped') {
+		return {
+			job,
+			verdict: 'pass',
+			detail: deployRehearsalBlockedByStaticDetail,
+		}
+	}
+	return plain(job, need)
+}
+
 export function classifyValidateNeeds(
 	needs: Needs,
-	options: { event?: string; ref?: string; nightly?: boolean } = {},
+	options: {
+		event?: string
+		ref?: string
+		nightly?: boolean
+		isForkPr?: boolean
+	} = {},
 ) {
+	const rehearsal = deployRehearsal(needs, options)
 	const jobs: Array<JobVerdict> = [
 		...Object.keys(needs)
 			.filter((job) => !recoveryJobs.has(job))
@@ -158,6 +206,7 @@ export function classifyValidateNeeds(
 			}),
 		...workersShards.map((shard) => workersShard(needs, shard)),
 		macos(needs, options),
+		...(rehearsal ? [rehearsal] : []),
 	]
 	const verdict: Verdict = jobs.some((job) => job.verdict === 'fail')
 		? 'fail'
@@ -181,6 +230,15 @@ export function renderVerdict(
 		}
 		if (job.detail === macosOnMainDetail) {
 			return [`::notice title=Not gating deploy: ${job.job}::${job.detail}`]
+		}
+		if (job.detail === deployRehearsalForkPrDetail) {
+			return [`::notice title=Not gating fork PR: ${job.job}::${job.detail}`]
+		}
+		if (
+			job.detail === deployRehearsalNotRequiredDetail ||
+			job.detail === deployRehearsalBlockedByStaticDetail
+		) {
+			return []
 		}
 		return job.detail === 'success' || job.detail === 'passed'
 			? []
@@ -211,6 +269,7 @@ if (isExecutedDirectly(import.meta.url)) {
 	const result = classifyValidateNeeds(JSON.parse(process.env.NEEDS ?? '{}'), {
 		event: process.env.GITHUB_EVENT_NAME,
 		ref: process.env.GITHUB_REF,
+		isForkPr: process.env.GITHUB_PR_IS_FORK === 'true',
 		nightly: process.env.VALIDATE_NIGHTLY === 'true',
 	})
 	const { annotations, summary } = renderVerdict(result)

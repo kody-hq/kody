@@ -213,6 +213,12 @@ jobs:
       contents: read
       pull-requests: read
     needs: tested_tree
+    outputs:
+      deploy_rehearsal_required:
+        ${{ steps.deploy_rehearsal_filter.outputs.required }}
+      deploy_rehearsal_reason:
+        ${{ steps.deploy_rehearsal_filter.outputs.reason }}
+      release_tree: ${{ steps.worker_bundles.outputs.tree }}
     if: >-
       !cancelled() && needs.tested_tree.outputs.skip != 'true' &&
       (needs.tested_tree.result == 'success' || needs.tested_tree.result ==
@@ -249,6 +255,20 @@ jobs:
             base="$(git rev-parse 'HEAD^1')"
           fi
           echo "MIGRATION_VALIDATION_BASE=$base" >> "$GITHUB_ENV"
+
+      - name: 🧪 Check deploy rehearsal trigger paths
+        id: deploy_rehearsal_filter
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" != pull_request ]]; then
+            echo "required=false" >> "$GITHUB_OUTPUT"
+            echo "reason=non-PR event ($GITHUB_EVENT_NAME)" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git diff --no-renames --name-only -z "$MIGRATION_VALIDATION_BASE" HEAD \
+            | node tools/ci/pr-deploy-rehearsal-filter.ts \
+            | tee -a "$GITHUB_OUTPUT"
 
       # Keep running sibling static checks after a failure (same as local
       # `npm run validate`), unless the job was cancelled.
@@ -1268,6 +1288,84 @@ jobs:
       - name: 🪟 CLI Windows tests
         uses: ./.github/actions/cli-windows
 
+  deploy_rehearsal:
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    name: 🚀 Deploy rehearsal
+    timeout-minutes: 30
+    needs:
+      - tested_tree
+      - static
+    permissions:
+      actions: read
+      contents: write
+    concurrency:
+      group: worker-release-rehearsal
+      cancel-in-progress: false
+      queue: max
+    if: >-
+      !cancelled() && needs.tested_tree.outputs.skip != 'true' &&
+      (needs.tested_tree.result == 'success' || needs.tested_tree.result ==
+      'skipped') && needs.static.result == 'success' &&
+      needs.static.outputs.deploy_rehearsal_required == 'true' &&
+      github.repository == 'kody-hq/kody' && github.event_name == 'pull_request'
+      && github.event.pull_request.draft == false &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.repo.fork == false &&
+      github.event.pull_request.head.ref != 'main'
+    env:
+      HUSKY: '0'
+    steps:
+      - name: 📦 Checkout
+        uses: actions/checkout@v6.0.2
+        with:
+          fetch-depth: 1
+
+      - name: 🧰 Setup
+        uses: ./.github/actions/setup-validate
+        with:
+          no_cache: ${{ env.VALIDATE_NO_CACHE }}
+
+      - name: Resolve PR rehearsal tree
+        id: tree
+        env:
+          STATIC_RELEASE_TREE: ${{ needs.static.outputs.release_tree }}
+        run: |
+          set -euo pipefail
+          tree="$(git rev-parse 'HEAD^{tree}')"
+          if [[ -n "$STATIC_RELEASE_TREE" && "$STATIC_RELEASE_TREE" != "$tree" ]]; then
+            echo "::error::Checked-out tree ($tree) does not match static worker bundle tree ($STATIC_RELEASE_TREE)."
+            exit 1
+          fi
+          echo "hash=$tree" >> "$GITHUB_OUTPUT"
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Download tested Worker bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: worker-release-${{ steps.tree.outputs.hash }}
+          path: .tmp/release-download
+
+      - name: Verify tested Worker bundles
+        env:
+          RELEASE_TREE: ${{ steps.tree.outputs.hash }}
+        run: |
+          set -euo pipefail
+          mkdir -p .tmp/worker-release
+          tar -xzf .tmp/release-download/worker-release.tar.gz -C .tmp/worker-release
+          node tools/ci/worker-release-bundles.ts verify .tmp/worker-release "$RELEASE_TREE"
+
+      - name: Run isolated rehearsal deploy and probes
+        env:
+          CLOUDFLARE_ENV: preview
+          CI_CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_PREVIEW_ARTIFACTS_API_TOKEN:
+            ${{ secrets.CLOUDFLARE_PREVIEW_ARTIFACTS_API_TOKEN }}
+          RELEASE_TREE: ${{ steps.tree.outputs.hash }}
+          DEPLOY_COMMIT_SHA: ${{ steps.tree.outputs.commit }}
+        run: node tools/ci/worker-release-rehearsal.ts pr .tmp/worker-release
+
   queue_shadow:
     name: 🔬 Queue affected tests (shadow)
     runs-on: ubuntu-latest
@@ -1349,6 +1447,7 @@ jobs:
       - workers_retry
       - host_commands_macos
       - host_commands_macos_fallback
+      - deploy_rehearsal
     permissions:
       contents: read
       actions: read
@@ -1535,6 +1634,9 @@ jobs:
               for job in find_sharded_jobs("🖼️ UI verify ("):
                   append_job_row((job.get("name") or "").split(" / ")[-1], job)
               append_job_row("🧰 CLI", find_job("🧰 CLI"))
+              rehearsal_job = find_job("🚀 Deploy rehearsal")
+              if rehearsal_job:
+                  append_job_row("🚀 Deploy rehearsal", rehearsal_job)
               wall = (
                   int((latest - earliest).total_seconds())
                   if earliest and latest
@@ -1704,6 +1806,11 @@ jobs:
         if: needs.tested_tree.outputs.skip != 'true'
         env:
           NEEDS: ${{ toJSON(needs) }}
+          GITHUB_PR_IS_FORK:
+            ${{ github.event_name == 'pull_request' &&
+            (github.event.pull_request.head.repo.fork == true ||
+            github.event.pull_request.head.repo.full_name != github.repository)
+            }}
           VALIDATE_NIGHTLY: ${{ inputs.nightly }}
         run: node tools/ci/validate-gate-verdict.ts
 
