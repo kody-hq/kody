@@ -1,25 +1,31 @@
 import {
-	personIdFromStored,
-	type OwnerId,
-} from '@kody-internal/shared/owner-person-ids.ts'
-import { beforeEach, expect, test, vi } from 'vitest'
+	kvValues,
+	kvGets,
+	slowClock,
+	resetClock,
+	cacheValues,
+	seedCredential,
+	idOf,
+	insertArtifact,
+	gammaDependency,
+	declareExampleNeed,
+	transfer,
+	testEnv,
+	scanUsage,
+	addPackage,
+	msPerRead,
+	setMsPerRead,
+} from '#worker/test-support/credential-transfer.ts'
+import { expect, test, vi } from 'vitest'
 import type { DatabaseSync } from 'node:sqlite'
-import {
-	pruneCredentialMappingsAfterPublish,
-	prunePublishedCredentialMappings,
-} from '#worker/repo/prune-published-credential-mappings.ts'
-import { createAuditTestDb } from '#worker/test-support/create-audit-db.ts'
 import {
 	decryptSecretValue,
 	encryptSecretValue,
 	userSecretContext,
 } from '#mcp/secrets/crypto.ts'
 import { runOrgResourceTransfer } from '#worker/org-transfer/apply.ts'
-import { adminStaleCredentialMappingsCleanupCapability } from '#mcp/capabilities/admin/admin-stale-credential-mappings-cleanup.ts'
-import { createMcpCallerContext } from '#mcp/context.ts'
 import {
 	buildPublishedCredentialNeedsKvKey,
-	buildPublishedSourceManifestSnapshotKvKey,
 	buildPublishedSourceSnapshotKvKey,
 } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import type { PackageTransferDetails } from '#worker/package-transfer/review.ts'
@@ -52,7 +58,6 @@ import {
 	pkgB,
 	pkgC,
 	plaintexts,
-	seed,
 	src,
 } from '#worker/test-support/org-transfer.ts'
 
@@ -80,236 +85,6 @@ vi.mock('#worker/mcp-client/hub-transfer.ts', () => ({
 		listServerIdsForTransfer: async () => [],
 	}),
 }))
-
-const kvValues = new Map<string, string>()
-let artifactWrites = 0
-const kvGets: Array<string> = []
-// A fake clock the bundle reads advance, so a test can make reads as slow
-// as production's without waiting.
-let clockMs = 0
-let msPerRead = 0
-const slowClock = () => clockMs
-const kv = {
-	get: async (key: string, type?: string) => {
-		kvGets.push(key)
-		clockMs += msPerRead
-		const value = kvValues.get(key) ?? null
-		if (value !== null && type === 'stream') return new Blob([value]).stream()
-		return value !== null && type === 'json' ? JSON.parse(value) : value
-	},
-} as unknown as KVNamespace
-const cacheValues = new Map<
-	string,
-	{ value: string; ttl: number | undefined }
->()
-const cacheKv = {
-	get: async (key: string, type?: string) => {
-		const value = cacheValues.get(key)?.value ?? null
-		return value !== null && type === 'json' ? JSON.parse(value) : value
-	},
-	put: async (
-		key: string,
-		value: string,
-		options?: { expirationTtl?: number },
-	) => {
-		cacheValues.set(key, { value, ttl: options?.expirationTtl })
-	},
-} as unknown as KVNamespace
-
-beforeEach(() => {
-	kvValues.clear()
-	kvGets.length = 0
-	cacheValues.clear()
-	clockMs = 0
-	msPerRead = 0
-})
-
-/** `src` is Brad's personal org; he owns `dst` too. */
-async function seedCredential() {
-	const seeded = await seed()
-	const { sqlite } = seeded
-	sqlite
-		.prepare(
-			`INSERT INTO users (username, email, password_hash, stable_user_id, personal_org_id)
-			 VALUES ('bradhave', 'brad@example.com', 'x', 'person-brad', ?)`,
-		)
-		.run(src)
-	sqlite.exec(
-		`INSERT INTO user_roles (user_id, role_id)
-		 SELECT u.id, r.id FROM users u, roles r
-		 WHERE u.stable_user_id = 'person-brad' AND r.name = 'admin'`,
-	)
-	sqlite
-		.prepare(
-			`INSERT INTO org_memberships (org_id, user_id, role, created_at) VALUES (?, 'person-brad', 'owner', ?)`,
-		)
-		.run(src, now)
-	sqlite
-		.prepare(
-			`UPDATE secret_entries SET
-				allowed_hosts = '["api.example.com"]',
-				allowed_packages = ?,
-				placement_json = '{"header":"Authorization"}',
-				provider = 'example',
-				updated_at = ?
-			 WHERE name = 'API_KEY'`,
-		)
-		.run(JSON.stringify([pkgA]), now)
-	const credentialId = idOf(sqlite, 'API_KEY')
-	sqlite
-		.prepare(
-			`INSERT INTO credential_local_read_settings (credential_id, org_id, enabled, updated_at) VALUES (?, ?, 1, ?)`,
-		)
-		.run(credentialId, src, now)
-	sqlite
-		.prepare(
-			`INSERT INTO credential_fill_placement_opt_ins (credential_id, query, path, body, source, updated_at)
-			 VALUES (?, 1, 0, 0, 'owner', ?)`,
-		)
-		.run(credentialId, now)
-	// Every source package has a published bundle and a needs closure.
-	for (const kodyId of ['alpha', 'beta', 'gamma']) {
-		insertArtifact(sqlite, { kodyId })
-	}
-	return { ...seeded, credentialId }
-}
-
-function idOf(sqlite: DatabaseSync, name: string) {
-	const row = sqlite
-		.prepare(`SELECT id FROM secret_entries WHERE name = ?`)
-		.get(name) as { id: string }
-	return row.id
-}
-
-function insertArtifact(
-	sqlite: DatabaseSync,
-	input: {
-		kodyId: string
-		code?: string
-		dependencies?: Array<Record<string, unknown>>
-		needs?: Array<unknown>
-		kind?: 'importable-module' | 'module'
-	},
-) {
-	const sourceId = `src-${input.kodyId}`
-	const kvKey = `kv-${input.kodyId}`
-	sqlite
-		.prepare(`DELETE FROM published_bundle_artifacts WHERE source_id = ?`)
-		.run(sourceId)
-	sqlite
-		.prepare(
-			`INSERT INTO published_bundle_artifacts (
-				id, user_id, source_id, published_commit, artifact_kind, entry_point,
-				kv_key, dependencies_json, created_at, updated_at
-			) VALUES (?, ?, ?, 'commit-1', ?, 'index.ts', ?, ?, ?, ?)`,
-		)
-		.run(
-			`artifact-${input.kodyId}`,
-			src,
-			sourceId,
-			input.kind ?? 'importable-module',
-			kvKey,
-			JSON.stringify(input.dependencies ?? []),
-			now,
-			new Date(Date.parse(now) + (artifactWrites += 1)).toISOString(),
-		)
-	kvValues.set(kvKey, input.code ?? 'export default () => 1')
-	kvValues.set(
-		buildPublishedCredentialNeedsKvKey({
-			sourceId,
-			publishedCommit: 'commit-1',
-		}),
-		JSON.stringify(input.needs ?? []),
-	)
-}
-
-const gammaDependency = {
-	sourceId: 'src-gamma',
-	publishedCommit: 'commit-1',
-	kodyId: 'gamma',
-	packageName: '@bradhave/gamma',
-	packageId: pkgC,
-}
-
-function declareExampleNeed(sqlite: DatabaseSync, kodyId: string) {
-	insertArtifact(sqlite, {
-		kodyId,
-		needs: [
-			{
-				key: 'example',
-				provider: 'example',
-				description: 'API.',
-				multiple: false,
-			},
-		],
-	})
-}
-
-async function transfer(input: {
-	db: D1Database
-	from: OwnerId
-	to: OwnerId
-	credentialIds: Array<string>
-	packageIds?: Array<string>
-	mode: 'dry-run' | 'apply'
-	expectedFingerprint?: string
-	nowMs?: () => number
-}) {
-	return await runOrgResourceTransfer({
-		db: input.db,
-		effects: createEffects({ db: input.db, calls: [], backups: [] }),
-		actorUserId: 'person-brad',
-		fromOrgId: input.from,
-		toOrgId: input.to,
-		mode: input.mode,
-		skipOrphans: false,
-		expectedFingerprint: input.expectedFingerprint,
-		scope: {
-			...packageTransferScope({
-				env: {
-					APP_DB: input.db,
-					BUNDLE_ARTIFACTS_KV: kv,
-					CREDENTIAL_USE_CACHE_KV: cacheKv,
-					...cryptoEnv,
-				} as unknown as Env,
-				baseUrl: 'https://kody.test',
-				packageIds: input.packageIds ?? [],
-				credentialIds: input.credentialIds,
-				transferId: `transfer-${crypto.randomUUID()}`,
-				nowMs: input.nowMs,
-			}),
-			freezeStorage: undefined,
-		},
-	})
-}
-
-function testEnv(db: D1Database) {
-	return {
-		APP_DB: db,
-		BUNDLE_ARTIFACTS_KV: kv,
-		CREDENTIAL_USE_CACHE_KV: cacheKv,
-		...cryptoEnv,
-	} as unknown as Env
-}
-
-async function scanUsage(input: {
-	db: D1Database
-	credentialIds: Array<string>
-	packageIds?: Array<string>
-	cursor?: string | null
-	budget?: Parameters<typeof scanCredentialSourceUsage>[0]['budget']
-	nowMs?: () => number
-}) {
-	return await scanCredentialSourceUsage({
-		env: testEnv(input.db),
-		from: { id: src, slug: 'bradhave' },
-		credentialIds: new Set(input.credentialIds),
-		packageIds: new Set(input.packageIds ?? []),
-		cursor: input.cursor ?? null,
-		budget: input.budget,
-		nowMs: input.nowMs,
-	})
-}
 
 function scopeOf(result: { summary: { scope?: Record<string, unknown> } }) {
 	return result.summary.scope as PackageTransferDetails
@@ -711,68 +486,6 @@ test('a large bundle with no credential use does not block transfer apply', asyn
 	expect(applied.outcome).toBe('applied')
 })
 
-test('republishing an import invalidates a legacy importer cache and apply digest', async () => {
-	const { sqlite, db, credentialId } = await seedCredential()
-	const artifact = { sourceId: 'src-beta', publishedCommit: 'commit-1' }
-	insertArtifact(sqlite, { kodyId: 'beta', dependencies: [gammaDependency] })
-	kvValues.delete(buildPublishedCredentialNeedsKvKey(artifact))
-	kvValues.set(
-		buildPublishedSourceSnapshotKvKey(artifact),
-		JSON.stringify({
-			version: 1,
-			...artifact,
-			manifestPath: 'package.json',
-			sourceRoot: '',
-			files: {
-				'package.json': JSON.stringify({
-					name: '@bradhave/beta',
-					exports: { '.': './index.ts' },
-					kody: { description: 'Example package.' },
-				}),
-				'index.ts': "export { default } from 'kody:@bradhave/gamma'",
-			},
-		}),
-	)
-	const args = {
-		env: testEnv(db),
-		from: { id: src, slug: 'bradhave' },
-		credentialIds: new Set([credentialId]),
-		packageIds: new Set([pkgA, pkgC]),
-		cursor: null,
-	}
-	const before = await scanCredentialSourceUsage(args)
-	expect(before.unknown).toEqual([])
-	expect(before.source_users).toEqual([])
-	expect((await scanCredentialSourceUsage(args)).cached).toBe(1)
-	sqlite.exec(
-		"UPDATE entity_sources SET published_commit = 'commit-2' WHERE id = 'src-gamma'",
-	)
-	kvValues.set(
-		buildPublishedCredentialNeedsKvKey({
-			sourceId: 'src-gamma',
-			publishedCommit: 'commit-2',
-		}),
-		JSON.stringify([
-			{
-				key: 'example',
-				provider: 'example',
-				description: 'API.',
-				multiple: false,
-			},
-		]),
-	)
-	const digests = await scanCredentialSourceUsage({
-		...args,
-		digestsOnly: true,
-	})
-	expect(digests.digests).not.toEqual(before.digests)
-	const after = await scanCredentialSourceUsage(args)
-	expect(after.cached).toBe(0)
-	expect(after.blockers.map((finding) => finding.code)).toContain(
-		'credential_used_in_source',
-	)
-})
-
 test('a package moving with its credential keeps its mapping and needs no reconnect', async () => {
 	const { sqlite, db, credentialId } = await seedCredential()
 	declareExampleNeed(sqlite, 'alpha')
@@ -1021,7 +734,7 @@ test('apply on a kentcdodds-sized org with production-slow reads uses the dry ru
 
 	// Nothing cached and reads at production speed: apply can't finish.
 	cacheValues.clear()
-	msPerRead = 150
+	setMsPerRead(150)
 	const uncached = await transfer({
 		db,
 		from: src,
@@ -1088,7 +801,7 @@ test('apply on a kentcdodds-sized org with production-slow reads uses the dry ru
 		)
 		.run(src, changed.id, now, now)
 	kvGets.length = 0
-	const startedAt = clockMs
+	const startedAt = slowClock()
 	const applied = await transfer({
 		db,
 		from: src,
@@ -1102,7 +815,9 @@ test('apply on a kentcdodds-sized org with production-slow reads uses the dry ru
 	expect(applied.applied).toBe(true)
 	expect(kvGets.length).toBeGreaterThan(0)
 	expect(kvGets.length).toBeLessThan(20)
-	expect(clockMs - startedAt).toBeLessThan(credentialTransferApplyScanBudgetMs)
+	expect(slowClock() - startedAt).toBeLessThan(
+		credentialTransferApplyScanBudgetMs,
+	)
 })
 
 test('apply refuses while credential use in a source package is unknown', async () => {
@@ -1251,254 +966,6 @@ test('an undeclared mapping neither blocks a credential transfer nor follows a m
 		mode: 'dry-run',
 	})
 	expect(scopeOf(plan).credentials).toEqual([])
-})
-
-test('publish prunes only undeclared mappings, at the serving commit, and audits once', async () => {
-	const { sqlite, db, credentialId } = await seedCredential()
-	declareExampleNeed(sqlite, 'beta')
-	for (const key of ['example', 'removed']) {
-		sqlite
-			.prepare(
-				`INSERT INTO credential_mappings (id, org_id, package_id, need_key, target, credential_ids_json, created_at, updated_at)
-				 VALUES (?, ?, ?, ?, 'org', ?, ?, ?)`,
-			)
-			.run(
-				`map-${key}`,
-				src,
-				pkgB,
-				key,
-				JSON.stringify([credentialId]),
-				now,
-				now,
-			)
-	}
-	const auditDb = createAuditTestDb()
-	const env = { ...testEnv(db), AUDIT_DB: auditDb }
-	const publishedCommit = 'commit-1'
-	kvValues.set(
-		buildPublishedSourceManifestSnapshotKvKey({
-			sourceId: 'src-beta',
-			publishedCommit,
-		}),
-		JSON.stringify({
-			version: 1,
-			sourceId: 'src-beta',
-			publishedCommit,
-			manifestContent: JSON.stringify({
-				name: '@bradhave/beta',
-				exports: { '.': './index.ts' },
-				kody: { description: 'Example package.' },
-			}),
-		}),
-	)
-	const source = {
-		id: 'src-beta',
-		user_id: src,
-		entity_id: pkgB,
-		entity_kind: 'package',
-	}
-	const readMappings = () =>
-		sqlite
-			.prepare('SELECT need_key FROM credential_mappings ORDER BY need_key')
-			.all()
-	expect(
-		await prunePublishedCredentialMappings({
-			env,
-			ownerId: src,
-			packageId: pkgB,
-			sourceId: source.id,
-			publishedCommit,
-			apply: false,
-			audit: null,
-		}),
-	).toEqual({ stale: 1, deleted: 0, unreadable: false })
-	sqlite
-		.prepare(
-			"UPDATE entity_sources SET serving_commit = 'old-commit' WHERE id = ?",
-		)
-		.run(source.id)
-	await pruneCredentialMappingsAfterPublish({
-		env,
-		source,
-		publishedCommit,
-		actorUserId: 'person-brad',
-	})
-	expect(readMappings()).toEqual([
-		{ need_key: 'example' },
-		{ need_key: 'removed' },
-	])
-	sqlite
-		.prepare('UPDATE entity_sources SET serving_commit = ? WHERE id = ?')
-		.run(publishedCommit, source.id)
-	for (let attempt = 0; attempt < 2; attempt += 1)
-		await pruneCredentialMappingsAfterPublish({
-			env,
-			source,
-			publishedCommit,
-			actorUserId: 'person-brad',
-		})
-	expect(readMappings()).toEqual([{ need_key: 'example' }])
-	const audit = await auditDb
-		.prepare('SELECT action, actor_user_id FROM org_audit_events')
-		.all()
-	expect(audit.results).toEqual([
-		{ action: 'credential.mapping.pruned', actor_user_id: 'person-brad' },
-	])
-})
-
-test('an older stored closure does not hide a live webhook mapping from transfer or pruning', async () => {
-	const { sqlite, db, credentialId } = await seedCredential()
-	const artifact = { sourceId: 'src-beta', publishedCommit: 'commit-1' }
-	kvValues.set(
-		buildPublishedSourceSnapshotKvKey(artifact),
-		JSON.stringify({
-			version: 1,
-			...artifact,
-			manifestPath: 'package.json',
-			sourceRoot: '',
-			files: {
-				'package.json': JSON.stringify({
-					name: '@bradhave/beta',
-					exports: { '.': './index.ts', './hook': './hook.ts' },
-					kody: {
-						description: 'Example package.',
-						webhooks: [
-							{
-								name: 'hook',
-								export: './hook',
-								verification: {
-									type: 'hmac-sha256',
-									header: 'x-signature',
-									secretName: 'example',
-									encoding: 'hex',
-								},
-							},
-						],
-					},
-				}),
-			},
-		}),
-	)
-	sqlite
-		.prepare(
-			`INSERT INTO credential_mappings (id, org_id, package_id, need_key, target, credential_ids_json, created_at, updated_at)
-		 VALUES ('map-hook', ?, ?, 'example', 'org', ?, ?, ?)`,
-		)
-		.run(src, pkgB, JSON.stringify([credentialId]), now, now)
-	expect(
-		(
-			await transfer({
-				db,
-				from: src,
-				to: dst,
-				mode: 'dry-run',
-				credentialIds: [credentialId],
-			})
-		).refusals.map((finding) => finding.code),
-	).toContain('credential_used_in_source')
-	expect(
-		await prunePublishedCredentialMappings({
-			env: testEnv(db),
-			ownerId: src,
-			packageId: pkgB,
-			...artifact,
-			apply: false,
-			audit: null,
-		}),
-	).toEqual({ stale: 0, deleted: 0, unreadable: false })
-	kvValues.delete(buildPublishedSourceSnapshotKvKey(artifact))
-	expect(
-		await prunePublishedCredentialMappings({
-			env: testEnv(db),
-			ownerId: src,
-			packageId: pkgB,
-			...artifact,
-			apply: false,
-			audit: null,
-		}),
-	).toEqual({ stale: 0, deleted: 0, unreadable: true })
-})
-
-test('stale mapping cleanup preserves an unreadable importer and returns the next page', async () => {
-	const { sqlite, db, credentialId } = await seedCredential()
-	const putManifest = (kodyId: string, imports?: string) => {
-		const identity = { sourceId: `src-${kodyId}`, publishedCommit: 'commit-1' }
-		const manifestContent = JSON.stringify({
-			name: `@bradhave/${kodyId}`,
-			exports: { '.': './index.ts' },
-			kody: { description: 'Example package.' },
-		})
-		if (imports) {
-			kvValues.delete(buildPublishedCredentialNeedsKvKey(identity))
-			kvValues.set(
-				buildPublishedSourceSnapshotKvKey(identity),
-				JSON.stringify({
-					version: 1,
-					...identity,
-					manifestPath: 'package.json',
-					sourceRoot: '',
-					files: { 'package.json': manifestContent, 'index.ts': imports },
-				}),
-			)
-		} else {
-			kvValues.set(
-				buildPublishedSourceManifestSnapshotKvKey(identity),
-				JSON.stringify({
-					version: 1,
-					...identity,
-					manifestContent,
-				}),
-			)
-		}
-	}
-	putManifest('beta', "export { default } from 'kody:@bradhave/gamma'")
-	kvValues.delete(
-		buildPublishedCredentialNeedsKvKey({
-			sourceId: 'src-gamma',
-			publishedCommit: 'commit-1',
-		}),
-	)
-	const map =
-		sqlite.prepare(`INSERT INTO credential_mappings (id, org_id, package_id, need_key, target, credential_ids_json, created_at, updated_at)
-		VALUES (?, ?, ?, 'removed', 'org', ?, ?, ?)`)
-	map.run('map-beta', src, pkgB, JSON.stringify([credentialId]), now, now)
-	for (let index = 0; index < 20; index += 1) {
-		const kodyId = `cleanup-${index}`
-		const id = addPackage(sqlite, kodyId, 'export default () => 1')
-		sqlite
-			.prepare('UPDATE entity_sources SET entity_id = ? WHERE id = ?')
-			.run(id, `src-${kodyId}`)
-		putManifest(kodyId)
-		map.run(`map-${kodyId}`, src, id, JSON.stringify([credentialId]), now, now)
-	}
-	const ctx = {
-		env: { ...testEnv(db), AUDIT_DB: createAuditTestDb() },
-		callerContext: createMcpCallerContext({
-			source: { kind: 'session' },
-			baseUrl: 'https://kody.test',
-			user: {
-				userId: personIdFromStored('person-brad'),
-				username: 'fixture',
-				email: 'fixture@example.test',
-				displayName: 'Fixture',
-				roles: ['admin'],
-			},
-		}),
-	}
-	const apply = (cursor?: string) =>
-		adminStaleCredentialMappingsCleanupCapability.handler(
-			{ org_id: src, apply: true, cursor },
-			ctx,
-		)
-	const first = await apply()
-	expect(first.next_cursor).not.toBeNull()
-	const second = await apply(first.next_cursor!)
-	expect(second.next_cursor).toBeNull()
-	expect(first.packages_unreadable + second.packages_unreadable).toBe(1)
-	expect(first.deleted_count + second.deleted_count).toBe(20)
-	expect(sqlite.prepare('SELECT id FROM credential_mappings').all()).toEqual([
-		{ id: 'map-beta' },
-	])
 })
 
 test('a person-only mapping still leaves other runs auto-resolving the secret', async () => {
@@ -1657,24 +1124,6 @@ async function startWorkflow(input: {
 	})
 }
 
-function addPackage(sqlite: DatabaseSync, kodyId: string, code: string) {
-	const id = crypto.randomUUID()
-	sqlite
-		.prepare(
-			`INSERT INTO saved_packages (id, user_id, name, kody_id, description, source_id)
-			 VALUES (?, ?, ?, ?, 'desc', ?)`,
-		)
-		.run(id, src, `@bradhave/${kodyId}`, kodyId, `src-${kodyId}`)
-	sqlite
-		.prepare(
-			`INSERT INTO entity_sources (id, user_id, entity_kind, entity_id, repo_id, published_commit, created_at, updated_at)
-			 VALUES (?, ?, 'package', ?, ?, 'commit-1', ?, ?)`,
-		)
-		.run(`src-${kodyId}`, src, kodyId, `repo-${kodyId}`, now, now)
-	insertArtifact(sqlite, { kodyId, code, dependencies: [] })
-	return id
-}
-
 test('the apply workflow scans a cold kentcdodds-sized org in durable pages past the old 40s cap, then moves', async () => {
 	const { sqlite, db, credentialId } = await seedCredential()
 	const staying = seedLargeOrg(sqlite, 240)
@@ -1686,7 +1135,7 @@ test('the apply workflow scans a cold kentcdodds-sized org in durable pages past
 		mode: 'dry-run',
 	})
 	cacheValues.clear()
-	msPerRead = 150
+	setMsPerRead(150)
 	const { names, outputs, step } = fakeStep()
 	const result = await startWorkflow({
 		db,
@@ -1701,7 +1150,7 @@ test('the apply workflow scans a cold kentcdodds-sized org in durable pages past
 	expect(result.scan.scanned).toBe(staying)
 	expect(result.scan.pages).toBeGreaterThan(1)
 	expect(result.scan.rechecked).toBe(0)
-	expect(clockMs).toBeGreaterThan(credentialTransferApplyScanBudgetMs)
+	expect(slowClock()).toBeGreaterThan(credentialTransferApplyScanBudgetMs)
 	expect(names[0]).toBe('plan')
 	expect(names.at(-1)).toBe('apply')
 	expect(names.filter((name) => name.startsWith('scan page '))).toHaveLength(
@@ -1778,8 +1227,8 @@ test('the apply workflow scans past one package too large for a page, with or wi
 		// Cold, at production read speed: the factory's bundles alone take
 		// longer than a page's time budget.
 		cacheValues.clear()
-		clockMs = 0
-		msPerRead = 150
+		resetClock()
+		setMsPerRead(150)
 		expect(313 * msPerRead).toBeGreaterThan(
 			packageTransferCredentialUseBudget.budgetMs,
 		)
@@ -1796,7 +1245,7 @@ test('the apply workflow scans past one package too large for a page, with or wi
 		expect(result.outcome).toBe('applied')
 		expect(result.scan.scanned).toBe(staying)
 		expect(outputs.join('\n')).toContain(factory)
-		msPerRead = 0
+		setMsPerRead(0)
 	}
 })
 
@@ -1804,7 +1253,7 @@ test('dry run pages move past a package too large for a page, and one past any r
 	const { sqlite, db, credentialId } = await seedCredential()
 	const staying = seedLargeOrg(sqlite, 60) + 1
 	const factory = addFactorySizedPackage(sqlite)
-	msPerRead = 150
+	setMsPerRead(150)
 	let cursor: string | null = null
 	let scanned = 0
 	do {
