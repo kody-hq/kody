@@ -518,3 +518,34 @@ test('origin bootstrap omits native platform classes instead of creating stray o
 		{ name: 'MCP_OBJECT', class_name: 'MCP' },
 	])
 })
+
+test('stripOriginCrossScriptClassBindings drops the platform-hosted transfer workflow', () => {
+	const config = {
+		env: {
+			production: {
+				workflows: [
+					{
+						binding: 'DYNAMIC_CALLABLE_WORKFLOWS',
+						name: 'kody-runtime-dynamic-callable-workflows',
+						class_name: 'DynamicCallableWorkflow',
+						script_name: productionRuntimeScriptName,
+					},
+					{
+						binding: 'ORG_TRANSFER_WORKFLOWS',
+						name: 'kody-platform-org-transfer',
+						class_name: 'OrgTransferApplyWorkflow',
+						script_name: productionPlatformScriptName,
+					},
+				],
+			},
+		},
+	}
+	stripOriginCrossScriptClassBindings(config)
+	expect(config.env.production.workflows).toEqual([
+		{
+			binding: 'DYNAMIC_CALLABLE_WORKFLOWS',
+			name: productionOriginBootstrapWorkflowName,
+			class_name: 'DynamicCallableWorkflow',
+		},
+	])
+})
