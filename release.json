@@ -1,0 +1,13 @@
+{
+	"commit": "53c377035e8c1e4e9322fd6da7ef01308251d428",
+	"versions": {
+		"platform": "dde79c1d-4a34-4f53-b1dc-057c116b0846",
+		"runtime": "2c826f84-e32d-4d6f-be48-496f0a9aa45a",
+		"origin": "8185ed13-1bd0-4983-92c6-0550bda85b8f"
+	},
+	"migrationHead": {
+		"packages/worker/migrations": "2440967c025a85a83e0357a0f162c5b80568acae:0375-data-backfill-progress.sql",
+		"packages/jobs-worker/migrations": "2913d019b7449cdf63e2faa0df50d506382fa59e:0008-retire-once-job-schedules.sql",
+		"packages/worker/audit-migrations": "97982b2104f12b77d2ae406d15b79f2b38423d8a:0004-legacy-credential-fill-usage.sql"
+	}
+}
