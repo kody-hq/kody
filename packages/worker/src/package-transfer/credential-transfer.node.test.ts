@@ -142,7 +142,7 @@ function insertArtifact(
 			`INSERT INTO published_bundle_artifacts (
 				id, user_id, source_id, published_commit, artifact_kind, entry_point,
 				kv_key, dependencies_json, created_at, updated_at
-			) VALUES (?, ?, ?, 'commit-1', 'module', 'index.ts', ?, ?, ?, ?)`,
+			) VALUES (?, ?, ?, 'commit-1', 'importable-module', 'index.ts', ?, ?, ?, ?)`,
 		)
 		.run(
 			`artifact-${input.kodyId}`,

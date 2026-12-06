@@ -314,6 +314,7 @@ export async function scanPackagesCredentialUse(input: {
 					`SELECT source_id, published_commit, kv_key, dependencies_json
 					 FROM published_bundle_artifacts
 					 WHERE source_id IN (SELECT value FROM json_each(?1))
+					   AND artifact_kind = 'importable-module'
 					 ORDER BY source_id, kv_key`,
 					JSON.stringify([
 						...new Set([...dependencyKeys.values()].map((d) => d.sourceId)),
@@ -509,10 +510,9 @@ export async function scanPackagesCredentialUse(input: {
 				}
 			}
 
+			// Retention keeps the serving commit's rows, so none means the
+			// package has no runtime entry points and runs no code.
 			const ownArtifacts = artifactsBySource.get(pkg.sourceId) ?? []
-			if (commit && ownArtifacts.length === 0) {
-				unknown.push('no serving bundle')
-			}
 			const dependencies = dependenciesBySource.get(pkg.sourceId)
 			if (dependencies === null) unknown.push('unreadable dependency graph')
 			const bundles: Array<{ kvKey: string; via: string | null }> =
