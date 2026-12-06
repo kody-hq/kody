@@ -46,8 +46,8 @@ test('prewarming a storage runner twice leaves its SQLite schema empty', async (
 	const stub = env.STORAGE_RUNNER.get(
 		env.STORAGE_RUNNER.idFromName(crypto.randomUUID()),
 	)
-	await stub.prewarm()
-	await stub.prewarm()
+	await stub.prewarm('run_prewarm')
+	await stub.prewarm('run_prewarm')
 	const schema = await runInDurableObject(stub, (_instance, state) =>
 		state.storage.sql
 			.exec("SELECT name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'")
@@ -355,6 +355,37 @@ test('limited set times the real StorageRunner RPC without changing the write re
 		withinLimit: true,
 		result: { ok: true, key: 'key' },
 	})
+})
+
+test('a limited write only sees a wake already received for its own run', async () => {
+	await ensureStorageRunnerTestSchema()
+	const userId = ownerIdFromStored('user-storage-wake-timing')
+	const storageId = createExecuteStorageId()
+	const runner = storageRunnerRpc({ env, userId, storageId })
+	const stub = env.STORAGE_RUNNER.get(
+		env.STORAGE_RUNNER.idFromName(
+			storageRunnerDurableObjectName(userId, storageId),
+		),
+	)
+	const runId = 'run_woken'
+	const write = async (id: string) => {
+		const timing: Array<{ name: string; durationMs: number }> = []
+		const { withinLimit } = await runner.setValueWithinLimit(
+			{ key: 'key', value: 'value', maxDatabaseBytes: 1_000_000 },
+			timing,
+			id,
+		)
+		expect(withinLimit).toBe(true)
+		return timing.filter(({ name }) => name.startsWith('storage_wake_'))
+	}
+	const notSeen = [{ name: 'storage_wake_seen', durationMs: 0 }]
+	expect(await write(runId)).toEqual(notSeen)
+	await stub.prewarm(runId)
+	expect(await write('run_other')).toEqual(notSeen)
+	expect(await write(runId)).toEqual([
+		{ name: 'storage_wake_seen', durationMs: 1 },
+		{ name: 'storage_wake_to_write', durationMs: expect.any(Number) },
+	])
 })
 
 test('in-write storage check rolls back SQL writes and keeps RETURNING rows', async () => {

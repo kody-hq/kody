@@ -291,7 +291,7 @@ test('hop recordings attribute time outside the session and inside storage dispa
 			new Response('', {
 				headers: {
 					'Server-Timing':
-						'auth;dur=30, lease;dur=20, lease_session;dur=4, operation;dur=40, dispatch;dur=36, storage_authority;dur=5, storage_limit;dur=7, storage_usage;dur=8, storage_usage_meter;dur=5, storage_usage_inventory;dur=6, storage_usage_probe;dur=2, storage_set_rpc;dur=11, storage_set_setup;dur=1, storage_set_to_do_entry;dur=7, storage_set_sqlite;dur=0, storage_set_post_write;dur=1, storage_inventory_sql;dur=0.125, storage_inventory_region;dur=0;desc="WNAM", storage_inventory_primary;dur=0, storage_inventory_rows_read;dur=7, storage_inventory_d1_retries;dur=1, storage_inventory_retries;dur=2, storage_inventory_backoff;dur=450',
+						'auth;dur=30, lease;dur=20, lease_session;dur=4, operation;dur=40, dispatch;dur=36, storage_authority;dur=5, storage_limit;dur=7, storage_usage;dur=8, storage_usage_meter;dur=5, storage_usage_inventory;dur=6, storage_usage_probe;dur=2, storage_set_rpc;dur=11, storage_set_setup;dur=1, storage_set_to_do_entry;dur=7, storage_set_sqlite;dur=0, storage_set_post_write;dur=1, storage_inventory_sql;dur=0.125, storage_inventory_region;dur=0;desc="WNAM", storage_inventory_primary;dur=0, storage_inventory_rows_read;dur=7, storage_inventory_d1_retries;dur=1, storage_inventory_retries;dur=2, storage_inventory_backoff;dur=450, storage_wake_seen;dur=1, storage_wake_to_write;dur=250',
 				},
 			}),
 	})
@@ -315,6 +315,8 @@ test('hop recordings attribute time outside the session and inside storage dispa
 	assert.equal(sample?.storageSetToDoEntryMs, 7)
 	assert.equal(sample?.storageSetSqliteMs, 0)
 	assert.equal(sample?.storageSetPostWriteMs, 1)
+	assert.equal(sample?.storageWakeSeenBeforeWrite, true)
+	assert.equal(sample?.storageWakeToWriteMs, 250)
 	assert.equal(sample?.storageInventorySqlMs, 0.125)
 	assert.equal(sample?.storageInventoryRegion, 'WNAM')
 	assert.equal(sample?.storageInventoryPrimary, false)

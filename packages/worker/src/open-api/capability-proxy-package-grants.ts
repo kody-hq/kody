@@ -177,6 +177,7 @@ export async function createCapabilityProxyPackageHostTools(input: {
 	callerContext: McpCallerContext
 	waitUntil?: (promise: Promise<unknown>) => void
 	serverTiming?: Array<ServerTimingEntry>
+	executionContextRunId?: string
 }): Promise<AdditionalKodyTools> {
 	const orgUserId = ownerIdFromCaller(input.callerContext)
 	if (!orgUserId) return {}
@@ -210,6 +211,7 @@ export async function createCapabilityProxyPackageHostTools(input: {
 					// passes the owner-only check (same as a hosted bound call).
 					runPackageId: authorized.packageId,
 					serverTiming: input.serverTiming,
+					executionContextRunId: input.executionContextRunId,
 				}),
 				grantedPackageIds: authorized.grantedPackageIds,
 			}
