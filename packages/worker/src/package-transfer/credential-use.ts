@@ -20,10 +20,7 @@ import {
 } from '@kody-internal/shared/with-deadline.ts'
 import { mapWithConcurrency } from '#worker/concurrency.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
-import {
-	liveUsableCredentials,
-	type UsableCredential,
-} from '#worker/credentials/credential-candidates.ts'
+import type { UsableCredential } from '#worker/credentials/credential-candidates.ts'
 import {
 	savedCredentialNeeds,
 	type SavedCredentialNeed,
@@ -31,6 +28,7 @@ import {
 import { parseCredentialMappingIds } from '#worker/credentials/credential-mappings.ts'
 import { resolveDeclaredCredentialNeed } from '#worker/credentials/resolve-declared-credential-need.ts'
 import { createCredentialBundleScanner } from './credential-bundle-scan.ts'
+import { readCredentialCallerScopes } from './credential-caller-scopes.ts'
 import { readCredentialNeedsForScan } from './credential-needs-for-scan.ts'
 
 /** Reads one call makes at most (bundles plus closures), and its time cap. */
@@ -158,7 +156,7 @@ async function rows<T>(
  * Bump when the scanner's logic changes: every cached result keyed under the
  * old version stops matching.
  */
-export const credentialUseScannerVersion = 10
+export const credentialUseScannerVersion = 11
 export const credentialUseCacheTtlSeconds = 86_400
 
 async function sha256Hex(text: string) {
@@ -481,6 +479,13 @@ export async function scanPackagesCredentialUse(input: {
 	const publishedSourcesDigest = await sha256Hex(
 		JSON.stringify(publishedSources),
 	)
+	const callerScopes = await readCredentialCallerScopes({
+		env: input.env,
+		ownerId: input.ownerId,
+		packageIds: input.packages.map((pkg) => pkg.id),
+		concurrency: budget.concurrency,
+		timeoutMs: budget.budgetMs,
+	})
 	const cacheKeyFor = async (pkg: CredentialUsePackage) => {
 		const dependencies = dependenciesBySource.get(pkg.sourceId)
 		return `credential-use:v${credentialUseScannerVersion}:${await sha256Hex(
@@ -528,6 +533,7 @@ export async function scanPackagesCredentialUse(input: {
 					key.expired,
 				]),
 				credentials: credentialsDigest,
+				callerScopes: callerScopes ? (callerScopes.get(pkg.id) ?? []) : null,
 			}),
 		)}`
 	}
@@ -612,7 +618,6 @@ export async function scanPackagesCredentialUse(input: {
 
 			const commit = servingCommit.get(pkg.sourceId)
 			const ownKeys = packageKeys.get(pkg.id) ?? []
-			const usable = liveUsableCredentials([...input.credentials, ...ownKeys])
 			let needs: Array<SavedCredentialNeed> | null = null
 			if (!commit) {
 				unknown.push('not published')
@@ -645,6 +650,10 @@ export async function scanPackagesCredentialUse(input: {
 				} else {
 					for (const need of needs) {
 						if (need.supplier === 'executor') continue
+						if (!callerScopes) {
+							unknown.push('credential caller scopes could not be enumerated')
+							break
+						}
 						const layers = ownMappings.filter(
 							(row) => row.need_key === need.key,
 						)
@@ -660,51 +669,45 @@ export async function scanPackagesCredentialUse(input: {
 									parseCredentialMappingIds(row.credential_ids_json),
 								]),
 						)
-						const overrides = layers.filter(
-							(row) => row.target === 'enablement',
+						const overrides = new Map(
+							layers
+								.filter((row) => row.target === 'enablement')
+								.map((row) => [
+									row.enablement_id,
+									parseCredentialMappingIds(row.credential_ids_json),
+								]),
 						)
-						// Scan the default run and the runs covered by each scoped override.
 						const resolvedUses = new Map<string, PackageCredentialUseEntry>()
-						for (const scope of [
-							{},
-							...[...personDefaults.values()].map((mine) => ({ mine })),
-							...overrides.map((row) => ({
-								mine: personDefaults.get(row.person_user_id),
-								trigger: parseCredentialMappingIds(row.credential_ids_json),
-							})),
-						]) {
-							const mappings = { org, ...scope }
-							const resolve = (candidates: ReadonlyArray<UsableCredential>) => {
-								const resolution = resolveDeclaredCredentialNeed(
-									need,
-									candidates,
-									mappings,
-								)
-								const credentials =
-									resolution.mapping?.status === 'ready'
-										? resolution.mapping.credentials
+						for (const scope of callerScopes.get(pkg.id) ?? []) {
+							const resolution = resolveDeclaredCredentialNeed(
+								need,
+								scope.credentials,
+								{
+									org,
+									mine: personDefaults.get(scope.personId),
+									trigger: scope.enablementId
+										? overrides.get(scope.enablementId)
+										: null,
+								},
+							)
+							const credentials =
+								resolution.mapping?.status === 'ready'
+									? resolution.mapping.credentials
+									: resolution.auto?.status === 'ambiguous'
+										? resolution.auto.candidates
 										: resolution.auto?.autoPick
 											? [resolution.auto.autoPick]
 											: []
-								for (const credential of credentials) {
-									if (!resolution.mapping && resolvedUses.has(credential.id))
-										continue
-									resolvedUses.set(credential.id, {
-										credential_id: credential.id,
-										credential: credential.name,
-										via: need.from ?? null,
-										how: resolution.mapping ? 'mapping' : 'auto',
-										ref: need.key,
-									})
-								}
-								return resolution
-							}
-							const full = resolve(usable)
-							// A caller may see only one credential. This can break a tie or
-							// fall through a mapping whose credentials that caller can't use.
-							// Trigger overrides require all their picks and never fall through.
-							if (usable.length > 1 && full.mapping?.source !== 'trigger') {
-								for (const credential of usable) resolve([credential])
+							for (const credential of credentials) {
+								if (!resolution.mapping && resolvedUses.has(credential.id))
+									continue
+								resolvedUses.set(credential.id, {
+									credential_id: credential.id,
+									credential: credential.name,
+									via: need.from ?? null,
+									how: resolution.mapping ? 'mapping' : 'auto',
+									ref: need.key,
+								})
 							}
 						}
 						for (const use of resolvedUses.values()) add(use)

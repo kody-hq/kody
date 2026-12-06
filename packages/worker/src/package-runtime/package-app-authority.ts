@@ -149,7 +149,7 @@ export async function loadPackageAppRunsAs(input: {
 }): Promise<PackageAppRunsAs> {
 	return await runsAsCache.getOrCreate({
 		cacheKey: cacheKey(input.scope),
-		create: () => resolveRunsAs(input.env.APP_DB, input.scope),
+		create: () => readPackageAppRunsAs(input.env.APP_DB, input.scope),
 	})
 }
 
@@ -172,7 +172,7 @@ export function prewarmPackageAppRunsAs(input: {
 	})
 }
 
-async function resolveRunsAs(
+export async function readPackageAppRunsAs(
 	db: D1Database,
 	scope: PackageAppAuthorityScope,
 ): Promise<PackageAppRunsAs> {

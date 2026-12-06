@@ -74,6 +74,14 @@ test.each([
 	async ({ target, ids, directKind }) => {
 		const { sqlite, db, credentialId } = await seedCredential()
 		declareExampleNeed(sqlite, 'beta')
+		if (target === 'enablement')
+			sqlite.exec(`
+				INSERT INTO enablements (
+					id, org_id, package_id, trigger_kind, trigger_name, instance_id,
+					enabler_user_id, origin, enabled_at, updated_at
+				) VALUES ('enablement-fixture', '${src}', '${pkgB}', 'cron',
+					'fixture', 'fixture', 'person-brad', 'enabled', '${now}', '${now}');
+			`)
 		if (target) {
 			sqlite
 				.prepare(
@@ -86,7 +94,7 @@ test.each([
 					src,
 					pkgB,
 					target,
-					target === 'org' ? '' : 'person-fixture',
+					target === 'org' ? '' : 'person-brad',
 					target === 'enablement' ? 'enablement-fixture' : '',
 					JSON.stringify(
 						ids === 'none' ? [] : [ids === 'moved' ? credentialId : 'missing'],
@@ -157,6 +165,13 @@ test('the scan counts provider picks that differ by caller scope', async () => {
 		VALUES ('fixture-member', 'member@example.test', 'x', 'person-fixture', '${dst}');
 		INSERT INTO org_memberships (org_id, user_id, role, created_at)
 		VALUES ('${src}', 'person-fixture', 'member', '${now}');
+		INSERT INTO grants (
+			id, org_id, resource_type, resource_id, subject_type, subject_id,
+			created_by_user_id, created_at, updated_at
+		) VALUES ('fixture-package', '${src}', 'package', '${pkgB}', 'user',
+			'person-fixture', 'person-brad', '${now}', '${now}');
+		INSERT INTO grant_permissions (grant_id, permission)
+		VALUES ('fixture-package', 'package:execute');
 		INSERT INTO secret_buckets (id, user_id, scope, binding_key)
 		VALUES ('fixture-personal', '${dst}', 'user', '');
 		INSERT INTO secret_entries (bucket_id, name, encrypted_value, provider)
@@ -203,6 +218,30 @@ test('the scan counts provider picks that differ by caller scope', async () => {
 	expect(scan.source_users).toEqual([
 		{ credential: 'API_KEY', kind: 'code', subject: '@bradhave/beta' },
 	])
+})
+
+test('a visible org mapping prevents an unmapped provider match in every caller pool', async () => {
+	const { sqlite, db, credentialId } = await seedCredential()
+	declareExampleNeed(sqlite, 'beta')
+	sqlite.exec(`
+		INSERT INTO secret_entries (bucket_id, name, encrypted_value, provider)
+		SELECT bucket_id, 'MAPPED_KEY', encrypted_value, provider
+		FROM secret_entries WHERE id = '${credentialId}';
+		INSERT INTO credential_mappings (id, org_id, package_id, need_key, target,
+			credential_ids_json, created_at, updated_at)
+		SELECT 'fixture-mapping', '${src}', '${pkgB}', 'example', 'org',
+			json_array(id), '${now}', '${now}'
+		FROM secret_entries WHERE name = 'MAPPED_KEY';
+	`)
+	const scan = await scanCredentialSourceUsage({
+		env: testEnv(db),
+		from: { id: src, slug: 'source-fixture' },
+		credentialIds: new Set([credentialId]),
+		packageIds: new Set([pkgA, pkgC]),
+		cursor: null,
+	})
+	expect(scan.unknown).toEqual([])
+	expect(scan.source_users).toEqual([])
 })
 
 test('a legacy importer resolves a republished dependency without its old nested pins', async () => {
