@@ -1,9 +1,12 @@
 import { chromium, type Browser } from 'playwright'
 import { expect, test, vi } from 'vitest'
+import type { RehearsalSession } from './kody-session.ts'
 import {
+	approveSecretHost,
 	assertNotSeeded,
 	classifyRehearsalSeed,
 	completePasswordSetup,
+	connectMockIntegration,
 	rehearsalSeedEmails,
 	rehearsalSeedStatus,
 } from './seed.ts'
@@ -109,6 +112,73 @@ test('completePasswordSetup submits the website form and waits for confirmation'
 		await expect(completePasswordSetup(input)).rejects.toThrow(
 			'The rehearsal password setup form did not confirm the new password.',
 		)
+		expect(browser.close).toHaveBeenCalledTimes(2)
+	} finally {
+		launch.mockRestore()
+	}
+})
+
+test('seed host approval and mock OAuth use the signed-in website flows', async () => {
+	const click = vi.fn()
+	const fill = vi.fn()
+	const waitFor = vi.fn()
+	const page = {
+		goto: vi.fn<(url: string) => Promise<void>>(),
+		getByTestId: vi.fn(() => ({ click })),
+		getByRole: vi.fn(() => ({ click, isVisible: vi.fn(() => false), waitFor })),
+		getByText: vi.fn(() => ({ waitFor })),
+		locator: vi.fn(() => ({ fill, waitFor })),
+	}
+	const context = { addCookies: vi.fn(), newPage: vi.fn(() => page) }
+	const browser = { newContext: vi.fn(() => context), close: vi.fn() }
+	const launch = vi
+		.spyOn(chromium, 'launch')
+		.mockResolvedValue(browser as unknown as Browser)
+	const session = {
+		cookieHeader: 'kody_session=test-cookie',
+	} as RehearsalSession
+	const app = 'https://preview.example.com'
+	const mockCloudflare = 'https://mock.example.com'
+	try {
+		await approveSecretHost(session, {
+			origin: app,
+			orgSlug: 'test-org',
+			name: 'test-key',
+			host: 'mock.example.com',
+			packageId: 'test-package',
+		})
+		const hostLink = new URL(page.goto.mock.calls[0]?.[0] ?? '')
+		expect(hostLink.pathname).toBe('/@test-org/-/connect/secrets')
+		expect(hostLink.searchParams.get('scope')).toBe('package')
+		expect(hostLink.searchParams.get('packageId')).toBe('test-package')
+		expect(hostLink.searchParams.get('hosts')).toBe('mock.example.com')
+		expect(context.addCookies).toHaveBeenCalledWith([
+			expect.objectContaining({ domain: 'preview.example.com', secure: true }),
+		])
+		expect(page.getByTestId).toHaveBeenCalledWith(
+			'connect-secrets-placement-approve',
+		)
+		expect(page.getByRole).toHaveBeenCalledWith('heading', {
+			name: 'Placement allowed',
+			exact: true,
+		})
+		expect(click).toHaveBeenCalledOnce()
+
+		await connectMockIntegration(session, { app, api: app, mockCloudflare })
+		const oauthLink = new URL(page.goto.mock.calls[1]?.[0] ?? '')
+		expect(oauthLink.pathname).toBe('/connect/oauth')
+		expect(oauthLink.searchParams.get('tokenUrl')).toBe(
+			mockCloudflare + '/__mocks/rehearsal/oauth/token',
+		)
+		expect(oauthLink.searchParams.get('scopes')).toBe('rehearsal.read')
+		expect(page.getByRole).toHaveBeenCalledWith('button', {
+			name: 'Continue to rehearsal-mock',
+		})
+		expect(page.getByText).toHaveBeenCalledWith("You're connected.", {
+			exact: true,
+		})
+		expect(fill).toHaveBeenCalledTimes(2)
+		expect(click).toHaveBeenCalledTimes(3)
 		expect(browser.close).toHaveBeenCalledTimes(2)
 	} finally {
 		launch.mockRestore()

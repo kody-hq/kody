@@ -145,20 +145,3 @@ export async function openRehearsalSession(
 		},
 	}
 }
-
-/** Fail loudly unless a session JSON request returned 2xx with `ok !== false`. */
-export async function requestOk(
-	session: RehearsalSession,
-	path: string,
-	init?: { method?: string; body?: unknown },
-) {
-	const result = await session.request(path, init)
-	const okFlag =
-		result.body && typeof result.body === 'object'
-			? (result.body as { ok?: unknown }).ok
-			: undefined
-	if (result.status < 200 || result.status >= 300 || okFlag === false) {
-		throw new Error(describeFailure(path, result))
-	}
-	return result.body
-}
