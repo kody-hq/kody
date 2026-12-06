@@ -31,6 +31,7 @@ import {
 	revertEntitySourcePublishedCommitTo,
 } from './entity-sources.ts'
 import { PublishSupersededError } from './publish-superseded-error.ts'
+import { pruneCredentialMappingsAfterPublish } from './prune-published-credential-mappings.ts'
 import { runAuthoringPublishChecks } from './authoring-publish-checks.ts'
 import type { PublishPhaseTimings } from './publish-phase-timing.ts'
 import type { EntitySourceRow, RepoExternalPublishResult } from './types.ts'
@@ -268,6 +269,14 @@ export async function finalizePublishedEntitySource(
 			})
 		}
 		throw projectionError
+	}
+	if (wrotePublishedSnapshot) {
+		await pruneCredentialMappingsAfterPublish({
+			env: input.env,
+			source: input.source,
+			publishedCommit: input.publishedCommit,
+			actorUserId: input.actorUserId,
+		})
 	}
 	const listingBaseUrl = input.baseUrl ?? getAppBaseUrl({ env: input.env })
 	// Best-effort: an active community listing must follow the runtime pin.

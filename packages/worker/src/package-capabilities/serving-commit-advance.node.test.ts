@@ -58,6 +58,15 @@ function jobRowCommits() {
 
 vi.mock('#worker/jobs/service.ts', () => jobs)
 
+const credentialPruning = vi.hoisted(() => ({
+	pruneCredentialMappingsAfterPublish: vi.fn(async (_input: unknown) => {}),
+}))
+
+vi.mock(
+	'#worker/repo/prune-published-credential-mappings.ts',
+	() => credentialPruning,
+)
+
 const ownerNotice = vi.hoisted(() => ({
 	notifyOwnersOfHeldPublish: vi.fn(async (_input: unknown) => ({
 		recipients: 1,
@@ -137,6 +146,7 @@ const mailCredential: CapabilitySetEntry = {
 }
 
 beforeEach(() => {
+	credentialPruning.pruneCredentialMappingsAfterPublish.mockClear()
 	compute.entriesByCommit.clear()
 	compute.onCompute = undefined
 	projection.refreshSavedPackageProjection.mockClear()
@@ -395,6 +405,9 @@ test('a wider republish holds everyone on the approved version until it is appro
 	).resolves.toBe(false)
 	// Members, the owner and visitors all keep commit-a.
 	await site.expectEveryoneOn('commit-a')
+	expect(
+		credentialPruning.pruneCredentialMappingsAfterPublish,
+	).not.toHaveBeenCalled()
 	expect(site.heldCommit()).toBe('commit-b')
 	expect(site.approvalCommits()).toEqual(['commit-a'])
 	// Jobs, subscriptions and skills settle back to the commit everyone runs.
@@ -425,6 +438,14 @@ test('a wider republish holds everyone on the approved version until it is appro
 	projection.refreshSavedPackageProjection.mockClear()
 	await site.approveLive()
 	await site.expectEveryoneOn('commit-b')
+	expect(
+		credentialPruning.pruneCredentialMappingsAfterPublish,
+	).toHaveBeenCalledWith(
+		expect.objectContaining({
+			publishedCommit: 'commit-b',
+			actorUserId: 'person-owner',
+		}),
+	)
 	expect(site.heldCommit()).toBeNull()
 	expect(projection.refreshSavedPackageProjection).toHaveBeenCalledTimes(1)
 	// Jobs switch with the code, enabled as the approver.

@@ -40424,6 +40424,96 @@ export const capabilityManifest = {
 					"outputTypeDefinition": "type AdminCredentialTransferOutput = {\n\tmode: \"dry-run\" | \"apply\"\n\toutcome: \"planned\" | \"started\" | \"refused\" | \"failed\" | \"applied\"\n\tapplied: boolean\n\tfingerprint: string\n\tfrom: {\n\tid: string\n\tslug: string\n}\n\tto: {\n\tid: string\n\tslug: string\n}\n\tcounts: Record<string, number>\n\tpackages: Array<{\n\tid: string\n\tfrom_name: string\n\tto_name: string\n}>\n\trepos: Array<string>\n\tsecrets: Array<{\n\tscope: string\n\tbinding: string\n\tname: string\n}>\n\tintegrations: Array<string>\n\toauth_apps: Array<string>\n\tmcp_servers: Array<{\n\tid: string\n\tname: string\n}>\n\twebhooks: Array<{\n\tpackage: string\n\tname: string\n\turl_changed: true\n\told_path_prefix: string\n\tnew_path_prefix: string\n\tmanage_path: string\n}>\n\tenablements: Array<{\n\tpackage: string\n\ttrigger_kind: string\n\ttrigger_name: string\n\tstate: string\n\tenabler_user_id: string\n\tenabler_is_target_member: boolean\n}>\n\tjobs: Array<{\n\tid: string\n\tname: string\n\tpackage: string\n\tschedule: string\n}>\n\tstorages: Array<{\n\tstorage_id: string\n\tkind: string\n}>\n\torphans: Array<{\n\ttable: string\n\tkey: string\n\treason: string\n}>\n\tclashes: Array<{\n\tcode: \"target_row_exists\" | \"target_bucket_deleted_not_purged\" | \"target_entry_exists\" | \"target_mcp_instructions_exist\" | \"target_hub_has_mcp_server\" | \"target_storage_not_empty\" | \"source_hub_missing_mcp_server\" | \"integration_oauth_app_not_live\" | \"enabler_not_target_member\" | \"grant_names_source_subjects\" | \"personal_credential_granted_to_org\" | \"package_app_host_label_too_long\" | \"package_not_in_source\" | \"old_org_importer\" | \"old_org_source_reference\" | \"event_edge_broken\" | \"webhook_signing_secret_missing\" | \"credential_not_in_source\" | \"credential_not_movable\" | \"connection_refresh_in_progress\" | \"credential_used_in_source\" | \"credential_mapping_exists\" | \"credential_mapping_partial\" | \"orphans_present\" | \"plan_drifted\" | \"actor_not_authorized\" | \"package_source_missing\" | \"job_source_missing\" | \"creator_grant_dropped\" | \"profile_grant_dropped\" | \"credential_reconnect_needed\" | \"package_secret_not_moved\" | \"redirect_ended\" | \"package_app_host_changed\" | \"internet_visibility_cleared\" | \"package_manifest_scope_stale\" | \"credential_stays_behind\" | \"credential_use_unknown\" | \"credential_use_unscanned\" | \"credential_maybe_used_in_source\" | \"credential_setting_reset\" | \"credential_paused_enablement\" | \"post_commit_step_failed\"\n\tmessage: string\n\ttable?: string\n\tsubject?: string\n\tdetails?: {\n\tprofile_name: string | null\n\tacting_person: string | null\n\tapp_profile: boolean\n\tpermissions: Array<string>\n\texpires_at: string | null\n\tprofile_expires_at: string | null\n\tresource_name: string\n}\n}>\n\tblockers: Array<{\n\tcode: \"target_row_exists\" | \"target_bucket_deleted_not_purged\" | \"target_entry_exists\" | \"target_mcp_instructions_exist\" | \"target_hub_has_mcp_server\" | \"target_storage_not_empty\" | \"source_hub_missing_mcp_server\" | \"integration_oauth_app_not_live\" | \"enabler_not_target_member\" | \"grant_names_source_subjects\" | \"personal_credential_granted_to_org\" | \"package_app_host_label_too_long\" | \"package_not_in_source\" | \"old_org_importer\" | \"old_org_source_reference\" | \"event_edge_broken\" | \"webhook_signing_secret_missing\" | \"credential_not_in_source\" | \"credential_not_movable\" | \"connection_refresh_in_progress\" | \"credential_used_in_source\" | \"credential_mapping_exists\" | \"credential_mapping_partial\" | \"orphans_present\" | \"plan_drifted\" | \"actor_not_authorized\" | \"package_source_missing\" | \"job_source_missing\" | \"creator_grant_dropped\" | \"profile_grant_dropped\" | \"credential_reconnect_needed\" | \"package_secret_not_moved\" | \"redirect_ended\" | \"package_app_host_changed\" | \"internet_visibility_cleared\" | \"package_manifest_scope_stale\" | \"credential_stays_behind\" | \"credential_use_unknown\" | \"credential_use_unscanned\" | \"credential_maybe_used_in_source\" | \"credential_setting_reset\" | \"credential_paused_enablement\" | \"post_commit_step_failed\"\n\tmessage: string\n\ttable?: string\n\tsubject?: string\n\tdetails?: {\n\tprofile_name: string | null\n\tacting_person: string | null\n\tapp_profile: boolean\n\tpermissions: Array<string>\n\texpires_at: string | null\n\tprofile_expires_at: string | null\n\tresource_name: string\n}\n}>\n\twarnings: Array<{\n\tcode: \"target_row_exists\" | \"target_bucket_deleted_not_purged\" | \"target_entry_exists\" | \"target_mcp_instructions_exist\" | \"target_hub_has_mcp_server\" | \"target_storage_not_empty\" | \"source_hub_missing_mcp_server\" | \"integration_oauth_app_not_live\" | \"enabler_not_target_member\" | \"grant_names_source_subjects\" | \"personal_credential_granted_to_org\" | \"package_app_host_label_too_long\" | \"package_not_in_source\" | \"old_org_importer\" | \"old_org_source_reference\" | \"event_edge_broken\" | \"webhook_signing_secret_missing\" | \"credential_not_in_source\" | \"credential_not_movable\" | \"connection_refresh_in_progress\" | \"credential_used_in_source\" | \"credential_mapping_exists\" | \"credential_mapping_partial\" | \"orphans_present\" | \"plan_drifted\" | \"actor_not_authorized\" | \"package_source_missing\" | \"job_source_missing\" | \"creator_grant_dropped\" | \"profile_grant_dropped\" | \"credential_reconnect_needed\" | \"package_secret_not_moved\" | \"redirect_ended\" | \"package_app_host_changed\" | \"internet_visibility_cleared\" | \"package_manifest_scope_stale\" | \"credential_stays_behind\" | \"credential_use_unknown\" | \"credential_use_unscanned\" | \"credential_maybe_used_in_source\" | \"credential_setting_reset\" | \"credential_paused_enablement\" | \"post_commit_step_failed\"\n\tmessage: string\n\ttable?: string\n\tsubject?: string\n\tdetails?: {\n\tprofile_name: string | null\n\tacting_person: string | null\n\tapp_profile: boolean\n\tpermissions: Array<string>\n\texpires_at: string | null\n\tprofile_expires_at: string | null\n\tresource_name: string\n}\n}>\n\tkept: {\n\tmemories: {\n\tcount: number\n\tnote: \"Memories are personal and stay with their owner; they are not moved.\"\n}\n}\n\trefusals: Array<{\n\tcode: \"target_row_exists\" | \"target_bucket_deleted_not_purged\" | \"target_entry_exists\" | \"target_mcp_instructions_exist\" | \"target_hub_has_mcp_server\" | \"target_storage_not_empty\" | \"source_hub_missing_mcp_server\" | \"integration_oauth_app_not_live\" | \"enabler_not_target_member\" | \"grant_names_source_subjects\" | \"personal_credential_granted_to_org\" | \"package_app_host_label_too_long\" | \"package_not_in_source\" | \"old_org_importer\" | \"old_org_source_reference\" | \"event_edge_broken\" | \"webhook_signing_secret_missing\" | \"credential_not_in_source\" | \"credential_not_movable\" | \"connection_refresh_in_progress\" | \"credential_used_in_source\" | \"credential_mapping_exists\" | \"credential_mapping_partial\" | \"orphans_present\" | \"plan_drifted\" | \"actor_not_authorized\" | \"package_source_missing\" | \"job_source_missing\" | \"creator_grant_dropped\" | \"profile_grant_dropped\" | \"credential_reconnect_needed\" | \"package_secret_not_moved\" | \"redirect_ended\" | \"package_app_host_changed\" | \"internet_visibility_cleared\" | \"package_manifest_scope_stale\" | \"credential_stays_behind\" | \"credential_use_unknown\" | \"credential_use_unscanned\" | \"credential_maybe_used_in_source\" | \"credential_setting_reset\" | \"credential_paused_enablement\" | \"post_commit_step_failed\"\n\tmessage: string\n\ttable?: string\n\tsubject?: string\n\tdetails?: {\n\tprofile_name: string | null\n\tacting_person: string | null\n\tapp_profile: boolean\n\tpermissions: Array<string>\n\texpires_at: string | null\n\tprofile_expires_at: string | null\n\tresource_name: string\n}\n}>\n\tfailure: {\n\tcommitted: false\n\tfailed_step: \"reseal\" | \"backup\" | \"logo_copy\" | \"storage_copy\" | \"mcp_import\" | \"jobs_transfer\" | \"commit\"\n\tfailed_undo?: Array<string>\n\tbackup_key: string | null\n\tmessage: string\n} | null\n\tbackup_key: string | null\n\tstorage_copies: Array<{\n\tstorage_id: string\n\tkv_entries: number\n\tsql_rows: Record<string, number>\n}>\n\tleftovers: Record<string, number>\n\tpost_commit_warnings: Array<{\n\tcode: \"target_row_exists\" | \"target_bucket_deleted_not_purged\" | \"target_entry_exists\" | \"target_mcp_instructions_exist\" | \"target_hub_has_mcp_server\" | \"target_storage_not_empty\" | \"source_hub_missing_mcp_server\" | \"integration_oauth_app_not_live\" | \"enabler_not_target_member\" | \"grant_names_source_subjects\" | \"personal_credential_granted_to_org\" | \"package_app_host_label_too_long\" | \"package_not_in_source\" | \"old_org_importer\" | \"old_org_source_reference\" | \"event_edge_broken\" | \"webhook_signing_secret_missing\" | \"credential_not_in_source\" | \"credential_not_movable\" | \"connection_refresh_in_progress\" | \"credential_used_in_source\" | \"credential_mapping_exists\" | \"credential_mapping_partial\" | \"orphans_present\" | \"plan_drifted\" | \"actor_not_authorized\" | \"package_source_missing\" | \"job_source_missing\" | \"creator_grant_dropped\" | \"profile_grant_dropped\" | \"credential_reconnect_needed\" | \"package_secret_not_moved\" | \"redirect_ended\" | \"package_app_host_changed\" | \"internet_visibility_cleared\" | \"package_manifest_scope_stale\" | \"credential_stays_behind\" | \"credential_use_unknown\" | \"credential_use_unscanned\" | \"credential_maybe_used_in_source\" | \"credential_setting_reset\" | \"credential_paused_enablement\" | \"post_commit_step_failed\"\n\tmessage: string\n\ttable?: string\n\tsubject?: string\n\tdetails?: {\n\tprofile_name: string | null\n\tacting_person: string | null\n\tapp_profile: boolean\n\tpermissions: Array<string>\n\texpires_at: string | null\n\tprofile_expires_at: string | null\n\tresource_name: string\n}\n}>\n\tmcp_connections: Array<{\n\tid: string\n\tname: string\n\tsource_removed: boolean\n\tstate: string | null\n\tneeds_authorization: boolean\n\tauthorize_url: string | null\n}>\n\tscope: {\n\ttransfer: \"packages\"\n\tpackage_ids: Array<string>\n\tredirects_added: Array<{\n\told_owner_id: string\n\told_slug: string\n\tpackage_id: string\n}>\n\tredirects_restored: Array<{\n\told_owner_id: string\n\told_slug: string\n\tpackage_id: string\n}>\n\tredirects_ended: Array<{\n\told_owner_id: string\n\told_slug: string\n\tpackage_id: string\n}>\n\tpackage_secrets: Array<{\n\tpackage: string\n\tname: string\n\tset_url: string\n}>\n\tcredentials: Array<{\n\tpackage: string\n\tneed: string\n\tconnect_url: string\n}>\n\tapp_hosts: Array<{\n\tpackage: string\n\told_label: string\n\tnew_label: string\n}>\n\tfollows: Array<{\n\tpackage: string\n\tcount: number\n}>\n\tforks: number\n\twebhooks_kept: Array<{\n\tpackage: string\n\tname: string\n\told_path_prefix: string\n}>\n\t/** dry-run only, outside the fingerprint: credentials each moved package uses in the source: stored mappings, needs that auto-resolve, and {{secret:name}} in its own or any imported package code (the whole recorded import graph; `via` names the import). status unknown means it could not be read, not that it uses none. */\n\tcredential_use?: Array<{\n\tpackage_id: string\n\tpackage: string\n\tstatus: \"resolved\" | \"unknown\"\n\tunknown_reason?: string\n\tuses: Array<{\n\tcredential_id: string\n\tcredential: string\n\tvia: string | null\n\thow: \"mapping\" | \"auto\" | \"name\" | \"literal\"\n\tref: string\n}>\n}>\n\t/** Set when the batch also moves credentials. */\n\tcredential_transfer?: {\n\tcredential_ids: Array<string>\n\tcredentials: Array<{\n\tid: string\n\tname: string\n\tkind: string\n\tprovider: string | null\n\tfrom_owner: \"personal\" | \"org\"\n\tto_owner: \"personal\" | \"org\"\n\tallowed_hosts: Array<string>\n\tallowed_packages: Array<string>\n\tplacement: unknown\n\tplacement_origin: string | null\n\tfill_placement_opt_in: {\n\tquery: boolean\n\tpath: boolean\n\tbody: boolean\n\tsource: string\n} | null\n\tlocal_reads: \"off\" | \"reset_off\"\n\traw_signing: \"off\" | \"reset_off\"\n\tupdated_at?: string\n\tplatform_app_slug?: string\n\taccount_label?: string | null\n\trequested_scopes?: Array<string>\n\tgranted_scopes?: Array<string> | null\n\tgrant_revision?: string\n}>\n\tmappings_moved: Array<{\n\tid: string\n\tpackage: string\n\tneed: string\n\ttarget: string\n}>\n\tsource_users: Array<{\n\tcredential: string\n\tkind: \"mapping\" | \"grant\" | \"org_grant\" | \"app\" | \"webhook\" | \"secret_provider\" | \"code\"\n\tsubject: string\n}>\n\tdormant_org_grants: Array<{\n\tcredential: string\n\torg_id: string\n}>\n\tpaused_enablements: Array<{\n\tcredential: string\n\tenablement_id: string\n}>\n}\n}\n\t/** apply only: the started workflow instance (outcome started). Poll adminOrgTransferApplyStatus({ instanceId }) until it is complete or errored; its output says applied or refused, with the same refusal codes as a dry run. */\n\tworkflow: {\n\tinstance_id: string\n\tstatus_capability: \"adminOrgTransferApplyStatus\"\n} | null\n\t/** dry-run only, outside the fingerprint: a budget-bound page of the scan of packages that stay in the source for code that names or auto-resolves a moved credential, including through imports. Uses are also blockers. When next_cursor is set, dry-run again with credentialUseCursor until it is null. The apply workflow rescans every page itself and ends refused (credential_used_in_source, credential_use_unknown, credential_use_unscanned) on any use, unknown, or unfinished scan. */\n\tcredential_use_scan: {\n\tscanned: number\n\tnext_cursor: string | null\n\tsource_users: Array<{\n\tcredential: string\n\tkind: string\n\tsubject: string\n}>\n\tunknown: Array<{\n\tpackage: string\n\treason: string\n}>\n} | null\n}"
 				},
 				{
+					"name": "adminStaleCredentialMappingsCleanup",
+					"domain": "admin",
+					"description": "Admin-only cleanup of credential mapping rows for needs no longer declared by a published package. Examines one page within one org. Defaults to preview, and apply is idempotent and audited. Unreadable needs and packages with an older serving commit are not changed.",
+					"keywords": [
+						"admin",
+						"credential",
+						"mapping",
+						"stale",
+						"cleanup"
+					],
+					"readOnly": false,
+					"idempotent": false,
+					"destructive": true,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"requiredRole": "admin",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"org_id": {
+								"type": "string",
+								"minLength": 1,
+								"description": "The owner org ID to examine."
+							},
+							"cursor": {
+								"description": "The next_cursor from the previous page.",
+								"type": "string",
+								"minLength": 1
+							},
+							"apply": {
+								"description": "Delete stale rows when true. Defaults to preview.",
+								"type": "boolean"
+							}
+						},
+						"required": [
+							"org_id"
+						],
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"applied": {
+								"type": "boolean"
+							},
+							"packages_scanned": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							},
+							"packages_unreadable": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							},
+							"stale_count": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							},
+							"deleted_count": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							},
+							"next_cursor": {
+								"type": [
+									"string",
+									"null"
+								]
+							}
+						},
+						"required": [
+							"applied",
+							"packages_scanned",
+							"packages_unreadable",
+							"stale_count",
+							"deleted_count",
+							"next_cursor"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type AdminStaleCredentialMappingsCleanupInput = {\n\t/** The owner org ID to examine. */\n\torg_id: string\n\t/** The next_cursor from the previous page. */\n\tcursor?: string\n\t/** Delete stale rows when true. Defaults to preview. */\n\tapply?: boolean\n}",
+					"outputTypeDefinition": "type AdminStaleCredentialMappingsCleanupOutput = {\n\tapplied: boolean\n\tpackages_scanned: number\n\tpackages_unreadable: number\n\tstale_count: number\n\tdeleted_count: number\n\tnext_cursor: string | null\n}"
+				},
+				{
 					"name": "adminOrgTransferApplyStatus",
 					"domain": "admin",
 					"description": "Admin-only: status of an adminCredentialTransfer apply workflow (workflow.instance_id from apply). status is queued, running, waiting, complete, errored or terminated. When complete, result.outcome is applied or refused (refusals carry the same codes and next steps as a dry run). errored means a step failed after its bounded retries; nothing re-runs on its own, and nothing moved unless result says applied.",

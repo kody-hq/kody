@@ -32,6 +32,10 @@ import {
 	scanPackagesCredentialUse,
 } from './credential-use.ts'
 import {
+	filterTransferMappings,
+	type ScanMappingRow,
+} from './credential-needs-for-scan.ts'
+import {
 	buildCredentialTransferStatements,
 	credentialSourceUsagePage,
 	movedCredentialRows,
@@ -171,11 +175,15 @@ export function packageTransferScope(input: {
 		async review({ plan, snapshot }) {
 			const ids = [...packageIds]
 			const [credentialMappings, ownerRedirects, follows] = await Promise.all([
-				selectedIdRows<Record<string, unknown>>(
+				selectedIdRows<Record<string, unknown> & ScanMappingRow>(
 					env.APP_DB,
-					`SELECT package_id, need_key, credential_ids_json FROM credential_mappings
-					 WHERE org_id = ? AND package_id IN (SELECT value FROM json_each(?))
-					 ORDER BY package_id, need_key`,
+					`SELECT m.package_id, m.need_key, m.credential_ids_json,
+					    s.id AS source_id, COALESCE(s.serving_commit, s.published_commit) AS needs_commit
+					 FROM credential_mappings m
+					 LEFT JOIN saved_packages p ON p.id = m.package_id AND p.user_id = m.org_id
+					 LEFT JOIN entity_sources s ON s.id = p.source_id AND s.user_id = m.org_id
+					 WHERE m.org_id = ? AND m.package_id IN (SELECT value FROM json_each(?))
+					 ORDER BY m.package_id, m.need_key`,
 					plan.from.id,
 					ids,
 				),
@@ -249,7 +257,11 @@ export function packageTransferScope(input: {
 					from: firstParty.has(plan.from.id),
 					to: firstParty.has(plan.to.id),
 				},
-				credentialMappings,
+				credentialMappings: await filterTransferMappings({
+					env,
+					ownerId: plan.from.id,
+					mappings: credentialMappings,
+				}),
 				movedCredentialIds,
 				ownerRedirects,
 				followCounts: new Map(

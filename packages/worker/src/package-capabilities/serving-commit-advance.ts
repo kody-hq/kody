@@ -15,6 +15,7 @@ import {
 	readEntitySourceById,
 } from '#worker/repo/entity-sources.ts'
 import { updatePackageServing } from '#worker/repo/package-serving-update.ts'
+import { pruneCredentialMappingsAfterPublish } from '#worker/repo/prune-published-credential-mappings.ts'
 import {
 	diffServingCredentialNeeds,
 	reviewsCredentialNeedsAtServingHold,
@@ -291,6 +292,14 @@ async function syncJobsToServingCommit(input: ServingAdvanceInput) {
 		!source.serving_commit
 	) {
 		return
+	}
+	if (source.serving_commit === input.commit) {
+		await pruneCredentialMappingsAfterPublish({
+			env: input.env,
+			source,
+			publishedCommit: input.commit,
+			actorUserId: input.actor?.userId,
+		})
 	}
 	await syncJobs(input, {
 		packageId: source.entity_id,

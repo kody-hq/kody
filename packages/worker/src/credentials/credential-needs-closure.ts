@@ -21,6 +21,7 @@ import {
 } from '#worker/repo/entity-sources.ts'
 import { normalizeRepoWorkspacePath } from '#worker/repo/manifest.ts'
 import { loadPublishedEntityManifest } from '#worker/repo/published-source.ts'
+import { servingCommitForSource } from '#worker/repo/serving-commit.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
 import { isPackageCredentialSuppliersEnabled } from './credential-suppliers-flag.ts'
 import {
@@ -94,6 +95,7 @@ export async function loadPublishedCredentialNeeds(input: {
 	source?: EntitySourceRow | null
 	visiting?: ReadonlySet<string>
 	fresh?: boolean
+	readOnly?: boolean
 	supplierSemanticsEnabled?: boolean
 	request?: object | null
 }): Promise<Array<CredentialNeed>> {
@@ -133,6 +135,7 @@ export async function loadPublishedCredentialNeeds(input: {
 		userId: input.userId,
 		sourceId: source.id,
 		source,
+		readOnly: input.readOnly,
 	}).catch((error: unknown) => {
 		if (stored) return { manifest: null }
 		throw error
@@ -156,6 +159,10 @@ export async function loadPublishedCredentialNeeds(input: {
 		publishedCommit: source.published_commit,
 	})
 	if (!snapshot) {
+		if (input.readOnly)
+			throw new Error(
+				'Published credential needs source snapshot is unavailable.',
+			)
 		return ownManifestCredentialNeeds(manifest, {
 			supplierSemanticsEnabled,
 		})
@@ -168,6 +175,7 @@ export async function loadPublishedCredentialNeeds(input: {
 		visiting: new Set([...visiting, source.id]),
 		supplierSemanticsEnabled,
 		request: input.request,
+		readOnly: input.readOnly,
 	})
 	return needs
 }
@@ -192,6 +200,7 @@ async function loadDependencyCredentialNeeds(input: {
 	supplierSemanticsEnabled: boolean
 	request?: object | null
 	importNodesCache?: ModuleImportNodesCache
+	readOnly?: boolean
 }): Promise<Array<DependencyCredentialNeeds>> {
 	const names = [
 		...new Set(
@@ -211,8 +220,7 @@ async function loadDependencyCredentialNeeds(input: {
 				userId: input.userId,
 				specifier: { packageName, exportName: '.' },
 			})
-			if (!resolution) return null
-			return { packageName, resolution }
+			return resolution ? { packageName, resolution } : null
 		}),
 	)
 	const found = resolutions.filter(
@@ -230,16 +238,36 @@ async function loadDependencyCredentialNeeds(input: {
 	const sourcesById = new Map(sourceRows.map((row) => [row.id, row]))
 	const dependencies = await Promise.all(
 		found.map(async ({ packageName, resolution }) => {
-			const needs = await loadPublishedCredentialNeeds({
-				env: input.env,
-				userId: resolution.row.userId,
-				sourceId: resolution.row.sourceId,
-				source: sourcesById.get(resolution.row.sourceId) ?? null,
-				visiting: input.visiting,
-				supplierSemanticsEnabled: input.supplierSemanticsEnabled,
-				request: input.request,
-			})
-			return { packageName, needs }
+			const source = sourcesById.get(resolution.row.sourceId)
+			const commits =
+				source && input.readOnly
+					? [
+							...new Set([
+								servingCommitForSource(source),
+								source.published_commit,
+								source.held_commit ?? null,
+							]),
+						].filter((commit) => commit !== null)
+					: []
+			const versions =
+				commits.length > 0 && source
+					? commits.map((published_commit) => ({ ...source, published_commit }))
+					: [source ?? null]
+			const needs = await Promise.all(
+				versions.map((version) =>
+					loadPublishedCredentialNeeds({
+						env: input.env,
+						userId: resolution.row.userId,
+						sourceId: resolution.row.sourceId,
+						source: version,
+						visiting: input.visiting,
+						supplierSemanticsEnabled: input.supplierSemanticsEnabled,
+						request: input.request,
+						readOnly: input.readOnly,
+					}),
+				),
+			)
+			return { packageName, needs: needs.flat() }
 		}),
 	)
 	return dependencies
@@ -255,6 +283,7 @@ export async function computeCredentialNeedsClosure(input: {
 	supplierSemanticsEnabled?: boolean
 	request?: object | null
 	importNodesCache?: ModuleImportNodesCache
+	readOnly?: boolean
 }) {
 	const supplierSemanticsEnabled =
 		input.supplierSemanticsEnabled ??
@@ -263,18 +292,39 @@ export async function computeCredentialNeedsClosure(input: {
 			orgId: input.userId,
 			request: input.request,
 		}))
-	const merged = mergeCredentialNeeds({
-		own: ownManifestCredentialNeeds(input.manifest, {
-			supplierSemanticsEnabled,
-		}),
-		dependencies: await loadDependencyCredentialNeeds({
-			...input,
-			visiting: input.visiting ?? new Set(),
-			supplierSemanticsEnabled,
-			request: input.request,
-		}),
+	const own = ownManifestCredentialNeeds(input.manifest, {
 		supplierSemanticsEnabled,
 	})
+	const dependencies = await loadDependencyCredentialNeeds({
+		...input,
+		visiting: input.visiting ?? new Set(),
+		supplierSemanticsEnabled,
+		request: input.request,
+	})
+	const merged = mergeCredentialNeeds({
+		own,
+		dependencies,
+		supplierSemanticsEnabled,
+	})
+	if (input.readOnly) {
+		const needs = new Map<string, CredentialNeed>()
+		for (const need of [
+			...merged.needs,
+			...own,
+			...dependencies.flatMap(({ packageName, needs }) =>
+				needs.map((need) => ({ ...need, from: need.from ?? packageName })),
+			),
+		]) {
+			const key = JSON.stringify([
+				need.key,
+				need.kind,
+				need.provider,
+				need.supplier,
+			])
+			if (!needs.has(key)) needs.set(key, need)
+		}
+		return { ...merged, needs: [...needs.values()] }
+	}
 	if (!supplierSemanticsEnabled) return merged
 	const publisherKeys = new Set(
 		merged.needs
