@@ -39716,6 +39716,11 @@ export const capabilityManifest = {
 														"minimum": 0,
 														"maximum": 9007199254740991
 													},
+													"cached": {
+														"type": "integer",
+														"minimum": 0,
+														"maximum": 9007199254740991
+													},
 													"rechecked": {
 														"type": "integer",
 														"minimum": 0,
@@ -39762,7 +39767,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type AdminOrgTransferApplyStatusInput = {\n\t/** workflow.instance_id from adminCredentialTransfer apply. */\n\tinstanceId: string\n}",
-					"outputTypeDefinition": "type AdminOrgTransferApplyStatusOutput = {\n\tinstance_id: string\n\tstatus: string\n\tresult: {\n\toutcome: \"refused\" | \"failed\" | \"applied\"\n\tapplied: boolean\n\tfingerprint: string\n\trefusals: Array<{\n\tcode: string\n\tmessage: string\n\ttable?: string\n\tsubject?: string | null\n}>\n\tfailure: {\n\tfailed_step: string\n\tmessage: string\n} | null\n\tbackup_key: string | null\n\tscan: {\n\tpages: number\n\tscanned: number\n\trechecked: number\n}\n} | null\n\terror: string | null\n}"
+					"outputTypeDefinition": "type AdminOrgTransferApplyStatusOutput = {\n\tinstance_id: string\n\tstatus: string\n\tresult: {\n\toutcome: \"refused\" | \"failed\" | \"applied\"\n\tapplied: boolean\n\tfingerprint: string\n\trefusals: Array<{\n\tcode: string\n\tmessage: string\n\ttable?: string\n\tsubject?: string | null\n}>\n\tfailure: {\n\tfailed_step: string\n\tmessage: string\n} | null\n\tbackup_key: string | null\n\tscan: {\n\tpages: number\n\tscanned: number\n\tcached?: number\n\trechecked: number\n}\n} | null\n\terror: string | null\n}"
 				},
 				{
 					"name": "adminOrgRestore",
