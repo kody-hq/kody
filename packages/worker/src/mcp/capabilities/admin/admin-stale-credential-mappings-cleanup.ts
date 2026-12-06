@@ -148,7 +148,7 @@ export const adminStaleCredentialMappingsCleanupCapability =
 								package: pkg.name,
 								reason: plan.unreadableReason,
 							})
-						if (plan.rows.length) plans.push({ pkg, scope, rows: plan.rows })
+						if (plan.rows.length) plans.push({ pkg, scope, ...plan })
 					}
 					const candidates = plans.flatMap(({ pkg, rows }) =>
 						rows.map((row) => ({ pkg, row })),
@@ -157,6 +157,10 @@ export const adminStaleCredentialMappingsCleanupCapability =
 						JSON.stringify({
 							org: args.org_id,
 							cursor: args.cursor ?? '',
+							dependencies: plans.map(({ pkg, dependencyVersions }) => [
+								pkg.id,
+								dependencyVersions,
+							]),
 							rows: candidates.toSorted((a, b) =>
 								a.row.id.localeCompare(b.row.id),
 							),
@@ -184,7 +188,7 @@ export const adminStaleCredentialMappingsCleanupCapability =
 						for (const plan of plans) {
 							const deleted = await applyPublishedCredentialMappingPrune(
 								{ ...plan.scope, audit },
-								plan.rows,
+								plan,
 							)
 							for (const row of deleted) deletedIds.add(row.id)
 						}

@@ -20,7 +20,7 @@ import {
 	readPublishedSourceManifestSnapshot,
 	readPublishedSourceSnapshot,
 } from '#worker/package-runtime/published-runtime-artifacts.ts'
-import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
+import { readEntitySourceById } from '#worker/repo/entity-sources.ts'
 import { listPublishedBundleArtifactsBySourceId } from '#worker/repo/published-bundle-artifacts-repo.ts'
 import { servingCommitForSource } from '#worker/repo/serving-commit.ts'
 import { z } from 'zod'
@@ -44,6 +44,14 @@ export async function readCredentialNeedsForScan(input: {
 	)
 }
 
+export type PruneDependencyVersion = [
+	sourceId: string,
+	ownerId: string,
+	published: string | null,
+	serving: string | null,
+	held: string | null,
+]
+
 export async function readCredentialNeedsForPrune(input: {
 	env: Env
 	ownerId: string
@@ -55,6 +63,7 @@ export async function readCredentialNeedsForPrune(input: {
 		async () => {
 			const { env } = input
 			const visited = new Set<string>()
+			const dependencyVersions = new Map<string, PruneDependencyVersion>()
 			const needs: Awaited<ReturnType<typeof loadPublishedCredentialNeeds>> = []
 			async function readVersion(
 				ownerId: string,
@@ -85,8 +94,16 @@ export async function readCredentialNeedsForPrune(input: {
 						JSON.parse(artifact.dependenciesJson),
 					)
 					for (const dep of dependencies) {
-						const source = await getEntitySourceById(env.APP_DB, dep.sourceId)
+						const source = await readEntitySourceById(env.APP_DB, dep.sourceId)
 						if (!source) return false
+						const version: PruneDependencyVersion = [
+							source.id,
+							source.user_id,
+							source.published_commit,
+							source.serving_commit,
+							source.held_commit,
+						]
+						dependencyVersions.set(JSON.stringify(version), version)
 						for (const commit of new Set([
 							dep.publishedCommit,
 							servingCommitForSource(source),
@@ -108,7 +125,12 @@ export async function readCredentialNeedsForPrune(input: {
 				input.sourceId,
 				input.publishedCommit,
 			))
-				? needs
+				? {
+						needs,
+						dependencyVersions: [...dependencyVersions.keys()]
+							.sort()
+							.map((key) => dependencyVersions.get(key)!),
+					}
 				: null
 		},
 	)

@@ -9,7 +9,10 @@ import {
 	type OrgAuditWriter,
 } from '#worker/orgs/org-audit.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
-import { readCredentialNeedsForPrune } from '#worker/package-transfer/credential-needs-for-scan.ts'
+import {
+	readCredentialNeedsForPrune,
+	type PruneDependencyVersion,
+} from '#worker/package-transfer/credential-needs-for-scan.ts'
 
 const currentPackageSql = `
 	SELECT 1 FROM entity_sources s
@@ -47,30 +50,34 @@ export async function planPublishedCredentialMappingPrune(input: PruneScope) {
 	)
 		.bind(ownerId, packageId, sourceId, ownerId, packageId, publishedCommit)
 		.all<PruneRow>()
-	if (mappings.length === 0) return { rows: [], unreadableReason: null }
+	const empty = { rows: [], dependencyVersions: [] }
+	if (mappings.length === 0) return { ...empty, unreadableReason: null }
 
 	try {
-		const needs = await readCredentialNeedsForPrune({
+		const closure = await readCredentialNeedsForPrune({
 			env,
 			ownerId,
 			sourceId,
 			publishedCommit,
 		})
-		if (!needs)
+		if (!closure)
 			return {
-				rows: [],
+				...empty,
 				unreadableReason:
 					'Published credential needs or dependency needs could not be fully determined.',
 			}
-		const keys = new Set(savedCredentialNeeds(needs).map((need) => need.key))
+		const keys = new Set(
+			savedCredentialNeeds(closure.needs).map((need) => need.key),
+		)
 		return {
 			rows: mappings.filter((row) => !keys.has(row.need_key)),
+			dependencyVersions: closure.dependencyVersions,
 			unreadableReason: null,
 		}
 	} catch (error: unknown) {
 		reportHandledError('prune-published-credential-mapping-needs', error)
 		return {
-			rows: [],
+			...empty,
 			unreadableReason: 'Reading published credential needs failed.',
 		}
 	}
@@ -78,11 +85,16 @@ export async function planPublishedCredentialMappingPrune(input: PruneScope) {
 
 export async function applyPublishedCredentialMappingPrune(
 	input: PruneScope & { audit: OrgAuditWriter },
-	stale: ReadonlyArray<PruneRow>,
+	plan: {
+		rows: ReadonlyArray<PruneRow>
+		dependencyVersions: ReadonlyArray<PruneDependencyVersion>
+	},
 ) {
 	const { env, ownerId, packageId, sourceId, publishedCommit, audit } = input
 	const db = env.APP_DB
 	const live = [sourceId, ownerId, packageId, publishedCommit]
+	const stale = plan.rows
+	const dependencyVersions = JSON.stringify(plan.dependencyVersions)
 	const deleted: Array<PruneRow> = []
 	for (let start = 0; start < stale.length; start += 40) {
 		const batch = stale.slice(start, start + 40)
@@ -108,7 +120,19 @@ export async function applyPublishedCredentialMappingPrune(
 							 WHERE id = ? AND org_id = ? AND package_id = ? AND need_key = ?
 							   AND target = ? AND person_user_id = ? AND enablement_id = ?
 							   AND updated_at = ? AND credential_ids_json = ?
-							   AND EXISTS (${currentPackageSql})`,
+							   AND EXISTS (${currentPackageSql})
+							   AND NOT EXISTS (
+							     SELECT 1 FROM json_each(?) expected
+							     WHERE NOT EXISTS (
+							       SELECT 1 FROM entity_sources d
+							       WHERE d.id = json_extract(expected.value, '$[0]')
+							         AND d.user_id = json_extract(expected.value, '$[1]')
+							         AND d.published_commit IS json_extract(expected.value, '$[2]')
+							         AND d.serving_commit IS json_extract(expected.value, '$[3]')
+							         AND d.held_commit IS json_extract(expected.value, '$[4]')
+							         AND d.deleted_at IS NULL
+							     )
+							   )`,
 						)
 						.bind(
 							row.id,
@@ -121,6 +145,7 @@ export async function applyPublishedCredentialMappingPrune(
 							row.updated_at,
 							row.credential_ids_json,
 							...live,
+							dependencyVersions,
 						),
 					orgAuditOutboxInsertStatement(db, plans[index]!, {
 						onlyIfChanged: true,
@@ -146,7 +171,7 @@ export async function prunePublishedCredentialMappings(
 		input.apply && input.audit
 			? await applyPublishedCredentialMappingPrune(
 					{ ...input, audit: input.audit },
-					plan.rows,
+					plan,
 				)
 			: []
 	return {

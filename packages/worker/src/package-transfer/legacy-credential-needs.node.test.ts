@@ -1,6 +1,8 @@
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import {
+	applyPublishedCredentialMappingPrune,
+	planPublishedCredentialMappingPrune,
 	pruneCredentialMappingsAfterPublish,
 	prunePublishedCredentialMappings,
 } from '#worker/repo/prune-published-credential-mappings.ts'
@@ -720,11 +722,57 @@ test('pruning keeps mappings declared by nested pinned or pending dependencies',
 		sourceId: 'src-beta',
 		publishedCommit: 'commit-1',
 	}
+	const auditWriter = optionalOrgAuditWriter(input.env, {
+		userId: 'person-brad',
+	})!
+	const cleanup = adminStaleCredentialMappingsCleanupCapability.handler
+	const ctx = {
+		env: input.env,
+		callerContext: createMcpCallerContext({
+			source: { kind: 'session' },
+			baseUrl: 'https://kody.test',
+			user: {
+				userId: personIdFromStored('person-brad'),
+				username: 'fixture',
+				email: 'fixture@example.test',
+				displayName: 'Fixture',
+				roles: ['admin'],
+			},
+		}),
+	}
+	const plan = await planPublishedCredentialMappingPrune(input)
+	expect(plan.rows.map((row) => row.id)).toEqual(['removed'])
+	const preview = await cleanup({ org_id: src }, ctx)
+	sqlite.exec(
+		"UPDATE entity_sources SET held_commit = NULL WHERE id = 'src-gamma'",
+	)
+	const changed = await cleanup({ org_id: src }, ctx)
+	expect(changed.stale_mappings).toEqual(preview.stale_mappings)
+	expect(changed.fingerprint).not.toBe(preview.fingerprint)
+	await expect(
+		cleanup(
+			{
+				org_id: src,
+				apply: true,
+				expectedFingerprint: preview.fingerprint,
+			},
+			ctx,
+		),
+	).rejects.toThrow('Stale credential mappings changed since preview.')
+	expect(
+		await applyPublishedCredentialMappingPrune(
+			{ ...input, audit: auditWriter },
+			plan,
+		),
+	).toEqual([])
+	sqlite.exec(
+		"UPDATE entity_sources SET held_commit = 'commit-2' WHERE id = 'src-gamma'",
+	)
 	expect(
 		await prunePublishedCredentialMappings({
 			...input,
 			apply: true,
-			audit: optionalOrgAuditWriter(input.env, { userId: 'person-brad' }),
+			audit: auditWriter,
 		}),
 	).toEqual({ stale: 1, deleted: 1, unreadable: false })
 	expect(
