@@ -2,6 +2,7 @@ import { base64ToBytes, bytesToBase64 } from '@kody-internal/shared/base64.ts'
 import type { WorkerLoaderModules } from '#worker/worker-loader-types.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
 import { repoRelativeSourceFiles } from '#worker/repo/published-source-files.ts'
+import { deleteKvKeysByPrefix } from '#worker/kv-delete.ts'
 import {
 	hydrateWasmModuleRecords,
 	wasmModuleRecordsForTemplate,
@@ -849,6 +850,21 @@ export async function deletePublishedSourceSnapshot(input: {
 			}),
 		),
 	])
+}
+
+export async function deletePublishedSourceSnapshotsForSource(
+	kv: KVNamespace,
+	sourceId: string,
+) {
+	await Promise.all(
+		[
+			buildPublishedSourceSnapshotKvKey({ sourceId, publishedCommit: '' }),
+			buildPublishedSourceManifestSnapshotKvKey({
+				sourceId,
+				publishedCommit: '',
+			}),
+		].map((prefix) => deleteKvKeysByPrefix({ kv, prefix })),
+	)
 }
 
 export async function writePublishedBundleArtifact(input: {

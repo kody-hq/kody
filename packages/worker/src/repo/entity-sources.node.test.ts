@@ -2,6 +2,7 @@ import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
+import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
 import { createInMemoryRepoSessionIndexEnv } from '#worker/test-support/repo-session-index.ts'
 import { runWithRequestContext } from '#worker/request-context.ts'
 import type { RepoSessionIndexRpc } from './repo-session-index-do.ts'
@@ -157,6 +158,46 @@ test('source deletion removes only its repo-session storage inventory', async ()
 			})
 		).map((row) => row.id),
 	).toEqual(['session-b'])
+})
+
+test('deleting a source clears failed snapshot writes before losing its ownership record', async () => {
+	const sqlite = entitySourcesSqlite()
+	sqlite.exec(`
+		INSERT INTO entity_sources (id, user_id, entity_kind, entity_id, repo_id,
+			manifest_path, source_root, created_at, updated_at)
+		VALUES ('source-a', 'user-a', 'package', 'package-a', 'repo-a',
+			'package.json', '/', '2026-06-24', '2026-06-24');
+	`)
+	const orphan = 'source-snapshot:v1:source-a:attempt:chunk:key:generation:0'
+	const manifest = 'source-manifest-snapshot:v1:source-a:attempt'
+	const neighbor = 'source-snapshot:v1:source-ab:attempt:chunk:key:generation:0'
+	const { kv, store } = createMemoryKvNamespace({
+		[orphan]: 'chunk without a pointer',
+		[manifest]: 'manifest',
+		[neighbor]: 'other source',
+	})
+	const source = { id: 'source-a', userId: ownerIdFromStored('user-a') }
+	const db = createD1FromSqlite(sqlite)
+	const env = { APP_DB: db, BUNDLE_ARTIFACTS_KV: kv }
+	await expect(
+		deleteEntitySource(env, { ...source, userId: ownerIdFromStored('user-b') }),
+	).resolves.toBe(false)
+	expect(store.has(orphan)).toBe(true)
+	const failingEnv = {
+		...env,
+		BUNDLE_ARTIFACTS_KV: {
+			...kv,
+			delete: async () => {
+				throw new Error('KV unavailable')
+			},
+		},
+	}
+	await expect(deleteEntitySource(failingEnv, source)).rejects.toThrow(
+		'KV unavailable',
+	)
+	expect(await getEntitySourceById(db, source.id)).not.toBeNull()
+	await expect(deleteEntitySource(env, source)).resolves.toBe(true)
+	expect([...store.keys()]).toEqual([neighbor])
 })
 
 test('external reconcile selects token-pending packages and the daily backstop covers the fleet', async () => {
