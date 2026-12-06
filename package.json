@@ -168,6 +168,7 @@
     "tw-fade": "0.10.0",
     "typescript": "^6.0.3",
     "vite": "^8.3.4",
+    "vite-plugin-cloudflare-chunks": "github:southpolesteve/vite-plugin-cloudflare-chunks#7d02af3",
     "vitest": "^4.1.12",
     "wrangler": "^4.171.0",
     "yjs": "^13.6.33",
