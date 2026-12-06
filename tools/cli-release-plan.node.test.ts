@@ -54,15 +54,19 @@ function releaseFixture(options?: {
 	failPublish?: string
 	failReadiness?: string
 	failPromotion?: string
+	failPromotionTimes?: number
 	wrongHead?: string
 	dryRun?: boolean
 }) {
 	const events: Array<string> = []
+	let promotionFailuresRemaining =
+		options?.failPromotionTimes ?? Number.POSITIVE_INFINITY
 	const run = () =>
 		releaseCliPair({
 			version,
 			gitHead,
 			dryRun: options?.dryRun ?? false,
+			async sleep() {},
 			readVersion(name, requested) {
 				if (requested === 'latest' && options?.latest?.includes(name)) {
 					return { version, gitHead }
@@ -85,7 +89,12 @@ function releaseFixture(options?: {
 					}
 					events.push(`Published ${args[2]}`)
 				}
-				if (args[0] === 'dist-tag' && command === options?.failPromotion) {
+				if (
+					args[0] === 'dist-tag' &&
+					command === options?.failPromotion &&
+					promotionFailuresRemaining > 0
+				) {
+					promotionFailuresRemaining -= 1
 					throw new Error('Promotion failed')
 				}
 			},
@@ -144,11 +153,30 @@ test('resumes staged versions without building or publishing again', async () =>
 	])
 })
 
+test('retries a transient promotion failure before succeeding', async () => {
+	const { events, run } = releaseFixture({
+		staged: [runtime, cliPackageName],
+		failPromotion: runtimePromotion,
+		failPromotionTimes: 1,
+	})
+	await run()
+	expect(events.filter((event) => event.startsWith('npm '))).toEqual([
+		runtimePromotion,
+		runtimePromotion,
+		cliPromotion,
+	])
+})
+
 test('resumes after a promotion failure without moving runtime latest again', async () => {
 	const staged = [runtime, cliPackageName]
 	const first = releaseFixture({ staged, failPromotion: cliPromotion })
 	await expect(first.run()).rejects.toThrow('Promotion failed')
-	expect(first.events.slice(-2)).toEqual([runtimePromotion, cliPromotion])
+	expect(first.events.filter((event) => event.startsWith('npm '))).toEqual([
+		runtimePromotion,
+		cliPromotion,
+		cliPromotion,
+		cliPromotion,
+	])
 	const rerun = releaseFixture({ staged, latest: [runtime] })
 	await rerun.run()
 	expect(rerun.events.filter((event) => event.startsWith('npm '))).toEqual([

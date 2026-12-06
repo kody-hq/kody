@@ -153,25 +153,53 @@ export async function loadPackageAppRunsAs(input: {
 	})
 }
 
-async function resolvePublisher(
-	db: D1Database,
-	scope: PackageAppAuthorityScope,
-): Promise<string | null> {
-	const row = await db
-		.prepare(
-			`SELECT published_by_person_id FROM package_app_authority
-			 WHERE package_id = ? AND owner_id = ?`,
+export function prewarmPackageAppRunsAs(input: {
+	env: Pick<Env, 'APP_DB'>
+	scope: PackageAppAuthorityScope
+}) {
+	if (!input.env.APP_DB) return
+	void loadPackageAppRunsAs({
+		env: input.env,
+		scope: input.scope,
+	}).catch((error) => {
+		console.warn(
+			JSON.stringify({
+				event: 'package_app_runs_as_prewarm_failed',
+				packageId: input.scope.packageId,
+				error: error instanceof Error ? error.name : 'unknown',
+			}),
 		)
-		.bind(scope.packageId, scope.orgId)
-		.first<{ published_by_person_id: string | null }>()
-	return row?.published_by_person_id?.trim() || null
+	})
 }
 
 async function resolveRunsAs(
 	db: D1Database,
 	scope: PackageAppAuthorityScope,
 ): Promise<PackageAppRunsAs> {
-	const publisher = await resolvePublisher(db, scope)
+	const row = await db
+		.prepare(
+			`SELECT a.published_by_person_id,
+			        u.stable_user_id,
+			        u.username,
+			        u.email,
+			        u.display_name
+			 FROM package_app_authority a
+			 LEFT JOIN users u
+			   ON u.stable_user_id = a.published_by_person_id
+			  AND u.suspended_at IS NULL
+			  AND u.deleting_at IS NULL${andLiveDeletedAtSql('u')}
+			 WHERE a.package_id = ? AND a.owner_id = ?
+			 LIMIT 1`,
+		)
+		.bind(scope.packageId, scope.orgId)
+		.first<{
+			published_by_person_id: string | null
+			stable_user_id: string | null
+			username: string | null
+			email: string | null
+			display_name: string | null
+		}>()
+	const publisher = row?.published_by_person_id?.trim() || null
 	if (!publisher) {
 		return {
 			status: 'unavailable',
@@ -179,39 +207,39 @@ async function resolveRunsAs(
 			message: packageAppRunsAsUnavailableMessages['not-set'],
 		}
 	}
-	const person = await db
-		.prepare(
-			`SELECT stable_user_id, username, email, display_name FROM users
-			 WHERE stable_user_id = ?
-			   AND suspended_at IS NULL
-			   AND deleting_at IS NULL${andLiveDeletedAtSql()}
-			 LIMIT 1`,
-		)
-		.bind(publisher)
-		.first<{
-			stable_user_id: string
-			username: string | null
-			email: string | null
-			display_name: string | null
-		}>()
-	const binding = person
-		? await loadOrgBindingForOrg(db, person.stable_user_id, scope.orgId)
-		: null
-	if (!person || !binding?.role) {
+	if (!row?.stable_user_id) {
 		return {
 			status: 'unavailable',
 			reason: 'person-unavailable',
 			message: packageAppRunsAsUnavailableMessages['person-unavailable'],
 		}
 	}
-	const personId = personIdFromStored(person.stable_user_id)
-	const username = person.username ?? ''
-	const profile = await loadPackageAppProfile({
-		db,
-		orgId: scope.orgId,
-		packageId: scope.packageId,
-		publisherId: person.stable_user_id,
-	})
+	const [bindingResult, profileResult] = await Promise.allSettled([
+		loadOrgBindingForOrg(db, row.stable_user_id, scope.orgId),
+		loadPackageAppProfile({
+			db,
+			orgId: scope.orgId,
+			packageId: scope.packageId,
+			publisherId: row.stable_user_id,
+		}),
+	])
+	if (bindingResult.status === 'rejected') {
+		throw bindingResult.reason
+	}
+	const binding = bindingResult.value
+	if (!binding?.role) {
+		return {
+			status: 'unavailable',
+			reason: 'person-unavailable',
+			message: packageAppRunsAsUnavailableMessages['person-unavailable'],
+		}
+	}
+	if (profileResult.status === 'rejected') {
+		throw profileResult.reason
+	}
+	const profile = profileResult.value
+	const personId = personIdFromStored(row.stable_user_id)
+	const username = row.username ?? ''
 	if (profile.status !== 'ready') {
 		return {
 			status: 'unavailable',
@@ -224,9 +252,9 @@ async function resolveRunsAs(
 		personId,
 		source: 'publisher',
 		role: binding.role,
-		email: person.email ?? '',
+		email: row.email ?? '',
 		username,
-		displayName: person.display_name?.trim() || username,
+		displayName: row.display_name?.trim() || username,
 		request: deriveRequestContext({
 			user: { userId: personId, username: username || undefined },
 			source: { kind: 'package-app' },

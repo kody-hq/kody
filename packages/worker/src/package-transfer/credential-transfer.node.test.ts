@@ -1766,3 +1766,41 @@ test('apply refuses when the actor lost ownership after the workflow started', a
 		.first<{ user_id: string }>()
 	expect(owner?.user_id).toBe(src)
 })
+
+test('concurrent package scans deduplicate in-flight bundle KV reads', async () => {
+	const { sqlite, db, credentialId } = await seedCredential()
+	insertArtifact(sqlite, {
+		kodyId: 'alpha',
+		code: `export default () => kody.credentialGet('example')`,
+		dependencies: [gammaDependency],
+	})
+	insertArtifact(sqlite, {
+		kodyId: 'beta',
+		code: `export default () => 1`,
+		dependencies: [gammaDependency],
+	})
+	insertArtifact(sqlite, {
+		kodyId: 'gamma',
+		code: `export default () => kody.credentialGet('example')`,
+	})
+	// Force both alpha and beta to read the shared gamma bundle concurrently with an async delay.
+	const slowGets: Array<string> = []
+	const slowKv = {
+		get: async (key: string, type?: string) => {
+			slowGets.push(key)
+			await new Promise((resolve) => setTimeout(resolve, 15))
+			const value = kvValues.get(key) ?? null
+			if (value !== null && type === 'stream') return new Blob([value]).stream()
+			return value !== null && type === 'json' ? JSON.parse(value) : value
+		},
+	} as unknown as KVNamespace
+	const scan = await scanCredentialSourceUsage({
+		env: { ...testEnv(db), BUNDLE_ARTIFACTS_KV: slowKv },
+		from: { id: src, slug: 'bradhave' },
+		credentialIds: new Set([credentialId]),
+		packageIds: new Set(),
+		cursor: null,
+	})
+	expect(scan.unknown).toEqual([])
+	expect(slowGets.filter((key) => key === 'kv-gamma')).toHaveLength(1)
+})

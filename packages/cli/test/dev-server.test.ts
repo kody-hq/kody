@@ -298,6 +298,29 @@ test('local Kody log parser turns the host cookie-drop warning into a cookie_dro
 	)
 })
 
+test('local Kody log parser suppresses transient capability-proxy disconnect noise', () => {
+	const events: Array<DevEvent> = []
+	const parser = createLocalKodyLogParser((event) => events.push(event))
+	for (const line of [
+		'\u2718 [ERROR] ProxyWorker failed to forward POST /v1/capability-proxy/call',
+		'    Error: Network connection lost.',
+		'\u2718 [ERROR] real app error: Network connection lost',
+		'    at fetch (/app/index.ts:4:1)',
+	]) {
+		parser.push(line)
+	}
+	parser.flush()
+	assert.equal(events.length, 1)
+	assert.deepEqual(events[0], {
+		type: 'log',
+		source: 'workerd',
+		level: 'error',
+		message:
+			'real app error: Network connection lost\nat fetch (/app/index.ts:4:1)',
+		request: null,
+	})
+})
+
 test('parseWorkerdStdoutLine reads the dev entry cookie-drop report', () => {
 	assert.deepEqual(
 		parseWorkerdStdoutLine(

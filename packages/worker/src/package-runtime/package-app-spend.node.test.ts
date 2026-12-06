@@ -1,7 +1,11 @@
 import { DatabaseSync } from 'node:sqlite'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
-import { packageAppSpendGet } from './package-app-spend.ts'
+import {
+	clearPackageAppSpendCache,
+	loadPackageAppSpendCached,
+	packageAppSpendGet,
+} from './package-app-spend.ts'
 
 test('package app spend reads only this package and the current UTC month', async () => {
 	const sqlite = new DatabaseSync(':memory:')
@@ -110,5 +114,61 @@ test('package app spend reads only this package and the current UTC month', asyn
 	})
 	expect(JSON.stringify(result)).not.toContain('visitor-a')
 	expect(JSON.stringify(result)).not.toContain('org-a')
+	sqlite.close()
+})
+
+test('loadPackageAppSpendCached caches per package and month and prefers a D1 read replica session', async () => {
+	clearPackageAppSpendCache()
+	const sqlite = new DatabaseSync(':memory:')
+	const baseDb = createD1FromSqlite(sqlite)
+	sqlite.exec(`
+		CREATE TABLE usage_attribution_daily (
+			user_id TEXT NOT NULL,
+			day TEXT NOT NULL,
+			package_id TEXT NOT NULL,
+			meter TEXT NOT NULL,
+			units REAL NOT NULL,
+			updated_at TEXT NOT NULL,
+			actor_user_id TEXT,
+			automation_source TEXT,
+			PRIMARY KEY (user_id, day, package_id, meter)
+		);
+	`)
+	sqlite
+		.prepare(
+			`INSERT INTO usage_attribution_daily
+				(user_id, day, package_id, meter, units, updated_at)
+			 VALUES (?, ?, ?, ?, ?, ?)`,
+		)
+		.run('org-a', '2026-05-02', 'package-a', 'unique_worker_days', 3, 'now')
+
+	const sessionPrepare = vi.fn((query: string) => baseDb.prepare(query))
+	const withSession = vi.fn((_constraint: string) => ({
+		prepare: sessionPrepare,
+	}))
+	const db = Object.assign(Object.create(baseDb), {
+		withSession,
+	}) as unknown as D1Database
+
+	const now = new Date('2026-05-15T10:00:00.000Z')
+	const first = await loadPackageAppSpendCached({
+		db,
+		orgId: 'org-a',
+		packageId: 'package-a',
+		now,
+	})
+	const second = await loadPackageAppSpendCached({
+		db,
+		orgId: 'org-a',
+		packageId: 'package-a',
+		now,
+	})
+	expect(first.creditsMicroUsd).toBe(12_000)
+	expect(second).toEqual(first)
+	expect(withSession).toHaveBeenCalledTimes(1)
+	expect(withSession).toHaveBeenCalledWith('first-unconstrained')
+	expect(sessionPrepare).toHaveBeenCalledTimes(1)
+
+	clearPackageAppSpendCache()
 	sqlite.close()
 })

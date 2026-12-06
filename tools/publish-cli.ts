@@ -258,6 +258,13 @@ async function completePhase(work: Array<Promise<void>>) {
 	}
 }
 
+const defaultPromoteAttempts = 3
+const defaultPromoteRetryDelayMs = 5_000
+
+function defaultSleep(ms: number): Promise<void> {
+	return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
 export async function releaseCliPair({
 	version,
 	gitHead,
@@ -266,6 +273,9 @@ export async function releaseCliPair({
 	npm = runNpm,
 	waitFor = waitForNpmPackage,
 	log = console.log,
+	sleep = defaultSleep,
+	promoteAttempts = defaultPromoteAttempts,
+	promoteRetryDelayMs = defaultPromoteRetryDelayMs,
 }: {
 	version: string
 	gitHead: string
@@ -274,6 +284,9 @@ export async function releaseCliPair({
 	npm?: typeof runNpm
 	waitFor?: typeof waitForNpmPackage
 	log?: (message: string) => void
+	sleep?: (ms: number) => Promise<void>
+	promoteAttempts?: number
+	promoteRetryDelayMs?: number
 }) {
 	const unpublished = releasePackages.filter((name) => {
 		const published = readVersion(name, version)
@@ -322,12 +335,38 @@ export async function releaseCliPair({
 	)
 
 	log('Phase 2: Promote the runtime, then the CLI, to latest.')
+	const maxAttempts = Math.max(1, promoteAttempts)
 	for (const name of releasePackages) {
 		if (readVersion(name, 'latest')?.version === version) {
 			log(`Skipping promotion: ${name}@latest is already ${version}.`)
 			continue
 		}
-		await run(['dist-tag', 'add', `${name}@${version}`, 'latest'])
+		for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+			try {
+				await run(['dist-tag', 'add', `${name}@${version}`, 'latest'])
+				break
+			} catch (error) {
+				let promoted = false
+				try {
+					promoted = readVersion(name, 'latest')?.version === version
+				} catch (reconcileError) {
+					log(
+						`publish_cli_promote_reconcile_failed: could not confirm whether ${name}@latest moved to ${version} (${reconcileError instanceof Error ? reconcileError.message : String(reconcileError)}).`,
+					)
+				}
+				if (promoted) {
+					log(
+						`Promotion succeeded despite error: ${name}@latest is now ${version}.`,
+					)
+					break
+				}
+				if (attempt >= maxAttempts) throw error
+				log(
+					`Promotion attempt ${attempt}/${maxAttempts} for ${name}@${version} failed (${error instanceof Error ? error.message : String(error)}); retrying in ${promoteRetryDelayMs}ms with a fresh npm OIDC exchange.`,
+				)
+				await sleep(promoteRetryDelayMs)
+			}
+		}
 	}
 }
 

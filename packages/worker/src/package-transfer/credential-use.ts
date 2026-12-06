@@ -412,27 +412,36 @@ export async function scanPackagesCredentialUse(input: {
 	}
 	type CodeNames = Awaited<ReturnType<typeof readBundle>>
 	const codeNames = new Map<string, CodeNames | 'skipped'>()
+	const inFlightCodeReads = new Map<string, Promise<CodeNames | 'skipped'>>()
 	const readCode = async (kvKey: string, lead: boolean) => {
 		const known = codeNames.get(kvKey)
 		if (known && known !== 'skipped') return known
 		if (!kv) return 'unbound' as const
+		const pending = inFlightCodeReads.get(kvKey)
+		if (pending) return pending
 		if (overBudget(lead)) {
 			codeNames.set(kvKey, 'skipped')
 			return 'skipped' as const
 		}
 		countRead(lead)
-		try {
-			const result = await withDeadline(
-				{ label: 'bundle_artifacts.get', timeoutMs: outboundTimeoutMs.kv },
-				(signal) => readBundle(kv, kvKey, signal),
-			)
-			codeNames.set(kvKey, result)
-			return result
-		} catch (error) {
-			reportHandledError('package-transfer-credential-use-bundle', error)
-			codeNames.set(kvKey, 'skipped')
-			return 'skipped' as const
-		}
+		const task = (async (): Promise<CodeNames | 'skipped'> => {
+			try {
+				const result = await withDeadline(
+					{ label: 'bundle_artifacts.get', timeoutMs: outboundTimeoutMs.kv },
+					(signal) => readBundle(kv, kvKey, signal),
+				)
+				codeNames.set(kvKey, result)
+				return result
+			} catch (error) {
+				reportHandledError('package-transfer-credential-use-bundle', error)
+				codeNames.set(kvKey, 'skipped')
+				return 'skipped' as const
+			} finally {
+				inFlightCodeReads.delete(kvKey)
+			}
+		})()
+		inFlightCodeReads.set(kvKey, task)
+		return task
 	}
 
 	// A bundle or needs closure rewritten in place moves these stamps.

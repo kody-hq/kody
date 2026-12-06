@@ -595,3 +595,69 @@ test('redeemBootstrapCode without a lifetime sends only the code', async () => {
 	await redeemBootstrapCode({ code: goodCode, apiUrl, fetchFn: fetch })
 	assert.deepEqual(requests[0]?.body, { code: goodCode })
 })
+
+test('user-owned bootstrap credential covers a newly created org for resolveLocalExecuteBearer', async () => {
+	reset()
+	redeemBody = {
+		token: goodToken,
+		id: 'tok_user_owned',
+		scopes: ['org:execute'],
+		expires_at: new Date(Date.now() + 3600_000).toISOString(),
+		login_org: { slug: 'parent-org' },
+		org_binding: 'user',
+	}
+	const backend = tempBackend()
+	await authBootstrap({
+		code: goodCode,
+		lifetime: 'short',
+		apiUrl,
+		fetchFn: fetch,
+		backend,
+	})
+	assert.equal(
+		loadCredentials(undefined, backend, undefined, { org: 'parent-org' })
+			?.orgBinding,
+		'user',
+	)
+	const token = await resolveLocalExecuteBearer({
+		tokenValues: {},
+		env: {},
+		apiUrl,
+		mcpUrl: `${apiUrl}/mcp`,
+		org: 'brand-new-org',
+		backend,
+	})
+	assert.equal(token, goodToken)
+})
+
+test('org-bound bootstrap credential still refuses an unlisted --org', async () => {
+	reset()
+	redeemBody = {
+		token: goodToken,
+		id: 'tok_org_bound',
+		scopes: ['org:execute'],
+		expires_at: new Date(Date.now() + 3600_000).toISOString(),
+		login_org: { slug: 'parent-org' },
+		org_binding: 'org',
+	}
+	const backend = tempBackend()
+	await authBootstrap({
+		code: goodCode,
+		lifetime: 'short',
+		apiUrl,
+		fetchFn: fetch,
+		backend,
+	})
+	await assert.rejects(
+		() =>
+			resolveLocalExecuteBearer({
+				tokenValues: {},
+				env: {},
+				apiUrl,
+				mcpUrl: `${apiUrl}/mcp`,
+				org: 'brand-new-org',
+				backend,
+			}),
+		/No login stored for org "brand-new-org"/,
+	)
+})
