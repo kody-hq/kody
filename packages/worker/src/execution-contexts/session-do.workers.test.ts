@@ -5,7 +5,7 @@ import {
 	runInDurableObject,
 	type D1Migration,
 } from 'cloudflare:test'
-import { beforeAll, expect, test, vi } from 'vitest'
+import { beforeAll, expect, test } from 'vitest'
 import {
 	ecpDeadlineCancelGraceMs,
 	ecpDefaultGrant,
@@ -44,11 +44,6 @@ import {
 	type ExecutionContextLease,
 	type ExecutionContextSnapshot,
 } from './session-do.ts'
-
-vi.mock(import('@sentry/cloudflare'), async (importOriginal) => ({
-	...(await importOriginal()),
-	instrumentDurableObjectWithSentry: (_options, durableObject) => durableObject,
-}))
 
 // 100 × 50ms (~5s) timed out under full validate / CI workerd load while
 // isolation stayed green (#4469, #4477, #4484). Stay under the workers-unit

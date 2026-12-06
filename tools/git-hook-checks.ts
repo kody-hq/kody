@@ -53,6 +53,11 @@ export type GitHookCheckPlan = {
 	runLint: boolean
 	runTypecheck: boolean
 	runMigrationsCheck: boolean
+	/**
+	 * Pre-commit: false when no staged path touches migrations, so the open-PR
+	 * prefix scan cannot block commits that add none.
+	 */
+	scanOpenPullRequestMigrations?: boolean
 	runKnip: boolean
 	runUnitTests: boolean
 	runSkillsLockCheck: boolean
@@ -122,7 +127,13 @@ export function hookScripts(plan: GitHookCheckPlan) {
 	if (plan.runInstallCheck) scripts.push('install:check')
 	if (plan.runLint) scripts.push('lint', 'format:check')
 	if (plan.runTypecheck) scripts.push('typecheck')
-	if (plan.runMigrationsCheck) scripts.push('migrations:check')
+	if (plan.runMigrationsCheck) {
+		scripts.push(
+			plan.scanOpenPullRequestMigrations === false
+				? 'node tools/check-migrations.ts --skip-open-pull-requests'
+				: 'migrations:check',
+		)
+	}
 	if (plan.runSkillsLockCheck) scripts.push('node tools/check-skills-lock.ts')
 	if (plan.runDecisionNumbersCheck) {
 		scripts.push('node tools/check-decision-record-numbers.ts')
@@ -775,6 +786,7 @@ function planPreCommit(paths: ReadonlyArray<string> | null): GitHookCheckPlan {
 		runLint: false,
 		runTypecheck: false,
 		runMigrationsCheck: true,
+		scanOpenPullRequestMigrations: paths.some(isMigrationHookPath),
 		runKnip: false,
 		runUnitTests: false,
 		runSkillsLockCheck: false,
@@ -806,6 +818,18 @@ export function isSoftDeleteReadFilterHookPath(filePath: string) {
 		path === 'tools/soft-delete-read-filter.ts' ||
 		(/^packages\/(?:worker|jobs-worker)\/src\//.test(path) &&
 			/\.[cm]?[jt]sx?$/.test(path))
+	)
+}
+
+/** Migration files, their ledger, and the checker's own sources. */
+export function isMigrationHookPath(filePath: string) {
+	const path = normalizeHookPath(filePath)
+	return (
+		/(?:^|\/)migrations\//.test(path) ||
+		path.startsWith('tools/migration-ledger/') ||
+		path === 'tools/migration-repairs.json' ||
+		path === 'tools/check-migrations.ts' ||
+		path === 'tools/open-pull-request-migration-prefixes.ts'
 	)
 }
 
