@@ -506,6 +506,43 @@ test('the source reference scan pages through old-org bundles and resumes', asyn
 	])
 })
 
+test('the source reference scan reads the bundle a source without a serving pointer still serves', async () => {
+	const { sqlite, db } = await seed()
+	insertArtifact(sqlite, {
+		id: 'artifact-beta',
+		owner: src,
+		sourceId: 'src-beta',
+		kvKey: 'kv-beta',
+	})
+	insertArtifact(sqlite, {
+		id: 'artifact-gamma',
+		owner: src,
+		sourceId: 'src-gamma',
+		kvKey: 'kv-gamma',
+	})
+	// beta's newest build lags published_commit and has no serving pointer, so
+	// imports still serve it; gamma serves a newer commit than its saved row.
+	sqlite.exec(
+		`UPDATE entity_sources SET published_commit = 'commit-2', serving_commit = NULL WHERE id = 'src-beta';
+		 UPDATE entity_sources SET published_commit = 'commit-2', serving_commit = 'commit-2' WHERE id = 'src-gamma';`,
+	)
+	const { kv, gets } = fakeKv({
+		'kv-beta': `import a from 'kody:@bradhave/alpha'`,
+		'kv-gamma': `import a from 'kody:@bradhave/alpha'`,
+	})
+	const scan = await scanPackageTransferSourceReferences({
+		env: { APP_DB: db, BUNDLE_ARTIFACTS_KV: kv } as Env,
+		fromOrgId: src,
+		fromSlug: 'bradhave',
+		packageIds: [pkgA],
+		cursor: null,
+	})
+	expect(gets).toEqual(['kv-beta'])
+	expect(scan.references.map((reference) => reference.importer)).toEqual([
+		'@bradhave/beta',
+	])
+})
+
 test('the source reference scan bounds KV concurrency and stops at its budget', async () => {
 	const { sqlite, db } = await seed()
 	seedLargeOrg(sqlite, { owner: src, slug: 'bradhave', count: 400 })

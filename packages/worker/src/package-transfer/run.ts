@@ -500,7 +500,7 @@ export async function scanPackageTransferSourceReferences(input: {
 				 JOIN saved_packages p ON p.id = s.entity_id AND p.user_id = a.user_id
 				 WHERE a.user_id = ?1 AND s.entity_kind = 'package'
 				   AND p.deleted_at IS NULL
-				   AND a.published_commit = COALESCE(s.serving_commit, s.published_commit)
+				   AND (s.serving_commit IS NULL OR a.published_commit = s.serving_commit)
 				   AND p.id NOT IN (SELECT value FROM json_each(?2))
 				   AND a.id > ?3
 				 ORDER BY a.id
@@ -514,18 +514,23 @@ export async function scanPackageTransferSourceReferences(input: {
 				importer_name: string
 			}>()
 		const page = results ?? []
-		const codes = await mapWithConcurrency(page, budget.concurrency, (row) =>
-			withDeadline(
-				{ label: 'bundle_artifacts.get', timeoutMs: outboundTimeoutMs.kv },
-				() => input.env.BUNDLE_ARTIFACTS_KV.get(row.kv_key, 'text'),
-			),
+		// Match inside the mapper so each bundle's text is dropped once read.
+		const hits = await mapWithConcurrency(
+			page,
+			budget.concurrency,
+			async (artifact) => {
+				const code = await withDeadline(
+					{ label: 'bundle_artifacts.get', timeoutMs: outboundTimeoutMs.kv },
+					() => input.env.BUNDLE_ARTIFACTS_KV.get(artifact.kv_key, 'text'),
+				)
+				if (!code) return []
+				return patterns.filter(({ pattern }) => pattern.test(code))
+			},
 		)
 		page.forEach((artifact, index) => {
-			const code = codes[index]
-			if (!code) return
-			for (const { row, pattern } of patterns) {
+			for (const { row } of hits[index] ?? []) {
 				const key = `${artifact.importer_id}\u0000${row.id}`
-				if (references.has(key) || !pattern.test(code)) continue
+				if (references.has(key)) continue
 				references.set(key, {
 					importer_id: artifact.importer_id,
 					importer: artifact.importer_name,
