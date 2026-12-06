@@ -1541,8 +1541,8 @@ async function exportR2Phase(input: {
 
 /**
  * Hash one snapshot as a stream and check whether its blob is already stored.
- * Nothing is buffered, so a wave of probes costs no heap; only a snapshot
- * whose blob is new is read into memory, one at a time.
+ * Probes stream snapshot bytes, including chunked KV values, without
+ * buffering whole snapshots or KV chunks. New blobs are buffered one at a time.
  */
 async function probeArtifactSnapshot(input: {
 	env: Env
