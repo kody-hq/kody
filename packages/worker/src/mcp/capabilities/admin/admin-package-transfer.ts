@@ -20,7 +20,85 @@ const redirectSchema = z.object({
 	package_id: z.string(),
 })
 
-const packageTransferDetailsSchema = z.object({
+const credentialUseSchema = z.object({
+	package_id: z.string(),
+	package: z.string(),
+	status: z.enum(['resolved', 'unknown']),
+	unknown_reason: z.string().optional(),
+	uses: z.array(
+		z.object({
+			credential_id: z.string(),
+			credential: z.string(),
+			via: z.string().nullable(),
+			how: z.enum(['mapping', 'auto', 'name', 'literal']),
+			ref: z.string(),
+		}),
+	),
+})
+
+const credentialTransferDetailsSchema = z.object({
+	credential_ids: z.array(z.string()),
+	credentials: z.array(
+		z.object({
+			id: z.string(),
+			name: z.string(),
+			kind: z.string(),
+			provider: z.string().nullable(),
+			from_owner: z.enum(['personal', 'org']),
+			to_owner: z.enum(['personal', 'org']),
+			allowed_hosts: z.array(z.string()),
+			allowed_packages: z.array(z.string()),
+			placement: z.unknown(),
+			placement_origin: z.string().nullable(),
+			fill_placement_opt_in: z
+				.object({
+					query: z.boolean(),
+					path: z.boolean(),
+					body: z.boolean(),
+					source: z.string(),
+				})
+				.nullable(),
+			local_reads: z.enum(['off', 'reset_off']),
+			raw_signing: z.enum(['off', 'reset_off']),
+			updated_at: z.string(),
+		}),
+	),
+	mappings_moved: z.array(
+		z.object({
+			id: z.string(),
+			package: z.string(),
+			need: z.string(),
+			target: z.string(),
+		}),
+	),
+	source_users: z.array(
+		z.object({
+			credential: z.string(),
+			kind: z.enum([
+				'mapping',
+				'grant',
+				'org_grant',
+				'app',
+				'webhook',
+				'secret_provider',
+				'code',
+			]),
+			subject: z.string(),
+		}),
+	),
+	dormant_org_grants: z.array(
+		z.object({ credential: z.string(), org_id: z.string() }),
+	),
+	paused_enablements: z.array(
+		z.object({ credential: z.string(), enablement_id: z.string() }),
+	),
+	source_usage_unknown: z.array(
+		z.object({ package: z.string(), reason: z.string() }),
+	),
+	source_usage_scanned: z.number(),
+})
+
+export const packageTransferDetailsSchema = z.object({
 	transfer: z.literal('packages'),
 	package_ids: z.array(z.string()),
 	redirects_added: z.array(redirectSchema),
@@ -52,9 +130,18 @@ const packageTransferDetailsSchema = z.object({
 			old_path_prefix: z.string(),
 		}),
 	),
+	credential_use: z
+		.array(credentialUseSchema)
+		.optional()
+		.describe(
+			'Credentials each moved package uses in the source: stored mappings, needs that auto-resolve, and {{secret:name}} in its own or any imported package code (the whole recorded import graph; `via` names the import). status unknown means it could not be read, not that it uses none.',
+		),
+	credential_transfer: credentialTransferDetailsSchema
+		.optional()
+		.describe('Set when the batch also moves credentials.'),
 })
 
-async function ownsOrg(db: D1Database, orgId: string, userId: string) {
+export async function ownsOrg(db: D1Database, orgId: string, userId: string) {
 	const row = await db
 		.prepare(
 			`SELECT 1 AS ok FROM org_memberships
@@ -72,7 +159,7 @@ export const adminPackageTransferCapability = defineDomainCapability(
 		name: 'adminPackageTransfer',
 		contextRuns: 'deny',
 		description:
-			'Admin-only: move selected packages (by package id) from one org to another; the acting admin must own both orgs. Package ids stay the same; each package becomes @<target>/<kody_id>. Moves code, git history, published versions, package storage (copied under a short StorageRunner freeze; callers retry), package jobs, webhooks (URLs and signing secrets keep working; the sealed verification secret is resealed in place), subscriptions, the community listing (same id, ratings, forks) and follows. Credentials, package secrets, repos, integrations, OAuth apps, MCP servers, team and member access do not move: dry-run lists each with a set or connect link in the target. Old @<source>/<name> URLs (webhooks, git, package and listing pages, app hosts) keep serving and old kody: imports keep resolving for callers in the target org with a deprecation warning, until a package with that name is created in or moved into the source org (that ends the redirect, like GitHub). Moving a package back restores its old name. dry-run returns the plan, coded clashes, blockers (old-org importers, broken event edges, missing webhook signing secrets) and warnings, the redirects it adds, restores and ends, and a plan fingerprint. apply refuses on any clash or blocker or a fingerprint drift, holds both orgs\u2019 write leases, writes an R2 backup, switches ownership in one D1 batch with the redirect rows and a package_transfers record, and writes org audit events on both orgs. Audited.',
+			'Admin-only: move selected packages (by package id) from one org to another; the acting admin must own both orgs. Package ids stay the same; each package becomes @<target>/<kody_id>. Moves code, git history, published versions, package storage (copied under a short StorageRunner freeze; callers retry), package jobs, webhooks (URLs and signing secrets keep working; the sealed verification secret is resealed in place), subscriptions, the community listing (same id, ratings, forks) and follows. Credentials (unless moved with adminCredentialTransfer), package secrets, repos, integrations, OAuth apps, MCP servers, team and member access do not move: dry-run lists each with a set or connect link in the target. Old @<source>/<name> URLs (webhooks, git, package and listing pages, app hosts) keep serving and old kody: imports keep resolving for callers in the target org with a deprecation warning, until a package with that name is created in or moved into the source org (that ends the redirect, like GitHub). Moving a package back restores its old name. dry-run lists the credentials each package uses, directly or through imported packages (unknown when unreadable), and returns the plan, coded clashes, blockers (old-org importers, broken event edges, missing webhook signing secrets) and warnings, the redirects it adds, restores and ends, and a plan fingerprint. apply refuses on any clash or blocker or a fingerprint drift, holds both orgs\u2019 write leases, writes an R2 backup, switches ownership in one D1 batch with the redirect rows and a package_transfers record, and writes org audit events on both orgs. Audited.',
 		keywords: [
 			'admin',
 			'package',

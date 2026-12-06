@@ -1,0 +1,480 @@
+/**
+ * Which credentials a package uses in its owner org, including through the
+ * packages it imports (the whole recorded import graph), for transfer dry
+ * runs. Three ways a package reaches a credential:
+ *
+ * - `mapping`: a stored `credential_mappings` row names its id.
+ * - `auto`: a need in the published needs closure (own and inherited) that
+ *   auto-resolves to it with no mapping.
+ * - `name`: a `{{secret:name}}` placeholder in its bundle or a dependency's
+ *   bundle, which fills from the run org's secret of that name.
+ *
+ * `literal` is weaker: a dependency or the package names the credential in a
+ * string literal (for example an SDK option), which may or may not reach it.
+ * A package whose bundle or closure cannot be read is `unknown`, never "uses
+ * nothing". Names built at runtime stay invisible.
+ */
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
+import { mapWithConcurrency } from '#worker/concurrency.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import {
+	resolveNeedCandidates,
+	type UsableCredential,
+} from '#worker/credentials/credential-candidates.ts'
+import {
+	readStoredCredentialNeeds,
+	savedCredentialNeeds,
+	type SavedCredentialNeed,
+} from '#worker/credentials/credential-needs.ts'
+import {
+	parseBasicAuthSecretPlaceholders,
+	parseSecretPlaceholders,
+} from '#mcp/secrets/placeholders.ts'
+import { readPublishedCredentialNeeds } from '#worker/package-runtime/published-runtime-artifacts.ts'
+
+/** Reads one call makes at most (bundles plus closures), and its time cap. */
+export const packageTransferCredentialUseBudget = {
+	concurrency: 8,
+	maxReads: 3_000,
+	budgetMs: 25_000,
+} as const
+
+export type PackageCredentialUseHow = 'mapping' | 'auto' | 'name' | 'literal'
+
+export type PackageCredentialUseEntry = {
+	credential_id: string
+	credential: string
+	/** The imported package the use comes through; null for the package itself. */
+	via: string | null
+	how: PackageCredentialUseHow
+	/** The need key or placeholder name. */
+	ref: string
+}
+
+export type PackageCredentialUse = {
+	package_id: string
+	package: string
+	status: 'resolved' | 'unknown'
+	/** Why the use is unknown. Uses listed with it are still real. */
+	unknown_reason?: string
+	uses: Array<PackageCredentialUseEntry>
+}
+
+export type CredentialUsePackage = {
+	id: string
+	name: string
+	sourceId: string
+}
+
+type ArtifactRow = {
+	source_id: string
+	published_commit: string
+	kv_key: string
+	dependencies_json: string
+}
+
+type Dependency = {
+	sourceId: string
+	publishedCommit: string
+	name: string
+}
+
+type MappingRow = {
+	package_id: string
+	need_key: string
+	target: string
+	credential_ids_json: string
+}
+
+function parseDependencies(json: string): Array<Dependency> | null {
+	try {
+		const parsed: unknown = JSON.parse(json || '[]')
+		if (!Array.isArray(parsed)) return null
+		return parsed.flatMap((entry) => {
+			if (!entry || typeof entry !== 'object') return []
+			const record = entry as Record<string, unknown>
+			const sourceId = record['sourceId']
+			const publishedCommit = record['publishedCommit']
+			if (typeof sourceId !== 'string' || typeof publishedCommit !== 'string')
+				return []
+			const name =
+				typeof record['packageName'] === 'string'
+					? record['packageName']
+					: typeof record['kodyId'] === 'string'
+						? record['kodyId']
+						: sourceId
+			return [{ sourceId, publishedCommit, name }]
+		})
+	} catch {
+		return null
+	}
+}
+
+function parseIds(json: string): Array<string> {
+	try {
+		const parsed: unknown = JSON.parse(json)
+		return Array.isArray(parsed)
+			? parsed.filter((id): id is string => typeof id === 'string')
+			: []
+	} catch {
+		return []
+	}
+}
+
+function escapeRegExp(value: string) {
+	return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+/** Secret names a bundle's placeholders fill, plus names it holds as literals. */
+function namesInCode(code: string, literalPattern: RegExp | null) {
+	const placeholders = new Set<string>()
+	for (const secret of parseSecretPlaceholders(code)) {
+		if (secret.scope !== 'session' && secret.scope !== 'package') {
+			placeholders.add(secret.name)
+		}
+	}
+	for (const basic of parseBasicAuthSecretPlaceholders(code)) {
+		if (basic.scope === 'session' || basic.scope === 'package') continue
+		placeholders.add(basic.username.name)
+		placeholders.add(basic.password.name)
+	}
+	const literals = new Set<string>()
+	if (literalPattern) {
+		for (const match of code.matchAll(literalPattern)) {
+			if (match[2]) literals.add(match[2])
+		}
+	}
+	return { placeholders, literals }
+}
+
+async function rows<T>(
+	db: D1Database,
+	sql: string,
+	...binds: Array<string>
+): Promise<Array<T>> {
+	const { results } = await db
+		.prepare(sql)
+		.bind(...binds)
+		.all<T>()
+	return results ?? []
+}
+
+/**
+ * Credential use of each package in `packages`, all owned by `ownerId`,
+ * against the owner-org credentials in `credentials`. Bounded by `budget`:
+ * packages it cannot finish are `unknown`.
+ */
+export async function scanPackagesCredentialUse(input: {
+	env: Env
+	ownerId: string
+	packages: ReadonlyArray<CredentialUsePackage>
+	credentials: ReadonlyArray<UsableCredential>
+	budget?: {
+		concurrency: number
+		maxReads: number
+		budgetMs: number
+	}
+	nowMs?: () => number
+}): Promise<Array<PackageCredentialUse>> {
+	const budget = input.budget ?? packageTransferCredentialUseBudget
+	const nowMs = input.nowMs ?? Date.now
+	const startedAt = nowMs()
+	const db = input.env.APP_DB
+	const kv = (input.env as Env & { BUNDLE_ARTIFACTS_KV?: KVNamespace })
+		.BUNDLE_ARTIFACTS_KV
+	if (input.packages.length === 0) return []
+	const sourceIdsJson = JSON.stringify(input.packages.map((p) => p.sourceId))
+	const packageIdsJson = JSON.stringify(input.packages.map((p) => p.id))
+	const [sources, artifacts, mappings] = await Promise.all([
+		rows<{ id: string; published_commit: string | null }>(
+			db,
+			`SELECT id, published_commit FROM entity_sources
+			 WHERE user_id = ?1 AND entity_kind = 'package'
+			   AND id IN (SELECT value FROM json_each(?2))`,
+			input.ownerId,
+			sourceIdsJson,
+		),
+		rows<ArtifactRow>(
+			db,
+			`SELECT a.source_id, a.published_commit, a.kv_key, a.dependencies_json
+			 FROM published_bundle_artifacts a
+			 JOIN entity_sources s ON s.id = a.source_id AND s.user_id = a.user_id
+			 WHERE a.user_id = ?1
+			   AND a.source_id IN (SELECT value FROM json_each(?2))
+			   AND (s.serving_commit IS NULL OR a.published_commit = s.serving_commit)
+			 ORDER BY a.source_id, a.kv_key`,
+			input.ownerId,
+			sourceIdsJson,
+		),
+		rows<MappingRow>(
+			db,
+			`SELECT package_id, need_key, target, credential_ids_json
+			 FROM credential_mappings
+			 WHERE org_id = ?1 AND package_id IN (SELECT value FROM json_each(?2))
+			 ORDER BY package_id, need_key, target`,
+			input.ownerId,
+			packageIdsJson,
+		),
+	])
+	const publishedCommit = new Map(
+		sources.map((row) => [row.id, row.published_commit]),
+	)
+	const artifactsBySource = new Map<string, Array<ArtifactRow>>()
+	for (const row of artifacts) {
+		const list = artifactsBySource.get(row.source_id) ?? []
+		list.push(row)
+		artifactsBySource.set(row.source_id, list)
+	}
+
+	// Every dependency's serving bundles, read once however many import it.
+	const dependencyKeys = new Map<string, Dependency>()
+	const dependenciesBySource = new Map<string, Array<Dependency> | null>()
+	for (const pkg of input.packages) {
+		const list: Array<Dependency> = []
+		let unreadable = false
+		for (const artifact of artifactsBySource.get(pkg.sourceId) ?? []) {
+			const parsed = parseDependencies(artifact.dependencies_json)
+			if (!parsed) {
+				unreadable = true
+				continue
+			}
+			list.push(...parsed)
+		}
+		dependenciesBySource.set(pkg.sourceId, unreadable ? null : list)
+		for (const dependency of list) {
+			dependencyKeys.set(
+				`${dependency.sourceId}\u0000${dependency.publishedCommit}`,
+				dependency,
+			)
+		}
+	}
+	const dependencyArtifacts =
+		dependencyKeys.size === 0
+			? []
+			: await rows<ArtifactRow>(
+					db,
+					`SELECT source_id, published_commit, kv_key, dependencies_json
+					 FROM published_bundle_artifacts
+					 WHERE source_id IN (SELECT value FROM json_each(?1))
+					 ORDER BY source_id, kv_key`,
+					JSON.stringify([
+						...new Set([...dependencyKeys.values()].map((d) => d.sourceId)),
+					]),
+				)
+	const dependencyKvKeys = new Map<string, Array<string>>()
+	for (const row of dependencyArtifacts) {
+		const key = `${row.source_id}\u0000${row.published_commit}`
+		if (!dependencyKeys.has(key)) continue
+		const list = dependencyKvKeys.get(key) ?? []
+		list.push(row.kv_key)
+		dependencyKvKeys.set(key, list)
+	}
+
+	const byName = new Map<string, Array<UsableCredential>>()
+	for (const credential of input.credentials) {
+		const list = byName.get(credential.name) ?? []
+		list.push(credential)
+		byName.set(credential.name, list)
+	}
+	const literalPattern =
+		byName.size === 0
+			? null
+			: new RegExp(
+					`(['"\`])(${[...byName.keys()]
+						.toSorted((a, b) => b.length - a.length || a.localeCompare(b))
+						.map(escapeRegExp)
+						.join('|')})\\1`,
+					'g',
+				)
+
+	// Reads, bounded: each bundle and closure at most once.
+	let reads = 0
+	const overBudget = () =>
+		reads >= budget.maxReads || nowMs() - startedAt >= budget.budgetMs
+	type CodeNames = ReturnType<typeof namesInCode>
+	const codeNames = new Map<string, CodeNames | 'missing' | 'skipped'>()
+	const readCode = async (kvKey: string) => {
+		const known = codeNames.get(kvKey)
+		if (known && known !== 'skipped') return known
+		if (!kv || overBudget()) {
+			codeNames.set(kvKey, 'skipped')
+			return 'skipped' as const
+		}
+		reads += 1
+		try {
+			const code = await withDeadline(
+				{ label: 'bundle_artifacts.get', timeoutMs: outboundTimeoutMs.kv },
+				() => kv.get(kvKey, 'text'),
+			)
+			const result = code ? namesInCode(code, literalPattern) : 'missing'
+			codeNames.set(kvKey, result)
+			return result
+		} catch (error) {
+			reportHandledError('package-transfer-credential-use-bundle', error)
+			codeNames.set(kvKey, 'skipped')
+			return 'skipped' as const
+		}
+	}
+
+	return await mapWithConcurrency(
+		input.packages,
+		budget.concurrency,
+		async (pkg): Promise<PackageCredentialUse> => {
+			const uses = new Map<string, PackageCredentialUseEntry>()
+			const add = (entry: PackageCredentialUseEntry) => {
+				const key = [
+					entry.credential_id,
+					entry.via ?? '',
+					entry.how,
+					entry.ref,
+				].join('\u0000')
+				if (!uses.has(key)) uses.set(key, entry)
+			}
+			const unknown: Array<string> = []
+			const ownMappings = mappings.filter((row) => row.package_id === pkg.id)
+			for (const row of ownMappings) {
+				for (const id of parseIds(row.credential_ids_json)) {
+					const credential = input.credentials.find((c) => c.id === id)
+					add({
+						credential_id: id,
+						credential: credential?.name ?? id,
+						via: null,
+						how: 'mapping',
+						ref: row.need_key,
+					})
+				}
+			}
+
+			const commit = publishedCommit.get(pkg.sourceId)
+			if (!commit) {
+				unknown.push('not published')
+			} else if (!kv || overBudget()) {
+				unknown.push('needs closure not read (scan budget)')
+			} else {
+				reads += 1
+				let needs: Array<SavedCredentialNeed> | null = null
+				try {
+					const stored = await withDeadline(
+						{
+							label: 'credential_needs.get',
+							timeoutMs: outboundTimeoutMs.kv,
+						},
+						() =>
+							readPublishedCredentialNeeds({
+								env: input.env,
+								sourceId: pkg.sourceId,
+								publishedCommit: commit,
+							}),
+					)
+					const parsed =
+						stored == null
+							? null
+							: readStoredCredentialNeeds(stored, {
+									supplierSemanticsEnabled: true,
+								})
+					needs = parsed ? savedCredentialNeeds(parsed) : null
+				} catch (error) {
+					reportHandledError('package-transfer-credential-use-needs', error)
+					needs = null
+				}
+				if (!needs) {
+					unknown.push('no stored credential needs closure')
+				} else {
+					for (const need of needs) {
+						if (need.supplier === 'executor') continue
+						const mapped = ownMappings.filter(
+							(row) => row.need_key === need.key,
+						)
+						if (mapped.length > 0) continue
+						const resolution = resolveNeedCandidates(
+							need,
+							need.supplier === 'publisher'
+								? input.credentials.filter((c) => c.scope === 'org')
+								: input.credentials,
+						)
+						if (!resolution.autoPick) continue
+						add({
+							credential_id: resolution.autoPick.id,
+							credential: resolution.autoPick.name,
+							via: need.from ?? null,
+							how: 'auto',
+							ref: need.key,
+						})
+					}
+				}
+			}
+
+			const ownArtifacts = artifactsBySource.get(pkg.sourceId) ?? []
+			if (commit && ownArtifacts.length === 0) {
+				unknown.push('no serving bundle')
+			}
+			const dependencies = dependenciesBySource.get(pkg.sourceId)
+			if (dependencies === null) unknown.push('unreadable dependency graph')
+			const bundles: Array<{ kvKey: string; via: string | null }> =
+				ownArtifacts.map((row) => ({ kvKey: row.kv_key, via: null }))
+			for (const dependency of dependencies ?? []) {
+				const kvKeys = dependencyKvKeys.get(
+					`${dependency.sourceId}\u0000${dependency.publishedCommit}`,
+				)
+				if (!kvKeys || kvKeys.length === 0) {
+					unknown.push(`no bundle for ${dependency.name}`)
+					continue
+				}
+				for (const kvKey of kvKeys) {
+					bundles.push({ kvKey, via: dependency.name })
+				}
+			}
+			for (const bundle of bundles) {
+				const names = await readCode(bundle.kvKey)
+				if (names === 'skipped') {
+					unknown.push(
+						bundle.via
+							? `bundle of ${bundle.via} not read (scan budget)`
+							: 'bundle not read (scan budget)',
+					)
+					continue
+				}
+				if (names === 'missing') {
+					unknown.push(
+						bundle.via ? `bundle of ${bundle.via} missing` : 'bundle missing',
+					)
+					continue
+				}
+				for (const [how, set] of [
+					['name', names.placeholders],
+					['literal', names.literals],
+				] as const) {
+					for (const name of set) {
+						for (const credential of byName.get(name) ?? []) {
+							if (how === 'literal' && names.placeholders.has(name)) continue
+							add({
+								credential_id: credential.id,
+								credential: credential.name,
+								via: bundle.via,
+								how,
+								ref: name,
+							})
+						}
+					}
+				}
+			}
+			const reasons = [...new Set(unknown)].toSorted()
+			return {
+				package_id: pkg.id,
+				package: pkg.name,
+				status: reasons.length > 0 ? 'unknown' : 'resolved',
+				...(reasons.length > 0 ? { unknown_reason: reasons.join('; ') } : {}),
+				uses: [...uses.values()].toSorted(
+					(a, b) =>
+						a.credential.localeCompare(b.credential) ||
+						(a.via ?? '').localeCompare(b.via ?? '') ||
+						a.how.localeCompare(b.how) ||
+						a.ref.localeCompare(b.ref),
+				),
+			}
+		},
+	)
+}

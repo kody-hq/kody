@@ -31,7 +31,8 @@ package, its app, and its jobs.
 Stays in the source org, listed in the dry run with a set or connect link in the
 target:
 
-- package-scoped secrets and credential mappings
+- package-scoped secrets, and credentials and mappings not moved in the same
+  batch (see [Moving credentials](#moving-credentials))
 - repos, integrations, BYO OAuth apps, MCP servers, and org-wide secrets
 - team and member access
 
@@ -84,6 +85,84 @@ not drift it. Post-commit cache cleanup is per moved package too. A test with
 hundreds of packages in each org holds the dry run under
 `packageTransferDryRunBudgetMs`.
 
+## Credentials the packages use
+
+The dry run's `scope.credential_use` lists, per moved package, the credentials
+it reaches in the source org and how:
+
+- `mapping`: a stored `credential_mappings` row names the credential.
+- `auto`: a need in the published needs closure (its own or one inherited from
+  an import) auto-resolves to it.
+- `name`: a `{{secret:name}}` placeholder in its bundle, or in the bundle of any
+  package it imports. The whole recorded import graph counts, transitive imports
+  included, and `via` names the import.
+- `literal`: the credential's name appears as a string in that code. This is
+  weaker evidence and only listed.
+
+A package whose bundle, import graph, or needs closure cannot be read is
+`status: 'unknown'` with a reason, and the dry run warns
+`credential_use_unknown`. Unknown means unknown, not none. Each use of a
+credential that is not in the batch warns `credential_stays_behind`. Names built
+at runtime stay invisible.
+
+## Moving credentials
+
+`adminCredentialTransfer` moves chosen secrets, alone or with `packageIds` in
+the same atomic batch, on the same engine and with the same dry-run, then
+apply-with-`expectedFingerprint` shape:
+
+```ts
+await kody.adminCredentialTransfer({
+	fromOrgId: 'org_source', // a personal org, or an org
+	toOrgId: 'org_target',
+	credentialIds: ['credential-id'],
+	packageIds: [], // optional: packages that use it, moved together
+	mode: 'dry-run', // then 'apply' with expectedFingerprint
+})
+```
+
+- The acting admin must be Owner of both orgs. The owner of a personal org owns
+  its personal credentials.
+- A personal credential becomes org-owned in the target. Org to org works too.
+  Moving it back into the personal org is the reverse.
+- The value never leaves Kody. Apply re-seals it for the target inside the
+  worker (`resealOrgTransferSecrets`) and proves the new ciphertext opens before
+  commit. No response, log, error, or audit event carries it.
+- The entry keeps its id, kind, provider, host approvals (`allowed_hosts`),
+  allowed packages, and fill placement (`placement_json`, the placement opt-in)
+  exactly. The dry run lists them, and a change after the dry run is plan drift.
+  Local reads and raw signing reset to off (`credential_setting_reset`).
+- It lands in the target's org-level (user-scope) bucket. The batch creates that
+  bucket if the target has none. A same-named secret there is a
+  `target_entry_exists` clash.
+- `credential_mappings` rows of packages in the batch that name a moved
+  credential move with them, so those packages and their jobs keep resolving it
+  with no reconnect.
+
+The dry run refuses (`credential_used_in_source`) while anything left in the
+source still uses a moved credential, and lists each in
+`credential_transfer.source_users`:
+
+- mappings of packages that stay
+- member and team grants on the credential
+- personal grants to other orgs. A grant to the target stays dormant on the row
+  and is live again after a reverse.
+- app consent grants that map it
+- webhooks that verify with it
+- secret providers it opens
+- code of packages that stay that fills it by name or auto-resolves it, through
+  any import (the same scan as `credential_use`, bounded by
+  `packageTransferCredentialUseBudget`)
+
+Packages that stay but cannot be read are listed in `source_usage_unknown`.
+
+Not moved: OAuth connections and MCP servers (reconnect them in the target),
+package-scoped Keys, and vault-backed secrets (`credential_not_movable`).
+
+Audit: `org.credentials_transferred_out` / `org.credentials_transferred_in` on
+both orgs (`org.packages_*` when packages move in the batch), plus the admin
+capability audit.
+
 ## Apply
 
 Apply refuses on any clash, blocker, or fingerprint drift. Each package and job
@@ -117,7 +196,8 @@ before moving any platform-topic subscriber into it.
 
 1. Dry-run with the package set. Add packages until no `old_org_importer` or
    `event_edge_broken` blockers remain.
-2. Set the listed secrets and connect the listed credentials in the target.
+2. Add the credentials the packages use (`credential_use`) to the batch with
+   `adminCredentialTransfer`, or set them and connect the rest in the target.
 3. Apply with `expectedFingerprint` from the reviewed dry-run. Record
    `backup_key`.
 4. Watch each moved job's next real run and send a test delivery to each

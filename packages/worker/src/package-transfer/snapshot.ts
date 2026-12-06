@@ -13,6 +13,10 @@ import {
 } from '#worker/org-transfer/snapshot.ts'
 import { savedPackageVectorId } from '#worker/package-registry/repo.ts'
 import { buildPackageStorageId } from '#worker/storage-ids.ts'
+import {
+	loadCredentialTransferSourceRows,
+	virtualTargetUserBucket,
+} from './credentials.ts'
 
 /** `json_each` over one bound JSON array, so a set costs one bind. */
 const inJson = (column: string, param: string) =>
@@ -63,13 +67,16 @@ export async function loadPackageTransferSnapshot(input: {
 	from: OrgTransferOrg
 	to: OrgTransferOrg
 	packageIds: ReadonlySet<string>
+	/** Secrets moved in the same batch (adminCredentialTransfer). */
+	credentialIds?: ReadonlySet<string>
 }): Promise<OrgTransferSnapshot> {
 	const db = input.env.APP_DB
+	const credentialIds = input.credentialIds ?? new Set<string>()
 	const fromId = input.from.id
 	const toId = input.to.id
 	const packageIdsJson = json(input.packageIds)
-	const [savedPackages, entitySources, sourceJobs, members] = await Promise.all(
-		[
+	const [savedPackages, entitySources, sourceJobs, members, credentialRows] =
+		await Promise.all([
 			rows(
 				db,
 				`SELECT rowid AS __rowid, * FROM saved_packages
@@ -102,8 +109,14 @@ export async function loadPackageTransferSnapshot(input: {
 				)
 				.bind(toId)
 				.all<{ user_id: string; role: string }>(),
-		],
-	)
+			credentialIds.size === 0
+				? { entries: [], buckets: [] }
+				: loadCredentialTransferSourceRows({
+						db,
+						fromOrgId: fromId,
+						credentialIds,
+					}),
+		])
 	const sourceIds = entitySources.map((row) => text(row, 'id'))
 	const sourceIdsJson = json(sourceIds)
 	const jobIds = sourceJobs.map((job) => job.id)
@@ -318,11 +331,14 @@ export async function loadPackageTransferSnapshot(input: {
 	const importerSourceIdsJson = json(
 		importerArtifacts.map((row) => text(row, 'source_id')),
 	)
-	const hmacSecretNamesJson = json(
-		source.webhook_endpoints
+	// Target user-scope secrets a moved webhook verifies with or a moved
+	// credential's name clashes with.
+	const hmacSecretNamesJson = json([
+		...source.webhook_endpoints
 			.map((row) => row['hmac_secret_name'])
 			.filter((name): name is string => typeof name === 'string'),
-	)
+		...credentialRows.entries.map((row) => text(row, 'name')),
+	])
 	const slugsJson = json([
 		...JSON.parse(kodyIdsJson),
 		...source.package_slug_redirects.map((row) => text(row, 'old_slug')),
@@ -390,6 +406,20 @@ export async function loadPackageTransferSnapshot(input: {
 	target.package_slug_redirects = targetSlugRedirects
 	target.secret_buckets = targetUserBuckets
 	target.secret_entries = targetUserEntries
+	if (credentialIds.size > 0) {
+		const seen = new Set(source.secret_buckets.map((row) => row.__rowid))
+		source.secret_buckets.push(
+			...credentialRows.buckets.filter((row) => !seen.has(row.__rowid)),
+		)
+		const seenEntries = new Set(source.secret_entries.map((row) => row.__rowid))
+		source.secret_entries.push(
+			...credentialRows.entries.filter((row) => !seenEntries.has(row.__rowid)),
+		)
+		// A deleted-but-unpurged target bucket stays and clashes instead.
+		if (targetUserBuckets.length === 0) {
+			target.secret_buckets = [virtualTargetUserBucket(toId)]
+		}
+	}
 
 	return {
 		from: input.from,

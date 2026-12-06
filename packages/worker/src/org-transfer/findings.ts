@@ -19,6 +19,11 @@ export const orgTransferFindingCodes = [
 	'old_org_source_reference',
 	'event_edge_broken',
 	'webhook_signing_secret_missing',
+	// Credential transfer (adminCredentialTransfer) blockers.
+	'credential_not_in_source',
+	'credential_not_movable',
+	'credential_used_in_source',
+	'credential_mapping_exists',
 	// Refusals raised by apply itself.
 	'orphans_present',
 	'plan_drifted',
@@ -34,6 +39,11 @@ export const orgTransferFindingCodes = [
 	'package_app_host_changed',
 	'internet_visibility_cleared',
 	'package_manifest_scope_stale',
+	'credential_stays_behind',
+	'credential_use_unknown',
+	'credential_maybe_used_in_source',
+	'credential_setting_reset',
+	'credential_paused_enablement',
 	// Post-commit warnings.
 	'post_commit_step_failed',
 ] as const

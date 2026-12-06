@@ -6,10 +6,12 @@ import type {
 	OrgTransferTableRows,
 } from '#worker/org-transfer/snapshot.ts'
 import { packageIdFromStorageId } from '#worker/storage-ids.ts'
+import { narrowCredentialTransferRows } from './credentials.ts'
 
 /**
  * Credentials and connections never move with a package (Kent: guide owners
  * to reconnect instead). The dry run lists what the packages use instead.
+ * Secrets named in `credentialIds` are the exception: they move as chosen.
  */
 export const packageTransferKeptTables = [
 	'user_repos',
@@ -38,6 +40,8 @@ function text(row: OrgTransferRow, column: string) {
 export function narrowOrgTransferSnapshotToPackages(
 	snapshot: OrgTransferSnapshot,
 	packageIds: ReadonlySet<string>,
+	/** Secrets chosen to move with the packages; only these entries move. */
+	credentialIds: ReadonlySet<string> = new Set(),
 ): OrgTransferSnapshot {
 	const source = snapshot.source
 	const inSet = (column: string) => (row: OrgTransferRow) =>
@@ -111,6 +115,12 @@ export function narrowOrgTransferSnapshotToPackages(
 		}),
 	}
 	for (const table of packageTransferKeptTables) narrowed[table] = []
+	if (credentialIds.size > 0) {
+		Object.assign(
+			narrowed,
+			narrowCredentialTransferRows(snapshot, credentialIds),
+		)
+	}
 	return {
 		...snapshot,
 		source: narrowed,

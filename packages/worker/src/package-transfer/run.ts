@@ -20,6 +20,17 @@ import { loadServingPackageManifestBySourceId } from '#worker/package-registry/s
 import { storageRunnerTransferStub } from '#worker/storage-runner.ts'
 import { narrowOrgTransferSnapshotToPackages } from './narrow.ts'
 import { loadPackageTransferSnapshot } from './snapshot.ts'
+import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
+import { listOrgReachableCredentials } from '#worker/credentials/credential-candidates.ts'
+import {
+	bumpCredentialMappingGeneration,
+	bumpUsableCredentialsGeneration,
+} from '#worker/credentials/credential-read-generation.ts'
+import { scanPackagesCredentialUse } from './credential-use.ts'
+import {
+	buildCredentialTransferStatements,
+	reviewCredentialTransfer,
+} from './credentials.ts'
 import {
 	reviewPackageTransfer,
 	type PackageOwnerRedirectRow,
@@ -126,21 +137,30 @@ export function packageTransferScope(input: {
 	env: Env
 	baseUrl: string
 	packageIds: Array<string>
+	/** Secrets to move in the same batch (adminCredentialTransfer). */
+	credentialIds?: Array<string>
 	transferId: string
 }): OrgTransferScope {
 	const { env } = input
 	const packageIds = new Set(input.packageIds)
+	const credentialIds = new Set(input.credentialIds ?? [])
 	return {
 		loadSnapshot: ({ from, to }) =>
-			loadPackageTransferSnapshot({ env, from, to, packageIds }),
+			loadPackageTransferSnapshot({
+				env,
+				from,
+				to,
+				packageIds,
+				credentialIds,
+			}),
 		narrow: (snapshot) =>
-			narrowOrgTransferSnapshotToPackages(snapshot, packageIds),
+			narrowOrgTransferSnapshotToPackages(snapshot, packageIds, credentialIds),
 		async review({ plan, snapshot }) {
 			const ids = [...packageIds]
 			const [credentialMappings, ownerRedirects, follows] = await Promise.all([
 				selectedIdRows<Record<string, unknown>>(
 					env.APP_DB,
-					`SELECT package_id, need_key FROM credential_mappings
+					`SELECT package_id, need_key, credential_ids_json FROM credential_mappings
 					 WHERE org_id = ? AND package_id IN (SELECT value FROM json_each(?))
 					 ORDER BY package_id, need_key`,
 					plan.from.id,
@@ -199,7 +219,10 @@ export function packageTransferScope(input: {
 				),
 			)
 			const firstParty = new Set(firstPartyOrgIds(env))
-			return reviewPackageTransfer({
+			const movedCredentialIds = new Set(
+				plan.moves.secret_entries.map((row) => String(row['id'] ?? '')),
+			)
+			const reviewed = reviewPackageTransfer({
 				snapshot: await withSubscriberEdges({
 					db: env.APP_DB,
 					snapshot,
@@ -214,12 +237,71 @@ export function packageTransferScope(input: {
 					to: firstParty.has(plan.to.id),
 				},
 				credentialMappings,
+				movedCredentialIds,
 				ownerRedirects,
 				followCounts: new Map(
 					follows.map((row) => [row.target_id, Number(row.count)]),
 				),
 				baseUrl: input.baseUrl,
 			})
+			const clashes = [...reviewed.clashes]
+			const blockers = [...reviewed.blockers]
+			const warnings = [...reviewed.warnings]
+			const details: PackageTransferDetails = { ...reviewed.details }
+			if (plan.moves.saved_packages.length > 0) {
+				const credentials = await listOrgReachableCredentials({
+					db: env.APP_DB,
+					orgId: plan.from.id as OwnerId,
+				})
+				const credentialUse = await scanPackagesCredentialUse({
+					env,
+					ownerId: plan.from.id,
+					packages: plan.moves.saved_packages.map((row) => ({
+						id: String(row['id']),
+						name: String(row['name']),
+						sourceId: String(row['source_id'] ?? ''),
+					})),
+					credentials,
+				})
+				details.credential_use = credentialUse
+				const connectUrl = `${input.baseUrl}/@${plan.to.slug}/settings/connections`
+				for (const usage of credentialUse) {
+					for (const use of usage.uses) {
+						// Mappings are already listed as credential_reconnect_needed.
+						if (use.how === 'mapping' || use.how === 'literal') continue
+						if (movedCredentialIds.has(use.credential_id)) continue
+						const via = use.via ? ` through ${use.via}` : ''
+						warnings.push({
+							code: 'credential_stays_behind',
+							message: `${usage.package} uses ${use.credential}${via} (${use.how === 'auto' ? `need ${use.ref} auto-resolves to it` : `{{secret:${use.ref}}}`}) in @${plan.from.slug}; it does not move unless you add it to the batch (adminCredentialTransfer credentialIds). Otherwise set it in @${plan.to.slug}: ${connectUrl}`,
+							table: 'secret_entries',
+							subject: `${usage.package} -> ${use.credential}`,
+						})
+					}
+					if (usage.status === 'unknown') {
+						warnings.push({
+							code: 'credential_use_unknown',
+							message: `Could not fully resolve which credentials ${usage.package} uses (${usage.unknown_reason}); treat its credential use as unknown, not none.`,
+							table: 'saved_packages',
+							subject: usage.package,
+						})
+					}
+				}
+			}
+			if (credentialIds.size > 0) {
+				const credentialReview = await reviewCredentialTransfer({
+					env,
+					plan,
+					snapshot,
+					credentialIds,
+					packageIds,
+				})
+				clashes.push(...credentialReview.clashes)
+				blockers.push(...credentialReview.blockers)
+				warnings.push(...credentialReview.warnings)
+				details.credential_transfer = credentialReview.details
+			}
+			return { clashes, blockers, warnings, details }
 		},
 		cleanupOrphans: true,
 		keepInternetVisibility: false,
@@ -231,22 +313,43 @@ export function packageTransferScope(input: {
 			actorUserId,
 			fingerprint,
 			now,
-		}) =>
-			buildPackageTransferStatements({
-				db,
-				transferId: input.transferId,
-				fromOrgId: plan.from.id,
-				toOrgId: plan.to.id,
-				actorUserId,
-				fingerprint,
-				backupKey,
-				details: details as PackageTransferDetails,
-				now,
-			}),
-		auditActions: {
-			out: 'org.packages_transferred_out',
-			in: 'org.packages_transferred_in',
+		}) => {
+			const packageDetails = details as PackageTransferDetails
+			const credentialDetails = packageDetails.credential_transfer
+			return [
+				...(packageIds.size > 0
+					? buildPackageTransferStatements({
+							db,
+							transferId: input.transferId,
+							fromOrgId: plan.from.id,
+							toOrgId: plan.to.id,
+							actorUserId,
+							fingerprint,
+							backupKey,
+							details: packageDetails,
+							now,
+						})
+					: []),
+				...(credentialDetails
+					? buildCredentialTransferStatements({
+							db,
+							plan,
+							details: credentialDetails,
+							now,
+						})
+					: []),
+			]
 		},
+		auditActions:
+			packageIds.size > 0
+				? {
+						out: 'org.packages_transferred_out',
+						in: 'org.packages_transferred_in',
+					}
+				: {
+						out: 'org.credentials_transferred_out',
+						in: 'org.credentials_transferred_in',
+					},
 		freezeStorage: {
 			async freeze({ userId, storageId }) {
 				await withDeadline(
@@ -350,6 +453,8 @@ export async function runPackageTransfer(input: {
 	fromOrgId: string
 	toOrgId: string
 	packageIds: Array<string>
+	/** Secrets to move in the same batch (adminCredentialTransfer). */
+	credentialIds?: Array<string>
 	mode: OrgTransferMode
 	expectedFingerprint?: string
 	/** `next_cursor` from an earlier dry run's source reference scan. */
@@ -374,11 +479,16 @@ export async function runPackageTransfer(input: {
 			env: input.env,
 			baseUrl: input.baseUrl,
 			packageIds: input.packageIds,
+			credentialIds: input.credentialIds,
 			transferId,
 		}),
 	})
+	if (result.applied) {
+		bumpUsableCredentialsGeneration(input.env.APP_DB)
+		bumpCredentialMappingGeneration(input.env.APP_DB)
+	}
 	const sourceReferenceScan =
-		input.mode === 'dry-run'
+		input.mode === 'dry-run' && input.packageIds.length > 0
 			? await scanPackageTransferSourceReferences({
 					env: input.env,
 					fromOrgId: result.summary.from.id,
