@@ -60,9 +60,35 @@ export const adminCredentialTransferCapability = defineDomainCapability(
 				.describe(
 					'The fingerprint from a reviewed dry-run. apply refuses (plan_drifted) if the plan changed since.',
 				),
+			credentialUseCursor: z
+				.string()
+				.min(1)
+				.optional()
+				.describe(
+					'dry-run only: credential_use_scan.next_cursor from an earlier dry run, to scan the next page of source packages for use of the credentials. The fingerprint does not depend on it.',
+				),
 		}),
 		outputSchema: orgTransferOutputSchema.extend({
 			scope: packageTransferDetailsSchema,
+			credential_use_scan: z
+				.object({
+					scanned: z.number().int().nonnegative(),
+					next_cursor: z.string().nullable(),
+					source_users: z.array(
+						z.object({
+							credential: z.string(),
+							kind: z.string(),
+							subject: z.string(),
+						}),
+					),
+					unknown: z.array(
+						z.object({ package: z.string(), reason: z.string() }),
+					),
+				})
+				.nullable()
+				.describe(
+					'dry-run only, outside the fingerprint: a budget-bound page of the scan of packages that stay in the source for code that names or auto-resolves a moved credential, including through imports. Uses are also blockers. When next_cursor is set, dry-run again with credentialUseCursor until it is null. apply rescans whole and refuses (credential_used_in_source, credential_use_unknown, credential_use_unscanned) on any use, unknown, or unfinished scan.',
+				),
 		}),
 		async handler(args, ctx) {
 			const admin = await resolveActingAdminPerson(ctx)
@@ -95,15 +121,46 @@ export const adminCredentialTransferCapability = defineDomainCapability(
 						credentialIds: [...new Set(args.credentialIds)],
 						mode: args.mode,
 						expectedFingerprint: args.expectedFingerprint,
+						credentialUseCursor: args.credentialUseCursor,
 					})
 					const output = orgTransferResultOutput(result)
+					const usage = result.credentialUseScan
 					return {
 						...output,
+						blockers: [...output.blockers, ...(usage?.blockers ?? [])],
+						// Apply refuses on these too (its gate rescans the source).
+						refusals: [
+							...output.refusals,
+							...(usage?.blockers ?? []),
+							...(usage && usage.unknown.length > 0
+								? [
+										{
+											code: 'credential_use_unknown' as const,
+											message: `Credential use is unknown for ${usage.unknown.length} package(s) that stay in the source (credential_use_scan.unknown); apply refuses until it resolves or they move in the same batch.`,
+											table: 'saved_packages',
+											subject: `${usage.unknown.length} package(s)`,
+										},
+									]
+								: []),
+						],
 						warnings: [
 							...output.warnings,
+							...(result.credentialUse?.warnings ?? []),
+							...(usage?.warnings ?? []),
 							...(result.sourceReferenceScan?.warnings ?? []),
 						],
-						scope: packageTransferDetailsSchema.parse(output.scope),
+						scope: packageTransferDetailsSchema.parse({
+							...output.scope,
+							...(result.credentialUse
+								? { credential_use: result.credentialUse.uses }
+								: {}),
+						}),
+						credential_use_scan: usage && {
+							scanned: usage.scanned,
+							next_cursor: usage.next_cursor,
+							source_users: usage.source_users,
+							unknown: usage.unknown,
+						},
 					}
 				},
 				{

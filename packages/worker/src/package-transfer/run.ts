@@ -26,10 +26,15 @@ import {
 	bumpCredentialMappingGeneration,
 	bumpUsableCredentialsGeneration,
 } from '#worker/credentials/credential-read-generation.ts'
-import { scanPackagesCredentialUse } from './credential-use.ts'
+import {
+	packageTransferCredentialUseBudget,
+	scanPackagesCredentialUse,
+} from './credential-use.ts'
 import {
 	buildCredentialTransferStatements,
 	reviewCredentialTransfer,
+	scanCredentialSourceUsage,
+	type CredentialSourceUsageScan,
 } from './credentials.ts'
 import {
 	reviewPackageTransfer,
@@ -248,46 +253,6 @@ export function packageTransferScope(input: {
 			const blockers = [...reviewed.blockers]
 			const warnings = [...reviewed.warnings]
 			const details: PackageTransferDetails = { ...reviewed.details }
-			if (plan.moves.saved_packages.length > 0) {
-				const credentials = await listOrgReachableCredentials({
-					db: env.APP_DB,
-					orgId: plan.from.id as OwnerId,
-				})
-				const credentialUse = await scanPackagesCredentialUse({
-					env,
-					ownerId: plan.from.id,
-					packages: plan.moves.saved_packages.map((row) => ({
-						id: String(row['id']),
-						name: String(row['name']),
-						sourceId: String(row['source_id'] ?? ''),
-					})),
-					credentials,
-				})
-				details.credential_use = credentialUse
-				const connectUrl = `${input.baseUrl}/@${plan.to.slug}/settings/connections`
-				for (const usage of credentialUse) {
-					for (const use of usage.uses) {
-						// Mappings are already listed as credential_reconnect_needed.
-						if (use.how === 'mapping' || use.how === 'literal') continue
-						if (movedCredentialIds.has(use.credential_id)) continue
-						const via = use.via ? ` through ${use.via}` : ''
-						warnings.push({
-							code: 'credential_stays_behind',
-							message: `${usage.package} uses ${use.credential}${via} (${use.how === 'auto' ? `need ${use.ref} auto-resolves to it` : `{{secret:${use.ref}}}`}) in @${plan.from.slug}; it does not move unless you add it to the batch (adminCredentialTransfer credentialIds). Otherwise set it in @${plan.to.slug}: ${connectUrl}`,
-							table: 'secret_entries',
-							subject: `${usage.package} -> ${use.credential}`,
-						})
-					}
-					if (usage.status === 'unknown') {
-						warnings.push({
-							code: 'credential_use_unknown',
-							message: `Could not fully resolve which credentials ${usage.package} uses (${usage.unknown_reason}); treat its credential use as unknown, not none.`,
-							table: 'saved_packages',
-							subject: usage.package,
-						})
-					}
-				}
-			}
 			if (credentialIds.size > 0) {
 				const credentialReview = await reviewCredentialTransfer({
 					env,
@@ -303,6 +268,16 @@ export function packageTransferScope(input: {
 			}
 			return { clashes, blockers, warnings, details }
 		},
+		gate:
+			credentialIds.size > 0
+				? ({ plan }) =>
+						credentialSourceUsageGate({
+							env,
+							from: plan.from,
+							credentialIds,
+							packageIds,
+						})
+				: undefined,
 		cleanupOrphans: true,
 		keepInternetVisibility: false,
 		statements: ({
@@ -459,6 +434,8 @@ export async function runPackageTransfer(input: {
 	expectedFingerprint?: string
 	/** `next_cursor` from an earlier dry run's source reference scan. */
 	sourceReferenceCursor?: string
+	/** `next_cursor` from an earlier dry run's credential source-usage scan. */
+	credentialUseCursor?: string
 }) {
 	const transferId = crypto.randomUUID()
 	const startedAt = Date.now()
@@ -487,6 +464,42 @@ export async function runPackageTransfer(input: {
 		bumpUsableCredentialsGeneration(input.env.APP_DB)
 		bumpCredentialMappingGeneration(input.env.APP_DB)
 	}
+	const remainingMs = () =>
+		Math.max(0, packageTransferDryRunBudgetMs - (Date.now() - startedAt))
+	const dryRun = input.mode === 'dry-run'
+	const credentialUse =
+		dryRun && input.packageIds.length > 0
+			? await movedPackagesCredentialUse({
+					env: input.env,
+					fromOrgId: result.summary.from.id,
+					fromSlug: result.summary.from.slug,
+					toSlug: result.summary.to.slug,
+					baseUrl: input.baseUrl,
+					packageIds: new Set(input.packageIds),
+					movedCredentialIds: new Set(input.credentialIds ?? []),
+					budgetMs: Math.min(
+						packageTransferCredentialUseBudget.budgetMs,
+						remainingMs() / 3,
+					),
+				})
+			: null
+	const credentialUseScan =
+		dryRun && (input.credentialIds?.length ?? 0) > 0
+			? await scanCredentialSourceUsage({
+					env: input.env,
+					from: result.summary.from,
+					credentialIds: new Set(input.credentialIds),
+					packageIds: new Set(input.packageIds),
+					cursor: input.credentialUseCursor ?? null,
+					budget: {
+						...packageTransferCredentialUseBudget,
+						budgetMs: Math.min(
+							packageTransferCredentialUseBudget.budgetMs,
+							remainingMs() / 2,
+						),
+					},
+				})
+			: null
 	const sourceReferenceScan =
 		input.mode === 'dry-run' && input.packageIds.length > 0
 			? await scanPackageTransferSourceReferences({
@@ -507,7 +520,130 @@ export async function runPackageTransfer(input: {
 					},
 				})
 			: null
-	return { ...result, sourceReferenceScan }
+	return { ...result, sourceReferenceScan, credentialUse, credentialUseScan }
+}
+
+/**
+ * Apply scans credential use in packages that stay, whole, within this
+ * budget, and refuses on any use, unknown, or page left unscanned.
+ */
+export const credentialTransferApplyScanBudgetMs = 40_000
+
+async function credentialSourceUsageGate(input: {
+	env: Env
+	from: { id: string; slug: string }
+	credentialIds: ReadonlySet<string>
+	packageIds: ReadonlySet<string>
+}): Promise<Array<OrgTransferFinding>> {
+	const startedAt = Date.now()
+	const findings: Array<OrgTransferFinding> = []
+	const unknown: Array<string> = []
+	let cursor: string | null = null
+	do {
+		const left = credentialTransferApplyScanBudgetMs - (Date.now() - startedAt)
+		if (left <= 0) {
+			findings.push({
+				code: 'credential_use_unscanned',
+				message: `The credential source-usage scan of @${input.from.slug} did not finish inside apply's budget (stopped at ${cursor}); dry-run with credentialUseCursor to page it, and retry.`,
+				table: 'saved_packages',
+				subject: cursor ?? '',
+			})
+			break
+		}
+		const page: CredentialSourceUsageScan = await scanCredentialSourceUsage({
+			...input,
+			cursor,
+			budget: {
+				...packageTransferCredentialUseBudget,
+				budgetMs: Math.min(packageTransferCredentialUseBudget.budgetMs, left),
+			},
+		})
+		findings.push(...page.blockers)
+		unknown.push(...page.unknown.map((entry) => entry.package))
+		if (page.next_cursor !== null && page.next_cursor === cursor) {
+			findings.push({
+				code: 'credential_use_unscanned',
+				message: `The credential source-usage scan of @${input.from.slug} made no progress at ${cursor}; retry.`,
+				table: 'saved_packages',
+				subject: cursor,
+			})
+			break
+		}
+		cursor = page.next_cursor
+	} while (cursor !== null)
+	if (unknown.length > 0) {
+		findings.push({
+			code: 'credential_use_unknown',
+			message: `Credential use is unknown for ${unknown.length} package(s) that stay in @${input.from.slug}; apply refuses until it resolves or they move in the same batch.`,
+			table: 'saved_packages',
+			subject: `${unknown.length} package(s)`,
+		})
+	}
+	return findings
+}
+
+/**
+ * Credentials the moved packages use in the source, as advisory dry-run
+ * output outside the fingerprint (the scan is budget-bound).
+ */
+export async function movedPackagesCredentialUse(input: {
+	env: Env
+	fromOrgId: string
+	fromSlug: string
+	toSlug: string
+	baseUrl: string
+	packageIds: ReadonlySet<string>
+	movedCredentialIds: ReadonlySet<string>
+	budgetMs: number
+}) {
+	const packages = await input.env.APP_DB.prepare(
+		`SELECT id, name, source_id FROM saved_packages
+		 WHERE user_id = ?1 AND deleted_at IS NULL
+		   AND id IN (SELECT value FROM json_each(?2))
+		 ORDER BY id`,
+	)
+		.bind(input.fromOrgId, JSON.stringify([...input.packageIds]))
+		.all<{ id: string; name: string; source_id: string | null }>()
+	const credentials = await listOrgReachableCredentials({
+		db: input.env.APP_DB,
+		orgId: input.fromOrgId as OwnerId,
+	})
+	const uses = await scanPackagesCredentialUse({
+		env: input.env,
+		ownerId: input.fromOrgId,
+		packages: packages.results.map((row) => ({
+			id: row.id,
+			name: row.name,
+			sourceId: row.source_id ?? '',
+		})),
+		credentials,
+		budget: { ...packageTransferCredentialUseBudget, budgetMs: input.budgetMs },
+	})
+	const connectUrl = `${input.baseUrl}/@${input.toSlug}/settings/connections`
+	const warnings: Array<OrgTransferFinding> = []
+	for (const usage of uses) {
+		for (const use of usage.uses) {
+			// Mappings are already listed as credential_reconnect_needed.
+			if (use.how === 'mapping' || use.how === 'literal') continue
+			if (input.movedCredentialIds.has(use.credential_id)) continue
+			const via = use.via ? ` through ${use.via}` : ''
+			warnings.push({
+				code: 'credential_stays_behind',
+				message: `${usage.package} uses ${use.credential}${via} (${use.how === 'auto' ? `need ${use.ref} auto-resolves to it` : `{{secret:${use.ref}}}`}) in @${input.fromSlug}; it does not move unless you add it to the batch (adminCredentialTransfer credentialIds). Otherwise set it in @${input.toSlug}: ${connectUrl}`,
+				table: 'secret_entries',
+				subject: `${usage.package} -> ${use.credential}`,
+			})
+		}
+		if (usage.status === 'unknown') {
+			warnings.push({
+				code: 'credential_use_unknown',
+				message: `Could not fully resolve which credentials ${usage.package} uses (${usage.unknown_reason}); treat its credential use as unknown, not none.`,
+				table: 'saved_packages',
+				subject: usage.package,
+			})
+		}
+	}
+	return { uses, warnings }
 }
 
 function escapeRegExp(value: string) {

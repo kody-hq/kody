@@ -22,10 +22,7 @@ import type {
 	OrgTransferRow,
 	OrgTransferSnapshot,
 } from '#worker/org-transfer/snapshot.ts'
-import {
-	scanPackagesCredentialUse,
-	type PackageCredentialUse,
-} from './credential-use.ts'
+import { scanPackagesCredentialUse } from './credential-use.ts'
 
 const inJson = (column: string, param: string) =>
 	`${column} IN (SELECT value FROM json_each(${param}))`
@@ -222,8 +219,6 @@ export type CredentialTransferDetails = {
 	dormant_org_grants: Array<{ credential: string; org_id: string }>
 	paused_enablements: Array<{ credential: string; enablement_id: string }>
 	/** Remaining source packages whose use could not be resolved. */
-	source_usage_unknown: Array<{ package: string; reason: string }>
-	source_usage_scanned: number
 }
 
 /** Owners' personal-org persons: `users.personal_org_id` (or stable id). */
@@ -328,7 +323,6 @@ export async function reviewCredentialTransfer(input: {
 		localReadRows,
 		rawSigningRows,
 		placementOptIns,
-		sourcePackages,
 	] = await Promise.all([
 		rows(
 			db,
@@ -422,15 +416,6 @@ export async function reviewCredentialTransfer(input: {
 			`SELECT credential_id, query, path, body, source FROM credential_fill_placement_opt_ins
 			 WHERE ${inJson('credential_id', '?1')}`,
 			idsJson,
-		),
-		rows<{ id: string; name: string; sourceId: string }>(
-			db,
-			`SELECT id, name, source_id AS sourceId FROM saved_packages
-			 WHERE user_id = ?1 AND deleted_at IS NULL AND source_id IS NOT NULL
-			   AND NOT ${inJson('id', '?2')}
-			 ORDER BY id`,
-			from.id,
-			packageIdsJson,
 		),
 	])
 
@@ -645,63 +630,6 @@ export async function reviewCredentialTransfer(input: {
 		})
 	}
 
-	// Code that names or auto-resolves a moved credential in packages that
-	// stay, including through imports, is a use the tables above miss.
-	let sourceUsage: Array<PackageCredentialUse> = []
-	if (moved.size > 0 && sourcePackages.length > 0) {
-		const credentials = await listOrgReachableCredentials({
-			db,
-			orgId: from.id as OwnerId,
-		})
-		sourceUsage = await scanPackagesCredentialUse({
-			env: input.env,
-			ownerId: from.id,
-			packages: sourcePackages,
-			credentials,
-		})
-	}
-	const unknownUsage: CredentialTransferDetails['source_usage_unknown'] = []
-	for (const usage of sourceUsage) {
-		for (const use of usage.uses) {
-			if (!input.credentialIds.has(use.credential_id)) continue
-			if (use.how === 'mapping') continue
-			const via = use.via ? ` through ${use.via}` : ''
-			if (use.how === 'literal') {
-				warnings.push({
-					code: 'credential_maybe_used_in_source',
-					message: `${usage.package} stays in @${from.slug} and its code${via} names "${use.ref}" in a string; check it does not use ${use.credential}.`,
-					table: 'published_bundle_artifacts',
-					subject: `${use.credential} <- ${usage.package}`,
-				})
-				continue
-			}
-			used(
-				{
-					credential: use.credential,
-					kind: 'code',
-					subject: `${usage.package}${via}`,
-				},
-				use.how === 'auto'
-					? `${usage.package} stays in @${from.slug} and its need ${use.ref}${via} auto-resolves to ${use.credential}; move it in the same batch or map the need to another credential first.`
-					: `${usage.package} stays in @${from.slug} and its code${via} fills {{secret:${use.ref}}} from ${use.credential}; move it in the same batch or change the code first.`,
-			)
-		}
-		if (usage.status === 'unknown') {
-			unknownUsage.push({
-				package: usage.package,
-				reason: usage.unknown_reason ?? 'unknown',
-			})
-		}
-	}
-	if (unknownUsage.length > 0) {
-		warnings.push({
-			code: 'credential_use_unknown',
-			message: `Could not resolve credential use for ${unknownUsage.length} package(s) that stay in @${from.slug} (source_usage_unknown lists them); their use of a moved credential is unknown, not none.`,
-			table: 'saved_packages',
-			subject: `${unknownUsage.length} package(s)`,
-		})
-	}
-
 	const settingOn = (list: Array<OrgTransferRow>, id: string) =>
 		list.some(
 			(row) =>
@@ -765,8 +693,6 @@ export async function reviewCredentialTransfer(input: {
 			source_users: sourceUsers,
 			dormant_org_grants: dormantOrgGrants,
 			paused_enablements: paused,
-			source_usage_unknown: unknownUsage,
-			source_usage_scanned: sourceUsage.length,
 		},
 	}
 }
@@ -827,4 +753,137 @@ export function buildCredentialTransferStatements(input: {
 		)
 	}
 	return statements
+}
+
+/** One page of the credential source-usage scan; see `scanCredentialSourceUsage`. */
+export type CredentialSourceUsageScan = {
+	/** Packages that stay in the source and were scanned in this page. */
+	scanned: number
+	/** Pass back as `credentialUseCursor` to scan the rest; null when done. */
+	next_cursor: string | null
+	source_users: Array<CredentialTransferSourceUser>
+	unknown: Array<{ package: string; reason: string }>
+	blockers: Array<OrgTransferFinding>
+	warnings: Array<OrgTransferFinding>
+}
+
+/**
+ * Code in packages that stay in the source that names or auto-resolves a
+ * moved credential, including through imports, a page at a time in package
+ * id order from `cursor`. Budget-bound, so it stays out of the fingerprint:
+ * dry runs page it with `next_cursor` and apply scans it whole and refuses
+ * on any use, unknown or unfinished page.
+ */
+export async function scanCredentialSourceUsage(input: {
+	env: Env
+	from: { id: string; slug: string }
+	credentialIds: ReadonlySet<string>
+	packageIds: ReadonlySet<string>
+	cursor: string | null
+	budget?: Parameters<typeof scanPackagesCredentialUse>[0]['budget']
+	nowMs?: () => number
+}): Promise<CredentialSourceUsageScan> {
+	const { from } = input
+	const sourceUsers: Array<CredentialTransferSourceUser> = []
+	const blockers: Array<OrgTransferFinding> = []
+	const warnings: Array<OrgTransferFinding> = []
+	const unknownUsage: CredentialSourceUsageScan['unknown'] = []
+	const sourcePackages = await rows<{
+		id: string
+		name: string
+		sourceId: string
+	}>(
+		input.env.APP_DB,
+		`SELECT id, name, source_id AS sourceId FROM saved_packages
+		 WHERE user_id = ?1 AND deleted_at IS NULL AND source_id IS NOT NULL
+		   AND NOT ${inJson('id', '?2')} AND id >= ?3
+		 ORDER BY id`,
+		from.id,
+		JSON.stringify([...input.packageIds]),
+		input.cursor ?? '',
+	)
+	if (input.credentialIds.size === 0 || sourcePackages.length === 0) {
+		return {
+			scanned: 0,
+			next_cursor: null,
+			source_users: [],
+			unknown: [],
+			blockers: [],
+			warnings: [],
+		}
+	}
+	const credentials = await listOrgReachableCredentials({
+		db: input.env.APP_DB,
+		orgId: from.id as OwnerId,
+	})
+	const scanned = await scanPackagesCredentialUse({
+		env: input.env,
+		ownerId: from.id,
+		packages: sourcePackages,
+		credentials,
+		budget: input.budget,
+		nowMs: input.nowMs,
+	})
+	const firstDeferred = scanned.find((usage) => usage.deferred)
+	const sourceUsage = firstDeferred
+		? scanned.filter((usage) => usage.package_id < firstDeferred.package_id)
+		: scanned
+	const used = (user: CredentialTransferSourceUser, message: string) => {
+		sourceUsers.push(user)
+		blockers.push({
+			code: 'credential_used_in_source',
+			message,
+			table: 'secret_entries',
+			subject: `${user.credential} <- ${user.subject}`,
+		})
+	}
+	for (const usage of sourceUsage) {
+		for (const use of usage.uses) {
+			if (!input.credentialIds.has(use.credential_id)) continue
+			if (use.how === 'mapping') continue
+			const via = use.via ? ` through ${use.via}` : ''
+			if (use.how === 'literal') {
+				warnings.push({
+					code: 'credential_maybe_used_in_source',
+					message: `${usage.package} stays in @${from.slug} and its code${via} names "${use.ref}" in a string; check it does not use ${use.credential}.`,
+					table: 'published_bundle_artifacts',
+					subject: `${use.credential} <- ${usage.package}`,
+				})
+				continue
+			}
+			used(
+				{
+					credential: use.credential,
+					kind: 'code',
+					subject: `${usage.package}${via}`,
+				},
+				use.how === 'auto'
+					? `${usage.package} stays in @${from.slug} and its need ${use.ref}${via} auto-resolves to ${use.credential}; move it in the same batch or map the need to another credential first.`
+					: `${usage.package} stays in @${from.slug} and its code${via} fills {{secret:${use.ref}}} from ${use.credential}; move it in the same batch or change the code first.`,
+			)
+		}
+		if (usage.status === 'unknown') {
+			unknownUsage.push({
+				package: usage.package,
+				reason: usage.unknown_reason ?? 'unknown',
+			})
+		}
+	}
+	if (unknownUsage.length > 0) {
+		warnings.push({
+			code: 'credential_use_unknown',
+			message: `Could not resolve credential use for ${unknownUsage.length} package(s) that stay in @${from.slug} (credential_use_scan.unknown lists them); their use of a moved credential is unknown, not none.`,
+			table: 'saved_packages',
+			subject: `${unknownUsage.length} package(s)`,
+		})
+	}
+
+	return {
+		scanned: sourceUsage.length,
+		next_cursor: firstDeferred?.package_id ?? null,
+		source_users: sourceUsers,
+		unknown: unknownUsage,
+		blockers,
+		warnings,
+	}
 }

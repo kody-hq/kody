@@ -88,7 +88,8 @@ hundreds of packages in each org holds the dry run under
 ## Credentials the packages use
 
 The dry run's `scope.credential_use` lists, per moved package, the credentials
-it reaches in the source org and how:
+it reaches in the source org and how. It is budget-bound, so it is advisory and
+outside the fingerprint:
 
 - `mapping`: a stored `credential_mappings` row names the credential.
 - `auto`: a need in the published needs closure (its own or one inherited from
@@ -139,9 +140,10 @@ await kody.adminCredentialTransfer({
   credential move with them, so those packages and their jobs keep resolving it
   with no reconnect.
 
-The dry run refuses (`credential_used_in_source`) while anything left in the
-source still uses a moved credential, and lists each in
-`credential_transfer.source_users`:
+The move refuses (`credential_used_in_source`) while anything left in the source
+still uses a moved credential. The dry run lists each in
+`credential_transfer.source_users`, or in `credential_use_scan.source_users` for
+code:
 
 - mappings of packages that stay
 - member and team grants on the credential
@@ -151,10 +153,21 @@ source still uses a moved credential, and lists each in
 - webhooks that verify with it
 - secret providers it opens
 - code of packages that stay that fills it by name or auto-resolves it, through
-  any import (the same scan as `credential_use`, bounded by
-  `packageTransferCredentialUseBudget`)
+  any import (the same scan as `credential_use`)
 
-Packages that stay but cannot be read are listed in `source_usage_unknown`.
+The code scan is bounded by `packageTransferCredentialUseBudget`, so it runs
+outside the fingerprint and pages in package id order. Each dry run returns one
+page in `credential_use_scan`. When `next_cursor` is set, dry-run again with
+`credentialUseCursor` until it is null. Uses are blockers in that page, and
+packages that cannot be read are listed in `unknown`. Apply rescans the whole
+source within `credentialTransferApplyScanBudgetMs`, and refuses on any use
+(`credential_used_in_source`), unknown package (`credential_use_unknown`), or
+unfinished scan (`credential_use_unscanned`), unless those packages move in the
+same batch.
+
+An import pinned to a dependency commit whose artifact row retention has pruned
+reads the dependency's serving bundle. Static imports are bundled into the
+importer, so its own bundle already covers that code.
 
 Not moved: OAuth connections and MCP servers (reconnect them in the target),
 package-scoped Keys, and vault-backed secrets (`credential_not_movable`).

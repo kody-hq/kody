@@ -154,6 +154,14 @@ export type OrgTransferScope = {
 		now: string
 	}): Array<D1PreparedStatement>
 	auditActions: { out: string; in: string }
+	/**
+	 * Apply-only checks outside the fingerprint (budget-bound scans). Any
+	 * finding refuses the apply under the write lease.
+	 */
+	gate?(input: {
+		plan: OrgTransferPlan
+		details: Record<string, unknown>
+	}): Promise<Array<OrgTransferFinding>>
 	/** Freeze each copied StorageRunner for the copy and commit. */
 	freezeStorage?: {
 		freeze(input: { userId: OwnerId; storageId: string }): Promise<void>
@@ -431,6 +439,9 @@ async function applyUnderLease(input: {
 		expectedFingerprint: input.expectedFingerprint,
 		scope,
 	})
+	if (refusals.length === 0 && scope?.gate) {
+		refusals.push(...(await scope.gate({ plan, details: scopeDetails })))
+	}
 	if (refusals.length > 0) {
 		return notApplied({
 			mode: 'apply',

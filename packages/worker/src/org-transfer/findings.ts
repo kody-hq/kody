@@ -42,6 +42,7 @@ export const orgTransferFindingCodes = [
 	'package_manifest_scope_stale',
 	'credential_stays_behind',
 	'credential_use_unknown',
+	'credential_use_unscanned',
 	'credential_maybe_used_in_source',
 	'credential_setting_reset',
 	'credential_paused_enablement',
