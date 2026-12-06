@@ -122,7 +122,15 @@ Use `runList` and read `metadata.executionContext.timing`:
   returning the graph. StorageRunner is keyed by owner and storage ID, so a
   graph with multiple packages does not identify which bucket to wake. The
   daemon can start its sandbox and check usage for the first write without
-  waiting for the wake. Quota reads remain fresh for each hop.
+  waiting for the wake. Quota reads remain fresh for each hop. Inspect the run's
+  first limited package storage set: `storageWakeSeenBeforeWrite` is true if the
+  same StorageRunner instance received that run's wake before entering the
+  write, and `storageWakeToWriteMs` is the elapsed time on that instance's
+  clock. False means the instance had no matching wake at entry. It does not
+  distinguish an ineligible run, a pending or failed wake, or loss of the marker
+  when the instance was recycled or its bounded in-memory history filled.
+  Missing fields mean the check was not reported, for example by an older
+  daemon. Neither marker adds to server totals.
 - Within `storageUsageInventoryMs`, `storageInventorySqlMs`,
   `storageInventoryRegion`, `storageInventoryPrimary`, and
   `storageInventoryRowsRead` describe the last successful D1 result when
