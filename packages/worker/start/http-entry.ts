@@ -84,7 +84,9 @@ export function createHttpRequestHandler(renderDocument: RenderDocument) {
 					headers.set('Cache-Control', 'private, no-store')
 					// Advertise the live Worker commit so stale tabs can hard-navigate
 					// instead of rendering a newer loader shape (KODY-DP).
-					const buildId = normalizeDeploySkewBuildId(bindings.APP_COMMIT_SHA)
+					const buildId = normalizeDeploySkewBuildId(
+						bindings.APP_BUILD_SHA ?? bindings.APP_COMMIT_SHA,
+					)
 					if (buildId) headers.set(deploySkewBuildHeader, buildId)
 					const freshRead = await d1FreshReadSetCookie(request, bindings)
 					if (freshRead) headers.append('Set-Cookie', freshRead)

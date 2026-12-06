@@ -26,6 +26,7 @@ function lookup(overrides: {
 	description?: string
 	run?: Record<string, unknown>
 	gate?: string | null
+	artifactExpired?: boolean
 	parents?: Array<string>
 }) {
 	const responses: Record<string, unknown> = {
@@ -68,6 +69,15 @@ function lookup(overrides: {
 				},
 			],
 		},
+		[`/repos/${repository}/actions/runs/42/artifacts?name=worker-release-${key.tree}`]:
+			{
+				artifacts: [
+					{
+						name: `worker-release-${key.tree}`,
+						expired: overrides.artifactExpired ?? false,
+					},
+				],
+			},
 	}
 	return findTestedTreeStamp({
 		repository,
@@ -76,6 +86,7 @@ function lookup(overrides: {
 		parents: overrides.parents ?? [before],
 		before,
 		description,
+		tree: key.tree,
 		api: async <T>(path: string) => responses[path] as T,
 	})
 }
@@ -106,6 +117,7 @@ test('skips only for a trusted stamp on a successful same-repo Validate run', as
 		{ description: treeStampDescription({ ...key, tree: 'x'.repeat(40) }) },
 		{ gate: 'failure' },
 		{ gate: null },
+		{ artifactExpired: true },
 		{ run: { path: '.github/workflows/preview.yml' } },
 		{ run: { head_sha: 'z'.repeat(40) } },
 		{ parents: ['c'.repeat(40)] },

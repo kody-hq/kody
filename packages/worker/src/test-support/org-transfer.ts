@@ -49,6 +49,28 @@ export const plaintexts = {
 	webhookPreviousHmac: 'webhook-previous-hmac-plaintext',
 }
 
+export const connectionId = 'connection-id'
+export const privateConnectionName = 'private-connection'
+
+export async function insertPlatformConnection(sqlite: DatabaseSync) {
+	sqlite.exec(`INSERT INTO platform_oauth_apps (slug, provider, client_id, token_url, authorize_url, flow)
+	 VALUES ('example', 'example', 'client', 'https://example.com/token', 'https://example.com/authorize', 'pkce')`)
+	const context = userIntegrationCredentialContext(src, privateConnectionName)
+	sqlite
+		.prepare(`INSERT INTO user_integrations (
+		id, user_id, name, platform_app_slug, provider, account_label, scopes_json,
+		granted_scopes_json, connected_at, access_token_encrypted, refresh_token_encrypted
+	) VALUES (?, ?, ?, 'example', 'example', 'example account', '["read", "write"]', '["read"]', ?, ?, ?)`)
+		.run(
+			connectionId,
+			src,
+			privateConnectionName,
+			now,
+			await encryptUserOauthAccessToken(env, plaintexts.accessToken, context),
+			await encryptUserOauthRefreshToken(env, plaintexts.refreshToken, context),
+		)
+}
+
 export async function seed() {
 	const sqlite = new DatabaseSync(':memory:')
 	applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
@@ -342,6 +364,8 @@ export function createEffects(input: {
 				planOrgAuditOutbox(writer, {
 					orgId: event.orgId,
 					action: event.action,
+					resourceType: event.credentialId ? 'credential' : 'org',
+					resourceId: event.credentialId ?? event.orgId,
 					details: event.details,
 				}),
 			)

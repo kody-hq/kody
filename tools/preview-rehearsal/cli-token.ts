@@ -68,14 +68,15 @@ export type TokenLifetime =
  */
 export async function mintCliToken(
 	session: RehearsalSession,
-	origins: RehearsalOrigins,
+	origins: Pick<RehearsalOrigins, 'api'> & Partial<RehearsalOrigins>,
 	name: string,
 	lifetime: TokenLifetime,
+	scopes: ReadonlyArray<(typeof apiTokenScopes)[number]> = apiTokenScopes,
 ) {
 	// cliCredentialBootstrap is MCP `api`-only; execute code refuses it.
 	const bootstrap = await session.api('cliCredentialBootstrap', {
 		name,
-		scopes: apiTokenScopes,
+		scopes,
 		...lifetime,
 	})
 	const code = readStringAt(

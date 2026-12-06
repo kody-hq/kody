@@ -22,6 +22,7 @@ export const orgTransferFindingCodes = [
 	// Credential transfer (adminCredentialTransfer) blockers.
 	'credential_not_in_source',
 	'credential_not_movable',
+	'connection_refresh_in_progress',
 	'credential_used_in_source',
 	'credential_mapping_exists',
 	'credential_mapping_partial',

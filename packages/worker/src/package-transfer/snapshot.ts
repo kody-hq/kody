@@ -70,6 +70,7 @@ export async function loadPackageTransferSnapshot(input: {
 	packageIds: ReadonlySet<string>
 	/** Secrets moved in the same batch (adminCredentialTransfer). */
 	credentialIds?: ReadonlySet<string>
+	actorUserId?: string
 }): Promise<OrgTransferSnapshot> {
 	const db = input.env.APP_DB
 	const credentialIds = input.credentialIds ?? new Set<string>()
@@ -111,11 +112,12 @@ export async function loadPackageTransferSnapshot(input: {
 				.bind(toId)
 				.all<{ user_id: string; role: string }>(),
 			credentialIds.size === 0
-				? { entries: [], buckets: [] }
+				? { entries: [], buckets: [], integrations: [] }
 				: loadCredentialTransferSourceRows({
 						db,
 						fromOrgId: fromId,
 						credentialIds,
+						actorUserId: input.actorUserId,
 					}),
 		])
 	const sourceIds = entitySources.map((row) => text(row, 'id'))
@@ -344,6 +346,30 @@ export async function loadPackageTransferSnapshot(input: {
 	source.package_app_authority = authority
 	source.profiles = profiles
 	target.profiles = targetProfiles
+	source.user_integrations = credentialRows.integrations
+	if (credentialRows.integrations.length > 0) {
+		const names = json(
+			credentialRows.integrations.map((row) => text(row, 'name')),
+		)
+		;[target.user_integrations, target.mcp_server_settings] = await Promise.all(
+			[
+				rows(
+					db,
+					`SELECT rowid AS __rowid, name, deleted_at FROM user_integrations
+			 WHERE user_id = ?1 AND ${inJson('name', '?2')}`,
+					toId,
+					names,
+				),
+				rows(
+					db,
+					`SELECT rowid AS __rowid, name, deleted_at FROM mcp_server_settings
+			 WHERE user_id = ?1 AND ${inJson('name', '?2')}`,
+					toId,
+					names,
+				),
+			],
+		)
+	}
 
 	// Edges into the moved set, for review; the planner's narrowing drops them.
 	source.published_bundle_artifacts.push(...importerArtifacts)
@@ -449,7 +475,7 @@ export async function loadPackageTransferSnapshot(input: {
 		targetMembers: new Map(
 			(members.results ?? []).map((row) => [row.user_id, row.role]),
 		),
-		// MCP servers and credentials never move with a package.
+		// Selected transfers do not move MCP servers.
 		hubServerIds: { from: new Set(), to: new Set() },
 		personalGrantCredentialIds: new Set(),
 		sourceLiveMemoryCount: 0,

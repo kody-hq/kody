@@ -34,6 +34,8 @@ import {
 import {
 	buildCredentialTransferStatements,
 	credentialSourceUsagePage,
+	movedCredentialRows,
+	canReadCredentialTransferSource,
 	driveCredentialSourceUsageScan,
 	reviewCredentialTransfer,
 	scanCredentialSourceUsage,
@@ -144,7 +146,7 @@ export function packageTransferScope(input: {
 	env: Env
 	baseUrl: string
 	packageIds: Array<string>
-	/** Secrets to move in the same batch (adminCredentialTransfer). */
+	/** Credentials to move in the same batch (adminCredentialTransfer). */
 	credentialIds?: Array<string>
 	transferId: string
 	nowMs?: () => number
@@ -155,13 +157,14 @@ export function packageTransferScope(input: {
 	const packageIds = new Set(input.packageIds)
 	const credentialIds = new Set(input.credentialIds ?? [])
 	return {
-		loadSnapshot: ({ from, to }) =>
+		loadSnapshot: ({ from, to, actorUserId }) =>
 			loadPackageTransferSnapshot({
 				env,
 				from,
 				to,
 				packageIds,
 				credentialIds,
+				actorUserId,
 			}),
 		narrow: (snapshot) =>
 			narrowOrgTransferSnapshotToPackages(snapshot, packageIds, credentialIds),
@@ -230,7 +233,7 @@ export function packageTransferScope(input: {
 			)
 			const firstParty = new Set(firstPartyOrgIds(env))
 			const movedCredentialIds = new Set(
-				plan.moves.secret_entries.map((row) => String(row['id'] ?? '')),
+				movedCredentialRows(plan).map((row) => String(row['id'] ?? '')),
 			)
 			const reviewed = reviewPackageTransfer({
 				snapshot: await withSubscriberEdges({
@@ -276,16 +279,34 @@ export function packageTransferScope(input: {
 		gate:
 			credentialIds.size === 0
 				? undefined
-				: input.applyGate
-					? input.applyGate
-					: ({ plan }) =>
+				: async ({ plan }) => {
+						const now = new Date((input.nowMs ?? Date.now)()).toISOString()
+						const refreshing = plan.moves.user_integrations.filter(
+							(row) => row['token_refresh_lease_id'] != null,
+						)
+						if (refreshing.length > 0) {
+							return refreshing.map((row) => ({
+								code: 'connection_refresh_in_progress',
+								message:
+									String(row['token_refresh_lease_expires_at'] ?? '') > now
+										? `OAuth connection ${String(row['name'])} is refreshing. Try apply again after it finishes.`
+										: `OAuth connection ${String(row['name'])} still has an expired refresh lease. Let the refresh finish, or refresh or reconnect in the source org if the lease was abandoned, then dry-run again.`,
+								table: 'user_integrations',
+								subject: String(row['name']),
+							}))
+						}
+						return (
+							input.applyGate?.() ??
 							credentialSourceUsageGate({
 								env,
 								from: plan.from,
 								credentialIds,
 								packageIds,
 								nowMs: input.nowMs,
-							}),
+							})
+						)
+					},
+		fenceIntegrationRefresh: credentialIds.size > 0,
 		cleanupOrphans: true,
 		keepInternetVisibility: false,
 		statements: ({
@@ -445,7 +466,7 @@ export async function runPackageTransfer(input: {
 	fromOrgId: string
 	toOrgId: string
 	packageIds: Array<string>
-	/** Secrets to move in the same batch (adminCredentialTransfer). */
+	/** Credentials to move in the same batch (adminCredentialTransfer). */
 	credentialIds?: Array<string>
 	mode: OrgTransferMode
 	expectedFingerprint?: string
@@ -490,16 +511,21 @@ export async function runPackageTransfer(input: {
 	const remainingMs = () =>
 		Math.max(0, packageTransferDryRunBudgetMs - (Date.now() - startedAt))
 	const dryRun = input.mode === 'dry-run' && !input.skipScans
+	const scope = result.summary.scope as PackageTransferDetails | undefined
+	const movedIds = new Set(
+		scope?.credential_transfer?.credentials.map(({ id }) => id),
+	)
 	const credentialUse =
 		dryRun && input.packageIds.length > 0
 			? await movedPackagesCredentialUse({
 					env: input.env,
 					fromOrgId: result.summary.from.id,
+					actorUserId: input.actor.userId,
 					fromSlug: result.summary.from.slug,
 					toSlug: result.summary.to.slug,
 					baseUrl: input.baseUrl,
 					packageIds: new Set(input.packageIds),
-					movedCredentialIds: new Set(input.credentialIds ?? []),
+					movedCredentialIds: movedIds,
 					budgetMs: Math.min(
 						packageTransferCredentialUseBudget.budgetMs,
 						remainingMs() / 3,
@@ -511,7 +537,7 @@ export async function runPackageTransfer(input: {
 			? await scanCredentialSourceUsage({
 					env: input.env,
 					from: result.summary.from,
-					credentialIds: new Set(input.credentialIds),
+					credentialIds: movedIds,
 					packageIds: new Set(input.packageIds),
 					cursor: input.credentialUseCursor ?? null,
 					budget: {
@@ -621,6 +647,7 @@ async function credentialSourceUsageGate(input: {
 export async function movedPackagesCredentialUse(input: {
 	env: Env
 	fromOrgId: string
+	actorUserId: string
 	fromSlug: string
 	toSlug: string
 	baseUrl: string
@@ -640,7 +667,17 @@ export async function movedPackagesCredentialUse(input: {
 		db: input.env.APP_DB,
 		orgId: input.fromOrgId as OwnerId,
 	})
-	const uses = await scanPackagesCredentialUse({
+	const canReadSource = await canReadCredentialTransferSource(
+		input.env.APP_DB,
+		input.fromOrgId,
+		input.actorUserId,
+	)
+	const privateIds = new Set(
+		credentials
+			.filter((row) => !canReadSource || row.scope === 'personal')
+			.map((row) => row.id),
+	)
+	const scanned = await scanPackagesCredentialUse({
 		env: input.env,
 		ownerId: input.fromOrgId,
 		packages: packages.results.map((row) => ({
@@ -655,6 +692,21 @@ export async function movedPackagesCredentialUse(input: {
 			leadBudgetMs: input.budgetMs,
 		},
 	})
+	const uses = scanned.map((usage) => ({
+		...usage,
+		uses: usage.uses.map((use) =>
+			privateIds.has(use.credential_id)
+				? {
+						...use,
+						credential: 'a private credential',
+						ref:
+							use.how === 'name' || use.how === 'literal'
+								? '(private)'
+								: use.ref,
+					}
+				: use,
+		),
+	}))
 	const connectUrl = `${input.baseUrl}/@${input.toSlug}/settings/connections`
 	const warnings: Array<OrgTransferFinding> = []
 	for (const usage of uses) {
@@ -663,6 +715,15 @@ export async function movedPackagesCredentialUse(input: {
 			if (use.how === 'mapping' || use.how === 'literal') continue
 			if (input.movedCredentialIds.has(use.credential_id)) continue
 			const via = use.via ? ` through ${use.via}` : ''
+			if (privateIds.has(use.credential_id)) {
+				warnings.push({
+					code: 'credential_stays_behind',
+					message: `${usage.package} uses a private credential${via}; its owner should set up access in @${input.toSlug}: ${connectUrl}`,
+					table: 'saved_packages',
+					subject: usage.package,
+				})
+				continue
+			}
 			warnings.push({
 				code: 'credential_stays_behind',
 				message: `${usage.package} uses ${use.credential}${via} (${use.how === 'auto' ? `need ${use.ref} auto-resolves to it` : `{{secret:${use.ref}}}`}) in @${input.fromSlug}; it does not move unless you add it to the batch (adminCredentialTransfer credentialIds). Otherwise set it in @${input.toSlug}: ${connectUrl}`,

@@ -27,6 +27,8 @@ export type RehearsalSession = {
 	close: () => Promise<void>
 }
 
+type ConnectedRehearsalSession = RehearsalSession & { accessToken: string }
+
 export type OpenRehearsalSessionOptions = {
 	orgSlug?: string
 	/** Skip `/auth` when this session cookie is still valid. */
@@ -84,7 +86,7 @@ export async function openRehearsalSession(
 	origin: string,
 	credentials: RehearsalCredentials,
 	options: OpenRehearsalSessionOptions = {},
-): Promise<RehearsalSession> {
+): Promise<ConnectedRehearsalSession> {
 	const cookieHeader =
 		options.cookieHeader ?? (await loginToApp(origin, credentials))
 	const connection = await connectAppMcpClient(origin, credentials, {
@@ -97,6 +99,7 @@ export async function openRehearsalSession(
 	return {
 		email: credentials.email,
 		cookieHeader: connection.cookieHeader,
+		accessToken: connection.oauth.accessToken,
 		async execute(code, params) {
 			return readExecuteResult(
 				await callTool('execute', { code, ...(params ? { params } : {}) }),
@@ -144,21 +147,4 @@ export async function openRehearsalSession(
 			await connection[Symbol.asyncDispose]()
 		},
 	}
-}
-
-/** Fail loudly unless a session JSON request returned 2xx with `ok !== false`. */
-export async function requestOk(
-	session: RehearsalSession,
-	path: string,
-	init?: { method?: string; body?: unknown },
-) {
-	const result = await session.request(path, init)
-	const okFlag =
-		result.body && typeof result.body === 'object'
-			? (result.body as { ok?: unknown }).ok
-			: undefined
-	if (result.status < 200 || result.status >= 300 || okFlag === false) {
-		throw new Error(describeFailure(path, result))
-	}
-	return result.body
 }

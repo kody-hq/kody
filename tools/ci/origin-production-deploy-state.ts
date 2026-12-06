@@ -374,14 +374,15 @@ async function listCloudflareDurableObjectNamespaces(input: {
 	apiToken: string
 	apiBaseUrl?: string
 	fetcher?: typeof fetch
+	onNamespacePage?: (page: number, count: number, totalPages?: number) => void
 }): Promise<Array<DurableObjectNamespaceOwnership>> {
 	const namespaces: Array<DurableObjectNamespaceOwnership> = []
-	let page = 1
-	for (;;) {
+	const perPage = 100
+	for (let page = 1; page <= 100; page += 1) {
 		const payload = await cloudflareApiRequest<unknown>({
 			accountId: input.accountId,
 			apiToken: input.apiToken,
-			pathname: `/workers/durable_objects/namespaces?page=${String(page)}&per_page=100`,
+			pathname: `/workers/durable_objects/namespaces?page=${String(page)}&per_page=${String(perPage)}`,
 			...(input.apiBaseUrl ? { apiBaseUrl: input.apiBaseUrl } : {}),
 			...(input.fetcher ? { fetcher: input.fetcher } : {}),
 		})
@@ -403,10 +404,17 @@ async function listCloudflareDurableObjectNamespaces(input: {
 			if (ownership) namespaces.push(ownership)
 		}
 		const totalPages = payload.result_info?.total_pages
-		if (typeof totalPages !== 'number' || page >= totalPages) break
-		page += 1
+		input.onNamespacePage?.(page, batch.length, totalPages)
+		if (
+			typeof totalPages === 'number'
+				? page >= totalPages
+				: batch.length < perPage
+		)
+			return namespaces
 	}
-	return namespaces
+	throw new Error(
+		'Cloudflare Durable Object namespace listing exceeded the page limit.',
+	)
 }
 
 export async function inspectOriginProductionScriptState(input: {
@@ -415,8 +423,23 @@ export async function inspectOriginProductionScriptState(input: {
 	apiBaseUrl?: string
 	fetcher?: typeof fetch
 	scriptNames?: OriginFleetScriptNames
+	onTopology?: (topology: {
+		scripts: Record<keyof OriginFleetScriptNames, boolean>
+		missingPlatform: ReadonlyArray<string> | null
+		missingRuntime: ReadonlyArray<string> | null
+		originOwned: ReadonlyArray<string> | null
+		namespacePages: ReadonlyArray<{
+			page: number
+			count: number
+			totalPages?: number
+		}>
+	}) => void
 }): Promise<OriginProductionScriptState> {
-	const { scriptNames = productionFleetScriptNames, ...client } = input
+	const {
+		scriptNames = productionFleetScriptNames,
+		onTopology,
+		...client
+	} = input
 	try {
 		const [originScriptExists, platformScriptExists, runtimeScriptExists] =
 			await Promise.all([
@@ -434,12 +457,50 @@ export async function inspectOriginProductionScriptState(input: {
 				}),
 			])
 		let namespaces: Array<DurableObjectNamespaceOwnership> | null = null
+		const namespacePages: Array<{
+			page: number
+			count: number
+			totalPages?: number
+		}> = []
 		try {
-			namespaces = await listCloudflareDurableObjectNamespaces(client)
+			namespaces = await listCloudflareDurableObjectNamespaces({
+				...client,
+				onNamespacePage(page, count, totalPages) {
+					if (onTopology)
+						namespacePages.push({
+							page,
+							count,
+							...(totalPages !== undefined ? { totalPages } : {}),
+						})
+				},
+			})
 		} catch (error) {
 			console.error(
 				`Durable Object namespace listing failed; classifying from script existence only. ${error instanceof Error ? error.message : String(error)}`,
 			)
+		}
+		if (onTopology) {
+			const platform =
+				namespaces && classesOnScript(namespaces, scriptNames.platform)
+			const runtime =
+				namespaces && classesOnScript(namespaces, scriptNames.runtime)
+			onTopology({
+				scripts: {
+					origin: originScriptExists,
+					platform: platformScriptExists,
+					runtime: runtimeScriptExists,
+				},
+				missingPlatform:
+					platform &&
+					platformOwnedClassNames.filter((name) => !platform.has(name)),
+				missingRuntime:
+					runtime &&
+					runtimeOwnedClassNames.filter((name) => !runtime.has(name)),
+				originOwned:
+					namespaces &&
+					transferredClassesOnScript(namespaces, scriptNames.origin),
+				namespacePages,
+			})
 		}
 		return classifyOriginProductionScriptState({
 			originScriptExists,
@@ -645,6 +706,10 @@ export async function writeOriginBootstrapWranglerConfig(input: {
 	const bootstrap = structuredClone(input.generatedConfig)
 	bootstrap.main = defaultDevEntryPath
 	stripOriginCrossScriptClassBindings(bootstrap)
+	const environments = asRecord(bootstrap.env)
+	const production = environments ? asRecord(environments.production) : null
+	if (production) delete production.services
+	delete bootstrap.services
 	const resolvedOut = path.resolve(input.outConfigPath)
 	await writeFile(
 		resolvedOut,

@@ -84,6 +84,22 @@ export type PreviewResourceKind =
 export const previewResourceNamePattern =
 	/^kody-(?:pr-\d+|branch-[a-z0-9]+)(?:-[a-z0-9]+)*$/
 
+export const releasePreviewNames = {
+	candidate: 'kody-release-candidate',
+	rehearsal: 'kody-release-rehearsal',
+	rehearsalGate: 'kody-release-gate',
+} as const
+
+export function isPreviewProvisioningName(name: string, workerName: string) {
+	return (
+		previewResourceNamePattern.test(name) ||
+		((Object.values(releasePreviewNames) as ReadonlyArray<string>).includes(
+			workerName,
+		) &&
+			(name === workerName || name.startsWith(`${workerName}-`)))
+	)
+}
+
 /**
  * Hard guard for every destructive operation in this script. Cleanup runs
  * automatically when a PR closes, so a bug or a mis-set env var (for example
@@ -727,13 +743,13 @@ async function ensurePreviewResources(options: CliOptions) {
 		vectorizeIndexName,
 		...queuePlan.queueNames,
 	]) {
-		if (!previewResourceNamePattern.test(name)) {
+		if (!isPreviewProvisioningName(name, options.workerName)) {
 			fail(
 				`Refusing to create "${name}": it does not match the preview resource naming scheme ${String(previewResourceNamePattern)}.`,
 			)
 		}
 	}
-	if (!previewResourceNamePattern.test(artifactsNamespace)) {
+	if (!isPreviewProvisioningName(artifactsNamespace, options.workerName)) {
 		fail(
 			`Refusing to create Artifacts namespace "${artifactsNamespace}": it does not match the preview resource naming scheme ${String(previewResourceNamePattern)}. Preview ensure only creates kody-pr-<number>* and kody-branch-<slug>* Artifacts namespaces.`,
 		)
@@ -972,6 +988,9 @@ async function ensurePreviewResources(options: CliOptions) {
 	console.log(`wrangler_config=${generatedConfigPath}`)
 	console.log(`origin_deploy_mode=${deployPlan.mode}`)
 	console.log(`origin_entry=${deployPlan.originEntry}`)
+	console.log(
+		`origin_deploy_reason=${deployState.reason.startsWith('Cloudflare script probe failed') ? 'Cloudflare script probe failed; script topology is unknown.' : deployPlan.reason}`,
+	)
 	console.log(`d1_database_name=${d1.name}`)
 	console.log(`d1_database_id=${d1.id}`)
 	console.log(`audit_d1_database_name=${auditD1.name}`)
