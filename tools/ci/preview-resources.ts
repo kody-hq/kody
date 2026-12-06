@@ -70,7 +70,7 @@ export type PreviewResourceKind =
  * workflow resolves (`kody-pr-<number>` for pull requests, `kody-branch-<slug>`
  * for manual branch previews) plus a lowercase kebab suffix: `-runtime`,
  * `-platform`, `-jobs`, `-highlight`, `-push-queue`, `-api`, `-mock-<service>`, `-db`, `-audit-db`,
- * `-jobs-db`, `-vectors`, `-vectors-<shard>`, `-oauth-kv`, `-bundle-artifacts-kv`, `-community-assets`, `-email-blobs`,
+ * `-jobs-db`, `-vectors`, `-vectors-<shard>`, `-oauth-kv`, `-bundle-artifacts-kv`, `-credential-use-cache-kv`, `-community-assets`, `-email-blobs`,
  * `-repo-session-blobs`, `-operator-backups`, `-recap-archive`, and one queue plus dead-letter queue for each origin
  * producer preview provisions (`tools/ci/preview-queue-plan.ts`;
  * `truncateWithSuffix` may shorten the base but keeps this shape). The
@@ -216,6 +216,7 @@ export function buildPreviewResourceNames(workerName: string) {
 	const vectorizeIndexSuffix = '-vectors'
 	const oauthKvSuffix = '-oauth-kv'
 	const bundleKvSuffix = '-bundle-artifacts-kv'
+	const credentialUseCacheKvSuffix = '-credential-use-cache-kv'
 	const communityAssetsSuffix = '-community-assets'
 	const emailBlobsSuffix = '-email-blobs'
 	const repoSessionBlobsSuffix = '-repo-session-blobs'
@@ -250,6 +251,11 @@ export function buildPreviewResourceNames(workerName: string) {
 	const bundleArtifactsKvTitle = truncateWithSuffix(
 		workerName,
 		bundleKvSuffix,
+		maxLen,
+	)
+	const credentialUseCacheKvTitle = truncateWithSuffix(
+		workerName,
+		credentialUseCacheKvSuffix,
 		maxLen,
 	)
 	const emailBlobsBucketName = truncateWithSuffix(
@@ -312,6 +318,7 @@ export function buildPreviewResourceNames(workerName: string) {
 		splitVectorizeIndexNames,
 		oauthKvTitle,
 		bundleArtifactsKvTitle,
+		credentialUseCacheKvTitle,
 		communityAssetsBucketName,
 		emailBlobsBucketName,
 		repoSessionBlobsBucketName,
@@ -702,6 +709,7 @@ async function ensurePreviewResources(options: CliOptions) {
 		splitVectorizeIndexNames,
 		oauthKvTitle,
 		bundleArtifactsKvTitle,
+		credentialUseCacheKvTitle,
 		communityAssetsBucketName,
 		emailBlobsBucketName,
 		repoSessionBlobsBucketName,
@@ -756,6 +764,11 @@ async function ensurePreviewResources(options: CliOptions) {
 		dryRun: options.dryRun,
 	})
 	recorder.add('kv', bundleArtifactsKv.title, bundleArtifactsKv.created)
+	const credentialUseCacheKv = await ensureKvNamespace({
+		title: credentialUseCacheKvTitle,
+		dryRun: options.dryRun,
+	})
+	recorder.add('kv', credentialUseCacheKv.title, credentialUseCacheKv.created)
 	const emailBlobs = await ensureR2Bucket({
 		name: emailBlobsBucketName,
 		dryRun: options.dryRun,
@@ -899,6 +912,7 @@ async function ensurePreviewResources(options: CliOptions) {
 		auditD1DatabaseId: auditD1.id,
 		oauthKvId: oauthKv.id,
 		bundleArtifactsKvId: bundleArtifactsKv.id,
+		credentialUseCacheKvId: credentialUseCacheKv.id,
 		communityAssetsBucketName: communityAssets.name,
 		emailBlobsBucketName: emailBlobs.name,
 		repoSessionBlobsBucketName: repoSessionBlobs.name,
@@ -969,6 +983,8 @@ async function ensurePreviewResources(options: CliOptions) {
 	console.log(`oauth_kv_id=${oauthKv.id}`)
 	console.log(`bundle_artifacts_kv_title=${bundleArtifactsKv.title}`)
 	console.log(`bundle_artifacts_kv_id=${bundleArtifactsKv.id}`)
+	console.log(`credential_use_cache_kv_title=${credentialUseCacheKv.title}`)
+	console.log(`credential_use_cache_kv_id=${credentialUseCacheKv.id}`)
 	console.log(`community_assets_bucket_name=${communityAssets.name}`)
 	console.log(`email_blobs_bucket_name=${emailBlobs.name}`)
 	console.log(`repo_session_blobs_bucket_name=${repoSessionBlobs.name}`)
@@ -1062,6 +1078,7 @@ export async function cleanupPreviewResources(options: PreviewCleanupOptions) {
 		splitVectorizeIndexNames,
 		oauthKvTitle,
 		bundleArtifactsKvTitle,
+		credentialUseCacheKvTitle,
 		communityAssetsBucketName,
 		emailBlobsBucketName,
 		repoSessionBlobsBucketName,
@@ -1082,6 +1099,7 @@ export async function cleanupPreviewResources(options: PreviewCleanupOptions) {
 		...splitVectorizeIndexNames.map((name) => [name, 'vectorize'] as const),
 		[oauthKvTitle, 'kv'] as const,
 		[bundleArtifactsKvTitle, 'kv'] as const,
+		[credentialUseCacheKvTitle, 'kv'] as const,
 		[communityAssetsBucketName, 'r2'] as const,
 		[emailBlobsBucketName, 'r2'] as const,
 		[repoSessionBlobsBucketName, 'r2'] as const,
@@ -1194,7 +1212,11 @@ export async function cleanupPreviewResources(options: PreviewCleanupOptions) {
 			})
 		})
 	}
-	for (const title of [bundleArtifactsKvTitle, oauthKvTitle]) {
+	for (const title of [
+		bundleArtifactsKvTitle,
+		credentialUseCacheKvTitle,
+		oauthKvTitle,
+	]) {
 		await attempt(`kv ${title}`, async () => {
 			await deletePreviewKvNamespace({
 				title,

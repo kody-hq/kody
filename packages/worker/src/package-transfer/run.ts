@@ -145,6 +145,7 @@ export function packageTransferScope(input: {
 	/** Secrets to move in the same batch (adminCredentialTransfer). */
 	credentialIds?: Array<string>
 	transferId: string
+	nowMs?: () => number
 }): OrgTransferScope {
 	const { env } = input
 	const packageIds = new Set(input.packageIds)
@@ -276,6 +277,7 @@ export function packageTransferScope(input: {
 							from: plan.from,
 							credentialIds,
 							packageIds,
+							nowMs: input.nowMs,
 						})
 				: undefined,
 		cleanupOrphans: true,
@@ -534,19 +536,34 @@ async function credentialSourceUsageGate(input: {
 	from: { id: string; slug: string }
 	credentialIds: ReadonlySet<string>
 	packageIds: ReadonlySet<string>
+	nowMs?: () => number
 }): Promise<Array<OrgTransferFinding>> {
-	const startedAt = Date.now()
+	const nowMs = input.nowMs ?? Date.now
+	const startedAt = nowMs()
 	const findings: Array<OrgTransferFinding> = []
 	const unknown: Array<string> = []
 	let cursor: string | null = null
 	do {
-		const left = credentialTransferApplyScanBudgetMs - (Date.now() - startedAt)
+		const left = credentialTransferApplyScanBudgetMs - (nowMs() - startedAt)
 		if (left <= 0) {
+			const counts = await input.env.APP_DB.prepare(
+				`SELECT COUNT(*) AS total, COALESCE(SUM(id >= ?3), 0) AS remaining
+				 FROM saved_packages
+				 WHERE user_id = ?1 AND deleted_at IS NULL AND source_id IS NOT NULL
+				   AND id NOT IN (SELECT value FROM json_each(?2))`,
+			)
+				.bind(
+					input.from.id,
+					JSON.stringify([...input.packageIds]),
+					cursor ?? '',
+				)
+				.first<{ total: number; remaining: number }>()
+			const remaining = counts?.remaining ?? 0
 			findings.push({
 				code: 'credential_use_unscanned',
-				message: `The credential source-usage scan of @${input.from.slug} did not finish inside apply's budget (stopped at ${cursor}); dry-run with credentialUseCursor to page it, and retry.`,
+				message: `Apply could not finish the credential-use scan of @${input.from.slug} within ${credentialTransferApplyScanBudgetMs / 1000}s: ${remaining} of ${counts?.total ?? 0} package(s) staying there had no cached scan result. Run the dry run to completion first, passing credential_use_scan.next_cursor back as credentialUseCursor until it is null (results stay cached for 24h, until a package changes), then apply again with the same expectedFingerprint.`,
 				table: 'saved_packages',
-				subject: cursor ?? '',
+				subject: `${remaining} package(s) unscanned`,
 			})
 			break
 		}
@@ -557,6 +574,7 @@ async function credentialSourceUsageGate(input: {
 				...packageTransferCredentialUseBudget,
 				budgetMs: Math.min(packageTransferCredentialUseBudget.budgetMs, left),
 			},
+			nowMs,
 		})
 		findings.push(...page.blockers)
 		unknown.push(...page.unknown.map((entry) => entry.package))

@@ -31,6 +31,8 @@ setup pages.
 - KV namespace (OAuth state): `<preview-worker-name>-oauth-kv`
 - KV namespace (published source snapshots / bundles):
   `<preview-worker-name>-bundle-artifacts-kv`
+- KV namespace (credential-use scan cache for transfers):
+  `<preview-worker-name>-credential-use-cache-kv`
 - Cloudflare Artifacts namespace: `<preview-worker-name>` (same as the app
   worker name, for example `kody-pr-<n>`). Package create/publish/overwrite and
   git remotes use this namespace via the `ARTIFACTS` binding and

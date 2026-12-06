@@ -3156,6 +3156,7 @@ export async function writeGeneratedWranglerConfig({
 	jobsD1DatabaseId,
 	oauthKvId,
 	bundleArtifactsKvId,
+	credentialUseCacheKvId,
 	communityAssetsBucketName,
 	emailBlobsBucketName,
 	repoSessionBlobsBucketName,
@@ -3183,6 +3184,8 @@ export async function writeGeneratedWranglerConfig({
 	jobsD1DatabaseId?: string
 	oauthKvId: string
 	bundleArtifactsKvId: string
+	/** Injected when the target env binds CREDENTIAL_USE_CACHE_KV. */
+	credentialUseCacheKvId?: string
 	communityAssetsBucketName: string
 	emailBlobsBucketName: string
 	repoSessionBlobsBucketName: string
@@ -3344,6 +3347,28 @@ export async function writeGeneratedWranglerConfig({
 		...bundleArtifactsKvEntry,
 		id: bundleArtifactsKvId,
 		preview_id: bundleArtifactsKvId,
+	}
+
+	const credentialUseCacheKvEntryIndex = kvNamespaces.findIndex(
+		(entry) =>
+			!!entry &&
+			typeof entry === 'object' &&
+			(entry as Record<string, unknown>).binding === 'CREDENTIAL_USE_CACHE_KV',
+	)
+	if (credentialUseCacheKvEntryIndex >= 0) {
+		if (!credentialUseCacheKvId) {
+			fail(
+				`wrangler config "${baseConfigPath}" binds CREDENTIAL_USE_CACHE_KV in ${envName} but no namespace id was resolved for it.`,
+			)
+		}
+		kvNamespaces[credentialUseCacheKvEntryIndex] = {
+			...(kvNamespaces[credentialUseCacheKvEntryIndex] as Record<
+				string,
+				unknown
+			>),
+			id: credentialUseCacheKvId,
+			preview_id: credentialUseCacheKvId,
+		}
 	}
 
 	const r2Buckets = (targetEnv as Record<string, unknown>).r2_buckets

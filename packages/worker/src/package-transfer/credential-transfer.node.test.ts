@@ -57,18 +57,45 @@ vi.mock('#worker/mcp-client/hub-transfer.ts', () => ({
 }))
 
 const kvValues = new Map<string, string>()
+let artifactWrites = 0
 const kvGets: Array<string> = []
+// A fake clock the bundle reads advance, so a test can make reads as slow
+// as production's without waiting.
+let clockMs = 0
+let msPerRead = 0
+const slowClock = () => clockMs
 const kv = {
 	get: async (key: string, type?: string) => {
 		kvGets.push(key)
+		clockMs += msPerRead
 		const value = kvValues.get(key) ?? null
 		return value !== null && type === 'json' ? JSON.parse(value) : value
+	},
+} as unknown as KVNamespace
+const cacheValues = new Map<
+	string,
+	{ value: string; ttl: number | undefined }
+>()
+const cacheKv = {
+	get: async (key: string, type?: string) => {
+		const value = cacheValues.get(key)?.value ?? null
+		return value !== null && type === 'json' ? JSON.parse(value) : value
+	},
+	put: async (
+		key: string,
+		value: string,
+		options?: { expirationTtl?: number },
+	) => {
+		cacheValues.set(key, { value, ttl: options?.expirationTtl })
 	},
 } as unknown as KVNamespace
 
 beforeEach(() => {
 	kvValues.clear()
 	kvGets.length = 0
+	cacheValues.clear()
+	clockMs = 0
+	msPerRead = 0
 })
 
 /** `src` is Brad's personal org; he owns `dst` too. */
@@ -153,7 +180,7 @@ function insertArtifact(
 			kvKey,
 			JSON.stringify(input.dependencies ?? []),
 			now,
-			now,
+			new Date(Date.parse(now) + (artifactWrites += 1)).toISOString(),
 		)
 	kvValues.set(kvKey, input.code ?? 'export default () => 1')
 	kvValues.set(
@@ -181,6 +208,7 @@ async function transfer(input: {
 	packageIds?: Array<string>
 	mode: 'dry-run' | 'apply'
 	expectedFingerprint?: string
+	nowMs?: () => number
 }) {
 	return await runOrgResourceTransfer({
 		db: input.db,
@@ -196,12 +224,14 @@ async function transfer(input: {
 				env: {
 					APP_DB: input.db,
 					BUNDLE_ARTIFACTS_KV: kv,
+					CREDENTIAL_USE_CACHE_KV: cacheKv,
 					...cryptoEnv,
 				} as unknown as Env,
 				baseUrl: 'https://kody.test',
 				packageIds: input.packageIds ?? [],
 				credentialIds: input.credentialIds,
 				transferId: `transfer-${input.from}`,
+				nowMs: input.nowMs,
 			}),
 			freezeStorage: undefined,
 		},
@@ -209,7 +239,12 @@ async function transfer(input: {
 }
 
 function testEnv(db: D1Database) {
-	return { APP_DB: db, BUNDLE_ARTIFACTS_KV: kv, ...cryptoEnv } as unknown as Env
+	return {
+		APP_DB: db,
+		BUNDLE_ARTIFACTS_KV: kv,
+		CREDENTIAL_USE_CACHE_KV: cacheKv,
+		...cryptoEnv,
+	} as unknown as Env
 }
 
 async function scanUsage(input: {
@@ -218,6 +253,7 @@ async function scanUsage(input: {
 	packageIds?: Array<string>
 	cursor?: string | null
 	budget?: Parameters<typeof scanCredentialSourceUsage>[0]['budget']
+	nowMs?: () => number
 }) {
 	return await scanCredentialSourceUsage({
 		env: testEnv(input.db),
@@ -226,6 +262,7 @@ async function scanUsage(input: {
 		packageIds: new Set(input.packageIds ?? []),
 		cursor: input.cursor ?? null,
 		budget: input.budget,
+		nowMs: input.nowMs,
 	})
 }
 
@@ -557,6 +594,12 @@ test('a package dry run reports credentials used through imports, and unknown wh
 		status: 'unknown',
 		unknown_reason: 'no stored credential needs closure',
 	})
+	// An unknown is rescanned next time instead of cached for the TTL.
+	const cachedStatuses = [...cacheValues.values()].map(
+		(entry) => (JSON.parse(entry.value) as { status: string }).status,
+	)
+	expect(cachedStatuses).toContain('resolved')
+	expect(cachedStatuses).not.toContain('unknown')
 	const codes = warnings.map((finding) => finding.code)
 	expect(codes).toContain('credential_stays_behind')
 	expect(codes).toContain('credential_use_unknown')
@@ -683,8 +726,12 @@ test('name clashes, package-scoped Keys, unknown ids and drift are refused', asy
 	])
 })
 
-test('a credential dry run out of a kentcdodds-sized org is stable, pages to completion, and applies within budget', async () => {
-	const { sqlite, db, credentialId } = await seedCredential()
+/**
+ * Adds packages with real imports (shared helpers, chains, and a pin to a
+ * pruned dependency commit), sized like @kentcdodds. Returns how many
+ * packages then stay in the source.
+ */
+function seedLargeOrg(sqlite: DatabaseSync, packageCount: number) {
 	const insertPackage = sqlite.prepare(
 		`INSERT INTO saved_packages (id, user_id, name, kody_id, description, source_id)
 		 VALUES (?, ?, ?, ?, 'desc', ?)`,
@@ -699,7 +746,6 @@ test('a credential dry run out of a kentcdodds-sized org is stable, pages to com
 		kodyId: `bulk-${index}`,
 		packageName: `@bradhave/bulk-${index}`,
 	})
-	const packageCount = 230
 	sqlite.exec('BEGIN')
 	for (let index = 0; index < packageCount; index += 1) {
 		const kodyId = `bulk-${index}`
@@ -726,7 +772,12 @@ test('a credential dry run out of a kentcdodds-sized org is stable, pages to com
 		})
 	}
 	sqlite.exec('COMMIT')
-	const staying = packageCount + 3
+	return packageCount + 3
+}
+
+test('a credential dry run out of a kentcdodds-sized org is stable, pages to completion, and applies within budget', async () => {
+	const { sqlite, db, credentialId } = await seedCredential()
+	const staying = seedLargeOrg(sqlite, 230)
 
 	const startedAt = performance.now()
 	const first = await transfer({
@@ -785,6 +836,100 @@ test('a credential dry run out of a kentcdodds-sized org is stable, pages to com
 	expect(performance.now() - applyStartedAt).toBeLessThan(
 		credentialTransferApplyScanBudgetMs,
 	)
+})
+
+test('apply on a kentcdodds-sized org with production-slow reads uses the dry run pages it cached and rescans only what changed', async () => {
+	const { sqlite, db, credentialId } = await seedCredential()
+	const staying = seedLargeOrg(sqlite, 230)
+	const planned = await transfer({
+		db,
+		from: src,
+		to: dst,
+		credentialIds: [credentialId],
+		mode: 'dry-run',
+	})
+	expect(planned.refusals).toEqual([])
+
+	// Nothing cached and reads at production speed: apply can't finish.
+	cacheValues.clear()
+	msPerRead = 150
+	const uncached = await transfer({
+		db,
+		from: src,
+		to: dst,
+		credentialIds: [credentialId],
+		mode: 'apply',
+		expectedFingerprint: planned.fingerprint,
+		nowMs: slowClock,
+	})
+	expect(uncached.applied).toBe(false)
+	const unscanned = uncached.refusals.find(
+		(finding) => finding.code === 'credential_use_unscanned',
+	)
+	expect(unscanned?.message).toMatch(
+		new RegExp(
+			` (\\d+) of ${staying} package\\(s\\) staying there had no cached scan result`,
+		),
+	)
+	expect(unscanned?.message).toContain(
+		'passing credential_use_scan.next_cursor back as credentialUseCursor until it is null',
+	)
+	expect(Number(unscanned?.subject?.split(' ')[0])).toBeGreaterThan(0)
+
+	// The dry run's pages, driven to completion, fill the cache.
+	let cursor: string | null = null
+	let pages = 0
+	do {
+		const page: Awaited<ReturnType<typeof scanUsage>> = await scanUsage({
+			db,
+			credentialIds: [credentialId],
+			cursor,
+			nowMs: slowClock,
+		})
+		expect(page.unknown).toEqual([])
+		cursor = page.next_cursor
+		pages += 1
+	} while (cursor !== null)
+	expect(pages).toBeGreaterThan(1)
+	const keys = [...cacheValues.keys()]
+	expect(keys.length).toBeGreaterThanOrEqual(staying)
+	expect(keys.every((key) => key.startsWith('credential-use:v1:'))).toBe(true)
+	expect([...cacheValues.values()].every((entry) => entry.ttl === 86_400)).toBe(
+		true,
+	)
+	const cachedText = [...cacheValues.values()]
+		.map((entry) => entry.value)
+		.join('\n')
+	for (const value of Object.values(plaintexts)) {
+		expect(cachedText).not.toContain(value)
+	}
+
+	// A mapping change after the dry run invalidates that one package only.
+	const changed = sqlite
+		.prepare(`SELECT id FROM saved_packages WHERE kody_id = 'bulk-5'`)
+		.get() as { id: string }
+	sqlite
+		.prepare(
+			`INSERT INTO credential_mappings (id, org_id, package_id, need_key, target, credential_ids_json, created_at, updated_at)
+			 VALUES ('map-bulk-5', ?, ?, 'other', 'org', '["some-other-credential"]', ?, ?)`,
+		)
+		.run(src, changed.id, now, now)
+	kvGets.length = 0
+	const startedAt = clockMs
+	const applied = await transfer({
+		db,
+		from: src,
+		to: dst,
+		credentialIds: [credentialId],
+		mode: 'apply',
+		expectedFingerprint: planned.fingerprint,
+		nowMs: slowClock,
+	})
+	expect(applied.refusals).toEqual([])
+	expect(applied.applied).toBe(true)
+	expect(kvGets.length).toBeGreaterThan(0)
+	expect(kvGets.length).toBeLessThan(20)
+	expect(clockMs - startedAt).toBeLessThan(credentialTransferApplyScanBudgetMs)
 })
 
 test('apply refuses while credential use in a source package is unknown', async () => {
