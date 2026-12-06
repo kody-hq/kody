@@ -155,6 +155,42 @@ export function assertCandidateBindings(
 		)
 }
 
+export function needsAdditiveRehearsalMigration(
+	migrations: Array<Record<string, unknown>>,
+	appliedTag: unknown,
+) {
+	const tags = migrations.map(({ tag }) => tag)
+	const applied = tags.indexOf(appliedTag)
+	if (
+		typeof appliedTag !== 'string' ||
+		applied < 0 ||
+		tags.some((tag) => typeof tag !== 'string' || !tag) ||
+		new Set(tags).size !== tags.length
+	)
+		throw new Error(
+			'Cannot establish the installed rehearsal migration history.',
+		)
+
+	const pending = migrations.slice(applied + 1)
+	for (const { tag, ...changes } of pending) {
+		const entries = Object.entries(changes)
+		if (
+			!entries.length ||
+			entries.some(
+				([kind, classes]) =>
+					(kind !== 'new_sqlite_classes' && kind !== 'new_classes') ||
+					!Array.isArray(classes) ||
+					!classes.length ||
+					classes.some((name) => typeof name !== 'string' || !name),
+			)
+		)
+			throw new Error(
+				`Refusing non-additive rehearsal migration: ${String(tag)}.`,
+			)
+	}
+	return pending.length > 0
+}
+
 async function candidateOrigins(stack: CandidateStack) {
 	assertCandidateStack(stack)
 	const result = await cloudflareApiRequest<{ subdomain: string }>({
@@ -176,9 +212,12 @@ export async function prepareCandidateStack(input: {
 	tree: string
 	commit: string
 	requireExisting?: boolean
+	migrateRehearsal?: boolean
 }) {
 	const { stack, root, tree, commit } = input
 	assertCandidateStack(stack)
+	if (input.migrateRehearsal && stack === candidateStack)
+		throw new Error('Automatic migrations are only allowed for rehearsals.')
 	const account = candidateAccount()
 	const artifactsToken = candidateArtifactsToken(account.apiToken)
 	await readReleaseBundles(root, tree)
@@ -263,10 +302,14 @@ export async function prepareCandidateStack(input: {
 			envName: 'preview',
 			configName: `release.${stack}.wrangler.json`,
 		})
-		assertCandidateBindings(JSON.parse(await readFile(config, 'utf8')), stack)
+		const staged = JSON.parse(await readFile(config, 'utf8')) as {
+			migrations?: Array<Record<string, unknown>>
+		}
+		assertCandidateBindings(staged, stack)
 		return {
 			command,
 			tag,
+			migrations: staged.migrations,
 			args: [
 				'deploy',
 				'--config',
@@ -277,6 +320,9 @@ export async function prepareCandidateStack(input: {
 				`APP_COMMIT_SHA:${commit}`,
 			],
 		}
+	}
+	function deployBundle(prepared: Awaited<ReturnType<typeof target>>) {
+		execFileSync(prepared.command, prepared.args, { stdio: 'ignore' })
 	}
 	function deploy(name: string, config: string) {
 		runCandidateCommand([
@@ -344,7 +390,7 @@ export async function prepareCandidateStack(input: {
 		] as const) {
 			const prepared = await target(worker, config)
 			try {
-				execFileSync(prepared.command, prepared.args, { stdio: 'ignore' })
+				deployBundle(prepared)
 			} catch {
 				throw new Error(`Could not bootstrap candidate ${worker}.`)
 			}
@@ -439,6 +485,32 @@ export async function prepareCandidateStack(input: {
 		origin: await target('origin'),
 		platform: await target('platform'),
 		runtime: await target('runtime'),
+	}
+	if (mode === 'steady' && input.migrateRehearsal) {
+		const pending = await Promise.all(
+			releaseWorkers.map(async (worker) => {
+				const { migrations } = targets[worker]
+				if (!migrations?.length) return false
+				const name = candidateWorkerName(stack, worker)
+				const { result } = await cloudflareApiRequest<{
+					default_environment?: { script?: { migration_tag?: string } }
+				}>({ ...account, pathname: `/workers/services/${name}` })
+				return needsAdditiveRehearsalMigration(
+					migrations,
+					result?.default_environment?.script?.migration_tag,
+				)
+			}),
+		)
+		for (const [index, worker] of releaseWorkers.entries()) {
+			if (!pending[index]) continue
+			const name = candidateWorkerName(stack, worker)
+			console.log(`Applying additive Durable Object migrations to ${name}.`)
+			try {
+				deployBundle(targets[worker])
+			} catch {
+				throw new Error(`Could not migrate isolated rehearsal Worker ${name}.`)
+			}
+		}
 	}
 	return {
 		...origins,

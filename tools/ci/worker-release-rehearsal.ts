@@ -140,6 +140,7 @@ async function run(mode: string, root: string) {
 		root,
 		tree,
 		commit,
+		migrateRehearsal: mode === 'normal',
 	})
 	let gate = await seedCandidateProbe({ ...gateTarget, broken: false })
 	if (mode === 'broken-package') {
@@ -154,6 +155,7 @@ async function run(mode: string, root: string) {
 		tree,
 		commit,
 		requireExisting: mode !== 'normal',
+		migrateRehearsal: mode === 'normal',
 	})
 	const starting = await target.readLive()
 	const live = await seedCandidateProbe({ ...target, broken: false })

@@ -1,4 +1,4 @@
-import { execFileSync, spawnSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import { readdirSync } from 'node:fs'
 import path from 'node:path'
 import { setTimeout } from 'node:timers/promises'
@@ -23,7 +23,7 @@ type ReleaseRecord = {
 }
 
 function git(args: Array<string>, input?: string) {
-	return execFileSync('git', args, {
+	const result = spawnSync('git', args, {
 		input,
 		encoding: 'utf8',
 		stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'inherit'],
@@ -35,16 +35,27 @@ function git(args: Array<string>, input?: string) {
 			GIT_COMMITTER_EMAIL:
 				'41898282+github-actions[bot]@users.noreply.github.com',
 		},
-	}).trim()
+	})
+	if (result.status !== 0) {
+		if (result.stdout) process.stdout.write(result.stdout)
+		throw new Error(
+			`Could not access the production version ledger (git ${args[0]}).`,
+			result.error ? { cause: result.error } : undefined,
+		)
+	}
+	return result.stdout.trim()
 }
 
 function stateTip(ref: string) {
 	const remote = spawnSync('git', ['ls-remote', '--exit-code', 'origin', ref], {
+		encoding: 'utf8',
 		stdio: ['ignore', 'pipe', 'inherit'],
 	})
 	if (remote.status === 2) return null
-	if (remote.status !== 0)
+	if (remote.status !== 0) {
+		if (remote.stdout) process.stdout.write(remote.stdout)
 		throw new Error('Could not read the production version ledger.')
+	}
 	git(['fetch', '--no-tags', 'origin', ref])
 	return git(['rev-parse', 'FETCH_HEAD'])
 }

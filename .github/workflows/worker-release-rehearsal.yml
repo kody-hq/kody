@@ -48,6 +48,8 @@ jobs:
         startsWith(github.event.label.name, 'release-rehearsal:')))
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 50
+    env:
+      HUSKY: '0'
     steps:
       - uses: actions/checkout@v6.0.2
         with:
