@@ -124,7 +124,6 @@ test('seed host approval and mock OAuth use the signed-in website flows', async 
 	const waitFor = vi.fn()
 	const page = {
 		goto: vi.fn<(url: string) => Promise<void>>(),
-		getByTestId: vi.fn(() => ({ click })),
 		getByRole: vi.fn(() => ({ click, isVisible: vi.fn(() => false), waitFor })),
 		getByText: vi.fn(() => ({ waitFor })),
 		locator: vi.fn(() => ({ fill, waitFor })),
@@ -155,11 +154,12 @@ test('seed host approval and mock OAuth use the signed-in website flows', async 
 		expect(context.addCookies).toHaveBeenCalledWith([
 			expect.objectContaining({ domain: 'preview.example.com', secure: true }),
 		])
-		expect(page.getByTestId).toHaveBeenCalledWith(
-			'connect-secrets-placement-approve',
-		)
+		expect(page.getByRole).toHaveBeenCalledWith('button', {
+			name: 'Allow access',
+			exact: true,
+		})
 		expect(page.getByRole).toHaveBeenCalledWith('heading', {
-			name: 'Placement allowed',
+			name: 'Access allowed',
 			exact: true,
 		})
 		expect(click).toHaveBeenCalledOnce()

@@ -344,16 +344,18 @@ export async function approveSecretHost(
 	await withSignedInPage(
 		input.origin,
 		session.cookieHeader,
-		'The rehearsal credential placement form did not confirm host approval.',
+		'The rehearsal secret host form did not confirm host approval.',
 		async (page) => {
 			await page.goto(approvalUrl.toString())
 			await page.locator('html[data-hydrated="true"]').waitFor()
 			const approved = page.getByRole('heading', {
-				name: 'Placement allowed',
+				name: 'Access allowed',
 				exact: true,
 			})
 			if (!(await approved.isVisible())) {
-				await page.getByTestId('connect-secrets-placement-approve').click()
+				await page
+					.getByRole('button', { name: 'Allow access', exact: true })
+					.click()
 			}
 			await approved.waitFor()
 		},
