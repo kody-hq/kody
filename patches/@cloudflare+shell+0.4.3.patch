@@ -1,0 +1,71 @@
+diff --git a/node_modules/@cloudflare/shell/dist/git/index.js b/node_modules/@cloudflare/shell/dist/git/index.js
+--- a/node_modules/@cloudflare/shell/dist/git/index.js
++++ b/node_modules/@cloudflare/shell/dist/git/index.js
+@@ -28,12 +28,11 @@
+ };
+ /**
+ * Ensure the thrown error has a `.code` property that isomorphic-git can
+-* dispatch on.  If the underlying error already carries a recognised code
+-* (e.g. EISDIR, EACCES) it is preserved; otherwise we default to ENOENT.
++* dispatch on. Shell filesystems may report missing paths without a code.
+ */
+-function fsError(path, cause) {
+-	if (cause instanceof Error && "code" in cause && typeof cause.code === "string") return cause;
+-	const err = new Error(cause instanceof Error ? cause.message : `ENOENT: ${path}`);
++function fsError(cause) {
++	if (!(cause instanceof Error) || "code" in cause || !cause.message.startsWith("ENOENT: ")) return cause;
++	const err = new Error(cause.message, { cause });
+ 	err.code = "ENOENT";
+ 	return err;
+ }
+@@ -43,14 +42,14 @@
+ * Returns `{ promises: { ... } }` which isomorphic-git auto-detects.
+ */
+ function createGitFs(fs) {
+-	return { promises: {
++	return { [Symbol.for("kody.isomorphic-git.lock-scope")]: fs, promises: {
+ 		async readFile(path, options) {
+ 			const encoding = typeof options === "string" ? options : options?.encoding;
+ 			try {
+ 				if (encoding === "utf8" || encoding === "utf-8") return await fs.readFile(path);
+ 				return await fs.readFileBytes(path);
+ 			} catch (err) {
+-				throw fsError(path, err);
++				throw fsError(err);
+ 			}
+ 		},
+ 		async writeFile(path, data) {
+@@ -65,7 +64,7 @@
+ 			try {
+ 				await fs.rm(path);
+ 			} catch (err) {
+-				throw fsError(path, err);
++				throw fsError(err);
+ 			}
+ 		},
+ 		async readdir(path) {
+@@ -82,21 +81,21 @@
+ 			try {
+ 				return new GitStat(await fs.stat(path));
+ 			} catch (err) {
+-				throw fsError(path, err);
++				throw fsError(err);
+ 			}
+ 		},
+ 		async lstat(path) {
+ 			try {
+ 				return new GitStat(await fs.lstat(path));
+ 			} catch (err) {
+-				throw fsError(path, err);
++				throw fsError(err);
+ 			}
+ 		},
+ 		async readlink(path) {
+ 			try {
+ 				return await fs.readlink(path);
+ 			} catch (err) {
+-				throw fsError(path, err);
++				throw fsError(err);
+ 			}
+ 		},
+ 		async symlink(target, path) {

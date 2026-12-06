@@ -325,6 +325,16 @@ async function buildStampContent(
 		.update(localExecuteModuleSource)
 		.update(isomorphicGitModuleSource)
 		.update(isomorphicGitPackageJson)
+		.update(
+			await readFile(
+				path.join(repoRoot, 'node_modules/isomorphic-git/index.js'),
+			),
+		)
+		.update(
+			await readFile(
+				path.join(repoRoot, 'node_modules/@cloudflare/shell/dist/git/index.js'),
+			),
+		)
 		.update(postalMimeModuleSource)
 		.update(disposableEmailDomainsSource)
 		.update(disposableEmailDomainsModuleSource)
