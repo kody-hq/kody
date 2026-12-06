@@ -396,8 +396,12 @@ export async function scanPackagesCredentialUse(input: {
 	const leadId = input.packages[0]?.id
 	const leadBudgetMs = Math.max(
 		budget.budgetMs,
-		budget.leadBudgetMs ?? packageTransferCredentialUseBudget.leadBudgetMs,
+		budget.leadBudgetMs ?? budget.budgetMs,
 	)
+	// Only a full lead allowance (the apply workflow's) or the read cap rules
+	// a package too large; a shorter one defers it like any other package.
+	const leadIsFinal =
+		leadBudgetMs >= packageTransferCredentialUseBudget.leadBudgetMs
 	const overBudget = (lead: boolean) =>
 		lead
 			? leadReads >= budget.maxReads || nowMs() - startedAt >= leadBudgetMs
@@ -720,7 +724,8 @@ export async function scanPackagesCredentialUse(input: {
 			}
 			// The lead read past the page budget and still ran out: another
 			// page would stop at the same place, so it is unknown, not deferred.
-			const tooLarge = lead && budgetHit
+			const tooLarge =
+				lead && budgetHit && (leadIsFinal || leadReads >= budget.maxReads)
 			const reasons = [
 				...new Set(
 					tooLarge

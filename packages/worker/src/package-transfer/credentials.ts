@@ -1028,6 +1028,9 @@ export async function driveCredentialSourceUsageScan(input: {
 		for (const [id, digest] of page.digests) digests.set(id, digest)
 		input.onPage?.(page)
 		if (page.next_cursor !== null && page.next_cursor === from) {
+			// A caller's own cap running out explains the stall better.
+			const capped = await input.stop?.(page.next_cursor, progress)
+			if (capped) return done([capped])
 			const at = page.stopped_at
 			return done([
 				{

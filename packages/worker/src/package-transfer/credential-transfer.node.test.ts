@@ -1402,6 +1402,18 @@ test('dry run pages move past a package too large for a page, and one past any r
 	// Past its own read cap the package is unknown, naming why, and the
 	// cursor still moves on instead of stalling on it.
 	cacheValues.clear()
+	const short = await scanUsage({
+		db,
+		credentialIds: [credentialId],
+		cursor: factory,
+		budget: { concurrency: 8, maxReads: 3_000, budgetMs: 25_000 },
+		nowMs: slowClock,
+	})
+	expect(short.next_cursor).toBe(factory)
+	expect(short.unknown).toEqual([])
+	expect(short.stopped_at?.package_id).toBe(factory)
+
+	cacheValues.clear()
 	const capped = await scanUsage({
 		db,
 		credentialIds: [credentialId],

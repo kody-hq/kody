@@ -649,7 +649,11 @@ export async function movedPackagesCredentialUse(input: {
 			sourceId: row.source_id ?? '',
 		})),
 		credentials,
-		budget: { ...packageTransferCredentialUseBudget, budgetMs: input.budgetMs },
+		budget: {
+			...packageTransferCredentialUseBudget,
+			budgetMs: input.budgetMs,
+			leadBudgetMs: input.budgetMs,
+		},
 	})
 	const connectUrl = `${input.baseUrl}/@${input.toSlug}/settings/connections`
 	const warnings: Array<OrgTransferFinding> = []
