@@ -30,7 +30,7 @@ const findingSchema = z.object({
 
 export const orgTransferOutputSchema = z.object({
 	mode: z.enum(['dry-run', 'apply']),
-	outcome: z.enum(['planned', 'refused', 'failed', 'applied']),
+	outcome: z.enum(['planned', 'started', 'refused', 'failed', 'applied']),
 	applied: z.boolean(),
 	fingerprint: z.string(),
 	from: orgSchema,

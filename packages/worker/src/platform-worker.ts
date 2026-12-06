@@ -20,6 +20,7 @@ import { RepoSessionIndex } from './repo/repo-session-index-do.ts'
 import { OAuthPurgeCoordinator } from './oauth-purge.ts'
 import { ExecutionContextSessionV1 } from './execution-contexts/session-do.ts'
 import { getWorkerSentryOptions } from './sentry-options.ts'
+import { OrgTransferApplyWorkflow } from './package-transfer/apply-workflow.ts'
 
 /**
  * Platform Worker entrypoint (script `kody-platform`, deployed from
@@ -53,6 +54,7 @@ export {
 	KodyFetchGateway,
 	DynamicWorkerUsageTail,
 	PackageAppRuntimeBridge,
+	OrgTransferApplyWorkflow,
 }
 
 const platformWorkerHandler = {

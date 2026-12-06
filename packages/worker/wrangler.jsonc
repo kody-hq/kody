@@ -1535,6 +1535,11 @@
 					"name": "kody-test-dynamic-callable-workflows",
 					"class_name": "DynamicCallableWorkflow",
 				},
+				{
+					"binding": "ORG_TRANSFER_WORKFLOWS",
+					"name": "kody-test-org-transfer",
+					"class_name": "OrgTransferApplyWorkflow",
+				},
 			],
 			"assets": {
 				// Static files in `public/` (styles, favicons). Vite copies this

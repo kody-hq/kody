@@ -201,6 +201,11 @@
 					"class_name": "DynamicCallableWorkflow",
 					"script_name": "kody-runtime",
 				},
+				{
+					"binding": "ORG_TRANSFER_WORKFLOWS",
+					"name": "kody-platform-org-transfer",
+					"class_name": "OrgTransferApplyWorkflow",
+				},
 			],
 			"durable_objects": {
 				"bindings": [
@@ -528,6 +533,11 @@
 					"name": "kody-runtime-preview-dynamic-callable-workflows",
 					"class_name": "DynamicCallableWorkflow",
 					"script_name": "kody-runtime",
+				},
+				{
+					"binding": "ORG_TRANSFER_WORKFLOWS",
+					"name": "kody-platform-preview-org-transfer",
+					"class_name": "OrgTransferApplyWorkflow",
 				},
 			],
 			"durable_objects": {

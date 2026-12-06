@@ -765,6 +765,8 @@ export type CredentialSourceUsageScan = {
 	unknown: Array<{ package: string; reason: string }>
 	blockers: Array<OrgTransferFinding>
 	warnings: Array<OrgTransferFinding>
+	/** [package id, input digest] for every package this page covered. */
+	digests: Array<[string, string]>
 }
 
 /**
@@ -782,13 +784,17 @@ export async function scanCredentialSourceUsage(input: {
 	cursor: string | null
 	budget?: Parameters<typeof scanPackagesCredentialUse>[0]['budget']
 	nowMs?: () => number
+	/** Scan only these staying packages (a recheck of changed digests). */
+	onlyPackageIds?: ReadonlySet<string>
+	/** Return digests only, reading no bundles. */
+	digestsOnly?: boolean
 }): Promise<CredentialSourceUsageScan> {
 	const { from } = input
 	const sourceUsers: Array<CredentialTransferSourceUser> = []
 	const blockers: Array<OrgTransferFinding> = []
 	const warnings: Array<OrgTransferFinding> = []
 	const unknownUsage: CredentialSourceUsageScan['unknown'] = []
-	const sourcePackages = await rows<{
+	const listedPackages = await rows<{
 		id: string
 		name: string
 		sourceId: string
@@ -802,6 +808,10 @@ export async function scanCredentialSourceUsage(input: {
 		JSON.stringify([...input.packageIds]),
 		input.cursor ?? '',
 	)
+	const only = input.onlyPackageIds
+	const sourcePackages = only
+		? listedPackages.filter((pkg) => only.has(pkg.id))
+		: listedPackages
 	if (input.credentialIds.size === 0 || sourcePackages.length === 0) {
 		return {
 			scanned: 0,
@@ -810,6 +820,7 @@ export async function scanCredentialSourceUsage(input: {
 			unknown: [],
 			blockers: [],
 			warnings: [],
+			digests: [],
 		}
 	}
 	const credentials = await listOrgReachableCredentials({
@@ -823,6 +834,7 @@ export async function scanCredentialSourceUsage(input: {
 		credentials,
 		budget: input.budget,
 		nowMs: input.nowMs,
+		digestsOnly: input.digestsOnly,
 	})
 	const firstDeferred = scanned.find((usage) => usage.deferred)
 	const sourceUsage = firstDeferred
@@ -885,5 +897,6 @@ export async function scanCredentialSourceUsage(input: {
 		unknown: unknownUsage,
 		blockers,
 		warnings,
+		digests: sourceUsage.map((usage) => [usage.package_id, usage.digest ?? '']),
 	}
 }

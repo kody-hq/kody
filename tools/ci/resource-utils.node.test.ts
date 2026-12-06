@@ -11,6 +11,7 @@ import {
 	deleteArtifactsNamespace,
 	deleteCloudflareQueue,
 	dynamicCallableWorkflowName,
+	orgTransferWorkflowName,
 	emailSendingEventTypes,
 	emptyR2Bucket,
 	encodeR2ObjectKey,
@@ -53,6 +54,18 @@ test('dynamicCallableWorkflowName stays within 64 chars and digests collisions',
 	expect(a).not.toBe(b)
 	expect(a).toMatch(/-[0-9a-f]{8}-dynamic-callable-workflows$/)
 	expect(b).toMatch(/-[0-9a-f]{8}-dynamic-callable-workflows$/)
+})
+
+test('orgTransferWorkflowName stays within 64 chars and digests collisions', () => {
+	expect(orgTransferWorkflowName('kody-pr-7-platform')).toBe(
+		'kody-pr-7-platform-org-transfer',
+	)
+	const a = orgTransferWorkflowName(`kody-branch-${'a'.repeat(50)}-platform`)
+	const b = orgTransferWorkflowName(`kody-branch-${'a'.repeat(49)}b-platform`)
+	expect(a.length).toBeLessThanOrEqual(cloudflareWorkflowNameMaxLength)
+	expect(b.length).toBeLessThanOrEqual(cloudflareWorkflowNameMaxLength)
+	expect(a).not.toBe(b)
+	expect(a).toMatch(/-[0-9a-f]{8}-org-transfer$/)
 })
 
 const thisDir = path.dirname(fileURLToPath(import.meta.url))
