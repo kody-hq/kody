@@ -1,0 +1,388 @@
+import {
+	ownerIdFromStored,
+	personIdFromStored,
+} from '@kody-internal/shared/owner-person-ids.ts'
+import { applyD1Migrations, type D1Migration } from 'cloudflare:test'
+import { env } from 'cloudflare:workers'
+import { expect, test, vi } from 'vitest'
+import { createMcpCallerContext } from '#mcp/context.ts'
+import { runWithBoundPermissions } from '#worker/authorization/authorize.ts'
+import {
+	buildPublishedCredentialNeedsKvKey,
+	buildPublishedSourceSnapshotKvKey,
+	readPublishedCredentialNeeds,
+	writePublishedCredentialNeeds,
+	writePublishedSourceSnapshot,
+} from '#worker/package-runtime/published-runtime-artifacts.ts'
+import type { EntitySourceRow } from '#worker/repo/types.ts'
+import { adminCredentialNeedsBackfillCapability } from './admin-credential-needs-backfill.ts'
+
+const readArtifactSourceSnapshot = vi.hoisted(() => vi.fn())
+vi.mock('#worker/repo/artifact-source-snapshot.ts', () => ({
+	readArtifactSourceSnapshot,
+}))
+
+const testEnv = env as Env & {
+	TEST_MIGRATIONS: Array<D1Migration>
+	TEST_AUDIT_MIGRATIONS: Array<D1Migration>
+}
+
+function context(roles: Array<string>) {
+	return {
+		env: testEnv,
+		callerContext: createMcpCallerContext({
+			source: { kind: 'mcp-oauth' },
+			baseUrl: 'https://example.test',
+			user: {
+				userId: personIdFromStored('operator'),
+				username: 'operator',
+				email: 'operator@example.test',
+				displayName: 'Operator',
+				roles,
+			},
+		}),
+	}
+}
+
+function identity(sourceId: string, publishedCommit: string) {
+	return { env, sourceId, publishedCommit }
+}
+
+async function seedSource(input: {
+	id: string
+	name: string
+	owner: string
+	current: string
+	serving?: string
+	held?: string
+}) {
+	const source = {
+		id: input.id,
+		user_id: ownerIdFromStored(input.owner),
+		entity_kind: 'package',
+		entity_id: `package-${input.id}`,
+		repo_id: `repo-${input.id}`,
+		manifest_path: 'package.json',
+		source_root: '/',
+		published_commit: input.current,
+		indexed_commit: null,
+		last_external_check_at: null,
+		external_check_until: null,
+		created_at: '2026-01-01T00:00:00Z',
+		updated_at: '2026-01-01T00:00:00Z',
+	} satisfies EntitySourceRow
+	await env.APP_DB.batch([
+		env.APP_DB.prepare(
+			`INSERT INTO entity_sources (
+				id, user_id, entity_kind, entity_id, repo_id, manifest_path, source_root,
+				published_commit, serving_commit, held_commit, created_at, updated_at
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		).bind(
+			source.id,
+			source.user_id,
+			source.entity_kind,
+			source.entity_id,
+			source.repo_id,
+			source.manifest_path,
+			source.source_root,
+			source.published_commit,
+			input.serving ?? null,
+			input.held ?? null,
+			source.created_at,
+			source.updated_at,
+		),
+		env.APP_DB.prepare(
+			`INSERT INTO saved_packages (
+				id, user_id, name, kody_id, description, source_id, created_at, updated_at
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		).bind(
+			source.entity_id,
+			source.user_id,
+			input.name,
+			input.name.split('/')[1],
+			'Example package.',
+			source.id,
+			source.created_at,
+			source.updated_at,
+		),
+	])
+	return source
+}
+
+function files(name: string, key: string, code = 'export default 1') {
+	return {
+		'package.json': JSON.stringify({
+			name,
+			exports: { '.': './index.ts' },
+			kody: {
+				description: 'Example package.',
+				credentials: { [key]: { description: 'Example credential.' } },
+			},
+		}),
+		'index.ts': code,
+	}
+}
+
+async function publishedState() {
+	const [sources, packages, artifacts, keys] = await Promise.all([
+		env.APP_DB.prepare('SELECT * FROM entity_sources ORDER BY id').all(),
+		env.APP_DB.prepare('SELECT * FROM saved_packages ORDER BY id').all(),
+		env.APP_DB.prepare(
+			'SELECT * FROM published_bundle_artifacts ORDER BY id',
+		).all(),
+		env.BUNDLE_ARTIFACTS_KV.list(),
+	])
+	const values = await Promise.all(
+		keys.keys.map(
+			async ({ name }) =>
+				[name, await env.BUNDLE_ARTIFACTS_KV.get(name)] as const,
+		),
+	)
+	return {
+		sources: sources.results,
+		packages: packages.results,
+		artifacts: artifacts.results,
+		kv: Object.fromEntries(values),
+	}
+}
+
+test('a site admin can dry-run, resume apply, and verify a closure-only backfill in local D1 and KV', async () => {
+	await applyD1Migrations(env.APP_DB, testEnv.TEST_MIGRATIONS)
+	await applyD1Migrations(env.AUDIT_DB, testEnv.TEST_AUDIT_MIGRATIONS)
+	const root = await seedSource({
+		id: 'source-root',
+		name: '@example/root',
+		owner: 'org-example',
+		current: 'd-current',
+		serving: 'b-serving',
+		held: 'c-held',
+	})
+	const dependency = await seedSource({
+		id: 'source-dependency',
+		name: '@example/dependency',
+		owner: 'org-example',
+		current: 'current',
+	})
+	const other = await seedSource({
+		id: 'source-other',
+		name: '@other/package',
+		owner: 'org-other',
+		current: 'current',
+	})
+	for (const [artifactName, commit] of [
+		['old-module', 'a-old'],
+		['old-app', 'a-old'],
+		['current-module', 'd-current'],
+	] as const) {
+		await env.APP_DB.prepare(
+			`INSERT INTO published_bundle_artifacts (
+				id, user_id, source_id, published_commit, artifact_kind, artifact_name,
+				entry_point, kv_key, dependencies_json, created_at, updated_at
+			) VALUES (?, ?, ?, ?, 'module', ?, 'index.ts', ?, ?, ?, ?)`,
+		)
+			.bind(
+				artifactName,
+				root.user_id,
+				root.id,
+				commit,
+				artifactName,
+				artifactName,
+				JSON.stringify([{ sourceId: dependency.id, publishedCommit: 'older' }]),
+				root.created_at,
+				root.updated_at,
+			)
+			.run()
+	}
+	const rootFiles = files(
+		'@example/root',
+		'root',
+		"import dependency from 'kody:@example/dependency'; export default dependency",
+	)
+	for (const commit of ['a-old', 'b-serving', 'c-held', 'd-current']) {
+		await writePublishedSourceSnapshot({
+			env,
+			source: { ...root, published_commit: commit },
+			files: rootFiles,
+		})
+	}
+	await writePublishedCredentialNeeds({
+		...identity(root.id, 'd-current'),
+		needs: [],
+	})
+	await writePublishedSourceSnapshot({
+		env,
+		source: other,
+		files: files('@other/package', 'other'),
+	})
+	await env.BUNDLE_ARTIFACTS_KV.delete(
+		buildPublishedSourceSnapshotKvKey(
+			identity(other.id, other.published_commit),
+		),
+	)
+	readArtifactSourceSnapshot.mockResolvedValue({
+		files: files('@example/dependency', 'current_dependency'),
+	})
+
+	const before = await publishedState()
+	const admin = context(['admin'])
+	const operatorPermissions = {
+		orgId: ownerIdFromStored('org-operator'),
+		permissions: new Set<never>(),
+		isOwner: false,
+		resourcePermissions: new Map(),
+		credentialScopes: null,
+	}
+	const handle: typeof adminCredentialNeedsBackfillCapability.handler = (
+		args,
+		ctx,
+	) =>
+		runWithBoundPermissions(operatorPermissions, () =>
+			adminCredentialNeedsBackfillCapability.handler(args, ctx),
+		)
+	await expect(handle({ mode: 'apply' }, context(['user']))).rejects.toThrow(
+		'lacks required role "admin"',
+	)
+	const dryRun = await handle({}, admin)
+	expect(dryRun).toEqual({
+		totalScanned: 6,
+		alreadyStored: 1,
+		totalLegacy: 5,
+		backfillable: 3,
+		noSnapshot: 2,
+		written: 0,
+		failed: 0,
+		nextCursor: null,
+	})
+	expect(readArtifactSourceSnapshot).not.toHaveBeenCalled()
+	expect(await publishedState()).toEqual(before)
+
+	const first = await handle({ mode: 'apply', limit: 3 }, admin)
+	expect(first).toMatchObject({ written: 1, noSnapshot: 2, failed: 0 })
+	expect(first.nextCursor).toEqual(expect.any(String))
+	await expect(handle({ cursor: first.nextCursor! }, admin)).rejects.toThrow(
+		'Invalid backfill cursor',
+	)
+	const second = await handle(
+		{ mode: 'apply', cursor: first.nextCursor! },
+		admin,
+	)
+	expect(second).toMatchObject({
+		written: 2,
+		alreadyStored: 1,
+		failed: 0,
+		nextCursor: null,
+	})
+	expect(readArtifactSourceSnapshot).toHaveBeenCalled()
+
+	const after = await publishedState()
+	const addedKeys = ['a-old', 'b-serving', 'c-held'].map((commit) =>
+		buildPublishedCredentialNeedsKvKey(identity(root.id, commit)),
+	)
+	expect(
+		Object.keys(after.kv)
+			.filter((key) => !(key in before.kv))
+			.sort(),
+	).toEqual(addedKeys)
+	for (const key of addedKeys) delete after.kv[key]
+	expect(after).toEqual(before)
+	expect(
+		await readPublishedCredentialNeeds(identity(root.id, 'a-old')),
+	).toEqual([
+		expect.objectContaining({
+			key: 'current_dependency',
+			from: '@example/dependency',
+		}),
+		expect.objectContaining({ key: 'root' }),
+	])
+	expect(await handle({ mode: 'apply' }, admin)).toMatchObject({
+		written: 0,
+		failed: 0,
+	})
+	expect(await handle({}, admin)).toMatchObject({
+		totalLegacy: 2,
+		backfillable: 0,
+		noSnapshot: 2,
+	})
+
+	const incompleteRoot = await seedSource({
+		id: 'source-incomplete-root',
+		name: '@example/incomplete-root',
+		owner: 'org-example',
+		current: 'current',
+	})
+	const manifestOnlyDependency = await seedSource({
+		id: 'source-manifest-only',
+		name: '@example/manifest-only',
+		owner: 'org-example',
+		current: 'current',
+	})
+	await writePublishedSourceSnapshot({
+		env,
+		source: incompleteRoot,
+		files: files(
+			'@example/incomplete-root',
+			'root',
+			"import dependency from 'kody:@example/manifest-only'; export default dependency",
+		),
+	})
+	await writePublishedSourceSnapshot({
+		env,
+		source: manifestOnlyDependency,
+		files: files('@example/manifest-only', 'dependency'),
+	})
+	await env.BUNDLE_ARTIFACTS_KV.delete(
+		buildPublishedSourceSnapshotKvKey(
+			identity(
+				manifestOnlyDependency.id,
+				manifestOnlyDependency.published_commit,
+			),
+		),
+	)
+
+	const beforeIncompleteApply = await publishedState()
+	expect(await handle({}, admin)).toMatchObject({
+		totalLegacy: 4,
+		backfillable: 1,
+		noSnapshot: 3,
+		written: 0,
+		failed: 0,
+	})
+	expect(await handle({ mode: 'apply', limit: 10 }, admin)).toEqual({
+		totalScanned: 8,
+		alreadyStored: 4,
+		totalLegacy: 4,
+		backfillable: 1,
+		noSnapshot: 3,
+		written: 0,
+		failed: 1,
+		nextCursor: null,
+	})
+	expect(await publishedState()).toEqual(beforeIncompleteApply)
+
+	await writePublishedCredentialNeeds({
+		...identity(
+			manifestOnlyDependency.id,
+			manifestOnlyDependency.published_commit,
+		),
+		needs: [
+			{
+				key: 'root',
+				provider: 'another-provider',
+				description: 'Example credential.',
+				multiple: false,
+			},
+		],
+	})
+	const beforeConflictedApply = await publishedState()
+	expect(await handle({ mode: 'apply', limit: 10 }, admin)).toEqual({
+		totalScanned: 8,
+		alreadyStored: 5,
+		totalLegacy: 3,
+		backfillable: 1,
+		noSnapshot: 2,
+		written: 0,
+		failed: 1,
+		nextCursor: null,
+	})
+	expect(await publishedState()).toEqual(beforeConflictedApply)
+})

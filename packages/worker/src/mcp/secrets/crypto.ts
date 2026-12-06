@@ -518,6 +518,7 @@ export type PlatformSecretPurpose =
 	| 'totp-secret'
 	| 'guest-claim-code'
 	| 'integration-device-session'
+	| 'credential-needs-backfill-cursor'
 
 export function sealPlatformSecret(
 	env: Pick<Env, 'SECRET_STORE_KEY'>,

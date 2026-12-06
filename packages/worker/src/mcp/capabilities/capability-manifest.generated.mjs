@@ -16586,6 +16586,113 @@ export const capabilityManifest = {
 					"outputTypeDefinition": "type AdminPublishedSourceSnapshotBackfillOutput = {\n\tdryRun: boolean\n\tscannedPackages: number\n\tpublishedPackages: number\n\tpackagesNeedingRebuild: number\n\trebuiltPackages: number\n\tfailedPackages: number\n\talreadyPresentPackages: number\n\tskippedUnpublished: number\n\t/** Resume cursor (saved_packages.id). May be non-null even when outcomes is empty if filters skipped a full underlying scan budget; keep paging until null. */\n\tnextCursor: string | null\n\toutcomes: Array<{\n\tpackageId: string\n\townerUserId: string\n\tpackageName: string\n\tkodyId: string\n\tsourceId: string\n\tpublishedCommit: string\n\toutcome: \"would_rebuild\" | \"rebuilt\" | \"already_present\"\n} | {\n\tpackageId: string\n\townerUserId: string\n\tpackageName: string\n\tkodyId: string\n\tsourceId: string\n\tpublishedCommit: null\n\toutcome: \"skipped_unpublished\"\n} | {\n\tpackageId: string\n\townerUserId: string\n\tpackageName: string\n\tkodyId: string\n\tsourceId: string\n\tpublishedCommit: string | null\n\toutcome: \"failed\"\n\terror: string\n}>\n}"
 				},
 				{
+					"name": "adminCredentialNeedsBackfill",
+					"domain": "admin",
+					"description": "Admin-only credential-needs backfill across retained package versions. First run dryRun to completion and report the aggregate counts. Apply fills only missing closures with published source snapshots. No snapshots or other package data are changed. Sum page counts until nextCursor is null. Start apply without a cursor, then use only apply cursors to continue. Verify with a new dry-run.",
+					"keywords": [
+						"admin",
+						"credential needs",
+						"closure",
+						"backfill",
+						"packages"
+					],
+					"readOnly": false,
+					"idempotent": true,
+					"destructive": false,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"requiredRole": "admin",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"mode": {
+								"description": "Defaults to dryRun.",
+								"type": "string",
+								"enum": [
+									"dryRun",
+									"apply"
+								]
+							},
+							"cursor": {
+								"description": "Opaque nextCursor returned by this mode.",
+								"type": "string",
+								"minLength": 1,
+								"maxLength": 1024
+							},
+							"limit": {
+								"description": "Maximum versions per page. Dry-run defaults to 50. Apply defaults to 5 and caps at 10.",
+								"type": "integer",
+								"minimum": 1,
+								"maximum": 50
+							}
+						},
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"totalScanned": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							},
+							"alreadyStored": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							},
+							"totalLegacy": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							},
+							"backfillable": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							},
+							"noSnapshot": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							},
+							"written": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							},
+							"failed": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							},
+							"nextCursor": {
+								"type": [
+									"string",
+									"null"
+								]
+							}
+						},
+						"required": [
+							"totalScanned",
+							"alreadyStored",
+							"totalLegacy",
+							"backfillable",
+							"noSnapshot",
+							"written",
+							"failed",
+							"nextCursor"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type AdminCredentialNeedsBackfillInput = {\n\t/** Defaults to dryRun. */\n\tmode?: \"dryRun\" | \"apply\"\n\t/** Opaque nextCursor returned by this mode. */\n\tcursor?: string\n\t/** Maximum versions per page. Dry-run defaults to 50. Apply defaults to 5 and caps at 10. */\n\tlimit?: number\n}",
+					"outputTypeDefinition": "type AdminCredentialNeedsBackfillOutput = {\n\ttotalScanned: number\n\talreadyStored: number\n\ttotalLegacy: number\n\tbackfillable: number\n\tnoSnapshot: number\n\twritten: number\n\tfailed: number\n\tnextCursor: string | null\n}"
+				},
+				{
 					"name": "adminPublishedCommitRefRepair",
 					"domain": "admin",
 					"description": "Repair published_commit unreachable from Artifacts refs. Back up rows, refs and sessions to KV; fast-forward the default branch from its tip using the published source snapshot, verify it, repoint affected sessions, advance published_commit and rebuild. No force-push or delete. Missing snapshot is unrecoverable. dryRun defaults true; apply requires packageIds. Page one call at a time until nextCursor is null.",
