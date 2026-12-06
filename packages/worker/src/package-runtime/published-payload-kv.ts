@@ -51,13 +51,24 @@ async function writeChunkGeneration(
 		byteLength,
 	}
 	const chunkKey = (index: number) => `${prefix}${hash}:${index}`
-	const count = chunkCount(manifest)
+	const attempted: Array<string> = []
 	try {
-		await write(chunkKey, count)
+		await write((index) => {
+			const name = chunkKey(index)
+			attempted.push(name)
+			return name
+		}, chunkCount(manifest))
 	} catch (error) {
-		await Promise.allSettled(
-			Array.from({ length: count }, (_, index) => kv.delete(chunkKey(index))),
+		const results = await Promise.allSettled(
+			attempted.map((name) => kv.delete(name)),
 		)
+		const failed = attempted.filter(
+			(_, index) => results[index]?.status === 'rejected',
+		)
+		if (failed.length) {
+			await new Promise((resolve) => setTimeout(resolve, 1_000))
+			await Promise.allSettled(failed.map((name) => kv.delete(name)))
+		}
 		throw error
 	}
 	// A failed pointer response does not prove that KV did not commit it.

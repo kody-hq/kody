@@ -20,9 +20,17 @@ test('publishes and deletes a source snapshot larger than one KV value', async (
 	const metadata = new Map<string, unknown>()
 	const chunkReads: Array<string> = []
 	let failSecondChunk = false
+	let failFirstRollback = true
 	const env = {
 		BUNDLE_ARTIFACTS_KV: {
 			...kv,
+			async delete(key: string) {
+				if (failSecondChunk && failFirstRollback && key.endsWith(':0')) {
+					failFirstRollback = false
+					throw new Error('KV delete rate limited')
+				}
+				await kv.delete(key)
+			},
 			async get(key: string, type: 'json' | 'stream') {
 				if (type === 'json') return await kv.get(key, 'json')
 				chunkReads.push(type)
