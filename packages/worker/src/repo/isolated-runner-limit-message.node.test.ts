@@ -153,6 +153,23 @@ test('the uploaded-build limit message identifies a single target that ran alone
 	expect(message).not.toContain('processed together')
 })
 
+test('snapshot limit advice explains how to shrink the tree without blaming checks or the build', () => {
+	for (const offloadedBuild of [false, true]) {
+		const message = publishComputeLimitMessage(
+			'source-snapshot',
+			null,
+			offloadedBuild,
+		)
+		expect(message).toContain('saving the published source snapshot')
+		expect(message).toContain('.kodyignore')
+		expect(message).toContain('--build local')
+		expect(message).toContain('execution context')
+		expect(message).toContain('Kody still saves the source snapshot')
+		expect(message).toContain('https://kody.codes/docs/publish-large-packages')
+		expect(message).not.toMatch(/typecheck|bundle|dev check/i)
+	}
+})
+
 test('every publish phase that runs out of compute on the package is one user failure, and platform failures are not', () => {
 	const persist = uploadedBuildPersistLimitMessage({
 		batch: [{ path: 'app', bytes: 1024 }],
@@ -162,6 +179,7 @@ test('every publish phase that runs out of compute on the package is one user fa
 		publishComputeLimitMessage('staging'),
 		publishComputeLimitMessage('package-checks'),
 		publishComputeLimitMessage('bundle'),
+		publishComputeLimitMessage('source-snapshot'),
 		publishComputeLimitMessage('finalize'),
 		externalPublishResourceLimitMessage('rebuild'),
 		persist,
