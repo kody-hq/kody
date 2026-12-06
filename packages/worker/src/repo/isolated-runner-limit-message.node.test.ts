@@ -164,9 +164,13 @@ test('snapshot limit advice explains how to shrink the tree without blaming chec
 		expect(message).toContain('.kodyignore')
 		expect(message).toContain('--build local')
 		expect(message).toContain('execution context')
-		expect(message).toContain('Kody still saves the source snapshot')
+		expect(message).toContain('Kody still processes the published source files')
 		expect(message).toContain('https://kody.codes/docs/publish-large-packages')
 		expect(message).not.toMatch(/typecheck|bundle|dev check/i)
+		const staging = publishComputeLimitMessage('staging', null, offloadedBuild)
+		expect(staging).toContain('staging the package files')
+		expect(staging).toContain('.kodyignore')
+		expect(staging).not.toMatch(/typecheck|bundle|dev check/i)
 	}
 })
 

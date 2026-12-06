@@ -227,6 +227,12 @@ const credentialScanShrinkAdvice =
 	'Keep the declared app assets in the published tree. Unreferenced static assets do not need credential scanning; assets imported as code still do. ' +
 	'Reduce the executable code the scan reads: remove unused bundled code and dependencies, then run `kody dev check` again.'
 
+const publishSourceFilesAdvice =
+	'Remove files the published package does not need or list them in `.kodyignore` next to ' +
+	'package.json. Keep README.md, AGENTS.md, and declared app assets. ' +
+	'Building with `--build local` or on an execution context can offload the build, ' +
+	`but Kody still processes the published source files. More: ${publishLargePackagesDocsUrl}`
+
 /**
  * Isolate memory and CPU use is not exactly repeatable: garbage collection
  * timing and other work sharing the isolate move the peak between runs.
@@ -246,7 +252,11 @@ export function repoCheckStepResourceLimitAdvice(
 	step: RepoCheckStep | null,
 	offloadedBuild = false,
 ) {
-	if (step === 'credentials' || step === 'source-snapshot') {
+	if (
+		step === 'credentials' ||
+		step === 'source-snapshot' ||
+		step === 'staging'
+	) {
 		return repoCheckStepShrinkAdvice(step)
 	}
 	if (step === 'finalize' && offloadedBuild) {
@@ -270,6 +280,7 @@ function repoCheckStepShrinkAdvice(step: RepoCheckStep | null) {
 				'the package does not need from git, and push again.'
 			)
 		case 'staging':
+			return `Kody stages the published source files for the publish steps. ${publishSourceFilesAdvice}`
 		case 'source-walk':
 		case 'package-checks':
 		case 'lint':
@@ -284,13 +295,7 @@ function repoCheckStepShrinkAdvice(step: RepoCheckStep | null) {
 		case 'finalize':
 			return isolatedRunnerResourceLimitAdvice()
 		case 'source-snapshot':
-			return (
-				'Kody saves the published source tree in this step. ' +
-				'Remove files the published package does not need or list them in `.kodyignore` next to ' +
-				'package.json. Keep README.md, AGENTS.md, and declared app assets. ' +
-				'Building with `--build local` or on an execution context can offload the build, ' +
-				`but Kody still saves the source snapshot. More: ${publishLargePackagesDocsUrl}`
-			)
+			return `Kody saves the published source tree in this step. ${publishSourceFilesAdvice}`
 		case null:
 			return `${sourceTreeAdvice} ${isolatedRunnerResourceLimitAdvice()}`
 		default: {
@@ -379,6 +384,7 @@ export function publishComputeLimitMessage(
 		formatPublishSizeHints(sizeHints, step),
 		!offloadedBuild &&
 			step !== 'clone' &&
+			step !== 'staging' &&
 			step !== 'source-snapshot' &&
 			step !== 'finalize' &&
 			'`kody dev check` runs the same checks under the same limits, so use ' +
