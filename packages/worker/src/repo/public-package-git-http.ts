@@ -1625,6 +1625,9 @@ async function resolveAuthenticatedGitTarget(input: {
 		ownerHandle: input.username,
 		repoName: input.kodyId,
 		scopes: record.scopes,
+		profile: record.profile_id
+			? { id: record.profile_id, orgId: record.org_id }
+			: undefined,
 		needWrite: input.needWrite,
 	})
 	return resolveGitTargetWithAccess({

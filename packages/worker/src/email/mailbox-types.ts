@@ -109,6 +109,16 @@ export type MailboxAttachmentRecord = {
  * Delivery-event row including promoted inbound idempotency / effect columns.
  * `detailJson` holds fields that have not been promoted to columns.
  */
+export type MailboxDeliveryEventFilter = {
+	messageId?: string | null
+	eventType?: EmailDeliveryEventType | null
+	limit?: number
+	inboxScope?: {
+		ids: ReadonlyArray<string>
+		includeInboxless: boolean
+	}
+}
+
 export type MailboxDeliveryEventRecord = {
 	id: string
 	messageId: string | null
@@ -694,11 +704,9 @@ type MailboxCoreRpc = {
 	listAttachmentsForMessage: (input: {
 		messageId: string
 	}) => Promise<Array<MailboxAttachmentRecord>>
-	listDeliveryEvents: (input: {
-		messageId?: string | null
-		eventType?: EmailDeliveryEventType | null
-		limit?: number
-	}) => Promise<Array<MailboxDeliveryEventRecord>>
+	listDeliveryEvents: (
+		input: MailboxDeliveryEventFilter,
+	) => Promise<Array<MailboxDeliveryEventRecord>>
 	countDeliveryEvents: (input: {
 		ownerId: OwnerId
 		eventType: EmailDeliveryEventType

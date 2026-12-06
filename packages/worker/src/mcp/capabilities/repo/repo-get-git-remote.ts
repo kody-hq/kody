@@ -2,8 +2,7 @@ import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
 import {
 	AuthorizationError,
-	authorizeOrgWide,
-	checkOrgWide,
+	checkTargetlessPermission,
 	computeEffectivePermissions,
 } from '#worker/authorization/authorize.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -82,7 +81,7 @@ export const repoGetGitRemoteCapability = defineDomainCapability(
 		name: 'repoGetGitRemote',
 		walletGuard: 'git',
 		contextRuns: 'deny',
-		orgPermission: 'package:read',
+		orgPermission: { targetlessOwner: 'package:read', targetlessOnly: true },
 		description:
 			"Mint a short-lived plain-repo git remote. Pushes go live at HEAD; no package publish. Scope defaults to write with org-wide write access, else read. If denied write, use scope: 'read' or ask an Owner. Read push fails: this remote is read-only; request scope: 'write'. Run setup_commands for git_author; never invent an email. Lock contention retries then returns HTTP 503, Retry-After, \"repository busy, retry\". Artifacts rejects packs above ~32 MiB decompressed with HTTP 413.",
 		keywords: ['repo', 'git', 'remote', 'artifacts', 'clone', 'push', 'plain'],
@@ -105,7 +104,6 @@ export const repoGetGitRemoteCapability = defineDomainCapability(
 		async handler(args, ctx) {
 			const user = requireMcpUser(ctx.callerContext)
 			const request = requireMcpRequest(ctx.callerContext)
-			const authorizeCtx = { env: ctx.env, request }
 			const ownerId = ownerIdFromCaller(ctx.callerContext)
 			const gitAuthor = gitAuthorIdentityFromUser(user)
 			const { userRepo, source } = await resolveOwnedUserRepo({
@@ -119,20 +117,19 @@ export const repoGetGitRemoteCapability = defineDomainCapability(
 			})
 			// Plain repos are not a grantable resource type. A write grant on one
 			// package must not mint write remotes for every repo in the org, so use
-			// org-wide access.
-			const canWrite = checkOrgWide(access, 'package:write').allowed
-			const canRead = canWrite || checkOrgWide(access, 'package:read').allowed
+			// the targetless Owner or org-wide authority.
+			const write = checkTargetlessPermission(access, 'package:write')
+			const read = checkTargetlessPermission(access, 'package:read')
+			const canWrite = write.allowed
+			const canRead = canWrite || read.allowed
 			const scope = pickGitRemoteAccessScope({
 				requested: args.scope,
 				canWrite,
 			})
 			const resourceLabel = `repo ${userRepo.name}`
 			try {
-				if (scope === 'write') {
-					await authorizeOrgWide(authorizeCtx, 'package:write')
-				} else {
-					await authorizeOrgWide(authorizeCtx, 'package:read')
-				}
+				const decision = scope === 'write' ? write : read
+				if (!decision.allowed) throw decision.error
 			} catch (error) {
 				if (error instanceof AuthorizationError) {
 					throw scope === 'write'

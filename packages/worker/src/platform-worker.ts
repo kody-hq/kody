@@ -68,10 +68,14 @@ const platformWorkerHandler = {
 
 		if (url.pathname === platformWorkerHealthPath) {
 			return Response.json(
-				buildPlatformWorkerHealth({
-					commitSha: (env as { APP_COMMIT_SHA?: string }).APP_COMMIT_SHA,
-					cookieSecretConfigured: Boolean(env.COOKIE_SECRET?.trim()),
-				}),
+				{
+					...buildPlatformWorkerHealth({
+						commitSha: (env as { APP_COMMIT_SHA?: string }).APP_COMMIT_SHA,
+						cookieSecretConfigured: Boolean(env.COOKIE_SECRET?.trim()),
+					}),
+					versionId: env.CF_VERSION_METADATA?.id ?? null,
+				},
+				{ headers: { 'Cache-Control': 'no-store' } },
 			)
 		}
 

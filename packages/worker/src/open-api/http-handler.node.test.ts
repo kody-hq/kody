@@ -1,12 +1,19 @@
-import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import {
+	ownerIdFromStored,
+	personIdFromStored,
+} from '@kody-internal/shared/owner-person-ids.ts'
 import { afterEach, expect, test, vi } from 'vitest'
 import * as integrationAuthorization from '#mcp/capabilities/integrations/authorize-integration.ts'
 import * as integrationService from '#worker/integrations/service.ts'
+import { saveSecret } from '#mcp/secrets/service.ts'
 import { mintCliCredentialBootstrap } from '#worker/api-tokens/cli-credential-bootstrap.ts'
 import {
 	mintApiToken,
 	apiTokenLifetimeAliases,
 } from '#worker/api-tokens/service.ts'
+import { setLocalReadEnabled } from '#worker/credentials/local-read-store.ts'
+import { upsertGrant } from '#worker/orgs/access-writes.ts'
+import { createTestOrgAuditWriter } from '#worker/test-support/create-audit-db.ts'
 import {
 	createOpenApiTestHarness as createApi,
 	openApiTestAppOrigin as appOrigin,
@@ -15,6 +22,77 @@ import { auditEventSummaries } from '#worker/test-support/audit-log-spy.ts'
 
 afterEach(() => {
 	vi.restoreAllMocks()
+})
+
+async function grantCredential(
+	api: Awaited<ReturnType<typeof createApi>>,
+	resourceId: string,
+	permission: 'secret:view' | 'secret:use' | 'secret:read' | 'integration:use',
+) {
+	const personId = personIdFromStored(api.userId)
+	await upsertGrant({
+		db: api.db,
+		orgId: ownerIdFromStored(api.userId),
+		resourceType: 'credential',
+		resourceId,
+		family: permission === 'integration:use' ? 'integration' : 'secret',
+		subject: { type: 'user', id: personId },
+		preset: null,
+		permissions: [permission],
+		createdByUserId: personId,
+		audit: createTestOrgAuditWriter({ appDb: api.db, db: api.env.AUDIT_DB }),
+	})
+}
+
+test('reports the durable credential Use and Reveal audit timings on their HTTP responses', async () => {
+	const api = await createApi()
+	delete (api.env as Partial<Env>).SENTRY_ENVIRONMENT
+	const orgId = ownerIdFromStored(api.userId)
+	const name = 'audit-fixture'
+	await saveSecret({
+		env: api.env,
+		userId: orgId,
+		scope: 'user',
+		name,
+		value: 'fixture-signing-key-for-tests-only',
+		audit: null,
+	})
+	const { id } = api.sqlite
+		.prepare('SELECT id FROM secret_entries WHERE name = ?')
+		.get(name) as { id: string }
+	await grantCredential(api, id, 'secret:use')
+	const token = await api.mint(['secret:use', 'secret:read'])
+	const use = await api.call('POST', '/v1/secrets/jwt', {
+		token,
+		body: {
+			private_key_secret_name: name,
+			algorithm: 'HS256',
+			key_encoding: 'utf8',
+			send_to_host: 'api.acme.example',
+			claims: { sub: 'fixture' },
+		},
+	})
+	expect(use.status, use.body.error?.message).toBe(200)
+	expect(use.headers.get('Server-Timing')).toMatch(
+		/credential-use-audit;dur=\d/,
+	)
+
+	await grantCredential(api, id, 'secret:read')
+	await setLocalReadEnabled({
+		db: api.db,
+		credentialId: id,
+		orgId,
+		enabled: true,
+		userId: api.userId,
+	})
+	const reveal = await api.call('POST', '/v1/secrets/local-read', {
+		token,
+		body: { names: [name], command: 'get' },
+	})
+	expect(reveal.status, reveal.body.error?.message).toBe(200)
+	expect(reveal.headers.get('Server-Timing')).toMatch(
+		/credential-reveal-audit;dur=\d/,
+	)
 })
 
 test('revalidates the OpenAPI document by content hash with If-None-Match', async () => {
@@ -106,8 +184,10 @@ test('records legacy and current CLI metadata from authenticated Open API reques
 	).toBe(200)
 	expect(
 		api.sqlite
-			.prepare(`SELECT install_id, user_id, version, built_at
-		FROM client_installs ORDER BY install_id`)
+			.prepare(
+				`SELECT install_id, user_id, version, built_at
+		FROM client_installs ORDER BY install_id`,
+			)
 			.all(),
 	).toEqual([
 		{
@@ -170,7 +250,7 @@ test('runs capability operations under the token scope and slides expiry', async
 	expect(denied.status).toBe(403)
 	expect(denied.body['error']).toMatchObject({
 		code: 'insufficient_scope',
-		details: { required_permission: 'secret:use' },
+		details: { required_permission: 'secret:view' },
 	})
 
 	const usage = api.sqlite
@@ -191,7 +271,15 @@ test('writes secrets through path params and never returns the value', async () 
 	expect(saved.status).toBe(200)
 	expect(JSON.stringify(saved.body)).not.toContain('super-secret-value')
 
-	const listed = await api.call('GET', '/v1/secrets?scope=user', { token })
+	const secret = api.sqlite
+		.prepare("SELECT id FROM secret_entries WHERE name = 'api-test-secret'")
+		.get()
+	if (typeof secret?.id !== 'string') throw new Error('Missing saved secret')
+	await grantCredential(api, secret.id, 'secret:view')
+	const viewer = await api.mint(['secret:view'])
+	const listed = await api.call('GET', '/v1/secrets?scope=user', {
+		token: viewer,
+	})
 	expect(listed.status).toBe(200)
 	expect(JSON.stringify(listed.body)).toContain('api-test-secret')
 	expect(JSON.stringify(listed.body)).not.toContain('super-secret-value')
@@ -213,9 +301,25 @@ test('writes secrets through path params and never returns the value', async () 
 test('forwards deprecated integration locks with the legacy body and deprecation headers', async () => {
 	const api = await createApi()
 	const token = await api.mint(['integration:use'])
-	const authorizeIntegration = vi
-		.spyOn(integrationAuthorization, 'authorizeIntegration')
-		.mockResolvedValue(undefined)
+	api.sqlite
+		.prepare(
+			`INSERT INTO platform_oauth_apps
+			 (slug, provider, client_id, token_url, authorize_url, flow)
+			 VALUES ('google', 'google', 'test-client', 'https://oauth.example/token',
+			         'https://oauth.example/authorize', 'pkce')`,
+		)
+		.run()
+	api.sqlite
+		.prepare(
+			`INSERT INTO user_integrations (id, user_id, name, platform_app_slug)
+			 VALUES ('cred-google', ?, 'google', 'google')`,
+		)
+		.run(api.userId)
+	await grantCredential(api, 'cred-google', 'integration:use')
+	const authorizeIntegration = vi.spyOn(
+		integrationAuthorization,
+		'authorizeIntegration',
+	)
 	const lockIntegrationToPackage = vi
 		.spyOn(integrationService, 'lockIntegrationToPackage')
 		.mockResolvedValue({
@@ -228,7 +332,7 @@ test('forwards deprecated integration locks with the legacy body and deprecation
 		body: { kind: 'secret', package_id: 'pkg-123' },
 	})
 
-	expect(response.status).toBe(200)
+	expect(response.status, response.body.error?.message).toBe(200)
 	expect(authorizeIntegration).toHaveBeenCalledWith(
 		expect.anything(),
 		'integration:use',
@@ -374,10 +478,11 @@ test('a token can only rotate tokens it could have minted', async () => {
 		details: { missing_scopes: ['secret:use', 'secret:write'] },
 	})
 	expect(JSON.stringify(denied.body)).not.toMatch(/kody_at_/)
-	const stillWorks = await api.call('GET', '/v1/secrets', {
+	const stillWorks = await api.call('GET', '/v1/tokens/current', {
 		token: stronger.token,
 	})
 	expect(stillWorks.status).toBe(200)
+	expect(stillWorks.body).toMatchObject({ id: stronger.id, status: 'active' })
 
 	const longerLived = await mintApiToken({
 		db: api.db,

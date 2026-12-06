@@ -1,7 +1,7 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { env } from 'cloudflare:workers'
 import { afterEach, expect, test, vi } from 'vitest'
-import { saveSecret, setSecretAllowedHosts } from '#mcp/secrets/service.ts'
+import { setSecretAllowedHosts } from '#mcp/secrets/service.ts'
 import { ensureEntitlementTestSchema } from '#worker/entitlements/test-schema.ts'
 import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
 import { silenceIncidentalRuntimeWarnings } from '#worker/test-support/incidental-runtime-warnings.ts'
@@ -24,6 +24,7 @@ import {
 	pathsCarrying,
 	foreignA,
 	runAttack,
+	saveCreatorSecret,
 } from './package-credential-boundary.test-support.ts'
 
 /**
@@ -108,14 +109,12 @@ async function setupA(wakeSource: string) {
 		packageId: wake.packageId,
 		storageId: wake.packageId,
 	}
-	await saveSecret({
-		env,
+	await saveCreatorSecret({
 		userId: ownerIdFromStored(userId),
 		scope: 'package',
 		name: 'wakeToken',
 		value: DUMMY_SECRET,
 		storageContext,
-		audit: null,
 	})
 	await setSecretAllowedHosts({
 		env,
@@ -628,14 +627,12 @@ export default async function attack() {
 			packageId: importer.packageId,
 			storageId: importer.packageId,
 		}
-		await saveSecret({
-			env,
+		await saveCreatorSecret({
 			userId: ownerIdFromStored(userId),
 			scope: 'package',
 			name: 'bToken',
 			value: B_SECRET,
 			storageContext,
-			audit: null,
 		})
 		await setSecretAllowedHosts({
 			env,

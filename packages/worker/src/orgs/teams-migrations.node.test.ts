@@ -1,7 +1,9 @@
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
+import { storedOrgPermission } from '@kody-internal/shared/org-permissions.ts'
 import { expect, test } from 'vitest'
 import { localExecuteOrgPermissions } from '#worker/api-tokens/legacy-scope-rewrite.ts'
+import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 
 test('Teams P4 migration 0090 binds credentials and rewrites legacy scopes', () => {
 	const migrationsDirectory = new URL('../../migrations/', import.meta.url)
@@ -92,93 +94,52 @@ test('Teams P4 migration 0090 binds credentials and rewrites legacy scopes', () 
 	).toEqual({ org_id: 'user-1' })
 })
 
-test('migration 0092 restores local-execute parity on org:execute tokens', () => {
+test('migration 0092 restores local-execute parity through the current schema', () => {
 	const migrationsDirectory = new URL('../../migrations/', import.meta.url)
 	const sqlite = new DatabaseSync(':memory:')
-	sqlite.exec(`
-		CREATE TABLE api_tokens (
-			id TEXT PRIMARY KEY,
-			user_id TEXT NOT NULL,
-			scopes_json TEXT NOT NULL,
-			created_via TEXT
-		);
-		CREATE TABLE cli_credential_bootstrap_codes (
-			id TEXT PRIMARY KEY,
-			user_id TEXT NOT NULL,
-			scopes_json TEXT NOT NULL
-		);
+	const before = '0092'
+	applyAllMigrations(sqlite, migrationsDirectory, { before })
+	const insertToken = sqlite.prepare(`
+		INSERT INTO api_tokens (
+			id, user_id, org_id, name, token_hash, scopes_json, idle_ttl_seconds,
+			expires_at, max_expires_at, created_via, created_at, updated_at
+		) VALUES (?, 'user-1', 'user-1', ?, ?, ?, 3600,
+			'2099-01-01', '2099-01-01', ?, '2026-01-01', '2026-01-01')
 	`)
+	const token = (id: string, scopes: Array<string>, createdVia: string) =>
+		insertToken.run(id, id, id, JSON.stringify(scopes), createdVia)
 	// Post-0090 shape of account:read + local-execute (Pam's token).
-	sqlite
-		.prepare(
-			`INSERT INTO api_tokens (id, user_id, scopes_json, created_via)
-			 VALUES (?, ?, ?, ?)`,
-		)
-		.run(
-			'tok-local',
-			'user-1',
-			JSON.stringify([
-				'billing:read',
-				'member:read',
-				'org:execute',
-				'org:read',
-			]),
-			'cli-bootstrap',
-		)
+	token(
+		'tok-local',
+		['billing:read', 'member:read', 'org:execute', 'org:read'],
+		'cli-bootstrap',
+	)
 	// Post-package:execute bootstrap still missing integration:read.
-	sqlite
-		.prepare(
-			`INSERT INTO api_tokens (id, user_id, scopes_json, created_via)
-			 VALUES (?, ?, ?, ?)`,
-		)
-		.run(
-			'tok-bootstrap',
-			'user-1',
-			JSON.stringify(['org:execute', 'org:read', 'package:execute']),
-			'cli-bootstrap',
-		)
+	token(
+		'tok-bootstrap',
+		['org:execute', 'org:read', 'package:execute'],
+		'cli-bootstrap',
+	)
 	// Intentional narrow CI token without org:execute stays untouched.
-	sqlite
-		.prepare(
-			`INSERT INTO api_tokens (id, user_id, scopes_json, created_via)
-			 VALUES (?, ?, ?, ?)`,
-		)
-		.run(
-			'tok-search',
-			'user-1',
-			JSON.stringify(['org:read', 'search:read']),
-			'api',
-		)
+	token('tok-search', ['org:read', 'search:read'], 'api')
 	// Intentional CapabilityProxy CI token with package:execute already —
 	// not a 0090 local-execute rewrite and not cli-bootstrap; leave alone.
+	token('tok-ci-narrow', ['org:execute', 'org:read', 'package:execute'], 'api')
 	sqlite
 		.prepare(
-			`INSERT INTO api_tokens (id, user_id, scopes_json, created_via)
-			 VALUES (?, ?, ?, ?)`,
+			`INSERT INTO cli_credential_bootstrap_codes (
+				id, user_id, org_id, code_hash, name, scopes_json, idle_ttl_seconds,
+				max_lifetime_seconds, expires_at, created_at
+			) VALUES ('bc-1', 'user-1', 'user-1', 'hash', 'bootstrap', ?,
+				3600, 3600, '2099-01-01', '2026-01-01')`,
 		)
-		.run(
-			'tok-ci-narrow',
-			'user-1',
-			JSON.stringify(['org:execute', 'org:read', 'package:execute']),
-			'api',
-		)
-	sqlite
-		.prepare(
-			`INSERT INTO cli_credential_bootstrap_codes (id, user_id, scopes_json)
-			 VALUES (?, ?, ?)`,
-		)
-		.run(
-			'bc-1',
-			'user-1',
-			JSON.stringify(['org:execute', 'org:read', 'package:execute']),
-		)
+		.run(JSON.stringify(['org:execute', 'org:read', 'package:execute']))
 
-	sqlite.exec(
-		readFileSync(
-			new URL('0092-local-execute-parity-scopes.sql', migrationsDirectory),
-			'utf8',
-		),
-	)
+	for (const file of readdirSync(migrationsDirectory)
+		.filter((file) => file.endsWith('.sql') && file >= before)
+		.sort()) {
+		sqlite.exec(readFileSync(new URL(file, migrationsDirectory), 'utf8'))
+	}
 
 	// Pending bootstrap codes are intentionally not widened (short TTL /
 	// parent-cap). Post-deploy mints get parity from TypeScript defaults.
@@ -190,9 +151,9 @@ test('migration 0092 restores local-execute parity on org:execute tokens', () =>
 				.get('tok-local') as { scopes_json: string }
 		).scopes_json,
 	) as Array<string>
-	expect(local).toEqual(
+	expect(local.sort()).toEqual(
 		[
-			...localExecuteOrgPermissions,
+			...localExecuteOrgPermissions.map(storedOrgPermission),
 			'billing:read',
 			'member:read',
 			'org:read',
@@ -206,7 +167,9 @@ test('migration 0092 restores local-execute parity on org:execute tokens', () =>
 				.get('tok-bootstrap') as { scopes_json: string }
 		).scopes_json,
 	) as Array<string>
-	expect(bootstrap).toEqual([...localExecuteOrgPermissions, 'org:read'].sort())
+	expect(bootstrap.sort()).toEqual(
+		[...localExecuteOrgPermissions.map(storedOrgPermission), 'org:read'].sort(),
+	)
 
 	expect(
 		JSON.parse(

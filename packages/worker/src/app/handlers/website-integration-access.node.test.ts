@@ -7,7 +7,10 @@ import {
 } from '#app/account-integrations-data.ts'
 import { createOrganization } from '#worker/orgs/create-organization.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
-import { findOauthAppForProviderSetup } from '#worker/integrations/service.ts'
+import {
+	findOauthAppForProviderSetup,
+	getOauthApp,
+} from '#worker/integrations/service.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import {
@@ -174,15 +177,9 @@ const appCount = (db: D1Database, ownerId: string) =>
 		.first<{ n: number }>()
 		.then((row) => row?.n ?? 0)
 
-test('team members without integration:write cannot save, rotate, or delete org OAuth apps; owners and personal orgs can', async () => {
+test('team members without an app grant cannot update, rotate, or delete that app; its creator can', async () => {
 	const { env, db, teamId, teamOwner, teamMember, memberPersonal } =
 		await setup()
-
-	await expectDenied(
-		saveAccountOAuthApp({ env, user: teamMember, fields: githubApp }),
-		'integration:write',
-	)
-	expect(await appCount(db, teamId)).toBe(0)
 
 	const saved = await saveAccountOAuthApp({
 		env,
@@ -191,6 +188,10 @@ test('team members without integration:write cannot save, rotate, or delete org 
 	})
 	expect(saved.status).toBe(200)
 	expect(await appCount(db, teamId)).toBe(1)
+	await expectDenied(
+		saveAccountOAuthApp({ env, user: teamMember, fields: githubApp }),
+		'integration:write',
+	)
 
 	const personal = await saveAccountOAuthApp({
 		env,
@@ -234,7 +235,7 @@ test('team members without integration:write cannot save, rotate, or delete org 
 
 	const deleted = await deleteAccountOauthApp({
 		env,
-		user: teamOwner,
+		user: { ...teamOwner, request: { ...teamOwner.request } },
 		appSlug: 'github',
 	})
 	expect(deleted.status).toBe(200)
@@ -303,15 +304,40 @@ test('a Member manages only their own credential through the team OAuth app', as
 		})
 	const shared = await readShared()
 	expect(shared?.accessTokenEncrypted).toBeTruthy()
+	const app = await getOauthApp({
+		env,
+		userId: teamId,
+		slug: 'github',
+	})
+	const creatorAudit = await env.AUDIT_DB.prepare(
+		`SELECT actor_user_id, resource_id FROM org_audit_events
+		 WHERE org_id = ? AND action = 'grant.created'
+		   AND resource_id IN (?, ?)`,
+	)
+		.bind(teamId, app?.credentialId, shared?.credentialId)
+		.all<{ actor_user_id: string; resource_id: string }>()
+	expect(creatorAudit.results).toHaveLength(2)
+	expect(creatorAudit.results).toEqual(
+		expect.arrayContaining(
+			[app?.credentialId, shared?.credentialId].map((resource_id) => ({
+				actor_user_id: teamOwner.mcpUser.userId,
+				resource_id,
+			})),
+		),
+	)
+	const nextRequest = (user: WebsiteUser) => ({
+		...user,
+		request: { ...user.request },
+	})
 	const visit = (
 		user: WebsiteUser,
-		query: { provider?: string; appSlug?: string; mode?: string },
+		query: Parameters<typeof loadConnectOauthLoaderData>[2],
 	) =>
 		loadConnectOauthLoaderData(
 			env,
 			request,
 			{ orgSlug: teamSlug, ...query },
-			user,
+			nextRequest(user),
 		)
 	const plain = { provider: 'github' }
 	expect(await visit(teamOwner, plain)).toMatchObject({
@@ -345,6 +371,15 @@ test('a Member manages only their own credential through the team OAuth app', as
 	expect(
 		(await visit(teamMember, { provider: 'unknown' })).pinnedConnectError,
 	).toContain('Ask an Owner')
+	const setupSearch: Array<[string, string]> = [
+		['tokenUrl', githubApp.tokenUrl],
+	]
+	expect(
+		await visit(teamMember, { provider: 'new-app', search: setupSearch }),
+	).toMatchObject({ provider: 'new-app' })
+	expect(
+		await visit(teamMember, { provider: 'github', search: setupSearch }),
+	).toMatchObject({ pinnedConnect: pinned })
 	expect(
 		(await visit(teamMember, { mode: 'personal', provider: 'unknown' }))
 			.integration,
@@ -375,7 +410,7 @@ test('a Member manages only their own credential through the team OAuth app', as
 		'read:user',
 	])
 	const loadIntegrations = (user: WebsiteUser) =>
-		loadAccountIntegrationsData(env, user, {
+		loadAccountIntegrationsData(env, nextRequest(user), {
 			includeSavedPackages: false,
 			includePlatformCatalog: false,
 		})
@@ -390,10 +425,10 @@ test('a Member manages only their own credential through the team OAuth app', as
 	expect(
 		await loadExistingConnectionSummary(env, memberPersonal, name),
 	).toBeNull()
-	expect(
-		(await disconnectAccountIntegration({ env, user: memberPersonal, name }))
-			.status,
-	).toBe(404)
+	await expectDenied(
+		disconnectAccountIntegration({ env, user: memberPersonal, name }),
+		'integration:delete',
+	)
 	expect((await visit(teamMember, plain)).pinnedConnect?.existing).toEqual(
 		existing,
 	)
@@ -432,9 +467,14 @@ test('an OAuth app saved in one org is never prefilled or returned for another o
 		).toBeNull()
 	}
 	expect(
-		await loadAccountIntegrationByName(env, teamOwner, 'github-work', {
-			appSlug: 'github',
-		}),
+		await loadAccountIntegrationByName(
+			env,
+			{ ...teamOwner, request: { ...teamOwner.request } },
+			'github-work',
+			{
+				appSlug: 'github',
+			},
+		),
 	).toMatchObject({ clientId: githubApp.clientId })
 	const ownerPersonal = {
 		...teamOwner,
@@ -539,7 +579,7 @@ test('a device poll does not write a start-time app secret over a rotated one', 
 
 	await pollAccountDeviceConnect({
 		env,
-		user: teamOwner,
+		user: { ...teamOwner, request: { ...teamOwner.request } },
 		fields: { sessionId },
 	})
 	expect(
@@ -691,6 +731,10 @@ const { clientSecret: _githubSecret, ...githubAppWithoutSecret } = githubApp
 
 async function setupStoredSecret() {
 	const ctx = await setup()
+	const owner = () => ({
+		...ctx.teamOwner,
+		request: { ...ctx.teamOwner.request },
+	})
 	const secretFor = (tokenUrl: string, clientId = githubApp.clientId) =>
 		resolveTokenEndpointClientSecret({
 			env: ctx.env,
@@ -703,7 +747,7 @@ async function setupStoredSecret() {
 		(
 			await saveAccountOAuthApp({
 				env: ctx.env,
-				user: ctx.teamOwner,
+				user: owner(),
 				fields: fields as never,
 			})
 		).data
@@ -713,7 +757,7 @@ async function setupStoredSecret() {
 				request: new Request('https://kody.local/connect/oauth'),
 				refresh: {} as never,
 				env: ctx.env,
-				user: ctx.teamOwner,
+				user: owner(),
 				fields: {
 					...githubAppWithoutSecret,
 					allowedHosts: ['api.github.com'],
@@ -727,7 +771,7 @@ async function setupStoredSecret() {
 		(
 			await rotateAccountOauthAppCredentials({
 				env: ctx.env,
-				user: ctx.teamOwner,
+				user: owner(),
 				appSlug: 'github',
 				confirm: true,
 				...fields,

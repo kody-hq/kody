@@ -80,7 +80,7 @@ export const repoPublishSessionCapability = defineDomainCapability(
 		name: 'repoPublishSession',
 		walletGuard: 'publish',
 		contextRuns: 'deny',
-		orgPermission: 'package:write',
+		orgPermission: { targetlessOwner: 'package:write' },
 		description:
 			'Publish a checked active repo session with a current base. Success closes it: use repoOpenSession for later edits/checks/rebase. Visibility uses packageUpdate/repoUpdate, not package.json#private. After absorbing fork updates, pass absorbed_upstream_commit. held_for_approval means built but not live: serving_commit remains until owner approves held_commit at approval_url. Retry is safe; publish_not_applied means no push landed. Interrupted publish resumes; see repoGetSession last_publish.',
 		keywords: ['repo', 'publish', 'session', 'checks', 'artifact'],

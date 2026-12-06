@@ -96,6 +96,23 @@ vi.mock(
 	}),
 )
 
+vi.mock(
+	'#worker/credentials/credential-needs-closure.ts',
+	async (importOriginal) => ({
+		...(await importOriginal<
+			typeof import('#worker/credentials/credential-needs-closure.ts')
+		>()),
+		loadPublishedCredentialNeeds: async () => [
+			{
+				key: 'teamToken',
+				provider: 'teamToken',
+				description: 'Credential fixture',
+				multiple: false,
+			},
+		],
+	}),
+)
+
 const now = '2026-10-11T00:00:00.000Z'
 const topic = 'email.message.received'
 const teamSecretValue = 'team-secret-value-never-audited'
@@ -291,6 +308,31 @@ async function setup() {
 		resourceId: teamTokenId ?? '',
 		family: 'secret',
 		subject: { type: 'user', id: beaId },
+		preset: 'use',
+		permissions: null,
+		createdByUserId: ownerId,
+		audit: createTestOrgAuditWriter(),
+	})
+	for (const packageId of ['pkg-ops', 'pkg-private', 'pkg-shared']) {
+		await upsertGrant({
+			db,
+			orgId,
+			resourceType: 'package',
+			resourceId: packageId,
+			subject: { type: 'user', id: ownerId },
+			preset: 'manage',
+			permissions: null,
+			createdByUserId: ownerId,
+			audit: createTestOrgAuditWriter(),
+		})
+	}
+	await upsertGrant({
+		db,
+		orgId,
+		resourceType: 'credential',
+		resourceId: teamTokenId ?? '',
+		family: 'secret',
+		subject: { type: 'user', id: ownerId },
 		preset: 'use',
 		permissions: null,
 		createdByUserId: ownerId,

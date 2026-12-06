@@ -1,4 +1,5 @@
 import { DatabaseSync } from 'node:sqlite'
+import { permissionsForCreator } from '@kody-internal/shared/grant-presets.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -21,6 +22,7 @@ import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts
 import { createTestOrgAuditWriter } from '#worker/test-support/create-audit-db.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { provisionPersonalOrgForSqliteUser } from '#worker/test-support/personal-org-seed.ts'
+import { insertFixtureGrant } from '#worker/test-support/resource-grant-fixture.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 
 // Source files live in Artifacts; this fake stands in for that store, not for
@@ -121,6 +123,15 @@ async function setup() {
 	const orgId = org.id as string
 	const alpha = await insertPackage(db, orgId, 'alpha')
 	const bravo = await insertPackage(db, orgId, 'bravo')
+	for (const resourceId of [alpha, bravo]) {
+		insertFixtureGrant(sqlite, {
+			orgId,
+			personId: kentId,
+			resourceType: 'package',
+			resourceId,
+			permissions: permissionsForCreator('package'),
+		})
+	}
 	return { db, env, kentId, memberId, orgId, alpha, bravo, audit }
 }
 

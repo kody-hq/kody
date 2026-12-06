@@ -151,7 +151,7 @@ function Page() {
 				) : null
 			}
 			runLocationsSection={
-				data.runHistory ? (
+				data.canReadRunLocations ? (
 					<PageSection
 						query={runLocationsQuery(actorKey, input)}
 						label="Run locations"

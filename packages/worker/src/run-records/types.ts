@@ -281,6 +281,7 @@ export type RunRecordLogInput =
 	  }
 
 export type RunRecordFilter = {
+	excludeTargetless?: boolean
 	surface?: RunSurface | null
 	status?: RunStatus | null
 	packageId?: string | null

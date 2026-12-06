@@ -3,6 +3,7 @@ import { execFile } from 'node:child_process'
 import { readFile, readdir } from 'node:fs/promises'
 import path from 'node:path'
 import { promisify } from 'node:util'
+import { migrationRollbackSafetyError } from './check-migration-rollback-safety.ts'
 import { isExecutedDirectly } from './node-runtime.ts'
 import {
 	resolveCurrentPullNumber,
@@ -892,12 +893,14 @@ export async function checkMigrationsDirectory(
 		.filter((entry) => entry.isFile())
 		.map(({ name }) => name)
 	const files = await Promise.all(
-		filenames.map(async (filename) => ({
-			filename,
-			sha256: hashMigrationContent(
-				await readFile(path.join(migrationsDir, filename)),
-			),
-		})),
+		filenames.map(async (filename) => {
+			const contents = await readFile(path.join(migrationsDir, filename))
+			return {
+				filename,
+				sha256: hashMigrationContent(contents),
+				source: contents.toString('utf8'),
+			}
+		}),
 	)
 	const ledger = await readMigrationLedger(ledgerDir)
 	const repairs = await readMigrationRepairs(repairsPath)
@@ -912,7 +915,18 @@ export async function checkMigrationsDirectory(
 		repairs,
 	)
 	const referenceErrors = await checkRepositoryMigrationFilenameReferences()
-	const errors = [...ledgerResult.errors, ...referenceErrors]
+	const trustedFilenames = new Set(
+		trustedHistory?.files.map((file) => file.filename),
+	)
+	const rollbackErrors = trustedHistory
+		? files.flatMap(({ filename, source }) => {
+				if (trustedFilenames.has(filename) || !parseMigrationFilename(filename))
+					return []
+				const error = migrationRollbackSafetyError(filename, source)
+				return error ? [error] : []
+			})
+		: []
+	const errors = [...ledgerResult.errors, ...referenceErrors, ...rollbackErrors]
 	return {
 		...ledgerResult,
 		trustedFilenames: trustedHistory?.files.map((file) => file.filename) ?? [],

@@ -303,6 +303,32 @@ export const revokeOrganizationMemberInvite = createServerFn({ method: 'POST' })
 		)
 	})
 
+export const grantAtRiskOrganizationCredential = createServerFn({
+	method: 'POST',
+})
+	.validator(
+		z.object({
+			orgSlug: z.string().regex(/^[a-zA-Z0-9_-]+$/),
+			userId: z.string().min(1),
+			enablementId: z.string().min(1),
+			credentialId: z.string().min(1),
+		}),
+	)
+	.handler(async ({ data }) => {
+		const { withWebsiteMutation } = await import('./mutation-context.ts')
+		const { grantAtRiskCredentialUse } =
+			await import('../../src/app/handlers/org-subject-access.ts')
+		const { requireOperationResult } =
+			await import('../../src/app/operation-result.ts')
+		return withWebsiteMutation(
+			{ scope: { orgSlug: data.orgSlug } },
+			async (context) =>
+				requireOperationResult(
+					await grantAtRiskCredentialUse({ ...context, ...data }),
+				),
+		)
+	})
+
 export const grantOrganizationSubjectAccess = createServerFn({ method: 'POST' })
 	.validator(
 		grantOrganizationSubjectAccessSchema.extend({

@@ -26,7 +26,7 @@ export const setupGitDefaultScopes: ReadonlyArray<string> = [
 	'app:read',
 	'email:read',
 	'email:send',
-	'integration:read',
+	'integration:view',
 	'integration:use',
 	'job:execute',
 	'job:read',

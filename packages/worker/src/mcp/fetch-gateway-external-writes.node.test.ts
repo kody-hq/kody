@@ -3,6 +3,7 @@ import { beforeEach, expect, test, vi } from 'vitest'
 import { executeGatewayFetch } from '#mcp/fetch-gateway.ts'
 import * as secretService from '#mcp/secrets/service.ts'
 import {
+	fixtureAccessRows,
 	isActiveOrgQuery,
 	isOrgBindingMembershipQuery,
 	mockPersonalOrgBindingRow,
@@ -16,6 +17,7 @@ import * as runRecordsService from '#worker/run-records/service.ts'
 import * as sealedTokenModule from '#worker/credentials/sealed-token.ts'
 
 const userMeter = createInMemoryUserMeterEnv()
+const secretGrants = new Set<string>()
 const env = {
 	APP_DB: {
 		prepare(query: string) {
@@ -42,7 +44,18 @@ const env = {
 							return null
 						},
 						async all() {
-							return { results: [], meta: { changes: 0 } }
+							return {
+								results: fixtureAccessRows(
+									normalizedQuery,
+									params,
+									'user-123',
+									Array.from(secretGrants, (resourceId) => ({
+										resourceId,
+										permission: 'secret:use' as const,
+									})),
+								),
+								meta: { changes: 0 },
+							}
 						},
 					}
 				},
@@ -70,8 +83,10 @@ function userSecret(
 	allowedHosts: Array<string>,
 	allowedPackages: Array<string> = [],
 ): secretService.ResolvedSecret {
+	const credentialId = `cred-${value}`
+	secretGrants.add(credentialId)
 	return {
-		credentialId: `cred-${value}`,
+		credentialId,
 		found: true,
 		value,
 		scope: 'user',
@@ -82,6 +97,7 @@ function userSecret(
 }
 
 beforeEach(() => {
+	secretGrants.clear()
 	lookupSecretsThroughResolveSecret()
 })
 

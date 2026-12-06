@@ -16,8 +16,8 @@
  * (`jobDelete` is gone, #3422). Applied 0090 rows stay as written.
  */
 import {
+	canonicalOrgPermission,
 	isOrgPermission,
-	rollbackReadableOrgPermission,
 	type OrgPermission,
 	withoutRetiredOrgPermissions,
 } from '@kody-internal/shared/org-permissions.ts'
@@ -32,8 +32,8 @@ export const localExecuteOrgPermissions = [
 	'app:read',
 	'email:read',
 	'email:send',
-	'integration:read',
 	'integration:use',
+	'integration:view',
 	'job:execute',
 	'job:read',
 	'memory:read',
@@ -113,7 +113,7 @@ const webhooksRead = [
 const emailRead = ['email:read'] as const satisfies ReadonlyArray<OrgPermission>
 
 const integrationsRead = [
-	'integration:read',
+	'integration:view',
 ] as const satisfies ReadonlyArray<OrgPermission>
 
 const runsRead = [
@@ -223,9 +223,8 @@ export function rewriteLegacyApiTokenScopes(
 ): Array<OrgPermission> {
 	const rewritten = new Set<OrgPermission>()
 	const unknown: Array<string> = []
-	for (const scope of withoutRetiredOrgPermissions(scopes).map(
-		rollbackReadableOrgPermission,
-	)) {
+	for (const value of withoutRetiredOrgPermissions(scopes)) {
+		const scope = canonicalOrgPermission(value)
 		if (isLegacyApiTokenScope(scope)) {
 			for (const permission of legacyApiTokenScopeMap[scope]) {
 				rewritten.add(permission)

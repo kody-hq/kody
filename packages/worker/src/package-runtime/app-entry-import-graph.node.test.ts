@@ -20,6 +20,7 @@ import {
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { consoleError } from '#worker/test-support/console-spies.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
+import { insertFixtureGrant } from '#worker/test-support/resource-grant-fixture.ts'
 import {
 	collectAppEntryReachableFiles,
 	collectStaticKodySpecifiersFromFiles,
@@ -350,6 +351,13 @@ test('app entry graph excludes unreached sibling files and declared kody.depende
 test('app entry that imports a dependency gets package:execute and runtime rejects non-imported sibling dependency', async () => {
 	consoleError.mockImplementation(() => {})
 	const t = setupOrgDb()
+	insertFixtureGrant(t.sqlite, {
+		orgId: t.orgId,
+		personId: t.ownerId,
+		resourceType: 'package',
+		resourceId: 'pkg-helper',
+		permissions: ['package:execute'],
+	})
 
 	const helperManifest = makeManifest(
 		'@acme/helper',

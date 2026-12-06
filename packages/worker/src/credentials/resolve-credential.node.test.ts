@@ -14,14 +14,20 @@ import {
 	type OwnerId,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import type { OrgRole } from '@kody-internal/shared/request-context.ts'
-import { expect, test, vi } from 'vitest'
+import { afterEach, expect, test, vi } from 'vitest'
 import { AuthorizationError } from '#worker/authorization/authorize.ts'
 import { upsertGrant } from '#worker/orgs/access-writes.ts'
+import { grantCreatorAccess } from '#worker/orgs/creator-access.ts'
 import { createOrganization } from '#worker/orgs/create-organization.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import { insertSavedPackage } from '#worker/package-registry/repo.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
+import {
+	collectServerTiming,
+	runWithRequestContext,
+} from '#worker/request-context.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
+import { seedActivatedPermissionCoverage } from '#worker/test-support/activated-permission-coverage.ts'
 import { consoleError } from '#worker/test-support/console-spies.ts'
 import {
 	createAuditTestDb,
@@ -53,6 +59,20 @@ import {
 	auditResolvedFetchPlacements,
 	resolveCredential,
 } from './resolve-credential.ts'
+import * as needsClosure from './credential-needs-closure.ts'
+
+afterEach(() => vi.restoreAllMocks())
+
+function declareCredential(key: string, ...otherKeys: Array<string>) {
+	vi.spyOn(needsClosure, 'loadPublishedCredentialNeeds').mockResolvedValue(
+		[key, ...otherKeys].map((key) => ({
+			key,
+			provider: key,
+			description: 'Credential fixture',
+			multiple: false,
+		})),
+	)
+}
 
 vi.mock(
 	'#worker/test-support/apply-all-migrations.ts',
@@ -161,6 +181,7 @@ async function setup() {
 		[collaboratorId, 'collab'],
 	] as const) {
 		await provisionPersonalOrg(db, { stableUserId, username, createdAt: now })
+		await seedActivatedPermissionCoverage(db, stableUserId)
 	}
 	await db
 		.prepare(
@@ -257,6 +278,20 @@ async function setup() {
 		if (!row) throw new Error(`No secret entry named ${name}.`)
 		return row.id
 	}
+	await grantCreatorAccess({
+		env,
+		orgId,
+		creatorUserId: ownerStableId,
+		resources: [
+			{
+				resourceType: 'credential',
+				resourceId: await secretIdOf('orgToken'),
+				family: 'secret',
+			},
+			{ resourceType: 'package', resourceId: packageId },
+		],
+		audit: createTestOrgAuditWriter(),
+	})
 	const grantUse = (resourceId: string, userId: string) =>
 		upsertGrant({
 			db,
@@ -308,13 +343,74 @@ async function denial(promise: Promise<unknown>) {
 	)
 }
 
-test('owner resolves an ad-hoc secret; the door schedules exactly one audit row without the value', async () => {
+test('activation stops legacy-only scheduled credential use; successful legacy use provides attributable audit evidence', async () => {
+	const t = await setup()
+	const credentialId = await t.secretIdOf('orgToken')
+	await t.db.batch([
+		t.db
+			.prepare('DELETE FROM unified_permission_coverage WHERE org_id = ?')
+			.bind(t.orgId),
+		t.db
+			.prepare(
+				"DELETE FROM grants WHERE org_id = ? AND resource_type = 'credential'",
+			)
+			.bind(t.orgId),
+		t.db
+			.prepare('UPDATE orgs SET access_epoch = access_epoch + 1 WHERE id = ?')
+			.bind(t.orgId),
+	])
+	const request = () =>
+		deriveRequestContext({
+			user: { userId: personIdFromStored(t.ownerStableId), username: 'owner' },
+			orgBinding: { org: { id: t.orgId, slug: 'owner' }, role: 'owner' },
+			source: {
+				kind: 'schedule',
+				jobId: 'job-fixture',
+				enablement: {
+					id: 'enablement-fixture',
+					enabler: {
+						userId: personIdFromStored(t.ownerStableId),
+						username: 'owner',
+					},
+					role: 'owner',
+				},
+			},
+		})
+	await expect(t.resolveSecretAs(request())).resolves.toMatchObject({
+		found: true,
+	})
+	const [event] = await t.auditRows()
+	expect(event).toMatchObject({
+		org_id: t.orgId,
+		resource_id: credentialId,
+		actor_user_id: t.ownerStableId,
+		result: 'success',
+	})
+	expect(details(event)).toMatchObject({ enablementId: 'enablement-fixture' })
+	await seedActivatedPermissionCoverage(t.db, t.orgId)
+	await expect(t.resolveSecretAs(request())).rejects.toMatchObject({
+		code: 'missing_permission',
+		message: expect.stringMatching(
+			/orgToken.+An org Owner can grant Use.+https:\/\//,
+		),
+	})
+	await t.auditRows()
+})
+
+test('owner resolves an ad-hoc secret only after exactly one audit row without the value', async () => {
 	const t = await setup()
 	const owner = t.personRequest(t.ownerStableId, 'owner', 'owner')
 
-	const resolved = await t.resolveSecretAs(owner)
+	const request = new Request('https://example.com')
+	const resolved = await runWithRequestContext(request, () =>
+		t.resolveSecretAs(owner),
+	)
 	expect(resolved).toMatchObject({ found: true, value: secretValue })
-	expect(scheduledAudits).toHaveLength(1)
+	expect(scheduledAudits).toHaveLength(0)
+	expect(collectServerTiming(request)).toContainEqual({
+		name: 'credential-use-audit',
+		durationMs: expect.any(Number),
+	})
 	const credentialId = await t.secretIdOf('orgToken')
 
 	const rows = await t.auditRows()
@@ -344,16 +440,16 @@ test('owner resolves an ad-hoc secret; the door schedules exactly one audit row 
 	await t.resolveSecretAs(owner)
 	await expect(
 		t.resolveSecretAs(owner, null, 'missingToken'),
-	).resolves.toMatchObject({ found: false })
+	).rejects.toBeInstanceOf(AuthorizationError)
 	const more = await t.auditRows()
 	expect(more.map((row) => [row.resource_id, row.result])).toEqual([
 		[credentialId, 'success'],
 		[credentialId, 'success'],
-		[null, 'failure'],
+		[null, 'denied'],
 	])
 	expect(details(more[2])).toMatchObject({
 		name: 'missingToken',
-		reason: 'not_found',
+		reason: 'missing_permission',
 	})
 })
 
@@ -383,6 +479,7 @@ test('ad-hoc use without secret:use is denied and audited as denied (#3169)', as
 
 test('no package stamp skips the person’s Use, claimed or attested (#3210)', async () => {
 	const t = await setup()
+	declareCredential('orgToken')
 	const member = t.personRequest(t.memberId, 'member', 'member')
 
 	for (const stamp of [
@@ -408,6 +505,7 @@ test('no package stamp skips the person’s Use, claimed or attested (#3210)', a
 
 test('a removed member is denied at resolve time even with a stale request context', async () => {
 	const t = await setup()
+	declareCredential('orgToken')
 	const attested = attestedPackageStamp(t.packageId)
 	const beforeRemoval = await denial(
 		t.resolveSecretAs(
@@ -596,6 +694,7 @@ test('a webhook reads only a secret its own package may read (#3245)', async () 
 
 test('a package app in a team org resolves as a person member, never as the org itself; a deleted org is denied', async () => {
 	const t = await setup()
+	declareCredential('teamToken')
 	const created = await createOrganization(
 		t.db,
 		{} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>,
@@ -626,6 +725,19 @@ test('a package app in a team org resolves as a person member, never as the org 
 		name: 'teamToken',
 		value: secretValue,
 		audit: null,
+	})
+	await grantCreatorAccess({
+		env: t.env,
+		orgId: teamOrgId,
+		creatorUserId: t.ownerStableId,
+		resources: [
+			{
+				resourceType: 'credential',
+				resourceId: await t.secretIdOf('teamToken'),
+				family: 'secret',
+			},
+		],
+		audit: createTestOrgAuditWriter(),
 	})
 	// What `PackageAppRuntimeBridge` builds for its Owner visitor.
 	const visitorRequest = () =>
@@ -763,7 +875,7 @@ test('fetch placements are one audit row each, and a later place does not read t
 		requestHost: 'api.example.com',
 	}
 	expect(
-		auditResolvedFetchPlacements({
+		await auditResolvedFetchPlacements({
 			env: t.env,
 			orgId: t.orgId,
 			actor: owner,
@@ -792,7 +904,7 @@ test('fetch placements are one audit row each, and a later place does not read t
 	})
 	expect(valueReads.length - readsBefore).toBe(1)
 	expect(
-		auditResolvedFetchPlacements({
+		await auditResolvedFetchPlacements({
 			env: t.env,
 			orgId: t.orgId,
 			actor: owner,
@@ -806,7 +918,7 @@ test('fetch placements are one audit row each, and a later place does not read t
 	).toBe(false)
 	// A different package stamp was not authorized by the earlier read.
 	expect(
-		auditResolvedFetchPlacements({
+		await auditResolvedFetchPlacements({
 			env: t.env,
 			orgId: t.orgId,
 			actor: owner,
@@ -819,7 +931,7 @@ test('fetch placements are one audit row each, and a later place does not read t
 		}),
 	).toBe(false)
 	expect(
-		auditResolvedFetchPlacements({
+		await auditResolvedFetchPlacements({
 			env: t.env,
 			orgId: t.orgId,
 			actor: owner,
@@ -926,6 +1038,7 @@ test('a refused fetch placement is audited for every place the placeholder appea
 
 test('a claimed package stamp is held to vault grants, and an invalid provider id is still audited', async () => {
 	const t = await setup()
+	declareCredential('1password', 'x'.repeat(65))
 	const doorSecretName = 'onePasswordServiceAccountToken'
 	await t.db
 		.prepare(
@@ -970,16 +1083,17 @@ test('a claimed package stamp is held to vault grants, and an invalid provider i
 			},
 		})
 
-	// The owner has Use on the door key; the claimed package has no grant.
+	const binding = await t.db
+		.prepare(`SELECT id FROM secret_provider_bindings WHERE user_id = ?`)
+		.bind(t.orgId)
+		.first<{ id: string }>()
+	await t.grantUse(binding!.id, t.ownerStableId)
+	// The owner has Use on the binding; the claimed package has no grant.
 	await expect(resolveVault('1password')).rejects.toBeInstanceOf(
 		SecretProviderGrantDeniedError,
 	)
 	await expect(resolveVault('x'.repeat(65))).rejects.toThrow(/is invalid/)
 
-	const binding = await t.db
-		.prepare(`SELECT id FROM secret_provider_bindings WHERE user_id = ?`)
-		.bind(t.orgId)
-		.first<{ id: string }>()
 	const rows = await t.auditRows()
 	expect(rows.map((row) => [row.resource_id, row.result])).toEqual([
 		[binding?.id, 'denied'],
@@ -1029,7 +1143,7 @@ test('a failed org access lookup is retried on the next resolution, not cached',
 	expect(rows.map((row) => row.result)).toEqual(['failure', 'success'])
 })
 
-test('an audit write failure is logged without the value and never fails the resolution', async () => {
+test('an audit write failure is logged without the value and fails the resolution closed', async () => {
 	const t = await setup()
 	// D1 failures can echo bound parameters on the Error; keep a sentinel in
 	// the message so a regression that logs the object fails this test.
@@ -1058,7 +1172,10 @@ test('an audit write failure is logged without the value and never fails the res
 				storageContext: { sessionId: null, appId: null, packageId: null },
 			},
 		}),
-	).resolves.toMatchObject({ value: secretValue })
+	).rejects.toMatchObject({
+		code: 'authorization_unavailable',
+		retryAfterSeconds: 30,
+	})
 	await Promise.all(scheduledAudits.splice(0))
 	expect(consoleError).toHaveBeenCalledTimes(1)
 	expect(consoleError.mock.calls[0]?.[0]).toBe(
@@ -1117,6 +1234,7 @@ test('a Use grant follows the credential id through a rename; a deleted and recr
 		audit: null,
 	})
 	expect(await t.secretIdOf('renamedToken')).not.toBe(originalId)
+	await t.grantUse(await t.secretIdOf('renamedToken'), t.ownerStableId)
 	const error = await denial(
 		t.resolveSecretAs(collaborator(), null, 'renamedToken'),
 	)
@@ -1138,6 +1256,7 @@ test('a Use grant follows the credential id through a rename; a deleted and recr
 
 test('a vault Use grant is keyed by the binding: it survives a door key rename, not a recreated binding', async () => {
 	const t = await setup()
+	declareCredential('1password')
 	await t.db
 		.prepare(
 			`INSERT INTO saved_packages (id, user_id, name, kody_id, description, source_id)
@@ -1366,6 +1485,25 @@ test('a host the integration does not allow never reads or refreshes its token',
 			),
 		)
 		.run()
+	const connection = await t.db
+		.prepare(
+			`SELECT id FROM user_integrations WHERE user_id = ? AND name = 'org-google'`,
+		)
+		.bind(t.orgId)
+		.first<{ id: string }>()
+	await grantCreatorAccess({
+		env: t.env,
+		orgId: t.orgId,
+		creatorUserId: t.ownerStableId,
+		resources: [
+			{
+				resourceType: 'credential',
+				resourceId: connection!.id,
+				family: 'integration',
+			},
+		],
+		audit: createTestOrgAuditWriter(),
+	})
 	const resolveToken = (requestHost: string) =>
 		resolveCredential({
 			env: t.env,
@@ -1507,11 +1645,11 @@ test('a vault reference with no binding is checked for Use like any credential t
 
 	await expect(
 		resolveVaultAs(t.personRequest(t.ownerStableId, 'owner', 'owner')),
-	).rejects.toThrow(missingBinding)
+	).rejects.toThrow(/Missing secret:use on secret 1password\b/)
 
 	expect((await t.auditRows()).map((row) => row.result)).toEqual([
 		'denied',
-		'failure',
+		'denied',
 	])
 })
 
@@ -1552,6 +1690,7 @@ test('org-only storage resolution never decrypts a matching personal credential'
 		.prepare("SELECT id FROM orgs WHERE slug='storage-team'")
 		.first<{ id: string }>()
 	const orgId = ownerIdFromStored(org!.id)
+	await seedActivatedPermissionCoverage(t.db, orgId)
 	const actor = deriveRequestContext({
 		user: { userId: personIdFromStored(t.ownerStableId), username: 'owner' },
 		orgBinding: { org: { id: orgId, slug: 'storage-team' }, role: 'owner' },
@@ -1559,25 +1698,26 @@ test('org-only storage resolution never decrypts a matching personal credential'
 		scopes: ['secret:use'],
 	})
 	valueReads.length = 0
-	const result = await resolveCredential({
-		env: t.env,
-		orgId,
-		actor,
-		baseUrl: 'https://example.com',
-		credential: {
-			use: 'secret',
-			orgOnly: true,
-			name: 'orgToken',
-			scope: 'user',
-			storageContext: { sessionId: null, appId: null },
-		},
-	})
-	expect(result.found).toBe(false)
+	await expect(
+		resolveCredential({
+			env: t.env,
+			orgId,
+			actor,
+			baseUrl: 'https://example.com',
+			credential: {
+				use: 'secret',
+				orgOnly: true,
+				name: 'orgToken',
+				scope: 'user',
+				storageContext: { sessionId: null, appId: null },
+			},
+		}),
+	).rejects.toBeInstanceOf(AuthorizationError)
 	expect(valueReads).toEqual([])
 	const rows = await t.auditRows()
 	expect(rows.at(-1)).toMatchObject({
 		credential_kind: 'file-storage',
 		credential_id: 'connection-fixture',
-		result: 'failure',
+		result: 'denied',
 	})
 })

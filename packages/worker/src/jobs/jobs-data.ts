@@ -29,5 +29,78 @@ export function jobsService(env: JobsDataEnv): JobsServiceContract | null {
  * copy was dropped after the migration).
  */
 export function jobsData(env: JobsDataEnv): JobsStore {
-	return jobsService(env) ?? createD1JobsStore(env.APP_DB)
+	const store = jobsService(env) ?? createD1JobsStore(env.APP_DB)
+	const fenced: Partial<JobsStore> = {
+		insertJob: (input) =>
+			withScheduleWrite(env.APP_DB, [input.userId], () =>
+				store.insertJob(input),
+			),
+		updateJob: (input) =>
+			withScheduleWrite(env.APP_DB, [input.userId], () =>
+				store.updateJob(input),
+			),
+		deleteJob: (input) =>
+			withScheduleWrite(env.APP_DB, [input.userId], () =>
+				store.deleteJob(input),
+			),
+		softDeleteJobsForUser: (input) =>
+			withScheduleWrite(env.APP_DB, [input.userId], () =>
+				store.softDeleteJobsForUser(input),
+			),
+		restoreJobsForUser: (input) =>
+			withScheduleWrite(env.APP_DB, [input.userId], () =>
+				store.restoreJobsForUser(input),
+			),
+		transferJobsOwner: (input) =>
+			withScheduleWrite(env.APP_DB, [input.fromUserId, input.toUserId], () =>
+				store.transferJobsOwner(input),
+			),
+	}
+	return new Proxy(store, {
+		get(target, key) {
+			if (Object.hasOwn(fenced, key)) return Reflect.get(fenced, key)
+			return Reflect.get(target, key, target)
+		},
+	})
+}
+
+async function withScheduleWrite<T>(
+	db: D1Database,
+	orgIds: ReadonlyArray<string>,
+	write: () => Promise<T>,
+): Promise<T> {
+	const id = crypto.randomUUID()
+	const startedAt = new Date().toISOString()
+	const owners = [...new Set(orgIds)]
+	const begin = (orgId: string) =>
+		db
+			.prepare(`
+		INSERT INTO unified_permission_schedule_writes (org_id, write_id, started_at)
+		SELECT id, ?1, ?2 FROM orgs WHERE id = ?3 AND deleted_at IS NULL
+			AND NOT EXISTS (
+				SELECT 1 FROM unified_permission_coverage WHERE org_id = ?3 AND activated_at IS NOT NULL
+			)
+	`)
+			.bind(id, startedAt, orgId)
+	const results =
+		owners.length === 1
+			? [await begin(owners[0]!).run()]
+			: await db.batch(owners.map(begin))
+	// A rejected RPC may still have committed. Keep the fence unless Jobs acknowledged the write.
+	const result = await write()
+	if (results.some(({ meta }) => meta.changes)) {
+		await db.batch([
+			db
+				.prepare(`UPDATE orgs SET access_epoch = access_epoch + 1 WHERE id IN (
+				SELECT org_id FROM unified_permission_schedule_writes WHERE write_id = ?
+			) AND deleted_at IS NULL`)
+				.bind(id),
+			db
+				.prepare(
+					'DELETE FROM unified_permission_schedule_writes WHERE write_id = ?',
+				)
+				.bind(id),
+		])
+	}
+	return result
 }

@@ -85,7 +85,12 @@ function createSnapshot(): McpServerSnapshot {
 function createExecuteContext() {
 	return {
 		env: {
-			APP_DB: personalOrgAccessD1(),
+			APP_DB: personalOrgAccessD1({
+				orgId: 'user-alice',
+				grants: [
+					{ resourceId: 'server-notion', permission: 'integration:use' },
+				],
+			}),
 			SENTRY_ENVIRONMENT: 'test',
 		} as unknown as Env,
 		callerContext: createMcpCallerContext({

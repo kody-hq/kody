@@ -9,9 +9,11 @@ import {
 	missingCredentialResource,
 } from '#worker/credentials/credential-ids.ts'
 import { findIntegrationCredentialId } from '#worker/integrations/credentials.ts'
+import { authorizeOauthApp } from '#worker/integrations/oauth-app-access.ts'
 import { canonicalIntegrationName } from '#mcp/capabilities/integrations/integration-shared.ts'
 import {
 	findOauthAppReusedByConfig,
+	getOauthApp,
 	type OauthAppConfigInput,
 } from '#worker/integrations/service.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
@@ -78,6 +80,30 @@ export async function requireWebsiteIntegrationPermission(input: {
 	}
 }
 
+export function requireWebsiteOauthAppPermission(input: {
+	env: Env
+	user: WebsiteUser
+	permission: 'integration:write' | 'integration:delete'
+	slug: string
+	credentialId: string | null
+	denialHint?: string
+}) {
+	return requireWebsitePermission({
+		...input,
+		action:
+			input.permission === 'integration:write'
+				? 'change this OAuth app'
+				: 'delete this OAuth app',
+		check: () =>
+			authorizeOauthApp(
+				{ env: input.env, request: input.user.request },
+				input.permission,
+				input.slug,
+				input.credentialId,
+			),
+	})
+}
+
 /**
  * Connecting through an org's existing OAuth app stays open to members when it
  * adds a new connection. Replacing an existing connection's tokens, or creating
@@ -89,6 +115,10 @@ export async function requireWebsiteOauthAppConnectAccess(input: {
 	config: OauthAppConfigInput
 	clientSecret?: string | null
 }) {
+	const userId = ownerIdFromCaller({
+		request: input.user.request,
+		user: input.user.mcpUser,
+	})
 	const denialHint =
 		'To use your own account, choose Connect your own account on the organization’s OAuth app. If there is no app yet, ask an Owner to set one up.'
 	if (!input.clientSecret?.trim()) {
@@ -130,13 +160,46 @@ export async function requireWebsiteOauthAppConnectAccess(input: {
 			return
 		}
 	}
-	await requireWebsiteIntegrationPermission({
-		env: input.env,
-		user: input.user,
-		permission: 'integration:write',
-		action: 'add or change OAuth apps',
-		denialHint,
-	})
+	const app =
+		(await findOauthAppReusedByConfig({
+			env: input.env,
+			userId,
+			config: input.config,
+		})) ??
+		(await getOauthApp({ env: input.env, userId, slug: input.config.name }))
+	if (app) {
+		await requireWebsiteOauthAppPermission({
+			...input,
+			permission: 'integration:write',
+			slug: app.slug,
+			credentialId: app.credentialId,
+			denialHint,
+		})
+	} else {
+		await requireWebsiteCreatePermission({
+			env: input.env,
+			user: input.user,
+			permission: 'integration:create',
+			action: 'add OAuth apps',
+			denialHint,
+		})
+	}
+	const connectionName = canonicalIntegrationName(input.config.name)
+	if (
+		await findIntegrationCredentialId({
+			env: input.env,
+			userId,
+			name: connectionName,
+		})
+	) {
+		await requireWebsiteIntegrationPermission({
+			...input,
+			permission: 'integration:write',
+			action: 'replace this connection',
+			connectionName,
+			denialHint,
+		})
+	}
 }
 
 /**
@@ -148,6 +211,7 @@ export async function requireWebsiteCreatePermission(input: {
 	env: Env
 	user: WebsiteUser
 	permission: MemberCreationPermission
+	denialHint?: string
 	/** Verb phrase for the denial, e.g. "add secrets". */
 	action: string
 }) {
@@ -168,6 +232,7 @@ export async function requireWebsitePermission(input: {
 	/** Verb phrase for the denial, e.g. "add secrets". */
 	action: string
 	check: () => Promise<unknown>
+	denialHint?: string
 }) {
 	const request = input.user.request
 	try {
@@ -178,7 +243,7 @@ export async function requireWebsitePermission(input: {
 			? `the ${request.org.slug} organization`
 			: 'this organization'
 		throw new PermissionDeniedError(
-			`You can't ${input.action} in ${org}. ${error.message}`,
+			`You can't ${input.action} in ${org}. ${error.message}${input.denialHint ? ` ${input.denialHint}` : ''}`,
 			{ permission: input.permission, cause: error },
 		)
 	}

@@ -1,4 +1,5 @@
 import type { loadPackageMappingScopeForViewer } from '#app/package-credentials-access.ts'
+import { AuthorizationError } from '#worker/authorization/authorize.ts'
 import {
 	deliverPlannedEnablementToggle,
 	planEnablementToggle,
@@ -364,6 +365,9 @@ export async function mutatePackageCredentialMappings({
 				await applyEnablementActions({ env, scope, actions: enablements })
 			}
 		} catch (error) {
+			if (error instanceof AuthorizationError) {
+				return operationResult({ ok: false, error: error.message }, 403)
+			}
 			if (
 				error instanceof MappingWriteRefused &&
 				error.code !== 'webhook_other_enabler' &&

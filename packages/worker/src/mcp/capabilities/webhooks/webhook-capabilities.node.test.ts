@@ -5,6 +5,7 @@ import {
 import { expect, test, vi } from 'vitest'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
+import { createFixtureGrantDb } from '#worker/test-support/resource-grant-fixture.ts'
 
 const mockModule = vi.hoisted(() => ({
 	listWebhooksForUser: vi.fn(),
@@ -65,7 +66,15 @@ function createCapabilityContext(
 	executionOrigin: 'interactive' | 'background' = 'interactive',
 ) {
 	return {
-		env: { APP_DB: {} as D1Database } as Env,
+		env: {
+			APP_DB: createFixtureGrantDb({
+				orgId: 'user-1',
+				personId: 'user-1',
+				resourceType: 'package',
+				resourceId: 'pkg-1',
+				permissions: ['package:read', 'package:write'],
+			}),
+		} as Env,
 		callerContext: createMcpCallerContext({
 			source: { kind: 'mcp-oauth' },
 			baseUrl: 'https://heykody.dev',
@@ -604,6 +613,16 @@ test('webhookUrlApply binds the approval link to the caller org', async () => {
 	const ctx = createCapabilityContext()
 	const teamCtx = {
 		...ctx,
+		env: {
+			...ctx.env,
+			APP_DB: createFixtureGrantDb({
+				orgId: 'org-team',
+				personId: 'user-1',
+				resourceType: 'package',
+				resourceId: 'pkg-1',
+				permissions: ['package:write'],
+			}),
+		},
 		callerContext: createMcpCallerContext({
 			source: { kind: 'mcp-oauth' },
 			baseUrl: 'https://heykody.dev',

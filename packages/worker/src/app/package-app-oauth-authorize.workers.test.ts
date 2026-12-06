@@ -18,6 +18,7 @@ import { packageAppOauthPaths } from '#universal/package-app-oauth-paths.ts'
 import { createS256CodeChallenge } from '#app/package-app-oauth-pkce-cookie.ts'
 import {
 	ensurePackageSubscriptionTestSchema,
+	insertWorkerFixtureGrant,
 	ensureRbacTestSchema,
 	seedAccount,
 } from '#worker/test-support/workers-seed.ts'
@@ -148,6 +149,7 @@ async function seedOwnerPackageApp(
 ) {
 	const ownerId = testStableUserIdFromEmail(email)
 	const now = '2026-10-16T00:00:00.000Z'
+	const packageId = `pkg-oauth-${username}-${slug}`
 	await env.APP_DB.prepare(
 		`INSERT OR REPLACE INTO saved_packages (
 			id, user_id, name, kody_id, description, tags_json, search_text,
@@ -156,7 +158,7 @@ async function seedOwnerPackageApp(
 		) VALUES (?, ?, ?, ?, '', '[]', NULL, ?, 1, 0, 1, 0, ?, ?)`,
 	)
 		.bind(
-			`pkg-oauth-${username}-${slug}`,
+			packageId,
 			ownerId,
 			`@${username}/${slug}`,
 			slug,
@@ -165,6 +167,13 @@ async function seedOwnerPackageApp(
 			now,
 		)
 		.run()
+	await insertWorkerFixtureGrant(env.APP_DB, {
+		orgId: ownerId,
+		personId: ownerId,
+		resourceType: 'app',
+		resourceId: packageId,
+		permissions: ['app:execute'],
+	})
 }
 
 async function seedOwnerSessionCookie() {

@@ -103,6 +103,16 @@ function createEnv() {
 		now,
 	)
 	insertPermission.run('grant-member-listed', 'package:execute')
+	for (const packageId of [
+		'pkg-shared',
+		'pkg-secret',
+		'pkg-run',
+		'pkg-listed',
+	]) {
+		const grantId = `owner-${packageId}`
+		insertGrant.run(grantId, teamId, packageId, ownerId, ownerId, now, now)
+		insertPermission.run(grantId, 'package:read')
+	}
 	sqlite
 		.prepare(
 			`INSERT INTO community_listings (
@@ -302,6 +312,15 @@ test('app inventory includes an app-only grant without exposing the package link
 	)
 		.bind('grant-app-only')
 		.run()
+	await env.APP_DB.prepare(
+		`INSERT INTO grants (id, org_id, resource_type, resource_id, subject_type, subject_id, created_by_user_id, created_at, updated_at)
+		 VALUES ('grant-owner-app', ?, 'app', 'pkg-secret', 'user', ?, ?, ?, ?)`,
+	)
+		.bind(teamId, ownerId, ownerId, now, now)
+		.run()
+	await env.APP_DB.prepare(
+		"INSERT INTO grant_permissions (grant_id, permission) VALUES ('grant-owner-app', 'app:read')",
+	).run()
 	const binding = await loadOrgBindingForSlug(
 		env.APP_DB,
 		memberId as never,

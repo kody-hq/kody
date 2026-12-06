@@ -40,7 +40,9 @@ function listSourceFiles(directory: string): Array<string> {
 	return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
 		const path = join(directory, entry.name)
 		if (entry.isDirectory()) {
-			return entry.name === 'test-support' || entry.name === 'node_modules'
+			return entry.name === 'test-support' ||
+				entry.name === 'node_modules' ||
+				entry.name.startsWith('.')
 				? []
 				: listSourceFiles(path)
 		}

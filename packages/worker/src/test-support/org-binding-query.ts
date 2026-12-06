@@ -1,3 +1,8 @@
+import type {
+	OrgGrantResourceType,
+	OrgPermission,
+} from '@kody-internal/shared/org-permissions.ts'
+
 /**
  * Recognize `loadOrgBindingForPerson` / `loadOrgBindingForOrg` membership
  * SELECTs so D1 stubs can return a live personal-org row.
@@ -27,16 +32,60 @@ export function mockPersonalOrgBindingRow(
 	}
 }
 
-/**
- * D1 stub where every org is active and every person is a live Owner of
- * their personal org, so `resolveCredential`'s org access check passes.
- * Other queries find nothing.
- */
-export function personalOrgAccessD1(): D1Database {
+type FixtureGrant = {
+	resourceType?: OrgGrantResourceType
+	resourceId: string
+	permission: OrgPermission
+}
+
+export function fixtureAccessRows(
+	query: string,
+	params: ReadonlyArray<unknown>,
+	orgId: string,
+	grants: Iterable<FixtureGrant>,
+	coverageActivated = false,
+) {
+	if (
+		query.startsWith('select orgs.id, orgs.access_epoch,') &&
+		params.includes(orgId)
+	) {
+		return [
+			{
+				id: orgId,
+				access_epoch: 1,
+				activated_at: coverageActivated ? '2026-01-01T00:00:00.000Z' : null,
+			},
+		]
+	}
+	if (
+		query.includes('from grants g inner join grant_permissions gp') &&
+		params[0] === orgId &&
+		params[1] === orgId
+	) {
+		return [...grants].map((grant) => ({
+			org_id: orgId,
+			resource_type: grant.resourceType ?? 'credential',
+			resource_id: grant.resourceId,
+			permission: grant.permission,
+			expires_at: null,
+		}))
+	}
+	return []
+}
+
+/** D1 stub for personal-org binding and explicit grants supplied by the test. */
+export function personalOrgAccessD1(input?: {
+	orgId: string
+	grants?: Iterable<FixtureGrant>
+	coverageActivated?: boolean
+}): D1Database {
 	return {
 		prepare(query: string) {
 			const normalizedQuery = query.replace(/\s+/g, ' ').trim().toLowerCase()
 			return {
+				async all() {
+					return { results: [], meta: { changes: 0 } }
+				},
 				bind(...params: Array<unknown>) {
 					return {
 						async first() {
@@ -52,7 +101,18 @@ export function personalOrgAccessD1(): D1Database {
 								: null
 						},
 						async all() {
-							return { results: [], meta: { changes: 0 } }
+							return {
+								results: input
+									? fixtureAccessRows(
+											normalizedQuery,
+											params,
+											input.orgId,
+											input.grants ?? [],
+											input.coverageActivated,
+										)
+									: [],
+								meta: { changes: 0 },
+							}
 						},
 						async run() {
 							return { meta: { changes: 0 } }

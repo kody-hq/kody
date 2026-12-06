@@ -16,6 +16,7 @@ import { createProfile, type ProfilesCaller } from '#worker/profiles/service.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
+import { insertFixtureGrant } from '#worker/test-support/resource-grant-fixture.ts'
 import {
 	createPackageAppVisitorCredentialRequest,
 	createPackageAppVisitorPersonalRequest,
@@ -649,6 +650,13 @@ test('credential gap: a profile visitor only reaches a visitor-need credential i
 	const t = await setup()
 	const personalOrg = personalOrgId(personIdFromStored(t.outsider))
 	const credentialId = 'cred_github'
+	insertFixtureGrant(t.sqlite, {
+		orgId: personalOrg,
+		personId: t.outsider,
+		resourceType: 'credential',
+		resourceId: credentialId,
+		permissions: ['secret:use'],
+	})
 	const credential = {
 		type: 'credential' as const,
 		id: credentialId,
@@ -662,12 +670,16 @@ test('credential gap: a profile visitor only reaches a visitor-need credential i
 		kodyId: 'board',
 		scopes: ['profile', 'need:github'],
 	})
-	const me = {
+	const me: ProfilesCaller = {
 		env: t.env,
+		request: deriveRequestContext({
+			user: { userId: personIdFromStored(t.outsider), username: 'outsider' },
+			source: { kind: 'mcp-oauth' },
+			orgBinding: { org: { id: personalOrg, slug: 'outsider' }, role: 'owner' },
+		}),
 		orgId: personalOrg,
 		actor: { userId: t.outsider, profileId: null, isOwner: true },
-		holds: () => true,
-	} as unknown as ProfilesCaller
+	}
 	const granted = await createProfile(me, {
 		name: 'with-github',
 		grants: [

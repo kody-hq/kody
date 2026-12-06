@@ -343,7 +343,10 @@ export function renderIntegrationRecord(props: IntegrationRecordProps) {
 			</header>
 
 			{isBuiltInApp(selectedApp) ? null : (
-				<OrgAppMemberConnections app={selectedApp} />
+				<OrgAppMemberConnections
+					appSlug={selectedApp.slug}
+					title={oauthAppTitle(selectedApp)}
+				/>
 			)}
 			{canWriteShared ? (
 				<section css={{ display: 'grid', gap: spacing.sm }}>

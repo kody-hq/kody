@@ -1,4 +1,13 @@
-import { authorizeOrgWide } from '#worker/authorization/authorize.ts'
+import { packageIdFromJobId } from '@kody-internal/shared/jobs/package-job-id.ts'
+import {
+	authorize,
+	authorizeOrgWide,
+	assertOrgWideTargetlessRun,
+	checkPermission,
+	allowsTargetlessOwner,
+	computeEffectivePermissions,
+	orgResource,
+} from '#worker/authorization/authorize.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -13,7 +22,7 @@ export const workflowCancelCapability = defineDomainCapability(
 	{
 		name: 'workflowRunCancel',
 		contextRuns: 'allow',
-		orgPermission: 'job:execute',
+		orgPermission: 'none',
 		description:
 			'Cancel a Cloudflare Workflow run created through kody:runtime workflows.create by id. Terminates the underlying workflow instance and marks the run cancelled; cancelling an already-finished run is a safe no-op.',
 		keywords: [
@@ -59,15 +68,75 @@ export const workflowCancelCapability = defineDomainCapability(
 		}),
 		async handler(args, ctx) {
 			requireMcpUser(ctx.callerContext)
-			await authorizeOrgWide(
-				{ env: ctx.env, request: requireMcpRequest(ctx.callerContext) },
-				'job:execute',
-			)
-			const { cancelWorkflowRunForUser } =
+			const request = requireMcpRequest(ctx.callerContext)
+			const auth = { env: ctx.env, request }
+			const userId = ownerIdFromCaller(ctx.callerContext)
+			const { cancelWorkflowRunForUser, listWorkflowRunPageForUser } =
 				await import('#worker/package-runtime/package-workflows.ts')
+			const lookup = await listWorkflowRunPageForUser({
+				env: ctx.env,
+				userId,
+				limit: 1,
+				cursor: null,
+				filter: {
+					workflowId: args.id,
+					status: null,
+					packageId: null,
+					since: null,
+				},
+			})
+			const run = lookup.workflows[0] ?? null
+			if (!run) {
+				// Still enforce surface/org-wide check when the run is absent so
+				// unauthorized callers cannot distinguish missing from denied.
+				const effective = await computeEffectivePermissions(auth)
+				if (
+					!allowsTargetlessOwner(effective, 'job:execute') &&
+					!checkPermission(effective, 'job:execute').allowed
+				) {
+					await authorizeOrgWide(auth, 'job:execute')
+				}
+				throw new Error(
+					`Workflow run "${args.id}" was not found for the current user.`,
+				)
+			}
+			const effective = await computeEffectivePermissions(auth)
+			if (run.packageId) {
+				await authorize(
+					auth,
+					'package:execute',
+					orgResource(request, 'package', run.packageId),
+				)
+				if (run.sourceId && packageIdFromJobId(run.sourceId)) {
+					await authorize(
+						auth,
+						'job:execute',
+						orgResource(request, 'job', run.sourceId),
+					)
+				}
+			} else if (run.sourceId) {
+				await authorize(
+					auth,
+					'job:execute',
+					orgResource(request, 'job', run.sourceId),
+				)
+				const jobPackageId = packageIdFromJobId(run.sourceId)
+				if (jobPackageId) {
+					await authorize(
+						auth,
+						'package:execute',
+						orgResource(request, 'package', jobPackageId),
+					)
+				}
+			} else {
+				// Inline workflow run with no package or job target: Owner-only (subject to token/profile scopes) or org-wide job:execute.
+				if (!allowsTargetlessOwner(effective, 'job:execute')) {
+					assertOrgWideTargetlessRun(effective, 'job:execute')
+				}
+			}
 			const result = await cancelWorkflowRunForUser({
 				env: ctx.env,
-				userId: ownerIdFromCaller(ctx.callerContext),
+				userId,
 				workflowRunId: args.id,
 			})
 			switch (result.outcome) {

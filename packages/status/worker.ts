@@ -1,5 +1,6 @@
-import { faviconIcoRedirectLocation } from './favicon.ts'
 import { manualIncidentPath } from '@kody-internal/shared/status-manual-incident.ts'
+import { faviconIcoRedirectLocation } from './favicon.ts'
+import { deployAlertPath, handleDeployAlert } from './fleet-alert.ts'
 import { handleManualIncidents } from './manual-incidents.ts'
 import {
 	packageCanaryVerifyPath,
@@ -38,6 +39,13 @@ async function handleMaintenance(
 	env: StatusWorkerEnv,
 	pathname: string,
 ): Promise<Response> {
+	if (pathname === deployAlertPath) {
+		return handleDeployAlert(
+			request,
+			env.STATUS_INCIDENT_EVENT_SECRET,
+			(event) => getStore(env).reportDeployFailure(event),
+		)
+	}
 	if (pathname === packageCanaryVerifyPath) {
 		return verifyPackageCanary(request, env.STATUS_PACKAGE_CANARY_CREDENTIAL)
 	}

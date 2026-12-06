@@ -17,6 +17,32 @@ import {
 } from './mailbox-test-helpers.ts'
 import { mailboxUpsertDeliveryEventsMax } from './mailbox-types.ts'
 
+test('Mailbox filters delivery events by inbox before applying the limit', async () => {
+	const ownerId = uniqueUserId('delivery-event-inbox-scope')
+	const mailbox = rpcFor(ownerId)
+	for (const [id, inboxId, createdAt] of [
+		['readable', 'inbox-1', '2026-07-02T10:00:00.000Z'],
+		['inboxless', null, '2026-07-02T11:00:00.000Z'],
+		['unreadable', 'inbox-2', '2026-07-02T12:00:00.000Z'],
+	] as const) {
+		await mailbox.upsertDeliveryEvent({
+			ownerId,
+			event: baseDeliveryEvent({ id, inboxId, createdAt }),
+		})
+	}
+	for (const [includeInboxless, id] of [
+		[false, 'readable'],
+		[true, 'inboxless'],
+	] as const) {
+		expect(
+			await mailbox.listDeliveryEvents({
+				limit: 1,
+				inboxScope: { ids: ['inbox-1'], includeInboxless },
+			}),
+		).toMatchObject([{ id }])
+	}
+})
+
 test('Mailbox upserts, reads, searches, isolates owners, and stays idempotent', async () => {
 	silenceIncidentalRuntimeWarnings()
 	const ownerA = uniqueUserId('a')

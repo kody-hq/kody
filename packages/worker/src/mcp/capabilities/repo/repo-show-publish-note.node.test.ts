@@ -4,6 +4,7 @@ import {
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
+import { createFixtureGrantDb } from '#worker/test-support/resource-grant-fixture.ts'
 
 const mockModule = vi.hoisted(() => ({
 	getEntitySourceByIdForUser: vi.fn(),
@@ -48,7 +49,15 @@ function resetMocks() {
 
 function createContext(userId = 'user-1') {
 	return {
-		env: { APP_DB: {} } as Env,
+		env: {
+			APP_DB: createFixtureGrantDb({
+				orgId: userId,
+				personId: userId,
+				resourceType: 'package',
+				resourceId: userId === 'user-1' ? 'package-1' : 'unrelated-package',
+				permissions: ['package:read'],
+			}),
+		} as Env,
 		callerContext: createMcpCallerContext({
 			source: { kind: 'mcp-oauth' },
 			baseUrl: 'https://heykody.dev',
@@ -109,7 +118,7 @@ test('repoShowPublishNote reads notes by source or package identity and rejects 
 	)
 
 	expect(mockModule.readPublishGitNoteFromArtifactsRepo).toHaveBeenCalledWith({
-		env: expect.objectContaining({ APP_DB: {} }),
+		env: expect.objectContaining({ APP_DB: expect.anything() }),
 		repoId: 'package-package-1',
 		commitOid: 'commit-published',
 	})

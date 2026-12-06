@@ -1,14 +1,13 @@
 /** @jsxImportSource @emotion/react */
 import { Button } from '../components/button.tsx'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { useParams } from '@tanstack/react-router'
 import { settleConnectionResources } from '../connection-resource-settlement.ts'
 import { useMatchedPageScope } from '../use-matched-page-scope.ts'
 import { formatTimestampDate } from '../components/local-timestamp.tsx'
 import { buildConnectOauthHref } from '#universal/oauth-connect.ts'
 import type {
-	AccountOauthAppListItem,
 	OrgAppMemberConnection,
 	OrgAppMemberConnectionsData,
 } from '#universal/loader-data.ts'
@@ -18,30 +17,18 @@ import {
 	insetCardCss,
 	sectionTitleCss,
 } from '#universal/styles/style-primitives.ts'
-import { oauthAppTitle } from './account-integrations-shared.ts'
 import {
 	loadOrgAppMemberConnectionsFn,
 	revokeOrgAppMemberConnectionFn,
 } from '#start/server/org-member-connections'
 
-function memberName(connection: OrgAppMemberConnection) {
-	return (
-		connection.memberDisplayName?.trim() ||
-		connection.memberUsername ||
-		'A member'
-	)
-}
-
-/**
- * Members' own accounts connected through this org OAuth app (ADR 0068
- * amendment 2026-10-29): connect yours, disconnect yours, and for admins,
- * see and revoke everyone's. Metadata only; tokens never reach the page.
- */
 export function OrgAppMemberConnections(props: {
-	app: AccountOauthAppListItem
+	appSlug: string
+	title?: string
+	notFound?: ReactNode
 }) {
 	const { orgSlug } = useParams({ strict: false }) as { orgSlug?: string }
-	const appSlug = props.app.slug
+	const { appSlug, title = appSlug } = props
 	const queryClient = useQueryClient()
 	const { actorKey } = useMatchedPageScope()
 	const connections = useQuery({
@@ -66,9 +53,9 @@ export function OrgAppMemberConnections(props: {
 	async function reload() {
 		await connections.refetch()
 	}
-	if (!orgSlug || !data?.teamOrg) return null
-	if (!data.canConnectOwn && !data.own && !data.canManage) return null
-	const title = oauthAppTitle(props.app)
+	if (connections.isPending && orgSlug) return null
+	if (!data?.teamOrg || (!data.canConnectOwn && !data.own))
+		return props.notFound ?? null
 
 	async function revoke(connection: OrgAppMemberConnection) {
 		if (!orgSlug) return
@@ -85,8 +72,8 @@ export function OrgAppMemberConnections(props: {
 			})
 			setMessage(
 				result.upstream === 'revoked' || result.upstream === 'already_invalid'
-					? `Removed ${connection.yours ? 'your' : `${memberName(connection)}'s`} connection and revoked it with the provider.`
-					: `Removed ${connection.yours ? 'your' : `${memberName(connection)}'s`} connection. The provider did not confirm the revoke, so it may still list this app under the account's authorized apps.`,
+					? 'Removed your connection and revoked it with the provider.'
+					: "Removed your connection. The provider did not confirm the revoke, so it may still list this app under your account's authorized apps.",
 			)
 			await Promise.all([
 				reload(),
@@ -107,7 +94,6 @@ export function OrgAppMemberConnections(props: {
 	}
 
 	function revokeButton(connection: OrgAppMemberConnection) {
-		const verb = connection.yours ? 'Disconnect' : 'Revoke'
 		const confirming = armed === connection.credentialId
 		return (
 			<Button
@@ -117,13 +103,13 @@ export function OrgAppMemberConnections(props: {
 				disabled={revoking === connection.credentialId}
 				onBlur={() => setArmed(null)}
 				onClick={() => void revoke(connection)}
-				aria-label={`${confirming ? `Confirm ${verb.toLowerCase()}` : verb} ${connection.yours ? 'your' : `${memberName(connection)}'s`} ${title} connection`}
+				aria-label={`${confirming ? 'Confirm disconnect' : 'Disconnect'} your ${title} connection`}
 			>
 				{revoking === connection.credentialId
-					? `${verb === 'Revoke' ? 'Revoking' : 'Disconnecting'}…`
+					? 'Disconnecting…'
 					: confirming
-						? `Confirm ${verb.toLowerCase()}`
-						: verb}
+						? 'Confirm disconnect'
+						: 'Disconnect'}
 			</Button>
 		)
 	}
@@ -143,12 +129,7 @@ export function OrgAppMemberConnections(props: {
 				}}
 			>
 				<div css={{ display: 'grid', gap: spacing.xs }}>
-					<strong>
-						{connection.yours ? 'You' : memberName(connection)}
-						{connection.memberUsername && !connection.yours
-							? ` (@${connection.memberUsername})`
-							: null}
-					</strong>
+					<strong>You</strong>
 					<span css={descriptionCss}>
 						{connection.accountLabel ? `${connection.accountLabel} · ` : null}
 						Connected {formatTimestampDate(connection.connectedAt)}
@@ -159,7 +140,6 @@ export function OrgAppMemberConnections(props: {
 		)
 	}
 
-	const others = data.connections.filter((connection) => !connection.yours)
 	return (
 		<section
 			css={{ display: 'grid', gap: spacing.sm }}
@@ -169,8 +149,8 @@ export function OrgAppMemberConnections(props: {
 			<p css={descriptionCss}>
 				Members can connect their own {title} account through this app. Each
 				connection belongs to the member and works only in this org, only in
-				their own runs. Admins can see and revoke it, but never use it or read
-				its tokens. Leaving the org removes it.
+				their own runs. Your connection details are private. Leaving the org
+				disconnects it from this organization.
 			</p>
 			{data.own ? (
 				<ul css={{ display: 'grid', gap: spacing.sm, margin: 0, padding: 0 }}>
@@ -194,20 +174,6 @@ export function OrgAppMemberConnections(props: {
 				>
 					{data.own ? 'Reconnect your account' : 'Connect your own account'}
 				</Button>
-			) : null}
-			{data.canManage ? (
-				others.length === 0 ? (
-					<p css={descriptionCss}>
-						No other member has connected their own account yet.
-					</p>
-				) : (
-					<ul
-						css={{ display: 'grid', gap: spacing.sm, margin: 0, padding: 0 }}
-						aria-label="Members' own connections"
-					>
-						{others.map(row)}
-					</ul>
-				)
 			) : null}
 			{message ? (
 				<p role="status" css={{ ...descriptionCss, color: colors.text }}>

@@ -374,6 +374,13 @@ export function createJobMutationDatabase(input: {
 							throw new Error(`Unsupported all query: ${query}`)
 						},
 						async run() {
+							if (
+								normalized.startsWith(
+									'INSERT INTO unified_permission_schedule_writes',
+								)
+							) {
+								return { meta: { changes: 0, last_row_id: 0 } }
+							}
 							if (normalized.startsWith('UPDATE users')) {
 								return { meta: { changes: 1, last_row_id: 0 } }
 							}

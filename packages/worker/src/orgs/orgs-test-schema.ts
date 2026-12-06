@@ -3,6 +3,33 @@ import { isDuplicateColumnError } from '#worker/soft-delete/test-schema.ts'
  * Minimal Teams expand tables for worker tests that start from an empty D1.
  */
 export async function ensureOrgsTestSchema(db: D1Database) {
+	await db.batch([
+		db.prepare(`CREATE TABLE IF NOT EXISTS unified_permission_cutover_members (
+			org_id TEXT NOT NULL,
+			user_id TEXT NOT NULL,
+			role TEXT NOT NULL,
+			PRIMARY KEY (org_id, user_id)
+		)`),
+		db.prepare(`CREATE TABLE IF NOT EXISTS unified_permission_coverage (
+			org_id TEXT PRIMARY KEY NOT NULL,
+			verified_at TEXT NOT NULL,
+			verified_epoch INTEGER NOT NULL,
+			activated_at TEXT
+		)`),
+		db.prepare(`CREATE TABLE IF NOT EXISTS unified_permission_schedule_writes (
+			org_id TEXT NOT NULL,
+			write_id TEXT NOT NULL,
+			started_at TEXT NOT NULL,
+			PRIMARY KEY (org_id, write_id)
+		)`),
+	])
+	await db
+		.prepare(
+			`CREATE TABLE IF NOT EXISTS access_write_guard (
+			ok INTEGER NOT NULL CONSTRAINT confer_authority_changed CHECK (ok = 1)
+		)`,
+		)
+		.run()
 	await db
 		.prepare(
 			`CREATE TABLE IF NOT EXISTS orgs (
@@ -178,7 +205,8 @@ export async function ensureOrgsTestSchema(db: D1Database) {
 				deleted_at TEXT,
 				origin TEXT NOT NULL DEFAULT 'manual',
 				expires_at TEXT,
-				allow_unmappable_credential_changes INTEGER NOT NULL DEFAULT 0
+				allow_unmappable_credential_changes INTEGER NOT NULL DEFAULT 0,
+				backfill_source TEXT
 			)`,
 		)
 		.run()
@@ -204,6 +232,14 @@ export async function ensureOrgsTestSchema(db: D1Database) {
 				site_role TEXT,
 				CHECK (owner_kind <> 'person' OR acting_user_id IS NOT NULL),
 				CHECK ((parent_profile_id IS NULL) = (depth = 1))
+			)`,
+		)
+		.run()
+	await db
+		.prepare(
+			`CREATE TABLE IF NOT EXISTS access_write_guard (
+				id INTEGER PRIMARY KEY,
+				ok INTEGER NOT NULL CONSTRAINT confer_authority_changed CHECK (ok = 1)
 			)`,
 		)
 		.run()

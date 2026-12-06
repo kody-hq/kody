@@ -30,7 +30,6 @@ import { dispatchInboundEmailSubscriptionEvents } from '#worker/email/package-su
 import { buildPackageJobId } from '#worker/jobs/package-job-id.ts'
 import { upsertGrant } from '#worker/orgs/access-writes.ts'
 import { createOrganization } from '#worker/orgs/create-organization.ts'
-import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import type { PackageInvocationResponse } from '#worker/package-invocations/common.ts'
 import type * as IdempotentModuleInvocation from '#worker/package-invocations/idempotent-module-invocation.ts'
 import type * as ModuleArtifacts from '#worker/package-invocations/module-artifacts.ts'
@@ -50,7 +49,7 @@ import {
 	createTestOrgAuditWriter,
 } from '#worker/test-support/create-audit-db.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
-import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
+import { insertEnablementTestAccount } from '#worker/test-support/enablement-test-account.ts'
 import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
 import { dispatchWebhookInvocation } from '#worker/webhooks/delivery.ts'
 import { orgMemberUpdateCapability } from '#mcp/capabilities/access/org-members.ts'
@@ -92,6 +91,22 @@ vi.mock('cloudflare:workers', async (importOriginal) => ({
 
 vi.mock('#worker/package-registry/source.ts', () =>
 	createSubscriptionDiscoverySourceMocks(mocks.loadPackageManifestBySourceId),
+)
+
+vi.mock(
+	'#worker/credentials/credential-needs-closure.ts',
+	async (importOriginal) => ({
+		...(await importOriginal<
+			typeof import('#worker/credentials/credential-needs-closure.ts')
+		>()),
+		loadPublishedCredentialNeeds: async () =>
+			['teamToken', 'futureToken', '1password'].map((key) => ({
+				key,
+				provider: key,
+				description: 'Credential fixture',
+				multiple: false,
+			})),
+	}),
 )
 
 vi.mock('#worker/email/mailbox-internal-read.ts', () => ({
@@ -152,26 +167,6 @@ type PackageCode = (
 	packageId: string,
 ) => Promise<unknown>
 
-async function insertAccount(
-	db: D1Database,
-	input: { email: string; username: string },
-) {
-	const stableUserId = testStableUserIdFromEmail(input.email)
-	await db
-		.prepare(
-			`INSERT INTO users (username, email, password_hash, email_verified_at, stable_user_id)
-			 VALUES (?, ?, 'test-password-hash', ?, ?)`,
-		)
-		.bind(input.username, input.email, now, stableUserId)
-		.run()
-	await provisionPersonalOrg(db, {
-		stableUserId,
-		username: input.username,
-		createdAt: now,
-	})
-	return personIdFromStored(stableUserId)
-}
-
 async function setup() {
 	const sqlite = new DatabaseSync(':memory:')
 	applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
@@ -182,15 +177,17 @@ async function setup() {
 	)
 	const db = createD1FromSqlite(sqlite)
 	const auditDb = createAuditTestDb()
-	const ownerId = await insertAccount(db, {
+	const insertAccount = (input: { email: string; username: string }) =>
+		insertEnablementTestAccount(db, { ...input, now })
+	const ownerId = await insertAccount({
 		email: 'owner@acme.example',
 		username: 'owner',
 	})
-	const beaId = await insertAccount(db, {
+	const beaId = await insertAccount({
 		email: 'bea@acme.example',
 		username: 'bea',
 	})
-	const cyId = await insertAccount(db, {
+	const cyId = await insertAccount({
 		email: 'cy@acme.example',
 		username: 'cy',
 	})
@@ -226,19 +223,18 @@ async function setup() {
 		.bind(orgId)
 		.run()
 
-	// A secret is granted by name, as accessGrant accepts it: the grant is
-	// stored on the secret's credential id.
+	// Resolve secret names to credential IDs before granting.
 	const grant = async (
 		subjectId: string,
-		resourceType: 'package' | 'secret',
+		resourceType: 'package' | 'secret' | 'org',
 		resourceId: string,
 	) =>
 		await upsertGrant({
 			db,
 			orgId,
 			subject: { type: 'user', id: subjectId },
-			preset: 'use',
-			permissions: null,
+			preset: resourceType === 'org' ? null : 'use',
+			permissions: resourceType === 'org' ? ['email:read'] : null,
 			createdByUserId: ownerId,
 			audit: createTestOrgAuditWriter(),
 			...(resourceType === 'secret'
@@ -255,9 +251,8 @@ async function setup() {
 					}
 				: { resourceType, resourceId }),
 		})
-	// Bea and Cy may run pkg-shared.
-	await grant(beaId, 'package', 'pkg-shared')
-	await grant(cyId, 'package', 'pkg-shared')
+	for (const person of [ownerId, beaId, cyId])
+		await grant(person, 'package', 'pkg-shared')
 
 	const env = {
 		APP_DB: db,
@@ -274,7 +269,7 @@ async function setup() {
 		value: teamSecretValue,
 		audit: null,
 	})
-	// Only Cy holds Use on the team secret.
+	await grant(ownerId, 'secret', 'teamToken')
 	await grant(cyId, 'secret', 'teamToken')
 
 	mocks.loadPackageManifestBySourceId.mockImplementation(
@@ -578,8 +573,7 @@ async function setup() {
 		env,
 		orgId,
 		people,
-		insertAccount: (input: { email: string; username: string }) =>
-			insertAccount(db, input),
+		insertAccount,
 		runs,
 		grant,
 		sessionFor,
@@ -1641,6 +1635,7 @@ test('an org-wide event reaches an enabler holding any permission on its resourc
 	await t.enable('owner', 'subscription', eventTopic)
 	await t.enable('bea', 'subscription', eventTopic)
 	await t.enable('cy', 'subscription', eventTopic)
+	await t.grant(t.people.owner.userId, 'package', 'pkg-other')
 	await upsertGrant({
 		db: t.db,
 		orgId: t.orgId,
@@ -1702,6 +1697,7 @@ test('mail from a non-member does not fall back to the next live Owner', async (
 
 test("a run as a member reads org mail only with that member's email:read", async () => {
 	const t = await setup()
+	await t.grant(t.people.owner.userId, 'org', t.orgId)
 	await t.enable('bea', 'subscription', emailTopic)
 	const owners = await t.enable('owner', 'subscription', emailTopic)
 

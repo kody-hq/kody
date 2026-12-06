@@ -11,6 +11,7 @@ export const inviteOrganizationMemberSchema = z.object({
 	email: z.string().optional(),
 	username: z.string().optional(),
 	role: z.enum(orgRoles).optional(),
+	teamIds: z.array(z.string()).optional(),
 })
 /** Invite links cannot grant Owner or Admin; addressed invites can. */
 export const createOrganizationInviteLinkSchema = z.object({
@@ -50,11 +51,20 @@ export const grantOrganizationReadAccessSchema = z.object({
 	permissions: z.array(z.string()).max(20),
 })
 
-const orgSubjectAccessItemSchema = z.object({
-	resourceType: z.enum(['package', 'app', 'credential']),
-	resourceId: z.string().trim().min(1),
-	preset: z.enum(['read', 'use', 'contribute', 'manage']),
-})
+const orgSubjectAccessItemSchema = z
+	.object({
+		resourceType: z.enum(['package', 'app', 'credential']),
+		resourceId: z.string().trim().min(1),
+		preset: z.enum(['read', 'use', 'contribute', 'manage']).optional(),
+		permissions: z.array(z.string().min(1)).min(1).max(6).optional(),
+	})
+	.refine(
+		(item) =>
+			item.preset
+				? !item.permissions
+				: item.resourceType === 'credential' && Boolean(item.permissions),
+		'Choose a preset or explicit credential permissions.',
+	)
 export type OrgSubjectAccessItem = z.infer<typeof orgSubjectAccessItemSchema>
 /**
  * `subject` is `user:<id>`, `team:<id>`, or `org` (everyone in the

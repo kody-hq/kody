@@ -5,12 +5,12 @@ import {
 import { env } from 'cloudflare:workers'
 import { afterEach, expect, test, vi } from 'vitest'
 import {
-	saveSecret,
 	setSecretAllowedHosts,
 	setSecretAllowedPackages,
 } from '#mcp/secrets/service.ts'
 import { ensureCreditWalletTestSchema } from '#worker/billing/test-schema.ts'
 import { ensurePersonalOrg } from '#worker/orgs/provision.ts'
+import { markFixtureOrgPreCutover } from '#worker/test-support/fixture-org-cutover.ts'
 import { executeJobOnce } from '#worker/jobs/service.ts'
 import type { JobRecord } from '#worker/jobs/types.ts'
 import { seedPackageAppPublisherProfile } from '#worker/test-support/package-app-publisher-profile.ts'
@@ -27,6 +27,7 @@ import {
 import { ensureUsersTestSchema } from '#worker/users-test-schema.ts'
 import {
 	runSql,
+	saveCreatorSecret,
 	ensureSecretAuthorityTestSchema,
 	insertSavedPackage,
 	publishForkedPackage,
@@ -56,6 +57,7 @@ async function provisionTestUser(userId: string, username: string) {
 		.bind(username, `${username}@example.com`, userId, userId)
 		.run()
 	await ensurePersonalOrg(env.APP_DB, { stableUserId: userId, username })
+	await markFixtureOrgPreCutover(env.APP_DB, userId)
 }
 
 afterEach(() => {
@@ -74,14 +76,12 @@ async function setupA(wakeSource: string) {
 		packageId: wake.packageId,
 		storageId: wake.packageId,
 	}
-	await saveSecret({
-		env,
+	await saveCreatorSecret({
 		userId: ownerIdFromStored(userId),
 		scope: 'package',
 		name: 'wakeToken',
 		value: DUMMY_SECRET,
 		storageContext,
-		audit: null,
 	})
 	await setSecretAllowedHosts({
 		env,
@@ -230,14 +230,12 @@ async function publishImported(userId: string, source: string) {
 async function setupLocked() {
 	const { userId, wake } = await setupA(fetchingWake)
 	const owner = ownerIdFromStored(userId)
-	await saveSecret({
-		env,
+	await saveCreatorSecret({
 		userId: owner,
 		scope: 'user',
 		name: 'locked',
 		value: LOCKED,
 		storageContext: null,
-		audit: null,
 	})
 	await setSecretAllowedHosts({
 		env,

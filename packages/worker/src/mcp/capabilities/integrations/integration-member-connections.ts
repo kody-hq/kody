@@ -1,14 +1,11 @@
 /**
- * Org admins list and revoke members' personal connections made through the
- * org's OAuth apps (ADR 0068 amendment 2026-10-29). The member owns each
- * connection; admins see metadata only and can revoke it, never use it or
- * read its tokens. `integration:manage_access` is the gate because revoking
- * decides who may use the org's integrations, the same call as managing
- * access grants on them.
+ * OAuth app access never grants visibility into another member's connection.
  */
 import { z } from 'zod'
 import { orgAuditWriterFromCaller } from '#worker/orgs/org-audit.ts'
-import { authorizeOrgWide } from '#worker/authorization/authorize.ts'
+import { loadIntegrationListScope } from './authorize-integration.ts'
+import { authorizeOauthApp } from '#worker/integrations/oauth-app-access.ts'
+import { listOauthApps } from '#worker/integrations/service.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import {
 	listPinnedConnectionsForOrg,
@@ -16,9 +13,13 @@ import {
 } from '#worker/integrations/pinned-connections.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
-import { requireMcpUser } from '#mcp/capabilities/meta/require-user.ts'
+import {
+	requireMcpRequest,
+	requireMcpUser,
+} from '#mcp/capabilities/meta/require-user.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
+import { loadPersonalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 
 const memberConnectionSchema = z.object({
 	credential_id: z.string(),
@@ -41,7 +42,7 @@ export const integrationMemberConnectionListCapability = defineDomainCapability(
 		contextRuns: 'deny',
 		orgPermission: 'integration:manage_access',
 		description:
-			"List members' own OAuth connections made through this org's OAuth apps (ADR 0068). Each one belongs to the member and works only in this org, only in that member's runs. Shows the member, app, account label, and connected date; never tokens or scopes.",
+			"List only your own OAuth connections made through this org's OAuth apps on which you hold integration:manage_access. Other members' connections are private.",
 		keywords: [
 			'integration',
 			'oauth',
@@ -63,32 +64,52 @@ export const integrationMemberConnectionListCapability = defineDomainCapability(
 		}),
 		outputSchema: z.object({ connections: z.array(memberConnectionSchema) }),
 		async handler(args, ctx: CapabilityContext) {
-			requireMcpUser(ctx.callerContext)
-			// Org-wide only: a grant on one integration does not reach every
-			// member's connection.
-			await authorizeOrgWide(
-				{ env: ctx.env, request: ctx.callerContext.request ?? null },
+			const user = requireMcpUser(ctx.callerContext)
+			const scope = await loadIntegrationListScope(
+				ctx,
 				'integration:manage_access',
 			)
+			const userId = ownerIdFromCaller(ctx.callerContext)
+			if (scope.kind === 'granted') {
+				const apps = await listOauthApps({ env: ctx.env, userId })
+				if (!apps.some((app) => scope.ids.has(app.credentialId))) {
+					await authorizeOauthApp(
+						{ env: ctx.env, request: requireMcpRequest(ctx.callerContext) },
+						'integration:manage_access',
+						'OAuth apps',
+						null,
+					)
+				}
+			}
 			const connections = await listPinnedConnectionsForOrg({
 				db: ctx.env.APP_DB,
-				pinnedOrgId: ownerIdFromCaller(ctx.callerContext),
+				pinnedOrgId: userId,
+				ownerOrgId: await loadPersonalOrgIdForPerson(
+					ctx.env.APP_DB,
+					user.userId,
+				),
 				...(args.app_slug ? { appSlug: args.app_slug } : {}),
 			})
 			return {
-				connections: connections.map((connection) => ({
-					credential_id: connection.credentialId,
-					member: {
-						username: connection.ownerUsername,
-						display_name: connection.ownerDisplayName,
-					},
-					app_slug: connection.appSlug,
-					app_label: connection.appLabel,
-					provider: connection.provider,
-					account_label: connection.accountLabel,
-					connected_at: connection.connectedAt,
-					created_at: connection.createdAt,
-				})),
+				connections: connections
+					.filter(
+						({ appCredentialId }) =>
+							appCredentialId != null &&
+							(scope.kind === 'all' || scope.ids.has(appCredentialId)),
+					)
+					.map((connection) => ({
+						credential_id: connection.credentialId,
+						member: {
+							username: connection.ownerUsername,
+							display_name: connection.ownerDisplayName,
+						},
+						app_slug: connection.appSlug,
+						app_label: connection.appLabel,
+						provider: connection.provider,
+						account_label: connection.accountLabel,
+						connected_at: connection.connectedAt,
+						created_at: connection.createdAt,
+					})),
 			}
 		},
 	},
@@ -100,7 +121,7 @@ export const integrationMemberConnectionRevokeCapability =
 		contextRuns: 'deny',
 		orgPermission: 'integration:manage_access',
 		description:
-			"Revoke a member's own OAuth connection made through this org's OAuth app (ADR 0068). Wipes it from the member's personal org, removes its grant to this org, and revokes the token with the provider when the provider supports it. `upstream` says what the provider did; a provider failure never blocks the local wipe.",
+			"Disconnect your own OAuth connection made through an app on which you hold integration:manage_access. This cannot remove another member's connection.",
 		keywords: [
 			'integration',
 			'oauth',
@@ -130,27 +151,31 @@ export const integrationMemberConnectionRevokeCapability =
 			]),
 		}),
 		async handler(args, ctx: CapabilityContext) {
-			requireMcpUser(ctx.callerContext)
-			// Org-wide only: a grant on one integration does not reach every
-			// member's connection.
-			await authorizeOrgWide(
-				{ env: ctx.env, request: ctx.callerContext.request ?? null },
-				'integration:manage_access',
-			)
+			const user = requireMcpUser(ctx.callerContext)
 			const [connection] = await listPinnedConnectionsForOrg({
 				db: ctx.env.APP_DB,
 				pinnedOrgId: ownerIdFromCaller(ctx.callerContext),
+				ownerOrgId: await loadPersonalOrgIdForPerson(
+					ctx.env.APP_DB,
+					user.userId,
+				),
 				credentialId: args.credential_id,
 			})
 			if (!connection) {
 				throw new McpCallerError(
-					"No member connection with that credential_id uses this org's OAuth apps.",
+					"No connection you own with that credential_id uses this org's OAuth apps.",
 				)
 			}
+			await authorizeOauthApp(
+				{ env: ctx.env, request: requireMcpRequest(ctx.callerContext) },
+				'integration:manage_access',
+				connection.appSlug,
+				connection.appCredentialId,
+			)
 			const result = await wipePinnedConnection({
 				env: ctx.env,
 				connection,
-				reason: 'admin_revoked',
+				reason: 'owner_disconnected',
 				audit: orgAuditWriterFromCaller(ctx.env, ctx.callerContext),
 			})
 			return { revoked: result.wiped, upstream: result.upstream.outcome }

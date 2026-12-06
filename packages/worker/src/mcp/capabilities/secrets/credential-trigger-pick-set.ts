@@ -182,6 +182,7 @@ export const credentialTriggerPickSetCapability = defineDomainCapability(
 					throw new McpCallerError(
 						'Credentials or mappings changed while setting this pick. Try again.',
 					)
+				case 'refused':
 				case 'conflict':
 					throw new McpCallerError(outcome.message)
 				default: {

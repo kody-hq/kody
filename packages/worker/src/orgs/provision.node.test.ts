@@ -32,6 +32,14 @@ test('provisionPersonalOrg creates org, owner membership, and handle', async () 
 		.bind(stableUserId)
 		.first<{ id: string; slug: string; plan: string }>()
 	expect(org).toEqual({ id: stableUserId, slug: 'ada', plan: 'free' })
+	await expect(
+		db
+			.prepare(
+				'SELECT activated_at FROM unified_permission_coverage WHERE org_id = ?',
+			)
+			.bind(stableUserId)
+			.first(),
+	).resolves.toEqual({ activated_at: createdAt })
 
 	const membership = await db
 		.prepare(

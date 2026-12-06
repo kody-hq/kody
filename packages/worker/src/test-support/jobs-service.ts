@@ -606,6 +606,13 @@ export function createDatabase(
 							throw new Error(`Unsupported all query: ${query}`)
 						},
 						async run() {
+							if (
+								query
+									.trimStart()
+									.startsWith('INSERT INTO unified_permission_schedule_writes')
+							) {
+								return { meta: { changes: 0, last_row_id: 0 } }
+							}
 							if (query.startsWith('UPDATE users')) {
 								return { meta: { changes: 1, last_row_id: 0 } }
 							}

@@ -32,7 +32,7 @@ export async function loadConnectOauthChooser(input: {
 	/** Org apps the member may connect their own account through. */
 	orgApps?: ReadonlyArray<UserOauthApp>
 	pinnedOnly?: boolean
-	/** The caller's `integration:read` list scope; omit to list every connection. */
+	/** The caller's `integration:view` list scope; omit to list every connection. */
 	listScope?: ResourceListScope
 }): Promise<{ options: Array<ConnectOauthChooserOption> }> {
 	const [saved, platformApps, marks] = await Promise.all([

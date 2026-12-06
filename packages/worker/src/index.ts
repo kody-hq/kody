@@ -19,6 +19,7 @@ import { DynamicWorkerUsageTail } from '#worker/usage/dynamic-worker-cpu.ts'
 import { PackageAppRuntimeBridge } from '#worker/package-runtime/package-app.ts'
 import { OAuthPurgeCoordinator } from './oauth-purge.ts'
 import { ExecutionContextSessionV1 } from './execution-contexts/session-do.ts'
+import { UnifiedPermissionBackfillWorkflow } from './orgs/unified-permission-backfill-workflow.ts'
 import { originWorkerHandler } from './origin-handler.ts'
 
 /**
@@ -64,6 +65,7 @@ export {
 	Mailbox,
 	OAuthPurgeCoordinator,
 	ExecutionContextSessionV1,
+	UnifiedPermissionBackfillWorkflow,
 }
 
 export default originWorkerHandler

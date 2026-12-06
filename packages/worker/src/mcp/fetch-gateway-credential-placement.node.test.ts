@@ -100,7 +100,7 @@ test('header, url, and body placements are passed through, and a repeated body p
 		})
 	const repeatSpy = vi
 		.spyOn(credentialResolution, 'auditResolvedFetchPlacements')
-		.mockReturnValue(true)
+		.mockResolvedValue(true)
 	try {
 		const sent = await expand(
 			new Request('https://api.example.com/v1?q={{secret:apiKey}}', {
@@ -176,7 +176,7 @@ test('a repeated place resolves again when this request has no cached audit', as
 		})
 	const repeatSpy = vi
 		.spyOn(credentialResolution, 'auditResolvedFetchPlacements')
-		.mockReturnValue(false)
+		.mockResolvedValue(false)
 	try {
 		const sent = await expand(
 			new Request('https://api.example.com/v1', {

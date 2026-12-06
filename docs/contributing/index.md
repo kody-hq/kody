@@ -32,6 +32,7 @@ Docs for people and agents changing this repository. Served product docs live in
   [UI mockups](../../packages/worker/start/mockups/README.md)
 - Process: [harness engineering](./harness-engineering.md),
   [cleanup after migrations](./cleanup-after-migrations.md),
+  [risky migration playbook](./risky-migration-playbook.md),
   [planned breaking changes](./planned-breaking-changes.md),
   [release notes](./release-notes.md), [friction log](./friction-log.md),
   [repo health](./repo-health.md),

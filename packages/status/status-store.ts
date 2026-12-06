@@ -3,7 +3,16 @@ import type {
 	StatusIncidentWindow,
 } from '@kody-internal/shared/status-incident-window.ts'
 import { DurableObject } from 'cloudflare:workers'
+import { fleetCanaryImportPattern } from '@kody-internal/shared/fleet-canary.ts'
 import type { AttachedStatusIncident } from '@kody-internal/shared/status-manual-incident.ts'
+import { sendAlertEmail } from './alert-email.ts'
+import {
+	deliverFleetAlert,
+	observeFleet,
+	probeFleetCanaries,
+	sendFleetDiscord,
+	type DeployAlert,
+} from './fleet-alert.ts'
 import {
 	incidentMinutesForDay,
 	uptimeWindowDays,
@@ -119,6 +128,11 @@ export type StatusWorkerEnv = OpsPagingEnv & {
 	/** Non-public fallback origin for jobs probes when JOBS is unset. */
 	JOBS_ORIGIN?: string
 	PACKAGE_APP_ORIGIN: string
+	PLATFORM_ORIGIN?: string
+	STATUS_DISCORD_OPS_WEBHOOK?: string
+	FLEET_CANARY_PACKAGE?: string
+	KODY_FLEET_EXECUTE_TOKEN?: string
+	KODY_FLEET_CLI_TOKEN?: string
 	STATUS_PACKAGE_EXECUTE_API_ORIGIN?: string
 	STATUS_PACKAGE_EXECUTE_CANARY_EXPORT?: string
 	STATUS_PACKAGE_EXECUTE_CANARY_TOKEN?: string
@@ -1049,6 +1063,126 @@ export class StatusStore extends DurableObject<StatusWorkerEnv> {
 		)
 	}
 
+	private async observeProductionFleet() {
+		if (!this.env.PLATFORM_ORIGIN) return 'legacy'
+		return observeFleet({
+			primaryOrigin: this.env.PRIMARY_ORIGIN,
+			platformOrigin: this.env.PLATFORM_ORIGIN,
+			runtimeOrigin: this.env.PACKAGE_APP_ORIGIN,
+		})
+	}
+
+	private async sendFleetAlert(key: string, subject: string, message: string) {
+		return this.ctx.blockConcurrencyWhile(async () => {
+			const now = Date.now()
+			return deliverFleetAlert({
+				delivered: (channel) =>
+					(this.readEpochMeta(`fleet_alert_delivery:${key}:${channel}`) ?? 0) >
+					now,
+				remember: (channel) => {
+					this.setMeta(
+						`fleet_alert_delivery:${key}:${channel}`,
+						String(now + 7 * 86_400_000),
+					)
+				},
+				channels: {
+					discord: () =>
+						sendFleetDiscord(this.env.STATUS_DISCORD_OPS_WEBHOOK, message),
+					email: async () => {
+						const result = await sendAlertEmail(
+							{
+								accountId: this.env.CLOUDFLARE_ACCOUNT_ID,
+								apiToken: this.env.CLOUDFLARE_API_TOKEN,
+								apiBaseUrl: this.env.CLOUDFLARE_API_BASE_URL,
+								fetcher: (input, init) =>
+									fetch(input, {
+										...init,
+										signal: AbortSignal.timeout(7_000),
+									}),
+							},
+							{
+								from: this.env.ALERT_EMAIL_FROM,
+								to: this.env.ALERT_EMAIL_TO,
+								subject,
+								text: message,
+								html: `<p>${message}</p>`,
+							},
+						)
+						return result.delivered
+					},
+				},
+			})
+		})
+	}
+
+	async reportDeployFailure(event: DeployAlert): Promise<boolean> {
+		const observation = await this.observeProductionFleet()
+		const subject = `[Kody Ops] Production deploy ${event.outcome}`
+		return this.sendFleetAlert(
+			`deploy:${event.run}:${event.attempt}`,
+			subject,
+			`${subject}. Fleet health: ${observation}. https://github.com/kody-hq/kody/actions/runs/${event.run}/attempts/${event.attempt}`,
+		)
+	}
+
+	private async runFleetSynthetic(now: number) {
+		if (!this.env.PLATFORM_ORIGIN) return
+		const observation = await this.observeProductionFleet()
+		const firstFailure = this.readEpochMeta('fleet_first_failed_at')
+		if (observation === 'healthy' || observation === 'legacy') {
+			this.deleteMeta('fleet_first_failed_at')
+		} else if (!firstFailure) {
+			this.setMeta('fleet_first_failed_at', String(now))
+		} else if (now - firstFailure >= 180_000) {
+			const subject = '[Kody Ops] Unhealthy production Worker fleet'
+			await this.sendFleetAlert(
+				`synthetic:${firstFailure}`,
+				subject,
+				`${subject}. Fleet health: ${observation} for at least three minutes. Review the deploy and rollback runbook.`,
+			)
+		}
+		const packageImport = this.env.FLEET_CANARY_PACKAGE
+		const executeToken = this.env.KODY_FLEET_EXECUTE_TOKEN
+		const cliToken = this.env.KODY_FLEET_CLI_TOKEN
+		if (
+			observation === 'healthy' &&
+			packageImport &&
+			fleetCanaryImportPattern.test(packageImport) &&
+			executeToken &&
+			cliToken
+		) {
+			const lastAttempt = this.readEpochMeta('fleet_canaries_last_attempt') ?? 0
+			if (now - lastAttempt >= 3_600_000) {
+				this.setMeta('fleet_canaries_last_attempt', String(now))
+				const failures = await probeFleetCanaries({
+					packageImport,
+					executeToken,
+					cliToken,
+				})
+				if (failures.length === 0) {
+					this.deleteMeta('fleet_canaries_first_failure')
+				} else {
+					if (!this.getMeta('fleet_canaries_first_failure')) {
+						this.setMeta('fleet_canaries_first_failure', String(now))
+					}
+					this.setMeta('fleet_canaries_failures', failures.join(', '))
+				}
+			}
+			const failure = this.getMeta('fleet_canaries_first_failure')
+			if (failure) {
+				await this.sendFleetAlert(
+					`canary:${failure}`,
+					'[Kody Ops] Fleet canaries failing',
+					`Scheduled production canary failure: ${this.getMeta('fleet_canaries_failures')}.`,
+				)
+			}
+		}
+		this.ctx.storage.sql.exec(
+			`DELETE FROM meta WHERE key GLOB 'fleet_alert_delivery:*' AND CAST(value AS INTEGER) <= ?`,
+			now,
+		)
+	}
+
 	async runProbes(): Promise<void> {
 		const jobsFetcher = this.env.JOBS
 			? (this.env.JOBS.fetch.bind(this.env.JOBS) as typeof fetch)
@@ -1107,6 +1241,7 @@ export class StatusStore extends DurableObject<StatusWorkerEnv> {
 		})
 		this.writeExecuteHealthState(executeState)
 		await this.refreshProviderIncidents(now)
+		await this.runFleetSynthetic(now)
 		this.prune(now)
 	}
 

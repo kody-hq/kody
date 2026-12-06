@@ -91,9 +91,7 @@ async function expandGrantSubjectsToPersonIds(input: {
 }
 
 /**
- * People with effective memory:read on one memory in a team org: owners, plus
- * org-wide memory:read grantees, plus per-memory memory:read grantees (user,
- * team, and everyone-in-org subjects expanded).
+ * People with effective memory:read on one memory in a team org.
  */
 export async function listMemoryReadersForOrgMemory(input: {
 	db: D1Database
@@ -101,10 +99,17 @@ export async function listMemoryReadersForOrgMemory(input: {
 	memoryId: string
 }): Promise<Array<PersonId>> {
 	const readers = new Set<string>()
-	const members = await listOrgMembers(input.db, input.orgId)
-	for (const member of members) {
-		if (member.role === 'owner' || member.role === 'admin') {
-			readers.add(member.userId)
+	const activated = await input.db
+		.prepare(
+			'SELECT 1 FROM unified_permission_coverage WHERE org_id = ? AND activated_at IS NOT NULL',
+		)
+		.bind(input.orgId)
+		.first()
+	if (!activated) {
+		const members = await listOrgMembers(input.db, input.orgId)
+		for (const member of members) {
+			if (member.role === 'owner' || member.role === 'admin')
+				readers.add(member.userId)
 		}
 	}
 

@@ -7,6 +7,7 @@ import type {
 } from '@kody-internal/shared/jobs/rpc.ts'
 import type {
 	JobCountBySourceId,
+	JobPermissionInventoryPage,
 	JobRow,
 	JobRowsForUserOptions,
 } from '@kody-internal/shared/jobs/repo.ts'
@@ -70,6 +71,10 @@ export class JobsService
 		limit: number
 	}): Promise<Array<JobRow>> {
 		return jobsStore(this.env).listJobsPage(input)
+	}
+
+	async listJobPermissionInventory(input: JobPermissionInventoryPage) {
+		return jobsStore(this.env).listJobPermissionInventory(input)
 	}
 
 	async listDueJobs(input: {

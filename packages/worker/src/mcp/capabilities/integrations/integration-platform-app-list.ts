@@ -20,7 +20,7 @@ export const integrationPlatformAppListCapability = defineDomainCapability(
 	{
 		name: 'integrationPlatformAppList',
 		contextRuns: 'allow',
-		orgPermission: 'integration:read',
+		orgPermission: 'integration:view',
 		description:
 			'List the published platform (built-in) OAuth apps this deployment offers. Each connects without a bring-your-own provider app at /connect/oauth?provider=<slug>&platform=<slug>. Often empty: operators publish built-ins individually, and every other provider connects with the user’s own OAuth app at /connect/oauth.',
 		keywords: [

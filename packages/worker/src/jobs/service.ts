@@ -927,7 +927,10 @@ export async function syncPackageJobsForPackage(input: {
 								userId: input.actorUserId ?? null,
 							})
 						: null
-				for (const audit of jobAudits) await recordJobAudit(writer, audit)
+				const actorProfileId = input.actorCredential?.profileId
+				const auditWriter =
+					writer && actorProfileId ? { ...writer, actorProfileId } : writer
+				for (const audit of jobAudits) await recordJobAudit(auditWriter, audit)
 			}
 			return schedulerStateChanged
 		},

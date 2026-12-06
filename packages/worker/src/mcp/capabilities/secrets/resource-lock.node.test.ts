@@ -8,14 +8,21 @@ import { McpCallerError } from '#mcp/caller-error.ts'
 import { AuthorizationError } from '#worker/authorization/authorize.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import * as integrationService from '#worker/integrations/service.ts'
+import { findIntegrationCredentialId } from '#worker/integrations/credentials.ts'
+import { upsertGrant } from '#worker/orgs/access-writes.ts'
 import * as mcpServerService from '#worker/mcp-client/settings-service.ts'
 import {
+	findSecret,
 	listSecrets,
 	lockSecretToPackage,
 	saveSecret,
 } from '#mcp/secrets/service.ts'
 import { applyAllMigrations as applyRepositoryMigrations } from '#worker/test-support/apply-all-migrations.ts'
-import { createAuditTestDb } from '#worker/test-support/create-audit-db.ts'
+import { seedActivatedPermissionCoverage } from '#worker/test-support/activated-permission-coverage.ts'
+import {
+	createAuditTestDb,
+	createTestOrgAuditWriter,
+} from '#worker/test-support/create-audit-db.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
 import type { PackageLockOutcome } from '#mcp/secrets/allowed-packages.ts'
@@ -23,6 +30,26 @@ import { inspectSecretProviderPackageGrant } from '#mcp/secrets/secret-providers
 import { resourceLockCapability } from './resource-lock.ts'
 
 const migrationsDirectory = new URL('../../../../migrations/', import.meta.url)
+
+async function grantUse(
+	env: Env,
+	ownerId: string,
+	id: string,
+	family: 'secret' | 'integration',
+) {
+	await upsertGrant({
+		db: env.APP_DB,
+		orgId: ownerId,
+		resourceType: 'credential',
+		resourceId: id,
+		family,
+		subject: { type: 'user', id: ownerId },
+		preset: 'use',
+		permissions: null,
+		createdByUserId: ownerId,
+		audit: createTestOrgAuditWriter(),
+	})
+}
 
 function createHarness() {
 	const sqlite = new DatabaseSync(':memory:')
@@ -81,6 +108,7 @@ test('resourceLock returns a secret approval URL without widening allowed_packag
 			`INSERT INTO orgs (id, slug, created_at, updated_at) VALUES (?, 'ada', ?, ?)`,
 		)
 		.run(userId, now, now)
+	await seedActivatedPermissionCoverage(env.APP_DB, userId)
 	seedPackage(sqlite, { id: 'pkg-notes', userId, kodyId: 'notes' })
 	seedPackage(sqlite, { id: 'pkg-mail', userId, kodyId: 'mail' })
 	await saveSecret({
@@ -91,6 +119,8 @@ test('resourceLock returns a secret approval URL without widening allowed_packag
 		value: 'sk-test',
 		audit: null,
 	})
+	const key = await findSecret({ env, userId, name: 'openai-api-key' })
+	await grantUse(env, userId, key.credentialId!, 'secret')
 
 	const ctx = {
 		env,
@@ -203,8 +233,8 @@ test('resourceLock returns a secret approval URL without widening allowed_packag
 			(error: unknown) => error,
 		)
 	expect(missingSecret).toBeInstanceOf(McpCallerError)
-	expect((missingSecret as Error).message).toMatch(
-		/Secret "missing-secret" not found in user scope/,
+	expect((missingSecret as Error).message).toContain(
+		'Missing secret:use on secret missing-secret.',
 	)
 	expect(await allowedPackagesFor(env, userId, 'openai-api-key')).toEqual([
 		'pkg-notes',
@@ -381,6 +411,12 @@ const lockContract: Record<string, LockRow> = {
 				value: 'sk-test',
 				audit: null,
 			})
+			const key = await findSecret({
+				env,
+				userId: ownerId,
+				name: 'openai-api-key',
+			})
+			await grantUse(env, ownerId, key.credentialId!, 'secret')
 			return {
 				args: (packageId) => ({
 					kind: 'secret',
@@ -403,6 +439,12 @@ const lockContract: Record<string, LockRow> = {
 					) VALUES (?, '1password', 'pkg-op', 'doorKey', '{}')`,
 				)
 				.run(ownerId)
+			const binding = sqlite
+				.prepare(
+					`SELECT id FROM secret_provider_bindings WHERE user_id = ? AND provider_id = '1password'`,
+				)
+				.get(ownerId) as { id: string }
+			await grantUse(env, ownerId, binding.id, 'secret')
 			const granted = async (packageId: string) =>
 				(
 					await inspectSecretProviderPackageGrant({
@@ -448,6 +490,12 @@ const lockContract: Record<string, LockRow> = {
 				},
 				audit: null,
 			})
+			const id = await findIntegrationCredentialId({
+				env,
+				userId: ownerId,
+				name: 'google',
+			})
+			await grantUse(env, ownerId, id!, 'integration')
 			return {
 				args: (packageId) => ({
 					kind: 'integration',
@@ -475,6 +523,7 @@ const lockContract: Record<string, LockRow> = {
 					 VALUES ('mcp-exa', ?, 'exa', 'https://mcp.example.com/mcp', 1)`,
 				)
 				.run(ownerId)
+			await grantUse(env, ownerId, 'mcp-exa', 'integration')
 			return {
 				args: (packageId) => ({
 					kind: 'mcp_server',

@@ -28,7 +28,7 @@ export const repoEditFilesCapability = defineDomainCapability(
 	{
 		name: 'repoEditFiles',
 		contextRuns: 'allow',
-		orgPermission: 'package:write',
+		orgPermission: { targetlessOwner: 'package:write' },
 		description: [
 			'Edit an active repo session with write, replace, writeJson, delete or move. Same-path write/replace/writeJson edits compose in order. Use write for new or whole files when repoApplyPatch is brittle; it writes exact content, creates parent directories, and empty content clears the file. Content-changing edits cap the planned file at 10 MiB. Returns diff and changed per edit. Only the session overlay changes: repoCommit, repoRunChecks and repoPublishSession to publish. Use repoRebaseSession to merge published main; use packageGetGitRemote for full git (no branch, checkout or remote commands here).',
 			'Use `write` for whole-file replacements or for creating new files when a unified diff for `repoApplyPatch` would be brittle (for example, single-file job sources or generated package modules). A write replaces the file at `path` with `content` exactly, creates missing parent directories, and treats empty `content` as clearing the file. Each edit returns a per-file diff plus a `changed` flag.',

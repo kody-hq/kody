@@ -76,9 +76,10 @@ With Manage on the package, use `packageCollaboratorList`,
 `packageCollaboratorSet`, or `packageCollaboratorRemove` with `package_id`
 (saved UUID, `@owner/leaf`, or `leaf`). Set takes one selector: `team_slug`,
 `team_id`, `username`, `user_id`, or `everyone: true`, plus a preset or
-`permissions`. Nonmembers become outside collaborators. Owners already have full
-access. List returns org/team/member/outside grants; Remove takes `grant_id`.
-These calls use the same checks and audit as `accessGrant` / `accessRevoke`.
+`permissions`. Nonmembers become outside collaborators. Owners and Admins can
+receive explicit grants. List returns org/team/member/outside grants; Remove
+takes `grant_id`. These calls use the same checks and audit as `accessGrant` /
+`accessRevoke`.
 
 ## On the web
 
@@ -88,7 +89,8 @@ collaborator** by email or username and choose a preset. Copy the one-time
 invitation for the recipient to accept, or use **Pending invites → Revoke**.
 After acceptance, remove the outside collaborator under **Who has access**. To
 change an outside collaborator's preset, use `accessGrant` or
-`packageCollaboratorSet`. Owners already have full access and are not listed.
+`packageCollaboratorSet`. The list shows explicit grants, including those for
+Owners and Admins. Members without a direct grant are eligible for the picker.
 
 ## Access for one person
 

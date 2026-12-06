@@ -37,18 +37,24 @@ export async function loadPackageNeeds(input: {
 	orgId: string
 	packageId: string
 	request?: object | null
+	requireCompleteInventory?: boolean
 }) {
 	const saved = await getSavedPackageById(input.env.APP_DB, {
 		userId: input.orgId,
 		packageId: input.packageId,
 	})
-	if (!saved) return []
+	if (!saved) {
+		if (input.requireCompleteInventory)
+			throw new Error('Saved package credential inventory is unavailable.')
+		return []
+	}
 	return savedCredentialNeeds(
 		await loadPublishedCredentialNeeds({
 			env: input.env,
 			userId: saved.userId,
 			sourceId: saved.sourceId,
 			request: input.request,
+			requireCompleteInventory: input.requireCompleteInventory,
 		}),
 	)
 }

@@ -13,20 +13,15 @@ vi.mock('#worker/email/owner-email-reader.ts', () => ({
 	listOwnerEmailMessages: mocks.listOwnerEmailMessages,
 }))
 
+import { createEmailCapabilityTestDb } from '#worker/test-support/create-email-capability-db.ts'
+
 const { emailMessageListCapability } = await import('./email-message-list.ts')
 
-function createContext() {
+async function createContext() {
+	const { db } = await createEmailCapabilityTestDb({ userId: 'user-1' })
 	return {
 		env: {
-			APP_DB: {
-				prepare: () => ({
-					bind: () => ({
-						first: async () => ({
-							email_verified_at: '2026-01-01T00:00:00.000Z',
-						}),
-					}),
-				}),
-			} as unknown as D1Database,
+			APP_DB: db,
 		} as Env,
 		callerContext: createMcpCallerContext({
 			source: { kind: 'mcp-oauth' },
@@ -41,7 +36,7 @@ function createContext() {
 }
 
 test('emailMessageList scopes the read to the signed-in owner', async () => {
-	const context = createContext()
+	const context = await createContext()
 	mocks.listOwnerEmailMessages.mockResolvedValue([])
 	await emailMessageListCapability.handler(
 		{ classification: 'quarantined', limit: 10 },

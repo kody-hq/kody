@@ -1,6 +1,7 @@
 import type * as CloudflareWorkersModule from 'cloudflare:workers'
 import type * as CryptoModule from '#mcp/secrets/crypto.ts'
 import { DatabaseSync } from 'node:sqlite'
+import { grantCreatorAccess } from '#worker/orgs/creator-access.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -13,6 +14,7 @@ import { createOrganization } from '#worker/orgs/create-organization.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
+import { seedActivatedPermissionCoverage } from '#worker/test-support/activated-permission-coverage.ts'
 import {
 	createAuditTestDb,
 	createTestOrgAuditWriter,
@@ -109,6 +111,7 @@ async function setup() {
 			username,
 			createdAt: now,
 		})
+		await seedActivatedPermissionCoverage(db, person.stableUserId)
 	}
 	// Bea owns Acme; Ann is a member.
 	const created = await createOrganization(
@@ -126,6 +129,7 @@ async function setup() {
 		.prepare(`SELECT id FROM orgs WHERE slug = 'acme-signing'`)
 		.first<{ id: string }>()
 	const acmeId = ownerIdFromStored(acme!.id)
+	await seedActivatedPermissionCoverage(db, acmeId)
 	await db
 		.prepare(
 			`INSERT INTO org_memberships (org_id, user_id, role, created_at)
@@ -162,6 +166,15 @@ async function setup() {
 				acmeId,
 			)
 			.first<{ id: string }>()
+		await grantCreatorAccess({
+			env,
+			orgId: acmeId,
+			creatorUserId: people.bea.stableUserId,
+			resources: [
+				{ resourceType: 'credential', resourceId: row!.id, family: 'secret' },
+			],
+			audit: createTestOrgAuditWriter(),
+		})
 		return row!.id
 	}
 	const requestAs = (person: keyof typeof people, role: OrgRole) =>
@@ -328,20 +341,20 @@ test('a signing credential signs a JWT the same way secretJwtSign does', async (
 	).toBe(true)
 })
 
-test('HMAC refuses credentials without hosts; missing ids stay not-found', async () => {
+test('HMAC refuses credentials without hosts and denies Use on missing ids', async () => {
 	const t = await setup()
 	const actor = t.requestAs('bea', 'owner')
 	await expect(
 		t.sign({ actor, credentialId: 'missing-id' }),
-	).rejects.toBeInstanceOf(CredentialNotFoundError)
+	).rejects.toBeInstanceOf(AuthorizationError)
 	const noHosts = await t.storeCredential({
 		name: 'no-hosts',
 		value: hmacKey,
 		hosts: [],
 	})
-	await expect(t.sign({ actor, credentialId: noHosts })).rejects.toBeInstanceOf(
-		CredentialRequestRefusedError,
-	)
+	await expect(
+		t.sign({ actor: t.requestAs('bea', 'owner'), credentialId: noHosts }),
+	).rejects.toBeInstanceOf(CredentialRequestRefusedError)
 	const keyNoHosts = await t.storeCredential({
 		name: 'plain-key-no-hosts',
 		value: hmacKey,
@@ -349,7 +362,7 @@ test('HMAC refuses credentials without hosts; missing ids stay not-found', async
 		hosts: [],
 	})
 	await expect(
-		t.sign({ actor, credentialId: keyNoHosts }),
+		t.sign({ actor: t.requestAs('bea', 'owner'), credentialId: keyNoHosts }),
 	).rejects.toBeInstanceOf(CredentialRequestRefusedError)
 	expect(valueReads.count).toBe(0)
 })

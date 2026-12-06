@@ -434,11 +434,16 @@ test('an open-link visit session is checked as the profile and scopes that minte
 
 test('a member profile in the same org needs the app grant', async () => {
 	const t = await setup()
-	const me = {
-		...t.profilesCaller(memberId),
+	const me: ProfilesCaller = {
+		env: t.env,
+		request: deriveRequestContext({
+			user: { userId: memberId, username: 'member' },
+			source: { kind: 'mcp-oauth' },
+			orgBinding: { org: { id: teamId, slug: 'acme' }, role: 'member' },
+		}),
 		orgId: teamId,
-		holds: () => true,
-	} as ProfilesCaller
+		actor: { userId: memberId, profileId: null, isOwner: false },
+	}
 	const agent = await createProfile(me, {
 		name: 'agent',
 		grants: [useApp('pkg-board')],
@@ -533,6 +538,20 @@ test('appList lists apps in member orgs and apps shared from other orgs, narrowe
 		hidden: 0,
 		is_private: 1,
 	})
+	const personalOrg = ownerIdFromStored(`${outsiderId}`)
+	await t.env.APP_DB.batch([
+		t.env.APP_DB.prepare(
+			`INSERT INTO grants (
+			   id, org_id, resource_type, resource_id, subject_type, subject_id,
+			   created_by_user_id, created_at, updated_at
+			 ) VALUES ('creator-mine', ?, 'org', ?, 'user', ?, ?, ?, ?)`,
+		).bind(personalOrg, personalOrg, outsiderId, outsiderId, now, now),
+		...['package:read', 'app:read', 'app:execute'].map((permission) =>
+			t.env.APP_DB.prepare(
+				`INSERT INTO grant_permissions (grant_id, permission) VALUES ('creator-mine', ?)`,
+			).bind(permission),
+		),
+	])
 	const all = await t.listApps(outsiderId)
 	expect(all.next_cursor).toBeNull()
 	expect(all.apps).toMatchObject([

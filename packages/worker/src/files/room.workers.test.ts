@@ -22,6 +22,8 @@ import {
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
+import { grantCreatorAccess } from '#worker/orgs/creator-access.ts'
+import { orgAuditWriterForPerson } from '#worker/orgs/org-audit.ts'
 import type { AppEnv } from '#worker/env-schema.ts'
 import {
 	collaborationLimits,
@@ -29,10 +31,12 @@ import {
 	encodeCollaborationBytes,
 } from '#universal/file-collaboration.ts'
 beforeAll(async () => {
-	await applyD1Migrations(
-		env.APP_DB,
-		(env as Env & { TEST_MIGRATIONS: Array<D1Migration> }).TEST_MIGRATIONS,
-	)
+	const testEnv = env as Env & {
+		TEST_MIGRATIONS: Array<D1Migration>
+		TEST_AUDIT_MIGRATIONS: Array<D1Migration>
+	}
+	await applyD1Migrations(env.APP_DB, testEnv.TEST_MIGRATIONS)
+	await applyD1Migrations(env.AUDIT_DB, testEnv.TEST_AUDIT_MIGRATIONS)
 })
 async function fixture() {
 	const personId = personIdFromStored(`user_${crypto.randomUUID()}`),
@@ -66,6 +70,12 @@ async function fixture() {
 		author: name,
 		maxBytes: 1_000_000,
 		create: { name: 'Notes.md', mediaType: 'text/markdown' },
+	})
+	await grantCreatorAccess({
+		env,
+		orgId: ownerId,
+		creatorUserId: personId,
+		resources: [{ resourceType: 'file', resourceId: fileId }],
 	})
 	const stub = env.FILE_ROOM.get(
 		env.FILE_ROOM.idFromName(`${ownerId}:file:${fileId}:v1`),
@@ -488,6 +498,19 @@ test('external revisions retain their provider through default changes, range re
 			JSON.stringify([new URL(endpoint).host]),
 		)
 		.run()
+	await grantCreatorAccess({
+		env,
+		orgId: f.ownerId,
+		creatorUserId: f.personId,
+		resources: [
+			{
+				resourceType: 'credential',
+				resourceId: credentialId,
+				family: 'secret',
+			},
+		],
+		audit: orgAuditWriterForPerson(env, { userId: f.personId }),
+	})
 	const storeStub = env.FILE_STORE.get(
 		env.FILE_STORE.idFromName(fileStoreName(f.ownerId)),
 	)
@@ -686,6 +709,12 @@ test('binary replacements advance discussion revisions and reject CRDT byte repl
 		author: 'Fixture',
 		maxBytes: 1_000_000,
 		create: { name: 'image.png', mediaType: 'image/png', encoding: 'base64' },
+	})
+	await grantCreatorAccess({
+		env,
+		orgId: f.ownerId,
+		creatorUserId: f.personId,
+		resources: [{ resourceType: 'file', resourceId: imageId }],
 	})
 	const room = fileRoomRpc(env, f.ownerId, imageId)
 	// The room fixture's environment opt-in applies per instance.

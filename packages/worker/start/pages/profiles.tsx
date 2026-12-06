@@ -47,6 +47,7 @@ import {
 	visibleTreeIds,
 } from '#universal/profiles.ts'
 import { orgResourcePath } from '#universal/org-pages.ts'
+import { credentialPermissionLabel } from '#universal/credential-permission-levels.ts'
 import { routes } from '#universal/routes.ts'
 import {
 	getSquircleCss,
@@ -871,7 +872,7 @@ function GrantsList(props: {
 										>
 											{grant.permissions.map((permission) => (
 												<code key={permission} css={chipCss}>
-													{permission}
+													{credentialPermissionLabel(permission) ?? permission}
 												</code>
 											))}
 										</span>
@@ -1029,9 +1030,7 @@ function AddProfileGrantForm(props: {
 												})
 											}
 										/>
-										{permission === 'secret:read_local' ? (
-											'read locally'
-										) : (
+										{credentialPermissionLabel(permission) ?? (
 											<code>{permission}</code>
 										)}
 									</label>
@@ -1605,9 +1604,7 @@ function CreateProfilePanel(props: {
 													)
 												}
 											/>
-											{permission === 'secret:read_local' ? (
-												'read locally'
-											) : (
+											{credentialPermissionLabel(permission) ?? (
 												<code>{permission}</code>
 											)}
 										</label>

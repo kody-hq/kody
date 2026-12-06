@@ -9,6 +9,7 @@ import { AuthorizationError } from '#worker/authorization/authorize.ts'
 import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import { createAuditTestDb } from '#worker/test-support/create-audit-db.ts'
+import { seedActivatedPermissionCoverage } from '#worker/test-support/activated-permission-coverage.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import type { EmailMessageRecord } from './types.ts'
@@ -33,6 +34,23 @@ vi.mock('./owner-email-reader.ts', () => ({
 }))
 
 vi.mock('./repo.ts', () => ({
+	listEmailInboxesForUser: async () =>
+		[supportInbox, billingInbox].map((id) => ({
+			id,
+			name: id,
+			description: null,
+			enabled: true,
+			createdAt: '2026-04-20T10:00:00.000Z',
+			updatedAt: '2026-04-20T10:00:00.000Z',
+		})),
+	listEmailInboxAddressesForUser: async () =>
+		[supportInbox, billingInbox].map((inboxId) => ({
+			id: inboxId,
+			inboxId,
+			address: inboxId + '@example.com',
+			enabled: true,
+			createdAt: '2026-04-20T10:00:00.000Z',
+		})),
 	getEmailInboxById: async (input: { id: string }) => ({
 		id: input.id,
 		name: input.id === supportInbox ? 'support' : 'billing',
@@ -57,6 +75,8 @@ const { emailMessageGetCapability } =
 	await import('#mcp/capabilities/email/email-message-get.ts')
 const { emailMessageListCapability } =
 	await import('#mcp/capabilities/email/email-message-list.ts')
+const { emailInboxListCapability } =
+	await import('#mcp/capabilities/email/email-inbox-list.ts')
 const { emailMessageSearchCapability } =
 	await import('#mcp/capabilities/email/email-message-search.ts')
 const { deleteAccountEmailMessage, classifyAccountEmailMessage } =
@@ -76,6 +96,7 @@ async function setup() {
 	const ownerId = testStableUserIdFromEmail('owner@example.com')
 	const orgSlug = `u${ownerId.slice(0, 8)}`
 	await provisionPersonalOrg(db, { stableUserId: ownerId, username: orgSlug })
+	await seedActivatedPermissionCoverage(db, ownerId)
 	const memberId = testStableUserIdFromEmail('member@example.com')
 	const now = new Date().toISOString()
 	const grantId = crypto.randomUUID()
@@ -95,6 +116,26 @@ async function setup() {
 			)
 			.bind(grantId, permission)
 			.run()
+	}
+	for (const inboxId of [supportInbox, billingInbox]) {
+		const ownerGrantId = crypto.randomUUID()
+		await db
+			.prepare(
+				`INSERT INTO grants (
+					id, org_id, resource_type, resource_id, subject_type, subject_id,
+					preset, created_by_user_id, created_at, updated_at
+				) VALUES (?, ?, 'email', ?, 'user', ?, 'manage', ?, ?, ?)`,
+			)
+			.bind(ownerGrantId, ownerId, inboxId, ownerId, ownerId, now, now)
+			.run()
+		for (const permission of manage) {
+			await db
+				.prepare(
+					`INSERT INTO grant_permissions (grant_id, permission) VALUES (?, ?)`,
+				)
+				.bind(ownerGrantId, permission)
+				.run()
+		}
 	}
 	const env = { APP_DB: db, AUDIT_DB: createAuditTestDb() } as unknown as Env
 	function contextFor(userId: string, role: 'owner' | 'member') {
@@ -132,6 +173,7 @@ async function setup() {
 	return {
 		owner: contextFor(ownerId, 'owner'),
 		member: contextFor(memberId, 'member'),
+		ungranted: contextFor('no-inbox-grants', 'member'),
 	}
 }
 
@@ -274,7 +316,27 @@ test('emailMessageGet, emailMessageList and emailMessageSearch read only the inb
 	)
 
 	await emailMessageListCapability.handler({ limit: 10 }, owner)
-	expect(mocks.listOwnerEmailMessages).toHaveBeenLastCalledWith(
-		expect.objectContaining({ inboxId: null, inboxIds: null }),
-	)
+	const ownerCall = mocks.listOwnerEmailMessages.mock.lastCall?.[0] as {
+		inboxId: string | null
+		inboxIds: Array<string> | null
+	}
+	expect(ownerCall.inboxId).toBeNull()
+	expect(ownerCall.inboxIds).toEqual([supportInbox, billingInbox])
+})
+
+test('inbox lists expose only authorized inboxes and their addresses', async () => {
+	const { member, ungranted } = await setup()
+	const result = await emailInboxListCapability.handler({}, member)
+	expect(
+		result.inboxes.map(({ id, addresses }) => [
+			id,
+			addresses.map((a) => a.address),
+		]),
+	).toEqual([[supportInbox, [supportInbox + '@example.com']]])
+	await expect(
+		emailInboxListCapability.handler({}, ungranted),
+	).resolves.toEqual({ inboxes: [] })
+	await expect(
+		emailMessageListCapability.handler({ limit: 10 }, ungranted),
+	).resolves.toEqual({ messages: [] })
 })

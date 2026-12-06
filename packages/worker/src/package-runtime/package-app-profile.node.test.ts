@@ -26,6 +26,7 @@ import { getProfile, type ProfilesCaller } from '#worker/profiles/service.ts'
 import { loadProfileGrants, revokeProfileRow } from '#worker/profiles/store.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
+import { insertFixtureGrant } from '#worker/test-support/resource-grant-fixture.ts'
 import {
 	forgetPackageAppRunsAs,
 	loadPackageAppRunsAs,
@@ -435,6 +436,13 @@ test('grants come only from what the publisher holds live, and a gap names what 
 
 test('a concrete grant covers a capability surface check, so no org grant is added', async () => {
 	const t = await setup()
+	insertFixtureGrant(t.sqlite, {
+		orgId: t.orgId,
+		personId: t.owner,
+		resourceType: 'credential',
+		resourceId: 'cred_1',
+		permissions: ['secret:use'],
+	})
 	const ownerAccess = await loadPublisherAccess({
 		env: t.env,
 		orgId: t.orgId,
@@ -533,50 +541,6 @@ test('grant needs are kept per commit for the approved fingerprint', async () =>
 	expect(await load('commit-1')).toEqual(grants)
 	// A newer commit has no needs until its publish records them.
 	expect(await load('commit-2')).toBeNull()
-})
-
-test('persisted app authority restores old credential permissions', async () => {
-	const t = await setup()
-	await t.publishAs(t.owner)
-	t.sqlite
-		.prepare(
-			'UPDATE package_app_authority SET profile_grants_commit = ?, profile_grants_json = ? WHERE package_id = ?',
-		)
-		.run(
-			'compat',
-			JSON.stringify([
-				{
-					resourceType: 'credential',
-					resourceId: 'secret',
-					permissions: ['secret:read', 'secret:view'],
-				},
-				{
-					resourceType: 'credential',
-					resourceId: 'integration',
-					permissions: ['integration:view', 'integration:read'],
-				},
-			]),
-			t.scope.packageId,
-		)
-	expect(
-		await loadPackageAppProfileGrantNeeds({
-			db: t.db,
-			orgId: t.orgId,
-			packageId: t.scope.packageId,
-			commit: 'compat',
-		}),
-	).toEqual([
-		{
-			resourceType: 'credential',
-			resourceId: 'secret',
-			permissions: ['secret:read_local'],
-		},
-		{
-			resourceType: 'credential',
-			resourceId: 'integration',
-			permissions: ['integration:read'],
-		},
-	])
 })
 
 test('an approval applies only grants the publisher still holds live', async () => {
@@ -880,6 +844,13 @@ test('publishing a private app that calls a bound MCP server grants its connecti
 	consoleError.mockImplementation(() => {})
 	savedApp.hasApp = true
 	const serverId = `mcp_${crypto.randomUUID()}`
+	insertFixtureGrant(t.sqlite, {
+		orgId: t.orgId,
+		personId: t.owner,
+		resourceType: 'credential',
+		resourceId: serverId,
+		permissions: ['integration:use'],
+	})
 	capabilitySet.entries = [
 		{
 			kind: 'credential',

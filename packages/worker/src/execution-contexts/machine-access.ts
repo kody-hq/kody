@@ -6,6 +6,8 @@ import {
 	parseAllowedPackages,
 	stringifyAllowedPackages,
 } from '#worker/mcp/secrets/allowed-packages.ts'
+import { assertCanConfer } from '#worker/authorization/assert-can-confer.ts'
+import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { softDeleteGrant, upsertGrant } from '#worker/orgs/access-writes.ts'
 import { orgAuditWriterFromCaller } from '#worker/orgs/org-audit.ts'
 import { getSavedPackageByIdInAnyOrg } from '#worker/package-registry/repo.ts'
@@ -260,10 +262,7 @@ async function loadMachineAccessContext(
 	scope: MachineAccessScope,
 ) {
 	const { row, access } = await loadVisibleContext(caller, ref)
-	const role = caller.request.membership?.role
-	const manages =
-		!scope.withoutManageAccess &&
-		(canManageContext(access) || role === 'owner' || role === 'admin')
+	const manages = !scope.withoutManageAccess && canManageContext(access)
 	if (!manages && !access.granted) {
 		throw new ExecutionContextError({
 			status: 403,
@@ -275,7 +274,7 @@ async function loadMachineAccessContext(
 }
 
 /**
- * The operator, Manage holders and org owners see every grant. Anyone else
+ * The operator and Manage holders see every grant. Anyone else
  * who can see the context sees only the grants on their own profiles.
  */
 export async function listMachineAccess(
@@ -386,6 +385,17 @@ export async function grantMachineAccess(
 			ifParentLacks: 'Give the parent profile this machine access first.',
 		})
 	} else {
+		const actor = { env: caller.env, request: caller.request }
+		const manageProof = await assertCanConfer(
+			actor,
+			{
+				type: 'execution_context',
+				id: row.id,
+				orgId: ownerIdFromStored(caller.orgId),
+			},
+			['execution_context:manage_access'],
+			'current',
+		)
 		await upsertGrant({
 			db,
 			orgId: caller.orgId,
@@ -396,6 +406,7 @@ export async function grantMachineAccess(
 			permissions: [machineCapabilityUsePermission],
 			createdByUserId: caller.userId,
 			audit: orgAuditWriterFromCaller(caller.env, caller.callerContext),
+			authority: { actor, proofs: [manageProof] },
 		})
 	}
 	await recordContextAudit(caller, row.id, 'machine_access_granted', {
@@ -444,7 +455,7 @@ export async function revokeMachineAccess(
 			profile_acting_user_id: string | null
 		}>()
 	// A person takes back what they gave their own profile; everything else
-	// needs the operator, Manage, or an org owner.
+	// needs the operator or Manage.
 	if (!grant || (!manages && grant.profile_acting_user_id !== caller.userId)) {
 		throw new ExecutionContextError({
 			status: 404,
@@ -452,11 +463,27 @@ export async function revokeMachineAccess(
 			message: `${row.name} has no machine access grant with that id in this org.`,
 		})
 	}
+	const actor = { env: caller.env, request: caller.request }
+	const proofs = manages
+		? [
+				await assertCanConfer(
+					actor,
+					{
+						type: 'execution_context',
+						id: row.id,
+						orgId: ownerIdFromStored(caller.orgId),
+					},
+					['execution_context:manage_access'],
+					'current',
+				),
+			]
+		: []
 	await softDeleteGrant({
 		db,
 		orgId: caller.orgId,
 		grantId,
 		audit: orgAuditWriterFromCaller(caller.env, caller.callerContext),
+		authority: { actor, proofs },
 	})
 	await recordContextAudit(caller, row.id, 'machine_access_revoked', {
 		capability: grant.name,
@@ -507,6 +534,16 @@ export async function setMachineAccessPackages(
 			message: `Only ${row.name}'s operator can choose which packages use its machine access.`,
 		})
 	}
+	await assertCanConfer(
+		{ env: caller.env, request: caller.request },
+		{
+			type: 'execution_context',
+			id: row.id,
+			orgId: ownerIdFromStored(caller.orgId),
+		},
+		['execution_context:manage_access'],
+		'current',
+	)
 	const db = caller.env.APP_DB
 	const capability = await db
 		.prepare(

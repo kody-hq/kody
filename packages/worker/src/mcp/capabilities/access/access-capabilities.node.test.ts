@@ -1,3 +1,5 @@
+import { upsertGrant } from '#worker/orgs/access-writes.ts'
+import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { compileAccessForRequest } from '#worker/authorization/access-compile.ts'
@@ -10,7 +12,11 @@ import {
 	type RequestSource,
 } from '#worker/request-context/request-context.ts'
 import { silenceExpectedConsoleErrors } from '#worker/test-support/console-spies.ts'
-import { createAuditTestDb } from '#worker/test-support/create-audit-db.ts'
+import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
+import {
+	createAuditTestDb,
+	createTestOrgAuditWriter,
+} from '#worker/test-support/create-audit-db.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import { ensureUsersTestSchema } from '#worker/users-test-schema.ts'
@@ -35,9 +41,16 @@ import {
 	teamMemberRemoveCapability,
 } from './teams.ts'
 
-async function createDb() {
+async function createDb(input?: { allMigrations: boolean }) {
 	const sqlite = new DatabaseSync(':memory:')
 	const db = createD1FromSqlite(sqlite)
+	if (input?.allMigrations) {
+		applyAllMigrations(
+			sqlite,
+			new URL('../../../../migrations/', import.meta.url),
+		)
+		return db
+	}
 	await ensureOrgsTestSchema(db)
 	await ensureUsersTestSchema({ db })
 	return db
@@ -92,6 +105,27 @@ function capabilityContext(input: {
 	}
 }
 
+async function seedAuthority(
+	db: D1Database,
+	orgId: string,
+	userId: string,
+	resourceType: 'org' | 'package',
+	resourceId: string,
+	permissions: ReadonlyArray<OrgPermission>,
+) {
+	await upsertGrant({
+		db,
+		orgId,
+		resourceType,
+		resourceId,
+		subject: { type: 'user', id: userId },
+		preset: null,
+		permissions,
+		createdByUserId: userId,
+		audit: createTestOrgAuditWriter(),
+	})
+}
+
 test('package use grants compile only read and execute access', async () => {
 	const db = await createDb()
 	const ownerId = testStableUserIdFromEmail('owner@example.com')
@@ -111,6 +145,11 @@ test('package use grants compile only read and execute access', async () => {
 	)
 	const guestId = testStableUserIdFromEmail('guest@example.com')
 	const packageId = crypto.randomUUID()
+	await seedAuthority(db, created.org.id, ownerId, 'package', packageId, [
+		'package:manage_access',
+		'package:read',
+		'package:execute',
+	])
 	await accessGrantCapability.handler(
 		{
 			resource_type: 'package',
@@ -151,6 +190,116 @@ test('package use grants compile only read and execute access', async () => {
 	).toBe(true)
 	expect(compiled.orgPermissions.has('package:write')).toBe(false)
 })
+
+test.each([
+	{
+		label: 'Owner with a grant',
+		role: 'owner',
+		holdings: ['package:manage_access', 'package:read'],
+		allowed: true,
+	},
+	{
+		label: 'Admin with a grant',
+		role: 'admin',
+		holdings: ['package:manage_access', 'package:read'],
+		allowed: true,
+	},
+	{
+		label: 'Admin without a grant',
+		role: 'admin',
+		holdings: [],
+		allowed: false,
+	},
+	{
+		label: 'Member with a grant',
+		role: 'member',
+		holdings: ['package:manage_access', 'package:read'],
+		allowed: true,
+	},
+	{
+		label: 'Member with only Modify',
+		role: 'member',
+		holdings: ['package:manage_access'],
+		allowed: false,
+	},
+	{
+		label: 'outside collaborator with a grant',
+		role: null,
+		holdings: ['package:manage_access', 'package:read'],
+		allowed: true,
+	},
+] as const)(
+	'accessGrant caps $label to their actual holdings',
+	async ({ role, holdings, allowed }) => {
+		const db = await createDb()
+		const orgId = 'org-matrix'
+		const personId = testStableUserIdFromEmail('actor@example.com')
+		const recipientId = testStableUserIdFromEmail('recipient@example.com')
+		const now = new Date().toISOString()
+		await db
+			.prepare(
+				`CREATE TABLE saved_packages (
+					id TEXT, user_id TEXT, name TEXT, kody_id TEXT, description TEXT,
+					tags_json TEXT, search_text TEXT, source_id TEXT, has_app INTEGER,
+					has_skills INTEGER, hidden INTEGER, is_private INTEGER,
+					is_internet_visible INTEGER, locked_at TEXT, codemods_opted_out_at TEXT,
+					created_at TEXT, updated_at TEXT, deleted_at TEXT
+				)`,
+			)
+			.run()
+		await db
+			.prepare(`INSERT INTO orgs (id, slug, created_at, updated_at)
+		VALUES (?, 'matrix', ?, ?)`)
+			.bind(orgId, now, now)
+			.run()
+		if (role) {
+			await db
+				.prepare(`INSERT INTO org_memberships (org_id, user_id, role, created_at)
+			VALUES (?, ?, ?, ?)`)
+				.bind(orgId, personId, role, now)
+				.run()
+		}
+		if (holdings.length)
+			await seedAuthority(
+				db,
+				orgId,
+				personId,
+				'package',
+				'pkg-matrix',
+				holdings,
+			)
+		const ctx = capabilityContext({
+			db,
+			userId: personId,
+			email: 'actor@example.com',
+			username: 'actor',
+			org: { id: orgId, slug: 'matrix', role },
+		})
+		const grant = (subjectId: string, permission: OrgPermission) =>
+			accessGrantCapability.handler(
+				{
+					resource_type: 'package',
+					resource_id: 'pkg-matrix',
+					subject_type: 'user',
+					subject_id: subjectId,
+					permissions: [permission],
+				},
+				ctx,
+			)
+		if (allowed) {
+			await expect(grant(recipientId, 'package:read')).resolves.toMatchObject({
+				grant: { subject_id: recipientId, permissions: ['package:read'] },
+			})
+		} else {
+			await expect(grant(recipientId, 'package:read')).rejects.toThrow(
+				/Missing package:/,
+			)
+		}
+		await expect(grant(personId, 'package:write')).rejects.toThrow(
+			/Missing package:/,
+		)
+	},
+)
 
 test('teamCreate refuses the personal organization', async () => {
 	const db = await createDb()
@@ -306,7 +455,7 @@ test('inviteCreate prompt names the org and inviteAccept writes membership', asy
 })
 
 test('orgMemberList returns live members and requires member:read', async () => {
-	const db = await createDb()
+	const db = await createDb({ allMigrations: true })
 	await ensureUsersTestSchema({ db, columns: ['avatar_key'] })
 	const ownerId = testStableUserIdFromEmail('lister@example.com')
 	const guestId = testStableUserIdFromEmail('listed@example.com')
@@ -355,10 +504,14 @@ test('orgMemberList returns live members and requires member:read', async () => 
 		}),
 	)
 	expect(
-		listed.members.map((member) => [member.username, member.role]),
+		listed.members.map((member) => [
+			member.username,
+			member.role,
+			member.credential_count,
+		]),
 	).toEqual([
-		['lister', 'owner'],
-		['listed', 'member'],
+		['lister', 'owner', 0],
+		['listed', 'member', 0],
 	])
 
 	await expect(
@@ -460,6 +613,10 @@ test('orgCreate surfaces the free-org cap instead of Access change failed', asyn
 test('orgCreate rejects reserved and malformed slugs with the shared validation', async () => {
 	const db = await createDb()
 	const creatorId = testStableUserIdFromEmail('creator@example.com')
+	await provisionPersonalOrg(db, {
+		stableUserId: creatorId,
+		username: 'creator',
+	})
 	const ctx = capabilityContext({
 		db,
 		userId: creatorId,
@@ -478,7 +635,8 @@ test('orgCreate rejects reserved and malformed slugs with the shared validation'
 		orgCreateCapability.handler({ slug: '-bad-' }, ctx),
 	).rejects.toThrow(/3 to 32 characters/)
 	const orgs = await db
-		.prepare(`SELECT COUNT(*) AS n FROM orgs`)
+		.prepare(`SELECT COUNT(*) AS n FROM orgs WHERE id != ?`)
+		.bind(creatorId)
 		.first<{ n: number }>()
 	expect(orgs?.n).toBe(0)
 })
@@ -518,11 +676,15 @@ test('org grants that hand out Owner-held permissions require an Owner', async (
 			resource_id: org.id,
 			subject_type: 'user',
 			subject_id: delegateId,
-			permissions: ['member:read', 'member:write'],
+			permissions: ['member:read', 'member:write', 'team:read'],
 		},
 		owner,
 	)
-	expect(delegated.grant.permissions).toEqual(['member:read', 'member:write'])
+	expect(delegated.grant.permissions).toEqual([
+		'member:read',
+		'member:write',
+		'team:read',
+	])
 
 	const delegate = capabilityContext({
 		db,
@@ -763,6 +925,11 @@ test('org grants carry read-only resource permissions but refuse writes outside 
 		org: { ...org, role: 'owner' },
 	})
 	const memberId = testStableUserIdFromEmail('reader@example.com')
+	await seedAuthority(db, org.id, ownerId, 'org', org.id, [
+		'job:read',
+		'app:read',
+		'package:read',
+	])
 	const granted = await accessGrantCapability.handler(
 		{
 			resource_type: 'org',
@@ -906,6 +1073,11 @@ test('teamDelete soft-deletes, keeps grants inert, and frees the slug', async ()
 		owner,
 	)
 	const packageId = crypto.randomUUID()
+	await seedAuthority(db, org.id, ownerId, 'package', packageId, [
+		'package:manage_access',
+		'package:read',
+		'package:execute',
+	])
 	await accessGrantCapability.handler(
 		{
 			resource_type: 'package',

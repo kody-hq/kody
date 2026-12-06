@@ -9,6 +9,7 @@ import type { AppEnv } from '#worker/env-schema.ts'
 type HealthEnv = {
 	APP_COMMIT_SHA: AppEnv['APP_COMMIT_SHA']
 	APP_DEPLOY_INFO: AppEnv['APP_DEPLOY_INFO']
+	CF_VERSION_METADATA?: { id: string }
 }
 
 export function createHealthHandler(appEnv: HealthEnv) {
@@ -28,7 +29,15 @@ export function createHealthHandler(appEnv: HealthEnv) {
 				},
 			})
 		}
-		return Response.json(report, { headers })
+		return Response.json(
+			{
+				...report,
+				...(appEnv.CF_VERSION_METADATA && {
+					versionId: appEnv.CF_VERSION_METADATA.id,
+				}),
+			},
+			{ headers },
+		)
 	}
 }
 

@@ -76,6 +76,10 @@ test('local CapabilityProxy package stamp does not skip secret:use / integration
 		createdAt: now,
 	})
 	await db
+		.prepare('DELETE FROM unified_permission_coverage WHERE org_id = ?')
+		.bind(ownerId)
+		.run()
+	await db
 		.prepare(
 			`INSERT INTO org_memberships (org_id, user_id, role, created_at)
 			 VALUES (?, ?, 'member', ?)`,

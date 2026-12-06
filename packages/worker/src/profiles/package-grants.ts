@@ -1,10 +1,15 @@
 import { McpCallerError } from '#mcp/caller-error.ts'
 import {
+	rethrowConferConflict,
+	type conferBatchGuard,
+} from '#worker/authorization/assert-can-confer.ts'
+import {
 	type GrantPreset,
 	permissionsForGrantPreset,
 } from '@kody-internal/shared/grant-presets.ts'
 import {
-	readStoredOrgPermissions,
+	canonicalOrgPermission,
+	storedOrgPermission,
 	type OrgPermission,
 } from '@kody-internal/shared/org-permissions.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
@@ -73,6 +78,7 @@ export async function grantResourceToProfile(input: {
 	preset: GrantPreset | null
 	permissions: ReadonlyArray<OrgPermission>
 	ifParentLacks: string
+	guard?: ReturnType<typeof conferBatchGuard>
 }): Promise<{ grantId: string; profileName: string }> {
 	const { env, request, resource } = input
 	const permissions = [...new Set(input.permissions)]
@@ -170,10 +176,13 @@ export async function grantResourceToProfile(input: {
 				.prepare(
 					`INSERT INTO grant_permissions (grant_id, permission) VALUES (?, ?)`,
 				)
-				.bind(grantId, permission),
+				.bind(grantId, storedOrgPermission(permission)),
 		),
 	]
-	await db.batch(statements)
+	const { guard } = input
+	await db
+		.batch(guard ? [...guard.before, ...statements, guard.after] : statements)
+		.catch(rethrowConferConflict)
 	return { grantId, profileName: self.name }
 }
 
@@ -264,10 +273,9 @@ export async function listPackageProfileGrants(input: {
 			}
 			byGrant.set(row.grant_id, grant)
 		}
-		for (const permission of readStoredOrgPermissions([row.permission])) {
-			if (!grant.permissions.includes(permission))
-				grant.permissions.push(permission)
-		}
+		const permission = canonicalOrgPermission(row.permission)
+		if (!grant.permissions.includes(permission))
+			grant.permissions.push(permission)
 	}
 	const grants = [...byGrant.values()]
 	const inactive = await inactiveProfileChains(input.db, {

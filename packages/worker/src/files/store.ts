@@ -75,6 +75,7 @@ export type FileStoreRpc = Pick<
 	| 'releaseCollaboration'
 	| 'manage'
 	| 'list'
+	| 'permissionBackfillInventoryPage'
 	| 'metadata'
 	| 'read'
 	| 'write'
@@ -416,6 +417,50 @@ export class FileStore extends DurableObject<Env> {
 			)
 			.map(publicMetadata)
 			.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+	}
+
+	async permissionBackfillInventoryPage(
+		ownerId: OwnerId,
+		after: string | null,
+		limit: number,
+	) {
+		if (!Number.isInteger(limit) || limit < 1 || limit > 100)
+			throw new Error(
+				'File inventory page size must be an integer from 1 to 100.',
+			)
+		const owner = await this.ctx.storage.get<string>('owner')
+		if (owner && owner !== ownerId)
+			throw new Error('File storage owner mismatch.')
+		if (!owner) return { resources: [], nextCursor: null }
+		const rows = (await this.ctx.storage.get('catalog-sql-v1'))
+			? this.ctx.storage.sql
+					.exec<{ data: string }>(
+						'SELECT data FROM file_catalog WHERE id > ? ORDER BY id LIMIT ?',
+						after ?? '',
+						limit + 1,
+					)
+					.toArray()
+					.map((row) => JSON.parse(row.data) as StoredFile)
+			: [
+					...(
+						await this.ctx.storage.list<StoredFile>({
+							prefix: 'file:',
+							startAfter: after ? `file:${after}` : undefined,
+							limit: limit + 1,
+						})
+					).values(),
+				]
+		const page = rows.slice(0, limit)
+		return {
+			resources: page
+				.filter((file) => file.revisionId !== null)
+				.map((file) => ({
+					id: file.id,
+					creator: file.createdBy ?? null,
+					createdAt: file.createdAt,
+				})),
+			nextCursor: rows.length > limit ? (page.at(-1)?.id ?? null) : null,
+		}
 	}
 	async metadata(ownerId: OwnerId, fileId: string) {
 		await this.scope(ownerId)

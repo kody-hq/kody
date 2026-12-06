@@ -12,9 +12,12 @@ import {
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
 import type { OrgRole } from '@kody-internal/shared/request-context.ts'
 import { expect, test } from 'vitest'
+import { mintApiToken } from '#worker/api-tokens/service.ts'
 import { findCredentialIdsByLegacyName } from '#worker/credentials/credential-ids.ts'
 import { listPersonalCredentialCandidates } from '#worker/credentials/personal-credentials.ts'
 import { createOrganization } from '#worker/orgs/create-organization.ts'
+import { softDeleteGrant, upsertGrant } from '#worker/orgs/access-writes.ts'
+import { grantCreatorAccess } from '#worker/orgs/creator-access.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import {
@@ -116,6 +119,38 @@ async function setup() {
 	}
 	const annToken = await secretOf('ann', 'annToken')
 	const cyToken = await secretOf('cy', 'cyToken')
+	const give = (
+		username: Person,
+		resourceId: string,
+		family: 'secret' | 'integration',
+		permissions: Array<OrgPermission>,
+		expiresAt?: string,
+	) =>
+		upsertGrant({
+			db,
+			orgId: personalOrgId(personIdFromStored(ids[username])),
+			resourceType: 'credential',
+			resourceId,
+			family,
+			subject: { type: 'user', id: ids[username] },
+			preset: null,
+			permissions,
+			expiresAt,
+			createdByUserId: ids[username],
+			audit: createTestOrgAuditWriter(),
+		})
+	for (const [username, resourceId] of [
+		['ann', annToken],
+		['cy', cyToken],
+	] as const) {
+		await grantCreatorAccess({
+			env,
+			orgId: personalOrgId(personIdFromStored(ids[username])),
+			creatorUserId: ids[username],
+			audit: createTestOrgAuditWriter(),
+			resources: [{ resourceType: 'credential', resourceId, family: 'secret' }],
+		})
+	}
 	const as = (
 		username: Person,
 		org: { id: OwnerId; slug: string; role: OrgRole | null },
@@ -168,6 +203,7 @@ async function setup() {
 		personal,
 		acmeAs,
 		audits,
+		give,
 	}
 }
 
@@ -246,7 +282,7 @@ test("nobody grants, revokes, or lists someone else's personal credential, whate
 	).resolves.toMatchObject({ grants: [{ credential_id: t.annToken }] })
 })
 
-test('a token needs Write on the credential family to change grants, and lists only families it can read', async () => {
+test('a scoped caller needs Write and Use to grant, and lists only families it can read', async () => {
 	const t = await setup()
 	const readOnly = t.as('ann', t.acmeAs('member'), [
 		'secret:read',
@@ -263,12 +299,21 @@ test('a token needs Write on the credential family to change grants, and lists o
 			{ credential_id: t.annToken },
 			t.as('ann', t.acmeAs('member'), ['secret:write']),
 		),
+	).rejects.toMatchObject({
+		code: 'credential_scope',
+		permission: 'secret:use',
+	})
+	await expect(
+		grant(
+			{ credential_id: t.annToken },
+			t.as('ann', t.acmeAs('member'), ['secret:write', 'secret:use']),
+		),
 	).resolves.toMatchObject({ created: true })
 	await expect(list({}, readOnly)).resolves.toMatchObject({
 		grants: [{ credential_id: t.annToken }],
 	})
 	await expect(
-		list({}, t.as('ann', t.acmeAs('member'), ['integration:read'])),
+		list({}, t.as('ann', t.acmeAs('member'), ['integration:view'])),
 	).resolves.toEqual({ grants: [] })
 	await expect(
 		revoke({ credential_id: t.annToken }, readOnly),
@@ -307,6 +352,201 @@ test('revoke removes the grant at once and audits it; a lost membership shows th
 	await expect(list({}, annHome)).resolves.toEqual({ grants: [] })
 })
 
+test.each([
+	['owner', ['secret:write', 'secret:use'], true],
+	['owner', [], false],
+	['admin', ['secret:write', 'secret:use'], true],
+	['admin', [], false],
+	['member', ['secret:write', 'secret:use'], true],
+	['member', ['secret:manage_access'], false],
+	['member', ['secret:write', 'secret:manage_access'], false],
+] as const)(
+	'personal-org %s with %j can grant: %s',
+	async (role, permissions, allowed) => {
+		const t = await setup()
+		await t.db
+			.prepare(
+				'UPDATE org_memberships SET role = ? WHERE org_id = ? AND user_id = ?',
+			)
+			.bind(role, t.personal('ann').id, t.ids.ann)
+			.run()
+		const args = { credential_id: t.annToken }
+		const held = await t.give('ann', t.annToken, 'secret', [
+			'secret:write',
+			'secret:use',
+		])
+		const revoke = () =>
+			softDeleteGrant({
+				db: t.db,
+				orgId: t.personal('ann').id,
+				grantId: held.id,
+				audit: createTestOrgAuditWriter(),
+			})
+		await revoke()
+		if (permissions.length)
+			await t.give('ann', t.annToken, 'secret', [...permissions])
+		const attempt = grant(args, t.as('ann', t.acmeAs('member')))
+		if (allowed) await expect(attempt).resolves.toMatchObject({ created: true })
+		else await expect(attempt).rejects.toThrow(/Missing secret:(write|use)/)
+		expect(await t.audits('credential.personal_org_granted')).toHaveLength(
+			allowed ? 1 : 0,
+		)
+		expect(
+			await t.db
+				.prepare('SELECT credential_id FROM credential_org_grants')
+				.all()
+				.then(({ results }) => results),
+		).toHaveLength(allowed ? 1 : 0)
+	},
+)
+
+test.each(['owner', 'admin', 'member'] as const)(
+	'a personal-org %s cannot make finite Use permanent',
+	async (role) => {
+		const t = await setup()
+		await t.db
+			.prepare(
+				'UPDATE org_memberships SET role = ? WHERE org_id = ? AND user_id = ?',
+			)
+			.bind(role, t.personal('ann').id, t.ids.ann)
+			.run()
+		await t.give(
+			'ann',
+			t.annToken,
+			'secret',
+			['secret:write', 'secret:use'],
+			new Date(Date.now() + 60_000).toISOString(),
+		)
+		await expect(
+			grant({ credential_id: t.annToken }, t.as('ann', t.acmeAs('member'))),
+		).rejects.toThrow(/cannot confer secret:use for longer/)
+		expect(await t.audits('credential.personal_org_granted')).toEqual([])
+		expect(
+			await t.db
+				.prepare('SELECT credential_id FROM credential_org_grants')
+				.first(),
+		).toBeNull()
+	},
+)
+
+test.each([false, true])(
+	'a profile cannot grant beyond narrowed holdings (finite: %s)',
+	async (finite) => {
+		const t = await setup()
+		const home = t.personal('ann')
+		const caller = t.as('ann', home)
+		await t.db
+			.prepare(`INSERT INTO profiles
+		(id, org_id, acting_user_id, name, depth, created_by_user_id, created_at, updated_at, expires_at)
+		VALUES ('limited-profile', ?, ?, 'limited', 1, ?, ?, ?, ?)`)
+			.bind(
+				home.id,
+				t.ids.ann,
+				t.ids.ann,
+				now,
+				now,
+				finite ? new Date(Date.now() + 3600_000).toISOString() : null,
+			)
+			.run()
+		await t.db.batch([
+			t.db
+				.prepare(`INSERT INTO grants
+			(id, org_id, resource_type, resource_id, subject_type, subject_id, created_by_user_id, created_at, updated_at)
+			VALUES ('profile-grant', ?, 'credential', ?, 'profile', 'limited-profile', ?, ?, ?)`)
+				.bind(home.id, t.annToken, t.ids.ann, now, now),
+			t.db.prepare(
+				"INSERT INTO grant_permissions (grant_id, permission) VALUES ('profile-grant', 'secret:write')",
+			),
+			...(finite
+				? [
+						t.db.prepare(
+							"INSERT INTO grant_permissions (grant_id, permission) VALUES ('profile-grant', 'secret:use')",
+						),
+					]
+				: []),
+		])
+		const request = caller.callerContext.request!
+		caller.callerContext.request = {
+			...request,
+			credential: { ...request.credential, profileId: 'limited-profile' },
+		}
+		const attempt = grant(
+			{ org: 'quillworks-co', credential_id: t.annToken },
+			caller,
+		)
+		if (finite)
+			await expect(attempt).rejects.toThrow(/cannot outlive this profile/)
+		else
+			await expect(attempt).rejects.toMatchObject({
+				code: 'profile_grant',
+				permission: 'secret:use',
+			})
+		expect(await t.audits('credential.personal_org_granted')).toEqual([])
+		expect(
+			await t.db
+				.prepare('SELECT credential_id FROM credential_org_grants')
+				.first(),
+		).toBeNull()
+	},
+)
+
+test('an API token cannot create a permanent grant even with Write and Use scopes', async () => {
+	const t = await setup()
+	const caller = t.as('ann', t.acmeAs('member'), ['secret:write', 'secret:use'])
+	const token = await mintApiToken({
+		db: t.db,
+		userId: t.ids.ann,
+		orgId: t.acmeId,
+		name: 'delegation fixture',
+		scopes: ['secret:write', 'secret:use'],
+		idleTtlSeconds: 3600,
+		maxLifetimeSeconds: 86400,
+		createdVia: 'api',
+	})
+	const request = caller.callerContext.request!
+	caller.callerContext.request = {
+		...request,
+		credential: { ...request.credential, kind: 'api-token', id: token.id },
+	}
+	await expect(grant({ credential_id: t.annToken }, caller)).rejects.toThrow(
+		/cannot outlive this API token/,
+	)
+	expect(await t.audits('credential.personal_org_granted')).toEqual([])
+	expect(
+		await t.db
+			.prepare('SELECT credential_id FROM credential_org_grants')
+			.first(),
+	).toBeNull()
+})
+
+test('revoked authority at the batch boundary leaves neither a grant nor an audit', async () => {
+	const t = await setup()
+	const held = await t.give('ann', t.annToken, 'secret', [
+		'secret:write',
+		'secret:use',
+	])
+	const batch = t.db.batch.bind(t.db)
+	t.db.batch = async (statements) => {
+		t.db.batch = batch
+		await softDeleteGrant({
+			db: t.db,
+			orgId: t.personal('ann').id,
+			grantId: held.id,
+			audit: createTestOrgAuditWriter(),
+		})
+		return batch(statements)
+	}
+	await expect(
+		grant({ credential_id: t.annToken }, t.as('ann', t.acmeAs('member'))),
+	).rejects.toThrow(/Access changed before the write/)
+	expect(await t.audits('credential.personal_org_granted')).toEqual([])
+	expect(
+		await t.db
+			.prepare('SELECT credential_id FROM credential_org_grants')
+			.first(),
+	).toBeNull()
+})
+
 test('a grant or revoke that a concurrent call already made reports false and audits nothing', async () => {
 	const t = await setup()
 	const annInAcme = t.as('ann', t.acmeAs('member'))
@@ -339,6 +579,10 @@ test('a disabled MCP server lists its grant inactive, and its grant needs integr
 		)
 		.bind(annPersonalOrg)
 		.run()
+	await t.give('ann', 'ann-mcp', 'integration', [
+		'integration:write',
+		'integration:use',
+	])
 	const annInAcme = t.as('ann', t.acmeAs('member'))
 	await expect(
 		grant(

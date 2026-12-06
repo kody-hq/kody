@@ -101,12 +101,13 @@ export async function loadOverviewRunHistory(input: {
 	env: Env
 	userId: OwnerId
 	now?: Date
+	excludeTargetless?: boolean
 }): Promise<OverviewRunHistory> {
 	const now = input.now ?? new Date()
 	const since = activitySummarySince(now)
 	const [summary, charts] = await Promise.all([
-		summarizeRunRecords({ env: input.env, userId: input.userId, since }),
-		loadWorkspaceRunCharts({ env: input.env, userId: input.userId, now }),
+		summarizeRunRecords({ ...input, since }),
+		loadWorkspaceRunCharts({ ...input, now }),
 	])
 	const chartTotals = overviewExecutionTotals(charts)
 	return {
@@ -125,11 +126,16 @@ export async function loadOverviewRunHistory(input: {
 export async function loadOverviewRecentRuns(input: {
 	env: Env
 	userId: OwnerId
+	excludeTargetless?: boolean
 }): Promise<Array<AccountActivityRunListItem>> {
 	const page = await listRunRecords({
 		env: input.env,
 		userId: input.userId,
-		filter: { since: activitySummarySince(new Date()), errorTriage: 'all' },
+		filter: {
+			since: activitySummarySince(new Date()),
+			errorTriage: 'all',
+			excludeTargetless: input.excludeTargetless,
+		},
 		limit: overviewRecentRunsLimit,
 	})
 	return page.runs.slice(0, overviewRecentRunsLimit).map(toActivityRunListItem)

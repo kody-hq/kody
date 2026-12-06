@@ -22,6 +22,7 @@ async function seedCredentials(page: Page, email: string, runId: number) {
 		allowedHosts: ['api.example.com'],
 	})
 	const org = `(SELECT personal_org_id FROM users WHERE email = '${email}')`
+	const person = `(SELECT stable_user_id FROM users WHERE email = '${email}')`
 	const bucket = `(SELECT id FROM secret_buckets WHERE user_id = ${org} AND scope = 'user' AND binding_key = '')`
 	const now = new Date().toISOString()
 	const rows = Array.from({ length: 30 }, (_, index) => {
@@ -29,7 +30,18 @@ async function seedCredentials(page: Page, email: string, runId: number) {
 		return `('dl-${runId}-${n}', ${bucket}, 'aa_FILLER_${n}', '', 'x', '["api.example.com"]', '[]', '${now}', '${now}', 'null', 'null', 'secret')`
 	})
 	executeE2eD1Command(
-		`INSERT INTO secret_entries (id, bucket_id, name, description, encrypted_value, allowed_hosts, allowed_packages, created_at, updated_at, inject_json, source_json, kind) VALUES ${rows.join(', ')}`,
+		`INSERT INTO secret_entries (id, bucket_id, name, description, encrypted_value, allowed_hosts, allowed_packages, created_at, updated_at, inject_json, source_json, kind) VALUES ${rows.join(', ')};
+INSERT INTO grants (
+	id, org_id, resource_type, resource_id, subject_type, subject_id,
+	created_by_user_id, origin, created_at, updated_at
+)
+SELECT 'grant-' || id, ${org}, 'credential', id, 'user', ${person}, ${person},
+	'created', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+FROM secret_entries WHERE bucket_id = ${bucket} AND id LIKE 'dl-${runId}-%';
+INSERT INTO grant_permissions (grant_id, permission)
+SELECT 'grant-' || id, 'secret:view'
+FROM secret_entries WHERE bucket_id = ${bucket} AND id LIKE 'dl-${runId}-%';
+UPDATE orgs SET access_epoch = access_epoch + 1 WHERE id = ${org};`,
 	)
 }
 

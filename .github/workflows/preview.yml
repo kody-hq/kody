@@ -8,6 +8,16 @@ run-name: >-
   }}
 
 on:
+  workflow_call:
+    outputs:
+      rehearsed_sha:
+        description: Commit verified by the isolated fleet canaries
+        value: ${{ jobs.deploy.outputs.rehearsed_sha }}
+    inputs:
+      fleet_rehearsal_sha:
+        description: Exact validated commit for the isolated deployment canaries
+        required: true
+        type: string
   pull_request:
     branches:
       - main
@@ -54,7 +64,9 @@ concurrency:
   group: >-
     preview-${{ github.event.pull_request.number || format('{0}-{1}',
     inputs.target, inputs.target == 'pr' && inputs.pr_number ||
-    inputs.preview_name || github.ref_name) }}
+    inputs.preview_name || (inputs.fleet_rehearsal_sha != '' &&
+    format('fleet-{0}-{1}', github.run_id, github.run_attempt)) ||
+    github.ref_name) }}
   cancel-in-progress: true
 
 jobs:
@@ -65,12 +77,15 @@ jobs:
     # cleanup (150s budget). Raised from 15 so a healthy origin/platform/runtime
     # is not cancelled mid API healthcheck (#3495).
     timeout-minutes: 25
+    outputs:
+      rehearsed_sha: ${{ steps.fleet_canaries.outputs.rehearsed_sha }}
     # Do not set `environment:` here. A per-PR GitHub Environment auto-creates
     # `preview-<n>` (or `preview-<run_id>`) entries that pile up in Settings;
     # the preview URL is posted as a PR comment instead. Cleanup still deletes
     # any leftover `preview-*` Environment on PR close.
     if: >-
-      (github.event_name == 'pull_request' &&
+      inputs.fleet_rehearsal_sha != '' || (github.event_name == 'pull_request'
+      &&
         github.event.action != 'closed' &&
         github.event.pull_request.state == 'open' &&
         github.event.pull_request.head.repo.fork == false &&
@@ -86,6 +101,7 @@ jobs:
       - name: 📦 Checkout
         uses: actions/checkout@v6.0.2
         with:
+          ref: ${{ inputs.fleet_rehearsal_sha || github.sha }}
           # Full history so rename-aware d1_migrations rewrite can recover the
           # pre-renumber SQL blob for sha256 matching (#2776 / Devin).
           fetch-depth: 0
@@ -102,7 +118,7 @@ jobs:
       - name: 🧾 Collect deploy info
         id: deploy_info
         env:
-          DEPLOY_COMMIT_SHA: ${{ github.sha }}
+          DEPLOY_COMMIT_SHA: ${{ inputs.fleet_rehearsal_sha || github.sha }}
           DEPLOY_ENVIRONMENT: preview
           DEPLOY_PR_NUMBER:
             ${{ github.event.pull_request.number || inputs.pr_number }}
@@ -121,9 +137,12 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           REF_NAME: ${{ github.ref_name }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
-          INPUT_TARGET: ${{ inputs.target }}
+          INPUT_TARGET:
+            ${{ inputs.fleet_rehearsal_sha != '' && 'branch' || inputs.target }}
           INPUT_PR_NUMBER: ${{ inputs.pr_number }}
-          INPUT_PREVIEW_NAME: ${{ inputs.preview_name }}
+          INPUT_PREVIEW_NAME:
+            ${{ inputs.fleet_rehearsal_sha != '' && format('fleet-{0}-{1}',
+            github.run_id, github.run_attempt) || inputs.preview_name }}
         run: |
           set -euo pipefail
           APP_NAME="kody"
@@ -374,7 +393,7 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_ENV: preview
-          DEPLOY_COMMIT_SHA: ${{ github.sha }}
+          DEPLOY_COMMIT_SHA: ${{ inputs.fleet_rehearsal_sha || github.sha }}
           APP_WORKER_NAME: ${{ steps.names.outputs.worker_name }}
         run: |
           set -euo pipefail
@@ -388,7 +407,7 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_ENV: preview
-          DEPLOY_COMMIT_SHA: ${{ github.sha }}
+          DEPLOY_COMMIT_SHA: ${{ inputs.fleet_rehearsal_sha || github.sha }}
           APP_WORKER_NAME: ${{ steps.names.outputs.worker_name }}
         run: |
           set -euo pipefail
@@ -402,7 +421,7 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_ENV: preview
-          DEPLOY_COMMIT_SHA: ${{ github.sha }}
+          DEPLOY_COMMIT_SHA: ${{ inputs.fleet_rehearsal_sha || github.sha }}
           APP_WORKER_NAME: ${{ steps.names.outputs.worker_name }}
           WRANGLER_CONFIG:
             ${{ steps.jobs_resources.outputs.jobs_wrangler_bootstrap_config }}
@@ -430,7 +449,7 @@ jobs:
           WRANGLER_CONFIG:
             ${{ steps.platform_config.outputs.platform_bootstrap_wrangler_config
             }}
-          DEPLOY_COMMIT_SHA: ${{ github.sha }}
+          DEPLOY_COMMIT_SHA: ${{ inputs.fleet_rehearsal_sha || github.sha }}
         run: |
           set -euo pipefail
           npm run deploy -- --name "$PLATFORM_WORKER_NAME" --config "$WRANGLER_CONFIG" --var "APP_COMMIT_SHA:${DEPLOY_COMMIT_SHA}"
@@ -445,7 +464,7 @@ jobs:
             ${{ steps.runtime_config.outputs.runtime_worker_name }}
           WRANGLER_CONFIG:
             ${{ steps.runtime_config.outputs.runtime_wrangler_config }}
-          DEPLOY_COMMIT_SHA: ${{ github.sha }}
+          DEPLOY_COMMIT_SHA: ${{ inputs.fleet_rehearsal_sha || github.sha }}
         run: |
           set -euo pipefail
           echo "worker_name=$RUNTIME_WORKER_NAME" >> "$GITHUB_OUTPUT"
@@ -497,7 +516,7 @@ jobs:
             ${{ steps.platform_config.outputs.platform_worker_name }}
           WRANGLER_CONFIG:
             ${{ steps.platform_config.outputs.platform_wrangler_config }}
-          DEPLOY_COMMIT_SHA: ${{ github.sha }}
+          DEPLOY_COMMIT_SHA: ${{ inputs.fleet_rehearsal_sha || github.sha }}
         run: |
           set -euo pipefail
           echo "worker_name=$PLATFORM_WORKER_NAME" >> "$GITHUB_OUTPUT"
@@ -549,7 +568,7 @@ jobs:
           WRANGLER_CONFIG: ${{ steps.resources.outputs.wrangler_config }}
           ORIGIN_DEPLOY_MODE: ${{ steps.resources.outputs.origin_deploy_mode }}
           ORIGIN_ENTRY: ${{ steps.resources.outputs.origin_entry }}
-          DEPLOY_COMMIT_SHA: ${{ github.sha }}
+          DEPLOY_COMMIT_SHA: ${{ inputs.fleet_rehearsal_sha || github.sha }}
           APP_DEPLOY_INFO: ${{ steps.deploy_info.outputs.app_deploy_info }}
         run: |
           set -euo pipefail
@@ -602,7 +621,7 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_ENV: preview
-          DEPLOY_COMMIT_SHA: ${{ github.sha }}
+          DEPLOY_COMMIT_SHA: ${{ inputs.fleet_rehearsal_sha || github.sha }}
           APP_WORKER_NAME: ${{ steps.names.outputs.worker_name }}
           WRANGLER_CONFIG:
             ${{ steps.jobs_resources.outputs.jobs_wrangler_config }}
@@ -618,7 +637,7 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_ENV: preview
-          DEPLOY_COMMIT_SHA: ${{ github.sha }}
+          DEPLOY_COMMIT_SHA: ${{ inputs.fleet_rehearsal_sha || github.sha }}
           APP_WORKER_NAME: ${{ steps.names.outputs.worker_name }}
           REPO_SESSION_BLOBS_BUCKET:
             ${{ steps.resources.outputs.repo_session_blobs_bucket_name }}
@@ -760,7 +779,7 @@ jobs:
           SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
           SENTRY_ORG: ${{ vars.SENTRY_ORG }}
           SENTRY_PROJECT: ${{ vars.SENTRY_PROJECT }}
-          APP_COMMIT_SHA: ${{ github.sha }}
+          APP_COMMIT_SHA: ${{ inputs.fleet_rehearsal_sha || github.sha }}
           # Preview deploy already succeeded; keep sourcemap upstream blips
           # visible via ::warning:: / step summary instead of failing the job.
           SENTRY_UPLOAD_SOFT_FAIL: '1'
@@ -833,7 +852,7 @@ jobs:
         shell: bash
         env:
           PREVIEW_URL: ${{ steps.deploy_preview.outputs.url }}
-          EXPECTED_COMMIT_SHA: ${{ github.sha }}
+          EXPECTED_COMMIT_SHA: ${{ inputs.fleet_rehearsal_sha || github.sha }}
         run: |
           set -euo pipefail
 
@@ -891,7 +910,7 @@ jobs:
         shell: bash
         env:
           PLATFORM_URL: ${{ steps.deploy_platform.outputs.url }}
-          EXPECTED_COMMIT_SHA: ${{ github.sha }}
+          EXPECTED_COMMIT_SHA: ${{ inputs.fleet_rehearsal_sha || github.sha }}
         run: |
           set -euo pipefail
 
@@ -933,7 +952,7 @@ jobs:
         shell: bash
         env:
           RUNTIME_URL: ${{ steps.deploy_runtime.outputs.url }}
-          EXPECTED_COMMIT_SHA: ${{ github.sha }}
+          EXPECTED_COMMIT_SHA: ${{ inputs.fleet_rehearsal_sha || github.sha }}
         run: |
           set -euo pipefail
 
@@ -982,7 +1001,7 @@ jobs:
         shell: bash
         env:
           API_URL: ${{ steps.deploy_api.outputs.url }}
-          EXPECTED_COMMIT_SHA: ${{ github.sha }}
+          EXPECTED_COMMIT_SHA: ${{ inputs.fleet_rehearsal_sha || github.sha }}
           CORE_HEALTHY: ${{ steps.preview_healthy.outputs.ok }}
         run: |
           set -euo pipefail
@@ -1232,6 +1251,27 @@ jobs:
                 });
               });
             }
+
+      - name: Verify isolated fleet canaries
+        id: fleet_canaries
+        if: inputs.fleet_rehearsal_sha != ''
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_ENV: preview
+          WRANGLER_CONFIG: ${{ steps.resources.outputs.wrangler_config }}
+          WORKER_NAME: ${{ steps.names.outputs.worker_name }}
+          PREVIEW_URL: ${{ steps.deploy_preview.outputs.url }}
+          EXPECTED_COMMIT_SHA: ${{ inputs.fleet_rehearsal_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$WORKER_NAME" =~ ^kody-branch-fleet-[0-9]+-[0-9]+$ ]]
+          export FLEET_REHEARSAL_PASSWORD="$(openssl rand -hex 24)"
+          echo "::add-mask::$FLEET_REHEARSAL_PASSWORD"
+          node tools/seed-test-data.ts --remote --config "$WRANGLER_CONFIG" --no-admin \
+            --email fleet-canary@example.com --username fleet-canary --password "$FLEET_REHEARSAL_PASSWORD"
+          node tools/ci/rehearse-worker-fleet.ts "$WORKER_NAME" "$PREVIEW_URL" "$EXPECTED_COMMIT_SHA"
+          echo "rehearsed_sha=$EXPECTED_COMMIT_SHA" >> "$GITHUB_OUTPUT"
 
       # Last, so a failed install (preview-seed:first-party-packages) leaves
       # the healthy preview, its summary and its PR comment in place.

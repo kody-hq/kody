@@ -1,5 +1,6 @@
 import { normalizeProviderKey } from '@kody-internal/shared/url-hosts.ts'
 import { oauthAppToSetupPrefill } from '#worker/integrations/service.ts'
+import { findIntegrationCredentialId } from '#worker/integrations/credentials.ts'
 import {
 	listPinnedConnectableApps,
 	loadOwnPinnedConnection,
@@ -16,7 +17,8 @@ import { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import {
 	AuthorizationError,
-	authorizeOrgWide,
+	authorize,
+	listScopeIncludes,
 	loadResourceListScope,
 } from '#worker/authorization/authorize.ts'
 import { joinAppUrl } from '#worker/app-base-url.ts'
@@ -88,6 +90,7 @@ export async function loadConnectOauthLoaderData(
 		appSlug?: string
 		platformSlug?: string
 		mode?: string
+		search?: Array<[string, string]>
 	},
 	authenticatedUser?: Awaited<ReturnType<typeof readAuthenticatedAppUser>>,
 ): Promise<ConnectOauthLoaderData> {
@@ -122,11 +125,42 @@ export async function loadConnectOauthLoaderData(
 		: null
 	let canWriteShared = false
 	if (orgApps && !personal) {
-		try {
-			await authorizeOrgWide(targetInput, 'integration:write')
-			canWriteShared = true
-		} catch (error) {
-			if (!(error instanceof AuthorizationError)) throw error
+		const writeScope = await loadResourceListScope(
+			targetInput,
+			'integration:write',
+			'credential',
+		)
+		const app = orgApps.apps.find(
+			(app) => app.slug === (appSlug || providerKey),
+		)
+		const connectionId = providerKey
+			? await findIntegrationCredentialId({
+					env,
+					userId: orgApps.orgId,
+					name: providerKey,
+				})
+			: null
+		canWriteShared =
+			writeScope.kind === 'all' ||
+			(connectionId != null
+				? listScopeIncludes(writeScope, connectionId)
+				: app != null && listScopeIncludes(writeScope, app.credentialId))
+		if (
+			!canWriteShared &&
+			!connectionId &&
+			!appSlug &&
+			providerKey &&
+			!orgApps.apps.some(
+				(app) => app.slug === providerKey || app.provider === providerKey,
+			) &&
+			new URLSearchParams(input.search).get('tokenUrl')?.trim()
+		) {
+			try {
+				await authorize(targetInput, 'integration:create')
+				canWriteShared = true
+			} catch (error) {
+				if (!(error instanceof AuthorizationError)) throw error
+			}
 		}
 	}
 	const intent = decideConnectIntent({
@@ -198,7 +232,7 @@ export async function loadConnectOauthLoaderData(
 		if (input.provider) return base
 		const listScope = await loadResourceListScope(
 			{ env, request: user.request },
-			'integration:read',
+			'integration:view',
 			'credential',
 		)
 		return {

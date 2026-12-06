@@ -8,6 +8,7 @@ import {
 import { afterEach, expect, test, vi } from 'vitest'
 import { expandSecretPlaceholders } from '#mcp/fetch-gateway.ts'
 import { saveSecret } from '#mcp/secrets/service.ts'
+import { grantCreatorAccess } from '#worker/orgs/creator-access.ts'
 import { resolveCredential } from '#worker/credentials/resolve-credential.ts'
 import * as featureFlags from '#worker/feature-flags/service.ts'
 import { resolvePackageApprovalRequest } from '#worker/package-capabilities/approval-requests-repo.ts'
@@ -24,7 +25,10 @@ import {
 } from '#worker/package-registry/repo.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
-import { createAuditTestDb } from '#worker/test-support/create-audit-db.ts'
+import {
+	createAuditTestDb,
+	createTestOrgAuditWriter,
+} from '#worker/test-support/create-audit-db.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
@@ -68,6 +72,10 @@ async function setup() {
 		createdAt: now,
 	})
 	const orgId: OwnerId = personalOrgId(personId)
+	await db
+		.prepare('DELETE FROM unified_permission_coverage WHERE org_id = ?')
+		.bind(orgId)
+		.run()
 	await saveSecret({
 		env,
 		userId: orgId,
@@ -76,15 +84,24 @@ async function setup() {
 		value: keyValue,
 		audit: null,
 	})
-	await db
+	const key = await db
 		.prepare(
 			`UPDATE secret_entries SET allowed_hosts = ?
 			WHERE name = 'RESEND' AND bucket_id IN (
 				SELECT id FROM secret_buckets WHERE user_id = ? AND scope = 'user'
-			)`,
+			) RETURNING id`,
 		)
 		.bind(JSON.stringify(['api.resend.com']), orgId)
-		.run()
+		.first<{ id: string }>()
+	await grantCreatorAccess({
+		env,
+		orgId,
+		creatorUserId: stableUserId,
+		resources: [
+			{ resourceType: 'credential', resourceId: key!.id, family: 'secret' },
+		],
+		audit: createTestOrgAuditWriter(),
+	})
 	const packageId = crypto.randomUUID()
 	await insertSavedPackage(
 		db,

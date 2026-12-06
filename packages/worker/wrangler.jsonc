@@ -301,6 +301,12 @@
 					"class_name": "DynamicCallableWorkflow",
 					"script_name": "kody-runtime",
 				},
+				{
+					"binding": "UNIFIED_PERMISSION_BACKFILL",
+					"name": "kody-runtime-permission-backfill",
+					"class_name": "UnifiedPermissionBackfillWorkflow",
+					"script_name": "kody-runtime",
+				},
 			],
 			// Package runtime Worker (ADR 0016): runtime-owned requests are
 			// forwarded wholesale over this service binding (see
@@ -1016,6 +1022,12 @@
 					"class_name": "DynamicCallableWorkflow",
 					"script_name": "kody-runtime",
 				},
+				{
+					"binding": "UNIFIED_PERMISSION_BACKFILL",
+					"name": "kody-runtime-preview-permission-backfill",
+					"class_name": "UnifiedPermissionBackfillWorkflow",
+					"script_name": "kody-runtime",
+				},
 			],
 			// Preview deploys generate per-PR worker names; the deploy config
 			// generator rewrites "kody-runtime" service/script references to the
@@ -1528,6 +1540,11 @@
 					"binding": "DYNAMIC_CALLABLE_WORKFLOWS",
 					"name": "kody-test-dynamic-callable-workflows",
 					"class_name": "DynamicCallableWorkflow",
+				},
+				{
+					"binding": "UNIFIED_PERMISSION_BACKFILL",
+					"name": "kody-test-permission-backfill",
+					"class_name": "UnifiedPermissionBackfillWorkflow",
 				},
 			],
 			"assets": {

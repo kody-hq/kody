@@ -4,6 +4,7 @@ import {
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test } from 'vitest'
+import { orgPermissions } from '@kody-internal/shared/org-permissions.ts'
 import {
 	loadOrgMemberCreation,
 	updateOrgMemberCreation,
@@ -17,6 +18,7 @@ import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.t
 import {
 	bumpAccessEpochStatement,
 	compileAccessForRequest,
+	withoutUnifiedPermissionLegacyFloor,
 } from './access-compile.ts'
 
 async function createDb() {
@@ -36,7 +38,7 @@ async function seedOwner(db: D1Database, email: string) {
 	return { userId, username }
 }
 
-test('owner compile returns every permission without reading grants', async () => {
+test('owner compiles org authority and the managed resource floor without grants', async () => {
 	const db = await createDb()
 	const { userId, username } = await seedOwner(db, 'owner@example.com')
 	const request = deriveRequestContext({
@@ -50,11 +52,85 @@ test('owner compile returns every permission without reading grants', async () =
 			role: 'owner',
 		},
 	})
-	const compiled = await compileAccessForRequest({ db, request })
+	const compiled = await withoutUnifiedPermissionLegacyFloor(() =>
+		compileAccessForRequest({ db, request }),
+	)
 	expect(compiled.isOwner).toBe(true)
+	expect(compiled.orgPermissions.has('org:delete')).toBe(true)
 	expect(compiled.orgPermissions.has('package:write')).toBe(true)
+	expect(compiled.orgPermissions.has('secret:read')).toBe(false)
 	expect(compiled.resourcePermissions.size).toBe(0)
 })
+
+test.each(['owner', 'admin'] as const)(
+	'%s keeps legacy credential permissions until activation and the package and job floor afterward',
+	async (role) => {
+		const db = await createDb()
+		const { userId, username } = await seedOwner(db, 'legacy-owner@example.com')
+		await db
+			.prepare('DELETE FROM unified_permission_coverage WHERE org_id = ?')
+			.bind(userId)
+			.run()
+		const request = deriveRequestContext({
+			user: { userId: personIdFromStored(userId), username },
+			source: { kind: 'session' },
+			orgBinding: {
+				org: { id: ownerIdFromStored(userId), slug: username },
+				role,
+			},
+		})
+		function expectFloor(
+			access: Awaited<ReturnType<typeof compileAccessForRequest>>,
+		) {
+			for (const permission of [
+				'package:read',
+				'package:write',
+				'job:read',
+				'job:write',
+				'org:write',
+			] as const)
+				expect(access.orgPermissions.has(permission)).toBe(true)
+			for (const permission of [
+				'secret:view',
+				'secret:use',
+				'secret:read',
+				'integration:view',
+				'integration:use',
+				'machine_capability:use',
+			] as const)
+				expect(access.orgPermissions.has(permission)).toBe(false)
+		}
+		const access = await compileAccessForRequest({ db, request })
+		const legacyCredentialPermissions = orgPermissions.filter(
+			(permission) =>
+				permission.startsWith('secret:') ||
+				permission.startsWith('integration:'),
+		)
+		expect(access.legacyPrivilegedFloor).toBe(true)
+		expect(
+			[...access.orgPermissions]
+				.filter(
+					(permission) =>
+						permission.startsWith('secret:') ||
+						permission.startsWith('integration:'),
+				)
+				.sort(),
+		).toEqual([...legacyCredentialPermissions].sort())
+		expect(access.orgPermissions.has('file:read')).toBe(true)
+		const strict = await withoutUnifiedPermissionLegacyFloor(() =>
+			compileAccessForRequest({ db, request }),
+		)
+		expectFloor(strict)
+		await db
+			.prepare('INSERT INTO unified_permission_coverage VALUES (?, ?2, 0, ?2)')
+			.bind(userId, '2026-12-01T00:00:00.000Z')
+			.run()
+		const activated = await compileAccessForRequest({ db, request })
+		expectFloor(activated)
+		expect(activated.legacyPrivilegedFloor).toBeUndefined()
+		expect(activated.orgPermissions.has('file:read')).toBe(false)
+	},
+)
 
 test('a Use grant on a package plus the ad-hoc rule grants org:execute', async () => {
 	const db = await createDb()

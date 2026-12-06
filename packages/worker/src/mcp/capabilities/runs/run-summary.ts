@@ -1,4 +1,7 @@
-import { authorizeOrgWide } from '#worker/authorization/authorize.ts'
+import {
+	authorizeRunHistory,
+	computeEffectivePermissions,
+} from '#worker/authorization/authorize.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -50,14 +53,16 @@ export const runSummaryCapability = defineDomainCapability(
 		outputSchema: runRecordSummarySchema,
 		async handler(args, ctx) {
 			requireMcpUser(ctx.callerContext)
-			await authorizeOrgWide(
-				{ env: ctx.env, request: requireMcpRequest(ctx.callerContext) },
-				'job:read',
-			)
+			const effective = await computeEffectivePermissions({
+				env: ctx.env,
+				request: requireMcpRequest(ctx.callerContext),
+			})
+			const { includeTargetless } = authorizeRunHistory(effective, 'job:read')
 			const summary = await summarizeRunRecords({
 				env: ctx.env,
 				userId: ownerIdFromCaller(ctx.callerContext),
 				since: args.since ?? null,
+				excludeTargetless: !includeTargetless,
 			})
 			return formatRunRecordSummary(summary)
 		},

@@ -3,9 +3,15 @@ import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { auditDatabaseFromEnv } from '#worker/audit-log.ts'
 import { AuthorizationError } from '#worker/authorization/authorize.ts'
+import { AuthorizationUnavailableError } from '#worker/authorization/authorization-unavailable.ts'
 import { IntegrationPackageAccessDeniedError } from '#worker/integrations/package-access.ts'
 import { McpServerPackageAccessDeniedError } from '#worker/mcp-client/package-access.ts'
-import { logOrgAuditEvent } from '#worker/orgs/org-audit.ts'
+import {
+	logOrgAuditEvent,
+	orgAuditEventStatement,
+} from '#worker/orgs/org-audit.ts'
+import { enablementIdOf } from '#worker/request-context/request-context.ts'
+import { recordServerTiming } from '#worker/request-context.ts'
 import { IntegrationHostNotAllowedError } from '#mcp/execute-modules/integration-host-allowlist.ts'
 import { SecretHostNotApprovedError } from '#mcp/secrets/errors.ts'
 import { PackageSecretAccessDeniedError } from '#mcp/secrets/package-access.ts'
@@ -48,7 +54,7 @@ export type CredentialResolutionOutcome =
 
 export function credentialResolutionOutcomeForError(
 	error: unknown,
-): CredentialResolutionOutcome {
+): Exclude<CredentialResolutionOutcome, { result: 'success' }> {
 	if (error instanceof AuthorizationError) {
 		return { result: 'denied', reason: error.code }
 	}
@@ -83,55 +89,96 @@ function actorKind(actor: RequestContext | null) {
 	return actor.actor ? 'person' : 'automation'
 }
 
-/**
- * One `org_audit_events` row per credential resolution, written after the
- * response path via `waitUntil`. The row names the credential and who asked,
- * never its value. A failed write is logged and reported, never thrown.
- */
-export function scheduleCredentialResolutionAudit(input: {
+type ResolutionAudit = {
 	env: Env
 	orgId: OwnerId
 	actor: RequestContext | null
 	packageStamp: PackageStamp | null | undefined
-	subject: CredentialAuditSubject
-	outcome: CredentialResolutionOutcome
 	/** Run-level details (who viewed an app that used its owner's credential). */
 	details?: Record<string, string | null>
-}) {
-	const db = auditDatabaseFromEnv(input.env)
-	// `undefined` is the generic-test opt-out (see `auditDatabaseFromEnv`).
-	if (db === undefined) return
-	const { subject, outcome } = input
+}
+
+function resolutionAuditEvent(
+	input: ResolutionAudit,
+	subject: CredentialAuditSubject,
+	outcome: CredentialResolutionOutcome,
+) {
 	const request = input.actor
-	const event = {
+	const enablementId = enablementIdOf(request)
+	return {
 		orgId: input.orgId,
 		action: credentialResolveAuditAction,
 		resourceType: subject.resourceType,
 		resourceId: subject.credentialId,
 		result: outcome.result,
+		actorUserId: request?.actor?.userId ?? null,
+		actorUsername: request?.actor?.username ?? null,
+		credentialKind: request?.credential.kind ?? null,
+		credentialId: request?.credential.id ?? null,
+		details: {
+			use: subject.use,
+			name: subject.name,
+			actorKind: actorKind(request),
+			ownerKind: 'org',
+			packageStampKind: input.packageStamp?.kind ?? 'none',
+			packageId: input.packageStamp?.packageId ?? null,
+			...(outcome.result === 'success' ? {} : { reason: outcome.reason }),
+			...input.details,
+			...subject.details,
+			...(enablementId ? { enablementId } : {}),
+		},
 	}
+}
+
+export async function recordSuccessfulCredentialResolution(
+	input: ResolutionAudit,
+	subjects: ReadonlyArray<CredentialAuditSubject>,
+) {
+	const firstSubject = subjects[0]
+	if (!firstSubject) return
+	const db = auditDatabaseFromEnv(input.env)
+	if (db === undefined) return
+	try {
+		if (!db) throw new Error('AUDIT_DB binding is not configured.')
+		const results = await recordServerTiming('credential-use-audit', () =>
+			db.batch(
+				subjects.map((subject) =>
+					orgAuditEventStatement({
+						db,
+						...resolutionAuditEvent(input, subject, { result: 'success' }),
+					}),
+				),
+			),
+		)
+		if (
+			results.length !== subjects.length ||
+			results.some((result) => result.meta.changes !== 1)
+		)
+			throw new Error('Credential use audit write failed.')
+	} catch (cause) {
+		reportOrgAuditWriteFailure(
+			'Failed to record credential resolution audit event:',
+			resolutionAuditEvent(input, firstSubject, { result: 'success' }),
+			cause,
+		)
+		throw new AuthorizationUnavailableError()
+	}
+}
+
+export function scheduleCredentialResolutionAudit(
+	input: ResolutionAudit & {
+		subject: CredentialAuditSubject
+		outcome: Exclude<CredentialResolutionOutcome, { result: 'success' }>
+	},
+) {
+	const db = auditDatabaseFromEnv(input.env)
+	// `undefined` is the generic-test opt-out (see `auditDatabaseFromEnv`).
+	if (db === undefined) return
+	const event = resolutionAuditEvent(input, input.subject, input.outcome)
 	waitUntil(
 		(async () => {
 			if (!db) throw new Error('AUDIT_DB binding is not configured.')
-			await logOrgAuditEvent({
-				db,
-				...event,
-				actorUserId: request?.actor?.userId ?? null,
-				actorUsername: request?.actor?.username ?? null,
-				credentialKind: request?.credential.kind ?? null,
-				credentialId: request?.credential.id ?? null,
-				details: {
-					use: subject.use,
-					name: subject.name,
-					actorKind: actorKind(request),
-					ownerKind: 'org',
-					packageStampKind: input.packageStamp?.kind ?? 'none',
-					packageId: input.packageStamp?.packageId ?? null,
-					...(outcome.result === 'success' ? {} : { reason: outcome.reason }),
-					...input.details,
-					...subject.details,
-				},
-			})
+			await logOrgAuditEvent({ db, ...event })
 		})().catch((error: unknown) => {
 			reportOrgAuditWriteFailure(
 				'Failed to record credential resolution audit event:',

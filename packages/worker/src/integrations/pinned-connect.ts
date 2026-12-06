@@ -266,11 +266,23 @@ export async function savePinnedConnection(input: {
 			appOwnerId: target.orgId,
 			appSlug: target.app.slug,
 		})) ?? target.connectionName
-	const existing = await getJoinedIntegrationByName({
-		db,
-		userId: target.personalOrgId,
-		name,
-	})
+	const detached = await db
+		.prepare(`SELECT account_label, description, created_at FROM user_integrations
+			WHERE user_id = ? AND name = ? AND app_slug = ? AND app_owner_id IS NULL
+				AND connected_at IS NULL AND deleted_at IS NULL`)
+		.bind(target.personalOrgId, name, target.app.slug)
+		.first<{
+			account_label: string | null
+			description: string
+			created_at: string
+		}>()
+	const existing = detached
+		? null
+		: await getJoinedIntegrationByName({
+				db,
+				userId: target.personalOrgId,
+				name,
+			})
 	if (
 		existing &&
 		!(
@@ -300,13 +312,15 @@ export async function savePinnedConnection(input: {
 			name,
 			app_slug: target.app.slug,
 			platform_app_slug: null,
-			account_label: existing?.connection.accountLabel ?? null,
-			description: existing?.connection.description ?? '',
+			account_label:
+				existing?.connection.accountLabel ?? detached?.account_label ?? null,
+			description:
+				existing?.connection.description ?? detached?.description ?? '',
 			scopes_json: JSON.stringify(input.scopes),
 			required_hosts_json: JSON.stringify(allowedHosts),
 			connected_at: existing?.connection.connectedAt ?? null,
 			token_refreshed_at: existing?.connection.tokenRefreshedAt ?? null,
-			created_at: existing?.connection.createdAt ?? now,
+			created_at: existing?.connection.createdAt ?? detached?.created_at ?? now,
 			updated_at: now,
 		},
 	})
@@ -327,7 +341,7 @@ export async function savePinnedConnection(input: {
 	})
 	if (!saved) throw new Error('Failed to save the OAuth connection.')
 	const credentialId = saved.connection.credentialId
-	if (!existing) {
+	if (!existing && !detached) {
 		await recordOrgAuditEvent(audit, {
 			orgId: target.personalOrgId,
 			action: 'credential.created',
@@ -360,7 +374,7 @@ export async function savePinnedConnection(input: {
 		await wipePinnedConnections({
 			env: input.env,
 			connections: orphaned.filter((row) => row.credentialId === credentialId),
-			reason: 'member_left',
+			reason: 'connect_cancelled',
 			audit,
 		})
 		throw error

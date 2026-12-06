@@ -4,6 +4,7 @@ import {
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
+import { createFixtureGrantDb } from '#worker/test-support/resource-grant-fixture.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 
 const mockModule = vi.hoisted(() => ({
@@ -37,7 +38,15 @@ function createCtx(userId = 'user-1') {
 		actorUserId: userId,
 	})
 	return {
-		env: { APP_DB: {} } as Env,
+		env: {
+			APP_DB: createFixtureGrantDb({
+				orgId: userId,
+				personId: userId,
+				resourceType: 'package',
+				resourceId: 'pkg-1',
+				permissions: ['package:delete'],
+			}),
+		} as Env,
 		callerContext: createMcpCallerContext({
 			source: { kind: 'mcp-oauth' },
 			baseUrl: 'https://heykody.dev',
@@ -101,7 +110,7 @@ test('packageDelete requires the owner-typed package name before deleting', asyn
 	})
 	expect(mockModule.deleteSavedPackageProjection).toHaveBeenCalledWith({
 		audit: null,
-		env: expect.objectContaining({ APP_DB: {} }),
+		env: expect.objectContaining({ APP_DB: expect.anything() }),
 		userId: ownerIdFromStored('user-1'),
 		actorUserId: 'user-1',
 		packageId: 'pkg-1',

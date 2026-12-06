@@ -4,9 +4,10 @@ import {
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { env } from 'cloudflare:workers'
 import { afterEach, expect, test, vi } from 'vitest'
-import { saveSecret, setSecretAllowedHosts } from '#mcp/secrets/service.ts'
+import { setSecretAllowedHosts } from '#mcp/secrets/service.ts'
 import { ensureCreditWalletTestSchema } from '#worker/billing/test-schema.ts'
 import { ensurePersonalOrg } from '#worker/orgs/provision.ts'
+import { markFixtureOrgPreCutover } from '#worker/test-support/fixture-org-cutover.ts'
 import { seedPackageAppPublisherProfile } from '#worker/test-support/package-app-publisher-profile.ts'
 import { silenceIncidentalRuntimeWarnings } from '#worker/test-support/incidental-runtime-warnings.ts'
 import {
@@ -30,6 +31,7 @@ import {
 	pathsCarrying,
 	foreignA,
 	runAttack,
+	saveCreatorSecret,
 } from './package-credential-boundary.test-support.ts'
 
 /**
@@ -48,6 +50,7 @@ async function provisionTestUser(userId: string, username: string) {
 		.bind(username, `${username}@example.com`, userId, userId)
 		.run()
 	await ensurePersonalOrg(env.APP_DB, { stableUserId: userId, username })
+	await markFixtureOrgPreCutover(env.APP_DB, userId)
 }
 
 afterEach(() => {
@@ -71,14 +74,12 @@ async function setupA(wakeSource: string) {
 		packageId: wake.packageId,
 		storageId: wake.packageId,
 	}
-	await saveSecret({
-		env,
+	await saveCreatorSecret({
 		userId: ownerIdFromStored(userId),
 		scope: 'package',
 		name: 'wakeToken',
 		value: DUMMY_SECRET,
 		storageContext,
-		audit: null,
 	})
 	await setSecretAllowedHosts({
 		env,

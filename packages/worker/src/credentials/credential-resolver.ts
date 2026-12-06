@@ -11,6 +11,7 @@ import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
+import { orgGrantsPath } from '#universal/org-pages.ts'
 import {
 	AuthorizationError,
 	authorize,
@@ -406,13 +407,31 @@ export async function authorizeActorUse(
 	// Webhook ingress verifies a signature before any run exists; the secret
 	// never reaches package code.
 	if (!input.actor && call.credential.use === 'webhook-secret') return
-	await authorize(
-		{ env: input.env, request: input.actor },
-		permissionForUse(call.credential.use),
-		credentialId
-			? credentialResource(input.orgId, { id: credentialId, name: label })
-			: missingCredentialResource(input.orgId, label),
-	)
+	const permission = permissionForUse(call.credential.use)
+	try {
+		await authorize(
+			{ env: input.env, request: input.actor },
+			permission,
+			credentialId
+				? credentialResource(input.orgId, { id: credentialId, name: label })
+				: missingCredentialResource(input.orgId, label),
+		)
+	} catch (error) {
+		if (
+			error instanceof AuthorizationError &&
+			error.code === 'missing_permission' &&
+			credentialId &&
+			input.actor?.org.id === input.orgId &&
+			input.actor.org.slug
+		) {
+			const grants = new URL(orgGrantsPath(input.actor.org.slug), input.baseUrl)
+			throw new AuthorizationError({
+				...error,
+				message: error.message + ' Manage access: ' + grants.href,
+			})
+		}
+		throw error
+	}
 }
 
 /**

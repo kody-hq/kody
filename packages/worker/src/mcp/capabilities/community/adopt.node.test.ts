@@ -4,6 +4,7 @@ import {
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
+import { createFixtureGrantDb } from '#worker/test-support/resource-grant-fixture.ts'
 import { CommunityActionError } from '#worker/community/errors.ts'
 
 const mocks = vi.hoisted(() => ({
@@ -48,7 +49,15 @@ function createContext(
 	},
 ) {
 	return {
-		env: { APP_DB: {} } as Env,
+		env: {
+			APP_DB: createFixtureGrantDb({
+				orgId: userId,
+				personId: userId,
+				resourceType: 'package',
+				resourceId: 'pkg-1',
+				permissions: ['package:read'],
+			}),
+		} as Env,
 		callerContext: createMcpCallerContext({
 			source: { kind: 'mcp-oauth' },
 			baseUrl: 'https://example.com',

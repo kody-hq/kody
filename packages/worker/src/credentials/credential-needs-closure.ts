@@ -94,6 +94,7 @@ export async function loadPublishedCredentialNeeds(input: {
 	source?: EntitySourceRow | null
 	visiting?: ReadonlySet<string>
 	fresh?: boolean
+	requireCompleteInventory?: boolean
 	supplierSemanticsEnabled?: boolean
 	request?: object | null
 }): Promise<Array<CredentialNeed>> {
@@ -109,6 +110,8 @@ export async function loadPublishedCredentialNeeds(input: {
 		!source.published_commit ||
 		source.user_id !== input.userId
 	) {
+		if (input.requireCompleteInventory)
+			throw new Error('Published credential source is unavailable.')
 		return []
 	}
 	const supplierSemanticsEnabled =
@@ -134,7 +137,7 @@ export async function loadPublishedCredentialNeeds(input: {
 		sourceId: source.id,
 		source,
 	}).catch((error: unknown) => {
-		if (stored) return { manifest: null }
+		if (stored && !input.requireCompleteInventory) return { manifest: null }
 		throw error
 	})
 	if (stored) {
@@ -156,6 +159,8 @@ export async function loadPublishedCredentialNeeds(input: {
 		publishedCommit: source.published_commit,
 	})
 	if (!snapshot) {
+		if (input.requireCompleteInventory)
+			throw new Error('Published credential source snapshot is unavailable.')
 		return ownManifestCredentialNeeds(manifest, {
 			supplierSemanticsEnabled,
 		})
@@ -166,6 +171,7 @@ export async function loadPublishedCredentialNeeds(input: {
 		manifest,
 		files: packageSourceFiles({ source, files: snapshot.files }).files,
 		visiting: new Set([...visiting, source.id]),
+		requireCompleteInventory: input.requireCompleteInventory,
 		supplierSemanticsEnabled,
 		request: input.request,
 	})
@@ -189,6 +195,7 @@ async function loadDependencyCredentialNeeds(input: {
 	manifest: AuthoredPackageJson
 	files: Record<string, string>
 	visiting: ReadonlySet<string>
+	requireCompleteInventory?: boolean
 	supplierSemanticsEnabled: boolean
 	request?: object | null
 	importNodesCache?: ModuleImportNodesCache
@@ -211,7 +218,11 @@ async function loadDependencyCredentialNeeds(input: {
 				userId: input.userId,
 				specifier: { packageName, exportName: '.' },
 			})
-			if (!resolution) return null
+			if (!resolution) {
+				if (input.requireCompleteInventory)
+					throw new Error('Published credential dependency is unavailable.')
+				return null
+			}
 			return { packageName, resolution }
 		}),
 	)
@@ -236,6 +247,7 @@ async function loadDependencyCredentialNeeds(input: {
 				sourceId: resolution.row.sourceId,
 				source: sourcesById.get(resolution.row.sourceId) ?? null,
 				visiting: input.visiting,
+				requireCompleteInventory: input.requireCompleteInventory,
 				supplierSemanticsEnabled: input.supplierSemanticsEnabled,
 				request: input.request,
 			})
@@ -252,6 +264,7 @@ export async function computeCredentialNeedsClosure(input: {
 	manifest: AuthoredPackageJson
 	files: Record<string, string>
 	visiting?: ReadonlySet<string>
+	requireCompleteInventory?: boolean
 	supplierSemanticsEnabled?: boolean
 	request?: object | null
 	importNodesCache?: ModuleImportNodesCache

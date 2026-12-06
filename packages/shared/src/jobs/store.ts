@@ -12,6 +12,7 @@ import {
 	listAllJobStorageOwnerRows,
 	listDueJobRows,
 	listJobIdRowsForUser,
+	listJobPermissionInventory,
 	listJobRowsByUserId,
 	listJobRowsPage,
 	listJobStorageIdRowsForUser,
@@ -28,6 +29,7 @@ import {
 	updateJobRow,
 	updateJobRowCallerContextJson,
 	type JobCountBySourceId,
+	type JobPermissionInventoryPage,
 	type JobRow,
 	type JobRowsForUserOptions,
 } from './repo.ts'
@@ -66,6 +68,9 @@ export type JobsStore = {
 		afterId: string | null
 		limit: number
 	}): Promise<Array<JobRow>>
+	listJobPermissionInventory(
+		input: JobPermissionInventoryPage,
+	): ReturnType<typeof listJobPermissionInventory>
 	listDueJobs(input: { userId: string; nowIso: string }): Promise<Array<JobRow>>
 	getNextRunnableJob(input: {
 		userId: string
@@ -220,6 +225,8 @@ export function createD1JobsStore(db: D1Database): JobsStore {
 		listJobsForUser: ({ userId, ...options }) =>
 			listJobRowsByUserId(db, userId, options),
 		listJobsPage: (input) => listJobRowsPage(db, input),
+		listJobPermissionInventory: (input) =>
+			listJobPermissionInventory(db, input),
 		listDueJobs: (input) => listDueJobRows(db, input.userId, input.nowIso),
 		getNextRunnableJob: (input) =>
 			getNextRunnableJobRow(db, input.userId, input.nowIso),
