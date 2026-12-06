@@ -273,6 +273,25 @@ test('RPC responses omit X-Kody-Build when APP_COMMIT_SHA is unset', async () =>
 	}
 })
 
+test('RPC responses prefer the tested build ID over the deploy commit', async () => {
+	vi.stubEnv('TSS_SERVER_FN_BASE', '/_serverFn/')
+	try {
+		const handle = createHttpRequestHandler(
+			async () => new Response('serialized result'),
+		)
+		const response = await handle(
+			new Request('https://example.com/_serverFn/read'),
+			createEnv({
+				APP_BUILD_SHA: 'B'.repeat(40),
+				APP_COMMIT_SHA: 'A'.repeat(40),
+			}),
+		)
+		expect(response.headers.get('X-Kody-Build')).toBe('b'.repeat(40))
+	} finally {
+		vi.unstubAllEnvs()
+	}
+})
+
 test('document responses are not stamped with X-Kody-Build', async () => {
 	const handle = createHttpRequestHandler(
 		async () => new Response('<html></html>'),

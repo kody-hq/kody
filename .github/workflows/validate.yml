@@ -196,6 +196,21 @@ jobs:
         with:
           no_cache: ${{ env.VALIDATE_NO_CACHE }}
 
+      - &resolve-validation-base
+        name: Resolve validation base
+        env:
+          EVENT_BASE:
+            ${{ github.event.merge_group.base_sha || github.event.before || ''
+            }}
+        run: |
+          set -euo pipefail
+          base="$EVENT_BASE"
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            # Use the base of the checked-out merge tree, not the event payload.
+            base="$(git rev-parse 'HEAD^1')"
+          fi
+          echo "MIGRATION_VALIDATION_BASE=$base" >> "$GITHUB_ENV"
+
       # Keep running sibling static checks after a failure (same as local
       # `npm run validate`), unless the job was cancelled.
       - name: ✨ Format
@@ -259,10 +274,47 @@ jobs:
         run: npm run api-docs:build
 
       - name: 📦 Worker startup bundles
+        id: worker_bundles
         if: ${{ !cancelled() }}
-        # Byte overage warns in the job summary and check annotations and
-        # never fails this step.
-        run: npm run worker-startup-bundles:check
+        run: |
+          set -euo pipefail
+          tree="$(git rev-parse 'HEAD^{tree}')"
+          echo "tree=$tree" >> "$GITHUB_OUTPUT"
+          export KODY_APP_COMMIT_SHA="$tree"
+          node tools/check-worker-startup-bundles.ts --keep-outdir .tmp/worker-release
+          node tools/ci/verify-redact-build.mjs .tmp/worker-release/origin
+          node tools/ci/worker-release-bundles.ts record .tmp/worker-release
+          tar -C .tmp/worker-release -czf .tmp/worker-release.tar.gz .
+
+      - name: Check both Worker bundle skew directions
+        if: steps.worker_bundles.outcome == 'success'
+        run: |
+          set -euo pipefail
+          base="${MIGRATION_VALIDATION_BASE:-}"
+          if [[ -z "$base" || "$base" == 0000000000000000000000000000000000000000 ]]; then
+            base="$(git rev-parse HEAD^)"
+          fi
+          [[ "$base" =~ ^[0-9a-f]{40}$ ]]
+          old="$RUNNER_TEMP/worker-skew-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          git worktree add --detach "$old" "$base"
+          trap 'git worktree remove --force "$old"' EXIT
+          (
+            cd "$old"
+            npm ci --prefer-offline
+            export KODY_APP_COMMIT_SHA="$(git rev-parse 'HEAD^{tree}')"
+            node tools/check-worker-startup-bundles.ts --keep-outdir .tmp/worker-release
+          )
+          node tools/ci/worker-skew.ts .tmp/worker-release "$old" "$old/.tmp/worker-release"
+
+      - name: Upload tested worker bundles
+        if: steps.worker_bundles.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: worker-release-${{ steps.worker_bundles.outputs.tree }}
+          path: .tmp/worker-release.tar.gz
+          include-hidden-files: true
+          if-no-files-found: error
+          overwrite: true
 
       - name: ⏱️ Worker startup time
         if: ${{ !cancelled() }}
@@ -292,14 +344,13 @@ jobs:
         if: ${{ !cancelled() }}
         run: npm run migrations:check
         env:
-          # PRs and merge groups trust the fetched base SHA; main pushes trust the pre-push SHA.
-          # The validator rejects this value if it resolves to HEAD.
-          MIGRATION_VALIDATION_BASE: >-
-            ${{ github.event.pull_request.base.sha ||
-            github.event.merge_group.base_sha || github.event.before || '' }}
           # Advisory open-PR migration prefix scan. Missing auth skips it and
           # does not fail this step.
           GH_TOKEN: ${{ github.token }}
+
+      - name: Check migration expand and contract
+        if: ${{ !cancelled() }}
+        run: node tools/ci/migration-contract.ts
 
       - name: 📚 Docs
         if: ${{ !cancelled() }}
@@ -403,14 +454,13 @@ jobs:
           worker-env: 'true'
           no_cache: ${{ env.VALIDATE_NO_CACHE }}
 
+      - *resolve-validation-base
+
       - name: 🧪 Node unit tests
         run: npm run test:node
         env:
           KODY_TEST_MODULE_MAP_OUT:
             ${{ github.workspace }}/.tmp/test-module-map/node-unit.json
-          MIGRATION_VALIDATION_BASE: >-
-            ${{ github.event.pull_request.base.sha ||
-            github.event.merge_group.base_sha || github.event.before || '' }}
 
       # Pre-push picks related tests from which modules each test loaded here
       # (tools/test-module-map.ts).
@@ -1474,6 +1524,47 @@ jobs:
             echo "- PR: ${PR_URL}"
             echo "- passing Validate run with the same tree: ${STAMP_RUN_URL}"
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Identify the tested release artifact
+        id: reused_release
+        if: needs.tested_tree.outputs.skip == 'true'
+        env:
+          STAMP_RUN_URL: ${{ needs.tested_tree.outputs.stamp_run_url }}
+        run: |
+          set -euo pipefail
+          run_id="${STAMP_RUN_URL##*/}"
+          [[ "$run_id" =~ ^[0-9]+$ ]]
+          echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+
+      - name: Check out the reused tree
+        if: needs.tested_tree.outputs.skip == 'true'
+        uses: actions/checkout@v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Resolve tree hash
+        id: reused_tree
+        if: needs.tested_tree.outputs.skip == 'true'
+        run: echo "hash=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
+
+      - name: Download exact bundles from the trusted Validate run
+        if: needs.tested_tree.outputs.skip == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.reused_release.outputs.run_id }}
+          name: worker-release-${{ steps.reused_tree.outputs.hash }}
+          path: .tmp/reused-worker-release
+
+      - name: Retain exact bundles on the main Validate run
+        if: needs.tested_tree.outputs.skip == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: worker-release-${{ steps.reused_tree.outputs.hash }}
+          path: .tmp/reused-worker-release/worker-release.tar.gz
+          include-hidden-files: true
+          if-no-files-found: error
+          overwrite: true
 
       - name: 📦 Checkout
         if: needs.tested_tree.outputs.skip != 'true'

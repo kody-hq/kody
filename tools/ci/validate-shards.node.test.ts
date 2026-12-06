@@ -10,6 +10,33 @@ const workflow = readFileSync(
 	'utf8',
 )
 
+test('PR skew and migration checks use the base of the checked-out merge tree', () => {
+	const resolveBase = workflow.match(
+		/      - &resolve-validation-base\n[\s\S]*?        run: \|\n((?: {10}[^\n]*\n)+)/,
+	)?.[1]
+	expect(resolveBase).toBeDefined()
+	const script = resolveBase
+		?.replace(/^ {10}/gm, '')
+		.replace('>> "$GITHUB_ENV"', '')
+	const result = spawnSync('bash', ['-c', script ?? 'exit 1'], {
+		encoding: 'utf8',
+		env: {
+			...process.env,
+			EVENT_BASE: 'stale-event-base',
+			GITHUB_EVENT_NAME: 'pull_request',
+		},
+	})
+	expect(result.status).toBe(0)
+	const parent = spawnSync('git', ['rev-parse', 'HEAD^1'], {
+		encoding: 'utf8',
+	})
+	expect(result.stdout.trim()).toBe(
+		`MIGRATION_VALIDATION_BASE=${parent.stdout.trim()}`,
+	)
+	expect(workflow).toContain('- *resolve-validation-base')
+	expect(workflow).toContain('base="${MIGRATION_VALIDATION_BASE:-}"')
+})
+
 test('CI matrices hash shards, retain crash retry and aggregate every shard at the gate', () => {
 	const node = workflow.slice(
 		workflow.indexOf('\n  node:'),
