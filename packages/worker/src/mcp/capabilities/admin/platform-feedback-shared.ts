@@ -25,6 +25,17 @@ export const adminPlatformFeedbackListItemSchema = z.object({
 	status: platformFeedbackStatusSchema,
 	reviewed_by_user_id: z.string().nullable(),
 	reviewed_at: z.string().nullable(),
+	resolution_note: z
+		.string()
+		.nullable()
+		.describe(
+			'Submitter-visible outcome note stored on resolve/dismiss (same text as user_message in the close-the-loop email).',
+		),
+	resolution_pr_urls: z
+		.array(z.string())
+		.describe(
+			'Submitter-visible https PR URLs stored on resolve/dismiss. Empty when none.',
+		),
 	created_at: z.string(),
 	updated_at: z.string(),
 })
@@ -39,17 +50,6 @@ export const adminPlatformFeedbackRecordSchema =
 			.nullable()
 			.describe(
 				'Internal-only operator note. Never mailed and never returned to submitters.',
-			),
-		resolution_note: z
-			.string()
-			.nullable()
-			.describe(
-				'Submitter-visible outcome note stored on resolve/dismiss (same text as user_message in the close-the-loop email).',
-			),
-		resolution_pr_urls: z
-			.array(z.string())
-			.describe(
-				'Submitter-visible https PR URLs stored on resolve/dismiss. Empty when none.',
 			),
 		resolution_history: z
 			.array(
@@ -121,6 +121,8 @@ export function formatAdminPlatformFeedbackListItem(
 		status: feedback.status,
 		reviewed_by_user_id: feedback.reviewedByUserId,
 		reviewed_at: feedback.reviewedAt,
+		resolution_note: feedback.resolutionNote,
+		resolution_pr_urls: feedback.resolutionPrUrls,
 		created_at: feedback.createdAt,
 		updated_at: feedback.updatedAt,
 	}
@@ -133,8 +135,6 @@ export function formatAdminPlatformFeedbackRecord(
 		...formatAdminPlatformFeedbackListItem(feedback),
 		details_untrusted: feedback.details,
 		admin_note: feedback.adminNote,
-		resolution_note: feedback.resolutionNote,
-		resolution_pr_urls: feedback.resolutionPrUrls,
 		resolution_history: feedback.resolutionHistory.map((entry) => ({
 			note: entry.note,
 			pr_urls: entry.prUrls,

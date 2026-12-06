@@ -1,6 +1,7 @@
 export type ServerTimingEntry = {
 	name: string
 	durationMs: number
+	precision?: 3
 	desc?: string
 }
 
@@ -90,7 +91,10 @@ export function formatServerTimingHeader(
 	return entries
 		.filter((entry) => tokenPattern.test(entry.name))
 		.map((entry) => {
-			const dur = Math.max(0, Math.round(entry.durationMs))
+			const duration = Math.max(0, entry.durationMs)
+			const dur = entry.precision
+				? Number(duration.toFixed(entry.precision))
+				: Math.round(duration)
 			const desc =
 				entry.desc && tokenPattern.test(entry.desc)
 					? `;desc=${quoteDesc(entry.desc)}`

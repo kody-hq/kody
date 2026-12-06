@@ -199,6 +199,30 @@ test('runRemoteExecuteWithToken surfaces missing-token session 401 clearly', asy
 	)
 })
 
+test('runRemoteExecuteWithToken preserves execute resource-limit advice from the server', async () => {
+	const message =
+		'The Kody API ran out of server memory or CPU time before it answered this request. Batch or paginate reads, or use https://kody.codes/docs/local-execute.'
+	await assert.rejects(
+		runRemoteExecuteWithToken({
+			code: 'export default () => 1',
+			apiUrl: 'https://api.kody.test',
+			token: 'test-token',
+			fetchFn: async () =>
+				Response.json(
+					{
+						error: {
+							code: 'internal_error',
+							message,
+							details: { reason: 'origin_resource_limit' },
+						},
+					},
+					{ status: 503 },
+				),
+		}),
+		{ message },
+	)
+})
+
 test('runRemoteExecuteWithToken refuses to send the token over cleartext http', async () => {
 	await assert.rejects(
 		() =>

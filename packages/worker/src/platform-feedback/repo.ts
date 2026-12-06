@@ -24,7 +24,8 @@ const platformFeedbackFullColumns = `id, submitter_user_id, submitter_username,
 	resolution_history, reopen_history, revision, created_at, updated_at`
 
 const platformFeedbackListColumns = `id, submitter_user_id, category, summary,
-	status, reviewed_by_user_id, reviewed_at, created_at, updated_at`
+	status, reviewed_by_user_id, reviewed_at, resolution_note, resolution_pr_urls,
+	created_at, updated_at`
 
 const platformFeedbackSubmitterListColumns = `id, category, summary, status,
 	resolution_note, resolution_pr_urls, created_at, updated_at`
@@ -36,32 +37,16 @@ function mapPlatformFeedbackRow(
 	row: Record<string, unknown>,
 ): PlatformFeedbackRecordWithRevision {
 	return {
-		id: String(row['id']),
-		submitterUserId: String(row['submitter_user_id']),
+		...mapPlatformFeedbackListRow(row),
 		submitterUsername: String(row['submitter_username']),
 		submitterEmail: String(row['submitter_email']),
-		category: String(row['category']) as PlatformFeedbackCategory,
-		summary: String(row['summary']),
 		details: String(row['details']),
-		status: String(row['status']) as PlatformFeedbackStatus,
-		reviewedByUserId:
-			row['reviewed_by_user_id'] == null
-				? null
-				: String(row['reviewed_by_user_id']),
-		reviewedAt: row['reviewed_at'] == null ? null : String(row['reviewed_at']),
 		adminNote: row['admin_note'] == null ? null : String(row['admin_note']),
-		resolutionNote:
-			row['resolution_note'] == null ? null : String(row['resolution_note']),
-		resolutionPrUrls: parsePlatformFeedbackResolutionPrUrls(
-			row['resolution_pr_urls'],
-		),
 		resolutionHistory: parsePlatformFeedbackResolutionHistory(
 			row['resolution_history'],
 		),
 		reopenHistory: parsePlatformFeedbackReopenHistory(row['reopen_history']),
 		revision: Number(row['revision']),
-		createdAt: String(row['created_at']),
-		updatedAt: String(row['updated_at']),
 	}
 }
 
@@ -79,6 +64,11 @@ function mapPlatformFeedbackListRow(
 				? null
 				: String(row['reviewed_by_user_id']),
 		reviewedAt: row['reviewed_at'] == null ? null : String(row['reviewed_at']),
+		resolutionNote:
+			row['resolution_note'] == null ? null : String(row['resolution_note']),
+		resolutionPrUrls: parsePlatformFeedbackResolutionPrUrls(
+			row['resolution_pr_urls'],
+		),
 		createdAt: String(row['created_at']),
 		updatedAt: String(row['updated_at']),
 	}

@@ -8,6 +8,8 @@ import {
 	parseApiRequestProgress,
 	type ApiRequestProgress,
 } from '@kody-internal/shared/api-request-progress.ts'
+import { apiRoutePathSegments } from '@kody-internal/shared/api-route-path.ts'
+import { executeResourceLimitAdvice } from '@kody-internal/shared/execute-resource-limit.ts'
 import {
 	ecpRunHeader,
 	ecpSignatureHeader,
@@ -46,6 +48,7 @@ export const maxApiRequestBodyBytes = 5 * 1024 * 1024
 export const maxPackageCheckUploadBytes = 24 * 1024 * 1024
 const packageCheckPath = '/v1/packages/check'
 const packageCheckUploadPath = '/v1/packages/check-uploads'
+const executePath = 'v1/execute'
 
 /** Matches `minimumPackageCheckCliVersion` in origin's package-check. */
 export const minimumPackageCheckCliVersion = '3.46.0'
@@ -521,7 +524,8 @@ const originResourceLimitPattern =
 function describeOriginForwardFailure(
 	error: unknown,
 	requestId: string,
-	progress: ApiRequestProgress | null = null,
+	progress: ApiRequestProgress | null,
+	isExecute: boolean,
 ) {
 	const detail = error instanceof Error ? error.message : String(error)
 	const startedRun = progress
@@ -531,11 +535,14 @@ function describeOriginForwardFailure(
 			message: [
 				`The Kody API ran out of server memory or CPU time before it answered this request (request id ${requestId}).`,
 				startedRun
-					? `${describeStartedExecuteRun(startedRun)} Quote the request id when you report it.`
-					: 'This is a server limit, not a login or network problem. CPU and ' +
+					? describeStartedExecuteRun(startedRun)
+					: 'This is a server limit, not a login or network problem.',
+				isExecute
+					? `For future runs: ${executeResourceLimitAdvice}`
+					: 'CPU and ' +
 						'memory use vary between runs, so a retry can pass, but a ' +
-						'request this close to the limit can keep failing on some runs. ' +
-						'Quote the request id when you report it.',
+						'request this close to the limit can keep failing on some runs.',
+				'Quote the request id when you report it.',
 			]
 				.filter(Boolean)
 				.join(' '),
@@ -682,11 +689,18 @@ async function fetchOrigin(
 		return withEdgeHeaders(response)
 	} catch (error) {
 		const progress = await readOriginRequestProgress(env, requestId)
-		const failure = describeOriginForwardFailure(error, requestId, progress)
+		const path = new URL(forwarded.url).pathname
+		const failure = describeOriginForwardFailure(
+			error,
+			requestId,
+			progress,
+			forwarded.method === 'POST' &&
+				apiRoutePathSegments(path).join('/') === executePath,
+		)
 		console.error('api-worker-forward-failed', error, {
 			requestId,
 			reason: failure.reason,
-			path: new URL(forwarded.url).pathname,
+			path,
 			...(progress ? { step: progress.step } : {}),
 		})
 		return withEdgeHeaders(

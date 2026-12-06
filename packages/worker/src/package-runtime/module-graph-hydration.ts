@@ -59,7 +59,7 @@ export async function resolveCurrentDynamicPackageArtifact(input: {
 		throw new Error(
 			`Dynamic Kody package import "${input.specifier}" could not find saved package "${parsed.packageName}" in this org. ${await missingSavedPackageAdvice(
 				{
-					db: input.env.APP_DB,
+					env: input.env,
 					orgId: input.userId,
 					packageName: parsed.packageName,
 				},

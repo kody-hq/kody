@@ -16,7 +16,7 @@ export const executeBundleResourceLimitMessage =
 	`${executeBundleResourceLimitMessagePrefix} (the bundler hit its memory or CPU limit), ` +
 	'so nothing ran and only this request failed. ' +
 	`Run it on your machine instead: save the module to a file and run \`${executeLocallyCommand}\`. ` +
-	"Local runs bundle with your machine's memory and call the same Kody capabilities. " +
+	"Local runs bundle with your machine's memory and call the same Kody capabilities. See https://kody.codes/docs/local-execute. " +
 	'To stay on Kody cloud, import fewer or smaller packages in one module.'
 
 const executeBundleTimeoutMessagePrefix = 'Execute module bundling exceeded '

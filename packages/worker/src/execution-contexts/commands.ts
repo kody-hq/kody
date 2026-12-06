@@ -5,7 +5,9 @@ import {
 } from '#worker/authorization/authorize.ts'
 import { implicitUserSecretReadAccessKind } from '#mcp/secrets/package-access.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
+import { classifyTransientDurableObjectError } from '#worker/durable-object-reset-retry.ts'
 import type { ApiInvocationContext } from '#worker/open-api/context.ts'
+import { toApiError } from '#worker/open-api/errors.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { maxAuditDetailChars } from './audit-detail.ts'
 import { ExecutionContextError } from './errors.ts'
@@ -85,6 +87,13 @@ export function machineCapabilityOffError(
 }
 
 const lifecycleCalls = new Set(['status', 'output', 'kill', 'list'])
+
+function throwHopAuditError(error: unknown): never {
+	if (classifyTransientDurableObjectError(error)) {
+		throw toApiError(error, { operation: 'session.record_audit' })
+	}
+	throw error
+}
 
 type AuthorizeArgs = {
 	lifecycle?: unknown
@@ -204,7 +213,7 @@ export async function authorizeContextCommand(
 					...(cut ? { truncated: true as const } : {}),
 				}),
 			}),
-	)
+	).catch(throwHopAuditError)
 	return { ok: true as const, commandId: args.commandId }
 }
 
@@ -314,7 +323,7 @@ export async function authorizeContextLan(
 					...runPackagesAuditDetail(principal.packages),
 				},
 			}),
-	)
+	).catch(throwHopAuditError)
 	return { ok: true as const }
 }
 
@@ -409,7 +418,7 @@ async function authorizeWholeNetwork(
 						: {}),
 				},
 			}),
-	)
+	).catch(throwHopAuditError)
 	return { ok: true as const }
 }
 
@@ -516,7 +525,7 @@ export async function authorizeContextFolder(
 						: {}),
 				},
 			}),
-	)
+	).catch(throwHopAuditError)
 	return { ok: true as const }
 }
 

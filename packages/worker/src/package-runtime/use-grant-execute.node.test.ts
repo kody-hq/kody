@@ -193,7 +193,7 @@ test('Use grant: grantee bound to owner org resolves and execute looks up that o
 		),
 	).resolves.toBeNull()
 	await expect(
-		missingSavedPackageAdvice({ db, orgId: granteeId, packageName }),
+		missingSavedPackageAdvice({ env, orgId: granteeId, packageName }),
 	).resolves.toContain('communityFork it into this org')
 
 	vi.spyOn(mcpExecutor, 'createExecuteExecutor').mockImplementation(

@@ -507,7 +507,7 @@ test('buildKodyModuleBundle rejects kody id shorthand imports', async () => {
 	).catch((error: unknown) => error)
 	expect(thrown).toBeInstanceOf(SavedPackageNotFoundError)
 	expect((thrown as Error).message).toBe(
-		'Saved package "@example-package/follow-up-on-pr-agent" was not found in this org. Imports resolve only within the caller\'s org; to use a package from another org, communityFork it into this org and import the copy.',
+		'Saved package "@example-package/follow-up-on-pr-agent" was not found in this org. Imports resolve only within the caller\'s org; to use a package from another org, communityFork it into this org and import the copy. If you have access to the owning org, run with --org <slug> (or set KODY_ORG), or use that org\'s MCP connection.',
 	)
 	expect(mockModule.getSavedPackageByName).toHaveBeenCalledWith(
 		{},

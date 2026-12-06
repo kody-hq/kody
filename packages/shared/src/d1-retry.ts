@@ -381,6 +381,7 @@ export async function runD1WithRetry<T>(
 		baseDelayMs?: number
 		attemptTimeoutMs?: number
 		jitter?: boolean
+		onRetry?: (delayMs: number) => void
 	},
 ): Promise<T> {
 	const maxAttempts = options?.maxAttempts ?? d1LockRetryMaxAttempts
@@ -405,11 +406,12 @@ export async function runD1WithRetry<T>(
 				throw error
 			}
 			const backoffMs = baseDelayMs * 2 ** (attempt - 1)
-			await sleep(
+			const delayMs =
 				options?.jitter || classifyRetryableD1Error(error) === 'overloaded'
 					? backoffMs / 2 + Math.random() * (backoffMs / 2)
-					: backoffMs,
-			)
+					: backoffMs
+			options?.onRetry?.(delayMs)
+			await sleep(delayMs)
 		}
 	}
 	throw lastError

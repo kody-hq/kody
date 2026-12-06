@@ -5,13 +5,14 @@ import {
 	outboundTimeoutMs,
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
+import { classifyTransientDurableObjectError } from '#worker/durable-object-reset-retry.ts'
 import { sessionStub } from '#worker/execution-contexts/store.ts'
 import { serveLocalExecutePackageGraph } from '#worker/package-runtime/isolated-local-execute-package-graph.ts'
 import {
 	LocalExecutePackageGraphError,
 	synthesizeLocalExecutePackageGraphEntry,
 } from '#worker/package-runtime/local-execute-package-graph.ts'
-import { ApiError, invalidRequest } from './errors.ts'
+import { ApiError, invalidRequest, toApiError } from './errors.ts'
 import { wasmModulesClientCapability } from './client-capabilities.ts'
 import {
 	parseNativeInput,
@@ -253,12 +254,25 @@ export const localExecutePackageGraphOperationDefinitions: Record<
 							label: 'execution_context.record_run_packages',
 							timeoutMs: outboundTimeoutMs.durableObject,
 						},
-						() =>
-							sessionStub(ctx.env, ecid).recordRunPackages({
-								runId,
-								entryPackageIds,
-								packageIds,
-							}),
+						async (signal) => {
+							for (const canRetry of [true, false]) {
+								try {
+									return await sessionStub(ctx.env, ecid).recordRunPackages({
+										runId,
+										entryPackageIds,
+										packageIds,
+									})
+								} catch (error) {
+									if (!classifyTransientDurableObjectError(error)) throw error
+									if (signal.aborted) throw signal.reason
+									if (!canRetry) {
+										throw toApiError(error, {
+											operation: 'localExecutePackageGraph',
+										})
+									}
+								}
+							}
+						},
 					)
 				}
 				return graph
