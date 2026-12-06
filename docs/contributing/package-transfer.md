@@ -108,9 +108,9 @@ at runtime stay invisible.
 
 ## Moving credentials
 
-`adminCredentialTransfer` moves chosen secrets, alone or with `packageIds` in
-the same atomic batch, on the same engine and with the same dry-run, then
-apply-with-`expectedFingerprint` shape:
+`adminCredentialTransfer` moves chosen secrets and platform OAuth connections,
+alone or with `packageIds` in the same atomic batch, on the same engine and with
+the same dry-run, then apply-with-`expectedFingerprint` shape:
 
 ```ts
 await kody.adminCredentialTransfer({
@@ -122,8 +122,9 @@ await kody.adminCredentialTransfer({
 })
 ```
 
-- The acting admin must be Owner of both orgs. The owner of a personal org owns
-  its personal credentials.
+- The acting site admin must be Owner of both orgs. A personal credential can
+  only be selected by its actual owner. Private connection and vault names are
+  not reported to another admin.
 - A personal credential becomes org-owned in the target. Org to org works too.
   Moving it back into the personal org is the reverse.
 - The value never leaves Kody. Apply re-seals it for the target inside the
@@ -139,6 +140,13 @@ await kody.adminCredentialTransfer({
 - `credential_mappings` rows of packages in the batch that name a moved
   credential move with them, so those packages and their jobs keep resolving it
   with no reconnect.
+- A platform OAuth connection keeps its credential id, provider account, scopes
+  and OAuth grant. Apply re-seals its access and refresh tokens and checks the
+  connection's refresh lease. If a refresh is active, apply refuses with
+  `connection_refresh_in_progress`; retry once it finishes. If a refresh races
+  the commit or changes the sealed grant after the plan reads it, the batch
+  aborts without moving anything. A same-named connection or MCP server in the
+  target clashes.
 
 The move refuses (`credential_used_in_source`) while anything left in the source
 still uses a moved credential. The dry run lists each in
@@ -215,12 +223,18 @@ An import pinned to a dependency commit whose artifact row retention has pruned
 reads the dependency's serving bundle. Static imports are bundled into the
 importer, so its own bundle already covers that code.
 
-Not moved: OAuth connections and MCP servers (reconnect them in the target),
-package-scoped Keys, and vault-backed secrets (`credential_not_movable`).
+Not moved: bring-your-own OAuth connections, connections pinned to an external
+OAuth app, MCP servers, package-scoped Keys, and vault-backed secrets. The owner
+can reconnect in the target. Full org transfer can move a BYO OAuth app and its
+org-owned connections, but it does not carry pinned members' grants. Outside
+this admin tool, reconnect remains the supported way to use a connection in a
+different org.
 
 Audit: `org.credentials_transferred_out` / `org.credentials_transferred_in` on
 both orgs (`org.packages_*` when packages move in the batch), plus the admin
-capability audit.
+capability audit. Each moved OAuth connection also records
+`credential.transferred_out` in the source and `credential.transferred_in` in
+the target.
 
 ## Apply
 

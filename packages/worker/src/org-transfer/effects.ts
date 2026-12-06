@@ -147,8 +147,8 @@ export function defaultOrgTransferEffects(input: {
 				planOrgAuditOutbox(writer, {
 					orgId: event.orgId,
 					action: event.action,
-					resourceType: 'org',
-					resourceId: event.orgId,
+					resourceType: event.credentialId ? 'credential' : 'org',
+					resourceId: event.credentialId ?? event.orgId,
 					details: event.details,
 				}),
 			)
