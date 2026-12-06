@@ -1,0 +1,803 @@
+import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
+import { beforeEach, expect, test, vi } from 'vitest'
+import type { DatabaseSync } from 'node:sqlite'
+import {
+	decryptSecretValue,
+	encryptSecretValue,
+	userSecretContext,
+} from '#mcp/secrets/crypto.ts'
+import { runOrgResourceTransfer } from '#worker/org-transfer/apply.ts'
+import { buildPublishedCredentialNeedsKvKey } from '#worker/package-runtime/published-runtime-artifacts.ts'
+import type { PackageTransferDetails } from '#worker/package-transfer/review.ts'
+import { packageTransferCredentialUseBudget } from '#worker/package-transfer/credential-use.ts'
+import {
+	packageTransferDryRunBudgetMs,
+	packageTransferScope,
+} from '#worker/package-transfer/run.ts'
+import {
+	createEffects,
+	dst,
+	env as cryptoEnv,
+	expectNoSecretMaterial,
+	now,
+	pkgA,
+	pkgB,
+	pkgC,
+	plaintexts,
+	seed,
+	src,
+} from '#worker/test-support/org-transfer.ts'
+
+vi.mock('#mcp/memory/memory-vectorize.ts', () => ({
+	memoryVectorId: (memoryId: string) => `memory_${memoryId}`,
+	deleteMemoryVector: vi.fn(async () => {}),
+	upsertMemoryVector: vi.fn(async () => {}),
+}))
+
+vi.mock('#worker/package-registry/source.ts', async (importOriginal) => ({
+	...(await importOriginal<
+		typeof import('#worker/package-registry/source.ts')
+	>()),
+	loadServingPackageManifestBySourceId: async () => ({
+		manifest: { kody: {} },
+	}),
+}))
+
+vi.mock('#worker/jobs/jobs-data.ts', () => ({
+	jobsData: () => ({ listJobsForUser: async () => [] }),
+}))
+
+vi.mock('#worker/mcp-client/hub-transfer.ts', () => ({
+	mcpClientHubTransferStub: () => ({
+		listServerIdsForTransfer: async () => [],
+	}),
+}))
+
+const kvValues = new Map<string, string>()
+const kvGets: Array<string> = []
+const kv = {
+	get: async (key: string, type?: string) => {
+		kvGets.push(key)
+		const value = kvValues.get(key) ?? null
+		return value !== null && type === 'json' ? JSON.parse(value) : value
+	},
+} as unknown as KVNamespace
+
+beforeEach(() => {
+	kvValues.clear()
+	kvGets.length = 0
+})
+
+/** `src` is Brad's personal org; he owns `dst` too. */
+async function seedCredential() {
+	const seeded = await seed()
+	const { sqlite } = seeded
+	sqlite
+		.prepare(
+			`INSERT INTO users (username, email, password_hash, stable_user_id, personal_org_id)
+			 VALUES ('bradhave', 'brad@example.com', 'x', 'person-brad', ?)`,
+		)
+		.run(src)
+	sqlite
+		.prepare(
+			`INSERT INTO org_memberships (org_id, user_id, role, created_at) VALUES (?, 'person-brad', 'owner', ?)`,
+		)
+		.run(src, now)
+	sqlite
+		.prepare(
+			`UPDATE secret_entries SET
+				allowed_hosts = '["api.example.com"]',
+				allowed_packages = ?,
+				placement_json = '{"header":"Authorization"}',
+				provider = 'example',
+				updated_at = ?
+			 WHERE name = 'API_KEY'`,
+		)
+		.run(JSON.stringify([pkgA]), now)
+	const credentialId = idOf(sqlite, 'API_KEY')
+	sqlite
+		.prepare(
+			`INSERT INTO credential_local_read_settings (credential_id, org_id, enabled, updated_at) VALUES (?, ?, 1, ?)`,
+		)
+		.run(credentialId, src, now)
+	sqlite
+		.prepare(
+			`INSERT INTO credential_fill_placement_opt_ins (credential_id, query, path, body, source, updated_at)
+			 VALUES (?, 1, 0, 0, 'owner', ?)`,
+		)
+		.run(credentialId, now)
+	// Every source package has a published bundle and a needs closure.
+	for (const kodyId of ['alpha', 'beta', 'gamma']) {
+		insertArtifact(sqlite, { kodyId })
+	}
+	return { ...seeded, credentialId }
+}
+
+function idOf(sqlite: DatabaseSync, name: string) {
+	const row = sqlite
+		.prepare(`SELECT id FROM secret_entries WHERE name = ?`)
+		.get(name) as { id: string }
+	return row.id
+}
+
+function insertArtifact(
+	sqlite: DatabaseSync,
+	input: {
+		kodyId: string
+		code?: string
+		dependencies?: Array<Record<string, unknown>>
+		needs?: Array<unknown>
+	},
+) {
+	const sourceId = `src-${input.kodyId}`
+	const kvKey = `kv-${input.kodyId}`
+	sqlite
+		.prepare(`DELETE FROM published_bundle_artifacts WHERE source_id = ?`)
+		.run(sourceId)
+	sqlite
+		.prepare(
+			`INSERT INTO published_bundle_artifacts (
+				id, user_id, source_id, published_commit, artifact_kind, entry_point,
+				kv_key, dependencies_json, created_at, updated_at
+			) VALUES (?, ?, ?, 'commit-1', 'module', 'index.ts', ?, ?, ?, ?)`,
+		)
+		.run(
+			`artifact-${input.kodyId}`,
+			src,
+			sourceId,
+			kvKey,
+			JSON.stringify(input.dependencies ?? []),
+			now,
+			now,
+		)
+	kvValues.set(kvKey, input.code ?? 'export default () => 1')
+	kvValues.set(
+		buildPublishedCredentialNeedsKvKey({
+			sourceId,
+			publishedCommit: 'commit-1',
+		}),
+		JSON.stringify(input.needs ?? []),
+	)
+}
+
+const gammaDependency = {
+	sourceId: 'src-gamma',
+	publishedCommit: 'commit-1',
+	kodyId: 'gamma',
+	packageName: '@bradhave/gamma',
+	packageId: pkgC,
+}
+
+async function transfer(input: {
+	db: D1Database
+	from: OwnerId
+	to: OwnerId
+	credentialIds: Array<string>
+	packageIds?: Array<string>
+	mode: 'dry-run' | 'apply'
+	expectedFingerprint?: string
+}) {
+	return await runOrgResourceTransfer({
+		db: input.db,
+		effects: createEffects({ db: input.db, calls: [], backups: [] }),
+		actorUserId: 'person-brad',
+		fromOrgId: input.from,
+		toOrgId: input.to,
+		mode: input.mode,
+		skipOrphans: false,
+		expectedFingerprint: input.expectedFingerprint,
+		scope: {
+			...packageTransferScope({
+				env: {
+					APP_DB: input.db,
+					BUNDLE_ARTIFACTS_KV: kv,
+					...cryptoEnv,
+				} as unknown as Env,
+				baseUrl: 'https://kody.test',
+				packageIds: input.packageIds ?? [],
+				credentialIds: input.credentialIds,
+				transferId: `transfer-${input.from}`,
+			}),
+			freezeStorage: undefined,
+		},
+	})
+}
+
+function scopeOf(result: { summary: { scope?: Record<string, unknown> } }) {
+	return result.summary.scope as PackageTransferDetails
+}
+
+test('a personal secret moves to an org, keeps its id and limits, and never surfaces its value', async () => {
+	const { sqlite, db, credentialId } = await seedCredential()
+	const planned = await transfer({
+		db,
+		from: src,
+		to: dst,
+		credentialIds: [credentialId],
+		mode: 'dry-run',
+	})
+	expect(planned.refusals).toEqual([])
+	expect(planned.summary.secrets).toEqual([
+		{ scope: 'user', binding: '', name: 'API_KEY' },
+	])
+	const credential = scopeOf(planned).credential_transfer!.credentials[0]!
+	expect(credential).toMatchObject({
+		id: credentialId,
+		name: 'API_KEY',
+		from_owner: 'personal',
+		to_owner: 'org',
+		allowed_hosts: ['api.example.com'],
+		allowed_packages: [pkgA],
+		placement: { header: 'Authorization' },
+		fill_placement_opt_in: {
+			query: true,
+			path: false,
+			body: false,
+			source: 'owner',
+		},
+		local_reads: 'reset_off',
+		raw_signing: 'off',
+	})
+	expect(scopeOf(planned).credential_transfer!.source_usage_unknown).toEqual([])
+	expect(planned.summary.warnings.map((finding) => finding.code)).toContain(
+		'credential_setting_reset',
+	)
+	expectNoSecretMaterial(JSON.stringify(planned), sqlite)
+
+	const applied = await transfer({
+		db,
+		from: src,
+		to: dst,
+		credentialIds: [credentialId],
+		mode: 'apply',
+		expectedFingerprint: planned.fingerprint,
+	})
+	expect(applied.failure).toBeNull()
+	expect(applied.outcome).toBe('applied')
+	expectNoSecretMaterial(JSON.stringify(applied), sqlite)
+
+	const moved = sqlite
+		.prepare(
+			`SELECT e.id, e.encrypted_value, e.allowed_hosts,
+				e.allowed_packages, e.placement_json, e.provider, b.user_id, b.scope
+			 FROM secret_entries e JOIN secret_buckets b ON b.id = e.bucket_id
+			 WHERE e.name = 'API_KEY'`,
+		)
+		.get() as Record<string, string>
+	expect(moved).toMatchObject({
+		id: credentialId,
+		allowed_hosts: '["api.example.com"]',
+		allowed_packages: JSON.stringify([pkgA]),
+		placement_json: '{"header":"Authorization"}',
+		provider: 'example',
+		user_id: dst,
+		scope: 'user',
+	})
+	expect(
+		await decryptSecretValue(
+			cryptoEnv,
+			moved.encrypted_value!,
+			userSecretContext(dst),
+		),
+	).toBe(plaintexts.userSecret)
+	// The rest of the personal bucket stays.
+	expect(
+		sqlite
+			.prepare(`SELECT user_id FROM secret_buckets WHERE id = 'bucket-user'`)
+			.get(),
+	).toEqual({ user_id: src })
+	expect(
+		sqlite
+			.prepare(`SELECT COUNT(*) AS n FROM credential_local_read_settings`)
+			.get(),
+	).toEqual({ n: 0 })
+	expect(
+		sqlite
+			.prepare(`SELECT credential_id FROM credential_fill_placement_opt_ins`)
+			.all(),
+	).toEqual([{ credential_id: credentialId }])
+	const audit = JSON.stringify(
+		sqlite.prepare(`SELECT * FROM org_audit_outbox`).all(),
+	)
+	expect(audit).toContain('org.credentials_transferred_out')
+	expect(audit).toContain('org.credentials_transferred_in')
+	expect(audit).toContain(credentialId)
+	expectNoSecretMaterial(audit, sqlite)
+
+	// Reverse: back into the personal org's own bucket.
+	const back = await transfer({
+		db,
+		from: dst,
+		to: src,
+		credentialIds: [credentialId],
+		mode: 'dry-run',
+	})
+	expect(back.refusals).toEqual([])
+	expect(scopeOf(back).credential_transfer!.credentials[0]).toMatchObject({
+		from_owner: 'org',
+		to_owner: 'personal',
+		allowed_hosts: ['api.example.com'],
+		local_reads: 'off',
+	})
+	const reversed = await transfer({
+		db,
+		from: dst,
+		to: src,
+		credentialIds: [credentialId],
+		mode: 'apply',
+		expectedFingerprint: back.fingerprint,
+	})
+	expect(reversed.outcome).toBe('applied')
+	const restored = sqlite
+		.prepare(
+			`SELECT id, bucket_id, encrypted_value, allowed_hosts FROM secret_entries WHERE name = 'API_KEY'`,
+		)
+		.get() as Record<string, string>
+	expect(restored).toMatchObject({
+		id: credentialId,
+		bucket_id: 'bucket-user',
+		allowed_hosts: '["api.example.com"]',
+	})
+	expect(
+		await decryptSecretValue(
+			cryptoEnv,
+			restored.encrypted_value!,
+			userSecretContext(src),
+		),
+	).toBe(plaintexts.userSecret)
+})
+
+test('a credential that something left in the source still uses is refused', async () => {
+	const { sqlite, db, credentialId } = await seedCredential()
+	sqlite
+		.prepare(
+			`INSERT INTO credential_mappings (id, org_id, package_id, need_key, target, credential_ids_json, created_at, updated_at)
+			 VALUES ('map-beta', ?, ?, 'example', 'org', ?, ?, ?)`,
+		)
+		.run(src, pkgB, JSON.stringify([credentialId]), now, now)
+	sqlite
+		.prepare(
+			`INSERT INTO grants (id, org_id, resource_type, resource_id, subject_type, subject_id, preset, created_by_user_id, created_at, updated_at)
+			 VALUES ('grant-1', ?, 'credential', ?, 'user', 'person-ann', 'use', 'person-brad', ?, ?)`,
+		)
+		.run(src, credentialId, now, now)
+	sqlite
+		.prepare(
+			`INSERT INTO credential_org_grants (credential_id, user_id, org_id, created_at) VALUES (?, 'person-brad', 'org-other', ?)`,
+		)
+		.run(credentialId, now)
+	const planned = await transfer({
+		db,
+		from: src,
+		to: dst,
+		credentialIds: [credentialId],
+		mode: 'dry-run',
+	})
+	const users = scopeOf(planned).credential_transfer!.source_users
+	expect(users.map((user) => user.kind).toSorted()).toEqual([
+		'grant',
+		'mapping',
+		'org_grant',
+	])
+	expect(planned.refusals.map((finding) => finding.code)).toEqual([
+		'credential_used_in_source',
+		'credential_used_in_source',
+		'credential_used_in_source',
+	])
+	const applied = await transfer({
+		db,
+		from: src,
+		to: dst,
+		credentialIds: [credentialId],
+		mode: 'apply',
+		expectedFingerprint: planned.fingerprint,
+	})
+	expect(applied.outcome).toBe('refused')
+	expect(
+		sqlite
+			.prepare(
+				`SELECT b.user_id FROM secret_entries e JOIN secret_buckets b ON b.id = e.bucket_id WHERE e.id = ?`,
+			)
+			.get(credentialId),
+	).toEqual({ user_id: src })
+})
+
+test('a source package that uses the secret through an imported package blocks the move', async () => {
+	const { sqlite, db, credentialId } = await seedCredential()
+	insertArtifact(sqlite, {
+		kodyId: 'gamma',
+		code: `export const send = () => fetch('https://api.example.com', { headers: { authorization: 'Bot {{secret:API_KEY}}' } })`,
+	})
+	insertArtifact(sqlite, { kodyId: 'beta', dependencies: [gammaDependency] })
+	const planned = await transfer({
+		db,
+		from: src,
+		to: dst,
+		credentialIds: [credentialId],
+		mode: 'dry-run',
+	})
+	expect(
+		scopeOf(planned)
+			.credential_transfer!.source_users.map((user) => user.subject)
+			.toSorted(),
+	).toEqual(['@bradhave/beta through @bradhave/gamma', '@bradhave/gamma'])
+	expect(planned.refusals.map((finding) => finding.code)).toContain(
+		'credential_used_in_source',
+	)
+
+	// Moving the users in the same batch clears it.
+	const batch = await transfer({
+		db,
+		from: src,
+		to: dst,
+		credentialIds: [credentialId],
+		packageIds: [pkgB, pkgC],
+		mode: 'dry-run',
+	})
+	expect(
+		batch.refusals.filter((finding) => finding.code.startsWith('credential')),
+	).toEqual([])
+})
+
+test('a package dry run reports credentials used through imports, and unknown when unreadable', async () => {
+	const { sqlite, db } = await seedCredential()
+	insertArtifact(sqlite, {
+		kodyId: 'gamma',
+		code: `const token = '{{secret:API_KEY}}'`,
+	})
+	insertArtifact(sqlite, { kodyId: 'alpha', dependencies: [gammaDependency] })
+	kvValues.delete(
+		buildPublishedCredentialNeedsKvKey({
+			sourceId: 'src-beta',
+			publishedCommit: 'commit-1',
+		}),
+	)
+	const planned = await transfer({
+		db,
+		from: src,
+		to: dst,
+		credentialIds: [],
+		packageIds: [pkgA, pkgB],
+		mode: 'dry-run',
+	})
+	const use = scopeOf(planned).credential_use!
+	expect(use.find((entry) => entry.package_id === pkgA)).toMatchObject({
+		status: 'resolved',
+		uses: [
+			{
+				credential: 'API_KEY',
+				via: '@bradhave/gamma',
+				how: 'name',
+				ref: 'API_KEY',
+			},
+		],
+	})
+	expect(use.find((entry) => entry.package_id === pkgB)).toMatchObject({
+		status: 'unknown',
+		unknown_reason: 'no stored credential needs closure',
+	})
+	const codes = planned.summary.warnings.map((finding) => finding.code)
+	expect(codes).toContain('credential_stays_behind')
+	expect(codes).toContain('credential_use_unknown')
+})
+
+test('a package moving with its credential keeps its mapping and needs no reconnect', async () => {
+	const { sqlite, db, credentialId } = await seedCredential()
+	sqlite
+		.prepare(
+			`INSERT INTO credential_mappings (id, org_id, package_id, need_key, target, credential_ids_json, created_at, updated_at)
+			 VALUES ('map-alpha', ?, ?, 'example', 'org', ?, ?, ?)`,
+		)
+		.run(src, pkgA, JSON.stringify([credentialId]), now, now)
+	const planned = await transfer({
+		db,
+		from: src,
+		to: dst,
+		credentialIds: [credentialId],
+		packageIds: [pkgA],
+		mode: 'dry-run',
+	})
+	expect(planned.refusals).toEqual([])
+	expect(scopeOf(planned).credential_transfer!.mappings_moved).toEqual([
+		{
+			id: 'map-alpha',
+			package: '@bradhave/alpha',
+			need: 'example',
+			target: 'org',
+		},
+	])
+	expect(planned.summary.warnings.map((finding) => finding.code)).not.toContain(
+		'credential_reconnect_needed',
+	)
+	const applied = await transfer({
+		db,
+		from: src,
+		to: dst,
+		credentialIds: [credentialId],
+		packageIds: [pkgA],
+		mode: 'apply',
+		expectedFingerprint: planned.fingerprint,
+	})
+	expect(applied.failure).toBeNull()
+	expect(applied.outcome).toBe('applied')
+	expect(
+		sqlite
+			.prepare(`SELECT org_id, credential_ids_json FROM credential_mappings`)
+			.all(),
+	).toEqual([
+		{ org_id: dst, credential_ids_json: JSON.stringify([credentialId]) },
+	])
+	const audit = JSON.stringify(
+		sqlite.prepare(`SELECT * FROM org_audit_outbox`).all(),
+	)
+	expect(audit).toContain('org.packages_transferred_out')
+})
+
+test('name clashes, package-scoped Keys, unknown ids and drift are refused', async () => {
+	const { sqlite, db, credentialId } = await seedCredential()
+	const packageKey = idOf(sqlite, 'PKG_TOKEN')
+	const planned = await transfer({
+		db,
+		from: src,
+		to: dst,
+		credentialIds: [credentialId, packageKey, 'missing-id'],
+		mode: 'dry-run',
+	})
+	expect(planned.refusals.map((finding) => finding.code).toSorted()).toEqual([
+		'credential_not_in_source',
+		'credential_not_movable',
+	])
+
+	const clean = await transfer({
+		db,
+		from: src,
+		to: dst,
+		credentialIds: [credentialId],
+		mode: 'dry-run',
+	})
+	// A widened host approval after the dry run is plan drift.
+	sqlite
+		.prepare(
+			`UPDATE secret_entries SET allowed_hosts = '["*"]', updated_at = '2026-10-12T00:00:00.000Z' WHERE id = ?`,
+		)
+		.run(credentialId)
+	const drifted = await transfer({
+		db,
+		from: src,
+		to: dst,
+		credentialIds: [credentialId],
+		mode: 'apply',
+		expectedFingerprint: clean.fingerprint,
+	})
+	expect(drifted.outcome).toBe('refused')
+	expect(drifted.refusals.map((finding) => finding.code)).toContain(
+		'plan_drifted',
+	)
+
+	sqlite
+		.prepare(
+			`INSERT INTO secret_buckets (id, user_id, scope, binding_key) VALUES ('bucket-dst', ?, 'user', '')`,
+		)
+		.run(dst)
+	sqlite
+		.prepare(
+			`INSERT INTO secret_entries (bucket_id, name, encrypted_value) VALUES ('bucket-dst', 'API_KEY', ?)`,
+		)
+		.run(
+			await encryptSecretValue(
+				cryptoEnv,
+				'other-value',
+				userSecretContext(dst),
+			),
+		)
+	const clash = await transfer({
+		db,
+		from: src,
+		to: dst,
+		credentialIds: [credentialId],
+		mode: 'dry-run',
+	})
+	expect(clash.refusals.map((finding) => finding.code)).toEqual([
+		'target_entry_exists',
+	])
+})
+
+test('a credential dry run out of a large org scans every package that stays within budget', async () => {
+	const { sqlite, db, credentialId } = await seedCredential()
+	const insertPackage = sqlite.prepare(
+		`INSERT INTO saved_packages (id, user_id, name, kody_id, description, source_id)
+		 VALUES (?, ?, ?, ?, 'desc', ?)`,
+	)
+	const insertSource = sqlite.prepare(
+		`INSERT INTO entity_sources (id, user_id, entity_kind, entity_id, repo_id, published_commit, created_at, updated_at)
+		 VALUES (?, ?, 'package', ?, ?, 'commit-1', ?, ?)`,
+	)
+	sqlite.exec('BEGIN')
+	for (let index = 0; index < 400; index += 1) {
+		const kodyId = `bulk-${index}`
+		insertPackage.run(
+			crypto.randomUUID(),
+			src,
+			`@bradhave/${kodyId}`,
+			kodyId,
+			`src-${kodyId}`,
+		)
+		insertSource.run(`src-${kodyId}`, src, kodyId, `repo-${kodyId}`, now, now)
+		insertArtifact(sqlite, {
+			kodyId,
+			dependencies: index % 10 === 0 ? [gammaDependency] : [],
+		})
+	}
+	sqlite.exec('COMMIT')
+	const startedAt = performance.now()
+	const planned = await transfer({
+		db,
+		from: src,
+		to: dst,
+		credentialIds: [credentialId],
+		mode: 'dry-run',
+	})
+	expect(performance.now() - startedAt).toBeLessThan(
+		packageTransferDryRunBudgetMs,
+	)
+	expect(planned.refusals).toEqual([])
+	const details = scopeOf(planned).credential_transfer!
+	expect(details.source_usage_scanned).toBe(403)
+	expect(details.source_usage_unknown).toEqual([])
+	// Every bundle and closure once, gamma's bundle shared by its importers.
+	expect(kvGets.length).toBeLessThanOrEqual(
+		packageTransferCredentialUseBudget.maxReads,
+	)
+	expect(new Set(kvGets).size).toBe(kvGets.length)
+})
+
+test('a second credential lands in the bucket the first transfer created', async () => {
+	const { sqlite, db, credentialId } = await seedCredential()
+	const move = async (id: string) => {
+		const planned = await transfer({
+			db,
+			from: src,
+			to: dst,
+			credentialIds: [id],
+			mode: 'dry-run',
+		})
+		expect(planned.refusals).toEqual([])
+		return await transfer({
+			db,
+			from: src,
+			to: dst,
+			credentialIds: [id],
+			mode: 'apply',
+			expectedFingerprint: planned.fingerprint,
+		})
+	}
+	expect((await move(credentialId)).outcome).toBe('applied')
+	sqlite
+		.prepare(
+			`INSERT INTO secret_entries (bucket_id, name, encrypted_value) VALUES ('bucket-user', 'SECOND_KEY', ?)`,
+		)
+		.run(
+			await encryptSecretValue(
+				cryptoEnv,
+				'second-value',
+				userSecretContext(src),
+			),
+		)
+	const second = await move(idOf(sqlite, 'SECOND_KEY'))
+	expect(second.failure).toBeNull()
+	expect(second.outcome).toBe('applied')
+	expect(
+		sqlite
+			.prepare(
+				`SELECT DISTINCT bucket_id FROM secret_entries WHERE name IN ('API_KEY', 'SECOND_KEY')`,
+			)
+			.all(),
+	).toHaveLength(1)
+})
+
+test('a partial trigger mapping and a webhook that names the secret block the move', async () => {
+	const { sqlite, db, credentialId } = await seedCredential()
+	sqlite
+		.prepare(
+			`INSERT INTO credential_mappings (id, org_id, package_id, need_key, target, credential_ids_json, created_at, updated_at)
+			 VALUES ('map-alpha', ?, ?, 'example', 'org', ?, ?, ?)`,
+		)
+		.run(
+			src,
+			pkgA,
+			JSON.stringify([credentialId, 'credential-staying']),
+			now,
+			now,
+		)
+	sqlite
+		.prepare(
+			`INSERT INTO webhook_endpoints (id, user_id, package_id, webhook_name, url_secret_hash, created_at, rotated_at, hmac_secret_name)
+			 VALUES ('hook-beta', ?, ?, 'events', 'hash-beta', ?, ?, 'API_KEY')`,
+		)
+		.run(src, pkgB, now, now)
+	const planned = await transfer({
+		db,
+		from: src,
+		to: dst,
+		credentialIds: [credentialId],
+		packageIds: [pkgA],
+		mode: 'dry-run',
+	})
+	const codes = planned.refusals.map((finding) => finding.code)
+	expect(codes).toContain('credential_mapping_partial')
+	expect(
+		scopeOf(planned).credential_transfer!.source_users.map((user) => user.kind),
+	).toEqual(['webhook'])
+	expect(scopeOf(planned).credential_transfer!.mappings_moved).toEqual([])
+})
+
+test('a person-only mapping still leaves other runs auto-resolving the secret', async () => {
+	const { sqlite, db, credentialId } = await seedCredential()
+	const need = {
+		key: 'example',
+		provider: 'example',
+		description: '',
+		multiple: false,
+	}
+	insertArtifact(sqlite, { kodyId: 'beta', needs: [need] })
+	sqlite
+		.prepare(
+			`INSERT INTO credential_mappings (id, org_id, package_id, need_key, target, person_user_id, credential_ids_json, created_at, updated_at)
+			 VALUES ('map-ann', ?, ?, 'example', 'mine', 'person-ann', '[]', ?, ?)`,
+		)
+		.run(src, pkgB, now, now)
+	const planned = await transfer({
+		db,
+		from: src,
+		to: dst,
+		credentialIds: [credentialId],
+		mode: 'dry-run',
+	})
+	expect(scopeOf(planned).credential_transfer!.source_users).toEqual([
+		{ credential: 'API_KEY', kind: 'code', subject: '@bradhave/beta' },
+	])
+})
+
+test('a package Key shadows the org secret only for default-scope placeholders while live', async () => {
+	const { sqlite, db, credentialId } = await seedCredential()
+	sqlite
+		.prepare(
+			`INSERT INTO secret_buckets (id, user_id, scope, binding_key) VALUES ('bucket-pkg-b', ?, 'package', ?)`,
+		)
+		.run(src, pkgB)
+	sqlite
+		.prepare(
+			`INSERT INTO secret_entries (bucket_id, name, encrypted_value) VALUES ('bucket-pkg-b', 'API_KEY', ?)`,
+		)
+		.run(
+			await encryptSecretValue(
+				cryptoEnv,
+				'pkg-b-value',
+				userSecretContext(src),
+			),
+		)
+	const users = async () =>
+		scopeOf(
+			await transfer({
+				db,
+				from: src,
+				to: dst,
+				credentialIds: [credentialId],
+				mode: 'dry-run',
+			}),
+		).credential_transfer!.source_users.map((user) => user.subject)
+	insertArtifact(sqlite, { kodyId: 'beta', code: `'{{secret:API_KEY}}'` })
+	expect(await users()).toEqual([])
+	insertArtifact(sqlite, {
+		kodyId: 'beta',
+		code: `'{{secret:API_KEY|scope=user}}'`,
+	})
+	expect(await users()).toEqual(['@bradhave/beta'])
+	insertArtifact(sqlite, { kodyId: 'beta', code: `'{{secret:API_KEY}}'` })
+	sqlite
+		.prepare(
+			`UPDATE secret_buckets SET expires_at = '2020-01-01T00:00:00.000Z' WHERE id = 'bucket-pkg-b'`,
+		)
+		.run()
+	expect(await users()).toEqual(['@bradhave/beta'])
+})

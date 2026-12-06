@@ -1,0 +1,830 @@
+/**
+ * The credential adapter of the selected-resource transfer: moves chosen
+ * user-scope secrets (Keys, URLs, logins, signing keys) from one org to
+ * another, alone or with the packages that map them, without the value ever
+ * leaving Kody. The shared engine re-seals each value for the target owner
+ * (`resealOrgTransferSecrets`) and repoints the entry into the target's
+ * user-scope bucket; this file picks the rows, reviews what still uses them,
+ * and adds the credential rows the engine does not know about.
+ *
+ * The entry row moves as is, so its id, kind, provider, host approvals,
+ * capabilities, allowed packages and fill placement carry over exactly.
+ * Local reads and raw signing reset to off. OAuth connections and MCP
+ * servers do not move (reconnect them in the target).
+ */
+import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
+import { listOrgReachableCredentials } from '#worker/credentials/credential-candidates.ts'
+import { listKnownSecretNameReferences } from '#mcp/secrets/secret-name-references.ts'
+import { readVaultItemConfig } from '#mcp/secrets/vault-item-config.ts'
+import type { OrgTransferFinding } from '#worker/org-transfer/findings.ts'
+import { isLiveRow, type OrgTransferPlan } from '#worker/org-transfer/plan.ts'
+import type {
+	OrgTransferRow,
+	OrgTransferSnapshot,
+} from '#worker/org-transfer/snapshot.ts'
+import {
+	scanPackagesCredentialUse,
+	type PackageCredentialUse,
+} from './credential-use.ts'
+
+const inJson = (column: string, param: string) =>
+	`${column} IN (SELECT value FROM json_each(${param}))`
+
+/** Any of a JSON id array column's values is in the bound JSON set. */
+const jsonArrayHits = (column: string, param: string) =>
+	`EXISTS (SELECT 1 FROM json_each(${column}) c WHERE c.value IN (SELECT value FROM json_each(${param})))`
+
+function text(row: Record<string, unknown>, column: string) {
+	return String(row[column] ?? '')
+}
+
+function parseJson(value: unknown): unknown {
+	if (typeof value !== 'string' || value === '') return null
+	try {
+		return JSON.parse(value)
+	} catch {
+		return null
+	}
+}
+
+function stringList(value: unknown) {
+	const parsed = parseJson(value)
+	return Array.isArray(parsed)
+		? parsed.filter((entry): entry is string => typeof entry === 'string')
+		: []
+}
+
+async function rows<T = OrgTransferRow>(
+	db: D1Database,
+	sql: string,
+	...bindings: Array<unknown>
+): Promise<Array<T>> {
+	const { results } = await db
+		.prepare(sql)
+		.bind(...bindings)
+		.all<T>()
+	return results ?? []
+}
+
+/**
+ * The bucket a moved credential lands in when the target has no user-scope
+ * bucket yet. Deterministic, so a dry run and its apply plan the same rows;
+ * the batch creates it (foreign keys are deferred to commit).
+ */
+export function credentialTransferTargetBucketId(toOrgId: string) {
+	return `transfer-user-bucket:${toOrgId}`
+}
+
+/** Selected source entries (any bucket of the source) and their buckets. */
+export async function loadCredentialTransferSourceRows(input: {
+	db: D1Database
+	fromOrgId: string
+	credentialIds: ReadonlySet<string>
+}) {
+	const idsJson = JSON.stringify([...input.credentialIds])
+	const entries = await rows(
+		input.db,
+		`SELECT e.rowid AS __rowid, e.* FROM secret_entries e
+		 JOIN secret_buckets b ON b.id = e.bucket_id
+		 WHERE b.user_id = ?1 AND ${inJson('e.id', '?2')}`,
+		input.fromOrgId,
+		idsJson,
+	)
+	const buckets = await rows(
+		input.db,
+		`SELECT rowid AS __rowid, * FROM secret_buckets
+		 WHERE user_id = ?1 AND ${inJson('id', '?2')}`,
+		input.fromOrgId,
+		JSON.stringify([...new Set(entries.map((row) => text(row, 'bucket_id')))]),
+	)
+	return { entries, buckets }
+}
+
+/** A row that stands for the bucket the batch creates. */
+export function virtualTargetUserBucket(toOrgId: string): OrgTransferRow {
+	return {
+		__rowid: -1,
+		id: credentialTransferTargetBucketId(toOrgId),
+		user_id: toOrgId,
+		scope: 'user',
+		binding_key: '',
+		expires_at: null,
+		deleted_at: null,
+	}
+}
+
+function isMovableBucket(row: OrgTransferRow | undefined) {
+	return (
+		row !== undefined &&
+		isLiveRow(row) &&
+		text(row, 'scope') === 'user' &&
+		text(row, 'binding_key') === '' &&
+		row['expires_at'] == null
+	)
+}
+
+/** Why a selected entry cannot move, or null when it can. */
+function notMovableReason(
+	entry: OrgTransferRow,
+	bucket: OrgTransferRow | undefined,
+): string | null {
+	if (!isLiveRow(entry)) return 'it is deleted'
+	if (!isMovableBucket(bucket)) {
+		const scope = bucket ? text(bucket, 'scope') : 'unknown'
+		return scope === 'package'
+			? 'it is a package-scoped Key; only org-level (user-scope) secrets move'
+			: `it lives in a ${scope}-scope bucket; only org-level (user-scope) secrets move`
+	}
+	if (readVaultItemConfig(text(entry, 'config_json') || null)) {
+		return 'it is backed by a vault item whose provider stays in the source; connect it in the target instead'
+	}
+	if (!text(entry, 'encrypted_value')) return 'it holds no value'
+	return null
+}
+
+/** Keeps the movable selected entries and their buckets for the planner. */
+export function narrowCredentialTransferRows(
+	snapshot: OrgTransferSnapshot,
+	credentialIds: ReadonlySet<string>,
+) {
+	const buckets = new Map(
+		snapshot.source.secret_buckets.map((row) => [text(row, 'id'), row]),
+	)
+	const entries = snapshot.source.secret_entries.filter(
+		(row) =>
+			credentialIds.has(text(row, 'id')) &&
+			notMovableReason(row, buckets.get(text(row, 'bucket_id'))) === null,
+	)
+	const bucketIds = new Set(entries.map((row) => text(row, 'bucket_id')))
+	return {
+		secret_entries: entries,
+		secret_buckets: [...buckets.values()].filter((row) =>
+			bucketIds.has(text(row, 'id')),
+		),
+	}
+}
+
+export type CredentialTransferOwner = 'personal' | 'org'
+
+export type CredentialTransferCredential = {
+	id: string
+	name: string
+	kind: string
+	provider: string | null
+	from_owner: CredentialTransferOwner
+	to_owner: CredentialTransferOwner
+	/** Host approvals; they carry over exactly. */
+	allowed_hosts: Array<string>
+	/** Package restriction (package ids); it carries over exactly. */
+	allowed_packages: Array<string>
+	/** Fill placement (`placement_json`); it carries over exactly. */
+	placement: unknown
+	placement_origin: string | null
+	fill_placement_opt_in: {
+		query: boolean
+		path: boolean
+		body: boolean
+		source: string
+	} | null
+	/** `reset_off` when the setting was on and the move turns it off. */
+	local_reads: 'off' | 'reset_off'
+	raw_signing: 'off' | 'reset_off'
+	/** The entry's last write, so a change after the dry run is plan drift. */
+	updated_at: string
+}
+
+export type CredentialTransferSourceUser = {
+	credential: string
+	kind:
+		| 'mapping'
+		| 'grant'
+		| 'org_grant'
+		| 'app'
+		| 'webhook'
+		| 'secret_provider'
+		| 'code'
+	subject: string
+}
+
+export type CredentialTransferDetails = {
+	credential_ids: Array<string>
+	credentials: Array<CredentialTransferCredential>
+	/** credential_mappings rows of moved packages repointed to the target. */
+	mappings_moved: Array<{
+		id: string
+		package: string
+		need: string
+		target: string
+	}>
+	/** Everything left in the source that still uses a moved credential. */
+	source_users: Array<CredentialTransferSourceUser>
+	/** Personal grants kept on the row; live again only after a reverse. */
+	dormant_org_grants: Array<{ credential: string; org_id: string }>
+	paused_enablements: Array<{ credential: string; enablement_id: string }>
+	/** Remaining source packages whose use could not be resolved. */
+	source_usage_unknown: Array<{ package: string; reason: string }>
+	source_usage_scanned: number
+}
+
+/** Owners' personal-org persons: `users.personal_org_id` (or stable id). */
+async function personalOrgPersons(db: D1Database, orgIds: Array<string>) {
+	const found = await rows<{ person: string; org_id: string }>(
+		db,
+		`SELECT stable_user_id AS person,
+			CASE WHEN personal_org_id IS NOT NULL AND TRIM(personal_org_id) != ''
+				THEN personal_org_id ELSE stable_user_id END AS org_id
+		 FROM users
+		 WHERE deleted_at IS NULL AND (
+			${inJson('personal_org_id', '?1')}
+			OR ((personal_org_id IS NULL OR TRIM(personal_org_id) = '') AND ${inJson('stable_user_id', '?1')})
+		 )`,
+		JSON.stringify(orgIds),
+	)
+	return new Map(found.map((row) => [row.org_id, row.person]))
+}
+
+export async function reviewCredentialTransfer(input: {
+	env: Env
+	plan: OrgTransferPlan
+	snapshot: OrgTransferSnapshot
+	credentialIds: ReadonlySet<string>
+	packageIds: ReadonlySet<string>
+	now?: () => number
+}): Promise<{
+	clashes: Array<OrgTransferFinding>
+	blockers: Array<OrgTransferFinding>
+	warnings: Array<OrgTransferFinding>
+	details: CredentialTransferDetails
+}> {
+	const { plan, snapshot } = input
+	const { from, to } = plan
+	const db = input.env.APP_DB
+	const clashes: Array<OrgTransferFinding> = []
+	const blockers: Array<OrgTransferFinding> = []
+	const warnings: Array<OrgTransferFinding> = []
+	const ids = [...input.credentialIds].toSorted()
+	const idsJson = JSON.stringify(ids)
+	const packageIdsJson = JSON.stringify([...input.packageIds])
+
+	const buckets = new Map(
+		snapshot.source.secret_buckets.map((row) => [text(row, 'id'), row]),
+	)
+	const entryById = new Map(
+		snapshot.source.secret_entries
+			.filter((row) => input.credentialIds.has(text(row, 'id')))
+			.map((row) => [text(row, 'id'), row]),
+	)
+	const moved = new Map(
+		plan.moves.secret_entries.map((row) => [text(row, 'id'), row]),
+	)
+	const nameOf = (id: string) => text(entryById.get(id) ?? {}, 'name') || id
+	for (const id of ids) {
+		const entry = entryById.get(id)
+		if (!entry) {
+			blockers.push({
+				code: 'credential_not_in_source',
+				message: `Credential ${id} is not a secret of @${from.slug}. OAuth connections and MCP servers do not move; reconnect them in @${to.slug}.`,
+				table: 'secret_entries',
+				subject: id,
+			})
+			continue
+		}
+		const reason = notMovableReason(
+			entry,
+			buckets.get(text(entry, 'bucket_id')),
+		)
+		if (reason) {
+			blockers.push({
+				code: 'credential_not_movable',
+				message: `Credential ${nameOf(id)} cannot move: ${reason}.`,
+				table: 'secret_entries',
+				subject: nameOf(id),
+			})
+		}
+	}
+
+	const persons = await personalOrgPersons(db, [from.id, to.id])
+	const fromPerson = persons.get(from.id) ?? null
+	const toPerson = persons.get(to.id) ?? null
+	const movedPackageNames = new Map(
+		plan.moves.saved_packages.map((row) => [
+			text(row, 'id'),
+			text(row, 'name'),
+		]),
+	)
+	const movedKodyIds = new Set(
+		plan.moves.saved_packages.map((row) => text(row, 'kody_id').toLowerCase()),
+	)
+
+	const [
+		mappings,
+		targetMappings,
+		grants,
+		orgGrants,
+		appMappings,
+		webhooks,
+		providerBindings,
+		pausedEnablements,
+		localReadRows,
+		rawSigningRows,
+		placementOptIns,
+		sourcePackages,
+	] = await Promise.all([
+		rows(
+			db,
+			`SELECT m.id, m.package_id, m.need_key, m.target, m.person_user_id,
+				m.enablement_id, m.credential_ids_json,
+				p.name AS package_name
+			 FROM credential_mappings m
+			 LEFT JOIN saved_packages p ON p.id = m.package_id AND p.user_id = m.org_id
+			 WHERE m.org_id = ?1 AND ${jsonArrayHits('m.credential_ids_json', '?2')}
+			 ORDER BY m.package_id, m.need_key, m.target, m.id`,
+			from.id,
+			idsJson,
+		),
+		rows(
+			db,
+			`SELECT id, package_id, need_key, target, person_user_id, enablement_id
+			 FROM credential_mappings
+			 WHERE org_id = ?1 AND ${inJson('package_id', '?2')}`,
+			to.id,
+			packageIdsJson,
+		),
+		rows(
+			db,
+			`SELECT id, resource_id, subject_type, subject_id FROM grants
+			 WHERE org_id = ?1 AND resource_type = 'credential' AND deleted_at IS NULL
+			   AND ${inJson('resource_id', '?2')}
+			 ORDER BY resource_id, id`,
+			from.id,
+			idsJson,
+		),
+		rows(
+			db,
+			`SELECT credential_id, user_id, org_id FROM credential_org_grants
+			 WHERE ${inJson('credential_id', '?1')}
+			 ORDER BY credential_id, org_id`,
+			idsJson,
+		),
+		rows(
+			db,
+			`SELECT g.id, g.org_username, g.kody_id, m.need_key, m.credential_ids_json
+			 FROM package_app_grant_credential_mappings m
+			 JOIN package_app_oauth_grants g ON g.id = m.grant_id
+			 WHERE g.revoked_at IS NULL AND ${jsonArrayHits('m.credential_ids_json', '?1')}
+			 ORDER BY g.org_username, g.kody_id, g.id, m.need_key`,
+			idsJson,
+		),
+		rows(
+			db,
+			`SELECT w.id, w.package_id, w.webhook_name, w.hmac_credential_id,
+				w.previous_hmac_credential_id, p.name AS package_name
+			 FROM webhook_endpoints w
+			 LEFT JOIN saved_packages p ON p.id = w.package_id AND p.user_id = w.user_id
+			 WHERE w.user_id = ?1 AND (
+				${inJson('w.hmac_credential_id', '?2')}
+				OR ${inJson('w.previous_hmac_credential_id', '?2')}
+			 )
+			 ORDER BY w.id`,
+			from.id,
+			idsJson,
+		),
+		rows(
+			db,
+			`SELECT provider_id, door_credential_id FROM secret_provider_bindings
+			 WHERE user_id = ?1 AND ${inJson('door_credential_id', '?2')}
+			 ORDER BY provider_id`,
+			from.id,
+			idsJson,
+		),
+		rows(
+			db,
+			`SELECT id, paused_credential_id FROM enablements
+			 WHERE org_id = ?1 AND ${inJson('paused_credential_id', '?2')}
+			 ORDER BY id`,
+			from.id,
+			idsJson,
+		),
+		rows(
+			db,
+			`SELECT credential_id, enabled FROM credential_local_read_settings
+			 WHERE ${inJson('credential_id', '?1')}`,
+			idsJson,
+		),
+		rows(
+			db,
+			`SELECT credential_id, enabled FROM credential_raw_signing_settings
+			 WHERE ${inJson('credential_id', '?1')}`,
+			idsJson,
+		),
+		rows(
+			db,
+			`SELECT credential_id, query, path, body, source FROM credential_fill_placement_opt_ins
+			 WHERE ${inJson('credential_id', '?1')}`,
+			idsJson,
+		),
+		rows<{ id: string; name: string; sourceId: string }>(
+			db,
+			`SELECT id, name, source_id AS sourceId FROM saved_packages
+			 WHERE user_id = ?1 AND deleted_at IS NULL AND source_id IS NOT NULL
+			   AND NOT ${inJson('id', '?2')}
+			 ORDER BY id`,
+			from.id,
+			packageIdsJson,
+		),
+	])
+
+	const sourceUsers: Array<CredentialTransferSourceUser> = []
+	const used = (user: CredentialTransferSourceUser, message: string) => {
+		sourceUsers.push(user)
+		blockers.push({
+			code: 'credential_used_in_source',
+			message,
+			table: 'secret_entries',
+			subject: `${user.credential} <- ${user.subject}`,
+		})
+	}
+
+	const mappingsMoved: CredentialTransferDetails['mappings_moved'] = []
+	for (const row of mappings) {
+		const packageId = text(row, 'package_id')
+		const packageName = text(row, 'package_name') || packageId
+		const hits = stringList(row['credential_ids_json']).filter((id) =>
+			input.credentialIds.has(id),
+		)
+		if (input.packageIds.has(packageId)) {
+			// A trigger mapping fails whole when one id is missing, so a
+			// mapping moves only with every credential it names.
+			const left = stringList(row['credential_ids_json']).filter(
+				(id) => !input.credentialIds.has(id),
+			)
+			if (left.length > 0) {
+				blockers.push({
+					code: 'credential_mapping_partial',
+					message: `${packageName} maps ${text(row, 'need_key')} to ${hits.map(nameOf).join(', ')} and ${left.length} credential(s) that stay in @${from.slug}; add them to credentialIds or remap the need first.`,
+					table: 'credential_mappings',
+					subject: `${packageName} ${text(row, 'need_key')}`,
+				})
+				continue
+			}
+			mappingsMoved.push({
+				id: text(row, 'id'),
+				package: movedPackageNames.get(packageId) ?? packageName,
+				need: text(row, 'need_key'),
+				target: text(row, 'target'),
+			})
+			continue
+		}
+		for (const id of hits) {
+			used(
+				{
+					credential: nameOf(id),
+					kind: 'mapping',
+					subject: `${packageName} ${text(row, 'need_key')}`,
+				},
+				`${packageName} stays in @${from.slug} and maps ${text(row, 'need_key')} to ${nameOf(id)}; move the package in the same batch or remap it first.`,
+			)
+		}
+	}
+	// The unique key of a mapping row; only an exact match collides.
+	const mappingKey = (row: Record<string, unknown>) =>
+		JSON.stringify(
+			[
+				'package_id',
+				'need_key',
+				'target',
+				'person_user_id',
+				'enablement_id',
+			].map((column) => text(row, column)),
+		)
+	const targetMappingKeys = new Set(targetMappings.map(mappingKey))
+	for (const mapping of mappingsMoved) {
+		const row = mappings.find((entry) => text(entry, 'id') === mapping.id)
+		if (row && targetMappingKeys.has(mappingKey(row))) {
+			clashes.push({
+				code: 'credential_mapping_exists',
+				message: `@${to.slug} already holds a ${mapping.target} credential mapping for ${mapping.package} ${mapping.need}; clear it before moving.`,
+				table: 'credential_mappings',
+				subject: `${mapping.package} ${mapping.need}`,
+			})
+		}
+	}
+
+	for (const row of grants) {
+		const id = text(row, 'resource_id')
+		used(
+			{
+				credential: nameOf(id),
+				kind: 'grant',
+				subject: `${text(row, 'subject_type')} ${text(row, 'subject_id')}`,
+			},
+			`${nameOf(id)} is granted to ${text(row, 'subject_type')} ${text(row, 'subject_id')} in @${from.slug}; grants do not move, so revoke it first.`,
+		)
+	}
+
+	const dormantOrgGrants: CredentialTransferDetails['dormant_org_grants'] = []
+	for (const row of orgGrants) {
+		const id = text(row, 'credential_id')
+		const orgId = text(row, 'org_id')
+		const grantor = text(row, 'user_id')
+		const live =
+			(fromPerson !== null && grantor === fromPerson) ||
+			(toPerson !== null && grantor === toPerson)
+		if (!live) {
+			dormantOrgGrants.push({ credential: nameOf(id), org_id: orgId })
+			continue
+		}
+		if (toPerson !== null && grantor === toPerson) {
+			// Moving into its grantor's personal org turns the grant back on.
+			if (orgId === from.id) {
+				dormantOrgGrants.push({ credential: nameOf(id), org_id: orgId })
+				continue
+			}
+			used(
+				{ credential: nameOf(id), kind: 'org_grant', subject: orgId },
+				`${nameOf(id)} has a personal grant to org ${orgId} that the move into a personal org would turn back on; revoke it first.`,
+			)
+			continue
+		}
+		if (orgId === to.id) {
+			dormantOrgGrants.push({ credential: nameOf(id), org_id: orgId })
+			continue
+		}
+		used(
+			{ credential: nameOf(id), kind: 'org_grant', subject: orgId },
+			`${nameOf(id)} is a personal credential granted to org ${orgId}, which would lose it; revoke that grant first.`,
+		)
+	}
+
+	for (const row of appMappings) {
+		const kodyId = text(row, 'kody_id').toLowerCase()
+		if (text(row, 'org_username') === from.slug && movedKodyIds.has(kodyId)) {
+			continue
+		}
+		const app = `@${text(row, 'org_username')}/${text(row, 'kody_id')}`
+		for (const id of stringList(row['credential_ids_json']).filter((id) =>
+			input.credentialIds.has(id),
+		)) {
+			used(
+				{
+					credential: nameOf(id),
+					kind: 'app',
+					subject: `${app} ${text(row, 'need_key')}`,
+				},
+				`App ${app} has a person's grant that maps ${text(row, 'need_key')} to ${nameOf(id)}; move the app's package in the same batch or have them remap it.`,
+			)
+		}
+	}
+
+	for (const row of webhooks) {
+		if (input.packageIds.has(text(row, 'package_id'))) continue
+		const label = `${text(row, 'package_name') || text(row, 'package_id')} ${text(row, 'webhook_name')}`
+		for (const column of [
+			'hmac_credential_id',
+			'previous_hmac_credential_id',
+		]) {
+			const id = text(row, column)
+			if (!input.credentialIds.has(id)) continue
+			used(
+				{ credential: nameOf(id), kind: 'webhook', subject: label },
+				`Webhook ${label} stays in @${from.slug} and verifies with ${nameOf(id)}; move its package in the same batch or rotate its signing secret first.`,
+			)
+		}
+	}
+
+	// Older webhooks and secret providers name the secret instead of its id.
+	const nameReferences = (
+		await Promise.all(
+			[...moved.values()].map(async (row) =>
+				(
+					await listKnownSecretNameReferences({
+						db,
+						orgId: from.id,
+						name: text(row, 'name'),
+					})
+				).map((reference) => ({ reference, name: text(row, 'name') })),
+			),
+		)
+	).flat()
+	for (const { reference, name } of nameReferences) {
+		if (input.packageIds.has(reference.package_id)) continue
+		used(
+			{
+				credential: name,
+				kind:
+					reference.kind === 'webhook-verification'
+						? 'webhook'
+						: 'secret_provider',
+				subject: reference.label,
+			},
+			`${reference.label} in @${from.slug} looks ${name} up by name; move its package in the same batch or point it at another secret first.`,
+		)
+	}
+
+	for (const row of providerBindings) {
+		const id = text(row, 'door_credential_id')
+		used(
+			{
+				credential: nameOf(id),
+				kind: 'secret_provider',
+				subject: text(row, 'provider_id'),
+			},
+			`Secret provider ${text(row, 'provider_id')} in @${from.slug} opens with ${nameOf(id)}; reconnect it with another credential first.`,
+		)
+	}
+
+	const paused: CredentialTransferDetails['paused_enablements'] = []
+	for (const row of pausedEnablements) {
+		const id = text(row, 'paused_credential_id')
+		paused.push({ credential: nameOf(id), enablement_id: text(row, 'id') })
+		warnings.push({
+			code: 'credential_paused_enablement',
+			message: `Enablement ${text(row, 'id')} is paused on ${nameOf(id)}; resume it after the move if it should run.`,
+			table: 'enablements',
+			subject: text(row, 'id'),
+		})
+	}
+
+	// Code that names or auto-resolves a moved credential in packages that
+	// stay, including through imports, is a use the tables above miss.
+	let sourceUsage: Array<PackageCredentialUse> = []
+	if (moved.size > 0 && sourcePackages.length > 0) {
+		const credentials = await listOrgReachableCredentials({
+			db,
+			orgId: from.id as OwnerId,
+		})
+		sourceUsage = await scanPackagesCredentialUse({
+			env: input.env,
+			ownerId: from.id,
+			packages: sourcePackages,
+			credentials,
+		})
+	}
+	const unknownUsage: CredentialTransferDetails['source_usage_unknown'] = []
+	for (const usage of sourceUsage) {
+		for (const use of usage.uses) {
+			if (!input.credentialIds.has(use.credential_id)) continue
+			if (use.how === 'mapping') continue
+			const via = use.via ? ` through ${use.via}` : ''
+			if (use.how === 'literal') {
+				warnings.push({
+					code: 'credential_maybe_used_in_source',
+					message: `${usage.package} stays in @${from.slug} and its code${via} names "${use.ref}" in a string; check it does not use ${use.credential}.`,
+					table: 'published_bundle_artifacts',
+					subject: `${use.credential} <- ${usage.package}`,
+				})
+				continue
+			}
+			used(
+				{
+					credential: use.credential,
+					kind: 'code',
+					subject: `${usage.package}${via}`,
+				},
+				use.how === 'auto'
+					? `${usage.package} stays in @${from.slug} and its need ${use.ref}${via} auto-resolves to ${use.credential}; move it in the same batch or map the need to another credential first.`
+					: `${usage.package} stays in @${from.slug} and its code${via} fills {{secret:${use.ref}}} from ${use.credential}; move it in the same batch or change the code first.`,
+			)
+		}
+		if (usage.status === 'unknown') {
+			unknownUsage.push({
+				package: usage.package,
+				reason: usage.unknown_reason ?? 'unknown',
+			})
+		}
+	}
+	if (unknownUsage.length > 0) {
+		warnings.push({
+			code: 'credential_use_unknown',
+			message: `Could not resolve credential use for ${unknownUsage.length} package(s) that stay in @${from.slug} (source_usage_unknown lists them); their use of a moved credential is unknown, not none.`,
+			table: 'saved_packages',
+			subject: `${unknownUsage.length} package(s)`,
+		})
+	}
+
+	const settingOn = (list: Array<OrgTransferRow>, id: string) =>
+		list.some(
+			(row) =>
+				text(row, 'credential_id') === id && Number(row['enabled']) === 1,
+		)
+	const credentials: Array<CredentialTransferCredential> = []
+	for (const [id, row] of [...moved].toSorted(([a], [b]) =>
+		a.localeCompare(b),
+	)) {
+		const optIn = placementOptIns.find(
+			(entry) => text(entry, 'credential_id') === id,
+		)
+		const localReads = settingOn(localReadRows, id) ? 'reset_off' : 'off'
+		const rawSigning = settingOn(rawSigningRows, id) ? 'reset_off' : 'off'
+		for (const [setting, state] of [
+			['local reads', localReads],
+			['raw signing', rawSigning],
+		] as const) {
+			if (state !== 'reset_off') continue
+			warnings.push({
+				code: 'credential_setting_reset',
+				message: `${text(row, 'name')} has ${setting} on in @${from.slug}; the move turns it off. Turn it on again in @${to.slug} if needed.`,
+				table: 'secret_entries',
+				subject: `${text(row, 'name')} ${setting}`,
+			})
+		}
+		credentials.push({
+			id,
+			name: text(row, 'name'),
+			kind: text(row, 'kind') || 'secret',
+			provider: row['provider'] == null ? null : text(row, 'provider'),
+			from_owner: fromPerson !== null ? 'personal' : 'org',
+			to_owner: toPerson !== null ? 'personal' : 'org',
+			allowed_hosts: stringList(row['allowed_hosts']),
+			allowed_packages: stringList(row['allowed_packages']),
+			placement: parseJson(row['placement_json']),
+			placement_origin:
+				row['placement_origin'] == null ? null : text(row, 'placement_origin'),
+			fill_placement_opt_in: optIn
+				? {
+						query: Number(optIn['query']) === 1,
+						path: Number(optIn['path']) === 1,
+						body: Number(optIn['body']) === 1,
+						source: text(optIn, 'source'),
+					}
+				: null,
+			local_reads: localReads,
+			raw_signing: rawSigning,
+			updated_at: text(row, 'updated_at'),
+		})
+	}
+
+	return {
+		clashes,
+		blockers,
+		warnings,
+		details: {
+			credential_ids: ids,
+			credentials,
+			mappings_moved: mappingsMoved,
+			source_users: sourceUsers,
+			dormant_org_grants: dormantOrgGrants,
+			paused_enablements: paused,
+			source_usage_unknown: unknownUsage,
+			source_usage_scanned: sourceUsage.length,
+		},
+	}
+}
+
+/** The credential rows the shared batch does not move on its own. */
+export function buildCredentialTransferStatements(input: {
+	db: D1Database
+	plan: OrgTransferPlan
+	details: CredentialTransferDetails
+	now: string
+}): Array<D1PreparedStatement> {
+	const { db, plan, details, now } = input
+	const statements: Array<D1PreparedStatement> = []
+	const movedIds = plan.moves.secret_entries.map((row) => text(row, 'id'))
+	if (movedIds.length === 0) return statements
+	const virtualId = credentialTransferTargetBucketId(plan.to.id)
+	if (
+		[...plan.bucketMerges.secret_buckets.values()].some(
+			(id) => id === virtualId,
+		)
+	) {
+		statements.push(
+			db
+				// Ignored when an earlier transfer created it. A user bucket
+				// created since planning leaves the entry's bucket missing, so
+				// the deferred foreign key fails the batch instead.
+				.prepare(
+					`INSERT OR IGNORE INTO secret_buckets (id, user_id, scope, binding_key, created_at, updated_at)
+					 VALUES (?, ?, 'user', '', ?, ?)`,
+				)
+				.bind(virtualId, plan.to.id, now, now),
+		)
+	}
+	const idsJson = JSON.stringify(movedIds)
+	if (details.mappings_moved.length > 0) {
+		statements.push(
+			db
+				.prepare(
+					`UPDATE credential_mappings SET org_id = ?, updated_at = ?
+					 WHERE org_id = ? AND ${inJson('id', '?')}`,
+				)
+				.bind(
+					plan.to.id,
+					now,
+					plan.from.id,
+					JSON.stringify(details.mappings_moved.map((row) => row.id)),
+				),
+		)
+	}
+	for (const table of [
+		'credential_local_read_settings',
+		'credential_raw_signing_settings',
+	]) {
+		statements.push(
+			db
+				.prepare(`DELETE FROM ${table} WHERE ${inJson('credential_id', '?')}`)
+				.bind(idsJson),
+		)
+	}
+	return statements
+}

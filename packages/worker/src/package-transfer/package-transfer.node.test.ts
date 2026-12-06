@@ -23,6 +23,7 @@ import {
 	withSubscriberEdges,
 } from '#worker/package-transfer/run.ts'
 import { loadPackageTransferSnapshot } from '#worker/package-transfer/snapshot.ts'
+import { buildPublishedCredentialNeedsKvKey } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import type { DatabaseSync } from 'node:sqlite'
 import {
 	type OrgTransferScope,
@@ -723,7 +724,13 @@ test('a dry run out of a large org reads only the moved packages and their edges
 	expect(planned.summary.packages.map((row) => row.id)).toEqual([pkgA])
 	// Both orgs hold 700 packages and 1,400 bundles between them.
 	expect(counted.counter.rows).toBeLessThan(50)
-	expect(gets).toEqual([])
+	// KV: only the moved package's credential needs closure, no old-org bundle.
+	expect(gets).toEqual([
+		buildPublishedCredentialNeedsKvKey({
+			sourceId: 'src-alpha',
+			publishedCommit: 'commit-1',
+		}),
+	])
 
 	// Unrelated source-org changes leave the fingerprint alone.
 	expect((await dryRun(db, src, dst)).fingerprint).toBe(planned.fingerprint)
