@@ -1,19 +1,16 @@
 import { spawnSync } from 'node:child_process'
-import { mkdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { expect, test } from 'vitest'
 
 const repoRoot = path.resolve(import.meta.dirname, '../..')
 const ruleName = 'no-test-hooks-in-production'
 const diagnostic = `kody-custom(${ruleName})`
-const fixtureDir = path.join(
-	repoRoot,
-	'packages/worker/src',
-	`.${ruleName}-${String(process.pid)}`,
-)
+const scratchDir = path.join(repoRoot, '.tmp')
 
 async function lint(fileName: string, lines: Array<string>) {
-	await mkdir(fixtureDir, { recursive: true })
+	await mkdir(scratchDir, { recursive: true })
+	const fixtureDir = await mkdtemp(path.join(scratchDir, `${ruleName}-`))
 	const fixturePath = path.join(fixtureDir, fileName)
 	await writeFile(fixturePath, [...lines, ''].join('\n'))
 	try {
