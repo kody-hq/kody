@@ -1,0 +1,120 @@
+import { z } from 'zod'
+import { McpCallerError } from '#mcp/caller-error.ts'
+import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
+import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
+import { getAppBaseUrl } from '#worker/app-base-url.ts'
+import { runPackageTransfer } from '#worker/package-transfer/run.ts'
+import {
+	adminMutationCapabilityAccess,
+	auditAdminCapabilityInvocation,
+	resolveActingAdminPerson,
+} from './admin-shared.ts'
+import {
+	orgTransferOutputSchema,
+	orgTransferResultOutput,
+} from './admin-org-resource-transfer.ts'
+import {
+	ownsOrg,
+	packageTransferDetailsSchema,
+} from './admin-package-transfer.ts'
+
+export const adminCredentialTransferCapability = defineDomainCapability(
+	capabilityDomainNames.admin,
+	{
+		...adminMutationCapabilityAccess,
+		name: 'adminCredentialTransfer',
+		contextRuns: 'deny',
+		description:
+			"Admin-only: move selected secrets (credential ids of org-level Keys, URLs, logins and signing keys) from one org to another without re-entering the value; the acting admin must own both orgs (a personal org's owner owns its personal credentials). A personal credential becomes org-owned in the target; org to org works too, and moving back into the personal org is the reverse. The value never leaves Kody: apply re-seals it for the target inside the worker and never returns, logs or audits it. The credential keeps its id, kind, provider, host approvals, capabilities, allowed packages and fill placement exactly (dry-run lists them); local reads and raw signing reset to off. Optional packageIds move packages in the same atomic batch (as adminPackageTransfer), and their credential_mappings to a moved credential move with them. dry-run lists everything left in the source that still uses each credential (mappings, member grants, personal org grants, app grants, webhooks, secret providers, and packages whose code or needs reach it, including through imported packages) and refuses while any remain, plus target name clashes; packages whose use cannot be read are listed as unknown. Not moved: OAuth connections and MCP servers (reconnect them in the target), package-scoped Keys, vault-backed secrets. apply needs the dry-run fingerprint, holds both orgs' write leases, writes an R2 backup, switches ownership in one D1 batch, and writes org audit events on both orgs. Audited.",
+		keywords: [
+			'admin',
+			'credential',
+			'secret',
+			'transfer',
+			'move credential',
+			'org',
+		],
+		destructive: true,
+		inputSchema: z.object({
+			fromOrgId: z.string().min(1).describe('Source org id (orgs.id).'),
+			toOrgId: z.string().min(1).describe('Target org id (orgs.id).'),
+			credentialIds: z
+				.array(z.string().min(1))
+				.min(1)
+				.max(20)
+				.describe('Credential ids (secret_entries.id) to move together.'),
+			packageIds: z
+				.array(z.string().min(1))
+				.max(100)
+				.default([])
+				.describe(
+					'Saved package ids to move in the same batch, so packages that use the credentials keep them.',
+				),
+			mode: z
+				.enum(['dry-run', 'apply'])
+				.describe('dry-run writes nothing; apply moves.'),
+			expectedFingerprint: z
+				.string()
+				.min(1)
+				.optional()
+				.describe(
+					'The fingerprint from a reviewed dry-run. apply refuses (plan_drifted) if the plan changed since.',
+				),
+		}),
+		outputSchema: orgTransferOutputSchema.extend({
+			scope: packageTransferDetailsSchema,
+		}),
+		async handler(args, ctx) {
+			const admin = await resolveActingAdminPerson(ctx)
+			return auditAdminCapabilityInvocation(
+				ctx,
+				'adminCredentialTransfer',
+				async () => {
+					if (args.fromOrgId === args.toOrgId) {
+						throw new McpCallerError('fromOrgId and toOrgId must differ.')
+					}
+					const [ownsFrom, ownsTo] = await Promise.all([
+						ownsOrg(ctx.env.APP_DB, args.fromOrgId, admin.stableUserId),
+						ownsOrg(ctx.env.APP_DB, args.toOrgId, admin.stableUserId),
+					])
+					if (!ownsFrom || !ownsTo) {
+						throw new McpCallerError(
+							'adminCredentialTransfer needs you to own the credential (Owner of its org) and be Owner of the target org.',
+						)
+					}
+					const result = await runPackageTransfer({
+						env: ctx.env,
+						baseUrl: getAppBaseUrl({
+							env: ctx.env,
+							requestUrl: ctx.callerContext.baseUrl,
+						}),
+						actor: { userId: admin.stableUserId, username: admin.username },
+						fromOrgId: args.fromOrgId,
+						toOrgId: args.toOrgId,
+						packageIds: [...new Set(args.packageIds)],
+						credentialIds: [...new Set(args.credentialIds)],
+						mode: args.mode,
+						expectedFingerprint: args.expectedFingerprint,
+					})
+					const output = orgTransferResultOutput(result)
+					return {
+						...output,
+						warnings: [
+							...output.warnings,
+							...(result.sourceReferenceScan?.warnings ?? []),
+						],
+						scope: packageTransferDetailsSchema.parse(output.scope),
+					}
+				},
+				{
+					resultOf: (result) =>
+						result.outcome === 'refused' || result.outcome === 'failed'
+							? 'failure'
+							: 'success',
+					successReason: (result) =>
+						`mode=${result.mode};outcome=${result.outcome};${result.failure ? `failed_step=${result.failure.failed_step};` : ''}fingerprint=${result.fingerprint};from=${result.from.id};to=${result.to.id};credentials=${result.scope.credential_transfer?.credential_ids.join(',') ?? ''};packages=${result.scope.package_ids.join(',')};mappings_moved=${result.scope.credential_transfer?.mappings_moved.length ?? 0};blockers=${result.blockers.length};refusals=${result.refusals.map((finding) => finding.code).join(',')};backup=${result.backup_key ?? 'none'}`,
+				},
+			)
+		},
+	},
+)

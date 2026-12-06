@@ -640,8 +640,13 @@ operation details see
 Add an MCP server to the team org for scoped clients.
 
 If you saved a credential in the wrong workspace, recreate or reconnect it in
-the right org (select the Credentials page, `--org`, or `?org=`). When the team
-owns the OAuth app, use
+the right org. A Kody site admin can instead move a secret between orgs you own
+without re-entering it, with `adminCredentialTransfer` (see
+[package transfer](../contributing/package-transfer.md#moving-credentials)); it
+keeps the credential's id, host approvals, and placement. OAuth connections and
+MCP servers do not move. Otherwise recreate or reconnect it in the right org
+(select the Credentials page, `--org`, or `?org=`). When the team owns the OAuth
+app, use
 [**Connect your own account**](./oauth.md#connect-your-own-account-through-an-orgs-app)
 to create, reconnect, or disconnect your own credential from that team org. It
 works only for you in that org and does not replace its shared connection.

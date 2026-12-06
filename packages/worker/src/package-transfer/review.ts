@@ -1,6 +1,8 @@
 import type { OrgTransferFinding } from '#worker/org-transfer/findings.ts'
 import { isLiveRow, type OrgTransferPlan } from '#worker/org-transfer/plan.ts'
 import type { OrgTransferSnapshot } from '#worker/org-transfer/snapshot.ts'
+import type { PackageCredentialUse } from './credential-use.ts'
+import type { CredentialTransferDetails } from './credentials.ts'
 
 export type PackageOwnerRedirectRow = {
 	old_owner_id: string
@@ -30,6 +32,8 @@ export type PackageTransferReviewInput = {
 	firstParty: { from: boolean; to: boolean }
 	/** Source `credential_mappings` rows of the selected packages. */
 	credentialMappings: ReadonlyArray<Record<string, unknown>>
+	/** Ids of secrets moving in the same batch (adminCredentialTransfer). */
+	movedCredentialIds?: ReadonlySet<string>
 	/** `package_owner_redirects` rows held by either org's handle. */
 	ownerRedirects: ReadonlyArray<PackageOwnerRedirectRow>
 	/** Live follows per selected package id. */
@@ -54,6 +58,14 @@ export type PackageTransferDetails = {
 		name: string
 		old_path_prefix: string
 	}>
+	/**
+	 * Credentials each moved package uses in the source, through mappings,
+	 * auto-resolving needs, or `{{secret:name}}` in its own or an imported
+	 * package's code. `unknown` when that could not be read.
+	 */
+	credential_use?: Array<PackageCredentialUse>
+	/** Set when the batch also moves credentials. */
+	credential_transfer?: CredentialTransferDetails
 }
 
 function text(row: Record<string, unknown>, column: string) {
@@ -188,6 +200,9 @@ export function reviewPackageTransfer(input: PackageTransferReviewInput): {
 	// key is resealed in place; without one, verification needs the named
 	// secret, which must already exist in the target.
 	const targetSecretNames = new Set<string>()
+	const movedSecretNames = new Set(
+		plan.moves.secret_entries.map((row) => text(row, 'name')),
+	)
 	const targetUserBucketIds = new Set(
 		snapshot.target.secret_buckets
 			.filter((row) => isLiveRow(row) && text(row, 'scope') === 'user')
@@ -213,6 +228,15 @@ export function reviewPackageTransfer(input: PackageTransferReviewInput): {
 		// Ingress falls back to the resealed stored key, never the snapshot.
 		if (!tracked || row['hmac_secret_encrypted'] != null) continue
 		if (typeof secretName === 'string' && targetSecretNames.has(secretName)) {
+			continue
+		}
+		if (
+			typeof credentialId === 'string' &&
+			input.movedCredentialIds?.has(credentialId)
+		) {
+			continue
+		}
+		if (typeof secretName === 'string' && movedSecretNames.has(secretName)) {
 			continue
 		}
 		blockers.push({
@@ -253,6 +277,18 @@ export function reviewPackageTransfer(input: PackageTransferReviewInput): {
 	}
 	const credentials: PackageTransferDetails['credentials'] = []
 	for (const row of input.credentialMappings) {
+		// A mapping to a credential in the batch moves with its package.
+		const ids = (() => {
+			try {
+				const parsed: unknown = JSON.parse(
+					text(row, 'credential_ids_json') || '[]',
+				)
+				return Array.isArray(parsed) ? parsed.map(String) : []
+			} catch {
+				return []
+			}
+		})()
+		if (ids.some((id) => input.movedCredentialIds?.has(id))) continue
 		const entry = {
 			package: label(text(row, 'package_id')),
 			need: text(row, 'need_key'),
