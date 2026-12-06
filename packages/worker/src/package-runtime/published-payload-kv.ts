@@ -35,6 +35,22 @@ function chunkCount(manifest: ChunkManifest) {
 	return Math.ceil(manifest.byteLength / kvChunkMaxBytes)
 }
 
+async function hasCompleteChunkGeneration(
+	kv: KVNamespace,
+	key: string,
+	byteLength: number,
+) {
+	const manifest = chunkManifest(await kv.get(key, 'json'))
+	if (manifest?.byteLength !== byteLength) return false
+	const prefix = `${await publishedPayloadChunkPrefix(key)}${manifest.hash}:`
+	for (let index = 0; index < chunkCount(manifest); index += 1) {
+		const chunk = await kv.get(`${prefix}${index}`, 'stream')
+		if (!chunk) return false
+		await chunk.cancel()
+	}
+	return true
+}
+
 type PayloadChunks = () => Generator<Uint8Array>
 
 async function writeChunkGeneration(
@@ -145,13 +161,12 @@ export async function putPublishedPayload(
 		await kv.delete(key)
 		return
 	}
-	if (options && 'reuseImmutable' in options) {
-		const existing = await kv.get(key, 'stream')
-		if (existing !== null) {
-			await existing.cancel()
-			return
-		}
-	}
+	if (
+		options &&
+		'reuseImmutable' in options &&
+		(await hasCompleteChunkGeneration(kv, key, bytes.byteLength))
+	)
+		return
 	await writeChunkGeneration(kv, key, bytes.byteLength, (chunkKey) =>
 		putKvChunks({ kv, bytes, chunkKey }),
 	)
