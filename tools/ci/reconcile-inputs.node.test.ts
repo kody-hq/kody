@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from 'node:child_process'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test, vi } from 'vitest'
@@ -77,3 +77,87 @@ test('a rejected reconcile-state push reports Git stderr and preserves the remot
 		await rm(cwd, { recursive: true, force: true })
 	}
 })
+
+test.each([
+	{
+		ref: 'refs/heads/deploy-state/reconcile-origin',
+		module: './reconcile-inputs.ts',
+		entryPoint:
+			'api.writeProductionState(api.readProductionState("origin"), "state")',
+	},
+	{
+		ref: 'refs/heads/deploy-state/merge-freeze',
+		module: './production-worker-ledger.ts',
+		entryPoint: 'api.freezeProductionMerges()',
+	},
+])(
+	'state pushes to $ref report hook failures and respect CI Husky opt-out',
+	async ({ ref, module, entryPoint }) => {
+		const cwd = await mkdtemp(join(tmpdir(), 'deploy-state-hook-'))
+		try {
+			const remote = join(cwd, 'remote.git')
+			const git = (...args: Array<string>) =>
+				execFileSync('git', args, { cwd, encoding: 'utf8' }).trim()
+			git('init', '--quiet')
+			git('init', '--bare', '--quiet', remote)
+			git('remote', 'add', 'origin', remote)
+			git(
+				'-c',
+				'user.name=Test',
+				'-c',
+				'user.email=test@example.test',
+				'commit',
+				'--allow-empty',
+				'--quiet',
+				'-m',
+				'initial',
+			)
+
+			const handlers = join(cwd, '.husky', '_')
+			await mkdir(handlers, { recursive: true })
+			await copyFile(
+				new URL('./husky', import.meta.resolve('husky')),
+				join(handlers, 'h'),
+			)
+			await writeFile(join(handlers, 'pre-push'), '. "$(dirname "$0")/h"\n')
+			await writeFile(
+				join(cwd, '.husky', 'pre-push'),
+				'echo "hook stdout: intentional rejection"\necho "hook stderr: intentional rejection" >&2\nexit 1\n',
+			)
+			await writeFile(
+				join(cwd, '.git', 'hooks', 'pre-push'),
+				'#!/bin/sh\nexec sh .husky/_/pre-push "$@"\n',
+				{ mode: 0o755 },
+			)
+			const invoke = (husky: string) =>
+				spawnSync(
+					process.execPath,
+					[
+						'--input-type=module',
+						'--eval',
+						`import * as api from ${JSON.stringify(new URL(module, import.meta.url).href)}
+					${entryPoint}`,
+					],
+					{ cwd, encoding: 'utf8', env: { ...process.env, HUSKY: husky } },
+				)
+
+			const failure = invoke('1')
+			expect(failure.status).toBe(1)
+			expect(failure.stdout).toContain('hook stdout: intentional rejection')
+			expect(failure.stderr).toContain('hook stderr: intentional rejection')
+			expect(failure.stderr).toContain('failed to push some refs')
+			expect(git('--git-dir', remote, 'for-each-ref', ref)).toBe('')
+
+			const success = invoke('0')
+			expect(success.status).toBe(0)
+			expect(success.stdout + success.stderr).not.toContain(
+				'intentional rejection',
+			)
+			expect(git('--git-dir', remote, 'rev-parse', ref)).toMatch(
+				/^[a-f0-9]{40}$/,
+			)
+		} finally {
+			await rm(cwd, { recursive: true, force: true })
+		}
+	},
+)

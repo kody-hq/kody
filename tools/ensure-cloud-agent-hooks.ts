@@ -181,6 +181,7 @@ function formatResult(result: EnsureCloudAgentHooksResult) {
 }
 
 export function main() {
+	if (process.env.HUSKY === '0') return
 	const repoRoot = process.cwd()
 	const result = ensureCloudAgentHooks({
 		repoRoot,

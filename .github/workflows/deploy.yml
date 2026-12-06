@@ -62,6 +62,8 @@ jobs:
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     name: 🚀 Deploy to production
     timeout-minutes: 60
+    env:
+      HUSKY: '0'
     permissions:
       actions: read
       contents: write
@@ -1470,6 +1472,8 @@ jobs:
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     name: 🧭 Full vector reindex (new metadata indexes)
     timeout-minutes: 30
+    env:
+      HUSKY: '0'
     permissions:
       contents: write
     # Vectorize only filters vectors upserted after a metadata index exists.
