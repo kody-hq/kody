@@ -2,7 +2,10 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
 import { toast } from '#client/toast.ts'
-import { saveSecret } from '#start/server/account-mutations'
+import {
+	saveSecret,
+	setIntegrationUsage,
+} from '#start/server/account-mutations'
 import type { CredentialListItem } from '#universal/credential-contracts.ts'
 import { colors, typography } from '#universal/styles/tokens.ts'
 import { AllowedPackagesPicker } from '../components/allowed-packages-picker.tsx'
@@ -73,6 +76,7 @@ export function CredentialAccessPanel(props: {
 	editOrgSlug: string
 	packages: ReadonlyArray<CredentialAccessPackageOption>
 	packagesById: ReadonlyMap<string, { kodyId: string }>
+	editPinnedOAuth?: boolean
 }) {
 	const { credential, editOrgSlug, packages, packagesById } = props
 	const queryClient = useQueryClient()
@@ -114,6 +118,20 @@ export function CredentialAccessPanel(props: {
 			const sorted = [...allowedPackages].sort((left, right) =>
 				left.localeCompare(right),
 			)
+			if (props.editPinnedOAuth) {
+				await setIntegrationUsage({
+					data: {
+						orgSlug: editOrgSlug,
+						input: {
+							name: credential.name,
+							pinnedCredentialId: credential.id,
+							usageMode: sorted.length === 0 ? 'any' : 'packages',
+							allowedPackageIds: sorted,
+						},
+					},
+				})
+				return sorted
+			}
 			const result = await saveSecret({
 				data: {
 					orgSlug: editOrgSlug || undefined,
@@ -157,7 +175,7 @@ export function CredentialAccessPanel(props: {
 		)
 	}
 
-	const canEdit = editsAccessInline(credential.kind)
+	const canEdit = props.editPinnedOAuth || editsAccessInline(credential.kind)
 	const isDirty = !samePackageSet(draft, committed)
 
 	function handleDraftChange(next: Array<string>) {

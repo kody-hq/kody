@@ -2,7 +2,8 @@
 import { Button } from '../components/button.tsx'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
-import { useParams } from '@tanstack/react-router'
+import { Link, useParams } from '@tanstack/react-router'
+import { orgResourcePath } from '#universal/org-pages.ts'
 import { settleConnectionResources } from '../connection-resource-settlement.ts'
 import { useMatchedPageScope } from '../use-matched-page-scope.ts'
 import { formatTimestampDate } from '../components/local-timestamp.tsx'
@@ -40,7 +41,7 @@ function memberName(connection: OrgAppMemberConnection) {
 export function OrgAppMemberConnections(props: {
 	app: AccountOauthAppListItem
 }) {
-	const { orgSlug } = useParams({ strict: false }) as { orgSlug?: string }
+	const { orgSlug = '' } = useParams({ strict: false }) as { orgSlug?: string }
 	const appSlug = props.app.slug
 	const queryClient = useQueryClient()
 	const { actorKey } = useMatchedPageScope()
@@ -153,6 +154,21 @@ export function OrgAppMemberConnections(props: {
 						{connection.accountLabel ? `${connection.accountLabel} · ` : null}
 						Connected {formatTimestampDate(connection.connectedAt)}
 					</span>
+					<span css={descriptionCss}>Connection: {connection.name}</span>
+					<span css={descriptionCss}>
+						Allowed hosts: {connection.hosts.join(', ') || 'None'}
+					</span>
+					{connection.yours ? (
+						<Link
+							to={orgResourcePath(
+								orgSlug,
+								'credentials',
+								encodeURIComponent(connection.credentialId),
+							)}
+						>
+							Manage your credential
+						</Link>
+					) : null}
 				</div>
 				{revokeButton(connection)}
 			</li>

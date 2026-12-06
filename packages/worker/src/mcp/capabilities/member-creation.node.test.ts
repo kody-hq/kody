@@ -36,6 +36,18 @@ async function setup() {
 	const db = createD1FromSqlite(sqlite)
 	const env = {
 		APP_DB: db,
+		MCP_CLIENT_HUB: {
+			idFromName: (name: string) => name,
+			get: () => ({
+				addServer: async () => ({
+					state: 'ready',
+					authorizationPending: false,
+					toolCount: 0,
+				}),
+				saveReadSnapshot: async () => {},
+				peekConnectionEvents: async () => [],
+			}),
+		},
 		AUDIT_DB: createAuditTestDb(),
 		...createInMemoryUserMeterEnv().env,
 		SECRET_STORE_KEY: 'test-secret-store-key-32-chars-minimum',
@@ -113,7 +125,7 @@ async function setup() {
 		})
 		if (!result.ok) throw new Error(result.error)
 	}
-	return { as, setCredentials }
+	return { as, setCredentials, db, orgId, creatorId: ids.ann }
 }
 
 const call = (
@@ -147,7 +159,7 @@ const integration = {
 const denial = /Members can create credentials/
 
 test('a Member creates team secrets and connections over MCP by default, and not once an Owner turns it off', async () => {
-	const { as, setCredentials } = await setup()
+	const { as, setCredentials, db, orgId, creatorId } = await setup()
 
 	const secret = await call(
 		secretSetCapability,
@@ -161,6 +173,25 @@ test('a Member creates team secrets and connections over MCP by default, and not
 		as('ann', 'member'),
 	)
 	expect(saved).toMatchObject({ ok: true })
+	const server = await call(
+		mcpServerAddCapability,
+		{ name: 'docs', url: 'https://mcp.example.com' },
+		as('ann', 'member'),
+	)
+	expect(server).toMatchObject({ ok: true })
+	const creatorGrants = await db
+		.prepare(`SELECT p.permission, COUNT(*) AS count
+		FROM grants g JOIN grant_permissions p ON p.grant_id = g.id
+		WHERE g.org_id = ? AND g.subject_type = 'user' AND g.subject_id = ?
+			AND g.resource_type = 'credential' AND g.origin = 'created' AND g.deleted_at IS NULL
+			AND p.permission IN ('secret:write', 'integration:write', 'secret:read', 'secret:read_local')
+		GROUP BY p.permission ORDER BY p.permission`)
+		.bind(orgId, creatorId)
+		.all()
+	expect(creatorGrants.results).toEqual([
+		{ permission: 'integration:write', count: 2 },
+		{ permission: 'secret:write', count: 1 },
+	])
 	// Device connect authorizes before it looks up the app, so a missing app
 	// proves the create check passed.
 	const device = await call(

@@ -1,4 +1,5 @@
 import { DatabaseSync } from 'node:sqlite'
+import { readFileSync } from 'node:fs'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import {
 	loadAccountIntegrationByName,
@@ -30,6 +31,7 @@ import {
 	deleteAccountOauthApp,
 	disconnectAccountIntegration,
 	rotateAccountOauthAppCredentials,
+	setAccountIntegrationUsage,
 } from './account-integrations.ts'
 import {
 	loadDevicePendingSession,
@@ -39,9 +41,17 @@ import { resolveTokenEndpointClientSecret } from '#worker/integrations/connect-o
 import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
 import { updateOrgMemberCreation } from '#worker/orgs/member-creation.ts'
 import { listCredentialsForViewer } from '#worker/credentials/credential-list.ts'
+import { authorizePersonalCredentialUse } from '#worker/credentials/personal-credentials.ts'
 import { getIntegrationCredentialCiphertexts } from '#worker/integrations/repo.ts'
 import { loadConnectOauthLoaderData } from './connect-oauth.ts'
-import { revokeOrgAppMemberConnection } from './org-member-connections.ts'
+import { setCredentialHosts } from '#app/credential-host-mutation.ts'
+import { setCredentialPlacement } from '#app/credential-placement-mutation.ts'
+import { renameCredentialFromWebsite } from '#app/credential-rename-mutation.ts'
+import { authorizeGrantTarget } from '#mcp/capabilities/access/shared.ts'
+import {
+	loadOrgAppMemberConnections,
+	revokeOrgAppMemberConnection,
+} from './org-member-connections.ts'
 import {
 	connectAccountOAuth,
 	pollAccountDeviceConnect,
@@ -89,6 +99,8 @@ async function setup() {
 	const people = {
 		owner: testStableUserIdFromEmail('team-owner@example.com'),
 		member: testStableUserIdFromEmail('team-member@example.com'),
+		other: testStableUserIdFromEmail('other-member@example.com'),
+		admin: testStableUserIdFromEmail('team-admin@example.com'),
 	}
 	for (const [username, stableUserId] of Object.entries(people)) {
 		await provisionPersonalOrg(db, {
@@ -120,6 +132,17 @@ async function setup() {
 		)
 		.bind(teamId, people.member, now)
 		.run()
+	for (const [person, role] of [
+		['other', 'member'],
+		['admin', 'admin'],
+	] as const) {
+		await db
+			.prepare(
+				`INSERT INTO org_memberships (org_id, user_id, role, created_at) VALUES (?, ?, ?, ?)`,
+			)
+			.bind(teamId, people[person], role, now)
+			.run()
+	}
 
 	const userFor = (
 		person: keyof typeof people,
@@ -148,9 +171,12 @@ async function setup() {
 	return {
 		env,
 		db,
+		sqlite,
 		teamId,
 		teamOwner: userFor('owner', { id: teamId, role: 'owner' }),
 		teamMember: userFor('member', { id: teamId, role: 'member' }),
+		otherMember: userFor('other', { id: teamId, role: 'member' }),
+		teamAdmin: userFor('admin', { id: teamId, role: 'admin' }),
 		memberPersonal: userFor('member', null),
 		userFor,
 	}
@@ -281,8 +307,17 @@ test('team members can connect through an existing org OAuth app but not create 
 })
 
 test('a Member manages only their own credential through the team OAuth app', async () => {
-	const { env, db, teamId, teamOwner, teamMember, memberPersonal } =
-		await setup()
+	const {
+		env,
+		db,
+		teamId,
+		teamOwner,
+		teamMember,
+		memberPersonal,
+		otherMember,
+		teamAdmin,
+		userFor,
+	} = await setup()
 	const request = new Request('https://kody.local/connect/oauth')
 	const connect = (
 		user: WebsiteUser,
@@ -368,12 +403,106 @@ test('a Member manages only their own credential through the team OAuth app', as
 	const name = data.integrationName
 	const existing = (await visit(teamMember, plain)).pinnedConnect?.existing
 	expect(existing?.credentialId).toBeTruthy()
+	const credentialId = existing!.credentialId
+	const ownUser = () => userFor('member', { id: teamId, role: 'member' })
+	expect(
+		await db
+			.prepare(`SELECT p.permission FROM grant_permissions p JOIN grants g ON p.grant_id = g.id
+		WHERE g.org_id = ? AND g.resource_id = ? AND g.deleted_at IS NULL`)
+			.bind(teamId, credentialId)
+			.all()
+			.then((result) => result.results),
+	).toEqual([{ permission: 'integration:write' }])
+	await expect(
+		authorizeGrantTarget(
+			{
+				env,
+				callerContext: { user: teamOwner.mcpUser, request: teamOwner.request },
+			},
+			'credential',
+			credentialId,
+		),
+	).rejects.toThrow('Credential was not found in this organization')
+	const editHosts = (user: WebsiteUser) =>
+		setCredentialHosts({
+			env,
+			user,
+			body: { credentialId, hosts: ['uploads.github.com'] },
+		})
+	expect(await editHosts(memberPersonal)).toMatchObject({
+		status: 400,
+		data: {
+			error:
+				'Manage this connection in the team organization that owns its OAuth app.',
+		},
+	})
+	expect(await editHosts(otherMember)).toMatchObject({ status: 403 })
+	expect(await editHosts(teamAdmin)).toMatchObject({ status: 404 })
+	expect(await editHosts(ownUser())).toMatchObject({
+		status: 200,
+		data: { hosts: ['uploads.github.com'] },
+	})
 	expect((await connect(teamMember, ownFields)).status).toBe(200)
 	const afterReconnect = await visit(teamMember, plain)
 	expect(afterReconnect.pinnedConnect?.existing).toEqual(existing)
 	expect(afterReconnect.integration?.authorization?.scopes).toEqual([
 		'read:user',
 	])
+	expect(
+		await setCredentialPlacement({
+			env,
+			user: ownUser(),
+			body: { credentialId, placement: { headers: ['Authorization'] } },
+		}),
+	).toMatchObject({
+		status: 200,
+		data: { placement: { headers: ['Authorization'] } },
+	})
+	expect(
+		await setAccountIntegrationUsage({
+			env,
+			user: ownUser(),
+			name,
+			pinnedCredentialId: credentialId,
+			usageMode: 'packages',
+			allowedPackageIds: ['test-package'],
+		}),
+	).toMatchObject({
+		status: 200,
+		data: { allowedPackageIds: ['test-package'] },
+	})
+	expect(
+		await renameCredentialFromWebsite({
+			env,
+			user: ownUser(),
+			credentialId,
+			name: 'my-github',
+		}),
+	).toMatchObject({ status: 200, data: { name: 'my-github' } })
+	for (const user of [teamOwner, teamAdmin]) {
+		const metadata = await loadOrgAppMemberConnections({
+			env,
+			user,
+			appSlug: 'github',
+		})
+		expect(metadata.connections).toEqual([
+			expect.objectContaining({
+				credentialId,
+				name: 'my-github',
+				hosts: expect.arrayContaining(['uploads.github.com']),
+			}),
+		])
+		expect(metadata.connections[0]?.yours).toBe(false)
+		expect(JSON.stringify(metadata)).not.toContain('fixture-member-token')
+		await expect(
+			authorizePersonalCredentialUse({
+				db,
+				actorPersonId: user.mcpUser.userId,
+				orgId: teamId,
+				credentialId,
+			}),
+		).rejects.toThrow('Only its owner can')
+	}
 	const loadIntegrations = (user: WebsiteUser) =>
 		loadAccountIntegrationsData(env, user, {
 			includeSavedPackages: false,
@@ -411,7 +540,114 @@ test('a Member manages only their own credential through the team OAuth app', as
 		).data,
 	).toMatchObject({ ok: true, revoked: true })
 	expect((await visit(teamMember, plain)).pinnedConnect?.existing).toBeNull()
+	expect(
+		await db
+			.prepare(
+				`SELECT deleted_at FROM grants WHERE org_id = ? AND resource_id = ?`,
+			)
+			.bind(teamId, credentialId)
+			.first(),
+	).toEqual({ deleted_at: expect.any(String) })
 	expect(await readShared()).toEqual(shared)
+})
+
+test('the pinned Write migration fills missing grants once and preserves manual grants and revocations', async () => {
+	const {
+		env,
+		sqlite,
+		teamId,
+		teamOwner,
+		teamMember,
+		otherMember,
+		teamAdmin,
+		userFor,
+	} = await setup()
+	const request = new Request('https://kody.local/connect/oauth')
+	await saveAccountOAuthApp({ env, user: teamOwner, fields: githubApp })
+	const credentials = []
+	for (const user of [
+		teamMember,
+		otherMember,
+		teamAdmin,
+		userFor('owner', { id: teamId, role: 'owner' }),
+	]) {
+		sqlite
+			.prepare(`INSERT INTO users (username, email, password_hash, stable_user_id, created_at, updated_at)
+			VALUES (?, ?, 'fixture', ?, ?, ?)`)
+			.run(
+				user.mcpUser.username!,
+				user.mcpUser.email,
+				user.mcpUser.userId,
+				now,
+				now,
+			)
+		const connected = await connectAccountOAuth({
+			env,
+			user,
+			request,
+			refresh: {} as never,
+			fields: {
+				provider: 'github',
+				pinnedAppSlug: 'github',
+				scopes: [],
+				tokenPayload: { access_token: 'test-token' },
+			},
+		})
+		expect(connected.status).toBe(200)
+		const { own } = await loadOrgAppMemberConnections({
+			env,
+			user,
+			appSlug: 'github',
+		})
+		credentials.push(own!.credentialId)
+	}
+	const [missing, manual, revoked, expired] = credentials
+	sqlite
+		.prepare(
+			`DELETE FROM grant_permissions WHERE grant_id IN (SELECT id FROM grants WHERE resource_id = ?)`,
+		)
+		.run(missing!)
+	sqlite.prepare(`DELETE FROM grants WHERE resource_id = ?`).run(missing!)
+	sqlite
+		.prepare(`UPDATE grants SET origin = 'manual' WHERE resource_id = ?`)
+		.run(manual!)
+	sqlite
+		.prepare(`UPDATE grants SET deleted_at = ? WHERE resource_id = ?`)
+		.run(now, revoked!)
+	sqlite
+		.prepare(`UPDATE grants SET expires_at = ? WHERE resource_id = ?`)
+		.run(now, expired!)
+	const readGrants = () =>
+		sqlite
+			.prepare(`
+		SELECT g.*, p.permission FROM grants g JOIN grant_permissions p ON p.grant_id = g.id
+		WHERE g.org_id = ? AND resource_type = 'credential' ORDER BY g.resource_id
+	`)
+			.all(teamId)
+	const before = readGrants()
+	const sql = readFileSync(
+		new URL(
+			'../../../migrations/0374-pinned-credential-owner-write.sql',
+			import.meta.url,
+		),
+		'utf8',
+	)
+	sqlite.exec(sql)
+	const after = readGrants()
+	expect(after).toHaveLength(4)
+	expect(after.filter((row) => row.resource_id !== missing)).toEqual(before)
+	expect(after.find((row) => row.resource_id === missing)).toMatchObject({
+		origin: 'created',
+		preset: null,
+		permission: 'integration:write',
+		subject_id: teamMember.mcpUser.userId,
+	})
+	const epoch = () =>
+		sqlite.prepare('SELECT access_epoch FROM orgs WHERE id = ?').get(teamId)
+	const afterEpoch = epoch()
+	sqlite.exec(sql)
+	expect(readGrants()).toEqual(after)
+	expect(epoch()).toEqual(afterEpoch)
 })
 
 test('an OAuth app saved in one org is never prefilled or returned for another org', async () => {

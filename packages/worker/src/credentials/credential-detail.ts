@@ -242,14 +242,16 @@ async function readEditableHostSettings(input: {
 	db: D1Database
 	orgId: string
 	credential: CredentialListItem
+	pinnedOwnerOrgId?: string
 }) {
-	if (input.credential.scope === 'personal') return null
+	if (input.credential.scope === 'personal' && !input.pinnedOwnerOrgId)
+		return null
 	switch (input.credential.kind) {
 		case 'secret':
 		case 'oauth':
 			return readCredentialHostSettings({
 				db: input.db,
-				orgId: input.orgId,
+				orgId: input.pinnedOwnerOrgId ?? input.orgId,
 				credential: {
 					id: input.credential.id,
 					kind: input.credential.kind === 'oauth' ? 'integration' : 'secret',
@@ -278,6 +280,7 @@ export async function loadCredentialDetail(input: {
 	credential: CredentialListItem
 	/** The org's packages, most recently updated first. */
 	packages: ReadonlyArray<SavedPackageRecord>
+	pinned?: { appSlug: string; ownerOrgId: string; canWrite: boolean }
 }): Promise<AccountCredentialDetail> {
 	// A package key fills its own package's placeholders and that package's
 	// declared needs. A locked credential is never picked for a package
@@ -304,11 +307,15 @@ export async function loadCredentialDetail(input: {
 						packages: checked,
 					})
 				: { usage: [], unreadable: 0 },
-			readEditableHostSettings({
-				db: input.env.APP_DB,
-				orgId: input.orgId,
-				credential: input.credential,
-			}).catch((error: unknown) => {
+			(input.pinned && !input.pinned.canWrite
+				? Promise.resolve(null)
+				: readEditableHostSettings({
+						db: input.env.APP_DB,
+						orgId: input.orgId,
+						credential: input.credential,
+						pinnedOwnerOrgId: input.pinned?.ownerOrgId,
+					})
+			).catch((error: unknown) => {
 				Sentry.captureException(error, {
 					tags: { scope: 'credentials.detail.hosts' },
 					extra: { credentialId: input.credential.id },
@@ -338,6 +345,14 @@ export async function loadCredentialDetail(input: {
 			!input.credential.packageId && reachable.length > checked.length,
 		usageUnreadable: usage.unreadable,
 		hostSettings,
+		...(input.pinned
+			? {
+					pinned: {
+						appSlug: input.pinned.appSlug,
+						canWrite: input.pinned.canWrite,
+					},
+				}
+			: {}),
 		fillPlacementObservation,
 	}
 }

@@ -398,12 +398,20 @@ export function AccountCredentialsRoute({
 						? renderCredentialDetail({
 								credential: selectedItem,
 								detail: selectedDetail,
-								manageHref: credentialManageHref(selectedItem, {
-									orgSlug,
-									personalOrgSlug,
-								}),
+								manageHref: selectedDetail?.pinned
+									? orgResourcePath(
+											orgSlug,
+											'integrations',
+											encodeURIComponent(selectedDetail.pinned.appSlug),
+										)
+									: credentialManageHref(selectedItem, {
+											orgSlug,
+											personalOrgSlug,
+										}),
 								editOrgSlug:
-									selectedItem.scope === 'personal' && personalOrgSlug
+									!selectedDetail?.pinned &&
+									selectedItem.scope === 'personal' &&
+									personalOrgSlug
 										? personalOrgSlug
 										: orgSlug,
 								listHref: credentialsRoute.buildListHref(search, currentHref),

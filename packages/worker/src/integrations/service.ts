@@ -1625,6 +1625,7 @@ export async function setIntegrationUsage(input: {
 	name: string
 	usageMode: IntegrationUsageMode
 	allowedPackageIds?: Array<string>
+	pinned?: { id: string; appOwnerId: string }
 	audit: OrgAuditWriter | null
 }): Promise<UserIntegrationConnection | null> {
 	const name = canonicalIntegrationName(input.name)
@@ -1634,7 +1635,15 @@ export async function setIntegrationUsage(input: {
 		userId: input.userId,
 		name,
 	})
-	if (!existing || !isLocallyManagedIntegration(existing)) return null
+	if (
+		!existing ||
+		(input.pinned
+			? existing.lane !== 'user' ||
+				existing.app.userId !== input.pinned.appOwnerId ||
+				existing.connection.credentialId !== input.pinned.id
+			: !isLocallyManagedIntegration(existing))
+	)
+		return null
 	const usageMode = normalizeIntegrationUsageMode(input.usageMode)
 	const allowedPackageIds =
 		usageMode === 'packages'
@@ -1646,6 +1655,7 @@ export async function setIntegrationUsage(input: {
 		name,
 		usageMode,
 		allowedPackageIds,
+		pinned: input.pinned,
 	})
 	if (!updated) return null
 	const saved = await getJoinedIntegrationByName({

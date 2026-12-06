@@ -482,6 +482,14 @@ test('offboarding a Member deletes the connection and its stored tokens', async 
 	const t = await setup()
 	const saved = await t.connect('ann', t.orgs.acme)
 	if (!saved.ok) throw new Error(saved.error)
+	const ownerGrant = () =>
+		t.db
+			.prepare(`SELECT g.deleted_at
+		FROM grants g JOIN grant_permissions p ON p.grant_id = g.id
+		WHERE g.org_id = ? AND g.resource_id = ? AND p.permission = 'integration:write'`)
+			.bind(t.orgs.acme.id, saved.credentialId)
+			.first()
+	expect(await ownerGrant()).toEqual({ deleted_at: null })
 	const readCiphertexts = () =>
 		t.db
 			.prepare(
@@ -504,6 +512,7 @@ test('offboarding a Member deletes the connection and its stored tokens', async 
 		memberLeftVoluntarily: true,
 	})
 	expect(await readCiphertexts()).toBeNull()
+	expect(await ownerGrant()).toEqual({ deleted_at: expect.any(String) })
 	expect(
 		await listPinnedConnectionsForOrg({
 			db: t.db,

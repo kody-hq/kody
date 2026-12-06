@@ -1,3 +1,7 @@
+import {
+	canWritePinnedCredential,
+	loadPinnedCredentialEditTarget,
+} from '#worker/credentials/credential-edit-target.ts'
 import * as Sentry from '@sentry/cloudflare'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
@@ -91,6 +95,14 @@ export async function loadAccountCredentialsData(input: {
 	const selectedItem = input.selectedId
 		? listed.find((item) => item.id === input.selectedId)
 		: undefined
+	const pinnedContext = { env: input.env, request: input.user.request }
+	const pinned =
+		selectedItem?.kind === 'oauth' && selectedItem.scope === 'personal'
+			? await loadPinnedCredentialEditTarget({
+					...pinnedContext,
+					credentialId: selectedItem.id,
+				})
+			: null
 	const selected = selectedItem
 		? await loadCredentialDetail({
 				env: input.env,
@@ -99,6 +111,15 @@ export async function loadAccountCredentialsData(input: {
 				ownedByViewer: !teamOrg || selectedItem.scope === 'personal',
 				credential: selectedItem,
 				packages,
+				...(pinned
+					? {
+							pinned: {
+								appSlug: pinned.appSlug,
+								ownerOrgId: pinned.orgId,
+								canWrite: await canWritePinnedCredential(pinnedContext, pinned),
+							},
+						}
+					: {}),
 			})
 				.then((detail) =>
 					detail &&
