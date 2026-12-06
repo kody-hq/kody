@@ -349,8 +349,10 @@ export async function releaseCliPair({
 				let promoted = false
 				try {
 					promoted = readVersion(name, 'latest')?.version === version
-				} catch {
-					// Transient registry read failure during reconciliation; keep retrying promotion.
+				} catch (reconcileError) {
+					log(
+						`publish_cli_promote_reconcile_failed: could not confirm whether ${name}@latest moved to ${version} (${reconcileError instanceof Error ? reconcileError.message : String(reconcileError)}).`,
+					)
 				}
 				if (promoted) {
 					log(
