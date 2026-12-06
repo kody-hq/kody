@@ -14,11 +14,21 @@ import {
 	type PackageTransferDetails,
 	reviewPackageTransfer,
 } from '#worker/package-transfer/review.ts'
-import { buildPackageTransferStatements } from '#worker/package-transfer/run.ts'
+import {
+	buildPackageTransferStatements,
+	packageTransferDryRunBudgetMs,
+	packageTransferScope,
+	packageTransferSourceScanBudget,
+	scanPackageTransferSourceReferences,
+	withSubscriberEdges,
+} from '#worker/package-transfer/run.ts'
+import { loadPackageTransferSnapshot } from '#worker/package-transfer/snapshot.ts'
+import type { DatabaseSync } from 'node:sqlite'
 import {
 	type OrgTransferScope,
 	runOrgResourceTransfer,
 } from '#worker/org-transfer/apply.ts'
+import { runOrgTransferPostCommit } from '#worker/org-transfer/post-commit.ts'
 
 import {
 	createEffects,
@@ -44,6 +54,15 @@ vi.mock('#mcp/memory/memory-vectorize.ts', () => ({
 	memoryVectorId: (memoryId: string) => `memory_${memoryId}`,
 	deleteMemoryVector: memoryVectorMock.deleteMemoryVector,
 	upsertMemoryVector: memoryVectorMock.upsertMemoryVector,
+}))
+
+vi.mock('#worker/package-registry/source.ts', async (importOriginal) => ({
+	...(await importOriginal<
+		typeof import('#worker/package-registry/source.ts')
+	>()),
+	loadServingPackageManifestBySourceId: async () => ({
+		manifest: { kody: {} },
+	}),
 }))
 
 vi.mock('#worker/jobs/jobs-data.ts', () => ({
@@ -73,11 +92,17 @@ function packageScope(input: {
 	db: D1Database
 	packageIds: Array<string>
 	emittedTopics?: Map<string, Array<string>>
-	sourceReferences?: Array<{ importerId: string; packageId: string }>
 	freezes?: Array<string>
 }): OrgTransferScope {
 	const packageIds = new Set(input.packageIds)
 	return {
+		loadSnapshot: ({ from, to }) =>
+			loadPackageTransferSnapshot({
+				env: { APP_DB: input.db } as Env,
+				from,
+				to,
+				packageIds,
+			}),
 		narrow: (snapshot) =>
 			narrowOrgTransferSnapshotToPackages(snapshot, packageIds),
 		async review({ plan, snapshot }) {
@@ -89,13 +114,15 @@ function packageScope(input: {
 				.bind(plan.from.id, plan.to.id)
 				.all<PackageOwnerRedirectRow>()
 			return reviewPackageTransfer({
-				snapshot,
+				snapshot: await withSubscriberEdges({
+					db: input.db,
+					snapshot,
+					packageIds,
+					topics: [...(input.emittedTopics ?? new Map()).values()].flat(),
+				}),
 				plan,
 				packageIds,
 				emittedTopics: input.emittedTopics ?? new Map(),
-				...(input.sourceReferences && {
-					sourceReferences: input.sourceReferences,
-				}),
 				firstParty: { from: false, to: false },
 				credentialMappings: [],
 				ownerRedirects: results ?? [],
@@ -147,7 +174,6 @@ async function transferPackages(input: {
 	packageIds: Array<string>
 	mode: 'dry-run' | 'apply'
 	emittedTopics?: Map<string, Array<string>>
-	sourceReferences?: Array<{ importerId: string; packageId: string }>
 	freezes?: Array<string>
 }) {
 	return await runOrgResourceTransfer({
@@ -391,19 +417,418 @@ test('an old-org importer and a broken event edge block the package transfer', a
 	expect(together.refusals).toEqual([])
 })
 
-test('a source reference to a moved package from an old-org package is a warning', async () => {
-	const { db } = await seed()
-	const result = await transferPackages({
+function fakeKv(values: Record<string, string>) {
+	const gets: Array<string> = []
+	return {
+		gets,
+		kv: {
+			get: async (key: string) => {
+				gets.push(key)
+				return values[key] ?? null
+			},
+		} as unknown as KVNamespace,
+	}
+}
+
+function insertArtifact(
+	sqlite: DatabaseSync,
+	input: {
+		id: string
+		owner: string
+		sourceId: string
+		kvKey: string
+		dependencies?: Array<unknown>
+	},
+) {
+	sqlite
+		.prepare(
+			`INSERT INTO published_bundle_artifacts (
+				id, user_id, source_id, published_commit, artifact_kind, entry_point,
+				kv_key, dependencies_json, created_at, updated_at
+			) VALUES (?, ?, ?, 'commit-1', 'module', ?, ?, ?, ?, ?)`,
+		)
+		.run(
+			input.id,
+			input.owner,
+			input.sourceId,
+			input.id,
+			input.kvKey,
+			JSON.stringify(input.dependencies ?? []),
+			now,
+			now,
+		)
+}
+
+test('the source reference scan pages through old-org bundles and resumes', async () => {
+	const { sqlite, db } = await seed()
+	insertArtifact(sqlite, {
+		id: 'artifact-beta',
+		owner: src,
+		sourceId: 'src-beta',
+		kvKey: 'kv-beta',
+	})
+	insertArtifact(sqlite, {
+		id: 'artifact-gamma',
+		owner: src,
+		sourceId: 'src-gamma',
+		kvKey: 'kv-gamma',
+	})
+	const { kv, gets } = fakeKv({
+		'kv-beta': `const m = await import('kody:@bradhave/alpha')`,
+		'kv-gamma': `import x from 'kody:@bradhave/alphabet'`,
+	})
+	const pages = []
+	let cursor: string | null = null
+	do {
+		const page = await scanPackageTransferSourceReferences({
+			env: { APP_DB: db, BUNDLE_ARTIFACTS_KV: kv } as Env,
+			fromOrgId: src,
+			fromSlug: 'bradhave',
+			packageIds: [pkgA],
+			cursor,
+			budget: { ...packageTransferSourceScanBudget, maxArtifacts: 1 },
+		})
+		pages.push(page)
+		cursor = page.next_cursor
+	} while (cursor && pages.length < 5)
+	expect(pages.map((page) => page.scanned)).toEqual([1, 1, 0])
+	expect(gets).toEqual(['kv-beta', 'kv-gamma'])
+	expect(pages.flatMap((page) => page.references)).toEqual([
+		{
+			importer_id: pkgB,
+			importer: '@bradhave/beta',
+			package_id: pkgA,
+			package: '@bradhave/alpha',
+		},
+	])
+	expect(pages[0]!.warnings.map((finding) => finding.code)).toEqual([
+		'old_org_source_reference',
+	])
+})
+
+test('the source reference scan bounds KV concurrency and stops at its budget', async () => {
+	const { sqlite, db } = await seed()
+	seedLargeOrg(sqlite, { owner: src, slug: 'bradhave', count: 400 })
+	let inFlight = 0
+	let maxInFlight = 0
+	const kv = {
+		get: async () => {
+			inFlight += 1
+			maxInFlight = Math.max(maxInFlight, inFlight)
+			await new Promise((resolve) => setTimeout(resolve, 1))
+			inFlight -= 1
+			return null
+		},
+	} as unknown as KVNamespace
+	const scan = (input: { cursor: string | null; nowMs?: () => number }) =>
+		scanPackageTransferSourceReferences({
+			env: { APP_DB: db, BUNDLE_ARTIFACTS_KV: kv } as Env,
+			fromOrgId: src,
+			fromSlug: 'bradhave',
+			packageIds: [pkgA],
+			...input,
+		})
+	const first = await scan({ cursor: null })
+	expect(first.scanned).toBe(packageTransferSourceScanBudget.maxArtifacts)
+	expect(maxInFlight).toBeLessThanOrEqual(
+		packageTransferSourceScanBudget.concurrency,
+	)
+	// Past the wall-clock budget, a scan reads one page and hands back a cursor.
+	let clock = 0
+	const late = await scan({
+		cursor: first.next_cursor,
+		nowMs: () => (clock += packageTransferSourceScanBudget.budgetMs),
+	})
+	expect(late.scanned).toBe(packageTransferSourceScanBudget.pageSize)
+	expect(late.next_cursor).not.toBeNull()
+})
+
+function countingDb(db: D1Database) {
+	const counter = { rows: 0, queries: 0 }
+	const wrap = (statement: D1PreparedStatement): D1PreparedStatement =>
+		new Proxy(statement, {
+			get(target, key) {
+				if (key === 'bind') {
+					return (...values: Array<unknown>) => wrap(target.bind(...values))
+				}
+				if (key === 'all') {
+					return async () => {
+						counter.queries += 1
+						const result = await target.all()
+						counter.rows += result.results?.length ?? 0
+						return result
+					}
+				}
+				if (key === 'first') {
+					return async (column?: string) => {
+						counter.queries += 1
+						counter.rows += 1
+						return column === undefined
+							? await target.first()
+							: await target.first(column)
+					}
+				}
+				const value = Reflect.get(target, key)
+				return typeof value === 'function' ? value.bind(target) : value
+			},
+		})
+	return {
+		counter,
+		db: new Proxy(db, {
+			get(target, key) {
+				if (key === 'prepare') {
+					return (sql: string) => wrap(target.prepare(sql))
+				}
+				const value = Reflect.get(target, key)
+				return typeof value === 'function' ? value.bind(target) : value
+			},
+		}),
+	}
+}
+
+/** Sized like a large personal org: hundreds of packages, two bundles each. */
+function seedLargeOrg(
+	sqlite: DatabaseSync,
+	input: { owner: string; slug: string; count: number },
+) {
+	const insertPackage = sqlite.prepare(
+		`INSERT INTO saved_packages (id, user_id, name, kody_id, description, source_id)
+		 VALUES (?, ?, ?, ?, 'desc', ?)`,
+	)
+	const insertSource = sqlite.prepare(
+		`INSERT INTO entity_sources (id, user_id, entity_kind, entity_id, repo_id, published_commit, created_at, updated_at)
+		 VALUES (?, ?, 'package', ?, ?, 'commit-1', ?, ?)`,
+	)
+	const insertStorage = sqlite.prepare(
+		`INSERT INTO user_storage_buckets (user_id, storage_id, kind, created_at, last_seen_at)
+		 VALUES (?, ?, 'package', ?, ?)`,
+	)
+	const insertSubscription = sqlite.prepare(
+		`INSERT INTO enablements (
+			id, org_id, package_id, trigger_kind, trigger_name, instance_id,
+			enabler_user_id, state, origin, enabled_at, updated_at
+		) VALUES (?, ?, ?, 'subscription', ?, '', 'person-brad', 'on', 'enabled', ?, ?)`,
+	)
+	sqlite.exec('BEGIN')
+	for (let index = 0; index < input.count; index += 1) {
+		const id = crypto.randomUUID()
+		const kodyId = `bulk-${input.slug}-${index}`
+		const sourceId = `src-${kodyId}`
+		insertPackage.run(
+			id,
+			input.owner,
+			`@${input.slug}/${kodyId}`,
+			kodyId,
+			sourceId,
+		)
+		insertSource.run(sourceId, input.owner, id, `repo-${kodyId}`, now, now)
+		insertStorage.run(input.owner, `package:${id}`, now, now)
+		insertSubscription.run(
+			`sub-${kodyId}`,
+			input.owner,
+			id,
+			`@${input.slug}/bulk.topic-${index}`,
+			now,
+			now,
+		)
+		for (const entry of ['index.ts', 'worker.ts']) {
+			sqlite
+				.prepare(
+					`INSERT INTO published_bundle_artifacts (
+						id, user_id, source_id, published_commit, artifact_kind, entry_point,
+						kv_key, dependencies_json, created_at, updated_at
+					) VALUES (?, ?, ?, 'commit-1', 'module', ?, ?, '[]', ?, ?)`,
+				)
+				.run(
+					`artifact-${kodyId}-${entry}`,
+					input.owner,
+					sourceId,
+					entry,
+					`kv-${kodyId}-${entry}`,
+					now,
+					now,
+				)
+		}
+	}
+	sqlite.exec('COMMIT')
+}
+
+test('a dry run out of a large org reads only the moved packages and their edges', async () => {
+	const { sqlite, db } = await seed()
+	seedLargeOrg(sqlite, { owner: src, slug: 'bradhave', count: 400 })
+	seedLargeOrg(sqlite, { owner: dst, slug: 'haveman', count: 300 })
+	const { kv, gets } = fakeKv({})
+	const counted = countingDb(db)
+	const scope = (scopedDb: D1Database) =>
+		packageTransferScope({
+			env: { APP_DB: scopedDb, BUNDLE_ARTIFACTS_KV: kv } as Env,
+			baseUrl: 'https://kody.test',
+			packageIds: [pkgA],
+			transferId: 'transfer-large',
+		})
+	const dryRun = async (scopedDb: D1Database, from: OwnerId, to: OwnerId) =>
+		await runOrgResourceTransfer({
+			db: scopedDb,
+			effects: createEffects({ db: scopedDb, calls: [], backups: [] }),
+			actorUserId: 'person-admin',
+			fromOrgId: from,
+			toOrgId: to,
+			mode: 'dry-run',
+			skipOrphans: false,
+			scope: scope(scopedDb),
+		})
+
+	const startedAt = performance.now()
+	const planned = await dryRun(counted.db, src, dst)
+	const elapsedMs = performance.now() - startedAt
+	expect(elapsedMs).toBeLessThan(packageTransferDryRunBudgetMs)
+	expect(planned.refusals).toEqual([])
+	expect(planned.summary.packages.map((row) => row.id)).toEqual([pkgA])
+	// Both orgs hold 700 packages and 1,400 bundles between them.
+	expect(counted.counter.rows).toBeLessThan(50)
+	expect(gets).toEqual([])
+
+	// Unrelated source-org changes leave the fingerprint alone.
+	expect((await dryRun(db, src, dst)).fingerprint).toBe(planned.fingerprint)
+	seedLargeOrg(sqlite, { owner: src, slug: 'later', count: 5 })
+	expect((await dryRun(db, src, dst)).fingerprint).toBe(planned.fingerprint)
+
+	const scan = await scanPackageTransferSourceReferences({
+		env: { APP_DB: db, BUNDLE_ARTIFACTS_KV: kv } as Env,
+		fromOrgId: src,
+		fromSlug: 'bradhave',
+		packageIds: [pkgA],
+		cursor: null,
+	})
+	expect(scan.scanned).toBe(packageTransferSourceScanBudget.maxArtifacts)
+	expect(scan.next_cursor).not.toBeNull()
+
+	const listed: Array<string> = []
+	const postCommitKv = {
+		get: async () => null,
+		put: async () => {},
+		delete: async () => {},
+		list: async ({ prefix }: { prefix: string }) => {
+			listed.push(prefix)
+			return { keys: [], list_complete: true, cacheStatus: null }
+		},
+	} as unknown as KVNamespace
+	const applied = await runOrgResourceTransfer({
+		db,
+		effects: createEffects({
+			db,
+			calls: [],
+			backups: [],
+			overrides: {
+				afterCommit: async (afterCommitInput) => {
+					expect(afterCommitInput.scoped).toBe(true)
+					return await runOrgTransferPostCommit({
+						env: { APP_DB: db, BUNDLE_ARTIFACTS_KV: postCommitKv } as Env,
+						baseUrl: 'https://kody.test',
+						...afterCommitInput,
+					})
+				},
+			},
+		}),
+		actorUserId: 'person-admin',
+		fromOrgId: src,
+		toOrgId: dst,
+		mode: 'apply',
+		skipOrphans: false,
+		expectedFingerprint: planned.fingerprint,
+		// No StorageRunner binding here; the test effects copy storage.
+		scope: { ...scope(db), freezeStorage: undefined },
+	})
+	expect(applied.failure).toBeNull()
+	expect(applied.outcome).toBe('applied')
+	// Post-commit cache cleanup lists only the moved package's keys, never
+	// a whole-owner prefix.
+	expect(listed.length).toBeGreaterThan(0)
+	expect(listed.every((prefix) => prefix.includes(pkgA))).toBe(true)
+	expect(
+		sqlite
+			.prepare('SELECT COUNT(*) AS count FROM saved_packages WHERE user_id = ?')
+			.get(src),
+	).toEqual({ count: 407 })
+
+	// The reverse move reads the same few rows out of the large target.
+	const reverse = countingDb(db)
+	const back = await dryRun(reverse.db, dst, src)
+	expect(back.refusals).toEqual([])
+	expect(reverse.counter.rows).toBeLessThan(50)
+})
+
+test('apply refuses when a moved package changed since the dry run', async () => {
+	const { sqlite, db } = await seed()
+	const planned = await transferPackages({
 		db,
 		from: src,
 		to: dst,
 		packageIds: [pkgA],
 		mode: 'dry-run',
-		sourceReferences: [{ importerId: pkgB, packageId: pkgA }],
 	})
-	expect(result.refusals).toEqual([])
-	expect(result.summary.warnings.map((finding) => finding.code)).toContain(
-		'old_org_source_reference',
+	sqlite
+		.prepare(
+			`INSERT INTO user_storage_buckets (user_id, storage_id, kind, created_at, last_seen_at)
+			 VALUES (?, ?, 'job', ?, ?)`,
+		)
+		.run(src, 'job-storage-unrelated', now, now)
+	expect(
+		(
+			await transferPackages({
+				db,
+				from: src,
+				to: dst,
+				packageIds: [pkgA],
+				mode: 'dry-run',
+			})
+		).fingerprint,
+	).toBe(planned.fingerprint)
+	sqlite
+		.prepare(
+			`INSERT INTO enablements (
+				id, org_id, package_id, trigger_kind, trigger_name, instance_id,
+				enabler_user_id, state, origin, enabled_at, updated_at
+			) VALUES ('sub-a', ?, ?, 'subscription', 'platform.tick', '', 'person-brad', 'on', 'enabled', ?, ?)`,
+		)
+		.run(src, pkgA, now, now)
+	const listed: Array<string> = []
+	const postCommitKv = {
+		get: async () => null,
+		put: async () => {},
+		delete: async () => {},
+		list: async ({ prefix }: { prefix: string }) => {
+			listed.push(prefix)
+			return { keys: [], list_complete: true, cacheStatus: null }
+		},
+	} as unknown as KVNamespace
+	const applied = await runOrgResourceTransfer({
+		db,
+		effects: createEffects({
+			db,
+			calls: [],
+			backups: [],
+			overrides: {
+				afterCommit: async (afterCommitInput) => {
+					expect(afterCommitInput.scoped).toBe(true)
+					return await runOrgTransferPostCommit({
+						env: { APP_DB: db, BUNDLE_ARTIFACTS_KV: postCommitKv } as Env,
+						baseUrl: 'https://kody.test',
+						...afterCommitInput,
+					})
+				},
+			},
+		}),
+		actorUserId: 'person-admin',
+		fromOrgId: src,
+		toOrgId: dst,
+		mode: 'apply',
+		skipOrphans: false,
+		expectedFingerprint: planned.fingerprint,
+		scope: packageScope({ db, packageIds: [pkgA] }),
+	})
+	expect(applied.refusals.map((finding) => finding.code)).toContain(
+		'plan_drifted',
 	)
 })
 

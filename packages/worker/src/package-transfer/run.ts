@@ -9,12 +9,17 @@ import {
 	type OrgTransferScope,
 } from '#worker/org-transfer/apply.ts'
 import { defaultOrgTransferEffects } from '#worker/org-transfer/effects.ts'
-import type { OrgTransferPlan } from '#worker/org-transfer/plan.ts'
-import type { OrgTransferSnapshot } from '#worker/org-transfer/snapshot.ts'
+import type { OrgTransferFinding } from '#worker/org-transfer/findings.ts'
+import type {
+	OrgTransferRow,
+	OrgTransferSnapshot,
+} from '#worker/org-transfer/snapshot.ts'
+import { mapWithConcurrency } from '#worker/concurrency.ts'
 import { listPackageEmittedEvents } from '#worker/package-registry/manifest.ts'
 import { loadServingPackageManifestBySourceId } from '#worker/package-registry/source.ts'
 import { storageRunnerTransferStub } from '#worker/storage-runner.ts'
 import { narrowOrgTransferSnapshotToPackages } from './narrow.ts'
+import { loadPackageTransferSnapshot } from './snapshot.ts'
 import {
 	reviewPackageTransfer,
 	type PackageOwnerRedirectRow,
@@ -126,6 +131,8 @@ export function packageTransferScope(input: {
 	const { env } = input
 	const packageIds = new Set(input.packageIds)
 	return {
+		loadSnapshot: ({ from, to }) =>
+			loadPackageTransferSnapshot({ env, from, to, packageIds }),
 		narrow: (snapshot) =>
 			narrowOrgTransferSnapshotToPackages(snapshot, packageIds),
 		async review({ plan, snapshot }) {
@@ -139,11 +146,24 @@ export function packageTransferScope(input: {
 					plan.from.id,
 					ids,
 				),
+				// Review only matches target-org redirects by package id or slug.
 				env.APP_DB.prepare(
 					`SELECT old_owner_id, old_slug, package_id FROM package_owner_redirects
-					 WHERE old_owner_id IN (?, ?) ORDER BY old_owner_id, old_slug`,
+					 WHERE old_owner_id = ?1 AND (
+						package_id IN (SELECT value FROM json_each(?2))
+						OR old_slug IN (SELECT value FROM json_each(?3))
+					 )
+					 ORDER BY old_owner_id, old_slug`,
 				)
-					.bind(plan.from.id, plan.to.id)
+					.bind(
+						plan.to.id,
+						JSON.stringify(ids),
+						JSON.stringify(
+							plan.moves.saved_packages.map((row) =>
+								String(row['kody_id']).toLowerCase(),
+							),
+						),
+					)
 					.all<PackageOwnerRedirectRow>()
 					.then((result) => result.results ?? []),
 				selectedIdRows<{ target_id: string; count: number }>(
@@ -156,30 +176,36 @@ export function packageTransferScope(input: {
 					ids,
 				),
 			])
-			const emittedTopics = new Map<string, Array<string>>()
-			for (const row of plan.moves.saved_packages) {
-				const sourceId = row['source_id']
-				if (typeof sourceId !== 'string' || !sourceId) continue
-				const loaded = await loadServingPackageManifestBySourceId({
-					env,
-					baseUrl: input.baseUrl,
-					userId: plan.from.id,
-					sourceId,
-				})
-				emittedTopics.set(
-					String(row['id']),
-					listPackageEmittedEvents(loaded.manifest).map((event) => event.topic),
-				)
-			}
-			const sourceReferences = await scanOldOrgSourceReferences({
-				env,
-				snapshot,
-				plan,
-			})
+			const emittedTopics = new Map(
+				await Promise.all(
+					plan.moves.saved_packages
+						.filter(
+							(row) => typeof row['source_id'] === 'string' && row['source_id'],
+						)
+						.map(async (row) => {
+							const loaded = await loadServingPackageManifestBySourceId({
+								env,
+								baseUrl: input.baseUrl,
+								userId: plan.from.id,
+								sourceId: String(row['source_id']),
+							})
+							return [
+								String(row['id']),
+								listPackageEmittedEvents(loaded.manifest).map(
+									(event) => event.topic,
+								),
+							] as const
+						}),
+				),
+			)
 			const firstParty = new Set(firstPartyOrgIds(env))
 			return reviewPackageTransfer({
-				sourceReferences,
-				snapshot,
+				snapshot: await withSubscriberEdges({
+					db: env.APP_DB,
+					snapshot,
+					packageIds,
+					topics: [...emittedTopics.values()].flat(),
+				}),
 				plan,
 				packageIds,
 				emittedTopics,
@@ -256,6 +282,66 @@ export function packageTransferScope(input: {
 	}
 }
 
+/**
+ * Adds the old-org subscriptions to topics a moved package emits, and the
+ * subscribers' names, so review sees the event edges the move breaks.
+ */
+export async function withSubscriberEdges(input: {
+	db: D1Database
+	snapshot: OrgTransferSnapshot
+	packageIds: ReadonlySet<string>
+	topics: Array<string>
+}): Promise<OrgTransferSnapshot> {
+	const { snapshot } = input
+	if (input.topics.length === 0) return snapshot
+	const packageIdsJson = JSON.stringify([...input.packageIds])
+	const { results: subscriptions } = await input.db
+		.prepare(
+			`SELECT rowid AS __rowid, * FROM enablements
+			 WHERE org_id = ?1 AND trigger_kind = 'subscription' AND state != 'off'
+			   AND trigger_name IN (SELECT value FROM json_each(?2))
+			   AND package_id NOT IN (SELECT value FROM json_each(?3))`,
+		)
+		.bind(
+			snapshot.from.id,
+			JSON.stringify([...new Set(input.topics)]),
+			packageIdsJson,
+		)
+		.all<OrgTransferRow>()
+	if (!subscriptions?.length) return snapshot
+	const known = new Set(
+		snapshot.source.saved_packages.map((row) => String(row['id'])),
+	)
+	const { results: subscribers } = await input.db
+		.prepare(
+			`SELECT rowid AS __rowid, * FROM saved_packages
+			 WHERE user_id = ?1 AND deleted_at IS NULL
+			   AND id IN (SELECT value FROM json_each(?2))`,
+		)
+		.bind(
+			snapshot.from.id,
+			JSON.stringify([
+				...new Set(
+					subscriptions
+						.map((row) => String(row['package_id']))
+						.filter((id) => !known.has(id)),
+				),
+			]),
+		)
+		.all<OrgTransferRow>()
+	return {
+		...snapshot,
+		source: {
+			...snapshot.source,
+			enablements: [...snapshot.source.enablements, ...subscriptions],
+			saved_packages: [
+				...snapshot.source.saved_packages,
+				...(subscribers ?? []),
+			],
+		},
+	}
+}
+
 /** Move selected packages between orgs (adminPackageTransfer). */
 export async function runPackageTransfer(input: {
 	env: Env
@@ -266,9 +352,12 @@ export async function runPackageTransfer(input: {
 	packageIds: Array<string>
 	mode: OrgTransferMode
 	expectedFingerprint?: string
+	/** `next_cursor` from an earlier dry run's source reference scan. */
+	sourceReferenceCursor?: string
 }) {
 	const transferId = crypto.randomUUID()
-	return await runOrgResourceTransfer({
+	const startedAt = Date.now()
+	const result = await runOrgResourceTransfer({
 		db: input.env.APP_DB,
 		effects: defaultOrgTransferEffects({
 			env: input.env,
@@ -288,6 +377,27 @@ export async function runPackageTransfer(input: {
 			transferId,
 		}),
 	})
+	const sourceReferenceScan =
+		input.mode === 'dry-run'
+			? await scanPackageTransferSourceReferences({
+					env: input.env,
+					fromOrgId: result.summary.from.id,
+					fromSlug: result.summary.from.slug,
+					packageIds: input.packageIds,
+					cursor: input.sourceReferenceCursor ?? null,
+					budget: {
+						...packageTransferSourceScanBudget,
+						budgetMs: Math.max(
+							0,
+							Math.min(
+								packageTransferSourceScanBudget.budgetMs,
+								packageTransferDryRunBudgetMs - (Date.now() - startedAt),
+							),
+						),
+					},
+				})
+			: null
+	return { ...result, sourceReferenceScan }
 }
 
 function escapeRegExp(value: string) {
@@ -295,51 +405,153 @@ function escapeRegExp(value: string) {
 }
 
 /**
- * Greps the published code of packages that stay in the source org for a
- * moved package's `kody:` specifier, static or dynamic import alike.
+ * The source reference scan's budget per call. Each call reads at most
+ * `maxArtifacts` bundles, `concurrency` at a time, and stops paging after
+ * `budgetMs`; the rest resumes from `next_cursor`. Keeps one dry run well
+ * inside the 90s request limit however large the source org is.
  */
-async function scanOldOrgSourceReferences(input: {
-	env: Env
-	snapshot: OrgTransferSnapshot
-	plan: OrgTransferPlan
-}) {
-	const movedSourceIds = new Set(
-		input.plan.moves.entity_sources.map((row) => String(row['id'])),
-	)
-	const movedIds = new Set(
-		input.plan.moves.saved_packages.map((row) => String(row['id'])),
-	)
-	const patterns = input.plan.moves.saved_packages.map((row) => ({
-		packageId: String(row['id']),
-		pattern: new RegExp(
-			`kody:${escapeRegExp(String(row['name']))}(?![\\w-])`,
-			'i',
-		),
-	}))
-	const packageBySourceId = new Map(
-		input.snapshot.source.entity_sources
-			.filter((row) => row['entity_kind'] === 'package')
-			.map((row) => [String(row['id']), String(row['entity_id'])]),
-	)
-	const hits: Array<{ importerId: string; packageId: string }> = []
-	const seen = new Set<string>()
-	for (const artifact of input.snapshot.source.published_bundle_artifacts) {
-		const sourceId = String(artifact['source_id'])
-		const importerId = packageBySourceId.get(sourceId)
-		if (!importerId || movedSourceIds.has(sourceId) || movedIds.has(importerId))
-			continue
-		const code = await withDeadline(
-			{ label: 'bundle_artifacts.get', timeoutMs: outboundTimeoutMs.kv },
-			() =>
-				input.env.BUNDLE_ARTIFACTS_KV.get(String(artifact['kv_key']), 'text'),
-		)
-		if (!code) continue
-		for (const { packageId, pattern } of patterns) {
-			const key = `${importerId}\u0000${packageId}`
-			if (seen.has(key) || !pattern.test(code)) continue
-			seen.add(key)
-			hits.push({ importerId, packageId })
-		}
+/**
+ * One dry run (plan plus a page of the source reference scan) must finish
+ * inside this, well under the 90s request limit; the scan gets what the plan
+ * left. The large-org test holds the plan to it.
+ */
+export const packageTransferDryRunBudgetMs = 45_000
+
+export const packageTransferSourceScanBudget = {
+	pageSize: 100,
+	concurrency: 8,
+	maxArtifacts: 600,
+	budgetMs: 30_000,
+} as const
+
+export type PackageTransferSourceReference = {
+	importer_id: string
+	importer: string
+	package_id: string
+	package: string
+}
+
+export type PackageTransferSourceScan = {
+	/** Bundles read in this call. */
+	scanned: number
+	/** Pass back as `sourceReferenceCursor` to scan the rest; null when done. */
+	next_cursor: string | null
+	references: Array<PackageTransferSourceReference>
+	warnings: Array<OrgTransferFinding>
+}
+
+/**
+ * Greps the serving bundles of packages that stay in the source org for a
+ * moved package's `kody:` specifier, static or dynamic import alike, a page
+ * at a time in artifact id order. Advisory: it is outside the fingerprinted
+ * plan (recorded dependencies already block), so apply never re-reads code.
+ * Specifiers built at runtime stay invisible to it.
+ */
+export async function scanPackageTransferSourceReferences(input: {
+	env: Pick<Env, 'APP_DB' | 'BUNDLE_ARTIFACTS_KV'>
+	fromOrgId: string
+	fromSlug: string
+	packageIds: ReadonlyArray<string>
+	cursor: string | null
+	budget?: {
+		pageSize: number
+		concurrency: number
+		maxArtifacts: number
+		budgetMs: number
 	}
-	return hits
+	nowMs?: () => number
+}): Promise<PackageTransferSourceScan> {
+	const budget = input.budget ?? packageTransferSourceScanBudget
+	const nowMs = input.nowMs ?? Date.now
+	const startedAt = nowMs()
+	const db = input.env.APP_DB
+	const packageIdsJson = JSON.stringify([...new Set(input.packageIds)])
+	const { results: moved } = await db
+		.prepare(
+			`SELECT id, name FROM saved_packages
+			 WHERE user_id = ?1 AND deleted_at IS NULL
+			   AND id IN (SELECT value FROM json_each(?2))
+			 ORDER BY id`,
+		)
+		.bind(input.fromOrgId, packageIdsJson)
+		.all<{ id: string; name: string }>()
+	const patterns = (moved ?? []).map((row) => ({
+		row,
+		pattern: new RegExp(`kody:${escapeRegExp(row.name)}(?![\\w-])`, 'i'),
+	}))
+	const references = new Map<string, PackageTransferSourceReference>()
+	let cursor = input.cursor ?? ''
+	let scanned = 0
+	let done = patterns.length === 0
+	// The first page always runs, so every call makes progress.
+	let pages = 0
+	while (
+		!done &&
+		scanned < budget.maxArtifacts &&
+		(pages === 0 || nowMs() - startedAt < budget.budgetMs)
+	) {
+		pages += 1
+		const limit = Math.min(budget.pageSize, budget.maxArtifacts - scanned)
+		const { results } = await db
+			.prepare(
+				`SELECT a.id, a.kv_key, p.id AS importer_id, p.name AS importer_name
+				 FROM published_bundle_artifacts a
+				 JOIN entity_sources s ON s.id = a.source_id AND s.user_id = a.user_id
+				 JOIN saved_packages p ON p.id = s.entity_id AND p.user_id = a.user_id
+				 WHERE a.user_id = ?1 AND s.entity_kind = 'package'
+				   AND p.deleted_at IS NULL
+				   AND a.published_commit = COALESCE(s.serving_commit, s.published_commit)
+				   AND p.id NOT IN (SELECT value FROM json_each(?2))
+				   AND a.id > ?3
+				 ORDER BY a.id
+				 LIMIT ?4`,
+			)
+			.bind(input.fromOrgId, packageIdsJson, cursor, limit)
+			.all<{
+				id: string
+				kv_key: string
+				importer_id: string
+				importer_name: string
+			}>()
+		const page = results ?? []
+		const codes = await mapWithConcurrency(page, budget.concurrency, (row) =>
+			withDeadline(
+				{ label: 'bundle_artifacts.get', timeoutMs: outboundTimeoutMs.kv },
+				() => input.env.BUNDLE_ARTIFACTS_KV.get(row.kv_key, 'text'),
+			),
+		)
+		page.forEach((artifact, index) => {
+			const code = codes[index]
+			if (!code) return
+			for (const { row, pattern } of patterns) {
+				const key = `${artifact.importer_id}\u0000${row.id}`
+				if (references.has(key) || !pattern.test(code)) continue
+				references.set(key, {
+					importer_id: artifact.importer_id,
+					importer: artifact.importer_name,
+					package_id: row.id,
+					package: row.name,
+				})
+			}
+		})
+		scanned += page.length
+		if (page.length > 0) cursor = page.at(-1)!.id
+		if (page.length < limit) done = true
+	}
+	const sorted = [...references.values()].toSorted(
+		(a, b) =>
+			a.importer.localeCompare(b.importer) ||
+			a.package.localeCompare(b.package),
+	)
+	return {
+		scanned,
+		next_cursor: done ? null : cursor,
+		references: sorted,
+		warnings: sorted.map((reference) => ({
+			code: 'old_org_source_reference',
+			message: `${reference.importer} stays in @${input.fromSlug} and its code references ${reference.package}; update or move it, since that import will not resolve across orgs.`,
+			table: 'published_bundle_artifacts',
+			subject: `${reference.importer} -> ${reference.package}`,
+		})),
+	}
 }

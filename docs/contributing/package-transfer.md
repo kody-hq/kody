@@ -57,7 +57,11 @@ source org. Like a GitHub repo transfer:
 - `old_org_importer`: a package that stays imports a moved one. Move both.
 - `old_org_source_reference` (warning): code in a package that stays names a
   moved package's `kody:` specifier, including a dynamic `import()`. The scan
-  reads published code, so it cannot catch specifiers built at runtime.
+  reads published code, so it cannot catch specifiers built at runtime. It is
+  paged (`packageTransferSourceScanBudget`): each dry run reads at most one
+  bounded batch of old-org bundles and returns
+  `source_reference_scan.next_cursor`. Pass it back as `sourceReferenceCursor`
+  to scan the next batch. The scan is advisory and not part of the fingerprint.
 - `event_edge_broken`: a subscriber and its emitter would end up in different
   orgs, or a platform-topic subscriber would leave a first-party org for one
   that is not. Move emitters with their subscribers.
@@ -69,6 +73,16 @@ Warnings list package secrets and credentials to set again, redirects a move
 ends, the new app host (add it to any OAuth provider redirect URIs), packages
 that turn private until re-reviewed, and the manifest scope to update on the
 next publish.
+
+## Scale
+
+The dry run and apply read only the moved packages, the rows they own, the
+target rows they could clash with, and the old-org importer and subscriber edges
+that touch them (`package-transfer/snapshot.ts`), never the whole source org.
+The fingerprint covers that scoped plan, so unrelated changes in either org do
+not drift it. Post-commit cache cleanup is per moved package too. A test with
+hundreds of packages in each org holds the dry run under
+`packageTransferDryRunBudgetMs`.
 
 ## Apply
 

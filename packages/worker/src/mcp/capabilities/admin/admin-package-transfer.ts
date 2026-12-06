@@ -100,9 +100,33 @@ export const adminPackageTransferCapability = defineDomainCapability(
 				.describe(
 					'The fingerprint from a reviewed dry-run. apply refuses (plan_drifted) if the plan changed since.',
 				),
+			sourceReferenceCursor: z
+				.string()
+				.min(1)
+				.optional()
+				.describe(
+					'dry-run only: source_reference_scan.next_cursor from an earlier dry run, to scan the next page of old-org bundles for kody: references. The fingerprint does not depend on it.',
+				),
 		}),
 		outputSchema: orgTransferOutputSchema.extend({
 			scope: packageTransferDetailsSchema,
+			source_reference_scan: z
+				.object({
+					scanned: z.number().int().nonnegative(),
+					next_cursor: z.string().nullable(),
+					references: z.array(
+						z.object({
+							importer_id: z.string(),
+							importer: z.string(),
+							package_id: z.string(),
+							package: z.string(),
+						}),
+					),
+				})
+				.nullable()
+				.describe(
+					'dry-run only: a bounded page of the scan of old-org serving bundles for kody: specifiers of moved packages (static or dynamic; runtime-built specifiers are invisible). Hits are also warnings. When next_cursor is set, dry-run again with sourceReferenceCursor to scan the rest.',
+				),
 		}),
 		async handler(args, ctx) {
 			const admin = await resolveActingAdminPerson(ctx)
@@ -135,11 +159,19 @@ export const adminPackageTransferCapability = defineDomainCapability(
 						packageIds: [...new Set(args.packageIds)],
 						mode: args.mode,
 						expectedFingerprint: args.expectedFingerprint,
+						sourceReferenceCursor: args.sourceReferenceCursor,
 					})
 					const output = orgTransferResultOutput(result)
+					const scan = result.sourceReferenceScan
 					return {
 						...output,
+						warnings: [...output.warnings, ...(scan?.warnings ?? [])],
 						scope: packageTransferDetailsSchema.parse(output.scope),
+						source_reference_scan: scan && {
+							scanned: scan.scanned,
+							next_cursor: scan.next_cursor,
+							references: scan.references,
+						},
 					}
 				},
 				{

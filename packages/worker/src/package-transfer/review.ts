@@ -16,14 +16,16 @@ export type PackageTransferRedirect = {
 
 /** Everything the review reads beyond the org transfer snapshot. */
 export type PackageTransferReviewInput = {
-	/** The whole-org snapshot, before narrowing to the selected packages. */
+	/**
+	 * The package-scoped snapshot before narrowing: the moved rows plus the
+	 * old-org importers and subscribers that touch them.
+	 */
 	snapshot: OrgTransferSnapshot
 	plan: OrgTransferPlan
 	packageIds: ReadonlySet<string>
 	/** `kody.emits` topics of each selected package's serving manifest. */
 	emittedTopics: ReadonlyMap<string, ReadonlyArray<string>>
 	/** Old-org packages whose published code names a moved package's specifier. */
-	sourceReferences?: ReadonlyArray<{ importerId: string; packageId: string }>
 	/** Whether each org is in FIRST_PARTY_ORG_IDS. */
 	firstParty: { from: boolean; to: boolean }
 	/** Source `credential_mappings` rows of the selected packages. */
@@ -135,20 +137,6 @@ export function reviewPackageTransfer(input: PackageTransferReviewInput): {
 				subject: `${label(importerId)} -> ${label(depPackageId)}`,
 			})
 		}
-	}
-
-	// Source scan catches dynamic and unrecorded imports; specifiers built at
-	// runtime stay invisible to it.
-	for (const { importerId, packageId } of input.sourceReferences ?? []) {
-		const key = `${importerId}\u0000${packageId}`
-		if (importerEdges.has(key)) continue
-		importerEdges.add(key)
-		warnings.push({
-			code: 'old_org_source_reference',
-			message: `${label(importerId)} stays in @${from.slug} and its code references ${label(packageId)}; update or move it, since that import will not resolve across orgs.`,
-			table: 'published_bundle_artifacts',
-			subject: `${label(importerId)} -> ${label(packageId)}`,
-		})
 	}
 
 	// K5: event edges a partial move breaks block the move.
