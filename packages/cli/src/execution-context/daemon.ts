@@ -178,7 +178,6 @@ function hopSample(
 		storageSetToDoEntryMs: 'storage_set_to_do_entry',
 		storageSetSqliteMs: 'storage_set_sqlite',
 		storageSetPostWriteMs: 'storage_set_post_write',
-		storageWakeToWriteMs: 'storage_wake_to_write',
 	} as const
 	for (const [key, name] of Object.entries(named)) {
 		const value = timing.get(name)
@@ -193,10 +192,6 @@ function hopSample(
 	const primary = timing.get('storage_inventory_primary')
 	if (primary === 0 || primary === 1) {
 		sample.storageInventoryPrimary = primary === 1
-	}
-	const wakeSeen = timing.get('storage_wake_seen')
-	if (wakeSeen === 0 || wakeSeen === 1) {
-		sample.storageWakeSeenBeforeWrite = wakeSeen === 1
 	}
 	if (sample.leaseMs !== undefined && sample.leaseSessionMs !== undefined) {
 		sample.leaseOutsideSessionMs = Math.max(

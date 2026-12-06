@@ -375,7 +375,6 @@ export const ecpHopSampleTimingFields = [
 	'storageSetToDoEntryMs',
 	'storageSetSqliteMs',
 	'storageSetPostWriteMs',
-	'storageWakeToWriteMs',
 ] as const
 
 export const ecpStorageInventoryRegionPattern = /^[A-Za-z0-9_-]{1,32}$/
@@ -386,7 +385,6 @@ export type EcpHopSample = {
 	ms: number
 	storageInventoryRegion?: string
 	storageInventoryPrimary?: boolean
-	storageWakeSeenBeforeWrite?: boolean
 } & Partial<Record<(typeof ecpHopSampleTimingFields)[number], number>>
 export const ecpHopOpMaxLength = 80
 export const ecpHopOperationLimit = 20
