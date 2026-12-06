@@ -9,6 +9,7 @@ import { env } from 'cloudflare:workers'
 import { expect } from 'vitest'
 import { ensureCreditWalletTestSchema } from '#worker/billing/test-schema.ts'
 import { ensureCommunityFlowSchema } from '#worker/community/community-flow-test-schema.ts'
+import { storePublishedCredentialNeeds } from '#worker/credentials/credential-needs-closure.ts'
 import { ensureEntitlementTestSchema } from '#worker/entitlements/test-schema.ts'
 import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
 import { ensurePersonalOrg } from '#worker/orgs/provision.ts'
@@ -233,6 +234,12 @@ export async function setupServedPackageApp(input: {
 		userId: appOwnerId,
 		source,
 		snapshot: { files: sourceFiles },
+	})
+	await storePublishedCredentialNeeds({
+		env,
+		source,
+		publishedCommit: savedPackage.publishedCommit,
+		files: sourceFiles,
 	})
 	const owner = {
 		userId: ownerIdFromStored(appOwnerId),
