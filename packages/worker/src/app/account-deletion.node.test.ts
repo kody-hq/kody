@@ -247,7 +247,12 @@ test('deleteUserAccount cascades user-scoped rows for the requested user', async
 			},
 		],
 		published_bundle_artifacts: [
-			{ id: 'pba-1', user_id: userAaa, kv_key: 'bundle-artifact:v1:src-1' },
+			{
+				id: 'pba-1',
+				user_id: userAaa,
+				source_id: 'deleted-source',
+				kv_key: 'bundle-artifact:v1:deleted-source:commit-1:module:.:index.ts',
+			},
 			{ id: 'pba-2', user_id: userBbb, kv_key: 'bundle-artifact:v1:src-2' },
 		],
 		entity_sources: [
@@ -361,6 +366,8 @@ test('deleteUserAccount cascades user-scoped rows for the requested user', async
 
 	const deletedKvKeys: Array<string> = []
 	const kvStoreKeys = [
+		'bundle-artifact:v1:deleted-source:commit-1:chunk:key-hash:generation:0',
+		'source-snapshot:v1:deleted-source:commit-1:chunk:key-hash:generation:0',
 		'source-snapshot:v1:src-1:abc123',
 		'source-manifest-snapshot:v1:src-1:abc123',
 		'source-snapshot:v1:src-1:old456',
@@ -727,7 +734,8 @@ test('deleteUserAccount cascades user-scoped rows for the requested user', async
 	// Bundle KV keys for the deleted user were removed; the other user's keys
 	// and platform settings remain in storage.
 	expect(deletedKvKeys.sort()).toEqual([
-		'bundle-artifact:v1:src-1',
+		'bundle-artifact:v1:deleted-source:commit-1:chunk:key-hash:generation:0',
+		'bundle-artifact:v1:deleted-source:commit-1:module:.:index.ts',
 		'community-snapshot:v1:listing-1',
 		'credential-needs:v1:src-1:abc123',
 		'credential-needs:v1:src-1:old456',
@@ -748,6 +756,7 @@ test('deleteUserAccount cascades user-scoped rows for the requested user', async
 		`package-codemod-revert:${userAaa}:item-2`,
 		'source-manifest-snapshot:v1:src-1:abc123',
 		'source-manifest-snapshot:v1:src-1:old456',
+		'source-snapshot:v1:deleted-source:commit-1:chunk:key-hash:generation:0',
 		'source-snapshot:v1:src-1:abc123',
 		'source-snapshot:v1:src-1:old456',
 	])
@@ -774,7 +783,7 @@ test('deleteUserAccount cascades user-scoped rows for the requested user', async
 		platform_feedback: 1,
 	})
 	expect(result).toMatchObject({
-		deletedKvKeys: 23,
+		deletedKvKeys: 25,
 		deletedCommunityAssets: 9,
 		deletedEmailBlobs: 2,
 		deletedVectors: 5,

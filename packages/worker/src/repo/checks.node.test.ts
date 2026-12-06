@@ -217,21 +217,21 @@ test('runRepoChecks fails when the source root exceeds publish file-count, total
 	})
 	for (const files of [tooManyFiles, tooManyBytes]) {
 		const { result } = await runChecks(files)
-		expect(result.ok).toBe(false)
-		expect(result.sourceFiles).toEqual({})
+		expect([result.ok, result.sourceFiles]).toEqual([false, {}])
 		expect(result.results).toEqual([
 			expect.objectContaining({ kind: 'manifest', ok: true }),
 			expect.objectContaining({ kind: 'bundle', ok: false }),
 		])
+		expect(findCheck(result, 'bundle')?.message).toMatch(
+			/\.kodyignore.*--build local.*execution context.*https:\/\/kody\.codes\/docs\/publish-large-packages/,
+		)
 	}
-
 	const { result } = await runChecks(
 		packageFiles(manifest('one-large-file'), {
 			'assets/dataset.csv': 'x'.repeat(maxRepoSourceFileBytes + 1),
 		}),
 	)
-	expect(result.ok).toBe(false)
-	expect(result.sourceFiles).toEqual({})
+	expect([result.ok, result.sourceFiles]).toEqual([false, {}])
 	const bundleCheck = findCheck(result, 'bundle')
 	expect(bundleCheck?.ok).toBe(false)
 	expect(bundleCheck?.message).toContain('"assets/dataset.csv"')

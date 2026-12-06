@@ -137,6 +137,7 @@ import {
 import {
 	cloudBuildRuntimeSourceTooLargeMessage,
 	isRepoCheckResourceLimitMessage,
+	publishSourceSizeLimitBuildAdvice,
 	type RepoCheckStep,
 } from './isolated-runner-limit-message.ts'
 import { publishSizeHints } from './publish-size-hints.ts'
@@ -2119,6 +2120,7 @@ export async function runRepoChecks(input: {
 	]
 	const sourceWalk = await (async () => {
 		const collected: Record<string, string> = {}
+		const sourceSizeLimitAdvice = `List files publish does not need in \`.kodyignore\` next to package.json or remove them from git. ${publishSourceSizeLimitBuildAdvice}`
 		let fileCount = 0
 		let totalBytes = 0
 		for await (const [path, content, fileBytes] of workspaceFilesForSnapshot({
@@ -2134,7 +2136,7 @@ export async function runRepoChecks(input: {
 			if (fileCount > repoChecksSourceMaxFiles) {
 				return {
 					ok: false as const,
-					message: `Repo checks aborted: source root "${sourceRoot || '/'}" contains more than the ${repoChecksSourceMaxFiles}-file publish check limit. Remove files that should not be published (for example build output, vendored dependencies, or data files) and run the checks again.`,
+					message: `Repo checks aborted: source root "${sourceRoot || '/'}" contains at least ${fileCount} files, over the ${repoChecksSourceMaxFiles}-file publish check limit. ${sourceSizeLimitAdvice}`,
 				}
 			}
 			if (fileBytes > maxRepoSourceFileBytes) {
@@ -2143,14 +2145,14 @@ export async function runRepoChecks(input: {
 					message: `Repo checks aborted: ${buildRepoLargeFileMessage({
 						path,
 						byteLength: fileBytes,
-					})}`,
+					})} ${sourceSizeLimitAdvice}`,
 				}
 			}
 			totalBytes += fileBytes
 			if (totalBytes > repoChecksSourceMaxTotalBytes) {
 				return {
 					ok: false as const,
-					message: `Repo checks aborted: source root "${sourceRoot || '/'}" exceeds the ${repoChecksSourceMaxTotalBytes}-byte (${Math.round(repoChecksSourceMaxTotalBytes / (1024 * 1024))} MiB) publish check limit. Remove or shrink large files that should not be published (for example build output, vendored dependencies, or data files) and run the checks again.`,
+					message: `Repo checks aborted: source root "${sourceRoot || '/'}" reached ${totalBytes} bytes, over the ${repoChecksSourceMaxTotalBytes}-byte (${Math.round(repoChecksSourceMaxTotalBytes / (1024 * 1024))} MiB) publish check limit. ${sourceSizeLimitAdvice}`,
 				}
 			}
 			collected[path] = content

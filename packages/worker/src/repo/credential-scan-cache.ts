@@ -1,5 +1,6 @@
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import { kvValueMaxBytes } from '#worker/chunked-kv.ts'
 import type {
 	CredentialTreeChunk,
 	CredentialTreeChunkRequest,
@@ -58,7 +59,13 @@ export async function kvCredentialScanCacheStore(input: {
 		},
 		async write(entries) {
 			try {
-				await input.kv.put(key, JSON.stringify(entries), {
+				const serialized = JSON.stringify(entries)
+				if (
+					serialized.length > kvValueMaxBytes ||
+					new TextEncoder().encode(serialized).byteLength > kvValueMaxBytes
+				)
+					return
+				await input.kv.put(key, serialized, {
 					expirationTtl: credentialScanCacheTtlSeconds,
 				})
 			} catch (error) {

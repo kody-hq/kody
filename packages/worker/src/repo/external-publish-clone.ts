@@ -27,6 +27,7 @@ import {
 	type TrackedFileSize,
 } from './publish-clone-pack-scan.ts'
 import { formatBytes, formatHintList } from './publish-size-hints.ts'
+import { publishSourceSizeLimitBuildAdvice } from './isolated-runner-limit-message.ts'
 import type { RepoPublishWorkspace } from './external-publish.ts'
 import type { PublishGitNoteFileSystem } from './publish-git-notes.ts'
 import { unknownRequestedCommitError } from './requested-commit-error.ts'
@@ -111,17 +112,17 @@ export function buildExternalPublishSnapshotTooLargeMessage(input: {
 	fileCount: number
 	largest?: Array<TrackedFileSize>
 }) {
-	const totalMiB = (input.totalBytes / (1024 * 1024)).toFixed(1)
-	const limitMiB = (input.limitBytes / (1024 * 1024)).toFixed(0)
+	const limitMiB = input.limitBytes / (1024 * 1024)
 	const largest = input.largest?.length
 		? ` The largest files in it: ${formatHintList(input.largest)}.`
 		: ''
 	return (
 		`packagePublishExternalPush refused to materialize this package tip: ` +
-		`the checked-out tree is ${totalMiB} MiB across ${input.fileCount} file(s), ` +
+		`the checked-out tree reached ${formatBytes(input.totalBytes)} (${input.totalBytes} bytes) after ${input.fileCount} file(s), ` +
 		`over the ${limitMiB} MiB publish snapshot limit (same ceiling as Artifacts ` +
 		`packs).${largest} List files publish does not need in \`.kodyignore\` ` +
-		`next to package.json, or remove them from git, then push and publish again.`
+		`next to package.json, or remove them from git, then push and publish again. ` +
+		publishSourceSizeLimitBuildAdvice
 	)
 }
 
@@ -138,7 +139,7 @@ export function buildExternalPublishCloneTooLargeMessage(input: {
 	return (
 		`packagePublishExternalPush stopped cloning ${input.branch} for commit ` +
 		`${input.commit.slice(0, 7)}: the tracked files at the tip of ${input.branch} ` +
-		`download as more than ${formatBytes(input.responseBytes)}, ` +
+		`download as at least ${input.responseBytes} bytes, ` +
 		`${publishCloneLimitPhrase} of ${formatBytes(input.limitBytes)}. The clone ` +
 		`downloads every file git tracks at the branch tip, and \`.kodyignore\` applies ` +
 		`only after the clone, so remove large files from git to shrink it.${largest} ` +
@@ -146,7 +147,8 @@ export function buildExternalPublishCloneTooLargeMessage(input: {
 		`\`git ls-tree -r -l ${shellQuote(input.branch)} | sort -k4 -n | tail\`. ` +
 		`Run \`git rm --cached <path>\` for files the package does not need, add them ` +
 		`to \`.gitignore\`, and host large media outside the repo, then push and ` +
-		`publish again.`
+		`publish again. ` +
+		publishSourceSizeLimitBuildAdvice
 	)
 }
 
@@ -522,7 +524,7 @@ export async function cloneExternalPublishWorkspace(input: {
 					buildExternalPublishCloneTooLargeMessage({
 						branch: input.branch,
 						commit: input.checkoutCommit,
-						responseBytes: externalPublishCloneMaxResponseBytes,
+						responseBytes: scanner.responseBytes,
 						limitBytes: externalPublishCloneMaxResponseBytes,
 						largest: scanner.largestFiles(largestFileHintCount),
 					}),

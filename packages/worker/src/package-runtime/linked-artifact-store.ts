@@ -1,9 +1,14 @@
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import { deleteKvKeysByPrefix } from '../kv-delete.ts'
+import { kvValueMaxBytes } from '#worker/chunked-kv.ts'
 import { linkedPackageImportPrefix } from './module-graph-paths.ts'
 import { sharedNpmModulePrefix } from './shared-npm-modules.ts'
 import { isolateCollection } from '@kody-internal/shared/isolate-state.ts'
 import { PromiseLruCache } from '#worker/package-registry/published-package-cache.ts'
+import {
+	putPublishedPayload,
+	readPublishedPayloadJson,
+} from './published-payload-kv.ts'
 
 /**
  * A build uploaded from outside Kody cloud carries each `kody:@` dependency's
@@ -92,22 +97,44 @@ const recentWrites = isolateCollection(
 	}),
 )
 
+const inFlightChunkedWrites = isolateCollection(
+	new PromiseLruCache<void>({
+		limit: writtenKeyLimit,
+		inFlightWaitMs: writtenKeyInFlightWaitMs,
+		retainSettled: false,
+	}),
+)
+
+async function linkedGroupIdentity(value: string) {
+	const bytes = new TextEncoder().encode(value)
+	return {
+		sha256: await sha256Hex(bytes),
+		chunked: bytes.byteLength > kvValueMaxBytes,
+	}
+}
+
 /** KV takes one write per key per second. */
 const sameKeyWriteRetryMs = 1_100
 
-async function putOnce(kv: KVNamespace, key: string, value: string) {
-	await recentWrites.getOrCreate({
+async function putOnce(
+	kv: KVNamespace,
+	key: string,
+	value: string,
+	chunked: boolean,
+) {
+	const writes = chunked ? inFlightChunkedWrites : recentWrites
+	await writes.getOrCreate({
 		cacheKey: key,
 		create: async () => {
 			try {
-				await kv.put(key, value)
+				await putPublishedPayload(kv, key, value, { reuseImmutable: true })
 			} catch (error) {
 				// Another isolate of this publish may have put the same group (the
 				// key is content-addressed, so its value is the same) a moment ago.
 				await new Promise((resolve) => setTimeout(resolve, sameKeyWriteRetryMs))
-				if ((await kv.get(key)) !== null) return
+				if (!chunked && (await kv.get(key)) !== null) return
 				console.warn('Retrying a linked artifact group write', key, error)
-				await kv.put(key, value)
+				await putPublishedPayload(kv, key, value, { reuseImmutable: true })
 			}
 		},
 	})
@@ -146,8 +173,8 @@ export async function storeLinkedArtifactGroups(input: {
 				left < right ? -1 : left > right ? 1 : 0,
 			)
 			const serialized = JSON.stringify(Object.fromEntries(entries))
-			const sha256 = await sha256Hex(serialized)
-			await putOnce(input.kv, `${keyPrefix}${sha256}`, serialized)
+			const { sha256, chunked } = await linkedGroupIdentity(serialized)
+			await putOnce(input.kv, `${keyPrefix}${sha256}`, serialized, chunked)
 			return { prefix, sha256 }
 		}),
 	)
@@ -197,7 +224,7 @@ export async function restoreLinkedArtifactGroups(input: {
 	const keyPrefix = linkedArtifactCommitKvPrefix({ sourceId, publishedCommit })
 	const groups = await Promise.all(
 		references.map((reference) =>
-			input.kv.get(`${keyPrefix}${reference.sha256}`, 'json'),
+			readPublishedPayloadJson(input.kv, `${keyPrefix}${reference.sha256}`),
 		),
 	)
 	const restored: StoredModules = { ...(modules as StoredModules) }

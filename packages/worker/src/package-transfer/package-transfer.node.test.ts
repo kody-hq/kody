@@ -417,14 +417,24 @@ test('an old-org importer and a broken event edge block the package transfer', a
 	expect(together.refusals).toEqual([])
 })
 
-function fakeKv(values: Record<string, string>) {
+function fakeKv(values: Record<string, string | Array<string>>) {
 	const gets: Array<string> = []
 	return {
 		gets,
 		kv: {
-			get: async (key: string) => {
+			get: async (key: string, type?: string) => {
 				gets.push(key)
-				return values[key] ?? null
+				const value = values[key]
+				if (value === undefined) return null
+				if (type !== 'stream') return value
+				const parts = Array.isArray(value) ? value : [value]
+				return new ReadableStream<Uint8Array>({
+					start(controller) {
+						for (const part of parts)
+							controller.enqueue(new TextEncoder().encode(part))
+						controller.close()
+					},
+				})
 			},
 		} as unknown as KVNamespace,
 	}
@@ -474,8 +484,8 @@ test('the source reference scan pages through old-org bundles and resumes', asyn
 		kvKey: 'kv-gamma',
 	})
 	const { kv, gets } = fakeKv({
-		'kv-beta': `const m = await import('kody:@bradhave/alpha')`,
-		'kv-gamma': `import x from 'kody:@bradhave/alphabet'`,
+		'kv-beta': ["const m = await import('kody:@bradhave/al", "pha')"],
+		'kv-gamma': ["import x from 'kody:@bradhave/alpha", "bet'"],
 	})
 	const pages = []
 	let cursor: string | null = null

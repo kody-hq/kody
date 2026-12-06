@@ -1,3 +1,4 @@
+import { readPublishedPayloadStream } from '#worker/package-runtime/published-payload-kv.ts'
 import {
 	outboundTimeoutMs,
 	withDeadline,
@@ -704,6 +705,39 @@ export type PackageTransferSourceScan = {
 	warnings: Array<OrgTransferFinding>
 }
 
+async function matchSourceReferences<T extends { pattern: RegExp }>(
+	stream: ReadableStream<Uint8Array> | null,
+	patterns: ReadonlyArray<T>,
+	overlap: number,
+) {
+	if (!stream) return []
+	const reader = stream.getReader()
+	const decoder = new TextDecoder()
+	const hits = new Set<T>()
+	let tail = ''
+	try {
+		while (true) {
+			const part = await reader.read()
+			const text =
+				tail +
+				(part.done
+					? decoder.decode()
+					: decoder.decode(part.value, { stream: true }))
+			const scanBefore = part.done ? text.length : text.length - overlap
+			for (const candidate of patterns) {
+				if (hits.has(candidate)) continue
+				const match = candidate.pattern.exec(text)
+				if (match && match.index < scanBefore) hits.add(candidate)
+			}
+			if (part.done) break
+			tail = text.slice(-overlap)
+		}
+	} finally {
+		reader.releaseLock()
+	}
+	return [...hits]
+}
+
 /**
  * Greps the serving bundles of packages that stay in the source org for a
  * moved package's `kody:` specifier, static or dynamic import alike, a page
@@ -743,6 +777,10 @@ export async function scanPackageTransferSourceReferences(input: {
 		row,
 		pattern: new RegExp(`kody:${escapeRegExp(row.name)}(?![\\w-])`, 'i'),
 	}))
+	const overlap = patterns.reduce(
+		(max, { row }) => Math.max(max, 'kody:'.length + row.name.length),
+		0,
+	)
 	const references = new Map<string, PackageTransferSourceReference>()
 	let cursor = input.cursor ?? ''
 	let scanned = 0
@@ -778,18 +816,22 @@ export async function scanPackageTransferSourceReferences(input: {
 				importer_name: string
 			}>()
 		const page = results ?? []
-		// Match inside the mapper so each bundle's text is dropped once read.
 		const hits = await mapWithConcurrency(
 			page,
 			budget.concurrency,
-			async (artifact) => {
-				const code = await withDeadline(
+			(artifact) =>
+				withDeadline(
 					{ label: 'bundle_artifacts.get', timeoutMs: outboundTimeoutMs.kv },
-					() => input.env.BUNDLE_ARTIFACTS_KV.get(artifact.kv_key, 'text'),
-				)
-				if (!code) return []
-				return patterns.filter(({ pattern }) => pattern.test(code))
-			},
+					async () =>
+						matchSourceReferences(
+							await readPublishedPayloadStream(
+								input.env.BUNDLE_ARTIFACTS_KV,
+								artifact.kv_key,
+							),
+							patterns,
+							overlap,
+						),
+				),
 		)
 		page.forEach((artifact, index) => {
 			for (const { row } of hits[index] ?? []) {

@@ -14,6 +14,7 @@ export async function deleteKvKeys(
 export async function deleteKvKeysByPrefix(input: {
 	kv: KVNamespace
 	prefix: string
+	shouldDelete?: (key: string) => boolean
 	afterPageDeleted?: (keys: ReadonlyArray<string>) => void
 }) {
 	let deleted = 0
@@ -25,9 +26,10 @@ export async function deleteKvKeysByPrefix(input: {
 		if (outOfScope) {
 			throw new Error(`KV listing returned out-of-scope key: ${outOfScope}`)
 		}
-		await deleteKvKeys(input.kv, keys)
-		input.afterPageDeleted?.(keys)
-		deleted += keys.length
+		const selected = input.shouldDelete ? keys.filter(input.shouldDelete) : keys
+		await deleteKvKeys(input.kv, selected)
+		input.afterPageDeleted?.(selected)
+		deleted += selected.length
 		cursor = page.list_complete ? undefined : page.cursor
 	} while (cursor)
 	return deleted

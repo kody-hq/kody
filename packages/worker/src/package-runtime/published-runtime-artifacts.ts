@@ -2,6 +2,7 @@ import { base64ToBytes, bytesToBase64 } from '@kody-internal/shared/base64.ts'
 import type { WorkerLoaderModules } from '#worker/worker-loader-types.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
 import { repoRelativeSourceFiles } from '#worker/repo/published-source-files.ts'
+import { deleteKvKeysByPrefix } from '#worker/kv-delete.ts'
 import {
 	hydrateWasmModuleRecords,
 	wasmModuleRecordsForTemplate,
@@ -14,6 +15,12 @@ import {
 	storeLinkedArtifactGroups,
 } from './linked-artifact-store.ts'
 import { repairInlinedFacadeBindingsInArtifact } from './inlined-facade-binding-repair.ts'
+import {
+	deletePublishedPayload,
+	publishedPayloadChunkPrefix,
+	putPublishedPayload,
+	readPublishedPayloadJson,
+} from './published-payload-kv.ts'
 import {
 	isRepairableArtifactKind,
 	repairGlobalObjectFetchReadsInArtifact,
@@ -281,9 +288,11 @@ async function deserializeWorkerLoaderModules(input: {
 					readArtifactRecords: (kvKey) => {
 						let read = artifactRecordReads.get(kvKey)
 						if (!read) {
-							read = getBundleArtifactsKv(input.env)
-								.get<{ wasmModules?: WasmModuleRecords }>(kvKey, 'json')
-								.then((stored) => stored?.wasmModules ?? null)
+							read = readPublishedPayloadJson<{
+								wasmModules?: WasmModuleRecords
+							}>(getBundleArtifactsKv(input.env), kvKey).then(
+								(stored) => stored?.wasmModules ?? null,
+							)
 							artifactRecordReads.set(kvKey, read)
 						}
 						return read
@@ -350,7 +359,8 @@ export async function writePublishedCredentialNeeds(input: {
 	publishedCommit: string
 	needs: unknown
 }) {
-	await getBundleArtifactsKv(input.env).put(
+	await putPublishedPayload(
+		getBundleArtifactsKv(input.env),
 		buildPublishedCredentialNeedsKvKey(input),
 		JSON.stringify(input.needs),
 	)
@@ -362,9 +372,9 @@ export async function readPublishedCredentialNeeds(input: {
 	sourceId: string
 	publishedCommit: string
 }): Promise<unknown> {
-	return await getBundleArtifactsKv(input.env).get(
+	return await readPublishedPayloadJson(
+		getBundleArtifactsKv(input.env),
 		buildPublishedCredentialNeedsKvKey(input),
-		'json',
 	)
 }
 
@@ -382,7 +392,8 @@ export async function writePublishedCredentialStamp(input: {
 	publishedCommit: string
 	stamp: unknown
 }) {
-	await getBundleArtifactsKv(input.env).put(
+	await putPublishedPayload(
+		getBundleArtifactsKv(input.env),
 		buildPublishedCredentialStampKvKey(input),
 		JSON.stringify(input.stamp),
 	)
@@ -394,9 +405,9 @@ export async function readPublishedCredentialStamp(input: {
 	sourceId: string
 	publishedCommit: string
 }): Promise<unknown> {
-	return await getBundleArtifactsKv(input.env).get(
+	return await readPublishedPayloadJson(
+		getBundleArtifactsKv(input.env),
 		buildPublishedCredentialStampKvKey(input),
-		'json',
 	)
 }
 
@@ -565,23 +576,18 @@ function snapshotKvValue(snapshot: PublishedSourceSnapshot) {
 		chars += path.length + snapshot.files[path]!.length + 6
 		if (chars <= 4 * snapshotChunkChars) continue
 		const { files, ...metadata } = snapshot
-		const chunks = snapshotJsonChunks(metadata, files)
 		const encoder = new TextEncoder()
-		return new ReadableStream<Uint8Array>({
-			pull(controller) {
-				let text = ''
-				while (text.length < snapshotChunkChars) {
-					const chunk = chunks.next()
-					if (chunk.done) {
-						if (text) controller.enqueue(encoder.encode(text))
-						controller.close()
-						return
-					}
-					text += chunk.value
+		return function* () {
+			let text = ''
+			for (const part of snapshotJsonChunks(metadata, files)) {
+				text += part
+				if (text.length >= snapshotChunkChars) {
+					yield encoder.encode(text)
+					text = ''
 				}
-				controller.enqueue(encoder.encode(text))
-			},
-		})
+			}
+			if (text) yield encoder.encode(text)
+		}
 	}
 	return JSON.stringify(snapshot)
 }
@@ -645,8 +651,13 @@ export async function writePublishedSourceSnapshot(input: {
 		publishedCommit: input.source.published_commit,
 	}
 	await Promise.all([
-		getBundleArtifactsKv(input.env).put(key, snapshotKvValue(snapshot)),
-		getBundleArtifactsKv(input.env).put(
+		putPublishedPayload(
+			getBundleArtifactsKv(input.env),
+			key,
+			snapshotKvValue(snapshot),
+		),
+		putPublishedPayload(
+			getBundleArtifactsKv(input.env),
 			manifestKey,
 			JSON.stringify(manifestSnapshot),
 		),
@@ -676,7 +687,10 @@ export async function readPublishedSourceSnapshot(input: {
 		sourceId: input.sourceId,
 		publishedCommit: input.publishedCommit,
 	})
-	const stored = await getBundleArtifactsKv(input.env).get(key, 'json')
+	const stored = await readPublishedPayloadJson(
+		getBundleArtifactsKv(input.env),
+		key,
+	)
 	if (!stored || typeof stored !== 'object') return null
 	const snapshot = stored as PublishedSourceSnapshot
 	if (
@@ -731,7 +745,10 @@ export async function readPublishedSourceManifestSnapshot(input: {
 		sourceId: input.sourceId,
 		publishedCommit: input.publishedCommit,
 	})
-	const stored = await getBundleArtifactsKv(input.env).get(key, 'json')
+	const stored = await readPublishedPayloadJson(
+		getBundleArtifactsKv(input.env),
+		key,
+	)
 	if (!stored || typeof stored !== 'object') return null
 	const snapshot = stored as PublishedSourceManifestSnapshot
 	if (
@@ -804,7 +821,8 @@ export async function persistPublishedSourceManifestSnapshot(input: {
 		sourceId: input.source.id,
 		publishedCommit: input.source.published_commit,
 	})
-	await getBundleArtifactsKv(input.env).put(
+	await putPublishedPayload(
+		getBundleArtifactsKv(input.env),
 		key,
 		JSON.stringify(manifestSnapshot),
 	)
@@ -818,19 +836,36 @@ export async function deletePublishedSourceSnapshot(input: {
 }) {
 	if (!input.publishedCommit) return
 	await Promise.all([
-		getBundleArtifactsKv(input.env).delete(
+		deletePublishedPayload(
+			getBundleArtifactsKv(input.env),
 			buildPublishedSourceSnapshotKvKey({
 				sourceId: input.sourceId,
 				publishedCommit: input.publishedCommit,
 			}),
 		),
-		getBundleArtifactsKv(input.env).delete(
+		deletePublishedPayload(
+			getBundleArtifactsKv(input.env),
 			buildPublishedSourceManifestSnapshotKvKey({
 				sourceId: input.sourceId,
 				publishedCommit: input.publishedCommit,
 			}),
 		),
 	])
+}
+
+export async function deletePublishedSourceSnapshotsForSource(
+	kv: KVNamespace,
+	sourceId: string,
+) {
+	await Promise.all(
+		[
+			buildPublishedSourceSnapshotKvKey({ sourceId, publishedCommit: '' }),
+			buildPublishedSourceManifestSnapshotKvKey({
+				sourceId,
+				publishedCommit: '',
+			}),
+		].map((prefix) => deleteKvKeysByPrefix({ kv, prefix })),
+	)
 }
 
 export async function writePublishedBundleArtifact(input: {
@@ -870,7 +905,7 @@ export async function writePublishedBundleArtifact(input: {
 			: stored,
 	)
 	await Promise.all([
-		kv.put(kvKey, serialized),
+		putPublishedPayload(kv, kvKey, serialized),
 		writePackageAppWorkerTemplatePart({
 			kv,
 			artifact: input.artifact,
@@ -931,9 +966,11 @@ async function writePackageAppWorkerTemplatePart(input: {
 		publishedCommit: artifact.publishedCommit,
 	}
 	if (artifact.kind === 'app') {
-		await input.kv.put(
+		await putPublishedPayload(
+			input.kv,
 			buildPackageAppWorkerTemplateKvKey(identity),
 			input.serialized,
+			{ omitIfOversized: true },
 		)
 		return
 	}
@@ -944,9 +981,11 @@ async function writePackageAppWorkerTemplatePart(input: {
 			entryPoint: artifact.entryPoint,
 			mainModule: artifact.mainModule,
 		}
-		await input.kv.put(
+		await putPublishedPayload(
+			input.kv,
 			buildPackageAppClientPointerKvKey(identity),
 			JSON.stringify(pointer),
+			{ omitIfOversized: true },
 		)
 	}
 }
@@ -971,9 +1010,9 @@ export async function readRawPackageAppWorkerTemplate(input: {
 	sourceId: string
 	publishedCommit: string
 }) {
-	return await getBundleArtifactsKv(input.env).get(
+	return await readPublishedPayloadJson(
+		getBundleArtifactsKv(input.env),
 		buildPackageAppWorkerTemplateKvKey(input),
-		'json',
 	)
 }
 
@@ -995,7 +1034,10 @@ export async function readPackageAppWorkerTemplate(input: {
 			restoreLinkedArtifactGroups({ kv, stored }),
 		),
 		input.clientEntry
-			? kv.get(buildPackageAppClientPointerKvKey(identity), 'json')
+			? readPublishedPayloadJson(
+					kv,
+					buildPackageAppClientPointerKvKey(identity),
+				)
 			: null,
 	])
 	const app = await parseStoredPublishedBundleArtifact(input.env, storedApp)
@@ -1030,7 +1072,7 @@ export async function readPublishedBundleArtifact(input: {
 		input.env,
 		await restoreLinkedArtifactGroups({
 			kv,
-			stored: await kv.get(input.kvKey, 'json'),
+			stored: await readPublishedPayloadJson(kv, input.kvKey),
 		}),
 	)
 }
@@ -1085,5 +1127,25 @@ export async function deletePublishedBundleArtifact(input: {
 	env: Env
 	kvKey: string
 }) {
-	await getBundleArtifactsKv(input.env).delete(input.kvKey)
+	await deletePublishedPayload(getBundleArtifactsKv(input.env), input.kvKey)
+}
+
+export async function deleteUnreferencedPublishedBundlesForSource(input: {
+	kv: KVNamespace
+	sourceId: string
+	referencedKeys: ReadonlyArray<string>
+}) {
+	const retainedKeys = new Set(input.referencedKeys)
+	const retainedChunkPrefixes = new Set(
+		await Promise.all(input.referencedKeys.map(publishedPayloadChunkPrefix)),
+	)
+	await deleteKvKeysByPrefix({
+		kv: input.kv,
+		prefix: `${bundleArtifactPrefix}:v${bundleArtifactVersion}:${input.sourceId}:`,
+		shouldDelete(key) {
+			if (retainedKeys.has(key)) return false
+			const chunkPrefix = key.split(':', 6).join(':') + ':'
+			return !retainedChunkPrefixes.has(chunkPrefix)
+		},
+	})
 }
