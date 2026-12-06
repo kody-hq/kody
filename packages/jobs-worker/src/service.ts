@@ -24,6 +24,10 @@ import {
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
 
+// Five minutes for execution, 30 seconds for routed settlement, and time
+// for setup, outcome writes, and alarm resync.
+const runNowTimeoutMs = 6 * 60_000
+
 /**
  * `JobsService` — the coarse-grained RPC surface the main worker reaches
  * through its JOBS service binding (ADR 0016). Implements
@@ -326,7 +330,7 @@ export class JobsService
 		return withDeadline(
 			{
 				label: 'job_manager.run_now',
-				timeoutMs: outboundTimeoutMs.durableObject,
+				timeoutMs: runNowTimeoutMs,
 			},
 			() =>
 				jobManagerStub(this.env, input.userId).runNow({
