@@ -759,6 +759,31 @@ test('pruning keeps mappings declared by nested pinned or pending dependencies',
 			ctx,
 		),
 	).rejects.toThrow('Stale credential mappings changed since preview.')
+	sqlite.exec(`
+		UPDATE entity_sources SET held_commit = 'commit-3' WHERE id = 'src-gamma';
+		INSERT INTO published_bundle_artifacts (
+			id, user_id, source_id, published_commit, artifact_kind, entry_point,
+			kv_key, dependencies_json, created_at, updated_at
+		)
+		SELECT 'next-gamma', user_id, source_id, 'commit-3', artifact_kind, 'next.ts',
+			'kv-next-gamma', dependencies_json, created_at, updated_at
+		FROM published_bundle_artifacts WHERE id = 'pending-gamma';
+	`)
+	const next = { sourceId: 'src-gamma', publishedCommit: 'commit-3' }
+	const manifest = kvValues.get(
+		buildPublishedSourceManifestSnapshotKvKey(pending),
+	)!
+	kvValues.set(
+		buildPublishedSourceManifestSnapshotKvKey(next),
+		manifest.replace('commit-2', 'commit-3'),
+	)
+	kvValues.set(
+		buildPublishedCredentialNeedsKvKey(next),
+		JSON.stringify([
+			{ key: 'removed', provider: 'example', description: '', multiple: false },
+		]),
+	)
+	expect((await planPublishedCredentialMappingPrune(input)).rows).toEqual([])
 	expect(
 		await applyPublishedCredentialMappingPrune(
 			{ ...input, audit: auditWriter },

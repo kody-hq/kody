@@ -100,8 +100,8 @@ export async function readCredentialNeedsForPrune(input: {
 							source.id,
 							source.user_id,
 							source.published_commit,
-							source.serving_commit,
-							source.held_commit,
+							source.serving_commit ?? null,
+							source.held_commit ?? null,
 						]
 						dependencyVersions.set(JSON.stringify(version), version)
 						for (const commit of new Set([
