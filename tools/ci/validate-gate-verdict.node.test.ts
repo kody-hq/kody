@@ -1,6 +1,8 @@
 import { expect, test } from 'vitest'
 import {
 	classifyValidateNeeds,
+	deployRehearsalForkPrDetail,
+	deployRehearsalNotRequiredDetail,
 	macosOnMainDetail,
 	renderVerdict,
 	type Needs,
@@ -27,6 +29,7 @@ function needs(overrides: Needs = {}): Needs {
 		host_commands: success,
 		host_commands_macos: success,
 		host_commands_macos_fallback: { result: 'skipped', outputs: {} },
+		deploy_rehearsal: { result: 'skipped', outputs: {} },
 		...overrides,
 	}
 }
@@ -211,4 +214,70 @@ test('fails closed when a Workers shard reports no outcome', () => {
 	expect(result.jobs.find((job) => job.job === 'workers 2/3')?.detail).toBe(
 		'no outcome reported (workers=success)',
 	)
+})
+
+test('deploy_rehearsal is skipped quietly when not required and required on deploy-path PRs', () => {
+	const ordinary = classifyValidateNeeds(
+		needs({
+			static: {
+				result: 'success',
+				outputs: { deploy_rehearsal_required: 'false' },
+			},
+			deploy_rehearsal: { result: 'skipped', outputs: {} },
+		}),
+		{ event: 'pull_request' },
+	)
+	expect(ordinary.verdict).toBe('pass')
+	expect(
+		ordinary.jobs.find((job) => job.job === 'deploy_rehearsal')?.detail,
+	).toBe(deployRehearsalNotRequiredDetail)
+	expect(renderVerdict(ordinary).annotations).toEqual([])
+
+	const requiredStatic = {
+		result: 'success',
+		outputs: { deploy_rehearsal_required: 'true' },
+	}
+	expect(
+		classifyValidateNeeds(
+			needs({
+				static: requiredStatic,
+				deploy_rehearsal: { result: 'success', outputs: {} },
+			}),
+			{ event: 'pull_request', isForkPr: false },
+		).verdict,
+	).toBe('pass')
+
+	for (const result of ['failure', 'cancelled', 'skipped']) {
+		expect(
+			classifyValidateNeeds(
+				needs({
+					static: requiredStatic,
+					deploy_rehearsal: { result, outputs: {} },
+				}),
+				{ event: 'pull_request', isForkPr: false },
+			).verdict,
+		).toBe('fail')
+	}
+
+	expect(
+		classifyValidateNeeds(
+			needs({
+				static: requiredStatic,
+				deploy_rehearsal: { result: 'abandoned', outputs: {} },
+			}),
+			{ event: 'pull_request', isForkPr: false },
+		).verdict,
+	).toBe('infra')
+
+	const forkPr = classifyValidateNeeds(
+		needs({
+			static: requiredStatic,
+			deploy_rehearsal: { result: 'skipped', outputs: {} },
+		}),
+		{ event: 'pull_request', isForkPr: true },
+	)
+	expect(forkPr.verdict).toBe('pass')
+	expect(renderVerdict(forkPr).annotations).toEqual([
+		`::notice title=Not gating fork PR: deploy_rehearsal::${deployRehearsalForkPrDetail}`,
+	])
 })
