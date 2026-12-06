@@ -1,14 +1,14 @@
 import { expect, test } from 'vitest'
 import {
 	findTestedTreeStamp,
+	findQueueStamp,
+	queueStampContext,
 	stampContext,
 	treeStampDescription,
 } from './tested-tree.ts'
 
 const repository = 'kody-hq/kody'
 const serverUrl = 'https://github.com'
-const sha = 's'.repeat(40)
-const before = 'b'.repeat(40)
 const head = 'h'.repeat(40)
 const key = {
 	tree: 't'.repeat(40),
@@ -27,22 +27,18 @@ function lookup(overrides: {
 	run?: Record<string, unknown>
 	gate?: string | null
 	artifactExpired?: boolean
-	parents?: Array<string>
+	baseRef?: string
 }) {
 	const responses: Record<string, unknown> = {
-		[`/repos/${repository}/commits/${sha}/pulls`]: [
-			{
-				number: 7,
-				html_url: `${serverUrl}/${repository}/pull/7`,
-				merged_at: '2026-11-04T00:00:00Z',
-				merge_commit_sha: sha,
-				base: { ref: 'main' },
-				head: {
-					sha: head,
-					repo: { full_name: overrides.headRepo ?? repository },
-				},
+		[`/repos/${repository}/pulls/7`]: {
+			number: 7,
+			html_url: `${serverUrl}/${repository}/pull/7`,
+			base: { ref: overrides.baseRef ?? 'main' },
+			head: {
+				sha: head,
+				repo: { full_name: overrides.headRepo ?? repository },
 			},
-		],
+		},
 		[`/repos/${repository}/commits/${head}/statuses?per_page=100`]: [
 			{
 				context: stampContext,
@@ -82,9 +78,7 @@ function lookup(overrides: {
 	return findTestedTreeStamp({
 		repository,
 		serverUrl,
-		sha,
-		parents: overrides.parents ?? [before],
-		before,
+		queuePull: 7,
 		description,
 		tree: key.tree,
 		api: async <T>(path: string) => responses[path] as T,
@@ -120,8 +114,74 @@ test('skips only for a trusted stamp on a successful same-repo Validate run', as
 		{ artifactExpired: true },
 		{ run: { path: '.github/workflows/preview.yml' } },
 		{ run: { head_sha: 'z'.repeat(40) } },
-		{ parents: ['c'.repeat(40)] },
+		{ baseRef: 'another-base' },
 	]) {
 		expect(await lookup(overrides)).toMatchObject({ skip: false })
 	}
+})
+
+test('main accepts only a passing queue stamp and artifact for its exact tree', async () => {
+	const path = `/repos/${repository}`
+	const name = `worker-release-${key.tree}`
+	const artifact = {
+		name,
+		expired: false,
+		workflow_run: { id: 42, head_sha: head },
+	}
+	const run = {
+		path: '.github/workflows/validate.yml',
+		event: 'merge_group',
+		head_branch: 'gh-readonly-queue/main/pr-7-sha',
+		head_sha: head,
+		head_repository: { full_name: repository },
+		status: 'in_progress',
+	}
+	const status = {
+		context: queueStampContext,
+		state: 'success',
+		creator: { login: 'github-actions[bot]' },
+		description: treeStampDescription({ ...key, baseTree: '' }),
+		target_url: runUrl,
+	}
+	const gate = { name: '✅ Validate', conclusion: 'success' }
+	async function lookupQueue(
+		overrides: {
+			artifact?: Partial<typeof artifact>
+			run?: Partial<typeof run>
+			status?: Partial<typeof status>
+			gate?: Partial<typeof gate>
+		} = {},
+	) {
+		const responses = {
+			[`${path}/actions/artifacts?name=${name}&per_page=100&page=1`]: {
+				artifacts: [{ ...artifact, ...overrides.artifact }],
+			},
+			[`${path}/actions/runs/42`]: { ...run, ...overrides.run },
+			[`${path}/commits/${head}/statuses?per_page=100`]: [
+				{ ...status, ...overrides.status },
+			],
+			[`${path}/actions/runs/42/jobs?filter=latest&per_page=100`]: {
+				jobs: [{ ...gate, ...overrides.gate }],
+			},
+		}
+		return findQueueStamp({
+			repository,
+			serverUrl,
+			key,
+			api: async <T>(route: string) => responses[route] as T,
+		})
+	}
+	// E2E report and shadow comparison may still be running.
+	expect(await lookupQueue()).toBe(runUrl)
+	for (const overrides of [
+		{ artifact: { expired: true } },
+		{ artifact: { name: 'worker-release-other-tree' } },
+		{ run: { event: 'pull_request' } },
+		{ run: { head_branch: 'gh-readonly-queue/other/pr-7-sha' } },
+		{ status: { context: stampContext } },
+		{ status: { description } },
+		{ status: { target_url: `${runUrl}0` } },
+		{ gate: { conclusion: 'failure' } },
+	])
+		expect(await lookupQueue(overrides)).toBeNull()
 })

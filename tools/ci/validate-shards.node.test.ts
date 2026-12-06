@@ -85,8 +85,8 @@ test('CI matrices hash shards, retain crash retry and aggregate every shard at t
 		expect(ifExpression).not.toMatch(/\|\|/)
 		expect(ifExpression).toMatch(/\benv\.RETRY\s*==\s*'true'/)
 	}
-	expect(e2e).toContain('shard: [1, 2, 3, 4, 5, 6]')
-	expect(e2e).toContain('E2E_SHARD: ${{ matrix.shard }}/6')
+	expect(e2e).toContain('shard: [1, 2, 3, 4]')
+	expect(e2e).toContain('E2E_SHARD: ${{ matrix.shard }}/4')
 	expect(e2e).toContain('fail-fast: false')
 	expect(e2e).not.toContain('--skipNxCache')
 	expect(e2e).not.toContain('--shard=')
@@ -158,7 +158,8 @@ test('macOS host commands fall back to the Intel pool only when never assigned',
 		workflow.indexOf('\n  host_commands_macos_fallback:'),
 		workflow.indexOf('\n  cli:'),
 	)
-	expect(hostCommands).toContain('os: [ubuntu-24.04, windows-latest]')
+	expect(hostCommands).toContain('["ubuntu-24.04","windows-latest"]')
+	expect(hostCommands).toContain("needs.tested_tree.outputs.windows == 'false'")
 	expect(macos).toContain('runs-on: macos-15\n')
 	expect(fallback).toContain('runs-on: macos-15-intel')
 	expect(fallback.replace(/\s+/g, ' ')).toContain(
@@ -175,7 +176,7 @@ test('macOS host commands fall back to the Intel pool only when never assigned',
 	}
 })
 
-test('Windows on Arm runs on main pushes only, outside Validate', () => {
+test('Windows on Arm runs in Nightly Validate, not on PRs or main pushes', () => {
 	const arm = readFileSync(
 		new URL('../../.github/workflows/windows-arm-main.yml', import.meta.url),
 		'utf8',
@@ -184,8 +185,9 @@ test('Windows on Arm runs on main pushes only, outside Validate', () => {
 		arm.indexOf('\non:'),
 		arm.indexOf('\npermissions:'),
 	)
-	expect(triggers).toContain('push:\n    branches:\n      - main')
+	expect(triggers).toContain('workflow_call:')
 	expect(triggers).toContain('workflow_dispatch:')
+	expect(triggers).not.toContain('push:')
 	expect(triggers).not.toContain('pull_request')
 	expect(arm).toContain('name: 🖥️ Host commands (windows-11-arm)')
 	expect(arm).toContain('uses: ./.github/actions/host-commands')
@@ -194,6 +196,17 @@ test('Windows on Arm runs on main pushes only, outside Validate', () => {
 	expect(arm.match(/runs-on: windows-11-arm\n/g)).toHaveLength(2)
 	expect(workflow).not.toContain('windows-11-arm')
 	expect(workflow).toContain('uses: ./.github/actions/cli-windows')
+	const nightly = readFileSync(
+		new URL('../../.github/workflows/nightly-validate.yml', import.meta.url),
+		'utf8',
+	)
+	expect(nightly).toContain('schedule:')
+	expect(nightly).toContain('nightly: true')
+	expect(nightly).toContain('uses: ./.github/workflows/windows-arm-main.yml')
+	expect(nightly.replace(/\s+/g, ' ')).toContain(
+		"needs.suite.result == 'failure' || needs.windows_arm.result == 'failure'",
+	)
+	expect(nightly).toContain('node tools/ci/production-merge-freeze.ts set')
 })
 
 test.each(['', 'bench / iteration-2 / '])(
@@ -212,7 +225,7 @@ test.each(['', 'bench / iteration-2 / '])(
 				'🧰 CLI',
 				...[1, 2, 3].map((i) => `🧪 Node (${i}/3)`),
 				...[1, 2, 3].map((i) => `☁️ Workers (${i}/3)`),
-				...[1, 2, 3, 4, 5, 6].map((i) => `🎭 E2E (${i}/6)`),
+				...[1, 2, 3, 4].map((i) => `🎭 E2E (${i}/4)`),
 				...[1, 2].map((i) => `🖼️ UI verify (${i}/2)`),
 			]
 			const jobs = names.map((name) => ({
@@ -222,7 +235,7 @@ test.each(['', 'bench / iteration-2 / '])(
 				completed_at: '2026-10-23T00:00:10Z',
 			}))
 			if (prefix) {
-				for (const leaf of ['🎭 E2E (1/6)', '☁️ Workers (1/3)']) {
+				for (const leaf of ['🎭 E2E (1/4)', '☁️ Workers (1/3)']) {
 					jobs.push({ ...jobs[0]!, name: `bench / iteration-1 / ${leaf}` })
 				}
 			}
@@ -306,7 +319,7 @@ test.each([0, 2])(
 	},
 )
 
-test('main reuses a stamped PR tree only by skipping verification jobs', () => {
+test('main uses only queue verification and the advisory jobs cannot gate it', () => {
 	const jobs = workflow.slice(workflow.indexOf('\njobs:'))
 	const gate = jobs.slice(jobs.indexOf('\n  validate:'))
 	const verificationJobs = [
@@ -315,6 +328,7 @@ test('main reuses a stamped PR tree only by skipping verification jobs', () => {
 		'workers',
 		'mcp',
 		'e2e',
+		'ui_verify',
 		'host_commands',
 		'host_commands_macos',
 		'host_commands_macos_fallback',
@@ -333,6 +347,13 @@ test('main reuses a stamped PR tree only by skipping verification jobs', () => {
 	}
 	expect(gate).toContain('- tested_tree')
 	expect(gate).toContain('node tools/ci/tested-tree.ts stamp')
+	expect(gate).toContain('node tools/ci/tested-tree.ts stamp-queue')
+	expect(gate).toContain('node tools/ci/production-merge-freeze.ts check')
+	expect(
+		gate.slice(gate.indexOf('    needs:'), gate.indexOf('    permissions:')),
+	).not.toMatch(/e2e_report|queue_shadow/)
+	expect(jobs).toContain('node tools/ci/tested-tree.ts lookup-queue')
+	expect(jobs).toContain('node tools/ci/tested-tree.ts lookup-pr')
 	expect(gate.replace(/\s+/g, ' ')).toContain(
 		'github.event.pull_request.head.repo.full_name == github.repository',
 	)

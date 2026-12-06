@@ -87,7 +87,7 @@ test.each([
 	},
 	{
 		ref: 'refs/heads/deploy-state/merge-freeze',
-		module: './production-worker-ledger.ts',
+		module: './production-merge-freeze.ts',
 		entryPoint: 'api.freezeProductionMerges()',
 	},
 ])(

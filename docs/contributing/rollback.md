@@ -122,10 +122,10 @@ live), and after a rollback every later `main` commit is ahead, so any finishing
 `main` Validate would promote over the rollback. Waiting is the only supported
 handling for queued or running Deploy and `main` Validate runs.
 
-1. Freeze merges to `main` (no squash-merge, Path B land or Deploy
-   `workflow_dispatch`) until Path A is verified or you switch to Path B. Run
-   `gh workflow disable main-validate-watchdog.yml` (it re-dispatches Validate,
-   which deploys); re-enable after.
+1. [Set the repository merge freeze](./merge-queue.md#merge-freeze). Do not land
+   Path B or manually dispatch Deploy until Path A is verified or you switch to
+   Path B. Run `gh workflow disable main-validate-watchdog.yml` (it
+   re-dispatches Validate, which deploys); re-enable after.
 2. Inspect:
 
 ```sh
@@ -477,10 +477,10 @@ resuming those workflows.
 
 On two consecutive live probe failures, Deploy sets
 `refs/heads/deploy-state/merge-freeze` and re-promotes the changed workers to
-the exact versions read at the start of that run. The PR 1 queue check will read
-this ref. Restrict writes to deployment automation and approved operators.
-Remove the ref only after verifying production and reviewing the failed
-deployment.
+the exact versions read at the start of that run. The required
+[merge queue check](./merge-queue.md#merge-freeze) reads this same ref. Restrict
+writes to deployment automation and approved operators. Remove the ref only
+after verifying production and reviewing the failed deployment.
 
 After the production release checks pass, the Deploy workflow appends the three
 live version IDs, the checked-out commit, and the migration heads to

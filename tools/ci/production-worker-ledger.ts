@@ -12,7 +12,6 @@ import { releaseWorkerNames, releaseWorkers } from './worker-release-bundles.ts'
 import type { VersionTuple } from './worker-promotion.ts'
 
 const ledgerRef = 'refs/heads/deploy-state/production'
-const freezeRef = 'refs/heads/deploy-state/merge-freeze'
 const gitOid = /^[0-9a-f]{40}$/
 const versionId = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i
 
@@ -58,12 +57,6 @@ function stateTip(ref: string) {
 	}
 	git(['fetch', '--no-tags', 'origin', ref])
 	return git(['rev-parse', 'FETCH_HEAD'])
-}
-
-export function freezeProductionMerges() {
-	if (stateTip(freezeRef)) return
-	git(['push', 'origin', `HEAD:${freezeRef}`])
-	console.log('Set the repository merge freeze flag.')
 }
 
 export function readLedgerTuple(source: unknown): VersionTuple {
