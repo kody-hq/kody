@@ -631,17 +631,20 @@ Treat a minted webhook URL like any other credential. Details:
 
 Use `credentialOrgGrant` to allow your Key or OAuth connection from your
 personal org in your own runs in a team org. The grant does not transfer
-ownership or let other users use it. An org credential wins same-name lookups;
-an ID pick selects exactly one. List or remove grants with
-`credentialOrgGrantList` and `credentialOrgRevoke`. For operation details see
+ownership or let other users use it. For a package need, if both an org and a
+personal credential match and you can use both, choose a credential ID or a name
+with its scope. Without a pick or a stored mapping, the need is ambiguous. List
+or remove grants with `credentialOrgGrantList` and `credentialOrgRevoke`. For
+operation details see
 [personal credentials in a team org](../use/secrets-and-values.md#personal-credentials-in-a-team-org).
 Add an MCP server to the team org for scoped clients.
 
 If you saved a credential in the wrong workspace, recreate or reconnect it in
 the right org (select the Credentials page, `--org`, or `?org=`). When the team
 owns the OAuth app, use
-[**Connect your own account**](https://kody.codes/docs/oauth#connect-your-own-account-through-an-org-s-app)
-for an org-pinned connection.
+[**Connect your own account**](./oauth.md#connect-your-own-account-through-an-orgs-app)
+to create, reconnect, or disconnect your own credential from that team org. It
+works only for you in that org and does not replace its shared connection.
 
 ## Large bodies on local execute
 

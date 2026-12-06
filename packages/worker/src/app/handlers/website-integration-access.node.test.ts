@@ -1,9 +1,16 @@
 import { DatabaseSync } from 'node:sqlite'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
-import { loadAccountIntegrationByName } from '#app/account-integrations-data.ts'
+import {
+	loadAccountIntegrationByName,
+	loadAccountIntegrationsData,
+	loadExistingConnectionSummary,
+} from '#app/account-integrations-data.ts'
 import { createOrganization } from '#worker/orgs/create-organization.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
-import { findOauthAppForProviderSetup } from '#worker/integrations/service.ts'
+import {
+	findOauthAppForProviderSetup,
+	getOauthApp,
+} from '#worker/integrations/service.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import {
@@ -34,6 +41,10 @@ import {
 import { resolveTokenEndpointClientSecret } from '#worker/integrations/connect-oauth-persist.ts'
 import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
 import { updateOrgMemberCreation } from '#worker/orgs/member-creation.ts'
+import { listCredentialsForViewer } from '#worker/credentials/credential-list.ts'
+import { getIntegrationCredentialCiphertexts } from '#worker/integrations/repo.ts'
+import { loadConnectOauthLoaderData } from './connect-oauth.ts'
+import { revokeOrgAppMemberConnection } from './org-member-connections.ts'
 import {
 	connectAccountOAuth,
 	pollAccountDeviceConnect,
@@ -268,6 +279,165 @@ test('team members can connect through an existing org OAuth app but not create 
 	expect(connected.data).toMatchObject({ ok: true, integrationName: 'github' })
 
 	await expectDenied(connect({}), 'integration:write')
+})
+
+test('a Member manages only their own credential through the team OAuth app', async () => {
+	const { env, db, teamId, teamOwner, teamMember, memberPersonal } =
+		await setup()
+	const request = new Request('https://kody.local/connect/oauth')
+	const connect = (
+		user: WebsiteUser,
+		fields: Parameters<typeof connectAccountOAuth>[0]['fields'],
+	) => connectAccountOAuth({ env, user, request, refresh: {} as never, fields })
+	const sharedFields = {
+		...githubApp,
+		scopes: ['repo'],
+		allowedHosts: ['api.github.com'],
+		tokenPayload: { access_token: 'fixture-shared-token' },
+	}
+	expect((await connect(teamOwner, sharedFields)).status).toBe(200)
+	const readShared = () =>
+		getIntegrationCredentialCiphertexts({
+			db,
+			userId: teamId,
+			name: 'github',
+		})
+	const shared = await readShared()
+	expect(shared?.accessTokenEncrypted).toBeTruthy()
+	const app = await getOauthApp({
+		env,
+		userId: teamId,
+		slug: 'github',
+	})
+	const creatorAudit = await env.AUDIT_DB.prepare(
+		`SELECT actor_user_id, resource_id FROM org_audit_events
+		 WHERE org_id = ? AND action = 'grant.created'
+		   AND resource_id IN (?, ?)`,
+	)
+		.bind(teamId, app?.credentialId, shared?.credentialId)
+		.all<{ actor_user_id: string; resource_id: string }>()
+	expect(creatorAudit.results).toHaveLength(2)
+	expect(creatorAudit.results).toEqual(
+		expect.arrayContaining(
+			[app?.credentialId, shared?.credentialId].map((resource_id) => ({
+				actor_user_id: teamOwner.mcpUser.userId,
+				resource_id,
+			})),
+		),
+	)
+	const nextRequest = (user: WebsiteUser) => ({
+		...user,
+		request: { ...user.request },
+	})
+	const visit = (
+		user: WebsiteUser,
+		query: { provider?: string; appSlug?: string; mode?: string },
+	) =>
+		loadConnectOauthLoaderData(
+			env,
+			request,
+			{ orgSlug: teamSlug, ...query },
+			nextRequest(user),
+		)
+	const plain = { provider: 'github' }
+	expect(await visit(teamOwner, plain)).toMatchObject({
+		existingConnection: { connected: true, appSlug: 'github' },
+	})
+	expect((await visit(teamOwner, plain)).pinnedConnect).toBeUndefined()
+	const pinned = {
+		orgSlug: teamSlug,
+		appSlug: 'github',
+		existing: null,
+	}
+	for (const query of [
+		plain,
+		{ mode: 'personal', appSlug: 'github' },
+		{ mode: 'personal', provider: 'github' },
+	]) {
+		const loaded = await visit(teamMember, query)
+		expect(loaded).toMatchObject({
+			pinnedConnect: pinned,
+			integration: { pinnedAppSlug: 'github' },
+		})
+		expect(loaded.existingConnection).toBeUndefined()
+		expect(JSON.stringify(loaded)).not.toContain(githubApp.clientSecret)
+	}
+	expect(await visit(teamMember, { mode: 'personal' })).toMatchObject({
+		chooser: {
+			pinnedOnly: true,
+			options: [{ kind: 'org-app', providerKey: 'github' }],
+		},
+	})
+	expect(
+		(await visit(teamMember, { provider: 'unknown' })).pinnedConnectError,
+	).toContain('Ask an Owner')
+	expect(
+		(await visit(teamMember, { mode: 'personal', provider: 'unknown' }))
+			.integration,
+	).toBeNull()
+
+	const { clientSecret: _secret, ...withoutSecret } = sharedFields
+	await expect(connect(teamMember, withoutSecret)).rejects.toThrow(
+		'Connect your own account',
+	)
+	const ownFields = {
+		provider: 'github',
+		pinnedAppSlug: 'github',
+		scopes: ['read:user'],
+		tokenPayload: { access_token: 'fixture-member-token' },
+	}
+	expect((await connect(memberPersonal, ownFields)).status).toBe(400)
+	const { data } = await connect(teamMember, ownFields)
+	expect(data).toMatchObject({ ok: true })
+	if (!data.ok || !data.integrationName)
+		throw new Error('Expected a connected credential')
+	const name = data.integrationName
+	const existing = (await visit(teamMember, plain)).pinnedConnect?.existing
+	expect(existing?.credentialId).toBeTruthy()
+	expect((await connect(teamMember, ownFields)).status).toBe(200)
+	const afterReconnect = await visit(teamMember, plain)
+	expect(afterReconnect.pinnedConnect?.existing).toEqual(existing)
+	expect(afterReconnect.integration?.authorization?.scopes).toEqual([
+		'read:user',
+	])
+	const loadIntegrations = (user: WebsiteUser) =>
+		loadAccountIntegrationsData(env, nextRequest(user), {
+			includeSavedPackages: false,
+			includePlatformCatalog: false,
+		})
+	expect((await loadIntegrations(teamOwner)).canWriteShared).toBe(true)
+	expect((await loadIntegrations(teamMember)).canWriteShared).toBe(false)
+
+	const home = await loadIntegrations(memberPersonal)
+	expect(home.integrations).toEqual([])
+	expect(
+		await listCredentialsForViewer({ env, request: memberPersonal.request! }),
+	).toEqual([])
+	expect(
+		await loadExistingConnectionSummary(env, memberPersonal, name),
+	).toBeNull()
+	await expectDenied(
+		disconnectAccountIntegration({ env, user: memberPersonal, name }),
+		'integration:delete',
+	)
+	expect((await visit(teamMember, plain)).pinnedConnect?.existing).toEqual(
+		existing,
+	)
+
+	using _provider = vi
+		.spyOn(globalThis, 'fetch')
+		.mockResolvedValue(new Response(null, { status: 204 }))
+	expect(
+		(
+			await revokeOrgAppMemberConnection({
+				env,
+				user: teamMember,
+				credentialId: existing!.credentialId,
+			})
+		).data,
+	).toMatchObject({ ok: true, revoked: true })
+	expect((await visit(teamMember, plain)).pinnedConnect?.existing).toBeNull()
+	expect(await readShared()).toEqual(shared)
 })
 
 test('an OAuth app saved in one org is never prefilled or returned for another org', async () => {

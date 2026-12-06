@@ -3,6 +3,7 @@
  * connections. The website handler authorizes the write and validates input.
  */
 import { safeParseHost } from '@kody-internal/shared/url-hosts.ts'
+import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { normalizeAllowedHosts } from '#mcp/secrets/allowed-hosts.ts'
 import { credentialHostsLimitError } from '#universal/credential-host-input.ts'
@@ -13,6 +14,7 @@ import {
 } from '#worker/orgs/org-audit.ts'
 import { bumpUsableCredentialsGeneration } from './credential-read-generation.ts'
 import { getOrgCredential, type OrgCredential } from './credential-ids.ts'
+import { assertCredentialManagedInOrg } from './personal-credentials.ts'
 
 function parseHostList(json: string | null | undefined) {
 	try {
@@ -168,6 +170,11 @@ export async function updateCredentialHosts(input: {
 	if (!credential?.live) {
 		throw new McpCallerError('No credential with that id in this org.')
 	}
+	await assertCredentialManagedInOrg(
+		input.db,
+		ownerIdFromStored(input.orgId),
+		credential,
+	)
 	const read = await readHostSettings(input.db, input.orgId, credential)
 	if ('refused' in read) throw new McpCallerError(read.refused)
 	const editable = normalizeAllowedHosts(input.hosts).filter(

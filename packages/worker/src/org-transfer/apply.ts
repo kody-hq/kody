@@ -110,6 +110,7 @@ export type OrgTransferEffects = {
 	afterCommit(input: {
 		plan: OrgTransferPlan
 		cleanupOrphans: boolean
+		scoped: boolean
 	}): Promise<OrgTransferPostCommitResult>
 }
 
@@ -119,6 +120,15 @@ export type OrgTransferEffects = {
  * shared; the scope picks rows, adds findings, and adds batch statements.
  */
 export type OrgTransferScope = {
+	/**
+	 * Reads only the rows the scope can move or clash with, instead of
+	 * `effects.loadSnapshot`'s whole source and target orgs. Dry run and apply
+	 * both plan from it, so the fingerprint covers the same rows.
+	 */
+	loadSnapshot?(input: {
+		from: OrgTransferOrg
+		to: OrgTransferOrg
+	}): Promise<OrgTransferSnapshot>
 	narrow(snapshot: OrgTransferSnapshot): OrgTransferSnapshot
 	/** Extra findings plus details folded into the fingerprinted summary. */
 	review(input: {
@@ -259,10 +269,9 @@ async function planWithFingerprint(input: {
 	expectedFingerprint: string | undefined
 	scope?: OrgTransferScope
 }) {
-	const snapshot = await input.effects.loadSnapshot({
-		from: input.from,
-		to: input.to,
-	})
+	const snapshot = await (
+		input.scope?.loadSnapshot ?? input.effects.loadSnapshot
+	)({ from: input.from, to: input.to })
 	const plan = await addStorageClashes(
 		input.effects,
 		planOrgTransfer(input.scope ? input.scope.narrow(snapshot) : snapshot),
@@ -636,7 +645,7 @@ async function applyUnderLease(input: {
 	// The move is durable now: an unexpected failure here must still return
 	// the committed result and backup key.
 	const after = await effects
-		.afterCommit({ plan, cleanupOrphans })
+		.afterCommit({ plan, cleanupOrphans, scoped: input.scope !== undefined })
 		.catch((error: unknown): OrgTransferPostCommitResult => ({
 			leftovers: {},
 			warnings: [

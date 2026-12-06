@@ -41,6 +41,7 @@ export async function requireWebsiteIntegrationPermission(input: {
 	action: string
 	/** Check one connection (grants count); omit for org-wide app config. */
 	connectionName?: string
+	denialHint?: string
 }) {
 	const request = input.user.request
 	try {
@@ -73,7 +74,7 @@ export async function requireWebsiteIntegrationPermission(input: {
 			? `the ${request.org.slug} organization`
 			: 'this organization'
 		throw new PermissionDeniedError(
-			`You can't ${input.action} in ${org}. That needs ${input.permission}; ask an org Owner to grant it, or pick an organization where you have it.`,
+			`You can't ${input.action} in ${org}. That needs ${input.permission}. ${input.denialHint ?? 'Ask an org Owner to grant it, or pick an organization where you have it.'}`,
 			{ permission: input.permission, cause: error },
 		)
 	}
@@ -85,6 +86,7 @@ export function requireWebsiteOauthAppPermission(input: {
 	permission: 'integration:write' | 'integration:delete'
 	slug: string
 	credentialId: string | null
+	denialHint?: string
 }) {
 	return requireWebsitePermission({
 		...input,
@@ -117,6 +119,8 @@ export async function requireWebsiteOauthAppConnectAccess(input: {
 		request: input.user.request,
 		user: input.user.mcpUser,
 	})
+	const denialHint =
+		'To use your own account, choose Connect your own account on the organization’s OAuth app. If there is no app yet, ask an Owner to set one up.'
 	if (!input.clientSecret?.trim()) {
 		const reused = await findOauthAppReusedByConfig({
 			env: input.env,
@@ -151,6 +155,7 @@ export async function requireWebsiteOauthAppConnectAccess(input: {
 				permission: 'integration:write',
 				action: 'replace this connection',
 				connectionName,
+				denialHint,
 			})
 			return
 		}
@@ -168,6 +173,7 @@ export async function requireWebsiteOauthAppConnectAccess(input: {
 			permission: 'integration:write',
 			slug: app.slug,
 			credentialId: app.credentialId,
+			denialHint,
 		})
 	} else {
 		await requireWebsiteCreatePermission({
@@ -175,6 +181,7 @@ export async function requireWebsiteOauthAppConnectAccess(input: {
 			user: input.user,
 			permission: 'integration:create',
 			action: 'add OAuth apps',
+			denialHint,
 		})
 	}
 	const connectionName = canonicalIntegrationName(input.config.name)
@@ -190,6 +197,7 @@ export async function requireWebsiteOauthAppConnectAccess(input: {
 			permission: 'integration:write',
 			action: 'replace this connection',
 			connectionName,
+			denialHint,
 		})
 	}
 }
@@ -203,6 +211,7 @@ export async function requireWebsiteCreatePermission(input: {
 	env: Env
 	user: WebsiteUser
 	permission: MemberCreationPermission
+	denialHint?: string
 	/** Verb phrase for the denial, e.g. "add secrets". */
 	action: string
 }) {
@@ -223,6 +232,7 @@ export async function requireWebsitePermission(input: {
 	/** Verb phrase for the denial, e.g. "add secrets". */
 	action: string
 	check: () => Promise<unknown>
+	denialHint?: string
 }) {
 	const request = input.user.request
 	try {
@@ -233,7 +243,7 @@ export async function requireWebsitePermission(input: {
 			? `the ${request.org.slug} organization`
 			: 'this organization'
 		throw new PermissionDeniedError(
-			`You can't ${input.action} in ${org}. ${error.message}`,
+			`You can't ${input.action} in ${org}. ${error.message}${input.denialHint ? ` ${input.denialHint}` : ''}`,
 			{ permission: input.permission, cause: error },
 		)
 	}

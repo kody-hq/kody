@@ -264,23 +264,41 @@ export async function listJoinedIntegrations(input: {
 		userId: input.userId,
 	})
 	return Promise.all(
-		joined.map((entry) =>
-			refreshPlatformIntegrationRequiredHosts(input.env.APP_DB, entry),
-		),
+		joined
+			.filter(isLocallyManagedIntegration)
+			.map((entry) =>
+				refreshPlatformIntegrationRequiredHosts(input.env.APP_DB, entry),
+			),
 	)
+}
+
+function isLocallyManagedIntegration(joined: JoinedIntegration) {
+	return (
+		joined.lane === 'platform' || joined.app.userId === joined.connection.userId
+	)
+}
+
+export async function getManagedJoinedIntegration(
+	input: Parameters<typeof getJoinedIntegration>[0],
+): Promise<JoinedIntegration | null> {
+	const joined = await getJoinedIntegration(input)
+	return joined && isLocallyManagedIntegration(joined) ? joined : null
 }
 
 export async function getIntegration(input: {
 	env: Pick<Env, 'APP_DB'>
 	userId: string
 	name: string
+	managedOnly?: boolean
 }): Promise<IntegrationConfig | null> {
 	const joined = await getJoinedIntegration({
 		env: input.env,
 		userId: input.userId,
 		name: input.name,
 	})
-	if (!joined) return null
+	if (!joined || (input.managedOnly && !isLocallyManagedIntegration(joined))) {
+		return null
+	}
 	return toJoinedIntegrationConfig(joined)
 }
 
@@ -357,6 +375,7 @@ async function auditIntegrationUpsert(input: {
 	orgId: string
 	name: string
 	before: UserIntegrationConnection | null
+	created: boolean
 	/** The connection's OAuth app before the save, to catch app setting edits. */
 	beforeApp?: JoinedIntegration['app'] | null
 }) {
@@ -372,6 +391,22 @@ async function auditIntegrationUpsert(input: {
 		id: after.credentialId,
 		kind: 'integration' as const,
 		name: after.name,
+	}
+	if (input.created) {
+		await grantCreatorAccess({
+			env: { APP_DB: input.db },
+			orgId: input.orgId,
+			creatorUserId: input.audit.actorUserId,
+			creatorProfileId: input.audit.actorProfileId,
+			audit: input.audit,
+			resources: [
+				{
+					resourceType: 'credential',
+					resourceId: after.credentialId,
+					family: 'integration',
+				},
+			],
+		})
 	}
 	if (!input.before) {
 		await recordCredentialAudit(input.audit, {
@@ -434,6 +469,7 @@ export async function upsertIntegration(
 		userId: input.userId,
 		name: config.name,
 	})
+	assertLocallyManagedIntegration(existing)
 
 	const { appSlug } = await resolveOrCreateOauthApp({
 		db: input.env.APP_DB,
@@ -444,7 +480,7 @@ export async function upsertIntegration(
 		existingConnectionApp: existing?.lane === 'user' ? existing.app : null,
 	})
 
-	await upsertIntegrationConnection({
+	const { created } = await upsertIntegrationConnection({
 		db: input.env.APP_DB,
 		row: {
 			user_id: input.userId,
@@ -514,6 +550,7 @@ export async function upsertIntegration(
 		audit: input.audit,
 		orgId: input.userId,
 		name: config.name,
+		created,
 		before: existing?.connection ?? null,
 		beforeApp: existing?.app ?? null,
 	})
@@ -589,7 +626,7 @@ export async function deleteIntegration(input: {
 		userId: input.userId,
 		name,
 	})
-	if (!existing) return false
+	if (!existing || !isLocallyManagedIntegration(existing)) return false
 	const deleted = await deleteIntegrationConnection({
 		db: input.env.APP_DB,
 		userId: input.userId,
@@ -657,8 +694,9 @@ export async function upsertPlatformIntegration(input: {
 		userId: input.userId,
 		name,
 	})
+	assertLocallyManagedIntegration(existing)
 	const now = new Date().toISOString()
-	await upsertIntegrationConnection({
+	const { created } = await upsertIntegrationConnection({
 		db: input.env.APP_DB,
 		row: {
 			user_id: input.userId,
@@ -721,6 +759,7 @@ export async function upsertPlatformIntegration(input: {
 		audit: input.audit,
 		orgId: input.userId,
 		name,
+		created,
 		before: existing?.connection ?? null,
 		beforeApp: existing?.app ?? null,
 	})
@@ -1668,7 +1707,7 @@ export async function setIntegrationUsage(input: {
 		userId: input.userId,
 		name,
 	})
-	if (!existing) return null
+	if (!existing || !isLocallyManagedIntegration(existing)) return null
 	const usageMode = normalizeIntegrationUsageMode(input.usageMode)
 	const allowedPackageIds =
 		usageMode === 'packages'
@@ -1711,7 +1750,7 @@ export async function grantIntegrationPackage(input: {
 		userId: input.userId,
 		name,
 	})
-	if (!existing) return null
+	if (!existing || !isLocallyManagedIntegration(existing)) return null
 	if (existing.connection.usageMode === 'any') return existing.connection
 	if (existing.connection.allowedPackageIds.includes(packageId)) {
 		return existing.connection
@@ -1771,7 +1810,7 @@ export async function lockIntegrationToPackage(input: {
 		userId: input.userId,
 		name,
 	})
-	if (!existing) {
+	if (!existing || !isLocallyManagedIntegration(existing)) {
 		throw new Error(`Integration "${input.name}" was not found.`)
 	}
 	const savedPackage = await getSavedPackageById(input.env.APP_DB, {
@@ -1819,6 +1858,14 @@ export async function lockIntegrationToPackage(input: {
 		after: saved.connection,
 	})
 	return { outcome: 'locked', connection: saved.connection, packageKodyId }
+}
+
+function assertLocallyManagedIntegration(existing: JoinedIntegration | null) {
+	if (existing && !isLocallyManagedIntegration(existing)) {
+		throw new Error(
+			'That connection is managed in its team organization. Choose a different connection name here.',
+		)
+	}
 }
 
 async function auditIntegrationUsage(input: {

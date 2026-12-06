@@ -21,7 +21,7 @@ import { canonicalIntegrationName } from '#mcp/capabilities/integrations/integra
 import {
 	findOauthAppForProviderSetup,
 	getAvailablePlatformApp,
-	getJoinedIntegration,
+	getManagedJoinedIntegration,
 	getOauthApp,
 	listJoinedIntegrations,
 	listOauthApps,
@@ -347,6 +347,7 @@ export async function loadAccountIntegrationsData(
 	ok: true
 	email: string
 	username: string
+	canWriteShared: boolean
 	integrations: Array<AccountIntegrationRecord>
 	apps: Array<AccountOauthAppRecord>
 	savedPackages: Array<{ id: string; kodyId: string }>
@@ -378,7 +379,7 @@ export async function loadAccountIntegrationsData(
 	}
 	const approvalName = options?.approvalName?.trim() ?? ''
 	const approvalPackageId = options?.approvalPackageId?.trim() ?? ''
-	const [joined, apps, savedPackages, marks, platformCatalog] =
+	const [joined, apps, savedPackages, marks, platformCatalog, writeScope] =
 		await Promise.all([
 			reads.joined,
 			listOauthApps({ env, userId }).then((apps) =>
@@ -393,7 +394,18 @@ export async function loadAccountIntegrationsData(
 			options?.includePlatformCatalog === false
 				? []
 				: loadPlatformIntegrationCatalog({ env, userId, reads }),
+			loadResourceListScope(
+				{ env, request: user.request },
+				'integration:write',
+				'credential',
+			),
 		])
+	const canWriteShared =
+		writeScope.kind === 'all' ||
+		apps.some((app) => listScopeIncludes(writeScope, app.credentialId)) ||
+		joined.some((entry) =>
+			listScopeIncludes(writeScope, entry.connection.credentialId),
+		)
 	const integrations = joined
 		.map((entry) =>
 			attachCatalogLogoPath(toAccountIntegrationRecord(entry), marks),
@@ -442,6 +454,7 @@ export async function loadAccountIntegrationsData(
 		ok: true,
 		email: user.email,
 		username: user.username,
+		canWriteShared,
 		integrations,
 		apps: buildOauthAppRecords(apps, joined).map((app) =>
 			attachCatalogLogoPath(app, marks),
@@ -524,7 +537,7 @@ async function resolveAccountIntegrationByName(
 	// discoverable; draft or disabled built-ins reconnect bring-your-own.
 	// This runs before `platform=` so a built-in link never silently converts
 	// a bring-your-own connection that already holds the name.
-	const joined = await getJoinedIntegration({
+	const joined = await getManagedJoinedIntegration({
 		env,
 		userId: ownerIdFromCaller({ request: user.request, user: user.mcpUser }),
 		name,
@@ -618,7 +631,7 @@ export async function loadExistingConnectionSummary(
 	user: AuthenticatedUser,
 	name: string,
 ): Promise<ConnectOauthExistingConnection | null> {
-	const joined = await getJoinedIntegration({
+	const joined = await getManagedJoinedIntegration({
 		env,
 		userId: ownerIdFromCaller({ request: user.request, user: user.mcpUser }),
 		name,

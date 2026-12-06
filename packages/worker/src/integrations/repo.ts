@@ -586,14 +586,15 @@ export async function upsertIntegrationConnection(input: {
 	 * connection made through that org's app, pinned to it (ADR 0068).
 	 */
 	appOwnerId?: string | null
-}): Promise<void> {
+}): Promise<{ created: boolean }> {
 	const now = new Date().toISOString()
-	await input.db
+	const newId = crypto.randomUUID()
+	const saved = await input.db
 		.prepare(
 			`INSERT INTO user_integrations (
 				user_id, name, app_slug, platform_app_slug, account_label, description,
 				scopes_json, required_hosts_json, connected_at, token_refreshed_at,
-				created_at, updated_at, provider, placement_json, app_owner_id
+				created_at, updated_at, provider, placement_json, app_owner_id, id
 			) VALUES (
 				?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12,
 				COALESCE(
@@ -602,7 +603,8 @@ export async function upsertIntegrationConnection(input: {
 						WHERE user_id = COALESCE(?14, ?1) AND slug = ?3)
 				),
 				?13,
-				CASE WHEN ?3 IS NULL THEN NULL ELSE COALESCE(?14, ?1) END
+				CASE WHEN ?3 IS NULL THEN NULL ELSE COALESCE(?14, ?1) END,
+				?15
 			)
 			ON CONFLICT(user_id, name)
 			DO UPDATE SET
@@ -616,7 +618,8 @@ export async function upsertIntegrationConnection(input: {
 				required_hosts_json = excluded.required_hosts_json,
 				connected_at = excluded.connected_at,
 				token_refreshed_at = excluded.token_refreshed_at,
-				updated_at = excluded.updated_at`,
+				updated_at = excluded.updated_at
+			RETURNING id`,
 		)
 		.bind(
 			input.row.user_id,
@@ -633,8 +636,10 @@ export async function upsertIntegrationConnection(input: {
 			input.row.updated_at ?? now,
 			serializeCredentialFillPlacement(defaultNewCredentialFillPlacement),
 			input.appOwnerId ?? null,
+			newId,
 		)
-		.run()
+		.first<{ id: string }>()
+	return { created: saved?.id === newId }
 }
 
 export async function addPlatformIntegrationRequiredHosts(input: {

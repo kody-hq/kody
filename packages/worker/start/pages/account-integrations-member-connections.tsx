@@ -156,7 +156,8 @@ export function OrgAppMemberConnections(props: {
 				<ul css={{ display: 'grid', gap: spacing.sm, margin: 0, padding: 0 }}>
 					{row(data.own)}
 				</ul>
-			) : data.canConnectOwn ? (
+			) : null}
+			{data.canConnectOwn ? (
 				<Button
 					href={buildConnectOauthHref({
 						name: appSlug,
@@ -171,7 +172,7 @@ export function OrgAppMemberConnections(props: {
 						textDecoration: 'none',
 					}}
 				>
-					Connect your own account
+					{data.own ? 'Reconnect your account' : 'Connect your own account'}
 				</Button>
 			) : null}
 			{message ? (

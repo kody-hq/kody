@@ -232,8 +232,10 @@ vi.mock('#worker/integrations/service.ts', async (importOriginal) => {
 		listJoinedIntegrations: (
 			...args: Parameters<typeof IntegrationsService.listJoinedIntegrations>
 		) => mockModule.listJoinedIntegrations(...args),
-		getJoinedIntegration: (
-			...args: Parameters<typeof IntegrationsService.getJoinedIntegration>
+		getManagedJoinedIntegration: (
+			...args: Parameters<
+				typeof IntegrationsService.getManagedJoinedIntegration
+			>
 		) => mockModule.getJoinedIntegration(...args),
 		findOauthAppForProviderSetup: (
 			...args: Parameters<
