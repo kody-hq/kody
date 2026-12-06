@@ -18,18 +18,16 @@ function changedPaths(base: string, head: string) {
 }
 
 const sharedInputs =
-	/^(?:\.github\/|\.husky\/|tools\/|packages\/shared\/|[^/]+$)/
-const windowsInputs = /^packages\/(?:cli|dev-runtime)\//
+	/^(?:\.github\/|\.husky\/|patches\/|tools\/|packages\/(?:cli|dev-runtime|shared)\/|[^/]+$)/
+const windowsInputs = /^packages\/desktop\//
 const runtimeInputs =
-	/^(?:packages\/(?:worker|runtime-worker|platform-worker)\/.*(?:contract|storage|migration|wrangler|vite)|e2e\/.*(?:storage|kody-dev))/
+	/^(?:packages\/(?:worker|platform-worker|runtime-worker|jobs-worker|highlight-worker|mock-servers\/cloudflare)\/|docs\/guides\/|e2e\/.*(?:storage|kody-dev))/
 
 export function prPlatformLanes(paths: Array<string>) {
-	const windows = paths.some(
-		(path) => sharedInputs.test(path) || windowsInputs.test(path),
-	)
+	const shared = paths.some((path) => sharedInputs.test(path))
 	return {
-		windows,
-		dev_runtime: windows || paths.some((path) => runtimeInputs.test(path)),
+		windows: shared || paths.some((path) => windowsInputs.test(path)),
+		dev_runtime: shared || paths.some((path) => runtimeInputs.test(path)),
 	}
 }
 
