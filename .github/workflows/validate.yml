@@ -227,7 +227,7 @@ jobs:
             echo "reason=non-PR event ($GITHUB_EVENT_NAME)" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          git diff --name-only "$MIGRATION_VALIDATION_BASE" HEAD \
+          git diff --no-renames --name-only "$MIGRATION_VALIDATION_BASE" HEAD \
             | node tools/ci/pr-deploy-rehearsal-filter.ts \
             | tee -a "$GITHUB_OUTPUT"
 

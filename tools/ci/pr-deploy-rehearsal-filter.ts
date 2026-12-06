@@ -40,6 +40,8 @@ const migrationToolPrefixes = ['tools/migration-ledger/'] as const
 const migrationToolExactPaths = new Set([
 	'tools/check-migrations.ts',
 	'tools/check-migration-prefix-against-main.ts',
+	'tools/open-pull-request-migration-prefixes.ts',
+	'tools/migration-repairs.json',
 ])
 
 function normalizePath(file: string): string {

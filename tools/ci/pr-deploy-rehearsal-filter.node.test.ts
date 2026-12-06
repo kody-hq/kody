@@ -31,6 +31,8 @@ test.each([
 	'packages/jobs-worker/migrations/0005_example.sql',
 	'tools/migration-ledger/ledger.json',
 	'tools/check-migrations.ts',
+	'tools/open-pull-request-migration-prefixes.ts',
+	'tools/migration-repairs.json',
 ])('triggers PR deploy rehearsal for %s', (file) => {
 	expect(isPrDeployRehearsalPath(file)).toBe(true)
 })
