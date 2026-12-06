@@ -1,3 +1,5 @@
+import { sha256 } from '@noble/hashes/sha2'
+import { toHex } from '@kody-internal/shared/hex.ts'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import {
 	kvValueMaxBytes,
@@ -34,12 +36,72 @@ function chunkCount(manifest: ChunkManifest) {
 	return Math.ceil(manifest.byteLength / kvChunkMaxBytes)
 }
 
+type PayloadChunks = () => Generator<Uint8Array>
+
+async function putStreamedPayload(
+	kv: KVNamespace,
+	key: string,
+	chunks: PayloadChunks,
+) {
+	let byteLength = 0
+	const digest = sha256.create()
+	for (const chunk of chunks()) {
+		byteLength += chunk.byteLength
+		digest.update(chunk)
+	}
+
+	const iterator = chunks()
+	let pending = iterator.next()
+	function stream(length: number) {
+		return new ReadableStream<Uint8Array>({
+			pull(controller) {
+				if (length === 0) {
+					controller.close()
+					return
+				}
+				if (pending.done)
+					throw new Error('Published payload stream ended early.')
+				const bytes = pending.value
+				const size = Math.min(length, bytes.byteLength)
+				controller.enqueue(bytes.subarray(0, size))
+				length -= size
+				pending =
+					size === bytes.byteLength
+						? iterator.next()
+						: { done: false, value: bytes.subarray(size) }
+				if (length === 0) controller.close()
+			},
+		})
+	}
+	if (byteLength <= kvValueMaxBytes) {
+		await kv.put(key, stream(byteLength))
+		return
+	}
+
+	const prefix = await chunkPrefix(key)
+	const hash = toHex(digest.digest())
+	const manifest: ChunkManifest = {
+		publishedPayloadChunks: 1,
+		hash,
+		byteLength,
+	}
+	for (let index = 0; index < chunkCount(manifest); index += 1) {
+		const size = Math.min(kvChunkMaxBytes, byteLength - index * kvChunkMaxBytes)
+		await kv.put(`${prefix}${hash}:${index}`, stream(size))
+	}
+	await kv.put(key, JSON.stringify(manifest), { metadata: manifest })
+}
+
 export async function putPublishedPayload(
 	kv: KVNamespace,
 	key: string,
-	value: string,
+	value: string | PayloadChunks,
 	options?: { omitIfOversized: true },
 ) {
+	if (typeof value !== 'string') {
+		await putStreamedPayload(kv, key, value)
+		return
+	}
 	if (value.length <= kvValueMaxBytes / 3) {
 		await kv.put(key, value)
 		return

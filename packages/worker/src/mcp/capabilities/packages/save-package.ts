@@ -27,6 +27,8 @@ import {
 	requireMcpUser,
 } from '#mcp/capabilities/meta/require-user.ts'
 import { ensureEntitySource } from '#worker/repo/source-service.ts'
+import { publishUserComputeLimitMessage } from '#worker/repo/isolated-runner-limit-message.ts'
+import { UserCodeError } from '#worker/user-code-error.ts'
 import {
 	isRepoChecksFailedError,
 	repoChecksFailedCallerMessage,
@@ -102,6 +104,15 @@ import {
 	loadHeldForApprovalPublishStatus,
 } from './held-for-approval-publish-status.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+
+function toPackageSavePublishError(error: unknown) {
+	const message = publishUserComputeLimitMessage(error)
+	return message === null
+		? error
+		: new McpCallerError(message, {
+				cause: new UserCodeError(message, { cause: error }),
+			})
+}
 
 function parseSavedPackageManifest(input: {
 	content: string
@@ -558,7 +569,7 @@ export const savePackageCapability = defineDomainCapability(
 							cause: error,
 						})
 					}
-					throw error
+					throw toPackageSavePublishError(error)
 				}
 			}
 			// Read before the insert below, which ends the redirect it counts.
@@ -669,7 +680,7 @@ export const savePackageCapability = defineDomainCapability(
 						endedRedirect,
 					})
 				}
-				throw error
+				throw toPackageSavePublishError(error)
 			})
 			const saved = refreshed.record
 			await reportCapabilityProgress(ctx.reportProgress, {

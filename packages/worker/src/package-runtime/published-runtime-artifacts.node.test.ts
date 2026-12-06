@@ -23,15 +23,19 @@ test('publishes and deletes a source snapshot larger than one KV value', async (
 			...kv,
 			async put(
 				key: string,
-				value: string | ArrayBuffer,
+				value: string | ArrayBuffer | ReadableStream,
 				options?: KVNamespacePutOptions,
 			) {
+				const stored =
+					value instanceof ReadableStream
+						? await new Response(value).arrayBuffer()
+						: value
 				const bytes =
-					typeof value === 'string'
-						? new TextEncoder().encode(value).byteLength
-						: value.byteLength
+					typeof stored === 'string'
+						? new TextEncoder().encode(stored).byteLength
+						: stored.byteLength
 				if (bytes > 25 * 1024 * 1024) throw new Error('KV PUT failed: 413')
-				await kv.put(key, value)
+				await kv.put(key, stored)
 				metadata.set(key, options?.metadata ?? null)
 			},
 			async getWithMetadata(key: string, type: string) {

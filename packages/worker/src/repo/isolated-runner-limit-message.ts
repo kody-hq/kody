@@ -188,6 +188,7 @@ export type RepoCheckStep =
 	| 'typecheck'
 	| 'app-profile-scan'
 	| 'app-profile-grants'
+	| 'source-snapshot'
 	| 'finalize'
 	| 'rebuild'
 
@@ -203,6 +204,7 @@ const repoCheckStepLabels: Record<RepoCheckStep, string> = {
 	typecheck: 'the TypeScript typecheck',
 	'app-profile-scan': 'scanning the app for profile grants',
 	'app-profile-grants': 'reconciling the app profile grants',
+	'source-snapshot': 'saving the published source snapshot',
 	finalize: 'finalizing the publish',
 	rebuild: 'the published artifact rebuild',
 }
@@ -229,6 +231,12 @@ const credentialScanShrinkAdvice =
 	'Keep the declared app assets in the published tree. Unreferenced static assets do not need credential scanning; assets imported as code still do. ' +
 	'Reduce the executable code the scan reads: remove unused bundled code and dependencies, then run `kody dev check` again.'
 
+const publishSourceFilesAdvice =
+	'Remove files the published package does not need or list them in `.kodyignore` next to ' +
+	'package.json. Keep README.md, AGENTS.md, and declared app assets. ' +
+	'Building with `--build local` or on an execution context can offload the build, ' +
+	`but Kody still processes the published source files. More: ${publishLargePackagesDocsUrl}`
+
 /**
  * Isolate memory and CPU use is not exactly repeatable: garbage collection
  * timing and other work sharing the isolate move the peak between runs.
@@ -248,8 +256,15 @@ export function repoCheckStepResourceLimitAdvice(
 	step: RepoCheckStep | null,
 	offloadedBuild = false,
 ) {
-	if (step === 'credentials') {
+	if (
+		step === 'credentials' ||
+		step === 'source-snapshot' ||
+		step === 'staging'
+	) {
 		return repoCheckStepShrinkAdvice(step)
+	}
+	if (step === 'finalize' && offloadedBuild) {
+		return `${offloadedPublishComputeAdvice} If this keeps happening, report it with \`feedbackSubmit\`. More: ${publishLargePackagesDocsUrl}`
 	}
 	if (offloadedBuild) {
 		return `${offloadedPublishComputeAdvice} ${sourceTreeAdvice}`
@@ -269,6 +284,7 @@ function repoCheckStepShrinkAdvice(step: RepoCheckStep | null) {
 				'the package does not need from git, and push again.'
 			)
 		case 'staging':
+			return `Kody stages the published source files for the publish steps. ${publishSourceFilesAdvice}`
 		case 'source-walk':
 		case 'package-checks':
 		case 'lint':
@@ -280,8 +296,10 @@ function repoCheckStepShrinkAdvice(step: RepoCheckStep | null) {
 			return `${offloadedPublishComputeAdvice} ${credentialScanShrinkAdvice}`
 		case 'bundle':
 		case 'rebuild':
-			return isolatedRunnerResourceLimitAdvice()
 		case 'finalize':
+			return isolatedRunnerResourceLimitAdvice()
+		case 'source-snapshot':
+			return `Kody saves the published source tree in this step. ${publishSourceFilesAdvice}`
 		case null:
 			return `${sourceTreeAdvice} ${isolatedRunnerResourceLimitAdvice()}`
 		default: {
@@ -370,6 +388,9 @@ export function publishComputeLimitMessage(
 		formatPublishSizeHints(sizeHints, step),
 		!offloadedBuild &&
 			step !== 'clone' &&
+			step !== 'staging' &&
+			step !== 'source-snapshot' &&
+			step !== 'finalize' &&
 			'`kody dev check` runs the same checks under the same limits, so use ' +
 				'it to confirm a fix before publishing again.',
 	]
