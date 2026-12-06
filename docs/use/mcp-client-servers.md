@@ -15,26 +15,28 @@ This is the inverse of [connecting your agent to Kody](./connect-your-agent.md)
    and HTTPS URL. PostHog uses `https://mcp.posthog.com/mcp`; Kody rewrites the
    exact root to `/mcp`.
 2. For static auth, submit `bearerToken` (bare token, scheme-prefixed, or full
-   Authorization header). Kody normalizes it and never returns it. For OAuth,
-   open the returned `/@<slug>/-/mcp-servers/:serverId/authorize` link, verify
-   the provider and client type, then select **Continue** and approve.
+   Authorization header). The
+   [add response](../../packages/worker/src/mcp/capabilities/mcp-servers/mcp-server-add.ts)
+   omits the token. For OAuth, open the returned
+   `/@<slug>/-/mcp-servers/:serverId/authorize` link, verify the provider and
+   client type, then select **Continue** and approve.
 3. Confirm with `mcpServerList` and `search({ entity: "mcp-server:<name>" })` or
    `search({ domain: "mcp:<name>" })`. If no tools appear, inspect server Status
    for the sanitized phase, HTTP error, and attempt ID; then reconnect.
 
 [Waiting](./waiting.md) lists user-actionable failures. Status and
 `mcpServerList.error` show sanitized refresh warnings, even while Connected if a
-refresh-capable provider omitted the refresh token. `hasRefreshToken` does not
-reveal it. Omission during rotation preserves a stored token; concurrent
+refresh-capable provider omitted the refresh token. The
+[`hasRefreshToken` status field](../../packages/worker/src/mcp/capabilities/mcp-servers/shared.ts)
+is a boolean. Omission during rotation preserves a stored token; concurrent
 rotation shares one exchange. Reconnect tries refresh first. Reauthorization
-clears stale token state and callback replay reuses the first result. A parked,
-previously connected server emits `mcp.server.disconnected`.
+clears stale token state and callback replay reuses the first result. Kody emits
+`mcp.server.disconnected` when it parks a connection that was ready.
 
 ## Lock a server to a package
 
-Use [Lock an MCP server to a package](../guides/locked-mcp-server.md). Owners
-can still list the server after a lock; agents cannot remove a grant or unlock
-it.
+See [Lock an MCP server to a package](../guides/locked-mcp-server.md) for
+runtime access and grant management.
 
 ## OAuth allowlists (common failure)
 
@@ -55,10 +57,10 @@ skip CIMD and use DCR only.
 
 When Status asks for a pre-registered client, create an OAuth app at the
 provider with the exact callback above. On `/@<slug>/-/mcp-servers/:serverId`,
-set **OAuth client** ID and secret, then approve from the returned link.
-Requires permission to manage integrations. The UI can replace or remove the
-sealed secret; no tool can read or set it. A configured client overrides
-CIMD/DCR. Any change signs the server out.
+set **OAuth client** ID and secret, then approve from the returned link. The
+[settings action](../../packages/worker/src/app/handlers/account-mcp-servers.ts)
+requires `integration:write`. Use the same page to replace or remove the client.
+A configured client overrides CIMD/DCR. Any change signs the server out.
 
 For `Invalid origin uri` or redirect errors, allowlist the values shown on the
 server page (also `oauthClientOrigin` and `oauthCallbackUrl`), reconnect or

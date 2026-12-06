@@ -466,15 +466,9 @@ export async function syncArtifactSourceSnapshot(
 					rollbackOnError: true,
 				}),
 		)
-		// packageSave updates previously used publishSession({ force: true }),
-		// which skipped the check-status gate. For packages, run the same
-		// runRepoChecks path publishFromExternalRef uses, then publish without
-		// force so the session check-status contract still holds. Destructive
-		// overwrite still needs force for history rewrite / force-push, but
-		// only after checks pass. When runPublishChecks is false (community
-		// inert-fork lane), skip validators and stamp an accepted check-status
-		// so publishSession proceeds without force — force alone would trip
-		// assertPackageSourceOverwriteAllowed without destructiveOverwriteConfirmed.
+		// Ordinary package updates run the checks and publish without force.
+		// A confirmed destructive overwrite uses force after the check step.
+		// Inert forks skip validators and accept the current tree for publish.
 		const forcePublish =
 			source.entity_kind !== 'package' ||
 			input.destructiveOverwriteConfirmed === true

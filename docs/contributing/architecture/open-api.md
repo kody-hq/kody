@@ -222,8 +222,8 @@ Order: bearer (401), then for `kody_at_` only `org:execute` via `authorize` (403
 - Same static-import scanner and policy as cloud ad hoc execute (caller's org
   only). Errors: unpublished or missing artifact
   `400 package_import_unpublished`; bundle importing a relative file it lacks
-  `400 package_import_unresolved` (publish now refuses these); literal dynamic
-  `import("kody:@…")` `400 unsupported_dynamic_package_import`.
+  `400 package_import_unresolved`; literal dynamic `import("kody:@…")`
+  `400 unsupported_dynamic_package_import`.
 - Inline `code` sits just under the 5 MiB JSON limit (publish's 10 MiB per file
   is Artifacts git). Larger modules and `kody dev` bundles pass `imports` alone
   and origin synthesizes the entry.
