@@ -423,37 +423,49 @@ async function adoptSlidingDeviceExpiry(input: {
 	apiUrl?: string
 }): Promise<StoredCredentials | null> {
 	const { credentials } = input
-	const probeOrg = input.org ?? credentials.org
-	try {
-		const current = await openApiGet({
-			token: credentials.accessToken,
-			apiUrl: input.apiUrl ?? defaultApiUrl,
-			path: 'v1/tokens/current',
-			fetchFn: input.fetchFn,
-			...(probeOrg ? { org: probeOrg } : {}),
-		})
-		if (!current || typeof current !== 'object' || Array.isArray(current)) {
-			return null
-		}
-		const expiresAt = Date.parse(
-			typeof (current as { expires_at?: unknown }).expires_at === 'string'
-				? (current as { expires_at: string }).expires_at
-				: '',
-		)
-		const now = input.now ?? Date.now()
-		if (!Number.isFinite(expiresAt) || expiresAt <= now) return null
-		const next = { ...credentials, expiresAt }
-		saveCredentials(next, input.backend, input.resolution, { activate: false })
-		return next
-	} catch (error) {
-		if (
-			error instanceof OpenApiError &&
-			(error.status === 401 || error.status === 403)
-		) {
-			return null
-		}
-		throw error
+	const probeOrgs: Array<string | undefined> = []
+	if (input.org) probeOrgs.push(input.org)
+	if (credentials.org && credentials.org !== input.org) {
+		probeOrgs.push(credentials.org)
 	}
+	if (probeOrgs.length === 0) probeOrgs.push(undefined)
+	for (let i = 0; i < probeOrgs.length; i += 1) {
+		const probeOrg = probeOrgs[i]
+		try {
+			const current = await openApiGet({
+				token: credentials.accessToken,
+				apiUrl: input.apiUrl ?? defaultApiUrl,
+				path: 'v1/tokens/current',
+				fetchFn: input.fetchFn,
+				...(probeOrg ? { org: probeOrg } : {}),
+			})
+			if (!current || typeof current !== 'object' || Array.isArray(current)) {
+				return null
+			}
+			const expiresAt = Date.parse(
+				typeof (current as { expires_at?: unknown }).expires_at === 'string'
+					? (current as { expires_at: string }).expires_at
+					: '',
+			)
+			const now = input.now ?? Date.now()
+			if (!Number.isFinite(expiresAt) || expiresAt <= now) return null
+			const next = { ...credentials, expiresAt }
+			saveCredentials(next, input.backend, input.resolution, {
+				activate: false,
+			})
+			return next
+		} catch (error) {
+			if (
+				error instanceof OpenApiError &&
+				(error.status === 401 || error.status === 403)
+			) {
+				if (i + 1 < probeOrgs.length) continue
+				return null
+			}
+			throw error
+		}
+	}
+	return null
 }
 
 function startCallbackServer(redirectUri: URL): Promise<Server> {
