@@ -27,6 +27,7 @@ export type PublishedEntityManifest = {
 	source: Awaited<ReturnType<typeof getEntitySourceById>>
 	manifest: AuthoredPackageJson
 	content: string
+	recoveredFiles?: Record<string, string>
 }
 
 function freezeFiles(files: Record<string, string>) {
@@ -203,7 +204,7 @@ export async function loadPublishedEntityManifest(input: {
 		throw new Error(`Published source "${input.sourceId}" was not found.`)
 	}
 	assertPublishedCommit(source)
-	const content = await memoizeReadPerRequest({
+	const { content, recoveredFiles } = await memoizeReadPerRequest({
 		key: `published-entity-manifest:${JSON.stringify([input.userId, source.id, source.published_commit, input.readOnly === true])}`,
 		load: () =>
 			loadPublishedEntityManifestContent(input.env, source, input.readOnly),
@@ -212,6 +213,7 @@ export async function loadPublishedEntityManifest(input: {
 		source,
 		content,
 		manifest: parsePublishedManifest({ source, content }),
+		...(recoveredFiles ? { recoveredFiles } : {}),
 	}
 }
 
@@ -225,12 +227,13 @@ async function loadPublishedEntityManifestContent(
 		userId: source.user_id,
 		source,
 	})
-	if (storedManifest) return storedManifest.manifestContent
+	if (storedManifest) return { content: storedManifest.manifestContent }
 	const recovered = await loadManifestSnapshotFromArtifacts({
 		env,
 		source,
 	})
-	if (readOnly) return recovered.content
+	if (readOnly)
+		return { content: recovered.content, recoveredFiles: recovered.files }
 	await persistPublishedSourceManifestSnapshot({
 		env,
 		userId: source.user_id,
@@ -252,5 +255,5 @@ async function loadPublishedEntityManifestContent(
 	}).catch((error: unknown) =>
 		reportHandledError('recover-published-source-snapshot-write', error),
 	)
-	return recovered.content
+	return { content: recovered.content }
 }

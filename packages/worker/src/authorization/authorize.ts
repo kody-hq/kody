@@ -987,10 +987,13 @@ export async function authorizePackageCreate(ctx: {
 	await authorize(ctx, 'package:create')
 }
 
-const requestPermissionsStorage = new AsyncLocalStorage<{
-	access: EffectivePermissions
-	request?: RequestContext
-}>()
+const requestPermissionsStorage = new AsyncLocalStorage<
+	| {
+			access: EffectivePermissions
+			request?: RequestContext
+	  }
+	| undefined
+>()
 
 /**
  * Bind the request's permissions for deep call sites that do not carry a
@@ -1026,6 +1029,11 @@ export async function runWithBoundPermissions<T>(
 /** The permissions bound by `runWithRequestPermissions`, if any. */
 export function getRequestPermissions(): EffectivePermissions | undefined {
 	return requestPermissionsStorage.getStore()?.access
+}
+
+/** Run trusted platform maintenance outside the operator's org permissions. */
+export function runWithoutRequestPermissions<T>(run: () => Promise<T>) {
+	return requestPermissionsStorage.run(undefined, run)
 }
 
 export function getPermissionRequest(): RequestContext | undefined {

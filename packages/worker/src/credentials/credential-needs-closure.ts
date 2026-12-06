@@ -96,6 +96,7 @@ export async function loadPublishedCredentialNeeds(input: {
 	visiting?: ReadonlySet<string>
 	fresh?: boolean
 	readOnly?: boolean
+	persistRecoveredSnapshots?: false
 	supplierSemanticsEnabled?: boolean
 	request?: object | null
 }): Promise<Array<CredentialNeed>> {
@@ -130,14 +131,14 @@ export async function loadPublishedCredentialNeeds(input: {
 				}),
 				{ supplierSemanticsEnabled },
 			)
-	const { manifest } = await loadPublishedEntityManifest({
+	const { manifest, recoveredFiles } = await loadPublishedEntityManifest({
 		env: input.env,
 		userId: input.userId,
 		sourceId: source.id,
 		source,
-		readOnly: input.readOnly,
+		readOnly: input.persistRecoveredSnapshots === false ? true : input.readOnly,
 	}).catch((error: unknown) => {
-		if (stored) return { manifest: null }
+		if (stored) return { manifest: null, recoveredFiles: undefined }
 		throw error
 	})
 	if (stored) {
@@ -158,7 +159,10 @@ export async function loadPublishedCredentialNeeds(input: {
 		sourceId: source.id,
 		publishedCommit: source.published_commit,
 	})
-	if (!snapshot) {
+	const files =
+		snapshot?.files ??
+		(input.persistRecoveredSnapshots === false ? recoveredFiles : undefined)
+	if (!files) {
 		if (input.readOnly)
 			throw new Error(
 				'Published credential needs source snapshot is unavailable.',
@@ -171,11 +175,12 @@ export async function loadPublishedCredentialNeeds(input: {
 		env: input.env,
 		userId: input.userId,
 		manifest,
-		files: packageSourceFiles({ source, files: snapshot.files }).files,
+		files: packageSourceFiles({ source, files }).files,
 		visiting: new Set([...visiting, source.id]),
 		supplierSemanticsEnabled,
 		request: input.request,
 		readOnly: input.readOnly,
+		persistRecoveredSnapshots: input.persistRecoveredSnapshots,
 	})
 	return needs
 }
@@ -201,6 +206,7 @@ async function loadDependencyCredentialNeeds(input: {
 	request?: object | null
 	importNodesCache?: ModuleImportNodesCache
 	readOnly?: boolean
+	persistRecoveredSnapshots?: false
 }): Promise<Array<DependencyCredentialNeeds>> {
 	const names = [
 		...new Set(
@@ -264,6 +270,7 @@ async function loadDependencyCredentialNeeds(input: {
 						supplierSemanticsEnabled: input.supplierSemanticsEnabled,
 						request: input.request,
 						readOnly: input.readOnly,
+						persistRecoveredSnapshots: input.persistRecoveredSnapshots,
 					}),
 				),
 			)
@@ -284,6 +291,7 @@ export async function computeCredentialNeedsClosure(input: {
 	request?: object | null
 	importNodesCache?: ModuleImportNodesCache
 	readOnly?: boolean
+	persistRecoveredSnapshots?: false
 }) {
 	const supplierSemanticsEnabled =
 		input.supplierSemanticsEnabled ??
