@@ -755,6 +755,25 @@ export function dynamicCallableWorkflowName(runtimeWorkerName: string) {
 	return `${trimmed}${digestPart}${suffix}`
 }
 
+/** Per-platform-worker org transfer apply workflow name (64-char limit). */
+export function orgTransferWorkflowName(platformWorkerName: string) {
+	const suffix = '-org-transfer'
+	if (
+		platformWorkerName.length + suffix.length <=
+		cloudflareWorkflowNameMaxLength
+	) {
+		return `${platformWorkerName}${suffix}`
+	}
+	const digest = createHash('sha256')
+		.update(platformWorkerName)
+		.digest('hex')
+		.slice(0, dynamicCallableWorkflowNameDigestLength)
+	const maxBase =
+		cloudflareWorkflowNameMaxLength - digest.length - 1 - suffix.length
+	const trimmed = platformWorkerName.slice(0, maxBase).replace(/-+$/g, '')
+	return `${trimmed}-${digest}${suffix}`
+}
+
 export function listD1Databases(): Array<D1DatabaseListEntry> {
 	const result = runWrangler(['d1', 'list', '--json'], { quiet: true })
 	if (result.status !== 0) {

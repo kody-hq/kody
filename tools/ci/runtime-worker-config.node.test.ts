@@ -79,6 +79,12 @@ function buildMainGeneratedConfig(envName: string) {
 				class_name: 'DynamicCallableWorkflow',
 				script_name: 'kody-runtime',
 			},
+			{
+				binding: 'ORG_TRANSFER_WORKFLOWS',
+				name: 'kody-platform-preview-org-transfer',
+				class_name: 'OrgTransferApplyWorkflow',
+				script_name: 'kody-platform',
+			},
 		],
 		d1_databases: [
 			{
@@ -277,6 +283,11 @@ test('generate rewrites worker names, copies resource ids, and patches the main 
 	expect(mainEnv?.workflows?.[0]).toMatchObject({
 		name: 'kody-pr-7-runtime-dynamic-callable-workflows',
 		script_name: 'kody-pr-7-runtime',
+	})
+	expect(mainEnv?.workflows?.[1]).toMatchObject({
+		binding: 'ORG_TRANSFER_WORKFLOWS',
+		name: 'kody-pr-7-platform-org-transfer',
+		script_name: 'kody-pr-7-platform',
 	})
 })
 

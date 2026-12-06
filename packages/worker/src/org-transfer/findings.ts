@@ -28,6 +28,7 @@ export const orgTransferFindingCodes = [
 	// Refusals raised by apply itself.
 	'orphans_present',
 	'plan_drifted',
+	'actor_not_authorized',
 	// Warnings: the move proceeds but needs attention.
 	'package_source_missing',
 	'job_source_missing',

@@ -5,6 +5,11 @@ import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { runPackageTransfer } from '#worker/package-transfer/run.ts'
 import {
+	orgTransferApplyInstanceId,
+	orgTransferWorkflows,
+	type OrgTransferApplyPayload,
+} from '#worker/package-transfer/apply-workflow.ts'
+import {
 	adminMutationCapabilityAccess,
 	auditAdminCapabilityInvocation,
 	resolveActingAdminPerson,
@@ -25,7 +30,7 @@ export const adminCredentialTransferCapability = defineDomainCapability(
 		name: 'adminCredentialTransfer',
 		contextRuns: 'deny',
 		description:
-			"Admin-only: move selected secrets (credential ids of org-level Keys, URLs, logins and signing keys) from one org to another without re-entering the value; the acting admin must own both orgs (a personal org's owner owns its personal credentials). A personal credential becomes org-owned in the target; org to org works too, and moving back into the personal org is the reverse. The value never leaves Kody: apply re-seals it for the target inside the worker and never returns, logs or audits it. The credential keeps its id, kind, provider, host approvals, capabilities, allowed packages and fill placement exactly (dry-run lists them); local reads and raw signing reset to off. Optional packageIds move packages in the same atomic batch (as adminPackageTransfer), and their credential_mappings to a moved credential move with them. dry-run lists everything left in the source that still uses each credential (mappings, member grants, personal org grants, app grants, webhooks, secret providers, and packages whose code or needs reach it, including through imported packages) and refuses while any remain, plus target name clashes; packages whose use cannot be read are listed as unknown. Not moved: OAuth connections and MCP servers (reconnect them in the target), package-scoped Keys, vault-backed secrets. apply needs the dry-run fingerprint, holds both orgs' write leases, writes an R2 backup, switches ownership in one D1 batch, and writes org audit events on both orgs. Audited.",
+			"Admin-only: move selected secrets (credential ids of org-level Keys, URLs, logins and signing keys) from one org to another without re-entering the value; the acting admin must own both orgs (a personal org's owner owns its personal credentials). A personal credential becomes org-owned in the target; org to org works too, and moving back into the personal org is the reverse. The value never leaves Kody: apply re-seals it for the target inside the worker and never returns, logs or audits it. The credential keeps its id, kind, provider, host approvals, capabilities, allowed packages and fill placement exactly (dry-run lists them); local reads and raw signing reset to off. Optional packageIds move packages in the same atomic batch (as adminPackageTransfer), and their credential_mappings to a moved credential move with them. dry-run lists everything left in the source that still uses each credential (mappings, member grants, personal org grants, app grants, webhooks, secret providers, and packages whose code or needs reach it, including through imported packages) and refuses while any remain, plus target name clashes; packages whose use cannot be read are listed as unknown. Not moved: OAuth connections and MCP servers (reconnect them in the target), package-scoped Keys, vault-backed secrets. apply needs the dry-run fingerprint: it checks the plan, then starts a workflow and returns outcome started with workflow.instance_id right away; poll adminOrgTransferApplyStatus. The workflow scans the source in durable pages (no time limit), rechecks packages that changed since their page, and only then holds both orgs' write leases, writes an R2 backup, switches ownership in one D1 batch, and writes org audit events on both orgs. Audited.",
 		keywords: [
 			'admin',
 			'credential',
@@ -70,6 +75,15 @@ export const adminCredentialTransferCapability = defineDomainCapability(
 		}),
 		outputSchema: orgTransferOutputSchema.extend({
 			scope: packageTransferDetailsSchema,
+			workflow: z
+				.object({
+					instance_id: z.string(),
+					status_capability: z.literal('adminOrgTransferApplyStatus'),
+				})
+				.nullable()
+				.describe(
+					'apply only: the started workflow instance (outcome started). Poll adminOrgTransferApplyStatus({ instanceId }) until it is complete or errored; its output says applied or refused, with the same refusal codes as a dry run.',
+				),
 			credential_use_scan: z
 				.object({
 					scanned: z.number().int().nonnegative(),
@@ -87,7 +101,7 @@ export const adminCredentialTransferCapability = defineDomainCapability(
 				})
 				.nullable()
 				.describe(
-					'dry-run only, outside the fingerprint: a budget-bound page of the scan of packages that stay in the source for code that names or auto-resolves a moved credential, including through imports. Uses are also blockers. When next_cursor is set, dry-run again with credentialUseCursor until it is null. apply rescans whole and refuses (credential_used_in_source, credential_use_unknown, credential_use_unscanned) on any use, unknown, or unfinished scan.',
+					'dry-run only, outside the fingerprint: a budget-bound page of the scan of packages that stay in the source for code that names or auto-resolves a moved credential, including through imports. Uses are also blockers. When next_cursor is set, dry-run again with credentialUseCursor until it is null. The apply workflow rescans every page itself and ends refused (credential_used_in_source, credential_use_unknown, credential_use_unscanned) on any use, unknown, or unfinished scan.',
 				),
 		}),
 		async handler(args, ctx) {
@@ -108,17 +122,77 @@ export const adminCredentialTransferCapability = defineDomainCapability(
 							'adminCredentialTransfer needs you to own the credential (Owner of its org) and be Owner of the target org.',
 						)
 					}
+					const baseUrl = getAppBaseUrl({
+						env: ctx.env,
+						requestUrl: ctx.callerContext.baseUrl,
+					})
+					const actor = {
+						userId: admin.stableUserId,
+						username: admin.username,
+					}
+					const packageIds = [...new Set(args.packageIds)]
+					const credentialIds = [...new Set(args.credentialIds)]
+					if (args.mode === 'apply') {
+						if (!args.expectedFingerprint) {
+							throw new McpCallerError(
+								'apply needs expectedFingerprint from a reviewed dry-run.',
+							)
+						}
+						// The whole-source credential-use scan has no time limit in a
+						// workflow; this request only checks the plan and starts it.
+						const planned = await runPackageTransfer({
+							env: ctx.env,
+							baseUrl,
+							actor,
+							fromOrgId: args.fromOrgId,
+							toOrgId: args.toOrgId,
+							packageIds,
+							credentialIds,
+							mode: 'dry-run',
+							expectedFingerprint: args.expectedFingerprint,
+							skipScans: true,
+						})
+						const plannedOutput = orgTransferResultOutput(planned)
+						const base = {
+							...plannedOutput,
+							mode: 'apply' as const,
+							scope: packageTransferDetailsSchema.parse(plannedOutput.scope),
+							credential_use_scan: null,
+						}
+						if (planned.refusals.length > 0) {
+							return { ...base, outcome: 'refused' as const, workflow: null }
+						}
+						const payload: OrgTransferApplyPayload = {
+							actor,
+							baseUrl,
+							fromOrgId: args.fromOrgId,
+							toOrgId: args.toOrgId,
+							packageIds,
+							credentialIds,
+							expectedFingerprint: args.expectedFingerprint,
+						}
+						const instanceId = orgTransferApplyInstanceId()
+						await orgTransferWorkflows(ctx.env).create({
+							id: instanceId,
+							params: payload,
+						})
+						return {
+							...base,
+							outcome: 'started' as const,
+							workflow: {
+								instance_id: instanceId,
+								status_capability: 'adminOrgTransferApplyStatus' as const,
+							},
+						}
+					}
 					const result = await runPackageTransfer({
 						env: ctx.env,
-						baseUrl: getAppBaseUrl({
-							env: ctx.env,
-							requestUrl: ctx.callerContext.baseUrl,
-						}),
-						actor: { userId: admin.stableUserId, username: admin.username },
+						baseUrl,
+						actor,
 						fromOrgId: args.fromOrgId,
 						toOrgId: args.toOrgId,
-						packageIds: [...new Set(args.packageIds)],
-						credentialIds: [...new Set(args.credentialIds)],
+						packageIds,
+						credentialIds,
 						mode: args.mode,
 						expectedFingerprint: args.expectedFingerprint,
 						credentialUseCursor: args.credentialUseCursor,
@@ -161,6 +235,7 @@ export const adminCredentialTransferCapability = defineDomainCapability(
 							source_users: usage.source_users,
 							unknown: usage.unknown,
 						},
+						workflow: null,
 					}
 				},
 				{

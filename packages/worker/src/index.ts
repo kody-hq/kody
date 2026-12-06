@@ -14,6 +14,7 @@ import { RepoSessionIndex } from './repo/repo-session-index-do.ts'
 import { PackageRealtimeSession } from '#worker/package-runtime/realtime-session.ts'
 import { PackageAppRateLimitBucket } from '#worker/package-runtime/package-app-rate-limit.ts'
 import { DynamicCallableWorkflow } from '#worker/package-runtime/package-workflows.ts'
+import { OrgTransferApplyWorkflow } from '#worker/package-transfer/apply-workflow.ts'
 import { KodyFetchGateway } from '#mcp/fetch-gateway.ts'
 import { DynamicWorkerUsageTail } from '#worker/usage/dynamic-worker-cpu.ts'
 import { PackageAppRuntimeBridge } from '#worker/package-runtime/package-app.ts'
@@ -56,6 +57,7 @@ export {
 	PackageRealtimeSession,
 	PackageAppRateLimitBucket,
 	DynamicCallableWorkflow,
+	OrgTransferApplyWorkflow,
 	PackageAppRuntimeBridge,
 	StorageRunner,
 	RunLog,

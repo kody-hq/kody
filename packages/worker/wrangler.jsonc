@@ -301,6 +301,14 @@
 					"class_name": "DynamicCallableWorkflow",
 					"script_name": "kody-runtime",
 				},
+				// Hosted on kody-platform; origin binds it so CLI (api.kody.codes)
+				// calls of adminCredentialTransfer can start and poll it too.
+				{
+					"binding": "ORG_TRANSFER_WORKFLOWS",
+					"name": "kody-platform-org-transfer",
+					"class_name": "OrgTransferApplyWorkflow",
+					"script_name": "kody-platform",
+				},
 			],
 			// Package runtime Worker (ADR 0016): runtime-owned requests are
 			// forwarded wholesale over this service binding (see
@@ -1019,6 +1027,14 @@
 					"class_name": "DynamicCallableWorkflow",
 					"script_name": "kody-runtime",
 				},
+				// Hosted on kody-platform; origin binds it so CLI (api.kody.codes)
+				// calls of adminCredentialTransfer can start and poll it too.
+				{
+					"binding": "ORG_TRANSFER_WORKFLOWS",
+					"name": "kody-platform-preview-org-transfer",
+					"class_name": "OrgTransferApplyWorkflow",
+					"script_name": "kody-platform",
+				},
 			],
 			// Preview deploys generate per-PR worker names; the deploy config
 			// generator rewrites "kody-runtime" service/script references to the
@@ -1534,6 +1550,11 @@
 					"binding": "DYNAMIC_CALLABLE_WORKFLOWS",
 					"name": "kody-test-dynamic-callable-workflows",
 					"class_name": "DynamicCallableWorkflow",
+				},
+				{
+					"binding": "ORG_TRANSFER_WORKFLOWS",
+					"name": "kody-test-org-transfer",
+					"class_name": "OrgTransferApplyWorkflow",
 				},
 			],
 			"assets": {

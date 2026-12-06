@@ -12,6 +12,10 @@ import type { PackageTransferDetails } from '#worker/package-transfer/review.ts'
 import { packageTransferCredentialUseBudget } from '#worker/package-transfer/credential-use.ts'
 import { scanCredentialSourceUsage } from '#worker/package-transfer/credentials.ts'
 import {
+	orgTransferApplyMaxScanPages,
+	runOrgTransferApply,
+} from '#worker/package-transfer/apply-workflow.ts'
+import {
 	credentialTransferApplyScanBudgetMs,
 	movedPackagesCredentialUse,
 	packageTransferDryRunBudgetMs,
@@ -109,6 +113,11 @@ async function seedCredential() {
 			 VALUES ('bradhave', 'brad@example.com', 'x', 'person-brad', ?)`,
 		)
 		.run(src)
+	sqlite.exec(
+		`INSERT INTO user_roles (user_id, role_id)
+		 SELECT u.id, r.id FROM users u, roles r
+		 WHERE u.stable_user_id = 'person-brad' AND r.name = 'admin'`,
+	)
 	sqlite
 		.prepare(
 			`INSERT INTO org_memberships (org_id, user_id, role, created_at) VALUES (?, 'person-brad', 'owner', ?)`,
@@ -231,7 +240,7 @@ async function transfer(input: {
 				baseUrl: 'https://kody.test',
 				packageIds: input.packageIds ?? [],
 				credentialIds: input.credentialIds,
-				transferId: `transfer-${input.from}`,
+				transferId: `transfer-${crypto.randomUUID()}`,
 				nowMs: input.nowMs,
 			}),
 			freezeStorage: undefined,
@@ -1123,4 +1132,462 @@ test('a package Key shadows the org secret only for default-scope placeholders w
 		)
 		.run()
 	expect(await users()).toEqual(['@bradhave/beta'])
+})
+
+type StepConfig = { retries?: { limit: number } }
+/** Runs steps like Workflows: JSON round-trip outputs, bounded retries. */
+function fakeStep(
+	hooks: {
+		before?: (name: string, attempt: number) => void | Promise<void>
+	} = {},
+) {
+	const names: Array<string> = []
+	const outputs: Array<string> = []
+	const step = {
+		do: async (
+			name: string,
+			configOrFn: StepConfig | (() => Promise<unknown>),
+			maybeFn?: () => Promise<unknown>,
+		) => {
+			const config = typeof configOrFn === 'function' ? {} : configOrFn
+			const fn = typeof configOrFn === 'function' ? configOrFn : maybeFn!
+			const attempts = (config.retries?.limit ?? 0) + 1
+			for (let attempt = 1; ; attempt += 1) {
+				names.push(name)
+				try {
+					await hooks.before?.(name, attempt)
+					const output = JSON.stringify((await fn()) ?? null)
+					outputs.push(output)
+					return JSON.parse(output)
+				} catch (error) {
+					if (attempt >= attempts) throw error
+				}
+			}
+		},
+	}
+	return { names, outputs, step: step as never }
+}
+
+function workflowTransfer(db: D1Database, nowMs?: () => number) {
+	return (async (input: {
+		fromOrgId: string
+		toOrgId: string
+		packageIds: Array<string>
+		credentialIds?: Array<string>
+		mode: 'dry-run' | 'apply'
+		expectedFingerprint?: string
+		applyGate?: () => Promise<Array<never>>
+		transferId?: string
+	}) =>
+		await runOrgResourceTransfer({
+			db,
+			effects: createEffects({ db, calls: [], backups: [] }),
+			actorUserId: 'person-brad',
+			fromOrgId: input.fromOrgId,
+			toOrgId: input.toOrgId,
+			mode: input.mode,
+			skipOrphans: false,
+			expectedFingerprint: input.expectedFingerprint,
+			scope: {
+				...packageTransferScope({
+					env: testEnv(db),
+					baseUrl: 'https://kody.test',
+					packageIds: input.packageIds,
+					credentialIds: input.credentialIds,
+					transferId: input.transferId ?? `transfer-${crypto.randomUUID()}`,
+					nowMs,
+					applyGate: input.applyGate,
+				}),
+				freezeStorage: undefined,
+			},
+		})) as never
+}
+
+async function startWorkflow(input: {
+	db: D1Database
+	credentialId: string
+	expectedFingerprint: string
+	step: ReturnType<typeof fakeStep>['step']
+	nowMs?: () => number
+	transfer?: never
+	instanceId?: string
+}) {
+	return await runOrgTransferApply({
+		env: testEnv(input.db),
+		instanceId: input.instanceId ?? 'org-transfer-test',
+		payload: {
+			actor: { userId: 'person-brad', username: 'bradhave' },
+			baseUrl: 'https://kody.test',
+			fromOrgId: src,
+			toOrgId: dst,
+			packageIds: [],
+			credentialIds: [input.credentialId],
+			expectedFingerprint: input.expectedFingerprint,
+		},
+		step: input.step,
+		nowMs: input.nowMs,
+		transfer: input.transfer ?? workflowTransfer(input.db, input.nowMs),
+	})
+}
+
+function addPackage(sqlite: DatabaseSync, kodyId: string, code: string) {
+	const id = crypto.randomUUID()
+	sqlite
+		.prepare(
+			`INSERT INTO saved_packages (id, user_id, name, kody_id, description, source_id)
+			 VALUES (?, ?, ?, ?, 'desc', ?)`,
+		)
+		.run(id, src, `@bradhave/${kodyId}`, kodyId, `src-${kodyId}`)
+	sqlite
+		.prepare(
+			`INSERT INTO entity_sources (id, user_id, entity_kind, entity_id, repo_id, published_commit, created_at, updated_at)
+			 VALUES (?, ?, 'package', ?, ?, 'commit-1', ?, ?)`,
+		)
+		.run(`src-${kodyId}`, src, kodyId, `repo-${kodyId}`, now, now)
+	insertArtifact(sqlite, { kodyId, code, dependencies: [] })
+	return id
+}
+
+test('the apply workflow scans a cold kentcdodds-sized org in durable pages past the old 40s cap, then moves', async () => {
+	const { sqlite, db, credentialId } = await seedCredential()
+	const staying = seedLargeOrg(sqlite, 240)
+	const planned = await transfer({
+		db,
+		from: src,
+		to: dst,
+		credentialIds: [credentialId],
+		mode: 'dry-run',
+	})
+	cacheValues.clear()
+	msPerRead = 150
+	const { names, outputs, step } = fakeStep()
+	const result = await startWorkflow({
+		db,
+		credentialId,
+		expectedFingerprint: planned.fingerprint,
+		step,
+		nowMs: slowClock,
+	})
+	expect(result.refusals).toEqual([])
+	expect(result.outcome).toBe('applied')
+	expect(result.applied).toBe(true)
+	expect(result.scan.scanned).toBe(staying)
+	expect(result.scan.pages).toBeGreaterThan(1)
+	expect(result.scan.rechecked).toBe(0)
+	expect(clockMs).toBeGreaterThan(credentialTransferApplyScanBudgetMs)
+	expect(names[0]).toBe('plan')
+	expect(names.at(-1)).toBe('apply')
+	expect(names.filter((name) => name.startsWith('scan page '))).toHaveLength(
+		result.scan.pages,
+	)
+	expect(result.scan.pages).toBeLessThan(orgTransferApplyMaxScanPages)
+	// Step outputs are what Workflows persists: ids, cursors, digests only.
+	const persisted = outputs.join('\n')
+	for (const value of Object.values(plaintexts)) {
+		expect(persisted).not.toContain(value)
+	}
+	expectNoSecretMaterial(`${persisted}\n${JSON.stringify(result)}`, sqlite)
+	expect(Math.max(...outputs.map((output) => output.length))).toBeLessThan(
+		1024 * 1024,
+	)
+})
+
+test('the apply workflow uses cached pages as an accelerator and rechecks only packages that changed', async () => {
+	const { sqlite, db, credentialId } = await seedCredential()
+	seedLargeOrg(sqlite, 60)
+	const planned = await transfer({
+		db,
+		from: src,
+		to: dst,
+		credentialIds: [credentialId],
+		mode: 'dry-run',
+	})
+	let cursor: string | null = null
+	do {
+		const page: Awaited<ReturnType<typeof scanUsage>> = await scanUsage({
+			db,
+			credentialIds: [credentialId],
+			cursor,
+		})
+		cursor = page.next_cursor
+	} while (cursor !== null)
+	kvGets.length = 0
+	let scanReads = 0
+	const changed = sqlite
+		.prepare(`SELECT id FROM saved_packages WHERE kody_id = 'bulk-5'`)
+		.get() as { id: string }
+	const { step } = fakeStep({
+		before: (name) => {
+			if (name !== 'apply') return
+			scanReads = kvGets.length
+			sqlite
+				.prepare(
+					`INSERT INTO credential_mappings (id, org_id, package_id, need_key, target, credential_ids_json, created_at, updated_at)
+					 VALUES ('map-bulk-5', ?, ?, 'other', 'org', '["some-other-credential"]', ?, ?)`,
+				)
+				.run(src, changed.id, now, now)
+		},
+	})
+	const result = await startWorkflow({
+		db,
+		credentialId,
+		expectedFingerprint: planned.fingerprint,
+		step,
+	})
+	expect(result.refusals).toEqual([])
+	expect(result.applied).toBe(true)
+	expect(scanReads).toBe(0)
+	expect(result.scan.rechecked).toBe(1)
+})
+
+test('the apply workflow refuses when a staying package starts using the secret during the scan', async () => {
+	const { sqlite, db, credentialId } = await seedCredential()
+	seedLargeOrg(sqlite, 20)
+	const planned = await transfer({
+		db,
+		from: src,
+		to: dst,
+		credentialIds: [credentialId],
+		mode: 'dry-run',
+	})
+	const { step } = fakeStep({
+		before: (name) => {
+			if (name === 'apply') {
+				addPackage(
+					sqlite,
+					'late-user',
+					`export const run = () => fetch('https://api.example.com', { headers: { authorization: '{{secret:API_KEY}}' } })`,
+				)
+			}
+		},
+	})
+	const result = await startWorkflow({
+		db,
+		credentialId,
+		expectedFingerprint: planned.fingerprint,
+		step,
+	})
+	expect(result.applied).toBe(false)
+	expect(result.outcome).toBe('refused')
+	expect(result.scan.rechecked).toBe(1)
+	expect(result.refusals.map((finding) => finding.code)).toContain(
+		'credential_used_in_source',
+	)
+})
+
+test('the apply workflow refuses on use, unknown use, or drift without reaching the move', async () => {
+	const { sqlite, db, credentialId } = await seedCredential()
+	const planned = await transfer({
+		db,
+		from: src,
+		to: dst,
+		credentialIds: [credentialId],
+		mode: 'dry-run',
+	})
+
+	const drift = fakeStep()
+	const drifted = await startWorkflow({
+		db,
+		credentialId,
+		expectedFingerprint: 'not-the-fingerprint',
+		step: drift.step,
+	})
+	expect(drifted.refusals.map((finding) => finding.code)).toEqual([
+		'plan_drifted',
+	])
+	expect(drift.names).toEqual(['plan'])
+
+	kvValues.delete(
+		buildPublishedCredentialNeedsKvKey({
+			sourceId: 'src-beta',
+			publishedCommit: 'commit-1',
+		}),
+	)
+	const unknown = fakeStep()
+	const unknownResult = await startWorkflow({
+		db,
+		credentialId,
+		expectedFingerprint: planned.fingerprint,
+		step: unknown.step,
+	})
+	expect(unknownResult.applied).toBe(false)
+	expect(unknownResult.refusals.map((finding) => finding.code)).toContain(
+		'credential_use_unknown',
+	)
+	expect(unknown.names).not.toContain('apply')
+
+	addPackage(
+		sqlite,
+		'user',
+		`export const run = () => fetch('https://api.example.com', { headers: { authorization: '{{secret:API_KEY}}' } })`,
+	)
+	const used = fakeStep()
+	const usedResult = await startWorkflow({
+		db,
+		credentialId,
+		expectedFingerprint: planned.fingerprint,
+		step: used.step,
+	})
+	expect(usedResult.refusals.map((finding) => finding.code)).toContain(
+		'credential_used_in_source',
+	)
+	expect(used.names).not.toContain('apply')
+})
+
+test('apply workflow steps retry transient failures a bounded number of times and never re-run on their own', async () => {
+	const { db, credentialId } = await seedCredential()
+	const planned = await transfer({
+		db,
+		from: src,
+		to: dst,
+		credentialIds: [credentialId],
+		mode: 'dry-run',
+	})
+	const flaky = fakeStep({
+		before: (name, attempt) => {
+			if (name === 'scan page 1' && attempt === 1) {
+				throw new Error('D1_ERROR: transient')
+			}
+		},
+	})
+	const recovered = await startWorkflow({
+		db,
+		credentialId,
+		expectedFingerprint: planned.fingerprint,
+		step: flaky.step,
+	})
+	expect(recovered.applied).toBe(true)
+	expect(flaky.names.filter((name) => name === 'scan page 1')).toHaveLength(2)
+
+	// The move back fails hard: its step does not retry, and nothing moved.
+	const reverse = await transfer({
+		db,
+		from: dst,
+		to: src,
+		credentialIds: [credentialId],
+		mode: 'dry-run',
+	})
+	const broken = fakeStep({
+		before: (name) => {
+			if (name === 'scan page 1') throw new Error('D1_ERROR: down')
+		},
+	})
+	await expect(
+		runOrgTransferApply({
+			env: testEnv(db),
+			instanceId: 'org-transfer-reverse',
+			payload: {
+				actor: { userId: 'person-brad', username: 'bradhave' },
+				baseUrl: 'https://kody.test',
+				fromOrgId: dst,
+				toOrgId: src,
+				packageIds: [],
+				credentialIds: [credentialId],
+				expectedFingerprint: reverse.fingerprint,
+			},
+			step: broken.step,
+			transfer: workflowTransfer(db),
+		}),
+	).rejects.toThrow('D1_ERROR: down')
+	expect(broken.names.filter((name) => name === 'scan page 1')).toHaveLength(4)
+	expect(broken.names).not.toContain('apply')
+	const owner = await db
+		.prepare(
+			`SELECT b.user_id FROM secret_entries e JOIN secret_buckets b ON b.id = e.bucket_id WHERE e.id = ?`,
+		)
+		.bind(credentialId)
+		.first<{ user_id: string }>()
+	expect(owner?.user_id).toBe(dst)
+})
+
+test('a replayed apply step after the commit reports applied instead of drift', async () => {
+	const { db, credentialId } = await seedCredential()
+	const planned = await transfer({
+		db,
+		from: src,
+		to: dst,
+		credentialIds: [credentialId],
+		mode: 'dry-run',
+	})
+	const step = {
+		do: async (name: string, _config: unknown, fn: () => Promise<unknown>) => {
+			const first = JSON.parse(JSON.stringify(await fn()))
+			return name === 'apply' ? JSON.parse(JSON.stringify(await fn())) : first
+		},
+	}
+	const result = await startWorkflow({
+		db,
+		credentialId,
+		expectedFingerprint: planned.fingerprint,
+		step: step as never,
+	})
+	expect(result.refusals).toEqual([])
+	expect(result.outcome).toBe('applied')
+})
+
+test('a committed move by another transfer is not this instance applying', async () => {
+	const { db, credentialId } = await seedCredential()
+	const planned = await transfer({
+		db,
+		from: src,
+		to: dst,
+		credentialIds: [credentialId],
+		mode: 'dry-run',
+	})
+	const first = await startWorkflow({
+		db,
+		credentialId,
+		expectedFingerprint: planned.fingerprint,
+		step: fakeStep().step,
+		instanceId: 'org-transfer-first',
+	})
+	expect(first.outcome).toBe('applied')
+	const second = await startWorkflow({
+		db,
+		credentialId,
+		expectedFingerprint: planned.fingerprint,
+		step: fakeStep().step,
+		instanceId: 'org-transfer-second',
+	})
+	expect(second.applied).toBe(false)
+	expect(second.outcome).toBe('refused')
+})
+
+test('apply refuses when the actor lost ownership after the workflow started', async () => {
+	const { db, credentialId } = await seedCredential()
+	const planned = await transfer({
+		db,
+		from: src,
+		to: dst,
+		credentialIds: [credentialId],
+		mode: 'dry-run',
+	})
+	const step = fakeStep({
+		before: async (name) => {
+			if (name !== 'apply') return
+			await db
+				.prepare(
+					`UPDATE org_memberships SET role = 'member' WHERE org_id = ? AND user_id = 'person-brad'`,
+				)
+				.bind(src)
+				.run()
+		},
+	})
+	const result = await startWorkflow({
+		db,
+		credentialId,
+		expectedFingerprint: planned.fingerprint,
+		step: step.step,
+	})
+	expect(result.applied).toBe(false)
+	expect(result.refusals.map((finding) => finding.code)).toEqual([
+		'actor_not_authorized',
+	])
+	const owner = await db
+		.prepare(
+			`SELECT b.user_id FROM secret_entries e JOIN secret_buckets b ON b.id = e.bucket_id WHERE e.id = ?`,
+		)
+		.bind(credentialId)
+		.first<{ user_id: string }>()
+	expect(owner?.user_id).toBe(src)
 })

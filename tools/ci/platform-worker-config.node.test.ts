@@ -276,6 +276,14 @@ test('generate rewrites worker names, copies resource ids, and writes a bootstra
 	expect(previewEnv?.workflows?.[0]?.name).toBe(
 		'kody-pr-7-runtime-dynamic-callable-workflows',
 	)
+	expect(
+		previewEnv?.workflows?.find(
+			(entry) => entry.binding === 'ORG_TRANSFER_WORKFLOWS',
+		),
+	).toMatchObject({
+		name: 'kody-pr-7-platform-org-transfer',
+		class_name: 'OrgTransferApplyWorkflow',
+	})
 	expect(previewEnv?.vars?.APP_BASE_URL).toBe(
 		'https://kody-pr-7.example.workers.dev',
 	)
@@ -299,7 +307,10 @@ test('generate rewrites worker names, copies resource ids, and writes a bootstra
 	expect(bootstrapBindings).not.toContainEqual(
 		expect.objectContaining({ name: 'STORAGE_RUNNER' }),
 	)
-	expect(bootstrapEnv?.workflows).toEqual([])
+	// The org transfer workflow is a platform class, so it stays.
+	expect(bootstrapEnv?.workflows?.map((entry) => entry.binding)).toEqual([
+		'ORG_TRANSFER_WORKFLOWS',
+	])
 	expect(bootstrapEnv?.services).toEqual(previewEnv?.services)
 })
 

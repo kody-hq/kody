@@ -60,6 +60,8 @@ export type PackageCredentialUse = {
 	/** Unknown only because the scan budget ran out; a later page retries it. */
 	deferred?: true
 	uses: Array<PackageCredentialUseEntry>
+	/** Digest of every D1 input the result depends on (the cache key). */
+	digest?: string
 }
 
 export type CredentialUsePackage = {
@@ -170,6 +172,8 @@ export async function scanPackagesCredentialUse(input: {
 		budgetMs: number
 	}
 	nowMs?: () => number
+	/** Only compute each package's input digest from D1; read no bundles. */
+	digestsOnly?: boolean
 }): Promise<Array<PackageCredentialUse>> {
 	const budget = input.budget ?? packageTransferCredentialUseBudget
 	const nowMs = input.nowMs ?? Date.now
@@ -458,6 +462,17 @@ export async function scanPackagesCredentialUse(input: {
 			}),
 		)}`
 	}
+	if (input.digestsOnly) {
+		return await Promise.all(
+			input.packages.map(async (pkg) => ({
+				package_id: pkg.id,
+				package: pkg.name,
+				status: 'resolved' as const,
+				uses: [],
+				digest: await cacheKeyFor(pkg),
+			})),
+		)
+	}
 	const readCached = async (
 		key: string,
 		pkg: CredentialUsePackage,
@@ -495,9 +510,10 @@ export async function scanPackagesCredentialUse(input: {
 		input.packages,
 		budget.concurrency,
 		async (pkg): Promise<PackageCredentialUse> => {
-			const cacheKey = cache ? await cacheKeyFor(pkg) : null
+			const digest = await cacheKeyFor(pkg)
+			const cacheKey = cache ? digest : null
 			const cached = cacheKey ? await readCached(cacheKey, pkg) : null
-			if (cached) return cached
+			if (cached) return { ...cached, digest }
 			if (overBudget()) {
 				return {
 					package_id: pkg.id,
@@ -506,6 +522,7 @@ export async function scanPackagesCredentialUse(input: {
 					unknown_reason: 'not scanned (scan budget)',
 					deferred: true,
 					uses: [],
+					digest,
 				}
 			}
 			const uses = new Map<string, PackageCredentialUseEntry>()
@@ -690,7 +707,7 @@ export async function scanPackagesCredentialUse(input: {
 			// would otherwise stay unknown for the whole TTL.
 			if (cacheKey && !transient && result.status === 'resolved')
 				await storeCached(cacheKey, result)
-			return result
+			return { ...result, digest }
 		},
 	)
 }

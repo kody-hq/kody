@@ -147,6 +147,8 @@ export function packageTransferScope(input: {
 	credentialIds?: Array<string>
 	transferId: string
 	nowMs?: () => number
+	/** Replaces the whole-source credential-use gate (the apply workflow's recheck). */
+	applyGate?: () => Promise<Array<OrgTransferFinding>>
 }): OrgTransferScope {
 	const { env } = input
 	const packageIds = new Set(input.packageIds)
@@ -271,16 +273,18 @@ export function packageTransferScope(input: {
 			return { clashes, blockers, warnings, details }
 		},
 		gate:
-			credentialIds.size > 0
-				? ({ plan }) =>
-						credentialSourceUsageGate({
-							env,
-							from: plan.from,
-							credentialIds,
-							packageIds,
-							nowMs: input.nowMs,
-						})
-				: undefined,
+			credentialIds.size === 0
+				? undefined
+				: input.applyGate
+					? input.applyGate
+					: ({ plan }) =>
+							credentialSourceUsageGate({
+								env,
+								from: plan.from,
+								credentialIds,
+								packageIds,
+								nowMs: input.nowMs,
+							}),
 		cleanupOrphans: true,
 		keepInternetVisibility: false,
 		statements: ({
@@ -295,19 +299,28 @@ export function packageTransferScope(input: {
 			const packageDetails = details as PackageTransferDetails
 			const credentialDetails = packageDetails.credential_transfer
 			return [
-				...(packageIds.size > 0
-					? buildPackageTransferStatements({
-							db,
-							transferId: input.transferId,
-							fromOrgId: plan.from.id,
-							toOrgId: plan.to.id,
-							actorUserId,
-							fingerprint,
-							backupKey,
-							details: packageDetails,
-							now,
-						})
-					: []),
+				// A credential-only batch still writes its package_transfers
+				// record: the apply workflow's replay check reads it.
+				...buildPackageTransferStatements({
+					db,
+					transferId: input.transferId,
+					fromOrgId: plan.from.id,
+					toOrgId: plan.to.id,
+					actorUserId,
+					fingerprint,
+					backupKey,
+					details:
+						packageIds.size > 0
+							? packageDetails
+							: {
+									...packageDetails,
+									package_ids: [],
+									redirects_added: [],
+									redirects_restored: [],
+									redirects_ended: [],
+								},
+					now,
+				}),
 				...(credentialDetails
 					? buildCredentialTransferStatements({
 							db,
@@ -439,8 +452,13 @@ export async function runPackageTransfer(input: {
 	sourceReferenceCursor?: string
 	/** `next_cursor` from an earlier dry run's credential source-usage scan. */
 	credentialUseCursor?: string
+	/** Plan and fingerprint only: skip the advisory dry-run scans. */
+	skipScans?: boolean
+	applyGate?: () => Promise<Array<OrgTransferFinding>>
+	/** The package_transfers record id; the apply workflow passes its instance id. */
+	transferId?: string
 }) {
-	const transferId = crypto.randomUUID()
+	const transferId = input.transferId ?? crypto.randomUUID()
 	const startedAt = Date.now()
 	const result = await runOrgResourceTransfer({
 		db: input.env.APP_DB,
@@ -461,6 +479,7 @@ export async function runPackageTransfer(input: {
 			packageIds: input.packageIds,
 			credentialIds: input.credentialIds,
 			transferId,
+			applyGate: input.applyGate,
 		}),
 	})
 	if (result.applied) {
@@ -469,7 +488,7 @@ export async function runPackageTransfer(input: {
 	}
 	const remainingMs = () =>
 		Math.max(0, packageTransferDryRunBudgetMs - (Date.now() - startedAt))
-	const dryRun = input.mode === 'dry-run'
+	const dryRun = input.mode === 'dry-run' && !input.skipScans
 	const credentialUse =
 		dryRun && input.packageIds.length > 0
 			? await movedPackagesCredentialUse({
@@ -504,7 +523,7 @@ export async function runPackageTransfer(input: {
 				})
 			: null
 	const sourceReferenceScan =
-		input.mode === 'dry-run' && input.packageIds.length > 0
+		dryRun && input.packageIds.length > 0
 			? await scanPackageTransferSourceReferences({
 					env: input.env,
 					fromOrgId: result.summary.from.id,

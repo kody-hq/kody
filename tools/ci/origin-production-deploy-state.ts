@@ -24,6 +24,9 @@ export const runtimeOwnedClassNames = [
 	'PackageRealtimeSession',
 ] as const
 
+/** Origin binds kody-platform's org transfer apply workflow cross-script. */
+const orgTransferWorkflowBinding = 'ORG_TRANSFER_WORKFLOWS'
+
 export const productionOriginBootstrapWorkflowName = `${productionOriginScriptName}-bootstrap-dynamic-callable-workflows`
 
 const transferredClassNames = [
@@ -502,6 +505,13 @@ export function stripOriginCrossScriptClassBindings(
 					delete binding.script_name
 				}
 			}
+		}
+		if (Array.isArray(target.workflows)) {
+			// The platform-hosted transfer workflow does not exist before the
+			// platform deploys; the full origin redeploy binds it.
+			target.workflows = target.workflows.filter(
+				(entry) => asRecord(entry)?.binding !== orgTransferWorkflowBinding,
+			)
 		}
 		const workflows = target.workflows
 		if (Array.isArray(workflows)) {

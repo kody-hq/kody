@@ -159,11 +159,34 @@ The code scan is bounded by `packageTransferCredentialUseBudget`, so it runs
 outside the fingerprint and pages in package id order. Each dry run returns one
 page in `credential_use_scan`. When `next_cursor` is set, dry-run again with
 `credentialUseCursor` until it is null. Uses are blockers in that page, and
-packages that cannot be read are listed in `unknown`. Apply rescans the whole
-source within `credentialTransferApplyScanBudgetMs`, and refuses on any use
-(`credential_used_in_source`), unknown package (`credential_use_unknown`), or
-unfinished scan (`credential_use_unscanned`), unless those packages move in the
-same batch.
+packages that cannot be read are listed in `unknown`.
+
+Apply does not rescan inside the request. It checks the plan against
+`expectedFingerprint` (refusing `plan_drifted` right away), then starts an
+`OrgTransferApplyWorkflow` instance on `kody-platform`
+(`ORG_TRANSFER_WORKFLOWS`; the origin worker binds it cross-script, so CLI calls
+through `api.kody.codes` start and poll it too) and returns `outcome: started`
+with `workflow.instance_id`. Poll `adminOrgTransferApplyStatus({ instanceId })`
+until `status` is `complete` or `errored`. The workflow runs:
+
+1. `plan`: the same plan and fingerprint check.
+2. `scan page N`: one durable step per page of the scan, following
+   `next_cursor`, so the whole scan has no time limit. Each page returns only
+   ids, findings and each package's input digest.
+3. `apply`: under both write leases, recomputes every staying package's digest
+   from D1 and rescans only the ones that changed (or appeared) since their
+   page, rechecks that the admin who started it is still a site admin and Owner
+   of both orgs (`actor_not_authorized`), then moves in one D1 batch. The batch
+   writes a `package_transfers` row keyed by the instance id, even for a
+   credential-only move, so a replayed step returns that row's backup key
+   instead of mistaking someone else's move for its own.
+
+It ends refused on any use (`credential_used_in_source`), unknown package
+(`credential_use_unknown`), or unfinished scan (`credential_use_unscanned`),
+unless those packages move in the same batch, and on drift. Scan steps retry
+transient failures 3 times; the `apply` step never retries, and an errored
+instance never re-runs on its own. Workflow payloads, step outputs and results
+hold ids, cursors and digests only, never credential values.
 
 Each package's result is cached in `CREDENTIAL_USE_CACHE_KV` for
 `credentialUseCacheTtlSeconds` (24h), keyed by a digest of every D1 input the
@@ -171,11 +194,11 @@ scan reads: the serving commit, its artifact rows and their stamps, the resolved
 dependency bundles, the package's mappings and Keys, the org's credential ids,
 names and expiry, and `credentialUseScannerVersion` (bump it when the scanner
 changes). Only resolved results are cached; unknowns are rescanned every time.
-Entries hold results only, never values. Apply recomputes the digests from D1
-and rescans only the misses, so on a large org (reads in production take seconds
-per page) run the dry-run pages to completion first. When the misses don't fit,
-`credential_use_unscanned` says how many packages were left and to do exactly
-that.
+Entries hold results only, never values. The cache only skips work inside the
+workflow's steps; a miss rescans the bundles.
+
+Package-only transfers (`adminPackageTransfer`) have no whole-source scan in
+apply, so they stay synchronous.
 
 An import pinned to a dependency commit whose artifact row retention has pruned
 reads the dependency's serving bundle. Static imports are bundled into the
