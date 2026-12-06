@@ -116,6 +116,7 @@ const mockModule = vi.hoisted(() => ({
 		},
 	),
 	writePublishedBundleArtifact: vi.fn(),
+	deletePublishedBundleArtifact: vi.fn(),
 }))
 
 beforeEach(() => {
@@ -174,6 +175,8 @@ vi.mock('./published-runtime-artifacts.ts', async () => {
 			mockModule.readPublishedSourceSnapshot(...args),
 		writePublishedBundleArtifact: (...args: Array<unknown>) =>
 			mockModule.writePublishedBundleArtifact(...args),
+		deletePublishedBundleArtifact: (...args: Array<unknown>) =>
+			mockModule.deletePublishedBundleArtifact(...args),
 	}
 })
 
@@ -737,6 +740,9 @@ test('reusePublishedPackageArtifactIfUnchanged copies clean targets and rebuilds
 			kvKey: 'bundle-artifact:v1:source-1:commit-2:module:.:src/a.ts',
 		}),
 	)
+	mockModule.updatePublishedBundleArtifactRow.mockResolvedValueOnce(false)
+	expect(await reuse({ entry: 'a', snapshotCache })).toBe(false)
+	expect(mockModule.deletePublishedBundleArtifact).not.toHaveBeenCalled()
 	expect(await reuse({ entry: 'b', snapshotCache })).toBe(false)
 
 	// A changed local import dirties only the importing target.

@@ -624,12 +624,6 @@ export async function reusePublishedPackageArtifactIfUnchanged(input: {
 		return true
 	} catch (error) {
 		reportHandledError('reuse-published-package-artifact-if-unchanged', error)
-		await deletePublishedBundleArtifact({
-			env: input.env,
-			kvKey,
-		}).catch(() => {
-			// Best effort; fall back to a real rebuild for this target.
-		})
 		return false
 	}
 }
