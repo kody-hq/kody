@@ -743,7 +743,8 @@ export function renderCredentialDetail(input: {
 			<p css={mutedCss}>Values never appear here.</p>
 
 			{(credential.kind === 'oauth' || credential.kind === 'mcp') &&
-			(!detail?.pinned || detail.pinned.canWrite) ? (
+			(!detail?.pinned || detail.pinned.canWrite) &&
+			!detail?.renameUnavailable ? (
 				<CredentialRenameEditor
 					key={`rename-${credential.id}`}
 					credentialId={credential.id}

@@ -105,14 +105,18 @@ function parseLocalKodyCookieDropped(
 /**
  * Wrangler's local ProxyWorker can log a transient `Network connection lost`
  * error for `POST /v1/capability-proxy/call` during startup/publish while
- * `local-kody.ts` retries the poll and succeeds. Keep it in `runtime.log`, not
- * as a user-facing app error.
+ * `local-kody.ts` retries the poll and succeeds. Wrangler prints it as one
+ * `Error inside ProxyWorker ...: <method> <url> ...: <cause>` header line.
+ * Keep it in `runtime.log`, not as a user-facing app error. Only the header
+ * counts, so an app error that mentions these strings in its details still
+ * surfaces.
  */
 function isTransientLocalCapabilityProxyDisconnect(message: string): boolean {
+	const header = message.split('\n', 1)[0] ?? ''
 	return (
-		message.includes('ProxyWorker') &&
-		message.includes('/v1/capability-proxy/call') &&
-		message.includes('Network connection lost')
+		header.startsWith('Error inside ProxyWorker') &&
+		header.includes('/v1/capability-proxy/call') &&
+		header.includes('Network connection lost')
 	)
 }
 

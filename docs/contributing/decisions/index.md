@@ -53,7 +53,8 @@ Add new steering records to the steering list, not a catch-all numbered dump.
 ## Steering list
 
 - [0106: Post-quantum cryptography audit and migration plan](./0106-post-quantum-crypto-audit.md)
-  proposed; hybrid signatures and TLS coverage first, no re-encryption at rest
+  proposed; TLS coverage first, then Web Push payloads and an ECP standby root
+  before hybrid signatures, no re-encryption at rest
 
 - [0105: Promise + required helpers + lint, not Effect](./0105-promise-helpers-lint-not-effect.md)
 

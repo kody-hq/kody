@@ -424,6 +424,7 @@ test('a Member manages only their own credential through the team OAuth app', as
 			id: credentialId,
 			grantsUnavailable: true,
 			hostSettings: null,
+			renameUnavailable: true,
 		})
 	} finally {
 		pinnedLookup.mockRestore()

@@ -152,6 +152,11 @@ export async function loadAccountCredentialsData(input: {
 						usageUnreadable: packages.length,
 						hostSettings: null,
 						fillPlacementObservation: null,
+						...(teamOrg &&
+						selectedItem.kind === 'oauth' &&
+						selectedItem.scope === 'personal'
+							? { renameUnavailable: true as const }
+							: {}),
 					}
 				})
 		: null
