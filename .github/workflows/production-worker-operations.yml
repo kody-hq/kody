@@ -1,0 +1,156 @@
+name: Approved production Worker operation
+
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Reviewed production action
+        required: true
+        type: choice
+        options:
+          - rollback
+          - bootstrap
+          - migrate-platform
+          - migrate-runtime
+      confirmation:
+        description: Type the operation name to confirm the request
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  operate:
+    if:
+      github.ref == 'refs/heads/main' && inputs.operation == inputs.confirmation
+    environment: production
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 30
+    env:
+      PRODUCTION_WORKER_OPERATION: ${{ inputs.operation }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+    steps:
+      - name: Authorize production operation
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for actor in "$GITHUB_ACTOR" "$GITHUB_TRIGGERING_ACTOR"; do
+            encoded_actor="$(jq -rn --arg login "$actor" '$login | @uri')"
+            curl --silent --show-error --fail --max-time 20 \
+              -H "Authorization: Bearer $GH_TOKEN" \
+              -H 'Accept: application/vnd.github+json' \
+              "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/collaborators/$encoded_actor/permission" |
+              jq -e '.role_name == "maintain" or .role_name == "admin"' >/dev/null ||
+              { echo "::error::Production operations require repository maintain or admin permission."; exit 1; }
+          done
+          if [[ -z "$CLOUDFLARE_ACCOUNT_ID" || -z "$CLOUDFLARE_API_TOKEN" ]]; then
+            echo "::error::Production is missing its Cloudflare deploy credential or account."
+            exit 1
+          fi
+
+      - uses: actions/checkout@v6.0.2
+        with:
+          fetch-depth: 0
+
+      - name: Require current main
+        run: |
+          set -euo pipefail
+          git fetch origin main
+          [[ "$(git rev-parse origin/main)" == "$GITHUB_SHA" ]]
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 26
+          cache: npm
+
+      - run: npm ci
+
+      - name: Re-promote the last known-good tuple
+        if: inputs.operation == 'rollback'
+        run: node tools/ci/production-worker-ledger.ts rollback
+
+      - name: Generate reviewed production Worker configurations
+        id: configs
+        if: inputs.operation != 'rollback'
+        env:
+          APP_BASE_URL: ${{ vars.APP_BASE_URL }}
+          APP_LEGACY_HOSTS: ${{ vars.APP_LEGACY_HOSTS }}
+          APP_LEGACY_REDIRECT: ${{ vars.APP_LEGACY_REDIRECT }}
+          PACKAGE_APP_LEGACY_HOSTS: ${{ vars.PACKAGE_APP_LEGACY_HOSTS }}
+          PACKAGE_APP_LEGACY_REDIRECT: ${{ vars.PACKAGE_APP_LEGACY_REDIRECT }}
+          USER_EMAIL_DOMAIN: ${{ vars.USER_EMAIL_DOMAIN }}
+          SYSTEM_EMAIL_DOMAIN: ${{ vars.SYSTEM_EMAIL_DOMAIN }}
+          LEGACY_USER_EMAIL_DOMAINS: ${{ vars.LEGACY_USER_EMAIL_DOMAINS }}
+          LEGACY_SYSTEM_EMAIL_DOMAINS: ${{ vars.LEGACY_SYSTEM_EMAIL_DOMAINS }}
+          DMARC_REPORT_FORWARD_TO: ${{ vars.DMARC_REPORT_FORWARD_TO }}
+          CLOUDFLARE_ZONE_ID: ${{ vars.CLOUDFLARE_ZONE_ID }}
+          PACKAGE_APP_ZONE_ID:
+            ${{ secrets.PACKAGE_APP_ZONE_ID || vars.PACKAGE_APP_ZONE_ID }}
+        run: |
+          set -euo pipefail
+          cp packages/worker/.env.example packages/worker/.env
+          main_config=packages/worker/wrangler-production.generated.json
+          node tools/ci/production-resources.ts ensure --out-config "$main_config" | tee -a "$GITHUB_OUTPUT"
+          node tools/ci/runtime-worker-config.ts generate --env production \
+            --main-config "$main_config" --worker-name kody-runtime \
+            --platform-worker-name kody-platform --main-worker-name kody-production \
+            --out-config packages/runtime-worker/wrangler-production.generated.json | tee -a "$GITHUB_OUTPUT"
+          node tools/ci/platform-worker-config.ts generate --env production \
+            --main-config "$main_config" --worker-name kody-platform \
+            --runtime-worker-name kody-runtime --main-worker-name kody-production \
+            --out-config packages/platform-worker/wrangler-production.generated.json \
+            --out-platform-bootstrap-config packages/platform-worker/wrangler-production-bootstrap.generated.json | tee -a "$GITHUB_OUTPUT"
+
+      - name: Run the approved bootstrap or migration
+        if: inputs.operation != 'rollback'
+        env:
+          CLOUDFLARE_ENV: production
+          ORIGIN_DEPLOY_MODE: ${{ steps.configs.outputs.origin_deploy_mode }}
+          ORIGIN_CONFIG: ${{ steps.configs.outputs.wrangler_config }}
+          ORIGIN_BOOTSTRAP_CONFIG:
+            ${{ steps.configs.outputs.origin_bootstrap_wrangler_config }}
+          PLATFORM_BOOTSTRAP_CONFIG:
+            ${{ steps.configs.outputs.platform_bootstrap_wrangler_config }}
+          PLATFORM_CONFIG: ${{ steps.configs.outputs.platform_wrangler_config }}
+          RUNTIME_CONFIG: ${{ steps.configs.outputs.runtime_wrangler_config }}
+        run: |
+          set -euo pipefail
+          unset KODY_SPLIT_DEPLOY_TAG
+          deploy() {
+            npm run deploy -- --name "$1" --config "$2" --var "APP_COMMIT_SHA:$GITHUB_SHA"
+          }
+          case "$PRODUCTION_WORKER_OPERATION" in
+            bootstrap)
+              [[ "$ORIGIN_DEPLOY_MODE" == fresh && -n "$ORIGIN_BOOTSTRAP_CONFIG" ]]
+              deploy kody-highlight packages/highlight-worker/wrangler.jsonc
+              deploy kody-push-queue packages/push-queue-worker/wrangler.jsonc
+              deploy kody-production "$ORIGIN_BOOTSTRAP_CONFIG"
+              jobs_config=packages/jobs-worker/wrangler-production.generated.json
+              node tools/ci/jobs-worker-resources.ts ensure --env production --fresh --out-config "$jobs_config"
+              node ./wrangler-env.ts d1 migrations apply JOBS_DB --remote --config "$jobs_config"
+              deploy kody-jobs "$jobs_config"
+              deploy kody-platform "$PLATFORM_BOOTSTRAP_CONFIG"
+              deploy kody-runtime "$RUNTIME_CONFIG"
+              deploy kody-platform "$PLATFORM_CONFIG"
+              deploy kody-production "$ORIGIN_CONFIG"
+              ;;
+            migrate-platform)
+              [[ "$ORIGIN_DEPLOY_MODE" == steady ]]
+              deploy kody-platform "$PLATFORM_CONFIG"
+              ;;
+            migrate-runtime)
+              [[ "$ORIGIN_DEPLOY_MODE" == steady ]]
+              deploy kody-runtime "$RUNTIME_CONFIG"
+              ;;
+            *)
+              exit 1
+              ;;
+          esac

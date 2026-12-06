@@ -2,6 +2,8 @@ import { createPasswordHash } from '@kody-internal/shared/password-hash.ts'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import { apiTokenScopes } from '#worker/api-tokens/scopes.ts'
 import { buildSecretHostApprovalUrl } from '#mcp/secrets/host-approval.ts'
+import { chromium, type Page } from 'playwright'
+import { playwrightCookiesFromHeader } from '../control-kody/browse.ts'
 import { buildSeedUserSql } from '../seed-sql.ts'
 import {
 	queryD1,
@@ -13,7 +15,6 @@ import {
 	describeFailure,
 	openRehearsalSession,
 	postJson,
-	requestOk,
 	type RehearsalSession,
 } from './kody-session.ts'
 import {
@@ -264,10 +265,60 @@ async function sessionFor(
 	)
 }
 
-async function approveSecretHost(
+export async function completePasswordSetup(input: {
+	origin: string
+	setupLink: string
+	password: string
+}) {
+	const url = new URL(input.setupLink, input.origin)
+	if (
+		url.origin !== new URL(input.origin).origin ||
+		url.pathname !== '/reset-password' ||
+		!url.searchParams.get('token')
+	) {
+		throw new Error('Expected a password setup link on the rehearsal preview.')
+	}
+	const browser = await chromium.launch()
+	try {
+		const page = await browser.newPage()
+		await page.goto(url.toString())
+		await page.getByLabel('New password').fill(input.password)
+		await page.getByRole('button', { name: 'Update password' }).click()
+		await page
+			.getByText('Password updated. You can sign in.', { exact: true })
+			.waitFor()
+	} catch {
+		throw new Error(
+			'The rehearsal password setup form did not confirm the new password.',
+		)
+	} finally {
+		await browser.close()
+	}
+}
+
+async function withSignedInPage(
+	origin: string,
+	cookieHeader: string,
+	failure: string,
+	run: (page: Page) => Promise<void>,
+) {
+	const browser = await chromium.launch()
+	try {
+		const context = await browser.newContext()
+		await context.addCookies(playwrightCookiesFromHeader(cookieHeader, origin))
+		await run(await context.newPage())
+	} catch {
+		throw new Error(failure)
+	} finally {
+		await browser.close()
+	}
+}
+
+export async function approveSecretHost(
 	session: RehearsalSession,
 	input: {
 		origin: string
+		orgSlug: string
 		name: string
 		host: string
 		packageId: string | null
@@ -276,7 +327,7 @@ async function approveSecretHost(
 	const approvalUrl = new URL(
 		buildSecretHostApprovalUrl({
 			baseUrl: input.origin,
-			orgSlug: null,
+			orgSlug: input.orgSlug,
 			name: input.name,
 			scope: input.packageId ? 'package' : 'user',
 			requestedHost: input.host,
@@ -290,75 +341,59 @@ async function approveSecretHost(
 				: null,
 		}),
 	)
-	await requestOk(session, `/account/secrets.json${approvalUrl.search}`, {
-		body: { action: 'approve' },
-	})
+	await withSignedInPage(
+		input.origin,
+		session.cookieHeader,
+		'The rehearsal secret host form did not confirm host approval.',
+		async (page) => {
+			await page.goto(approvalUrl.toString())
+			await page.locator('html[data-hydrated="true"]').waitFor()
+			const approved = page.getByRole('heading', {
+				name: 'Access allowed',
+				exact: true,
+			})
+			if (!(await approved.isVisible())) {
+				await page
+					.getByRole('button', { name: 'Allow access', exact: true })
+					.click()
+			}
+			await approved.waitFor()
+		},
+	)
 }
 
-async function connectMockIntegration(
+export async function connectMockIntegration(
 	session: RehearsalSession,
 	origins: RehearsalOrigins,
 ) {
-	const mockHost = new URL(origins.mockCloudflare).host
-	const tokenUrl = `${origins.mockCloudflare}/__mocks/rehearsal/oauth/token`
-	const redirectUri = `${origins.app}/connect/oauth`
-	const app = {
+	const url = new URL('/connect/oauth', origins.app)
+	url.search = new URLSearchParams({
 		provider: integrationName,
 		authorizeUrl: `${origins.mockCloudflare}/__mocks/rehearsal/oauth/authorize`,
-		tokenUrl,
+		tokenUrl: `${origins.mockCloudflare}/__mocks/rehearsal/oauth/token`,
 		apiBaseUrl: origins.mockCloudflare,
 		flow: 'confidential',
-		clientId: 'rehearsal-client',
-		scopeSeparator: ' ',
-	}
-	await requestOk(session, '/account/secrets.json', {
-		body: {
-			action: 'save_oauth_app',
-			...app,
-			clientSecret: 'rehearsal-client-secret',
+		scopes: 'rehearsal.read',
+		allowedHosts: new URL(origins.mockCloudflare).hostname,
+	}).toString()
+	await withSignedInPage(
+		origins.app,
+		session.cookieHeader,
+		'The rehearsal mock OAuth flow did not confirm the connection.',
+		async (page) => {
+			await page.goto(url.toString())
+			await page.locator('html[data-hydrated="true"]').waitFor()
+			await page.locator('input[name="oauthClientId"]').fill('rehearsal-client')
+			await page
+				.locator('input[name="oauthClientSecret"]')
+				.fill('rehearsal-client-secret')
+			await page.getByRole('button', { name: 'Save and continue' }).click()
+			await page
+				.getByRole('button', { name: `Continue to ${integrationName}` })
+				.click()
+			await page.getByText("You're connected.", { exact: true }).waitFor()
 		},
-	})
-	const exchange = readRecord(
-		await requestOk(session, '/account/secrets.json', {
-			body: {
-				action: 'oauth_exchange',
-				tokenUrl,
-				params: new URLSearchParams({
-					grant_type: 'authorization_code',
-					client_id: app.clientId,
-					code: `rehearsal-code-${crypto.randomUUID()}`,
-					redirect_uri: redirectUri,
-				}).toString(),
-				flow: app.flow,
-				provider: integrationName,
-				allowedHosts: [mockHost],
-			},
-		}),
-		'oauth_exchange',
 	)
-	if (typeof exchange.access_token !== 'string') {
-		throw new Error(
-			`oauth_exchange returned no access_token: ${JSON.stringify(exchange)}`,
-		)
-	}
-	const connected = readRecord(
-		await requestOk(session, '/account/secrets.json', {
-			body: {
-				action: 'connect_oauth',
-				...app,
-				callbackUrl: `${redirectUri}?code=rehearsal&state=rehearsal`,
-				scopes: ['rehearsal.read'],
-				allowedHosts: [mockHost],
-				tokenPayload: exchange,
-			},
-		}),
-		'connect_oauth',
-	)
-	if (connected.accessTokenSaved !== true) {
-		throw new Error(
-			`connect_oauth did not save an access token: ${JSON.stringify(connected)}`,
-		)
-	}
 }
 
 async function mintTokens(
@@ -411,6 +446,7 @@ async function seedPersonData(
 	})
 	await approveSecretHost(session, {
 		origin: input.origins.app,
+		orgSlug: user.username,
 		name: userSecretName,
 		host: mockHost,
 		packageId: null,
@@ -441,6 +477,7 @@ async function seedPersonData(
 	)
 	await approveSecretHost(session, {
 		origin: input.origins.app,
+		orgSlug: user.username,
 		name: packageSecretName,
 		host: mockHost,
 		packageId,
@@ -670,22 +707,15 @@ export async function seedRehearsal(
 			'carol',
 			readStringAt(created, ['createdUser', 'stableUserId'], 'adminUserCreate'),
 		)
-		const setupToken = new URL(
-			readStringAt(created, ['createdUser', 'setupLink'], 'adminUserCreate'),
-		).searchParams.get('token')
-		if (!setupToken) {
-			throw new Error('adminUserCreate setupLink has no token parameter.')
-		}
-		const confirmed = await postJson(
-			`${input.origins.app}/password-reset/confirm`,
-			{
-				token: setupToken,
-				password: passwords.get('carol'),
-			},
-		)
-		if (confirmed.status >= 300) {
-			throw new Error(describeFailure('/password-reset/confirm', confirmed))
-		}
+		await completePasswordSetup({
+			origin: input.origins.app,
+			setupLink: readStringAt(
+				created,
+				['createdUser', 'setupLink'],
+				'adminUserCreate',
+			),
+			password: passwords.get('carol') ?? '',
+		})
 
 		log('Creating dave through /auth signup + adminUserVerify...')
 		const dave = rehearsalUser('dave')

@@ -1,4 +1,5 @@
 import { runSessionAnalyticsMaintenance } from '#worker/session-analytics/weekly.ts'
+import { runDataBackfillTick } from './data-backfills.ts'
 import { pruneExpiredGuestAccounts } from '#worker/guest/guest-account-purge.ts'
 import { checkAppDbStorageAndAlert } from '#worker/app-db-storage-alert.ts'
 import { checkD1ReplicaReadsAndAlert } from '#worker/d1-replica-read-alert.ts'
@@ -132,6 +133,8 @@ export async function runScheduledLane(input: {
 			return backfillCommunityListingsBehindPublished({
 				env: input.env,
 			})
+		case 'data_backfills':
+			return runDataBackfillTick(input.env.APP_DB)
 		case 'd1_storage_reconciliation':
 			return reconcileD1StorageBytes({
 				db: input.env.APP_DB,

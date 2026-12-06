@@ -145,6 +145,12 @@ export const accountOperatorOwnedD1Surfaces = [
 			'Platform single-flight leases for scheduled lanes (one short-lived row per lane; no user data).',
 	},
 	{
+		table: 'data_backfill_progress',
+		surface: 'data_backfill_progress',
+		reason:
+			'Platform-owned rollout checkpoints. Backfill cursors must not contain user data.',
+	},
+	{
 		table: 'repo_session_storage_bucket_cursor',
 		surface: 'repo_session_storage_bucket_cursor',
 		reason:

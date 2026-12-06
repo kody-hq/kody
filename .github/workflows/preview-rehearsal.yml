@@ -152,6 +152,10 @@ jobs:
       - name: 📥 Install Dependencies
         run: npm ci
 
+      - name: 🌐 Install Chromium for password setup
+        if: inputs.action == 'seed'
+        run: npm run test:e2e:ensure
+
       - name: 📸 Snapshot (Kody JSON APIs, then D1 counts + bookmarks)
         if: inputs.action == 'snapshot'
         run: |

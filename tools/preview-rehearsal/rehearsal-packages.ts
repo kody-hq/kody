@@ -36,6 +36,12 @@ export function personalPackageFiles(input: {
 		kody: {
 			description:
 				'Rehearsal package with an app, jobs, a webhook, and a package secret',
+			credentials: {
+				[packageSecretName]: {
+					description:
+						'Package-scoped key sent to the rehearsal echo provider to verify it still decrypts.',
+				},
+			},
 			app: { entry: './app/router.ts' },
 			jobs: {
 				'daily-digest': {
