@@ -3,10 +3,14 @@ import { beforeEach, expect, test, vi } from 'vitest'
 import {
 	insertSavedPackage,
 	resolveSavedPackageRef,
+	getSavedPackageWithCommunityProvenanceById,
 } from '#worker/package-registry/repo.ts'
+import { resolvePackageForkSource } from '#worker/community/package-fork-source.ts'
+import { getCommunityListingById } from '#worker/community/repo.ts'
 import {
 	readPackageOwnerRedirect,
 	restorePackageOwnerRedirect,
+	resolveCommunityPackageUrl,
 } from '#worker/community/package-url.ts'
 import { narrowOrgTransferSnapshotToPackages } from '#worker/package-transfer/narrow.ts'
 import {
@@ -330,6 +334,69 @@ test('package transfer apply keeps the id, forwards the old name, and leaves sec
 	expect(
 		await readPackageOwnerRedirect({ db, userId: src, slug: 'alpha' }),
 	).toEqual(ended)
+})
+
+test('moving a listed package preserves fork lineage and resolves the former name for forks', async () => {
+	const { db, sqlite } = await seed()
+	sqlite
+		.prepare(
+			`INSERT INTO community_listings (id, owner_user_id, package_id, source_id, kody_id, name, description, license, pinned_commit, created_at, updated_at, published_at)
+		 VALUES ('listing-alpha', ?, ?, 'src-alpha', 'alpha', '@bradhave/alpha', '', 'MIT', 'commit-1', ?, ?, ?)`,
+		)
+		.run(src, pkgA, now, now, now)
+	sqlite
+		.prepare(
+			`INSERT INTO community_forks (id, listing_id, forker_user_id, origin_commit, forked_package_id, forked_source_id, target_kody_id)
+		 VALUES ('fork-beta', 'listing-alpha', ?, 'commit-1', ?, 'src-beta', 'beta')`,
+		)
+		.run(src, pkgB)
+	expect(
+		await transferPackages({
+			db,
+			from: src,
+			to: dst,
+			packageIds: [pkgA],
+			mode: 'apply',
+		}),
+	).toMatchObject({ outcome: 'applied' })
+	expect(
+		await getCommunityListingById(db, {
+			listingId: 'listing-alpha',
+			includeDelisted: false,
+		}),
+	).toMatchObject({
+		ownerUserId: dst,
+		name: '@haveman/alpha',
+		sourceId: 'src-alpha',
+		pinnedCommit: 'commit-1',
+	})
+	expect(
+		await getSavedPackageWithCommunityProvenanceById(db, {
+			userId: src,
+			packageId: pkgB,
+		}),
+	).toMatchObject({
+		sourceListingId: 'listing-alpha',
+		listingName: '@haveman/alpha',
+		originCommit: 'commit-1',
+	})
+	expect(
+		await resolveCommunityPackageUrl({
+			db,
+			username: 'bradhave',
+			kodyId: 'alpha',
+		}),
+	).toMatchObject({
+		kind: 'redirect',
+		username: 'haveman',
+		listingId: 'listing-alpha',
+	})
+	expect(
+		await resolvePackageForkSource({ APP_DB: db } as Env, {
+			ownerHandle: 'bradhave',
+			kodyId: 'alpha',
+		}),
+	).toEqual({ ownerId: dst, packageId: pkgA })
 })
 
 test('moving a package back restores its name and drops the redirect', async () => {
