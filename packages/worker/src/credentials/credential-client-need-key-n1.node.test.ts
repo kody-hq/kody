@@ -295,13 +295,13 @@ test('credential open on a fallback execution context recovers an ended Worker r
 		if (isMcpServerSettingsListLookup(sql)) fallbackStarted.resolve()
 		if (!isPersonalOrgUserLookup(sql) || reachedPersonalRead) return statement
 		reachedPersonalRead = true
-		return {
-			...statement,
-			bind: (...args: Array<unknown>) => ({
-				...statement.bind(...args),
-				first: () => stopped.promise,
-			}),
-		}
+		const bind = statement.bind.bind(statement)
+		vi.spyOn(statement, 'bind').mockImplementation((...args) => {
+			const bound = bind(...args)
+			vi.spyOn(bound, 'first').mockImplementation(() => stopped.promise)
+			return bound
+		})
+		return statement
 	})
 	const initial = expect(
 		loadPersonalOrgIdForPerson(db, actor.userId, primaryRequest),
