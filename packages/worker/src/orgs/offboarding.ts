@@ -93,6 +93,7 @@ export async function revokeOAuthGrantsForOrg(input: {
 	helpers: OAuthGrantHelpers
 	memberUserId: string
 	orgId: OwnerId
+	appDb?: D1Database
 }): Promise<number> {
 	const grants = await listUserOAuthGrants(input.helpers, input.memberUserId)
 	const matches = grants.filter(
@@ -100,7 +101,12 @@ export async function revokeOAuthGrantsForOrg(input: {
 	)
 	let revoked = 0
 	for (const grant of matches) {
-		await revokeOAuthGrant(input.helpers, grant.id, input.memberUserId)
+		await revokeOAuthGrant(
+			input.helpers,
+			grant.id,
+			input.memberUserId,
+			input.appDb,
+		)
 		revoked += 1
 	}
 	return revoked
@@ -352,6 +358,7 @@ async function revokeOrgBoundCredentials(input: {
 			helpers: input.oauthHelpers,
 			memberUserId: input.memberUserId,
 			orgId: input.orgId,
+			appDb: input.appDb,
 		})
 	}
 

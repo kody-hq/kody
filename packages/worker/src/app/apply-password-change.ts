@@ -75,6 +75,7 @@ export async function applyPasswordChange(
 			await revokeAllOAuthGrantsForUser({
 				helpers,
 				userId: input.stableUserId,
+				db: input.d1,
 			})
 			await deleteMcpEventSubscriptionsForUser({
 				db: input.d1,

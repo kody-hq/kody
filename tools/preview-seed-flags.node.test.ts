@@ -25,6 +25,13 @@ test('preview seed flags skip a label whose key is not allowlisted yet', () => {
 	)
 })
 
+test('preview seed opts into MCP Tasks only with its label', () => {
+	expect(previewSeedFlagKeysFromLabels([])).not.toContain('mcp-tasks')
+	expect(previewSeedFlagKeysFromLabels(['preview-flag:mcp-tasks'])).toEqual([
+		'mcp-tasks',
+	])
+})
+
 test('preview seed installs first-party packages only with its label', () => {
 	expect(
 		previewSeedFirstPartyPackagesFromLabels([

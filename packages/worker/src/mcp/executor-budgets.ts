@@ -14,6 +14,8 @@ export const defaultExecutorTimeoutMs = 90_000
  */
 export const backgroundExecutorTimeoutMs = 5 * 60_000
 
+export const mcpTaskWorkflowTimeoutSeconds = 6 * 60
+
 const backgroundDeliveryRunSurfaces = ['subscription', 'webhook'] as const
 
 /** Webhook records cover both sync and background deliveries. */

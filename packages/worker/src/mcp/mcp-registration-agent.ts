@@ -8,6 +8,7 @@ import type {
 import type { z } from 'zod'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import type { McpToolCallExtra } from './progress.ts'
+import type { StartExecuteTask } from './tasks/register-mcp-tasks.ts'
 
 /**
  * Tool icon metadata (protocol revision 2025-11-25, SEP-973). Advertised by
@@ -101,4 +102,5 @@ export type McpRegistrationAgent = {
 	 * after its follow response so the outcome is recorded.
 	 */
 	detachedWorkLimitMs?: number
+	startExecuteTask?: StartExecuteTask
 }

@@ -151,7 +151,7 @@ export async function revokeConnectedMcpAgent(input: {
 	userId: OwnerId
 	clientId: string
 	orgId?: OwnerId
-	env?: UserMeterEnv
+	env?: UserMeterEnv & { APP_DB?: D1Database }
 }): Promise<
 	| { revoked: number; clientRemains: boolean }
 	| { error: 'not_found'; clientRemains: boolean }
@@ -166,7 +166,12 @@ export async function revokeConnectedMcpAgent(input: {
 		return { error: 'not_found', clientRemains: clientGrants.length > 0 }
 	}
 	for (const grant of grants) {
-		await revokeOAuthGrant(input.helpers, grant.id, input.userId)
+		await revokeOAuthGrant(
+			input.helpers,
+			grant.id,
+			input.userId,
+			input.env?.APP_DB,
+		)
 	}
 	const clientRemains = clientGrants.length > grants.length
 	if (clientRemains) return { revoked: grants.length, clientRemains }

@@ -772,6 +772,7 @@ export async function finishRunRecord(input: {
 	 * subscribers, e.g. a durable workflow step attempt the engine retries.
 	 */
 	skipErrorSubscriptions?: boolean
+	onlyIfRunning?: boolean
 }): Promise<boolean> {
 	const handle = input.handle
 	if (!handle) return false
@@ -822,6 +823,7 @@ export async function finishRunRecord(input: {
 					}).finishRun({
 						run,
 						logs: normalizeLogs(input.logs),
+						...(input.onlyIfRunning && { onlyIfRunning: true }),
 					}),
 			)
 			// Scheduled late finishes may be fenced (`wrote: false`); do not
@@ -2015,6 +2017,39 @@ export async function findCompetingPackagePublishes(input: {
 				env: input.env,
 				userId: input.userId,
 			}).findCompetingPackagePublishes(input.scope),
+	)
+}
+
+export async function reserveMcpTaskWorkflowSlot(input: {
+	env: Env
+	userId: OwnerId
+	id: string
+	expiresAt: number
+}) {
+	return await withDeadline(
+		{
+			label: 'run_log.reserve_mcp_task_workflow_slot',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			runLogRpc(input).reserveMcpTaskWorkflowSlot({
+				id: input.id,
+				expiresAt: input.expiresAt,
+			}),
+	)
+}
+
+export async function releaseMcpTaskWorkflowSlot(input: {
+	env: Pick<Env, 'RUN_LOG'>
+	userId: OwnerId
+	id: string
+}) {
+	await withDeadline(
+		{
+			label: 'run_log.release_mcp_task_workflow_slot',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() => runLogRpc(input).releaseMcpTaskWorkflowSlot({ id: input.id }),
 	)
 }
 

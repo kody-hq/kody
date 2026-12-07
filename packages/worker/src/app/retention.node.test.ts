@@ -33,6 +33,12 @@ function createRetentionDb() {
 	sqlite.exec('PRAGMA foreign_keys = ON')
 	sqlite.exec(
 		readFileSync(
+			new URL('../../migrations/0381-mcp-tasks.sql', import.meta.url),
+			'utf8',
+		),
+	)
+	sqlite.exec(
+		readFileSync(
 			new URL('../../migrations/0354-client-installs.sql', import.meta.url),
 			'utf8',
 		),
