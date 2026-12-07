@@ -16693,6 +16693,150 @@ export const capabilityManifest = {
 					"outputTypeDefinition": "type AdminCredentialNeedsBackfillOutput = {\n\ttotalScanned: number\n\talreadyStored: number\n\ttotalLegacy: number\n\tbackfillable: number\n\tnoSnapshot: number\n\twritten: number\n\tfailed: number\n\tnextCursor: string | null\n}"
 				},
 				{
+					"name": "adminCredentialNeedsBackfillIdentify",
+					"domain": "admin",
+					"description": "Site-admin-only, read-only identification of retained package versions missing a stored credential-needs closure. Follow nextCursor until null, even on pages with no matches. Returns private package and org IDs for operational review. Do not share the result publicly. Does not write closures or recover snapshots into storage.",
+					"keywords": [
+						"admin",
+						"credential needs",
+						"closure",
+						"backfill",
+						"packages"
+					],
+					"readOnly": true,
+					"idempotent": true,
+					"destructive": false,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"requiredRole": "admin",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"cursor": {
+								"description": "Opaque nextCursor from this capability.",
+								"type": "string",
+								"minLength": 1,
+								"maxLength": 1024
+							},
+							"limit": {
+								"description": "Maximum versions scanned per page. Defaults to 5.",
+								"type": "integer",
+								"minimum": 1,
+								"maximum": 10
+							}
+						},
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"totalScanned": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							},
+							"versions": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"packageId": {
+											"type": "string"
+										},
+										"ownerOrgId": {
+											"type": "string"
+										},
+										"commit": {
+											"type": "string"
+										},
+										"version": {
+											"description": "Version when present in the stored manifest or the matching active listing.",
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"reason": {
+											"type": "string",
+											"enum": [
+												"no_snapshot",
+												"unrecoverable_dependency_closure",
+												"conflicting_declarations",
+												"backfillable",
+												"other"
+											]
+										},
+										"errorClass": {
+											"description": "Sanitized error class for other failures.",
+											"type": "string"
+										},
+										"currentPublished": {
+											"type": "boolean"
+										},
+										"serving": {
+											"type": "boolean",
+											"description": "Serving pointer, falling back to the published pointer when unset."
+										},
+										"held": {
+											"type": "boolean"
+										},
+										"retainedArtifactOnly": {
+											"type": "boolean",
+											"description": "Retained artifact exists and no current, serving or held pointer references the commit."
+										},
+										"explicitPin": {
+											"type": "boolean",
+											"description": "An active community listing or another package’s retained bundle artifact pins this exact source and commit."
+										},
+										"communityListingPin": {
+											"type": "boolean"
+										},
+										"pinningArtifactCount": {
+											"type": "integer",
+											"minimum": 0,
+											"maximum": 9007199254740991,
+											"description": "Distinct retained artifacts from other live packages with this exact dependency pin, including transitive pins."
+										}
+									},
+									"required": [
+										"packageId",
+										"ownerOrgId",
+										"commit",
+										"version",
+										"reason",
+										"currentPublished",
+										"serving",
+										"held",
+										"retainedArtifactOnly",
+										"explicitPin",
+										"communityListingPin",
+										"pinningArtifactCount"
+									],
+									"additionalProperties": false
+								}
+							},
+							"nextCursor": {
+								"type": [
+									"string",
+									"null"
+								]
+							}
+						},
+						"required": [
+							"totalScanned",
+							"versions",
+							"nextCursor"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type AdminCredentialNeedsBackfillIdentifyInput = {\n\t/** Opaque nextCursor from this capability. */\n\tcursor?: string\n\t/** Maximum versions scanned per page. Defaults to 5. */\n\tlimit?: number\n}",
+					"outputTypeDefinition": "type AdminCredentialNeedsBackfillIdentifyOutput = {\n\ttotalScanned: number\n\tversions: Array<{\n\tpackageId: string\n\townerOrgId: string\n\tcommit: string\n\t/** Version when present in the stored manifest or the matching active listing. */\n\tversion: string | null\n\treason: \"no_snapshot\" | \"unrecoverable_dependency_closure\" | \"conflicting_declarations\" | \"backfillable\" | \"other\"\n\t/** Sanitized error class for other failures. */\n\terrorClass?: string\n\tcurrentPublished: boolean\n\t/** Serving pointer, falling back to the published pointer when unset. */\n\tserving: boolean\n\theld: boolean\n\t/** Retained artifact exists and no current, serving or held pointer references the commit. */\n\tretainedArtifactOnly: boolean\n\t/** An active community listing or another package’s retained bundle artifact pins this exact source and commit. */\n\texplicitPin: boolean\n\tcommunityListingPin: boolean\n\t/** Distinct retained artifacts from other live packages with this exact dependency pin, including transitive pins. */\n\tpinningArtifactCount: number\n}>\n\tnextCursor: string | null\n}"
+				},
+				{
 					"name": "adminPublishedCommitRefRepair",
 					"domain": "admin",
 					"description": "Repair published_commit unreachable from Artifacts refs. Back up rows, refs and sessions to KV; fast-forward the default branch from its tip using the published source snapshot, verify it, repoint affected sessions, advance published_commit and rebuild. No force-push or delete. Missing snapshot is unrecoverable. dryRun defaults true; apply requires packageIds. Page one call at a time until nextCursor is null.",

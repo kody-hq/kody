@@ -30,6 +30,8 @@ export type PublishedEntityManifest = {
 	recoveredFiles?: Record<string, string>
 }
 
+export class PublishedSourceUnavailableError extends McpCallerError {}
+
 function freezeFiles(files: Record<string, string>) {
 	return Object.freeze({ ...files }) as Record<string, string>
 }
@@ -64,7 +66,7 @@ async function describeMissingPublishedSnapshot(input: {
 	}
 	// Keep Artifacts remotes/hosts out of the caller-facing message; attach
 	// the recovery cause for logs/Sentry without leaking it into Open API.
-	return new McpCallerError(
+	return new PublishedSourceUnavailableError(
 		`Published snapshot for ${packageLabel} at commit "${input.publishedCommit}" is missing and could not be recovered from the artifact repo. Republish the package to restore it.`,
 		input.cause !== undefined ? { cause: input.cause } : undefined,
 	)
@@ -135,7 +137,7 @@ async function loadManifestSnapshotFromArtifacts(input: {
 	const files = await loadSourceSnapshotFromArtifacts(input)
 	const content = files[input.source.manifest_path]
 	if (!content) {
-		throw new McpCallerError(
+		throw new PublishedSourceUnavailableError(
 			`Published manifest for source "${input.source.id}" at path "${input.source.manifest_path}" was not found. Republish the package to restore it.`,
 		)
 	}

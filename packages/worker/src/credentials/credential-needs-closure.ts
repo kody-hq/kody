@@ -20,7 +20,10 @@ import {
 	listEntitySourcesByIds,
 } from '#worker/repo/entity-sources.ts'
 import { normalizeRepoWorkspacePath } from '#worker/repo/manifest.ts'
-import { loadPublishedEntityManifest } from '#worker/repo/published-source.ts'
+import {
+	loadPublishedEntityManifest,
+	PublishedSourceUnavailableError,
+} from '#worker/repo/published-source.ts'
 import { servingCommitForSource } from '#worker/repo/serving-commit.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
 import { isPackageCredentialSuppliersEnabled } from './credential-suppliers-flag.ts'
@@ -139,6 +142,13 @@ export async function loadPublishedCredentialNeeds(input: {
 		readOnly: input.persistRecoveredSnapshots === false ? true : input.readOnly,
 	}).catch((error: unknown) => {
 		if (stored) return { manifest: null, recoveredFiles: undefined }
+		if (
+			input.persistRecoveredSnapshots === false &&
+			error instanceof PublishedSourceUnavailableError
+		)
+			throw new UnrecoverableDependencyClosureError(
+				'Published credential needs dependency source is unavailable.',
+			)
 		throw error
 	})
 	if (stored) {
@@ -152,6 +162,10 @@ export async function loadPublishedCredentialNeeds(input: {
 			left.key.localeCompare(right.key),
 		)
 	}
+	if (!manifest && input.persistRecoveredSnapshots === false)
+		throw new UnrecoverableDependencyClosureError(
+			'Published credential needs manifest is unavailable.',
+		)
 	if (!manifest)
 		throw new Error('Published credential needs manifest is unavailable.')
 	const snapshot = await readPublishedSourceSnapshot({
@@ -163,7 +177,11 @@ export async function loadPublishedCredentialNeeds(input: {
 		snapshot?.files ??
 		(input.persistRecoveredSnapshots === false ? recoveredFiles : undefined)
 	if (!files) {
-		if (input.readOnly || input.persistRecoveredSnapshots === false)
+		if (input.persistRecoveredSnapshots === false)
+			throw new UnrecoverableDependencyClosureError(
+				'Published credential needs source snapshot is unavailable.',
+			)
+		if (input.readOnly)
 			throw new Error(
 				'Published credential needs source snapshot is unavailable.',
 			)
@@ -184,6 +202,8 @@ export async function loadPublishedCredentialNeeds(input: {
 	})
 	return needs
 }
+
+export class UnrecoverableDependencyClosureError extends Error {}
 
 /**
  * Each statically imported package's current closure, which is what the

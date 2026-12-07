@@ -25,6 +25,7 @@ import { adminRecapRollupReportCapability } from './admin-recap-rollup-report.ts
 import { adminOrgResourceTransferCapability } from './admin-org-resource-transfer.ts'
 import { adminPackageTransferCapability } from './admin-package-transfer.ts'
 import { adminCredentialTransferCapability } from './admin-credential-transfer.ts'
+import { adminCredentialNeedsBackfillIdentifyCapability } from './admin-credential-needs-backfill-identify.ts'
 import { adminCredentialNeedsBackfillCapability } from './admin-credential-needs-backfill.ts'
 import { adminStaleCredentialMappingsCleanupCapability } from './admin-stale-credential-mappings-cleanup.ts'
 import { adminOrgTransferApplyStatusCapability } from './admin-org-transfer-apply-status.ts'
@@ -277,6 +278,7 @@ export const adminDomain = defineDomain({
 		adminListedPackageCredentialUseDetailCapability,
 		adminPublishedSourceSnapshotBackfillCapability,
 		adminCredentialNeedsBackfillCapability,
+		adminCredentialNeedsBackfillIdentifyCapability,
 		adminPublishedCommitRefRepairCapability,
 		adminProtectedMainMigrateCapability,
 		adminCredentialInventoryScanCapability,
