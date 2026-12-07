@@ -17,11 +17,11 @@ import {
 	CredentialRequestRefusedError,
 } from './credential-request.ts'
 
-export const httpSignatureSchemes = ['draft-cavage'] as const
-export type HttpSignatureScheme = (typeof httpSignatureSchemes)[number]
-export const httpSignatureProfiles = ['oracle', 'generic'] as const
-export type HttpSignatureProfile = (typeof httpSignatureProfiles)[number]
-export type HttpSignaturePlacement = 'authorization' | 'signature'
+const httpSignatureSchemes = ['draft-cavage'] as const
+type HttpSignatureScheme = (typeof httpSignatureSchemes)[number]
+const httpSignatureProfiles = ['oracle', 'generic'] as const
+type HttpSignatureProfile = (typeof httpSignatureProfiles)[number]
+type HttpSignaturePlacement = 'authorization' | 'signature'
 
 export type HttpSignatureOperation = {
 	type: 'http-signature'
@@ -64,7 +64,7 @@ export type PreparedHttpSignature = {
 	addedHeaders: Record<string, string>
 }
 
-export const maxSignedBodyBytes = 5 * 1024 * 1024
+const maxSignedBodyBytes = 5 * 1024 * 1024
 const maxRawMessageBytes = 64 * 1024
 const tokenPattern = /^[!#$%&'*+.^_`|~0-9a-z-]+$/
 const methodPattern = /^[A-Za-z]+$/
@@ -279,7 +279,7 @@ export async function prepareHttpSignature(
 }
 
 /** The headers to add to the request: the signature and any Kody computed. */
-export function httpSignatureHeaders(
+function httpSignatureHeaders(
 	prepared: PreparedHttpSignature,
 	signature: string,
 ): Record<string, string> {

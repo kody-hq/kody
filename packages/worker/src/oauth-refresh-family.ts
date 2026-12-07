@@ -39,7 +39,7 @@ const refreshFamilySnapshotKeyPrefix =
 const refreshFamilyReplayKeyPrefix =
 	'derived-cache:v1:mcp-oauth-refresh-replay:'
 
-export type RefreshFamilyActionKind =
+type RefreshFamilyActionKind =
 	| 'return-snapshot'
 	| 'return-replay'
 	| 'pass-through'

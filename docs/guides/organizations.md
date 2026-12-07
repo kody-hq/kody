@@ -280,15 +280,21 @@ membership.
 
 Call `billingCheckoutLink({ org: 'acme', interval: 'year' })` or
 `kody billing checkout-link --org acme --interval year`. Send the URL to the
-person; they sign in and pay on Stripe. Requires `billing:write` on the
-connected org and cannot run from an app or job. After `orgCreate`, bind the
-connection with `kody org use <slug>` or pass `--org <slug>`.
+person; they sign in, confirm, and pay on Stripe. The
+[checkout-link capability](../../packages/worker/src/mcp/capabilities/account/billing-checkout-link.ts)
+requires `billing:write` on the connected org and rejects app and job calls.
+After `orgCreate`, bind the connection with `kody org use <slug>` or pass
+`--org <slug>`.
 
-The interval defaults to `month`. A link holds no payment session, does not
-expire, and rechecks billing access on open. Pass along `ok: false` and its
-reason; only Pro is sold. To use a promo code, enter it on the organization's
-billing page before starting checkout. Legacy link requests with a code return a
-usable link and a `note` that the code was left out.
+The interval defaults to `month`. The URL has no expiry or Stripe session ID.
+The
+[checkout-link tests](../../packages/worker/src/billing/checkout-link.node.test.ts)
+cover checking the signed-in person's billing access when opening and confirming
+the link. For an org with a Stripe customer, confirmation checks for an existing
+Kody subscription before creating a session. Pass along `ok: false` and its
+reason; the link is for Pro only. To use a promo code, enter it on the
+organization's billing page. Eligible link requests that include a code return a
+normal link and a `note` that the code was left out.
 
 ### An org that already has a paid plan
 

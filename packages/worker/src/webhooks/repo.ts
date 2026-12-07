@@ -245,45 +245,6 @@ export function buildSetWebhookEndpointHmacSecretStatement(input: {
 		.bind(input.hmacSecretEncrypted, input.userId, input.endpointId)
 }
 
-/** Persist package-owned HMAC without rotating the URL secret. */
-export async function setWebhookEndpointHmacSecret(input: {
-	db: D1Database
-	userId: string
-	endpointId: string
-	hmacSecretEncrypted: string
-	/** When replacing, keep the outgoing ciphertext live for the grace window. */
-	previousHmacSecretEncrypted?: string | null
-	previousHmacSecretExpiresAt?: string | null
-}): Promise<WebhookEndpointRecord | null> {
-	const writePrevious = input.previousHmacSecretEncrypted !== undefined
-	const result = writePrevious
-		? await input.db
-				.prepare(
-					`UPDATE webhook_endpoints
-					SET hmac_secret_encrypted = ?,
-						previous_hmac_secret_name = NULL,
-						previous_hmac_credential_id = NULL,
-						previous_hmac_secret_encrypted = ?,
-						previous_hmac_secret_expires_at = ?
-					WHERE user_id = ? AND id = ?${andLiveDeletedAtSql()}`,
-				)
-				.bind(
-					input.hmacSecretEncrypted,
-					input.previousHmacSecretEncrypted ?? null,
-					input.previousHmacSecretExpiresAt ?? null,
-					input.userId,
-					input.endpointId,
-				)
-				.run()
-		: await buildSetWebhookEndpointHmacSecretStatement(input).run()
-	if ((result.meta.changes ?? 0) === 0) return null
-	return getWebhookEndpointByIdForUser({
-		db: input.db,
-		userId: input.userId,
-		endpointId: input.endpointId,
-	})
-}
-
 /**
  * Persist last-seen declared signing identity / snapshot and optional
  * previous_* grace columns. Does not touch apply's hmac_secret_encrypted.

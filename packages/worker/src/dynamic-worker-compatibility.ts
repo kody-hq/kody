@@ -7,9 +7,9 @@
  * report a disconnected request instead of being cancelled silently.
  * Permanent: stored data or clients from before this change still exist.
  */
-export const dynamicWorkerCompatibilityDate = '2026-04-16'
+const dynamicWorkerCompatibilityDate = '2026-04-16'
 
-export const dynamicWorkerCompatibilityFlags = [
+const dynamicWorkerCompatibilityFlags = [
 	'nodejs_compat',
 	'global_fetch_strictly_public',
 	'enhanced_error_serialization',

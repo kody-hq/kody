@@ -5,8 +5,6 @@ import {
 	type DeadLetterMessageStatus,
 } from './dead-letter-message-state.ts'
 
-export type { DeadLetterMessageStatus } from './dead-letter-message-state.ts'
-
 const replayGuard = sqlSourcesOf(deadLetterMessageState, 'CLAIM_REPLAY', [
 	'parked',
 ])

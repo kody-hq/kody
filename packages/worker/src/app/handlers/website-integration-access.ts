@@ -144,7 +144,7 @@ export async function requireWebsiteOauthAppConnectAccess(input: {
  * `secret:create` or `integration:create`, which Members hold unless an Owner
  * turned "Members can create credentials" off. Personal-org owners always pass.
  */
-export async function requireWebsiteCreatePermission(input: {
+async function requireWebsiteCreatePermission(input: {
 	env: Env
 	user: WebsiteUser
 	permission: MemberCreationPermission

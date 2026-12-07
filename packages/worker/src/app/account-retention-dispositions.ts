@@ -22,6 +22,11 @@ export const accountRetentionDispositions: ReadonlyArray<AccountRetentionDisposi
 			kind: 'scheduled_policy',
 		},
 		{ table: 'credential_attribution_log', kind: 'scheduled_policy' },
+		{
+			table: 'credential_attribution_callers',
+			kind: 'alternate_cleanup',
+			reason: 'Cascades when credential attribution rollups are pruned.',
+		},
 		{ table: 'usage_attribution_daily', kind: 'scheduled_policy' },
 		{ table: 'durable_object_duration_daily', kind: 'scheduled_policy' },
 		{
@@ -123,9 +128,3 @@ export const accountRetentionDispositions: ReadonlyArray<AccountRetentionDisposi
 				'Per-month debit progress keeps hourly debits idempotent; removed only by account deletion.',
 		},
 	] as const
-
-export function getAccountRetentionDispositionCoverage(): Set<string> {
-	return new Set(
-		accountRetentionDispositions.map((disposition) => disposition.table),
-	)
-}

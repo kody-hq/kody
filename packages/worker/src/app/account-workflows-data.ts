@@ -18,11 +18,11 @@ type AuthenticatedUser = NonNullable<
 	Awaited<ReturnType<typeof readAuthenticatedAppUser>>
 >
 
-export type AccountWorkflowSourceType = 'package' | 'inline'
+type AccountWorkflowSourceType = 'package' | 'inline'
 
 export type AccountWorkflowRunStatus = WorkflowRunStatus
 
-export type AccountWorkflowListItem = {
+type AccountWorkflowListItem = {
 	id: string
 	sourceType: AccountWorkflowSourceType
 	packageId: string | null

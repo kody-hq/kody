@@ -16,7 +16,7 @@
  * code, so a fetch written inside them (a browser script string) is skipped.
  */
 
-export const fetchBodySecretResolutionWarningLead =
+const fetchBodySecretResolutionWarningLead =
 	'WARNING: Kody could not verify that x-kody-secret-resolution opts this fetch out of body resolution. By default, the gateway fills {{secret:name}} anywhere in the body, so text this package did not write can fail with Secret "name" was not found, or a saved secret can be sent to a host the credential allows. Set x-kody-secret-resolution: headers-only where the check can read it, such as after the last spread in a headers object literal (headers still resolve). This does not block publish.'
 
 const secretResolutionHeaderName = 'x-kody-secret-resolution'

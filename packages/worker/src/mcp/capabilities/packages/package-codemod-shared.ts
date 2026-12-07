@@ -8,7 +8,7 @@ import {
 	type PackageCodemodRunMode,
 } from '#worker/package-codemods/engine.ts'
 
-export const packageCodemodItemStatusSchema = z.enum([
+const packageCodemodItemStatusSchema = z.enum([
 	'detected',
 	'clean',
 	'dry_run_ok',
@@ -24,19 +24,19 @@ export const packageCodemodItemStatusSchema = z.enum([
 	'failed',
 ])
 
-export const packageCodemodRunModeSchema = z.enum([
+const packageCodemodRunModeSchema = z.enum([
 	'scan',
 	'dry-run',
 	'apply',
 	'revert',
 ])
 
-export const packageCodemodFindingSchema = z.object({
+const packageCodemodFindingSchema = z.object({
 	path: z.string().nullable(),
 	message: z.string(),
 })
 
-export const packageCodemodRunItemSchema = z.object({
+const packageCodemodRunItemSchema = z.object({
 	itemId: z.string(),
 	userId: z.string(),
 	packageId: z.string(),
@@ -93,7 +93,7 @@ export const packageCodemodStepResultSchema = z.object({
 		),
 })
 
-export const packageCodemodStepInputSchema = z.object({
+const packageCodemodStepInputSchema = z.object({
 	codemodId: z.string().min(1).describe('Registered package codemod id.'),
 	packageIds: z
 		.array(z.string().min(1))
@@ -122,7 +122,7 @@ export const packageCodemodStepInputSchema = z.object({
 		),
 })
 
-export const packageCodemodRevertInputSchema = z.object({
+const packageCodemodRevertInputSchema = z.object({
 	revertOfRunId: z
 		.string()
 		.min(1)
@@ -150,7 +150,7 @@ export const packageCodemodRevertInputSchema = z.object({
 		),
 })
 
-export const packageCodemodFiltersSchema = z
+const packageCodemodFiltersSchema = z
 	.object({
 		userIds: z
 			.array(z.string().min(1))
@@ -191,7 +191,7 @@ export const packageCodemodPagingHint =
 export const packageCodemodHeavyPagingHint =
 	'Paged: one page per execute or workflow sandbox (default limit 5). When nextCursor is set, start a new execute or workflows.create with that runId and cursor — do not loop pages in the same sandbox.'
 
-export function createPackageCodemodNextStep(result: {
+function createPackageCodemodNextStep(result: {
 	runId: string
 	nextCursor: string | null
 	mode: PackageCodemodRunMode

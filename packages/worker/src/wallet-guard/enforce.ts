@@ -246,7 +246,7 @@ export async function enforceWalletGuard(
 }
 
 /** At most one Sentry event per org, limit, and scope per isolate per minute. */
-export const walletGuardSentryEventIntervalMs = 60_000
+const walletGuardSentryEventIntervalMs = 60_000
 
 const lastEventAtByKey = new Map<string, number>()
 

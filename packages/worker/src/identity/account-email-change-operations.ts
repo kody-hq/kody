@@ -17,7 +17,7 @@ import { checkRateLimit, releaseRateLimit } from '#app/rate-limit.ts'
 import { createDb, usersTable } from '#worker/db.ts'
 import { verifyPassword } from '@kody-internal/shared/password-hash.ts'
 
-export const emailChangeRateLimitConfig = {
+const emailChangeRateLimitConfig = {
 	maxRequests: 3,
 	windowSeconds: 15 * 60,
 }

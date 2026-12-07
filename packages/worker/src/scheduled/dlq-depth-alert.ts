@@ -33,7 +33,7 @@ import {
  * Sentry alert destination, the same path as the webhook auth regression alert.
  */
 export const dlqDepthSustainedMs = 15 * 60 * 1000
-export const dlqDepthAlertCooldownMinutes = 6 * 60
+const dlqDepthAlertCooldownMinutes = 6 * 60
 export const dlqDepthAlertKvKeyPrefix = 'ops-alert:dlq-depth:v1:'
 const dlqDepthStateTtlSeconds = 7 * 24 * 60 * 60
 const queueListPageLimit = 20
@@ -42,7 +42,7 @@ const queueListPageLimit = 20
  * (KODY-CX/D1/D2). An expired request deadline is not retried: one slow read
  * already spent 30s, and retrying it could hold the tick for minutes.
  */
-export const dlqDepthUpstreamRetryDelaysMs: ReadonlyArray<number> = [500, 2_000]
+const dlqDepthUpstreamRetryDelaysMs: ReadonlyArray<number> = [500, 2_000]
 
 export const productionDeadLetterQueueNames = deadLetterQueueNames
 

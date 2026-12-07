@@ -23,7 +23,7 @@ export class RepoChecksFailedError extends Error {
 	}
 }
 
-export const repoChecksPlatformErrorName = 'RepoChecksPlatformError'
+const repoChecksPlatformErrorName = 'RepoChecksPlatformError'
 
 /**
  * Thrown instead of {@link RepoChecksFailedError} when a failed check has

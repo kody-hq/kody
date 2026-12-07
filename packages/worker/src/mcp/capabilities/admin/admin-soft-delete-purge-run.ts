@@ -11,7 +11,7 @@ import {
 	auditAdminCapabilityInvocation,
 } from './admin-shared.ts'
 
-export const adminSoftDeletePurgeRunTimeBudgetMs = 10_000
+const adminSoftDeletePurgeRunTimeBudgetMs = 10_000
 
 const inputSchema = z.object({
 	dryRun: z

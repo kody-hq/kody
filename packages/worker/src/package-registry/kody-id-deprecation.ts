@@ -65,7 +65,7 @@ function isRepoPackageTargetArgs(args: unknown): boolean {
  * True when the capability input used leftover `kody_id` / `kodyId` (top-level
  * or nested under `target`, matching protocol-metrics classification).
  */
-export function argsUsedKodyIdPackageIdentity(args: unknown): boolean {
+function argsUsedKodyIdPackageIdentity(args: unknown): boolean {
 	return leftoverIdentityStyle(args) !== null
 }
 
@@ -203,7 +203,7 @@ function collectNonWebhookCandidates(
  * Prefer scoped `name` and `package_id` from the resolved result so the next
  * call can drop `kody_id` without another lookup.
  */
-export function resolvePreferredPackageIdentity(
+function resolvePreferredPackageIdentity(
 	result: unknown,
 	args?: unknown,
 ): {
@@ -243,10 +243,7 @@ function isCommunityForkResult(result: unknown): boolean {
 	return isRecord(result) && typeof result['fork_id'] === 'string'
 }
 
-export function buildKodyIdDeprecationHint(
-	result: unknown,
-	args?: unknown,
-): string {
+function buildKodyIdDeprecationHint(result: unknown, args?: unknown): string {
 	const { name, packageId } = resolvePreferredPackageIdentity(result, args)
 
 	// communityFork uses leftover `kody_id` as an optional destination leaf,

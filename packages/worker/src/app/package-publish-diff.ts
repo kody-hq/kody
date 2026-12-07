@@ -12,11 +12,11 @@ import {
 	snapshotStringToBytes,
 } from '#universal/package-file-media.ts'
 
-export type PublishCommitDiffFileStatus = 'added' | 'removed' | 'modified'
+type PublishCommitDiffFileStatus = 'added' | 'removed' | 'modified'
 
-export type PublishCommitDiffBinary = AccountPackagePublishDiffBinary
+type PublishCommitDiffBinary = AccountPackagePublishDiffBinary
 
-export type PublishCommitDiffFile = {
+type PublishCommitDiffFile = {
 	path: string
 	status: PublishCommitDiffFileStatus
 	patch: string | null
@@ -32,7 +32,7 @@ export type PublishCommitDiff = {
 	omittedCount: number
 }
 
-export const publishCommitDiffMaxFiles = 40
+const publishCommitDiffMaxFiles = 40
 const publishCommitDiffMaxFileChars = 80_000
 
 function isBinarySnapshot(path: string, content: string | undefined) {

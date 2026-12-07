@@ -21,7 +21,7 @@ export type McpToolIcon = {
 	sizes?: Array<string>
 }
 
-export type McpToolConfig = {
+type McpToolConfig = {
 	title?: string
 	description?: string
 	/** Raw shape, or an object schema when the tool needs object-level checks. */
@@ -31,7 +31,7 @@ export type McpToolConfig = {
 	icons?: Array<McpToolIcon>
 }
 
-export type McpPromptConfig = {
+type McpPromptConfig = {
 	title?: string
 	description?: string
 	argsSchema?: Record<string, z.ZodType>
@@ -53,7 +53,7 @@ export type McpPromptConfig = {
  * annotate their args explicitly and the concrete server validates inputs
  * against `inputSchema` at runtime.
  */
-export type McpToolServer = {
+type McpToolServer = {
 	registerTool(
 		name: string,
 		config: McpToolConfig,

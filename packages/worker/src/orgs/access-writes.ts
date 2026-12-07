@@ -84,7 +84,7 @@ export const grantSubjectTypes = [
 	'org',
 ] as const satisfies ReadonlyArray<GrantSubjectType>
 
-export function isGrantSubjectType(value: string): value is GrantSubjectType {
+function isGrantSubjectType(value: string): value is GrantSubjectType {
 	return (grantSubjectTypes as ReadonlyArray<string>).includes(value)
 }
 
@@ -95,7 +95,7 @@ export function isGrantSubjectType(value: string): value is GrantSubjectType {
  */
 export class GrantSubjectScopeError extends Error {}
 
-export function assertGrantSubjectInOrg(input: {
+function assertGrantSubjectInOrg(input: {
 	orgId: string
 	resourceType: string
 	subject: GrantSubject
@@ -152,7 +152,7 @@ function changesOf(result: unknown) {
  * Where a grant came from. `created` is the creator's own grant on a
  * resource they made; org transfer re-points or drops it.
  */
-export const grantOrigins = ['manual', 'created'] as const
+const grantOrigins = ['manual', 'created'] as const
 
 export type GrantOrigin = (typeof grantOrigins)[number]
 

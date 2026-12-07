@@ -67,7 +67,7 @@ import {
 export const credentialMappingUpdateAuditAction = 'credential.mapping.update'
 
 /** At most this many refs in one mapping for a `multiple` need. */
-export const maxMappedCredentials = 16
+const maxMappedCredentials = 16
 
 export type ResolvedMappingChange = CredentialApprovalChangeView & {
 	/** Ordered ids to store; null clears the override. */

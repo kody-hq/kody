@@ -1,7 +1,6 @@
 import { isAbsolute, relative, resolve, sep } from 'node:path'
 import type { Metafile } from 'esbuild'
 import { buildCli } from '../packages/cli/scripts/build-cli.mjs'
-import { buildPublishBuilder } from '../packages/cli/scripts/build-publish-builder.mjs'
 
 const root = resolve(import.meta.dirname, '..')
 const cli = resolve(root, 'packages/cli')
@@ -21,17 +20,6 @@ function bundleInputs(metafile: Metafile, workingDir: string) {
 }
 
 export async function collectCliBundleInputs() {
-	const [cliBuild, publishBuilder] = await Promise.all([
-		buildCli({ write: false, metafile: true }),
-		buildPublishBuilder({
-			outDir: resolve(cli, 'dist'),
-			write: false,
-			metafile: true,
-		}),
-	])
-	return new Set([
-		...bundleInputs(cliBuild.metafile!, cli),
-		...bundleInputs(publishBuilder.metafile!, process.cwd()),
-		'packages/worker/package.json',
-	])
+	const cliBuild = await buildCli({ write: false, metafile: true })
+	return new Set(bundleInputs(cliBuild.metafile!, cli))
 }

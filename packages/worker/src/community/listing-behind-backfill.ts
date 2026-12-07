@@ -12,7 +12,7 @@ import { syncActiveCommunityListingToPublishedCommit } from '#worker/community/s
  * publisher's community ban like promote does. Per-row failures stay behind
  * and are retried on a later tick.
  */
-export const communityListingBehindBackfillBatchSize = 16
+const communityListingBehindBackfillBatchSize = 16
 
 export async function backfillCommunityListingsBehindPublished(input: {
 	env: Env

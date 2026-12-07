@@ -1,14 +1,29 @@
+import { readFileSync } from 'node:fs'
+import { posix as path } from 'node:path'
 import { defineConfig } from 'knip/config'
+import { defaultProductionEntryPath } from './tools/check-origin-production-exports.ts'
+import { parseJsonc } from './tools/ci/resource-utils.ts'
 import { toolCliEntryFiles } from './tools/knip-tool-entries.ts'
+import {
+	workerBundlerSourceEntries,
+	wranglerAdditionalModuleConfigPaths,
+} from './tools/worker-additional-module-allowlist.ts'
+
+const workerWorkspace = 'packages/worker'
+const siblingWranglerWorkerEntries = wranglerAdditionalModuleConfigPaths
+	.filter((configPath) => path.dirname(configPath) !== workerWorkspace)
+	.map((configPath) => {
+		const { main } = parseJsonc<{ main: string }>(
+			readFileSync(new URL(configPath, import.meta.url), 'utf8'),
+		)
+		return path.relative(
+			workerWorkspace,
+			path.join(path.dirname(configPath), main),
+		)
+	})
 
 export default defineConfig({
 	include: ['files', 'exports', 'types'],
-	// Worker src has a backlog of unused exports and types. Unused files there
-	// are reported.
-	// Remove when: the worker src export backlog in #5038 is cleared.
-	ignoreIssues: {
-		'packages/worker/src/**': ['exports', 'types'],
-	},
 	workspaces: {
 		'.': {
 			entry: [
@@ -66,22 +81,18 @@ export default defineConfig({
 				// Vite builds these independent sandbox scripts by filename.
 				'start/pages/file-viewers/hosts/{docx,xlsx,pptx}.ts',
 				'src/mcp/instructions/**/*.ts',
-				// Wrangler mains of packages/platform-worker and packages/runtime-worker.
-				'src/platform-worker.ts',
-				'src/runtime-worker.ts',
+				...siblingWranglerWorkerEntries,
 				// The Vite environment and preview workflow load these by path.
-				'src/production-worker.ts',
+				defaultProductionEntryPath,
 				'src/og/harfbuzz-worker.ts',
-				// tools/build-worker-bundler-modules.ts and the CLI publish builder
-				// bundle these by path.
-				'src/email/postal-mime-module.ts',
-				'src/identity/disposable-email-domains-module.ts',
-				'src/mcp/codemode-normalize-module.ts',
-				'src/module-source-parser-module.ts',
-				'src/repo/isomorphic-git-module.ts',
+				// Dynamic imports point to the built .mjs output, not the TS entries.
+				...Object.values(workerBundlerSourceEntries),
+				// The CLI publish builder bundles this by path.
 				'src/publish-offload/builder-workerd-entry.ts',
 				// Vitest configs alias Cloudflare modules to these by path.
 				'src/test-support/*-stub.ts',
+				// Vitest substitutes these Node implementations via resolve.alias.
+				'src/og/og-{binary-assets,image-assets,resvg-wasm}.node.ts',
 			],
 			project: [
 				'src/**/*.{ts,tsx}',

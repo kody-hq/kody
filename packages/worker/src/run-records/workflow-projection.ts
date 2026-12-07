@@ -8,16 +8,13 @@
  * from pruned run-history rows.
  */
 
-import {
-	activeWorkflowStatusValues,
-	type WorkflowRunStatus,
-} from '#worker/package-runtime/workflow-statuses.ts'
+import { activeWorkflowStatusValues } from '#worker/package-runtime/workflow-statuses.ts'
 
 /**
  * Cloudflare Workflow binding names Kody may project. Expand the union when a
  * second binding ships; resolvers must stay exhaustive.
  */
-export const workflowBindingNames = ['DYNAMIC_CALLABLE_WORKFLOWS'] as const
+const workflowBindingNames = ['DYNAMIC_CALLABLE_WORKFLOWS'] as const
 
 export type WorkflowBindingName = (typeof workflowBindingNames)[number]
 
@@ -38,7 +35,7 @@ export type WorkflowProjectionSourceType = 'package' | 'inline'
  * - `pinned`: every attempt must run the commit resolved at enqueue; an
  *   attempt refuses to run when the package was republished since.
  */
-export const workflowSourceRevisionPolicies = ['latest', 'pinned'] as const
+const workflowSourceRevisionPolicies = ['latest', 'pinned'] as const
 
 export type WorkflowSourceRevisionPolicy =
 	(typeof workflowSourceRevisionPolicies)[number]
@@ -157,8 +154,6 @@ export const workflowProjectionReservationStatuses: ReadonlyArray<string> = [
 	...workflowProjectionActiveStatuses,
 	creatingWorkflowProjectionStatus,
 ]
-
-export type { WorkflowRunStatus }
 
 /**
  * Keyset cursor for `workflow_projections` pages (newest first by

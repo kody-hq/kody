@@ -57,7 +57,7 @@ async function importOidcSigningPrivateKey(privateKeyPem: string) {
 	}
 }
 
-export function getOidcSigningKeyId(env: Env) {
+function getOidcSigningKeyId(env: Env) {
 	const kid = env.OIDC_SIGNING_KEY_ID?.trim()
 	if (!kid) {
 		throw new Error('Missing OIDC_SIGNING_KEY_ID for OIDC ID token signing.')
@@ -65,7 +65,7 @@ export function getOidcSigningKeyId(env: Env) {
 	return kid
 }
 
-export function getOidcSigningPrivateKeyPem(env: Env) {
+function getOidcSigningPrivateKeyPem(env: Env) {
 	const raw = env.OIDC_SIGNING_PRIVATE_KEY_PEM?.trim()
 	if (!raw) {
 		throw new Error(
@@ -83,7 +83,7 @@ export function getOidcSigningPrivateKeyPem(env: Env) {
 }
 
 /** Cache the configured public key by kid; rotate the kid with the PEM. */
-export async function getOidcSigningPublicJwk(env: Env) {
+async function getOidcSigningPublicJwk(env: Env) {
 	const kid = getOidcSigningKeyId(env)
 	if (
 		signingKeyCache.current.publicJwk &&

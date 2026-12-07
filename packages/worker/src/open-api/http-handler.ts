@@ -47,6 +47,7 @@ import {
 	handlePublishBuildRoute,
 	isPublishBuildRoute,
 } from '#worker/publish-offload/http.ts'
+import { servePublishBuilderArtifact } from '#worker/publish-offload/builder-artifact.ts'
 import {
 	buildOpenApiDocument,
 	kodyApiVersion,
@@ -662,6 +663,14 @@ export async function handleOpenApiRequest(input: {
 		}
 		if (isPublishBuildRoute(input.request.method, url.pathname)) {
 			return await handlePublishBuildRoute({ ...input, url })
+		}
+		if (url.pathname.startsWith('/v1/publish-builders/')) {
+			const artifact = await servePublishBuilderArtifact(
+				input.request,
+				url,
+				input.env.ASSETS,
+			)
+			if (artifact) return artifact
 		}
 		if (isLocalExecutePackageWasmRoute(url.pathname)) {
 			return await handleLocalExecutePackageWasmRoute({ ...input, url })

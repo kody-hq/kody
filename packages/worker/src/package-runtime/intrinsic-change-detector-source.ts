@@ -39,7 +39,7 @@ const watchedMethods: Record<string, Array<string>> = {
 	Object: ['assign', 'keys', 'entries', 'fromEntries', 'defineProperty'],
 }
 
-export const maxChangedIntrinsicNames = 32
+const maxChangedIntrinsicNames = 32
 
 export function createIntrinsicChangeDetectorSource() {
 	return `

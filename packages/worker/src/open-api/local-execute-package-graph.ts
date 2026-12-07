@@ -112,7 +112,7 @@ const packageGraphCodeSchema = z
  * `code` and/or `imports` (at least one). Union keeps OpenAPI `anyOf` branches
  * with required keys so the document does not advertise an empty optional body.
  */
-export const localExecutePackageGraphInputSchema = z.union([
+const localExecutePackageGraphInputSchema = z.union([
 	z
 		.object({
 			code: packageGraphCodeSchema,
@@ -131,7 +131,7 @@ export const localExecutePackageGraphInputSchema = z.union([
 		.strict(),
 ])
 
-export const localExecutePackageGraphOutputSchema = z.object({
+const localExecutePackageGraphOutputSchema = z.object({
 	modules: z.array(
 		z.union([
 			z.object({

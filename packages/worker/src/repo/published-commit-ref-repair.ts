@@ -57,7 +57,7 @@ const repairCommitAuthor = {
 
 const repairBranch = 'kody-source-repair'
 
-export type PublishedCommitRefRepairStatus =
+type PublishedCommitRefRepairStatus =
 	| 'consistent'
 	| 'repairable'
 	| 'unrecoverable'
@@ -66,7 +66,7 @@ export type PublishedCommitRefRepairStatus =
 	| 'skipped_owner_deleting'
 	| 'failed'
 
-export type PublishedCommitRefRepairOutcome = {
+type PublishedCommitRefRepairOutcome = {
 	packageId: string
 	ownerUserId: string
 	sourceId: string
@@ -111,7 +111,7 @@ export type RemoteInspection = {
 	gitApi: GitApi | null
 }
 
-export function buildPublishedCommitRefRepairBackupKey(input: {
+function buildPublishedCommitRefRepairBackupKey(input: {
 	sourceId: string
 	publishedCommit: string
 	at: string

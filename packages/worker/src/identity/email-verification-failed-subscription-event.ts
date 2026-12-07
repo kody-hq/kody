@@ -7,12 +7,7 @@ import type { UserLifecycleIdentity } from './user-lifecycle-subscription-event.
 
 export const userEmailVerificationFailedTopic = 'user.email_verification.failed'
 
-export const userEmailVerificationFailedEventTopics = [
-	userEmailVerificationFailedTopic,
-] as const
-
-export type UserEmailVerificationFailedTopic =
-	typeof userEmailVerificationFailedTopic
+type UserEmailVerificationFailedTopic = typeof userEmailVerificationFailedTopic
 
 const terminalFailureStatuses = [
 	'bounced',
@@ -31,14 +26,6 @@ export type UserEmailVerificationFailedEvent = {
 	class: EmailVerificationDeliveryClass | null
 	admin_user_url: string
 	occurred_at: string
-}
-
-export function isUserEmailVerificationFailedEventTopic(
-	value: string,
-): value is UserEmailVerificationFailedTopic {
-	return (
-		userEmailVerificationFailedEventTopics as ReadonlyArray<string>
-	).includes(value)
 }
 
 export function isUserEmailVerificationFailedStatus(

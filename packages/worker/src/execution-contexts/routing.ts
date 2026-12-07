@@ -332,7 +332,7 @@ export function planTargets(input: {
 }
 
 /** Why a grant cannot meet the run's `requires`, or null when it can. */
-export function requirementRefusal(
+function requirementRefusal(
 	grant: EcpGrant,
 	requires: ReadonlyArray<ExecuteRequirement>,
 	capabilities: EcpCapabilities,
@@ -1123,7 +1123,7 @@ function failure(message: string, code: string): ExecutionContextRunResult {
  * Resolves a run's own chain. Shape rules (cloud last, at most
  * {@link ecpMaxChainContexts} contexts, no repeats) match the default chain.
  */
-export async function resolveRunChain(
+async function resolveRunChain(
 	db: D1Database,
 	input: {
 		orgId: string

@@ -92,7 +92,7 @@ function renderSatoriChild(child: SatoriChild): ReactNode {
 	)
 }
 
-export const ensureOgWasmReady: () => Promise<void> = isolateMemo(() =>
+const ensureOgWasmReady: () => Promise<void> = isolateMemo(() =>
 	Promise.all([initSatori(ogYogaWasm), ensureResvgWasmReady()]).then(
 		() => undefined,
 	),

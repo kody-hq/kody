@@ -4,7 +4,7 @@ import { invalidRequest } from '#worker/open-api/errors.ts'
 import { cliTokenScopes, mintCliToken } from './cli-token.ts'
 import { resolveApiTokenLifetime, type ApiTokenSecretView } from './service.ts'
 
-export const cliLoginDeviceTokenName = 'kody-cli'
+const cliLoginDeviceTokenName = 'kody-cli'
 
 /** Scopes on a `kody login` device token: the shared CLI token scopes. */
 export const cliLoginDeviceTokenScopes = cliTokenScopes

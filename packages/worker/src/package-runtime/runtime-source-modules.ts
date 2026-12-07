@@ -1229,10 +1229,6 @@ export function findKodyRuntimeModulePath(
 	return pickPrimaryRuntimeModulePath(paths)
 }
 
-export function isCanonicalKodyRuntimeModulePath(modulePath: string) {
-	return normalizeWorkspaceModulePath(modulePath) === runtimeModulePath
-}
-
 /**
  * Prefixed `runtime.js` copies re-export one shared runtime root so the stamp
  * ALS is created once. A second full evaluation would write one store while
@@ -1756,15 +1752,6 @@ import { __kodyMeterStaticPackageExport } from ${JSON.stringify(
 export default __kodyMeterStaticPackageExport(${packageIdJson}, __kodyPackageModule.default);
 ${namedExportLines.join('\n')}
 `.trim()
-}
-
-export function buildRemovedDynamicKodyImportMessage(specifier: string) {
-	return (
-		`Dynamic import(${JSON.stringify(specifier)}) was removed: use a static import ` +
-		`(import fn from ${JSON.stringify(specifier)}) — execute bundles always see the current ` +
-		`published version, and saved packages declare the dependency in package.json#kody.dependencies — ` +
-		`or import(specifier) when the target package is data.`
-	)
 }
 
 export function createDynamicPackageImportProxySource(input: {

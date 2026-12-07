@@ -49,7 +49,7 @@ export function unsupportedWasmImportMessage(input: {
 	return `${head} ${notEnabled}`
 }
 
-export function unsupportedBinaryImportMessage(path: string) {
+function unsupportedBinaryImportMessage(path: string) {
 	return `Cannot bundle "${displayPath(path)}": it is a binary file, and package bundles only import JavaScript, TypeScript, JSON and CSS. Serve it from the app's \`kody.app.assets\` directory instead.`
 }
 
@@ -136,7 +136,7 @@ type UnresolvedRelativeImportsPluginBuild = {
 
 const relativeImportProbe = { kodyRelativeImportProbe: true }
 
-export function unresolvedRelativeImportMessage(input: {
+function unresolvedRelativeImportMessage(input: {
 	specifier: string
 	importer: string
 }) {

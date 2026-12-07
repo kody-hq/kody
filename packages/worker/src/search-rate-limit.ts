@@ -8,8 +8,6 @@ import { SearchRateLimitError } from '#worker/search-rate-limit-error.ts'
 export {
 	SearchRateLimitError,
 	isSearchRateLimitError,
-	searchRateLimitErrorCode,
-	type SearchRateLimitWindow,
 } from '#worker/search-rate-limit-error.ts'
 
 /**

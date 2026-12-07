@@ -20,9 +20,9 @@ import {
  * or Stripe promotion code blocks checkout.
  */
 
-export const promoIntervalMetadataKey = 'kody_interval'
-export const promoClaimScopeMetadataKey = 'kody_claim_scope'
-export const promoCampaignMetadataKey = 'kody_campaign'
+const promoIntervalMetadataKey = 'kody_interval'
+const promoClaimScopeMetadataKey = 'kody_claim_scope'
+const promoCampaignMetadataKey = 'kody_campaign'
 
 /** Claim key of the one-claim-ever rule for untagged promotion codes. */
 const lifetimePromoClaimKey = 'lifetime'
@@ -53,7 +53,7 @@ export const promoClaimMetadataKeys = {
 } as const
 
 const unknownPromoRejection = "That promo code isn't valid."
-export const expiredPromoRejection = 'That promo code has expired.'
+const expiredPromoRejection = 'That promo code has expired.'
 const redeemedPromoRejection = 'That promo code has already been used.'
 
 /** Customer-facing promo code text: trimmed, or null when the field was empty. */

@@ -25,8 +25,8 @@
  * document, update it here from the source URL.
  */
 
-export const codexStableClientId = 'https://chatgpt.com/oauth/codex/client.json'
-export const chatgptClientId = 'https://chatgpt.com/oauth/client.json'
+const codexStableClientId = 'https://chatgpt.com/oauth/codex/client.json'
+const chatgptClientId = 'https://chatgpt.com/oauth/client.json'
 
 const codexCallbackClientIdPattern =
 	/^https:\/\/chatgpt\.com\/oauth\/codex\/([A-Za-z0-9_-]{1,64})\/client\.json$/

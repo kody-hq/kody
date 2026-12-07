@@ -780,7 +780,7 @@ export const packageTransferSourceScanBudget = {
 	budgetMs: 30_000,
 } as const
 
-export type PackageTransferSourceReference = {
+type PackageTransferSourceReference = {
 	importer_id: string
 	importer: string
 	package_id: string

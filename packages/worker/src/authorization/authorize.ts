@@ -4,10 +4,9 @@ import {
 	isOrgWideManagePermission,
 	isOrgWideReadPermission,
 } from '@kody-internal/shared/grant-presets.ts'
-import {
-	orgPermissions,
-	type OrgGrantResourceType,
-	type OrgPermission,
+import type {
+	OrgGrantResourceType,
+	OrgPermission,
 } from '@kody-internal/shared/org-permissions.ts'
 import {
 	ownerIdFromStored,
@@ -1253,6 +1252,3 @@ export async function authorizeSurface(
 		throw error
 	}
 }
-
-// Re-export so callers that only need the vocabulary keep one import path.
-export { orgPermissions }

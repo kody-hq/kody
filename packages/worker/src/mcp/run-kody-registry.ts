@@ -105,6 +105,7 @@ import {
 } from '#worker/credentials/credential-client.ts'
 import { hydrateKodyRuntimeModules } from '#worker/package-runtime/module-graph.ts'
 import { buildExecuteModuleBundle } from '#worker/package-runtime/isolated-execute-bundle.ts'
+import type { ExecutedPackage } from '#worker/credentials/reported-caller.ts'
 import { createExecuteBundleTimeoutMessage } from '#mcp/execute-bundle-limit-messages.ts'
 import { getRequestPermissions } from '#worker/authorization/authorize.ts'
 import {
@@ -197,7 +198,7 @@ import {
  */
 export const executeBundleTimeoutMs = 90_000
 
-export class ExecuteBundleTimeoutError extends Error {
+class ExecuteBundleTimeoutError extends Error {
 	override name = 'ExecuteBundleTimeoutError'
 	constructor(timeoutMs: number) {
 		super(createExecuteBundleTimeoutMessage(timeoutMs))
@@ -289,7 +290,6 @@ export type {
 	PackageInvokeContract,
 	PackageInvokeInput,
 	PackageInvokeNormalizedInput,
-	PackageInvokeOptions,
 	PackageWorkflowTools,
 } from '#mcp/runtime-helper-manifest.ts'
 
@@ -675,7 +675,7 @@ export async function buildKodyToolContext(
 	return { tools, mcpServers }
 }
 
-export function formatUnknownMcpToolMessage(input: {
+function formatUnknownMcpToolMessage(input: {
 	server: string
 	tool: string
 	available: ReadonlyArray<string>
@@ -812,7 +812,7 @@ async function buildKodyMcpServerMetadata(input: {
 	)
 }
 
-export async function buildKodyProvider(
+async function buildKodyProvider(
 	env: Env,
 	callerContext: McpCallerContext,
 	options?: {
@@ -987,6 +987,7 @@ export async function runModuleWithRegistry(
 				mainModule: bundled.mainModule,
 				modules: bundled.modules,
 				dependencies: bundled.dependencies,
+				reportedCallerModules: bundled.reportedCallerModules,
 			},
 			params,
 			{
@@ -1174,7 +1175,7 @@ export function credentialNeedsEntryPackageIds(input: {
  * names. Nested evaluate uses library-load semantics: caller's
  * `packageContext`, callee stamp grants via the importable-module artifact.
  */
-export function createComputedPackageImportTools(input: {
+function createComputedPackageImportTools(input: {
 	env: Env
 	baseUrl: string
 	callerContext: McpCallerContext
@@ -1255,6 +1256,7 @@ export function createComputedPackageImportTools(input: {
 				{
 					mainModule: callBundle.mainModule,
 					modules: callBundle.modules,
+					reportedCallerModules: callBundle.reportedCallerModules,
 					dependencies: callBundle.dependencies,
 					...(callBundle.packageBindingRewrite === undefined
 						? {}
@@ -1305,6 +1307,7 @@ export async function runBundledModuleWithRegistry(
 	bundle: {
 		mainModule: string
 		modules: WorkerLoaderModules
+		reportedCallerModules?: Record<string, ExecutedPackage>
 		/**
 		 * Bundle dependency metadata recorded at build time (static
 		 * `kody:@scope/package` imports). Used as provenance for
@@ -1756,13 +1759,16 @@ export async function runBundledModuleWithRegistry(
 		// rewriting below scans the same module graph the sandbox executed.
 		await reportExecutePhaseProgress(reportProgress, 'hydrate')
 		const hydrateStartedAtMs = Date.now()
-		const { modules: hydratedModules, dynamicDependencyPackageIds } =
-			await hydrateKodyRuntimeModules({
-				env,
-				baseUrl: callerContext.baseUrl,
-				userId: ownerIdFromCaller(callerContext),
-				modules: bundle.modules,
-			})
+		const {
+			modules: hydratedModules,
+			dynamicDependencyPackageIds,
+			reportedCallerModules,
+		} = await hydrateKodyRuntimeModules({
+			env,
+			baseUrl: callerContext.baseUrl,
+			userId: ownerIdFromCaller(callerContext),
+			modules: bundle.modules,
+		})
 		// After every build cache and dynamic-import hydration, so a takedown
 		// reaches warm exports, jobs, and execute within the denylist TTL.
 		await assertWorkerModulesWasmAllowed(env, hydratedModules)
@@ -1880,6 +1886,10 @@ export async function runBundledModuleWithRegistry(
 			timeoutMs: options?.executorTimeoutMs,
 			signal: options?.signal,
 			gatewayProps: {
+				reportedCallerModules: {
+					...bundle.reportedCallerModules,
+					...reportedCallerModules,
+				},
 				workflowStepRunId: options?.workflowStepRunId ?? null,
 				baseUrl: callerContext.baseUrl,
 				legacyCredentialPicks: credentialCallMapToJson(pinnedCallMap),

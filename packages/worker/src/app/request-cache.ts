@@ -21,9 +21,3 @@ export function setRequestDataCacheLookup(
 ) {
 	getRequestMeta(request).dataCacheLookup = lookup
 }
-
-export function getRequestDataCacheLookup(
-	request: Request,
-): DataCacheLookup | undefined {
-	return requestMetaStore.get(request)?.dataCacheLookup
-}

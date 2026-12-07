@@ -12,10 +12,7 @@
  * `null` on a stored connection means unknown (config saved before any token
  * persist); refresh treats it like `required`.
  */
-export const integrationRefreshPolicies = [
-	'required',
-	'not_applicable',
-] as const
+const integrationRefreshPolicies = ['required', 'not_applicable'] as const
 
 export type IntegrationRefreshPolicy =
 	(typeof integrationRefreshPolicies)[number]

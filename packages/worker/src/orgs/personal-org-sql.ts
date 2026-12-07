@@ -8,6 +8,3 @@ export const personalOrgIdSql = `COALESCE(NULLIF(TRIM(u.personal_org_id), ''), u
 
 /** `INNER JOIN orgs o ON o.id = <personal org for u>` */
 export const joinOrgsOnPersonalOrgIdSql = `INNER JOIN orgs o ON o.id = ${personalOrgIdSql}`
-
-/** `LEFT JOIN orgs o ON o.id = <personal org for u>` */
-export const leftJoinOrgsOnPersonalOrgIdSql = `LEFT JOIN orgs o ON o.id = ${personalOrgIdSql}`

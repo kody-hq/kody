@@ -74,7 +74,7 @@ export function getPackageAppBaseUrl(input: { env: PackageAppBaseUrlEnv }) {
 	}
 }
 
-export function getRegistrableDomain(url: URL) {
+function getRegistrableDomain(url: URL) {
 	return getDomain(url.hostname) ?? url.hostname.toLowerCase()
 }
 
@@ -144,7 +144,7 @@ export function isKodyReservedCustomHostname(input: {
 	return hostnameSharesKodyRegistrableDomain(input)
 }
 
-export type PackageAppHostRole = 'canonical' | 'legacy'
+type PackageAppHostRole = 'canonical' | 'legacy'
 
 export type PackageAppRequestHost =
 	/** The bare package-app origin: serves only redirects, never package code. */
@@ -165,7 +165,7 @@ export type PackageAppRequestHost =
 	 */
 	| { kind: 'unrecognized-subdomain'; role: PackageAppHostRole }
 
-export type PackageAppOrigin = {
+type PackageAppOrigin = {
 	origin: string
 	hostname: string
 	role: PackageAppHostRole

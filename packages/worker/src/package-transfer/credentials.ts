@@ -73,7 +73,7 @@ async function rows<T = OrgTransferRow>(
  * bucket yet. Deterministic, so a dry run and its apply plan the same rows;
  * the batch creates it (foreign keys are deferred to commit).
  */
-export function credentialTransferTargetBucketId(toOrgId: string) {
+function credentialTransferTargetBucketId(toOrgId: string) {
 	return `transfer-user-bucket:${toOrgId}`
 }
 
@@ -225,9 +225,9 @@ export function narrowCredentialTransferRows(
 	}
 }
 
-export type CredentialTransferOwner = 'personal' | 'org'
+type CredentialTransferOwner = 'personal' | 'org'
 
-export type CredentialTransferCredential = {
+type CredentialTransferCredential = {
 	id: string
 	name: string
 	kind: string
@@ -259,7 +259,7 @@ export type CredentialTransferCredential = {
 	grant_revision?: string
 }
 
-export type CredentialTransferSourceUser = {
+type CredentialTransferSourceUser = {
 	credential: string
 	kind:
 		| 'mapping'
@@ -542,8 +542,7 @@ export async function reviewCredentialTransfer(input: {
 			movedIds.has(id),
 		)
 		if (input.packageIds.has(packageId)) {
-			// A trigger mapping fails whole when one id is missing, so a
-			// mapping moves only with every credential it names.
+			// Move the mapping only when every credential it names moves.
 			const left = stringList(row['credential_ids_json']).filter(
 				(id) => !movedIds.has(id),
 			)

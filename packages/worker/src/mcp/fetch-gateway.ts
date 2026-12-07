@@ -1,4 +1,10 @@
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
+import {
+	reportedCallerHeader,
+	resolveReportedCaller,
+	runWithReportedCaller,
+	type ExecutedPackage,
+} from '#worker/credentials/reported-caller.ts'
 import { WorkerEntrypoint } from 'cloudflare:workers'
 import {
 	gatewayErrorResponse,
@@ -71,9 +77,9 @@ export {
 	isPlaceholderAuthorityFailure,
 	secretResolutionHeaderName,
 } from '#mcp/secrets/legacy-placeholder-gateway.ts'
-export { resolveGatewayPackageStamp } from '#worker/credentials/package-stamp.ts'
 
 type FetchGatewayProps = {
+	reportedCallerModules?: Readonly<Record<string, ExecutedPackage>>
 	/**
 	 * Run whose non-idempotent writes are counted (a workflow step attempt, or
 	 * an execution-context run under one), so a failed step is not retried.
@@ -281,6 +287,15 @@ export class KodyFetchGateway extends WorkerEntrypoint<Env, FetchGatewayProps> {
 			const props = this.ctx.props
 			const surface = props?.packageAppAuthority ? 'app' : 'hosted'
 			const boundPackageId = props?.boundPackageId?.trim() || null
+			const reportedCaller = resolveReportedCaller(
+				request.headers.get(reportedCallerHeader),
+				props?.reportedCallerModules,
+			)
+			if (request.headers.has(reportedCallerHeader)) {
+				const headers = new Headers(request.headers)
+				headers.delete(reportedCallerHeader)
+				request = new Request(request, { headers })
+			}
 			// Run code reaches this entrypoint. Only the per-package binding
 			// says which package's code is fetching.
 			const unboundCall: UnboundSandboxCall | null = boundPackageId
@@ -294,12 +309,14 @@ export class KodyFetchGateway extends WorkerEntrypoint<Env, FetchGatewayProps> {
 				await runAsSandboxCall(
 					unboundCall,
 					() =>
-						executeGatewayFetch({
-							env: this.env,
-							props,
-							request,
-							waitUntil: (promise) => this.ctx.waitUntil(promise),
-						}),
+						runWithReportedCaller(this.env, reportedCaller, () =>
+							executeGatewayFetch({
+								env: this.env,
+								props,
+								request,
+								waitUntil: (promise) => this.ctx.waitUntil(promise),
+							}),
+						),
 					boundPackageId && changedIntrinsics?.length
 						? { surface, packageId: boundPackageId, changedIntrinsics }
 						: null,
@@ -311,7 +328,7 @@ export class KodyFetchGateway extends WorkerEntrypoint<Env, FetchGatewayProps> {
 	}
 }
 
-export const gatewayWithoutRunContextMessage =
+const gatewayWithoutRunContextMessage =
 	'Outbound fetch has no run context: fetch() was called outside the run that owns it (for example from a detached callback or inside AsyncLocalStorage.run(null)), so it was refused.'
 
 /** The executor's shared `globalOutbound` gateway is minted with empty props. */

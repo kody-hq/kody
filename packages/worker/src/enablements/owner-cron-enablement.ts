@@ -54,7 +54,7 @@ export type OwnerCronEnablementOutcome =
 	| 'skipped_no_owner'
 	| 'skipped_bad_job_id'
 
-export type OwnerCronEnablementBackfillRowOutcome =
+type OwnerCronEnablementBackfillRowOutcome =
 	| OwnerCronEnablementOutcome
 	| 'skipped_not_enabled'
 	| 'failed'
@@ -169,7 +169,7 @@ export async function ensureOwnerCronEnablementForJob(input: {
 	return 'inserted'
 }
 
-export type OwnerCronEnablementBackfillCounts = {
+type OwnerCronEnablementBackfillCounts = {
 	scanned: number
 	inserted: number
 	alreadyPresent: number
@@ -179,7 +179,7 @@ export type OwnerCronEnablementBackfillCounts = {
 	failed: number
 }
 
-export type OwnerCronEnablementBackfillOutcome = {
+type OwnerCronEnablementBackfillOutcome = {
 	jobId: string
 	orgId: string
 	jobName: string

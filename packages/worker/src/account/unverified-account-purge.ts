@@ -9,7 +9,6 @@ import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { invalidatePackageAppOwnerCacheForDbUserId } from '#app/package-app-owner.ts'
 import { personalOrgIdFromUserRow } from '#worker/orgs/personal-org-id.ts'
 import * as Sentry from '@sentry/cloudflare'
-import { shouldRunRetentionCron } from '@kody-internal/shared/jobs/scheduled-lanes.ts'
 import { utcSqliteTimestamp } from '@kody-internal/shared/date-keys.ts'
 import { runD1WithRetry } from '#worker/d1-retry.ts'
 import { auditDatabaseFromEnv, logAuditEvent } from '#worker/audit-log.ts'
@@ -30,8 +29,6 @@ import {
 	UserDeleteBlockedSoleOwnerError,
 } from '#worker/orgs/soft-delete.ts'
 
-export { shouldRunRetentionCron as shouldRunUnverifiedAccountPurgeCron }
-
 export const unverifiedAccountPurgeDays = 7
 export const unverifiedAccountPurgeBatchSize = 5
 /**
@@ -45,18 +42,18 @@ const unverifiedAccountPurgeMaxSkippedPerRun = 40
  * retention lane: each hourly tick deletes bounded batches until the eligible
  * set is drained or this budget is exhausted.
  */
-export const unverifiedAccountPurgeRunTimeBudgetMs = 20_000
+const unverifiedAccountPurgeRunTimeBudgetMs = 20_000
 /**
  * Skip rows whose `deleting_at` is newer than this window. Each claim restamps
  * `deleting_at`, so a failed deletion retries after this backoff instead of
  * every hourly tick or never.
  */
-export const unverifiedAccountPurgeRetryBackoffMs = 6 * 60 * 60 * 1000
+const unverifiedAccountPurgeRetryBackoffMs = 6 * 60 * 60 * 1000
 /**
  * Upper bound for the compact failure reason written to the audit row and
  * returned in per-account outcomes: `<ErrorName>: <first warning or message>`.
  */
-export const unverifiedAccountPurgeFailureReasonMaxLength = 200
+const unverifiedAccountPurgeFailureReasonMaxLength = 200
 
 const millisecondsPerDay = 24 * 60 * 60 * 1000
 
@@ -99,7 +96,7 @@ type UnverifiedAccountClaim =
 	| { claimed: false }
 	| { claimed: true; created: boolean; deletingAt: string }
 
-export type UnverifiedAccountPurgeOutcomeKind =
+type UnverifiedAccountPurgeOutcomeKind =
 	| 'purged'
 	| 'failed'
 	| 'skipped_claim'
@@ -110,7 +107,7 @@ export type UnverifiedAccountPurgeOutcomeKind =
  * Per-account result of one purge pass. Identifies the account by stable id
  * only; emails and usernames never leave the lane.
  */
-export type UnverifiedAccountPurgeOutcome = {
+type UnverifiedAccountPurgeOutcome = {
 	stableUserId: OwnerId
 	ageDays: number
 	outcome: UnverifiedAccountPurgeOutcomeKind

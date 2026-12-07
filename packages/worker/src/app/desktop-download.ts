@@ -15,7 +15,7 @@
 export const desktopReleasesLatestUrl =
 	'https://github.com/kody-hq/kody-desktop/releases/latest'
 
-export const desktopReleaseDownloadBase =
+const desktopReleaseDownloadBase =
 	'https://github.com/kody-hq/kody-desktop/releases/download'
 
 export type DesktopPlatform = 'mac' | 'win' | 'linux'

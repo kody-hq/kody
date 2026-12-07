@@ -15782,7 +15782,7 @@ export const capabilityManifest = {
 				{
 					"name": "adminCredentialAttributionLogReport",
 					"domain": "admin",
-					"description": "Read-only counts from the credential attribution log: refusals of a credential with an allowed packages list that was asked for outside a listed package (kinds ad_hoc, run_package_unbound, listed_package_unbound) and allowed uses in a run whose shared globals were replaced (intrinsics_changed). Totals by kind, surface and pattern, then the same by run package and bound package id with first and last seen times. Package ids, kinds and counts only: no credential names, owner ids or values. Writes nothing.",
+					"description": "Read-only counts from the credential attribution log: refusals of a credential with an allowed packages list that was asked for outside a listed package (kinds ad_hoc, run_package_unbound, listed_package_unbound) and allowed uses in a run whose shared globals were replaced (intrinsics_changed). Totals by kind, surface and pattern, then the same by run package, bound package id and unverified sandbox-reported caller provenance with first and last seen times. No credential names, owner ids or values. Writes nothing.",
 					"keywords": [
 						"admin",
 						"credential",
@@ -15897,6 +15897,24 @@ export const capabilityManifest = {
 										"changedIntrinsics": {
 											"type": "string"
 										},
+										"reportedCallerModule": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"reportedCallerRevision": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"reportedCallerDeclaredKeyMatch": {
+											"type": [
+												"boolean",
+												"null"
+											]
+										},
 										"observations": {
 											"type": "integer",
 											"minimum": 0,
@@ -15926,6 +15944,9 @@ export const capabilityManifest = {
 										"runPackageId",
 										"boundPackageId",
 										"changedIntrinsics",
+										"reportedCallerModule",
+										"reportedCallerRevision",
+										"reportedCallerDeclaredKeyMatch",
 										"observations",
 										"owners",
 										"credentials",
@@ -15949,7 +15970,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type AdminCredentialAttributionLogReportInput = {\n\t/** UTC days to include, counting today (default 2, max 31). */\n\tdays?: number\n\t/** Only rows whose run package or bound package is one of these saved package ids. */\n\tpackageIds?: Array<string>\n}",
-					"outputTypeDefinition": "type AdminCredentialAttributionLogReportOutput = {\n\tsinceDay: string\n\ttotals: Array<{\n\tkind: string\n\tsurface: string\n\tpattern: string\n\trows: number\n\tobservations: number\n\towners: number\n\tcredentials: number\n}>\n\t/** Largest groups first, capped. */\n\tpackages: Array<{\n\tkind: string\n\tsurface: string\n\tpattern: string\n\trunPackageId: string\n\tboundPackageId: string\n\tchangedIntrinsics: string\n\tobservations: number\n\towners: number\n\tcredentials: number\n\tfirstSeenAt: string\n\tlastSeenAt: string\n}>\n\tpackagesTruncated: boolean\n}"
+					"outputTypeDefinition": "type AdminCredentialAttributionLogReportOutput = {\n\tsinceDay: string\n\ttotals: Array<{\n\tkind: string\n\tsurface: string\n\tpattern: string\n\trows: number\n\tobservations: number\n\towners: number\n\tcredentials: number\n}>\n\t/** Largest groups first, capped. */\n\tpackages: Array<{\n\tkind: string\n\tsurface: string\n\tpattern: string\n\trunPackageId: string\n\tboundPackageId: string\n\tchangedIntrinsics: string\n\treportedCallerModule: string | null\n\treportedCallerRevision: string | null\n\treportedCallerDeclaredKeyMatch: boolean | null\n\tobservations: number\n\towners: number\n\tcredentials: number\n\tfirstSeenAt: string\n\tlastSeenAt: string\n}>\n\tpackagesTruncated: boolean\n}"
 				},
 				{
 					"name": "adminAppDbStorageReport",
@@ -41575,7 +41596,7 @@ export const capabilityManifest = {
 				{
 					"name": "adminStaleCredentialMappingsCleanup",
 					"domain": "admin",
-					"description": "Admin-only cleanup of credential mapping rows for needs no longer declared by a published package. Examines one page within one org. Defaults to preview, and apply is idempotent and audited. Unreadable needs and packages with an older serving commit are not changed.",
+					"description": "Preview stale credential mappings for one page of packages in an org. A need must be absent from the package and its checked dependency versions. To delete the reviewed rows, apply the same page with its fingerprint. Apply is audited; unreadable needs and packages serving an older commit are skipped.",
 					"keywords": [
 						"admin",
 						"credential",
@@ -70536,6 +70557,10 @@ export const capabilityManifest = {
 							"builder_version": {
 								"type": "number"
 							},
+							"builder_digest": {
+								"type": "string",
+								"pattern": "^[a-f0-9]{64}$"
+							},
 							"chunk_bytes": {
 								"type": "number"
 							},
@@ -70574,7 +70599,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type PackagePublishBuildCreateInput = {\n\t/** Saved-package UUID. Use when the scoped name is not known, or for a stable ref. */\n\tpackage_id?: string\n\t/** Package name (`@owner/leaf` or the name leaf). Prefer this when you know the name. */\n\tname?: string\n\t/** Deprecated leftover alias for the package name (`@owner/leaf` or the name leaf). Prefer `name` or `package_id`. */\n\tkody_id?: string\n\t/** `cli`: return an upload ticket so this machine builds and uploads. `context`: build on an execution context you operate; the call waits for the context to build and seal the upload. */\n\torigin: \"cli\" | \"context\"\n\t/** Execution context name or id for `origin: context`. Omit to try eligible contexts in your execution chain. A context must take the build. */\n\tcontext?: string\n\t/** The commit the caller is about to build (the CLI sends its pushed HEAD). Refused unless it is the commit Kody sees at the head of the package repo. */\n\texpected_commit?: string\n}",
-					"outputTypeDefinition": "type PackagePublishBuildCreateOutput = {\n\tbuild_id: string\n\tpackage_id: string\n\tcommit: string\n\torigin: \"cli\" | \"context\"\n\tstatus: \"uploading\" | \"sealed\"\n\t/** `cli` only. Bearer token for this one build; it cannot publish. */\n\tupload_ticket?: string\n\t/** Upload API path; join it with the Open API host the caller uses. */\n\tupload_path: string\n\t/** Package source root in the repo; the builder applies its `.kodyignore` to the checked-out files after cloning. */\n\tsource_root: string\n\t/** Repo path of the package.json the builder reads. */\n\tmanifest_path: string\n\texpires_at: string\n\tbuilder_version: number\n\tchunk_bytes: number\n\tmax_source_bytes: number\n\tmax_target_bytes: number\n\tcontext_name?: string | null\n\tdocs_url: string\n}"
+					"outputTypeDefinition": "type PackagePublishBuildCreateOutput = {\n\tbuild_id: string\n\tpackage_id: string\n\tcommit: string\n\torigin: \"cli\" | \"context\"\n\tstatus: \"uploading\" | \"sealed\"\n\t/** `cli` only. Bearer token for this one build; it cannot publish. */\n\tupload_ticket?: string\n\t/** Upload API path; join it with the Open API host the caller uses. */\n\tupload_path: string\n\t/** Package source root in the repo; the builder applies its `.kodyignore` to the checked-out files after cloning. */\n\tsource_root: string\n\t/** Repo path of the package.json the builder reads. */\n\tmanifest_path: string\n\texpires_at: string\n\tbuilder_version: number\n\tbuilder_digest?: string\n\tchunk_bytes: number\n\tmax_source_bytes: number\n\tmax_target_bytes: number\n\tcontext_name?: string | null\n\tdocs_url: string\n}"
 				},
 				{
 					"name": "packageCheck",
@@ -86652,7 +86677,7 @@ export const capabilityManifest = {
 				{
 					"name": "secretJwtSign",
 					"domain": "secrets",
-					"description": "Sign caller-provided JWT header and claims using a saved secret. Use sealed jwt in a fetch header/body to an HTTPS aud host or send_to_host; code sees neither JWT nor key. Set send_to_host if aud is not HTTPS; from 2026-12-02 (America/Denver), neither is refused. Token endpoint access_token is sealed too. HS256, HS384 and HS512 use secret key material; RS*, PS*, ES*, EdDSA need PEM (PKCS#8, PKCS#1 RSA or SEC1 EC). Do OAuth exchange separately.",
+					"description": "Sign caller-provided JWT header and claims using a saved secret. Use sealed jwt in a fetch header/body to an HTTPS aud host or send_to_host; code sees neither JWT nor key. Set send_to_host if aud is not HTTPS. Without either, Kody infers the host only if the caller has a single historical destination domain, and otherwise refuses. Token endpoint access_token is sealed too. HS256, HS384 and HS512 use secret key material; RS*, PS*, ES*, EdDSA need PEM (PKCS#8, PKCS#1 RSA or SEC1 EC). Do OAuth exchange separately.",
 					"keywords": [
 						"jwt",
 						"sign",
@@ -86729,7 +86754,7 @@ export const capabilityManifest = {
 								]
 							},
 							"send_to_host": {
-								"description": "Host the sealed JWT will be sent to, for example \"api.github.com\". The sealed JWT then fills only on that host's registrable domain. Required when the \"aud\" claim is not an https URL, starting 2026-12-02.",
+								"description": "Host the sealed JWT will be sent to, for example \"api.github.com\". Its registrable domain is added to the allowed destinations. Pass this when the \"aud\" claim is not an HTTPS URL.",
 								"type": "string",
 								"minLength": 1
 							},
@@ -86782,7 +86807,7 @@ export const capabilityManifest = {
 								]
 							},
 							"warning": {
-								"description": "Deprecation notice when the sealed JWT may fill on any host. Pass send_to_host to bind it; starting 2026-12-02 the call is refused instead.",
+								"description": "Notice when Kody inferred the destination from the caller's historical fills. Pass send_to_host to make it explicit.",
 								"type": "string"
 							}
 						},
@@ -86792,8 +86817,8 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type SecretJwtSignInput = {\n\t/** Saved signing-key secret name, or a legacy opaque ref from packageSecrets.get. PEM private key (PKCS#8, PKCS#1 RSA, or SEC1 EC) for RS*, PS*, ES*, and EdDSA, or HMAC key material for HS*. */\n\tprivate_key_secret_name: string\n\t/** Optional secret scope. When omitted, Kody checks accessible scopes in precedence order. */\n\tprivate_key_secret_scope?: \"session\" | \"package\" | \"user\"\n\t/** Optional JSON object field containing the signing key, for example \"private_key\" for service-account JSON. */\n\tprivate_key_json_field?: string\n\talgorithm?: \"RS256\" | \"RS384\" | \"RS512\" | \"PS256\" | \"PS384\" | \"PS512\" | \"ES256\" | \"ES384\" | \"ES512\" | \"EdDSA\" | \"HS256\" | \"HS384\" | \"HS512\"\n\t/** HMAC key encoding when algorithm is HS256, HS384, or HS512. Defaults to base64 (DoorDash Drive signing_secret). Not valid for RS*, PS*, ES*, or EdDSA. */\n\tkey_encoding?: \"base64\" | \"utf8\" | \"base64url\"\n\t/** Host the sealed JWT will be sent to, for example \"api.github.com\". The sealed JWT then fills only on that host's registrable domain. Required when the \"aud\" claim is not an https URL, starting 2026-12-02. */\n\tsend_to_host?: string\n\t/** Optional JWT header fields. \"alg\" must match the requested algorithm when provided. */\n\theader?: Record<string, unknown>\n\t/** JWT claims to sign. */\n\tclaims: Record<string, unknown>\n}",
-					"outputTypeDefinition": "type SecretJwtSignOutput = {\n\tjwt: string\n\talgorithm: \"RS256\" | \"RS384\" | \"RS512\" | \"PS256\" | \"PS384\" | \"PS512\" | \"ES256\" | \"ES384\" | \"ES512\" | \"EdDSA\" | \"HS256\" | \"HS384\" | \"HS512\"\n\t/** Deprecation notice when the sealed JWT may fill on any host. Pass send_to_host to bind it; starting 2026-12-02 the call is refused instead. */\n\twarning?: string\n}"
+					"inputTypeDefinition": "type SecretJwtSignInput = {\n\t/** Saved signing-key secret name, or a legacy opaque ref from packageSecrets.get. PEM private key (PKCS#8, PKCS#1 RSA, or SEC1 EC) for RS*, PS*, ES*, and EdDSA, or HMAC key material for HS*. */\n\tprivate_key_secret_name: string\n\t/** Optional secret scope. When omitted, Kody checks accessible scopes in precedence order. */\n\tprivate_key_secret_scope?: \"session\" | \"package\" | \"user\"\n\t/** Optional JSON object field containing the signing key, for example \"private_key\" for service-account JSON. */\n\tprivate_key_json_field?: string\n\talgorithm?: \"RS256\" | \"RS384\" | \"RS512\" | \"PS256\" | \"PS384\" | \"PS512\" | \"ES256\" | \"ES384\" | \"ES512\" | \"EdDSA\" | \"HS256\" | \"HS384\" | \"HS512\"\n\t/** HMAC key encoding when algorithm is HS256, HS384, or HS512. Defaults to base64 (DoorDash Drive signing_secret). Not valid for RS*, PS*, ES*, or EdDSA. */\n\tkey_encoding?: \"base64\" | \"utf8\" | \"base64url\"\n\t/** Host the sealed JWT will be sent to, for example \"api.github.com\". Its registrable domain is added to the allowed destinations. Pass this when the \"aud\" claim is not an HTTPS URL. */\n\tsend_to_host?: string\n\t/** Optional JWT header fields. \"alg\" must match the requested algorithm when provided. */\n\theader?: Record<string, unknown>\n\t/** JWT claims to sign. */\n\tclaims: Record<string, unknown>\n}",
+					"outputTypeDefinition": "type SecretJwtSignOutput = {\n\tjwt: string\n\talgorithm: \"RS256\" | \"RS384\" | \"RS512\" | \"PS256\" | \"PS384\" | \"PS512\" | \"ES256\" | \"ES384\" | \"ES512\" | \"EdDSA\" | \"HS256\" | \"HS384\" | \"HS512\"\n\t/** Notice when Kody inferred the destination from the caller's historical fills. Pass send_to_host to make it explicit. */\n\twarning?: string\n}"
 				}
 			]
 		},

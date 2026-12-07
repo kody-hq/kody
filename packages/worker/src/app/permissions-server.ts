@@ -14,7 +14,6 @@ import { wantsJson } from '#worker/utils.ts'
 
 export {
 	assignUserRole,
-	getUserRolesAndPermissions,
 	removeAdminRolePreservingLastAdmin,
 	removeUserRole,
 } from '#worker/identity/permissions-db.ts'

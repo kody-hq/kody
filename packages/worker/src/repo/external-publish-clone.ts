@@ -50,7 +50,7 @@ import {
  * in-memory FS so it never depends on that Durable Object workspace
  * (Artifacts packs are already capped ~32 MiB).
  */
-export const externalPublishWorkspaceDir = '/repo'
+const externalPublishWorkspaceDir = '/repo'
 
 /**
  * First deepen round. Later rounds double up to `maxShallowDeepenDepth`, so a
@@ -126,7 +126,7 @@ export function buildExternalPublishSnapshotTooLargeMessage(input: {
 	)
 }
 
-export function buildExternalPublishCloneTooLargeMessage(input: {
+function buildExternalPublishCloneTooLargeMessage(input: {
 	branch: string
 	commit: string
 	responseBytes: number

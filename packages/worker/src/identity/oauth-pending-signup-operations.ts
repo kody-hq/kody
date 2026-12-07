@@ -256,7 +256,7 @@ export async function completeOauthPendingSignup({
 }
 
 /** Restart sign-up without dropping a pending OAuth authorization. */
-export function buildSignupRestartPath(redirectTo: string | null | undefined) {
+function buildSignupRestartPath(redirectTo: string | null | undefined) {
 	const safeRedirectTo = normalizeRedirectTo(redirectTo)
 	return safeRedirectTo
 		? `/signup?${new URLSearchParams({ redirectTo: safeRedirectTo })}`

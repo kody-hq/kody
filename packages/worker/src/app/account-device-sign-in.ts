@@ -61,16 +61,16 @@ import { mediaType } from '@kody-internal/shared/media-type.ts'
  */
 
 /** `client_id` stored on account rows; it is never an OAuth client. */
-export const accountDeviceClientId = 'kody-account'
+const accountDeviceClientId = 'kody-account'
 
 /** Full-account codes live half as long as CLI and app codes. */
-export const accountDeviceCodeTtlSeconds = 5 * 60
+const accountDeviceCodeTtlSeconds = 5 * 60
 
 /** Seconds between the asking browser's automatic checks. */
-export const accountDeviceRefreshSeconds = devicePollIntervalSeconds
+const accountDeviceRefreshSeconds = devicePollIntervalSeconds
 
 /** Seconds between checks once a network has checked too often. */
-export const accountDeviceSlowRefreshSeconds = 30
+const accountDeviceSlowRefreshSeconds = 30
 
 /** Full-account sign-in requests per IP. */
 export const accountDeviceStartRateLimit: RateLimitConfig = {
@@ -117,9 +117,7 @@ function cleanLocationPart(value: unknown) {
 }
 
 /** Approximate location of a request from Cloudflare's `request.cf`. */
-export function readRequestLocation(
-	request: Request,
-): AccountDeviceLocation | null {
+function readRequestLocation(request: Request): AccountDeviceLocation | null {
 	const cf = (request as Request & { cf?: Record<string, unknown> }).cf
 	const location = {
 		city: cleanLocationPart(cf?.city),
@@ -138,7 +136,7 @@ export function formatDeviceLocation(location: AccountDeviceLocation | null) {
 	return parts.length > 0 ? [...new Set(parts)].join(', ') : null
 }
 
-export function parseAccountDeviceRequest(
+function parseAccountDeviceRequest(
 	row: Pick<DeviceAuthorizationRow, 'request_json'>,
 ): AccountDeviceRequest | null {
 	try {
@@ -257,7 +255,7 @@ function seeOther(location: string, setCookies: Array<string> = []) {
 	return new Response(null, { status: 303, headers })
 }
 
-export type AccountDeviceSignInError = 'rate_limited' | 'invalid_request'
+type AccountDeviceSignInError = 'rate_limited' | 'invalid_request'
 
 function devicePagePath(error?: AccountDeviceSignInError) {
 	return error

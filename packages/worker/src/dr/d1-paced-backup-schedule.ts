@@ -1,7 +1,7 @@
 import { readDrBackupS3Config } from '#worker/dr/backup-s3.ts'
 
 /**
- * Shadow paced D1 backup shares the nightly DR export window so both lanes
+ * Paced D1 backup shares the nightly DR export window so both lanes
  * drain during the same low-traffic hours. Roughly 00:30–06:10 UTC on the
  * every-5-minute cron (~68 ticks × 45 s). Outside the window, catch-up resumes
  * incomplete nights under the same budget.
@@ -25,7 +25,7 @@ export function shouldRunD1PacedBackupCatchUpCron(now: Date) {
 
 /**
  * One cron tick after the window closes (06:15–06:19 UTC). Fails loudly when
- * tonight's paced staging/sealed manifests are still missing.
+ * tonight's paced staging is still missing or yesterday never sealed.
  */
 export function shouldRunD1PacedBackupWatchdogCron(now: Date) {
 	const minutes = now.getUTCHours() * 60 + now.getUTCMinutes()
@@ -33,8 +33,15 @@ export function shouldRunD1PacedBackupWatchdogCron(now: Date) {
 }
 
 /**
- * Hourly freshness (xx:45 UTC, outside the nightly window): sealed paced night
- * for yesterday (or today after 06:15) must exist for every bound source.
+ * From this UTC hour, hourly freshness also requires today's staged sources to
+ * be sealed. Seals that run past 06:15 finish in daytime catch-up first.
+ */
+export const d1PacedTodaySealGraceUtcHour = 12
+
+/**
+ * Hourly freshness (xx:45 UTC, outside the nightly window): every staged bound
+ * source must have a sealed paced night for yesterday, and for today from
+ * `d1PacedTodaySealGraceUtcHour`.
  */
 export function shouldRunD1PacedFreshnessCron(now: Date) {
 	if (shouldRunD1PacedBackupCron(now)) return false
@@ -48,23 +55,20 @@ export {
 } from '@kody-internal/shared/jobs/scheduled-lanes.ts'
 
 /**
- * Gate: literal `"true"` plus the same DR S3 credentials as `DR_EXPORT`.
- * Source list (`DR_D1_PACED_SOURCES`) is validated at tick time.
+ * Paced D1 backup runs wherever the DR S3 credentials (shared with
+ * `DR_EXPORT`) are set. Source list (`DR_D1_PACED_SOURCES`) is validated at
+ * tick time.
  */
 export function isD1PacedBackupConfigured(
 	env: Pick<
 		Env,
-		| 'DR_D1_PACED_BACKUP_ENABLED'
 		| 'DR_BACKUP_ACCOUNT_ID'
 		| 'DR_BACKUP_BUCKET_NAME'
 		| 'DR_BACKUP_ACCESS_KEY_ID'
 		| 'DR_BACKUP_SECRET_ACCESS_KEY'
 	>,
 ) {
-	return (
-		env.DR_D1_PACED_BACKUP_ENABLED?.trim() === 'true' &&
-		readDrBackupS3Config(env) !== null
-	)
+	return readDrBackupS3Config(env) !== null
 }
 
 /**

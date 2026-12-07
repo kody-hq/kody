@@ -34,7 +34,7 @@ export function requireExactlyOnePackageIdentity(args: PackageIdentity) {
 	}
 }
 
-export function normalizeRequestedKodyId(input: {
+function normalizeRequestedKodyId(input: {
 	kodyId: string | undefined
 	ownerScope: string
 }) {

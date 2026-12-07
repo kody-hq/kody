@@ -89,21 +89,6 @@ export async function getOrgBySlug(db: D1Database, slug: string) {
 	})
 }
 
-export async function getLiveOwnerMembership(
-	db: D1Database,
-	orgId: string,
-	userId: string,
-) {
-	return await db
-		.prepare(
-			`SELECT org_id, user_id, role
-			 FROM org_memberships
-			 WHERE org_id = ? AND user_id = ? AND role = 'owner' AND deleted_at IS NULL`,
-		)
-		.bind(orgId, userId)
-		.first<{ org_id: string; user_id: string; role: OrgRole }>()
-}
-
 function toBinding(row: {
 	org_id: string
 	org_slug: string | null
@@ -467,7 +452,7 @@ type OrgBindingRow = { org_id: string; org_slug: string; role: OrgRole }
  * Live personal-org membership for a person via `users.personal_org_id`
  * (fallback: founding `org_id = user_id` when the column is blank).
  */
-export function orgBindingForPersonStatement(
+function orgBindingForPersonStatement(
 	db: D1Database,
 	personId: string,
 ): D1PreparedStatement {
@@ -487,7 +472,7 @@ export function orgBindingForPersonStatement(
 		.bind(personId)
 }
 
-export function orgBindingForPersonFromRow(
+function orgBindingForPersonFromRow(
 	personId: string,
 	row: OrgBindingRow | null,
 ): OrgBinding {

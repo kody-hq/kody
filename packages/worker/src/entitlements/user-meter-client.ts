@@ -3,12 +3,11 @@ import { userMeterDurableObjectName } from '#worker/user-scoped-durable-object-n
 import {
 	BudgetLimitError,
 	budgetLimitErrorCode,
-	coerceBudgetLimitError,
 	type BudgetLimitErrorDetails,
 } from './errors.ts'
 import type {
+	UserMeter,
 	UserMeterBudgetCheckInput,
-	UserMeterBudgetCheckResult,
 	UserMeterBudgetSpendState,
 	UserMeterRpc,
 } from './user-meter-do.ts'
@@ -43,16 +42,6 @@ export function userMeterRpc(input: {
 
 export type { UserMeterRpc }
 
-type UserMeterBudgetCheckRpc = {
-	checkBudgetAndRecord: (
-		input: UserMeterBudgetCheckInput,
-	) => Promise<UserMeterBudgetCheckResult>
-	/** Throwing form on UserMeter code deployed before checkBudgetAndRecord. */
-	assertWithinBudgetAndRecord: (
-		input: UserMeterBudgetCheckInput,
-	) => Promise<UserMeterBudgetSpendState>
-}
-
 /**
  * The only way to run the UserMeter budget check (lint rule
  * `kody-custom/user-meter-budget-check-via-helper`). Records the delta only
@@ -64,42 +53,10 @@ export async function checkUserMeterBudgetAndRecord(input: {
 	userId: OwnerId
 	check: UserMeterBudgetCheckInput
 }): Promise<UserMeterBudgetSpendState> {
-	const meter = userMeterRpc(input) as unknown as UserMeterBudgetCheckRpc
-	let result: unknown
-	try {
-		result = await meter.checkBudgetAndRecord(input.check)
-	} catch (error) {
-		throwIfBudgetLimitError(error)
-		if (!isMissingRpcMethodError(error)) throw error
-		result = await legacyBudgetCheck(meter, input.check)
-	}
+	const meter = userMeterRpc(input) as UserMeterRpc &
+		Pick<UserMeter, 'checkBudgetAndRecord'>
+	const result = await meter.checkBudgetAndRecord(input.check)
 	return unwrapBudgetCheckResult(result)
-}
-
-async function legacyBudgetCheck(
-	meter: UserMeterBudgetCheckRpc,
-	check: UserMeterBudgetCheckInput,
-): Promise<unknown> {
-	try {
-		const state = await meter.assertWithinBudgetAndRecord(check)
-		return { outcome: 'allowed', state }
-	} catch (error) {
-		throwIfBudgetLimitError(error)
-		throw error
-	}
-}
-
-/** RPC rethrows lose the class, so rebuild the same BudgetLimitError. */
-function throwIfBudgetLimitError(error: unknown) {
-	const budgetError = coerceBudgetLimitError(error)
-	if (budgetError) throw new BudgetLimitError(budgetError.details)
-}
-
-function isMissingRpcMethodError(error: unknown) {
-	return (
-		error instanceof Error &&
-		/RPC receiver does not implement/.test(error.message)
-	)
 }
 
 function unwrapBudgetCheckResult(result: unknown): UserMeterBudgetSpendState {

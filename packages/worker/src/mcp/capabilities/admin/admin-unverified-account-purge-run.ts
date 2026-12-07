@@ -17,7 +17,7 @@ import {
  * Shorter than the hourly lane budget so an interactive MCP call returns
  * before the execute transport gives up; the lane keeps draining the rest.
  */
-export const adminUnverifiedAccountPurgeRunTimeBudgetMs = 10_000
+const adminUnverifiedAccountPurgeRunTimeBudgetMs = 10_000
 
 const inputSchema = z.object({
 	dryRun: z

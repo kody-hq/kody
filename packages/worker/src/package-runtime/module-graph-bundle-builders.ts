@@ -436,6 +436,9 @@ function cloneRuntimeBundle(bundle: RuntimeBundle): RuntimeBundle {
 		mainModule: bundle.mainModule,
 		modules: { ...bundle.modules },
 		dependencies: [...bundle.dependencies],
+		...(bundle.reportedCallerModules && {
+			reportedCallerModules: { ...bundle.reportedCallerModules },
+		}),
 		...(bundle.dynamicDependencies
 			? { dynamicDependencies: [...bundle.dynamicDependencies] }
 			: {}),
@@ -562,10 +565,16 @@ export async function buildKodyModuleBundle(input: {
 					}),
 					publishedArtifactDependencies,
 				})
+		const reportedCallerEntries = Object.entries(
+			prepared.reportedCallerModules,
+		).filter(([path]) => Object.hasOwn(attachedModules, path))
 		return {
 			mainModule: bundle.mainModule,
 			modules,
 			dependencies,
+			...(reportedCallerEntries.length > 0 && {
+				reportedCallerModules: Object.fromEntries(reportedCallerEntries),
+			}),
 			...includeDynamicDependenciesWhenPresent(modules),
 		}
 	}

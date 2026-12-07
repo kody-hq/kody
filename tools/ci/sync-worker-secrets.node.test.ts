@@ -2,6 +2,7 @@ import { EventEmitter } from 'node:events'
 import { PassThrough } from 'node:stream'
 import { expect, test, vi } from 'vitest'
 import { consoleError } from '#worker/test-support/console-spies.ts'
+import { isRetryableDeployFailure } from './retry-classifiers.ts'
 import {
 	buildSecrets,
 	buildSpawnEnv,
@@ -357,6 +358,41 @@ test('secret bulk retries a Cloudflare 503 then fails fast on real errors', asyn
 			{ exitCode: 1, output: 'Authentication error [code: 9109]' },
 		]),
 	).toMatchObject({ exitCode: 1, calls: 1, delays: [], retries: [] })
+})
+
+test('secret bulk retries the Cloudflare 10002 response without widening deploy retries', async () => {
+	const output =
+		'An unknown error has occurred. If this error persists, please file a report in the workers-sdk GitHub repository (https://github.com/cloudflare/workers-sdk/issues) or reach out to your account team. [code: 10002]'
+	const run = vi
+		.fn()
+		.mockResolvedValueOnce({ exitCode: 1, output })
+		.mockResolvedValueOnce({ exitCode: 0, output: 'Uploaded' })
+	const sleep = vi.fn(async () => {})
+
+	expect(
+		await retrySecretBulkUpload(run, { sleep, onRetry: () => {} }),
+	).toEqual({
+		exitCode: 0,
+		output: 'Uploaded',
+	})
+	expect(run).toHaveBeenCalledTimes(2)
+	expect(sleep.mock.calls).toEqual([[10_000]])
+	expect(isRetryableDeployFailure(output)).toBe(false)
+})
+
+test.each([
+	'Authentication error [code: 10000]',
+	'Invalid binding name [code: 10002]',
+])('secret bulk fails immediately on %s', async (output) => {
+	const run = vi.fn(async () => ({ exitCode: 1, output }))
+	const sleep = vi.fn(async () => {})
+
+	expect(await retrySecretBulkUpload(run, { sleep })).toEqual({
+		exitCode: 1,
+		output,
+	})
+	expect(run).toHaveBeenCalledOnce()
+	expect(sleep).not.toHaveBeenCalled()
 })
 
 test('secret bulk output includes stderr that arrives after exit', async () => {

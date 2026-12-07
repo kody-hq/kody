@@ -1032,7 +1032,7 @@ async function fitCreditNoteUnderCap(
  * balance, so the note settles out of band: no money returns to the card.
  */
 export const planTransferMetadataKey = 'kody_plan_transfer_id'
-export const planTransferCreditNoteMemo =
+const planTransferCreditNoteMemo =
 	'Unused Pro time moved to another Kody organization'
 
 export function isPlanTransferCreditNote(

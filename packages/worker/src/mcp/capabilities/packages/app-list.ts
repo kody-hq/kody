@@ -15,7 +15,7 @@ import { listOrgsForPerson, loadOrgBindingForOrg } from '#worker/orgs/repo.ts'
 import { getPackageNameLeaf } from '#worker/package-registry/package-name.ts'
 import { listSavedPackagesByUserId } from '#worker/package-registry/repo.ts'
 
-export const appListCapabilityName = 'appList'
+const appListCapabilityName = 'appList'
 
 const appListDefaultLimit = 100
 const appListMaxLimit = 200

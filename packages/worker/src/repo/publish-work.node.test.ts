@@ -86,6 +86,26 @@ test('publish work staging round-trips a tree larger than one KV value, binary b
 	).resolves.toBeNull()
 })
 
+test('a missing publish staging manifest returns null and leaves nothing to discard', async () => {
+	const kv = createFakeKv()
+	const stagingKey = 'repo-checks-staging:v1:user-1:expired'
+	await expect(
+		loadStagedPublishWorkFiles({
+			kv: kv as unknown as KVNamespace,
+			stagingKey,
+		}),
+	).resolves.toBeNull()
+	expect(kv.get.mock.calls).toEqual([[stagingKey, 'json']])
+
+	const fake = createFakeNamespace(async () => null)
+	const runner = createIsolatedPublishWorkRunner({
+		REPO_SESSION: fake.namespace,
+		BUNDLE_ARTIFACTS_KV: kv,
+	} as unknown as Env)!
+	await runner.discard(stagingKey)
+	expect(kv.delete).not.toHaveBeenCalled()
+})
+
 test('the snapshot check workspace passes binary blobs by size only, except .wasm modules keep their bytes', async () => {
 	const wasmBytes = String.fromCharCode(
 		0x00,

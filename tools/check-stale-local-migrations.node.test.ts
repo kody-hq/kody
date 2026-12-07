@@ -6,6 +6,7 @@ import path from 'node:path'
 import { expect, test } from 'vitest'
 import {
 	disposableE2ePersistPath,
+	e2ePersistPathForPort,
 	formatDisposableStaleLocalMigrationsReset,
 	isDisposableLocalPersistPath,
 	resetDisposableE2ePersist,
@@ -147,6 +148,10 @@ test('only the e2e persist path is disposable', () => {
 	expect(isDisposableLocalPersistPath('.wrangler/state')).toBe(false)
 	expect(isDisposableLocalPersistPath('.wrangler/state/v3')).toBe(false)
 	expect(isDisposableLocalPersistPath('.wrangler/state/e2e-backup')).toBe(false)
+	expect(e2ePersistPathForPort('')).toBe(disposableE2ePersistPath)
+	expect(e2ePersistPathForPort('3847')).toBe(disposableE2ePersistPath)
+	expect(e2ePersistPathForPort('3901')).toBe('.wrangler/state/e2e-3901')
+	expect(isDisposableLocalPersistPath(e2ePersistPathForPort('3901'))).toBe(true)
 })
 
 test('resetDisposableE2ePersist deletes only the e2e persist path', async () => {

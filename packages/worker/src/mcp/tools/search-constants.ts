@@ -21,7 +21,6 @@ export const confidentMatchMinJevConfidence = 0.5
  * (the same floor that lets a mixed-kind view skip Jev).
  */
 export const confidentMatchMinHybridGap = 0.25
-export const maxRelatedCapabilityOperations = 20
 export const maxBatchEntityRefs = 10
 export const maxFusedPackageCandidates = 100 /**
  * Max first-class package-export candidates promoted per package into the
@@ -63,9 +62,5 @@ export const SEARCH_ONBOARDING_NOTICE_BUDGET_MS = 1_500
  */
 export const SEARCH_DEADLINE_MS = 20_000
 export const SEARCH_MEMORY_ENRICHMENT_BUDGET_MS = 1_000
-/** Bound wait for post-retrieval D1 acknowledgement; does not cover retrieval. */
-export const SEARCH_MEMORY_ACKNOWLEDGEMENT_BUDGET_MS = 250
 export const memoryEnrichmentSkippedWarning =
 	'Memory enrichment was skipped; returning core results without memory context.'
-export const memoryAcknowledgementWarning =
-	'Memory acknowledgement did not complete; surfaced memories may repeat in this conversation.'

@@ -472,7 +472,7 @@ export async function revokeMachineAccess(
 }
 
 /** First Kody CLI whose machines ask Kody before a run uses the whole local network. */
-export const wholeNetworkAskCliVersion = '3.44.0'
+const wholeNetworkAskCliVersion = '3.44.0'
 
 function asksBeforeWholeNetwork(row: {
 	client_name: string | null

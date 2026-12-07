@@ -20,7 +20,7 @@ export const runSurfaceSchema = z.enum(runSurfaceValues)
 
 export const runStatusSchema = z.enum(runStatusValues)
 
-export const runErrorTriageSchema = z.enum(runErrorTriageValues)
+const runErrorTriageSchema = z.enum(runErrorTriageValues)
 
 export const runErrorTriageFilterSchema = z.enum(runErrorTriageFilterValues)
 
@@ -93,7 +93,7 @@ export const runRecordLogSchema = z.object({
 	fields: z.record(z.string(), z.unknown()).nullable(),
 })
 
-export const runRecordSurfaceSummarySchema = z.object({
+const runRecordSurfaceSummarySchema = z.object({
 	surface: runSurfaceSchema,
 	total: z.number().int().nonnegative(),
 	errors: z.number().int().nonnegative(),
@@ -198,7 +198,7 @@ export function formatRunRecordLog(
 	}
 }
 
-export function formatRunRecordSurfaceSummary(
+function formatRunRecordSurfaceSummary(
 	summary: RunRecordSurfaceSummary,
 ): z.infer<typeof runRecordSurfaceSummarySchema> {
 	return {

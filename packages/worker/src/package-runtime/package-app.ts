@@ -1,4 +1,8 @@
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import {
+	captureReportedCallerSource,
+	reportedCallerHeader,
+} from '#worker/credentials/reported-caller.ts'
 import * as Sentry from '@sentry/cloudflare'
 import { assertWorkerModulesWasmAllowed } from './package-wasm-modules.ts'
 import type {
@@ -96,6 +100,8 @@ import {
 	hydrateKodyRuntimeModules,
 } from './module-graph.ts'
 import { runtimeModulePath } from './module-graph-paths.ts'
+import { reportedCallerModulesForArtifact } from './module-graph-artifacts.ts'
+import type { RuntimeBundle } from './runtime-bundle-types.ts'
 import { assertPublishedSourceCanRebuildWithoutInstallingDeps } from './published-source-dependencies.ts'
 import {
 	isPublishedBundleArtifactCurrentForCommit,
@@ -712,6 +718,7 @@ async function __kodyRunUserCode(env, callback, identity = null) {
 }
 
 const __kodyEvaluateFetchPatchedSymbol = Symbol.for('kody.evaluateFetchPatched');
+${captureReportedCallerSource}
 if (!globalThis[__kodyEvaluateFetchPatchedSymbol]) {
 	const __kodyNativeFetch = globalThis.fetch.bind(globalThis);
 	globalThis.fetch = (input, init) => {
@@ -724,6 +731,9 @@ if (!globalThis[__kodyEvaluateFetchPatchedSymbol]) {
 		// Identity never rides on a header (GHSA-5fv3); strip any forgery.
 		headers.delete(${JSON.stringify(secretAuthorityHeaderName)});
 		headers.delete(__kodyVisitTicketHeaderName);
+		headers.delete(${JSON.stringify(reportedCallerHeader)});
+		const reportedCaller = __kodyCaptureReportedCaller();
+		if (reportedCaller) headers.set(${JSON.stringify(reportedCallerHeader)}, reportedCaller);
 		const visitTicket = __kodyCurrentVisitTicket();
 		if (visitTicket) headers.set(__kodyVisitTicketHeaderName, visitTicket);
 		// Leave x-kody-credential-client alone: globalOutbound KodyFetchGateway
@@ -4395,7 +4405,7 @@ async function resolvePackageAppBundledArtifact(input: {
 	/** The commit `loadSourceFiles` reads when it trails the serving commit. */
 	pinnedCommit?: string | null
 	baseUrl: string
-}) {
+}): Promise<RuntimeBundle> {
 	const appEntry = getPackageAppEntryPath(input.manifest)
 	if (!appEntry) {
 		throw new Error(
@@ -4447,19 +4457,13 @@ async function resolvePackageAppBundledArtifact(input: {
 		})
 			? loadedArtifact.artifact
 			: null
-	const servePublishedArtifact = (artifact: PublishedBundleArtifact) => ({
-		mainModule: artifact.mainModule,
-		modules: artifact.modules,
-		dependencies: artifact.dependencies,
-		dynamicDependencies: artifact.dynamicDependencies,
-	})
 	// A pre-fix bundle that inlines other packages may need one rebuild so
 	// each package's fetch acts as that package (GHSA-5fv3-qv7j-rqf5).
 	if (
 		currentArtifact &&
 		!(await isUnrepairablePreBindingArtifact(currentArtifact))
 	) {
-		return servePublishedArtifact(currentArtifact)
+		return servePublishedAppArtifact(currentArtifact)
 	}
 	// Only a caller that passes no source at all keeps serving the published
 	// bundle (logged so the unbound bundle is visible). A source load that
@@ -4472,7 +4476,7 @@ async function resolvePackageAppBundledArtifact(input: {
 				surface: 'app',
 			}),
 		)
-		return servePublishedArtifact(currentArtifact)
+		return servePublishedAppArtifact(currentArtifact)
 	}
 	const sourceFiles = await resolvePackageAppSourceFiles(input)
 	if (
@@ -4482,7 +4486,7 @@ async function resolvePackageAppBundledArtifact(input: {
 			sourceFiles,
 		}))
 	) {
-		return servePublishedArtifact(currentArtifact)
+		return servePublishedAppArtifact(currentArtifact)
 	}
 	assertPublishedSourceCanRebuildWithoutInstallingDeps({
 		sourceFiles,
@@ -4805,6 +4809,7 @@ async function buildPackageAppWorkerOptionsUncached(
 		modules: hydratedModules,
 		dynamicDependencyPackageIds,
 		dynamicDependencyPackageNames,
+		reportedCallerModules,
 	} = await hydrateKodyRuntimeModules({
 		env: input.env,
 		baseUrl: input.baseUrl,
@@ -4880,6 +4885,10 @@ async function buildPackageAppWorkerOptionsUncached(
 		userId: input.userId,
 		email: null,
 		request: null,
+		reportedCallerModules: {
+			...bundled.reportedCallerModules,
+			...reportedCallerModules,
+		},
 		storageContext: {
 			sessionId: null,
 			appId: input.savedPackage.id,
@@ -5000,6 +5009,7 @@ function servePublishedAppArtifact(artifact: PublishedBundleArtifact) {
 	return {
 		mainModule: artifact.mainModule,
 		modules: artifact.modules,
+		reportedCallerModules: reportedCallerModulesForArtifact(artifact),
 		dependencies: artifact.dependencies,
 		dynamicDependencies: artifact.dynamicDependencies,
 	}

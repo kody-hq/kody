@@ -542,7 +542,7 @@ const externalPushRestoreSentryScope =
  * re-entry, so RepoSession tip==HEAD alone is not enough to call the result a
  * no-op.
  */
-export function publishTipMovedRelativeToBaseline(input: {
+function publishTipMovedRelativeToBaseline(input: {
 	baselinePublishedCommit: string | null | undefined
 	publishedCommit: string
 }) {

@@ -14,7 +14,7 @@ export type RunExternalWrite = {
 const readOnlyMethods = new Set(['GET', 'HEAD', 'OPTIONS'])
 const maxListedWrites = 10
 
-export function isExternalWriteRequest(request: Request) {
+function isExternalWriteRequest(request: Request) {
 	return !readOnlyMethods.has(request.method.toUpperCase())
 }
 

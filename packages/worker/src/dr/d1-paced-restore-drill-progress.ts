@@ -9,15 +9,6 @@ import {
 	type D1PacedRestoreDrillRunStatus,
 } from './d1-paced-restore-drill-run-state.ts'
 
-/**
- * D1 (APP_DB) progress rows for the weekly paced restore drill. Each tick
- * resumes from these rows, and `/__maintenance/dr-paced-status` reads them so
- * per-source progress is visible without opening the R2 report.
- */
-
-export type { D1PacedRestoreDrillRunStatus } from './d1-paced-restore-drill-run-state.ts'
-export type { D1PacedRestoreDrillSourceStatus } from './d1-paced-restore-drill-source-state.ts'
-
 export type D1PacedRestoreDrillTableProgress = {
 	table: string
 	manifestCount: number

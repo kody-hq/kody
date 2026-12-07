@@ -206,7 +206,7 @@ async function rollBackNewPackageSave(input: {
 	}
 }
 
-export function buildPackageSaveNextSteps(input: {
+function buildPackageSaveNextSteps(input: {
 	packageId: string
 	mergeRequestUrl?: string | null
 	pendingSecretApprovalsGuidance?: string | null
@@ -247,7 +247,7 @@ export function buildPackageSaveNextSteps(input: {
  * kody_id check and fall into INSERT — that surfaces as a raw D1 UNIQUE on
  * name (KODY-CLOUDFLARE-5J).
  */
-export function buildSavedPackageNameCollisionMessage(input: {
+function buildSavedPackageNameCollisionMessage(input: {
 	name: string
 	existingKodyId: string
 	existingPackageId: string
@@ -255,7 +255,7 @@ export function buildSavedPackageNameCollisionMessage(input: {
 	return `A saved package named "${input.name}" already exists (name leaf "${input.existingKodyId}", package_id "${input.existingPackageId}"). Change package.json#name, or call packageSave with package_id "${input.existingPackageId}" to update that package (set confirm_destructive_overwrite: true only after the user explicitly approves overwriting).`
 }
 
-export function buildSavedPackageIdMismatchMessage(input: {
+function buildSavedPackageIdMismatchMessage(input: {
 	requestedPackageId: string
 	existingKodyId: string
 	existingPackageId: string

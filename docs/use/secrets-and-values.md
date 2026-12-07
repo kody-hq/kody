@@ -102,10 +102,10 @@ content sent to an approved host.
 `kody.secretJwtSign(...)` returns `{ jwt, algorithm }`; `jwt` is a sealed
 handle. Put it in a fetch header or body, never URL. It fills on the registrable
 domain of HTTPS `aud` or `send_to_host` and expires at `exp` (maximum one hour).
-Pass `send_to_host` if `aud` is not a URL. Legacy org/package callers from
-before 2026-11-10 (America/Denver) get an any-host handle with `warning` until
-2026-12-02. After that Kody infers the host only if all prior handles went to
-one registrable domain; otherwise it refuses.
+Pass `send_to_host` if `aud` is not an HTTPS URL. If neither specifies a
+destination, Kody infers the host only when the caller's historical fills went
+to one registrable domain and returns a `warning` asking for an explicit host.
+Otherwise, Kody refuses the call. Sealed JWTs cannot fill on arbitrary hosts.
 
 A token endpoint's `access_token`, `refresh_token`, and `id_token` are sealed
 too. They fill on the endpoint's registrable domain and exact hosts approved on

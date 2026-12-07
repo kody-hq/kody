@@ -155,7 +155,7 @@ export function resolveApiTokenLifetime(input: {
 	}
 }
 
-export const apiTokenCreatedVia = [
+const apiTokenCreatedVia = [
 	'api',
 	'mcp-api',
 	'cli-bootstrap',
@@ -165,7 +165,7 @@ export const apiTokenCreatedVia = [
 export type ApiTokenCreatedVia = (typeof apiTokenCreatedVia)[number]
 
 /** How the token picks an org on each request. */
-export const apiTokenOrgBindings = ['org', 'user'] as const
+const apiTokenOrgBindings = ['org', 'user'] as const
 export type ApiTokenOrgBinding = (typeof apiTokenOrgBindings)[number]
 
 const apiTokenRowSchema = object({
@@ -390,7 +390,7 @@ async function countActiveApiTokens(input: {
  * `max_expires_at`). Prefer `expires_at` over recomputing from
  * last_used_at/created_at so rotation and touch stay accurate for reclaim.
  */
-export function apiTokenRemainingLifeMs(
+function apiTokenRemainingLifeMs(
 	record: Pick<ApiTokenRecord, 'expires_at'>,
 	now: Date,
 ) {

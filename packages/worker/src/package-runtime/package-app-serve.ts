@@ -124,7 +124,6 @@ import {
 import { isPublishedRuntimeBundleMissingError } from '#worker/package-runtime/published-source-dependencies.ts'
 import {
 	buildPackageAppNotFoundMessage,
-	isPackageAppSyntheticRequest,
 	packageAppSyntheticHeaderName,
 	packageAppSyntheticHeaderValue,
 	packageAppVisitorConsentRequiredHeader,
@@ -176,8 +175,6 @@ export type PackageAppServeOwner = {
 	email: string
 	displayName: string
 }
-
-export { type PackageAppMount }
 
 export type PackageAppPath = {
 	username: string
@@ -980,7 +977,7 @@ function unhandledPackageAppOptionsResponse() {
  * own host-scoped `kody_pkg_session` cookie, while the non-production inline
  * mode uses the `kody_session` cookie (see `package-app-origin.ts`).
  */
-export const packageAppEntrypointFailureMessage =
+const packageAppEntrypointFailureMessage =
 	'The package app worker failed before its request handler ran, so the app code did not see this request. This is a Kody platform failure, not an error in the app.'
 
 /**
@@ -991,7 +988,7 @@ export const packageAppEntrypointFailureMessage =
  * exception is the app's own code running past its CPU limit, which the
  * owner can fix.
  */
-export async function recordPackageAppEntrypointFailure(input: {
+async function recordPackageAppEntrypointFailure(input: {
 	env: Env
 	ownerId: OwnerId
 	savedPackage: { id: string; kodyId: string; sourceId: string }
@@ -2144,5 +2141,3 @@ function recordPackageAppServeCookieReport(input: {
 		surface: 'package-app-serve',
 	})
 }
-
-export { isPackageAppSyntheticRequest }

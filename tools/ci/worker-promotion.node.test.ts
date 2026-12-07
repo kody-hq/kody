@@ -1,4 +1,12 @@
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
+import {
+	d1OverloadHeaderValue,
+	transientOverloadHeader,
+} from '@kody-internal/shared/d1-retry.ts'
+import {
+	deploymentProbeResult,
+	runPackageProbes,
+} from './deploy-package-probe.ts'
 import {
 	runWorkerPromotion,
 	type PromotionOperations,
@@ -97,3 +105,122 @@ test('two failed live attempts freeze and only re-promote versions read at the s
 		'promote origin o1',
 	])
 })
+
+test.each([
+	['recovery', 10_000],
+	['wrong sentinel', 2_000],
+	['generic 500', 2_000],
+	['unmarked 503', 2_000],
+	['continued overload', 10_000],
+] as const)(
+	'post-promotion D1 overload with %s waits %ims before checking both lanes again',
+	async (scenario, delayMs) => {
+		let round = 0
+		const laneCalls: Array<string> = []
+		const { operations, events } = fixture({
+			async pause(ms) {
+				events.push(`pause ${ms}`)
+			},
+			async probe(phase) {
+				if (phase !== 'after') return
+				events.push(`round ${++round}`)
+				await runPackageProbes({
+					mcpOrigin: 'https://mcp.example.test',
+					apiOrigin: 'https://api.example.test',
+					mcpToken: 'fake-mcp-token',
+					apiToken: 'fake-api-token',
+					packageImport: 'kody:@synthetic/probe',
+				})
+			},
+		})
+		const overload = () =>
+			new Response(null, {
+				status: 503,
+				headers: {
+					[transientOverloadHeader]: d1OverloadHeaderValue,
+					'Retry-After': '5',
+				},
+			})
+		vi.stubGlobal(
+			'fetch',
+			async (input: RequestInfo | URL, init?: RequestInit) => {
+				const path = new URL(String(input)).pathname
+				const request = JSON.parse(String(init?.body))
+				if (path === '/v1/execute') {
+					laneCalls.push(`API ${round}`)
+					if (round === 1) {
+						if (scenario === 'wrong sentinel')
+							return Response.json({ structuredContent: { result: 'wrong' } })
+						if (scenario === 'generic 500')
+							return new Response(null, { status: 500 })
+						if (scenario === 'unmarked 503')
+							return new Response(null, {
+								status: 503,
+								headers: { 'Retry-After': '5' },
+							})
+						return overload()
+					}
+					return scenario === 'continued overload'
+						? overload()
+						: Response.json({
+								structuredContent: { result: deploymentProbeResult },
+							})
+				}
+				if (request.method === 'initialize') {
+					laneCalls.push(`MCP ${round}`)
+					if (round === 1 || scenario === 'continued overload')
+						return overload()
+					return Response.json({
+						jsonrpc: '2.0',
+						id: request.id,
+						result: {
+							protocolVersion: request.params.protocolVersion,
+							capabilities: { tools: {} },
+							serverInfo: { name: 'probe fixture', version: '1' },
+						},
+					})
+				}
+				if (request.method === 'notifications/initialized')
+					return new Response(null, { status: 202 })
+				expect(request.method).toBe('tools/call')
+				expect(request.params.name).toBe('execute')
+				return Response.json({
+					jsonrpc: '2.0',
+					id: request.id,
+					result: {
+						content: [],
+						structuredContent: { result: deploymentProbeResult },
+					},
+				})
+			},
+		)
+		try {
+			if (scenario === 'continued overload') {
+				await expect(runWorkerPromotion(operations)).rejects.toThrow(
+					'freeze and rollback attempted',
+				)
+				expect(events.slice(-4)).toEqual([
+					'freeze',
+					'promote platform p1',
+					'pause 2000',
+					'promote origin o1',
+				])
+				expect(events).not.toContain('record')
+			} else {
+				await expect(runWorkerPromotion(operations)).resolves.toEqual({
+					platform: 'p2',
+					runtime: 'r1',
+					origin: 'o2',
+				})
+				expect(events).not.toContain('freeze')
+				expect(events.at(-1)).toBe('record')
+			}
+			expect(
+				events.slice(events.indexOf('round 1'), events.indexOf('round 2') + 1),
+			).toEqual(['round 1', `pause ${delayMs}`, 'round 2'])
+			expect(laneCalls.sort()).toEqual(['API 1', 'API 2', 'MCP 1', 'MCP 2'])
+		} finally {
+			vi.unstubAllGlobals()
+		}
+	},
+)

@@ -60,7 +60,7 @@ import {
  * input gate the way unbounded Promise.all would. Isolated throwaway-DO
  * rebuilds use the same concurrency cap across target chunks.
  */
-export const publishedPackageArtifactRebuildConcurrency =
+const publishedPackageArtifactRebuildConcurrency =
 	isolatedArtifactRebuildChunkConcurrency
 
 /**
@@ -71,7 +71,7 @@ export const publishedPackageArtifactRebuildConcurrency =
  * excluded — they repeat for the same targets. Matches
  * packagePublishExternalPush delays.
  */
-export const publishedPackageArtifactRebuildRetryDelaysMs = [100, 500] as const
+const publishedPackageArtifactRebuildRetryDelaysMs = [100, 500] as const
 
 /**
  * D1 lock / long-running export blips need a longer bounded budget than DO

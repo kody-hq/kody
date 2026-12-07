@@ -67,9 +67,9 @@ const countColumnByType: Record<RecapActivityType, RecapCountColumn> = {
 
 export type RecapSubjectKind = 'user' | 'org'
 
-export type RecapTopEntry = { name: string; count: number }
+type RecapTopEntry = { name: string; count: number }
 
-export type RecapTop = {
+type RecapTop = {
 	packages: Array<RecapTopEntry>
 	integrations: Array<RecapTopEntry>
 }
@@ -86,7 +86,7 @@ export type RecapMonthlyRollup = {
 	top: RecapTop | null
 }
 
-export const recapTopLimit = 5
+const recapTopLimit = 5
 
 type SubjectAccumulator = {
 	subjectKind: RecapSubjectKind
@@ -104,7 +104,7 @@ function emptyCounts(): Record<RecapCountColumn, number> {
 	) as Record<RecapCountColumn, number>
 }
 
-export function recapSubjectKey(kind: RecapSubjectKind, id: string) {
+function recapSubjectKey(kind: RecapSubjectKind, id: string) {
 	return `${kind}\n${id}`
 }
 

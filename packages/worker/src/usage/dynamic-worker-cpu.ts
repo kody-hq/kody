@@ -9,7 +9,7 @@ import {
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
 
-export const dynamicWorkerCpuEventType = 'dynamic_worker_cpu'
+const dynamicWorkerCpuEventType = 'dynamic_worker_cpu'
 
 /**
  * Appended to the stable worker id for the Loader cache key of isolates that

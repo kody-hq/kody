@@ -247,7 +247,7 @@ test('sealFullBackupDay seals a complete day, is idempotent, short-circuits seal
 	assert.deepEqual(await seeded.seal('04:10'), alreadySealed(day))
 })
 
-test('a sealed REST-era day short-circuits as sealed instead of failing the scan', async () => {
+test('a REST-era manifest fails the seal instead of passing as sealed', async () => {
 	vi.spyOn(console, 'log').mockImplementation(() => undefined)
 	const bucket = new MemoryBucket()
 	const seeded = await seedCompleteDay(bucket)
@@ -262,7 +262,7 @@ test('a sealed REST-era day short-circuits as sealed instead of failing the scan
 	const restEraBody = JSON.stringify(stored)
 	await bucket.put(manifestKey, restEraBody)
 
-	assert.deepEqual(await seeded.seal('04:01'), alreadySealed(seeded.day))
+	await assert.rejects(seeded.seal('04:01'), { code: 'full-manifest-rest-era' })
 	assert.equal(await (await bucket.get(manifestKey))?.text(), restEraBody)
 })
 

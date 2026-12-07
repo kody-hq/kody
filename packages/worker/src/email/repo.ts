@@ -5,14 +5,12 @@ import {
 	utf8ByteLength,
 } from '@kody-internal/shared/backup-restore-safety.ts'
 import { parseJsonArray } from '@kody-internal/shared/json-parsing.ts'
-import { emailAttachmentBlobKey, emailRawMimeKey } from './blob-keys.ts'
+import { emailRawMimeKey } from './blob-keys.ts'
 import {
 	emailClassificationValues,
 	type EmailAttachmentRecord,
 	type EmailClassification,
-	type EmailDeliveryEventRecord,
 	type EmailDirection,
-	type EmailDeliveryEventType,
 	type EmailDeliveryStatus,
 	type EmailInboxAddressRecord,
 	type EmailInboxRecord,
@@ -55,7 +53,7 @@ export type EmailInboundDeliveryFence = {
 	storageLease: string
 }
 
-export { emailAttachmentBlobKey, emailRawMimeKey }
+export { emailRawMimeKey }
 
 // One corrupt stored row must not fail an entire list/search response, so
 // the record parser degrades to an empty shape on malformed JSON.
@@ -205,29 +203,6 @@ export function mapMessageRow(
 		sentAt: row['sent_at'] == null ? null : String(row['sent_at']),
 		createdAt: String(row['created_at']),
 		updatedAt: String(row['updated_at']),
-	}
-}
-
-export function mapDeliveryEventRow(
-	row: Record<string, unknown>,
-): EmailDeliveryEventRecord {
-	return {
-		id: String(row['id']),
-		messageId: row['message_id'] == null ? null : String(row['message_id']),
-		userId: row['user_id'] == null ? null : String(row['user_id']),
-		inboxId: row['inbox_id'] == null ? null : String(row['inbox_id']),
-		eventType: String(row['event_type']) as EmailDeliveryEventType,
-		provider: row['provider'] == null ? null : String(row['provider']),
-		providerMessageId:
-			row['provider_message_id'] == null
-				? null
-				: String(row['provider_message_id']),
-		providerEventId:
-			row['provider_event_id'] == null
-				? null
-				: String(row['provider_event_id']),
-		detailJson: String(row['detail_json'] ?? '{}'),
-		createdAt: String(row['created_at']),
 	}
 }
 

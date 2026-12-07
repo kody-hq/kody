@@ -87,10 +87,10 @@ export const packageRealtimePingMessage = 'kody:ping'
 export const packageRealtimePongMessage = 'kody:pong'
 
 /** Who may open sockets and whether app hooks run for their messages. */
-export type PackageRealtimeAccess = 'member' | 'receive' | 'two-way'
+type PackageRealtimeAccess = 'member' | 'receive' | 'two-way'
 
 /** Signed-in Kody user behind a socket; `role` is null outside the org. */
-export type PackageRealtimeVisitor = {
+type PackageRealtimeVisitor = {
 	userId: string
 	username: string
 	role: string | null
@@ -611,7 +611,7 @@ export async function resolvePackageAppWorkerBuildInput(input: {
  * The approved internet-visible commit when it is also the serving commit,
  * else null. Same rule as `refuseUnapprovedAnonymousServe`.
  */
-export async function resolvePublicRealtimeCommit(input: {
+async function resolvePublicRealtimeCommit(input: {
 	env: Env
 	binding: PackageRealtimeBindingState
 }) {

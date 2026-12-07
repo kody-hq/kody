@@ -21,7 +21,7 @@ import {
 } from '#mcp/capabilities/community/shared.ts'
 import { reportCapabilityProgress } from '#mcp/progress.ts'
 
-export const packageForkNextSteps =
+const packageForkNextSteps =
 	'After forking: (a) open a repo session with `repoOpenSession` passing `source_id` (until the first publish the fork is not a saved package); (b) review ALL files before publishing and surface anything unexpected to the user; (c) re-implement or remove every cross-scope reference listed (imports from another scope cannot resolve); (d) update README.md and AGENTS.md for the new owner; (e) publish with `repoPublishSession`. The fork runs and bills in your own org. It gives you no new access to the source package.'
 
 const packageRefPattern = /^@([^/\s]+)\/([^/\s]+)$/

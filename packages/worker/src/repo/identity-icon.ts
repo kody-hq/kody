@@ -33,7 +33,7 @@ import {
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
 
-export const identityIconVersion = 1 as const
+const identityIconVersion = 1 as const
 const identityIconDescriptorTtlMs = 30 * 24 * 60 * 60 * 1000
 export const identityIconCacheControl = publicFittedIconCacheControl
 

@@ -1,3 +1,4 @@
+import { reportedCallerModulesForArtifact } from '#worker/package-runtime/module-graph-artifacts.ts'
 import { servingCommitForSource } from '#worker/repo/serving-commit.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { persistableExecutionArtifacts } from '#mcp/downstream-mcp-result.ts'
@@ -427,6 +428,7 @@ export async function runSavedPackageModuleOnce(
 			{
 				mainModule: artifact.mainModule,
 				modules: artifact.modules,
+				reportedCallerModules: reportedCallerModulesForArtifact(artifact),
 				dependencies: artifact.dependencies,
 				...(artifact.packageBindingRewrite === undefined
 					? {}

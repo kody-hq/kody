@@ -13,10 +13,10 @@ export const kodyMcpServerVersion = '1.0.0' as const
 
 export const kodyMcpServerTitle = 'Kody' as const
 
-export const kodyMcpServerWebsiteUrl = 'https://kody.codes' as const
+const kodyMcpServerWebsiteUrl = 'https://kody.codes' as const
 
 /** One-line agent-facing purpose (Implementation.description). */
-export const kodyMcpServerDescription =
+const kodyMcpServerDescription =
 	"Your agents' cloud: search the catalog and run sandboxed modules with credentials, packages, jobs, and integrations." as const
 
 /**

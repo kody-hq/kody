@@ -41,7 +41,7 @@ export const executeHttpInputSchema = z.object({
 	...executeRoutingInputFields,
 })
 
-export const executeHttpOutputSchema = z.object({
+const executeHttpOutputSchema = z.object({
 	content: z.array(z.unknown()),
 	structuredContent: z.record(z.string(), z.unknown()),
 	isError: z.boolean(),

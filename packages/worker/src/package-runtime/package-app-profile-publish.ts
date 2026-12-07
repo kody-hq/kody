@@ -687,5 +687,4 @@ export async function reconcileFirstPublishedPackageAppProfile(input: {
 	}
 }
 
-export const packageAppProfileGrantAddedAuditAction =
-	'package_app.profile_grant.added'
+const packageAppProfileGrantAddedAuditAction = 'package_app.profile_grant.added'

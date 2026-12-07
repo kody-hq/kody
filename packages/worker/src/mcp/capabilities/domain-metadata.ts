@@ -24,8 +24,5 @@ export const capabilityDomainNames = {
 	webhooks: 'webhooks',
 } as const
 
-export type BuiltinCapabilityDomain =
-	(typeof capabilityDomainNames)[keyof typeof capabilityDomainNames]
-
 /** Built-in domain ids plus runtime MCP server domains (e.g. `mcp:home`). */
 export type CapabilityDomain = string

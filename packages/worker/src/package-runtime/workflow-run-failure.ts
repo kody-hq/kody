@@ -52,7 +52,7 @@ export type WorkflowRunStatusWrite =
 /** Step error prefix once a step failed after a recorded external write. */
 export const failedAfterSideEffectErrorCode = 'failed_after_side_effect'
 
-export function workflowRunRetryHint(workflowName: string) {
+function workflowRunRetryHint(workflowName: string) {
 	if (workflowName === 'packagePublishExternalPush') {
 		return 'Safe to retry: run the same publish again (`kody package publish`, or packagePublishExternalPush with the same input).'
 	}

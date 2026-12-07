@@ -4,7 +4,7 @@ import {
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
 
-export const orgTransferBackupPrefix = 'org-resource-transfers/'
+const orgTransferBackupPrefix = 'org-resource-transfers/'
 
 export function orgTransferBackupKey(input: {
 	fromOrgId: string

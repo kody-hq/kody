@@ -22,7 +22,7 @@ import { resolveSavedPackageForPackageAppSlug } from '#worker/package-invocation
 import { buildPackagePublishApprovalPath } from '#worker/package-registry/package-publish-lock.ts'
 import { loadPackageManifestBySourceId } from '#worker/package-registry/source.ts'
 
-export function buildSourceAheadPublishHref(input: {
+function buildSourceAheadPublishHref(input: {
 	username: string
 	kodyId: string
 	headCommit: string | null | undefined

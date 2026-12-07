@@ -62,9 +62,7 @@ export type FeatureFlagReadoutEnv = McpEventsClientSupportReadoutEnv & {
  * The Analytics Engine SQL API dataset (= table name) written by the
  * `FLAG_EXPOSURES` binding; see `packages/worker/wrangler.jsonc`.
  */
-export function resolveFlagExposuresDataset(env: {
-	SENTRY_ENVIRONMENT?: string
-}) {
+function resolveFlagExposuresDataset(env: { SENTRY_ENVIRONMENT?: string }) {
 	return env.SENTRY_ENVIRONMENT === 'preview'
 		? 'kody_flag_exposures_preview'
 		: 'kody_flag_exposures'

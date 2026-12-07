@@ -22,7 +22,7 @@ import {
 import { grantMatchesConsentOrg } from '#worker/orgs/oauth-grant.ts'
 import { mapWithConcurrency } from '#worker/concurrency.ts'
 
-export type ConnectedMcpAgentListItem = ConnectedMcpAgent & {
+type ConnectedMcpAgentListItem = ConnectedMcpAgent & {
 	grantIds: Array<string>
 }
 

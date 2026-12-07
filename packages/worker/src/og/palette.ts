@@ -13,7 +13,7 @@
  * 11.1:1 on the dark ground versus 7.4:1, and 8.6:1 on the pale one versus
  * 6.3:1 — and is only for body copy on a card.
  */
-export const ogPalettes = {
+const ogPalettes = {
 	light: {
 		primary: '#008819',
 		primaryHover: '#007406',
@@ -53,5 +53,3 @@ export function parseOgTheme(value: string | null): OgTheme {
 export function getOgPalette(theme: OgTheme = OG_DEFAULT_THEME) {
 	return ogPalettes[theme]
 }
-
-export const ogPalette = ogPalettes[OG_DEFAULT_THEME]

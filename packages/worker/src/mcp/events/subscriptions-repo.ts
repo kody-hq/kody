@@ -47,7 +47,7 @@ export type McpEventSubscriptionRecord = {
 	updatedAt: string
 }
 
-export type McpEventSubscriptionEncryptedSecrets = {
+type McpEventSubscriptionEncryptedSecrets = {
 	current: string
 	previous: string | null
 	previousExpiresAt: string | null
@@ -133,7 +133,7 @@ function toRecord(row: McpEventSubscriptionRow): McpEventSubscriptionRecord {
 	}
 }
 
-export function canonicalMcpEventArgumentsJson(
+function canonicalMcpEventArgumentsJson(
 	value: Record<string, unknown>,
 ): string {
 	return canonicalJsonStringify(value)

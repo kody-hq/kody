@@ -157,7 +157,7 @@ function serializeJson(value: unknown, maxBytes = runRecordMaxJsonBytes) {
  * values become `{ __truncated__: true, preview }` so `runGet` stays useful
  * without blowing per-user DO storage.
  */
-export function snapshotRunRecordResult(
+function snapshotRunRecordResult(
 	value: unknown,
 	maxBytes = runRecordMaxResultSnapshotBytes,
 ): unknown {
@@ -958,7 +958,7 @@ export async function listRunRecords(input: {
 	)
 }
 
-export const workflowAttemptStoppedErrorName = 'workflow_attempt_stopped'
+const workflowAttemptStoppedErrorName = 'workflow_attempt_stopped'
 
 const workflowAttemptStoppedTriageNote =
 	'auto-ignored: the durable workflow ran this step again'
@@ -2245,38 +2245,22 @@ export type {
 	PackageInvocationClaimInput,
 	PackageInvocationLedgerKey,
 	PackageInvocationLedgerRecord,
-	PackageInvocationLedgerStatus,
 } from './run-log-do.ts'
+export type { RunLogAdminInsightsSnapshot } from './admin-insights-snapshot.ts'
 export type {
-	RunLogAdminInsightsActivationMilestone,
-	RunLogAdminInsightsSnapshot,
-	RunLogAdminInsightsWorkflowStatusCount,
-} from './admin-insights-snapshot.ts'
-export type {
-	ActivationMilestone,
 	ActivationMilestoneRecord,
 	PackageRunSuccessRecord,
 } from './package-activation-state.ts'
 export type {
 	JobRunObservabilityRecord,
-	JobRunObservabilityStatus,
 	JobRunObservabilityUpsertInput,
 } from './job-run-observability.ts'
 export type {
-	WorkflowBindingName,
 	WorkflowProjectionRecord,
 	WorkflowProjectionReserveResult,
-	WorkflowProjectionSourceType,
 	WorkflowProjectionUpsertInput,
 } from './workflow-projection.ts'
-export {
-	creatingWorkflowProjectionStatus,
-	isWorkflowBindingName,
-	workflowBindingNames,
-	workflowProjectionActiveStatuses,
-	workflowProjectionCreatingTtlMs,
-	workflowProjectionReservationStatuses,
-} from './workflow-projection.ts'
+export { workflowProjectionCreatingTtlMs } from './workflow-projection.ts'
 
 /** "Where runs happened" aggregate rows for the Overview seven-day window. */
 export async function loadRunLocationCounts(input: {

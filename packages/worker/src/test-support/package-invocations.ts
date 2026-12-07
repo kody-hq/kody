@@ -81,7 +81,7 @@ export const packageInvocationsRepoMockModule = (() => {
 	}
 })()
 
-export type FakeLedgerRow = {
+type FakeLedgerRow = {
 	id: string
 	tokenId: string
 	packageId: string
@@ -103,7 +103,7 @@ export type FakeLedgerRow = {
  * ledger RPCs (the real DO semantics are covered by
  * run-records/invocation-ledger.workers.test.ts against the actual binding).
  */
-export function createFakeRunLog(
+function createFakeRunLog(
 	options: { failClaim?: boolean; failFinish?: boolean } = {},
 ) {
 	const ledgerRows: Array<FakeLedgerRow> = []
@@ -777,7 +777,7 @@ export function seedPackageResolution(
 	)
 }
 
-export function createSavedPackage(input: {
+function createSavedPackage(input: {
 	id: string
 	sourceId: string
 	name: string
@@ -802,11 +802,7 @@ export function createSavedPackage(input: {
 	}
 }
 
-export function createSource(input: {
-	id: string
-	entityId: string
-	commit: string
-}) {
+function createSource(input: { id: string; entityId: string; commit: string }) {
 	return {
 		id: input.id,
 		user_id: 'user-123',
@@ -822,7 +818,7 @@ export function createSource(input: {
 	}
 }
 
-export function createManifest(input: {
+function createManifest(input: {
 	name: string
 	kodyId: string
 	exportName: string
@@ -854,7 +850,7 @@ export function createManifest(input: {
 	}
 }
 
-export function createModuleArtifact(input: {
+function createModuleArtifact(input: {
 	sourceId: string
 	publishedCommit: string
 	artifactName: string

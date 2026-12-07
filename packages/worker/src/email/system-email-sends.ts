@@ -21,7 +21,7 @@ export const systemEmailSendRetentionDays = 90
 /** Operator correspondence sent with `adminSystemEmailSend`. */
 export const systemEmailOperatorSendKind = 'operator'
 
-export type SystemEmailSend = {
+type SystemEmailSend = {
 	providerMessageId: string
 	recipient: string
 	sender: string

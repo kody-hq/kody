@@ -10,7 +10,7 @@ export type PackageOwnerRedirectRow = {
 	package_id: string
 }
 
-export type PackageTransferRedirect = {
+type PackageTransferRedirect = {
 	old_owner_id: string
 	old_slug: string
 	package_id: string

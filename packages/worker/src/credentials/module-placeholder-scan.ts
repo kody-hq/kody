@@ -17,8 +17,7 @@ export const scannableModuleFilePattern = /\.(?:[cm]?[jt]s|[jt]sx)$/
  * Package tests are not runtime code: their fixtures name credentials the
  * package never resolves.
  */
-export const testFilePattern =
-	/(?:^|\/)__tests__\/|\.(?:test|spec)\.[cm]?[jt]sx?$/
+const testFilePattern = /(?:^|\/)__tests__\/|\.(?:test|spec)\.[cm]?[jt]sx?$/
 
 export type NameKind = 'secret' | 'integration'
 
@@ -673,7 +672,7 @@ type ModuleConstantStatement =
 	| { kind: 'export'; local: string; exported: string }
 
 /** What constant resolution needs from one module, without its AST. */
-export type ModuleConstantsSummary = {
+type ModuleConstantsSummary = {
 	statements: Array<ModuleConstantStatement>
 	imports: Array<ModuleImport>
 }
@@ -738,7 +737,7 @@ function evaluateStringExpression(
 	}
 }
 
-export function readModuleConstantsSummary(
+function readModuleConstantsSummary(
 	path: string,
 	parsed: AstNode | null | undefined,
 	modulePaths: ReadonlySet<string>,
@@ -823,7 +822,7 @@ function resolveModuleBindings(
  * fixed point so order does not change the result. Inner scopes that shadow a
  * constant are filtered at each use via {@link constantsWithoutShadows}.
  */
-export function createModuleConstantsReader(
+function createModuleConstantsReader(
 	summaries: ReadonlyMap<string, ModuleConstantsSummary>,
 ) {
 	const constantsByPath = new Map<string, Map<string, string>>()

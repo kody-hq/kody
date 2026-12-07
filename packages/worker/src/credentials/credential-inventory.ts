@@ -44,20 +44,20 @@ const idChunkSize = 50
 
 const providerSlugPattern = /^[a-z0-9][a-z0-9-]{0,63}$/
 
-export const defaultCredentialInject = {
+const defaultCredentialInject = {
 	kind: 'header',
 	name: 'Authorization',
 	format: 'Bearer {value}',
 } as const
 
-export type CredentialInject =
+type CredentialInject =
 	| { kind: 'header'; name: string; format: string }
 	| { kind: 'query'; param: string }
 
 /** Which table a credential id lives in. */
 export type InventoryCredentialTable = 'secret' | 'integration'
 
-export type InventoryReference = {
+type InventoryReference = {
 	table: InventoryCredentialTable
 	/** Credential rows this placeholder can fill; empty when none exists. */
 	credentialIds: Array<string>
@@ -65,7 +65,7 @@ export type InventoryReference = {
 	placement: CredentialPlacement
 }
 
-export type InventorySlot = {
+type InventorySlot = {
 	kind: 'secret' | 'oauth' | 'mcp'
 	provider: string
 	/** Credential rows the slot names (secret and oauth slots only). */
@@ -129,9 +129,9 @@ export type CredentialInventoryReport = {
 	failures: Array<InventoryFailure>
 }
 
-export type InventoryFailure = { packageId: string; error: string }
+type InventoryFailure = { packageId: string; error: string }
 
-export type InventoryTally = { name: string; count: number }
+type InventoryTally = { name: string; count: number }
 
 /** How many entries each tally list in a report keeps. */
 export const credentialInventoryTallyMax = 25
@@ -259,7 +259,7 @@ function secretIdsFor(
 	}
 }
 
-export async function attributePackageCredentials(input: {
+async function attributePackageCredentials(input: {
 	db: D1Database
 	savedPackage: SavedPackageRecord
 	files: Record<string, string>
@@ -741,7 +741,7 @@ export type InjectDecision =
 	| { outcome: 'set'; inject: CredentialInject }
 	| { outcome: 'default' | 'mixed' | 'unsupported' | 'unused' }
 
-export function decideInject(placements: ReadonlySet<string>): InjectDecision {
+function decideInject(placements: ReadonlySet<string>): InjectDecision {
 	if (placements.size === 0) return { outcome: 'unused' }
 	if (placements.size > 1) return { outcome: 'mixed' }
 	const placement = JSON.parse([...placements][0]!) as CredentialPlacement
@@ -787,9 +787,7 @@ export type ProviderDecision =
 	| { outcome: 'set'; provider: string }
 	| { outcome: 'none' | 'conflicting' | 'invalid' }
 
-export function decideProvider(
-	providers: ReadonlySet<string>,
-): ProviderDecision {
+function decideProvider(providers: ReadonlySet<string>): ProviderDecision {
 	if (providers.size === 0) return { outcome: 'none' }
 	if (providers.size > 1) return { outcome: 'conflicting' }
 	const provider = [...providers][0]!
@@ -834,7 +832,7 @@ async function loadRowStates(
 	return states
 }
 
-export type CredentialBackfillCounts = {
+type CredentialBackfillCounts = {
 	/** Packages the run could not scan; an apply refuses while any remain. */
 	failedPackages: number
 	credentials: number

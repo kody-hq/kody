@@ -32,12 +32,14 @@ import {
 	resolvePacedD1Binding,
 	runD1PacedBackupTick,
 	runD1PacedBackupWatchdogTick,
+	runD1PacedFreshnessTick,
 	shouldRunD1PacedBackupCatchUpCron,
 	shouldRunD1PacedBackupCron,
 	shouldRunD1PacedBackupWatchdogCron,
 	shouldRunD1PacedFreshnessCron,
 	shouldRunD1PacedRestoreDrillCron,
 } from '#worker/dr/d1-paced-backup.ts'
+import { isD1PacedBackupConfigured } from '#worker/dr/d1-paced-backup-schedule.ts'
 import {
 	D1PacedBackupLeaseLostError,
 	claimD1PacedBackupLease,
@@ -153,7 +155,6 @@ function sourcesJson(
 
 function createEnv(overrides: Record<string, unknown> = {}) {
 	return {
-		DR_D1_PACED_BACKUP_ENABLED: 'true',
 		DR_D1_PACED_RESTORE_DRILL_ENABLED: 'true',
 		DR_BACKUP_ACCOUNT_ID: 'acct',
 		DR_BACKUP_BUCKET_NAME: 'bucket',
@@ -223,12 +224,17 @@ test('parseD1PacedSources requires UUID ids and known bindings', () => {
 	).toThrow(/UUID/)
 })
 
-test('not configured skips without touching S3', async () => {
+test('DR S3 credentials alone configure the paced lane', () => {
+	expect(isD1PacedBackupConfigured(createEnv() as unknown as Env)).toBe(true)
+	expect(isD1PacedBackupConfigured({} as unknown as Env)).toBe(false)
+})
+
+test('missing DR S3 credentials skip without touching S3', async () => {
 	const { client, objects } = createMemoryS3()
 	const putSpy = vi.spyOn(client, 'put')
 	expect(
 		await runD1PacedBackupTick({
-			env: { DR_D1_PACED_BACKUP_ENABLED: 'false' } as unknown as Env,
+			env: {} as unknown as Env,
 			now: at('01:00'),
 			s3: client,
 		}),
@@ -236,7 +242,6 @@ test('not configured skips without touching S3', async () => {
 	expect(
 		await runD1PacedBackupTick({
 			env: {
-				DR_D1_PACED_BACKUP_ENABLED: 'true',
 				DR_BACKUP_ACCOUNT_ID: 'acct',
 				DR_BACKUP_BUCKET_NAME: 'bucket',
 				DR_BACKUP_ACCESS_KEY_ID: 'key',
@@ -883,6 +888,45 @@ test('watchdog passes on the first sealed night without yesterday', async () => 
 		incompleteSources: 0,
 		missingSealedSources: 0,
 	})
+})
+
+test('a seal still running at 06:15 waits for freshness after the grace hour', async () => {
+	const { client, objects } = createMemoryS3()
+	const env = createEnv()
+	await runD1PacedBackupTick({
+		env,
+		now: at('01:00'),
+		s3: client,
+		walkerOpts: fastWalker,
+	})
+	objects.delete(
+		pacedD1SealedManifestKey(pacedD1RetentionTierForDay(day), appId, day),
+	)
+	await expect(
+		runD1PacedBackupWatchdogTick({ env, now: at('06:15'), s3: client }),
+	).resolves.toMatchObject({
+		skipped: true,
+		reason: 'seal-pending',
+		missingSealedSources: 0,
+		sealPendingSources: 1,
+	})
+	await expect(
+		runD1PacedFreshnessTick({ env, now: at('11:45'), s3: client }),
+	).resolves.toMatchObject({ skipped: true, missingSealedSources: 0 })
+	await expect(
+		runD1PacedFreshnessTick({ env, now: at('12:45'), s3: client }),
+	).rejects.toThrow(`paced D1 sealed night missing: kody:${day}`)
+})
+
+test("watchdog pages when tonight's walk never staged a source", async () => {
+	const { client } = createMemoryS3()
+	await expect(
+		runD1PacedBackupWatchdogTick({
+			env: createEnv(),
+			now: at('06:15'),
+			s3: client,
+		}),
+	).rejects.toThrow(`kody:staging:${day}, kody:sealed:${day}`)
 })
 
 test('catch-up reseals a day that has staging but no sealed manifest', async () => {

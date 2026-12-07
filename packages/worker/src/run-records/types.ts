@@ -19,14 +19,8 @@ import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { RunStartedBy } from './run-started-by.ts'
 import { runState, type RunStatus } from './run-state.ts'
 
-export type { RunStartedBy, RunStartedByClient } from './run-started-by.ts'
-export {
-	isRunStartedByClient,
-	normalizeRunStartedBy,
-	runStartedByClientFromCredentialKind,
-	runStartedByClientValues,
-	runStartedByFromRequest,
-} from './run-started-by.ts'
+export type { RunStartedBy } from './run-started-by.ts'
+export { runStartedByClientValues } from './run-started-by.ts'
 
 export const runSurfaceValues = [
 	'execute',
@@ -140,7 +134,7 @@ export type RunLogLevel = (typeof runLogLevelValues)[number]
  */
 export type RunPersistence = 'eager' | 'on-failure'
 
-export function runPersistenceForSurface(surface: RunSurface): RunPersistence {
+function runPersistenceForSurface(surface: RunSurface): RunPersistence {
 	switch (surface) {
 		case 'execute':
 		case 'export':
@@ -366,7 +360,7 @@ export const runRecordRetentionEveryNFinishes = 32
  * {@link runRecordStaleRunningTtlMsForSurface} so short-lived surfaces heal
  * in minutes instead of a day.
  */
-export const runRecordStaleRunningTtlMs = 24 * 60 * 60 * 1000
+const runRecordStaleRunningTtlMs = 24 * 60 * 60 * 1000
 
 /**
  * Execute / export / similar sandbox surfaces default to a 90s host timeout.
@@ -404,7 +398,7 @@ export function isScheduledJobIdempotencyKey(
  * How a job surface run was started. Stored on run `metadata.trigger` for new
  * rows; older rows derive from the scheduled-tick idempotency key.
  */
-export const jobRunTriggerValues = ['manual', 'scheduled'] as const
+const jobRunTriggerValues = ['manual', 'scheduled'] as const
 
 export type JobRunTrigger = (typeof jobRunTriggerValues)[number]
 

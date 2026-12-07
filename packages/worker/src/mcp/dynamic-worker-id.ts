@@ -3,7 +3,7 @@ import { bytesToBase64Url } from '@kody-internal/shared/base64.ts'
 import type { StorageContext } from '#mcp/storage.ts'
 import type { WorkerLoaderModules } from '#worker/worker-loader-types.ts'
 
-export const dynamicWorkerIdPrefix = 'kody-'
+const dynamicWorkerIdPrefix = 'kody-'
 
 /**
  * Sandbox-contract / cache-key version. Bump only when the sandbox contract
@@ -30,7 +30,7 @@ export const packageAppRuntimeVersion = 1
  * Billing / cap version for {@link createPackageAppBillingId}. Bump only
  * when the package app billing identity contract itself changes.
  */
-export const packageAppBillingKeyVersion = 1
+const packageAppBillingKeyVersion = 1
 
 export type DynamicWorkerIdOptions = {
 	compatibilityDate: string
@@ -82,7 +82,7 @@ export async function createStableDynamicWorkerId(input: {
  * Billing / cap version for {@link createDynamicWorkerBillingId}. Bump only
  * when the billing identity contract itself changes.
  */
-export const dynamicWorkerBillingKeyVersion = 1
+const dynamicWorkerBillingKeyVersion = 1
 
 /**
  * Key for unique-worker-day billing and caps (`claimDynamicWorkerDay`).

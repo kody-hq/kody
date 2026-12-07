@@ -23,7 +23,7 @@ import { getCommunityListingById } from '#worker/community/repo.ts'
 import { loadPublicPackageSecurityAudit } from '#worker/package-capabilities/security-audit-state.ts'
 import { getSavedPackageById } from '#worker/package-registry/repo.ts'
 import type { ServerTimingEntry } from '#worker/server-timing.ts'
-export async function highlightReadmeFences(
+async function highlightReadmeFences(
 	env: Env,
 	readmeContent: string | null,
 	serverTiming?: Array<ServerTimingEntry>,

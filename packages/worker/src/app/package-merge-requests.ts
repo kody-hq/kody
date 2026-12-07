@@ -68,7 +68,7 @@ import {
 	loadOrgUsernameFallback,
 } from '#worker/orgs/owner-emails.ts'
 
-export class PackageMergeRequestError extends Error {
+class PackageMergeRequestError extends Error {
 	readonly code:
 		| 'not_found'
 		| 'permission_denied'

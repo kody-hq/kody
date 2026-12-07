@@ -418,7 +418,7 @@ export function buildPublishedPublishChecksKvKey(input: {
 	return `${publishChecksPrefix}:v1:${input.sourceId}:${input.publishedCommit}`
 }
 
-export type StoredPublishChecksRecord = {
+type StoredPublishChecksRecord = {
 	version: number
 }
 

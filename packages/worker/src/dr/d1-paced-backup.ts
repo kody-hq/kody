@@ -49,7 +49,7 @@ import {
 } from '#worker/dr/backup-s3.ts'
 import {
 	d1PacedBackupCatchUpLookbackDays,
-	isD1PacedBackupConfigured,
+	d1PacedTodaySealGraceUtcHour,
 	shouldRunD1PacedBackupCatchUpCron,
 	shouldRunD1PacedBackupCron,
 } from '#worker/dr/d1-paced-backup-schedule.ts'
@@ -65,8 +65,6 @@ import {
 import { sealPacedD1SourceNight } from '#worker/dr/d1-paced-backup-seal.ts'
 
 export {
-	d1PacedBackupCatchUpLookbackDays,
-	isD1PacedBackupConfigured,
 	shouldRunD1PacedBackupCatchUpCron,
 	shouldRunD1PacedBackupCron,
 	shouldRunD1PacedBackupWatchdogCron,
@@ -76,13 +74,7 @@ export {
 export {
 	parseD1PacedSources,
 	resolvePacedD1Binding,
-	type PacedD1SourceBinding,
-	type PacedD1SourceConfig,
 } from '#worker/dr/d1-paced-backup-sources.ts'
-export {
-	sealPacedD1SourceNight,
-	type SealPacedD1SourceNightResult,
-} from '#worker/dr/d1-paced-backup-seal.ts'
 
 /** Default wall budget for a paced D1 tick. Full-base nights use a larger budget. */
 export const d1PacedBackupRunTimeBudgetMs = 45_000
@@ -107,10 +99,8 @@ export const d1PacedBackupTickByteBudget = 32 * 1024 * 1024
  * budget and per-table byte budget because the walk copies every row.
  * See docs/contributing/disaster-recovery/architecture.md for the measured budget.
  */
-export const d1PacedBackupFullBaseRunTimeBudgetMs =
-	4 * d1PacedBackupRunTimeBudgetMs
-export const d1PacedBackupFullBaseTickByteBudget =
-	4 * d1PacedBackupTickByteBudget
+const d1PacedBackupFullBaseRunTimeBudgetMs = 4 * d1PacedBackupRunTimeBudgetMs
+const d1PacedBackupFullBaseTickByteBudget = 4 * d1PacedBackupTickByteBudget
 
 async function pacedD1NightIsFullBase(s3: DrBackupS3Client, day: string) {
 	return (
@@ -164,7 +154,7 @@ type PrevNight = {
 	indexLocation: 'sealed' | 'staging'
 }
 
-export type D1PacedBackupTickMode = 'nightly' | 'catch-up' | 'operator'
+type D1PacedBackupTickMode = 'nightly' | 'catch-up' | 'operator'
 
 export type D1PacedBackupTickResult = {
 	day: string
@@ -185,6 +175,8 @@ export type D1PacedBackupWatchdogResult = {
 	reason?: string
 	incompleteSources: number
 	missingSealedSources: number
+	/** Staged tonight but still sealing; catch-up and freshness own these. */
+	sealPendingSources?: number
 	configuredSources: number
 	expectedSealedDay: string
 }
@@ -1360,9 +1352,6 @@ export async function runD1PacedBackupTick(input: {
 	if (mode === 'catch-up' && !shouldRunD1PacedBackupCatchUpCron(now)) {
 		return empty('outside-nightly-window')
 	}
-	if (!isD1PacedBackupConfigured(input.env)) {
-		return empty('not-configured')
-	}
 	const config = readDrBackupS3Config(input.env)
 	if (!config) return empty('not-configured')
 
@@ -1528,8 +1517,10 @@ export async function runD1PacedBackupTick(input: {
 }
 
 /**
- * After the nightly window: require staging + sealed manifests for today.
- * Also require yesterday's sealed night so a missed seal cannot rot quietly.
+ * After the nightly window: require staging for today and yesterday's sealed
+ * night so a missed seal cannot rot quietly. A source staged tonight but not
+ * yet sealed is seal lag: daytime catch-up keeps sealing it, and hourly
+ * freshness pages if it is still unsealed after the grace hour.
  */
 export async function runD1PacedBackupWatchdogTick(input: {
 	env: Env
@@ -1539,17 +1530,6 @@ export async function runD1PacedBackupWatchdogTick(input: {
 	const day = formatUtcDay(input.now)
 	const expectedSealedDay = day
 	const yesterday = utcDayMinus(day, 1)
-	if (!isD1PacedBackupConfigured(input.env)) {
-		return {
-			day,
-			skipped: true,
-			reason: 'not-configured',
-			incompleteSources: 0,
-			missingSealedSources: 0,
-			configuredSources: 0,
-			expectedSealedDay,
-		}
-	}
 	const config = readDrBackupS3Config(input.env)
 	if (!config) {
 		return {
@@ -1566,6 +1546,7 @@ export async function runD1PacedBackupWatchdogTick(input: {
 	const s3 = input.s3 ?? createDrBackupS3Client(config)
 	let incomplete = 0
 	let missingSealed = 0
+	let sealPending = 0
 	let configured = 0
 	const missing: Array<string> = []
 	for (const source of sources) {
@@ -1580,11 +1561,13 @@ export async function runD1PacedBackupWatchdogTick(input: {
 		)
 		if (!hasStaging) {
 			incomplete += 1
-			missing.push(`${source.name}:staging:${day}`)
-		}
-		if (!hasSealedToday) {
 			missingSealed += 1
-			missing.push(`${source.name}:sealed:${day}`)
+			missing.push(
+				`${source.name}:staging:${day}`,
+				`${source.name}:sealed:${day}`,
+			)
+		} else if (!hasSealedToday) {
+			sealPending += 1
 		}
 		// Yesterday seal is required only when yesterday staging existed (seal
 		// lag). The first successful paced night must not page for a missing
@@ -1605,9 +1588,10 @@ export async function runD1PacedBackupWatchdogTick(input: {
 	const result: D1PacedBackupWatchdogResult = {
 		day,
 		skipped: ok,
-		reason: ok ? 'complete' : undefined,
+		reason: ok ? (sealPending > 0 ? 'seal-pending' : 'complete') : undefined,
 		incompleteSources: incomplete,
 		missingSealedSources: missingSealed,
+		sealPendingSources: sealPending,
 		configuredSources: configured,
 		expectedSealedDay,
 	}
@@ -1620,28 +1604,21 @@ export async function runD1PacedBackupWatchdogTick(input: {
 	return result
 }
 
-/** Hourly check for yesterday's staged sources that are still waiting to seal. */
+/**
+ * Hourly check for staged sources that are still waiting to seal: yesterday's
+ * always, and today's once catch-up has had until the grace hour to seal them.
+ */
 export async function runD1PacedFreshnessTick(input: {
 	env: Env
 	now: Date
 	s3?: DrBackupS3Client
 }): Promise<D1PacedBackupWatchdogResult> {
 	const today = formatUtcDay(input.now)
-	// Hourly freshness always floors on yesterday so enabling the lane mid-day
-	// (after 06:15) does not page until a paced night has had a chance to run.
-	// The 06:15 watchdog is what asserts today's seal after the nightly window.
-	const expectedSealedDay = utcDayMinus(today, 1)
-	if (!isD1PacedBackupConfigured(input.env)) {
-		return {
-			day: today,
-			skipped: true,
-			reason: 'not-configured',
-			incompleteSources: 0,
-			missingSealedSources: 0,
-			configuredSources: 0,
-			expectedSealedDay,
-		}
+	const requiredDays = [utcDayMinus(today, 1)]
+	if (input.now.getUTCHours() >= d1PacedTodaySealGraceUtcHour) {
+		requiredDays.push(today)
 	}
+	const expectedSealedDay = requiredDays.at(-1)!
 	const config = readDrBackupS3Config(input.env)
 	if (!config) {
 		return {
@@ -1662,16 +1639,14 @@ export async function runD1PacedFreshnessTick(input: {
 	for (const source of sources) {
 		if (!resolvePacedD1Binding(input.env, source.binding)) continue
 		configured += 1
-		if (await sourceHasSealedManifest(s3, source, expectedSealedDay)) {
-			continue
+		for (const sealedDay of requiredDays) {
+			if (await sourceHasSealedManifest(s3, source, sealedDay)) continue
+			// No staging for that day means the lane never ran it (e.g. just
+			// enabled) — do not page. Staging without seal is seal lag.
+			if (!(await sourceHasManifest(s3, sealedDay, source.name))) continue
+			missingSealed += 1
+			missing.push(`${source.name}:${sealedDay}`)
 		}
-		// No staging for that day means the lane never ran it (e.g. just
-		// enabled) — do not page. Staging without seal is seal lag.
-		if (!(await sourceHasManifest(s3, expectedSealedDay, source.name))) {
-			continue
-		}
-		missingSealed += 1
-		missing.push(source.name)
 	}
 	const result: D1PacedBackupWatchdogResult = {
 		day: today,
@@ -1685,7 +1660,7 @@ export async function runD1PacedFreshnessTick(input: {
 	console.info('dr_d1_paced_freshness', JSON.stringify(result))
 	if (missingSealed > 0) {
 		throw new Error(
-			`paced D1 sealed night missing for ${expectedSealedDay}: ${missing.join(', ')} (${missingSealed}/${configured})`,
+			`paced D1 sealed night missing: ${missing.join(', ')} (${missingSealed} across ${configured} sources)`,
 		)
 	}
 	return result

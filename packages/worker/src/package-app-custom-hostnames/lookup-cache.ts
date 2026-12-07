@@ -8,7 +8,7 @@ import { createPromiseLruCacheByBinding } from '#worker/package-registry/publish
  * for serve routing; mutations invalidate the hostname key in this isolate.
  * Other isolates re-read within the TTL (same pattern as entitlements).
  */
-export const packageAppCustomHostnameLookupCacheTtlMs = 60_000
+const packageAppCustomHostnameLookupCacheTtlMs = 60_000
 
 const lookupCaches =
 	createPromiseLruCacheByBinding<PackageAppCustomHostnameLookup | null>({

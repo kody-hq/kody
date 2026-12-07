@@ -28,23 +28,23 @@ import {
 import { assertSecureCredentialUrl } from './secure-credential-url.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
-export const DEVICE_CODE_GRANT_TYPE =
+const DEVICE_CODE_GRANT_TYPE =
 	'urn:ietf:params:oauth:grant-type:device_code' as const
 
 /** RFC 8628 §3.5: increase interval by 5 seconds on `slow_down`. */
-export const DEVICE_SLOW_DOWN_INCREMENT_SECONDS = 5
+const DEVICE_SLOW_DOWN_INCREMENT_SECONDS = 5
 
 /** Default poll interval when the provider omits `interval`. */
-export const DEVICE_DEFAULT_INTERVAL_SECONDS = 5
+const DEVICE_DEFAULT_INTERVAL_SECONDS = 5
 
 /** Cap pending session TTL (provider expires_in may be shorter). */
-export const DEVICE_SESSION_MAX_TTL_SECONDS = 60 * 30
+const DEVICE_SESSION_MAX_TTL_SECONDS = 60 * 30
 
 /** How long a post-persist completion receipt stays retryable. */
-export const DEVICE_COMPLETION_RECEIPT_TTL_SECONDS = 5 * 60
+const DEVICE_COMPLETION_RECEIPT_TTL_SECONDS = 5 * 60
 
 /** Starts per user per rolling window. */
-export const deviceStartRateLimitConfig = {
+const deviceStartRateLimitConfig = {
 	maxRequests: 10,
 	windowSeconds: 60,
 } as const
@@ -139,14 +139,14 @@ export type DeviceStartFailure = {
 	retryAfterSeconds?: number
 }
 
-export type DevicePollAuthorizationPending = {
+type DevicePollAuthorizationPending = {
 	ok: true
 	status: 'authorization_pending'
 	interval: number
 	expiresIn: number
 }
 
-export type DevicePollSlowDown = {
+type DevicePollSlowDown = {
 	ok: true
 	status: 'slow_down'
 	interval: number
@@ -329,7 +329,7 @@ export async function loadDevicePendingSession(input: {
 	return session
 }
 
-export async function deleteDevicePendingSession(input: {
+async function deleteDevicePendingSession(input: {
 	env: Pick<Env, 'OAUTH_KV' | 'SECRET_STORE_KEY'>
 	userId: string
 	sessionId: string

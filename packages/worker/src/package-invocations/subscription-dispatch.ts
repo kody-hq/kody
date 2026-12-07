@@ -59,7 +59,7 @@ import {
  * Package event payloads ride inside a Queue message (128 KiB limit), so
  * the payload itself is capped well below that to leave envelope headroom.
  */
-export const maxPackageEventPayloadBytes = 64 * 1024
+const maxPackageEventPayloadBytes = 64 * 1024
 
 function parsePackageEventDispatchInput(rawInput: PackageEventDispatchInput) {
 	const input =
@@ -335,7 +335,7 @@ function packageEventRequestSource(
 	return { kind: 'inherited', lineage: message.lineage }
 }
 
-export const nonPackageEventEmitMessage =
+const nonPackageEventEmitMessage =
 	'events.dispatch requires package code: this code is not part of a saved package, so it has no package identity to emit as. Emit from a saved package that declares the topic in package.json#kody.emits (its jobs, exports, subscription handlers, or app), or call one of its exports that emits.'
 
 /**

@@ -9,10 +9,10 @@ import { buildAuthDenialBurstEvent } from './auth-denial-subscription-event.ts'
  * is not only visible in charts.
  */
 
-export const authDenialAlertWindowMinutes = 60
-export const authDenialAlertThreshold = 50
+const authDenialAlertWindowMinutes = 60
+const authDenialAlertThreshold = 50
 /** Avoid re-paging on the same sustained spike every hour. */
-export const authDenialAlertCooldownMinutes = 6 * 60
+const authDenialAlertCooldownMinutes = 6 * 60
 export const authDenialAlertKvKey = 'ops-alert:auth-denial-burst:v1'
 
 const watchedAuthDenialActions = [

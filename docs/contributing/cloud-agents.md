@@ -311,13 +311,13 @@ npx @kodycodes/cli auth bootstrap --code 'kody_bc_…' --lifetime short
 ### Changing the CLI
 
 `@kodycodes/cli` lives in `packages/cli`. `npm run cli:validate` typechecks,
-tests, and builds it. `npm run cli:openapi:check` fails when
-`packages/cli/src/generated/openapi-routes.ts` drifts from
-`packages/worker/src/open-api/operations.ts`.
+tests, and builds it. `kody api` resolves routes from the API's live
+`/openapi.json` (cached on disk by ETag), so API route changes do not need a CLI
+release.
 
 Merges to `main` that change the CLI in a publishable way (conventional `fix` /
-`feat` / `perf`, a generated route-table diff, or a squash subject without a
-conventional prefix that still touches `packages/cli`) publish through
+`feat` / `perf`, or a squash subject without a conventional prefix that still
+touches `packages/cli`) publish through
 [`.github/workflows/publish-cli.yml`](../../.github/workflows/publish-cli.yml).
 The package version in git stays `0.0.0-semantically-released`. Tags are
 `cli-vX.Y.Z` created by the CLI publish workflow

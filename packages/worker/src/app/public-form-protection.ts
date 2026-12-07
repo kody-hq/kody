@@ -11,7 +11,7 @@ import {
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
 
-export { honeypotFieldName, turnstileResponseFieldName }
+export { honeypotFieldName }
 
 type PublicFormBody = Record<string, unknown>
 

@@ -14,20 +14,19 @@ import { fleetPackageErrorRateMetrics } from './fleet-package-error-rate-subscri
  */
 
 export const fleetUsersAffectedKvKey = 'ops-alert:fleet-users-affected:v1'
-export const fleetUsersAffectedHistoryKvKey =
+const fleetUsersAffectedHistoryKvKey =
 	'ops-alert:fleet-users-affected:history:v1'
 
-export const fleetUsersAffectedWindowMs = 15 * 60 * 1000
-export const fleetUsersAffectedBaselineWindows = (7 * 24 * 60) / 15 // 672
-export const fleetUsersAffectedMinAffected = 5
-export const fleetUsersAffectedBaselineFactor = 2
+const fleetUsersAffectedWindowMs = 15 * 60 * 1000
+const fleetUsersAffectedBaselineWindows = (7 * 24 * 60) / 15 // 672
+const fleetUsersAffectedMinAffected = 5
+const fleetUsersAffectedBaselineFactor = 2
 /** Absolute fraction above baseline (affected/active) required to fire. */
-export const fleetUsersAffectedMinFractionDelta = 0.05
-export const fleetUsersAffectedConsecutiveWindowsToFire = 2
-export const fleetUsersAffectedConsecutiveWindowsToResolve = 2
-export const fleetUsersAffectedMaxNamedPackages = 8
-export const fleetUsersAffectedMaxHistorySamples =
-	fleetUsersAffectedBaselineWindows
+const fleetUsersAffectedMinFractionDelta = 0.05
+const fleetUsersAffectedConsecutiveWindowsToFire = 2
+const fleetUsersAffectedConsecutiveWindowsToResolve = 2
+const fleetUsersAffectedMaxNamedPackages = 8
+const fleetUsersAffectedMaxHistorySamples = fleetUsersAffectedBaselineWindows
 
 const analyticsEngineIdPattern = /^[A-Za-z0-9:._-]+$/
 const maxSqlBindingsPerChunk = 90
@@ -68,7 +67,7 @@ export type FleetUsersAffectedWindowMetrics = {
 	} | null
 }
 
-export type FleetUsersAffectedIncidentStatus = 'ok' | 'firing'
+type FleetUsersAffectedIncidentStatus = 'ok' | 'firing'
 
 export type FleetUsersAffectedState = {
 	version: 1
@@ -94,7 +93,7 @@ export type FleetUsersAffectedHistory = {
 	}>
 }
 
-export type FleetUsersAffectedTransitionAction = 'none' | 'elevate' | 'resolve'
+type FleetUsersAffectedTransitionAction = 'none' | 'elevate' | 'resolve'
 
 export type FleetUsersAffectedTransition = {
 	next: FleetUsersAffectedState
@@ -104,7 +103,7 @@ export type FleetUsersAffectedTransition = {
 	resolvedIncidentStartedAt: string | null
 }
 
-export function alignToUtcWindow(now: Date, windowMs: number) {
+function alignToUtcWindow(now: Date, windowMs: number) {
 	const ms = now.getTime()
 	return new Date(Math.floor(ms / windowMs) * windowMs)
 }
@@ -149,7 +148,7 @@ export function isFleetUsersAffectedElevated(input: {
 	return fraction >= baselineFraction + minFractionDelta
 }
 
-export function emptyFleetUsersAffectedState(): FleetUsersAffectedState {
+function emptyFleetUsersAffectedState(): FleetUsersAffectedState {
 	return {
 		version: 1,
 		status: 'ok',
@@ -320,7 +319,7 @@ export function evaluateFleetUsersAffectedTransition(input: {
 	}
 }
 
-export function parseFleetUsersAffectedState(
+function parseFleetUsersAffectedState(
 	value: unknown,
 ): FleetUsersAffectedState | null {
 	if (!value || typeof value !== 'object' || Array.isArray(value)) return null
@@ -408,7 +407,7 @@ function parseWindowMetrics(
 	}
 }
 
-export function parseFleetUsersAffectedHistory(
+function parseFleetUsersAffectedHistory(
 	value: unknown,
 ): FleetUsersAffectedHistory {
 	if (!value || typeof value !== 'object' || Array.isArray(value)) {
@@ -625,7 +624,7 @@ export function foldFleetUsersAffectedWindow(input: {
 	}
 }
 
-export async function loadPackageKodyIds(
+async function loadPackageKodyIds(
 	db: D1Database,
 	packageIds: ReadonlyArray<string>,
 ) {

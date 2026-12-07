@@ -1,4 +1,5 @@
 import { expect, test } from 'vitest'
+import { buildPublishBuilder } from '../build-publish-builder.mjs'
 import { classifyProductionDeployPaths } from './deploy-path-filter.ts'
 
 type Script =
@@ -19,6 +20,30 @@ function deploys(...scripts: Array<Script>) {
 		deployPushQueue: scripts.includes('push-queue'),
 	}
 }
+
+test('inputs contributing bytes to the publish builder redeploy all digest producers', async () => {
+	const { metafile } = await buildPublishBuilder({
+		outDir: '.unused-publish-builder',
+		write: false,
+		metafile: true,
+	})
+	const inputs = Object.values(metafile!.outputs).flatMap((output) =>
+		Object.entries(output.inputs)
+			.filter(
+				([path, input]) =>
+					input.bytesInOutput > 0 && /^(packages|tools)\//.test(path),
+			)
+			.map(([path]) => path),
+	)
+	expect(inputs.length).toBeGreaterThan(0)
+	for (const path of inputs) {
+		expect(classifyProductionDeployPaths([path]), path).toMatchObject({
+			deployMain: true,
+			deployPlatform: true,
+			deployRuntime: true,
+		})
+	}
+})
 
 test('production deploy path filter selects worker scripts only when their sources change', () => {
 	const originWorkers = deploys('main', 'platform', 'runtime')
@@ -150,6 +175,8 @@ test('production deploy path filter selects worker scripts only when their sourc
 			deploys('main', 'highlight'),
 		],
 		[['tools/ci/deploy-path-filter.ts'], originWorkers],
+		[['tools/build-publish-builder.mjs'], originWorkers],
+		[['tools/vite-publish-builder.ts'], originWorkers],
 		[['packages/api-worker/src/index.ts'], deploys()],
 		[['packages/api-docs-worker/src/index.ts'], deploys()],
 		[

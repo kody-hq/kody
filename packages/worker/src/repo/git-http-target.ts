@@ -19,7 +19,7 @@ import {
 	type ApiTokenScope,
 } from '#worker/api-tokens/scopes.ts'
 
-export type GitHttpResourceKind = 'package' | 'repo'
+type GitHttpResourceKind = 'package' | 'repo'
 
 export type ResolvedGitHttpTarget = {
 	ownerHandle: string

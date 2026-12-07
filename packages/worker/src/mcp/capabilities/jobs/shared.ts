@@ -44,12 +44,12 @@ const cronScheduleSchema = z.object({
 		),
 })
 
-export const scheduledJobScheduleSchema = z.discriminatedUnion('type', [
+const scheduledJobScheduleSchema = z.discriminatedUnion('type', [
 	intervalScheduleSchema,
 	cronScheduleSchema,
 ])
 
-export const scheduledJobSummarySchema = scheduledJobScheduleSchema.describe(
+const scheduledJobSummarySchema = scheduledJobScheduleSchema.describe(
 	'Recurring package schedule (cron or interval). One-shot delayed work uses workflows.create(...).',
 )
 
@@ -115,7 +115,7 @@ const runHistoryEntrySchema = z.object({
 
 export type JobRecentRunOutput = z.infer<typeof jobRunHistoryEntrySchema>
 
-export const jobInspectionSchema = z.object({
+const jobInspectionSchema = z.object({
 	id: z.string(),
 	name: z.string(),
 	source_id: z.string(),
@@ -162,7 +162,7 @@ export const jobInspectionSchema = z.object({
 		),
 })
 
-export const jobSourceInspectionSchema = z.object({
+const jobSourceInspectionSchema = z.object({
 	entrypoint: z
 		.string()
 		.nullable()
@@ -181,7 +181,7 @@ export const jobSourceInspectionSchema = z.object({
 		.describe('Source resolution error, or null when code was loaded.'),
 })
 
-export const jobManagerDebugSchema = z.object({
+const jobManagerDebugSchema = z.object({
 	binding_available: z.boolean(),
 	status: z.enum(['missing_binding', 'idle', 'armed', 'out_of_sync']),
 	stored_user_id: z.string().nullable(),
@@ -243,7 +243,7 @@ export const jobViewOutputSchema = z.object({
 		),
 })
 
-export const jobExecutionOutputSchema = z.discriminatedUnion('ok', [
+const jobExecutionOutputSchema = z.discriminatedUnion('ok', [
 	z.object({
 		ok: z.literal(true),
 		result: z.unknown().optional(),
@@ -383,7 +383,7 @@ function assertNeverScheduledJobSchedule(schedule: never): never {
 	)
 }
 
-export function buildJobScheduleSummaryOutput(schedule: JobView['schedule']) {
+function buildJobScheduleSummaryOutput(schedule: JobView['schedule']) {
 	switch (schedule.type) {
 		case 'interval':
 			return {
@@ -399,7 +399,7 @@ export function buildJobScheduleSummaryOutput(schedule: JobView['schedule']) {
 	return assertNeverScheduledJobSchedule(schedule)
 }
 
-export function toJobSchedule(
+function toJobSchedule(
 	schedule: z.infer<typeof scheduledJobScheduleSchema>,
 ): JobSchedule {
 	switch (schedule.type) {
@@ -431,7 +431,7 @@ export function formatJobRecentRunFromRecord(
 	}
 }
 
-export function buildJobViewOutput(
+function buildJobViewOutput(
 	job: JobView,
 	input: {
 		recentRuns?: Array<JobRecentRunOutput>
@@ -566,7 +566,7 @@ export function buildJobManagerDebugOutput(
 	}
 }
 
-export function buildJobRunNowOutput(input: {
+function buildJobRunNowOutput(input: {
 	job: JobView
 	execution: JobExecutionResult
 	enablementHint?: string | null
@@ -579,9 +579,7 @@ export function buildJobRunNowOutput(input: {
 	}
 }
 
-export function resolveJobUpdateBody(
-	input: JobUpdateCapabilityInput,
-): JobUpdateInput {
+function resolveJobUpdateBody(input: JobUpdateCapabilityInput): JobUpdateInput {
 	return {
 		id: input.id,
 		params: input.params,

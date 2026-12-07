@@ -124,10 +124,7 @@ export class PackageAppVisitorConsentError extends Error {
 	}
 }
 
-/**
- * Seconds, not minutes: a removed or suspended runs-as person stops acting
- * for the app within this window.
- */
+/** How long an isolate reuses its runs-as lookup result. */
 export const packageAppRunsAsCacheTtlMs = 5_000
 
 const runsAsCache = new PromiseLruCache<PackageAppRunsAs>({

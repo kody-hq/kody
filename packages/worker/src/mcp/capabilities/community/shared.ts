@@ -129,7 +129,7 @@ export const communitySearchMatchSchema =
 		public_url: communityPublicUrlSchema,
 	})
 
-export const communityActivityTypeSchema = z.enum([
+const communityActivityTypeSchema = z.enum([
 	'listing_published',
 	'listing_updated',
 	'listing_forked',

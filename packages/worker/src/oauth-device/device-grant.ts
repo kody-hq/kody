@@ -44,8 +44,8 @@ export function isDeviceGrantClientAllowed(
  * RFC 8628 section 6.1 alphabet: 20 consonants, no vowels (no words), and no
  * look-alikes such as 0/O or 1/I/L.
  */
-export const userCodeAlphabet = 'BCDFGHJKLMNPQRSTVWXZ'
-export const userCodeLength = 8
+const userCodeAlphabet = 'BCDFGHJKLMNPQRSTVWXZ'
+const userCodeLength = 8
 
 /** A fresh random user code, normalized (no separator). */
 export function generateUserCode() {

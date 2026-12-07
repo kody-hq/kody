@@ -24,7 +24,7 @@ import {
 	type EmailMessageView,
 } from '#worker/email/types.ts'
 
-export const adminSystemEmailListItemFieldNames = [
+const adminSystemEmailListItemFieldNames = [
 	'id',
 	'inbox_local_part',
 	'from_address',
@@ -43,7 +43,7 @@ export const adminSystemEmailListItemFieldNames = [
 type AdminSystemEmailListItemFieldName =
 	(typeof adminSystemEmailListItemFieldNames)[number]
 
-export type AdminSystemEmailListItem = Record<
+type AdminSystemEmailListItem = Record<
 	AdminSystemEmailListItemFieldName,
 	unknown
 > & {
@@ -134,7 +134,7 @@ function toListItem(row: Record<string, unknown>): AdminSystemEmailListItem {
 	}
 }
 
-export function readAdminSystemEmailView(
+function readAdminSystemEmailView(
 	value: string | null | undefined,
 ): EmailMessageView {
 	return isEmailMessageView(value) ? value : defaultEmailMessageView

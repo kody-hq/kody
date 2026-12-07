@@ -16,9 +16,6 @@ export function buildCli({ write = true, metafile = false } = {}) {
 		format: 'esm',
 		platform: 'node',
 		target: 'node22',
-		define: {
-			KODY_CLI_BUILT_AT: JSON.stringify(process.env.KODY_CLI_BUILT_AT ?? ''),
-		},
 		mainFields: ['module', 'main'],
 		external: [...Object.keys(pkg.dependencies), 'msw', 'kody:*'],
 		banner: {

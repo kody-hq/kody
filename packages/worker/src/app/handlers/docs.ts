@@ -46,7 +46,7 @@ function appendDocMarkdownLinks(
  * Sectioned index of every advertised doc, shared by `/docs.md` (after the
  * introduction) and `/llms.txt`.
  */
-export function buildDocsIndexSections(baseUrl: string): Array<string> {
+function buildDocsIndexSections(baseUrl: string): Array<string> {
 	const lines: Array<string> = []
 	for (const { section, guides } of listGuidesBySection()) {
 		if (guides.length === 0) continue
@@ -61,7 +61,7 @@ export function buildDocsIndexSections(baseUrl: string): Array<string> {
  * `/docs.md`: the introduction article followed by the full sectioned index,
  * so an agent that fetches the docs root gets both the pitch and a map.
  */
-export function buildDocsIndexMarkdown(baseUrl: string): string {
+function buildDocsIndexMarkdown(baseUrl: string): string {
 	const intro = getIntroGuide()
 	const lines = [
 		intro.body.trimEnd(),
@@ -95,7 +95,7 @@ function publicContentLinks(
 }
 
 /** Docs, public website pages, and blog posts share their source metadata. */
-export function buildLlmsTxt(baseUrl: string): string {
+function buildLlmsTxt(baseUrl: string): string {
 	const lines = [
 		'# Kody',
 		'',
@@ -130,7 +130,7 @@ export function buildLlmsTxt(baseUrl: string): string {
  * `/docs/connect.md` — verified provider walkthroughs, with a path back to
  * the introduction for people who landed on connect first.
  */
-export function buildDocsConnectMarkdown(baseUrl: string): string {
+function buildDocsConnectMarkdown(baseUrl: string): string {
 	const lines = [
 		'# Connect a provider',
 		'',
@@ -183,7 +183,7 @@ export async function highlightWalkthrough(
 	)
 }
 
-export async function toDocDetail(
+async function toDocDetail(
 	env: Env,
 	guide: Guide,
 	serverTiming?: Array<ServerTimingEntry>,
@@ -228,7 +228,7 @@ function withSearch(pathname: string, request: Request): string {
 	return `${pathname}${new URL(request.url).search}`
 }
 
-export function docDetailRedirect(
+function docDetailRedirect(
 	slug: string,
 	request: Request,
 	twin: '' | '.md' | '.json' | '/og.png',
@@ -241,7 +241,7 @@ export function docDetailRedirect(
 	)
 }
 
-export async function missingDocResponse(
+async function missingDocResponse(
 	kind: 'markdown' | 'json',
 ): Promise<Response> {
 	if (kind === 'markdown') {
@@ -250,7 +250,7 @@ export async function missingDocResponse(
 	return jsonResponse({ ok: false, error: 'Doc not found.' }, 404)
 }
 
-export async function resolveAccessibleGuide(
+async function resolveAccessibleGuide(
 	request: Request,
 	env: Env,
 	slug: string,
@@ -277,7 +277,7 @@ export async function loadAccessibleDocDetail(
 	}
 }
 
-export function guideMarkdownResponse(guide: Guide): Response {
+function guideMarkdownResponse(guide: Guide): Response {
 	const response = markdownResponse(guide.body)
 	if (guide.adminOnly) {
 		response.headers.set('Cache-Control', 'no-store')

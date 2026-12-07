@@ -190,7 +190,7 @@ export async function fingerprintHttpApplyDestination(
 	return fingerprintDestinationSnapshot(snapshot)
 }
 
-export async function fingerprintDestinationSnapshot(
+async function fingerprintDestinationSnapshot(
 	snapshot: HttpApplyDestinationSnapshot,
 ) {
 	const material = JSON.stringify({

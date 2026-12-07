@@ -4,6 +4,7 @@ import { env } from 'cloudflare:workers'
 import { expect, test, vi } from 'vitest'
 import { utcDayKey, utcMonthKey } from '@kody-internal/shared/date-keys.ts'
 import { seedAccount } from '#worker/test-support/workers-seed.ts'
+import { shouldSkipInboundMcpConnectionLastUsedTouch } from '#worker/inbound-mcp-connection-last-used.ts'
 import { userMeterDurableObjectName } from '#worker/user-scoped-durable-object-name.ts'
 import { BudgetLimitError, EntitlementLimitError } from './errors.ts'
 import { planLimits } from '#universal/plans.ts'
@@ -1185,6 +1186,7 @@ test('UserMeter inbound MCP last-used touches debounce, list, forget, export, an
 	const clientId = 'https://cursor.com/oauth/vG4-last-used/client.json'
 	const firstUsedAt = '2026-03-20T12:00:00.000Z'
 	const withinWindow = '2026-03-20T12:04:59.000Z'
+	const atBoundary = '2026-03-20T12:05:00.000Z'
 	const afterWindow = '2026-03-20T12:05:01.000Z'
 	const touch = (lastUsedAt: string) =>
 		meter.touchInboundConnectionLastUsed({ clientId, lastUsedAt })
@@ -1192,6 +1194,19 @@ test('UserMeter inbound MCP last-used touches debounce, list, forget, export, an
 
 	await expect(touch(firstUsedAt)).resolves.toEqual({ updated: true })
 	await expect(touch(withinWindow)).resolves.toEqual({ updated: false })
+	await expect(touch(atBoundary)).resolves.toEqual({ updated: false })
+	for (const [nextLastUsedAt, shouldSkip] of [
+		[withinWindow, true],
+		[atBoundary, true],
+		[afterWindow, false],
+	] as const) {
+		expect(
+			shouldSkipInboundMcpConnectionLastUsedTouch({
+				previousLastUsedAt: firstUsedAt,
+				nextLastUsedAt,
+			}),
+		).toBe(shouldSkip)
+	}
 	expect(await meter.listInboundConnectionLastUsed()).toEqual([
 		{ clientId, lastUsedAt: firstUsedAt },
 	])

@@ -46,7 +46,7 @@ import {
 	type AdminOrgTarget,
 } from './org-limit-overrides.ts'
 
-export const orgBillingAuditActions = {
+const orgBillingAuditActions = {
 	planSet: 'admin_plan_set',
 	creditsGranted: 'admin_credits_granted',
 	creditEligibilitySet: 'admin_credit_eligibility_set',
