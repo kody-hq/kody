@@ -176,6 +176,29 @@ test('an expired GitHub OIDC credential exchanges again with a fresh ID token', 
 	)
 })
 
+test('a one-minute manual exchange stays usable until it actually expires', async () => {
+	const backend = memoryKeyring()
+	const { fetchFn } = fakeFetch()
+	const { credentials } = await authOidc({
+		org: 'acme',
+		profile: 'release-bot',
+		source: { kind: 'env', name: 'CI_OIDC_TOKEN' },
+		apiUrl,
+		mcpUrl,
+		env: { CI_OIDC_TOKEN: 'ci-jwt' },
+		fetchFn,
+		backend,
+	})
+	const fresh = { ...credentials, expiresAt: Date.now() + 50_000 }
+	const next = await refreshStoredCredentials({
+		credentials: fresh,
+		backend,
+		fetchFn,
+		apiUrl,
+	})
+	assert.equal(next.accessToken, fresh.accessToken)
+})
+
 test('a token passed by env cannot be renewed on its own, so expiry is reported', async () => {
 	const backend = memoryKeyring()
 	const { fetchFn } = fakeFetch()

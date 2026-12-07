@@ -262,6 +262,11 @@ export async function refreshStoredCredentials(input: {
 				...(input.resolution ? { resolution: input.resolution } : {}),
 			})
 			if (exchanged) return exchanged
+			// A manual exchange cannot renew, so use it until it actually expires.
+			const now = input.now ?? Date.now()
+			if (credentials.expiresAt && now < credentials.expiresAt) {
+				return credentials
+			}
 			throw new SavedCredentialExpiredError(credentials)
 		}
 		const slid = await adoptSlidingDeviceExpiry(input)
