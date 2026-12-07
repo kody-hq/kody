@@ -28,6 +28,20 @@ import type { OrgTransferRow } from './snapshot.ts'
 type CryptoEnv = Pick<Env, 'SECRET_STORE_KEY'>
 type Seal = (env: CryptoEnv, value: string, context: string) => Promise<string>
 
+export async function resealStoredSecret(input: {
+	env: CryptoEnv
+	from: OwnerId
+	to: OwnerId
+	ciphertext: string
+}) {
+	const plaintext = await decryptSecretValue(
+		input.env,
+		input.ciphertext,
+		userSecretContext(input.from),
+	)
+	return encryptSecretValue(input.env, plaintext, userSecretContext(input.to))
+}
+
 type SealedColumn = {
 	column: string
 	decrypt: Seal

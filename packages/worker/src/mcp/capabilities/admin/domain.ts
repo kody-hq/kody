@@ -25,6 +25,7 @@ import { adminRecapRollupReportCapability } from './admin-recap-rollup-report.ts
 import { adminOrgResourceTransferCapability } from './admin-org-resource-transfer.ts'
 import { adminPackageTransferCapability } from './admin-package-transfer.ts'
 import { adminCredentialTransferCapability } from './admin-credential-transfer.ts'
+import { adminCredentialCopyCapability } from './admin-credential-copy.ts'
 import { adminOrgRestoreCapability } from './admin-org-restore.ts'
 import { adminPackageAppCustomHostnameRemoveCapability } from './admin-package-app-custom-hostname-remove.ts'
 import { adminCommunityListingLicenseBackfillCapability } from './admin-community-listing-license-backfill.ts'
@@ -368,6 +369,7 @@ export const adminDomain = defineDomain({
 		adminOrgResourceTransferCapability,
 		adminPackageTransferCapability,
 		adminCredentialTransferCapability,
+		adminCredentialCopyCapability,
 		adminOrgRestoreCapability,
 		adminPackageAppCustomHostnameRemoveCapability,
 		adminPreviewWorkerLogsQueryCapability,
