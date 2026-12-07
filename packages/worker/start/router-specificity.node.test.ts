@@ -34,6 +34,8 @@ test('native static nested endpoints beat dynamic siblings', () => {
 		['/blog/category/how-to/rss.xml', '/blog/category/$category/rss.xml'],
 		['/blog/series/agent-credentials', '/blog/series/$series'],
 		['/docs/connect.md', '/docs/connect.md'],
+		['/with/tanstack', '/with/tanstack'],
+		['/with/cursor', '/with/$agent'],
 		[
 			'/.well-known/agent-skills/build/SKILL.md',
 			'/.well-known/agent-skills/$skillId/SKILL.md',

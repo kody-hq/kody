@@ -123,6 +123,7 @@ import { Route as UseCasesScheduledWorkflowsRouteImport } from './routes/use-cas
 import { Route as UseCasesSharedAgentMemoryRouteImport } from './routes/use-cases_.shared-agent-memory'
 import { Route as WebhooksStripeRouteImport } from './routes/webhooks_.stripe'
 import { Route as WithAgentRouteImport } from './routes/with.$agent'
+import { Route as WithTanstackRouteImport } from './routes/with.tanstack'
 import { Route as YoutubeThumbVideoIdRouteImport } from './routes/youtube-thumb_.$videoId'
 import { Route as Char91Char93AuthSplatRouteImport } from './routes/[-].auth.$'
 import { Route as DotwellKnownAgentSkillsIndexDotjsonRouteImport } from './routes/[.]well-known_.agent-skills_.index[.]json'
@@ -911,6 +912,11 @@ const WebhooksStripeRoute = WebhooksStripeRouteImport.update({
 const WithAgentRoute = WithAgentRouteImport.update({
   id: '/with/$agent',
   path: '/with/$agent',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const WithTanstackRoute = WithTanstackRouteImport.update({
+  id: '/with/tanstack',
+  path: '/with/tanstack',
   getParentRoute: () => rootRouteImport,
 } as any)
 const YoutubeThumbVideoIdRoute = YoutubeThumbVideoIdRouteImport.update({
@@ -2215,6 +2221,7 @@ export interface FileRoutesByFullPath {
   '/use-cases/shared-agent-memory': typeof UseCasesSharedAgentMemoryRoute
   '/webhooks/stripe': typeof WebhooksStripeRoute
   '/with/$agent': typeof WithAgentRoute
+  '/with/tanstack': typeof WithTanstackRoute
   '/youtube-thumb/$videoId': typeof YoutubeThumbVideoIdRoute
   '/blog/': typeof BlogIndexRoute
   '/docs/': typeof DocsIndexRoute
@@ -2536,6 +2543,7 @@ export interface FileRoutesByTo {
   '/use-cases/shared-agent-memory': typeof UseCasesSharedAgentMemoryRoute
   '/webhooks/stripe': typeof WebhooksStripeRoute
   '/with/$agent': typeof WithAgentRoute
+  '/with/tanstack': typeof WithTanstackRoute
   '/youtube-thumb/$videoId': typeof YoutubeThumbVideoIdRoute
   '/blog': typeof BlogIndexRoute
   '/docs': typeof DocsIndexRoute
@@ -2860,6 +2868,7 @@ export interface FileRoutesById {
   '/use-cases_/shared-agent-memory': typeof UseCasesSharedAgentMemoryRoute
   '/webhooks_/stripe': typeof WebhooksStripeRoute
   '/with/$agent': typeof WithAgentRoute
+  '/with/tanstack': typeof WithTanstackRoute
   '/youtube-thumb_/$videoId': typeof YoutubeThumbVideoIdRoute
   '/blog/': typeof BlogIndexRoute
   '/docs/': typeof DocsIndexRoute
@@ -3184,6 +3193,7 @@ export interface FileRouteTypes {
     | '/use-cases/shared-agent-memory'
     | '/webhooks/stripe'
     | '/with/$agent'
+    | '/with/tanstack'
     | '/youtube-thumb/$videoId'
     | '/blog/'
     | '/docs/'
@@ -3505,6 +3515,7 @@ export interface FileRouteTypes {
     | '/use-cases/shared-agent-memory'
     | '/webhooks/stripe'
     | '/with/$agent'
+    | '/with/tanstack'
     | '/youtube-thumb/$videoId'
     | '/blog'
     | '/docs'
@@ -3828,6 +3839,7 @@ export interface FileRouteTypes {
     | '/use-cases_/shared-agent-memory'
     | '/webhooks_/stripe'
     | '/with/$agent'
+    | '/with/tanstack'
     | '/youtube-thumb_/$videoId'
     | '/blog/'
     | '/docs/'
@@ -4147,6 +4159,7 @@ export interface RootRouteChildren {
   UseCasesSharedAgentMemoryRoute: typeof UseCasesSharedAgentMemoryRoute
   WebhooksStripeRoute: typeof WebhooksStripeRoute
   WithAgentRoute: typeof WithAgentRoute
+  WithTanstackRoute: typeof WithTanstackRoute
   YoutubeThumbVideoIdRoute: typeof YoutubeThumbVideoIdRoute
   BlogIndexRoute: typeof BlogIndexRoute
   DocsIndexRoute: typeof DocsIndexRoute
@@ -4993,6 +5006,13 @@ declare module '@tanstack/react-router' {
       path: '/with/$agent'
       fullPath: '/with/$agent'
       preLoaderRoute: typeof WithAgentRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/with/tanstack': {
+      id: '/with/tanstack'
+      path: '/with/tanstack'
+      fullPath: '/with/tanstack'
+      preLoaderRoute: typeof WithTanstackRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/youtube-thumb_/$videoId': {
@@ -7011,6 +7031,7 @@ const rootRouteChildren: RootRouteChildren = {
   UseCasesSharedAgentMemoryRoute: UseCasesSharedAgentMemoryRoute,
   WebhooksStripeRoute: WebhooksStripeRoute,
   WithAgentRoute: WithAgentRoute,
+  WithTanstackRoute: WithTanstackRoute,
   YoutubeThumbVideoIdRoute: YoutubeThumbVideoIdRoute,
   BlogIndexRoute: BlogIndexRoute,
   DocsIndexRoute: DocsIndexRoute,
