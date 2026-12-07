@@ -383,7 +383,13 @@ async function planWithFingerprint(input: {
 	]
 	for (const pkg of review?.reviewed ?? []) {
 		if ('failure' in pkg.release && pkg.release.message) {
-			refusals.push({ code: 'plan_drifted', message: pkg.release.message })
+			refusals.push({
+				code:
+					pkg.release.failure === 'pinned_dependency_stays_in_source'
+						? pkg.release.failure
+						: 'plan_drifted',
+				message: pkg.release.message,
+			})
 		}
 	}
 	if (
@@ -504,7 +510,15 @@ export async function runOrgResourceTransfer(input: {
 			mode: 'dry-run',
 			scope: input.scope,
 		})
-		return notApplied({ mode: 'dry-run', outcome: 'planned', ...planned })
+		return notApplied({
+			mode: 'dry-run',
+			outcome: planned.refusals.some(
+				(refusal) => refusal.code === 'pinned_dependency_stays_in_source',
+			)
+				? 'refused'
+				: 'planned',
+			...planned,
+		})
 	}
 
 	// A fixed lock order keeps two opposite transfers from deadlocking.

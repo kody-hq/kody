@@ -1,13 +1,25 @@
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
+import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
+import { z } from 'zod'
+import { runWithoutRequestPermissions } from '#worker/authorization/authorize.ts'
 import {
 	packageSourceFiles,
 	storePublishedCredentialNeeds,
 	UnresolvedStagedCredentialDependencyError,
 } from '#worker/credentials/credential-needs-closure.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
-import { readPublishedSourceSnapshot } from '#worker/package-runtime/published-runtime-artifacts.ts'
-import type { PublishedPackageArtifactBuildTarget } from '#worker/package-runtime/published-bundle-artifacts.ts'
+import { summarizeInvocationError } from '#worker/package-invocations/invocation-error-summary.ts'
+import { getSavedPackageBySourceId } from '#worker/package-registry/repo.ts'
+import { resolveSavedPackageImport } from '#worker/package-runtime/package-import-resolution.ts'
+import {
+	loadPublishedBundleArtifactByIdentity,
+	type PublishedPackageArtifactBuildTarget,
+} from '#worker/package-runtime/published-bundle-artifacts.ts'
+import {
+	readPublishedSourceSnapshot,
+	type BundleArtifactKind,
+} from '#worker/package-runtime/published-runtime-artifacts.ts'
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
 import { putStagedJson } from '#worker/repo/chunked-kv-staging.ts'
 import {
@@ -16,6 +28,7 @@ import {
 } from '#worker/repo/isolated-artifact-rebuild.ts'
 import { runPackageCheckArtifactBuild } from '#worker/repo/package-check-artifact-build.ts'
 import { normalizeRepoWorkspacePath } from '#worker/repo/manifest.ts'
+import { listPublishedBundleArtifactsBySourceId } from '#worker/repo/published-bundle-artifacts-repo.ts'
 import { stagePackageTransferCommit } from '#worker/repo/published-source-sync.ts'
 import type { TransferStagingFailure } from './approval-disposition.ts'
 import { rewriteTransferRelease } from './renamed-release.ts'
@@ -43,6 +56,190 @@ export type TransferStage = {
 export type TransferStageFailure = {
 	failure: TransferStagingFailure
 	message?: string
+	build_diagnostic?: {
+		code: 'target_dependency_unavailable' | 'artifact_build_error'
+		message: string
+	}
+}
+
+function renamedBuildFailure(error: unknown): TransferStageFailure {
+	const report = getErrorMessage(error)
+	const missingDependencies = [
+		...new Set(
+			Array.from(
+				report.matchAll(
+					/Saved package "(@[a-z0-9][a-z0-9._-]*\/[a-z0-9][a-z0-9._-]*)" was not found in this org\./giu,
+				),
+				(match) => match[1]!,
+			),
+		),
+	].toSorted()
+	const missingSummary =
+		missingDependencies.length === 1
+			? `Dependency "${missingDependencies[0]}" could not be resolved in the target organization.`
+			: `Dependencies ${missingDependencies.map((name) => `"${name}"`).join(', ')} could not be resolved in the target organization.`
+	return {
+		failure: 'renamed_build_failed',
+		build_diagnostic:
+			missingDependencies.length > 0
+				? {
+						code: 'target_dependency_unavailable',
+						message:
+							summarizeInvocationError(`${missingSummary} ${report}`) ??
+							missingSummary,
+					}
+				: {
+						code: 'artifact_build_error',
+						message:
+							summarizeInvocationError(error) ??
+							'The renamed package artifacts could not be built.',
+					},
+	}
+}
+
+const pinnedDependencies = z.array(
+	z.object({
+		sourceId: z.string().min(1),
+		packageName: z.string().min(1).optional(),
+		transitive: z.boolean().optional(),
+	}),
+)
+
+async function pinnedDependenciesStayingInSource(input: {
+	db: D1Database
+	sourceId: string
+	publishedCommit: string
+	invalidateArtifactsBefore?: string
+	includeTransitive?: boolean
+	servingEnv?: Env
+	fromId: OwnerId
+	toId: OwnerId
+	renames: ReadonlyMap<string, string>
+}) {
+	const names = new Set<string>()
+	const artifacts = await listPublishedBundleArtifactsBySourceId(
+		input.db,
+		input.fromId,
+		input.sourceId,
+	)
+	const pins = new Map<string, Set<string>>()
+	for (const artifact of artifacts) {
+		try {
+			let dependencies: unknown
+			if (artifact.publishedCommit === input.publishedCommit) {
+				if (
+					input.invalidateArtifactsBefore &&
+					artifact.updatedAt < input.invalidateArtifactsBefore
+				)
+					continue
+				dependencies = JSON.parse(artifact.dependenciesJson)
+			} else {
+				if (!input.servingEnv) continue
+				const loaded = await loadPublishedBundleArtifactByIdentity({
+					env: input.servingEnv,
+					userId: input.fromId,
+					sourceId: input.sourceId,
+					kind: artifact.artifactKind as BundleArtifactKind,
+					artifactName: artifact.artifactName,
+					entryPoint: artifact.entryPoint,
+					commit: input.publishedCommit,
+				})
+				const payload = loaded?.artifact
+				if (
+					!payload ||
+					(input.invalidateArtifactsBefore &&
+						payload.createdAt < input.invalidateArtifactsBefore)
+				)
+					continue
+				dependencies = payload.dependencies
+			}
+			for (const pin of pinnedDependencies.parse(dependencies)) {
+				if (
+					pin.sourceId === input.sourceId ||
+					(pin.transitive && !input.includeTransitive)
+				)
+					continue
+				const pinnedNames = pins.get(pin.sourceId) ?? new Set<string>()
+				if (pin.packageName) pinnedNames.add(pin.packageName)
+				pins.set(pin.sourceId, pinnedNames)
+			}
+		} catch (error) {
+			if (input.includeTransitive) throw error
+			reportHandledError('read-renamed-transfer-dependency-pins', error)
+		}
+	}
+	for (const [sourceId, pinnedNames] of pins) {
+		const ownerPackage = await getSavedPackageBySourceId(input.db, {
+			userId: input.fromId,
+			sourceId,
+		})
+		if (!ownerPackage || input.renames.has(ownerPackage.name)) continue
+		if (pinnedNames.size === 0) pinnedNames.add(ownerPackage.name)
+		for (const packageName of pinnedNames) {
+			const resolved = await runWithoutRequestPermissions(() =>
+				resolveSavedPackageImport({
+					db: input.db,
+					userId: input.toId,
+					specifier: { packageName, exportName: '.' },
+				}),
+			)
+			if (!resolved) names.add(packageName)
+		}
+	}
+	return [...names].sort()
+}
+
+function pinnedDependencyRefusal(
+	names: ReadonlyArray<string>,
+	targetName: string,
+) {
+	return {
+		failure: 'pinned_dependency_stays_in_source',
+		message: `${targetName} has pinned dependencies unavailable in the target organization: ${names.join(', ')}. Fork them into the target organization and repoint the imports, or include the dependencies in the transfer batch.`,
+	} satisfies TransferStageFailure
+}
+
+export async function checkUnstagedTransferDependencies(input: {
+	env: Env
+	sourceId: string
+	from: { id: OwnerId }
+	to: { id: OwnerId }
+	targetName: string
+	renames: ReadonlyMap<string, string>
+}) {
+	const { env, sourceId } = input
+	const source = await getEntitySourceById(env.APP_DB, sourceId)
+	if (!source || source.user_id !== input.from.id) return null
+	const names = new Set<string>()
+	for (const publishedCommit of new Set([
+		source.published_commit,
+		source.serving_commit,
+	])) {
+		if (!publishedCommit) continue
+		const snapshot = await readPublishedSourceSnapshot({
+			env,
+			sourceId,
+			publishedCommit,
+		})
+		const stays = await pinnedDependenciesStayingInSource({
+			db: env.APP_DB,
+			sourceId,
+			publishedCommit,
+			invalidateArtifactsBefore: snapshot?.invalidateArtifactsBefore,
+			includeTransitive: true,
+			servingEnv:
+				publishedCommit === (source.serving_commit ?? source.published_commit)
+					? env
+					: undefined,
+			fromId: input.from.id,
+			toId: input.to.id,
+			renames: input.renames,
+		})
+		for (const name of stays) names.add(name)
+	}
+	return names.size
+		? pinnedDependencyRefusal([...names].sort(), input.targetName)
+		: null
 }
 
 export async function stageRenamedTransferRelease(input: {
@@ -72,6 +269,18 @@ export async function stageRenamedTransferRelease(input: {
 			publishedCommit: source.published_commit,
 		})
 		if (!snapshot) return { failure: 'no_published_source' }
+		const stays = await pinnedDependenciesStayingInSource({
+			db: env.APP_DB,
+			sourceId: source.id,
+			publishedCommit: source.published_commit,
+			invalidateArtifactsBefore: snapshot.invalidateArtifactsBefore,
+			fromId: input.from.id,
+			toId: input.to.id,
+			renames: input.renames,
+		})
+		if (stays.length > 0) {
+			return pinnedDependencyRefusal(stays, input.targetName)
+		}
 		failure = 'renamed_source_invalid'
 		const rewritten = await rewriteTransferRelease({
 			files: transferSnapshotRepoFiles(source, snapshot.files),
@@ -88,7 +297,8 @@ export async function stageRenamedTransferRelease(input: {
 		if (!manifestContent) return { failure }
 		failure = 'renamed_build_failed'
 		const runner = createIsolatedArtifactRebuildRunner(env)
-		if (!runner) return { failure }
+		if (!runner)
+			return renamedBuildFailure('The artifact build runner is unavailable.')
 		const expiresAt =
 			Date.now() + isolatedArtifactRebuildStagingTtlSeconds * 1_000
 		const stagingKey = await runner.stage({
@@ -110,7 +320,13 @@ export async function stageRenamedTransferRelease(input: {
 					bundles.push({ target, ...bundle })
 				},
 			})
-			if (!result.ok) return { failure }
+			if (!result.ok) return renamedBuildFailure(result.message)
+		} catch (error) {
+			reportHandledError(
+				'stage-renamed-transfer-build',
+				summarizeInvocationError(error) ?? 'The artifact builder failed.',
+			)
+			return renamedBuildFailure(error)
 		} finally {
 			await runner.discard(stagingKey)
 		}
@@ -155,9 +371,11 @@ export async function stageRenamedTransferRelease(input: {
 						error,
 					)
 				}
-				await env.APP_DB.prepare(`INSERT INTO package_transfer_staged_releases
+				await env.APP_DB.prepare(
+					`INSERT INTO package_transfer_staged_releases
 					(repo_id, ref, source_id, branch, old_commit, staged_commit, expires_at)
-					VALUES (?, ?, ?, ?, ?, ?, ?)`)
+					VALUES (?, ?, ?, ?, ?, ?, ?)`,
+				)
 					.bind(
 						source.repo_id,
 						git.ref,
@@ -185,7 +403,12 @@ export async function stageRenamedTransferRelease(input: {
 			},
 		}
 	} catch (error) {
-		reportHandledError('stage-renamed-transfer-release', error)
+		reportHandledError(
+			'stage-renamed-transfer-release',
+			failure === 'renamed_build_failed'
+				? (summarizeInvocationError(error) ?? 'The artifact builder failed.')
+				: error,
+		)
 		if (
 			error instanceof StagedTransferCredentialNeedsUnavailable ||
 			error instanceof UnresolvedStagedCredentialDependencyError
@@ -194,7 +417,11 @@ export async function stageRenamedTransferRelease(input: {
 				failure: 'staged_credential_needs_unavailable',
 				message: error.message,
 			}
-		return { failure }
+		return failure === 'renamed_build_failed'
+			? renamedBuildFailure(
+					'Could not stage the package source for the artifact build.',
+				)
+			: { failure }
 	}
 }
 

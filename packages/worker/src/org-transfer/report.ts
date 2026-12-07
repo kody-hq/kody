@@ -192,9 +192,17 @@ export async function fingerprintOrgTransferSummary(
 ) {
 	const { user_storage_buckets: _storageInventoryCount, ...counts } =
 		summary.counts
+	const packageReleases = summary.package_releases?.map((release) => {
+		if ('failure' in release.staging)
+			return { ...release, staging: { failure: release.staging.failure } }
+		const { ref: _ref, expires_at: _expiresAt, ...staging } = release.staging
+		return { ...release, staging }
+	})
 	const digest = await crypto.subtle.digest(
 		'SHA-256',
-		new TextEncoder().encode(canonicalJson({ ...summary, counts })),
+		new TextEncoder().encode(
+			canonicalJson({ ...summary, counts, package_releases: packageReleases }),
+		),
 	)
 	return [...new Uint8Array(digest)]
 		.map((byte) => byte.toString(16).padStart(2, '0'))

@@ -1174,8 +1174,9 @@ test('stale mapping cleanup preserves an unreadable importer and returns the nex
 		credentials: [{ id: credentialId, name: 'API_KEY' }],
 		mapping_id: expect.stringMatching(/^map-cleanup-\d+$/),
 		target: 'org',
-		reason:
-			'The need is no longer declared by the published package or its dependencies.',
+		reason: expect.stringMatching(
+			/^No checked package version declares or resolves this need\. Checked stored credential needs and manifests for: src-cleanup-\d+@commit-1\.$/,
+		),
 	})
 	const changedId = preview.stale_mappings[0]!.mapping_id
 	sqlite
@@ -1219,8 +1220,7 @@ test('stale mapping cleanup preserves an unreadable importer and returns the nex
 		[
 			{
 				package: expect.stringMatching(/\/beta$/),
-				reason:
-					'Published credential needs or dependency needs could not be fully determined.',
+				reason: 'Stored credential needs are missing for src-beta@commit-1.',
 			},
 		],
 	)

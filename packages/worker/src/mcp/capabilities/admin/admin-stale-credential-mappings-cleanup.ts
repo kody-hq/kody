@@ -150,8 +150,8 @@ export const adminStaleCredentialMappingsCleanupCapability =
 							})
 						if (plan.rows.length) plans.push({ pkg, scope, ...plan })
 					}
-					const candidates = plans.flatMap(({ pkg, rows }) =>
-						rows.map((row) => ({ pkg, row })),
+					const candidates = plans.flatMap(({ pkg, rows, checkedVersions }) =>
+						rows.map((row) => ({ pkg, row, checkedVersions })),
 					)
 					const fingerprint = await sha256Hex(
 						JSON.stringify({
@@ -161,6 +161,7 @@ export const adminStaleCredentialMappingsCleanupCapability =
 								pkg.id,
 								dependencyVersions,
 							]),
+							unreadable: unreadable_packages,
 							rows: candidates.toSorted((a, b) =>
 								a.row.id.localeCompare(b.row.id),
 							),
@@ -202,7 +203,7 @@ export const adminStaleCredentialMappingsCleanupCapability =
 						fingerprint,
 						stale_mappings: candidates
 							.filter(({ row }) => !apply || deletedIds.has(row.id))
-							.map(({ pkg, row }) => ({
+							.map(({ pkg, row, checkedVersions }) => ({
 								package: pkg.name,
 								need: row.need_key,
 								credentials: (
@@ -210,8 +211,7 @@ export const adminStaleCredentialMappingsCleanupCapability =
 								).map((id) => ({ id, name: names.get(id) ?? null })),
 								mapping_id: row.id,
 								target: row.target,
-								reason:
-									'The need is no longer declared by the published package or its dependencies.',
+								reason: `No checked package version declares or resolves this need. Checked stored credential needs and manifests for: ${checkedVersions.map(([source, commit]) => `${source}@${commit}`).join(', ')}.`,
 							})),
 						unreadable_packages,
 						next_cursor: results.length > pageSize ? packages.at(-1)!.id : null,

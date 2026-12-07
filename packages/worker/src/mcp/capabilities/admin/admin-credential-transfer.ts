@@ -3,6 +3,7 @@ import { McpCallerError } from '#mcp/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
+import { credentialSourceUsageDryRunRefusals } from '#worker/package-transfer/credentials.ts'
 import { runPackageTransfer } from '#worker/package-transfer/run.ts'
 import {
 	orgTransferApplyInstanceId,
@@ -201,24 +202,19 @@ export const adminCredentialTransferCapability = defineDomainCapability(
 					})
 					const output = orgTransferResultOutput(result)
 					const usage = result.credentialUseScan
+					const scanRefusals = usage
+						? credentialSourceUsageDryRunRefusals(
+								usage,
+								result.summary.from.slug,
+								args.credentialUseCursor ?? null,
+							)
+						: []
 					return {
 						...output,
+						outcome:
+							scanRefusals.length > 0 ? ('refused' as const) : output.outcome,
 						blockers: [...output.blockers, ...(usage?.blockers ?? [])],
-						// Apply refuses on these too (its gate rescans the source).
-						refusals: [
-							...output.refusals,
-							...(usage?.blockers ?? []),
-							...(usage && usage.unknown.length > 0
-								? [
-										{
-											code: 'credential_use_unknown' as const,
-											message: `Credential use is unknown for ${usage.unknown.length} package(s) that stay in the source (credential_use_scan.unknown); apply refuses until it resolves or they move in the same batch.`,
-											table: 'saved_packages',
-											subject: `${usage.unknown.length} package(s)`,
-										},
-									]
-								: []),
-						],
+						refusals: [...output.refusals, ...scanRefusals],
 						warnings: [
 							...output.warnings,
 							...(result.credentialUse?.warnings ?? []),

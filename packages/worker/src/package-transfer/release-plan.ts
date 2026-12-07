@@ -14,6 +14,7 @@ import { isolatedArtifactRebuildStagingTtlSeconds } from '#worker/repo/isolated-
 import { planTransferredPackageApprovals } from './approval-disposition.ts'
 import { reviewStagedTransferCapabilities } from './review-staged-capabilities.ts'
 import {
+	checkUnstagedTransferDependencies,
 	stageRenamedTransferRelease,
 	type TransferStage,
 	type TransferStageFailure,
@@ -32,8 +33,8 @@ type StoredPlan = {
 	packages: Array<ReviewSubject>
 }
 
-function transferPlanKey(fingerprint: string) {
-	return `package-transfer:plan:${fingerprint}`
+function transferPlanKey(fingerprint: string, actorUserId: string) {
+	return `package-transfer:plan:${fingerprint}:${actorUserId}`
 }
 
 export async function reviewTransferReleases(input: {
@@ -59,7 +60,10 @@ export async function reviewTransferReleases(input: {
 	const expected = input.expectedFingerprint
 	const stored =
 		expected && /^[0-9a-f]{64}$/u.test(expected)
-			? await getStagedJson<StoredPlan>({ kv, key: transferPlanKey(expected) })
+			? await getStagedJson<StoredPlan>({
+					kv,
+					key: transferPlanKey(expected, actorUserId),
+				})
 			: null
 	const prior =
 		stored &&
@@ -74,18 +78,21 @@ export async function reviewTransferReleases(input: {
 		async (row) => {
 			const id = String(row['id'])
 			const sourceId = String(row['source_id'])
+			const dependencyContext = {
+				env,
+				sourceId,
+				from: plan.from,
+				to: plan.to,
+				targetName: transferredPackageName(row, plan.to.slug),
+				renames,
+			}
 			let release: ReviewSubject['release'] =
 				prior?.packages.find((pkg) => pkg.id === id)?.release ??
 				(input.canStage
 					? await stageRenamedTransferRelease({
-							env,
+							...dependencyContext,
 							baseUrl: input.baseUrl,
 							packageId: id,
-							sourceId,
-							from: plan.from,
-							to: plan.to,
-							targetName: transferredPackageName(row, plan.to.slug),
-							renames,
 						})
 					: { failure: 'no_published_source' })
 			let reviewedCapabilities: Awaited<
@@ -111,6 +118,27 @@ export async function reviewTransferReleases(input: {
 									message: error.message,
 								}
 							: { failure: 'target_review_unavailable' }
+				}
+			}
+			if ('failure' in release && !release.message) {
+				try {
+					if (release.failure === 'published_source_read_failed') {
+						release.message = unstagedDependencyEvidenceUnavailable(
+							dependencyContext.targetName,
+						)
+					} else {
+						const refusal =
+							await checkUnstagedTransferDependencies(dependencyContext)
+						if (refusal) release = { ...release, ...refusal }
+					}
+				} catch {
+					reportHandledError(
+						'review-unstaged-transfer-dependencies',
+						'Could not verify retained bundle dependencies.',
+					)
+					release.message = unstagedDependencyEvidenceUnavailable(
+						dependencyContext.targetName,
+					)
 				}
 			}
 			const visible = Number(row['is_internet_visible']) === 1
@@ -150,7 +178,14 @@ export async function reviewTransferReleases(input: {
 									capability_fingerprint:
 										reviewedCapabilities!.capabilitySet.fingerprint,
 								}
-							: { failure: release.failure },
+							: {
+									failure: release.failure,
+									...(release.failure === 'pinned_dependency_stays_in_source' &&
+										release.message && { message: release.message }),
+									...(release.build_diagnostic && {
+										build_diagnostic: release.build_diagnostic,
+									}),
+								},
 					approvals: approvals.dispositions,
 				},
 			}
@@ -163,7 +198,7 @@ export async function reviewTransferReleases(input: {
 		async remember(fingerprint: string) {
 			await putStagedJson({
 				kv,
-				key: transferPlanKey(fingerprint),
+				key: transferPlanKey(fingerprint, actorUserId),
 				expirationTtl: isolatedArtifactRebuildStagingTtlSeconds,
 				value: {
 					from: plan.from.id,
@@ -174,6 +209,10 @@ export async function reviewTransferReleases(input: {
 			})
 		},
 	}
+}
+
+function unstagedDependencyEvidenceUnavailable(targetName: string) {
+	return `Could not verify retained bundle dependencies for ${targetName}. Repair the published release or retry the dry run before transferring it.`
 }
 
 export type TransferReleaseReview = Awaited<

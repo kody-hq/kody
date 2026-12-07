@@ -3,10 +3,14 @@ import { beforeEach, expect, test, vi } from 'vitest'
 import {
 	insertSavedPackage,
 	resolveSavedPackageRef,
+	getSavedPackageWithCommunityProvenanceById,
 } from '#worker/package-registry/repo.ts'
+import { resolvePackageForkSource } from '#worker/community/package-fork-source.ts'
+import { getCommunityListingById } from '#worker/community/repo.ts'
 import {
 	readPackageOwnerRedirect,
 	restorePackageOwnerRedirect,
+	resolveCommunityPackageUrl,
 } from '#worker/community/package-url.ts'
 import { narrowOrgTransferSnapshotToPackages } from '#worker/package-transfer/narrow.ts'
 import {
@@ -44,6 +48,7 @@ import {
 } from '#worker/test-support/org-transfer.ts'
 
 const jobsMock = vi.hoisted(() => ({ jobs: [] as Array<unknown> }))
+const servingEmits = new Map<string, Record<string, { description: string }>>()
 
 const memoryVectorMock = vi.hoisted(() => ({
 	deleteMemoryVector: vi.fn(async () => {}),
@@ -60,8 +65,12 @@ vi.mock('#worker/package-registry/source.ts', async (importOriginal) => ({
 	...(await importOriginal<
 		typeof import('#worker/package-registry/source.ts')
 	>()),
-	loadServingPackageManifestBySourceId: async () => ({
-		manifest: { kody: {} },
+	loadServingPackageManifestBySourceId: async ({
+		sourceId,
+	}: {
+		sourceId: string
+	}) => ({
+		manifest: { kody: { emits: servingEmits.get(sourceId) } },
 	}),
 }))
 
@@ -82,6 +91,7 @@ vi.mock('#worker/mcp-client/hub-transfer.ts', () => ({
 }))
 
 beforeEach(() => {
+	servingEmits.clear()
 	jobsMock.jobs = []
 	hubMock.serverIds = { [src]: ['server-1'] }
 	memoryVectorMock.deleteMemoryVector.mockClear()
@@ -332,6 +342,69 @@ test('package transfer apply keeps the id, forwards the old name, and leaves sec
 	).toEqual(ended)
 })
 
+test('moving a listed package preserves fork lineage and resolves the former name for forks', async () => {
+	const { db, sqlite } = await seed()
+	sqlite
+		.prepare(
+			`INSERT INTO community_listings (id, owner_user_id, package_id, source_id, kody_id, name, description, license, pinned_commit, created_at, updated_at, published_at)
+		 VALUES ('listing-alpha', ?, ?, 'src-alpha', 'alpha', '@bradhave/alpha', '', 'MIT', 'commit-1', ?, ?, ?)`,
+		)
+		.run(src, pkgA, now, now, now)
+	sqlite
+		.prepare(
+			`INSERT INTO community_forks (id, listing_id, forker_user_id, origin_commit, forked_package_id, forked_source_id, target_kody_id)
+		 VALUES ('fork-beta', 'listing-alpha', ?, 'commit-1', ?, 'src-beta', 'beta')`,
+		)
+		.run(src, pkgB)
+	expect(
+		await transferPackages({
+			db,
+			from: src,
+			to: dst,
+			packageIds: [pkgA],
+			mode: 'apply',
+		}),
+	).toMatchObject({ outcome: 'applied' })
+	expect(
+		await getCommunityListingById(db, {
+			listingId: 'listing-alpha',
+			includeDelisted: false,
+		}),
+	).toMatchObject({
+		ownerUserId: dst,
+		name: '@haveman/alpha',
+		sourceId: 'src-alpha',
+		pinnedCommit: 'commit-1',
+	})
+	expect(
+		await getSavedPackageWithCommunityProvenanceById(db, {
+			userId: src,
+			packageId: pkgB,
+		}),
+	).toMatchObject({
+		sourceListingId: 'listing-alpha',
+		listingName: '@haveman/alpha',
+		originCommit: 'commit-1',
+	})
+	expect(
+		await resolveCommunityPackageUrl({
+			db,
+			username: 'bradhave',
+			kodyId: 'alpha',
+		}),
+	).toMatchObject({
+		kind: 'redirect',
+		username: 'haveman',
+		listingId: 'listing-alpha',
+	})
+	expect(
+		await resolvePackageForkSource({ APP_DB: db } as Env, {
+			ownerHandle: 'bradhave',
+			kodyId: 'alpha',
+		}),
+	).toEqual({ ownerId: dst, packageId: pkgA })
+})
+
 test('moving a package back restores its name and drops the redirect', async () => {
 	const { sqlite, db } = await seed()
 	expect(
@@ -415,6 +488,52 @@ test('an old-org importer and a broken event edge block the package transfer', a
 		emittedTopics: new Map([[pkgA, ['@bradhave/alpha.done']]]),
 	})
 	expect(together.refusals).toEqual([])
+})
+
+test('dry run names a verified emitter left behind and calls for a target-org topic', async () => {
+	const { sqlite, db } = await seed()
+	servingEmits.set('src-beta', {
+		'@bradhave/beta.changed': { description: 'Beta changed' },
+	})
+	const addSubscription = sqlite.prepare(
+		`INSERT INTO enablements (
+			id, org_id, package_id, trigger_kind, trigger_name, instance_id,
+			enabler_user_id, state, origin, enabled_at, updated_at
+		) VALUES (?, ?, ?, 'subscription', ?, '', 'person-brad', 'on', 'enabled', ?, ?)`,
+	)
+	addSubscription.run('sub-1', src, pkgA, '@bradhave/beta.changed', now, now)
+	addSubscription.run('sub-2', src, pkgA, '@bradhave/beta.unknown', now, now)
+	const result = await runOrgResourceTransfer({
+		db,
+		effects: createEffects({ db, calls: [], backups: [] }),
+		actorUserId: 'person-admin',
+		fromOrgId: src,
+		toOrgId: dst,
+		mode: 'dry-run',
+		skipOrphans: false,
+		scope: packageTransferScope({
+			env: { APP_DB: db } as Env,
+			baseUrl: 'https://kody.test',
+			packageIds: [pkgA],
+			transferId: 'transfer-event-test',
+		}),
+	})
+	const findings = result.refusals.filter(
+		({ code }) => code === 'event_edge_broken',
+	)
+	expect(findings).toHaveLength(2)
+	expect(
+		findings.find(({ subject }) =>
+			subject?.startsWith('@bradhave/beta.changed'),
+		)?.message,
+	).toContain(
+		'Source emitter staying in @bradhave: @bradhave/beta. Repoint the subscription to the equivalent topic emitted by a package owned by @haveman',
+	)
+	expect(
+		findings.find(({ subject }) =>
+			subject?.startsWith('@bradhave/beta.unknown'),
+		)?.message,
+	).not.toContain('Source emitter staying')
 })
 
 function fakeKv(values: Record<string, string | Array<string>>) {

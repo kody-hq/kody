@@ -16,6 +16,7 @@ import type {
 	OrgTransferSnapshot,
 } from '#worker/org-transfer/snapshot.ts'
 import { mapWithConcurrency } from '#worker/concurrency.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { listPackageEmittedEvents } from '#worker/package-registry/manifest.ts'
 import { loadServingPackageManifestBySourceId } from '#worker/package-registry/source.ts'
 import { storageRunnerTransferStub } from '#worker/storage-runner.ts'
@@ -64,6 +65,83 @@ async function selectedIdRows<T>(
 		.bind(ownerId, JSON.stringify(packageIds))
 		.all<T>()
 	return results ?? []
+}
+
+async function identifySourceEmitters(input: {
+	env: Env
+	baseUrl: string
+	snapshot: OrgTransferSnapshot
+	packageIds: ReadonlySet<string>
+	emittedTopics: ReadonlyMap<string, ReadonlyArray<string>>
+}) {
+	const { env, snapshot, packageIds } = input
+	const scope = `@${snapshot.from.slug}/`
+	const movedTopics = new Set([...input.emittedTopics.values()].flat())
+	const topicsByCandidate = new Map<string, Set<string>>()
+	for (const row of snapshot.source.enablements) {
+		const topic = String(row['trigger_name'])
+		if (
+			row['trigger_kind'] !== 'subscription' ||
+			row['state'] === 'off' ||
+			!packageIds.has(String(row['package_id'])) ||
+			!topic.startsWith(scope) ||
+			movedTopics.has(topic)
+		) {
+			continue
+		}
+		// A topic can include the emitter's package name, but only its
+		// serving manifest can confirm that it emits the topic.
+		const parts = topic.slice(scope.length).split('.')
+		for (let end = 1; end <= parts.length; end++) {
+			const candidate = scope + parts.slice(0, end).join('.')
+			const topics = topicsByCandidate.get(candidate) ?? new Set<string>()
+			topics.add(topic)
+			topicsByCandidate.set(candidate, topics)
+		}
+	}
+	const sourceEmitters = new Map<string, Array<string>>()
+	if (!topicsByCandidate.size) return sourceEmitters
+	const candidates = await selectedIdRows<{
+		id: string
+		name: string
+		source_id: string
+	}>(
+		env.APP_DB,
+		`SELECT id, name, source_id FROM saved_packages
+		 WHERE user_id = ? AND name IN (SELECT value FROM json_each(?))
+		   AND deleted_at IS NULL
+		 ORDER BY name`,
+		snapshot.from.id,
+		[...topicsByCandidate.keys()],
+	)
+	const verified = await mapWithConcurrency(
+		candidates.filter((row) => !packageIds.has(row.id)),
+		8,
+		async (row) => {
+			try {
+				const { manifest } = await loadServingPackageManifestBySourceId({
+					env,
+					baseUrl: input.baseUrl,
+					userId: snapshot.from.id,
+					sourceId: row.source_id,
+				})
+				return { name: row.name, topics: listPackageEmittedEvents(manifest) }
+			} catch (error) {
+				reportHandledError('package-transfer-source-emitter', error)
+				return null
+			}
+		},
+	)
+	for (const candidate of verified) {
+		if (!candidate) continue
+		for (const { topic } of candidate.topics) {
+			if (!topicsByCandidate.get(candidate.name)?.has(topic)) continue
+			const emitters = sourceEmitters.get(topic) ?? []
+			emitters.push(candidate.name)
+			sourceEmitters.set(topic, emitters)
+		}
+	}
+	return sourceEmitters
 }
 
 export function buildPackageTransferStatements(input: {
@@ -253,6 +331,13 @@ export function packageTransferScope(input: {
 				plan,
 				packageIds,
 				emittedTopics,
+				sourceEmitters: await identifySourceEmitters({
+					env,
+					baseUrl: input.baseUrl,
+					snapshot,
+					packageIds,
+					emittedTopics,
+				}),
 				firstParty: {
 					from: firstParty.has(plan.from.id),
 					to: firstParty.has(plan.to.id),
