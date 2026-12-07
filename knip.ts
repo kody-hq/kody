@@ -24,12 +24,6 @@ const siblingWranglerWorkerEntries = wranglerAdditionalModuleConfigPaths
 
 export default defineConfig({
 	include: ['files', 'exports', 'types'],
-	// Worker src has a backlog of unused exports and types. Unused files there
-	// are reported.
-	// Remove when: the worker src export backlog in #5038 is cleared.
-	ignoreIssues: {
-		'packages/worker/src/**': ['exports', 'types'],
-	},
 	workspaces: {
 		'.': {
 			entry: [
@@ -97,6 +91,8 @@ export default defineConfig({
 				'src/publish-offload/builder-workerd-entry.ts',
 				// Vitest configs alias Cloudflare modules to these by path.
 				'src/test-support/*-stub.ts',
+				// Vitest substitutes these Node implementations via resolve.alias.
+				'src/og/og-{binary-assets,image-assets,resvg-wasm}.node.ts',
 			],
 			project: [
 				'src/**/*.{ts,tsx}',
