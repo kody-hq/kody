@@ -51,6 +51,11 @@ export async function runPackageCheckArtifactBuild(input: {
 	expectedPackageScope?: string
 	/** The saved package's id, when the checked package was published before. */
 	rootPackageId?: string
+	saveStagedBundles?: true
+	onStagedBundle?: (
+		target: PublishedPackageArtifactBuildTarget,
+		bundle: { key: string; sha256: string },
+	) => void
 	/**
 	 * Targets the publish rebuild would copy from the current artifact instead
 	 * of building (unchanged inputs); publish never builds them, so neither
@@ -86,6 +91,11 @@ async function buildStagedTargets(input: {
 	userId: OwnerId
 	baseUrl: string
 	rootPackageId?: string
+	saveStagedBundles?: true
+	onStagedBundle?: (
+		target: PublishedPackageArtifactBuildTarget,
+		bundle: { key: string; sha256: string },
+	) => void
 	reuseSource?: Pick<EntitySourceRow, 'id' | 'manifest_path' | 'source_root'>
 	onReuseScanDone?: () => Promise<void>
 	onChunkDone?: (progress: { done: number; total: number }) => Promise<void>
@@ -145,6 +155,7 @@ async function buildStagedTargets(input: {
 						stagingKey,
 						userId: input.userId,
 						baseUrl: input.baseUrl,
+						...(input.saveStagedBundles ? { saveStagedBundles: true } : {}),
 						...(input.rootPackageId
 							? { rootPackageId: input.rootPackageId }
 							: {}),
@@ -167,8 +178,15 @@ async function buildStagedTargets(input: {
 			}
 			const before = failures.length
 			for (const targetResult of result.value.results) {
-				if (targetResult.ok) built += 1
-				else {
+				if (targetResult.ok) {
+					built += 1
+					if (targetResult.stagedBundle) {
+						input.onStagedBundle?.(
+							targetResult.target,
+							targetResult.stagedBundle,
+						)
+					}
+				} else {
 					failures.push({
 						target: targetResult.target,
 						message: targetResult.message,

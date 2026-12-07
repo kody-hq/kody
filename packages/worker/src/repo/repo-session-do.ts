@@ -75,6 +75,7 @@ import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
 import { loadLockedSavedPackage } from '#worker/package-registry/package-publish-lock.ts'
 import { getSavedPackageById } from '#worker/package-registry/repo.ts'
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
+import { writeStagedCheckBundle } from './staged-check-bundle.ts'
 import {
 	collectPublishedPackageArtifactTargets,
 	isPublishedPackageArtifactBuiltForCommit,
@@ -239,6 +240,11 @@ import {
 	buildSourceRecoveryProblemMessage,
 	loadPriorPackageManifestContent,
 } from './source-safety-policy.ts'
+import {
+	hasTransferWriteBlock,
+	hasUnreconciledTransfer,
+	transferBranchLagMessage,
+} from './transfer-branch-lag.ts'
 import {
 	attachPublishGitNoteBestEffort,
 	buildPublishGitNote,
@@ -1967,13 +1973,16 @@ class RepoSessionBase extends DurableObject<Env> {
 					`Source "${source.id}" has no published commit yet. Bootstrap the source repo before opening a repo session.`,
 				)
 			}
+			const unreconciled =
+				source.entity_kind === 'package' &&
+				(await hasUnreconciledTransfer(this.env.APP_DB, source.id, baseCommit))
 			const sourceHead =
 				source.entity_kind === 'package'
 					? await assertPublishedPackageSourceRepoHead({
 							env: this.env,
 							source,
 							operation: 'repoOpenSession',
-							requirePublishedCommitHead: true,
+							requirePublishedCommitHead: !unreconciled,
 						})
 					: null
 			const sourceRepo =
@@ -2023,6 +2032,24 @@ class RepoSessionBase extends DurableObject<Env> {
 					branch: sourceBranch,
 					resetBeforeFirstAttempt: true,
 				})
+				if (unreconciled && sourceHead?.commit !== baseCommit) {
+					const { git, http } = await loadIsomorphicGit()
+					await withDeadline(
+						{ label: 'git.fetch', timeoutMs: outboundTimeoutMs.git },
+						() =>
+							git.fetch({
+								fs: this.rawGitFileSystem,
+								http,
+								dir: repoSessionWorkspacePrefix,
+								remote: 'origin',
+								ref: baseCommit,
+								singleBranch: true,
+								tags: false,
+								onAuth: () =>
+									buildArtifactsGitAuth({ token: sourceAccess.token }),
+							}),
+					)
+				}
 				await (
 					await this.ensureGit()
 				).checkout({
@@ -4234,16 +4261,29 @@ class RepoSessionBase extends DurableObject<Env> {
 			prepareCache: new Map(),
 		})
 		const results: Array<IsolatedArtifactRebuildTargetResult> = []
+		const stagedWrites = new Map<
+			string,
+			ReturnType<typeof writeStagedCheckBundle>
+		>()
 		for (const target of input.targets) {
 			try {
-				await buildPublishedPackageArtifactTargetBundle({
+				const bundle = await buildPublishedPackageArtifactTargetBundle({
 					...builders,
 					target,
 				})
+				const stagedBundle = input.saveStagedBundles
+					? await writeStagedCheckBundle({
+							kv: this.env.BUNDLE_ARTIFACTS_KV,
+							stagingKey: input.stagingKey,
+							bundle,
+							writes: stagedWrites,
+						})
+					: undefined
 				results.push({
 					ok: true,
 					message: 'Built.',
 					target,
+					...(stagedBundle ? { stagedBundle } : {}),
 				})
 			} catch (error) {
 				results.push(artifactBuildCheckTargetFailure(target, error))
@@ -4706,6 +4746,7 @@ class RepoSessionBase extends DurableObject<Env> {
 				throw new Error(`Unsupported entity kind: ${String(entityKind)}`)
 			}
 		}
+		await this.assertTransferWriteAllowed(source)
 		const sessionBranch = sessionRow.session_branch
 		const checkStatus = await this.readCheckStatus()
 		const workspaceSnapshot = await this.collectWorkspacePublishWorkTree(source)
@@ -5364,6 +5405,24 @@ class RepoSessionBase extends DurableObject<Env> {
 		)
 	}
 
+	private async assertTransferWriteAllowed(source: EntitySourceRow) {
+		const blocked = await hasTransferWriteBlock({
+			db: this.env.APP_DB,
+			sourceId: source.id,
+			repoId: source.repo_id,
+			publishedCommit: source.published_commit,
+			readHead: () =>
+				withDeadline(
+					{
+						label: 'artifacts.source_head',
+						timeoutMs: outboundTimeoutMs.artifacts,
+					},
+					() => resolveArtifactSourceHead(this.env, source.repo_id),
+				),
+		})
+		if (blocked) throw new Error(transferBranchLagMessage)
+	}
+
 	private async publishFromExternalRefUnlocked(
 		input: RepoExternalRefPublishInput,
 	): Promise<RepoExternalPublishResult> {
@@ -5371,6 +5430,7 @@ class RepoSessionBase extends DurableObject<Env> {
 		if (!source || source.user_id !== input.userId) {
 			throw new Error('Repo source was not found for this user.')
 		}
+		await this.assertTransferWriteAllowed(source)
 		const phaseTimings: PublishPhaseTimings = {}
 		// Clone, checks, credential scans, and finalize each run on a fresh
 		// throwaway isolate over one staged tree; this Durable Object only

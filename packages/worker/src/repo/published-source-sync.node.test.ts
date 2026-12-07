@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
 	isSnapshotOnlyArtifactsRemote: vi.fn(() => false),
 	listArtifactServerRefs: vi.fn(),
 	resolveArtifactSourceRepo: vi.fn(),
+	resolveExistingArtifactSourceRepo: vi.fn(),
 	runArtifactsGitWithRetry: vi.fn(async (operation: () => Promise<unknown>) =>
 		operation(),
 	),
@@ -27,6 +28,8 @@ const mocks = vi.hoisted(() => ({
 		remove: vi.fn(),
 		add: vi.fn(),
 		statusMatrix: vi.fn(),
+		readCommit: vi.fn(),
+		writeRef: vi.fn(),
 		commit: vi.fn(),
 		push: vi.fn(),
 		isDescendent: vi.fn(),
@@ -45,6 +48,7 @@ vi.mock('./artifacts.ts', () => ({
 	isSnapshotOnlyArtifactsRemote: mocks.isSnapshotOnlyArtifactsRemote,
 	listArtifactServerRefs: mocks.listArtifactServerRefs,
 	resolveArtifactSourceRepo: mocks.resolveArtifactSourceRepo,
+	resolveExistingArtifactSourceRepo: mocks.resolveExistingArtifactSourceRepo,
 }))
 vi.mock('./artifacts-git-retry.ts', () => ({
 	runArtifactsGitWithRetry: mocks.runArtifactsGitWithRetry,
@@ -60,14 +64,34 @@ vi.mock('./isomorphic-git-lazy.ts', () => ({
 	loadIsomorphicGit: mocks.loadIsomorphicGit,
 }))
 
-const { fastForwardPackageCodemodBranch, writePackageCodemodBranch } =
-	await import('./published-source-sync.ts')
+const {
+	deleteStagedPackageTransferRef,
+	fastForwardPackageCodemodBranch,
+	reconcileStagedPackageTransferBranch,
+	stagePackageTransferCommit,
+	writePackageCodemodBranch,
+} = await import('./published-source-sync.ts')
 
 const userId = ownerIdFromStored('owner-1')
 const env = {
 	APP_DB: { prepare: vi.fn() },
 	BUNDLE_ARTIFACTS_KV: {},
 } as unknown as Env
+
+test('deleting a staged ref does not recreate a missing repository', async () => {
+	mocks.resolveExistingArtifactSourceRepo.mockResolvedValueOnce(null)
+	await deleteStagedPackageTransferRef({
+		env,
+		repoId: 'repo',
+		ref: 'refs/kody/staged/fixture',
+		commit: 'commit',
+	})
+	expect(mocks.resolveExistingArtifactSourceRepo).toHaveBeenCalledWith(
+		env,
+		'repo',
+	)
+	expect(mocks.resolveArtifactSourceRepo).not.toHaveBeenCalled()
+})
 
 beforeEach(() => {
 	vi.clearAllMocks()
@@ -236,4 +260,65 @@ test('does not push a codemod branch after the default branch has moved', async 
 		}),
 	).resolves.toBe('main_moved')
 	expect(mocks.git.push).not.toHaveBeenCalled()
+})
+
+const contentHash = 'a'.repeat(64)
+const stagedRef = `refs/kody/staged/${contentHash}`
+const transferCommit = 'commit-renamed'
+
+test('stages an immutable ref without writing the published branch', async () => {
+	mocks.git.readCommit.mockResolvedValueOnce({
+		commit: { committer: { timestamp: 1234 } },
+	})
+	mocks.git.commit.mockResolvedValueOnce(transferCommit)
+	mocks.listArtifactServerRefs
+		.mockResolvedValueOnce([
+			{ ref: 'refs/heads/main', oid: 'commit-published' },
+		])
+		.mockResolvedValueOnce([{ ref: stagedRef, oid: transferCommit }])
+
+	await expect(
+		stagePackageTransferCommit({
+			env,
+			repoId: 'repo-1',
+			publishedCommit: 'commit-published',
+			contentHash,
+			files: { 'index.ts': 'export const renamed = true\n' },
+			editPaths: ['index.ts'],
+		}),
+	).resolves.toEqual({ ref: stagedRef, commit: transferCommit, branch: 'main' })
+
+	expect(mocks.git.push).toHaveBeenCalledExactlyOnceWith(
+		expect.objectContaining({ ref: stagedRef, remoteRef: stagedRef }),
+	)
+	const { onPrePush } = mocks.git.push.mock.calls[0]![0]
+	expect(onPrePush({ remoteRef: { oid: '0'.repeat(40) } })).toBe(true)
+	expect(onPrePush({ remoteRef: { oid: transferCommit } })).toBe(true)
+	expect(onPrePush({ remoteRef: { oid: 'different-release' } })).toBe(false)
+})
+
+test('reconciles the staged ref to main once and accepts an idempotent replay', async () => {
+	mocks.listArtifactServerRefs
+		.mockResolvedValueOnce([
+			{ ref: 'refs/heads/main', oid: 'commit-published' },
+			{ ref: stagedRef, oid: transferCommit },
+		])
+		.mockResolvedValue([{ ref: 'refs/heads/main', oid: transferCommit }])
+	const input = {
+		env,
+		repoId: 'repo-1',
+		ref: stagedRef,
+		branch: 'main',
+		commit: transferCommit,
+		expectedDefaultBranchCommit: 'commit-published',
+	}
+	await expect(reconcileStagedPackageTransferBranch(input)).resolves.toBe(
+		'fast_forwarded',
+	)
+	await expect(reconcileStagedPackageTransferBranch(input)).resolves.toBe(
+		'fast_forwarded',
+	)
+	expect(mocks.git.push).toHaveBeenCalledExactlyOnceWith(
+		expect.objectContaining({ ref: stagedRef, remoteRef: 'refs/heads/main' }),
+	)
 })

@@ -28,6 +28,12 @@ import {
 	setCommonSessionFixtures,
 } from '#worker/test-support/repo-session-do.ts'
 
+vi.mock('./transfer-branch-lag.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof import('./transfer-branch-lag.ts')>()),
+	hasUnreconciledTransfer: async () => false,
+	hasTransferWriteBlock: async () => false,
+}))
+
 vi.mock('cloudflare:workers', async (importOriginal) => {
 	const actual = await importOriginal<typeof CloudflareWorkers>()
 	return {

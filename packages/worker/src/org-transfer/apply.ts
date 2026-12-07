@@ -1,6 +1,8 @@
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { requirePackageIdFromJobId } from '#worker/jobs/package-job-id.ts'
+import type { TransferReleaseReview } from '#worker/package-transfer/release-plan.ts'
+import type { prepareTransferReleaseCutover } from '#worker/package-transfer/release-cutover.ts'
 import type {
 	McpHubServerImportResult,
 	McpHubServerTransfer,
@@ -36,6 +38,7 @@ export type OrgTransferAuditEvent = {
 	action: string
 	details: Record<string, unknown>
 	credentialId?: string
+	packageId?: string
 }
 
 /**
@@ -44,6 +47,22 @@ export type OrgTransferAuditEvent = {
  * failures at each step.
  */
 export type OrgTransferEffects = {
+	prepareReleaseCutover?(input: {
+		from: OwnerId
+		to: OwnerId
+		actorUserId: string
+		now: string
+		review: TransferReleaseReview
+		transferId: string
+	}): ReturnType<typeof prepareTransferReleaseCutover>
+	reviewReleases?(input: {
+		plan: OrgTransferPlan
+		snapshot: OrgTransferSnapshot
+		actorUserId: string
+		expectedFingerprint?: string
+		canStage: boolean
+		details: Record<string, unknown>
+	}): Promise<TransferReleaseReview>
 	withWriteLease<T>(ownerId: OwnerId, write: () => Promise<T>): Promise<T>
 	loadSnapshot(input: {
 		from: OrgTransferOrg
@@ -279,6 +298,7 @@ async function planWithFingerprint(input: {
 	actorUserId: string
 	skipOrphans: boolean
 	expectedFingerprint: string | undefined
+	mode: OrgTransferMode
 	scope?: OrgTransferScope
 }) {
 	const snapshot = await (
@@ -298,11 +318,79 @@ async function planWithFingerprint(input: {
 	}
 	const summary = summarizeOrgTransferPlan(plan)
 	if (input.scope) summary.scope = details
+	const review =
+		plan.moves.saved_packages.length > 0
+			? await input.effects.reviewReleases?.({
+					plan,
+					snapshot,
+					actorUserId: input.actorUserId,
+					expectedFingerprint: input.expectedFingerprint,
+					canStage:
+						input.mode === 'dry-run' && input.expectedFingerprint === undefined,
+					details,
+				})
+			: undefined
+	if (review) {
+		summary.package_releases = review.reports
+		const carriedApprovalIds = new Set(
+			review.reviewed.flatMap((pkg) =>
+				pkg.approvals.carried.map((approval) => String(approval['id'])),
+			),
+		)
+		for (const orphan of summary.orphans) {
+			if (
+				orphan.table === 'package_capability_approvals' &&
+				carriedApprovalIds.has(orphan.key)
+			) {
+				orphan.reason =
+					'Source approval is replaced by a carried approval in the target organization.'
+			}
+		}
+		const staged = new Set(
+			review.reviewed.flatMap((pkg) =>
+				'stage' in pkg.release ? [pkg.id] : [],
+			),
+		)
+		const carried = new Set(
+			review.reviewed
+				.filter((pkg) => pkg.approvals.keepInternetVisible)
+				.map((pkg) => pkg.id),
+		)
+		const packageIdByName = new Map(
+			plan.moves.saved_packages.map((row) => [
+				String(row['name']),
+				String(row['id']),
+			]),
+		)
+		summary.warnings = summary.warnings.filter((warning) => {
+			const id = warning.subject
+				? packageIdByName.get(warning.subject)
+				: undefined
+			return (
+				id === undefined ||
+				!(
+					(warning.code === 'package_manifest_scope_stale' && staged.has(id)) ||
+					(warning.code === 'internet_visibility_cleared' && carried.has(id))
+				)
+			)
+		})
+	}
 	const fingerprint = await fingerprintOrgTransferSummary(summary)
 	const refusals: Array<OrgTransferFinding> = [
 		...plan.clashes,
 		...plan.blockers,
 	]
+	if (
+		review &&
+		!(input.mode === 'dry-run' && input.expectedFingerprint === undefined) &&
+		!review.hasReviewedPlan
+	) {
+		refusals.push({
+			code: 'plan_drifted',
+			message:
+				'The staged transfer plan is missing or expired. Run a fresh dry run.',
+		})
+	}
 	if (
 		plan.orphans.length > 0 &&
 		!input.skipOrphans &&
@@ -319,10 +407,18 @@ async function planWithFingerprint(input: {
 	) {
 		refusals.push({
 			code: 'plan_drifted',
-			message: `The plan changed since expectedFingerprint ${input.expectedFingerprint} (now ${fingerprint}); dry-run again and review it.`,
+			message: `The plan changed since expectedFingerprint ${input.expectedFingerprint} (now ${fingerprint}). Run a fresh dry run and review it.`,
 		})
 	}
-	return { plan, summary, fingerprint, refusals, details }
+	if (
+		review &&
+		input.mode === 'dry-run' &&
+		input.expectedFingerprint === undefined &&
+		refusals.length === 0
+	) {
+		await review.remember(fingerprint)
+	}
+	return { plan, summary, fingerprint, refusals, details, review }
 }
 
 function notApplied(input: {
@@ -380,6 +476,8 @@ export async function runOrgResourceTransfer(input: {
 	expectedFingerprint?: string
 	now?: () => Date
 	scope?: OrgTransferScope
+	transferId?: string
+	applyGate?: () => Promise<Array<OrgTransferFinding>>
 }): Promise<OrgTransferResult> {
 	const { db, effects } = input
 	const now = input.now ?? (() => new Date())
@@ -397,6 +495,7 @@ export async function runOrgResourceTransfer(input: {
 			actorUserId: input.actorUserId,
 			skipOrphans: input.skipOrphans,
 			expectedFingerprint: input.expectedFingerprint,
+			mode: 'dry-run',
 			scope: input.scope,
 		})
 		return notApplied({ mode: 'dry-run', outcome: 'planned', ...planned })
@@ -427,6 +526,8 @@ async function applyUnderLease(input: {
 	expectedFingerprint: string | undefined
 	now: () => Date
 	scope?: OrgTransferScope
+	transferId?: string
+	applyGate?: () => Promise<Array<OrgTransferFinding>>
 }): Promise<OrgTransferResult> {
 	const { db, effects, from, to, scope } = input
 	const cleanupOrphans = input.skipOrphans || scope?.cleanupOrphans === true
@@ -436,6 +537,7 @@ async function applyUnderLease(input: {
 		fingerprint,
 		refusals,
 		details: scopeDetails,
+		review,
 	} = await planWithFingerprint({
 		effects,
 		from,
@@ -443,10 +545,41 @@ async function applyUnderLease(input: {
 		actorUserId: input.actorUserId,
 		skipOrphans: input.skipOrphans,
 		expectedFingerprint: input.expectedFingerprint,
+		mode: 'apply',
 		scope,
 	})
 	if (refusals.length === 0 && scope?.gate) {
 		refusals.push(...(await scope.gate({ plan, details: scopeDetails })))
+	}
+	if (refusals.length === 0 && input.applyGate) {
+		refusals.push(...(await input.applyGate()))
+	}
+	let cutover:
+		| Awaited<ReturnType<typeof prepareTransferReleaseCutover>>
+		| undefined
+	if (
+		refusals.length === 0 &&
+		review?.reviewed.some((pkg) => 'stage' in pkg.release)
+	) {
+		try {
+			if (!effects.prepareReleaseCutover)
+				throw new Error('Staged release cutover is unavailable.')
+			cutover = await effects.prepareReleaseCutover({
+				from: from.id,
+				to: to.id,
+				actorUserId: input.actorUserId,
+				now: input.now().toISOString(),
+				review,
+				transferId: input.transferId ?? fingerprint,
+			})
+		} catch (error) {
+			reportHandledError('verify-staged-transfer-release', error)
+			refusals.push({
+				code: 'plan_drifted',
+				message:
+					'The staged release expired or no longer matches the reviewed plan. Run a fresh dry run.',
+			})
+		}
 	}
 	if (refusals.length > 0) {
 		return notApplied({
@@ -608,6 +741,7 @@ async function applyUnderLease(input: {
 		const audit = effects.planAudit([
 			{ orgId: from.id, action: auditActions.out, details: auditDetails },
 			{ orgId: to.id, action: auditActions.in, details: auditDetails },
+			...(cutover?.audit ?? []),
 			...(scope?.fenceIntegrationRefresh
 				? plan.moves.user_integrations.flatMap((row) => {
 						const credentialId = String(row['id'])
@@ -640,15 +774,35 @@ async function applyUnderLease(input: {
 				fenceIntegrationRefresh: scope?.fenceIntegrationRefresh === true,
 				auditStatements: audit.statements,
 				pinnedWipeStatements: pinnedWipes.statements,
-				scopeStatements: scope?.statements({
-					db,
-					plan,
-					details: scopeDetails,
-					backupKey,
-					actorUserId: input.actorUserId,
-					fingerprint,
-					now: input.now().toISOString(),
-				}),
+				releaseStatements: cutover?.statements,
+				scopeStatements:
+					!scope && input.transferId
+						? [
+								db
+									.prepare(`INSERT INTO package_transfers (
+						id, from_org_id, to_org_id, actor_user_id, package_ids_json, redirects_json,
+						fingerprint, backup_key, created_at
+					) VALUES (?, ?, ?, ?, ?, '[]', ?, ?, ?)`)
+									.bind(
+										input.transferId,
+										from.id,
+										to.id,
+										input.actorUserId,
+										JSON.stringify(summary.packages.map(({ id }) => id)),
+										fingerprint,
+										backupKey,
+										input.now().toISOString(),
+									),
+							]
+						: scope?.statements({
+								db,
+								plan,
+								details: scopeDetails,
+								backupKey,
+								actorUserId: input.actorUserId,
+								fingerprint,
+								now: input.now().toISOString(),
+							}),
 			}),
 		)
 		await audit

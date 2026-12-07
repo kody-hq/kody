@@ -29,6 +29,7 @@ export type ResolvedGitHttpTarget = {
 	resourceOrgId: string
 	sourceId: string
 	repoId: string
+	publishedCommit?: string | null
 	canRead: boolean
 	canWrite: boolean
 }
@@ -158,6 +159,7 @@ export async function resolveGitHttpTargetAccess(input: {
 					resourceOrgId: packagePage.userId,
 					sourceId: source.id,
 					repoId: source.repo_id,
+					publishedCommit: source.published_commit,
 					canRead,
 					canWrite,
 				}
@@ -184,6 +186,7 @@ export async function resolveGitHttpTargetAccess(input: {
 					resourceOrgId: packagePage.userId,
 					sourceId: source.id,
 					repoId: source.repo_id,
+					publishedCommit: source.published_commit,
 					canRead: true,
 					canWrite,
 				}

@@ -290,7 +290,7 @@ export function packageTransferScope(input: {
 		},
 		gate:
 			credentialIds.size === 0
-				? undefined
+				? input.applyGate
 				: async ({ plan }) => {
 						const now = new Date((input.nowMs ?? Date.now)()).toISOString()
 						const refreshing = plan.moves.user_integrations.filter(
@@ -507,6 +507,7 @@ export async function runPackageTransfer(input: {
 		mode: input.mode,
 		skipOrphans: false,
 		expectedFingerprint: input.expectedFingerprint,
+		transferId,
 		scope: packageTransferScope({
 			env: input.env,
 			baseUrl: input.baseUrl,

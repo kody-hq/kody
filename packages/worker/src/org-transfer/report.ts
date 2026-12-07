@@ -5,6 +5,7 @@ import { buildWebhookEndpointPathPrefix } from '#worker/webhooks/public-url.ts'
 import type { OrgTransferFinding } from './findings.ts'
 import { type OrgTransferPlan, transferredPackageName } from './plan.ts'
 import type { OrgTransferRow } from './snapshot.ts'
+import type { TransferReleaseReview } from '#worker/package-transfer/release-plan.ts'
 
 const text = (row: OrgTransferRow, column: string) => String(row[column] ?? '')
 
@@ -20,6 +21,7 @@ export type OrgTransferSummary = {
 	to: { id: string; slug: string }
 	counts: Record<string, number>
 	packages: Array<{ id: string; from_name: string; to_name: string }>
+	package_releases?: TransferReleaseReview['reports']
 	repos: Array<string>
 	secrets: Array<{ scope: string; binding: string; name: string }>
 	integrations: Array<string>

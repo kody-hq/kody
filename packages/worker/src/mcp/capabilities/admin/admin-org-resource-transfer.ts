@@ -1,4 +1,8 @@
 import { z } from 'zod'
+import {
+	orgTransferApplyInstanceId,
+	orgTransferWorkflows,
+} from '#worker/package-transfer/apply-workflow.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import {
 	type OrgTransferResult,
@@ -44,6 +48,12 @@ export const orgTransferOutputSchema = z.object({
 	outcome: z.enum(['planned', 'started', 'refused', 'failed', 'applied']),
 	applied: z.boolean(),
 	fingerprint: z.string(),
+	workflow: z
+		.object({
+			instance_id: z.string(),
+			status_capability: z.literal('adminOrgTransferApplyStatus'),
+		})
+		.optional(),
 	from: orgSchema,
 	to: orgSchema,
 	counts: z.record(z.string(), z.number()),
@@ -54,6 +64,32 @@ export const orgTransferOutputSchema = z.object({
 			to_name: z.string(),
 		}),
 	),
+	package_releases: z
+		.array(
+			z.object({
+				id: z.string(),
+				staging: z.union([
+					z.object({
+						content_hash: z.string(),
+						commit: z.string(),
+						ref: z.string(),
+						expires_at: z.string(),
+						capability_fingerprint: z.string(),
+					}),
+					z.object({ failure: z.string() }),
+				]),
+				approvals: z.array(
+					z.object({
+						id: z.string(),
+						kind: z.string(),
+						action: z.enum(['carry', 'reset']),
+						reason: z.string(),
+						staging_failure: z.string().optional(),
+					}),
+				),
+			}),
+		)
+		.optional(),
 	repos: z.array(z.string()),
 	secrets: z.array(entryNameSchema),
 	integrations: z.array(z.string()),
@@ -176,7 +212,9 @@ export const adminOrgResourceTransferCapability = defineDomainCapability(
 			toOrgId: z.string().min(1).describe('Target org id (orgs.id).'),
 			mode: z
 				.enum(['dry-run', 'apply'])
-				.describe('dry-run writes nothing; apply moves.'),
+				.describe(
+					'dry-run stages package releases without moving resources; apply starts the transfer workflow.',
+				),
 			skipOrphans: z
 				.boolean()
 				.optional()
@@ -203,24 +241,68 @@ export const adminOrgResourceTransferCapability = defineDomainCapability(
 						env: ctx.env,
 						requestUrl: ctx.callerContext.baseUrl,
 					})
+					const apply = args.mode === 'apply'
+					const identity = {
+						userId: actor.userId,
+						username: actor.username ?? null,
+					}
 					const result = await runOrgResourceTransfer({
 						db: ctx.env.APP_DB,
 						effects: defaultOrgTransferEffects({
 							env: ctx.env,
 							baseUrl,
-							actor: {
-								userId: actor.userId,
-								username: actor.username ?? null,
-							},
+							actor: identity,
 						}),
 						actorUserId: actor.userId,
 						fromOrgId: args.fromOrgId,
 						toOrgId: args.toOrgId,
-						mode: args.mode,
+						mode: 'dry-run',
 						skipOrphans: args.skipOrphans ?? false,
 						expectedFingerprint: args.expectedFingerprint,
 					})
-					return orgTransferResultOutput(result)
+					const output = orgTransferResultOutput(result)
+					if (!apply || result.outcome === 'failed') return output
+					const fingerprint = args.expectedFingerprint
+					if (!fingerprint || result.refusals.length > 0) {
+						return {
+							...output,
+							mode: 'apply' as const,
+							outcome: 'refused' as const,
+							refusals: fingerprint
+								? output.refusals
+								: [
+										...output.refusals,
+										{
+											code: 'plan_drifted' as const,
+											message:
+												'Apply needs a reviewed plan. Run a fresh dry run.',
+										},
+									],
+						}
+					}
+					const id = orgTransferApplyInstanceId()
+					await orgTransferWorkflows(ctx.env).create({
+						id,
+						params: {
+							actor: identity,
+							baseUrl,
+							fromOrgId: args.fromOrgId,
+							toOrgId: args.toOrgId,
+							packageIds: [],
+							credentialIds: [],
+							expectedFingerprint: fingerprint,
+							wholeOrg: { skipOrphans: args.skipOrphans ?? false },
+						},
+					})
+					return {
+						...output,
+						mode: 'apply' as const,
+						outcome: 'started' as const,
+						workflow: {
+							instance_id: id,
+							status_capability: 'adminOrgTransferApplyStatus' as const,
+						},
+					}
 				},
 				{
 					resultOf: (result) =>

@@ -95,6 +95,7 @@ function isTypeOnlyImportOrExport(node: ModuleAstNode) {
 
 export type ModuleImportScanOptions = {
 	includeTypeOnly?: boolean
+	includeRequire?: boolean
 	/** Module path; picks the parser by extension (`.ts` is not TSX). */
 	filePath?: string | null
 }
@@ -105,7 +106,7 @@ function moduleImportNodesCacheKey(
 ) {
 	const parser = moduleSourceParserPlugins(options?.filePath).join('+')
 	const typeOnly = options?.includeTypeOnly === true ? 'type' : ''
-	return `\0${typeOnly}\0${parser}\0${source}`
+	return `\0${typeOnly}\0${options?.includeRequire === true}\0${parser}\0${source}`
 }
 
 /**
@@ -130,11 +131,34 @@ export async function collectModuleImportNodes(
 		const typedNode = node as ModuleAstNode & {
 			start?: number
 			end?: number
+			callee?: { type?: string; name?: unknown }
+			arguments?: Array<{ start?: number; end?: number }>
 			source?: {
 				type?: string
 				value?: unknown
 				start?: number
 				end?: number
+			}
+		}
+		if (
+			options?.includeRequire &&
+			typedNode.type === 'CallExpression' &&
+			typedNode.callee?.type === 'Identifier' &&
+			typedNode.callee.name === 'require'
+		) {
+			const argument = typedNode.arguments?.[0]
+			const specifier = readStaticSpecifierNode(argument)
+			if (
+				specifier !== null &&
+				typeof argument?.start === 'number' &&
+				typeof argument.end === 'number'
+			) {
+				literalImports.push({
+					start: argument.start,
+					end: argument.end,
+					specifier,
+					kind: 'static',
+				})
 			}
 		}
 		if (
