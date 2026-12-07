@@ -104,6 +104,7 @@ async function pinnedDependenciesStayingInSource(input: {
 	sourceId: string
 	publishedCommit: string
 	invalidateArtifactsBefore?: string
+	includeTransitive?: boolean
 	fromId: OwnerId
 	toId: OwnerId
 	renames: ReadonlyMap<string, string>
@@ -119,15 +120,18 @@ async function pinnedDependenciesStayingInSource(input: {
 		if (artifact.publishedCommit !== input.publishedCommit) continue
 		if (
 			input.invalidateArtifactsBefore &&
-			artifact.createdAt < input.invalidateArtifactsBefore
+			artifact.updatedAt < input.invalidateArtifactsBefore
 		)
 			continue
 		try {
 			for (const pin of pinnedDependencies.parse(
 				JSON.parse(artifact.dependenciesJson),
 			)) {
-				// The isolated rebuild follows the target's current transitive graph.
-				if (pin.transitive || pin.sourceId === input.sourceId) continue
+				if (
+					pin.sourceId === input.sourceId ||
+					(pin.transitive && !input.includeTransitive)
+				)
+					continue
 				const pinnedNames = pins.get(pin.sourceId) ?? new Set<string>()
 				if (pin.packageName) pinnedNames.add(pin.packageName)
 				pins.set(pin.sourceId, pinnedNames)
@@ -155,6 +159,55 @@ async function pinnedDependenciesStayingInSource(input: {
 		}
 	}
 	return [...names].sort()
+}
+
+function pinnedDependencyRefusal(
+	names: ReadonlyArray<string>,
+	targetName: string,
+) {
+	return {
+		failure: 'pinned_dependency_stays_in_source',
+		message: `${targetName} has pinned dependencies unavailable in the target organization: ${names.join(', ')}. Fork them into the target organization and repoint the imports, or include the dependencies in the transfer batch.`,
+	} satisfies TransferStageFailure
+}
+
+export async function checkUnstagedTransferDependencies(input: {
+	env: Env
+	sourceId: string
+	from: { id: OwnerId }
+	to: { id: OwnerId }
+	targetName: string
+	renames: ReadonlyMap<string, string>
+}) {
+	const { env, sourceId } = input
+	const source = await getEntitySourceById(env.APP_DB, sourceId)
+	if (!source || source.user_id !== input.from.id) return null
+	const names = new Set<string>()
+	for (const publishedCommit of new Set([
+		source.published_commit,
+		source.serving_commit,
+	])) {
+		if (!publishedCommit) continue
+		const snapshot = await readPublishedSourceSnapshot({
+			env,
+			sourceId,
+			publishedCommit,
+		})
+		const stays = await pinnedDependenciesStayingInSource({
+			db: env.APP_DB,
+			sourceId,
+			publishedCommit,
+			invalidateArtifactsBefore: snapshot?.invalidateArtifactsBefore,
+			includeTransitive: true,
+			fromId: input.from.id,
+			toId: input.to.id,
+			renames: input.renames,
+		})
+		for (const name of stays) names.add(name)
+	}
+	return names.size
+		? pinnedDependencyRefusal([...names].sort(), input.targetName)
+		: null
 }
 
 export async function stageRenamedTransferRelease(input: {
@@ -194,10 +247,7 @@ export async function stageRenamedTransferRelease(input: {
 			renames: input.renames,
 		})
 		if (stays.length > 0) {
-			return {
-				failure: 'pinned_dependency_stays_in_source',
-				message: `${input.targetName} has pinned dependencies unavailable in the target organization: ${stays.join(', ')}. Fork them into the target organization and repoint the imports, or include the dependencies in the transfer batch.`,
-			}
+			return pinnedDependencyRefusal(stays, input.targetName)
 		}
 		failure = 'renamed_source_invalid'
 		const rewritten = await rewriteTransferRelease({

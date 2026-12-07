@@ -14,6 +14,7 @@ import { isolatedArtifactRebuildStagingTtlSeconds } from '#worker/repo/isolated-
 import { planTransferredPackageApprovals } from './approval-disposition.ts'
 import { reviewStagedTransferCapabilities } from './review-staged-capabilities.ts'
 import {
+	checkUnstagedTransferDependencies,
 	stageRenamedTransferRelease,
 	type TransferStage,
 	type TransferStageFailure,
@@ -77,18 +78,21 @@ export async function reviewTransferReleases(input: {
 		async (row) => {
 			const id = String(row['id'])
 			const sourceId = String(row['source_id'])
+			const dependencyContext = {
+				env,
+				sourceId,
+				from: plan.from,
+				to: plan.to,
+				targetName: transferredPackageName(row, plan.to.slug),
+				renames,
+			}
 			let release: ReviewSubject['release'] =
 				prior?.packages.find((pkg) => pkg.id === id)?.release ??
 				(input.canStage
 					? await stageRenamedTransferRelease({
-							env,
+							...dependencyContext,
 							baseUrl: input.baseUrl,
 							packageId: id,
-							sourceId,
-							from: plan.from,
-							to: plan.to,
-							targetName: transferredPackageName(row, plan.to.slug),
-							renames,
 						})
 					: { failure: 'no_published_source' })
 			let reviewedCapabilities: Awaited<
@@ -115,6 +119,11 @@ export async function reviewTransferReleases(input: {
 								}
 							: { failure: 'target_review_unavailable' }
 				}
+			}
+			if ('failure' in release && !release.message) {
+				const refusal =
+					await checkUnstagedTransferDependencies(dependencyContext)
+				if (refusal) release = { ...release, ...refusal }
 			}
 			const visible = Number(row['is_internet_visible']) === 1
 			const serving =

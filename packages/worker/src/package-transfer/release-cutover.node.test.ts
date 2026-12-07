@@ -34,6 +34,7 @@ import {
 	reconcileTransferReleases,
 } from './reconcile-releases.ts'
 import { rewriteTransferRelease } from './renamed-release.ts'
+import { packageTransferScope } from './run.ts'
 
 const git = vi.hoisted(() => ({
 	verify: vi.fn(),
@@ -250,7 +251,19 @@ async function fixture(
 		skipOrphans: true,
 		transferId: 'transfer',
 	}
-	const restage = () => runOrgResourceTransfer({ ...args, mode: 'dry-run' })
+	const restage = (packageIds?: Array<string>) =>
+		runOrgResourceTransfer({
+			...args,
+			mode: 'dry-run',
+			...(packageIds && {
+				scope: packageTransferScope({
+					env,
+					baseUrl: 'https://example.test',
+					packageIds,
+					transferId: args.transferId,
+				}),
+			}),
+		})
 	const dry = await restage()
 	expect(dry.refusals).toEqual([])
 	return {
@@ -648,7 +661,7 @@ test('staging refuses source-only current pins but allows moving or target-resol
 })
 
 test('staging uses the current target build for transitive pins and ignores invalidated same-commit artifacts', async () => {
-	const { env, sqlite } = await fixture(undefined, true)
+	const { env, sqlite, restage } = await fixture(undefined, true)
 	const sourceId = 'src-alpha'
 	const publishedCommit = 'commit-1'
 	const snapshot = (await readPublishedSourceSnapshot({
@@ -720,6 +733,36 @@ test('staging uses the current target build for transitive pins and ignores inva
 			message: expect.stringContaining('@bradhave/beta'),
 		},
 	})
+
+	buildCheck.mockRejectedValueOnce(new Error('Target build unavailable'))
+	const fallback = await restage([pkgA])
+	expect(fallback.refusals).toContainEqual({
+		code: 'pinned_dependency_stays_in_source',
+		message: expect.stringContaining('@bradhave/beta'),
+	})
+	expect(fallback.summary.package_releases).toContainEqual(
+		expect.objectContaining({
+			id: pkgA,
+			staging: expect.objectContaining({
+				failure: 'pinned_dependency_stays_in_source',
+				build_diagnostic: expect.objectContaining({
+					code: 'artifact_build_error',
+					message: 'Target build unavailable',
+				}),
+			}),
+		}),
+	)
+
+	sqlite
+		.prepare(`UPDATE published_bundle_artifacts
+		SET updated_at = ? WHERE id = 'obsolete'`)
+		.run(cutoff)
+	const callsBeforeRebuiltPin = buildCheck.mock.calls.length
+	await expect(attempt()).resolves.toMatchObject({
+		failure: 'pinned_dependency_stays_in_source',
+		message: expect.stringContaining('@bradhave/beta'),
+	})
+	expect(buildCheck.mock.calls).toHaveLength(callsBeforeRebuiltPin)
 })
 
 test.each(['hash mismatch', 'expiry'])(
