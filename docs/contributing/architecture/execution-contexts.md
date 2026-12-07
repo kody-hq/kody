@@ -234,15 +234,14 @@ resolves from local policy, refuses fields other than `args`, `timeoutMs`,
 `maxOutputBytes`, and sends `kody.command.authorize` (name and args). Origin
 `assertNamedCapabilityAccess` requires a live `command` row, operator or grant,
 the profile chain and token scope for `machine_capability:use`, and the package
-rule over the lease's entry packages (`packagesNotAllowed`, copied from
-credentials' `allowed_packages`; a truncated package set is refused). It does
-not need the shell opt-in; turning the shell off leaves named-command jobs
-running.
+rule over the lease's entry packages (`assertMachinePackageAccess`; a truncated
+package set is refused). It does not need the shell opt-in; turning the shell
+off leaves named-command jobs running.
 
 **Shell** (`shell` / `shell`): added by migration 0283 where host commands are
 on and by `ensureShellCapability` when turned on; listed only while on; keeps
-its list across off/on. An empty list only logs `wouldBlockPackageIds` on
-`command_started`; an operator-set list is enforced.
+its list across off/on. Both the default package rule and an operator-set list
+apply before starting commands or using shell job lifecycle operations.
 
 - While on with an empty list the operator holds an `open_shell` notice
   (`refreshOpenShellNotice` in `box-notices.ts`, backfilled by 0286), recomputed
@@ -257,12 +256,12 @@ its list across off/on. An empty list only logs `wouldBlockPackageIds` on
 
 **Whole local network** (`grant.egress.mode` `public-and-lan`) is `lan` / `*`, a
 name no machine can define: added by 0284 and `ensureNetworkCapability`, listed
-only while on, never shareable. `authorizeContextLan` with `*` admits anyone who
-can run on the context, records `lan_used` with `wholeNetwork` and
-`wouldBlockPackageIds`, and enforces a non-empty list. In that mode the egress
-gate asks before a run's first request to each local address or name
-(`localhost`, `.localhost`, `.local`) and port (parallel firsts ask once), and
-blocks on refusal; other names resolving locally are not asked;
+only while on, never shareable. `authorizeContextLan` with `*` checks that the
+caller can run on the context and that the run passes its package rule, then
+records `lan_used` with `wholeNetwork`. In that mode the egress gate asks before
+a run's first request to each local address or name (`localhost`, `.localhost`,
+`.local`) and port (parallel firsts ask once), and blocks on refusal; other
+names resolving locally are not asked;
 `kody execute --local --allow-private-network` never asks.
 `setMachineAccessPackages` saves a `*` list only when the last reported client
 is Kody CLI 3.44.0+ (`wholeNetworkAskCliVersion`), else `daemon_outdated`; a
@@ -282,27 +281,31 @@ applies mid-run. Host names never match, so DNS rebinding cannot widen.
 from `folderCapabilityNames` (the `kody context policy allow` name, else the
 folder name, plus a path hash on collision; never order-dependent).
 `kody.fs.authorize` (`authorizeContextFolder`) needs a live `fs` row and the
-operator, records `fs_used`, logs `wouldBlockPackageIds`, enforces a non-empty
-list, and needs no new scope. `resolveHostPath` asks once per folder per run
-before first use (writes also ask for every allowed folder inside the path);
-refusal fails that call with `EACCES` and re-asks next time.
-`machine_capability_off` (no `fs` row) lets the call through. Run code cannot
-call `kody.fs.authorize`.
+operator, enforces the package rule, records `fs_used` on success, and needs no
+new scope. `resolveHostPath` asks once per folder per run before first use
+(writes also ask for every allowed folder inside the path); refusal fails that
+call with `EACCES` and re-asks next time. A missing `fs` row returns
+`machine_capability_off` and fails the operation. Run code cannot call
+`kody.fs.authorize`.
 
 **Package lists:** `executionContextMachineAccessPackagesSet`
 (`setMachineAccessPackages`; `shell`, `command`, `lan`, `fs`; saved package ids,
 max 50; audited `machine_access_packages_changed`) writes
 `allowed_packages_json`, which survives reports and clears when the machine
-removes the entry.
+removes the entry. A non-empty list requires every entry package to be listed
+and refuses ad hoc code. An empty list permits ad hoc code and saved packages
+owned by the context's org, including its forks. Shell, whole LAN and folders
+check the full served graph (`packages.all` on the run lease) under that
+default, so another org's transitive dependency can also cause a refusal. Attach
+an org to share context access there; attachment does not change package
+ownership or the allowlist.
 
 **Package declarations:** every entry package of a run using a named command or
 network destination must declare it in its served published `kody.machine` by
 name and kind (`packagesNotDeclaring` in `machine-needs.ts`), else
 `machine_need_undeclared` naming packages and JSON to add. Imported packages and
 ad hoc code do not declare. For folders a missing declaration is only logged
-(`undeclaredPackageIds` on `fs_used`) when a live `fs` row exists; with none,
-`authorizeContextFolder` returns `machine_capability_off` first and the daemon
-allows the call.
+(`undeclaredPackageIds` on `fs_used`) when the operation is authorized.
 
 **People and profiles**
 

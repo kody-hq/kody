@@ -787,7 +787,7 @@ const machineNoticeCopy = {
 		subject: (name: string) => `${name} gives your runs an unrestricted shell`,
 		heading: 'A machine has an unrestricted shell',
 		body: (name: string) =>
-			`${name} gives your runs a shell with no package list, so every package you wrote or adopted can run any program there. Limit the shell to listed packages, or keep it and dismiss the notice.`,
+			`${name} gives ad hoc code and packages owned by the context's org an unrestricted shell. Limit the shell to listed packages, or keep it and dismiss the notice.`,
 	},
 } as const
 

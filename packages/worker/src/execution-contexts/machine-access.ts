@@ -168,7 +168,7 @@ async function loadMachineAccess(
 		shareable:
 			isShareable(capability.kind) && capability.name !== networkCapabilityName,
 		// Empty: code that is not a saved package, and packages the operator's
-		// org wrote or adopted. Otherwise only these, and no ad hoc code.
+		// org owns. Otherwise only these, and no ad hoc code.
 		...(manages
 			? {
 					allowedPackages: parseAllowedPackages(
@@ -569,7 +569,7 @@ export async function setMachineAccessPackages(
 			status: 400,
 			code: 'invalid_request',
 			message:
-				'A package id cannot be blank. Pass [] to lift the package limit.',
+				'A package id cannot be blank. Pass [] to restore the default package rule.',
 		})
 	}
 	const before = parseAllowedPackages(capability.allowed_packages_json)
