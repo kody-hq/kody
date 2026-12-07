@@ -207,30 +207,22 @@ export async function startStripeMock() {
 				})
 			}
 			if (request.method === 'GET' && url.pathname === '/v1/promotion_codes') {
-				// The two campaign codes exist, tagged the way the live ones are.
 				const code = (url.searchParams.get('code') ?? '').toUpperCase()
-				const interval = {
-					'BLACKFRIDAY-YEARLY': 'year',
-					'BLACKFRIDAY-MONTHLY': 'month',
-				}[code]
 				return json({
-					data: interval
-						? [
-								{
-									id: `promo_e2e_${interval}`,
-									code,
-									active: true,
-									expires_at: null,
-									max_redemptions: null,
-									times_redeemed: 0,
-									metadata: {
-										kody_interval: interval,
-										kody_claim_scope: 'campaign',
-										kody_campaign: 'blackfriday-2026',
+					data:
+						code === 'SAVE20'
+							? [
+									{
+										id: 'promo_e2e_save20',
+										code,
+										active: true,
+										expires_at: null,
+										max_redemptions: null,
+										times_redeemed: 0,
+										metadata: { kody_interval: 'month' },
 									},
-								},
-							]
-						: [],
+								]
+							: [],
 				})
 			}
 			if (request.method === 'GET' && url.pathname === '/v1/subscriptions') {

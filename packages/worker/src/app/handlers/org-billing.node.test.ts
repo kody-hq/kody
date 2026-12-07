@@ -374,6 +374,10 @@ test('checkout sells only Pro and picks the monthly or annual price', async () =
 		env,
 		expect.objectContaining({ priceId: 'price_pro_yearly' }),
 	)
+	expect(mocks.createCheckoutSession.mock.lastCall?.[1]).not.toHaveProperty(
+		'promotionCodeId',
+	)
+	expect(mocks.findActivePromotionCode).not.toHaveBeenCalled()
 
 	const yearlyMissing = await postCheckout(
 		createEnv({ STRIPE_PRO_YEARLY_PRICE_ID: '' }),
@@ -1125,6 +1129,73 @@ test('a promo checkout reserves the claim before Stripe is called, so a parallel
 		status: 'reserved',
 		checkout_session_id: 'cs_reserved',
 		org_id: expect.any(String),
+	})
+})
+
+test('a gift trial can replace an abandoned typed promo checkout with a first-invoice promo', async () => {
+	signInAs('ada')
+	const env = createEnv()
+	const trialEndUnix = Math.floor(Date.now() / 1000) + 7 * 86400
+	sqlite
+		.prepare(
+			`UPDATE orgs SET second_agent_standard_gift_expires_at = ? WHERE id = 'org-acme'`,
+		)
+		.run(new Date(trialEndUnix * 1000).toISOString())
+	mocks.findActivePromotionCode
+		.mockResolvedValueOnce({
+			...activePromo('promo_monthly'),
+			metadata: { kody_interval: 'month' },
+		})
+		.mockResolvedValueOnce({
+			...activePromo('promo_yearly'),
+			metadata: { kody_interval: 'year' },
+			coupon: { duration: 'once' },
+		})
+	expect(
+		(
+			await postCheckout(env, 'acme', {
+				plan: 'pro',
+				interval: 'month',
+				promoCode: 'SAVE20',
+			})
+		).status,
+	).toBe(200)
+	expect(mocks.createCheckoutSession).toHaveBeenLastCalledWith(
+		env,
+		expect.objectContaining({ promotionCodeId: 'promo_monthly', trialEndUnix }),
+	)
+	mocks.getCheckoutSession.mockResolvedValueOnce({
+		id: 'cs_test',
+		status: 'open',
+		payment_status: 'unpaid',
+		subscription: null,
+		metadata: null,
+		customer: null,
+		client_reference_id: null,
+	})
+	expect(
+		(
+			await postCheckout(env, 'acme', {
+				plan: 'pro',
+				interval: 'year',
+				promoCode: 'SAVE20-YEARLY',
+			})
+		).status,
+	).toBe(200)
+	expect(mocks.expireCheckoutSession).toHaveBeenCalledExactlyOnceWith(
+		env,
+		'cs_test',
+	)
+	expect(mocks.createCheckoutSession).toHaveBeenLastCalledWith(
+		env,
+		expect.objectContaining({ promotionCodeId: 'promo_yearly' }),
+	)
+	expect(mocks.createCheckoutSession.mock.lastCall?.[1]).not.toHaveProperty(
+		'trialEndUnix',
+	)
+	expect(await readPromoClaim(people.ada.personId)).toMatchObject({
+		status: 'reserved',
+		checkout_session_id: 'cs_test_2',
 	})
 })
 

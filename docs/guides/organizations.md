@@ -5,7 +5,7 @@ summary:
   Personal vs team orgs, Owner/Admin/Member/Billing roles, invite links, who
   automation runs as, the org-wide execute pool, connecting one client to
   several orgs, free-org limits, paid seats, and checkout links an agent hands a
-  person to upgrade to Pro or apply a sale price (billingCheckoutLink).
+  person to upgrade to Pro (billingCheckoutLink).
 category: platform
 audience: agents
 ---
@@ -284,12 +284,11 @@ person; they sign in and pay on Stripe. Requires `billing:write` on the
 connected org and cannot run from an app or job. After `orgCreate`, bind the
 connection with `kody org use <slug>` or pass `--org <slug>`.
 
-The interval defaults to `month`. A valid `promoCode` or `--promo-code` sets its
-own interval. Invalid or expired codes return a usable link and a `note`; an
-invalid code passed as interval defaults to monthly. `offer` explains
-eligibility: once per person, for a Free org with no subscription. A link holds
-no payment session, does not expire, and rechecks billing access on open. Pass
-along `ok: false` and its reason; only Pro is sold.
+The interval defaults to `month`. A link holds no payment session, does not
+expire, and rechecks billing access on open. Pass along `ok: false` and its
+reason; only Pro is sold. To use a promo code, enter it on the organization's
+billing page before starting checkout. Legacy link requests with a code return a
+usable link and a `note` that the code was left out.
 
 ### An org that already has a paid plan
 

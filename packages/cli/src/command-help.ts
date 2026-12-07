@@ -585,7 +585,7 @@ export const commandHelpTree: Array<CommandHelpNode> = [
 				],
 				notes: [
 					'Prints a link, not a payment page. Whoever opens it signs in, needs to be an owner or billing admin of the org, and pays on Stripe. Nothing is charged until they finish.',
-					'A running sale price is applied for people who qualify. Otherwise checkout is at the regular price.',
+					'To use a promo code, start checkout from the organization billing page.',
 					'When checkout does not apply (the org already has a paid plan, or you cannot manage its billing), prints the reason and exits 1. For an org with a paid plan, use `kody billing manage-link`.',
 				],
 				flags: [
@@ -593,7 +593,7 @@ export const commandHelpTree: Array<CommandHelpNode> = [
 					['--interval month|year', 'Billing interval (default month)'],
 					[
 						'--promo-code <code>',
-						'Optional sale code. It picks the interval the code is for. A code that cannot be used is left out and the link still works',
+						'Legacy option. The code is left out with a note and the link still works',
 					],
 					jsonFlag,
 				],

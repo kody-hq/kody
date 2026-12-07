@@ -3636,8 +3636,6 @@ export type AccountBillingLoaderData = {
 	usageHref: string | null
 	referralProgram: ReferralProgramSummary | null
 	org: AccountBillingOrg
-	/** A running campaign code from the page's `?code=`, with its interval. */
-	promoFromLink?: { code: string; interval: 'month' | 'year' }
 	error?: string
 	/** Success notice mapped from `?billing=<code>` (e.g. a completed plan change). */
 	notice?: string
@@ -3892,8 +3890,6 @@ export type OrgBillingCheckoutLoaderData =
 			/** Why the link's `?code=` was left out, when it was. */
 			codeNote: string | null
 			giftTrialCheckout?: GiftTrialCheckout
-			/** A running sale: its price, or why it does not apply. */
-			offer: { applies: boolean; message: string } | null
 	  }
 	| { ok: false; orgSlug: string; reason: string }
 

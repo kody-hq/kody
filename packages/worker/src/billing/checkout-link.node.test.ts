@@ -5,9 +5,7 @@ import {
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
-import type { AccountBillingLoaderData } from '#universal/loader-data.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
-import { consoleError } from '#worker/test-support/console-spies.ts'
 import type * as StripeClient from '#worker/billing/stripe-client.ts'
 import { loadOrgBindingForSlug } from '#worker/orgs/repo.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
@@ -45,11 +43,9 @@ const { billingCheckoutLinkCapability } =
 	await import('#mcp/capabilities/account/billing-checkout-link.ts')
 const { billingManageLinkCapability } =
 	await import('#mcp/capabilities/account/billing-manage-link.ts')
-const { applyPromoCodeFromLink, evaluateCheckoutLinkForSession } =
-	await import('./checkout-link.ts')
+const { evaluateCheckoutLinkForSession } = await import('./checkout-link.ts')
 
-const duringSale = new Date('2026-12-01T09:00:00-08:00')
-const afterSale = new Date('2026-12-05T00:00:00-08:00')
+const now = new Date('2026-01-01T00:00:00.000Z')
 const seededAt = '2026-01-01T00:00:00.000Z'
 
 /** Ada owns her personal org and `acme`; Bob is a plain member of `acme`. */
@@ -63,7 +59,7 @@ let sqlite: DatabaseSync
 let env: Env
 
 beforeEach(async () => {
-	vi.useFakeTimers({ now: duringSale, toFake: ['Date'] })
+	vi.useFakeTimers({ now, toFake: ['Date'] })
 	vi.clearAllMocks()
 	sqlite = new DatabaseSync(':memory:')
 	const db = createD1FromSqlite(sqlite)
@@ -128,29 +124,7 @@ beforeEach(async () => {
 	}))
 	mocks.expireCheckoutSession.mockResolvedValue(undefined)
 	mocks.listSubscriptions.mockResolvedValue([])
-	// The two live Stripe promotion codes, as Stripe returns them.
-	mocks.findActivePromotionCode.mockImplementation(async (_env, name) => {
-		const interval =
-			name === 'BLACKFRIDAY-YEARLY'
-				? 'year'
-				: name === 'BLACKFRIDAY-MONTHLY'
-					? 'month'
-					: null
-		return interval
-			? {
-					id: `promo_${interval}`,
-					active: true,
-					expires_at: 1_796_457_599,
-					max_redemptions: null,
-					times_redeemed: 0,
-					metadata: {
-						kody_interval: interval,
-						kody_claim_scope: 'campaign',
-						kody_campaign: 'blackfriday-2026',
-					},
-				}
-			: null
-	})
+	mocks.findActivePromotionCode.mockResolvedValue(null)
 })
 
 afterEach(() => {
@@ -309,28 +283,20 @@ test('an eligible org gets a kody.codes link that names no Stripe session and no
 		org: 'acme',
 		plan: 'pro',
 		interval: 'year',
-		offer: {
-			applies: true,
-			message:
-				'Black Friday price: annual Pro is $90 for the first year, normally $120.',
-		},
+		offer: null,
 		message:
-			'Open this link to check out Pro for @acme. You sign in, confirm, and pay on Stripe. Black Friday price: annual Pro is $90 for the first year, normally $120.',
+			'Open this link to check out Pro for @acme. You sign in, confirm, and pay on Stripe.',
 	})
 	// The org defaults to the connection's, the interval to monthly.
 	const monthly = await link('ada', acmeAsOwner)
 	expect(monthly).toMatchObject({
 		ok: true,
 		url: 'https://kody.codes/@acme/-/billing/checkout?plan=pro&interval=month',
-		offer: {
-			applies: true,
-			message:
-				'Black Friday price: monthly Pro is $6 for two months, then $12.',
-		},
+		offer: null,
 	})
 	for (const result of [yearly, monthly]) {
 		const text = JSON.stringify(result)
-		expect(text).not.toMatch(/stripe\.com|cs_|promo_|BLACKFRIDAY/i)
+		expect(text).not.toMatch(/stripe\.com|cs_|promo_/i)
 		expect(new URL((result as { url: string }).url).host).toBe('kody.codes')
 	}
 	// Issuing a link looks nothing up in Stripe either.
@@ -387,7 +353,7 @@ test('each refusal is a plain reason, not a link', async () => {
 	})
 	// A code does not get a paid org past the refusal, and is never looked up.
 	expect(
-		await link('ada', acmeAsOwner, { promoCode: 'BLACKFRIDAY-YEARLY' }),
+		await link('ada', acmeAsOwner, { promoCode: 'SAVE20-YEARLY' }),
 	).toMatchObject({
 		ok: false,
 		reason: expect.stringContaining('https://kody.codes/@acme/-/billing'),
@@ -410,43 +376,20 @@ test('package and job code cannot ask for a checkout link', async () => {
 	)
 })
 
-test('confirming applies the campaign code for the chosen interval', async () => {
-	expect(await confirm('ada', 'acme', 'year')).toMatchObject({
-		status: 200,
-		data: { ok: true, url: 'https://checkout.stripe.com/c/pay/cs_test' },
-		priceId: 'price_pro_yearly',
-		promotionCodeId: 'promo_year',
-	})
-	expect(mocks.findActivePromotionCode.mock.lastCall?.[1]).toBe(
-		'BLACKFRIDAY-YEARLY',
-	)
-})
-
-test('confirming monthly applies the monthly campaign code', async () => {
-	expect(await confirm('ada', 'ada', 'month')).toMatchObject({
-		status: 200,
-		priceId: 'price_pro',
-		promotionCodeId: 'promo_month',
-	})
-	expect(mocks.findActivePromotionCode.mock.lastCall?.[1]).toBe(
-		'BLACKFRIDAY-MONTHLY',
-	)
-})
-
-test('a Pro trial with no subscription checks out at the campaign price', async () => {
+test('a Pro trial with no subscription checks out without a promo', async () => {
 	sqlite
 		.prepare(
 			`UPDATE orgs SET second_agent_standard_gift_expires_at = ? WHERE id = 'org-acme'`,
 		)
-		.run('2026-12-10T00:00:00.000Z')
+		.run('2026-01-10T00:00:00.000Z')
 	expect(await link('ada', acmeAsOwner, { interval: 'year' })).toMatchObject({
 		ok: true,
-		offer: { applies: true },
+		offer: null,
 	})
 	expect(await confirm('ada', 'acme', 'year')).toMatchObject({
 		status: 200,
 		priceId: 'price_pro_yearly',
-		promotionCodeId: 'promo_year',
+		promotionCodeId: undefined,
 	})
 	// Paying for Pro during the trial is still a paid plan.
 	mocks.createCheckoutSession.mockClear()
@@ -523,42 +466,7 @@ test('a forwarded link is checked against whoever opens it', async () => {
 	expect(mocks.createCheckoutSession).not.toHaveBeenCalled()
 })
 
-test('once the campaign is claimed, the link still checks out at the regular price', async () => {
-	expect(
-		await link('ada', { id: 'person-ada', slug: 'ada', role: 'owner' }),
-	).toMatchObject({
-		ok: true,
-		offer: { applies: true },
-	})
-	// Ada claims the campaign for acme; her link for @ada was issued earlier.
-	expect(await confirm('ada', 'acme', 'year')).toMatchObject({
-		promotionCodeId: 'promo_year',
-	})
-	const offer = {
-		applies: false,
-		reason:
-			'You have already claimed this promotion. It can be claimed once per person, across all of your organizations.',
-	}
-	expect(await openLink('ada', 'ada')).toMatchObject({ ok: true, offer })
-	expect(await confirm('ada', 'ada', 'month')).toMatchObject({
-		status: 200,
-		sessions: 2,
-		priceId: 'price_pro',
-		promotionCodeId: undefined,
-	})
-	mocks.createCheckoutSession.mockClear()
-	expect(
-		await link('ada', { id: 'person-ada', slug: 'ada', role: 'owner' }),
-	).toMatchObject({
-		ok: true,
-		url: 'https://kody.codes/@ada/-/billing/checkout?plan=pro&interval=month',
-		offer: { applies: false, message: offer.reason },
-		message: `Open this link to check out Pro for @ada. You sign in, confirm, and pay on Stripe. ${offer.reason} Checkout is at the regular price.`,
-	})
-})
-
-test('after the sale the link is a plain checkout link', async () => {
-	vi.setSystemTime(afterSale)
+test('confirming a link starts full-price checkout without a promo lookup', async () => {
 	expect(await link('ada', acmeAsOwner, { interval: 'year' })).toEqual({
 		ok: true,
 		url: 'https://kody.codes/@acme/-/billing/checkout?plan=pro&interval=year',
@@ -571,7 +479,7 @@ test('after the sale the link is a plain checkout link', async () => {
 	})
 	expect(await openLink('ada', 'acme', { interval: 'year' })).toMatchObject({
 		ok: true,
-		offer: null,
+		codeNote: null,
 	})
 	expect(await confirm('ada', 'acme', 'year')).toMatchObject({
 		status: 200,
@@ -581,56 +489,10 @@ test('after the sale the link is a plain checkout link', async () => {
 	expect(mocks.findActivePromotionCode).not.toHaveBeenCalled()
 })
 
-test('a campaign code Stripe no longer has falls back to the regular price', async () => {
-	mocks.findActivePromotionCode.mockResolvedValue(null)
-	const result = await confirm('ada', 'acme', 'year')
-	expect(result).toMatchObject({
-		status: 200,
-		priceId: 'price_pro_yearly',
-		promotionCodeId: undefined,
-	})
-	expect(JSON.stringify(result.data)).not.toMatch(/BLACKFRIDAY/i)
-})
-
 const yearLink =
 	'https://kody.codes/@acme/-/billing/checkout?plan=pro&interval=year'
 const monthLink =
 	'https://kody.codes/@acme/-/billing/checkout?plan=pro&interval=month'
-
-test('a campaign code picks its billing interval, as promoCode or as interval', async () => {
-	const results = [
-		await link('ada', acmeAsOwner, { interval: 'BLACKFRIDAY-YEARLY' }),
-		await link('ada', acmeAsOwner, { promoCode: 'BLACKFRIDAY-YEARLY' }),
-		// The code's interval wins over a valid interval.
-		await link('ada', acmeAsOwner, {
-			interval: 'month',
-			promoCode: 'blackfriday-yearly',
-		}),
-		await link('ada', acmeAsOwner, { interval: 'BLACKFRIDAY-MONTHLY' }),
-		await link('ada', acmeAsOwner, {
-			interval: 'year',
-			promoCode: 'BLACKFRIDAY-MONTHLY',
-		}),
-	]
-	expect(results.map((result) => (result.ok ? result.url : result))).toEqual([
-		yearLink,
-		yearLink,
-		yearLink,
-		monthLink,
-		monthLink,
-	])
-	for (const result of results) {
-		expect(result).toMatchObject({ ok: true, offer: { applies: true } })
-		expect(result).not.toHaveProperty('note')
-		expect(JSON.stringify(result)).not.toMatch(/stripe\.com|cs_|BLACKFRIDAY/i)
-	}
-	// The link carries only the interval: confirming applies the code the
-	// same way as a link asked for by interval.
-	expect(await confirm('ada', 'acme', 'year')).toMatchObject({
-		priceId: 'price_pro_yearly',
-		promotionCodeId: 'promo_year',
-	})
-})
 
 test('a code that cannot be used still gets a regular checkout link and a note', async () => {
 	const note =
@@ -642,7 +504,7 @@ test('a code that cannot be used still gets a regular checkout link and a note',
 		org: 'acme',
 		plan: 'pro',
 		interval: 'month',
-		offer: { applies: true, message: expect.any(String) },
+		offer: null,
 		note,
 		message: expect.stringContaining(note),
 	})
@@ -650,78 +512,7 @@ test('a code that cannot be used still gets a regular checkout link and a note',
 	expect(
 		await link('ada', acmeAsOwner, { interval: 'year', promoCode: 'NOPE2026' }),
 	).toMatchObject({ ok: true, url: yearLink, note })
-	// Stripe no longer has the campaign code active.
-	mocks.findActivePromotionCode.mockResolvedValue(null)
-	expect(
-		await link('ada', acmeAsOwner, { interval: 'BLACKFRIDAY-YEARLY' }),
-	).toMatchObject({ ok: true, url: monthLink, note })
-	// Stripe cannot be reached.
-	consoleError.mockImplementation(() => {})
-	mocks.findActivePromotionCode.mockRejectedValue(new TypeError('fetch failed'))
-	expect(
-		await link('ada', acmeAsOwner, { promoCode: 'BLACKFRIDAY-YEARLY' }),
-	).toMatchObject({ ok: true, url: monthLink, note })
-	expect(consoleError).toHaveBeenCalledWith(
-		'black_friday_code_interval_lookup_failed',
-		expect.any(TypeError),
-	)
-	// Stripe has it, but it expired.
-	mocks.findActivePromotionCode.mockResolvedValue({
-		id: 'promo_year',
-		active: true,
-		expires_at: Math.floor(duringSale.getTime() / 1000) - 60,
-		metadata: {
-			kody_interval: 'year',
-			kody_claim_scope: 'campaign',
-			kody_campaign: 'blackfriday-2026',
-		},
-	})
-	expect(
-		await link('ada', acmeAsOwner, {
-			interval: 'year',
-			promoCode: 'BLACKFRIDAY-MONTHLY',
-		}),
-	).toMatchObject({ ok: true, url: yearLink, note })
-	// After the sale the campaign code is one more unknown code.
-	vi.setSystemTime(afterSale)
-	expect(
-		await link('ada', acmeAsOwner, { promoCode: 'BLACKFRIDAY-YEARLY' }),
-	).toMatchObject({ ok: true, url: monthLink, offer: null, note })
-	// A mistyped interval is still refused, with or without a code.
-	expect(
-		await link('ada', acmeAsOwner, {
-			interval: 'weekly',
-			promoCode: 'BLACKFRIDAY-YEARLY',
-		}),
-	).toEqual({
-		ok: false,
-		reason: 'Choose monthly or annual billing: interval "month" or "year".',
-	})
-})
-
-test('a code does not bring the sale price back once the campaign is claimed', async () => {
-	expect(await confirm('ada', 'acme', 'year')).toMatchObject({
-		promotionCodeId: 'promo_year',
-	})
-	mocks.createCheckoutSession.mockClear()
-	const personal = { id: 'person-ada', slug: 'ada', role: 'owner' } as const
-	const result = await link('ada', personal, {
-		promoCode: 'BLACKFRIDAY-YEARLY',
-	})
-	expect(result).toMatchObject({
-		ok: true,
-		url: 'https://kody.codes/@ada/-/billing/checkout?plan=pro&interval=year',
-		offer: {
-			applies: false,
-			message:
-				'You have already claimed this promotion. It can be claimed once per person, across all of your organizations.',
-		},
-	})
-	expect(await confirm('ada', 'ada', 'year')).toMatchObject({
-		status: 200,
-		priceId: 'price_pro_yearly',
-		promotionCodeId: undefined,
-	})
+	expect(mocks.findActivePromotionCode).not.toHaveBeenCalled()
 })
 
 test('billingManageLink returns the billing page, or the same plain reasons', async () => {
@@ -764,57 +555,10 @@ test('billingManageLink returns the billing page, or the same plain reasons', as
 	)
 })
 
-test('a ?code= on the checkout page picks the campaign interval or is left out with a note', async () => {
-	expect(
-		await openLink('ada', 'acme', { code: 'blackfriday-yearly' }),
-	).toMatchObject({
-		ok: true,
-		interval: 'year',
-		codeNote: null,
-	})
+test('a legacy ?code= on the checkout page is left out with a note', async () => {
 	expect(await openLink('ada', 'acme', { code: 'SPRING' })).toMatchObject({
 		ok: true,
 		interval: 'month',
 		codeNote: expect.stringContaining('could not be applied'),
 	})
-})
-
-test('a ?code= on the billing page fills a running campaign code and drops others', async () => {
-	const billing = { notice: undefined } as unknown as AccountBillingLoaderData
-	const apply = (code: string, now = duringSale) =>
-		applyPromoCodeFromLink({
-			env,
-			userId: mcpUserFor('ada').userId,
-			orgId: 'org-acme',
-			billing,
-			code,
-			now,
-		})
-	expect(await apply(' blackfriday-yearly ')).toMatchObject({
-		promoFromLink: { code: 'BLACKFRIDAY-YEARLY', interval: 'year' },
-	})
-	expect(await apply('BLACKFRIDAY-MONTHLY')).toMatchObject({
-		promoFromLink: { code: 'BLACKFRIDAY-MONTHLY', interval: 'month' },
-	})
-	for (const dropped of [
-		await apply('SPRING'),
-		await apply('BLACKFRIDAY-YEARLY', afterSale),
-	]) {
-		expect(dropped).not.toHaveProperty('promoFromLink')
-		expect(dropped.notice).toContain('could not be applied')
-	}
-	// Once the sale is claimed, the link says so instead of filling a code
-	// checkout would refuse.
-	await confirm('ada', 'acme', 'year')
-	const claimed = await apply('BLACKFRIDAY-YEARLY')
-	expect(claimed).not.toHaveProperty('promoFromLink')
-	expect(claimed.notice).toBeTruthy()
-	// A paid organization is not offered the sale.
-	sqlite.prepare(`DELETE FROM billing_promo_claims`).run()
-	sqlite
-		.prepare(`UPDATE orgs SET stripe_plan = 'pro' WHERE id = 'org-acme'`)
-		.run()
-	const paid = await apply('BLACKFRIDAY-YEARLY')
-	expect(paid).not.toHaveProperty('promoFromLink')
-	expect(paid.notice).toContain('no subscription')
 })

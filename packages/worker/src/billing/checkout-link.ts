@@ -7,10 +7,7 @@
  * Stripe Checkout Session exists until the person confirms on the link page.
  */
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
-import type {
-	AccountBillingLoaderData,
-	GiftTrialCheckout,
-} from '#universal/loader-data.ts'
+import type { GiftTrialCheckout } from '#universal/loader-data.ts'
 import { orgBillingPath } from '#universal/org-pages.ts'
 import {
 	authorize,
@@ -29,10 +26,6 @@ import {
 } from '#worker/entitlements/service.ts'
 import { loadOrgBindingForSlug, type OrgBinding } from '#worker/orgs/repo.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
-import {
-	loadBlackFridayCheckoutOffer,
-	resolveBlackFridayCodeInterval,
-} from '../../start/campaigns/black-friday-2026/server.ts'
 
 export const checkoutLinkPlan = 'pro'
 
@@ -54,10 +47,6 @@ export const checkoutLinkReasons = {
 		'That promo code could not be applied, so it is left out of this checkout.',
 } as const
 
-export type CheckoutLinkOffer =
-	| { applies: true; summary: string }
-	| { applies: false; reason: string }
-
 export type CheckoutLinkDecision =
 	| {
 			ok: true
@@ -65,8 +54,6 @@ export type CheckoutLinkDecision =
 			plan: typeof checkoutLinkPlan
 			interval: BillingInterval
 			giftTrialCheckout?: GiftTrialCheckout
-			/** A running sale, and whether its price applies to this checkout. */
-			offer: CheckoutLinkOffer | null
 			/** Set when the caller passed a promo code that cannot be used. */
 			codeNote: string | null
 	  }
@@ -151,10 +138,7 @@ export async function resolveBillingOrgAccess(input: {
 }
 
 /**
- * Whether `userId` may start Pro checkout for the organization, and whether
- * a running sale applies. A promo code (as `promoCode`, or passed where the
- * interval goes) only picks the billing interval: the sale price is applied
- * at checkout by the same rules with or without it.
+ * Whether `userId` may start Pro checkout for the organization.
  */
 export async function evaluateCheckoutLink(input: {
 	env: Env
@@ -212,26 +196,13 @@ export async function evaluateCheckoutLink(input: {
 			paidPlan: true,
 		}
 	}
-	// Remove when: the Black Friday 2026 campaign folder is deleted (any time
-	// after 2026-12-04); see its README. Every code is then unknown and
-	// `offer` is always null.
-	const codeInterval = code
-		? await resolveBlackFridayCodeInterval({ env, code, now })
-		: null
-	const interval = codeInterval ?? givenInterval ?? 'month'
+	const interval = givenInterval ?? 'month'
 	if (!getPriceIdForPlan(env, checkoutLinkPlan, interval)) {
 		return { ok: false, reason: checkoutLinkReasons.notConfigured }
 	}
-	const offer = await loadBlackFridayCheckoutOffer({
-		db: env.APP_DB,
-		userId: input.userId,
-		orgId: binding.org.id,
-		interval,
-		now,
-	})
 	const giftTrialCheckout = resolveGiftTrialCheckout(
 		row.second_agent_standard_gift_expires_at,
-		input.now,
+		now,
 	)
 	return {
 		ok: true,
@@ -243,8 +214,7 @@ export async function evaluateCheckoutLink(input: {
 		plan: checkoutLinkPlan,
 		interval,
 		...(giftTrialCheckout ? { giftTrialCheckout } : {}),
-		offer,
-		codeNote: code && !codeInterval ? checkoutLinkReasons.codeNotApplied : null,
+		codeNote: code ? checkoutLinkReasons.codeNotApplied : null,
 	}
 }
 
@@ -275,46 +245,4 @@ export function evaluateCheckoutLinkForSession(input: {
 		baseUrl: input.baseUrl,
 		now: input.now,
 	})
-}
-
-/**
- * A `?code=` on the billing page, as from a sale email: a running campaign
- * code fills the promo field and picks its billing interval. Any other code,
- * or any code for an organization that already pays, is left out with a note.
- */
-export async function applyPromoCodeFromLink(input: {
-	env: Env
-	userId: string
-	orgId: string
-	billing: AccountBillingLoaderData
-	code: string
-	now: Date
-}): Promise<AccountBillingLoaderData> {
-	const { billing } = input
-	const code = input.code.trim().toUpperCase()
-	const interval = await resolveBlackFridayCodeInterval({
-		env: input.env,
-		code,
-		now: input.now,
-	})
-	const offer = interval
-		? await loadBlackFridayCheckoutOffer({
-				db: input.env.APP_DB,
-				userId: input.userId,
-				orgId: input.orgId,
-				interval,
-				now: input.now,
-			})
-		: null
-	if (interval && offer?.applies) {
-		return { ...billing, promoFromLink: { code, interval } }
-	}
-	return {
-		...billing,
-		notice:
-			billing.notice ??
-			(offer && !offer.applies
-				? offer.reason
-				: checkoutLinkReasons.codeNotApplied),
-	}
 }
