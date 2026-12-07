@@ -575,12 +575,14 @@ async function liveRequestWithRefs(input: {
 		})
 		return closed
 	}
-	await refreshPackageMergeRequestHead(input.env.APP_DB, {
-		id: input.request.id,
-		packageId: input.request.packageId,
-		ownerUserId: input.request.ownerUserId,
-		headCommit: branch.oid,
-	})
+	if (input.request.headCommit !== branch.oid) {
+		await refreshPackageMergeRequestHead(input.env.APP_DB, {
+			id: input.request.id,
+			packageId: input.request.packageId,
+			ownerUserId: input.request.ownerUserId,
+			headCommit: branch.oid,
+		})
+	}
 	return (
 		(await getPackageMergeRequest(input.env.APP_DB, {
 			id: input.request.id,
