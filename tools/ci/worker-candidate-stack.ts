@@ -19,7 +19,12 @@ import {
 	type ReleaseWorker,
 } from './worker-release-bundles.ts'
 
-import { releasePreviewNames } from './preview-resources.ts'
+import {
+	prRehearsalStackNames,
+	prRehearsalStackPattern,
+	releasePreviewNames,
+	type PrRehearsalStack,
+} from './preview-resources.ts'
 
 export const candidateStack = releasePreviewNames.candidate
 export const rehearsalStack = releasePreviewNames.rehearsal
@@ -28,14 +33,23 @@ export type CandidateStack =
 	| typeof candidateStack
 	| typeof rehearsalStack
 	| typeof rehearsalProbeStack
+	| PrRehearsalStack
+
+export function resolvePrRehearsalStacks(ref: string, isolated: boolean) {
+	const pr = /^refs\/pull\/([1-9]\d*)\/merge$/.exec(ref)?.[1]
+	if (!pr) throw new Error('Expected a pull request merge ref for rehearsal.')
+	if (!isolated) return { gate: rehearsalProbeStack, target: rehearsalStack }
+	return prRehearsalStackNames(pr)
+}
 
 function assertCandidateStack(name: string): asserts name is CandidateStack {
 	if (
 		name !== candidateStack &&
 		name !== rehearsalStack &&
-		name !== rehearsalProbeStack
+		name !== rehearsalProbeStack &&
+		!prRehearsalStackPattern.test(name)
 	)
-		throw new Error('Only fixed isolated release preview scripts are allowed.')
+		throw new Error('Only isolated release preview scripts are allowed.')
 }
 
 export function candidateWorkerName(
@@ -155,6 +169,8 @@ export function assertCandidateBindings(
 		)
 }
 
+export class IncompatibleRehearsalMigrationHistory extends Error {}
+
 export function needsAdditiveRehearsalMigration(
 	migrations: Array<Record<string, unknown>>,
 	appliedTag: unknown,
@@ -162,12 +178,14 @@ export function needsAdditiveRehearsalMigration(
 	const tags = migrations.map(({ tag }) => tag)
 	const applied = tags.indexOf(appliedTag)
 	if (
-		typeof appliedTag !== 'string' ||
-		applied < 0 ||
 		tags.some((tag) => typeof tag !== 'string' || !tag) ||
 		new Set(tags).size !== tags.length
 	)
 		throw new Error(
+			'Cannot establish the installed rehearsal migration history.',
+		)
+	if (typeof appliedTag !== 'string' || applied < 0)
+		throw new IncompatibleRehearsalMigrationHistory(
 			'Cannot establish the installed rehearsal migration history.',
 		)
 
@@ -247,6 +265,8 @@ export async function prepareCandidateStack(input: {
 		throw new Error(
 			`Run a normal rehearsal to establish a live baseline first. Preview plan: ${plan}`,
 		)
+	if (prRehearsalStackPattern.test(stack) && mode !== 'fresh')
+		throw new Error('An isolated PR rehearsal must start with a fresh fleet.')
 	if (entry !== 'slim' || (mode !== 'fresh' && mode !== 'steady'))
 		throw new Error(
 			`Candidate stack must be fresh or use the split Worker topology. Preview plan: ${plan}`,
