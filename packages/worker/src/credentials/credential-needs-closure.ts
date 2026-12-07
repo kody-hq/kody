@@ -26,7 +26,6 @@ import {
 	loadPublishedEntitySource,
 	PublishedSourceUnavailableError,
 } from '#worker/repo/published-source.ts'
-import { servingCommitForSource } from '#worker/repo/serving-commit.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
 import { isPackageCredentialSuppliersEnabled } from './credential-suppliers-flag.ts'
 import {
