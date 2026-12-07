@@ -88,7 +88,8 @@ export async function prepareTransferReleaseCutover(input: {
 				.bind(stage.sourceId, to, stage.expectedHead),
 			db
 				.prepare(`UPDATE entity_sources SET published_commit = ?, serving_commit = ?,
-				held_commit = NULL, updated_at = ? WHERE id = ? AND user_id = ?`)
+				held_commit = NULL, updated_at = ? WHERE id = ? AND user_id = ?
+				AND deleted_at IS NULL`)
 				.bind(stage.commit, stage.commit, now, stage.sourceId, to),
 			db
 				.prepare(`UPDATE package_app_authority SET profile_grants_commit = ?
@@ -183,7 +184,7 @@ export async function prepareTransferReleaseCutover(input: {
 			statements.push(
 				db
 					.prepare(`UPDATE saved_packages SET is_internet_visible = 1
-				WHERE id = ? AND user_id = ?`)
+				WHERE id = ? AND user_id = ? AND deleted_at IS NULL`)
 					.bind(pkg.id, to),
 			)
 		}

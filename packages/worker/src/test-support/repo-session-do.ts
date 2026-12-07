@@ -541,7 +541,14 @@ export function createEnv(
 	blobs: R2Bucket = createFakeRepoSessionBlobs().bucket,
 ) {
 	return {
-		APP_DB: {},
+		APP_DB: {
+			prepare: () => ({
+				bind: () => ({
+					first: async () => null,
+					all: async () => ({ results: [] }),
+				}),
+			}),
+		},
 		REPO_SESSION_BLOBS: blobs,
 	} as Env
 }
