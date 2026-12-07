@@ -1,7 +1,6 @@
 import {
 	listScannableModulePaths,
 	parseModule,
-	resolveRelativeModulePath,
 } from '#worker/credentials/module-placeholder-scan.ts'
 import { loadServingPackageSourceBySourceId } from '#worker/package-registry/source.ts'
 import type {
@@ -14,7 +13,10 @@ import {
 	type ModuleImportNodesCache,
 } from '#worker/package-runtime/import-specifiers.ts'
 import { collectAppEntryReachableFiles } from '#worker/package-runtime/app-entry-import-graph.ts'
-import { resolvePackageExportSourcePath } from '#worker/package-runtime/module-graph-workspace.ts'
+import {
+	resolveLocalImportPath,
+	resolvePackageExportSourcePath,
+} from '#worker/package-runtime/module-graph-workspace.ts'
 import { servingArtifactCommitForSource } from '#worker/repo/serving-commit.ts'
 import {
 	packageSpecifierPrefix,
@@ -180,8 +182,12 @@ export async function scanPackageAppImportClosure(input: {
 			computedCalls += calls.computedCalls
 			mcpCalls += calls.mcpCalls
 			for (const relative of await queueImportsFrom(source, path, false)) {
-				const target = resolveRelativeModulePath(path, relative, modulePaths)
-				if (target) queue.push(target)
+				const target = resolveLocalImportPath({
+					files: dependency.files,
+					fromPath: path,
+					specifier: relative,
+				})
+				if (target && modulePaths.has(target)) queue.push(target)
 			}
 		}
 	}

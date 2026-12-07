@@ -86,7 +86,7 @@ export function isBundlerRootDependencyPath(path: string) {
 	return path === 'node_modules' || path.startsWith('node_modules/')
 }
 
-function resolveLocalImportPath(input: {
+export function resolveLocalImportPath(input: {
 	files: Record<string, string>
 	fromPath: string
 	specifier: string

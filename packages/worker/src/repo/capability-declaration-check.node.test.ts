@@ -260,6 +260,30 @@ test('the effective set adds what imported packages declare', async () => {
 	).toBeNull()
 })
 
+test('an app is covered by declarations reached through a dependency directory import', async () => {
+	const helper = helperPackage({})
+	helper.files['index.ts'] = "export { listSecrets } from './ui'"
+	helper.files['ui/index.tsx'] =
+		"export { listSecrets } from 'kody:@example/tools'"
+	const tools = helperPackage({ capabilities: ['secretList'] })
+	tools.id = 'pkg-example-tools'
+	tools.manifest.name = '@example/tools'
+
+	expect(
+		await buildCapabilityDeclarationCheck({
+			manifest: appManifest(),
+			sourceFiles: {
+				'index.ts':
+					"import { listSecrets } from 'kody:@example/helper'; import { kody } from 'kody:runtime'; export default () => [listSecrets(), kody.secretList({})]",
+			},
+			loadPackage: loaderFor({
+				'@example/helper': helper,
+				'@example/tools': tools,
+			}),
+		}),
+	).toBeNull()
+})
+
 test('an app fails when neither it nor its imports declare a proven imported call', async () => {
 	const loadPackage = loaderFor({ '@example/helper': helperPackage({}) })
 	const check = await buildCapabilityDeclarationCheck({
