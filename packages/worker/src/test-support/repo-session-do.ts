@@ -548,7 +548,7 @@ export function createEnv(
 					all: async () => ({ results: [] }),
 				}),
 			}),
-		},
+		} as unknown as D1Database,
 		REPO_SESSION_BLOBS: blobs,
 	} as Env
 }
