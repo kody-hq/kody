@@ -1,4 +1,5 @@
 import {
+	DeadlineExceededError,
 	outboundTimeoutMs,
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
@@ -68,7 +69,9 @@ export async function readCredentialNeedsForPrune(input: {
 		ownerId: string,
 		sourceId: string,
 		publishedCommit: string,
+		signal: AbortSignal,
 	): Promise<string | null> {
+		signal.throwIfAborted()
 		const key = JSON.stringify([sourceId, publishedCommit])
 		if (visited.has(key)) return null
 		visited.set(key, [sourceId, publishedCommit])
@@ -84,6 +87,7 @@ export async function readCredentialNeedsForPrune(input: {
 				() => readNeeds(artifact),
 			)
 		} catch (error) {
+			signal.throwIfAborted()
 			reportHandledError('prune-published-credential-mapping-needs', error)
 			return `Credential needs or manifest could not be read for ${label}.`
 		}
@@ -115,6 +119,7 @@ export async function readCredentialNeedsForPrune(input: {
 			}
 		}
 		for (const id of [...pins.keys()].sort()) {
+			signal.throwIfAborted()
 			if (!sources.has(id))
 				sources.set(id, await readEntitySourceById(env.APP_DB, id))
 			const source = sources.get(id)
@@ -135,17 +140,39 @@ export async function readCredentialNeedsForPrune(input: {
 				if (commit) commits.add(commit)
 			}
 			for (const commit of [...commits].sort()) {
-				const reason = await readVersion(source.user_id, source.id, commit)
+				const reason = await readVersion(
+					source.user_id,
+					source.id,
+					commit,
+					signal,
+				)
 				if (reason) return reason
 			}
 		}
 		return null
 	}
-	const unreadableReason = await readVersion(
-		input.ownerId,
-		input.sourceId,
-		input.publishedCommit,
-	)
+	let unreadableReason
+	try {
+		unreadableReason = await withDeadline(
+			{
+				label: 'credential_needs.prune_closure',
+				timeoutMs: outboundTimeoutMs.d1,
+			},
+			(signal) =>
+				readVersion(
+					input.ownerId,
+					input.sourceId,
+					input.publishedCommit,
+					signal,
+				),
+		)
+	} catch (error) {
+		if (!(error instanceof DeadlineExceededError)) throw error
+		reportHandledError('prune-published-credential-mapping-closure', error)
+		return {
+			unreadableReason: `Credential dependency scan did not complete for ${input.sourceId}@${input.publishedCommit}.`,
+		}
+	}
 	return unreadableReason
 		? { unreadableReason }
 		: {

@@ -1,5 +1,6 @@
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
+import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { z } from 'zod'
 import { runWithoutRequestPermissions } from '#worker/authorization/authorize.ts'
 import {
@@ -56,10 +57,9 @@ export type TransferStageFailure = {
 }
 
 function renamedBuildFailure(error: unknown): TransferStageFailure {
-	const message = summarizeInvocationError(error)
 	const missingDependency =
 		/Saved package "(@[a-z0-9][a-z0-9._-]*\/[a-z0-9][a-z0-9._-]*)" was not found in this org\./iu.exec(
-			message ?? '',
+			getErrorMessage(error),
 		)?.[1]
 	return {
 		failure: 'renamed_build_failed',
@@ -71,7 +71,8 @@ function renamedBuildFailure(error: unknown): TransferStageFailure {
 			: {
 					code: 'artifact_build_error',
 					message:
-						message ?? 'The renamed package artifacts could not be built.',
+						summarizeInvocationError(error) ??
+						'The renamed package artifacts could not be built.',
 				},
 	}
 }

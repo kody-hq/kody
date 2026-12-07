@@ -448,7 +448,7 @@ test('dry runs report sanitized builder failures without hashing diagnostic text
 			results: targets.map((target) => ({ target, ok: false, message })),
 		}))
 	failBuild(
-		'Saved package "@source/helper" was not found in this org. Save it first.',
+		`${'Earlier build output. '.repeat(100)}Saved package "@source/helper" was not found in this org. Save it first.`,
 	)
 	const { dry, restage } = await fixture(undefined, true)
 	expect(dry.summary.package_releases).toContainEqual(
