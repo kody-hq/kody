@@ -358,3 +358,37 @@ test('connections are listed for reconnect and not copied', async () => {
 	])
 	expect(t.getRow(t.target)).toBeUndefined()
 })
+
+test('a login with a rotating refresh token is listed for reconnect and not copied', async () => {
+	const t = await setup()
+	await t.grant(['secret:read'])
+	t.sqlite
+		.prepare('UPDATE secret_entries SET kind = ?, config_json = ? WHERE id = ?')
+		.run(
+			'login',
+			JSON.stringify({
+				url: 'https://example.com/token',
+				bodyFormat: 'form',
+				body: { refresh_token: '{refresh}' },
+				tokenPath: 'access_token',
+				refreshToken: { path: 'refresh_token', field: 'refresh' },
+			}),
+			t.sourceId,
+		)
+	const before = t.getRow()
+	const plan = await t.plan()
+	expect(plan.findings).toEqual([])
+	expect(plan.creates).toEqual([])
+	expect(plan.reconnect).toEqual([
+		expect.objectContaining({
+			source_id: t.sourceId,
+			message: expect.stringContaining('rotating refresh tokens'),
+		}),
+	])
+	const applied = await t.apply(plan.fingerprint)
+	expect(applied.outcome).toBe('applied')
+	expect(applied.reconnect).toEqual(plan.reconnect)
+	expect(applied.created).toEqual([])
+	expect(t.getRow(t.target)).toBeUndefined()
+	expect(t.getRow()).toEqual(before)
+})

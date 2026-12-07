@@ -73,6 +73,7 @@ type StoredRow = {
 	provider: string | null
 	config_json: string | null
 	inject_json: string
+	rotating_login: number
 	encrypted_value: string
 	expires_at: string | null
 }
@@ -146,7 +147,10 @@ async function readCopyableSecret(
 	const row = await db
 		.prepare(
 			`SELECT e.id, e.name, e.description, e.kind, e.provider, e.config_json,
-		        e.inject_json, e.encrypted_value, e.expires_at
+		        e.inject_json, e.encrypted_value, e.expires_at,
+		        CASE WHEN e.kind = 'login' AND json_valid(e.config_json)
+		             THEN json_type(e.config_json, '$.refreshToken') = 'object'
+		             ELSE 0 END AS rotating_login
 		 FROM secret_entries e JOIN secret_buckets b ON e.bucket_id = b.id
 		 WHERE b.user_id = ? AND e.id = ?
 		   AND b.scope = 'user' AND b.binding_key = ''
@@ -298,6 +302,15 @@ async function planCredentialCopy(
 						credential,
 					),
 				)
+				continue
+			}
+			if (row.rotating_login) {
+				reconnect.push({
+					source_id: id,
+					name: row.name,
+					message:
+						'Logins with rotating refresh tokens are not copied. Reconnect in the target organization.',
+				})
 				continue
 			}
 			if (!canCreate || targetUnavailable) continue
