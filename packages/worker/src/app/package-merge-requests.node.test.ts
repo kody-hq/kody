@@ -1,7 +1,6 @@
 import { beforeEach, expect, test, vi } from 'vitest'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import type { PackageMergeRequestResult } from '#worker/repo/package-merge-result.ts'
-import type { PackageMergeEngineInput } from '#worker/repo/package-merge-engine.ts'
 
 const mockModule = vi.hoisted(() => {
 	const noticePromises: Array<Promise<unknown>> = []
@@ -33,9 +32,9 @@ const mockModule = vi.hoisted(() => {
 	}
 	const ownerRecipients: Array<{ userId: string; email: string }> = []
 	const mergePackageRequest = vi.fn(
-		async (
-			_input?: PackageMergeEngineInput,
-		): Promise<PackageMergeRequestResult> => ({
+		async (_input?: {
+			enforceAppCapabilities?: false
+		}): Promise<PackageMergeRequestResult> => ({
 			status: 'merged',
 			merged_commit: 'merge-1',
 			published_commit: 'merge-1',
@@ -65,8 +64,6 @@ const mockModule = vi.hoisted(() => {
 		getEntitySourceById: vi.fn(async () => ({
 			id: 'source-1',
 			repo_id: 'repo-1',
-			published_commit: null as string | null,
-			serving_commit: null as string | null,
 		})),
 		getCommunityForkByForkedPackageId: vi.fn(
 			async (): Promise<{ listingId: string } | null> => null,
@@ -238,7 +235,7 @@ const {
 	updatePackageMergeRequest,
 } = await import('./package-merge-requests.ts')
 
-function testEnv(codemodHead = 'head-1', codemodBase = 'base-1') {
+function testEnv(codemodHead = 'head-1') {
 	const APP_DB = {
 		prepare(query: string) {
 			return {
@@ -254,11 +251,7 @@ function testEnv(codemodHead = 'head-1', codemodBase = 'base-1') {
 							}
 							if (query.includes('FROM package_codemod_run_items AS items')) {
 								return values[1] === codemodHead
-									? {
-											id: 'item-1',
-											revert_of_run_id: null,
-											before_commit: codemodBase,
-										}
+									? { id: 'item-1', revert_of_run_id: null, found: 1 }
 									: null
 							}
 							if (
@@ -558,12 +551,12 @@ test('a merged codemod request records its ledger item as applied', async () => 
 })
 
 test.each([
-	{ actor: 'kody', recordedHead: 'head-1', optOut: 'checked_base' },
-	{ actor: 'kody', recordedHead: 'other-head', optOut: undefined },
-	{ actor: 'opener-1', recordedHead: 'head-1', optOut: undefined },
+	{ actor: 'kody', recordedHead: 'head-1', enforcement: false },
+	{ actor: 'kody', recordedHead: 'other-head', enforcement: undefined },
+	{ actor: 'opener-1', recordedHead: 'head-1', enforcement: undefined },
 ])(
-	'only the recorded platform codemod commit gets migration check opt-outs ($actor, $recordedHead)',
-	async ({ actor, recordedHead, optOut }) => {
+	'only the recorded platform codemod commit gets advisory capability checks ($actor, $recordedHead)',
+	async ({ actor, recordedHead, enforcement }) => {
 		const env = testEnv(recordedHead)
 		const request = {
 			...mockModule.request,
@@ -592,72 +585,9 @@ test.each([
 
 		const [payload] = mockModule.mergePackageRequest.mock.calls[0] ?? []
 		expect(payload).toBeDefined()
-		expect(payload?.migrationCheckOptOut).toBe(optOut)
-	},
-)
-
-test.each([
-	{
-		scenario: 'main includes an unpublished README deletion',
-		publishedCommit: 'base-1',
-		servingCommit: 'base-1',
-		optOut: 'landed_candidate',
-	},
-	{
-		scenario: 'main has a published head that is not serving yet',
-		publishedCommit: 'base-2',
-		servingCommit: 'base-1',
-		optOut: 'landed_candidate',
-	},
-	{
-		scenario: 'main has drifted but its head is already serving',
-		publishedCommit: 'base-2',
-		servingCommit: 'base-2',
-		optOut: 'checked_base',
-	},
-] as const)(
-	'migration merge check policy when $scenario',
-	async ({ publishedCommit, servingCommit, optOut }) => {
-		const request = {
-			...mockModule.request,
-			branch: 'kody/codemod-0018',
-			requestedByUserId: 'kody',
-			codemodId: '0018',
-		}
-		mockModule.getPackageMergeRequestForOwner.mockResolvedValueOnce(
-			request as never,
-		)
-		mockModule.getPackageMergeRequest.mockResolvedValueOnce(request as never)
-		mockModule.listArtifactServerRefs.mockResolvedValueOnce([
-			{ ref: 'refs/heads/kody/codemod-0018', oid: 'head-1' },
-		])
-		mockModule.resolveArtifactDefaultBranchHead
-			.mockResolvedValueOnce({ commit: 'base-2', defaultBranch: 'main' })
-			.mockResolvedValueOnce({ commit: 'base-2', defaultBranch: 'main' })
-		const source = {
-			id: 'source-1',
-			repo_id: 'repo-1',
-			published_commit: publishedCommit,
-			serving_commit: servingCommit,
-		}
-		mockModule.getEntitySourceById
-			.mockResolvedValueOnce(source)
-			.mockResolvedValueOnce(source)
-
-		await mergePackageMergeRequest({
-			env: testEnv(),
-			packageId: 'package-1',
-			requestId: 'mr-1',
-			ownerUserId: 'owner-1',
-			mergerUserId: 'owner-1',
-			via: 'website',
-			expectedHeadCommit: 'head-1',
-			expectedBaseCommit: 'base-2',
-		})
-
-		const [payload] = mockModule.mergePackageRequest.mock.calls[0] ?? []
-		expect(payload).toBeDefined()
-		expect(payload?.migrationCheckOptOut).toBe(optOut)
+		expect(payload?.enforceAppCapabilities).toBe(enforcement)
+		expect(payload).not.toHaveProperty('requirePackageDocs')
+		expect(payload).not.toHaveProperty('enforceCredentialStamp')
 	},
 )
 

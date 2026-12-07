@@ -34,7 +34,6 @@ import type {
 } from './types.ts'
 import type { RepoCheckStep } from './isolated-runner-limit-message.ts'
 import type { PackageServingUpdate } from './package-serving-update.ts'
-import type { PackageMergeEngineInput } from './package-merge-engine.ts'
 import type { PackageMergeRequestResult } from './package-merge-result.ts'
 // Type-only: an inline `type` specifier keeps a runtime import of
 // publish-work.ts and creates an import cycle through checks.ts.
@@ -276,9 +275,26 @@ export type RepoSessionRpc = {
 		resumeFinalize?: boolean
 		publisherRequest?: RequestContext | null
 	}) => Promise<RepoExternalPublishResult>
-	mergePackageRequest: (
-		payload: PackageMergeEngineInput,
-	) => Promise<PackageMergeRequestResult>
+	mergePackageRequest: (payload: {
+		sessionId: string
+		requestId: string
+		packageId: string
+		ownerUserId: string
+		sourceId: string
+		branch: string
+		title: string
+		defaultBranch: string
+		expectedHeadCommit: string
+		expectedBaseCommit: string
+		mergerUserId: string
+		mergerName: string
+		mergerEmail: string
+		via: 'website' | 'agent'
+		protectedMainMerge: boolean
+		credentialNeedsApproved: boolean
+		enforceAppCapabilities?: false
+		requestUrl: string
+	}) => Promise<PackageMergeRequestResult>
 	deleteMergeRequestBranch: (payload: {
 		sourceId: string
 		ownerUserId: string

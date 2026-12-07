@@ -34,7 +34,6 @@ import {
 	resolveArtifactSourceRepo,
 } from '#worker/repo/artifacts.ts'
 import { repoSessionRpc } from '#worker/repo/repo-session-rpc.ts'
-import { servingCommitForSource } from '#worker/repo/serving-commit.ts'
 import {
 	getPackageMergeRequest,
 	getPackageMergeRequestForBranch,
@@ -991,40 +990,28 @@ export async function getPackageMergeRequestForPackage(input: {
 	}
 }
 
-async function findKodyMigration(
+async function kodyMigrationLabel(
 	env: Env,
 	request: PackageMergeRequest,
-	preferredBaseCommit: string | null = null,
-) {
+): Promise<{ codemod_id: string } | null> {
 	if (
 		request.requestedByUserId !== KODY_PACKAGE_MIGRATION_ACTOR_ID ||
 		request.codemodId == null
 	) {
 		return null
 	}
-	return await env.APP_DB.prepare(
-		`SELECT items.before_commit
+	const match = await env.APP_DB.prepare(
+		`SELECT 1 AS found
 		FROM package_codemod_run_items AS items
 		JOIN package_codemod_runs AS runs ON runs.id = items.run_id
 		WHERE items.package_id = ?
 			AND items.proposed_commit = ?
 			AND runs.codemod_id = ?
-		ORDER BY (items.before_commit IS ?) DESC
 		LIMIT 1`,
 	)
-		.bind(
-			request.packageId,
-			request.headCommit,
-			request.codemodId,
-			preferredBaseCommit,
-		)
-		.first<{ before_commit: string | null }>()
-}
-
-async function kodyMigrationLabel(env: Env, request: PackageMergeRequest) {
-	return request.codemodId != null && (await findKodyMigration(env, request))
-		? { codemod_id: request.codemodId }
-		: null
+		.bind(request.packageId, request.headCommit, request.codemodId)
+		.first<{ found: number }>()
+	return match ? { codemod_id: request.codemodId } : null
 }
 
 async function packageOwner(input: {
@@ -1358,11 +1345,7 @@ export async function mergePackageMergeRequest(input: {
 			current_base_commit: git.head.commit,
 		}
 	}
-	const platformMigration = await findKodyMigration(
-		input.env,
-		request,
-		git.head.commit,
-	)
+	const platformMigration = await kodyMigrationLabel(input.env, request)
 	const result = await withDeadline(
 		{
 			label: 'repo_session.merge_package_request',
@@ -1389,12 +1372,7 @@ export async function mergePackageMergeRequest(input: {
 				via: input.via,
 				protectedMainMerge: input.via === 'website',
 				credentialNeedsApproved: input.credentialNeedsApproved === true,
-				migrationCheckOptOut: platformMigration
-					? git.head.commit === platformMigration.before_commit ||
-						git.head.commit === servingCommitForSource(git.source)
-						? 'checked_base'
-						: 'landed_candidate'
-					: undefined,
+				...(platformMigration ? { enforceAppCapabilities: false } : {}),
 				requestUrl: url,
 			}),
 	)

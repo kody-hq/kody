@@ -44,7 +44,6 @@ export type PackageMergeEngineInput = {
 	via: 'website' | 'agent'
 	protectedMainMerge: boolean
 	credentialNeedsApproved: boolean
-	migrationCheckOptOut?: 'checked_base' | 'landed_candidate'
 	requestUrl: string
 }
 
@@ -147,7 +146,6 @@ type Publish = (input: {
 	commit: string
 	branch: string
 	beforeFinalize: () => Promise<void>
-	skipMigrationChecks: boolean
 }) => Promise<RepoExternalPublishResult>
 
 async function refOid(input: { remote: string; token: string; ref: string }) {
@@ -286,8 +284,6 @@ export async function runPackageMergeEngine(input: {
 		})
 		candidateCommit = null
 	}
-	const resumingLandedCandidate =
-		candidateCommit !== null && currentBaseCommit === candidateCommit
 
 	const workspace = createEphemeralGitWorkspace()
 	const fs = workspace.fs as RawGitPushInput['fs']
@@ -549,10 +545,6 @@ export async function runPackageMergeEngine(input: {
 			commit: candidateCommit,
 			branch: hiddenBranch,
 			beforeFinalize,
-			skipMigrationChecks:
-				request.migrationCheckOptOut === 'checked_base' ||
-				(request.migrationCheckOptOut === 'landed_candidate' &&
-					resumingLandedCandidate),
 		})
 	} catch (error) {
 		currentBaseCommit = await refOid({
