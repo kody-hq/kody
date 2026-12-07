@@ -47,10 +47,13 @@ function renderTriggerMappings(
 	context: PackageTabContext,
 	trigger: PackageTriggerView,
 	instance: PackageTriggerInstanceView | null,
-	options: { createInstance?: boolean } = {},
+	options: {
+		createInstance?: boolean
+		pending?: NonNullable<PackageTriggerView['pendingWebhooks']>[number]
+	} = {},
 ) {
 	const withheld = withheldTriggerMappingsNote(trigger)
-	if (withheld) return <p css={mutedCss}>{withheld}</p>
+	if (withheld && !options.pending) return <p css={mutedCss}>{withheld}</p>
 	if (trigger.trigger.kind === 'webhook' && trigger.instanceId === null) {
 		return (
 			<p css={mutedCss}>
@@ -62,27 +65,30 @@ function renderTriggerMappings(
 	}
 	const editable =
 		Boolean(context.renderMappingCell) &&
-		(options.createInstance
-			? canEditTrigger(trigger)
-			: instance
-				? instance.canEdit
-				: canEditTrigger(trigger))
+		(options.pending
+			? true
+			: options.createInstance
+				? canEditTrigger(trigger)
+				: instance
+					? instance.canEdit
+					: canEditTrigger(trigger))
 	// A brand-new instance has no overrides yet, do not show the primary
 	// instance's stored picks as if they already applied.
 	const mappingSource = options.createInstance
 		? []
-		: (instance?.mappings ?? trigger.mappings)
-	const rows = editable
-		? triggerMappingRows(context.view, {
-				...trigger,
-				mappings: mappingSource,
-			})
-		: mappingSource.flatMap((mapping) => {
-				const need = context.view.needs.find(
-					(candidate) => candidate.key === mapping.needKey,
-				)
-				return need ? [{ need, mapping }] : []
-			})
+		: (options.pending?.mappings ?? instance?.mappings ?? trigger.mappings)
+	const rows =
+		editable && !options.pending
+			? triggerMappingRows(context.view, {
+					...trigger,
+					mappings: mappingSource,
+				})
+			: mappingSource.flatMap((mapping) => {
+					const need = context.view.needs.find(
+						(candidate) => candidate.key === mapping.needKey,
+					)
+					return need ? [{ need, mapping }] : []
+				})
 	if (rows.length === 0) {
 		return (
 			<p css={mutedCss}>
@@ -92,13 +98,21 @@ function renderTriggerMappings(
 	}
 	const mappingTarget: CredentialMappingTarget = {
 		type: 'trigger',
-		trigger: trigger.trigger,
+		trigger:
+			options.pending || instance?.endpointId
+				? {
+						...trigger.trigger,
+						endpointId:
+							options.pending?.endpointId ?? instance?.endpointId ?? undefined,
+					}
+				: trigger.trigger,
 		...(instance ? { enablementId: instance.enablement.id } : {}),
 		...(options.createInstance ? { createInstance: true } : {}),
 	}
 	return (
 		<div css={{ display: 'grid', gap: spacing.sm }}>
 			{editable &&
+			!options.pending &&
 			trigger.canEdit &&
 			(options.createInstance || (!instance && trigger.enablement === null)) ? (
 				<p
@@ -380,6 +394,30 @@ export function renderTriggersTab(context: PackageTabContext): ReactNode {
 										instances.length,
 									),
 								)}
+						{trigger.pendingWebhooks?.map((pending) => (
+							<div
+								key={pending.endpointId}
+								css={{ display: 'grid', gap: spacing.sm }}
+							>
+								<h3>{pending.instanceLabel ?? 'Webhook URL'}</h3>
+								<p css={mutedCss}>
+									Saving Keys here leaves this URL off until you approve it.
+								</p>
+								{renderTriggerMappings(context, trigger, null, { pending })}
+								<TextLink
+									href={buildCredentialApprovalHref({
+										username: context.username,
+										kodyId: context.kodyId,
+										changes: [],
+										enable: [
+											{ ...trigger.trigger, endpointId: pending.endpointId },
+										],
+									})}
+								>
+									Approve this URL
+								</TextLink>
+							</div>
+						))}
 						{trigger.canAddInstance && instances.length > 0 ? (
 							<details
 								css={{

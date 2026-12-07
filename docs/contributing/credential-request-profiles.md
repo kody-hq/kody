@@ -27,7 +27,8 @@ for the website flow. The profile JSON describes locations, not secret values.
 Use the site-admin
 [`adminLegacyCredentialUsage` capability](../../packages/worker/src/mcp/capabilities/admin/admin-legacy-credential-usage.ts)
 to review legacy fill counts by placement, surface, mode, and outcome for a
-window of up to seven days. The capability also counts active name-based webhook
-and provider settings. The
+window of up to seven days. Webhook signing requires a credential mapping. The
+capability can still report historical webhook fills and count stored legacy
+webhook settings and active name-based provider settings. The
 [`credential.legacy_fill` audit writer](../../packages/worker/src/credentials/legacy-fill-audit.ts)
 records site counts, not credential values.

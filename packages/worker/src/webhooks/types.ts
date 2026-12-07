@@ -19,9 +19,8 @@ export type WebhookVerificationConfig = {
 	type: WebhookHmacAlgorithm
 	header: string
 	/**
-	 * Optional legacy / provider-issued secret-store name. Omit for
+	 * Optional credential need for a provider-issued signing secret. Omit for
 	 * package-owned HMAC minted onto the webhook endpoint record.
-	 * Permanent: stored data or clients from before this change still exist.
 	 */
 	secretName?: string
 	encoding: WebhookSignatureEncoding
@@ -49,11 +48,6 @@ export type WebhookEndpointRecord = {
 	hmacSecretName: string | null
 	hmacCredentialId?: string | null
 	/**
-	 * The legacy name/ID pair saved before the current mapped snapshot.
-	 * Remove when: webhook credential resolution no longer falls back to names.
-	 */
-	legacyHmacPin?: WebhookLegacyHmacPin | null
-	/**
 	 * Last-seen declared signing value (platform ciphertext). Used to detect
 	 * value rotation and to populate previous_* — not for apply injection.
 	 */
@@ -73,11 +67,6 @@ export type WebhookEndpointRecord = {
 	 * Null for older mints and for the first URL when no label was given.
 	 */
 	instanceLabel: string | null
-}
-
-export type WebhookLegacyHmacPin = {
-	name: string | null
-	credentialId: string | null
 }
 
 /**

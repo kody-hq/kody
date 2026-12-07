@@ -96,7 +96,6 @@ import { adminHandleGetCapability } from './admin-handle-get.ts'
 import { adminOauthConnectionHostsListCapability } from './admin-oauth-connection-hosts-list.ts'
 import { adminWebhookRejectionReportCapability } from './admin-webhook-rejection-report.ts'
 import { adminWebhookVerificationScanCapability } from './admin-webhook-verification-scan.ts'
-import { adminWebhookSecretNeedBackfillCapability } from './admin-webhook-secret-need-backfill.ts'
 import { adminUserGetCapability } from './admin-user-get.ts'
 import { adminUserListCapability } from './admin-user-list.ts'
 import { adminUserUpdateCapability } from './admin-user-update.ts'
@@ -234,7 +233,6 @@ export const adminDomain = defineDomain({
 		adminOauthConnectionHostsListCapability,
 		adminWebhookRejectionReportCapability,
 		adminWebhookVerificationScanCapability,
-		adminWebhookSecretNeedBackfillCapability,
 		adminUserCreateCapability,
 		adminUserUpdateCapability,
 		adminUserAccountDeleteCapability,
