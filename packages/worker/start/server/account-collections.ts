@@ -574,21 +574,18 @@ export const loadBillingPage = createServerFn({ method: 'GET' })
 	)
 	.handler(async ({ data }) => {
 		const [
-			{ pinD1ReadsToPrimary },
 			{ loadScopedCollection },
 			{ loadOrgBillingPageData, resolveOrgBillingAccess },
 			{ loadDocumentHead },
 			{ orgBillingPath },
 			{ checkoutLinkReasons },
 		] = await Promise.all([
-			import('../../src/d1-replica-reads.ts'),
 			import('./collection-context.ts'),
 			import('../../src/app/handlers/org-billing.ts'),
 			import('./document-head.ts'),
 			import('../../universal/org-pages.ts'),
 			import('../../src/billing/checkout-link.ts'),
 		])
-		pinD1ReadsToPrimary()
 		const pathname = orgBillingPath(data.orgSlug)
 		const params = new URLSearchParams()
 		if (data.billing !== null) params.set('billing', data.billing)
