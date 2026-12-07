@@ -1,14 +1,14 @@
-import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 /**
- * Warn-only publish check that a package declares the Kody capabilities its
- * own modules call (ADR 0089). Publish and `kody dev check` both run it through
- * `runRepoChecks`. It never fails a check until the rollout switch flips.
- * With a package loader it also walks the static import closure.
+ * Publish and `kody dev check` check package declarations through
+ * `runRepoChecks` (ADR 0089). Proven gaps in an app's entry closure fail the
+ * check; library and uncertain app findings are advisory.
  */
+import { importCapabilityManifest } from '#worker/capability-manifest-module.ts'
 import {
 	listScannableModulePaths,
 	parseModule,
 } from '#worker/credentials/module-placeholder-scan.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	collectModuleKodyCalls,
 	needsCapabilityDeclaration,
@@ -17,7 +17,10 @@ import {
 	type ClosurePackageLoader,
 	scanPackageAppImportClosure,
 } from '#worker/package-codemods/package-app-capability-closure.ts'
-import type { AuthoredPackageJson } from '#worker/package-registry/types.ts'
+import {
+	type AuthoredPackageJson,
+	packageMcpToolCapabilityNamePattern,
+} from '#worker/package-registry/types.ts'
 import { collectAppEntryReachableFiles } from '#worker/package-runtime/app-entry-import-graph.ts'
 import type { ModuleImportNodesCache } from '#worker/package-runtime/import-specifiers.ts'
 import { declaredCapabilitiesOf } from '#worker/package-runtime/package-app-effective-capabilities.ts'
@@ -31,7 +34,7 @@ type CapabilityDeclarationFinding =
 	| { kind: 'closure-computed-imports'; imports: number }
 	| { kind: 'closure-timeout' }
 
-/** Publish waits at most this long for the closure walk; it never blocks. */
+/** Publish waits at most this long for the closure walk. */
 const closureBudgetMs = 5_000
 
 /**
@@ -110,10 +113,10 @@ export async function findCapabilityDeclarationGaps(input: {
 		if (undeclared.length > 0) {
 			findings.push({ kind: 'undeclared', path, names: undeclared })
 		}
-		// A name picked at run time is covered once the package declares
-		// something: the runtime still caps it to that list.
+		// A computed name is always uncertain for an app. Preserve the
+		// advisory policy for libraries with nonempty declarations.
 		const unverifiable = calls.computedCalls + calls.mcpCalls
-		if (unverifiable > 0 && declared.size === 0) {
+		if (unverifiable > 0 && (appReachable || declared.size === 0)) {
 			findings.push({ kind: 'unverifiable', path, calls: unverifiable })
 		}
 	}
@@ -123,10 +126,7 @@ export async function findCapabilityDeclarationGaps(input: {
 /**
  * The package's own declaration plus the declarations of every package its
  * static imports reach (ADR 0089), and the closure calls that set does not
- * cover. For an app, this check still asks `kody.app.capabilities` to list
- * imported needs. The running app already unions bundled dependency
- * declarations (`effectivePackageAppCapabilities`); older bundles that never
- * recorded those declarations still use the app's list alone.
+ * cover. A new app publish unions the same declarations at runtime.
  */
 export async function computeCapabilityClosure(input: {
 	manifest: Pick<AuthoredPackageJson, 'kody' | 'name'>
@@ -160,16 +160,14 @@ export async function computeCapabilityClosure(input: {
 		},
 	})
 	const effective = new Set([...own, ...imported])
-	const covering = input.manifest.kody.app ? own : effective
-	const needed = new Set([
-		...closure.names.filter(needsCapabilityDeclaration),
-		...(input.manifest.kody.app ? imported : []),
-	])
+	const needed = closure.names.filter(needsCapabilityDeclaration)
 	return {
 		effective: [...effective].sort(),
-		uncovered: [...needed].filter((name) => !covering.has(name)).sort(),
+		uncovered: needed.filter((name) => !effective.has(name)).sort(),
 		unverifiable:
-			covering.size === 0 ? closure.computedCalls + closure.mcpCalls : 0,
+			input.manifest.kody.app || effective.size === 0
+				? closure.computedCalls + closure.mcpCalls
+				: 0,
 		unresolvedImports: closure.unresolvedImports,
 		computedImports: closure.computedImports,
 	}
@@ -180,7 +178,7 @@ async function findClosureGaps(input: {
 	sourceFiles: Record<string, string>
 	loadPackage: ClosurePackageLoader
 	importNodesCache?: ModuleImportNodesCache
-}): Promise<Array<CapabilityDeclarationFinding>> {
+}) {
 	const closure = await computeCapabilityClosure(input)
 	const findings: Array<CapabilityDeclarationFinding> = []
 	if (closure.uncovered.length > 0) {
@@ -204,25 +202,45 @@ async function findClosureGaps(input: {
 			imports: closure.computedImports,
 		})
 	}
-	return findings
+	return { findings, effective: new Set(closure.effective) }
 }
 
 /** What an unchecked import costs an app at publish (ADR 0089). */
 const withheldProfileGrants =
 	"Until the scan is certain, publish withholds this app's profile grants unless an owner has approved its access."
 
-function formatFinding(finding: CapabilityDeclarationFinding, isApp: boolean) {
+function formatFinding(
+	finding: CapabilityDeclarationFinding,
+	isApp: boolean,
+	isUnknown: (name: string) => boolean,
+) {
 	const profile = isApp ? ` ${withheldProfileGrants}` : ''
-	if (finding.kind === 'undeclared') {
-		const names = finding.names.map((name) => `\`${name}\``).join(', ')
-		return `- \`${finding.path}\` calls ${names}, which the package does not declare.`
-	}
-	if (finding.kind === 'closure-undeclared') {
-		const names = finding.names.map((name) => `\`${name}\``).join(', ')
-		return `- Imported packages call ${names}, which this package's declaration does not cover.`
+	if (finding.kind === 'undeclared' || finding.kind === 'closure-undeclared') {
+		const subject =
+			finding.kind === 'undeclared'
+				? `\`${finding.path}\` calls`
+				: 'Imported packages call'
+		const names = (unknown: boolean) =>
+			finding.names
+				.filter((name) => isUnknown(name) === unknown)
+				.map((name) => `\`${name}\``)
+				.join(', ')
+		const undeclared = names(false)
+		const unknown = names(true)
+		const gap =
+			finding.kind === 'undeclared'
+				? 'which the package does not declare.'
+				: "which this package's declaration does not cover."
+		return [
+			undeclared && `- ${subject} ${undeclared}, ${gap}`,
+			unknown &&
+				`- ${subject} unknown capability name(s) ${unknown}. Correct or remove these calls; declaring these names will not make them available.`,
+		]
+			.filter(Boolean)
+			.join('\n')
 	}
 	if (finding.kind === 'closure-unverifiable') {
-		return `- Imported packages pick ${finding.calls} capability name(s) at run time, and this package declares no capabilities that could cover them.`
+		return `- Imported packages pick ${finding.calls} capability name(s) at run time, so these calls were not verified.`
 	}
 	if (finding.kind === 'closure-unresolved') {
 		return `- ${finding.imports} import(s) of other packages could not be resolved statically, so the capabilities they need were not checked.${profile}`
@@ -233,7 +251,7 @@ function formatFinding(finding: CapabilityDeclarationFinding, isApp: boolean) {
 	if (finding.kind === 'closure-timeout') {
 		return `- Imported packages were not checked: walking the import closure took too long.${profile}`
 	}
-	return `- \`${finding.path}\` picks ${finding.calls} capability name(s) at run time (a computed \`kody[...]\` call or \`kody.mcp\`), and the package declares no capabilities that could cover them.`
+	return `- \`${finding.path}\` picks ${finding.calls} capability name(s) at run time (a computed \`kody[...]\` call or \`kody.mcp\`), so these calls were not verified.`
 }
 
 export async function buildCapabilityDeclarationCheck(input: {
@@ -241,18 +259,23 @@ export async function buildCapabilityDeclarationCheck(input: {
 	sourceFiles: Record<string, string>
 	/** Without one (offline checks) only the package's own modules are read. */
 	loadPackage?: ClosurePackageLoader
+	/** Codemods check the transformed source without authoring enforcement. */
+	enforceAppCapabilities?: boolean
 	closureBudgetMs?: number
 	importNodesCache?: ModuleImportNodesCache
 }) {
 	const importNodesCache = input.importNodesCache ?? new Map()
-	const findings = await findCapabilityDeclarationGaps({
+	let findings = await findCapabilityDeclarationGaps({
 		...input,
 		importNodesCache,
 	})
-	if (input.loadPackage) {
+	const isApp = Boolean(input.manifest.kody.app)
+	const enforceAppCapabilities = isApp && input.enforceAppCapabilities !== false
+	let complete = false
+	if (input.loadPackage || enforceAppCapabilities) {
 		const budgetMs = input.closureBudgetMs ?? closureBudgetMs
 		const deadline = Date.now() + budgetMs
-		const loadPackage = input.loadPackage
+		const loadPackage = input.loadPackage ?? (async () => null)
 		let overBudget = false
 		// Past the deadline, stop loading packages; a failed load counts as an
 		// unresolved import instead of discarding what was already found.
@@ -287,7 +310,27 @@ export async function buildCapabilityDeclarationCheck(input: {
 				}),
 				timedOut,
 			])
-			if (closure !== 'timeout') findings.push(...closure)
+			if (closure !== 'timeout') {
+				complete =
+					!overBudget &&
+					!closure.findings.some(
+						(finding) =>
+							finding.kind === 'closure-unresolved' ||
+							finding.kind === 'closure-computed-imports',
+					)
+				if (isApp) {
+					findings = findings.flatMap<CapabilityDeclarationFinding>(
+						(finding) => {
+							if (finding.kind !== 'undeclared') return [finding]
+							const names = finding.names.filter(
+								(name) => !closure.effective.has(name),
+							)
+							return names.length ? [{ ...finding, names }] : []
+						},
+					)
+				}
+				findings.push(...closure.findings)
+			}
 			if (closure === 'timeout' || overBudget) {
 				findings.push({ kind: 'closure-timeout' })
 			}
@@ -299,18 +342,34 @@ export async function buildCapabilityDeclarationCheck(input: {
 		}
 	}
 	if (findings.length === 0) return null
-	const list = input.manifest.kody.app
-		? '`kody.app.capabilities`'
-		: '`kody.capabilities`'
+	const failed =
+		enforceAppCapabilities &&
+		complete &&
+		findings.some(
+			(finding) =>
+				finding.kind === 'undeclared' || finding.kind === 'closure-undeclared',
+		)
+	const list = isApp ? '`kody.app.capabilities`' : '`kody.capabilities`'
+	const builtIn = failed
+		? new Set(
+				(await importCapabilityManifest()).capabilityManifest.domains.flatMap(
+					(domain) => domain.capabilities.map((capability) => capability.name),
+				),
+			)
+		: null
+	const isUnknown = (name: string) =>
+		builtIn !== null &&
+		!builtIn.has(name) &&
+		!packageMcpToolCapabilityNamePattern.test(name)
 	return {
 		kind: 'capabilities' as const,
-		ok: true,
+		ok: !failed,
 		message: [
-			'Warning (does not fail publish yet): capability declarations are incomplete.',
-			...findings.map((finding) =>
-				formatFinding(finding, Boolean(input.manifest.kody.app)),
-			),
-			`Add each capability these modules and their imports call to ${list}. Apps that import this package will need them, and publish will start failing on these once the rollout switch flips (ADR 0089).`,
+			failed
+				? 'App entry closure calls capabilities that its declarations do not cover.'
+				: 'Warning: capability declarations could not be verified.',
+			...findings.map((finding) => formatFinding(finding, isApp, isUnknown)),
+			`Declare supported capabilities this package calls in ${list} (ADR 0089).`,
 		].join('\n'),
 	}
 }

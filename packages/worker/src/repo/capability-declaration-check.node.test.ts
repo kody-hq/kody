@@ -82,7 +82,69 @@ test('apps are pointed at kody.app.capabilities', async () => {
 				"import { kody } from 'kody:runtime'\nexport default async () => kody.secretList({})\n",
 		},
 	})
+	expect(check).toMatchObject({ kind: 'capabilities', ok: false })
 	expect(check?.message).toContain('`kody.app.capabilities`')
+})
+
+test('a proven unknown app call is distinguished from a missing declaration', async () => {
+	const check = await buildCapabilityDeclarationCheck({
+		manifest: appManifest(),
+		sourceFiles: {
+			'index.ts': `import { kody } from 'kody:runtime'
+				export default async () => {
+					await kody.notAnExampleCapability({})
+					await kody.secretList({})
+				}`,
+		},
+	})
+	expect(check?.ok).toBe(false)
+	expect(check?.message).toContain(
+		'calls unknown capability name(s) `notAnExampleCapability`',
+	)
+	expect(check?.message).toContain(
+		'declaring these names will not make them available',
+	)
+	expect(check?.message).toContain(
+		'calls `secretList`, which the package does not declare',
+	)
+})
+
+test('an app ignores unreachable calls and warns on computed calls even with declarations', async () => {
+	const check = await buildCapabilityDeclarationCheck({
+		manifest: appManifest(['jobList']),
+		sourceFiles: {
+			'index.ts':
+				"import { kody } from 'kody:runtime'; export default (tool) => kody.mcp.notes[tool]({})",
+			'unreached.ts':
+				"import { kody } from 'kody:runtime'; export default () => kody.secretList({})",
+		},
+	})
+	expect(check).toMatchObject({ kind: 'capabilities', ok: true })
+	expect(check?.message).toContain('picks 1 capability name(s) at run time')
+	expect(check?.message).not.toContain('secretList')
+})
+
+test('an exact reachable MCP call blocks until declared', async () => {
+	const sourceFiles = {
+		'index.ts':
+			"import { kody } from 'kody:runtime'; export default () => kody.mcp.notes.list_notes({})",
+	}
+	expect(
+		await buildCapabilityDeclarationCheck({
+			manifest: appManifest(),
+			sourceFiles,
+		}),
+	).toMatchObject({
+		kind: 'capabilities',
+		ok: false,
+		message: expect.stringContaining('mcp:notes:list_notes'),
+	})
+	expect(
+		await buildCapabilityDeclarationCheck({
+			manifest: appManifest(['mcp:notes:list_notes']),
+			sourceFiles,
+		}),
+	).toBeNull()
 })
 
 test('computed names warn only while nothing is declared', async () => {
@@ -183,18 +245,29 @@ test('the effective set adds what imported packages declare', async () => {
 		}),
 	})
 	expect(closure.effective).toEqual(['jobList', 'secretList'])
-	// The runtime still checks only kody.app.capabilities.
-	expect(closure.uncovered).toEqual(['secretList'])
+	expect(closure.uncovered).toEqual([])
+	expect(
+		await buildCapabilityDeclarationCheck({
+			manifest: appManifest(),
+			sourceFiles: {
+				'index.ts':
+					"import { listSecrets } from 'kody:@example/helper'; import { kody } from 'kody:runtime'; export default () => [listSecrets(), kody.secretList({})]",
+			},
+			loadPackage: loaderFor({
+				'@example/helper': helperPackage({ capabilities: ['secretList'] }),
+			}),
+		}),
+	).toBeNull()
 })
 
-test('an app warns about capabilities its imports call until it lists them', async () => {
+test('an app fails when neither it nor its imports declare a proven imported call', async () => {
 	const loadPackage = loaderFor({ '@example/helper': helperPackage({}) })
 	const check = await buildCapabilityDeclarationCheck({
 		manifest: appManifest(),
 		sourceFiles: importsHelper,
 		loadPackage,
 	})
-	expect(check).toMatchObject({ kind: 'capabilities', ok: true })
+	expect(check).toMatchObject({ kind: 'capabilities', ok: false })
 	expect(check?.message).toContain('Imported packages call `secretList`')
 	expect(check?.message).toContain('`kody.app.capabilities`')
 	expect(
@@ -244,15 +317,16 @@ test('imports that do not resolve are reported as unchecked', async () => {
 
 test("an app's own computed import() is reported apart from other packages", async () => {
 	const check = await buildCapabilityDeclarationCheck({
-		manifest: appManifest(['secretList']),
+		manifest: appManifest(),
 		sourceFiles: {
 			'index.ts':
 				"import { listSecrets } from 'kody:@example/helper'\nexport default async (page) => [listSecrets(), await import(`./pages/${page}.ts`)]\n",
 		},
 		loadPackage: loaderFor({
-			'@example/helper': helperPackage({ capabilities: ['secretList'] }),
+			'@example/helper': helperPackage({}),
 		}),
 	})
+	expect(check).toMatchObject({ kind: 'capabilities', ok: true })
 	expect(check?.message).not.toContain('import(s) of other packages')
 	expect(check?.message).toContain(
 		"This package's own files have 1 import(s) that cannot be followed statically",
@@ -308,11 +382,11 @@ test('a failing import keeps the gaps already found in other imports', async () 
 				"import { listSecrets } from 'kody:@example/helper'\nimport { other } from 'kody:@example/other'\nexport default async () => [listSecrets(), other()]\n",
 		},
 		loadPackage: async (name) => {
-			if (name === '@example/helper')
-				return helperPackage({ capabilities: ['secretList'] })
+			if (name === '@example/helper') return helperPackage({})
 			throw new Error('boom')
 		},
 	})
+	expect(check).toMatchObject({ kind: 'capabilities', ok: true })
 	expect(check?.message).toContain('secretList')
 	expect(check?.message).toContain('could not be resolved statically')
 	expect(check?.message).not.toContain('boom')
