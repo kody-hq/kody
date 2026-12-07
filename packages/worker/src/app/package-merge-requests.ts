@@ -576,24 +576,26 @@ async function liveRequestWithRefs(input: {
 		})
 		return closed
 	}
-	await writeD1OnViewIfChanged(
-		input.request.headCommit,
+	const key = {
+		id: input.request.id,
+		packageId: input.request.packageId,
+		ownerUserId: input.request.ownerUserId,
+	}
+	const current =
+		(await getPackageMergeRequest(input.env.APP_DB, key)) ?? input.request
+	if (current.status !== 'open') return current
+	const refreshed = await writeD1OnViewIfChanged(
+		current.headCommit,
 		branch.oid,
-		(headCommit) =>
-			refreshPackageMergeRequestHead(input.env.APP_DB, {
-				id: input.request.id,
-				packageId: input.request.packageId,
-				ownerUserId: input.request.ownerUserId,
+		async (headCommit) => {
+			await refreshPackageMergeRequestHead(input.env.APP_DB, {
+				...key,
 				headCommit,
-			}),
+			})
+			return getPackageMergeRequest(input.env.APP_DB, key)
+		},
 	)
-	return (
-		(await getPackageMergeRequest(input.env.APP_DB, {
-			id: input.request.id,
-			packageId: input.request.packageId,
-			ownerUserId: input.request.ownerUserId,
-		})) ?? input.request
-	)
+	return refreshed ?? current
 }
 
 async function updateKodyMigrationLedger(input: {

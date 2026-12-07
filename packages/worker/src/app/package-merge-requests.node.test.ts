@@ -427,9 +427,16 @@ test.each([
 	{ view: 'detail', head: 'head-1', base: 'base-2', moved: false },
 	{ view: 'list', head: 'head-2', base: 'base-2', moved: true },
 	{ view: 'detail', head: 'head-2', base: 'base-2', moved: true },
+	{
+		view: 'detail',
+		head: 'head-1',
+		base: 'base-2',
+		moved: true,
+		rereadHead: 'head-2',
+	},
 ])(
-	'the $view GET stays on the replica unless the head moved ($moved)',
-	async ({ view, head, base, moved }) => {
+	'the $view GET stays on the replica unless the head differs (live: $head, reread override: $rereadHead)',
+	async ({ view, head, base, moved, rereadHead }) => {
 		const { refreshPackageMergeRequestHead } = await vi.importActual<
 			typeof import('#worker/package-capabilities/merge-requests-repo.ts')
 		>('#worker/package-capabilities/merge-requests-repo.ts')
@@ -444,6 +451,11 @@ test.each([
 		mockModule.listArtifactServerRefs.mockResolvedValue([
 			{ ref: 'refs/heads/agent/change', oid: head },
 		])
+		if (rereadHead) {
+			mockModule.getPackageMergeRequest
+				.mockResolvedValueOnce(mockModule.request)
+				.mockResolvedValue({ ...mockModule.request, headCommit: rereadHead })
+		}
 		if (moved) consoleWarn.mockImplementation(() => {})
 		mockModule.resolveArtifactDefaultBranchHead.mockResolvedValue({
 			commit: base,

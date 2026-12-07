@@ -242,12 +242,11 @@ export function pinD1ReadsToPrimary() {
 }
 
 /** Compare before issuing SQL so a no-op sync does not rerun the view on primary. */
-export async function writeD1OnViewIfChanged<Value extends string | boolean>(
-	current: Value,
-	next: Value,
-	write: (next: Value) => Promise<unknown>,
-) {
-	if (current !== next) await write(next)
+export async function writeD1OnViewIfChanged<
+	Value extends string | boolean,
+	Result,
+>(current: Value, next: Value, write: (next: Value) => Promise<Result>) {
+	if (current !== next) return write(next)
 }
 
 type StatementMethod = 'first' | 'all' | 'run' | 'raw'
