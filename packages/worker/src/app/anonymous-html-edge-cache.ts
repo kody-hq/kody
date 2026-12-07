@@ -16,7 +16,7 @@ import { prefersMarkdown } from '#app/markdown-negotiation.ts'
 export const anonymousHtmlEdgeCacheHeader = 'X-Kody-Cache'
 export const anonymousHtmlCacheAcceptParam = '__accept'
 export const anonymousHtmlCacheAcceptHtml = 'html'
-export const anonymousHtmlCacheVersionParam = '__worker_version'
+const anonymousHtmlCacheVersionParam = '__worker_version'
 
 const browserVaryStorageHeader = 'X-Kody-Browser-Vary'
 
@@ -125,7 +125,7 @@ function stripCookieVary(headers: Headers) {
  * until the entry expires. Plain-text companions (llms.txt) only need a
  * non-empty body.
  */
-export function isCompleteHtmlDocument(html: string) {
+function isCompleteHtmlDocument(html: string) {
 	return /<\/html\s*>/i.test(html)
 }
 
@@ -136,7 +136,7 @@ function isStoreableAnonymousCacheBody(contentType: string, body: string) {
 	return false
 }
 
-export function buildAnonymousHtmlCacheEntry(response: Response, html: string) {
+function buildAnonymousHtmlCacheEntry(response: Response, html: string) {
 	const headers = new Headers(response.headers)
 	headers.delete(anonymousHtmlEdgeCacheHeader)
 	const originalVary = headers.get('Vary')

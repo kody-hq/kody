@@ -15,7 +15,7 @@ import {
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
 
-export type FileBlobObject = Pick<
+type FileBlobObject = Pick<
 	R2ObjectBody,
 	'body' | 'arrayBuffer' | 'size' | 'httpEtag' | 'httpMetadata'
 >

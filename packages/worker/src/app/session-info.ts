@@ -17,7 +17,7 @@ import type { EmailVerificationDelivery } from '#universal/email-verification-de
 import type { AccountOrganizationSummary } from '#universal/loader-data.ts'
 import type { PermissionString, RoleName } from '#universal/permissions.ts'
 
-export type SessionInfo = {
+type SessionInfo = {
 	email: string
 	emailVerified: boolean
 	emailVerificationDelivery: EmailVerificationDelivery | null
@@ -32,7 +32,7 @@ export type SessionInfo = {
 	guest?: SessionGuestInfo | null
 }
 
-export type SessionGuestInfo = {
+type SessionGuestInfo = {
 	phase: 'active' | 'hold'
 	claimUrl: string
 	fullAccessUntil: string

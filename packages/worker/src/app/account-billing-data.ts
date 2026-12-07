@@ -71,7 +71,7 @@ export class BillingPlanUnavailableError extends Error {
 	}
 }
 
-export function resolveBillingErrorMessage(
+function resolveBillingErrorMessage(
 	errorCode: string | null | undefined,
 ): string | undefined {
 	const trimmed = errorCode?.trim()
@@ -89,7 +89,7 @@ const billingNoticeMessages: Record<string, string> = {
 		'Your plan change is complete. Limits update within a minute. Add credits from Usage & credits.',
 }
 
-export function resolveBillingNoticeMessage(
+function resolveBillingNoticeMessage(
 	noticeCode: string | null | undefined,
 ): string | undefined {
 	const trimmed = noticeCode?.trim()

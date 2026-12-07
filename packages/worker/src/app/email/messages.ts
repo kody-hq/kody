@@ -258,7 +258,7 @@ export function buildDeletedAccountReleaseEmail(input: {
 	})
 }
 
-export const userEntitlementWarningKinds = ['approaching', 'reached'] as const
+const userEntitlementWarningKinds = ['approaching', 'reached'] as const
 
 export type UserEntitlementWarningKind =
 	(typeof userEntitlementWarningKinds)[number]
@@ -369,7 +369,7 @@ function entitlementWarningCopy(kind: UserEntitlementWarningKind) {
 }
 
 export const founderWelcomeFromName = 'Kent C. Dodds (Kody)'
-export const founderWelcomeHeadshotPath = '/images/email/kent-c-dodds.png'
+const founderWelcomeHeadshotPath = '/images/email/kent-c-dodds.png'
 
 /**
  * One-time personal note from Kent on a new account's first verification.
@@ -507,7 +507,7 @@ export function buildCoolingHomeEmail(input: {
 	})
 }
 
-export const kodyTestimonialMailto =
+const kodyTestimonialMailto =
 	'mailto:me@kentcdodds.com?subject=Kody%20testimonial'
 
 export function buildAdvocateReferralEmail(input: {

@@ -171,7 +171,7 @@ async function serializeDeviceCookie(input: {
 	})
 }
 
-export async function destroyPackageAppDeviceCookie(input: {
+async function destroyPackageAppDeviceCookie(input: {
 	env: Env
 	secure: boolean
 }) {

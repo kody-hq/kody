@@ -589,7 +589,7 @@ export async function parseAndValidateAuthorizeRequest(input: {
 	}
 }
 
-export function isSameOriginAuthorizePost(request: Request, env: Env) {
+function isSameOriginAuthorizePost(request: Request, env: Env) {
 	const appOrigin = new URL(getAppBaseUrl({ env, requestUrl: request.url }))
 		.origin
 	const origin = request.headers.get('Origin')

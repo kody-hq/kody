@@ -60,7 +60,7 @@ export type UserUsageCampaignEmailResult =
 			emailsSent: number
 	  }
 
-export function buildUsageCampaignEmail(input: {
+function buildUsageCampaignEmail(input: {
 	appBaseUrl: string
 	template: UsageCampaignMailTemplate
 	clientLabel: string

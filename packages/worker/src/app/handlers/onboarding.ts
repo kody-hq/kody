@@ -92,7 +92,7 @@ export async function loadChecklist(
 	return { username, items: checklist.items, dismissed }
 }
 
-export async function attachOnboardingProgress(
+async function attachOnboardingProgress(
 	env: Env,
 	userId: OwnerId,
 	personId: OwnerId,
@@ -225,7 +225,7 @@ async function loadOnboardingChooserMcpState(
 	}
 }
 
-export async function loadOnboardingChooserFields(
+async function loadOnboardingChooserFields(
 	env: Env,
 	request: Request,
 	userId?: OwnerId | null,
@@ -297,7 +297,7 @@ export async function readOnboardingIndexDestination(
 	return onboardingIndexRedirectHref(search, progress)
 }
 
-export async function withOnboardingHighlights(
+async function withOnboardingHighlights(
 	env: Env,
 	data: OnboardingLoaderData,
 	serverTiming?: Array<ServerTimingEntry>,

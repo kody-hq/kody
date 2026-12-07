@@ -9,7 +9,7 @@ import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import { loadOrgBindingForSlug } from '#worker/orgs/repo.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 
-export type CommunityInstallOwner = {
+type CommunityInstallOwner = {
 	ownerId: OwnerId
 	/** Null when the install targets the personal org (no `org` given). */
 	orgSlug: string | null
@@ -19,7 +19,7 @@ export type CommunityInstallOwnerResult =
 	| ({ ok: true } & CommunityInstallOwner)
 	| { ok: false; status: 403 | 404; error: string }
 
-export function normalizeInstallOrgSlug(value: unknown): string | null {
+function normalizeInstallOrgSlug(value: unknown): string | null {
 	if (typeof value !== 'string') return null
 	const slug = value.trim().replace(/^@/, '').toLowerCase()
 	return slug || null

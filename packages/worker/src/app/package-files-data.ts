@@ -36,7 +36,6 @@ import {
 	getPackageRawHref,
 	getPackageTreeHref,
 	isPublicTreeDefaultRefAlias,
-	normalizePackageFilesPath,
 	type PackageFilesView,
 } from '#universal/package-files.ts'
 import {
@@ -70,11 +69,6 @@ import {
 	outboundTimeoutMs,
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
-
-export function readPackageFilesSelectedPath(requestUrl: string) {
-	const url = new URL(requestUrl, 'http://localhost')
-	return normalizePackageFilesPath(url.searchParams.get('path'))
-}
 
 async function toLoaderData(input: {
 	env: Env
@@ -1172,7 +1166,7 @@ export async function loadCommunityPackageFileRaw(input: {
 	return { ...raw, isPrivate: false }
 }
 
-export async function loadAccountPackageFileRaw(input: {
+async function loadAccountPackageFileRaw(input: {
 	env: Env
 	request: Request
 	userId: string
@@ -1246,7 +1240,7 @@ export async function loadAccountPackageFileRaw(input: {
 	}
 }
 
-export async function loadPlainRepoFileRaw(input: {
+async function loadPlainRepoFileRaw(input: {
 	env: Env
 	request: Request
 	ownerUserId: string

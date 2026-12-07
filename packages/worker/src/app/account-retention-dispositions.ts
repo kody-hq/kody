@@ -123,9 +123,3 @@ export const accountRetentionDispositions: ReadonlyArray<AccountRetentionDisposi
 				'Per-month debit progress keeps hourly debits idempotent; removed only by account deletion.',
 		},
 	] as const
-
-export function getAccountRetentionDispositionCoverage(): Set<string> {
-	return new Set(
-		accountRetentionDispositions.map((disposition) => disposition.table),
-	)
-}

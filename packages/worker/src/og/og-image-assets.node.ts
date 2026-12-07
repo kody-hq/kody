@@ -15,10 +15,7 @@ export {
 	getKodyMarkDataUri,
 	getKodyPatternDataUri,
 	getWixMadeforTextLatin400FontData,
-	resetOgBinaryAssetsCache,
 	type OgAssetsFetcher,
 } from './og-binary-assets.node.ts'
-
-export { ogResvgWasm } from './og-resvg-wasm.node.ts'
 
 export const ogYogaWasm = await WebAssembly.compile(readFileSync(yogaWasmPath))

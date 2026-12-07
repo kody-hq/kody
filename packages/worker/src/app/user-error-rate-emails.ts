@@ -22,13 +22,13 @@ const observeOnlyMetricPlaceholders = observeOnlyUsageEventTypes
 	.map(() => '?')
 	.join(', ')
 
-export const userErrorRateEmailKvKeyPrefix = 'error-rate-email-user:v1'
-export const userErrorRateEmailSweepLimit = 80
-export const userErrorRateEmailClaimTtlSeconds = 40 * 24 * 60 * 60
+const userErrorRateEmailKvKeyPrefix = 'error-rate-email-user:v1'
+const userErrorRateEmailSweepLimit = 80
+const userErrorRateEmailClaimTtlSeconds = 40 * 24 * 60 * 60
 export const userErrorRateMinErrors = 5
-export const userErrorRateMinPercent = 0.2
-export const userErrorRateAbsoluteErrors = 10
-export const userErrorRateEmailMaxRuns = 3
+const userErrorRateMinPercent = 0.2
+const userErrorRateAbsoluteErrors = 10
+const userErrorRateEmailMaxRuns = 3
 const userErrorRateEmailRunScanLimit = 50
 const userErrorRateEmailErrorMaxLength = 240
 

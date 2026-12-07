@@ -1,11 +1,11 @@
 import { packageAppVisitorNeedKeyPattern } from '#worker/package-registry/types.ts'
 
 /** Default claims always included; `email` is opt-in and needs consent. */
-export const packageAppOauthDefaultScopes = ['profile'] as const
-export const packageAppOauthOptionalScopes = ['email'] as const
+const packageAppOauthDefaultScopes = ['profile'] as const
+const packageAppOauthOptionalScopes = ['email'] as const
 
 /** One consent scope per `kody.app.visitorNeeds` key. */
-export const packageAppVisitorNeedScopePrefix = 'need:'
+const packageAppVisitorNeedScopePrefix = 'need:'
 
 export type PackageAppVisitorNeedScope =
 	`${typeof packageAppVisitorNeedScopePrefix}${string}`
@@ -24,7 +24,7 @@ export function packageAppVisitorNeedScope(
 }
 
 /** The visitor need key a scope names, or null when it is not a need scope. */
-export function visitorNeedKeyOfScope(scope: string): string | null {
+function visitorNeedKeyOfScope(scope: string): string | null {
 	if (!scope.startsWith(packageAppVisitorNeedScopePrefix)) return null
 	const key = scope.slice(packageAppVisitorNeedScopePrefix.length)
 	return packageAppVisitorNeedKeyPattern.test(key) ? key : null

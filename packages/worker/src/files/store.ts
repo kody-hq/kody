@@ -12,7 +12,6 @@ import { readFileStorageQuota } from './quota.ts'
 import { FileCatalog } from './catalog.ts'
 import { fileRoomRpc } from './room.ts'
 import { fileBlobPrefix, fileBlobKey as blobKey } from './object-keys.ts'
-export { fileBlobPrefix } from './object-keys.ts'
 import {
 	isWorkspaceContainer,
 	workspaceDirectoryMediaType,
