@@ -8,6 +8,7 @@ import {
 import { classifyTransientDurableObjectError } from '#worker/durable-object-reset-retry.ts'
 import { sessionStub } from '#worker/execution-contexts/store.ts'
 import { serveLocalExecutePackageGraph } from '#worker/package-runtime/isolated-local-execute-package-graph.ts'
+import { localExecutePackageGraphOutputSchema } from '#worker/package-runtime/local-execute-package-graph-output.ts'
 import {
 	LocalExecutePackageGraphError,
 	synthesizeLocalExecutePackageGraphEntry,
@@ -131,47 +132,6 @@ const localExecutePackageGraphInputSchema = z.union([
 		.strict(),
 ])
 
-const localExecutePackageGraphOutputSchema = z.object({
-	modules: z.array(
-		z.union([
-			z.object({
-				name: z.string().min(1),
-				esModule: z.string(),
-			}),
-			z.object({
-				name: z.string().min(1),
-				wasm: z.object({
-					sha256: z.string().regex(/^[0-9a-f]{64}$/),
-					byteSize: z.number().int().nonnegative(),
-					base64: z.string().optional(),
-					grant: z
-						.string()
-						.optional()
-						.describe(
-							'Grant for `GET /v1/local-execute/package-wasm/{sha256}` (header `Kody-Package-Wasm-Grant`) when `base64` is absent.',
-						),
-				}),
-			}),
-		]),
-	),
-	imports: z.array(z.string()),
-	warnings: z.array(z.string()),
-	packageBindings: z.record(z.string(), z.string()),
-	packageIdsByImport: z.record(z.string(), z.string()),
-	revision: z
-		.string()
-		.optional()
-		.describe(
-			'Content address of the graph (package commits and artifacts). Send it back as `knownRevision` to skip module text that has not changed.',
-		),
-	unchanged: z
-		.literal(true)
-		.optional()
-		.describe(
-			'Set when `knownRevision` still matches: `modules` then holds only the per-caller runtime shim, which replaces the same-named module in the cached graph.',
-		),
-})
-
 export type LocalExecutePackageGraphOperationId = Extract<
 	NativeApiOperationId,
 	'localExecutePackageGraph'
@@ -183,14 +143,13 @@ export type LocalExecutePackageGraphOperationId = Extract<
  * A Wasm module carries `wasm` in place of `esModule`.
  */
 function assertClientCanLoadPackageGraph(input: {
-	modules: Array<{ name: string; wasm?: unknown }>
+	firstWasmModuleName: string | undefined
 	clientCapabilities: ReadonlySet<string> | undefined
 }) {
 	if (input.clientCapabilities?.has(wasmModulesClientCapability)) return
-	const wasmModule = input.modules.find((module) => module.wasm !== undefined)
-	if (!wasmModule) return
+	if (input.firstWasmModuleName === undefined) return
 	throw invalidRequest(
-		`Package graph module "${wasmModule.name}" is WebAssembly, which this CLI cannot load. Update @kodycodes/cli and try again.`,
+		`Package graph module "${input.firstWasmModuleName}" is WebAssembly, which this CLI cannot load. Update @kodycodes/cli and try again.`,
 		{ code: 'client_capability_required' },
 	)
 }
@@ -216,35 +175,36 @@ export const localExecutePackageGraphOperationDefinitions: Record<
 			const code =
 				input.code ??
 				synthesizeLocalExecutePackageGraphEntry(input.imports ?? [])
+			let response: Response | undefined
 			try {
-				const { entryPackageIds, firstBundleMissingDependencyIds, ...graph } =
-					await runWithRequestPermissions(
-						{ env: ctx.env, request: ctx.callerContext.request },
-						() =>
-							serveLocalExecutePackageGraph({
-								env: ctx.env,
-								baseUrl: ctx.callerContext.baseUrl,
-								userId: ownerIdFromCaller(ctx.callerContext),
-								actorUserId: ctx.callerContext.request?.actor?.userId ?? null,
-								code,
-								request: ctx.callerContext.request,
-								...(input.knownRevision
-									? { knownRevision: input.knownRevision }
-									: {}),
-								...(ctx.principal.kind === 'execution-context-run' &&
-								ctx.principal.automationHandler
-									? {
-											internalAutomationHandler:
-												ctx.principal.automationHandler,
-										}
-									: {}),
-							}),
-					)
+				const graph = await runWithRequestPermissions(
+					{ env: ctx.env, request: ctx.callerContext.request },
+					() =>
+						serveLocalExecutePackageGraph({
+							env: ctx.env,
+							baseUrl: ctx.callerContext.baseUrl,
+							userId: ownerIdFromCaller(ctx.callerContext),
+							actorUserId: ctx.callerContext.request?.actor?.userId ?? null,
+							code,
+							request: ctx.callerContext.request,
+							...(input.knownRevision
+								? { knownRevision: input.knownRevision }
+								: {}),
+							...(ctx.principal.kind === 'execution-context-run' &&
+							ctx.principal.automationHandler
+								? {
+										internalAutomationHandler: ctx.principal.automationHandler,
+									}
+								: {}),
+						}),
+				)
+				const { entryPackageIds, firstBundleMissingDependencyIds, packageIds } =
+					graph
+				response = graph.response
 				assertClientCanLoadPackageGraph({
-					modules: graph.modules,
+					firstWasmModuleName: graph.firstWasmModuleName,
 					clientCapabilities: ctx.clientCapabilities,
 				})
-				const packageIds = Object.keys(graph.packageBindings)
 				if (
 					ctx.principal.kind === 'execution-context-run' &&
 					(packageIds.length > 0 || firstBundleMissingDependencyIds)
@@ -280,8 +240,10 @@ export const localExecutePackageGraphOperationDefinitions: Record<
 						},
 					)
 				}
-				return graph
+				return response
 			} catch (error) {
+				// Keep the operation error if the rejected response stream also fails to cancel.
+				await response?.body?.cancel().catch(() => {})
 				throw toLocalExecutePackageGraphApiError(error)
 			}
 		},
