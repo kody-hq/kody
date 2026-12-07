@@ -149,7 +149,11 @@ export async function loadPublishBuilder(
 						})
 			wasmModules = await extractPublishBuilder(bytes, workDir)
 		}
-		return await startPublishBuilder({ wasmModules, workDir })
+		return await startPublishBuilder({
+			wasmModules,
+			workDir,
+			offline: input?.mode === 'offline-check',
+		})
 	} catch (error) {
 		await rm(workDir, { recursive: true, force: true })
 		throw error
@@ -325,6 +329,7 @@ export function postPublishBuilderRequest(input: {
 async function startPublishBuilder(input: {
 	wasmModules: Array<string>
 	workDir: string
+	offline: boolean
 }): Promise<PublishBuilder> {
 	const { writeFile } = await import('node:fs/promises')
 	const { ensureWorkerdBinary } = await import('./workerd-binary.js')
@@ -332,7 +337,7 @@ async function startPublishBuilder(input: {
 	const { wasmModules, workDir } = input
 	const configPath = path.join(workDir, 'config.capnp')
 	await writeFile(configPath, builderWorkerdConfig({ wasmModules }))
-	const workerdPath = await ensureWorkerdBinary()
+	const workerdPath = await ensureWorkerdBinary({ offline: input.offline })
 	let stderr = ''
 	const workerd = await startWorkerd({
 		workerdPath,
@@ -784,6 +789,7 @@ export async function buildWorkingTreeLocally(input: {
 	dir: string
 	packageId: string
 	apiUrl: string
+	offline?: boolean
 	loadBuilder?: () => Promise<PublishBuilder>
 }) {
 	const paths = (
@@ -810,7 +816,7 @@ export async function buildWorkingTreeLocally(input: {
 	const started = Date.now()
 	const builder = await (input.loadBuilder?.() ??
 		loadPublishBuilder({
-			mode: 'check',
+			mode: input.offline ? 'offline-check' : 'check',
 			apiUrl: input.apiUrl,
 		}))
 	const built = await builder

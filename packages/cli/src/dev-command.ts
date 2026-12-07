@@ -1130,6 +1130,7 @@ export async function runDevCheck(input: {
 				dir: manifest.root,
 				packageId: manifest.kodyId ?? '',
 				apiUrl: input.localBuild.apiUrl,
+				offline: input.offline === true,
 			})
 			push(
 				'local publish build',

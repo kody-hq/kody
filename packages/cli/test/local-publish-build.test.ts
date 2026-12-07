@@ -20,6 +20,7 @@ import {
 } from '@kody-internal/shared/execution-context-protocol/frames.ts'
 import { publishBuilderArtifactPath } from '@kody-internal/shared/publish-builder-artifact.ts'
 import { buildPublishBuilder } from '../../../tools/build-publish-builder.mjs'
+import { runDevCheck } from '../src/dev-command.js'
 import {
 	isResourceLimitRefusal,
 	offloadCommandsText,
@@ -37,6 +38,7 @@ import {
 	runLocalPublishBuild,
 } from '../src/local-publish-build.js'
 import { OpenApiError } from '../src/open-api-client.js'
+import { ensureWorkerdBinary } from '../src/workerd-binary.js'
 
 function git(dir: string, ...args: Array<string>) {
 	return execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim()
@@ -686,6 +688,58 @@ test('the context clone token goes in git config env, never argv or the URL', ()
 		`Authorization: Basic ${Buffer.from('x:art_secret').toString('base64')}`,
 	)
 	assert.equal(env.GIT_TERMINAL_PROMPT, '0')
+})
+
+test('dev check with offline and local build uses the frozen builder without fetching', async (t) => {
+	const { dir } = repo({
+		'package.json': JSON.stringify({
+			name: '@test/offline',
+			exports: { '.': './index.ts' },
+			kody: { id: 'offline', description: 'Offline check fixture' },
+		}),
+		'index.ts': 'export default function run() { return 1 }',
+		'README.md': '# Offline check fixture',
+		'AGENTS.md': '# Offline check fixture',
+	})
+	const cache = mkdtempSync(join(tmpdir(), 'kody-offline-check-'))
+	const previousCache = process.env.KODY_CACHE_DIR
+	const previousWorkerd = process.env.KODY_WORKERD_PATH
+	t.after(() => {
+		if (previousCache === undefined) delete process.env.KODY_CACHE_DIR
+		else process.env.KODY_CACHE_DIR = previousCache
+		if (previousWorkerd === undefined) delete process.env.KODY_WORKERD_PATH
+		else process.env.KODY_WORKERD_PATH = previousWorkerd
+		for (const path of [dir, cache])
+			rmSync(path, { recursive: true, force: true })
+	})
+	process.env.KODY_WORKERD_PATH = await ensureWorkerdBinary()
+	process.env.KODY_CACHE_DIR = cache
+	const fetch = t.mock.method(
+		globalThis,
+		'fetch',
+		async () => new Response(null, { status: 503 }),
+	)
+	const notice = t.mock.method(console, 'error', () => {})
+	let stdout = ''
+	const code = await runDevCheck({
+		target: 'mock',
+		cwd: dir,
+		io: {
+			stdout: (line) => {
+				stdout += line
+			},
+			stderr: () => {},
+		},
+		offline: true,
+		localBuild: { apiUrl: 'https://kody.test' },
+	})
+	assert.equal(code, 0, stdout)
+	assert.match(stdout, /local publish build.*2 targets/)
+	assert.match(
+		String(notice.mock.calls[0]?.arguments[0]),
+		/Using the embedded v3 publish builder/,
+	)
+	assert.equal(fetch.mock.callCount(), 0)
 })
 
 test('a builder that fails to start leaves no temp folder', async () => {

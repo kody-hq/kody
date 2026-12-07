@@ -122,9 +122,23 @@ function parseDigest(value: unknown): string {
 	return value
 }
 
+async function offlineBuilder(directory: string, explicit = false) {
+	const current = await readCached(join(directory, 'current'))
+	const fallback = { fallback: 'offline' as const }
+	if (!current) return fallback
+	const digest = current.toString('utf8')
+	if (explicit && !publishBuilderDigestPattern.test(digest)) return fallback
+	const bytes = await readCached(join(directory, parseDigest(digest)))
+	if (!bytes || sha256(bytes) !== digest) {
+		if (explicit) return fallback
+		throw new Error('The cached publish builder does not match its digest.')
+	}
+	return { bytes }
+}
+
 export async function resolvePublishBuilderArtifact(input: {
 	apiUrl: string
-	mode: 'publish' | 'check'
+	mode: 'publish' | 'check' | 'offline-check'
 	digest?: string
 	fetchFn?: typeof fetch
 	cacheDir?: string
@@ -135,6 +149,7 @@ export async function resolvePublishBuilderArtifact(input: {
 		'publish-builders',
 		sha256(origin),
 	)
+	if (input.mode === 'offline-check') return offlineBuilder(directory, true)
 	const fetchFn = input.fetchFn ?? fetch
 	const get = (path: string, timeout: number) =>
 		fetchFn(new URL(path, origin), {
@@ -150,14 +165,7 @@ export async function resolvePublishBuilderArtifact(input: {
 			response = await get(publishBuilderDiscoveryPath, 5_000)
 		} catch (error) {
 			if (input.mode === 'publish') throw error
-			const previous = await readCached(join(directory, 'current'))
-			if (!previous) return { fallback: 'offline' }
-			digest = parseDigest(previous.toString('utf8'))
-			const bytes = await readCached(join(directory, digest))
-			if (!bytes || sha256(bytes) !== digest) {
-				throw new Error('The cached publish builder does not match its digest.')
-			}
-			return { bytes }
+			return offlineBuilder(directory)
 		}
 		if (response.status === 404) return { fallback: 'old-server' }
 		const descriptor = JSON.parse(

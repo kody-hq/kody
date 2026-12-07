@@ -128,6 +128,40 @@ test('old-server and cold-offline checks use the frozen v3 builder with a notice
 	}
 })
 
+test('an explicit offline check never fetches and uses only a verified cache or the frozen v3 builder', async (t) => {
+	const cacheDir = mkdtempSync(join(tmpdir(), 'publish-builder-offline-'))
+	t.after(() => rmSync(cacheDir, { recursive: true, force: true }))
+	const fetchFn = t.mock.fn(async () => new Response(null, { status: 503 }))
+	const log = t.mock.fn<(line: string) => void>()
+	const options = { apiUrl, mode: 'offline-check' as const, cacheDir, fetchFn }
+	const builder = await loadPublishBuilder({ ...options, log })
+	await builder.close()
+	assert.equal(builder.publishBuilderVersion, 3)
+	assert.match(
+		log.mock.calls[0]!.arguments[0],
+		/Using the embedded v3 publish builder/,
+	)
+
+	const bytes = Buffer.from('artifact fixture')
+	const digest = createHash('sha256').update(bytes).digest('hex')
+	await resolvePublishBuilderArtifact({
+		...options,
+		mode: 'publish',
+		digest,
+		fetchFn: async () => new Response(bytes),
+	})
+	assert.deepEqual(await resolvePublishBuilderArtifact(options), { bytes })
+	const originKey = createHash('sha256').update(apiUrl).digest('hex')
+	writeFileSync(
+		join(cacheDir, 'publish-builders', originKey, digest),
+		'corrupt',
+	)
+	assert.deepEqual(await resolvePublishBuilderArtifact(options), {
+		fallback: 'offline',
+	})
+	assert.equal(fetchFn.mock.callCount(), 0)
+})
+
 test('the served artifact builds the same JS and Wasm bytes as the cloud bundlers', async (t) => {
 	const directory = mkdtempSync(join(tmpdir(), 'publish-builder-parity-'))
 	const previous = process.env.KODY_PUBLISH_BUILDER_DIR
