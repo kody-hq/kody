@@ -253,6 +253,17 @@ export async function refreshStoredCredentials(input: {
 	const { credentials } = input
 	if (isScopedApiToken(credentials.accessToken)) {
 		if (!isAccessTokenExpired(credentials, input.now)) return credentials
+		if (credentials.oidc) {
+			const { reexchangeOidcCredentials } = await import('./oidc-exchange.js')
+			const exchanged = await reexchangeOidcCredentials({
+				credentials,
+				...(input.fetchFn ? { fetchFn: input.fetchFn } : {}),
+				...(input.backend ? { backend: input.backend } : {}),
+				...(input.resolution ? { resolution: input.resolution } : {}),
+			})
+			if (exchanged) return exchanged
+			throw new SavedCredentialExpiredError(credentials)
+		}
 		const slid = await adoptSlidingDeviceExpiry(input)
 		if (slid) return slid
 		throw new SavedCredentialExpiredError(credentials)

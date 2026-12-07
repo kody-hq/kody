@@ -237,6 +237,10 @@ const cliFlagOptions = {
 	credential: { type: 'string', multiple: true },
 	token: { type: 'string' },
 	'api-url': { type: 'string' },
+	profile: { type: 'string' },
+	'token-env': { type: 'string' },
+	'token-file': { type: 'string' },
+	audience: { type: 'string' },
 	lifetime: { type: 'string' },
 	'idle-ttl-seconds': { type: 'string' },
 	'max-lifetime-seconds': { type: 'string' },
@@ -921,6 +925,14 @@ async function dispatch(
 					...(org ? { org } : {}),
 				})
 			}
+			if (action === 'oidc') {
+				return runAuthOidc({
+					values: parsed.values,
+					mcpUrl,
+					write,
+					...(org ? { org } : {}),
+				})
+			}
 			if (action === 'remove-git') {
 				return runAuthRemoveGit({
 					values: parsed.values,
@@ -930,7 +942,7 @@ async function dispatch(
 			}
 			if (action !== 'bootstrap') {
 				throw new Error(
-					'Usage: kody auth bootstrap (…) | kody auth setup-git […] | kody auth remove-git [--api-url <url>] [--mcp-url <url>]',
+					'Usage: kody auth bootstrap (…) | kody auth oidc --org <slug> --profile <name> […] | kody auth setup-git […] | kody auth remove-git [--api-url <url>] [--mcp-url <url>]',
 				)
 			}
 			const code =
@@ -2677,6 +2689,83 @@ function attachExecuteCommonArgs(
 		args.credentials = input.credentials
 	}
 	return args
+}
+
+async function runAuthOidc(input: {
+	values: ReturnType<typeof parseKnown>['values']
+	mcpUrl: string
+	write: (text: string) => void
+	org?: string
+}): Promise<number> {
+	const { authOidc, githubOidcAvailable } = await import('./oidc-exchange.js')
+	const text = (key: 'profile' | 'token-env' | 'token-file' | 'audience') =>
+		typeof input.values[key] === 'string' && input.values[key].trim()
+			? input.values[key].trim()
+			: undefined
+	const profile = text('profile')
+	if (!input.org || !profile) {
+		throw new Error(
+			'Usage: kody auth oidc --org <slug> --profile <name|prf_id> [--token-env <VAR> | --token-file <path>] [--audience <aud>] [--api-url <url>]',
+		)
+	}
+	const tokenEnv = text('token-env')
+	const tokenFile = text('token-file')
+	if (tokenEnv && tokenFile) {
+		throw new Error('Pass --token-env or --token-file, not both.')
+	}
+	const source = tokenEnv
+		? { kind: 'env' as const, name: tokenEnv }
+		: tokenFile
+			? { kind: 'file' as const, path: tokenFile }
+			: githubOidcAvailable()
+				? { kind: 'github-actions' as const }
+				: null
+	if (!source) {
+		throw new Error(
+			'No CI OIDC token found. In GitHub Actions, grant `permissions: id-token: write`. Elsewhere, pass --token-env <VAR> or --token-file <path> with your CI OIDC token.',
+		)
+	}
+	const audience = text('audience')
+	const { result } = await authOidc({
+		org: input.org,
+		profile,
+		source,
+		apiUrl: apiUrlFrom({
+			apiUrl:
+				typeof input.values['api-url'] === 'string'
+					? input.values['api-url']
+					: undefined,
+		}),
+		mcpUrl: input.mcpUrl,
+		...(audience ? { audience } : {}),
+	})
+	if (input.values.json === true) {
+		input.write(
+			`${JSON.stringify({
+				profile: result.profile,
+				org: result.org,
+				token_id: result.tokenId,
+				scopes: result.scopes,
+				expires_at: new Date(result.expiresAt).toISOString(),
+				reexchange: source.kind === 'github-actions' ? 'automatic' : 'manual',
+			})}\n`,
+		)
+		return 0
+	}
+	input.write(
+		[
+			`Exchanged a CI OIDC token for profile ${result.profile.name} (${result.profile.id}) in ${result.org.slug}.`,
+			'Saved as the CLI credential for this org. Later commands use it.',
+			`token id: ${result.tokenId}`,
+			`scopes: ${result.scopes.join(', ') || '(none)'}`,
+			`expires: ${new Date(result.expiresAt).toISOString()}`,
+			source.kind === 'github-actions'
+				? 'When it expires, the CLI requests a fresh GitHub ID token and exchanges again.'
+				: 'When it expires, run `kody auth oidc` again with a fresh CI OIDC token.',
+			'',
+		].join('\n'),
+	)
+	return 0
 }
 
 async function runAuthSetupGit(input: {

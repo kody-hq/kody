@@ -36,6 +36,16 @@ export type StoredCredentials = {
 	apiUrl?: string
 	/** Token org binding (`user` covers any org the user belongs to via `?org=`). */
 	orgBinding?: 'org' | 'user'
+	/** Saved by `kody auth oidc`: how to exchange again when the token expires. */
+	oidc?: StoredOidcExchange
+}
+
+/** A CI OIDC exchange the CLI can repeat instead of using a refresh token. */
+export type StoredOidcExchange = {
+	profile: string
+	apiUrl: string
+	/** `github-actions` re-requests a GitHub ID token; `manual` cannot. */
+	source: 'github-actions' | 'manual'
 }
 
 /** On-disk / keychain envelope for one or more org logins (same MCP origin). */
@@ -69,6 +79,7 @@ type OrgCredentialRecord = {
 	expiresAt?: number
 	scope?: string
 	orgBinding?: 'org' | 'user'
+	oidc?: StoredOidcExchange
 }
 
 export type SecretBackend = {
@@ -241,6 +252,7 @@ function recordToCredentials(
 		...(record.orgBinding !== undefined
 			? { orgBinding: record.orgBinding }
 			: {}),
+		...(record.oidc !== undefined ? { oidc: record.oidc } : {}),
 	})
 }
 
@@ -267,6 +279,7 @@ function credentialsToRecord(
 		...(credentials.orgBinding !== undefined
 			? { orgBinding: credentials.orgBinding }
 			: {}),
+		...(credentials.oidc !== undefined ? { oidc: credentials.oidc } : {}),
 	}
 }
 
@@ -306,7 +319,19 @@ function parseOrgRecord(value: unknown): OrgCredentialRecord | null {
 		...(value.orgBinding === 'user' || value.orgBinding === 'org'
 			? { orgBinding: value.orgBinding }
 			: {}),
+		...(parseOidcExchange(value.oidc)
+			? { oidc: parseOidcExchange(value.oidc)! }
+			: {}),
 	}
+}
+
+function parseOidcExchange(value: unknown): StoredOidcExchange | null {
+	if (!isRecord(value)) return null
+	if (typeof value.profile !== 'string' || !value.profile) return null
+	if (typeof value.apiUrl !== 'string' || !value.apiUrl) return null
+	if (value.source !== 'github-actions' && value.source !== 'manual')
+		return null
+	return { profile: value.profile, apiUrl: value.apiUrl, source: value.source }
 }
 
 /** Parse v1 single-org or v2 multi-org JSON from the credential backend. */
