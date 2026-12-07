@@ -1,9 +1,11 @@
 /** @jsxImportSource @emotion/react */
+import { useId, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { loadMcpServerUsagePackages } from '#start/server/account-collections'
 import { createPageQuery } from '../page-query.ts'
 import { useMatchedPageScope } from '../use-matched-page-scope.ts'
 import { Button } from '../components/button.tsx'
+import { renderIcon } from '../components/icon.tsx'
 import {
 	McpServerOAuthClientSection,
 	type McpServerOAuthClientInput,
@@ -251,6 +253,61 @@ export type McpServerDetailProps = {
 	onOAuthClientRemove: () => void
 }
 
+function McpServerDiscoveredTools({ tools }: { tools: Array<string> }) {
+	const [expanded, setExpanded] = useState(false)
+	const id = useId()
+	const headingId = `${id}-heading`
+	const listId = `${id}-tools`
+	return (
+		<section aria-labelledby={headingId} css={mcpDetailSectionCss}>
+			<h3 id={headingId} css={sectionTitleCss}>
+				<Button
+					type="button"
+					variant="ghost"
+					aria-expanded={expanded}
+					aria-controls={listId}
+					onClick={() => setExpanded((value) => !value)}
+				>
+					Discovered tools ({tools.length})
+					{renderIcon(expanded ? 'chevron-up' : 'chevron-down')}
+				</Button>
+			</h3>
+			<div id={listId} hidden={!expanded}>
+				{expanded ? (
+					<ul
+						css={{
+							margin: 0,
+							padding: 0,
+							listStyle: 'none',
+							display: 'flex',
+							flexWrap: 'wrap',
+							gap: spacing.xs,
+							minWidth: 0,
+						}}
+					>
+						{tools.map((tool) => (
+							<li key={tool} css={{ minWidth: 0, maxWidth: '100%' }}>
+								<code
+									css={{
+										...mcpCodeCss,
+										display: 'block',
+										padding: `${spacing.xs} ${spacing.sm}`,
+										borderRadius: radius.sm,
+										border: `1px solid ${colors.borderSubtle}`,
+										backgroundColor: colors.background,
+									}}
+								>
+									{tool}
+								</code>
+							</li>
+						))}
+					</ul>
+				) : null}
+			</div>
+		</section>
+	)
+}
+
 export function renderMcpServerDetail(props: McpServerDetailProps) {
 	const {
 		server,
@@ -410,42 +467,7 @@ export function renderMcpServerDetail(props: McpServerDetailProps) {
 			</div>
 
 			{server.connected && server.tools.length > 0 ? (
-				<section
-					aria-labelledby={`mcp-server-tools-${server.id}`}
-					css={mcpDetailSectionCss}
-				>
-					<h3 id={`mcp-server-tools-${server.id}`} css={sectionTitleCss}>
-						Discovered tools
-					</h3>
-					<ul
-						css={{
-							margin: 0,
-							padding: 0,
-							listStyle: 'none',
-							display: 'flex',
-							flexWrap: 'wrap',
-							gap: spacing.xs,
-							minWidth: 0,
-						}}
-					>
-						{server.tools.map((tool) => (
-							<li key={tool} css={{ minWidth: 0, maxWidth: '100%' }}>
-								<code
-									css={{
-										...mcpCodeCss,
-										display: 'block',
-										padding: `${spacing.xs} ${spacing.sm}`,
-										borderRadius: radius.sm,
-										border: `1px solid ${colors.borderSubtle}`,
-										backgroundColor: colors.background,
-									}}
-								>
-									{tool}
-								</code>
-							</li>
-						))}
-					</ul>
-				</section>
+				<McpServerDiscoveredTools key={server.id} tools={server.tools} />
 			) : null}
 
 			<McpServerUsageForm
