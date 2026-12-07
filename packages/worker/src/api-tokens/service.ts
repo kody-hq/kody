@@ -948,8 +948,8 @@ export function apiTokenIdleTtlDescription() {
 		`(up to ${apiTokenPolicy.maxMaxLifetimeSeconds}). Each successful ` +
 		`request slides expires_at forward, never past max_expires_at. ` +
 		`At most ${apiTokenPolicy.maxActiveTokensPerUser} active tokens per ` +
-		`account; a new mint reclaims the active token(s) with the least ` +
-		`remaining life (sooner of idle deadline and absolute expiry), never ` +
-		`the caller's own token.`
+		`account in each token pool. A mint at the cap may reclaim the least ` +
+		`recently active tokens only after more than 24 hours of inactivity, ` +
+		`never the caller's own token. If too few qualify, the mint is refused.`
 	)
 }
