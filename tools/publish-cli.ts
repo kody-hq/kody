@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { devRuntimeContractTag } from '../packages/cli/src/dev/runtime-contract.ts'
+import { bundleDevRuntimeEntry } from '../packages/dev-runtime/scripts/build.ts'
 import { collectCliBundleInputs } from './cli-bundle-inputs.ts'
 import { hasChangedPackageContents } from './npm-release-content.ts'
 import { waitForNpmPackage } from './npm-release-readiness.ts'
@@ -435,11 +436,23 @@ function lockOrBuildInput(path: string) {
 	)
 }
 
-function runtimeInput(path: string) {
+export async function collectDevRuntimeEntryInputs() {
+	const { metafile } = await bundleDevRuntimeEntry(false)
+	return new Set(
+		Object.keys(metafile.inputs).filter(
+			(path) => !path.startsWith('../') && !path.includes('node_modules/'),
+		),
+	)
+}
+
+export function runtimeInput(path: string, entryInputs: ReadonlySet<string>) {
 	return (
+		entryInputs.has(path) ||
 		lockOrBuildInput(path) ||
 		path === 'vite.config.ts' ||
 		path === 'tools/local-d1-persist.ts' ||
+		path === 'tools/local-dev-migrations.ts' ||
+		path === 'tools/write-generated-config.ts' ||
 		path === 'tools/build-worker-bundler-modules.ts' ||
 		path === 'tools/build-guide-catalog-modules.ts' ||
 		path === 'tools/node-runtime.ts' ||
@@ -545,6 +558,10 @@ async function main() {
 		git(['rev-parse', base.ref]) === head
 			? new Set<string>()
 			: await collectCliBundleInputs()
+	const runtimeInputs =
+		git(['rev-parse', runtimeRef]) === head
+			? new Set<string>()
+			: await collectDevRuntimeEntryInputs()
 	const [runtime, cli] = await Promise.all([
 		decideRelease({
 			name: devRuntimePackageName,
@@ -556,7 +573,7 @@ async function main() {
 				commits: commitsSince(
 					runtimeRef,
 					(path) => path.startsWith('packages/dev-runtime/'),
-					runtimeInput,
+					(path) => runtimeInput(path, runtimeInputs),
 				),
 			},
 		}),

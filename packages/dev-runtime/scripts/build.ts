@@ -20,6 +20,7 @@ import {
 import { join, relative, resolve } from 'node:path'
 import { build } from 'esbuild'
 import { parseJsonc } from '../../../tools/ci/resource-utils.ts'
+import { isExecutedDirectly } from '../../../tools/node-runtime.ts'
 import {
 	createLocalWorkerConfig,
 	droppedBindingKeys,
@@ -207,10 +208,13 @@ function copyMigrations() {
 	}
 }
 
-async function bundleEntry() {
-	await build({
+export async function bundleDevRuntimeEntry(write = true) {
+	return build({
 		entryPoints: [join(packageRoot, 'src/index.ts')],
+		absWorkingDir: repoRoot,
 		outfile: join(distDir, 'index.js'),
+		write,
+		metafile: true,
 		bundle: true,
 		platform: 'node',
 		format: 'esm',
@@ -246,7 +250,7 @@ async function main() {
 	}
 	buildMockCloudflare()
 	copyMigrations()
-	await bundleEntry()
+	await bundleDevRuntimeEntry()
 	writeJson(join(distDir, 'manifest.json'), {
 		sourceSha: gitSha(),
 		workers: ['origin', ...Object.keys(siblingWorkers)],
@@ -257,4 +261,4 @@ async function main() {
 	)
 }
 
-await main()
+if (isExecutedDirectly(import.meta.url)) await main()

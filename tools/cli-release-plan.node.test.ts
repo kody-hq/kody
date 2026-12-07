@@ -11,7 +11,42 @@ import {
 	planCliRelease,
 	type ReleaseCommit,
 } from './cli-release-plan.ts'
-import { releasePackages } from './publish-cli.ts'
+import {
+	collectDevRuntimeEntryInputs,
+	releasePackages,
+	runtimeInput,
+} from './publish-cli.ts'
+
+test('the runtime planner and workflow include the shipped entry graph and build helpers', async () => {
+	const inputs = await collectDevRuntimeEntryInputs()
+	const workflow = readFileSync(
+		new URL('../.github/workflows/publish-cli.yml', import.meta.url),
+		'utf8',
+	)
+	const globs = [...workflow.matchAll(/^ {6}- '([^']+)'$/gm)].map(
+		([, glob]) => glob!,
+	)
+	for (const path of [
+		'tools/seed-sql.ts',
+		'tools/mock-artifacts-git-server.ts',
+		'tools/preview-seed-flag-allowlist.ts',
+	]) {
+		expect(inputs.has(path)).toBe(true)
+		expect(runtimeInput(path, inputs)).toBe(true)
+	}
+	for (const path of [
+		'tools/local-dev-migrations.ts',
+		'tools/write-generated-config.ts',
+	]) {
+		expect(runtimeInput(path, inputs)).toBe(true)
+		expect(globs).toContain(path)
+	}
+	expect(
+		[...inputs].filter(
+			(path) => !globs.some((glob) => posix.matchesGlob(path, glob)),
+		),
+	).toEqual([])
+})
 
 test('the release workflow watches the shipped CLI and publish builder inputs', async () => {
 	const workflow = readFileSync(
