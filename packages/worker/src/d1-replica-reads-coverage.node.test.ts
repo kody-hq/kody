@@ -10,6 +10,7 @@ import {
 	writeD1OnViewIfChanged,
 	type D1ReplicaRequestClass,
 } from '#worker/d1-replica-reads.ts'
+import { refreshPackageMergeRequestHead } from '#worker/package-capabilities/merge-requests-repo.ts'
 import { runWithRequestContext } from '#worker/request-context.ts'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import { fakeReplicatedD1 } from '#worker/test-support/replicated-d1.ts'
@@ -73,18 +74,18 @@ const reads = (served: Array<string>) =>
 const readOnlyTool = (env: Env) => async () => new Response(await readRole(env))
 
 test.each([
-	{ member: true, statements: ['replica:SELECT role'] },
+	{ branchHead: 'stored-head', statements: ['replica:SELECT role'] },
 	{
-		member: false,
+		branchHead: 'moved-head',
 		statements: [
 			'replica:SELECT role',
 			'primary:SELECT role',
-			'primary:UPDATE revoke',
+			expect.stringMatching(/^primary:UPDATE package_merge_requests/),
 		],
 	},
 ])(
-	'a GET syncs on primary only when the row changes (member: $member)',
-	async ({ member, statements }) => {
+	'a GET syncs the merge-request head on primary only when it moves ($branchHead)',
+	async ({ branchHead, statements }) => {
 		const { env, served } = await setup()
 		consoleWarn.mockImplementation(() => {})
 		const request = new Request('https://kody.codes/_serverFn/sync')
@@ -92,16 +93,23 @@ test.each([
 			beginD1ReplicaReads(request, env, 'server-function')
 			allowReplicaReads(request)
 			return renderWithReplicaReads(request, async () => {
-				const current = (await readRole(env)) === 'true'
-				await writeD1OnViewIfChanged(current, member, () =>
-					env.APP_DB.prepare('UPDATE revoke').run(),
+				await readRole(env)
+				await writeD1OnViewIfChanged('stored-head', branchHead, (headCommit) =>
+					refreshPackageMergeRequestHead(env.APP_DB, {
+						id: 'request',
+						packageId: 'package',
+						ownerUserId: 'owner',
+						headCommit,
+					}),
 				)
 				return new Response('ok')
 			})
 		})
 		expect(response.status).toBe(200)
 		expect(served).toEqual(statements)
-		expect(consoleWarn).toHaveBeenCalledTimes(member ? 0 : 1)
+		expect(consoleWarn).toHaveBeenCalledTimes(
+			branchHead === 'stored-head' ? 0 : 1,
+		)
 	},
 )
 

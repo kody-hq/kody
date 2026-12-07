@@ -2,7 +2,6 @@
  * Invite links a signed-in person opened but has not accepted or declined.
  * They wait on the person's Organizations page next to addressed invites.
  */
-import { writeD1OnViewIfChanged } from '#worker/d1-replica-reads.ts'
 import { andActiveOrgSql } from '#worker/soft-delete/live-sql.ts'
 import { inviteLinkCreatorStillValid } from './invite-link-redeem.ts'
 import {
@@ -45,23 +44,6 @@ export async function clearInviteLinkPending(input: {
 		.bind(input.linkId, input.userId)
 		.run()
 	return (result.meta?.changes ?? 0) > 0
-}
-
-export async function syncInviteLinkPending(input: {
-	db: D1Database
-	linkId: string
-	userId: string
-	pending: boolean
-}) {
-	const existing = await input.db
-		.prepare(
-			`SELECT 1 FROM org_invite_link_pending WHERE link_id = ? AND user_id = ?`,
-		)
-		.bind(input.linkId, input.userId)
-		.first()
-	await writeD1OnViewIfChanged(Boolean(existing), input.pending, (pending) =>
-		pending ? recordInviteLinkPending(input) : clearInviteLinkPending(input),
-	)
 }
 
 /** The link behind one of this person's pending rows, or null. */
