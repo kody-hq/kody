@@ -362,12 +362,6 @@ async function pruneInactiveApiTokens(input: {
 
 type ApiTokenPool = 'person' | 'profile'
 
-function apiTokenPoolSql(pool: ApiTokenPool) {
-	return pool === 'profile'
-		? ' AND profile_id IS NOT NULL'
-		: ' AND profile_id IS NULL'
-}
-
 function apiTokenPoolCap(pool: ApiTokenPool) {
 	return pool === 'profile'
 		? apiTokenPolicy.maxActiveProfileTokensPerUser
@@ -384,11 +378,11 @@ async function countActiveApiTokens(input: {
 		.prepare(
 			`SELECT COUNT(*) AS count
 			FROM api_tokens
-			WHERE user_id = ?
-				AND revoked_at IS NULL
-				AND expires_at > ?${apiTokenPoolSql(input.pool)}${andLiveDeletedAtSql()}`,
+			WHERE ${activeTokenSql(input.pool)}${andLiveDeletedAtSql()}`,
 		)
-		.bind(input.userId, input.now.toISOString())
+		.bind(
+			...activeTokenBindings(input.pool, input.userId, input.now.toISOString()),
+		)
 		.first<{ count: number }>()
 	return Number(row?.count ?? 0)
 }
@@ -404,8 +398,26 @@ export class PersonalApiTokenCapError extends McpCallerError {
 const lastTokenActivitySql =
 	'MAX(COALESCE(last_used_at, created_at), COALESCE(rotated_at, created_at))'
 
-const activeTokenSql = (pool: ApiTokenPool) =>
-	`user_id = ? AND revoked_at IS NULL AND expires_at > ?${apiTokenPoolSql(pool)}`
+function activeTokenSql(pool: ApiTokenPool) {
+	const active = 'user_id = ? AND revoked_at IS NULL AND expires_at > ?'
+	if (pool === 'person') return `${active} AND profile_id IS NULL`
+	return `${active} AND profile_id IS NOT NULL AND EXISTS (
+		WITH RECURSIVE chain(id, parent_profile_id, expires_at) AS (
+			SELECT id, parent_profile_id, expires_at FROM profiles
+			WHERE id = api_tokens.profile_id AND org_id = api_tokens.org_id AND revoked_at IS NULL
+			UNION
+			SELECT p.id, p.parent_profile_id, p.expires_at
+			FROM profiles p JOIN chain ON p.id = chain.parent_profile_id
+			WHERE p.org_id = api_tokens.org_id AND p.revoked_at IS NULL
+		)
+		SELECT 1 FROM chain WHERE parent_profile_id IS NULL
+			AND NOT EXISTS (SELECT 1 FROM chain WHERE expires_at <= ?)
+	)`
+}
+
+function activeTokenBindings(pool: ApiTokenPool, userId: string, now: string) {
+	return pool === 'profile' ? [userId, now, now] : [userId, now]
+}
 
 async function mintByReclaimingIdleTokens(input: {
 	db: D1Database
@@ -437,7 +449,12 @@ async function mintByReclaimingIdleTokens(input: {
 			ORDER BY ${lastTokenActivitySql}, id
 			LIMIT ?`,
 		)
-		.bind(userId, nowIso, cutoff, input.excludeTokenId ?? '', needed)
+		.bind(
+			...activeTokenBindings(pool, userId, nowIso),
+			cutoff,
+			input.excludeTokenId ?? '',
+			needed,
+		)
 		.all<{ id: string; org_id: string }>()
 	if (victims.length !== needed) return false
 	if (!input.auditDb) throw new Error('Missing AUDIT_DB for API token reclaim.')
@@ -666,13 +683,11 @@ export async function mintApiToken(input: {
 				record.created_at,
 				record.updated_at,
 				record.profile_id,
-				input.userId,
-				nowIso,
+				...activeTokenBindings(pool, input.userId, nowIso),
 				apiTokenPoolCap(pool) + (reclaim ? reclaim.ids.length - 1 : 0),
 				...(reclaim
 					? [
-							input.userId,
-							nowIso,
+							...activeTokenBindings(pool, input.userId, nowIso),
 							JSON.stringify(reclaim.ids),
 							reclaim.cutoff,
 							reclaim.ids.length,
