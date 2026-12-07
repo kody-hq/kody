@@ -63,16 +63,19 @@ test('bootstrap at the personal cap refuses to revoke recent tokens and reuses a
 		.bootstrap_code
 	await expect(
 		redeemCliCredentialBootstrap({ db, code: initial, now: at(1) }),
-	).rejects.toThrow(/500 active API token cap.*Revoke an old token/u)
+	).rejects.toThrow(
+		/500 active API token cap.*Revoke an old token in Account > API tokens or with kody api tokenRevoke --params '\{"token_id":"<id>"\}'/u,
+	)
 	expect(await listApiTokens({ db, userId, now: at(1) })).toHaveLength(500)
 	sqlite
 		.prepare('UPDATE api_tokens SET expires_at = ? WHERE name = ?')
 		.run(start.toISOString(), 'fixture-0')
-	const fresh = (await mintCliCredentialBootstrap({ db, userId, now: at(2) }))
-		.bootstrap_code
 	await expect(
-		redeemCliCredentialBootstrap({ db, code: fresh, now: at(3) }),
+		redeemCliCredentialBootstrap({ db, code: initial, now: at(3) }),
 	).resolves.toMatchObject({ token: { status: 'active' } })
+	await expect(
+		redeemCliCredentialBootstrap({ db, code: initial, now: at(4) }),
+	).rejects.toThrow('CLI bootstrap code was already redeemed.')
 	expect(await listApiTokens({ db, userId, now: at(3) })).toHaveLength(500)
 	expect(
 		sqlite
@@ -81,6 +84,29 @@ test('bootstrap at the personal cap refuses to revoke recent tokens and reuses a
 			)
 			.get(),
 	).toEqual({ count: 0 })
+})
+
+test('concurrent redemption of one bootstrap code mints exactly one token', async () => {
+	const { db } = createDb()
+	const { bootstrap_code: code } = await mintCliCredentialBootstrap({
+		db,
+		userId,
+		now: start,
+	})
+	const results = await Promise.allSettled([
+		redeemCliCredentialBootstrap({ db, code, now: at(1) }),
+		redeemCliCredentialBootstrap({ db, code, now: at(1) }),
+	])
+	expect(
+		results.filter((result) => result.status === 'fulfilled'),
+	).toHaveLength(1)
+	expect(results).toContainEqual({
+		status: 'rejected',
+		reason: expect.objectContaining({
+			message: 'CLI bootstrap code was already redeemed.',
+		}),
+	})
+	expect(await listApiTokens({ db, userId, now: at(1) })).toHaveLength(1)
 })
 
 test('bootstrap mint defaults to the kody login scopes and lifetime', async () => {

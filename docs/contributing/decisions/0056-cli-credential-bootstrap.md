@@ -107,7 +107,9 @@ more than 24 hours and records the reason in the org audit log. Use, creation,
 and rotation protect a token for 24 hours. If no token qualifies, the caller
 must revoke a token before retrying. The insert checks the cap again so
 concurrent mints cannot exceed it. HTTP bootstrap redeem runs under the account
-write lease. The separate profile pool is unchanged.
+write lease. A cap refusal does not consume the bootstrap code. The code is
+consumed atomically with a successful mint. The separate 500-token profile pool
+follows the same 24-hour activity protection and audited reclaim policy.
 
 This policy applies to **every** mint (`tokenCreate`, bootstrap redeem, and any
 other `mintApiToken` caller). It does not special-case by token name or

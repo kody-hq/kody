@@ -390,7 +390,7 @@ async function countActiveApiTokens(input: {
 export class PersonalApiTokenCapError extends McpCallerError {
 	constructor() {
 		super(
-			`This account has reached the ${apiTokenPolicy.maxActiveTokensPerUser} active API token cap. Not enough tokens idle for more than 24 hours can be reclaimed. Revoke an old token in Account > API tokens or with kody api tokenRevoke, then request a fresh bootstrap code or retry minting.`,
+			`This account has reached the ${apiTokenPolicy.maxActiveTokensPerUser} active API token cap. Not enough tokens idle for more than 24 hours can be reclaimed. Revoke an old token in Account > API tokens or with kody api tokenRevoke --params '{"token_id":"<id>"}', then retry.`,
 		)
 	}
 }
@@ -427,10 +427,13 @@ async function mintByReclaimingIdleTokens(input: {
 	now: Date
 	newTokenId: string
 	excludeTokenId?: string
-	insert: (reclaim: {
-		ids: Array<string>
-		cutoff: string
-	}) => D1PreparedStatement
+	persist: (
+		reclaim: {
+			ids: Array<string>
+			cutoff: string
+		},
+		statements: Array<D1PreparedStatement>,
+	) => Promise<boolean>
 }) {
 	const { db, userId, now, pool } = input
 	const nowIso = now.toISOString()
@@ -440,7 +443,7 @@ async function mintByReclaimingIdleTokens(input: {
 	).toISOString()
 	const cap = apiTokenPoolCap(pool)
 	const needed = (await countActiveApiTokens(input)) - cap + 1
-	if (needed <= 0) return false
+	if (needed <= 0) return 'unavailable'
 	const { results: victims } = await db
 		.prepare(
 			`SELECT id, org_id FROM api_tokens
@@ -456,7 +459,7 @@ async function mintByReclaimingIdleTokens(input: {
 			needed,
 		)
 		.all<{ id: string; org_id: string }>()
-	if (victims.length !== needed) return false
+	if (victims.length !== needed) return 'unavailable'
 	if (!input.auditDb) throw new Error('Missing AUDIT_DB for API token reclaim.')
 	const writer = {
 		appDb: db,
@@ -483,9 +486,9 @@ async function mintByReclaimingIdleTokens(input: {
 			},
 		}),
 	)
-	const [inserted] = await db.batch([
-		input.insert({ ids: victims.map(({ id }) => id), cutoff }),
-		...victims.flatMap((victim, index) => [
+	const inserted = await input.persist(
+		{ ids: victims.map(({ id }) => id), cutoff },
+		victims.flatMap((victim, index) => [
 			db
 				.prepare(
 					`UPDATE api_tokens SET revoked_at = ?, updated_at = ?
@@ -497,12 +500,12 @@ async function mintByReclaimingIdleTokens(input: {
 				onlyIfChanged: true,
 			}),
 		]),
-	])
-	if (!inserted?.meta.changes) return false
+	)
+	if (!inserted) return 'retry'
 	for (const plan of auditPlans) {
 		await commitOrgAuditOutbox(writer, plan)
 	}
-	return true
+	return 'minted'
 }
 
 /**
@@ -519,6 +522,7 @@ export type ApiTokenMintParent = {
 
 export async function mintApiToken(input: {
 	db: D1Database
+	bootstrapCodeId?: string
 	auditDb?: D1Database
 	userId: string
 	/**
@@ -622,6 +626,8 @@ export async function mintApiToken(input: {
 	const tokenId = generateApiTokenId()
 	const secret = generateApiTokenSecret()
 	const nowIso = now.toISOString()
+	const bootstrapAvailableSql =
+		'SELECT 1 FROM cli_credential_bootstrap_codes WHERE id = ? AND consumed_at IS NULL AND expires_at > ?'
 	const record: ApiTokenRecord = {
 		id: tokenId,
 		user_id: input.userId,
@@ -666,7 +672,8 @@ export async function mintApiToken(input: {
 					? `AND (SELECT COUNT(*) FROM api_tokens WHERE ${activeTokenSql(pool)}${andLiveDeletedAtSql()}
 						AND id IN (SELECT value FROM json_each(?)) AND ${lastTokenActivitySql} < ?) = ?`
 					: ''
-			}`,
+			}
+			${input.bootstrapCodeId ? `AND EXISTS (${bootstrapAvailableSql})` : ''}`,
 			)
 			.bind(
 				record.id,
@@ -693,19 +700,53 @@ export async function mintApiToken(input: {
 							reclaim.ids.length,
 						]
 					: []),
+				...(input.bootstrapCodeId ? [input.bootstrapCodeId, nowIso] : []),
 			)
-	const inserted = await insert().run()
-	if (
-		!inserted.meta.changes &&
-		!(await mintByReclaimingIdleTokens({
+	const persist = async (
+		reclaim?: { ids: Array<string>; cutoff: string },
+		statements: Array<D1PreparedStatement> = [],
+	) => {
+		const mint = insert(reclaim)
+		if (!input.bootstrapCodeId && !reclaim)
+			return Boolean((await mint.run()).meta.changes)
+		const [inserted] = await input.db.batch([
+			mint,
+			...(input.bootstrapCodeId
+				? [
+						input.db
+							.prepare(
+								`UPDATE cli_credential_bootstrap_codes SET consumed_at = ?
+					 WHERE id = ? AND changes() = 1`,
+							)
+							.bind(nowIso, input.bootstrapCodeId),
+					]
+				: []),
+			...statements,
+		])
+		return Boolean(inserted?.meta.changes)
+	}
+	let inserted = await persist()
+	for (let attempts = 0; !inserted && attempts < 2; attempts++) {
+		const result = await mintByReclaimingIdleTokens({
 			...input,
 			now,
 			pool,
 			newTokenId: tokenId,
-			insert,
-		})) &&
-		!(await insert().run()).meta.changes
-	) {
+			persist,
+		})
+		inserted = result === 'minted' || (await persist())
+		if (result === 'unavailable') break
+	}
+	if (!inserted) {
+		if (
+			input.bootstrapCodeId &&
+			!(await input.db
+				.prepare(bootstrapAvailableSql)
+				.bind(input.bootstrapCodeId, nowIso)
+				.first())
+		) {
+			throw new McpCallerError('CLI bootstrap code was already redeemed.')
+		}
 		if (pool === 'person') throw new PersonalApiTokenCapError()
 		throw new McpCallerError(
 			`This account has reached the ${apiTokenPoolCap(pool)} active profile token cap. Not enough tokens idle for more than 24 hours can be reclaimed. Revoke an old profile token before minting another.`,
@@ -932,16 +973,24 @@ export function slideApiTokenExpiry(
 export async function touchApiToken(input: {
 	db: D1Database
 	record: ApiTokenRecord
+	now?: Date
 }) {
 	const usedAt = input.record.last_used_at ?? new Date().toISOString()
 	const result = await input.db
 		.prepare(
 			`UPDATE api_tokens
 			SET expires_at = ?, last_used_at = ?
-			WHERE id = ? AND revoked_at IS NULL AND expires_at > ?
+			WHERE id = ? AND revoked_at IS NULL
+				AND expires_at > COALESCE(?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 				AND (last_used_at IS NULL OR last_used_at < ?)${andLiveDeletedAtSql()}`,
 		)
-		.bind(input.record.expires_at, usedAt, input.record.id, usedAt, usedAt)
+		.bind(
+			input.record.expires_at,
+			usedAt,
+			input.record.id,
+			input.now?.toISOString() ?? null,
+			usedAt,
+		)
 		.run()
 	return (result.meta.changes ?? 0) > 0
 }

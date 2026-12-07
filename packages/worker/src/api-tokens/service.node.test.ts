@@ -1,6 +1,6 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import {
 	parseApiToken,
 	redactApiTokens,
@@ -189,7 +189,7 @@ test('use slides expiry forward, debounced, and never past the absolute expiry',
 		(await getApiTokenRecord({ db, userId, tokenId: minted.id }))!
 	const touch = async (seconds: number) => {
 		const slid = slideApiTokenExpiry(await load(), at(seconds))
-		return slid ? touchApiToken({ db, record: slid }) : false
+		return slid ? touchApiToken({ db, record: slid, now: at(seconds) }) : false
 	}
 
 	expect(await touch(200)).toBe(true)
@@ -203,6 +203,32 @@ test('use slides expiry forward, debounced, and never past the absolute expiry',
 	expect(
 		await authenticateApiToken({ db, token: minted.token, now: at(601) }),
 	).toMatchObject({ ok: false, reason: 'expired' })
+})
+
+test('a deferred touch cannot revive an expired token', async () => {
+	const { db } = createDb()
+	const minted = await mintApiToken({
+		db,
+		userId,
+		name: 'deferred',
+		scopes: ['org:read'],
+		idleTtlSeconds: 300,
+		maxLifetimeSeconds: 600,
+		createdVia: 'api',
+		now: start,
+	})
+	const record = (await getApiTokenRecord({ db, userId, tokenId: minted.id }))!
+	const slid = slideApiTokenExpiry(record, at(200))!
+	expect(slid.expires_at).toBe(at(500).toISOString())
+	await expect(touchApiToken({ db, record: slid, now: at(301) })).resolves.toBe(
+		false,
+	)
+	await expect(
+		getApiTokenRecord({ db, userId, tokenId: minted.id }),
+	).resolves.toMatchObject({
+		expires_at: at(300).toISOString(),
+		last_used_at: null,
+	})
 })
 
 test('a token used at its minimum idle TTL keeps at least three quarters of it', async () => {
@@ -221,7 +247,7 @@ test('a token used at its minimum idle TTL keeps at least three quarters of it',
 	for (let seconds = 5; seconds <= 600; seconds += 5) {
 		const slid = slideApiTokenExpiry(record, at(seconds))
 		if (slid) {
-			await touchApiToken({ db, record: slid })
+			await touchApiToken({ db, record: slid, now: at(seconds) })
 			record = slid
 		}
 		expect(
@@ -404,6 +430,47 @@ test('at the personal cap, mint reclaims the least recently active token and aud
 			}),
 		},
 	])
+})
+
+test('a mint that loses a reclaim race reselects the next idle token', async () => {
+	const { db } = createDb()
+	const { db: auditDb, sqlite: auditSqlite } = createAuditDb()
+	const base = {
+		db,
+		auditDb,
+		userId,
+		scopes: ['org:read'],
+		createdVia: 'api' as const,
+		...apiTokenLifetimeAliases.long,
+	}
+	const oldest = await mintApiToken({ ...base, name: 'oldest', now: start })
+	const nextOldest = await mintApiToken({
+		...base,
+		name: 'next-oldest',
+		now: at(1),
+	})
+	const now = at(86_402)
+	for (let i = 2; i < apiTokenPolicy.maxActiveTokensPerUser; i++) {
+		await mintApiToken({ ...base, name: `recent-${i}`, now })
+	}
+	const batch = db.batch.bind(db)
+	const race = vi
+		.spyOn(db, 'batch')
+		.mockImplementationOnce(async (statements) => {
+			await mintApiToken({ ...base, name: 'competing-mint', now })
+			return batch(statements)
+		})
+	try {
+		await expect(
+			mintApiToken({ ...base, name: 'retrying-mint', now }),
+		).resolves.toMatchObject({ status: 'active' })
+	} finally {
+		race.mockRestore()
+	}
+	expect(await listApiTokens({ db, userId, now })).toHaveLength(500)
+	expect(
+		auditSqlite.prepare('SELECT resource_id FROM org_audit_events').all(),
+	).toEqual([{ resource_id: oldest.id }, { resource_id: nextOldest.id }])
 })
 
 test('a full profile pool refuses minting rather than reclaim a recently used token', async () => {
