@@ -105,8 +105,7 @@ export function cliPathAffectsPublishedPackage(
 	return (
 		path.startsWith('packages/cli/') &&
 		!path.startsWith('packages/cli/test/') &&
-		path !== 'packages/cli/README.md' &&
-		path !== 'packages/cli/src/generated/openapi-routes.ts'
+		path !== 'packages/cli/README.md'
 	)
 }
 
@@ -114,15 +113,12 @@ export function cliPathAffectsPublishedPackage(
  * Publish when a commit touches the CLI (`feat` → minor; `fix` / `perf` /
  * `revert` → patch; `docs` / `chore` / `ci` / `test` / `build` / `style` /
  * `refactor` → patch per #3975; a subject without a conventional prefix →
- * patch per #4363), or when the generated route table changed (spec/shared
- * input) even if those commits are not `feat`/`fix`. Commits that do not
- * touch published CLI paths (and do not change the generated client) do
- * not publish. Indirect inputs can only request a patch; the package content
+ * patch per #4363). Commits that do not touch published CLI paths do not
+ * publish. Indirect inputs can only request a patch; the package content
  * comparison decides whether they actually ship.
  */
 export function planCliRelease(input: {
 	currentVersion: string
-	generatedClientChanged: boolean
 	commits: Array<ReleaseCommit>
 }): { version: string } | null {
 	const bumps: Array<ReleaseBump> = []
@@ -130,10 +126,7 @@ export function planCliRelease(input: {
 		if (commit.touchesCli) bumps.push(bumpForCommit(commit))
 		else if (commit.touchesBundleInputs) bumps.push('patch')
 	}
-	let bump = highestBump(bumps)
-	if (bump === 'none' && input.generatedClientChanged) {
-		bump = 'patch'
-	}
+	const bump = highestBump(bumps)
 	const version = nextVersion(input.currentVersion, bump)
 	return version ? { version } : null
 }

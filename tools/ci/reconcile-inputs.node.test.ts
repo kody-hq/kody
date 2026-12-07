@@ -78,6 +78,48 @@ test('a rejected reconcile-state push reports Git stderr and preserves the remot
 	}
 })
 
+test('a reconcile-state push that errors after origin stored the ref succeeds', async () => {
+	const cwd = await mkdtemp(join(tmpdir(), 'reconcile-state-stored-'))
+	try {
+		const remote = join(cwd, 'remote.git')
+		const ref = 'refs/heads/deploy-state/reconcile-origin'
+		const git = (...args: Array<string>) =>
+			execFileSync('git', args, { cwd, encoding: 'utf8' })
+		git('init', '--quiet')
+		git('init', '--bare', '--quiet', remote)
+		git('remote', 'add', 'origin', remote)
+		// Store the ref, then fail like a GitHub 5xx answered after the write.
+		await writeFile(
+			join(cwd, '.git', 'hooks', 'pre-push'),
+			'#!/bin/sh\nwhile read local_ref local_sha remote_ref remote_sha; do git push --quiet --no-verify "$2" "$local_sha:$remote_ref"; done\nexit 1\n',
+			{ mode: 0o755 },
+		)
+
+		const result = spawnSync(
+			process.execPath,
+			[
+				'--input-type=module',
+				'--eval',
+				`import { readProductionState, writeProductionState } from ${JSON.stringify(new URL('./reconcile-inputs.ts', import.meta.url).href)}
+				const commit = writeProductionState(readProductionState('origin'), 'current')
+				console.log('commit=' + commit)`,
+			],
+			{ cwd, encoding: 'utf8', env: { ...process.env, LC_ALL: 'C' } },
+		)
+
+		expect({ status: result.status, stderr: result.stderr }).toMatchObject({
+			status: 0,
+		})
+		expect(result.stdout).toContain(
+			'origin already has the new reconcile state',
+		)
+		const commit = /commit=(\w+)/.exec(result.stdout)?.[1]
+		expect(git('--git-dir', remote, 'rev-parse', ref).trim()).toBe(commit)
+	} finally {
+		await rm(cwd, { recursive: true, force: true })
+	}
+})
+
 test.each([
 	{
 		ref: 'refs/heads/deploy-state/reconcile-origin',

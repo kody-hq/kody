@@ -25,7 +25,6 @@ const devRuntimePackageJsonPath = resolve(
 	repoRoot,
 	'packages/dev-runtime/package.json',
 )
-const generatedClientPath = 'packages/cli/src/generated/openapi-routes.ts'
 const pureImportMarker = 'packages/cli/src/oauth-browser.ts'
 
 const releaseTagIdentity = {
@@ -127,22 +126,6 @@ function commitPaths(sha: string) {
 		sha,
 	])
 	return diff.split('\0')
-}
-
-function generatedClientChanged(from: string): boolean {
-	try {
-		const diff = git([
-			'diff',
-			'--name-only',
-			from,
-			'HEAD',
-			'--',
-			generatedClientPath,
-		])
-		return diff.length > 0
-	} catch {
-		return true
-	}
 }
 
 function commitsSince(
@@ -516,7 +499,6 @@ async function decideRelease({
 		}
 		const indirectCliOnly =
 			name === cliPackageName &&
-			!inputs.generatedClientChanged &&
 			!inputs.commits.some(({ touchesCli }) => touchesCli)
 		if (
 			latest?.dist &&
@@ -570,7 +552,6 @@ async function main() {
 			latest: runtimeLatest,
 			head,
 			inputs: {
-				generatedClientChanged: false,
 				commits: commitsSince(
 					runtimeRef,
 					(path) => path.startsWith('packages/dev-runtime/'),
@@ -584,7 +565,6 @@ async function main() {
 			latest: cliLatest,
 			head,
 			inputs: {
-				generatedClientChanged: generatedClientChanged(base.ref),
 				commits: commitsSince(
 					base.ref,
 					(path) => cliPathAffectsPublishedPackage(path),

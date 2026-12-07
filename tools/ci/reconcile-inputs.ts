@@ -152,7 +152,20 @@ export function writeProductionState(
 		'-m',
 		'Record production reconcile state',
 	]).stdout.trim()
-	git(['push', 'origin', `${commit}:${state.ref}`])
+	const push = git(
+		['push', 'origin', `${commit}:${state.ref}`],
+		undefined,
+		true,
+	)
+	if (push.status !== 0) {
+		// GitHub can answer a push with a 5xx after it stored the ref.
+		const remote = git(['ls-remote', 'origin', state.ref], undefined, true)
+		if (remote.status !== 0 || remote.stdout.split('\t')[0] !== commit)
+			throw new Error('Could not update production reconcile state (git push).')
+		console.log(
+			'git push reported an error, but origin already has the new reconcile state.',
+		)
+	}
 	return commit
 }
 

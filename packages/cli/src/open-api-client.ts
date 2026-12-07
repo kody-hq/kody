@@ -18,7 +18,6 @@ import {
 	requestSentStatus,
 	type RequestSentStatus,
 } from './network-error.js'
-import { bakedOpenApiRoutes } from './generated/openapi-routes.js'
 import type { ToolCallResult } from './tool-result.js'
 import { cliApiHeaders } from './client-telemetry.js'
 import { userCacheDir } from './workerd-binary.js'
@@ -468,13 +467,10 @@ export async function loadOpenApiOperations(input: {
 			},
 		})
 	} catch (error) {
-		if (bakedOpenApiRoutes.length > 0) {
-			// Do not cache the baked table: a later call in this process should
-			// retry the network and pick up routes published after this CLI built.
-			return new Map(
-				bakedOpenApiRoutes.map((route) => [route.operationId, route]),
-			)
-		}
+		// Unreachable: reuse the last route map this machine saw, uncached in
+		// memory so the next call retries the network. A cold cache fails here;
+		// the API call it was resolving would hit the same unreachable origin.
+		if (persisted) return persisted.operations
 		throw new OpenApiError(
 			formatUnreachableApiMessage({ origin: url.origin, error }).replace(
 				`Could not reach the Kody API at ${url.origin}`,
@@ -487,6 +483,7 @@ export async function loadOpenApiOperations(input: {
 		openApiRouteCache.set(cacheKey, persisted)
 		return persisted.operations
 	}
+	if (response.status >= 500 && persisted) return persisted.operations
 	const body = await readJson(response)
 	if (!response.ok) {
 		throw new OpenApiError(
