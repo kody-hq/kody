@@ -494,6 +494,16 @@ async function assertMachinePackageAccess(
 	}
 	const named =
 		kind === 'command' || (kind === 'lan' && name !== networkCapabilityName)
+	const bundle = packages?.firstBundleMissingDependencyIds
+	if (allowed.length === 0 && !named && bundle) {
+		const [saved] = await listSavedPackagesByIdsInAnyOrg(db, [bundle.id])
+		const org = saved ? await getOrgById(db, saved.userId) : null
+		const owner = org ? ` (org @${org.slug})` : ''
+		deny(
+			`Kody cannot check dependency ownership for ${saved?.name ?? bundle.name}${owner}, so this run may not use ${label}. Republish that package to record its dependency package IDs.`,
+			[bundle.id],
+		)
+	}
 	const checked = allowed.length > 0 || named ? entries : (packages?.all ?? [])
 	if (checked.length === 0) return
 	const permitted = new Set(

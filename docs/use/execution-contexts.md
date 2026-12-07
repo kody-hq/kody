@@ -407,7 +407,9 @@ Contacts if the run looks up names. The runner then stops when you quit the app.
   context's owning org can use an entry, including forks that belong to that
   org. For host folders, the shell, and the whole local network, Kody checks
   both directly loaded packages and transitive dependencies. An error names the
-  blocked package and its owning org. To allow another org's package, the
+  blocked package and its owning org. If a published bundle is missing
+  dependency package IDs, republish the named package before the run can use
+  these entries under the default rule. To allow another org's package, the
   operator passes the full list of package ids to
   `executionContextMachineAccessPackagesSet`
   (`{ id, kind: "shell" | "command" | "lan" | "fs", name, package_ids }`; the
@@ -427,11 +429,11 @@ Contacts if the run looks up names. The runner then stops when you quit the app.
 
   A machine with the whole local network turned on also lists it, as kind `lan`,
   name `*`, and each run's first use of a local address and port is audited as
-  `lan_used`. It cannot be shared. You can limit it to packages once the machine
-  runs Kody CLI 3.44.0 or newer; Kody refuses the list on an older machine,
-  which would not check it. The list covers local addresses and `localhost` and
-  `.local` names, not other host names that resolve to a local address, so
-  define named destinations for a strict limit.
+  `lan_used`. It cannot be shared. With whole LAN enabled, Kody refuses runs
+  until the connected daemon reports Kody CLI 3.44.0 or newer. The operator can
+  run `kody update` on the machine and let it reconnect. The package list covers
+  local addresses and `localhost` and `.local` names, not other host names that
+  resolve to a local address, so define named destinations for a strict limit.
 
 - In the app: a context's detail page has a Machine access section that lists
   its named commands, local network destinations and host folders with who holds

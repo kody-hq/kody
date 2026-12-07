@@ -10,6 +10,7 @@ export type ExecutionContextRunPackages = {
 	all: Array<string>
 	/** The run loaded more packages than are recorded, so the set is incomplete. */
 	truncated?: true
+	firstBundleMissingDependencyIds?: { id: string; name: string }
 }
 
 /** A run that loads more packages than this is marked `truncated`. */
@@ -17,7 +18,11 @@ const maxRunPackagesRecorded = 200
 
 export function mergeRunPackages(
 	current: ExecutionContextRunPackages | undefined,
-	served: { entryPackageIds: Array<string>; packageIds: Array<string> },
+	served: {
+		entryPackageIds: Array<string>
+		packageIds: Array<string>
+		firstBundleMissingDependencyIds?: ExecutionContextRunPackages['firstBundleMissingDependencyIds']
+	},
 ): ExecutionContextRunPackages {
 	const allEntries = [
 		...new Set([...(current?.entries ?? []), ...served.entryPackageIds]),
@@ -34,6 +39,9 @@ export function mergeRunPackages(
 	return {
 		entries,
 		all: everything.slice(0, maxRunPackagesRecorded),
+		firstBundleMissingDependencyIds:
+			current?.firstBundleMissingDependencyIds ??
+			served.firstBundleMissingDependencyIds,
 		...(truncated ? { truncated: true as const } : {}),
 	}
 }

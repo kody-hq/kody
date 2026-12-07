@@ -3,6 +3,9 @@ import type { ApiInvocationContext } from './context.ts'
 
 const mocks = vi.hoisted(() => ({
 	captureException: vi.fn(),
+	firstBundleMissingDependencyIds: undefined as
+		| { id: string; name: string }
+		| undefined,
 }))
 
 vi.mock('@sentry/cloudflare', async (original) => ({
@@ -29,6 +32,7 @@ vi.mock(
 			entryPackageIds: ['package_1'],
 			modules: [],
 			packageBindings: { package_1: 'binding_1' },
+			firstBundleMissingDependencyIds: mocks.firstBundleMissingDependencyIds,
 		}),
 	}),
 )
@@ -71,6 +75,7 @@ function setup() {
 afterEach(() => {
 	vi.restoreAllMocks()
 	mocks.captureException.mockClear()
+	mocks.firstBundleMissingDependencyIds = undefined
 })
 
 test('package graph records packages on a fresh stub after a transient session reset', async () => {
@@ -104,4 +109,18 @@ test('package graph preserves its error response after two session resets withou
 	expect(first).toHaveBeenCalledTimes(1)
 	expect(second).toHaveBeenCalledTimes(1)
 	expect(mocks.captureException).not.toHaveBeenCalled()
+})
+
+test('package graph records missing bundle provenance without exposing it in the response', async () => {
+	const bundle = { id: 'package_1', name: '@test/legacy' }
+	mocks.firstBundleMissingDependencyIds = bundle
+	const { call, second } = setup()
+	second.mockResolvedValue({ ok: true })
+	expect(await call()).not.toHaveProperty('firstBundleMissingDependencyIds')
+	expect(second).toHaveBeenCalledWith({
+		runId: 'run_1',
+		entryPackageIds: ['package_1'],
+		packageIds: ['package_1'],
+		firstBundleMissingDependencyIds: bundle,
+	})
 })

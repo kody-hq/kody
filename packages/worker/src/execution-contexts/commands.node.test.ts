@@ -20,6 +20,7 @@ import {
 	authorizeContextLan,
 } from './commands.ts'
 import { ensureShellCapability } from './machine-capabilities.ts'
+import type { ExecutionContextRunPackages } from './run-packages.ts'
 import {
 	type ExecutionContextCaller,
 	setSharing,
@@ -613,7 +614,7 @@ function orgRun(
 	userId: string,
 	input: {
 		scopes?: Array<string> | null
-		packages?: { entries: Array<string>; all: Array<string>; truncated?: true }
+		packages?: ExecutionContextRunPackages
 	} = {},
 ) {
 	const ctx = s.runCtx(
@@ -1274,6 +1275,18 @@ test('the whole local network is an entry: use is logged for anyone who can run,
 	setClient('kody-cli', '3.44.0')
 	await setList()
 	await expect(run(operator, ['pkg_listed'])).resolves.toEqual({ ok: true })
+	await expect(
+		authorizeContextLan(
+			orgRun(s, operator, {
+				packages: {
+					entries: ['pkg_listed'],
+					all: ['pkg_listed'],
+					firstBundleMissingDependencyIds: { id: 'pkg_listed', name: 'legacy' },
+				},
+			}),
+			where,
+		),
+	).resolves.toEqual({ ok: true })
 	await expect(run(operator, ['pkg_other'])).rejects.toMatchObject({
 		code: 'machine_capability_package_not_allowed',
 		message: expect.stringContaining('the whole local network on'),
@@ -1381,6 +1394,17 @@ test.each(['fs', 'shell', 'lan', 'shell lifecycle'] as const)(
 		await expect(
 			run({ entries: ['pkg_fork'], all: ['pkg_fork'] }),
 		).resolves.toMatchObject({ ok: true })
+		await expect(
+			run({
+				entries: ['pkg_fork'],
+				all: ['pkg_fork'],
+				firstBundleMissingDependencyIds: { id: 'pkg_fork', name: 'legacy' },
+			}),
+		).rejects.toMatchObject({
+			code: 'machine_capability_package_not_allowed',
+			message: expect.stringMatching(/pkg_fork.*org @.*Republish that package/),
+			details: { packageIds: ['pkg_fork'] },
+		})
 		await expect(run()).resolves.toMatchObject({ ok: true })
 	},
 )

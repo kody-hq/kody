@@ -10,9 +10,12 @@ import { softDeleteGrant, upsertGrant } from '#worker/orgs/access-writes.ts'
 import { orgAuditWriterFromCaller } from '#worker/orgs/org-audit.ts'
 import { getSavedPackageByIdInAnyOrg } from '#worker/package-registry/repo.ts'
 import { grantResourceToProfile } from '#worker/profiles/package-grants.ts'
-import { isOlderCliVersion } from '#universal/execution-contexts.ts'
 import { refreshOpenShellNotice } from './box-notices.ts'
 import { ExecutionContextError } from './errors.ts'
+import {
+	asksBeforeWholeNetwork,
+	wholeNetworkAskCliVersion,
+} from './whole-network-daemon.ts'
 import {
 	type MachineCapabilityRow,
 	machineCapabilityUsePermission,
@@ -469,20 +472,6 @@ export async function revokeMachineAccess(
 		canGrant: manages && access.isOperator,
 		capabilities: await loadMachineAccess(caller, row.id, manages),
 	}
-}
-
-/** First Kody CLI whose machines ask Kody before a run uses the whole local network. */
-const wholeNetworkAskCliVersion = '3.44.0'
-
-function asksBeforeWholeNetwork(row: {
-	client_name: string | null
-	client_version: string | null
-}) {
-	return (
-		(row.client_name === 'kody-cli' || row.client_name === '@kodycodes/cli') &&
-		Boolean(row.client_version) &&
-		!isOlderCliVersion(row.client_version!, wholeNetworkAskCliVersion)
-	)
 }
 
 /**
