@@ -19,7 +19,7 @@ import {
 } from '#worker/package-codemods/package-app-capability-closure.ts'
 import {
 	type AuthoredPackageJson,
-	packageMcpToolCapabilityNamePattern,
+	isPackageCapabilityDeclarationName,
 } from '#worker/package-registry/types.ts'
 import { collectAppEntryReachableFiles } from '#worker/package-runtime/app-entry-import-graph.ts'
 import type { ModuleImportNodesCache } from '#worker/package-runtime/import-specifiers.ts'
@@ -363,7 +363,7 @@ export async function buildCapabilityDeclarationCheck(input: {
 	const isUnknown = (name: string) =>
 		builtIn !== null &&
 		!builtIn.has(name) &&
-		!packageMcpToolCapabilityNamePattern.test(name)
+		!(name.startsWith('mcp:') && isPackageCapabilityDeclarationName(name))
 	return {
 		kind: 'capabilities' as const,
 		ok: !failed,
