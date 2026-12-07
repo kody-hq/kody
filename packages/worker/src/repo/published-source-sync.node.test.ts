@@ -69,6 +69,7 @@ const {
 	fastForwardPackageCodemodBranch,
 	reconcileStagedPackageTransferBranch,
 	stagePackageTransferCommit,
+	writeIndependentPackageDraft,
 	writePackageCodemodBranch,
 } = await import('./published-source-sync.ts')
 
@@ -124,6 +125,44 @@ beforeEach(() => {
 	mocks.git.push.mockResolvedValue(undefined)
 	mocks.git.isDescendent.mockResolvedValue(true)
 	mocks.listArtifactServerRefs.mockResolvedValue([])
+})
+
+test('writes an independent root commit from the pinned revision without publishing', async () => {
+	mocks.resolveExistingArtifactSourceRepo.mockResolvedValueOnce({
+		info: vi
+			.fn()
+			.mockResolvedValue({ remote: 'https://artifacts.example/source.git' }),
+		createToken: vi.fn().mockResolvedValue({ plaintext: 'read-token' }),
+	})
+	mocks.listArtifactServerRefs.mockResolvedValueOnce([
+		{ ref: 'refs/heads/main', oid: 'commit-codemod' },
+	])
+	const manifest = '{"name":"@destination/example"}'
+	await writeIndependentPackageDraft({
+		env,
+		sourceRepoId: 'source-repo',
+		publishedCommit: 'reviewed-commit',
+		targetRepoId: 'target-repo',
+		manifestPath: 'package.json',
+		manifest,
+		files: { 'package.json': manifest },
+	})
+	expect(mocks.git.fetch).toHaveBeenCalledWith(
+		expect.objectContaining({ ref: 'reviewed-commit' }),
+	)
+	expect(mocks.git.add).toHaveBeenCalledWith(
+		expect.objectContaining({ filepath: 'package.json' }),
+	)
+	expect(mocks.git.commit).toHaveBeenCalledWith(
+		expect.objectContaining({ ref: 'refs/heads/main', parent: [] }),
+	)
+	expect(mocks.resolveArtifactSourceRepo).toHaveBeenCalledWith(
+		env,
+		'target-repo',
+	)
+	expect(mocks.git.push).toHaveBeenCalledWith(
+		expect.objectContaining({ remoteRef: 'refs/heads/main' }),
+	)
 })
 
 test('writes a Kody branch commit parented by published_commit without updating main', async () => {

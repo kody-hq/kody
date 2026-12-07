@@ -66,6 +66,7 @@ export async function ensureEntitySource(input: {
 	manifestPath?: string
 	sourceRoot?: string
 	requirePersistence?: boolean
+	requiresExplicitFirstPublish?: boolean
 	/** Request-scoped phase timings; omitted when the caller does not collect. */
 	serverTiming?: Array<ServerTimingEntry>
 }): Promise<EnsuredEntitySource> {
@@ -136,7 +137,9 @@ export async function ensureEntitySource(input: {
 		() => ensureArtifactRepoReady(input.env, row.repo_id),
 	)
 	await pushServerTiming(input.serverTiming, 'entity-source-insert', () =>
-		insertEntitySource(input.db, row),
+		insertEntitySource(input.db, row, {
+			requiresExplicitFirstPublish: input.requiresExplicitFirstPublish,
+		}),
 	)
 	return {
 		...row,

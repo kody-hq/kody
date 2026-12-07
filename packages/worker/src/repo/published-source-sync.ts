@@ -11,6 +11,7 @@ import {
 	resolveExistingArtifactSourceRepo,
 } from './artifacts.ts'
 import { confirmRemoteRefAtCommit } from './confirm-remote-ref.ts'
+import { writeArtifactSourceSnapshot } from './artifact-source-snapshot.ts'
 import {
 	runArtifactsGitWithRetry,
 	wrapArtifactsGitHttpError,
@@ -407,6 +408,91 @@ export async function stagePackageTransferCommit(input: {
 	)
 	await confirmRemoteRefAtCommit({ ...access, ref, commit })
 	return { ref, commit, branch: access.defaultBranch }
+}
+
+export async function writeIndependentPackageDraft(input: {
+	env: Env
+	sourceRepoId: string
+	publishedCommit: string
+	targetRepoId: string
+	manifestPath: string
+	manifest: string
+	files: Record<string, string>
+}) {
+	const target = await ensureWriteAccess({
+		env: input.env,
+		repoId: input.targetRepoId,
+	})
+	if (isSnapshotOnlyArtifactsRemote(input.env, target.remote)) {
+		await writeArtifactSourceSnapshot({
+			env: input.env,
+			repoId: input.targetRepoId,
+			files: { ...input.files, [input.manifestPath]: input.manifest },
+		})
+		return
+	}
+	const source = await resolveExistingArtifactSourceRepo(
+		input.env,
+		input.sourceRepoId,
+	)
+	if (!source) throw new Error('The published source repo was not found.')
+	const [info, token] = await Promise.all([
+		withDeadline(
+			{ label: 'artifacts.info', timeoutMs: outboundTimeoutMs.artifacts },
+			() => source.info(),
+		),
+		withDeadline(
+			{
+				label: 'artifacts.create_token',
+				timeoutMs: outboundTimeoutMs.artifacts,
+			},
+			() => source.createToken('read', 300),
+		),
+	])
+	if (!info?.remote || !token.plaintext) {
+		throw new Error('The published source repo is not readable.')
+	}
+	const { git, http, workspace } = await materializePublishedCommitWorkspace({
+		remote: info.remote,
+		token: token.plaintext,
+		publishedCommit: input.publishedCommit,
+	})
+	await applyPublishedSourceEdits({
+		git,
+		workspace,
+		files: { [input.manifestPath]: input.manifest },
+		editPaths: [input.manifestPath],
+	})
+	const { fs, dir } = workspace
+	const author = {
+		name: 'Kody Package Copy',
+		email: 'package-copy@local.invalid',
+	}
+	const ref = `refs/heads/${target.defaultBranch}`
+	const commit = await git.commit({
+		fs,
+		dir,
+		ref,
+		parent: [],
+		message: 'Initialize independent package copy',
+		author,
+		committer: author,
+	})
+	await withDeadline(
+		{ label: 'git.push', timeoutMs: outboundTimeoutMs.git },
+		() =>
+			git.push({
+				fs,
+				http,
+				dir,
+				url: buildAuthenticatedArtifactsRemote(target),
+				ref,
+				remoteRef: ref,
+				onAuth: () => buildArtifactsGitAuth(target),
+				onPrePush: ({ remoteRef }) => remoteRef.oid === absentGitRef,
+			}),
+	)
+	await confirmRemoteRefAtCommit({ ...target, ref, commit })
 }
 
 /**

@@ -198,7 +198,11 @@ export async function insertSavedPackage(
 		kody_id?: string
 	},
 	telemetry?: OnboardingFunnelEnv | null,
-	options?: { stamp?: boolean; actorUserId?: PersonId },
+	options?: {
+		stamp?: boolean
+		actorUserId?: PersonId
+		auditStatements?: ReadonlyArray<D1PreparedStatement>
+	},
 ): Promise<boolean> {
 	const now = new Date().toISOString()
 	const kodyId = getPackageNameLeaf(row.name)
@@ -235,6 +239,7 @@ export async function insertSavedPackage(
 				`DELETE FROM package_owner_redirects WHERE old_owner_id = ? AND old_slug = ?`,
 			)
 			.bind(row.user_id, kodyId),
+		...(options?.auditStatements ?? []),
 	])
 	if (options?.stamp === false) return false
 	return await stampFirstSavedPackage(

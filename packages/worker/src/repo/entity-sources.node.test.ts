@@ -261,6 +261,19 @@ test('external reconcile selects token-pending packages and the daily backstop c
 	`)
 	const db = createD1FromSqlite(sqlite)
 	const before = '2026-05-04T01:55:00.000Z'
+	sqlite.exec(
+		'ALTER TABLE entity_sources ADD COLUMN requires_explicit_first_publish INTEGER NOT NULL DEFAULT 0',
+	)
+	sqlite.exec(`
+		INSERT INTO entity_sources (
+			id, user_id, entity_kind, entity_id, repo_id, manifest_path, source_root,
+			external_check_until, created_at, updated_at, requires_explicit_first_publish
+		) VALUES (
+			'draft', 'user-1', 'package', 'package-draft', 'repo-draft', 'package.json',
+			'/', '2026-05-04T04:00:00.000Z', '2026-05-01T00:00:00.000Z',
+			'2026-05-01T00:00:00.000Z', 1
+		)
+	`)
 
 	const initial = await listEntitySourcesForExternalReconcile(db, {
 		before,
@@ -299,6 +312,16 @@ test('external reconcile selects token-pending packages and the daily backstop c
 		includeAll: true,
 	})
 	expect(dailyBackstop.map((row) => row.id)).toEqual(['dormant', 'pending'])
+	await updateEntitySource(db, {
+		id: 'draft',
+		userId: ownerIdFromStored('user-1'),
+		publishedCommit: 'commit-draft',
+	})
+	const afterFirstPublish = await listEntitySourcesForExternalReconcile(db, {
+		before,
+		limit: 50,
+	})
+	expect(afterFirstPublish.map((row) => row.id)).toContain('draft')
 })
 
 test('revertEntitySourcePublishedCommitTo only reverts its publish attempt', async () => {

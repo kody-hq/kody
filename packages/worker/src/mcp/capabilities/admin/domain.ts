@@ -24,6 +24,7 @@ import { adminClientVersionReportCapability } from './admin-client-version-repor
 import { adminRecapRollupReportCapability } from './admin-recap-rollup-report.ts'
 import { adminOrgResourceTransferCapability } from './admin-org-resource-transfer.ts'
 import { adminPackageTransferCapability } from './admin-package-transfer.ts'
+import { adminPackageCopyCapability } from './admin-package-copy.ts'
 import { adminCredentialTransferCapability } from './admin-credential-transfer.ts'
 import { adminCredentialNeedsBackfillIdentifyCapability } from './admin-credential-needs-backfill-identify.ts'
 import { adminCredentialNeedsBackfillCapability } from './admin-credential-needs-backfill.ts'
@@ -369,6 +370,7 @@ export const adminDomain = defineDomain({
 		adminOrphanPackageStorageCleanupCapability,
 		adminOrgResourceTransferCapability,
 		adminPackageTransferCapability,
+		adminPackageCopyCapability,
 		adminCredentialTransferCapability,
 		adminStaleCredentialMappingsCleanupCapability,
 		adminOrgTransferApplyStatusCapability,
