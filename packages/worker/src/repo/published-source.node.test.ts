@@ -24,7 +24,8 @@ vi.mock('./artifact-source-snapshot.ts', () => ({
 		mockModule.readArtifactSourceSnapshot(...args),
 }))
 
-vi.mock('./artifact-file.ts', () => ({
+vi.mock('./artifact-file.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof import('./artifact-file.ts')>()),
 	readArtifactTreeAtCommit: (...args: Array<unknown>) =>
 		mockModule.readArtifactTreeAtCommit(...args),
 }))

@@ -1,10 +1,18 @@
 import { z } from 'zod'
 import { openPlatformSecret, sealPlatformSecret } from '#mcp/secrets/crypto.ts'
 import { runWithoutRequestPermissions } from '#worker/authorization/authorize.ts'
-import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import {
+	parseJsonText,
+	reportHandledError,
+} from '#worker/outbound/typed-failure.ts'
 import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
 import {
+	servedPackageCapabilityApprovalFilterSql,
+	servedPackageCapabilityApprovalOrderSql,
+} from '#worker/package-capabilities/capability-approvals-repo.ts'
+import {
 	readPublishedCredentialNeeds,
+	readPublishedSourceManifestSnapshot,
 	readPublishedSourceSnapshot,
 	writePublishedCredentialNeeds,
 } from '#worker/package-runtime/published-runtime-artifacts.ts'
@@ -12,13 +20,17 @@ import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import {
 	computeCredentialNeedsClosure,
 	packageSourceFiles,
+	UnrecoverableDependencyClosureError,
+	ConflictingDependencyCredentialNeedsError,
 } from './credential-needs-closure.ts'
 
 export const credentialNeedsBackfillMaxLimit = 50
+export const credentialNeedsIdentifyMaxLimit = 10
 const cursorPurpose = 'credential-needs-backfill-cursor'
 const cursorSchema = z.tuple([z.string().min(1), z.string().min(1)])
 
 type BackfillMode = 'dryRun' | 'apply'
+type PageMode = BackfillMode | 'identify'
 type VersionRow = {
 	source_id: string
 	user_id: string
@@ -64,7 +76,7 @@ async function listVersionPage(input: {
 	return results
 }
 
-async function readCursor(env: Env, mode: BackfillMode, cursor?: string) {
+async function readCursor(env: Env, mode: PageMode, cursor?: string) {
 	if (cursor === undefined) return ['', ''] as [string, string]
 	try {
 		return cursorSchema.parse(
@@ -77,17 +89,13 @@ async function readCursor(env: Env, mode: BackfillMode, cursor?: string) {
 	}
 }
 
-export async function runCredentialNeedsBackfill(input: {
+async function readVersionPage(input: {
 	env: Env
-	mode: BackfillMode
+	mode: PageMode
 	cursor?: string
-	limit?: number
+	limit: number
 }) {
-	const { env, mode } = input
-	const limit =
-		mode === 'apply'
-			? Math.min(input.limit ?? 5, 10)
-			: (input.limit ?? credentialNeedsBackfillMaxLimit)
+	const { env, mode, limit } = input
 	const rows = await listVersionPage({
 		db: env.APP_DB,
 		after: await readCursor(env, mode, input.cursor),
@@ -104,6 +112,53 @@ export async function runCredentialNeedsBackfill(input: {
 					JSON.stringify([last.source_id, last.published_commit]),
 				)
 			: null
+	return { page, nextCursor }
+}
+
+function computeBackfillClosure(
+	env: Env,
+	row: VersionRow,
+	manifest: ReturnType<typeof parseAuthoredPackageJson>,
+	files: Record<string, string>,
+) {
+	return runWithoutRequestPermissions(() =>
+		computeCredentialNeedsClosure({
+			env,
+			userId: row.user_id,
+			manifest,
+			files,
+			visiting: new Set([row.source_id]),
+			persistRecoveredSnapshots: false,
+		}),
+	)
+}
+
+function readBackfillSource(
+	snapshot: NonNullable<
+		Awaited<ReturnType<typeof readPublishedSourceSnapshot>>
+	>,
+) {
+	return packageSourceFiles({
+		source: {
+			manifest_path: snapshot.manifestPath,
+			source_root: snapshot.sourceRoot,
+		},
+		files: snapshot.files,
+	})
+}
+
+export async function runCredentialNeedsBackfill(input: {
+	env: Env
+	mode: BackfillMode
+	cursor?: string
+	limit?: number
+}) {
+	const { env, mode } = input
+	const limit =
+		mode === 'apply'
+			? Math.min(input.limit ?? 5, 10)
+			: (input.limit ?? credentialNeedsBackfillMaxLimit)
+	const { page, nextCursor } = await readVersionPage({ ...input, limit })
 	const counts = {
 		totalScanned: page.length,
 		alreadyStored: 0,
@@ -135,13 +190,7 @@ export async function runCredentialNeedsBackfill(input: {
 			counts.backfillable++
 			if (mode === 'dryRun') continue
 
-			const { files, manifestContent } = packageSourceFiles({
-				source: {
-					manifest_path: snapshot.manifestPath,
-					source_root: snapshot.sourceRoot,
-				},
-				files: snapshot.files,
-			})
+			const { files, manifestContent } = readBackfillSource(snapshot)
 			if (manifestContent === null) {
 				throw new Error('Published source snapshot has no package manifest.')
 			}
@@ -150,15 +199,11 @@ export async function runCredentialNeedsBackfill(input: {
 				manifestPath: snapshot.manifestPath,
 				mode: 'published',
 			})
-			const { needs, conflicts } = await runWithoutRequestPermissions(() =>
-				computeCredentialNeedsClosure({
-					env,
-					userId: row.user_id,
-					manifest,
-					files,
-					visiting: new Set([row.source_id]),
-					persistRecoveredSnapshots: false,
-				}),
+			const { needs, conflicts } = await computeBackfillClosure(
+				env,
+				row,
+				manifest,
+				files,
 			)
 			if (conflicts.length > 0) {
 				throw new Error(
@@ -179,4 +224,216 @@ export async function runCredentialNeedsBackfill(input: {
 		}
 	}
 	return counts
+}
+
+type LegacyClassification = {
+	version: string | null
+} & (
+	| {
+			reason:
+				| 'no_snapshot'
+				| 'unrecoverable_dependency_closure'
+				| 'conflicting_declarations'
+				| 'backfillable'
+	  }
+	| { reason: 'other'; errorClass: string }
+)
+
+const versionSchema = z.object({ version: z.string() })
+
+async function classifyLegacyVersion(
+	env: Env,
+	row: VersionRow,
+): Promise<LegacyClassification> {
+	const artifact = {
+		env,
+		sourceId: row.source_id,
+		publishedCommit: row.published_commit,
+	}
+	let version: string | null = null
+	try {
+		const snapshot = await readPublishedSourceSnapshot(artifact)
+		if (!snapshot) {
+			const manifest = await readPublishedSourceManifestSnapshot(artifact)
+			const decoded = manifest && parseJsonText(manifest.manifestContent)
+			if (decoded?.kind === 'ok')
+				version = versionSchema.safeParse(decoded.value).data?.version ?? null
+			return { reason: 'no_snapshot', version }
+		}
+		const { files, manifestContent } = readBackfillSource(snapshot)
+		if (manifestContent === null)
+			return { reason: 'other', errorClass: 'MissingManifest', version }
+		const manifest = parseAuthoredPackageJson({
+			content: manifestContent,
+			manifestPath: snapshot.manifestPath,
+			mode: 'published',
+		})
+		version = manifest.version ?? null
+		const { conflicts } = await computeBackfillClosure(
+			env,
+			row,
+			manifest,
+			files,
+		)
+		return {
+			version,
+			reason: conflicts.length ? 'conflicting_declarations' : 'backfillable',
+		}
+	} catch (error) {
+		if (error instanceof UnrecoverableDependencyClosureError)
+			return { reason: 'unrecoverable_dependency_closure', version }
+		if (error instanceof ConflictingDependencyCredentialNeedsError)
+			return { reason: 'conflicting_declarations', version }
+		const errorClass =
+			error instanceof z.ZodError
+				? 'ZodError'
+				: error instanceof SyntaxError
+					? 'SyntaxError'
+					: error instanceof TypeError
+						? 'TypeError'
+						: error instanceof Error
+							? 'Error'
+							: 'UnknownError'
+		reportHandledError('credential-needs-identify-version', errorClass)
+		return { reason: 'other', errorClass, version }
+	}
+}
+
+async function readLegacyVersionRoles(db: D1Database, rows: Array<VersionRow>) {
+	const { results } = await db
+		.prepare(
+			`WITH legacy AS MATERIALIZED (
+			SELECT json_extract(value, '$[0]') AS source_id,
+				json_extract(value, '$[1]') AS commit_sha
+			FROM json_each(?)
+		), dependency_pins AS (
+			SELECT legacy.source_id, legacy.commit_sha, COUNT(DISTINCT artifact.id) AS pin_count
+			FROM published_bundle_artifacts AS artifact
+			JOIN entity_sources AS dependent
+				ON dependent.id = artifact.source_id
+				AND dependent.user_id = artifact.user_id
+				AND dependent.entity_kind = 'package'${andLiveDeletedAtSql('dependent')}
+			CROSS JOIN json_each(artifact.dependencies_json) AS dependency
+			JOIN legacy ON legacy.source_id = json_extract(dependency.value, '$.sourceId')
+				AND legacy.commit_sha = json_extract(dependency.value, '$.publishedCommit')
+			WHERE artifact.source_id != legacy.source_id
+			GROUP BY legacy.source_id, legacy.commit_sha
+		)
+		SELECT legacy.source_id, legacy.commit_sha, source.entity_id, source.user_id,
+			COALESCE(source.published_commit = legacy.commit_sha, 0) AS current_published,
+			COALESCE(COALESCE(source.serving_commit, source.published_commit) = legacy.commit_sha, 0) AS serving,
+			COALESCE(source.held_commit = legacy.commit_sha, 0) AS held,
+			EXISTS (
+				SELECT 1 FROM published_bundle_artifacts AS artifact
+				WHERE artifact.source_id = source.id AND artifact.user_id = source.user_id
+					AND artifact.published_commit = legacy.commit_sha
+			) AS retained_artifact,
+			listing.id IS NOT NULL AS community_listing_pin,
+			listing.package_version AS listing_version,
+			COALESCE(legacy.commit_sha = (
+				SELECT approval.published_commit
+				FROM package_capability_approvals AS approval
+				JOIN saved_packages AS package
+					ON package.id = approval.package_id AND package.user_id = approval.owner_user_id
+				JOIN entity_sources AS source
+					ON source.id = package.source_id AND source.user_id = package.user_id
+					AND source.entity_id = package.id
+				WHERE source.id = legacy.source_id AND package.has_app = 1
+					AND package.is_internet_visible = 1 AND source.published_commit IS NOT NULL
+					${andLiveDeletedAtSql('package')}
+					AND ${servedPackageCapabilityApprovalFilterSql}
+				ORDER BY ${servedPackageCapabilityApprovalOrderSql} LIMIT 1
+			), 0) AS internet_visible_app_pin,
+			COALESCE(dependency_pins.pin_count, 0) AS pinning_artifact_count
+		FROM legacy
+		JOIN entity_sources AS source ON source.id = legacy.source_id${andLiveDeletedAtSql('source')}
+		LEFT JOIN community_listings AS listing ON listing.source_id = source.id
+			AND listing.owner_user_id = source.user_id AND listing.package_id = source.entity_id
+			AND listing.pinned_commit = legacy.commit_sha AND listing.status = 'active'
+		LEFT JOIN dependency_pins ON dependency_pins.source_id = legacy.source_id
+			AND dependency_pins.commit_sha = legacy.commit_sha
+		ORDER BY legacy.source_id, legacy.commit_sha`,
+		)
+		.bind(
+			JSON.stringify(rows.map((row) => [row.source_id, row.published_commit])),
+		)
+		.all<{
+			source_id: string
+			commit_sha: string
+			entity_id: string
+			user_id: string
+			current_published: number
+			serving: number
+			held: number
+			retained_artifact: number
+			community_listing_pin: number
+			internet_visible_app_pin: number
+			listing_version: string | null
+			pinning_artifact_count: number
+		}>()
+	return results
+}
+
+export async function identifyCredentialNeedsBackfillVersions(input: {
+	env: Env
+	cursor?: string
+	limit?: number
+}) {
+	const { env } = input
+	const { page, nextCursor } = await readVersionPage({
+		...input,
+		mode: 'identify',
+		limit: input.limit ?? 5,
+	})
+	const legacy: Array<VersionRow> = []
+	for (const row of page) {
+		if (
+			(await readPublishedCredentialNeeds({
+				env,
+				sourceId: row.source_id,
+				publishedCommit: row.published_commit,
+			})) !== null
+		)
+			continue
+		legacy.push(row)
+	}
+	const roles = legacy.length
+		? await readLegacyVersionRoles(env.APP_DB, legacy)
+		: []
+	const versions = []
+	for (const row of roles) {
+		const classification = await classifyLegacyVersion(env, {
+			source_id: row.source_id,
+			user_id: row.user_id,
+			published_commit: row.commit_sha,
+		})
+		const currentPublished = Boolean(row.current_published)
+		const serving = Boolean(row.serving)
+		const held = Boolean(row.held)
+		const communityListingPin = Boolean(row.community_listing_pin)
+		const internetVisibleAppPin = Boolean(row.internet_visible_app_pin)
+		versions.push({
+			packageId: row.entity_id,
+			ownerOrgId: row.user_id,
+			commit: row.commit_sha,
+			...classification,
+			version: classification.version ?? row.listing_version,
+			currentPublished,
+			serving,
+			held,
+			retainedArtifactOnly:
+				Boolean(row.retained_artifact) &&
+				!currentPublished &&
+				!serving &&
+				!held,
+			explicitPin:
+				communityListingPin ||
+				internetVisibleAppPin ||
+				row.pinning_artifact_count > 0,
+			communityListingPin,
+			internetVisibleAppPin,
+			pinningArtifactCount: row.pinning_artifact_count,
+		})
+	}
+	return { totalScanned: page.length, versions, nextCursor }
 }

@@ -14,12 +14,19 @@ import {
 	writePublishedCredentialNeeds,
 	writePublishedSourceSnapshot,
 } from '#worker/package-runtime/published-runtime-artifacts.ts'
+import { ArtifactTreeRepoNotFoundError } from '#worker/repo/artifact-file.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
+import { adminCredentialNeedsBackfillIdentifyCapability } from './admin-credential-needs-backfill-identify.ts'
 import { adminCredentialNeedsBackfillCapability } from './admin-credential-needs-backfill.ts'
 
 const readArtifactSourceSnapshot = vi.hoisted(() => vi.fn())
 vi.mock('#worker/repo/artifact-source-snapshot.ts', () => ({
 	readArtifactSourceSnapshot,
+}))
+const readArtifactTreeAtCommit = vi.hoisted(() => vi.fn())
+vi.mock('#worker/repo/artifact-file.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof import('#worker/repo/artifact-file.ts')>()),
+	readArtifactTreeAtCommit,
 }))
 
 const testEnv = env as Env & {
@@ -124,11 +131,14 @@ function files(name: string, key: string, code = 'export default 1') {
 }
 
 async function publishedState() {
-	const [sources, packages, artifacts, keys] = await Promise.all([
+	const [sources, packages, artifacts, approvals, keys] = await Promise.all([
 		env.APP_DB.prepare('SELECT * FROM entity_sources ORDER BY id').all(),
 		env.APP_DB.prepare('SELECT * FROM saved_packages ORDER BY id').all(),
 		env.APP_DB.prepare(
 			'SELECT * FROM published_bundle_artifacts ORDER BY id',
+		).all(),
+		env.APP_DB.prepare(
+			'SELECT * FROM package_capability_approvals ORDER BY id',
 		).all(),
 		env.BUNDLE_ARTIFACTS_KV.list(),
 	])
@@ -142,6 +152,7 @@ async function publishedState() {
 		sources: sources.results,
 		packages: packages.results,
 		artifacts: artifacts.results,
+		approvals: approvals.results,
 		kv: Object.fromEntries(values),
 	}
 }
@@ -219,9 +230,12 @@ test('a site admin can dry-run, resume apply, and verify a closure-only backfill
 			identity(other.id, other.published_commit),
 		),
 	)
-	readArtifactSourceSnapshot.mockResolvedValue({
-		files: files('@example/dependency', 'current_dependency'),
-	})
+	readArtifactSourceSnapshot.mockImplementation(async ({ repoId }) =>
+		repoId === dependency.repo_id
+			? { files: files('@example/dependency', 'current_dependency') }
+			: null,
+	)
+	readArtifactTreeAtCommit.mockResolvedValue(null)
 
 	const before = await publishedState()
 	const admin = context(['admin'])
@@ -254,6 +268,21 @@ test('a site admin can dry-run, resume apply, and verify a closure-only backfill
 		nextCursor: null,
 	})
 	expect(readArtifactSourceSnapshot).not.toHaveBeenCalled()
+	expect(await publishedState()).toEqual(before)
+
+	const identifiable =
+		await adminCredentialNeedsBackfillIdentifyCapability.handler(
+			{ limit: 10 },
+			admin,
+		)
+	expect(identifiable.versions).toContainEqual(
+		expect.objectContaining({
+			packageId: root.entity_id,
+			commit: 'a-old',
+			reason: 'backfillable',
+		}),
+	)
+	expect(readArtifactSourceSnapshot).toHaveBeenCalled()
 	expect(await publishedState()).toEqual(before)
 
 	const first = await handle({ mode: 'apply', limit: 3 }, admin)
@@ -340,6 +369,18 @@ test('a site admin can dry-run, resume apply, and verify a closure-only backfill
 	)
 
 	const beforeIncompleteApply = await publishedState()
+	const incomplete =
+		await adminCredentialNeedsBackfillIdentifyCapability.handler(
+			{ limit: 10 },
+			admin,
+		)
+	expect(incomplete.versions).toContainEqual(
+		expect.objectContaining({
+			packageId: incompleteRoot.entity_id,
+			commit: incompleteRoot.published_commit,
+			reason: 'unrecoverable_dependency_closure',
+		}),
+	)
 	expect(await handle({}, admin)).toMatchObject({
 		totalLegacy: 4,
 		backfillable: 1,
@@ -374,6 +415,17 @@ test('a site admin can dry-run, resume apply, and verify a closure-only backfill
 		],
 	})
 	const beforeConflictedApply = await publishedState()
+	const conflicted =
+		await adminCredentialNeedsBackfillIdentifyCapability.handler(
+			{ limit: 10 },
+			admin,
+		)
+	expect(conflicted.versions).toContainEqual(
+		expect.objectContaining({
+			packageId: incompleteRoot.entity_id,
+			reason: 'conflicting_declarations',
+		}),
+	)
 	expect(await handle({ mode: 'apply', limit: 10 }, admin)).toEqual({
 		totalScanned: 8,
 		alreadyStored: 5,
@@ -385,4 +437,338 @@ test('a site admin can dry-run, resume apply, and verify a closure-only backfill
 		nextCursor: null,
 	})
 	expect(await publishedState()).toEqual(beforeConflictedApply)
+})
+
+test('only a site admin can identify missing closures, including pointers and exact pins, without writes', async () => {
+	await applyD1Migrations(env.APP_DB, testEnv.TEST_MIGRATIONS)
+	await applyD1Migrations(env.AUDIT_DB, testEnv.TEST_AUDIT_MIGRATIONS)
+	const root = await seedSource({
+		id: 'b-identify-root',
+		name: '@example/identify-root',
+		owner: 'org-identify',
+		current: 'd-current',
+		serving: 'b-serving',
+		held: 'c-held',
+	})
+	const dependent = await seedSource({
+		id: 'a-identify-dependent',
+		name: '@other/dependent',
+		owner: 'org-other',
+		current: 'current',
+	})
+	await writePublishedCredentialNeeds({
+		...identity(dependent.id, dependent.published_commit),
+		needs: [],
+	})
+	for (const [id, source, commit, pins] of [
+		['identify-old-module', root, 'a-old', []],
+		[
+			'identify-dependent-one',
+			dependent,
+			'current',
+			['b-serving', 'b-serving', 'a-old', 'not-retained'],
+		],
+		['identify-dependent-two', dependent, 'older', ['b-serving']],
+	] as const) {
+		await env.APP_DB.prepare(
+			`INSERT INTO published_bundle_artifacts (
+				id, user_id, source_id, published_commit, artifact_kind, artifact_name,
+				entry_point, kv_key, dependencies_json, created_at, updated_at
+			) VALUES (?, ?, ?, ?, 'module', ?, 'index.ts', ?, ?, ?, ?)`,
+		)
+			.bind(
+				id,
+				source.user_id,
+				source.id,
+				commit,
+				id,
+				id,
+				JSON.stringify(
+					pins.map((publishedCommit) => ({
+						sourceId: root.id,
+						publishedCommit,
+					})),
+				),
+				source.created_at,
+				source.updated_at,
+			)
+			.run()
+	}
+	await writePublishedCredentialNeeds({
+		...identity(dependent.id, 'older'),
+		needs: [],
+	})
+	await env.APP_DB.prepare(
+		`INSERT INTO community_listings (
+			id, owner_user_id, package_id, source_id, kody_id, name, description, license, pinned_commit, package_version
+		) VALUES ('identify-listing', ?, ?, ?, 'identify-root', '@example/identify-root', 'Example listing', 'MIT', 'a-old', '0.1.0')`,
+	)
+		.bind(root.user_id, root.entity_id, root.id)
+		.run()
+	await env.APP_DB.batch([
+		env.APP_DB.prepare(
+			'UPDATE saved_packages SET has_app = 1, is_internet_visible = 1 WHERE id = ?',
+		).bind(root.entity_id),
+		env.APP_DB.prepare(
+			`INSERT INTO package_capability_approvals (
+				id, package_id, owner_user_id, published_commit, fingerprint, capability_set_json,
+				approved_by_user_id, approved_at, created_at, served_at
+			) VALUES ('identify-approval', ?, ?, 'a-old', 'example', '[]', 'operator', ?, ?, ?)`,
+		).bind(
+			root.entity_id,
+			root.user_id,
+			root.created_at,
+			root.created_at,
+			root.created_at,
+		),
+	])
+	await writePublishedSourceSnapshot({
+		env,
+		source: { ...root, published_commit: 'b-serving' },
+		files: {
+			'package.json': '{invalid',
+			'index.ts': 'export default 1',
+		},
+	})
+	const validFiles = files('@example/identify-root', 'root')
+	const versionedFiles = {
+		...validFiles,
+		'package.json': JSON.stringify({
+			...JSON.parse(validFiles['package.json']!),
+			version: '1.2.3',
+		}),
+	}
+	await writePublishedSourceSnapshot({
+		env,
+		source: root,
+		files: versionedFiles,
+	})
+	await writePublishedSourceSnapshot({
+		env,
+		source: { ...root, published_commit: 'c-held' },
+		files: versionedFiles,
+	})
+	await env.BUNDLE_ARTIFACTS_KV.delete(
+		buildPublishedSourceSnapshotKvKey(identity(root.id, 'c-held')),
+	)
+	const before = await publishedState()
+	const auditCount = () =>
+		env.AUDIT_DB.prepare('SELECT COUNT(*) FROM audit_events').first()
+	const admin = context(['admin'])
+	const capability = adminCredentialNeedsBackfillIdentifyCapability
+	await expect(capability.handler({}, context(['user']))).rejects.toThrow(
+		'lacks required role "admin"',
+	)
+	const dryRun = await adminCredentialNeedsBackfillCapability.handler(
+		{ limit: 2 },
+		admin,
+	)
+	const auditBefore = await auditCount()
+	await expect(
+		capability.handler({ cursor: dryRun.nextCursor! }, admin),
+	).rejects.toThrow('Invalid backfill cursor.')
+	const empty = await capability.handler({ limit: 2 }, admin)
+	expect(empty).toEqual({
+		totalScanned: 2,
+		versions: [],
+		nextCursor: expect.any(String),
+	})
+	const page = await capability.handler(
+		{ limit: 2, cursor: empty.nextCursor! },
+		admin,
+	)
+	const last = await capability.handler(
+		{ limit: 2, cursor: page.nextCursor! },
+		admin,
+	)
+	for (let cursor = last.nextCursor; cursor;) {
+		const rest = await capability.handler({ cursor }, admin)
+		expect(
+			rest.versions.some((version) => version.packageId === root.entity_id),
+		).toBe(false)
+		cursor = rest.nextCursor
+	}
+	const common = { packageId: root.entity_id, ownerOrgId: root.user_id }
+	expect([...page.versions, ...last.versions]).toEqual([
+		{
+			...common,
+			commit: 'a-old',
+			version: '0.1.0',
+			reason: 'no_snapshot',
+			currentPublished: false,
+			serving: false,
+			held: false,
+			retainedArtifactOnly: true,
+			explicitPin: true,
+			communityListingPin: true,
+			internetVisibleAppPin: true,
+			pinningArtifactCount: 1,
+		},
+		{
+			...common,
+			commit: 'b-serving',
+			version: null,
+			reason: 'other',
+			errorClass: 'Error',
+			currentPublished: false,
+			serving: true,
+			held: false,
+			retainedArtifactOnly: false,
+			explicitPin: true,
+			communityListingPin: false,
+			internetVisibleAppPin: false,
+			pinningArtifactCount: 2,
+		},
+		{
+			...common,
+			commit: 'c-held',
+			version: '1.2.3',
+			reason: 'no_snapshot',
+			currentPublished: false,
+			serving: false,
+			held: true,
+			retainedArtifactOnly: false,
+			explicitPin: false,
+			communityListingPin: false,
+			internetVisibleAppPin: false,
+			pinningArtifactCount: 0,
+		},
+		{
+			...common,
+			commit: 'd-current',
+			version: '1.2.3',
+			reason: 'backfillable',
+			currentPublished: true,
+			serving: false,
+			held: false,
+			retainedArtifactOnly: false,
+			explicitPin: false,
+			communityListingPin: false,
+			internetVisibleAppPin: false,
+			pinningArtifactCount: 0,
+		},
+	])
+	expect(await publishedState()).toEqual(before)
+	expect(await auditCount()).toEqual(auditBefore)
+})
+
+test('backfill separates missing and transient dependency failures and rejects recursive conflicts', async () => {
+	await applyD1Migrations(env.APP_DB, testEnv.TEST_MIGRATIONS)
+	const owner = 'org-classification'
+	const root = await seedSource({
+		id: '000-classification-root',
+		name: '@example/classification-root',
+		owner,
+		current: 'current',
+	})
+	const dependency = await seedSource({
+		id: 'classification-dependency',
+		name: '@example/classification-dependency',
+		owner,
+		current: 'current',
+	})
+	const leaf = await seedSource({
+		id: 'classification-leaf',
+		name: '@example/classification-leaf',
+		owner,
+		current: 'current',
+	})
+	await writePublishedSourceSnapshot({
+		env,
+		source: root,
+		files: files(
+			'@example/classification-root',
+			'root',
+			"import dependency from 'kody:@example/classification-dependency'; export default dependency",
+		),
+	})
+	const admin = context(['admin'])
+	const identify = () =>
+		adminCredentialNeedsBackfillIdentifyCapability.handler({ limit: 1 }, admin)
+	const apply = () =>
+		adminCredentialNeedsBackfillCapability.handler(
+			{ mode: 'apply', limit: 1 },
+			admin,
+		)
+
+	readArtifactSourceSnapshot.mockResolvedValueOnce(null)
+	readArtifactTreeAtCommit.mockRejectedValueOnce(
+		new ArtifactTreeRepoNotFoundError('Artifact repo was not found.'),
+	)
+	expect((await identify()).versions).toMatchObject([
+		{ packageId: root.entity_id, reason: 'unrecoverable_dependency_closure' },
+	])
+	readArtifactSourceSnapshot.mockResolvedValueOnce(null)
+	readArtifactTreeAtCommit.mockRejectedValueOnce(
+		new Error('Artifact read timed out.'),
+	)
+	expect((await identify()).versions).toMatchObject([
+		{ packageId: root.entity_id, reason: 'other', errorClass: 'Error' },
+	])
+
+	await writePublishedSourceSnapshot({
+		env,
+		source: dependency,
+		files: files(
+			'@example/classification-dependency',
+			'shared',
+			"import leaf from 'kody:@example/classification-leaf'; export default leaf",
+		),
+	})
+	await writePublishedCredentialNeeds({
+		...identity(leaf.id, leaf.published_commit),
+		needs: [
+			{
+				key: 'shared',
+				provider: 'another-provider',
+				description: 'Example credential.',
+				multiple: false,
+			},
+		],
+	})
+	const beforeConflict = await publishedState()
+	expect((await identify()).versions).toMatchObject([
+		{ packageId: root.entity_id, reason: 'conflicting_declarations' },
+	])
+	expect(await apply()).toMatchObject({ written: 0, failed: 1 })
+	expect(await publishedState()).toEqual(beforeConflict)
+
+	await writePublishedSourceSnapshot({
+		env,
+		source: leaf,
+		files: files('@example/classification-leaf', 'shared'),
+	})
+	await env.BUNDLE_ARTIFACTS_KV.delete(
+		buildPublishedCredentialNeedsKvKey(
+			identity(leaf.id, leaf.published_commit),
+		),
+	)
+	expect((await identify()).versions).toMatchObject([
+		{ packageId: root.entity_id, reason: 'backfillable' },
+	])
+	await env.BUNDLE_ARTIFACTS_KV.delete(
+		buildPublishedSourceSnapshotKvKey(
+			identity(dependency.id, dependency.published_commit),
+		),
+	)
+	readArtifactTreeAtCommit.mockResolvedValue(
+		files(
+			'@example/classification-dependency',
+			'shared',
+			"import leaf from 'kody:@example/classification-leaf'; export default leaf",
+		),
+	)
+	const beforeRecovery = await publishedState()
+	expect((await identify()).versions).toMatchObject([
+		{ packageId: root.entity_id, reason: 'backfillable' },
+	])
+	expect(await publishedState()).toEqual(beforeRecovery)
+	expect(await apply()).toMatchObject({ written: 1, failed: 0 })
+	expect(
+		await env.BUNDLE_ARTIFACTS_KV.get(
+			buildPublishedSourceSnapshotKvKey(
+				identity(dependency.id, dependency.published_commit),
+			),
+		),
+	).toBeNull()
 })
