@@ -87,7 +87,10 @@ Sandbox budgets are the same on every plan:
 | Package subscription deliveries                                         | 5 minutes                                                                               |
 | Each workflow step                                                      | 5 minutes                                                                               |
 | `execute --local`                                                       | none (fetch deadlines apply)                                                            |
-| Any run on an execution context                                         | the same surface's budget above, or the grant's `timeoutMs` when set (up to 15 minutes) |
+| Any of the hosted runs above on an execution context                    | the same surface's budget above, or the grant's `timeoutMs` when set (up to 15 minutes) |
+
+Publish builds on an execution context have a separate 10-minute limit. The
+grant's `timeoutMs` does not change it.
 
 A `sync` webhook's HTTP response stops waiting after 30s. Work that does not fit
 the interactive budget goes in a workflow or a job.
