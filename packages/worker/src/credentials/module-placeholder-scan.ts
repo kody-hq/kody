@@ -457,7 +457,7 @@ export function constantsWithoutShadows(
 }
 
 /** `src/a.ts` + `../lib/names.js` → `lib/names.ts` when that file exists. */
-export function resolveRelativeModulePath(
+function resolveRelativeModulePath(
 	importer: string,
 	specifier: string,
 	modulePaths: ReadonlySet<string>,
