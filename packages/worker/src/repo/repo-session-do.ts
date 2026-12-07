@@ -17,8 +17,11 @@ import type { PackageMergeRequestResult } from './package-merge-result.ts'
 import { assertProfileCanPublishImports } from '#worker/profiles/publish-imports.ts'
 import {
 	runIsolatedLocalExecutePackageGraphBuild,
+	runIsolatedLocalExecutePackageGraphServe,
 	type IsolatedLocalExecutePackageGraphOutcome,
 	type IsolatedLocalExecutePackageGraphRequest,
+	type IsolatedLocalExecutePackageGraphServeOutcome,
+	type IsolatedLocalExecutePackageGraphServeRequest,
 } from '#worker/package-runtime/isolated-local-execute-package-graph.ts'
 import {
 	runIsolatedExecuteBundleBuild,
@@ -4185,14 +4188,19 @@ class RepoSessionBase extends DurableObject<Env> {
 	}
 
 	/**
-	 * `POST /v1/local-execute/package-graph` build in this throwaway isolate,
-	 * so a large package can exceed the isolate limits without resetting the
-	 * API isolate (`#worker/package-runtime/isolated-local-execute-package-graph.ts`).
+	 * The platform Worker deploys before origin. Keep the build-only RPC for
+	 * the previous origin version during the fleet rollout.
 	 */
 	async buildIsolatedLocalExecutePackageGraph(
 		input: IsolatedLocalExecutePackageGraphRequest,
 	): Promise<IsolatedLocalExecutePackageGraphOutcome> {
 		return await runIsolatedLocalExecutePackageGraphBuild(this.env, input)
+	}
+
+	async serveIsolatedLocalExecutePackageGraph(
+		input: IsolatedLocalExecutePackageGraphServeRequest,
+	): Promise<IsolatedLocalExecutePackageGraphServeOutcome> {
+		return await runIsolatedLocalExecutePackageGraphServe(this.env, input)
 	}
 
 	/**

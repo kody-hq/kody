@@ -18,6 +18,9 @@ import {
 	getPackageNameScope,
 } from '#worker/package-registry/package-name.ts'
 
+type PackageAppLocationEnv = Pick<Env, 'APP_DB'> &
+	Parameters<typeof getPackageAppBaseUrl>[0]['env']
+
 /**
  * Where a browser should open a hosted package app when it does not need a
  * kody.codes session handoff (and the hosted target for `/open` handoff).
@@ -44,7 +47,7 @@ export type PublicPackageAppLocation = {
 }
 
 export async function resolvePublicPackageAppLocation(input: {
-	env: Env
+	env: PackageAppLocationEnv
 	username: string
 	kodyId: string
 	restPath?: string | null
@@ -71,7 +74,7 @@ export async function resolvePublicPackageAppLocation(input: {
 }
 
 async function verifiedAppCustomOrigin(input: {
-	env: Env
+	env: Pick<Env, 'APP_DB'>
 	username: string
 	kodyId: string
 }): Promise<string | null> {
@@ -107,7 +110,7 @@ export const noPackageAppRunLocation: PackageAppRunLocation = Object.freeze({
 })
 
 export async function resolveCanonicalPackageAppLocation(input: {
-	env: Env
+	env: PackageAppLocationEnv
 	baseUrl: string
 	packageName: string
 	verifiedHostname?: string | null
@@ -180,7 +183,7 @@ export async function resolvePackageAppRunLocation(input: {
  * reads its own `packageContext.hostedUrl` the same way on every surface.
  */
 export async function resolvePackageAppRunLocations(input: {
-	env: Env
+	env: PackageAppLocationEnv
 	baseUrl: string
 	packageIds: Iterable<string>
 	root?: { packageId: string; location: Promise<PackageAppRunLocation> }

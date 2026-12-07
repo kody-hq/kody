@@ -141,7 +141,14 @@ async function dispatch(input: {
 			)
 			const definition = nativeApiOperationDefinitions[operation.operationId]
 			const result = await definition.handler(params, ctx)
-			if (shouldCheckNativeOutput(ctx.env)) {
+			// The package graph's JSON is validated where it is serialized, in RepoSession.
+			if (
+				shouldCheckNativeOutput(ctx.env) &&
+				!(
+					operation.operationId === 'localExecutePackageGraph' &&
+					result instanceof Response
+				)
+			) {
 				assertNativeOutputMatchesSchema({
 					operationId: operation.operationId,
 					outputSchema: definition.outputSchema,

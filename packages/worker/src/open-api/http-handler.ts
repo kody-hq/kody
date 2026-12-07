@@ -525,13 +525,22 @@ async function handleOperation(input: {
 				ctx,
 			}),
 		)
-	const respond = (result: unknown) =>
-		json(result, {
-			headers: {
-				...deprecatedForwardHeaders(matchedOperation),
-				'Server-Timing': formatServerTimingHeader(serverTiming),
-			},
-		})
+	const respond = (result: unknown) => {
+		const headers = {
+			...deprecatedForwardHeaders(matchedOperation),
+			'Server-Timing': formatServerTimingHeader(serverTiming),
+		}
+		if (
+			matchedOperation.operationId === 'localExecutePackageGraph' &&
+			result instanceof Response
+		) {
+			const response = new Response(result.body, result)
+			response.headers.set('Server-Timing', headers['Server-Timing'])
+			response.headers.set('Cache-Control', 'no-store')
+			return response
+		}
+		return json(result, { headers })
+	}
 	const writes =
 		operationNeedsAccountWriteLease(resolved) &&
 		!isReadOnlyCapabilityProxyCall(
