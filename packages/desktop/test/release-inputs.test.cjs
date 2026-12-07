@@ -272,7 +272,7 @@ test('fixture changes that ship change the fingerprint', () => {
 		]) {
 			const result = inRepo(repo.dir, () => compareShipInputs(from, head))
 			assert.equal(result.changed, true)
-			assert.equal(result.bundledOnly, false)
+			assert.equal(result.bundledOnly, head === cli)
 		}
 		assert.deepEqual(
 			inRepo(repo.dir, () => planShip(base, electron, quiet)),
@@ -311,6 +311,38 @@ test('a transitive shared import counts as bundled, and a new import joins the g
 		assert.equal(
 			inRepo(repo.dir, () => compareShipInputs(imported, later)).bundledOnly,
 			true,
+		)
+	} finally {
+		repo.cleanup()
+	}
+})
+
+test('CLI source-only edits skip when the built CLI is identical', () => {
+	const repo = fixtureRepo()
+	try {
+		repo.write(
+			'packages/cli/scripts/build.mjs',
+			[
+				"import { mkdirSync, writeFileSync } from 'node:fs'",
+				"mkdirSync('dist', { recursive: true })",
+				"writeFileSync('dist/bin.js', 'unchanged build')",
+			].join('\n'),
+		)
+		const base = repo.commit('base')
+		repo.write(
+			'packages/cli/src/local.ts',
+			'// remark\nexport const local = 1\n',
+		)
+		const head = repo.commit('comment')
+		assert.deepEqual(
+			inRepo(repo.dir, () => planShip(base, head, { ...quiet, build: false })),
+			{ release: true, reason: 'bundled-only' },
+		)
+		assert.deepEqual(
+			inRepo(repo.dir, () =>
+				planShip(base, head, { ...quiet, root: repo.dir }),
+			),
+			{ release: false, reason: 'build-unchanged' },
 		)
 	} finally {
 		repo.cleanup()
@@ -420,7 +452,7 @@ const history = [
 		'v0.1.107',
 		'f4e0145cef957ca8f38a17a99ab88978f68c758a',
 		'058c24a5c1ff34be4648ae91c3434cc63ca20a2d',
-		'inputs-changed',
+		'build-changed',
 	],
 	// shared storage-sql-statement.ts, which the CLI bundles.
 	[
