@@ -41,7 +41,7 @@ type ConnectionUsageDbRow = {
 	updated_at: string | null
 }
 
-export function connectionUsageWindows(
+function connectionUsageWindows(
 	now: Date,
 ): Record<ConnectionUsageWindowKey, ConnectionUsageWindow> {
 	const today = utcDayKey(now)

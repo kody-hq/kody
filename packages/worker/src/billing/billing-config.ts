@@ -57,16 +57,13 @@ export function subscriptionHasPrice(
 }
 
 /** Stripe metadata that marks a subscription as Kody-owned. */
-export const kodySubscriptionMetadataKeys = [
-	'kody_org_id',
-	'kody_plan',
-] as const
+const kodySubscriptionMetadataKeys = ['kody_org_id', 'kody_plan'] as const
 
 /**
  * Every configured or retired Kody price id. Unmapped prices on the shared
  * Stripe account (other products) are never in this set.
  */
-export function getAllKodyPriceIds(env: BillingEnv): Array<string> {
+function getAllKodyPriceIds(env: BillingEnv): Array<string> {
 	return collectPriceIds([
 		getProPriceId(env),
 		getProYearlyPriceId(env),
@@ -75,7 +72,7 @@ export function getAllKodyPriceIds(env: BillingEnv): Array<string> {
 	])
 }
 
-export function subscriptionHasKodyPrice(
+function subscriptionHasKodyPrice(
 	env: BillingEnv,
 	subscription: StripeSubscription,
 ): boolean {
@@ -83,7 +80,7 @@ export function subscriptionHasKodyPrice(
 	return subscription.items.data.some((item) => kodyPrices.has(item.price.id))
 }
 
-export function subscriptionHasKodyMetadata(
+function subscriptionHasKodyMetadata(
 	subscription: StripeSubscription,
 ): boolean {
 	const metadata = subscription.metadata

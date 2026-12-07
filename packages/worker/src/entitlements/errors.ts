@@ -128,7 +128,7 @@ export function buildEntitlementUpgradeHint(input: {
 }
 
 /** Absolute reset instant for a metered entitlement window, or null when standing. */
-export function entitlementLimitResetAt(input: {
+function entitlementLimitResetAt(input: {
 	resource: EntitlementResource
 	window?: EntitlementLimitWindow
 	now?: Date
@@ -411,7 +411,7 @@ export type JobIntervalFloorErrorDetails = {
 }
 
 /** Free and Pro share the 15-minute floor, so there is no upgrade offer. */
-export const jobIntervalFloorUpgradeHint = 'Space this job out.'
+const jobIntervalFloorUpgradeHint = 'Space this job out.'
 
 export function buildJobIntervalFloorMessage(
 	details: JobIntervalFloorErrorDetails,
@@ -503,7 +503,7 @@ function creditWalletForStatus(
  * monthly Worker compute or Rows read include. Enforcement points must not
  * compose their own messages.
  */
-export function buildComputeOverageLimitMessage(
+function buildComputeOverageLimitMessage(
 	details: ComputeOverageLimitErrorDetails,
 ) {
 	const label = computeOverageWarningResourceLabels[details.resource]
@@ -655,7 +655,7 @@ export type BudgetLimitErrorDetails = {
 	budgetMicroUsd: number
 }
 
-export function formatBudgetMicroUsd(microUsd: number) {
+function formatBudgetMicroUsd(microUsd: number) {
 	return `$${(microUsd / 1_000_000).toFixed(2)}`
 }
 

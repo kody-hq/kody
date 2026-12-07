@@ -16,11 +16,11 @@ import {
 
 /** D1 access for execution contexts (tables from migrations 0189 and 0190). */
 
-export const executionContextIdPrefix = 'ec_'
+const executionContextIdPrefix = 'ec_'
 export const executionContextCommandPermission = 'execution_context:command'
-export const registrationChallengeTtlMs = 5 * 60_000
+const registrationChallengeTtlMs = 5 * 60_000
 export const unutilizedNamedMax = 3
-export const revokedVisibleMs = 30 * 24 * 60 * 60_000
+const revokedVisibleMs = 30 * 24 * 60 * 60_000
 
 export type ExecutionContextRow = {
 	id: string
@@ -132,7 +132,7 @@ export async function getExecutionContext(db: D1Database, id: string) {
 }
 
 /** Rows for the given ids; missing ids are omitted. */
-export async function getExecutionContexts(
+async function getExecutionContexts(
 	db: D1Database,
 	ids: ReadonlyArray<string>,
 ) {
@@ -318,7 +318,7 @@ export const contextGrantSubjects = {
  * Assemble {@link ContextAccess} from preloaded rows. Shared by the single-
  * and batched loaders so list paths cannot drift from one-context checks.
  */
-export function assembleContextAccess(
+function assembleContextAccess(
 	context: ExecutionContextRow,
 	input: { userId: string; orgId: string },
 	parts: {
@@ -765,7 +765,7 @@ export class ChainConflictError extends Error {
 	}
 }
 
-export function contextEntryCount(entries: ReadonlyArray<ChainEntry>) {
+function contextEntryCount(entries: ReadonlyArray<ChainEntry>) {
 	return entries.filter((entry) => entry.kind === 'context').length
 }
 
@@ -890,7 +890,10 @@ export async function removeOptIn(
 		.run()
 }
 
-export function sessionStub(env: Env, ecid: string) {
+export function sessionStub(
+	env: Env,
+	ecid: string,
+): ReturnType<Env['EXECUTION_CONTEXT_SESSION']['get']> {
 	return env.EXECUTION_CONTEXT_SESSION.get(
 		env.EXECUTION_CONTEXT_SESSION.idFromName(ecid),
 	)

@@ -5,7 +5,7 @@ import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
  * `users` and `orgs` share this filter so rollups and Durable Object duration
  * agree on which owners still exist.
  */
-export function liveOwnerFilterSql(alias?: string): string {
+function liveOwnerFilterSql(alias?: string): string {
 	const column = (name: string) => (alias ? `${alias}.${name}` : name)
 	return `${column('deleting_at')} IS NULL${andLiveDeletedAtSql(alias)}`
 }

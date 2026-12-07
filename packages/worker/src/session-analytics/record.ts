@@ -199,7 +199,7 @@ function scopeOf(callerContext: McpCallerContext): SessionScope | null {
  * first: an org that has not opted in gets no read of session state and no
  * nudge. One database read for the org, one for the session, no model.
  */
-export async function sessionNudgeForFailure(
+async function sessionNudgeForFailure(
 	input: Pick<SessionCallInput, 'env' | 'callerContext' | 'tool' | 'links'> & {
 		stuckKind: SessionStuckKind
 	},

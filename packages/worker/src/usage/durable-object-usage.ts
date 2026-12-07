@@ -6,7 +6,7 @@ import {
 	type UsageOutcome,
 } from './record-usage.ts'
 
-export const durableObjectGbSecondsEventType = 'durable_object_gb_seconds'
+const durableObjectGbSecondsEventType = 'durable_object_gb_seconds'
 
 /** Coalesced Durable Object metrics that share one burst queue. */
 type DurableObjectUsageEventType =
@@ -20,7 +20,7 @@ type DurableObjectUsageEventType =
  * `writeDataPoint` instead of competing with `package_static_call` and
  * `outbound_fetch` for the per-invocation budget.
  */
-export const durableObjectUsageCoalesceDelayMs = 25
+const durableObjectUsageCoalesceDelayMs = 25
 
 /** Force a write if same-outcome RPCs keep resetting the debounce timer. */
 export const durableObjectUsageMaxBurstMs = 5_000

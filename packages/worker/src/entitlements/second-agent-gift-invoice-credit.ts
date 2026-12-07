@@ -44,9 +44,10 @@ type PendingCreditRow = {
 
 type InvoiceCreditEnv = BillingEnv & StripeEnv & { APP_DB: D1Database }
 
-export function secondAgentGiftInvoiceCreditFor(
-	subscription: StripeSubscription,
-): { amountMinor: number; currency: string } {
+function secondAgentGiftInvoiceCreditFor(subscription: StripeSubscription): {
+	amountMinor: number
+	currency: string
+} {
 	let amountMinor = 0
 	for (const item of subscription.items.data) {
 		const recurring = item.price.recurring

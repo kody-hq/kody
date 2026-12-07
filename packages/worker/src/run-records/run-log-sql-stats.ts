@@ -22,7 +22,7 @@ export type RunLogSqlStatsSnapshot = {
 	statements: Array<RunLogSqlStatementStats>
 }
 
-export type RunLogSqlStatsWindow = {
+type RunLogSqlStatsWindow = {
 	windowMs: number
 	rowsRead: number
 	rowsWritten: number
@@ -37,8 +37,8 @@ type RunLogSqlStatsHooks = {
 }
 
 /** One statement reading this many rows is reported as a large scan. */
-export const runLogSqlLargeScanRows = 5_000
-export const runLogSqlStatsWindowMs = 60_000
+const runLogSqlLargeScanRows = 5_000
+const runLogSqlStatsWindowMs = 60_000
 const statementKeyMaxLength = 160
 const maxDistinctStatements = 200
 const overflowStatementKey = '(other statements)'

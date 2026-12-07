@@ -14,7 +14,7 @@
 
 import type { RunSurface } from '#worker/run-records/types.ts'
 
-export const dynamicWorkerDaySurfaces = [
+const dynamicWorkerDaySurfaces = [
 	'execute',
 	'job',
 	'package_export',
@@ -38,12 +38,6 @@ const runSurfaceToDynamicWorkerDaySurface = {
 	app_realtime: 'app_realtime',
 	webhook: 'webhook',
 } as const satisfies Record<RunSurface, DynamicWorkerDaySurface>
-
-export function isDynamicWorkerDaySurface(
-	value: string,
-): value is DynamicWorkerDaySurface {
-	return (dynamicWorkerDaySurfaces as ReadonlyArray<string>).includes(value)
-}
 
 /**
  * Map a run-record surface onto the UWD tag. Missing or unexpected values

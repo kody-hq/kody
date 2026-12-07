@@ -44,15 +44,15 @@ const defaultStaleAfterMinutes = 5
  * this budget, so throughput scales with available time instead of being
  * capped at one batch per five-minute tick.
  */
-export const reconcileTimeBudgetMs = 60_000
+const reconcileTimeBudgetMs = 60_000
 /**
  * Most one source may hold a tick. A tick only reads HEAD and dispatches the
  * publish run, so a source past this is a slow read; a later tick re-selects
  * it.
  */
-export const reconcileSourceTimeoutMs = 45_000
+const reconcileSourceTimeoutMs = 45_000
 /** How long a HEAD whose checks failed is skipped before checks run again. */
-export const failedHeadRetryWindowMinutes = 6 * 60
+const failedHeadRetryWindowMinutes = 6 * 60
 
 type SourceOutcome =
 	| 'missingHead'

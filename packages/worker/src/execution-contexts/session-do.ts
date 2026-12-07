@@ -44,7 +44,6 @@ import {
 	ecpRunStartAckFeature,
 	ecpCancelTimingFeature,
 	ecpMaxConcurrentRunsCap,
-	ecpMaxRunLogLines,
 	ecpCancelReasons,
 	ecpPingFrame,
 	ecpPongFrame,
@@ -111,7 +110,7 @@ import {
 	runRecordStaleRunningTtlMsShortLived,
 } from '#worker/run-records/types.ts'
 
-export const executionContextsUnavailableCode = 'execution_contexts_unavailable'
+const executionContextsUnavailableCode = 'execution_contexts_unavailable'
 
 const ticketLifetimeMs = 30_000
 const historyRetentionMs = 30 * 24 * 60 * 60 * 1000
@@ -279,7 +278,7 @@ export type DaemonControlResult =
 	| { ok: true; data: Record<string, unknown> }
 	| { ok: false; code: string; message?: string }
 
-export const daemonControlFeature = 'daemon-control'
+const daemonControlFeature = 'daemon-control'
 const controlTimeoutMs = 15_000
 
 const redispatchGuard = sqlSourcesOf(runDispatchState, 'OFFER', [
@@ -387,7 +386,7 @@ function boundedSummary(text: string) {
 }
 
 /** Failure reason code and bounded summary for a failed run's result. */
-export function summarizeRunFailure(result: ExecutionContextRunResult): {
+function summarizeRunFailure(result: ExecutionContextRunResult): {
 	failureReason: string
 	errorSummary: string
 } {
@@ -484,7 +483,7 @@ function terminalOutcome(state: string): RunHistoryOutcome | null {
 /** How often a live session refreshes execution_contexts.last_seen_at. */
 const lastSeenWriteEveryMs = 60_000
 
-export class ExecutionContextSessionV1Base extends DurableObject<Env> {
+class ExecutionContextSessionV1Base extends DurableObject<Env> {
 	#acceptWaiters = new Map<
 		string,
 		Waiter<{ accepted: boolean; code?: string }>
@@ -3519,8 +3518,6 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		}
 	}
 }
-
-export const executionContextRunLogLines = ecpMaxRunLogLines
 
 export const ExecutionContextSessionV1 =
 	Sentry.instrumentDurableObjectWithSentry(

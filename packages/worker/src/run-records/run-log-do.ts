@@ -282,8 +282,6 @@ export type RunLogEntryInput = {
 	fieldsJson: string | null
 }
 
-export type { PackageInvocationLedgerStatus } from './package-invocation-state.ts'
-
 /**
  * One keyed package-invocation idempotency row. Same shape as the legacy D1
  * `package_invocations` table minus `user_id` — the DO identity is the user.

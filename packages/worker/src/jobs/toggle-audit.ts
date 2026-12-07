@@ -20,7 +20,7 @@ import {
  * Jobs live in their own database, so the row is recorded right after the
  * change commits (the org audit outbox in APP_DB keeps delivery durable).
  */
-export const toggleAuditActions = {
+const toggleAuditActions = {
 	job: 'job.toggled',
 	enablement: 'enablement.toggled',
 } as const
@@ -51,7 +51,7 @@ export type ToggleAuditActor = {
 	credentialId: string | null
 }
 
-export type ToggleAuditDetails = {
+type ToggleAuditDetails = {
 	from: ToggleAuditState
 	to: ToggleAuditState
 	source: ToggleAuditSource

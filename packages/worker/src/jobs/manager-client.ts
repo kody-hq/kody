@@ -1,9 +1,6 @@
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
-import type {
-	JobManagerDebugState,
-	JobManagerDebugStatus,
-} from '@kody-internal/shared/jobs/manager-debug.ts'
+import type { JobManagerDebugState } from '@kody-internal/shared/jobs/manager-debug.ts'
 import {
 	optionalOrgAuditWriter,
 	orgAuditCauseFromCaller,
@@ -17,7 +14,7 @@ import {
 } from './scheduler-logging.ts'
 import type { JobRepoCheckPolicy } from './types.ts'
 
-export { type JobManagerDebugState, type JobManagerDebugStatus }
+export { type JobManagerDebugState }
 
 /**
  * JobManager scheduling operations, routed to the jobs worker's
