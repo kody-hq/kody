@@ -598,7 +598,7 @@ function finalMappingChanges(resolved: ReadonlyArray<ResolvedMappingChange>) {
 	]
 }
 
-export async function webhookTurnOnProblems(
+export async function webhookApprovalErrors(
 	scope: PackageMappingScope,
 	resolved: ReadonlyArray<ResolvedMappingChange>,
 	enable: ReadonlyArray<ResolvedTriggerEnable>,
@@ -606,19 +606,19 @@ export async function webhookTurnOnProblems(
 	const changes = finalMappingChanges(resolved).filter(
 		(change) => !change.error,
 	)
-	const turningOn = new Map<DeclaredTrigger, ResolvedMappingChange | null>()
+	const turningOn = new Set<DeclaredTrigger>()
 	for (const entry of enable) {
 		if (entry.willEnable && entry.declared?.kind === 'webhook') {
-			turningOn.set(entry.declared, null)
+			turningOn.add(entry.declared)
 		}
 	}
 	for (const change of changes) {
 		if (change.willEnable && change.trigger?.kind === 'webhook') {
-			turningOn.set(change.trigger, change)
+			turningOn.add(change.trigger)
 		}
 	}
-	const problems = []
-	for (const [trigger, change] of turningOn) {
+	const errors: Array<string> = []
+	for (const trigger of turningOn) {
 		for (const key of trigger.webhookSecretNeedKeys ?? []) {
 			const endpointPick = changes.find(
 				(edit) =>
@@ -647,13 +647,12 @@ export async function webhookTurnOnProblems(
 				}))
 			)
 				continue
-			problems.push({
-				change,
-				message: `Webhook "${trigger.name}" needs a usable Key for "${key}". Set the org default on the package Credentials page or include an endpoint mapping in this approval.`,
-			})
+			errors.push(
+				`Webhook "${trigger.name}" needs a usable Key for "${key}". Open this package's Credentials page, select Triggers, and choose a Key for "${key}" on this webhook.`,
+			)
 		}
 	}
-	return problems
+	return errors
 }
 
 /**
@@ -724,14 +723,6 @@ export async function writeMappingChanges(
 		enable.some((entry) => entry.error)
 	) {
 		throw new Error('Refusing to write mapping changes that have errors.')
-	}
-	const [webhookProblem] = await webhookTurnOnProblems(scope, resolved, enable)
-	if (webhookProblem) {
-		throw new MappingWriteRefused(
-			webhookProblem.change,
-			'not_allowed',
-			webhookProblem.message,
-		)
 	}
 	const finalChanges = finalMappingChanges(resolved)
 	for (const change of finalChanges) {

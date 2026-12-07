@@ -300,7 +300,7 @@ test('approval snapshot leaves a signing need unbound even when a same-name Key 
 	expect(await t.enableIncoming()).toMatchObject({ id, state: 'on' })
 })
 
-test('endpoint Approve writes both signing and challenge need mappings by credential ID', async () => {
+async function setupSigningAndChallengeNeeds() {
 	const t = await setup()
 	await declareSigningNeed()
 	const { manifest } = await mocks.loadPackageManifestBySourceId()
@@ -324,6 +324,11 @@ test('endpoint Approve writes both signing and challenge need mappings by creden
 		type: 'trigger',
 		trigger: { kind: 'webhook', name: 'incoming', endpointId: 'ep-incoming' },
 	} as const
+	return { t, target, signing, proof }
+}
+
+test('endpoint Approve writes both signing and challenge need mappings by credential ID', async () => {
+	const { t, target, signing, proof } = await setupSigningAndChallengeNeeds()
 	const mintProposal = parseCredentialApprovalQuery(
 		new URL(
 			buildWebhookApprovalUrl({
@@ -345,6 +350,11 @@ test('endpoint Approve writes both signing and challenge need mappings by creden
 		expect.stringContaining('"mail"'),
 		expect.stringContaining('"chat"'),
 	])
+	expect(
+		mintView.errors.every((error) =>
+			error.includes('Credentials page, select Triggers'),
+		),
+	).toBe(true)
 	expect(
 		(
 			await approveCredentialProposal({
@@ -391,6 +401,36 @@ test('endpoint Approve writes both signing and challenge need mappings by creden
 		{ need_key: 'chat', credential_ids_json: JSON.stringify([proof]) },
 		{ need_key: 'mail', credential_ids_json: JSON.stringify([signing]) },
 	])
+})
+
+test('the Credentials editor can save a two-key webhook one mapping at a time without org defaults', async () => {
+	const { mutatePackageCredentialMappings } =
+		await import('#worker/app/handlers/package-credentials.ts')
+	const { t, target, signing, proof } = await setupSigningAndChallengeNeeds()
+	for (const [needKey, id, count] of [
+		['mail', signing, 1],
+		['chat', proof, 2],
+	] as const) {
+		const saved = await mutatePackageCredentialMappings({
+			scope: await t.scopeFor('ann', 'member'),
+			includePickerChoices: false,
+			body: { changes: [{ target, needKey, credentials: [{ id }] }] },
+		})
+		expect(saved.data).toMatchObject({ ok: true })
+		expect(await t.enablementCount()).toBe(1)
+		const { results } = await t.db
+			.prepare(
+				`SELECT m.need_key, m.credential_ids_json FROM credential_mappings m
+			 JOIN enablements e ON e.id = m.enablement_id
+			 WHERE e.instance_id = 'ep-incoming' AND e.state = 'on'`,
+			)
+			.all()
+		expect(results).toHaveLength(count)
+		expect(results).toContainEqual({
+			need_key: needKey,
+			credential_ids_json: JSON.stringify([id]),
+		})
+	}
 })
 
 function writeSigningMapping(
