@@ -15782,7 +15782,7 @@ export const capabilityManifest = {
 				{
 					"name": "adminCredentialAttributionLogReport",
 					"domain": "admin",
-					"description": "Read-only counts from the credential attribution log: refusals of a credential with an allowed packages list that was asked for outside a listed package (kinds ad_hoc, run_package_unbound, listed_package_unbound) and allowed uses in a run whose shared globals were replaced (intrinsics_changed). Totals by kind, surface and pattern, then the same by run package and bound package id with first and last seen times. Package ids, kinds and counts only: no credential names, owner ids or values. Writes nothing.",
+					"description": "Read-only counts from the credential attribution log: refusals of a credential with an allowed packages list that was asked for outside a listed package (kinds ad_hoc, run_package_unbound, listed_package_unbound) and allowed uses in a run whose shared globals were replaced (intrinsics_changed). Totals by kind, surface and pattern, then the same by run package, bound package id and unverified sandbox-reported caller provenance with first and last seen times. No credential names, owner ids or values. Writes nothing.",
 					"keywords": [
 						"admin",
 						"credential",
@@ -15897,6 +15897,24 @@ export const capabilityManifest = {
 										"changedIntrinsics": {
 											"type": "string"
 										},
+										"reportedCallerModule": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"reportedCallerRevision": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"reportedCallerDeclaredKeyMatch": {
+											"type": [
+												"boolean",
+												"null"
+											]
+										},
 										"observations": {
 											"type": "integer",
 											"minimum": 0,
@@ -15926,6 +15944,9 @@ export const capabilityManifest = {
 										"runPackageId",
 										"boundPackageId",
 										"changedIntrinsics",
+										"reportedCallerModule",
+										"reportedCallerRevision",
+										"reportedCallerDeclaredKeyMatch",
 										"observations",
 										"owners",
 										"credentials",
@@ -15949,7 +15970,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type AdminCredentialAttributionLogReportInput = {\n\t/** UTC days to include, counting today (default 2, max 31). */\n\tdays?: number\n\t/** Only rows whose run package or bound package is one of these saved package ids. */\n\tpackageIds?: Array<string>\n}",
-					"outputTypeDefinition": "type AdminCredentialAttributionLogReportOutput = {\n\tsinceDay: string\n\ttotals: Array<{\n\tkind: string\n\tsurface: string\n\tpattern: string\n\trows: number\n\tobservations: number\n\towners: number\n\tcredentials: number\n}>\n\t/** Largest groups first, capped. */\n\tpackages: Array<{\n\tkind: string\n\tsurface: string\n\tpattern: string\n\trunPackageId: string\n\tboundPackageId: string\n\tchangedIntrinsics: string\n\tobservations: number\n\towners: number\n\tcredentials: number\n\tfirstSeenAt: string\n\tlastSeenAt: string\n}>\n\tpackagesTruncated: boolean\n}"
+					"outputTypeDefinition": "type AdminCredentialAttributionLogReportOutput = {\n\tsinceDay: string\n\ttotals: Array<{\n\tkind: string\n\tsurface: string\n\tpattern: string\n\trows: number\n\tobservations: number\n\towners: number\n\tcredentials: number\n}>\n\t/** Largest groups first, capped. */\n\tpackages: Array<{\n\tkind: string\n\tsurface: string\n\tpattern: string\n\trunPackageId: string\n\tboundPackageId: string\n\tchangedIntrinsics: string\n\treportedCallerModule: string | null\n\treportedCallerRevision: string | null\n\treportedCallerDeclaredKeyMatch: boolean | null\n\tobservations: number\n\towners: number\n\tcredentials: number\n\tfirstSeenAt: string\n\tlastSeenAt: string\n}>\n\tpackagesTruncated: boolean\n}"
 				},
 				{
 					"name": "adminAppDbStorageReport",
