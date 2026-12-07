@@ -364,7 +364,10 @@ before moving any platform-topic subscriber into it.
 2. Add the credentials the packages use (`credential_use`) to the batch with
    `adminCredentialTransfer`, or set them and connect the rest in the target.
 3. Apply with `expectedFingerprint` from the reviewed dry-run. Record
-   `backup_key` and check for parked releases in the apply status.
+   `backup_key`. Check the apply status for `parked_releases` and
+   `post_commit_warnings`. If `post_commit_step_failed` appears without
+   `parked_releases`, parking may have failed too. Inspect the affected staged
+   releases before pushing or publishing.
 4. Watch each moved job's next real run and send a test delivery to each
    webhook.
 5. For packages that cannot be staged, check the warnings and update their
