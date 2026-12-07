@@ -38,8 +38,13 @@ import { notePackageAppPublishRequester } from '#worker/package-runtime/package-
 import {
 	buildAuthenticatedArtifactsRemote,
 	parseArtifactTokenSecret,
+	resolveArtifactDefaultBranchHead,
 	resolveExistingArtifactSourceRepo,
 } from '#worker/repo/artifacts.ts'
+import {
+	hasUnreconciledTransfer,
+	transferBranchLagMessage,
+} from './transfer-branch-lag.ts'
 import {
 	getEntitySourceById,
 	markEntitySourcePendingExternalReconcile,
@@ -1533,6 +1538,25 @@ async function resolveGitTargetWithAccess(input: {
 		}
 	}
 
+	const publishedCommit = access.publishedCommit ?? null
+	const unreconciled =
+		access.resourceKind === 'package' &&
+		(await hasUnreconciledTransfer(
+			input.env.APP_DB,
+			access.sourceId,
+			publishedCommit,
+		))
+	if (unreconciled && input.needWrite) {
+		const head = await resolveArtifactDefaultBranchHead({
+			repo,
+			info,
+			token: token.plaintext,
+		})
+		if (head?.commit !== publishedCommit) {
+			return { kind: 'forbidden', message: transferBranchLagMessage }
+		}
+	}
+
 	return {
 		kind: 'ok',
 		target: {
@@ -1541,7 +1565,7 @@ async function resolveGitTargetWithAccess(input: {
 			defaultBranch: info.defaultBranch?.trim() || 'main',
 			remote: info.remote,
 			tokenPlaintext: token.plaintext,
-			snapshotCommit: null,
+			snapshotCommit: unreconciled ? publishedCommit : null,
 			agent: authenticatedGitProxyAgent,
 			canWrite: access.canWrite,
 			resourceKind: access.resourceKind,

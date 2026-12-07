@@ -241,6 +241,10 @@ import {
 	loadPriorPackageManifestContent,
 } from './source-safety-policy.ts'
 import {
+	hasUnreconciledTransfer,
+	transferBranchLagMessage,
+} from './transfer-branch-lag.ts'
+import {
 	attachPublishGitNoteBestEffort,
 	buildPublishGitNote,
 	readPublishGitNoteFromArtifactsRepo,
@@ -1968,13 +1972,16 @@ class RepoSessionBase extends DurableObject<Env> {
 					`Source "${source.id}" has no published commit yet. Bootstrap the source repo before opening a repo session.`,
 				)
 			}
+			const unreconciled =
+				source.entity_kind === 'package' &&
+				(await hasUnreconciledTransfer(this.env.APP_DB, source.id, baseCommit))
 			const sourceHead =
 				source.entity_kind === 'package'
 					? await assertPublishedPackageSourceRepoHead({
 							env: this.env,
 							source,
 							operation: 'repoOpenSession',
-							requirePublishedCommitHead: true,
+							requirePublishedCommitHead: !unreconciled,
 						})
 					: null
 			const sourceRepo =
@@ -2024,6 +2031,24 @@ class RepoSessionBase extends DurableObject<Env> {
 					branch: sourceBranch,
 					resetBeforeFirstAttempt: true,
 				})
+				if (unreconciled && sourceHead?.commit !== baseCommit) {
+					const { git, http } = await loadIsomorphicGit()
+					await withDeadline(
+						{ label: 'git.fetch', timeoutMs: outboundTimeoutMs.git },
+						() =>
+							git.fetch({
+								fs: this.rawGitFileSystem,
+								http,
+								dir: repoSessionWorkspacePrefix,
+								remote: 'origin',
+								ref: baseCommit,
+								singleBranch: true,
+								tags: false,
+								onAuth: () =>
+									buildArtifactsGitAuth({ token: sourceAccess.token }),
+							}),
+					)
+				}
 				await (
 					await this.ensureGit()
 				).checkout({
@@ -4715,6 +4740,17 @@ class RepoSessionBase extends DurableObject<Env> {
 				throw new Error(`Unsupported entity kind: ${String(entityKind)}`)
 			}
 		}
+		if (
+			(await hasUnreconciledTransfer(
+				this.env.APP_DB,
+				source.id,
+				source.published_commit,
+			)) &&
+			(await resolveLiveSourceHeadCommit(this.env, source)) !==
+				source.published_commit
+		) {
+			throw new Error(transferBranchLagMessage)
+		}
 		const sessionBranch = sessionRow.session_branch
 		const checkStatus = await this.readCheckStatus()
 		const workspaceSnapshot = await this.collectWorkspacePublishWorkTree(source)
@@ -5379,6 +5415,17 @@ class RepoSessionBase extends DurableObject<Env> {
 		const source = await getEntitySourceById(this.env.APP_DB, input.sourceId)
 		if (!source || source.user_id !== input.userId) {
 			throw new Error('Repo source was not found for this user.')
+		}
+		if (
+			(await hasUnreconciledTransfer(
+				this.env.APP_DB,
+				source.id,
+				source.published_commit,
+			)) &&
+			(await resolveLiveSourceHeadCommit(this.env, source)) !==
+				source.published_commit
+		) {
+			throw new Error(transferBranchLagMessage)
 		}
 		const phaseTimings: PublishPhaseTimings = {}
 		// Clone, checks, credential scans, and finalize each run on a fresh
