@@ -13,6 +13,11 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
+import { publishBuilderArtifactPath } from '../packages/shared/src/publish-builder-artifact.ts'
+import {
+	buildServedPublishBuilder,
+	publishBuilderDigestDefine,
+} from './vite-publish-builder.ts'
 import { ensureGuideCatalogModules } from './build-guide-catalog-modules.ts'
 import { ensureWorkerBundlerModules } from './build-worker-bundler-modules.ts'
 import { isExecutedDirectly, resolveLocalBinary } from './node-runtime.ts'
@@ -432,6 +437,7 @@ async function assertOriginViteModulesStayOneByte(
 async function inspectViteOriginStartupBundle(
 	definition: StartupBundleDefinition,
 	outputRoot: string,
+	builderDigest: string,
 ) {
 	const build = await buildOriginProductionViteBundle(
 		path.join(outputRoot, definition.name),
@@ -441,6 +447,9 @@ async function inspectViteOriginStartupBundle(
 		readFile(build.sourceMapPath, 'utf8'),
 		readdir(build.assetsDir),
 	])
+	await stat(
+		path.join(build.clientDir, publishBuilderArtifactPath(builderDigest)),
+	)
 	const sources = readSourceMapSources(sourceMapText, definition.name)
 	assertDeferredSourcesStayOutOfMain(definition, sources)
 	assertOriginViteDeferredChunks(assetNames, definition.name)
@@ -458,6 +467,7 @@ async function inspectWranglerStartupBundle(
 	definition: StartupBundleDefinition,
 	outputRoot: string,
 	wranglerBinary: string,
+	builderDigest: string,
 ) {
 	const outputDir = path.join(outputRoot, definition.name)
 	const cwd = path.join(repoRoot, definition.packageDir)
@@ -482,6 +492,8 @@ async function inspectWranglerStartupBundle(
 			wranglerConfig,
 			'--env',
 			'production',
+			'--define',
+			`${publishBuilderDigestDefine}:${JSON.stringify(builderDigest)}`,
 		],
 		{
 			cwd,
@@ -496,6 +508,11 @@ async function inspectWranglerStartupBundle(
 		readFile(sourceMapPath, 'utf8'),
 	])
 	const sources = readSourceMapSources(sourceMapText, definition.name)
+	if (!(await readFile(entryPath, 'utf8')).includes(builderDigest)) {
+		throw new Error(
+			`${definition.name} bundle is missing the published builder digest`,
+		)
+	}
 	assertDeferredSourcesStayOutOfMain(definition, sources)
 	await assertWranglerAdditionalModules(outputDir, definition.name)
 	await assertRelativeDynamicImportsResolve(entryPath, definition.name)
@@ -513,15 +530,21 @@ async function inspectStartupBundle(
 	definition: StartupBundleDefinition,
 	outputRoot: string,
 	wranglerBinary: string,
+	builderDigest: string,
 ) {
 	switch (definition.bundler) {
 		case 'vite':
-			return inspectViteOriginStartupBundle(definition, outputRoot)
+			return inspectViteOriginStartupBundle(
+				definition,
+				outputRoot,
+				builderDigest,
+			)
 		case 'wrangler':
 			return inspectWranglerStartupBundle(
 				definition,
 				outputRoot,
 				wranglerBinary,
+				builderDigest,
 			)
 		default: {
 			const exhaustive: never = definition.bundler
@@ -544,6 +567,7 @@ export async function checkWorkerStartupBundles(
 	},
 ) {
 	await Promise.all([ensureWorkerBundlerModules(), ensureGuideCatalogModules()])
+	const { digest: builderDigest } = await buildServedPublishBuilder()
 	const budget = await readStartupBundleBudget()
 	const compareOutdir = await resolveCompareOutdir(options)
 	const outputRoot = options.keepOutdir
@@ -568,6 +592,7 @@ export async function checkWorkerStartupBundles(
 					withStartupBundleBudget(spec, budget),
 					outputRoot,
 					wranglerBinary,
+					builderDigest,
 				),
 			),
 		)

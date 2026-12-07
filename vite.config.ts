@@ -154,7 +154,6 @@ export default defineConfig(async ({ command }) => {
 		)
 		if (envName !== 'test') {
 			const runtimeDevConfigPath = await writeLocalSiblingDevConfig({
-				define: publishBuilderDefines,
 				configPath: 'packages/runtime-worker/wrangler.jsonc',
 				envName,
 				mainWorkerDevName: `kody-${envName}`,
@@ -162,7 +161,6 @@ export default defineConfig(async ({ command }) => {
 				generatedBasename,
 			})
 			const platformDevConfigPath = await writeLocalSiblingDevConfig({
-				define: publishBuilderDefines,
 				configPath: 'packages/platform-worker/wrangler.jsonc',
 				envName,
 				mainWorkerDevName: `kody-${envName}`,
