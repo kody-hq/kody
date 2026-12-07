@@ -496,8 +496,10 @@ export async function loadOpenApiOperations(input: {
 		openApiRouteCache.set(cacheKey, persisted)
 		return persisted.operations
 	}
-	if (response.status >= 500 && persisted)
+	if (response.status >= 500 && persisted) {
+		await response.body?.cancel()
 		return usePersisted(persisted.operations, `HTTP ${response.status}`)
+	}
 	const body = await readJson(response)
 	if (!response.ok) {
 		throw new OpenApiError(

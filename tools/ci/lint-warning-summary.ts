@@ -10,10 +10,11 @@ export function lintWarningSummary(output: string) {
 	const rules = new Map<string, { count: number; first: string }>()
 	let total = 0
 	for (const line of output.split('\n')) {
-		const match = /^(.+?:\d+:\d+): .* \[(\w+)\/(.+)\]$/.exec(line.trim())
+		// Syntax errors carry no rule: `[Error]`.
+		const match = /^(.+?:\d+:\d+): .* \[(\w+)(?:\/(.+))?\]$/.exec(line.trim())
 		if (!match) continue
 		const [, location, severity, rule] = match
-		const key = `${severity} \`${rule}\``
+		const key = rule ? `${severity} \`${rule}\`` : `${severity} (no rule)`
 		const entry = rules.get(key) ?? { count: 0, first: location! }
 		entry.count++
 		rules.set(key, entry)

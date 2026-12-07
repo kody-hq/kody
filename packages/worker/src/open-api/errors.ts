@@ -37,9 +37,11 @@ import {
 import { isQuarantinedInboundReplyError } from '#worker/email/quarantined-inbound-reply.ts'
 import {
 	classifyRetryableD1Error,
+	d1OverloadHeaderValue,
 	isRetryableD1LockMessage,
 	readD1RetryAttempts,
 	transientDatabaseUnavailableMessage,
+	transientOverloadHeader,
 } from '#worker/d1-retry.ts'
 import { captureInfraHiccup } from '#worker/infra-hiccup-sentry.ts'
 import { isDeadlineExceededError } from '@kody-internal/shared/with-deadline.ts'
@@ -53,6 +55,14 @@ import {
 export { transientDatabaseUnavailableMessage }
 
 const transientDatabaseRetryAfterSeconds = '5'
+
+function hasD1OverloadCause(error: unknown) {
+	return getErrorCauseChain(error).some(
+		(entry) =>
+			!(entry instanceof McpCallerError) &&
+			classifyRetryableD1Error(getErrorMessage(entry)) === 'overloaded',
+	)
+}
 
 /**
  * A bare Durable Object CPU or memory reset (not a D1 / DO SQLite error) is
@@ -263,7 +273,12 @@ export function toApiError(
 			status: 503,
 			code: error.code,
 			message: error.message,
-			headers: { 'Retry-After': String(error.retryAfterSeconds) },
+			headers: {
+				'Retry-After': String(error.retryAfterSeconds),
+				...(hasD1OverloadCause(error)
+					? { [transientOverloadHeader]: d1OverloadHeaderValue }
+					: {}),
+			},
 			cause: error,
 		})
 	}
@@ -544,7 +559,12 @@ export function toApiError(
 			status: 503,
 			code: 'internal_error',
 			message: transientDatabaseUnavailableMessage,
-			headers: { 'Retry-After': transientDatabaseRetryAfterSeconds },
+			headers: {
+				'Retry-After': transientDatabaseRetryAfterSeconds,
+				...(hasD1OverloadCause(error)
+					? { [transientOverloadHeader]: d1OverloadHeaderValue }
+					: {}),
+			},
 			cause: error,
 		})
 	}

@@ -21,6 +21,14 @@ test('lint warnings are counted per rule, most frequent first', () => {
 	expect(summary).toContain('| Warning `react(refs)` | 1 | `src/a.ts:1:2` |')
 })
 
+test('diagnostics without a rule code are counted', () => {
+	const summary = lintWarningSummary(
+		'src/a.ts:1:2: Unexpected token [Error]\n1 problem\n',
+	)
+	expect(summary).toContain('### oxlint: 1 finding')
+	expect(summary).toContain('| Error (no rule) | 1 | `src/a.ts:1:2` |')
+})
+
 test('a clean lint run says so', () => {
 	expect(lintWarningSummary('0 problems\n')).toContain('No lint findings.')
 })

@@ -22,6 +22,7 @@ import {
 import { writeLocalSiblingDevConfig } from './tools/local-sibling-dev-config.ts'
 import { writeRuntimeDryRunConfig } from './tools/local-runtime-dry-run-config.ts'
 import {
+	isRetryableD1MigrationFailure,
 	isWranglerD1MigrationsApply,
 	runWranglerDeployWithRetry,
 	wranglerD1MigrationsRetryBaseDelayMs,
@@ -320,6 +321,7 @@ if (args[0] === 'deploy') {
 		env: processEnv,
 		maxAttempts: wranglerD1MigrationsRetryMaxAttempts,
 		baseDelayMs: wranglerD1MigrationsRetryBaseDelayMs,
+		isRetryable: isRetryableD1MigrationFailure,
 	})
 	process.exitCode = migrateResult.status
 } else {

@@ -6,6 +6,7 @@ import {
 } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 import { appendFile, readFile, writeFile } from 'node:fs/promises'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { isExecutedDirectly } from '../node-runtime.ts'
 import { inspectOriginProductionScriptState } from './origin-production-deploy-state.ts'
 import { cloudflareApiRequest } from './resource-utils.ts'
@@ -114,11 +115,11 @@ export function readProductionState(lane: string) {
 	return { ref, parent, value: git(['show', `${parent}:state`]).stdout }
 }
 
-function git(args: Array<string>, input?: string, allowFailure = false) {
-	const result = spawnSync('git', args, {
+function runGit(args: Array<string>, input?: string, captureStderr = false) {
+	return spawnSync('git', args, {
 		input,
 		encoding: 'utf8',
-		stdio: ['pipe', 'pipe', 'inherit'],
+		stdio: ['pipe', 'pipe', captureStderr ? 'pipe' : 'inherit'],
 		env: {
 			...process.env,
 			GIT_AUTHOR_NAME: 'Kody Deploy',
@@ -128,20 +129,58 @@ function git(args: Array<string>, input?: string, allowFailure = false) {
 				'41898282+github-actions[bot]@users.noreply.github.com',
 		},
 	})
+}
+
+function gitFailure(command: string | undefined, cause?: Error) {
+	return new Error(
+		`Could not update production reconcile state (git ${command}).`,
+		cause ? { cause } : undefined,
+	)
+}
+
+function git(args: Array<string>, input?: string, allowFailure = false) {
+	const result = runGit(args, input)
 	if (result.status !== 0 && !(allowFailure && result.status === 2)) {
 		if (result.stdout) process.stdout.write(result.stdout)
 		if (allowFailure) return result
-		throw new Error(
-			`Could not update production reconcile state (git ${args[0]}).`,
-			result.error ? { cause: result.error } : undefined,
-		)
+		throw gitFailure(args[0], result.error)
 	}
 	return result
 }
 
-export function writeProductionState(
+function isRetryableGitPushFailure(stderr: string) {
+	if (
+		/\b(?:non-fast-forward|fetch first|stale info|cannot lock ref|failed to update ref|pre-(?:push|receive) hook|hook declined|authentication failed|permission denied|repository not found)\b/i.test(
+			stderr,
+		) ||
+		/\b(?:The requested URL returned error:|RPC failed; HTTP)\s*40[13]\b/i.test(
+			stderr,
+		)
+	) {
+		return false
+	}
+	return (
+		/^remote:\s*(?:Internal Server Error|Service Unavailable|Bad Gateway)\b/im.test(
+			stderr,
+		) ||
+		/\b(?:The requested URL returned error:|RPC failed; HTTP)\s*5\d{2}\b/i.test(
+			stderr,
+		)
+	)
+}
+
+export async function writeProductionState(
 	state: ReturnType<typeof readProductionState>,
 	value: string,
+	options: {
+		sleep?: (ms: number) => Promise<void>
+		runPush?: (
+			args: Array<string>,
+		) => Pick<
+			ReturnType<typeof runGit>,
+			'status' | 'stdout' | 'stderr' | 'error'
+		>
+	} = {},
 ) {
 	const blob = git(['hash-object', '-w', '--stdin'], value).stdout.trim()
 	const tree = git(['mktree'], `100644 blob ${blob}\tstate\n`).stdout.trim()
@@ -152,19 +191,22 @@ export function writeProductionState(
 		'-m',
 		'Record production reconcile state',
 	]).stdout.trim()
-	const push = git(
-		['push', 'origin', `${commit}:${state.ref}`],
-		undefined,
-		true,
-	)
-	if (push.status !== 0) {
-		// GitHub can answer a push with a 5xx after it stored the ref.
-		const remote = git(['ls-remote', 'origin', state.ref], undefined, true)
-		if (remote.status !== 0 || remote.stdout.split('\t')[0] !== commit)
-			throw new Error('Could not update production reconcile state (git push).')
-		console.log(
-			'git push reported an error, but origin already has the new reconcile state.',
+	const push = options.runPush ?? ((args) => runGit(args, undefined, true))
+	const wait = options.sleep ?? sleep
+	const maxAttempts = 3
+	for (let attempt = 1; ; attempt++) {
+		const result = push(['push', 'origin', `${commit}:${state.ref}`])
+		if (result.stderr) process.stderr.write(result.stderr)
+		if (result.status === 0) break
+		if (result.stdout) process.stdout.write(result.stdout)
+		if (
+			attempt >= maxAttempts ||
+			!isRetryableGitPushFailure(result.stderr ?? '')
 		)
+			throw gitFailure('push', result.error)
+		const delayMs = 1_000 * 2 ** (attempt - 1)
+		console.log(`Retrying production reconcile state push in ${delayMs}ms.`)
+		await wait(delayMs)
 	}
 	return commit
 }
@@ -240,7 +282,7 @@ async function reconcileResources(
 			prior.config !== config ||
 			(prior.reindex ?? false) !== reindex
 		)
-			stateCommit = writeProductionState(
+			stateCommit = await writeProductionState(
 				state,
 				sealState(key, state.ref, JSON.stringify({ hash, config, reindex })),
 			)
@@ -283,7 +325,7 @@ if (isExecutedDirectly(import.meta.url)) {
 		if (state.parent && state.parent === process.env.REINDEX_STATE) {
 			const prior = JSON.parse(openState(key, state.ref, state.value))
 			if (prior.reindex)
-				writeProductionState(
+				await writeProductionState(
 					state,
 					sealState(
 						key,
