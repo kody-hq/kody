@@ -172,9 +172,10 @@ Names normalize to lowercase provider keys (letters, numbers, `.`, `_`, `-`);
 `integrationList` to distinguish accounts. Apps share credentials only when all
 app-level settings match; rotation affects every connection on that app.
 
-At `/@<slug>/-/integrations`, expand a service to disconnect or delete (confirm,
-then optional Undo). Open apps at `/@<slug>/-/integrations/apps/<app-slug>`;
-rotate under **Advanced details**. API: `integrationOauthAppList`,
+At `/@<slug>/-/integrations`, expand a service and choose **Manage connection**
+on one account to disconnect it, or delete the app (confirm, then optional
+Undo). Open apps at `/@<slug>/-/integrations/apps/<app-slug>`; rotate under
+**Advanced details**. API: `integrationOauthAppList`,
 `integrationOauthAppDelete`, `integrationOauthAppRotateCredentials`.
 
 ## Not the same as MCP OAuth
