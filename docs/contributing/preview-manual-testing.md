@@ -127,11 +127,12 @@ behavior, proof is the Node tests
   or unit tests, never raw D1 writes. To smoke-test an admin capability change
   on a real deploy, deploy the PR branch as a branch preview (`preview.yml`
   `action=deploy target=branch preview_name=<slug>`), make a key pair, and run
-  the [migration rehearsal](./preview-migration-rehearsal.md) `seed` action with
-  your public key. Its sealed artifact holds the `rh-admin` site admin's sign-in
-  and CLI tokens. Agents dispatch both workflows as kody-bot through the
-  `@kentcdodds/github` Kody package. PR previews (`kody-pr-*`) never get an
-  admin.
+  the [migration rehearsal](./preview-migration-rehearsal.md) `seed` action,
+  then its `credentials` action with your public key (`seed` seals nothing when
+  the roster already exists). The `preview-rehearsal-credentials` artifact holds
+  the `rh-admin` site admin's sign-in and CLI token. Agents dispatch both
+  workflows as kody-bot through the `@kentcdodds/github` Kody package. PR
+  previews (`kody-pr-*`) never get an admin.
 - **Creating data:** never seed preview D1 from the VM with
   `tools/ci/preview-resources.ts` unless you are an operator with Cloudflare
   credentials. Use MCP via `control-kody execute` / `search`, the browser, or
