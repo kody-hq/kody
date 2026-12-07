@@ -37,7 +37,10 @@ function createProductionEnv() {
 				consumer('kody-platform-feedback-dispatch'),
 				consumer('kody-community-activity-dispatch'),
 				consumer('kody-community-listing-published-dispatch'),
-				consumer('kody-package-events-dispatch', { max_concurrency: 16 }),
+				consumer('kody-package-events-dispatch', {
+					max_batch_size: 1,
+					max_concurrency: 16,
+				}),
 				consumer('kody-webhook-dispatch', {
 					max_batch_size: 1,
 					max_retries: 10,
