@@ -241,6 +241,7 @@ import {
 	loadPriorPackageManifestContent,
 } from './source-safety-policy.ts'
 import {
+	hasTransferWriteBlock,
 	hasUnreconciledTransfer,
 	transferBranchLagMessage,
 } from './transfer-branch-lag.ts'
@@ -4745,15 +4746,7 @@ class RepoSessionBase extends DurableObject<Env> {
 				throw new Error(`Unsupported entity kind: ${String(entityKind)}`)
 			}
 		}
-		if (
-			await hasUnreconciledTransfer(
-				this.env.APP_DB,
-				source.id,
-				source.published_commit,
-			)
-		) {
-			throw new Error(transferBranchLagMessage)
-		}
+		await this.assertTransferWriteAllowed(source)
 		const sessionBranch = sessionRow.session_branch
 		const checkStatus = await this.readCheckStatus()
 		const workspaceSnapshot = await this.collectWorkspacePublishWorkTree(source)
@@ -5412,6 +5405,24 @@ class RepoSessionBase extends DurableObject<Env> {
 		)
 	}
 
+	private async assertTransferWriteAllowed(source: EntitySourceRow) {
+		const blocked = await hasTransferWriteBlock({
+			db: this.env.APP_DB,
+			sourceId: source.id,
+			repoId: source.repo_id,
+			publishedCommit: source.published_commit,
+			readHead: () =>
+				withDeadline(
+					{
+						label: 'artifacts.source_head',
+						timeoutMs: outboundTimeoutMs.artifacts,
+					},
+					() => resolveArtifactSourceHead(this.env, source.repo_id),
+				),
+		})
+		if (blocked) throw new Error(transferBranchLagMessage)
+	}
+
 	private async publishFromExternalRefUnlocked(
 		input: RepoExternalRefPublishInput,
 	): Promise<RepoExternalPublishResult> {
@@ -5419,15 +5430,7 @@ class RepoSessionBase extends DurableObject<Env> {
 		if (!source || source.user_id !== input.userId) {
 			throw new Error('Repo source was not found for this user.')
 		}
-		if (
-			await hasUnreconciledTransfer(
-				this.env.APP_DB,
-				source.id,
-				source.published_commit,
-			)
-		) {
-			throw new Error(transferBranchLagMessage)
-		}
+		await this.assertTransferWriteAllowed(source)
 		const phaseTimings: PublishPhaseTimings = {}
 		// Clone, checks, credential scans, and finalize each run on a fresh
 		// throwaway isolate over one staged tree; this Durable Object only

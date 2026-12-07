@@ -35,6 +35,7 @@ const mockIsDescendent = vi.hoisted(() => vi.fn(async () => true))
 vi.mock('./transfer-branch-lag.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof import('./transfer-branch-lag.ts')>()),
 	hasUnreconciledTransfer: async () => false,
+	hasTransferWriteBlock: async () => false,
 }))
 
 vi.mock('cloudflare:workers', async (importOriginal) => {

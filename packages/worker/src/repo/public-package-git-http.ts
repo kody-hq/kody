@@ -38,9 +38,11 @@ import { notePackageAppPublishRequester } from '#worker/package-runtime/package-
 import {
 	buildAuthenticatedArtifactsRemote,
 	parseArtifactTokenSecret,
+	resolveArtifactDefaultBranchHead,
 	resolveExistingArtifactSourceRepo,
 } from '#worker/repo/artifacts.ts'
 import {
+	hasTransferWriteBlock,
 	hasUnreconciledTransfer,
 	transferBranchLagMessage,
 } from './transfer-branch-lag.ts'
@@ -1540,11 +1542,29 @@ async function resolveGitTargetWithAccess(input: {
 	const publishedCommit = access.publishedCommit ?? null
 	const unreconciled =
 		access.resourceKind === 'package' &&
-		(await hasUnreconciledTransfer(
-			input.env.APP_DB,
-			access.sourceId,
-			publishedCommit,
-		))
+		(input.needWrite
+			? await hasTransferWriteBlock({
+					db: input.env.APP_DB,
+					sourceId: access.sourceId,
+					repoId: access.repoId,
+					publishedCommit,
+					async readHead() {
+						const head = await resolveArtifactDefaultBranchHead({
+							repo,
+							info,
+							token: token.plaintext,
+						})
+						return {
+							branch: head?.defaultBranch ?? '',
+							commit: head?.commit ?? null,
+						}
+					},
+				})
+			: await hasUnreconciledTransfer(
+					input.env.APP_DB,
+					access.sourceId,
+					publishedCommit,
+				))
 	if (unreconciled && input.needWrite) {
 		return { kind: 'forbidden', message: transferBranchLagMessage }
 	}
