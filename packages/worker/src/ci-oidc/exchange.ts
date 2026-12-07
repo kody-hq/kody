@@ -1,3 +1,4 @@
+import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { z } from 'zod'
 import { withAccountWriteLease } from '#worker/account/deletion-state.ts'
 import { mintApiToken } from '#worker/api-tokens/service.ts'
@@ -445,7 +446,7 @@ export async function exchangeCiOidcToken(input: {
 	const lifetime = matched.token_lifetime_seconds
 	const minted = await withAccountWriteLease({
 		db,
-		stableUserId: actingUserId,
+		stableUserId: actingUserId as OwnerId,
 		holder: 'api:oidcTokenExchange',
 		env,
 		write: () =>
