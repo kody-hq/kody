@@ -13,11 +13,14 @@ import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { test } from 'node:test'
+import { gzipSync } from 'node:zlib'
 import {
 	publishBuilderVersion,
 	type EcpPublishBuildSource,
 } from '@kody-internal/shared/execution-context-protocol/frames.ts'
-import { buildPublishBuilder } from '../scripts/build-publish-builder.mjs'
+import { publishBuilderArtifactPath } from '@kody-internal/shared/publish-builder-artifact.ts'
+import { buildPublishBuilder } from '../../../tools/build-publish-builder.mjs'
+import { runDevCheck } from '../src/dev-command.js'
 import {
 	isResourceLimitRefusal,
 	offloadCommandsText,
@@ -28,12 +31,14 @@ import {
 	buildWorkingTreeLocally,
 	contextCloneGitEnv,
 	gitMissingMessage,
+	loadPublishBuilder,
 	postPublishBuilderRequest,
 	publishBuildUploadUrl,
 	runContextPublishBuild,
 	runLocalPublishBuild,
 } from '../src/local-publish-build.js'
 import { OpenApiError } from '../src/open-api-client.js'
+import { ensureWorkerdBinary } from '../src/workerd-binary.js'
 
 function git(dir: string, ...args: Array<string>) {
 	return execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim()
@@ -316,6 +321,111 @@ test('--build local pushes an unpushed HEAD, has Kody confirm it, then builds it
 	assert.equal((server.sealed() as { commit: string }).commit, head)
 })
 
+for (const outcome of ['recovered', 'exhausted', 'non-404'] as const) {
+	test(`--build local rollout retry: ${outcome}`, async (t) => {
+		const { dir, remote, commit } = repoWithKodyRemote({
+			'package.json': '{}',
+			'index.ts': 'export default 1',
+		})
+		t.after(() => {
+			for (const path of [dir, remote])
+				rmSync(path, { recursive: true, force: true })
+		})
+		const events =
+			[{ type: 'files', files: [] }, { type: 'done' }]
+				.map((event) => JSON.stringify(event))
+				.join('\n') + '\n'
+		const artifact = gzipSync(
+			JSON.stringify({
+				entry: Buffer.from(
+					`export default { fetch: () => new Response(${JSON.stringify(events)}) }; // ${dir}`,
+				).toString('base64'),
+				wasm: {},
+			}),
+		)
+		const unavailable = '0'.repeat(64)
+		const available = createHash('sha256').update(artifact).digest('hex')
+		const kody = fakePublishCall({ remote })
+		let attempts = 0
+		const downloads: Array<string> = []
+		const uploads: Array<string> = []
+		const publish = runPublishWithBuild({
+			build: 'local',
+			target: { kody_id: '@me/pkg' },
+			call: async (operation, params) => {
+				const result = await kody.call(operation, params)
+				if (operation !== 'packagePublishBuildCreate') return result
+				assert.equal(params.expected_commit, commit)
+				const attempt = ++attempts
+				return {
+					...result,
+					build_id: `pb_${attempt}`,
+					upload_path: `/v1/publish-builds/pb_${attempt}`,
+					upload_ticket: `ticket_${attempt}`,
+					builder_digest:
+						outcome === 'recovered' && attempt > 1 ? available : unavailable,
+				}
+			},
+			apiUrl: 'https://kody.test',
+			cwd: dir,
+			interactive: false,
+			writeErr: () => {},
+			fetchFn: async (url, init) => {
+				const path = new URL(String(url)).pathname
+				if (path.startsWith('/v1/publish-builders/')) {
+					downloads.push(path)
+					if (path === publishBuilderArtifactPath(available))
+						return new Response(artifact)
+					assert.equal(path, publishBuilderArtifactPath(unavailable))
+					return new Response(null, {
+						status: outcome === 'non-404' ? 503 : 404,
+					})
+				}
+				uploads.push(path)
+				assert.equal(
+					new Headers(init?.headers).get('authorization'),
+					'Bearer ticket_2',
+				)
+				return Response.json({ status: 'sealed' })
+			},
+		})
+		if (outcome === 'recovered') {
+			assert.deepEqual(await publish, { status: 'published' })
+			assert.deepEqual(
+				downloads,
+				[unavailable, available].map(publishBuilderArtifactPath),
+			)
+			assert.deepEqual(uploads, [
+				'/v1/publish-builds/pb_2',
+				'/v1/publish-builds/pb_2/seal',
+			])
+			assert.equal(kody.calls.at(-1)?.params.publish_build_id, 'pb_2')
+		} else {
+			await assert.rejects(
+				publish,
+				outcome === 'exhausted'
+					? /still unavailable .* after retrying with fresh tickets/
+					: /HTTP 503/,
+			)
+			assert.equal(attempts, outcome === 'exhausted' ? 4 : 1)
+			assert.equal(downloads.length, attempts)
+			assert.deepEqual(uploads, [])
+			assert.equal(
+				kody.calls.some(
+					({ operationId }) => operationId === 'packagePublishExternalPush',
+				),
+				false,
+			)
+		}
+		assert.equal(
+			kody.calls.filter(
+				({ operationId }) => operationId === 'packageGetGitRemote',
+			).length,
+			1,
+		)
+	})
+}
+
 test('--build local never builds or uploads a commit Kody does not confirm', async () => {
 	const { dir, remote } = repoWithKodyRemote({
 		'package.json': '{}',
@@ -580,6 +690,58 @@ test('the context clone token goes in git config env, never argv or the URL', ()
 	assert.equal(env.GIT_TERMINAL_PROMPT, '0')
 })
 
+test('dev check with offline and local build uses the frozen builder without fetching', async (t) => {
+	const { dir } = repo({
+		'package.json': JSON.stringify({
+			name: '@test/offline',
+			exports: { '.': './index.ts' },
+			kody: { id: 'offline', description: 'Offline check fixture' },
+		}),
+		'index.ts': 'export default function run() { return 1 }',
+		'README.md': '# Offline check fixture',
+		'AGENTS.md': '# Offline check fixture',
+	})
+	const cache = mkdtempSync(join(tmpdir(), 'kody-offline-check-'))
+	const previousCache = process.env.KODY_CACHE_DIR
+	const previousWorkerd = process.env.KODY_WORKERD_PATH
+	t.after(() => {
+		if (previousCache === undefined) delete process.env.KODY_CACHE_DIR
+		else process.env.KODY_CACHE_DIR = previousCache
+		if (previousWorkerd === undefined) delete process.env.KODY_WORKERD_PATH
+		else process.env.KODY_WORKERD_PATH = previousWorkerd
+		for (const path of [dir, cache])
+			rmSync(path, { recursive: true, force: true })
+	})
+	process.env.KODY_WORKERD_PATH = await ensureWorkerdBinary()
+	process.env.KODY_CACHE_DIR = cache
+	const fetch = t.mock.method(
+		globalThis,
+		'fetch',
+		async () => new Response(null, { status: 503 }),
+	)
+	const notice = t.mock.method(console, 'error', () => {})
+	let stdout = ''
+	const code = await runDevCheck({
+		target: 'mock',
+		cwd: dir,
+		io: {
+			stdout: (line) => {
+				stdout += line
+			},
+			stderr: () => {},
+		},
+		offline: true,
+		localBuild: { apiUrl: 'https://kody.test' },
+	})
+	assert.equal(code, 0, stdout)
+	assert.match(stdout, /local publish build.*2 targets/)
+	assert.match(
+		String(notice.mock.calls[0]?.arguments[0]),
+		/Using the embedded v3 publish builder/,
+	)
+	assert.equal(fetch.mock.callCount(), 0)
+})
+
 test('a builder that fails to start leaves no temp folder', async () => {
 	const { dir } = repo({ 'index.ts': 'export default 1' })
 	const leftovers = () =>
@@ -595,6 +757,7 @@ test('a builder that fails to start leaves no temp folder', async () => {
 				dir,
 				packageId: 'pkg-1',
 				apiUrl: 'https://kody.test',
+				loadBuilder: () => loadPublishBuilder(),
 			}),
 		)
 	} finally {
@@ -725,6 +888,7 @@ test('the context build uses the server plan even when its bundled schema predat
 		userId: 'user-1',
 		apiUrl: 'https://kody.test',
 		fetchFn: upload.fetchFn,
+		loadBuilder: () => loadPublishBuilder(),
 	}
 	await assert.rejects(
 		runContextPublishBuild({

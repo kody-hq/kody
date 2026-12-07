@@ -455,6 +455,7 @@ export function runtimeInput(path: string, entryInputs: ReadonlySet<string>) {
 		path === 'tools/write-generated-config.ts' ||
 		path === 'tools/build-worker-bundler-modules.ts' ||
 		path === 'tools/build-guide-catalog-modules.ts' ||
+		path === 'tools/build-publish-builder.mjs' ||
 		path === 'tools/node-runtime.ts' ||
 		/^tools\/(?:vite-[^/]+|local-[^/]+-dev-config)\.ts$/.test(path) ||
 		path.startsWith('docs/guides/') ||

@@ -32,6 +32,7 @@ on:
       - 'tools/write-generated-config.ts'
       - 'tools/build-worker-bundler-modules.ts'
       - 'tools/build-guide-catalog-modules.ts'
+      - 'tools/build-publish-builder.mjs'
       - 'tools/node-runtime.ts'
       - 'docs/guides/**'
       - 'tools/cli-release-plan.ts'

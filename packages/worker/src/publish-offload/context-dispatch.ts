@@ -24,6 +24,7 @@ import {
 } from './policy.ts'
 import { getPublishBuild } from './store.ts'
 import { publishBuilderVersion } from './types.ts'
+import { deployedPublishBuilderDigest } from './builder-artifact.ts'
 
 /** Why a context build did not leave a sealed upload. */
 export type ContextDispatchFailure =
@@ -124,6 +125,7 @@ export async function dispatchContextPublishBuild(input: {
 				}),
 			))
 	let plan: ReturnType<typeof createPublishBuildPlan> | undefined
+	const builderDigest = deployedPublishBuilderDigest()
 	const routed = await routePublishBuild({
 		env: input.env,
 		request: input.request,
@@ -136,6 +138,7 @@ export async function dispatchContextPublishBuild(input: {
 			packageName: input.packageName,
 			commit: input.commit,
 			builderVersion: publishBuilderVersion,
+			...(builderDigest ? { builderDigest } : {}),
 			plan: await (plan ??= readManifest().then((bytes) =>
 				createPublishBuildPlan({ manifestPath: input.manifestPath, bytes }),
 			)),
