@@ -2041,11 +2041,11 @@ export async function runRepoChecks(input: {
 	 */
 	kodyIgnoredDeclarationFiles?: Array<string>
 	/**
-	 * When false, the warn-only capability check reads only this package's
-	 * modules. Platform codemods pass false: they compute the closure once
-	 * themselves, and its findings never fail a check.
+	 * When false, capability findings are advisory and only this package's
+	 * modules are checked. Platform codemods pass false to avoid a second walk.
 	 */
 	followCapabilityImports?: boolean
+	enforceAppCapabilities?: boolean
 }): Promise<RepoCheckRunResult> {
 	const manifestContent = await input.workspace.readFile(input.manifestPath)
 	if (manifestContent == null) {
@@ -2298,6 +2298,9 @@ export async function runRepoChecks(input: {
 		manifest,
 		sourceFiles,
 		importNodesCache: packageImportNodesCache,
+		enforceAppCapabilities:
+			input.followCapabilityImports !== false &&
+			input.enforceAppCapabilities !== false,
 		...(input.followCapabilityImports !== false &&
 		input.env &&
 		input.baseUrl &&

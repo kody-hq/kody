@@ -268,6 +268,7 @@ export type RepoSessionRpc = {
 		credentialNeedsApproved?: boolean
 		requirePackageDocs?: boolean
 		enforceCredentialStamp?: boolean
+		enforceAppCapabilities?: boolean
 		requestedByUserId?: string | null
 		deferBundleCheckToRebuild?: boolean
 		uploadedBuildId?: string
@@ -291,6 +292,7 @@ export type RepoSessionRpc = {
 		via: 'website' | 'agent'
 		protectedMainMerge: boolean
 		credentialNeedsApproved: boolean
+		enforceAppCapabilities?: false
 		requestUrl: string
 	}) => Promise<PackageMergeRequestResult>
 	deleteMergeRequestBranch: (payload: {

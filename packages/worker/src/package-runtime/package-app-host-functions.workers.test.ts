@@ -22,6 +22,27 @@ export default {
 	},
 }`
 
+test('a served app cannot invoke an unknown capability even if it declares the name', async () => {
+	const t = await setupServedPackageApp({
+		capabilities: ['notAnExampleCapability'],
+		appSource: `import { kody } from 'kody:runtime'
+			export default {
+				async fetch() {
+					try {
+						await kody.notAnExampleCapability({})
+						return Response.json({ called: true })
+					} catch (error) {
+						return Response.json({ error: error.message })
+					}
+				},
+			}`,
+	})
+	const result = await t.serve({ visitor: null })
+	expect(result).toMatchObject({
+		error: 'Package app capability "notAnExampleCapability" is not available.',
+	})
+})
+
 test('the Dynamic Worker reports its first fetch as cold and later fetches as warm', async () => {
 	const t = await setupServedPackageApp({
 		appSource: `export default {

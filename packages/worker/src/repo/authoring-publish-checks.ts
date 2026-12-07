@@ -13,8 +13,7 @@ import type { PublishPhaseTimings } from './publish-phase-timing.ts'
  * refuses: the credential stamp gate, docs, skills, dependencies, bundle,
  * typecheck, and lint all run with authoring defaults.
  *
- * Community install and platform codemods are not authoring publishes and
- * keep calling `runRepoChecks` with their own relaxed options.
+ * Platform codemod publishes keep app capability findings advisory.
  */
 export async function runAuthoringPublishChecks(input: {
 	workspace: Parameters<typeof runRepoChecks>[0]['workspace']
@@ -34,6 +33,7 @@ export async function runAuthoringPublishChecks(input: {
 	 */
 	deferBundleCheckToRebuild?: boolean
 	typecheckRanOffWorker?: boolean
+	enforceAppCapabilities?: boolean
 	onStep?: (step: RepoCheckStep) => Promise<void>
 	kodyIgnoredDeclarationFiles?: Array<string>
 }): Promise<RepoCheckRunResult> {
@@ -44,6 +44,7 @@ export async function runAuthoringPublishChecks(input: {
 		env: input.env,
 		baseUrl: input.baseUrl,
 		userId: input.userId,
+		enforceAppCapabilities: input.enforceAppCapabilities,
 		...(input.sourceId ? { sourceId: input.sourceId } : {}),
 		...(input.expectedPackageScope !== undefined
 			? { expectedPackageScope: input.expectedPackageScope }

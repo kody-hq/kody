@@ -34,17 +34,19 @@ discover them.
   reaches). The runtime caps the app's calls as the publisher to that set, so
   importing a package brings that package's declared needs with it.
 - **Statically verified calls.** Publish and `kody dev check` run the same
-  `runRepoChecks`. They check every `kody.<name>(...)` call in a package's
-  modules against that package's declaration. A call whose name can't be
-  verified statically (a computed member, or `kody.mcp`) fails the check unless
-  a capability already declared covers it. An undeclared literal name fails the
-  check.
+  `runRepoChecks`. In an app, a statically named call reachable from the entry
+  fails the check when the complete import closure's effective declarations do
+  not cover it. This includes exact MCP tools. Computed call names, incomplete
+  scans (including unresolved or computed imports and timeouts), and findings in
+  standalone library checks remain warnings.
 - **Runtime is a backstop.** `callCapabilityAs` keeps refusing undeclared calls.
-  A hard rejection (counter above zero) is a bug in the check or the closure
-  computation, not an author mistake, and is fixed in the platform.
-- **Rollout.** The check ships warn-only: publish and `kody dev check` report
-  findings but don't block. It switches to fail only after Kent has applied
-  Phase 1 in production. The switch is a separate follow-up.
+  A hard rejection after a complete scan of the same served commit can reveal a
+  gap in the check or closure computation. Unverified calls still require an
+  author to declare the needed capabilities.
+- **Phase 1 follow-up.** The original check shipped warn-only. Enforcement now
+  blocks proven declaration gaps for new app publishes. Codemod 0018 also adds
+  manifest-valid exact MCP tool names when statically proven in the app entry
+  closure. Computed or observed-only MCP names require manual review.
 - **Phase 3 cleanup.** The #4278 visitor fallback path in `runWithAuthority`,
   `ownerCredentialForVisitors`, the fallback table, and its report are deleted.
   After Phase 1 is applied and the hard-rejection count stays at zero for about
@@ -61,11 +63,10 @@ discover them.
 - The closure walk at publish costs one saved-package read per imported package.
   It reuses `scanPackageAppImportClosure` (the same walk 0018 uses) and 0017's
   call extraction, so there is one scanner.
-- Dynamic call names need a declaration an author can see. The check never
-  passes a name it can't prove.
-- Revisit if the warn-only findings show a large class of legitimate dynamic
-  calls that no declaration can cover, or if the closure walk makes publish
-  measurably slower.
+- Dynamic call names need a declaration an author can see. An advisory check
+  does not establish that the runtime will allow those calls.
+- Revisit if warnings show a large class of legitimate dynamic calls that no
+  declaration can cover, or if the closure walk makes publish measurably slower.
 
 ## Amendment 2026-10-31: per-version allowances
 
