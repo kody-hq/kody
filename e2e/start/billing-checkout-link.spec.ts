@@ -1,8 +1,7 @@
 import { randomUUID } from 'node:crypto'
-import { isBlackFridayActive } from '../../packages/worker/start/campaigns/black-friday-2026/offer.ts'
 import { expect, test, waitForClientHydration } from '../playwright-utils.ts'
 
-test('a checkout link asks for sign-in, then sends the owner to Stripe with the sale applied', async ({
+test('a checkout link asks for sign-in, then sends the owner to Stripe at full price', async ({
 	page,
 	seedE2eUser,
 	login,
@@ -28,20 +27,38 @@ test('a checkout link asks for sign-in, then sends the owner to Stripe with the 
 	await expect(
 		page.getByRole('heading', { name: 'Check out Pro' }),
 	).toBeVisible()
-	const onSale = isBlackFridayActive(Date.now())
-	if (onSale) {
-		await expect(
-			page.getByText(
-				'Black Friday price: annual Pro is $90 for the first year, normally $120.',
-			),
-		).toBeVisible()
-	}
-	await expect(page.getByText(/BLACKFRIDAY/i)).toHaveCount(0)
 	await page.getByRole('button', { name: 'Continue to Stripe' }).click()
 	await expect(
 		page.getByRole('heading', { name: 'Test checkout' }),
 	).toBeVisible()
+	await expect(page.getByText('No discount')).toBeVisible()
+})
+
+test('a typed billing promo code reaches Stripe checkout', async ({
+	page,
+	seedE2eUser,
+	login,
+}) => {
+	test.skip(
+		Boolean(process.env.PLAYWRIGHT_BASE_URL),
+		'Requires the isolated E2E Stripe simulator',
+	)
+	const id = randomUUID().slice(0, 8)
+	const user = await seedE2eUser({
+		email: `checkout-promo-${id}@example.com`,
+		username: `checkout-promo-${id}`,
+	})
+	await login({ ...user, mode: 'login' })
+	await page.goto(`/@${user.username}/-/billing`)
+	await waitForClientHydration(page)
+	await page
+		.getByRole('textbox', { name: 'Promo code (optional)' })
+		.fill('SAVE20')
+	await page
+		.getByRole('button', { name: 'Subscribe monthly', exact: true })
+		.click()
 	await expect(
-		page.getByText(onSale ? 'Discount: promo_e2e_year' : 'No discount'),
+		page.getByRole('heading', { name: 'Test checkout' }),
 	).toBeVisible()
+	await expect(page.getByText('Discount: promo_e2e_save20')).toBeVisible()
 })

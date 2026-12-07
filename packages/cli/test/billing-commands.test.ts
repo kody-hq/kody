@@ -88,14 +88,14 @@ test('billing checkout-link prints the reason and exits 1 when checkout does not
 test('billing checkout-link sends an optional promo code', async () => {
 	const plan = parseBillingCheckoutLinkCommand({
 		positionals: [],
-		values: { 'promo-code': 'BLACKFRIDAY-YEARLY' },
+		values: { 'promo-code': 'SAVE20-YEARLY' },
 	})
-	assert.deepEqual(plan, { promoCode: 'BLACKFRIDAY-YEARLY' })
+	assert.deepEqual(plan, { promoCode: 'SAVE20-YEARLY' })
 	assert.throws(
 		() =>
 			parseBillingCheckoutLinkCommand({
 				positionals: [],
-				values: { interval: 'BLACKFRIDAY-YEARLY' },
+				values: { interval: 'SAVE20-YEARLY' },
 			}),
 		/Pass a promo code with --promo-code/,
 	)
@@ -108,7 +108,7 @@ test('billing checkout-link sends an optional promo code', async () => {
 	assert.deepEqual(api.calls, [
 		{
 			operationId: 'billingCheckoutLink',
-			params: { plan: 'pro', promoCode: 'BLACKFRIDAY-YEARLY' },
+			params: { plan: 'pro', promoCode: 'SAVE20-YEARLY' },
 		},
 	])
 })

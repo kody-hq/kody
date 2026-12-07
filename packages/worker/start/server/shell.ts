@@ -88,7 +88,6 @@ export const loadShell = createServerFn({ method: 'GET' })
 			{ getCanonicalAppBaseUrl },
 			{ parseYoutubeWatchSearch },
 			{ recordServerTiming },
-			{ isBlackFridayActive },
 		] = await Promise.all([
 			import('cloudflare:workers'),
 			import('@tanstack/react-start/server'),
@@ -99,7 +98,6 @@ export const loadShell = createServerFn({ method: 'GET' })
 			import('../../src/app-base-url.ts'),
 			import('../../universal/youtube-watch.ts'),
 			import('../../src/request-context.ts'),
-			import('../campaigns/black-friday-2026/offer.ts'),
 		])
 		const appEnv = getEnv(env)
 		setAuthSessionSecret(appEnv.COOKIE_SECRET)
@@ -138,10 +136,6 @@ export const loadShell = createServerFn({ method: 'GET' })
 			}),
 			fathomSiteId: appEnv.FATHOM_SITE_ID?.trim() || null,
 			youtubeWatch,
-			blackFridayBanner:
-				!session && isBlackFridayActive(Date.now())
-					? { audience: 'signed-out' as const }
-					: null,
 			canonicalOrigin: getCanonicalAppBaseUrl({
 				env: appEnv,
 				requestUrl: request.url,

@@ -45,20 +45,6 @@ export default defineConfig({
 	reporter: reporters,
 	use: {
 		baseURL,
-		// Tests run with the Black Friday 2026 banner dismissed: it counts down
-		// and disappears on Dec 4, so it must not be part of what they assert.
-		// Remove when: packages/worker/start/campaigns/black-friday-2026 is deleted.
-		storageState: {
-			cookies: [],
-			origins: [
-				{
-					origin: baseURL,
-					localStorage: [
-						{ name: 'kody.campaign.blackfriday-2026.dismissed', value: '1' },
-					],
-				},
-			],
-		},
 		trace: 'on-first-retry',
 	},
 	// When PLAYWRIGHT_BASE_URL is set, reuse that origin (targeted specs against

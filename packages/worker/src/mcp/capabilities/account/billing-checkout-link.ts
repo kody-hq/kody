@@ -23,7 +23,7 @@ export const billingCheckoutLinkCapability = defineDomainCapability(
 		// a plain reason in the result instead of a permission error.
 		orgPermission: 'none',
 		description:
-			'Hand the person a kody.codes link to start Pro checkout; never pay for them. Kody checks sign-in and billing access, applies any eligible sale, then redirects to Stripe. No charge until the person finishes. offer reports eligibility; otherwise regular price applies. Trials without subscriptions can check out. Paid orgs cannot use promos: use billingManageLink. Connect to a new orgCreate org first. Invalid org, access, plan or interval returns ok: false with a reason.',
+			'Hand the person a kody.codes link to start Pro checkout; never pay for them. Kody checks sign-in and billing access, then redirects to Stripe. No charge until the person finishes. Trials without subscriptions can check out. To enter a promo code, start checkout from the billing page. Paid orgs use billingManageLink. Connect to a new orgCreate org first. Invalid org, access, plan or interval returns ok: false with a reason.',
 		keywords: [
 			'billing',
 			'checkout',
@@ -57,13 +57,13 @@ export const billingCheckoutLinkCapability = defineDomainCapability(
 				.string()
 				.optional()
 				.describe(
-					'"month" (default) or "year". A promo code passed here is treated as `promoCode`.',
+					'"month" (default) or "year". Legacy links that pass a promo code as the interval use "month".',
 				),
 			promoCode: z
 				.string()
 				.optional()
 				.describe(
-					'Optional. A sale code the person has. It picks the billing interval that code is for. A running sale price applies with or without it. A code that cannot be used is left out and picks no interval: the link still works.',
+					'Legacy input. Codes are left out with a note and the link still works. Enter a promo code on the billing page instead.',
 				),
 		}),
 		outputSchema: z.discriminatedUnion('ok', [
@@ -87,7 +87,7 @@ export const billingCheckoutLinkCapability = defineDomainCapability(
 							),
 					})
 					.nullable()
-					.describe('A running sale, or null when there is none.'),
+					.describe('Retained for compatibility. Always null.'),
 				note: z
 					.string()
 					.optional()
@@ -134,30 +134,17 @@ export const billingCheckoutLinkCapability = defineDomainCapability(
 				}),
 				ctx.callerContext.baseUrl,
 			).toString()
-			const offer = decision.offer
-				? {
-						applies: decision.offer.applies,
-						message: decision.offer.applies
-							? decision.offer.summary
-							: decision.offer.reason,
-					}
-				: null
 			return {
 				ok: true as const,
 				url,
 				org: decision.org.slug,
 				plan: decision.plan,
 				interval: decision.interval,
-				offer,
+				offer: null,
 				...(decision.codeNote ? { note: decision.codeNote } : {}),
 				message: [
 					`Open this link to check out Pro for @${decision.org.slug}. You sign in, confirm, and pay on Stripe.`,
 					decision.codeNote,
-					offer?.applies
-						? offer.message
-						: offer
-							? `${offer.message} Checkout is at the regular price.`
-							: null,
 				]
 					.filter(Boolean)
 					.join(' '),

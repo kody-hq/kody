@@ -43,7 +43,6 @@ import {
 } from '#worker/billing/checkout-link.ts'
 import {
 	existingSubscriptionPromoRejection,
-	expiredPromoRejection,
 	parsePromoCodeInput,
 	prepareAttachPromoReservationSession,
 	promoClaimMetadata,
@@ -67,11 +66,6 @@ import {
 	BillingLinkError,
 	linkStripeCustomerFromCheckoutSessionAttribution,
 } from '#worker/billing/subscription-sync.ts'
-import {
-	isBlackFridayYearlyCode,
-	isExpiredBlackFridayCode,
-	resolveBlackFridayCheckoutPromo,
-} from '../../../start/campaigns/black-friday-2026/server.ts'
 import { enqueuePlatformFeedbackDispatch } from '#worker/platform-feedback/dispatch-queue-producer.ts'
 import { isPlatformFeedbackDomainError } from '#worker/platform-feedback/errors.ts'
 import { submitPlatformFeedback } from '#worker/platform-feedback/service.ts'
@@ -598,14 +592,10 @@ export async function startWebsiteCheckout(input: {
 			| { promotionCodeId: string; claimKey: string; singleInvoice: boolean }
 			| undefined
 		if (promo.code) {
-			const now = new Date()
-			if (isExpiredBlackFridayCode(promo.code, now)) {
-				return operationResult({ ok: false, error: expiredPromoRejection }, 400)
-			}
 			const resolved = await resolveCheckoutPromotionCode(env, {
 				code: promo.code,
 				interval,
-				now,
+				now: new Date(),
 			})
 			if (!resolved.ok) {
 				return operationResult({ ok: false, error: resolved.error }, 400)
@@ -613,8 +603,7 @@ export async function startWebsiteCheckout(input: {
 			promoClaim = {
 				promotionCodeId: resolved.id,
 				claimKey: resolved.claimKey,
-				singleInvoice:
-					resolved.singleInvoice ?? isBlackFridayYearlyCode(promo.code),
+				singleInvoice: resolved.singleInvoice ?? false,
 			}
 		}
 		const retryCheckout = (status: 409 | 502) =>
@@ -651,21 +640,6 @@ export async function startWebsiteCheckout(input: {
 			return retryCheckout(502)
 		}
 
-		// A code the person did not type must never fail their checkout.
-		// Remove when: the Black Friday 2026 campaign folder is deleted (any
-		// time after 2026-12-04); see its README.
-		let promoIsOptional = false
-		if (!promo.code) {
-			promoClaim =
-				(await resolveBlackFridayCheckoutPromo({
-					env,
-					userId: user.mcpUser.userId,
-					orgId: org.id,
-					interval,
-					now: new Date(),
-				})) ?? undefined
-			promoIsOptional = promoClaim !== undefined
-		}
 		if (promoClaim) {
 			const reserved = await reservePromoClaim({
 				db: env.APP_DB,
@@ -674,21 +648,20 @@ export async function startWebsiteCheckout(input: {
 				orgId: org.id,
 				now: new Date(),
 			})
-			if (!reserved && !promoIsOptional) {
+			if (!reserved) {
 				return operationResult(
 					{ ok: false, error: promoClaimedRejection(promoClaim.claimKey) },
 					409,
 				)
 			}
-			if (!reserved) promoClaim = undefined
 		}
 
 		// Org is the billing subject; the signed-in member only authorizes.
 		const clientReferenceId = await createBillingLinkReference(env, org.id)
 		const successUrl = `${orgBillingUrl(request, org.slug, 'success').toString()}?session_id={CHECKOUT_SESSION_ID}`
 		const giftTrial = resolveGiftTrialCheckout(giftTrialExpiresAt, new Date())
-		const createSession = (claim: typeof promoClaim) => {
-			const singleInvoicePromo = giftTrial !== null && claim?.singleInvoice
+		const createSession = () => {
+			const singleInvoicePromo = giftTrial !== null && promoClaim?.singleInvoice
 			const trialEndUnix = singleInvoicePromo ? null : giftTrial?.trialEndUnix
 			return createCheckoutSession(env, {
 				priceId,
@@ -697,7 +670,7 @@ export async function startWebsiteCheckout(input: {
 				cancelUrl: billingUrl,
 				quantity: seatQuantity,
 				...(customerId ? { customerId } : { customerEmail: user.email }),
-				...(claim ? { promotionCodeId: claim.promotionCodeId } : {}),
+				...(promoClaim ? { promotionCodeId: promoClaim.promotionCodeId } : {}),
 				...(trialEndUnix ? { trialEndUnix } : {}),
 				// Org identity on Stripe objects (ADR 0065). HMAC client_reference_id
 				// is also org-backed and verified on link.
@@ -710,10 +683,10 @@ export async function startWebsiteCheckout(input: {
 					...(singleInvoicePromo
 						? { [giftTrialSingleInvoicePromoMetadataKey]: 'true' }
 						: {}),
-					...(claim
+					...(promoClaim
 						? promoClaimMetadata({
 								userId: user.mcpUser.userId,
-								...claim,
+								...promoClaim,
 							})
 						: {}),
 				},
@@ -721,7 +694,7 @@ export async function startWebsiteCheckout(input: {
 		}
 		let session: { id: string; url: string }
 		try {
-			session = await createSession(promoClaim)
+			session = await createSession()
 		} catch (error) {
 			if (promoClaim) {
 				await releasePromoReservation({
@@ -741,17 +714,9 @@ export async function startWebsiteCheckout(input: {
 					orgId: org.id,
 					code: error.code,
 				})
-				if (!promoIsOptional) {
-					return operationResult(
-						{ ok: false, error: promoRejectedByStripe },
-						400,
-					)
-				}
-				promoClaim = undefined
-				session = await createSession(undefined)
-			} else {
-				throw error
+				return operationResult({ ok: false, error: promoRejectedByStripe }, 400)
 			}
+			throw error
 		}
 		const userId = user.mcpUser.userId
 		const published = await compareAndSetOrgCheckoutSession({

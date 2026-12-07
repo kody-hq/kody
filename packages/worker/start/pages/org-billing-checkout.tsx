@@ -70,7 +70,7 @@ function ConfirmPanel({
 	payload: Extract<OrgBillingCheckoutLoaderData, { ok: true }>
 }) {
 	const [error, setError] = useState<string | null>(null)
-	const { org, interval, offer, codeNote, giftTrialCheckout } = payload
+	const { org, interval, codeNote, giftTrialCheckout } = payload
 	const orgName = org.displayName
 		? `${org.displayName} (@${org.slug})`
 		: `@${org.slug}`
@@ -102,23 +102,13 @@ function ConfirmPanel({
 		>
 			{giftTrialCheckout ? (
 				<p css={{ margin: 0, color: colors.text }}>
-					{giftTrialCheckoutCopy(
-						giftTrialCheckout,
-						interval === 'year' && offer !== null,
-					)}
+					{giftTrialCheckoutCopy(giftTrialCheckout)}
 				</p>
 			) : null}
 			{codeNote ? (
 				<AccountManagementMessage tone="info">
 					{codeNote}
 				</AccountManagementMessage>
-			) : null}
-			{offer ? (
-				<p css={{ margin: 0, color: colors.text }}>
-					{offer.applies
-						? offer.message
-						: `${offer.message} Checkout is at the regular price.`}
-				</p>
 			) : null}
 			{error ? (
 				<AccountManagementMessage tone="error">

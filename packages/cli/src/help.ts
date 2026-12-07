@@ -530,11 +530,9 @@ ${orgBlock}
   kody billing checkout-link
              Print a kody.codes link that starts Pro checkout for an org
              (\`billingCheckoutLink\`). Whoever opens it signs in, needs to
-             be an owner or billing admin, and pays on Stripe; a running sale
-             price is applied for people who qualify. Prints the reason and
-             exits 1 when checkout does not apply. \`--promo-code <code>\` is
-             optional: a sale code picks its own billing interval, and a code
-             that cannot be used is left out.
+             be an owner or billing admin, and pays on Stripe. Prints the
+             reason and exits 1 when checkout does not apply. Start checkout
+             from the organization billing page to enter a promo code.
 
   kody billing manage-link
              Print the link to an org's billing page (\`billingManageLink\`),

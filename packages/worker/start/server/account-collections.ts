@@ -578,7 +578,7 @@ export const loadBillingPage = createServerFn({ method: 'GET' })
 			{ loadOrgBillingPageData, resolveOrgBillingAccess },
 			{ loadDocumentHead },
 			{ orgBillingPath },
-			{ applyPromoCodeFromLink },
+			{ checkoutLinkReasons },
 		] = await Promise.all([
 			import('./collection-context.ts'),
 			import('../../src/app/handlers/org-billing.ts'),
@@ -618,16 +618,10 @@ export const loadBillingPage = createServerFn({ method: 'GET' })
 			noticeCode: data.billing,
 		})
 		if (!loaded) throw notFound()
-		const payload = data.code
-			? await applyPromoCodeFromLink({
-					env: bindings,
-					userId: user.mcpUser.userId,
-					orgId: access.org.id,
-					billing: loaded,
-					code: data.code,
-					now: new Date(),
-				})
-			: loaded
+		const payload =
+			data.code && !loaded.notice
+				? { ...loaded, notice: checkoutLinkReasons.codeNotApplied }
+				: loaded
 		return {
 			payload,
 			head: loadDocumentHead(
@@ -1292,14 +1286,6 @@ export const loadCheckoutLinkPage = createServerFn({ method: 'GET' })
 					...(decision.giftTrialCheckout
 						? { giftTrialCheckout: decision.giftTrialCheckout }
 						: {}),
-					offer: decision.offer
-						? {
-								applies: decision.offer.applies,
-								message: decision.offer.applies
-									? decision.offer.summary
-									: decision.offer.reason,
-							}
-						: null,
 				}
 			: { ok: false, orgSlug: data.orgSlug, reason: decision.reason }
 		return {
