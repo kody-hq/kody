@@ -33,6 +33,8 @@ import {
 const packageEventsDispatchRetryDelaySeconds = 30
 /** Matches this consumer's `max_retries` in wrangler.jsonc. */
 const packageEventsDispatchMaxRetries = 3
+/** Leave room for metadata under the Queue's 256 KB sendBatch limit. */
+const packageEventsRequeueBatchBodyBytes = 240 * 1024
 
 /**
  * How many of one owner's package events are delivered at once. The consumer
@@ -199,6 +201,11 @@ async function handleInboundDeliveryEffectsQueueMessage(
 	}
 }
 
+type DeferredPackageEvent = {
+	original: Message<unknown>
+	body: PackageEventsDispatchQueueMessage
+}
+
 async function handlePackageEventsQueueMessages(
 	messages: Array<Message<unknown>>,
 	env: Env,
@@ -207,6 +214,7 @@ async function handlePackageEventsQueueMessages(
 ) {
 	if (messages.length === 0) return
 	const baseUrl = getAppBaseUrl({ env })
+	const deferred: Array<DeferredPackageEvent> = []
 	for (const queueMessage of messages) {
 		const message = parsePackageEventsDispatchQueueMessage(queueMessage.body)
 		if (!message) {
@@ -216,17 +224,17 @@ async function handlePackageEventsQueueMessages(
 			queueMessage.ack()
 			continue
 		}
-		if (
-			failedAttempts(queueMessage, message) > packageEventsDispatchMaxRetries
-		) {
+		const priorAttempts = failedAttempts(queueMessage, message)
+		if (priorAttempts > packageEventsDispatchMaxRetries) {
 			// Out of retries, counting those before it was put back. Only the
 			// Queue can dead-letter, so retry without delivering until it does.
 			queueMessage.retry()
 			continue
 		}
 		if (deadlineMs - Date.now() < packageEventDeliveryStartWindowMs) {
-			queueMessage.retry({
-				delaySeconds: packageEventsDispatchRetryDelaySeconds,
+			deferred.push({
+				original: queueMessage,
+				body: { ...message, ...(priorAttempts > 0 ? { priorAttempts } : {}) },
 			})
 			continue
 		}
@@ -282,6 +290,60 @@ async function handlePackageEventsQueueMessages(
 			})
 		}
 	}
+	await requeueDeferredPackageEvents(deferred, env)
+}
+
+async function requeueDeferredPackageEvents(
+	deferred: Array<DeferredPackageEvent>,
+	env: Env,
+) {
+	if (deferred.length === 0) return
+	const encoder = new TextEncoder()
+	let batch: Array<DeferredPackageEvent> = []
+	let batchBytes = 0
+	for (const event of deferred) {
+		const bytes = encoder.encode(JSON.stringify(event.body)).byteLength
+		if (
+			batch.length > 0 &&
+			batchBytes + bytes > packageEventsRequeueBatchBodyBytes
+		) {
+			await sendDeferredPackageEvents(batch, env)
+			batch = []
+			batchBytes = 0
+		}
+		batch.push(event)
+		batchBytes += bytes
+	}
+	await sendDeferredPackageEvents(batch, env)
+}
+
+async function sendDeferredPackageEvents(
+	batch: Array<DeferredPackageEvent>,
+	env: Env,
+) {
+	try {
+		await withDeadline(
+			{
+				label: 'package_events_dispatch_queue.sendBatch',
+				timeoutMs: outboundTimeoutMs.queue,
+			},
+			() =>
+				env.PACKAGE_EVENTS_DISPATCH_QUEUE.sendBatch(
+					batch.map(({ body }) => ({ body, contentType: 'json' })),
+					{ delaySeconds: packageEventsDispatchRetryDelaySeconds },
+				),
+		)
+	} catch (error) {
+		console.error('package-events-dispatch-deadline-requeue-failed', {
+			queueMessageIds: batch.map(({ original }) => original.id),
+			error,
+		})
+		for (const { original } of batch) {
+			original.retry({ delaySeconds: packageEventsDispatchRetryDelaySeconds })
+		}
+		return
+	}
+	for (const { original } of batch) original.ack()
 }
 
 /**
