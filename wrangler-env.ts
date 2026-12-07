@@ -28,6 +28,10 @@ import {
 	wranglerD1MigrationsRetryMaxAttempts,
 } from './tools/ci/retry-classifiers.ts'
 import { runWorkerDeploy } from './tools/ci/split-worker-deploy.ts'
+import {
+	buildServedPublishBuilder,
+	publishBuilderDigestDefine,
+} from './tools/vite-publish-builder.ts'
 
 const envName = process.env.CLOUDFLARE_ENV ?? 'production'
 const portWaitTimeoutMs = 5000
@@ -151,6 +155,17 @@ if (!hasEnvFlag) {
 
 if (isDevCommand) {
 	commandArgs.push('--var', 'WRANGLER_IS_LOCAL_DEV:true')
+}
+
+if (
+	(isRuntimeWorkerConfig || isPlatformWorkerConfig) &&
+	(args[0] === 'deploy' || (args[0] === 'versions' && args[1] === 'upload'))
+) {
+	const { digest } = await buildServedPublishBuilder()
+	commandArgs.push(
+		'--define',
+		`${publishBuilderDigestDefine}:${JSON.stringify(digest)}`,
+	)
 }
 
 if (

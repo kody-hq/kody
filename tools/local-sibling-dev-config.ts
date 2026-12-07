@@ -33,6 +33,7 @@ export async function writeLocalSiblingDevConfig({
 	port,
 	generatedBasename = 'wrangler-local-dev.generated.json',
 	dropAlwaysRemoteBindings = ['ai'],
+	define,
 }: {
 	configPath: string
 	envName: string
@@ -40,6 +41,7 @@ export async function writeLocalSiblingDevConfig({
 	port: string | undefined
 	generatedBasename?: string
 	dropAlwaysRemoteBindings?: ReadonlyArray<string>
+	define?: Record<string, string>
 }) {
 	const sourceText = await readFile(configPath, 'utf8')
 	const config = parseJsonc<JsonRecord>(sourceText)
@@ -52,6 +54,8 @@ export async function writeLocalSiblingDevConfig({
 		throw new Error(`${configPath} is missing "env.${envName}".`)
 	}
 	const envRecord = siblingEnv as JsonRecord
+	if (define)
+		envRecord.define = { ...(envRecord.define as JsonRecord), ...define }
 
 	// Pin the registered dev name to the committed worker name so origin
 	// (and peer sibling) `script_name` / `service` references resolve.

@@ -51,7 +51,7 @@ function embeddedTypescriptLibMapSource(bundlerSource) {
 	const { version } = JSON.parse(readFileSync(libsPackageJson, 'utf8'))
 	if (version !== match[1]) {
 		throw new Error(
-			`@cloudflare/worker-bundler typechecks with TypeScript ${match[1]} lib files, but ${typescriptLibsPackage} is ${version}. Set packages/cli devDependency ${typescriptLibsPackage} to npm:typescript@${match[1]}.`,
+			`@cloudflare/worker-bundler typechecks with TypeScript ${match[1]} lib files, but ${typescriptLibsPackage} is ${version}. Set the root devDependency ${typescriptLibsPackage} to npm:typescript@${match[1]}.`,
 		)
 	}
 	const libDir = path.join(path.dirname(libsPackageJson), 'lib')
@@ -83,6 +83,7 @@ export async function buildPublishBuilder({
 	const builderWasmDir = path.join(outDir, 'publish-builder-wasm')
 	if (write) mkdirSync(builderWasmDir, { recursive: true })
 	return await build({
+		absWorkingDir: path.resolve(workerDir, '../..'),
 		entryPoints: {
 			'publish-builder': entryPoint,
 		},

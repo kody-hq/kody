@@ -10,6 +10,8 @@ import {
 } from '../packages/shared/src/publish-builder-artifact.ts'
 import { buildPublishBuilder } from './build-publish-builder.mjs'
 
+export const publishBuilderDigestDefine = '__KODY_PUBLISH_BUILDER_DIGEST__'
+
 async function packPublishBuilder(directory: string) {
 	const entry = (
 		await readFile(join(directory, 'publish-builder.js'))

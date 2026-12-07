@@ -48,10 +48,8 @@ const originAndPlatformPathPrefixes = [
 const originOnlyExactPaths = new Set([
 	'packages/worker/universal/blog-display.ts',
 	'vite.config.ts',
-	'tools/build-publish-builder.mjs',
 	'tools/deploy.ts',
 	'tools/origin-worker-config.ts',
-	'tools/vite-publish-builder.ts',
 ])
 
 // Origin still handles package-app origin isolation and inline serving
@@ -82,6 +80,18 @@ const jobsSharedPathPrefix = 'packages/shared/src/jobs/'
 const fleetSharedExactPaths = new Set([
 	'packages/shared/src/d1-retry.ts',
 	'packages/shared/src/chat.ts',
+])
+
+const publishBuilderFleetPaths = new Set([
+	'packages/shared/src/backup-restore-safety.ts',
+	'packages/shared/src/jobs/disabled-reason.ts',
+	'packages/shared/src/jobs/package-job-id.ts',
+	'packages/shared/src/jobs/package-job-schedule.ts',
+	'packages/shared/src/jobs/repo.ts',
+	'packages/shared/src/jobs/storage-id.ts',
+	'packages/shared/src/jobs/store.ts',
+	'tools/build-publish-builder.mjs',
+	'tools/vite-publish-builder.ts',
 ])
 
 const platformPathPrefixes = [
@@ -251,6 +261,14 @@ function classifyPath(path: string): PathClass {
 		isFleetSharedPath(path)
 	) {
 		scripts.add('origin')
+	}
+	if (
+		publishBuilderFleetPaths.has(path) ||
+		path.startsWith('packages/worker/universal/styles/')
+	) {
+		scripts.add('origin')
+		scripts.add('platform')
+		scripts.add('runtime')
 	}
 
 	if (scripts.size > 0) return { kind: 'scripts', scripts: [...scripts] }

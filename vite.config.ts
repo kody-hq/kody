@@ -1,6 +1,7 @@
 import { officeViewers } from './tools/vite-office-viewers.ts'
 import {
 	buildServedPublishBuilder,
+	publishBuilderDigestDefine,
 	servePublishBuilder,
 } from './tools/vite-publish-builder.ts'
 import path from 'node:path'
@@ -74,6 +75,10 @@ function clientChunkFileName({ name }: { name: string }) {
 export default defineConfig(async ({ command }) => {
 	await ensureWorkerBundlerModules()
 	await ensureGuideCatalogModules()
+	const publishBuilder = await buildServedPublishBuilder()
+	const publishBuilderDefines = {
+		[publishBuilderDigestDefine]: JSON.stringify(publishBuilder.digest),
+	}
 
 	const auxiliaryWorkers: Array<{
 		configPath: string
@@ -149,6 +154,7 @@ export default defineConfig(async ({ command }) => {
 		)
 		if (envName !== 'test') {
 			const runtimeDevConfigPath = await writeLocalSiblingDevConfig({
+				define: publishBuilderDefines,
 				configPath: 'packages/runtime-worker/wrangler.jsonc',
 				envName,
 				mainWorkerDevName: `kody-${envName}`,
@@ -156,6 +162,7 @@ export default defineConfig(async ({ command }) => {
 				generatedBasename,
 			})
 			const platformDevConfigPath = await writeLocalSiblingDevConfig({
+				define: publishBuilderDefines,
 				configPath: 'packages/platform-worker/wrangler.jsonc',
 				envName,
 				mainWorkerDevName: `kody-${envName}`,
@@ -183,13 +190,12 @@ export default defineConfig(async ({ command }) => {
 			.map((value) => value?.trim().toLowerCase() ?? '')
 			.find((value) => /^[a-f0-9]{40}$/.test(value)) ?? ''
 
-	const publishBuilder = await buildServedPublishBuilder()
 	return {
 		base: '/',
 		publicDir: 'packages/worker/public',
 		define: {
 			__KODY_APP_COMMIT_SHA__: JSON.stringify(bakedAppCommitSha),
-			__KODY_PUBLISH_BUILDER_DIGEST__: JSON.stringify(publishBuilder.digest),
+			...publishBuilderDefines,
 		},
 		environments: {
 			client: {
