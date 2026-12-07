@@ -1,9 +1,9 @@
 {
-	"commit": "b47ae794c96e212a327353cac727c87446d7f577",
+	"commit": "946884dd64a22c260214b47ec3ed4be83edead5c",
 	"versions": {
-		"platform": "bc01a324-5f43-499e-901c-948ef4c8c356",
-		"runtime": "ce739f73-2adb-4b61-aba3-abddf7a524d9",
-		"origin": "0b5cfb3b-85cd-4cd3-b2ad-fcd0efd5bba8"
+		"platform": "330937b1-c64b-40d7-8a5f-de63a3334a7b",
+		"runtime": "b1d54fd6-29a1-46cf-ae31-fc239b674bab",
+		"origin": "8f3ec01a-2851-4872-888a-1ce0cce5dd13"
 	},
 	"migrationHead": {
 		"packages/worker/migrations": "16700f874e04667e479f69f64b0255b89ef9e251:0379-credential-attribution-reported-caller.sql",
