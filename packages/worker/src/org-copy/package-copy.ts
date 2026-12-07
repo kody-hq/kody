@@ -137,6 +137,11 @@ async function skippedPackageResources(input: {
 				.bind(source.user_id, source.entity_id),
 			db
 				.prepare(
+					`SELECT COUNT(*) AS count FROM secret_provider_bindings WHERE user_id = ? AND package_id = ?${andLiveDeletedAtSql()}`,
+				)
+				.bind(source.user_id, source.entity_id),
+			db
+				.prepare(
 					'SELECT COUNT(*) AS count FROM package_app_oauth_grants WHERE org_username = ? AND kody_id = ? AND revoked_at IS NULL',
 				)
 				.bind(input.orgSlug, input.kodyId),
@@ -161,6 +166,7 @@ async function skippedPackageResources(input: {
 	const [
 		grants = 0,
 		mappings = 0,
+		providerBindings = 0,
 		oauth = 0,
 		triggers = 0,
 		webhooks = 0,
@@ -168,7 +174,7 @@ async function skippedPackageResources(input: {
 	] = counts.map((result) => result.results[0]?.count ?? 0)
 	return {
 		grants,
-		credential_secret_bindings: mappings,
+		credential_secret_bindings: mappings + providerBindings,
 		oauth_connections: oauth,
 		package_storage_kv: {
 			registered_buckets: storage,

@@ -6,6 +6,7 @@ import {
 	type OwnerId,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
+import { upsertSecretProviderBinding } from '#mcp/secrets/secret-providers/repo.ts'
 import { AccountDeletionWritersActiveError } from '#worker/account/deletion-state.ts'
 import { upsertGrant } from '#worker/orgs/access-writes.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
@@ -100,7 +101,7 @@ async function fixture() {
 		new URL('../../../jobs-worker/migrations/', import.meta.url),
 	)
 	const env = {
-		...createInMemoryUserMeterEnv(),
+		...createInMemoryUserMeterEnv().env,
 		APP_DB: db,
 		AUDIT_DB: auditDb,
 		JOBS: createD1JobsStore(createD1FromSqlite(jobsDb)),
@@ -346,6 +347,41 @@ test('reports target collisions and rejects a stale fingerprint after a new sour
 	expect(stale.outcome).toBe('refused')
 	expect(stale.findings.map(({ code }) => code)).toEqual(['plan_drifted'])
 	expect(writeDraft).not.toHaveBeenCalled()
+})
+
+test('reports live secret provider bindings even without credential mappings', async () => {
+	const t = await fixture()
+	await t.grantRead()
+	t.allowTargetCreate()
+	const prior = await t.plan()
+	expect(prior.skipped?.credential_secret_bindings).toBe(0)
+	const binding = {
+		userId: t.sourceOrg,
+		providerId: 'fixture-vault',
+		packageId: t.source.entity_id,
+		doorSecretName: 'FIXTURE_DOOR',
+		doorCredentialId: 'fixture-door',
+		configJson: '{}',
+	}
+	await upsertSecretProviderBinding(t.db, binding)
+	await upsertSecretProviderBinding(t.db, {
+		...binding,
+		providerId: 'deleted-vault',
+	})
+	t.sqlite
+		.prepare(
+			'UPDATE secret_provider_bindings SET deleted_at = ? WHERE user_id = ? AND provider_id = ?',
+		)
+		.run(new Date().toISOString(), t.sourceOrg, 'deleted-vault')
+	const plan = await t.plan()
+	expect(plan.skipped?.credential_secret_bindings).toBe(1)
+	expect(plan.fingerprint).not.toBe(prior.fingerprint)
+	expect((await t.apply(plan.fingerprint)).outcome).toBe('applied')
+	expect(
+		t.sqlite
+			.prepare('SELECT id FROM secret_provider_bindings WHERE user_id = ?')
+			.all(t.targetOrg),
+	).toHaveLength(0)
 })
 
 test('creates a private non-serving draft from the reviewed revision without jobs, grants or lineage, and audits both orgs', async () => {
