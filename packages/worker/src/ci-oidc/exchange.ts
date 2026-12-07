@@ -8,6 +8,7 @@ import {
 	parseJwt,
 	verifyJwtSignature,
 	type Jwk,
+	externalOidcClockSkewSeconds,
 } from '#worker/oidc-external/jwt.ts'
 import { ApiError, invalidRequest } from '#worker/open-api/errors.ts'
 import {
@@ -432,7 +433,9 @@ export async function exchangeCiOidcToken(input: {
 		issuerUrl: issuer.issuerUrl,
 		jti,
 		orgId,
-		expiresAt: new Date(exp * 1000).toISOString(),
+		expiresAt: new Date(
+			(exp + externalOidcClockSkewSeconds + 60) * 1000,
+		).toISOString(),
 	})
 	if (!burned) {
 		await auditRefusal('replayed', matched.id)

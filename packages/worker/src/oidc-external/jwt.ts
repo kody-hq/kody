@@ -11,7 +11,7 @@ import { assertPublicHttpsUrl } from '#mcp/events/ssrf.ts'
  * size and time. Key sets are cached per isolate, settled values only.
  */
 
-const externalOidcClockSkewSeconds = 60
+export const externalOidcClockSkewSeconds = 60
 export const externalOidcMaxTokenBytes = 8 * 1024
 export const externalOidcMaxJwksBytes = 64 * 1024
 const maxJwksKeys = 20
