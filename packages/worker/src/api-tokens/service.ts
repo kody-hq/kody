@@ -398,10 +398,7 @@ export class PersonalApiTokenCapError extends McpCallerError {
 const lastTokenActivitySql =
 	'MAX(COALESCE(last_used_at, created_at), COALESCE(rotated_at, created_at))'
 
-function activeTokenSql(pool: ApiTokenPool) {
-	const active = 'user_id = ? AND revoked_at IS NULL AND expires_at > ?'
-	if (pool === 'person') return `${active} AND profile_id IS NULL`
-	return `${active} AND profile_id IS NOT NULL AND EXISTS (
+const profileTokenStatusSql = `(
 		WITH RECURSIVE chain(id, parent_profile_id, expires_at) AS (
 			SELECT id, parent_profile_id, expires_at FROM profiles
 			WHERE id = api_tokens.profile_id AND org_id = api_tokens.org_id AND revoked_at IS NULL
@@ -410,9 +407,17 @@ function activeTokenSql(pool: ApiTokenPool) {
 			FROM profiles p JOIN chain ON p.id = chain.parent_profile_id
 			WHERE p.org_id = api_tokens.org_id AND p.revoked_at IS NULL
 		)
-		SELECT 1 FROM chain WHERE parent_profile_id IS NULL
-			AND NOT EXISTS (SELECT 1 FROM chain WHERE expires_at <= ?)
+		SELECT CASE
+			WHEN NOT EXISTS (SELECT 1 FROM chain WHERE parent_profile_id IS NULL) THEN 'revoked'
+			WHEN EXISTS (SELECT 1 FROM chain WHERE expires_at <= ?) THEN 'expired'
+			ELSE 'active'
+		END
 	)`
+
+function activeTokenSql(pool: ApiTokenPool) {
+	const active = 'user_id = ? AND revoked_at IS NULL AND expires_at > ?'
+	if (pool === 'person') return `${active} AND profile_id IS NULL`
+	return `${active} AND profile_id IS NOT NULL AND ${profileTokenStatusSql} = 'active'`
 }
 
 function activeTokenBindings(pool: ApiTokenPool, userId: string, now: string) {
@@ -782,20 +787,25 @@ export async function listApiTokens(input: {
 	const now = input.now ?? new Date()
 	const rows = await input.db
 		.prepare(
-			`SELECT *
+			`SELECT *, CASE WHEN profile_id IS NOT NULL THEN ${profileTokenStatusSql} END AS profile_status
 			FROM api_tokens
 			WHERE user_id = ?${andLiveDeletedAtSql()}
 			ORDER BY created_at DESC, id ASC`,
 		)
-		.bind(input.userId)
+		.bind(now.toISOString(), input.userId)
 		.all<Record<string, unknown>>()
 	return (rows.results ?? [])
-		.map(mapRow)
-		.filter(
-			(record) =>
-				input.includeInactive || getApiTokenStatus(record, now) === 'active',
-		)
-		.map((record) => toApiTokenView(record, now))
+		.map((row) => {
+			const view = toApiTokenView(mapRow(row), now)
+			const profileStatus = row['profile_status']
+			if (
+				view.status === 'active' &&
+				(profileStatus === 'revoked' || profileStatus === 'expired')
+			)
+				view.status = profileStatus
+			return view
+		})
+		.filter((view) => input.includeInactive || view.status === 'active')
 }
 
 export async function revokeApiToken(input: {

@@ -5,6 +5,7 @@ import {
 	apiTokenLifetimeAliases,
 	apiTokenPolicy,
 	getApiTokenRecord,
+	listApiTokens,
 	mintApiToken,
 } from '#worker/api-tokens/service.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
@@ -160,5 +161,15 @@ test('revoking a profile frees slots for its own and descendant tokens without r
 		await expect(
 			getApiTokenRecord({ db, userId, tokenId: token.id }),
 		).resolves.toMatchObject({ revoked_at: null })
+	}
+	const active = await listApiTokens({ db, userId })
+	expect(active).toHaveLength(apiTokenPolicy.maxActiveProfileTokensPerUser)
+	const all = await listApiTokens({ db, userId, includeInactive: true })
+	for (const token of [rootToken, descendantToken]) {
+		expect(active.find(({ id }) => id === token.id)).toBeUndefined()
+		expect(all.find(({ id }) => id === token.id)).toMatchObject({
+			status: 'revoked',
+			revoked_at: null,
+		})
 	}
 })
