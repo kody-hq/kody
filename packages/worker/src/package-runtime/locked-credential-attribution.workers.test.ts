@@ -2,7 +2,7 @@ import {
 	personIdFromStored,
 	ownerIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
-import { env } from 'cloudflare:workers'
+import { env, exports as workerExports } from 'cloudflare:workers'
 import { afterEach, expect, test, vi } from 'vitest'
 import {
 	saveSecret,
@@ -10,6 +10,7 @@ import {
 	setSecretAllowedPackages,
 } from '#mcp/secrets/service.ts'
 import { ensureCreditWalletTestSchema } from '#worker/billing/test-schema.ts'
+import { reportedCallerHeader } from '#worker/credentials/reported-caller.ts'
 import { ensurePersonalOrg } from '#worker/orgs/provision.ts'
 import { executeJobOnce } from '#worker/jobs/service.ts'
 import type { JobRecord } from '#worker/jobs/types.ts'
@@ -218,7 +219,13 @@ async function publishImported(userId: string, source: string) {
 		sourceFiles: {
 			'package.json': manifest(
 				'@kentcdodds/imported-b',
-				{ id: 'imported-b', description: 'Imported helper' },
+				{
+					id: 'imported-b',
+					description: 'Imported helper',
+					credentials: {
+						locked: { kind: 'secret', description: 'Locked credential.' },
+					},
+				},
 				{ exports: { './run': './src/run.ts' } },
 			),
 			'src/run.ts': source,
@@ -338,6 +345,70 @@ async function refusalRows(userId: string) {
 const refused = expect.stringMatching(
 	/was refused: it is locked to package "[^"]+", so only the code of a listed package can use it/,
 )
+
+test('shared fetch authorization is independent of reported caller metadata', async () => {
+	const { userId, wake } = await setupLocked()
+	const gateway = workerExports.KodyFetchGateway({
+		props: {
+			userId: ownerIdFromStored(userId),
+			baseUrl: 'https://kody.dev',
+			request: createCallerContext(userId).request,
+			email: null,
+			storageContext: null,
+			grantedSecretAuthorityPackageIds: [wake.packageId],
+			reportedCallerModules: {
+				'caller.js': {
+					packageId: wake.packageId,
+					sourceId: wake.sourceId,
+					publishedCommit: 'a'.repeat(40),
+				},
+			},
+		},
+	})
+	const results = []
+	for (const report of [
+		null,
+		'caller.js',
+		'https://other.example/path',
+		'unloaded.js',
+	]) {
+		const headers = new Headers({
+			Authorization: 'Bearer {{secret:locked}}',
+			'X-Private-Test-Header': 'private-header-marker',
+		})
+		if (report) headers.set(reportedCallerHeader, report)
+		const response = await gateway.fetch(
+			'https://upstream.example.com/private-url-marker',
+			{
+				headers,
+				method: 'POST',
+				body: 'private-body-marker',
+			},
+		)
+		results.push({ status: response.status, body: await response.text() })
+	}
+	expect(results[0]?.body).toContain('it is locked to package')
+	expect(results).toEqual(Array(4).fill(results[0]))
+	await vi.waitFor(
+		async () => {
+			const { results: rows } = await env.APP_DB.prepare(
+				'SELECT * FROM credential_attribution_log WHERE owner_id = ? ORDER BY observations',
+			)
+				.bind(userId)
+				.all()
+			expect(rows).toMatchObject([
+				{ reported_caller_module: 'caller.js', observations: 1 },
+				{ reported_caller_module: null, observations: 3 },
+			])
+			const log = JSON.stringify(rows)
+			expect(log).not.toMatch(
+				/https:\/\/|private-(header|url|body)-marker|Bearer|\{\{secret|unloaded\.js/,
+			)
+			expect(log).not.toContain(LOCKED)
+		},
+		{ timeout: 10_000, interval: 250 },
+	)
+})
 
 test(
 	'ad hoc code with no imports cannot use a locked credential directly',
@@ -836,13 +907,17 @@ test(
 }`,
 		)
 		const seen = installFakeUpstream()
-		const run = await runModule(userId, {
-			'entry.ts': `import call from 'kody:@kentcdodds/older-a/call'
+		const run = await runModule(
+			userId,
+			{
+				'entry.ts': `import call from 'kody:@kentcdodds/older-a/call'
 import run from 'kody:@kentcdodds/imported-b/run'
 export default async function main() {
 	return { listed: await call(), sibling: await run() }
 }`,
-		})
+			},
+			{ attachPublishedArtifacts: true },
+		)
 		expect(run.error).toBeUndefined()
 		expect(run.result).toEqual({ listed: [200, 200, 200], sibling: refused })
 		expect(pathsCarrying(seen, LOCKED).sort()).toEqual([
@@ -852,7 +927,8 @@ export default async function main() {
 		])
 		expect(await refusalRows(userId)).toHaveLength(1)
 		const logged = await env.APP_DB.prepare(
-			`SELECT kind, surface, pattern, bound_package_id, observations
+			`SELECT kind, surface, pattern, bound_package_id, observations,
+				reported_caller_module, reported_caller_revision, reported_caller_declared_key_match
 			 FROM credential_attribution_log WHERE owner_id = ?`,
 		)
 			.bind(userId)
@@ -864,8 +940,15 @@ export default async function main() {
 				pattern: 'shared_fetch',
 				bound_package_id: older.packageId,
 				observations: 1,
+				reported_caller_module: expect.stringContaining('imported-b'),
+				reported_caller_revision: expect.stringMatching(/^commit-/),
+				reported_caller_declared_key_match: 1,
 			},
 		])
+		expect(JSON.stringify(logged.results)).not.toMatch(
+			/https:|Bearer|\/via\/sibling|\bError:|\n\s+at /,
+		)
+		expect(JSON.stringify(logged.results)).not.toContain(LOCKED)
 		// The stored bundle is bound when it is read, not written back.
 		expect(await storedBindingMarkers(older.sourceId)).toEqual([1])
 	},

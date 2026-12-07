@@ -4,6 +4,7 @@ import {
 } from '#worker/package-registry/manifest.ts'
 import { bytesToSnapshotString } from '#universal/package-file-media.ts'
 import type { WorkerLoaderModules } from '#worker/worker-loader-types.ts'
+import type { ExecutedPackage } from '#worker/credentials/reported-caller.ts'
 import { packageBindingRewriteVersion } from './pre-binding-artifact-repair.ts'
 import {
 	type BundleArtifactDependency,
@@ -343,6 +344,31 @@ export function collectDynamicKodyDependenciesFromModules(
 			left.packageName.localeCompare(right.packageName) ||
 			left.exportName.localeCompare(right.exportName),
 	)
+}
+
+export function reportedCallerModulesForArtifact(
+	artifact: Pick<
+		PublishedBundleArtifact,
+		| 'mainModule'
+		| 'dependencies'
+		| 'packageContext'
+		| 'publishedCommit'
+		| 'sourceId'
+	>,
+	mainModule = artifact.mainModule,
+): Record<string, ExecutedPackage> {
+	const packageId = artifact.packageContext?.packageId
+	// A bundle with static dependencies can contain code from several packages
+	// in the same module. Without per-source provenance it has no single owner.
+	return packageId && artifact.dependencies.length === 0
+		? {
+				[mainModule]: {
+					packageId,
+					sourceId: artifact.sourceId,
+					publishedCommit: artifact.publishedCommit,
+				},
+			}
+		: {}
 }
 
 export async function installDynamicPackageArtifactModules(input: {

@@ -129,7 +129,17 @@ export async function ensureSecretBucketsTestSchema(db: D1Database) {
 				first_seen_at TEXT NOT NULL,
 				last_seen_at TEXT NOT NULL,
 				observations INTEGER NOT NULL DEFAULT 0,
-				PRIMARY KEY (day, owner_id, credential_id, kind, surface, pattern, run_package_id, bound_package_id, changed_intrinsics)
+				reported_caller_module TEXT,
+				reported_caller_revision TEXT,
+				reported_caller_declared_key_match INTEGER
+			)`,
+		)
+		.run()
+	await db
+		.prepare(
+			`CREATE UNIQUE INDEX IF NOT EXISTS credential_attribution_log_group_idx ON credential_attribution_log (
+				day, owner_id, credential_id, kind, surface, pattern, run_package_id, bound_package_id, changed_intrinsics,
+				coalesce(reported_caller_module, ''), coalesce(reported_caller_revision, ''), coalesce(reported_caller_declared_key_match, -1)
 			)`,
 		)
 		.run()

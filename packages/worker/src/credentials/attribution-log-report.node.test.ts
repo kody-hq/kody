@@ -14,6 +14,15 @@ function makeDb() {
 			'utf8',
 		),
 	)
+	sqlite.exec(
+		readFileSync(
+			new URL(
+				'../../migrations/0379-credential-attribution-reported-caller.sql',
+				import.meta.url,
+			),
+			'utf8',
+		),
+	)
 	const insert = sqlite.prepare(
 		`INSERT INTO credential_attribution_log (day, owner_id, credential_id, kind, surface, pattern, run_package_id, bound_package_id, credential_name, first_seen_at, last_seen_at, observations)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'secret-name', ?, ?, ?)`,
@@ -85,6 +94,9 @@ test('reports counts by kind and by package for the days asked for, without name
 		runPackageId: 'package-a',
 		boundPackageId: '',
 		changedIntrinsics: '',
+		reportedCallerModule: null,
+		reportedCallerRevision: null,
+		reportedCallerDeclaredKeyMatch: null,
 		observations: 5,
 		owners: 2,
 		credentials: 2,

@@ -1,6 +1,6 @@
 /**
- * Read-only counts from the credential attribution log. Ids, kinds and
- * counts only: never credential names or values. Writes nothing.
+ * Read-only counts and sandbox-reported provenance from the credential
+ * attribution log. No credential names or values. Writes nothing.
  */
 export const attributionLogReportDaysMax = 31
 const attributionLogReportRowsMax = 200
@@ -24,6 +24,9 @@ export type AttributionLogReport = {
 		runPackageId: string
 		boundPackageId: string
 		changedIntrinsics: string
+		reportedCallerModule: string | null
+		reportedCallerRevision: string | null
+		reportedCallerDeclaredKeyMatch: boolean | null
 		observations: number
 		owners: number
 		credentials: number
@@ -67,19 +70,21 @@ export async function readAttributionLogReport(input: {
 	const packages = await input.db
 		.prepare(
 			`SELECT kind, surface, pattern, run_package_id, bound_package_id,
-				changed_intrinsics, SUM(observations) AS observations,
+				changed_intrinsics, reported_caller_module, reported_caller_revision,
+				reported_caller_declared_key_match, SUM(observations) AS observations,
 				COUNT(DISTINCT owner_id) AS owners,
 				COUNT(DISTINCT credential_id) AS credentials,
 				MIN(first_seen_at) AS first_seen_at,
 				MAX(last_seen_at) AS last_seen_at
 			 FROM credential_attribution_log
 			 WHERE day >= ?${filter}
-			 GROUP BY kind, surface, pattern, run_package_id, bound_package_id, changed_intrinsics
+			 GROUP BY kind, surface, pattern, run_package_id, bound_package_id, changed_intrinsics,
+				reported_caller_module, reported_caller_revision, reported_caller_declared_key_match
 			 ORDER BY observations DESC, kind, run_package_id, bound_package_id
 			 LIMIT ?`,
 		)
 		.bind(...binds, attributionLogReportRowsMax + 1)
-		.all<Record<string, string | number>>()
+		.all<Record<string, string | number | null>>()
 	const packageRows = packages.results ?? []
 	return {
 		sinceDay,
@@ -99,6 +104,18 @@ export async function readAttributionLogReport(input: {
 			runPackageId: String(row.run_package_id),
 			boundPackageId: String(row.bound_package_id),
 			changedIntrinsics: String(row.changed_intrinsics),
+			reportedCallerModule:
+				row.reported_caller_module == null
+					? null
+					: String(row.reported_caller_module),
+			reportedCallerRevision:
+				row.reported_caller_revision == null
+					? null
+					: String(row.reported_caller_revision),
+			reportedCallerDeclaredKeyMatch:
+				row.reported_caller_declared_key_match == null
+					? null
+					: row.reported_caller_declared_key_match === 1,
 			observations: Number(row.observations),
 			owners: Number(row.owners),
 			credentials: Number(row.credentials),

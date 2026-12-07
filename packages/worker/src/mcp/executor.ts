@@ -1,5 +1,9 @@
 import { kodyMcpUnlistedToolDispatchName } from '#mcp/kody-mcp-unlisted-tool.ts'
 import {
+	captureReportedCallerSource,
+	reportedCallerHeader,
+} from '#worker/credentials/reported-caller.ts'
+import {
 	createExecutionTimedOutNextStep,
 	formatTimeoutBudget,
 } from '#mcp/execution-timeout-next-step.ts'
@@ -1205,7 +1209,7 @@ function createSandboxRunFetchSource() {
 		'    // Generic (unbound) fetch: never carries package secret authority.',
 		'    // Package identity travels only on the per-package gateway binding',
 		'    // used by module-bound fetch (GHSA-5fv3).',
-		'    const __kodyRunFetch = (input, init) => {',
+		'    const __kodyRunFetch = (input, init, reportedCaller) => {',
 		'      try {',
 		'        let url = "";',
 		'        if (typeof input === "string") url = input;',
@@ -1227,6 +1231,8 @@ function createSandboxRunFetchSource() {
 		'              : undefined),',
 		'        );',
 		`        __kodyFetchHeaders.delete(${JSON.stringify(secretAuthorityHeaderName)});`,
+		`        __kodyFetchHeaders.delete(${JSON.stringify(reportedCallerHeader)});`,
+		`        if (reportedCaller) __kodyFetchHeaders.set(${JSON.stringify(reportedCallerHeader)}, reportedCaller);`,
 		'        if (!__kodyRunFetcher) throw new Error("Outbound fetch is unavailable for this run.");',
 		'        const __kodyResponse = await __kodyRunFetcher.fetch(input, {',
 		'          ...init,',
@@ -1410,13 +1416,14 @@ function createExecutorModule(input: {
 		...createPackageBindingSandboxSource(),
 		createGatewayResponseUnwrapSource(),
 		'const __kodyNativeFetch = globalThis.fetch.bind(globalThis);',
+		captureReportedCallerSource,
 		'const __kodyEvaluateFetchStorage =',
 		'  globalThis[__kodyEvaluateFetchStorageSymbol] ??',
 		'  (globalThis[__kodyEvaluateFetchStorageSymbol] = new AsyncLocalStorage());',
 		'if (!globalThis[__kodyEvaluateFetchPatchedSymbol]) {',
 		'  globalThis.fetch = (input, init) => {',
 		'    const ctx = __kodyReflectApplyCaptured(__kodyAlsGetStoreCaptured, __kodyEvaluateFetchStorage, []);',
-		'    if (ctx) return ctx.fetch(input, init);',
+		'    if (ctx) return ctx.fetch(input, init, __kodyCaptureReportedCaller());',
 		'    return __kodyNativeFetch(input, init).then(__kodyUnwrapGatewayResponse);',
 		'  };',
 		'  globalThis[__kodyEvaluateFetchPatchedSymbol] = true;',
