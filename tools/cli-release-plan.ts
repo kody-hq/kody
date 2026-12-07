@@ -10,7 +10,7 @@ export type ReleaseCommit = {
 	subject: string
 	body: string
 	touchesCli: boolean
-	touchesClientInputs: boolean
+	touchesBundleInputs?: boolean
 }
 
 const conventional =
@@ -101,10 +101,13 @@ export function cliPathAffectsPublishedPackage(
 	path: string,
 	bundleInputs?: ReadonlySet<string>,
 ): boolean {
-	// `kody dev` installs @kodycodes/dev-runtime at the CLI's own version.
-	if (path.startsWith('packages/dev-runtime/')) return true
 	if (bundleInputs?.has(path)) return true
-	return path.startsWith('packages/cli/') && path !== 'packages/cli/README.md'
+	return (
+		path.startsWith('packages/cli/') &&
+		!path.startsWith('packages/cli/test/') &&
+		path !== 'packages/cli/README.md' &&
+		path !== 'packages/cli/src/generated/openapi-routes.ts'
+	)
 }
 
 /**
@@ -114,7 +117,8 @@ export function cliPathAffectsPublishedPackage(
  * patch per #4363), or when the generated route table changed (spec/shared
  * input) even if those commits are not `feat`/`fix`. Commits that do not
  * touch published CLI paths (and do not change the generated client) do
- * not publish. Callers set `touchesCli` from `cliPathAffectsPublishedPackage`.
+ * not publish. Indirect inputs can only request a patch; the package content
+ * comparison decides whether they actually ship.
  */
 export function planCliRelease(input: {
 	currentVersion: string
@@ -123,21 +127,11 @@ export function planCliRelease(input: {
 }): { version: string } | null {
 	const bumps: Array<ReleaseBump> = []
 	for (const commit of input.commits) {
-		const bump = bumpForCommit(commit)
-		if (bump === 'none') continue
-		if (commit.touchesCli) bumps.push(bump)
-		else if (input.generatedClientChanged && commit.touchesClientInputs) {
-			bumps.push(bump)
-		}
+		if (commit.touchesCli) bumps.push(bumpForCommit(commit))
+		else if (commit.touchesBundleInputs) bumps.push('patch')
 	}
 	let bump = highestBump(bumps)
-	if (
-		bump === 'none' &&
-		input.generatedClientChanged &&
-		input.commits.some(
-			(commit) => commit.touchesClientInputs || commit.touchesCli,
-		)
-	) {
+	if (bump === 'none' && input.generatedClientChanged) {
 		bump = 'patch'
 	}
 	const version = nextVersion(input.currentVersion, bump)

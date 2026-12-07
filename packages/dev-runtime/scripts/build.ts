@@ -20,6 +20,7 @@ import {
 import { join, relative, resolve } from 'node:path'
 import { build } from 'esbuild'
 import { parseJsonc } from '../../../tools/ci/resource-utils.ts'
+import { isExecutedDirectly } from '../../../tools/node-runtime.ts'
 import {
 	createLocalWorkerConfig,
 	droppedBindingKeys,
@@ -100,7 +101,15 @@ function relocateGeneratedModules(dir: string) {
 }
 
 function buildOrigin(skipBuild: boolean) {
-	if (!skipBuild) run('npx', ['vite', 'build'])
+	if (!skipBuild)
+		run('npx', ['vite', 'build'], {
+			...process.env,
+			KODY_APP_COMMIT_SHA: '',
+			APP_COMMIT_SHA: '',
+			DEPLOY_COMMIT_SHA: '',
+			GITHUB_SHA: '',
+			KODY_DEV_RUNTIME_BUILD: '1',
+		})
 	const server = join(repoRoot, 'dist/server')
 	const client = join(repoRoot, 'dist/client')
 	const out = join(workersDir, 'origin')
@@ -136,6 +145,7 @@ function buildSibling(worker: SiblingWorker) {
 		out,
 	])
 	stripSourceMaps(out)
+	rmSync(join(out, 'README.md'), { force: true })
 	relocateGeneratedModules(out)
 	const production = flattenProductionConfig(
 		parseJsonc<Record<string, unknown>>(readFileSync(configPath, 'utf8')),
@@ -168,6 +178,7 @@ function buildMockCloudflare() {
 		out,
 	])
 	stripSourceMaps(out)
+	rmSync(join(out, 'README.md'), { force: true })
 	const source = parseJsonc<Record<string, unknown>>(
 		readFileSync(configPath, 'utf8'),
 	)
@@ -197,10 +208,13 @@ function copyMigrations() {
 	}
 }
 
-async function bundleEntry() {
-	await build({
+export async function bundleDevRuntimeEntry(write = true) {
+	return build({
 		entryPoints: [join(packageRoot, 'src/index.ts')],
+		absWorkingDir: repoRoot,
 		outfile: join(distDir, 'index.js'),
+		write,
+		metafile: true,
 		bundle: true,
 		platform: 'node',
 		format: 'esm',
@@ -236,7 +250,7 @@ async function main() {
 	}
 	buildMockCloudflare()
 	copyMigrations()
-	await bundleEntry()
+	await bundleDevRuntimeEntry()
 	writeJson(join(distDir, 'manifest.json'), {
 		sourceSha: gitSha(),
 		workers: ['origin', ...Object.keys(siblingWorkers)],
@@ -247,4 +261,4 @@ async function main() {
 	)
 }
 
-await main()
+if (isExecutedDirectly(import.meta.url)) await main()

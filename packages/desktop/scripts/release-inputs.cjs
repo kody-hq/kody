@@ -40,6 +40,10 @@ function isShipFile(file) {
 	return false
 }
 
+function isCliBuildInput(file) {
+	return /^packages\/cli\/(?:src\/|scripts\/|tsconfig[^/]*\.json$)/.test(file)
+}
+
 function git(args, input) {
 	const result = spawnSync('git', args, {
 		input,
@@ -475,7 +479,7 @@ function shipManifest(sha) {
 		const { mode, oid } = tree.get(file)
 		// Workspace modules outside desktop and the CLI ship only inside the
 		// CLI bundles, so a change limited to them can be settled by building.
-		const kind = isShipFile(file) ? 'file' : 'bundled'
+		const kind = isShipFile(file) && !isCliBuildInput(file) ? 'file' : 'bundled'
 		lines.add(`${kind}\t${file}\t${mode}\t${oid}`)
 	}
 	const manifest = [...lines].sort()
