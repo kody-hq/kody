@@ -645,24 +645,28 @@ test('a dependency lookup failure throws instead of yielding a partial closure',
 			files: { 'index.ts': "import c from 'kody:@acme/connector'" },
 		}),
 	).rejects.toThrow()
-	await storePublishedCredentialNeeds({
-		env,
-		source: {
-			id: 'src-app',
-			user_id: 'org-1',
-			entity_kind: 'package',
-			manifest_path: 'package.json',
-			source_root: '/',
-		} as never,
-		publishedCommit: 'c3',
-		files: {
-			'package.json': JSON.stringify({
-				name: '@acme/app',
-				exports: { '.': './index.ts' },
-				kody: { description: 'App.' },
-			}),
-			'index.ts': "import c from 'kody:@acme/connector'",
-		},
-	})
+	await expect(
+		storePublishedCredentialNeeds({
+			env,
+			source: {
+				id: 'src-app',
+				user_id: 'org-1',
+				entity_kind: 'package',
+				manifest_path: 'package.json',
+				source_root: '/',
+			} as never,
+			publishedCommit: 'c3',
+			files: {
+				'package.json': JSON.stringify({
+					name: '@acme/app',
+					exports: { '.': './index.ts' },
+					kody: { description: 'App.' },
+				}),
+				'index.ts': "import c from 'kody:@acme/connector'",
+			},
+		}),
+	).rejects.toThrow(
+		'Could not store published credential needs. Retry the publish.',
+	)
 	expect(mocks.kv.has('src-app:c3')).toBe(false)
 })

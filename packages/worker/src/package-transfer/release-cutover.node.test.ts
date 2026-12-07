@@ -23,6 +23,7 @@ import { prepareTransferReleaseCutover } from './release-cutover.ts'
 import { reviewTransferReleases } from './release-plan.ts'
 import {
 	fingerprintTransferRelease,
+	stageRenamedTransferRelease,
 	transferSnapshotRepoFiles,
 	type TransferStage,
 } from './stage-release.ts'
@@ -61,9 +62,6 @@ vi.mock('#worker/repo/isolated-artifact-rebuild.ts', () => ({
 		stage: async () => 'test-staging-key',
 		discard: async () => {},
 	}),
-}))
-vi.mock('#worker/repo/package-check-artifact-build.ts', () => ({
-	runPackageCheckArtifactBuild: async () => ({ ok: true }),
 }))
 vi.mock(
 	'#worker/package-capabilities/compute-package-capability-set.ts',
@@ -403,6 +401,71 @@ test('restaging the same commit reuses its stored closure', async () => {
 	expect(second.refusals).toEqual([])
 	expect(await env.BUNDLE_ARTIFACTS_KV.get(closureKey)).toBe(initial)
 	expect(closureWrites()).toBe(1)
+})
+
+test('staging refuses a co-transfer import in a file with no bundle target', async () => {
+	const { sqlite, db } = await seed()
+	const { kv } = createMemoryKvNamespace()
+	const env = { APP_DB: db, BUNDLE_ARTIFACTS_KV: kv } as Env
+	const sourceId = 'src-alpha'
+	const commit = 'renamed-commit'
+	sqlite
+		.prepare(
+			"UPDATE entity_sources SET manifest_path = 'package.json' WHERE id = ?",
+		)
+		.run(sourceId)
+	sqlite
+		.prepare("UPDATE saved_packages SET name = '@before/beta' WHERE id = ?")
+		.run(pkgB)
+	await writePublishedSourceSnapshot({
+		env,
+		source: (await getEntitySourceById(db, sourceId))!,
+		files: {
+			'package.json': JSON.stringify({
+				name: '@before/alpha',
+				version: '1.0.0',
+				kody: { id: 'alpha', description: 'Fixture package' },
+			}),
+			'unbundled.ts':
+				"import beta from 'kody:@before/beta'; export default beta",
+		},
+	})
+	git.stage.mockImplementationOnce(async ({ beforePush }) => {
+		const identity = { ref: 'refs/kody/staged/test', commit, branch: 'main' }
+		await beforePush?.(identity)
+		return identity
+	})
+	const before = dumpOwnedRows(sqlite)
+	await expect(
+		stageRenamedTransferRelease({
+			env,
+			baseUrl: 'https://example.test',
+			packageId: pkgA,
+			sourceId,
+			from: { id: src, slug: 'before' },
+			to: { id: dst, slug: 'target' },
+			targetName: '@target/alpha',
+			renames: new Map([['@before/beta', '@target/beta']]),
+		}),
+	).resolves.toEqual({
+		failure: 'staged_credential_needs_unavailable',
+		message:
+			'Dependency "@target/beta" is unavailable in the target organization. Make it available there before restaging the transfer.',
+	})
+	await expect(
+		kv.get(
+			buildPublishedCredentialNeedsKvKey({
+				sourceId,
+				publishedCommit: commit,
+			}),
+		),
+	).resolves.toBeNull()
+	expect(dumpOwnedRows(sqlite)).toEqual(before)
+	expect(
+		sqlite
+			.prepare('SELECT COUNT(*) AS count FROM package_transfer_staged_releases')
+			.get(),
+	).toEqual({ count: 0 })
 })
 
 test.each(['hash mismatch', 'expiry'])(

@@ -1145,6 +1145,36 @@ test('finalize writes the published snapshot before flipping published_commit', 
 	)
 })
 
+test('external finalize leaves the prior commit published when closure storage fails and allows a retry', async () => {
+	setupPublish()
+	mockModule.moveEntitySourcePublishedCommit.mockClear()
+	const finalize = () =>
+		finalizePublishedEntitySource({
+			env: kvEnv,
+			source: source() as ReturnType<typeof source> & {
+				entity_kind: 'package'
+			},
+			publishedCommit: 'commit-new',
+			files: { 'package.json': JSON.stringify(manifest) },
+			baseUrl: 'https://kody.test',
+		})
+	const retryMessage =
+		'Could not store published credential needs. Retry the publish.'
+	mockModule.storePublishedCredentialNeeds.mockRejectedValueOnce(
+		new Error(retryMessage),
+	)
+	await expect(finalize()).rejects.toThrow(retryMessage)
+	expect(mockModule.moveEntitySourcePublishedCommit).not.toHaveBeenCalled()
+	await finalize()
+	expect(mockModule.moveEntitySourcePublishedCommit).toHaveBeenCalledWith(
+		expect.anything(),
+		expect.objectContaining({
+			expectedCommit: 'commit-old',
+			publishedCommit: 'commit-new',
+		}),
+	)
+})
+
 test('finalize forwards actorUserId into listing auto-follow sync', async () => {
 	mockModule.hasPublishedRuntimeArtifacts.mockReturnValue(false)
 	mockModule.moveEntitySourcePublishedCommit.mockResolvedValue(true)

@@ -12,6 +12,7 @@ import {
 } from './repo-checks-failed-error.ts'
 
 const mockModule = vi.hoisted(() => ({
+	writePublishedCredentialNeeds: vi.fn(async (_input: unknown) => {}),
 	getEntitySourceById: vi.fn(),
 	claimEntitySourcePublishAttempt: vi.fn<
 		typeof EntitySources.claimEntitySourcePublishAttempt
@@ -71,6 +72,10 @@ vi.mock('#worker/package-runtime/package-app-authority.ts', () => ({
 		mockModule.recordPackageAppPublish(input),
 }))
 
+vi.mock('#worker/credentials/credential-suppliers-flag.ts', () => ({
+	isPackageCredentialSuppliersEnabled: async () => false,
+}))
+
 vi.mock('./entity-sources.ts', () => ({
 	getEntitySourceById: (...args: Array<unknown>) =>
 		mockModule.getEntitySourceById(...args),
@@ -91,6 +96,7 @@ vi.mock('./repo-session-rpc.ts', () => ({
 }))
 
 vi.mock('#worker/package-runtime/published-runtime-artifacts.ts', () => ({
+	writePublishedCredentialNeeds: mockModule.writePublishedCredentialNeeds,
 	writePublishedSourceSnapshot: (
 		...args: Parameters<
 			typeof PublishedRuntimeArtifacts.writePublishedSourceSnapshot
@@ -753,18 +759,31 @@ test('syncArtifactSourceSnapshot updates a published loopback source through the
 			remote: 'http://127.0.0.1:8787/git/default/package-1.git',
 		}),
 	})
-	await expect(
+	const publish = () =>
 		syncArtifactSourceSnapshot({
 			...syncInput,
 			files: { 'package.json': packageJson },
-		}),
-	).resolves.toBe('commit-mock-1')
+		})
+	mockModule.writePublishedCredentialNeeds.mockRejectedValueOnce(
+		new Error('KV unavailable'),
+	)
+	await expect(publish()).rejects.toThrow(
+		'Could not store published credential needs. Retry the publish.',
+	)
+	expect(mockModule.moveEntitySourcePublishedCommit).not.toHaveBeenCalled()
+	mockModule.getEntitySourceById.mockResolvedValueOnce(
+		sourceRow({ ...packageSource, published_commit: 'commit-existing-1' }),
+	)
+	await expect(publish()).resolves.toBe('commit-mock-1')
 	expect(client.openSession).not.toHaveBeenCalled()
 	expect(mockModule.runRepoChecks).toHaveBeenCalled()
 	expect(mockModule.writeArtifactSourceSnapshot).toHaveBeenCalled()
 	expect(mockModule.moveEntitySourcePublishedCommit).toHaveBeenCalledWith(
 		expect.anything(),
-		expect.objectContaining({ publishedCommit: 'commit-mock-1' }),
+		expect.objectContaining({
+			publishedCommit: 'commit-mock-1',
+			expectedCommit: 'commit-existing-1',
+		}),
 	)
 })
 

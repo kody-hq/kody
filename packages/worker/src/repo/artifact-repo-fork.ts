@@ -7,6 +7,7 @@ import {
 	scanLeftoverOriginReferences,
 } from '#worker/community/fork-scan.ts'
 import type { LeftoverOriginReference } from '#worker/community/types.ts'
+import { storePublishedCredentialNeeds } from '#worker/credentials/credential-needs-closure.ts'
 import { writePublishedSourceSnapshot } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import {
 	readArtifactFileAtCommit,
@@ -118,6 +119,12 @@ export async function persistForkedArtifactRepoContents(input: {
 					repoId: input.source.repo_id,
 					files: input.files,
 				})
+				await storePublishedCredentialNeeds({
+					env: input.env,
+					source: input.source,
+					publishedCommit: snapshot.published_commit,
+					files: input.files,
+				})
 				await writePublishedSourceSnapshot({
 					env: input.env,
 					source: {
@@ -193,6 +200,12 @@ export async function persistForkedArtifactRepoContents(input: {
 				`Forked source "${input.source.id}" has no rewrite diff at dest HEAD ${destHead.commit}, but the artifact tree could not be read to build a published snapshot.`,
 			)
 		}
+		await storePublishedCredentialNeeds({
+			env: input.env,
+			source: input.source,
+			publishedCommit: destHead.commit,
+			files,
+		})
 		await writePublishedSourceSnapshot({
 			env: input.env,
 			source: {

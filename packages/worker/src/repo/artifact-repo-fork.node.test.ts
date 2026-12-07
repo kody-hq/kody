@@ -11,6 +11,7 @@ const mockModule = vi.hoisted(() => ({
 	readArtifactTreeAtCommit: vi.fn(),
 	writeArtifactSourceSnapshot: vi.fn(),
 	writePublishedSourceSnapshot: vi.fn(),
+	storePublishedCredentialNeeds: vi.fn(),
 	updateEntitySource: vi.fn(),
 	claimEntitySourcePublishAttempt: vi.fn(async (..._args: Array<unknown>) => 1),
 	moveEntitySourcePublishedCommit: vi.fn(
@@ -47,6 +48,10 @@ vi.mock('./artifact-source-snapshot.ts', () => ({
 vi.mock('#worker/package-runtime/published-runtime-artifacts.ts', () => ({
 	writePublishedSourceSnapshot: (...args: Array<unknown>) =>
 		mockModule.writePublishedSourceSnapshot(...args),
+}))
+
+vi.mock('#worker/credentials/credential-needs-closure.ts', () => ({
+	storePublishedCredentialNeeds: mockModule.storePublishedCredentialNeeds,
 }))
 
 vi.mock('./entity-sources.ts', () => ({
@@ -346,6 +351,12 @@ test('persistForkedArtifactRepoContents stamps dest HEAD only when the rewrite i
 	}
 	mockDestRemote(productionRemote, 'commit-head')
 
+	mockModule.moveEntitySourcePublishedCommit.mockClear()
+	mockModule.storePublishedCredentialNeeds.mockRejectedValueOnce(
+		new Error('Could not store published credential needs. Retry the publish.'),
+	)
+	await expect(persist(noOpRewrite)).rejects.toThrow('Retry the publish.')
+	expect(mockModule.moveEntitySourcePublishedCommit).not.toHaveBeenCalled()
 	await expect(persist(noOpRewrite)).resolves.toEqual({
 		copiedOriginCommit: 'commit-head',
 		destCommit: 'commit-head',

@@ -3,6 +3,7 @@ import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	packageSourceFiles,
 	storePublishedCredentialNeeds,
+	UnresolvedStagedCredentialDependencyError,
 } from '#worker/credentials/credential-needs-closure.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { readPublishedSourceSnapshot } from '#worker/package-runtime/published-runtime-artifacts.ts'
@@ -146,6 +147,8 @@ export async function stageRenamedTransferRelease(input: {
 						stagedTransfer: true,
 					})
 				} catch (error) {
+					if (error instanceof UnresolvedStagedCredentialDependencyError)
+						throw error
 					throw new StagedTransferCredentialNeedsUnavailable(
 						source.id,
 						git.commit,
@@ -183,7 +186,10 @@ export async function stageRenamedTransferRelease(input: {
 		}
 	} catch (error) {
 		reportHandledError('stage-renamed-transfer-release', error)
-		if (error instanceof StagedTransferCredentialNeedsUnavailable)
+		if (
+			error instanceof StagedTransferCredentialNeedsUnavailable ||
+			error instanceof UnresolvedStagedCredentialDependencyError
+		)
 			return {
 				failure: 'staged_credential_needs_unavailable',
 				message: error.message,

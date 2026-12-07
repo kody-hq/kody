@@ -32,6 +32,14 @@ import { isRepoSessionRebaseStoppedMessage } from './repo-session-caller-error.t
 
 const mockIsDescendent = vi.hoisted(() => vi.fn(async () => true))
 
+vi.mock(
+	'#worker/credentials/credential-suppliers-flag.ts',
+	async (importOriginal) => ({
+		...(await importOriginal<object>()),
+		isPackageCredentialSuppliersEnabled: async () => false,
+	}),
+)
+
 vi.mock('./transfer-branch-lag.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof import('./transfer-branch-lag.ts')>()),
 	hasUnreconciledTransfer: async () => false,
@@ -257,6 +265,9 @@ vi.mock('./external-publish-clone.ts', () => ({
 }))
 
 const skillSnapshot = vi.hoisted(() => vi.fn())
+const writePublishedCredentialNeeds = vi.hoisted(() =>
+	vi.fn(async (_input: unknown) => {}),
+)
 
 vi.mock('#worker/package-runtime/published-runtime-artifacts.ts', async () => {
 	const actual = await vi.importActual<typeof PublishedRuntimeArtifacts>(
@@ -264,6 +275,7 @@ vi.mock('#worker/package-runtime/published-runtime-artifacts.ts', async () => {
 	)
 	return {
 		...actual,
+		writePublishedCredentialNeeds,
 		readPublishedSourceSnapshot: skillSnapshot,
 		writePublishedSourceSnapshot: (
 			...args: Parameters<
@@ -494,7 +506,7 @@ test('bootstrapSource first-publishes from dest HEAD without replacing the forke
 	expect(mockModule.moveEntitySourcePublishedCommit).not.toHaveBeenCalled()
 
 	restoreRepoSessionMockBaseline()
-	mockModule.workspaceReadFile.mockResolvedValue(userPackageJson)
+	seedWorkspace({ 'package.json': userPackageJson }, { fallback: null })
 	mockModule.gitState.headCommit = 'commit-empty-bootstrap'
 	mockModule.gitState.statusEntries = [{ status: 'modified' }]
 	await bootstrap('session-bootstrap-empty')
@@ -725,6 +737,26 @@ test('a first publish stores its snapshot before published_commit names the comm
 		mockModule.moveEntitySourcePublishedCommit.mock.invocationCallOrder[0]!,
 	)
 	expect(kv.delete).not.toHaveBeenCalled()
+
+	arrange()
+	writePublishedCredentialNeeds.mockRejectedValueOnce(
+		new Error('KV unavailable'),
+	)
+	await expect(bootstrap(kvEnv(kv))).rejects.toThrow(
+		'Could not store published credential needs. Retry the publish.',
+	)
+	expect(mockModule.moveEntitySourcePublishedCommit).not.toHaveBeenCalled()
+	expect(mockModule.git.push).not.toHaveBeenCalled()
+	await expect(bootstrap(kvEnv(kv))).resolves.toMatchObject({
+		publishedCommit: 'commit-first',
+	})
+	expect(mockModule.moveEntitySourcePublishedCommit).toHaveBeenCalledWith(
+		expect.anything(),
+		expect.objectContaining({
+			expectedCommit: null,
+			publishedCommit: 'commit-first',
+		}),
+	)
 
 	// A snapshot that cannot be stored leaves the source unpublished.
 	arrange()

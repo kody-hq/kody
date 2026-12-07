@@ -129,6 +129,12 @@ export async function finalizePublishedEntitySource(
 	})
 	if (attempt === null) throw new PublishSupersededError()
 	const previousPublishedCommit = input.source.published_commit
+	if (input.source.entity_kind === 'package') {
+		await work.storeCredentialNeeds({
+			source: input.source,
+			publishedCommit: input.publishedCommit,
+		})
+	}
 	let wrotePublishedSnapshot = false
 	// Persist the published source snapshot *before* flipping
 	// `published_commit`. Advertising the new tip while KV still lacks the
@@ -221,16 +227,10 @@ export async function finalizePublishedEntitySource(
 		)
 	}
 	if (input.source.entity_kind !== 'package') return
-	// `published_commit` is already live here. Every later step (credential
-	// needs, projection + job attribution) must be redone by a same-commit
+	// `published_commit` is already live here. Every later step (projection
+	// + job attribution) must be redone by a same-commit
 	// retry when this isolate dies mid-way (Durable Object reset or CPU limit),
 	// so the checker version that marks the commit "done" is sealed last.
-	if (wrotePublishedSnapshot) {
-		await work.storeCredentialNeeds({
-			source: input.source,
-			publishedCommit: input.publishedCommit,
-		})
-	}
 	try {
 		await work.refreshProjection({
 			source: input.source,

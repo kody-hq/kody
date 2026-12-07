@@ -1,3 +1,4 @@
+import { storePublishedCredentialNeeds } from '#worker/credentials/credential-needs-closure.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { SharedNpmModuleCache } from '#worker/package-runtime/shared-npm-modules.ts'
@@ -2397,6 +2398,14 @@ class RepoSessionBase extends DurableObject<Env> {
 				`Source "${source.id}" first-publish from dest HEAD produced an empty workspace snapshot.`,
 			)
 		}
+		await pushServerTiming(serverTiming, 'bootstrap-credential-needs', () =>
+			storePublishedCredentialNeeds({
+				env: this.env,
+				source,
+				publishedCommit,
+				files: snapshotFiles,
+			}),
+		)
 		await pushServerTiming(serverTiming, 'bootstrap-git-push', async () => {
 			await (
 				await this.ensureGit()

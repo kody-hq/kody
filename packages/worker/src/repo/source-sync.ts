@@ -306,6 +306,12 @@ export async function syncArtifactSourceSnapshot(
 				},
 				files: input.files,
 			})
+			await storePublishedCredentialNeeds({
+				env: input.env,
+				source,
+				publishedCommit: snapshot.published_commit,
+				files: input.files,
+			})
 			try {
 				const moved = await moveEntitySourcePublishedCommit(input.env.APP_DB, {
 					id: source.id,
@@ -328,12 +334,6 @@ export async function syncArtifactSourceSnapshot(
 				)
 				throw error
 			}
-			await storePublishedCredentialNeeds({
-				env: input.env,
-				source,
-				publishedCommit: snapshot.published_commit,
-				files: input.files,
-			})
 			await storePublishedCredentialStamp({
 				env: input.env,
 				source,
@@ -422,14 +422,6 @@ export async function syncArtifactSourceSnapshot(
 					`Source "${source.id}" first-publish from dest HEAD produced no workspace snapshot.`,
 				)
 			}
-			// bootstrapSource stored the published snapshot before it set
-			// `published_commit`.
-			await storePublishedCredentialNeeds({
-				env: input.env,
-				source,
-				publishedCommit: bootstrapResult.publishedCommit,
-				files: snapshotFiles,
-			})
 			await storePublishedCredentialStamp({
 				env: input.env,
 				source,

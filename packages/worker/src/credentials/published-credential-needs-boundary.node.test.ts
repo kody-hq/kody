@@ -35,11 +35,20 @@ const allowedSymbols = {
 	storePublishedCredentialNeeds: [
 		closure,
 		'package-runtime/package-credential-boundary.test-support.ts',
+		'repo/artifact-repo-fork.ts',
 		'repo/publish-work.ts',
+		'repo/repo-session-do.ts',
 		'repo/source-sync.ts',
 		'package-transfer/stage-release.ts',
 	],
 	writePublishedCredentialNeeds: [artifacts, closure, backfill],
+	moveEntitySourcePublishedCommit: [
+		'repo/entity-sources.ts',
+		'repo/artifact-repo-fork.ts',
+		'repo/external-publish.ts',
+		'repo/repo-session-do.ts',
+		'repo/source-sync.ts',
+	],
 	buildPublishedCredentialNeedsKvKey: [
 		artifacts,
 		'app/account-deletion.ts',
@@ -117,4 +126,47 @@ test('the boundary rejects a new compute caller and either raw artifact key', ()
 	expect(
 		boundaryViolations(cutover, 'storePublishedCredentialNeeds({})'),
 	).toEqual([`${cutover}: storePublishedCredentialNeeds`])
+})
+
+test.each([
+	[
+		'repo/external-publish.ts',
+		'work.storeCredentialNeeds(',
+		'moveEntitySourcePublishedCommit(',
+	],
+	[
+		'repo/source-sync.ts',
+		'storePublishedCredentialNeeds(',
+		'moveEntitySourcePublishedCommit(',
+	],
+	[
+		'repo/repo-session-do.ts',
+		'storePublishedCredentialNeeds(',
+		"'bootstrap-published-commit'",
+	],
+	[
+		'package-transfer/release-cutover.ts',
+		'requireStagedTransferCredentialNeeds(',
+		'UPDATE entity_sources',
+	],
+])(
+	'%s guards the pointer advance with stored credential needs',
+	(file, prerequisite, pointerUpdate) => {
+		const source = readFileSync(join(workerSource, file), 'utf8')
+		expect(source.indexOf(prerequisite)).toBeGreaterThan(-1)
+		expect(source.indexOf(prerequisite)).toBeLessThan(
+			source.indexOf(pointerUpdate),
+		)
+	},
+)
+
+test('each direct artifact fork pointer advance follows closure storage', () => {
+	const source = readFileSync(
+		join(workerSource, 'repo/artifact-repo-fork.ts'),
+		'utf8',
+	)
+	const beforeMoves = source.split('moveEntitySourcePublishedCommit(')
+	expect(beforeMoves).toHaveLength(3)
+	for (const beforeMove of beforeMoves.slice(0, -1))
+		expect(beforeMove).toContain('await storePublishedCredentialNeeds(')
 })

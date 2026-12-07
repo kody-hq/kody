@@ -4,7 +4,6 @@
  * closures of the packages it statically imports, then stores it keyed by
  * source and published commit.
  */
-import * as Sentry from '@sentry/cloudflare'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
 import type { AuthoredPackageJson } from '#worker/package-registry/types.ts'
@@ -308,6 +307,7 @@ async function loadDependencyCredentialNeeds(input: {
 	importNodesCache?: ModuleImportNodesCache
 	storedDependenciesOnly?: boolean
 	persistRecoveredSnapshots?: false
+	requireResolvedDependencies?: true
 }): Promise<Array<DependencyCredentialNeeds>> {
 	const names = [
 		...new Set(
@@ -327,6 +327,8 @@ async function loadDependencyCredentialNeeds(input: {
 				userId: input.userId,
 				specifier: { packageName, exportName: '.' },
 			})
+			if (!resolution && input.requireResolvedDependencies)
+				throw new UnresolvedStagedCredentialDependencyError(packageName)
 			return resolution ? { packageName, resolution } : null
 		}),
 	)
@@ -376,6 +378,14 @@ async function loadDependencyCredentialNeeds(input: {
 	return dependencies
 }
 
+export class UnresolvedStagedCredentialDependencyError extends Error {
+	constructor(packageName: string) {
+		super(
+			`Dependency "${packageName}" is unavailable in the target organization. Make it available there before restaging the transfer.`,
+		)
+	}
+}
+
 type ComputeCredentialNeedsInput = {
 	env: Env
 	userId: string
@@ -386,6 +396,7 @@ type ComputeCredentialNeedsInput = {
 	request?: object | null
 	importNodesCache?: ModuleImportNodesCache
 	persistRecoveredSnapshots?: false
+	requireResolvedDependencies?: true
 }
 
 /** `files` are relative to the package's source root. */
@@ -480,11 +491,8 @@ export async function storePublishedCredentialNeeds(input: {
 		)
 			return
 		const { files, manifestContent } = packageSourceFiles(input)
-		if (typeof manifestContent !== 'string') {
-			if (input.stagedTransfer)
-				throw new Error('The staged package manifest is missing.')
-			return
-		}
+		if (typeof manifestContent !== 'string')
+			throw new Error('The package manifest is missing.')
 		const { needs, conflicts } =
 			await computeCredentialNeedsForPublishOrBackfill({
 				env: input.env,
@@ -495,18 +503,18 @@ export async function storePublishedCredentialNeeds(input: {
 				}),
 				files,
 				visiting: new Set([input.source.id]),
+				requireResolvedDependencies: input.stagedTransfer,
 			})
 		if (input.stagedTransfer && conflicts.length > 0)
 			throw new Error('Staged credential needs conflict with a dependency.')
 		await writePublishedCredentialNeeds({ ...artifact, needs })
 	} catch (error) {
 		if (input.stagedTransfer) throw error
-		Sentry.captureException(error, {
-			tags: { scope: 'repo.publish.store-credential-needs' },
-			extra: {
-				sourceId: input.source.id,
-				publishedCommit: input.publishedCommit,
+		throw new Error(
+			'Could not store published credential needs. Retry the publish.',
+			{
+				cause: error,
 			},
-		})
+		)
 	}
 }
