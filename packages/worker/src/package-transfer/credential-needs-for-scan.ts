@@ -38,7 +38,7 @@ export async function readCredentialNeedsForScan(input: {
 }) {
 	return withDeadline(
 		{ label: 'credential_needs.get', timeoutMs: outboundTimeoutMs.kv },
-		() => readNeeds(input),
+		async () => (await readNeeds(input))?.needs ?? null,
 	)
 }
 
@@ -56,94 +56,118 @@ export async function readCredentialNeedsForPrune(input: {
 	sourceId: string
 	publishedCommit: string
 }) {
-	return withDeadline(
-		{ label: 'credential_needs.get', timeoutMs: outboundTimeoutMs.kv },
-		async () => {
-			const { env } = input
-			const visited = new Set<string>()
-			const dependencyVersions = new Map<string, PruneDependencyVersion>()
-			const needs: Array<CredentialNeed> = []
-			async function readVersion(
-				ownerId: string,
-				sourceId: string,
-				publishedCommit: string,
-			): Promise<boolean> {
-				const key = JSON.stringify([sourceId, publishedCommit])
-				if (visited.has(key)) return true
-				visited.add(key)
-				const declared = await readNeeds({
-					env,
-					sourceId,
-					publishedCommit,
-					authoritativeOnly: true,
-				})
-				if (!declared) return false
-				needs.push(...declared)
-				const artifacts = (
-					await listPublishedBundleArtifactsBySourceId(
-						env.APP_DB,
-						ownerId,
-						sourceId,
-					)
-				).filter((row) => row.publishedCommit === publishedCommit)
-				if (artifacts.length === 0) return false
-				for (const artifact of artifacts) {
-					const dependencies = pinnedDependenciesSchema.parse(
-						JSON.parse(artifact.dependenciesJson),
-					)
-					for (const dep of dependencies) {
-						const source = await readEntitySourceById(env.APP_DB, dep.sourceId)
-						if (!source) return false
-						const version: PruneDependencyVersion = [
-							source.id,
-							source.user_id,
-							source.published_commit,
-							source.serving_commit ?? null,
-							source.held_commit ?? null,
-						]
-						dependencyVersions.set(JSON.stringify(version), version)
-						for (const commit of new Set([
-							dep.publishedCommit,
-							servingCommitForSource(source),
-							source.published_commit,
-							source.held_commit,
-						])) {
-							if (
-								commit &&
-								!(await readVersion(source.user_id, source.id, commit))
-							)
-								return false
-						}
-					}
+	const { env } = input
+	const visited = new Map<string, [sourceId: string, commit: string]>()
+	const sources = new Map<
+		string,
+		Awaited<ReturnType<typeof readEntitySourceById>>
+	>()
+	const dependencyVersions = new Map<string, PruneDependencyVersion>()
+	const needs: Array<CredentialNeed> = []
+	async function readVersion(
+		ownerId: string,
+		sourceId: string,
+		publishedCommit: string,
+	): Promise<string | null> {
+		const key = JSON.stringify([sourceId, publishedCommit])
+		if (visited.has(key)) return null
+		visited.set(key, [sourceId, publishedCommit])
+		const label = `${sourceId}@${publishedCommit}`
+		const artifact = { env, sourceId, publishedCommit }
+		let declared
+		try {
+			declared = await withDeadline(
+				{
+					label: 'credential_needs.prune_version',
+					timeoutMs: outboundTimeoutMs.kv,
+				},
+				() => readNeeds(artifact),
+			)
+		} catch (error) {
+			reportHandledError('prune-published-credential-mapping-needs', error)
+			return `Credential needs or manifest could not be read for ${label}.`
+		}
+		if (!declared) return `Stored credential needs are missing for ${label}.`
+		if (!declared.hasManifest)
+			return `Published manifest is missing for ${label}.`
+		needs.push(...declared.needs)
+		const artifacts = (
+			await listPublishedBundleArtifactsBySourceId(
+				env.APP_DB,
+				ownerId,
+				sourceId,
+			)
+		).filter((row) => row.publishedCommit === publishedCommit)
+		if (artifacts.length === 0)
+			return `No published bundle dependency metadata for ${label}.`
+		const pins = new Map<string, Set<string>>()
+		for (const artifact of artifacts) {
+			try {
+				for (const dep of pinnedDependenciesSchema.parse(
+					JSON.parse(artifact.dependenciesJson),
+				)) {
+					const commits = pins.get(dep.sourceId) ?? new Set<string>()
+					commits.add(dep.publishedCommit)
+					pins.set(dep.sourceId, commits)
 				}
-				return true
+			} catch {
+				return `Published bundle dependency metadata is invalid for ${label}.`
 			}
-			return (await readVersion(
-				input.ownerId,
-				input.sourceId,
-				input.publishedCommit,
-			))
-				? {
-						needs,
-						dependencyVersions: [...dependencyVersions.keys()]
-							.sort()
-							.map((key) => dependencyVersions.get(key)!),
-					}
-				: null
-		},
+		}
+		for (const id of [...pins.keys()].sort()) {
+			if (!sources.has(id))
+				sources.set(id, await readEntitySourceById(env.APP_DB, id))
+			const source = sources.get(id)
+			if (!source) return `Dependency ${id} of ${label} is missing.`
+			dependencyVersions.set(id, [
+				source.id,
+				source.user_id,
+				source.published_commit,
+				source.serving_commit ?? null,
+				source.held_commit ?? null,
+			])
+			const commits = pins.get(id)!
+			for (const commit of [
+				servingCommitForSource(source),
+				source.published_commit,
+				source.held_commit,
+			]) {
+				if (commit) commits.add(commit)
+			}
+			for (const commit of [...commits].sort()) {
+				const reason = await readVersion(source.user_id, source.id, commit)
+				if (reason) return reason
+			}
+		}
+		return null
+	}
+	const unreadableReason = await readVersion(
+		input.ownerId,
+		input.sourceId,
+		input.publishedCommit,
 	)
+	return unreadableReason
+		? { unreadableReason }
+		: {
+				needs,
+				dependencyVersions: [...dependencyVersions.keys()]
+					.sort()
+					.map((key) => dependencyVersions.get(key)!),
+				checkedVersions: [...visited.keys()]
+					.sort()
+					.map((key) => visited.get(key)!),
+			}
 }
 
 async function readNeeds(input: {
 	env: Env
 	sourceId: string
 	publishedCommit: string
-	authoritativeOnly?: boolean
-}): Promise<Array<CredentialNeed> | null> {
+}) {
 	const { env, sourceId, publishedCommit } = input
 	const artifact = { env, sourceId, publishedCommit }
 	try {
-		const { needs, hasManifest } = await readStoredPublishedCredentialNeeds({
+		return await readStoredPublishedCredentialNeeds({
 			...artifact,
 			supplierSemanticsEnabled: true,
 			loadManifest: async () => {
@@ -161,7 +185,6 @@ async function readNeeds(input: {
 						})
 			},
 		})
-		return input.authoritativeOnly && !hasManifest ? null : needs
 	} catch (error) {
 		if (error instanceof PublishedCredentialNeedsMissingError) return null
 		throw error

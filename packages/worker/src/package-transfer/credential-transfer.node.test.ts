@@ -42,6 +42,7 @@ import {
 	packageTransferCredentialUseBudget,
 } from '#worker/package-transfer/credential-use.ts'
 import {
+	credentialSourceUsageDryRunRefusals,
 	credentialUseUnknownFinding,
 	driveCredentialSourceUsageScan,
 	scanCredentialSourceUsage,
@@ -1432,6 +1433,20 @@ test('dry run pages move past a package too large for a page, and one past any r
 	expect(short.next_cursor).toBe(factory)
 	expect(short.unknown).toEqual([])
 	expect(short.stopped_at?.package_id).toBe(factory)
+	expect(
+		credentialSourceUsageDryRunRefusals(short, 'bradhave', factory),
+	).toEqual([
+		expect.objectContaining({
+			code: 'credential_use_unscanned',
+			message: expect.stringContaining('made no progress'),
+		}),
+	])
+	expect(credentialSourceUsageDryRunRefusals(short, 'bradhave', null)).toEqual([
+		expect.objectContaining({
+			code: 'credential_use_unscanned',
+			message: expect.stringContaining('not a complete consumer list'),
+		}),
+	])
 
 	cacheValues.clear()
 	const capped = await scanUsage({
