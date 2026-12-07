@@ -547,7 +547,7 @@ export const executionContextMachineAccessPackagesSetCapability =
 		contextRuns: 'deny',
 		orgPermission: 'execution_context:manage_access',
 		description:
-			'Operator only: replace the full package-ID allowlist for a named command, LAN destination or host folder. Shell: kind "shell", name "shell"; entire LAN: kind "lan", name "*", CLI 3.44.0+. Every loaded package must be on a nonempty list; ad hoc code cannot use it. Empty restores own code and authored/adopted packages. This narrows access; it never shares it.',
+			'Operator only: replace the full package-ID allowlist for a named command, LAN destination or host folder. Shell: kind "shell", name "shell"; entire LAN: kind "lan", name "*", CLI 3.44.0+. Every directly loaded package must be on a nonempty list; ad hoc code cannot use it. Empty permits ad hoc code and packages owned by the context\'s org. For the shell, entire LAN and host folders, the default also checks transitive dependencies. The list never shares access.',
 		keywords: ['execution context', 'machine access', 'packages', 'allow'],
 		readOnly: false,
 		idempotent: true,
@@ -559,7 +559,9 @@ export const executionContextMachineAccessPackagesSetCapability =
 			package_ids: z
 				.array(z.string().min(1))
 				.max(maxMachineAccessPackages)
-				.describe('Saved package ids (packageGet package_id). [] lifts it.'),
+				.describe(
+					'Saved package ids (packageGet package_id). [] restores the default rule.',
+				),
 		}),
 		async handler(args, ctx) {
 			return await setMachineAccessPackages(await caller(ctx), args.id, {

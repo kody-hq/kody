@@ -3,11 +3,14 @@ import {
 	checkProfileChain,
 	computeEffectivePermissions,
 } from '#worker/authorization/authorize.ts'
-import { implicitUserSecretReadAccessKind } from '#mcp/secrets/package-access.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { classifyTransientDurableObjectError } from '#worker/durable-object-reset-retry.ts'
 import type { ApiInvocationContext } from '#worker/open-api/context.ts'
 import { toApiError } from '#worker/open-api/errors.ts'
+import { getOrgById } from '#worker/orgs/repo.ts'
+import {
+	listSavedPackagesByIds,
+	listSavedPackagesByIdsInAnyOrg,
+} from '#worker/package-registry/repo.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { maxAuditDetailChars } from './audit-detail.ts'
 import { ExecutionContextError } from './errors.ts'
@@ -79,7 +82,7 @@ function machineCapabilityOffError(
 		code: 'machine_capability_off',
 		message:
 			kind === 'fs'
-				? `${contextName} allows no host folder named "${name}". The machine's owner allows one on that machine with \`kody context policy allow <folder>\`; \`kody context policy show\` lists what it allows.`
+				? `${contextName} has not reported a host folder named "${name}". The machine's operator can list allowed folders with \`kody context policy show\`, allow one with \`kody context policy allow <folder>\`, or restart the daemon to report a folder already in local policy.`
 				: kind === 'lan'
 					? `${contextName} defines no local network destination named "${name}". The machine's owner defines one on that machine with \`kody context capability add lan <file.json>\`; \`kody context capability list\` shows what it defines.`
 					: `${contextName} defines no command named "${name}". The machine's owner defines one on that machine with \`kody context capability add command <file.json>\`; \`kody context capability list\` shows what it defines.`,
@@ -142,13 +145,10 @@ export async function authorizeContextCommand(
 	}
 	const assertAccess = async () =>
 		capability === undefined
-			? { ...(await assertCommandAccess(ctx, principal)), capabilityId: null }
+			? await assertShellAccess(ctx, principal)
 			: await assertNamedCapabilityAccess(ctx, principal, 'command', capability)
 	if (lifecycle) {
-		const { row } = await assertAccess()
-		// Listing, reading and killing shell jobs follows the shell's own list.
-		if (capability === undefined)
-			await shellPackagesWouldBlock(ctx, principal, row)
+		await assertAccess()
 		return { ok: true as const }
 	}
 	if (
@@ -169,10 +169,6 @@ export async function authorizeContextCommand(
 		})
 	}
 	const { env, row, user, orgId, capabilityId } = await assertAccess()
-	const wouldBlock =
-		capability === undefined
-			? await shellPackagesWouldBlock(ctx, principal, row)
-			: []
 	const rawEnvKeys = Array.isArray(args.envKeys)
 		? args.envKeys.filter((key): key is string => typeof key === 'string')
 		: []
@@ -202,14 +198,6 @@ export async function authorizeContextCommand(
 					background: args.background === true,
 					...(capabilityId ? { capability, capabilityId } : {}),
 					...runPackagesAuditDetail(principal.packages),
-					...(wouldBlock.length > 0
-						? {
-								wouldBlockPackageIds: wouldBlock.slice(
-									0,
-									maxAuditedEntryPackages,
-								),
-							}
-						: {}),
 					...(cut ? { truncated: true as const } : {}),
 				}),
 			}),
@@ -217,45 +205,25 @@ export async function authorizeContextCommand(
 	return { ok: true as const, commandId: args.commandId }
 }
 
-/**
- * The shell's package rule. A list the operator set is enforced; the default
- * rule is only logged until existing machines are migrated.
- */
-async function shellPackagesWouldBlock(
+async function assertShellAccess(
 	ctx: ApiInvocationContext,
 	principal: ContextRunPrincipal,
-	row: { id: string; name: string },
 ) {
-	const shell = await ctx.env.APP_DB.prepare(
+	const access = await assertCommandAccess(ctx, principal)
+	const { env, row } = access
+	const shell = await env.APP_DB.prepare(
 		`SELECT * FROM machine_capabilities
 		 WHERE context_id = ? AND kind = 'shell' AND name = ? AND removed_at IS NULL`,
 	)
 		.bind(row.id, shellCapabilityName)
 		.first<MachineCapabilityRow>()
-	const allowedPackages = shell ? parseAllowedPackages(shell) : []
-	const entries = principal.packages?.entries ?? []
-	const refused = principal.packages?.truncated
-		? entries
-		: await packagesNotAllowed(ctx, principal.packages, allowedPackages)
-	if (allowedPackages.length === 0) return refused
-	if (
-		principal.packages?.truncated ||
-		refused.length > 0 ||
-		entries.length === 0
-	) {
-		const label = `the shell on ${row.name}`
-		throw new ExecutionContextError({
-			status: 403,
-			code: 'machine_capability_package_not_allowed',
-			message: principal.packages?.truncated
-				? `This run loaded too many packages for Kody to check them against ${label}, so it is refused. Run it with fewer packages.`
-				: entries.length === 0
-					? `Code that is not a saved package may not use ${label}: it is limited to listed packages.${packagesSetHint}`
-					: `This run loaded ${refused.length === 1 ? 'a package that is' : 'packages that are'} not allowed to use ${label}: ${refused.slice(0, maxAuditedEntryPackages).join(', ')}.${packagesSetHint}`,
-			details: { capability: shellCapabilityName, packageIds: refused },
-		})
-	}
-	return []
+	await assertMachinePackageAccess(env.APP_DB, row, principal.packages, {
+		kind: 'shell',
+		name: shellCapabilityName,
+		label: `the shell on ${row.name}`,
+		capability: shell,
+	})
+	return { ...access, capabilityId: null }
 }
 
 const maxLanHostChars = 64
@@ -329,9 +297,8 @@ export async function authorizeContextLan(
 
 /**
  * A run's use of the machine wide local network switch (`grant.egress`
- * public-and-lan). The switch predates machine capabilities, so anyone who can
- * run on the context passes and the default package rule is only logged; a
- * list the operator set is enforced.
+ * public-and-lan). The context must be usable by the caller, and the run's
+ * packages must pass the machine access rule.
  */
 async function authorizeWholeNetwork(
 	ctx: ApiInvocationContext,
@@ -370,28 +337,12 @@ async function authorizeWholeNetwork(
 		await ensureNetworkCapability(env.APP_DB, row)
 		capability = await find()
 	}
-	const allowedPackages = capability ? parseAllowedPackages(capability) : []
-	const entries = principal.packages?.entries ?? []
-	const refused = principal.packages?.truncated
-		? entries
-		: await packagesNotAllowed(ctx, principal.packages, allowedPackages)
-	if (
-		allowedPackages.length > 0 &&
-		(principal.packages?.truncated ||
-			refused.length > 0 ||
-			entries.length === 0)
-	) {
-		throw new ExecutionContextError({
-			status: 403,
-			code: 'machine_capability_package_not_allowed',
-			message: principal.packages?.truncated
-				? `This run loaded too many packages for Kody to check them against ${label}, so it is refused. Run it with fewer packages.`
-				: entries.length === 0
-					? `Code that is not a saved package may not use ${label}: it is limited to listed packages.${packagesSetHint}`
-					: `This run loaded ${refused.length === 1 ? 'a package that is' : 'packages that are'} not allowed to use ${label}: ${refused.slice(0, maxAuditedEntryPackages).join(', ')}.${packagesSetHint}`,
-			details: { capability: networkCapabilityName, packageIds: refused },
-		})
-	}
+	await assertMachinePackageAccess(env.APP_DB, row, principal.packages, {
+		kind: 'lan',
+		name: networkCapabilityName,
+		label,
+		capability,
+	})
 	await withDeadline(
 		{
 			label: 'session.record_audit',
@@ -411,11 +362,6 @@ async function authorizeWholeNetwork(
 					host: target.host,
 					port: target.port,
 					...runPackagesAuditDetail(principal.packages),
-					...(refused.length > 0
-						? {
-								wouldBlockPackageIds: refused.slice(0, maxAuditedEntryPackages),
-							}
-						: {}),
 				},
 			}),
 	).catch(throwHopAuditError)
@@ -424,11 +370,8 @@ async function authorizeWholeNetwork(
 
 /**
  * The daemon's hop the first time a run touches a host folder the machine
- * allows. Folders predate machine capabilities, so this hop requires a live
- * `fs` row (otherwise `machine_capability_off`). The default package rule and
- * a missing `kody.machine` declaration are only logged
- * (`wouldBlockPackageIds`, `undeclaredPackageIds`); a non-empty list the
- * operator set is enforced. An empty list uses the default rule.
+ * allows. A live `fs` row and the machine's package rule are required.
+ * A missing `kody.machine` declaration is only logged.
  */
 export async function authorizeContextFolder(
 	ctx: ApiInvocationContext,
@@ -468,28 +411,13 @@ export async function authorizeContextFolder(
 			message: `You are not granted ${label}. Host folders are only for the operator's own runs.`,
 		})
 	}
-	const allowedPackages = parseAllowedPackages(capability)
 	const entries = principal.packages?.entries ?? []
-	const refused = principal.packages?.truncated
-		? entries
-		: await packagesNotAllowed(ctx, principal.packages, allowedPackages)
-	if (
-		allowedPackages.length > 0 &&
-		(principal.packages?.truncated ||
-			refused.length > 0 ||
-			entries.length === 0)
-	) {
-		throw new ExecutionContextError({
-			status: 403,
-			code: 'machine_capability_package_not_allowed',
-			message: principal.packages?.truncated
-				? `This run loaded too many packages for Kody to check them against ${label}, so it is refused. Run it with fewer packages.`
-				: entries.length === 0
-					? `Code that is not a saved package may not use ${label}: it is limited to listed packages.${packagesSetHint}`
-					: `This run loaded ${refused.length === 1 ? 'a package that is' : 'packages that are'} not allowed to use ${label}: ${refused.slice(0, maxAuditedEntryPackages).join(', ')}.${packagesSetHint}`,
-			details: { capability: name, packageIds: refused },
-		})
-	}
+	await assertMachinePackageAccess(env.APP_DB, row, principal.packages, {
+		kind: 'fs',
+		name,
+		label,
+		capability,
+	})
 	const undeclared = await packagesNotDeclaring({
 		env,
 		packageIds: entries,
@@ -511,11 +439,6 @@ export async function authorizeContextFolder(
 					capability: name,
 					capabilityId: capability.id,
 					...runPackagesAuditDetail(principal.packages),
-					...(refused.length > 0
-						? {
-								wouldBlockPackageIds: refused.slice(0, maxAuditedEntryPackages),
-							}
-						: {}),
 					...(undeclared.length > 0
 						? {
 								undeclaredPackageIds: undeclared
@@ -534,33 +457,85 @@ type ContextRunPrincipal = Extract<
 	{ kind: 'execution-context-run' }
 >
 
-/**
- * The run's entry packages that the package rule refuses (copies a
- * credential's `allowed_packages`): a non-empty list is enforced for every
- * entry package and for ad hoc code; an empty one passes ad hoc code and
- * packages the caller's org wrote or adopted. Checked against the packages
- * Kody served to the run, never against what the run says it is.
- */
-async function packagesNotAllowed(
-	ctx: ApiInvocationContext,
+async function assertMachinePackageAccess(
+	db: D1Database,
+	row: { org_id: string },
 	packages: ExecutionContextRunPackages | undefined,
-	allowedPackages: ReadonlyArray<string>,
+	target: {
+		kind: MachineCapabilityRow['kind']
+		name: string
+		label: string
+		capability: MachineCapabilityRow | null
+	},
 ) {
+	const { kind, name, label, capability } = target
 	const entries = packages?.entries ?? []
-	if (allowedPackages.length > 0) {
-		return entries.filter((id) => !allowedPackages.includes(id))
+	const deny = (message: string, packageIds: ReadonlyArray<string>): never => {
+		throw new ExecutionContextError({
+			status: 403,
+			code: 'machine_capability_package_not_allowed',
+			message,
+			details: { capability: name, packageIds },
+		})
 	}
-	const userId = ownerIdFromCaller(ctx.callerContext)
-	const kinds = await Promise.all(
-		entries.map((packageId) =>
-			implicitUserSecretReadAccessKind({ env: ctx.env, userId, packageId }),
-		),
+	if (packages?.truncated) {
+		deny(
+			`This run loaded too many packages for Kody to check them against ${label}, so it is refused. Run it with fewer packages.`,
+			entries,
+		)
+	}
+	const allowed = capability ? parseAllowedPackages(capability) : []
+	const setList = `The machine's operator can call executionContextMachineAccessPackagesSet for this context with kind "${kind}", name "${name}"`
+	if (allowed.length > 0 && entries.length === 0) {
+		deny(
+			`Code that is not a saved package may not use ${label}: it is limited to listed packages. Use a listed entry package, or ask the operator to restore the default by setting package_ids to [] with executionContextMachineAccessPackagesSet (kind "${kind}", name "${name}").`,
+			[],
+		)
+	}
+	const named =
+		kind === 'command' || (kind === 'lan' && name !== networkCapabilityName)
+	const bundle = packages?.firstBundleMissingDependencyIds
+	if (allowed.length === 0 && !named && bundle) {
+		const [saved] = await listSavedPackagesByIdsInAnyOrg(db, [bundle.id])
+		const org = saved ? await getOrgById(db, saved.userId) : null
+		const owner = org ? ` (org @${org.slug})` : ''
+		deny(
+			`Kody cannot check dependency ownership for ${saved?.name ?? bundle.name}${owner}, so this run may not use ${label}. Republish that package to record its dependency package IDs.`,
+			[bundle.id],
+		)
+	}
+	const checked = allowed.length > 0 || named ? entries : (packages?.all ?? [])
+	if (checked.length === 0) return
+	const permitted = new Set(
+		allowed.length > 0
+			? allowed
+			: (
+					await listSavedPackagesByIds(db, {
+						userId: row.org_id,
+						packageIds: checked,
+					})
+				).map((saved) => saved.id),
 	)
-	return entries.filter((_, index) => kinds[index] === null)
+	const refused = checked.filter((id) => !permitted.has(id))
+	if (refused.length === 0) return
+	const entryIds = new Set(entries)
+	const saved = await listSavedPackagesByIdsInAnyOrg(db, refused)
+	const savedById = new Map(saved.map((pkg) => [pkg.id, pkg]))
+	const orgIds = [...new Set(saved.map((pkg) => pkg.userId))]
+	const orgs = await Promise.all(orgIds.map((id) => getOrgById(db, id)))
+	const orgSlugs = new Map(orgIds.map((id, index) => [id, orgs[index]?.slug]))
+	const names = refused.map((id) => {
+		const pkg = savedById.get(id)
+		const org = pkg ? orgSlugs.get(pkg.userId) : undefined
+		const owner = org ? `org @${org}` : 'owning org unavailable'
+		const dependency = entryIds.has(id) ? '' : ', transitive dependency'
+		return `${pkg?.name ?? id} (${owner}${dependency})`
+	})
+	deny(
+		`These saved packages may not use ${label}: ${names.join(', ')}. ${setList}, and package_ids listing these packages and every package loaded directly by the run. Include any existing entries the operator wants to keep.`,
+		refused,
+	)
 }
-
-const packagesSetHint =
-	" The machine's operator chooses the list with executionContextMachineAccessPackagesSet."
 
 function parseAllowedPackages(row: MachineCapabilityRow) {
 	try {
@@ -597,7 +572,6 @@ async function assertNamedCapabilityAccess(
 		kind === 'lan'
 			? `local network destination "${name}" on ${row.name}`
 			: `command "${name}" on ${row.name}`
-	const things = kind === 'lan' ? 'local network destinations' : 'commands'
 	const access = await loadContextAccess(env.APP_DB, row, {
 		userId: user.userId,
 		orgId,
@@ -649,25 +623,12 @@ async function assertNamedCapabilityAccess(
 			message: `This run's credential (token scopes) does not include ${machineCapabilityUsePermission}, so it cannot use ${label}. Use a credential with that scope.`,
 		})
 	}
-	const allowedPackages = parseAllowedPackages(capability)
-	const refused = principal.packages?.truncated
-		? (principal.packages.entries ?? [])
-		: await packagesNotAllowed(ctx, principal.packages, allowedPackages)
-	const adHocRefused =
-		allowedPackages.length > 0 &&
-		(principal.packages?.entries.length ?? 0) === 0
-	if (principal.packages?.truncated || refused.length > 0 || adHocRefused) {
-		throw new ExecutionContextError({
-			status: 403,
-			code: 'machine_capability_package_not_allowed',
-			message: principal.packages?.truncated
-				? `This run loaded too many packages for Kody to check them against ${label}, so it is refused. Run it with fewer packages.`
-				: adHocRefused
-					? `Code that is not a saved package may not use ${label}: it is limited to listed packages.${packagesSetHint}`
-					: `This run loaded ${refused.length === 1 ? 'a package that is' : 'packages that are'} not allowed to use ${label}: ${refused.slice(0, maxAuditedEntryPackages).join(', ')}. ${allowedPackages.length > 0 ? `It is limited to listed packages.${packagesSetHint}` : `A package from someone else can use the machine's ${things} once the machine's operator adopts it or lists it (executionContextMachineAccessPackagesSet).`}`,
-			details: { capability: name, packageIds: refused },
-		})
-	}
+	await assertMachinePackageAccess(env.APP_DB, row, principal.packages, {
+		kind,
+		name,
+		label,
+		capability,
+	})
 	const undeclared = await packagesNotDeclaring({
 		env,
 		packageIds: principal.packages?.entries ?? [],
@@ -772,8 +733,6 @@ type CommandStartedDetail = {
 	capabilityId?: string
 	entryPackageIds?: Array<string>
 	packageCount?: number
-	/** Entry packages a shell package rule would refuse. Logged only. */
-	wouldBlockPackageIds?: Array<string>
 	truncated?: true
 }
 

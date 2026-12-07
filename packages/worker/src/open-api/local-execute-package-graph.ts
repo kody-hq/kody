@@ -217,27 +217,29 @@ export const localExecutePackageGraphOperationDefinitions: Record<
 				input.code ??
 				synthesizeLocalExecutePackageGraphEntry(input.imports ?? [])
 			try {
-				const { entryPackageIds, ...graph } = await runWithRequestPermissions(
-					{ env: ctx.env, request: ctx.callerContext.request },
-					() =>
-						serveLocalExecutePackageGraph({
-							env: ctx.env,
-							baseUrl: ctx.callerContext.baseUrl,
-							userId: ownerIdFromCaller(ctx.callerContext),
-							actorUserId: ctx.callerContext.request?.actor?.userId ?? null,
-							code,
-							request: ctx.callerContext.request,
-							...(input.knownRevision
-								? { knownRevision: input.knownRevision }
-								: {}),
-							...(ctx.principal.kind === 'execution-context-run' &&
-							ctx.principal.automationHandler
-								? {
-										internalAutomationHandler: ctx.principal.automationHandler,
-									}
-								: {}),
-						}),
-				)
+				const { entryPackageIds, firstBundleMissingDependencyIds, ...graph } =
+					await runWithRequestPermissions(
+						{ env: ctx.env, request: ctx.callerContext.request },
+						() =>
+							serveLocalExecutePackageGraph({
+								env: ctx.env,
+								baseUrl: ctx.callerContext.baseUrl,
+								userId: ownerIdFromCaller(ctx.callerContext),
+								actorUserId: ctx.callerContext.request?.actor?.userId ?? null,
+								code,
+								request: ctx.callerContext.request,
+								...(input.knownRevision
+									? { knownRevision: input.knownRevision }
+									: {}),
+								...(ctx.principal.kind === 'execution-context-run' &&
+								ctx.principal.automationHandler
+									? {
+											internalAutomationHandler:
+												ctx.principal.automationHandler,
+										}
+									: {}),
+							}),
+					)
 				assertClientCanLoadPackageGraph({
 					modules: graph.modules,
 					clientCapabilities: ctx.clientCapabilities,
@@ -245,7 +247,7 @@ export const localExecutePackageGraphOperationDefinitions: Record<
 				const packageIds = Object.keys(graph.packageBindings)
 				if (
 					ctx.principal.kind === 'execution-context-run' &&
-					packageIds.length > 0
+					(packageIds.length > 0 || firstBundleMissingDependencyIds)
 				) {
 					// Before the response: the run cannot load a package Kody has not recorded.
 					const { ecid, runId } = ctx.principal
@@ -261,6 +263,9 @@ export const localExecutePackageGraphOperationDefinitions: Record<
 										runId,
 										entryPackageIds,
 										packageIds,
+										...(firstBundleMissingDependencyIds
+											? { firstBundleMissingDependencyIds }
+											: {}),
 									})
 								} catch (error) {
 									if (!classifyTransientDurableObjectError(error)) throw error

@@ -34,6 +34,7 @@ import type {
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { refreshContextNotices } from './box-notices.ts'
 import { ExecutionContextError } from './errors.ts'
+import { wholeNetworkDaemonUpgradeMessage } from './whole-network-daemon.ts'
 import type {
 	ExecutionContextLease,
 	ExecutionContextRunResult,
@@ -1078,6 +1079,7 @@ const contextReasonText: Record<string, string> = {
 		"fs_operator_only: host folders are only for the operator's own runs",
 	fs_daemon_outdated:
 		"fs_daemon_outdated: it has host folders and its daemon is too old to keep them to the operator's runs; the operator can update it with `kody daemon update`",
+	whole_lan_daemon_outdated: wholeNetworkDaemonUpgradeMessage,
 	typescript_daemon_outdated:
 		'typescript_daemon_outdated: this code is TypeScript and its daemon is too old to run TypeScript; please update it with `kody daemon update`',
 	package_runtime_daemon_outdated:
