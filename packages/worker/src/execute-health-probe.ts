@@ -9,11 +9,11 @@ import { mediaType } from '@kody-internal/shared/media-type.ts'
 import { isolateMemo } from '#worker/isolate-memo.ts'
 
 export const executeHealthMaintenancePath = '/__maintenance/mcp-execute-health'
-export const executeHealthProbeCode = 'export default async () => 1'
-export const executeHealthProbeClientName = 'kody-execute-health'
+const executeHealthProbeCode = 'export default async () => 1'
+const executeHealthProbeClientName = 'kody-execute-health'
 export const executeHealthProbeScope = 'authenticated-mcp-execute' as const
 export const executeHealthProbeProves = 'platform-mcp-execute' as const
-export const executeHealthProbeExpectedResult = 1
+const executeHealthProbeExpectedResult = 1
 
 type LegacyMcpFetch = Parameters<typeof handleMcpRequest>[0]['fetchMcp']
 

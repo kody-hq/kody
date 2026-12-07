@@ -26,7 +26,7 @@ export const previewWorkerLogLevels = [
 
 export type PreviewWorkerLogLevel = (typeof previewWorkerLogLevels)[number]
 
-export type PreviewWorkerLogEvent = {
+type PreviewWorkerLogEvent = {
 	timestamp: string | null
 	level: string | null
 	message: string

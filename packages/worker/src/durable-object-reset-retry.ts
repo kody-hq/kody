@@ -13,7 +13,7 @@ import {
  * Bounded backoff for sandbox execution. The final delay gives deploy drains
  * time to finish before the last attempt reaches a fresh isolate.
  */
-export const durableObjectResetRetryDelaysMs = [100, 500, 1_500] as const
+const durableObjectResetRetryDelaysMs = [100, 500, 1_500] as const
 
 /**
  * Memory/CPU isolate resets and DO SQLite SQLITE_NOMEM. Deterministic for the

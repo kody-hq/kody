@@ -81,8 +81,6 @@ import {
 } from '@kody-internal/shared/with-deadline.ts'
 
 export {
-	drExportCatchUpLookbackDays,
-	isDrExportConfigured,
 	shouldRunDrExportCatchUpCron,
 	shouldRunDrExportCron,
 	shouldRunDrExportWatchdogCron,
@@ -95,7 +93,7 @@ export {
  * at ~5s per owner a 20s tick finished about 4 owners, which cannot keep up
  * with one UTC day per day once the owner count is past ~700.
  */
-export const drExportRunTimeBudgetMs = 45_000
+const drExportRunTimeBudgetMs = 45_000
 /**
  * Mailbox and RunLog owners are independent. Fetch this many first pages at
  * once so a wave waits on the slowest Durable Object instead of the sum.
@@ -103,7 +101,7 @@ export const drExportRunTimeBudgetMs = 45_000
  */
 const ownerExportConcurrency = 8
 /** Skip individual R2 objects larger than this (full-buffer ceiling). */
-export const drExportMaxObjectBytes = 25 * 1024 * 1024
+const drExportMaxObjectBytes = 25 * 1024 * 1024
 /**
  * Most bytes of one storage dump part assembled in memory. A larger dump is
  * split into consecutive parts, so no storage identity is ever left out.
@@ -151,7 +149,7 @@ const exporterProgressSchemaVersion = 3 as const
 const ownerExportPageSize = 250
 const runLogInitialCursor = 'job-run-observability:'
 
-export type DrExporterPhase =
+type DrExporterPhase =
 	| 'mailbox'
 	| 'run-log'
 	| 'storage'
@@ -267,7 +265,7 @@ type ProgressSession = {
 	etag: string | null
 }
 
-export type DrExportTickMode = 'nightly' | 'catch-up' | 'operator'
+type DrExportTickMode = 'nightly' | 'catch-up' | 'operator'
 
 export type DrExportTickResult = {
 	day: string

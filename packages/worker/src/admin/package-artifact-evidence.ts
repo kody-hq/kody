@@ -45,7 +45,7 @@ import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 export const packageArtifactEvidenceDefaultLimit = 10
 export const packageArtifactEvidenceMaxLimit = 20
 /** Per-target module hash list cap; `moduleCount` is always the full count. */
-export const packageArtifactEvidenceModuleListLimit = 32
+const packageArtifactEvidenceModuleListLimit = 32
 const kvReadConcurrency = 4
 const commitShaPattern = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/
 const bundleArtifactKinds = new Set<string>([
@@ -66,11 +66,9 @@ const bundleArtifactKinds = new Set<string>([
  *   modules in `module-graph-hydration.ts` / `module-graph-import-rewriting.ts`);
  *   null there means the reader uses the newest identity row as-is.
  */
-export type RuntimeArtifactSelector =
-	| 'serving_commit'
-	| 'serving_artifact_commit'
+type RuntimeArtifactSelector = 'serving_commit' | 'serving_artifact_commit'
 
-export function runtimeSelectorForArtifactKind(
+function runtimeSelectorForArtifactKind(
 	kind: BundleArtifactKind,
 ): RuntimeArtifactSelector {
 	return kind === 'importable-module'
@@ -78,14 +76,14 @@ export function runtimeSelectorForArtifactKind(
 		: 'serving_commit'
 }
 
-export type ArtifactPayloadStatus =
+type ArtifactPayloadStatus =
 	| 'valid'
 	| 'missing'
 	| 'malformed'
 	| 'identity_mismatch'
 	| 'kv_unavailable'
 
-export type ArtifactPayloadEvidence = {
+type ArtifactPayloadEvidence = {
 	commit: string | null
 	kvKey: string | null
 	kvKeyDerived: boolean
@@ -110,7 +108,7 @@ export type ArtifactPayloadEvidence = {
 	sizeBytes: number | null
 }
 
-export type WasmModuleEvidence = {
+type WasmModuleEvidence = {
 	sha256: string
 	byteSize: number
 	storage: WasmModuleRecord['storage']['kind']
@@ -119,7 +117,7 @@ export type WasmModuleEvidence = {
 	exports: Array<string>
 }
 
-export type ClientPointerEvidence = {
+type ClientPointerEvidence = {
 	kvKey: string
 	status: ArtifactPayloadStatus
 	/** Client module file name the pointer names (a name, never bytes). */
@@ -127,7 +125,7 @@ export type ClientPointerEvidence = {
 	matchesSelectedMainModule: boolean | null
 }
 
-export type ArtifactEvidenceTarget = {
+type ArtifactEvidenceTarget = {
 	key: string
 	kind: BundleArtifactKind
 	artifactName: string | null

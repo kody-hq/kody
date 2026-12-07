@@ -15,7 +15,7 @@ import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 export const personalOrgRepairLimitDefault = 200
 export const personalOrgRepairLimitMax = 500
 
-export type PersonalOrgRepairOutcome =
+type PersonalOrgRepairOutcome =
 	| 'repaired'
 	| 'skipped_org_soft_deleted'
 	| 'skipped_slug_taken'
@@ -60,7 +60,7 @@ type ScanRow = {
 }
 
 /** Coarse signup path from the stored password marker and first MCP client. */
-export function personalOrgSignupPath(row: {
+function personalOrgSignupPath(row: {
 	password_hash: string | null
 	mcp_client_name: string | null
 }) {

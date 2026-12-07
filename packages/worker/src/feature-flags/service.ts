@@ -64,7 +64,7 @@ function computeRolloutBucket(key: string, subject: number | string): number {
  * users got the value from a per-org row (hand-picked team) and are likewise
  * excluded from on/off and aggregated into their own cohort.
  */
-export type FeatureFlagAssignmentSource =
+type FeatureFlagAssignmentSource =
 	| 'override'
 	| 'org'
 	| 'global'
@@ -263,20 +263,6 @@ function normalizeFeatureFlagAudience(
 		throw new Error('audience must be one of: everyone, experiments_opt_in.')
 	}
 	return audience
-}
-
-export async function readExperimentsOptInForUser(
-	db: D1Database,
-	userId: number | null,
-): Promise<boolean> {
-	if (userId === null) return false
-	const row = await db
-		.prepare(
-			`SELECT experiments_opt_in FROM users WHERE id = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(userId)
-		.first<{ experiments_opt_in: number }>()
-	return row?.experiments_opt_in === 1
 }
 
 /**
