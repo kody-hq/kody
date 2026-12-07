@@ -1,4 +1,5 @@
 import { isExecutedDirectly } from '../node-runtime.ts'
+import { planPreviewOriginQueues } from './preview-queue-plan.ts'
 import {
 	assertPreviewResourceName,
 	cleanupPreviewResources,
@@ -6,7 +7,11 @@ import {
 	previewResourceNamePattern,
 	prRehearsalStackNames,
 } from './preview-resources.ts'
-import { cloudflareApiRequest, fail } from './resource-utils.ts'
+import {
+	cloudflareApiRequest,
+	fail,
+	listCloudflareQueues,
+} from './resource-utils.ts'
 
 /**
  * Scheduled sweep for PR previews whose close-time cleanup never ran or
@@ -60,8 +65,8 @@ const branchWorkerNamePattern = /^kody-branch-[a-z0-9]+(?:-[a-z0-9]+)*$/
  *
  * Preview queues are excluded: `previewQueueName` (preview-queue-plan.ts) can
  * hash and truncate the suffix, so it cannot be reversed from the name
- * alone. A queue-only leftover with no other trace is not detected by this
- * sweep; #3563 asks for D1/KV/R2, not queues. Mock-server workers
+ * alone. A queue-only branch leftover with no other trace is not detected;
+ * #3563 asks for D1/KV/R2, not queues. Mock-server workers
  * (`-mock-<service>`) are excluded for the same reason (dynamic suffix).
  */
 const previewDerivedNameSuffixes = [
@@ -432,13 +437,41 @@ async function listR2BucketNames(
 	return names
 }
 
+async function listVectorizeIndexNames(client: CloudflareClient) {
+	const names: Array<string | undefined> = []
+	let cursor: string | undefined
+	for (let page = 0; page < 100; page += 1) {
+		const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''
+		const pathname = `/vectorize/v2/indexes${query}`
+		const payload = await cloudflareApiRequest<unknown>({ ...client, pathname })
+		names.push(
+			...readListedItems<{ name?: string }>(payload.result, pathname).map(
+				(index) => index.name,
+			),
+		)
+		const nextCursor = payload.result_info?.cursor
+		if (!nextCursor || nextCursor === cursor) break
+		cursor = nextCursor
+	}
+	return names
+}
+
+function rehearsalStackFromQueueName(name: string) {
+	const pr = previewPullRequestNumber(name)
+	if (pr === null) return
+	return Object.values(prRehearsalStackNames(String(pr))).find((stack) =>
+		planPreviewOriginQueues(stack).queueNames.includes(name),
+	)
+}
+
 /**
  * Worker scripts (`scriptNames`, the only source of truth for liveness), plus
  * the broader discovery set `names`: Durable Object namespaces (by owning
  * script), D1 databases, KV namespaces, and R2 buckets. A preview whose
  * Workers are gone but whose D1, KV, or R2 cleanup failed is still found
  * through its leftover resource names (#3563 and review follow-up). The
- * scripts listing is one unpaged response; every other kind pages.
+ * scripts listing is one unpaged response; every other kind pages. For PRs,
+ * Vectorize indexes, Artifacts namespaces, and rehearsal queues also count.
  */
 export async function listPreviewCandidateNames(client: CloudflareClient) {
 	const scripts = await cloudflareApiRequest<Array<{ id?: string }>>({
@@ -464,12 +497,27 @@ export async function listPreviewCandidateNames(client: CloudflareClient) {
 		100,
 	)
 	const r2BucketNames = await listR2BucketNames(client)
+	const vectorizeIndexNames = await listVectorizeIndexNames(client)
+	const artifactsNamespaces = await listPaged<{ namespace?: string }>(
+		client,
+		'/artifacts/namespaces',
+		100,
+	)
+	const queues = await listCloudflareQueues(client)
 	const names = [
 		...scriptNames,
 		...namespaces.flatMap((namespace) => [namespace.script, namespace.name]),
 		...databases.map((database) => database.name),
 		...kvNamespaces.map((namespace) => namespace.title),
 		...r2BucketNames,
+		...[
+			...vectorizeIndexNames,
+			...artifactsNamespaces.map(({ namespace }) => namespace),
+		].filter(
+			(name): name is string =>
+				typeof name === 'string' && previewPullRequestNumber(name) !== null,
+		),
+		...queues.map(({ queue_name }) => rehearsalStackFromQueueName(queue_name)),
 	].filter((name): name is string => typeof name === 'string')
 	return { names, scriptNames }
 }

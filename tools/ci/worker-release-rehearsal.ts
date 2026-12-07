@@ -9,6 +9,7 @@ import { runPackageProbes } from './deploy-package-probe.ts'
 import {
 	cleanupPreviewResources,
 	prRehearsalStackNames,
+	prRehearsalStackPattern,
 } from './preview-resources.ts'
 import { readLedgerTuple } from './production-worker-ledger.ts'
 import { parseJsonc } from './resource-utils.ts'
@@ -87,6 +88,9 @@ export async function runPrRehearsal(
 		stacks: ReturnType<typeof resolvePrRehearsalStacks>,
 		isolated: boolean,
 	) => Promise<void>,
+	prepareIsolated: (
+		stacks: ReturnType<typeof resolvePrRehearsalStacks>,
+	) => Promise<void>,
 ) {
 	if (!migrationChanges) {
 		try {
@@ -96,7 +100,9 @@ export async function runPrRehearsal(
 			console.log('Shared rehearsal migration history is incompatible.')
 		}
 	}
-	await rehearse(resolvePrRehearsalStacks(ref, true), true)
+	const stacks = resolvePrRehearsalStacks(ref, true)
+	await prepareIsolated(stacks)
+	await rehearse(stacks, true)
 }
 
 function pushRehearsalRef(
@@ -150,6 +156,24 @@ function rehearsalRef(kind: 'freeze' | 'tuple', id: string) {
 function assertTuple(actual: VersionTuple, expected: VersionTuple) {
 	if (releaseWorkers.some((worker) => actual[worker] !== expected[worker]))
 		throw new Error('Unexpected isolated rehearsal tuple.')
+}
+
+async function cleanupPrRehearsalStacks(
+	stacks: ReturnType<typeof resolvePrRehearsalStacks>,
+) {
+	const names = Object.values(stacks)
+	if (names.some((name) => !prRehearsalStackPattern.test(name)))
+		throw new Error('Expected temporary PR rehearsal fleets.')
+	const account = candidateAccount()
+	const outcomes = await Promise.allSettled(
+		names.map((workerName) =>
+			cleanupPreviewResources({ ...account, workerName, dryRun: false }),
+		),
+	)
+	for (const outcome of outcomes)
+		if (outcome.status === 'rejected') console.error(outcome.reason)
+	if (outcomes.some(({ status }) => status === 'rejected'))
+		throw new Error('Could not clean up temporary PR rehearsal fleets.')
 }
 
 async function deployGate(input: Parameters<typeof prepareCandidateStack>[0]) {
@@ -253,12 +277,13 @@ async function run(mode: string, root: string) {
 		await runPrRehearsal(
 			ref,
 			hasPrRehearsalMigrationChanges(commit),
-			async (stacks, isolated) => {
-				if (isolated) {
-					await appendFile(output, 'isolated=true\n')
-					console.log('Using temporary PR rehearsal fleets.')
-				}
+			async (stacks) => {
 				await rehearse({ stacks, mode, root, tree, commit, id })
+			},
+			async (stacks) => {
+				await appendFile(output, 'isolated=true\n')
+				console.log('Using temporary PR rehearsal fleets.')
+				await cleanupPrRehearsalStacks(stacks)
 			},
 		)
 		return
@@ -402,17 +427,7 @@ if (isExecutedDirectly(import.meta.url)) {
 	if (mode === 'inspect') {
 		console.log(await inspectCandidateTopology(rehearsalProbeStack))
 	} else if (mode === 'cleanup-pr') {
-		const account = candidateAccount()
-		const stacks = prRehearsalStackNames(root ?? '')
-		const outcomes = await Promise.allSettled(
-			Object.values(stacks).map((workerName) =>
-				cleanupPreviewResources({ ...account, workerName, dryRun: false }),
-			),
-		)
-		for (const outcome of outcomes)
-			if (outcome.status === 'rejected') console.error(outcome.reason)
-		if (outcomes.some(({ status }) => status === 'rejected'))
-			throw new Error('Could not clean up temporary PR rehearsal fleets.')
+		await cleanupPrRehearsalStacks(prRehearsalStackNames(root ?? ''))
 	} else {
 		if (!mode || !root)
 			throw new Error(

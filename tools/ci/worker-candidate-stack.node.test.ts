@@ -141,10 +141,12 @@ test('a migration PR cannot leave its tag or D1 state for an unrelated rehearsal
 		]
 	}
 	const sharedD1 = [...d1(rehearsalProbeStack), ...d1(rehearsalStack)]
+	const prepareIsolated = vi.fn(async () => {})
 	await runPrRehearsal(
 		'refs/pull/123/merge',
 		changed(config, branch),
 		async (stacks) => {
+			expect(prepareIsolated).toHaveBeenCalledExactlyOnceWith(stacks)
 			const isolatedD1 = [...d1(stacks.gate), ...d1(stacks.target)]
 			expect(new Set([...sharedD1, ...isolatedD1]).size).toBe(12)
 			for (const stack of [stacks.gate, stacks.target]) {
@@ -159,7 +161,9 @@ test('a migration PR cannot leave its tag or D1 state for an unrelated rehearsal
 				tags.set(stack, 'feature')
 			}
 		},
+		prepareIsolated,
 	)
+	prepareIsolated.mockClear()
 	await runPrRehearsal(
 		'refs/pull/456/merge',
 		changed(config),
@@ -174,33 +178,60 @@ test('a migration PR cannot leave its tag or D1 state for an unrelated rehearsal
 					false,
 				)
 		},
+		prepareIsolated,
 	)
+	expect(prepareIsolated).not.toHaveBeenCalled()
 })
 
 test('only incompatible shared migration state retries in the temporary pair', async () => {
 	const ref = 'refs/pull/123/merge'
 	const attempts: Array<string> = []
-	await runPrRehearsal(ref, false, async ({ gate }, isolated) => {
-		attempts.push(gate)
-		if (!isolated)
-			needsAdditiveRehearsalMigration(
-				[{ tag: 'main', new_classes: ['Main'] }],
-				'old-pr',
-			)
-	})
+	await runPrRehearsal(
+		ref,
+		false,
+		async ({ gate }, isolated) => {
+			attempts.push(gate)
+			if (!isolated)
+				needsAdditiveRehearsalMigration(
+					[{ tag: 'main', new_classes: ['Main'] }],
+					'old-pr',
+				)
+		},
+		async ({ gate }) => {
+			attempts.push(`clean ${gate}`)
+		},
+	)
 	expect(attempts).toEqual([
 		rehearsalProbeStack,
+		`clean ${resolvePrRehearsalStacks(ref, true).gate}`,
 		resolvePrRehearsalStacks(ref, true).gate,
 	])
 	await expect(
-		runPrRehearsal(ref, false, async (_stacks, isolated) => {
-			expect(isolated).toBe(false)
-			throw new Error('probe failed')
-		}),
+		runPrRehearsal(
+			ref,
+			false,
+			async (_stacks, isolated) => {
+				expect(isolated).toBe(false)
+				throw new Error('probe failed')
+			},
+			async () => {
+				throw new Error('unexpected cleanup')
+			},
+		),
 	).rejects.toThrow('probe failed')
 	expect(() => resolvePrRehearsalStacks('refs/heads/main', true)).toThrow(
 		'merge ref',
 	)
+})
+
+test('a failed cleanup blocks isolated provisioning', async () => {
+	const rehearse = vi.fn(async () => {})
+	await expect(
+		runPrRehearsal('refs/pull/123/merge', true, rehearse, async () => {
+			throw new Error('cleanup failed')
+		}),
+	).rejects.toThrow('cleanup failed')
+	expect(rehearse).not.toHaveBeenCalled()
 })
 
 test('candidate jobs bootstrap keeps the generated config suffix', async () => {

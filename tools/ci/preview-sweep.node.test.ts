@@ -1,4 +1,5 @@
 import { expect, test } from 'vitest'
+import { planPreviewOriginQueues } from './preview-queue-plan.ts'
 import {
 	closedPrPreviewStacks,
 	collectBranchPreviewSources,
@@ -173,6 +174,11 @@ function jsonResponse(body: unknown, status = 200) {
 }
 
 test('listPreviewCandidateNames reads scripts, namespace owners, paged D1/KV names, and cursor-paged R2 buckets', async () => {
+	const queueOnlyStack = 'kody-pr-6017-rehearsal-gate'
+	const hashedQueue = planPreviewOriginQueues(queueOnlyStack).queueNames.find(
+		(name) => !name.startsWith(`${queueOnlyStack}-`),
+	)
+	expect(hashedQueue).toBeDefined()
 	const requested: Array<string> = []
 	const fetcher = (async (input: RequestInfo | URL) => {
 		const url = new URL(String(input))
@@ -234,6 +240,33 @@ test('listPreviewCandidateNames reads scripts, namespace owners, paged D1/KV nam
 						result_info: { cursor: 'page-2' },
 					})
 		}
+		if (url.pathname.endsWith('/vectorize/v2/indexes')) {
+			return url.searchParams.has('cursor')
+				? jsonResponse({
+						success: true,
+						result: [{ name: 'kody-pr-6015-rehearsal-vectors' }],
+					})
+				: jsonResponse({
+						success: true,
+						result: [{ name: 'kody-branch-other-vectors' }],
+						result_info: { cursor: 'vector-2' },
+					})
+		}
+		if (url.pathname.endsWith('/artifacts/namespaces')) {
+			return jsonResponse({
+				success: true,
+				result: [{ namespace: 'kody-pr-6016-rehearsal' }],
+			})
+		}
+		if (url.pathname.endsWith('/queues')) {
+			return jsonResponse({
+				success: true,
+				result: [
+					{ queue_name: hashedQueue },
+					{ queue_name: 'kody-pr-6018-webhook-dispatch' },
+				],
+			})
+		}
 		return jsonResponse({ success: false, errors: [{ message: 'nope' }] }, 404)
 	}) as typeof fetch
 
@@ -243,8 +276,19 @@ test('listPreviewCandidateNames reads scripts, namespace owners, paged D1/KV nam
 		fetcher,
 	})
 	expect(collectPreviewPullRequestNumbers(names)).toEqual([
-		7, 8, 9, 10, 11, 12, 13, 14,
+		7, 8, 9, 10, 11, 12, 13, 14, 6015, 6016, 6017,
 	])
+	for (const [number, stack] of [
+		[6015, 'kody-pr-6015-rehearsal'],
+		[6016, 'kody-pr-6016-rehearsal'],
+		[6017, queueOnlyStack],
+	] as const) {
+		expect(closedPrPreviewStacks(number, names)).toEqual([
+			`kody-pr-${number}`,
+			stack,
+		])
+	}
+	expect(names).not.toContain('kody-branch-other-vectors')
 	// The Worker scripts listing is the only source of liveness (review
 	// follow-up on #3563): it must never pick up D1/KV/R2/DO names.
 	expect(scriptNames).toEqual(['kody-pr-7', 'kody'])
@@ -257,6 +301,10 @@ test('listPreviewCandidateNames reads scripts, namespace owners, paged D1/KV nam
 		'/client/v4/accounts/acct/storage/kv/namespaces?page=1&per_page=100',
 		'/client/v4/accounts/acct/r2/buckets?per_page=1000',
 		'/client/v4/accounts/acct/r2/buckets?per_page=1000&cursor=page-2',
+		'/client/v4/accounts/acct/vectorize/v2/indexes',
+		'/client/v4/accounts/acct/vectorize/v2/indexes?cursor=vector-2',
+		'/client/v4/accounts/acct/artifacts/namespaces?page=1&per_page=100',
+		'/client/v4/accounts/acct/queues?page=1&per_page=100',
 	])
 })
 
