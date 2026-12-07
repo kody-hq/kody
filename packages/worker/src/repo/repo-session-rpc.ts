@@ -292,6 +292,7 @@ export type RepoSessionRpc = {
 		via: 'website' | 'agent'
 		protectedMainMerge: boolean
 		credentialNeedsApproved: boolean
+		enforceAppCapabilities?: false
 		requestUrl: string
 	}) => Promise<PackageMergeRequestResult>
 	deleteMergeRequestBranch: (payload: {

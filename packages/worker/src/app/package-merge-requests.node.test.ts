@@ -32,7 +32,9 @@ const mockModule = vi.hoisted(() => {
 	}
 	const ownerRecipients: Array<{ userId: string; email: string }> = []
 	const mergePackageRequest = vi.fn(
-		async (): Promise<PackageMergeRequestResult> => ({
+		async (_input?: {
+			enforceAppCapabilities?: false
+		}): Promise<PackageMergeRequestResult> => ({
 			status: 'merged',
 			merged_commit: 'merge-1',
 			published_commit: 'merge-1',
@@ -233,11 +235,11 @@ const {
 	updatePackageMergeRequest,
 } = await import('./package-merge-requests.ts')
 
-function testEnv() {
+function testEnv(codemodHead = 'head-1') {
 	const APP_DB = {
 		prepare(query: string) {
 			return {
-				bind(..._values: Array<unknown>) {
+				bind(...values: Array<unknown>) {
 					return {
 						async first() {
 							if (query.includes('FROM users')) {
@@ -248,7 +250,9 @@ function testEnv() {
 								}
 							}
 							if (query.includes('FROM package_codemod_run_items AS items')) {
-								return { id: 'item-1', revert_of_run_id: null }
+								return values[1] === codemodHead
+									? { id: 'item-1', revert_of_run_id: null, found: 1 }
+									: null
 							}
 							if (
 								query.includes('FROM org_memberships') &&
@@ -545,6 +549,45 @@ test('a merged codemod request records its ledger item as applied', async () => 
 		expect.objectContaining({ id: 'item-1', status: 'applied' }),
 	)
 })
+
+test.each([
+	{ actor: 'kody', recordedHead: 'head-1', enforcement: false },
+	{ actor: 'kody', recordedHead: 'other-head', enforcement: undefined },
+	{ actor: 'opener-1', recordedHead: 'head-1', enforcement: undefined },
+])(
+	'only the recorded platform codemod commit gets advisory capability checks ($actor, $recordedHead)',
+	async ({ actor, recordedHead, enforcement }) => {
+		const env = testEnv(recordedHead)
+		const request = {
+			...mockModule.request,
+			branch: 'kody/codemod-0018',
+			requestedByUserId: actor,
+			codemodId: '0018',
+		}
+		mockModule.getPackageMergeRequestForOwner.mockResolvedValue(
+			request as never,
+		)
+		mockModule.getPackageMergeRequest.mockResolvedValue(request as never)
+		mockModule.listArtifactServerRefs.mockResolvedValue([
+			{ ref: 'refs/heads/kody/codemod-0018', oid: 'head-1' },
+		])
+
+		await mergePackageMergeRequest({
+			env,
+			packageId: 'package-1',
+			requestId: 'mr-1',
+			ownerUserId: 'owner-1',
+			mergerUserId: 'owner-1',
+			via: 'website',
+			expectedHeadCommit: 'head-1',
+			expectedBaseCommit: 'base-1',
+		})
+
+		const [payload] = mockModule.mergePackageRequest.mock.calls[0] ?? []
+		expect(payload).toBeDefined()
+		expect(payload?.enforceAppCapabilities).toBe(enforcement)
+	},
+)
 
 test('locked agent merge returns owner guidance but website merge allows locked publish', async () => {
 	const env = testEnv()
