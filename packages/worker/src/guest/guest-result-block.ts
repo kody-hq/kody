@@ -1,4 +1,5 @@
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
+import { z } from 'zod'
 import {
 	guestClaimCapabilityName,
 	readGuestClaimUrl,
@@ -8,15 +9,30 @@ import {
 	readGuestAccountByPerson,
 } from '#worker/guest/guest-accounts.ts'
 
-export type GuestResultBlock = {
-	status: 'active' | 'read_only'
-	full_access_until: string
-	time_left: string
-	delete_at: string
-	claim_url: string
-	claim_capability: string
-	remind_now: boolean
-	guidance: string
+export const guestResultBlockSchema = z.object({
+	status: z.enum(['active', 'read_only']),
+	full_access_until: z.string(),
+	time_left: z.string(),
+	delete_at: z.string(),
+	claim_url: z.string(),
+	claim_capability: z.string(),
+	remind_now: z.boolean(),
+	guidance: z.string(),
+})
+
+export type GuestResultBlock = z.infer<typeof guestResultBlockSchema>
+
+/**
+ * Shared MCP `outputSchema` field for tools wrapped with
+ * {@link attachGuestResultBlock}. Derived from {@link guestResultBlockSchema}
+ * so the advertised schema and emitted payload share one source of truth.
+ */
+export const guestResultOutputSchemaFields = {
+	guest: guestResultBlockSchema
+		.optional()
+		.describe(
+			'Guest account status, expiry timestamps, and claim instructions. Present only on guest sessions.',
+		),
 }
 
 export function formatGuestTimeLeft(ms: number) {
