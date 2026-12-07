@@ -1,9 +1,9 @@
 {
-	"commit": "52d66939b105f4ff2050546a1c3d6c99771fdde0",
+	"commit": "bf9ec792ec96ce198fd4acfc7312d20560b1bdf9",
 	"versions": {
-		"platform": "b1abb656-1a95-444e-bb99-600dd8be4074",
-		"runtime": "733219ea-35a9-43b4-8caf-40afc68120c1",
-		"origin": "da787577-6793-4503-931f-563f01ec1b0c"
+		"platform": "0ede92ba-14c4-41b0-8257-c8d43e828054",
+		"runtime": "0afdce86-48a1-4ae3-b319-fae96cd941c9",
+		"origin": "858fc883-bdd3-4006-b29a-37c5f7b683a7"
 	},
 	"migrationHead": {
 		"packages/worker/migrations": "2ad2db0da5271e594537243f8bca369dff33ee79:0380-ci-oidc-trust.sql",
