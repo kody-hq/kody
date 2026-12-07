@@ -552,6 +552,56 @@ test('staging refuses a co-transfer import in a file with no bundle target', asy
 	).toEqual({ count: 0 })
 })
 
+test('staging refuses source-only current pins but allows moving or target-resolvable pins', async () => {
+	const { env, sqlite } = await fixture()
+	const insert = sqlite.prepare(`INSERT INTO published_bundle_artifacts (
+		id, user_id, source_id, published_commit, artifact_kind, entry_point,
+		kv_key, dependencies_json, created_at, updated_at
+	) VALUES (?, ?, 'src-alpha', ?, 'module', ?, ?, ?, ?, ?)`)
+	for (const [commit, sourceId] of [
+		['commit-1', 'src-beta'],
+		['historical-commit', 'src-gamma'],
+	] as const) {
+		insert.run(
+			commit,
+			src,
+			commit,
+			`${commit}.ts`,
+			commit,
+			JSON.stringify([{ sourceId, publishedCommit: 'commit-1' }]),
+			now,
+			now,
+		)
+	}
+	const attempt = (renames: ReadonlyMap<string, string>) =>
+		stageRenamedTransferRelease({
+			env,
+			baseUrl: 'https://example.test',
+			packageId: pkgA,
+			sourceId: 'src-alpha',
+			from: { id: src, slug: 'bradhave' },
+			to: { id: dst, slug: 'haveman' },
+			targetName: '@haveman/alpha',
+			renames,
+		})
+	const attempts = git.stage.mock.calls.length
+	await expect(attempt(new Map())).resolves.toEqual({
+		failure: 'pinned_dependency_stays_in_source',
+		message:
+			'@haveman/alpha has pinned dependencies unavailable in the target organization: @bradhave/beta. Fork them into the target organization and repoint the imports, or include the dependencies in the transfer batch.',
+	})
+	expect(git.stage).toHaveBeenCalledTimes(attempts)
+	await expect(
+		attempt(new Map([['@bradhave/beta', '@haveman/beta']])),
+	).resolves.toHaveProperty('stage')
+	sqlite
+		.prepare(
+			"UPDATE saved_packages SET user_id = ?, name = '@bradhave/beta' WHERE source_id = 'src-gamma'",
+		)
+		.run(dst)
+	await expect(attempt(new Map())).resolves.toHaveProperty('stage')
+})
+
 test.each(['hash mismatch', 'expiry'])(
 	'refuses %s without touching source rows or Git',
 	async (failure) => {

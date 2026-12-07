@@ -1,5 +1,7 @@
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
+import { z } from 'zod'
+import { runWithoutRequestPermissions } from '#worker/authorization/authorize.ts'
 import {
 	packageSourceFiles,
 	storePublishedCredentialNeeds,
@@ -7,6 +9,8 @@ import {
 } from '#worker/credentials/credential-needs-closure.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { summarizeInvocationError } from '#worker/package-invocations/invocation-error-summary.ts'
+import { getSavedPackageBySourceId } from '#worker/package-registry/repo.ts'
+import { resolveSavedPackageImport } from '#worker/package-runtime/package-import-resolution.ts'
 import { readPublishedSourceSnapshot } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import type { PublishedPackageArtifactBuildTarget } from '#worker/package-runtime/published-bundle-artifacts.ts'
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
@@ -17,6 +21,7 @@ import {
 } from '#worker/repo/isolated-artifact-rebuild.ts'
 import { runPackageCheckArtifactBuild } from '#worker/repo/package-check-artifact-build.ts'
 import { normalizeRepoWorkspacePath } from '#worker/repo/manifest.ts'
+import { listPublishedBundleArtifactsBySourceId } from '#worker/repo/published-bundle-artifacts-repo.ts'
 import { stagePackageTransferCommit } from '#worker/repo/published-source-sync.ts'
 import type { TransferStagingFailure } from './approval-disposition.ts'
 import { rewriteTransferRelease } from './renamed-release.ts'
@@ -71,6 +76,64 @@ function renamedBuildFailure(error: unknown): TransferStageFailure {
 	}
 }
 
+const pinnedDependencies = z.array(
+	z.object({
+		sourceId: z.string().min(1),
+		packageName: z.string().min(1).optional(),
+	}),
+)
+
+async function pinnedDependenciesStayingInSource(input: {
+	db: D1Database
+	sourceId: string
+	publishedCommit: string
+	fromId: OwnerId
+	toId: OwnerId
+	renames: ReadonlyMap<string, string>
+}) {
+	const names = new Set<string>()
+	const artifacts = await listPublishedBundleArtifactsBySourceId(
+		input.db,
+		input.fromId,
+		input.sourceId,
+	)
+	const pins = new Map<string, Set<string>>()
+	for (const artifact of artifacts) {
+		if (artifact.publishedCommit !== input.publishedCommit) continue
+		try {
+			for (const pin of pinnedDependencies.parse(
+				JSON.parse(artifact.dependenciesJson),
+			)) {
+				if (pin.sourceId === input.sourceId) continue
+				const pinnedNames = pins.get(pin.sourceId) ?? new Set<string>()
+				if (pin.packageName) pinnedNames.add(pin.packageName)
+				pins.set(pin.sourceId, pinnedNames)
+			}
+		} catch (error) {
+			reportHandledError('read-renamed-transfer-dependency-pins', error)
+		}
+	}
+	for (const [sourceId, pinnedNames] of pins) {
+		const ownerPackage = await getSavedPackageBySourceId(input.db, {
+			userId: input.fromId,
+			sourceId,
+		})
+		if (!ownerPackage || input.renames.has(ownerPackage.name)) continue
+		if (pinnedNames.size === 0) pinnedNames.add(ownerPackage.name)
+		for (const packageName of pinnedNames) {
+			const resolved = await runWithoutRequestPermissions(() =>
+				resolveSavedPackageImport({
+					db: input.db,
+					userId: input.toId,
+					specifier: { packageName, exportName: '.' },
+				}),
+			)
+			if (!resolved) names.add(packageName)
+		}
+	}
+	return [...names].sort()
+}
+
 export async function stageRenamedTransferRelease(input: {
 	env: Env
 	baseUrl: string
@@ -91,6 +154,20 @@ export async function stageRenamedTransferRelease(input: {
 			!source.published_commit
 		) {
 			return { failure: 'no_published_source' }
+		}
+		const stays = await pinnedDependenciesStayingInSource({
+			db: env.APP_DB,
+			sourceId: source.id,
+			publishedCommit: source.published_commit,
+			fromId: input.from.id,
+			toId: input.to.id,
+			renames: input.renames,
+		})
+		if (stays.length > 0) {
+			return {
+				failure: 'pinned_dependency_stays_in_source',
+				message: `${input.targetName} has pinned dependencies unavailable in the target organization: ${stays.join(', ')}. Fork them into the target organization and repoint the imports, or include the dependencies in the transfer batch.`,
+			}
 		}
 		const snapshot = await readPublishedSourceSnapshot({
 			env,

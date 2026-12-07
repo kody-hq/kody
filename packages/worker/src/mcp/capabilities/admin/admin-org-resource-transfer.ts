@@ -78,6 +78,7 @@ export const orgTransferOutputSchema = z.object({
 					}),
 					z.object({
 						failure: z.string(),
+						message: z.string().optional(),
 						build_diagnostic: z
 							.object({
 								code: z.enum([
