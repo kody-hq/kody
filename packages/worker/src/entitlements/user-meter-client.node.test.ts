@@ -43,21 +43,6 @@ function run(stub: Record<string, unknown>) {
 	})
 }
 
-/** An RPC-thrown error keeps name, message, and own properties, not the class. */
-function rpcBudgetError() {
-	const error = new Error(message) as Error & { details: unknown }
-	error.name = 'BudgetLimitError'
-	error.details = details
-	return error
-}
-
-const missingMethod = () =>
-	Promise.reject(
-		new TypeError(
-			'The RPC receiver does not implement the method "checkBudgetAndRecord".',
-		),
-	)
-
 test('allowed returns the recorded spend state', async () => {
 	const checkBudgetAndRecord = vi.fn(async () => ({
 		outcome: 'allowed',
@@ -67,7 +52,7 @@ test('allowed returns the recorded spend state', async () => {
 	expect(checkBudgetAndRecord).toHaveBeenCalledWith(check)
 })
 
-test('a denial throws the same BudgetLimitError as the old thrown form', async () => {
+test('a denial throws a BudgetLimitError with its details', async () => {
 	const error = await run({
 		checkBudgetAndRecord: async () => ({ outcome: 'denied', details }),
 	}).catch((caught: unknown) => caught)
@@ -99,33 +84,13 @@ test('a malformed or missing result refuses instead of allowing', async () => {
 	}
 })
 
-test('a BudgetLimitError thrown by an old UserMeter refuses like a denial', async () => {
-	const thrown = await run({
-		checkBudgetAndRecord: () => Promise.reject(rpcBudgetError()),
-	}).catch((caught: unknown) => caught)
-	expect(thrown).toEqual(new BudgetLimitError(details))
-
-	const legacy = await run({
-		checkBudgetAndRecord: missingMethod,
-		assertWithinBudgetAndRecord: () => Promise.reject(rpcBudgetError()),
-	}).catch((caught: unknown) => caught)
-	expect(legacy).toBeInstanceOf(BudgetLimitError)
-	expect(legacy).toEqual(new BudgetLimitError(details))
-})
-
-test('an old UserMeter without the typed method falls back to the throwing form', async () => {
-	const assertWithinBudgetAndRecord = vi.fn(async () => state)
+test('a missing budget check RPC propagates the original failure', async () => {
+	const error = new TypeError(
+		'The RPC receiver does not implement the method "checkBudgetAndRecord".',
+	)
 	await expect(
-		run({ checkBudgetAndRecord: missingMethod, assertWithinBudgetAndRecord }),
-	).resolves.toEqual(state)
-	expect(assertWithinBudgetAndRecord).toHaveBeenCalledWith(check)
-
-	await expect(
-		run({
-			checkBudgetAndRecord: missingMethod,
-			assertWithinBudgetAndRecord: async () => undefined,
-		}),
-	).rejects.toThrow('malformed result; refusing')
+		run({ checkBudgetAndRecord: () => Promise.reject(error) }),
+	).rejects.toBe(error)
 })
 
 test('other meter failures propagate', async () => {

@@ -679,65 +679,6 @@ export function buildBudgetLimitMessage(details: BudgetLimitErrorDetails) {
 	}
 }
 
-export function parseBudgetLimitMessage(
-	message: string,
-): BudgetLimitErrorDetails | null {
-	const automationMatch =
-		/^Automation in org @([^ ]+) reached its monthly budget\. An org Owner or Billing member can raise it\.$/.exec(
-			message,
-		)
-	if (automationMatch) {
-		return {
-			code: budgetLimitErrorCode,
-			kind: 'automation',
-			orgSlug: automationMatch[1] ?? '',
-			spentMicroUsd: 0,
-			budgetMicroUsd: 0,
-		}
-	}
-	const userMatch =
-		/^@([^ ]+) reached their monthly budget in org @([^ ]+) \((\$[\d.]+) of (\$[\d.]+)\)\. An org Owner or Billing member can raise it\.$/.exec(
-			message,
-		)
-	if (userMatch) {
-		const spentMicroUsd = parseBudgetDollarAmount(userMatch[3])
-		const budgetMicroUsd = parseBudgetDollarAmount(userMatch[4])
-		if (spentMicroUsd === null || budgetMicroUsd === null) return null
-		return {
-			code: budgetLimitErrorCode,
-			kind: 'user',
-			actorUsername: userMatch[1],
-			orgSlug: userMatch[2] ?? '',
-			spentMicroUsd,
-			budgetMicroUsd,
-		}
-	}
-	const memberMatch =
-		/^This member reached their monthly budget in org @([^ ]+) \((\$[\d.]+) of (\$[\d.]+)\)\. An org Owner or Billing member can raise it\.$/.exec(
-			message,
-		)
-	if (memberMatch) {
-		const spentMicroUsd = parseBudgetDollarAmount(memberMatch[2])
-		const budgetMicroUsd = parseBudgetDollarAmount(memberMatch[3])
-		if (spentMicroUsd === null || budgetMicroUsd === null) return null
-		return {
-			code: budgetLimitErrorCode,
-			kind: 'user',
-			orgSlug: memberMatch[1] ?? '',
-			spentMicroUsd,
-			budgetMicroUsd,
-		}
-	}
-	return null
-}
-
-function parseBudgetDollarAmount(value: string | undefined) {
-	if (!value?.startsWith('$')) return null
-	const dollars = Number(value.slice(1))
-	if (!Number.isFinite(dollars)) return null
-	return Math.round(dollars * 1_000_000)
-}
-
 export class BudgetLimitError extends Error {
 	readonly details: BudgetLimitErrorDetails
 
@@ -762,27 +703,6 @@ export function isBudgetLimitError(error: unknown): error is BudgetLimitError {
 			'code' in error.details &&
 			error.details.code === budgetLimitErrorCode)
 	)
-}
-
-/** Rehydrate a budget denial from a Durable Object RPC error. */
-export function coerceBudgetLimitError(
-	error: unknown,
-): BudgetLimitError | null {
-	if (isBudgetLimitError(error)) return error
-	if (!(error instanceof Error)) return null
-	if (
-		'details' in error &&
-		typeof error.details === 'object' &&
-		error.details !== null &&
-		'code' in error.details &&
-		error.details.code === budgetLimitErrorCode
-	) {
-		const details = error.details as BudgetLimitErrorDetails
-		return new BudgetLimitError(details)
-	}
-	const parsed = parseBudgetLimitMessage(error.message)
-	if (!parsed) return null
-	return new BudgetLimitError(parsed)
 }
 
 /**
