@@ -4,7 +4,7 @@ import { dispatchStatusIncidentSubscriptionEvent } from './package-subscriptions
 import { parseStatusIncidentEvent } from './parse-event.ts'
 
 export const statusIncidentEventPath = '/__maintenance/status-incidents'
-export const statusIncidentEventsNotConfiguredMessage =
+const statusIncidentEventsNotConfiguredMessage =
 	'Status incident events are not configured'
 
 function readBearerToken(request: Request) {

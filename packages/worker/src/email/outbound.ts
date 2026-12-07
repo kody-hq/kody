@@ -121,7 +121,7 @@ export const maxOutboundEmailAttachments = 10
  */
 export const maxOutboundEmailAttachmentTotalBytes = 5 * 1024 * 1024
 
-export type OutboundEmailAttachmentInput = {
+type OutboundEmailAttachmentInput = {
 	filename: string
 	contentType: string
 	/** Base64-encoded attachment bytes. */
@@ -212,7 +212,7 @@ export type EmailSendResult = {
  * Provider accepted the send, but Mailbox terminal persistence failed after
  * bounded retries. The message must not be marked `failed` or resent.
  */
-export class OutboundEmailPersistenceError extends Error {
+class OutboundEmailPersistenceError extends Error {
 	override name = 'OutboundEmailPersistenceError'
 	readonly messageId: string
 	readonly providerMessageId: string | null

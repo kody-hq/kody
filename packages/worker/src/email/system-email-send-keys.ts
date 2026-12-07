@@ -7,7 +7,7 @@
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { systemEmailSendRetentionDays } from './system-email-sends.ts'
 
-export const sendKeyOutcomeUnknownMessage =
+const sendKeyOutcomeUnknownMessage =
 	'Outcome unknown for this idempotency_key: an earlier attempt did not finish, so it was not retried. It may or may not have been delivered.'
 
 export type SendKeyClaim =

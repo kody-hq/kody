@@ -5,7 +5,7 @@ import {
 	mailboxDeliveryEventToEmailDeliveryEventRecord,
 	mailboxMessageToEmailMessageRecord,
 } from './mailbox-record-mappers.ts'
-import { loadEmailAttachmentContent, loadRawMime } from './service.ts'
+import { loadEmailAttachmentContent } from './service.ts'
 import type {
 	EmailAttachmentRecord,
 	EmailClassification,
@@ -18,7 +18,7 @@ import type {
 	EmailProcessingStatus,
 } from './types.ts'
 
-export type OwnerEmailReaderEnv = MailboxEnv & {
+type OwnerEmailReaderEnv = MailboxEnv & {
 	EMAIL_BLOBS?: R2Bucket
 }
 
@@ -148,7 +148,7 @@ export async function listOwnerEmailAttachmentsForMessage(
 	return attachments.map(mailboxAttachmentToEmailAttachmentRecord)
 }
 
-export async function getOwnerEmailAttachmentRecordById(
+async function getOwnerEmailAttachmentRecordById(
 	input: OwnerReadBase & { attachmentId: string },
 ): Promise<EmailAttachmentRecord | null> {
 	const attachment = await ownerMailbox(input).getAttachment({
@@ -194,19 +194,3 @@ export async function listOwnerEmailDeliveryEvents(
 		mailboxDeliveryEventToEmailDeliveryEventRecord(event, input.ownerId),
 	)
 }
-
-export async function loadOwnerEmailRawMime(
-	input: OwnerReadBase & {
-		blobs: R2Bucket
-		messageId: string
-	},
-): Promise<string | null> {
-	const message = await getOwnerEmailMessageById(input)
-	if (!message) return null
-	return loadRawMime({ blobs: input.blobs, message })
-}
-
-export {
-	mailboxAttachmentToEmailAttachmentRecord,
-	mailboxMessageToEmailMessageRecord,
-} from './mailbox-record-mappers.ts'

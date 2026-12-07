@@ -5,16 +5,14 @@ import { reportHandledError } from '#worker/outbound/typed-failure.ts'
  * `guild-role.ts` so this probe does not pull that graph into MCP Waiting.
  */
 
-export const DISCORD_MEMBERSHIP_REQUEST_TIMEOUT_MS = 8_000
+const DISCORD_MEMBERSHIP_REQUEST_TIMEOUT_MS = 8_000
 
 export type DiscordMembershipEnv = {
 	DISCORD_BOT_TOKEN?: string | undefined
 	DISCORD_GUILD_ID?: string | undefined
 }
 
-export type DiscordGuildMembershipSkipReason =
-	| 'not-configured'
-	| 'invalid-user-id'
+type DiscordGuildMembershipSkipReason = 'not-configured' | 'invalid-user-id'
 
 export type DiscordGuildMembershipResult =
 	| { status: 'member' }

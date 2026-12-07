@@ -359,7 +359,7 @@ function getDestinationLinkConfig(input: {
 	)
 }
 
-export function buildEmailDestinationVerificationUrl(input: {
+function buildEmailDestinationVerificationUrl(input: {
 	appBaseUrl: string
 	token: string
 }) {

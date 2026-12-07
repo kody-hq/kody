@@ -23,7 +23,7 @@ const endpointPageSize = 1_000
  * declares it, so ingress refuses deliveries. `manifest_unavailable`: the
  * package or its manifest could not be read.
  */
-export type WebhookVerificationStatus =
+type WebhookVerificationStatus =
 	| 'implicit_url_secret'
 	| 'url_secret'
 	| 'signature'
@@ -31,7 +31,7 @@ export type WebhookVerificationStatus =
 	| 'undeclared'
 	| 'manifest_unavailable'
 
-export type WebhookVerificationScanEndpoint = {
+type WebhookVerificationScanEndpoint = {
 	ownerId: OwnerId
 	ownerSlug: string | null
 	endpointId: string

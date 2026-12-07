@@ -33,7 +33,7 @@ import type { EmailAttachmentRecord, EmailMessageRecord } from './types.ts'
 export const inboundEmailReceiptTopic = 'email.message.received'
 export const inboundEmailQuarantinedTopic = 'email.message.quarantined'
 const systemInboundEmailReceiptTopic = 'email.system-message.received'
-export const emailDeliveryUpdatedTopic = 'email.message.delivery.updated'
+const emailDeliveryUpdatedTopic = 'email.message.delivery.updated'
 
 type EmailReceiptSubscriptionEnvelope = {
 	event:
