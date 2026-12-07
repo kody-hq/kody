@@ -7,7 +7,7 @@ import {
 } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import { putStagedJson } from '#worker/repo/chunked-kv-staging.ts'
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
-import { type stagePackageTransferCommit } from '#worker/repo/published-source-sync.ts'
+import type { stagePackageTransferCommit } from '#worker/repo/published-source-sync.ts'
 import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
 import {
 	createEffects,
