@@ -8,7 +8,7 @@ import { sendGatedTransactionalEmail } from '#worker/email/transactional-send-po
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 
 /** Replies to the founder welcome go to Kent, on the same domain as the sender. */
-export function founderWelcomeReplyTo(fromEmail: string) {
+function founderWelcomeReplyTo(fromEmail: string) {
 	return `kent@${fromEmail.slice(fromEmail.lastIndexOf('@') + 1)}`
 }
 

@@ -356,7 +356,9 @@ export async function takeJsonSnapshot(input: {
 					callCapability(admin, 'adminUserGet', { email: user.email }),
 				),
 				wallet: await capture(`admin.${user.role}.wallet`, () =>
-					callCapability(admin, 'adminCreditWalletGet', { email: user.email }),
+					callCapability<{ wallet: unknown }>(admin, 'adminOrgGet', {
+						org: user.orgSlug,
+					}).then(({ wallet }) => wallet),
 				),
 			}
 		}

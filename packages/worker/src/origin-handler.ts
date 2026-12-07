@@ -1,5 +1,10 @@
 import * as Sentry from '@sentry/cloudflare'
 import {
+	classifyRetryableD1Error,
+	d1OverloadHeaderValue,
+	transientOverloadHeader,
+} from '@kody-internal/shared/d1-retry.ts'
+import {
 	beginD1ReplicaReads,
 	installD1ReplicaReads,
 	renderWithReplicaReads,
@@ -828,11 +833,20 @@ function createMcpJsonRpcInternalError(id: string | number | null) {
 }
 
 function createMcpProviderExceptionResponse(
+	error: unknown,
 	request: Request,
 	peek: McpJsonRpcPeek,
 ) {
+	const overloaded = classifyRetryableD1Error(error) === 'overloaded'
+	const status = overloaded ? 503 : 500
 	const headers = {
 		'Cache-Control': 'no-store',
+		...(overloaded
+			? { 'Retry-After': '5', [transientOverloadHeader]: d1OverloadHeaderValue }
+			: {}),
+	}
+	const jsonHeaders = {
+		...headers,
 		'Content-Type': 'application/json',
 	}
 	switch (peek.kind) {
@@ -840,8 +854,8 @@ function createMcpProviderExceptionResponse(
 			return withMcpCors(
 				request,
 				new Response(JSON.stringify(createMcpJsonRpcInternalError(null)), {
-					status: 500,
-					headers,
+					status,
+					headers: jsonHeaders,
 				}),
 			)
 		case 'notifications':
@@ -849,8 +863,8 @@ function createMcpProviderExceptionResponse(
 			return withMcpCors(
 				request,
 				new Response(null, {
-					status: 500,
-					headers: { 'Cache-Control': 'no-store' },
+					status,
+					headers,
 				}),
 			)
 		case 'requests': {
@@ -860,8 +874,8 @@ function createMcpProviderExceptionResponse(
 			return withMcpCors(
 				request,
 				new Response(JSON.stringify(body), {
-					status: 500,
-					headers,
+					status,
+					headers: jsonHeaders,
 				}),
 			)
 		}
@@ -913,7 +927,7 @@ function createProviderOwnedPathExceptionResponse(
 	mcpPeek: McpJsonRpcPeek,
 ) {
 	if (isMcpResourceOwnedPath(pathname)) {
-		return createMcpProviderExceptionResponse(request, mcpPeek)
+		return createMcpProviderExceptionResponse(error, request, mcpPeek)
 	}
 	return createOAuthProviderExceptionResponse(error, pathname)
 }

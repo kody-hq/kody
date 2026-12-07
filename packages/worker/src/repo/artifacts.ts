@@ -23,7 +23,7 @@ export type ArtifactToken = {
 	expiresAt: string
 }
 
-export type ArtifactStoredToken = {
+type ArtifactStoredToken = {
 	id: string
 	scope: string
 	expiresAt: string
@@ -65,7 +65,7 @@ export type ArtifactRepoHandle = {
 	revokeToken?(idOrPlaintext: string): Promise<void>
 }
 
-export type ArtifactGetRepoResult =
+type ArtifactGetRepoResult =
 	| { status: 'ready'; repo: ArtifactRepoHandle }
 	| { status: 'not_found' }
 	| { status: 'importing'; retryAfter: number }
@@ -85,7 +85,7 @@ export type ArtifactCreateRepoResult = {
 	expiresAt: string
 }
 
-export type ArtifactForkRepoOpts = {
+type ArtifactForkRepoOpts = {
 	description?: string
 	readOnly?: boolean
 	defaultBranchOnly?: boolean
@@ -121,7 +121,7 @@ export type ArtifactNamespaceBinding = {
 	repo(name: string): ArtifactRepoHandle
 }
 
-export function resolveArtifactsNamespace(env: Env, namespace?: string | null) {
+function resolveArtifactsNamespace(env: Env, namespace?: string | null) {
 	const trimmed = namespace?.trim()
 	return trimmed && trimmed.length > 0 ? trimmed : getArtifactsNamespace(env)
 }
@@ -884,18 +884,6 @@ export function buildEntityRepoId(input: {
 }) {
 	return trimRepoName(
 		normalizeRepoNamePart(`${input.entityKind}-${input.entityId}`),
-	)
-}
-
-export function buildSessionRepoId(input: {
-	entityKind: EntityKind
-	entityId: string
-	sessionId: string
-}) {
-	return trimRepoName(
-		normalizeRepoNamePart(
-			`${input.entityKind}-${input.entityId}-session-${input.sessionId}`,
-		),
 	)
 }
 

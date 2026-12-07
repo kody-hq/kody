@@ -166,7 +166,7 @@ function formatContentBlockIssue(block: unknown, index: number) {
 	return `content[${index}] type=${type} is not a protocol-valid MCP content block`
 }
 
-export function getUtf8ByteLength(value: string) {
+function getUtf8ByteLength(value: string) {
 	return new TextEncoder().encode(value).byteLength
 }
 

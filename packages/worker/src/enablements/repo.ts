@@ -59,7 +59,7 @@ const enablementColumns = `id, org_id, package_id, trigger_kind, trigger_name,
 	paused_resource_type, paused_resource_id, paused_credential_id, paused_at,
 	origin, sender_kind, sender_value, enabled_at, disabled_at, updated_at`
 
-/** 'live': an on or paused row; 'off': only off rows (turned off); 'never': no row (never approved). */
+/** Distinguishes live, turned-off, and never-enabled webhooks. Pending picks do not count. */
 export async function getWebhookEnablementPresence(input: {
 	db: D1Database
 	orgId: string
@@ -70,7 +70,8 @@ export async function getWebhookEnablementPresence(input: {
 			`SELECT COUNT(*) AS total,
 				SUM(CASE WHEN state <> 'off' THEN 1 ELSE 0 END) AS live
 			 FROM enablements
-			 WHERE org_id = ? AND trigger_kind = 'webhook' AND instance_id = ?`,
+			 WHERE org_id = ? AND trigger_kind = 'webhook' AND instance_id = ?
+			   AND (state <> 'off' OR disabled_at IS NOT NULL)`,
 		)
 		.bind(input.orgId, input.endpointId)
 		.first<{ total: number; live: number | null }>()
@@ -232,11 +233,12 @@ export function buildInsertWebhookEnablementStatement(input: {
 	db: D1Database
 	enablement: NewEnablement
 	now: string
+	pendingId?: string
 }): { id: string; statement: D1PreparedStatement } {
 	if (input.enablement.triggerKind !== 'webhook') {
 		throw new Error('Only a webhook enablement uses the one-live insert.')
 	}
-	const id = input.enablement.id ?? crypto.randomUUID()
+	const id = input.pendingId ?? input.enablement.id ?? crypto.randomUUID()
 	const sender = canonicalizeEnablementSender({
 		senderKind: input.enablement.senderKind,
 		senderValue: input.enablement.senderValue,
@@ -254,7 +256,21 @@ export function buildInsertWebhookEnablementStatement(input: {
 				SELECT 1 FROM enablements
 				WHERE org_id = ? AND trigger_kind = 'webhook'
 				  AND instance_id = ? AND state <> 'off'
-			)`,
+			)${
+				input.pendingId
+					? `
+			ON CONFLICT(id) DO UPDATE SET
+				state = 'on', enabler_scopes_json = excluded.enabler_scopes_json,
+				enabler_profile_id = excluded.enabler_profile_id,
+				enabled_at = excluded.enabled_at, updated_at = excluded.updated_at
+			WHERE enablements.state = 'off' AND enablements.disabled_at IS NULL
+				AND enablements.approval_json IS NULL
+				AND enablements.enabler_user_id = excluded.enabler_user_id
+				AND enablements.instance_id = excluded.instance_id
+				AND enablements.org_id = excluded.org_id
+				AND enablements.package_id = excluded.package_id`
+					: ''
+			}`,
 		)
 		.bind(
 			id,
@@ -287,10 +303,82 @@ export function buildEnablementInsertedGuardStatement(input: {
 }): D1PreparedStatement {
 	return input.db
 		.prepare(
-			`SELECT CASE WHEN EXISTS (SELECT 1 FROM enablements WHERE id = ?)
+			`SELECT CASE WHEN EXISTS (SELECT 1 FROM enablements WHERE id = ? AND state = 'on')
 			THEN 1 ELSE json(?) END AS inserted`,
 		)
 		.bind(input.id, 'webhook enablement was not inserted')
+}
+
+export function buildPendingWebhookEnablementStatement(input: {
+	db: D1Database
+	id: string
+	orgId: string
+	packageId: string
+	name: string
+	endpointId: string
+	actorId: string
+	now: string
+}) {
+	return input.db
+		.prepare(
+			`INSERT INTO enablements
+				(id, org_id, package_id, trigger_kind, trigger_name, instance_id,
+				 enabler_user_id, state, origin, enabled_at, updated_at)
+			 SELECT ?, ?, ?, 'webhook', ?, ?, ?, 'off', 'enabled', ?, ?
+			 WHERE EXISTS (SELECT 1 FROM webhook_endpoints WHERE id = ? AND user_id = ? AND package_id = ?${andLiveDeletedAtSql()})
+			   AND NOT EXISTS (SELECT 1 FROM enablements WHERE org_id = ? AND trigger_kind = 'webhook'
+			     AND instance_id = ? AND (state <> 'off' OR (disabled_at IS NULL AND approval_json IS NULL AND enabler_user_id = ?)))`,
+		)
+		.bind(
+			input.id,
+			input.orgId,
+			input.packageId,
+			input.name,
+			input.endpointId,
+			input.actorId,
+			input.now,
+			input.now,
+			input.endpointId,
+			input.orgId,
+			input.packageId,
+			input.orgId,
+			input.endpointId,
+			input.actorId,
+		)
+}
+
+export function buildPendingWebhookMappingGuard(input: {
+	db: D1Database
+	id: string
+}) {
+	return input.db
+		.prepare(
+			`SELECT CASE WHEN EXISTS (
+			SELECT 1 FROM enablements AS pending WHERE pending.id = ?
+			 AND pending.state = 'off' AND pending.disabled_at IS NULL AND pending.approval_json IS NULL
+				 AND EXISTS (SELECT 1 FROM webhook_endpoints WHERE id = pending.instance_id${andLiveDeletedAtSql()})
+			 AND NOT EXISTS (SELECT 1 FROM enablements AS live WHERE live.org_id = pending.org_id
+			   AND live.trigger_kind = 'webhook' AND live.instance_id = pending.instance_id AND live.state <> 'off')
+		) THEN 1 ELSE json(?) END AS pending`,
+		)
+		.bind(input.id, 'webhook is no longer pending')
+}
+
+export async function listPendingWebhookEnablementIds(input: {
+	db: D1Database
+	orgId: string
+	packageId: string
+	actorId: string
+}) {
+	const { results } = await input.db
+		.prepare(
+			`SELECT instance_id, id FROM enablements WHERE org_id = ? AND package_id = ?
+		 AND enabler_user_id = ? AND trigger_kind = 'webhook' AND state = 'off'
+		 AND disabled_at IS NULL AND approval_json IS NULL`,
+		)
+		.bind(input.orgId, input.packageId, input.actorId)
+		.all<{ instance_id: string; id: string }>()
+	return new Map(results.map((row) => [row.instance_id, row.id]))
 }
 
 /** True for the unique-index error of a second live webhook enablement. */

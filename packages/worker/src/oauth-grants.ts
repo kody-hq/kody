@@ -17,7 +17,7 @@ export type OAuthClientInfo = {
 	clientUri?: string
 }
 
-export type OAuthGrantPage = {
+type OAuthGrantPage = {
 	items: Array<OAuthGrantListItem>
 	cursor?: string
 }

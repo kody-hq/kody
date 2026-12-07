@@ -346,7 +346,7 @@ export type IsolatedModuleArtifactRebuildRequest = {
  * no rebuild, the caller's own previous-commit artifact, or the one this
  * rebuild just stored.
  */
-export type ModuleArtifactRebuildResult =
+type ModuleArtifactRebuildResult =
 	| { serve: 'current'; artifact: PublishedBundleArtifact }
 	| { serve: 'previous'; source: ModuleArtifactSource }
 	| {
@@ -377,7 +377,7 @@ type IsolatedModuleArtifactRebuildStub = {
  * would rebuild the same package into the same limit. It carries no `cause`
  * because the reset text reads as a retryable storage error.
  */
-export class ModuleArtifactRebuildResourceLimitError extends Error {
+class ModuleArtifactRebuildResourceLimitError extends Error {
 	constructor(artifactName: string) {
 		super(
 			`Rebuilding the stored bundle for "${artifactName}" exceeded ` +

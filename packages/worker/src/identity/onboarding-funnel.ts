@@ -53,7 +53,7 @@ export function resolveOnboardingFunnelDataset(env: {
 		: 'kody_onboarding_funnel_events'
 }
 
-export function mcpConnectFamily(input: {
+function mcpConnectFamily(input: {
 	clientId?: string | null
 	clientName?: string | null
 }) {
@@ -93,7 +93,7 @@ export function recordMcpConnectFunnelEvent(
 	})
 }
 
-export function emptyOnboardingFunnelWindow(
+function emptyOnboardingFunnelWindow(
 	days: 7 | 28,
 ): AdminInsightsOnboardingFunnelWindow {
 	return {

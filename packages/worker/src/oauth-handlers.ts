@@ -364,7 +364,7 @@ function isCimdMetadataResolutionError(error: unknown) {
 	)
 }
 
-export type AuthorizeSurface = 'page_load' | 'decision'
+type AuthorizeSurface = 'page_load' | 'decision'
 
 /**
  * `parseAuthRequest` throws this when `lookupClient` returns null: a DCR

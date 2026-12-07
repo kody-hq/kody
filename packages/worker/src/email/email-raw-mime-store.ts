@@ -12,7 +12,7 @@ export class RetryableInboundStorageError extends Error {
 	}
 }
 
-export class EmailRawMimeStorageError extends RetryableInboundStorageError {
+class EmailRawMimeStorageError extends RetryableInboundStorageError {
 	override name = 'EmailRawMimeStorageError'
 	constructor(messageId: string, cause?: unknown) {
 		super(

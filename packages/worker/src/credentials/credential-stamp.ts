@@ -80,8 +80,7 @@ import {
 	scanModuleCredentialReferences,
 } from '#worker/package-codemods/codemods/0010-detect-legacy-credential-patterns.ts'
 
-export const credentialStampVersion = 1 as const
-export const credentialStampFileName = 'credential-stamp.json'
+const credentialStampVersion = 1 as const
 
 /**
  * Size above which a prebuilt client or static asset module is left out of
@@ -95,7 +94,7 @@ export const credentialStampMaxModuleScanBytes = 256 * 1024
 
 const credentialStampUtf8Encoder = new TextEncoder()
 
-export function measureCredentialStampModuleBytes(source: string): number {
+function measureCredentialStampModuleBytes(source: string): number {
 	return credentialStampUtf8Encoder.encode(source).byteLength
 }
 
@@ -279,7 +278,7 @@ export type CredentialStampScan = {
  * A slot the `0014` seal codemod / stamp backfill can write without
  * overwriting an existing description.
  */
-export type CredentialStampSealSlot = {
+type CredentialStampSealSlot = {
 	key: string
 	description: string
 	kind?: PackageCredentialSlotKind
@@ -816,7 +815,7 @@ export const credentialStampConversionFixGuidance =
  * Fix for a credential name built at run time: a hand-written slot it
  * matches, by key or by a `prefix: true` slot's `<key>-` prefix.
  */
-export const runTimeNameFixGuidance =
+const runTimeNameFixGuidance =
 	'Fix: declare each name it can build in kody.credentials with a real description. A slot covers its exact key; add "prefix": true (no kind, or kind "secret" or "oauth") to also cover "<key>-<account>" names, e.g. "kody": { "credentials": { "exampleApiKey": { "description": "Example API key; account work uses exampleApiKey-work.", "prefix": true } } }. A name a caller passes (account, secretName) must match a declared slot when it is used, or the run is refused.'
 
 function nonLiteralFixMessage(kind: string) {
@@ -1709,7 +1708,7 @@ function mcpServerFromMember(
  * for other literal keys (never the empty "Describe what … is for." placeholder
  * the publish gate rejects).
  */
-export function inferCredentialStampDescription(input: {
+function inferCredentialStampDescription(input: {
 	key: string
 	kind?: PackageCredentialSlotKind
 	mcp?: boolean
@@ -2543,7 +2542,7 @@ function detectJsonIndent(source: string) {
 }
 
 /** Content hash over sorted keys and dependency stamp pins. */
-export async function computeCredentialStampHash(input: {
+async function computeCredentialStampHash(input: {
 	keys: ReadonlyArray<string>
 	depStamps: ReadonlyArray<CredentialDepStamp>
 }): Promise<string> {

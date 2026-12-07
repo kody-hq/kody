@@ -1,4 +1,5 @@
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import type { ExecutedPackage } from '#worker/credentials/reported-caller.ts'
 import type { AutomationInternalHandler } from '#worker/execution-contexts/automation-settings.ts'
 import { buildPackageSubscriptionArtifactName } from './subscription-artifacts.ts'
 import { publishedArtifactNeedsPackageBindingRebuild } from './pre-binding-artifact-repair.ts'
@@ -80,7 +81,10 @@ import {
 	refreshKodyRuntimeModules,
 } from './runtime-source-modules.ts'
 import { collectModuleExportNames } from './module-export-names.ts'
-import { materializeDependencyArtifactModules } from './module-graph-artifacts.ts'
+import {
+	materializeDependencyArtifactModules,
+	reportedCallerModulesForArtifact,
+} from './module-graph-artifacts.ts'
 import {
 	collectReachableSourceFilePaths,
 	isBundlerRootConfigPath,
@@ -95,7 +99,7 @@ type RewriteReplacement = {
 	value: string
 }
 
-export type LoadedKodyGraphPackage = LoadedPackageSource & {
+type LoadedKodyGraphPackage = LoadedPackageSource & {
 	row: SavedPackageRecord
 	prefix: string
 	/**
@@ -107,7 +111,7 @@ export type LoadedKodyGraphPackage = LoadedPackageSource & {
 	sourceMaterialized?: boolean
 }
 
-export type LoadedKodyGraphPackages = Map<string, LoadedKodyGraphPackage>
+type LoadedKodyGraphPackages = Map<string, LoadedKodyGraphPackage>
 
 /**
  * Why a module is in a prepared graph, recorded where the module is added.
@@ -161,6 +165,7 @@ type RewriteState = {
 	 * rewrite pass.
 	 */
 	publishedArtifactDependencies: Array<BundleArtifactDependency>
+	reportedCallerModules: Record<string, ExecutedPackage>
 	/** Row id and build time of each composed published artifact. */
 	publishedArtifactVersions: Array<string>
 	/** A composed artifact has JSON, CommonJS, or text modules. */
@@ -263,6 +268,13 @@ async function maybeEnsurePublishedArtifactTarget(input: {
 	for (const dependency of artifact.artifact.dependencies) {
 		input.state.publishedArtifactDependencies.push(dependency)
 	}
+	Object.assign(
+		input.state.reportedCallerModules,
+		reportedCallerModulesForArtifact(
+			artifact.artifact,
+			joinPath(artifactPrefix, artifact.artifact.mainModule),
+		),
+	)
 	input.state.publishedArtifactVersions.push(
 		`${artifact.row.id}@${artifact.artifact.createdAt}`,
 	)
@@ -858,6 +870,7 @@ async function rewriteKodyImports(input: {
 }
 
 export type PreparedKodyGraph = {
+	reportedCallerModules: Record<string, ExecutedPackage>
 	files: Record<string, string>
 	/**
 	 * Role of each module in `files`. A module the runtime refresh adds after
@@ -976,6 +989,7 @@ export async function prepareKodyGraphFiles(input: {
 		dynamicPackageImports: new Map(),
 		packages: new Map(),
 		publishedArtifactDependencies: [],
+		reportedCallerModules: {},
 		publishedArtifactVersions: [],
 		hasTypedPublishedArtifactModules: false,
 		importNodesCache,
@@ -1038,6 +1052,7 @@ export async function prepareKodyGraphFiles(input: {
 		moduleRoles,
 		packages: state.packages,
 		publishedArtifactDependencies: state.publishedArtifactDependencies,
+		reportedCallerModules: state.reportedCallerModules,
 		publishedArtifactVersions: state.publishedArtifactVersions,
 		hasTypedPublishedArtifactModules: state.hasTypedPublishedArtifactModules,
 		entryPoint,

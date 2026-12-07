@@ -24,7 +24,7 @@ const assignmentSecretPattern = new RegExp(
 const jwtLikePattern =
 	/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g
 
-export const mcpServerLastErrorBodySnippetLimit = 160
+const mcpServerLastErrorBodySnippetLimit = 160
 
 export function sanitizePublicUrl(
 	value: string | null | undefined,

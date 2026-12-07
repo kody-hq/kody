@@ -52,7 +52,7 @@ export const orgTransferFindingCodes = [
 	'post_commit_step_failed',
 ] as const
 
-export type OrgTransferFindingCode = (typeof orgTransferFindingCodes)[number]
+type OrgTransferFindingCode = (typeof orgTransferFindingCodes)[number]
 
 /**
  * One machine-readable issue. `table` and `subject` name what it is about

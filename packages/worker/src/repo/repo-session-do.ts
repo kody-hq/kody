@@ -103,7 +103,6 @@ import {
 } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import { planRepoSessionContentEdits } from './plan-repo-session-content-edits.ts'
 import { searchRepoWorkspace } from './repo-session-search.ts'
-import { repoSessionRpc as createRepoSessionRpc } from './repo-session-rpc.ts'
 // Keep serving reconciliation off the RepoSession startup graph.
 import type {
 	PackageServingUpdate,
@@ -374,7 +373,7 @@ function getCachedSessionStateStorageKey(sessionId: string) {
 // resorting to global throttling.
 const repoLookupRetryDelaysMs = [50, 100, 200, 400] as const
 
-export async function readWithRetry<T>(
+async function readWithRetry<T>(
 	read: () => Promise<T | null>,
 	delaysMs: ReadonlyArray<number> = repoLookupRetryDelaysMs,
 ): Promise<T | null> {
@@ -5636,10 +5635,6 @@ export const RepoSession = Sentry.instrumentDurableObjectWithSentry(
 	(env: Env) => buildSentryOptions(env),
 	RepoSessionBase,
 )
-
-export function repoSessionRpc(env: Env, sessionId: string) {
-	return createRepoSessionRpc(env, sessionId)
-}
 
 function artifactBuildCheckTargetFailure(
 	target: IsolatedArtifactRebuildTargetResult['target'],

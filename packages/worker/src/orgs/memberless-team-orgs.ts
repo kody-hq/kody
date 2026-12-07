@@ -12,7 +12,7 @@ import { softDeleteOrg } from './soft-delete.ts'
 export const memberlessTeamOrgCleanupDefaultLimit = 25
 export const memberlessTeamOrgCleanupMaxLimit = 100
 
-export type MemberlessTeamOrg = {
+type MemberlessTeamOrg = {
 	orgId: OwnerId
 	slug: string
 	createdAt: string

@@ -29,25 +29,25 @@ import {
 import { mediaType } from '@kody-internal/shared/media-type.ts'
 
 /** Registrations per IP. A person connecting one agent needs one or two. */
-export const agentIdentityIpRateLimit: RateLimitConfig = {
+const agentIdentityIpRateLimit: RateLimitConfig = {
 	maxRequests: 20,
 	windowSeconds: 60 * 60,
 }
 
 /** Registrations per `login_hint`, so one address cannot be flooded. */
-export const agentIdentityEmailRateLimit: RateLimitConfig = {
+const agentIdentityEmailRateLimit: RateLimitConfig = {
 	maxRequests: 5,
 	windowSeconds: 60 * 60,
 }
 
 /** Fresh claim attempts per IP on `/agent/identity/claim`. */
-export const agentClaimRestartRateLimit: RateLimitConfig = {
+const agentClaimRestartRateLimit: RateLimitConfig = {
 	maxRequests: 20,
 	windowSeconds: 60 * 60,
 }
 
 /** Default lifetime when the agent sends none (ADR 0091 amends 0056). */
-export const agentRegistrationDefaultLifetime = 'long'
+const agentRegistrationDefaultLifetime = 'long'
 
 function agentError(error: string, description: string, status = 400) {
 	return jsonResponse(
@@ -79,7 +79,7 @@ async function readJsonObject(request: Request) {
 }
 
 /** The bare address, lowercased, or null for anything else. */
-export function readLoginHintEmail(value: unknown) {
+function readLoginHintEmail(value: unknown) {
 	if (typeof value !== 'string') return null
 	const normalized = normalizeEmailAddress(value)
 	return normalized && normalized === value.trim().toLowerCase()

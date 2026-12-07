@@ -15,10 +15,10 @@ import {
  * requirement its sender cannot meet). Each regression is its own Sentry
  * issue, fingerprinted by endpoint, with a per-endpoint cooldown.
  */
-export const webhookAuthRegressionRecentWindowMinutes = 60
-export const webhookAuthRegressionLookbackDays = 7
-export const webhookAuthRegressionMinStreak = 3
-export const webhookAuthRegressionCooldownMinutes = 24 * 60
+const webhookAuthRegressionRecentWindowMinutes = 60
+const webhookAuthRegressionLookbackDays = 7
+const webhookAuthRegressionMinStreak = 3
+const webhookAuthRegressionCooldownMinutes = 24 * 60
 export const webhookAuthRegressionKvKeyPrefix =
 	'ops-alert:webhook-auth-regression:v1:'
 

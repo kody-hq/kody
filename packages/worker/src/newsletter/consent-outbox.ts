@@ -9,7 +9,7 @@ import {
 
 export const marketingConsentChangedTopic = 'marketing.consent.changed'
 
-export const marketingConsentOutboxQueueMessageKind = 'marketing-consent-outbox'
+const marketingConsentOutboxQueueMessageKind = 'marketing-consent-outbox'
 
 export type MarketingConsentSource =
 	| 'signup'

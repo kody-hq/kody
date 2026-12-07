@@ -17,7 +17,7 @@ function asProfileVisibility(
 	return value === 'private' ? 'private' : 'public'
 }
 
-export function buildAccountProfilePayload(
+function buildAccountProfilePayload(
 	user: AuthenticatedUser,
 	profileFields?: {
 		username?: string | null

@@ -1,3 +1,4 @@
+import { e2ePersistPathForPort } from '../tools/check-stale-local-migrations.ts'
 import { spawnSync } from 'node:child_process'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
@@ -35,7 +36,7 @@ test('every page stays within its round-trip depth budget on a large account', a
 			'--email',
 			user.email,
 			'--persist-to',
-			'.wrangler/state/e2e',
+			e2ePersistPathForPort(),
 			'--wrangler-env',
 			'test',
 			'--skip-run-log',

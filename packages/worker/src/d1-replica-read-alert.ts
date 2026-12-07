@@ -21,25 +21,25 @@ import {
 import { dispatchAdminPackageSubscriptionEvent } from '#worker/package-invocations/admin-package-subscriptions.ts'
 import { queryAnalyticsEngineSql } from '#worker/usage/aggregate-rollups.ts'
 
-export const d1ReplicaReadAlertTopic = 'd1.replica_reads.alert'
-export const d1ReplicaReadAlertWindowMinutes = 15
+const d1ReplicaReadAlertTopic = 'd1.replica_reads.alert'
+const d1ReplicaReadAlertWindowMinutes = 15
 /** Retries over this share of replica reads page, once there are enough retries. */
-export const d1ReplicaReadAlertRetryRatePercent = 1
+const d1ReplicaReadAlertRetryRatePercent = 1
 /**
  * Fewer retries than this are not a rate. A 15 minute window holds a median
  * of about 50 replica reads, and over the first week of full rollout no
  * window had more than 6 retries, all absorbed by the primary rerun.
  */
-export const d1ReplicaReadAlertMinRetries = 10
+const d1ReplicaReadAlertMinRetries = 10
 /** Retries that page whatever the traffic. */
-export const d1ReplicaReadAlertRetryBurst = 50
+const d1ReplicaReadAlertRetryBurst = 50
 /** Document routes that failed in a request that read a replica. */
-export const d1ReplicaReadAlertDocument500s = 3
-export const d1ReplicaReadAlertCooldownMinutes = 60
+const d1ReplicaReadAlertDocument500s = 3
+const d1ReplicaReadAlertCooldownMinutes = 60
 /** A breach this soon after the last one continues the same incident. */
-export const d1ReplicaReadAlertIncidentGapMinutes = 30
+const d1ReplicaReadAlertIncidentGapMinutes = 30
 export const d1ReplicaReadAlertKvKey = 'ops-alert:d1-replica-reads:v1'
-export const d1ReplicaReadAlertKillSwitch = `Set feature flag ${d1ReplicaReadsFlagKey} to enabled:false (Cole flips flags).`
+const d1ReplicaReadAlertKillSwitch = `Set feature flag ${d1ReplicaReadsFlagKey} to enabled:false (Cole flips flags).`
 
 export type D1ReplicaReadAlertTrigger =
 	| 'retry_rate'
@@ -62,13 +62,13 @@ export type D1ReplicaReadAlertDecision =
 			nextState: D1ReplicaReadAlertState
 	  }
 
-export function d1ReplicaReadRetryRatePercent(counts: D1ReplicaReadCounts) {
+function d1ReplicaReadRetryRatePercent(counts: D1ReplicaReadCounts) {
 	if (counts.replicaReads === 0) return 0
 	return Math.round((counts.retries / counts.replicaReads) * 10_000) / 100
 }
 
 /** One card per incident: the UTC hour the incident's first breach was seen. */
-export function d1ReplicaReadAlertIncidentKey(now: Date) {
+function d1ReplicaReadAlertIncidentKey(now: Date) {
 	return `d1-replica-alert-${now.toISOString().slice(0, 13).replace('T', '-')}`
 }
 

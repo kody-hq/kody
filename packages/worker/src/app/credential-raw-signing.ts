@@ -156,7 +156,7 @@ export async function loadCredentialRawSigningView(input: {
 	}
 }
 
-export type SetCredentialRawSigningResponse = { ok: true; enabled: boolean }
+type SetCredentialRawSigningResponse = { ok: true; enabled: boolean }
 
 /** Turns raw signing on or off. The owner on a website session only. */
 export async function setCredentialRawSigning(input: {

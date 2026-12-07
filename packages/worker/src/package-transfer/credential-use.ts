@@ -1,7 +1,8 @@
 /**
  * Which credentials a package uses in its owner org, including through the
  * packages it imports (the whole recorded import graph), for transfer dry
- * runs. Three ways a package reaches a credential:
+ * runs. Declared needs resolve against the credentials visible to each
+ * scanned caller. Three ways a package reaches a credential:
  *
  * - `mapping`: a published need resolves through a stored mapping.
  * - `auto`: a need in the published needs closure (own and inherited) that
@@ -31,21 +32,22 @@ import { createCredentialBundleScanner } from './credential-bundle-scan.ts'
 import { readCredentialCallerScopes } from './credential-caller-scopes.ts'
 import { readCredentialNeedsForScan } from './credential-needs-for-scan.ts'
 
-/** Reads one call makes at most (bundles plus closures), and its time cap. */
+/** Limits for bundle and closure reads and the scan time. */
 export const packageTransferCredentialUseBudget = {
 	concurrency: 8,
 	maxReads: 3_000,
 	budgetMs: 25_000,
 	/**
 	 * A page's first package is read to the end past `budgetMs`, up to this
-	 * long and `maxReads`, so one large package always progresses a page.
+	 * long and `maxReads`, so a package that exceeds the normal page budget
+	 * can still be classified.
 	 */
 	leadBudgetMs: 90_000,
 } as const
 
-export type PackageCredentialUseHow = 'mapping' | 'auto' | 'name' | 'literal'
+type PackageCredentialUseHow = 'mapping' | 'auto' | 'name' | 'literal'
 
-export type PackageCredentialUseEntry = {
+type PackageCredentialUseEntry = {
 	credential_id: string
 	credential: string
 	/** The imported package the use comes through; null for the package itself. */
@@ -157,16 +159,11 @@ async function rows<T>(
 }
 
 /**
- * Credential use of each package in `packages`, all owned by `ownerId`,
- * against the owner-org credentials in `credentials`. Bounded by `budget`:
- * packages it cannot finish are `unknown`.
- */
-/**
  * Bump when the scanner's logic changes: every cached result keyed under the
  * old version stops matching.
  */
 export const credentialUseScannerVersion = 15
-export const credentialUseCacheTtlSeconds = 86_400
+const credentialUseCacheTtlSeconds = 86_400
 
 async function sha256Hex(text: string) {
 	const digest = await crypto.subtle.digest(
@@ -178,6 +175,7 @@ async function sha256Hex(text: string) {
 		.join('')
 }
 
+/** Scan source-org credential use; report unfinished packages as unknown. */
 export async function scanPackagesCredentialUse(input: {
 	env: Env
 	ownerId: string

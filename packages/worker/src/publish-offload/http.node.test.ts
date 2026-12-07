@@ -190,10 +190,10 @@ test('a bad or expired ticket is refused', async () => {
 	).rejects.toThrow(/invalid or expired/)
 })
 
-test('sealing names missing chunks, then seals once they are uploaded', async () => {
+test('the original v3 client can seal after uploading the missing chunks', async () => {
 	const sha = await sha256Hex(chunk)
 	const document = JSON.stringify({
-		builderVersion: publishBuilderVersion,
+		builderVersion: 3,
 		commit: row.commit_sha,
 		files: [],
 		targets: [

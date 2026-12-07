@@ -109,7 +109,7 @@ export function buildProtectedResourceMetadata(origin: string) {
  * MCP clients do not reach it: the `/mcp` challenge and the path-aware
  * document both answer first, and tokens stay bound to `<origin>/mcp`.
  */
-export function buildOriginProtectedResourceMetadata(origin: string) {
+function buildOriginProtectedResourceMetadata(origin: string) {
 	return {
 		resource: origin,
 		authorization_servers: [origin],
@@ -275,7 +275,7 @@ export function withMcpCors(request: Request, response: Response) {
 	})
 }
 
-export function createEmailVerificationRequiredResponse(origin: string) {
+function createEmailVerificationRequiredResponse(origin: string) {
 	return Response.json(
 		{
 			error: 'email_verification_required',
@@ -287,7 +287,7 @@ export function createEmailVerificationRequiredResponse(origin: string) {
 	)
 }
 
-export function createAccountSuspendedResponse() {
+function createAccountSuspendedResponse() {
 	return Response.json(
 		{
 			error: 'account_suspended',

@@ -123,7 +123,7 @@ type OauthAppWriteConfig = {
 	authorization?: NonNullable<IntegrationConfig['authorization']>
 }
 
-export function toIntegrationConfig(
+function toIntegrationConfig(
 	app: UserOauthApp,
 	connection: UserIntegrationConnection,
 ): IntegrationConfig {
@@ -151,7 +151,7 @@ export function toIntegrationConfig(
 	})
 }
 
-export function toPlatformIntegrationConfig(
+function toPlatformIntegrationConfig(
 	app: PlatformOauthApp,
 	connection: UserIntegrationConnection,
 ): IntegrationConfig {

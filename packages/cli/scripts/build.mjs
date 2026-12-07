@@ -11,11 +11,13 @@
 //
 // CommonJS dependencies call `require()` for Node builtins; an ESM bundle has
 // no `require`, so each output file gets one from `createRequire`.
-import { rmSync } from 'node:fs'
+import { copyFileSync, rmSync } from 'node:fs'
 import { buildCli } from './build-cli.mjs'
-import { buildPublishBuilder } from './build-publish-builder.mjs'
 
 rmSync('dist', { recursive: true, force: true })
 
 await buildCli()
-await buildPublishBuilder({ outDir: 'dist' })
+copyFileSync(
+	new URL('../publish-builder-fallback/v3.bin', import.meta.url),
+	'dist/publish-builder-v3.bin',
+)

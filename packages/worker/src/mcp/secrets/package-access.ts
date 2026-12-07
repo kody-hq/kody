@@ -243,6 +243,7 @@ export async function assertPackageCanAccessResolvedSecret(input: {
 		| null
 		| undefined
 	secretName: string
+	credentialKey?: string
 	resolved: FoundSecret
 	/** Default `'use'` (read/resolve). `'mutate'` always requires allowed_packages. */
 	intent?: 'use' | 'mutate'
@@ -286,6 +287,7 @@ export async function assertPackageCanAccessResolvedSecret(input: {
 					ownerId: String(input.userId),
 					credentialId,
 					credentialName: input.secretName,
+					credentialKey: input.credentialKey,
 					surface: unboundCall.surface,
 					pattern: unboundCall.pattern,
 					runPackageId,
@@ -319,6 +321,7 @@ export async function assertPackageCanAccessResolvedSecret(input: {
 					ownerId: String(input.userId),
 					credentialId,
 					credentialName: input.secretName,
+					credentialKey: input.credentialKey,
 					surface: boundIntrinsics.surface,
 					runPackageId: runPackageIdForLog(input),
 					boundPackageId: boundIntrinsics.packageId,

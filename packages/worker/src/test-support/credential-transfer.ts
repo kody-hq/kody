@@ -29,7 +29,7 @@ export function setMsPerRead(ms: number) {
 	msPerRead = ms
 }
 export const slowClock = () => clockMs
-export const kv = {
+const kv = {
 	get: async (key: string, type?: string) => {
 		kvGets.push(key)
 		clockMs += msPerRead
@@ -42,7 +42,7 @@ export const cacheValues = new Map<
 	string,
 	{ value: string; ttl: number | undefined }
 >()
-export const cacheKv = {
+const cacheKv = {
 	get: async (key: string, type?: string) => {
 		const value = cacheValues.get(key)?.value ?? null
 		return value !== null && type === 'json' ? JSON.parse(value) : value

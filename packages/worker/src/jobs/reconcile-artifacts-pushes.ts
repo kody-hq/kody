@@ -8,7 +8,7 @@ import {
 import { resolveArtifactSourceHead } from '#worker/repo/artifacts.ts'
 import { revokeStaleArtifactsTokens } from '#worker/repo/artifacts-tokens.ts'
 import { dispatchReconciledPushPublish } from './reconciled-push-publish.ts'
-import { getSavedPackageLockedAt } from '#worker/package-registry/repo.ts'
+import { getSavedPackageById } from '#worker/package-registry/repo.ts'
 import { isSavedPackageLocked } from '#worker/package-registry/package-publish-lock.ts'
 import { getPendingPackageApprovalRequest } from '#worker/package-capabilities/approval-requests-repo.ts'
 import {
@@ -23,6 +23,7 @@ import {
 export type ReconcileArtifactsPushesResult = {
 	checked: number
 	dispatched: number
+	activePublishSkipped: number
 	alreadyPublished: number
 	missingHead: number
 	lockedSkipped: number
@@ -44,15 +45,15 @@ const defaultStaleAfterMinutes = 5
  * this budget, so throughput scales with available time instead of being
  * capped at one batch per five-minute tick.
  */
-export const reconcileTimeBudgetMs = 60_000
+const reconcileTimeBudgetMs = 60_000
 /**
  * Most one source may hold a tick. A tick only reads HEAD and dispatches the
  * publish run, so a source past this is a slow read; a later tick re-selects
  * it.
  */
-export const reconcileSourceTimeoutMs = 45_000
+const reconcileSourceTimeoutMs = 45_000
 /** How long a HEAD whose checks failed is skipped before checks run again. */
-export const failedHeadRetryWindowMinutes = 6 * 60
+const failedHeadRetryWindowMinutes = 6 * 60
 
 type SourceOutcome =
 	| 'missingHead'
@@ -60,6 +61,7 @@ type SourceOutcome =
 	| 'alreadyPublished'
 	| 'approvalRequiredSkipped'
 	| 'failedHeadSkipped'
+	| 'activePublishSkipped'
 	| 'dispatched'
 
 class ReconcileSourceTimeoutError extends Error {
@@ -118,6 +120,7 @@ export async function reconcileArtifactsPushes(input: {
 	const result: ReconcileArtifactsPushesResult = {
 		checked: 0,
 		dispatched: 0,
+		activePublishSkipped: 0,
 		alreadyPublished: 0,
 		missingHead: 0,
 		lockedSkipped: 0,
@@ -288,15 +291,11 @@ async function checkSource(input: {
 		await advanceCursor()
 		return 'missingHead'
 	}
-	if (
-		source.entity_kind === 'package' &&
-		isSavedPackageLocked(
-			await getSavedPackageLockedAt(env.APP_DB, {
-				userId: source.user_id,
-				packageId: source.entity_id,
-			}),
-		)
-	) {
+	const savedPackage = await getSavedPackageById(env.APP_DB, {
+		userId: source.user_id,
+		packageId: source.entity_id,
+	})
+	if (isSavedPackageLocked(savedPackage?.lockedAt)) {
 		await advanceCursor()
 		return 'lockedSkipped'
 	}
@@ -354,11 +353,15 @@ async function checkSource(input: {
 					commit: head.commit,
 				})
 			: null
-	return await dispatchReconciledPushPublish({
+	if (!savedPackage) throw new Error('Reconcile package was not found.')
+	const outcome = await dispatchReconciledPushPublish({
 		env,
 		baseUrl: input.baseUrl,
 		source,
+		kodyId: savedPackage.kodyId,
 		commit: head.commit,
 		pusher,
 	})
+	if (outcome !== 'dispatched') await advanceCursor()
+	return outcome
 }

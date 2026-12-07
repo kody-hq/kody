@@ -42,7 +42,7 @@ import {
  * `command.finished` frame because background jobs outlive the run lease.
  */
 export const commandRuntimeName = 'command'
-export const maxAuditedCommandChars = 1000
+const maxAuditedCommandChars = 1000
 
 export function commandRequiresContextError() {
 	return new ExecutionContextError({
@@ -53,7 +53,7 @@ export function commandRequiresContextError() {
 	})
 }
 
-export function commandsOffError(contextName: string) {
+function commandsOffError(contextName: string) {
 	return new ExecutionContextError({
 		status: 403,
 		code: 'execution_context_commands_off',
@@ -61,7 +61,7 @@ export function commandsOffError(contextName: string) {
 	})
 }
 
-export function commandNotGrantedError(contextName: string) {
+function commandNotGrantedError(contextName: string) {
 	return new ExecutionContextError({
 		status: 403,
 		code: 'execution_context_command_not_granted',
@@ -69,7 +69,7 @@ export function commandNotGrantedError(contextName: string) {
 	})
 }
 
-export function machineCapabilityOffError(
+function machineCapabilityOffError(
 	contextName: string,
 	name: string,
 	kind: 'command' | 'lan' | 'fs' = 'command',

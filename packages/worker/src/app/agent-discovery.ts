@@ -13,23 +13,20 @@ import { docHref, docsIntroSlug } from '#universal/docs-nav.ts'
 import { agentClaimGrantType } from '#worker/agent-registration/grant-type.ts'
 import { oauthPaths } from '#universal/oauth-paths.ts'
 
-export const mcpResourcePath = '/mcp'
-export const mcpServerCardPath = '/.well-known/mcp/server-card.json'
-export const apiCatalogPath = '/.well-known/api-catalog'
-export const agentSkillsIndexPath = '/.well-known/agent-skills/index.json'
-export const securityTxtPath = '/.well-known/security.txt'
-export const openaiAppsChallengePath = '/.well-known/openai-apps-challenge'
-export const authMdPath = '/auth.md'
-export const robotsTxtPath = '/robots.txt'
-export const sitemapPath = '/sitemap.xml'
+const mcpResourcePath = '/mcp'
+const mcpServerCardPath = '/.well-known/mcp/server-card.json'
+const apiCatalogPath = '/.well-known/api-catalog'
+const agentSkillsIndexPath = '/.well-known/agent-skills/index.json'
+const securityTxtPath = '/.well-known/security.txt'
+const authMdPath = '/auth.md'
+const sitemapPath = '/sitemap.xml'
 
 /** Production Open API host (separate Worker from the marketing origin). */
-export const kodyOpenApiOrigin = 'https://api.kody.codes'
+const kodyOpenApiOrigin = 'https://api.kody.codes'
 /** Scalar interactive docs for {@link kodyOpenApiOrigin}. */
-export const kodyApiDocsOrigin = 'https://api-docs.kody.codes'
-export const kodyOpenApiSpecUrl = `${kodyOpenApiOrigin}/openapi.json`
-export const kodyOpenApiV1Anchor = `${kodyOpenApiOrigin}/v1`
-export const kodyGithubUrl = 'https://github.com/kody-hq/kody'
+const kodyApiDocsOrigin = 'https://api-docs.kody.codes'
+const kodyOpenApiSpecUrl = `${kodyOpenApiOrigin}/openapi.json`
+const kodyOpenApiV1Anchor = `${kodyOpenApiOrigin}/v1`
 
 /**
  * Public OpenAI Apps domain-verification token for `openaiAppsChallengePath`.
@@ -39,7 +36,7 @@ export const openaiAppsChallengeToken =
 	'cgisbN1peOFC_FcpE83Zn5gihUckKsjEVj-tItKRkxU'
 
 /** Matches the MCP server `version` advertised on both protocol lanes. */
-export const kodyMcpServerCardVersion = kodyMcpServerVersion
+const kodyMcpServerCardVersion = kodyMcpServerVersion
 
 const aiCrawlerUserAgents = [
 	'GPTBot',
@@ -211,7 +208,7 @@ export function getAgentSkill(name: string): AgentSkillDefinition | null {
 	return agentSkillsByName.get(name) ?? null
 }
 
-export function agentSkillMarkdownPath(name: string) {
+function agentSkillMarkdownPath(name: string) {
 	return `/.well-known/agent-skills/${name}/SKILL.md`
 }
 
@@ -244,7 +241,7 @@ type SitemapEntry = {
 	lastmod?: string
 }
 
-export function listPublicSitemapEntries(): ReadonlyArray<SitemapEntry> {
+function listPublicSitemapEntries(): ReadonlyArray<SitemapEntry> {
 	// The introduction is canonical at `/docs` (already in the static list).
 	const guides = listGuides()
 		.filter((guide) => guide.slug !== docsIntroSlug)
@@ -497,13 +494,6 @@ export function buildNotFoundMarkdown(origin: string): string {
 }
 
 /**
- * CSP `script-src` hash for `homeSoftwareApplicationJsonLdScriptText` in
- * `#universal/home-json-ld.ts`. Recompute if that JSON changes.
- */
-export const homeSoftwareApplicationJsonLdCspHash =
-	"'sha256-M+uP/HENbGxRZOWd2/4MlETEUXL/WxQUaUi79Pg3bMw='"
-
-/**
  * Shared Open API discovery links for `/docs.md` and `/llms.txt`.
  * The REST surface lives on fixed production hosts, not the request origin.
  */
@@ -560,13 +550,13 @@ export async function buildAgentSkillsIndex(origin: string) {
 	}
 }
 
-export type AgentDiscoveryLink = {
+type AgentDiscoveryLink = {
 	href: string
 	rel: string
 	type?: string
 }
 
-export function listAgentDiscoveryLinks(
+function listAgentDiscoveryLinks(
 	origin: string,
 ): ReadonlyArray<AgentDiscoveryLink> {
 	return [
@@ -598,9 +588,7 @@ export function listAgentDiscoveryLinks(
 	]
 }
 
-export function formatLinkHeader(
-	links: ReadonlyArray<AgentDiscoveryLink>,
-): string {
+function formatLinkHeader(links: ReadonlyArray<AgentDiscoveryLink>): string {
 	return links
 		.map((link) => {
 			const type = link.type ? `; type="${link.type}"` : ''

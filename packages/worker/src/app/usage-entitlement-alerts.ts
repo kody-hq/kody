@@ -30,19 +30,18 @@ import { dispatchFleetEntitlementCrossingSubscriptionEvent } from '#worker/usage
  * operators. Staying over the same threshold does not emit again.
  */
 
-export const fleetEntitlementCrossingKvKeyPrefix =
-	'fleet-entitlement-crossing:v1'
-export const fleetEntitlementHitKvKeyPrefix = 'fleet-entitlement-hit:v1'
-export const fleetEntitlementCrossingDailyClaimTtlSeconds = 36 * 60 * 60
-export const fleetEntitlementCrossingStockClaimTtlSeconds = 30 * 24 * 60 * 60
-export const fleetRuntimeDurationCrossingClaimTtlSeconds = 40 * 24 * 60 * 60
-export const fleetRepeatedEntitlementCrossingClaimTtlSeconds = 8 * 24 * 60 * 60
-export const fleetDynamicWorkerCostCrossingClaimTtlSeconds =
+const fleetEntitlementCrossingKvKeyPrefix = 'fleet-entitlement-crossing:v1'
+const fleetEntitlementHitKvKeyPrefix = 'fleet-entitlement-hit:v1'
+const fleetEntitlementCrossingDailyClaimTtlSeconds = 36 * 60 * 60
+const fleetEntitlementCrossingStockClaimTtlSeconds = 30 * 24 * 60 * 60
+const fleetRuntimeDurationCrossingClaimTtlSeconds = 40 * 24 * 60 * 60
+const fleetRepeatedEntitlementCrossingClaimTtlSeconds = 8 * 24 * 60 * 60
+const fleetDynamicWorkerCostCrossingClaimTtlSeconds =
 	fleetRuntimeDurationCrossingClaimTtlSeconds
-export const fleetEntitlementHitClaimTtlSeconds = 8 * 24 * 60 * 60
-export const fleetRepeatedEntitlementWindowDays = 7
-export const fleetRepeatedEntitlementThresholdDays = 3
-export const fleetRepeatedEntitlementResource =
+const fleetEntitlementHitClaimTtlSeconds = 8 * 24 * 60 * 60
+const fleetRepeatedEntitlementWindowDays = 7
+const fleetRepeatedEntitlementThresholdDays = 3
+const fleetRepeatedEntitlementResource =
 	'execute_unique_workers_per_day' as const satisfies AdminUsageEntitlementResource
 const dailyClaimLookbackDays = 3
 
@@ -76,7 +75,7 @@ export type FleetEntitlementCrossingEmitResult =
 	| { status: 'no_new_crossings'; issueCount: number }
 	| { status: 'emitted'; issueCount: number; crossingCount: number }
 
-export function isDailyEntitlementCrossingResource(
+function isDailyEntitlementCrossingResource(
 	resource: AdminUsageEntitlementResource,
 ) {
 	return resource.endsWith('_per_day')

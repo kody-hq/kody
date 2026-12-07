@@ -1,17 +1,11 @@
 import { apiRoutePathSegments } from '@kody-internal/shared/api-route-path.ts'
 import type { SurfacePermission } from '#worker/authorization/authorize.ts'
 
-export const apiOperationMethods = [
-	'GET',
-	'POST',
-	'PUT',
-	'PATCH',
-	'DELETE',
-] as const
+const apiOperationMethods = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as const
 
 export type ApiOperationMethod = (typeof apiOperationMethods)[number]
 
-export const apiOperationTags = [
+const apiOperationTags = [
 	'account',
 	'search',
 	'execution-contexts',
@@ -35,7 +29,7 @@ export const apiOperationTags = [
 	'execute',
 ] as const
 
-export type ApiOperationTag = (typeof apiOperationTags)[number]
+type ApiOperationTag = (typeof apiOperationTags)[number]
 
 type ApiOperationBase = {
 	operationId: string
@@ -80,7 +74,7 @@ export type CapabilityApiOperation = ApiOperationBase & {
 	}
 }
 
-export const nativeApiOperationIds = [
+const nativeApiOperationIds = [
 	'tokenList',
 	'tokenCreate',
 	'tokenGetCurrent',
@@ -106,7 +100,7 @@ export const nativeApiOperationIds = [
 export type NativeApiOperationId = (typeof nativeApiOperationIds)[number]
 
 /** An operation implemented directly by the Open API (not a capability). */
-export type NativeApiOperation = ApiOperationBase & {
+type NativeApiOperation = ApiOperationBase & {
 	kind: 'native'
 	operationId: NativeApiOperationId
 	/** Org permission, published as `x-kody-permission`. */

@@ -21,6 +21,10 @@ import {
 } from '#app/auth-session.ts'
 import { createPasswordHash } from '@kody-internal/shared/password-hash.ts'
 import { invalidClientIdMismatchMessage } from '@kody-internal/shared/oauth-messages.ts'
+import {
+	d1OverloadHeaderValue,
+	transientOverloadHeader,
+} from '@kody-internal/shared/d1-retry.ts'
 import { honeypotFieldName } from '#universal/public-form-protection.ts'
 import { oauthAuthorizeClobberedResubmitMessage } from './oauth-authorize-clobber.ts'
 import { originWorkerHandler } from './origin-handler.ts'
@@ -1847,6 +1851,8 @@ test('worker entrypoint returns OAuth errors for provider-owned route exceptions
 		}),
 	)
 	expect(mcpResponse.status).toBe(500)
+	expect(mcpResponse.headers.get(transientOverloadHeader)).toBeNull()
+	expect(mcpResponse.headers.get('Retry-After')).toBeNull()
 	expect(mcpResponse.headers.get('Content-Type')).toContain('application/json')
 	expect(mcpResponse.headers.get('Access-Control-Allow-Origin')).toBe(
 		'https://gemini.google.com',
@@ -1933,6 +1939,56 @@ test('worker entrypoint returns OAuth errors for provider-owned route exceptions
 	mcpThrow.mockRestore()
 	captureException.mockRestore()
 })
+
+test.each([
+	[
+		{ jsonrpc: '2.0', id: 1, method: 'initialize' },
+		{
+			jsonrpc: '2.0',
+			id: 1,
+			error: { code: -32603, message: 'Internal error' },
+		},
+	],
+	[{ jsonrpc: '2.0', method: 'notifications/initialized' }, null],
+])(
+	'MCP reports D1 overload without changing the JSON-RPC envelope for %j',
+	async (request, expected) => {
+		const provider = vi
+			.spyOn(OAuthProvider.prototype, 'fetch')
+			.mockRejectedValue(
+				new Error(
+					'D1_ERROR: D1 DB is overloaded. Requests queued for too long.',
+				),
+			)
+		const capture = vi
+			.spyOn(Sentry, 'captureException')
+			.mockImplementation(() => '')
+		try {
+			const response = await workerFetch(
+				new Request('https://heykody.dev/mcp', {
+					method: 'POST',
+					headers: {
+						Authorization: 'Bearer test-token',
+						'Content-Type': 'application/json',
+						Accept: 'application/json, text/event-stream',
+					},
+					body: JSON.stringify(request),
+				}),
+			)
+			expect(response.status).toBe(503)
+			expect(response.headers.get('Cache-Control')).toBe('no-store')
+			expect(response.headers.get('Retry-After')).toBe('5')
+			expect(response.headers.get(transientOverloadHeader)).toBe(
+				d1OverloadHeaderValue,
+			)
+			if (expected) await expect(response.json()).resolves.toEqual(expected)
+			else expect(await response.text()).toBe('')
+		} finally {
+			provider.mockRestore()
+			capture.mockRestore()
+		}
+	},
+)
 
 test('worker entrypoint renders OAuth errors for delegated authorize route exceptions', async () => {
 	const response = await workerFetch(

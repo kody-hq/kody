@@ -19,7 +19,7 @@ const starterLabelListSchema = z
 	.max(12)
 
 /** `package.json#kody.starter`: what agents read when choosing a starter. */
-export const appStarterManifestSchema = z.strictObject({
+const appStarterManifestSchema = z.strictObject({
 	name: z.string().trim().min(1).max(80),
 	description: z.string().trim().min(1).max(400),
 	whenToUse: z.string().trim().min(1).max(400),

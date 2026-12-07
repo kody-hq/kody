@@ -21,7 +21,7 @@ import {
 import { hasPublishedRuntimeArtifacts } from './published-runtime-artifacts.ts'
 
 /** Keyset page size when walking `saved_packages` for gap detection. */
-export const publishedImportableArtifactBackfillScanPageSize = 50
+const publishedImportableArtifactBackfillScanPageSize = 50
 
 /**
  * Soft per-step budget for apply. Rebuilds are DO/esbuild-heavy; keep one
@@ -32,7 +32,7 @@ export const publishedImportableArtifactBackfillApplyLimitMax = 10
 export const publishedImportableArtifactBackfillScanLimitDefault = 50
 export const publishedImportableArtifactBackfillScanLimitMax = 200
 
-export type PublishedImportableArtifactBackfillOutcome =
+type PublishedImportableArtifactBackfillOutcome =
 	| {
 			packageId: string
 			ownerUserId: OwnerId

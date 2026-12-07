@@ -147,6 +147,95 @@ test('package events queue delivers valid messages and acks invalid ones', async
 	)
 })
 
+test('package events without enough time are requeued in order without spending an attempt', async () => {
+	let now = Date.now()
+	using _clock = vi.spyOn(Date, 'now').mockImplementation(() => now)
+	const first = createQueueMessage('first', createMessageBody())
+	const payload = { data: 'a'.repeat(64 * 1024 - 11) }
+	const deferred = Array.from({ length: 4 }, (_, index) =>
+		createQueueMessage(
+			`deferred-${index}`,
+			createMessageBody({
+				payload,
+				idempotencyKey: `event-${index}`,
+				...(index === 0 ? { deferrals: 1, priorAttempts: 2 } : {}),
+			}),
+			index === 0 ? 2 : 1,
+		),
+	)
+	const sendBatch = vi.fn(async () => {})
+	mocks.deliverPackageEvent.mockImplementationOnce(async () => {
+		now += 7 * 60_000
+		return { delivered: 1, failed: 0, subscribers: [] }
+	})
+
+	await handlePackageEventsDispatchQueue(
+		createBatch([first, ...deferred]),
+		{
+			APP_DB: {},
+			PACKAGE_EVENTS_DISPATCH_QUEUE: { sendBatch },
+		} as unknown as Env,
+		{
+			waitUntil: vi.fn<(promise: Promise<unknown>) => void>(),
+		} as unknown as ExecutionContext,
+	)
+
+	expect(first.ack).toHaveBeenCalledOnce()
+	expect(first.retry).not.toHaveBeenCalled()
+	expect(mocks.deliverPackageEvent).toHaveBeenCalledOnce()
+	expect(mocks.claimPackageEventSlot).toHaveBeenCalledOnce()
+	expect(mocks.claimPackageEventSlot).toHaveBeenCalledWith(
+		expect.objectContaining({ id: first.id }),
+	)
+	const requeued = deferred.map((message, index) => ({
+		body: {
+			...(message.body as ReturnType<typeof createMessageBody>),
+			...(index === 0 ? { priorAttempts: 3 } : {}),
+		},
+		contentType: 'json',
+	}))
+	expect(sendBatch).toHaveBeenCalledTimes(2)
+	expect(sendBatch).toHaveBeenNthCalledWith(1, requeued.slice(0, 3), {
+		delaySeconds: 30,
+	})
+	expect(sendBatch).toHaveBeenNthCalledWith(2, requeued.slice(3), {
+		delaySeconds: 30,
+	})
+	for (const message of deferred) {
+		expect(message.ack).toHaveBeenCalledOnce()
+		expect(message.retry).not.toHaveBeenCalled()
+	}
+})
+
+test('a failed requeue retries the unacknowledged original', async () => {
+	consoleError.mockImplementation(() => {})
+	let now = Date.now()
+	using _clock = vi.spyOn(Date, 'now').mockImplementation(() => now)
+	const first = createQueueMessage('first', createMessageBody())
+	const deferred = createQueueMessage('deferred', createMessageBody())
+	const sendBatch = vi.fn().mockRejectedValue(new Error('queue unavailable'))
+	mocks.deliverPackageEvent.mockImplementationOnce(async () => {
+		now += 7 * 60_000
+		return { delivered: 1, failed: 0, subscribers: [] }
+	})
+
+	await handlePackageEventsDispatchQueue(
+		createBatch([first, deferred]),
+		{
+			APP_DB: {},
+			PACKAGE_EVENTS_DISPATCH_QUEUE: { sendBatch },
+		} as unknown as Env,
+		{
+			waitUntil: vi.fn<(promise: Promise<unknown>) => void>(),
+		} as unknown as ExecutionContext,
+	)
+
+	expect(first.ack).toHaveBeenCalledOnce()
+	expect(sendBatch).toHaveBeenCalledOnce()
+	expect(deferred.ack).not.toHaveBeenCalled()
+	expect(deferred.retry).toHaveBeenCalledExactlyOnceWith({ delaySeconds: 30 })
+})
+
 test('package events queue message parsing rejects malformed bodies', () => {
 	expect(parsePackageEventsDispatchQueueMessage(createMessageBody())).toEqual(
 		createMessageBody(),

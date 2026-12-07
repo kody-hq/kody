@@ -324,7 +324,7 @@ export function readPackageBoundBindings(
  * modules keep those names; the replacement preamble must alias them to the
  * shim.
  */
-export function readRemovableSharedRuntimeExportAliases(
+function readRemovableSharedRuntimeExportAliases(
 	preambleSource: string,
 ): Array<SharedRuntimeExportAlias> {
 	const aliases: Array<SharedRuntimeExportAlias & { index: number }> = []
@@ -377,7 +377,7 @@ export function readRemovableSharedRuntimeExportAliases(
  * intentional unbound checks and must keep returning `"undefined"` rather
  * than gaining a shim binding.
  */
-export function readRetainedSharedRuntimeExportAliases(
+function readRetainedSharedRuntimeExportAliases(
 	retainedSource: string,
 	authorBindings: ReadonlySet<string>,
 ): Array<SharedRuntimeExportAlias> {
@@ -439,7 +439,7 @@ function isPrecededByTypeof(source: string, index: number) {
  * `ReferenceError: init_… is not defined` under local workerd after the
  * rewrite clears the SyntaxError path.
  */
-export function readRemovableEsmInitNames(preambleSource: string) {
+function readRemovableEsmInitNames(preambleSource: string) {
 	const names: Array<string> = []
 	const seen = new Set<string>()
 	for (const match of preambleSource.matchAll(

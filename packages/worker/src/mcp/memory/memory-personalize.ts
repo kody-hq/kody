@@ -32,14 +32,14 @@ import type { McpMemoryRow } from './types.ts'
 const defaultOrgPageSize = 20
 const defaultMemoryPageSize = 50
 
-export type MemoryPersonalizeCopyOutcome =
+type MemoryPersonalizeCopyOutcome =
 	| 'copied'
 	| 'skipped_already_copied'
 	| 'skipped_content_duplicate'
 	| 'would_copy'
 	| 'orphan_no_reader'
 
-export type MemoryPersonalizeCopyRow = {
+type MemoryPersonalizeCopyRow = {
 	sourceMemoryId: string
 	fromOrgId: string
 	fromOrgSlug: string | null

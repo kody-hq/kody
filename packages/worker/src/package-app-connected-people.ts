@@ -89,7 +89,7 @@ export async function loadConnectedPeopleTarget(input: {
 	}
 }
 
-export function readConnectedPeoplePage(input: {
+function readConnectedPeoplePage(input: {
 	page?: number | null
 	pageSize?: number | null
 }) {

@@ -18,7 +18,7 @@ export function buildRepoSessionInactiveMessage(
 	return `Repo session "${sessionId}" ${closed} Call repoOpenSession to start a new session for further edits or checks.`
 }
 
-export const repoSessionNotFoundGuidance =
+const repoSessionNotFoundGuidance =
 	'Use repoListSessions or repoOpenSession to obtain a valid session_id.'
 
 export function buildRepoSessionNotFoundMessage(sessionId: string) {
@@ -35,7 +35,7 @@ export function buildRepoSessionNotFoundForUserMessage(sessionId: string) {
  * RPC (subclass identity lost), MCP observability matches this phrase.
  * KODY-CLOUDFLARE-5M.
  */
-export const gitPushNotFastForwardMessagePhrase = 'not a simple fast-forward'
+const gitPushNotFastForwardMessagePhrase = 'not a simple fast-forward'
 
 export function isGitPushNotFastForwardMessage(message: string) {
 	return message.includes(gitPushNotFastForwardMessagePhrase)
@@ -63,7 +63,7 @@ export function isGitPushNotFastForwardError(error: unknown) {
  * Stable prefix for caller-correctable rebase conflicts across DO RPC.
  * See {@link toRepoSessionRebaseCallerError} for the mapped git errors.
  */
-export const repoSessionRebaseStoppedMessagePrefix =
+const repoSessionRebaseStoppedMessagePrefix =
 	'repoRebaseSession did not rebase the session: '
 
 export function isRepoSessionRebaseStoppedMessage(message: string) {
@@ -153,10 +153,9 @@ export function buildRepoSearchEmptyPatternCallerMessage() {
  * not survive Durable Object RPC. Also match the pre-normalization wording
  * so in-flight events from the old "reject any `..`" guard stay off Sentry.
  */
-export const repoDisallowedPathMessagePhrase =
-	'is not allowed for repo session paths'
+const repoDisallowedPathMessagePhrase = 'is not allowed for repo session paths'
 
-export const repoLegacyDisallowedPathMessagePhrase =
+const repoLegacyDisallowedPathMessagePhrase =
 	'paths cannot contain ".." or ".git" segments'
 
 export function isRepoDisallowedPathMessage(message: string) {
@@ -284,10 +283,10 @@ export function isRepoSessionStructuralEditCallerMessage(message: string) {
  * Object RPC, so MCP observability and capabilities match these phrases.
  * KODY-A6, KODY-CA (repoReadFile).
  */
-export const repoSessionDirectoryTargetGuidance =
+const repoSessionDirectoryTargetGuidance =
 	'Pass a file path (for example src/index.ts), not a folder.'
 
-export const repoSessionDirectoryTargetMessagePhrase =
+const repoSessionDirectoryTargetMessagePhrase =
 	'is a directory. Pass a file path'
 
 export type RepoSessionDirectoryTargetKind =
@@ -419,9 +418,9 @@ export function externalPathFromRawWorkspaceEisdirMessage(
  * the shared prefix.
  * Permanent: stored data or clients from before this change still exist.
  */
-export const repoApplyPatchCallerMessagePrefix = 'git apply patch'
+const repoApplyPatchCallerMessagePrefix = 'git apply patch'
 
-export const repoApplyPatchMalformedGuidance =
+const repoApplyPatchMalformedGuidance =
 	'Hunk header line counts (the numbers after @@) must match the hunk body.'
 
 export function isRepoSessionApplyPatchCallerMessage(message: string) {
@@ -454,8 +453,7 @@ export function buildRepoApplyPatchParseCallerMessage(parseMessage: string) {
  * any file exists, so there is no commit to make the repo's first. Matched in
  * MCP observability so the expected workflow miss stays out of Sentry.
  */
-export const repoSessionEmptyPublishMessagePhrase =
-	'" has no files to publish yet.'
+const repoSessionEmptyPublishMessagePhrase = '" has no files to publish yet.'
 
 export function buildRepoSessionEmptyPublishMessage(sessionId: string) {
 	return `Repo session "${sessionId}${repoSessionEmptyPublishMessagePhrase} Add files with repoEditFiles, then call repoPublishSession again.`
@@ -473,7 +471,7 @@ export function isRepoSessionEmptyPublishMessage(message: string) {
  * rebases after another writer gave the repo its first commit. The histories
  * are unrelated, so the only repair is a new session. Caller-correctable.
  */
-export const repoSessionEmptyBaseMovedMessagePhrase =
+const repoSessionEmptyBaseMovedMessagePhrase =
 	'" opened on an empty repo that now has commits from another writer.'
 
 export function buildRepoSessionEmptyBaseMovedMessage(sessionId: string) {

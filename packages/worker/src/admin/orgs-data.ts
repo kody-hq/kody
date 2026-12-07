@@ -6,10 +6,7 @@
  */
 import { d1ContainsLikePattern } from '#worker/d1-like-pattern.ts'
 import { resolveEffectiveUserBudgetMicroUsd } from '#worker/orgs/billing.ts'
-import {
-	isWithinSoftDeleteRestoreWindow,
-	softDeleteRestoreDeadlineIso,
-} from '#worker/soft-delete/window.ts'
+import { softDeleteRestoreDeadlineIso } from '#worker/soft-delete/window.ts'
 import { loadAdminCreditWalletByOrgId } from '#worker/admin/credit-grants.ts'
 import {
 	parseEntitlementLadder,
@@ -73,14 +70,14 @@ type AdminOrgMemberRow = {
 }
 
 export type AdminOrgKind = 'personal' | 'team'
-export type AdminOrgRole = OrgRole
+type AdminOrgRole = OrgRole
 
 function isAdminOrgRole(role: string): role is AdminOrgRole {
 	return (orgRoles as ReadonlyArray<string>).includes(role)
 }
 export type AdminOrgStatus = 'live' | 'deleted' | 'all'
 
-export type AdminOrgListItem = {
+type AdminOrgListItem = {
 	id: string
 	slug: string
 	displayName: string | null
@@ -159,7 +156,7 @@ export type AdminOrgDetail = {
 	teamsCount: number
 }
 
-export type AdminOrgWalletLedgerItem = {
+type AdminOrgWalletLedgerItem = {
 	kind: 'top_up' | 'auto_refill' | 'admin_grant' | 'debit'
 	amountMicroUsd: number
 	description: string
@@ -517,13 +514,4 @@ export async function loadAdminOrgDetail(
 		},
 		teamsCount: row.teams_count,
 	}
-}
-
-export function adminOrgDeletedRestoreState(deletedAt: string | null) {
-	return deletedAt
-		? {
-				restoreDeadline: softDeleteRestoreDeadlineIso(deletedAt),
-				restorable: isWithinSoftDeleteRestoreWindow(deletedAt),
-			}
-		: null
 }

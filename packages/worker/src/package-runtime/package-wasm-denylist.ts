@@ -3,7 +3,7 @@ import { createPromiseLruCacheByBinding } from '#worker/package-registry/publish
 /** One KV key per denied hash, so concurrent edits never overwrite each other. */
 export const packageWasmDenylistKvPrefix =
 	'platform-settings:v1:package-wasm-denylist:'
-export const packageWasmDenylistKvReadFailedLogKey =
+const packageWasmDenylistKvReadFailedLogKey =
 	'package-wasm-denylist-kv-read-failed'
 const packageWasmDenylistCacheTtlMs = 30_000
 const sha256Pattern = /^[0-9a-f]{64}$/

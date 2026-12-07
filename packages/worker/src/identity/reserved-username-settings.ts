@@ -24,7 +24,7 @@ export type ReservedUsernamesRecord = {
 	updatedBy: string | null
 }
 
-export type ReservedUsernameConflict = {
+type ReservedUsernameConflict = {
 	username: string
 	stableUserId: string
 }
@@ -133,7 +133,7 @@ export async function getEffectiveReservedUsernameError(
 	return null
 }
 
-export function parseReservedUsernameInputs(values: Iterable<string>) {
+function parseReservedUsernameInputs(values: Iterable<string>) {
 	const names: Array<string> = []
 	const invalid: Array<string> = []
 	for (const value of values) {

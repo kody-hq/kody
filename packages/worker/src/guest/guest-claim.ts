@@ -819,7 +819,7 @@ async function countOr0(
  * What the guest personal org holds right now (non-deleted rows). Never
  * throws: a failed count reads as 0 so it cannot fail a claim.
  */
-export async function guestClaimCounts(
+async function guestClaimCounts(
 	env: Env,
 	guest: GuestAccount,
 ): Promise<GuestClaimCounts> {

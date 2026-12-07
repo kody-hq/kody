@@ -9,7 +9,7 @@ import {
 } from './understand-search-query.ts'
 
 /** The `search({ entity })` ref for a match; null for domain index rows. */
-export function exactMatchEntityRef(match: SearchMatch): string | null {
+function exactMatchEntityRef(match: SearchMatch): string | null {
 	switch (match.type) {
 		case 'package':
 			return buildEntityRef(match.kodyId, 'package', match.exportSubpath)
@@ -47,10 +47,7 @@ function tokenForms(token: string): Array<string> {
  * Every meaningful query word (singular or plural) appears in the item's own
  * name, title, or search fields. A mark must name what was searched for.
  */
-export function coversQueryTokens(
-	candidate: SearchCandidate,
-	query: string,
-): boolean {
+function coversQueryTokens(candidate: SearchCandidate, query: string): boolean {
 	const queryTokens = extractMeaningfulSearchTokens(query)
 	if (queryTokens.length === 0) return false
 	const itemTokens = extractSearchTokens(
@@ -140,7 +137,7 @@ function selectMarkedCandidates(input: {
 }
 
 /** Default exact-match detail budget: one inlined detail saves a follow-up call. */
-export const exactMatchDetailDefaultMaxChars = 8_000
+const exactMatchDetailDefaultMaxChars = 8_000
 
 /**
  * Exact-match detail sits beside the ranked list. With `maxResponseSize`

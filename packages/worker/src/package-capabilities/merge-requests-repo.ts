@@ -1,4 +1,4 @@
-export const packageMergeRequestStatuses = [
+const packageMergeRequestStatuses = [
 	'open',
 	'merged',
 	'rejected',
@@ -213,21 +213,6 @@ export async function getPackageMergeRequestForOwner(
 			WHERE id = ? AND owner_user_id = ? LIMIT 1`,
 		)
 		.bind(input.id, input.ownerUserId)
-		.first<Record<string, unknown>>()
-	return row ? mapRow(row) : null
-}
-
-export async function getOpenPackageMergeRequestForBranch(
-	db: D1Database,
-	input: { packageId: string; ownerUserId: string; branch: string },
-): Promise<PackageMergeRequest | null> {
-	const row = await db
-		.prepare(
-			`SELECT ${columns} FROM package_merge_requests
-			WHERE package_id = ? AND owner_user_id = ? AND branch = ?
-				AND status = 'open' LIMIT 1`,
-		)
-		.bind(input.packageId, input.ownerUserId, input.branch)
 		.first<Record<string, unknown>>()
 	return row ? mapRow(row) : null
 }

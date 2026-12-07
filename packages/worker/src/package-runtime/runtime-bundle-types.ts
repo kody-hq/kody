@@ -1,4 +1,5 @@
 import type { WorkerLoaderModules } from '#worker/worker-loader-types.ts'
+import type { ExecutedPackage } from '#worker/credentials/reported-caller.ts'
 import type {
 	BundleArtifactDependency,
 	BundleArtifactDynamicDependency,
@@ -7,6 +8,7 @@ import type {
 export type RuntimeBundle = {
 	mainModule: string
 	modules: WorkerLoaderModules
+	reportedCallerModules?: Record<string, ExecutedPackage>
 	dependencies: Array<BundleArtifactDependency>
 	dynamicDependencies?: Array<BundleArtifactDynamicDependency>
 }

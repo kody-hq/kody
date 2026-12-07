@@ -280,6 +280,13 @@ jobs:
         if: ${{ !cancelled() }}
         run: npm run lint
 
+      # GitHub caps warning annotations at 10 per step; list every finding.
+      - name: 🧾 Lint summary
+        if: ${{ !cancelled() }}
+        run: |
+          npx oxlint . --format=unix \
+            | node tools/ci/lint-warning-summary.ts >> "$GITHUB_STEP_SUMMARY"
+
       - name: 🧠 Typecheck
         if: ${{ !cancelled() }}
         run: npm run typecheck
@@ -1016,10 +1023,13 @@ jobs:
         uses: actions/setup-node@v6
         with:
           node-version: 26
-          cache: npm
+          package-manager-cache: false
 
       - name: 📥 Install Dependencies
-        run: npm ci
+        uses: ./.github/actions/npm-ci
+        with:
+          cache-node-modules: 'true'
+          npm-cache: 'true'
 
       # actions/download-artifact stream-unzips with unzip-stream, which
       # rejects some valid archives ("unexpected end of file"); gh reads the
@@ -1184,9 +1194,6 @@ jobs:
           # test/app-check-run.test.ts runs axe in Chromium.
           playwright: 'true'
 
-      - name: 🔌 OpenAPI client check
-        run: npm run cli:openapi:check
-
       - name: State machine reference check
         run: npm run state-machines:check
 
@@ -1318,7 +1325,7 @@ jobs:
       - name: 📦 Checkout
         uses: actions/checkout@v6.0.2
         with:
-          fetch-depth: 1
+          fetch-depth: 2
 
       - name: 🧰 Setup
         uses: ./.github/actions/setup-validate
@@ -1355,6 +1362,7 @@ jobs:
           node tools/ci/worker-release-bundles.ts verify .tmp/worker-release "$RELEASE_TREE"
 
       - name: Run isolated rehearsal deploy and probes
+        id: rehearse
         env:
           CLOUDFLARE_ENV: preview
           CI_CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
@@ -1365,6 +1373,16 @@ jobs:
           RELEASE_TREE: ${{ steps.tree.outputs.hash }}
           DEPLOY_COMMIT_SHA: ${{ steps.tree.outputs.commit }}
         run: node tools/ci/worker-release-rehearsal.ts pr .tmp/worker-release
+
+      - name: Clean up temporary PR rehearsal fleets
+        if: always() && steps.rehearse.outputs.isolated == 'true'
+        env:
+          CLOUDFLARE_ENV: preview
+          CI_CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: node tools/ci/worker-release-rehearsal.ts cleanup-pr "$PR_NUMBER"
 
   queue_shadow:
     name: 🔬 Queue affected tests (shadow)

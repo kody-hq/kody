@@ -16,17 +16,15 @@
  */
 
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
+import {
+	backgroundExecutorTimeoutMs,
+	isBackgroundDeliveryRunSurface,
+} from '#mcp/executor-budgets.ts'
 import type { RunStartedBy } from './run-started-by.ts'
 import { runState, type RunStatus } from './run-state.ts'
 
-export type { RunStartedBy, RunStartedByClient } from './run-started-by.ts'
-export {
-	isRunStartedByClient,
-	normalizeRunStartedBy,
-	runStartedByClientFromCredentialKind,
-	runStartedByClientValues,
-	runStartedByFromRequest,
-} from './run-started-by.ts'
+export type { RunStartedBy } from './run-started-by.ts'
+export { runStartedByClientValues } from './run-started-by.ts'
 
 export const runSurfaceValues = [
 	'execute',
@@ -140,7 +138,7 @@ export type RunLogLevel = (typeof runLogLevelValues)[number]
  */
 export type RunPersistence = 'eager' | 'on-failure'
 
-export function runPersistenceForSurface(surface: RunSurface): RunPersistence {
+function runPersistenceForSurface(surface: RunSurface): RunPersistence {
 	switch (surface) {
 		case 'execute':
 		case 'export':
@@ -366,7 +364,7 @@ export const runRecordRetentionEveryNFinishes = 32
  * {@link runRecordStaleRunningTtlMsForSurface} so short-lived surfaces heal
  * in minutes instead of a day.
  */
-export const runRecordStaleRunningTtlMs = 24 * 60 * 60 * 1000
+const runRecordStaleRunningTtlMs = 24 * 60 * 60 * 1000
 
 /**
  * Execute / export / similar sandbox surfaces default to a 90s host timeout.
@@ -377,10 +375,10 @@ export const runRecordStaleRunningTtlMs = 24 * 60 * 60 * 1000
 export const runRecordStaleRunningTtlMsShortLived = 3 * 60 * 1000
 
 /**
- * Webhook runs: ack-queue deliveries get the 5-minute background sandbox
- * budget, so a legitimate run must not be reconciled before it can finish.
+ * Background deliveries need their full sandbox budget plus time to persist.
  */
-export const runRecordStaleRunningTtlMsBackground = 10 * 60 * 1000
+export const runRecordStaleRunningTtlMsBackground =
+	backgroundExecutorTimeoutMs + 5 * 60_000
 
 /** Jobs can run longer than a single sandbox invoke; still bound the history row. */
 export const runRecordStaleRunningTtlMsJob = 6 * 60 * 60 * 1000
@@ -404,7 +402,7 @@ export function isScheduledJobIdempotencyKey(
  * How a job surface run was started. Stored on run `metadata.trigger` for new
  * rows; older rows derive from the scheduled-tick idempotency key.
  */
-export const jobRunTriggerValues = ['manual', 'scheduled'] as const
+const jobRunTriggerValues = ['manual', 'scheduled'] as const
 
 export type JobRunTrigger = (typeof jobRunTriggerValues)[number]
 
@@ -441,15 +439,15 @@ export function jobRunTriggerFromRecord(
 export function runRecordStaleRunningTtlMsForSurface(
 	surface: RunSurface,
 ): number {
+	if (isBackgroundDeliveryRunSurface(surface)) {
+		return runRecordStaleRunningTtlMsBackground
+	}
 	switch (surface) {
 		case 'execute':
 		case 'export':
-		case 'subscription':
 		case 'app_fetch':
 		case 'app_realtime':
 			return runRecordStaleRunningTtlMsShortLived
-		case 'webhook':
-			return runRecordStaleRunningTtlMsBackground
 		case 'job':
 			return runRecordStaleRunningTtlMsJob
 		case 'workflow':

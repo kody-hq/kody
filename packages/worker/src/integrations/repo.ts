@@ -1064,7 +1064,7 @@ export async function updateIntegrationUsage(input: {
 	return (result.meta.changes ?? 0) > 0
 }
 
-export function mapOauthAppRow(row: UserOauthAppRow): UserOauthApp {
+function mapOauthAppRow(row: UserOauthAppRow): UserOauthApp {
 	return {
 		userId: row.user_id,
 		slug: row.slug,
@@ -1158,9 +1158,7 @@ export async function updatePlatformIntegrationRequestedScopes(input: {
 	return (result.meta.changes ?? 0) > 0
 }
 
-export function mapIntegrationRow(
-	row: UserIntegrationRow,
-): UserIntegrationConnection {
+function mapIntegrationRow(row: UserIntegrationRow): UserIntegrationConnection {
 	const refreshPolicy = isIntegrationRefreshPolicy(row.refresh_policy)
 		? row.refresh_policy
 		: null

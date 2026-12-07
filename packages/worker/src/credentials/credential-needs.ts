@@ -20,7 +20,7 @@ import {
 	type PackageCredentialSlotKind,
 } from '#worker/package-registry/types.ts'
 
-export const credentialNeedSchema = z.object({
+const credentialNeedSchema = z.object({
 	key: z.string(),
 	kind: z.enum(packageCredentialSlotKindValues).optional(),
 	provider: z.string(),
@@ -47,7 +47,7 @@ export const credentialNeedSchema = z.object({
 
 export type CredentialNeed = z.infer<typeof credentialNeedSchema>
 
-export const credentialNeedsClosureSchema = z.array(credentialNeedSchema)
+const credentialNeedsClosureSchema = z.array(credentialNeedSchema)
 
 /** A need a saved credential fills: every kind but `secret-provider`. */
 export type SavedCredentialNeed = Omit<CredentialNeed, 'kind'> & {
@@ -176,7 +176,7 @@ function describeNeedKind(kind: PackageCredentialSlotKind | undefined): string {
  * compatible: equal kinds, both omitted, or one omitted and the other a
  * fetch-capable kind (the declared kind is kept).
  */
-export function credentialNeedKindsCompatible(
+function credentialNeedKindsCompatible(
 	left: PackageCredentialSlotKind | undefined,
 	right: PackageCredentialSlotKind | undefined,
 ): boolean {
@@ -186,7 +186,7 @@ export function credentialNeedKindsCompatible(
 	return false
 }
 
-export function mergeCredentialNeedKinds(
+function mergeCredentialNeedKinds(
 	left: PackageCredentialSlotKind | undefined,
 	right: PackageCredentialSlotKind | undefined,
 ): PackageCredentialSlotKind | undefined {

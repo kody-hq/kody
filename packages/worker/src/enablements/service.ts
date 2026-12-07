@@ -544,6 +544,7 @@ export async function planTriggerEnablementForCaller(input: {
 	createInstance?: boolean
 	/** Webhook only: minted endpoint id to target. Required when several live URLs share the name. */
 	endpointId?: string | null
+	pendingWebhookEnablementId?: string
 }): Promise<TriggerEnablementPlan> {
 	const actor = requireActor(input.request)
 	const { savedPackage } = input
@@ -702,6 +703,7 @@ export async function planTriggerEnablementForCaller(input: {
 			senderValue: storedSender?.value ?? null,
 		},
 		now: input.now ?? new Date().toISOString(),
+		pendingId: input.pendingWebhookEnablementId,
 	})
 	return {
 		enablement: null,
@@ -752,7 +754,7 @@ export type EnablementJobOutcome = {
 	message: string | null
 }
 
-export function jobLeftOffMessage(jobName: string | null) {
+function jobLeftOffMessage(jobName: string | null) {
 	const job = jobName ? `job "${jobName}"` : 'job'
 	return `The enablement is on, but its ${job} is still off, so it will not run yet. Turning a job on needs job:write (what jobUpdate needs), and you do not hold it in this org. Ask an Owner to grant you job:write (accessGrant on the org), or to turn the job on with jobUpdate.`
 }
@@ -1150,7 +1152,7 @@ async function armCronJobWithOutcome(input: {
  * what `jobUpdate` needs) the job is turned on and rescheduled from now.
  * Without `job:write` the job keeps the state its writers chose.
  */
-export async function armCronJobForCallerEnablement(input: {
+async function armCronJobForCallerEnablement(input: {
 	env: Env
 	request: RequestContext
 	enablement: EnablementRecord

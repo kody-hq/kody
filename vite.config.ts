@@ -1,4 +1,9 @@
 import { officeViewers } from './tools/vite-office-viewers.ts'
+import {
+	buildServedPublishBuilder,
+	publishBuilderDigestDefine,
+	servePublishBuilder,
+} from './tools/vite-publish-builder.ts'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { cloudflare } from '@cloudflare/vite-plugin'
@@ -20,6 +25,7 @@ import { inlineCssText } from './tools/vite-inline-css-text.ts'
 import { markdownAsText } from './tools/vite-markdown-as-text.ts'
 import { harfbuzzWorker } from './tools/vite-harfbuzz-worker.ts'
 import { flattenClientPreloads } from './tools/vite-flatten-client-preloads.ts'
+import { portableStartManifest } from './tools/vite-portable-start-manifest.ts'
 import { workerWholeGraphReload } from './tools/vite-worker-whole-graph-reload.ts'
 
 const root = path.dirname(fileURLToPath(import.meta.url))
@@ -69,6 +75,10 @@ function clientChunkFileName({ name }: { name: string }) {
 export default defineConfig(async ({ command }) => {
 	await ensureWorkerBundlerModules()
 	await ensureGuideCatalogModules()
+	const publishBuilder = await buildServedPublishBuilder()
+	const publishBuilderDefines = {
+		[publishBuilderDigestDefine]: JSON.stringify(publishBuilder.digest),
+	}
 
 	const auxiliaryWorkers: Array<{
 		configPath: string
@@ -183,6 +193,7 @@ export default defineConfig(async ({ command }) => {
 		publicDir: 'packages/worker/public',
 		define: {
 			__KODY_APP_COMMIT_SHA__: JSON.stringify(bakedAppCommitSha),
+			...publishBuilderDefines,
 		},
 		environments: {
 			client: {
@@ -226,6 +237,7 @@ export default defineConfig(async ({ command }) => {
 			outDir: process.env.KODY_VITE_OUTDIR ?? 'dist',
 		},
 		plugins: [
+			servePublishBuilder(publishBuilder),
 			officeViewers(),
 			harfbuzzWorker(),
 			markdownAsText(),
@@ -251,6 +263,7 @@ export default defineConfig(async ({ command }) => {
 				auxiliaryWorkers,
 			}),
 			workerWholeGraphReload(),
+			process.env.KODY_DEV_RUNTIME_BUILD === '1' && portableStartManifest(root),
 			redact(),
 			...flattenClientPreloads(
 				tanstackStart({

@@ -4,7 +4,7 @@ export const repoPushedTopic = 'repo.pushed'
 export const repoCreatedTopic = 'repo.created'
 export const repoDeletedTopic = 'repo.deleted'
 
-export const repoSubscriptionTopics = [
+const repoSubscriptionTopics = [
 	repoPushedTopic,
 	repoCreatedTopic,
 	repoDeletedTopic,
@@ -93,7 +93,7 @@ const cloudflareArtifactsRepoPushedEventSchema = z.object({
 	metadata: artifactsEventMetadataSchema,
 })
 
-export const cloudflareArtifactsRepoEventSchema = z.discriminatedUnion('type', [
+const cloudflareArtifactsRepoEventSchema = z.discriminatedUnion('type', [
 	cloudflareArtifactsRepoCreatedEventSchema,
 	cloudflareArtifactsRepoDeletedEventSchema,
 	cloudflareArtifactsRepoPushedEventSchema,

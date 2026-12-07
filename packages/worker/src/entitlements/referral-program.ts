@@ -224,7 +224,7 @@ export async function attributeReferralAtSignup(input: {
  * person's personal org, a team org slug credits that team org. Look up live
  * usernames first, then live non-personal org slugs.
  */
-export async function resolveReferrerByCode(
+async function resolveReferrerByCode(
 	db: D1Database,
 	code: string,
 ): Promise<{
@@ -941,11 +941,4 @@ export async function loadReferralProgramSummary(input: {
 		referrals,
 		referredBy,
 	}
-}
-
-export function laterStandardOverlayExpiry(
-	giftExpiresAt: string | null | undefined,
-	referralExpiresAt: string | null | undefined,
-): string | null {
-	return laterIsoTimestamp(giftExpiresAt, referralExpiresAt)
 }

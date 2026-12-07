@@ -4,7 +4,7 @@ import {
 	devices,
 	type ReporterDescription,
 } from '@playwright/test'
-import { disposableE2ePersistPath } from './tools/check-stale-local-migrations.ts'
+import { e2ePersistPathForPort } from './tools/check-stale-local-migrations.ts'
 import { parseCiShard } from './tools/ci-shard.ts'
 import { balancedE2eShardCount } from './tools/e2e-shard-reporter.ts'
 
@@ -35,7 +35,8 @@ export default defineConfig({
 	// concurrently on one runner. The default 30s per-test budget flakes under
 	// that resource contention (page.goto alone has been observed taking >30s).
 	timeout: process.env.CI ? 60_000 : 30_000,
-	// Every worker hits the same local D1 file (`.wrangler/state/e2e`) through
+	// Every worker hits the same local D1 file (`.wrangler/state/e2e`, or
+	// `.wrangler/state/e2e-<PLAYWRIGHT_PORT>` on another port) through
 	// Wrangler and the `d1 execute` helpers. Parallel workers cause SQLITE_BUSY
 	// and transient 500s during auth/admin flows.
 	workers: 1,
@@ -61,7 +62,8 @@ export default defineConfig({
 		// A fresh local persist dir first applies every APP_DB migration (about
 		// two minutes on an 8-core VM), so it gets the CI budget too.
 		timeout:
-			process.env.CI || !existsSync(disposableE2ePersistPath)
+			process.env.CI ||
+			!existsSync(e2ePersistPathForPort(defaultPlaywrightPort))
 				? 300_000
 				: 150_000,
 		reuseExistingServer: hasExplicitBaseUrl,

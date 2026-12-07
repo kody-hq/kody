@@ -7,7 +7,7 @@ import { readRequestBodyUpTo } from '#worker/read-request-body-up-to.ts'
  * with a zod schema here, so a malformed body becomes a typed failure the
  * handler maps to a 400 instead of an exception deeper in the code.
  */
-export type UntrustedDecodeFailure =
+type UntrustedDecodeFailure =
 	| { kind: 'body_too_large'; maxBytes: number; byteLength: number }
 	| { kind: 'invalid_json'; message: string }
 	| { kind: 'invalid_shape'; message: string }

@@ -82,7 +82,7 @@ function bearer(request: Request) {
 }
 
 /** Every way an upload route refuses a request; mapped once at the edge. */
-export type PublishBuildRouteFailure =
+type PublishBuildRouteFailure =
 	| { kind: 'route_not_found' }
 	| { kind: 'invalid_ticket' }
 	| { kind: 'not_uploading'; status: string }
@@ -99,7 +99,7 @@ export type PublishBuildRouteFailure =
 	| DeadlineFailure
 
 /** The ApiError (or the 409 missing-chunks body) for a route failure. */
-export function mapPublishBuildRouteFailure(
+function mapPublishBuildRouteFailure(
 	failure: PublishBuildRouteFailure,
 ): ApiError | Response {
 	switch (failure.kind) {
@@ -207,7 +207,7 @@ function referencedChunks(document: PublishBuildDocument) {
 }
 
 /** Version and commit checks; the shape is decoded at the edge and verified at publish time. */
-export function checkSealedDocument(
+function checkSealedDocument(
 	document: PublishBuildDocument,
 	row: Pick<PublishBuildRow, 'commit_sha'>,
 ): { kind: 'invalid_document'; message: string } | null {

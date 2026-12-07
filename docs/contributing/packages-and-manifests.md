@@ -41,11 +41,9 @@ Use `package.json` as the canonical source of truth for saved package metadata.
   `packages/worker/src/credentials/secret-provider-slots.ts`) and are left out
   of mapping consumers through `savedCredentialNeeds`
   (`packages/worker/src/credentials/credential-needs.ts`). Declaring slots does
-  not change placeholder resolution. Publish stores the needs closure (own slots
-  plus static dependencies' closures) under the `credential-needs` KV key for
-  the source and commit
-  (`packages/worker/src/credentials/credential-needs-closure.ts`); a publish
-  that stored none reads as the package's own slots
+  not change placeholder resolution. Publish stores the package's own and
+  inherited slots together; see
+  [Published credential needs](#published-credential-needs).
 - `kody.secretMounts` — optional package-scoped secret mount declarations
 - `kody.secretProvider` — optional `{ id }` declaring this package can serve
   that external secret provider. Metadata alone does not bind the provider; see
@@ -62,6 +60,35 @@ The validation schema (`authoredPackageJsonSchema` in
 and the code disagree.
 
 The package manifest is `package.json`.
+
+## Published credential needs
+
+The
+[closure reader and writer](../../packages/worker/src/credentials/credential-needs-closure.ts)
+store the package's own needs and its static dependencies' needs under
+`credential-needs` for each source and published commit. A read adds implicit
+webhook needs from the published manifest when available. A missing closure for
+an existing publish is an error, not a fallback to its own slots.
+
+For retained versions with missing closures, page through
+`adminCredentialNeedsBackfill` in `dryRun` first. Its
+[backfill](../../packages/worker/src/credentials/credential-needs-backfill.ts)
+counts a version with a source snapshot as backfillable; apply can still fail if
+the snapshot or dependency declarations cannot produce a closure. Start `apply`
+without a cursor and follow that mode's `nextCursor` until null. Use
+`adminCredentialNeedsBackfillIdentify` to distinguish current, serving, held,
+retained-artifact, and pinned versions and inspect their evidence.
+
+For obsolete mappings, preview a page of one org with
+[`adminStaleCredentialMappingsCleanup`](../../packages/worker/src/mcp/capabilities/admin/admin-stale-credential-mappings-cleanup.ts).
+Apply the same org and cursor with `apply: true` and the reviewed
+`expectedFingerprint`; a mismatch refuses the page. Follow `next_cursor` for
+more packages. The
+[prune reader](../../packages/worker/src/package-transfer/credential-needs-for-scan.ts)
+checks the stored needs and manifest of the current version and the recorded,
+serving, published, and held versions of dependencies. The
+[cleanup test](../../packages/worker/src/package-transfer/legacy-credential-needs.node.test.ts)
+covers preserving mappings when that evidence is unreadable.
 
 ## Required package docs
 

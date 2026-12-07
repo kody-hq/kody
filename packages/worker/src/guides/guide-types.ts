@@ -1,4 +1,4 @@
-export type GuideCategory = 'platform' | 'provider'
+type GuideCategory = 'platform' | 'provider'
 
 /**
  * Who the page is written for. `agents` marks a playbook the connected
@@ -7,7 +7,7 @@ export type GuideCategory = 'platform' | 'provider'
  */
 export type GuideAudience = 'everyone' | 'agents'
 
-export type GuideFrontmatter = {
+type GuideFrontmatter = {
 	/** Stable MCP guide id (snake_case), e.g. `integration_bootstrap`. */
 	id: string
 	title: string

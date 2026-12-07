@@ -33,7 +33,7 @@ export function computeProratedRefundMinor(input: {
  * which cannot be credited again; lines for periods that already ended (or
  * have not started) have no unused time.
  */
-export function selectRefundableInvoiceLines(
+function selectRefundableInvoiceLines(
 	invoice: StripePaidInvoice,
 	nowSeconds: number,
 ): Array<StripeInvoiceLineItem> {

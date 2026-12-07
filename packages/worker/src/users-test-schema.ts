@@ -221,7 +221,7 @@ export async function ensureOrgLimitOverridesTestTable(db: D1Database) {
  * `users` because entitlement resolution reads the wallet balance for any
  * account on the purchasable Pro (including gift and referral overlays).
  */
-export async function ensureCreditWalletsTestTable(db: D1Database) {
+async function ensureCreditWalletsTestTable(db: D1Database) {
 	await db
 		.prepare(
 			`CREATE TABLE IF NOT EXISTS credit_wallets (

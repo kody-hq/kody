@@ -166,7 +166,7 @@ function withMcpOAuthTransportFetch<T extends Record<string, unknown>>(
 	return { ...transport, fetch: coalesceFetch }
 }
 
-export function isRecoverableMcpOAuthStateError(error: string | null) {
+function isRecoverableMcpOAuthStateError(error: string | null) {
 	if (!error) return false
 	const normalized = error.toLowerCase()
 	return (

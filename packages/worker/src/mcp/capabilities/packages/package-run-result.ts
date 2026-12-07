@@ -8,6 +8,7 @@ import {
 	requireMcpUser,
 } from '#mcp/capabilities/meta/require-user.ts'
 import { resolvePackageOwnerContext } from '#worker/package-registry/package-owner.ts'
+import { reconciledPushPublishWorkflowName } from '#worker/jobs/reconciled-push-publish.constants.ts'
 import { packageRunResultKey } from '#worker/repo/package-check-upload.ts'
 import {
 	outboundTimeoutMs,
@@ -21,7 +22,7 @@ export const packageRunResultCapability = defineDomainCapability(
 		contextRuns: 'allow',
 		orgPermission: 'package:read',
 		description:
-			'Poll a packageCheck or packagePublishExternalPush workflow ID until available or status is complete, errored, terminated or cancelled. progress shows phase and chunk counts; result carries the check or publish answer, including publish refusals (errored). Infrastructure failures store no result: use last_error, retryable and retry_hint. Results expire after one day. Null status means no matching run for this account. For other workflows use workflowRunList.',
+			'Poll a packageCheck, packagePublishExternalPush, or packagePublishReconciledPush workflow ID until available or status is complete, errored, terminated or cancelled. progress shows phase and chunk counts; result carries the check or publish answer, including publish refusals (errored). Infrastructure failures store no result: use last_error, retryable and retry_hint. Results expire after one day. Null status means no matching run for this account. For other workflows use workflowRunList.',
 		keywords: ['package', 'check', 'publish', 'result', 'workflow', 'run'],
 		readOnly: true,
 		idempotent: true,
@@ -30,12 +31,18 @@ export const packageRunResultCapability = defineDomainCapability(
 			workflow_id: z
 				.string()
 				.min(1)
-				.describe('`workflow_id` from the dispatched packageCheck or publish.'),
+				.describe(
+					'`workflow_id` from a dispatched packageCheck or publish, or `winning_workflow_id` from a deduped publish.',
+				),
 		}),
 		outputSchema: z.object({
 			available: z.boolean(),
 			kind: z
-				.enum(['packageCheck', 'packagePublishExternalPush'])
+				.enum([
+					'packageCheck',
+					'packagePublishExternalPush',
+					reconciledPushPublishWorkflowName,
+				])
 				.nullable()
 				.describe('Which operation the run executed; null when unavailable.'),
 			result: z
@@ -97,6 +104,9 @@ export const packageRunResultCapability = defineDomainCapability(
 					retryHint: run?.retryHint ?? null,
 				}),
 			}
+			if (!run) {
+				return { available: false, kind: null, result: null, ...state }
+			}
 			// Read after the status: a run seen terminal has already stored its
 			// result. The key embeds the owner, so another account's run id finds
 			// nothing.
@@ -111,13 +121,17 @@ export const packageRunResultCapability = defineDomainCapability(
 				return { available: false, kind: null, result: null, ...state }
 			}
 			const stored = (await object.json()) as Record<string, unknown>
-			if (stored['kind'] === 'packagePublishExternalPush') {
+			const kind = stored['kind']
+			if (
+				kind === 'packagePublishExternalPush' ||
+				kind === reconciledPushPublishWorkflowName
+			) {
 				return {
 					available: true,
-					kind: 'packagePublishExternalPush' as const,
+					kind,
 					result: (stored['result'] ?? {}) as Record<string, unknown>,
 					...state,
-				}
+				} as const
 			}
 			if (stored['kind'] === 'packageCheck') {
 				const { kind: _kind, ...result } = stored

@@ -511,11 +511,11 @@ async function changePackagePublishState(
 	}
 }
 
-export const publishChecksFailedLead =
+const publishChecksFailedLead =
 	'Publish checks failed for this commit. Fix the package, push a new commit, and approve that one.'
 
 /** Lead line plus each failed check message, as publish reports them. */
-export function formatPublishChecksFailedMessage(
+function formatPublishChecksFailedMessage(
 	failedChecks: ReadonlyArray<{ ok?: boolean; message: string }>,
 ): string {
 	const messages = failedChecks

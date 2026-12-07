@@ -10,7 +10,7 @@ import type {
 } from '../types.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
-export const prefixPackagesInvokeSpecifiersCodemodId =
+const prefixPackagesInvokeSpecifiersCodemodId =
 	'0007-prefix-packages-invoke-specifiers'
 
 const rewriteMessage =

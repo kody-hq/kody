@@ -172,7 +172,6 @@ export type MintedWebhookHandle = {
 
 export type {
 	WebhookUrlApplyDestination,
-	WebhookUrlApplyHttpDestination,
 	WebhookUrlApplyResult,
 } from './apply.ts'
 
@@ -669,7 +668,6 @@ export async function mintWebhookUrlForUser(input: {
 				endpointId: stored.id,
 				hmacSecretName: declaredSecret.key,
 				hmacCredentialId: declaredSecret.credentialId,
-				snapshotSource: declaredSecret.source,
 				hmacVerificationSecretEncrypted: snapshot,
 			})
 		} catch (error) {

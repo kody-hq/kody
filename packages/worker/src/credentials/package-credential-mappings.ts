@@ -17,7 +17,12 @@ import {
 } from '#worker/enablements/service.ts'
 import { canonicalizeEnablementSender } from '#worker/enablements/sender-match.ts'
 import type { EnablementRecord } from '#worker/enablements/types.ts'
+import { listPendingWebhookEnablementIds } from '#worker/enablements/repo.ts'
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
+import {
+	selectWebhookSecretNeedMapping,
+	webhookSecretMappingCredentialId,
+} from '#worker/webhooks/secret-needs.ts'
 import {
 	fetchCapableCredentialKinds,
 	isInboundEmailApprovalTopic,
@@ -68,8 +73,24 @@ export type PackageMappingScope = {
 	usable: Array<UsableCredential>
 	webhookSecretCandidates?: ReadonlySet<string>
 	triggers: Array<DeclaredTrigger>
+	pendingWebhookEnablementIds?: ReadonlyMap<string, string>
 	rows: Array<CredentialMappingRow>
 	usernames: Map<string, string>
+}
+
+export function isPendingWebhookSibling(
+	scope: PackageMappingScope,
+	trigger: DeclaredTrigger,
+): trigger is DeclaredTrigger & { instanceId: string } {
+	return (
+		trigger.kind === 'webhook' &&
+		trigger.instanceId !== null &&
+		trigger.enablements.length === 0 &&
+		(scope.pendingWebhookEnablementIds?.has(trigger.instanceId) === true ||
+			scope.triggers.find(
+				(first) => first.kind === 'webhook' && first.name === trigger.name,
+			) !== trigger)
+	)
 }
 
 function sameSender(
@@ -169,6 +190,16 @@ export async function loadPackageMappingScope(input: {
 			savedPackage,
 		}),
 	])
+	const pendingWebhookEnablementIds = triggers.some(
+		(trigger) => trigger.kind === 'webhook' && trigger.instanceId !== null,
+	)
+		? await listPendingWebhookEnablementIds({
+				db: input.env.APP_DB,
+				orgId: savedPackage.userId,
+				packageId: savedPackage.id,
+				actorId,
+			})
+		: new Map<string, string>()
 	const ownEnablementIds = triggers.flatMap((trigger) =>
 		// One person may hold several enablements of the same trigger (cron,
 		// subscription, or inbound-email senders). Load every one of theirs so
@@ -177,6 +208,7 @@ export async function loadPackageMappingScope(input: {
 			.filter((enablement) => String(enablement.enablerUserId) === actorId)
 			.map((enablement) => enablement.id),
 	)
+	ownEnablementIds.push(...pendingWebhookEnablementIds.values())
 	const hasWebhookSecrets = triggers.some(
 		(trigger) => trigger.webhookSecretNeedKeys?.length,
 	)
@@ -202,6 +234,7 @@ export async function loadPackageMappingScope(input: {
 			packageId: savedPackage.id,
 			personId: actorId,
 			enablementIds: ownEnablementIds,
+			includeInvalid: true,
 		}).then(async (rows) => ({
 			rows,
 			usernames: await loadUsernames(
@@ -215,6 +248,7 @@ export async function loadPackageMappingScope(input: {
 		baseUrl: input.baseUrl,
 		request: input.request,
 		actorId,
+		pendingWebhookEnablementIds,
 		actorPersonalOrgId: input.actorPersonalOrgId,
 		savedPackage,
 		canManage: input.canManage,
@@ -292,7 +326,7 @@ export function findStoredRow(
 ): CredentialMappingRow | null {
 	return (
 		scope.rows.find((row) => {
-			if (row.needKey !== needKey) return false
+			if (row.needKey !== needKey || row.invalidIds) return false
 			switch (target.target) {
 				case 'org':
 					return row.target.target === 'org'
@@ -467,6 +501,33 @@ export function effectiveMapping(
 			)
 }
 
+function effectivePendingWebhookMapping(
+	scope: PackageMappingScope,
+	needKey: string,
+	enablementId: string | null,
+	createUrl: string,
+): EffectiveCredentialMapping {
+	const row = selectWebhookSecretNeedMapping(scope.rows, needKey, enablementId)
+	const source = !row ? 'none' : row.target.target === 'org' ? 'org' : 'trigger'
+	const id = webhookSecretMappingCredentialId(row)
+	const credential =
+		id && scope.webhookSecretCandidates?.has(id)
+			? scope.usable.find((candidate) => candidate.id === id)
+			: undefined
+	let status: EffectiveCredentialMapping['status'] = 'unbound'
+	if (credential) status = credential.expired ? 'expired' : 'ready'
+	else if (row)
+		status =
+			!row.invalidIds && row.credentialIds.length === 0 ? 'none' : 'unusable'
+	return {
+		source,
+		status,
+		credentials: credential ? [toCredentialRef(credential)] : [],
+		candidates: [],
+		createUrl: credential ? null : createUrl,
+	}
+}
+
 function possibleMatchesOf(
 	effective: EffectiveCredentialMapping,
 ): Pick<PackageCredentialsIncomplete, 'possibleMatches'> {
@@ -626,27 +687,35 @@ export async function buildPackageCredentialsView(
 			)
 			const liveOwnCount = ownRows.filter((row) => row.state !== 'off').length
 			const mappingRowsFor = (
-				row: EnablementRecord | null,
-				options: { recordIncomplete: boolean },
+				enablementId: string | null,
+				options: { recordIncomplete: boolean; pendingWebhook?: boolean },
 			) =>
-				otherEnabler
+				otherEnabler && options.recordIncomplete
 					? []
 					: scope.needs.map((need) => {
-							const override = row
+							const override = enablementId
 								? findStoredRow(scope, need.key, {
 										target: 'enablement',
-										enablementId: row.id,
+										enablementId,
 										personId: scope.actorId,
 									})
 								: null
-							const effective = effectiveMapping(scope, need, {
-								trigger: override,
-								triggerRef: ref,
-								createUrl: createUrlFor(need.key),
-							})
+							const createUrl = createUrlFor(need.key)
+							const effective = options.pendingWebhook
+								? effectivePendingWebhookMapping(
+										scope,
+										need.key,
+										enablementId,
+										createUrl,
+									)
+								: effectiveMapping(scope, need, {
+										trigger: override,
+										triggerRef: ref,
+										createUrl,
+									})
 							if (
 								options.recordIncomplete &&
-								row &&
+								enablementId &&
 								isIncomplete(effective.status)
 							) {
 								incomplete.push({
@@ -655,7 +724,7 @@ export async function buildPackageCredentialsView(
 										type: 'trigger',
 										trigger: ref,
 										// Disambiguate only when the viewer has several live instances.
-										...(liveOwnCount > 1 ? { enablementId: row.id } : {}),
+										...(liveOwnCount > 1 ? { enablementId } : {}),
 									},
 									status: effective.status,
 									...possibleMatchesOf(effective),
@@ -709,7 +778,7 @@ export async function buildPackageCredentialsView(
 						canEdit: canEditPrimary,
 						endpointId: primary.kind === 'webhook' ? row.instanceId : null,
 						instanceLabel: labelFor(row),
-						mappings: mappingRowsFor(row, { recordIncomplete: true }),
+						mappings: mappingRowsFor(row.id, { recordIncomplete: true }),
 					}))
 			// An off trigger without an instance still shows default need mappings.
 			const mappings = otherEnabler
@@ -743,6 +812,27 @@ export async function buildPackageCredentialsView(
 				canEdit: canEditPrimary,
 				mappings,
 				instances,
+				...(primary.kind === 'webhook'
+					? {
+							pendingWebhooks: members.flatMap((member) => {
+								if (!isPendingWebhookSibling(scope, member)) return []
+								const needs = new Set(member.webhookSecretNeedKeys)
+								if (!needs.size) return []
+								return [
+									{
+										endpointId: member.instanceId,
+										instanceLabel: member.instanceLabel ?? null,
+										mappings: mappingRowsFor(
+											scope.pendingWebhookEnablementIds?.get(
+												member.instanceId,
+											) ?? null,
+											{ recordIncomplete: false, pendingWebhook: true },
+										).filter(({ needKey }) => needs.has(needKey)),
+									},
+								]
+							}),
+						}
+					: {}),
 				canAddInstance:
 					canEditPrimary && !emailTopic && merged.instanceId !== null,
 				...(hasApprovedOffEnablement ? { hasApprovedOffEnablement: true } : {}),

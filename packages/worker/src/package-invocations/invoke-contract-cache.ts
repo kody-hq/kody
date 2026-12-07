@@ -41,8 +41,8 @@ export const invokeContractFreshnessCacheLimit = 200
  * Commit-keyed artifact entries are immutable; this TTL and the small limit
  * exist only to bound isolate memory (bundle payloads can be large).
  */
-export const invokeContractArtifactCacheTtlMs = 5 * 60 * 1000
-export const invokeContractArtifactCacheLimit = 20
+const invokeContractArtifactCacheTtlMs = 5 * 60 * 1000
+const invokeContractArtifactCacheLimit = 20
 
 export type CachedInvokeModuleArtifact = {
 	artifact: PublishedBundleArtifact

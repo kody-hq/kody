@@ -477,10 +477,6 @@ const noNonRetryableErrorNameRule = {
 	},
 }
 
-const USER_METER_BUDGET_CHECK_METHODS = new Set([
-	'checkBudgetAndRecord',
-	'assertWithinBudgetAndRecord',
-])
 const USER_METER_BUDGET_CHECK_ALLOWED_FILES = [
 	'packages/worker/src/entitlements/user-meter-client.ts',
 	'packages/worker/src/entitlements/user-meter-client.node.test.ts',
@@ -499,7 +495,7 @@ const userMeterBudgetCheckViaHelperRule = {
 		type: 'problem',
 		docs: {
 			description:
-				'Only checkUserMeterBudgetAndRecord may call the UserMeter budget check RPC methods.',
+				'Only checkUserMeterBudgetAndRecord may call the UserMeter budget check RPC.',
 		},
 		schema: [],
 		messages: {
@@ -510,7 +506,7 @@ const userMeterBudgetCheckViaHelperRule = {
 	createOnce(context) {
 		let allowed = false
 		function check(node, name) {
-			if (allowed || !USER_METER_BUDGET_CHECK_METHODS.has(name)) return
+			if (allowed || name !== 'checkBudgetAndRecord') return
 			context.report({ node, messageId: 'direct', data: { name } })
 		}
 		return {

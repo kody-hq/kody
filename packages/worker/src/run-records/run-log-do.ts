@@ -71,12 +71,15 @@ import type {
 	JobRunObservabilityUpsertInput,
 } from './job-run-observability.ts'
 import {
+	type PackagePublishProjectionScope,
+	type PackagePublishCompetitionScope,
 	type WorkflowProjectionProgress,
 	type WorkflowProjectionRecord,
 	type WorkflowProjectionReserveResult,
 	type WorkflowProjectionSourceType,
 	type WorkflowProjectionUpsertInput,
 	creatingWorkflowProjectionStatus,
+	matchesPackagePublishProjection,
 	parseWorkflowProjectionProgress,
 	parseWorkflowProjectionSourceRevision,
 	publishProvenanceFromIdempotencyKey,
@@ -112,8 +115,10 @@ import {
 	runRecordRetentionEmptyBackoffMinMs,
 	runRecordRetentionMinPassIntervalMs,
 	runRecordRetentionEveryNFinishes,
+	runRecordStaleRunningTtlMsBackground,
 	runRecordStaleRunningTtlMsForSurface,
 	runRecordStaleRunningTtlMsScheduledJob,
+	runRecordStaleRunningTtlMsShortLived,
 	isScheduledJobIdempotencyKey,
 	runSurfaceValues,
 	workflowProjectionRetentionDays,
@@ -138,6 +143,16 @@ const interruptGuard = runState.sql(['running'])
 const maxAgeDeletesPerFinish = 100
 const maxExcessDeletesPerFinish = 100
 const maxStaleRunningReconcilesPerPass = 100
+const shortLivedRunSurfaces = runSurfaceValues.filter(
+	(surface) =>
+		runRecordStaleRunningTtlMsForSurface(surface) ===
+		runRecordStaleRunningTtlMsShortLived,
+)
+const backgroundRunSurfaces = runSurfaceValues.filter(
+	(surface) =>
+		runRecordStaleRunningTtlMsForSurface(surface) ===
+		runRecordStaleRunningTtlMsBackground,
+)
 const maxLedgerAgeDeletesPerPass = 100
 const maxWorkflowProjectionAgeDeletesPerPass = 100
 const maxStaleCreatingDeletesPerPass = 100
@@ -281,8 +296,6 @@ export type RunLogEntryInput = {
 	message: string
 	fieldsJson: string | null
 }
-
-export type { PackageInvocationLedgerStatus } from './package-invocation-state.ts'
 
 /**
  * One keyed package-invocation idempotency row. Same shape as the legacy D1
@@ -2323,10 +2336,10 @@ class RunLogBase extends DurableObject<Env> {
 		// Per-surface cutoffs keep long-lived job/workflow rows from filling the
 		// batch and starving short-lived execute/export rows.
 		const shortLivedCutoff = new Date(
-			nowMs - runRecordStaleRunningTtlMsForSurface('execute'),
+			nowMs - runRecordStaleRunningTtlMsShortLived,
 		).toISOString()
 		const backgroundCutoff = new Date(
-			nowMs - runRecordStaleRunningTtlMsForSurface('webhook'),
+			nowMs - runRecordStaleRunningTtlMsBackground,
 		).toISOString()
 		// Apply each job-key class cutoff in SQL before LIMIT so mid-age
 		// non-scheduled job rows cannot fill the page ahead of lease-stale
@@ -2351,9 +2364,9 @@ class RunLogBase extends DurableObject<Env> {
 			}>(
 				`SELECT id, started_at, surface, idempotency_key, stale_after FROM runs
 			WHERE status = 'running' AND (
-				(surface IN ('execute', 'export', 'subscription', 'app_fetch', 'app_realtime')
+				(surface IN (${shortLivedRunSurfaces.map(() => '?').join(', ')})
 					AND started_at < ?)
-				OR (surface = 'webhook' AND started_at < ?)
+				OR (surface IN (${backgroundRunSurfaces.map(() => '?').join(', ')}) AND started_at < ?)
 				OR (
 					surface = 'job' AND (
 						(idempotency_key LIKE 'scheduled-job:%' AND started_at < ?)
@@ -2368,7 +2381,9 @@ class RunLogBase extends DurableObject<Env> {
 			AND (stale_after IS NULL OR stale_after <= ?)
 			ORDER BY started_at ASC
 			LIMIT ?`,
+				...shortLivedRunSurfaces,
 				shortLivedCutoff,
+				...backgroundRunSurfaces,
 				backgroundCutoff,
 				scheduledJobCutoff,
 				jobCutoff,
@@ -2784,6 +2799,7 @@ class RunLogBase extends DurableObject<Env> {
 			cutoff,
 			maxStaleCreatingDeletesPerPass,
 		)
+		return cutoff
 	}
 
 	private maybeEnforceRetention() {
@@ -4296,6 +4312,46 @@ class RunLogBase extends DurableObject<Env> {
 		return { count: Number(row.count ?? 0) || 0 }
 	}
 
+	private packagePublishProjections(
+		scope: PackagePublishProjectionScope,
+		statuses: ReadonlyArray<string>,
+	): Array<WorkflowProjectionRecord> {
+		return this.sql
+			.exec<Record<string, SqlStorageValue>>(
+				`SELECT * FROM workflow_projections
+				WHERE binding_name = ? AND source_type = 'inline' AND enqueued_commit = ?
+					AND ((package_id = ? AND source_id = ?) OR (package_id IS NULL AND source_id IS NULL))
+					AND status IN (${statuses.map(() => '?').join(', ')})
+				ORDER BY created_at DESC, id DESC`,
+				scope.bindingName,
+				scope.commit,
+				scope.packageId,
+				scope.sourceId,
+				...statuses,
+			)
+			.toArray()
+			.map(mapWorkflowProjectionRow)
+			.filter((row) => matchesPackagePublishProjection(row, scope))
+	}
+
+	async findCompetingPackagePublishes(
+		input: PackagePublishCompetitionScope,
+	): Promise<Array<WorkflowProjectionRecord>> {
+		this.pruneStaleCreatingWorkflowProjections()
+		const current = await this.getWorkflowProjection({ id: input.runId })
+		return this.packagePublishProjections(
+			input,
+			input.completedOnly
+				? ['complete']
+				: [...workflowProjectionActiveStatuses, 'complete'],
+		).filter(
+			(row) =>
+				row.id !== input.runId &&
+				(row.status !== 'complete' ||
+					(current && row.completedAt && row.completedAt >= current.createdAt)),
+		)
+	}
+
 	/**
 	 * Atomically prune stale creating rows, count entitlement-occupying
 	 * projections (active + creating, excluding this id), and insert-only
@@ -4305,9 +4361,10 @@ class RunLogBase extends DurableObject<Env> {
 	 */
 	async reserveWorkflowProjectionSlot(
 		input: WorkflowProjectionUpsertInput,
+		skipActivePackagePublish?: boolean,
 	): Promise<WorkflowProjectionReserveResult> {
 		const now = new Date().toISOString()
-		this.pruneStaleCreatingWorkflowProjections()
+		const creatingCutoff = this.pruneStaleCreatingWorkflowProjections()
 
 		const existing = this.sql
 			.exec<Record<string, SqlStorageValue>>(
@@ -4327,12 +4384,44 @@ class RunLogBase extends DurableObject<Env> {
 			.exec<{ count: number }>(
 				`SELECT COUNT(*) AS count FROM workflow_projections
 				WHERE status IN (${reservationPlaceholders})
+					AND (status != ? OR updated_at >= ?)
 					AND id != ?`,
 				...workflowProjectionReservationStatuses,
+				creatingWorkflowProjectionStatus,
+				creatingCutoff,
 				input.id,
 			)
 			.one()
 		const countBeforeReservation = Number(countRow.count ?? 0) || 0
+		if (
+			skipActivePackagePublish &&
+			input.packageId &&
+			input.sourceId &&
+			input.enqueuedCommit
+		) {
+			const activePublish = this.packagePublishProjections(
+				{
+					bindingName: input.bindingName,
+					packageId: input.packageId,
+					sourceId: input.sourceId,
+					commit: input.enqueuedCommit,
+				},
+				workflowProjectionReservationStatuses,
+			).find(
+				(row) =>
+					row.status !== creatingWorkflowProjectionStatus ||
+					row.updatedAt >= creatingCutoff,
+			)
+			if (activePublish) {
+				return {
+					countBeforeReservation,
+					reserved: false,
+					inserted: false,
+					projection: activePublish,
+					skippedActivePublish: true,
+				}
+			}
+		}
 
 		// Insert-only / creating-refresh: never clobber queued/running/terminal.
 		if (
@@ -6031,7 +6120,11 @@ export type RunLogRpc = DurableObjectPitrRpc & {
 	countActiveWorkflowProjections: () => Promise<{ count: number }>
 	reserveWorkflowProjectionSlot: (
 		input: WorkflowProjectionUpsertInput,
+		skipActivePackagePublish?: boolean,
 	) => Promise<WorkflowProjectionReserveResult>
+	findCompetingPackagePublishes: (
+		input: PackagePublishCompetitionScope,
+	) => Promise<Array<WorkflowProjectionRecord>>
 	deleteWorkflowProjectionIfCreating: (input: {
 		id: string
 	}) => Promise<{ deleted: boolean }>

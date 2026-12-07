@@ -10,7 +10,7 @@
  * delivery code (`dispatch.ts`) only when it does.
  */
 
-export const resourceEventKinds = [
+const resourceEventKinds = [
 	'credential',
 	'package',
 	'job',
@@ -19,10 +19,10 @@ export const resourceEventKinds = [
 	'memory',
 ] as const
 
-export type ResourceEventKind = (typeof resourceEventKinds)[number]
+type ResourceEventKind = (typeof resourceEventKinds)[number]
 
 /** Every topic a resource change event is delivered on. */
-export const resourceEventTopics = [
+const resourceEventTopics = [
 	'credential.created',
 	'credential.updated',
 	'credential.deleted',
@@ -44,22 +44,22 @@ export const resourceEventTopics = [
 	'memory.deleted',
 ] as const
 
-export type ResourceEventTopic = (typeof resourceEventTopics)[number]
+type ResourceEventTopic = (typeof resourceEventTopics)[number]
 
 /**
  * Fields with a fixed set of values. Only these carry before and after
  * values; every other change is sent as a changed field name only.
  */
-export const resourceEventValueFields = [
+const resourceEventValueFields = [
 	'role',
 	'visibility',
 	'enabled',
 	'disabled_reason',
 ] as const
 
-export type ResourceEventValueField = (typeof resourceEventValueFields)[number]
+type ResourceEventValueField = (typeof resourceEventValueFields)[number]
 
-export type ResourceEventValueChange = { before: unknown; after: unknown }
+type ResourceEventValueChange = { before: unknown; after: unknown }
 
 /** Resource change event chains stop after this many hops. */
 export const maxResourceEventDepth = 3

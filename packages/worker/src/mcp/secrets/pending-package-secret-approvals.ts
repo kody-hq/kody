@@ -8,7 +8,7 @@ import { buildSecretPackageBulkApprovalUrlIfNeeded } from './package-approval-ur
 import { findMissingPackageApprovals } from './package-access.ts'
 import type { SecretScope } from './types.ts'
 
-export type PendingPackageSecretApproval = {
+type PendingPackageSecretApproval = {
 	secret_name: string
 	approval_url: string
 }

@@ -11,7 +11,7 @@ import { resolvePackageListIconUrl } from '#universal/identity-icon-urls.ts'
 import type { PackageForkView } from '#universal/package-forks.ts'
 import { routes } from '#universal/routes.ts'
 
-export const packageForksPageLimit = 100
+const packageForksPageLimit = 100
 
 /**
  * Private or hidden forks of a listing this viewer may read. Org membership

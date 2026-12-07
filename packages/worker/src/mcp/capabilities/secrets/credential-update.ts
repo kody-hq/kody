@@ -92,7 +92,7 @@ const outputSchema = z.object({
 			previous_name: z.string(),
 			known_references: z.array(
 				z.object({
-					kind: z.enum(['webhook-verification', 'secret-provider-door']),
+					kind: z.literal('secret-provider-door'),
 					id: z.string(),
 					package_id: z.string(),
 					label: z.string(),

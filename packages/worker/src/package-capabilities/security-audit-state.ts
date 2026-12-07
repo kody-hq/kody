@@ -28,7 +28,7 @@ async function lookupRecorderUsername(db: D1Database, personId: string) {
 }
 
 /** Grades and every metadata field, no summary or recorder. */
-export function toPackageSecurityAuditDetailView(
+function toPackageSecurityAuditDetailView(
 	audit: PackageSecurityAuditRecord,
 ): PackageSecurityAuditDetailView {
 	return {
@@ -86,7 +86,7 @@ export async function loadCurrentPackageSecurityAudit(
  * Public view: verdict, rubric version, and grades with commit, model,
  * harness, source coverage, and recorded date.
  */
-export function toPublicPackageSecurityAuditView(
+function toPublicPackageSecurityAuditView(
 	audit: PackageSecurityAuditRecord,
 ): PackageSecurityAuditView {
 	return {

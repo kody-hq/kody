@@ -24,6 +24,13 @@ test('rejects wrong trees, changed deployable files, and missing Worker entries'
 			await writeFile(file, 'export default {}')
 		}
 		await recordReleaseBundles(root, 'tested-tree')
+		await writeFile(
+			path.join(
+				root,
+				'origin/server/release.kody-pr-42-rehearsal-gate.wrangler.json',
+			),
+			'{}',
+		)
 		await expect(
 			readReleaseBundles(root, 'tested-tree'),
 		).resolves.toMatchObject({

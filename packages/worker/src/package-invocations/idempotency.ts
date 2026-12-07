@@ -13,7 +13,7 @@ export type ResolvableInvocationRecord = {
 	storedResponse: PackageInvocationStoredResponse | null
 }
 
-export function markStoredResponseAsReplayed(
+function markStoredResponseAsReplayed(
 	response: PackageInvocationStoredResponse,
 ) {
 	const body = structuredClone(response.body)

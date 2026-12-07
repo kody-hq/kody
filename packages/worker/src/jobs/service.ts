@@ -1,3 +1,4 @@
+import { reportedCallerModulesForArtifact } from '#worker/package-runtime/module-graph-artifacts.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { ContextRunDeferral } from '#worker/execution-contexts/automation-execution.ts'
 import {
@@ -471,6 +472,7 @@ async function executePublishedJobArtifact(input: {
 		{
 			mainModule: input.artifact.mainModule,
 			modules: input.artifact.modules,
+			reportedCallerModules: reportedCallerModulesForArtifact(input.artifact),
 			dependencies: input.artifact.dependencies,
 			...(input.artifact.packageBindingRewrite === undefined
 				? {}

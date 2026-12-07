@@ -73,7 +73,7 @@ export const secretHeaders = {
 	},
 }
 
-export const EXECUTE_HELPER_CAPABILITY_NAMES = [
+const EXECUTE_HELPER_CAPABILITY_NAMES = [
 	INTEGRATION_RUNTIME_CONFIG_TOOL_NAME,
 	'integrationTokenRefresh',
 ] as const

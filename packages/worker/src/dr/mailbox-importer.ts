@@ -48,7 +48,7 @@ import {
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
 
-export const mailboxImportRunTimeBudgetMs = 20_000
+const mailboxImportRunTimeBudgetMs = 20_000
 export const mailboxImportReplaceConfirmation =
 	'PURGE NON-EMPTY TARGET MAILBOXES'
 export const mailboxImportDrillOwnerPrefix = '__mailbox-drill__:'
@@ -83,7 +83,7 @@ type MailboxImportCursor = {
 	ownersReplaced: number
 }
 
-export type MailboxImportOwnerResult = {
+type MailboxImportOwnerResult = {
 	sourceOwnerId: string
 	targetOwnerId: string
 	expected: MailboxCountResult

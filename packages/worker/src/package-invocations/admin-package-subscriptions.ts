@@ -27,7 +27,6 @@ import {
 export {
 	readPreExecutionPackageInvocationInfrastructureCode,
 	readRetryablePackageInvocationInfrastructureCode,
-	mapSettledInChunks,
 }
 
 export type LoadedPackageSubscription = {

@@ -13,6 +13,15 @@ import { sessionRequestLineage } from '#worker/test-support/request-context.ts'
 import type * as PackageInvocationsService from '#worker/package-invocations/service.ts'
 import type * as RunKodyRegistry from '#mcp/run-kody-registry.ts'
 import type * as RunRecordsServiceModule from '#worker/run-records/service.ts'
+import type * as ReconciledPushPublishModule from '#worker/jobs/reconciled-push-publish.ts'
+import {
+	reconcileSourceId,
+	reconciledPushPublishWorkflowCode,
+	reconciledPushPublishWorkflowName,
+} from '#worker/jobs/reconciled-push-publish.constants.ts'
+import { publishedCommitMovedDuringPublishMessage } from '#worker/repo/publish-concurrency-caller-error.ts'
+import { packageRunResultKey } from '#worker/repo/package-run-staging-keys.ts'
+import { updateEntitySource } from '#worker/repo/entity-sources.ts'
 import { isEntitlementLimitError } from '#worker/entitlements/errors.ts'
 import { planLimits } from '#universal/plans.ts'
 import { activeWorkflowStatusValues } from '#worker/package-runtime/workflow-statuses.ts'
@@ -62,6 +71,7 @@ vi.mock('#worker/identity/background-mcp-user.ts', () => ({
 }))
 
 vi.mock('#worker/run-records/service.ts', () => ({
+	findCompetingPackagePublishes: overlapMocks.findCompeting,
 	beginRunRecord: (
 		...args: Parameters<typeof RunRecordsServiceModule.beginRunRecord>
 	) => runRecordMocks.beginRunRecord(...args),
@@ -146,6 +156,18 @@ vi.mock('#worker/run-records/service.ts', () => ({
 		),
 }))
 
+const overlapMocks = vi.hoisted(() => ({
+	findCompeting:
+		vi.fn<typeof RunRecordsServiceModule.findCompetingPackagePublishes>(),
+	publishReconciled:
+		vi.fn<typeof ReconciledPushPublishModule.publishReconciledPush>(),
+}))
+
+vi.mock('#worker/jobs/reconciled-push-publish.ts', async (original) => ({
+	...(await original<typeof ReconciledPushPublishModule>()),
+	publishReconciledPush: overlapMocks.publishReconciled,
+}))
+
 const inlineCode =
 	'export default async function main() { return { ok: true } }'
 const packageBody = {
@@ -163,6 +185,10 @@ function createWorkflowEnv(
 		APP_BASE_URL: 'https://app.example.com',
 		RUN_LOG: {} as DurableObjectNamespace,
 		REPO_SESSION_BLOBS: {
+			async get(key: string) {
+				const stored = storedRunResults.get(key)
+				return stored === undefined ? null : { json: () => JSON.parse(stored) }
+			},
 			async put(key: string, value: string) {
 				storedRunResults.set(key, value)
 			},
@@ -1244,6 +1270,315 @@ test('listWorkflowRunPageForUser pages past one page with next_cursor', async ()
 		expect(pages).toBe(3)
 	}
 })
+
+test('reconcile refreshes a stopped manual publish before reserving the same commit', async () => {
+	runRecordMocks.resetProjections()
+	const binding = createWorkflowBinding({
+		existing: { id: 'dynwf-manual-stopped', status: 'terminated' },
+	})
+	const env = createWorkflowEnv(binding)
+	const userId = ownerIdFromStored('user-1')
+	const manualId = 'dynwf-manual-stopped'
+	const runAt = '2026-05-08T19:30:00.000Z'
+	await runRecordMocks.upsertWorkflowProjection({
+		env,
+		userId,
+		projection: {
+			...syntheticPublishContext,
+			id: manualId,
+			bindingName: dynamicCallableWorkflowsBindingName,
+			sourceType: 'inline',
+			workflowName: 'packagePublishExternalPush',
+			enqueuedCommit: syntheticPublishCommit,
+			status: 'running',
+			idempotencyKey: 'manual-key',
+			runAt,
+		},
+	})
+	const projection = findRun(manualId)
+	if (!projection) throw new Error('Expected manual publish projection.')
+	const skipped = {
+		reserved: false,
+		inserted: false,
+		countBeforeReservation: 1,
+		projection,
+		skippedActivePublish: true,
+	}
+	runRecordMocks.reserveWorkflowProjectionSlot.mockResolvedValueOnce(skipped)
+	binding.get.mockRejectedValueOnce(
+		new Error('workflow instance does not exist'),
+	)
+	const created = await createDynamicCallableWorkflow({
+		env,
+		userId,
+		packageContext: syntheticPublishContext,
+		enqueuedCommit: syntheticPublishCommit,
+		lineage: {
+			actor: null,
+			attribution: {
+				kind: 'automation',
+				source: 'event',
+				sourceId: reconcileSourceId,
+			},
+			credential: {
+				kind: 'platform-event',
+				id: reconcileSourceId,
+				orgId: userId,
+				scopes: null,
+			},
+			membership: null,
+		},
+		body: {
+			workflowName: reconciledPushPublishWorkflowName,
+			code: reconciledPushPublishWorkflowCode,
+			idempotencyKey: 'reconcile-stale-publish',
+		},
+	})
+	expect(findRun(manualId)?.status).toBe('terminated')
+	expect(binding.create).toHaveBeenCalledTimes(1)
+	expect(created.id).not.toBe(manualId)
+	expect(created.skippedActivePublish).toBeUndefined()
+})
+
+test.each([
+	'manual',
+	'reconcile',
+	'lookup failed',
+	'different commit',
+] as const)(
+	'publish overlap classifies the %s case using the available winner evidence',
+	async (loser) => {
+		runRecordMocks.resetProjections()
+		overlapMocks.findCompeting.mockClear()
+		const binding = createStatefulWorkflowBinding()
+		const reconcileLoses = loser === 'reconcile'
+		const publishedCommit =
+			loser === 'manual'
+				? syntheticPublishCommit
+				: loser === 'different commit'
+					? 'commit-newer'
+					: 'commit-old'
+		const userEmail = 'overlap-owner@example.com'
+		const userId = ownerIdFromStored(testStableUserIdFromEmail(userEmail))
+		const env = createWorkflowEnv(
+			binding,
+			createWorkflowRunsDatabase({
+				users: [{ email: userEmail, plan: 'pro', stable_user_id: userId }],
+				savedPackage: {
+					id: syntheticPublishContext.packageId,
+					user_id: userId,
+					kody_id: syntheticPublishContext.kodyId,
+					source_id: syntheticPublishContext.sourceId,
+				},
+				publishedCommit: 'commit-old',
+			}),
+		)
+		const publishScope = {
+			env,
+			userId,
+			userEmail,
+			packageContext: syntheticPublishContext,
+			enqueuedCommit: syntheticPublishCommit,
+		}
+		const manual = await createDynamicCallableWorkflow({
+			...publishScope,
+			lineage: sessionRequestLineage(userId),
+			body: {
+				workflowName: 'packagePublishExternalPush',
+				idempotencyKey: 'manual-overlap',
+				code: durablePublishWorkflowCode,
+			},
+		})
+		const reconcile = await createDynamicCallableWorkflow({
+			...publishScope,
+			lineage: {
+				actor: null,
+				attribution: {
+					kind: 'automation',
+					source: 'event',
+					sourceId: reconcileSourceId,
+				},
+				credential: {
+					kind: 'platform-event',
+					id: reconcileSourceId,
+					orgId: userId,
+					scopes: null,
+				},
+				membership: null,
+			},
+			body: {
+				workflowName: reconciledPushPublishWorkflowName,
+				code: reconciledPushPublishWorkflowCode,
+				idempotencyKey: 'reconcile-overlap',
+				params: {
+					source_id: syntheticPublishContext.sourceId,
+					package_id: syntheticPublishContext.packageId,
+					commit: syntheticPublishCommit,
+					base_url: 'https://app.example.com',
+					pusher: null,
+				},
+			},
+		})
+		const workflow = new DynamicCallableWorkflowBase(
+			{} as ExecutionContext,
+			env,
+		)
+		const run = (id: string) =>
+			workflow.run(queuedPayload(binding, id), createInlineStep())
+		const movePublishedCommit = () =>
+			updateEntitySource(env.APP_DB, {
+				id: syntheticPublishContext.sourceId,
+				userId,
+				publishedCommit,
+			})
+		if (loser === 'manual') {
+			await expect(
+				getPackageRunForUser({ env, userId, id: reconcile.id }),
+			).resolves.toMatchObject({ status: 'queued' })
+			overlapMocks.publishReconciled.mockResolvedValueOnce({
+				status: 'published',
+				commit: syntheticPublishCommit,
+			})
+		}
+		if (reconcileLoses) {
+			overlapMocks.publishReconciled.mockResolvedValueOnce({
+				status: 'superseded',
+				commit: syntheticPublishCommit,
+				message: publishedCommitMovedDuringPublishMessage,
+			})
+		} else {
+			invocationMocks.runModuleWithRegistry.mockResolvedValueOnce({
+				result: null,
+				error: `Failed while checking and recording the source commit: ${publishedCommitMovedDuringPublishMessage}`,
+			})
+		}
+		const losingId = reconcileLoses ? reconcile.id : manual.id
+		const winningId = reconcileLoses ? manual.id : reconcile.id
+		const findOverlapRun = (id: string) =>
+			runRecordMocks.listForUser(userId).find((row) => row.id === id)
+		expect(findOverlapRun(reconcile.id)).toMatchObject({
+			...syntheticPublishContext,
+			enqueuedCommit: syntheticPublishCommit,
+		})
+		const candidate = findOverlapRun(winningId)
+		if (!candidate) throw new Error('Expected competing publish projection.')
+		if (loser === 'lookup failed' || loser === 'different commit') {
+			if (loser === 'lookup failed') {
+				overlapMocks.findCompeting.mockRejectedValueOnce(
+					new Error('RunLog unavailable'),
+				)
+			} else {
+				const newerId = 'dynwf-newer'
+				storedRunResults.set(
+					packageRunResultKey(userId, newerId),
+					JSON.stringify({
+						kind: 'packagePublishExternalPush',
+						result: { status: 'published', published_commit: publishedCommit },
+					}),
+				)
+				overlapMocks.findCompeting
+					.mockImplementationOnce(async () => {
+						await movePublishedCommit()
+						return [candidate]
+					})
+					.mockResolvedValueOnce([
+						{
+							...candidate,
+							id: newerId,
+							status: 'complete',
+							workflowName: 'packagePublishExternalPush',
+							enqueuedCommit: publishedCommit,
+						},
+					])
+			}
+			await expect(run(losingId)).rejects.toBeInstanceOf(NonRetryableError)
+			expect(findOverlapRun(losingId)).toMatchObject({
+				status: 'errored',
+				lastError: expect.stringContaining(
+					'The published commit moved while this publish was running.',
+				),
+				retryHint: null,
+			})
+			expect(findOverlapRun(losingId)?.lastError).not.toContain(
+				'Retry the publish',
+			)
+			expect(runRecordMocks.finishRunRecord).toHaveBeenLastCalledWith(
+				expect.objectContaining({
+					status: 'error',
+					skipErrorSubscriptions: false,
+				}),
+			)
+			if (loser === 'different commit') {
+				expect(overlapMocks.findCompeting).toHaveBeenNthCalledWith(
+					2,
+					expect.objectContaining({
+						scope: expect.objectContaining({
+							commit: publishedCommit,
+							completedOnly: true,
+						}),
+					}),
+				)
+			}
+			return
+		}
+		if (loser === 'manual') {
+			overlapMocks.findCompeting.mockImplementationOnce(async () => {
+				await movePublishedCommit()
+				await run(reconcile.id)
+				const completed = findOverlapRun(reconcile.id)
+				if (!completed)
+					throw new Error('Expected completed reconcile projection.')
+				return [completed]
+			})
+		} else {
+			overlapMocks.findCompeting
+				.mockResolvedValueOnce([candidate])
+				.mockResolvedValueOnce([])
+		}
+		const expected = {
+			status: 'deduped',
+			commit: syntheticPublishCommit,
+			winning_workflow_id: winningId,
+			message: `Publish of commit ${syntheticPublishCommit} is handled by workflow ${winningId}.`,
+		}
+		await expect(run(losingId)).resolves.toEqual(expected)
+		expect(findOverlapRun(losingId)).toMatchObject({
+			status: 'complete',
+			lastError: null,
+			retryHint: null,
+		})
+		expect(overlapMocks.findCompeting).toHaveBeenNthCalledWith(
+			1,
+			expect.objectContaining({
+				userId,
+				scope: {
+					bindingName: dynamicCallableWorkflowsBindingName,
+					packageId: syntheticPublishContext.packageId,
+					sourceId: syntheticPublishContext.sourceId,
+					commit: syntheticPublishCommit,
+					runId: losingId,
+				},
+			}),
+		)
+		if (loser === 'manual') {
+			await expect(
+				getPackageRunForUser({ env, userId, id: reconcile.id }),
+			).resolves.toMatchObject({ status: 'complete', lastError: null })
+			await expect(
+				getPackageRunForUser({
+					env,
+					userId: ownerIdFromStored('user-1'),
+					id: reconcile.id,
+				}),
+			).resolves.toBeNull()
+			expect(
+				JSON.parse(
+					storedRunResults.get(packageRunResultKey(userId, losingId))!,
+				),
+			).toMatchObject({ kind: 'packagePublishExternalPush', result: expected })
+		}
+	},
+)
 
 test('a durable publish run keeps a compact result and records its published commit', async () => {
 	runRecordMocks.resetProjections()

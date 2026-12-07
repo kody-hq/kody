@@ -17,7 +17,7 @@ export const incidentEmailUnsuppressed = `NOT EXISTS (
 const dayMs = 86_400_000
 const evidenceLimit = 5_000
 const analyticsWindowMs = 90 * dayMs
-export type EvidenceSource =
+type EvidenceSource =
 	| 'failedPackageRuns'
 	| 'executeErrors'
 	| 'tokenAuthFailures'

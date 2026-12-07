@@ -38,13 +38,11 @@ import {
 	andLiveDeletedAtSql,
 	liveDeletedAtSql,
 } from '#worker/soft-delete/live-sql.ts'
-export const adminInsightsSignupWeeks = 12
-export const adminInsightsUsageMonths = 12
-export const adminInsightsActivityDays = 28
+const adminInsightsSignupWeeks = 12
+const adminInsightsUsageMonths = 12
+const adminInsightsActivityDays = 28
 
 export {
-	adminInsightsRunLogConcurrency,
-	foldRunLogSnapshots,
 	hoursFromVerifiedToActivation,
 	medianOf,
 } from '#worker/admin/insights-runlog-snapshot.ts'
@@ -288,9 +286,7 @@ async function queryAdminInsights(
 	}
 }
 
-export function resolveEmailEventsDataset(env: {
-	SENTRY_ENVIRONMENT?: string
-}) {
+function resolveEmailEventsDataset(env: { SENTRY_ENVIRONMENT?: string }) {
 	return env.SENTRY_ENVIRONMENT === 'preview'
 		? 'kody_email_events_preview'
 		: 'kody_email_events'

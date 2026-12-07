@@ -85,9 +85,9 @@ Contract: `packages/shared/src/backup-staging.ts`.
      `D1_PACED_SOURCES` and the day's signed `d1Paced` list
      ([settings](../environment-variables.md#backup-control-plane-dr-account-worker)).
    - **Gates:** the seal cron needs `ENABLE_PRODUCTION_D1_BACKUPS` and
-     `BACKUP_BENCHMARK_APPROVED` exactly `"true"`; the walk needs
-     `DR_D1_PACED_BACKUP_ENABLED` `"true"` plus DR S3 credentials. Production
-     `kody-jobs` UUID resolves by name (`tools/ci/jobs-worker-resources.ts`,
+     `BACKUP_BENCHMARK_APPROVED` exactly `"true"`; the walk needs the DR S3
+     credentials and a non-empty `DR_D1_PACED_SOURCES`. Production `kody-jobs`
+     UUID resolves by name (`tools/ci/jobs-worker-resources.ts`,
      `jobs_d1_database_id`). `DR_D1_PACED_SOURCES` commits APP_DB + AUDIT_DB +
      JOBS_DB; deploy expands live UUIDs.
    - **Walk** (`dr/d1-paced-backup.ts`): page-by-page in the nightly window into

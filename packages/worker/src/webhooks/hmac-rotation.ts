@@ -205,7 +205,6 @@ export async function reconcileWebhookHmacVerificationRotation(input: {
 	secretName: string
 	credentialId?: string | null
 	declaredPlaintext: string
-	snapshotSource: 'legacy' | 'mapped'
 	now?: Date | string
 }): Promise<WebhookEndpointRecord> {
 	const now = input.now ?? new Date()
@@ -241,32 +240,22 @@ export async function reconcileWebhookHmacVerificationRotation(input: {
 	const trackedName = endpoint.hmacSecretName?.trim() ?? ''
 	const trackedId = endpoint.hmacCredentialId ?? null
 	const credentialId = input.credentialId ?? null
-	const { snapshotSource } = input
 	const identity = {
 		hmacSecretName: secretName,
 		hmacCredentialId: credentialId,
 	}
-	const legacyHmacPin =
-		snapshotSource === 'mapped'
-			? (endpoint.legacyHmacPin ?? {
-					name: trackedName || null,
-					credentialId: trackedId,
-				})
-			: null
 	if (!trackedName) {
 		const saved = await setWebhookEndpointHmacVerificationState({
 			db: input.env.APP_DB,
 			userId: endpoint.userId,
 			endpointId: endpoint.id,
 			...identity,
-			snapshotSource,
 			hmacVerificationSecretEncrypted: nextSnapshot,
 		})
 		return (
 			saved ?? {
 				...endpoint,
 				...identity,
-				legacyHmacPin,
 				hmacVerificationSecretEncrypted: nextSnapshot,
 			}
 		)
@@ -299,22 +288,19 @@ export async function reconcileWebhookHmacVerificationRotation(input: {
 		if (
 			!endpoint.hmacVerificationSecretEncrypted ||
 			trackedId !== credentialId ||
-			trackedName !== secretName ||
-			Boolean(endpoint.legacyHmacPin) !== Boolean(legacyHmacPin)
+			trackedName !== secretName
 		) {
 			const saved = await setWebhookEndpointHmacVerificationState({
 				db: input.env.APP_DB,
 				userId: endpoint.userId,
 				endpointId: endpoint.id,
 				...identity,
-				snapshotSource,
 				hmacVerificationSecretEncrypted: nextSnapshot,
 			})
 			return (
 				saved ?? {
 					...endpoint,
 					...identity,
-					legacyHmacPin,
 					hmacVerificationSecretEncrypted: nextSnapshot,
 				}
 			)
@@ -338,14 +324,12 @@ export async function reconcileWebhookHmacVerificationRotation(input: {
 			userId: endpoint.userId,
 			endpointId: endpoint.id,
 			...identity,
-			snapshotSource,
 			hmacVerificationSecretEncrypted: nextSnapshot,
 		})
 		return (
 			saved ?? {
 				...endpoint,
 				...identity,
-				legacyHmacPin,
 				hmacVerificationSecretEncrypted: nextSnapshot,
 			}
 		)
@@ -356,7 +340,6 @@ export async function reconcileWebhookHmacVerificationRotation(input: {
 		userId: endpoint.userId,
 		endpointId: endpoint.id,
 		...identity,
-		snapshotSource,
 		hmacVerificationSecretEncrypted: nextSnapshot,
 		previousHmacSecretName: trackedName,
 		previousHmacCredentialId: trackedId,
@@ -367,7 +350,6 @@ export async function reconcileWebhookHmacVerificationRotation(input: {
 		saved ?? {
 			...endpoint,
 			...identity,
-			legacyHmacPin,
 			hmacVerificationSecretEncrypted: nextSnapshot,
 			previousHmacSecretName: trackedName,
 			previousHmacCredentialId: trackedId,

@@ -47,7 +47,7 @@ export type RepoSubscriptionEntity = {
 	kody_id: string | null
 }
 
-export type RepoPushedSubscriptionEnvelope = {
+type RepoPushedSubscriptionEnvelope = {
 	event: typeof repoPushedTopic
 	repo: RepoSubscriptionEntity
 	push: {
@@ -73,7 +73,7 @@ export type RepoPushedSubscriptionEnvelope = {
 	}
 }
 
-export type RepoLifecycleSubscriptionEnvelope = {
+type RepoLifecycleSubscriptionEnvelope = {
 	event: typeof repoCreatedTopic | typeof repoDeletedTopic
 	repo: RepoSubscriptionEntity
 	artifacts: {

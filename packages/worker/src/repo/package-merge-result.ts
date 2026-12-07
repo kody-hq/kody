@@ -1,6 +1,6 @@
 import type { CredentialNeedChange } from '#worker/credentials/credential-needs-approval.ts'
 
-export type PackageMergeCheckSummary = {
+type PackageMergeCheckSummary = {
 	run_id: string
 	failed_checks: ReadonlyArray<{ kind: string; message: string }>
 	manifest_name: string | null

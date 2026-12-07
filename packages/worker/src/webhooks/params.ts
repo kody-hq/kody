@@ -13,9 +13,7 @@ export function parseWebhookJsonBody(text: string): unknown | null {
 	}
 }
 
-export function isWebhookJsonObject(
-	value: unknown,
-): value is Record<string, unknown> {
+function isWebhookJsonObject(value: unknown): value is Record<string, unknown> {
 	return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 

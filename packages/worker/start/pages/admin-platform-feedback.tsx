@@ -2,6 +2,7 @@
 import { Button } from '../components/button.tsx'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
 import { css } from '@emotion/react'
+import { renderEmailMarkdown } from '@kody-internal/shared/email/markdown.ts'
 import { useRouter } from '@tanstack/react-router'
 import { formatTimestamp } from '../components/local-timestamp.tsx'
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
@@ -53,6 +54,13 @@ const untrustedTextCss = css({
 	overflowWrap: 'anywhere',
 	fontFamily: 'inherit',
 })
+const feedbackMarkdownCss = css({
+	minWidth: 0,
+	overflowWrap: 'anywhere',
+	'& .kody-text': { color: `${colors.text} !important` },
+	'& .kody-link': { color: `${colors.primaryText} !important` },
+	'& > :last-child': { marginBottom: '0 !important' },
+})
 function readFilterState(href: string): FeedbackFilterState {
 	const url = new URL(href, 'http://localhost')
 	return {
@@ -99,6 +107,14 @@ function buildHrefWithUpdatedFilters(
 function feedbackTitle(feedback: AdminPlatformFeedbackListItem) {
 	return `${feedback.category}: ${feedback.summary_untrusted}`
 }
+function renderFeedbackDetailsMarkdown(details: string) {
+	try {
+		return renderEmailMarkdown(details).html
+	} catch {
+		return ''
+	}
+}
+
 export function AdminPlatformFeedbackPage({
 	payload: data,
 	currentHref,
@@ -113,6 +129,9 @@ export function AdminPlatformFeedbackPage({
 	const replaceLocation = (href: string) =>
 		void router.navigate({ href, replace: true, resetScroll: false })
 	const selectedFeedback = data.selectedFeedback
+	const detailsHtml = selectedFeedback
+		? renderFeedbackDetailsMarkdown(selectedFeedback.details_untrusted)
+		: ''
 	const selectedFeedbackId = readSelectedFeedbackId(currentHref)
 	const filters = readFilterState(currentHref)
 	const totalPages = data
@@ -376,9 +395,16 @@ export function AdminPlatformFeedbackPage({
 								</section>
 								<section css={cardCss}>
 									<strong>Details (untrusted)</strong>
-									<pre css={untrustedTextCss}>
-										{selectedFeedback.details_untrusted}
-									</pre>
+									{detailsHtml ? (
+										<div
+											css={feedbackMarkdownCss}
+											dangerouslySetInnerHTML={{ __html: detailsHtml }}
+										/>
+									) : (
+										<pre css={untrustedTextCss}>
+											{selectedFeedback.details_untrusted}
+										</pre>
+									)}
 								</section>
 								<section css={cardCss}>
 									<strong>Admin note</strong>

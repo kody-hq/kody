@@ -525,6 +525,66 @@ test('loadOpenApiOperations keeps the parsed route map on disk by content hash a
 	}
 })
 
+test('loadOpenApiOperations falls back to the persisted route map when the API is down and fails on a cold cache', async () => {
+	const previousCacheDir = process.env.KODY_CACHE_DIR
+	process.env.KODY_CACHE_DIR = mkdtempSync(join(tmpdir(), 'kody-openapi-down-'))
+	const apiUrl = 'https://api.openapi-down.test'
+	let mode: 'up' | 'unreachable' | 'error' = 'unreachable'
+	const fetchFn = (async () => {
+		if (mode === 'unreachable') throw new TypeError('fetch failed')
+		if (mode === 'error') return new Response('down', { status: 503 })
+		return new Response(
+			JSON.stringify({
+				paths: { '/v1/account/usage': { get: { operationId: 'usageGet' } } },
+			}),
+			{ status: 200, headers: { etag: '"hash-a"' } },
+		)
+	}) as typeof fetch
+	const notices: Array<string> = []
+	const load = async () => {
+		clearOpenApiRouteCache()
+		const operations = await loadOpenApiOperations({
+			apiUrl,
+			fetchFn,
+			notice: (text) => notices.push(text),
+		})
+		return operations.get('usageGet')?.pathTemplate
+	}
+	try {
+		await assert.rejects(load(), (error: unknown) => {
+			assert.ok(error instanceof OpenApiError)
+			assert.match(error.message, /Could not load OpenAPI/)
+			return true
+		})
+		mode = 'up'
+		assert.equal(await load(), '/v1/account/usage')
+		assert.deepEqual(notices, [])
+		mode = 'unreachable'
+		assert.equal(await load(), '/v1/account/usage')
+		mode = 'error'
+		assert.equal(await load(), '/v1/account/usage')
+		assert.equal(notices.length, 2)
+		assert.match(
+			notices[0] ?? '',
+			/\(unreachable\).*Newer API routes may be missing/,
+		)
+		assert.match(notices[1] ?? '', /\(HTTP 503\)/)
+		clearOpenApiRouteCache()
+		await assert.rejects(
+			loadOpenApiOperations({
+				apiUrl: `${apiUrl}/other-base`,
+				fetchFn,
+				notice: () => {},
+			}),
+			OpenApiError,
+		)
+	} finally {
+		clearOpenApiRouteCache()
+		if (previousCacheDir === undefined) delete process.env.KODY_CACHE_DIR
+		else process.env.KODY_CACHE_DIR = previousCacheDir
+	}
+})
+
 test('openApiRequest keeps the status, error code, reason and request id of a server failure', async () => {
 	const events: Array<OpenApiHttpDebugEvent> = []
 	const fetchFn = (async () =>

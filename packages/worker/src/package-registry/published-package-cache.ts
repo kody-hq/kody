@@ -6,8 +6,8 @@ type PublishedPackageCacheSource = {
 	source_root: string
 }
 
-export const publishedPackageCacheLimit = 50
-export const publishedPackageCacheTtlMs = 5 * 60 * 1000
+const publishedPackageCacheLimit = 50
+const publishedPackageCacheTtlMs = 5 * 60 * 1000
 
 export function createPublishedPackageCacheKey(input: {
 	userId: string
@@ -55,7 +55,7 @@ type PromiseLruCacheEntry<T> = {
  * byte lengths, walked through plain objects and arrays. Class instances
  * (bindings, stubs) and functions are skipped; they are not ours to size.
  */
-export function estimateRetainedBytes(value: unknown): number {
+function estimateRetainedBytes(value: unknown): number {
 	const seen = new Set<object>()
 	const stack: Array<unknown> = [value]
 	let bytes = 0
@@ -158,7 +158,7 @@ export class RetainedByteBudget {
  * and published artifacts. A Workers isolate has 128 MiB for everything; this
  * keeps reuse for hot packages while leaving most of it to live requests.
  */
-export const packageArtifactCacheMaxBytes = 24 * 1024 * 1024
+const packageArtifactCacheMaxBytes = 24 * 1024 * 1024
 export const packageArtifactCacheBudget = new RetainedByteBudget(
 	packageArtifactCacheMaxBytes,
 )

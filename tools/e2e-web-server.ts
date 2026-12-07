@@ -9,7 +9,8 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { isRetryableD1LockMessage } from '@kody-internal/shared/d1-retry.ts'
 import { startCloudflareMock } from '#worker/test-support/cloudflare-mock-server.ts'
 import {
-	disposableE2ePersistPath,
+	defaultE2eWebServerPort,
+	e2ePersistPathForPort,
 	resetDisposableE2ePersist,
 } from './check-stale-local-migrations.ts'
 import {
@@ -17,7 +18,7 @@ import {
 	writeE2eCloudflareMockState,
 } from './e2e-cloudflare-mock-state.ts'
 import { startMockArtifactsGitServer } from './mock-artifacts-git-server.ts'
-import { isExecutedDirectly, resolveNpmCommand } from './node-runtime.ts'
+import { isExecutedDirectly } from './node-runtime.ts'
 import { describeChildExit } from './apply-local-app-migrations.ts'
 import { spawnChildProcess, stopChildProcessTree } from './dev-process-utils.ts'
 import { workerOriginForPort } from './dev-server.ts'
@@ -27,8 +28,7 @@ import {
 	type ProcessIdentity,
 } from './ensure-dev.ts'
 
-/** Same default as `playwright.config.ts` when `--port` is omitted. */
-export const defaultE2eWebServerPort = '3847'
+export { defaultE2eWebServerPort }
 
 export function resolveE2eWebServerPort(args: ReadonlyArray<string>) {
 	// Vite keeps the last `--port`, in either form.
@@ -185,13 +185,17 @@ function runSetup(command: string, args: Array<string>) {
 	if (status !== 0) process.exit(status)
 }
 
-function runMigrateE2e(): E2eMigrateRunResult {
-	const result = spawnSync(resolveNpmCommand(), ['run', 'migrate:e2e'], {
-		encoding: 'utf8',
-		env: process.env,
-		// Captured for SQLITE_BUSY retry detection; migration tables run past 16 MiB.
-		maxBuffer: 256 * 1024 * 1024,
-	})
+function runMigrateE2e(persistTo: string): E2eMigrateRunResult {
+	const result = spawnSync(
+		process.execPath,
+		['tools/apply-local-app-migrations.ts', '--persist-to', persistTo],
+		{
+			encoding: 'utf8',
+			env: process.env,
+			// Captured for SQLITE_BUSY retry detection; migration tables run past 16 MiB.
+			maxBuffer: 256 * 1024 * 1024,
+		},
+	)
 	if (result.stdout) process.stdout.write(result.stdout)
 	if (result.stderr) process.stderr.write(result.stderr)
 	if (result.status !== 0) {
@@ -210,9 +214,8 @@ async function startE2eWebServer() {
 	if (staleOrigin) {
 		throw new Error(staleOrigin)
 	}
-	const portInUse = await findE2eWebServerPortInUseMessage(
-		Number(resolveE2eWebServerPort(process.argv.slice(2))),
-	)
+	const port = resolveE2eWebServerPort(process.argv.slice(2))
+	const portInUse = await findE2eWebServerPortInUseMessage(Number(port))
 	if (portInUse) {
 		throw new Error(portInUse)
 	}
@@ -224,11 +227,14 @@ async function startE2eWebServer() {
 	process.env.CLOUDFLARE_ENV = 'test'
 	process.env.SENTRY_DSN = ''
 	process.env.SENTRY_ENVIRONMENT = 'test'
+	// The mock state file and spec helpers derive the persist dir from it.
+	process.env.PLAYWRIGHT_PORT = port
+	const persistTo = e2ePersistPathForPort(port)
 
 	runSetup(process.execPath, ['tools/prepare-e2e-env.ts'])
 	const migrate = runE2eMigrateWithLockRetry({
-		run: runMigrateE2e,
-		resetPersist: () => resetDisposableE2ePersist(disposableE2ePersistPath),
+		run: () => runMigrateE2e(persistTo),
+		resetPersist: () => resetDisposableE2ePersist(persistTo),
 		log: (message) => console.error(message),
 	})
 	if ((migrate.status ?? 1) !== 0) {
@@ -287,7 +293,7 @@ async function startE2eWebServer() {
 		// in the separate Worker unit-test fixtures or sending external mail.
 		USER_EMAIL_DOMAIN: 'inbox.localhost',
 		SYSTEM_EMAIL_DOMAIN: 'localhost',
-		WRANGLER_PERSIST_TO: '.wrangler/state/e2e',
+		WRANGLER_PERSIST_TO: persistTo,
 		X_LOCAL_EXPLORER: 'false',
 		KODY_E2E_WEB_SERVER: '1',
 		// Select wrangler env=test (loads .dev.vars.test, not .env) even when

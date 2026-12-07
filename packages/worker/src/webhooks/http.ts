@@ -112,7 +112,7 @@ function decodePathComponent(value: string) {
  * previous) URL secret matches the ingress path. Name alone is not identity
  * when several URLs share that name.
  */
-export async function resolveWebhookEndpointForIngress(input: {
+async function resolveWebhookEndpointForIngress(input: {
 	db: D1Database
 	userId: string
 	packageId: string
@@ -146,7 +146,7 @@ export async function resolveWebhookEndpointForIngress(input: {
 	return null
 }
 
-export function parseWebhookIngressPath(pathname: string) {
+function parseWebhookIngressPath(pathname: string) {
 	const parts = pathname.split('/').filter(Boolean)
 	if (
 		parts.length !== 5 ||
@@ -508,13 +508,12 @@ export async function handleWebhookIngressRequest(
 	}
 
 	const resolveChallengeSecret = async (secretName: string) => {
-		const { secret } = await resolveWebhookSecretNeed({
+		const { value } = await resolveWebhookSecretNeed({
 			env,
 			endpoint: liveEndpoint,
-			ref: { source: 'prove', key: secretName.trim() },
-			waitUntil,
+			key: secretName.trim(),
 		})
-		return secret?.found ? secret.value : null
+		return value
 	}
 
 	async function rejectAccountStateWithoutDelivery(input: {
@@ -779,7 +778,6 @@ export async function handleWebhookIngressRequest(
 				userId: liveEndpoint.userId,
 				endpoint: liveEndpoint,
 				verification,
-				waitUntil,
 			})
 			hmacSecrets = resolved.secrets
 			previousHmacSecretEncrypted = resolved.previousHmacSecretEncrypted

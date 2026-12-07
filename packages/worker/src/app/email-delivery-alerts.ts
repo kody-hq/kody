@@ -3,9 +3,9 @@ import { pruneDeliveryAlertEvents } from '#worker/email/delivery-alert-events.ts
 import { dispatchEmailDeliveryBurstSubscriptionEvent } from './email-delivery-burst-package-subscriptions.ts'
 import { buildEmailDeliveryBurstEvent } from './email-delivery-burst-subscription-event.ts'
 
-export const emailDeliveryAlertWindowMinutes = 60
-export const emailDeliveryAlertThreshold = 20
-export const emailDeliveryAlertCooldownMinutes = 6 * 60
+const emailDeliveryAlertWindowMinutes = 60
+const emailDeliveryAlertThreshold = 20
+const emailDeliveryAlertCooldownMinutes = 6 * 60
 export const emailDeliveryAlertKvKey = 'ops-alert:email-delivery-burst:v2'
 
 type EmailDeliveryAlertEnv = {

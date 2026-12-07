@@ -16,8 +16,8 @@ import { formatCents, formatMicroUsd } from '#universal/credits.ts'
 import { resolveTransactionalEmailConfig } from '#app/email/sender-config.ts'
 import { kodyDiscordInviteUrl } from '#universal/community-links.ts'
 
-export const userAccountEmailKvKeyPrefix = 'account-email-user:v1'
-export const userAccountEmailClaimTtlSeconds = 30 * 24 * 60 * 60
+const userAccountEmailKvKeyPrefix = 'account-email-user:v1'
+const userAccountEmailClaimTtlSeconds = 30 * 24 * 60 * 60
 
 /**
  * Billing and credit transactional mail. Connect-agent and other tips live in

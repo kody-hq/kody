@@ -468,7 +468,7 @@ export async function packageOwnerRedirectEndedNotice(input: {
  * How many follows the package behind a cross-org redirect has, for the
  * warning a new package claiming the slug shows. A count, never who.
  */
-export async function countPackageOwnerRedirectUsers(input: {
+async function countPackageOwnerRedirectUsers(input: {
 	db: D1Database
 	userId: string
 	slug: string

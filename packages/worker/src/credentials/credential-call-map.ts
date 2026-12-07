@@ -12,7 +12,7 @@
  */
 import { z } from 'zod'
 
-export const credentialCallMapLimits = {
+const credentialCallMapLimits = {
 	maxKeys: 32,
 	maxPicksPerKey: 16,
 	maxTextLength: 100,

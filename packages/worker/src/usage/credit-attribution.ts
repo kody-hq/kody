@@ -416,7 +416,7 @@ export async function aggregateCreditAttributionDaily(
 	}
 }
 
-export async function readCreditAttributionDailyUnits(input: {
+async function readCreditAttributionDailyUnits(input: {
 	db: D1Database
 	stableUserId: string
 	month: string
@@ -952,10 +952,7 @@ export async function loadPackageAppVisitorAttribution(input: {
 }
 
 /** Where-it-went label for another org's app this org paid to use. */
-export function sharedPackageAppLabel(input: {
-	name: string
-	ownerSlug: string
-}) {
+function sharedPackageAppLabel(input: { name: string; ownerSlug: string }) {
 	return `${input.name} (app shared by @${input.ownerSlug})`
 }
 

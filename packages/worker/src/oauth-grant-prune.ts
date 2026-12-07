@@ -21,7 +21,7 @@ import {
  */
 export const mcpOAuthMaxGrantsPerUserClient = 10
 
-export type OAuthGrantPruneReason = 'excess'
+type OAuthGrantPruneReason = 'excess'
 
 export type OAuthGrantPruneSelection = {
 	id: string

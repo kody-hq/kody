@@ -16,7 +16,7 @@ export function classifyBulkApprovalHosts(
 	return classifyApprovalHosts(hosts, { limit: maxBulkHostApprovalHosts })
 }
 
-export function normalizeBulkHostApprovalHosts(hosts: Array<string>) {
+function normalizeBulkHostApprovalHosts(hosts: Array<string>) {
 	return classifyBulkApprovalHosts(hosts).valid
 }
 

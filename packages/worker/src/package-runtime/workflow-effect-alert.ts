@@ -5,8 +5,7 @@ import {
 } from '#worker/ops-alert.ts'
 import type { RunExternalWrite } from '#worker/run-records/external-writes.ts'
 
-export const workflowFailedAfterSideEffectAlert =
-	'workflow_failed_after_side_effect'
+const workflowFailedAfterSideEffectAlert = 'workflow_failed_after_side_effect'
 
 /**
  * Files one `ops.alert` factory card per workflow that failed after an

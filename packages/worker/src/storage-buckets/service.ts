@@ -75,7 +75,7 @@ WHERE user_id = ?1 AND storage_id = ?2
  * bounded lag is fine and keeps hot write loops from turning into per-call
  * D1 writes and DO estimate RPCs.
  */
-export const storageBucketEstimateRefreshMinIntervalMs = 15_000
+const storageBucketEstimateRefreshMinIntervalMs = 15_000
 
 /** Bound in-isolate dedupe so a long-lived isolate cannot grow without limit. */
 const maxRegisteredBucketKeys = 4_096
@@ -644,7 +644,7 @@ async function readStorageInventoryRows<T>(
 }
 
 /** Human labels for inventoried bucket kinds (no raw storage ids). */
-export const storageBucketKindLabels: Record<StorageBucketKind, string> = {
+const storageBucketKindLabels: Record<StorageBucketKind, string> = {
 	package: 'package storage',
 	job: 'job storage',
 	execute: 'execute scratch',

@@ -19,7 +19,13 @@ import {
 } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 import { build } from 'esbuild'
+import {
+	publishBuilderDiscoveryPath,
+	publishBuilderDigestPattern,
+} from '../../shared/src/publish-builder-artifact.ts'
 import { parseJsonc } from '../../../tools/ci/resource-utils.ts'
+import { isExecutedDirectly } from '../../../tools/node-runtime.ts'
+import { publishBuilderDigestDefine } from '../../../tools/vite-publish-builder.ts'
 import {
 	createLocalWorkerConfig,
 	droppedBindingKeys,
@@ -100,7 +106,15 @@ function relocateGeneratedModules(dir: string) {
 }
 
 function buildOrigin(skipBuild: boolean) {
-	if (!skipBuild) run('npx', ['vite', 'build'])
+	if (!skipBuild)
+		run('npx', ['vite', 'build'], {
+			...process.env,
+			KODY_APP_COMMIT_SHA: '',
+			APP_COMMIT_SHA: '',
+			DEPLOY_COMMIT_SHA: '',
+			GITHUB_SHA: '',
+			KODY_DEV_RUNTIME_BUILD: '1',
+		})
 	const server = join(repoRoot, 'dist/server')
 	const client = join(repoRoot, 'dist/client')
 	const out = join(workersDir, 'origin')
@@ -121,7 +135,7 @@ function buildOrigin(skipBuild: boolean) {
 	return droppedBindingKeys(production)
 }
 
-function buildSibling(worker: SiblingWorker) {
+function buildSibling(worker: SiblingWorker, builderDigest: string) {
 	const configPath = join(repoRoot, `packages/${worker}-worker/wrangler.jsonc`)
 	const out = join(workersDir, worker)
 	run('npx', [
@@ -134,8 +148,15 @@ function buildSibling(worker: SiblingWorker) {
 		'production',
 		'--outdir',
 		out,
+		...(worker === 'platform' || worker === 'runtime'
+			? [
+					'--define',
+					`${publishBuilderDigestDefine}:${JSON.stringify(builderDigest)}`,
+				]
+			: []),
 	])
 	stripSourceMaps(out)
+	rmSync(join(out, 'README.md'), { force: true })
 	relocateGeneratedModules(out)
 	const production = flattenProductionConfig(
 		parseJsonc<Record<string, unknown>>(readFileSync(configPath, 'utf8')),
@@ -168,6 +189,7 @@ function buildMockCloudflare() {
 		out,
 	])
 	stripSourceMaps(out)
+	rmSync(join(out, 'README.md'), { force: true })
 	const source = parseJsonc<Record<string, unknown>>(
 		readFileSync(configPath, 'utf8'),
 	)
@@ -197,10 +219,13 @@ function copyMigrations() {
 	}
 }
 
-async function bundleEntry() {
-	await build({
+export async function bundleDevRuntimeEntry(write = true) {
+	return build({
 		entryPoints: [join(packageRoot, 'src/index.ts')],
+		absWorkingDir: repoRoot,
 		outfile: join(distDir, 'index.js'),
+		write,
+		metafile: true,
 		bundle: true,
 		platform: 'node',
 		format: 'esm',
@@ -231,12 +256,27 @@ async function main() {
 	const boundaryBindings: Record<string, Array<string>> = {
 		origin: buildOrigin(skipOriginBuild),
 	}
+	const builderDigests = readdirSync(
+		join(
+			workersDir,
+			'client',
+			publishBuilderDiscoveryPath.replace(/current\.json$/, ''),
+		),
+	)
+		.filter((name) => name.endsWith('.bin'))
+		.map((name) => name.slice(0, -4))
+		.filter((digest) => publishBuilderDigestPattern.test(digest))
+	if (builderDigests.length !== 1 || !builderDigests[0]) {
+		throw new Error(
+			'Expected one publish builder artifact in the packaged origin.',
+		)
+	}
 	for (const worker of Object.keys(siblingWorkers) as Array<SiblingWorker>) {
-		boundaryBindings[worker] = buildSibling(worker)
+		boundaryBindings[worker] = buildSibling(worker, builderDigests[0])
 	}
 	buildMockCloudflare()
 	copyMigrations()
-	await bundleEntry()
+	await bundleDevRuntimeEntry()
 	writeJson(join(distDir, 'manifest.json'), {
 		sourceSha: gitSha(),
 		workers: ['origin', ...Object.keys(siblingWorkers)],
@@ -247,4 +287,4 @@ async function main() {
 	)
 }
 
-await main()
+if (isExecutedDirectly(import.meta.url)) await main()

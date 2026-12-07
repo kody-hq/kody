@@ -109,7 +109,7 @@ function generateBootstrapCodeSecret() {
 	)
 }
 
-export function formatCliBootstrapCode(input: ParsedCliBootstrapCode) {
+function formatCliBootstrapCode(input: ParsedCliBootstrapCode) {
 	return `${cliBootstrapCodePrefix}${input.codeId}_${input.secret}`
 }
 
