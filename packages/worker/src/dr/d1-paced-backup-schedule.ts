@@ -25,7 +25,7 @@ export function shouldRunD1PacedBackupCatchUpCron(now: Date) {
 
 /**
  * One cron tick after the window closes (06:15–06:19 UTC). Fails loudly when
- * tonight's paced staging/sealed manifests are still missing.
+ * tonight's paced staging is still missing or yesterday never sealed.
  */
 export function shouldRunD1PacedBackupWatchdogCron(now: Date) {
 	const minutes = now.getUTCHours() * 60 + now.getUTCMinutes()
@@ -33,8 +33,15 @@ export function shouldRunD1PacedBackupWatchdogCron(now: Date) {
 }
 
 /**
- * Hourly freshness (xx:45 UTC, outside the nightly window): sealed paced night
- * for yesterday (or today after 06:15) must exist for every bound source.
+ * From this UTC hour, hourly freshness also requires today's staged sources to
+ * be sealed. Seals that run past 06:15 finish in daytime catch-up first.
+ */
+export const d1PacedTodaySealGraceUtcHour = 12
+
+/**
+ * Hourly freshness (xx:45 UTC, outside the nightly window): every staged bound
+ * source must have a sealed paced night for yesterday, and for today from
+ * `d1PacedTodaySealGraceUtcHour`.
  */
 export function shouldRunD1PacedFreshnessCron(now: Date) {
 	if (shouldRunD1PacedBackupCron(now)) return false
