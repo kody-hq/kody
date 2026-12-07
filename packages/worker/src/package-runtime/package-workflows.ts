@@ -15,6 +15,7 @@ import {
 import { sha256Base64Url } from '@kody-internal/shared/sha256.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import * as Sentry from '@sentry/cloudflare'
+import { z } from 'zod'
 import {
 	WorkflowEntrypoint,
 	type WorkflowEvent,
@@ -24,6 +25,10 @@ import { NonRetryableError } from 'cloudflare:workflows'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { backgroundExecutorTimeoutMs } from '#mcp/executor-budgets.ts'
+import {
+	dispatchMcpTaskWorkflow,
+	type McpTaskWorkflowPayload,
+} from '#mcp/tasks/workflow.ts'
 import type {
 	OrgRole,
 	RequestLineage,
@@ -2189,12 +2194,52 @@ async function refreshListedWorkflowRunStatuses(input: {
 
 export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 	Env,
-	DynamicCallableWorkflowPayload
+	DynamicCallableWorkflowPayload | McpTaskWorkflowPayload
 > {
 	async run(
-		event: Readonly<WorkflowEvent<DynamicCallableWorkflowPayload>>,
+		event: Readonly<
+			WorkflowEvent<DynamicCallableWorkflowPayload | McpTaskWorkflowPayload>
+		>,
 		step: WorkflowStep,
 	) {
+		if (event.payload.sourceType === 'mcp-task') {
+			const { taskId } = event.payload
+			return await step.do(
+				'execute MCP task once',
+				{
+					retries: { limit: 0, delay: '1 second' },
+					timeout: '6 minutes',
+				},
+				async () => {
+					await dispatchMcpTaskWorkflow(
+						this.env,
+						event.instanceId,
+						taskId,
+						async (invocation, prepared) => {
+							const { runExecuteToolCall, executeToolOutputSchema } =
+								await import('#mcp/tools/execute.ts')
+							const output = await runExecuteToolCall({
+								env: this.env,
+								callerContext: invocation.callerContext,
+								loopbackExports: this.ctx.exports,
+								args: invocation.args,
+								taskDispatch: {
+									prepared,
+									runRecord: invocation.runRecord,
+									workerDayCreated: invocation.workerDayCreated,
+								},
+							})
+							if (!output.isError)
+								z.object(executeToolOutputSchema).parse(
+									output.structuredContent,
+								)
+							return output
+						},
+					)
+					return { ok: true }
+				},
+			)
+		}
 		const payload = validateDynamicCallableWorkflowPayload(event.payload)
 		applyDynamicWorkflowSentryScope({
 			payload,

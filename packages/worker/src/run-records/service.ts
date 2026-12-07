@@ -1995,6 +1995,39 @@ export async function reserveWorkflowProjectionSlot(input: {
 	)
 }
 
+export async function reserveMcpTaskWorkflowSlot(input: {
+	env: Env
+	userId: OwnerId
+	id: string
+	expiresAt: number
+}) {
+	return await withDeadline(
+		{
+			label: 'run_log.reserve_mcp_task_workflow_slot',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			runLogRpc(input).reserveMcpTaskWorkflowSlot({
+				id: input.id,
+				expiresAt: input.expiresAt,
+			}),
+	)
+}
+
+export async function releaseMcpTaskWorkflowSlot(input: {
+	env: Pick<Env, 'RUN_LOG'>
+	userId: OwnerId
+	id: string
+}) {
+	await withDeadline(
+		{
+			label: 'run_log.release_mcp_task_workflow_slot',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() => runLogRpc(input).releaseMcpTaskWorkflowSlot({ id: input.id }),
+	)
+}
+
 export async function deleteWorkflowProjectionIfCreating(input: {
 	env: Env
 	userId: OwnerId

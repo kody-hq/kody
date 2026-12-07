@@ -11,7 +11,12 @@ import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import type { McpRegistrationAgent } from '../mcp-registration-agent.ts'
 import { handleStatelessMcpRequest } from '../stateless-lane.ts'
 import { mcpTasksExtensionId } from './register-mcp-tasks.ts'
-import { finalizeMcpTask, invalidateMcpTasksForGrant } from './store.ts'
+import {
+	finalizeMcpTask,
+	invalidateMcpTasksForGrant,
+	type McpTaskPrincipal,
+} from './store.ts'
+import type * as WorkflowModule from './workflow.ts'
 
 const results = vi.hoisted(() => ({
 	final: {
@@ -27,7 +32,7 @@ const results = vi.hoisted(() => ({
 		structuredContent: { conversationId: 'conversation', inProgress: true },
 	},
 	calls: 0,
-	finish: () => {},
+	finish: async () => {},
 }))
 vi.mock('../assemble-mcp-server-instructions.ts', () => ({
 	assembleMcpServerInstructionsForCaller: async () => undefined,
@@ -40,6 +45,24 @@ vi.mock('../skills/register-package-skills.ts', () => ({
 }))
 vi.mock('#worker/dynamic-worker-evaluation-budget.ts', () => ({
 	runWithDynamicWorkerEvaluationBudget: (run: () => unknown) => run(),
+}))
+vi.mock('./workflow.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof WorkflowModule>()),
+	cancelMcpTaskWorkflow: async () => {},
+	startMcpExecuteTask: async (env: Env, principal: McpTaskPrincipal) => {
+		const { createMcpWorkflowTask, newMcpTaskId } = await import('./store.ts')
+		const row = await createMcpWorkflowTask(env.APP_DB, principal, {
+			taskId: newMcpTaskId(),
+			now: Date.now(),
+			ownerId: principal.orgId,
+			workerDayId: 'worker-day',
+		})
+		if (!row) throw new Error('The issuing MCP grant is no longer available.')
+		results.finish = async () => {
+			await finalizeMcpTask(env.APP_DB, row.task_id, results.final)
+		}
+		return row
+	},
 }))
 vi.mock('../register-tools.ts', () => ({
 	registerTools: async (agent: McpRegistrationAgent) => {
@@ -59,10 +82,7 @@ vi.mock('../register-tools.ts', () => ({
 				if (args.invalid)
 					return { content: [], structuredContent: { undeclared: 'invalid' } }
 				if (!args.slow) return results.final
-				const completion = new Promise<typeof results.final>((resolve) => {
-					results.finish = () => resolve(results.final)
-				})
-				await agent.offerExecuteTask?.(() => completion)
+				await agent.startExecuteTask?.({} as never)
 				return results.follow
 			},
 		)
@@ -79,7 +99,7 @@ test('pinned SDK preserves task wire and ordinary execute output validation', as
 	`)
 	sqlite.exec(
 		readFileSync(
-			new URL('../../../migrations/0380-mcp-tasks.sql', import.meta.url),
+			new URL('../../../migrations/0381-mcp-tasks.sql', import.meta.url),
 			'utf8',
 		),
 	)
@@ -150,7 +170,8 @@ test('pinned SDK preserves task wire and ordinary execute output validation', as
 			mcpTasksExtensionId
 		],
 	).toBeUndefined()
-	expect((await execute({ slow: true })).result).toMatchObject({
+	const flagOff = (await execute({ slow: true })).result
+	expect(flagOff).toMatchObject({
 		resultType: 'complete',
 		...results.follow,
 	})
@@ -161,6 +182,9 @@ test('pinned SDK preserves task wire and ordinary execute output validation', as
 		(await rpc('server/discover')).result.capabilities.extensions,
 	).toMatchObject({ [mcpTasksExtensionId]: {} })
 	const ordinary = (await execute({ slow: false })).result
+	expect(JSON.stringify((await execute({ slow: true }, false)).result)).toBe(
+		JSON.stringify(flagOff),
+	)
 	expect(ordinary).toMatchObject({ resultType: 'complete', ...results.final })
 	expect((await execute({ slow: false, invalid: true })).result.isError).toBe(
 		true,
@@ -205,14 +229,7 @@ test('pinned SDK preserves task wire and ordinary execute output validation', as
 	expect(
 		(await rpc('tasks/update', { ...task, inputResponses: {} })).result,
 	).toMatchObject({ resultType: 'complete' })
-	expect((await rpc('tasks/cancel', task)).result).toMatchObject({
-		resultType: 'complete',
-	})
-	expect((await rpc('tasks/get', task)).result).toMatchObject({
-		status: 'working',
-		statusMessage: expect.stringContaining('may continue'),
-	})
-	results.finish()
+	await results.finish()
 	await Promise.all(work)
 	await finalizeMcpTask(db, issued.taskId, {
 		content: [{ type: 'text', text: 'Must not overwrite' }],
@@ -225,6 +242,21 @@ test('pinned SDK preserves task wire and ordinary execute output validation', as
 	})
 	expect(complete.result.structuredContent).toEqual(ordinary.structuredContent)
 	expect(results.calls).toBe(executions)
+
+	const cancelling = (
+		await rpc('tools/call', { name: 'execute', arguments: { slow: true } })
+	).result
+	expect(
+		(await rpc('tasks/cancel', { taskId: cancelling.taskId })).result,
+	).toMatchObject({
+		resultType: 'complete',
+	})
+	expect(
+		(await rpc('tasks/get', { taskId: cancelling.taskId })).result,
+	).toMatchObject({
+		status: 'cancelled',
+		statusMessage: expect.stringContaining('may continue'),
+	})
 	sqlite.exec("INSERT INTO feature_flags VALUES ('mcp-tasks', 0)")
 	expect((await rpc('tasks/get', task)).error.code).toBe(-32601)
 	expect((await rpc('tasks/cancel', task)).error.code).toBe(-32601)
@@ -248,6 +280,9 @@ test('pinned SDK preserves task wire and ordinary execute output validation', as
 	expect((await rpc('tasks/get', task)).error).toEqual(unauthorized)
 	expect((await execute({ slow: true })).result).toMatchObject({
 		resultType: 'complete',
-		...results.follow,
+		isError: true,
+		content: [
+			{ type: 'text', text: 'The issuing MCP grant is no longer available.' },
+		],
 	})
 })

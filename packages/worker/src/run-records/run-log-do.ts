@@ -149,7 +149,7 @@ const metaSchemaVersionKey = 'schema_version'
 /** YYYYMMDD coverage floor for warm v12→v13 (no backfill). Fresh DOs omit this. */
 const metaRunDayCountsSinceKey = 'run_day_counts_since'
 /** Bump when initializeSchema's DDL set changes; warm objects skip DDL. */
-export const runLogSchemaVersion = 26
+export const runLogSchemaVersion = 27
 
 function utcDayToMetaInt(day: string): number {
 	return Number(day.replaceAll('-', ''))
@@ -1141,6 +1141,12 @@ class RunLogBase extends DurableObject<Env> {
 				source_revision TEXT,
 				progress_json TEXT,
 				retry_hint TEXT
+			)
+		`)
+		this.sql.exec(`
+			CREATE TABLE IF NOT EXISTS mcp_task_workflow_slots (
+				id TEXT PRIMARY KEY NOT NULL,
+				expires_at INTEGER NOT NULL
 			)
 		`)
 		if (installedVersion != null && installedVersion < 14) {
@@ -4291,7 +4297,50 @@ class RunLogBase extends DurableObject<Env> {
 				...workflowProjectionActiveStatuses,
 			)
 			.one()
-		return { count: Number(row.count ?? 0) || 0 }
+		return {
+			count:
+				Number(row.count ?? 0) + this.countMcpTaskWorkflowSlots(Date.now()),
+		}
+	}
+
+	private countMcpTaskWorkflowSlots(now: number, exceptId = '') {
+		this.sql.exec(
+			'DELETE FROM mcp_task_workflow_slots WHERE expires_at <= ?',
+			now,
+		)
+		return this.sql
+			.exec<{ count: number }>(
+				'SELECT COUNT(*) AS count FROM mcp_task_workflow_slots WHERE id != ?',
+				exceptId,
+			)
+			.one().count
+	}
+
+	async reserveMcpTaskWorkflowSlot(input: { id: string; expiresAt: number }) {
+		const now = Date.now()
+		this.pruneStaleCreatingWorkflowProjections()
+		const taskCount = this.countMcpTaskWorkflowSlots(now, input.id)
+		const placeholders = workflowProjectionReservationStatuses
+			.map(() => '?')
+			.join(', ')
+		const workflowCount = this.sql
+			.exec<{ count: number }>(
+				`SELECT COUNT(*) AS count FROM workflow_projections WHERE status IN (${placeholders})`,
+				...workflowProjectionReservationStatuses,
+			)
+			.one().count
+		const inserted =
+			input.expiresAt > now &&
+			this.sql.exec(
+				'INSERT INTO mcp_task_workflow_slots (id, expires_at) VALUES (?, ?) ON CONFLICT DO NOTHING',
+				input.id,
+				input.expiresAt,
+			).rowsWritten > 0
+		return { countBeforeReservation: taskCount + workflowCount, inserted }
+	}
+
+	async releaseMcpTaskWorkflowSlot(input: { id: string }) {
+		this.sql.exec('DELETE FROM mcp_task_workflow_slots WHERE id = ?', input.id)
 	}
 
 	/**
@@ -4330,7 +4379,8 @@ class RunLogBase extends DurableObject<Env> {
 				input.id,
 			)
 			.one()
-		const countBeforeReservation = Number(countRow.count ?? 0) || 0
+		const countBeforeReservation =
+			Number(countRow.count ?? 0) + this.countMcpTaskWorkflowSlots(Date.now())
 
 		// Insert-only / creating-refresh: never clobber queued/running/terminal.
 		if (
@@ -6027,6 +6077,14 @@ export type RunLogRpc = DurableObjectPitrRpc & {
 		nextCursor: string | null
 	}>
 	countActiveWorkflowProjections: () => Promise<{ count: number }>
+	reserveMcpTaskWorkflowSlot: (input: {
+		id: string
+		expiresAt: number
+	}) => Promise<{
+		countBeforeReservation: number
+		inserted: boolean
+	}>
+	releaseMcpTaskWorkflowSlot: (input: { id: string }) => Promise<void>
 	reserveWorkflowProjectionSlot: (
 		input: WorkflowProjectionUpsertInput,
 	) => Promise<WorkflowProjectionReserveResult>

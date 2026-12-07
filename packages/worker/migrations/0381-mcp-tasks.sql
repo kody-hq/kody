@@ -8,6 +8,11 @@ CREATE TABLE mcp_tasks (
 	updated_at INTEGER NOT NULL,
 	expires_at INTEGER NOT NULL,
 	cancel_acknowledged INTEGER NOT NULL DEFAULT 0,
+	cancelled_at INTEGER,
+	activated_at INTEGER,
+	dispatched_at INTEGER,
+	workflow_owner_id TEXT,
+	worker_day_id TEXT,
 	terminal_result TEXT,
 	terminal_error TEXT
 );

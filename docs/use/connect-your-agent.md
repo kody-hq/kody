@@ -97,13 +97,16 @@ callbacks on loopback. CLI API tokens do not work on `/mcp`.
 
 MCP Tasks are off by default. A selected account needs an explicit `mcp-tasks`
 user override, and a global disable overrides that setting. An opted-in OAuth
-client that declares Tasks can receive a task for a hosted `execute` call that
-outlasts the normal response window. Calls routed through an execution context
-keep their usual follow handles.
+client that declares Tasks can receive a task for an admitted cloud `execute`
+once its code is prepared. The workflow uses the existing five-minute sandbox
+budget and counts against the workspace's concurrent workflow limit. Calls
+routed through an execution context, and calls whose prepared graph may resolve
+computed Kody package imports, keep their usual follow handles.
 
 The client polls the same run without starting it again. The task is accessible
-only through the issuing OAuth grant and expires after one hour. A cancellation
-acknowledgment does not stop the run. The pilot does not extend execution time.
+only through the issuing OAuth grant and expires after one hour. Cancellation
+attempts to terminate the workflow. Work already running in the sandbox may
+continue.
 
 ### Coding vs non-coding agents
 

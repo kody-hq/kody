@@ -18,42 +18,17 @@ export type McpTaskRow = {
 	cancel_acknowledged: number
 	terminal_result: string | null
 	terminal_error: string | null
+	cancelled_at?: number | null
+}
+
+export function newMcpTaskId() {
+	return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
+		byte.toString(16).padStart(2, '0'),
+	).join('')
 }
 
 const visibleTask =
 	'task_id = ? AND grant_id = ? AND user_id = ? AND client_id = ? AND org_id = ? AND expires_at > ?'
-
-export async function createMcpTask(
-	db: D1Database,
-	principal: McpTaskPrincipal,
-) {
-	const taskId = Array.from(
-		crypto.getRandomValues(new Uint8Array(16)),
-		(byte) => byte.toString(16).padStart(2, '0'),
-	).join('')
-	const now = Date.now()
-	return await db
-		.prepare(
-			`INSERT INTO mcp_tasks (task_id, grant_id, user_id, client_id, org_id, created_at, updated_at, expires_at)
-		 SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (
-			SELECT 1 FROM mcp_tasks_revoked_grants WHERE user_id = ? AND grant_id = ? AND expires_at > ?
-		 ) RETURNING task_id, created_at, updated_at, cancel_acknowledged, terminal_result, terminal_error`,
-		)
-		.bind(
-			taskId,
-			principal.grantId,
-			principal.userId,
-			principal.clientId,
-			principal.orgId,
-			now,
-			now,
-			now + mcpTaskTtlMs,
-			principal.userId,
-			principal.grantId,
-			now,
-		)
-		.first<McpTaskRow>()
-}
 
 export async function readMcpTask(
 	db: D1Database,
@@ -62,8 +37,11 @@ export async function readMcpTask(
 ) {
 	return await db
 		.prepare(
-			`SELECT task_id, created_at, updated_at, cancel_acknowledged, terminal_result, terminal_error
-		 FROM mcp_tasks WHERE ${visibleTask}`,
+			`SELECT task_id, created_at, updated_at, cancel_acknowledged, terminal_result, terminal_error, cancelled_at
+		 FROM mcp_tasks WHERE ${visibleTask} AND NOT EXISTS (
+			SELECT 1 FROM mcp_tasks_revoked_grants r
+			WHERE r.user_id = mcp_tasks.user_id AND r.grant_id = mcp_tasks.grant_id
+		 )`,
 		)
 		.bind(
 			taskId,
@@ -119,13 +97,136 @@ export async function finalizeMcpTask(
 			'The execute result exceeded the task response limit. Retry with the original idempotency key to inspect the run.'
 	}
 	const now = Date.now()
-	await db
+	const finalized = await db
 		.prepare(
 			`UPDATE mcp_tasks SET terminal_result = ?, terminal_error = ?, updated_at = ?
-		 WHERE task_id = ? AND expires_at > ? AND terminal_result IS NULL AND terminal_error IS NULL`,
+		 WHERE task_id = ? AND expires_at > ? AND terminal_result IS NULL AND terminal_error IS NULL
+		   AND cancelled_at IS NULL`,
 		)
 		.bind(serialized, error, now, taskId, now)
 		.run()
+	return finalized.meta.changes > 0
+}
+
+export type McpWorkflowTaskRow = McpTaskRow & {
+	user_id: string
+	grant_id: string
+	client_id: string
+	org_id: string
+	expires_at: number
+	workflow_owner_id: string
+	worker_day_id: string
+	cancelled_at: number | null
+	activated_at: number | null
+}
+
+export async function activateMcpWorkflowTask(db: D1Database, taskId: string) {
+	const now = Date.now()
+	return await db
+		.prepare(
+			'UPDATE mcp_tasks SET activated_at = ? WHERE task_id = ? AND expires_at > ? AND activated_at IS NULL',
+		)
+		.bind(now, taskId, now)
+		.run()
+}
+
+export async function readMcpWorkflowActivation(
+	db: D1Database,
+	taskId: string,
+) {
+	return await db
+		.prepare(
+			'SELECT activated_at FROM mcp_tasks WHERE task_id = ? AND expires_at > ? AND cancelled_at IS NULL',
+		)
+		.bind(taskId, Date.now())
+		.first<Pick<McpWorkflowTaskRow, 'activated_at'>>()
+}
+
+export async function isMcpTaskGrantRevoked(
+	db: D1Database,
+	userId: string,
+	grantId: string,
+) {
+	return Boolean(
+		await db
+			.prepare(
+				'SELECT 1 FROM mcp_tasks_revoked_grants WHERE user_id = ? AND grant_id = ?',
+			)
+			.bind(userId, grantId)
+			.first(),
+	)
+}
+
+export async function createMcpWorkflowTask(
+	db: D1Database,
+	principal: McpTaskPrincipal,
+	input: { taskId: string; now: number; ownerId: string; workerDayId: string },
+) {
+	return await db
+		.prepare(
+			`INSERT INTO mcp_tasks (
+			task_id, grant_id, user_id, client_id, org_id, created_at, updated_at,
+			expires_at, workflow_owner_id, worker_day_id
+		) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (
+			SELECT 1 FROM mcp_tasks_revoked_grants WHERE user_id = ? AND grant_id = ? AND expires_at > ?
+		) RETURNING *`,
+		)
+		.bind(
+			input.taskId,
+			principal.grantId,
+			principal.userId,
+			principal.clientId,
+			principal.orgId,
+			input.now,
+			input.now,
+			input.now + mcpTaskTtlMs,
+			input.ownerId,
+			input.workerDayId,
+			principal.userId,
+			principal.grantId,
+			input.now,
+		)
+		.first<McpWorkflowTaskRow>()
+}
+
+export async function fenceMcpTaskDispatch(db: D1Database, taskId: string) {
+	const now = Date.now()
+	return await db
+		.prepare(
+			`UPDATE mcp_tasks SET dispatched_at = ?
+		 WHERE task_id = ? AND worker_day_id IS NOT NULL AND expires_at > ?
+		   AND activated_at IS NOT NULL AND dispatched_at IS NULL AND cancelled_at IS NULL
+		   AND terminal_result IS NULL AND terminal_error IS NULL
+		 RETURNING *`,
+		)
+		.bind(now, taskId, now)
+		.first<McpWorkflowTaskRow>()
+}
+
+export async function cancelMcpWorkflowTask(
+	db: D1Database,
+	principal: McpTaskPrincipal,
+	taskId: string,
+) {
+	const now = Date.now()
+	return await db
+		.prepare(
+			`UPDATE mcp_tasks SET cancelled_at = ?, updated_at = ?, cancel_acknowledged = 1
+		 WHERE ${visibleTask} AND worker_day_id IS NOT NULL AND cancelled_at IS NULL
+		   AND terminal_result IS NULL AND terminal_error IS NULL
+		 RETURNING *`,
+		)
+		.bind(
+			now,
+			now,
+			taskId,
+			principal.grantId,
+			principal.userId,
+			principal.clientId,
+			principal.orgId,
+			now,
+		)
+		.first<McpWorkflowTaskRow>()
 }
 
 export async function invalidateMcpTasksForGrant(
@@ -141,7 +242,9 @@ export async function invalidateMcpTasksForGrant(
 			)
 			.bind(userId, grantId, Date.now() + mcpTaskTtlMs),
 		db
-			.prepare('DELETE FROM mcp_tasks WHERE user_id = ? AND grant_id = ?')
+			.prepare(
+				'DELETE FROM mcp_tasks WHERE user_id = ? AND grant_id = ? AND worker_day_id IS NULL',
+			)
 			.bind(userId, grantId),
 	])
 }
@@ -155,7 +258,9 @@ export async function pruneExpiredMcpTasks(
 	const expired = await db
 		.prepare(
 			`DELETE FROM ${table} WHERE rowid IN (
-			SELECT rowid FROM ${table} WHERE expires_at <= ? ORDER BY expires_at LIMIT ?
+			SELECT rowid FROM ${table} WHERE expires_at <= ?
+			${table === 'mcp_tasks' ? 'AND worker_day_id IS NULL' : ''}
+			ORDER BY expires_at LIMIT ?
 		)`,
 		)
 		.bind(now.getTime(), batchSize)

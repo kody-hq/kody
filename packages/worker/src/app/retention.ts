@@ -5,6 +5,8 @@
  * present so restore-window artifacts are not pruned before hard purge.
  */
 import { pruneExpiredMcpTasks } from '#mcp/tasks/store.ts'
+import { pruneExpiredMcpTaskArtifacts } from '#mcp/tasks/artifact.ts'
+import { sweepExpiredMcpTaskWorkflows } from '#mcp/tasks/workflow.ts'
 import { purgeProfiles } from '#worker/profiles/store.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { accountRetentionDispositions } from '#app/account-retention-dispositions.ts'
@@ -781,7 +783,10 @@ export async function pruneUsageDailyForRetention(input: {
 }
 
 export async function pruneRetention(input: {
-	env: Pick<Env, 'APP_DB' | 'AUDIT_DB' | 'BUNDLE_ARTIFACTS_KV'>
+	env: Pick<Env, 'APP_DB' | 'AUDIT_DB' | 'BUNDLE_ARTIFACTS_KV'> &
+		Partial<
+			Pick<Env, 'RUN_LOG' | 'REPO_SESSION_BLOBS' | 'DYNAMIC_CALLABLE_WORKFLOWS'>
+		>
 	now?: Date
 	timeBudgetMs?: number
 }): Promise<RetentionPruneResult> {
@@ -841,6 +846,40 @@ export async function pruneRetention(input: {
 		done: boolean
 		run: () => Promise<boolean>
 	}> = [
+		{
+			table: 'mcp_task_artifacts',
+			done: false,
+			run: async () =>
+				input.env.REPO_SESSION_BLOBS
+					? (await pruneExpiredMcpTaskArtifacts(
+							input.env.REPO_SESSION_BLOBS,
+							now,
+							retentionDefaultBatchSize,
+						)) >= retentionDefaultBatchSize
+					: false,
+		},
+		{
+			table: 'mcp_task_workflows',
+			done: false,
+			run: async () => {
+				const { RUN_LOG, REPO_SESSION_BLOBS, DYNAMIC_CALLABLE_WORKFLOWS } =
+					input.env
+				if (!RUN_LOG || !REPO_SESSION_BLOBS || !DYNAMIC_CALLABLE_WORKFLOWS)
+					return false
+				return (
+					(await sweepExpiredMcpTaskWorkflows(
+						{
+							APP_DB: db,
+							RUN_LOG,
+							REPO_SESSION_BLOBS,
+							DYNAMIC_CALLABLE_WORKFLOWS,
+						},
+						now,
+						retentionDefaultBatchSize,
+					)) >= retentionDefaultBatchSize
+				)
+			},
+		},
 		...(['mcp_tasks', 'mcp_tasks_revoked_grants'] as const).map((table) => ({
 			table,
 			done: false,

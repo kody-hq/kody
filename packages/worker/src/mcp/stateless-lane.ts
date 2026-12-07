@@ -70,13 +70,12 @@ export async function handleStatelessMcpRequest(input: {
 				...(instructions ? { instructions } : {}),
 				jsonSchemaValidator: new CfWorkerJsonSchemaValidator(),
 			})
-			const offerExecuteTask = await registerMcpTasks({
+			const startExecuteTask = await registerMcpTasks({
 				server,
 				env,
 				request,
 				parsedBody: input.parsedBody,
 				...(input.taskPrincipal && { principal: input.taskPrincipal }),
-				waitUntil: (work) => ctx.waitUntil(work),
 			})
 			await registerTools({
 				...createStatelessRegistrationAgent({
@@ -85,7 +84,7 @@ export async function handleStatelessMcpRequest(input: {
 					ctx,
 					callerContext,
 				}),
-				...(offerExecuteTask && { offerExecuteTask }),
+				...(startExecuteTask && { startExecuteTask }),
 			})
 			registerPackageSkillsExtensionWhenEnabled({
 				server,

@@ -4,7 +4,6 @@ import {
 	type McpServer,
 	type ServerContext,
 } from '@modelcontextprotocol/server'
-import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
 import { z } from 'zod'
 import { runOnD1Primary } from '#worker/d1-replica-reads.ts'
 import { oauthGrantExists } from '#worker/oauth-grants.ts'
@@ -12,9 +11,13 @@ import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import { installMcpTasksAdapter } from './adapter.ts'
 import {
+	cancelMcpTaskWorkflow,
+	startMcpExecuteTask,
+	type StartMcpExecuteTaskInput,
+} from './workflow.ts'
+import {
 	acknowledgeMcpTaskCancel,
-	createMcpTask,
-	finalizeMcpTask,
+	cancelMcpWorkflowTask,
 	mcpTaskPollIntervalMs,
 	mcpTaskTtlMs,
 	readMcpTask,
@@ -52,8 +55,8 @@ function taskFields(row: McpTaskRow) {
 	}
 }
 
-export type OfferExecuteTask = (
-	complete: () => Promise<CallToolResult>,
+export type StartExecuteTask = (
+	input: StartMcpExecuteTaskInput,
 ) => Promise<void>
 
 export async function registerMcpTasks(input: {
@@ -62,8 +65,7 @@ export async function registerMcpTasks(input: {
 	request: Request
 	parsedBody: unknown
 	principal?: McpTaskPrincipal
-	waitUntil: (work: Promise<void>) => void
-}): Promise<OfferExecuteTask | undefined> {
+}): Promise<StartExecuteTask | undefined> {
 	const method = input.request.headers.get('Mcp-Method')
 	const envelope = (input.parsedBody as { params?: { _meta?: unknown } } | null)
 		?.params?._meta
@@ -139,6 +141,9 @@ export async function registerMcpTasks(input: {
 					error: { code: -32603, message: row.terminal_error },
 				}
 			}
+			if (row.cancelled_at != null) {
+				return { ...fields, status: 'cancelled', statusMessage: cancelStatus }
+			}
 			return {
 				...fields,
 				status: 'working',
@@ -162,7 +167,12 @@ export async function registerMcpTasks(input: {
 		taskSchema,
 		async ({ taskId }, context) => {
 			await lookup(taskId, context)
-			await runOnD1Primary(() => acknowledgeMcpTaskCancel(db, owner, taskId))
+			const cancelled = await runOnD1Primary(() =>
+				cancelMcpWorkflowTask(db, owner, taskId),
+			)
+			if (cancelled) await cancelMcpTaskWorkflow(input.env, cancelled)
+			else
+				await runOnD1Primary(() => acknowledgeMcpTaskCancel(db, owner, taskId))
 			recordTasksEvent(input.env, 'cancel-acknowledged')
 			return { resultType: 'complete' }
 		},
@@ -174,26 +184,9 @@ export async function registerMcpTasks(input: {
 		if (issued) recordTasksEvent(input.env, 'issued')
 		return issued
 	})
-	return async (complete) => {
-		try {
-			if (!(await grantExists())) return
-			const row = await runOnD1Primary(() => createMcpTask(db, owner))
-			if (!row) return
-			issued = { resultType: 'task', status: 'working', ...taskFields(row) }
-			input.waitUntil(
-				complete()
-					.catch((error: unknown) => {
-						reportHandledError('mcp-task-complete', error)
-						return undefined
-					})
-					.then((result) => finalizeMcpTask(db, row.task_id, result))
-					.catch((error: unknown) =>
-						reportHandledError('mcp-task-finalize', error),
-					),
-			)
-		} catch (error) {
-			reportHandledError('mcp-task-issue', error)
-		}
+	return async (work) => {
+		const row = await startMcpExecuteTask(input.env, owner, work)
+		issued = { resultType: 'task', status: 'working', ...taskFields(row) }
 	}
 }
 

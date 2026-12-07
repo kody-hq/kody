@@ -36,16 +36,25 @@ restore global enabled with a 0 percent rollout to clear the kill switch first.
 Global disabled suppresses advertisement and rejects all task methods, including
 for tasks already issued. Do not use a public experiment opt-in for this pilot.
 
-A client must declare Tasks on its request. Hosted execute may return a task
-instead of its follow handle at the usual transport cutoff. Execution-context
-routes and legacy clients keep ordinary results and follow handles. Tasks do not
-extend execute time or retry execution. The short-lived D1 task projection binds
-the result to the OAuth user, grant, client and org and expires one hour after
-issuance. Polls only read the task. Cancel acknowledges the client's request but
-cannot stop detached execute work. Revoking the grant invalidates its tasks.
+A client must declare Tasks on its request. An eligible direct cloud execute
+prepares its module graph within the ordinary response budget, reserves a
+concurrent workflow slot, claims the exact worker-day, and starts a workflow
+with a five-minute sandbox budget. A preparation or admission failure returns
+the ordinary execute error rather than a task. Execution-context routes,
+non-declaring clients, and prepared graphs that may resolve computed Kody
+package imports keep ordinary results and follow handles.
+
+The task binds the result to the OAuth user, grant, client, and org. The
+workflow rechecks the grant and membership, fences execution before running the
+immutable prepared graph, and does not retry the sandbox. Polling neither
+dispatches nor bills execution. There is no task-specific quota or duration
+charge. Completion, failure, cancellation, and expiry release the workflow slot.
+Tasks expire after one hour. Revocation makes tasks inaccessible. Cancellation
+attempts to terminate the workflow, but work already running in the sandbox may
+continue.
 
 The SDK 2.3.1 stateless adapter preserves ordinary tool result validation and
-swaps the follow result before encoding. Remove it when the SDK ships
+swaps the ordinary tool result before encoding. Remove it when the SDK ships
 `ext/tasks`. A raw wire test covers the workaround and strict ordinary output.
 
 ## Consequences

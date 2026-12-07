@@ -1,3 +1,8 @@
+import {
+	type PreparedExecuteTaskModule,
+	runModuleWithRegistry,
+} from '#mcp/run-kody-registry.ts'
+import { backgroundExecutorTimeoutMs } from '#mcp/executor-budgets.ts'
 import { callerOrgSessionAnalyticsEnabled } from '#worker/session-analytics/consent.ts'
 import {
 	importedPackageNames,
@@ -53,6 +58,7 @@ import {
 	formatExecutionOutput,
 	getExecutionErrorDetails,
 	createExecutorSandboxTimeoutMessage,
+	type ClaimWorkerDay,
 } from '#mcp/executor.ts'
 import { entitlementStructuredContent } from '#mcp/entitlement-metadata.ts'
 import {
@@ -63,7 +69,6 @@ import {
 } from '#mcp/downstream-mcp-result.ts'
 import { getCapabilityRegistryForContext } from '#mcp/capabilities/registry.ts'
 import { getInboundRequestSignal } from '#mcp/inbound-request-signal.ts'
-import { runModuleWithRegistry } from '#mcp/run-kody-registry.ts'
 import {
 	credentialCallMapSchema,
 	normalizeCredentialCallMap,
@@ -426,6 +431,11 @@ async function runExecuteToolCallUnobserved(input: {
 	 * recorded timeout instead of being cut off with no outcome.
 	 */
 	detachedWorkLimitMs?: number
+	taskDispatch?: {
+		prepared: PreparedExecuteTaskModule
+		workerDayCreated: boolean
+		runRecord: RunRecordHandle
+	}
 }) {
 	const {
 		code,
@@ -460,14 +470,15 @@ async function runExecuteToolCallUnobserved(input: {
 		hasMemoryContext: memoryContext != null,
 		...(activeStorageId ? { storageId: activeStorageId } : {}),
 	}
-	let claimedRunHandle: RunRecordHandle | null = null
-	let runRowOwned = false
+	const taskDispatch = input.taskDispatch
+	let claimedRunHandle: RunRecordHandle | null = taskDispatch?.runRecord ?? null
+	let runRowOwned = Boolean(taskDispatch?.runRecord.context.idempotencyKey)
 	let transportDetached = false
 	let detachTransportAfterResponse = false
 	let transportSignal: ReturnType<typeof createDetachableAbortSignal> | null =
 		null
 	let claimedExecuteUsage: ClaimedExecuteUsage | null = null
-	let chargedWorkerUnits = 0
+	let chargedWorkerUnits = Number(taskDispatch?.workerDayCreated ?? false)
 	let detachedWork: Promise<unknown> | null = null
 	const transportBudgetMs = input.transportBudgetMs
 	const response = await attachGuestResultBlock(
@@ -605,8 +616,17 @@ async function runExecuteToolCallUnobserved(input: {
 			// a later retry is not poisoned by a non-sandbox error. A
 			// transport-budget detach already handed the caller this run,
 			// so abandoning it would delete the handle they are polling.
-			if (claimedHandle && !transportDetached) {
+			if (claimedHandle && !transportDetached && !taskDispatch) {
 				await abandonRunRecord({ env, handle: claimedHandle })
+			}
+			if (claimedHandle && taskDispatch) {
+				await finishRunRecord({
+					env,
+					handle: claimedHandle,
+					status: 'error',
+					error: cause,
+				})
+				throw cause
 			}
 			const timing = finishToolTiming(timingStart)
 			const error = cause instanceof Error ? cause : new Error(String(cause))
@@ -658,7 +678,7 @@ async function runExecuteToolCallUnobserved(input: {
 			callerContext,
 			storageOwnerId,
 		)
-		if (normalizedIdempotencyKey && storageOwnerId) {
+		if (!taskDispatch && normalizedIdempotencyKey && storageOwnerId) {
 			const existing = await getRunRecordByIdempotencyKey({
 				env,
 				userId: storageOwnerId,
@@ -723,7 +743,7 @@ async function runExecuteToolCallUnobserved(input: {
 		// unique workers and is spent inside the executor, once the
 		// worker id is known and before that worker loads.
 		const claimWorkerDay =
-			callerContext.user?.userId && storageOwnerId
+			!taskDispatch && callerContext.user?.userId && storageOwnerId
 				? createExecuteWorkerDayClaim({
 						env,
 						ownerId: storageOwnerId,
@@ -784,7 +804,9 @@ async function runExecuteToolCallUnobserved(input: {
 			await admissionPromise
 		}
 		const executeStartedByLabel = input.startedByLabel?.trim() || null
-		if (normalizedIdempotencyKey && storageOwnerId) {
+		if (taskDispatch) {
+			// The workflow owns the run claimed by tools/call.
+		} else if (normalizedIdempotencyKey && storageOwnerId) {
 			const claim = await claimRunRecord({
 				env,
 				userId: storageOwnerId,
@@ -938,23 +960,25 @@ async function runExecuteToolCallUnobserved(input: {
 				idempotencyKey,
 			}
 		}
-		const routed = await routeExecuteForCaller({
-			env,
-			callerContext,
-			args: input.args,
-			enabled: liveFlags[executionContextsFlagKey] === true,
-			runRecord: claimedRunHandle,
-			code: moduleCode,
-			params,
-			conversationId: resolvedConversationId,
-			...(responseLimit !== undefined ? { responseLimit } : {}),
-			credentials: normalizedCallMap,
-			waitMs: remainingTransportBudgetMs({
-				startedAtMs: timingStart.startedAtMs,
-				budgetMs: transportBudgetMs,
-			}),
-			signal: activeTransportSignal.signal,
-		})
+		const routed = taskDispatch
+			? null
+			: await routeExecuteForCaller({
+					env,
+					callerContext,
+					args: input.args,
+					enabled: liveFlags[executionContextsFlagKey] === true,
+					runRecord: claimedRunHandle,
+					code: moduleCode,
+					params,
+					conversationId: resolvedConversationId,
+					...(responseLimit !== undefined ? { responseLimit } : {}),
+					credentials: normalizedCallMap,
+					waitMs: remainingTransportBudgetMs({
+						startedAtMs: timingStart.startedAtMs,
+						budgetMs: transportBudgetMs,
+					}),
+					signal: activeTransportSignal.signal,
+				})
 		if (routed?.kind === 'cloud' && routed.metadata) {
 			Object.assign(executeRunMetadata, {
 				executionContext: routed.metadata,
@@ -1040,6 +1064,82 @@ async function runExecuteToolCallUnobserved(input: {
 			admissionPromise = startAdmission()
 			await admissionPromise
 		}
+		const startExecuteTask = input.mcpAgent?.startExecuteTask
+		if (
+			startExecuteTask &&
+			!taskDispatch &&
+			claimWorkerDay &&
+			claimedRunHandle &&
+			callerContext.request?.membership?.role &&
+			(!routed || (routed.kind === 'cloud' && !routed.metadata))
+		) {
+			const prepared: {
+				artifact?: PreparedExecuteTaskModule | null
+				attribution?: Parameters<ClaimWorkerDay>[1]
+			} = {}
+			const preparation = (async () => {
+				const registry = await registryPromise
+				return await runWithRequestPermissions(
+					{ env, request: callerContext.request },
+					() =>
+						runModuleWithRegistry(env, callerContext, moduleCode, params, {
+							executorExports: input.loopbackExports,
+							capabilityRegistry: registry,
+							credentialCallMap: normalizedCallMap
+								? { map: normalizedCallMap, strict: false }
+								: null,
+							signal: activeTransportSignal.signal,
+							taskModule: {
+								prepare(artifact, attribution) {
+									prepared.artifact = artifact
+									prepared.attribution = attribution
+								},
+							},
+						}),
+				)
+			})()
+			const watched = watchExecuteTransport(
+				preparation,
+				remainingTransportBudgetMs({
+					startedAtMs: timingStart.startedAtMs,
+					budgetMs: transportBudgetMs,
+				}),
+			)
+			const settled = await watched.raced
+			if (settled.kind === 'budget') {
+				const error = new Error(
+					'The execute module could not be prepared before the response deadline.',
+				)
+				activeTransportSignal.abort(error)
+				throw error
+			}
+			if (settled.kind === 'rejected') throw settled.error
+			if (settled.value.error) throw new Error(settled.value.error)
+			if (prepared.artifact && prepared.attribution) {
+				await startExecuteTask({
+					invocation: {
+						callerContext,
+						args: { ...input.args, conversationId: resolvedConversationId },
+						runRecord: claimedRunHandle,
+					},
+					ownerEmail: entitlementEmail,
+					module: prepared.artifact,
+					attribution: prepared.attribution,
+					claimWorkerDay,
+					signal: activeTransportSignal.signal,
+				})
+				return buildTransportBudgetFollowResponse({
+					conversationId: resolvedConversationId,
+					timing: finishToolTiming(timingStart),
+					runId: claimedRunHandle.id,
+					idempotencyKey: claimedRunHandle.context.idempotencyKey ?? '',
+					memories: null,
+					executionContext: null,
+				})
+			}
+			if (prepared.artifact !== null)
+				throw new Error('The execute module could not be prepared.')
+		}
 		const admittedWork = (async () => {
 			const [registry] = await Promise.all([registryPromise, admissionPromise])
 			registeredCapabilityCount = Object.keys(
@@ -1080,6 +1180,10 @@ async function runExecuteToolCallUnobserved(input: {
 									conversationId: resolvedConversationId,
 									runRecordHandle: claimedRunHandle,
 									claimWorkerDay,
+									...(taskDispatch && {
+										executorTimeoutMs: backgroundExecutorTimeoutMs,
+										taskModule: taskDispatch,
+									}),
 									credentialCallMap,
 									waitUntil,
 									reportProgress: reportProgress ?? undefined,
@@ -1131,6 +1235,7 @@ async function runExecuteToolCallUnobserved(input: {
 						// outer boundary releases the key, as for any other
 						// pre-sandbox refusal.
 						if (isPreRunUsageDenial(cause)) throw cause
+						if (taskDispatch) throw cause
 						// Bundling the caller-provided module (syntax errors,
 						// unresolved imports) throws before the sandbox runs;
 						// route it through the sandbox-error result path so it
@@ -1189,7 +1294,7 @@ async function runExecuteToolCallUnobserved(input: {
 		let spanned:
 			| Awaited<typeof admittedWork>
 			| Awaited<ReturnType<typeof readTransportBudgetFollow>>
-		if (!claimedRunHandle) {
+		if (taskDispatch || !claimedRunHandle) {
 			spanned = await admittedWork
 		} else {
 			const watched = watchExecuteTransport(
@@ -1272,7 +1377,7 @@ async function runExecuteToolCallUnobserved(input: {
 					runId: spanned.runId,
 				},
 			})
-			const follow = buildTransportBudgetFollowResponse({
+			return buildTransportBudgetFollowResponse({
 				conversationId: resolvedConversationId,
 				timing,
 				runId: spanned.runId,
@@ -1281,26 +1386,6 @@ async function runExecuteToolCallUnobserved(input: {
 				executionContext: routed?.kind === 'cloud' ? routed.metadata : null,
 				detachedWorkLimitMs: input.detachedWorkLimitMs,
 			})
-			if (
-				input.mcpAgent?.offerExecuteTask &&
-				(!routed || (routed.kind === 'cloud' && !routed.metadata))
-			) {
-				await input.mcpAgent.offerExecuteTask(async () => {
-					const settled = await admittedWork
-					if ('transportFollow' in settled)
-						throw new Error('Missing terminal execute result')
-					const terminal = await finalizeHostedResult(settled)
-					const response = await attachGuestResultBlock(
-						await attachExecuteUsage(attachWorkerUnits(terminal)),
-						{ env, callerContext },
-					)
-					if (!response.isError) {
-						z.object(executeToolOutputSchema).parse(response.structuredContent)
-					}
-					return response
-				})
-			}
-			return follow
 		}
 		return await finalizeHostedResult(spanned)
 

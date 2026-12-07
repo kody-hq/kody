@@ -27,6 +27,8 @@ import {
 	listPackageRunSuccesses,
 	listRunRecords,
 	listWorkflowProjections,
+	reserveMcpTaskWorkflowSlot,
+	releaseMcpTaskWorkflowSlot,
 	reserveWorkflowProjectionSlot,
 	deleteWorkflowProjectionIfCreating,
 	upsertJobRunObservability,
@@ -543,6 +545,31 @@ test('reserveWorkflowProjectionSlot serializes concurrent creating, prunes stale
 		reserved: true,
 		inserted: false,
 	})
+})
+
+test('MCP tasks and package workflows share reservation capacity', async () => {
+	const userId = uniqueUserId('mcp-task-reserve')
+	const reserveWorkflow = (id: string) =>
+		reserveWorkflowProjectionSlot({
+			env,
+			userId,
+			projection: workflow(id, { status: 'creating' }),
+		})
+	const reserveTask = (id: string) =>
+		reserveMcpTaskWorkflowSlot({
+			env,
+			userId,
+			id,
+			expiresAt: Date.now() + dayMs,
+		})
+
+	expect(await reserveTask('task')).toEqual({
+		countBeforeReservation: 0,
+		inserted: true,
+	})
+	expect((await reserveWorkflow('workflow')).countBeforeReservation).toBe(1)
+	await releaseMcpTaskWorkflowSlot({ env, userId, id: 'task' })
+	expect((await reserveTask('next-task')).countBeforeReservation).toBe(1)
 })
 
 test('workflow projection upsert keeps terminal status sticky against newer active/creating', async () => {
