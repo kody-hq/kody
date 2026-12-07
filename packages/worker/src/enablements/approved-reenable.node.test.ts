@@ -513,6 +513,14 @@ test('a minted sibling stages its own Keys until its mint link is approved', asy
 				.all()
 		).results
 	const active = await readMappings()
+	await writeSigningMapping(t, { target: 'org' }, [signing])
+	const personalDefault = await t.storeKey('personal-default', 'resend')
+	await t.grantUse(personalDefault, 'ann')
+	await writeSigningMapping(
+		t,
+		{ target: 'mine', personId: (await scope()).actorId },
+		[personalDefault],
+	)
 	expect(
 		(await buildPackageCredentialsView(await scope())).triggers,
 	).toContainEqual(
@@ -522,8 +530,20 @@ test('a minted sibling stages its own Keys until its mint link is approved', asy
 					endpointId: sibling,
 					instanceLabel: 'Second URL',
 					mappings: expect.arrayContaining([
-						expect.objectContaining({ needKey: 'mail', override: null }),
-						expect.objectContaining({ needKey: 'chat', override: null }),
+						expect.objectContaining({
+							needKey: 'mail',
+							override: null,
+							effective: expect.objectContaining({
+								source: 'org',
+								status: 'ready',
+								credentials: [expect.objectContaining({ id: signing })],
+							}),
+						}),
+						expect.objectContaining({
+							needKey: 'chat',
+							override: null,
+							effective: expect.objectContaining({ status: 'unbound' }),
+						}),
 					]),
 				}),
 			],
