@@ -212,12 +212,11 @@ export function WithTanStackPage() {
 }
 
 const pageCss: CSSObject = {
-	maxWidth: '68rem',
+	width: `min(68rem, 100% - 2 * ${pageGutter})`,
 	marginInline: 'auto',
 	paddingBlock: `clamp(${spacing['2xl']}, 7vw, 2 * ${spacing['2xl']}) ${spacing['2xl']}`,
 	display: 'grid',
 	gap: `clamp(${spacing.xl}, 6vw, ${spacing['2xl']} + ${spacing.xl})`,
-	[mq.mobile]: { paddingInline: pageGutter },
 	'& code': {
 		fontFamily: typography.fontFamilyMono,
 		overflowWrap: 'anywhere',
