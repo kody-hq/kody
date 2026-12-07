@@ -1,9 +1,9 @@
 {
-	"commit": "3a575bb343d9ded1f6962943be78025752c47930",
+	"commit": "d58882047dd3349bf147cc80d05ac3e31cad4f2c",
 	"versions": {
-		"platform": "754a31b3-895a-4b81-a499-0fad5b3f9583",
-		"runtime": "b070e38a-ff5d-40d8-8960-1fc3c2c37be4",
-		"origin": "de8e91c7-634c-4929-a5fd-a15d0d5f20ed"
+		"platform": "b96be6d3-73dd-4a21-a155-5fc1fa5e32e3",
+		"runtime": "0915ea22-dd7c-4c7f-a1f2-4dfe3831fa2a",
+		"origin": "c76018d8-edf1-4736-8085-d90cb2d53283"
 	},
 	"migrationHead": {
 		"packages/worker/migrations": "b1023a33f1306144fc89e42e3b526ae74cd3b05a:0378-package-copy-explicit-first-publish.sql",
