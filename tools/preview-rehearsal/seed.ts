@@ -641,6 +641,28 @@ export async function assertNotSeeded(
 	}
 }
 
+export async function seedRehearsalBilling(admin: RehearsalSession) {
+	const reason = 'Preview migration rehearsal seed'
+	for (const role of ['alice', 'carol'] as const) {
+		await callCapability(admin, 'adminOrgPlanSet', {
+			org: rehearsalUser(role).username,
+			plan: 'pro',
+			reason,
+		})
+	}
+	for (const [role, amountCents] of [
+		['alice', 2500],
+		['bob', 500],
+		['carol', 1500],
+	] as const) {
+		await callCapability(admin, 'adminOrgCreditGrant', {
+			org: rehearsalUser(role).username,
+			amountCents,
+			reason,
+		})
+	}
+}
+
 /**
  * Seed §12.2 through the preview's real paths. The only direct D1 writes are
  * the seed-path users (the same SQL `seed-test-data.ts` runs, giving legacy
@@ -740,23 +762,7 @@ export async function seedRehearsal(
 		)
 
 		log('Site-admin setup: plans and credits...')
-		for (const role of ['alice', 'carol'] as const) {
-			await callCapability(admin, 'adminUserUpdate', {
-				email: rehearsalUser(role).email,
-				plan: 'pro',
-			})
-		}
-		for (const [role, amountCents] of [
-			['alice', 2500],
-			['bob', 500],
-			['carol', 1500],
-		] as const) {
-			await callCapability(admin, 'adminCreditGrant', {
-				email: rehearsalUser(role).email,
-				amountCents,
-				note: 'Preview migration rehearsal seed',
-			})
-		}
+		await seedRehearsalBilling(admin)
 
 		const personSessions = new Map<RehearsalUser['role'], RehearsalSession>()
 		const people: Array<SeededPerson> = []
