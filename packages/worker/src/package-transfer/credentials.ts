@@ -542,8 +542,7 @@ export async function reviewCredentialTransfer(input: {
 			movedIds.has(id),
 		)
 		if (input.packageIds.has(packageId)) {
-			// A trigger mapping fails whole when one id is missing, so a
-			// mapping moves only with every credential it names.
+			// Move the mapping only when every credential it names moves.
 			const left = stringList(row['credential_ids_json']).filter(
 				(id) => !movedIds.has(id),
 			)

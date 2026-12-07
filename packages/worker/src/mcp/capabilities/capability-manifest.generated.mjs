@@ -41596,7 +41596,7 @@ export const capabilityManifest = {
 				{
 					"name": "adminStaleCredentialMappingsCleanup",
 					"domain": "admin",
-					"description": "Admin-only cleanup of credential mapping rows for needs no longer declared by a published package. Examines one page within one org. Defaults to preview, and apply is idempotent and audited. Unreadable needs and packages with an older serving commit are not changed.",
+					"description": "Preview stale credential mappings for one page of packages in an org. A need must be absent from the package and its checked dependency versions. To delete the reviewed rows, apply the same page with its fingerprint. Apply is audited; unreadable needs and packages serving an older commit are skipped.",
 					"keywords": [
 						"admin",
 						"credential",
