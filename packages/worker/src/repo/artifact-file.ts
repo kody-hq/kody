@@ -160,7 +160,9 @@ export async function readArtifactTreeAtCommit(input: {
 }): Promise<Record<string, string> | null> {
 	const repo = await resolveExistingArtifactSourceRepo(input.env, input.repoId)
 	if (!repo) {
-		throw new Error(`Artifact repo "${input.repoId}" was not found.`)
+		throw new ArtifactTreeRepoNotFoundError(
+			`Artifact repo "${input.repoId}" was not found.`,
+		)
 	}
 	const info = await withDeadline(
 		{ label: 'artifacts.info', timeoutMs: outboundTimeoutMs.artifacts },
@@ -242,6 +244,8 @@ export async function readArtifactTreeAtCommit(input: {
 		})
 	}
 }
+
+export class ArtifactTreeRepoNotFoundError extends Error {}
 
 function decodeArtifactBlob(content: Uint8Array | string, filePath: string) {
 	if (typeof content === 'string') return content

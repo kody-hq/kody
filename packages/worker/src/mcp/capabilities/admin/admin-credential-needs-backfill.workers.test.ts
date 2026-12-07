@@ -14,6 +14,7 @@ import {
 	writePublishedCredentialNeeds,
 	writePublishedSourceSnapshot,
 } from '#worker/package-runtime/published-runtime-artifacts.ts'
+import { ArtifactTreeRepoNotFoundError } from '#worker/repo/artifact-file.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
 import { adminCredentialNeedsBackfillIdentifyCapability } from './admin-credential-needs-backfill-identify.ts'
 import { adminCredentialNeedsBackfillCapability } from './admin-credential-needs-backfill.ts'
@@ -21,6 +22,11 @@ import { adminCredentialNeedsBackfillCapability } from './admin-credential-needs
 const readArtifactSourceSnapshot = vi.hoisted(() => vi.fn())
 vi.mock('#worker/repo/artifact-source-snapshot.ts', () => ({
 	readArtifactSourceSnapshot,
+}))
+const readArtifactTreeAtCommit = vi.hoisted(() => vi.fn())
+vi.mock('#worker/repo/artifact-file.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof import('#worker/repo/artifact-file.ts')>()),
+	readArtifactTreeAtCommit,
 }))
 
 const testEnv = env as Env & {
@@ -641,4 +647,101 @@ test('only a site admin can identify missing closures, including pointers and ex
 	])
 	expect(await publishedState()).toEqual(before)
 	expect(await auditCount()).toEqual(auditBefore)
+})
+
+test('backfill separates missing and transient dependency failures and rejects recursive conflicts', async () => {
+	await applyD1Migrations(env.APP_DB, testEnv.TEST_MIGRATIONS)
+	const owner = 'org-classification'
+	const root = await seedSource({
+		id: '000-classification-root',
+		name: '@example/classification-root',
+		owner,
+		current: 'current',
+	})
+	const dependency = await seedSource({
+		id: 'classification-dependency',
+		name: '@example/classification-dependency',
+		owner,
+		current: 'current',
+	})
+	const leaf = await seedSource({
+		id: 'classification-leaf',
+		name: '@example/classification-leaf',
+		owner,
+		current: 'current',
+	})
+	await writePublishedSourceSnapshot({
+		env,
+		source: root,
+		files: files(
+			'@example/classification-root',
+			'root',
+			"import dependency from 'kody:@example/classification-dependency'; export default dependency",
+		),
+	})
+	const admin = context(['admin'])
+	const identify = () =>
+		adminCredentialNeedsBackfillIdentifyCapability.handler({ limit: 1 }, admin)
+	const apply = () =>
+		adminCredentialNeedsBackfillCapability.handler(
+			{ mode: 'apply', limit: 1 },
+			admin,
+		)
+
+	readArtifactSourceSnapshot.mockResolvedValueOnce(null)
+	readArtifactTreeAtCommit.mockRejectedValueOnce(
+		new ArtifactTreeRepoNotFoundError('Artifact repo was not found.'),
+	)
+	expect((await identify()).versions).toMatchObject([
+		{ packageId: root.entity_id, reason: 'unrecoverable_dependency_closure' },
+	])
+	readArtifactSourceSnapshot.mockResolvedValueOnce(null)
+	readArtifactTreeAtCommit.mockRejectedValueOnce(
+		new Error('Artifact read timed out.'),
+	)
+	expect((await identify()).versions).toMatchObject([
+		{ packageId: root.entity_id, reason: 'other', errorClass: 'Error' },
+	])
+
+	await writePublishedSourceSnapshot({
+		env,
+		source: dependency,
+		files: files(
+			'@example/classification-dependency',
+			'shared',
+			"import leaf from 'kody:@example/classification-leaf'; export default leaf",
+		),
+	})
+	await writePublishedCredentialNeeds({
+		...identity(leaf.id, leaf.published_commit),
+		needs: [
+			{
+				key: 'shared',
+				provider: 'another-provider',
+				description: 'Example credential.',
+				multiple: false,
+			},
+		],
+	})
+	const beforeConflict = await publishedState()
+	expect((await identify()).versions).toMatchObject([
+		{ packageId: root.entity_id, reason: 'conflicting_declarations' },
+	])
+	expect(await apply()).toMatchObject({ written: 0, failed: 1 })
+	expect(await publishedState()).toEqual(beforeConflict)
+
+	await writePublishedSourceSnapshot({
+		env,
+		source: leaf,
+		files: files('@example/classification-leaf', 'shared'),
+	})
+	await env.BUNDLE_ARTIFACTS_KV.delete(
+		buildPublishedCredentialNeedsKvKey(
+			identity(leaf.id, leaf.published_commit),
+		),
+	)
+	expect((await identify()).versions).toMatchObject([
+		{ packageId: root.entity_id, reason: 'backfillable' },
+	])
+	expect(await apply()).toMatchObject({ written: 1, failed: 0 })
 })

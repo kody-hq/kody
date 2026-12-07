@@ -21,6 +21,7 @@ import {
 	computeCredentialNeedsClosure,
 	packageSourceFiles,
 	UnrecoverableDependencyClosureError,
+	ConflictingDependencyCredentialNeedsError,
 } from './credential-needs-closure.ts'
 
 export const credentialNeedsBackfillMaxLimit = 50
@@ -281,6 +282,8 @@ async function classifyLegacyVersion(
 	} catch (error) {
 		if (error instanceof UnrecoverableDependencyClosureError)
 			return { reason: 'unrecoverable_dependency_closure', version }
+		if (error instanceof ConflictingDependencyCredentialNeedsError)
+			return { reason: 'conflicting_declarations', version }
 		const errorClass =
 			error instanceof z.ZodError
 				? 'ZodError'

@@ -189,7 +189,7 @@ export async function loadPublishedCredentialNeeds(input: {
 			supplierSemanticsEnabled,
 		})
 	}
-	const { needs } = await computeCredentialNeedsClosure({
+	const { needs, conflicts } = await computeCredentialNeedsClosure({
 		env: input.env,
 		userId: input.userId,
 		manifest,
@@ -200,10 +200,15 @@ export async function loadPublishedCredentialNeeds(input: {
 		readOnly: input.readOnly,
 		persistRecoveredSnapshots: input.persistRecoveredSnapshots,
 	})
+	if (input.persistRecoveredSnapshots === false && conflicts.length > 0)
+		throw new ConflictingDependencyCredentialNeedsError(
+			'Published dependency credential declarations conflict.',
+		)
 	return needs
 }
 
 export class UnrecoverableDependencyClosureError extends Error {}
+export class ConflictingDependencyCredentialNeedsError extends Error {}
 
 /**
  * Each statically imported package's current closure, which is what the
