@@ -10,6 +10,7 @@ import type {
 import type { ReactNode } from 'react'
 import type { CSSObject } from '@emotion/react'
 import { OrgAppMemberConnections } from './account-integrations-member-connections.tsx'
+import { RecordCloseAction } from './record-close-action.tsx'
 import { CopyTextButton } from '../components/copy-text-button.tsx'
 import { ProviderMark } from '../components/provider-icons.tsx'
 import { renderIcon } from '../components/icon.tsx'
@@ -550,18 +551,14 @@ export function renderIntegrationRecord(props: IntegrationRecordProps) {
 															? 'Confirm disconnect'
 															: 'Disconnect'}
 													</Button>
-													<Button
+													<RecordCloseAction
 														href={buildIntegrationHref(
 															selectedApp,
 															currentSearch,
 															currentHref,
 														)}
-														resetScroll={false}
-														aria-label={`Close ${disconnectLabel}`}
-														variant="secondary"
-													>
-														Close
-													</Button>
+														ariaLabel={`Close ${disconnectLabel}`}
+													/>
 												</>
 											) : (
 												<Button
