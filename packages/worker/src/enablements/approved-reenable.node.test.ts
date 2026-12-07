@@ -26,6 +26,7 @@ import {
 	setupPackageCredentialMappingFixture,
 } from '#worker/test-support/package-credential-mapping-fixture.ts'
 import { deleteWebhookEndpoint } from '#worker/webhooks/repo.ts'
+import { buildWebhookApprovalUrl } from '#worker/webhooks/approval.ts'
 import { recordEnablementApproval } from './approval-snapshot.ts'
 import { checkEnablementMappedCredentials } from './credential-mapping-pause.ts'
 import { getEnablementById, insertEnablement } from './repo.ts'
@@ -220,6 +221,7 @@ test('re-enable refuses a trigger signing Key the enabler can no longer Use', as
 			await declareSigningNeed()
 			key = await t.storeKey('trigger-signing', 'resend')
 			await t.grantUse(key, 'ann')
+			await writeSigningMapping(t, { target: 'org' }, [key])
 		},
 		async (t, id) => {
 			await writeSigningMapping(
@@ -272,10 +274,22 @@ test('re-enable refuses a trigger signing Key the enabler can no longer Use', as
 })
 
 test('approval snapshot leaves a signing need unbound even when a same-name Key is available', async () => {
-	const { t, id } = await setupApprovedThenOff(async (t) => {
+	const { t, id } = await setupApprovedThenOff(undefined, async (t, id) => {
 		await declareSigningNeed()
 		const key = await t.storeKey('mail', 'resend')
 		await t.grantUse(key, 'ann')
+		const enablement = await getEnablementById({
+			db: t.db,
+			orgId: t.acmeId,
+			id,
+		})
+		await recordEnablementApproval({
+			env: t.env,
+			baseUrl,
+			request: t.annAs(),
+			savedPackage: t.savedPackage,
+			enablement: enablement!,
+		})
 	})
 	const approval = JSON.parse((await t.state(id)).approval_json!)
 	expect(JSON.parse(approval.live.credentials.mail)).toEqual({
@@ -310,6 +324,37 @@ test('endpoint Approve writes both signing and challenge need mappings by creden
 		type: 'trigger',
 		trigger: { kind: 'webhook', name: 'incoming', endpointId: 'ep-incoming' },
 	} as const
+	const mintProposal = parseCredentialApprovalQuery(
+		new URL(
+			buildWebhookApprovalUrl({
+				baseUrl,
+				orgSlug: 'acme-clients',
+				packageKodyId: 'digest',
+				webhookName: 'incoming',
+				endpointId: 'ep-incoming',
+			})!,
+		).searchParams,
+	)
+	const scope = await t.scopeFor('ann', 'member')
+	const { view: mintView } = await resolveCredentialApproval(
+		scope,
+		mintProposal,
+	)
+	expect(mintView.canApprove).toBe(false)
+	expect(mintView.errors).toEqual([
+		expect.stringContaining('"mail"'),
+		expect.stringContaining('"chat"'),
+	])
+	expect(
+		(
+			await approveCredentialProposal({
+				scope,
+				proposal: mintProposal,
+				fingerprint: mintView.fingerprint,
+			})
+		).status,
+	).toBe('invalid')
+	expect(await t.enablementCount()).toBe(0)
 	const proposal = parseCredentialApprovalQuery(
 		new URL(
 			buildCredentialApprovalHref({
@@ -324,7 +369,6 @@ test('endpoint Approve writes both signing and challenge need mappings by creden
 			baseUrl,
 		).searchParams,
 	)
-	const scope = await t.scopeFor('ann', 'member')
 	const { view } = await resolveCredentialApproval(scope, proposal)
 	expect(
 		(

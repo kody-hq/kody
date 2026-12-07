@@ -23,6 +23,7 @@ import {
 	recordEnablementApproval,
 } from '#worker/enablements/approval-snapshot.ts'
 import { getEnablementById } from '#worker/enablements/repo.ts'
+import { webhookSecretMappingCredentialId } from '#worker/webhooks/secret-needs.ts'
 import {
 	commitOrgAuditOutbox,
 	orgAuditOutboxInsertStatement,
@@ -62,6 +63,7 @@ import {
 	viewerEnablement,
 	type PackageMappingScope,
 } from './package-credential-mappings.ts'
+import { canResolveMappedWebhookSecret } from './webhook-secret-lookup.ts'
 
 /** One org audit row per mapping create, update, or clear. Never holds values. */
 export const credentialMappingUpdateAuditAction = 'credential.mapping.update'
@@ -584,8 +586,74 @@ function changeTargetKey(change: ResolvedMappingChange) {
 	const where =
 		target.type === 'default'
 			? `default:${target.layer}`
-			: `trigger:${target.trigger.kind}:${target.trigger.name}:${target.enablementId ?? ''}:${target.createInstance ? 'new' : ''}`
+			: `trigger:${target.trigger.kind}:${target.trigger.name}:${change.trigger?.instanceId ?? ''}:${target.enablementId ?? ''}:${target.createInstance ? 'new' : ''}`
 	return `${where}\u0000${change.needKey}`
+}
+
+function finalMappingChanges(resolved: ReadonlyArray<ResolvedMappingChange>) {
+	return [
+		...new Map(
+			resolved.map((change) => [changeTargetKey(change), change]),
+		).values(),
+	]
+}
+
+export async function webhookTurnOnProblems(
+	scope: PackageMappingScope,
+	resolved: ReadonlyArray<ResolvedMappingChange>,
+	enable: ReadonlyArray<ResolvedTriggerEnable>,
+) {
+	const changes = finalMappingChanges(resolved).filter(
+		(change) => !change.error,
+	)
+	const turningOn = new Map<DeclaredTrigger, ResolvedMappingChange | null>()
+	for (const entry of enable) {
+		if (entry.willEnable && entry.declared?.kind === 'webhook') {
+			turningOn.set(entry.declared, null)
+		}
+	}
+	for (const change of changes) {
+		if (change.willEnable && change.trigger?.kind === 'webhook') {
+			turningOn.set(change.trigger, change)
+		}
+	}
+	const problems = []
+	for (const [trigger, change] of turningOn) {
+		for (const key of trigger.webhookSecretNeedKeys ?? []) {
+			const endpointPick = changes.find(
+				(edit) =>
+					edit.trigger === trigger && edit.needKey === key && edit.willEnable,
+			)
+			const orgPick = changes.find(
+				(edit) => edit.needKey === key && edit.rowTarget?.target === 'org',
+			)
+			const pick = endpointPick ?? orgPick
+			const ids = pick?.credentialIds
+			const id = pick
+				? ids?.length === 1
+					? ids[0]
+					: null
+				: webhookSecretMappingCredentialId(
+						findStoredRow(scope, key, { target: 'org' }),
+					)
+			if (
+				id &&
+				(await canResolveMappedWebhookSecret({
+					env: scope.env,
+					orgId: scope.savedPackage.userId,
+					packageId: scope.savedPackage.id,
+					name: key,
+					credentialId: id,
+				}))
+			)
+				continue
+			problems.push({
+				change,
+				message: `Webhook "${trigger.name}" needs a usable Key for "${key}". Set the org default on the package Credentials page or include an endpoint mapping in this approval.`,
+			})
+		}
+	}
+	return problems
 }
 
 /**
@@ -657,11 +725,15 @@ export async function writeMappingChanges(
 	) {
 		throw new Error('Refusing to write mapping changes that have errors.')
 	}
-	const finalChanges = [
-		...new Map(
-			resolved.map((change) => [changeTargetKey(change), change]),
-		).values(),
-	]
+	const [webhookProblem] = await webhookTurnOnProblems(scope, resolved, enable)
+	if (webhookProblem) {
+		throw new MappingWriteRefused(
+			webhookProblem.change,
+			'not_allowed',
+			webhookProblem.message,
+		)
+	}
+	const finalChanges = finalMappingChanges(resolved)
 	for (const change of finalChanges) {
 		const need = scope.needs.find(
 			(candidate) => candidate.key === change.needKey,

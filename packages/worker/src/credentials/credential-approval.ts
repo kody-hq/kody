@@ -19,6 +19,7 @@ import {
 	MappingWriteRefused,
 	resolveMappingChanges,
 	resolveTriggerEnables,
+	webhookTurnOnProblems,
 	writeMappingChanges,
 	type ResolvedMappingChange,
 	type ResolvedTriggerEnable,
@@ -90,6 +91,13 @@ export async function resolveCredentialApproval(
 	)
 	const enable = resolveTriggerEnables(scope, proposal.enable, proposal.sender)
 	const errors = [...proposal.errors]
+	for (const { message } of await webhookTurnOnProblems(
+		scope,
+		resolved,
+		enable,
+	)) {
+		errors.push(message)
+	}
 	const emailWithoutSender = emailTopicsTurningOn(resolved, enable)
 	if (emailWithoutSender.length > 0 && !proposal.sender) {
 		const listed = emailWithoutSender.map((topic) => `"${topic}"`).join(' and ')
