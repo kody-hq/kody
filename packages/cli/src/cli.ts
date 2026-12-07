@@ -2730,12 +2730,16 @@ async function runAuthOidc(input: {
 		org: input.org,
 		profile,
 		source,
-		apiUrl: apiUrlFrom({
-			apiUrl:
-				typeof input.values['api-url'] === 'string'
-					? input.values['api-url']
-					: undefined,
-		}),
+		apiUrl: apiUrlFrom(
+			{
+				apiUrl:
+					typeof input.values['api-url'] === 'string'
+						? input.values['api-url']
+						: undefined,
+			},
+			process.env,
+			input.mcpUrl,
+		),
 		mcpUrl: input.mcpUrl,
 		...(audience ? { audience } : {}),
 	})
