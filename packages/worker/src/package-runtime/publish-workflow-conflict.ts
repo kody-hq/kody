@@ -5,13 +5,17 @@ import {
 } from '@kody-internal/shared/with-deadline.ts'
 import { reconciledPushPublishWorkflowName } from '#worker/jobs/reconciled-push-publish.constants.ts'
 import { getEntitySourceByIdForUser } from '#worker/repo/entity-sources.ts'
-import {
-	packageRunResultKey,
-	reconciledPublishResultKey,
-} from '#worker/repo/package-run-staging-keys.ts'
+import { packageRunResultKey } from '#worker/repo/package-run-staging-keys.ts'
 import { isArtifactsHeadChangedBeforePublishMessage } from '#worker/repo/publish-concurrency-caller-error.ts'
 import { findCompetingPackagePublishes } from '#worker/run-records/service.ts'
 import type { PackagePublishProjectionScope } from '#worker/run-records/workflow-projection.ts'
+
+export type PublishDeduplicatedResult = {
+	status: 'deduped'
+	commit: string
+	winning_workflow_id: string
+	message: string
+}
 
 export async function writePublishWorkflowResult(input: {
 	env: Env
@@ -25,9 +29,7 @@ export async function writePublishWorkflowResult(input: {
 		{ label: 'repo_session_blobs.put', timeoutMs: outboundTimeoutMs.r2 },
 		() =>
 			env.REPO_SESSION_BLOBS.put(
-				reconciled
-					? reconciledPublishResultKey(userId, runId)
-					: packageRunResultKey(userId, runId),
+				packageRunResultKey(userId, runId),
 				JSON.stringify({
 					kind: reconciled
 						? reconciledPushPublishWorkflowName
@@ -69,9 +71,7 @@ export async function classifyPublishWorkflowConflict(input: {
 			for (const run of completed) {
 				const reconciled =
 					run.workflowName === reconciledPushPublishWorkflowName
-				const key = reconciled
-					? reconciledPublishResultKey(userId, run.id)
-					: packageRunResultKey(userId, run.id)
+				const key = packageRunResultKey(userId, run.id)
 				const object = await withDeadline(
 					{ label: 'repo_session_blobs.get', timeoutMs: outboundTimeoutMs.r2 },
 					() => env.REPO_SESSION_BLOBS.get(key),
@@ -104,10 +104,10 @@ export async function classifyPublishWorkflowConflict(input: {
 	return {
 		kind: 'deduped' as const,
 		result: {
-			status: 'deduped' as const,
+			status: 'deduped',
 			commit: scope.commit,
 			winning_workflow_id: winner,
 			message: `Publish of commit ${scope.commit} is handled by workflow ${winner}.`,
-		},
+		} satisfies PublishDeduplicatedResult,
 	}
 }

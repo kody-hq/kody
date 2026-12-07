@@ -76,7 +76,12 @@ export async function dispatchReconciledPushPublish(input: {
 	kodyId: string
 	commit: string
 	pusher: string | null
-}): Promise<'dispatched' | 'activePublishSkipped' | 'failedHeadSkipped'> {
+}): Promise<
+	| 'dispatched'
+	| 'activePublishSkipped'
+	| 'failedHeadSkipped'
+	| 'alreadyPublished'
+> {
 	const { source } = input
 	const lineage = requestLineage(
 		deriveRequestContext({
@@ -120,6 +125,7 @@ export async function dispatchReconciledPushPublish(input: {
 		throw new Error(getErrorMessage(outcome.error))
 	}
 	if (outcome.kind === 'skipped') {
+		if (outcome.reason === 'already_published') return 'alreadyPublished'
 		return outcome.reason === 'active_publish'
 			? 'activePublishSkipped'
 			: 'failedHeadSkipped'

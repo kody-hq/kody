@@ -1270,6 +1270,75 @@ test('listWorkflowRunPageForUser pages past one page with next_cursor', async ()
 	}
 })
 
+test('reconcile refreshes a stopped manual publish before reserving the same commit', async () => {
+	runRecordMocks.resetProjections()
+	const binding = createWorkflowBinding({
+		existing: { id: 'dynwf-manual-stopped', status: 'terminated' },
+	})
+	const env = createWorkflowEnv(binding)
+	const userId = ownerIdFromStored('user-1')
+	const manualId = 'dynwf-manual-stopped'
+	const runAt = '2026-05-08T19:30:00.000Z'
+	await runRecordMocks.upsertWorkflowProjection({
+		env,
+		userId,
+		projection: {
+			...syntheticPublishContext,
+			id: manualId,
+			bindingName: dynamicCallableWorkflowsBindingName,
+			sourceType: 'inline',
+			workflowName: 'packagePublishExternalPush',
+			enqueuedCommit: syntheticPublishCommit,
+			status: 'running',
+			idempotencyKey: 'manual-key',
+			runAt,
+		},
+	})
+	const projection = findRun(manualId)
+	if (!projection) throw new Error('Expected manual publish projection.')
+	const skipped = {
+		reserved: false,
+		inserted: false,
+		countBeforeReservation: 1,
+		projection,
+		skippedActivePublish: true,
+	}
+	runRecordMocks.reserveWorkflowProjectionSlot.mockResolvedValueOnce(skipped)
+	binding.get.mockRejectedValueOnce(
+		new Error('workflow instance does not exist'),
+	)
+	const created = await createDynamicCallableWorkflow({
+		env,
+		userId,
+		packageContext: syntheticPublishContext,
+		enqueuedCommit: syntheticPublishCommit,
+		lineage: {
+			actor: null,
+			attribution: {
+				kind: 'automation',
+				source: 'event',
+				sourceId: reconcileSourceId,
+			},
+			credential: {
+				kind: 'platform-event',
+				id: reconcileSourceId,
+				orgId: userId,
+				scopes: null,
+			},
+			membership: null,
+		},
+		body: {
+			workflowName: reconciledPushPublishWorkflowName,
+			code: reconciledPushPublishWorkflowCode,
+			idempotencyKey: 'reconcile-stale-publish',
+		},
+	})
+	expect(findRun(manualId)?.status).toBe('terminated')
+	expect(binding.create).toHaveBeenCalledTimes(1)
+	expect(created.id).not.toBe(manualId)
+	expect(created.skippedActivePublish).toBeUndefined()
+})
+
 test.each(['manual', 'reconcile'] as const)(
 	'the %s loser of a same-commit overlap completes with the winning workflow id',
 	async (loser) => {
@@ -1344,11 +1413,24 @@ test.each(['manual', 'reconcile'] as const)(
 		const run = (id: string) =>
 			workflow.run(queuedPayload(binding, id), createInlineStep())
 		if (loser === 'manual') {
+			await expect(
+				getPackageRunForUser({ env, userId, id: reconcile.id }),
+			).resolves.toMatchObject({ status: 'queued' })
 			overlapMocks.publishReconciled.mockResolvedValueOnce({
 				status: 'published',
 				commit: syntheticPublishCommit,
 			})
 			await run(reconcile.id)
+			await expect(
+				getPackageRunForUser({ env, userId, id: reconcile.id }),
+			).resolves.toMatchObject({ status: 'complete', lastError: null })
+			await expect(
+				getPackageRunForUser({
+					env,
+					userId: ownerIdFromStored('user-1'),
+					id: reconcile.id,
+				}),
+			).resolves.toBeNull()
 			invocationMocks.runModuleWithRegistry.mockResolvedValueOnce({
 				result: null,
 				error: `Failed while checking and recording the source commit: ${publishedCommitMovedDuringPublishMessage}`,

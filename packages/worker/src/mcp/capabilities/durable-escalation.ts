@@ -169,7 +169,7 @@ type DurableDispatchInput = {
 
 type SkippedReconcileDispatch = {
 	kind: 'skipped'
-	reason: 'active_publish' | 'failed_publish'
+	reason: 'active_publish' | 'failed_publish' | 'already_published'
 }
 
 /**
@@ -240,7 +240,7 @@ export async function dispatchDurableRun(
 			body: createBody,
 			lineage: input.lineage,
 		})
-		if (mustRerun(workflow.status)) {
+		if (!workflow.skippedPublishedCommit && mustRerun(workflow.status)) {
 			const replaced = workflow
 			workflow = await createDynamicCallableWorkflow({
 				env: input.env,
@@ -252,7 +252,7 @@ export async function dispatchDurableRun(
 				lineage: input.lineage,
 				rerunOf: replaced.id,
 			})
-			if (mustRerun(workflow.status)) {
+			if (!workflow.skippedPublishedCommit && mustRerun(workflow.status)) {
 				return {
 					kind: 'failed',
 					error: new Error(
@@ -262,6 +262,9 @@ export async function dispatchDurableRun(
 			}
 		}
 		if (input.reconcile) {
+			if (workflow.skippedPublishedCommit) {
+				return { kind: 'skipped', reason: 'already_published' }
+			}
 			if (workflow.skippedActivePublish) {
 				return { kind: 'skipped', reason: 'active_publish' }
 			}

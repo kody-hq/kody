@@ -53,7 +53,10 @@ import { isPublishConcurrencyCallerMessage } from '#worker/repo/publish-concurre
 import { isMcpCallerError, McpCallerError } from '#mcp/caller-error.ts'
 import { isRetryableD1StorageUnavailabilityError } from '#worker/d1-retry.ts'
 import { packageWorkflowInvocationSource } from './package-invocation-sources.ts'
-import { resolveSavedPackageRef } from '#worker/package-registry/repo.ts'
+import {
+	getSavedPackageById,
+	resolveSavedPackageRef,
+} from '#worker/package-registry/repo.ts'
 import { buildSentryOptions } from '#worker/sentry-options.ts'
 import { assertWithinEntitlement } from '#worker/entitlements/service.ts'
 import { resolveBackgroundMcpUser } from '#worker/identity/background-mcp-user.ts'
@@ -96,6 +99,7 @@ import {
 import {
 	classifyPublishWorkflowConflict,
 	writePublishWorkflowResult,
+	type PublishDeduplicatedResult,
 } from './publish-workflow-conflict.ts'
 import type { McpProgressUpdate } from '#mcp/progress.ts'
 import {
@@ -214,6 +218,7 @@ export type PackageWorkflowCreateResult = {
 	source_revision?: WorkflowSourceRevisionPolicy | null
 	status?: string
 	skippedActivePublish?: true
+	skippedPublishedCommit?: true
 }
 
 export type DynamicCallableWorkflowPayload =
@@ -1116,7 +1121,7 @@ async function getWorkflowRunForUser(input: {
  * whoever follows it (packageRunResult). Null for any other workflow run.
  */
 export async function getPackageRunForUser(input: {
-	env: Pick<Env, 'DYNAMIC_CALLABLE_WORKFLOWS' | 'RUN_LOG'>
+	env: Pick<Env, 'APP_DB' | 'DYNAMIC_CALLABLE_WORKFLOWS' | 'RUN_LOG'>
 	userId: OwnerId
 	id: string
 }): Promise<{
@@ -1137,6 +1142,15 @@ export async function getPackageRunForUser(input: {
 		!packageRunWorkflowNames.has(projection.workflowName ?? '')
 	) {
 		return null
+	}
+	if (projection.workflowName === reconciledPushPublishWorkflowName) {
+		const { packageId, sourceId } = projection
+		if (!packageId || !sourceId) return null
+		const savedPackage = await getSavedPackageById(env.APP_DB, {
+			userId: input.userId,
+			packageId,
+		})
+		if (savedPackage?.sourceId !== sourceId) return null
 	}
 	const run = mapWorkflowProjectionToInspection(projection, input.userId)
 	// The engine can stop a run without the run writing its own end.
@@ -1553,10 +1567,32 @@ export async function createDynamicCallableWorkflow(input: {
 		input.body.workflowName === reconciledPushPublishWorkflowName &&
 		input.body.code === reconciledPushPublishWorkflowCode &&
 		isReconcileLineage(input.lineage)
-	const existingResult = (row: WorkflowRunInspection) => {
+	const isPublished = async (row: WorkflowRunInspection) =>
+		row.status === 'complete' &&
+		input.packageContext?.sourceId &&
+		input.enqueuedCommit &&
+		(
+			await getEntitySourceByIdForUser(env.APP_DB, {
+				id: input.packageContext.sourceId,
+				userId: input.userId,
+			})
+		)?.published_commit === input.enqueuedCommit
+	const refreshPublish = (row: WorkflowRunInspection) =>
+		refreshListedWorkflowRunStatuses({
+			env,
+			userId: input.userId,
+			rows: [row],
+			forceRefresh: true,
+		})
+	const existingResult = async (row: WorkflowRunInspection) => {
+		if (reconcile) await refreshPublish(row)
 		const result = createWorkflowCreateResultFromRow(row)
-		return reconcile && !isTerminalWorkflowStatus(result.status)
-			? { ...result, skippedActivePublish: true as const }
+		if (!reconcile) return result
+		if (!isTerminalWorkflowStatus(row.status)) {
+			return { ...result, skippedActivePublish: true as const }
+		}
+		return (await isPublished(row))
+			? { ...result, skippedPublishedCommit: true as const }
 			: result
 	}
 	if (rerunOf && !idempotencyKeyInput) {
@@ -1616,24 +1652,35 @@ export async function createDynamicCallableWorkflow(input: {
 		payload,
 		status: creatingWorkflowProjectionStatus,
 	})
-	const reservation = await reserveWorkflowProjectionSlot({
-		env,
-		userId: input.userId,
-		projection: reservationProjection,
-		...(reconcile ? { skipActivePackagePublish: true } : {}),
-	})
-	if (!reservation.reserved) {
+	const reserve = () =>
+		reserveWorkflowProjectionSlot({
+			env,
+			userId: input.userId,
+			projection: reservationProjection,
+			...(reconcile ? { skipActivePackagePublish: true } : {}),
+		})
+	let reservation = await reserve()
+	while (!reservation.reserved) {
 		// Insert-only reserve refused to clobber queued/running/terminal.
 		const row = mapWorkflowProjectionToInspection(
 			reservation.projection,
 			input.userId,
 		)
-		return reservation.skippedActivePublish
-			? {
-					...createWorkflowCreateResultFromRow(row),
-					skippedActivePublish: true,
-				}
-			: existingResult(row)
+		if (!reservation.skippedActivePublish) return existingResult(row)
+		await refreshPublish(row)
+		if (!isTerminalWorkflowStatus(row.status)) {
+			return {
+				...createWorkflowCreateResultFromRow(row),
+				skippedActivePublish: true,
+			}
+		}
+		if (await isPublished(row)) {
+			return {
+				...createWorkflowCreateResultFromRow(row),
+				skippedPublishedCommit: true,
+			}
+		}
+		reservation = await reserve()
 	}
 
 	const releaseCreatingReservation = async () => {
@@ -2499,22 +2546,26 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 			reconciledPushRefusal,
 		} = await import('#worker/jobs/reconciled-push-publish.ts')
 		const params = readReconciledPushPublishParams(payload.params)
-		let result: Awaited<ReturnType<typeof publishReconciledPush>>
+		let result:
+			| Awaited<ReturnType<typeof publishReconciledPush>>
+			| PublishDeduplicatedResult
 		try {
 			result = (await typedStep.do(
 				'publish pushed head',
 				reconciledPushPublishStepDoConfig,
 				async () => {
-					const result = await publishReconciledPush({
+					const publishResult = await publishReconciledPush({
 						env: this.env,
 						userId: payload.userId,
 						params,
 					})
-					if (result.status === 'superseded' && result.message) {
+					let result: typeof publishResult | PublishDeduplicatedResult =
+						publishResult
+					if (publishResult.status === 'superseded' && publishResult.message) {
 						const conflict = await classifyPublishWorkflowConflict({
 							env: this.env,
 							userId: payload.userId,
-							message: result.message,
+							message: publishResult.message,
 							scope: {
 								bindingName: dynamicCallableWorkflowsBindingName,
 								packageId: params.package_id,
@@ -2523,19 +2574,18 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 								runId: instanceId,
 							},
 						})
-						return conflict.kind === 'deduped'
-							? conflict.result
-							: { ...result, message: conflict.message }
+						result =
+							conflict.kind === 'deduped'
+								? conflict.result
+								: { ...publishResult, message: conflict.message }
 					}
-					if (result.status === 'published') {
-						await writePublishWorkflowResult({
-							env: this.env,
-							userId: payload.userId,
-							runId: instanceId,
-							result,
-							reconciled: true,
-						})
-					}
+					await writePublishWorkflowResult({
+						env: this.env,
+						userId: payload.userId,
+						runId: instanceId,
+						result,
+						reconciled: true,
+					})
 					return result
 				},
 			)) as typeof result
