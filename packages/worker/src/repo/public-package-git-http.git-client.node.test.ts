@@ -38,8 +38,7 @@ vi.mock('#worker/api-tokens/service.ts', () => ({
 	authenticateApiToken: (...args: Array<unknown>) =>
 		authenticateApiToken(...args),
 	getApiTokenIssuedAtMs: () => 0,
-	slideApiTokenExpiry: () => null,
-	touchApiToken: async () => false,
+	recordApiTokenUse: async ({ record }: { record: unknown }) => record,
 }))
 
 vi.mock('#worker/mcp-auth-user-context.ts', () => ({

@@ -6,7 +6,10 @@ import { mintCliCredentialBootstrap } from '#worker/api-tokens/cli-credential-bo
 import {
 	mintApiToken,
 	apiTokenLifetimeAliases,
+	apiTokenPolicy,
+	PersonalApiTokenCapError,
 } from '#worker/api-tokens/service.ts'
+import { handleOpenApiRequest } from '#worker/open-api/http-handler.ts'
 import {
 	createOpenApiTestHarness as createApi,
 	openApiTestAppOrigin as appOrigin,
@@ -87,6 +90,93 @@ test('rejects missing, invalid, and revoked tokens with 401', async () => {
 	expect(afterRevoke.status).toBe(401)
 	expect(afterRevoke.body.error?.message).toMatch(/revoked/)
 })
+
+test.each(['activity', 'reclaim'] as const)(
+	'API token authentication and cap reclaim honor the %s write winning',
+	async (winner) => {
+		const api = await createApi()
+		const now = new Date()
+		const base = {
+			db: api.db,
+			auditDb: api.env.AUDIT_DB,
+			userId: api.userId,
+			scopes: ['org:read'],
+			createdVia: 'api' as const,
+			...apiTokenLifetimeAliases.long,
+		}
+		const idle = await mintApiToken({
+			...base,
+			name: 'idle',
+			now: new Date(
+				now.getTime() - (apiTokenPolicy.reclaimIdleSeconds + 60) * 1000,
+			),
+		})
+		for (let i = 1; i < apiTokenPolicy.maxActiveTokensPerUser; i++) {
+			await mintApiToken({ ...base, name: `recent-${i}`, now })
+		}
+
+		const activityReady = Promise.withResolvers<void>()
+		const activityMayWrite = Promise.withResolvers<void>()
+		const prepare = api.db.prepare.bind(api.db)
+		vi.spyOn(api.db, 'prepare').mockImplementation((sql) => {
+			const statement = prepare(sql)
+			if (sql.includes('SET expires_at = ?, last_used_at = ?')) {
+				const bind = statement.bind.bind(statement)
+				vi.spyOn(statement, 'bind').mockImplementation((...params) => {
+					const bound = bind(...params)
+					const run = bound.run.bind(bound)
+					vi.spyOn(bound, 'run').mockImplementation(async () => {
+						activityReady.resolve()
+						await activityMayWrite.promise
+						return run()
+					})
+					return bound
+				})
+			}
+			return statement
+		})
+		const reclaimReady = Promise.withResolvers<void>()
+		const reclaimMayWrite = Promise.withResolvers<void>()
+		const batch = api.db.batch.bind(api.db)
+		vi.spyOn(api.db, 'batch').mockImplementationOnce(async (statements) => {
+			reclaimReady.resolve()
+			await reclaimMayWrite.promise
+			return batch(statements)
+		})
+		const mint = mintApiToken({ ...base, name: 'replacement', now }).then(
+			(token) => ({ token }),
+			(error: unknown) => ({ error }),
+		)
+		await reclaimReady.promise
+		const request = handleOpenApiRequest({
+			request: new Request('https://api.kody.test/v1/me', {
+				headers: { Authorization: `Bearer ${idle.token}` },
+			}),
+			env: api.env,
+			appOrigin,
+			waitUntil: () => {},
+		})
+		try {
+			await activityReady.promise
+			if (winner === 'activity') {
+				activityMayWrite.resolve()
+				expect((await request).status).toBe(200)
+				reclaimMayWrite.resolve()
+				expect(await mint).toEqual({
+					error: expect.any(PersonalApiTokenCapError),
+				})
+			} else {
+				reclaimMayWrite.resolve()
+				expect(await mint).toMatchObject({ token: { status: 'active' } })
+				activityMayWrite.resolve()
+				expect((await request).status).toBe(401)
+			}
+		} finally {
+			activityMayWrite.resolve()
+			reclaimMayWrite.resolve()
+		}
+	},
+)
 
 test('records legacy and current CLI metadata from authenticated Open API requests', async () => {
 	const api = await createApi()

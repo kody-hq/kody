@@ -24,8 +24,7 @@ import { routes } from '#universal/routes.ts'
 import {
 	authenticateApiToken,
 	getApiTokenIssuedAtMs,
-	slideApiTokenExpiry,
-	touchApiToken,
+	recordApiTokenUse,
 } from '#worker/api-tokens/service.ts'
 import { resolveCommunityPackageUrl } from '#worker/community/package-url.ts'
 import { getCommunityListingById } from '#worker/community/repo.ts'
@@ -1643,18 +1642,6 @@ async function resolveAuthenticatedGitTarget(input: {
 		}
 	}
 
-	const slid = slideApiTokenExpiry(record, new Date())
-	if (slid) {
-		const touch = touchApiToken({
-			db: input.env.APP_DB,
-			record: slid,
-		}).catch((error: unknown) =>
-			reportHandledError('resolve-authenticated-git-target-touch-token', error),
-		)
-		if (input.waitUntil) input.waitUntil(touch)
-		else void touch
-	}
-
 	const access = await resolveGitHttpTargetAccess({
 		env: input.env,
 		viewer: authContext.user,
@@ -1663,12 +1650,22 @@ async function resolveAuthenticatedGitTarget(input: {
 		scopes: record.scopes,
 		needWrite: input.needWrite,
 	})
-	return resolveGitTargetWithAccess({
+	const result = await resolveGitTargetWithAccess({
 		env: input.env,
 		access,
 		actorUserId: authContext.user.userId,
 		needWrite: input.needWrite,
 	})
+	if (result.kind !== 'ok') return result
+	const used = await recordApiTokenUse({
+		db: input.env.APP_DB,
+		record,
+		waitUntil: input.waitUntil,
+		deferredErrorLabel: 'resolve-authenticated-git-target-touch-token',
+	})
+	if (!used)
+		return { kind: 'unauthorized', message: 'API token is no longer active.' }
+	return result
 }
 
 async function resolvePackageGitRemoteTarget(input: {

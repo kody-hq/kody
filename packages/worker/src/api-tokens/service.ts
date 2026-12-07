@@ -15,6 +15,7 @@ import {
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import { timingSafeEqualString } from '@kody-internal/shared/timing-safe.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	commitOrgAuditOutbox,
 	orgAuditOutboxInsertStatement,
@@ -990,7 +991,7 @@ export async function touchApiToken(input: {
 		.prepare(
 			`UPDATE api_tokens
 			SET expires_at = ?, last_used_at = ?
-			WHERE id = ? AND revoked_at IS NULL
+			WHERE id = ? AND token_hash = ? AND revoked_at IS NULL
 				AND expires_at > COALESCE(?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 				AND (last_used_at IS NULL OR last_used_at < ?)${andLiveDeletedAtSql()}`,
 		)
@@ -998,11 +999,53 @@ export async function touchApiToken(input: {
 			input.record.expires_at,
 			usedAt,
 			input.record.id,
+			input.record.token_hash,
 			input.now?.toISOString() ?? null,
 			usedAt,
 		)
 		.run()
 	return (result.meta.changes ?? 0) > 0
+}
+
+export async function recordApiTokenUse(input: {
+	db: D1Database
+	record: ApiTokenRecord
+	waitUntil?: (promise: Promise<unknown>) => void
+	deferredErrorLabel: string
+}): Promise<ApiTokenRecord | null> {
+	const { db, record } = input
+	const now = new Date()
+	const slid = slideApiTokenExpiry(record, now)
+	if (!slid) return record
+	const activityAt = Math.max(
+		Date.parse(record.last_used_at ?? record.created_at),
+		Date.parse(record.rotated_at ?? record.created_at),
+	)
+	const touch = touchApiToken({ db, record: slid })
+	// Only activity already recorded inside the protection window can defer.
+	if (activityAt > now.getTime() - apiTokenPolicy.reclaimIdleSeconds * 1000) {
+		const deferred = touch.catch((error: unknown) =>
+			reportHandledError(input.deferredErrorLabel, error),
+		)
+		if (input.waitUntil) input.waitUntil(deferred)
+		else void deferred
+		return slid
+	}
+	if (await touch) return slid
+	const current = await getApiTokenRecord({
+		db,
+		userId: record.user_id,
+		tokenId: record.id,
+	})
+	if (
+		current?.token_hash === record.token_hash &&
+		getApiTokenStatus(current) === 'active' &&
+		current.last_used_at !== null &&
+		current.last_used_at >= now.toISOString()
+	) {
+		return current
+	}
+	return null
 }
 
 /** When a token was issued, for password-change lockout. */
