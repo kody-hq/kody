@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { parse } from 'jsonc-parser'
 import type * as categoryMergedDelivery from '#worker/session-analytics/category-merged-delivery.ts'
 import {
 	ownerIdFromStored,
@@ -7,6 +9,7 @@ import { expect, test, vi } from 'vitest'
 import { consoleError } from '#worker/test-support/console-spies.ts'
 import { sessionRequestLineage } from '#worker/test-support/request-context.ts'
 import { parsePackageEventsDispatchQueueMessage } from './dispatch-queue-producer.ts'
+import { packageEventsDispatchQueueName } from './dispatch-queue-names.ts'
 
 const mocks = vi.hoisted(() => ({
 	deliverPackageEvent:
@@ -84,6 +87,18 @@ function createBatch(messages: Array<ReturnType<typeof createQueueMessage>>) {
 		retryAll: vi.fn<() => void>(),
 	} as unknown as MessageBatch<unknown>
 }
+
+test('production gives each package event its own queue invocation', () => {
+	const config = parse(
+		readFileSync(new URL('../../wrangler.jsonc', import.meta.url), 'utf8'),
+	) as { env: { production: { queues: { consumers: Array<unknown> } } } }
+	expect(config.env.production.queues.consumers).toContainEqual(
+		expect.objectContaining({
+			queue: packageEventsDispatchQueueName,
+			max_batch_size: 1,
+		}),
+	)
+})
 
 test('package events queue delivers valid messages and acks invalid ones', async () => {
 	consoleError.mockImplementation(() => {})

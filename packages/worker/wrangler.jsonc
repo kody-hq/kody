@@ -529,7 +529,9 @@
 					},
 					{
 						"queue": "kody-package-events-dispatch",
-						"max_batch_size": 10,
+						// Like ack webhooks, give each delivery its own 15-minute
+						// queue invocation so earlier messages cannot eat its budget.
+						"max_batch_size": 1,
 						"max_batch_timeout": 5,
 						"max_retries": 3,
 						// Each event fans out to dynamic Worker isolate loads per

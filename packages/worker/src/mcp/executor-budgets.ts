@@ -14,9 +14,22 @@ export const defaultExecutorTimeoutMs = 90_000
  */
 export const backgroundExecutorTimeoutMs = 5 * 60_000
 
+const backgroundDeliveryRunSurfaces = ['subscription', 'webhook'] as const
+
+/** Webhook records cover both sync and background deliveries. */
+export function isBackgroundDeliveryRunSurface(
+	surface: string,
+): surface is (typeof backgroundDeliveryRunSurfaces)[number] {
+	return backgroundDeliveryRunSurfaces.some(
+		(candidate) => candidate === surface,
+	)
+}
+
 /** Exports inherit the caller's budget or the interactive executor default. */
 export function packageModuleDefaultTimeoutMs(
 	kind: PackageModuleSelector['kind'],
 ) {
-	return kind === 'subscription' ? backgroundExecutorTimeoutMs : undefined
+	return isBackgroundDeliveryRunSurface(kind)
+		? backgroundExecutorTimeoutMs
+		: undefined
 }
