@@ -23,6 +23,7 @@ export const cliTokenScopes = orgPermissions
  */
 export async function mintCliToken(input: {
 	db: D1Database
+	auditDb?: D1Database
 	userId: string
 	orgId?: string
 	orgBinding: ApiTokenOrgBinding
@@ -36,6 +37,7 @@ export async function mintCliToken(input: {
 }): Promise<ApiTokenSecretView> {
 	return mintApiToken({
 		db: input.db,
+		...(input.auditDb ? { auditDb: input.auditDb } : {}),
 		userId: input.userId,
 		...(input.orgId ? { orgId: input.orgId } : {}),
 		orgBinding: input.orgBinding,

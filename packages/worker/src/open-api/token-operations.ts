@@ -454,6 +454,7 @@ export const tokenOperationDefinitions: Record<
 			}
 			return mintApiToken({
 				db: ctx.env.APP_DB,
+				auditDb: ctx.env.AUDIT_DB,
 				userId: userIdOf(ctx),
 				orgId: ctx.callerContext.request?.org.id ?? userIdOf(ctx),
 				orgBinding,
@@ -680,6 +681,7 @@ export const cliCredentialBootstrapRedeemDefinition: NativeApiOperationDefinitio
 			const input = parseNativeInput(bootstrapRedeemInputSchema, params)
 			const redeemed = await redeemCliCredentialBootstrap({
 				db: ctx.env.APP_DB,
+				auditDb: ctx.env.AUDIT_DB,
 				code: input.code,
 				env: ctx.env,
 				lifetime: input.lifetime,

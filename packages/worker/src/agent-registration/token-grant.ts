@@ -107,6 +107,7 @@ export async function handleAgentClaimTokenRequest(input: {
 	try {
 		minted = await mintApiToken({
 			db: env.APP_DB,
+			auditDb: env.AUDIT_DB,
 			userId: row.user_id,
 			orgId: row.org_id,
 			orgBinding: 'org',

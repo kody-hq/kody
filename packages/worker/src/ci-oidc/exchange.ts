@@ -463,6 +463,7 @@ export async function exchangeCiOidcToken(input: {
 		write: () =>
 			mintApiToken({
 				db,
+				auditDb: env.AUDIT_DB,
 				userId: actingUserId,
 				orgId,
 				orgBinding: 'org',

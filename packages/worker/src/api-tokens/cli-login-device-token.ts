@@ -35,6 +35,7 @@ export async function mintCliLoginDeviceToken(input: {
 	try {
 		const minted = await mintCliToken({
 			db: input.ctx.env.APP_DB,
+			auditDb: input.ctx.env.AUDIT_DB,
 			userId: input.ctx.callerContext.user.userId,
 			orgBinding: 'user',
 			name: input.name?.trim() || cliLoginDeviceTokenName,

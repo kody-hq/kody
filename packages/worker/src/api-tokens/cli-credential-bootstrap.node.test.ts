@@ -13,7 +13,13 @@ import {
 	parseCliBootstrapCode,
 	redeemCliCredentialBootstrap,
 } from './cli-credential-bootstrap.ts'
-import { apiTokenPolicy, authenticateApiToken } from './service.ts'
+import {
+	apiTokenLifetimeAliases,
+	apiTokenPolicy,
+	authenticateApiToken,
+	listApiTokens,
+	mintApiToken,
+} from './service.ts'
 
 const migrationsDirectory = new URL('../../migrations/', import.meta.url)
 const userId = ownerIdFromStored('stable-user-bootstrap-1')
@@ -39,6 +45,43 @@ function createDb() {
 function at(seconds: number) {
 	return new Date(start.getTime() + seconds * 1000)
 }
+
+test('bootstrap at the personal cap refuses to revoke recent tokens and reuses an expired slot', async () => {
+	const { db, sqlite } = createDb()
+	for (let index = 0; index < apiTokenPolicy.maxActiveTokensPerUser; index++) {
+		await mintApiToken({
+			db,
+			userId,
+			name: `fixture-${index}`,
+			scopes: ['org:read'],
+			...apiTokenLifetimeAliases.long,
+			createdVia: 'api',
+			now: start,
+		})
+	}
+	const initial = (await mintCliCredentialBootstrap({ db, userId, now: start }))
+		.bootstrap_code
+	await expect(
+		redeemCliCredentialBootstrap({ db, code: initial, now: at(1) }),
+	).rejects.toThrow(/500 active API token cap.*Revoke an old token/u)
+	expect(await listApiTokens({ db, userId, now: at(1) })).toHaveLength(500)
+	sqlite
+		.prepare('UPDATE api_tokens SET expires_at = ? WHERE name = ?')
+		.run(start.toISOString(), 'fixture-0')
+	const fresh = (await mintCliCredentialBootstrap({ db, userId, now: at(2) }))
+		.bootstrap_code
+	await expect(
+		redeemCliCredentialBootstrap({ db, code: fresh, now: at(3) }),
+	).resolves.toMatchObject({ token: { status: 'active' } })
+	expect(await listApiTokens({ db, userId, now: at(3) })).toHaveLength(500)
+	expect(
+		sqlite
+			.prepare(
+				'SELECT COUNT(*) AS count FROM api_tokens WHERE revoked_at IS NOT NULL',
+			)
+			.get(),
+	).toEqual({ count: 0 })
+})
 
 test('bootstrap mint defaults to the kody login scopes and lifetime', async () => {
 	const { db } = createDb()

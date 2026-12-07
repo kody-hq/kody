@@ -465,6 +465,7 @@ function requireBootstrapOrgId(orgId: unknown): string {
  */
 export async function redeemCliCredentialBootstrap(input: {
 	db: D1Database
+	auditDb?: D1Database
 	code: string
 	lifetime?: string | null
 	idleTtlSeconds?: number
@@ -598,6 +599,7 @@ export async function redeemCliCredentialBootstrap(input: {
 
 		const token = await mintCliToken({
 			db: input.db,
+			...(input.auditDb ? { auditDb: input.auditDb } : {}),
 			userId: row.user_id,
 			orgId,
 			orgBinding,

@@ -34,6 +34,15 @@ function createDb() {
 	return { sqlite, db: createD1FromSqlite(sqlite) }
 }
 
+function createAuditDb() {
+	const sqlite = new DatabaseSync(':memory:')
+	applyAllMigrations(
+		sqlite,
+		new URL('../../audit-migrations/', import.meta.url),
+	)
+	return { sqlite, db: createD1FromSqlite(sqlite) }
+}
+
 function at(seconds: number) {
 	return new Date(start.getTime() + seconds * 1000)
 }
@@ -317,8 +326,10 @@ test('mint validates scopes, ttl bounds, org:execute access, and parent limits',
 	expect(child.max_expires_at).toBe(at(3600).toISOString())
 })
 
-test('at the active-token cap, mint reclaims the soonest-to-expire token', async () => {
+test('at the personal cap, mint reclaims the least recently active token and audits it', async () => {
 	const { db } = createDb()
+	const { sqlite: auditSqlite, db: auditDb } = createAuditDb()
+	const reclaimAt = at(86_401)
 	const base = {
 		db,
 		userId,
@@ -327,43 +338,55 @@ test('at the active-token cap, mint reclaims the soonest-to-expire token', async
 		now: start,
 	}
 	const longLife = apiTokenLifetimeAliases.long
-	const mintedIds: Array<string> = []
 	for (
 		let index = 0;
 		index < apiTokenPolicy.maxActiveTokensPerUser - 1;
 		index++
 	) {
-		const minted = await mintApiToken({
+		await mintApiToken({
 			...base,
 			name: `bulk-${index}`,
 			idleTtlSeconds: longLife.idleTtlSeconds,
 			maxLifetimeSeconds: longLife.maxLifetimeSeconds,
+			now: at(3_600),
 		})
-		mintedIds.push(minted.id)
 	}
-	const soonest = await mintApiToken({
+	const oldest = await mintApiToken({
 		...base,
-		name: 'soonest',
-		idleTtlSeconds: 60,
-		maxLifetimeSeconds: 120,
+		name: 'oldest',
+		...longLife,
 	})
-	mintedIds.push(soonest.id)
 
 	const next = await mintApiToken({
 		...base,
+		auditDb,
 		name: 'after-cap',
 		idleTtlSeconds: shortLife.idleTtlSeconds,
 		maxLifetimeSeconds: shortLife.maxLifetimeSeconds,
-		now: at(1),
+		now: reclaimAt,
 	})
 	expect(next.status).toBe('active')
 	expect(
-		await getApiTokenRecord({ db, userId, tokenId: soonest.id }),
-	).toMatchObject({ revoked_at: at(1).toISOString() })
-	const active = await listApiTokens({ db, userId, now: at(1) })
+		await getApiTokenRecord({ db, userId, tokenId: oldest.id }),
+	).toMatchObject({ revoked_at: reclaimAt.toISOString() })
+	const active = await listApiTokens({ db, userId, now: reclaimAt })
 	expect(active).toHaveLength(apiTokenPolicy.maxActiveTokensPerUser)
-	expect(active.some((token) => token.id === soonest.id)).toBe(false)
+	expect(active.some((token) => token.id === oldest.id)).toBe(false)
 	expect(active.some((token) => token.id === next.id)).toBe(true)
+	expect(
+		auditSqlite
+			.prepare('SELECT action, resource_id, details_json FROM org_audit_events')
+			.all(),
+	).toEqual([
+		{
+			action: 'token.api_token.reclaimed',
+			resource_id: oldest.id,
+			details_json: JSON.stringify({
+				reason: 'personal_token_cap_idle',
+				cap: 500,
+			}),
+		},
+	])
 })
 
 test('reclaim never revokes the caller token even when it is soonest to expire', async () => {
@@ -373,8 +396,8 @@ test('reclaim never revokes the caller token even when it is soonest to expire',
 		userId,
 		name: 'caller',
 		scopes: ['token:delete', 'org:read'],
-		idleTtlSeconds: 60,
-		maxLifetimeSeconds: 120,
+		idleTtlSeconds: 88_000,
+		maxLifetimeSeconds: 90_000,
 		createdVia: 'api',
 		now: start,
 	})
@@ -399,23 +422,24 @@ test('reclaim never revokes the caller token even when it is soonest to expire',
 		db,
 		userId,
 		name: 'protected-mint',
+		auditDb: createAuditDb().db,
 		scopes: ['org:read'],
 		idleTtlSeconds: shortLife.idleTtlSeconds,
 		maxLifetimeSeconds: shortLife.maxLifetimeSeconds,
 		createdVia: 'api',
 		excludeTokenId: caller.id,
-		now: at(1),
+		now: at(86_401),
 	})
 	expect(next.status).toBe('active')
 	expect(
 		await getApiTokenRecord({ db, userId, tokenId: caller.id }),
 	).toMatchObject({ revoked_at: null })
-	const active = await listApiTokens({ db, userId, now: at(1) })
+	const active = await listApiTokens({ db, userId, now: at(86_401) })
 	expect(active.some((token) => token.id === caller.id)).toBe(true)
 	expect(active).toHaveLength(apiTokenPolicy.maxActiveTokensPerUser)
 })
 
-test('reclaim ranks by expires_at so a recently rotated token is not preferred', async () => {
+test('reclaim protects a recently rotated token even if its expiry is sooner', async () => {
 	const { db } = createDb()
 	const longLife = apiTokenLifetimeAliases.long
 	for (
@@ -431,7 +455,7 @@ test('reclaim ranks by expires_at so a recently rotated token is not preferred',
 			idleTtlSeconds: longLife.idleTtlSeconds,
 			maxLifetimeSeconds: longLife.maxLifetimeSeconds,
 			createdVia: 'api',
-			now: start,
+			now: at(3_600),
 		})
 	}
 	const aged = await mintApiToken({
@@ -439,8 +463,8 @@ test('reclaim ranks by expires_at so a recently rotated token is not preferred',
 		userId,
 		name: 'aged-then-rotated',
 		scopes: ['org:read'],
-		idleTtlSeconds: 60,
-		maxLifetimeSeconds: 24 * 60 * 60,
+		idleTtlSeconds: 90_000,
+		maxLifetimeSeconds: 100_000,
 		createdVia: 'api',
 		now: start,
 	})
@@ -449,35 +473,33 @@ test('reclaim ranks by expires_at so a recently rotated token is not preferred',
 		userId,
 		name: 'soon',
 		scopes: ['org:read'],
-		idleTtlSeconds: 60,
-		maxLifetimeSeconds: 90,
+		...longLife,
 		createdVia: 'api',
 		now: start,
 	})
-	// Rotation slides expires_at to now+idle (110s). The old created_at+idle
-	// formula would still rank this token first; expires_at ranking must not.
 	const rotated = await rotateApiToken({
 		db,
 		userId,
 		tokenId: aged.id,
-		now: at(50),
+		now: at(86_400),
 	})
-	expect(rotated?.expires_at).toBe(at(110).toISOString())
+	expect(rotated?.expires_at).toBe(at(100_000).toISOString())
 
 	const next = await mintApiToken({
 		db,
 		userId,
 		name: 'after-cap',
+		auditDb: createAuditDb().db,
 		scopes: ['org:read'],
 		idleTtlSeconds: shortLife.idleTtlSeconds,
 		maxLifetimeSeconds: shortLife.maxLifetimeSeconds,
 		createdVia: 'api',
-		now: at(51),
+		now: at(86_401),
 	})
 	expect(next.status).toBe('active')
 	expect(
 		await getApiTokenRecord({ db, userId, tokenId: soon.id }),
-	).toMatchObject({ revoked_at: at(51).toISOString() })
+	).toMatchObject({ revoked_at: at(86_401).toISOString() })
 	expect(
 		await getApiTokenRecord({ db, userId, tokenId: aged.id }),
 	).toMatchObject({ revoked_at: null })

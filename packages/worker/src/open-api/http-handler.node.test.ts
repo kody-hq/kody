@@ -150,6 +150,38 @@ test('bootstrap redeem returns the minting session org as login_org', async () =
 	})
 })
 
+test('bootstrap redeem returns actionable conflict at the personal token cap', async () => {
+	const api = await createApi()
+	await api.mint(['org:read'])
+	api.sqlite
+		.prepare(
+			`WITH RECURSIVE cap(n) AS (
+			SELECT 1 UNION ALL SELECT n + 1 FROM cap WHERE n < 499
+		)
+		INSERT INTO api_tokens (
+			id, user_id, org_id, org_binding, name, token_hash, scopes_json,
+			idle_ttl_seconds, expires_at, max_expires_at, created_via, created_at, updated_at
+		)
+		SELECT 'fixture-' || cap.n, user_id, org_id, org_binding, name,
+			'fixture-hash-' || cap.n, scopes_json, idle_ttl_seconds, expires_at,
+			max_expires_at, created_via, created_at, updated_at
+		FROM api_tokens CROSS JOIN cap LIMIT 499`,
+		)
+		.run()
+	const minted = await mintCliCredentialBootstrap({
+		db: api.db,
+		userId: ownerIdFromStored(api.userId),
+		lifetime: 'short',
+	})
+	const response = await api.call('POST', '/v1/tokens/bootstrap/redeem', {
+		body: { code: minted.bootstrap_code },
+	})
+	expect(response.status).toBe(409)
+	expect(JSON.stringify(response.body)).toMatch(
+		/500 active API token cap.*Revoke an old token/u,
+	)
+})
+
 test('runs capability operations under the token scope and slides expiry', async () => {
 	const api = await createApi()
 	const token = await api.mint(['org:read'])

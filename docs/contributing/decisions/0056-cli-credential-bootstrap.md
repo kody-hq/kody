@@ -100,14 +100,14 @@ Missing lifetime fails with the exact flag / field syntax (CLI:
 
 ### Active-token cap and reclaim
 
-At most **500** active API tokens per account. When a mint would exceed the cap,
-`mintApiToken` revokes the active token(s) with the least remaining life until
-one slot is free, then mints. Remaining life is time until the stored
-`expires_at` (already the sooner of the sliding idle window and
-`max_expires_at`, so rotation and use stay accurate). A post-insert reclaim
-heals concurrent races by only considering tokens created strictly before the
-just-inserted row, so a sibling mint from the same race is kept (soft overshoot
-until the next mint). HTTP bootstrap redeem runs under the account write lease.
+At most **500** active personal API tokens per account. Expired tokens release
+their slots before any active token is considered. If the active pool is full,
+`mintApiToken` reclaims the least recently active token that has been idle for
+more than 24 hours and records the reason in the org audit log. Use, creation,
+and rotation protect a token for 24 hours. If no token qualifies, the caller
+must revoke a token before retrying. The insert checks the cap again so
+concurrent mints cannot exceed it. HTTP bootstrap redeem runs under the account
+write lease. The separate profile pool is unchanged.
 
 This policy applies to **every** mint (`tokenCreate`, bootstrap redeem, and any
 other `mintApiToken` caller). It does not special-case by token name or

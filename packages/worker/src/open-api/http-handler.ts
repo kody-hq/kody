@@ -355,6 +355,7 @@ async function handleOperation(input: {
 		const redeemInput = parseNativeInput(bootstrapRedeemInputSchema, params)
 		const redeemed = await redeemCliCredentialBootstrap({
 			db: input.env.APP_DB,
+			auditDb: input.env.AUDIT_DB,
 			code: redeemInput.code,
 			env: input.env,
 			...(redeemInput.lifetime === undefined
