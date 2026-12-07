@@ -1,9 +1,9 @@
 {
-	"commit": "6a2538c2d507b8970633efe1c300e57db76d587c",
+	"commit": "4bb438092112d41789a4bb1a4390bd09a74fc8f9",
 	"versions": {
-		"platform": "8d9fe1f5-d7fe-43ad-abe4-73a5ac6b4ef7",
-		"runtime": "d45c0891-ec7a-40ef-9b1e-08641e4589a0",
-		"origin": "c4941a47-4937-4900-bfd2-e0e1e937a87a"
+		"platform": "e6a47c2e-0e5d-44b5-b661-866011f1a431",
+		"runtime": "377df393-7aed-4b80-a3bd-49004d575ae4",
+		"origin": "f34f692b-a0ea-4b7b-9c6f-99d32bb8c887"
 	},
 	"migrationHead": {
 		"packages/worker/migrations": "2440967c025a85a83e0357a0f162c5b80568acae:0375-data-backfill-progress.sql",
