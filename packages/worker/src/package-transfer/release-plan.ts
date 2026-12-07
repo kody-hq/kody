@@ -121,9 +121,25 @@ export async function reviewTransferReleases(input: {
 				}
 			}
 			if ('failure' in release && !release.message) {
-				const refusal =
-					await checkUnstagedTransferDependencies(dependencyContext)
-				if (refusal) release = { ...release, ...refusal }
+				try {
+					if (release.failure === 'published_source_read_failed') {
+						release.message = unstagedDependencyEvidenceUnavailable(
+							dependencyContext.targetName,
+						)
+					} else {
+						const refusal =
+							await checkUnstagedTransferDependencies(dependencyContext)
+						if (refusal) release = { ...release, ...refusal }
+					}
+				} catch {
+					reportHandledError(
+						'review-unstaged-transfer-dependencies',
+						'Could not verify retained bundle dependencies.',
+					)
+					release.message = unstagedDependencyEvidenceUnavailable(
+						dependencyContext.targetName,
+					)
+				}
 			}
 			const visible = Number(row['is_internet_visible']) === 1
 			const serving =
@@ -193,6 +209,10 @@ export async function reviewTransferReleases(input: {
 			})
 		},
 	}
+}
+
+function unstagedDependencyEvidenceUnavailable(targetName: string) {
+	return `Could not verify retained bundle dependencies for ${targetName}. Repair the published release or retry the dry run before transferring it.`
 }
 
 export type TransferReleaseReview = Awaited<

@@ -12,8 +12,14 @@ import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { summarizeInvocationError } from '#worker/package-invocations/invocation-error-summary.ts'
 import { getSavedPackageBySourceId } from '#worker/package-registry/repo.ts'
 import { resolveSavedPackageImport } from '#worker/package-runtime/package-import-resolution.ts'
-import { readPublishedSourceSnapshot } from '#worker/package-runtime/published-runtime-artifacts.ts'
-import type { PublishedPackageArtifactBuildTarget } from '#worker/package-runtime/published-bundle-artifacts.ts'
+import {
+	loadPublishedBundleArtifactByIdentity,
+	type PublishedPackageArtifactBuildTarget,
+} from '#worker/package-runtime/published-bundle-artifacts.ts'
+import {
+	readPublishedSourceSnapshot,
+	type BundleArtifactKind,
+} from '#worker/package-runtime/published-runtime-artifacts.ts'
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
 import { putStagedJson } from '#worker/repo/chunked-kv-staging.ts'
 import {
@@ -105,6 +111,7 @@ async function pinnedDependenciesStayingInSource(input: {
 	publishedCommit: string
 	invalidateArtifactsBefore?: string
 	includeTransitive?: boolean
+	servingEnv?: Env
 	fromId: OwnerId
 	toId: OwnerId
 	renames: ReadonlyMap<string, string>
@@ -117,16 +124,36 @@ async function pinnedDependenciesStayingInSource(input: {
 	)
 	const pins = new Map<string, Set<string>>()
 	for (const artifact of artifacts) {
-		if (artifact.publishedCommit !== input.publishedCommit) continue
-		if (
-			input.invalidateArtifactsBefore &&
-			artifact.updatedAt < input.invalidateArtifactsBefore
-		)
-			continue
 		try {
-			for (const pin of pinnedDependencies.parse(
-				JSON.parse(artifact.dependenciesJson),
-			)) {
+			let dependencies: unknown
+			if (artifact.publishedCommit === input.publishedCommit) {
+				if (
+					input.invalidateArtifactsBefore &&
+					artifact.updatedAt < input.invalidateArtifactsBefore
+				)
+					continue
+				dependencies = JSON.parse(artifact.dependenciesJson)
+			} else {
+				if (!input.servingEnv) continue
+				const loaded = await loadPublishedBundleArtifactByIdentity({
+					env: input.servingEnv,
+					userId: input.fromId,
+					sourceId: input.sourceId,
+					kind: artifact.artifactKind as BundleArtifactKind,
+					artifactName: artifact.artifactName,
+					entryPoint: artifact.entryPoint,
+					commit: input.publishedCommit,
+				})
+				const payload = loaded?.artifact
+				if (
+					!payload ||
+					(input.invalidateArtifactsBefore &&
+						payload.createdAt < input.invalidateArtifactsBefore)
+				)
+					continue
+				dependencies = payload.dependencies
+			}
+			for (const pin of pinnedDependencies.parse(dependencies)) {
 				if (
 					pin.sourceId === input.sourceId ||
 					(pin.transitive && !input.includeTransitive)
@@ -137,6 +164,7 @@ async function pinnedDependenciesStayingInSource(input: {
 				pins.set(pin.sourceId, pinnedNames)
 			}
 		} catch (error) {
+			if (input.includeTransitive) throw error
 			reportHandledError('read-renamed-transfer-dependency-pins', error)
 		}
 	}
@@ -199,6 +227,10 @@ export async function checkUnstagedTransferDependencies(input: {
 			publishedCommit,
 			invalidateArtifactsBefore: snapshot?.invalidateArtifactsBefore,
 			includeTransitive: true,
+			servingEnv:
+				publishedCommit === (source.serving_commit ?? source.published_commit)
+					? env
+					: undefined,
 			fromId: input.from.id,
 			toId: input.to.id,
 			renames: input.renames,
@@ -339,9 +371,11 @@ export async function stageRenamedTransferRelease(input: {
 						error,
 					)
 				}
-				await env.APP_DB.prepare(`INSERT INTO package_transfer_staged_releases
+				await env.APP_DB.prepare(
+					`INSERT INTO package_transfer_staged_releases
 					(repo_id, ref, source_id, branch, old_commit, staged_commit, expires_at)
-					VALUES (?, ?, ?, ?, ?, ?, ?)`)
+					VALUES (?, ?, ?, ?, ?, ?, ?)`,
+				)
 					.bind(
 						source.repo_id,
 						git.ref,

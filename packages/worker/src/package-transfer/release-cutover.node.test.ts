@@ -1,9 +1,13 @@
 import { expect, test, vi } from 'vitest'
+import { kvValueMaxBytes } from '#worker/chunked-kv.ts'
 import { loadPublishedCredentialNeeds } from '#worker/credentials/credential-needs-closure.ts'
 import { runOrgResourceTransfer } from '#worker/org-transfer/apply.ts'
 import {
 	buildPublishedCredentialNeedsKvKey,
+	buildPublishedSourceSnapshotKvKey,
+	bundleArtifactVersion,
 	readPublishedSourceSnapshot,
+	writePublishedBundleArtifact,
 	writePublishedSourceSnapshot,
 } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import { putStagedJson } from '#worker/repo/chunked-kv-staging.ts'
@@ -218,10 +222,12 @@ async function fixture(
 		['approval-b', pkgB],
 	]) {
 		sqlite
-			.prepare(`INSERT INTO package_capability_approvals
+			.prepare(
+				`INSERT INTO package_capability_approvals
 			(id, package_id, owner_user_id, published_commit, fingerprint, capability_set_json,
 			approved_by_user_id, approved_at, created_at)
-			VALUES (?, ?, ?, 'commit-1', 'approved-capabilities', '{}', 'original', ?, ?)`)
+			VALUES (?, ?, ?, 'commit-1', 'approved-capabilities', '{}', 'original', ?, ?)`,
+			)
 			.run(id!, packageId!, src, now, now)
 	}
 	const effects = createEffects({
@@ -754,8 +760,10 @@ test('staging uses the current target build for transitive pins and ignores inva
 	)
 
 	sqlite
-		.prepare(`UPDATE published_bundle_artifacts
-		SET updated_at = ? WHERE id = 'obsolete'`)
+		.prepare(
+			`UPDATE published_bundle_artifacts
+		SET updated_at = ? WHERE id = 'obsolete'`,
+		)
 		.run(cutoff)
 	const callsBeforeRebuiltPin = buildCheck.mock.calls.length
 	await expect(attempt()).resolves.toMatchObject({
@@ -763,6 +771,95 @@ test('staging uses the current target build for transitive pins and ignores inva
 		message: expect.stringContaining('@bradhave/beta'),
 	})
 	expect(buildCheck.mock.calls).toHaveLength(callsBeforeRebuiltPin)
+})
+
+test('an unreadable published snapshot refuses the package without aborting the dry run', async () => {
+	const { env, restage } = await fixture(undefined, true)
+	const key = buildPublishedSourceSnapshotKvKey({
+		sourceId: 'src-alpha',
+		publishedCommit: 'commit-1',
+	})
+	await env.BUNDLE_ARTIFACTS_KV.put(
+		key,
+		JSON.stringify({
+			publishedPayloadChunks: 1,
+			hash: 'a'.repeat(64),
+			byteLength: kvValueMaxBytes + 1,
+		}),
+	)
+	const dry = await restage()
+	expect(dry.refusals).toContainEqual({
+		code: 'plan_drifted',
+		message: expect.stringContaining(
+			'Could not verify retained bundle dependencies',
+		),
+	})
+	expect(dry.summary.package_releases).toContainEqual(
+		expect.objectContaining({
+			id: pkgA,
+			staging: expect.objectContaining({
+				failure: 'published_source_read_failed',
+			}),
+		}),
+	)
+})
+
+test('an unstaged release checks the serving payload after a partial publish supersedes its row', async () => {
+	const { env, sqlite, restage } = await fixture(undefined, true)
+	const sourceId = 'src-alpha'
+	const source = (await getEntitySourceById(env.APP_DB, sourceId))!
+	const snapshot = (await readPublishedSourceSnapshot({
+		env,
+		sourceId,
+		publishedCommit: source.published_commit,
+	}))!
+	await writePublishedSourceSnapshot({
+		env,
+		source: { ...source, published_commit: 'previous-commit' },
+		files: snapshot.files,
+	})
+	sqlite
+		.prepare(
+			"UPDATE entity_sources SET serving_commit = 'previous-commit' WHERE id = ?",
+		)
+		.run(sourceId)
+	await writePublishedBundleArtifact({
+		env,
+		artifact: {
+			version: bundleArtifactVersion,
+			kind: 'module',
+			artifactName: null,
+			sourceId,
+			publishedCommit: 'previous-commit',
+			entryPoint: 'index.ts',
+			mainModule: 'index.js',
+			modules: { 'index.js': 'export default 1' },
+			dependencies: [
+				{
+					sourceId: 'src-beta',
+					publishedCommit: 'commit-1',
+					kodyId: src,
+					transitive: true,
+				},
+			],
+			packageContext: null,
+			createdAt: now,
+		},
+	})
+	sqlite
+		.prepare(
+			`INSERT INTO published_bundle_artifacts (
+		id, user_id, source_id, published_commit, artifact_kind, entry_point,
+		kv_key, dependencies_json, created_at, updated_at
+	) VALUES ('newer', ?, ?, 'commit-1', 'module', 'index.ts', 'newer', '[]', ?, ?)`,
+		)
+		.run(src, sourceId, now, now)
+	buildCheck.mockRejectedValueOnce(new Error('Target build unavailable'))
+	const dry = await restage([pkgA])
+	expect(dry.refusals).toContainEqual({
+		code: 'pinned_dependency_stays_in_source',
+		message: expect.stringContaining('@bradhave/beta'),
+	})
 })
 
 test.each(['hash mismatch', 'expiry'])(
