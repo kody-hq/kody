@@ -79,14 +79,15 @@ a [workflow](./workflows.md).
 
 Sandbox budgets are the same on every plan:
 
-| Run                                                                       | Budget                                                                                  |
-| ------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
-| MCP / ad-hoc execute, package export HTTP invokes, `sync` webhooks        | ~90s                                                                                    |
-| Jobs (scheduled and `jobRunNow`, including package exports they import)   | 5 minutes                                                                               |
-| Ack (queued) webhook deliveries                                           | 5 minutes                                                                               |
-| Each workflow step                                                        | 5 minutes                                                                               |
-| `execute --local`                                                         | none (fetch deadlines apply)                                                            |
-| Any run on an execution context (execute, jobs, webhooks, workflow steps) | the same surface's budget above, or the grant's `timeoutMs` when set (up to 15 minutes) |
+| Run                                                                     | Budget                                                                                  |
+| ----------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| MCP / ad-hoc execute, package export HTTP invokes, `sync` webhooks      | ~90s                                                                                    |
+| Jobs (scheduled and `jobRunNow`, including package exports they import) | 5 minutes                                                                               |
+| Ack (queued) webhook deliveries                                         | 5 minutes                                                                               |
+| Package subscription deliveries                                         | 5 minutes                                                                               |
+| Each workflow step                                                      | 5 minutes                                                                               |
+| `execute --local`                                                       | none (fetch deadlines apply)                                                            |
+| Any run on an execution context                                         | the same surface's budget above, or the grant's `timeoutMs` when set (up to 15 minutes) |
 
 A `sync` webhook's HTTP response stops waiting after 30s. Work that does not fit
 the interactive budget goes in a workflow or a job.

@@ -298,9 +298,9 @@ Its default sandbox time budget is 90 s, but cloud work can end sooner after
 that response. See
 [how to follow a hosted run](../use/execute.md#recovering-from-mcp-client-timeouts).
 
-A context uses the surface's [sandbox budget](../use/execute.md#time-limits): 90
-s for execute, export invokes, and sync webhooks; 5 minutes for jobs, async
-webhooks, subscriptions, and workflow steps. This applies to own and shared
+A context uses the same
+[sandbox budget as Kody cloud](../use/execute.md#time-limits) for each surface,
+including 5 minutes for subscription deliveries. This applies to own and shared
 machines. An explicit grant override can raise the limit to 15 minutes; the
 displayed 90 s default does not override it. Publish builds use a
 [separate timeout](../../packages/worker/src/execution-contexts/routing.ts).
