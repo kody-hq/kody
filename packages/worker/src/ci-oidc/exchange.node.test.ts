@@ -1,4 +1,5 @@
 import { DatabaseSync } from 'node:sqlite'
+import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
@@ -142,7 +143,11 @@ async function setup() {
 	const pending: Array<Promise<unknown>> = []
 	const exchange = async (token: string, profile = 'release-bot') =>
 		await exchangeCiOidcToken({
-			env: { APP_DB: db, AUDIT_DB: audit } as unknown as Env,
+			env: {
+				APP_DB: db,
+				AUDIT_DB: audit,
+				USER_METER: createInMemoryUserMeterEnv().env.USER_METER,
+			} as unknown as Env,
 			appOrigin,
 			params: {
 				grant_type: tokenExchangeGrantType,

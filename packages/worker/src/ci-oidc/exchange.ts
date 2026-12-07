@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { withAccountWriteLease } from '#worker/account/deletion-state.ts'
 import { mintApiToken } from '#worker/api-tokens/service.ts'
 import {
 	checkJwtTimes,
@@ -442,22 +443,29 @@ export async function exchangeCiOidcToken(input: {
 		refused('replayed', 'This token was already exchanged. Request a new one.')
 	}
 	const lifetime = matched.token_lifetime_seconds
-	const minted = await mintApiToken({
+	const minted = await withAccountWriteLease({
 		db,
-		userId: actingUserId,
-		orgId,
-		orgBinding: 'org',
-		name: `ci-oidc ${issuer.label}${runId ? ` run ${runId}` : ''}`.slice(
-			0,
-			100,
-		),
-		scopes: parseStringList(matched.scopes_json) ?? [],
-		idleTtlSeconds: lifetime,
-		maxLifetimeSeconds: lifetime,
-		createdVia: 'oidc-exchange',
-		profileId: profile.id,
-		profileMaxExpiresAt: chainExpiry(chain),
-		now: new Date(nowMs),
+		stableUserId: actingUserId,
+		holder: 'api:oidcTokenExchange',
+		env,
+		write: () =>
+			mintApiToken({
+				db,
+				userId: actingUserId,
+				orgId,
+				orgBinding: 'org',
+				name: `ci-oidc ${issuer.label}${runId ? ` run ${runId}` : ''}`.slice(
+					0,
+					100,
+				),
+				scopes: parseStringList(matched.scopes_json) ?? [],
+				idleTtlSeconds: lifetime,
+				maxLifetimeSeconds: lifetime,
+				createdVia: 'oidc-exchange',
+				profileId: profile.id,
+				profileMaxExpiresAt: chainExpiry(chain),
+				now: new Date(nowMs),
+			}),
 	})
 	await markRuleUsed(db, { orgId, ruleId: matched.id, now })
 	await recordCommittedOrgAuditEvent(audit, {
