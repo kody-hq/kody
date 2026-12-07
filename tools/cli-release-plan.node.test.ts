@@ -37,6 +37,7 @@ test('the runtime planner and workflow include the shipped entry graph and build
 	for (const path of [
 		'tools/local-dev-migrations.ts',
 		'tools/write-generated-config.ts',
+		'tools/build-publish-builder.mjs',
 	]) {
 		expect(runtimeInput(path, inputs)).toBe(true)
 		expect(globs).toContain(path)
@@ -57,10 +58,11 @@ test('the release workflow watches shipped CLI inputs but the live publish build
 		([, glob]) => glob!,
 	)
 	const inputs = await collectCliBundleInputs()
+	const schema = 'packages/worker/src/package-registry/types.ts'
 	const builderEntry =
 		'packages/worker/src/publish-offload/builder-workerd-entry.ts'
 	const frozenBuilder = 'packages/cli/publish-builder-fallback/v3.bin'
-	expect(inputs.has(schema)).toBe(true)
+	expect(inputs.has(schema)).toBe(false)
 	expect(inputs.has(builderEntry)).toBe(false)
 	expect(inputs.has('packages/worker/package.json')).toBe(false)
 	expect(
@@ -69,6 +71,7 @@ test('the release workflow watches shipped CLI inputs but the live publish build
 		),
 	).toEqual([])
 	expect(cliPathAffectsPublishedPackage(builderEntry, inputs)).toBe(false)
+	expect(cliPathAffectsPublishedPackage(schema, inputs)).toBe(false)
 	expect(cliPathAffectsPublishedPackage(frozenBuilder, inputs)).toBe(true)
 	expect(globs.some((glob) => posix.matchesGlob(frozenBuilder, glob))).toBe(
 		true,
