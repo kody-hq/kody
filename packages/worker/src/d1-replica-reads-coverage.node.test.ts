@@ -7,6 +7,7 @@ import {
 	refreshD1ReplicaReadRollout,
 	renderWithReplicaReads,
 	settleReplicaReadResponse,
+	writeD1OnViewIfChanged,
 	type D1ReplicaRequestClass,
 } from '#worker/d1-replica-reads.ts'
 import { runWithRequestContext } from '#worker/request-context.ts'
@@ -70,6 +71,39 @@ const reads = (served: Array<string>) =>
 	served.filter((entry) => !entry.endsWith(':SELECT 1'))
 
 const readOnlyTool = (env: Env) => async () => new Response(await readRole(env))
+
+test.each([
+	{ member: true, statements: ['replica:SELECT role'] },
+	{
+		member: false,
+		statements: [
+			'replica:SELECT role',
+			'primary:SELECT role',
+			'primary:UPDATE revoke',
+		],
+	},
+])(
+	'a GET syncs on primary only when the row changes (member: $member)',
+	async ({ member, statements }) => {
+		const { env, served } = await setup()
+		consoleWarn.mockImplementation(() => {})
+		const request = new Request('https://kody.codes/_serverFn/sync')
+		const response = await runWithRequestContext(request, async () => {
+			beginD1ReplicaReads(request, env, 'server-function')
+			allowReplicaReads(request)
+			return renderWithReplicaReads(request, async () => {
+				const current = (await readRole(env)) === 'true'
+				await writeD1OnViewIfChanged(current, member, () =>
+					env.APP_DB.prepare('UPDATE revoke').run(),
+				)
+				return new Response('ok')
+			})
+		})
+		expect(response.status).toBe(200)
+		expect(served).toEqual(statements)
+		expect(consoleWarn).toHaveBeenCalledTimes(member ? 0 : 1)
+	},
+)
 
 test('a read-only POST server function reads a replica and sets no bookmark', async () => {
 	const { env, served, sessions } = await setup()

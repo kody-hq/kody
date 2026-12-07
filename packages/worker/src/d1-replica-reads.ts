@@ -233,6 +233,15 @@ export function allowReplicaReads(request?: Request) {
 	if (state?.start && !state.wrote) state.allowed = true
 }
 
+/** Compare before issuing SQL so a no-op sync does not rerun the view on primary. */
+export async function writeD1OnViewIfChanged<Value extends string | boolean>(
+	current: Value,
+	next: Value,
+	write: (next: Value) => Promise<unknown>,
+) {
+	if (current !== next) await write(next)
+}
+
 type StatementMethod = 'first' | 'all' | 'run' | 'raw'
 type RoutedStatement = {
 	primary: D1PreparedStatement

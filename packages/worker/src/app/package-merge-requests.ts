@@ -12,6 +12,7 @@ import {
 import { waitUntil } from 'cloudflare:workers'
 import { resolveTransactionalEmailConfig } from '#app/email/sender-config.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
+import { writeD1OnViewIfChanged } from '#worker/d1-replica-reads.ts'
 import { buildMcpUserContextFromGrantProps } from '#worker/mcp-auth-user-context.ts'
 import { authorize, packageResource } from '#worker/authorization/authorize.ts'
 import { loadOrgBindingForOrg } from '#worker/orgs/repo.ts'
@@ -575,14 +576,17 @@ async function liveRequestWithRefs(input: {
 		})
 		return closed
 	}
-	if (input.request.headCommit !== branch.oid) {
-		await refreshPackageMergeRequestHead(input.env.APP_DB, {
-			id: input.request.id,
-			packageId: input.request.packageId,
-			ownerUserId: input.request.ownerUserId,
-			headCommit: branch.oid,
-		})
-	}
+	await writeD1OnViewIfChanged(
+		input.request.headCommit,
+		branch.oid,
+		(headCommit) =>
+			refreshPackageMergeRequestHead(input.env.APP_DB, {
+				id: input.request.id,
+				packageId: input.request.packageId,
+				ownerUserId: input.request.ownerUserId,
+				headCommit,
+			}),
+	)
 	return (
 		(await getPackageMergeRequest(input.env.APP_DB, {
 			id: input.request.id,
