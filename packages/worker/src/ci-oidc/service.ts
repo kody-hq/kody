@@ -217,8 +217,9 @@ function normalizeIssuerUrl(raw: string) {
 	}
 	if (url.search)
 		fail(400, 'invalid_request', 'issuer_url cannot have a query string.')
-	const href = url.href.replace(/\/+$/, '')
-	return href
+	// Keep the issuer exactly as entered: discovery and the token's iss claim
+	// must match it byte for byte. Only drop the slash URL adds to a bare origin.
+	return raw.trim().endsWith('/') ? url.href : url.href.replace(/\/$/, '')
 }
 
 function normalizePins(pins: ReadonlyArray<string> | null | undefined) {
