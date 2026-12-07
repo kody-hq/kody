@@ -569,6 +569,15 @@ test('loadOpenApiOperations falls back to the persisted route map when the API i
 			/\(unreachable\).*Newer API routes may be missing/,
 		)
 		assert.match(notices[1] ?? '', /\(HTTP 503\)/)
+		clearOpenApiRouteCache()
+		await assert.rejects(
+			loadOpenApiOperations({
+				apiUrl: `${apiUrl}/other-base`,
+				fetchFn,
+				notice: () => {},
+			}),
+			OpenApiError,
+		)
 	} finally {
 		clearOpenApiRouteCache()
 		if (previousCacheDir === undefined) delete process.env.KODY_CACHE_DIR

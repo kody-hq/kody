@@ -449,13 +449,14 @@ export async function loadOpenApiOperations(input: {
 }): Promise<Map<string, OpenApiOperationRoute>> {
 	const apiUrl = input.apiUrl || defaultApiUrl
 	assertTokenSafeApiUrl(apiUrl)
-	const cacheKey = new URL(apiUrl).origin
+	const url = capabilityProxyUrl(apiUrl, openApiDocumentPath)
+	// Bases that share an origin can serve different documents.
+	const cacheKey = url.href
 	if (!input.bustCache) {
 		const cached = openApiRouteCache.get(cacheKey)
 		if (cached) return cached.operations
 	}
 	const persisted = input.bustCache ? null : await readPersistedRoutes(cacheKey)
-	const url = capabilityProxyUrl(apiUrl, openApiDocumentPath)
 	const fetchFn = input.fetchFn ?? fetch
 	// Reuse the last route map this machine saw, uncached in memory so the
 	// next call retries the network. Routes added since then are missing.
