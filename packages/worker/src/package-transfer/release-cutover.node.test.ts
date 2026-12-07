@@ -3,6 +3,7 @@ import { loadPublishedCredentialNeeds } from '#worker/credentials/credential-nee
 import { runOrgResourceTransfer } from '#worker/org-transfer/apply.ts'
 import {
 	buildPublishedCredentialNeedsKvKey,
+	readPublishedSourceSnapshot,
 	writePublishedSourceSnapshot,
 } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import { putStagedJson } from '#worker/repo/chunked-kv-staging.ts'
@@ -507,6 +508,30 @@ test('dry runs report sanitized builder failures without hashing diagnostic text
 	expect(second.fingerprint).toBe(dry.fingerprint)
 })
 
+test('a thrown builder error is sanitized before logging', async () => {
+	const sample = 'example-value-not-a-secret'
+	const log = vi.spyOn(console, 'info')
+	try {
+		buildCheck.mockRejectedValueOnce(
+			new Error(`Invalid syntax; api_key=${sample}`),
+		)
+		await fixture(undefined, true)
+		const logged = log.mock.calls
+			.flat()
+			.filter(
+				(message) =>
+					typeof message === 'string' &&
+					message.includes('stage-renamed-transfer-build'),
+			)
+		expect(logged).toEqual([
+			expect.stringContaining('Invalid syntax; api_key=[redacted]'),
+		])
+		expect(JSON.stringify(logged)).not.toContain(sample)
+	} finally {
+		log.mockRestore()
+	}
+})
+
 test('staging refuses a co-transfer import in a file with no bundle target', async () => {
 	const { sqlite, db } = await seed()
 	const { kv } = createMemoryKvNamespace()
@@ -620,6 +645,81 @@ test('staging refuses source-only current pins but allows moving or target-resol
 		)
 		.run(dst)
 	await expect(attempt(new Map())).resolves.toHaveProperty('stage')
+})
+
+test('staging uses the current target build for transitive pins and ignores invalidated same-commit artifacts', async () => {
+	const { env, sqlite } = await fixture(undefined, true)
+	const sourceId = 'src-alpha'
+	const publishedCommit = 'commit-1'
+	const snapshot = (await readPublishedSourceSnapshot({
+		env,
+		sourceId,
+		publishedCommit,
+	}))!
+	await writePublishedSourceSnapshot({
+		env,
+		source: (await getEntitySourceById(env.APP_DB, sourceId))!,
+		files: snapshot.files,
+		invalidateExistingArtifacts: true,
+	})
+	const cutoff = (await readPublishedSourceSnapshot({
+		env,
+		sourceId,
+		publishedCommit,
+	}))!.invalidateArtifactsBefore!
+	const insert = sqlite.prepare(`INSERT INTO published_bundle_artifacts (
+		id, user_id, source_id, published_commit, artifact_kind, entry_point,
+		kv_key, dependencies_json, created_at, updated_at
+	) VALUES (?, ?, 'src-alpha', 'commit-1', 'module', ?, ?, ?, ?, ?)`)
+	for (const [id, createdAt, transitive] of [
+		['obsolete', new Date(Date.parse(cutoff) - 1).toISOString(), false],
+		['current', cutoff, true],
+	] as const) {
+		insert.run(
+			id,
+			src,
+			`${id}.ts`,
+			id,
+			JSON.stringify([{ sourceId: 'src-beta', transitive }]),
+			createdAt,
+			createdAt,
+		)
+	}
+	const attempt = () =>
+		stageRenamedTransferRelease({
+			env,
+			baseUrl: 'https://example.test',
+			packageId: pkgA,
+			sourceId,
+			from: { id: src, slug: 'bradhave' },
+			to: { id: dst, slug: 'haveman' },
+			targetName: '@haveman/alpha',
+			renames: new Map(),
+		})
+	const builds = buildCheck.mock.calls.length
+	buildCheck.mockImplementationOnce(async ({ targets }) => ({
+		ok: true,
+		message: 'Built target graph',
+		results: targets.map((target) => ({ target, ok: true, message: 'Built' })),
+	}))
+	await expect(attempt()).resolves.toHaveProperty('stage')
+	expect(buildCheck.mock.calls.slice(builds)).toContainEqual([
+		expect.objectContaining({ userId: dst }),
+	])
+
+	const message = 'Saved package "@bradhave/beta" was not found in this org.'
+	buildCheck.mockImplementationOnce(async ({ targets }) => ({
+		ok: false,
+		message,
+		results: targets.map((target) => ({ target, ok: false, message })),
+	}))
+	await expect(attempt()).resolves.toMatchObject({
+		failure: 'renamed_build_failed',
+		build_diagnostic: {
+			code: 'target_dependency_unavailable',
+			message: expect.stringContaining('@bradhave/beta'),
+		},
+	})
 })
 
 test.each(['hash mismatch', 'expiry'])(

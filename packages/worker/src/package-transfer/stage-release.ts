@@ -95,6 +95,7 @@ const pinnedDependencies = z.array(
 	z.object({
 		sourceId: z.string().min(1),
 		packageName: z.string().min(1).optional(),
+		transitive: z.boolean().optional(),
 	}),
 )
 
@@ -102,6 +103,7 @@ async function pinnedDependenciesStayingInSource(input: {
 	db: D1Database
 	sourceId: string
 	publishedCommit: string
+	invalidateArtifactsBefore?: string
 	fromId: OwnerId
 	toId: OwnerId
 	renames: ReadonlyMap<string, string>
@@ -115,11 +117,17 @@ async function pinnedDependenciesStayingInSource(input: {
 	const pins = new Map<string, Set<string>>()
 	for (const artifact of artifacts) {
 		if (artifact.publishedCommit !== input.publishedCommit) continue
+		if (
+			input.invalidateArtifactsBefore &&
+			artifact.createdAt < input.invalidateArtifactsBefore
+		)
+			continue
 		try {
 			for (const pin of pinnedDependencies.parse(
 				JSON.parse(artifact.dependenciesJson),
 			)) {
-				if (pin.sourceId === input.sourceId) continue
+				// The isolated rebuild follows the target's current transitive graph.
+				if (pin.transitive || pin.sourceId === input.sourceId) continue
 				const pinnedNames = pins.get(pin.sourceId) ?? new Set<string>()
 				if (pin.packageName) pinnedNames.add(pin.packageName)
 				pins.set(pin.sourceId, pinnedNames)
@@ -170,10 +178,17 @@ export async function stageRenamedTransferRelease(input: {
 		) {
 			return { failure: 'no_published_source' }
 		}
+		const snapshot = await readPublishedSourceSnapshot({
+			env,
+			sourceId: source.id,
+			publishedCommit: source.published_commit,
+		})
+		if (!snapshot) return { failure: 'no_published_source' }
 		const stays = await pinnedDependenciesStayingInSource({
 			db: env.APP_DB,
 			sourceId: source.id,
 			publishedCommit: source.published_commit,
+			invalidateArtifactsBefore: snapshot.invalidateArtifactsBefore,
 			fromId: input.from.id,
 			toId: input.to.id,
 			renames: input.renames,
@@ -184,12 +199,6 @@ export async function stageRenamedTransferRelease(input: {
 				message: `${input.targetName} has pinned dependencies unavailable in the target organization: ${stays.join(', ')}. Fork them into the target organization and repoint the imports, or include the dependencies in the transfer batch.`,
 			}
 		}
-		const snapshot = await readPublishedSourceSnapshot({
-			env,
-			sourceId: source.id,
-			publishedCommit: source.published_commit,
-		})
-		if (!snapshot) return { failure: 'no_published_source' }
 		failure = 'renamed_source_invalid'
 		const rewritten = await rewriteTransferRelease({
 			files: transferSnapshotRepoFiles(source, snapshot.files),
@@ -231,7 +240,10 @@ export async function stageRenamedTransferRelease(input: {
 			})
 			if (!result.ok) return renamedBuildFailure(result.message)
 		} catch (error) {
-			reportHandledError('stage-renamed-transfer-build', error)
+			reportHandledError(
+				'stage-renamed-transfer-build',
+				summarizeInvocationError(error) ?? 'The artifact builder failed.',
+			)
 			return renamedBuildFailure(error)
 		} finally {
 			await runner.discard(stagingKey)
@@ -307,7 +319,12 @@ export async function stageRenamedTransferRelease(input: {
 			},
 		}
 	} catch (error) {
-		reportHandledError('stage-renamed-transfer-release', error)
+		reportHandledError(
+			'stage-renamed-transfer-release',
+			failure === 'renamed_build_failed'
+				? (summarizeInvocationError(error) ?? 'The artifact builder failed.')
+				: error,
+		)
 		if (
 			error instanceof StagedTransferCredentialNeedsUnavailable ||
 			error instanceof UnresolvedStagedCredentialDependencyError
