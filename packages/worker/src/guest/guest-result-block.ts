@@ -9,7 +9,7 @@ import {
 	readGuestAccountByPerson,
 } from '#worker/guest/guest-accounts.ts'
 
-export const guestResultBlockSchema = z.object({
+const guestResultBlockSchema = z.object({
 	status: z.enum(['active', 'read_only']),
 	full_access_until: z.string(),
 	time_left: z.string(),
