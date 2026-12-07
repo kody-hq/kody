@@ -233,6 +233,22 @@ export function allowReplicaReads(request?: Request) {
 	if (state?.start && !state.wrote) state.allowed = true
 }
 
+/** Call before the request reads APP_DB when the loader intentionally writes. */
+export function pinD1ReadsToPrimary() {
+	const state = getRequestContext()?.d1ReplicaReads
+	if (!state) return
+	state.start = null
+	state.allowed = false
+}
+
+/** Compare before issuing SQL so a no-op sync does not rerun the view on primary. */
+export async function writeD1OnViewIfChanged<
+	Value extends string | boolean,
+	Result,
+>(current: Value, next: Value, write: (next: Value) => Promise<Result>) {
+	if (current !== next) return write(next)
+}
+
 type StatementMethod = 'first' | 'all' | 'run' | 'raw'
 type RoutedStatement = {
 	primary: D1PreparedStatement

@@ -1,5 +1,14 @@
 import { beforeEach, expect, test, vi } from 'vitest'
+import {
+	allowReplicaReads,
+	beginD1ReplicaReads,
+	installD1ReplicaReads,
+	refreshD1ReplicaReadRollout,
+	renderWithReplicaReads,
+} from '#worker/d1-replica-reads.ts'
+import { runWithRequestContext } from '#worker/request-context.ts'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
+import { fakeReplicatedD1 } from '#worker/test-support/replicated-d1.ts'
 import type { PackageMergeRequestResult } from '#worker/repo/package-merge-result.ts'
 
 const mockModule = vi.hoisted(() => {
@@ -97,7 +106,9 @@ const mockModule = vi.hoisted(() => {
 		getOpenPackageMergeRequestForBranch: vi.fn(async () => null),
 		insertPackageMergeRequest: vi.fn(async () => request),
 		listPackageMergeRequests: vi.fn(async () => [request]),
-		refreshPackageMergeRequestHead: vi.fn(async () => true),
+		refreshPackageMergeRequestHead: vi.fn<
+			typeof import('#worker/package-capabilities/merge-requests-repo.ts').refreshPackageMergeRequestHead
+		>(async () => true),
 		resolvePackageMergeRequest: vi.fn(async (..._args: Array<unknown>) => true),
 		updatePackageMergeRequestDraft: vi.fn(async () => true),
 		updatePackageCodemodRunItem: vi.fn(async () => undefined),
@@ -229,6 +240,7 @@ vi.mock('#worker/orgs/owner-emails.ts', () => ({
 
 const {
 	getPackageMergeRequestForPackage,
+	listPackageMergeRequestsForPackage,
 	mergePackageMergeRequest,
 	openPackageMergeRequest,
 	rejectPackageMergeRequest,
@@ -280,6 +292,11 @@ beforeEach(() => {
 		mockModule.request,
 	)
 	mockModule.getPackageMergeRequest.mockResolvedValue(mockModule.request)
+	mockModule.refreshPackageMergeRequestHead.mockResolvedValue(true)
+	mockModule.resolveArtifactDefaultBranchHead.mockResolvedValue({
+		commit: 'base-1',
+		defaultBranch: 'main',
+	})
 	mockModule.listArtifactServerRefs.mockResolvedValue([
 		{ ref: 'refs/heads/agent/change', oid: 'head-1' },
 	])
@@ -404,6 +421,112 @@ test('live request does not close while its hidden merge ref exists', async () =
 	expect(mockModule.resolvePackageMergeRequest).not.toHaveBeenCalled()
 	expect(mockModule.refreshPackageMergeRequestHead).not.toHaveBeenCalled()
 })
+
+test.each([
+	{ view: 'list', head: 'head-1', base: 'base-2', moved: false },
+	{ view: 'detail', head: 'head-1', base: 'base-2', moved: false },
+	{ view: 'list', head: 'head-2', base: 'base-2', moved: true },
+	{ view: 'detail', head: 'head-2', base: 'base-2', moved: true },
+	{
+		view: 'detail',
+		head: 'head-1',
+		base: 'base-2',
+		moved: true,
+		rereadHead: 'head-2',
+	},
+])(
+	'the $view GET stays on the replica unless the head differs (live: $head, reread override: $rereadHead)',
+	async ({ view, head, base, moved, rereadHead }) => {
+		const { refreshPackageMergeRequestHead } = await vi.importActual<
+			typeof import('#worker/package-capabilities/merge-requests-repo.ts')
+		>('#worker/package-capabilities/merge-requests-repo.ts')
+		const { db, served } = fakeReplicatedD1({
+			enabled: 1,
+			rollout_percent: null,
+		})
+		const env = { APP_DB: db } as Env
+		installD1ReplicaReads(env)
+		await refreshD1ReplicaReadRollout(env)
+		served.length = 0
+		mockModule.listArtifactServerRefs.mockResolvedValue([
+			{ ref: 'refs/heads/agent/change', oid: head },
+		])
+		if (rereadHead) {
+			mockModule.getPackageMergeRequest
+				.mockResolvedValueOnce(mockModule.request)
+				.mockResolvedValue({ ...mockModule.request, headCommit: rereadHead })
+		}
+		if (moved) consoleWarn.mockImplementation(() => {})
+		mockModule.resolveArtifactDefaultBranchHead.mockResolvedValue({
+			commit: base,
+			defaultBranch: 'main',
+		})
+		mockModule.authorize.mockImplementation(async () => {
+			await env.APP_DB.prepare('SELECT role').first()
+		})
+		const request = new Request('https://kody.test/_serverFn/review')
+		const input = {
+			env,
+			ownerUserId: 'owner-1',
+			packageId: 'package-1',
+			actorUserId: 'owner-1',
+			requestId: 'mr-1',
+		}
+		mockModule.refreshPackageMergeRequestHead.mockImplementation(
+			async (db, update) => {
+				const refreshed = await refreshPackageMergeRequestHead(db, update)
+				mockModule.getPackageMergeRequest.mockResolvedValue({
+					...mockModule.request,
+					headCommit: update.headCommit,
+				})
+				return refreshed
+			},
+		)
+		const response = await runWithRequestContext(request, async () => {
+			beginD1ReplicaReads(request, env, 'server-function')
+			allowReplicaReads(request)
+			return renderWithReplicaReads(request, async () => {
+				const result =
+					view === 'list'
+						? (await listPackageMergeRequestsForPackage(input))[0]
+						: await getPackageMergeRequestForPackage(input)
+				return Response.json(result)
+			})
+		})
+		expect(response.status).toBe(200)
+		expect(await response.json()).toMatchObject({
+			headCommit: head,
+			baseCommit: 'base-1',
+			...(view === 'detail' ? { current_base_commit: base } : {}),
+		})
+		expect(mockModule.resolvePackageMergeRequest).not.toHaveBeenCalled()
+		if (moved) {
+			expect(mockModule.refreshPackageMergeRequestHead).toHaveBeenCalledTimes(2)
+			expect(
+				mockModule.refreshPackageMergeRequestHead,
+			).toHaveBeenLastCalledWith(env.APP_DB, {
+				id: 'mr-1',
+				packageId: 'package-1',
+				ownerUserId: 'owner-1',
+				headCommit: head,
+			})
+			expect(served).toEqual([
+				'replica:SELECT role',
+				'primary:SELECT role',
+				expect.stringMatching(/^primary:UPDATE package_merge_requests/),
+			])
+			expect(consoleWarn).toHaveBeenCalledWith(
+				expect.stringContaining(
+					'GET /_serverFn/review wrote (UPDATE package_merge_requests',
+				),
+			)
+		} else {
+			expect(mockModule.refreshPackageMergeRequestHead).not.toHaveBeenCalled()
+			expect(served).toEqual(['replica:SELECT role'])
+			expect(consoleWarn).not.toHaveBeenCalled()
+		}
+	},
+)
 
 test('live request closes when its hidden merge ref is not the current main', async () => {
 	mockModule.listArtifactServerRefs.mockResolvedValue([

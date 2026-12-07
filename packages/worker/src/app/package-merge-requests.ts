@@ -12,6 +12,7 @@ import {
 import { waitUntil } from 'cloudflare:workers'
 import { resolveTransactionalEmailConfig } from '#app/email/sender-config.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
+import { writeD1OnViewIfChanged } from '#worker/d1-replica-reads.ts'
 import { buildMcpUserContextFromGrantProps } from '#worker/mcp-auth-user-context.ts'
 import { authorize, packageResource } from '#worker/authorization/authorize.ts'
 import { loadOrgBindingForOrg } from '#worker/orgs/repo.ts'
@@ -575,19 +576,26 @@ async function liveRequestWithRefs(input: {
 		})
 		return closed
 	}
-	await refreshPackageMergeRequestHead(input.env.APP_DB, {
+	const key = {
 		id: input.request.id,
 		packageId: input.request.packageId,
 		ownerUserId: input.request.ownerUserId,
-		headCommit: branch.oid,
-	})
-	return (
-		(await getPackageMergeRequest(input.env.APP_DB, {
-			id: input.request.id,
-			packageId: input.request.packageId,
-			ownerUserId: input.request.ownerUserId,
-		})) ?? input.request
+	}
+	const current =
+		(await getPackageMergeRequest(input.env.APP_DB, key)) ?? input.request
+	if (current.status !== 'open') return current
+	const refreshed = await writeD1OnViewIfChanged(
+		current.headCommit,
+		branch.oid,
+		async (headCommit) => {
+			await refreshPackageMergeRequestHead(input.env.APP_DB, {
+				...key,
+				headCommit,
+			})
+			return getPackageMergeRequest(input.env.APP_DB, key)
+		},
 	)
+	return refreshed ?? current
 }
 
 async function updateKodyMigrationLedger(input: {
