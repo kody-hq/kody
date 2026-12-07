@@ -18,6 +18,7 @@ import {
 	TimestampValue,
 } from './account-management-components.tsx'
 import { recordBodyCss } from './record-table.tsx'
+import { RecordCloseAction } from './record-close-action.tsx'
 import {
 	type McpServerListItem,
 	type McpServerUsageDraft,
@@ -240,6 +241,8 @@ export type McpServerDetailProps = {
 	usageDraft: McpServerUsageDraft
 	usageSaving: boolean
 	isMutating: boolean
+	/** The server's read-only view, where Close and Escape return. */
+	closeHref: string
 	deleteArmed: boolean
 	onDeleteArm: () => void
 	onDeleteReset: () => void
@@ -316,6 +319,7 @@ export function renderMcpServerDetail(props: McpServerDetailProps) {
 		usageDraft,
 		usageSaving,
 		isMutating,
+		closeHref,
 		deleteArmed,
 		onDeleteArm,
 		onDeleteReset,
@@ -527,6 +531,7 @@ export function renderMcpServerDetail(props: McpServerDetailProps) {
 				>
 					{deleteArmed ? 'Confirm remove' : 'Remove'}
 				</Button>
+				<RecordCloseAction href={closeHref} />
 			</div>
 		</section>
 	)
