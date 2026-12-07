@@ -141,8 +141,8 @@ with a private `BACKUP_BUCKET` (immutable `daily/`, `weekly/`, `daily/full/`,
   production `CLOUDFLARE_API_TOKEN`.
 - **Exports:** the production Worker stages non-D1 stores when
   `DR_EXPORT_ENABLED=true` and walks APP_DB, AUDIT_DB and JOBS_DB into
-  `d1-paced/` when `DR_D1_PACED_BACKUP_ENABLED=true`. `REPO_SESSION_BLOBS` is
-  scratch and not exported. The seal cron runs only when
+  `d1-paced/` whenever `DR_D1_PACED_SOURCES` and the DR S3 credentials are set.
+  `REPO_SESSION_BLOBS` is scratch and not exported. The seal cron runs only when
   `ENABLE_PRODUCTION_D1_BACKUPS` and `BACKUP_BENCHMARK_APPROVED` are exactly
   `"true"`.
 - **Tokens stay separate:** provisioner token (never a Worker secret),

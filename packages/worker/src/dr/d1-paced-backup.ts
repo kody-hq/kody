@@ -49,7 +49,6 @@ import {
 } from '#worker/dr/backup-s3.ts'
 import {
 	d1PacedBackupCatchUpLookbackDays,
-	isD1PacedBackupConfigured,
 	shouldRunD1PacedBackupCatchUpCron,
 	shouldRunD1PacedBackupCron,
 } from '#worker/dr/d1-paced-backup-schedule.ts'
@@ -66,7 +65,6 @@ import { sealPacedD1SourceNight } from '#worker/dr/d1-paced-backup-seal.ts'
 
 export {
 	d1PacedBackupCatchUpLookbackDays,
-	isD1PacedBackupConfigured,
 	shouldRunD1PacedBackupCatchUpCron,
 	shouldRunD1PacedBackupCron,
 	shouldRunD1PacedBackupWatchdogCron,
@@ -1360,9 +1358,6 @@ export async function runD1PacedBackupTick(input: {
 	if (mode === 'catch-up' && !shouldRunD1PacedBackupCatchUpCron(now)) {
 		return empty('outside-nightly-window')
 	}
-	if (!isD1PacedBackupConfigured(input.env)) {
-		return empty('not-configured')
-	}
 	const config = readDrBackupS3Config(input.env)
 	if (!config) return empty('not-configured')
 
@@ -1539,17 +1534,6 @@ export async function runD1PacedBackupWatchdogTick(input: {
 	const day = formatUtcDay(input.now)
 	const expectedSealedDay = day
 	const yesterday = utcDayMinus(day, 1)
-	if (!isD1PacedBackupConfigured(input.env)) {
-		return {
-			day,
-			skipped: true,
-			reason: 'not-configured',
-			incompleteSources: 0,
-			missingSealedSources: 0,
-			configuredSources: 0,
-			expectedSealedDay,
-		}
-	}
 	const config = readDrBackupS3Config(input.env)
 	if (!config) {
 		return {
@@ -1631,17 +1615,6 @@ export async function runD1PacedFreshnessTick(input: {
 	// (after 06:15) does not page until a paced night has had a chance to run.
 	// The 06:15 watchdog is what asserts today's seal after the nightly window.
 	const expectedSealedDay = utcDayMinus(today, 1)
-	if (!isD1PacedBackupConfigured(input.env)) {
-		return {
-			day: today,
-			skipped: true,
-			reason: 'not-configured',
-			incompleteSources: 0,
-			missingSealedSources: 0,
-			configuredSources: 0,
-			expectedSealedDay,
-		}
-	}
 	const config = readDrBackupS3Config(input.env)
 	if (!config) {
 		return {
