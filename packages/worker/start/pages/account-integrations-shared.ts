@@ -107,14 +107,11 @@ export function resolveIntegrationsSelection(input: {
 	const connection = input.integrations.find(
 		(entry) => entry.name === connectionName,
 	)
-	if (!connection) {
-		return {
-			selectedApp: null,
-			managedConnectionName: connectionName,
-			missingKind: 'connection' as const,
-		}
-	}
-	const app = findAppForConnection(input.apps, connection)
+	const app = connection
+		? findAppForConnection(input.apps, connection)
+		: (input.apps.find((entry) =>
+				entry.connections.some((ref) => ref.name === connectionName),
+			) ?? null)
 	return {
 		selectedApp: app,
 		managedConnectionName: connectionName,

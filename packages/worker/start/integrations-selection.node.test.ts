@@ -44,6 +44,18 @@ test('decoded connection identity is used directly, including route-like charact
 	expect(result.missingKind).toBe('connection')
 })
 
+test('a connection listed on an app without a record still opens managed on that app', () => {
+	const own = app('service', { connections: ['service-work'] })
+	const result = resolveIntegrationsSelection({
+		selection: { kind: 'connection', connectionName: 'service-work' },
+		apps: [own],
+		integrations: [],
+	})
+	expect(result.selectedApp).toBe(own)
+	expect(result.managedConnectionName).toBe('service-work')
+	expect(result.missingKind).toBeNull()
+})
+
 test('an app detail remains distinct from a connection with the same name', () => {
 	const result = resolveIntegrationsSelection({
 		selection: { kind: 'app', appSlug: 'approve', builtIn: false },

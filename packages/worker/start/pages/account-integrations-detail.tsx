@@ -568,6 +568,7 @@ export function renderIntegrationRecord(props: IntegrationRecordProps) {
 													href={integrationsRoute.buildDetailHref(
 														connectionRef.name,
 														currentSearch,
+														currentHref,
 													)}
 													resetScroll={false}
 													aria-label={`Manage connection ${disconnectLabel}`}
