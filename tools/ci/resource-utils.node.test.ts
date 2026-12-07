@@ -541,6 +541,22 @@ test('writeGeneratedWranglerConfig expands DR_D1_PACED_SOURCES with live D1 UUID
 	])
 })
 
+test('writeGeneratedWranglerConfig leaves an empty DR_D1_PACED_SOURCES list unexpanded', async () => {
+	consoleError.mockImplementation(() => {})
+	await using temp = await createTempDir()
+	const outPath = path.join(temp.dir, 'wrangler-production.json')
+	await writeGeneratedWranglerConfig({
+		...productionArgs(outPath),
+		workerVars: {
+			APP_BASE_URL: 'https://heykody.dev',
+			DR_D1_PACED_SOURCES: '[]',
+		},
+	})
+
+	const production = (await readConfig(outPath)).env?.production
+	expect(production?.vars?.DR_D1_PACED_SOURCES).toBe('[]')
+})
+
 test('ensureR2BucketLifecycle dry-run returns the policy without calling Wrangler', async () => {
 	consoleError.mockImplementation(() => {})
 	const policy = {

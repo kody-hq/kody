@@ -3193,6 +3193,16 @@ function setGeneratedR2BucketName(input: {
 	}
 }
 
+function declaresPacedD1Sources(value: unknown) {
+	if (typeof value !== 'string' || value.trim() === '') return false
+	try {
+		const parsed: unknown = JSON.parse(value)
+		return Array.isArray(parsed) && parsed.length > 0
+	} catch {
+		return false
+	}
+}
+
 export async function writeGeneratedWranglerConfig({
 	baseConfigPath,
 	outConfigPath,
@@ -3512,10 +3522,7 @@ export async function writeGeneratedWranglerConfig({
 	// UUIDs at deploy time (APP + AUDIT + JOBS). Committed wrangler vars
 	// already list all three; expansion keeps UUIDs aligned with resource
 	// bindings. Envs that declare no sources (preview, test) stay unset.
-	if (
-		typeof resolvedVars.DR_D1_PACED_SOURCES === 'string' &&
-		resolvedVars.DR_D1_PACED_SOURCES.length > 0
-	) {
+	if (declaresPacedD1Sources(resolvedVars.DR_D1_PACED_SOURCES)) {
 		const pacedSources: Array<{
 			binding: string
 			name: string

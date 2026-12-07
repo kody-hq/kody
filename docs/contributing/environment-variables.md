@@ -257,8 +257,8 @@ for saved secrets in D1. [Rotation](./secret-rotation.md).
 
 - `DR_EXPORT_ENABLED` (`"true"` to stage non-D1 stores) and
   `DR_D1_PACED_SOURCES` (`[{ binding, name, id }]`: APP_DB, AUDIT_DB, JOBS_DB)
-  for the paced D1 walk, which runs whenever the DR S3 credentials below are
-  set.
+  for the paced D1 walk, which runs whenever those sources and the DR S3
+  credentials below are set.
 - `DR_BACKUP_ACCOUNT_ID`, `DR_BACKUP_BUCKET_NAME`, and secrets
   `DR_BACKUP_ACCESS_KEY_ID` / `DR_BACKUP_SECRET_ACCESS_KEY` (write `staging/`
   and `blobs/`).
