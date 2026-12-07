@@ -25,6 +25,7 @@ import { DeadlineExceededError } from '@kody-internal/shared/with-deadline.ts'
 import { RemoteRefNotConfirmedError } from '#worker/repo/remote-ref-not-confirmed-error.ts'
 import {
 	ApiError,
+	apiErrorResponse,
 	computeLimitExceededMessage,
 	serverRestartedMessage,
 	toApiError,
@@ -303,7 +304,32 @@ test('toApiError maps authorization_unavailable to a retryable 503, apart from a
 		headers: { 'Retry-After': '30' },
 	})
 	expect(apiError.message).toContain('(authorization_unavailable)')
+	expect(apiError.headers[transientOverloadHeader]).toBeUndefined()
 })
+
+test.each([
+	[
+		new Error('D1_ERROR: D1 DB is overloaded. Requests queued for too long.'),
+		d1OverloadHeaderValue,
+	],
+	[
+		new McpCallerError(
+			'D1_ERROR: D1 DB is overloaded. Requests queued for too long.',
+		),
+		null,
+	],
+])(
+	'marks authorization unavailability only for a trusted D1 overload: %s',
+	(cause, marker) => {
+		const error = new AuthorizationUnavailableError({ cause })
+		const response = apiErrorResponse(toApiError(error))
+
+		expect(response.status).toBe(503)
+		expect(response.headers.get('Retry-After')).toBe('30')
+		expect(response.headers.get('Cache-Control')).toBe('no-store')
+		expect(response.headers.get(transientOverloadHeader)).toBe(marker)
+	},
+)
 
 test('toApiError leaves role denials without mint scopes', () => {
 	const apiError = toApiError(

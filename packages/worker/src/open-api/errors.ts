@@ -59,6 +59,14 @@ export { transientDatabaseUnavailableMessage }
 
 const transientDatabaseRetryAfterSeconds = '5'
 
+function hasD1OverloadCause(error: unknown) {
+	return getErrorCauseChain(error).some(
+		(entry) =>
+			!(entry instanceof McpCallerError) &&
+			classifyRetryableD1Error(getErrorMessage(entry)) === 'overloaded',
+	)
+}
+
 /**
  * A bare Durable Object CPU or memory reset (not a D1 / DO SQLite error) is
  * a compute limit, not a storage outage (KODY-CY).
@@ -268,7 +276,12 @@ export function toApiError(
 			status: 503,
 			code: error.code,
 			message: error.message,
-			headers: { 'Retry-After': String(error.retryAfterSeconds) },
+			headers: {
+				'Retry-After': String(error.retryAfterSeconds),
+				...(hasD1OverloadCause(error)
+					? { [transientOverloadHeader]: d1OverloadHeaderValue }
+					: {}),
+			},
 			cause: error,
 		})
 	}
@@ -539,11 +552,6 @@ export function toApiError(
 					isRetryableD1LockMessage(getErrorMessage(entry)),
 			)
 	if (transientD1Entry !== undefined) {
-		const overloaded = getErrorCauseChain(error).some(
-			(entry) =>
-				!(entry instanceof McpCallerError) &&
-				classifyRetryableD1Error(getErrorMessage(entry)) === 'overloaded',
-		)
 		captureInfraHiccup({
 			kind: 'd1_transient',
 			operation: context?.operation ?? 'open_api',
@@ -556,7 +564,7 @@ export function toApiError(
 			message: transientDatabaseUnavailableMessage,
 			headers: {
 				'Retry-After': transientDatabaseRetryAfterSeconds,
-				...(overloaded
+				...(hasD1OverloadCause(error)
 					? { [transientOverloadHeader]: d1OverloadHeaderValue }
 					: {}),
 			},
