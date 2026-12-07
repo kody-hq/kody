@@ -709,6 +709,8 @@ test.each([
 		const [payload] = mockModule.mergePackageRequest.mock.calls[0] ?? []
 		expect(payload).toBeDefined()
 		expect(payload?.enforceAppCapabilities).toBe(enforcement)
+		expect(payload).not.toHaveProperty('requirePackageDocs')
+		expect(payload).not.toHaveProperty('enforceCredentialStamp')
 	},
 )
 

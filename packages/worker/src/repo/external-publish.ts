@@ -613,6 +613,8 @@ export async function publishFromExternalRef(input: {
 				userId: input.userId,
 				sourceId: source.id,
 				expectedPackageScope: input.expectedPackageScope,
+				requirePackageDocs: input.requirePackageDocs,
+				enforceCredentialStamp: input.enforceCredentialStamp,
 				enforceAppCapabilities: input.enforceAppCapabilities,
 				phaseTimings: input.phaseTimings,
 				...(input.onCheckStep ? { onStep: input.onCheckStep } : {}),
