@@ -68,23 +68,41 @@ function* sourceFiles(directory: string): Generator<string> {
 	}
 }
 
-test('published credential needs use stored closures outside explicit compute paths', () => {
+function boundaryViolations(file: string, source: string) {
 	const violations: Array<string> = []
-	for (const path of sourceFiles(packages)) {
-		const file = relative(workerSource, path).replaceAll('\\', '/')
-		const source = readFileSync(path, 'utf8')
-		for (const [symbol, allowlist] of Object.entries(allowedSymbols)) {
-			if (
-				!allowlist.includes(file) &&
-				new RegExp(`\\b${symbol}\\b`).test(source)
-			)
-				violations.push(`${file}: ${symbol}`)
-		}
-		if (
-			!rawKeyOwners.has(file) &&
-			/(?:credential-needs|source-snapshot):v1:/.test(source)
-		)
-			violations.push(`${file}: raw published artifact key`)
+	for (const [symbol, allowlist] of Object.entries(allowedSymbols)) {
+		if (!allowlist.includes(file) && new RegExp(`\\b${symbol}\\b`).test(source))
+			violations.push(`${file}: ${symbol}`)
 	}
+	if (
+		!rawKeyOwners.has(file) &&
+		/(?:credential-needs|source-snapshot):v1:/.test(source)
+	)
+		violations.push(`${file}: raw published artifact key`)
+	return violations
+}
+
+test('published credential needs use stored closures outside explicit compute paths', () => {
+	const violations = [...sourceFiles(packages)].flatMap((path) =>
+		boundaryViolations(
+			relative(workerSource, path).replaceAll('\\', '/'),
+			readFileSync(path, 'utf8'),
+		),
+	)
 	expect(violations).toEqual([])
+})
+
+test('the boundary rejects a new compute caller and either raw artifact key', () => {
+	const file = 'credentials/synthetic-reader.ts'
+	expect(
+		boundaryViolations(
+			file,
+			"import { recomputeCredentialNeedsForEnforcementRetry } from './credential-needs-closure.ts'",
+		),
+	).toEqual([`${file}: recomputeCredentialNeedsForEnforcementRetry`])
+	for (const prefix of ['credential-needs', 'source-snapshot']) {
+		expect(
+			boundaryViolations(file, `kv.get('${prefix}:v1:source:commit')`),
+		).toEqual([`${file}: raw published artifact key`])
+	}
 })
