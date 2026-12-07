@@ -3193,14 +3193,27 @@ function setGeneratedR2BucketName(input: {
 	}
 }
 
-function declaresPacedD1Sources(value: unknown) {
-	if (typeof value !== 'string' || value.trim() === '') return false
+function readDeclaredPacedD1Sources(
+	value: unknown,
+): Array<{ binding: string; name?: unknown; id?: unknown }> {
+	if (typeof value !== 'string' || value.trim() === '') return []
+	let parsed: unknown
 	try {
-		const parsed: unknown = JSON.parse(value)
-		return Array.isArray(parsed) && parsed.length > 0
+		parsed = JSON.parse(value)
 	} catch {
-		return false
+		fail('DR_D1_PACED_SOURCES must be valid JSON')
 	}
+	if (!Array.isArray(parsed)) fail('DR_D1_PACED_SOURCES must be a JSON array')
+	return parsed.map((entry: unknown) => {
+		if (
+			typeof entry !== 'object' ||
+			entry === null ||
+			typeof (entry as { binding?: unknown }).binding !== 'string'
+		) {
+			fail('DR_D1_PACED_SOURCES entries must have a string binding')
+		}
+		return entry as { binding: string; name?: unknown; id?: unknown }
+	})
 }
 
 export async function writeGeneratedWranglerConfig({
@@ -3518,31 +3531,29 @@ export async function writeGeneratedWranglerConfig({
 			resolvedVars[key] = value
 		}
 	}
-	// Paced D1 backup: expand a declared DR_D1_PACED_SOURCES with live D1
-	// UUIDs at deploy time (APP + AUDIT + JOBS). Committed wrangler vars
-	// already list all three; expansion keeps UUIDs aligned with resource
-	// bindings. Envs that declare no sources (preview, test) stay unset.
-	if (declaresPacedD1Sources(resolvedVars.DR_D1_PACED_SOURCES)) {
-		const pacedSources: Array<{
-			binding: string
-			name: string
-			id: string
-		}> = [
-			{ binding: 'APP_DB', name: d1DatabaseName, id: d1DatabaseId },
-			{
-				binding: 'AUDIT_DB',
-				name: auditD1DatabaseName,
-				id: auditD1DatabaseId,
-			},
-		]
+	// Paced D1 backup: fill each declared DR_D1_PACED_SOURCES entry with the
+	// live D1 name and UUID for its binding at deploy time. The declaration
+	// owns membership; envs that declare no sources (preview, test) stay unset.
+	const declaredPacedSources = readDeclaredPacedD1Sources(
+		resolvedVars.DR_D1_PACED_SOURCES,
+	)
+	if (declaredPacedSources.length > 0) {
+		const liveD1ByBinding = new Map<string, { name: string; id: string }>([
+			['APP_DB', { name: d1DatabaseName, id: d1DatabaseId }],
+			['AUDIT_DB', { name: auditD1DatabaseName, id: auditD1DatabaseId }],
+		])
 		if (jobsD1DatabaseName && jobsD1DatabaseId) {
-			pacedSources.push({
-				binding: 'JOBS_DB',
+			liveD1ByBinding.set('JOBS_DB', {
 				name: jobsD1DatabaseName,
 				id: jobsD1DatabaseId,
 			})
 		}
-		resolvedVars.DR_D1_PACED_SOURCES = JSON.stringify(pacedSources)
+		resolvedVars.DR_D1_PACED_SOURCES = JSON.stringify(
+			declaredPacedSources.map((source) => ({
+				...source,
+				...liveD1ByBinding.get(source.binding),
+			})),
+		)
 	}
 	// Deployed preview/production must never carry the local-dev Turnstile
 	// bypass. Local `npm run dev` writes a separate generated config.

@@ -557,6 +557,26 @@ test('writeGeneratedWranglerConfig leaves an empty DR_D1_PACED_SOURCES list unex
 	expect(production?.vars?.DR_D1_PACED_SOURCES).toBe('[]')
 })
 
+test('writeGeneratedWranglerConfig keeps declared DR_D1_PACED_SOURCES membership', async () => {
+	consoleError.mockImplementation(() => {})
+	await using temp = await createTempDir()
+	const outPath = path.join(temp.dir, 'wrangler-production.json')
+	await writeGeneratedWranglerConfig({
+		...productionArgs(outPath),
+		workerVars: {
+			APP_BASE_URL: 'https://heykody.dev',
+			DR_D1_PACED_SOURCES: JSON.stringify([
+				{ binding: 'APP_DB', name: 'stale', id: 'stale-id' },
+			]),
+		},
+	})
+
+	const production = (await readConfig(outPath)).env?.production
+	expect(JSON.parse(String(production?.vars?.DR_D1_PACED_SOURCES))).toEqual([
+		{ binding: 'APP_DB', name: 'kody', id: 'dry-run-kody' },
+	])
+})
+
 test('ensureR2BucketLifecycle dry-run returns the policy without calling Wrangler', async () => {
 	consoleError.mockImplementation(() => {})
 	const policy = {
