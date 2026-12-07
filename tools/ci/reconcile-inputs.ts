@@ -202,8 +202,17 @@ export async function writeProductionState(
 		if (
 			attempt >= maxAttempts ||
 			!isRetryableGitPushFailure(result.stderr ?? '')
-		)
+		) {
+			// GitHub can store the ref and still answer the push with an error.
+			const remote = runGit(['ls-remote', 'origin', state.ref])
+			if (remote.status === 0 && remote.stdout.split('\t')[0] === commit) {
+				console.log(
+					'git push reported an error, but origin already has the new reconcile state.',
+				)
+				break
+			}
 			throw gitFailure('push', result.error)
+		}
 		const delayMs = 1_000 * 2 ** (attempt - 1)
 		console.log(`Retrying production reconcile state push in ${delayMs}ms.`)
 		await wait(delayMs)

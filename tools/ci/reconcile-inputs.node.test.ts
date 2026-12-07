@@ -80,6 +80,49 @@ test('a rejected reconcile-state push reports Git stderr and preserves the remot
 	}
 })
 
+test('a push that stored the ref but reported a non-retryable error succeeds', async () => {
+	const cwd = await mkdtemp(join(tmpdir(), 'reconcile-stored-'))
+	try {
+		const remote = join(cwd, 'remote.git')
+		const ref = 'refs/heads/deploy-state/reconcile-origin'
+		const git = (...args: Array<string>) =>
+			execFileSync('git', args, { cwd, encoding: 'utf8' }).trim()
+		git('init', '--quiet')
+		git('init', '--bare', '--quiet', remote)
+		git('remote', 'add', 'origin', remote)
+		const result = spawnSync(
+			process.execPath,
+			[
+				'--input-type=module',
+				'--eval',
+				`import { spawnSync } from 'node:child_process'
+				import { readProductionState, writeProductionState } from ${JSON.stringify(new URL('./reconcile-inputs.ts', import.meta.url).href)}
+				const commit = await writeProductionState(readProductionState('origin'), 'stored state', {
+					sleep: async () => console.log('unexpected retry'),
+					runPush(args) {
+						spawnSync('git', args, { encoding: 'utf8' })
+						return { status: 1, stdout: '', stderr: 'fatal: the remote end hung up unexpectedly\\n' }
+					},
+				})
+				console.log('commit: ' + commit)`,
+			],
+			{ cwd, encoding: 'utf8', env: { ...process.env, LC_ALL: 'C' } },
+		)
+		expect({ status: result.status, stderr: result.stderr }).toMatchObject({
+			status: 0,
+		})
+		expect(result.stdout).not.toContain('unexpected retry')
+		expect(result.stdout).toContain(
+			'origin already has the new reconcile state',
+		)
+		expect(git('--git-dir', remote, 'rev-parse', ref)).toBe(
+			/^commit: (\w+)$/m.exec(result.stdout)?.[1],
+		)
+	} finally {
+		await rm(cwd, { recursive: true, force: true })
+	}
+})
+
 test.each(['not applied', 'applied', 'exhausted'] as const)(
 	'transient reconcile push with first update %s preserves the exact commit and ref',
 	async (outcome) => {

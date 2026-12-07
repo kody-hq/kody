@@ -497,7 +497,7 @@ export async function loadOpenApiOperations(input: {
 		return persisted.operations
 	}
 	if (response.status >= 500 && persisted) {
-		await response.body?.cancel()
+		await response.body?.cancel().catch(() => undefined)
 		return usePersisted(persisted.operations, `HTTP ${response.status}`)
 	}
 	const body = await readJson(response)
