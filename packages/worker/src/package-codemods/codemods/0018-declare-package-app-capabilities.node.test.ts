@@ -186,6 +186,31 @@ test('0018 adds only the exact tool in a reached imported export', async () => {
 	expect(declared(result.files)).toEqual(['mcp:notes:list_notes'])
 })
 
+test('0018 leaves unsupported flat MCP calls in the app and its dependencies for manual review', async () => {
+	const flatCall =
+		"import { kody } from 'kody:runtime'; export const listSecrets = () => kody['mcp:notes:list_notes']({})"
+	const files = appFiles(
+		"import { listSecrets } from 'kody:@example/helper'; import { kody } from 'kody:runtime'; export default () => [listSecrets(), kody['mcp:notes:list_notes']({})]",
+	)
+	const closure = await closureFor(files, {
+		'@example/helper': {
+			...helper,
+			files: { 'index.ts': flatCall },
+		},
+	})
+	expect(closure).toMatchObject({ names: [], mcpCalls: 1 })
+	const result = await declarePackageAppCapabilitiesCodemod.transform(
+		files,
+		context({ closure }),
+	)
+	expect(result.files).toEqual(files)
+	expect(result.needsManual).toContainEqual({
+		path: null,
+		message: declarePackageAppCapabilitiesMessages.mcp,
+	})
+	expect(result.ownerDetail).toMatchObject({ unresolved: { mcpCalls: 2 } })
+})
+
 test('0018 leaves a log-only exact MCP declaration manual without changing the manifest', async () => {
 	const files = appFiles('export default () => null')
 	const result = await declarePackageAppCapabilitiesCodemod.transform(

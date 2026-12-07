@@ -147,6 +147,24 @@ test('an exact reachable MCP call blocks until declared', async () => {
 	).toBeNull()
 })
 
+test('a flat MCP call warns about the supported call syntax even if declared', async () => {
+	const sourceFiles = {
+		'index.ts':
+			"import { kody } from 'kody:runtime'; export default () => kody['mcp:notes:list_notes']({})",
+	}
+	for (const capabilities of [[], ['mcp:notes:list_notes']]) {
+		expect(
+			await buildCapabilityDeclarationCheck({
+				manifest: appManifest(capabilities),
+				sourceFiles,
+			}),
+		).toMatchObject({
+			ok: true,
+			message: expect.stringContaining('kody.mcp.<server>.<tool>()'),
+		})
+	}
+})
+
 test('computed names warn only while nothing is declared', async () => {
 	const sourceFiles = {
 		'src/index.ts':

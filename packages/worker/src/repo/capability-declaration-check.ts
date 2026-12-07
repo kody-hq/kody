@@ -215,6 +215,9 @@ function formatFinding(
 	isUnknown: (name: string) => boolean,
 ) {
 	const profile = isApp ? ` ${withheldProfileGrants}` : ''
+	const mcpSyntax = isApp
+		? ' For MCP tools, use `kody.mcp.<server>.<tool>()` with literal names instead of a flat `kody["mcp:…"]` call.'
+		: ''
 	if (finding.kind === 'undeclared' || finding.kind === 'closure-undeclared') {
 		const subject =
 			finding.kind === 'undeclared'
@@ -240,7 +243,7 @@ function formatFinding(
 			.join('\n')
 	}
 	if (finding.kind === 'closure-unverifiable') {
-		return `- Imported packages pick ${finding.calls} capability name(s) at run time, so these calls were not verified.`
+		return `- Imported packages pick ${finding.calls} capability name(s) at run time or use unsupported MCP call syntax, so these calls were not verified.${mcpSyntax}`
 	}
 	if (finding.kind === 'closure-unresolved') {
 		return `- ${finding.imports} import(s) of other packages could not be resolved statically, so the capabilities they need were not checked.${profile}`
@@ -251,7 +254,7 @@ function formatFinding(
 	if (finding.kind === 'closure-timeout') {
 		return `- Imported packages were not checked: walking the import closure took too long.${profile}`
 	}
-	return `- \`${finding.path}\` picks ${finding.calls} capability name(s) at run time (a computed \`kody[...]\` call or \`kody.mcp\`), so these calls were not verified.`
+	return `- \`${finding.path}\` picks ${finding.calls} capability name(s) at run time or uses unsupported MCP call syntax, so these calls were not verified.${mcpSyntax}`
 }
 
 export async function buildCapabilityDeclarationCheck(input: {

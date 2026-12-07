@@ -108,7 +108,9 @@ export async function scanPackageAppForProfile(input: {
 		const calls = collectModuleKodyCalls(parsed)
 		for (const name of calls.names) called.add(name)
 		if (calls.computedCalls + calls.mcpCalls > 0) {
-			reasons.push(`\`${path}\` picks capability names at run time.`)
+			reasons.push(
+				`\`${path}\` picks capability names at run time or uses unsupported MCP call syntax.`,
+			)
 		}
 	}
 	let timer: ReturnType<typeof setTimeout> | undefined
@@ -131,7 +133,9 @@ export async function scanPackageAppForProfile(input: {
 		} else {
 			for (const name of closure.names) called.add(name)
 			if (closure.computedCalls + closure.mcpCalls > 0) {
-				reasons.push('Imported packages pick capability names at run time.')
+				reasons.push(
+					'Imported packages pick capability names at run time or use unsupported MCP call syntax.',
+				)
 			}
 			if (closure.unresolvedImports > 0) {
 				reasons.push(

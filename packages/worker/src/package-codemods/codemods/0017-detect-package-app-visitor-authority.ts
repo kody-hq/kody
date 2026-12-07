@@ -41,7 +41,7 @@ export const packageAppVisitorAuthorityPatternMessages: Record<
 	'computed capability':
 		'computed capability: the app picks a kody capability name at run time. List every capability it can call in kody.app.capabilities.',
 	'kody.mcp':
-		'kody.mcp: the app calls an MCP server tool that kody.app.capabilities does not declare, or picks one at run time. Call kody.mcp.<server>.<tool>() with literal names and declare each mcp:<server>:<tool>.',
+		'kody.mcp: the app calls an undeclared MCP server tool, picks one at run time, or uses an unsupported flat MCP call. Call kody.mcp.<server>.<tool>() with literal names and declare each mcp:<server>:<tool>.',
 	'visitor credential':
 		'visitor credential: the app uses credentials and declares no kody.app.visitorNeeds. Signed-in visitors get the publisher’s credentials; declare a kody.app.visitorNeeds entry and open it with credential.visitor(need) to keep using their own.',
 	'identity email':
@@ -258,6 +258,7 @@ export function collectModuleKodyCalls(parsed: AstNode): ModuleKodyCalls {
 						? getNodeName(callee.property)
 						: null
 				if (literal == null) calls.computedCalls += 1
+				else if (literal.startsWith('mcp:')) calls.mcpCalls += 1
 				else calls.names.add(literal)
 				return
 			}
