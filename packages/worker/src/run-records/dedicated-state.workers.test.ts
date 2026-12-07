@@ -15,6 +15,7 @@ import {
 	exportRunRecords,
 	findWorkflowProjectionByBindingIdempotencyKey,
 	findWorkflowProjectionByIdempotencyKey,
+	findCompetingPackagePublishes,
 	finishPackageInvocationRecord,
 	finishRunRecord,
 	getAdminInsightsSnapshot,
@@ -436,6 +437,64 @@ test('listWorkflowProjections filters by id, packageId, and since', async () => 
 		'wf-new-a',
 		'wf-new-b',
 	])
+})
+
+test('reconcile skips an active publish reservation only for the same package source and commit', async () => {
+	const userId = uniqueUserId('publish-reserve')
+	const scope = {
+		packageId: 'pkg-1',
+		sourceId: 'source-1',
+		commit: 'commit-1',
+		bindingName: dynamicBinding,
+	}
+	const reserve = (id: string, commit: string, reconcile: boolean) =>
+		reserveWorkflowProjectionSlot({
+			env,
+			userId,
+			skipActivePackagePublish: reconcile,
+			projection: workflow(id, {
+				workflowName: reconcile
+					? 'packagePublishReconciledPush'
+					: 'packagePublishExternalPush',
+				idempotencyKey: reconcile
+					? `${userId}:packagePublishReconciledPush:v1:${scope.sourceId}:${commit}`
+					: `${userId}:packagePublishExternalPush:v3:${JSON.stringify({ packageId: scope.packageId, newCommit: commit })}`,
+				packageId: scope.packageId,
+				sourceId: scope.sourceId,
+				enqueuedCommit: commit,
+			}),
+		})
+	expect(await reserve('manual', scope.commit, false)).toMatchObject({
+		reserved: true,
+	})
+	expect(await reserve('reconcile', scope.commit, true)).toMatchObject({
+		reserved: false,
+		skippedActivePublish: true,
+		projection: { id: 'manual', status: 'creating' },
+	})
+	expect(
+		await getWorkflowProjection({
+			env,
+			userId,
+			id: 'reconcile',
+		}),
+	).toBeNull()
+	expect(await reserve('reconcile-new', 'commit-2', true)).toMatchObject({
+		reserved: true,
+	})
+	expect(await reserve('reconcile-new-again', 'commit-2', true)).toMatchObject({
+		reserved: false,
+		skippedActivePublish: true,
+		projection: { id: 'reconcile-new' },
+	})
+	await upsertWorkflow(userId, 'manual', { status: 'running' })
+	expect(
+		await findCompetingPackagePublishes({
+			env,
+			userId,
+			scope: { ...scope, runId: 'reconcile' },
+		}),
+	).toMatchObject([{ id: 'manual', status: 'running' }])
 })
 
 test('reserveWorkflowProjectionSlot serializes concurrent creating, prunes stale, and never overwrites terminal', async () => {

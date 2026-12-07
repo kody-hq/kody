@@ -93,7 +93,10 @@ import {
 	setWorkflowProjectionProgress,
 	type WorkflowProjectionUpsertInput,
 } from '#worker/run-records/service.ts'
-import { packageRunResultKey } from '#worker/repo/package-run-staging-keys.ts'
+import {
+	classifyPublishWorkflowConflict,
+	writePublishWorkflowResult,
+} from './publish-workflow-conflict.ts'
 import type { McpProgressUpdate } from '#mcp/progress.ts'
 import {
 	durablePackageCheckWorkflowCode,
@@ -144,10 +147,6 @@ import {
 	describeDurablePublishState,
 	isDurablePublishWorkflowCode,
 } from './durable-publish-result.ts'
-import {
-	outboundTimeoutMs,
-	withDeadline,
-} from '@kody-internal/shared/with-deadline.ts'
 
 /** Persisted on every RunLog workflow projection for this binding. */
 export const dynamicCallableWorkflowsBindingName =
@@ -214,6 +213,7 @@ export type PackageWorkflowCreateResult = {
 	/** Package workflows: `latest` or `pinned` (see `sourceRevision`). */
 	source_revision?: WorkflowSourceRevisionPolicy | null
 	status?: string
+	skippedActivePublish?: true
 }
 
 export type DynamicCallableWorkflowPayload =
@@ -1549,6 +1549,16 @@ export async function createDynamicCallableWorkflow(input: {
 			? input.body.idempotencyKey.trim()
 			: ''
 	const rerunOf = input.rerunOf?.trim() || null
+	const reconcile =
+		input.body.workflowName === reconciledPushPublishWorkflowName &&
+		input.body.code === reconciledPushPublishWorkflowCode &&
+		isReconcileLineage(input.lineage)
+	const existingResult = (row: WorkflowRunInspection) => {
+		const result = createWorkflowCreateResultFromRow(row)
+		return reconcile && !isTerminalWorkflowStatus(result.status)
+			? { ...result, skippedActivePublish: true as const }
+			: result
+	}
 	if (rerunOf && !idempotencyKeyInput) {
 		throw new Error('rerunOf requires an idempotency key.')
 	}
@@ -1560,7 +1570,7 @@ export async function createDynamicCallableWorkflow(input: {
 			bindingName: dynamicCallableWorkflowsBindingName,
 		})
 		if (existingRun && existingRun.id !== rerunOf) {
-			return createWorkflowCreateResultFromRow(existingRun)
+			return existingResult(existingRun)
 		}
 	}
 	const payload = await resolveWorkflowPayload(input)
@@ -1596,7 +1606,7 @@ export async function createDynamicCallableWorkflow(input: {
 				idempotencyKey: idempotencyKeyInput,
 				bindingName: dynamicCallableWorkflowsBindingName,
 			})
-			if (projectedRun) return createWorkflowCreateResultFromRow(projectedRun)
+			if (projectedRun) return existingResult(projectedRun)
 		}
 		return createWorkflowCreateResult({ summary: existing, payload })
 	}
@@ -1610,12 +1620,20 @@ export async function createDynamicCallableWorkflow(input: {
 		env,
 		userId: input.userId,
 		projection: reservationProjection,
+		...(reconcile ? { skipActivePackagePublish: true } : {}),
 	})
 	if (!reservation.reserved) {
 		// Insert-only reserve refused to clobber queued/running/terminal.
-		return createWorkflowCreateResultFromRow(
-			mapWorkflowProjectionToInspection(reservation.projection, input.userId),
+		const row = mapWorkflowProjectionToInspection(
+			reservation.projection,
+			input.userId,
 		)
+		return reservation.skippedActivePublish
+			? {
+					...createWorkflowCreateResultFromRow(row),
+					skippedActivePublish: true,
+				}
+			: existingResult(row)
 	}
 
 	const releaseCreatingReservation = async () => {
@@ -2237,7 +2255,11 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 					typedStep,
 				)) as unknown as JsonValue
 			} else if (isReconciledPushPublishWorkflow(payload)) {
-				result = await this.runReconciledPushPublish(payload, typedStep)
+				result = await this.runReconciledPushPublish(
+					payload,
+					event.instanceId,
+					typedStep,
+				)
 			} else {
 				const runPayload = await this.withRoutedPublishBuild(payload, typedStep)
 				result = await typedStep.do(
@@ -2467,6 +2489,7 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 	 */
 	private async runReconciledPushPublish(
 		payload: Extract<DynamicCallableWorkflowPayload, { sourceType: 'inline' }>,
+		instanceId: string,
 		typedStep: DynamicCallableWorkflowStep,
 	): Promise<JsonValue> {
 		const {
@@ -2481,12 +2504,40 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 			result = (await typedStep.do(
 				'publish pushed head',
 				reconciledPushPublishStepDoConfig,
-				async () =>
-					await publishReconciledPush({
+				async () => {
+					const result = await publishReconciledPush({
 						env: this.env,
 						userId: payload.userId,
 						params,
-					}),
+					})
+					if (result.status === 'superseded' && result.message) {
+						const conflict = await classifyPublishWorkflowConflict({
+							env: this.env,
+							userId: payload.userId,
+							message: result.message,
+							scope: {
+								bindingName: dynamicCallableWorkflowsBindingName,
+								packageId: params.package_id,
+								sourceId: params.source_id,
+								commit: params.commit,
+								runId: instanceId,
+							},
+						})
+						return conflict.kind === 'deduped'
+							? conflict.result
+							: { ...result, message: conflict.message }
+					}
+					if (result.status === 'published') {
+						await writePublishWorkflowResult({
+							env: this.env,
+							userId: payload.userId,
+							runId: instanceId,
+							result,
+							reconciled: true,
+						})
+					}
+					return result
+				},
 			)) as typeof result
 		} catch (error) {
 			await typedStep.do(
@@ -2503,8 +2554,6 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 			)
 			throw error
 		}
-		// A run that did not publish fails, so its idempotency key is released
-		// and the same HEAD can be dispatched again after its retry window.
 		const refusal = reconciledPushRefusal(result)
 		if (refusal) {
 			throw refusal.platform
@@ -2974,18 +3023,12 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 				// The full answer, refusals included, is read with
 				// packageRunResult: the compact result below drops the manifest,
 				// dependents, and hints, and a refusal fails the run.
-				await withDeadline(
-					{ label: 'repo_session_blobs.put', timeoutMs: outboundTimeoutMs.r2 },
-					() =>
-						this.env.REPO_SESSION_BLOBS.put(
-							packageRunResultKey(payload.userId, instanceId),
-							JSON.stringify({
-								kind: 'packagePublishExternalPush',
-								result: value,
-							}),
-							{ httpMetadata: { contentType: 'application/json' } },
-						),
-				)
+				await writePublishWorkflowResult({
+					env: this.env,
+					userId: payload.userId,
+					runId: instanceId,
+					result: value,
+				})
 				const refusal = durablePublishRefusalReason(value)
 				if (refusal) {
 					throw durablePublishFailedOnPlatform(value)
@@ -3012,28 +3055,62 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 				result: value,
 			})
 			return value
-		} catch (error) {
+		} catch (caught) {
+			let error = caught
 			if (durablePublish && !isAccountSuspendedError(error)) {
+				const errorMessage = getErrorMessage(error)
+				const conflict = isPublishConcurrencyCallerMessage(errorMessage)
+					? await classifyPublishWorkflowConflict({
+							env: this.env,
+							userId: payload.userId,
+							message: errorMessage,
+							scope:
+								payload.packageContext?.sourceId && payload.enqueuedCommit
+									? {
+											bindingName: dynamicCallableWorkflowsBindingName,
+											packageId: payload.packageContext.packageId,
+											sourceId: payload.packageContext.sourceId,
+											commit: payload.enqueuedCommit,
+											runId: instanceId,
+										}
+									: null,
+						})
+					: null
+				if (conflict?.kind === 'deduped') {
+					await writePublishWorkflowResult({
+						env: this.env,
+						userId: payload.userId,
+						runId: instanceId,
+						result: conflict.result,
+					})
+					await finishRunRecord({
+						env: this.env,
+						handle: runHandle,
+						status: 'success',
+						logs,
+						result: conflict.result,
+					})
+					return conflict.result
+				}
 				const state = await describeDurablePublishState({
 					env: this.env,
 					userId: payload.userId,
 					sourceId: payload.packageContext?.sourceId,
 					commit: payload.enqueuedCommit,
 				})
-				const errorMessage = getErrorMessage(error)
 				const resetMessage =
 					getDurableObjectIsolateResourceLimitResetMessage(error)
 				const causeMessage =
 					publishComputeLimitCauseMessage(error) ?? resetMessage
 				const reason =
-					causeMessage && !errorMessage.includes(causeMessage)
+					conflict?.message ??
+					(causeMessage && !errorMessage.includes(causeMessage)
 						? `${errorMessage} Caused by: ${causeMessage}`
-						: errorMessage
+						: errorMessage)
 				const message = `Publish workflow: ${reason} ${state}`
-				if (isPublishConcurrencyCallerMessage(errorMessage)) {
-					// A newer push or publish won the race. Retrying the pinned
-					// commit cannot succeed, so fail now as a caller error (off
-					// Sentry, KODY-DZ) and let reconcile publish the newest HEAD.
+				if (conflict) {
+					// Without a verified same-commit winner, report the pinned
+					// conflict and let reconcile check the current HEAD.
 					await this.markPublishSourcePendingReconcile({
 						userId: payload.userId,
 						sourceId: payload.packageContext?.sourceId,

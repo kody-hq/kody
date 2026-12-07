@@ -36,7 +36,11 @@ import {
 	loadCredentials,
 } from './store.js'
 import { formatToolResult, type ToolCallResult } from './tool-result.js'
-import { publishCliExitCode, publishRefusalMessage } from './publish-exit.js'
+import {
+	publishCliExitCode,
+	publishDeduplicationMessage,
+	publishRefusalMessage,
+} from './publish-exit.js'
 import { resolveLocalExecuteBearer } from './local-execute-auth.js'
 import { withLocalRanOn } from './local-ran-on.js'
 import { assertNoUnknownCliOptions } from './unknown-cli-option.js'
@@ -2501,6 +2505,8 @@ async function dispatch(
 				writeErr(`Notice: ${unmappableNotice}\n`)
 			}
 			const code = publishCliExitCode(result)
+			const deduplication = publishDeduplicationMessage(result)
+			if (deduplication) writeErr(`${deduplication}\n`)
 			if (code !== 0) {
 				writeErr(`${publishRefusalMessage(result)}\n`)
 			}

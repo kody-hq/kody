@@ -9,6 +9,7 @@
  */
 
 import { activeWorkflowStatusValues } from '#worker/package-runtime/workflow-statuses.ts'
+import { reconciledPushPublishWorkflowName } from '#worker/jobs/reconciled-push-publish.constants.ts'
 
 /**
  * Cloudflare Workflow binding names Kody may project. Expand the union when a
@@ -125,6 +126,7 @@ export type WorkflowProjectionUpsertInput = {
 }
 
 export type WorkflowProjectionReserveResult = {
+	skippedActivePublish?: true
 	/**
 	 * Active + creating count excluding this id so an idempotent re-reserve of
 	 * the same workflow does not consume two entitlement slots.
@@ -135,6 +137,13 @@ export type WorkflowProjectionReserveResult = {
 	/** True when a new `creating` row was inserted by this call. */
 	inserted: boolean
 	projection: WorkflowProjectionRecord
+}
+
+export type PackagePublishProjectionScope = {
+	bindingName: string
+	packageId: string
+	sourceId: string
+	commit: string
 }
 
 /** Mid-creation placeholder excluded from non-creating idempotency lookups. */
@@ -226,4 +235,30 @@ export function publishProvenanceFromIdempotencyKey(
 	} catch {
 		return null
 	}
+}
+
+export function matchesPackagePublishProjection(
+	row: WorkflowProjectionRecord,
+	scope: PackagePublishProjectionScope,
+) {
+	if (row.sourceType !== 'inline' || row.enqueuedCommit !== scope.commit) {
+		return false
+	}
+	if (row.workflowName === reconciledPushPublishWorkflowName) {
+		return (
+			(row.packageId === scope.packageId || row.packageId === null) &&
+			(row.sourceId === scope.sourceId || row.sourceId === null) &&
+			row.idempotencyKey.endsWith(
+				`:${reconciledPushPublishWorkflowName}:v1:${scope.sourceId}:${scope.commit}`,
+			)
+		)
+	}
+	if (row.workflowName !== publishWorkflowName) return false
+	const provenance = publishProvenanceFromIdempotencyKey(row.idempotencyKey)
+	return (
+		row.packageId === scope.packageId &&
+		row.sourceId === scope.sourceId &&
+		provenance?.packageId === scope.packageId &&
+		provenance.commit === scope.commit
+	)
 }

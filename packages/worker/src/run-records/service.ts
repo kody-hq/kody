@@ -42,6 +42,7 @@ import type {
 	RunLogSqlBillingStats,
 } from './run-log-do.ts'
 import type {
+	PackagePublishProjectionScope,
 	WorkflowProjectionProgress,
 	WorkflowProjectionRecord,
 	WorkflowProjectionReserveResult,
@@ -1981,6 +1982,7 @@ export async function reserveWorkflowProjectionSlot(input: {
 	env: Env
 	userId: OwnerId
 	projection: WorkflowProjectionUpsertInput
+	skipActivePackagePublish?: boolean
 }): Promise<WorkflowProjectionReserveResult> {
 	return await withDeadline(
 		{
@@ -1991,7 +1993,28 @@ export async function reserveWorkflowProjectionSlot(input: {
 			runLogRpc({
 				env: input.env,
 				userId: input.userId,
-			}).reserveWorkflowProjectionSlot(input.projection),
+			}).reserveWorkflowProjectionSlot(
+				input.projection,
+				input.skipActivePackagePublish,
+			),
+	)
+}
+
+export async function findCompetingPackagePublishes(input: {
+	env: Env
+	userId: OwnerId
+	scope: PackagePublishProjectionScope & { runId: string }
+}): Promise<Array<WorkflowProjectionRecord>> {
+	return await withDeadline(
+		{
+			label: 'run_log.find_competing_package_publishes',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			runLogRpc({
+				env: input.env,
+				userId: input.userId,
+			}).findCompetingPackagePublishes(input.scope),
 	)
 }
 

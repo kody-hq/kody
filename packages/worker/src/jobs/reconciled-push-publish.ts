@@ -73,9 +73,10 @@ export async function dispatchReconciledPushPublish(input: {
 	env: Env
 	baseUrl: string
 	source: { id: string; user_id: OwnerId; entity_id: string }
+	kodyId: string
 	commit: string
 	pusher: string | null
-}): Promise<'dispatched'> {
+}): Promise<'dispatched' | 'activePublishSkipped' | 'failedHeadSkipped'> {
 	const { source } = input
 	const lineage = requestLineage(
 		deriveRequestContext({
@@ -94,7 +95,13 @@ export async function dispatchReconciledPushPublish(input: {
 			input.commit,
 		],
 		workflowName: reconciledPushPublishWorkflowName,
+		packageContext: {
+			packageId: source.entity_id,
+			kodyId: input.kodyId,
+			sourceId: source.id,
+		},
 		enqueuedCommit: input.commit,
+		reconcile: true,
 		// Reconcile only dispatches a HEAD that is not published, so a run
 		// that already published this commit is stale: the commit was
 		// replaced since and pushed again.
@@ -111,6 +118,11 @@ export async function dispatchReconciledPushPublish(input: {
 	if (outcome.kind === 'failed') {
 		if (outcome.error instanceof Error) throw outcome.error
 		throw new Error(getErrorMessage(outcome.error))
+	}
+	if (outcome.kind === 'skipped') {
+		return outcome.reason === 'active_publish'
+			? 'activePublishSkipped'
+			: 'failedHeadSkipped'
 	}
 	return 'dispatched'
 }
@@ -157,9 +169,8 @@ export async function publishReconciledPush(input: {
 			}),
 	).catch((error: unknown) => {
 		const message = getErrorMessage(error)
-		// A newer push or publish moved HEAD or the published commit while
-		// this run was publishing, so that publish wins. The thrown guard is
-		// matched by message because its class does not survive RPC.
+		// The concurrency guard is matched by message because its class does
+		// not survive RPC. The workflow can identify a same-commit winner.
 		if (isPublishConcurrencyCallerMessage(message)) {
 			return { status: 'superseded' as const, message }
 		}
@@ -336,7 +347,11 @@ export function reconciledPushRefusal(result: {
 	>
 	message?: string
 }): { reason: string; platform: boolean } | null {
-	if (result.status === 'published' || result.status === 'already_published') {
+	if (
+		result.status === 'published' ||
+		result.status === 'already_published' ||
+		result.status === 'deduped'
+	) {
 		return null
 	}
 	const failedChecks = (result.failed_checks ?? []).filter((check) => !check.ok)

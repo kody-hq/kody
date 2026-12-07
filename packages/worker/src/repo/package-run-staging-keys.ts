@@ -27,3 +27,10 @@ export function packageCheckUploadKey(userId: OwnerId, uploadId: string) {
 export function packageRunResultKey(userId: OwnerId, workflowId: string) {
 	return `${packageRunStagingPrefix}results/${userId}/${encodeURIComponent(workflowId)}.json`
 }
+
+export function reconciledPublishResultKey(
+	userId: OwnerId,
+	workflowId: string,
+) {
+	return `${packageRunStagingPrefix}reconciled/${userId}/${encodeURIComponent(workflowId)}.json`
+}

@@ -15,7 +15,7 @@ const publishCliSuccessStatuses = ['published', 'already_published'] as const
  * Async handoff is not a refusal — the durable run is accepted. Poll
  * packageRunResult({ workflow_id }) for the terminal publish status.
  */
-const publishCliAcceptedStatuses = ['dispatched'] as const
+const publishCliAcceptedStatuses = ['dispatched', 'deduped'] as const
 
 type PublishCliSuccessStatus = (typeof publishCliSuccessStatuses)[number]
 type PublishCliAcceptedStatus = (typeof publishCliAcceptedStatuses)[number]
@@ -35,13 +35,19 @@ function isPublishCliSuccessStatus(
 	return (
 		status === 'published' ||
 		status === 'already_published' ||
-		status === 'dispatched'
+		status === 'dispatched' ||
+		status === 'deduped'
 	)
 }
 
-/** Exit 0 for published / already_published / dispatched; else 1. */
+/** Exit 0 for a published commit or an accepted publish handoff. */
 export function publishCliExitCode(result: unknown): 0 | 1 {
 	return isPublishCliSuccessStatus(readPublishStatus(result)) ? 0 : 1
+}
+
+export function publishDeduplicationMessage(result: unknown): string | null {
+	if (!isRecord(result) || result.status !== 'deduped') return null
+	return typeof result.message === 'string' ? result.message : null
 }
 
 function failedCheckMessages(result: Record<string, unknown>): Array<string> {
