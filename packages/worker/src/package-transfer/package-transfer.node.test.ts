@@ -48,6 +48,7 @@ import {
 } from '#worker/test-support/org-transfer.ts'
 
 const jobsMock = vi.hoisted(() => ({ jobs: [] as Array<unknown> }))
+const servingEmits = new Map<string, Record<string, { description: string }>>()
 
 const memoryVectorMock = vi.hoisted(() => ({
 	deleteMemoryVector: vi.fn(async () => {}),
@@ -64,8 +65,12 @@ vi.mock('#worker/package-registry/source.ts', async (importOriginal) => ({
 	...(await importOriginal<
 		typeof import('#worker/package-registry/source.ts')
 	>()),
-	loadServingPackageManifestBySourceId: async () => ({
-		manifest: { kody: {} },
+	loadServingPackageManifestBySourceId: async ({
+		sourceId,
+	}: {
+		sourceId: string
+	}) => ({
+		manifest: { kody: { emits: servingEmits.get(sourceId) } },
 	}),
 }))
 
@@ -86,6 +91,7 @@ vi.mock('#worker/mcp-client/hub-transfer.ts', () => ({
 }))
 
 beforeEach(() => {
+	servingEmits.clear()
 	jobsMock.jobs = []
 	hubMock.serverIds = { [src]: ['server-1'] }
 	memoryVectorMock.deleteMemoryVector.mockClear()
@@ -482,6 +488,52 @@ test('an old-org importer and a broken event edge block the package transfer', a
 		emittedTopics: new Map([[pkgA, ['@bradhave/alpha.done']]]),
 	})
 	expect(together.refusals).toEqual([])
+})
+
+test('dry run names a verified emitter left behind and calls for a target-org topic', async () => {
+	const { sqlite, db } = await seed()
+	servingEmits.set('src-beta', {
+		'@bradhave/beta.changed': { description: 'Beta changed' },
+	})
+	const addSubscription = sqlite.prepare(
+		`INSERT INTO enablements (
+			id, org_id, package_id, trigger_kind, trigger_name, instance_id,
+			enabler_user_id, state, origin, enabled_at, updated_at
+		) VALUES (?, ?, ?, 'subscription', ?, '', 'person-brad', 'on', 'enabled', ?, ?)`,
+	)
+	addSubscription.run('sub-1', src, pkgA, '@bradhave/beta.changed', now, now)
+	addSubscription.run('sub-2', src, pkgA, '@bradhave/beta.unknown', now, now)
+	const result = await runOrgResourceTransfer({
+		db,
+		effects: createEffects({ db, calls: [], backups: [] }),
+		actorUserId: 'person-admin',
+		fromOrgId: src,
+		toOrgId: dst,
+		mode: 'dry-run',
+		skipOrphans: false,
+		scope: packageTransferScope({
+			env: { APP_DB: db } as Env,
+			baseUrl: 'https://kody.test',
+			packageIds: [pkgA],
+			transferId: 'transfer-event-test',
+		}),
+	})
+	const findings = result.refusals.filter(
+		({ code }) => code === 'event_edge_broken',
+	)
+	expect(findings).toHaveLength(2)
+	expect(
+		findings.find(({ subject }) =>
+			subject?.startsWith('@bradhave/beta.changed'),
+		)?.message,
+	).toContain(
+		'Source emitter staying in @bradhave: @bradhave/beta. Repoint the subscription to the equivalent topic emitted by a package owned by @haveman',
+	)
+	expect(
+		findings.find(({ subject }) =>
+			subject?.startsWith('@bradhave/beta.unknown'),
+		)?.message,
+	).not.toContain('Source emitter staying')
 })
 
 function fakeKv(values: Record<string, string | Array<string>>) {

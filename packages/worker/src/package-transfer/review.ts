@@ -27,7 +27,8 @@ export type PackageTransferReviewInput = {
 	packageIds: ReadonlySet<string>
 	/** `kody.emits` topics of each selected package's serving manifest. */
 	emittedTopics: ReadonlyMap<string, ReadonlyArray<string>>
-	/** Old-org packages whose published code names a moved package's specifier. */
+	/** Verified source emitter names, when identifiable from the topic. */
+	sourceEmitters?: ReadonlyMap<string, ReadonlyArray<string>>
 	/** Whether each org is in FIRST_PARTY_ORG_IDS. */
 	firstParty: { from: boolean; to: boolean }
 	/** Source `credential_mappings` rows of the selected packages. */
@@ -156,7 +157,6 @@ export function reviewPackageTransfer(input: PackageTransferReviewInput): {
 	for (const topics of input.emittedTopics.values()) {
 		for (const topic of topics) movedTopics.add(topic)
 	}
-	const fromScopePrefix = `@${from.slug}/`
 	for (const row of source.enablements) {
 		if (text(row, 'trigger_kind') !== 'subscription') continue
 		if (text(row, 'state') === 'off') continue
@@ -172,12 +172,17 @@ export function reviewPackageTransfer(input: PackageTransferReviewInput): {
 			})
 		} else if (
 			moved &&
-			topic.startsWith(fromScopePrefix) &&
+			topic.startsWith(`@${from.slug}/`) &&
 			!movedTopics.has(topic)
 		) {
+			const emitters = input.sourceEmitters?.get(topic)
 			blockers.push({
 				code: 'event_edge_broken',
-				message: `${label(packageId)} subscribes to ${topic}, which no moved package emits; its emitter stays in @${from.slug}, so move them together.`,
+				message: `${label(packageId)} subscribes to ${topic}, which no moved package emits.${
+					emitters?.length
+						? ` Source emitter${emitters.length === 1 ? '' : 's'} staying in @${from.slug}: ${emitters.join(', ')}.`
+						: ''
+				} Repoint the subscription to the equivalent topic emitted by a package owned by @${to.slug}, or include the emitter in the transfer batch.`,
 				table: 'enablements',
 				subject: `${topic} -> ${label(packageId)}`,
 			})
