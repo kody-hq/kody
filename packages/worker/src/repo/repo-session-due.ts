@@ -7,11 +7,11 @@ import type { RepoSessionRow } from './types.ts'
  * is unrecoverable. Every session operation bumps `updated_at`, so both windows
  * are idle time, not age.
  */
-export const unusedAbandonedSessionRetentionMs = 30 * 60 * 1000
-export const editedAbandonedSessionRetentionMs = 7 * 24 * 60 * 60 * 1000
+const unusedAbandonedSessionRetentionMs = 30 * 60 * 1000
+const editedAbandonedSessionRetentionMs = 7 * 24 * 60 * 60 * 1000
 
 /** Far-future due used so every catalog owner stays pageable for storage backfill. */
-export const repoSessionFarFutureDueAt = '2099-01-01T00:00:00.000Z'
+const repoSessionFarFutureDueAt = '2099-01-01T00:00:00.000Z'
 
 /** Sessions Kody opens itself to save a package (`syncArtifactSourceSnapshot`). */
 export const sourceSyncSessionIdPrefix = 'source-sync-'

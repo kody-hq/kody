@@ -264,7 +264,7 @@ function dedupePreparedPublishedBundleArtifacts(
  * written only for accepted rows. That avoids same-commit KV overwrites that
  * can skip rebuild or strand committed rows when a later step fails.
  */
-export async function persistPublishedBundleArtifacts(
+async function persistPublishedBundleArtifacts(
 	inputs: ReadonlyArray<PersistPublishedBundleArtifactInput>,
 ): Promise<Array<string | null>> {
 	if (inputs.length === 0) return []
@@ -520,7 +520,7 @@ export type PersistPublishedPackageArtifactTargetResult =
  * isolated; a batch upsert failure marks built targets failed.
  */
 /** Prepared artifacts written per identity upsert (D1 batch). */
-export const publishedArtifactPersistFlushSize = 16
+const publishedArtifactPersistFlushSize = 16
 
 export async function persistPublishedPackageArtifactTargets(
 	input: {

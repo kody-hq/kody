@@ -41,7 +41,7 @@ import type {
 	CommunityReportStatus,
 } from './types.ts'
 
-export function mapCommunityListingRow(
+function mapCommunityListingRow(
 	row: Record<string, unknown>,
 ): CommunityListingRecord {
 	const pinnedCommit = String(row['pinned_commit'])
@@ -192,20 +192,13 @@ function mapCommunityBanRow(row: Record<string, unknown>): CommunityBanRecord {
 	}
 }
 
-function listingStatusFilter(includeDelisted: boolean) {
-	if (includeDelisted) {
-		return `WHERE 1=1${andLiveDeletedAtSql('community_listings')}`
-	}
-	return `WHERE community_listings.status IN ${activeListingSql}${andLiveDeletedAtSql('community_listings')}`
-}
-
 /**
  * Listing reads join the owner package's entity source so the icon commit
  * (`source_published_commit`) tracks the latest package publish. The join is
  * scoped to the listing owner + package so a foreign source row can never
  * leak a commit into another user's listing.
  */
-export const communityListingSelectColumns = `community_listings.id, community_listings.owner_user_id,
+const communityListingSelectColumns = `community_listings.id, community_listings.owner_user_id,
 	community_listings.package_id, community_listings.source_id, community_listings.kody_id,
 	community_listings.name, community_listings.description, community_listings.tags_json,
 	community_listings.category,
@@ -216,7 +209,7 @@ export const communityListingSelectColumns = `community_listings.id, community_l
 	community_listings.featured_at,
 	entity_sources.published_commit AS source_published_commit`
 
-export const communityListingSourceJoin = `LEFT JOIN entity_sources
+const communityListingSourceJoin = `LEFT JOIN entity_sources
 	ON entity_sources.id = community_listings.source_id
 	AND entity_sources.user_id = community_listings.owner_user_id
 	AND entity_sources.entity_kind = 'package'
@@ -668,28 +661,6 @@ export async function getCommunityListingByOwnerAndKodyId(
 		.bind(input.ownerUserId, input.kodyId)
 		.first<Record<string, unknown>>()
 	return row ? mapCommunityListingRow(row) : null
-}
-
-export async function listCommunityListings(
-	db: D1Database,
-	input: {
-		includeDelisted: boolean
-		limit: number
-		offset: number
-	},
-): Promise<Array<CommunityListingRecord>> {
-	const rows = await db
-		.prepare(
-			`SELECT ${communityListingSelectColumns}
-			FROM community_listings
-			${communityListingSourceJoin}
-			${listingStatusFilter(input.includeDelisted)}${andLiveDeletedAtSql('community_listings')}
-			ORDER BY community_listings.published_at DESC
-			LIMIT ? OFFSET ?`,
-		)
-		.bind(input.limit, input.offset)
-		.all<Record<string, unknown>>()
-	return (rows.results ?? []).map(mapCommunityListingRow)
 }
 
 export async function countActiveCommunityListingsByCategory(
@@ -1778,17 +1749,6 @@ export async function insertCommunityBan(
 			row.created_at ?? new Date().toISOString(),
 		)
 		.run()
-}
-
-export async function deleteCommunityBan(
-	db: D1Database,
-	userId: string,
-): Promise<boolean> {
-	const result = await db
-		.prepare(`DELETE FROM community_bans WHERE user_id = ?`)
-		.bind(userId)
-		.run()
-	return (result.meta.changes ?? 0) > 0
 }
 
 export async function getCommunityBan(

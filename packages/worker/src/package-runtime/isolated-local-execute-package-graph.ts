@@ -524,9 +524,7 @@ export function assertPackageGraphWithinServedLimit(
 }
 
 /** Caller-facing copy when one isolated graph build hits its limits. */
-export function packageGraphResourceLimitMessage(
-	imports: ReadonlyArray<string>,
-) {
+function packageGraphResourceLimitMessage(imports: ReadonlyArray<string>) {
 	const packageNames = packageNamesForImports(imports)
 	return (
 		`Building the local execute package graph for ${packageNames.join(', ')} ` +

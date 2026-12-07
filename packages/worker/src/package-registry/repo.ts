@@ -843,18 +843,6 @@ export async function listSavedPackagesByIds(
 	})
 }
 
-/**
- * Live saved packages by id in whichever orgs own them, one query per chunk.
- * Same rule as {@link getSavedPackageByIdInAnyOrg}: only for facts that belong
- * to the package itself, never for access decisions.
- */
-export async function listSavedPackagesByIdsInAnyOrg(
-	db: D1Database,
-	packageIds: Iterable<string>,
-): Promise<Array<SavedPackageRecord>> {
-	return await listLiveSavedPackagesByIds(db, { ownerId: null, packageIds })
-}
-
 async function listLiveSavedPackagesByIds(
 	db: D1Database,
 	input: { ownerId: string | null; packageIds: Iterable<string> },

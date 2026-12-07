@@ -23,7 +23,7 @@ import {
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
 
-export const packageCheckMaxFiles = 2_000
+const packageCheckMaxFiles = 2_000
 
 export {
 	createPackageCheckUploadId,
@@ -33,7 +33,7 @@ export {
 } from './package-run-staging-keys.ts'
 
 /** A tree the author must fix before any check can run. */
-export class PackageCheckUploadError extends Error {
+class PackageCheckUploadError extends Error {
 	constructor(message: string) {
 		super(message)
 		this.name = 'PackageCheckUploadError'

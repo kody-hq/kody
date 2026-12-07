@@ -16,7 +16,7 @@ import type {
 	PackageCodemodTransformResult,
 } from '../types.ts'
 
-export const sealCredentialStampsCodemodId = '0014-seal-credential-stamps'
+const sealCredentialStampsCodemodId = '0014-seal-credential-stamps'
 
 const packageManifestPath = 'package.json'
 

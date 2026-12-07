@@ -49,7 +49,7 @@ function isCloneOrSourceRecoveryMessage(message: string) {
  * A clone failure or a source-recovery wrap can embed that same "Could not
  * find" text. Those stay clone or backup failures.
  */
-export function isUnknownRequestedCommitCheckoutError(error: unknown) {
+function isUnknownRequestedCommitCheckoutError(error: unknown) {
 	const chain = getErrorCauseChain(error)
 	if (
 		chain.some(

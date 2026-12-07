@@ -46,7 +46,7 @@ export const packageAppUsageBreakerCooldownMs = 10_000
 const breakerEntryTtlSeconds = 24 * 60 * 60
 const isolateStateTtlMs = 5_000
 export const asyncCheckIntervalMs = 5_000
-export const defaultPackageAppUsageBreakerLimitPercent = 100
+const defaultPackageAppUsageBreakerLimitPercent = 100
 // Per-isolate maps are keyed by visitor, so cap them; clearing only costs a
 // re-read of the deny entry and one extra async check.
 const maxIsolateScopes = 10_000

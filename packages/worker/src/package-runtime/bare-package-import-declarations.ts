@@ -48,7 +48,7 @@ export type UndeclaredBarePackageImport = {
  * or vendored at node_modules/<name>/package.json. devDependencies do not
  * count — createWorker only installs dependencies.
  */
-export function isBarePackageResolvableFromPackageSource(input: {
+function isBarePackageResolvableFromPackageSource(input: {
 	packageName: string
 	declaredDependencies: ReadonlyArray<string>
 	sourceFiles: Record<string, string>
@@ -65,7 +65,7 @@ export function isBarePackageResolvableFromPackageSource(input: {
 	)
 }
 
-export function parseDeclaredNpmDependencyNames(
+function parseDeclaredNpmDependencyNames(
 	packageJsonContent: string | null | undefined,
 ) {
 	if (!packageJsonContent) return [] as Array<string>
@@ -97,7 +97,7 @@ function formatQuotedList(values: ReadonlyArray<string>) {
  * the unscoped root (`fs` covers `fs/promises`). This is a host runtime
  * affordance, not a framework special case.
  */
-export const nodeBuiltinPackageNames = new Set([
+const nodeBuiltinPackageNames = new Set([
 	'_http_agent',
 	'_http_client',
 	'_http_common',
@@ -410,7 +410,7 @@ export async function collectUndeclaredBarePackageImports(input: {
 	}
 }
 
-export function formatUndeclaredBarePackageImportsMessage(
+function formatUndeclaredBarePackageImportsMessage(
 	undeclared: ReadonlyArray<UndeclaredBarePackageImport>,
 ) {
 	const details = undeclared.map(
@@ -481,9 +481,7 @@ export async function validateBarePackageImportDeclarations(input: {
  * package imports (createWorker marked them external because install/resolution
  * did not inline them).
  */
-export function listUnresolvedBarePackageNames(
-	specifiers: ReadonlyArray<string>,
-) {
+function listUnresolvedBarePackageNames(specifiers: ReadonlyArray<string>) {
 	return [
 		...new Set(
 			specifiers

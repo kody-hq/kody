@@ -44,7 +44,7 @@ export type PackageAppHostMigrationNoticeKind =
 	(typeof packageAppHostMigrationNoticeKinds)[number]
 
 /** Why an app is in the email. `outside` alone does not select a recipient. */
-export type PackageAppHostMigrationNoticeCategory =
+type PackageAppHostMigrationNoticeCategory =
 	| 'browserData'
 	| 'addressCode'
 	| 'outsideRequests'
@@ -77,7 +77,7 @@ const outsideDescriptions: Partial<
 	'webhook receiver': 'a webhook receiver',
 }
 
-export type PackageAppHostMigrationNoticeApp = {
+type PackageAppHostMigrationNoticeApp = {
 	packageId: string
 	name: string
 	oldUrl: string
@@ -89,7 +89,7 @@ export type PackageAppHostMigrationNoticeApp = {
 
 type CategoryCount = { owners: number; apps: number }
 
-export type PackageAppHostMigrationNoticeTotals = {
+type PackageAppHostMigrationNoticeTotals = {
 	/**
 	 * Owners that get the email, and every affected app of theirs: the same
 	 * apps each owner's `apps` array holds, so the two always add up. That
@@ -103,7 +103,7 @@ export type PackageAppHostMigrationNoticeTotals = {
 	appsWithoutNewHost: number
 }
 
-export type PackageAppHostMigrationNoticeOwner = {
+type PackageAppHostMigrationNoticeOwner = {
 	ownerId: string
 	status: PackageOwnerNoticeStatus
 	recipientCount: number
@@ -317,7 +317,7 @@ function fillPrompt(input: {
 		.replaceAll('{cutover date}', input.cutoverDate)
 }
 
-export function buildPackageAppHostMigrationNoticeEmail(input: {
+function buildPackageAppHostMigrationNoticeEmail(input: {
 	appBaseUrl: string
 	kind: PackageAppHostMigrationNoticeKind
 	recipientName: string

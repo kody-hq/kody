@@ -14,7 +14,7 @@ import type {
 } from '../types.ts'
 import { scanModuleCredentialReferences } from './0010-detect-legacy-credential-patterns.ts'
 
-export const detectPackageAppVisitorAuthorityCodemodId =
+const detectPackageAppVisitorAuthorityCodemodId =
 	'0017-detect-package-app-visitor-authority'
 
 export const packageAppVisitorAuthorityPatterns = [
@@ -46,17 +46,6 @@ export const packageAppVisitorAuthorityPatternMessages: Record<
 		'visitor credential: the app uses credentials and declares no kody.app.visitorNeeds. Signed-in visitors get the publisher’s credentials; declare a kody.app.visitorNeeds entry and open it with credential.visitor(need) to keep using their own.',
 	'identity email':
 		'identity email: the app reads the visitor’s email from metaGetCurrentUser. Email needs the visitor’s email consent in Sign in with Kody.',
-}
-
-export function packageAppVisitorAuthorityPatternFromMessage(
-	message: string,
-): PackageAppVisitorAuthorityPattern | null {
-	for (const pattern of packageAppVisitorAuthorityPatterns) {
-		if (packageAppVisitorAuthorityPatternMessages[pattern] === message) {
-			return pattern
-		}
-	}
-	return null
 }
 
 const packageManifestPath = 'package.json'

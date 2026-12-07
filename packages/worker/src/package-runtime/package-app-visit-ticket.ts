@@ -62,7 +62,7 @@ export const packageAppVisitTicketTtlMs = 60_000
  * isolate can still accept the ticket past the 60s cap (streamed bodies,
  * waitUntil, outbound fetch). Forgotten if `endPackageAppVisit` never runs.
  */
-export const packageAppVisitLiveHoldMs = 5 * 60_000
+const packageAppVisitLiveHoldMs = 5 * 60_000
 export const packageAppVisitTicketPrefix = 'kvt1.'
 export const packageAppAnonymousVisitTicketPrefix = 'kva1.'
 
@@ -119,7 +119,7 @@ export type PackageAppVisitClaims = {
 }
 
 /** A verified anonymous ticket: one request's binding, and nobody. */
-export type PackageAppAnonymousVisitClaims = {
+type PackageAppAnonymousVisitClaims = {
 	visitor: null
 	executorOnly?: undefined
 	audience: PackageAppVisitAudience
@@ -426,7 +426,7 @@ function audienceMatches(
 }
 
 /** Mark a visit nonce live for this request. Mint already does this. */
-export function beginPackageAppVisit(nonce: string, now = Date.now()) {
+function beginPackageAppVisit(nonce: string, now = Date.now()) {
 	pruneNonceMaps(now)
 	liveNonces.set(nonce, now + packageAppVisitLiveHoldMs)
 }

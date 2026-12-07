@@ -119,7 +119,6 @@ import {
 	setCommunityListingStatus,
 	updateCommunityListing,
 	upsertCommunityRating,
-	deleteCommunityBan,
 } from './repo.ts'
 import {
 	readPackageManifestVersion,
@@ -172,9 +171,9 @@ const communityActivityMaxPageSize = 100
 // results. Exact term hits score 1; a term of at least
 // `COMMUNITY_SEARCH_PARTIAL_TERM_MIN_LENGTH` characters inside a longer word
 // (for example "slac" in "slack") scores 0.5. Relevance is the mean term score.
-export const COMMUNITY_SEARCH_MIN_RELEVANCE = 0.2
+const COMMUNITY_SEARCH_MIN_RELEVANCE = 0.2
 
-export const COMMUNITY_SEARCH_PARTIAL_TERM_MIN_LENGTH = 3
+const COMMUNITY_SEARCH_PARTIAL_TERM_MIN_LENGTH = 3
 
 // Community search/browse never scores more than this many listings in
 // memory; candidates are pre-filtered (including stored category) and
@@ -183,14 +182,14 @@ export const COMMUNITY_SEARCH_PARTIAL_TERM_MIN_LENGTH = 3
 // window. Filtered browse ranks within the newest 500 of that
 // category. Revisit with a materialized score column if a single
 // category approaches this size.
-export const COMMUNITY_SEARCH_CANDIDATE_LIMIT = 500
+const COMMUNITY_SEARCH_CANDIDATE_LIMIT = 500
 
 // The LIKE pre-filter is looser than the term scorer (a short term such as
 // "go" matches inside "going"), so a full candidate page can be rejected
 // entirely while an older listing holds the exact term. Search reads further
 // prefiltered pages until it has enough matches (every page when a
 // resultFilter applies), up to this many pages.
-export const COMMUNITY_SEARCH_MAX_CANDIDATE_PAGES = 4
+const COMMUNITY_SEARCH_MAX_CANDIDATE_PAGES = 4
 
 function normalizeCommunityActivityPage(value: number | undefined) {
 	if (value === undefined || !Number.isFinite(value)) return 1
@@ -252,7 +251,7 @@ async function deleteCommunityIconAssetsBestEffort(input: {
 	}
 }
 
-export function scoreCommunityListingSearch(input: {
+function scoreCommunityListingSearch(input: {
 	query: string
 	document: string
 }): number {
@@ -276,17 +275,7 @@ export function scoreCommunityListingSearch(input: {
 	return total / queryTerms.size
 }
 
-export function isCommunityListingSearchMatch(input: {
-	query: string
-	document: string
-}): boolean {
-	if (!input.query.trim()) return true
-	return scoreCommunityListingSearch(input) >= COMMUNITY_SEARCH_MIN_RELEVANCE
-}
-
-export function buildCommunityListingSearchDocument(
-	listing: CommunityListingRecord,
-) {
+function buildCommunityListingSearchDocument(listing: CommunityListingRecord) {
 	const readmeSnippet = listing.readmeContent
 		? listing.readmeContent.slice(0, 1_000)
 		: ''
@@ -302,7 +291,7 @@ export function buildCommunityListingSearchDocument(
 		.join('\n')
 }
 
-export function computeCommunityBayesianScore(input: {
+function computeCommunityBayesianScore(input: {
 	averageStars: number | null
 	ratingCount: number
 }): number {
@@ -314,7 +303,7 @@ export function computeCommunityBayesianScore(input: {
 	)
 }
 
-export function compareCommunityListingsByBayesianAndPublishedAt(
+function compareCommunityListingsByBayesianAndPublishedAt(
 	left: CommunityListingWithAggregates,
 	right: CommunityListingWithAggregates,
 ): number {
@@ -330,7 +319,7 @@ export function compareCommunityListingsByBayesianAndPublishedAt(
 	return right.publishedAt.localeCompare(left.publishedAt)
 }
 
-export function compareCommunityListingsForSort(
+function compareCommunityListingsForSort(
 	left: CommunityListingWithAggregates,
 	right: CommunityListingWithAggregates,
 	sort: CommunityListingSort,
@@ -466,7 +455,7 @@ async function attachListingAggregates(
 	}
 }
 
-export async function attachListingAggregatesBatch(
+async function attachListingAggregatesBatch(
 	db: D1Database,
 	listings: Array<CommunityListingRecord>,
 ): Promise<Array<CommunityListingWithAggregates>> {
@@ -2962,14 +2951,4 @@ export async function banCommunityUser(input: {
 		banned_by_user_id: input.adminUserId,
 		reason: trimmedReason,
 	})
-}
-
-export async function unbanCommunityUser(input: {
-	env: Env
-	userId: OwnerId
-}): Promise<void> {
-	const removed = await deleteCommunityBan(input.env.APP_DB, input.userId)
-	if (!removed) {
-		throw new Error(`Community ban for user "${input.userId}" was not found.`)
-	}
 }

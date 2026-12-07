@@ -27,8 +27,6 @@ import {
 import { preparePublishBuildSourceTree } from './source-tree.ts'
 import { publishBuilderVersion } from './types.ts'
 
-export { publishBuilderVersion, sha256Hex, workerLoaderModuleBytes }
-
 const offWorkerRegistryMessage =
 	'The publish builder tried to read the Kody registry, which builds made outside Kody cloud never do. Update the Kody CLI and try again.'
 

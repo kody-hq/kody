@@ -1,6 +1,6 @@
 import { DurableObject } from 'cloudflare:workers'
 
-export const packageAppRateLimitBounds = {
+const packageAppRateLimitBounds = {
 	limitMin: 1,
 	limitMax: 1_000_000,
 	windowSecondsMin: 1,

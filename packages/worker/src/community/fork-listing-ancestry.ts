@@ -28,7 +28,7 @@ const listingPinAncestryCache = new PromiseLruCache<boolean | null>({
 })
 const storedAncestryTtlMs = 30 * 24 * 60 * 60 * 1000
 
-export function buildForkAncestryCacheKey(input: {
+function buildForkAncestryCacheKey(input: {
 	ancestor: string
 	descendant: string
 }) {

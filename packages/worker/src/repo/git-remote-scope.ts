@@ -23,7 +23,7 @@ export function isGitReceivePackUrl(url: string): boolean {
 	)
 }
 
-export function readOnlyGitRemotePushRejectedError(options?: {
+function readOnlyGitRemotePushRejectedError(options?: {
 	cause?: unknown
 }): Error {
 	return new Error(gitRemoteReadOnlyPushRejectedMessage, options)

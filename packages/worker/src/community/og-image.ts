@@ -204,9 +204,7 @@ function createPackageIdentityRow(input: CommunityOgImageInput): SatoriElement {
 	}
 }
 
-export function createCommunityOgMarkup(
-	input: CommunityOgImageInput,
-): SatoriElement {
+function createCommunityOgMarkup(input: CommunityOgImageInput): SatoriElement {
 	const palette = getOgPalette(input.theme)
 	const description = truncateOgText(input.description, DESCRIPTION_MAX_LENGTH)
 	const starRow = createStarRow(input)

@@ -34,7 +34,7 @@ const scopedTopicPattern = /^@([a-z0-9][a-z0-9._-]*)\/(.+)$/
  * topic keeps its body and takes the fork's scope. Reject a rename that
  * makes two distinct declarations share a topic.
  */
-export function planForkedEmittedTopics(input: {
+function planForkedEmittedTopics(input: {
 	topics: Array<string>
 	originName: string | null
 	targetName: string

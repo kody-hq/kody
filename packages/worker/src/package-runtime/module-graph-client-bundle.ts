@@ -209,7 +209,7 @@ type EsbuildPluginBuild = {
  * inline it. This plugin applies the same rule as `isDeclaredClientExternal`,
  * so what stays external is exactly what the import map is expected to map.
  */
-export function createClientExternalsPlugin(externals: ReadonlyArray<string>) {
+function createClientExternalsPlugin(externals: ReadonlyArray<string>) {
 	return {
 		name: 'kody-package-app-client-externals',
 		setup(build: EsbuildPluginBuild) {

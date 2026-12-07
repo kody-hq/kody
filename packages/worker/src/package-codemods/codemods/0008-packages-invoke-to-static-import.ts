@@ -14,7 +14,7 @@ import type {
 } from '../types.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
-export const packagesInvokeToStaticImportCodemodId =
+const packagesInvokeToStaticImportCodemodId =
 	'0008-packages-invoke-to-static-import'
 
 const rewriteMessage =

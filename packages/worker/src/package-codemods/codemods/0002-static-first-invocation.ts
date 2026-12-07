@@ -12,7 +12,7 @@ import type {
 import { invokeObjectToSpecifierCodemod } from './0006-invoke-object-to-specifier.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
-export const staticFirstInvocationCodemodId = '0002-static-first-invocation'
+const staticFirstInvocationCodemodId = '0002-static-first-invocation'
 
 const invokeCheckedDetectMessage =
 	'Calls unsupported `packages.invokeChecked`; rewrites mechanically to scoped string-first `packages.invoke` when the target is safe to derive, otherwise flags the call for manual migration. A static `kody:@scope/pkg/export` import is preferable when the target package is known at write time.'

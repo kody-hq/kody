@@ -18,7 +18,7 @@ export const maxComputedPackageImportDepth = maxPackageRuntimeInvokeDepth
 export const computedPackageImportCallEntryPath =
 	'.__kody_virtual__/computed-import-call.js'
 
-export type ComputedPackageImportCallInput = {
+type ComputedPackageImportCallInput = {
 	specifier: string
 	params?: Record<string, unknown>
 }

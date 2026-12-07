@@ -37,15 +37,10 @@ import {
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
 
-export {
-	durablePackageCheckWorkflowCode,
-	packageCheckWorkflowName,
-} from './package-check-run.constants.ts'
-
 type CheckResult = RepoCheckRunResult['results'][number]
 
 /** The full check answer, stored in R2 under the run id. */
-export type PackageCheckRunResult = {
+type PackageCheckRunResult = {
 	kind: 'packageCheck'
 	ok: boolean
 	package_name: string | null
