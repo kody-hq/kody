@@ -33,6 +33,9 @@ test('email Markdown produces styled HTML and a clean text alternative', () => {
 	expect(html).toContain('<p class="kody-text" style=')
 	expect(html).toContain('<strong>back</strong> and <em>stable</em>')
 	expect(html).toContain('href="https://status.example.com/?x=1&amp;y=2"')
+	expect(html).toContain(
+		'>Status</a> (<bdi dir="ltr">https://status.example.com/?x=1&amp;y=2</bdi>)',
+	)
 	expect(html).toMatch(/<code[^>]+>check<\/code>/)
 	expect(html).toMatch(/<ul[^>]*><li>First<\/li>\s*<li>Second<\/li><\/ul>/)
 	expect(html).toMatch(
@@ -55,17 +58,29 @@ test('email Markdown escapes raw HTML and discards unsafe link destinations', ()
 			'',
 			'Raw <img src=x onerror=alert(1)>.',
 			'',
+			'![alt <tag>](https://images.example.com/tracker)',
+			'',
 			'[Script](javascript:alert(1)) [Data](data:text/html,test) [HTTP](http://example.com/) [Credentials](https://user:pass@example.com/) [Empty credentials](https://@example.com/) [Relative](/health) [Valid](https://example.com/)',
 		].join('\n'),
 	)
 
 	expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;')
 	expect(html).toContain('&lt;img src=x onerror=alert(1)&gt;')
+	expect(html).toContain('alt &lt;tag&gt;')
+	expect(html).not.toContain('images.example.com')
 	expect(html).not.toMatch(/<(script|img)\b/)
 	expect(html.match(/href="[^"]+"/g)).toEqual(['href="https://example.com/"'])
 	expect(text).toContain(
 		'Script Data HTTP Credentials Empty credentials Relative Valid (https://example.com/)',
 	)
+})
+
+test('email Markdown does not repeat a URL that is already the link label', () => {
+	const url = 'https://example.com/'
+	const { html, text } = renderEmailMarkdown(`[${url}](${url})`)
+
+	expect(html).toContain(`>${url}</a></p>`)
+	expect(text).toBe(url)
 })
 
 test('email Markdown preserves completed, incomplete, and ordinary list items', () => {

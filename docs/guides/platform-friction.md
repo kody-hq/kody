@@ -79,6 +79,10 @@ the goal, non-secret input, minimum reproduction, expected versus actual
 behavior, exact error excerpt, frequency, impact, and workaround cost. For
 suggestions lead with the problem; label suspected causes as guesses.
 
+Details should use Markdown: bold labels for sections, numbered steps to
+reproduce, inline code for names and IDs, and block quotes for verbatim errors.
+Avoid raw HTML, images, and link syntax. Write URLs as plain text.
+
 ## Suggested phrasing
 
 > May I submit this exact summary and details? Kody may send them with your

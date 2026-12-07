@@ -2,6 +2,7 @@
 import { Button } from '../components/button.tsx'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
 import { css } from '@emotion/react'
+import { renderEmailMarkdown } from '@kody-internal/shared/email/markdown.ts'
 import { useRouter } from '@tanstack/react-router'
 import { formatTimestamp } from '../components/local-timestamp.tsx'
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
@@ -52,6 +53,13 @@ const untrustedTextCss = css({
 	whiteSpace: 'pre-wrap',
 	overflowWrap: 'anywhere',
 	fontFamily: 'inherit',
+})
+const feedbackMarkdownCss = css({
+	minWidth: 0,
+	overflowWrap: 'anywhere',
+	'& .kody-text': { color: `${colors.text} !important` },
+	'& .kody-link': { color: `${colors.primaryText} !important` },
+	'& > :last-child': { marginBottom: '0 !important' },
 })
 function readFilterState(href: string): FeedbackFilterState {
 	const url = new URL(href, 'http://localhost')
@@ -376,9 +384,14 @@ export function AdminPlatformFeedbackPage({
 								</section>
 								<section css={cardCss}>
 									<strong>Details (untrusted)</strong>
-									<pre css={untrustedTextCss}>
-										{selectedFeedback.details_untrusted}
-									</pre>
+									<div
+										css={feedbackMarkdownCss}
+										dangerouslySetInnerHTML={{
+											__html: renderEmailMarkdown(
+												selectedFeedback.details_untrusted,
+											).html,
+										}}
+									/>
 								</section>
 								<section css={cardCss}>
 									<strong>Admin note</strong>
