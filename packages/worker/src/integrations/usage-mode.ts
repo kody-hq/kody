@@ -2,7 +2,7 @@ export const integrationUsageModeValues = ['any', 'packages'] as const
 
 export type IntegrationUsageMode = (typeof integrationUsageModeValues)[number]
 
-export function isIntegrationUsageMode(
+function isIntegrationUsageMode(
 	value: string | null | undefined,
 ): value is IntegrationUsageMode {
 	return value === 'any' || value === 'packages'

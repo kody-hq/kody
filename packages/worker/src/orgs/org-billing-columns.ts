@@ -24,25 +24,6 @@ export function prepareOrgBillingUpdate(
 		.bind(...values, orgId, ...orgWhereValues)
 }
 
-/** Personal org id equals the owner's stable user id. */
-export function preparePersonalOrgBillingUpdate(
-	db: D1Database,
-	stableUserId: string,
-	setClause: string,
-	values: ReadonlyArray<unknown>,
-	orgWhereSuffix = '',
-	orgWhereValues: ReadonlyArray<unknown> = [],
-) {
-	return prepareOrgBillingUpdate(
-		db,
-		stableUserId,
-		setClause,
-		values,
-		orgWhereSuffix,
-		orgWhereValues,
-	)
-}
-
 /** Billing write on one org row. */
 export async function updateOrgBillingColumns(input: {
 	db: D1Database

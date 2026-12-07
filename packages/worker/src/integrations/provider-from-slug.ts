@@ -9,7 +9,7 @@ const knownProviderMarksByLength = Object.keys(defaultProviderMarkAliases).sort(
 	(left, right) => right.length - left.length || left.localeCompare(right),
 )
 
-export function isKnownProviderMark(slug: string): boolean {
+function isKnownProviderMark(slug: string): boolean {
 	return knownProviderMarks.has(slug)
 }
 

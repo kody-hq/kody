@@ -25,7 +25,7 @@ const resourceTypesThatStay = new Set([
 	'machine_capability',
 ])
 
-export type OrgTransferOrphanCleanup =
+type OrgTransferOrphanCleanup =
 	/** Normal per-row soft delete (sets deleted_at). */
 	| 'soft-delete'
 	/** Hard delete of a row with no soft-delete column and no side storage. */
@@ -49,7 +49,7 @@ export type OrgTransferOrphan = {
 
 export type OrgTransferMovedTable = OrgTransferOwnerTable | 'secret_entries'
 
-export type OrgTransferStorageCopy = {
+type OrgTransferStorageCopy = {
 	storageId: string
 	kind: 'package' | 'job'
 }

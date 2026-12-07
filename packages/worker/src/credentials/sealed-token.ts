@@ -31,7 +31,7 @@ import { credentialHostsAllow } from '#worker/credentials/credential-request.ts'
 import { type SecretScope, secretScopeValues } from '#mcp/secrets/types.ts'
 import type { StorageContext } from '#mcp/storage.ts'
 
-export const sealedTokenNamePrefix = 'kody-sealed.'
+const sealedTokenNamePrefix = 'kody-sealed.'
 /** A `domains` entry that lets a sealed token fill on any host. */
 export const anySealedTokenDomain = '*'
 /** Day `secretJwtSign` starts requiring an https `aud` or `send_to_host`. */
@@ -47,11 +47,7 @@ export const jwtSignSendToHostRequiredAt = Date.parse(
 export function jwtSignMayFillAnyHost(now = Date.now()) {
 	return now < jwtSignSendToHostRequiredAt
 }
-export const sealedTokenFields = [
-	'access_token',
-	'refresh_token',
-	'id_token',
-] as const
+const sealedTokenFields = ['access_token', 'refresh_token', 'id_token'] as const
 const maxLifetimeMs = 60 * 60 * 1000
 const keyInfo = new TextEncoder().encode('kody/sealed-token/v1')
 

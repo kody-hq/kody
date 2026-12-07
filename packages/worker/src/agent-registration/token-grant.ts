@@ -21,7 +21,7 @@ import {
 	restoreClaimedAgentRegistration,
 } from './store.ts'
 
-export const agentRegistrationTokenName = 'kody-agent'
+const agentRegistrationTokenName = 'kody-agent'
 
 /**
  * `POST /oauth/token` with `grant_type=urn:workos:agent-auth:grant-type:claim`

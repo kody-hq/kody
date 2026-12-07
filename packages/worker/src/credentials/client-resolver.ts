@@ -66,7 +66,7 @@ import {
 } from './stored-credential.ts'
 
 /** The inject shape with no value: `header Authorization Bearer`. */
-export function describeInjectShape(inject: CredentialInject) {
+function describeInjectShape(inject: CredentialInject) {
 	switch (inject.kind) {
 		case 'header': {
 			const scheme = inject.format.replace('{value}', '').trim()
@@ -91,7 +91,7 @@ export function describeInjectShape(inject: CredentialInject) {
 	}
 }
 
-export function placeByInject(
+function placeByInject(
 	inject: Exclude<CredentialInject, { kind: 'body' | 'path' | 'composition' }>,
 	value: string,
 ): ResolvedClientPlacement {

@@ -61,8 +61,7 @@ export const orgTransferBucketEntryTables = {
 	secret_entries: 'secret_buckets',
 } as const
 
-export type OrgTransferBucketEntryTable =
-	keyof typeof orgTransferBucketEntryTables
+type OrgTransferBucketEntryTable = keyof typeof orgTransferBucketEntryTables
 
 export type OrgTransferTableRows = Record<
 	OrgTransferOwnerTable | OrgTransferBucketEntryTable,
@@ -183,7 +182,7 @@ async function readBucketEntryRows(input: {
 	return results ?? []
 }
 
-export async function readOrgTransferTableRows(
+async function readOrgTransferTableRows(
 	db: D1Database,
 	ownerId: string,
 ): Promise<OrgTransferTableRows> {

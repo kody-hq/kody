@@ -7,20 +7,20 @@ import {
 
 export const userCreatedTopic = 'user.created'
 export const userDeletedTopic = 'user.deleted'
-export const userGuestClaimedTopic = 'user.guest_claimed'
+const userGuestClaimedTopic = 'user.guest_claimed'
 
-export const userLifecycleEventTopics = [
+const userLifecycleEventTopics = [
 	userCreatedTopic,
 	userDeletedTopic,
 	userGuestClaimedTopic,
 ] as const
 
-export type UserCreatedTopic = typeof userCreatedTopic
-export type UserDeletedTopic = typeof userDeletedTopic
-export type UserGuestClaimedTopic = typeof userGuestClaimedTopic
+type UserCreatedTopic = typeof userCreatedTopic
+type UserDeletedTopic = typeof userDeletedTopic
+type UserGuestClaimedTopic = typeof userGuestClaimedTopic
 export type UserLifecycleEventTopic = (typeof userLifecycleEventTopics)[number]
 
-export const userCreatedSources = ['signup', 'oauth', 'admin', 'guest'] as const
+const userCreatedSources = ['signup', 'oauth', 'admin', 'guest'] as const
 export type UserCreatedSource = (typeof userCreatedSources)[number]
 
 export type UserLifecycleIdentity = {
@@ -29,7 +29,7 @@ export type UserLifecycleIdentity = {
 	email: string
 }
 
-export type UserCreatedAttribution = {
+type UserCreatedAttribution = {
 	utm_source: string | null
 	utm_medium: string | null
 	utm_campaign: string | null
@@ -162,7 +162,7 @@ const sqliteUtcTimestampPattern =
  * in UTC with no zone, so they are treated as UTC. Values that cannot be
  * parsed are passed through unchanged rather than dropping the event.
  */
-export function toUserLifecycleIsoTimestamp(value: string) {
+function toUserLifecycleIsoTimestamp(value: string) {
 	const trimmed = value.trim()
 	const sqliteMatch = sqliteUtcTimestampPattern.exec(trimmed)
 	const candidate = sqliteMatch

@@ -50,7 +50,7 @@ const shapesPerPackageMax = 8
  * - `bound_in_place`: only single-package bundles have such reads.
  * - `no_global_reads`: no bundle has such a read.
  */
-export type ListedPackageFetchBindingOutcome =
+type ListedPackageFetchBindingOutcome =
 	| 'unbound_reads'
 	| 'needs_install_to_rebuild'
 	| 'not_parsed'
@@ -61,7 +61,7 @@ export type ListedPackageFetchBindingOutcome =
 	| 'no_stored_bundles'
 	| 'failed'
 
-export type ListedPackageFetchBindingPackage = {
+type ListedPackageFetchBindingPackage = {
 	packageId: string
 	outcome: ListedPackageFetchBindingOutcome
 	bundles: number

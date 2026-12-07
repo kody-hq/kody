@@ -3,11 +3,7 @@ import type { UserLifecycleIdentity } from './user-lifecycle-subscription-event.
 export const userEmailVerificationStalledTopic =
 	'user.email_verification.stalled'
 
-export const userEmailVerificationStalledEventTopics = [
-	userEmailVerificationStalledTopic,
-] as const
-
-export type UserEmailVerificationStalledTopic =
+type UserEmailVerificationStalledTopic =
 	typeof userEmailVerificationStalledTopic
 
 export type UserEmailVerificationStalledEvent = {
@@ -18,14 +14,6 @@ export type UserEmailVerificationStalledEvent = {
 	stall_after_minutes: number
 	admin_user_url: string
 	occurred_at: string
-}
-
-export function isUserEmailVerificationStalledEventTopic(
-	value: string,
-): value is UserEmailVerificationStalledTopic {
-	return (
-		userEmailVerificationStalledEventTopics as ReadonlyArray<string>
-	).includes(value)
 }
 
 export function buildUserEmailVerificationStalledEvent(input: {

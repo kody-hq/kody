@@ -14,13 +14,13 @@ import { waitUntil } from 'cloudflare:workers'
  */
 export type UnboundUseSurface = 'hosted' | 'app'
 /** The shared channel the call arrived on. */
-export type UnboundUsePattern = 'shared_fetch' | 'shared_capability'
+type UnboundUsePattern = 'shared_fetch' | 'shared_capability'
 /**
  * `listed_package_unbound`: a package on the credential's list is part of the
  * run, so the call may be that package's own code reaching the network
  * through a channel the bundler could not bind (usually an older bundle).
  */
-export type UnboundUseKind =
+type UnboundUseKind =
 	| 'ad_hoc'
 	| 'run_package_unbound'
 	| 'listed_package_unbound'
@@ -39,7 +39,7 @@ export type UnboundUseRefusal = {
 	listedPackageIdInRun?: string | null
 }
 
-export const unboundUseRefusalFlushDelayMs = 1_000
+const unboundUseRefusalFlushDelayMs = 1_000
 
 type PendingRefusal = {
 	day: string

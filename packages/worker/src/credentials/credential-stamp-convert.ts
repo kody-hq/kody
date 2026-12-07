@@ -54,13 +54,12 @@ export const credentialStampConvertMessages = {
  * Bare package names the migration may auto-declare. Versions match the
  * platform packages workers already install for package apps.
  */
-export const credentialStampConvertAllowedBareDeps: Readonly<
-	Record<string, string>
-> = {
-	remix: '3.0.0',
-}
+const credentialStampConvertAllowedBareDeps: Readonly<Record<string, string>> =
+	{
+		remix: '3.0.0',
+	}
 
-export type CredentialStampConvertFinding = {
+type CredentialStampConvertFinding = {
 	path: string | null
 	message: string
 }

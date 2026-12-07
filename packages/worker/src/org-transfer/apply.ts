@@ -192,7 +192,7 @@ export type OrgTransferScope = {
 	}
 }
 
-export type OrgTransferOutcome = 'planned' | 'refused' | 'failed' | 'applied'
+type OrgTransferOutcome = 'planned' | 'refused' | 'failed' | 'applied'
 
 /** Apply's pre-commit steps, in order. */
 export const orgTransferSteps = [
@@ -205,7 +205,7 @@ export const orgTransferSteps = [
 	'commit',
 ] as const
 
-export type OrgTransferStep = (typeof orgTransferSteps)[number]
+type OrgTransferStep = (typeof orgTransferSteps)[number]
 
 /**
  * A failure before the batch committed: nothing moved. `failed_undo` lists
@@ -214,7 +214,7 @@ export type OrgTransferStep = (typeof orgTransferSteps)[number]
  * came before the backup step; when the backup step itself failed, the
  * object may or may not exist.
  */
-export type OrgTransferFailure = {
+type OrgTransferFailure = {
 	committed: false
 	failed_step: OrgTransferStep
 	failed_undo?: Array<string>
@@ -239,7 +239,7 @@ export type OrgTransferResult = {
 	mcpConnections: Array<OrgTransferMcpConnection>
 }
 
-export class OrgTransferRefusedError extends Error {
+class OrgTransferRefusedError extends Error {
 	override readonly name = 'OrgTransferRefusedError'
 }
 

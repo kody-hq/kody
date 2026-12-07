@@ -158,7 +158,7 @@ type ManifestInventoryCounts = {
 	r2Objects: number
 }
 
-export type AccountExportManifestSection = {
+type AccountExportManifestSection = {
 	count: number
 	warnings: Array<string>
 	redactedColumns?: Array<string>
@@ -242,7 +242,7 @@ export type AccountExportD1Table = {
 	warnings: Array<string>
 }
 
-export type AccountExportArtifactRepo = {
+type AccountExportArtifactRepo = {
 	sourceId: string
 	entityKind: string
 	entityId: string

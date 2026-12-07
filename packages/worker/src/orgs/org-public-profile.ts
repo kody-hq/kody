@@ -20,7 +20,7 @@ export type TeamOrgProfileRow = {
 }
 
 /** Anything but an explicit `private` is public (same rule as the org avatar route). */
-export function orgProfileIsPublic(visibility: string | null | undefined) {
+function orgProfileIsPublic(visibility: string | null | undefined) {
 	return visibility !== 'private'
 }
 

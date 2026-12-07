@@ -54,9 +54,7 @@ const grandfatherLookbackDays = 90
 const analyticsIdPattern = /^[A-Za-z0-9_.:-]*$/
 
 /** The Analytics Engine SQL table `JWT_SIGN_ANY_HOST_EVENTS` writes to. */
-export function resolveJwtSignAnyHostDataset(env: {
-	SENTRY_ENVIRONMENT?: string
-}) {
+function resolveJwtSignAnyHostDataset(env: { SENTRY_ENVIRONMENT?: string }) {
 	return env.SENTRY_ENVIRONMENT === 'preview'
 		? 'kody_jwt_sign_any_host_events_preview'
 		: 'kody_jwt_sign_any_host_events'

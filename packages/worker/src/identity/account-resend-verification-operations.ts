@@ -24,7 +24,7 @@ import {
 	assertAccountWritableDb,
 } from '#worker/account/deletion-state.ts'
 
-export const resendVerificationRateLimitConfig = {
+const resendVerificationRateLimitConfig = {
 	maxRequests: 3,
 	windowSeconds: 15 * 60,
 }

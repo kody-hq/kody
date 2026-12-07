@@ -28,7 +28,7 @@ import { optionalOrgAuditWriter } from '#worker/orgs/org-audit.ts'
 import { wipePinnedConnectionsForMember } from '#worker/integrations/pinned-connections.ts'
 import { syncJobManagerAlarm } from '#worker/jobs/manager-client.ts'
 
-export type OffboardingJobDisposition = 'cancel' | 'delete' | 'keep_running'
+type OffboardingJobDisposition = 'cancel' | 'delete' | 'keep_running'
 
 export type OffboardingJobChoice = {
 	jobId: string

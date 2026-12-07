@@ -29,7 +29,7 @@ export function formatGuestTimeLeft(ms: number) {
 	return `${hours} hour${hours === 1 ? '' : 's'} ${minutes} minute${minutes === 1 ? '' : 's'}`
 }
 
-export const guestAgentGuidance =
+const guestAgentGuidance =
 	'This person is using a guest account. Show them the claim link once at the start, and again when 2 hours of full access are left (remind_now is true). ' +
 	`When they want to keep the account, offer to claim it for them with the ${guestClaimCapabilityName} capability.`
 

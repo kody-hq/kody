@@ -14,8 +14,6 @@ import {
 
 export type ApiTokenScope = OrgPermission
 
-export const isApiTokenScope = isOrgPermission
-
 export const apiTokenScopes: ReadonlyArray<ApiTokenScope> = orgPermissions
 
 const keyScopeDescriptions: Partial<Record<OrgPermission, string>> = {

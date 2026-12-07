@@ -70,7 +70,7 @@ export type DeviceConnectPollInput = {
 	authorizePersist?: (session: DevicePollSuccess['session']) => Promise<void>
 }
 
-export type DeviceConnectPollApproved = {
+type DeviceConnectPollApproved = {
 	ok: true
 	status: 'approved'
 	accessTokenSaved: true
