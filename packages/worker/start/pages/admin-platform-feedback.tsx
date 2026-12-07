@@ -107,6 +107,14 @@ function buildHrefWithUpdatedFilters(
 function feedbackTitle(feedback: AdminPlatformFeedbackListItem) {
 	return `${feedback.category}: ${feedback.summary_untrusted}`
 }
+function renderFeedbackDetailsMarkdown(details: string) {
+	try {
+		return renderEmailMarkdown(details).html
+	} catch {
+		return ''
+	}
+}
+
 export function AdminPlatformFeedbackPage({
 	payload: data,
 	currentHref,
@@ -121,6 +129,9 @@ export function AdminPlatformFeedbackPage({
 	const replaceLocation = (href: string) =>
 		void router.navigate({ href, replace: true, resetScroll: false })
 	const selectedFeedback = data.selectedFeedback
+	const detailsHtml = selectedFeedback
+		? renderFeedbackDetailsMarkdown(selectedFeedback.details_untrusted)
+		: ''
 	const selectedFeedbackId = readSelectedFeedbackId(currentHref)
 	const filters = readFilterState(currentHref)
 	const totalPages = data
@@ -384,14 +395,16 @@ export function AdminPlatformFeedbackPage({
 								</section>
 								<section css={cardCss}>
 									<strong>Details (untrusted)</strong>
-									<div
-										css={feedbackMarkdownCss}
-										dangerouslySetInnerHTML={{
-											__html: renderEmailMarkdown(
-												selectedFeedback.details_untrusted,
-											).html,
-										}}
-									/>
+									{detailsHtml ? (
+										<div
+											css={feedbackMarkdownCss}
+											dangerouslySetInnerHTML={{ __html: detailsHtml }}
+										/>
+									) : (
+										<pre css={untrustedTextCss}>
+											{selectedFeedback.details_untrusted}
+										</pre>
+									)}
 								</section>
 								<section css={cardCss}>
 									<strong>Admin note</strong>

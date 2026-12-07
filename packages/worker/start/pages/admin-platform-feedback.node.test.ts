@@ -14,7 +14,7 @@ import type {
 import { WorkspaceLayoutContext } from '../workspace-layout-context.ts'
 import { AdminPlatformFeedbackPage } from './admin-platform-feedback.tsx'
 
-test('admin feedback details render Markdown without trusting raw HTML or hiding link destinations', async () => {
+async function renderFeedback(details: string) {
 	const currentHref = '/admin/platform-feedback?feedbackId=feedback-1'
 	const feedback: AdminPlatformFeedbackListItem = {
 		id: 'feedback-1',
@@ -32,20 +32,7 @@ test('admin feedback details render Markdown without trusting raw HTML or hiding
 		feedback: [feedback],
 		selectedFeedback: {
 			...feedback,
-			details_untrusted: [
-				'**Reproduction**',
-				'',
-				'1. Run `submit`.',
-				'2. Read the error.',
-				'',
-				'> Request failed.',
-				'',
-				'[Reference](https://example.com/docs)',
-				'',
-				'<img src=x onerror=alert(1)>',
-				'',
-				'[Unsafe](javascript:alert(1))',
-			].join('\n'),
+			details_untrusted: details,
 			admin_note: null,
 			resolution_note: null,
 			resolution_pr_urls: [],
@@ -70,7 +57,26 @@ test('admin feedback details render Markdown without trusting raw HTML or hiding
 	})
 	await router.load()
 
-	const html = renderToStaticMarkup(createElement(RouterProvider, { router }))
+	return renderToStaticMarkup(createElement(RouterProvider, { router }))
+}
+
+test('admin feedback details render Markdown without trusting raw HTML or hiding link destinations', async () => {
+	const html = await renderFeedback(
+		[
+			'**Reproduction**',
+			'',
+			'1. Run `submit`.',
+			'2. Read the error.',
+			'',
+			'> Request failed.',
+			'',
+			'[Reference](https://example.com/docs)',
+			'',
+			'<img src=x onerror=alert(1)>',
+			'',
+			'[Unsafe](javascript:alert(1))',
+		].join('\n'),
+	)
 
 	expect(html).toContain('Details (untrusted)')
 	expect(html).toContain('<strong>Reproduction</strong>')
@@ -83,4 +89,12 @@ test('admin feedback details render Markdown without trusting raw HTML or hiding
 	expect(html).toContain('&lt;img src=x onerror=alert(1)&gt;')
 	expect(html).not.toContain('<img src=x')
 	expect(html).not.toContain('href="javascript:')
+})
+
+test('admin feedback shows the original plain text when Markdown renders nothing', async () => {
+	const html = await renderFeedback('[reference]: https://example.com/docs')
+
+	expect(html).toMatch(
+		/<pre[^>]*>\[reference\]: https:\/\/example\.com\/docs<\/pre>/,
+	)
 })
