@@ -42,10 +42,10 @@ These stay with the source org:
 - Codemod run history and live MCP sessions.
 - Session-scoped secret and value buckets.
 
-Packages are renamed to `@<target slug>/<kody id>` in the registry. Their
-sources still say the old scope, so run codemod
-[`0011-owner-scope-follows-registry`](./package-codemod-catalog.md#0011-owner-scope-follows-registry)
-after the transfer.
+Packages are renamed to `@<target slug>/<kody id>` in the registry. See
+[release and approval review](./package-transfer.md#release-and-approval-review)
+for how dry run stages the renamed source and reports which approvals carry or
+reset. A package that cannot be staged still moves and needs a source update.
 
 ## Dry-run
 
@@ -227,8 +227,10 @@ that server needs reconnecting.
 4. Check `leftovers` is empty and review `post_commit_warnings`.
 5. Send the owner the follow-ups: `mcp_connections` that need authorization and
    the changed webhook URLs.
-6. Run codemod `0011-owner-scope-follows-registry` dry-run, then apply, with
-   `userIds` set to the target org id.
+6. Check for parked source branches in the apply status. For packages the dry
+   run cannot stage, review the warnings and use the
+   [owner-scope codemod](./package-codemod-catalog.md#0011-owner-scope-follows-registry)
+   as needed with `userIds` set to the target org id.
 7. Spot-check that a moved package runs, its secrets resolve, and its storage
    reads back.
 
