@@ -18,7 +18,6 @@ const allowedSymbols = {
 		'credentials/credential-needs-approval.ts',
 		'repo/checks.ts',
 		'package-runtime/package-app-profile-publish.ts',
-		'package-transfer/review-staged-capabilities.ts',
 	],
 	computePublishedSourceCredentialNeedsForPublish: [
 		closure,
@@ -33,6 +32,14 @@ const allowedSymbols = {
 		'credentials/credential-need-enforcement.ts',
 	],
 	readPublishedCredentialNeeds: [artifacts, closure, backfill],
+	storePublishedCredentialNeeds: [
+		closure,
+		'package-runtime/package-credential-boundary.test-support.ts',
+		'repo/publish-work.ts',
+		'repo/source-sync.ts',
+		'package-transfer/stage-release.ts',
+	],
+	writePublishedCredentialNeeds: [artifacts, closure, backfill],
 	buildPublishedCredentialNeedsKvKey: [
 		artifacts,
 		'app/account-deletion.ts',
@@ -106,4 +113,8 @@ test('the boundary rejects a new compute caller and either raw artifact key', ()
 			boundaryViolations(file, `kv.get('${prefix}:v1:source:commit')`),
 		).toEqual([`${file}: raw published artifact key`])
 	}
+	const cutover = 'package-transfer/release-cutover.ts'
+	expect(
+		boundaryViolations(cutover, 'storePublishedCredentialNeeds({})'),
+	).toEqual([`${cutover}: storePublishedCredentialNeeds`])
 })

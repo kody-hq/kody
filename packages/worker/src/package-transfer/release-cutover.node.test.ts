@@ -1,6 +1,13 @@
 import { expect, test, vi } from 'vitest'
+import { loadPublishedCredentialNeeds } from '#worker/credentials/credential-needs-closure.ts'
 import { runOrgResourceTransfer } from '#worker/org-transfer/apply.ts'
+import {
+	buildPublishedCredentialNeedsKvKey,
+	writePublishedSourceSnapshot,
+} from '#worker/package-runtime/published-runtime-artifacts.ts'
 import { putStagedJson } from '#worker/repo/chunked-kv-staging.ts'
+import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
+import { type stagePackageTransferCommit } from '#worker/repo/published-source-sync.ts'
 import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
 import {
 	createEffects,
@@ -29,6 +36,7 @@ const git = vi.hoisted(() => ({
 	verify: vi.fn(),
 	reconcile: vi.fn(),
 	delete: vi.fn(),
+	stage: vi.fn<typeof stagePackageTransferCommit>(),
 }))
 const approvedCapabilities = [
 	{ kind: 'realtime', anonymousRealtime: 'receive' },
@@ -45,21 +53,30 @@ vi.mock('#worker/repo/published-source-sync.ts', () => ({
 	verifyStagedPackageTransferCommit: git.verify,
 	reconcileStagedPackageTransferBranch: git.reconcile,
 	deleteStagedPackageTransferRef: git.delete,
+	stagePackageTransferCommit: git.stage,
 }))
-vi.mock('./stage-release.ts', async (importOriginal) => ({
-	...(await importOriginal<typeof import('./stage-release.ts')>()),
-	stageRenamedTransferRelease: async ({ packageId }: { packageId: string }) =>
-		packageId === pkgA ? { stage } : { failure: 'no_published_source' },
-}))
-vi.mock('./review-staged-capabilities.ts', () => ({
-	reviewStagedTransferCapabilities: async () => ({
-		capabilitySet: {
-			fingerprint: 'approved-capabilities',
-			entries: approvedCapabilities,
-		},
-		dependencySnapshot: { root: { kodyId: 'alpha' } },
+vi.mock('#worker/repo/isolated-artifact-rebuild.ts', () => ({
+	isolatedArtifactRebuildStagingTtlSeconds: 600,
+	createIsolatedArtifactRebuildRunner: () => ({
+		stage: async () => 'test-staging-key',
+		discard: async () => {},
 	}),
 }))
+vi.mock('#worker/repo/package-check-artifact-build.ts', () => ({
+	runPackageCheckArtifactBuild: async () => ({ ok: true }),
+}))
+vi.mock(
+	'#worker/package-capabilities/compute-package-capability-set.ts',
+	() => ({
+		computePackageCapabilitySet: async () => ({
+			capabilitySet: {
+				fingerprint: 'approved-capabilities',
+				entries: approvedCapabilities,
+			},
+			dependencySnapshot: { root: { kodyId: 'alpha' } },
+		}),
+	}),
+)
 
 let stage: TransferStage
 
@@ -120,43 +137,66 @@ test('expiry gives other staged refs a turn when a batch fails', async () => {
 	).toEqual({ count: 10 })
 })
 
-async function fixture() {
+async function fixture(
+	beforeCutover?: (kv: KVNamespace, closureKey: string) => Promise<void>,
+) {
 	const { sqlite, db } = await seed()
 	const { kv } = createMemoryKvNamespace()
 	const env = { APP_DB: db, BUNDLE_ARTIFACTS_KV: kv } as Env
-	const files = { 'kody.json': '{"name":"@example/alpha"}' }
-	stage = {
-		packageId: pkgA,
-		sourceId: 'src-alpha',
-		repoId: 'repo-alpha',
-		expectedHead: 'commit-1',
-		commit: 'renamed-commit',
-		branch: 'main',
-		ref: `refs/kody/staged/${'a'.repeat(64)}`,
-		refHash: 'a'.repeat(64),
-		filesKey: 'staged-files',
-		expiresAt: Date.now() + 60_000,
-		contentHash: await fingerprintTransferRelease('commit-1', files, []),
-		bundles: [],
-	}
-	await putStagedJson({
-		kv,
-		key: stage.filesKey,
-		value: files,
-		expirationTtl: 60,
+	const sourceId = 'src-alpha'
+	const commit = 'renamed-commit'
+	const closureKey = buildPublishedCredentialNeedsKvKey({
+		sourceId,
+		publishedCommit: commit,
 	})
+	const puts = vi.spyOn(kv, 'put')
 	sqlite
-		.prepare(`INSERT INTO package_transfer_staged_releases
-		(repo_id, ref, source_id, branch, old_commit, staged_commit, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)`)
-		.run(
-			stage.repoId,
-			stage.ref,
-			stage.sourceId,
-			stage.branch,
-			stage.expectedHead,
-			stage.commit,
-			stage.expiresAt,
+		.prepare(
+			"UPDATE entity_sources SET manifest_path = 'package.json' WHERE id = ?",
 		)
+		.run(sourceId)
+	await writePublishedSourceSnapshot({
+		env,
+		source: (await getEntitySourceById(db, sourceId))!,
+		files: {
+			'package.json': JSON.stringify({
+				name: '@bradhave/alpha',
+				version: '1.0.0',
+				kody: {
+					id: 'alpha',
+					description: 'Fixture package',
+					credentials: {
+						fixture: { kind: 'secret', description: 'Fixture key' },
+					},
+				},
+			}),
+		},
+	})
+	git.stage.mockImplementation(async (request) => {
+		const identity = {
+			ref: `refs/kody/staged/${request.contentHash}`,
+			commit,
+			branch: 'main',
+		}
+		await request.beforePush?.(identity)
+		stage = {
+			...identity,
+			packageId: pkgA,
+			sourceId,
+			repoId: request.repoId,
+			expectedHead: request.publishedCommit,
+			refHash: request.contentHash,
+			filesKey: `package-transfer:files:${request.contentHash}`,
+			expiresAt: Date.now() + 600_000,
+			contentHash: await fingerprintTransferRelease(
+				request.publishedCommit,
+				request.files,
+				[],
+			),
+			bundles: [],
+		}
+		return identity
+	})
 	sqlite
 		.prepare(
 			'UPDATE saved_packages SET is_internet_visible = 1 WHERE id IN (?, ?)',
@@ -185,8 +225,10 @@ async function fixture() {
 					baseUrl: 'https://example.test',
 					mappingsMoved: [],
 				}),
-			prepareReleaseCutover: (input) =>
-				prepareTransferReleaseCutover({ ...input, env }),
+			async prepareReleaseCutover(input) {
+				await beforeCutover?.(kv, closureKey)
+				return prepareTransferReleaseCutover({ ...input, env })
+			},
 		},
 	})
 	const args = {
@@ -198,12 +240,17 @@ async function fixture() {
 		skipOrphans: true,
 		transferId: 'transfer',
 	}
-	const dry = await runOrgResourceTransfer({ ...args, mode: 'dry-run' })
+	const restage = () => runOrgResourceTransfer({ ...args, mode: 'dry-run' })
+	const dry = await restage()
 	expect(dry.refusals).toEqual([])
 	return {
 		env,
 		sqlite,
 		dry,
+		restage,
+		closureKey,
+		closureWrites: () =>
+			puts.mock.calls.filter(([key]) => key === closureKey).length,
 		apply: () =>
 			runOrgResourceTransfer({
 				...args,
@@ -269,6 +316,14 @@ test.each(['fast_forwarded', 'main_moved'] as const)(
 			failure: null,
 		})
 		assertCutover()
+		await expect(
+			loadPublishedCredentialNeeds({
+				env,
+				userId: dst,
+				sourceId: stage.sourceId,
+				supplierSemanticsEnabled: false,
+			}),
+		).resolves.toEqual([expect.objectContaining({ key: 'fixture' })])
 		expect(
 			sqlite
 				.prepare(
@@ -315,6 +370,40 @@ test.each(['fast_forwarded', 'main_moved'] as const)(
 		assertCutover()
 	},
 )
+
+test.each(['missing', 'unreadable'] as const)(
+	'refuses a %s staged closure without advancing pointers or recomputing',
+	async (failure) => {
+		const { sqlite, apply, closureWrites } = await fixture(async (kv, key) => {
+			if (failure === 'missing') await kv.delete(key)
+			else await kv.put(key, '{')
+		})
+		const before = dumpOwnedRows(sqlite)
+		const writes = closureWrites()
+		expect(await apply()).toMatchObject({
+			outcome: 'refused',
+			refusals: expect.arrayContaining([
+				expect.objectContaining({
+					message:
+						'closure for src-alpha@renamed-commit not stored yet; restage or retry',
+				}),
+			]),
+		})
+		expect(dumpOwnedRows(sqlite)).toEqual(before)
+		expect(closureWrites()).toBe(writes + (failure === 'unreadable' ? 1 : 0))
+	},
+)
+
+test('restaging the same commit reuses its stored closure', async () => {
+	const { env, restage, closureKey, closureWrites } = await fixture()
+	const initial = await env.BUNDLE_ARTIFACTS_KV.get(closureKey)
+	expect(initial).toContain('"key":"fixture"')
+	expect(closureWrites()).toBe(1)
+	const second = await restage()
+	expect(second.refusals).toEqual([])
+	expect(await env.BUNDLE_ARTIFACTS_KV.get(closureKey)).toBe(initial)
+	expect(closureWrites()).toBe(1)
+})
 
 test.each(['hash mismatch', 'expiry'])(
 	'refuses %s without touching source rows or Git',

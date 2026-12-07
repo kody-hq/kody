@@ -1,10 +1,8 @@
 import { listSecrets } from '#mcp/secrets/service.ts'
 import { listOrgReachableCredentials } from '#worker/credentials/credential-candidates.ts'
 import { loadAllCredentialMappingsForPackage } from '#worker/credentials/credential-mappings.ts'
-import {
-	packageSourceFiles,
-	computeCredentialNeedsForPublishOrBackfill,
-} from '#worker/credentials/credential-needs-closure.ts'
+import { packageSourceFiles } from '#worker/credentials/credential-needs-closure.ts'
+import { isPackageCredentialSuppliersEnabled } from '#worker/credentials/credential-suppliers-flag.ts'
 import type { OrgTransferPlan } from '#worker/org-transfer/plan.ts'
 import { computePackageCapabilitySet } from '#worker/package-capabilities/compute-package-capability-set.ts'
 import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
@@ -19,6 +17,7 @@ import {
 	fingerprintTransferRelease,
 	type TransferStage,
 } from './stage-release.ts'
+import { requireStagedTransferCredentialNeeds } from './staged-credential-needs.ts'
 
 export async function reviewStagedTransferCapabilities(input: {
 	env: Env
@@ -85,12 +84,13 @@ export async function reviewStagedTransferCapabilities(input: {
 		authority ? loadPackageAppProfileSiteRoleNeed(profileInput) : null,
 		app
 			? null
-			: computeCredentialNeedsForPublishOrBackfill({
+			: requireStagedTransferCredentialNeeds({
 					env,
-					userId: plan.to.id,
-					manifest,
-					files: packageFiles.files,
-					visiting: new Set([stage.sourceId]),
+					...stage,
+					supplierSemanticsEnabled: await isPackageCredentialSuppliersEnabled({
+						db: env.APP_DB,
+						orgId: plan.to.id,
+					}),
 				}),
 		(async () => {
 			const entry = stage.bundles.find(
@@ -116,7 +116,7 @@ export async function reviewStagedTransferCapabilities(input: {
 		publishedCommit: stage.commit,
 		sourceFiles: packageFiles.files,
 		rootManifest: manifest,
-		...(needs ? { rootCredentialNeeds: needs.needs } : {}),
+		...(needs ? { rootCredentialNeeds: needs } : {}),
 		transferProjection: {
 			async loadCredentials(packageId) {
 				const [target, source] = await Promise.all([

@@ -460,28 +460,47 @@ export async function storePublishedCredentialNeeds(input: {
 	source: EntitySourceRow
 	publishedCommit: string
 	files: Record<string, string>
+	stagedTransfer?: true
 }) {
 	if (input.source.entity_kind !== 'package') return
 	try {
-		const { files, manifestContent } = packageSourceFiles(input)
-		if (typeof manifestContent !== 'string') return
-		const { needs } = await computeCredentialNeedsForPublishOrBackfill({
-			env: input.env,
-			userId: input.source.user_id,
-			manifest: parseAuthoredPackageJson({
-				content: manifestContent,
-				mode: 'published',
-			}),
-			files,
-			visiting: new Set([input.source.id]),
-		})
-		await writePublishedCredentialNeeds({
+		const artifact = {
 			env: input.env,
 			sourceId: input.source.id,
 			publishedCommit: input.publishedCommit,
-			needs,
-		})
+		}
+		if (
+			input.stagedTransfer &&
+			readStoredCredentialNeeds(
+				await readPublishedCredentialNeeds(artifact).catch((error: unknown) => {
+					if (error instanceof SyntaxError) return null
+					throw error
+				}),
+			)
+		)
+			return
+		const { files, manifestContent } = packageSourceFiles(input)
+		if (typeof manifestContent !== 'string') {
+			if (input.stagedTransfer)
+				throw new Error('The staged package manifest is missing.')
+			return
+		}
+		const { needs, conflicts } =
+			await computeCredentialNeedsForPublishOrBackfill({
+				env: input.env,
+				userId: input.source.user_id,
+				manifest: parseAuthoredPackageJson({
+					content: manifestContent,
+					mode: 'published',
+				}),
+				files,
+				visiting: new Set([input.source.id]),
+			})
+		if (input.stagedTransfer && conflicts.length > 0)
+			throw new Error('Staged credential needs conflict with a dependency.')
+		await writePublishedCredentialNeeds({ ...artifact, needs })
 	} catch (error) {
+		if (input.stagedTransfer) throw error
 		Sentry.captureException(error, {
 			tags: { scope: 'repo.publish.store-credential-needs' },
 			extra: {
