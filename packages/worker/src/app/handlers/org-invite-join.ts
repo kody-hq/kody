@@ -13,7 +13,7 @@ import { buildOrgAvatarUrl } from '#worker/orgs/org-avatar.ts'
 import {
 	clearInviteLinkPending,
 	getPendingInviteLinkForPerson,
-	recordInviteLinkPending,
+	syncInviteLinkPending,
 } from '#worker/orgs/invite-link-pending.ts'
 import {
 	hasRedeemedInviteLink,
@@ -214,7 +214,12 @@ export async function loadJoinPageData(input: {
 		!(viewerId && (await inviteLinkAlreadySatisfied(db, link, viewerId)))
 	) {
 		if (viewerId) {
-			await clearInviteLinkPending({ db, linkId: link.id, userId: viewerId })
+			await syncInviteLinkPending({
+				db,
+				linkId: link.id,
+				userId: viewerId,
+				pending: false,
+			})
 		}
 		return failure('inviter_gone')
 	}
@@ -229,17 +234,17 @@ export async function loadJoinPageData(input: {
 		? await inviteLinkAlreadySatisfied(db, link, viewerId)
 		: false
 	if (viewerId) {
-		if (alreadyMember) {
-			await clearInviteLinkPending({ db, linkId: link.id, userId: viewerId })
-		} else if (
+		const alreadyUsed =
+			!alreadyMember &&
 			link.target.kind !== 'membership' &&
 			(await hasRedeemedInviteLink(db, link.id, viewerId))
-		) {
-			await clearInviteLinkPending({ db, linkId: link.id, userId: viewerId })
-			return failure('already_used')
-		} else {
-			await recordInviteLinkPending({ db, linkId: link.id, userId: viewerId })
-		}
+		await syncInviteLinkPending({
+			db,
+			linkId: link.id,
+			userId: viewerId,
+			pending: !alreadyMember && !alreadyUsed,
+		})
+		if (alreadyUsed) return failure('already_used')
 	}
 	return {
 		ok: true,

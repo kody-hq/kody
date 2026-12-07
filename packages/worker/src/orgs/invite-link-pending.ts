@@ -46,6 +46,23 @@ export async function clearInviteLinkPending(input: {
 	return (result.meta?.changes ?? 0) > 0
 }
 
+export async function syncInviteLinkPending(input: {
+	db: D1Database
+	linkId: string
+	userId: string
+	pending: boolean
+}) {
+	const existing = await input.db
+		.prepare(
+			`SELECT 1 FROM org_invite_link_pending WHERE link_id = ? AND user_id = ?`,
+		)
+		.bind(input.linkId, input.userId)
+		.first()
+	if (Boolean(existing) === input.pending) return
+	if (input.pending) await recordInviteLinkPending(input)
+	else await clearInviteLinkPending(input)
+}
+
 /** The link behind one of this person's pending rows, or null. */
 export async function getPendingInviteLinkForPerson(input: {
 	db: D1Database

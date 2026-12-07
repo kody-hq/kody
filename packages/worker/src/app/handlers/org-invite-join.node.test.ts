@@ -289,6 +289,28 @@ test('a package link page describes the access and waits for the viewer', async 
 	expect(grantsBefore?.count).toBe(0)
 })
 
+test('reopening an invite with unchanged pending state only reads', async () => {
+	signInJoiner(true)
+	const input = {
+		env: createEnv(),
+		request: new Request(`https://kody.test/join/${token}`),
+		token,
+	}
+	const first = await loadJoinPageData(input)
+	expect(first).toMatchObject({ ok: true, alreadyMember: false })
+	expect(await pendingRows()).toHaveLength(1)
+
+	const prepare = vi.spyOn(db, 'prepare')
+	try {
+		expect(await loadJoinPageData(input)).toEqual(first)
+		expect(prepare.mock.calls.map(([sql]) => sql.trim())).not.toContainEqual(
+			expect.stringMatching(/^(INSERT|UPDATE|DELETE|REPLACE)\b/i),
+		)
+	} finally {
+		prepare.mockRestore()
+	}
+})
+
 test('accepting from the Organizations page grants the package and clears the wait', async () => {
 	const link = await createPackageLink()
 	signInJoiner(true)
