@@ -156,6 +156,9 @@ export const orgTransferTables: Record<string, OrgTransferTableDisposition> = {
 	package_transfers: keep(
 		'Selected-package transfer audit records name both orgs and the acting admin; they stay as history.',
 	),
+	package_transfer_staged_releases: keep(
+		'Transfer Git ref lifecycle records are keyed by repository and ref, not by owner.',
+	),
 	saved_package_search_index_debt: move(
 		'Rows for moved packages deleted; the reindex under the target writes fresh debt.',
 	),

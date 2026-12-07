@@ -507,6 +507,7 @@ export async function runPackageTransfer(input: {
 		mode: input.mode,
 		skipOrphans: false,
 		expectedFingerprint: input.expectedFingerprint,
+		transferId,
 		scope: packageTransferScope({
 			env: input.env,
 			baseUrl: input.baseUrl,

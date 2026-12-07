@@ -24,6 +24,7 @@ export async function prepareTransferReleaseCutover(input: {
 	actorUserId: string
 	now: string
 	review: TransferReleaseReview
+	transferId: string
 }): Promise<PreparedCutover> {
 	const { env, from, to, review, now } = input
 	const db = env.APP_DB
@@ -42,7 +43,11 @@ export async function prepareTransferReleaseCutover(input: {
 				kv: env.BUNDLE_ARTIFACTS_KV,
 				key: stage.filesKey,
 			}),
-			verifyStagedPackageTransferCommit({ env, ...stage }),
+			verifyStagedPackageTransferCommit({
+				env,
+				...stage,
+				contentHash: stage.refHash,
+			}),
 		])
 		if (
 			!source ||
@@ -65,6 +70,16 @@ export async function prepareTransferReleaseCutover(input: {
 			writePublishedSourceSnapshot({ env, source: published, files }),
 		)
 		statements.push(
+			db
+				.prepare(`SELECT CASE WHEN NOT EXISTS (
+				SELECT 1 FROM package_transfer_staged_releases WHERE repo_id = ? AND ref = ?
+				AND staged_commit = ? AND state = 'staged' AND expires_at > unixepoch('subsec') * 1000
+			) THEN json('staged transfer ref expired') END`)
+				.bind(stage.repoId, stage.ref, stage.commit),
+			db
+				.prepare(`UPDATE package_transfer_staged_releases SET transfer_id = ?, state = 'pending'
+				WHERE repo_id = ? AND ref = ?`)
+				.bind(input.transferId, stage.repoId, stage.ref),
 			db
 				.prepare(`SELECT CASE WHEN NOT EXISTS (
 				SELECT 1 FROM entity_sources WHERE id = ? AND user_id = ? AND published_commit = ?

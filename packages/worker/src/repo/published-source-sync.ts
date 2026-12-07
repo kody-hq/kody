@@ -325,6 +325,11 @@ export async function stagePackageTransferCommit(input: {
 	contentHash: string
 	files: Record<string, string>
 	editPaths: ReadonlyArray<string>
+	beforePush?: (stage: {
+		ref: string
+		commit: string
+		branch: string
+	}) => Promise<void>
 }): Promise<{ ref: string; commit: string; branch: string }> {
 	if (!/^[0-9a-f]{64}$/u.test(input.contentHash)) {
 		throw new Error('The staged transfer must have a SHA-256 content hash.')
@@ -371,6 +376,7 @@ export async function stagePackageTransferCommit(input: {
 		author,
 	})
 	const ref = `${stagedTransferRefPrefix}${input.contentHash}`
+	await input.beforePush?.({ ref, commit, branch: access.defaultBranch })
 	await git.writeRef({
 		fs: workspace.fs,
 		dir: workspace.dir,
@@ -552,6 +558,40 @@ export async function reconcileStagedPackageTransferBranch(input: {
 		...input,
 		expectedDefaultBranch: input.branch,
 	})
+}
+
+export async function deleteStagedPackageTransferRef(input: {
+	env: Env
+	repoId: string
+	ref: string
+	commit: string
+}) {
+	if (!input.ref.startsWith(stagedTransferRefPrefix))
+		throw new Error('Not a staged transfer ref.')
+	const access = await ensureWriteAccess(input)
+	const refs = await listArtifactServerRefs({ ...access, prefix: input.ref })
+	const current = refs.find(({ ref }) => ref === input.ref)
+	if (!current) return
+	if (current.oid !== input.commit) throw new Error('The staged ref moved.')
+	const { git, http } = await loadIsomorphicGit()
+	const { fs, dir } = createEphemeralGitWorkspace()
+	await git.init({ fs, dir })
+	await git.writeRef({ fs, dir, ref: input.ref, value: input.commit })
+	await withDeadline(
+		{ label: 'git.push', timeoutMs: outboundTimeoutMs.git },
+		() =>
+			git.push({
+				fs,
+				dir,
+				http,
+				ref: input.ref,
+				remoteRef: input.ref,
+				delete: true,
+				url: buildAuthenticatedArtifactsRemote(access),
+				onPrePush: ({ remoteRef }) => remoteRef.oid === input.commit,
+				onAuth: () => buildArtifactsGitAuth(access),
+			}),
+	)
 }
 
 async function fastForwardArtifactBranch(input: {

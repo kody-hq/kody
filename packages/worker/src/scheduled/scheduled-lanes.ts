@@ -45,6 +45,7 @@ import { reconcileD1StorageBytes } from '#worker/entitlements/d1-storage-reconci
 import { jobsData } from '#worker/jobs/jobs-data.ts'
 import { reconcileArtifactsPushes } from '#worker/jobs/reconcile-artifacts-pushes.ts'
 import { cleanupRepoSessionBranches } from '#worker/repo/repo-session-cleanup.ts'
+import { expireTransferReleases } from '#worker/package-transfer/reconcile-releases.ts'
 import { backfillCommunityListingsBehindPublished } from '#worker/community/listing-behind-backfill.ts'
 import { backfillStorageBucketEstimates } from '#worker/storage-buckets/estimate-backfill.ts'
 import { refreshAdminInsightsRunLogSnapshot } from '#worker/admin/insights-runlog-snapshot.ts'
@@ -109,6 +110,7 @@ export async function runScheduledLane(input: {
 				now: input.scheduledAt,
 			})
 		case 'repo_session_cleanup':
+			await expireTransferReleases(input.env, input.scheduledAt)
 			return cleanupRepoSessionBranches({
 				env: input.env,
 				now: input.scheduledAt,

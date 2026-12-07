@@ -18,6 +18,7 @@ import {
 	scanCredentialSourceUsage,
 } from './credentials.ts'
 import { runPackageTransfer } from './run.ts'
+import { reconcileTransferReleases } from './reconcile-releases.ts'
 
 /** Ids only: the workflow never holds a credential value. */
 export type OrgTransferApplyPayload = {
@@ -38,6 +39,7 @@ export type OrgTransferApplyOutput = {
 	refusals: Array<OrgTransferFinding>
 	failure: { failed_step: string; message: string } | null
 	backup_key: string | null
+	parked_releases?: Array<{ source_id: string; reason: string }>
 	/** `cached`: packages read from the scan cache instead of scanned. */
 	scan: { pages: number; scanned: number; cached: number; rechecked: number }
 }
@@ -173,7 +175,7 @@ export async function runOrgTransferApply(input: {
 	if (scanned.refusals.length > 0) {
 		return refused(scanned.refusals, planned.fingerprint, scan)
 	}
-	return await step.do('apply', applyStepConfig, async () => {
+	const result = await step.do('apply', applyStepConfig, async () => {
 		// Steps run at least once: a replay after this instance's commit
 		// finds the package_transfers record the commit batch wrote.
 		const committed = await committedTransfer(env, input.instanceId)
@@ -267,6 +269,14 @@ export async function runOrgTransferApply(input: {
 			scan: { ...scan, rechecked },
 		} satisfies OrgTransferApplyOutput
 	})
+	if (!result.applied || !env.BUNDLE_ARTIFACTS_KV || !env.REPO_SESSION)
+		return result
+	const parked = await step.do(
+		'reconcile staged releases',
+		applyStepConfig,
+		() => reconcileTransferReleases(env, input.instanceId),
+	)
+	return parked.length === 0 ? result : { ...result, parked_releases: parked }
 }
 
 async function committedTransfer(env: Env, instanceId: string) {

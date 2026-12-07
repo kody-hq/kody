@@ -53,6 +53,7 @@ export type OrgTransferEffects = {
 		actorUserId: string
 		now: string
 		review: TransferReleaseReview
+		transferId: string
 	}): ReturnType<typeof prepareTransferReleaseCutover>
 	reviewReleases?(input: {
 		plan: OrgTransferPlan
@@ -555,6 +556,7 @@ async function applyUnderLease(input: {
 				actorUserId: input.actorUserId,
 				now: input.now().toISOString(),
 				review,
+				transferId: input.transferId ?? fingerprint,
 			})
 		} catch (error) {
 			reportHandledError('verify-staged-transfer-release', error)

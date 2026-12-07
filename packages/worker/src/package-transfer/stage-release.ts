@@ -24,6 +24,7 @@ export type TransferStage = {
 	ref: string
 	branch: string
 	contentHash: string
+	refHash: string
 	filesKey: string
 	expiresAt: number
 	bundles: Array<{
@@ -117,9 +118,24 @@ export async function stageRenamedTransferRelease(input: {
 			env,
 			repoId: source.repo_id,
 			publishedCommit: source.published_commit,
-			contentHash,
+			contentHash: stageId,
 			files: rewritten.files,
 			editPaths: rewritten.edits,
+			async beforePush(git) {
+				await env.APP_DB.prepare(`INSERT INTO package_transfer_staged_releases
+					(repo_id, ref, source_id, branch, old_commit, staged_commit, expires_at)
+					VALUES (?, ?, ?, ?, ?, ?, ?)`)
+					.bind(
+						source.repo_id,
+						git.ref,
+						source.id,
+						git.branch,
+						source.published_commit,
+						git.commit,
+						expiresAt,
+					)
+					.run()
+			},
 		})
 		return {
 			stage: {
@@ -129,6 +145,7 @@ export async function stageRenamedTransferRelease(input: {
 				expectedHead: source.published_commit,
 				...git,
 				contentHash,
+				refHash: stageId,
 				filesKey,
 				expiresAt,
 				bundles,

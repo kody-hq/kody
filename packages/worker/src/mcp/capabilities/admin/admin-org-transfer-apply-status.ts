@@ -40,6 +40,9 @@ export const adminOrgTransferApplyStatusCapability = defineDomainCapability(
 						.object({ failed_step: z.string(), message: z.string() })
 						.nullable(),
 					backup_key: z.string().nullable(),
+					parked_releases: z
+						.array(z.object({ source_id: z.string(), reason: z.string() }))
+						.optional(),
 					scan: z.object({
 						pages: z.number().int().nonnegative(),
 						scanned: z.number().int().nonnegative(),
