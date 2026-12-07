@@ -31,11 +31,14 @@ transfer instead to move the original. See
 
 ### Plan and apply the copy
 
-`adminPackageCopy` is execute-only. The
+`adminPackageCopy` is execute-only. The caller must be a site admin (the
+capability is hidden from everyone else). The
 [copy permission checks](../../packages/worker/src/org-copy/package-copy.node.test.ts)
-require Read on the source package and Create on the destination. Use a session
-or a device token from `kody login`, not an organization-bound or delegated
-credential.
+also require Read on the source package and Create on the destination. Use a
+session or a device token from `kody login`, not an organization-bound or
+delegated credential. PR preview seed accounts are not site admins, so they
+cannot reach the copy handler; verify a change on a branch preview's `rh-admin`
+instead ([admin on previews](./preview-manual-testing.md)).
 
 ```ts
 const selection = {

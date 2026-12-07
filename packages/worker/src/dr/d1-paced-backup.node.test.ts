@@ -32,6 +32,7 @@ import {
 	resolvePacedD1Binding,
 	runD1PacedBackupTick,
 	runD1PacedBackupWatchdogTick,
+	runD1PacedFreshnessTick,
 	shouldRunD1PacedBackupCatchUpCron,
 	shouldRunD1PacedBackupCron,
 	shouldRunD1PacedBackupWatchdogCron,
@@ -887,6 +888,45 @@ test('watchdog passes on the first sealed night without yesterday', async () => 
 		incompleteSources: 0,
 		missingSealedSources: 0,
 	})
+})
+
+test('a seal still running at 06:15 waits for freshness after the grace hour', async () => {
+	const { client, objects } = createMemoryS3()
+	const env = createEnv()
+	await runD1PacedBackupTick({
+		env,
+		now: at('01:00'),
+		s3: client,
+		walkerOpts: fastWalker,
+	})
+	objects.delete(
+		pacedD1SealedManifestKey(pacedD1RetentionTierForDay(day), appId, day),
+	)
+	await expect(
+		runD1PacedBackupWatchdogTick({ env, now: at('06:15'), s3: client }),
+	).resolves.toMatchObject({
+		skipped: true,
+		reason: 'seal-pending',
+		missingSealedSources: 0,
+		sealPendingSources: 1,
+	})
+	await expect(
+		runD1PacedFreshnessTick({ env, now: at('11:45'), s3: client }),
+	).resolves.toMatchObject({ skipped: true, missingSealedSources: 0 })
+	await expect(
+		runD1PacedFreshnessTick({ env, now: at('12:45'), s3: client }),
+	).rejects.toThrow(`paced D1 sealed night missing: kody:${day}`)
+})
+
+test("watchdog pages when tonight's walk never staged a source", async () => {
+	const { client } = createMemoryS3()
+	await expect(
+		runD1PacedBackupWatchdogTick({
+			env: createEnv(),
+			now: at('06:15'),
+			s3: client,
+		}),
+	).rejects.toThrow(`kody:staging:${day}, kody:sealed:${day}`)
 })
 
 test('catch-up reseals a day that has staging but no sealed manifest', async () => {
