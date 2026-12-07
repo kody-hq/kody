@@ -102,6 +102,7 @@ export const docsNav: ReadonlyArray<DocsNavSection> = [
 			{ slug: 'local-execute', label: 'Local CLI execute' },
 			{ slug: 'execution-contexts', label: 'Execution contexts' },
 			{ slug: 'profiles', label: 'Profiles' },
+			{ slug: 'ci-oidc', label: 'CI OIDC token exchange' },
 			{ slug: 'agent-apps', label: 'Using apps as an agent' },
 			{ slug: 'auth-setup-git', label: 'Git credential helper' },
 			{ slug: 'open-api', label: 'Kody Open API' },
