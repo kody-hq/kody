@@ -53,7 +53,9 @@ fingerprint also changes if a source value rotates. Values are never returned,
 including in dry-run and audit output. A collision never overwrites an existing
 record. OAuth and MCP connections and logins with rotating refresh tokens are
 listed under `reconnect`; set them up in the target instead. Package and session
-secrets and external vault-backed credentials are not copied.
+secrets and external vault-backed credentials are not copied. A credential
+composition must be configured and approved in the target with target package
+and credential bindings.
 
 Each copy gets a new id and the copier's normal creator access in the target.
 Source grants, approvals, hosts and package access lists do not carry over. The

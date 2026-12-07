@@ -40332,6 +40332,7 @@ export const capabilityManifest = {
 												"reveal_required",
 												"not_found",
 												"not_copyable",
+												"composition_requires_reconfiguration",
 												"name_collision",
 												"plan_drifted"
 											]
@@ -40394,7 +40395,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type AdminCredentialCopyInput = {\n\tfromOrgId: string\n\ttoOrgId: string\n\tcredentialIds: Array<string>\n\tmode: \"dry-run\"\n} | {\n\tfromOrgId: string\n\ttoOrgId: string\n\tcredentialIds: Array<string>\n\tmode: \"apply\"\n\texpectedFingerprint: string\n}",
-					"outputTypeDefinition": "type AdminCredentialCopyOutput = {\n\toutcome: \"planned\" | \"refused\" | \"applied\"\n\tfrom_org_id: string\n\tto_org_id: string\n\tfingerprint: string\n\taccess: string\n\tcreates: Array<{\n\tsource_id: string\n\tname: string\n\tkind: string\n\texpires_at: string | null\n}>\n\treconnect: Array<{\n\tsource_id: string\n\tname: string\n\tmessage: string\n}>\n\tfindings: Array<{\n\tcode: \"source_access_denied\" | \"target_create_denied\" | \"target_storage_unavailable\" | \"private_vault\" | \"reveal_required\" | \"not_found\" | \"not_copyable\" | \"name_collision\" | \"plan_drifted\"\n\tsource_id?: string\n\tname?: string\n\tmessage: string\n}>\n\tcreated: Array<{\n\tsource_id: string\n\ttarget_id: string\n}>\n\twarnings: Array<string>\n}"
+					"outputTypeDefinition": "type AdminCredentialCopyOutput = {\n\toutcome: \"planned\" | \"refused\" | \"applied\"\n\tfrom_org_id: string\n\tto_org_id: string\n\tfingerprint: string\n\taccess: string\n\tcreates: Array<{\n\tsource_id: string\n\tname: string\n\tkind: string\n\texpires_at: string | null\n}>\n\treconnect: Array<{\n\tsource_id: string\n\tname: string\n\tmessage: string\n}>\n\tfindings: Array<{\n\tcode: \"source_access_denied\" | \"target_create_denied\" | \"target_storage_unavailable\" | \"private_vault\" | \"reveal_required\" | \"not_found\" | \"not_copyable\" | \"composition_requires_reconfiguration\" | \"name_collision\" | \"plan_drifted\"\n\tsource_id?: string\n\tname?: string\n\tmessage: string\n}>\n\tcreated: Array<{\n\tsource_id: string\n\ttarget_id: string\n}>\n\twarnings: Array<string>\n}"
 				},
 				{
 					"name": "adminOrgRestore",

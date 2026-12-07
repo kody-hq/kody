@@ -16,6 +16,7 @@ import {
 	authorizeOrgWide,
 	AuthorizationError,
 } from '#worker/authorization/authorize.ts'
+import { readCredentialInject } from '#worker/credentials/credential-fields.ts'
 import {
 	credentialResource,
 	listOrgCredentialsByIds,
@@ -54,6 +55,7 @@ export const credentialCopyFindingCodes = [
 	'reveal_required',
 	'not_found',
 	'not_copyable',
+	'composition_requires_reconfiguration',
 	'name_collision',
 	'plan_drifted',
 ] as const
@@ -311,6 +313,16 @@ async function planCredentialCopy(
 					message:
 						'Logins with rotating refresh tokens are not copied. Reconnect in the target organization.',
 				})
+				continue
+			}
+			if (readCredentialInject(row.inject_json)?.kind === 'composition') {
+				findings.push(
+					asFinding(
+						'composition_requires_reconfiguration',
+						'Credential compositions depend on source package and credential bindings. Set up the credential and approve a new composition in the target organization.',
+						row,
+					),
+				)
 				continue
 			}
 			if (!canCreate || targetUnavailable) continue

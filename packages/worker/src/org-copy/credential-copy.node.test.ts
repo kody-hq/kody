@@ -392,3 +392,34 @@ test('a login with a rotating refresh token is listed for reconnect and not copi
 	expect(t.getRow(t.target)).toBeUndefined()
 	expect(t.getRow()).toEqual(before)
 })
+
+test('a composition key cannot be copied with source package and credential bindings', async () => {
+	const t = await setup()
+	await t.grant(['secret:read'])
+	t.sqlite
+		.prepare('UPDATE secret_entries SET inject_json = ? WHERE id = ?')
+		.run(
+			JSON.stringify({
+				kind: 'composition',
+				packageId: crypto.randomUUID(),
+				endpoint: 'https://example.com/api',
+				method: 'GET',
+				entryCredentialId: t.sourceId,
+				sites: [
+					{ kind: 'query', param: 'a', credentialId: t.sourceId },
+					{ kind: 'query', param: 'b', credentialId: crypto.randomUUID() },
+				],
+			}),
+			t.sourceId,
+		)
+	const plan = await t.plan()
+	expect(plan.creates).toEqual([])
+	expect(plan.findings).toEqual([
+		expect.objectContaining({
+			source_id: t.sourceId,
+			code: 'composition_requires_reconfiguration',
+		}),
+	])
+	expect((await t.apply(plan.fingerprint)).outcome).toBe('refused')
+	expect(t.getRow(t.target)).toBeUndefined()
+})
