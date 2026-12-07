@@ -12,6 +12,7 @@ export const previewSeedFlagAllowlist = [
 	'execution-contexts',
 	'files-workspace',
 	'mcp-events-extension',
+	'mcp-tasks',
 	'package-credential-suppliers',
 	'publish-offload',
 	'search-confident-match-detail',
