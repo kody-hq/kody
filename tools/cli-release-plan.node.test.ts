@@ -300,7 +300,10 @@ test('resumes after a promotion failure without moving runtime latest again', as
 
 test('does not write to npm when both latest tags already point at the version', async () => {
 	const packages = [runtime, cliPackageName]
-	const { events, run } = releaseFixture({ staged: packages, latest: packages })
+	const { events, run } = releaseFixture({
+		staged: packages,
+		latest: packages,
+	})
 	await run()
 	expect(events.some((event) => event.startsWith('npm '))).toBe(false)
 })
@@ -342,7 +345,6 @@ function commit(
 
 test('a newer commit keeps its bump but plans past the highest published version of either package', () => {
 	const inputs = {
-		generatedClientChanged: false,
 		commits: [commit({ subject: 'feat(cli): improve help', touchesCli: true })],
 	}
 	const candidate = '3.71.0'
@@ -411,14 +413,12 @@ test('fix and feat on the CLI bump patch and minor from 1.26.3', () => {
 	expect(
 		planCliRelease({
 			currentVersion: cliBaselineVersion,
-			generatedClientChanged: false,
 			commits: [commit({ subject: 'fix(cli): retry login', touchesCli: true })],
 		}),
 	).toEqual({ version: '1.26.4' })
 	expect(
 		planCliRelease({
 			currentVersion: cliBaselineVersion,
-			generatedClientChanged: false,
 			commits: [
 				commit({ subject: 'feat(cli): device token login', touchesCli: true }),
 			],
@@ -426,33 +426,10 @@ test('fix and feat on the CLI bump patch and minor from 1.26.3', () => {
 	).toEqual({ version: '1.27.0' })
 })
 
-test('shared spec commits publish only when the generated client changes', () => {
-	const commits = [
-		commit({
-			subject: 'feat(api): add a field',
-		}),
-	]
-	expect(
-		planCliRelease({
-			currentVersion: cliBaselineVersion,
-			generatedClientChanged: false,
-			commits,
-		}),
-	).toBeNull()
-	expect(
-		planCliRelease({
-			currentVersion: cliBaselineVersion,
-			generatedClientChanged: true,
-			commits,
-		}),
-	).toEqual({ version: '1.26.4' })
-})
-
 test('a worker feat can request a content comparison but never a CLI minor', () => {
 	expect(
 		planCliRelease({
 			currentVersion: cliBaselineVersion,
-			generatedClientChanged: false,
 			commits: [
 				commit({
 					subject: 'feat(worker): extend bundler',
@@ -472,7 +449,6 @@ test('the unpublished CLI README is not a publish-affecting path', () => {
 	expect(
 		planCliRelease({
 			currentVersion: cliBaselineVersion,
-			generatedClientChanged: false,
 			commits: [commit({ subject: 'docs(cli): readme', touchesCli: false })],
 		}),
 	).toBeNull()
@@ -482,7 +458,6 @@ test('docs and other non-fix/feat types patch-bump when they touch the CLI', () 
 	expect(
 		planCliRelease({
 			currentVersion: cliBaselineVersion,
-			generatedClientChanged: false,
 			commits: [
 				commit({ subject: 'docs(cli): document a flag', touchesCli: true }),
 			],
@@ -491,7 +466,6 @@ test('docs and other non-fix/feat types patch-bump when they touch the CLI', () 
 	expect(
 		planCliRelease({
 			currentVersion: '1.27.7',
-			generatedClientChanged: false,
 			commits: [
 				commit({ subject: 'chore(cli): format help', touchesCli: true }),
 			],
@@ -500,7 +474,6 @@ test('docs and other non-fix/feat types patch-bump when they touch the CLI', () 
 	expect(
 		planCliRelease({
 			currentVersion: cliBaselineVersion,
-			generatedClientChanged: false,
 			commits: [
 				commit({ subject: 'ci: tweak workflow', touchesCli: true }),
 				commit({ subject: 'refactor(cli): rename a local', touchesCli: true }),
@@ -513,7 +486,6 @@ test('prose squash titles that touch the CLI still patch-bump', () => {
 	expect(
 		planCliRelease({
 			currentVersion: cliBaselineVersion,
-			generatedClientChanged: false,
 			commits: [
 				commit({
 					subject: 'Prefer local CLI execute over hosted MCP',
@@ -525,7 +497,6 @@ test('prose squash titles that touch the CLI still patch-bump', () => {
 	expect(
 		planCliRelease({
 			currentVersion: cliBaselineVersion,
-			generatedClientChanged: false,
 			commits: [
 				commit({ subject: 'Prefer local CLI execute over hosted MCP' }),
 			],
@@ -537,7 +508,6 @@ test('unrelated commits and non-fix/feat types that skip the CLI do not publish'
 	expect(
 		planCliRelease({
 			currentVersion: cliBaselineVersion,
-			generatedClientChanged: false,
 			commits: [
 				commit({ subject: 'feat(worker): unrelated' }),
 				commit({ subject: 'docs: guide only' }),
@@ -547,25 +517,10 @@ test('unrelated commits and non-fix/feat types that skip the CLI do not publish'
 	).toBeNull()
 })
 
-test('a generated-client change without a releasable commit is a patch', () => {
-	expect(
-		planCliRelease({
-			currentVersion: '1.27.0',
-			generatedClientChanged: true,
-			commits: [
-				commit({
-					subject: 'refactor(api): rename a local',
-				}),
-			],
-		}),
-	).toEqual({ version: '1.27.1' })
-})
-
 test('breaking feat on the CLI is major', () => {
 	expect(
 		planCliRelease({
 			currentVersion: cliBaselineVersion,
-			generatedClientChanged: false,
 			commits: [
 				commit({
 					subject: 'feat(cli)!: drop a flag',

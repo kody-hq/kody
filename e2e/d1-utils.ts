@@ -1,3 +1,4 @@
+import { e2ePersistPathForPort } from '../tools/check-stale-local-migrations.ts'
 import { spawnSync } from 'node:child_process'
 import path from 'node:path'
 import { createPasswordHash } from '@kody-internal/shared/password-hash.ts'
@@ -30,7 +31,7 @@ export function executeE2eD1Command(sql: string) {
 				'APP_DB',
 				'--local',
 				'--persist-to',
-				'.wrangler/state/e2e',
+				e2ePersistPathForPort(),
 				'--command',
 				sql,
 			],

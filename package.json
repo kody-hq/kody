@@ -72,7 +72,6 @@
     "slop-ratchet:check": "node tools/check-file-size-ratchet.ts && node tools/check-decorative-banners.ts",
     "knip": "knip",
     "cli:validate": "npm run validate -w @kodycodes/cli",
-    "cli:openapi:check": "node --experimental-strip-types tools/generate-cli-openapi-client.ts --check",
     "state-machines:generate": "node --experimental-strip-types tools/generate-state-machines.ts",
     "state-machines:check": "node --experimental-strip-types tools/generate-state-machines.ts --check",
     "deploy-guardrails:check": "node tools/check-deploy-guardrails.ts",

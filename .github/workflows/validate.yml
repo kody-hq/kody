@@ -280,6 +280,13 @@ jobs:
         if: ${{ !cancelled() }}
         run: npm run lint
 
+      # GitHub caps warning annotations at 10 per step; list every finding.
+      - name: 🧾 Lint summary
+        if: ${{ !cancelled() }}
+        run: |
+          npx oxlint . --format=unix \
+            | node tools/ci/lint-warning-summary.ts >> "$GITHUB_STEP_SUMMARY"
+
       - name: 🧠 Typecheck
         if: ${{ !cancelled() }}
         run: npm run typecheck
@@ -1186,9 +1193,6 @@ jobs:
           no_cache: ${{ env.VALIDATE_NO_CACHE }}
           # test/app-check-run.test.ts runs axe in Chromium.
           playwright: 'true'
-
-      - name: 🔌 OpenAPI client check
-        run: npm run cli:openapi:check
 
       - name: State machine reference check
         run: npm run state-machines:check
