@@ -157,6 +157,7 @@ export async function loadPublishedEntitySource(input: {
 	userId: string
 	sourceId: string
 	source?: NonNullable<PublishedEntitySource['source']>
+	readOnly?: boolean
 }): Promise<PublishedEntitySource> {
 	const source =
 		input.source ??
@@ -179,7 +180,7 @@ export async function loadPublishedEntitySource(input: {
 			env: input.env,
 			source,
 		}))
-	if (!storedSnapshot) {
+	if (!storedSnapshot && !input.readOnly) {
 		await persistPublishedSourceSnapshot({
 			env: input.env,
 			userId: input.userId,

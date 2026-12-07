@@ -22,6 +22,7 @@ import {
 import { normalizeRepoWorkspacePath } from '#worker/repo/manifest.ts'
 import {
 	loadPublishedEntityManifest,
+	loadPublishedEntitySource,
 	PublishedSourceUnavailableError,
 } from '#worker/repo/published-source.ts'
 import { servingCommitForSource } from '#worker/repo/serving-commit.ts'
@@ -175,12 +176,25 @@ export async function loadPublishedCredentialNeeds(input: {
 	})
 	const files =
 		snapshot?.files ??
-		(input.persistRecoveredSnapshots === false ? recoveredFiles : undefined)
+		(input.persistRecoveredSnapshots === false
+			? (recoveredFiles ??
+				(
+					await loadPublishedEntitySource({
+						env: input.env,
+						userId: input.userId,
+						sourceId: source.id,
+						source,
+						readOnly: true,
+					}).catch((error: unknown) => {
+						if (error instanceof PublishedSourceUnavailableError)
+							throw new UnrecoverableDependencyClosureError(
+								'Published credential needs dependency source is unavailable.',
+							)
+						throw error
+					})
+				).files)
+			: undefined)
 	if (!files) {
-		if (input.persistRecoveredSnapshots === false)
-			throw new UnrecoverableDependencyClosureError(
-				'Published credential needs source snapshot is unavailable.',
-			)
 		if (input.readOnly)
 			throw new Error(
 				'Published credential needs source snapshot is unavailable.',

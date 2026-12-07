@@ -230,9 +230,12 @@ test('a site admin can dry-run, resume apply, and verify a closure-only backfill
 			identity(other.id, other.published_commit),
 		),
 	)
-	readArtifactSourceSnapshot.mockResolvedValue({
-		files: files('@example/dependency', 'current_dependency'),
-	})
+	readArtifactSourceSnapshot.mockImplementation(async ({ repoId }) =>
+		repoId === dependency.repo_id
+			? { files: files('@example/dependency', 'current_dependency') }
+			: null,
+	)
+	readArtifactTreeAtCommit.mockResolvedValue(null)
 
 	const before = await publishedState()
 	const admin = context(['admin'])
@@ -743,5 +746,29 @@ test('backfill separates missing and transient dependency failures and rejects r
 	expect((await identify()).versions).toMatchObject([
 		{ packageId: root.entity_id, reason: 'backfillable' },
 	])
+	await env.BUNDLE_ARTIFACTS_KV.delete(
+		buildPublishedSourceSnapshotKvKey(
+			identity(dependency.id, dependency.published_commit),
+		),
+	)
+	readArtifactTreeAtCommit.mockResolvedValue(
+		files(
+			'@example/classification-dependency',
+			'shared',
+			"import leaf from 'kody:@example/classification-leaf'; export default leaf",
+		),
+	)
+	const beforeRecovery = await publishedState()
+	expect((await identify()).versions).toMatchObject([
+		{ packageId: root.entity_id, reason: 'backfillable' },
+	])
+	expect(await publishedState()).toEqual(beforeRecovery)
 	expect(await apply()).toMatchObject({ written: 1, failed: 0 })
+	expect(
+		await env.BUNDLE_ARTIFACTS_KV.get(
+			buildPublishedSourceSnapshotKvKey(
+				identity(dependency.id, dependency.published_commit),
+			),
+		),
+	).toBeNull()
 })
