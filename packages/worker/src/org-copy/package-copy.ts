@@ -409,6 +409,7 @@ export async function runPackageCopy(input: CopyInput) {
 		manifestPath: source.manifest_path,
 		sourceRoot: source.source_root,
 		requirePersistence: true,
+		requiresExplicitFirstPublish: true,
 	})
 	try {
 		await writeIndependentPackageDraft({

@@ -12,6 +12,7 @@ import { insertSavedPackage } from '#worker/package-registry/repo.ts'
 import {
 	getEntitySourceByIdForUser,
 	insertEntitySource,
+	listEntitySourcesForExternalReconcile,
 } from '#worker/repo/entity-sources.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
@@ -59,6 +60,7 @@ async function createSource(input: {
 	publishedCommit?: string
 	manifestPath: string
 	sourceRoot: string
+	requiresExplicitFirstPublish?: boolean
 }) {
 	const now = new Date().toISOString()
 	const source = {
@@ -76,7 +78,9 @@ async function createSource(input: {
 		created_at: now,
 		updated_at: now,
 	}
-	await insertEntitySource(input.db, source)
+	await insertEntitySource(input.db, source, {
+		requiresExplicitFirstPublish: input.requiresExplicitFirstPublish,
+	})
 	return source
 }
 
@@ -402,6 +406,18 @@ test('creates a private non-serving draft from the reviewed revision without job
 		serving_commit: null,
 	})
 	expect(targetSource?.repo_id).not.toBe(t.source.repo_id)
+	const reconcileCandidates = await listEntitySourcesForExternalReconcile(
+		t.db,
+		{
+			before: new Date().toISOString(),
+			limit: 100,
+			includeAll: true,
+		},
+	)
+	expect(reconcileCandidates.map((source) => source.id)).toContain(t.source.id)
+	expect(reconcileCandidates.map((source) => source.id)).not.toContain(
+		targetSource?.id,
+	)
 	const call = writeDraft.mock.calls[0]?.[0]
 	expect(call).toMatchObject({
 		publishedCommit: revision,

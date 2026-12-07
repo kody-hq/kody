@@ -61,14 +61,16 @@ export function mapEntitySourceRow(
 export async function insertEntitySource(
 	db: D1Database,
 	row: EntitySourceRow,
+	options?: { requiresExplicitFirstPublish?: boolean },
 ): Promise<void> {
+	const explicitFirstPublish = options?.requiresExplicitFirstPublish === true
 	await db
 		.prepare(
 			`INSERT INTO entity_sources (
 				id, user_id, entity_kind, entity_id, repo_id, published_commit, indexed_commit,
 				manifest_path, source_root, last_external_check_at, external_check_until,
-				created_at, updated_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				created_at, updated_at${explicitFirstPublish ? ', requires_explicit_first_publish' : ''}
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?${explicitFirstPublish ? ', 1' : ''})`,
 		)
 		.bind(
 			row.id,
@@ -627,6 +629,7 @@ export async function listEntitySourcesForExternalReconcile(
 		.prepare(
 			`SELECT * FROM entity_sources
 			WHERE entity_kind = 'package'
+				AND (published_commit IS NOT NULL OR requires_explicit_first_publish = 0)
 				${pendingClause}
 				${afterClause}${andLiveDeletedAtSql()}
 			ORDER BY COALESCE(last_external_check_at, created_at) ASC, id ASC

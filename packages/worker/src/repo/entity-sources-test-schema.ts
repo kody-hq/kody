@@ -25,5 +25,6 @@ export const entitySourcesTableSql = `CREATE TABLE IF NOT EXISTS entity_sources 
 	external_check_failed_at TEXT,
 	held_commit TEXT,
 	publish_attempt_seq INTEGER NOT NULL DEFAULT 0,
-	published_attempt INTEGER NOT NULL DEFAULT 0
+	published_attempt INTEGER NOT NULL DEFAULT 0,
+	requires_explicit_first_publish INTEGER NOT NULL DEFAULT 0
 )`
