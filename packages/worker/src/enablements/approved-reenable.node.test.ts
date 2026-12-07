@@ -553,14 +553,41 @@ test('a minted sibling stages its own Keys until its mint link is approved', asy
 	const siblingProof = await t.storeKey('sibling-proof', 'slack')
 	await t.grantUse(siblingSigning, 'ann')
 	await t.grantUse(siblingProof, 'ann')
+	const { handleWebhookIngressRequest } =
+		await import('#worker/webhooks/http.ts')
+	const url = `${baseUrl}/@acme-clients/webhooks/digest/incoming/${urlSecret}`
+	const challenge = () =>
+		handleWebhookIngressRequest(
+			new Request(`${url}?challenge=hello&token=v`),
+			t.env,
+		)
+	const writeOrgProof = (credentialIds: Array<string> | null) =>
+		buildWriteCredentialMappingStatement({
+			db: t.db,
+			orgId: t.acmeId,
+			packageId: t.savedPackage.id,
+			needKey: 'chat',
+			target: { target: 'org' },
+			credentialIds,
+			updatedByUserId: String(t.people.ann.personId),
+			now,
+		}).run()
+	await writeOrgProof([proof])
+	const beforeStaging = await challenge()
+	expect(beforeStaging.status).toBe(200)
+	expect(await beforeStaging.text()).toBe('hello')
 	await save(sibling, 'mail', siblingSigning)
+	const afterStaging = await challenge()
+	expect(afterStaging.status).toBe(200)
+	expect(await afterStaging.text()).toBe('hello')
+	await writeOrgProof(null)
 	const presence = () =>
 		getWebhookEnablementPresence({
 			db: t.db,
 			orgId: t.acmeId,
 			endpointId: sibling,
 		})
-	expect(await presence()).toBe('off')
+	expect(await presence()).toBe('never')
 	expect((await view()).canApprove).toBe(false)
 	await save(sibling, 'chat', siblingProof)
 	const staged = [
@@ -578,17 +605,19 @@ test('a minted sibling stages its own Keys until its mint link is approved', asy
 		},
 	]
 	expect(await readMappings()).toEqual([...active, ...staged])
-	expect(await presence()).toBe('off')
-	const { handleWebhookIngressRequest } =
-		await import('#worker/webhooks/http.ts')
+	expect(await presence()).toBe('never')
+	const send = vi.fn(async () => {})
 	const env = {
 		...t.env,
 		RUN_LOG: {
 			idFromName: (name: string) => name,
-			get: () => ({ startRun: vi.fn(async () => {}) }),
+			get: () => ({
+				startRun: vi.fn(async () => {}),
+				finishRun: vi.fn(async () => ({ ok: true, wrote: false })),
+			}),
 		} as unknown as Env['RUN_LOG'],
 		WEBHOOK_DISPATCH_QUEUE: {
-			send: vi.fn(async () => {}),
+			send,
 		} as unknown as Env['WEBHOOK_DISPATCH_QUEUE'],
 	}
 	const body = '{}'
@@ -600,20 +629,18 @@ test('a minted sibling stages its own Keys until its mint link is approved', asy
 	})
 	const deliver = () =>
 		handleWebhookIngressRequest(
-			new Request(
-				`${baseUrl}/@acme-clients/webhooks/digest/incoming/${urlSecret}`,
-				{
-					method: 'POST',
-					headers: {
-						'content-type': 'application/json',
-						'x-signature': signature,
-					},
-					body,
+			new Request(url, {
+				method: 'POST',
+				headers: {
+					'content-type': 'application/json',
+					'x-signature': signature,
 				},
-			),
+				body,
+			}),
 			env,
 		)
-	expect((await deliver()).status).toBe(404)
+	expect((await deliver()).status).toBe(409)
+	expect(send).not.toHaveBeenCalled()
 	const ready = await view()
 	expect(ready.canApprove).toBe(true)
 	expect(
@@ -631,6 +658,7 @@ test('a minted sibling stages its own Keys until its mint link is approved', asy
 	])
 	expect(await presence()).toBe('live')
 	expect((await deliver()).status).toBe(202)
+	expect(send).toHaveBeenCalledOnce()
 })
 
 function writeSigningMapping(
