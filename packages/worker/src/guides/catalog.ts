@@ -12,6 +12,7 @@ import {
 	type DocsNavSection,
 } from '#universal/docs-nav.ts'
 import accountSecretSetup from '../../../../docs/guides/account-secret-setup.md'
+import ciOidc from '../../../../docs/guides/ci-oidc.md'
 import adminEvents from '../../../../docs/guides/admin-events.md'
 import connectYourAgent from '../../../../docs/guides/connect-your-agent.md'
 import museChat from '../../../../docs/guides/muse-chat.md'
@@ -136,6 +137,7 @@ const guideSources: Array<{ slug: string; raw: string }> = [
 	{ slug: 'mcp-events', raw: mcpEvents },
 	{ slug: 'execution-contexts', raw: executionContexts },
 	{ slug: 'profiles', raw: profiles },
+	{ slug: 'ci-oidc', raw: ciOidc },
 	{ slug: 'agent-apps', raw: agentApps },
 	{ slug: 'wake-your-agent', raw: wakeYourAgent },
 	{ slug: 'heavy-work-offload', raw: heavyWorkOffload },

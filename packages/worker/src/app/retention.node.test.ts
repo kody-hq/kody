@@ -167,6 +167,13 @@ function createRetentionDb() {
 			CHECK (owner_kind <> 'person' OR acting_user_id IS NOT NULL),
 			CHECK ((parent_profile_id IS NULL) = (depth = 1))
 		);
+		CREATE TABLE IF NOT EXISTS oidc_exchange_jtis (
+			issuer_url TEXT NOT NULL,
+			jti TEXT NOT NULL,
+			org_id TEXT NOT NULL,
+			expires_at TEXT NOT NULL,
+			PRIMARY KEY (issuer_url, jti)
+		);
 		CREATE TABLE grants (
 			id TEXT PRIMARY KEY NOT NULL,
 			org_id TEXT NOT NULL,

@@ -64,6 +64,7 @@ export const essentialTransactionalEmailKinds = [
 	'platform_feedback_acknowledgement',
 	'platform_feedback_outcome',
 	'package_owner_notice',
+	'ci_oidc_trust_notice',
 	'guest_claim_code',
 	'guest_claim_merged',
 ] as const

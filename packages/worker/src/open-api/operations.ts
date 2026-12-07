@@ -85,6 +85,7 @@ const nativeApiOperationIds = [
 	'tokenRevoke',
 	'profileHandoff',
 	'cliCredentialBootstrapRedeem',
+	'oidcTokenExchange',
 	'capabilityProxySession',
 	'capabilityProxyCall',
 	'capabilityProxyGatewayFetch',
@@ -350,6 +351,22 @@ export const apiOperations: ReadonlyArray<ApiOperation> = [
 		['GET', '/v1/profiles/{profile_id}', 'profileGet'],
 		['PATCH', '/v1/profiles/{profile_id}', 'profileUpdate'],
 		['DELETE', '/v1/profiles/{profile_id}', 'profileRevoke'],
+		['GET', '/v1/oidc/issuers', 'profileOidcIssuerList'],
+		['POST', '/v1/oidc/issuers', 'profileOidcIssuerCreate'],
+		['PATCH', '/v1/oidc/issuers/{issuer_id}', 'profileOidcIssuerUpdate'],
+		['DELETE', '/v1/oidc/issuers/{issuer_id}', 'profileOidcIssuerDelete'],
+		[
+			'GET',
+			'/v1/profiles/{profile_id}/oidc-trust-rules',
+			'profileOidcTrustRuleList',
+		],
+		[
+			'POST',
+			'/v1/profiles/{profile_id}/oidc-trust-rules',
+			'profileOidcTrustRuleCreate',
+		],
+		['PATCH', '/v1/oidc/trust-rules/{rule_id}', 'profileOidcTrustRuleUpdate'],
+		['DELETE', '/v1/oidc/trust-rules/{rule_id}', 'profileOidcTrustRuleDelete'],
 	]),
 	...capabilityRoutes('packages', [
 		['GET', '/v1/apps', 'appList'],
@@ -748,6 +765,8 @@ export const apiOperations: ReadonlyArray<ApiOperation> = [
 		'cliCredentialBootstrapRedeem',
 		'none',
 	),
+	// CI OIDC exchange is JWT-authenticated (no Bearer); the trust rule decides.
+	nativeRoute('POST', '/v1/oidc/token', 'oidcTokenExchange', 'none'),
 	nativeRoute('GET', '/v1/tokens/current', 'tokenGetCurrent', 'none'),
 	// Profile creation runs its own chain and grant checks (ADR 0092).
 	nativeRoute('POST', '/v1/profiles/handoff', 'profileHandoff', 'none'),

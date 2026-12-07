@@ -62,6 +62,7 @@ Usage:
   kody status [--mcp-url <url>] [--api-url <url>]
   kody auth bootstrap (--code <kody_bc_…> | --scopes <list>) [--lifetime short|long | --idle-ttl-seconds <n> --max-lifetime-seconds <n>]
                       [--token <token>] [--mcp-url <url>] [--api-url <url>]
+  kody auth oidc --org <slug> --profile <name> [--token-env <VAR> | --token-file <path>] [--audience <aud>] [--api-url <url>] [--json]
   kody auth setup-git [--mcp-url <url>] [--api-url <url>]
   kody auth remove-git [--mcp-url <url>] [--api-url <url>]
   kody git-credential <get|store|erase>
@@ -199,6 +200,14 @@ ${orgBlock}
              credential, then redeems and saves it. A child never exceeds
              its parent's scopes or expiry. \`--code\` with \`--scopes\` is
              an error.
+
+  auth oidc  CI only. Trade the job's OIDC token for a short-lived token
+             bound to a profile with a matching trust rule (see
+             guide:ci_oidc), saved as the CLI credential for --org. In
+             GitHub Actions (\`permissions: id-token: write\`) it requests
+             the ID token itself and exchanges again on expiry. Elsewhere,
+             pass --token-env or --token-file. The audience is
+             \`https://kody.codes/@<org>\`.
 
   auth setup-git
              Install a Git credential helper for HTTPS clones/fetches/pushes

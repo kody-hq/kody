@@ -49,6 +49,12 @@ export function operationAllowsCliOauth(operation: ApiOperation): boolean {
 }
 
 /** Code-authenticated CLI redeem — no Bearer (ADR 0056). */
+export function isOidcTokenExchangeOperation(operation: ApiOperation): boolean {
+	return (
+		operation.kind === 'native' && operation.operationId === 'oidcTokenExchange'
+	)
+}
+
 export function isCliCredentialBootstrapRedeemOperation(
 	operation: ApiOperation,
 ): boolean {

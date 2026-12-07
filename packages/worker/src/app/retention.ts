@@ -5,6 +5,7 @@
  * present so restore-window artifacts are not pruned before hard purge.
  */
 import { purgeProfiles } from '#worker/profiles/store.ts'
+import { purgeExpiredJtis } from '#worker/ci-oidc/store.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { accountRetentionDispositions } from '#app/account-retention-dispositions.ts'
 import { runD1WithRetry } from '#worker/d1-retry.ts'
@@ -950,6 +951,14 @@ export async function pruneRetention(input: {
 			run: async () => {
 				const purged = await purgeProfiles(db, { now })
 				result.profiles += purged.profiles
+				return false
+			},
+		},
+		{
+			table: 'oidc_exchange_jtis',
+			done: false,
+			run: async () => {
+				await purgeExpiredJtis(db, { now })
 				return false
 			},
 		},

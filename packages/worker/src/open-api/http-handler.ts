@@ -32,6 +32,10 @@ import { getStaticRegistry } from '#mcp/capabilities/registry.ts'
 import { isReadOnlyStorageSqlQuery } from '#worker/storage-runner.ts'
 import { redeemCliCredentialBootstrap } from '#worker/api-tokens/cli-credential-bootstrap.ts'
 import {
+	exchangeCiOidcToken,
+	oidcTokenExchangeInputSchema,
+} from '#worker/ci-oidc/exchange.ts'
+import {
 	recordUsage,
 	usageAttributionFieldsFromRequest,
 } from '#worker/usage/record-usage.ts'
@@ -71,6 +75,7 @@ import {
 	isCapabilityProxyOperation,
 	operationAllowsCliOauth,
 	isCliCredentialBootstrapRedeemOperation,
+	isOidcTokenExchangeOperation,
 } from './invoke.ts'
 import {
 	capabilityProxyGatewayFetchResponse,
@@ -282,6 +287,53 @@ async function handleOperation(input: {
 	}
 	const startedAt = Date.now()
 	const matchedOperation = match.operation
+
+	// CI OIDC exchange: the issuer-signed JWT is the credential (no Bearer).
+	if (isOidcTokenExchangeOperation(matchedOperation)) {
+		if (input.request.headers.get('Authorization')) {
+			throw invalidRequest(
+				'Do not send Authorization on the OIDC token exchange; the CI OIDC JWT in subject_token is the credential.',
+			)
+		}
+		const resolved = resolveApiOperation(
+			matchedOperation,
+			await getStaticRegistry(),
+		)
+		const params = await readOperationParams({
+			request: input.request,
+			url: input.url,
+			match,
+			inputSchema: resolved.inputSchema,
+		})
+		const exchanged = await exchangeCiOidcToken({
+			env: input.env,
+			appOrigin: input.appOrigin,
+			params: parseNativeInput(oidcTokenExchangeInputSchema, params),
+			waitUntil: input.waitUntil,
+		})
+		input.waitUntil(
+			recordUsage(
+				input.env,
+				{
+					userId: exchanged.actingUserId,
+					eventType: 'api_call',
+					entityId: matchedOperation.operationId,
+					durationMs: Date.now() - startedAt,
+					outcome: 'success',
+				},
+				{ waitUntil: input.waitUntil },
+			),
+		)
+		if (shouldCheckNativeOutput(input.env)) {
+			assertNativeOutputMatchesSchema({
+				operationId: matchedOperation.operationId,
+				outputSchema:
+					nativeApiOperationDefinitions.oidcTokenExchange.outputSchema,
+				result: exchanged.output,
+			})
+		}
+		return json(exchanged.output)
+	}
 
 	// ADR 0056: CLI bootstrap redeem is code-authenticated only (no Bearer).
 	if (isCliCredentialBootstrapRedeemOperation(matchedOperation)) {

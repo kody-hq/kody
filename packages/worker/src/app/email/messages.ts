@@ -770,6 +770,32 @@ export function buildJobAutoDisabledEmail(input: {
 	})
 }
 
+/** CI OIDC trust changed on an org: an issuer, a trust rule, or issuer keys. */
+export function buildCiOidcTrustNoticeEmail(input: {
+	appBaseUrl: string
+	ownerLabel: string
+	subject: string
+	heading: string
+	body: Array<string>
+	reviewUrl: string
+	supportUrl: string
+}) {
+	return renderTransactionalEmail({
+		appBaseUrl: input.appBaseUrl,
+		subject: input.subject,
+		preheader: `CI trust for ${input.ownerLabel} changed.`,
+		heading: input.heading,
+		body: [
+			...input.body,
+			'If you did not expect this, remove the issuer or trust rule and revoke the profile tokens it issued.',
+		],
+		action: { label: 'Review profiles', url: input.reviewUrl },
+		afterAction: [`Support: ${input.supportUrl}`],
+		footnote:
+			"You're receiving this because you own an org whose CI token exchange trust changed. These security notices cannot be turned off.",
+	})
+}
+
 const machineNoticeCopy = {
 	elevation: {
 		subject: (name: string) => `${name} has more access than you`,

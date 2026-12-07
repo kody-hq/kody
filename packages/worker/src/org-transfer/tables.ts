@@ -241,6 +241,13 @@ export const orgTransferTables: Record<string, OrgTransferTableDisposition> = {
 	profiles: move(
 		'Only hidden profiles tied to moved package apps are re-pointed. Personal profiles stay in their original org.',
 	),
+	oidc_issuers: keep(orgMembershipShape),
+	profile_oidc_trust_rules: keep(
+		'CI OIDC trust rules are org access configuration and stay; the target org adds its own rules for a moved profile.',
+	),
+	oidc_exchange_jtis: keep(
+		'Single-use replay markers for past exchanges; they expire on their own.',
+	),
 	execution_context_org_attachments: keep(
 		'Attachments link a context to an org by its operator; they are not resources of the transferred packages.',
 	),
