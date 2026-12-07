@@ -160,7 +160,7 @@ export async function prepareTransferReleaseCutover(input: {
 						to,
 						stage.commit,
 						capabilities.capabilitySet.fingerprint,
-						JSON.stringify(capabilities.capabilitySet),
+						JSON.stringify(capabilities.capabilitySet.entries),
 						JSON.stringify(capabilities.dependencySnapshot),
 						input.actorUserId,
 						now,

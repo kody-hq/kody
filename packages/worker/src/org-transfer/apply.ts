@@ -332,6 +332,20 @@ async function planWithFingerprint(input: {
 			: undefined
 	if (review) {
 		summary.package_releases = review.reports
+		const carriedApprovalIds = new Set(
+			review.reviewed.flatMap((pkg) =>
+				pkg.approvals.carried.map((approval) => String(approval['id'])),
+			),
+		)
+		for (const orphan of summary.orphans) {
+			if (
+				orphan.table === 'package_capability_approvals' &&
+				carriedApprovalIds.has(orphan.key)
+			) {
+				orphan.reason =
+					'Source approval is replaced by a carried approval in the target organization.'
+			}
+		}
 		const staged = new Set(
 			review.reviewed.flatMap((pkg) =>
 				'stage' in pkg.release ? [pkg.id] : [],

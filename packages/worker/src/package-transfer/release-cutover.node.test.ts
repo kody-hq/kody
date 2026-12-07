@@ -24,6 +24,9 @@ const git = vi.hoisted(() => ({
 	verify: vi.fn(),
 	reconcile: vi.fn(),
 }))
+const approvedCapabilities = [
+	{ kind: 'realtime', anonymousRealtime: 'receive' },
+]
 vi.mock('#worker/jobs/jobs-data.ts', () => ({
 	jobsData: () => ({ listJobsForUser: async () => [] }),
 }))
@@ -43,7 +46,10 @@ vi.mock('./stage-release.ts', async (importOriginal) => ({
 }))
 vi.mock('./review-staged-capabilities.ts', () => ({
 	reviewStagedTransferCapabilities: async () => ({
-		capabilitySet: { fingerprint: 'approved-capabilities' },
+		capabilitySet: {
+			fingerprint: 'approved-capabilities',
+			entries: approvedCapabilities,
+		},
 		dependencySnapshot: { root: { kodyId: 'alpha' } },
 	}),
 }))
@@ -167,6 +173,12 @@ test.each(['fast_forwarded', 'main_moved'] as const)(
 				}),
 			]),
 		)
+		expect(dry.summary.orphans).toContainEqual({
+			table: 'package_capability_approvals',
+			key: 'approval-a',
+			reason:
+				'Source approval is replaced by a carried approval in the target organization.',
+		})
 		const assertCutover = () => {
 			expect(
 				sqlite
@@ -203,7 +215,7 @@ test.each(['fast_forwarded', 'main_moved'] as const)(
 		expect(
 			sqlite
 				.prepare(
-					'SELECT id, approved_by_user_id, published_commit FROM package_capability_approvals',
+					'SELECT id, approved_by_user_id, published_commit, capability_set_json FROM package_capability_approvals',
 				)
 				.all(),
 		).toEqual([
@@ -211,6 +223,7 @@ test.each(['fast_forwarded', 'main_moved'] as const)(
 				id: 'approval-a',
 				approved_by_user_id: 'person-brad',
 				published_commit: stage.commit,
+				capability_set_json: JSON.stringify(approvedCapabilities),
 			},
 		])
 		expect(
