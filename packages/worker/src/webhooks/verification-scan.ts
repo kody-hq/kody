@@ -110,7 +110,7 @@ async function listWebhookEndpoints(db: D1Database, includeDisabled: boolean) {
 	}
 }
 
-export async function loadWebhookVerificationInventory(input: {
+async function loadWebhookVerificationInventory(input: {
 	env: Env
 	includeDisabled?: boolean
 }) {
