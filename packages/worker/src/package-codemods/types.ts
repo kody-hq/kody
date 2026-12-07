@@ -38,7 +38,7 @@ export type PackageAppCapabilityHostFacts = {
 		/** Observed `credential.named` refusals; no capability entry covers them. */
 		credentialNamedCalls: number
 	}
-	/** Builtin capability names; only these are ever added to a manifest. */
+	/** Builtin capability names eligible for addition from runtime evidence. */
 	platformCapabilityNames: Array<string>
 }
 

@@ -19,7 +19,10 @@ import {
 
 const platformCapabilityNames = ['jobList', 'packageList', 'secretList']
 
-function appFiles(source: string, capabilities: Array<string> = []) {
+function appFiles(
+	source: string,
+	capabilities: Array<string> = [],
+): Record<string, string> {
 	return {
 		'package.json': `${JSON.stringify(
 			{
@@ -139,19 +142,62 @@ test('0018 adds capabilities called through an imported helper', async () => {
 	expect(findings[0]?.message).toMatch(/^declare capabilities:/)
 })
 
-test('0018 leaves MCP server tools for the owner to declare', async () => {
+test('0018 adds reachable exact MCP tools and leaves computed, observed-only and invalid names for review', async () => {
 	const files = appFiles(
-		"import { kody } from 'kody:runtime'\nexport default async (tool) => [await kody.mcp.notes.list_notes({}), await kody.mcp.notes[tool]({})]\n",
+		"import { kody } from 'kody:runtime'\nexport default async (tool) => [await kody.mcp.notes.list_notes({}), await kody.mcp.notes[tool]({}), await kody.mcp.notes['*']({})]\n",
 	)
+	files['unreached.ts'] =
+		"import { kody } from 'kody:runtime'\nexport const unused = () => kody.mcp.notes.unused({})"
 	const result = await declarePackageAppCapabilitiesCodemod.transform(
 		files,
-		context(),
+		context({
+			observed: {
+				names: ['mcp:notes:observed_only', 'mcp:notes:unused'],
+				credentialNamedCalls: 0,
+			},
+		}),
+	)
+	expect(result.changed).toBe(true)
+	expect(declared(result.files)).toEqual(['mcp:notes:list_notes'])
+	expect(result.ownerDetail).toMatchObject({
+		addedCapabilities: ['mcp:notes:list_notes'],
+		unresolved: { mcpCalls: 4, unknownCapabilityNames: 0 },
+	})
+})
+
+test('0018 adds only the exact tool in a reached imported export', async () => {
+	const files = appFiles(importsHelper)
+	const closure = await closureFor(files, {
+		'@example/helper': {
+			...helper,
+			files: {
+				...helper.files,
+				'lib.ts':
+					"import { kody } from 'kody:runtime'\nexport const listSecrets = () => kody.mcp.notes.list_notes({})",
+				'unreached.ts':
+					"import { kody } from 'kody:runtime'\nexport default () => kody.mcp.notes.unused({})",
+			},
+		},
+	})
+	const result = await declarePackageAppCapabilitiesCodemod.transform(
+		files,
+		context({ closure }),
+	)
+	expect(declared(result.files)).toEqual(['mcp:notes:list_notes'])
+})
+
+test('0018 leaves a log-only exact MCP declaration manual without changing the manifest', async () => {
+	const files = appFiles('export default () => null')
+	const result = await declarePackageAppCapabilitiesCodemod.transform(
+		files,
+		context({
+			observed: { names: ['mcp:notes:list_notes'], credentialNamedCalls: 0 },
+		}),
 	)
 	expect(result.changed).toBe(false)
-	expect(result.ownerDetail).toMatchObject({
-		addedCapabilities: [],
-		unresolved: { mcpCalls: 2, unknownCapabilityNames: 0 },
-	})
+	expect(result.needsManual).toEqual([
+		{ path: null, message: declarePackageAppCapabilitiesMessages.mcp },
+	])
 })
 
 test('0018 is idempotent and keeps existing declarations first', async () => {
