@@ -4,6 +4,7 @@ import {
 	cleanupPreviewResources,
 	previewCleanupBudgetMsDefault,
 	previewResourceNamePattern,
+	prRehearsalStackNames,
 } from './preview-resources.ts'
 import { cloudflareApiRequest, fail } from './resource-utils.ts'
 
@@ -106,6 +107,19 @@ export function collectPreviewPullRequestNumbers(
 		if (number !== null) numbers.add(number)
 	}
 	return [...numbers].sort((left, right) => left - right)
+}
+
+export function closedPrPreviewStacks(number: number, names: Iterable<string>) {
+	const preview = `kody-pr-${String(number)}`
+	const rehearsal = Object.values(prRehearsalStackNames(String(number)))
+	const discovered = new Set<string>()
+	for (const name of names) {
+		const stack = rehearsal.find(
+			(candidate) => name === candidate || name.startsWith(`${candidate}-`),
+		)
+		if (stack) discovered.add(stack)
+	}
+	return [preview, ...rehearsal.filter((stack) => discovered.has(stack))]
 }
 
 /**
@@ -697,7 +711,7 @@ async function main() {
 		].join('\n'),
 	)
 
-	const failed: Array<number> = []
+	const failed: Array<string> = []
 	for (const [index, number] of plan.sweep.entries()) {
 		if (!hasBudget()) {
 			const remaining = plan.sweep.slice(index)
@@ -711,15 +725,18 @@ async function main() {
 			console.log(`Skipping kody-pr-${String(number)}: PR is no longer closed.`)
 			continue
 		}
-		const workerName = `kody-pr-${String(number)}`
-		assertPreviewResourceName(workerName, 'worker')
-		console.log(`Cleaning up ${workerName}${dryRun ? ' (dry run)' : ''}.`)
-		try {
-			await cleanupPreviewResources({ workerName, dryRun, ...client })
-		} catch (error) {
-			console.error(error instanceof Error ? error.message : String(error))
-			failed.push(number)
-		}
+		await Promise.all(
+			closedPrPreviewStacks(number, names).map(async (workerName) => {
+				assertPreviewResourceName(workerName, 'worker')
+				console.log(`Cleaning up ${workerName}${dryRun ? ' (dry run)' : ''}.`)
+				try {
+					await cleanupPreviewResources({ workerName, dryRun, ...client })
+				} catch (error) {
+					console.error(error instanceof Error ? error.message : String(error))
+					failed.push(workerName)
+				}
+			}),
+		)
 	}
 
 	const branchWorkerNames = collectPreviewBranchWorkerNames(names)
@@ -857,10 +874,7 @@ async function main() {
 	}
 
 	if (failed.length > 0 || failedBranches.length > 0) {
-		const failedNames = [
-			...failed.map((number) => `kody-pr-${String(number)}`),
-			...failedBranches,
-		]
+		const failedNames = [...failed, ...failedBranches]
 		fail(
 			`Preview sweep could not fully clean up: ${failedNames.join(', ')}. The next scheduled run retries them.`,
 		)

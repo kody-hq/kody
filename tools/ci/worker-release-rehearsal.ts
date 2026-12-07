@@ -1,16 +1,26 @@
 import { execFileSync } from 'node:child_process'
 import { appendFile } from 'node:fs/promises'
 import { setTimeout as wait } from 'node:timers/promises'
+import { isDeepStrictEqual } from 'node:util'
+import { defaultKnownMigrationDirectories } from '../check-migrations.ts'
 import { isExecutedDirectly } from '../node-runtime.ts'
 import { seedCandidateProbe } from './candidate-package-fixture.ts'
 import { runPackageProbes } from './deploy-package-probe.ts'
-import { readLedgerTuple } from './production-worker-ledger.ts'
 import {
+	cleanupPreviewResources,
+	prRehearsalStackNames,
+} from './preview-resources.ts'
+import { readLedgerTuple } from './production-worker-ledger.ts'
+import { parseJsonc } from './resource-utils.ts'
+import {
+	candidateAccount,
 	candidateStack,
+	IncompatibleRehearsalMigrationHistory,
 	inspectCandidateTopology,
 	prepareCandidateStack,
 	rehearsalProbeStack,
 	rehearsalStack,
+	resolvePrRehearsalStacks,
 } from './worker-candidate-stack.ts'
 import { releaseWorkers } from './worker-release-bundles.ts'
 import { runWorkerPromotion, type VersionTuple } from './worker-promotion.ts'
@@ -23,6 +33,70 @@ function git(...args: Array<string>) {
 		encoding: 'utf8',
 		stdio: ['ignore', 'pipe', 'inherit'],
 	}).trim()
+}
+
+const migrationConfigs = [
+	'packages/worker/wrangler.jsonc',
+	'packages/platform-worker/wrangler.jsonc',
+	'packages/runtime-worker/wrangler.jsonc',
+	'packages/jobs-worker/wrangler.jsonc',
+	'packages/push-queue-worker/wrangler.jsonc',
+]
+
+function migrationHistories(source: string) {
+	type Config = { migrations?: unknown }
+	const { migrations, env } = parseJsonc<
+		Config & { env?: Record<string, Config> }
+	>(source)
+	return {
+		migrations,
+		environments: Object.fromEntries(
+			Object.entries(env ?? {})
+				.filter(([, config]) => config.migrations !== undefined)
+				.map(([name, config]) => [name, config.migrations]),
+		),
+	}
+}
+
+export function hasPrRehearsalMigrationChanges(commit: string, runGit = git) {
+	const base = `${commit}^1`
+	const paths = runGit(
+		'diff',
+		'--name-only',
+		'--no-renames',
+		base,
+		commit,
+		'--',
+		...migrationConfigs,
+		...defaultKnownMigrationDirectories,
+	).split('\n')
+	return paths.some((path) => {
+		if (path.endsWith('.sql')) return true
+		if (!migrationConfigs.includes(path)) return false
+		return !isDeepStrictEqual(
+			migrationHistories(runGit('show', `${base}:${path}`)),
+			migrationHistories(runGit('show', `${commit}:${path}`)),
+		)
+	})
+}
+
+export async function runPrRehearsal(
+	ref: string,
+	migrationChanges: boolean,
+	rehearse: (
+		stacks: ReturnType<typeof resolvePrRehearsalStacks>,
+		isolated: boolean,
+	) => Promise<void>,
+) {
+	if (!migrationChanges) {
+		try {
+			return await rehearse(resolvePrRehearsalStacks(ref, false), false)
+		} catch (error) {
+			if (!(error instanceof IncompatibleRehearsalMigrationHistory)) throw error
+			console.log('Shared rehearsal migration history is incompatible.')
+		}
+	}
+	await rehearse(resolvePrRehearsalStacks(ref, true), true)
 }
 
 function pushRehearsalRef(
@@ -152,9 +226,50 @@ async function run(mode: string, root: string) {
 		)
 		return
 	}
+	if (mode === 'pr') {
+		if (event !== 'pull_request' || !ref)
+			throw new Error('PR rehearsal requires a pull request merge ref.')
+		await runPrRehearsal(
+			ref,
+			hasPrRehearsalMigrationChanges(commit),
+			async (stacks, isolated) => {
+				if (isolated) {
+					await appendFile(output, 'isolated=true\n')
+					console.log('Using temporary PR rehearsal fleets.')
+				}
+				await rehearse({ stacks, mode, root, tree, commit, id })
+			},
+		)
+		return
+	}
+	await rehearse({
+		stacks: { gate: rehearsalProbeStack, target: rehearsalStack },
+		mode,
+		root,
+		tree,
+		commit,
+		id,
+	})
+}
+
+async function rehearse({
+	stacks,
+	mode,
+	root,
+	tree,
+	commit,
+	id,
+}: {
+	stacks: ReturnType<typeof resolvePrRehearsalStacks>
+	mode: string
+	root: string
+	tree: string
+	commit: string
+	id: string
+}) {
 	const isNormalDeploy = mode === 'normal' || mode === 'pr'
 	const gateTarget = await deployGate({
-		stack: rehearsalProbeStack,
+		stack: stacks.gate,
 		root,
 		tree,
 		commit,
@@ -168,7 +283,7 @@ async function run(mode: string, root: string) {
 		await runPackageProbes(gate)
 	}
 	const target = await prepareCandidateStack({
-		stack: rehearsalStack,
+		stack: stacks.target,
 		root,
 		tree,
 		commit,
@@ -274,6 +389,18 @@ if (isExecutedDirectly(import.meta.url)) {
 	const [mode, root] = process.argv.slice(2)
 	if (mode === 'inspect') {
 		console.log(await inspectCandidateTopology(rehearsalProbeStack))
+	} else if (mode === 'cleanup-pr') {
+		const account = candidateAccount()
+		const stacks = prRehearsalStackNames(root ?? '')
+		const outcomes = await Promise.allSettled(
+			Object.values(stacks).map((workerName) =>
+				cleanupPreviewResources({ ...account, workerName, dryRun: false }),
+			),
+		)
+		for (const outcome of outcomes)
+			if (outcome.status === 'rejected') console.error(outcome.reason)
+		if (outcomes.some(({ status }) => status === 'rejected'))
+			throw new Error('Could not clean up temporary PR rehearsal fleets.')
 	} else {
 		if (!mode || !root)
 			throw new Error(

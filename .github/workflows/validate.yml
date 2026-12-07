@@ -1321,7 +1321,7 @@ jobs:
       - name: 📦 Checkout
         uses: actions/checkout@v6.0.2
         with:
-          fetch-depth: 1
+          fetch-depth: 2
 
       - name: 🧰 Setup
         uses: ./.github/actions/setup-validate
@@ -1358,6 +1358,7 @@ jobs:
           node tools/ci/worker-release-bundles.ts verify .tmp/worker-release "$RELEASE_TREE"
 
       - name: Run isolated rehearsal deploy and probes
+        id: rehearse
         env:
           CLOUDFLARE_ENV: preview
           CI_CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
@@ -1368,6 +1369,16 @@ jobs:
           RELEASE_TREE: ${{ steps.tree.outputs.hash }}
           DEPLOY_COMMIT_SHA: ${{ steps.tree.outputs.commit }}
         run: node tools/ci/worker-release-rehearsal.ts pr .tmp/worker-release
+
+      - name: Clean up temporary PR rehearsal fleets
+        if: always() && steps.rehearse.outputs.isolated == 'true'
+        env:
+          CLOUDFLARE_ENV: preview
+          CI_CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: node tools/ci/worker-release-rehearsal.ts cleanup-pr "$PR_NUMBER"
 
   queue_shadow:
     name: 🔬 Queue affected tests (shadow)

@@ -5,6 +5,7 @@ import { expect, test, vi } from 'vitest'
 import { planPreviewOriginQueues } from './preview-queue-plan.ts'
 import {
 	assertPreviewResourceName,
+	buildPreviewResourceNames,
 	isPreviewProvisioningName,
 } from './preview-resources.ts'
 import {
@@ -17,9 +18,14 @@ import {
 	prepareCandidateStack,
 	rehearsalProbeStack,
 	rehearsalStack,
+	resolvePrRehearsalStacks,
 	runCandidateCommand,
 } from './worker-candidate-stack.ts'
 import { releaseWorkerNames, releaseWorkers } from './worker-release-bundles.ts'
+import {
+	hasPrRehearsalMigrationChanges,
+	runPrRehearsal,
+} from './worker-release-rehearsal.ts'
 
 test('candidate commands can complete without buffering migration output', () => {
 	expect(() =>
@@ -33,6 +39,110 @@ test('candidate commands can complete without buffering migration output', () =>
 	).toBe('binding=example\n')
 	expect(() => runCandidateCommand(['-e', 'process.exit(1)'])).toThrow(
 		'Isolated candidate command failed',
+	)
+})
+
+test('a migration PR cannot leave its tag or D1 state for an unrelated rehearsal', async () => {
+	const base = [{ tag: 'main', new_sqlite_classes: ['Main'] }]
+	const branch = [...base, { tag: 'feature', new_sqlite_classes: ['Feature'] }]
+	const config = 'packages/platform-worker/wrangler.jsonc'
+	const changed = (paths: string, migrations = base) =>
+		hasPrRehearsalMigrationChanges('head', (command, at) =>
+			command === 'diff'
+				? paths
+				: JSON.stringify({
+						env: {
+							preview: {
+								migrations: at === `head:${config}` ? migrations : base,
+							},
+						},
+						vars: { feature: at === `head:${config}` },
+					}),
+		)
+	expect(changed(config, branch)).toBe(true)
+	expect(
+		changed(config, [{ tag: 'main', new_sqlite_classes: ['Other'] }]),
+	).toBe(true)
+	expect(changed(config)).toBe(false)
+	for (const migration of [
+		'packages/worker/migrations/0001_init.sql',
+		'packages/worker/audit-migrations/0001_init.sql',
+		'packages/jobs-worker/migrations/0001_init.sql',
+	])
+		expect(changed(migration)).toBe(true)
+
+	const tags = new Map([
+		[rehearsalProbeStack as string, 'main'],
+		[rehearsalStack as string, 'main'],
+	])
+	const d1 = (stack: string) => {
+		const names = buildPreviewResourceNames(stack)
+		return [
+			names.d1DatabaseName,
+			names.auditD1DatabaseName,
+			names.jobsD1DatabaseName,
+		]
+	}
+	const sharedD1 = [...d1(rehearsalProbeStack), ...d1(rehearsalStack)]
+	await runPrRehearsal(
+		'refs/pull/123/merge',
+		changed(config, branch),
+		async (stacks) => {
+			const isolatedD1 = [...d1(stacks.gate), ...d1(stacks.target)]
+			expect(new Set([...sharedD1, ...isolatedD1]).size).toBe(12)
+			for (const stack of [stacks.gate, stacks.target]) {
+				expect(() => assertPreviewResourceName(stack, 'worker')).not.toThrow()
+				for (const queue of planPreviewOriginQueues(stack).queueNames) {
+					expect(queue.length).toBeLessThanOrEqual(63)
+					expect(isPreviewProvisioningName(queue, stack)).toBe(true)
+				}
+				expect(
+					needsAdditiveRehearsalMigration(branch, tags.get(stack) ?? 'main'),
+				).toBe(true)
+				tags.set(stack, 'feature')
+			}
+		},
+	)
+	await runPrRehearsal(
+		'refs/pull/456/merge',
+		changed(config),
+		async (stacks, isolated) => {
+			expect(isolated).toBe(false)
+			expect(stacks).toEqual({
+				gate: rehearsalProbeStack,
+				target: rehearsalStack,
+			})
+			for (const stack of [stacks.gate, stacks.target])
+				expect(needsAdditiveRehearsalMigration(base, tags.get(stack))).toBe(
+					false,
+				)
+		},
+	)
+})
+
+test('only incompatible shared migration state retries in the temporary pair', async () => {
+	const ref = 'refs/pull/123/merge'
+	const attempts: Array<string> = []
+	await runPrRehearsal(ref, false, async ({ gate }, isolated) => {
+		attempts.push(gate)
+		if (!isolated)
+			needsAdditiveRehearsalMigration(
+				[{ tag: 'main', new_classes: ['Main'] }],
+				'old-pr',
+			)
+	})
+	expect(attempts).toEqual([
+		rehearsalProbeStack,
+		resolvePrRehearsalStacks(ref, true).gate,
+	])
+	await expect(
+		runPrRehearsal(ref, false, async (_stacks, isolated) => {
+			expect(isolated).toBe(false)
+			throw new Error('probe failed')
+		}),
+	).rejects.toThrow('probe failed')
+	expect(() => resolvePrRehearsalStacks('refs/heads/main', true)).toThrow(
+		'merge ref',
 	)
 })
 

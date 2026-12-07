@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest'
 import {
+	closedPrPreviewStacks,
 	collectBranchPreviewSources,
 	collectPreviewBranchWorkerNames,
 	collectPreviewPullRequestNumbers,
@@ -56,6 +57,25 @@ test('collectPreviewPullRequestNumbers dedupes and sorts PR numbers', () => {
 			'kody-branch-x',
 		]),
 	).toEqual([4, 30])
+})
+
+test('closed PR preview cleanup picks up lingering rehearsal Workers and D1', () => {
+	expect(
+		closedPrPreviewStacks(
+			4,
+			new Set([
+				'kody-pr-4-rehearsal-jobs-db',
+				'kody-pr-4-rehearsal-gate-platform',
+				'kody-pr-40-rehearsal',
+			]),
+		),
+	).toEqual(['kody-pr-4', 'kody-pr-4-rehearsal-gate', 'kody-pr-4-rehearsal'])
+	expect(
+		closedPrPreviewStacks(40, new Set(['kody-pr-4-rehearsal-db'])),
+	).toEqual(['kody-pr-40'])
+	expect(
+		closedPrPreviewStacks(4, ['kody-pr-4-rehearsal-gate-jobs-db']),
+	).toEqual(['kody-pr-4', 'kody-pr-4-rehearsal-gate'])
 })
 
 test('previewBranchWorkerName reads the bare worker name from any branch-preview resource', () => {
