@@ -1024,7 +1024,7 @@ test('a second credential lands in the bucket the first transfer created', async
 	).toHaveLength(1)
 })
 
-test('a partial trigger mapping and a webhook that names the secret block the move', async () => {
+test('a partial trigger mapping blocks the move but a retired webhook name pin does not', async () => {
 	const { sqlite, db, credentialId } = await seedCredential()
 	declareExampleNeed(sqlite, 'alpha')
 	sqlite
@@ -1041,8 +1041,8 @@ test('a partial trigger mapping and a webhook that names the secret block the mo
 		)
 	sqlite
 		.prepare(
-			`INSERT INTO webhook_endpoints (id, user_id, package_id, webhook_name, url_secret_hash, created_at, rotated_at, hmac_secret_name)
-			 VALUES ('hook-beta', ?, ?, 'events', 'hash-beta', ?, ?, 'API_KEY')`,
+			`INSERT INTO webhook_endpoints (id, user_id, package_id, webhook_name, url_secret_hash, created_at, rotated_at, legacy_hmac_pin_json)
+			 VALUES ('hook-beta', ?, ?, 'events', 'hash-beta', ?, ?, '["API_KEY",null]')`,
 		)
 		.run(src, pkgB, now, now)
 	const planned = await transfer({
@@ -1057,7 +1057,7 @@ test('a partial trigger mapping and a webhook that names the secret block the mo
 	expect(codes).toContain('credential_mapping_partial')
 	expect(
 		scopeOf(planned).credential_transfer!.source_users.map((user) => user.kind),
-	).toEqual(['webhook'])
+	).toEqual([])
 	expect(scopeOf(planned).credential_transfer!.mappings_moved).toEqual([])
 })
 

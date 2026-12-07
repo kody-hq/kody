@@ -267,8 +267,8 @@ on its own, not with provider, inject, or placement. The audit log records
 the same ID.
 
 Name picks, `credential.named()`, and legacy name lookups do not follow a
-rename. Review `rename.known_references` for webhook and secret provider
-settings and search your code separately. For stable scripts use
+rename. Review `rename.known_references` for secret provider settings and search
+your code separately. For stable scripts use
 `--credential key=id:<credential id>`.
 
 The

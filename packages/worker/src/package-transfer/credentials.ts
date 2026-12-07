@@ -685,7 +685,7 @@ export async function reviewCredentialTransfer(input: {
 		}
 	}
 
-	// Older webhooks and secret providers name the secret instead of its id.
+	// Older secret providers name the secret instead of its id.
 	const nameReferences = (
 		await Promise.all(
 			plan.moves.secret_entries.map(async (row) =>
@@ -704,10 +704,7 @@ export async function reviewCredentialTransfer(input: {
 		used(
 			{
 				credential: name,
-				kind:
-					reference.kind === 'webhook-verification'
-						? 'webhook'
-						: 'secret_provider',
+				kind: 'secret_provider',
 				subject: reference.label,
 			},
 			`${reference.label} in @${from.slug} looks ${name} up by name; move its package in the same batch or point it at another secret first.`,
