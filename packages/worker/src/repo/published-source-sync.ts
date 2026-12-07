@@ -304,6 +304,20 @@ async function applyPublishedSourceEdits(input: {
 	}
 }
 
+export async function verifyStagedPackageTransferCommit(input: {
+	env: Env
+	repoId: string
+	ref: string
+	commit: string
+	contentHash: string
+}) {
+	if (input.ref !== stagedTransferRefPrefix + input.contentHash) {
+		throw new Error('The staged transfer ref does not match its content hash.')
+	}
+	const access = await ensureWriteAccess(input)
+	await confirmRemoteRefAtCommit({ ...access, ...input, delaysMs: [] })
+}
+
 export async function stagePackageTransferCommit(input: {
 	env: Env
 	repoId: string

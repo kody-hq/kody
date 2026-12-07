@@ -2,6 +2,7 @@ import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { requirePackageIdFromJobId } from '#worker/jobs/package-job-id.ts'
 import type { TransferReleaseReview } from '#worker/package-transfer/release-plan.ts'
+import type { prepareTransferReleaseCutover } from '#worker/package-transfer/release-cutover.ts'
 import type {
 	McpHubServerImportResult,
 	McpHubServerTransfer,
@@ -37,6 +38,7 @@ export type OrgTransferAuditEvent = {
 	action: string
 	details: Record<string, unknown>
 	credentialId?: string
+	packageId?: string
 }
 
 /**
@@ -45,6 +47,13 @@ export type OrgTransferAuditEvent = {
  * failures at each step.
  */
 export type OrgTransferEffects = {
+	prepareReleaseCutover?(input: {
+		from: OwnerId
+		to: OwnerId
+		actorUserId: string
+		now: string
+		review: TransferReleaseReview
+	}): ReturnType<typeof prepareTransferReleaseCutover>
 	reviewReleases?(input: {
 		plan: OrgTransferPlan
 		snapshot: OrgTransferSnapshot
@@ -452,6 +461,8 @@ export async function runOrgResourceTransfer(input: {
 	expectedFingerprint?: string
 	now?: () => Date
 	scope?: OrgTransferScope
+	transferId?: string
+	applyGate?: () => Promise<Array<OrgTransferFinding>>
 }): Promise<OrgTransferResult> {
 	const { db, effects } = input
 	const now = input.now ?? (() => new Date())
@@ -500,6 +511,8 @@ async function applyUnderLease(input: {
 	expectedFingerprint: string | undefined
 	now: () => Date
 	scope?: OrgTransferScope
+	transferId?: string
+	applyGate?: () => Promise<Array<OrgTransferFinding>>
 }): Promise<OrgTransferResult> {
 	const { db, effects, from, to, scope } = input
 	const cleanupOrphans = input.skipOrphans || scope?.cleanupOrphans === true
@@ -523,12 +536,34 @@ async function applyUnderLease(input: {
 	if (refusals.length === 0 && scope?.gate) {
 		refusals.push(...(await scope.gate({ plan, details: scopeDetails })))
 	}
-	if (review?.reviewed.some((pkg) => 'stage' in pkg.release)) {
-		refusals.push({
-			code: 'plan_drifted',
-			message:
-				'Staged package releases are not yet supported on apply. Run a fresh dry run after updating the transfer workflow.',
-		})
+	if (refusals.length === 0 && input.applyGate) {
+		refusals.push(...(await input.applyGate()))
+	}
+	let cutover:
+		| Awaited<ReturnType<typeof prepareTransferReleaseCutover>>
+		| undefined
+	if (
+		refusals.length === 0 &&
+		review?.reviewed.some((pkg) => 'stage' in pkg.release)
+	) {
+		try {
+			if (!effects.prepareReleaseCutover)
+				throw new Error('Staged release cutover is unavailable.')
+			cutover = await effects.prepareReleaseCutover({
+				from: from.id,
+				to: to.id,
+				actorUserId: input.actorUserId,
+				now: input.now().toISOString(),
+				review,
+			})
+		} catch (error) {
+			reportHandledError('verify-staged-transfer-release', error)
+			refusals.push({
+				code: 'plan_drifted',
+				message:
+					'The staged release expired or no longer matches the reviewed plan. Run a fresh dry run.',
+			})
+		}
 	}
 	if (refusals.length > 0) {
 		return notApplied({
@@ -690,6 +725,7 @@ async function applyUnderLease(input: {
 		const audit = effects.planAudit([
 			{ orgId: from.id, action: auditActions.out, details: auditDetails },
 			{ orgId: to.id, action: auditActions.in, details: auditDetails },
+			...(cutover?.audit ?? []),
 			...(scope?.fenceIntegrationRefresh
 				? plan.moves.user_integrations.flatMap((row) => {
 						const credentialId = String(row['id'])
@@ -722,15 +758,35 @@ async function applyUnderLease(input: {
 				fenceIntegrationRefresh: scope?.fenceIntegrationRefresh === true,
 				auditStatements: audit.statements,
 				pinnedWipeStatements: pinnedWipes.statements,
-				scopeStatements: scope?.statements({
-					db,
-					plan,
-					details: scopeDetails,
-					backupKey,
-					actorUserId: input.actorUserId,
-					fingerprint,
-					now: input.now().toISOString(),
-				}),
+				releaseStatements: cutover?.statements,
+				scopeStatements:
+					!scope && input.transferId
+						? [
+								db
+									.prepare(`INSERT INTO package_transfers (
+						id, from_org_id, to_org_id, actor_user_id, package_ids_json, redirects_json,
+						fingerprint, backup_key, created_at
+					) VALUES (?, ?, ?, ?, ?, '[]', ?, ?, ?)`)
+									.bind(
+										input.transferId,
+										from.id,
+										to.id,
+										input.actorUserId,
+										JSON.stringify(summary.packages.map(({ id }) => id)),
+										fingerprint,
+										backupKey,
+										input.now().toISOString(),
+									),
+							]
+						: scope?.statements({
+								db,
+								plan,
+								details: scopeDetails,
+								backupKey,
+								actorUserId: input.actorUserId,
+								fingerprint,
+								now: input.now().toISOString(),
+							}),
 			}),
 		)
 		await audit

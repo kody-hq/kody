@@ -5,6 +5,8 @@ import {
 	type WorkflowStep,
 } from 'cloudflare:workers'
 import type { OrgTransferFinding } from '#worker/org-transfer/findings.ts'
+import { runOrgResourceTransfer } from '#worker/org-transfer/apply.ts'
+import { defaultOrgTransferEffects } from '#worker/org-transfer/effects.ts'
 import { isActiveSiteAdmin } from '#worker/identity/permissions-db.ts'
 import { buildSentryOptions } from '#worker/sentry-options.ts'
 import { packageTransferCredentialUseBudget } from './credential-use.ts'
@@ -26,6 +28,7 @@ export type OrgTransferApplyPayload = {
 	packageIds: Array<string>
 	credentialIds: Array<string>
 	expectedFingerprint: string
+	wholeOrg?: { skipOrphans: boolean }
 }
 
 export type OrgTransferApplyOutput = {
@@ -84,7 +87,27 @@ export async function runOrgTransferApply(input: {
 	transfer?: typeof runPackageTransfer
 }): Promise<OrgTransferApplyOutput> {
 	const { env, payload, step } = input
-	const transfer = input.transfer ?? runPackageTransfer
+	const transfer =
+		input.transfer ??
+		(payload.wholeOrg
+			? (args: Parameters<typeof runPackageTransfer>[0]) =>
+					runOrgResourceTransfer({
+						db: env.APP_DB,
+						effects: defaultOrgTransferEffects({
+							env,
+							baseUrl: args.baseUrl,
+							actor: args.actor,
+						}),
+						actorUserId: args.actor.userId,
+						fromOrgId: args.fromOrgId,
+						toOrgId: args.toOrgId,
+						mode: args.mode,
+						skipOrphans: payload.wholeOrg!.skipOrphans,
+						expectedFingerprint: args.expectedFingerprint,
+						transferId: args.transferId,
+						applyGate: args.applyGate,
+					})
+			: runPackageTransfer)
 	const credentialIds = new Set(payload.credentialIds)
 	const packageIds = new Set(payload.packageIds)
 	const refused = (
@@ -123,23 +146,26 @@ export async function runOrgTransferApply(input: {
 	if (planned.refusals.length > 0) {
 		return refused(planned.refusals, planned.fingerprint, scan)
 	}
-	const scanned = await driveCredentialSourceUsageScan({
-		from: planned.from,
-		runPage: async (from, index) =>
-			await step.do(`scan page ${index + 1}`, scanStepConfig, async () =>
-				credentialSourceUsagePage(
-					await scanCredentialSourceUsage({
-						env,
-						from: planned.from,
-						credentialIds,
-						packageIds,
-						cursor: from,
-						budget: packageTransferCredentialUseBudget,
-						nowMs: input.nowMs,
-					}),
-				),
-			),
-	})
+	const scanned =
+		credentialIds.size > 0
+			? await driveCredentialSourceUsageScan({
+					from: planned.from,
+					runPage: async (from, index) =>
+						await step.do(`scan page ${index + 1}`, scanStepConfig, async () =>
+							credentialSourceUsagePage(
+								await scanCredentialSourceUsage({
+									env,
+									from: planned.from,
+									credentialIds,
+									packageIds,
+									cursor: from,
+									budget: packageTransferCredentialUseBudget,
+									nowMs: input.nowMs,
+								}),
+							),
+						),
+				})
+			: { digests: new Map<string, string>(), refusals: [], progress: scan }
 	const digests = scanned.digests
 	scan.pages = scanned.progress.pages
 	scan.scanned = scanned.progress.scanned
@@ -179,6 +205,7 @@ export async function runOrgTransferApply(input: {
 				// ownership since the request that started this instance.
 				const denied = await actorDenied(env, payload)
 				if (denied) return [denied]
+				if (credentialIds.size === 0) return []
 				const now = await scanCredentialSourceUsage({
 					env,
 					from: planned.from,
@@ -254,6 +281,15 @@ async function actorDenied(
 	env: Env,
 	payload: OrgTransferApplyPayload,
 ): Promise<OrgTransferFinding | null> {
+	if (payload.wholeOrg) {
+		return (await isActiveSiteAdmin(env.APP_DB, payload.actor.userId))
+			? null
+			: {
+					code: 'actor_not_authorized',
+					message:
+						'The admin who started this transfer is no longer a site admin; nothing moved.',
+				}
+	}
 	const [admin, owners] = await Promise.all([
 		isActiveSiteAdmin(env.APP_DB, payload.actor.userId),
 		env.APP_DB.prepare(

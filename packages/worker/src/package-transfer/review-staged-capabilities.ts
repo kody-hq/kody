@@ -15,7 +15,10 @@ import {
 import { getStagedJson } from '#worker/repo/chunked-kv-staging.ts'
 import { readEntitySourceById } from '#worker/repo/entity-sources.ts'
 import { readStagedCheckBundle } from '#worker/repo/staged-check-bundle.ts'
-import type { TransferStage } from './stage-release.ts'
+import {
+	fingerprintTransferRelease,
+	type TransferStage,
+} from './stage-release.ts'
 
 export async function reviewStagedTransferCapabilities(input: {
 	env: Env
@@ -37,7 +40,18 @@ export async function reviewStagedTransferCapabilities(input: {
 			key: stage.filesKey,
 		}),
 	])
-	if (!source || !files || source.published_commit !== stage.expectedHead) {
+	if (
+		!source ||
+		!files ||
+		source.user_id !== plan.from.id ||
+		source.repo_id !== stage.repoId ||
+		source.published_commit !== stage.expectedHead ||
+		(await fingerprintTransferRelease(
+			stage.expectedHead,
+			files,
+			stage.bundles,
+		)) !== stage.contentHash
+	) {
 		throw new Error(
 			'The staged package source is missing or no longer current.',
 		)

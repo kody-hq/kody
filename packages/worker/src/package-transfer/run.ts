@@ -290,7 +290,7 @@ export function packageTransferScope(input: {
 		},
 		gate:
 			credentialIds.size === 0
-				? undefined
+				? input.applyGate
 				: async ({ plan }) => {
 						const now = new Date((input.nowMs ?? Date.now)()).toISOString()
 						const refreshing = plan.moves.user_integrations.filter(
