@@ -1076,6 +1076,7 @@ export const loadIntegrationsPage = createServerFn({ method: 'GET' })
 			orgSlug: z.string().regex(/^[a-zA-Z0-9_-]+$/),
 			integrationName: z.string().optional(),
 			appSlug: z.string().optional(),
+			builtIn: z.boolean().optional(),
 			approve: z.boolean().optional(),
 			name: z.string().optional(),
 			packageId: z.string().optional(),
@@ -1096,7 +1097,7 @@ export const loadIntegrationsPage = createServerFn({ method: 'GET' })
 		const pathname =
 			routes.orgIntegrations.href({ orgSlug: data.orgSlug }) +
 			(data.appSlug
-				? `/apps/${encodeURIComponent(data.appSlug)}`
+				? `/${data.builtIn ? 'built-in' : 'apps'}/${encodeURIComponent(data.appSlug)}`
 				: data.approve
 					? '/approve'
 					: data.integrationName

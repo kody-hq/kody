@@ -13,7 +13,11 @@ const escapeOwnerSelector =
  * Leaves a manage view for the record's read-only view without saving or
  * running an action. Escape does the same unless an open widget owns it.
  */
-export function RecordCloseAction(props: { href: string; label?: string }) {
+export function RecordCloseAction(props: {
+	href: string
+	label?: string
+	ariaLabel?: string
+}) {
 	return (
 		<ShortcutContext id="record">
 			<RecordCloseButton {...props} />
@@ -24,9 +28,11 @@ export function RecordCloseAction(props: { href: string; label?: string }) {
 function RecordCloseButton({
 	href,
 	label = 'Close',
+	ariaLabel,
 }: {
 	href: string
 	label?: string
+	ariaLabel?: string
 }) {
 	const router = useRouter()
 	useHotkey(
@@ -41,7 +47,13 @@ function RecordCloseButton({
 		{ preventDefault: false, ignoreDefaultPrevented: true },
 	)
 	return (
-		<Button href={href} resetScroll={false} variant="ghost" mobileFullWidth>
+		<Button
+			href={href}
+			resetScroll={false}
+			aria-label={ariaLabel}
+			variant="ghost"
+			mobileFullWidth
+		>
 			{label}
 		</Button>
 	)
