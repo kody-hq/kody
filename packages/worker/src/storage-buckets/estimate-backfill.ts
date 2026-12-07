@@ -19,9 +19,9 @@ import { readInventoriedStorageBucketEstimatedBytes } from '#worker/storage-runn
  * sweep retries are free.
  */
 
-export const storageBucketEstimateBackfillBatchSize = 24
-export const maxConcurrentStorageBucketEstimateBackfillReads = 8
-export const storageBucketEstimateBackfillRetryDelaysMs = [150] as const
+const storageBucketEstimateBackfillBatchSize = 24
+const maxConcurrentStorageBucketEstimateBackfillReads = 8
+const storageBucketEstimateBackfillRetryDelaysMs = [150] as const
 
 export async function backfillStorageBucketEstimates(input: {
 	env: Env

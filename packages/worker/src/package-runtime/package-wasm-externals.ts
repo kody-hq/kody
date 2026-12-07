@@ -46,7 +46,7 @@ export class PackageWasmExternalError extends Error {
 	override name = 'PackageWasmExternalError'
 }
 
-export const packageWasmFetchTimeoutMs = 15_000
+const packageWasmFetchTimeoutMs = 15_000
 const packageWasmFetchMaxRedirects = 5
 
 function readPackageWasmEntries(manifest: AuthoredPackageJson) {

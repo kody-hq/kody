@@ -45,11 +45,6 @@ import { readNonEmptyTrimmedStringOrNumber } from '#app/request-body.ts'
 import { parsePersonId } from '@kody-internal/shared/owner-person-ids.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
-export {
-	adminUserListItemFieldNames,
-	type AdminUserListItem,
-} from '#worker/admin/users-data.ts'
-
 export async function assignAdminUserRole(input: {
 	env: Env
 	request: Request

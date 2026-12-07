@@ -1,9 +1,9 @@
 import { z } from 'zod'
 import { stableUserIdSchema } from './admin-shared.ts'
 
-export const reservedUsernameListSchema = z.array(z.string())
+const reservedUsernameListSchema = z.array(z.string())
 
-export const reservedUsernameConflictSchema = z.object({
+const reservedUsernameConflictSchema = z.object({
 	username: z.string(),
 	stableUserId: stableUserIdSchema,
 })

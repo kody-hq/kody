@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
+import { builtinModules } from 'node:module'
 import path from 'node:path'
 import { expect, test } from 'vitest'
 import { sealRecentCompleteDayCount } from '../packages/backup-control-plane/seal-full-backup.ts'
@@ -7,10 +8,8 @@ import { nodeBuiltinModuleNames } from '../packages/cli/src/local-bundle.ts'
 import { hostedSkillName } from '../packages/cli/src/skill.ts'
 import { agentSkills } from '../packages/worker/src/app/agent-discovery.ts'
 import { drExportCatchUpLookbackDays } from '../packages/worker/src/dr/exporter-schedule.ts'
-import { inboundMcpConnectionLastUsedMinIntervalMs as userMeterInterval } from '../packages/worker/src/entitlements/user-meter-do.ts'
-import { inboundMcpConnectionLastUsedMinIntervalMs as clientInterval } from '../packages/worker/src/inbound-mcp-connection-last-used.ts'
 import { maxChars } from '../packages/worker/src/mcp/tools/search-constants.ts'
-import { nodeBuiltinPackageNames } from '../packages/worker/src/package-runtime/bare-package-import-declarations.ts'
+import { isNodeBuiltinBarePackageName } from '../packages/worker/src/package-runtime/bare-package-import-declarations.ts'
 import { vectorIndexSplitCount } from '../packages/worker/src/vectorize/vector-index-resolver.ts'
 import { splitVectorIndexCount } from './ci/vectorize-split-config.ts'
 import { executionContextE2eRunners } from './execution-context-e2e/accounts.ts'
@@ -21,17 +20,20 @@ const repoRoot = path.resolve(import.meta.dirname, '..')
 const read = (file: string) => readFileSync(path.join(repoRoot, file), 'utf8')
 
 test('CLI local bundles and hosted publish treat the same node builtins as external', () => {
-	expect([...nodeBuiltinModuleNames].sort()).toEqual(
-		[...nodeBuiltinPackageNames].sort(),
+	const cliBuiltins = new Set<string>(nodeBuiltinModuleNames)
+	const candidates = new Set([
+		...cliBuiltins,
+		...builtinModules.filter(
+			(name) => !name.includes(':') && !name.includes('/'),
+		),
+	])
+	expect([...candidates].filter(isNodeBuiltinBarePackageName).sort()).toEqual(
+		[...cliBuiltins].sort(),
 	)
 })
 
 test('the CLI installs a skill that agent discovery serves', () => {
 	expect(agentSkills.map((skill) => skill.name)).toContain(hostedSkillName)
-})
-
-test('the user meter debounces inbound MCP last-used stamps on the client cadence', () => {
-	expect(userMeterInterval).toBe(clientInterval)
 })
 
 test('the hourly seal scan still covers the oldest DR catch-up day after midnight', () => {

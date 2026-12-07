@@ -43,9 +43,9 @@ export const packageTransferCredentialUseBudget = {
 	leadBudgetMs: 90_000,
 } as const
 
-export type PackageCredentialUseHow = 'mapping' | 'auto' | 'name' | 'literal'
+type PackageCredentialUseHow = 'mapping' | 'auto' | 'name' | 'literal'
 
-export type PackageCredentialUseEntry = {
+type PackageCredentialUseEntry = {
 	credential_id: string
 	credential: string
 	/** The imported package the use comes through; null for the package itself. */
@@ -166,7 +166,7 @@ async function rows<T>(
  * old version stops matching.
  */
 export const credentialUseScannerVersion = 15
-export const credentialUseCacheTtlSeconds = 86_400
+const credentialUseCacheTtlSeconds = 86_400
 
 async function sha256Hex(text: string) {
 	const digest = await crypto.subtle.digest(

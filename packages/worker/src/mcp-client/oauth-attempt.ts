@@ -9,9 +9,8 @@ import {
 	sameMcpOAuthServerUrl,
 } from './oauth-identity.ts'
 
-export const mcpOAuthAttemptStoragePrefix = 'mcp-oauth-attempt/'
-export const mcpOAuthAttemptVerifiedStoragePrefix =
-	'mcp-oauth-attempt-verified/'
+const mcpOAuthAttemptStoragePrefix = 'mcp-oauth-attempt/'
+const mcpOAuthAttemptVerifiedStoragePrefix = 'mcp-oauth-attempt-verified/'
 
 export function mcpOAuthAttemptStorageKey(serverId: string) {
 	return `${mcpOAuthAttemptStoragePrefix}${serverId}`

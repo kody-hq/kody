@@ -1,4 +1,4 @@
-export const emailAuthMethodResults = [
+const emailAuthMethodResults = [
 	'pass',
 	'fail',
 	'softfail',
@@ -9,7 +9,7 @@ export const emailAuthMethodResults = [
 	'permerror',
 	'unknown',
 ] as const
-export type EmailAuthMethodResult = (typeof emailAuthMethodResults)[number]
+type EmailAuthMethodResult = (typeof emailAuthMethodResults)[number]
 
 export type EmailAuthVerdict = {
 	spf: EmailAuthMethodResult

@@ -51,8 +51,6 @@ export type EntitySourceRow = Omit<
 
 export const repoSessionStatusValues = repoSessionState.values
 
-export type { RepoSessionStatus } from './repo-session-state.ts'
-
 export const repoSessionRowSchema = z.object({
 	id: z.string(),
 	user_id: z.string(),
@@ -81,27 +79,6 @@ export type RepoSessionRow = Omit<
 	user_id: OwnerId
 }
 
-export const repoContextSchema = z.object({
-	sourceId: z.string().nullable().optional(),
-	repoId: z.string().nullable().optional(),
-	sessionId: z.string().nullable().optional(),
-	baseCommit: z.string().nullable().optional(),
-	manifestPath: z.string().nullable().optional(),
-	sourceRoot: z.string().nullable().optional(),
-	publishedCommit: z.string().nullable().optional(),
-	entityKind: z.enum(entityKindValues).nullable().optional(),
-	entityId: z.string().nullable().optional(),
-})
-
-export type RepoContext = z.infer<typeof repoContextSchema>
-
-export type SearchProjection = {
-	title: string
-	description: string
-	keywords: Array<string>
-	searchText: string | null
-}
-
 export type RepoSearchMode = 'literal' | 'regex'
 export type RepoSearchOutputMode = 'content' | 'files'
 
@@ -125,25 +102,6 @@ export type RepoSessionSearchResult = {
 	totalMatches: number
 	outputMode: RepoSearchOutputMode
 	truncated: boolean
-}
-
-export type RepoSessionInfo = {
-	id: string
-	sourceId: string
-	sourceRoot: string
-	baseCommit: string
-	sessionBranch: string
-	sourceBranch: string
-	conversationId: string | null
-	lastCheckpointCommit: string | null
-	lastCheckRunId: string | null
-	lastCheckTreeHash: string | null
-	expiresAt: string | null
-	createdAt: string
-	updatedAt: string
-	publishedCommit: string | null
-	manifestPath: string
-	entityType: EntityKind
 }
 
 export type RepoSessionDiscardResult = {
@@ -204,7 +162,7 @@ export type RepoSessionTreeResult = {
 	children?: Array<RepoSessionTreeResult>
 }
 
-export type RepoSessionReplaceOptions = {
+type RepoSessionReplaceOptions = {
 	caseSensitive?: boolean
 	regex?: boolean
 	wholeWord?: boolean
@@ -213,17 +171,17 @@ export type RepoSessionReplaceOptions = {
 	maxMatches?: number
 }
 
-export type RepoSessionWriteJsonOptions = {
+type RepoSessionWriteJsonOptions = {
 	spaces?: number
 }
 
-export type RepoSessionWriteEdit = {
+type RepoSessionWriteEdit = {
 	kind: 'write'
 	path: string
 	content: string
 }
 
-export type RepoSessionReplaceEdit = {
+type RepoSessionReplaceEdit = {
 	kind: 'replace'
 	path: string
 	search: string
@@ -231,19 +189,19 @@ export type RepoSessionReplaceEdit = {
 	options?: RepoSessionReplaceOptions
 }
 
-export type RepoSessionWriteJsonEdit = {
+type RepoSessionWriteJsonEdit = {
 	kind: 'writeJson'
 	path: string
 	value: unknown
 	options?: RepoSessionWriteJsonOptions
 }
 
-export type RepoSessionDeleteEdit = {
+type RepoSessionDeleteEdit = {
 	kind: 'delete'
 	path: string
 }
 
-export type RepoSessionMoveEdit = {
+type RepoSessionMoveEdit = {
 	kind: 'move'
 	path: string
 	to: string

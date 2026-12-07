@@ -1,10 +1,7 @@
 import { timingSafeEqualString } from '@kody-internal/shared/timing-safe.ts'
 import { sha256Base64Url } from '@kody-internal/shared/sha256.ts'
 import { bytesToBase64Url } from '@kody-internal/shared/base64.ts'
-import {
-	serializePackageAppOauthScopes,
-	type PackageAppOauthScope,
-} from '#app/package-app-oauth-scopes.ts'
+import type { PackageAppOauthScope } from '#app/package-app-oauth-scopes.ts'
 
 const codeTtlMs = 60_000
 
@@ -101,10 +98,4 @@ export async function consumePackageAppOauthCode(input: {
 		return null
 	}
 	return record
-}
-
-export function packageAppOauthCodeScopesLabel(
-	scopes: ReadonlyArray<PackageAppOauthScope>,
-) {
-	return serializePackageAppOauthScopes(scopes)
 }

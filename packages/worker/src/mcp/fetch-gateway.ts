@@ -77,7 +77,6 @@ export {
 	isPlaceholderAuthorityFailure,
 	secretResolutionHeaderName,
 } from '#mcp/secrets/legacy-placeholder-gateway.ts'
-export { resolveGatewayPackageStamp } from '#worker/credentials/package-stamp.ts'
 
 type FetchGatewayProps = {
 	reportedCallerModules?: Readonly<Record<string, ExecutedPackage>>
@@ -329,7 +328,7 @@ export class KodyFetchGateway extends WorkerEntrypoint<Env, FetchGatewayProps> {
 	}
 }
 
-export const gatewayWithoutRunContextMessage =
+const gatewayWithoutRunContextMessage =
 	'Outbound fetch has no run context: fetch() was called outside the run that owns it (for example from a detached callback or inside AsyncLocalStorage.run(null)), so it was refused.'
 
 /** The executor's shared `globalOutbound` gateway is minted with empty props. */

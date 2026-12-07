@@ -34,7 +34,7 @@ export function isKnownWebOnlyMcpClient(
 	return mcpClientById(labeled.kind).isNonCodingAgent
 }
 
-export function formatPreferLocalExecuteNudge(): string {
+function formatPreferLocalExecuteNudge(): string {
 	return preferLocalExecuteNudgeWarning
 }
 
@@ -101,7 +101,7 @@ export function applyPreferLocalExecuteNudge(input: {
 	}
 }
 
-export function normalizePreferLocalExecuteNudgeState(
+function normalizePreferLocalExecuteNudgeState(
 	state: PreferLocalExecuteNudgeState | null | undefined,
 ): PreferLocalExecuteNudgeState {
 	const conversationIds = Array.isArray(state?.conversationIds)

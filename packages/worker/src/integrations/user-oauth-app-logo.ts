@@ -28,7 +28,7 @@ export type UserOauthAppLogoSource = 'upload' | 'favicon'
  * public route as platform logos; the handler resolves the signed-in
  * user's app after a platform miss. `v` is the content hash.
  */
-export function buildUserOauthAppLogoPath(app: {
+function buildUserOauthAppLogoPath(app: {
 	slug: string
 	logoKey: string | null
 }): string | null {
@@ -227,7 +227,7 @@ export async function deleteUserOauthAppLogoAsset(input: {
 	}
 }
 
-export async function getUserOauthAppLogoObject(input: {
+async function getUserOauthAppLogoObject(input: {
 	env: Pick<Env, 'COMMUNITY_ASSETS'>
 	logoKey: string
 }): Promise<R2ObjectBody | null> {

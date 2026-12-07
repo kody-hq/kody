@@ -71,7 +71,7 @@ const inputSchema = z.object({
 })
 
 /** Why `packagePublishBuildCreate` refuses; mapped once by the handler. */
-export type PublishBuildCreateFailure =
+type PublishBuildCreateFailure =
 	| { kind: 'offload_flag_off' }
 	| { kind: 'context_flags_off' }
 	| { kind: 'no_pushed_commit'; packageName: string }
@@ -85,7 +85,7 @@ export type PublishBuildCreateFailure =
 	| { kind: 'no_context_took_build' }
 	| ContextDispatchFailure
 
-export function mapPublishBuildCreateFailure(
+function mapPublishBuildCreateFailure(
 	failure: PublishBuildCreateFailure,
 ): McpCallerError {
 	switch (failure.kind) {

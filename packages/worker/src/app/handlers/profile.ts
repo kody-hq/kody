@@ -1,29 +1,8 @@
-import { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { bytesToBase64 } from '@kody-internal/shared/base64.ts'
 import { getUserAvatarObject } from '#worker/community/avatar.ts'
 import { getCommunityProfileByUsername } from '#worker/community/profile-service.ts'
 import type { CommunityProfileRecord } from '#worker/community/types.ts'
-import { listOrganizationsForPerson } from '#worker/orgs/repo.ts'
 import { parseOgTheme } from '#worker/og/palette.ts'
-
-/**
- * A non-personal organization has no person profile behind its handle. Its
- * members and grant-only collaborators (the people its org switcher lists)
- * get the organization home there; everyone else gets the 404.
- */
-export async function findMemberOrganization(
-	env: Env,
-	request: Request,
-	slug: string,
-) {
-	const user = await readAuthenticatedAppUser(request, env)
-	if (!user) return null
-	const organizations = await listOrganizationsForPerson(
-		env.APP_DB,
-		user.mcpUser.userId,
-	)
-	return organizations.find((org) => org.slug === slug && !org.personal) ?? null
-}
 
 /**
  * Resolve a satori-safe data URI for the profile avatar. PNG and JPEG bytes

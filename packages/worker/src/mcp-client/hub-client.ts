@@ -21,8 +21,8 @@ import {
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
 
-export const mcpClientHubSnapshotCacheTtlMs = 30_000
-export const mcpClientHubSnapshotCacheLimit = 100
+const mcpClientHubSnapshotCacheTtlMs = 30_000
+const mcpClientHubSnapshotCacheLimit = 100
 
 type McpClientHubClientInput = {
 	env: Env

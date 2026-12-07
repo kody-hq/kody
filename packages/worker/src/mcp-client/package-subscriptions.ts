@@ -7,16 +7,12 @@ import {
 	readPreExecutionPackageInvocationInfrastructureCode,
 } from '#worker/package-invocations/admin-package-subscriptions.ts'
 import { invokePackageSubscription } from '#worker/package-invocations/service.ts'
-import {
-	mcpServerDisconnectedTopic,
-	mcpServerReconnectedTopic,
-	type McpServerConnectionEvent,
-	type McpServerConnectionEventTopic,
+import type {
+	McpServerConnectionEvent,
+	McpServerConnectionEventTopic,
 } from './connection-episodes.ts'
 import { listEnabledMcpServerSettingRows } from './settings-repo.ts'
 import type { McpServerConnectionState } from './types.ts'
-
-export { mcpServerDisconnectedTopic, mcpServerReconnectedTopic }
 
 export type McpServerConnectionSubscriptionEnvelope = {
 	event: McpServerConnectionEventTopic
@@ -32,7 +28,7 @@ export type McpServerConnectionSubscriptionEnvelope = {
 	account_url: string
 }
 
-export function buildMcpServerAccountUrl(input: {
+function buildMcpServerAccountUrl(input: {
 	baseUrl: string
 	orgSlug: string
 	serverId: string

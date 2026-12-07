@@ -11,14 +11,12 @@
 
 export type AnonymousDocumentCachePolicy = 'marketing' | 'visibility'
 
-export const sessionCookieName = 'kody_session'
-
 /**
  * Retired site-banner dismiss cookie. The feature is gone; browsers may still
  * send this HttpOnly cookie for years. Clear it when present so clients stop
  * shipping up to ~1.6 KB of dead UUIDs on every request.
  */
-export const retiredSiteBannerDismissCookieName = 'kody_site_banner_dismiss'
+const retiredSiteBannerDismissCookieName = 'kody_site_banner_dismiss'
 
 export const anonymousHtmlCacheControl =
 	'public, max-age=60, stale-while-revalidate=300'

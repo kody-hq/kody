@@ -12,7 +12,7 @@ import {
 } from '@kody-internal/shared/with-deadline.ts'
 
 /** One wedged index must not hold the lane; its owner is deferred instead. */
-export const repoSessionOwnerCleanupTimeoutMs = 30_000
+const repoSessionOwnerCleanupTimeoutMs = 30_000
 
 export type RepoSessionBranchCleanupResult = {
 	checked: number

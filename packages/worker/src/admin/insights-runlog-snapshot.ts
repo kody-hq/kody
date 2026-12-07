@@ -41,11 +41,11 @@ export type AggregatedRunLogInsights = AdminInsightsRunLogCompleteness & {
 	medianHoursToActivation: number | null
 }
 
-export type AdminInsightsRunLogSnapshot = AggregatedRunLogInsights & {
+type AdminInsightsRunLogSnapshot = AggregatedRunLogInsights & {
 	version: 1
 }
 
-export const emptyRunLogInsights: AggregatedRunLogInsights = {
+const emptyRunLogInsights: AggregatedRunLogInsights = {
 	usersAttempted: 0,
 	usersLoaded: 0,
 	complete: true,
@@ -59,7 +59,7 @@ export const emptyRunLogInsights: AggregatedRunLogInsights = {
 	medianHoursToActivation: null,
 }
 
-export function missingRunLogInsights(): AggregatedRunLogInsights {
+function missingRunLogInsights(): AggregatedRunLogInsights {
 	return {
 		...emptyRunLogInsights,
 		complete: false,
@@ -184,7 +184,7 @@ async function aggregateRunLogInsights(input: {
 	return foldRunLogSnapshots(snapshots)
 }
 
-export function foldRunLogSnapshots(
+function foldRunLogSnapshots(
 	entries: ReadonlyArray<{
 		user: InsightsUserRow
 		snapshot: RunLogAdminInsightsSnapshot | null

@@ -33,16 +33,16 @@ import {
 	summarizeModuleNames,
 } from './0013-infer-credential-names.ts'
 
-export const declareCredentialNeedsCodemodId = '0013-declare-credential-needs'
+const declareCredentialNeedsCodemodId = '0013-declare-credential-needs'
 
 const packageManifestPath = 'package.json'
 
 /** Written into each slot the codemod adds; owners can reword it. */
-export const declaredCredentialSlotDescription =
+const declaredCredentialSlotDescription =
 	'Used by this package by name. Declared automatically from its source; describe what it is for.'
 
 /** Written into each `prefix: true` slot the codemod adds. */
-export const declaredCredentialPrefixSlotDescription =
+const declaredCredentialPrefixSlotDescription =
 	'Used by this package by name: this name, or this name, a hyphen, then an account or purpose. Declared automatically from its source; describe what it is for.'
 
 /** More inferred names than this for one use is not a convention. */
@@ -52,7 +52,7 @@ const maxInferredNamesPerUse = 16
  * Fixed messages only: findings reach the fleet operator, so they never
  * carry a credential name, file contents, or manifest values.
  */
-export const declareCredentialNeedsMessages = {
+const declareCredentialNeedsMessages = {
 	declare:
 		'Uses credentials by name that kody.credentials does not declare. Add a kody.credentials slot for each.',
 	computed:

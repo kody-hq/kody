@@ -38,7 +38,7 @@ export const guestCreateIpRateLimit: RateLimitConfig = {
 }
 
 /** Guest creations across the platform per day. */
-export const guestCreateDailyRateLimit: RateLimitConfig = {
+const guestCreateDailyRateLimit: RateLimitConfig = {
 	maxRequests: 1000,
 	windowSeconds: 24 * 60 * 60,
 }
@@ -56,7 +56,7 @@ export const guestLimitOverrides: ReadonlyArray<readonly [string, number]> = [
 	['email_receives_per_day', 0],
 	['execute_calls_per_minute', 30],
 ]
-export const guestLimitOverrideReason = ceilingLimitOverrideReason
+const guestLimitOverrideReason = ceilingLimitOverrideReason
 
 export type GuestPhase = 'active' | 'hold'
 
@@ -118,11 +118,11 @@ function randomToken(length: number) {
 	return out
 }
 
-export function mintGuestClaimCode() {
+function mintGuestClaimCode() {
 	return randomToken(24)
 }
 
-export function isGuestClaimCodeShape(value: string) {
+function isGuestClaimCodeShape(value: string) {
 	return /^[a-z2-9]{24}$/.test(value)
 }
 
@@ -197,11 +197,6 @@ export async function readGuestClaimUrl(
 ) {
 	const code = await readGuestClaimCode(env, guest)
 	return code ? guestClaimUrl(baseUrl, code) : null
-}
-
-/** Display form for copy: `kody.codes/claim/<code>`. */
-export function guestClaimLinkLabel(claimUrl: string) {
-	return claimUrl.replace(/^https?:\/\//, '')
 }
 
 export async function readGuestAccountByPerson(
@@ -318,20 +313,6 @@ export async function readClaimedGuestOrgForSlug(
 		.bind(input.slug, input.personId, input.personId)
 		.first<{ org_id: string }>()
 	return row ? (row.org_id as OwnerId) : null
-}
-
-/** Guest person ids merged into `personId` (their grants belong to it). */
-export async function listGuestAliasesForPerson(
-	db: D1Database,
-	personId: string,
-): Promise<Array<PersonId>> {
-	const rows = await db
-		.prepare(
-			`SELECT person_id FROM guest_accounts WHERE claimed_into_person_id = ?`,
-		)
-		.bind(personId)
-		.all<{ person_id: string }>()
-	return (rows.results ?? []).map((row) => row.person_id as PersonId)
 }
 
 export type GuestCreateResult =

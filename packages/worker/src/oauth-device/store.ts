@@ -11,9 +11,8 @@ import {
 	deviceAuthorizationState,
 	type DeviceAuthorizationStatus,
 } from './device-authorization-state.ts'
-export type { DeviceAuthorizationStatus } from './device-authorization-state.ts'
 
-export type DeviceAuthorizationKind = 'cli' | 'package_app' | 'account'
+type DeviceAuthorizationKind = 'cli' | 'package_app' | 'account'
 
 export type DeviceAuthorizationRow = {
 	id: string

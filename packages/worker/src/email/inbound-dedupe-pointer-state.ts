@@ -1,5 +1,4 @@
 import { setup, types } from 'xstate'
-import type { LifecycleStateOf } from '@kody-internal/shared/state-machine.ts'
 
 export const inboundDedupePointerState = setup({
 	schemas: { events: { RESET_WINDOW: types<{}>(), TOMBSTONE: types<{}>() } },
@@ -23,6 +22,3 @@ export const inboundDedupePointerState = setup({
 		},
 	},
 })
-export type InboundDedupePointerState = LifecycleStateOf<
-	typeof inboundDedupePointerState
->

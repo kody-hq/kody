@@ -41,10 +41,8 @@ import {
 	type SearchIntent,
 } from './understand-search-query.ts'
 
-export type { JevSearchRerankOutcome }
-
 /** Cap skinny cards sent to Jev even when recall is wider. */
-export const jevSearchCandidateCap = 40
+const jevSearchCandidateCap = 40
 
 /**
  * On paid plans, plugins fetch at least this many hybrid candidates (still
@@ -91,7 +89,7 @@ export const jevSearchNecessityTightScoreGap = 0.12
 export const jevSearchNecessityWideScoreGap = confidentMatchMinHybridGap
 
 /** Mean Jev confidence below this falls back to hybrid order. */
-export const jevSearchMinMeanConfidence = 0.45
+const jevSearchMinMeanConfidence = 0.45
 
 /**
  * Score rubric: 0 unrelated … 3 best primary match. Drop below "clearly
@@ -105,13 +103,13 @@ export const jevSearchMinKeepScore = 1.5
  * Mid-tier Jev scores stay in Jev order; weaker still yields a true empty
  * list except identity-term package hits ({@link keepIdentityTermHybridCandidates}).
  */
-export const jevSearchSecondaryKeepScore = 0.75
+const jevSearchSecondaryKeepScore = 0.75
 
 /**
  * When using the secondary floor, also require scores within this gap of
  * the top Jev score so one mediocre hit does not drag a long weak tail.
  */
-export const jevSearchLoweredKeepClusterGap = 0.5
+const jevSearchLoweredKeepClusterGap = 0.5
 
 export const jevSearchKeepPaths = [
 	'kept-high',
@@ -156,7 +154,7 @@ type JevSearchSkinnyCard = {
 	exportSubpath?: string
 }
 
-export type JevSearchTokenUsage = {
+type JevSearchTokenUsage = {
 	inputTokens: number | null
 	outputTokens: number | null
 }
@@ -282,7 +280,7 @@ export function hybridCandidateMatchesIdentityTerm(
 }
 
 /** Hybrid order, identity-term package hits only. */
-export function keepIdentityTermHybridCandidates(input: {
+function keepIdentityTermHybridCandidates(input: {
 	candidates: ReadonlyArray<SearchCandidate>
 	intent: SearchIntent
 	limit: number
@@ -318,10 +316,10 @@ type JevRunResponse = {
 	usage?: JevRunUsage
 }
 
-export type JevResultAnswersPresence = 'object' | 'missing' | 'other'
+type JevResultAnswersPresence = 'object' | 'missing' | 'other'
 
 /** Binding/Gateway payload after known-envelope unwrap. */
-export type JevNormalizedRunResponse = {
+type JevNormalizedRunResponse = {
 	payload: JevRunResponse
 	rawTopLevelKeys: Array<string>
 	resultAnswers: JevResultAnswersPresence
@@ -402,7 +400,7 @@ function isPackageExportHit(candidate: SearchCandidate): boolean {
  * True when the top slice mixes a package index hit with an export hit for
  * the same package — hybrid order alone may pick the wrong surface.
  */
-export function hasParentPackageExportClash(
+function hasParentPackageExportClash(
 	candidates: ReadonlyArray<SearchCandidate>,
 	topN = 5,
 ): boolean {
@@ -423,7 +421,7 @@ export function hasParentPackageExportClash(
 /**
  * True when the top slice spans more than one search match type.
  */
-export function hasMixedEntityKinds(
+function hasMixedEntityKinds(
 	candidates: ReadonlyArray<SearchCandidate>,
 	topN = 5,
 ): boolean {
@@ -434,7 +432,7 @@ export function hasMixedEntityKinds(
 }
 
 /** Why necessity sent the pool to Jev (search telemetry). */
-export type JevSearchNecessityReason =
+type JevSearchNecessityReason =
 	| 'large-pool'
 	| 'tight-gap'
 	| 'mixed-kinds'
@@ -483,7 +481,7 @@ export function evaluateJevSearchNecessity(
 }
 
 /** Hybrid `final` score gap between the top two candidates, if two exist. */
-export function hybridTopScoreGap(
+function hybridTopScoreGap(
 	candidates: ReadonlyArray<SearchCandidate>,
 ): number | null {
 	const top1 = candidates[0]
@@ -558,9 +556,7 @@ function unwrapJevPayload(
 	return raw
 }
 
-export function normalizeJevRunResponse(
-	raw: unknown,
-): JevNormalizedRunResponse {
+function normalizeJevRunResponse(raw: unknown): JevNormalizedRunResponse {
 	const parsedRaw =
 		typeof raw === 'string' ? parseJsonRecord(raw) : asPlainRecord(raw)
 	const rawTopLevelKeys = parsedRaw ? Object.keys(parsedRaw) : []

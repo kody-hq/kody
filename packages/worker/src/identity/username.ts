@@ -25,14 +25,6 @@ export function usernameTakenError(username: string) {
 	return `\`${username}\` is taken.`
 }
 
-export function usernameReservedClaimError(username: string) {
-	return `\`${username}\` is reserved.`
-}
-
-export function usernameNotPersistedError(username: string) {
-	return `Username was not changed to \`${username}\`.`
-}
-
 /**
  * Every username is a valid DNS label (shared {@link isCanonicalHandle}): each
  * user owns a `{username}.` subdomain on the package-app domain. Callers must
@@ -114,7 +106,7 @@ export async function getEffectiveUsernameValidationError(
 }
 
 /** Name-policy checks a site admin skips. Format and collision rules still apply. */
-export type UsernamePolicyCheck =
+type UsernamePolicyCheck =
 	| 'permanently_reserved'
 	| 'built_in_reserved'
 	| 'operator_reserved'

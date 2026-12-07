@@ -33,12 +33,12 @@ import {
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
 
-export const drRestoreRunTimeBudgetMs = 20_000
+const drRestoreRunTimeBudgetMs = 20_000
 const storageImportPageSize = 100
 
-export type DrRestorePhase = 'storage' | 'r2' | 'artifacts' | 'done'
+type DrRestorePhase = 'storage' | 'r2' | 'artifacts' | 'done'
 
-export type DrRestoreCursor = {
+type DrRestoreCursor = {
 	phase: DrRestorePhase
 	storageIndex: number
 	/** Byte/line offset into the current storage NDJSON dump. */
@@ -55,7 +55,7 @@ export type DrRestoreCursor = {
 	artifactsIndex: number
 }
 
-export type DrRestoreProgress = {
+type DrRestoreProgress = {
 	day: string
 	phase: DrRestorePhase
 	storageRestored: number
@@ -574,14 +574,6 @@ export async function handleDrRestoreRequest(
 			})
 		},
 	})
-}
-
-export function __testOnlyEncodeCursor(cursor: DrRestoreCursor) {
-	return encodeCursor(cursor)
-}
-
-export function __testOnlyDecodeCursor(raw: string | undefined) {
-	return decodeCursor(raw)
 }
 
 export function __testOnlySealedObjectKey(day: string, stagingKey: string) {

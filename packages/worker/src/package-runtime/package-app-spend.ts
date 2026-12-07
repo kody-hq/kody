@@ -24,7 +24,7 @@ export type PackageAppSpendResult = {
  * avoids per-request D1 round trips on hot package apps without serving
  * noticeably stale totals.
  */
-export const packageAppSpendCacheTtlMs = 60_000
+const packageAppSpendCacheTtlMs = 60_000
 
 const packageAppSpendCache = new PromiseLruCache<PackageAppSpendResult>({
 	ttlMs: packageAppSpendCacheTtlMs,

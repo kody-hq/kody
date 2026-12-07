@@ -6,7 +6,7 @@ import type { McpServerLastError } from './types.ts'
 
 export const mcpOAuthTokenRecoveryStoragePrefix = 'mcp-oauth-token-recovery/'
 export const mcpOAuthRefreshTokenStoragePrefix = 'mcp-oauth-refresh-token/'
-export const mcpOAuthRefreshGrantOmittedStoragePrefix =
+const mcpOAuthRefreshGrantOmittedStoragePrefix =
 	'mcp-oauth-refresh-grant-omitted/'
 
 export type McpOAuthTokenPresence = {
@@ -60,7 +60,7 @@ export function preferMcpOAuthStoredClientId(input: {
 	return input.siblings[0]?.clientId ?? preferred
 }
 
-export function readMcpOAuthRefreshToken(tokens: unknown): string | null {
+function readMcpOAuthRefreshToken(tokens: unknown): string | null {
 	if (!tokens || typeof tokens !== 'object') return null
 	const value = (tokens as Record<string, unknown>)['refresh_token']
 	if (typeof value !== 'string' || value.trim().length === 0) return null
@@ -160,7 +160,7 @@ export function mergeMcpOAuthTokens(input: {
 	}
 }
 
-export function preservedMcpOAuthRefreshToken(
+function preservedMcpOAuthRefreshToken(
 	sources: ReadonlyArray<unknown>,
 ): string | null {
 	for (const source of sources) {
@@ -254,7 +254,7 @@ export function describeMcpOAuthTokenRecovery(input: {
 	return "This MCP server's stored access token is no longer usable and Kody has no refresh token to renew it"
 }
 
-export function describeMcpOAuthMissingRefreshGrant() {
+function describeMcpOAuthMissingRefreshGrant() {
 	return "This MCP server's authorization server advertised refresh tokens, but the token response did not include a refresh token. The access token will expire and Kody cannot renew it"
 }
 

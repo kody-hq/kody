@@ -6,7 +6,7 @@ import type { CredentialFillSite } from './fill-placement.ts'
 import type { PackageStamp } from './package-stamp.ts'
 import { reportOrgAuditWriteFailure } from './report-org-audit-write-failure.ts'
 
-export const legacyFillAuditAction = 'credential.legacy_fill'
+const legacyFillAuditAction = 'credential.legacy_fill'
 export const legacyFillPlacements = [
 	'header',
 	'query',

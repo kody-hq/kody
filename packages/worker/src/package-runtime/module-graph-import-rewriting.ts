@@ -99,7 +99,7 @@ type RewriteReplacement = {
 	value: string
 }
 
-export type LoadedKodyGraphPackage = LoadedPackageSource & {
+type LoadedKodyGraphPackage = LoadedPackageSource & {
 	row: SavedPackageRecord
 	prefix: string
 	/**
@@ -111,7 +111,7 @@ export type LoadedKodyGraphPackage = LoadedPackageSource & {
 	sourceMaterialized?: boolean
 }
 
-export type LoadedKodyGraphPackages = Map<string, LoadedKodyGraphPackage>
+type LoadedKodyGraphPackages = Map<string, LoadedKodyGraphPackage>
 
 /**
  * Why a module is in a prepared graph, recorded where the module is added.

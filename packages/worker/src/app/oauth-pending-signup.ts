@@ -280,5 +280,3 @@ export async function readOauthPendingSignup(
 		return null
 	}
 }
-
-export const oauthPendingSignupMaxAgeMs = oauthPendingSignupMaxAgeSeconds * 1000

@@ -163,7 +163,7 @@ export async function resolveRepoSourceReference(input: {
 	}
 }
 
-export async function resolveRepoTargetFromSource(input: {
+async function resolveRepoTargetFromSource(input: {
 	db: D1Database
 	userId: OwnerId
 	sourceId: string

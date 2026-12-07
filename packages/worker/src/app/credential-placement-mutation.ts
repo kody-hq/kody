@@ -25,7 +25,7 @@ import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { loadPinnedCredentialEditTarget } from '#worker/credentials/credential-edit-target.ts'
 import type { CredentialFillPlacementView } from '#universal/credential-fill-placement.ts'
 
-export type SetCredentialPlacementResponse = {
+type SetCredentialPlacementResponse = {
 	ok: true
 	placement: CredentialFillPlacementView | null
 	changed: boolean

@@ -6,15 +6,7 @@
  * Within each group the first existing file wins: svg, png, webp, jpg, jpeg.
  */
 
-export const identityIconExtensions = [
-	'svg',
-	'png',
-	'webp',
-	'jpg',
-	'jpeg',
-] as const
-
-export type IdentityIconExtension = (typeof identityIconExtensions)[number]
+const identityIconExtensions = ['svg', 'png', 'webp', 'jpg', 'jpeg'] as const
 
 function iconPathsForStem(stem: string) {
 	return identityIconExtensions.map(
@@ -22,10 +14,10 @@ function iconPathsForStem(stem: string) {
 	)
 }
 
-export const kodyIdentityIconPaths = iconPathsForStem('.kody/icon')
-export const legacyRootIconPaths = iconPathsForStem('icon')
-export const legacyCommunityIconPaths = iconPathsForStem('community-icon')
-export const packageAppIdentityIconPath = 'icons/icon-192.png' as const
+const kodyIdentityIconPaths = iconPathsForStem('.kody/icon')
+const legacyRootIconPaths = iconPathsForStem('icon')
+const legacyCommunityIconPaths = iconPathsForStem('community-icon')
+const packageAppIdentityIconPath = 'icons/icon-192.png' as const
 
 export const identityIconAliasPaths = [
 	...kodyIdentityIconPaths,

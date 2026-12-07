@@ -151,7 +151,7 @@ export async function lookupTransactionalEmailDelivery(input: {
 		}>()
 }
 
-export async function loadUserEmailVerificationDelivery(
+async function loadUserEmailVerificationDelivery(
 	db: D1Database,
 	userId: number,
 ): Promise<EmailVerificationDelivery | null> {

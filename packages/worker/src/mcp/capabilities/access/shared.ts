@@ -65,7 +65,7 @@ import {
 
 export const grantPresetSchema = z.enum(grantPresets)
 
-export const grantResourceTypeSchema = z.enum(grantResourceTypes)
+const grantResourceTypeSchema = z.enum(grantResourceTypes)
 
 export const grantTargetTypeSchema = z.enum([
 	...grantResourceTypes,

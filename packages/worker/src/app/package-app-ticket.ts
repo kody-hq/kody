@@ -68,7 +68,7 @@ type StoredTicket = {
 	oe: string
 }
 
-export function parsePackageAppTicketKeys(raw: string | undefined) {
+function parsePackageAppTicketKeys(raw: string | undefined) {
 	return (raw ?? '')
 		.split(',')
 		.map((key) => key.trim())

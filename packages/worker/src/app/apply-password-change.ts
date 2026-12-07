@@ -20,7 +20,6 @@ import {
 } from '#app/clear-account-factors.ts'
 
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
-export type { ClearedAccountFactors }
 
 export type ApplyPasswordChangeResult =
 	| { ok: true; changedAtMs: number; cleared: ClearedAccountFactors | null }

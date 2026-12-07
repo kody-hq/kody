@@ -13,9 +13,7 @@ import {
 import {
 	artifactsGitReceivePackBusyCode,
 	isArtifactsGitReceivePackBusyResponse,
-	plainRepoGitHttpErrorBodyReadLimitBytes,
 	readCappedResponseText,
-	repositoryBusyRetryMessage,
 	repositoryBusyRetryResponse,
 } from '@kody-internal/shared/artifacts-receive-pack-wait.ts'
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
@@ -43,9 +41,7 @@ const gitReceivePackService = 'git-receive-pack'
 export {
 	artifactsGitReceivePackBusyCode,
 	isArtifactsGitReceivePackBusyResponse,
-	plainRepoGitHttpErrorBodyReadLimitBytes,
 	readCappedResponseText,
-	repositoryBusyRetryMessage,
 	repositoryBusyRetryResponse,
 }
 

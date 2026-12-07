@@ -12,11 +12,11 @@ export const appDbStorageDrRefusalBytes = 4_500_000_000
 export const appDbStorageTopTablesDefault = 20
 export const appDbStorageTopTablesMax = 100
 /** Rows sampled per table when `dbstat` is unavailable. */
-export const appDbStorageSampleRows = 200
+const appDbStorageSampleRows = 200
 /** D1 allows at most five terms in a compound SELECT. */
 const estimateTablesPerQuery = 5
 
-export type AppDbTableSize = {
+type AppDbTableSize = {
 	name: string
 	bytes: number
 	/** Exact row count when estimated from samples; null from `dbstat`. */

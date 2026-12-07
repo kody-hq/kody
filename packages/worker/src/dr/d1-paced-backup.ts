@@ -64,7 +64,6 @@ import {
 import { sealPacedD1SourceNight } from '#worker/dr/d1-paced-backup-seal.ts'
 
 export {
-	d1PacedBackupCatchUpLookbackDays,
 	shouldRunD1PacedBackupCatchUpCron,
 	shouldRunD1PacedBackupCron,
 	shouldRunD1PacedBackupWatchdogCron,
@@ -74,13 +73,7 @@ export {
 export {
 	parseD1PacedSources,
 	resolvePacedD1Binding,
-	type PacedD1SourceBinding,
-	type PacedD1SourceConfig,
 } from '#worker/dr/d1-paced-backup-sources.ts'
-export {
-	sealPacedD1SourceNight,
-	type SealPacedD1SourceNightResult,
-} from '#worker/dr/d1-paced-backup-seal.ts'
 
 /** Default wall budget for a paced D1 tick. Full-base nights use a larger budget. */
 export const d1PacedBackupRunTimeBudgetMs = 45_000
@@ -105,10 +98,8 @@ export const d1PacedBackupTickByteBudget = 32 * 1024 * 1024
  * budget and per-table byte budget because the walk copies every row.
  * See docs/contributing/disaster-recovery/architecture.md for the measured budget.
  */
-export const d1PacedBackupFullBaseRunTimeBudgetMs =
-	4 * d1PacedBackupRunTimeBudgetMs
-export const d1PacedBackupFullBaseTickByteBudget =
-	4 * d1PacedBackupTickByteBudget
+const d1PacedBackupFullBaseRunTimeBudgetMs = 4 * d1PacedBackupRunTimeBudgetMs
+const d1PacedBackupFullBaseTickByteBudget = 4 * d1PacedBackupTickByteBudget
 
 async function pacedD1NightIsFullBase(s3: DrBackupS3Client, day: string) {
 	return (
@@ -162,7 +153,7 @@ type PrevNight = {
 	indexLocation: 'sealed' | 'staging'
 }
 
-export type D1PacedBackupTickMode = 'nightly' | 'catch-up' | 'operator'
+type D1PacedBackupTickMode = 'nightly' | 'catch-up' | 'operator'
 
 export type D1PacedBackupTickResult = {
 	day: string

@@ -64,7 +64,7 @@ const maxInboundDeliveryIdLength = 256
 const maxDynamicWorkerIdLength = 128
 const maxInboundMcpClientIdLength = 1024
 /** Stored last-used stamps advance only when the interval is exceeded. */
-export const inboundMcpConnectionLastUsedMinIntervalMs = 5 * 60 * 1000
+const inboundMcpConnectionLastUsedMinIntervalMs = 5 * 60 * 1000
 const maxWriteLeaseTokenLength = 64
 const maxWriteLeaseHolderLength = 256
 const maxWriteLeaseRepairIdLength = 64
@@ -82,7 +82,7 @@ export function userMeterMirrorUpdatedAtToken(revision: number): string {
 	return `r/${String(safeRevision).padStart(20, '0')}`
 }
 
-export type UserMeterCounterRow = {
+type UserMeterCounterRow = {
 	resource: DailyEntitlementResource
 	day: string
 	count: number
@@ -91,14 +91,14 @@ export type UserMeterCounterRow = {
 	mirrorUpdatedAt: string
 }
 
-export type UserMeterReadyState = {
+type UserMeterReadyState = {
 	outcome: 'ready'
 	count: number
 	revision: number
 	mirrorUpdatedAt: string
 }
 
-export type UserMeterBootstrapState = {
+type UserMeterBootstrapState = {
 	outcome: 'needs_bootstrap'
 }
 
@@ -136,12 +136,12 @@ export type UserMeterExecuteAdmissionResult =
 export type UserMeterReadResult = UserMeterBootstrapState | UserMeterReadyState
 
 /** One daily counter entry from {@link UserMeterRpc.readUsageSnapshot}. */
-export type UserMeterUsageSnapshotDailyEntry = {
+type UserMeterUsageSnapshotDailyEntry = {
 	resource: DailyEntitlementResource
 } & UserMeterReadResult
 
 /** One weekly window sum from {@link UserMeterRpc.readUsageSnapshot}. */
-export type UserMeterUsageSnapshotWeeklyEntry = {
+type UserMeterUsageSnapshotWeeklyEntry = {
 	resource: DailyEntitlementResource
 	outcome: 'ready'
 	count: number

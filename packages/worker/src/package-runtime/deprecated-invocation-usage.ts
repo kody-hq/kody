@@ -10,7 +10,7 @@ import { isTypeDeclarationFilePath } from './static-kody-imports.ts'
  * and literal dynamic `import("kody:@...")`. Publish checks fail on these;
  * permanent repair codemods cover mechanical migrations.
  */
-export type DeprecatedInvocationUsageKind =
+type DeprecatedInvocationUsageKind =
 	| 'packages.check'
 	| 'packages.invokeChecked'
 	| 'packages.invoke-object'

@@ -61,9 +61,9 @@ export type AccountJobRecentRun = {
 	trigger: string
 }
 
-export type AccountJobSchedule = JobSchedule
+type AccountJobSchedule = JobSchedule
 
-export type AccountJobDetail = AccountJobListItem & {
+type AccountJobDetail = AccountJobListItem & {
 	params: Record<string, unknown> | null
 	paramsHighlighted?: HighlightedCode
 	schedule: AccountJobSchedule
@@ -77,7 +77,7 @@ export type AccountJobDetail = AccountJobListItem & {
 	updatedAt: string
 }
 
-export type AccountJobsAlarm = {
+type AccountJobsAlarm = {
 	bindingAvailable: boolean
 	status: JobManagerDebugState['status']
 	storedUserId: string | null
@@ -104,7 +104,7 @@ export type AccountJobsLoaderData = {
 
 const accountJobsBasePath = '/account/jobs'
 const recentRunsLimit = 20
-export const accountJobsPageSize = 100
+const accountJobsPageSize = 100
 
 export function readAccountJobsSelectedJobId(
 	requestUrl: string,

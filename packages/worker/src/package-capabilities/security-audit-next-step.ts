@@ -24,7 +24,7 @@ export type PackageSecurityAuditNextStep = {
 	auditPrompt: string
 }
 
-export function buildPackageSecurityAuditNextStep(input: {
+function buildPackageSecurityAuditNextStep(input: {
 	packageId: string
 	packageName: string
 	publishedCommit: string

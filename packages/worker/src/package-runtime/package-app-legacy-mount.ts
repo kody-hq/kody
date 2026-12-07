@@ -31,7 +31,7 @@ export function shouldRedirectLegacyPackageAppSubdomainMount(
 	return acceptQuality(accept, 'text/html') > 0
 }
 
-export function buildLegacyPackageAppSubdomainMountLocation(input: {
+function buildLegacyPackageAppSubdomainMountLocation(input: {
 	url: URL
 	packagePath: Pick<PackageAppPath, 'kodyId' | 'restPath'>
 }) {

@@ -1,8 +1,6 @@
 export const systemEmailSentTopic = 'email.system-message.sent'
 
-export const systemEmailSentEventTopics = [systemEmailSentTopic] as const
-
-export type SystemEmailSentTopic = typeof systemEmailSentTopic
+type SystemEmailSentTopic = typeof systemEmailSentTopic
 
 /**
  * Operator correspondence that just left `sendSystemEmail`. Outbound system
@@ -20,12 +18,6 @@ export type SystemEmailSentEvent = {
 	reply_to: string | null
 	provider_message_id: string | null
 	sent_at: string
-}
-
-export function isSystemEmailSentEventTopic(
-	value: string,
-): value is SystemEmailSentTopic {
-	return (systemEmailSentEventTopics as ReadonlyArray<string>).includes(value)
 }
 
 export function buildSystemEmailSentEvent(input: {

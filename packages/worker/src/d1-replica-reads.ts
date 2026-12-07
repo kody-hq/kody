@@ -24,7 +24,7 @@ import {
  * Engine telemetry.
  */
 export const d1ReplicaReadsFlagKey = 'd1-replica-reads'
-export const d1FreshReadCookieName = 'kody_d1'
+const d1FreshReadCookieName = 'kody_d1'
 const freshReadCookieSeconds = 60
 /** Cookie value when the primary gave no bookmark: start on the primary. */
 const noBookmark = '1'
@@ -376,7 +376,7 @@ function routeStatement(real: D1Database, routed: RoutedStatement) {
  * A `D1Database` that sends each call to the current request's replica
  * session when the request opted in, and to `real` otherwise.
  */
-export function routeD1ReplicaReads(real: D1Database): D1Database {
+function routeD1ReplicaReads(real: D1Database): D1Database {
 	return {
 		prepare: (sql: string) =>
 			routeStatement(real, {

@@ -2,7 +2,6 @@ import type { ToolAnnotations } from '@modelcontextprotocol/sdk/types.js'
 import { z } from 'zod'
 
 import { maxBatchEntityRefs } from './search-constants.ts'
-import type { StructuredContentFromFields } from './mcp-tool-output.ts'
 import {
 	conversationIdInputField,
 	memoryContextInputField,
@@ -132,10 +131,6 @@ export const searchToolOutputSchema = {
 			'Abuse rate-limit fields when search is refused (code, window, retryAfterSeconds, limit, plan). Omitted otherwise.',
 		),
 }
-
-export type SearchToolStructuredContent = StructuredContentFromFields<
-	typeof searchToolOutputSchema
->
 
 export type SearchToolArgs = {
 	query?: string

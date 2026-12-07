@@ -13,7 +13,7 @@ export type ExecutionContextRunPackages = {
 }
 
 /** A run that loads more packages than this is marked `truncated`. */
-export const maxRunPackagesRecorded = 200
+const maxRunPackagesRecorded = 200
 
 export function mergeRunPackages(
 	current: ExecutionContextRunPackages | undefined,

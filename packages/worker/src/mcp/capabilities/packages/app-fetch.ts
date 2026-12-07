@@ -15,9 +15,9 @@ import {
 } from '#worker/package-runtime/package-app-synthetic.ts'
 
 /** Body cap for a request, and for a response unless the caller raises it. */
-export const appFetchDefaultMaxBodyBytes = 102_400
+const appFetchDefaultMaxBodyBytes = 102_400
 /** The most a response body may ever return, whatever the caller asks for. */
-export const appFetchHardMaxBodyBytes = 10 * 1024 * 1024
+const appFetchHardMaxBodyBytes = 10 * 1024 * 1024
 
 const runtimeCallerErrorMessage =
 	'appFetch runs for a person or their agent. Call it from an interactive MCP session, execute, the Open API, or the kody CLI. Package app and job code cannot call it.'
@@ -62,7 +62,7 @@ const blockedResponseHeaderNames = new Set([
 ])
 
 /** Redirects within the app that one call follows before it returns the last one. */
-export const appFetchMaxRedirects = 10
+const appFetchMaxRedirects = 10
 
 const redirectStatuses = new Set([301, 302, 303, 307, 308])
 

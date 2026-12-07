@@ -25,7 +25,7 @@ export type ForkOriginSourceFiles = {
  * Preferred (usually default-branch HEAD) first, then pinned / published
  * fallbacks so a missing HEAD snapshot can still use the listing pin's.
  */
-export function forkOriginCommitCandidates(input: {
+function forkOriginCommitCandidates(input: {
 	preferredCommit: string | null | undefined
 	fallbackCommits?: Array<string | null | undefined>
 }): Array<string> {

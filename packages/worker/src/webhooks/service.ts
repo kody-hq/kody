@@ -172,7 +172,6 @@ export type MintedWebhookHandle = {
 
 export type {
 	WebhookUrlApplyDestination,
-	WebhookUrlApplyHttpDestination,
 	WebhookUrlApplyResult,
 } from './apply.ts'
 

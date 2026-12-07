@@ -35,7 +35,7 @@ import {
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
 
-export class ExecuteBundleResourceLimitError extends McpCallerError {
+class ExecuteBundleResourceLimitError extends McpCallerError {
 	constructor(options?: ErrorOptions) {
 		super(executeBundleResourceLimitMessage, options)
 		this.name = 'ExecuteBundleResourceLimitError'
@@ -132,7 +132,7 @@ export async function buildExecuteModuleBundle(input: {
 }
 
 /** `RepoSession` name for one org's build of one set of source files. */
-export async function isolatedExecuteBundleInstanceName(
+async function isolatedExecuteBundleInstanceName(
 	userId: OwnerId,
 	sourceFiles: Record<string, string>,
 ) {

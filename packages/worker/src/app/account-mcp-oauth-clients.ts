@@ -2,8 +2,8 @@ import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { deleteMcpEventSubscriptionsForOauthClient } from '#mcp/events/subscriptions-repo.ts'
 
 export const maxUserMcpOauthClients = 10
-export const maxRedirectUris = 8
-export const maxClientLabelLength = 80
+const maxRedirectUris = 8
+const maxClientLabelLength = 80
 
 export type McpOauthClientHelpers = {
 	createClient(clientInfo: {

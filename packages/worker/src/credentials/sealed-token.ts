@@ -31,12 +31,8 @@ import { credentialHostsAllow } from '#worker/credentials/credential-request.ts'
 import { type SecretScope, secretScopeValues } from '#mcp/secrets/types.ts'
 import type { StorageContext } from '#mcp/storage.ts'
 
-export const sealedTokenNamePrefix = 'kody-sealed.'
-export const sealedTokenFields = [
-	'access_token',
-	'refresh_token',
-	'id_token',
-] as const
+const sealedTokenNamePrefix = 'kody-sealed.'
+const sealedTokenFields = ['access_token', 'refresh_token', 'id_token'] as const
 const maxLifetimeMs = 60 * 60 * 1000
 const keyInfo = new TextEncoder().encode('kody/sealed-token/v1')
 

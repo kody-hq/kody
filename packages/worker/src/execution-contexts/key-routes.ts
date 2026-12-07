@@ -57,7 +57,7 @@ import {
 } from '@kody-internal/shared/with-deadline.ts'
 
 /** Key-authenticated routes (protocol 3.1) that sit outside the Bearer pipeline. */
-export const executionContextsBasePath = '/v1/execution-contexts'
+const executionContextsBasePath = '/v1/execution-contexts'
 const maxRegisterBodyBytes = 64 * 1024
 const contextNamePattern = /^[a-z0-9][a-z0-9-]{0,62}$/
 
@@ -74,7 +74,7 @@ export function isExecutionContextKeyRoute(method: string, pathname: string) {
 	)
 }
 
-export function featureDisabled() {
+function featureDisabled() {
 	return new ApiError({
 		status: 403,
 		code: 'feature_disabled',
@@ -825,7 +825,7 @@ async function setCommandsFromMachine(input: {
 }
 
 /** The box login (ADR 0096) a registering or rebinding credential gives. */
-export function boxLoginColumns(caller: {
+function boxLoginColumns(caller: {
 	actor: { userId: string } | null
 	credential: { kind: string; id: string | null; profileId?: string | null }
 }) {

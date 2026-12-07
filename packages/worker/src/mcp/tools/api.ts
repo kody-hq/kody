@@ -12,7 +12,6 @@ import { callerContextFields, logMcpEvent } from '#mcp/observability.ts'
 import { createApiInvocationContext } from '#worker/open-api/context.ts'
 import { ApiError, toApiError } from '#worker/open-api/errors.ts'
 import type * as OpenApiInvoke from '#worker/open-api/invoke.ts'
-import type { StructuredContentFromFields } from './mcp-tool-output.ts'
 import { buildKodyToolIcons } from './tool-icons.ts'
 import { finishToolTiming, startToolTiming } from './tool-timing.ts'
 import { isolateMemo } from '#worker/isolate-memo.ts'
@@ -23,7 +22,7 @@ const loadOpenApiInvoke: () => Promise<typeof OpenApiInvoke> = isolateMemo(
 	() => import('#worker/open-api/invoke.ts'),
 )
 
-export const apiToolDescription = [
+const apiToolDescription = [
 	'Call one Kody HTTP API operation without a sandbox or execute quota. Catalog: https://api.kody.codes/openapi.json.',
 	'',
 	'- `operationId`: an ID from the catalog, e.g. `packageList`, `secretSet` or `jobRunNow`. Search detail marks execute-only capabilities such as `webhookSyntheticDispatch`.',
@@ -35,7 +34,7 @@ export const apiToolDescription = [
 	"On MCP, call `cliCredentialBootstrap` without params. Run the returned `cli_command` to redeem its one-use `kody_bc_…` (not a `kody_at_…`), then `npx @kodycodes/cli execute --local --code '…'`. No second OAuth or `tokenCreate`. Humans can run `kody login` then `--local`. Use `tokenCreate` only for CI/headless without MCP; set a lifetime and put the token in `KODY_API_TOKEN`, never chat. If local cannot run, fix the environment or use Open API / MCP `api`. See https://kody.codes/docs/local-execute and https://kody.codes/docs/open-api.",
 ].join('\n')
 
-export const apiToolAnnotations = {
+const apiToolAnnotations = {
 	readOnlyHint: false,
 	destructiveHint: true,
 	idempotentHint: false,
@@ -67,10 +66,6 @@ export const apiToolOutputSchema = {
 		.describe('True when the result was truncated to fit the response limit.'),
 	note: z.string().optional().describe('Explains a truncated result.'),
 }
-
-export type ApiToolStructuredContent = StructuredContentFromFields<
-	typeof apiToolOutputSchema
->
 
 /** Register the MCP `api` tool for signed-in callers. */
 export async function registerApiTool(agent: McpRegistrationAgent) {

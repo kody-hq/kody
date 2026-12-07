@@ -15,14 +15,14 @@ import type { EmailMessageRecord } from './types.ts'
 export const replyAllThreadSendLimit = 5
 export const replyAllThreadWindowMs = 24 * 60 * 60 * 1000
 
-export const replyAllNotAllowedErrorCode = 'reply_all_not_allowed' as const
+const replyAllNotAllowedErrorCode = 'reply_all_not_allowed' as const
 
 export const replyAllNotAllowedMessage =
 	'Reply-all is not allowed on this thread because the inbox owner has not added this inbox to it. Kody only replies to everyone on a thread after the owner sends a message on that thread from one of their verified email destinations with this inbox in To or Cc. Reply to the sender only (omit reply_all), or add the inbox to the thread from your own verified address first. (reply_all_not_allowed)'
 
-export const replyAllThreadLimitErrorCode = 'reply_all_thread_limit' as const
+const replyAllThreadLimitErrorCode = 'reply_all_thread_limit' as const
 
-export const replyAllThreadLimitMessage = `Reply-all limit reached for this thread: at most ${replyAllThreadSendLimit} reply-all sends per thread in 24 hours. Reply to the sender only (omit reply_all), or try again later. (reply_all_thread_limit)`
+const replyAllThreadLimitMessage = `Reply-all limit reached for this thread: at most ${replyAllThreadSendLimit} reply-all sends per thread in 24 hours. Reply to the sender only (omit reply_all), or try again later. (reply_all_thread_limit)`
 
 /** Caller-fixable refusal: the owner never put this inbox on the thread. */
 export class ReplyAllNotAllowedError extends McpCallerError {

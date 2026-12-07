@@ -42,7 +42,7 @@ export function buildCommunityIconCacheRequest(
 	})
 }
 
-export function isCommunityIconCacheStoreable(response: Response) {
+function isCommunityIconCacheStoreable(response: Response) {
 	return (
 		response.status === 200 &&
 		response.headers.get('Cache-Control') === communityIconCacheControl &&

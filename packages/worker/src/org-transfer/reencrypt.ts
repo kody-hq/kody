@@ -139,7 +139,7 @@ export const orgTransferSealedColumns = {
 	],
 } satisfies Record<string, ReadonlyArray<SealedColumn>>
 
-export type OrgTransferSealedTable = keyof typeof orgTransferSealedColumns
+type OrgTransferSealedTable = keyof typeof orgTransferSealedColumns
 
 function rowLabel(table: OrgTransferSealedTable, row: OrgTransferRow) {
 	switch (table) {

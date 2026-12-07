@@ -29,12 +29,10 @@ import {
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
 
-export { packageCheckMaxFiles } from '#worker/repo/package-check-upload.ts'
-
 /** First `@kodycodes/cli` release that uploads the tree and polls the run. */
 export const minimumPackageCheckCliVersion = '3.46.0'
 
-export const packageCheckUpgradeRequiredMessage = `packageCheck no longer takes the package tree in the request and no longer answers synchronously. Upgrade @kodycodes/cli to ${minimumPackageCheckCliVersion} or newer (\`npm install -g @kodycodes/cli@latest\`), or upload the tree with POST /v1/packages/check-uploads and call packageCheck({ upload_id }).`
+const packageCheckUpgradeRequiredMessage = `packageCheck no longer takes the package tree in the request and no longer answers synchronously. Upgrade @kodycodes/cli to ${minimumPackageCheckCliVersion} or newer (\`npm install -g @kodycodes/cli@latest\`), or upload the tree with POST /v1/packages/check-uploads and call packageCheck({ upload_id }).`
 
 export const packageCheckUploadCreateCapability = defineDomainCapability(
 	capabilityDomainNames.packages,

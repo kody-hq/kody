@@ -1,8 +1,8 @@
-export const mcpServerUsageModeValues = ['any', 'packages'] as const
+const mcpServerUsageModeValues = ['any', 'packages'] as const
 
 export type McpServerUsageMode = (typeof mcpServerUsageModeValues)[number]
 
-export function isMcpServerUsageMode(
+function isMcpServerUsageMode(
 	value: string | null | undefined,
 ): value is McpServerUsageMode {
 	return value === 'any' || value === 'packages'

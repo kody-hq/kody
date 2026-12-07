@@ -7,9 +7,7 @@ import {
 	type PlatformFeedbackSubmitterRecord,
 } from '#worker/platform-feedback/types.ts'
 
-export const metaPlatformFeedbackCategorySchema = z.enum(
-	platformFeedbackCategories,
-)
+const metaPlatformFeedbackCategorySchema = z.enum(platformFeedbackCategories)
 
 export const metaPlatformFeedbackStatusSchema = z.enum(platformFeedbackStatuses)
 

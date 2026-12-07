@@ -35,7 +35,7 @@ export function emojiToTwemojiCodes(emoji: string): Array<string> {
 	return [stripped, raw]
 }
 
-export function twemojiSvgUrl(code: string): string {
+function twemojiSvgUrl(code: string): string {
 	return `${TWEMOJI_SVG_BASE}/${code}.svg`
 }
 

@@ -12,7 +12,7 @@ import type { IsomorphicGit as LoadedIsomorphicGit } from './isomorphic-git-lazy
  * destructive overwrite) ends the walk on that path, so history the owner
  * replaced on purpose is never reconnected.
  */
-export async function collectHistoryRepairGrafts(input: {
+async function collectHistoryRepairGrafts(input: {
 	tip: string
 	cuts: ReadonlyMap<string, string>
 	loadHistory: (commit: string) => Promise<void>

@@ -2,7 +2,6 @@ import {
 	isLimitOverrideActive,
 	parseLimitOverrideKey,
 	type LimitOverride,
-	type LimitOverrideKey,
 	type LimitOverrideValue,
 } from '#universal/plans.ts'
 
@@ -115,56 +114,4 @@ export async function listOrgLimitOverrides(
 		const record = toRecord(row, now)
 		return record ? [record] : []
 	})
-}
-
-export async function upsertOrgLimitOverride(
-	db: D1Database,
-	input: {
-		orgId: string
-		key: LimitOverrideKey
-		value: LimitOverrideValue
-		expiresAt: string | null
-		reason: string
-		setByUserId: string
-		now: Date
-	},
-): Promise<void> {
-	const nowIso = input.now.toISOString()
-	await db
-		.prepare(
-			`INSERT INTO org_limit_overrides (
-				org_id, limit_key, limit_value, reason, expires_at, set_by_user_id,
-				created_at, updated_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT (org_id, limit_key) DO UPDATE SET
-				limit_value = excluded.limit_value,
-				reason = excluded.reason,
-				expires_at = excluded.expires_at,
-				set_by_user_id = excluded.set_by_user_id,
-				updated_at = excluded.updated_at`,
-		)
-		.bind(
-			input.orgId,
-			input.key,
-			input.value === 'unlimited' ? null : input.value,
-			input.reason,
-			input.expiresAt,
-			input.setByUserId,
-			nowIso,
-			nowIso,
-		)
-		.run()
-}
-
-export async function deleteOrgLimitOverride(
-	db: D1Database,
-	input: { orgId: string; key: LimitOverrideKey },
-): Promise<boolean> {
-	const result = await db
-		.prepare(
-			`DELETE FROM org_limit_overrides WHERE org_id = ? AND limit_key = ?`,
-		)
-		.bind(input.orgId, input.key)
-		.run()
-	return Number(result.meta?.changes ?? 0) > 0
 }

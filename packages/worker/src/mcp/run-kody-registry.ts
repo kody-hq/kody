@@ -198,7 +198,7 @@ import {
  */
 export const executeBundleTimeoutMs = 90_000
 
-export class ExecuteBundleTimeoutError extends Error {
+class ExecuteBundleTimeoutError extends Error {
 	override name = 'ExecuteBundleTimeoutError'
 	constructor(timeoutMs: number) {
 		super(createExecuteBundleTimeoutMessage(timeoutMs))
@@ -290,7 +290,6 @@ export type {
 	PackageInvokeContract,
 	PackageInvokeInput,
 	PackageInvokeNormalizedInput,
-	PackageInvokeOptions,
 	PackageWorkflowTools,
 } from '#mcp/runtime-helper-manifest.ts'
 
@@ -676,7 +675,7 @@ export async function buildKodyToolContext(
 	return { tools, mcpServers }
 }
 
-export function formatUnknownMcpToolMessage(input: {
+function formatUnknownMcpToolMessage(input: {
 	server: string
 	tool: string
 	available: ReadonlyArray<string>
@@ -813,7 +812,7 @@ async function buildKodyMcpServerMetadata(input: {
 	)
 }
 
-export async function buildKodyProvider(
+async function buildKodyProvider(
 	env: Env,
 	callerContext: McpCallerContext,
 	options?: {
@@ -1176,7 +1175,7 @@ export function credentialNeedsEntryPackageIds(input: {
  * names. Nested evaluate uses library-load semantics: caller's
  * `packageContext`, callee stamp grants via the importable-module artifact.
  */
-export function createComputedPackageImportTools(input: {
+function createComputedPackageImportTools(input: {
 	env: Env
 	baseUrl: string
 	callerContext: McpCallerContext

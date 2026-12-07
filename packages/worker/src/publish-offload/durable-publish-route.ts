@@ -8,7 +8,7 @@ import {
 	type PublishRouteVia,
 } from './publish-routing.ts'
 
-export type DurablePublishCloudRouting = {
+type DurablePublishCloudRouting = {
 	via: PublishRouteVia | 'no_actor' | 'no_source'
 	fellBackToCloud: boolean
 	reason: string | null

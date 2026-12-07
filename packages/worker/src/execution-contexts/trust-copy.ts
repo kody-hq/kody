@@ -4,7 +4,7 @@
  * thing about whose machine runs the code and what its operator sees.
  */
 
-export const registrationTrustLines = [
+const registrationTrustLines = [
 	'Code sent to this context runs on this machine, under the account that runs kody daemon.',
 	'It starts as Only me. Your runs on it use your credentials as in Kody cloud: those requests leave from Kody cloud, so the values never reach this machine. Its Kody API allowlist can narrow what runs here may call. If you share it, the people who opt in run code on this machine with their own credentials, and you can see their code, inputs, logs and results, including responses to their credentialed requests. Their runs cannot start workflows here, and Kody APIs kept for Kody cloud refuse them.',
 	'What it exposes (files, local network, internet) is set on this machine by its local policy.',

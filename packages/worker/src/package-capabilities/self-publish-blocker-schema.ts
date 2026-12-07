@@ -81,9 +81,3 @@ export const selfPublishBlockerSchema = z.enum([
 	'audit_not_passed',
 	'not_permitted',
 ])
-
-export const selfPublishBlockerDetailOutputSchema = z.object({
-	self_publish_blocker: selfPublishBlockerSchema,
-	self_publish_blocker_reasons: z.array(selfPublishBlockerReasonSchema),
-	self_publish_blocker_message: z.string(),
-})

@@ -14,15 +14,6 @@ type AdminCommunityReportListItem = {
 	resolvedAt: string | null
 	resolutionNote: string | null
 }
-
-export async function loadAdminCommunityReportsData(
-	env: Env,
-	requestUrl: string,
-): Promise<AdminCommunityReportsLoaderData> {
-	const url = new URL(requestUrl, 'http://localhost')
-	const rawStatusFilter = url.searchParams.get('status') ?? 'open'
-	return readAdminCommunityReportsData(env, { status: rawStatusFilter })
-}
 export async function readAdminCommunityReportsData(
 	env: Env,
 	input: { status: string | null },

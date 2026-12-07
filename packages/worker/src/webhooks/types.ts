@@ -1,16 +1,9 @@
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	webhookDefaultRateLimitPerMinute as defaultRateLimitPerMinute,
-	webhookMaxRateLimitPerMinute as maxRateLimitPerMinute,
 	type WebhookFormFields,
 	type WebhookSignedPayload,
 } from '#worker/package-registry/types.ts'
-
-export type { WebhookSignedPayload } from '#worker/package-registry/types.ts'
-
-export type WebhookResponseMode = 'ack' | 'sync'
-
-export type WebhookInputMode = 'request' | 'params'
 
 export type WebhookHmacAlgorithm = 'hmac-sha256' | 'hmac-sha1'
 
@@ -35,13 +28,6 @@ export type WebhookVerificationConfig = {
 	prefix?: string
 	signedPayload?: WebhookSignedPayload
 	formFields?: WebhookFormFields
-}
-
-export type WebhookReplayConfig = {
-	timestampHeader?: string
-	timestampFormat?: WebhookTimestampFormat
-	toleranceSeconds?: number
-	deliveryIdHeader?: string
 }
 
 export const webhookDefaultReplayToleranceSeconds = 300
@@ -104,7 +90,7 @@ export type WebhookLegacyHmacPin = {
  * uses the same window so provider retries that still sign with the old key
  * keep verifying.
  */
-export const webhookUrlRotationGraceMs = 24 * 60 * 60 * 1000
+const webhookUrlRotationGraceMs = 24 * 60 * 60 * 1000
 
 /** Alias: signing-secret grace matches URL rotate overlap. */
 export const webhookHmacSecretRotationGraceMs = webhookUrlRotationGraceMs
@@ -169,19 +155,6 @@ export type WebhookDeliveryInFlightState = Extract<
 	'accepted' | 'queued' | 'started'
 >
 
-export type WebhookDeliveryRecord = {
-	id: string
-	endpointId: string
-	userId: OwnerId
-	packageId: string
-	webhookName: string
-	receivedAt: string
-	outcome: WebhookDeliveryOutcome
-	httpStatus: number
-	error: string | null
-	payloadBytes: number
-}
-
 export type WebhookExportParams = {
 	webhook: {
 		packageKodyId: string
@@ -200,10 +173,8 @@ export type WebhookExportParams = {
 }
 
 export const webhookMaxPayloadBytes = 1 * 1024 * 1024
-export const webhookDeliveriesRetainedPerEndpoint = 50
-export const webhookDefaultRateLimitPerMinute = defaultRateLimitPerMinute
-export const webhookMaxRateLimitPerMinute = maxRateLimitPerMinute
-export const webhookRateLimitWindowSeconds = 60
+const webhookDefaultRateLimitPerMinute = defaultRateLimitPerMinute
+const webhookRateLimitWindowSeconds = 60
 export const webhookRateLimitConfig = {
 	maxRequests: webhookDefaultRateLimitPerMinute,
 	windowSeconds: webhookRateLimitWindowSeconds,
@@ -217,4 +188,3 @@ export function webhookRateLimitConfigFor(perMinute?: number) {
 	}
 }
 export const webhookSyncInvocationTimeoutMs = 30_000
-export const webhookDeliveryErrorMaxLength = 500

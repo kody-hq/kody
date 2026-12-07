@@ -20,7 +20,7 @@ const invitePeople = 'invite people'
 const publishPublic = 'publish public or internet-visible packages'
 
 /** Capabilities a guest can never call, with the plain-words reason. */
-export const guestBlockedCapabilities: Readonly<Record<string, string>> = {
+const guestBlockedCapabilities: Readonly<Record<string, string>> = {
 	secretSet: storeCredentials,
 	secretSetMany: storeCredentials,
 	secretProviderBind: storeCredentials,
@@ -68,10 +68,6 @@ export function guestBlockedReason(
 		}
 	}
 	return null
-}
-
-export function isGuestCaller(callerContext: McpCallerContext) {
-	return Boolean(callerContext.user?.guestExpiresAt)
 }
 
 export async function guestRestrictionError(input: {

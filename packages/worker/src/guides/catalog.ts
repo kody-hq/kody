@@ -236,17 +236,6 @@ function guideIsAdvertised(guide: Guide, includeAdmin: boolean): boolean {
 	return true
 }
 
-/** Advertised platform docs in reading order. */
-export function listPlatformGuides(
-	options?: ListGuidesOptions,
-): ReadonlyArray<Guide> {
-	const includeAdmin = options?.includeAdmin === true
-	return guides.filter(
-		(guide) =>
-			guideIsAdvertised(guide, includeAdmin) && guide.category === 'platform',
-	)
-}
-
 /**
  * Advertised provider (connection) docs, alphabetically by provider name —
  * the order `/docs/connect` renders.

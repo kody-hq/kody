@@ -9,12 +9,12 @@ export const maxRawFetchHostsPerConversation = 20
 /** Cap tracked conversations in MCP agent DO state (FIFO eviction). */
 export const maxRawFetchHostConversations = 50
 
-export type RawFetchHostEntry = {
+type RawFetchHostEntry = {
 	count: number
 	nudged: boolean
 }
 
-export type RawFetchHostConversationState = {
+type RawFetchHostConversationState = {
 	hostOrder: Array<string>
 	hosts: Record<string, RawFetchHostEntry>
 }
@@ -211,7 +211,7 @@ export function applyRawFetchHostCounts(input: {
 	return { state: next, nudges }
 }
 
-export function normalizeRawFetchHostNudgeState(
+function normalizeRawFetchHostNudgeState(
 	state: RawFetchHostNudgeState | null | undefined,
 ): RawFetchHostNudgeState {
 	return cloneRawFetchHostNudgeState(state)

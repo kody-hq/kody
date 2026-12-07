@@ -347,7 +347,7 @@ export async function applyImportStoragePage(
  * already structured-cloned over RPC, so Dates, Maps, typed arrays, and other
  * cloneable values survive (JSON would flatten them).
  */
-export async function applyImportStorageValuesPage(
+async function applyImportStorageValuesPage(
 	storage: {
 		deleteAll: () => Promise<void> | void
 		put: (key: string, value: unknown) => Promise<void> | void
@@ -502,10 +502,7 @@ export function storageSqlNeedsWriteEntitlement(query: string) {
 export const readOnlyStorageSqlDeniedMessage =
 	'Read-only storage.sql only allows a single SELECT (including WITH ... SELECT), EXPLAIN, or schema PRAGMA statement. Pass writable: true to allow multi-statement or mutating queries.'
 
-export function assertStorageSqlAllowed(
-	query: string,
-	writable: boolean | undefined,
-) {
+function assertStorageSqlAllowed(query: string, writable: boolean | undefined) {
 	const trimmed = query.trim()
 	if (!trimmed) {
 		throw new Error('storage.sql requires a non-empty query.')
@@ -568,10 +565,10 @@ async function withStorageEstimateReadTimeout<T>(
  * webhook 503), so a write during the copy is retried after commit instead
  * of landing in the source copy and being lost.
  */
-export const storageMovingErrorMessage =
+const storageMovingErrorMessage =
 	'storage_moving: this package storage is moving to another org; retry shortly.'
 
-export const storageTransferFreezeMaxMs = 5 * 60_000
+const storageTransferFreezeMaxMs = 5 * 60_000
 
 class StorageRunnerBase extends DurableObject<Env> {
 	#transferFreezeUntilMs = 0
@@ -1592,32 +1589,6 @@ async function readStorageEstimateChunkWithRetry(input: {
 		}
 		return value
 	})
-}
-
-/**
- * One bucket's live `getEstimatedBytes`, bounded by the estimate read
- * timeout and retried per `retryDelaysMs` (defaults to the entitlement
- * policy). Throws the fail-closed estimate read error when every attempt
- * fails. Used by the estimate backfill lane.
- */
-export async function readStorageBucketEstimatedBytes(input: {
-	env: Env
-	userId: OwnerId
-	storageId: string
-	retryDelaysMs?: ReadonlyArray<number>
-}): Promise<number> {
-	const estimates = await readStorageEstimateChunkWithRetry({
-		env: input.env,
-		userId: input.userId,
-		buckets: [
-			{
-				storageId: input.storageId,
-				kind: storageBucketKindFromStorageId(input.storageId),
-			},
-		],
-		retryDelaysMs: input.retryDelaysMs,
-	})
-	return estimates[0]?.estimatedBytes ?? 0
 }
 
 export async function readInventoriedStorageBucketEstimatedBytes(input: {

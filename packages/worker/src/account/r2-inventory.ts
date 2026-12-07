@@ -34,7 +34,7 @@ export type AccountCommunityListingSnapshot = {
 	iconCommit: string
 }
 
-export type AccountIdentityIconSnapshot = {
+type AccountIdentityIconSnapshot = {
 	repoId: string
 	iconCommit: string
 }

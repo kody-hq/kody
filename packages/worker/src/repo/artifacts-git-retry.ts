@@ -22,7 +22,7 @@ import {
  * app-logic defect we can fix in-repo. Call sites that fetch then read
  * must keep both steps inside `runArtifactsGitWithRetry`.
  */
-export const artifactsGitHttpRetryDelaysMs = [50, 150] as const
+const artifactsGitHttpRetryDelaysMs = [50, 150] as const
 
 /**
  * Status class for exhausted Artifacts git failures after call-site retries.
@@ -38,15 +38,6 @@ export type ArtifactsGitExhaustedStatusClass =
 	| 'missing_object'
 	| 'unknown'
 
-/**
- * Legacy constant kept for message-substring detectors (for example vendor
- * outage heuristics). Prefer `ArtifactsGitUnavailableError` / `toApiError`
- * for new call sites — exhausted failures no longer tell callers to retry.
- * Permanent: stored data or clients from before this change still exist.
- */
-export const artifactsGitTemporarilyUnavailableMessage =
-	'The package source is temporarily unavailable. Retry the call.'
-
 const artifactsGitWrappedFailureMessagePattern =
 	/^Artifacts (?:listServerRefs|git fetch|git clone) failed for /i
 
@@ -55,7 +46,7 @@ const artifactsGitWrappedFailureMessagePattern =
  * way retries cannot fix). Includes a report id and a coarse upstream class so
  * bug reports can be traced without leaking remotes or hosts.
  */
-export function buildArtifactsGitUnavailableMessage(input: {
+function buildArtifactsGitUnavailableMessage(input: {
 	reportId: string
 	statusClass: ArtifactsGitExhaustedStatusClass
 }) {
@@ -63,7 +54,7 @@ export function buildArtifactsGitUnavailableMessage(input: {
 	return `The package source could not be read after retries (${classLabel}). Report id: ${input.reportId}.`
 }
 
-export function artifactsGitStatusClassLabel(
+function artifactsGitStatusClassLabel(
 	statusClass: ArtifactsGitExhaustedStatusClass,
 ) {
 	switch (statusClass) {
@@ -115,7 +106,7 @@ export function isArtifactsGitMissingObjectError(error: unknown) {
 	return false
 }
 
-export function isArtifactsGitWrappedFailureMessage(message: string) {
+function isArtifactsGitWrappedFailureMessage(message: string) {
 	return artifactsGitWrappedFailureMessagePattern.test(message.trim())
 }
 
@@ -250,7 +241,7 @@ export function isTransientArtifactsGitHttpError(error: unknown) {
  * is unique to that check; match it anywhere in the cause chain so HTTP-200
  * corrupt packs and 5xx-interrupted uploads both retry.
  */
-export function isIsomorphicGitPackfileCorruptionMessage(message: string) {
+function isIsomorphicGitPackfileCorruptionMessage(message: string) {
 	return /Packfile payload corrupted/i.test(message)
 }
 
@@ -300,7 +291,7 @@ const wrappedNetworkConnectionLostPattern =
  * crossed a sandbox boundary keeps only its message, so the wrapped sentence
  * counts too.
  */
-export function isArtifactsGitNetworkLossError(error: unknown) {
+function isArtifactsGitNetworkLossError(error: unknown) {
 	return getErrorCauseChain(error).some((entry) => {
 		if (!(entry instanceof Error)) return false
 		const message = entry.message.trim()
@@ -354,7 +345,7 @@ export function isArtifactsGitTransientErrorMessage(message: string) {
 	)
 }
 
-export function isArtifactsGitTimeoutMessage(message: string) {
+function isArtifactsGitTimeoutMessage(message: string) {
 	return /Artifacts git request timed out after \d+ms/.test(message)
 }
 

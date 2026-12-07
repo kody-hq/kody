@@ -12,7 +12,7 @@ import {
 	placementOriginAllowsManifestRepair,
 } from '#worker/credentials/placement-origin.ts'
 
-export function placementsEqual(
+function placementsEqual(
 	left: CredentialFillPlacement | null,
 	right: CredentialFillPlacement | null,
 ): boolean {

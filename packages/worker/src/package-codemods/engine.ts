@@ -100,7 +100,7 @@ export type PackageCodemodRunFilters = {
 	scope?: typeof credentialNeedEnforcementScope
 }
 
-export type PackageCodemodItemStatus =
+type PackageCodemodItemStatus =
 	| 'detected'
 	| 'clean'
 	| 'dry_run_ok'
@@ -115,7 +115,7 @@ export type PackageCodemodItemStatus =
 	| 'reverted'
 	| 'failed'
 
-export type PackageCodemodRunItemResult = {
+type PackageCodemodRunItemResult = {
 	itemId: string
 	userId: OwnerId
 	packageId: string
@@ -163,8 +163,8 @@ const maxFleetPagesPerStep = 5
  * last package it finished, so one step never outgrows the API isolate's CPU
  * or memory no matter how large the packages on its page are.
  */
-export const packageCodemodStepTimeBudgetMs = 15_000
-export const packageCodemodStepSourceByteBudget = 8 * 1024 * 1024
+const packageCodemodStepTimeBudgetMs = 15_000
+const packageCodemodStepSourceByteBudget = 8 * 1024 * 1024
 const revertSnapshotTtlSeconds = 90 * 24 * 60 * 60
 
 type CodemodRevertSnapshot = {
@@ -2098,12 +2098,12 @@ async function processRevertStep(input: {
  */
 const maxUnfinishedAttempts = 2
 const unfinishedAttemptTtlSeconds = 7 * 24 * 60 * 60
-export const operatorExcludedFinding: PackageCodemodFinding = {
+const operatorExcludedFinding: PackageCodemodFinding = {
 	path: null,
 	message:
 		'Excluded from this run by the operator; handle this package manually.',
 }
-export const unfinishedAttemptsError =
+const unfinishedAttemptsError =
 	'Skipped: earlier attempts on this package did not finish (the step ran out of time or memory).'
 
 function unfinishedAttemptKvKey(runId: string, packageId: string) {

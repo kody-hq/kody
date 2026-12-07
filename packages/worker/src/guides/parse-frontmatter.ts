@@ -1,12 +1,6 @@
 import type { Guide, GuideAudience } from './guide-types.ts'
 
-export type {
-	GuideAudience,
-	GuideCategory,
-	GuideFrontmatter,
-	Guide,
-	GuideMetadata,
-} from './guide-types.ts'
+export type { Guide, GuideMetadata } from './guide-types.ts'
 
 const GUIDE_ID_PATTERN = /^[a-z][a-z0-9_]*$/
 const LAST_VERIFIED_PATTERN = /^\d{4}-(?:0[1-9]|1[0-2])$/

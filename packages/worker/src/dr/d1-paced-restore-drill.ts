@@ -46,7 +46,7 @@ import {
 	type D1PacedRestoreDrillSourceRow,
 } from '#worker/dr/d1-paced-restore-drill-progress.ts'
 
-export type D1PacedRestoreDrillTableResult = {
+type D1PacedRestoreDrillTableResult = {
 	table: string
 	manifestCount: number
 	restoredCount: number
@@ -55,7 +55,7 @@ export type D1PacedRestoreDrillTableResult = {
 	error?: string
 }
 
-export type D1PacedRestoreDrillSourceResult = {
+type D1PacedRestoreDrillSourceResult = {
 	databaseName: string
 	databaseId: string
 	day: string
@@ -91,7 +91,7 @@ function utcDayMinus(day: string, daysBack: number) {
 }
 
 /** Durable drill report under staging (mutable) for operator inspection. */
-export function pacedD1RestoreDrillReportKey(day: string) {
+function pacedD1RestoreDrillReportKey(day: string) {
 	return `staging/${day}/d1-paced/restore-drill-report.json`
 }
 
@@ -129,11 +129,7 @@ function readCompactLine(line: string): { rowid: number; hash: bigint | null } {
 	return { rowid, hash: BigInt(`0x${parsed.h.slice(0, 16)}`) }
 }
 
-export type D1PacedRestoreDrillPhase =
-	| 'chain'
-	| 'deltas'
-	| 'base'
-	| 'live-count'
+type D1PacedRestoreDrillPhase = 'chain' | 'deltas' | 'base' | 'live-count'
 
 /**
  * Verify one table's tip checksum with memory bounded by one part body plus

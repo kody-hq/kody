@@ -44,7 +44,7 @@ export type MailboxRetentionMessageDeleteResult =
 	| 'skipped'
 	| 'blob-delete-failed'
 
-export type MailboxRetentionRescheduleKind =
+type MailboxRetentionRescheduleKind =
 	| 'idle'
 	| 'backoff'
 	| 'continue'
@@ -226,7 +226,7 @@ export function canonicalMailboxMessageBlobReferences(input: {
 	return references
 }
 
-export function canonicalRetentionBlobKeys(
+function canonicalRetentionBlobKeys(
 	input: Parameters<typeof canonicalMailboxMessageBlobReferences>[0],
 ): Array<string> {
 	return canonicalMailboxMessageBlobReferences(input).map(

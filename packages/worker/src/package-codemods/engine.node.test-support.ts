@@ -124,11 +124,12 @@ vi.mock('./subscription-events.ts', () => ({
 		mocks.dispatchPackageCodemodSubscriptionEvent,
 }))
 
-export const { buildPackageCodemodRevertSnapshotKvKey, runPackageCodemodStep } =
+const { buildPackageCodemodRevertSnapshotKvKey, runPackageCodemodStep } =
 	await import('./engine.ts')
+export { buildPackageCodemodRevertSnapshotKvKey }
 
 export const codemodId = '0001-ambient-storage-to-package-storage'
-export const userScope = {
+const userScope = {
 	kind: 'user',
 	userId: ownerIdFromStored('user-1'),
 } as const
@@ -230,7 +231,7 @@ export function savedPackage(
 	}
 }
 
-export function packageJson(kodyId: string) {
+function packageJson(kodyId: string) {
 	return `${JSON.stringify(
 		{
 			name: `@user/${kodyId}`,

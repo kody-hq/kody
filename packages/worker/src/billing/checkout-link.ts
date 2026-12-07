@@ -27,7 +27,7 @@ import {
 import { loadOrgBindingForSlug, type OrgBinding } from '#worker/orgs/repo.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 
-export const checkoutLinkPlan = 'pro'
+const checkoutLinkPlan = 'pro'
 
 export const checkoutLinkReasons = {
 	plan: 'Pro is the only plan sold at checkout. Ask for plan "pro".',

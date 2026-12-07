@@ -24,12 +24,12 @@ import type {
 export const repoPushQueueCostDefaultDays = 7
 export const repoPushQueueCostMaxDays = 31
 
-export const receivePackPaths = [
+const receivePackPaths = [
 	'queued',
 	'direct',
 ] as const satisfies ReadonlyArray<ReceivePackPath>
 
-export type RepoPushQueueCostPath = {
+type RepoPushQueueCostPath = {
 	path: ReceivePackPath
 	pushes: number
 	ok: number
@@ -57,14 +57,14 @@ export type RepoPushQueueCostPath = {
 	maxQueueDepth: number
 }
 
-export type RepoPushQueueCostErrorRow = {
+type RepoPushQueueCostErrorRow = {
 	path: ReceivePackPath
 	errorName: string
 	outcome: Exclude<ReceivePackOutcomeKind, 'ok'>
 	pushes: number
 }
 
-export type RepoPushQueueCostMonthRollup = {
+type RepoPushQueueCostMonthRollup = {
 	month: string
 	pushes: number
 	errors: number
@@ -144,9 +144,7 @@ function ratio(numerator: number, denominator: number) {
 	return denominator > 0 ? numerator / denominator : null
 }
 
-export function outcomeForGitPushErrorName(
-	errorName: string,
-): ReceivePackOutcomeKind {
+function outcomeForGitPushErrorName(errorName: string): ReceivePackOutcomeKind {
 	if (errorName === '') return 'ok'
 	if (errorName === 'busy') return 'busy'
 	if (errorName === 'timeout') return 'timeout'

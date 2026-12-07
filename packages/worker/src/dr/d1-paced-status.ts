@@ -27,7 +27,7 @@ export const d1PacedStatusPath = '/__maintenance/dr-paced-status'
 export const d1PacedForceFullBasePath =
 	'/__maintenance/dr-paced-force-full-base'
 
-export type D1PacedSourceStatus = {
+type D1PacedSourceStatus = {
 	binding: string
 	name: string
 	id: string

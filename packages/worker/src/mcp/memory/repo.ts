@@ -315,17 +315,6 @@ function touchMemoryAccessedAtStatement(
 		.bind(timestamp, userId, ...memoryIds)
 }
 
-export async function touchMemoryAccessedAt(
-	db: D1Database,
-	userId: string,
-	memoryIds: Array<string>,
-	timestamp?: string,
-) {
-	if (memoryIds.length === 0) return
-	const touchedAt = timestamp ?? new Date().toISOString()
-	await touchMemoryAccessedAtStatement(db, userId, memoryIds, touchedAt).run()
-}
-
 export async function getConversationSuppressions(input: {
 	db: D1Database
 	userId: string
@@ -371,28 +360,6 @@ function conversationSuppressionUpsertStatements(input: {
 				input.now,
 				input.expiresAt,
 			),
-	)
-}
-
-export async function upsertConversationSuppressions(input: {
-	db: D1Database
-	userId: string
-	conversationId: string
-	memoryIds: Array<string>
-	expiresAt: string
-	now?: string
-}) {
-	if (input.memoryIds.length === 0) return
-	const now = input.now ?? new Date().toISOString()
-	await input.db.batch(
-		conversationSuppressionUpsertStatements({
-			db: input.db,
-			userId: input.userId,
-			conversationId: input.conversationId,
-			memoryIds: input.memoryIds,
-			expiresAt: input.expiresAt,
-			now,
-		}),
 	)
 }
 

@@ -21,7 +21,7 @@ export function dirname(filePath: string) {
 	return separator === -1 ? '.' : normalized.slice(0, separator) || '.'
 }
 
-export function relativePath(fromDir: string, toPath: string) {
+function relativePath(fromDir: string, toPath: string) {
 	const fromParts = fromDir.split('/').filter(Boolean)
 	const toParts = toPath.split('/').filter(Boolean)
 	let sharedIndex = 0

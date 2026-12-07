@@ -93,14 +93,14 @@ const accountEmailRejectionCodes = [
 export type AccountEmailRejectionCode =
 	(typeof accountEmailRejectionCodes)[number]
 
-export type AccountEmailRejection = {
+type AccountEmailRejection = {
 	ok: false
 	code: AccountEmailRejectionCode
 	error: string
 	suggestion?: string
 }
 
-export type AccountEmailAcceptance = {
+type AccountEmailAcceptance = {
 	ok: true
 	email: string
 }

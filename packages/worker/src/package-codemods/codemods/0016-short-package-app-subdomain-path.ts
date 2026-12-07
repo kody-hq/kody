@@ -4,7 +4,7 @@ import type {
 	PackageCodemodTransformResult,
 } from '../types.ts'
 
-export const shortPackageAppSubdomainPathCodemodId =
+const shortPackageAppSubdomainPathCodemodId =
 	'0016-short-package-app-subdomain-path'
 
 /**

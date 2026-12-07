@@ -13,7 +13,7 @@ import {
 import { findWorkflowProjectionByBindingIdempotencyKey } from '#worker/run-records/service.ts'
 import { creatingWorkflowProjectionStatus } from '#worker/run-records/workflow-projection.ts'
 
-export type DurableEscalationHandle = {
+type DurableEscalationHandle = {
 	status: 'dispatched'
 	workflow_id: string
 	workflow_name: string
@@ -40,8 +40,7 @@ export type DurableDispatchOutcome =
  * covered automatically. This lookup excludes terminal runs; dispatch can
  * still replay a completed run unless `rerunComplete` is set.
  */
-export const alreadyDispatchedWorkflowStatusExclusion =
-	terminalWorkflowStatusValues
+const alreadyDispatchedWorkflowStatusExclusion = terminalWorkflowStatusValues
 
 const terminalDurableEscalationStatuses = new Set<string>(
 	alreadyDispatchedWorkflowStatusExclusion,
@@ -85,7 +84,7 @@ function createDispatchedHandle(input: {
 	}
 }
 
-export async function findAlreadyDispatchedWorkflowRunByIdempotencyKey(input: {
+async function findAlreadyDispatchedWorkflowRunByIdempotencyKey(input: {
 	env: Pick<Env, 'RUN_LOG'>
 	userId: OwnerId
 	idempotencyKey: string

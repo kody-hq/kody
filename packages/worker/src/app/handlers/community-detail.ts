@@ -23,11 +23,6 @@ const reportReasonSchema = z
 	.min(1, 'Report reason is required.')
 	.max(2000, 'Report reason must be at most 2000 characters.')
 
-export {
-	highlightReadmeFences,
-	readmeForPackagePage,
-} from '#app/community-package-payload.ts'
-
 /**
  * Resolve a satori-safe data URI for the package community icon. PNG and JPEG
  * bytes embed directly; WebP is converted to PNG through Images because satori

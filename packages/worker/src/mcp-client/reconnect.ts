@@ -7,7 +7,7 @@ export type McpVersionNegotiationMode = 'auto' | 'legacy'
  * request timeout. A silent auto-mode probe lets the hub retry with
  * `initialize`.
  */
-export const mcpVersionProbeTimeoutMs = 10_000
+const mcpVersionProbeTimeoutMs = 10_000
 
 export const outboundMcpVersionNegotiation = {
 	mode: 'auto' as const,

@@ -51,11 +51,7 @@ import {
 
 export const selfPublishAuditAction = 'package.went_public.self_publish'
 
-export type {
-	SelfPublishBlocker,
-	SelfPublishBlockerDetail,
-	SelfPublishBlockerReason,
-} from './self-publish-blocker-detail.ts'
+export type { SelfPublishBlockerDetail } from './self-publish-blocker-detail.ts'
 
 export type SelfPublishEligibility =
 	| { eligible: true }

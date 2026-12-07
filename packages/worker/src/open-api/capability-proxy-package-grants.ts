@@ -96,7 +96,7 @@ function readPackageSecretCall(args: unknown) {
  * with execute on package A must not stamp package B to skip ad-hoc
  * credential Use checks.
  */
-export async function authorizeLocalExecuteOwnedPackageId(input: {
+async function authorizeLocalExecuteOwnedPackageId(input: {
 	db: D1Database
 	env: Env
 	request: RequestContext | null

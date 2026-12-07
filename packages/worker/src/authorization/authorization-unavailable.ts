@@ -1,7 +1,7 @@
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 
 export const authorizationUnavailableErrorCode = 'authorization_unavailable'
-export const authorizationUnavailableRetryAfterSeconds = 30
+const authorizationUnavailableRetryAfterSeconds = 30
 
 const authorizationUnavailableMarker = `(${authorizationUnavailableErrorCode})`
 

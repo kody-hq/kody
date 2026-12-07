@@ -1,4 +1,4 @@
-export const webhookUrlHandlePrefix = 'whh_'
+const webhookUrlHandlePrefix = 'whh_'
 
 export function formatWebhookUrlHandle(endpointId: string) {
 	return `${webhookUrlHandlePrefix}${endpointId}`

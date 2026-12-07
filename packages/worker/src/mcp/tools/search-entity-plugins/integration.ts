@@ -26,7 +26,7 @@ function describeIntegration(input: {
 	)
 }
 
-export function buildIntegrationSearchDocument(input: {
+function buildIntegrationSearchDocument(input: {
 	integrationName: string
 	description: string
 	config: IntegrationConfig

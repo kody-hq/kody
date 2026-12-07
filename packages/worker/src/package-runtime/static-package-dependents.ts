@@ -11,7 +11,7 @@ export const defaultStaticDependentArtifactsPerPackageLimit = 5
  * One saved package whose published bundle artifacts statically captured another
  * saved package through a `kody:@scope/package` import.
  */
-export type StaticDependentPackageSummaryItem = {
+type StaticDependentPackageSummaryItem = {
 	package_id: string
 	kody_id: string
 	name: string

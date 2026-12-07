@@ -3,7 +3,7 @@ import { maxAppStarterNoteLength } from '#worker/app-starters/service.ts'
 
 const fieldErrorSchema = z.object({ field: z.string(), message: z.string() })
 
-export const appStarterEntrySchema = z.object({
+const appStarterEntrySchema = z.object({
 	packageId: z.string(),
 	packageName: z.string(),
 	rank: z.number().int(),

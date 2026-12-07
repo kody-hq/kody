@@ -9,18 +9,18 @@ import type { PackageWebhookOidcJwtVerificationEntry } from '#worker/package-reg
  * bearer tokens other issuers sign for deliveries to a minted webhook URL.
  */
 
-export const webhookOidcClockSkewSeconds = 60
-export const webhookOidcMaxTokenBytes = 8 * 1024
+const webhookOidcClockSkewSeconds = 60
+const webhookOidcMaxTokenBytes = 8 * 1024
 export const webhookOidcMaxJwksBytes = 64 * 1024
-export const webhookOidcMaxJwksKeys = 20
-export const webhookOidcMaxCachedJwks = 32
+const webhookOidcMaxJwksKeys = 20
+const webhookOidcMaxCachedJwks = 32
 /** Floor on JWKS cache lifetime, and the cooldown between unknown-kid refreshes. */
 export const webhookOidcMinJwksTtlMs = 60 * 1000
-export const webhookOidcMaxJwksTtlMs = 24 * 60 * 60 * 1000
-export const webhookOidcDefaultJwksTtlMs = 60 * 60 * 1000
+const webhookOidcMaxJwksTtlMs = 24 * 60 * 60 * 1000
+const webhookOidcDefaultJwksTtlMs = 60 * 60 * 1000
 const jwksFetchTimeoutMs = 5_000
 
-export type WebhookOidcJwtFailure =
+type WebhookOidcJwtFailure =
 	| 'oidc_missing_token'
 	| 'oidc_malformed_token'
 	| 'oidc_unsupported_alg'

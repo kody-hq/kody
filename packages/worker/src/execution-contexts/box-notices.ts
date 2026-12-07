@@ -16,10 +16,10 @@ import { deliverRaisedMachineNotice } from './notice-delivery.ts'
 import { parseGrant, type ExecutionContextRow } from './store.ts'
 
 /** Grantees whose excess Kody tracks; larger orgs are computed on read. */
-export const maxTrackedGrantees = 200
+const maxTrackedGrantees = 200
 
 /** Every person who can run on the context in `orgId` (user, team, all members). */
-export async function contextGranteeIds(
+async function contextGranteeIds(
 	db: D1Database,
 	row: ExecutionContextRow,
 	orgId: string,
@@ -78,7 +78,7 @@ export async function excessForUser(
 }
 
 /** Misconfiguration codes for the box login and the team it is for. */
-export async function contextMisconfigurations(
+async function contextMisconfigurations(
 	db: D1Database,
 	row: ExecutionContextRow,
 	box: BoxAccess | null,

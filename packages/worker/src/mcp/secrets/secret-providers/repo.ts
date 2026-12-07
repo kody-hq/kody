@@ -31,7 +31,7 @@ type GrantRow = {
 	created_at: string
 }
 
-export function parseSecretProviderConfigJson(
+function parseSecretProviderConfigJson(
 	raw: string | null | undefined,
 ): Record<string, string> {
 	if (!raw) return {}

@@ -975,8 +975,6 @@ export { collectPublishedPackageArtifactTargets }
 export type { PublishedPackageArtifactBuildTarget }
 export {
 	persistPublishedBundleArtifact,
-	persistPublishedBundleArtifacts,
 	persistPublishedPackageArtifactTarget,
 	persistPublishedPackageArtifactTargets,
-	type PersistPublishedPackageArtifactTargetResult,
 } from './published-bundle-artifact-persist.ts'

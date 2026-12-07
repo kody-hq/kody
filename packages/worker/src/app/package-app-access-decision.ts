@@ -25,7 +25,7 @@ import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 const decisionKeyPrefix = 'package-app-access:v2'
 const decisionTtlSeconds = 24 * 60 * 60
 /** Fraction of ticket-authorized requests that log an allow line. */
-export const packageAppAllowLogSampleRate = 0.01
+const packageAppAllowLogSampleRate = 0.01
 
 export type PackageAppAccessDecision = {
 	allowed: boolean

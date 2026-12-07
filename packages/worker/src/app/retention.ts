@@ -56,28 +56,24 @@ const usageDailyTables = [
 ] as const
 type UsageDailyTable = (typeof usageDailyTables)[number]
 
-export {
-	retentionCronGateMinutes,
-	retentionCronIntervalMinutes,
-	shouldRunRetentionCron,
-} from '@kody-internal/shared/jobs/scheduled-lanes.ts'
-export const retentionDefaultBatchSize = 250
-export const retentionDeleteIdsMaxParameters = 100
-export const publishedBundleArtifactRetentionBatchSize = 100
+export { shouldRunRetentionCron } from '@kody-internal/shared/jobs/scheduled-lanes.ts'
+const retentionDefaultBatchSize = 250
+const retentionDeleteIdsMaxParameters = 100
+const publishedBundleArtifactRetentionBatchSize = 100
 /**
  * Total wall-clock budget for one retention cron run. Each hourly run keeps
  * deleting batches (round-robin across tables) until every table is drained
  * or this budget is exhausted, so backlogs shrink instead of only losing one
  * batch per table per hour.
  */
-export const retentionRunTimeBudgetMs = 20_000
+const retentionRunTimeBudgetMs = 20_000
 
 export const memorySuppressionRetentionDays = 90
 export const platformFeedbackRetentionDays = 365
 export const publishedBundleArtifactRetentionDays = 30
-export const usageRollupRetentionMonths = 24
+const usageRollupRetentionMonths = 24
 export const featureFlagExposureRetentionDays = 90
-export const clientInstallRetentionDays = 180
+const clientInstallRetentionDays = 180
 export const auditEventRetentionDays = 180
 export const stripeWebhookEventRetentionDays = 30
 export const agentPackageConversationUseRetentionDays =
@@ -99,7 +95,7 @@ const millisecondsPerDay = 24 * 60 * 60 * 1000
  * (`account-retention-dispositions.node.test.ts`). The schema-growth heuristic
  * in `retention.node.test.ts` remains a second net for discovering new tables.
  */
-export const retentionPolicies: ReadonlyArray<RetentionPolicy> = [
+const retentionPolicies: ReadonlyArray<RetentionPolicy> = [
 	{
 		table: 'mcp_memory_conversation_suppressions',
 		scope: 'per-user',
@@ -196,7 +192,7 @@ export const retentionPolicies: ReadonlyArray<RetentionPolicy> = [
 	})),
 ] as const
 
-export const retentionPolicyExemptions: ReadonlyArray<RetentionPolicyExemption> =
+const retentionPolicyExemptions: ReadonlyArray<RetentionPolicyExemption> =
 	accountRetentionDispositions
 		.filter(
 			(
