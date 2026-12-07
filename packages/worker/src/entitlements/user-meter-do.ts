@@ -1,10 +1,6 @@
 import * as Sentry from '@sentry/cloudflare'
 import { utcDayKey } from '@kody-internal/shared/date-keys.ts'
-import {
-	BudgetLimitError,
-	budgetLimitErrorCode,
-	type BudgetLimitErrorDetails,
-} from './errors.ts'
+import { budgetLimitErrorCode, type BudgetLimitErrorDetails } from './errors.ts'
 import { DurableObject } from 'cloudflare:workers'
 import {
 	endedRunWriteLeaseGraceMs,
@@ -2548,18 +2544,6 @@ class UserMeterBase extends DurableObject<Env> {
 			}
 		})
 		return { outcome: 'allowed', state: this.readBudgetSpendState(month) }
-	}
-
-	/**
-	 * @deprecated Throwing form kept only for workers deployed before
-	 * {@link checkBudgetAndRecord}. Remove once every caller script is on it.
-	 */
-	async assertWithinBudgetAndRecord(
-		input: UserMeterBudgetCheckInput,
-	): Promise<UserMeterBudgetSpendState> {
-		const result = await this.checkBudgetAndRecord(input)
-		if (result.outcome === 'denied') throw new BudgetLimitError(result.details)
-		return result.state
 	}
 
 	async recomputeBudgetSpend(input: {
