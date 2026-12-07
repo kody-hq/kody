@@ -73,6 +73,16 @@ test('rejects missing, invalid, and revoked tokens with 401', async () => {
 	const revoke = await api.call('DELETE', '/v1/tokens/current', { token })
 	expect(revoke.status).toBe(200)
 	expect(revoke.body).toMatchObject({ revoked: true })
+	const audit = await api.env.AUDIT_DB.prepare(
+		`SELECT actor_user_id, credential_id, resource_id, details_json
+		 FROM org_audit_events WHERE action = 'token.api_token.revoked'`,
+	).first()
+	expect(audit).toMatchObject({
+		actor_user_id: api.userId,
+		credential_id: revoke.body.id,
+		resource_id: revoke.body.id,
+		details_json: JSON.stringify({ reason: 'explicit_current_token' }),
+	})
 	const afterRevoke = await api.call('GET', '/v1/me', { token })
 	expect(afterRevoke.status).toBe(401)
 	expect(afterRevoke.body.error?.message).toMatch(/revoked/)

@@ -20,6 +20,7 @@ import {
 	type ApiTokenOrgBinding,
 } from '#worker/api-tokens/service.ts'
 import { redeemCliCredentialBootstrap } from '#worker/api-tokens/cli-credential-bootstrap.ts'
+import { orgAuditWriterFromCaller } from '#worker/orgs/org-audit.ts'
 import type { ApiInvocationContext } from './context.ts'
 import { ApiError, invalidRequest, notFound } from './errors.ts'
 import {
@@ -293,11 +294,17 @@ async function rotateOrThrow(ctx: ApiInvocationContext, tokenId: string) {
 	return rotated
 }
 
-async function revokeOrThrow(ctx: ApiInvocationContext, tokenId: string) {
+async function revokeOrThrow(
+	ctx: ApiInvocationContext,
+	tokenId: string,
+	reason: 'explicit_token_id' | 'explicit_current_token',
+) {
 	const revoked = await revokeApiToken({
 		db: ctx.env.APP_DB,
 		userId: userIdOf(ctx),
 		tokenId,
+		audit: orgAuditWriterFromCaller(ctx.env, ctx.callerContext),
+		reason,
 	})
 	if (!revoked) throw notFound(`Active API token "${tokenId}" not found.`)
 	return { id: tokenId, revoked: true as const }
@@ -505,7 +512,11 @@ export const tokenOperationDefinitions: Record<
 		readOnly: false,
 		async handler(params, ctx) {
 			parseNativeInput(emptyInputSchema, params)
-			return revokeOrThrow(ctx, requireTokenPrincipal(ctx).id)
+			return revokeOrThrow(
+				ctx,
+				requireTokenPrincipal(ctx).id,
+				'explicit_current_token',
+			)
 		},
 	},
 	tokenGet: {
@@ -547,7 +558,7 @@ export const tokenOperationDefinitions: Record<
 		readOnly: false,
 		async handler(params, ctx) {
 			const input = parseNativeInput(tokenIdInputSchema, params)
-			return revokeOrThrow(ctx, resolveTokenIdInput(input))
+			return revokeOrThrow(ctx, resolveTokenIdInput(input), 'explicit_token_id')
 		},
 	},
 	profileHandoff: {

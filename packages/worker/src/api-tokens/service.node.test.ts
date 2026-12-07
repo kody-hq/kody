@@ -340,7 +340,7 @@ test('at the personal cap, mint reclaims the least recently active token and aud
 	const longLife = apiTokenLifetimeAliases.long
 	for (
 		let index = 0;
-		index < apiTokenPolicy.maxActiveTokensPerUser - 1;
+		index < apiTokenPolicy.maxActiveTokensPerUser - 2;
 		index++
 	) {
 		await mintApiToken({
@@ -356,6 +356,21 @@ test('at the personal cap, mint reclaims the least recently active token and aud
 		name: 'oldest',
 		...longLife,
 	})
+	const recentShort = await mintApiToken({
+		...base,
+		name: 'recent-short-bootstrap',
+		createdVia: 'cli-bootstrap',
+		idleTtlSeconds: 3_600,
+		maxLifetimeSeconds: 7_200,
+		now: at(86_301),
+	})
+	expect(
+		await authenticateApiToken({
+			db,
+			token: recentShort.token,
+			now: at(86_302),
+		}),
+	).toMatchObject({ ok: true })
 
 	const next = await mintApiToken({
 		...base,
@@ -373,6 +388,7 @@ test('at the personal cap, mint reclaims the least recently active token and aud
 	expect(active).toHaveLength(apiTokenPolicy.maxActiveTokensPerUser)
 	expect(active.some((token) => token.id === oldest.id)).toBe(false)
 	expect(active.some((token) => token.id === next.id)).toBe(true)
+	expect(active.some((token) => token.id === recentShort.id)).toBe(true)
 	expect(
 		auditSqlite
 			.prepare('SELECT action, resource_id, details_json FROM org_audit_events')
@@ -383,10 +399,55 @@ test('at the personal cap, mint reclaims the least recently active token and aud
 			resource_id: oldest.id,
 			details_json: JSON.stringify({
 				reason: 'personal_token_cap_idle',
+				revoker: 'platform',
 				cap: 500,
 			}),
 		},
 	])
+})
+
+test('a full profile pool refuses minting rather than reclaim a recently used token', async () => {
+	const { db } = createDb()
+	const { db: auditDb } = createAuditDb()
+	const profileId = 'profile-test'
+	await db
+		.prepare(
+			`INSERT INTO profiles (
+				id, org_id, acting_user_id, name, depth, created_by_user_id, created_at, updated_at
+			) VALUES (?, ?, ?, ?, 1, ?, ?, ?)`,
+		)
+		.bind(
+			profileId,
+			userId,
+			userId,
+			profileId,
+			userId,
+			start.toISOString(),
+			start.toISOString(),
+		)
+		.run()
+	const base = {
+		db,
+		auditDb,
+		userId,
+		profileId,
+		scopes: ['org:read'],
+		createdVia: 'api' as const,
+		...shortLife,
+	}
+	for (
+		let index = 0;
+		index < apiTokenPolicy.maxActiveProfileTokensPerUser;
+		index++
+	) {
+		await mintApiToken({ ...base, name: `profile-token-${index}`, now: start })
+	}
+	await expect(
+		mintApiToken({ ...base, name: 'over-cap', now: at(1) }),
+	).rejects.toThrow(/500 active profile token cap/)
+	expect(await listApiTokens({ db, userId, now: at(1) })).toHaveLength(
+		apiTokenPolicy.maxActiveProfileTokensPerUser,
+	)
 })
 
 test('reclaim never revokes the caller token even when it is soonest to expire', async () => {
