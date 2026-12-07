@@ -302,14 +302,6 @@ export async function exchangeCiOidcToken(input: {
 		jwksUrl,
 		nowMs,
 		logPrefix: 'ci-oidc',
-		...(pins && pins.length > 0
-			? {
-					acceptKey: async (jwk: Jwk) => {
-						const print = await jwkThumbprint(jwk)
-						return print !== null && pins.includes(print)
-					},
-				}
-			: {}),
 		onKeys: (keys) => {
 			seenKeys = keys
 		},
@@ -326,7 +318,6 @@ export async function exchangeCiOidcToken(input: {
 		}
 		refused('invalid_signature', 'The token signature did not verify.', {
 			check: signature.error,
-			...(pins && pins.length > 0 ? { key_pinning: true } : {}),
 		})
 	}
 	const claims = jwt.claims
@@ -335,6 +326,35 @@ export async function exchangeCiOidcToken(input: {
 		refused('wrong_audience', `The token audience must be ${audience}.`, {
 			expected_audience: audience,
 		})
+	}
+	// An issuer-signed token for this org may record a key change, even one
+	// signed by an unpinned key, so owners hear about a rotation pinning blocks.
+	if (seenKeys.length > 0) {
+		input.waitUntil(
+			trackIssuerKeys({ env, orgId, issuer, keys: seenKeys, now }).catch(
+				(error: unknown) => {
+					console.warn('ci-oidc-key-tracking-failed', { orgId, error })
+				},
+			),
+		)
+	}
+	if (pins && pins.length > 0) {
+		const pinned = await verifyJwtSignature({
+			jwt,
+			jwksUrl,
+			nowMs,
+			logPrefix: 'ci-oidc',
+			acceptKey: async (jwk: Jwk) => {
+				const print = await jwkThumbprint(jwk)
+				return print !== null && pins.includes(print)
+			},
+		})
+		if (!pinned.ok) {
+			refused('invalid_signature', 'The token signature did not verify.', {
+				check: pinned.error,
+				key_pinning: true,
+			})
+		}
 	}
 	const timeFailure = checkJwtTimes(claims, nowMs)
 	if (timeFailure) refused('expired', 'The token is expired or not valid yet.')
@@ -367,16 +387,6 @@ export async function exchangeCiOidcToken(input: {
 		refused(
 			'feature_disabled',
 			'CI OIDC token exchange is not enabled for this org.',
-		)
-	}
-	// Only a verified token for an enabled org may record a key change.
-	if (seenKeys.length > 0) {
-		input.waitUntil(
-			trackIssuerKeys({ env, orgId, issuer, keys: seenKeys, now }).catch(
-				(error: unknown) => {
-					console.warn('ci-oidc-key-tracking-failed', { orgId, error })
-				},
-			),
 		)
 	}
 	const runId = runIdOf(claims)
