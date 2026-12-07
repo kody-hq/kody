@@ -72,7 +72,8 @@ export async function expireTransferReleases(env: Env, now: Date) {
 		`SELECT release.repo_id, release.ref, release.source_id, release.branch,
 		        release.old_commit, release.staged_commit
 		 FROM package_transfer_staged_releases AS release
-		 WHERE release.expires_at <= ? AND (
+		 WHERE release.expires_at <= ?1
+		   AND (release.cleanup_retry_at IS NULL OR release.cleanup_retry_at <= ?1) AND (
 		   release.state IN ('staged', 'reconciled') OR (
 		     release.state = 'parked' AND NOT EXISTS (
 		       SELECT 1 FROM entity_sources AS source WHERE source.id = release.source_id
@@ -80,7 +81,7 @@ export async function expireTransferReleases(env: Env, now: Date) {
 		        AND (source.published_commit = release.staged_commit OR source.serving_commit = release.staged_commit)
 		     )
 		   )
-		 ) ORDER BY release.expires_at LIMIT 10`,
+		 ) ORDER BY COALESCE(release.cleanup_retry_at, release.expires_at), release.repo_id, release.ref LIMIT 10`,
 	)
 		.bind(now.getTime())
 		.all<StagedRef>()
@@ -99,6 +100,12 @@ export async function expireTransferReleases(env: Env, now: Date) {
 				.run()
 		} catch (error) {
 			reportHandledError('expire-transfer-release-ref', error)
+			await env.APP_DB.prepare(
+				`UPDATE package_transfer_staged_releases SET cleanup_retry_at = ?
+				 WHERE repo_id = ? AND ref = ?`,
+			)
+				.bind(now.getTime() + 15 * 60_000, row.repo_id, row.ref)
+				.run()
 		}
 	}
 }

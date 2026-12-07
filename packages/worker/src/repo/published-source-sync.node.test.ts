@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
 	isSnapshotOnlyArtifactsRemote: vi.fn(() => false),
 	listArtifactServerRefs: vi.fn(),
 	resolveArtifactSourceRepo: vi.fn(),
+	resolveExistingArtifactSourceRepo: vi.fn(),
 	runArtifactsGitWithRetry: vi.fn(async (operation: () => Promise<unknown>) =>
 		operation(),
 	),
@@ -47,6 +48,7 @@ vi.mock('./artifacts.ts', () => ({
 	isSnapshotOnlyArtifactsRemote: mocks.isSnapshotOnlyArtifactsRemote,
 	listArtifactServerRefs: mocks.listArtifactServerRefs,
 	resolveArtifactSourceRepo: mocks.resolveArtifactSourceRepo,
+	resolveExistingArtifactSourceRepo: mocks.resolveExistingArtifactSourceRepo,
 }))
 vi.mock('./artifacts-git-retry.ts', () => ({
 	runArtifactsGitWithRetry: mocks.runArtifactsGitWithRetry,
@@ -63,6 +65,7 @@ vi.mock('./isomorphic-git-lazy.ts', () => ({
 }))
 
 const {
+	deleteStagedPackageTransferRef,
 	fastForwardPackageCodemodBranch,
 	reconcileStagedPackageTransferBranch,
 	stagePackageTransferCommit,
@@ -74,6 +77,21 @@ const env = {
 	APP_DB: { prepare: vi.fn() },
 	BUNDLE_ARTIFACTS_KV: {},
 } as unknown as Env
+
+test('deleting a staged ref does not recreate a missing repository', async () => {
+	mocks.resolveExistingArtifactSourceRepo.mockResolvedValueOnce(null)
+	await deleteStagedPackageTransferRef({
+		env,
+		repoId: 'repo',
+		ref: 'refs/kody/staged/fixture',
+		commit: 'commit',
+	})
+	expect(mocks.resolveExistingArtifactSourceRepo).toHaveBeenCalledWith(
+		env,
+		'repo',
+	)
+	expect(mocks.resolveArtifactSourceRepo).not.toHaveBeenCalled()
+})
 
 beforeEach(() => {
 	vi.clearAllMocks()

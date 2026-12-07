@@ -9,6 +9,8 @@ import { runOrgResourceTransfer } from '#worker/org-transfer/apply.ts'
 import { defaultOrgTransferEffects } from '#worker/org-transfer/effects.ts'
 import { isActiveSiteAdmin } from '#worker/identity/permissions-db.ts'
 import { buildSentryOptions } from '#worker/sentry-options.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import type { OrgTransferMcpConnection } from '#worker/org-transfer/post-commit-result.ts'
 import { packageTransferCredentialUseBudget } from './credential-use.ts'
 import {
 	credentialSourceUsagePage,
@@ -40,6 +42,8 @@ export type OrgTransferApplyOutput = {
 	failure: { failed_step: string; message: string } | null
 	backup_key: string | null
 	parked_releases?: Array<{ source_id: string; reason: string }>
+	post_commit_warnings?: Array<OrgTransferFinding>
+	mcp_connections?: Array<OrgTransferMcpConnection>
 	/** `cached`: packages read from the scan cache instead of scanned. */
 	scan: { pages: number; scanned: number; cached: number; rechecked: number }
 }
@@ -56,6 +60,20 @@ const applyStepConfig = {
 	retries: { limit: 0, delay: '1 second' },
 	timeout: '10 minutes',
 } as const
+
+const reconcileStepConfig = {
+	retries: { limit: 2, delay: '1 second', backoff: 'exponential' },
+	timeout: '2 minutes',
+} as const
+
+type TransferCompletion = Required<
+	Pick<OrgTransferApplyOutput, 'post_commit_warnings' | 'mcp_connections'>
+>
+
+const completionUnavailable: OrgTransferFinding = {
+	code: 'post_commit_step_failed',
+	message: 'The move committed, but completion details could not be recovered.',
+}
 
 /** Bound on kody-platform, where MCP capabilities run. */
 export function orgTransferWorkflows(env: Env) {
@@ -187,6 +205,9 @@ export async function runOrgTransferApply(input: {
 				refusals: [],
 				failure: null,
 				backup_key: committed.backup_key,
+				...(committed.completion_json
+					? (JSON.parse(committed.completion_json) as TransferCompletion)
+					: { post_commit_warnings: [completionUnavailable] }),
 				scan,
 			} satisfies OrgTransferApplyOutput
 		}
@@ -251,6 +272,21 @@ export async function runOrgTransferApply(input: {
 				]
 			},
 		})
+		const completion: TransferCompletion = {
+			post_commit_warnings: result.postCommitWarnings,
+			mcp_connections: result.mcpConnections,
+		}
+		if (result.applied) {
+			try {
+				await env.APP_DB.prepare(
+					'UPDATE package_transfers SET completion_json = ? WHERE id = ?',
+				)
+					.bind(JSON.stringify(completion), input.instanceId)
+					.run()
+			} catch (error) {
+				reportHandledError('transfer-record-completion', error)
+			}
+		}
 		return {
 			outcome:
 				result.outcome === 'applied'
@@ -266,25 +302,68 @@ export async function runOrgTransferApply(input: {
 				message: result.failure.message,
 			},
 			backup_key: result.backupKey,
+			...completion,
 			scan: { ...scan, rechecked },
 		} satisfies OrgTransferApplyOutput
 	})
 	if (!result.applied || !env.BUNDLE_ARTIFACTS_KV || !env.REPO_SESSION)
 		return result
-	const parked = await step.do(
-		'reconcile staged releases',
-		applyStepConfig,
-		() => reconcileTransferReleases(env, input.instanceId),
-	)
-	return parked.length === 0 ? result : { ...result, parked_releases: parked }
+	try {
+		const parked = await step.do(
+			'reconcile staged releases',
+			reconcileStepConfig,
+			() => reconcileTransferReleases(env, input.instanceId),
+		)
+		return parked.length === 0 ? result : { ...result, parked_releases: parked }
+	} catch (error) {
+		reportHandledError('transfer-reconcile-step-exhausted', error)
+		const reason =
+			'Could not confirm branch reconciliation after bounded retries; inspect the staged releases before writing.'
+		Sentry.captureMessage('Package transfer reconciliation step exhausted', {
+			level: 'error',
+			extra: { transferId: input.instanceId, reason },
+		})
+		let parked: Array<{ source_id: string; reason: string }> | undefined
+		try {
+			parked = await step.do(
+				'park unresolved releases',
+				reconcileStepConfig,
+				async () => {
+					await env.APP_DB.prepare(
+						`UPDATE package_transfer_staged_releases SET state = 'parked', reason = ?
+					 WHERE transfer_id = ? AND state = 'pending'`,
+					)
+						.bind(reason, input.instanceId)
+						.run()
+					const rows = await env.APP_DB.prepare(
+						`SELECT source_id, reason FROM package_transfer_staged_releases
+					 WHERE transfer_id = ? AND state = 'parked'`,
+					)
+						.bind(input.instanceId)
+						.all<{ source_id: string; reason: string }>()
+					return rows.results
+				},
+			)
+		} catch (parkError) {
+			reportHandledError('transfer-park-unresolved-releases', parkError)
+		}
+		return {
+			...result,
+			...(parked ? { parked_releases: parked } : {}),
+			post_commit_warnings: [
+				...(result.post_commit_warnings ?? []),
+				{ code: 'post_commit_step_failed', message: reason },
+			],
+		}
+	}
 }
 
 async function committedTransfer(env: Env, instanceId: string) {
 	return await env.APP_DB.prepare(
-		`SELECT backup_key FROM package_transfers WHERE id = ?1`,
+		`SELECT backup_key, completion_json FROM package_transfers WHERE id = ?1`,
 	)
 		.bind(instanceId)
-		.first<{ backup_key: string | null }>()
+		.first<{ backup_key: string | null; completion_json: string | null }>()
 }
 
 async function actorDenied(

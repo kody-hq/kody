@@ -19,7 +19,7 @@ export const adminOrgTransferApplyStatusCapability = defineDomainCapability(
 		name: 'adminOrgTransferApplyStatus',
 		contextRuns: 'deny',
 		description:
-			'Admin-only: status of an adminCredentialTransfer apply workflow (workflow.instance_id from apply). status is queued, running, waiting, complete, errored or terminated. When complete, result.outcome is applied or refused (refusals carry the same codes and next steps as a dry run). errored means a step failed after its bounded retries; nothing re-runs on its own, and nothing moved unless result says applied.',
+			'Admin-only: status of an org transfer apply workflow (workflow.instance_id from apply). Status is queued, running, waiting, complete, errored or terminated. A completed result reports the outcome, refusals, and any post-commit warnings and MCP connection authorization links.',
 		keywords: ['admin', 'credential', 'transfer', 'workflow', 'status'],
 		inputSchema: z.object({
 			instanceId: z
@@ -40,6 +40,19 @@ export const adminOrgTransferApplyStatusCapability = defineDomainCapability(
 						.object({ failed_step: z.string(), message: z.string() })
 						.nullable(),
 					backup_key: z.string().nullable(),
+					post_commit_warnings: z.array(findingSchema).optional(),
+					mcp_connections: z
+						.array(
+							z.object({
+								id: z.string(),
+								name: z.string(),
+								source_removed: z.boolean(),
+								state: z.string().nullable(),
+								needs_authorization: z.boolean(),
+								authorize_url: z.string().nullable(),
+							}),
+						)
+						.optional(),
 					parked_releases: z
 						.array(z.object({ source_id: z.string(), reason: z.string() }))
 						.optional(),

@@ -16,13 +16,19 @@ import { prepareTransferReleaseCutover } from './release-cutover.ts'
 import { reviewTransferReleases } from './release-plan.ts'
 import {
 	fingerprintTransferRelease,
+	transferSnapshotRepoFiles,
 	type TransferStage,
 } from './stage-release.ts'
-import { reconcileTransferReleases } from './reconcile-releases.ts'
+import {
+	expireTransferReleases,
+	reconcileTransferReleases,
+} from './reconcile-releases.ts'
+import { rewriteTransferRelease } from './renamed-release.ts'
 
 const git = vi.hoisted(() => ({
 	verify: vi.fn(),
 	reconcile: vi.fn(),
+	delete: vi.fn(),
 }))
 const approvedCapabilities = [
 	{ kind: 'realtime', anonymousRealtime: 'receive' },
@@ -38,6 +44,7 @@ vi.mock('#worker/mcp-client/hub-transfer.ts', () => ({
 vi.mock('#worker/repo/published-source-sync.ts', () => ({
 	verifyStagedPackageTransferCommit: git.verify,
 	reconcileStagedPackageTransferBranch: git.reconcile,
+	deleteStagedPackageTransferRef: git.delete,
 }))
 vi.mock('./stage-release.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof import('./stage-release.ts')>()),
@@ -55,6 +62,63 @@ vi.mock('./review-staged-capabilities.ts', () => ({
 }))
 
 let stage: TransferStage
+
+test('renames literal require specifiers in a source-root snapshot using repository paths', async () => {
+	const manifestPath = 'packages/demo/package.json'
+	const source = { source_root: 'packages/demo', manifest_path: manifestPath }
+	const local = {
+		'package.json': JSON.stringify({
+			name: '@before/demo',
+			version: '0.0.1',
+			kody: { id: 'demo', description: 'Fixture package' },
+		}),
+		'index.ts': "const dep = require('kody:@before/lib/helpers')",
+	}
+	const files = transferSnapshotRepoFiles(source, local)
+	expect(transferSnapshotRepoFiles(source, files)).toBe(files)
+	const rewritten = await rewriteTransferRelease({
+		files,
+		manifestPath,
+		targetName: '@after/demo',
+		fromSlug: 'before',
+		toSlug: 'after',
+		renames: new Map([['@before/lib', '@after/lib']]),
+	})
+	expect(rewritten.edits).toEqual([manifestPath, 'packages/demo/index.ts'])
+	expect(rewritten.files['packages/demo/index.ts']).toBe(
+		'const dep = require("kody:@after/lib/helpers")',
+	)
+})
+
+test('expiry gives other staged refs a turn when a batch fails', async () => {
+	const { sqlite, db } = await seed()
+	for (let index = 0; index < 11; index++) {
+		sqlite
+			.prepare(
+				`INSERT INTO package_transfer_staged_releases
+			 (repo_id, ref, source_id, branch, old_commit, staged_commit, expires_at)
+			 VALUES ('repo', ?, 'src', 'main', 'old', 'new', ?)`,
+			)
+			.run(`ref-${index}`, index)
+	}
+	git.delete.mockImplementation(async ({ ref }) => {
+		if (ref !== 'ref-10') throw new Error('Unavailable')
+	})
+	const env = { APP_DB: db } as Env
+	await expireTransferReleases(env, new Date(100))
+	expect(git.delete).not.toHaveBeenCalledWith(
+		expect.objectContaining({ ref: 'ref-10' }),
+	)
+	await expireTransferReleases(env, new Date(101))
+	expect(git.delete).toHaveBeenCalledWith(
+		expect.objectContaining({ ref: 'ref-10' }),
+	)
+	expect(
+		sqlite
+			.prepare('SELECT COUNT(*) AS count FROM package_transfer_staged_releases')
+			.get(),
+	).toEqual({ count: 10 })
+})
 
 async function fixture() {
 	const { sqlite, db } = await seed()

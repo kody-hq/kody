@@ -8,6 +8,7 @@ import {
 	isSnapshotOnlyArtifactsRemote,
 	listArtifactServerRefs,
 	resolveArtifactSourceRepo,
+	resolveExistingArtifactSourceRepo,
 } from './artifacts.ts'
 import { confirmRemoteRefAtCommit } from './confirm-remote-ref.ts'
 import {
@@ -51,6 +52,12 @@ async function ensureWriteAccess(input: {
 		{ label: 'artifacts.source_repo', timeoutMs: outboundTimeoutMs.artifacts },
 		() => resolveArtifactSourceRepo(input.env, input.repoId),
 	)
+	return await artifactWriteAccess(repo)
+}
+
+async function artifactWriteAccess(
+	repo: Awaited<ReturnType<typeof resolveArtifactSourceRepo>>,
+) {
 	const info = await withDeadline(
 		{ label: 'artifacts.info', timeoutMs: outboundTimeoutMs.artifacts },
 		() => repo.info(),
@@ -568,7 +575,12 @@ export async function deleteStagedPackageTransferRef(input: {
 }) {
 	if (!input.ref.startsWith(stagedTransferRefPrefix))
 		throw new Error('Not a staged transfer ref.')
-	const access = await ensureWriteAccess(input)
+	const repo = await withDeadline(
+		{ label: 'artifacts.source_repo', timeoutMs: outboundTimeoutMs.artifacts },
+		() => resolveExistingArtifactSourceRepo(input.env, input.repoId),
+	)
+	if (!repo) return
+	const access = await artifactWriteAccess(repo)
 	const refs = await listArtifactServerRefs({ ...access, prefix: input.ref })
 	const current = refs.find(({ ref }) => ref === input.ref)
 	if (!current) return
