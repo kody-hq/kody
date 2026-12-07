@@ -146,6 +146,30 @@ export const commandHelpTree: Array<CommandHelpNode> = [
 				],
 			},
 			{
+				name: 'oidc',
+				summary:
+					'Exchange a CI OIDC token for a short-lived agent profile token',
+				usage: [
+					'kody auth oidc --org <slug> --profile <name|prf_id> [--token-env <VAR> | --token-file <path>] [--audience <aud>]',
+				],
+				flags: [
+					orgFlag,
+					['--profile <name|prf_id>', 'Agent profile with a trust rule'],
+					[
+						'--token-env <VAR>',
+						'Read the CI OIDC token from this env var (default: GitHub Actions ID token)',
+					],
+					['--token-file <path>', 'Read the CI OIDC token from this file'],
+					['--audience <aud>', 'Token audience (default: <origin>/@<org>)'],
+					mcpUrlFlag,
+					apiUrlFlag,
+					jsonFlag,
+				],
+				notes: [
+					'In GitHub Actions, grant `permissions: id-token: write`; the CLI exchanges again on expiry.',
+				],
+			},
+			{
 				name: 'setup-git',
 				summary:
 					'Install a Git credential helper for https://kody.codes/@owner/name.git',
