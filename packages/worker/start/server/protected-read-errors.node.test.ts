@@ -1,7 +1,17 @@
 import { beforeEach, expect, test, vi } from 'vitest'
+import {
+	allowReplicaReads,
+	beginD1ReplicaReads,
+	installD1ReplicaReads,
+	refreshD1ReplicaReadRollout,
+	renderWithReplicaReads,
+} from '#worker/d1-replica-reads.ts'
+import { runWithRequestContext } from '#worker/request-context.ts'
+import { fakeReplicatedD1 } from '#worker/test-support/replicated-d1.ts'
 
 const state = vi.hoisted(() => ({
 	status: vi.fn(),
+	scope: vi.fn(),
 	access: vi.fn(),
 	permission: vi.fn(),
 	read: vi.fn(),
@@ -25,11 +35,7 @@ vi.mock('./collection-context.ts', () => ({
 		request: new Request('https://kody.test'),
 		user: { mcpUser: { userId: 'person' } },
 	}),
-	loadScopedCollection: async () => ({
-		bindings: { APP_DB: {} },
-		request: new Request('https://kody.test'),
-		user: { mcpUser: { userId: 'person' } },
-	}),
+	loadScopedCollection: state.scope,
 }))
 vi.mock('#worker/orgs/repo.ts', () => ({
 	loadOrgBindingForSlug: async () => ({ org: { id: 'team' } }),
@@ -81,6 +87,11 @@ import { loadBillingPage, loadUsagePage } from './account-collections.ts'
 
 beforeEach(() => {
 	vi.resetAllMocks()
+	state.scope.mockResolvedValue({
+		bindings: { APP_DB: {} },
+		request: new Request('https://kody.test'),
+		user: { mcpUser: { userId: 'person' } },
+	})
 	state.access.mockResolvedValue({ ok: true, org: { id: 'team' } })
 	state.read.mockResolvedValue({ items: ['visible'] })
 	state.usage.mockResolvedValue({
@@ -88,6 +99,51 @@ beforeEach(() => {
 		payload: { items: ['visible'] },
 	})
 })
+
+test('the billing GET reads authentication and permissions from primary before syncing', async () => {
+	const { db, served, sessions } = fakeReplicatedD1({
+		enabled: 1,
+		rollout_percent: null,
+	})
+	const env = { APP_DB: db } as Env
+	installD1ReplicaReads(env)
+	await refreshD1ReplicaReadRollout(env)
+	served.length = 0
+	const request = new Request('https://kody.test/_serverFn/billing')
+	state.scope.mockImplementation(async () => {
+		await env.APP_DB.prepare('SELECT session').first()
+		return { bindings: env, request, user: {} }
+	})
+	state.access.mockImplementation(async () => {
+		await env.APP_DB.prepare('SELECT role').first()
+		return { ok: true, org: { id: 'team' } }
+	})
+	state.read.mockImplementation(async () => {
+		await env.APP_DB.prepare('UPDATE orgs SET stripe_plan_refreshed_at = ?')
+			.bind('2026-01-01T00:00:00.000Z')
+			.run()
+		return { items: ['visible'] }
+	})
+	const response = await runWithRequestContext(request, async () => {
+		beginD1ReplicaReads(request, env, 'server-function')
+		allowReplicaReads(request)
+		return renderWithReplicaReads(request, async () =>
+			Response.json(
+				await loadBillingPage({
+					data: { orgSlug: 'team', billing: null, error: null },
+				}),
+			),
+		)
+	})
+	expect(response.status).toBe(200)
+	expect(sessions).toEqual([])
+	expect(served).toEqual([
+		'primary:SELECT session',
+		'primary:SELECT role',
+		'primary:UPDATE orgs SET stripe_plan_refreshed_at = ?',
+	])
+})
+
 const reads = [
 	['members', () => loadOrgMembers({ data: { slug: 'team' } })],
 	['settings', () => loadOrgSettings({ data: { slug: 'team' } })],
