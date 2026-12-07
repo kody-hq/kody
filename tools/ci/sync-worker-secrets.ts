@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { isExecutedDirectly, resolveLocalBinary } from '../node-runtime.ts'
-import { isRetryableDeployFailure } from './retry-classifiers.ts'
+import { isRetryableSecretSyncFailure } from './retry-classifiers.ts'
 import { fail } from './resource-utils.ts'
 import {
 	openState,
@@ -74,7 +74,7 @@ export async function retrySecretBulkUpload(
 	const attempts = options.attempts ?? 3
 	const baseDelayMs = options.baseDelayMs ?? 10_000
 	const wait = options.sleep ?? sleep
-	const isRetryable = options.isRetryable ?? isRetryableDeployFailure
+	const isRetryable = options.isRetryable ?? isRetryableSecretSyncFailure
 	const onRetry =
 		options.onRetry ??
 		((input) => {
@@ -589,7 +589,7 @@ async function main() {
 			return
 		}
 		await runWranglerSecretBulk(options, payload)
-		writeProductionState(
+		await writeProductionState(
 			state,
 			sealState(
 				key,

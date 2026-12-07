@@ -1,4 +1,8 @@
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
+import {
+	d1OverloadHeaderValue,
+	transientOverloadHeader,
+} from '@kody-internal/shared/d1-retry.ts'
 import { expect, test } from 'vitest'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { buildRepoSessionInactiveMessage } from '#worker/repo/repo-session-caller-error.ts'
@@ -160,7 +164,22 @@ test('toApiError maps transient D1 unavailability to a retryable 503', () => {
 		})
 		expect(apiError.message).not.toContain('D1')
 		expect(apiError.message).not.toContain('reference')
+		expect(apiError.headers[transientOverloadHeader]).toBe(
+			message.includes('D1 DB is overloaded')
+				? d1OverloadHeaderValue
+				: undefined,
+		)
 	}
+})
+
+test('does not mark caller-supplied D1 overload text as transient', () => {
+	const apiError = toApiError(
+		new McpCallerError(
+			'D1_ERROR: D1 DB is overloaded. Requests queued for too long.',
+		),
+	)
+	expect(apiError.status).toBe(400)
+	expect(apiError.headers[transientOverloadHeader]).toBeUndefined()
 })
 
 test('toApiError remaps exhausted artifact-rebuild D1 export wrappers to 503 (KODY-AP)', () => {

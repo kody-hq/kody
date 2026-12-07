@@ -8,6 +8,9 @@ export const d1LockRetryMaxAttempts = 6
 
 export const d1LockRetryBaseDelayMs = 150
 
+export const transientOverloadHeader = 'X-Kody-Transient-Overload'
+export const d1OverloadHeaderValue = 'd1'
+
 function sleep(ms: number) {
 	return new Promise<void>((resolve) => setTimeout(resolve, ms))
 }

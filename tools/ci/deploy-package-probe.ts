@@ -1,5 +1,9 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
+import {
+	d1OverloadHeaderValue,
+	transientOverloadHeader,
+} from '@kody-internal/shared/d1-retry.ts'
 import { readExecuteResult } from '../control-kody/mcp-tool-result.ts'
 import { isExecutedDirectly } from '../node-runtime.ts'
 import {
@@ -17,6 +21,47 @@ type ProbeConfig = {
 	mcpToken: string
 	apiToken: string
 	packageImport: string
+}
+
+type ProbeFailure = {
+	lane: 'MCP execute' | 'public API execute'
+	transientD1Overload: boolean
+	retryAfterSeconds?: number
+}
+
+export class SavedPackageProbeError extends Error {
+	readonly failures: ReadonlyArray<ProbeFailure>
+
+	constructor(failures: ReadonlyArray<ProbeFailure>) {
+		super(
+			`Saved-package probe failed: ${failures.map(({ lane }) => lane).join(', ')}.`,
+		)
+		this.failures = failures
+	}
+}
+
+class TransientD1ProbeError extends Error {
+	readonly retryAfterSeconds: number | undefined
+
+	constructor(retryAfterSeconds?: number) {
+		super('Saved-package probe encountered transient D1 overload.')
+		this.retryAfterSeconds = retryAfterSeconds
+	}
+}
+
+function checkD1Overload(response: Response) {
+	if (
+		response.status !== 503 ||
+		response.headers.get(transientOverloadHeader) !== d1OverloadHeaderValue
+	)
+		return
+	const retryAfter = response.headers.get('Retry-After')
+	const retryAfterSeconds =
+		retryAfter && /^\d+$/.test(retryAfter)
+			? Math.min(Number(retryAfter), 15)
+			: undefined
+	void response.body?.cancel().catch(() => {})
+	throw new TransientD1ProbeError(retryAfterSeconds)
 }
 
 function validateOrigin(origin: string) {
@@ -45,13 +90,16 @@ async function readMcpProbe(
 				headers: { authorization: `Bearer ${input.mcpToken}` },
 				redirect: 'error',
 			},
-			fetch: (resource, init) =>
-				fetch(resource, {
+			fetch: async (resource, init) => {
+				const response = await fetch(resource, {
 					...init,
 					signal: init?.signal
 						? AbortSignal.any([signal, init.signal])
 						: signal,
-				}),
+				})
+				checkD1Overload(response)
+				return response
+			},
 		},
 	)
 	try {
@@ -90,6 +138,7 @@ async function readApiProbe(
 		redirect: 'error',
 		signal,
 	})
+	checkD1Overload(response)
 	if (!response.ok) throw new Error(`HTTP ${response.status}`)
 	return readExecuteResult(await response.json())
 }
@@ -124,15 +173,27 @@ export async function runPackageProbes(
 			return result === deploymentProbeResult
 		}),
 	)
-	const failed = (['MCP execute', 'public API execute'] as const).filter(
-		(_, index) => {
+	const failures = (['MCP execute', 'public API execute'] as const).flatMap(
+		(lane, index): Array<ProbeFailure> => {
 			const result = outcomes[index]
-			return result?.status !== 'fulfilled' || !result.value
+			if (result?.status === 'fulfilled' && result.value) return []
+			const overload =
+				result?.status === 'rejected' &&
+				result.reason instanceof TransientD1ProbeError
+					? result.reason
+					: undefined
+			return [
+				{
+					lane,
+					transientD1Overload: overload !== undefined,
+					retryAfterSeconds: overload?.retryAfterSeconds,
+				},
+			]
 		},
 	)
-	if (failed.length) {
+	if (failures.length) {
 		// Do not log upstream bodies or package names from the synthetic org.
-		throw new Error(`Saved-package probe failed: ${failed.join(', ')}.`)
+		throw new SavedPackageProbeError(failures)
 	}
 }
 
