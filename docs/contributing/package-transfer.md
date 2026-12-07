@@ -71,9 +71,54 @@ source org. Like a GitHub repo transfer:
 - `package_not_in_source`: an id is not a live package of the source org.
 
 Warnings list package secrets and credentials to set again, redirects a move
-ends, the new app host (add it to any OAuth provider redirect URIs), packages
-that turn private until re-reviewed, and the manifest scope to update on the
-next publish.
+ends, the new app host (add it to any OAuth provider redirect URIs), and
+packages that need reapproval or a manual publish.
+
+## Release and approval review
+
+Both package transfer and org resource transfer stage a build under the target
+name, with the manifest and imports rewritten for the move. In the dry run,
+`summary.package_releases` lists each package's staging result and each
+approval's `carry` or `reset` decision. A staged result includes the commit,
+content hash, target capability fingerprint, and `expires_at`. The plan
+fingerprint covers the staged content hash.
+
+A
+[capability approval](../../packages/worker/src/package-transfer/approval-disposition.ts)
+carries only if the applier is a target org owner or admin and the approved
+fingerprint matches the staged release's capabilities under the target grants
+and credential bindings. This includes webhook grants covered by capability
+approval. Internet visibility carries only if the approval used by the serving
+release carries. Apply records the applier as the new approver and preserves the
+original approver and approval time in the audit trail.
+
+| Reason                     | Meaning                                                                                              |
+| -------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `fingerprint_matches`      | Carry the approval, or retain visibility with the matching serving approval.                         |
+| `capabilities_changed`     | Reset because the fingerprint differs in the target.                                                 |
+| `no_matching_approval`     | Clear visibility because no serving approval can carry.                                              |
+| `applier_cannot_approve`   | Reset because the applier lacks the target role.                                                     |
+| `release_cannot_be_staged` | Reset and report the specific `staging_failure`, such as a missing published source or failed build. |
+| `source_org_review`        | Reset source-org approval requests, security audits, app-cookie warnings, and merge requests.        |
+
+If a package cannot be staged, it still moves, clears visibility, and resets
+approvals. Follow the dry-run warnings to update and republish its source. No
+approval carries at that later publish.
+
+Apply uses the reviewed staged release. If the staged plan or release expires,
+or the release or reviewed plan no longer matches, apply refuses the transfer:
+“Run a fresh dry run.” Review the new decisions before applying. Unused staged
+refs and artifacts are cleaned up after expiry.
+
+### Source branch reconciliation
+
+The D1 cutover changes ownership and published and serving pointers together.
+Serving uses those pointers, and clones and builds use the published commit
+while the default branch catches up. After cutover the workflow fast-forwards
+the branch only if it still has the expected head. If the branch moves or short
+retries run out, the workflow parks reconciliation and reports the reason in
+`parked_releases` without rolling back the move. Check that field and reconcile
+the default branch with the published commit before pushing or publishing.
 
 ## Scale
 
@@ -274,10 +319,11 @@ before moving any platform-topic subscriber into it.
 2. Add the credentials the packages use (`credential_use`) to the batch with
    `adminCredentialTransfer`, or set them and connect the rest in the target.
 3. Apply with `expectedFingerprint` from the reviewed dry-run. Record
-   `backup_key`.
+   `backup_key` and check for parked releases in the apply status.
 4. Watch each moved job's next real run and send a test delivery to each
    webhook.
-5. Update package manifests and imports to the new scope on their next publish.
+5. For packages that cannot be staged, check the warnings and update their
+   manifests and imports to the target scope before republishing.
 
 ## Related
 
