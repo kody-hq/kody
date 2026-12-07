@@ -206,6 +206,41 @@ test('registration returns spec fields; the claim mints one kody_at_ token', asy
 		}),
 	).resolves.toEqual({ kind: 'approved' })
 
+	const createdAt = new Date().toISOString()
+	const expiresAt = new Date(Date.now() + 3_600_000).toISOString()
+	await env.APP_DB.prepare(
+		`WITH RECURSIVE cap(n) AS (
+			SELECT 1 UNION ALL SELECT n + 1 FROM cap WHERE n < 500
+		)
+		INSERT INTO api_tokens (
+			id, user_id, org_id, org_binding, name, token_hash, scopes_json,
+			idle_ttl_seconds, expires_at, max_expires_at, created_via, created_at, updated_at
+		)
+		SELECT 'claim-cap-' || n, ?, ?, 'user', 'cap fixture', 'claim-cap-hash-' || n,
+			'["org:read"]', 3600, ?, ?, 'api', ?, ? FROM cap`,
+	)
+		.bind(
+			person.personId,
+			person.personId,
+			expiresAt,
+			expiresAt,
+			createdAt,
+			createdAt,
+		)
+		.run()
+	await allowNextPoll()
+	const atCap = await poll(registration.claim_token)
+	expect(atCap.status).toBe(409)
+	expect(atCap.body).toMatchObject({
+		error: 'invalid_grant',
+		error_description: expect.stringMatching(
+			/500 active API token cap.*Revoke an old token/,
+		),
+	})
+	await env.APP_DB.prepare(
+		"DELETE FROM api_tokens WHERE id = 'claim-cap-1'",
+	).run()
+
 	await allowNextPoll()
 	const granted = await poll(registration.claim_token)
 	expect(granted.status).toBe(200)

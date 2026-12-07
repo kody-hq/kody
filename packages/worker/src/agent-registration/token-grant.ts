@@ -1,6 +1,9 @@
 import * as Sentry from '@sentry/cloudflare'
 import { cliCredentialBootstrapNarrowScopes } from '#worker/api-tokens/cli-credential-bootstrap.ts'
-import { mintApiToken } from '#worker/api-tokens/service.ts'
+import {
+	mintApiToken,
+	PersonalApiTokenCapError,
+} from '#worker/api-tokens/service.ts'
 import { loadLiveOrgBindingForOrg } from '#worker/orgs/repo.ts'
 import {
 	auditDatabaseFromEnv,
@@ -118,8 +121,11 @@ export async function handleAgentClaimTokenRequest(input: {
 			createdVia: 'agent-registration',
 		})
 	} catch (error) {
-		Sentry.captureException(error)
 		await restoreClaimedAgentRegistration(env.APP_DB, row.id)
+		if (error instanceof PersonalApiTokenCapError) {
+			return oauthErrorResponse('invalid_grant', error.message, 409)
+		}
+		Sentry.captureException(error)
 		return oauthErrorResponse(
 			'server_error',
 			'Kody could not issue the token. Poll again shortly.',

@@ -439,6 +439,63 @@ test('reclaim never revokes the caller token even when it is soonest to expire',
 	expect(active).toHaveLength(apiTokenPolicy.maxActiveTokensPerUser)
 })
 
+test('minting above the personal cap either reclaims every needed slot or none', async () => {
+	const { sqlite, db } = createDb()
+	const { sqlite: auditSqlite, db: auditDb } = createAuditDb()
+	const later = at(86_401)
+	const base = {
+		db,
+		auditDb,
+		userId,
+		scopes: ['org:read'] as const,
+		createdVia: 'api' as const,
+		...apiTokenLifetimeAliases.long,
+	}
+	const idle = await mintApiToken({ ...base, name: 'idle', now: start })
+	const recent = await mintApiToken({ ...base, name: 'recent', now: at(60) })
+	sqlite
+		.prepare(
+			`WITH RECURSIVE cap(n) AS (
+			SELECT 1 UNION ALL SELECT n + 1 FROM cap WHERE n < 499
+		)
+		INSERT INTO api_tokens (
+			id, user_id, org_id, org_binding, name, token_hash, scopes_json,
+			idle_ttl_seconds, expires_at, max_expires_at, created_via, created_at, updated_at
+		)
+		SELECT 'fixture-' || n, user_id, org_id, org_binding, name, 'fixture-hash-' || n,
+			scopes_json, idle_ttl_seconds, expires_at, max_expires_at, created_via,
+			created_at, updated_at
+		FROM api_tokens CROSS JOIN cap WHERE id = ?`,
+		)
+		.run(recent.id)
+	const audits = auditSqlite.prepare(
+		'SELECT resource_id FROM org_audit_events ORDER BY resource_id',
+	)
+	await expect(
+		mintApiToken({ ...base, name: 'refused', now: later }),
+	).rejects.toThrow(/500 active API token cap/)
+	expect(
+		await getApiTokenRecord({ db, userId, tokenId: idle.id }),
+	).toMatchObject({ revoked_at: null })
+	expect(audits.all()).toEqual([])
+	expect(await listApiTokens({ db, userId, now: later })).toHaveLength(501)
+
+	sqlite
+		.prepare('UPDATE api_tokens SET created_at = ? WHERE id = ?')
+		.run(start.toISOString(), recent.id)
+	const minted = await mintApiToken({
+		...base,
+		name: 'replacement',
+		now: later,
+	})
+	const active = await listApiTokens({ db, userId, now: later })
+	expect(active).toHaveLength(500)
+	expect(active.some(({ id }) => id === minted.id)).toBe(true)
+	expect(audits.all()).toEqual(
+		[idle.id, recent.id].sort().map((resource_id) => ({ resource_id })),
+	)
+})
+
 test('reclaim protects a recently rotated token even if its expiry is sooner', async () => {
 	const { db } = createDb()
 	const longLife = apiTokenLifetimeAliases.long
