@@ -98,7 +98,7 @@ export async function hasChangedPackageContents(
 			ignoreSourceMaps,
 		),
 		packageContentHash(
-			Readable.fromWeb(response.body),
+			Readable.fromWeb(response.body as Parameters<typeof Readable.fromWeb>[0]),
 			published.integrity,
 			ignoreSourceMaps,
 		),

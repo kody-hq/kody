@@ -442,6 +442,12 @@ function runtimeInput(path: string) {
 	return (
 		lockOrBuildInput(path) ||
 		path === 'vite.config.ts' ||
+		path === 'tools/local-d1-persist.ts' ||
+		path === 'tools/build-worker-bundler-modules.ts' ||
+		path === 'tools/build-guide-catalog-modules.ts' ||
+		path === 'tools/node-runtime.ts' ||
+		/^tools\/(?:vite-[^/]+|local-[^/]+-dev-config)\.ts$/.test(path) ||
+		path.startsWith('docs/guides/') ||
 		path.startsWith('tools/ci/') ||
 		/^packages\/(?:dev-runtime|worker|shared|platform-worker|runtime-worker|jobs-worker|highlight-worker|mock-servers\/cloudflare)\//.test(
 			path,
