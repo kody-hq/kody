@@ -12,7 +12,10 @@ import {
 	observeSessionToolCall,
 } from '#worker/session-analytics/record.ts'
 import { walletGuardActorUserId } from '#worker/wallet-guard/enforce.ts'
-import { attachGuestResultBlock } from '#worker/guest/guest-result-block.ts'
+import {
+	attachGuestResultBlock,
+	guestResultOutputSchemaFields,
+} from '#worker/guest/guest-result-block.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import { ExecutionContextError } from '#worker/execution-contexts/errors.ts'
 import { planLimitAgentHeadsUpEnabled } from '#worker/notifications/plan-limit-heads-up.ts'
@@ -248,6 +251,18 @@ export const executeToolOutputSchema = {
 		.unknown()
 		.optional()
 		.describe('Structured details for sandbox errors.'),
+	errorCode: z
+		.string()
+		.optional()
+		.describe(
+			'Machine-readable error code for execution-context routing errors.',
+		),
+	attempts: z
+		.array(z.unknown())
+		.optional()
+		.describe(
+			'Execution-context routing attempts when no execution context was available.',
+		),
 	entitlement: z
 		.unknown()
 		.optional()
@@ -307,6 +322,7 @@ export const executeToolOutputSchema = {
 		.describe(
 			'Legacy detail for runs that involved an execution context (same attempts and fellBackToCloud as ranOn). Prefer ranOn.',
 		),
+	...guestResultOutputSchemaFields,
 }
 
 /** Longest a detached context run waits for its main run record to start. */
