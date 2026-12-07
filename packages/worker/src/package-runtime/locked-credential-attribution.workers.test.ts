@@ -392,13 +392,13 @@ test('shared fetch authorization is independent of reported caller metadata', as
 	await vi.waitFor(
 		async () => {
 			const { results: rows } = await env.APP_DB.prepare(
-				'SELECT * FROM credential_attribution_log WHERE owner_id = ? ORDER BY observations',
+				'SELECT * FROM credential_attribution_callers WHERE owner_id = ? ORDER BY observations',
 			)
 				.bind(userId)
 				.all()
 			expect(rows).toMatchObject([
 				{ reported_caller_module: 'caller.js', observations: 1 },
-				{ reported_caller_module: null, observations: 3 },
+				{ reported_caller_module: '', observations: 3 },
 			])
 			const log = JSON.stringify(rows)
 			expect(log).not.toMatch(
@@ -929,7 +929,7 @@ export default async function main() {
 		const logged = await env.APP_DB.prepare(
 			`SELECT kind, surface, pattern, bound_package_id, observations,
 				reported_caller_module, reported_caller_revision, reported_caller_declared_key_match
-			 FROM credential_attribution_log WHERE owner_id = ?`,
+			 FROM credential_attribution_callers WHERE owner_id = ?`,
 		)
 			.bind(userId)
 			.all()

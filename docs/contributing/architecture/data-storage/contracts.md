@@ -363,7 +363,11 @@ whether its manifest declares the requested credential key. If the module cannot
 be mapped to a single package revision, the caller fields are null. If the exact
 manifest is unavailable, the key-match result is null. No credential values or
 raw request or stack data are stored. These fields do not affect authorization,
-metering, or billing.
+metering, or billing. The daily rollup and its caller breakdown
+(`credential_attribution_callers`) are written in one database batch.
+Observations without a breakdown entry, including historical rows, retain their
+counts under null provenance and use the rollup's first and last seen bounds.
+Pruning a daily rollup also deletes its caller breakdown.
 
 Account-owned rows above (usage, campaigns, preferences, push, DO duration,
 attribution, credits) are deleted and exported with the account.

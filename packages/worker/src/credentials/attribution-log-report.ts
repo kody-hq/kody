@@ -4,6 +4,8 @@
  */
 export const attributionLogReportDaysMax = 31
 const attributionLogReportRowsMax = 200
+const attributionGroup = `day, owner_id, credential_id, kind, surface, pattern,
+	run_package_id, bound_package_id, changed_intrinsics`
 
 export type AttributionLogReport = {
 	sinceDay: string
@@ -69,21 +71,40 @@ export async function readAttributionLogReport(input: {
 		.all<Record<string, string | number>>()
 	const packages = await input.db
 		.prepare(
-			`SELECT kind, surface, pattern, run_package_id, bound_package_id,
+			`WITH callers AS (
+				SELECT * FROM credential_attribution_callers WHERE day >= ?${filter}
+			), matched AS (
+				SELECT ${attributionGroup}, SUM(observations) AS observations
+				FROM callers GROUP BY ${attributionGroup}
+			), breakdown AS (
+				SELECT ${attributionGroup},
+					NULLIF(reported_caller_module, '') AS reported_caller_module,
+					NULLIF(reported_caller_revision, '') AS reported_caller_revision,
+					NULLIF(reported_caller_declared_key_match, -1) AS reported_caller_declared_key_match,
+					observations, first_seen_at, last_seen_at
+				FROM callers
+				UNION ALL
+				SELECT ${attributionGroup}, NULL, NULL, NULL,
+					log.observations - COALESCE(matched.observations, 0),
+					log.first_seen_at, log.last_seen_at
+				FROM (SELECT * FROM credential_attribution_log WHERE day >= ?${filter}) AS log
+				LEFT JOIN matched USING (${attributionGroup})
+				WHERE log.observations > COALESCE(matched.observations, 0)
+			)
+			 SELECT kind, surface, pattern, run_package_id, bound_package_id,
 				changed_intrinsics, reported_caller_module, reported_caller_revision,
 				reported_caller_declared_key_match, SUM(observations) AS observations,
 				COUNT(DISTINCT owner_id) AS owners,
 				COUNT(DISTINCT credential_id) AS credentials,
 				MIN(first_seen_at) AS first_seen_at,
 				MAX(last_seen_at) AS last_seen_at
-			 FROM credential_attribution_log
-			 WHERE day >= ?${filter}
+			 FROM breakdown
 			 GROUP BY kind, surface, pattern, run_package_id, bound_package_id, changed_intrinsics,
 				reported_caller_module, reported_caller_revision, reported_caller_declared_key_match
 			 ORDER BY observations DESC, kind, run_package_id, bound_package_id
 			 LIMIT ?`,
 		)
-		.bind(...binds, attributionLogReportRowsMax + 1)
+		.bind(...binds, ...binds, attributionLogReportRowsMax + 1)
 		.all<Record<string, string | number | null>>()
 	const packageRows = packages.results ?? []
 	return {

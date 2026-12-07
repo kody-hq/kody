@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import { readAttributionLogReport } from './attribution-log-report.ts'
 
-function makeDb() {
+function makeDb({ migrate = true } = {}) {
 	const sqlite = new DatabaseSync(':memory:')
 	sqlite.exec(
 		readFileSync(
@@ -14,18 +14,22 @@ function makeDb() {
 			'utf8',
 		),
 	)
-	sqlite.exec(
-		readFileSync(
-			new URL(
-				'../../migrations/0379-credential-attribution-reported-caller.sql',
-				import.meta.url,
+	const migrateCallers = () =>
+		sqlite.exec(
+			readFileSync(
+				new URL(
+					'../../migrations/0379-credential-attribution-reported-caller.sql',
+					import.meta.url,
+				),
+				'utf8',
 			),
-			'utf8',
-		),
-	)
+		)
+	if (migrate) migrateCallers()
 	const insert = sqlite.prepare(
 		`INSERT INTO credential_attribution_log (day, owner_id, credential_id, kind, surface, pattern, run_package_id, bound_package_id, credential_name, first_seen_at, last_seen_at, observations)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'secret-name', ?, ?, ?)`,
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'secret-name', ?, ?, ?)
+		 ON CONFLICT (day, owner_id, credential_id, kind, surface, pattern, run_package_id, bound_package_id, changed_intrinsics)
+		 DO UPDATE SET observations = credential_attribution_log.observations + excluded.observations`,
 	)
 	const add = (
 		day: string,
@@ -54,7 +58,7 @@ function makeDb() {
 			}),
 		}),
 	} as unknown as D1Database
-	return { db, add }
+	return { db, add, migrateCallers, sqlite }
 }
 
 const now = new Date('2026-11-16T12:00:00Z')
@@ -118,4 +122,61 @@ test('a package filter keeps only rows that name one of the packages', async () 
 	})
 	expect(report.packages.map((row) => row.runPackageId)).toEqual(['package-b'])
 	expect(report.totals[0]?.observations).toBe(7)
+})
+
+test('the additive migration keeps old writes and splits one rollup without counting it twice', async () => {
+	const { db, add, migrateCallers, sqlite } = makeDb({ migrate: false })
+	add('2026-11-16', 'one', 'listed_package_unbound', 'package-a', 2)
+	migrateCallers()
+	add('2026-11-16', 'one', 'listed_package_unbound', 'package-a', 12)
+	const addCaller = sqlite.prepare(
+		`INSERT INTO credential_attribution_callers
+		 SELECT day, owner_id, credential_id, kind, surface, pattern, run_package_id,
+			bound_package_id, changed_intrinsics, ?, ?, ?, first_seen_at, last_seen_at, ?
+		 FROM credential_attribution_log`,
+	)
+	addCaller.run('caller.js', 'first', 1, 3)
+	addCaller.run('caller.js', 'second', 0, 4)
+	addCaller.run('other.js', 'first', -1, 2)
+	addCaller.run('', '', -1, 1)
+	const report = await readAttributionLogReport({
+		db,
+		days: 1,
+		now,
+		packageIds: ['package-a'],
+	})
+	expect(report.totals).toMatchObject([{ rows: 1, observations: 14 }])
+	expect(report.packages).toEqual(
+		expect.arrayContaining([
+			expect.objectContaining({
+				reportedCallerModule: 'caller.js',
+				reportedCallerRevision: 'first',
+				reportedCallerDeclaredKeyMatch: true,
+				observations: 3,
+			}),
+			expect.objectContaining({
+				reportedCallerModule: 'caller.js',
+				reportedCallerRevision: 'second',
+				reportedCallerDeclaredKeyMatch: false,
+				observations: 4,
+			}),
+			expect.objectContaining({
+				reportedCallerModule: 'other.js',
+				reportedCallerRevision: 'first',
+				reportedCallerDeclaredKeyMatch: null,
+				observations: 2,
+			}),
+			expect.objectContaining({
+				reportedCallerModule: null,
+				reportedCallerRevision: null,
+				reportedCallerDeclaredKeyMatch: null,
+				observations: 5,
+			}),
+		]),
+	)
+	expect(report.packages).toHaveLength(4)
+	sqlite.exec('DELETE FROM credential_attribution_log')
+	expect(
+		sqlite.prepare('SELECT * FROM credential_attribution_callers').all(),
+	).toEqual([])
 })

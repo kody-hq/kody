@@ -63,40 +63,71 @@ type PendingRefusal = {
 const pendingByDb = new WeakMap<D1Database, Map<string, PendingRefusal>>()
 const flushScheduled = new WeakSet<D1Database>()
 
-function buildUpsert(db: D1Database, row: PendingRefusal) {
+function buildAttributionUpserts(db: D1Database, row: PendingRefusal) {
+	const group = [
+		row.day,
+		row.ownerId,
+		row.credentialId,
+		row.kind,
+		row.surface,
+		row.pattern,
+		row.runPackageId,
+		row.boundPackageId,
+		row.changedIntrinsics,
+	]
+	return [
+		db
+			.prepare(
+				`INSERT INTO credential_attribution_log (
+					day, owner_id, credential_id, kind, surface, pattern, run_package_id,
+					bound_package_id, changed_intrinsics, credential_name, first_seen_at,
+					last_seen_at, observations
+				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+				ON CONFLICT (day, owner_id, credential_id, kind, surface, pattern,
+					run_package_id, bound_package_id, changed_intrinsics) DO UPDATE SET
+					credential_name = excluded.credential_name,
+					first_seen_at = min(credential_attribution_log.first_seen_at, excluded.first_seen_at),
+					last_seen_at = max(credential_attribution_log.last_seen_at, excluded.last_seen_at),
+					observations = credential_attribution_log.observations + excluded.observations`,
+			)
+			.bind(
+				...group,
+				row.credentialName,
+				row.firstSeenAt,
+				row.lastSeenAt,
+				row.observations,
+			),
+		buildCallerUpsert(db, row, group),
+	]
+}
+
+function buildCallerUpsert(
+	db: D1Database,
+	row: PendingRefusal,
+	group: Array<string>,
+) {
 	return db
 		.prepare(
-			`INSERT INTO credential_attribution_log (
+			`INSERT INTO credential_attribution_callers (
 				day, owner_id, credential_id, kind, surface, pattern, run_package_id,
-				bound_package_id, changed_intrinsics, credential_name, first_seen_at,
-				last_seen_at, observations, reported_caller_module, reported_caller_revision,
-				reported_caller_declared_key_match
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+				bound_package_id, changed_intrinsics, reported_caller_module, reported_caller_revision,
+				reported_caller_declared_key_match, first_seen_at, last_seen_at, observations
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT DO UPDATE SET
-				credential_name = excluded.credential_name,
-				first_seen_at = min(credential_attribution_log.first_seen_at, excluded.first_seen_at),
-				last_seen_at = max(credential_attribution_log.last_seen_at, excluded.last_seen_at),
-				observations = credential_attribution_log.observations + excluded.observations`,
+				first_seen_at = min(credential_attribution_callers.first_seen_at, excluded.first_seen_at),
+				last_seen_at = max(credential_attribution_callers.last_seen_at, excluded.last_seen_at),
+				observations = credential_attribution_callers.observations + excluded.observations`,
 		)
 		.bind(
-			row.day,
-			row.ownerId,
-			row.credentialId,
-			row.kind,
-			row.surface,
-			row.pattern,
-			row.runPackageId,
-			row.boundPackageId,
-			row.changedIntrinsics,
-			row.credentialName,
+			...group,
+			row.reportedCaller?.moduleSpecifier ?? '',
+			row.reportedCaller?.packageRevision ?? '',
+			row.reportedCaller?.declaredKeyMatch == null
+				? -1
+				: Number(row.reportedCaller.declaredKeyMatch),
 			row.firstSeenAt,
 			row.lastSeenAt,
 			row.observations,
-			row.reportedCaller?.moduleSpecifier ?? null,
-			row.reportedCaller?.packageRevision ?? null,
-			row.reportedCaller?.declaredKeyMatch == null
-				? null
-				: Number(row.reportedCaller.declaredKeyMatch),
 		)
 }
 
@@ -108,7 +139,7 @@ async function flushPending(db: D1Database, delayMs: number) {
 	const rows = [...pending.values()]
 	pending.clear()
 	try {
-		await db.batch(rows.map((row) => buildUpsert(db, row)))
+		await db.batch(rows.flatMap((row) => buildAttributionUpserts(db, row)))
 	} catch (error) {
 		console.error('credential-unbound-use-refusal-record-failed', {
 			rows: rows.length,
