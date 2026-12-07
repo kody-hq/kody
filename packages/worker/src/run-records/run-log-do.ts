@@ -115,8 +115,10 @@ import {
 	runRecordRetentionEmptyBackoffMinMs,
 	runRecordRetentionMinPassIntervalMs,
 	runRecordRetentionEveryNFinishes,
+	runRecordStaleRunningTtlMsBackground,
 	runRecordStaleRunningTtlMsForSurface,
 	runRecordStaleRunningTtlMsScheduledJob,
+	runRecordStaleRunningTtlMsShortLived,
 	isScheduledJobIdempotencyKey,
 	runSurfaceValues,
 	workflowProjectionRetentionDays,
@@ -141,6 +143,16 @@ const interruptGuard = runState.sql(['running'])
 const maxAgeDeletesPerFinish = 100
 const maxExcessDeletesPerFinish = 100
 const maxStaleRunningReconcilesPerPass = 100
+const shortLivedRunSurfaces = runSurfaceValues.filter(
+	(surface) =>
+		runRecordStaleRunningTtlMsForSurface(surface) ===
+		runRecordStaleRunningTtlMsShortLived,
+)
+const backgroundRunSurfaces = runSurfaceValues.filter(
+	(surface) =>
+		runRecordStaleRunningTtlMsForSurface(surface) ===
+		runRecordStaleRunningTtlMsBackground,
+)
 const maxLedgerAgeDeletesPerPass = 100
 const maxWorkflowProjectionAgeDeletesPerPass = 100
 const maxStaleCreatingDeletesPerPass = 100
@@ -2324,10 +2336,10 @@ class RunLogBase extends DurableObject<Env> {
 		// Per-surface cutoffs keep long-lived job/workflow rows from filling the
 		// batch and starving short-lived execute/export rows.
 		const shortLivedCutoff = new Date(
-			nowMs - runRecordStaleRunningTtlMsForSurface('execute'),
+			nowMs - runRecordStaleRunningTtlMsShortLived,
 		).toISOString()
 		const backgroundCutoff = new Date(
-			nowMs - runRecordStaleRunningTtlMsForSurface('webhook'),
+			nowMs - runRecordStaleRunningTtlMsBackground,
 		).toISOString()
 		// Apply each job-key class cutoff in SQL before LIMIT so mid-age
 		// non-scheduled job rows cannot fill the page ahead of lease-stale
@@ -2352,9 +2364,9 @@ class RunLogBase extends DurableObject<Env> {
 			}>(
 				`SELECT id, started_at, surface, idempotency_key, stale_after FROM runs
 			WHERE status = 'running' AND (
-				(surface IN ('execute', 'export', 'subscription', 'app_fetch', 'app_realtime')
+				(surface IN (${shortLivedRunSurfaces.map(() => '?').join(', ')})
 					AND started_at < ?)
-				OR (surface = 'webhook' AND started_at < ?)
+				OR (surface IN (${backgroundRunSurfaces.map(() => '?').join(', ')}) AND started_at < ?)
 				OR (
 					surface = 'job' AND (
 						(idempotency_key LIKE 'scheduled-job:%' AND started_at < ?)
@@ -2369,7 +2381,9 @@ class RunLogBase extends DurableObject<Env> {
 			AND (stale_after IS NULL OR stale_after <= ?)
 			ORDER BY started_at ASC
 			LIMIT ?`,
+				...shortLivedRunSurfaces,
 				shortLivedCutoff,
+				...backgroundRunSurfaces,
 				backgroundCutoff,
 				scheduledJobCutoff,
 				jobCutoff,
