@@ -146,6 +146,11 @@ export type PackagePublishProjectionScope = {
 	commit: string
 }
 
+export type PackagePublishCompetitionScope = PackagePublishProjectionScope & {
+	runId: string
+	publishedCommit?: string
+}
+
 /** Mid-creation placeholder excluded from non-creating idempotency lookups. */
 export const creatingWorkflowProjectionStatus = 'creating'
 

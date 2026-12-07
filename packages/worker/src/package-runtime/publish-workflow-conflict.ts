@@ -54,21 +54,32 @@ export async function classifyPublishWorkflowConflict(input: {
 			'',
 		)
 		.replace(' Retry the publish.', '')
-	if (!scope || isArtifactsHeadChangedBeforePublishMessage(message)) {
-		return { kind: 'superseded' as const, message: finalMessage }
-	}
+	const superseded = { kind: 'superseded' as const, message: finalMessage }
+	if (!scope || isArtifactsHeadChangedBeforePublishMessage(message))
+		return superseded
 
-	const candidates = await findCompetingPackagePublishes({ env, userId, scope })
-	const active = candidates.filter((run) => run.status !== 'complete')
-	const completed = candidates.filter((run) => run.status === 'complete')
-	const landed: Array<string> = []
-	if (completed.length) {
+	try {
 		const source = await getEntitySourceByIdForUser(env.APP_DB, {
 			id: scope.sourceId,
 			userId,
 		})
-		if (source?.published_commit === scope.commit) {
-			for (const run of completed) {
+		const publishedCommit = source?.published_commit
+		const candidates = await findCompetingPackagePublishes({
+			env,
+			userId,
+			scope: {
+				...scope,
+				...(publishedCommit && publishedCommit !== scope.commit
+					? { publishedCommit }
+					: {}),
+			},
+		})
+		const active = candidates.filter((run) => run.status !== 'complete')
+		const landed: Array<string> = []
+		if (publishedCommit) {
+			for (const run of candidates) {
+				if (run.status !== 'complete' || run.enqueuedCommit !== publishedCommit)
+					continue
 				const reconciled =
 					run.workflowName === reconciledPushPublishWorkflowName
 				const key = packageRunResultKey(userId, run.id)
@@ -87,27 +98,30 @@ export async function classifyPublishWorkflowConflict(input: {
 					stored?.result?.status === 'published' &&
 					(reconciled
 						? stored.result.commit
-						: stored.result.published_commit) === scope.commit
+						: stored.result.published_commit) === publishedCommit
 				) {
+					if (publishedCommit !== scope.commit) return superseded
 					landed.push(run.id)
 				}
 			}
 		}
-	}
-	const winner =
-		landed.length === 1
-			? landed[0]
-			: landed.length === 0 && active.length === 1
-				? active[0]?.id
-				: undefined
-	if (!winner) return { kind: 'superseded' as const, message: finalMessage }
-	return {
-		kind: 'deduped' as const,
-		result: {
-			status: 'deduped',
-			commit: scope.commit,
-			winning_workflow_id: winner,
-			message: `Publish of commit ${scope.commit} is handled by workflow ${winner}.`,
-		} satisfies PublishDeduplicatedResult,
+		const winner =
+			landed.length === 1
+				? landed[0]
+				: landed.length === 0 && active.length === 1
+					? active[0]?.id
+					: undefined
+		if (!winner) return superseded
+		return {
+			kind: 'deduped' as const,
+			result: {
+				status: 'deduped',
+				commit: scope.commit,
+				winning_workflow_id: winner,
+				message: `Publish of commit ${scope.commit} is handled by workflow ${winner}.`,
+			} satisfies PublishDeduplicatedResult,
+		}
+	} catch {
+		return { kind: 'superseded' as const, message: finalMessage }
 	}
 }

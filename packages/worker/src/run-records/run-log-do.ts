@@ -72,6 +72,7 @@ import type {
 } from './job-run-observability.ts'
 import {
 	type PackagePublishProjectionScope,
+	type PackagePublishCompetitionScope,
 	type WorkflowProjectionProgress,
 	type WorkflowProjectionRecord,
 	type WorkflowProjectionReserveResult,
@@ -2784,6 +2785,7 @@ class RunLogBase extends DurableObject<Env> {
 			cutoff,
 			maxStaleCreatingDeletesPerPass,
 		)
+		return cutoff
 	}
 
 	private maybeEnforceRetention() {
@@ -4319,14 +4321,23 @@ class RunLogBase extends DurableObject<Env> {
 	}
 
 	async findCompetingPackagePublishes(
-		input: PackagePublishProjectionScope & { runId: string },
+		input: PackagePublishCompetitionScope,
 	): Promise<Array<WorkflowProjectionRecord>> {
 		this.pruneStaleCreatingWorkflowProjections()
 		const current = await this.getWorkflowProjection({ id: input.runId })
-		return this.packagePublishProjections(input, [
+		const candidates = this.packagePublishProjections(input, [
 			...workflowProjectionActiveStatuses,
 			'complete',
-		]).filter(
+		])
+		if (input.publishedCommit && input.publishedCommit !== input.commit) {
+			candidates.push(
+				...this.packagePublishProjections(
+					{ ...input, commit: input.publishedCommit },
+					['complete'],
+				),
+			)
+		}
+		return candidates.filter(
 			(row) =>
 				row.id !== input.runId &&
 				(row.status !== 'complete' ||
@@ -4346,7 +4357,7 @@ class RunLogBase extends DurableObject<Env> {
 		skipActivePackagePublish?: boolean,
 	): Promise<WorkflowProjectionReserveResult> {
 		const now = new Date().toISOString()
-		this.pruneStaleCreatingWorkflowProjections()
+		const creatingCutoff = this.pruneStaleCreatingWorkflowProjections()
 
 		const existing = this.sql
 			.exec<Record<string, SqlStorageValue>>(
@@ -4366,8 +4377,11 @@ class RunLogBase extends DurableObject<Env> {
 			.exec<{ count: number }>(
 				`SELECT COUNT(*) AS count FROM workflow_projections
 				WHERE status IN (${reservationPlaceholders})
+					AND (status != ? OR updated_at >= ?)
 					AND id != ?`,
 				...workflowProjectionReservationStatuses,
+				creatingWorkflowProjectionStatus,
+				creatingCutoff,
 				input.id,
 			)
 			.one()
@@ -4378,7 +4392,7 @@ class RunLogBase extends DurableObject<Env> {
 			input.sourceId &&
 			input.enqueuedCommit
 		) {
-			const [activePublish] = this.packagePublishProjections(
+			const activePublish = this.packagePublishProjections(
 				{
 					bindingName: input.bindingName,
 					packageId: input.packageId,
@@ -4386,6 +4400,10 @@ class RunLogBase extends DurableObject<Env> {
 					commit: input.enqueuedCommit,
 				},
 				workflowProjectionReservationStatuses,
+			).find(
+				(row) =>
+					row.status !== creatingWorkflowProjectionStatus ||
+					row.updatedAt >= creatingCutoff,
 			)
 			if (activePublish) {
 				return {
@@ -6098,7 +6116,7 @@ export type RunLogRpc = DurableObjectPitrRpc & {
 		skipActivePackagePublish?: boolean,
 	) => Promise<WorkflowProjectionReserveResult>
 	findCompetingPackagePublishes: (
-		input: PackagePublishProjectionScope & { runId: string },
+		input: PackagePublishCompetitionScope,
 	) => Promise<Array<WorkflowProjectionRecord>>
 	deleteWorkflowProjectionIfCreating: (input: {
 		id: string

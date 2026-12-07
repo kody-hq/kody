@@ -42,7 +42,7 @@ import type {
 	RunLogSqlBillingStats,
 } from './run-log-do.ts'
 import type {
-	PackagePublishProjectionScope,
+	PackagePublishCompetitionScope,
 	WorkflowProjectionProgress,
 	WorkflowProjectionRecord,
 	WorkflowProjectionReserveResult,
@@ -2003,7 +2003,7 @@ export async function reserveWorkflowProjectionSlot(input: {
 export async function findCompetingPackagePublishes(input: {
 	env: Env
 	userId: OwnerId
-	scope: PackagePublishProjectionScope & { runId: string }
+	scope: PackagePublishCompetitionScope
 }): Promise<Array<WorkflowProjectionRecord>> {
 	return await withDeadline(
 		{

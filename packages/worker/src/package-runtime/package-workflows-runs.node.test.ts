@@ -1339,11 +1339,23 @@ test('reconcile refreshes a stopped manual publish before reserving the same com
 	expect(created.skippedActivePublish).toBeUndefined()
 })
 
-test.each(['manual', 'reconcile'] as const)(
-	'the %s loser of a same-commit overlap completes with the winning workflow id',
+test.each([
+	'manual',
+	'reconcile',
+	'lookup failed',
+	'different commit',
+] as const)(
+	'publish overlap classifies the %s case using the available winner evidence',
 	async (loser) => {
 		runRecordMocks.resetProjections()
 		const binding = createStatefulWorkflowBinding()
+		const reconcileLoses = loser === 'reconcile'
+		const publishedCommit =
+			loser === 'manual'
+				? syntheticPublishCommit
+				: loser === 'different commit'
+					? 'commit-newer'
+					: 'commit-old'
 		const userEmail = 'overlap-owner@example.com'
 		const userId = ownerIdFromStored(testStableUserIdFromEmail(userEmail))
 		const env = createWorkflowEnv(
@@ -1356,8 +1368,7 @@ test.each(['manual', 'reconcile'] as const)(
 					kody_id: syntheticPublishContext.kodyId,
 					source_id: syntheticPublishContext.sourceId,
 				},
-				publishedCommit:
-					loser === 'manual' ? syntheticPublishCommit : 'commit-old',
+				publishedCommit,
 			}),
 		)
 		const publishScope = {
@@ -1431,19 +1442,21 @@ test.each(['manual', 'reconcile'] as const)(
 					id: reconcile.id,
 				}),
 			).resolves.toBeNull()
-			invocationMocks.runModuleWithRegistry.mockResolvedValueOnce({
-				result: null,
-				error: `Failed while checking and recording the source commit: ${publishedCommitMovedDuringPublishMessage}`,
-			})
-		} else {
+		}
+		if (reconcileLoses) {
 			overlapMocks.publishReconciled.mockResolvedValueOnce({
 				status: 'superseded',
 				commit: syntheticPublishCommit,
 				message: publishedCommitMovedDuringPublishMessage,
 			})
+		} else {
+			invocationMocks.runModuleWithRegistry.mockResolvedValueOnce({
+				result: null,
+				error: `Failed while checking and recording the source commit: ${publishedCommitMovedDuringPublishMessage}`,
+			})
 		}
-		const losingId = loser === 'manual' ? manual.id : reconcile.id
-		const winningId = loser === 'manual' ? reconcile.id : manual.id
+		const losingId = reconcileLoses ? reconcile.id : manual.id
+		const winningId = reconcileLoses ? manual.id : reconcile.id
 		const findOverlapRun = (id: string) =>
 			runRecordMocks.listForUser(userId).find((row) => row.id === id)
 		expect(findOverlapRun(reconcile.id)).toMatchObject({
@@ -1452,6 +1465,50 @@ test.each(['manual', 'reconcile'] as const)(
 		})
 		const candidate = findOverlapRun(winningId)
 		if (!candidate) throw new Error('Expected competing publish projection.')
+		if (loser === 'lookup failed' || loser === 'different commit') {
+			if (loser === 'lookup failed') {
+				overlapMocks.findCompeting.mockRejectedValueOnce(
+					new Error('RunLog unavailable'),
+				)
+			} else {
+				const newerId = 'dynwf-newer'
+				storedRunResults.set(
+					packageRunResultKey(userId, newerId),
+					JSON.stringify({
+						kind: 'packagePublishExternalPush',
+						result: { status: 'published', published_commit: publishedCommit },
+					}),
+				)
+				overlapMocks.findCompeting.mockResolvedValueOnce([
+					candidate,
+					{
+						...candidate,
+						id: newerId,
+						status: 'complete',
+						workflowName: 'packagePublishExternalPush',
+						enqueuedCommit: publishedCommit,
+					},
+				])
+			}
+			await expect(run(losingId)).rejects.toBeInstanceOf(NonRetryableError)
+			expect(findOverlapRun(losingId)).toMatchObject({
+				status: 'errored',
+				lastError: expect.stringContaining(
+					'The published commit moved while this publish was running.',
+				),
+				retryHint: null,
+			})
+			expect(findOverlapRun(losingId)?.lastError).not.toContain(
+				'Retry the publish',
+			)
+			expect(runRecordMocks.finishRunRecord).toHaveBeenLastCalledWith(
+				expect.objectContaining({
+					status: 'error',
+					skipErrorSubscriptions: false,
+				}),
+			)
+			return
+		}
 		overlapMocks.findCompeting.mockResolvedValueOnce([candidate])
 		const expected = {
 			status: 'deduped',
@@ -1474,6 +1531,7 @@ test.each(['manual', 'reconcile'] as const)(
 					sourceId: syntheticPublishContext.sourceId,
 					commit: syntheticPublishCommit,
 					runId: losingId,
+					...(reconcileLoses ? { publishedCommit } : {}),
 				},
 			}),
 		)
