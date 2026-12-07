@@ -332,6 +332,11 @@ export type PackageTriggerView = {
 	 * read-only webhook entry when someone else enabled it). Empty when off.
 	 */
 	instances: Array<PackageTriggerInstanceView>
+	pendingWebhooks?: Array<{
+		endpointId: string
+		instanceLabel: string | null
+		mappings: PackageTriggerInstanceView['mappings']
+	}>
 	/**
 	 * The viewer may turn on another copy with its own credential mapping
 	 * (cron and non-email subscriptions), or mint another labeled webhook URL

@@ -27,9 +27,17 @@ import {
 } from '#worker/test-support/package-credential-mapping-fixture.ts'
 import { deleteWebhookEndpoint } from '#worker/webhooks/repo.ts'
 import { buildWebhookApprovalUrl } from '#worker/webhooks/approval.ts'
+import {
+	computeWebhookHmacSignature,
+	hashWebhookUrlSecret,
+} from '#worker/webhooks/crypto.ts'
 import { recordEnablementApproval } from './approval-snapshot.ts'
 import { checkEnablementMappedCredentials } from './credential-mapping-pause.ts'
-import { getEnablementById, insertEnablement } from './repo.ts'
+import {
+	getEnablementById,
+	getWebhookEnablementPresence,
+	insertEnablement,
+} from './repo.ts'
 import {
 	disableEnablementForCaller,
 	enableTriggerForCaller,
@@ -431,6 +439,178 @@ test('the Credentials editor can save a two-key webhook one mapping at a time wi
 			credential_ids_json: JSON.stringify([id]),
 		})
 	}
+})
+
+test('a minted sibling stages its own Keys until its mint link is approved', async () => {
+	const { mutatePackageCredentialMappings } =
+		await import('#worker/app/handlers/package-credentials.ts')
+	const { buildPackageCredentialsView } =
+		await import('#worker/credentials/package-credential-mappings.ts')
+	const { t, target, signing, proof } = await setupSigningAndChallengeNeeds()
+	const scope = () => t.scopeFor('ann', 'member')
+	await t.db
+		.prepare(
+			`INSERT INTO users (username, email, password_hash, stable_user_id)
+			VALUES ('ann', 'ann@example.com', 'hash', ?)`,
+		)
+		.bind(t.people.ann.stableUserId)
+		.run()
+	const save = async (endpointId: string, needKey: string, id: string) => {
+		const result = await mutatePackageCredentialMappings({
+			scope: await scope(),
+			includePickerChoices: false,
+			body: {
+				changes: [
+					{
+						target: { ...target, trigger: { ...target.trigger, endpointId } },
+						needKey,
+						credentials: [{ id }],
+					},
+				],
+			},
+		})
+		expect(result.data).toMatchObject({ ok: true })
+	}
+	await save('ep-incoming', 'mail', signing)
+	await save('ep-incoming', 'chat', proof)
+	const sibling = 'ep-sibling'
+	const urlSecret = 'sibling-url'
+	await t.db
+		.prepare(
+			`INSERT INTO webhook_endpoints
+			(id, user_id, package_id, webhook_name, url_secret_hash, created_at, rotated_at, instance_label)
+		VALUES (?, ?, ?, 'incoming', ?, ?, ?, 'Second URL')`,
+		)
+		.bind(
+			sibling,
+			t.acmeId,
+			t.savedPackage.id,
+			await hashWebhookUrlSecret(urlSecret),
+			'2027-01-01T00:00:00.000Z',
+			now,
+		)
+		.run()
+	const proposal = parseCredentialApprovalQuery(
+		new URL(
+			buildWebhookApprovalUrl({
+				baseUrl,
+				orgSlug: 'acme-clients',
+				packageKodyId: 'digest',
+				webhookName: 'incoming',
+				endpointId: sibling,
+			})!,
+		).searchParams,
+	)
+	const view = async () =>
+		(await resolveCredentialApproval(await scope(), proposal)).view
+	const readMappings = async () =>
+		(
+			await t.db
+				.prepare(
+					`SELECT e.instance_id AS endpoint, e.state, m.need_key AS key, m.credential_ids_json AS ids
+		 FROM credential_mappings m JOIN enablements e ON e.id = m.enablement_id ORDER BY endpoint, key`,
+				)
+				.all()
+		).results
+	const active = await readMappings()
+	expect(
+		(await buildPackageCredentialsView(await scope())).triggers,
+	).toContainEqual(
+		expect.objectContaining({
+			pendingWebhooks: [
+				expect.objectContaining({
+					endpointId: sibling,
+					instanceLabel: 'Second URL',
+					mappings: expect.arrayContaining([
+						expect.objectContaining({ needKey: 'mail', override: null }),
+						expect.objectContaining({ needKey: 'chat', override: null }),
+					]),
+				}),
+			],
+		}),
+	)
+	const siblingSigning = await t.storeKey('sibling-signing', 'resend')
+	const siblingProof = await t.storeKey('sibling-proof', 'slack')
+	await t.grantUse(siblingSigning, 'ann')
+	await t.grantUse(siblingProof, 'ann')
+	await save(sibling, 'mail', siblingSigning)
+	const presence = () =>
+		getWebhookEnablementPresence({
+			db: t.db,
+			orgId: t.acmeId,
+			endpointId: sibling,
+		})
+	expect(await presence()).toBe('off')
+	expect((await view()).canApprove).toBe(false)
+	await save(sibling, 'chat', siblingProof)
+	const staged = [
+		{
+			endpoint: sibling,
+			state: 'off',
+			key: 'chat',
+			ids: JSON.stringify([siblingProof]),
+		},
+		{
+			endpoint: sibling,
+			state: 'off',
+			key: 'mail',
+			ids: JSON.stringify([siblingSigning]),
+		},
+	]
+	expect(await readMappings()).toEqual([...active, ...staged])
+	expect(await presence()).toBe('off')
+	const { handleWebhookIngressRequest } =
+		await import('#worker/webhooks/http.ts')
+	const env = {
+		...t.env,
+		RUN_LOG: {
+			idFromName: (name: string) => name,
+			get: () => ({ startRun: vi.fn(async () => {}) }),
+		} as unknown as Env['RUN_LOG'],
+		WEBHOOK_DISPATCH_QUEUE: {
+			send: vi.fn(async () => {}),
+		} as unknown as Env['WEBHOOK_DISPATCH_QUEUE'],
+	}
+	const body = '{}'
+	const signature = await computeWebhookHmacSignature({
+		algorithm: 'hmac-sha256',
+		secret: 'v',
+		body: new TextEncoder().encode(body).buffer,
+		encoding: 'hex',
+	})
+	const deliver = () =>
+		handleWebhookIngressRequest(
+			new Request(
+				`${baseUrl}/@acme-clients/webhooks/digest/incoming/${urlSecret}`,
+				{
+					method: 'POST',
+					headers: {
+						'content-type': 'application/json',
+						'x-signature': signature,
+					},
+					body,
+				},
+			),
+			env,
+		)
+	expect((await deliver()).status).toBe(404)
+	const ready = await view()
+	expect(ready.canApprove).toBe(true)
+	expect(
+		(
+			await approveCredentialProposal({
+				scope: await scope(),
+				proposal,
+				fingerprint: ready.fingerprint,
+			})
+		).status,
+	).toBe('approved')
+	expect(await readMappings()).toEqual([
+		...active,
+		...staged.map((row) => ({ ...row, state: 'on' })),
+	])
+	expect(await presence()).toBe('live')
+	expect((await deliver()).status).toBe(202)
 })
 
 function writeSigningMapping(

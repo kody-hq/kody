@@ -19,7 +19,7 @@ import {
 	MappingWriteRefused,
 	resolveMappingChanges,
 	resolveTriggerEnables,
-	webhookApprovalErrors,
+	checkWebhookApproval,
 	writeMappingChanges,
 	type ResolvedMappingChange,
 	type ResolvedTriggerEnable,
@@ -44,6 +44,9 @@ function fingerprintOf(
 	proposal: ParsedCredentialProposal,
 	resolved: ReadonlyArray<ResolvedMappingChange>,
 	enable: ReadonlyArray<ResolvedTriggerEnable>,
+	webhookMappings: Awaited<
+		ReturnType<typeof checkWebhookApproval>
+	>['checkedMappings'],
 ) {
 	return sha256Hex(
 		JSON.stringify({
@@ -52,6 +55,7 @@ function fingerprintOf(
 			reason: proposal.reason,
 			errors: proposal.errors,
 			sender: proposal.sender,
+			webhookMappings,
 			// Stored ids (usable or not) catch any edit since review; names
 			// and scopes catch a rename of a credential picked by id.
 			changes: resolved.map((change) => [
@@ -77,6 +81,9 @@ export type ResolvedCredentialApproval = {
 	view: CredentialApprovalView
 	resolved: Array<ResolvedMappingChange>
 	enable: Array<ResolvedTriggerEnable>
+	webhookMappings: Awaited<
+		ReturnType<typeof checkWebhookApproval>
+	>['checkedMappings']
 }
 
 /** Resolves a proposal for the scope's viewer. Never writes. */
@@ -88,12 +95,11 @@ export async function resolveCredentialApproval(
 		scope,
 		proposal.changes,
 		proposal.sender,
+		true,
 	)
 	const enable = resolveTriggerEnables(scope, proposal.enable, proposal.sender)
-	const errors = [
-		...proposal.errors,
-		...(await webhookApprovalErrors(scope, resolved, enable)),
-	]
+	const webhook = await checkWebhookApproval(scope, resolved, enable)
+	const errors = [...proposal.errors, ...webhook.errors]
 	const emailWithoutSender = emailTopicsTurningOn(resolved, enable)
 	if (emailWithoutSender.length > 0 && !proposal.sender) {
 		const listed = emailWithoutSender.map((topic) => `"${topic}"`).join(' and ')
@@ -116,7 +122,13 @@ export async function resolveCredentialApproval(
 				resolved.length + enable.length > 0 &&
 				resolved.every((change) => change.error === null) &&
 				enable.every((entry) => entry.error === null),
-			fingerprint: await fingerprintOf(scope, proposal, resolved, enable),
+			fingerprint: await fingerprintOf(
+				scope,
+				proposal,
+				resolved,
+				enable,
+				webhook.checkedMappings,
+			),
 			changes: resolved.map((change) => ({
 				target: change.target,
 				needKey: change.needKey,
@@ -135,6 +147,7 @@ export async function resolveCredentialApproval(
 			sender: proposal.sender,
 			errors,
 		},
+		webhookMappings: webhook.checkedMappings,
 	}
 }
 
@@ -218,6 +231,7 @@ export async function approveCredentialProposal(input: {
 			enable: current.enable,
 			sender: proposal.sender,
 			requireUnchanged: true,
+			webhookMappings: current.webhookMappings,
 			also: approval ? [approval] : [],
 		})
 	} catch (error) {

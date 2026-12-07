@@ -585,7 +585,10 @@ named by `verification.secretName`. For example:
 ```
 
 Declare `sentryWebhookSecret` in `kody.credentials` as a `kind: "secret"` need,
-then select the credential ID in Approve or set the org default. The webhook's
+then choose the Key in the package's **Credentials > Triggers** or set the org
+default. A newly minted sibling URL has its own Triggers editor. Save its
+verification and challenge picks there, then approve that URL separately. Saving
+those picks does not turn it on or change the other URLs. The webhook's
 enablement mapping wins over that default. Verification and subscription
 challenge proofs require a usable mapping. Missing mappings, explicit **None**,
 and unusable mappings all fail closed.

@@ -66,8 +66,12 @@ Remint or rotate never changes who an existing enablement runs as.
 **`verification.secretName`** is optional. Omit it for GitHub-style hooks: mint
 stores package-owned HMAC on the URL record (not in account secrets, no host
 Allow). Set it only for provider-issued secrets (Sentry, Stripe) as a
-`kody.credentials` need with `kind: "secret"`, then pick the Key at Approve or
-set an org default (the need is inferred if it is not declared). The endpoint
+`kody.credentials` need with `kind: "secret"`, then pick the Key in the
+package's **Credentials > Triggers** or set an org default (the need is inferred
+if it is not declared). For another URL under the same webhook, use **Mint
+another URL** in Settings, then pick the verification and challenge Keys on that
+URL's card in Triggers. Those saves leave the new URL off and do not change
+other URLs. Click **Approve this URL** when the picks are ready. The endpoint
 mapping beats the org default. An absent mapping, explicit **None**, or an
 unusable mapping rejects verification with a 401 and records
 `verification_secret_unmapped:<key>` in delivery history. Verification tries the

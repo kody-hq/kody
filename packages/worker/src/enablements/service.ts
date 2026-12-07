@@ -544,6 +544,7 @@ export async function planTriggerEnablementForCaller(input: {
 	createInstance?: boolean
 	/** Webhook only: minted endpoint id to target. Required when several live URLs share the name. */
 	endpointId?: string | null
+	pendingWebhookEnablementId?: string
 }): Promise<TriggerEnablementPlan> {
 	const actor = requireActor(input.request)
 	const { savedPackage } = input
@@ -702,6 +703,7 @@ export async function planTriggerEnablementForCaller(input: {
 			senderValue: storedSender?.value ?? null,
 		},
 		now: input.now ?? new Date().toISOString(),
+		pendingId: input.pendingWebhookEnablementId,
 	})
 	return {
 		enablement: null,
