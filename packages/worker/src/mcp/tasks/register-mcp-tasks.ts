@@ -63,6 +63,7 @@ export async function registerMcpTasks(input: {
 	server: McpServer
 	env: Env
 	request: Request
+	ctx: ExecutionContext
 	parsedBody: unknown
 	principal?: McpTaskPrincipal
 }): Promise<StartExecuteTask | undefined> {
@@ -170,7 +171,12 @@ export async function registerMcpTasks(input: {
 			const cancelled = await runOnD1Primary(() =>
 				cancelMcpWorkflowTask(db, owner, taskId),
 			)
-			if (cancelled) await cancelMcpTaskWorkflow(input.env, cancelled)
+			if (cancelled)
+				input.ctx.waitUntil(
+					cancelMcpTaskWorkflow(input.env, cancelled).catch((error: unknown) =>
+						reportHandledError('mcp-task-cancel-cleanup', error),
+					),
+				)
 			else
 				await runOnD1Primary(() => acknowledgeMcpTaskCancel(db, owner, taskId))
 			recordTasksEvent(input.env, 'cancel-acknowledged')
@@ -202,9 +208,9 @@ function recordTasksEvent(
 ) {
 	try {
 		env.MCP_PROTOCOL_EVENTS?.writeDataPoint({
-			indexes: ['modern'],
+			indexes: ['tasks'],
 			blobs: [
-				'modern',
+				'tasks',
 				'extension:tasks',
 				mcpTasksSpecPin,
 				'',

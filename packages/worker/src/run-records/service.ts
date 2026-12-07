@@ -772,6 +772,7 @@ export async function finishRunRecord(input: {
 	 * subscribers, e.g. a durable workflow step attempt the engine retries.
 	 */
 	skipErrorSubscriptions?: boolean
+	onlyIfRunning?: boolean
 }): Promise<boolean> {
 	const handle = input.handle
 	if (!handle) return false
@@ -822,6 +823,7 @@ export async function finishRunRecord(input: {
 					}).finishRun({
 						run,
 						logs: normalizeLogs(input.logs),
+						...(input.onlyIfRunning && { onlyIfRunning: true }),
 					}),
 			)
 			// Scheduled late finishes may be fenced (`wrote: false`); do not

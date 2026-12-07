@@ -24,7 +24,10 @@ import {
 import { NonRetryableError } from 'cloudflare:workflows'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
-import { backgroundExecutorTimeoutMs } from '#mcp/executor-budgets.ts'
+import {
+	backgroundExecutorTimeoutMs,
+	mcpTaskWorkflowTimeoutSeconds,
+} from '#mcp/executor-budgets.ts'
 import {
 	dispatchMcpTaskWorkflow,
 	type McpTaskWorkflowPayload,
@@ -2268,12 +2271,12 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 		step: WorkflowStep,
 	) {
 		if (event.payload.sourceType === 'mcp-task') {
-			const { taskId } = event.payload
+			const { taskId, runRecord } = event.payload
 			return await step.do(
 				'execute MCP task once',
 				{
 					retries: { limit: 0, delay: '1 second' },
-					timeout: '6 minutes',
+					timeout: `${mcpTaskWorkflowTimeoutSeconds} seconds`,
 				},
 				async () => {
 					await dispatchMcpTaskWorkflow(
@@ -2300,6 +2303,7 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 								)
 							return output
 						},
+						runRecord,
 					)
 					return { ok: true }
 				},

@@ -73,6 +73,7 @@ export async function handleStatelessMcpRequest(input: {
 			const startExecuteTask = await registerMcpTasks({
 				server,
 				env,
+				ctx,
 				request,
 				parsedBody: input.parsedBody,
 				...(input.taskPrincipal && { principal: input.taskPrincipal }),

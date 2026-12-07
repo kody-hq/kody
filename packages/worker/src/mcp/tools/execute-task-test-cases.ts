@@ -18,6 +18,7 @@ export function testExecuteTasks({
 	>
 	mockModule: {
 		beginRunRecord: ReturnType<typeof vi.fn>
+		ensureRunRecordStarted: ReturnType<typeof vi.fn>
 		runModuleWithRegistry: ReturnType<typeof vi.fn>
 	}
 	transportFollowHandle: (id: string, key: string) => object
@@ -43,7 +44,14 @@ export function testExecuteTasks({
 				return { result: undefined, logs: [] }
 			},
 		)
+		mockModule.ensureRunRecordStarted.mockResolvedValueOnce(true)
 		const follow = await handler({ code: okCode, conversationId: 'conv-task' })
+		expect(mockModule.ensureRunRecordStarted).toHaveBeenCalledWith(
+			expect.objectContaining({ staleAfter: expect.any(String) }),
+		)
+		expect(mockModule.ensureRunRecordStarted).toHaveBeenCalledBefore(
+			startExecuteTask,
+		)
 		expect(follow.structuredContent).toMatchObject({
 			runId: 'run-task',
 			inProgress: true,

@@ -5,11 +5,14 @@ import {
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
+import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
+import { revokeOAuthGrant } from '#worker/oauth-grants.ts'
 import { cancelMcpWorkflowTask } from './store.ts'
 import {
 	cancelMcpTaskWorkflow,
+	cancelMcpTaskWorkflowsForAccountDeletion,
 	dispatchMcpTaskWorkflow,
 	startMcpExecuteTask,
 	sweepExpiredMcpTaskWorkflows,
@@ -20,6 +23,7 @@ const gate = vi.hoisted(() => ({
 	order: [] as Array<string>,
 	active: new Set<string>(),
 	role: 'member' as string | null,
+	finishRun: vi.fn(async (_input: unknown) => true),
 	refuse: false,
 }))
 vi.mock('#worker/entitlements/service.ts', () => ({
@@ -29,6 +33,7 @@ vi.mock('#worker/entitlements/service.ts', () => ({
 	},
 }))
 vi.mock('#worker/run-records/service.ts', () => ({
+	finishRunRecord: gate.finishRun,
 	reserveMcpTaskWorkflowSlot: async ({ id }: { id: string }) => {
 		gate.order.push('reserve')
 		const countBeforeReservation = gate.active.size
@@ -71,9 +76,22 @@ const wasm = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]).buffer
 const data = new Uint8Array([0, 255, 16]).buffer
 
 function fixture(sqlite: DatabaseSync) {
+	sqlite.exec(`
+		CREATE TABLE users (stable_user_id TEXT, deleted_at TEXT, deleting_at TEXT);
+		INSERT INTO users VALUES ('person', NULL, NULL);
+	`)
 	sqlite.exec(
 		readFileSync(
 			new URL('../../../migrations/0381-mcp-tasks.sql', import.meta.url),
+			'utf8',
+		),
+	)
+	sqlite.exec(
+		readFileSync(
+			new URL(
+				'../../../migrations/0382-mcp-task-dispatch-token.sql',
+				import.meta.url,
+			),
 			'utf8',
 		),
 	)
@@ -81,6 +99,7 @@ function fixture(sqlite: DatabaseSync) {
 	gate.active.clear()
 	gate.role = 'member'
 	gate.refuse = false
+	gate.finishRun.mockClear()
 	let grantLive = true
 	const rows = () => sqlite.prepare('SELECT * FROM mcp_tasks').all()
 	const created = vi.fn(async () => {
@@ -88,6 +107,7 @@ function fixture(sqlite: DatabaseSync) {
 		expect(rows().length).toBeGreaterThan(0)
 	})
 	const terminated = vi.fn(async () => {})
+	const status = vi.fn(async () => ({ status: 'running' }))
 	const objects = new Map<
 		string,
 		{ text: () => Promise<string>; customMetadata: { digest: string } }
@@ -97,7 +117,7 @@ function fixture(sqlite: DatabaseSync) {
 		OAUTH_KV: { get: async () => (grantLive ? '{}' : null) },
 		DYNAMIC_CALLABLE_WORKFLOWS: {
 			create: created,
-			get: async () => ({ terminate: terminated }),
+			get: async () => ({ terminate: terminated, status }),
 		},
 		SECRET_STORE_KEY: 'test-secret-store-key-32-chars-minimum',
 		REPO_SESSION_BLOBS: {
@@ -257,10 +277,61 @@ test.each(['grant', 'membership'] as const)(
 			`mcp-task-${row.task_id}`,
 			row.task_id,
 			run,
+			f.input.invocation.runRecord,
 		)
 		expect(run).not.toHaveBeenCalled()
 		expect(f.rows()[0]?.['terminal_error']).toBeTruthy()
+		expect(gate.finishRun).toHaveBeenCalledWith(
+			expect.objectContaining({
+				handle: f.input.invocation.runRecord,
+				status: 'error',
+				onlyIfRunning: true,
+			}),
+		)
 		expect(gate.active.size).toBe(0)
+	},
+)
+
+test.each([
+	['activation read', 'SELECT activated_at', false],
+	['dispatch fence', 'UPDATE mcp_tasks SET dispatched_at', false],
+	['dispatch fence response', 'UPDATE mcp_tasks SET dispatched_at', true],
+] as const)(
+	'finalizes and releases a task when the %s fails',
+	async (_name, queryPrefix, commitBeforeThrow) => {
+		using sqlite = new DatabaseSync(':memory:')
+		const f = fixture(sqlite)
+		const { task_id: id } = await startMcpExecuteTask(f.env, principal, f.input)
+		const db = f.env.APP_DB
+		const prepare = db.prepare.bind(db)
+		const run = vi.fn(async () => terminal)
+		const statementSpy = vi.spyOn(db, 'prepare').mockImplementation((query) => {
+			const statement = prepare(query)
+			if (!query.startsWith(queryPrefix)) return statement
+			const bind = statement.bind.bind(statement)
+			vi.spyOn(statement, 'bind').mockImplementation((...args) => {
+				const bound = bind(...args)
+				const first = bound.first.bind(bound)
+				vi.spyOn(bound, 'first').mockImplementation(async () => {
+					if (commitBeforeThrow) await first()
+					throw new Error('task dispatch database failed')
+				})
+				return bound
+			})
+			return statement
+		})
+		try {
+			await dispatchMcpTaskWorkflow(f.env, `mcp-task-${id}`, id, run)
+		} finally {
+			statementSpy.mockRestore()
+		}
+		expect(run).not.toHaveBeenCalled()
+		expect(f.rows()[0]?.['terminal_error']).toBe(
+			'The execute task could not be dispatched.',
+		)
+		expect(gate.active.size).toBe(0)
+		await dispatchMcpTaskWorkflow(f.env, `mcp-task-${id}`, id, run)
+		expect(run).not.toHaveBeenCalled()
 	},
 )
 
@@ -287,19 +358,109 @@ test('cancellation and mid-run expiry win against late results and release slots
 	expect(f.rows()[0]?.['terminal_result']).toBeNull()
 	expect(gate.active.size).toBe(0)
 	const expiring = await startMcpExecuteTask(f.env, principal, f.input)
+	const swept: Array<number> = []
 	await dispatchMcpTaskWorkflow(
 		f.env,
 		`mcp-task-${expiring.task_id}`,
 		expiring.task_id,
 		async () => {
 			const now = new Date(Math.max(expiring.expires_at, cancelled.expires_at))
-			expect(await sweepExpiredMcpTaskWorkflows(f.env, now, 10)).toBe(2)
-			expect(await sweepExpiredMcpTaskWorkflows(f.env, now, 10)).toBe(0)
+			swept.push(await sweepExpiredMcpTaskWorkflows(f.env, now, 10))
+			swept.push(await sweepExpiredMcpTaskWorkflows(f.env, now, 10))
 			return terminal
 		},
 	)
+	expect(swept).toEqual([2, 0])
 	expect(f.rows()).toHaveLength(0)
 	expect(f.objects.size).toBe(0)
-	expect(f.terminated).toHaveBeenCalledTimes(2)
+	expect(f.terminated).toHaveBeenCalledTimes(3)
 	expect(gate.active.size).toBe(0)
+})
+
+test.each(['completion', 'repeat cancel'] as const)(
+	'holds the slot after a termination failure until %s',
+	async (outcome) => {
+		using sqlite = new DatabaseSync(':memory:')
+		const f = fixture(sqlite)
+		const { task_id: taskId } = await startMcpExecuteTask(
+			f.env,
+			principal,
+			f.input,
+		)
+		f.terminated.mockRejectedValueOnce(new Error('termination unavailable'))
+		const started = Promise.withResolvers<void>()
+		const finished = Promise.withResolvers<CallToolResult>()
+		const dispatch = dispatchMcpTaskWorkflow(
+			f.env,
+			`mcp-task-${taskId}`,
+			taskId,
+			() => {
+				started.resolve()
+				return finished.promise
+			},
+		)
+		await started.promise
+		const first = await cancelMcpWorkflowTask(f.env.APP_DB, principal, taskId)
+		expect(first?.cancelled_at).toBeTruthy()
+		await cancelMcpTaskWorkflow(f.env, first!)
+		expect(gate.active.size).toBe(1)
+		if (outcome === 'repeat cancel') {
+			const repeated = await cancelMcpWorkflowTask(
+				f.env.APP_DB,
+				principal,
+				taskId,
+			)
+			expect(repeated?.cancelled_at).toBe(first?.cancelled_at)
+			await cancelMcpTaskWorkflow(f.env, repeated!)
+			expect(gate.active.size).toBe(0)
+			expect(f.terminated).toHaveBeenCalledTimes(2)
+		}
+		finished.resolve(terminal)
+		await dispatch
+		expect(gate.active.size).toBe(0)
+		expect(f.rows()[0]?.['terminal_result']).toBeNull()
+	},
+)
+
+test('account deletion fences new tasks and does not release a still-running task slot', async () => {
+	using sqlite = new DatabaseSync(':memory:')
+	const f = fixture(sqlite)
+	const task = await startMcpExecuteTask(f.env, principal, f.input)
+	const person = ownerIdFromStored(principal.userId)
+	sqlite.exec("UPDATE users SET deleting_at = 'now'")
+	await expect(startMcpExecuteTask(f.env, principal, f.input)).rejects.toThrow(
+		'The issuing MCP grant is no longer available.',
+	)
+	expect(f.rows()).toHaveLength(1)
+	f.terminated.mockRejectedValueOnce(new Error('termination unavailable'))
+	await expect(
+		cancelMcpTaskWorkflowsForAccountDeletion(f.env, person),
+	).rejects.toThrow('termination unavailable')
+	expect(f.rows()[0]?.['cancelled_at']).toBeTruthy()
+	expect(gate.active.has(`mcp-task-${task.task_id}`)).toBe(true)
+	await cancelMcpTaskWorkflowsForAccountDeletion(f.env, person)
+	expect(gate.active.size).toBe(0)
+})
+
+test('OAuth revocation persists the Tasks fence before removing the provider grant', async () => {
+	using sqlite = new DatabaseSync(':memory:')
+	const f = fixture(sqlite)
+	const revokeGrant = vi.fn(async () => {
+		expect(
+			sqlite.prepare('SELECT grant_id FROM mcp_tasks_revoked_grants').get(),
+		).toEqual({ grant_id: principal.grantId })
+		throw new Error('provider unavailable')
+	})
+	const helpers = { revokeGrant, listUserGrants: async () => ({ items: [] }) }
+	await expect(
+		revokeOAuthGrant(
+			helpers,
+			principal.grantId,
+			principal.userId,
+			f.env.APP_DB,
+		),
+	).rejects.toThrow('provider unavailable')
+	await expect(startMcpExecuteTask(f.env, principal, f.input)).rejects.toThrow(
+		'The issuing MCP grant is no longer available.',
+	)
 })

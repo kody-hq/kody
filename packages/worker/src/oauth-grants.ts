@@ -89,13 +89,10 @@ export async function revokeOAuthGrant(
 	userId: string,
 	db?: D1Database,
 ) {
-	try {
-		const result = await helpers.revokeGrant(grantId, userId)
-		await forgetRefreshFamilyGrant(userId, grantId)
-		return result
-	} finally {
-		if (db) await invalidateMcpTasksForGrant(db, userId, grantId)
-	}
+	if (db) await invalidateMcpTasksForGrant(db, userId, grantId)
+	const result = await helpers.revokeGrant(grantId, userId)
+	await forgetRefreshFamilyGrant(userId, grantId)
+	return result
 }
 
 /**

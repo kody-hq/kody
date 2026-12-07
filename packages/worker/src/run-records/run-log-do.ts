@@ -3544,8 +3544,12 @@ class RunLogBase extends DurableObject<Env> {
 	async finishRun(input: {
 		run: RunLogRowInput
 		logs: Array<RunLogEntryInput>
+		onlyIfRunning?: boolean
 	}): Promise<{ ok: true; wrote: boolean }> {
 		const previous = this.getRunStatusAndStartedAt(input.run.id)
+		if (input.onlyIfRunning && previous?.status !== 'running') {
+			return { ok: true, wrote: false }
+		}
 		const run = previous
 			? this.withRecordedExternalWrites(input.run)
 			: input.run
@@ -6028,6 +6032,7 @@ export type RunLogRpc = DurableObjectPitrRpc & {
 	finishRun: (input: {
 		run: RunLogRowInput
 		logs: Array<RunLogEntryInput>
+		onlyIfRunning?: boolean
 	}) => Promise<{ ok: true; wrote: boolean }>
 	listRuns: (input: ListRunsInput) => Promise<RunRecordPage>
 	countRetainedPackageVersionRuns: (input: {

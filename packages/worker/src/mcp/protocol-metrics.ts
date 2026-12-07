@@ -22,6 +22,7 @@
  * SELECT blob1 AS lane, blob4 AS client_name, SUM(_sample_interval) AS requests
  * FROM kody_mcp_protocol_events
  * WHERE timestamp > NOW() - INTERVAL '30' DAY
+ *   AND blob1 IN ('legacy', 'modern')
  * GROUP BY lane, client_name
  * ORDER BY requests DESC
  * ```

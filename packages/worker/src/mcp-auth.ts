@@ -558,12 +558,18 @@ export async function handleMcpRequest({
 	// the same way browser cookies die — hosts then refresh, the revoked grant
 	// fails, and they start a new OAuth flow.
 	let tokenCreatedAtMs = tokenSummary.createdAt * 1000
-	let taskGrantId = providerAuth ? null : tokenSummary.grantId
+	let taskGrantId =
+		!providerAuth && tokenSummary.userId === mcpUser.userId
+			? tokenSummary.grantId
+			: null
 	if (providerTokenPromise) {
 		const unwrapped = unsettle(await providerTokenPromise)
 		if (unwrapped) {
 			tokenCreatedAtMs = unwrapped.createdAt * 1000
-			if (unwrapped.grant.clientId === providerAuth?.clientId) {
+			if (
+				unwrapped.grant.clientId === providerAuth?.clientId &&
+				unwrapped.userId === mcpUser.userId
+			) {
 				taskGrantId = unwrapped.grantId
 			}
 		}

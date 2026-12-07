@@ -1548,6 +1548,9 @@ export async function runBundledModuleWithRegistry(
 			error: input.error,
 			result: input.result,
 			waitUntil,
+			onlyIfRunning: Boolean(
+				options?.taskModule && 'prepared' in options.taskModule,
+			),
 		})
 		runRecordFinished = true
 	}

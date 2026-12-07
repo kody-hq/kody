@@ -2,7 +2,10 @@ import {
 	type PreparedExecuteTaskModule,
 	runModuleWithRegistry,
 } from '#mcp/run-kody-registry.ts'
-import { backgroundExecutorTimeoutMs } from '#mcp/executor-budgets.ts'
+import {
+	backgroundExecutorTimeoutMs,
+	mcpTaskWorkflowTimeoutSeconds,
+} from '#mcp/executor-budgets.ts'
 import { callerOrgSessionAnalyticsEnabled } from '#worker/session-analytics/consent.ts'
 import {
 	importedPackageNames,
@@ -625,6 +628,7 @@ async function runExecuteToolCallUnobserved(input: {
 					handle: claimedHandle,
 					status: 'error',
 					error: cause,
+					onlyIfRunning: true,
 				})
 				throw cause
 			}
@@ -1116,6 +1120,18 @@ async function runExecuteToolCallUnobserved(input: {
 			if (settled.kind === 'rejected') throw settled.error
 			if (settled.value.error) throw new Error(settled.value.error)
 			if (prepared.artifact && prepared.attribution) {
+				const staleAfter = new Date(
+					Date.now() + (mcpTaskWorkflowTimeoutSeconds + 60) * 1000,
+				).toISOString()
+				if (
+					!(await ensureRunRecordStarted({
+						env,
+						handle: claimedRunHandle,
+						staleAfter,
+					}))
+				) {
+					throw new Error('Unable to persist the execute run before dispatch.')
+				}
 				await startExecuteTask({
 					invocation: {
 						callerContext,

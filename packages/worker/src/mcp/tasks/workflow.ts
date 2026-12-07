@@ -1,4 +1,7 @@
-import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import {
+	ownerIdFromStored,
+	type OwnerId,
+} from '@kody-internal/shared/owner-person-ids.ts'
 import { canonicalJsonStringify } from '@kody-internal/shared/canonical-json.ts'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import type {
@@ -16,7 +19,9 @@ import { assertWithinEntitlement } from '#worker/entitlements/service.ts'
 import { oauthGrantExists } from '#worker/oauth-grants.ts'
 import { loadLiveOrgBindingForOrg } from '#worker/orgs/repo.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import { terminalWorkflowStatusValues } from '#worker/package-runtime/workflow-statuses.ts'
 import {
+	finishRunRecord,
 	releaseMcpTaskWorkflowSlot,
 	reserveMcpTaskWorkflowSlot,
 } from '#worker/run-records/service.ts'
@@ -29,11 +34,13 @@ import {
 import {
 	activateMcpWorkflowTask,
 	createMcpWorkflowTask,
+	failMcpTaskBeforeDispatch,
 	fenceMcpTaskDispatch,
 	finalizeMcpTask,
 	isMcpTaskGrantRevoked,
 	mcpTaskTtlMs,
 	newMcpTaskId,
+	readCancelledUndispatchedMcpTask,
 	readMcpWorkflowActivation,
 	type McpTaskPrincipal,
 	type McpWorkflowTaskRow,
@@ -42,6 +49,7 @@ import {
 export type McpTaskWorkflowPayload = {
 	sourceType: 'mcp-task'
 	taskId: string
+	runRecord?: RunRecordHandle
 }
 
 type TaskInvocation = {
@@ -162,6 +170,7 @@ export async function startMcpExecuteTask(
 			params: {
 				sourceType: 'mcp-task',
 				taskId,
+				runRecord: input.invocation.runRecord,
 			} satisfies McpTaskWorkflowPayload,
 		})
 		const activated = await runOnD1Primary(() =>
@@ -203,18 +212,61 @@ async function releaseTaskSlot(env: CleanupEnv, row: McpWorkflowTaskRow) {
 	})
 }
 
+async function stopTaskWorkflow(env: CleanupEnv, taskId: string) {
+	let instance: WorkflowInstance
+	try {
+		instance = await env.DYNAMIC_CALLABLE_WORKFLOWS.get(workflowId(taskId))
+	} catch (error) {
+		if (
+			error instanceof Error &&
+			(/does not exist|not found|not_found|404/i.test(error.message) ||
+				('code' in error && error.code === 404))
+		)
+			return
+		throw error
+	}
+	try {
+		await instance.terminate()
+	} catch (error) {
+		const status = await instance.status().catch((statusError: unknown) => {
+			reportHandledError('mcp-task-workflow-status', statusError)
+			return null
+		})
+		if (!terminalWorkflowStatusValues.some((value) => value === status?.status))
+			throw error
+	}
+}
+
 export async function cancelMcpTaskWorkflow(
 	env: CleanupEnv,
 	row: McpWorkflowTaskRow,
 ) {
 	try {
-		const instance = await env.DYNAMIC_CALLABLE_WORKFLOWS.get(
-			workflowId(row.task_id),
-		)
-		await instance.terminate()
+		await stopTaskWorkflow(env, row.task_id)
 	} catch (error) {
 		reportHandledError('mcp-task-workflow-terminate', error)
-	} finally {
+		return
+	}
+	await releaseTaskSlot(env, row)
+}
+
+export async function cancelMcpTaskWorkflowsForAccountDeletion(
+	env: CleanupEnv,
+	userId: OwnerId,
+) {
+	const tasks = await runOnD1Primary(() =>
+		env.APP_DB.prepare(
+			`UPDATE mcp_tasks
+			 SET cancelled_at = COALESCE(cancelled_at, ?)
+			 WHERE (user_id = ? OR workflow_owner_id = ?) AND worker_day_id IS NOT NULL
+			   AND terminal_result IS NULL AND terminal_error IS NULL
+			 RETURNING *`,
+		)
+			.bind(Date.now(), userId, userId)
+			.all<McpWorkflowTaskRow>(),
+	)
+	for (const row of tasks.results) {
+		await stopTaskWorkflow(env, row.task_id)
 		await releaseTaskSlot(env, row)
 	}
 }
@@ -239,8 +291,11 @@ export async function sweepExpiredMcpTaskWorkflows(
 				.bind(now.getTime(), now.getTime(), row.task_id, now.getTime())
 				.run(),
 		)
-		if (stopped.meta.changes) await cancelMcpTaskWorkflow(env, row)
-		else await releaseTaskSlot(env, row)
+		if (stopped.meta.changes || row.cancelled_at !== null)
+			await stopTaskWorkflow(env, row.task_id).catch((error: unknown) =>
+				reportHandledError('mcp-task-workflow-terminate', error),
+			)
+		await releaseTaskSlot(env, row)
 		await discardMcpWorkflowTask(env, row)
 	}
 	return expired.results.length
@@ -254,32 +309,44 @@ export async function dispatchMcpTaskWorkflow(
 		input: TaskInvocation,
 		module: PreparedExecuteTaskModule,
 	) => Promise<CallToolResult>,
+	runRecord?: RunRecordHandle,
 ) {
 	if (instanceId !== workflowId(taskId) || !/^[0-9a-f]{32}$/.test(taskId)) {
 		throw new Error('Invalid MCP task workflow.')
 	}
-	const activationDeadline = Date.now() + 20_000
-	while (true) {
-		const activation = await runOnD1Primary(() =>
-			readMcpWorkflowActivation(env.APP_DB, taskId),
-		)
-		if (!activation) return
-		if (activation.activated_at !== null) break
-		if (Date.now() >= activationDeadline) return
-		await scheduler.wait(500)
-	}
-	const row = await runOnD1Primary(() =>
-		fenceMcpTaskDispatch(env.APP_DB, taskId),
-	)
-	if (!row) return
+	const dispatchToken = crypto.randomUUID()
+	let row: McpWorkflowTaskRow | null = null
+	const readCancelledBeforeDispatch = () =>
+		runOnD1Primary(() => readCancelledUndispatchedMcpTask(env.APP_DB, taskId))
 	try {
+		const activationDeadline = Date.now() + 20_000
+		while (true) {
+			const activation = await runOnD1Primary(() =>
+				readMcpWorkflowActivation(env.APP_DB, taskId),
+			)
+			if (!activation) {
+				row = await readCancelledBeforeDispatch()
+				return
+			}
+			if (activation.activated_at !== null) break
+			if (Date.now() >= activationDeadline) return
+			await scheduler.wait(500)
+		}
+		row = await runOnD1Primary(() =>
+			fenceMcpTaskDispatch(env.APP_DB, taskId, dispatchToken),
+		)
+		if (!row) {
+			row = await readCancelledBeforeDispatch()
+			return
+		}
+		const task = row
 		const [grant, binding, revoked] = await Promise.all([
-			oauthGrantExists(env, row.user_id, row.grant_id),
+			oauthGrantExists(env, task.user_id, task.grant_id),
 			runOnD1Primary(() =>
-				loadLiveOrgBindingForOrg(env.APP_DB, row.user_id, row.org_id),
+				loadLiveOrgBindingForOrg(env.APP_DB, task.user_id, task.org_id),
 			),
 			runOnD1Primary(() =>
-				isMcpTaskGrantRevoked(env.APP_DB, row.user_id, row.grant_id),
+				isMcpTaskGrantRevoked(env.APP_DB, task.user_id, task.grant_id),
 			),
 		])
 		if (!grant || revoked || !binding?.role)
@@ -308,8 +375,20 @@ export async function dispatchMcpTaskWorkflow(
 		await runOnD1Primary(() => finalizeMcpTask(env.APP_DB, taskId, result))
 	} catch (error) {
 		reportHandledError('mcp-task-workflow-dispatch', error)
-		await runOnD1Primary(() => finalizeMcpTask(env.APP_DB, taskId))
+		if (row) await runOnD1Primary(() => finalizeMcpTask(env.APP_DB, taskId))
+		else
+			row = await runOnD1Primary(() =>
+				failMcpTaskBeforeDispatch(env.APP_DB, taskId, dispatchToken),
+			)
+		if (row && runRecord)
+			await finishRunRecord({
+				env,
+				handle: runRecord,
+				status: 'error',
+				error,
+				onlyIfRunning: true,
+			})
 	} finally {
-		await releaseTaskSlot(env, row)
+		if (row) await releaseTaskSlot(env, row)
 	}
 }

@@ -53,6 +53,7 @@ import { repoSessionRpc } from '#worker/repo/repo-session-rpc.ts'
 import { mcpClientHubDurableObjectName } from '#worker/user-scoped-durable-object-name.ts'
 import { packageRealtimeSessionRpc } from '#worker/package-runtime/realtime-session.ts'
 import { clearRunRecords } from '#worker/run-records/service.ts'
+import { cancelMcpTaskWorkflowsForAccountDeletion } from '#mcp/tasks/workflow.ts'
 import { cancelActiveWorkflowRunsForUser } from '#worker/package-runtime/package-workflows.ts'
 import { mcpOAuthRefreshFamilyUserKvPrefixes } from '#worker/oauth-refresh-family.ts'
 import {
@@ -986,6 +987,7 @@ async function cancelActiveWorkflowRuns(input: {
 			env: input.env,
 			userId: input.userId,
 		})
+		await cancelMcpTaskWorkflowsForAccountDeletion(input.env, input.userId)
 		return true
 	} catch (error) {
 		input.warnings.push(

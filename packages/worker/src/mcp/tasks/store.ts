@@ -1,4 +1,5 @@
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
+import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 
 export const mcpTaskTtlMs = 60 * 60 * 1000
 export const mcpTaskPollIntervalMs = 5000
@@ -124,7 +125,7 @@ export async function activateMcpWorkflowTask(db: D1Database, taskId: string) {
 	const now = Date.now()
 	return await db
 		.prepare(
-			'UPDATE mcp_tasks SET activated_at = ? WHERE task_id = ? AND expires_at > ? AND activated_at IS NULL',
+			'UPDATE mcp_tasks SET activated_at = ? WHERE task_id = ? AND expires_at > ? AND activated_at IS NULL AND cancelled_at IS NULL AND terminal_error IS NULL',
 		)
 		.bind(now, taskId, now)
 		.run()
@@ -140,6 +141,19 @@ export async function readMcpWorkflowActivation(
 		)
 		.bind(taskId, Date.now())
 		.first<Pick<McpWorkflowTaskRow, 'activated_at'>>()
+}
+
+export async function readCancelledUndispatchedMcpTask(
+	db: D1Database,
+	taskId: string,
+) {
+	return await db
+		.prepare(
+			`SELECT * FROM mcp_tasks WHERE task_id = ? AND worker_day_id IS NOT NULL
+			  AND cancelled_at IS NOT NULL AND dispatched_at IS NULL`,
+		)
+		.bind(taskId)
+		.first<McpWorkflowTaskRow>()
 }
 
 export async function isMcpTaskGrantRevoked(
@@ -169,6 +183,8 @@ export async function createMcpWorkflowTask(
 			expires_at, workflow_owner_id, worker_day_id
 		) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (
 			SELECT 1 FROM mcp_tasks_revoked_grants WHERE user_id = ? AND grant_id = ? AND expires_at > ?
+		) AND EXISTS (
+			SELECT 1 FROM users WHERE stable_user_id = ? AND deleting_at IS NULL${andLiveDeletedAtSql()}
 		) RETURNING *`,
 		)
 		.bind(
@@ -185,21 +201,50 @@ export async function createMcpWorkflowTask(
 			principal.userId,
 			principal.grantId,
 			input.now,
+			principal.userId,
 		)
 		.first<McpWorkflowTaskRow>()
 }
 
-export async function fenceMcpTaskDispatch(db: D1Database, taskId: string) {
+export async function failMcpTaskBeforeDispatch(
+	db: D1Database,
+	taskId: string,
+	dispatchToken: string,
+) {
 	const now = Date.now()
 	return await db
 		.prepare(
-			`UPDATE mcp_tasks SET dispatched_at = ?
+			`UPDATE mcp_tasks SET terminal_error = ?, updated_at = ?
+		 WHERE task_id = ? AND worker_day_id IS NOT NULL AND expires_at > ?
+		   AND (dispatched_at IS NULL OR dispatch_token = ?) AND cancelled_at IS NULL
+		   AND terminal_result IS NULL AND terminal_error IS NULL
+		 RETURNING *`,
+		)
+		.bind(
+			'The execute task could not be dispatched.',
+			now,
+			taskId,
+			now,
+			dispatchToken,
+		)
+		.first<McpWorkflowTaskRow>()
+}
+
+export async function fenceMcpTaskDispatch(
+	db: D1Database,
+	taskId: string,
+	dispatchToken: string,
+) {
+	const now = Date.now()
+	return await db
+		.prepare(
+			`UPDATE mcp_tasks SET dispatched_at = ?, dispatch_token = ?
 		 WHERE task_id = ? AND worker_day_id IS NOT NULL AND expires_at > ?
 		   AND activated_at IS NOT NULL AND dispatched_at IS NULL AND cancelled_at IS NULL
 		   AND terminal_result IS NULL AND terminal_error IS NULL
 		 RETURNING *`,
 		)
-		.bind(now, taskId, now)
+		.bind(now, dispatchToken, taskId, now)
 		.first<McpWorkflowTaskRow>()
 }
 
@@ -211,8 +256,11 @@ export async function cancelMcpWorkflowTask(
 	const now = Date.now()
 	return await db
 		.prepare(
-			`UPDATE mcp_tasks SET cancelled_at = ?, updated_at = ?, cancel_acknowledged = 1
-		 WHERE ${visibleTask} AND worker_day_id IS NOT NULL AND cancelled_at IS NULL
+			`UPDATE mcp_tasks
+		 SET cancelled_at = COALESCE(cancelled_at, ?),
+		     updated_at = CASE WHEN cancelled_at IS NULL THEN ? ELSE updated_at END,
+		     cancel_acknowledged = 1
+		 WHERE ${visibleTask} AND worker_day_id IS NOT NULL
 		   AND terminal_result IS NULL AND terminal_error IS NULL
 		 RETURNING *`,
 		)

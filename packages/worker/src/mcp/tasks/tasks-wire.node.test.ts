@@ -33,6 +33,7 @@ const results = vi.hoisted(() => ({
 	},
 	calls: 0,
 	finish: async () => {},
+	terminate: async () => {},
 }))
 vi.mock('../assemble-mcp-server-instructions.ts', () => ({
 	assembleMcpServerInstructionsForCaller: async () => undefined,
@@ -48,7 +49,7 @@ vi.mock('#worker/dynamic-worker-evaluation-budget.ts', () => ({
 }))
 vi.mock('./workflow.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof WorkflowModule>()),
-	cancelMcpTaskWorkflow: async () => {},
+	cancelMcpTaskWorkflow: () => results.terminate(),
 	startMcpExecuteTask: async (env: Env, principal: McpTaskPrincipal) => {
 		const { createMcpWorkflowTask, newMcpTaskId } = await import('./store.ts')
 		const row = await createMcpWorkflowTask(env.APP_DB, principal, {
@@ -92,10 +93,10 @@ vi.mock('../register-tools.ts', () => ({
 test('pinned SDK preserves task wire and ordinary execute output validation', async () => {
 	using sqlite = new DatabaseSync(':memory:')
 	sqlite.exec(`
-		CREATE TABLE users (id INTEGER PRIMARY KEY, stable_user_id TEXT, deleted_at TEXT);
+		CREATE TABLE users (id INTEGER PRIMARY KEY, stable_user_id TEXT, deleted_at TEXT, deleting_at TEXT);
 		CREATE TABLE feature_flags (key TEXT PRIMARY KEY, enabled INTEGER);
 		CREATE TABLE feature_flag_user_overrides (flag_key TEXT, user_id INTEGER, enabled INTEGER);
-		INSERT INTO users VALUES (1, 'user', NULL);
+		INSERT INTO users VALUES (1, 'user', NULL, NULL);
 	`)
 	sqlite.exec(
 		readFileSync(
@@ -108,6 +109,7 @@ test('pinned SDK preserves task wire and ordinary execute output validation', as
 	const grants = new Set(['grant:user:grant', 'grant:user:other'])
 	const kv = { get: async (key: string) => (grants.has(key) ? '{}' : null) }
 	const work: Array<Promise<unknown>> = []
+	const points: Array<AnalyticsEngineDataPoint> = []
 	async function rpc(
 		method: string,
 		params: Record<string, unknown> = {},
@@ -142,7 +144,14 @@ test('pinned SDK preserves task wire and ordinary execute output validation', as
 				body: JSON.stringify(body),
 			}),
 			parsedBody: body,
-			env: { APP_DB: db, OAUTH_KV: kv } as unknown as Env,
+			env: {
+				APP_DB: db,
+				OAUTH_KV: kv,
+				MCP_PROTOCOL_EVENTS: {
+					writeDataPoint: (point: AnalyticsEngineDataPoint) =>
+						points.push(point),
+				},
+			} as unknown as Env,
 			ctx: {
 				waitUntil: (promise: Promise<unknown>) => {
 					work.push(promise)
@@ -246,6 +255,9 @@ test('pinned SDK preserves task wire and ordinary execute output validation', as
 	const cancelling = (
 		await rpc('tools/call', { name: 'execute', arguments: { slow: true } })
 	).result
+	const terminate = Promise.withResolvers<void>()
+	const terminateTask = vi.fn(() => terminate.promise)
+	results.terminate = terminateTask
 	expect(
 		(await rpc('tasks/cancel', { taskId: cancelling.taskId })).result,
 	).toMatchObject({
@@ -257,6 +269,20 @@ test('pinned SDK preserves task wire and ordinary execute output validation', as
 		status: 'cancelled',
 		statusMessage: expect.stringContaining('may continue'),
 	})
+	expect(
+		(await rpc('tasks/cancel', { taskId: cancelling.taskId })).result,
+	).toMatchObject({
+		resultType: 'complete',
+	})
+	expect(terminateTask).toHaveBeenCalledTimes(2)
+	terminate.resolve()
+	await Promise.all(work)
+	expect(points).toContainEqual(
+		expect.objectContaining({
+			indexes: ['tasks'],
+			blobs: expect.arrayContaining(['extension:tasks', 'cancel-acknowledged']),
+		}),
+	)
 	sqlite.exec("INSERT INTO feature_flags VALUES ('mcp-tasks', 0)")
 	expect((await rpc('tasks/get', task)).error.code).toBe(-32601)
 	expect((await rpc('tasks/cancel', task)).error.code).toBe(-32601)
