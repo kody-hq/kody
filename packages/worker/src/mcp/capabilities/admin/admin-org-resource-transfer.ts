@@ -54,6 +54,32 @@ export const orgTransferOutputSchema = z.object({
 			to_name: z.string(),
 		}),
 	),
+	package_releases: z
+		.array(
+			z.object({
+				id: z.string(),
+				staging: z.union([
+					z.object({
+						content_hash: z.string(),
+						commit: z.string(),
+						ref: z.string(),
+						expires_at: z.string(),
+						capability_fingerprint: z.string(),
+					}),
+					z.object({ failure: z.string() }),
+				]),
+				approvals: z.array(
+					z.object({
+						id: z.string(),
+						kind: z.string(),
+						action: z.enum(['carry', 'reset']),
+						reason: z.string(),
+						staging_failure: z.string().optional(),
+					}),
+				),
+			}),
+		)
+		.optional(),
 	repos: z.array(z.string()),
 	secrets: z.array(entryNameSchema),
 	integrations: z.array(z.string()),

@@ -165,6 +165,18 @@ export async function computePackageCapabilitySet(input: {
 	/** Parsed root manifest when already loaded (for example during publish). */
 	rootManifest?: AuthoredPackageJson
 	importNodesCache?: ModuleImportNodesCache
+	transferProjection?: {
+		loadCredentials: (packageId: string) => Promise<Array<UsableCredential>>
+		loadSecrets: (
+			input: Parameters<typeof listSecrets>[0],
+		) => ReturnType<typeof listSecrets>
+		loadMappings: (
+			input: Parameters<typeof loadAllCredentialMappingsForPackage>[0],
+		) => ReturnType<typeof loadAllCredentialMappingsForPackage>
+		profileGrants: Awaited<ReturnType<typeof loadPackageAppProfileGrantNeeds>>
+		siteRole: Awaited<ReturnType<typeof loadPackageAppProfileSiteRoleNeed>>
+		dependencies?: Array<BundleArtifactDependency>
+	}
 }): Promise<PackageCapabilityComputeResult> {
 	const baseUrl = getAppBaseUrl({
 		env: input.env,
@@ -181,11 +193,14 @@ export async function computePackageCapabilitySet(input: {
 	const loadReachableCredentials = (packageId: string) => {
 		const existing = reachableByPackage.get(packageId)
 		if (existing) return existing
-		const next = listOrgReachableCredentials({
-			db: input.env.APP_DB,
-			orgId: input.ownerUserId,
-			packageId,
-		}).then(liveUsableCredentials)
+		const next = (
+			input.transferProjection?.loadCredentials(packageId) ??
+			listOrgReachableCredentials({
+				db: input.env.APP_DB,
+				orgId: input.ownerUserId,
+				packageId,
+			})
+		).then(liveUsableCredentials)
 		reachableByPackage.set(packageId, next)
 		return next
 	}
@@ -255,6 +270,15 @@ export async function computePackageCapabilitySet(input: {
 		needs: rootNeeds,
 		loadedManifest: rootManifest,
 		...(appReachable ? { storageFiles: appReachable.reachableFiles } : {}),
+		...(input.transferProjection
+			? {
+					loadSecrets: input.transferProjection.loadSecrets,
+					loadMappings: input.transferProjection.loadMappings,
+					...(!appReachable && rootSourceFiles
+						? { storageFiles: rootSourceFiles, wholePackageStorage: true }
+						: {}),
+				}
+			: {}),
 	})
 
 	await appendAnonymousRealtimeEntry({
@@ -280,6 +304,7 @@ export async function computePackageCapabilitySet(input: {
 			rootManifest,
 			rootSourceFiles,
 			importNodesCache,
+			stagedDependencies: input.transferProjection?.dependencies,
 		})
 
 	for (const dependency of dependencySnapshot.dependencies) {
@@ -303,6 +328,12 @@ export async function computePackageCapabilitySet(input: {
 			entries,
 			declarations,
 			loadReachableCredentials,
+			...(input.transferProjection
+				? {
+						loadSecrets: input.transferProjection.loadSecrets,
+						loadMappings: input.transferProjection.loadMappings,
+					}
+				: {}),
 			...(hasApp && dependencyReachableFilesBySourceId.has(dependency.sourceId)
 				? {
 						storageFiles: dependencyReachableFilesBySourceId.get(
@@ -313,24 +344,28 @@ export async function computePackageCapabilitySet(input: {
 		})
 	}
 
-	const rawProfileGrants = await loadPackageAppProfileGrantNeeds({
-		db: input.env.APP_DB,
-		orgId: input.ownerUserId,
-		packageId: input.packageId,
-		commit: input.publishedCommit,
-	})
+	const rawProfileGrants = input.transferProjection
+		? input.transferProjection.profileGrants
+		: await loadPackageAppProfileGrantNeeds({
+				db: input.env.APP_DB,
+				orgId: input.ownerUserId,
+				packageId: input.packageId,
+				commit: input.publishedCommit,
+			})
 	const profileGrants = filterProfileGrantsForAppGraph({
 		hasApp,
 		grants: rawProfileGrants,
 		dependencies: dependencySnapshot.dependencies,
 		entries,
 	})
-	const siteRole = await loadPackageAppProfileSiteRoleNeed({
-		db: input.env.APP_DB,
-		orgId: input.ownerUserId,
-		packageId: input.packageId,
-		commit: input.publishedCommit,
-	})
+	const siteRole = input.transferProjection
+		? input.transferProjection.siteRole
+		: await loadPackageAppProfileSiteRoleNeed({
+				db: input.env.APP_DB,
+				orgId: input.ownerUserId,
+				packageId: input.packageId,
+				commit: input.publishedCommit,
+			})
 	if (siteRole) {
 		entries.push({
 			kind: 'profile-grant',
@@ -491,6 +526,7 @@ async function resolveDependencySnapshot(input: {
 	rootManifest: AuthoredPackageJson
 	rootSourceFiles: Record<string, string> | null
 	importNodesCache?: ModuleImportNodesCache
+	stagedDependencies?: Array<BundleArtifactDependency>
 }): Promise<{
 	dependencySnapshot: PackageDependencySnapshot
 	dependencyReachableFilesBySourceId: Map<string, Record<string, string>>
@@ -518,15 +554,17 @@ async function resolveDependencySnapshot(input: {
 	const dependencyReachableFilesBySourceId =
 		appGraphResult?.reachableFilesBySourceId ?? new Map()
 
-	const fromArtifact = await loadDependenciesFromPublishedArtifact({
-		env: input.env,
-		ownerUserId: input.ownerUserId,
-		sourceId: input.sourceId,
-		publishedCommit: input.publishedCommit,
-		// Internet-visible is an app-serving flag. Never substitute a module
-		// artifact's dependency list for an app package's approval pin.
-		preferKind: hasApp ? 'app' : 'module',
-	})
+	const fromArtifact =
+		input.stagedDependencies ??
+		(await loadDependenciesFromPublishedArtifact({
+			env: input.env,
+			ownerUserId: input.ownerUserId,
+			sourceId: input.sourceId,
+			publishedCommit: input.publishedCommit,
+			// Internet-visible is an app-serving flag. Never substitute a module
+			// artifact's dependency list for an app package's approval pin.
+			preferKind: hasApp ? 'app' : 'module',
+		}))
 	if (fromArtifact) {
 		return {
 			dependencySnapshot: canonicalizeDependencySnapshot({
@@ -743,6 +781,9 @@ async function appendPackageCapabilityEntries(input: {
 	loadedManifest?: AuthoredPackageJson
 	/** Scoped source files for storage detection (for example app-entry reachable files). */
 	storageFiles?: Record<string, string>
+	wholePackageStorage?: boolean
+	loadSecrets?: typeof listSecrets
+	loadMappings?: typeof loadAllCredentialMappingsForPackage
 }): Promise<void> {
 	const [loaded, storageAccess] = await Promise.all([
 		input.loadedManifest
@@ -757,7 +798,9 @@ async function appendPackageCapabilityEntries(input: {
 		// Only the app entry graph can prove read-only storage. Whole-package
 		// scans (jobs, webhooks, exports) always keep read and write.
 		input.storageFiles
-			? sourceFilesPackageStorageAccess(input.storageFiles)
+			? sourceFilesPackageStorageAccess(input.storageFiles).then((access) =>
+					access && input.wholePackageStorage ? ('write' as const) : access,
+				)
 			: publishedPackageUsesStorage({
 					env: input.env,
 					sourceId: input.sourceId,
@@ -806,12 +849,12 @@ async function appendPackageCapabilityEntries(input: {
 	}
 
 	const [userSecrets, packageSecrets] = await Promise.all([
-		listSecrets({
+		(input.loadSecrets ?? listSecrets)({
 			env: input.env,
 			userId: input.ownerUserId,
 			scope: 'user',
 		}),
-		listSecrets({
+		(input.loadSecrets ?? listSecrets)({
 			env: input.env,
 			userId: input.ownerUserId,
 			scope: 'package',
@@ -859,7 +902,7 @@ async function appendPackageCapabilityEntries(input: {
 	if (needs.length === 0) return
 	const [reachableCredentials, mappings] = await Promise.all([
 		input.loadReachableCredentials(input.packageId),
-		loadAllCredentialMappingsForPackage({
+		(input.loadMappings ?? loadAllCredentialMappingsForPackage)({
 			db: input.env.APP_DB,
 			orgId: input.ownerUserId,
 			packageId: input.packageId,

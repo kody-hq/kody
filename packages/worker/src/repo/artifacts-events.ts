@@ -149,6 +149,7 @@ export function isSessionBranchRef(ref: string) {
 }
 
 export function isKodyOwnedBranchRef(ref: string) {
+	if (ref.startsWith('refs/kody/staged/')) return true
 	const branch = ref.startsWith('refs/heads/')
 		? ref.slice('refs/heads/'.length)
 		: ref

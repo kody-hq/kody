@@ -1,0 +1,176 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import { mapWithConcurrency } from '#worker/concurrency.ts'
+import {
+	transferredPackageName,
+	type OrgTransferPlan,
+} from '#worker/org-transfer/plan.ts'
+import type { OrgTransferSnapshot } from '#worker/org-transfer/snapshot.ts'
+import { getServedPackageCapabilityApproval } from '#worker/package-capabilities/capability-approvals-repo.ts'
+import {
+	getStagedJson,
+	putStagedJson,
+} from '#worker/repo/chunked-kv-staging.ts'
+import { isolatedArtifactRebuildStagingTtlSeconds } from '#worker/repo/isolated-artifact-rebuild.ts'
+import {
+	planTransferredPackageApprovals,
+	type TransferStagingFailure,
+} from './approval-disposition.ts'
+import { reviewStagedTransferCapabilities } from './review-staged-capabilities.ts'
+import {
+	stageRenamedTransferRelease,
+	type TransferStage,
+} from './stage-release.ts'
+
+type ReviewSubject = {
+	id: string
+	release: { stage: TransferStage } | { failure: TransferStagingFailure }
+}
+
+type StoredPlan = {
+	from: string
+	to: string
+	actor: string
+	packages: Array<ReviewSubject>
+}
+
+function transferPlanKey(fingerprint: string) {
+	return `package-transfer:plan:${fingerprint}`
+}
+
+export async function reviewTransferReleases(input: {
+	env: Env
+	baseUrl: string
+	plan: OrgTransferPlan
+	snapshot: OrgTransferSnapshot
+	actorUserId: string
+	expectedFingerprint?: string
+	canStage: boolean
+	mappingsMoved: Parameters<
+		typeof reviewStagedTransferCapabilities
+	>[0]['mappingsMoved']
+}) {
+	const { env, plan, snapshot, actorUserId } = input
+	const renames = new Map(
+		plan.moves.saved_packages.map((row) => [
+			String(row['name']),
+			transferredPackageName(row, plan.to.slug),
+		]),
+	)
+	const kv = env.BUNDLE_ARTIFACTS_KV
+	const expected = input.expectedFingerprint
+	const stored =
+		expected && /^[0-9a-f]{64}$/u.test(expected)
+			? await getStagedJson<StoredPlan>({ kv, key: transferPlanKey(expected) })
+			: null
+	const prior =
+		stored &&
+		stored.from === plan.from.id &&
+		stored.to === plan.to.id &&
+		stored.actor === actorUserId
+			? stored
+			: null
+	const reviewed = await mapWithConcurrency(
+		plan.moves.saved_packages,
+		2,
+		async (row) => {
+			const id = String(row['id'])
+			const sourceId = String(row['source_id'])
+			let release: ReviewSubject['release'] =
+				prior?.packages.find((pkg) => pkg.id === id)?.release ??
+				(input.canStage
+					? await stageRenamedTransferRelease({
+							env,
+							baseUrl: input.baseUrl,
+							packageId: id,
+							sourceId,
+							from: plan.from,
+							to: plan.to,
+							targetName: transferredPackageName(row, plan.to.slug),
+							renames,
+						})
+					: { failure: 'no_published_source' })
+			let reviewedCapabilities: Awaited<
+				ReturnType<typeof reviewStagedTransferCapabilities>
+			> | null = null
+			if ('stage' in release) {
+				try {
+					if (release.stage.expiresAt <= Date.now())
+						throw new Error('Staged transfer release expired.')
+					reviewedCapabilities = await reviewStagedTransferCapabilities({
+						env,
+						baseUrl: input.baseUrl,
+						plan,
+						stage: release.stage,
+						mappingsMoved: input.mappingsMoved,
+					})
+				} catch (error) {
+					reportHandledError('review-staged-transfer-capabilities', error)
+					release = { failure: 'target_review_unavailable' }
+				}
+			}
+			const visible = Number(row['is_internet_visible']) === 1
+			const serving =
+				visible && reviewedCapabilities
+					? await getServedPackageCapabilityApproval(env.APP_DB, {
+							packageId: id,
+							sourceId,
+							ownerUserId: plan.from.id,
+						})
+					: null
+			const approvals = planTransferredPackageApprovals({
+				packageId: id,
+				internetVisible: visible,
+				servingApprovalId: serving?.id,
+				targetRole: snapshot.targetMembers.get(actorUserId),
+				review:
+					'failure' in release
+						? { failure: release.failure }
+						: { fingerprint: reviewedCapabilities!.capabilitySet.fingerprint },
+				orphans: plan.orphans,
+			})
+			return {
+				id,
+				release,
+				approvals,
+				reviewedCapabilities,
+				report: {
+					id,
+					staging:
+						'stage' in release
+							? {
+									content_hash: release.stage.contentHash,
+									commit: release.stage.commit,
+									ref: release.stage.ref,
+									expires_at: new Date(release.stage.expiresAt).toISOString(),
+									capability_fingerprint:
+										reviewedCapabilities!.capabilitySet.fingerprint,
+								}
+							: { failure: release.failure },
+					approvals: approvals.dispositions,
+				},
+			}
+		},
+	)
+	return {
+		reviewed,
+		reports: reviewed.map((pkg) => pkg.report),
+		hasReviewedPlan: prior !== null,
+		async remember(fingerprint: string) {
+			await putStagedJson({
+				kv,
+				key: transferPlanKey(fingerprint),
+				expirationTtl: isolatedArtifactRebuildStagingTtlSeconds,
+				value: {
+					from: plan.from.id,
+					to: plan.to.id,
+					actor: actorUserId,
+					packages: reviewed.map(({ id, release }) => ({ id, release })),
+				} satisfies StoredPlan,
+			})
+		},
+	}
+}
+
+export type TransferReleaseReview = Awaited<
+	ReturnType<typeof reviewTransferReleases>
+>

@@ -9,6 +9,7 @@ import {
 	listArtifactServerRefs,
 	resolveArtifactSourceRepo,
 } from './artifacts.ts'
+import { confirmRemoteRefAtCommit } from './confirm-remote-ref.ts'
 import {
 	runArtifactsGitWithRetry,
 	wrapArtifactsGitHttpError,
@@ -26,6 +27,9 @@ const packageCodemodCommitAuthor = {
 	name: 'Kody Package Codemod',
 	email: 'package-codemod@local.invalid',
 }
+
+const stagedTransferRefPrefix = 'refs/kody/staged/'
+const absentGitRef = '0'.repeat(40)
 
 function canSyncPublishedSource(env: Env) {
 	const runtimeEnv = env as Env & {
@@ -234,6 +238,41 @@ export async function writePackageCodemodBranch(input: {
 			token: access.token,
 			publishedCommit: input.expectedPublishedCommit,
 		})
+	await applyPublishedSourceEdits({ ...input, git, workspace })
+	const commit = await commitPublishedOnlyTree({
+		git,
+		fs: workspace.fs,
+		dir: workspace.dir,
+		message: input.commitMessage,
+		parentCommit: input.expectedPublishedCommit,
+	})
+	await git.branch({
+		fs: workspace.fs,
+		dir: workspace.dir,
+		ref: input.branch,
+		object: commit,
+		force: true,
+	})
+	await git.push({
+		fs: workspace.fs,
+		http,
+		dir: workspace.dir,
+		remote: 'origin',
+		ref: input.branch,
+		remoteRef: `refs/heads/${input.branch}`,
+		force: true,
+		onAuth,
+	})
+	return commit
+}
+
+async function applyPublishedSourceEdits(input: {
+	git: Awaited<ReturnType<typeof loadIsomorphicGit>>['git']
+	workspace: ReturnType<typeof createEphemeralGitWorkspace>
+	files: Record<string, string>
+	editPaths: ReadonlyArray<string>
+}) {
+	const { git, workspace } = input
 	const existing = await git.listFiles({
 		fs: workspace.fs,
 		dir: workspace.dir,
@@ -263,31 +302,84 @@ export async function writePackageCodemodBranch(input: {
 		)
 		await git.add({ fs: workspace.fs, dir: workspace.dir, filepath: path })
 	}
+}
+
+export async function stagePackageTransferCommit(input: {
+	env: Env
+	repoId: string
+	publishedCommit: string
+	contentHash: string
+	files: Record<string, string>
+	editPaths: ReadonlyArray<string>
+}): Promise<{ ref: string; commit: string; branch: string }> {
+	if (!/^[0-9a-f]{64}$/u.test(input.contentHash)) {
+		throw new Error('The staged transfer must have a SHA-256 content hash.')
+	}
+	const access = await ensureWriteAccess(input)
+	if (isSnapshotOnlyArtifactsRemote(input.env, access.remote)) {
+		throw new Error('Staging a transfer requires an Artifacts Git remote.')
+	}
+	const mainRef = `refs/heads/${access.defaultBranch}`
+	const refs = await listArtifactServerRefs({
+		remote: access.remote,
+		token: access.token,
+		prefix: mainRef,
+	})
+	if (refs.find((ref) => ref.ref === mainRef)?.oid !== input.publishedCommit) {
+		throw new Error(
+			'Publish or reconcile the source branch before staging a transfer.',
+		)
+	}
+	const { git, http, workspace, onAuth } =
+		await materializePublishedCommitWorkspace({
+			remote: access.remote,
+			token: access.token,
+			publishedCommit: input.publishedCommit,
+		})
+	await applyPublishedSourceEdits({ ...input, git, workspace })
+	const parent = await git.readCommit({
+		fs: workspace.fs,
+		dir: workspace.dir,
+		oid: input.publishedCommit,
+	})
+	const author = {
+		name: 'Kody Package Transfer',
+		email: 'package-transfer@local.invalid',
+		timestamp: parent.commit.committer.timestamp,
+		timezoneOffset: 0,
+	}
 	const commit = await commitPublishedOnlyTree({
 		git,
 		fs: workspace.fs,
 		dir: workspace.dir,
-		message: input.commitMessage,
-		parentCommit: input.expectedPublishedCommit,
+		message: 'Rename package for organization transfer',
+		parentCommit: input.publishedCommit,
+		author,
 	})
-	await git.branch({
+	const ref = `${stagedTransferRefPrefix}${input.contentHash}`
+	await git.writeRef({
 		fs: workspace.fs,
 		dir: workspace.dir,
-		ref: input.branch,
-		object: commit,
-		force: true,
+		ref,
+		value: commit,
 	})
-	await git.push({
-		fs: workspace.fs,
-		http,
-		dir: workspace.dir,
-		remote: 'origin',
-		ref: input.branch,
-		remoteRef: `refs/heads/${input.branch}`,
-		force: true,
-		onAuth,
-	})
-	return commit
+	await withDeadline(
+		{ label: 'git.push', timeoutMs: outboundTimeoutMs.git },
+		() =>
+			git.push({
+				fs: workspace.fs,
+				http,
+				dir: workspace.dir,
+				remote: 'origin',
+				ref,
+				remoteRef: ref,
+				onPrePush: ({ remoteRef }) =>
+					remoteRef.oid === absentGitRef || remoteRef.oid === commit,
+				onAuth,
+			}),
+	)
+	await confirmRemoteRefAtCommit({ ...access, ref, commit })
+	return { ref, commit, branch: access.defaultBranch }
 }
 
 /**
@@ -424,12 +516,50 @@ export async function fastForwardPackageCodemodBranch(input: {
 			'Package source ownership mismatch for codemod branch publish.',
 		)
 	}
+	return await fastForwardArtifactBranch({
+		...input,
+		repoId: source.repo_id,
+		ref: `refs/heads/${input.branch}`,
+	})
+}
+
+export async function reconcileStagedPackageTransferBranch(input: {
+	env: Env
+	repoId: string
+	ref: string
+	branch: string
+	commit: string
+	expectedDefaultBranchCommit: string
+}): Promise<'fast_forwarded' | 'main_moved'> {
+	if (!input.ref.startsWith(stagedTransferRefPrefix)) {
+		throw new Error('The transfer release ref is not a staged ref.')
+	}
+	return await fastForwardArtifactBranch({
+		...input,
+		expectedDefaultBranch: input.branch,
+	})
+}
+
+async function fastForwardArtifactBranch(input: {
+	env: Env
+	repoId: string
+	ref: string
+	expectedDefaultBranch?: string
+	commit: string
+	expectedDefaultBranchCommit: string
+}): Promise<'fast_forwarded' | 'main_moved'> {
 	const access = await ensureWriteAccess({
 		env: input.env,
-		repoId: source.repo_id,
+		repoId: input.repoId,
 	})
 	if (isSnapshotOnlyArtifactsRemote(input.env, access.remote)) {
 		throw new Error('Package codemod branches require an Artifacts Git remote.')
+	}
+	if (
+		input.expectedDefaultBranch &&
+		access.defaultBranch !== input.expectedDefaultBranch
+	) {
+		return 'main_moved'
 	}
 	const refs = await listArtifactServerRefs({
 		remote: access.remote,
@@ -437,9 +567,9 @@ export async function fastForwardPackageCodemodBranch(input: {
 	})
 	const mainRef = `refs/heads/${access.defaultBranch}`
 	const currentMain = refs.find((ref) => ref.ref === mainRef)?.oid ?? null
+	if (currentMain === input.commit) return 'fast_forwarded'
 	if (currentMain !== input.expectedDefaultBranchCommit) return 'main_moved'
-	const branchRef = `refs/heads/${input.branch}`
-	if (refs.find((ref) => ref.ref === branchRef)?.oid !== input.commit) {
+	if (refs.find((ref) => ref.ref === input.ref)?.oid !== input.commit) {
 		throw new Error('Codemod branch moved before it could be published.')
 	}
 
@@ -456,7 +586,8 @@ export async function fastForwardPackageCodemodBranch(input: {
 			token: access.token,
 		}),
 	})
-	for (const ref of [access.defaultBranch, input.branch]) {
+	const sourceRef = input.ref.replace(/^refs\/heads\//u, '')
+	for (const ref of [access.defaultBranch, sourceRef]) {
 		await withDeadline(
 			{ label: 'git.fetch', timeoutMs: outboundTimeoutMs.git },
 			() =>
@@ -472,13 +603,23 @@ export async function fastForwardPackageCodemodBranch(input: {
 				}),
 		)
 	}
-	await git.branch({
-		fs: workspace.fs,
-		dir: workspace.dir,
-		ref: input.branch,
-		object: input.commit,
-		force: true,
-	})
+	if (sourceRef.startsWith('refs/')) {
+		await git.writeRef({
+			fs: workspace.fs,
+			dir: workspace.dir,
+			ref: sourceRef,
+			value: input.commit,
+			force: true,
+		})
+	} else {
+		await git.branch({
+			fs: workspace.fs,
+			dir: workspace.dir,
+			ref: sourceRef,
+			object: input.commit,
+			force: true,
+		})
+	}
 	if (
 		!(await git.isDescendent({
 			fs: workspace.fs,
@@ -499,7 +640,7 @@ export async function fastForwardPackageCodemodBranch(input: {
 					http,
 					dir: workspace.dir,
 					remote: 'origin',
-					ref: input.branch,
+					ref: sourceRef,
 					remoteRef: mainRef,
 					onPrePush({ remoteRef }) {
 						if (remoteRef.oid === input.expectedDefaultBranchCommit) return true
@@ -517,6 +658,7 @@ export async function fastForwardPackageCodemodBranch(input: {
 		})
 		const latestMain =
 			latestRefs.find((ref) => ref.ref === mainRef)?.oid ?? null
+		if (latestMain === input.commit) return 'fast_forwarded'
 		if (mainMoved || latestMain !== input.expectedDefaultBranchCommit) {
 			return 'main_moved'
 		}
@@ -541,6 +683,10 @@ async function commitPublishedOnlyTree(input: {
 	dir: string
 	message: string
 	parentCommit: string
+	author?: typeof packageCodemodCommitAuthor & {
+		timestamp: number
+		timezoneOffset: number
+	}
 }): Promise<string> {
 	const statusEntries = await input.git.statusMatrix({
 		fs: input.fs,
@@ -557,7 +703,7 @@ async function commitPublishedOnlyTree(input: {
 		fs: input.fs,
 		dir: input.dir,
 		message: input.message,
-		author: packageCodemodCommitAuthor,
-		committer: packageCodemodCommitAuthor,
+		author: input.author ?? packageCodemodCommitAuthor,
+		committer: input.author ?? packageCodemodCommitAuthor,
 	})
 }

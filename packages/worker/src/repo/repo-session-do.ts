@@ -75,6 +75,7 @@ import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
 import { loadLockedSavedPackage } from '#worker/package-registry/package-publish-lock.ts'
 import { getSavedPackageById } from '#worker/package-registry/repo.ts'
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
+import { writeStagedCheckBundle } from './staged-check-bundle.ts'
 import {
 	collectPublishedPackageArtifactTargets,
 	isPublishedPackageArtifactBuiltForCommit,
@@ -4236,14 +4237,22 @@ class RepoSessionBase extends DurableObject<Env> {
 		const results: Array<IsolatedArtifactRebuildTargetResult> = []
 		for (const target of input.targets) {
 			try {
-				await buildPublishedPackageArtifactTargetBundle({
+				const bundle = await buildPublishedPackageArtifactTargetBundle({
 					...builders,
 					target,
 				})
+				const stagedBundle = input.saveStagedBundles
+					? await writeStagedCheckBundle({
+							kv: this.env.BUNDLE_ARTIFACTS_KV,
+							stagingKey: input.stagingKey,
+							bundle,
+						})
+					: undefined
 				results.push({
 					ok: true,
 					message: 'Built.',
 					target,
+					...(stagedBundle ? { stagedBundle } : {}),
 				})
 			} catch (error) {
 				results.push(artifactBuildCheckTargetFailure(target, error))
