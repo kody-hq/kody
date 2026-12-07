@@ -586,9 +586,9 @@ named by `verification.secretName`. For example:
 
 Declare `sentryWebhookSecret` in `kody.credentials` as a `kind: "secret"` need,
 then select the credential ID in Approve or set the org default. The webhook's
-enablement mapping wins over that default. During migration only, if neither
-mapping exists, Kody can fall back to the old secret-store name. An explicit
-**None** or unusable mapping does not fall back.
+enablement mapping wins over that default. Verification and subscription
+challenge proofs require a usable mapping. Missing mappings, explicit **None**,
+and unusable mappings all fail closed.
 
 For Twilio-style packages that both call an API and receive signed webhooks,
 declare two needs: a Key with an inject rule for `credential(key).fetch`, and a
@@ -702,11 +702,11 @@ the mount.
 Placeholder references (secret and integration-token templates written into a
 request, with or without a scope suffix), `kody.secretMounts` with
 `packageSecrets` refs, `createAuthenticatedFetch(name)`, vault provider
-templates, and name-based webhook and provider settings are **legacy**. They
-still work during migration, and publish and runtime warn on each legacy use.
-When a need is declared and mapped, a legacy reference resolves that mapped
-credential ID first and falls back to the name only when no mapping applies.
-Removal is a separate, later step
+templates, and name-based provider settings are **legacy**. They still work
+during migration, and publish and runtime warn on each legacy use. When a need
+is declared and mapped, a legacy reference resolves that mapped credential ID
+first and falls back to the name only when no mapping applies. Removal is a
+separate, later step
 ([ADR 0068 sunset amendment](../contributing/decisions/0068-credentials-own-placement-scoped-clients.md#amendment-2026-11-19-credential-reference-sunset)).
 Do not add new legacy references, and do not paste the old template into docs,
 prompts, or examples.
@@ -726,7 +726,6 @@ request. The `0010` codemod lists the legacy sites publish found
 | An integration token, or `createAuthenticatedFetch(name)`                  | `credential(key).fetch` on an OAuth need; the client refreshes once on a 401 ([OAuth](#oauth))                                                                                                                                                                                                    |
 | A password or refresh token in a login, session, or token body             | A Login credential; Kody runs the exchange ([Login](#login))                                                                                                                                                                                                                                      |
 | `secretJwtSign`, `secretHeaders.basic`, or an HMAC over a secret           | `credential(key).sign(...)` ([Signing](#signing)); Key inject `{ kind: 'basic', ... }` or a composition profile for Basic auth from two values. Unlike the sealed handle from `secretJwtSign`, `.sign` returns the signed JWT to code, so keep `secretJwtSign` where code must not read the token |
-| A webhook signing secret looked up by its stored name                      | Map the `verification.secretName` need to a Key; see [Webhook verification](#webhook-verification).                                                                                                                                                                                               |
 | A vault provider template                                                  | A vault-backed Key used through `credential(key)` ([Custom secret providers](./secret-providers.md#use-a-vault-backed-key))                                                                                                                                                                       |
 | `x-kody-secret-resolution` on a fetch that quotes template text            | Legacy expansion still applies where the Key permits URL or body fill; quote template text only as described in [Mentioning placeholders without resolving them](../use/secrets-and-values.md#mentioning-placeholders-without-resolving-them)                                                     |
 | `kody.secretMounts` and `packageSecrets.get`                               | A `kody.credentials` need and `credential(key)` ([Secret mounts](#secret-mounts-for-bundled-dependents)). `credential()` never opens a session-scope Key, so save a session-scope value as an org Key first                                                                                       |

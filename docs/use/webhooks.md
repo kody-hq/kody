@@ -67,11 +67,12 @@ Remint or rotate never changes who an existing enablement runs as.
 stores package-owned HMAC on the URL record (not in account secrets, no host
 Allow). Set it only for provider-issued secrets (Sentry, Stripe) as a
 `kody.credentials` need with `kind: "secret"`, then pick the Key at Approve or
-set an org default (older manifests are inferred). The endpoint mapping beats
-the org default; explicit **None** or an unusable mapping rejects verification.
-Only an absent mapping uses the temporary name lookup during migration.
-Verification tries the mapped Key, the previous Key during rotation grace, then
-a stored HMAC copy. Never inline a secret value.
+set an org default (the need is inferred if it is not declared). The endpoint
+mapping beats the org default. An absent mapping, explicit **None**, or an
+unusable mapping rejects verification with a 401 and records
+`verification_secret_unmapped:<key>` in delivery history. Verification tries the
+mapped Key, the previous Key during rotation grace, then a stored HMAC copy.
+Never inline a secret value.
 
 Declaring a webhook does **not** open ingress.
 
@@ -274,8 +275,9 @@ POSTs still need the URL secret and any HMAC.
 | `respond`   | `text` echo, `json` echo under `key`, or `json-hmac` (CRC response)                                                                       |
 
 `prove.*.secretName` names a credential need like `verification.secretName`
-(pick the Key at Approve; both may share one need; no inline values). Configure
-providers with knobs or presets, not vendor type ids
+(pick the Key at Approve; both may share one need; no inline values). A proof
+without a usable mapping returns 401 with `verification_secret_unmapped:<key>`.
+Configure providers with knobs or presets, not vendor type ids
 ([0054](../contributing/decisions/0054-no-vendor-specific-platform-logic.md)).
 
 ### Presets (copy into `challenge`)

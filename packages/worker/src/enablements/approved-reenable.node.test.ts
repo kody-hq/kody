@@ -271,20 +271,82 @@ test('re-enable refuses a trigger signing Key the enabler can no longer Use', as
 	expect((await t.state(id)).state).toBe('off')
 })
 
-test('an unchanged legacy signing Key remains the approved pick with no mapping', async () => {
-	let key = ''
+test('approval snapshot leaves a signing need unbound even when a same-name Key is available', async () => {
 	const { t, id } = await setupApprovedThenOff(async (t) => {
 		await declareSigningNeed()
-		key = await t.storeKey('mail', 'resend')
+		const key = await t.storeKey('mail', 'resend')
 		await t.grantUse(key, 'ann')
 	})
 	const approval = JSON.parse((await t.state(id)).approval_json!)
 	expect(JSON.parse(approval.live.credentials.mail)).toEqual({
 		trigger: null,
-		status: 'ready',
-		ids: [key],
+		status: 'unbound',
+		ids: [],
 	})
 	expect(await t.enableIncoming()).toMatchObject({ id, state: 'on' })
+})
+
+test('endpoint Approve writes both signing and challenge need mappings by credential ID', async () => {
+	const t = await setup()
+	await declareSigningNeed()
+	const { manifest } = await mocks.loadPackageManifestBySourceId()
+	manifest.kody.webhooks[0].challenge = {
+		type: 'subscription-challenge',
+		method: 'GET',
+		challenge: { in: 'query', key: 'challenge' },
+		prove: {
+			kind: 'verify-token',
+			in: 'query',
+			key: 'token',
+			secretName: 'chat',
+		},
+		respond: { as: 'text' },
+	}
+	const signing = await t.storeKey('signing', 'resend')
+	const proof = await t.storeKey('proof', 'slack')
+	await t.grantUse(signing, 'ann')
+	await t.grantUse(proof, 'ann')
+	const target = {
+		type: 'trigger',
+		trigger: { kind: 'webhook', name: 'incoming', endpointId: 'ep-incoming' },
+	} as const
+	const proposal = parseCredentialApprovalQuery(
+		new URL(
+			buildCredentialApprovalHref({
+				username: 'acme-clients',
+				kodyId: 'digest',
+				changes: [
+					{ target, needKey: 'mail', credentials: [{ id: signing }] },
+					{ target, needKey: 'chat', credentials: [{ id: proof }] },
+				],
+				enable: [target.trigger],
+			}),
+			baseUrl,
+		).searchParams,
+	)
+	const scope = await t.scopeFor('ann', 'member')
+	const { view } = await resolveCredentialApproval(scope, proposal)
+	expect(
+		(
+			await approveCredentialProposal({
+				scope,
+				proposal,
+				fingerprint: view.fingerprint,
+			})
+		).status,
+	).toBe('approved')
+	const { results } = await t.db
+		.prepare(
+			`SELECT m.need_key, m.credential_ids_json FROM credential_mappings m
+		 JOIN enablements e ON e.id = m.enablement_id
+		 WHERE m.target = 'enablement' AND e.instance_id = 'ep-incoming'
+		 ORDER BY m.need_key`,
+		)
+		.all()
+	expect(results).toEqual([
+		{ need_key: 'chat', credential_ids_json: JSON.stringify([proof]) },
+		{ need_key: 'mail', credential_ids_json: JSON.stringify([signing]) },
+	])
 })
 
 function writeSigningMapping(

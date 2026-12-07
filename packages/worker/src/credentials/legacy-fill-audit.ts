@@ -42,8 +42,7 @@ export function recordLegacyFill(input: {
 	packageStamp: PackageStamp | null
 	packageApp: boolean
 	sites: ReadonlyArray<
-		| Pick<CredentialFillSite, 'part'>
-		| { part: 'url-authority' | 'webhook-signing' }
+		Pick<CredentialFillSite, 'part'> | { part: 'url-authority' }
 	>
 	mode: LegacyFillMode
 	surface?: (typeof legacyFillSurfaces)[number]
