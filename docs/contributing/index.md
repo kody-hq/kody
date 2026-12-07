@@ -95,6 +95,8 @@ Docs for people and agents changing this repository. Served product docs live in
 - [Operator accounts](./operator-accounts.md),
   [use-case measurement](./acquisition-measurement.md)
 - Runbooks: [rollback](./rollback.md),
+  [production deploy operations](./production-deploy-operations.md),
+  [merge queue](./merge-queue.md),
   [backup and disaster recovery](./disaster-recovery.md),
   [dead-letter queues](./dead-letter-queues.md),
   [account write-lease repair](./account-write-lease-repair.md),
