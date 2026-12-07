@@ -22,7 +22,12 @@ import {
 	isApprovalGatedTrigger,
 	recordEnablementApproval,
 } from '#worker/enablements/approval-snapshot.ts'
-import { getEnablementById } from '#worker/enablements/repo.ts'
+import {
+	buildPendingWebhookEnablementStatement,
+	buildPendingWebhookMappingGuard,
+	getEnablementById,
+} from '#worker/enablements/repo.ts'
+import { webhookSecretMappingCredentialId } from '#worker/webhooks/secret-needs.ts'
 import {
 	commitOrgAuditOutbox,
 	orgAuditOutboxInsertStatement,
@@ -55,6 +60,7 @@ import {
 	findStoredRow,
 	needAcceptsKind,
 	isWebhookSecretMapping,
+	isPendingWebhookSibling,
 	needAcceptsProvider,
 	needCreateUrls,
 	refsForIds,
@@ -62,6 +68,7 @@ import {
 	viewerEnablement,
 	type PackageMappingScope,
 } from './package-credential-mappings.ts'
+import { canResolveMappedWebhookSecret } from './webhook-secret-lookup.ts'
 
 /** One org audit row per mapping create, update, or clear. Never holds values. */
 export const credentialMappingUpdateAuditAction = 'credential.mapping.update'
@@ -221,6 +228,7 @@ function resolveTarget(
 	scope: PackageMappingScope,
 	change: CredentialMappingChange,
 	sender?: CredentialProposalSender | null,
+	forApproval = false,
 ): TargetResolution {
 	const { target } = change
 	switch (target.type) {
@@ -290,6 +298,18 @@ function resolveTarget(
 					willEnable: change.credentials !== null,
 				}
 			}
+			const pendingTarget = pendingWebhookMappingTarget(scope, trigger)
+			if (
+				!enablement &&
+				target.trigger.endpointId &&
+				isPendingWebhookSibling(scope, trigger)
+			) {
+				return {
+					rowTarget: pendingTarget,
+					trigger,
+					willEnable: forApproval && change.credentials !== null,
+				}
+			}
 			return enablement
 				? {
 						rowTarget: {
@@ -313,6 +333,22 @@ function resolveTarget(
 	}
 }
 
+function pendingWebhookMappingTarget(
+	scope: PackageMappingScope,
+	trigger: DeclaredTrigger,
+) {
+	const id =
+		trigger.instanceId &&
+		scope.pendingWebhookEnablementIds?.get(trigger.instanceId)
+	return id
+		? {
+				target: 'enablement' as const,
+				enablementId: id,
+				personId: scope.actorId,
+			}
+		: null
+}
+
 /**
  * Resolves each change for the scope's viewer: the need, the stored override
  * it replaces, the credentials it would store, and whether it turns a trigger
@@ -326,6 +362,7 @@ export async function resolveMappingChanges(
 	 * several sender rules would edit the oldest one.
 	 */
 	sender?: CredentialProposalSender | null,
+	forApproval = false,
 ): Promise<Array<ResolvedMappingChange>> {
 	const createUrls = await needCreateUrls(scope)
 	return changes.map((change): ResolvedMappingChange => {
@@ -372,7 +409,7 @@ export async function resolveMappingChanges(
 					`Credential need "${need.key}" is supplied by the executor. Org-level mappings cannot set it.`,
 				)
 			}
-			const target = resolveTarget(scope, change, sender)
+			const target = resolveTarget(scope, change, sender, forApproval)
 			const stored = target.rowTarget
 				? findStoredRow(scope, need.key, target.rowTarget)
 				: null
@@ -584,8 +621,99 @@ function changeTargetKey(change: ResolvedMappingChange) {
 	const where =
 		target.type === 'default'
 			? `default:${target.layer}`
-			: `trigger:${target.trigger.kind}:${target.trigger.name}:${target.enablementId ?? ''}:${target.createInstance ? 'new' : ''}`
+			: `trigger:${target.trigger.kind}:${target.trigger.name}:${change.trigger?.instanceId ?? ''}:${target.enablementId ?? ''}:${target.createInstance ? 'new' : ''}`
 	return `${where}\u0000${change.needKey}`
+}
+
+function finalMappingChanges(resolved: ReadonlyArray<ResolvedMappingChange>) {
+	return [
+		...new Map(
+			resolved.map((change) => [changeTargetKey(change), change]),
+		).values(),
+	]
+}
+
+export async function checkWebhookApproval(
+	scope: PackageMappingScope,
+	resolved: ReadonlyArray<ResolvedMappingChange>,
+	enable: ReadonlyArray<ResolvedTriggerEnable>,
+) {
+	const changes = finalMappingChanges(resolved).filter(
+		(change) => !change.error,
+	)
+	const turningOn = new Set<DeclaredTrigger>()
+	for (const entry of enable) {
+		if (entry.willEnable && entry.declared?.kind === 'webhook') {
+			turningOn.add(entry.declared)
+		}
+	}
+	for (const change of changes) {
+		if (change.willEnable && change.trigger?.kind === 'webhook') {
+			turningOn.add(change.trigger)
+		}
+	}
+	const errors: Array<string> = []
+	const checkedMappings: Array<{
+		key: string
+		target: CredentialMappingRowTarget
+		ids: Array<string> | null
+	}> = []
+	for (const trigger of turningOn) {
+		for (const key of trigger.webhookSecretNeedKeys ?? []) {
+			const pendingTarget = pendingWebhookMappingTarget(scope, trigger)
+			const pending = pendingTarget
+				? findStoredRow(scope, key, pendingTarget)
+				: null
+			if (pendingTarget)
+				checkedMappings.push({
+					key,
+					target: pendingTarget,
+					ids: pending?.credentialIds ?? null,
+				})
+			const endpointPick = changes.find(
+				(edit) => edit.trigger === trigger && edit.needKey === key,
+			)
+			const orgPick = changes.find(
+				(edit) => edit.needKey === key && edit.rowTarget?.target === 'org',
+			)
+			const org = findStoredRow(scope, key, { target: 'org' })
+			const ids = endpointPick
+				? endpointPick.credentialIds
+				: pending
+					? pending.invalidIds
+						? []
+						: pending.credentialIds
+					: null
+			const orgIds = orgPick
+				? orgPick.credentialIds
+				: webhookSecretMappingCredentialId(org)
+					? org!.credentialIds
+					: null
+			if (ids === null)
+				checkedMappings.push({
+					key,
+					target: { target: 'org' },
+					ids: org?.credentialIds ?? null,
+				})
+			const effective = ids ?? orgIds
+			const id = effective?.length === 1 ? effective[0] : null
+			if (
+				id &&
+				(await canResolveMappedWebhookSecret({
+					env: scope.env,
+					orgId: scope.savedPackage.userId,
+					packageId: scope.savedPackage.id,
+					name: key,
+					credentialId: id,
+				}))
+			)
+				continue
+			errors.push(
+				`Webhook "${trigger.name}" needs a usable Key for "${key}". Open this package's Credentials page, select Triggers, and choose a Key for "${key}" on this webhook.`,
+			)
+		}
+	}
+	return { errors, checkedMappings }
 }
 
 /**
@@ -647,6 +775,9 @@ export async function writeMappingChanges(
 		sender?: CredentialProposalSender | null
 		also?: ReadonlyArray<D1PreparedStatement>
 		requireUnchanged?: boolean
+		webhookMappings?: Awaited<
+			ReturnType<typeof checkWebhookApproval>
+		>['checkedMappings']
 	} = {},
 ) {
 	const now = options.now ?? new Date().toISOString()
@@ -657,11 +788,7 @@ export async function writeMappingChanges(
 	) {
 		throw new Error('Refusing to write mapping changes that have errors.')
 	}
-	const finalChanges = [
-		...new Map(
-			resolved.map((change) => [changeTargetKey(change), change]),
-		).values(),
-	]
+	const finalChanges = finalMappingChanges(resolved)
 	for (const change of finalChanges) {
 		const need = scope.needs.find(
 			(candidate) => candidate.key === change.needKey,
@@ -697,9 +824,23 @@ export async function writeMappingChanges(
 		const newEnablements: Array<NewTriggerEnablementPlan> = []
 		const enabledIds = new Map<DeclaredTrigger, string>()
 		const guards: Array<D1PreparedStatement> = []
+		const staging: Array<D1PreparedStatement> = []
 		const statements: Array<D1PreparedStatement> = []
 		const auditPlans: Array<OrgAuditOutboxPlan> = []
 		const newInstanceIds = new Map<DeclaredTrigger, string>()
+		const pendingIds = new Map<DeclaredTrigger, string>()
+		for (const { key, target, ids } of options.webhookMappings ?? []) {
+			guards.push(
+				buildCredentialMappingUnchangedStatement({
+					db,
+					orgId: scope.savedPackage.userId,
+					packageId: scope.savedPackage.id,
+					needKey: key,
+					target,
+					credentialIds: ids,
+				}),
+			)
+		}
 		const enableTrigger = async (
 			trigger: DeclaredTrigger,
 			change: ResolvedMappingChange | null,
@@ -727,7 +868,11 @@ export async function writeMappingChanges(
 				now,
 				createInstance,
 				...(trigger.kind === 'webhook' && trigger.instanceId
-					? { endpointId: trigger.instanceId }
+					? {
+							endpointId: trigger.instanceId,
+							pendingWebhookEnablementId:
+								scope.pendingWebhookEnablementIds?.get(trigger.instanceId),
+						}
 					: {}),
 				...(email ? { sender: options.sender ?? null } : {}),
 			}).catch((error: unknown) => {
@@ -762,7 +907,45 @@ export async function writeMappingChanges(
 		}
 		for (const change of finalChanges) {
 			let rowTarget = change.rowTarget
-			if (!rowTarget && change.willEnable && change.trigger) {
+			const stage =
+				!options.requireUnchanged &&
+				change.target.type === 'trigger' &&
+				change.target.trigger.endpointId &&
+				change.trigger &&
+				isPendingWebhookSibling(scope, change.trigger)
+			if (stage && change.trigger?.instanceId) {
+				const trigger = change.trigger
+				const endpointId = change.trigger.instanceId
+				let enablementId = pendingIds.get(trigger)
+				if (!enablementId) {
+					enablementId = scope.pendingWebhookEnablementIds?.get(endpointId)
+					if (!enablementId) {
+						if (change.credentialIds === null) continue
+						enablementId = crypto.randomUUID()
+						staging.push(
+							buildPendingWebhookEnablementStatement({
+								db,
+								id: enablementId,
+								orgId: scope.savedPackage.userId,
+								packageId: scope.savedPackage.id,
+								name: trigger.name,
+								endpointId,
+								actorId: scope.actorId,
+								now,
+							}),
+						)
+					}
+					staging.push(
+						buildPendingWebhookMappingGuard({ db, id: enablementId }),
+					)
+					pendingIds.set(trigger, enablementId)
+				}
+				rowTarget = {
+					target: 'enablement',
+					enablementId,
+					personId: scope.actorId,
+				}
+			} else if (change.willEnable && change.trigger) {
 				const enablementId = await enableTrigger(change.trigger, change)
 				rowTarget = {
 					target: 'enablement',
@@ -773,6 +956,7 @@ export async function writeMappingChanges(
 			if (!rowTarget) continue
 			if (
 				rowTarget.target === 'enablement' &&
+				!stage &&
 				change.trigger &&
 				isApprovalGatedTrigger({
 					triggerKind: change.trigger.kind,
@@ -834,7 +1018,7 @@ export async function writeMappingChanges(
 			await runNewEnablementPlans({
 				db,
 				plans: newEnablements,
-				before: guards,
+				before: [...guards, ...staging],
 				after: [
 					...statements,
 					...auditPlans.map((plan) => orgAuditOutboxInsertStatement(db, plan)),
@@ -844,6 +1028,13 @@ export async function writeMappingChanges(
 		} catch (error) {
 			if (isMappingWriteRefusal(error)) {
 				throw new MappingWriteRefused(null, error.code, error.message)
+			}
+			if (staging.length > 0 && isMalformedJsonError(error)) {
+				throw new MappingWriteRefused(
+					null,
+					'not_allowed',
+					'This webhook changed while you were saving. Refresh the page and try again.',
+				)
 			}
 			if (guards.length > 0 && isMalformedJsonError(error)) {
 				throw new MappingChangedSinceResolve()

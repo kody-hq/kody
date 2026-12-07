@@ -1,11 +1,7 @@
 import { env } from 'cloudflare:workers'
 import { createExecutionContext, waitOnExecutionContext } from 'cloudflare:test'
-import { beforeEach, expect, test, vi } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { checkRateLimit } from '#app/rate-limit.ts'
-import {
-	buildWriteCredentialMappingStatement,
-	runCredentialMappingWrite,
-} from '#worker/credentials/credential-mappings.ts'
 import type { PackageInvocationRequest } from '#worker/package-invocations/common.ts'
 import {
 	createRequestHash,
@@ -49,7 +45,6 @@ import {
 	consoleError,
 	consoleInfo,
 	consoleWarn,
-	silenceExpectedConsoleWarns,
 } from '#worker/test-support/console-spies.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import { ensureUsersTestSchema } from '#worker/users-test-schema.ts'
@@ -62,7 +57,6 @@ import { loadOrgBindingForSlug } from '#worker/orgs/repo.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 import { applyWebhookUrlForUser, mintWebhookUrlForUser } from './service.ts'
 import { communityForksTableSql } from '#worker/community/community-forks-test-schema.ts'
-beforeEach(() => silenceExpectedConsoleWarns(['webhook-secret-name-fallback']))
 
 const mocks = vi.hoisted(() => ({
 	enqueueWebhookDispatch: vi.fn(),
@@ -370,8 +364,27 @@ async function setupOwnerWithWebhooks(webhookNames: Array<string>) {
 	return userId
 }
 
-/** Leaves the manifest's named secret as the only signing secret. */
-async function useNamedSecret(webhookName: string) {
+async function setWebhookNeedMapping(
+	userId: string,
+	key: string,
+	credentialIds: Array<string> = ['mapped-key'],
+) {
+	await env.APP_DB.prepare(
+		`INSERT INTO credential_mappings (id, org_id, package_id, need_key, target, credential_ids_json, created_at, updated_at)
+		 VALUES (?, ?, 'pkg-1', ?, 'org', ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+		 ON CONFLICT(id) DO UPDATE SET credential_ids_json = excluded.credential_ids_json`,
+	)
+		.bind(`mapping-${key}`, userId, key, JSON.stringify(credentialIds))
+		.run()
+}
+
+/** Leaves the mapped Key as the only signing secret. */
+async function useMappedSecret(
+	webhookName: string,
+	userId: string,
+	key: string = githubVerification.secretName,
+) {
+	await setWebhookNeedMapping(userId, key)
 	defaultSigningSecrets.delete(webhookName)
 	await env.APP_DB.prepare(
 		`UPDATE webhook_endpoints SET hmac_secret_encrypted = NULL WHERE id = ?`,
@@ -565,7 +578,7 @@ test('package-centered webhook ingress auth, HMAC, size cap, ack/sync, and isola
 		webhookName: 'disabled',
 		enablementState: 'off',
 	})
-	await useNamedSecret('sentry')
+	await useMappedSecret('sentry', userId)
 	declareWebhook({ name: 'sentry', verification: githubVerification })
 	mockSecretValue(hmacSecret)
 
@@ -638,7 +651,7 @@ test('package-centered webhook ingress auth, HMAC, size cap, ack/sync, and isola
 			(run) =>
 				run.status === 'error' &&
 				typeof run.errorMessage === 'string' &&
-				run.errorMessage.startsWith('verification_secret_missing:'),
+				run.errorMessage.startsWith('verification_secret_unmapped:'),
 		),
 	).toBe(true)
 
@@ -655,7 +668,7 @@ test('package-centered webhook ingress auth, HMAC, size cap, ack/sync, and isola
 
 test('a webhook cannot verify with a secret its package may not read (#3245)', async () => {
 	const userId = await setupOwnerWithWebhooks(['sentry'])
-	await useNamedSecret('sentry')
+	await useMappedSecret('sentry', userId)
 	declareWebhook({ name: 'sentry', verification: githubVerification })
 	mocks.resolveSecret.mockResolvedValue({
 		...secretLookup(hmacSecret),
@@ -675,13 +688,9 @@ test('a webhook cannot verify with a secret its package may not read (#3245)', a
 		headers: { 'x-hub-signature-256': await sign(body) },
 	}
 
-	consoleWarn.mockImplementation(() => {})
 	expect(await statusOf('sentry', signed)).toBe(401)
 	expect(mocks.enqueueWebhookDispatch).not.toHaveBeenCalled()
 	expect(mocks.invokePackageExport).not.toHaveBeenCalled()
-	expect(consoleWarn).toHaveBeenCalledWith('webhook-secret-name-fallback', {
-		endpointId: 'mint-sentry',
-	})
 
 	await env.APP_DB.prepare(
 		`UPDATE community_forks SET adopted_at = ? WHERE id = 'fork-1'`,
@@ -1116,7 +1125,7 @@ test('live undeclared webhooks (telegram-trigger telegram, feature-planner uploa
 	expect(mocks.enqueueWebhookDispatch).toHaveBeenCalledTimes(1)
 })
 
-test('a declared verification.secretName wins over the stored generated secret, on the same URL', async () => {
+test('a mapped verification.secretName wins over the stored generated secret, on the same URL', async () => {
 	const userId = await setupOwnerWithWebhooks(['stripe'])
 	const generated = defaultSigningSecrets.get('stripe')!
 	defaultSigningSecrets.delete('stripe')
@@ -1135,6 +1144,7 @@ test('a declared verification.secretName wins over the stored generated secret, 
 			toleranceSeconds: 300,
 		},
 	})
+	await setWebhookNeedMapping(userId, 'stripeWebhookSecretCancelFarewell')
 	mockSecretValue(hmacSecret)
 	const body = JSON.stringify({ type: 'customer.subscription.deleted' })
 	const stripeSigned = async (secret: string) => {
@@ -1189,12 +1199,6 @@ test('a mapped verification Key and the stored HMAC copy both verify on the same
 	const stored = defaultSigningSecrets.get('mapped')!
 	defaultSigningSecrets.delete('mapped')
 	declareWebhook({ name: 'mapped', verification: githubVerification })
-	await env.APP_DB.prepare(
-		`INSERT INTO credential_mappings (id, org_id, package_id, need_key, target, credential_ids_json, created_at, updated_at)
-		 VALUES ('mapped-test', ?, 'pkg-1', 'githubWebhookSecret', 'org', '["mapped-key"]', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
-	)
-		.bind(userId)
-		.run()
 	const mapped = 'mapped-signing-secret'
 	mocks.resolveSecret.mockImplementation(
 		async (input: { credentialId?: string }) =>
@@ -1210,6 +1214,13 @@ test('a mapped verification Key and the stored HMAC copy both verify on the same
 			headers: { 'x-hub-signature-256': await sign(body, 'sha256=', secret) },
 		})
 	}
+	expect(await sendSigned(stored)).toBe(401)
+	expect(mocks.resolveSecret).not.toHaveBeenCalled()
+	expect(
+		(await listDeliveries(userId, 'mapped')).map((run) => run.errorMessage),
+	).toContain('verification_secret_unmapped:githubWebhookSecret')
+
+	await setWebhookNeedMapping(userId, githubVerification.secretName)
 	expect(await sendSigned(mapped)).toBe(202)
 	expect(await sendSigned(stored)).toBe(202)
 	expect(await sendSigned('unrelated')).toBe(401)
@@ -1217,15 +1228,11 @@ test('a mapped verification Key and the stored HMAC copy both verify on the same
 		'webhook-signature-matched-stored-secret-not-declared',
 		expect.objectContaining({ endpointId: 'mint-mapped' }),
 	)
-	expect(consoleWarn).not.toHaveBeenCalledWith(
-		'webhook-secret-name-fallback',
-		expect.anything(),
-	)
 })
 
 test('signing-secret rotation grace accepts the previous key for 24h, then rejects it', async () => {
 	const userId = await setupOwnerWithWebhooks(['stripe-rotate'])
-	await useNamedSecret('stripe-rotate')
+	await useMappedSecret('stripe-rotate', userId, 'stripeWebhookSecret')
 	const orgId = ownerIdFromStored(userId)
 	const previousSecret = 'stripe-signing-secret-v1'
 	const currentSecret = 'stripe-signing-secret-v2'
@@ -1332,7 +1339,7 @@ test('signing-secret rotation grace accepts the previous key for 24h, then rejec
 
 test('sync rejected dispatch does not retire previous HMAC grace', async () => {
 	const userId = await setupOwnerWithWebhooks(['stripe-sync-rotate'])
-	await useNamedSecret('stripe-sync-rotate')
+	await useMappedSecret('stripe-sync-rotate', userId, 'stripeWebhookSecret')
 	const orgId = ownerIdFromStored(userId)
 	const previousSecret = 'stripe-signing-secret-v1'
 	const currentSecret = 'stripe-signing-secret-v2'
@@ -1539,7 +1546,7 @@ test('a webhook with no enablement on answers 409 instead of running', async () 
 test('form-sorted HMAC verifies the ingress URL and decoded fields, and dedupes by delivery ID alone', async () => {
 	const name = 'form-signed'
 	const userId = await setupOwnerWithWebhooks([name])
-	await useNamedSecret(name)
+	await useMappedSecret(name, userId, 'formSigningKey')
 	const secret = 'made-up-form-signing-secret'
 	mockSecretValue(secret)
 	declareWebhook({
@@ -1619,8 +1626,8 @@ test('form-sorted HMAC verifies the ingress URL and decoded fields, and dedupes 
 
 test('form-sorted HMAC can sign sorted unique values instead of received values', async () => {
 	const name = 'form-signed'
-	await setupOwnerWithWebhooks([name])
-	await useNamedSecret(name)
+	const userId = await setupOwnerWithWebhooks([name])
+	await useMappedSecret(name, userId, 'formSigningKey')
 	const secret = 'made-up-form-signing-secret'
 	mockSecretValue(secret)
 	declareWebhook({
@@ -1658,8 +1665,8 @@ test('form-sorted HMAC can sign sorted unique values instead of received values'
 })
 
 test('Standard Webhooks admits a signed delivery and deduplicates by its authenticated ID', async () => {
-	await setupOwnerWithWebhooks(['standard'])
-	await useNamedSecret('standard')
+	const userId = await setupOwnerWithWebhooks(['standard'])
+	await useMappedSecret('standard', userId, 'incomingWebhookKey')
 	const rawKey = new Uint8Array(32).fill(191)
 	mockSecretValue(`whsec_${btoa(String.fromCharCode(...rawKey))}`)
 	declareWebhook({
@@ -1719,9 +1726,9 @@ test('Standard Webhooks admits a signed delivery and deduplicates by its authent
 })
 
 test('opt-in webhook replay protection rejects stale timestamps and dedupes delivery ids', async () => {
-	await setupOwnerWithWebhooks(['stripe', 'github', 'unix'])
-	await useNamedSecret('stripe')
-	await useNamedSecret('github')
+	const userId = await setupOwnerWithWebhooks(['stripe', 'github', 'unix'])
+	await useMappedSecret('stripe', userId, 'stripeWebhookSecret')
+	await useMappedSecret('github', userId)
 	mockSecretValue(hmacSecret)
 
 	const body = JSON.stringify({ event: 'invoice.paid' })
@@ -1983,7 +1990,7 @@ test('first-party trusted webhooks accept Idempotency-Key, params mode, and a hi
 	)
 	expect(await listDeliveries(userId, 'retired')).toEqual([])
 
-	await useNamedSecret('vendor')
+	await useMappedSecret('vendor', userId)
 	declareWebhook({
 		name: 'vendor',
 		responseMode: 'sync',
@@ -2025,7 +2032,7 @@ test('rotate overlap accepts the previous URL until the new URL is used or the g
 	expect(await statusOf('overlap', { urlSecret: previousSecret })).toBe(202)
 	expect((await readOverlap())?.previous_url_secret_hash).toBeTruthy()
 
-	await useNamedSecret('overlap')
+	await useMappedSecret('overlap', userId)
 	declareWebhook({ name: 'overlap', verification: githubVerification })
 	mockSecretValue(hmacSecret)
 	expect(await statusOf('overlap', { urlSecret: currentSecret })).toBe(401)
@@ -2058,11 +2065,8 @@ test('rotate overlap accepts the previous URL until the new URL is used or the g
 	expect(await statusOf('expired', { urlSecret: currentSecret })).toBe(202)
 })
 
-test('challenge proof uses the org mapping over the legacy name and none blocks the fallback', async () => {
+test('challenge proof uses the mapped Key and rejects missing or explicit None mappings', async () => {
 	const userId = await setupOwnerWithWebhooks(['proof'])
-	await env.APP_DB.prepare(
-		`CREATE UNIQUE INDEX IF NOT EXISTS credential_mappings_target_need_idx ON credential_mappings (org_id, package_id, target, person_user_id, enablement_id, need_key)`,
-	).run()
 	declareWebhook({
 		name: 'proof',
 		challenge: {
@@ -2078,20 +2082,6 @@ test('challenge proof uses the org mapping over the legacy name and none blocks 
 			respond: { as: 'text' },
 		},
 	})
-	const writeMapping = (credentialIds: Array<string>) =>
-		runCredentialMappingWrite(
-			env.APP_DB,
-			buildWriteCredentialMappingStatement({
-				db: env.APP_DB,
-				orgId: userId,
-				packageId: 'pkg-1',
-				needKey: 'proof-key',
-				target: { target: 'org' },
-				updatedByUserId: userId,
-				credentialIds,
-				now: new Date().toISOString(),
-			}),
-		)
 	mocks.resolveSecret.mockImplementation(
 		async (input: { credentialId?: string }) =>
 			secretLookup(input.credentialId === 'mapped-proof' ? 'mapped' : 'legacy'),
@@ -2101,14 +2091,16 @@ test('challenge proof uses the org mapping over the legacy name and none blocks 
 			method: 'GET',
 			query: `challenge=hello&proof=${proof}`,
 		})
-	expect((await send('legacy')).status).toBe(200)
-	expect(consoleWarn).toHaveBeenCalledWith('webhook-secret-name-fallback', {
-		endpointId: 'mint-proof',
-	})
-	await writeMapping(['mapped-proof'])
+	const unmapped = await send('legacy')
+	expect(unmapped.status).toBe(401)
+	expect(await unmapped.text()).toContain(
+		'verification_secret_unmapped:proof-key',
+	)
+	expect(mocks.resolveSecret).not.toHaveBeenCalled()
+	await setWebhookNeedMapping(userId, 'proof-key', ['mapped-proof'])
 	expect((await send('mapped')).status).toBe(200)
 	expect((await send('legacy')).status).toBe(401)
-	await writeMapping([])
+	await setWebhookNeedMapping(userId, 'proof-key', [])
 	const denied = await send('legacy')
 	expect(denied.status).toBe(401)
 	expect(await denied.text()).toContain(
@@ -2137,6 +2129,7 @@ test('subscription challenges answer on minted URLs without invoking exports', a
 	} as const
 
 	declareWebhook({ name: hook, challenge: crcChallenge })
+	await setWebhookNeedMapping(userId, 'xConsumerSecret')
 	mockSecretValue('consumer-secret')
 	const crcResponse = await getChallenge(crcQuery)
 	expect(crcResponse.status).toBe(200)
@@ -2172,17 +2165,25 @@ test('subscription challenges answer on minted URLs without invoking exports', a
 	})
 	mockSecretValue('slack-signing-secret')
 	const timestamp = String(Math.floor(Date.now() / 1000))
-	const slackOk = await sendWebhook(hook, {
-		body: slackBody,
-		headers: {
-			'x-slack-request-timestamp': timestamp,
-			'x-slack-signature': await sign(
-				`v0:${timestamp}:${slackBody}`,
-				'v0=',
-				'slack-signing-secret',
-			),
-		},
-	})
+	const sendSlack = async () =>
+		sendWebhook(hook, {
+			body: slackBody,
+			headers: {
+				'x-slack-request-timestamp': timestamp,
+				'x-slack-signature': await sign(
+					`v0:${timestamp}:${slackBody}`,
+					'v0=',
+					'slack-signing-secret',
+				),
+			},
+		})
+	const slackUnmapped = await sendSlack()
+	expect(slackUnmapped.status).toBe(401)
+	expect(await slackUnmapped.text()).toContain(
+		'verification_secret_unmapped:slackSigningSecret',
+	)
+	await setWebhookNeedMapping(userId, 'slackSigningSecret')
+	const slackOk = await sendSlack()
 	expect(slackOk.status).toBe(200)
 	expect(await slackOk.json()).toEqual({ challenge: 'slack-challenge' })
 	expect(mocks.invokePackageExport).not.toHaveBeenCalled()

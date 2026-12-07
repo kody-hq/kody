@@ -24,8 +24,9 @@ import {
 	packageInvocationLedgerRetentionDays,
 	runRecordPlatformInterruptedErrorName,
 	runRecordRetentionEveryNFinishes,
-	runRecordStaleRunningTtlMsShortLived,
+	runRecordStaleRunningTtlMsForSurface,
 	type RunRecordContext,
+	type RunSurface,
 } from './types.ts'
 
 function uniqueUserId(label: string): OwnerId {
@@ -156,14 +157,14 @@ async function sqlExec(
 	})
 }
 
-/** Backdates a running row past the short-lived stale TTL. */
 async function backdateRunningRow(
 	userId: string,
 	runId: string,
+	surface: RunSurface,
 	extraMs: number,
 ) {
 	const staleStartedAt = new Date(
-		Date.now() - runRecordStaleRunningTtlMsShortLived - extraMs,
+		Date.now() - runRecordStaleRunningTtlMsForSurface(surface) - extraMs,
 	).toISOString()
 	await sqlExec(
 		userId,
@@ -245,7 +246,12 @@ test('late failed subscription finish reopens a system-ignored platform interrup
 	)
 	if (!claimed.handle) throw new Error('Expected a fresh subscription claim.')
 	const runId = claimed.handle.id
-	const staleStartedAt = await backdateRunningRow(userId, runId, 1_000)
+	const staleStartedAt = await backdateRunningRow(
+		userId,
+		runId,
+		'subscription',
+		1_000,
+	)
 
 	expect((await getRun(userId, runId))?.run).toMatchObject({
 		status: 'error',
@@ -692,7 +698,7 @@ test('a keyed package invocation keeps its started log when the running row is l
 	expect(running?.run.status).toBe('running')
 	expect(running?.logs.map((entry) => entry.message)).toEqual(startedLog)
 
-	await backdateRunningRow(userId, runId, 5_000)
+	await backdateRunningRow(userId, runId, 'export', 5_000)
 	const interrupted = await getRun(userId, runId)
 	expect(interrupted?.run).toMatchObject({
 		status: 'error',

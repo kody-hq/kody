@@ -90,6 +90,17 @@ export const releasePreviewNames = {
 	rehearsalGate: 'kody-release-gate',
 } as const
 
+export const prRehearsalStackPattern = /^kody-pr-[1-9]\d*-rehearsal(?:-gate)?$/
+export type PrRehearsalStack = `kody-pr-${number}-rehearsal${'' | '-gate'}`
+
+export function prRehearsalStackNames(pr: string) {
+	if (!/^[1-9]\d*$/.test(pr)) throw new Error('Expected a PR number.')
+	return {
+		gate: `kody-pr-${pr as `${number}`}-rehearsal-gate`,
+		target: `kody-pr-${pr as `${number}`}-rehearsal`,
+	} satisfies Record<'gate' | 'target', PrRehearsalStack>
+}
+
 export function isPreviewProvisioningName(name: string, workerName: string) {
 	return (
 		previewResourceNamePattern.test(name) ||

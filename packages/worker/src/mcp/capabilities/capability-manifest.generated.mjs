@@ -5978,221 +5978,6 @@ export const capabilityManifest = {
 					"outputTypeDefinition": "type AdminWebhookVerificationScanOutput = {\n\tsince: string\n\tendpointsScanned: number\n\tsecretNeedOwners: number\n\t/** Owners whose RunLog could not be read. */\n\townersFailed: Array<string>\n\t/** True when a RunLog page cap cut an owner delivery count short. */\n\ttruncated: boolean\n\ttotals: {\n\timplicit_url_secret: number\n\turl_secret: number\n\tsignature: number\n\toidc_jwt: number\n\tundeclared: number\n\tmanifest_unavailable: number\n\timplicitUrlSecretOwners: number\n\timplicitUrlSecretDelivered: number\n}\n\tendpoints: Array<{\n\townerId: string\n\townerSlug: string | null\n\tendpointId: string\n\tpackageId: string\n\tpackageKodyId: string | null\n\twebhookName: string\n\tenabled: boolean\n\tstatus: \"implicit_url_secret\" | \"url_secret\" | \"signature\" | \"oidc_jwt\" | \"undeclared\" | \"manifest_unavailable\"\n\tverification: {\n\ttype: string\n\theader: string | null\n\tsecretName: string | null\n} | null\n\tsecretNeedMapped: boolean | null\n\tsecretNeeds: Array<{\n\tsource: \"verification\" | \"prove\"\n\tkey: string\n\tmapped: boolean\n}>\n\t/** Successful deliveries since `since`. */\n\tdelivered: number\n\tlastDeliveredAt: string | null\n}>\n}"
 				},
 				{
-					"name": "adminWebhookSecretNeedBackfill",
-					"domain": "admin",
-					"description": "Dry-run or apply the migration from legacy webhook signing and challenge Key names to credential need mappings. Applies only to live endpoints, never overwrites a mapping (including none), and reports parity, conflicts, unreadable manifests and unresolved names. No credential values are read or returned. Admin-only.",
-					"keywords": [],
-					"readOnly": false,
-					"idempotent": true,
-					"destructive": false,
-					"orgPermission": "none",
-					"contextRuns": "deny",
-					"requiresLivePerson": "never",
-					"requiredRole": "admin",
-					"source": "builtin",
-					"inputSchema": {
-						"$schema": "https://json-schema.org/draft/2020-12/schema",
-						"type": "object",
-						"properties": {
-							"dryRun": {
-								"default": true,
-								"type": "boolean"
-							}
-						},
-						"additionalProperties": false
-					},
-					"outputSchema": {
-						"$schema": "https://json-schema.org/draft/2020-12/schema",
-						"type": "object",
-						"properties": {
-							"dryRun": {
-								"type": "boolean"
-							},
-							"endpointsScanned": {
-								"type": "integer",
-								"minimum": 0,
-								"maximum": 9007199254740991
-							},
-							"ownersWithNeeds": {
-								"type": "integer",
-								"minimum": 0,
-								"maximum": 9007199254740991
-							},
-							"mappingsWritten": {
-								"type": "integer",
-								"minimum": 0,
-								"maximum": 9007199254740991
-							},
-							"needs": {
-								"type": "array",
-								"items": {
-									"type": "object",
-									"properties": {
-										"ownerId": {
-											"type": "string"
-										},
-										"ownerSlug": {
-											"type": [
-												"string",
-												"null"
-											]
-										},
-										"endpointId": {
-											"type": "string"
-										},
-										"packageId": {
-											"type": "string"
-										},
-										"webhookName": {
-											"type": "string"
-										},
-										"source": {
-											"type": "string",
-											"enum": [
-												"verification",
-												"prove"
-											]
-										},
-										"key": {
-											"type": "string"
-										},
-										"layer": {
-											"type": "string",
-											"enum": [
-												"enablement",
-												"org"
-											]
-										},
-										"legacyCredentialId": {
-											"type": [
-												"string",
-												"null"
-											]
-										},
-										"mappedCredentialIds": {
-											"anyOf": [
-												{
-													"type": "array",
-													"items": {
-														"type": "string"
-													}
-												},
-												{
-													"type": "null"
-												}
-											]
-										},
-										"status": {
-											"type": "string",
-											"enum": [
-												"would_write",
-												"written",
-												"already_mapped",
-												"conflict",
-												"unresolved"
-											]
-										}
-									},
-									"required": [
-										"ownerId",
-										"ownerSlug",
-										"endpointId",
-										"packageId",
-										"webhookName",
-										"source",
-										"key",
-										"layer",
-										"legacyCredentialId",
-										"mappedCredentialIds",
-										"status"
-									],
-									"additionalProperties": false
-								}
-							},
-							"unreadableManifests": {
-								"type": "array",
-								"items": {
-									"type": "object",
-									"properties": {
-										"ownerId": {
-											"type": "string"
-										},
-										"ownerSlug": {
-											"type": [
-												"string",
-												"null"
-											]
-										},
-										"endpointId": {
-											"type": "string"
-										},
-										"packageId": {
-											"type": "string"
-										},
-										"webhookName": {
-											"type": "string"
-										}
-									},
-									"required": [
-										"ownerId",
-										"ownerSlug",
-										"endpointId",
-										"packageId",
-										"webhookName"
-									],
-									"additionalProperties": false
-								}
-							},
-							"undeclaredEndpoints": {
-								"type": "array",
-								"items": {
-									"type": "object",
-									"properties": {
-										"ownerId": {
-											"type": "string"
-										},
-										"ownerSlug": {
-											"type": [
-												"string",
-												"null"
-											]
-										},
-										"endpointId": {
-											"type": "string"
-										},
-										"packageId": {
-											"type": "string"
-										},
-										"webhookName": {
-											"type": "string"
-										}
-									},
-									"required": [
-										"ownerId",
-										"ownerSlug",
-										"endpointId",
-										"packageId",
-										"webhookName"
-									],
-									"additionalProperties": false
-								}
-							}
-						},
-						"required": [
-							"dryRun",
-							"endpointsScanned",
-							"ownersWithNeeds",
-							"mappingsWritten",
-							"needs",
-							"unreadableManifests",
-							"undeclaredEndpoints"
-						],
-						"additionalProperties": false
-					},
-					"inputTypeDefinition": "type AdminWebhookSecretNeedBackfillInput = {\n\tdryRun?: boolean\n}",
-					"outputTypeDefinition": "type AdminWebhookSecretNeedBackfillOutput = {\n\tdryRun: boolean\n\tendpointsScanned: number\n\townersWithNeeds: number\n\tmappingsWritten: number\n\tneeds: Array<{\n\townerId: string\n\townerSlug: string | null\n\tendpointId: string\n\tpackageId: string\n\twebhookName: string\n\tsource: \"verification\" | \"prove\"\n\tkey: string\n\tlayer: \"enablement\" | \"org\"\n\tlegacyCredentialId: string | null\n\tmappedCredentialIds: Array<string> | null\n\tstatus: \"would_write\" | \"written\" | \"already_mapped\" | \"conflict\" | \"unresolved\"\n}>\n\tunreadableManifests: Array<{\n\townerId: string\n\townerSlug: string | null\n\tendpointId: string\n\tpackageId: string\n\twebhookName: string\n}>\n\tundeclaredEndpoints: Array<{\n\townerId: string\n\townerSlug: string | null\n\tendpointId: string\n\tpackageId: string\n\twebhookName: string\n}>\n}"
-				},
-				{
 					"name": "adminUserCreate",
 					"domain": "admin",
 					"description": "Create one user account by email, assign the default user role, and return a password setup link. The email must be a real address: syntactically valid, not a disposable domain, not a common typo (the error suggests the corrected address), and the domain must have an MX record or an A/AAAA fallback. Admin-only; does not send mail and does not expose user content.",
@@ -61747,7 +61532,7 @@ export const capabilityManifest = {
 								"type": "string",
 								"minLength": 1,
 								"maxLength": 8000,
-								"description": "Feedback details (1–8000 characters), one issue per submission: goal context, exact capability or package names, minimal reproduction steps, expected vs actual behavior, verbatim error text, frequency, impact, and any workaround. Do not include secrets or unrelated private content."
+								"description": "Feedback details (1–8000 characters), one issue per submission: goal context, exact capability or package names, minimal reproduction steps, expected vs actual behavior, verbatim error text, frequency, impact, and any workaround. Details should use Markdown: bold labels for sections, numbered steps to reproduce, inline code for names and IDs, and block quotes for verbatim errors. Avoid raw HTML, images, and link syntax. Write URLs as plain text. Do not include secrets or unrelated private content."
 							},
 							"user_confirmed": {
 								"type": "boolean",
@@ -61786,7 +61571,7 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type MetaPlatformFeedbackSubmitInput = {\n\t/** Stable feedback category: \"bug\" for reproducible defects, \"friction\" for capability/guide/package text that caused a wrong turn, \"experience\" for a poor overall experience, \"suggestion\" for a problem-first improvement idea, \"cancellation\" for why the user is ending a paid subscription, \"other\" when nothing fits. */\n\tcategory: \"friction\" | \"bug\" | \"experience\" | \"suggestion\" | \"cancellation\" | \"other\"\n\t/** Specific, scannable summary naming the affected area and symptom or need (1–200 characters); admins triage from this line alone, so avoid vague summaries like \"search is broken\". */\n\tsummary: string\n\t/** Feedback details (1–8000 characters), one issue per submission: goal context, exact capability or package names, minimal reproduction steps, expected vs actual behavior, verbatim error text, frequency, impact, and any workaround. Do not include secrets or unrelated private content. */\n\tdetails: string\n\t/** Must be true only after the agent shows the exact proposed summary and details and the user explicitly approves sending them, with the account user id, username, and email, immediately to deployment admins through admin-configured notifications, after being told that copies already delivered outside Kody may remain after Kody account deletion under the deployment operator’s retention and deletion controls. */\n\tuser_confirmed: true\n}",
+					"inputTypeDefinition": "type MetaPlatformFeedbackSubmitInput = {\n\t/** Stable feedback category: \"bug\" for reproducible defects, \"friction\" for capability/guide/package text that caused a wrong turn, \"experience\" for a poor overall experience, \"suggestion\" for a problem-first improvement idea, \"cancellation\" for why the user is ending a paid subscription, \"other\" when nothing fits. */\n\tcategory: \"friction\" | \"bug\" | \"experience\" | \"suggestion\" | \"cancellation\" | \"other\"\n\t/** Specific, scannable summary naming the affected area and symptom or need (1–200 characters); admins triage from this line alone, so avoid vague summaries like \"search is broken\". */\n\tsummary: string\n\t/** Feedback details (1–8000 characters), one issue per submission: goal context, exact capability or package names, minimal reproduction steps, expected vs actual behavior, verbatim error text, frequency, impact, and any workaround. Details should use Markdown: bold labels for sections, numbered steps to reproduce, inline code for names and IDs, and block quotes for verbatim errors. Avoid raw HTML, images, and link syntax. Write URLs as plain text. Do not include secrets or unrelated private content. */\n\tdetails: string\n\t/** Must be true only after the agent shows the exact proposed summary and details and the user explicitly approves sending them, with the account user id, username, and email, immediately to deployment admins through admin-configured notifications, after being told that copies already delivered outside Kody may remain after Kody account deletion under the deployment operator’s retention and deletion controls. */\n\tuser_confirmed: true\n}",
 					"outputTypeDefinition": "type MetaPlatformFeedbackSubmitOutput = {\n\t/** Submitted feedback id. Pass to metaPlatformFeedbackGet to check status later, or use metaPlatformFeedbackList to browse the signed-in user's submissions. */\n\tfeedback_id: string\n\tstatus: \"open\"\n\tcreated_at: string\n}"
 				},
 				{
@@ -70732,7 +70517,7 @@ export const capabilityManifest = {
 				{
 					"name": "packageRunResult",
 					"domain": "packages",
-					"description": "Poll a packageCheck or packagePublishExternalPush workflow ID until available or status is complete, errored, terminated or cancelled. progress shows phase and chunk counts; result carries the check or publish answer, including publish refusals (errored). Infrastructure failures store no result: use last_error, retryable and retry_hint. Results expire after one day. Null status means no matching run for this account. For other workflows use workflowRunList.",
+					"description": "Poll a packageCheck, packagePublishExternalPush, or packagePublishReconciledPush workflow ID until available or status is complete, errored, terminated or cancelled. progress shows phase and chunk counts; result carries the check or publish answer, including publish refusals (errored). Infrastructure failures store no result: use last_error, retryable and retry_hint. Results expire after one day. Null status means no matching run for this account. For other workflows use workflowRunList.",
 					"keywords": [
 						"package",
 						"check",
@@ -70755,7 +70540,7 @@ export const capabilityManifest = {
 							"workflow_id": {
 								"type": "string",
 								"minLength": 1,
-								"description": "`workflow_id` from the dispatched packageCheck or publish."
+								"description": "`workflow_id` from a dispatched packageCheck or publish, or `winning_workflow_id` from a deduped publish."
 							}
 						},
 						"required": [
@@ -70776,7 +70561,8 @@ export const capabilityManifest = {
 										"type": "string",
 										"enum": [
 											"packageCheck",
-											"packagePublishExternalPush"
+											"packagePublishExternalPush",
+											"packagePublishReconciledPush"
 										]
 									},
 									{
@@ -70868,8 +70654,8 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type PackageRunResultInput = {\n\t/** `workflow_id` from the dispatched packageCheck or publish. */\n\tworkflow_id: string\n}",
-					"outputTypeDefinition": "type PackageRunResultOutput = {\n\tavailable: boolean\n\t/** Which operation the run executed; null when unavailable. */\n\tkind: \"packageCheck\" | \"packagePublishExternalPush\" | null\n\t/** The stored result; null when unavailable. */\n\tresult: Record<string, unknown> | null\n\t/** Workflow status of the run, such as queued, running, complete, or errored. Null when the account has no check or publish run with this id. */\n\tstatus: string | null\n\t/** Where a running run is; null before its first report. */\n\tprogress: {\n\tphase: string\n\tmessage: string\n\tdone?: number\n\ttotal?: number\n} | null\n\t/** Why the run errored, was terminated, or was cancelled; null otherwise. */\n\tlast_error: string | null\n\t/** True when the run failed in a way that starting it again fixes (a Kody infrastructure failure). */\n\tretryable: boolean\n\t/** How to retry when retryable is true; null otherwise. */\n\tretry_hint: string | null\n}"
+					"inputTypeDefinition": "type PackageRunResultInput = {\n\t/** `workflow_id` from a dispatched packageCheck or publish, or `winning_workflow_id` from a deduped publish. */\n\tworkflow_id: string\n}",
+					"outputTypeDefinition": "type PackageRunResultOutput = {\n\tavailable: boolean\n\t/** Which operation the run executed; null when unavailable. */\n\tkind: \"packageCheck\" | \"packagePublishExternalPush\" | \"packagePublishReconciledPush\" | null\n\t/** The stored result; null when unavailable. */\n\tresult: Record<string, unknown> | null\n\t/** Workflow status of the run, such as queued, running, complete, or errored. Null when the account has no check or publish run with this id. */\n\tstatus: string | null\n\t/** Where a running run is; null before its first report. */\n\tprogress: {\n\tphase: string\n\tmessage: string\n\tdone?: number\n\ttotal?: number\n} | null\n\t/** Why the run errored, was terminated, or was cancelled; null otherwise. */\n\tlast_error: string | null\n\t/** True when the run failed in a way that starting it again fixes (a Kody infrastructure failure). */\n\tretryable: boolean\n\t/** How to retry when retryable is true; null otherwise. */\n\tretry_hint: string | null\n}"
 				},
 				{
 					"name": "packageDelete",
@@ -85125,10 +84911,7 @@ export const capabilityManifest = {
 											"properties": {
 												"kind": {
 													"type": "string",
-													"enum": [
-														"webhook-verification",
-														"secret-provider-door"
-													]
+													"const": "secret-provider-door"
 												},
 												"id": {
 													"type": "string"
@@ -85172,7 +84955,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type CredentialUpdateInput = {\n\t/** Credential id from secretList, the integrations list, or packageGet credential options. */\n\tcredential_id: string\n\t/** New name for a user-scope secret, OAuth connection, or MCP server. Secrets use letters, numbers, dots, underscores, and hyphens; OAuth connections use lowercase letters, numbers, dots, underscores, and hyphens; MCP servers use lowercase letters, numbers, and dashes. The name must be free in the org (OAuth connections and MCP servers share one namespace). Renames in place: the credential id, value or tokens, grants, package credential mappings, and history stay attached. Name-based references (legacy placeholders, --credential key=<old name> picks, and code) do not follow; the response says what to update. Vault bindings are named by their provider id and cannot be renamed. Send it on its own, not with provider, inject, or placement. */\n\tname?: string\n\t/** Provider slug (for example \"github\") package credential needs match against. Null clears it. */\n\tprovider?: string | null\n\t/** How a scoped credential client places a secret's value: a header with a \"{value}\" format, basic auth, or a query parameter. OAuth connections and MCP servers always use Authorization: Bearer. Changing it is website-only from execute, package, and app code. */\n\tinject?: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"basic\"\n\tvalueAs: \"username\" | \"password\"\n\tother?: string\n} | {\n\tkind: \"query\"\n\tparam: string\n} | {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n} | {\n\tkind: \"path\"\n\tpackageId: string\n\torigin: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tsegments: Array<string | {\n\tparameter: \"slug\" | \"integer\" | \"uuid\"\n} | {\n\tcredential: true\n}>\n} | {\n\tkind: \"composition\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tentryCredentialId: string\n\tpublicBody?: \"application/json\"\n\tsites: Array<{\n\tkind: \"header\"\n\tname: string\n\tparts: Array<string | {\n\tcredentialId: string\n}>\n} | {\n\tkind: \"basic\"\n\tusernameId: string\n\tpasswordId: string\n} | {\n\tkind: \"query\"\n\tparam: string\n\tcredentialId: string\n} | {\n\tkind: \"body\"\n\tcredentialId: string\n\tplacement: {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n}\n} | {\n\tkind: \"connection\"\n\tconnection: \"login\" | \"oauth\"\n\tcredentialId: string\n\tinject: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"query\"\n\tparam: string\n}\n}>\n}\n\t/** Where placeholders for this credential may be filled: headers (optionally named), query, path, and/or body. Null means anywhere. New credentials default to headers-only. Distinct from inject. Applies to secrets, OAuth integration tokens, and vault bindings. From execute, package, and app code only narrowing works; widening is website-only. */\n\tplacement?: {\n\theaders?: true | Array<string>\n\tquery?: true\n\tpath?: true\n\tbody?: true\n} | null\n}",
-					"outputTypeDefinition": "type CredentialUpdateOutput = {\n\tcredential_id: string\n\tcredential_kind: \"secret\" | \"integration\" | \"mcp-server\" | \"vault\"\n\tname: string\n\tprovider: string | null\n\tinject: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"basic\"\n\tvalueAs: \"username\" | \"password\"\n\tother?: string\n} | {\n\tkind: \"query\"\n\tparam: string\n} | {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n} | {\n\tkind: \"path\"\n\tpackageId: string\n\torigin: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tsegments: Array<string | {\n\tparameter: \"slug\" | \"integer\" | \"uuid\"\n} | {\n\tcredential: true\n}>\n} | {\n\tkind: \"composition\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tentryCredentialId: string\n\tpublicBody?: \"application/json\"\n\tsites: Array<{\n\tkind: \"header\"\n\tname: string\n\tparts: Array<string | {\n\tcredentialId: string\n}>\n} | {\n\tkind: \"basic\"\n\tusernameId: string\n\tpasswordId: string\n} | {\n\tkind: \"query\"\n\tparam: string\n\tcredentialId: string\n} | {\n\tkind: \"body\"\n\tcredentialId: string\n\tplacement: {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n}\n} | {\n\tkind: \"connection\"\n\tconnection: \"login\" | \"oauth\"\n\tcredentialId: string\n\tinject: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"query\"\n\tparam: string\n}\n}>\n}\n\tplacement: {\n\theaders?: true | Array<string>\n\tquery?: true\n\tpath?: true\n\tbody?: true\n} | null\n\t/** Present when the call renamed a credential: stored settings that still use the previous name, and what else to update. */\n\trename?: {\n\tprevious_name: string\n\tknown_references: Array<{\n\tkind: \"webhook-verification\" | \"secret-provider-door\"\n\tid: string\n\tpackage_id: string\n\tlabel: string\n}>\n\tnote: string\n}\n}"
+					"outputTypeDefinition": "type CredentialUpdateOutput = {\n\tcredential_id: string\n\tcredential_kind: \"secret\" | \"integration\" | \"mcp-server\" | \"vault\"\n\tname: string\n\tprovider: string | null\n\tinject: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"basic\"\n\tvalueAs: \"username\" | \"password\"\n\tother?: string\n} | {\n\tkind: \"query\"\n\tparam: string\n} | {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n} | {\n\tkind: \"path\"\n\tpackageId: string\n\torigin: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tsegments: Array<string | {\n\tparameter: \"slug\" | \"integer\" | \"uuid\"\n} | {\n\tcredential: true\n}>\n} | {\n\tkind: \"composition\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tentryCredentialId: string\n\tpublicBody?: \"application/json\"\n\tsites: Array<{\n\tkind: \"header\"\n\tname: string\n\tparts: Array<string | {\n\tcredentialId: string\n}>\n} | {\n\tkind: \"basic\"\n\tusernameId: string\n\tpasswordId: string\n} | {\n\tkind: \"query\"\n\tparam: string\n\tcredentialId: string\n} | {\n\tkind: \"body\"\n\tcredentialId: string\n\tplacement: {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n}\n} | {\n\tkind: \"connection\"\n\tconnection: \"login\" | \"oauth\"\n\tcredentialId: string\n\tinject: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"query\"\n\tparam: string\n}\n}>\n}\n\tplacement: {\n\theaders?: true | Array<string>\n\tquery?: true\n\tpath?: true\n\tbody?: true\n} | null\n\t/** Present when the call renamed a credential: stored settings that still use the previous name, and what else to update. */\n\trename?: {\n\tprevious_name: string\n\tknown_references: Array<{\n\tkind: \"secret-provider-door\"\n\tid: string\n\tpackage_id: string\n\tlabel: string\n}>\n\tnote: string\n}\n}"
 				},
 				{
 					"name": "credentialPlacementApprovalLink",
@@ -87602,7 +87385,7 @@ export const capabilityManifest = {
 													"type": "null"
 												}
 											],
-											"description": "Platform-answered subscription challenge from package.json#kody.webhooks[].challenge (secretName is a secret-store name, never a value). Null when not declared."
+											"description": "Platform-answered subscription challenge from package.json#kody.webhooks[].challenge (secretName is a credential need key, never a value). Null when not declared."
 										},
 										"minted": {
 											"type": "boolean",
@@ -87756,7 +87539,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type WebhookListInput = {\n\t/** Saved-package UUID. Use when the scoped name is not known, or for a stable ref. */\n\tpackageId?: string\n\t/** Deprecated leftover alias for the package name (`@owner/leaf` or the name leaf). Prefer `name` or `package_id`. */\n\tkodyId?: string\n}",
-					"outputTypeDefinition": "type WebhookListOutput = {\n\twebhooks: Array<{\n\tpackage_id: string\n\tpackage_kody_id: string\n\tpackage_name: string\n\tname: string\n\texport_name: string\n\tdescription: string | null\n\tresponse_mode: \"ack\" | \"sync\"\n\tinput_mode: \"request\" | \"params\"\n\trate_limit_per_minute: number\n\tverification: {\n\ttype: \"hmac-sha256\" | \"hmac-sha1\"\n\theader: string\n\tsecretName?: string\n\tencoding: \"hex\" | \"base64\"\n\tprefix?: string\n\tsignedPayload?: \"body\" | \"timestamp.body\" | \"url.form-sorted\"\n\tformFields?: \"received\" | \"dedupe\"\n\tprofile?: \"standard-webhooks\"\n} | {\n\ttype: \"url-secret\"\n} | {\n\ttype: \"oidc-jwt\"\n\tissuer: string\n\tjwksUrl: string\n\taudience: string\n\tsub?: string\n\temail?: string\n} | null\n\treplay: {\n\ttimestampHeader?: string\n\ttimestampFormat?: \"unix-seconds\" | \"unix-millis\" | \"iso-8601\" | \"stripe-signature\"\n\ttoleranceSeconds?: number\n\tdeliveryIdHeader?: string\n} | null\n\t/** Platform-answered subscription challenge from package.json#kody.webhooks[].challenge (secretName is a secret-store name, never a value). Null when not declared. */\n\tchallenge: {\n\ttype: \"subscription-challenge\"\n\tmethod: \"GET\" | \"POST\"\n\tchallenge: {\n\tin: \"query\" | \"json\"\n\tkey: string\n}\n\twhen?: {\n\tquery?: Record<string, string | Array<string>>\n\tjson?: Record<string, string>\n}\n\tprove?: {\n\tkind: \"none\"\n} | {\n\tkind: \"verify-token\"\n\tin: \"query\"\n\tkey: string\n\tsecretName: string\n\trequired?: boolean\n} | {\n\tkind: \"hmac\"\n\tsecretName: string\n\talgorithm: \"hmac-sha256\"\n\tencoding: \"hex\" | \"base64\"\n\tprefix?: string\n} | {\n\tkind: \"request-hmac\"\n\tsecretName: string\n\talgorithm: \"hmac-sha256\"\n\tencoding: \"hex\" | \"base64\"\n\tprefix?: string\n\ttimestampHeader: string\n\tsignatureHeader: string\n\tsignedPayload: \"v0.timestamp.body\"\n}\n\trespond: {\n\tas: \"text\"\n} | {\n\tas: \"json\"\n\tkey: string\n} | {\n\tas: \"json-hmac\"\n\tkey: string\n}\n} | null\n\t/** True when a URL secret has been minted for this webhook. */\n\tminted: boolean\n\t/** True when this webhook has a live enablement. */\n\tapproved: boolean\n\t/** Open this and click Approve to turn the webhook on. Null when approved or not minted. */\n\tapproval_url: string | null\n\t/** Webhook endpoint id when minted. Pass to rotate when several URLs share the name. Turn it off with enablementDisable. Null when not minted. */\n\tendpoint_id: string | null\n\t/** Short label when several URLs share the declared webhook name. Null when unlabeled or not minted. */\n\tinstance_label: string | null\n\t/** Opaque handle for webhookUrlApply. Null when not minted. Never a credential. */\n\thandle: string | null\n\t/** Public hostname of the ingress origin. Null when not minted. */\n\turl_host: string | null\n\tcreated_at: string | null\n\trotated_at: string | null\n\t/** ISO timestamp while the previous URL still accepts deliveries after rotate. Null when there is no live overlap. */\n\tprevious_url_active_until: string | null\n}>\n\t/** Minted URLs whose webhook name the package no longer declares. They cannot run. Remove one with webhookEndpointDelete. */\n\torphaned_endpoints: Array<{\n\tpackage_id: string\n\tpackage_kody_id: string\n\tpackage_name: string\n\t/** Webhook name the URL was minted for. No longer declared. */\n\tname: string\n\t/** Pass to webhookEndpointDelete. */\n\tendpoint_id: string\n\tinstance_label: string | null\n\thandle: string\n\t/** True when an enablement is still live for this endpoint. */\n\tapproved: boolean\n\tcreated_at: string\n}>\n}"
+					"outputTypeDefinition": "type WebhookListOutput = {\n\twebhooks: Array<{\n\tpackage_id: string\n\tpackage_kody_id: string\n\tpackage_name: string\n\tname: string\n\texport_name: string\n\tdescription: string | null\n\tresponse_mode: \"ack\" | \"sync\"\n\tinput_mode: \"request\" | \"params\"\n\trate_limit_per_minute: number\n\tverification: {\n\ttype: \"hmac-sha256\" | \"hmac-sha1\"\n\theader: string\n\tsecretName?: string\n\tencoding: \"hex\" | \"base64\"\n\tprefix?: string\n\tsignedPayload?: \"body\" | \"timestamp.body\" | \"url.form-sorted\"\n\tformFields?: \"received\" | \"dedupe\"\n\tprofile?: \"standard-webhooks\"\n} | {\n\ttype: \"url-secret\"\n} | {\n\ttype: \"oidc-jwt\"\n\tissuer: string\n\tjwksUrl: string\n\taudience: string\n\tsub?: string\n\temail?: string\n} | null\n\treplay: {\n\ttimestampHeader?: string\n\ttimestampFormat?: \"unix-seconds\" | \"unix-millis\" | \"iso-8601\" | \"stripe-signature\"\n\ttoleranceSeconds?: number\n\tdeliveryIdHeader?: string\n} | null\n\t/** Platform-answered subscription challenge from package.json#kody.webhooks[].challenge (secretName is a credential need key, never a value). Null when not declared. */\n\tchallenge: {\n\ttype: \"subscription-challenge\"\n\tmethod: \"GET\" | \"POST\"\n\tchallenge: {\n\tin: \"query\" | \"json\"\n\tkey: string\n}\n\twhen?: {\n\tquery?: Record<string, string | Array<string>>\n\tjson?: Record<string, string>\n}\n\tprove?: {\n\tkind: \"none\"\n} | {\n\tkind: \"verify-token\"\n\tin: \"query\"\n\tkey: string\n\tsecretName: string\n\trequired?: boolean\n} | {\n\tkind: \"hmac\"\n\tsecretName: string\n\talgorithm: \"hmac-sha256\"\n\tencoding: \"hex\" | \"base64\"\n\tprefix?: string\n} | {\n\tkind: \"request-hmac\"\n\tsecretName: string\n\talgorithm: \"hmac-sha256\"\n\tencoding: \"hex\" | \"base64\"\n\tprefix?: string\n\ttimestampHeader: string\n\tsignatureHeader: string\n\tsignedPayload: \"v0.timestamp.body\"\n}\n\trespond: {\n\tas: \"text\"\n} | {\n\tas: \"json\"\n\tkey: string\n} | {\n\tas: \"json-hmac\"\n\tkey: string\n}\n} | null\n\t/** True when a URL secret has been minted for this webhook. */\n\tminted: boolean\n\t/** True when this webhook has a live enablement. */\n\tapproved: boolean\n\t/** Open this and click Approve to turn the webhook on. Null when approved or not minted. */\n\tapproval_url: string | null\n\t/** Webhook endpoint id when minted. Pass to rotate when several URLs share the name. Turn it off with enablementDisable. Null when not minted. */\n\tendpoint_id: string | null\n\t/** Short label when several URLs share the declared webhook name. Null when unlabeled or not minted. */\n\tinstance_label: string | null\n\t/** Opaque handle for webhookUrlApply. Null when not minted. Never a credential. */\n\thandle: string | null\n\t/** Public hostname of the ingress origin. Null when not minted. */\n\turl_host: string | null\n\tcreated_at: string | null\n\trotated_at: string | null\n\t/** ISO timestamp while the previous URL still accepts deliveries after rotate. Null when there is no live overlap. */\n\tprevious_url_active_until: string | null\n}>\n\t/** Minted URLs whose webhook name the package no longer declares. They cannot run. Remove one with webhookEndpointDelete. */\n\torphaned_endpoints: Array<{\n\tpackage_id: string\n\tpackage_kody_id: string\n\tpackage_name: string\n\t/** Webhook name the URL was minted for. No longer declared. */\n\tname: string\n\t/** Pass to webhookEndpointDelete. */\n\tendpoint_id: string\n\tinstance_label: string | null\n\thandle: string\n\t/** True when an enablement is still live for this endpoint. */\n\tapproved: boolean\n\tcreated_at: string\n}>\n}"
 				},
 				{
 					"name": "webhookUrlMint",

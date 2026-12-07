@@ -110,10 +110,12 @@ Route: `GET|POST /@:username/webhooks/:packageKodyId/:webhookName/:urlSecret`
      `aud`, `exp` / `nbf` / `iat` (60s skew) and optional `email` with
      `email_verified`. Failure → **401** with an `oidc_*` log error;
      `Authorization` never reaches the export.
-   - HMAC: try `verification.secretName` (user/package scope), then the previous
-     secret in grace, then package-owned
-     `webhook_endpoints.hmac_secret_encrypted`. Missing secret or mismatch →
-     **401** (missing secrets get a clear log error).
+   - HMAC: resolve `verification.secretName` by credential ID from the endpoint
+     mapping or org default. An absent, explicit None, or unusable mapping
+     returns **401** and records `verification_secret_unmapped:<key>`. With a
+     mapped Key, try it first, then the previous secret in grace, then
+     package-owned `webhook_endpoints.hmac_secret_encrypted`. Missing secret or
+     mismatch → **401** (missing secrets get a clear log error).
    - Declared `replay.timestampHeader`: missing, unparseable or stale → same
      generic **401** before dispatch or any accepting run record. Declared
      `deliveryIdHeader`: missing → same; present → idempotency key.

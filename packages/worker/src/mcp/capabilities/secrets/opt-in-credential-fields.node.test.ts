@@ -851,9 +851,13 @@ test('name-based references keep the old name: the rename lists stored ones and 
 	await set({ name: 'signing', value: 'whsec' })
 	const signing = await entry('signing')
 	sqlite.exec(
-		`INSERT INTO webhook_endpoints
+		`INSERT INTO saved_packages (id, user_id, name, kody_id, description, source_id)
+		 VALUES ('pkg-1', '${ownerId}', 'Example', 'example', '', 'source-example');
+		 INSERT INTO webhook_endpoints
 		 (id, user_id, package_id, webhook_name, url_secret_hash, created_at, rotated_at, hmac_secret_name)
-		 VALUES ('wh-1', '${ownerId}', 'pkg-1', 'stripe', 'hash', 'now', 'now', 'signing');`,
+		 VALUES ('wh-1', '${ownerId}', 'pkg-1', 'stripe', 'hash', 'now', 'now', 'signing');
+		 INSERT INTO secret_provider_bindings (user_id, provider_id, package_id, door_secret_name)
+		 VALUES ('${ownerId}', 'vault', 'pkg-1', 'signing');`,
 	)
 	const result = await credentialUpdateCapability.handler(
 		{ credential_id: signing!.id, name: 'stripeSigning' },
@@ -861,10 +865,10 @@ test('name-based references keep the old name: the rename lists stored ones and 
 	)
 	expect(result.rename?.known_references).toEqual([
 		{
-			kind: 'webhook-verification',
-			id: 'wh-1',
+			kind: 'secret-provider-door',
+			id: 'vault',
 			package_id: 'pkg-1',
-			label: 'Webhook stripe verification secret',
+			label: 'Secret provider vault door key',
 		},
 	])
 	const userId = ownerIdFromStored(ownerId)

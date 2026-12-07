@@ -668,7 +668,6 @@ export async function mintWebhookUrlForUser(input: {
 				endpointId: stored.id,
 				hmacSecretName: declaredSecret.key,
 				hmacCredentialId: declaredSecret.credentialId,
-				snapshotSource: declaredSecret.source,
 				hmacVerificationSecretEncrypted: snapshot,
 			})
 		} catch (error) {

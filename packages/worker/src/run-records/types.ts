@@ -16,6 +16,10 @@
  */
 
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
+import {
+	backgroundExecutorTimeoutMs,
+	isBackgroundDeliveryRunSurface,
+} from '#mcp/executor-budgets.ts'
 import type { RunStartedBy } from './run-started-by.ts'
 import { runState, type RunStatus } from './run-state.ts'
 
@@ -371,10 +375,10 @@ const runRecordStaleRunningTtlMs = 24 * 60 * 60 * 1000
 export const runRecordStaleRunningTtlMsShortLived = 3 * 60 * 1000
 
 /**
- * Webhook runs: ack-queue deliveries get the 5-minute background sandbox
- * budget, so a legitimate run must not be reconciled before it can finish.
+ * Background deliveries need their full sandbox budget plus time to persist.
  */
-export const runRecordStaleRunningTtlMsBackground = 10 * 60 * 1000
+export const runRecordStaleRunningTtlMsBackground =
+	backgroundExecutorTimeoutMs + 5 * 60_000
 
 /** Jobs can run longer than a single sandbox invoke; still bound the history row. */
 export const runRecordStaleRunningTtlMsJob = 6 * 60 * 60 * 1000
@@ -435,15 +439,15 @@ export function jobRunTriggerFromRecord(
 export function runRecordStaleRunningTtlMsForSurface(
 	surface: RunSurface,
 ): number {
+	if (isBackgroundDeliveryRunSurface(surface)) {
+		return runRecordStaleRunningTtlMsBackground
+	}
 	switch (surface) {
 		case 'execute':
 		case 'export':
-		case 'subscription':
 		case 'app_fetch':
 		case 'app_realtime':
 			return runRecordStaleRunningTtlMsShortLived
-		case 'webhook':
-			return runRecordStaleRunningTtlMsBackground
 		case 'job':
 			return runRecordStaleRunningTtlMsJob
 		case 'workflow':

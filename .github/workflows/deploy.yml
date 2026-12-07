@@ -81,6 +81,7 @@ jobs:
       inputs.mode == 'production')
     outputs:
       deploy_sha: ${{ steps.sha_guard.outputs.deploy_sha }}
+      checkpoint_tip: ${{ steps.sha_guard.outputs.checkpoint_tip }}
       should_deploy: ${{ steps.sha_guard.outputs.should_deploy }}
       deploy_main: ${{ steps.sha_guard.outputs.deploy_main }}
       deploy_platform: ${{ steps.sha_guard.outputs.deploy_platform }}
@@ -130,7 +131,7 @@ jobs:
           # Tip-of-main workflow ↔ checkout contract. Bump together with
           # DEPLOY_WORKFLOW_CONTRACT_VERSION in tools/ci/deploy-workflow-contract.ts
           # when this workflow gains a checkout-coupled requirement.
-          EXPECTED_DEPLOY_WORKFLOW_CONTRACT: '7'
+          EXPECTED_DEPLOY_WORKFLOW_CONTRACT: '8'
         run: |
           set -euo pipefail
           DEPLOY_SHA="$WORKFLOW_RUN_SHA"
@@ -163,6 +164,21 @@ jobs:
             GUARD_OUTPUT="should_deploy=false"
             echo "Skipping deploy: $DEPLOY_SHA predates deploy-sha-guard.ts and is not main HEAD $HEAD_SHA."
           fi
+          if [ "$GUARD_OUTPUT" = "should_deploy=true" ]; then
+            # Tip-of-main Deploy must not depend on a script absent at the target.
+            if [ ! -f tools/ci/deploy-workflow-contract.ts ]; then
+              echo "This commit predates the current deploy workflow. Redeploy from main or a newer commit." >&2
+              exit 1
+            fi
+            node tools/ci/deploy-workflow-contract.ts
+            PATH_PLAN="$(node tools/ci/deploy-worker-checkpoint.ts paths "$DEPLOY_SHA" "$EVENT_NAME")"
+            PATH_MODE="$(jq -r '.mode' <<< "$PATH_PLAN")"
+            echo "checkpoint_tip=$(jq -r '.tip' <<< "$PATH_PLAN")" >> "$GITHUB_OUTPUT"
+            if [ "$PATH_MODE" = "stale" ]; then
+              echo "Skipping deploy: a newer Worker deploy has already succeeded."
+              GUARD_OUTPUT="should_deploy=false"
+            fi
+          fi
           if [ "$GUARD_OUTPUT" != "should_deploy=true" ]; then
             echo "should_deploy=false" >> "$GITHUB_OUTPUT"
             echo "deploy_main=false" >> "$GITHUB_OUTPUT"
@@ -182,24 +198,7 @@ jobs:
           fi
           echo "should_deploy=true" >> "$GITHUB_OUTPUT"
 
-          # Fail fast when tip-of-main deploy.yml relies on checkout-side
-          # scripts/flags this SHA lacks (tools/ci/deploy-workflow-contract.ts).
-          # Runs before path filters, migrations, or any worker upload.
-          if [ ! -f tools/ci/deploy-workflow-contract.ts ]; then
-            echo "This commit predates the current deploy workflow (missing deploy-workflow-contract). Redeploy from main or a newer commit." >&2
-            exit 1
-          fi
-          node tools/ci/deploy-workflow-contract.ts
-
-          # Always redeploy the DR control plane and status worker on manual
-          # workflow_dispatch. On push-driven deploys, path-filter against a
-          # short ancestor window (not tip^..tip alone): a cancelled Validate
-          # on an intermediate main commit (e.g. squash-merge raced by the
-          # next merge) would otherwise skip optional workers forever, because
-          # the later tip's single-commit diff no longer lists those paths
-          # even though the tip tree contains them (#2436 seal window after
-          # #2438).
-          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+          if [ "$PATH_MODE" = "all" ]; then
             echo "deploy_main=true" >> "$GITHUB_OUTPUT"
             echo "deploy_platform=true" >> "$GITHUB_OUTPUT"
             echo "deploy_runtime=true" >> "$GITHUB_OUTPUT"
@@ -211,33 +210,22 @@ jobs:
             echo "deploy_api_worker=true" >> "$GITHUB_OUTPUT"
             echo "deploy_api_docs_worker=true" >> "$GITHUB_OUTPUT"
             echo "deploy_nx_cache_worker=true" >> "$GITHUB_OUTPUT"
-            echo "Backup control plane deploy: forced (workflow_dispatch)."
-            echo "Status worker deploy: forced (workflow_dispatch)."
-            echo "API worker deploy: forced (workflow_dispatch)."
-            echo "API docs worker deploy: forced (workflow_dispatch)."
-            echo "Nx cache worker deploy: forced (workflow_dispatch)."
+            echo "All Worker lanes selected: manual dispatch or no usable successful-deploy checkpoint."
             exit 0
           fi
 
-          PATH_FILTER_LOOKBACK=15
-          if git rev-parse --verify "${DEPLOY_SHA}~${PATH_FILTER_LOOKBACK}" >/dev/null 2>&1; then
-            PATH_FILTER_BASE="${DEPLOY_SHA}~${PATH_FILTER_LOOKBACK}"
-          else
-            PATH_FILTER_BASE="$(git rev-list --max-parents=0 -n1 "${DEPLOY_SHA}")"
-          fi
-          echo "Path filter range: ${PATH_FILTER_BASE}..${DEPLOY_SHA}"
-
-          # Union of paths touched by any commit in the window (not tip-tree
-          # net diff). An A→B→A revert still lists the path so production is
-          # forced back onto the tip binary.
           PATH_FILTER_LIST="$(mktemp)"
-          git log --name-only --pretty=format: "${PATH_FILTER_BASE}..${DEPLOY_SHA}" |
-            sed '/^$/d' |
-            sort -u >"$PATH_FILTER_LIST"
+          jq -r '.paths[]' <<< "$PATH_PLAN" >"$PATH_FILTER_LIST"
           echo "Path filter paths ($(wc -l <"$PATH_FILTER_LIST") unique):"
           head -n 40 "$PATH_FILTER_LIST"
 
-          node tools/ci/deploy-path-filter.ts <"$PATH_FILTER_LIST" | tee -a "$GITHUB_OUTPUT"
+          if [ -s "$PATH_FILTER_LIST" ]; then
+            node tools/ci/deploy-path-filter.ts <"$PATH_FILTER_LIST" | tee -a "$GITHUB_OUTPUT"
+          else
+            for lane in main platform runtime jobs highlight push_queue api_worker; do
+              echo "deploy_${lane}=false" >> "$GITHUB_OUTPUT"
+            done
+          fi
 
           if grep -E \
             '^(\.github/workflows/deploy\.yml|tools/ci/backup-resources|packages/backup-control-plane/|packages/shared/src/backup-)' \
@@ -1999,3 +1987,45 @@ jobs:
     secrets: inherit
     with:
       sha: ${{ needs.deploy.outputs.deploy_sha }}
+
+  record-worker-deploy-checkpoint:
+    name: Record successful Worker deploy checkpoint
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    needs:
+      - deploy
+      - deploy-status-worker
+      - deploy-api-worker
+      - deploy-api-docs-worker
+      - deploy-backup-control-plane
+      - deploy-nx-cache-worker
+    if: >-
+      !cancelled() && needs.deploy.result == 'success' &&
+      needs.deploy.outputs.should_deploy == 'true' &&
+      (needs.deploy.outputs.deploy_status_worker == 'false' ||
+        needs.deploy-status-worker.result == 'success') &&
+      (needs.deploy.outputs.deploy_api_worker == 'false' ||
+        needs.deploy-api-worker.result == 'success') &&
+      (needs.deploy.outputs.deploy_api_docs_worker == 'false' ||
+        needs.deploy-api-docs-worker.result == 'success') &&
+      (needs.deploy.outputs.deploy_backup_control_plane == 'false' ||
+        needs.deploy-backup-control-plane.result == 'success') &&
+      (needs.deploy.outputs.deploy_nx_cache_worker == 'false' ||
+        needs.deploy-nx-cache-worker.result == 'success')
+    steps:
+      - uses: actions/checkout@v6.0.2
+        with:
+          ref: ${{ needs.deploy.outputs.deploy_sha }}
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 26
+      - name: Advance checkpoint
+        env:
+          HUSKY: '0'
+          DEPLOY_SHA: ${{ needs.deploy.outputs.deploy_sha }}
+          CHECKPOINT_TIP: ${{ needs.deploy.outputs.checkpoint_tip }}
+        run:
+          node tools/ci/deploy-worker-checkpoint.ts record "$DEPLOY_SHA"
+          "$CHECKPOINT_TIP"

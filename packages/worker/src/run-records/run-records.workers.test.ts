@@ -949,6 +949,40 @@ test('cap and stale retention journey', async () => {
 		})
 	}
 
+	{
+		const userId = uniqueUserId('subscription-budget')
+		await seedRuns(userId, [
+			{
+				id: 'live-subscription',
+				status: 'running',
+				startedAt: iso(Date.now() - backgroundExecutorTimeoutMs + 10_000),
+				surface: 'subscription',
+				idempotencyKey: 'delivery-live',
+			},
+			{
+				id: 'stranded-subscription',
+				status: 'running',
+				startedAt: iso(
+					Date.now() - runRecordStaleRunningTtlMsBackground - 1_000,
+				),
+				surface: 'subscription',
+				idempotencyKey: 'delivery-stranded',
+			},
+		])
+		expect((await getRun(userId, 'live-subscription'))?.run.status).toBe(
+			'running',
+		)
+		await armRetentionOnNextFinish(userId, 2)
+		await finishOk(userId, 'retention-trigger', { name: 'retention-trigger' })
+		expect(
+			await summarizeRunRecords({ env, userId, since: iso(0) }),
+		).toMatchObject({ running: 1, ignored: 1 })
+		expect((await getRun(userId, 'stranded-subscription'))?.run).toMatchObject({
+			status: 'error',
+			errorName: runRecordPlatformInterruptedErrorName,
+		})
+	}
+
 	// --- queued deliveries stay auto-ignored; scheduled ticks stay visible and releasable ---
 	{
 		const userId = uniqueUserId('idempotent-platform-interrupt')
@@ -971,7 +1005,9 @@ test('cap and stale retention journey', async () => {
 			{
 				id: 'stale-subscription-delivery',
 				status: 'running',
-				startedAt: staleShortStartedAt,
+				startedAt: iso(
+					Date.now() - runRecordStaleRunningTtlMsBackground - 1_000,
+				),
 				surface: 'subscription',
 				idempotencyKey: 'delivery-123',
 			},
