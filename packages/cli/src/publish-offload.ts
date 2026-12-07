@@ -1,4 +1,5 @@
 import { createInterface } from 'node:readline/promises'
+import { setTimeout as delay } from 'node:timers/promises'
 import {
 	publishBuildUploadUrl,
 	pushHeadForPublish,
@@ -6,6 +7,7 @@ import {
 	type PublishBuilder,
 	type PublishPushRemote,
 } from './local-publish-build.js'
+import { PublishBuilderNotFoundError } from './publish-builder-artifact.js'
 import { executionContextPublishDocsUrl } from './publish-limit-advice.js'
 
 /** Same page the worker links from resource-limit errors. */
@@ -19,6 +21,7 @@ type Call = (
 
 /** Long enough for a large push; the token is minted per publish. */
 const publishPushRemoteTtlSeconds = 900
+const publishBuilderRetryDelaysMs = [1_000, 2_000, 4_000]
 
 function packageRef(target: Record<string, unknown>) {
 	return Object.fromEntries(
@@ -82,55 +85,76 @@ async function buildThenPublish(input: {
 					log,
 				)
 			: null
-	const created = (await input.call('packagePublishBuildCreate', {
-		...input.target,
-		origin: input.origin,
-		...(pushed ? { expected_commit: pushed.head } : {}),
-	})) as {
-		build_id: string
-		builder_digest?: string
-		package_id: string
-		commit: string
-		upload_path: string
-		source_root?: string
-		manifest_path?: string
-		upload_ticket?: string
-		context_name?: string
-	}
+	const createBuild = async () =>
+		(await input.call('packagePublishBuildCreate', {
+			...input.target,
+			origin: input.origin,
+			...(pushed ? { expected_commit: pushed.head } : {}),
+		})) as {
+			build_id: string
+			builder_digest?: string
+			package_id: string
+			commit: string
+			upload_path: string
+			source_root?: string
+			manifest_path?: string
+			upload_ticket?: string
+			context_name?: string
+		}
+	let created = await createBuild()
 	if (pushed) {
-		if (created.commit !== pushed.head) {
-			throw new Error(
-				`Kody sees ${String(created.commit).slice(0, 12)} for this package, not your HEAD ${pushed.head.slice(0, 12)}. Nothing was built or uploaded. Push HEAD to the package's Kody remote and try again.`,
-			)
+		for (let retry = 0; ; retry++) {
+			if (created.commit !== pushed.head) {
+				throw new Error(
+					`Kody sees ${String(created.commit).slice(0, 12)} for this package, not your HEAD ${pushed.head.slice(0, 12)}. Nothing was built or uploaded. Push HEAD to the package's Kody remote and try again.`,
+				)
+			}
+			if (!created.upload_ticket) {
+				throw new Error('Kody did not return an upload ticket for this build.')
+			}
+			try {
+				const built = await runLocalPublishBuild({
+					dir: input.cwd,
+					apiUrl: input.apiUrl,
+					ticket: {
+						buildId: created.build_id,
+						packageId: created.package_id,
+						commit: created.commit,
+						...(created.builder_digest === undefined
+							? {}
+							: { builderDigest: created.builder_digest }),
+						...(created.source_root ? { sourceRoot: created.source_root } : {}),
+						...(created.manifest_path
+							? { manifestPath: created.manifest_path }
+							: {}),
+						userId: '',
+						uploadUrl: publishBuildUploadUrl(input.apiUrl, created.upload_path),
+						ticket: created.upload_ticket,
+					},
+					log,
+					...(input.fetchFn ? { fetchFn: input.fetchFn } : {}),
+					...(input.loadBuilder ? { loadBuilder: input.loadBuilder } : {}),
+				})
+				input.writeErr(
+					`Built ${built.targets} targets locally in ${built.buildMs} ms (${built.uploadedChunks} chunks uploaded, ${built.reusedChunks} reused).\n`,
+				)
+				break
+			} catch (error) {
+				if (!(error instanceof PublishBuilderNotFoundError)) throw error
+				const waitMs = publishBuilderRetryDelaysMs[retry]
+				if (waitMs === undefined) {
+					throw new Error(
+						'The advertised publish builder is still unavailable (HTTP 404) after retrying with fresh tickets. Kody may be deploying. Wait briefly and run publish again.',
+						{ cause: error },
+					)
+				}
+				log(
+					'The advertised publish builder is unavailable (HTTP 404). Retrying with a fresh ticket.',
+				)
+				await delay(waitMs)
+				created = await createBuild()
+			}
 		}
-		if (!created.upload_ticket) {
-			throw new Error('Kody did not return an upload ticket for this build.')
-		}
-		const built = await runLocalPublishBuild({
-			dir: input.cwd,
-			apiUrl: input.apiUrl,
-			ticket: {
-				buildId: created.build_id,
-				packageId: created.package_id,
-				commit: created.commit,
-				...(created.builder_digest === undefined
-					? {}
-					: { builderDigest: created.builder_digest }),
-				...(created.source_root ? { sourceRoot: created.source_root } : {}),
-				...(created.manifest_path
-					? { manifestPath: created.manifest_path }
-					: {}),
-				userId: '',
-				uploadUrl: publishBuildUploadUrl(input.apiUrl, created.upload_path),
-				ticket: created.upload_ticket,
-			},
-			log,
-			...(input.fetchFn ? { fetchFn: input.fetchFn } : {}),
-			...(input.loadBuilder ? { loadBuilder: input.loadBuilder } : {}),
-		})
-		input.writeErr(
-			`Built ${built.targets} targets locally in ${built.buildMs} ms (${built.uploadedChunks} chunks uploaded, ${built.reusedChunks} reused).\n`,
-		)
 	} else {
 		input.writeErr(
 			`Built on execution context ${created.context_name ?? ''}.\n`,

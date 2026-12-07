@@ -13,10 +13,12 @@ import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { test } from 'node:test'
+import { gzipSync } from 'node:zlib'
 import {
 	publishBuilderVersion,
 	type EcpPublishBuildSource,
 } from '@kody-internal/shared/execution-context-protocol/frames.ts'
+import { publishBuilderArtifactPath } from '@kody-internal/shared/publish-builder-artifact.ts'
 import { buildPublishBuilder } from '../../../tools/build-publish-builder.mjs'
 import {
 	isResourceLimitRefusal,
@@ -316,6 +318,111 @@ test('--build local pushes an unpushed HEAD, has Kody confirm it, then builds it
 	assert.equal(kody.calls[1]!.params.expected_commit, head)
 	assert.equal((server.sealed() as { commit: string }).commit, head)
 })
+
+for (const outcome of ['recovered', 'exhausted', 'non-404'] as const) {
+	test(`--build local rollout retry: ${outcome}`, async (t) => {
+		const { dir, remote, commit } = repoWithKodyRemote({
+			'package.json': '{}',
+			'index.ts': 'export default 1',
+		})
+		t.after(() => {
+			for (const path of [dir, remote])
+				rmSync(path, { recursive: true, force: true })
+		})
+		const events =
+			[{ type: 'files', files: [] }, { type: 'done' }]
+				.map((event) => JSON.stringify(event))
+				.join('\n') + '\n'
+		const artifact = gzipSync(
+			JSON.stringify({
+				entry: Buffer.from(
+					`export default { fetch: () => new Response(${JSON.stringify(events)}) }; // ${dir}`,
+				).toString('base64'),
+				wasm: {},
+			}),
+		)
+		const unavailable = '0'.repeat(64)
+		const available = createHash('sha256').update(artifact).digest('hex')
+		const kody = fakePublishCall({ remote })
+		let attempts = 0
+		const downloads: Array<string> = []
+		const uploads: Array<string> = []
+		const publish = runPublishWithBuild({
+			build: 'local',
+			target: { kody_id: '@me/pkg' },
+			call: async (operation, params) => {
+				const result = await kody.call(operation, params)
+				if (operation !== 'packagePublishBuildCreate') return result
+				assert.equal(params.expected_commit, commit)
+				const attempt = ++attempts
+				return {
+					...result,
+					build_id: `pb_${attempt}`,
+					upload_path: `/v1/publish-builds/pb_${attempt}`,
+					upload_ticket: `ticket_${attempt}`,
+					builder_digest:
+						outcome === 'recovered' && attempt > 1 ? available : unavailable,
+				}
+			},
+			apiUrl: 'https://kody.test',
+			cwd: dir,
+			interactive: false,
+			writeErr: () => {},
+			fetchFn: async (url, init) => {
+				const path = new URL(String(url)).pathname
+				if (path.startsWith('/v1/publish-builders/')) {
+					downloads.push(path)
+					if (path === publishBuilderArtifactPath(available))
+						return new Response(artifact)
+					assert.equal(path, publishBuilderArtifactPath(unavailable))
+					return new Response(null, {
+						status: outcome === 'non-404' ? 503 : 404,
+					})
+				}
+				uploads.push(path)
+				assert.equal(
+					new Headers(init?.headers).get('authorization'),
+					'Bearer ticket_2',
+				)
+				return Response.json({ status: 'sealed' })
+			},
+		})
+		if (outcome === 'recovered') {
+			assert.deepEqual(await publish, { status: 'published' })
+			assert.deepEqual(
+				downloads,
+				[unavailable, available].map(publishBuilderArtifactPath),
+			)
+			assert.deepEqual(uploads, [
+				'/v1/publish-builds/pb_2',
+				'/v1/publish-builds/pb_2/seal',
+			])
+			assert.equal(kody.calls.at(-1)?.params.publish_build_id, 'pb_2')
+		} else {
+			await assert.rejects(
+				publish,
+				outcome === 'exhausted'
+					? /still unavailable .* after retrying with fresh tickets/
+					: /HTTP 503/,
+			)
+			assert.equal(attempts, outcome === 'exhausted' ? 4 : 1)
+			assert.equal(downloads.length, attempts)
+			assert.deepEqual(uploads, [])
+			assert.equal(
+				kody.calls.some(
+					({ operationId }) => operationId === 'packagePublishExternalPush',
+				),
+				false,
+			)
+		}
+		assert.equal(
+			kody.calls.filter(
+				({ operationId }) => operationId === 'packageGetGitRemote',
+			).length,
+			1,
+		)
+	})
+}
 
 test('--build local never builds or uploads a commit Kody does not confirm', async () => {
 	const { dir, remote } = repoWithKodyRemote({

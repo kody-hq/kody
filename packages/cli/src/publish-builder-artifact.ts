@@ -20,6 +20,12 @@ const maxArtifactBytes = 24 * 1024 * 1024
 const maxUnpackedBytes = 64 * 1024 * 1024
 const wasmNamePattern = /^[a-zA-Z0-9_-]+\.wasm$/
 
+export class PublishBuilderNotFoundError extends Error {
+	constructor() {
+		super('The advertised publish builder is not yet available (HTTP 404).')
+	}
+}
+
 function sha256(data: string | Uint8Array) {
 	return createHash('sha256').update(data).digest('hex')
 }
@@ -166,10 +172,12 @@ export async function resolvePublishBuilderArtifact(input: {
 	}
 	let bytes = await readCached(join(directory, digest))
 	if (!bytes || sha256(bytes) !== digest) {
-		bytes = await readBoundedResponse(
-			await get(publishBuilderArtifactPath(digest), 60_000),
-			maxArtifactBytes,
-		)
+		const response = await get(publishBuilderArtifactPath(digest), 60_000)
+		if (input.mode === 'publish' && response.status === 404) {
+			await response.body?.cancel()
+			throw new PublishBuilderNotFoundError()
+		}
+		bytes = await readBoundedResponse(response, maxArtifactBytes)
 		if (sha256(bytes) !== digest) {
 			throw new Error(
 				'The downloaded publish builder does not match its advertised digest.',
