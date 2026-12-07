@@ -991,36 +991,40 @@ export async function getPackageMergeRequestForPackage(input: {
 	}
 }
 
-async function kodyMigrationLabel(
+async function findKodyMigration(
 	env: Env,
 	request: PackageMergeRequest,
-	requiredBaseCommit: string | null = null,
-): Promise<{ codemod_id: string } | null> {
+	preferredBaseCommit: string | null = null,
+) {
 	if (
 		request.requestedByUserId !== KODY_PACKAGE_MIGRATION_ACTOR_ID ||
 		request.codemodId == null
 	) {
 		return null
 	}
-	const match = await env.APP_DB.prepare(
-		`SELECT 1 AS found
+	return await env.APP_DB.prepare(
+		`SELECT items.before_commit
 		FROM package_codemod_run_items AS items
 		JOIN package_codemod_runs AS runs ON runs.id = items.run_id
 		WHERE items.package_id = ?
 			AND items.proposed_commit = ?
 			AND runs.codemod_id = ?
-			AND (? IS NULL OR items.before_commit = ?)
+		ORDER BY (items.before_commit IS ?) DESC
 		LIMIT 1`,
 	)
 		.bind(
 			request.packageId,
 			request.headCommit,
 			request.codemodId,
-			requiredBaseCommit,
-			requiredBaseCommit,
+			preferredBaseCommit,
 		)
-		.first<{ found: number }>()
-	return match ? { codemod_id: request.codemodId } : null
+		.first<{ before_commit: string | null }>()
+}
+
+async function kodyMigrationLabel(env: Env, request: PackageMergeRequest) {
+	return request.codemodId != null && (await findKodyMigration(env, request))
+		? { codemod_id: request.codemodId }
+		: null
 }
 
 async function packageOwner(input: {
@@ -1354,12 +1358,10 @@ export async function mergePackageMergeRequest(input: {
 			current_base_commit: git.head.commit,
 		}
 	}
-	const platformMigration = await kodyMigrationLabel(
+	const platformMigration = await findKodyMigration(
 		input.env,
 		request,
-		git.head.commit === servingCommitForSource(git.source)
-			? null
-			: git.head.commit,
+		git.head.commit,
 	)
 	const result = await withDeadline(
 		{
@@ -1387,13 +1389,12 @@ export async function mergePackageMergeRequest(input: {
 				via: input.via,
 				protectedMainMerge: input.via === 'website',
 				credentialNeedsApproved: input.credentialNeedsApproved === true,
-				...(platformMigration
-					? {
-							requirePackageDocs: false,
-							enforceCredentialStamp: false,
-							enforceAppCapabilities: false,
-						}
-					: {}),
+				migrationCheckOptOut: platformMigration
+					? git.head.commit === platformMigration.before_commit ||
+						git.head.commit === servingCommitForSource(git.source)
+						? 'checked_base'
+						: 'landed_candidate'
+					: undefined,
 				requestUrl: url,
 			}),
 	)

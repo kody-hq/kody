@@ -1,6 +1,7 @@
 import { beforeEach, expect, test, vi } from 'vitest'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import type { PackageMergeRequestResult } from '#worker/repo/package-merge-result.ts'
+import type { PackageMergeEngineInput } from '#worker/repo/package-merge-engine.ts'
 
 const mockModule = vi.hoisted(() => {
 	const noticePromises: Array<Promise<unknown>> = []
@@ -32,11 +33,9 @@ const mockModule = vi.hoisted(() => {
 	}
 	const ownerRecipients: Array<{ userId: string; email: string }> = []
 	const mergePackageRequest = vi.fn(
-		async (_input?: {
-			requirePackageDocs?: false
-			enforceCredentialStamp?: false
-			enforceAppCapabilities?: false
-		}): Promise<PackageMergeRequestResult> => ({
+		async (
+			_input?: PackageMergeEngineInput,
+		): Promise<PackageMergeRequestResult> => ({
 			status: 'merged',
 			merged_commit: 'merge-1',
 			published_commit: 'merge-1',
@@ -254,9 +253,12 @@ function testEnv(codemodHead = 'head-1', codemodBase = 'base-1') {
 								}
 							}
 							if (query.includes('FROM package_codemod_run_items AS items')) {
-								return values[1] === codemodHead &&
-									(values[3] == null || values[3] === codemodBase)
-									? { id: 'item-1', revert_of_run_id: null, found: 1 }
+								return values[1] === codemodHead
+									? {
+											id: 'item-1',
+											revert_of_run_id: null,
+											before_commit: codemodBase,
+										}
 									: null
 							}
 							if (
@@ -556,12 +558,12 @@ test('a merged codemod request records its ledger item as applied', async () => 
 })
 
 test.each([
-	{ actor: 'kody', recordedHead: 'head-1', enforcement: false },
-	{ actor: 'kody', recordedHead: 'other-head', enforcement: undefined },
-	{ actor: 'opener-1', recordedHead: 'head-1', enforcement: undefined },
+	{ actor: 'kody', recordedHead: 'head-1', optOut: 'checked_base' },
+	{ actor: 'kody', recordedHead: 'other-head', optOut: undefined },
+	{ actor: 'opener-1', recordedHead: 'head-1', optOut: undefined },
 ])(
 	'only the recorded platform codemod commit gets migration check opt-outs ($actor, $recordedHead)',
-	async ({ actor, recordedHead, enforcement }) => {
+	async ({ actor, recordedHead, optOut }) => {
 		const env = testEnv(recordedHead)
 		const request = {
 			...mockModule.request,
@@ -590,9 +592,7 @@ test.each([
 
 		const [payload] = mockModule.mergePackageRequest.mock.calls[0] ?? []
 		expect(payload).toBeDefined()
-		expect(payload?.requirePackageDocs).toBe(enforcement)
-		expect(payload?.enforceCredentialStamp).toBe(enforcement)
-		expect(payload?.enforceAppCapabilities).toBe(enforcement)
+		expect(payload?.migrationCheckOptOut).toBe(optOut)
 	},
 )
 
@@ -601,23 +601,23 @@ test.each([
 		scenario: 'main includes an unpublished README deletion',
 		publishedCommit: 'base-1',
 		servingCommit: 'base-1',
-		enforcement: undefined,
+		optOut: 'landed_candidate',
 	},
 	{
 		scenario: 'main has a published head that is not serving yet',
 		publishedCommit: 'base-2',
 		servingCommit: 'base-1',
-		enforcement: undefined,
+		optOut: 'landed_candidate',
 	},
 	{
 		scenario: 'main has drifted but its head is already serving',
 		publishedCommit: 'base-2',
 		servingCommit: 'base-2',
-		enforcement: false,
+		optOut: 'checked_base',
 	},
 ] as const)(
 	'migration merge check policy when $scenario',
-	async ({ publishedCommit, servingCommit, enforcement }) => {
+	async ({ publishedCommit, servingCommit, optOut }) => {
 		const request = {
 			...mockModule.request,
 			branch: 'kody/codemod-0018',
@@ -657,9 +657,7 @@ test.each([
 
 		const [payload] = mockModule.mergePackageRequest.mock.calls[0] ?? []
 		expect(payload).toBeDefined()
-		expect(payload?.requirePackageDocs).toBe(enforcement)
-		expect(payload?.enforceCredentialStamp).toBe(enforcement)
-		expect(payload?.enforceAppCapabilities).toBe(enforcement)
+		expect(payload?.migrationCheckOptOut).toBe(optOut)
 	},
 )
 

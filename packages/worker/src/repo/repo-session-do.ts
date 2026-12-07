@@ -5595,18 +5595,19 @@ class RepoSessionBase extends DurableObject<Env> {
 	}
 
 	async mergePackageRequest(
-		input: PackageMergeEngineInput & {
-			requirePackageDocs?: false
-			enforceCredentialStamp?: false
-			enforceAppCapabilities?: false
-		},
+		input: PackageMergeEngineInput,
 	): Promise<PackageMergeRequestResult> {
 		return await this.withPackageMergeLock(
 			async () =>
 				await runPackageMergeEngine({
 					env: this.env,
 					request: input,
-					publish: async ({ commit, branch, beforeFinalize }) =>
+					publish: async ({
+						commit,
+						branch,
+						beforeFinalize,
+						skipMigrationChecks,
+					}) =>
 						await this.publishFromExternalRefUnlocked({
 							sessionId: input.sessionId,
 							sourceId: input.sourceId,
@@ -5616,9 +5617,13 @@ class RepoSessionBase extends DurableObject<Env> {
 							expectedHead: commit,
 							protectedMainMerge: input.protectedMainMerge,
 							credentialNeedsApproved: true,
-							requirePackageDocs: input.requirePackageDocs,
-							enforceCredentialStamp: input.enforceCredentialStamp,
-							enforceAppCapabilities: input.enforceAppCapabilities,
+							...(skipMigrationChecks
+								? {
+										requirePackageDocs: false,
+										enforceCredentialStamp: false,
+										enforceAppCapabilities: false,
+									}
+								: {}),
 							requestedByUserId: input.mergerUserId,
 							beforeFinalize,
 						}),

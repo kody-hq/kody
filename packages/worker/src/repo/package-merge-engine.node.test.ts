@@ -376,12 +376,34 @@ test('credential changes block agent merge without publishing or attribution', a
 	expect(mockModule.notePackageAppPublishRequester).not.toHaveBeenCalled()
 })
 
+test('an unpublished main change is checked even if a merge candidate was staged', async () => {
+	mockModule.refs.set('refs/heads/kody/merge/mr-1', 'old-candidate')
+	const result = await runPackageMergeEngine({
+		env: { APP_DB: {} } as Env,
+		request: { ...baseRequest, migrationCheckOptOut: 'landed_candidate' },
+		publish: async ({ skipMigrationChecks }) => {
+			expect(skipMigrationChecks).toBe(false)
+			return {
+				status: 'checks_failed',
+				run_id: 'run-1',
+				manifest: null,
+				failed_checks: [
+					{ kind: 'docs', ok: false, message: 'Missing README.md' },
+				],
+			}
+		},
+	})
+	expect(result.status).toBe('checks_failed')
+	expect(mockModule.refs.get('refs/heads/main')).toBe('base-1')
+})
+
 test('failed finalize can retry from the merged main commit and records merger attribution', async () => {
 	const env = { APP_DB: {} } as Env
 	const first = await runPackageMergeEngine({
 		env,
-		request: baseRequest,
-		publish: async ({ beforeFinalize }) => {
+		request: { ...baseRequest, migrationCheckOptOut: 'checked_base' },
+		publish: async ({ beforeFinalize, skipMigrationChecks }) => {
+			expect(skipMigrationChecks).toBe(true)
 			await beforeFinalize()
 			throw new Error('finalize unavailable')
 		},
@@ -391,11 +413,17 @@ test('failed finalize can retry from the merged main commit and records merger a
 		merged_commit: 'merge-1',
 	})
 	expect(mockModule.refs.get('refs/heads/main')).toBe('merge-1')
+	expect(mockModule.refs.get('refs/heads/kody/merge/mr-1')).toBe('merge-1')
 
 	const second = await runPackageMergeEngine({
 		env,
-		request: baseRequest,
-		publish: async ({ beforeFinalize, commit }) => {
+		request: {
+			...baseRequest,
+			expectedBaseCommit: 'merge-1',
+			migrationCheckOptOut: 'landed_candidate',
+		},
+		publish: async ({ beforeFinalize, commit, skipMigrationChecks }) => {
+			expect(skipMigrationChecks).toBe(true)
 			await beforeFinalize()
 			return {
 				status: 'published',
