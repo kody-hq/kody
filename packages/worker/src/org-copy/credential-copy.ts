@@ -345,14 +345,9 @@ export async function runCredentialCopy(input: CopyInput) {
 	const { env, request, fromOrgId, toOrgId } = input
 	const db = env.APP_DB
 	const actor = request.actor
-	if (
-		!actor ||
-		!['session', 'mcp-oauth', 'cli', 'api-token'].includes(
-			request.credential.kind,
-		)
-	) {
+	if (!actor || !['session', 'api-token'].includes(request.credential.kind)) {
 		throw new McpCallerError(
-			'Credential copy requires an interactive signed-in person.',
+			'Cross-organization credential copy requires a signed-in session or a device token from kody login. Organization-bound OAuth grants cannot copy across organizations.',
 		)
 	}
 	if (fromOrgId === toOrgId)
@@ -368,10 +363,11 @@ export async function runCredentialCopy(input: CopyInput) {
 		if (
 			!token ||
 			token.org_binding !== 'user' ||
+			token.created_via !== 'cli-login' ||
 			getApiTokenStatus(token, new Date()) !== 'active'
 		) {
 			throw new McpCallerError(
-				'Credential copy requires a user-owned token, not an organization-bound token.',
+				'Credential copy requires a user-owned device token from kody login. Tokens delegated through MCP or another token do not authorize cross-organization copy.',
 			)
 		}
 	}

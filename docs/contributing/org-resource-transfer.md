@@ -28,7 +28,10 @@ The engine lives in `packages/worker/src/org-transfer/`.
 `adminCredentialCopy` is an execute-only admin capability for creating
 independent copies of selected stored org-level credentials. It requires Reveal
 on each source credential and permission to create credentials in the target
-org. A member's personal vault is available only to that member.
+org. A member's personal vault is available only to that member. Cross-org copy
+requires a signed-in session or a user-owned device token from `kody login`. An
+OAuth grant bound to one org cannot authorize access to both, including through
+delegated tokens.
 
 ```ts
 const selection = {

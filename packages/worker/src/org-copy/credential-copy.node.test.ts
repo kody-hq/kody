@@ -5,6 +5,7 @@ import {
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { resolveSecret, saveSecret } from '#mcp/secrets/service.ts'
+import { mintCliToken } from '#worker/api-tokens/cli-token.ts'
 import { upsertGrant } from '#worker/orgs/access-writes.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
@@ -68,7 +69,7 @@ async function setup() {
 			.run(org, copier, new Date().toISOString())
 	}
 	const request = deriveRequestContext({
-		source: { kind: 'cli' },
+		source: { kind: 'session' },
 		user: { userId: personIdFromStored(copier), username: 'copier' },
 	})
 	const fakeValue = 'example-secret-value'
@@ -146,6 +147,66 @@ test('Use and View without Reveal cannot copy or disclose the credential name', 
 	expect(JSON.stringify(plan)).not.toContain(t.name)
 	expect((await t.apply(plan.fingerprint)).outcome).toBe('refused')
 	expect(t.getRow(t.target)).toBeUndefined()
+})
+
+test.each(['mcp-oauth', 'cli'] as const)(
+	'%s OAuth grants cannot copy across organizations',
+	async (kind) => {
+		const t = await setup()
+		await t.grant(['secret:read'])
+		const reviewed = await t.plan()
+		expect(reviewed.findings).toEqual([])
+		expect(reviewed.creates).toHaveLength(1)
+		for (const orgId of [t.source, t.target]) {
+			const request = deriveRequestContext({
+				source: { kind },
+				oauthClientId: 'test-client',
+				user: { userId: personIdFromStored(t.copier), username: 'copier' },
+				orgBinding: { org: { id: orgId, slug: null }, role: 'member' },
+			})
+			await expect(t.plan({ request })).rejects.toThrow(
+				'Organization-bound OAuth',
+			)
+			await expect(
+				runCredentialCopy({
+					env: t.env,
+					request,
+					fromOrgId: t.source,
+					toOrgId: t.target,
+					credentialIds: [t.sourceId],
+					mode: 'apply',
+					expectedFingerprint: reviewed.fingerprint,
+				}),
+			).rejects.toThrow('Organization-bound OAuth')
+		}
+		expect(t.getRow(t.target)).toBeUndefined()
+	},
+)
+
+test('only user-owned device API tokens can authorize a cross-org copy', async () => {
+	const t = await setup()
+	await t.grant(['secret:read'])
+	for (const createdVia of ['cli-bootstrap', 'cli-login'] as const) {
+		const token = await mintCliToken({
+			db: t.env.APP_DB,
+			userId: t.copier,
+			orgBinding: 'user',
+			name: createdVia,
+			idleTtlSeconds: 3600,
+			maxLifetimeSeconds: 86400,
+			createdVia,
+		})
+		const request = deriveRequestContext({
+			source: { kind: 'api-token', tokenId: token.id },
+			user: { userId: personIdFromStored(t.copier), username: 'copier' },
+			scopes: token.scopes,
+		})
+		if (createdVia === 'cli-login') {
+			expect((await t.plan({ request })).creates).toHaveLength(1)
+		} else {
+			await expect(t.plan({ request })).rejects.toThrow('Tokens delegated')
+		}
+	}
 })
 
 test('another member cannot copy a private vault credential even with an explicit Reveal grant', async () => {
