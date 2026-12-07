@@ -9,9 +9,11 @@ test('equivalent bundles share one staged KV write per key', async () => {
 		kv,
 		stagingKey: 'fixture',
 		writes: new Map(),
-		bundle: { modules: { 'index.js': 'export default 1' } } as Parameters<
-			typeof writeStagedCheckBundle
-		>[0]['bundle'],
+		bundle: {
+			mainModule: 'index.js',
+			modules: { 'index.js': 'export default 1' },
+			dependencies: [],
+		},
 	}
 	const results = await Promise.all([
 		writeStagedCheckBundle(input),
