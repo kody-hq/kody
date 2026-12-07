@@ -6,6 +6,7 @@ import {
 	UnresolvedStagedCredentialDependencyError,
 } from '#worker/credentials/credential-needs-closure.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import { summarizeInvocationError } from '#worker/package-invocations/invocation-error-summary.ts'
 import { readPublishedSourceSnapshot } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import type { PublishedPackageArtifactBuildTarget } from '#worker/package-runtime/published-bundle-artifacts.ts'
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
@@ -43,6 +44,31 @@ export type TransferStage = {
 export type TransferStageFailure = {
 	failure: TransferStagingFailure
 	message?: string
+	build_diagnostic?: {
+		code: 'target_dependency_unavailable' | 'artifact_build_error'
+		message: string
+	}
+}
+
+function renamedBuildFailure(error: unknown): TransferStageFailure {
+	const message = summarizeInvocationError(error)
+	const missingDependency =
+		/Saved package "(@[a-z0-9][a-z0-9._-]*\/[a-z0-9][a-z0-9._-]*)" was not found in this org\./iu.exec(
+			message ?? '',
+		)?.[1]
+	return {
+		failure: 'renamed_build_failed',
+		build_diagnostic: missingDependency
+			? {
+					code: 'target_dependency_unavailable',
+					message: `Dependency "${missingDependency}" could not be resolved in the target organization.`,
+				}
+			: {
+					code: 'artifact_build_error',
+					message:
+						message ?? 'The renamed package artifacts could not be built.',
+				},
+	}
 }
 
 export async function stageRenamedTransferRelease(input: {
@@ -88,7 +114,8 @@ export async function stageRenamedTransferRelease(input: {
 		if (!manifestContent) return { failure }
 		failure = 'renamed_build_failed'
 		const runner = createIsolatedArtifactRebuildRunner(env)
-		if (!runner) return { failure }
+		if (!runner)
+			return renamedBuildFailure('The artifact build runner is unavailable.')
 		const expiresAt =
 			Date.now() + isolatedArtifactRebuildStagingTtlSeconds * 1_000
 		const stagingKey = await runner.stage({
@@ -110,7 +137,10 @@ export async function stageRenamedTransferRelease(input: {
 					bundles.push({ target, ...bundle })
 				},
 			})
-			if (!result.ok) return { failure }
+			if (!result.ok) return renamedBuildFailure(result.message)
+		} catch (error) {
+			reportHandledError('stage-renamed-transfer-build', error)
+			return renamedBuildFailure(error)
 		} finally {
 			await runner.discard(stagingKey)
 		}
@@ -194,7 +224,11 @@ export async function stageRenamedTransferRelease(input: {
 				failure: 'staged_credential_needs_unavailable',
 				message: error.message,
 			}
-		return { failure }
+		return failure === 'renamed_build_failed'
+			? renamedBuildFailure(
+					'Could not stage the package source for the artifact build.',
+				)
+			: { failure }
 	}
 }
 

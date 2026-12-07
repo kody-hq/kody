@@ -193,7 +193,8 @@ export async function fingerprintOrgTransferSummary(
 	const { user_storage_buckets: _storageInventoryCount, ...counts } =
 		summary.counts
 	const packageReleases = summary.package_releases?.map((release) => {
-		if ('failure' in release.staging) return release
+		if ('failure' in release.staging)
+			return { ...release, staging: { failure: release.staging.failure } }
 		const { ref: _ref, expires_at: _expiresAt, ...staging } = release.staging
 		return { ...release, staging }
 	})

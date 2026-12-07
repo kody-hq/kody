@@ -7,6 +7,7 @@ import {
 } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import { putStagedJson } from '#worker/repo/chunked-kv-staging.ts'
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
+import type { IsolatedArtifactRebuildRunner } from '#worker/repo/isolated-artifact-rebuild.ts'
 import type { stagePackageTransferCommit } from '#worker/repo/published-source-sync.ts'
 import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
 import {
@@ -39,6 +40,9 @@ const git = vi.hoisted(() => ({
 	delete: vi.fn(),
 	stage: vi.fn<typeof stagePackageTransferCommit>(),
 }))
+const buildCheck = vi.hoisted(() =>
+	vi.fn<IsolatedArtifactRebuildRunner['buildCheck']>(),
+)
 const approvedCapabilities = [
 	{ kind: 'realtime', anonymousRealtime: 'receive' },
 ]
@@ -56,13 +60,18 @@ vi.mock('#worker/repo/published-source-sync.ts', () => ({
 	deleteStagedPackageTransferRef: git.delete,
 	stagePackageTransferCommit: git.stage,
 }))
-vi.mock('#worker/repo/isolated-artifact-rebuild.ts', () => ({
-	isolatedArtifactRebuildStagingTtlSeconds: 600,
-	createIsolatedArtifactRebuildRunner: () => ({
-		stage: async () => 'test-staging-key',
-		discard: async () => {},
+vi.mock(
+	'#worker/repo/isolated-artifact-rebuild.ts',
+	async (importOriginal) => ({
+		...(await importOriginal<object>()),
+		isolatedArtifactRebuildStagingTtlSeconds: 600,
+		createIsolatedArtifactRebuildRunner: () => ({
+			stage: async () => 'test-staging-key',
+			discard: async () => {},
+			buildCheck,
+		}),
 	}),
-}))
+)
 vi.mock(
 	'#worker/package-capabilities/compute-package-capability-set.ts',
 	() => ({
@@ -137,6 +146,7 @@ test('expiry gives other staged refs a turn when a batch fails', async () => {
 
 async function fixture(
 	beforeCutover?: (kv: KVNamespace, closureKey: string) => Promise<void>,
+	withExport = false,
 ) {
 	const { sqlite, db } = await seed()
 	const { kv } = createMemoryKvNamespace()
@@ -160,6 +170,7 @@ async function fixture(
 			'package.json': JSON.stringify({
 				name: '@bradhave/alpha',
 				version: '1.0.0',
+				...(withExport ? { exports: { '.': './index.ts' } } : {}),
 				kody: {
 					id: 'alpha',
 					description: 'Fixture package',
@@ -427,6 +438,53 @@ test('consecutive dry runs share a fingerprint and apply verifies the staged com
 		expect.objectContaining({ ref: stage.ref, commit: stage.commit }),
 	)
 	expect(dumpOwnedRows(sqlite)).toEqual(before)
+})
+
+test('dry runs report sanitized builder failures without hashing diagnostic text', async () => {
+	const failBuild = (message: string) =>
+		buildCheck.mockImplementationOnce(async ({ targets }) => ({
+			ok: false,
+			message,
+			results: targets.map((target) => ({ target, ok: false, message })),
+		}))
+	failBuild(
+		'Saved package "@source/helper" was not found in this org. Save it first.',
+	)
+	const { dry, restage } = await fixture(undefined, true)
+	expect(dry.summary.package_releases).toContainEqual(
+		expect.objectContaining({
+			id: pkgA,
+			staging: {
+				failure: 'renamed_build_failed',
+				build_diagnostic: {
+					code: 'target_dependency_unavailable',
+					message:
+						'Dependency "@source/helper" could not be resolved in the target organization.',
+				},
+			},
+		}),
+	)
+
+	const sample = 'example-value-not-a-secret'
+	failBuild(`Invalid module syntax; api_key=${sample} ${'x'.repeat(1_100)}`)
+	const second = await restage()
+	const staging = second.summary.package_releases!.find(
+		({ id }) => id === pkgA,
+	)!.staging
+	expect(staging).toMatchObject({
+		failure: 'renamed_build_failed',
+		build_diagnostic: {
+			code: 'artifact_build_error',
+			message: expect.stringContaining(
+				'Invalid module syntax; api_key=[redacted]',
+			),
+		},
+	})
+	if (!('build_diagnostic' in staging) || !staging.build_diagnostic)
+		throw new Error('Missing build diagnostic')
+	expect(staging.build_diagnostic.message).not.toContain(sample)
+	expect(staging.build_diagnostic.message.length).toBeLessThanOrEqual(1_000)
+	expect(second.fingerprint).toBe(dry.fingerprint)
 })
 
 test('staging refuses a co-transfer import in a file with no bundle target', async () => {

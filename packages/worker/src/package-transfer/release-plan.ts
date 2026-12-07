@@ -153,7 +153,12 @@ export async function reviewTransferReleases(input: {
 									capability_fingerprint:
 										reviewedCapabilities!.capabilitySet.fingerprint,
 								}
-							: { failure: release.failure },
+							: {
+									failure: release.failure,
+									...(release.build_diagnostic && {
+										build_diagnostic: release.build_diagnostic,
+									}),
+								},
 					approvals: approvals.dispositions,
 				},
 			}

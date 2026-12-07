@@ -76,7 +76,18 @@ export const orgTransferOutputSchema = z.object({
 						expires_at: z.string(),
 						capability_fingerprint: z.string(),
 					}),
-					z.object({ failure: z.string() }),
+					z.object({
+						failure: z.string(),
+						build_diagnostic: z
+							.object({
+								code: z.enum([
+									'target_dependency_unavailable',
+									'artifact_build_error',
+								]),
+								message: z.string(),
+							})
+							.optional(),
+					}),
 				]),
 				approvals: z.array(
 					z.object({
