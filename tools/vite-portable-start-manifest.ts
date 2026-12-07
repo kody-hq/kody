@@ -5,7 +5,7 @@ export function portableStartManifest(root: string) {
 	return {
 		name: 'kody:portable-start-manifest',
 		apply: 'build',
-		transform(code, id) {
+		transform: (code: string, id: string) => {
 			if (id !== '\0tanstack-start-manifest:v') return
 			const portable = code.replaceAll(routeFilePrefix, 'filePath:"')
 			if (portable !== code) return { code: portable, map: null }
