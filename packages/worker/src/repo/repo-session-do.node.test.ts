@@ -272,7 +272,6 @@ vi.mock('./external-publish-clone.ts', () => ({
 }))
 
 const skillSnapshot = vi.hoisted(() => vi.fn())
-
 vi.mock('#worker/package-runtime/published-runtime-artifacts.ts', async () => {
 	const actual = await vi.importActual<typeof PublishedRuntimeArtifacts>(
 		'#worker/package-runtime/published-runtime-artifacts.ts',
