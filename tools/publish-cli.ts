@@ -386,9 +386,6 @@ export async function releasePackages({
 			}
 		}
 	}
-	for (const release of ordered) {
-		if (release.name !== cliPackageName) await promote(release, 'latest')
-	}
 	if (runtimeContractVersion) {
 		await promote(
 			{ name: devRuntimePackageName, version: runtimeContractVersion },
@@ -396,7 +393,7 @@ export async function releasePackages({
 		)
 	}
 	for (const release of ordered) {
-		if (release.name === cliPackageName) await promote(release, 'latest')
+		await promote(release, 'latest')
 	}
 }
 
@@ -576,7 +573,6 @@ async function main() {
 					(path) =>
 						cliInputs.has(path) ||
 						lockOrBuildInput(path) ||
-						path === 'packages/worker/package.json' ||
 						path === 'packages/shared/package.json',
 				),
 			},
@@ -584,11 +580,7 @@ async function main() {
 	])
 	const releases = [runtime, cli].filter((release) => release !== undefined)
 	const runtimeContractVersion = runtime?.version ?? runtimeLatest?.version
-	const repairRuntimeTag =
-		runtimeLatest?.gitHead === head &&
-		readNpmVersion(devRuntimePackageName, devRuntimeContractTag)?.version !==
-			runtimeContractVersion
-	if (releases.length > 0 || repairRuntimeTag) {
+	if (releases.length > 0) {
 		if (!runtimeContractVersion)
 			throw new Error('Missing a compatible dev-runtime release.')
 		const manifests = releases.map(({ name, version }) => {

@@ -162,9 +162,21 @@ test('publishes independent versions and promotes the ready runtime contract fir
 	expect(events.slice(-5)).toEqual([
 		`Ready ${runtime}@${runtimeVersion}`,
 		`Ready ${cliPackageName}@${version}`,
-		`npm dist-tag add ${runtime}@${runtimeVersion} latest`,
 		`npm dist-tag add ${runtime}@${runtimeVersion} cli-v1`,
+		`npm dist-tag add ${runtime}@${runtimeVersion} latest`,
 		cliPromotion,
+	])
+})
+
+test('a failed runtime contract promotion leaves both latest tags unchanged', async () => {
+	const runtimeVersion = '3.99.0'
+	const failPromotion = `npm dist-tag add ${runtime}@${runtimeVersion} cli-v1`
+	const { events, run } = releaseFixture({ runtimeVersion, failPromotion })
+	await expect(run()).rejects.toThrow('Promotion failed')
+	expect(events.filter((event) => event.startsWith('npm dist-tag'))).toEqual([
+		failPromotion,
+		failPromotion,
+		failPromotion,
 	])
 })
 
