@@ -403,6 +403,32 @@ test('restaging the same commit reuses its stored closure', async () => {
 	expect(closureWrites()).toBe(1)
 })
 
+test('consecutive dry runs share a fingerprint and apply verifies the staged commit', async () => {
+	const { dry, restage, apply, sqlite } = await fixture()
+	const firstStage = dry.summary.package_releases!.find(
+		({ id }) => id === pkgA,
+	)!
+	const second = await restage()
+	const secondStage = second.summary.package_releases!.find(
+		({ id }) => id === pkgA,
+	)!
+	expect(firstStage.staging).toMatchObject({ commit: stage.commit })
+	expect(secondStage.staging).toMatchObject({
+		commit: stage.commit,
+		ref: stage.ref,
+	})
+	expect(secondStage.staging).not.toEqual(firstStage.staging)
+	expect(second.fingerprint).toBe(dry.fingerprint)
+
+	const before = dumpOwnedRows(sqlite)
+	git.verify.mockRejectedValueOnce(new Error('Staged ref no longer matches.'))
+	expect(await apply()).toMatchObject({ outcome: 'refused' })
+	expect(git.verify).toHaveBeenLastCalledWith(
+		expect.objectContaining({ ref: stage.ref, commit: stage.commit }),
+	)
+	expect(dumpOwnedRows(sqlite)).toEqual(before)
+})
+
 test('staging refuses a co-transfer import in a file with no bundle target', async () => {
 	const { sqlite, db } = await seed()
 	const { kv } = createMemoryKvNamespace()

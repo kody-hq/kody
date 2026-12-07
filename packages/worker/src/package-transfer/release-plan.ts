@@ -32,8 +32,8 @@ type StoredPlan = {
 	packages: Array<ReviewSubject>
 }
 
-function transferPlanKey(fingerprint: string) {
-	return `package-transfer:plan:${fingerprint}`
+function transferPlanKey(fingerprint: string, actorUserId: string) {
+	return `package-transfer:plan:${fingerprint}:${actorUserId}`
 }
 
 export async function reviewTransferReleases(input: {
@@ -59,7 +59,10 @@ export async function reviewTransferReleases(input: {
 	const expected = input.expectedFingerprint
 	const stored =
 		expected && /^[0-9a-f]{64}$/u.test(expected)
-			? await getStagedJson<StoredPlan>({ kv, key: transferPlanKey(expected) })
+			? await getStagedJson<StoredPlan>({
+					kv,
+					key: transferPlanKey(expected, actorUserId),
+				})
 			: null
 	const prior =
 		stored &&
@@ -163,7 +166,7 @@ export async function reviewTransferReleases(input: {
 		async remember(fingerprint: string) {
 			await putStagedJson({
 				kv,
-				key: transferPlanKey(fingerprint),
+				key: transferPlanKey(fingerprint, actorUserId),
 				expirationTtl: isolatedArtifactRebuildStagingTtlSeconds,
 				value: {
 					from: plan.from.id,
