@@ -1,7 +1,22 @@
 import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
+import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { readAttributionLogReport } from './attribution-log-report.ts'
+import { scheduleUnboundUseRefusal } from './attribution-log.ts'
+import { readReportedCaller, type ReportedCaller } from './reported-caller.ts'
+
+const scheduled = vi.hoisted(() => [] as Array<Promise<unknown>>)
+
+vi.mock('cloudflare:workers', () => ({
+	waitUntil: (promise: Promise<unknown>) => {
+		scheduled.push(promise)
+	},
+}))
+
+vi.mock('./reported-caller.ts', () => ({
+	readReportedCaller: vi.fn(),
+}))
 
 function makeDb({ migrate = true } = {}) {
 	const sqlite = new DatabaseSync(':memory:')
@@ -62,6 +77,56 @@ function makeDb({ migrate = true } = {}) {
 }
 
 const now = new Date('2026-11-16T12:00:00Z')
+
+test('keeps both timestamp bounds when caller reports resolve out of order before the flush', async () => {
+	const { sqlite } = makeDb()
+	const env = { APP_DB: createD1FromSqlite(sqlite) }
+	const caller = {
+		moduleSpecifier: 'caller.js',
+		packageRevision: 'revision',
+		declaredKeyMatch: true,
+	}
+	const earlierReport = Promise.withResolvers<ReportedCaller>()
+	vi.mocked(readReportedCaller)
+		.mockReturnValueOnce(earlierReport.promise)
+		.mockResolvedValueOnce(caller)
+	const firstSeen = '2026-11-16T10:00:00.000Z'
+	const lastSeen = '2026-11-16T12:00:00.000Z'
+	for (const observedAt of [firstSeen, lastSeen]) {
+		scheduleUnboundUseRefusal({
+			env,
+			refusal: {
+				ownerId: 'owner',
+				credentialId: 'credential',
+				credentialName: 'credential-name',
+				credentialKey: 'credential-key',
+				surface: 'hosted',
+				pattern: 'shared_fetch',
+				runPackageId: 'package',
+			},
+			now: observedAt,
+			flushDelayMs: 0,
+		})
+	}
+	await scheduled[1]
+	earlierReport.resolve(caller)
+	await Promise.all(scheduled.splice(0))
+
+	for (const table of [
+		'credential_attribution_log',
+		'credential_attribution_callers',
+	]) {
+		expect(
+			sqlite
+				.prepare(
+					`SELECT first_seen_at, last_seen_at, observations FROM ${table}`,
+				)
+				.all(),
+		).toEqual([
+			{ first_seen_at: firstSeen, last_seen_at: lastSeen, observations: 2 },
+		])
+	}
+})
 
 test('reports counts by kind and by package for the days asked for, without names or owner ids', async () => {
 	const { db, add } = makeDb()

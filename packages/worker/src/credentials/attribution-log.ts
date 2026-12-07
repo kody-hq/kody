@@ -209,6 +209,7 @@ function enqueueResolved(input: Parameters<typeof enqueue>[0], now: string) {
 		const existing = pending.get(key)
 		if (existing) {
 			existing.observations += 1
+			if (now < existing.firstSeenAt) existing.firstSeenAt = now
 			if (now > existing.lastSeenAt) existing.lastSeenAt = now
 			return
 		}
