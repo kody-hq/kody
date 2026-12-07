@@ -37,7 +37,7 @@ import { parseServerTimingHeader } from '#worker/server-timing.ts'
 import {
 	createFixture,
 	type FixtureOptions,
-} from './package-app-serve.test-support.ts'
+} from './package-app-serve.test.support.ts'
 
 // Existing serve tests exercise the local construction path (index/platform/
 // runtime scripts that export PackageAppRuntimeBridge). Slim-origin forward
