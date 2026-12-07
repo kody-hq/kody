@@ -32,21 +32,6 @@ import { type SecretScope, secretScopeValues } from '#mcp/secrets/types.ts'
 import type { StorageContext } from '#mcp/storage.ts'
 
 const sealedTokenNamePrefix = 'kody-sealed.'
-/** A `domains` entry that lets a sealed token fill on any host. */
-export const anySealedTokenDomain = '*'
-/** Day `secretJwtSign` starts requiring an https `aud` or `send_to_host`. */
-export const jwtSignSendToHostRequiredDate = '2026-12-02'
-/**
- * Midnight America/Denver on that day. From then `secretJwtSign` refuses an
- * any-host JWT and `anySealedTokenDomain` no longer fills (kody-hq/kody#4456).
- */
-export const jwtSignSendToHostRequiredAt = Date.parse(
-	`${jwtSignSendToHostRequiredDate}T00:00:00-07:00`,
-)
-
-export function jwtSignMayFillAnyHost(now = Date.now()) {
-	return now < jwtSignSendToHostRequiredAt
-}
 const sealedTokenFields = ['access_token', 'refresh_token', 'id_token'] as const
 const maxLifetimeMs = 60 * 60 * 1000
 const keyInfo = new TextEncoder().encode('kody/sealed-token/v1')
@@ -80,11 +65,6 @@ const sealedPayloadSchema = z.object({
 			}),
 		)
 		.optional(),
-	/**
-	 * Package that minted an any-host JWT ('' outside a package), so each
-	 * fill host is counted per caller (kody-hq/kody#4456).
-	 */
-	pkg: z.string().optional(),
 })
 
 type SealedTokenEnv = Pick<Env, 'SECRET_STORE_KEY'>
@@ -130,8 +110,6 @@ export type SealedTokenBinding = {
 	source?: 'jwt-sign' | 'token-response'
 	/** Exact hosts a saved copy may be sent to (see `openSealedTokenForSave`). */
 	saveHosts?: ReadonlyArray<string>
-	/** Set on an any-host JWT: the package that minted it, '' outside one. */
-	anyHostPackageId?: string
 	/** Stored secrets the token was minted with (see `SealedTokenMinter`). */
 	mintedWith?: ReadonlyArray<SealedTokenMinter>
 }
@@ -207,9 +185,6 @@ export async function sealToken(input: {
 					})),
 				}
 			: {}),
-		...(input.to.anyHostPackageId === undefined
-			? {}
-			: { pkg: input.to.anyHostPackageId }),
 	}
 	const iv = crypto.getRandomValues(new Uint8Array(12))
 	const sealed = await crypto.subtle.encrypt(
@@ -283,21 +258,16 @@ export async function openSealedToken(
 	input: OpenSealedTokenInput & {
 		requestHost: string
 		parts: ReadonlyArray<string>
-		/** Called when an any-host JWT fills, with the caller that minted it. */
-		onAnyHostFill?: (caller: { ownerId: string; packageId: string }) => void
 		/** Link that approves the request host on a minting secret, if one can. */
 		hostApprovalUrl?: (minter: SealedTokenMinter) => string | undefined
 	},
 ): Promise<{ value: string; mintedWith: Array<SealedTokenMinter> }> {
 	const payload = await openSealedPayload(input, refuse)
 	const host = input.requestHost.toLowerCase()
-	const anyHost = jwtSignMayFillAnyHost(input.now)
 	if (
 		!payload.domains.some(
 			(domain) =>
-				(domain === anySealedTokenDomain && anyHost) ||
-				host === domain ||
-				host.endsWith(`.${domain}`),
+				domain !== '*' && (host === domain || host.endsWith(`.${domain}`)),
 		) &&
 		!payload.aud?.includes(host) &&
 		!payload.via?.some((minter) => credentialHostsAllow(minter.hosts, host))
@@ -318,12 +288,6 @@ export async function openSealedToken(
 		refuse(
 			`A sealed token fills a header or the body, not the ${urlPart}, because hosts log URLs.`,
 		)
-	}
-	if (
-		payload.pkg !== undefined &&
-		payload.domains.includes(anySealedTokenDomain)
-	) {
-		input.onAnyHostFill?.({ ownerId: payload.org, packageId: payload.pkg })
 	}
 	return { value: payload.v, mintedWith: payload.via ?? [] }
 }

@@ -11,9 +11,6 @@ import { attestedPackageStampFromCaller } from '#worker/credentials/package-stam
 import { resolveCredential } from '#worker/credentials/resolve-credential.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import {
-	anySealedTokenDomain,
-	jwtSignMayFillAnyHost,
-	jwtSignSendToHostRequiredDate,
 	sealToken,
 	sealedTokenMinter,
 	sealedTokenDomainForUrl,
@@ -21,9 +18,7 @@ import {
 import { secretScopeValues } from '#mcp/secrets/types.ts'
 import {
 	inferJwtSignSendToHost,
-	isJwtSignAnyHostCallerGrandfathered,
 	jwtSignAnyHostEventKinds,
-	jwtSignNewAnyHostCallerCutoffDate,
 	type JwtSignAnyHostCaller,
 	recordJwtSignAnyHostEvent,
 } from '#worker/credentials/jwt-sign-any-host.ts'
@@ -69,7 +64,7 @@ const jwtSignInputSchema = z.object({
 		.min(1)
 		.optional()
 		.describe(
-			`Host the sealed JWT will be sent to, for example "api.github.com". The sealed JWT then fills only on that host's registrable domain. Required when the "aud" claim is not an https URL, starting ${jwtSignSendToHostRequiredDate}.`,
+			'Host the sealed JWT will be sent to, for example "api.github.com". Its registrable domain is added to the allowed destinations. Pass this when the "aud" claim is not an HTTPS URL.',
 		),
 	header: z
 		.record(z.string(), z.unknown())
@@ -86,7 +81,8 @@ export const jwtSignCapability = defineDomainCapability(
 		name: 'secretJwtSign',
 		contextRuns: 'deny',
 		orgPermission: 'secret:use',
-		description: `Sign caller-provided JWT header and claims using a saved secret. Use sealed jwt in a fetch header/body to an HTTPS aud host or send_to_host; code sees neither JWT nor key. Set send_to_host if aud is not HTTPS; from ${jwtSignSendToHostRequiredDate} (America/Denver), neither is refused. Token endpoint access_token is sealed too. HS256, HS384 and HS512 use secret key material; RS*, PS*, ES*, EdDSA need PEM (PKCS#8, PKCS#1 RSA or SEC1 EC). Do OAuth exchange separately.`,
+		description:
+			'Sign caller-provided JWT header and claims using a saved secret. Use sealed jwt in a fetch header/body to an HTTPS aud host or send_to_host; code sees neither JWT nor key. Set send_to_host if aud is not HTTPS. Without either, Kody infers the host only if the caller has a single historical destination domain, and otherwise refuses. Token endpoint access_token is sealed too. HS256, HS384 and HS512 use secret key material; RS*, PS*, ES*, EdDSA need PEM (PKCS#8, PKCS#1 RSA or SEC1 EC). Do OAuth exchange separately.',
 		keywords: [
 			'jwt',
 			'sign',
@@ -115,7 +111,7 @@ export const jwtSignCapability = defineDomainCapability(
 				.string()
 				.optional()
 				.describe(
-					`Deprecation notice when the sealed JWT may fill on any host. Pass send_to_host to bind it; starting ${jwtSignSendToHostRequiredDate} the call is refused instead.`,
+					"Notice when Kody inferred the destination from the caller's historical fills. Pass send_to_host to make it explicit.",
 				),
 		}),
 		async handler(args, ctx: CapabilityContext) {
@@ -162,8 +158,8 @@ export const jwtSignCapability = defineDomainCapability(
 
 			const audienceDomains = sealedJwtDomains(args.claims, args.send_to_host)
 			const binding = audienceDomains.length
-				? { domains: audienceDomains }
-				: await bindAnyHostJwt({
+				? { domains: audienceDomains, warning: undefined }
+				: await inferJwtBinding({
 						env: ctx.env,
 						caller: {
 							ownerId: secretUserId,
@@ -195,9 +191,6 @@ export const jwtSignCapability = defineDomainCapability(
 								storageContext,
 							}),
 						],
-						...(binding.anyHostPackageId === undefined
-							? {}
-							: { anyHostPackageId: binding.anyHostPackageId }),
 					},
 					expiresInSeconds:
 						exp === null ? null : exp - Math.floor(Date.now() / 1000),
@@ -209,70 +202,35 @@ export const jwtSignCapability = defineDomainCapability(
 	},
 )
 
-const secretJwtSignAnyHostWarning = `Deprecated: this sealed JWT may fill on any host because the "aud" claim is not an https URL and send_to_host was not passed. Pass send_to_host (for example "api.example.com"). Starting ${jwtSignSendToHostRequiredDate} (America/Denver), secretJwtSign refuses this call.`
-
-const secretJwtSignSendToHostRequiredMessage = `secretJwtSign needs send_to_host (for example "api.example.com") when the "aud" claim is not an https URL. Since ${jwtSignSendToHostRequiredDate} a sealed JWT no longer fills on any host. Pass the host this JWT is sent to as send_to_host.`
-
-const secretJwtSignNewAnyHostCallerMessage = `secretJwtSign needs send_to_host (for example "api.example.com") when the "aud" claim is not an https URL. A sealed JWT that fills on any host is deprecated: only callers that used it before ${jwtSignNewAnyHostCallerCutoffDate} keep it, until ${jwtSignSendToHostRequiredDate}. Pass the host this JWT is sent to as send_to_host.`
+const secretJwtSignSendToHostRequiredMessage = `secretJwtSign needs send_to_host (for example "api.example.com") when the "aud" claim is not an https URL. Pass the host this JWT is sent to as send_to_host.`
 
 function secretJwtSignInferredHostWarning(host: string) {
 	return `send_to_host was not passed, so Kody bound this sealed JWT to the domain of ${host}, the only domain this caller's earlier any-host JWTs were sent to. Pass send_to_host: "${host}" to make it explicit.`
 }
 
-/**
- * Seal target for a JWT with neither an https `aud` nor `send_to_host`
- * (kody-hq/kody#4456). Before the required date only grandfathered callers
- * (pairs seen before the new-caller cutoff)
- * get an any-host JWT; from then a caller whose any-host JWTs all went to
- * one registrable domain is bound there, and any other is refused.
- */
-async function bindAnyHostJwt(input: {
+async function inferJwtBinding(input: {
 	env: CapabilityContext['env']
 	caller: JwtSignAnyHostCaller
-}): Promise<{
-	domains: Array<string>
-	anyHostPackageId?: string
-	warning?: string
-}> {
+}) {
 	const { env, caller } = input
-	if (!jwtSignMayFillAnyHost()) {
-		const host = await inferJwtSignSendToHost({ env, caller })
-		const domain = host ? sealedTokenDomainForUrl(`https://${host}`) : null
-		if (!host || !domain) {
-			recordJwtSignAnyHostEvent({
-				env,
-				kind: jwtSignAnyHostEventKinds.refused,
-				caller,
-			})
-			throw new McpCallerError(secretJwtSignSendToHostRequiredMessage)
-		}
-		recordJwtSignAnyHostEvent({
-			env,
-			kind: jwtSignAnyHostEventKinds.inferred,
-			caller,
-		})
-		return {
-			domains: [domain],
-			warning: secretJwtSignInferredHostWarning(host),
-		}
-	}
-	if (!(await isJwtSignAnyHostCallerGrandfathered({ env, caller }))) {
+	const host = await inferJwtSignSendToHost({ env, caller })
+	const domain = host ? sealedTokenDomainForUrl(`https://${host}`) : null
+	if (!host || !domain) {
 		recordJwtSignAnyHostEvent({
 			env,
 			kind: jwtSignAnyHostEventKinds.refused,
 			caller,
 		})
-		throw new McpCallerError(secretJwtSignNewAnyHostCallerMessage)
+		throw new McpCallerError(secretJwtSignSendToHostRequiredMessage)
 	}
 	recordJwtSignAnyHostEvent({
 		env,
-		kind: jwtSignAnyHostEventKinds.sealed,
+		kind: jwtSignAnyHostEventKinds.inferred,
 		caller,
 	})
 	return {
-		domains: [anySealedTokenDomain],
-		anyHostPackageId: caller.packageId,
-		warning: secretJwtSignAnyHostWarning,
+		domains: [domain],
+		warning: secretJwtSignInferredHostWarning(host),
 	}
 }
 

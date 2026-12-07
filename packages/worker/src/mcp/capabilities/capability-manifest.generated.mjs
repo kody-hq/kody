@@ -86652,7 +86652,7 @@ export const capabilityManifest = {
 				{
 					"name": "secretJwtSign",
 					"domain": "secrets",
-					"description": "Sign caller-provided JWT header and claims using a saved secret. Use sealed jwt in a fetch header/body to an HTTPS aud host or send_to_host; code sees neither JWT nor key. Set send_to_host if aud is not HTTPS; from 2026-12-02 (America/Denver), neither is refused. Token endpoint access_token is sealed too. HS256, HS384 and HS512 use secret key material; RS*, PS*, ES*, EdDSA need PEM (PKCS#8, PKCS#1 RSA or SEC1 EC). Do OAuth exchange separately.",
+					"description": "Sign caller-provided JWT header and claims using a saved secret. Use sealed jwt in a fetch header/body to an HTTPS aud host or send_to_host; code sees neither JWT nor key. Set send_to_host if aud is not HTTPS. Without either, Kody infers the host only if the caller has a single historical destination domain, and otherwise refuses. Token endpoint access_token is sealed too. HS256, HS384 and HS512 use secret key material; RS*, PS*, ES*, EdDSA need PEM (PKCS#8, PKCS#1 RSA or SEC1 EC). Do OAuth exchange separately.",
 					"keywords": [
 						"jwt",
 						"sign",
@@ -86729,7 +86729,7 @@ export const capabilityManifest = {
 								]
 							},
 							"send_to_host": {
-								"description": "Host the sealed JWT will be sent to, for example \"api.github.com\". The sealed JWT then fills only on that host's registrable domain. Required when the \"aud\" claim is not an https URL, starting 2026-12-02.",
+								"description": "Host the sealed JWT will be sent to, for example \"api.github.com\". Its registrable domain is added to the allowed destinations. Pass this when the \"aud\" claim is not an HTTPS URL.",
 								"type": "string",
 								"minLength": 1
 							},
@@ -86782,7 +86782,7 @@ export const capabilityManifest = {
 								]
 							},
 							"warning": {
-								"description": "Deprecation notice when the sealed JWT may fill on any host. Pass send_to_host to bind it; starting 2026-12-02 the call is refused instead.",
+								"description": "Notice when Kody inferred the destination from the caller's historical fills. Pass send_to_host to make it explicit.",
 								"type": "string"
 							}
 						},
@@ -86792,8 +86792,8 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type SecretJwtSignInput = {\n\t/** Saved signing-key secret name, or a legacy opaque ref from packageSecrets.get. PEM private key (PKCS#8, PKCS#1 RSA, or SEC1 EC) for RS*, PS*, ES*, and EdDSA, or HMAC key material for HS*. */\n\tprivate_key_secret_name: string\n\t/** Optional secret scope. When omitted, Kody checks accessible scopes in precedence order. */\n\tprivate_key_secret_scope?: \"session\" | \"package\" | \"user\"\n\t/** Optional JSON object field containing the signing key, for example \"private_key\" for service-account JSON. */\n\tprivate_key_json_field?: string\n\talgorithm?: \"RS256\" | \"RS384\" | \"RS512\" | \"PS256\" | \"PS384\" | \"PS512\" | \"ES256\" | \"ES384\" | \"ES512\" | \"EdDSA\" | \"HS256\" | \"HS384\" | \"HS512\"\n\t/** HMAC key encoding when algorithm is HS256, HS384, or HS512. Defaults to base64 (DoorDash Drive signing_secret). Not valid for RS*, PS*, ES*, or EdDSA. */\n\tkey_encoding?: \"base64\" | \"utf8\" | \"base64url\"\n\t/** Host the sealed JWT will be sent to, for example \"api.github.com\". The sealed JWT then fills only on that host's registrable domain. Required when the \"aud\" claim is not an https URL, starting 2026-12-02. */\n\tsend_to_host?: string\n\t/** Optional JWT header fields. \"alg\" must match the requested algorithm when provided. */\n\theader?: Record<string, unknown>\n\t/** JWT claims to sign. */\n\tclaims: Record<string, unknown>\n}",
-					"outputTypeDefinition": "type SecretJwtSignOutput = {\n\tjwt: string\n\talgorithm: \"RS256\" | \"RS384\" | \"RS512\" | \"PS256\" | \"PS384\" | \"PS512\" | \"ES256\" | \"ES384\" | \"ES512\" | \"EdDSA\" | \"HS256\" | \"HS384\" | \"HS512\"\n\t/** Deprecation notice when the sealed JWT may fill on any host. Pass send_to_host to bind it; starting 2026-12-02 the call is refused instead. */\n\twarning?: string\n}"
+					"inputTypeDefinition": "type SecretJwtSignInput = {\n\t/** Saved signing-key secret name, or a legacy opaque ref from packageSecrets.get. PEM private key (PKCS#8, PKCS#1 RSA, or SEC1 EC) for RS*, PS*, ES*, and EdDSA, or HMAC key material for HS*. */\n\tprivate_key_secret_name: string\n\t/** Optional secret scope. When omitted, Kody checks accessible scopes in precedence order. */\n\tprivate_key_secret_scope?: \"session\" | \"package\" | \"user\"\n\t/** Optional JSON object field containing the signing key, for example \"private_key\" for service-account JSON. */\n\tprivate_key_json_field?: string\n\talgorithm?: \"RS256\" | \"RS384\" | \"RS512\" | \"PS256\" | \"PS384\" | \"PS512\" | \"ES256\" | \"ES384\" | \"ES512\" | \"EdDSA\" | \"HS256\" | \"HS384\" | \"HS512\"\n\t/** HMAC key encoding when algorithm is HS256, HS384, or HS512. Defaults to base64 (DoorDash Drive signing_secret). Not valid for RS*, PS*, ES*, or EdDSA. */\n\tkey_encoding?: \"base64\" | \"utf8\" | \"base64url\"\n\t/** Host the sealed JWT will be sent to, for example \"api.github.com\". Its registrable domain is added to the allowed destinations. Pass this when the \"aud\" claim is not an HTTPS URL. */\n\tsend_to_host?: string\n\t/** Optional JWT header fields. \"alg\" must match the requested algorithm when provided. */\n\theader?: Record<string, unknown>\n\t/** JWT claims to sign. */\n\tclaims: Record<string, unknown>\n}",
+					"outputTypeDefinition": "type SecretJwtSignOutput = {\n\tjwt: string\n\talgorithm: \"RS256\" | \"RS384\" | \"RS512\" | \"PS256\" | \"PS384\" | \"PS512\" | \"ES256\" | \"ES384\" | \"ES512\" | \"EdDSA\" | \"HS256\" | \"HS384\" | \"HS512\"\n\t/** Notice when Kody inferred the destination from the caller's historical fills. Pass send_to_host to make it explicit. */\n\twarning?: string\n}"
 				}
 			]
 		},
