@@ -30,6 +30,7 @@ import {
 } from '#worker/execution-contexts/routing.ts'
 import * as Sentry from '@sentry/cloudflare'
 import type {
+	CallToolResult,
 	ContentBlock,
 	ToolAnnotations,
 } from '@modelcontextprotocol/sdk/types.js'
@@ -708,10 +709,10 @@ async function runExecuteToolCallUnobserved(input: {
 		})
 		// Marks the early start handled; registryPromise is awaited after quota.
 		void registryPromise.catch(() => {})
-		const moduleCode = code?.trim() ? code : undefined
-		if (!moduleCode) {
+		if (!code?.trim()) {
 			throw new McpCallerError(executeCodeRequiredMessage)
 		}
+		const moduleCode = code
 		const executeRunMetadata = {
 			conversationId: resolvedConversationId,
 			...buildExecuteAttributionMetadata(),
@@ -1271,7 +1272,7 @@ async function runExecuteToolCallUnobserved(input: {
 					runId: spanned.runId,
 				},
 			})
-			return buildTransportBudgetFollowResponse({
+			const follow = buildTransportBudgetFollowResponse({
 				conversationId: resolvedConversationId,
 				timing,
 				runId: spanned.runId,
@@ -1280,165 +1281,146 @@ async function runExecuteToolCallUnobserved(input: {
 				executionContext: routed?.kind === 'cloud' ? routed.metadata : null,
 				detachedWorkLimitMs: input.detachedWorkLimitMs,
 			})
-		}
-		const result = spanned
-		const timing = {
-			...finishToolTiming(timingStart),
-			...(result.serverTiming && result.serverTiming.length > 0
-				? { serverTiming: result.serverTiming }
-				: {}),
-		}
-		const durationMs = timing.durationMs
-		const cloudPinNotices: Array<string> = []
-		if (
-			liveFlags[executionContextsFlagKey] === true &&
-			input.args.context?.trim() === 'cloud' &&
-			!input.args.requires?.length &&
-			callerContext.request?.actor &&
-			callerContext.request?.org.id
-		) {
-			const chainSummary = await describeUserExecutionChain(env.APP_DB, {
-				orgId: callerContext.request.org.id,
-				userId: callerContext.request.actor.userId,
-			})
-			if (chainSummary.cloudPinNotice) {
-				cloudPinNotices.push(chainSummary.cloudPinNotice)
-			}
-		}
-		const rawFetchHostNudges = [
-			...cloudPinNotices,
-			...credentialCallMapWarnings,
-			...(await resolveRawFetchHostNudges({
-				agent: input.mcpAgent ?? agentlessNudgeState(),
-				env,
-				callerContext,
-				conversationId: resolvedConversationId,
-				hostCounts: rawFetchHosts.hostCounts(),
-				usedIntegrationAuthHelpers: codeUsesIntegrationAuthHelpers(moduleCode),
-			})),
-			...(await resolvePreferLocalExecuteNudges({
-				agent: input.mcpAgent ?? agentlessNudgeState(),
-				env,
-				callerContext,
-				conversationId: resolvedConversationId,
-				claimed: claimedExecuteUsage,
-			})),
-			...(await resolveComputeIncludeHeadsUp({
-				env,
-				callerContext,
-				claimed: claimedExecuteUsage,
-			})),
-		]
-		const runId =
-			typeof result.runId === 'string'
-				? result.runId
-				: (claimedRunHandle?.id ?? undefined)
-		// A generated key is not durable until the running row is confirmed.
-		// In-budget responses already carry the module result, so they
-		// include only a caller-supplied key. The transport-budget
-		// follow response adds a generated key after that confirmation.
-		const idempotencyKeyForResponse = runRowOwned
-			? claimedRunHandle?.context.idempotencyKey?.trim() ||
-				normalizedIdempotencyKey ||
-				undefined
-			: undefined
-		const follow = {
-			...(runId ? { runId } : {}),
-			...(idempotencyKeyForResponse
-				? { idempotencyKey: idempotencyKeyForResponse }
-				: {}),
-		}
-
-		if (result.error) {
-			const errorDetails = getExecutionErrorDetails(result.error, {
-				orgSlug: callerContext.request?.org.slug,
-				adHocExecute: true,
-			})
-			const { errorName, errorMessage } = errorFields(result.error)
-			logMcpEvent({
-				category: 'mcp',
-				tool: 'execute',
-				toolName: 'execute',
-				outcome: 'failure',
-				durationMs,
-				...mcpCallerFields,
-				registeredCapabilityCount,
-				sandboxError: true,
-				errorName,
-				errorMessage,
-				cause: result.error,
-			})
-			return {
-				content: prependToolMetadataContent(resolvedConversationId, [
-					{
-						type: 'text',
-						text: formatExecutionOutput(result),
-					},
-					...ranOnContent,
-					...formatRawFetchHostNudgeContent(rawFetchHostNudges),
-					...formatSurfacedMemoriesMarkdown(surfacedMemories),
-				]),
-				structuredContent: {
-					conversationId: resolvedConversationId,
-					timing,
-					...follow,
-					returnedBytes: 0,
-					error: errorMessage,
-					errorDetails,
-					...entitlementStructuredContent(result.error),
-					logs: result.logs ?? [],
-					...(rawFetchHostNudges.length > 0
-						? { warnings: rawFetchHostNudges }
-						: {}),
-					...buildMemoryStructuredContent(surfacedMemories),
-					...ranOnFields,
-				},
-				isError: true,
-			}
-		}
-
-		logMcpEvent({
-			category: 'mcp',
-			tool: 'execute',
-			toolName: 'execute',
-			outcome: 'success',
-			durationMs,
-			...mcpCallerFields,
-			registeredCapabilityCount,
-			sandboxError: false,
-			context: activeStorageId ? { storageId: activeStorageId } : undefined,
-		})
-		const responseLimitBytes =
-			responseLimit ?? defaultExecutionResponseLimitBytes
-		const passthrough = extractMcpPassthrough(result.result)
-		const rawContent = passthrough?.content ?? null
-
-		if (rawContent) {
-			let validatedContent: Array<ContentBlock>
-			try {
-				validatedContent = validateDownstreamMcpContentBlocks(rawContent, {
-					kind: 'execute',
-					label: 'default export (__mcpContent)',
+			if (
+				input.mcpAgent?.offerExecuteTask &&
+				(!routed || (routed.kind === 'cloud' && !routed.metadata))
+			) {
+				await input.mcpAgent.offerExecuteTask(async () => {
+					const settled = await admittedWork
+					if ('transportFollow' in settled)
+						throw new Error('Missing terminal execute result')
+					const terminal = await finalizeHostedResult(settled)
+					const response = await attachGuestResultBlock(
+						await attachExecuteUsage(attachWorkerUnits(terminal)),
+						{ env, callerContext },
+					)
+					if (!response.isError) {
+						z.object(executeToolOutputSchema).parse(response.structuredContent)
+					}
+					return response
 				})
-			} catch (error) {
-				const message = getErrorMessage(error)
+			}
+			return follow
+		}
+		return await finalizeHostedResult(spanned)
+
+		async function finalizeHostedResult(
+			result: Exclude<
+				Awaited<typeof admittedWork>,
+				{ transportFollow: string }
+			>,
+		): Promise<
+			CallToolResult & { structuredContent: Record<string, unknown> }
+		> {
+			const timing = {
+				...finishToolTiming(timingStart),
+				...(result.serverTiming && result.serverTiming.length > 0
+					? { serverTiming: result.serverTiming }
+					: {}),
+			}
+			const durationMs = timing.durationMs
+			const cloudPinNotices: Array<string> = []
+			if (
+				liveFlags[executionContextsFlagKey] === true &&
+				input.args.context?.trim() === 'cloud' &&
+				!input.args.requires?.length &&
+				callerContext.request?.actor &&
+				callerContext.request?.org.id
+			) {
+				const chainSummary = await describeUserExecutionChain(env.APP_DB, {
+					orgId: callerContext.request.org.id,
+					userId: callerContext.request.actor.userId,
+				})
+				if (chainSummary.cloudPinNotice) {
+					cloudPinNotices.push(chainSummary.cloudPinNotice)
+				}
+			}
+			const rawFetchHostNudges = [
+				...cloudPinNotices,
+				...credentialCallMapWarnings,
+				...(await resolveRawFetchHostNudges({
+					agent: input.mcpAgent ?? agentlessNudgeState(),
+					env,
+					callerContext,
+					conversationId: resolvedConversationId,
+					hostCounts: rawFetchHosts.hostCounts(),
+					usedIntegrationAuthHelpers:
+						codeUsesIntegrationAuthHelpers(moduleCode),
+				})),
+				...(await resolvePreferLocalExecuteNudges({
+					agent: input.mcpAgent ?? agentlessNudgeState(),
+					env,
+					callerContext,
+					conversationId: resolvedConversationId,
+					claimed: claimedExecuteUsage,
+				})),
+				...(await resolveComputeIncludeHeadsUp({
+					env,
+					callerContext,
+					claimed: claimedExecuteUsage,
+				})),
+			]
+			const runId =
+				typeof result.runId === 'string'
+					? result.runId
+					: (claimedRunHandle?.id ?? undefined)
+			// A generated key is not durable until the running row is confirmed.
+			// In-budget responses already carry the module result, so they
+			// include only a caller-supplied key. The transport-budget
+			// follow response adds a generated key after that confirmation.
+			const idempotencyKeyForResponse = runRowOwned
+				? claimedRunHandle?.context.idempotencyKey?.trim() ||
+					normalizedIdempotencyKey ||
+					undefined
+				: undefined
+			const follow = {
+				...(runId ? { runId } : {}),
+				...(idempotencyKeyForResponse
+					? { idempotencyKey: idempotencyKeyForResponse }
+					: {}),
+			}
+
+			if (result.error) {
+				const errorDetails = getExecutionErrorDetails(result.error, {
+					orgSlug: callerContext.request?.org.slug,
+					adHocExecute: true,
+				})
+				const { errorName, errorMessage } = errorFields(result.error)
+				logMcpEvent({
+					category: 'mcp',
+					tool: 'execute',
+					toolName: 'execute',
+					outcome: 'failure',
+					durationMs,
+					...mcpCallerFields,
+					registeredCapabilityCount,
+					sandboxError: true,
+					errorName,
+					errorMessage,
+					cause: result.error,
+				})
 				return {
 					content: prependToolMetadataContent(resolvedConversationId, [
 						{
 							type: 'text',
-							text: `Error: ${message}`,
+							text: formatExecutionOutput(result),
 						},
-						...formatSurfacedMemoriesMarkdown(surfacedMemories),
 						...ranOnContent,
+						...formatRawFetchHostNudgeContent(rawFetchHostNudges),
+						...formatSurfacedMemoriesMarkdown(surfacedMemories),
 					]),
 					structuredContent: {
 						conversationId: resolvedConversationId,
 						timing,
 						...follow,
 						returnedBytes: 0,
-						error: message,
-						result: passthrough?.structuredResult ?? null,
+						error: errorMessage,
+						errorDetails,
+						...entitlementStructuredContent(result.error),
 						logs: result.logs ?? [],
+						...(rawFetchHostNudges.length > 0
+							? { warnings: rawFetchHostNudges }
+							: {}),
 						...buildMemoryStructuredContent(surfacedMemories),
 						...ranOnFields,
 					},
@@ -1446,17 +1428,113 @@ async function runExecuteToolCallUnobserved(input: {
 				}
 			}
 
-			const contentLimited = limitMcpContentBlocks(
-				validatedContent,
-				defaultMcpContentLimitBytes,
-			)
-			if (!contentLimited.ok) {
+			logMcpEvent({
+				category: 'mcp',
+				tool: 'execute',
+				toolName: 'execute',
+				outcome: 'success',
+				durationMs,
+				...mcpCallerFields,
+				registeredCapabilityCount,
+				sandboxError: false,
+				context: activeStorageId ? { storageId: activeStorageId } : undefined,
+			})
+			const responseLimitBytes =
+				responseLimit ?? defaultExecutionResponseLimitBytes
+			const passthrough = extractMcpPassthrough(result.result)
+			const rawContent = passthrough?.content ?? null
+
+			if (rawContent) {
+				let validatedContent: Array<ContentBlock>
+				try {
+					validatedContent = validateDownstreamMcpContentBlocks(rawContent, {
+						kind: 'execute',
+						label: 'default export (__mcpContent)',
+					})
+				} catch (error) {
+					const message = getErrorMessage(error)
+					return {
+						content: prependToolMetadataContent(resolvedConversationId, [
+							{
+								type: 'text',
+								text: `Error: ${message}`,
+							},
+							...formatSurfacedMemoriesMarkdown(surfacedMemories),
+							...ranOnContent,
+						]),
+						structuredContent: {
+							conversationId: resolvedConversationId,
+							timing,
+							...follow,
+							returnedBytes: 0,
+							error: message,
+							result: passthrough?.structuredResult ?? null,
+							logs: result.logs ?? [],
+							...buildMemoryStructuredContent(surfacedMemories),
+							...ranOnFields,
+						},
+						isError: true,
+					}
+				}
+
+				const contentLimited = limitMcpContentBlocks(
+					validatedContent,
+					defaultMcpContentLimitBytes,
+				)
+				if (!contentLimited.ok) {
+					return {
+						content: prependToolMetadataContent(resolvedConversationId, [
+							{
+								type: 'text',
+								text: `Error: ${contentLimited.note}`,
+							},
+							...formatSurfacedMemoriesMarkdown(surfacedMemories),
+							...ranOnContent,
+						]),
+						structuredContent: {
+							conversationId: resolvedConversationId,
+							timing,
+							...follow,
+							returnedBytes: contentLimited.returnedBytes,
+							truncated: true,
+							note: contentLimited.note,
+							result: passthrough?.structuredResult ?? null,
+							logs: result.logs ?? [],
+							...buildMemoryStructuredContent(surfacedMemories),
+							...ranOnFields,
+						},
+						isError: true,
+					}
+				}
+
+				const companionLimited =
+					passthrough?.structuredResult === undefined ||
+					passthrough.structuredResult === null
+						? null
+						: limitExecutionResultValue(
+								passthrough.structuredResult,
+								responseLimitBytes,
+							)
+				const isError = passthrough?.isError ?? false
+				const truncationNote =
+					contentLimited.truncated && companionLimited?.truncated
+						? `${contentLimited.note} ${companionLimited.note}`
+						: contentLimited.truncated
+							? contentLimited.note
+							: companionLimited?.truncated
+								? companionLimited.note
+								: undefined
+				if (input.mcpAgent && !isError) {
+					await scheduleFleetExecuteLastSuccess({
+						waitUntil,
+						kv: env.BUNDLE_ARTIFACTS_KV,
+					})
+				}
+
 				return {
 					content: prependToolMetadataContent(resolvedConversationId, [
-						{
-							type: 'text',
-							text: `Error: ${contentLimited.note}`,
-						},
+						...contentLimited.blocks,
+						...formatRawFetchHostNudgeContent(rawFetchHostNudges),
 						...formatSurfacedMemoriesMarkdown(surfacedMemories),
 						...ranOnContent,
 					]),
@@ -1464,35 +1542,45 @@ async function runExecuteToolCallUnobserved(input: {
 						conversationId: resolvedConversationId,
 						timing,
 						...follow,
-						returnedBytes: contentLimited.returnedBytes,
-						truncated: true,
-						note: contentLimited.note,
-						result: passthrough?.structuredResult ?? null,
+						returnedBytes:
+							contentLimited.returnedBytes +
+							(companionLimited?.returnedBytes ?? 0),
+						...(truncationNote
+							? {
+									truncated: true,
+									note: truncationNote,
+								}
+							: {}),
+						result: companionLimited
+							? companionLimited.value
+							: (passthrough?.structuredResult ?? null),
 						logs: result.logs ?? [],
+						...(rawFetchHostNudges.length > 0
+							? { warnings: rawFetchHostNudges }
+							: {}),
 						...buildMemoryStructuredContent(surfacedMemories),
 						...ranOnFields,
 					},
-					isError: true,
+					isError,
 				}
 			}
 
-			const companionLimited =
-				passthrough?.structuredResult === undefined ||
-				passthrough.structuredResult === null
-					? null
-					: limitExecutionResultValue(
-							passthrough.structuredResult,
-							responseLimitBytes,
-						)
-			const isError = passthrough?.isError ?? false
-			const truncationNote =
-				contentLimited.truncated && companionLimited?.truncated
-					? `${contentLimited.note} ${companionLimited.note}`
-					: contentLimited.truncated
-						? contentLimited.note
-						: companionLimited?.truncated
-							? companionLimited.note
-							: undefined
+			const limitedResult = limitExecutionResultValue(
+				result.result,
+				responseLimitBytes,
+			)
+			const markerOnlyPassthrough =
+				passthrough &&
+				(passthrough.isError || passthrough.structuredResult !== null)
+					? passthrough
+					: null
+			const structuredResultValue = markerOnlyPassthrough
+				? limitExecutionResultValue(
+						markerOnlyPassthrough.structuredResult ?? {},
+						responseLimitBytes,
+					)
+				: limitedResult
+			const isError = markerOnlyPassthrough?.isError ?? false
 			if (input.mcpAgent && !isError) {
 				await scheduleFleetExecuteLastSuccess({
 					waitUntil,
@@ -1502,96 +1590,40 @@ async function runExecuteToolCallUnobserved(input: {
 
 			return {
 				content: prependToolMetadataContent(resolvedConversationId, [
-					...contentLimited.blocks,
+					{
+						type: 'text',
+						text: formatLimitedExecutionOutput({
+							value: structuredResultValue.value,
+							truncated: structuredResultValue.truncated,
+							note: structuredResultValue.note,
+							displayText: structuredResultValue.displayText,
+						}),
+					},
+					...ranOnContent,
 					...formatRawFetchHostNudgeContent(rawFetchHostNudges),
 					...formatSurfacedMemoriesMarkdown(surfacedMemories),
-					...ranOnContent,
 				]),
 				structuredContent: {
 					conversationId: resolvedConversationId,
 					timing,
 					...follow,
-					returnedBytes:
-						contentLimited.returnedBytes +
-						(companionLimited?.returnedBytes ?? 0),
-					...(truncationNote
+					returnedBytes: structuredResultValue.returnedBytes,
+					...(structuredResultValue.truncated
 						? {
 								truncated: true,
-								note: truncationNote,
+								note: structuredResultValue.note,
 							}
 						: {}),
-					result: companionLimited
-						? companionLimited.value
-						: (passthrough?.structuredResult ?? null),
+					result: structuredResultValue.value,
 					logs: result.logs ?? [],
+					...ranOnFields,
 					...(rawFetchHostNudges.length > 0
 						? { warnings: rawFetchHostNudges }
 						: {}),
 					...buildMemoryStructuredContent(surfacedMemories),
-					...ranOnFields,
 				},
 				isError,
 			}
-		}
-
-		const limitedResult = limitExecutionResultValue(
-			result.result,
-			responseLimitBytes,
-		)
-		const markerOnlyPassthrough =
-			passthrough &&
-			(passthrough.isError || passthrough.structuredResult !== null)
-				? passthrough
-				: null
-		const structuredResultValue = markerOnlyPassthrough
-			? limitExecutionResultValue(
-					markerOnlyPassthrough.structuredResult ?? {},
-					responseLimitBytes,
-				)
-			: limitedResult
-		const isError = markerOnlyPassthrough?.isError ?? false
-		if (input.mcpAgent && !isError) {
-			await scheduleFleetExecuteLastSuccess({
-				waitUntil,
-				kv: env.BUNDLE_ARTIFACTS_KV,
-			})
-		}
-
-		return {
-			content: prependToolMetadataContent(resolvedConversationId, [
-				{
-					type: 'text',
-					text: formatLimitedExecutionOutput({
-						value: structuredResultValue.value,
-						truncated: structuredResultValue.truncated,
-						note: structuredResultValue.note,
-						displayText: structuredResultValue.displayText,
-					}),
-				},
-				...ranOnContent,
-				...formatRawFetchHostNudgeContent(rawFetchHostNudges),
-				...formatSurfacedMemoriesMarkdown(surfacedMemories),
-			]),
-			structuredContent: {
-				conversationId: resolvedConversationId,
-				timing,
-				...follow,
-				returnedBytes: structuredResultValue.returnedBytes,
-				...(structuredResultValue.truncated
-					? {
-							truncated: true,
-							note: structuredResultValue.note,
-						}
-					: {}),
-				result: structuredResultValue.value,
-				logs: result.logs ?? [],
-				...ranOnFields,
-				...(rawFetchHostNudges.length > 0
-					? { warnings: rawFetchHostNudges }
-					: {}),
-				...buildMemoryStructuredContent(surfacedMemories),
-			},
-			isError,
 		}
 	}
 }

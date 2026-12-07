@@ -1,0 +1,253 @@
+import { readFileSync } from 'node:fs'
+import { DatabaseSync } from 'node:sqlite'
+import {
+	CLIENT_CAPABILITIES_META_KEY,
+	PROTOCOL_VERSION_META_KEY,
+} from '@modelcontextprotocol/server'
+import { expect, test, vi } from 'vitest'
+import { z } from 'zod'
+import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
+import { consoleWarn } from '#worker/test-support/console-spies.ts'
+import type { McpRegistrationAgent } from '../mcp-registration-agent.ts'
+import { handleStatelessMcpRequest } from '../stateless-lane.ts'
+import { mcpTasksExtensionId } from './register-mcp-tasks.ts'
+import { finalizeMcpTask, invalidateMcpTasksForGrant } from './store.ts'
+
+const results = vi.hoisted(() => ({
+	final: {
+		content: [{ type: 'text' as const, text: 'Result: useful output' }],
+		structuredContent: {
+			conversationId: 'conversation',
+			result: { message: 'useful output' },
+			logs: ['done'],
+		},
+	},
+	follow: {
+		content: [{ type: 'text' as const, text: 'Poll runGet' }],
+		structuredContent: { conversationId: 'conversation', inProgress: true },
+	},
+	calls: 0,
+	finish: () => {},
+}))
+vi.mock('../assemble-mcp-server-instructions.ts', () => ({
+	assembleMcpServerInstructionsForCaller: async () => undefined,
+}))
+vi.mock('../events/register-mcp-events.ts', () => ({
+	registerMcpEvents: async () => false,
+}))
+vi.mock('../skills/register-package-skills.ts', () => ({
+	registerPackageSkillsExtensionWhenEnabled: () => {},
+}))
+vi.mock('#worker/dynamic-worker-evaluation-budget.ts', () => ({
+	runWithDynamicWorkerEvaluationBudget: (run: () => unknown) => run(),
+}))
+vi.mock('../register-tools.ts', () => ({
+	registerTools: async (agent: McpRegistrationAgent) => {
+		agent.server.registerTool(
+			'execute',
+			{
+				inputSchema: { slow: z.boolean(), invalid: z.boolean().optional() },
+				outputSchema: {
+					conversationId: z.string(),
+					result: z.unknown().optional(),
+					logs: z.array(z.string()).optional(),
+					inProgress: z.boolean().optional(),
+				},
+			},
+			async (args: { slow: boolean; invalid?: boolean }) => {
+				results.calls++
+				if (args.invalid)
+					return { content: [], structuredContent: { undeclared: 'invalid' } }
+				if (!args.slow) return results.final
+				const completion = new Promise<typeof results.final>((resolve) => {
+					results.finish = () => resolve(results.final)
+				})
+				await agent.offerExecuteTask?.(() => completion)
+				return results.follow
+			},
+		)
+	},
+}))
+
+test('pinned SDK preserves task wire and ordinary execute output validation', async () => {
+	using sqlite = new DatabaseSync(':memory:')
+	sqlite.exec(`
+		CREATE TABLE users (id INTEGER PRIMARY KEY, stable_user_id TEXT, deleted_at TEXT);
+		CREATE TABLE feature_flags (key TEXT PRIMARY KEY, enabled INTEGER);
+		CREATE TABLE feature_flag_user_overrides (flag_key TEXT, user_id INTEGER, enabled INTEGER);
+		INSERT INTO users VALUES (1, 'user', NULL);
+	`)
+	sqlite.exec(
+		readFileSync(
+			new URL('../../../migrations/0380-mcp-tasks.sql', import.meta.url),
+			'utf8',
+		),
+	)
+	const db = createD1FromSqlite(sqlite)
+	const scope = { userId: 'user', clientId: 'client', orgId: 'org' }
+	const grants = new Set(['grant:user:grant', 'grant:user:other'])
+	const kv = { get: async (key: string) => (grants.has(key) ? '{}' : null) }
+	const work: Array<Promise<unknown>> = []
+	async function rpc(
+		method: string,
+		params: Record<string, unknown> = {},
+		options: { declare?: boolean; grant?: string; name?: string } = {},
+	) {
+		const body = {
+			jsonrpc: '2.0',
+			id: 1,
+			method,
+			params: {
+				...params,
+				_meta: {
+					[PROTOCOL_VERSION_META_KEY]: '2026-07-28',
+					[CLIENT_CAPABILITIES_META_KEY]:
+						options.declare === false
+							? {}
+							: { extensions: { [mcpTasksExtensionId]: {} } },
+				},
+			},
+		}
+		const name = options.name ?? params.name ?? params.taskId
+		const reply = await handleStatelessMcpRequest({
+			request: new Request('http://localhost/mcp', {
+				method: 'POST',
+				headers: {
+					'Content-Type': 'application/json',
+					Accept: 'application/json, text/event-stream',
+					'Mcp-Method': method,
+					'Mcp-Protocol-Version': '2026-07-28',
+					...(typeof name === 'string' && { 'Mcp-Name': name }),
+				},
+				body: JSON.stringify(body),
+			}),
+			parsedBody: body,
+			env: { APP_DB: db, OAUTH_KV: kv } as unknown as Env,
+			ctx: {
+				waitUntil: (promise: Promise<unknown>) => {
+					work.push(promise)
+				},
+			} as unknown as ExecutionContext,
+			callerContext: {} as Parameters<
+				typeof handleStatelessMcpRequest
+			>[0]['callerContext'],
+			taskPrincipal: { ...scope, grantId: options.grant ?? 'grant' },
+		})
+		const wire = await reply.text()
+		return JSON.parse(
+			wire
+				.split('\n')
+				.find((entry) => entry.startsWith('data: '))
+				?.slice(6) ?? wire,
+		)
+	}
+	const execute = (
+		args: { slow: boolean; invalid?: boolean },
+		declare = true,
+	) => rpc('tools/call', { name: 'execute', arguments: args }, { declare })
+	expect(
+		(await rpc('server/discover')).result.capabilities.extensions?.[
+			mcpTasksExtensionId
+		],
+	).toBeUndefined()
+	expect((await execute({ slow: true })).result).toMatchObject({
+		resultType: 'complete',
+		...results.follow,
+	})
+	sqlite.exec(
+		"INSERT INTO feature_flag_user_overrides VALUES ('mcp-tasks', 1, 1)",
+	)
+	expect(
+		(await rpc('server/discover')).result.capabilities.extensions,
+	).toMatchObject({ [mcpTasksExtensionId]: {} })
+	const ordinary = (await execute({ slow: false })).result
+	expect(ordinary).toMatchObject({ resultType: 'complete', ...results.final })
+	expect((await execute({ slow: false, invalid: true })).result.isError).toBe(
+		true,
+	)
+	expect((await execute({ slow: true }, false)).result).toMatchObject({
+		resultType: 'complete',
+		...results.follow,
+	})
+	const issued = (await execute({ slow: true })).result
+	expect(
+		issued,
+		'SDK drift: the execute follow was not replaced by a bare CreateTaskResult',
+	).toMatchObject({
+		resultType: 'task',
+		status: 'working',
+		taskId: expect.stringMatching(/^[0-9a-f]{32}$/),
+		ttlMs: 3_600_000,
+		pollIntervalMs: 5000,
+	})
+	expect(issued).not.toHaveProperty('content')
+	const task = { taskId: issued.taskId }
+	const executions = results.calls
+	const unauthorized = (await rpc('tasks/get', { taskId: 'unknown' })).error
+	expect(unauthorized).toMatchObject({
+		code: -32602,
+		message: 'Invalid task ID',
+	})
+	expect((await rpc('tasks/get', task, { grant: 'other' })).error).toEqual(
+		unauthorized,
+	)
+	expect((await rpc('tasks/get', task, { declare: false })).error.code).toBe(
+		-32021,
+	)
+	consoleWarn.mockImplementation(() => {})
+	expect((await rpc('tasks/get', task, { name: 'wrong' })).error.code).toBe(
+		-32020,
+	)
+	expect(consoleWarn).toHaveBeenCalledWith(
+		'mcp-stateless-lane-error',
+		expect.anything(),
+	)
+	expect(
+		(await rpc('tasks/update', { ...task, inputResponses: {} })).result,
+	).toMatchObject({ resultType: 'complete' })
+	expect((await rpc('tasks/cancel', task)).result).toMatchObject({
+		resultType: 'complete',
+	})
+	expect((await rpc('tasks/get', task)).result).toMatchObject({
+		status: 'working',
+		statusMessage: expect.stringContaining('may continue'),
+	})
+	results.finish()
+	await Promise.all(work)
+	await finalizeMcpTask(db, issued.taskId, {
+		content: [{ type: 'text', text: 'Must not overwrite' }],
+	})
+	const complete = (await rpc('tasks/get', task)).result
+	expect(complete).toMatchObject({
+		resultType: 'complete',
+		status: 'completed',
+		result: results.final,
+	})
+	expect(complete.result.structuredContent).toEqual(ordinary.structuredContent)
+	expect(results.calls).toBe(executions)
+	sqlite.exec("INSERT INTO feature_flags VALUES ('mcp-tasks', 0)")
+	expect((await rpc('tasks/get', task)).error.code).toBe(-32601)
+	expect((await rpc('tasks/cancel', task)).error.code).toBe(-32601)
+	expect(
+		(await rpc('tasks/update', { ...task, inputResponses: {} })).error.code,
+	).toBe(-32601)
+	expect((await rpc('tasks/result', task)).error.code).toBe(-32601)
+	expect((await execute({ slow: true })).result).toMatchObject({
+		resultType: 'complete',
+		...results.follow,
+	})
+	sqlite.exec(
+		'UPDATE feature_flags SET enabled = 1; UPDATE mcp_tasks SET expires_at = 0',
+	)
+	expect((await rpc('tasks/get', task)).error).toEqual(unauthorized)
+	sqlite.exec('UPDATE mcp_tasks SET expires_at = 9999999999999')
+	grants.delete('grant:user:grant')
+	expect((await rpc('tasks/get', task)).error).toEqual(unauthorized)
+	grants.add('grant:user:grant')
+	await invalidateMcpTasksForGrant(db, scope.userId, 'grant')
+	expect((await rpc('tasks/get', task)).error).toEqual(unauthorized)
+	expect((await execute({ slow: true })).result).toMatchObject({
+		resultType: 'complete',
+		...results.follow,
+	})
+})

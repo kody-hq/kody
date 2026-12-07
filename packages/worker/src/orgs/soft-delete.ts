@@ -404,6 +404,7 @@ export async function softDeleteOrg(input: {
 				helpers: oauthHelpers,
 				memberUserId: member.user_id,
 				orgId: input.orgId,
+				appDb,
 			})
 		}
 		// Personal org: owner id equals org id; also revoke grants listed under
@@ -413,6 +414,7 @@ export async function softDeleteOrg(input: {
 				helpers: oauthHelpers,
 				memberUserId: input.orgId,
 				orgId: input.orgId,
+				appDb,
 			})
 		}
 	}

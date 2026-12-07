@@ -224,6 +224,8 @@ export const accountUserDataPendingDropTables = [] as const
 export const accountUserDataTargets: ReadonlyArray<UserScopedDataTarget> = [
 	{ kind: 'user_id', table: 'api_tokens' },
 	{ kind: 'user_id', table: 'mcp_event_subscriptions' },
+	{ kind: 'user_id', table: 'mcp_tasks' },
+	{ kind: 'user_id', table: 'mcp_tasks_revoked_grants' },
 	{ kind: 'user_id', table: 'cli_credential_bootstrap_codes' },
 	{ kind: 'user_id', table: 'oauth_device_authorizations' },
 	{ kind: 'user_id', table: 'agent_registrations' },
@@ -1510,6 +1512,8 @@ export const accountExportRedactedColumnsByTable: Readonly<
 	guest_accounts: ['claim_code', 'claim_code_encrypted'],
 	org_invite_links: ['token_hash'],
 	mcp_event_subscriptions: ['secret_encrypted', 'previous_secret_encrypted'],
+	mcp_tasks: ['terminal_result', 'terminal_error', 'grant_id', 'task_id'],
+	mcp_tasks_revoked_grants: ['grant_id'],
 	password_resets: ['token_hash'],
 	pending_email_changes: ['token_hash'],
 	pending_email_claim_releases: ['token_hash'],

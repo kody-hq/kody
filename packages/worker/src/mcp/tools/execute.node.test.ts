@@ -36,6 +36,7 @@ import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import { runWithInboundRequestSignal } from '#mcp/inbound-request-signal.ts'
+import type { OfferExecuteTask } from '../tasks/register-mcp-tasks.ts'
 import type * as ExecuteTransportBudgetModule from '#mcp/execute-transport-budget.ts'
 import type { RunRecordHandle } from '#worker/run-records/types.ts'
 
@@ -350,6 +351,7 @@ async function getExecuteRegistration(
 		setState?: (state: Record<string, unknown>) => void
 		waitUntil?: (promise: Promise<unknown>) => void
 		detachedWorkLimitMs?: number
+		offerExecuteTask?: OfferExecuteTask
 	} = {},
 ) {
 	vi.clearAllMocks()
@@ -1669,7 +1671,8 @@ test('execute returns runId when the transport budget hits and keeps the sandbox
 		'run-follow-budget',
 		'execute:budget-key',
 	)
-	const handler = await getExecuteHandler(transportCaller)
+	const offerExecuteTask = vi.fn(async () => {})
+	const handler = await getExecuteHandler(transportCaller, { offerExecuteTask })
 	mockModule.beginRunRecord.mockReturnValueOnce(handle)
 	let rejectWork: (error: Error) => void = () => {}
 	mockModule.runModuleWithRegistry.mockReturnValueOnce(
@@ -1697,6 +1700,7 @@ test('execute returns runId when the transport budget hits and keeps the sandbox
 	expect(text).toContain('execute:budget-key')
 	expect(text).not.toContain('Error:')
 	expect(text).toContain('Running on Kody cloud after build-box was offline.')
+	expect(offerExecuteTask).not.toHaveBeenCalled()
 	expect(mockModule.ensureRunRecordStarted).toHaveBeenCalledWith(
 		expect.objectContaining({ handle }),
 	)
@@ -1720,6 +1724,42 @@ test('execute returns runId when the transport budget hits and keeps the sandbox
 			error: expect.objectContaining({ message: 'sandbox blew up' }),
 		}),
 	)
+})
+
+test('execute offers the original hosted completion without a second run', async () => {
+	transportBudgetMock.remainingMs = 0
+	onTestFinished(() => {
+		transportBudgetMock.remainingMs = null
+	})
+	let task: Promise<unknown> | undefined
+	const handler = await getExecuteHandler(transportCaller, {
+		offerExecuteTask: async (complete) => {
+			task = complete()
+		},
+	})
+	mockModule.beginRunRecord.mockReturnValueOnce(
+		transportFollowHandle('run-task', 'task-key'),
+	)
+	const work = Promise.withResolvers<{
+		result: unknown
+		logs: Array<unknown>
+	}>()
+	mockModule.runModuleWithRegistry.mockReturnValueOnce(work.promise)
+	const follow = await handler({ code: okCode, conversationId: 'conv-task' })
+	expect(follow.structuredContent).toMatchObject({
+		runId: 'run-task',
+		inProgress: true,
+	})
+	work.resolve({ result: { output: 'useful data' }, logs: ['started'] })
+	expect(await task).toMatchObject({
+		structuredContent: {
+			conversationId: 'conv-task',
+			runId: 'run-task',
+			result: { output: 'useful data' },
+			logs: ['started'],
+		},
+	})
+	expect(mockModule.runModuleWithRegistry).toHaveBeenCalledTimes(1)
 })
 
 test('execute keeps a caller-supplied idempotency key on the transport-budget follow response', async () => {

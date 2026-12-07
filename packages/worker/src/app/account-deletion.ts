@@ -2175,6 +2175,7 @@ export async function deleteUserAccount(input: {
 				result.revokedOAuthGrants = await revokeAllOAuthGrantsBestEffort({
 					helpers,
 					userId: input.mcpUserId,
+					db: input.env.APP_DB,
 					warnings,
 				})
 			} catch (error) {

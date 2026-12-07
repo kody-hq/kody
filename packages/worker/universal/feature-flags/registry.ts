@@ -156,6 +156,15 @@ export const featureFlagDefinitions = [
 		},
 	},
 	{
+		key: 'mcp-tasks',
+		removeWhen:
+			'The MCP Tasks compatibility pilot ends or the extension is generally available.',
+		reviewBy: '2027-03-01',
+		defaultEnabled: false,
+		description:
+			'Pilot for SEP-2663 MCP Tasks on modern OAuth hosted execute. Requires an explicit user override; global disable overrides all user opt-ins.',
+	},
+	{
 		key: 'package-credential-suppliers',
 		removeWhen: 'The follow-up removes supplier aliases and legacy paths.',
 		reviewBy: '2027-01-15',

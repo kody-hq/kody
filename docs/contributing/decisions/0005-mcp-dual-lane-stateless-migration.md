@@ -27,6 +27,27 @@ with [0002](./0002-data-placement.md)). The legacy lane is removed when the
 metrics show its traffic has gone (a sustained window of zero or negligible
 legacy-lane requests from real clients), not on a calendar date.
 
+### MCP Tasks compatibility pilot
+
+The modern OAuth lane can advertise SEP-2663 under `mcp-tasks` for explicitly
+selected users. The flag defaults off. To opt in a test user, add an enabled
+user override in the admin feature flag UI. If a global disabled row exists,
+restore global enabled with a 0 percent rollout to clear the kill switch first.
+Global disabled suppresses advertisement and rejects all task methods, including
+for tasks already issued. Do not use a public experiment opt-in for this pilot.
+
+A client must declare Tasks on its request. Hosted execute may return a task
+instead of its follow handle at the usual transport cutoff. Execution-context
+routes and legacy clients keep ordinary results and follow handles. Tasks do not
+extend execute time or retry execution. The short-lived D1 task projection binds
+the result to the OAuth user, grant, client and org and expires one hour after
+issuance. Polls only read the task. Cancel acknowledges the client's request but
+cannot stop detached execute work. Revoking the grant invalidates its tasks.
+
+The SDK 2.3.1 stateless adapter preserves ordinary tool result validation and
+swaps the follow result before encoding. Remove it when the SDK ships
+`ext/tasks`. A raw wire test covers the workaround and strict ordinary output.
+
 ## Consequences
 
 Modern clients get stateless serving with no MCP session Durable Object on the
@@ -37,11 +58,9 @@ behavior. Tool definitions cannot drift between lanes, but the two SDK
 generations meet at a typed seam (`asMcpToolServer` in
 `packages/worker/src/mcp/mcp-registration-agent.ts`) that a future SDK bump must
 revisit. Retiring the legacy lane later also deletes the `mcp_agent_sessions`
-registry, the `MCP_OBJECT` Durable Object, and the session purge path. Tasks
-(the `io.modelcontextprotocol/tasks` extension) are deliberately not implemented
-yet: the SDK v2 ships the vocabulary without a runtime, no major client supports
-it, and execute's idempotency-key + `runGet` flow already covers the need;
-revisit when a major host ships task support.
+registry, the `MCP_OBJECT` Durable Object, and the session purge path. The
+opt-in Tasks compatibility pilot does not replace execute's idempotency-key and
+`runGet` flow or require a session.
 
 ## Retirement criterion (added 2026-08-10)
 

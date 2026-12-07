@@ -818,7 +818,9 @@ async function handleResetClientRequest(
 		const userId = personIdFromStored(userRecord.stable_user_id)
 		const grants = await listUserOAuthGrantsForClient(helpers, userId, clientId)
 		await Promise.all(
-			grants.map((grant) => revokeOAuthGrant(helpers, grant.id, userId)),
+			grants.map((grant) =>
+				revokeOAuthGrant(helpers, grant.id, userId, env.APP_DB),
+			),
 		)
 		const ownsClient = await userOwnsMcpOauthClient(
 			env.APP_DB,

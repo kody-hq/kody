@@ -84,6 +84,7 @@ export async function pruneUserClientOAuthGrants(input: {
 	userId: string
 	clientId: string
 	env: {
+		APP_DB?: D1Database
 		AUDIT_DB?: D1Database
 		SENTRY_ENVIRONMENT?: string
 	}
@@ -112,7 +113,12 @@ export async function pruneUserClientOAuthGrants(input: {
 		let excess = 0
 		try {
 			for (const item of selected) {
-				await revokeOAuthGrant(input.helpers, item.id, input.userId)
+				await revokeOAuthGrant(
+					input.helpers,
+					item.id,
+					input.userId,
+					input.env.APP_DB,
+				)
 				excess += 1
 			}
 		} catch (error) {

@@ -1,5 +1,14 @@
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { forgetRefreshFamilyGrant } from '#worker/oauth-refresh-family.ts'
+import { invalidateMcpTasksForGrant } from '#mcp/tasks/store.ts'
+
+export async function oauthGrantExists(
+	env: Env,
+	userId: string,
+	grantId: string,
+) {
+	return (await env.OAUTH_KV?.get(`grant:${userId}:${grantId}`)) != null
+}
 
 export type OAuthGrantListItem = {
 	id: string
@@ -78,10 +87,15 @@ export async function revokeOAuthGrant(
 	helpers: OAuthGrantHelpers,
 	grantId: string,
 	userId: string,
+	db?: D1Database,
 ) {
-	const result = await helpers.revokeGrant(grantId, userId)
-	await forgetRefreshFamilyGrant(userId, grantId)
-	return result
+	try {
+		const result = await helpers.revokeGrant(grantId, userId)
+		await forgetRefreshFamilyGrant(userId, grantId)
+		return result
+	} finally {
+		if (db) await invalidateMcpTasksForGrant(db, userId, grantId)
+	}
 }
 
 /**
@@ -94,13 +108,14 @@ export async function revokeOAuthGrant(
 export async function revokeAllOAuthGrantsForUser(input: {
 	helpers: OAuthGrantHelpers
 	userId: string
+	db?: D1Database
 }): Promise<number> {
 	let revoked = 0
 	for (let pass = 0; pass < maxRevokePasses; pass++) {
 		const grants = await listUserOAuthGrants(input.helpers, input.userId)
 		if (grants.length === 0) return revoked
 		for (const grant of grants) {
-			await revokeOAuthGrant(input.helpers, grant.id, input.userId)
+			await revokeOAuthGrant(input.helpers, grant.id, input.userId, input.db)
 			revoked += 1
 		}
 	}
@@ -118,6 +133,7 @@ export async function revokeAllOAuthGrantsForUser(input: {
 export async function revokeAllOAuthGrantsBestEffort(input: {
 	helpers: OAuthGrantHelpers
 	userId: string
+	db?: D1Database
 	warnings: Array<string>
 }): Promise<number> {
 	let cursor: string | undefined
@@ -134,7 +150,7 @@ export async function revokeAllOAuthGrantsBestEffort(input: {
 		}
 		for (const grant of page.items) {
 			try {
-				await revokeOAuthGrant(input.helpers, grant.id, input.userId)
+				await revokeOAuthGrant(input.helpers, grant.id, input.userId, input.db)
 				revoked += 1
 			} catch (error) {
 				input.warnings.push(
