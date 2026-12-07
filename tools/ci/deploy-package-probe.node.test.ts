@@ -1,4 +1,8 @@
 import { expect, test, vi } from 'vitest'
+import {
+	d1OverloadHeaderValue,
+	transientOverloadHeader,
+} from '@kody-internal/shared/d1-retry.ts'
 import { consoleError } from '#worker/test-support/console-spies.ts'
 import {
 	deployPackageProbeConfigFromEnv,
@@ -152,3 +156,60 @@ test('fails closed without forwarding upstream errors or package names', async (
 		/^Saved-package probe failed: MCP execute, public API execute\.$/,
 	)
 })
+
+test.each([
+	{
+		status: 503,
+		marker: d1OverloadHeaderValue,
+		transientD1Overload: true,
+		retryAfterSeconds: 15,
+	},
+	{
+		status: 503,
+		marker: null,
+		transientD1Overload: false,
+		retryAfterSeconds: undefined,
+	},
+	{
+		status: 500,
+		marker: d1OverloadHeaderValue,
+		transientD1Overload: false,
+		retryAfterSeconds: undefined,
+	},
+])(
+	'classifies API probe failure only for a marked 503: %j',
+	async ({ status, marker, transientD1Overload, retryAfterSeconds }) => {
+		const headers = new Headers({ 'Retry-After': '300' })
+		if (marker) headers.set(transientOverloadHeader, marker)
+		vi.stubGlobal('fetch', async (input: RequestInfo | URL) =>
+			new URL(String(input)).pathname === '/mcp'
+				? new Response('private upstream detail', {
+						status: 503,
+						headers: {
+							[transientOverloadHeader]: d1OverloadHeaderValue,
+							'Retry-After': '5',
+						},
+					})
+				: new Response('private upstream detail', { status, headers }),
+		)
+		try {
+			await expect(runPackageProbes(config)).rejects.toMatchObject({
+				message: 'Saved-package probe failed: MCP execute, public API execute.',
+				failures: [
+					{
+						lane: 'MCP execute',
+						transientD1Overload: true,
+						retryAfterSeconds: 5,
+					},
+					{
+						lane: 'public API execute',
+						transientD1Overload,
+						retryAfterSeconds,
+					},
+				],
+			})
+		} finally {
+			vi.unstubAllGlobals()
+		}
+	},
+)
