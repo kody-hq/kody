@@ -259,9 +259,10 @@ an app acts as: publish again as that person. Contracts:
   `packageGet` returns `app_runs_as_warning` when authority is unavailable.
 - The
   [runs-as resolver](../../packages/worker/src/package-runtime/package-app-authority.ts)
-  checks a live account and org role (five-second cache). A reconciled Git
-  publish uses the pusher or write-token attribution; a publish with no known
-  person clears the publisher.
+  requires a live publisher account, a role in the owning org, and a ready
+  publisher profile. Hosted requests prewarm its five-second cache. A reconciled
+  Git publish uses the pusher or write-token attribution; a publish with no
+  known person clears the publisher.
 
 `kody.appPublisherGet({})` (no capability entry needed) returns
 `{ user_id, username, email, display_name, org: { slug }, source: "publisher" }`
@@ -1451,8 +1452,11 @@ if (!result.allowed) {
 }
 ```
 
-`kody.appSpendGet({})` returns this package's current UTC-month credits (total
-and daily, by meter; no visitor or IP data), recomputed hourly.
+`kody.appSpendGet({})` returns the owning org's current UTC-month
+[credit-cost estimate for this package](../../packages/worker/src/package-runtime/package-app-spend.node.test.ts):
+total and daily costs for worker days and Durable Object rows read, without
+visitor or IP data. It reads hourly attribution rollups and caches the result
+for up to 60 seconds; use it as a delayed signal, not a live wallet balance.
 
 ```ts
 const monthlyCutoffMicroUsd = 2_000_000

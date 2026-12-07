@@ -1,8 +1,6 @@
 /**
- * Computing, storing, and loading a package's credential needs closure
- * (ADR 0068). Publish computes it from the package's own needs and the
- * closures of the packages it statically imports, then stores it keyed by
- * source and published commit.
+ * A published package's own credential needs plus the needs it inherits
+ * through static imports, stored per source and commit (ADR 0068).
  */
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
@@ -286,15 +284,11 @@ export function recomputeCredentialNeedsForEnforcementRetry(
 }
 
 /**
- * Each statically imported package's current closure, which is what the
- * dependent's bundle snapshots. A package that is not in this org is left to
- * the bundle check, which reports it; any other failure throws, so a partial
- * closure is never stored.
+ * Load the current closures for the static imports the bundle snapshots.
+ * Normal publish leaves unresolved imports to the bundle check; staged
+ * transfer can require every dependency to resolve here.
  *
- * Resolves every import name first, then loads all entity-source rows in one
- * `IN (…)` (KODY-AK). Awaiting `resolveSavedPackageImport` before each
- * `getEntitySourceById` used to defeat the microtask batcher and leave an N+1
- * on KodyFetchGateway credential-need checks.
+ * Resolve import names before batching entity-source reads in one query.
  */
 async function loadDependencyCredentialNeeds(input: {
 	env: Env
@@ -464,7 +458,8 @@ async function computeCredentialNeedsClosure(
 }
 
 /**
- * Stores the closure for one package publish. Conflicts were refused by checks.
+ * Stores the closure for a publish. Staged transfers reuse an existing
+ * closure or check dependency resolution and conflicts before writing it.
  */
 export async function storePublishedCredentialNeeds(input: {
 	env: Env

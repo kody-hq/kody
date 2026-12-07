@@ -55,7 +55,7 @@ const scanStepConfig = {
 	timeout: '2 minutes',
 } as const
 
-/** The move is not idempotent once committed, so it never retries. */
+/** Do not retry the move; a replay checks the instance's commit record. */
 const applyStepConfig = {
 	retries: { limit: 0, delay: '1 second' },
 	timeout: '10 minutes',
@@ -93,10 +93,9 @@ export function orgTransferApplyInstanceId() {
 }
 
 /**
- * adminCredentialTransfer apply: one durable step per credential-use scan
- * page (no overall time limit), then one step that rechecks only packages
- * whose input digest changed since their page and moves under both write
- * leases. The scan cache only skips work inside the steps.
+ * Applies a reviewed selective or whole-org transfer. Selective credential
+ * moves page the usage scan, then recheck changed inputs under the leases.
+ * Branch reconciliation runs separately after the move.
  */
 export async function runOrgTransferApply(input: {
 	env: Env
