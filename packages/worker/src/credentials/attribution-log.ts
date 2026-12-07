@@ -1,4 +1,5 @@
 import { waitUntil } from 'cloudflare:workers'
+import { readReportedCaller, type ReportedCaller } from './reported-caller.ts'
 
 /**
  * Credential attribution log. Two kinds of row, neither holding credential
@@ -31,6 +32,7 @@ export type UnboundUseRefusal = {
 	ownerId: string
 	credentialId: string
 	credentialName: string
+	credentialKey?: string
 	surface: UnboundUseSurface
 	pattern: UnboundUsePattern
 	/** The run's own package, or null for ad hoc code. */
@@ -55,36 +57,74 @@ type PendingRefusal = {
 	firstSeenAt: string
 	lastSeenAt: string
 	observations: number
+	reportedCaller?: ReportedCaller
 }
 
 const pendingByDb = new WeakMap<D1Database, Map<string, PendingRefusal>>()
 const flushScheduled = new WeakSet<D1Database>()
 
-function buildUpsert(db: D1Database, row: PendingRefusal) {
+function buildAttributionUpserts(db: D1Database, row: PendingRefusal) {
+	const group = [
+		row.day,
+		row.ownerId,
+		row.credentialId,
+		row.kind,
+		row.surface,
+		row.pattern,
+		row.runPackageId,
+		row.boundPackageId,
+		row.changedIntrinsics,
+	]
+	return [
+		db
+			.prepare(
+				`INSERT INTO credential_attribution_log (
+					day, owner_id, credential_id, kind, surface, pattern, run_package_id,
+					bound_package_id, changed_intrinsics, credential_name, first_seen_at,
+					last_seen_at, observations
+				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+				ON CONFLICT (day, owner_id, credential_id, kind, surface, pattern,
+					run_package_id, bound_package_id, changed_intrinsics) DO UPDATE SET
+					credential_name = excluded.credential_name,
+					first_seen_at = min(credential_attribution_log.first_seen_at, excluded.first_seen_at),
+					last_seen_at = max(credential_attribution_log.last_seen_at, excluded.last_seen_at),
+					observations = credential_attribution_log.observations + excluded.observations`,
+			)
+			.bind(
+				...group,
+				row.credentialName,
+				row.firstSeenAt,
+				row.lastSeenAt,
+				row.observations,
+			),
+		buildCallerUpsert(db, row, group),
+	]
+}
+
+function buildCallerUpsert(
+	db: D1Database,
+	row: PendingRefusal,
+	group: Array<string>,
+) {
 	return db
 		.prepare(
-			`INSERT INTO credential_attribution_log (
+			`INSERT INTO credential_attribution_callers (
 				day, owner_id, credential_id, kind, surface, pattern, run_package_id,
-				bound_package_id, changed_intrinsics, credential_name, first_seen_at,
-				last_seen_at, observations
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT(day, owner_id, credential_id, kind, surface, pattern, run_package_id, bound_package_id, changed_intrinsics) DO UPDATE SET
-				credential_name = excluded.credential_name,
-				first_seen_at = min(credential_attribution_log.first_seen_at, excluded.first_seen_at),
-				last_seen_at = max(credential_attribution_log.last_seen_at, excluded.last_seen_at),
-				observations = credential_attribution_log.observations + excluded.observations`,
+				bound_package_id, changed_intrinsics, reported_caller_module, reported_caller_revision,
+				reported_caller_declared_key_match, first_seen_at, last_seen_at, observations
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT DO UPDATE SET
+				first_seen_at = min(credential_attribution_callers.first_seen_at, excluded.first_seen_at),
+				last_seen_at = max(credential_attribution_callers.last_seen_at, excluded.last_seen_at),
+				observations = credential_attribution_callers.observations + excluded.observations`,
 		)
 		.bind(
-			row.day,
-			row.ownerId,
-			row.credentialId,
-			row.kind,
-			row.surface,
-			row.pattern,
-			row.runPackageId,
-			row.boundPackageId,
-			row.changedIntrinsics,
-			row.credentialName,
+			...group,
+			row.reportedCaller?.moduleSpecifier ?? '',
+			row.reportedCaller?.packageRevision ?? '',
+			row.reportedCaller?.declaredKeyMatch == null
+				? -1
+				: Number(row.reportedCaller.declaredKeyMatch),
 			row.firstSeenAt,
 			row.lastSeenAt,
 			row.observations,
@@ -99,7 +139,7 @@ async function flushPending(db: D1Database, delayMs: number) {
 	const rows = [...pending.values()]
 	pending.clear()
 	try {
-		await db.batch(rows.map((row) => buildUpsert(db, row)))
+		await db.batch(rows.flatMap((row) => buildAttributionUpserts(db, row)))
 	} catch (error) {
 		console.error('credential-unbound-use-refusal-record-failed', {
 			rows: rows.length,
@@ -116,6 +156,7 @@ function enqueue(input: {
 		'day' | 'firstSeenAt' | 'lastSeenAt' | 'observations'
 	>
 	now?: string
+	credentialKey?: string
 	flushDelayMs?: number
 }): void {
 	try {
@@ -123,6 +164,28 @@ function enqueue(input: {
 		const row = input.row
 		if (!db || !row.ownerId || !row.credentialId) return
 		const now = input.now ?? new Date().toISOString()
+		const reportedCaller = readReportedCaller(input.credentialKey)
+		if (reportedCaller) {
+			waitUntil(
+				reportedCaller.then((caller) =>
+					enqueueResolved(
+						{ ...input, row: { ...row, reportedCaller: caller } },
+						now,
+					),
+				),
+			)
+			return
+		}
+		enqueueResolved(input, now)
+	} catch {
+		console.error('credential-unbound-use-refusal-schedule-failed')
+	}
+}
+
+function enqueueResolved(input: Parameters<typeof enqueue>[0], now: string) {
+	try {
+		const db = input.env.APP_DB
+		const row = input.row
 		const day = now.slice(0, 10)
 		const key = [
 			day,
@@ -134,6 +197,9 @@ function enqueue(input: {
 			row.runPackageId,
 			row.boundPackageId,
 			row.changedIntrinsics,
+			row.reportedCaller?.moduleSpecifier ?? '',
+			row.reportedCaller?.packageRevision ?? '',
+			row.reportedCaller?.declaredKeyMatch ?? '',
 		].join('\0')
 		let pending = pendingByDb.get(db)
 		if (!pending) {
@@ -143,6 +209,7 @@ function enqueue(input: {
 		const existing = pending.get(key)
 		if (existing) {
 			existing.observations += 1
+			if (now < existing.firstSeenAt) existing.firstSeenAt = now
 			if (now > existing.lastSeenAt) existing.lastSeenAt = now
 			return
 		}
@@ -158,10 +225,8 @@ function enqueue(input: {
 		waitUntil(
 			flushPending(db, input.flushDelayMs ?? unboundUseRefusalFlushDelayMs),
 		)
-	} catch (error) {
-		console.error('credential-unbound-use-refusal-schedule-failed', {
-			error: error instanceof Error ? error.message : String(error),
-		})
+	} catch {
+		console.error('credential-unbound-use-refusal-schedule-failed')
 	}
 }
 
@@ -178,6 +243,7 @@ export function scheduleUnboundUseRefusal(input: {
 		env: input.env,
 		now: input.now,
 		flushDelayMs: input.flushDelayMs,
+		credentialKey: input.refusal.credentialKey,
 		row: {
 			ownerId: input.refusal.ownerId.trim(),
 			credentialId: input.refusal.credentialId.trim(),
@@ -206,6 +272,7 @@ export function scheduleChangedIntrinsicsUse(input: {
 		ownerId: string
 		credentialId: string
 		credentialName: string
+		credentialKey?: string
 		surface: UnboundUseSurface
 		runPackageId: string | null
 		boundPackageId: string
@@ -218,6 +285,7 @@ export function scheduleChangedIntrinsicsUse(input: {
 		env: input.env,
 		now: input.now,
 		flushDelayMs: input.flushDelayMs,
+		credentialKey: input.use.credentialKey,
 		row: {
 			ownerId: input.use.ownerId.trim(),
 			credentialId: input.use.credentialId.trim(),

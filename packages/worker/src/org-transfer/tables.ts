@@ -56,6 +56,9 @@ export const orgTransferTables: Record<string, OrgTransferTableDisposition> = {
 	credential_attribution_log: keep(
 		'Credential attribution history belongs to the owner at the time of use.',
 	),
+	credential_attribution_callers: keep(
+		'Reported caller breakdown stays with its credential attribution history.',
+	),
 	feature_flag_org_overrides: keep(orgMembershipShape),
 	file_storage_quota_overrides: keep(usageHistory),
 	org_audit_outbox: keep('Audit events belong to the org where they occurred.'),

@@ -105,6 +105,7 @@ import {
 } from '#worker/credentials/credential-client.ts'
 import { hydrateKodyRuntimeModules } from '#worker/package-runtime/module-graph.ts'
 import { buildExecuteModuleBundle } from '#worker/package-runtime/isolated-execute-bundle.ts'
+import type { ExecutedPackage } from '#worker/credentials/reported-caller.ts'
 import { createExecuteBundleTimeoutMessage } from '#mcp/execute-bundle-limit-messages.ts'
 import { getRequestPermissions } from '#worker/authorization/authorize.ts'
 import {
@@ -987,6 +988,7 @@ export async function runModuleWithRegistry(
 				mainModule: bundled.mainModule,
 				modules: bundled.modules,
 				dependencies: bundled.dependencies,
+				reportedCallerModules: bundled.reportedCallerModules,
 			},
 			params,
 			{
@@ -1255,6 +1257,7 @@ export function createComputedPackageImportTools(input: {
 				{
 					mainModule: callBundle.mainModule,
 					modules: callBundle.modules,
+					reportedCallerModules: callBundle.reportedCallerModules,
 					dependencies: callBundle.dependencies,
 					...(callBundle.packageBindingRewrite === undefined
 						? {}
@@ -1305,6 +1308,7 @@ export async function runBundledModuleWithRegistry(
 	bundle: {
 		mainModule: string
 		modules: WorkerLoaderModules
+		reportedCallerModules?: Record<string, ExecutedPackage>
 		/**
 		 * Bundle dependency metadata recorded at build time (static
 		 * `kody:@scope/package` imports). Used as provenance for
@@ -1756,13 +1760,16 @@ export async function runBundledModuleWithRegistry(
 		// rewriting below scans the same module graph the sandbox executed.
 		await reportExecutePhaseProgress(reportProgress, 'hydrate')
 		const hydrateStartedAtMs = Date.now()
-		const { modules: hydratedModules, dynamicDependencyPackageIds } =
-			await hydrateKodyRuntimeModules({
-				env,
-				baseUrl: callerContext.baseUrl,
-				userId: ownerIdFromCaller(callerContext),
-				modules: bundle.modules,
-			})
+		const {
+			modules: hydratedModules,
+			dynamicDependencyPackageIds,
+			reportedCallerModules,
+		} = await hydrateKodyRuntimeModules({
+			env,
+			baseUrl: callerContext.baseUrl,
+			userId: ownerIdFromCaller(callerContext),
+			modules: bundle.modules,
+		})
 		// After every build cache and dynamic-import hydration, so a takedown
 		// reaches warm exports, jobs, and execute within the denylist TTL.
 		await assertWorkerModulesWasmAllowed(env, hydratedModules)
@@ -1880,6 +1887,10 @@ export async function runBundledModuleWithRegistry(
 			timeoutMs: options?.executorTimeoutMs,
 			signal: options?.signal,
 			gatewayProps: {
+				reportedCallerModules: {
+					...bundle.reportedCallerModules,
+					...reportedCallerModules,
+				},
 				workflowStepRunId: options?.workflowStepRunId ?? null,
 				baseUrl: callerContext.baseUrl,
 				legacyCredentialPicks: credentialCallMapToJson(pinnedCallMap),
