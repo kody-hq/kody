@@ -4325,19 +4325,12 @@ class RunLogBase extends DurableObject<Env> {
 	): Promise<Array<WorkflowProjectionRecord>> {
 		this.pruneStaleCreatingWorkflowProjections()
 		const current = await this.getWorkflowProjection({ id: input.runId })
-		const candidates = this.packagePublishProjections(input, [
-			...workflowProjectionActiveStatuses,
-			'complete',
-		])
-		if (input.publishedCommit && input.publishedCommit !== input.commit) {
-			candidates.push(
-				...this.packagePublishProjections(
-					{ ...input, commit: input.publishedCommit },
-					['complete'],
-				),
-			)
-		}
-		return candidates.filter(
+		return this.packagePublishProjections(
+			input,
+			input.completedOnly
+				? ['complete']
+				: [...workflowProjectionActiveStatuses, 'complete'],
+		).filter(
 			(row) =>
 				row.id !== input.runId &&
 				(row.status !== 'complete' ||

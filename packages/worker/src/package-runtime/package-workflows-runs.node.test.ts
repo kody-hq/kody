@@ -21,6 +21,7 @@ import {
 } from '#worker/jobs/reconciled-push-publish.constants.ts'
 import { publishedCommitMovedDuringPublishMessage } from '#worker/repo/publish-concurrency-caller-error.ts'
 import { packageRunResultKey } from '#worker/repo/package-run-staging-keys.ts'
+import { updateEntitySource } from '#worker/repo/entity-sources.ts'
 import { isEntitlementLimitError } from '#worker/entitlements/errors.ts'
 import { planLimits } from '#universal/plans.ts'
 import { activeWorkflowStatusValues } from '#worker/package-runtime/workflow-statuses.ts'
@@ -1348,6 +1349,7 @@ test.each([
 	'publish overlap classifies the %s case using the available winner evidence',
 	async (loser) => {
 		runRecordMocks.resetProjections()
+		overlapMocks.findCompeting.mockClear()
 		const binding = createStatefulWorkflowBinding()
 		const reconcileLoses = loser === 'reconcile'
 		const publishedCommit =
@@ -1368,7 +1370,7 @@ test.each([
 					kody_id: syntheticPublishContext.kodyId,
 					source_id: syntheticPublishContext.sourceId,
 				},
-				publishedCommit,
+				publishedCommit: 'commit-old',
 			}),
 		)
 		const publishScope = {
@@ -1423,6 +1425,12 @@ test.each([
 		)
 		const run = (id: string) =>
 			workflow.run(queuedPayload(binding, id), createInlineStep())
+		const movePublishedCommit = () =>
+			updateEntitySource(env.APP_DB, {
+				id: syntheticPublishContext.sourceId,
+				userId,
+				publishedCommit,
+			})
 		if (loser === 'manual') {
 			await expect(
 				getPackageRunForUser({ env, userId, id: reconcile.id }),
@@ -1431,17 +1439,6 @@ test.each([
 				status: 'published',
 				commit: syntheticPublishCommit,
 			})
-			await run(reconcile.id)
-			await expect(
-				getPackageRunForUser({ env, userId, id: reconcile.id }),
-			).resolves.toMatchObject({ status: 'complete', lastError: null })
-			await expect(
-				getPackageRunForUser({
-					env,
-					userId: ownerIdFromStored('user-1'),
-					id: reconcile.id,
-				}),
-			).resolves.toBeNull()
 		}
 		if (reconcileLoses) {
 			overlapMocks.publishReconciled.mockResolvedValueOnce({
@@ -1479,16 +1476,20 @@ test.each([
 						result: { status: 'published', published_commit: publishedCommit },
 					}),
 				)
-				overlapMocks.findCompeting.mockResolvedValueOnce([
-					candidate,
-					{
-						...candidate,
-						id: newerId,
-						status: 'complete',
-						workflowName: 'packagePublishExternalPush',
-						enqueuedCommit: publishedCommit,
-					},
-				])
+				overlapMocks.findCompeting
+					.mockImplementationOnce(async () => {
+						await movePublishedCommit()
+						return [candidate]
+					})
+					.mockResolvedValueOnce([
+						{
+							...candidate,
+							id: newerId,
+							status: 'complete',
+							workflowName: 'packagePublishExternalPush',
+							enqueuedCommit: publishedCommit,
+						},
+					])
 			}
 			await expect(run(losingId)).rejects.toBeInstanceOf(NonRetryableError)
 			expect(findOverlapRun(losingId)).toMatchObject({
@@ -1507,9 +1508,33 @@ test.each([
 					skipErrorSubscriptions: false,
 				}),
 			)
+			if (loser === 'different commit') {
+				expect(overlapMocks.findCompeting).toHaveBeenNthCalledWith(
+					2,
+					expect.objectContaining({
+						scope: expect.objectContaining({
+							commit: publishedCommit,
+							completedOnly: true,
+						}),
+					}),
+				)
+			}
 			return
 		}
-		overlapMocks.findCompeting.mockResolvedValueOnce([candidate])
+		if (loser === 'manual') {
+			overlapMocks.findCompeting.mockImplementationOnce(async () => {
+				await movePublishedCommit()
+				await run(reconcile.id)
+				const completed = findOverlapRun(reconcile.id)
+				if (!completed)
+					throw new Error('Expected completed reconcile projection.')
+				return [completed]
+			})
+		} else {
+			overlapMocks.findCompeting
+				.mockResolvedValueOnce([candidate])
+				.mockResolvedValueOnce([])
+		}
 		const expected = {
 			status: 'deduped',
 			commit: syntheticPublishCommit,
@@ -1522,7 +1547,8 @@ test.each([
 			lastError: null,
 			retryHint: null,
 		})
-		expect(overlapMocks.findCompeting).toHaveBeenLastCalledWith(
+		expect(overlapMocks.findCompeting).toHaveBeenNthCalledWith(
+			1,
 			expect.objectContaining({
 				userId,
 				scope: {
@@ -1531,11 +1557,20 @@ test.each([
 					sourceId: syntheticPublishContext.sourceId,
 					commit: syntheticPublishCommit,
 					runId: losingId,
-					...(reconcileLoses ? { publishedCommit } : {}),
 				},
 			}),
 		)
 		if (loser === 'manual') {
+			await expect(
+				getPackageRunForUser({ env, userId, id: reconcile.id }),
+			).resolves.toMatchObject({ status: 'complete', lastError: null })
+			await expect(
+				getPackageRunForUser({
+					env,
+					userId: ownerIdFromStored('user-1'),
+					id: reconcile.id,
+				}),
+			).resolves.toBeNull()
 			expect(
 				JSON.parse(
 					storedRunResults.get(packageRunResultKey(userId, losingId))!,

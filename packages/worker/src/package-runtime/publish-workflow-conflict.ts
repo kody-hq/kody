@@ -59,25 +59,28 @@ export async function classifyPublishWorkflowConflict(input: {
 		return superseded
 
 	try {
+		const candidates = await findCompetingPackagePublishes({
+			env,
+			userId,
+			scope,
+		})
 		const source = await getEntitySourceByIdForUser(env.APP_DB, {
 			id: scope.sourceId,
 			userId,
 		})
 		const publishedCommit = source?.published_commit
-		const candidates = await findCompetingPackagePublishes({
-			env,
-			userId,
-			scope: {
-				...scope,
-				...(publishedCommit && publishedCommit !== scope.commit
-					? { publishedCommit }
-					: {}),
-			},
-		})
 		const active = candidates.filter((run) => run.status !== 'complete')
 		const landed: Array<string> = []
 		if (publishedCommit) {
-			for (const run of candidates) {
+			const publishedCandidates =
+				publishedCommit === scope.commit
+					? candidates
+					: await findCompetingPackagePublishes({
+							env,
+							userId,
+							scope: { ...scope, commit: publishedCommit, completedOnly: true },
+						})
+			for (const run of publishedCandidates) {
 				if (run.status !== 'complete' || run.enqueuedCommit !== publishedCommit)
 					continue
 				const reconciled =

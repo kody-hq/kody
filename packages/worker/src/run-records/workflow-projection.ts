@@ -148,7 +148,7 @@ export type PackagePublishProjectionScope = {
 
 export type PackagePublishCompetitionScope = PackagePublishProjectionScope & {
 	runId: string
-	publishedCommit?: string
+	completedOnly?: true
 }
 
 /** Mid-creation placeholder excluded from non-creating idempotency lookups. */

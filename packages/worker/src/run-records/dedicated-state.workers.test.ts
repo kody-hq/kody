@@ -517,9 +517,14 @@ test('reconcile skips an active publish reservation only for the same package so
 		await findCompetingPackagePublishes({
 			env,
 			userId,
-			scope: { ...scope, runId: 'current', publishedCommit },
+			scope: {
+				...scope,
+				runId: 'current',
+				commit: publishedCommit,
+				completedOnly: true,
+			},
 		}),
-	).toMatchObject([{ id: 'manual' }, { id: 'later-publish' }])
+	).toMatchObject([{ id: 'later-publish' }])
 })
 
 test('reconcile ignores expired creating publishes left after bounded pruning', async () => {
