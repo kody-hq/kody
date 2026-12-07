@@ -34,6 +34,7 @@ import {
 	resolveArtifactSourceRepo,
 } from '#worker/repo/artifacts.ts'
 import { repoSessionRpc } from '#worker/repo/repo-session-rpc.ts'
+import { servingCommitForSource } from '#worker/repo/serving-commit.ts'
 import {
 	getPackageMergeRequest,
 	getPackageMergeRequestForBranch,
@@ -993,6 +994,7 @@ export async function getPackageMergeRequestForPackage(input: {
 async function kodyMigrationLabel(
 	env: Env,
 	request: PackageMergeRequest,
+	requiredBaseCommit: string | null = null,
 ): Promise<{ codemod_id: string } | null> {
 	if (
 		request.requestedByUserId !== KODY_PACKAGE_MIGRATION_ACTOR_ID ||
@@ -1007,9 +1009,16 @@ async function kodyMigrationLabel(
 		WHERE items.package_id = ?
 			AND items.proposed_commit = ?
 			AND runs.codemod_id = ?
+			AND (? IS NULL OR items.before_commit = ?)
 		LIMIT 1`,
 	)
-		.bind(request.packageId, request.headCommit, request.codemodId)
+		.bind(
+			request.packageId,
+			request.headCommit,
+			request.codemodId,
+			requiredBaseCommit,
+			requiredBaseCommit,
+		)
 		.first<{ found: number }>()
 	return match ? { codemod_id: request.codemodId } : null
 }
@@ -1345,7 +1354,13 @@ export async function mergePackageMergeRequest(input: {
 			current_base_commit: git.head.commit,
 		}
 	}
-	const platformMigration = await kodyMigrationLabel(input.env, request)
+	const platformMigration = await kodyMigrationLabel(
+		input.env,
+		request,
+		git.head.commit === servingCommitForSource(git.source)
+			? null
+			: git.head.commit,
+	)
 	const result = await withDeadline(
 		{
 			label: 'repo_session.merge_package_request',
