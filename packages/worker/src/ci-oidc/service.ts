@@ -1,5 +1,8 @@
 import { assertPublicHttpsUrl } from '#mcp/events/ssrf.ts'
-import { normalizeApiTokenScopes } from '#worker/api-tokens/scopes.ts'
+import {
+	apiTokenScopeIncludes,
+	normalizeApiTokenScopes,
+} from '#worker/api-tokens/scopes.ts'
 import {
 	discoverJwksUri,
 	jwkThumbprint,
@@ -520,6 +523,27 @@ function validateLifetime(seconds: number | undefined) {
 	return value
 }
 
+function validateRuleScopes(
+	caller: CiOidcCaller,
+	scopes: ReadonlyArray<string>,
+) {
+	const normalized = validateScopes(scopes)
+	const held = caller.request.credential.scopes
+	if (held) {
+		const missing = normalized.filter(
+			(scope) => !apiTokenScopeIncludes(held, scope),
+		)
+		if (missing.length > 0) {
+			fail(
+				403,
+				'insufficient_scope',
+				`A trust rule cannot grant scopes this credential does not hold: ${missing.join(', ')}.`,
+			)
+		}
+	}
+	return normalized
+}
+
 function validateScopes(scopes: ReadonlyArray<string>) {
 	try {
 		const normalized = normalizeApiTokenScopes(scopes)
@@ -603,7 +627,7 @@ export async function createTrustRule(
 		description: input.description?.trim() ?? '',
 		conditions_json: JSON.stringify(conditions),
 		token_lifetime_seconds: validateLifetime(input.token_lifetime_seconds),
-		scopes_json: JSON.stringify(validateScopes(input.scopes)),
+		scopes_json: JSON.stringify(validateRuleScopes(caller, input.scopes)),
 		created_by_user_id: requireActor(caller.request),
 		created_by_profile_id: caller.request.credential.profileId ?? null,
 		created_at: now,
@@ -682,7 +706,7 @@ export async function updateTrustRule(
 		scopes_json:
 			input.scopes === undefined
 				? row.scopes_json
-				: JSON.stringify(validateScopes(input.scopes)),
+				: JSON.stringify(validateRuleScopes(caller, input.scopes)),
 		updated_at: new Date().toISOString(),
 	}
 	await updateRuleRow(db, next)

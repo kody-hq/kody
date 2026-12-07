@@ -71,13 +71,20 @@ function setup() {
 		)
 		.run(at, at, at, at)
 	const callerFor = (
-		input: { userId?: string; profileId?: string | null } = {},
+		input: {
+			userId?: string
+			profileId?: string | null
+			scopes?: Array<string>
+		} = {},
 	): CiOidcCaller => ({
 		env: { APP_DB: db, AUDIT_DB: audit } as unknown as Env,
 		request: {
 			org: { id: 'org_acme', slug: 'acme' },
 			actor: { userId: input.userId ?? 'user_ada' },
-			credential: { profileId: input.profileId ?? null },
+			credential: {
+				profileId: input.profileId ?? null,
+				...(input.scopes ? { scopes: input.scopes } : {}),
+			},
 		} as unknown as RequestContext,
 		waitUntil: () => {},
 	})
@@ -105,6 +112,26 @@ test('lists the built-in GitHub issuer for every org', async () => {
 			issuer_url: 'https://token.actions.githubusercontent.com',
 		}),
 	])
+})
+
+test('a scoped credential cannot put scopes it lacks on a trust rule', async () => {
+	const { callerFor } = setup()
+	await expect(
+		createTrustRule(callerFor({ scopes: ['profile:manage'] }), {
+			profile_id: 'prf_mine',
+			issuer: 'github-actions',
+			conditions: identity,
+			scopes: ['org:execute'],
+		}),
+	).rejects.toMatchObject({ status: 403, code: 'insufficient_scope' })
+	await expect(
+		createTrustRule(callerFor({ scopes: ['profile:manage', 'org:execute'] }), {
+			profile_id: 'prf_mine',
+			issuer: 'github-actions',
+			conditions: identity,
+			scopes: ['org:execute'],
+		}),
+	).resolves.toMatchObject({ scopes: ['org:execute'] })
 })
 
 test('a trust rule needs an identity claim, and defaults to 15 minutes', async () => {
