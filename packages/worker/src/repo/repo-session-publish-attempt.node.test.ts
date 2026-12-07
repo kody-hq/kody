@@ -258,6 +258,7 @@ vi.mock('#worker/package-runtime/published-runtime-artifacts.ts', async () => {
 	return {
 		...actual,
 		readPublishedSourceSnapshot: skillSnapshot,
+		writePublishedCredentialNeeds: async () => {},
 		writePublishedSourceSnapshot: (
 			...args: Parameters<
 				typeof PublishedRuntimeArtifacts.writePublishedSourceSnapshot
@@ -352,7 +353,7 @@ function repoSession(
 }
 
 function kvEnv(kv: unknown = {}) {
-	return { APP_DB: {}, BUNDLE_ARTIFACTS_KV: kv } as unknown as Env
+	return { ...createEnv(), BUNDLE_ARTIFACTS_KV: kv } as unknown as Env
 }
 
 function sourceRow(overrides: Record<string, unknown> = {}) {
@@ -431,9 +432,19 @@ function publishExternal(
 function mockExternalClone(overrides: Record<string, unknown> = {}) {
 	mockModule.cloneExternalPublishWorkspace.mockResolvedValueOnce({
 		...createExternalClone('commit-new'),
+		collectFiles: async () => ({
+			files: {
+				'package.json': externalPackageJson,
+				'index.ts': 'export const ready = true\n',
+			},
+			ignoredPaths: [],
+		}),
 		...overrides,
 	} as never)
 }
+
+const externalPackageJson =
+	'{"name":"@kody/demo","exports":{".":"./index.ts"},"kody":{"id":"demo","description":"Demo"}}'
 
 test('publishSession persists the workspace snapshot to BUNDLE_ARTIFACTS_KV for downstream readers and never leaves inconsistent published commits when snapshot collection or persistence fails', async () => {
 	const packageFiles = {
@@ -582,7 +593,7 @@ test('publishFromExternalRef rejects stale expected HEAD values and checks fast-
 	expect(mockModule.writePublishedSourceSnapshot).toHaveBeenCalledWith(
 		expect.objectContaining({
 			files: {
-				'package.json': '{"name":"@kody/demo"}',
+				'package.json': externalPackageJson,
 				'index.ts': 'export const ready = true\n',
 			},
 		}),

@@ -280,6 +280,7 @@ vi.mock('#worker/package-runtime/published-runtime-artifacts.ts', async () => {
 	return {
 		...actual,
 		readPublishedSourceSnapshot: skillSnapshot,
+		writePublishedCredentialNeeds: async () => {},
 		writePublishedSourceSnapshot: (
 			...args: Parameters<
 				typeof PublishedRuntimeArtifacts.writePublishedSourceSnapshot
