@@ -16790,10 +16790,14 @@ export const capabilityManifest = {
 										},
 										"explicitPin": {
 											"type": "boolean",
-											"description": "An active community listing or another package’s retained bundle artifact pins this exact source and commit."
+											"description": "An active community listing, an anonymous app approval, or another package’s retained bundle artifact pins this exact source and commit."
 										},
 										"communityListingPin": {
 											"type": "boolean"
+										},
+										"internetVisibleAppPin": {
+											"type": "boolean",
+											"description": "The commit the active approval selects for anonymous visitors of an internet-visible package app."
 										},
 										"pinningArtifactCount": {
 											"type": "integer",
@@ -16814,6 +16818,7 @@ export const capabilityManifest = {
 										"retainedArtifactOnly",
 										"explicitPin",
 										"communityListingPin",
+										"internetVisibleAppPin",
 										"pinningArtifactCount"
 									],
 									"additionalProperties": false
@@ -16834,7 +16839,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type AdminCredentialNeedsBackfillIdentifyInput = {\n\t/** Opaque nextCursor from this capability. */\n\tcursor?: string\n\t/** Maximum versions scanned per page. Defaults to 5. */\n\tlimit?: number\n}",
-					"outputTypeDefinition": "type AdminCredentialNeedsBackfillIdentifyOutput = {\n\ttotalScanned: number\n\tversions: Array<{\n\tpackageId: string\n\townerOrgId: string\n\tcommit: string\n\t/** Version when present in the stored manifest or the matching active listing. */\n\tversion: string | null\n\treason: \"no_snapshot\" | \"unrecoverable_dependency_closure\" | \"conflicting_declarations\" | \"backfillable\" | \"other\"\n\t/** Sanitized error class for other failures. */\n\terrorClass?: string\n\tcurrentPublished: boolean\n\t/** Serving pointer, falling back to the published pointer when unset. */\n\tserving: boolean\n\theld: boolean\n\t/** Retained artifact exists and no current, serving or held pointer references the commit. */\n\tretainedArtifactOnly: boolean\n\t/** An active community listing or another package’s retained bundle artifact pins this exact source and commit. */\n\texplicitPin: boolean\n\tcommunityListingPin: boolean\n\t/** Distinct retained artifacts from other live packages with this exact dependency pin, including transitive pins. */\n\tpinningArtifactCount: number\n}>\n\tnextCursor: string | null\n}"
+					"outputTypeDefinition": "type AdminCredentialNeedsBackfillIdentifyOutput = {\n\ttotalScanned: number\n\tversions: Array<{\n\tpackageId: string\n\townerOrgId: string\n\tcommit: string\n\t/** Version when present in the stored manifest or the matching active listing. */\n\tversion: string | null\n\treason: \"no_snapshot\" | \"unrecoverable_dependency_closure\" | \"conflicting_declarations\" | \"backfillable\" | \"other\"\n\t/** Sanitized error class for other failures. */\n\terrorClass?: string\n\tcurrentPublished: boolean\n\t/** Serving pointer, falling back to the published pointer when unset. */\n\tserving: boolean\n\theld: boolean\n\t/** Retained artifact exists and no current, serving or held pointer references the commit. */\n\tretainedArtifactOnly: boolean\n\t/** An active community listing, an anonymous app approval, or another package’s retained bundle artifact pins this exact source and commit. */\n\texplicitPin: boolean\n\tcommunityListingPin: boolean\n\t/** The commit the active approval selects for anonymous visitors of an internet-visible package app. */\n\tinternetVisibleAppPin: boolean\n\t/** Distinct retained artifacts from other live packages with this exact dependency pin, including transitive pins. */\n\tpinningArtifactCount: number\n}>\n\tnextCursor: string | null\n}"
 				},
 				{
 					"name": "adminPublishedCommitRefRepair",

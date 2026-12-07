@@ -69,9 +69,14 @@ export const adminCredentialNeedsBackfillIdentifyCapability =
 					explicitPin: z
 						.boolean()
 						.describe(
-							'An active community listing or another package’s retained bundle artifact pins this exact source and commit.',
+							'An active community listing, an anonymous app approval, or another package’s retained bundle artifact pins this exact source and commit.',
 						),
 					communityListingPin: z.boolean(),
+					internetVisibleAppPin: z
+						.boolean()
+						.describe(
+							'The commit the active approval selects for anonymous visitors of an internet-visible package app.',
+						),
 					pinningArtifactCount: z
 						.number()
 						.int()

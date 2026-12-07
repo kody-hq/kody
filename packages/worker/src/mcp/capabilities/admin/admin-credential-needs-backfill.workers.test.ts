@@ -125,11 +125,14 @@ function files(name: string, key: string, code = 'export default 1') {
 }
 
 async function publishedState() {
-	const [sources, packages, artifacts, keys] = await Promise.all([
+	const [sources, packages, artifacts, approvals, keys] = await Promise.all([
 		env.APP_DB.prepare('SELECT * FROM entity_sources ORDER BY id').all(),
 		env.APP_DB.prepare('SELECT * FROM saved_packages ORDER BY id').all(),
 		env.APP_DB.prepare(
 			'SELECT * FROM published_bundle_artifacts ORDER BY id',
+		).all(),
+		env.APP_DB.prepare(
+			'SELECT * FROM package_capability_approvals ORDER BY id',
 		).all(),
 		env.BUNDLE_ARTIFACTS_KV.list(),
 	])
@@ -143,6 +146,7 @@ async function publishedState() {
 		sources: sources.results,
 		packages: packages.results,
 		artifacts: artifacts.results,
+		approvals: approvals.results,
 		kv: Object.fromEntries(values),
 	}
 }
@@ -492,6 +496,23 @@ test('only a site admin can identify missing closures, including pointers and ex
 	)
 		.bind(root.user_id, root.entity_id, root.id)
 		.run()
+	await env.APP_DB.batch([
+		env.APP_DB.prepare(
+			'UPDATE saved_packages SET has_app = 1, is_internet_visible = 1 WHERE id = ?',
+		).bind(root.entity_id),
+		env.APP_DB.prepare(
+			`INSERT INTO package_capability_approvals (
+				id, package_id, owner_user_id, published_commit, fingerprint, capability_set_json,
+				approved_by_user_id, approved_at, created_at, served_at
+			) VALUES ('identify-approval', ?, ?, 'a-old', 'example', '[]', 'operator', ?, ?, ?)`,
+		).bind(
+			root.entity_id,
+			root.user_id,
+			root.created_at,
+			root.created_at,
+			root.created_at,
+		),
+	])
 	await writePublishedSourceSnapshot({
 		env,
 		source: { ...root, published_commit: 'b-serving' },
@@ -571,6 +592,7 @@ test('only a site admin can identify missing closures, including pointers and ex
 			retainedArtifactOnly: true,
 			explicitPin: true,
 			communityListingPin: true,
+			internetVisibleAppPin: true,
 			pinningArtifactCount: 1,
 		},
 		{
@@ -585,6 +607,7 @@ test('only a site admin can identify missing closures, including pointers and ex
 			retainedArtifactOnly: false,
 			explicitPin: true,
 			communityListingPin: false,
+			internetVisibleAppPin: false,
 			pinningArtifactCount: 2,
 		},
 		{
@@ -598,6 +621,7 @@ test('only a site admin can identify missing closures, including pointers and ex
 			retainedArtifactOnly: false,
 			explicitPin: false,
 			communityListingPin: false,
+			internetVisibleAppPin: false,
 			pinningArtifactCount: 0,
 		},
 		{
@@ -611,6 +635,7 @@ test('only a site admin can identify missing closures, including pointers and ex
 			retainedArtifactOnly: false,
 			explicitPin: false,
 			communityListingPin: false,
+			internetVisibleAppPin: false,
 			pinningArtifactCount: 0,
 		},
 	])

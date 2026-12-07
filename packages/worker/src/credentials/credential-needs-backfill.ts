@@ -7,6 +7,10 @@ import {
 } from '#worker/outbound/typed-failure.ts'
 import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
 import {
+	servedPackageCapabilityApprovalFilterSql,
+	servedPackageCapabilityApprovalOrderSql,
+} from '#worker/package-capabilities/capability-approvals-repo.ts'
+import {
 	readPublishedCredentialNeeds,
 	readPublishedSourceManifestSnapshot,
 	readPublishedSourceSnapshot,
@@ -323,6 +327,20 @@ async function readLegacyVersionRoles(db: D1Database, rows: Array<VersionRow>) {
 			) AS retained_artifact,
 			listing.id IS NOT NULL AS community_listing_pin,
 			listing.package_version AS listing_version,
+			COALESCE(legacy.commit_sha = (
+				SELECT approval.published_commit
+				FROM package_capability_approvals AS approval
+				JOIN saved_packages AS package
+					ON package.id = approval.package_id AND package.user_id = approval.owner_user_id
+				JOIN entity_sources AS source
+					ON source.id = package.source_id AND source.user_id = package.user_id
+					AND source.entity_id = package.id
+				WHERE source.id = legacy.source_id AND package.has_app = 1
+					AND package.is_internet_visible = 1 AND source.published_commit IS NOT NULL
+					${andLiveDeletedAtSql('package')}
+					AND ${servedPackageCapabilityApprovalFilterSql}
+				ORDER BY ${servedPackageCapabilityApprovalOrderSql} LIMIT 1
+			), 0) AS internet_visible_app_pin,
 			COALESCE(dependency_pins.pin_count, 0) AS pinning_artifact_count
 		FROM legacy
 		JOIN entity_sources AS source ON source.id = legacy.source_id${andLiveDeletedAtSql('source')}
@@ -346,6 +364,7 @@ async function readLegacyVersionRoles(db: D1Database, rows: Array<VersionRow>) {
 			held: number
 			retained_artifact: number
 			community_listing_pin: number
+			internet_visible_app_pin: number
 			listing_version: string | null
 			pinning_artifact_count: number
 		}>()
@@ -389,6 +408,7 @@ export async function identifyCredentialNeedsBackfillVersions(input: {
 		const serving = Boolean(row.serving)
 		const held = Boolean(row.held)
 		const communityListingPin = Boolean(row.community_listing_pin)
+		const internetVisibleAppPin = Boolean(row.internet_visible_app_pin)
 		versions.push({
 			packageId: row.entity_id,
 			ownerOrgId: row.user_id,
@@ -403,8 +423,12 @@ export async function identifyCredentialNeedsBackfillVersions(input: {
 				!currentPublished &&
 				!serving &&
 				!held,
-			explicitPin: communityListingPin || row.pinning_artifact_count > 0,
+			explicitPin:
+				communityListingPin ||
+				internetVisibleAppPin ||
+				row.pinning_artifact_count > 0,
 			communityListingPin,
+			internetVisibleAppPin,
 			pinningArtifactCount: row.pinning_artifact_count,
 		})
 	}
