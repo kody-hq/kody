@@ -444,6 +444,8 @@ export async function loadOpenApiOperations(input: {
 	fetchFn?: typeof fetch
 	/** Bypass cache (tests). */
 	bustCache?: boolean
+	/** Where the stale-route-map warning goes (default stderr). */
+	notice?: (text: string) => void
 }): Promise<Map<string, OpenApiOperationRoute>> {
 	const apiUrl = input.apiUrl || defaultApiUrl
 	assertTokenSafeApiUrl(apiUrl)
@@ -455,6 +457,18 @@ export async function loadOpenApiOperations(input: {
 	const persisted = input.bustCache ? null : await readPersistedRoutes(cacheKey)
 	const url = capabilityProxyUrl(apiUrl, openApiDocumentPath)
 	const fetchFn = input.fetchFn ?? fetch
+	// Reuse the last route map this machine saw, uncached in memory so the
+	// next call retries the network. Routes added since then are missing.
+	const usePersisted = (
+		operations: Map<string, OpenApiOperationRoute>,
+		why: string,
+	) => {
+		const notice = input.notice ?? ((text) => process.stderr.write(text))
+		notice(
+			`kody: could not refresh OpenAPI from ${url.href} (${why}); using the route map cached from an earlier run. Newer API routes may be missing.\n`,
+		)
+		return operations
+	}
 	let response: Response
 	try {
 		response = await fetchFn(url, {
@@ -467,10 +481,9 @@ export async function loadOpenApiOperations(input: {
 			},
 		})
 	} catch (error) {
-		// Unreachable: reuse the last route map this machine saw, uncached in
-		// memory so the next call retries the network. A cold cache fails here;
-		// the API call it was resolving would hit the same unreachable origin.
-		if (persisted) return persisted.operations
+		// A cold cache fails here; the API call it was resolving would hit the
+		// same unreachable origin.
+		if (persisted) return usePersisted(persisted.operations, 'unreachable')
 		throw new OpenApiError(
 			formatUnreachableApiMessage({ origin: url.origin, error }).replace(
 				`Could not reach the Kody API at ${url.origin}`,
@@ -483,7 +496,8 @@ export async function loadOpenApiOperations(input: {
 		openApiRouteCache.set(cacheKey, persisted)
 		return persisted.operations
 	}
-	if (response.status >= 500 && persisted) return persisted.operations
+	if (response.status >= 500 && persisted)
+		return usePersisted(persisted.operations, `HTTP ${response.status}`)
 	const body = await readJson(response)
 	if (!response.ok) {
 		throw new OpenApiError(

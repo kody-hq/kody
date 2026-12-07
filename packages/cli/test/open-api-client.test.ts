@@ -540,9 +540,14 @@ test('loadOpenApiOperations falls back to the persisted route map when the API i
 			{ status: 200, headers: { etag: '"hash-a"' } },
 		)
 	}) as typeof fetch
+	const notices: Array<string> = []
 	const load = async () => {
 		clearOpenApiRouteCache()
-		const operations = await loadOpenApiOperations({ apiUrl, fetchFn })
+		const operations = await loadOpenApiOperations({
+			apiUrl,
+			fetchFn,
+			notice: (text) => notices.push(text),
+		})
 		return operations.get('usageGet')?.pathTemplate
 	}
 	try {
@@ -553,10 +558,17 @@ test('loadOpenApiOperations falls back to the persisted route map when the API i
 		})
 		mode = 'up'
 		assert.equal(await load(), '/v1/account/usage')
+		assert.deepEqual(notices, [])
 		mode = 'unreachable'
 		assert.equal(await load(), '/v1/account/usage')
 		mode = 'error'
 		assert.equal(await load(), '/v1/account/usage')
+		assert.equal(notices.length, 2)
+		assert.match(
+			notices[0] ?? '',
+			/\(unreachable\).*Newer API routes may be missing/,
+		)
+		assert.match(notices[1] ?? '', /\(HTTP 503\)/)
 	} finally {
 		clearOpenApiRouteCache()
 		if (previousCacheDir === undefined) delete process.env.KODY_CACHE_DIR
