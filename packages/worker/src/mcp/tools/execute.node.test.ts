@@ -351,6 +351,10 @@ type CallerContext = {
 		email?: string
 		displayName?: string
 	}
+	request?: {
+		org: { id: string; slug: string }
+		membership: { role: 'member' }
+	}
 }
 
 async function getExecuteRegistration(
