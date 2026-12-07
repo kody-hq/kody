@@ -94,10 +94,13 @@ jobs:
         uses: actions/setup-node@v6
         with:
           node-version: 26
-          cache: npm
+          package-manager-cache: false
 
       - name: 📥 Install Dependencies
-        run: npm ci
+        uses: ./.github/actions/npm-ci
+        with:
+          cache-node-modules: 'true'
+          npm-cache: 'true'
 
       - name: 🧾 Collect deploy info
         id: deploy_info
@@ -1301,10 +1304,13 @@ jobs:
         uses: actions/setup-node@v6
         with:
           node-version: 26
-          cache: npm
+          package-manager-cache: false
 
       - name: 📥 Install Dependencies
-        run: npm ci
+        uses: ./.github/actions/npm-ci
+        with:
+          cache-node-modules: 'true'
+          npm-cache: 'true'
 
       - name: 🧾 Resolve preview names
         id: names
