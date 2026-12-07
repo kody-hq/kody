@@ -158,6 +158,11 @@ export async function resolvePublishBuilderArtifact(input: {
 			(await readBoundedResponse(response, 1024)).toString('utf8'),
 		) as { digest?: unknown }
 		digest = parseDigest(descriptor?.digest)
+		if (input.mode === 'publish') {
+			throw new Error(
+				'Kody did not pin a builder digest for this publish. Request a fresh build and try again.',
+			)
+		}
 	}
 	let bytes = await readCached(join(directory, digest))
 	if (!bytes || sha256(bytes) !== digest) {

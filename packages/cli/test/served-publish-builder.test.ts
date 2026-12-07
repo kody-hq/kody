@@ -9,6 +9,7 @@ import {
 	publishBuilderArtifactPath,
 	publishBuilderDiscoveryPath,
 } from '@kody-internal/shared/publish-builder-artifact.ts'
+import type { PublishBuildPlan } from '@kody-internal/shared/execution-context-protocol/frames.ts'
 import { buildPublishBuilder } from '../../../tools/build-publish-builder.mjs'
 import { buildServedPublishBuilder } from '../../../tools/vite-publish-builder.ts'
 import { loadPublishBuilder } from '../src/local-publish-build.js'
@@ -63,6 +64,18 @@ test('uses only an exact same-origin digest, caches atomically and preserves off
 			fetchFn: offline,
 		}),
 		/offline/,
+	)
+	await assert.rejects(
+		resolvePublishBuilderArtifact({
+			cacheDir,
+			apiUrl,
+			mode: 'publish',
+			fetchFn: async (url) => {
+				assert.equal(String(url), apiUrl + publishBuilderDiscoveryPath)
+				return Response.json({ digest })
+			},
+		}),
+		/did not pin a builder digest/,
 	)
 	await assert.rejects(
 		resolvePublishBuilderArtifact({
@@ -127,10 +140,9 @@ test('the served artifact builds the same JS and Wasm bytes as the cloud bundler
 	const local = await loadPublishBuilder({
 		apiUrl,
 		mode: 'publish',
+		digest,
 		cacheDir: directory,
 		fetchFn: async (url) => {
-			if (String(url) === apiUrl + publishBuilderDiscoveryPath)
-				return Response.json({ digest })
 			assert.equal(String(url), apiUrl + publishBuilderArtifactPath(digest))
 			return new Response(new Uint8Array(bytes))
 		},
@@ -146,6 +158,21 @@ test('the served artifact builds the same JS and Wasm bytes as the cloud bundler
 			'import mod from "./add.wasm"; export default function run() { return mod instanceof WebAssembly.Module }',
 		'add.wasm': rawWasm,
 	}
+	const plan: PublishBuildPlan = {
+		manifestSha256: createHash('sha256')
+			.update(source['package.json'])
+			.digest('hex'),
+		rootManifest: JSON.parse(source['package.json']),
+		artifactTargets: (['module', 'importable-module'] as const).map((kind) => ({
+			kind,
+			bundleKind: kind,
+			entryPoint: 'index.ts',
+			artifactName: '.',
+		})),
+		typecheckTargets: [
+			{ path: 'index.ts', kind: 'module', emittedEventTopics: [] },
+		],
+	}
 	const input = {
 		files: Object.entries(source).map(([path, contents]) => ({
 			path,
@@ -153,6 +180,7 @@ test('the served artifact builds the same JS and Wasm bytes as the cloud bundler
 		})),
 		sourceRoot: '/',
 		manifestPath: 'package.json',
+		plan,
 		rootPackageId: 'pkg-wasm',
 		userId: 'user-1',
 		baseUrl: apiUrl,
@@ -177,6 +205,7 @@ test('the served artifact builds the same JS and Wasm bytes as the cloud bundler
 		import { buildKodyModuleBundle, buildKodyImportableModuleBundle } from ${worker('package-runtime/module-graph.ts')};
 		import { workerLoaderModuleBytes } from ${worker('publish-offload/module-hashes.ts')};
 		import { preparePublishBuildSourceTree } from ${worker('publish-offload/source-tree.ts')};
+		import { buildPublishedPackageArtifactTargetBundle } from ${worker('package-runtime/published-bundle-artifact-persist.ts')};
 		export default { async fetch(request) {
 			const input = await request.json();
 			const tree = await preparePublishBuildSourceTree({
@@ -186,12 +215,18 @@ test('the served artifact builds the same JS and Wasm bytes as the cloud bundler
 				})),
 			});
 			const events = [{ type: 'files', files: tree.manifest }];
-			for (const [kind, build] of [['module', buildKodyModuleBundle], ['importable-module', buildKodyImportableModuleBundle]]) {
-				const bundle = await build({
-					env: {}, sourceFiles: tree.sourceFiles, entryPoint: 'index.ts',
+			for (const target of input.plan.artifactTargets) {
+				const shared = {
+					env: {}, sourceFiles: tree.sourceFiles, rootManifest: input.plan.rootManifest,
 					userId: input.userId, rootPackageId: input.rootPackageId, baseUrl: input.baseUrl,
+					linkKodyPackageImports: true,
+				};
+				const bundle = await buildPublishedPackageArtifactTargetBundle({
+					target,
+					buildModuleBundle: ({ entryPoint }) => buildKodyModuleBundle({ ...shared, entryPoint }),
+					buildImportableModuleBundle: ({ entryPoint }) => buildKodyImportableModuleBundle({ ...shared, entryPoint }),
 				});
-				events.push({ type: 'target', target: { kind, bundleKind: kind, entryPoint: 'index.ts', artifactName: '.' },
+				events.push({ type: 'target', target,
 					mainModule: bundle.mainModule, modules: Object.fromEntries(Object.entries(bundle.modules).map(([path, module]) =>
 						[path, btoa(String.fromCharCode(...workerLoaderModuleBytes(module)))])) });
 			}
