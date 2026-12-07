@@ -16,10 +16,22 @@ import {
 } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import { ArtifactTreeRepoNotFoundError } from '#worker/repo/artifact-file.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
+import { recordRunRecord } from '#worker/run-records/service.ts'
 import { adminCredentialNeedsBackfillIdentifyCapability } from './admin-credential-needs-backfill-identify.ts'
 import { adminCredentialNeedsBackfillCapability } from './admin-credential-needs-backfill.ts'
 
 const readArtifactSourceSnapshot = vi.hoisted(() => vi.fn())
+const listJobsForUser = vi.hoisted(() =>
+	vi.fn(
+		async (_input: { userId: string }) =>
+			[] as Array<{
+				record: { id: string; sourceId: string; enabled: boolean }
+			}>,
+	),
+)
+vi.mock('#worker/jobs/jobs-data.ts', () => ({
+	jobsData: () => ({ listJobsForUser }),
+}))
 vi.mock('#worker/repo/artifact-source-snapshot.ts', () => ({
 	readArtifactSourceSnapshot,
 }))
@@ -589,7 +601,22 @@ test('only a site admin can identify missing closures, including pointers and ex
 		cursor = rest.nextCursor
 	}
 	const common = { packageId: root.entity_id, ownerOrgId: root.user_id }
-	expect([...page.versions, ...last.versions]).toEqual([
+	const picked = [...page.versions, ...last.versions].map(
+		({
+			ownerHandle,
+			sourceId,
+			savedPackageByEntityId,
+			savedPackageBySourceId,
+			enabledJobs,
+			enabledTriggers,
+			webhooks,
+			usage30Days,
+			errorName,
+			errorMessage,
+			...original
+		}) => original,
+	)
+	expect(picked).toEqual([
 		{
 			...common,
 			commit: 'a-old',
@@ -652,6 +679,105 @@ test('only a site admin can identify missing closures, including pointers and ex
 	expect(await auditCount()).toEqual(auditBefore)
 })
 
+test('identify distinguishes the package joins and counts source-linked activity', async () => {
+	await applyD1Migrations(env.APP_DB, testEnv.TEST_MIGRATIONS)
+	const source = await seedSource({
+		id: 'a-evidence-source',
+		name: '@example/evidence',
+		owner: 'org-evidence',
+		current: 'current',
+	})
+	const deletedAt = '2026-02-01T00:00:00.000Z'
+	await env.APP_DB.batch([
+		env.APP_DB.prepare(
+			"INSERT INTO orgs (id, slug, created_at, updated_at) VALUES (?, 'example-owner', ?, ?)",
+		).bind(source.user_id, source.created_at, source.updated_at),
+		env.APP_DB.prepare(
+			'UPDATE saved_packages SET deleted_at = ?, source_id = ? WHERE id = ?',
+		).bind(deletedAt, 'former-source', source.entity_id),
+		env.APP_DB.prepare(
+			`INSERT INTO saved_packages (
+				id, user_id, name, kody_id, description, source_id, has_app, is_internet_visible, created_at, updated_at
+			) VALUES ('source-match', ?, '@example/source-match', 'source-match', '', ?, 1, 1, ?, ?)`,
+		).bind(source.user_id, source.id, source.created_at, source.updated_at),
+		env.APP_DB.prepare(
+			`INSERT INTO enablements (
+				id, org_id, package_id, trigger_kind, trigger_name, instance_id,
+				enabler_user_id, state, origin, enabled_at, updated_at
+			) VALUES ('source-cron', ?, 'older-package', 'cron', 'example', 'source-job', 'operator', 'on', 'enabled', ?, ?)`,
+		).bind(source.user_id, source.created_at, source.updated_at),
+		env.APP_DB.prepare(
+			`INSERT INTO webhook_endpoints (
+				id, user_id, package_id, webhook_name, url_secret_hash, created_at, rotated_at
+			) VALUES ('example-webhook', ?, 'source-match', 'example', 'hash', ?, ?)`,
+		).bind(source.user_id, source.created_at, source.updated_at),
+	])
+	listJobsForUser.mockResolvedValueOnce([
+		{ record: { id: 'source-job', sourceId: source.id, enabled: true } },
+		{ record: { id: 'disabled-job', sourceId: source.id, enabled: false } },
+		{
+			record: { id: 'other-job', sourceId: 'different-source', enabled: true },
+		},
+	])
+	const recent = new Date(Date.now() - 60_000).toISOString()
+	for (const [surface, publishedCommit, startedAt] of [
+		['job', 'current', recent],
+		['app_fetch', 'current', recent],
+		['app_fetch', 'old-commit', recent],
+		['job', 'current', new Date(Date.now() - 31 * 86_400_000).toISOString()],
+	] as const) {
+		expect(
+			await recordRunRecord({
+				env,
+				userId: source.user_id,
+				status: 'success',
+				startedAt,
+				context: {
+					surface,
+					sourceId: source.id,
+					publishedCommit,
+					name: 'Example',
+				},
+			}),
+		).not.toBeNull()
+	}
+	const capability = adminCredentialNeedsBackfillIdentifyCapability
+	const admin = context(['admin'])
+	const result = await capability.handler({ limit: 1 }, admin)
+	expect(result.versions).toMatchObject([
+		{
+			packageId: source.entity_id,
+			sourceId: source.id,
+			ownerHandle: 'example-owner',
+			savedPackageByEntityId: {
+				packageId: source.entity_id,
+				sourceId: 'former-source',
+				name: '@example/evidence',
+				ownerHandle: 'example-owner',
+				deleted: true,
+				deletedAt,
+			},
+			savedPackageBySourceId: {
+				packageId: 'source-match',
+				sourceId: source.id,
+				name: '@example/source-match',
+				deleted: false,
+				deletedAt: null,
+				hasApp: true,
+				internetVisibleApp: true,
+			},
+			enabledJobs: 1,
+			enabledTriggers: 1,
+			webhooks: 1,
+			usage30Days: {
+				executes: { count: null, status: 'unavailable' },
+				jobRuns: { count: 1, status: 'retained_records' },
+				appRequests: { count: 1, status: 'retained_records' },
+			},
+		},
+	])
+})
+
 test('backfill separates missing and transient dependency failures and rejects recursive conflicts', async () => {
 	await applyD1Migrations(env.APP_DB, testEnv.TEST_MIGRATIONS)
 	const owner = 'org-classification'
@@ -699,11 +825,19 @@ test('backfill separates missing and transient dependency failures and rejects r
 		{ packageId: root.entity_id, reason: 'unrecoverable_dependency_closure' },
 	])
 	readArtifactSourceSnapshot.mockResolvedValueOnce(null)
-	readArtifactTreeAtCommit.mockRejectedValueOnce(
-		new Error('Artifact read timed out.'),
-	)
+	const recoveryError = new Error('Artifact read timed out. ' + 'x'.repeat(300))
+	recoveryError.name = 'RecoveryTimeoutError'
+	readArtifactTreeAtCommit.mockRejectedValueOnce(recoveryError)
 	expect((await identify()).versions).toMatchObject([
-		{ packageId: root.entity_id, reason: 'other', errorClass: 'Error' },
+		{
+			packageId: root.entity_id,
+			reason: 'other',
+			errorClass: 'Error',
+			errorName: 'McpCallerError',
+			errorMessage: expect.stringMatching(/^Published snapshot for .{177}$/),
+			errorCauseName: 'RecoveryTimeoutError',
+			errorCauseMessage: recoveryError.message.slice(0, 200),
+		},
 	])
 
 	await writePublishedSourceSnapshot({

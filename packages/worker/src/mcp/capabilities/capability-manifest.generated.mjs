@@ -16750,6 +16750,256 @@ export const capabilityManifest = {
 										"ownerOrgId": {
 											"type": "string"
 										},
+										"ownerHandle": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"sourceId": {
+											"type": "string"
+										},
+										"savedPackageByEntityId": {
+											"anyOf": [
+												{
+													"type": "object",
+													"properties": {
+														"packageId": {
+															"type": "string"
+														},
+														"ownerOrgId": {
+															"type": "string"
+														},
+														"ownerHandle": {
+															"type": [
+																"string",
+																"null"
+															]
+														},
+														"sourceId": {
+															"type": "string"
+														},
+														"name": {
+															"type": "string"
+														},
+														"deleted": {
+															"type": "boolean"
+														},
+														"deletedAt": {
+															"type": [
+																"string",
+																"null"
+															]
+														},
+														"hasApp": {
+															"type": "boolean"
+														},
+														"internetVisibleApp": {
+															"type": "boolean"
+														}
+													},
+													"required": [
+														"packageId",
+														"ownerOrgId",
+														"ownerHandle",
+														"sourceId",
+														"name",
+														"deleted",
+														"deletedAt",
+														"hasApp",
+														"internetVisibleApp"
+													],
+													"additionalProperties": false
+												},
+												{
+													"type": "null"
+												}
+											]
+										},
+										"savedPackageBySourceId": {
+											"anyOf": [
+												{
+													"type": "object",
+													"properties": {
+														"packageId": {
+															"type": "string"
+														},
+														"ownerOrgId": {
+															"type": "string"
+														},
+														"ownerHandle": {
+															"type": [
+																"string",
+																"null"
+															]
+														},
+														"sourceId": {
+															"type": "string"
+														},
+														"name": {
+															"type": "string"
+														},
+														"deleted": {
+															"type": "boolean"
+														},
+														"deletedAt": {
+															"type": [
+																"string",
+																"null"
+															]
+														},
+														"hasApp": {
+															"type": "boolean"
+														},
+														"internetVisibleApp": {
+															"type": "boolean"
+														}
+													},
+													"required": [
+														"packageId",
+														"ownerOrgId",
+														"ownerHandle",
+														"sourceId",
+														"name",
+														"deleted",
+														"deletedAt",
+														"hasApp",
+														"internetVisibleApp"
+													],
+													"additionalProperties": false
+												},
+												{
+													"type": "null"
+												}
+											]
+										},
+										"enabledJobs": {
+											"type": "integer",
+											"minimum": 0,
+											"maximum": 9007199254740991,
+											"description": "Enabled jobs matched by package or source ID."
+										},
+										"enabledTriggers": {
+											"type": "integer",
+											"minimum": 0,
+											"maximum": 9007199254740991,
+											"description": "On enablements matched by package ID or a matching cron job."
+										},
+										"webhooks": {
+											"type": "integer",
+											"minimum": 0,
+											"maximum": 9007199254740991,
+											"description": "Live webhook endpoints for the matched package IDs."
+										},
+										"usage30Days": {
+											"type": "object",
+											"properties": {
+												"since": {
+													"type": "string"
+												},
+												"until": {
+													"type": "string"
+												},
+												"executes": {
+													"type": "object",
+													"properties": {
+														"count": {
+															"anyOf": [
+																{
+																	"type": "integer",
+																	"minimum": 0,
+																	"maximum": 9007199254740991
+																},
+																{
+																	"type": "null"
+																}
+															]
+														},
+														"status": {
+															"type": "string",
+															"enum": [
+																"retained_records",
+																"unavailable"
+															]
+														}
+													},
+													"required": [
+														"count",
+														"status"
+													],
+													"additionalProperties": false,
+													"description": "Unavailable: ad hoc executes do not track the package versions they use."
+												},
+												"jobRuns": {
+													"type": "object",
+													"properties": {
+														"count": {
+															"anyOf": [
+																{
+																	"type": "integer",
+																	"minimum": 0,
+																	"maximum": 9007199254740991
+																},
+																{
+																	"type": "null"
+																}
+															]
+														},
+														"status": {
+															"type": "string",
+															"enum": [
+																"retained_records",
+																"unavailable"
+															]
+														}
+													},
+													"required": [
+														"count",
+														"status"
+													],
+													"additionalProperties": false,
+													"description": "Counts only retained records attributable to the exact source and commit under the matched owners. Not a complete traffic total. Null means unavailable, not zero."
+												},
+												"appRequests": {
+													"type": "object",
+													"properties": {
+														"count": {
+															"anyOf": [
+																{
+																	"type": "integer",
+																	"minimum": 0,
+																	"maximum": 9007199254740991
+																},
+																{
+																	"type": "null"
+																}
+															]
+														},
+														"status": {
+															"type": "string",
+															"enum": [
+																"retained_records",
+																"unavailable"
+															]
+														}
+													},
+													"required": [
+														"count",
+														"status"
+													],
+													"additionalProperties": false,
+													"description": "Counts only retained records attributable to the exact source and commit under the matched owners. Not a complete traffic total. Null means unavailable, not zero."
+												}
+											},
+											"required": [
+												"since",
+												"until",
+												"executes",
+												"jobRuns",
+												"appRequests"
+											],
+											"additionalProperties": false
+										},
 										"commit": {
 											"type": "string"
 										},
@@ -16773,6 +17023,28 @@ export const capabilityManifest = {
 										"errorClass": {
 											"description": "Sanitized error class for other failures.",
 											"type": "string"
+										},
+										"errorName": {
+											"type": "string"
+										},
+										"errorMessage": {
+											"anyOf": [
+												{
+													"type": "string",
+													"maxLength": 200
+												},
+												{
+													"type": "null"
+												}
+											]
+										},
+										"errorCauseName": {
+											"type": "string",
+											"maxLength": 200
+										},
+										"errorCauseMessage": {
+											"type": "string",
+											"maxLength": 200
 										},
 										"currentPublished": {
 											"type": "boolean"
@@ -16809,6 +17081,14 @@ export const capabilityManifest = {
 									"required": [
 										"packageId",
 										"ownerOrgId",
+										"ownerHandle",
+										"sourceId",
+										"savedPackageByEntityId",
+										"savedPackageBySourceId",
+										"enabledJobs",
+										"enabledTriggers",
+										"webhooks",
+										"usage30Days",
 										"commit",
 										"version",
 										"reason",
@@ -16839,7 +17119,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type AdminCredentialNeedsBackfillIdentifyInput = {\n\t/** Opaque nextCursor from this capability. */\n\tcursor?: string\n\t/** Maximum versions scanned per page. Defaults to 5. */\n\tlimit?: number\n}",
-					"outputTypeDefinition": "type AdminCredentialNeedsBackfillIdentifyOutput = {\n\ttotalScanned: number\n\tversions: Array<{\n\tpackageId: string\n\townerOrgId: string\n\tcommit: string\n\t/** Version when present in the stored manifest or the matching active listing. */\n\tversion: string | null\n\treason: \"no_snapshot\" | \"unrecoverable_dependency_closure\" | \"conflicting_declarations\" | \"backfillable\" | \"other\"\n\t/** Sanitized error class for other failures. */\n\terrorClass?: string\n\tcurrentPublished: boolean\n\t/** Serving pointer, falling back to the published pointer when unset. */\n\tserving: boolean\n\theld: boolean\n\t/** Retained artifact exists and no current, serving or held pointer references the commit. */\n\tretainedArtifactOnly: boolean\n\t/** An active community listing, an anonymous app approval, or another package’s retained bundle artifact pins this exact source and commit. */\n\texplicitPin: boolean\n\tcommunityListingPin: boolean\n\t/** The commit the active approval selects for anonymous visitors of an internet-visible package app. */\n\tinternetVisibleAppPin: boolean\n\t/** Distinct retained artifacts from other live packages with this exact dependency pin, including transitive pins. */\n\tpinningArtifactCount: number\n}>\n\tnextCursor: string | null\n}"
+					"outputTypeDefinition": "type AdminCredentialNeedsBackfillIdentifyOutput = {\n\ttotalScanned: number\n\tversions: Array<{\n\tpackageId: string\n\townerOrgId: string\n\townerHandle: string | null\n\tsourceId: string\n\tsavedPackageByEntityId: {\n\tpackageId: string\n\townerOrgId: string\n\townerHandle: string | null\n\tsourceId: string\n\tname: string\n\tdeleted: boolean\n\tdeletedAt: string | null\n\thasApp: boolean\n\tinternetVisibleApp: boolean\n} | null\n\tsavedPackageBySourceId: {\n\tpackageId: string\n\townerOrgId: string\n\townerHandle: string | null\n\tsourceId: string\n\tname: string\n\tdeleted: boolean\n\tdeletedAt: string | null\n\thasApp: boolean\n\tinternetVisibleApp: boolean\n} | null\n\t/** Enabled jobs matched by package or source ID. */\n\tenabledJobs: number\n\t/** On enablements matched by package ID or a matching cron job. */\n\tenabledTriggers: number\n\t/** Live webhook endpoints for the matched package IDs. */\n\twebhooks: number\n\tusage30Days: {\n\tsince: string\n\tuntil: string\n\t/** Unavailable: ad hoc executes do not track the package versions they use. */\n\texecutes: {\n\tcount: number | null\n\tstatus: \"retained_records\" | \"unavailable\"\n}\n\t/** Counts only retained records attributable to the exact source and commit under the matched owners. Not a complete traffic total. Null means unavailable, not zero. */\n\tjobRuns: {\n\tcount: number | null\n\tstatus: \"retained_records\" | \"unavailable\"\n}\n\t/** Counts only retained records attributable to the exact source and commit under the matched owners. Not a complete traffic total. Null means unavailable, not zero. */\n\tappRequests: {\n\tcount: number | null\n\tstatus: \"retained_records\" | \"unavailable\"\n}\n}\n\tcommit: string\n\t/** Version when present in the stored manifest or the matching active listing. */\n\tversion: string | null\n\treason: \"no_snapshot\" | \"unrecoverable_dependency_closure\" | \"conflicting_declarations\" | \"backfillable\" | \"other\"\n\t/** Sanitized error class for other failures. */\n\terrorClass?: string\n\terrorName?: string\n\terrorMessage?: string | null\n\terrorCauseName?: string\n\terrorCauseMessage?: string\n\tcurrentPublished: boolean\n\t/** Serving pointer, falling back to the published pointer when unset. */\n\tserving: boolean\n\theld: boolean\n\t/** Retained artifact exists and no current, serving or held pointer references the commit. */\n\tretainedArtifactOnly: boolean\n\t/** An active community listing, an anonymous app approval, or another package’s retained bundle artifact pins this exact source and commit. */\n\texplicitPin: boolean\n\tcommunityListingPin: boolean\n\t/** The commit the active approval selects for anonymous visitors of an internet-visible package app. */\n\tinternetVisibleAppPin: boolean\n\t/** Distinct retained artifacts from other live packages with this exact dependency pin, including transitive pins. */\n\tpinningArtifactCount: number\n}>\n\tnextCursor: string | null\n}"
 				},
 				{
 					"name": "adminPublishedCommitRefRepair",

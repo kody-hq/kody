@@ -7,6 +7,29 @@ import {
 } from '#worker/credentials/credential-needs-backfill.ts'
 import { adminCapabilityAccess } from './admin-shared.ts'
 
+const countSchema = z.number().int().nonnegative()
+const savedPackageSchema = z
+	.object({
+		packageId: z.string(),
+		ownerOrgId: z.string(),
+		ownerHandle: z.string().nullable(),
+		sourceId: z.string(),
+		name: z.string(),
+		deleted: z.boolean(),
+		deletedAt: z.string().nullable(),
+		hasApp: z.boolean(),
+		internetVisibleApp: z.boolean(),
+	})
+	.nullable()
+const usageCountSchema = z
+	.object({
+		count: countSchema.nullable(),
+		status: z.enum(['retained_records', 'unavailable']),
+	})
+	.describe(
+		'Counts only retained records attributable to the exact source and commit under the matched owners. Not a complete traffic total. Null means unavailable, not zero.',
+	)
+
 export const adminCredentialNeedsBackfillIdentifyCapability =
 	defineDomainCapability(capabilityDomainNames.admin, {
 		...adminCapabilityAccess,
@@ -36,6 +59,28 @@ export const adminCredentialNeedsBackfillIdentifyCapability =
 				z.object({
 					packageId: z.string(),
 					ownerOrgId: z.string(),
+					ownerHandle: z.string().nullable(),
+					sourceId: z.string(),
+					savedPackageByEntityId: savedPackageSchema,
+					savedPackageBySourceId: savedPackageSchema,
+					enabledJobs: countSchema.describe(
+						'Enabled jobs matched by package or source ID.',
+					),
+					enabledTriggers: countSchema.describe(
+						'On enablements matched by package ID or a matching cron job.',
+					),
+					webhooks: countSchema.describe(
+						'Live webhook endpoints for the matched package IDs.',
+					),
+					usage30Days: z.object({
+						since: z.string(),
+						until: z.string(),
+						executes: usageCountSchema.describe(
+							'Unavailable: ad hoc executes do not track the package versions they use.',
+						),
+						jobRuns: usageCountSchema,
+						appRequests: usageCountSchema,
+					}),
 					commit: z.string(),
 					version: z
 						.string()
@@ -54,6 +99,10 @@ export const adminCredentialNeedsBackfillIdentifyCapability =
 						.string()
 						.optional()
 						.describe('Sanitized error class for other failures.'),
+					errorName: z.string().optional(),
+					errorMessage: z.string().max(200).nullable().optional(),
+					errorCauseName: z.string().max(200).optional(),
+					errorCauseMessage: z.string().max(200).optional(),
 					currentPublished: z.boolean(),
 					serving: z
 						.boolean()
