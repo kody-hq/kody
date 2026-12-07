@@ -16,7 +16,7 @@ export type McpRateLimitMetadata = {
 	plan: string
 }
 
-export function toMcpRateLimitMetadata(
+function toMcpRateLimitMetadata(
 	error: unknown,
 ): McpRateLimitMetadata | undefined {
 	if (!isSearchRateLimitError(error)) return undefined

@@ -10,14 +10,14 @@ import { McpCallerError } from '#mcp/caller-error.ts'
 import { stableUserIdSchema } from './admin-shared.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 
-export const adminFeatureFlagOverrideSchema = z.object({
+const adminFeatureFlagOverrideSchema = z.object({
 	stableUserId: stableUserIdSchema,
 	username: z.string(),
 	enabled: z.boolean(),
 	updatedAt: z.string(),
 })
 
-export const adminFeatureFlagOrgOverrideSchema = z.object({
+const adminFeatureFlagOrgOverrideSchema = z.object({
 	orgId: z.string(),
 	slug: z.string(),
 	displayName: z.string().nullable(),
@@ -28,7 +28,7 @@ export const adminFeatureFlagOrgOverrideSchema = z.object({
 	updatedAt: z.string(),
 })
 
-export const featureFlagSuccessMetricSchema = z.object({
+const featureFlagSuccessMetricSchema = z.object({
 	eventType: z.enum(usageEventTypes),
 	measure: z.enum(['event_count', 'error_rate', 'avg_duration_ms']),
 	goal: z.enum(['increase', 'decrease']),
@@ -44,27 +44,24 @@ const featureFlagMetricCohortSchema = z.object({
 	avgDurationMs: z.number().nullable(),
 })
 
-export const adminFeatureFlagMetricReadoutSchema = z.discriminatedUnion(
-	'status',
-	[
-		z.object({
-			status: z.literal('unavailable'),
-			reason: z.string(),
-		}),
-		z.object({
-			status: z.literal('ok'),
-			windowStart: z.string(),
-			windowEnd: z.string(),
-			on: featureFlagMetricCohortSchema,
-			off: featureFlagMetricCohortSchema,
-			override: featureFlagMetricCohortSchema,
-			overrideUsers: z.number().int().min(0),
-			orgOverride: featureFlagMetricCohortSchema,
-			orgOverrideUsers: z.number().int().min(0),
-			mixedUsers: z.number().int().min(0),
-		}),
-	],
-)
+const adminFeatureFlagMetricReadoutSchema = z.discriminatedUnion('status', [
+	z.object({
+		status: z.literal('unavailable'),
+		reason: z.string(),
+	}),
+	z.object({
+		status: z.literal('ok'),
+		windowStart: z.string(),
+		windowEnd: z.string(),
+		on: featureFlagMetricCohortSchema,
+		off: featureFlagMetricCohortSchema,
+		override: featureFlagMetricCohortSchema,
+		overrideUsers: z.number().int().min(0),
+		orgOverride: featureFlagMetricCohortSchema,
+		orgOverrideUsers: z.number().int().min(0),
+		mixedUsers: z.number().int().min(0),
+	}),
+])
 
 const mcpEventsClientSupportCountsSchema = z.object({
 	users: z.number().int().min(0),
@@ -73,23 +70,20 @@ const mcpEventsClientSupportCountsSchema = z.object({
 	subscribed: z.number().int().min(0),
 })
 
-export const mcpEventsClientSupportReadoutSchema = z.discriminatedUnion(
-	'status',
-	[
-		z.object({
-			status: z.literal('unavailable'),
-			reason: z.string(),
-		}),
-		mcpEventsClientSupportCountsSchema.extend({
-			status: z.literal('ok'),
-			windowStart: z.string(),
-			windowEnd: z.string(),
-			clients: z.array(
-				mcpEventsClientSupportCountsSchema.extend({ clientName: z.string() }),
-			),
-		}),
-	],
-)
+const mcpEventsClientSupportReadoutSchema = z.discriminatedUnion('status', [
+	z.object({
+		status: z.literal('unavailable'),
+		reason: z.string(),
+	}),
+	mcpEventsClientSupportCountsSchema.extend({
+		status: z.literal('ok'),
+		windowStart: z.string(),
+		windowEnd: z.string(),
+		clients: z.array(
+			mcpEventsClientSupportCountsSchema.extend({ clientName: z.string() }),
+		),
+	}),
+])
 
 export const adminFeatureFlagSchema = z.object({
 	key: z.string(),

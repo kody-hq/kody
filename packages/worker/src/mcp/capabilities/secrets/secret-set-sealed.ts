@@ -26,7 +26,7 @@ import { McpCallerError } from '#mcp/caller-error.ts'
 import { saveSecret } from '#mcp/secrets/service.ts'
 
 /** A sealed token fills a header or the body; its saved Key keeps that. */
-export const sealedTokenKeyPlacement: CredentialFillPlacement = {
+const sealedTokenKeyPlacement: CredentialFillPlacement = {
 	headers: true,
 	body: true,
 }

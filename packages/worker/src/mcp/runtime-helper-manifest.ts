@@ -105,19 +105,19 @@ export type EmailToolOptions = {
 	getAttachment: (attachmentId: string) => Promise<unknown>
 }
 
-export type PackageInvokeOptions = {
+type PackageInvokeOptions = {
 	exportName?: string
 	params?: Record<string, unknown>
 	idempotencyKey?: string
 	topic?: string
 }
 
-export type KodyPrefixedPackageInvokeSpecifier = `kody:@${string}/${string}`
+type KodyPrefixedPackageInvokeSpecifier = `kody:@${string}/${string}`
 /**
  * @deprecated Add the `kody:` prefix. Use
  * `kody:@owner/package[/export]` for new and migrated calls.
  */
-export type PrefixlessPackageInvokeSpecifier = `@${string}/${string}`
+type PrefixlessPackageInvokeSpecifier = `@${string}/${string}`
 
 export type PackageInvokeInput = {
 	specifier:
@@ -125,8 +125,6 @@ export type PackageInvokeInput = {
 		| PrefixlessPackageInvokeSpecifier
 	options?: PackageInvokeOptions
 }
-
-export type { ComputedPackageImportTools }
 
 export type PackageInvokeNormalizedInput = {
 	specifier: string

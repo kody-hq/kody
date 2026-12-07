@@ -1,11 +1,7 @@
 import type { getCapabilityRegistryForContext } from '#mcp/capabilities/registry.ts'
 
+import { topCapabilityInlineCallShapeCount } from './search-constants.ts'
 import {
-	maxRelatedCapabilityOperations,
-	topCapabilityInlineCallShapeCount,
-} from './search-constants.ts'
-import {
-	type RelatedCapabilityOperation,
 	type SearchMatch,
 	compactCapabilityInputTypeDefinition,
 } from './search-format.ts'
@@ -47,30 +43,6 @@ function sameSynthesizedProvider(
 		return left.mcpServer.kodyName === right.mcpServer.kodyName
 	}
 	return false
-}
-
-export function collectRelatedCapabilityOperations(input: {
-	spec: Awaited<
-		ReturnType<typeof getCapabilityRegistryForContext>
-	>['capabilitySpecs'][string]
-	registry: Awaited<ReturnType<typeof getCapabilityRegistryForContext>>
-}): Array<RelatedCapabilityOperation> {
-	const { spec, registry } = input
-	if (spec.source !== 'mcp-server') {
-		return []
-	}
-	return Object.values(registry.capabilitySpecs)
-		.filter(
-			(other) =>
-				other.name !== spec.name && sameSynthesizedProvider(spec, other),
-		)
-		.sort((left, right) => left.name.localeCompare(right.name))
-		.slice(0, maxRelatedCapabilityOperations)
-		.map((other) => ({
-			name: other.name,
-			entityRef: `capability:${other.name}`,
-			description: other.description,
-		}))
 }
 
 export function countRelatedCapabilityOperations(input: {

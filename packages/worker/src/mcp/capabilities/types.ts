@@ -55,7 +55,7 @@ export type CapabilityContext = {
 	credentialClientBinding?: string
 }
 
-export type CapabilityResult = unknown
+type CapabilityResult = unknown
 
 /**
  * Whether a run on a registered execution context may call this capability
@@ -63,16 +63,16 @@ export type CapabilityResult = unknown
  * runs, token, credential and access management, member and team
  * management, package publish and delete, and execution context management.
  */
-export type CapabilityContextRunsPolicy = 'allow' | 'deny'
+type CapabilityContextRunsPolicy = 'allow' | 'deny'
 
 export type CapabilityJsonSchema = JsonSchemaToolDescriptor['inputSchema']
 
 // Capability authors may provide Zod or raw JSON Schema.
 export type CapabilitySchemaDefinition = CapabilityJsonSchema | ZodType
 
-export type CapabilitySource = 'builtin' | 'mcp-server'
+type CapabilitySource = 'builtin' | 'mcp-server'
 
-export type CapabilityMcpServerMetadata = {
+type CapabilityMcpServerMetadata = {
 	serverId: string
 	serverName: string
 	kodyName: string

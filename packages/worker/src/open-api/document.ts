@@ -25,7 +25,7 @@ import {
 import { nativeApiOperationDefinitions } from './native-operations.ts'
 import { isolateMemo } from '#worker/isolate-memo.ts'
 
-export const openApiVersion = '3.1.0'
+const openApiVersion = '3.1.0'
 export const kodyApiVersion = '1.0.0'
 
 type JsonSchema = Record<string, unknown>
@@ -84,7 +84,7 @@ export type OpenApiDocument = {
 }
 
 /** Public interactive docs host (separate Worker; JSON stays on api.kody.codes). */
-export const kodyApiDocsUrl = 'https://api-docs.kody.codes'
+const kodyApiDocsUrl = 'https://api-docs.kody.codes'
 
 const errorResponseRef = { $ref: '#/components/responses/Error' } as const
 const rateLimitedResponseRef = {

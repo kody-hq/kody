@@ -47,12 +47,9 @@ import { isPublishComputeLimitMessage } from '#worker/repo/isolated-runner-limit
 import { readRemoteRefNotConfirmedError } from '#worker/repo/remote-ref-not-confirmed-error.ts'
 import {
 	ArtifactsGitUnavailableError,
-	artifactsGitTemporarilyUnavailableMessage,
 	isArtifactsGitTransientRemapError,
 	toArtifactsGitUnavailableError,
 } from '#worker/repo/artifacts-git-retry.ts'
-
-export { artifactsGitTemporarilyUnavailableMessage }
 export { transientDatabaseUnavailableMessage }
 
 const transientDatabaseRetryAfterSeconds = '5'

@@ -149,14 +149,13 @@ import {
 	entitlementEmailForOwner,
 	ownerIdFromCaller,
 } from '#worker/request-context/owner-id.ts'
-import type { StructuredContentFromFields } from './mcp-tool-output.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	outboundTimeoutMs,
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
 
-export const executeTool = {
+const executeTool = {
 	name: 'execute',
 	title: 'Execute code',
 	description: executeToolDescription,
@@ -300,10 +299,6 @@ export const executeToolOutputSchema = {
 			'Legacy detail for runs that involved an execution context (same attempts and fellBackToCloud as ranOn). Prefer ranOn.',
 		),
 }
-
-export type ExecuteToolStructuredContent = StructuredContentFromFields<
-	typeof executeToolOutputSchema
->
 
 /** Longest a detached context run waits for its main run record to start. */
 const runRecordStartWaitMs = 2_000

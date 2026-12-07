@@ -130,7 +130,7 @@ const stateConstraintTerms = new Set([
 	'latest',
 ])
 
-export type SearchTask =
+type SearchTask =
 	| 'operate'
 	| 'setup'
 	| 'inspect'
@@ -138,18 +138,18 @@ export type SearchTask =
 	| 'debug'
 	| 'unknown'
 
-export type SearchConstraint = {
+type SearchConstraint = {
 	kind: 'device' | 'state'
 	value: string
 }
 
-export type SearchIntentAction = {
+type SearchIntentAction = {
 	name: SearchTask
 	matchedTerms: Array<string>
 	confidence: number
 }
 
-export type SearchIntentEntity = {
+type SearchIntentEntity = {
 	type: SearchEntityType
 	id: string
 	title: string

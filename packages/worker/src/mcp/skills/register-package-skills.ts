@@ -30,7 +30,7 @@ const SkillsGetParams = z.object({ uri: z.string() })
  *
  * The caller's catalog is loaded lazily and at most once per request.
  */
-export function registerPackageSkillsExtension(input: {
+function registerPackageSkillsExtension(input: {
 	server: McpServer
 	env: Env
 	callerContext: McpCallerContext

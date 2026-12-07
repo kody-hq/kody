@@ -41,7 +41,7 @@ function isCanonicalItemId(value: string) {
 	return isUuid(trimmed) || isConnectItemId(trimmed)
 }
 
-export function parseCanonicalItemRef(ref: string): CanonicalItemRef | null {
+function parseCanonicalItemRef(ref: string): CanonicalItemRef | null {
 	const match = canonicalItemRefPattern.exec(ref.trim())
 	if (!match) return null
 	const itemId = match[1]?.trim() ?? ''
@@ -50,7 +50,7 @@ export function parseCanonicalItemRef(ref: string): CanonicalItemRef | null {
 	return { itemId: itemId.toLowerCase(), field }
 }
 
-export function formatCanonicalItemRef(input: CanonicalItemRef) {
+function formatCanonicalItemRef(input: CanonicalItemRef) {
 	return `i/${input.itemId.toLowerCase()}/${input.field}`
 }
 

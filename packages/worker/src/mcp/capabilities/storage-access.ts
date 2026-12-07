@@ -14,7 +14,7 @@ import {
 	packageIdFromStorageId,
 } from '#worker/storage-ids.ts'
 
-export function createStorageBucketAccessDeniedMessage(input: {
+function createStorageBucketAccessDeniedMessage(input: {
 	capabilityName: string
 	packageId: string
 	storageId: string

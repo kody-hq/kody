@@ -90,7 +90,7 @@ export function buildMcpClientIdMetadataDocument(origin: string) {
 	}
 }
 
-export function isMcpClientIdMetadataRequest(pathname: string) {
+function isMcpClientIdMetadataRequest(pathname: string) {
 	return pathname === mcpClientIdMetadataPath
 }
 

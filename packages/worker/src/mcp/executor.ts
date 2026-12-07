@@ -20,7 +20,6 @@ import {
 	isWorkersHungRequestCanceledError,
 	workersHungExecutionMessage,
 } from '@kody-internal/shared/workers-hung-request.ts'
-import type { ContentBlock } from '@modelcontextprotocol/sdk/types.js'
 import { exports as workerExports } from 'cloudflare:workers'
 import { loadNormalizeCode } from '#worker/codemode-normalize-load.ts'
 import {
@@ -49,7 +48,6 @@ import {
 	readBaseUrlHostname,
 	type RawFetchHostSink,
 } from '#mcp/raw-fetch-host-nudge.ts'
-import { extractMcpPassthrough } from '#mcp/downstream-mcp-result.ts'
 import {
 	recordUsage,
 	usageAttributionFieldsFromRequest,
@@ -316,7 +314,7 @@ export type ClaimWorkerDay = (
 	attribution: ClaimWorkerDayAttribution,
 ) => Promise<{ created: boolean }>
 
-export type DynamicWorkerEvaluatePackageContext = {
+type DynamicWorkerEvaluatePackageContext = {
 	packageId: string
 	kodyId: string
 	sourceId?: string | null
@@ -326,7 +324,7 @@ export type DynamicWorkerEvaluatePackageContext = {
  * Per-evaluate payload. Must stay out of WorkerCode so LOADER ids reuse
  * across different `params` / `packageContext` / live MCP status.
  */
-export type DynamicWorkerEvaluateInvocation = {
+type DynamicWorkerEvaluateInvocation = {
 	params?: unknown
 	packageContext?: DynamicWorkerEvaluatePackageContext
 	/** App location per package id the run may act as (see `packageContext`). */
@@ -359,7 +357,7 @@ type DynamicWorkerEntrypoint = {
  * host-generated wrapper sees this object; it installs it in the runtime
  * module's private binding scope for that package's module-bound helpers.
  */
-export type PackageBindingStubs = Record<
+type PackageBindingStubs = Record<
 	string,
 	{ fetcher?: Fetcher | null; kody?: ToolDispatcher | null }
 >
@@ -389,7 +387,7 @@ function resolveEvaluateInvocation(
 	}
 }
 
-export type ExecuteResultWithHostSideEffects = ExecuteResult & {
+type ExecuteResultWithHostSideEffects = ExecuteResult & {
 	hostMediatedSideEffects: EvaluationHostSideEffects
 }
 
@@ -495,7 +493,7 @@ async function keepHostEvaluationRequestAlive(signal: AbortSignal) {
  * deadline can fire, cancels JobManager's HOST RPC, and leaves the scheduled
  * run stranded as `running` (KODY-AB).
  */
-export async function raceWithHostEvaluationDeadline<T>(
+async function raceWithHostEvaluationDeadline<T>(
 	evaluate: (signal: AbortSignal) => Promise<T>,
 	timeoutMs: number,
 	externalSignal?: AbortSignal,
@@ -2373,10 +2371,6 @@ export function formatExecutionOutput(result: ExecuteResult) {
 		return `Error: ${errorText}\n\nNext step: ${details.nextStep}`
 	}
 	return stringifyExecutionValueForOutput(result.result)
-}
-
-export function extractRawContent(value: unknown): Array<ContentBlock> | null {
-	return extractMcpPassthrough(value)?.content ?? null
 }
 
 function extractFirstUrl(message: string) {
