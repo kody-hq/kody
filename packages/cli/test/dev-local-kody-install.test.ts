@@ -2,15 +2,57 @@ import assert from 'node:assert/strict'
 import childProcess from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import fs from 'node:fs'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { test } from 'node:test'
-import { startLocalKody } from '../src/dev/local-kody.js'
+import { ensureDevRuntime, startLocalKody } from '../src/dev/local-kody.js'
 import { readPackageVersion } from '../src/package-info.js'
 import { StructuredCliError } from '../src/structured-error.js'
+
+test('old exact installs and contract-selected runtimes use the exact-version cache', async () => {
+	const cache = await mkdtemp(join(tmpdir(), 'kody-runtime-contract-'))
+	const installed: Array<string> = []
+	const env = { KODY_CACHE_DIR: cache }
+	async function installInto(staging: string, spec: string) {
+		installed.push(spec)
+		const entry = join(
+			staging,
+			'node_modules',
+			'@kodycodes',
+			'dev-runtime',
+			'dist',
+			'index.js',
+		)
+		await mkdir(dirname(entry), { recursive: true })
+		await writeFile(entry, '')
+	}
+	try {
+		const old = await ensureDevRuntime({ env, version: '3.70.0', installInto })
+		const current = await ensureDevRuntime({
+			env,
+			resolveTag: async () => '3.80.0',
+			installInto,
+		})
+		const offline = await ensureDevRuntime({
+			env,
+			resolveTag: async () => {
+				throw new Error('offline')
+			},
+			installInto,
+		})
+		assert.notEqual(old, current)
+		assert.equal(offline, current)
+		assert.deepEqual(installed, [
+			'@kodycodes/dev-runtime@3.70.0',
+			'@kodycodes/dev-runtime@3.80.0',
+		])
+	} finally {
+		await rm(cache, { recursive: true, force: true })
+	}
+})
 
 const npmStderr = {
 	'404':

@@ -6,14 +6,27 @@ on:
       - main
     paths:
       - 'packages/cli/**'
+      - '!packages/cli/README.md'
+      - '!packages/cli/test/**'
       - 'packages/dev-runtime/**'
       - 'packages/worker/**'
       - 'packages/shared/**'
-      - 'tools/generate-cli-openapi-client.ts'
+      - 'packages/platform-worker/**'
+      - 'packages/runtime-worker/**'
+      - 'packages/jobs-worker/**'
+      - 'packages/highlight-worker/**'
+      - 'packages/mock-servers/cloudflare/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'patches/**'
+      - 'tsconfig*.json'
+      - 'vite.config.ts'
+      - 'tools/ci/**'
       - 'tools/cli-release-plan.ts'
       - 'tools/cli-bundle-inputs.ts'
       - 'tools/publish-cli.ts'
       - 'tools/npm-release-readiness.ts'
+      - 'tools/npm-release-content.ts'
       - '.github/workflows/publish-cli.yml'
 
 permissions:

@@ -100,7 +100,14 @@ function relocateGeneratedModules(dir: string) {
 }
 
 function buildOrigin(skipBuild: boolean) {
-	if (!skipBuild) run('npx', ['vite', 'build'])
+	if (!skipBuild)
+		run('npx', ['vite', 'build'], {
+			...process.env,
+			KODY_APP_COMMIT_SHA: '',
+			APP_COMMIT_SHA: '',
+			DEPLOY_COMMIT_SHA: '',
+			GITHUB_SHA: '',
+		})
 	const server = join(repoRoot, 'dist/server')
 	const client = join(repoRoot, 'dist/client')
 	const out = join(workersDir, 'origin')

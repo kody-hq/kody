@@ -1,6 +1,6 @@
 /**
  * `kody dev` on the real Kody workers: install `@kodycodes/dev-runtime` (the
- * same version as this CLI) into the Kody cache on first use, start the local
+ * version selected by the CLI runtime contract) into the Kody cache, start the local
  * stack, and save the working tree into it on every build. Nothing here
  * talks to hosted Kody.
  */
@@ -14,6 +14,7 @@ import {
 	mkdir,
 	mkdtemp,
 	readFile,
+	rename,
 	rm,
 	writeFile,
 } from 'node:fs/promises'
@@ -49,6 +50,7 @@ import { localUsernameFor } from './dev-app-origin.js'
 import { createLocalKodyLogParser, type DevEvent } from './dev-events.js'
 import { localKodyStateDirEnvVar } from './dev-registry.js'
 import { devWorkDirPrefix, startProcessReaper } from './process-reaper.js'
+import { devRuntimeContractTag } from './runtime-contract.js'
 
 const execFileAsync = promisify(execFile)
 
@@ -147,12 +149,38 @@ function monorepoEntry(): string | null {
 /** The version a checkout build carries until semantic-release stamps it. */
 const unreleasedVersion = '0.0.0-semantically-released'
 
-async function ensureDevRuntime(
+const exactRuntimeVersion = /^\d+\.\d+\.\d+$/
+
+async function resolveDevRuntimeTag(env: NodeJS.ProcessEnv) {
+	const args = [
+		'view',
+		`${devRuntimePackageName}@${devRuntimeContractTag}`,
+		'version',
+		'--prefer-online',
+		'--fetch-retries=0',
+		'--fetch-timeout=5000',
+	]
+	const installEnv = npmInstallEnv(env)
+	const launch =
+		process.platform === 'win32'
+			? windowsFileLaunch('npm', args, installEnv)
+			: { file: 'npm', argv: args, verbatim: false }
+	const { stdout } = await execFileAsync(launch.file, launch.argv, {
+		env: installEnv,
+		timeout: 6000,
+		windowsHide: true,
+		windowsVerbatimArguments: launch.verbatim,
+	})
+	return stdout.trim()
+}
+
+export async function ensureDevRuntime(
 	input: {
 		env?: NodeJS.ProcessEnv
 		version?: string
 		onInstall?: (spec: string) => void
 		installInto?: (stagingDir: string, spec: string) => Promise<void>
+		resolveTag?: typeof resolveDevRuntimeTag
 	} = {},
 ): Promise<string> {
 	const env = input.env ?? process.env
@@ -160,28 +188,57 @@ async function ensureDevRuntime(
 		const entry = join(resolve(env.KODY_DEV_RUNTIME_DIR), 'dist', 'index.js')
 		if (existsSync(entry)) return entry
 	}
-	const version = input.version ?? readPackageVersion()
-	const root = cachedDevRuntimeRoot(userCacheDir(env), version)
-	const cached = installedEntry(root)
-	if (cached) return cached
 	if (!input.installInto) {
 		const local = monorepoEntry()
 		if (local) return local
 	}
-	const spec = `${devRuntimePackageName}@${version}`
+	const cliVersion = readPackageVersion()
+	const contract =
+		input.version === undefined &&
+		(cliVersion !== unreleasedVersion || input.resolveTag !== undefined)
+	const cacheDir = userCacheDir(env)
+	const contractFile = cachedDevRuntimeRoot(
+		cacheDir,
+		`${devRuntimeContractTag}.txt`,
+	)
+	const previous = contract
+		? (await readFile(contractFile, 'utf8').catch(() => '')).trim()
+		: ''
+	const fallback = exactRuntimeVersion.test(previous)
+		? installedEntry(cachedDevRuntimeRoot(cacheDir, previous))
+		: null
+	let version = input.version ?? (contract ? devRuntimeContractTag : cliVersion)
+	let root = cachedDevRuntimeRoot(cacheDir, version)
+	let spec = `${devRuntimePackageName}@${version}`
 	try {
-		await installCacheDirOnce({
-			root,
-			installed: (dir) => installedEntry(dir) !== null,
-			missing: 'the runtime entry',
-			onInstall: () => input.onInstall?.(spec),
-			install: async (staging) => {
-				if (input.installInto) await input.installInto(staging, spec)
-				else await npmInstall(staging, version, env)
-			},
-		})
+		if (contract) {
+			const resolved = await (input.resolveTag ?? resolveDevRuntimeTag)(env)
+			if (!exactRuntimeVersion.test(resolved)) {
+				throw new Error(`Invalid version for ${spec}: ${resolved}`)
+			}
+			version = resolved
+			root = cachedDevRuntimeRoot(cacheDir, version)
+			spec = `${devRuntimePackageName}@${version}`
+		}
+		if (!installedEntry(root)) {
+			await installCacheDirOnce({
+				root,
+				installed: (dir) => installedEntry(dir) !== null,
+				missing: 'the runtime entry',
+				onInstall: () => input.onInstall?.(spec),
+				install: async (staging) => {
+					if (input.installInto) await input.installInto(staging, spec)
+					else await npmInstall(staging, version, env)
+				},
+			})
+		}
 	} catch (error) {
-		const npmOutput = String((error as { npmOutput?: unknown }).npmOutput ?? '')
+		if (fallback) return fallback
+		const { npmOutput: output, stderr } = error as {
+			npmOutput?: unknown
+			stderr?: unknown
+		}
+		const npmOutput = String(output ?? stderr ?? '')
 		const [scope, name] = devRuntimePackageName.slice(1).split('/')
 		const runtimeNotFound = new RegExp(
 			`(No matching version found for|404 Not Found - GET \\S*|404\\s+'?)\\s*@${scope}(/|%2f)${name}\\b`,
@@ -217,6 +274,16 @@ async function ensureDevRuntime(
 	}
 	const entry = installedEntry(root)
 	if (!entry) throw new Error(`${spec} is missing from ${root} after install.`)
+	if (contract && previous !== version) {
+		const staging = await mkdtemp(`${contractFile}-`)
+		try {
+			const file = join(staging, 'version')
+			await writeFile(file, version)
+			await rename(file, contractFile)
+		} finally {
+			await rm(staging, { recursive: true, force: true })
+		}
+	}
 	return entry
 }
 

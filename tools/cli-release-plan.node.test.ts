@@ -11,7 +11,7 @@ import {
 	planCliRelease,
 	type ReleaseCommit,
 } from './cli-release-plan.ts'
-import { releaseCliPair } from './publish-cli.ts'
+import { releasePackages } from './publish-cli.ts'
 
 test('the release workflow watches the shipped CLI and publish builder inputs', async () => {
 	const workflow = readFileSync(
@@ -27,6 +27,7 @@ test('the release workflow watches the shipped CLI and publish builder inputs', 
 		'packages/worker/src/publish-offload/builder-workerd-entry.ts'
 	expect(inputs.has(schema)).toBe(true)
 	expect(inputs.has(builderEntry)).toBe(true)
+	expect(inputs.has('packages/worker/package.json')).toBe(false)
 	expect(
 		[...inputs].filter(
 			(path) => !globs.some((glob) => posix.matchesGlob(path, glob)),
@@ -59,6 +60,8 @@ function releaseFixture(options?: {
 	failingPromotionMovesLatestOn?: number
 	wrongHead?: string
 	dryRun?: boolean
+	runtimeVersion?: string
+	cliOnly?: boolean
 }) {
 	const events: Array<string> = []
 	let promotionFailuresRemaining =
@@ -66,8 +69,16 @@ function releaseFixture(options?: {
 	let promotionFailures = 0
 	const latest = new Set(options?.latest)
 	const run = () =>
-		releaseCliPair({
-			version,
+		releasePackages({
+			releases: [
+				...(options?.cliOnly
+					? []
+					: [{ name: runtime, version: options?.runtimeVersion ?? version }]),
+				{ name: cliPackageName, version },
+			],
+			...(options?.runtimeVersion
+				? { runtimeContractVersion: options.runtimeVersion }
+				: {}),
 			gitHead,
 			dryRun: options?.dryRun ?? false,
 			async sleep() {},
@@ -142,6 +153,33 @@ test('a publish failure waits for the other publish to settle and does not promo
 	expect(events.some((event) => /^(Ready|npm dist-tag)/.test(event))).toBe(
 		false,
 	)
+})
+
+test('publishes independent versions and promotes the ready runtime contract first', async () => {
+	const runtimeVersion = '3.99.0'
+	const { events, run } = releaseFixture({ runtimeVersion })
+	await run()
+	expect(events.slice(-5)).toEqual([
+		`Ready ${runtime}@${runtimeVersion}`,
+		`Ready ${cliPackageName}@${version}`,
+		`npm dist-tag add ${runtime}@${runtimeVersion} latest`,
+		`npm dist-tag add ${runtime}@${runtimeVersion} cli-v1`,
+		cliPromotion,
+	])
+})
+
+test('a CLI-only release can reuse an already published compatible runtime', async () => {
+	const runtimeVersion = '3.99.0'
+	const { events, run } = releaseFixture({ runtimeVersion, cliOnly: true })
+	await run()
+	expect(
+		events.some((event) => event.startsWith(`npm publish -w ${runtime}`)),
+	).toBe(false)
+	expect(events.slice(-3)).toEqual([
+		`Ready ${runtime}@${runtimeVersion}`,
+		`npm dist-tag add ${runtime}@${runtimeVersion} cli-v1`,
+		cliPromotion,
+	])
 })
 
 test('a readiness failure does not promote either version', async () => {
@@ -245,7 +283,6 @@ function commit(
 	return {
 		body: '',
 		touchesCli: false,
-		touchesClientInputs: false,
 		...partial,
 	}
 }
@@ -340,7 +377,6 @@ test('shared spec commits publish only when the generated client changes', () =>
 	const commits = [
 		commit({
 			subject: 'feat(api): add a field',
-			touchesClientInputs: true,
 		}),
 	]
 	expect(
@@ -356,7 +392,22 @@ test('shared spec commits publish only when the generated client changes', () =>
 			generatedClientChanged: true,
 			commits,
 		}),
-	).toEqual({ version: '1.27.0' })
+	).toEqual({ version: '1.26.4' })
+})
+
+test('a worker feat can request a content comparison but never a CLI minor', () => {
+	expect(
+		planCliRelease({
+			currentVersion: cliBaselineVersion,
+			generatedClientChanged: false,
+			commits: [
+				commit({
+					subject: 'feat(worker): extend bundler',
+					touchesBundleInputs: true,
+				}),
+			],
+		}),
+	).toEqual({ version: '1.26.4' })
 })
 
 test('the unpublished CLI README is not a publish-affecting path', () => {
@@ -451,7 +502,6 @@ test('a generated-client change without a releasable commit is a patch', () => {
 			commits: [
 				commit({
 					subject: 'refactor(api): rename a local',
-					touchesClientInputs: true,
 				}),
 			],
 		}),
