@@ -80,6 +80,10 @@ const publicGitProxyAgent = 'kody-public-git'
 const authenticatedGitProxyAgent = 'kody-git'
 const publicGitTokenTtlSeconds = 300
 const authenticatedGitTokenTtlSeconds = 300
+const inactiveGitToken = {
+	kind: 'unauthorized',
+	message: 'API token is no longer active.',
+} as const
 const publicGitRateLimit = { maxRequests: 120, windowSeconds: 60 } as const
 /** Anonymous upload-pack bodies are tiny (want/have negotiation). Cap memory. */
 const publicGitUploadPackMaxBodyBytes = 256 * 1024
@@ -401,11 +405,13 @@ async function resolvePublicGitTarget(input: {
 	env: Env
 	username: string
 	kodyId: string
+	recordActivity?: () => Promise<boolean>
 }): Promise<
 	| { kind: 'ok'; target: ResolvedPublicGitTarget }
 	| { kind: 'not_found' }
 	| { kind: 'redirect'; to: string }
 	| { kind: 'unavailable'; message: string }
+	| typeof inactiveGitToken
 > {
 	const urlTarget = await resolveCommunityPackageUrl({
 		db: input.env.APP_DB,
@@ -445,6 +451,9 @@ async function resolvePublicGitTarget(input: {
 		}
 	}
 
+	if (input.recordActivity && !(await input.recordActivity())) {
+		return inactiveGitToken
+	}
 	const repo = await resolveExistingArtifactSourceRepo(
 		input.env,
 		source.repo_id,
@@ -1470,6 +1479,7 @@ async function resolveGitTargetWithAccess(input: {
 	access: GitTargetAccess | null
 	actorUserId: string
 	needWrite: boolean
+	recordActivity?: () => Promise<boolean>
 }): Promise<AuthenticatedGitTargetResult> {
 	const access = input.access
 	if (!access) return { kind: 'not_found' }
@@ -1486,6 +1496,9 @@ async function resolveGitTargetWithAccess(input: {
 		return { kind: 'not_found' }
 	}
 
+	if (input.recordActivity && !(await input.recordActivity())) {
+		return inactiveGitToken
+	}
 	const repo = await resolveExistingArtifactSourceRepo(input.env, access.repoId)
 	if (!repo) return { kind: 'not_found' }
 
@@ -1674,27 +1687,30 @@ async function resolveAuthenticatedGitTarget(input: {
 		scopes: record.scopes,
 		needWrite: input.needWrite,
 	})
-	let result = await resolveGitTargetWithAccess({
+	let activity: Promise<boolean> | undefined
+	const recordActivity = () =>
+		(activity ??= recordApiTokenUse({
+			db: input.env.APP_DB,
+			record,
+			waitUntil: input.waitUntil,
+			deferredErrorLabel: 'resolve-authenticated-git-target-touch-token',
+		}).then(Boolean))
+	const result = await resolveGitTargetWithAccess({
 		env: input.env,
 		access,
 		actorUserId: authContext.user.userId,
 		needWrite: input.needWrite,
+		recordActivity,
 	})
 	// Without private access, credentialed reads can use the public snapshot.
 	if (result.kind === 'not_found' && !input.needWrite) {
-		const publicTarget = await resolvePublicGitTarget(input)
+		const publicTarget = await resolvePublicGitTarget({
+			...input,
+			recordActivity,
+		})
 		if (publicTarget.kind !== 'ok') return publicTarget
-		result = { kind: 'ok', target: toProxiedPublicTarget(publicTarget.target) }
+		return { kind: 'ok', target: toProxiedPublicTarget(publicTarget.target) }
 	}
-	if (result.kind !== 'ok') return result
-	const used = await recordApiTokenUse({
-		db: input.env.APP_DB,
-		record,
-		waitUntil: input.waitUntil,
-		deferredErrorLabel: 'resolve-authenticated-git-target-touch-token',
-	})
-	if (!used)
-		return { kind: 'unauthorized', message: 'API token is no longer active.' }
 	return result
 }
 
@@ -1804,6 +1820,7 @@ async function resolveGitHttpProxyTarget(input: {
 	}
 	if (publicResolved.kind === 'redirect') return publicResolved
 	if (publicResolved.kind === 'unavailable') return publicResolved
+	if (publicResolved.kind === 'unauthorized') return publicResolved
 	return { kind: 'auth_required' }
 }
 

@@ -617,14 +617,72 @@ test.each([true, false])(
 		)
 		expect(response!.status).toBe(stillActive ? 200 : 401)
 		if (stillActive) {
+			expect(recordApiTokenUse.mock.invocationCallOrder[0]).toBeLessThan(
+				resolveExistingArtifactSourceRepo.mock.invocationCallOrder[0]!,
+			)
 			expect(await response!.text()).toContain(
 				`${publishedCommit} refs/heads/main`,
 			)
 			expect(requestUpstream).toHaveBeenCalledOnce()
 		} else {
 			expect(await response!.text()).toContain('API token is no longer active.')
+			expect(resolveExistingArtifactSourceRepo).not.toHaveBeenCalled()
 			expect(requestUpstream).not.toHaveBeenCalled()
 		}
+	},
+)
+
+test('an authorized private Git request records token activity before looking up artifacts', async () => {
+	installHandlerMocks()
+	access.canRead = true
+	access.canWrite = false
+	const response = await handlePublicPackageGitHttpRequest(
+		new Request(
+			'https://kody.codes/@kody/cloudflare.git/info/refs?service=git-upload-pack',
+			{
+				method: 'HEAD',
+				headers: {
+					Authorization: `Basic ${Buffer.from(`git:${apiToken}`).toString('base64')}`,
+				},
+			},
+		),
+		envStub(),
+	)
+	expect(response!.status).toBe(200)
+	expect(recordApiTokenUse).toHaveBeenCalledOnce()
+	expect(recordApiTokenUse.mock.invocationCallOrder[0]).toBeLessThan(
+		resolveExistingArtifactSourceRepo.mock.invocationCallOrder[0]!,
+	)
+})
+
+test.each(['git-upload-pack', 'git-receive-pack'])(
+	'a denied %s request does not record Git token activity',
+	async (service) => {
+		installHandlerMocks()
+		const needWrite = service === 'git-receive-pack'
+		access.canRead = needWrite
+		access.canWrite = false
+		resolveCommunityPackageUrl.mockResolvedValue(null)
+		const response = await handlePublicPackageGitHttpRequest(
+			new Request(
+				`https://kody.codes/@kody/cloudflare.git/info/refs?service=${service}`,
+				{
+					headers: {
+						Authorization: `Basic ${Buffer.from(`git:${apiToken}`).toString('base64')}`,
+					},
+				},
+			),
+			envStub(),
+		)
+		if (needWrite) {
+			expect(await response!.text()).toContain(
+				'ERR You can clone this package but not push.',
+			)
+		} else {
+			expect(response!.status).toBe(404)
+		}
+		expect(recordApiTokenUse).not.toHaveBeenCalled()
+		expect(resolveExistingArtifactSourceRepo).not.toHaveBeenCalled()
 	},
 )
 
