@@ -3508,10 +3508,14 @@ export async function writeGeneratedWranglerConfig({
 			resolvedVars[key] = value
 		}
 	}
-	// Paced D1 shadow backup: expand DR_D1_PACED_SOURCES with live D1 UUIDs at
-	// deploy time (APP + AUDIT + JOBS). Committed wrangler vars already list
-	// all three; expansion keeps UUIDs aligned with resource bindings.
-	if (resolvedVars.DR_D1_PACED_BACKUP_ENABLED === 'true') {
+	// Paced D1 backup: expand a declared DR_D1_PACED_SOURCES with live D1
+	// UUIDs at deploy time (APP + AUDIT + JOBS). Committed wrangler vars
+	// already list all three; expansion keeps UUIDs aligned with resource
+	// bindings. Envs that declare no sources (preview, test) stay unset.
+	if (
+		typeof resolvedVars.DR_D1_PACED_SOURCES === 'string' &&
+		resolvedVars.DR_D1_PACED_SOURCES.length > 0
+	) {
 		const pacedSources: Array<{
 			binding: string
 			name: string

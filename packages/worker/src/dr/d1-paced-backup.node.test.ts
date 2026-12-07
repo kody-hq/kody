@@ -38,6 +38,7 @@ import {
 	shouldRunD1PacedFreshnessCron,
 	shouldRunD1PacedRestoreDrillCron,
 } from '#worker/dr/d1-paced-backup.ts'
+import { isD1PacedBackupConfigured } from '#worker/dr/d1-paced-backup-schedule.ts'
 import {
 	D1PacedBackupLeaseLostError,
 	claimD1PacedBackupLease,
@@ -153,7 +154,6 @@ function sourcesJson(
 
 function createEnv(overrides: Record<string, unknown> = {}) {
 	return {
-		DR_D1_PACED_BACKUP_ENABLED: 'true',
 		DR_D1_PACED_RESTORE_DRILL_ENABLED: 'true',
 		DR_BACKUP_ACCOUNT_ID: 'acct',
 		DR_BACKUP_BUCKET_NAME: 'bucket',
@@ -223,12 +223,17 @@ test('parseD1PacedSources requires UUID ids and known bindings', () => {
 	).toThrow(/UUID/)
 })
 
-test('not configured skips without touching S3', async () => {
+test('DR S3 credentials alone configure the paced lane', () => {
+	expect(isD1PacedBackupConfigured(createEnv() as unknown as Env)).toBe(true)
+	expect(isD1PacedBackupConfigured({} as unknown as Env)).toBe(false)
+})
+
+test('missing DR S3 credentials skip without touching S3', async () => {
 	const { client, objects } = createMemoryS3()
 	const putSpy = vi.spyOn(client, 'put')
 	expect(
 		await runD1PacedBackupTick({
-			env: { DR_D1_PACED_BACKUP_ENABLED: 'false' } as unknown as Env,
+			env: {} as unknown as Env,
 			now: at('01:00'),
 			s3: client,
 		}),
@@ -236,7 +241,6 @@ test('not configured skips without touching S3', async () => {
 	expect(
 		await runD1PacedBackupTick({
 			env: {
-				DR_D1_PACED_BACKUP_ENABLED: 'true',
 				DR_BACKUP_ACCOUNT_ID: 'acct',
 				DR_BACKUP_BUCKET_NAME: 'bucket',
 				DR_BACKUP_ACCESS_KEY_ID: 'key',

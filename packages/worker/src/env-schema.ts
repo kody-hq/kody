@@ -442,9 +442,6 @@ export const EnvSchema = object({
 	// unless DR_EXPORT_ENABLED is the literal string "true" and credentials
 	// are present. Secrets are set out-of-band via the Cloudflare API.
 	DR_EXPORT_ENABLED: optionalNonEmptyStringSchema,
-	// Shadow paced D1 backup lane (alongside REST export). Literal "true"
-	// plus DR S3 credentials; sources are DR_D1_PACED_SOURCES JSON.
-	DR_D1_PACED_BACKUP_ENABLED: optionalNonEmptyStringSchema,
 	// Weekly paced restore drill. Separate from the backup lane so OOMing
 	// drills can be paused without stopping shadow seals. Literal "true".
 	DR_D1_PACED_RESTORE_DRILL_ENABLED: optionalNonEmptyStringSchema,

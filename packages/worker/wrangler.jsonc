@@ -860,13 +860,11 @@
 				// (DR) account. The companion S3 credentials are Worker
 				// secrets set out-of-band via the Cloudflare API.
 				"DR_EXPORT_ENABLED": "true",
-				// Shadow paced D1 backup (alongside REST export). Match live
-				// production: APP + AUDIT + JOBS (deploy still expands UUIDs
-				// from resource bindings; committed list must not omit AUDIT).
-				"DR_D1_PACED_BACKUP_ENABLED": "true",
 				// Streaming one-table drill + durable S3 report (re-enabled
 				// after KODY-AQ pause). Keep false only for emergency stop.
 				"DR_D1_PACED_RESTORE_DRILL_ENABLED": "true",
+				// Paced D1 backup sources: APP + AUDIT + JOBS (deploy expands
+				// UUIDs from resource bindings; the list must not omit AUDIT).
 				"DR_D1_PACED_SOURCES": "[{\"binding\":\"APP_DB\",\"name\":\"kody\",\"id\":\"8c1014d1-6b41-4695-a0a2-159071f0f919\"},{\"binding\":\"AUDIT_DB\",\"name\":\"kody-audit\",\"id\":\"c48f9d10-e4fc-4749-9188-82d68025284e\"},{\"binding\":\"JOBS_DB\",\"name\":\"kody-jobs\",\"id\":\"5410331e-4d25-47e4-a1e5-a248f7cc764c\"}]",
 				"SOFT_DELETE_PURGE_ENABLED": "true",
 				"DR_BACKUP_ACCOUNT_ID": "a41d50ecaf0ae0f86dd1824ef6729cb2",
@@ -1414,7 +1412,6 @@
 				"ARTIFACTS_NAMESPACE": "preview",
 				"YOUTUBE_ALLOWED_PLAYLIST_IDS": "PLV5CVI1eNcJhP4nrJt85L7PxHjebFpDfY",
 				"DR_EXPORT_ENABLED": "",
-				"DR_D1_PACED_BACKUP_ENABLED": "",
 				"DR_D1_PACED_RESTORE_DRILL_ENABLED": "",
 				"DR_D1_PACED_SOURCES": "",
 				"SOFT_DELETE_PURGE_ENABLED": "false",
@@ -1762,7 +1759,6 @@
 				"STRIPE_PRO_YEARLY_PRICE_ID": "price_pro_yearly",
 				"STRIPE_API_BASE_URL": "https://stripe.mock",
 				"DR_EXPORT_ENABLED": "",
-				"DR_D1_PACED_BACKUP_ENABLED": "",
 				"DR_D1_PACED_RESTORE_DRILL_ENABLED": "",
 				"DR_D1_PACED_SOURCES": "",
 				"SOFT_DELETE_PURGE_ENABLED": "false",
