@@ -519,6 +519,8 @@ export function createInlinePublishHeavyWork(input: {
 				checksInput.mode === 'authoring'
 					? await runAuthoringPublishChecks({
 							...common,
+							requirePackageDocs: checksInput.requirePackageDocs,
+							enforceCredentialStamp: checksInput.enforceCredentialStamp,
 							enforceAppCapabilities: checksInput.enforceAppCapabilities,
 							...(checksInput.deferBundleCheckToRebuild === true
 								? { deferBundleCheckToRebuild: true }

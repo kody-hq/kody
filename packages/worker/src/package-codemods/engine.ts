@@ -24,6 +24,7 @@ import {
 } from '#worker/repo/artifacts.ts'
 import {
 	createSnapshotFilesWorkspace,
+	repoCheckKinds,
 	runRepoChecks,
 	type RepoCheckRunResult,
 } from '#worker/repo/checks.ts'
@@ -1069,6 +1070,19 @@ export async function publishCodemodBranchCommit(input: {
 	)
 }
 
+function codemodPublishFailure(
+	prefix: string,
+	result: Awaited<ReturnType<typeof publishCodemodBranchCommit>>,
+) {
+	const kinds =
+		result.status === 'checks_failed'
+			? repoCheckKinds.filter((kind) =>
+					result.failed_checks.some((check) => check.kind === kind),
+				)
+			: []
+	return `${prefix} returned ${result.status}${kinds.length ? ` (${kinds.join(', ')})` : ''}.`
+}
+
 /**
  * A codemod commit can be live with its publish unfinished: the publish moved
  * published_commit, then died before the credential needs and the publish
@@ -1100,7 +1114,7 @@ async function finishLandedCodemodPublish(input: {
 		) {
 			return null
 		}
-		return `Finishing the landed publish returned ${result.status}.`
+		return codemodPublishFailure('Finishing the landed publish', result)
 	} catch (error) {
 		reportHandledError('finish-landed-codemod-publish', error)
 		return getErrorMessage(error)
@@ -1432,7 +1446,7 @@ async function processPackageForMode(input: {
 							: null
 					if (!afterCommit) {
 						throw new Error(
-							`Codemod branch publish returned ${published.status}.`,
+							codemodPublishFailure('Codemod branch publish', published),
 						)
 					}
 				} else {
@@ -1466,7 +1480,7 @@ async function processPackageForMode(input: {
 							: null
 					if (!afterCommit) {
 						throw new Error(
-							`Codemod branch publish returned ${published.status}.`,
+							codemodPublishFailure('Codemod branch publish', published),
 						)
 					}
 					const fastForward = await fastForwardPackageCodemodBranch({
@@ -1873,6 +1887,7 @@ async function processRevertPackage(input: {
 				credentialNeedsApproved: true,
 				requirePackageDocs: false,
 				enforceCredentialStamp: false,
+				enforceAppCapabilities: false,
 				requestedByUserId: priorItem.userId,
 			}),
 	)
@@ -1881,7 +1896,7 @@ async function processRevertPackage(input: {
 			? published.published_commit
 			: null
 	if (!afterCommit) {
-		throw new Error(`Codemod revert publish returned ${published.status}.`)
+		throw new Error(codemodPublishFailure('Codemod revert publish', published))
 	}
 	await openKodyPackageMergeRequest({
 		env: input.env,

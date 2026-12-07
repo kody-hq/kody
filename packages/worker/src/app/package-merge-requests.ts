@@ -1372,7 +1372,13 @@ export async function mergePackageMergeRequest(input: {
 				via: input.via,
 				protectedMainMerge: input.via === 'website',
 				credentialNeedsApproved: input.credentialNeedsApproved === true,
-				...(platformMigration ? { enforceAppCapabilities: false } : {}),
+				...(platformMigration
+					? {
+							requirePackageDocs: false,
+							enforceCredentialStamp: false,
+							enforceAppCapabilities: false,
+						}
+					: {}),
 				requestUrl: url,
 			}),
 	)

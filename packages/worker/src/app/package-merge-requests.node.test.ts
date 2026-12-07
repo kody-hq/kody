@@ -33,6 +33,8 @@ const mockModule = vi.hoisted(() => {
 	const ownerRecipients: Array<{ userId: string; email: string }> = []
 	const mergePackageRequest = vi.fn(
 		async (_input?: {
+			requirePackageDocs?: false
+			enforceCredentialStamp?: false
 			enforceAppCapabilities?: false
 		}): Promise<PackageMergeRequestResult> => ({
 			status: 'merged',
@@ -555,7 +557,7 @@ test.each([
 	{ actor: 'kody', recordedHead: 'other-head', enforcement: undefined },
 	{ actor: 'opener-1', recordedHead: 'head-1', enforcement: undefined },
 ])(
-	'only the recorded platform codemod commit gets advisory capability checks ($actor, $recordedHead)',
+	'only the recorded platform codemod commit gets migration check opt-outs ($actor, $recordedHead)',
 	async ({ actor, recordedHead, enforcement }) => {
 		const env = testEnv(recordedHead)
 		const request = {
@@ -585,6 +587,8 @@ test.each([
 
 		const [payload] = mockModule.mergePackageRequest.mock.calls[0] ?? []
 		expect(payload).toBeDefined()
+		expect(payload?.requirePackageDocs).toBe(enforcement)
+		expect(payload?.enforceCredentialStamp).toBe(enforcement)
 		expect(payload?.enforceAppCapabilities).toBe(enforcement)
 	},
 )

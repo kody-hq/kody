@@ -5595,7 +5595,11 @@ class RepoSessionBase extends DurableObject<Env> {
 	}
 
 	async mergePackageRequest(
-		input: PackageMergeEngineInput & { enforceAppCapabilities?: false },
+		input: PackageMergeEngineInput & {
+			requirePackageDocs?: false
+			enforceCredentialStamp?: false
+			enforceAppCapabilities?: false
+		},
 	): Promise<PackageMergeRequestResult> {
 		return await this.withPackageMergeLock(
 			async () =>
@@ -5612,6 +5616,8 @@ class RepoSessionBase extends DurableObject<Env> {
 							expectedHead: commit,
 							protectedMainMerge: input.protectedMainMerge,
 							credentialNeedsApproved: true,
+							requirePackageDocs: input.requirePackageDocs,
+							enforceCredentialStamp: input.enforceCredentialStamp,
 							enforceAppCapabilities: input.enforceAppCapabilities,
 							requestedByUserId: input.mergerUserId,
 							beforeFinalize,
