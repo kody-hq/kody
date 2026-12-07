@@ -40942,7 +40942,7 @@ export const capabilityManifest = {
 				{
 					"name": "adminOrgTransferApplyStatus",
 					"domain": "admin",
-					"description": "Admin-only: status of an adminCredentialTransfer apply workflow (workflow.instance_id from apply). status is queued, running, waiting, complete, errored or terminated. When complete, result.outcome is applied or refused (refusals carry the same codes and next steps as a dry run). errored means a step failed after its bounded retries; nothing re-runs on its own, and nothing moved unless result says applied.",
+					"description": "Admin-only: status of an org transfer apply workflow (workflow.instance_id from apply). Status is queued, running, waiting, complete, errored or terminated. A completed result reports the outcome, refusals, and any post-commit warnings and MCP connection authorization links.",
 					"keywords": [
 						"admin",
 						"credential",
@@ -41059,6 +41059,75 @@ export const capabilityManifest = {
 													"null"
 												]
 											},
+											"post_commit_warnings": {
+												"type": "array",
+												"items": {
+													"type": "object",
+													"properties": {
+														"code": {
+															"type": "string"
+														},
+														"message": {
+															"type": "string"
+														},
+														"table": {
+															"type": "string"
+														},
+														"subject": {
+															"type": [
+																"string",
+																"null"
+															]
+														}
+													},
+													"required": [
+														"code",
+														"message"
+													],
+													"additionalProperties": false
+												}
+											},
+											"mcp_connections": {
+												"type": "array",
+												"items": {
+													"type": "object",
+													"properties": {
+														"id": {
+															"type": "string"
+														},
+														"name": {
+															"type": "string"
+														},
+														"source_removed": {
+															"type": "boolean"
+														},
+														"state": {
+															"type": [
+																"string",
+																"null"
+															]
+														},
+														"needs_authorization": {
+															"type": "boolean"
+														},
+														"authorize_url": {
+															"type": [
+																"string",
+																"null"
+															]
+														}
+													},
+													"required": [
+														"id",
+														"name",
+														"source_removed",
+														"state",
+														"needs_authorization",
+														"authorize_url"
+													],
+													"additionalProperties": false
+												}
+											},
 											"parked_releases": {
 												"type": "array",
 												"items": {
@@ -41142,7 +41211,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type AdminOrgTransferApplyStatusInput = {\n\t/** workflow.instance_id from adminCredentialTransfer apply. */\n\tinstanceId: string\n}",
-					"outputTypeDefinition": "type AdminOrgTransferApplyStatusOutput = {\n\tinstance_id: string\n\tstatus: string\n\tresult: {\n\toutcome: \"refused\" | \"failed\" | \"applied\"\n\tapplied: boolean\n\tfingerprint: string\n\trefusals: Array<{\n\tcode: string\n\tmessage: string\n\ttable?: string\n\tsubject?: string | null\n}>\n\tfailure: {\n\tfailed_step: string\n\tmessage: string\n} | null\n\tbackup_key: string | null\n\tparked_releases?: Array<{\n\tsource_id: string\n\treason: string\n}>\n\tscan: {\n\tpages: number\n\tscanned: number\n\tcached?: number\n\trechecked: number\n}\n} | null\n\terror: string | null\n}"
+					"outputTypeDefinition": "type AdminOrgTransferApplyStatusOutput = {\n\tinstance_id: string\n\tstatus: string\n\tresult: {\n\toutcome: \"refused\" | \"failed\" | \"applied\"\n\tapplied: boolean\n\tfingerprint: string\n\trefusals: Array<{\n\tcode: string\n\tmessage: string\n\ttable?: string\n\tsubject?: string | null\n}>\n\tfailure: {\n\tfailed_step: string\n\tmessage: string\n} | null\n\tbackup_key: string | null\n\tpost_commit_warnings?: Array<{\n\tcode: string\n\tmessage: string\n\ttable?: string\n\tsubject?: string | null\n}>\n\tmcp_connections?: Array<{\n\tid: string\n\tname: string\n\tsource_removed: boolean\n\tstate: string | null\n\tneeds_authorization: boolean\n\tauthorize_url: string | null\n}>\n\tparked_releases?: Array<{\n\tsource_id: string\n\treason: string\n}>\n\tscan: {\n\tpages: number\n\tscanned: number\n\tcached?: number\n\trechecked: number\n}\n} | null\n\terror: string | null\n}"
 				},
 				{
 					"name": "adminOrgRestore",
