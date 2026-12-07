@@ -9,7 +9,6 @@ import {
 	buildEntitlementUpgradeHint,
 	buildJobIntervalFloorMessage,
 	jobIntervalFloorErrorCode,
-	parseBudgetLimitMessage,
 	parseComputeOverageLimitMessage,
 	parseEntitlementLimitMessage,
 	parseJobIntervalFloorMessage,
@@ -1429,7 +1428,7 @@ test('legacy Pro and manual Pro grants keep pre-cut scheduled-job ceilings', asy
 	}
 })
 
-test('org budget limit messages round-trip', () => {
+test('org budget limit messages explain user and automation denials', () => {
 	const user = new BudgetLimitError({
 		kind: 'user',
 		orgSlug: 'acme',
@@ -1437,7 +1436,9 @@ test('org budget limit messages round-trip', () => {
 		spentMicroUsd: 50_000_000,
 		budgetMicroUsd: 50_000_000,
 	})
-	expect(parseBudgetLimitMessage(user.message)).toEqual(user.details)
+	expect(user.message).toBe(
+		'@sam reached their monthly budget in org @acme ($50.00 of $50.00). An org Owner or Billing member can raise it.',
+	)
 
 	const automation = new BudgetLimitError({
 		kind: 'automation',
@@ -1445,7 +1446,9 @@ test('org budget limit messages round-trip', () => {
 		spentMicroUsd: 10_000_000,
 		budgetMicroUsd: 10_000_000,
 	})
-	expect(parseBudgetLimitMessage(automation.message)?.kind).toBe('automation')
+	expect(automation.message).toBe(
+		'Automation in org @acme reached its monthly budget. An org Owner or Billing member can raise it.',
+	)
 	expect(buildBudgetLimitMessage(user.details)).toBe(user.message)
 })
 

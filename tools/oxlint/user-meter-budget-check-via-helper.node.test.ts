@@ -33,7 +33,7 @@ test('oxlint rejects UserMeter budget check calls outside the helper', async () 
 	const direct = await lint([
 		'declare const meter: any',
 		'export const a = meter.checkBudgetAndRecord({})',
-		"export const b = meter['assertWithinBudgetAndRecord']({})",
+		"export const b = meter['checkBudgetAndRecord']({})",
 		'export const { checkBudgetAndRecord: c } = meter',
 		'export const d = Reflect.get(meter, `checkBudgetAndRecord`)',
 	])

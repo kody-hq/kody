@@ -304,7 +304,6 @@ test(
 		const { client, heapSamples, expected } = await createProceduralS3()
 		const appDb = createProgressDb()
 		const env = {
-			DR_D1_PACED_BACKUP_ENABLED: 'true',
 			DR_D1_PACED_RESTORE_DRILL_ENABLED: 'true',
 			DR_BACKUP_ACCOUNT_ID: 'acct',
 			DR_BACKUP_BUCKET_NAME: 'bucket',

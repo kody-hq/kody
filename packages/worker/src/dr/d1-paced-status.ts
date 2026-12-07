@@ -18,7 +18,6 @@ import {
 	type DrBackupS3Client,
 } from '#worker/dr/backup-s3.ts'
 import { claimD1PacedBackupLease } from '#worker/dr/d1-paced-backup-lease.ts'
-import { isD1PacedBackupConfigured } from '#worker/dr/d1-paced-backup-schedule.ts'
 import {
 	parseD1PacedSources,
 	resolvePacedD1Binding,
@@ -72,20 +71,6 @@ export async function collectD1PacedStatus(input: {
 	const now = input.now ?? new Date()
 	const day = input.day ?? formatUtcDay(now)
 	const tier = pacedD1RetentionTierForDay(day)
-	const configured = isD1PacedBackupConfigured(input.env)
-	if (!configured) {
-		return {
-			ok: true,
-			configured: false,
-			day,
-			tier,
-			sources: [],
-			stagingPresentCount: 0,
-			sealedPresentCount: 0,
-			boundCount: 0,
-			restoreDrill: null,
-		}
-	}
 	const config = readDrBackupS3Config(input.env)
 	if (!config) {
 		return {
@@ -213,7 +198,7 @@ export async function handleD1PacedForceFullBaseRequest(
 		return new Response('Unauthorized', { status: 401 })
 	}
 	const config = readDrBackupS3Config(env)
-	if (!isD1PacedBackupConfigured(env) || !config) {
+	if (!config) {
 		return new Response('DR paced backup is not configured', { status: 503 })
 	}
 	const day = new URL(request.url).searchParams.get('day')?.trim() ?? ''

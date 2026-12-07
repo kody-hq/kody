@@ -32,6 +32,5 @@ export async function collectCliBundleInputs() {
 	return new Set([
 		...bundleInputs(cliBuild.metafile!, cli),
 		...bundleInputs(publishBuilder.metafile!, process.cwd()),
-		'packages/worker/package.json',
 	])
 }

@@ -1,7 +1,11 @@
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
-import { readFileSync, writeFileSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { devRuntimeContractTag } from '../packages/cli/src/dev/runtime-contract.ts'
+import { bundleDevRuntimeEntry } from '../packages/dev-runtime/scripts/build.ts'
 import { collectCliBundleInputs } from './cli-bundle-inputs.ts'
+import { hasChangedPackageContents } from './npm-release-content.ts'
 import { waitForNpmPackage } from './npm-release-readiness.ts'
 import {
 	cliBaselineTag,
@@ -16,9 +20,7 @@ import {
 
 const repoRoot = resolve(import.meta.dirname, '..')
 const packageJsonPath = resolve(repoRoot, 'packages/cli/package.json')
-/** Installed by `kody dev` at the CLI's own version, so both publish together. */
 const devRuntimePackageName = '@kodycodes/dev-runtime'
-const releasePackages = [devRuntimePackageName, cliPackageName]
 const devRuntimePackageJsonPath = resolve(
 	repoRoot,
 	'packages/dev-runtime/package.json',
@@ -50,20 +52,11 @@ function tagExists(tag: string): boolean {
 	}
 }
 
-function commitTouches(sha: string, path: string): boolean {
-	const diff = git([
-		'diff-tree',
-		'--no-commit-id',
-		'--name-only',
-		'-r',
-		sha,
-		'--',
-		path,
-	])
-	return diff.length > 0
+type NpmVersion = {
+	version: string
+	gitHead: string | null
+	dist?: { tarball: string; integrity: string }
 }
-
-type NpmVersion = { version: string; gitHead: string | null }
 
 function readNpmVersions(name: string, version: string): Array<NpmVersion> {
 	const spec = `${name}@${version}`
@@ -74,6 +67,7 @@ function readNpmVersions(name: string, version: string): Array<NpmVersion> {
 			spec,
 			'version',
 			'gitHead',
+			'dist',
 			'--json',
 			'--prefer-online',
 			'--loglevel=silent',
@@ -84,6 +78,7 @@ function readNpmVersions(name: string, version: string): Array<NpmVersion> {
 	type Metadata = {
 		version?: string
 		gitHead?: string
+		dist?: NpmVersion['dist']
 		error?: { code: string }
 	}
 	const raw = result.stdout.trim()
@@ -97,7 +92,13 @@ function readNpmVersions(name: string, version: string): Array<NpmVersion> {
 	}
 	return (Array.isArray(metadata) ? metadata : [metadata]).flatMap((entry) =>
 		entry.version
-			? [{ version: entry.version, gitHead: entry.gitHead ?? null }]
+			? [
+					{
+						version: entry.version,
+						gitHead: entry.gitHead ?? null,
+						dist: entry.dist,
+					},
+				]
 			: [],
 	)
 }
@@ -116,10 +117,7 @@ function isGitAncestor(commit: string, head: string): boolean {
 	)
 }
 
-function commitTouchesPublishedCli(
-	sha: string,
-	bundleInputs: ReadonlySet<string>,
-): boolean {
+function commitPaths(sha: string) {
 	const diff = git([
 		'diff-tree',
 		'--no-commit-id',
@@ -128,9 +126,7 @@ function commitTouchesPublishedCli(
 		'-r',
 		sha,
 	])
-	return diff
-		.split('\0')
-		.some((path) => cliPathAffectsPublishedPackage(path, bundleInputs))
+	return diff.split('\0')
 }
 
 function generatedClientChanged(from: string): boolean {
@@ -151,7 +147,8 @@ function generatedClientChanged(from: string): boolean {
 
 function commitsSince(
 	from: string,
-	bundleInputs: ReadonlySet<string>,
+	isDirect: (path: string) => boolean,
+	isIndirect: (path: string) => boolean = () => false,
 ): Array<ReleaseCommit> {
 	const raw = git(['log', `${from}..HEAD`, '--format=%H%x1f%s%x1f%b%x1e'])
 	if (!raw) return []
@@ -161,14 +158,12 @@ function commitsSince(
 		if (!trimmed) continue
 		const [sha, subject, body = ''] = trimmed.split('\x1f')
 		if (!sha || subject === undefined) continue
+		const paths = commitPaths(sha)
 		commits.push({
 			subject,
 			body,
-			touchesCli: commitTouchesPublishedCli(sha, bundleInputs),
-			touchesClientInputs:
-				commitTouches(sha, 'packages/worker/src/open-api') ||
-				commitTouches(sha, 'packages/shared') ||
-				commitTouches(sha, 'tools/generate-cli-openapi-client.ts'),
+			touchesCli: paths.some(isDirect),
+			touchesBundleInputs: paths.some(isIndirect),
 		})
 	}
 	return commits
@@ -238,7 +233,6 @@ function runNpm(args: Array<string>): Promise<void> {
 		const child = spawn('npm', args, {
 			cwd: repoRoot,
 			stdio: 'inherit',
-			env: { ...process.env, KODY_CLI_BUILT_AT: new Date().toISOString() },
 		})
 		child.on('error', reject)
 		child.on('close', (code, signal) => {
@@ -265,8 +259,12 @@ function defaultSleep(ms: number): Promise<void> {
 	return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
-export async function releaseCliPair({
-	version,
+type Release = { name: string; version: string }
+
+export async function releasePackages({
+	releases,
+	runtimeContractVersion,
+	prebuilt = false,
 	gitHead,
 	dryRun,
 	readVersion = readNpmVersion,
@@ -277,7 +275,9 @@ export async function releaseCliPair({
 	promoteAttempts = defaultPromoteAttempts,
 	promoteRetryDelayMs = defaultPromoteRetryDelayMs,
 }: {
-	version: string
+	releases: Array<Release>
+	runtimeContractVersion?: string
+	prebuilt?: boolean
 	gitHead: string
 	dryRun: boolean
 	readVersion?: typeof readNpmVersion
@@ -288,7 +288,11 @@ export async function releaseCliPair({
 	promoteAttempts?: number
 	promoteRetryDelayMs?: number
 }) {
-	const unpublished = releasePackages.filter((name) => {
+	const ordered = [...releases].sort(
+		(a, b) =>
+			Number(a.name === cliPackageName) - Number(b.name === cliPackageName),
+	)
+	const unpublished = ordered.filter(({ name, version }) => {
 		const published = readVersion(name, version)
 		if (!published) return true
 		if (published.gitHead !== gitHead) {
@@ -308,11 +312,13 @@ export async function releaseCliPair({
 	}
 
 	log('Phase 1: Build and publish missing versions with the next tag.')
+	if (!prebuilt) {
+		await completePhase(
+			unpublished.map(({ name }) => run(['run', 'build', '-w', name])),
+		)
+	}
 	await completePhase(
-		unpublished.map((name) => run(['run', 'build', '-w', name])),
-	)
-	await completePhase(
-		unpublished.map((name) =>
+		unpublished.map(({ name }) =>
 			run([
 				'publish',
 				'-w',
@@ -322,11 +328,24 @@ export async function releaseCliPair({
 				'--provenance',
 				'--access',
 				'public',
+				...(prebuilt ? ['--ignore-scripts'] : []),
 			]),
 		),
 	)
+	const readiness = [...ordered]
+	if (
+		runtimeContractVersion &&
+		!readiness.some(({ name }) => name === devRuntimePackageName) &&
+		readVersion(devRuntimePackageName, devRuntimeContractTag)?.version !==
+			runtimeContractVersion
+	) {
+		readiness.push({
+			name: devRuntimePackageName,
+			version: runtimeContractVersion,
+		})
+	}
 	await completePhase(
-		releasePackages.map(async (name) => {
+		readiness.map(async ({ name, version }) => {
 			log(
 				`${dryRun ? '[dry-run] Wait' : 'Waiting'} for ${name}@${version} metadata and tarball on npm.`,
 			)
@@ -336,27 +355,27 @@ export async function releaseCliPair({
 
 	log('Phase 2: Promote the runtime, then the CLI, to latest.')
 	const maxAttempts = Math.max(1, promoteAttempts)
-	for (const name of releasePackages) {
-		if (readVersion(name, 'latest')?.version === version) {
-			log(`Skipping promotion: ${name}@latest is already ${version}.`)
-			continue
+	async function promote({ name, version }: Release, tag: string) {
+		if (readVersion(name, tag)?.version === version) {
+			log(`Skipping promotion: ${name}@${tag} is already ${version}.`)
+			return
 		}
 		for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
 			try {
-				await run(['dist-tag', 'add', `${name}@${version}`, 'latest'])
+				await run(['dist-tag', 'add', `${name}@${version}`, tag])
 				break
 			} catch (error) {
 				let promoted = false
 				try {
-					promoted = readVersion(name, 'latest')?.version === version
+					promoted = readVersion(name, tag)?.version === version
 				} catch (reconcileError) {
 					log(
-						`publish_cli_promote_reconcile_failed: could not confirm whether ${name}@latest moved to ${version} (${reconcileError instanceof Error ? reconcileError.message : String(reconcileError)}).`,
+						`publish_cli_promote_reconcile_failed: could not confirm whether ${name}@${tag} moved to ${version} (${reconcileError instanceof Error ? reconcileError.message : String(reconcileError)}).`,
 					)
 				}
 				if (promoted) {
 					log(
-						`Promotion succeeded despite error: ${name}@latest is now ${version}.`,
+						`Promotion succeeded despite error: ${name}@${tag} is now ${version}.`,
 					)
 					break
 				}
@@ -368,42 +387,154 @@ export async function releaseCliPair({
 			}
 		}
 	}
+	if (runtimeContractVersion) {
+		await promote(
+			{ name: devRuntimePackageName, version: runtimeContractVersion },
+			devRuntimeContractTag,
+		)
+	}
+	for (const release of ordered) {
+		await promote(release, 'latest')
+	}
 }
 
-async function planReleaseVersion(
-	base: { ref: string; version: string },
+function planReleaseVersion(
+	name: string,
+	baseVersion: string,
 	head: string,
+	inputs: Omit<Parameters<typeof planCliRelease>[0], 'currentVersion'>,
 ) {
-	// npm is ahead of the Git tag and already points at this commit.
-	if (base.ref === head) return base.version
-	const inputs = {
-		generatedClientChanged: generatedClientChanged(base.ref),
-		commits: commitsSince(base.ref, await collectCliBundleInputs()),
-	}
-	const candidate = planCliRelease({
-		...inputs,
-		currentVersion: base.version,
-	})?.version
-	if (!candidate) return
-
-	const choice = pickCliReleaseVersion({
-		candidate,
-		gitHead: head,
-		isAncestor: (commit) => isGitAncestor(commit, head),
-		published: releasePackages.flatMap((name) =>
-			readNpmVersions(name, `>=${candidate}`).map((entry) => ({
+	while (true) {
+		const candidate = planCliRelease({
+			...inputs,
+			currentVersion: baseVersion,
+		})?.version
+		if (!candidate) return
+		const choice = pickCliReleaseVersion({
+			candidate,
+			gitHead: head,
+			isAncestor: (commit) => isGitAncestor(commit, head),
+			published: readNpmVersions(name, `>=${candidate}`).map((entry) => ({
 				name,
 				...entry,
 			})),
-		),
-	})
-	if ('version' in choice) return choice.version
+		})
+		if ('version' in choice) return choice.version
+		console.log(
+			`${name}@${candidate} is occupied; planning from ${choice.rebaseFrom}.`,
+		)
+		baseVersion = choice.rebaseFrom
+	}
+}
 
-	console.log(
-		`Release ${candidate} is occupied by a superseded commit; planning from ${choice.rebaseFrom}.`,
+function lockOrBuildInput(path: string) {
+	return (
+		path === 'package.json' ||
+		path === 'package-lock.json' ||
+		path.startsWith('patches/') ||
+		/^tsconfig.*\.json$/.test(path)
 	)
-	return planCliRelease({ ...inputs, currentVersion: choice.rebaseFrom })
-		?.version
+}
+
+export async function collectDevRuntimeEntryInputs() {
+	const { metafile } = await bundleDevRuntimeEntry(false)
+	return new Set(
+		Object.keys(metafile.inputs).filter(
+			(path) => !path.startsWith('../') && !path.includes('node_modules/'),
+		),
+	)
+}
+
+export function runtimeInput(path: string, entryInputs: ReadonlySet<string>) {
+	return (
+		entryInputs.has(path) ||
+		lockOrBuildInput(path) ||
+		path === 'vite.config.ts' ||
+		path === 'tools/local-d1-persist.ts' ||
+		path === 'tools/local-dev-migrations.ts' ||
+		path === 'tools/write-generated-config.ts' ||
+		path === 'tools/build-worker-bundler-modules.ts' ||
+		path === 'tools/build-guide-catalog-modules.ts' ||
+		path === 'tools/node-runtime.ts' ||
+		/^tools\/(?:vite-[^/]+|local-[^/]+-dev-config)\.ts$/.test(path) ||
+		path.startsWith('docs/guides/') ||
+		path.startsWith('tools/ci/') ||
+		/^packages\/(?:dev-runtime|worker|shared|platform-worker|runtime-worker|jobs-worker|highlight-worker|mock-servers\/cloudflare)\//.test(
+			path,
+		)
+	)
+}
+
+async function decideRelease({
+	name,
+	baseVersion,
+	latest,
+	head,
+	inputs,
+}: {
+	name: string
+	baseVersion: string
+	latest: NpmVersion | null
+	head: string
+	inputs: Omit<Parameters<typeof planCliRelease>[0], 'currentVersion'>
+}) {
+	const staged = readNpmVersion(name, 'next')
+	if (staged && staged.gitHead === head && staged.version !== latest?.version) {
+		console.log(`Resume staged ${name}@${staged.version}.`)
+		return { name, version: staged.version }
+	}
+	const version = planReleaseVersion(name, baseVersion, head, inputs)
+	if (!version) {
+		console.log(`Skip ${name}: no release inputs changed since ${baseVersion}.`)
+		return
+	}
+	await runNpm(['run', 'build', '-w', name])
+	const packDir = mkdtempSync(join(tmpdir(), 'kody-npm-release-'))
+	try {
+		const packed = JSON.parse(
+			execFileSync(
+				'npm',
+				[
+					'pack',
+					'-w',
+					name,
+					'--ignore-scripts',
+					'--json',
+					'--pack-destination',
+					packDir,
+				],
+				{ cwd: repoRoot, encoding: 'utf8' },
+			),
+		) as Array<{ filename: string }>
+		const filename = packed[0]?.filename
+		if (!filename) throw new Error(`npm pack produced no archive for ${name}.`)
+		if (latest && !latest.dist?.tarball) {
+			throw new Error(
+				`Missing registry tarball metadata for ${name}@${latest.version}.`,
+			)
+		}
+		const indirectCliOnly =
+			name === cliPackageName &&
+			!inputs.generatedClientChanged &&
+			!inputs.commits.some(({ touchesCli }) => touchesCli)
+		if (
+			latest?.dist &&
+			!(await hasChangedPackageContents(
+				join(packDir, filename),
+				latest.dist,
+				indirectCliOnly,
+			))
+		) {
+			console.log(`Skip ${name}: packed contents match ${latest.version}.`)
+			return
+		}
+		console.log(
+			`Plan ${name}@${version}: packed contents differ from ${latest?.version ?? 'the initial version'}.`,
+		)
+		return { name, version }
+	} finally {
+		rmSync(packDir, { recursive: true, force: true })
+	}
 }
 
 async function main() {
@@ -411,46 +542,106 @@ async function main() {
 		process.argv.includes('--dry-run') ||
 		(!process.argv.includes('--publish') && process.env.CI !== 'true')
 	const head = git(['rev-parse', 'HEAD'])
+	const cliLatest = readNpmVersion(cliPackageName, 'latest')
+	const runtimeLatest = readNpmVersion(devRuntimePackageName, 'latest')
 	const base = pickReleaseBase({
 		tag: latestCliTag(dryRun),
-		published: readNpmVersion(cliPackageName, 'latest'),
+		published: cliLatest,
 	})
-	const version = await planReleaseVersion(base, head)
-
-	if (!version) {
-		console.log(`No publishable ${cliPackageName} change since ${base.ref}.`)
-		return
+	const runtimeRef = runtimeLatest?.gitHead ?? base.ref
+	if (runtimeLatest && !runtimeLatest.gitHead) {
+		throw new Error(
+			`${devRuntimePackageName}@${runtimeLatest.version} has no gitHead.`,
+		)
 	}
-
-	console.log(
-		`${dryRun ? '[dry-run] Release' : 'Releasing'} ${cliPackageName} and ${devRuntimePackageName} at ${version} (from ${base.version} at ${base.ref}).`,
-	)
-	const manifests = [packageJsonPath, devRuntimePackageJsonPath].map(
-		(path) => ({ path, source: readFileSync(path, 'utf8') }),
-	)
-	try {
-		if (!dryRun) {
-			for (const { path, source } of manifests) {
-				const packageJson = JSON.parse(source) as { version: string }
-				packageJson.version = version
-				writeFileSync(path, `${JSON.stringify(packageJson, null, '\t')}\n`)
+	const cliInputs =
+		git(['rev-parse', base.ref]) === head
+			? new Set<string>()
+			: await collectCliBundleInputs()
+	const runtimeInputs =
+		git(['rev-parse', runtimeRef]) === head
+			? new Set<string>()
+			: await collectDevRuntimeEntryInputs()
+	const [runtime, cli] = await Promise.all([
+		decideRelease({
+			name: devRuntimePackageName,
+			baseVersion: runtimeLatest?.version ?? '0.0.0',
+			latest: runtimeLatest,
+			head,
+			inputs: {
+				generatedClientChanged: false,
+				commits: commitsSince(
+					runtimeRef,
+					(path) => path.startsWith('packages/dev-runtime/'),
+					(path) => runtimeInput(path, runtimeInputs),
+				),
+			},
+		}),
+		decideRelease({
+			name: cliPackageName,
+			baseVersion: base.version,
+			latest: cliLatest,
+			head,
+			inputs: {
+				generatedClientChanged: generatedClientChanged(base.ref),
+				commits: commitsSince(
+					base.ref,
+					(path) => cliPathAffectsPublishedPackage(path),
+					(path) =>
+						cliInputs.has(path) ||
+						lockOrBuildInput(path) ||
+						path === 'packages/shared/package.json',
+				),
+			},
+		}),
+	])
+	const releases = [runtime, cli].filter((release) => release !== undefined)
+	const runtimeContractVersion = runtime?.version ?? runtimeLatest?.version
+	if (releases.length > 0) {
+		if (!runtimeContractVersion)
+			throw new Error('Missing a compatible dev-runtime release.')
+		const manifests = releases.map(({ name, version }) => {
+			const path =
+				name === cliPackageName ? packageJsonPath : devRuntimePackageJsonPath
+			return { name, version, path, source: readFileSync(path, 'utf8') }
+		})
+		try {
+			if (!dryRun) {
+				for (const { name, path, source, version } of manifests) {
+					const packageJson = JSON.parse(source)
+					packageJson.version = version
+					if (name === cliPackageName)
+						packageJson.kodyBuiltAt = new Date().toISOString()
+					writeFileSync(path, `${JSON.stringify(packageJson, null, '\t')}\n`)
+				}
+			}
+			await releasePackages({
+				releases,
+				runtimeContractVersion,
+				prebuilt: true,
+				gitHead: head,
+				dryRun,
+			})
+		} finally {
+			if (!dryRun) {
+				for (const { path, source } of manifests) writeFileSync(path, source)
 			}
 		}
-		await releaseCliPair({ version, gitHead: head, dryRun })
-	} finally {
-		if (!dryRun) {
-			for (const { path, source } of manifests) writeFileSync(path, source)
-		}
 	}
 
+	const version =
+		cli?.version ??
+		(cliLatest?.gitHead === head ? cliLatest.version : undefined)
+	if (!version) return
 	const tag = `cli-v${version}`
+	if (tagExists(tag)) return
 	if (dryRun) {
 		console.log(`[dry-run] Create and push Git tag ${tag}.`)
 		return
 	}
 	git(['tag', '-a', tag, '-m', `${cliPackageName} ${version}`], true)
 	try {
-		git(['push', '--no-verify', 'origin', `refs/tags/${tag}`])
+		git(['push', 'origin', `refs/tags/${tag}`])
 	} catch (error) {
 		// GITHUB_TOKEN cannot push a tag whose workflow files differ from main.
 		console.log(

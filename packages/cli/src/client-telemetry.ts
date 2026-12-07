@@ -2,10 +2,8 @@ import { randomUUID } from 'node:crypto'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { cliName } from './defaults.js'
-import { readPackageVersion } from './package-info.js'
+import { readPackageBuiltAt, readPackageVersion } from './package-info.js'
 import { cliConfigDir } from './store.js'
-
-declare const KODY_CLI_BUILT_AT: string | undefined
 
 function readInstallId(dir: string) {
 	const path = join(dir, 'client-install-id')
@@ -33,8 +31,7 @@ export function cliApiHeaders(
 	configDir?: string,
 ): Record<string, string> {
 	const version = readPackageVersion()
-	const builtAt =
-		typeof KODY_CLI_BUILT_AT === 'string' ? KODY_CLI_BUILT_AT : undefined
+	const builtAt = readPackageBuiltAt()
 	const installId =
 		env.KODY_TELEMETRY === '0' || env.DO_NOT_TRACK === '1'
 			? undefined

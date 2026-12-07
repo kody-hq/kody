@@ -328,6 +328,7 @@ test('writeGeneratedWranglerConfig preserves migrations and copies environment a
 
 	const previewConfig = await readConfig(previewOutPath)
 	const preview = previewConfig.env?.preview
+	expect(preview?.vars?.DR_D1_PACED_SOURCES).toBe('')
 	expect(previewConfig.assets).toEqual(preview?.assets)
 	expect(previewConfig.assets?.run_worker_first?.length).toBeGreaterThan(0)
 	expect(preview?.d1_databases).toEqual([
@@ -509,7 +510,7 @@ test('writeGeneratedWranglerConfig rejects WRANGLER_IS_LOCAL_DEV on deploy envs'
 	)
 })
 
-test('writeGeneratedWranglerConfig leaves paced sources alone while the lane flag is off', async () => {
+test('writeGeneratedWranglerConfig expands DR_D1_PACED_SOURCES with live D1 UUIDs including AUDIT_DB', async () => {
 	consoleError.mockImplementation(() => {})
 	await using temp = await createTempDir()
 	const outPath = path.join(temp.dir, 'wrangler-production.json')
@@ -517,32 +518,10 @@ test('writeGeneratedWranglerConfig leaves paced sources alone while the lane fla
 		...productionArgs(outPath),
 		workerVars: {
 			APP_BASE_URL: 'https://heykody.dev',
-			DR_D1_PACED_BACKUP_ENABLED: 'false',
 		},
 	})
 
 	const production = (await readConfig(outPath)).env?.production
-	expect(production?.vars?.DR_D1_PACED_BACKUP_ENABLED).toBe('false')
-	expect(String(production?.vars?.DR_D1_PACED_SOURCES)).toContain('APP_DB')
-	expect(String(production?.vars?.DR_D1_PACED_SOURCES)).not.toContain(
-		'dry-run-kody-audit',
-	)
-})
-
-test('writeGeneratedWranglerConfig expands DR_D1_PACED_SOURCES with live D1 UUIDs including AUDIT_DB when enabled', async () => {
-	consoleError.mockImplementation(() => {})
-	await using temp = await createTempDir()
-	const outPath = path.join(temp.dir, 'wrangler-production.json')
-	await writeGeneratedWranglerConfig({
-		...productionArgs(outPath),
-		workerVars: {
-			APP_BASE_URL: 'https://heykody.dev',
-			DR_D1_PACED_BACKUP_ENABLED: 'true',
-		},
-	})
-
-	const production = (await readConfig(outPath)).env?.production
-	expect(production?.vars?.DR_D1_PACED_BACKUP_ENABLED).toBe('true')
 	expect(JSON.parse(String(production?.vars?.DR_D1_PACED_SOURCES))).toEqual([
 		{
 			binding: 'APP_DB',
@@ -559,6 +538,42 @@ test('writeGeneratedWranglerConfig expands DR_D1_PACED_SOURCES with live D1 UUID
 			name: 'kody-jobs',
 			id: 'dry-run-kody-jobs',
 		},
+	])
+})
+
+test('writeGeneratedWranglerConfig leaves an empty DR_D1_PACED_SOURCES list unexpanded', async () => {
+	consoleError.mockImplementation(() => {})
+	await using temp = await createTempDir()
+	const outPath = path.join(temp.dir, 'wrangler-production.json')
+	await writeGeneratedWranglerConfig({
+		...productionArgs(outPath),
+		workerVars: {
+			APP_BASE_URL: 'https://heykody.dev',
+			DR_D1_PACED_SOURCES: '[]',
+		},
+	})
+
+	const production = (await readConfig(outPath)).env?.production
+	expect(production?.vars?.DR_D1_PACED_SOURCES).toBe('[]')
+})
+
+test('writeGeneratedWranglerConfig keeps declared DR_D1_PACED_SOURCES membership', async () => {
+	consoleError.mockImplementation(() => {})
+	await using temp = await createTempDir()
+	const outPath = path.join(temp.dir, 'wrangler-production.json')
+	await writeGeneratedWranglerConfig({
+		...productionArgs(outPath),
+		workerVars: {
+			APP_BASE_URL: 'https://heykody.dev',
+			DR_D1_PACED_SOURCES: JSON.stringify([
+				{ binding: 'APP_DB', name: 'stale', id: 'stale-id' },
+			]),
+		},
+	})
+
+	const production = (await readConfig(outPath)).env?.production
+	expect(JSON.parse(String(production?.vars?.DR_D1_PACED_SOURCES))).toEqual([
+		{ binding: 'APP_DB', name: 'kody', id: 'dry-run-kody' },
 	])
 })
 
