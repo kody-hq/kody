@@ -1,6 +1,7 @@
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
+import { sessionRequestLineage } from '#worker/test-support/request-context.ts'
 import {
 	EntitlementLimitError,
 	isEntitlementLimitError,
@@ -400,6 +401,26 @@ test('dispatchDurableRun never throws and reports why it could not dispatch', as
 		throw new Error('expected failed')
 	}
 	expect(isEntitlementLimitError(entitlementOutcome.error)).toBe(true)
+})
+
+test('reconcile does not replace a failed workflow for the same commit', async () => {
+	mockModule.createDynamicCallableWorkflow.mockReset()
+	mockModule.createDynamicCallableWorkflow.mockResolvedValueOnce(
+		created('failed-run', 'errored'),
+	)
+	await expect(
+		dispatchDurableRun({
+			env: envStub(),
+			userId: ownerIdFromStored('user-1'),
+			lineage: sessionRequestLineage('user-1'),
+			idempotencyParts: ['reconcile', 'source-1', 'commit-1'],
+			workflowName: 'packagePublishReconciledPush',
+			durableCode: 'export default async function main() { return null }',
+			reconcile: true,
+			rerunComplete: true,
+		}),
+	).resolves.toEqual({ kind: 'skipped', reason: 'failed_publish' })
+	expect(mockModule.createDynamicCallableWorkflow).toHaveBeenCalledTimes(1)
 })
 
 test('an errored run is re-dispatched once as a fresh run; running and complete runs dedupe', async () => {

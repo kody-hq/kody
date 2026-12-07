@@ -64,6 +64,7 @@ function packageScopedToken() {
 function setup(input: {
 	run: Record<string, unknown> | null
 	stored?: Record<string, unknown>
+	workflowId?: string
 }) {
 	for (const mock of Object.values(mockModule)) mock.mockReset()
 	mockModule.compileAccessForRequest.mockResolvedValue({
@@ -76,7 +77,8 @@ function setup(input: {
 	mockModule.resolvePackageOwnerContext.mockResolvedValue({ ownerUserId })
 	mockModule.getPackageRunForUser.mockResolvedValue(input.run)
 	const get = vi.fn(async (key: string) =>
-		input.stored && key === packageRunResultKey(ownerUserId, workflowId)
+		input.stored &&
+		key === packageRunResultKey(ownerUserId, input.workflowId ?? workflowId)
 			? { json: async () => input.stored }
 			: null,
 	)
@@ -140,8 +142,50 @@ test('a finished run answers with its status and stored result together', async 
 	})
 })
 
-test('a run id that is not a check or publish run answers nothing', async () => {
-	const env = setup({ run: null })
+test('a package-scoped token can poll the winning reconcile workflow until it completes', async () => {
+	const deduped = {
+		status: 'deduped',
+		winning_workflow_id: 'dynwf-reconcile-winner',
+	}
+	const workflowId = deduped.winning_workflow_id
+	const callerContext = packageScopedToken()
+	const running = setup({ run: { status: 'running' }, workflowId })
+	await expect(
+		packageRunResultCapability.handler(
+			{ workflow_id: workflowId },
+			{ env: running, callerContext },
+		),
+	).resolves.toMatchObject({
+		available: false,
+		status: 'running',
+		result: null,
+	})
+	const stored = {
+		kind: 'packagePublishReconciledPush',
+		result: { status: 'published', commit: 'commit-new' },
+	}
+	const complete = setup({ run: { status: 'complete' }, stored, workflowId })
+	await expect(
+		packageRunResultCapability.handler(
+			{ workflow_id: workflowId },
+			{ env: complete, callerContext },
+		),
+	).resolves.toEqual({
+		available: true,
+		status: 'complete',
+		...stored,
+		progress: null,
+		last_error: null,
+		retryable: false,
+		retry_hint: null,
+	})
+})
+
+test('a run id that is not a check or publish run answers nothing even with a stored blob', async () => {
+	const env = setup({
+		run: null,
+		stored: { kind: 'packagePublishReconciledPush' },
+	})
 	await expect(
 		packageRunResultCapability.handler(
 			{ workflow_id: workflowId },
@@ -157,6 +201,7 @@ test('a run id that is not a check or publish run answers nothing', async () => 
 		retryable: false,
 		retry_hint: null,
 	})
+	expect(env.REPO_SESSION_BLOBS.get).not.toHaveBeenCalled()
 })
 
 test('a run Kody failed answers with its reason and how to retry', async () => {

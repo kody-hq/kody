@@ -7,7 +7,7 @@ import {
 	runCli,
 } from '../src/cli.js'
 
-test('publishCliExitCode is 0 only for published, already_published, dispatched', () => {
+test('publishCliExitCode is 0 for published results or accepted handoffs', () => {
 	assert.equal(publishCliExitCode({ status: 'published' }), 0)
 	assert.equal(
 		publishCliExitCode({
@@ -24,6 +24,7 @@ test('publishCliExitCode is 0 only for published, already_published, dispatched'
 		0,
 	)
 	assert.equal(publishCliExitCode({ status: 'dispatched' }), 0)
+	assert.equal(publishCliExitCode({ status: 'deduped' }), 0)
 	assert.equal(publishCliExitCode({ status: 'held_for_approval' }), 1)
 	assert.equal(publishCliExitCode({ status: 'approval_required' }), 1)
 	assert.equal(publishCliExitCode({ status: 'mystery' }), 1)
@@ -217,6 +218,19 @@ test('kody package publish follows its run: exits 0 for published and already_pu
 	assert.match(failed.stdout, /"status": "failed"/)
 	assert.match(failed.stdout, /"workflow_id": "wf-1"/)
 	assert.equal(failed.stderr, `${progressLines}Durable Object reset.\n`)
+})
+
+test('kody package publish reports the winning workflow for a deduped run', async () => {
+	const result = {
+		status: 'deduped',
+		commit: 'abc',
+		winning_workflow_id: 'wf-2',
+		message: 'Publish of commit abc is handled by workflow wf-2.',
+	}
+	const cli = await runPublishWithRun({ status: 'complete', result })
+	assert.equal(cli.code, 0)
+	assert.deepEqual(JSON.parse(cli.stdout), result)
+	assert.equal(cli.stderr, `${progressLines}${result.message}\n`)
 })
 
 test('kody package publish exits 1 and writes the refusal message to stderr', async () => {

@@ -70732,7 +70732,7 @@ export const capabilityManifest = {
 				{
 					"name": "packageRunResult",
 					"domain": "packages",
-					"description": "Poll a packageCheck or packagePublishExternalPush workflow ID until available or status is complete, errored, terminated or cancelled. progress shows phase and chunk counts; result carries the check or publish answer, including publish refusals (errored). Infrastructure failures store no result: use last_error, retryable and retry_hint. Results expire after one day. Null status means no matching run for this account. For other workflows use workflowRunList.",
+					"description": "Poll a packageCheck, packagePublishExternalPush, or packagePublishReconciledPush workflow ID until available or status is complete, errored, terminated or cancelled. progress shows phase and chunk counts; result carries the check or publish answer, including publish refusals (errored). Infrastructure failures store no result: use last_error, retryable and retry_hint. Results expire after one day. Null status means no matching run for this account. For other workflows use workflowRunList.",
 					"keywords": [
 						"package",
 						"check",
@@ -70755,7 +70755,7 @@ export const capabilityManifest = {
 							"workflow_id": {
 								"type": "string",
 								"minLength": 1,
-								"description": "`workflow_id` from the dispatched packageCheck or publish."
+								"description": "`workflow_id` from a dispatched packageCheck or publish, or `winning_workflow_id` from a deduped publish."
 							}
 						},
 						"required": [
@@ -70776,7 +70776,8 @@ export const capabilityManifest = {
 										"type": "string",
 										"enum": [
 											"packageCheck",
-											"packagePublishExternalPush"
+											"packagePublishExternalPush",
+											"packagePublishReconciledPush"
 										]
 									},
 									{
@@ -70868,8 +70869,8 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type PackageRunResultInput = {\n\t/** `workflow_id` from the dispatched packageCheck or publish. */\n\tworkflow_id: string\n}",
-					"outputTypeDefinition": "type PackageRunResultOutput = {\n\tavailable: boolean\n\t/** Which operation the run executed; null when unavailable. */\n\tkind: \"packageCheck\" | \"packagePublishExternalPush\" | null\n\t/** The stored result; null when unavailable. */\n\tresult: Record<string, unknown> | null\n\t/** Workflow status of the run, such as queued, running, complete, or errored. Null when the account has no check or publish run with this id. */\n\tstatus: string | null\n\t/** Where a running run is; null before its first report. */\n\tprogress: {\n\tphase: string\n\tmessage: string\n\tdone?: number\n\ttotal?: number\n} | null\n\t/** Why the run errored, was terminated, or was cancelled; null otherwise. */\n\tlast_error: string | null\n\t/** True when the run failed in a way that starting it again fixes (a Kody infrastructure failure). */\n\tretryable: boolean\n\t/** How to retry when retryable is true; null otherwise. */\n\tretry_hint: string | null\n}"
+					"inputTypeDefinition": "type PackageRunResultInput = {\n\t/** `workflow_id` from a dispatched packageCheck or publish, or `winning_workflow_id` from a deduped publish. */\n\tworkflow_id: string\n}",
+					"outputTypeDefinition": "type PackageRunResultOutput = {\n\tavailable: boolean\n\t/** Which operation the run executed; null when unavailable. */\n\tkind: \"packageCheck\" | \"packagePublishExternalPush\" | \"packagePublishReconciledPush\" | null\n\t/** The stored result; null when unavailable. */\n\tresult: Record<string, unknown> | null\n\t/** Workflow status of the run, such as queued, running, complete, or errored. Null when the account has no check or publish run with this id. */\n\tstatus: string | null\n\t/** Where a running run is; null before its first report. */\n\tprogress: {\n\tphase: string\n\tmessage: string\n\tdone?: number\n\ttotal?: number\n} | null\n\t/** Why the run errored, was terminated, or was cancelled; null otherwise. */\n\tlast_error: string | null\n\t/** True when the run failed in a way that starting it again fixes (a Kody infrastructure failure). */\n\tretryable: boolean\n\t/** How to retry when retryable is true; null otherwise. */\n\tretry_hint: string | null\n}"
 				},
 				{
 					"name": "packageDelete",

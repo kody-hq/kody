@@ -402,27 +402,6 @@ export async function updateSavedPackage(
 	return changed
 }
 
-export async function getSavedPackageLockedAt(
-	db: D1Database,
-	input: {
-		userId: string
-		packageId: string
-	},
-): Promise<string | null> {
-	const row = await db
-		.prepare(
-			`SELECT locked_at
-			FROM saved_packages
-			WHERE id = ? AND user_id = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(input.packageId, input.userId)
-		.first<{ locked_at: string | null }>()
-	if (!row || row.locked_at == null || String(row.locked_at).trim() === '') {
-		return null
-	}
-	return String(row.locked_at)
-}
-
 export async function setSavedPackageLockedAt(
 	db: D1Database,
 	input: {

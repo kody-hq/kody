@@ -143,20 +143,7 @@ async function findAlreadyDispatchedWorkflowRunByIdempotencyKey(input: {
 	}
 }
 
-/**
- * Create the durable Cloudflare Workflow for one operation and return its
- * handle. This is the only way the operation runs: there is no inline attempt
- * in the calling request. Never throws.
- *
- * Idempotency is always caller-scoped: `idempotencyParts` are joined with the
- * same `userId` used for RunLog projection lookup/create, so keys cannot
- * silently disagree with projection ownership. An active run for the key is
- * returned instead of a second one. A dead terminal run (errored, terminated,
- * cancelled) is replaced by a fresh run derived from its id; set
- * `rerunComplete` when a complete run must not be replayed either (its result
- * depends on server state that may have changed since).
- */
-export async function dispatchDurableRun(input: {
+type DurableDispatchInput = {
 	env: Pick<Env, 'APP_DB' | 'DYNAMIC_CALLABLE_WORKFLOWS' | 'RUN_LOG'>
 	userId: OwnerId
 	userEmail?: string | null
@@ -178,7 +165,27 @@ export async function dispatchDurableRun(input: {
 	durableCode: string
 	durableParams?: Record<string, unknown>
 	rerunComplete?: boolean
-}): Promise<DurableDispatchOutcome> {
+}
+
+type SkippedReconcileDispatch = {
+	kind: 'skipped'
+	reason: 'active_publish' | 'failed_publish' | 'already_published'
+}
+
+/**
+ * Dispatch by owner-scoped key. Reconcile can also skip a competing publish
+ * and never replaces a failed run. An explicit dispatch can replace a failed
+ * run, and rerunComplete permits replacing a completed run.
+ */
+export function dispatchDurableRun(
+	input: DurableDispatchInput & { reconcile: true },
+): Promise<DurableDispatchOutcome | SkippedReconcileDispatch>
+export function dispatchDurableRun(
+	input: DurableDispatchInput,
+): Promise<DurableDispatchOutcome>
+export async function dispatchDurableRun(
+	input: DurableDispatchInput & { reconcile?: true },
+): Promise<DurableDispatchOutcome | SkippedReconcileDispatch> {
 	let idempotencyKey: string
 	try {
 		idempotencyKey = buildCallerScopedIdempotencyKey({
@@ -193,11 +200,13 @@ export async function dispatchDurableRun(input: {
 	}
 
 	try {
-		const existing = await findAlreadyDispatchedWorkflowRunByIdempotencyKey({
-			env: input.env as Env,
-			userId: input.userId,
-			idempotencyKey,
-		})
+		const existing = input.reconcile
+			? null
+			: await findAlreadyDispatchedWorkflowRunByIdempotencyKey({
+					env: input.env as Env,
+					userId: input.userId,
+					idempotencyKey,
+				})
 		if (existing) {
 			return {
 				kind: 'dispatched',
@@ -220,7 +229,7 @@ export async function dispatchDurableRun(input: {
 			params: input.durableParams,
 		}
 		const mustRerun = (status: string | null | undefined) =>
-			isDeadTerminalWorkflowStatus(status) ||
+			(!input.reconcile && isDeadTerminalWorkflowStatus(status)) ||
 			(input.rerunComplete === true && status === 'complete')
 		let workflow = await createDynamicCallableWorkflow({
 			env: input.env,
@@ -231,7 +240,7 @@ export async function dispatchDurableRun(input: {
 			body: createBody,
 			lineage: input.lineage,
 		})
-		if (mustRerun(workflow.status)) {
+		if (!workflow.skippedPublishedCommit && mustRerun(workflow.status)) {
 			const replaced = workflow
 			workflow = await createDynamicCallableWorkflow({
 				env: input.env,
@@ -243,13 +252,24 @@ export async function dispatchDurableRun(input: {
 				lineage: input.lineage,
 				rerunOf: replaced.id,
 			})
-			if (mustRerun(workflow.status)) {
+			if (!workflow.skippedPublishedCommit && mustRerun(workflow.status)) {
 				return {
 					kind: 'failed',
 					error: new Error(
 						`A previous durable run "${replaced.id}" for this operation ended with status "${replaced.status}", and its re-dispatched run "${workflow.id}" ended with status "${workflow.status}".`,
 					),
 				}
+			}
+		}
+		if (input.reconcile) {
+			if (workflow.skippedPublishedCommit) {
+				return { kind: 'skipped', reason: 'already_published' }
+			}
+			if (workflow.skippedActivePublish) {
+				return { kind: 'skipped', reason: 'active_publish' }
+			}
+			if (isDeadTerminalWorkflowStatus(workflow.status)) {
+				return { kind: 'skipped', reason: 'failed_publish' }
 			}
 		}
 		return {
