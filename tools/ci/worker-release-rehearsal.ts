@@ -120,6 +120,27 @@ function pushRehearsalRef(
 
 const prRehearsalStateRef = 'refs/heads/deploy-state/pr-rehearsal'
 
+export function createPrRehearsalStateCommit(
+	state: {
+		commit: string
+		runId: string
+		starting: VersionTuple
+		candidate: VersionTuple
+	},
+	runGit = git,
+) {
+	return runGit(
+		'-c',
+		'user.name=Kody Deploy',
+		'-c',
+		'user.email=41898282+github-actions[bot]@users.noreply.github.com',
+		'commit-tree',
+		runGit('mktree'),
+		'-m',
+		JSON.stringify(state),
+	)
+}
+
 function rehearsalRef(kind: 'freeze' | 'tuple', id: string) {
 	if (!runIdPattern.test(id))
 		throw new Error('Expected a numeric rehearsal run ID.')
@@ -327,21 +348,12 @@ async function rehearse({
 			`Both probe lanes passed before and after ${promoted} isolated Worker promotions: ${JSON.stringify({ starting, candidate })}`,
 		)
 		if (mode === 'pr') {
-			const stateCommit = git(
-				'-c',
-				'user.name=Kody Deploy',
-				'-c',
-				'user.email=41898282+github-actions[bot]@users.noreply.github.com',
-				'commit-tree',
-				tree,
-				'-m',
-				JSON.stringify({
-					commit,
-					runId: id,
-					starting,
-					candidate,
-				}),
-			)
+			const stateCommit = createPrRehearsalStateCommit({
+				commit,
+				runId: id,
+				starting,
+				candidate,
+			})
 			pushRehearsalRef(stateCommit, prRehearsalStateRef, { force: true })
 			console.log(`Recorded PR rehearsal state: ${prRehearsalStateRef}`)
 		} else {

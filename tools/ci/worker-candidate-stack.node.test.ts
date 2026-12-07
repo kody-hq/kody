@@ -1,4 +1,5 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { execFileSync } from 'node:child_process'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { expect, test, vi } from 'vitest'
@@ -23,9 +24,65 @@ import {
 } from './worker-candidate-stack.ts'
 import { releaseWorkerNames, releaseWorkers } from './worker-release-bundles.ts'
 import {
+	createPrRehearsalStateCommit,
 	hasPrRehearsalMigrationChanges,
 	runPrRehearsal,
 } from './worker-release-rehearsal.ts'
+
+test('PR rehearsal state records the tuple without copying PR workflows or history', async () => {
+	const cwd = await mkdtemp(path.join(os.tmpdir(), 'rehearsal-state-'))
+	try {
+		const env = { ...process.env }
+		for (const key of execFileSync('git', ['rev-parse', '--local-env-vars'], {
+			encoding: 'utf8',
+		})
+			.trim()
+			.split('\n'))
+			delete env[key]
+		const git = (...args: Array<string>) =>
+			execFileSync('git', args, {
+				cwd,
+				env,
+				encoding: 'utf8',
+				stdio: ['ignore', 'pipe', 'inherit'],
+			}).trim()
+		git('init', '-q')
+		await mkdir(path.join(cwd, '.github/workflows'), { recursive: true })
+		await writeFile(
+			path.join(cwd, '.github/workflows/validate.yml'),
+			'name: PR validation\n',
+		)
+		git('add', '.github/workflows/validate.yml')
+		const sourceTree = git('write-tree')
+		const commit = git(
+			'-c',
+			'user.name=Fixture',
+			'-c',
+			'user.email=fixture@example.test',
+			'commit-tree',
+			sourceTree,
+			'-m',
+			'PR merge',
+		)
+		const state = {
+			commit,
+			runId: '1234',
+			starting: { platform: 'p1', runtime: 'r1', origin: 'o1' },
+			candidate: { platform: 'p2', runtime: 'r2', origin: 'o2' },
+		}
+		const recorded = createPrRehearsalStateCommit(state, git)
+		expect(git('ls-tree', '-r', '--name-only', commit)).toBe(
+			'.github/workflows/validate.yml',
+		)
+		expect(git('ls-tree', '-r', '--name-only', recorded)).toBe('')
+		expect(git('show', '-s', '--format=%P', recorded)).toBe('')
+		expect(JSON.parse(git('show', '-s', '--format=%B', recorded))).toEqual(
+			state,
+		)
+	} finally {
+		await rm(cwd, { recursive: true, force: true })
+	}
+})
 
 test('candidate commands can complete without buffering migration output', () => {
 	expect(() =>
