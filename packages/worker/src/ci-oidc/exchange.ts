@@ -256,25 +256,13 @@ export async function exchangeCiOidcToken(input: {
 	const now = new Date(nowMs).toISOString()
 	const org = await getOrgBySlug(db, params.org)
 	const orgSlug = org?.slug ?? null
-	const chain =
-		org && orgSlug
-			? await resolveProfile(db, { orgId: org.id, profile: params.profile })
-			: []
-	const profile = chain.at(-1)
-	if (!org || !orgSlug || !profile?.acting_user_id) {
+	if (!org || !orgSlug) {
 		refused(
 			'unknown_org_or_profile',
 			'No profile with that id or name in that org.',
 		)
 	}
 	const orgId = org.id
-	const actingUserId = profile.acting_user_id
-	if (!(await isCiOidcExchangeEnabledFor(db, actingUserId, orgId))) {
-		refused(
-			'feature_disabled',
-			'CI OIDC token exchange is not enabled for this org.',
-		)
-	}
 	const jwt = parseJwt(params.subject_token)
 	if (!jwt) refused('malformed_token', 'subject_token is not a JWT.')
 	const iss = typeof jwt.claims.iss === 'string' ? jwt.claims.iss : null
@@ -368,6 +356,23 @@ export async function exchangeCiOidcToken(input: {
 		refused(
 			'missing_jti',
 			'The token needs a jti claim so it can be used once.',
+		)
+	}
+	// Profile lookup waits for a verified token naming this org, so an
+	// anonymous caller cannot probe which profile names exist.
+	const chain = await resolveProfile(db, { orgId, profile: params.profile })
+	const profile = chain.at(-1)
+	if (!profile?.acting_user_id) {
+		refused(
+			'unknown_org_or_profile',
+			'No profile with that id or name in that org.',
+		)
+	}
+	const actingUserId = profile.acting_user_id
+	if (!(await isCiOidcExchangeEnabledFor(db, actingUserId, orgId))) {
+		refused(
+			'feature_disabled',
+			'CI OIDC token exchange is not enabled for this org.',
 		)
 	}
 	const runId = runIdOf(claims)
