@@ -5,7 +5,10 @@ import {
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
 import type { PreparedExecuteTaskModule } from '#mcp/run-kody-registry.ts'
-import { decryptSecretValue, encryptSecretValue } from '#mcp/secrets/crypto.ts'
+import {
+	decryptMcpTaskArtifact,
+	encryptMcpTaskArtifact,
+} from '#mcp/secrets/crypto.ts'
 import type { WorkerLoaderModule } from '#worker/worker-loader-types.ts'
 
 const maxArtifactBytes = 16 * 1024 * 1024
@@ -117,7 +120,7 @@ export async function writeMcpTaskArtifact<T>(
 	}
 	const digest = await sha256Hex(plaintext)
 	const context = `${key}:${ref.expiresAt}:${digest}`
-	const ciphertext = await encryptSecretValue(env, plaintext, context)
+	const ciphertext = await encryptMcpTaskArtifact(env, plaintext, context)
 	const written = await withDeadline(
 		{ label: 'mcp_task_artifacts.put', timeoutMs: outboundTimeoutMs.r2 },
 		() =>
@@ -143,7 +146,7 @@ export async function readMcpTaskArtifact<T>(
 	const digest = object?.customMetadata?.digest
 	if (!object || !digest)
 		throw new Error('The prepared execute artifact is missing.')
-	const plaintext = await decryptSecretValue(
+	const plaintext = await decryptMcpTaskArtifact(
 		env,
 		await object.text(),
 		`${key}:${ref.expiresAt}:${digest}`,
