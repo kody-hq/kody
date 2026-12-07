@@ -4260,6 +4260,10 @@ class RepoSessionBase extends DurableObject<Env> {
 			prepareCache: new Map(),
 		})
 		const results: Array<IsolatedArtifactRebuildTargetResult> = []
+		const stagedWrites = new Map<
+			string,
+			ReturnType<typeof writeStagedCheckBundle>
+		>()
 		for (const target of input.targets) {
 			try {
 				const bundle = await buildPublishedPackageArtifactTargetBundle({
@@ -4271,6 +4275,7 @@ class RepoSessionBase extends DurableObject<Env> {
 							kv: this.env.BUNDLE_ARTIFACTS_KV,
 							stagingKey: input.stagingKey,
 							bundle,
+							writes: stagedWrites,
 						})
 					: undefined
 				results.push({
@@ -4741,13 +4746,11 @@ class RepoSessionBase extends DurableObject<Env> {
 			}
 		}
 		if (
-			(await hasUnreconciledTransfer(
+			await hasUnreconciledTransfer(
 				this.env.APP_DB,
 				source.id,
 				source.published_commit,
-			)) &&
-			(await resolveLiveSourceHeadCommit(this.env, source)) !==
-				source.published_commit
+			)
 		) {
 			throw new Error(transferBranchLagMessage)
 		}
@@ -5417,13 +5420,11 @@ class RepoSessionBase extends DurableObject<Env> {
 			throw new Error('Repo source was not found for this user.')
 		}
 		if (
-			(await hasUnreconciledTransfer(
+			await hasUnreconciledTransfer(
 				this.env.APP_DB,
 				source.id,
 				source.published_commit,
-			)) &&
-			(await resolveLiveSourceHeadCommit(this.env, source)) !==
-				source.published_commit
+			)
 		) {
 			throw new Error(transferBranchLagMessage)
 		}

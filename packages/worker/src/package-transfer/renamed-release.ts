@@ -47,6 +47,7 @@ export async function rewriteTransferRelease(input: {
 		if (!/\.[cm]?[jt]sx?$/u.test(path) || !original.includes('kody:@')) continue
 		const nodes = await collectModuleImportNodes(original, {
 			includeTypeOnly: true,
+			includeRequire: true,
 			filePath: path,
 		})
 		if (nodes.parseError) throw new Error('Could not parse package imports.')

@@ -38,7 +38,6 @@ import { notePackageAppPublishRequester } from '#worker/package-runtime/package-
 import {
 	buildAuthenticatedArtifactsRemote,
 	parseArtifactTokenSecret,
-	resolveArtifactDefaultBranchHead,
 	resolveExistingArtifactSourceRepo,
 } from '#worker/repo/artifacts.ts'
 import {
@@ -1547,14 +1546,7 @@ async function resolveGitTargetWithAccess(input: {
 			publishedCommit,
 		))
 	if (unreconciled && input.needWrite) {
-		const head = await resolveArtifactDefaultBranchHead({
-			repo,
-			info,
-			token: token.plaintext,
-		})
-		if (head?.commit !== publishedCommit) {
-			return { kind: 'forbidden', message: transferBranchLagMessage }
-		}
+		return { kind: 'forbidden', message: transferBranchLagMessage }
 	}
 
 	return {

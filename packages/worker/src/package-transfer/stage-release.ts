@@ -11,6 +11,7 @@ import {
 	isolatedArtifactRebuildStagingTtlSeconds,
 } from '#worker/repo/isolated-artifact-rebuild.ts'
 import { runPackageCheckArtifactBuild } from '#worker/repo/package-check-artifact-build.ts'
+import { normalizeRepoWorkspacePath } from '#worker/repo/manifest.ts'
 import { stagePackageTransferCommit } from '#worker/repo/published-source-sync.ts'
 import type { TransferStagingFailure } from './approval-disposition.ts'
 import { rewriteTransferRelease } from './renamed-release.ts'
@@ -45,20 +46,25 @@ export async function stageRenamedTransferRelease(input: {
 	renames: ReadonlyMap<string, string>
 }): Promise<{ stage: TransferStage } | { failure: TransferStagingFailure }> {
 	const { env } = input
-	const source = await getEntitySourceById(env.APP_DB, input.sourceId)
-	if (!source || source.user_id !== input.from.id || !source.published_commit) {
-		return { failure: 'no_published_source' }
-	}
-	const snapshot = await readPublishedSourceSnapshot({
-		env,
-		sourceId: source.id,
-		publishedCommit: source.published_commit,
-	})
-	if (!snapshot) return { failure: 'no_published_source' }
-	let failure: TransferStagingFailure = 'renamed_source_invalid'
+	let failure: TransferStagingFailure = 'published_source_read_failed'
 	try {
+		const source = await getEntitySourceById(env.APP_DB, input.sourceId)
+		if (
+			!source ||
+			source.user_id !== input.from.id ||
+			!source.published_commit
+		) {
+			return { failure: 'no_published_source' }
+		}
+		const snapshot = await readPublishedSourceSnapshot({
+			env,
+			sourceId: source.id,
+			publishedCommit: source.published_commit,
+		})
+		if (!snapshot) return { failure: 'no_published_source' }
+		failure = 'renamed_source_invalid'
 		const rewritten = await rewriteTransferRelease({
-			files: snapshot.files,
+			files: transferSnapshotRepoFiles(source, snapshot.files),
 			manifestPath: source.manifest_path,
 			targetName: input.targetName,
 			fromSlug: input.from.slug,
@@ -155,6 +161,25 @@ export async function stageRenamedTransferRelease(input: {
 		reportHandledError('stage-renamed-transfer-release', error)
 		return { failure }
 	}
+}
+
+export function transferSnapshotRepoFiles(
+	source: Parameters<typeof packageSourceFiles>[0]['source'],
+	files: Record<string, string>,
+) {
+	const root = normalizeRepoWorkspacePath(source.source_root).replace(
+		/\/+$/,
+		'',
+	)
+	if (!root || typeof files[source.manifest_path] === 'string') return files
+	const local = packageSourceFiles({ source, files })
+	if (!local.manifestContent) return files
+	return Object.fromEntries(
+		Object.entries(local.files).map(([path, content]) => [
+			`${root}/${normalizeRepoWorkspacePath(path)}`,
+			content,
+		]),
+	)
 }
 
 export async function fingerprintTransferRelease(

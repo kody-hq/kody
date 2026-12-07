@@ -553,6 +553,20 @@ async function resolveDependencySnapshot(input: {
 			: null
 	const dependencyReachableFilesBySourceId =
 		appGraphResult?.reachableFilesBySourceId ?? new Map()
+	if (input.stagedDependencies && appGraphResult) {
+		const livePins = new Map(
+			appGraphResult.dependencies.map((dependency) => [
+				dependency.sourceId,
+				dependency.publishedCommit,
+			]),
+		)
+		for (const dependency of input.stagedDependencies) {
+			const livePin = livePins.get(dependency.sourceId)
+			if (livePin && livePin !== dependency.publishedCommit) {
+				throw new Error('A staged dependency changed during capability review.')
+			}
+		}
+	}
 
 	const fromArtifact =
 		input.stagedDependencies ??

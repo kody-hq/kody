@@ -3,6 +3,7 @@ import type { OrgTransferRow } from '#worker/org-transfer/snapshot.ts'
 
 export type TransferStagingFailure =
 	| 'no_published_source'
+	| 'published_source_read_failed'
 	| 'renamed_source_invalid'
 	| 'renamed_build_failed'
 	| 'staged_git_ref_unavailable'

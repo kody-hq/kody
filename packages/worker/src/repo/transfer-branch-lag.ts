@@ -16,4 +16,4 @@ export async function hasUnreconciledTransfer(
 }
 
 export const transferBranchLagMessage =
-	'The package source branch has not caught up to the published transfer release. Reconcile the branch before pushing or publishing.'
+	'The published transfer release has not been reconciled with the source branch. Reconcile the branch before pushing or publishing.'

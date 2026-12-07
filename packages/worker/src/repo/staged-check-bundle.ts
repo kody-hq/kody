@@ -12,6 +12,7 @@ export async function writeStagedCheckBundle(input: {
 	kv: KVNamespace
 	stagingKey: string
 	bundle: Bundle
+	writes: Map<string, Promise<{ key: string; sha256: string }>>
 }) {
 	const content = JSON.stringify({
 		...input.bundle,
@@ -38,13 +39,17 @@ export async function writeStagedCheckBundle(input: {
 	})
 	const sha256 = await sha256Hex(content)
 	const key = `${input.stagingKey}:bundle:${sha256}`
-	await putStagedJson({
-		kv: input.kv,
-		key,
-		value: content,
-		expirationTtl: isolatedArtifactRebuildStagingTtlSeconds,
-	})
-	return { key, sha256 }
+	let write = input.writes.get(key)
+	if (!write) {
+		write = putStagedJson({
+			kv: input.kv,
+			key,
+			value: content,
+			expirationTtl: isolatedArtifactRebuildStagingTtlSeconds,
+		}).then(() => ({ key, sha256 }))
+		input.writes.set(key, write)
+	}
+	return await write
 }
 
 export async function readStagedCheckBundle(input: {
