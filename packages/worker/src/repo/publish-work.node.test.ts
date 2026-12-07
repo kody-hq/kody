@@ -448,7 +448,12 @@ test('without .kodyignore matches the staged tree is the snapshot unchanged', as
 	})
 })
 
-test.each([
+test.each<{
+	kind: string
+	kody: Record<string, unknown>
+	source: string
+	docs: Record<string, string>
+}>([
 	{
 		kind: 'docs',
 		kody: {},
