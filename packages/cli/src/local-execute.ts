@@ -30,7 +30,6 @@ import { join } from 'node:path'
 import type { Readable } from 'node:stream'
 import { setTimeout as delay } from 'node:timers/promises'
 import {
-	CapabilityProxyError,
 	assertTokenSafeApiUrl,
 	callCapabilityProxy,
 	checkCredentialCallMap,
@@ -421,14 +420,6 @@ export async function runLocalExecute(
 				}).then(
 					() => undefined,
 					(error: unknown) => {
-						// Folders predate their names in Kody: until this machine's
-						// report lands there is no entry, so no package list to enforce.
-						if (
-							error instanceof CapabilityProxyError &&
-							error.code === 'machine_capability_off'
-						) {
-							return
-						}
 						folderAsks.delete(mount.name)
 						throw new FsAccessError(
 							'EACCES',

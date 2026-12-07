@@ -2232,7 +2232,8 @@ export default async function main(p) {
 	return {
 		refused: await attempt(() => fsp.writeFile(p.root + '/refused/a.txt', 'nope')),
 		refusedAgain: await attempt(() => fsp.readdir(p.root + '/refused')),
-		unreported: await attempt(() => fsp.writeFile(p.root + '/unreported/a.txt', 'kept')),
+		unreported: await attempt(() => fsp.writeFile(p.root + '/unreported/a.txt', 'nope')),
+		unreportedAgain: await attempt(() => fsp.readdir(p.root + '/unreported')),
 		direct: await attempt(() => kody.fs.authorize({ capability: 'refused' })),
 	}
 }`,
@@ -2247,12 +2248,12 @@ export default async function main(p) {
 		assert.match(out.refused!, /^EACCES: Host folder "refused" is not allowed/)
 		assert.match(out.refusedAgain!, /^EACCES: Host folder "refused"/)
 		assert.equal(existsSync(join(root, 'refused', 'a.txt')), false)
-		// A folder Kody has no entry for yet still works: nothing to enforce.
-		assert.equal(out.unreported, undefined)
-		assert.equal(
-			readFileSync(join(root, 'unreported', 'a.txt'), 'utf8'),
-			'kept',
+		assert.match(out.unreported!, /^EACCES: This machine allows no host folder/)
+		assert.match(
+			out.unreportedAgain!,
+			/^EACCES: This machine allows no host folder/,
 		)
+		assert.equal(existsSync(join(root, 'unreported', 'a.txt')), false)
 		assert.match(out.direct!, /kody\.fs\.authorize is internal/)
 		assert.deepEqual(
 			proxyRequests.flatMap((request) => {
@@ -2263,6 +2264,7 @@ export default async function main(p) {
 				[{ capability: 'granted' }],
 				[{ capability: 'refused' }],
 				[{ capability: 'refused' }],
+				[{ capability: 'unreported' }],
 				[{ capability: 'unreported' }],
 			],
 		)

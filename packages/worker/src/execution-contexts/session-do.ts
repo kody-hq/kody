@@ -96,6 +96,10 @@ import {
 	parseGrant,
 } from './store.ts'
 import { isExecutionContextsEnabledFor } from './flag.ts'
+import {
+	asksBeforeWholeNetwork,
+	wholeNetworkDaemonUpgradeMessage,
+} from './whole-network-daemon.ts'
 import { runTiming, type ExecutionContextRunTiming } from './run-timing.ts'
 import {
 	countHopRecordingFailure,
@@ -249,6 +253,7 @@ type SocketAttachment = {
 	running: number
 	maxConcurrent: number
 	helloed: boolean
+	asksBeforeWholeNetwork?: boolean
 	welcomed?: boolean
 	/** The daemon starts a run on `run.start`, after its `run.ready`. */
 	startAck?: boolean
@@ -1015,6 +1020,15 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 				}
 				const attachment = ws.deserializeAttachment() as SocketAttachment
 				attachment.helloed = true
+				const client = body.client as {
+					name?: unknown
+					version?: unknown
+				} | null
+				attachment.asksBeforeWholeNetwork = asksBeforeWholeNetwork({
+					client_name: typeof client?.name === 'string' ? client.name : null,
+					client_version:
+						typeof client?.version === 'string' ? client.version : null,
+				})
 				const features = (body.capabilities as { features?: unknown } | null)
 					?.features
 				attachment.control =
@@ -1313,6 +1327,13 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		if (!live) {
 			record('offline')
 			return { outcome: 'offline' }
+		}
+		if (
+			this.#snapshot()?.grant.egress.mode === 'public-and-lan' &&
+			live.attachment.asksBeforeWholeNetwork !== true
+		) {
+			record('rejected')
+			return { outcome: 'rejected', code: 'whole_lan_daemon_outdated' }
 		}
 		if (
 			!live.attachment.accepting ||
@@ -1756,7 +1777,9 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 				return 'done'
 			case 'rejected':
 				return await fail(
-					`${row.name} reconnected and refused this run (${dispatched.code ?? 'rejected'}).`,
+					dispatched.code === 'whole_lan_daemon_outdated'
+						? `${row.name}: ${wholeNetworkDaemonUpgradeMessage}`
+						: `${row.name} reconnected and refused this run (${dispatched.code ?? 'rejected'}).`,
 					'ExecutionContextRejected',
 				)
 			default:
@@ -3104,8 +3127,15 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		}
 		const ws = this.#socket()
 		if (ws) {
+			const attachment = ws.deserializeAttachment() as SocketAttachment
+			const { grant } = input.snapshot
 			await this.#send(ws, 'grant.update', {
-				grant: input.snapshot.grant,
+				grant:
+					grant.egress.mode === 'public-and-lan' &&
+					attachment.helloed &&
+					attachment.asksBeforeWholeNetwork !== true
+						? { ...grant, egress: { mode: 'public' } }
+						: grant,
 				grantVersion: input.snapshot.grantVersion,
 			})
 		}
@@ -3194,6 +3224,9 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		runId: string
 		entryPackageIds: Array<string>
 		packageIds: Array<string>
+		firstBundleMissingDependencyIds?: Parameters<
+			typeof mergeRunPackages
+		>[1]['firstBundleMissingDependencyIds']
 	}): Promise<{ ok: boolean }> {
 		const run = this.#run(input.runId)
 		if (!run || run.state !== 'committed') return { ok: false }

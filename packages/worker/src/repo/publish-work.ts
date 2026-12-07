@@ -304,6 +304,7 @@ export type PublishWorkChecksInput = {
 	typecheckRanOffWorker?: boolean
 	requirePackageDocs?: boolean
 	enforceCredentialStamp?: boolean
+	enforceAppCapabilities?: boolean
 }
 
 export type PublishWorkChecksResult = {
@@ -518,6 +519,7 @@ export function createInlinePublishHeavyWork(input: {
 				checksInput.mode === 'authoring'
 					? await runAuthoringPublishChecks({
 							...common,
+							enforceAppCapabilities: checksInput.enforceAppCapabilities,
 							...(checksInput.deferBundleCheckToRebuild === true
 								? { deferBundleCheckToRebuild: true }
 								: {}),

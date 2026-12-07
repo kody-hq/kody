@@ -62,7 +62,7 @@ import {
 } from '@kody-internal/shared/with-deadline.ts'
 
 /** Bump when the unsigned graph shape changes. */
-const cacheKeyVersion = 'v3'
+const cacheKeyVersion = 'v4'
 const cacheKeyPrefix = `local-execute-package-graph:${cacheKeyVersion}:`
 const cacheTtlSeconds = 7 * 24 * 60 * 60
 /** KV values cap at 25 MiB; leave headroom for the JSON envelope. */
@@ -97,6 +97,9 @@ const unsignedGraphSchema = z.object({
 	packageIdsByImport: z.record(z.string(), z.string()),
 	graphPackageIds: z.array(z.string()),
 	entryPackageIds: z.array(z.string()),
+	firstBundleMissingDependencyIds: z
+		.object({ id: z.string(), name: z.string() })
+		.optional(),
 	resolvedPackageIds: z.array(z.string()),
 }) satisfies z.ZodType<UnsignedLocalExecutePackageGraph>
 

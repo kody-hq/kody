@@ -1064,6 +1064,7 @@ export async function publishCodemodBranchCommit(input: {
 				credentialNeedsApproved: true,
 				requirePackageDocs: false,
 				enforceCredentialStamp: false,
+				enforceAppCapabilities: false,
 			}),
 	)
 }

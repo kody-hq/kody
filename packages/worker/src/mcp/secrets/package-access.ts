@@ -106,7 +106,7 @@ export async function packageHasImplicitUserSecretReadAccess(input: {
  * Same check as `packageHasImplicitUserSecretReadAccess`, but says why access
  * is implied (`self_authored` or `adopted`), or null when it is not.
  */
-export async function implicitUserSecretReadAccessKind(input: {
+async function implicitUserSecretReadAccessKind(input: {
 	env: Pick<Env, 'APP_DB'>
 	userId: OwnerId
 	packageId: string

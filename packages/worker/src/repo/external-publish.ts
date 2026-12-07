@@ -460,6 +460,7 @@ export async function publishFromExternalRef(input: {
 	credentialNeedsApproved?: boolean
 	requirePackageDocs?: boolean
 	enforceCredentialStamp?: boolean
+	enforceAppCapabilities?: boolean
 	/** Run after checks and credential approval, before publishing the commit. */
 	beforeFinalize?: () => Promise<void>
 	requestedByUserId?: string | null
@@ -597,6 +598,7 @@ export async function publishFromExternalRef(input: {
 				...(input.enforceCredentialStamp === false
 					? { enforceCredentialStamp: false }
 					: {}),
+				enforceAppCapabilities: input.enforceAppCapabilities,
 				...(deferBundleCheckToRebuild
 					? { deferBundleCheckToRebuild: true }
 					: {}),
@@ -611,6 +613,7 @@ export async function publishFromExternalRef(input: {
 				userId: input.userId,
 				sourceId: source.id,
 				expectedPackageScope: input.expectedPackageScope,
+				enforceAppCapabilities: input.enforceAppCapabilities,
 				phaseTimings: input.phaseTimings,
 				...(input.onCheckStep ? { onStep: input.onCheckStep } : {}),
 				...(deferBundleCheckToRebuild

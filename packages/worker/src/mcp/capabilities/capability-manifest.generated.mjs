@@ -47256,7 +47256,7 @@ export const capabilityManifest = {
 				{
 					"name": "executionContextMachineAccessPackagesSet",
 					"domain": "executionContexts",
-					"description": "Operator only: replace the full package-ID allowlist for a named command, LAN destination or host folder. Shell: kind \"shell\", name \"shell\"; entire LAN: kind \"lan\", name \"*\", CLI 3.44.0+. Every loaded package must be on a nonempty list; ad hoc code cannot use it. Empty restores own code and authored/adopted packages. This narrows access; it never shares it.",
+					"description": "Operator only: replace the full package-ID allowlist for a named command, LAN destination or host folder. Shell: kind \"shell\", name \"shell\"; entire LAN: kind \"lan\", name \"*\", CLI 3.44.0+. Every directly loaded package must be on a nonempty list; ad hoc code cannot use it. Empty permits ad hoc code and packages owned by the context's org. For the shell, entire LAN and host folders, the default also checks transitive dependencies. The list never shares access.",
 					"keywords": [
 						"execution context",
 						"machine access",
@@ -47300,7 +47300,7 @@ export const capabilityManifest = {
 									"type": "string",
 									"minLength": 1
 								},
-								"description": "Saved package ids (packageGet package_id). [] lifts it."
+								"description": "Saved package ids (packageGet package_id). [] restores the default rule."
 							}
 						},
 						"required": [
@@ -47311,7 +47311,7 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type ExecutionContextMachineAccessPackagesSetInput = {\n\t/** Execution context id (ec_...) or its name in this org. */\n\tid: string\n\tkind: \"shell\" | \"command\" | \"lan\" | \"fs\"\n\t/** The name the machine gave it. */\n\tname: string\n\t/** Saved package ids (packageGet package_id). [] lifts it. */\n\tpackage_ids: Array<string>\n}"
+					"inputTypeDefinition": "type ExecutionContextMachineAccessPackagesSetInput = {\n\t/** Execution context id (ec_...) or its name in this org. */\n\tid: string\n\tkind: \"shell\" | \"command\" | \"lan\" | \"fs\"\n\t/** The name the machine gave it. */\n\tname: string\n\t/** Saved package ids (packageGet package_id). [] restores the default rule. */\n\tpackage_ids: Array<string>\n}"
 				},
 				{
 					"name": "executionContextShellSuggestions",

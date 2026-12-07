@@ -298,6 +298,12 @@ export const appHotkeys = defineAppHotkeys({
 		meta: { name: 'Cancel the move' },
 	},
 
+	'record.close': {
+		hotkey: 'Escape',
+		scope: 'record',
+		meta: { name: 'Close the manage view' },
+	},
+
 	'menu.next': {
 		hotkey: 'ArrowDown',
 		scope: 'command-menu',

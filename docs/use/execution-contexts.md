@@ -343,7 +343,7 @@ Contacts if the run looks up names. The runner then stops when you quit the app.
 - Runtime: `kody.command.run`, `start`, `status`, `output`, `kill`, `list` from
   `kody:runtime`. See the
   [Execution contexts guide](../guides/execution-contexts.md#run-commands-on-the-machine).
-  Saved packages (including imported community packages) can call
+  Saved packages (including forks owned by the context's org) can call
   `kody.command.*` too, under the same machine opt-in and grant.
 - Grant: `grant.commands: { enabled, enabledAt }` on `executionContextGet`.
   `executionContextUpdate` accepts only `enabled: false`; `enabled: true` fails
@@ -363,8 +363,11 @@ Contacts if the run looks up names. The runner then stops when you quit the app.
   port. Egress mode `none` still refuses everything.
 - Host folders have names too: `kody context policy show` lists each allowed
   folder with the name Kody knows it by (the folder's own name). The first time
-  a run touches a folder, Kody is asked and records `fs_used` with that name and
-  the run's packages. Folders stay for the operator's own runs.
+  a run touches a folder, Kody checks its package rule and records allowed use
+  as `fs_used` with that name and the run's packages. If the folder has not been
+  reported, the operation fails with `EACCES`. On the machine, use
+  `kody context policy show` to check the folder and restart the daemon to
+  report the current policy. Folders stay for the operator's own runs.
 - Named commands:
   `kody.command.run({ capability: 'kdocker', args: ['restart', 'plex'] })` (and
   `start`) runs a command the machine defined with
@@ -375,7 +378,7 @@ Contacts if the run looks up names. The runner then stops when you quit the app.
   (`kody context commands`) off. The machine's operator can use one, and so can
   anyone the operator shared it with (see the next item). A token needs the
   `machine_capability:use` scope, and every saved package the run loaded
-  directly must be one the operator's org wrote or adopted. Kody's audit row
+  directly must belong to the context's owning org by default. Kody's audit row
   holds the name and arguments, not the executable path. Errors:
   `machine_capability_off` (the machine defines no such command),
   `machine_capability_not_granted`, `machine_capability_package_not_allowed`
@@ -400,24 +403,38 @@ Contacts if the run looks up names. The runner then stops when you quit the app.
   only pass an entry down to its own sub-profiles.
   `executionContextMachineAccessList` shows you the grants on your own profiles
   when you do not manage the machine.
-- Packages: by default your own code and packages your org wrote or adopted may
-  use an entry. To limit a named command, local network destination or host
-  folder to chosen packages, the operator passes the full list of package ids to
+- Packages: with an empty allowlist, ad hoc code and packages owned by the
+  context's owning org can use an entry, including forks that belong to that
+  org. For host folders, the shell, and the whole local network, Kody checks
+  both directly loaded packages and transitive dependencies. An error names the
+  blocked package and its owning org. If a published bundle is missing
+  dependency package IDs, republish the named package before the run can use
+  these entries under the default rule. To allow another org's package, the
+  operator passes the full list of package ids to
   `executionContextMachineAccessPackagesSet`
   (`{ id, kind: "shell" | "command" | "lan" | "fs", name, package_ids }`; the
   unrestricted shell is kind `shell`, name `shell`, on a machine with host
   commands on). With packages listed, a run may use the entry only when every
   saved package it loaded directly is on the list, and code that is not a saved
-  package may not use it. An empty list lifts the limit. This is also how you
-  let a package from someone else use an entry without adopting it. The list
-  never shares the entry with another person. A machine with the whole local
-  network turned on also lists it, as kind `lan`, name `*`, and each run's first
-  use of a local address and port is audited as `lan_used`. It cannot be shared.
-  You can limit it to packages once the machine runs Kody CLI 3.44.0 or newer;
-  Kody refuses the list on an older machine, which would not check it. The list
-  covers local addresses and `localhost` and `.local` names, not other host
-  names that resolve to a local address, so define named destinations for a
-  strict limit.
+  package may not use it. Include the blocked packages and all directly loaded
+  packages, and keep any existing entries you still want to allow. An empty list
+  restores the default ownership rule. If another org cannot use the context
+  itself, the operator can attach it with `executionContextAttach` and share
+  access there. Attachment does not allow that org's packages by itself. For
+  example, from the CLI:
+
+  ```sh
+  kody api executionContextMachineAccessPackagesSet --params '{"id":"my-machine","kind":"fs","name":"workspace","package_ids":["SAVED_PACKAGE_ID"]}'
+  ```
+
+  A machine with the whole local network turned on also lists it, as kind `lan`,
+  name `*`, and each run's first use of a local address and port is audited as
+  `lan_used`. It cannot be shared. With whole LAN enabled, Kody refuses runs
+  until the connected daemon reports Kody CLI 3.44.0 or newer. The operator can
+  run `kody update` on the machine and let it reconnect. The package list covers
+  local addresses and `localhost` and `.local` names, not other host names that
+  resolve to a local address, so define named destinations for a strict limit.
+
 - In the app: a context's detail page has a Machine access section that lists
   its named commands, local network destinations and host folders with who holds
   each one, and any package limit. The operator gives or takes back access

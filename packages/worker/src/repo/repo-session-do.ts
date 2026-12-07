@@ -326,6 +326,7 @@ type RepoExternalRefPublishInput = {
 	credentialNeedsApproved?: boolean
 	requirePackageDocs?: boolean
 	enforceCredentialStamp?: boolean
+	enforceAppCapabilities?: boolean
 	requestedByUserId?: string | null
 	publisherRequest?: RequestContext | null
 	deferBundleCheckToRebuild?: boolean
@@ -5488,6 +5489,7 @@ class RepoSessionBase extends DurableObject<Env> {
 				credentialNeedsApproved: input.credentialNeedsApproved,
 				requirePackageDocs: input.requirePackageDocs,
 				enforceCredentialStamp: input.enforceCredentialStamp,
+				enforceAppCapabilities: input.enforceAppCapabilities,
 				requestedByUserId: input.requestedByUserId,
 				publisherRequest: input.publisherRequest ?? null,
 				phaseTimings,
@@ -5593,7 +5595,7 @@ class RepoSessionBase extends DurableObject<Env> {
 	}
 
 	async mergePackageRequest(
-		input: PackageMergeEngineInput,
+		input: PackageMergeEngineInput & { enforceAppCapabilities?: false },
 	): Promise<PackageMergeRequestResult> {
 		return await this.withPackageMergeLock(
 			async () =>
@@ -5610,6 +5612,7 @@ class RepoSessionBase extends DurableObject<Env> {
 							expectedHead: commit,
 							protectedMainMerge: input.protectedMainMerge,
 							credentialNeedsApproved: true,
+							enforceAppCapabilities: input.enforceAppCapabilities,
 							requestedByUserId: input.mergerUserId,
 							beforeFinalize,
 						}),

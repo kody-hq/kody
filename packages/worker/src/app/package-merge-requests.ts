@@ -1345,6 +1345,7 @@ export async function mergePackageMergeRequest(input: {
 			current_base_commit: git.head.commit,
 		}
 	}
+	const platformMigration = await kodyMigrationLabel(input.env, request)
 	const result = await withDeadline(
 		{
 			label: 'repo_session.merge_package_request',
@@ -1371,6 +1372,7 @@ export async function mergePackageMergeRequest(input: {
 				via: input.via,
 				protectedMainMerge: input.via === 'website',
 				credentialNeedsApproved: input.credentialNeedsApproved === true,
+				...(platformMigration ? { enforceAppCapabilities: false } : {}),
 				requestUrl: url,
 			}),
 	)

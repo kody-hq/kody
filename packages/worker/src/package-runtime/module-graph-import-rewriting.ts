@@ -165,6 +165,7 @@ type RewriteState = {
 	 * rewrite pass.
 	 */
 	publishedArtifactDependencies: Array<BundleArtifactDependency>
+	firstBundleMissingDependencyIds?: { id: string; name: string }
 	reportedCallerModules: Record<string, ExecutedPackage>
 	/** Row id and build time of each composed published artifact. */
 	publishedArtifactVersions: Array<string>
@@ -267,6 +268,12 @@ async function maybeEnsurePublishedArtifactTarget(input: {
 	}
 	for (const dependency of artifact.artifact.dependencies) {
 		input.state.publishedArtifactDependencies.push(dependency)
+		if (!dependency.packageId?.trim()) {
+			input.state.firstBundleMissingDependencyIds ??= {
+				id: input.loaded.row.id,
+				name: input.loaded.row.name,
+			}
+		}
 	}
 	Object.assign(
 		input.state.reportedCallerModules,
@@ -879,6 +886,7 @@ export type PreparedKodyGraph = {
 	moduleRoles: ReadonlyMap<string, KodyGraphModuleRole>
 	packages: LoadedKodyGraphPackages
 	publishedArtifactDependencies: Array<BundleArtifactDependency>
+	firstBundleMissingDependencyIds?: { id: string; name: string }
 	/**
 	 * Row id and build time of each composed published artifact, so a cache
 	 * key changes when an artifact is replaced at the same commit.
@@ -1052,6 +1060,7 @@ export async function prepareKodyGraphFiles(input: {
 		moduleRoles,
 		packages: state.packages,
 		publishedArtifactDependencies: state.publishedArtifactDependencies,
+		firstBundleMissingDependencyIds: state.firstBundleMissingDependencyIds,
 		reportedCallerModules: state.reportedCallerModules,
 		publishedArtifactVersions: state.publishedArtifactVersions,
 		hasTypedPublishedArtifactModules: state.hasTypedPublishedArtifactModules,

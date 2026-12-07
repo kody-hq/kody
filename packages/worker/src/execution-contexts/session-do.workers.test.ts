@@ -77,12 +77,16 @@ function snapshot(ecid: string): ExecutionContextSnapshot {
 	}
 }
 
-async function connect(ecid: string, hello: Record<string, unknown> = {}) {
+async function connect(
+	ecid: string,
+	hello: Record<string, unknown> = {},
+	context = snapshot(ecid),
+) {
 	const stub = env.EXECUTION_CONTEXT_SESSION.get(
 		env.EXECUTION_CONTEXT_SESSION.idFromName(ecid),
 	)
 	const issued = await stub.issueConnectTicket({
-		snapshot: snapshot(ecid),
+		snapshot: context,
 		nonce: crypto.randomUUID(),
 	})
 	if (!issued.ok) throw new Error(issued.code)
@@ -395,7 +399,23 @@ test('two-phase dispatch: accept, commit, result, then per-hop authorization end
 		pathAndQuery: '/v1/capability-proxy',
 		bodySha256,
 	}
+	const firstBundleMissingDependencyIds = { id: 'legacy', name: '@test/legacy' }
+	await stub.recordRunPackages({
+		runId: 'run_a',
+		entryPackageIds: ['legacy'],
+		packageIds: ['legacy'],
+		firstBundleMissingDependencyIds,
+	})
+	await stub.recordRunPackages({
+		runId: 'run_a',
+		entryPackageIds: ['modern'],
+		packageIds: ['modern'],
+	})
 	const authorized = await stub.authorizeRunCall(call)
+	expect(authorized).toMatchObject({
+		ok: true,
+		lease: { packages: { firstBundleMissingDependencyIds } },
+	})
 	expect(authorized.ok && authorized.lease.requester.userId).toBe(
 		'user_requester',
 	)
@@ -780,6 +800,87 @@ test('a queued run waits for reconnect and expires on the alarm', async () => {
 		await instance.alarm()
 	})
 	expect(await stub.listQueued()).toEqual([])
+})
+
+test.each(['3.43.9', undefined, '9.unknown.0'])(
+	'whole LAN refuses immediate dispatch when the current hello reports %s',
+	async (version) => {
+		const ecid = 'ec_whole_lan_old'
+		const { stub, ws, next } = await connect(ecid, {
+			client: { name: 'kody-cli', version },
+		})
+		const context = snapshot(ecid)
+		await stub.updateGrant({
+			snapshot: {
+				...context,
+				grant: { ...context.grant, egress: { mode: 'public-and-lan' } },
+				grantVersion: 2,
+			},
+		})
+		// A run offered right before a grant update must not gain whole LAN.
+		expect((await next('grant.update')).body).toMatchObject({
+			grant: { egress: { mode: 'public' } },
+		})
+		expect(
+			await stub.dispatch({
+				request: runRequest('run_old_lan'),
+				lease: lease(ecid, 'run_old_lan'),
+				runRecord: null,
+				position: 1,
+			}),
+		).toEqual({ outcome: 'rejected', code: 'whole_lan_daemon_outdated' })
+		ws.close()
+	},
+)
+
+test('whole LAN refuses a queued run when the current hello no longer reports a supported CLI', async () => {
+	const ecid = 'ec_whole_lan_queue'
+	const context = { ...snapshot(ecid), name: 'whole-lan-queue' }
+	context.grant = { ...context.grant, egress: { mode: 'public-and-lan' } }
+	await seedRunnableContext(ecid, context.name)
+	await env.APP_DB.prepare(
+		"UPDATE execution_contexts SET grant_json = ?, client_name = 'kody-cli', client_version = '3.44.0' WHERE id = ?",
+	)
+		.bind(JSON.stringify(context.grant), ecid)
+		.run()
+	const stub = env.EXECUTION_CONTEXT_SESSION.get(
+		env.EXECUTION_CONTEXT_SESSION.idFromName(ecid),
+	)
+	await stub.enqueue({
+		request: runRequest('run_queued_lan'),
+		lease: lease(ecid, 'run_queued_lan'),
+		runRecord: null,
+		requires: [],
+		position: 1,
+		expiresAt: Date.now() + 60_000,
+	})
+	const { ws } = await connect(ecid, {}, context)
+	await expect.poll(() => stub.listQueued()).toEqual([])
+	expect((await stub.listHistory({})).rows).toEqual([
+		expect.objectContaining({ runId: 'run_queued_lan', outcome: 'rejected' }),
+	])
+	ws.close()
+})
+
+test('whole LAN admits a run when the connected daemon reports CLI 3.44.0', async () => {
+	const ecid = 'ec_whole_lan_current'
+	const context = snapshot(ecid)
+	context.grant = { ...context.grant, egress: { mode: 'public-and-lan' } }
+	const { stub, ws, next, send } = await connect(
+		ecid,
+		{ client: { name: 'kody-cli', version: '3.44.0' } },
+		context,
+	)
+	const dispatch = stub.dispatch({
+		request: runRequest('run_current_lan'),
+		lease: lease(ecid, 'run_current_lan'),
+		runRecord: null,
+		position: 1,
+	})
+	const offer = await next('run.request')
+	await send('run.accept', { runId: 'run_current_lan' }, { re: offer.seq })
+	expect(await dispatch).toEqual({ outcome: 'committed' })
+	ws.close()
 })
 
 test('a malformed ECP_FRAME_SIGNING_KEYS closes the socket loudly, then heals once the keys parse', async () => {

@@ -10,9 +10,12 @@ import { softDeleteGrant, upsertGrant } from '#worker/orgs/access-writes.ts'
 import { orgAuditWriterFromCaller } from '#worker/orgs/org-audit.ts'
 import { getSavedPackageByIdInAnyOrg } from '#worker/package-registry/repo.ts'
 import { grantResourceToProfile } from '#worker/profiles/package-grants.ts'
-import { isOlderCliVersion } from '#universal/execution-contexts.ts'
 import { refreshOpenShellNotice } from './box-notices.ts'
 import { ExecutionContextError } from './errors.ts'
+import {
+	asksBeforeWholeNetwork,
+	wholeNetworkAskCliVersion,
+} from './whole-network-daemon.ts'
 import {
 	type MachineCapabilityRow,
 	machineCapabilityUsePermission,
@@ -168,7 +171,7 @@ async function loadMachineAccess(
 		shareable:
 			isShareable(capability.kind) && capability.name !== networkCapabilityName,
 		// Empty: code that is not a saved package, and packages the operator's
-		// org wrote or adopted. Otherwise only these, and no ad hoc code.
+		// org owns. Otherwise only these, and no ad hoc code.
 		...(manages
 			? {
 					allowedPackages: parseAllowedPackages(
@@ -471,20 +474,6 @@ export async function revokeMachineAccess(
 	}
 }
 
-/** First Kody CLI whose machines ask Kody before a run uses the whole local network. */
-const wholeNetworkAskCliVersion = '3.44.0'
-
-function asksBeforeWholeNetwork(row: {
-	client_name: string | null
-	client_version: string | null
-}) {
-	return (
-		(row.client_name === 'kody-cli' || row.client_name === '@kodycodes/cli') &&
-		Boolean(row.client_version) &&
-		!isOlderCliVersion(row.client_version!, wholeNetworkAskCliVersion)
-	)
-}
-
 /**
  * Limit one named command, local network destination or host folder to
  * listed packages, or lift the limit with an empty list. Operator only: the
@@ -569,7 +558,7 @@ export async function setMachineAccessPackages(
 			status: 400,
 			code: 'invalid_request',
 			message:
-				'A package id cannot be blank. Pass [] to lift the package limit.',
+				'A package id cannot be blank. Pass [] to restore the default package rule.',
 		})
 	}
 	const before = parseAllowedPackages(capability.allowed_packages_json)

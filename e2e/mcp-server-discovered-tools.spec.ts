@@ -17,13 +17,13 @@ test('discovered tool lists start collapsed and toggle by keyboard per server', 
 	await login({ email: user.email, password: user.password, mode: 'login' })
 	const mock = await startMcpToolsMock()
 	try {
-		await addMcpServerThroughUi(
+		const fewId = await addMcpServerThroughUi(
 			page,
 			username,
 			'few-tools',
 			`${mock.origin}/few`,
 		)
-		await addMcpServerThroughUi(
+		const manyId = await addMcpServerThroughUi(
 			page,
 			username,
 			'many-tools',
@@ -56,13 +56,16 @@ test('discovered tool lists start collapsed and toggle by keyboard per server', 
 		await expect(list).toHaveCount(0)
 		await expect(button).toBeFocused()
 
-		await page.getByRole('link', { name: 'few-tools' }).click()
+		// Rows open a server's read-only view, so switch managed servers by URL.
+		await page.goto(`/@${username}/-/mcp-servers/${fewId}`)
+		await waitForClientHydration(page)
 		const few = page.getByRole('region', { name: 'few-tools details' })
 		const fewButton = few.getByRole('button', { name: 'Discovered tools (2)' })
 		await expect(fewButton).toHaveAttribute('aria-expanded', 'false')
 		await fewButton.click()
 		await expect(few.getByRole('listitem')).toHaveText(mock.tools['/few'])
-		await page.getByRole('link', { name: 'many-tools' }).click()
+		await page.goto(`/@${username}/-/mcp-servers/${manyId}`)
+		await waitForClientHydration(page)
 		await expect(button).toHaveAttribute('aria-expanded', 'false')
 	} finally {
 		await mock.close()
