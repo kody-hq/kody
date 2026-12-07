@@ -33,7 +33,10 @@ import { legacyPackageSecurityAudit } from '#worker/package-capabilities/securit
 import { requireCredentialNeedsApproval } from '#worker/credentials/credential-needs-approval.ts'
 import { assertCredentialUsesDeclared } from '#worker/credentials/credential-need-enforcement.ts'
 import { toCredentialClientError } from '#worker/credentials/credential-client.ts'
-import { writePublishedCredentialNeeds } from '#worker/package-runtime/published-runtime-artifacts.ts'
+import {
+	writePublishedCredentialNeeds,
+	writePublishedSourceSnapshot,
+} from '#worker/package-runtime/published-runtime-artifacts.ts'
 import { pendingCredentialApprovalUrl } from '#worker/credentials/pending-credential-approval-url.ts'
 import * as stampPresence from '#worker/credentials/credential-stamp-presence.ts'
 import * as needsClosure from '#worker/credentials/credential-needs-closure.ts'
@@ -56,6 +59,16 @@ test('a newly declared credential pauses an approved public app before publish a
 	const t = await setup()
 	const source = await getEntitySourceById(t.db, t.savedPackage.sourceId)
 	if (!source) throw new Error('Expected a published source')
+	await writePublishedSourceSnapshot({
+		env: t.env,
+		source,
+		files: {
+			'package.json': JSON.stringify({
+				name: '@acme/digest',
+				kody: { id: 'digest', description: 'Throwaway review app' },
+			}),
+		},
+	})
 	const first = await t.loadReview()
 	if (!first.ok) throw new Error(first.error)
 	await t.db
