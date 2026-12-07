@@ -23,6 +23,41 @@ await kody.adminOrgResourceTransfer({
 
 The engine lives in `packages/worker/src/org-transfer/`.
 
+## Copy a package without transferring it
+
+`adminPackageCopy` is execute-only. It needs Read on the source package and
+permission to create packages in the destination. Use a session or a device
+token from `kody login`, not an organization-bound or delegated credential.
+
+```ts
+const selection = {
+	fromOrgId: 'org_source',
+	toOrgId: 'org_target',
+	packageId: 'package_example',
+	targetName: 'optional-new-name',
+}
+const plan = await kody.adminPackageCopy({ ...selection, mode: 'dry-run' })
+await kody.adminPackageCopy({
+	...selection,
+	mode: 'apply',
+	expectedFingerprint: plan.fingerprint,
+})
+```
+
+Review the findings and skipped resources before applying. A changed plan or a
+target name collision refuses apply. Publish an unpublished source first;
+approve a held published revision before copying it. The copy never uses an
+unpublished branch or an older serving revision.
+
+Apply copies the published file tree and retargets its manifest name. The new
+package has its own identity and repository, without fork history or lineage.
+Both organizations record the copy in their audit trails. The copy is private,
+unlisted, and non-serving. Nothing is activated or carried over from the
+source's grants, credential and secret bindings, OAuth connections, KV, jobs,
+triggers, or webhooks. The target owner can review it in Files and then run
+`packagePublishExternalPush`. A later publish can create jobs and triggers
+declared in the manifest.
+
 ## What moves and what stays
 
 `packages/worker/src/org-transfer/tables.ts` classifies every owner-keyed APP_DB
