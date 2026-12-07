@@ -151,11 +151,12 @@ const unreleasedVersion = '0.0.0-semantically-released'
 
 const exactRuntimeVersion = /^\d+\.\d+\.\d+$/
 
-async function resolveDevRuntimeTag(env: NodeJS.ProcessEnv) {
+export async function resolveDevRuntimeTag(env: NodeJS.ProcessEnv) {
 	const args = [
 		'view',
 		`${devRuntimePackageName}@${devRuntimeContractTag}`,
 		'version',
+		'--no-json',
 		'--prefer-online',
 		'--fetch-retries=0',
 		'--fetch-timeout=5000',
@@ -165,13 +166,20 @@ async function resolveDevRuntimeTag(env: NodeJS.ProcessEnv) {
 		process.platform === 'win32'
 			? windowsFileLaunch('npm', args, installEnv)
 			: { file: 'npm', argv: args, verbatim: false }
-	const { stdout } = await execFileAsync(launch.file, launch.argv, {
-		env: installEnv,
-		timeout: 6000,
-		windowsHide: true,
-		windowsVerbatimArguments: launch.verbatim,
-	})
-	return stdout.trim()
+	const cwd = await mkdtemp(join(tmpdir(), 'kody-dev-runtime-view-'))
+	try {
+		await writeFile(join(cwd, 'package.json'), '{"private":true}\n')
+		const { stdout } = await execFileAsync(launch.file, launch.argv, {
+			cwd,
+			env: installEnv,
+			timeout: 6000,
+			windowsHide: true,
+			windowsVerbatimArguments: launch.verbatim,
+		})
+		return stdout.trim()
+	} finally {
+		await rm(cwd, { recursive: true, force: true })
+	}
 }
 
 export async function ensureDevRuntime(

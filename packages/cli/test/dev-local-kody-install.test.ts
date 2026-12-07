@@ -3,14 +3,65 @@ import childProcess from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import fs from 'node:fs'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { createServer } from 'node:http'
 import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { test } from 'node:test'
-import { ensureDevRuntime, startLocalKody } from '../src/dev/local-kody.js'
+import {
+	ensureDevRuntime,
+	resolveDevRuntimeTag,
+	startLocalKody,
+} from '../src/dev/local-kody.js'
 import { readPackageVersion } from '../src/package-info.js'
 import { StructuredCliError } from '../src/structured-error.js'
+
+test('the npm contract lookup ignores project config and forces plain output', async () => {
+	const root = await mkdtemp(join(tmpdir(), 'kody-runtime-registry-'))
+	const project = join(root, 'project')
+	const cwd = process.cwd()
+	const server = createServer((request, response) => {
+		assert.match(request.url ?? '', /@kodycodes%2fdev-runtime/i)
+		response.setHeader('Content-Type', 'application/json')
+		response.end(
+			JSON.stringify({
+				'dist-tags': { 'cli-v1': '3.80.0' },
+				versions: {
+					'3.80.0': { name: '@kodycodes/dev-runtime', version: '3.80.0' },
+				},
+			}),
+		)
+	})
+	try {
+		await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+		const address = server.address()
+		assert(address && typeof address === 'object')
+		await mkdir(project)
+		await writeFile(join(project, 'package.json'), '{"private":true}\n')
+		await writeFile(
+			join(project, '.npmrc'),
+			'@kodycodes:registry=http://127.0.0.1:1\n',
+		)
+		await writeFile(join(root, '.npmrc'), 'json=true\n')
+		process.chdir(project)
+		assert.equal(
+			await resolveDevRuntimeTag({
+				...process.env,
+				HOME: root,
+				USERPROFILE: root,
+				npm_config_registry: '',
+				NPM_CONFIG_REGISTRY: `http://127.0.0.1:${address.port}`,
+				NPM_CONFIG_CACHE: join(root, 'cache'),
+			}),
+			'3.80.0',
+		)
+	} finally {
+		process.chdir(cwd)
+		await new Promise<void>((resolve) => server.close(() => resolve()))
+		await rm(root, { recursive: true, force: true })
+	}
+})
 
 test('old exact installs and contract-selected runtimes use the exact-version cache', async () => {
 	const cache = await mkdtemp(join(tmpdir(), 'kody-runtime-contract-'))
