@@ -314,15 +314,6 @@ export async function exchangeCiOidcToken(input: {
 			seenKeys = keys
 		},
 	})
-	if (seenKeys.length > 0) {
-		input.waitUntil(
-			trackIssuerKeys({ env, orgId, issuer, keys: seenKeys, now }).catch(
-				(error: unknown) => {
-					console.warn('ci-oidc-key-tracking-failed', { orgId, error })
-				},
-			),
-		)
-	}
 	if (!signature.ok) {
 		if (signature.error === 'oidc_jwks_unavailable') {
 			throw new ApiError({
@@ -376,6 +367,16 @@ export async function exchangeCiOidcToken(input: {
 		refused(
 			'feature_disabled',
 			'CI OIDC token exchange is not enabled for this org.',
+		)
+	}
+	// Only a verified token for an enabled org may record a key change.
+	if (seenKeys.length > 0) {
+		input.waitUntil(
+			trackIssuerKeys({ env, orgId, issuer, keys: seenKeys, now }).catch(
+				(error: unknown) => {
+					console.warn('ci-oidc-key-tracking-failed', { orgId, error })
+				},
+			),
 		)
 	}
 	const runId = runIdOf(claims)
