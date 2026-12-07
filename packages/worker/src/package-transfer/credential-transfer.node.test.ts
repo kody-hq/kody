@@ -55,6 +55,7 @@ import {
 	movedPackagesCredentialUse,
 	packageTransferDryRunBudgetMs,
 	packageTransferScope,
+	type runPackageTransfer,
 } from '#worker/package-transfer/run.ts'
 import {
 	connectionId,
@@ -1714,9 +1715,38 @@ test('a replayed apply step after the commit reports applied instead of drift', 
 		credentialId,
 		expectedFingerprint: planned.fingerprint,
 		step: step as never,
+		transfer: (async (input: Parameters<typeof runPackageTransfer>[0]) => {
+			const move = await (workflowTransfer(db) as typeof runPackageTransfer)(
+				input,
+			)
+			return move.applied
+				? {
+						...move,
+						postCommitWarnings: [
+							{ code: 'post_commit_step_failed', message: 'Fixture warning' },
+						],
+						mcpConnections: [
+							{
+								id: 'fixture-server',
+								name: 'Fixture server',
+								source_removed: true,
+								state: null,
+								needs_authorization: true,
+								authorize_url: 'https://kody.test/connections/authorize',
+							},
+						],
+					}
+				: move
+		}) as never,
 	})
 	expect(result.refusals).toEqual([])
 	expect(result.outcome).toBe('applied')
+	expect(result.post_commit_warnings).toEqual([
+		{ code: 'post_commit_step_failed', message: 'Fixture warning' },
+	])
+	expect(result.mcp_connections?.[0]?.authorize_url).toBe(
+		'https://kody.test/connections/authorize',
+	)
 })
 
 test('a committed move by another transfer is not this instance applying', async () => {

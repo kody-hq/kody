@@ -18,6 +18,7 @@ const allowedSymbols = {
 		'credentials/credential-needs-approval.ts',
 		'repo/checks.ts',
 		'package-runtime/package-app-profile-publish.ts',
+		'package-transfer/review-staged-capabilities.ts',
 	],
 	computePublishedSourceCredentialNeedsForPublish: [
 		closure,

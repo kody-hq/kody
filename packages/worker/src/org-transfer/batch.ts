@@ -145,6 +145,7 @@ export function buildOrgTransferStatements(input: {
 	fenceIntegrationRefresh?: boolean
 	/** Scope rows (package redirects, transfer record), before the audit rows. */
 	scopeStatements?: Array<D1PreparedStatement>
+	releaseStatements?: Array<D1PreparedStatement>
 }): Array<D1PreparedStatement> {
 	const { db, plan, sealed, now } = input
 	const fromId = plan.from.id
@@ -434,6 +435,7 @@ export function buildOrgTransferStatements(input: {
 	statements.push(bumpAccessEpochStatement(db, toId))
 	statements.push(...(input.pinnedWipeStatements ?? []))
 	statements.push(...(input.scopeStatements ?? []))
+	statements.push(...(input.releaseStatements ?? []))
 	statements.push(...input.auditStatements)
 	return statements
 }

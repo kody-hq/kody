@@ -85,6 +85,7 @@ export type IsolatedArtifactBuildCheckRequest = {
 	baseUrl: string
 	/** The saved package's id, when the checked package was published before. */
 	rootPackageId?: string
+	saveStagedBundles?: true
 	targets: Array<PublishedPackageArtifactBuildTarget>
 }
 
@@ -145,6 +146,7 @@ export type IsolatedArtifactRebuildTargetResult = {
 	callerFailure?: boolean
 	skipped?: boolean
 	kvKey?: string | null
+	stagedBundle?: { key: string; sha256: string }
 	target: PublishedPackageArtifactBuildTarget
 }
 

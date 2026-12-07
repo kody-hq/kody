@@ -5,6 +5,10 @@ import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { runPackageTransfer } from '#worker/package-transfer/run.ts'
 import {
+	orgTransferApplyInstanceId,
+	orgTransferWorkflows,
+} from '#worker/package-transfer/apply-workflow.ts'
+import {
 	adminMutationCapabilityAccess,
 	auditAdminCapabilityInvocation,
 	resolveActingAdminPerson,
@@ -180,7 +184,9 @@ export const adminPackageTransferCapability = defineDomainCapability(
 				.describe('Saved package ids (saved_packages.id) to move together.'),
 			mode: z
 				.enum(['dry-run', 'apply'])
-				.describe('dry-run writes nothing; apply moves.'),
+				.describe(
+					'dry-run stages package releases without moving resources; apply starts the transfer workflow.',
+				),
 			expectedFingerprint: z
 				.string()
 				.min(1)
@@ -238,21 +244,62 @@ export const adminPackageTransferCapability = defineDomainCapability(
 						env: ctx.env,
 						requestUrl: ctx.callerContext.baseUrl,
 					})
+					const apply = args.mode === 'apply'
+					const actor = { userId: admin.stableUserId, username: admin.username }
+					const packageIds = [...new Set(args.packageIds)]
+					if (apply && !args.expectedFingerprint) {
+						throw new McpCallerError(
+							'Apply needs a reviewed plan. Run a fresh dry run.',
+						)
+					}
 					const result = await runPackageTransfer({
 						env: ctx.env,
 						baseUrl,
-						actor: { userId: admin.stableUserId, username: admin.username },
+						actor,
 						fromOrgId: args.fromOrgId,
 						toOrgId: args.toOrgId,
-						packageIds: [...new Set(args.packageIds)],
-						mode: args.mode,
+						packageIds,
+						mode: 'dry-run',
+						skipScans: apply,
 						expectedFingerprint: args.expectedFingerprint,
 						sourceReferenceCursor: args.sourceReferenceCursor,
 					})
 					const output = orgTransferResultOutput(result)
+					const id =
+						apply && result.refusals.length === 0
+							? orgTransferApplyInstanceId()
+							: undefined
+					if (id) {
+						await orgTransferWorkflows(ctx.env).create({
+							id,
+							params: {
+								actor,
+								baseUrl,
+								fromOrgId: args.fromOrgId,
+								toOrgId: args.toOrgId,
+								packageIds,
+								credentialIds: [],
+								expectedFingerprint: args.expectedFingerprint!,
+							},
+						})
+					}
 					const scan = result.sourceReferenceScan
 					return {
 						...output,
+						...(apply
+							? {
+									mode: 'apply' as const,
+									outcome: id ? ('started' as const) : ('refused' as const),
+								}
+							: {}),
+						...(id
+							? {
+									workflow: {
+										instance_id: id,
+										status_capability: 'adminOrgTransferApplyStatus' as const,
+									},
+								}
+							: {}),
 						warnings: [
 							...output.warnings,
 							...(result.credentialUse?.warnings ?? []),

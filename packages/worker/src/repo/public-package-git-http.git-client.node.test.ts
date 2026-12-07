@@ -3,11 +3,14 @@ import http from 'node:http'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { gunzipSync } from 'node:zlib'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { http as mswHttp, HttpResponse } from 'msw'
 import { createMswNodeServer } from '#worker/test-support/msw-node-server.ts'
+import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
+import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import {
 	encodeGitFlushPkt,
 	encodeGitPktLine,
@@ -569,6 +572,51 @@ test('authenticated smart-HTTP failures are git ERR packets', async () => {
 	)
 	expect(pushBody).not.toContain('artifacts.example.test')
 	expect(pushBody).not.toContain(apiToken)
+})
+
+test('authenticated clone advertises the D1-published commit while the branch lags', async () => {
+	installHandlerMocks()
+	access.canRead = true
+	access.canWrite = true
+	const oldCommit = 'a'.repeat(40)
+	const published = 'b'.repeat(40)
+	using sqlite = new DatabaseSync(':memory:')
+	applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
+	sqlite
+		.prepare(`INSERT INTO package_transfer_staged_releases
+		(repo_id, ref, source_id, branch, old_commit, staged_commit, expires_at, state)
+		VALUES ('repo', 'refs/kody/staged/test', 'source-1', 'main', ?, ?, ?, 'parked')`)
+		.run(oldCommit, published, Date.now() + 60_000)
+	const target = await resolveGitHttpTargetAccess()
+	resolveGitHttpTargetAccess.mockResolvedValue({
+		...target,
+		publishedCommit: published,
+	})
+	using _server = createMswNodeServer([
+		mswHttp.get(
+			`${artifactsRemote}/info/refs`,
+			async () =>
+				new HttpResponse(Uint8Array.from(await gittyAdvertisement(oldCommit)), {
+					headers: {
+						'Content-Type': 'application/x-git-upload-pack-advertisement',
+					},
+				}),
+		),
+	])
+	const response = await handlePublicPackageGitHttpRequest(
+		new Request(
+			'https://kody.codes/@example/app.git/info/refs?service=git-upload-pack',
+			{
+				headers: {
+					Authorization: `Basic ${Buffer.from(`git:${apiToken}`).toString('base64')}`,
+				},
+			},
+		),
+		{ ...envStub(), APP_DB: createD1FromSqlite(sqlite) },
+	)
+	const advertisement = await response!.text()
+	expect(advertisement).toContain(`${published} refs/heads/main`)
+	expect(advertisement).not.toContain(oldCommit)
 })
 
 test.skipIf(!gitAvailable)(

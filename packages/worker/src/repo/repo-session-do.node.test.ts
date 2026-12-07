@@ -396,7 +396,7 @@ async function stagedKv(entries: Record<string, unknown> = {}) {
 }
 
 function kvEnv(kv: unknown = {}) {
-	return { APP_DB: {}, BUNDLE_ARTIFACTS_KV: kv } as unknown as Env
+	return { ...createEnv(), BUNDLE_ARTIFACTS_KV: kv } as unknown as Env
 }
 
 function sourceRow(overrides: Record<string, unknown> = {}) {
@@ -1171,7 +1171,7 @@ test('openSession sanitizes repo names, persists namespace metadata, and rejects
 	stubPackageSourceForOpenSession({ remoteNamespace: 'preview' })
 	vi.mocked(insertRepoSession).mockClear()
 	await openSession('session-preview-namespace', {}, {
-		APP_DB: {},
+		...createEnv(),
 		ARTIFACTS_NAMESPACE: 'preview',
 	} as unknown as Env)
 	expect(insertRepoSession).toHaveBeenCalledWith(

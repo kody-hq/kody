@@ -5,7 +5,10 @@ import { logAuditEventSpy } from '#worker/test-support/audit-log-spy.ts'
 import { orgTransferMemoriesStayNote } from '#worker/org-transfer/report.ts'
 import { adminOrgResourceTransferCapability } from './admin-org-resource-transfer.ts'
 
-const mocks = vi.hoisted(() => ({ runOrgResourceTransfer: vi.fn() }))
+const mocks = vi.hoisted(() => ({
+	runOrgResourceTransfer: vi.fn(),
+	create: vi.fn(),
+}))
 
 vi.mock('#worker/org-transfer/apply.ts', async (importOriginal) => ({
 	...(await importOriginal<object>()),
@@ -14,7 +17,10 @@ vi.mock('#worker/org-transfer/apply.ts', async (importOriginal) => ({
 
 function createContext(roles: Array<string>) {
 	return {
-		env: { APP_DB: {} as D1Database } as Env,
+		env: {
+			APP_DB: {} as D1Database,
+			ORG_TRANSFER_WORKFLOWS: { create: mocks.create },
+		} as unknown as Env,
 		callerContext: createMcpCallerContext({
 			source: { kind: 'mcp-oauth' },
 			baseUrl: 'https://heykody.dev',
@@ -71,28 +77,18 @@ test('adminOrgResourceTransfer is admin-only, destructive, and audited', async (
 	expect(mocks.runOrgResourceTransfer).not.toHaveBeenCalled()
 
 	mocks.runOrgResourceTransfer.mockResolvedValue({
-		mode: 'apply',
-		outcome: 'applied',
-		applied: true,
+		mode: 'dry-run',
+		outcome: 'planned',
+		applied: false,
 		summary,
 		fingerprint: 'f'.repeat(64),
 		refusals: [],
 		failure: null,
-		backupKey: 'org-resource-transfers/org-a/org-b/x.json',
-		storage: [{ storageId: 'package:p1', kvEntries: 1, sqlRows: {} }],
+		backupKey: null,
+		storage: [],
 		leftovers: {},
 		postCommitWarnings: [],
-		mcpConnections: [
-			{
-				id: 'server-1',
-				name: 'linear',
-				source_removed: true,
-				state: 'authenticating',
-				needs_authorization: true,
-				authorize_url:
-					'https://heykody.dev/@haveman/-/mcp-servers/server-1/authorize',
-			},
-		],
+		mcpConnections: [],
 	})
 	const result = await adminOrgResourceTransferCapability.handler(
 		{
@@ -108,30 +104,36 @@ test('adminOrgResourceTransfer is admin-only, destructive, and audited', async (
 		expect.objectContaining({
 			fromOrgId: 'org-a',
 			toOrgId: 'org-b',
-			mode: 'apply',
+			mode: 'dry-run',
 			skipOrphans: true,
 			expectedFingerprint: 'f'.repeat(64),
 			actorUserId: 'actor-1',
 		}),
 	)
 	expect(result).toMatchObject({
-		outcome: 'applied',
+		outcome: 'started',
 		fingerprint: 'f'.repeat(64),
-		applied: true,
+		applied: false,
 		webhooks: summary.webhooks,
-		mcp_connections: [
-			expect.objectContaining({ id: 'server-1', needs_authorization: true }),
-		],
-		backup_key: 'org-resource-transfers/org-a/org-b/x.json',
+		mcp_connections: [],
+		backup_key: null,
 		packages: summary.packages,
-		storage_copies: [{ storage_id: 'package:p1', kv_entries: 1, sql_rows: {} }],
+		storage_copies: [],
 	})
+	expect(mocks.create).toHaveBeenCalledWith(
+		expect.objectContaining({
+			params: expect.objectContaining({
+				wholeOrg: { skipOrphans: true },
+				expectedFingerprint: 'f'.repeat(64),
+			}),
+		}),
+	)
 	expect(logAuditEventSpy).toHaveBeenCalledWith(
 		expect.objectContaining({
 			category: 'admin',
 			action: 'adminOrgResourceTransfer',
 			result: 'success',
-			reason: expect.stringContaining('backup=org-resource-transfers/'),
+			reason: expect.stringContaining('outcome=started'),
 		}),
 	)
 })
@@ -158,7 +160,12 @@ test('refused and failed outcomes come back as structured results', async () => 
 		mcpConnections: [],
 	})
 	const failed = await adminOrgResourceTransferCapability.handler(
-		{ fromOrgId: 'org-a', toOrgId: 'org-b', mode: 'apply' },
+		{
+			fromOrgId: 'org-a',
+			toOrgId: 'org-b',
+			mode: 'apply',
+			expectedFingerprint: 'a'.repeat(64),
+		},
 		createContext(['admin']),
 	)
 	expect(failed.failure).toMatchObject({

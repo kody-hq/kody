@@ -1,4 +1,8 @@
 import { withAccountWriteLease } from '#worker/account/deletion-state.ts'
+import { reviewTransferReleases } from '#worker/package-transfer/release-plan.ts'
+import { prepareTransferReleaseCutover } from '#worker/package-transfer/release-cutover.ts'
+import { createIsolatedArtifactRebuildRunner } from '#worker/repo/isolated-artifact-rebuild.ts'
+import type { PackageTransferDetails } from '#worker/package-transfer/review.ts'
 import {
 	createPackageJobCallerContext,
 	serializeCallerContext,
@@ -37,6 +41,21 @@ export function defaultOrgTransferEffects(input: {
 }): OrgTransferEffects {
 	const { env, baseUrl } = input
 	return {
+		prepareReleaseCutover: (cutover) =>
+			prepareTransferReleaseCutover({ env, ...cutover }),
+		...(createIsolatedArtifactRebuildRunner(env)
+			? {
+					reviewReleases: ({ details, ...review }) =>
+						reviewTransferReleases({
+							...review,
+							env,
+							baseUrl,
+							mappingsMoved:
+								(details as Partial<PackageTransferDetails>).credential_transfer
+									?.mappings_moved ?? [],
+						}),
+				}
+			: {}),
 		withWriteLease: (ownerId, write) =>
 			withAccountWriteLease({
 				db: env.APP_DB,
@@ -147,8 +166,12 @@ export function defaultOrgTransferEffects(input: {
 				planOrgAuditOutbox(writer, {
 					orgId: event.orgId,
 					action: event.action,
-					resourceType: event.credentialId ? 'credential' : 'org',
-					resourceId: event.credentialId ?? event.orgId,
+					resourceType: event.credentialId
+						? 'credential'
+						: event.packageId
+							? 'package'
+							: 'org',
+					resourceId: event.credentialId ?? event.packageId ?? event.orgId,
 					details: event.details,
 				}),
 			)
