@@ -458,14 +458,34 @@ test('dry runs report sanitized builder failures without hashing diagnostic text
 				failure: 'renamed_build_failed',
 				build_diagnostic: {
 					code: 'target_dependency_unavailable',
-					message:
+					message: expect.stringContaining(
 						'Dependency "@source/helper" could not be resolved in the target organization.',
+					),
 				},
 			},
 		}),
 	)
 
 	const sample = 'example-value-not-a-secret'
+	failBuild(
+		`Saved package "@source/helper" was not found in this org.; Saved package "@source/other" was not found in this org.; Invalid module syntax; api_key=${sample}`,
+	)
+	const mixed = await restage()
+	expect(mixed.summary.package_releases).toContainEqual(
+		expect.objectContaining({
+			id: pkgA,
+			staging: {
+				failure: 'renamed_build_failed',
+				build_diagnostic: {
+					code: 'target_dependency_unavailable',
+					message: expect.stringMatching(
+						/"@source\/helper", "@source\/other".*Invalid module syntax; api_key=\[redacted\]/,
+					),
+				},
+			},
+		}),
+	)
+
 	failBuild(`Invalid module syntax; api_key=${sample} ${'x'.repeat(1_100)}`)
 	const second = await restage()
 	const staging = second.summary.package_releases!.find(

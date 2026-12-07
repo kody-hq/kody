@@ -14,7 +14,10 @@ import {
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import { expect, test, vi } from 'vitest'
 import { saveSecret } from '#mcp/secrets/service.ts'
+import { createCredentialClientKodyTools } from '#mcp/credential-client-tools.ts'
+import { credentialClientToolNames } from '#mcp/execute-modules/credential-client-source.ts'
 import { createOrganization } from '#worker/orgs/create-organization.ts'
+import { loadPersonalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import { insertSavedPackage } from '#worker/package-registry/repo.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
@@ -267,6 +270,60 @@ test('concurrent openCredentialClient for N need keys does not scale mapping/use
 	expect(personalOrgLookups.length).toBeLessThanOrEqual(2)
 	expect(mcpLookups.length).toBeLessThan(needKeys.length)
 	expect(mcpLookups).toHaveLength(1)
+})
+
+test('credential open on a fallback execution context recovers an ended Worker read', async () => {
+	const { context } = await setup(['mail'])
+	const primaryRequest = context.callerContext.request!
+	const actor = primaryRequest.actor!
+	const fallbackRequest = deriveRequestContext({
+		user: { userId: actor.userId, username: 'bea' },
+		source: {
+			kind: 'execution-context-run',
+			ecid: 'secondary-context',
+			runId: 'fallback-run',
+		},
+		orgBinding: { org: primaryRequest.org, role: 'owner' },
+	})
+	const db = context.env.APP_DB
+	const prepare = db.prepare.bind(db)
+	const stopped = Promise.withResolvers<never>()
+	const fallbackStarted = Promise.withResolvers<void>()
+	let reachedPersonalRead = false
+	vi.spyOn(db, 'prepare').mockImplementation((sql) => {
+		const statement = prepare(sql)
+		if (isMcpServerSettingsListLookup(sql)) fallbackStarted.resolve()
+		if (!isPersonalOrgUserLookup(sql) || reachedPersonalRead) return statement
+		reachedPersonalRead = true
+		return {
+			...statement,
+			bind: (...args: Array<unknown>) => ({
+				...statement.bind(...args),
+				first: () => stopped.promise,
+			}),
+		}
+	})
+	const initial = expect(
+		loadPersonalOrgIdForPerson(db, actor.userId, primaryRequest),
+	).rejects.toThrow('request that has since ended')
+	const tools = createCredentialClientKodyTools({
+		env: context.env,
+		callerContext: { ...context.callerContext, request: fallbackRequest },
+		options: {
+			binding: 'run:fallback',
+			resolvePackageId: async () => context.packageId,
+		},
+	})
+	const opening = tools[credentialClientToolNames.open]!({ key: 'mail' })
+	await fallbackStarted.promise
+	stopped.reject(
+		new Error('This promise was created by a request that has since ended.'),
+	)
+	await initial
+	await expect(opening).resolves.toMatchObject({
+		ok: true,
+		value: { key: 'mail', name: 'mail-prod' },
+	})
 })
 
 test('openCredentialClient query counts stay flat when need key count grows (KODY-AZ)', async () => {

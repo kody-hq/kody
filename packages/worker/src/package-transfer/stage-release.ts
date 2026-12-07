@@ -57,23 +57,37 @@ export type TransferStageFailure = {
 }
 
 function renamedBuildFailure(error: unknown): TransferStageFailure {
-	const missingDependency =
-		/Saved package "(@[a-z0-9][a-z0-9._-]*\/[a-z0-9][a-z0-9._-]*)" was not found in this org\./iu.exec(
-			getErrorMessage(error),
-		)?.[1]
+	const report = getErrorMessage(error)
+	const missingDependencies = [
+		...new Set(
+			Array.from(
+				report.matchAll(
+					/Saved package "(@[a-z0-9][a-z0-9._-]*\/[a-z0-9][a-z0-9._-]*)" was not found in this org\./giu,
+				),
+				(match) => match[1]!,
+			),
+		),
+	].toSorted()
+	const missingSummary =
+		missingDependencies.length === 1
+			? `Dependency "${missingDependencies[0]}" could not be resolved in the target organization.`
+			: `Dependencies ${missingDependencies.map((name) => `"${name}"`).join(', ')} could not be resolved in the target organization.`
 	return {
 		failure: 'renamed_build_failed',
-		build_diagnostic: missingDependency
-			? {
-					code: 'target_dependency_unavailable',
-					message: `Dependency "${missingDependency}" could not be resolved in the target organization.`,
-				}
-			: {
-					code: 'artifact_build_error',
-					message:
-						summarizeInvocationError(error) ??
-						'The renamed package artifacts could not be built.',
-				},
+		build_diagnostic:
+			missingDependencies.length > 0
+				? {
+						code: 'target_dependency_unavailable',
+						message:
+							summarizeInvocationError(`${missingSummary} ${report}`) ??
+							missingSummary,
+					}
+				: {
+						code: 'artifact_build_error',
+						message:
+							summarizeInvocationError(error) ??
+							'The renamed package artifacts could not be built.',
+					},
 	}
 }
 
