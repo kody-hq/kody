@@ -2045,6 +2045,7 @@ export async function runRepoChecks(input: {
 	 * modules are checked. Platform codemods pass false to avoid a second walk.
 	 */
 	followCapabilityImports?: boolean
+	enforceAppCapabilities?: boolean
 }): Promise<RepoCheckRunResult> {
 	const manifestContent = await input.workspace.readFile(input.manifestPath)
 	if (manifestContent == null) {
@@ -2297,9 +2298,9 @@ export async function runRepoChecks(input: {
 		manifest,
 		sourceFiles,
 		importNodesCache: packageImportNodesCache,
-		...(input.followCapabilityImports === false
-			? { enforceAppCapabilities: false }
-			: {}),
+		enforceAppCapabilities:
+			input.followCapabilityImports !== false &&
+			input.enforceAppCapabilities !== false,
 		...(input.followCapabilityImports !== false &&
 		input.env &&
 		input.baseUrl &&

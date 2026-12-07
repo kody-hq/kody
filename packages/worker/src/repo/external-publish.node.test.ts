@@ -344,6 +344,30 @@ function publish(
 	})
 }
 
+test('platform external publishes can keep app capability gaps advisory', async () => {
+	setupPublish()
+	mockModule.runRepoChecks.mockImplementation(async (input) =>
+		input.enforceAppCapabilities === false
+			? passingChecks
+			: {
+					...passingChecks,
+					ok: false,
+					results: [
+						{
+							kind: 'capabilities',
+							ok: false,
+							message: 'Undeclared secretList call',
+						},
+					],
+				},
+	)
+
+	expect((await publish()).status).toBe('checks_failed')
+	expect((await publish({ enforceAppCapabilities: false })).status).toBe(
+		'published',
+	)
+})
+
 test('publishes an external fast-forward ref after checks pass', async () => {
 	setupPublish({ external_check_until: '2026-05-04T04:00:00.000Z' })
 	mockModule.runRepoChecks.mockResolvedValue(passingChecks)
