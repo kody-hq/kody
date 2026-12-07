@@ -567,7 +567,12 @@ function buildOperation(
 			},
 			...documentedErrorResponses(),
 		},
-		security: [{ apiToken: [] }],
+		// The CI OIDC exchange is authenticated by the JWT in its body.
+		security:
+			operation.kind === 'native' &&
+			operation.operationId === 'oidcTokenExchange'
+				? []
+				: [{ apiToken: [] }],
 		'x-kody-permission': resolved.permission,
 		'x-kody-read-only': resolved.readOnly,
 		...(resolved.featureFlag

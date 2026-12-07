@@ -483,6 +483,22 @@ export const accountUserDataTargets: ReadonlyArray<UserScopedDataTarget> = [
 		setColumn: 'revoked_by_user_id',
 		value: 'deleted-user',
 	},
+	// Who added a CI issuer or trust rule is attribution only; the rows belong
+	// to the org (issuers) or go with the profile (trust rules).
+	{
+		kind: 'replace_user_column',
+		table: 'oidc_issuers',
+		matchColumn: 'created_by_user_id',
+		setColumn: 'created_by_user_id',
+		value: 'deleted-user',
+	},
+	{
+		kind: 'replace_user_column',
+		table: 'profile_oidc_trust_rules',
+		matchColumn: 'created_by_user_id',
+		setColumn: 'created_by_user_id',
+		value: 'deleted-user',
+	},
 	{
 		kind: 'user_columns',
 		table: 'execution_context_org_attachments',

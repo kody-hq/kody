@@ -8,6 +8,7 @@ import type { FeatureFlagKey } from '#universal/feature-flags/registry.ts'
  * accepts any registry key; `--remote` does not.
  */
 export const previewSeedFlagAllowlist = [
+	'ci-oidc-exchange',
 	'demo-indicator',
 	'execution-contexts',
 	'files-workspace',

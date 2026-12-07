@@ -120,6 +120,8 @@ exports[`contextRuns allow list snapshot 1`] = `
   "pagePatch",
   "profileGet",
   "profileList",
+  "profileOidcIssuerList",
+  "profileOidcTrustRuleList",
   "repoApplyPatch",
   "repoCommit",
   "repoCreate",

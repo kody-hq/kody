@@ -44014,7 +44014,7 @@ export const capabilityManifest = {
 							"guide": {
 								"type": "string",
 								"minLength": 1,
-								"description": "Which guide to load (id or page slug, same as `guide:{id}` on search). `what_is_kody`: Start here. Connect your AI agent over MCP to share memory, credentials, and packages across agents. Find, run, publish, share, or automate reusable work. `search_and_execute`: Find tools, packages, guides, and memory with search. Read an exact schema or guide section, then run one-off code with the local CLI or choose Open API. `how_kody_works`: Turn a one-off GitHub query into a package export any agent can call, then schedule a digest that sends email only when new releases or repos appear. `kody_factory`: Map Kody's discovery, credentials, integrations, packages, storage, schedules, hosted surfaces, memories, and the limits of hosted execution. `connect_your_agent`: Set up the Kody MCP server in Cursor, ChatGPT, Claude, Codex, and other agents. Authorize OAuth, make one useful thing, then reuse it from a second agent. `muse_chat`: Connect Meta Muse chat to Kody over MCP with a custom connector and a pre-registered OAuth client. Covers the exact redirect URIs, the search-only proof step, and the failures to check before diagnosing scope or grants. `onboarding`: First run after connecting Kody. Find existing skills, memories, instructions, and routines worth moving. Help the user finish one useful task before connecting a second agent. `quick_example`: Test one useful call against your account, save the working code as a package you own, and find it again from another agent. `portability`: Second-agent proof after a first win. Find what the account already has, reuse it once, and stop. Retrieved as guide:portability from Step 3. `first_win`: Optional email and memory onboarding. Send to the verified account address, wait for the person to reply, read the stored message, and save useful facts as shared memories. `memory`: What a Kody memory is (personal-only), why it follows the person instead of one host's chat or a team org, how memories surface automatically on search and execute, the verify-first rule for writes, and what does not belong in memory (package state, config, credentials, shared org knowledge). Load this when someone asks what their agents remember about them or how memory travels between agents. `agent_guidance`: Choose where agent guidance lives: export JSDoc, package README or AGENTS.md, shared memory, or MCP server instructions. Check before writing memory or changing the MCP overlay. `credentials`: What a Kody credential is and every kind it comes in (Key, OAuth, MCP server, URL, login, signing), how scoped `credential(key)` clients place a value at the network boundary, how packages declare needs in `kody.credentials` (including publisher and executor credential needs that app visitors fill with `credential.visitor(key)`), how callers pick between credential IDs with call maps, the `credential_ambiguous` / `credential_unbound` errors, and webhook verification. Load this when someone asks how credentials work, which kind to use, or why a credential did not resolve. `secrets`: How agents use stored API keys, tokens, and private keys through declared needs and `credential(key)`: what the API returns, what echo redaction masks, and how host approval, package approval, and expiry work. The Credentials guide covers all credential kinds. `secret_providers`: Use credentials from an external vault through credential(key) without the agent ever reading them. `packages_integrations_mcp`: Packages are saved behavior. Integrations are account-owned logins. MCP servers are how agents connect. Use this when those three look interchangeable. `organizations`: Personal vs team orgs, Owner/Admin/Member/Billing roles, invite links, who automation runs as, the org-wide execute pool, connecting one client to several orgs, free-org limits, paid seats, and checkout links an agent hands a person to upgrade to Pro (billingCheckoutLink). `text_your_agent`: How to let a spouse or friend talk to *your agent* over a familiar chat surface (iMessage worked example). Surface vs brain vs home: the agent holds the conversation; Kody is the home it reaches into for memory, secrets, packages, and jobs. Covers OpenClaw/Bezalel/Grok Bot patterns and a simpler SMS path with Twilio. `openmuse`: How and why to use OpenMuse, CopilotKit's open-source, self-hostable personal agent, alongside Kody. OpenMuse is the personal-agent app (phone and web chat, an agent computer, goals, reviewed actions); Kody is the home that agent shares with your other agents (memory, credentials it never reads, packages, jobs, webhooks, inbox). Covers what each is good at, what to put where, and how to connect OpenMuse's agent harness to Kody over MCP. `triggers`: How work runs when nobody is in the chat. Package-owned jobs for recurring schedules, workflows for deferred or long one-shot runs, inbound webhooks for provider events, subscriptions for events inside Kody, and the inbox: which to pick, how each is declared, and how to test one safely before enabling it. Load this when someone asks how to run something later, on a schedule, or when a provider knocks. `platform_efficiency`: How unique Dynamic Worker days work across execute, jobs, package exports, and other surfaces, and how the acting user plus a stable module graph reuse one isolate per UTC day. `local_execute`: Prefer @kodycodes/cli execute --local when Node ≥22.19 and the CLI are available. Orthogonal to Open API: use this guide for CLI setup and --local usage; see guide:open_api for HTTPS / MCP api fallback. `execution_contexts`: Run execute, jobs, webhooks, or package builds on your laptop or server. Set up a machine, choose cloud fallback, check execute time limits, and share a runner or grant access to named host commands. `profiles`: Give an agent or bot its own scoped identity in an org, with a snapshot of your access, an expiry that only shortens, and sub-profiles for the agents it starts. `agent_apps`: How an agent finds, calls, and opens the package apps its person can run. List them with appList, call one with appFetch or kody app fetch, and open one in the agent's own browser with appOpenLink or kody app open-link. Covers acting as the person with an optional profile label, consent links, profiles, and using hosted URLs as app addresses. `auth_setup_git`: Server contract for `kody auth setup-git`: user-owned CLI tokens, `?org=`, and persistent HTTPS git auth with a long-lived `kody_at_…` on `https://kody.codes/@owner/name.git` (clone, fetch, and push). `open_api`: Call Kody over HTTPS at api.kody.codes. MCP api runs one operation (operationId + params), including tokenCreate / tokenList / tokenRevoke. Available to every signed-in account. `api_tokens`: List, inspect, rotate, and revoke your Kody API tokens (kody_at_ API keys) with tokenList / tokenGet / tokenRotate / tokenRevoke. These are Open API operations, reachable from the MCP api tool, HTTPS, or `kody api`, not from execute. `api_versioning`: How Kody versions the HTTP Open API under /v1, signals deprecations, and migrates without breaking people and their packages. `flake_hunter`: Homepage cron example: a package-owned daily job that scans CI for flaky end-to-end runs, stays quiet on a clean day, and only acts when a flake signal is present. Load this when someone asks how Flake Hunter works or how to hang a schedule on a package they own. `sentry_issues`: Homepage webhook example: a package-owned inbound URL that accepts a Sentry issue POST, verifies HMAC on the platform, and starts triage without a model in the request path. Load this when someone asks how Sentry Issues works or how to hang a vendor webhook on a package they own. `agent_inbox`: Homepage email example: every account has a platform inbox, inbound mail emits email.message.received, and a package can wake work from a plus-tag without a model reading the mailbox. Load this when someone asks how Agent inbox works or how to treat email as a trigger. `purchase_thanks`: Homepage event example: a verified purchase becomes a fact your factory already knows, and a package drafts a thank-you without anyone typing. Load this when someone asks how Purchase thanks works or how to react to an event Kody (or a package you own) already emitted. `package_lifecycle`: Choose between invoking existing behavior, temporary execute exploration, forking a close public package, deferred workflows, and creating a durable repo-backed package; session/tool-only lane validates with `repoRunChecks`, git lane with local checks plus `packagePublishExternalPush`; when the host can run the CLI use `kody dev` / mocks / `--local` before publish. `package_authoring`: START HERE when creating or materially changing a Kody package: shape, required README.md and AGENTS.md, README Intent, per-export JSDoc, runtime input checking, public-visibility hygiene, and secret-using approvals. `package_export_jsdoc`: Per-export JSDoc rules for Kody packages: what search's Exports Purpose column reads, the required what/when line, @param, @returns, and an importing @example, and where JSDoc must sit for types files and re-exports. `package_sharing`: Give a person or team Read, Use, Contribute, or Manage on one package with a grant, invite someone who is not in your organization yet, share private source with one person (Read, then they fork it), and know what each side can run, read, and pay for. Also covers unmappable credentials: share-time warnings, the owner-only change lock, and the per-grant \"allow changes despite unmappable credentials\" option. `shared_packages`: Build one package that many callers import, each with its own account of the same provider. Declare the need once, let each caller map it on its own package, pick per run, open several accounts with multiple, or pass a client in. `package_skills`: Put skills/<name>/SKILL.md in a package, publish, and expose them over MCP to hosts that support Skills-over-MCP. `making_great_apps`: Start every package app from a recommended starter so it ships with light and dark themes, a mobile layout, accessible components, loading and error states, and sign-in and storage already wired up. Ask who the app is for, fork a starter, fill in content and logic, then run `kody app check`. `package_apps`: Give a package a hosted Worker app on `*.kody.run`. Covers the fetch-handler contract, mount-stripped URLs, `packageContext` / `kody:runtime`, the platform-built browser client (`kody.app.client`) and static assets directory (`kody.app.assets`), session handoff, optional CLI local testing with `kody dev` when available, MCP-only validate via `repoRunChecks`, smoke tests with appFetch, a Remix recipe (Example A), the same-origin proxy, lean forks, compiled clients, and listing verification. `package_app_custom_domains`: Serve an app on a domain you own. Covers which hostnames are allowed, the exact DNS records (DNS only, proxy off), how Kody checks status and emails you, and what pending, active, and needs attention mean. `package_subscriptions`: Use package.json#kody.subscriptions for package-owned event handlers; discover subscribers with packageSubscriptionsList; smoke-test one handler from interactive MCP with packageSubscriptionDispatch; follow metadata-first email, run.error.recorded activity notifiers, integration.auth.failed / integration.auth.succeeded reconnect notifiers, mcp.server.disconnected / mcp.server.reconnected connection episodes, follow.published / follow.pushed follow notifiers, community.fork.upstream_updated fork notifiers, resource change events (credentials, packages, jobs, triggers, membership, memories), and repo / package lifecycle topics. `mcp_events`: Opt a package topic into MCP Events so ChatGPT (and other webhook-capable MCP clients) can subscribe. Delivery reuses the same package event bus as kody.subscriptions. Behind the mcp-events-extension flag. `wake_your_agent`: Recipe for waking a connected agent when something happens in Kody (a failed run, a package event, inbound mail). Lead with MCP Events when the MCP client supports the events extension (behind the mcp-events-extension flag; ChatGPT today). Otherwise use a package subscription or job that POSTs to the agent's webhook URL, or the email-wake pattern. Pick by what the client supports. `heavy_work_offload`: When package checks or publish rebuilds exceed isolate memory or CPU - usually a large npm graph such as PDF.js - keep the Kody package as a thin orchestrator and run the heavy work in a process the owner operates (Cloudflare Container, Fly machine, or similar). Do not provision paid infra without asking. `publish_large_packages`: When a cloud build hits the worker's memory, CPU, or payload limits, build the package on your own machine (`kody package publish --build local`) or on an execution context you operate (`--build context`). Local builds push HEAD first. Context builds use the pushed commit. Kody checks the upload, links its `kody:@` imports, and writes the registry. `integration_bootstrap`: START HERE when a third-party integration must work before saving a dependent package or package app: inspect integration/secret state, stop for setup, run an authenticated smoke test, then communitySearch before building from scratch. `oauth`: START HERE for third-party OAuth: hosted /connect/oauth, the exact redirect URI (https://kody.codes/connect/oauth), required query params, PKCE vs confidential, the post-connect copyable agent prompt, and how it differs from MCP OAuth. `google_oauth`: Interactive transcript of a coding agent walking a naive user through Google OAuth for Gmail inbox reading: official guides first, one console step at a time, prefilled /connect/oauth, refuse secrets in chat, then a Gmail profile smoke test. `secret_backed_integration`: Default non-OAuth recipe for secret-backed integrations: research auth, collect secrets through /connect/secret-set, run a smoke test, build the downstream package, then surface package secret approval links (prefer bulk) before calling the work complete. `connect_secret`: Send the user a prefilled /connect/secret-set link when they must type a secret value such as an API key, PAT, or token into Kody themselves. Covers the link URL shape and its parameters (name, description, allowed hosts, expiry as expiresAt, scope), approval policy, and post-hoc package approval URLs including bulk approve. `openapi_integrations`: Prefer a close community helpers package, then fork `@kody/openapi` to bind and call selected operations. `local_mcp_tunnels`: Run an MCP server beside a vault, CLI, or home device, publish it with Cloudflare Tunnel and Access, and connect its HTTPS URL to Kody. `locked_mcp_server`: Restrict a connected MCP server to specific packages and wrap the tools you need in a thin published export. `locked_gmail_drafts`: Google has gmail.send but no drafts-only scope. gmail.compose can manage drafts and send. Publish a drafts-only package, lock it, then resourceLock the connection so execute cannot use the token. `provider_discord`: Verified walkthrough for connecting Discord to Kody: the OAuth user-token lane for identity and server membership, the bot-token lane required for reading or posting in servers, 7-day rotating tokens, prefilled connect links, and users/@me smoke tests for both lanes. `provider_dropbox`: Walkthrough for connecting Dropbox to Kody with your own Dropbox app: app console setup, the PKCE connect link with offline refresh tokens, the three Dropbox API hosts (api, content, notify), and a smoke test through a Community helper. `provider_figma`: Verified walkthrough for connecting Figma to Kody (BYO OAuth or personal/plan access token), then using @kody/figma over Figma REST, not Figma's remote MCP. `provider_github`: Verified walkthrough for connecting GitHub to Kody: fine-grained personal access tokens, bring-your-own OAuth Apps, scope choices, prefilled connect links, and copy-paste smoke tests. `provider_google`: Verified walkthrough for connecting Google to Kody: bring-your-own OAuth client, Google Auth Platform console steps, the Testing-status 7-day refresh-token trap, and a Calendar or Gmail smoke test. `provider_notion`: Verified walkthrough for connecting Notion to Kody: the personal internal connection token lane (fastest), the public connection OAuth lane, the page-picker access model (Notion has no OAuth scopes), prefilled connect links, and a users/me smoke test for both lanes. `provider_origin`: Verified walkthrough for connecting Cursor Origin to Kody: Origin Apps with Ed25519 signing keys, installation access tokens, the community helpers package, and a rate-limit smoke test. Cloud Agents API keys are not Origin credentials. `provider_salesforce`: Verified connect walkthrough for Salesforce: bring-your-own Connected App or External Client App, the exact /connect/oauth callback, production vs sandbox login hosts, scopes, prefilled connect links, and a smoke test. `provider_slack`: Verified walkthrough for connecting Slack to Kody with a user-token Slack app, then calling it from `@kody/slack`. `provider_spotify`: Verified walkthrough for connecting Spotify to Kody: dashboard app creation, the Development Mode Premium requirement and endpoint limits in force since February 2026, the PKCE public-client connect link, listening and playback scopes, and a profile smoke test. `limited_browser_sign_in`: Sign in to a Kody package app from a browser that cannot run Kody's page JavaScript (e-readers, older Chromium, JavaScript off) with your email and password, or with Sign in with another device (short code plus QR code). `cant_open_or_get_mail`: Unblock NextDNS and similar DNS filters for kody.codes, and recover missing signup or verification mail when a provider is blocking our domain. `platform_friction`: Use for meaningful Kody friction, bugs, poor experiences, or suggestions: show the exact proposal and account-identity notification disclosure before asking for explicit approval, and write one actionable issue per submission (repro steps, expected vs actual, impact)."
+								"description": "Which guide to load (id or page slug, same as `guide:{id}` on search). `what_is_kody`: Start here. Connect your AI agent over MCP to share memory, credentials, and packages across agents. Find, run, publish, share, or automate reusable work. `search_and_execute`: Find tools, packages, guides, and memory with search. Read an exact schema or guide section, then run one-off code with the local CLI or choose Open API. `how_kody_works`: Turn a one-off GitHub query into a package export any agent can call, then schedule a digest that sends email only when new releases or repos appear. `kody_factory`: Map Kody's discovery, credentials, integrations, packages, storage, schedules, hosted surfaces, memories, and the limits of hosted execution. `connect_your_agent`: Set up the Kody MCP server in Cursor, ChatGPT, Claude, Codex, and other agents. Authorize OAuth, make one useful thing, then reuse it from a second agent. `muse_chat`: Connect Meta Muse chat to Kody over MCP with a custom connector and a pre-registered OAuth client. Covers the exact redirect URIs, the search-only proof step, and the failures to check before diagnosing scope or grants. `onboarding`: First run after connecting Kody. Find existing skills, memories, instructions, and routines worth moving. Help the user finish one useful task before connecting a second agent. `quick_example`: Test one useful call against your account, save the working code as a package you own, and find it again from another agent. `portability`: Second-agent proof after a first win. Find what the account already has, reuse it once, and stop. Retrieved as guide:portability from Step 3. `first_win`: Optional email and memory onboarding. Send to the verified account address, wait for the person to reply, read the stored message, and save useful facts as shared memories. `memory`: What a Kody memory is (personal-only), why it follows the person instead of one host's chat or a team org, how memories surface automatically on search and execute, the verify-first rule for writes, and what does not belong in memory (package state, config, credentials, shared org knowledge). Load this when someone asks what their agents remember about them or how memory travels between agents. `agent_guidance`: Choose where agent guidance lives: export JSDoc, package README or AGENTS.md, shared memory, or MCP server instructions. Check before writing memory or changing the MCP overlay. `credentials`: What a Kody credential is and every kind it comes in (Key, OAuth, MCP server, URL, login, signing), how scoped `credential(key)` clients place a value at the network boundary, how packages declare needs in `kody.credentials` (including publisher and executor credential needs that app visitors fill with `credential.visitor(key)`), how callers pick between credential IDs with call maps, the `credential_ambiguous` / `credential_unbound` errors, and webhook verification. Load this when someone asks how credentials work, which kind to use, or why a credential did not resolve. `secrets`: How agents use stored API keys, tokens, and private keys through declared needs and `credential(key)`: what the API returns, what echo redaction masks, and how host approval, package approval, and expiry work. The Credentials guide covers all credential kinds. `secret_providers`: Use credentials from an external vault through credential(key) without the agent ever reading them. `packages_integrations_mcp`: Packages are saved behavior. Integrations are account-owned logins. MCP servers are how agents connect. Use this when those three look interchangeable. `organizations`: Personal vs team orgs, Owner/Admin/Member/Billing roles, invite links, who automation runs as, the org-wide execute pool, connecting one client to several orgs, free-org limits, paid seats, and checkout links an agent hands a person to upgrade to Pro (billingCheckoutLink). `text_your_agent`: How to let a spouse or friend talk to *your agent* over a familiar chat surface (iMessage worked example). Surface vs brain vs home: the agent holds the conversation; Kody is the home it reaches into for memory, secrets, packages, and jobs. Covers OpenClaw/Bezalel/Grok Bot patterns and a simpler SMS path with Twilio. `openmuse`: How and why to use OpenMuse, CopilotKit's open-source, self-hostable personal agent, alongside Kody. OpenMuse is the personal-agent app (phone and web chat, an agent computer, goals, reviewed actions); Kody is the home that agent shares with your other agents (memory, credentials it never reads, packages, jobs, webhooks, inbox). Covers what each is good at, what to put where, and how to connect OpenMuse's agent harness to Kody over MCP. `triggers`: How work runs when nobody is in the chat. Package-owned jobs for recurring schedules, workflows for deferred or long one-shot runs, inbound webhooks for provider events, subscriptions for events inside Kody, and the inbox: which to pick, how each is declared, and how to test one safely before enabling it. Load this when someone asks how to run something later, on a schedule, or when a provider knocks. `platform_efficiency`: How unique Dynamic Worker days work across execute, jobs, package exports, and other surfaces, and how the acting user plus a stable module graph reuse one isolate per UTC day. `local_execute`: Prefer @kodycodes/cli execute --local when Node ≥22.19 and the CLI are available. Orthogonal to Open API: use this guide for CLI setup and --local usage; see guide:open_api for HTTPS / MCP api fallback. `execution_contexts`: Run execute, jobs, webhooks, or package builds on your laptop or server. Set up a machine, choose cloud fallback, check execute time limits, and share a runner or grant access to named host commands. `profiles`: Give an agent or bot its own scoped identity in an org, with a snapshot of your access, an expiry that only shortens, and sub-profiles for the agents it starts. `ci_oidc`: Let a CI job act as one of your profiles without storing a Kody token. The job trades its short-lived OIDC token for a short-lived profile token. `agent_apps`: How an agent finds, calls, and opens the package apps its person can run. List them with appList, call one with appFetch or kody app fetch, and open one in the agent's own browser with appOpenLink or kody app open-link. Covers acting as the person with an optional profile label, consent links, profiles, and using hosted URLs as app addresses. `auth_setup_git`: Server contract for `kody auth setup-git`: user-owned CLI tokens, `?org=`, and persistent HTTPS git auth with a long-lived `kody_at_…` on `https://kody.codes/@owner/name.git` (clone, fetch, and push). `open_api`: Call Kody over HTTPS at api.kody.codes. MCP api runs one operation (operationId + params), including tokenCreate / tokenList / tokenRevoke. Available to every signed-in account. `api_tokens`: List, inspect, rotate, and revoke your Kody API tokens (kody_at_ API keys) with tokenList / tokenGet / tokenRotate / tokenRevoke. These are Open API operations, reachable from the MCP api tool, HTTPS, or `kody api`, not from execute. `api_versioning`: How Kody versions the HTTP Open API under /v1, signals deprecations, and migrates without breaking people and their packages. `flake_hunter`: Homepage cron example: a package-owned daily job that scans CI for flaky end-to-end runs, stays quiet on a clean day, and only acts when a flake signal is present. Load this when someone asks how Flake Hunter works or how to hang a schedule on a package they own. `sentry_issues`: Homepage webhook example: a package-owned inbound URL that accepts a Sentry issue POST, verifies HMAC on the platform, and starts triage without a model in the request path. Load this when someone asks how Sentry Issues works or how to hang a vendor webhook on a package they own. `agent_inbox`: Homepage email example: every account has a platform inbox, inbound mail emits email.message.received, and a package can wake work from a plus-tag without a model reading the mailbox. Load this when someone asks how Agent inbox works or how to treat email as a trigger. `purchase_thanks`: Homepage event example: a verified purchase becomes a fact your factory already knows, and a package drafts a thank-you without anyone typing. Load this when someone asks how Purchase thanks works or how to react to an event Kody (or a package you own) already emitted. `package_lifecycle`: Choose between invoking existing behavior, temporary execute exploration, forking a close public package, deferred workflows, and creating a durable repo-backed package; session/tool-only lane validates with `repoRunChecks`, git lane with local checks plus `packagePublishExternalPush`; when the host can run the CLI use `kody dev` / mocks / `--local` before publish. `package_authoring`: START HERE when creating or materially changing a Kody package: shape, required README.md and AGENTS.md, README Intent, per-export JSDoc, runtime input checking, public-visibility hygiene, and secret-using approvals. `package_export_jsdoc`: Per-export JSDoc rules for Kody packages: what search's Exports Purpose column reads, the required what/when line, @param, @returns, and an importing @example, and where JSDoc must sit for types files and re-exports. `package_sharing`: Give a person or team Read, Use, Contribute, or Manage on one package with a grant, invite someone who is not in your organization yet, share private source with one person (Read, then they fork it), and know what each side can run, read, and pay for. Also covers unmappable credentials: share-time warnings, the owner-only change lock, and the per-grant \"allow changes despite unmappable credentials\" option. `shared_packages`: Build one package that many callers import, each with its own account of the same provider. Declare the need once, let each caller map it on its own package, pick per run, open several accounts with multiple, or pass a client in. `package_skills`: Put skills/<name>/SKILL.md in a package, publish, and expose them over MCP to hosts that support Skills-over-MCP. `making_great_apps`: Start every package app from a recommended starter so it ships with light and dark themes, a mobile layout, accessible components, loading and error states, and sign-in and storage already wired up. Ask who the app is for, fork a starter, fill in content and logic, then run `kody app check`. `package_apps`: Give a package a hosted Worker app on `*.kody.run`. Covers the fetch-handler contract, mount-stripped URLs, `packageContext` / `kody:runtime`, the platform-built browser client (`kody.app.client`) and static assets directory (`kody.app.assets`), session handoff, optional CLI local testing with `kody dev` when available, MCP-only validate via `repoRunChecks`, smoke tests with appFetch, a Remix recipe (Example A), the same-origin proxy, lean forks, compiled clients, and listing verification. `package_app_custom_domains`: Serve an app on a domain you own. Covers which hostnames are allowed, the exact DNS records (DNS only, proxy off), how Kody checks status and emails you, and what pending, active, and needs attention mean. `package_subscriptions`: Use package.json#kody.subscriptions for package-owned event handlers; discover subscribers with packageSubscriptionsList; smoke-test one handler from interactive MCP with packageSubscriptionDispatch; follow metadata-first email, run.error.recorded activity notifiers, integration.auth.failed / integration.auth.succeeded reconnect notifiers, mcp.server.disconnected / mcp.server.reconnected connection episodes, follow.published / follow.pushed follow notifiers, community.fork.upstream_updated fork notifiers, resource change events (credentials, packages, jobs, triggers, membership, memories), and repo / package lifecycle topics. `mcp_events`: Opt a package topic into MCP Events so ChatGPT (and other webhook-capable MCP clients) can subscribe. Delivery reuses the same package event bus as kody.subscriptions. Behind the mcp-events-extension flag. `wake_your_agent`: Recipe for waking a connected agent when something happens in Kody (a failed run, a package event, inbound mail). Lead with MCP Events when the MCP client supports the events extension (behind the mcp-events-extension flag; ChatGPT today). Otherwise use a package subscription or job that POSTs to the agent's webhook URL, or the email-wake pattern. Pick by what the client supports. `heavy_work_offload`: When package checks or publish rebuilds exceed isolate memory or CPU - usually a large npm graph such as PDF.js - keep the Kody package as a thin orchestrator and run the heavy work in a process the owner operates (Cloudflare Container, Fly machine, or similar). Do not provision paid infra without asking. `publish_large_packages`: When a cloud build hits the worker's memory, CPU, or payload limits, build the package on your own machine (`kody package publish --build local`) or on an execution context you operate (`--build context`). Local builds push HEAD first. Context builds use the pushed commit. Kody checks the upload, links its `kody:@` imports, and writes the registry. `integration_bootstrap`: START HERE when a third-party integration must work before saving a dependent package or package app: inspect integration/secret state, stop for setup, run an authenticated smoke test, then communitySearch before building from scratch. `oauth`: START HERE for third-party OAuth: hosted /connect/oauth, the exact redirect URI (https://kody.codes/connect/oauth), required query params, PKCE vs confidential, the post-connect copyable agent prompt, and how it differs from MCP OAuth. `google_oauth`: Interactive transcript of a coding agent walking a naive user through Google OAuth for Gmail inbox reading: official guides first, one console step at a time, prefilled /connect/oauth, refuse secrets in chat, then a Gmail profile smoke test. `secret_backed_integration`: Default non-OAuth recipe for secret-backed integrations: research auth, collect secrets through /connect/secret-set, run a smoke test, build the downstream package, then surface package secret approval links (prefer bulk) before calling the work complete. `connect_secret`: Send the user a prefilled /connect/secret-set link when they must type a secret value such as an API key, PAT, or token into Kody themselves. Covers the link URL shape and its parameters (name, description, allowed hosts, expiry as expiresAt, scope), approval policy, and post-hoc package approval URLs including bulk approve. `openapi_integrations`: Prefer a close community helpers package, then fork `@kody/openapi` to bind and call selected operations. `local_mcp_tunnels`: Run an MCP server beside a vault, CLI, or home device, publish it with Cloudflare Tunnel and Access, and connect its HTTPS URL to Kody. `locked_mcp_server`: Restrict a connected MCP server to specific packages and wrap the tools you need in a thin published export. `locked_gmail_drafts`: Google has gmail.send but no drafts-only scope. gmail.compose can manage drafts and send. Publish a drafts-only package, lock it, then resourceLock the connection so execute cannot use the token. `provider_discord`: Verified walkthrough for connecting Discord to Kody: the OAuth user-token lane for identity and server membership, the bot-token lane required for reading or posting in servers, 7-day rotating tokens, prefilled connect links, and users/@me smoke tests for both lanes. `provider_dropbox`: Walkthrough for connecting Dropbox to Kody with your own Dropbox app: app console setup, the PKCE connect link with offline refresh tokens, the three Dropbox API hosts (api, content, notify), and a smoke test through a Community helper. `provider_figma`: Verified walkthrough for connecting Figma to Kody (BYO OAuth or personal/plan access token), then using @kody/figma over Figma REST, not Figma's remote MCP. `provider_github`: Verified walkthrough for connecting GitHub to Kody: fine-grained personal access tokens, bring-your-own OAuth Apps, scope choices, prefilled connect links, and copy-paste smoke tests. `provider_google`: Verified walkthrough for connecting Google to Kody: bring-your-own OAuth client, Google Auth Platform console steps, the Testing-status 7-day refresh-token trap, and a Calendar or Gmail smoke test. `provider_notion`: Verified walkthrough for connecting Notion to Kody: the personal internal connection token lane (fastest), the public connection OAuth lane, the page-picker access model (Notion has no OAuth scopes), prefilled connect links, and a users/me smoke test for both lanes. `provider_origin`: Verified walkthrough for connecting Cursor Origin to Kody: Origin Apps with Ed25519 signing keys, installation access tokens, the community helpers package, and a rate-limit smoke test. Cloud Agents API keys are not Origin credentials. `provider_salesforce`: Verified connect walkthrough for Salesforce: bring-your-own Connected App or External Client App, the exact /connect/oauth callback, production vs sandbox login hosts, scopes, prefilled connect links, and a smoke test. `provider_slack`: Verified walkthrough for connecting Slack to Kody with a user-token Slack app, then calling it from `@kody/slack`. `provider_spotify`: Verified walkthrough for connecting Spotify to Kody: dashboard app creation, the Development Mode Premium requirement and endpoint limits in force since February 2026, the PKCE public-client connect link, listening and playback scopes, and a profile smoke test. `limited_browser_sign_in`: Sign in to a Kody package app from a browser that cannot run Kody's page JavaScript (e-readers, older Chromium, JavaScript off) with your email and password, or with Sign in with another device (short code plus QR code). `cant_open_or_get_mail`: Unblock NextDNS and similar DNS filters for kody.codes, and recover missing signup or verification mail when a provider is blocking our domain. `platform_friction`: Use for meaningful Kody friction, bugs, poor experiences, or suggestions: show the exact proposal and account-identity notification disclosure before asking for explicit approval, and write one actionable issue per submission (repro steps, expected vs actual, impact)."
 							},
 							"section": {
 								"description": "Optional heading title or slug, or a line anchor (`L165`, `L165-L180`). Oversized guides return a table of contents until a heading is requested. A missing heading or line fails instead of returning the whole guide.",
@@ -44156,7 +44156,7 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type CodingGuideGetInput = {\n\t/** Which guide to load (id or page slug, same as `guide:{id}` on search). `what_is_kody`: Start here. Connect your AI agent over MCP to share memory, credentials, and packages across agents. Find, run, publish, share, or automate reusable work. `search_and_execute`: Find tools, packages, guides, and memory with search. Read an exact schema or guide section, then run one-off code with the local CLI or choose Open API. `how_kody_works`: Turn a one-off GitHub query into a package export any agent can call, then schedule a digest that sends email only when new releases or repos appear. `kody_factory`: Map Kody's discovery, credentials, integrations, packages, storage, schedules, hosted surfaces, memories, and the limits of hosted execution. `connect_your_agent`: Set up the Kody MCP server in Cursor, ChatGPT, Claude, Codex, and other agents. Authorize OAuth, make one useful thing, then reuse it from a second agent. `muse_chat`: Connect Meta Muse chat to Kody over MCP with a custom connector and a pre-registered OAuth client. Covers the exact redirect URIs, the search-only proof step, and the failures to check before diagnosing scope or grants. `onboarding`: First run after connecting Kody. Find existing skills, memories, instructions, and routines worth moving. Help the user finish one useful task before connecting a second agent. `quick_example`: Test one useful call against your account, save the working code as a package you own, and find it again from another agent. `portability`: Second-agent proof after a first win. Find what the account already has, reuse it once, and stop. Retrieved as guide:portability from Step 3. `first_win`: Optional email and memory onboarding. Send to the verified account address, wait for the person to reply, read the stored message, and save useful facts as shared memories. `memory`: What a Kody memory is (personal-only), why it follows the person instead of one host's chat or a team org, how memories surface automatically on search and execute, the verify-first rule for writes, and what does not belong in memory (package state, config, credentials, shared org knowledge). Load this when someone asks what their agents remember about them or how memory travels between agents. `agent_guidance`: Choose where agent guidance lives: export JSDoc, package README or AGENTS.md, shared memory, or MCP server instructions. Check before writing memory or changing the MCP overlay. `credentials`: What a Kody credential is and every kind it comes in (Key, OAuth, MCP server, URL, login, signing), how scoped `credential(key)` clients place a value at the network boundary, how packages declare needs in `kody.credentials` (including publisher and executor credential needs that app visitors fill with `credential.visitor(key)`), how callers pick between credential IDs with call maps, the `credential_ambiguous` / `credential_unbound` errors, and webhook verification. Load this when someone asks how credentials work, which kind to use, or why a credential did not resolve. `secrets`: How agents use stored API keys, tokens, and private keys through declared needs and `credential(key)`: what the API returns, what echo redaction masks, and how host approval, package approval, and expiry work. The Credentials guide covers all credential kinds. `secret_providers`: Use credentials from an external vault through credential(key) without the agent ever reading them. `packages_integrations_mcp`: Packages are saved behavior. Integrations are account-owned logins. MCP servers are how agents connect. Use this when those three look interchangeable. `organizations`: Personal vs team orgs, Owner/Admin/Member/Billing roles, invite links, who automation runs as, the org-wide execute pool, connecting one client to several orgs, free-org limits, paid seats, and checkout links an agent hands a person to upgrade to Pro (billingCheckoutLink). `text_your_agent`: How to let a spouse or friend talk to *your agent* over a familiar chat surface (iMessage worked example). Surface vs brain vs home: the agent holds the conversation; Kody is the home it reaches into for memory, secrets, packages, and jobs. Covers OpenClaw/Bezalel/Grok Bot patterns and a simpler SMS path with Twilio. `openmuse`: How and why to use OpenMuse, CopilotKit's open-source, self-hostable personal agent, alongside Kody. OpenMuse is the personal-agent app (phone and web chat, an agent computer, goals, reviewed actions); Kody is the home that agent shares with your other agents (memory, credentials it never reads, packages, jobs, webhooks, inbox). Covers what each is good at, what to put where, and how to connect OpenMuse's agent harness to Kody over MCP. `triggers`: How work runs when nobody is in the chat. Package-owned jobs for recurring schedules, workflows for deferred or long one-shot runs, inbound webhooks for provider events, subscriptions for events inside Kody, and the inbox: which to pick, how each is declared, and how to test one safely before enabling it. Load this when someone asks how to run something later, on a schedule, or when a provider knocks. `platform_efficiency`: How unique Dynamic Worker days work across execute, jobs, package exports, and other surfaces, and how the acting user plus a stable module graph reuse one isolate per UTC day. `local_execute`: Prefer @kodycodes/cli execute --local when Node ≥22.19 and the CLI are available. Orthogonal to Open API: use this guide for CLI setup and --local usage; see guide:open_api for HTTPS / MCP api fallback. `execution_contexts`: Run execute, jobs, webhooks, or package builds on your laptop or server. Set up a machine, choose cloud fallback, check execute time limits, and share a runner or grant access to named host commands. `profiles`: Give an agent or bot its own scoped identity in an org, with a snapshot of your access, an expiry that only shortens, and sub-profiles for the agents it starts. `agent_apps`: How an agent finds, calls, and opens the package apps its person can run. List them with appList, call one with appFetch or kody app fetch, and open one in the agent's own browser with appOpenLink or kody app open-link. Covers acting as the person with an optional profile label, consent links, profiles, and using hosted URLs as app addresses. `auth_setup_git`: Server contract for `kody auth setup-git`: user-owned CLI tokens, `?org=`, and persistent HTTPS git auth with a long-lived `kody_at_…` on `https://kody.codes/@owner/name.git` (clone, fetch, and push). `open_api`: Call Kody over HTTPS at api.kody.codes. MCP api runs one operation (operationId + params), including tokenCreate / tokenList / tokenRevoke. Available to every signed-in account. `api_tokens`: List, inspect, rotate, and revoke your Kody API tokens (kody_at_ API keys) with tokenList / tokenGet / tokenRotate / tokenRevoke. These are Open API operations, reachable from the MCP api tool, HTTPS, or `kody api`, not from execute. `api_versioning`: How Kody versions the HTTP Open API under /v1, signals deprecations, and migrates without breaking people and their packages. `flake_hunter`: Homepage cron example: a package-owned daily job that scans CI for flaky end-to-end runs, stays quiet on a clean day, and only acts when a flake signal is present. Load this when someone asks how Flake Hunter works or how to hang a schedule on a package they own. `sentry_issues`: Homepage webhook example: a package-owned inbound URL that accepts a Sentry issue POST, verifies HMAC on the platform, and starts triage without a model in the request path. Load this when someone asks how Sentry Issues works or how to hang a vendor webhook on a package they own. `agent_inbox`: Homepage email example: every account has a platform inbox, inbound mail emits email.message.received, and a package can wake work from a plus-tag without a model reading the mailbox. Load this when someone asks how Agent inbox works or how to treat email as a trigger. `purchase_thanks`: Homepage event example: a verified purchase becomes a fact your factory already knows, and a package drafts a thank-you without anyone typing. Load this when someone asks how Purchase thanks works or how to react to an event Kody (or a package you own) already emitted. `package_lifecycle`: Choose between invoking existing behavior, temporary execute exploration, forking a close public package, deferred workflows, and creating a durable repo-backed package; session/tool-only lane validates with `repoRunChecks`, git lane with local checks plus `packagePublishExternalPush`; when the host can run the CLI use `kody dev` / mocks / `--local` before publish. `package_authoring`: START HERE when creating or materially changing a Kody package: shape, required README.md and AGENTS.md, README Intent, per-export JSDoc, runtime input checking, public-visibility hygiene, and secret-using approvals. `package_export_jsdoc`: Per-export JSDoc rules for Kody packages: what search's Exports Purpose column reads, the required what/when line, @param, @returns, and an importing @example, and where JSDoc must sit for types files and re-exports. `package_sharing`: Give a person or team Read, Use, Contribute, or Manage on one package with a grant, invite someone who is not in your organization yet, share private source with one person (Read, then they fork it), and know what each side can run, read, and pay for. Also covers unmappable credentials: share-time warnings, the owner-only change lock, and the per-grant \"allow changes despite unmappable credentials\" option. `shared_packages`: Build one package that many callers import, each with its own account of the same provider. Declare the need once, let each caller map it on its own package, pick per run, open several accounts with multiple, or pass a client in. `package_skills`: Put skills/<name>/SKILL.md in a package, publish, and expose them over MCP to hosts that support Skills-over-MCP. `making_great_apps`: Start every package app from a recommended starter so it ships with light and dark themes, a mobile layout, accessible components, loading and error states, and sign-in and storage already wired up. Ask who the app is for, fork a starter, fill in content and logic, then run `kody app check`. `package_apps`: Give a package a hosted Worker app on `*.kody.run`. Covers the fetch-handler contract, mount-stripped URLs, `packageContext` / `kody:runtime`, the platform-built browser client (`kody.app.client`) and static assets directory (`kody.app.assets`), session handoff, optional CLI local testing with `kody dev` when available, MCP-only validate via `repoRunChecks`, smoke tests with appFetch, a Remix recipe (Example A), the same-origin proxy, lean forks, compiled clients, and listing verification. `package_app_custom_domains`: Serve an app on a domain you own. Covers which hostnames are allowed, the exact DNS records (DNS only, proxy off), how Kody checks status and emails you, and what pending, active, and needs attention mean. `package_subscriptions`: Use package.json#kody.subscriptions for package-owned event handlers; discover subscribers with packageSubscriptionsList; smoke-test one handler from interactive MCP with packageSubscriptionDispatch; follow metadata-first email, run.error.recorded activity notifiers, integration.auth.failed / integration.auth.succeeded reconnect notifiers, mcp.server.disconnected / mcp.server.reconnected connection episodes, follow.published / follow.pushed follow notifiers, community.fork.upstream_updated fork notifiers, resource change events (credentials, packages, jobs, triggers, membership, memories), and repo / package lifecycle topics. `mcp_events`: Opt a package topic into MCP Events so ChatGPT (and other webhook-capable MCP clients) can subscribe. Delivery reuses the same package event bus as kody.subscriptions. Behind the mcp-events-extension flag. `wake_your_agent`: Recipe for waking a connected agent when something happens in Kody (a failed run, a package event, inbound mail). Lead with MCP Events when the MCP client supports the events extension (behind the mcp-events-extension flag; ChatGPT today). Otherwise use a package subscription or job that POSTs to the agent's webhook URL, or the email-wake pattern. Pick by what the client supports. `heavy_work_offload`: When package checks or publish rebuilds exceed isolate memory or CPU - usually a large npm graph such as PDF.js - keep the Kody package as a thin orchestrator and run the heavy work in a process the owner operates (Cloudflare Container, Fly machine, or similar). Do not provision paid infra without asking. `publish_large_packages`: When a cloud build hits the worker's memory, CPU, or payload limits, build the package on your own machine (`kody package publish --build local`) or on an execution context you operate (`--build context`). Local builds push HEAD first. Context builds use the pushed commit. Kody checks the upload, links its `kody:@` imports, and writes the registry. `integration_bootstrap`: START HERE when a third-party integration must work before saving a dependent package or package app: inspect integration/secret state, stop for setup, run an authenticated smoke test, then communitySearch before building from scratch. `oauth`: START HERE for third-party OAuth: hosted /connect/oauth, the exact redirect URI (https://kody.codes/connect/oauth), required query params, PKCE vs confidential, the post-connect copyable agent prompt, and how it differs from MCP OAuth. `google_oauth`: Interactive transcript of a coding agent walking a naive user through Google OAuth for Gmail inbox reading: official guides first, one console step at a time, prefilled /connect/oauth, refuse secrets in chat, then a Gmail profile smoke test. `secret_backed_integration`: Default non-OAuth recipe for secret-backed integrations: research auth, collect secrets through /connect/secret-set, run a smoke test, build the downstream package, then surface package secret approval links (prefer bulk) before calling the work complete. `connect_secret`: Send the user a prefilled /connect/secret-set link when they must type a secret value such as an API key, PAT, or token into Kody themselves. Covers the link URL shape and its parameters (name, description, allowed hosts, expiry as expiresAt, scope), approval policy, and post-hoc package approval URLs including bulk approve. `openapi_integrations`: Prefer a close community helpers package, then fork `@kody/openapi` to bind and call selected operations. `local_mcp_tunnels`: Run an MCP server beside a vault, CLI, or home device, publish it with Cloudflare Tunnel and Access, and connect its HTTPS URL to Kody. `locked_mcp_server`: Restrict a connected MCP server to specific packages and wrap the tools you need in a thin published export. `locked_gmail_drafts`: Google has gmail.send but no drafts-only scope. gmail.compose can manage drafts and send. Publish a drafts-only package, lock it, then resourceLock the connection so execute cannot use the token. `provider_discord`: Verified walkthrough for connecting Discord to Kody: the OAuth user-token lane for identity and server membership, the bot-token lane required for reading or posting in servers, 7-day rotating tokens, prefilled connect links, and users/@me smoke tests for both lanes. `provider_dropbox`: Walkthrough for connecting Dropbox to Kody with your own Dropbox app: app console setup, the PKCE connect link with offline refresh tokens, the three Dropbox API hosts (api, content, notify), and a smoke test through a Community helper. `provider_figma`: Verified walkthrough for connecting Figma to Kody (BYO OAuth or personal/plan access token), then using @kody/figma over Figma REST, not Figma's remote MCP. `provider_github`: Verified walkthrough for connecting GitHub to Kody: fine-grained personal access tokens, bring-your-own OAuth Apps, scope choices, prefilled connect links, and copy-paste smoke tests. `provider_google`: Verified walkthrough for connecting Google to Kody: bring-your-own OAuth client, Google Auth Platform console steps, the Testing-status 7-day refresh-token trap, and a Calendar or Gmail smoke test. `provider_notion`: Verified walkthrough for connecting Notion to Kody: the personal internal connection token lane (fastest), the public connection OAuth lane, the page-picker access model (Notion has no OAuth scopes), prefilled connect links, and a users/me smoke test for both lanes. `provider_origin`: Verified walkthrough for connecting Cursor Origin to Kody: Origin Apps with Ed25519 signing keys, installation access tokens, the community helpers package, and a rate-limit smoke test. Cloud Agents API keys are not Origin credentials. `provider_salesforce`: Verified connect walkthrough for Salesforce: bring-your-own Connected App or External Client App, the exact /connect/oauth callback, production vs sandbox login hosts, scopes, prefilled connect links, and a smoke test. `provider_slack`: Verified walkthrough for connecting Slack to Kody with a user-token Slack app, then calling it from `@kody/slack`. `provider_spotify`: Verified walkthrough for connecting Spotify to Kody: dashboard app creation, the Development Mode Premium requirement and endpoint limits in force since February 2026, the PKCE public-client connect link, listening and playback scopes, and a profile smoke test. `limited_browser_sign_in`: Sign in to a Kody package app from a browser that cannot run Kody's page JavaScript (e-readers, older Chromium, JavaScript off) with your email and password, or with Sign in with another device (short code plus QR code). `cant_open_or_get_mail`: Unblock NextDNS and similar DNS filters for kody.codes, and recover missing signup or verification mail when a provider is blocking our domain. `platform_friction`: Use for meaningful Kody friction, bugs, poor experiences, or suggestions: show the exact proposal and account-identity notification disclosure before asking for explicit approval, and write one actionable issue per submission (repro steps, expected vs actual, impact). */\n\tguide: string\n\t/** Optional heading title or slug, or a line anchor (`L165`, `L165-L180`). Oversized guides return a table of contents until a heading is requested. A missing heading or line fails instead of returning the whole guide. */\n\tsection?: string\n}",
+					"inputTypeDefinition": "type CodingGuideGetInput = {\n\t/** Which guide to load (id or page slug, same as `guide:{id}` on search). `what_is_kody`: Start here. Connect your AI agent over MCP to share memory, credentials, and packages across agents. Find, run, publish, share, or automate reusable work. `search_and_execute`: Find tools, packages, guides, and memory with search. Read an exact schema or guide section, then run one-off code with the local CLI or choose Open API. `how_kody_works`: Turn a one-off GitHub query into a package export any agent can call, then schedule a digest that sends email only when new releases or repos appear. `kody_factory`: Map Kody's discovery, credentials, integrations, packages, storage, schedules, hosted surfaces, memories, and the limits of hosted execution. `connect_your_agent`: Set up the Kody MCP server in Cursor, ChatGPT, Claude, Codex, and other agents. Authorize OAuth, make one useful thing, then reuse it from a second agent. `muse_chat`: Connect Meta Muse chat to Kody over MCP with a custom connector and a pre-registered OAuth client. Covers the exact redirect URIs, the search-only proof step, and the failures to check before diagnosing scope or grants. `onboarding`: First run after connecting Kody. Find existing skills, memories, instructions, and routines worth moving. Help the user finish one useful task before connecting a second agent. `quick_example`: Test one useful call against your account, save the working code as a package you own, and find it again from another agent. `portability`: Second-agent proof after a first win. Find what the account already has, reuse it once, and stop. Retrieved as guide:portability from Step 3. `first_win`: Optional email and memory onboarding. Send to the verified account address, wait for the person to reply, read the stored message, and save useful facts as shared memories. `memory`: What a Kody memory is (personal-only), why it follows the person instead of one host's chat or a team org, how memories surface automatically on search and execute, the verify-first rule for writes, and what does not belong in memory (package state, config, credentials, shared org knowledge). Load this when someone asks what their agents remember about them or how memory travels between agents. `agent_guidance`: Choose where agent guidance lives: export JSDoc, package README or AGENTS.md, shared memory, or MCP server instructions. Check before writing memory or changing the MCP overlay. `credentials`: What a Kody credential is and every kind it comes in (Key, OAuth, MCP server, URL, login, signing), how scoped `credential(key)` clients place a value at the network boundary, how packages declare needs in `kody.credentials` (including publisher and executor credential needs that app visitors fill with `credential.visitor(key)`), how callers pick between credential IDs with call maps, the `credential_ambiguous` / `credential_unbound` errors, and webhook verification. Load this when someone asks how credentials work, which kind to use, or why a credential did not resolve. `secrets`: How agents use stored API keys, tokens, and private keys through declared needs and `credential(key)`: what the API returns, what echo redaction masks, and how host approval, package approval, and expiry work. The Credentials guide covers all credential kinds. `secret_providers`: Use credentials from an external vault through credential(key) without the agent ever reading them. `packages_integrations_mcp`: Packages are saved behavior. Integrations are account-owned logins. MCP servers are how agents connect. Use this when those three look interchangeable. `organizations`: Personal vs team orgs, Owner/Admin/Member/Billing roles, invite links, who automation runs as, the org-wide execute pool, connecting one client to several orgs, free-org limits, paid seats, and checkout links an agent hands a person to upgrade to Pro (billingCheckoutLink). `text_your_agent`: How to let a spouse or friend talk to *your agent* over a familiar chat surface (iMessage worked example). Surface vs brain vs home: the agent holds the conversation; Kody is the home it reaches into for memory, secrets, packages, and jobs. Covers OpenClaw/Bezalel/Grok Bot patterns and a simpler SMS path with Twilio. `openmuse`: How and why to use OpenMuse, CopilotKit's open-source, self-hostable personal agent, alongside Kody. OpenMuse is the personal-agent app (phone and web chat, an agent computer, goals, reviewed actions); Kody is the home that agent shares with your other agents (memory, credentials it never reads, packages, jobs, webhooks, inbox). Covers what each is good at, what to put where, and how to connect OpenMuse's agent harness to Kody over MCP. `triggers`: How work runs when nobody is in the chat. Package-owned jobs for recurring schedules, workflows for deferred or long one-shot runs, inbound webhooks for provider events, subscriptions for events inside Kody, and the inbox: which to pick, how each is declared, and how to test one safely before enabling it. Load this when someone asks how to run something later, on a schedule, or when a provider knocks. `platform_efficiency`: How unique Dynamic Worker days work across execute, jobs, package exports, and other surfaces, and how the acting user plus a stable module graph reuse one isolate per UTC day. `local_execute`: Prefer @kodycodes/cli execute --local when Node ≥22.19 and the CLI are available. Orthogonal to Open API: use this guide for CLI setup and --local usage; see guide:open_api for HTTPS / MCP api fallback. `execution_contexts`: Run execute, jobs, webhooks, or package builds on your laptop or server. Set up a machine, choose cloud fallback, check execute time limits, and share a runner or grant access to named host commands. `profiles`: Give an agent or bot its own scoped identity in an org, with a snapshot of your access, an expiry that only shortens, and sub-profiles for the agents it starts. `ci_oidc`: Let a CI job act as one of your profiles without storing a Kody token. The job trades its short-lived OIDC token for a short-lived profile token. `agent_apps`: How an agent finds, calls, and opens the package apps its person can run. List them with appList, call one with appFetch or kody app fetch, and open one in the agent's own browser with appOpenLink or kody app open-link. Covers acting as the person with an optional profile label, consent links, profiles, and using hosted URLs as app addresses. `auth_setup_git`: Server contract for `kody auth setup-git`: user-owned CLI tokens, `?org=`, and persistent HTTPS git auth with a long-lived `kody_at_…` on `https://kody.codes/@owner/name.git` (clone, fetch, and push). `open_api`: Call Kody over HTTPS at api.kody.codes. MCP api runs one operation (operationId + params), including tokenCreate / tokenList / tokenRevoke. Available to every signed-in account. `api_tokens`: List, inspect, rotate, and revoke your Kody API tokens (kody_at_ API keys) with tokenList / tokenGet / tokenRotate / tokenRevoke. These are Open API operations, reachable from the MCP api tool, HTTPS, or `kody api`, not from execute. `api_versioning`: How Kody versions the HTTP Open API under /v1, signals deprecations, and migrates without breaking people and their packages. `flake_hunter`: Homepage cron example: a package-owned daily job that scans CI for flaky end-to-end runs, stays quiet on a clean day, and only acts when a flake signal is present. Load this when someone asks how Flake Hunter works or how to hang a schedule on a package they own. `sentry_issues`: Homepage webhook example: a package-owned inbound URL that accepts a Sentry issue POST, verifies HMAC on the platform, and starts triage without a model in the request path. Load this when someone asks how Sentry Issues works or how to hang a vendor webhook on a package they own. `agent_inbox`: Homepage email example: every account has a platform inbox, inbound mail emits email.message.received, and a package can wake work from a plus-tag without a model reading the mailbox. Load this when someone asks how Agent inbox works or how to treat email as a trigger. `purchase_thanks`: Homepage event example: a verified purchase becomes a fact your factory already knows, and a package drafts a thank-you without anyone typing. Load this when someone asks how Purchase thanks works or how to react to an event Kody (or a package you own) already emitted. `package_lifecycle`: Choose between invoking existing behavior, temporary execute exploration, forking a close public package, deferred workflows, and creating a durable repo-backed package; session/tool-only lane validates with `repoRunChecks`, git lane with local checks plus `packagePublishExternalPush`; when the host can run the CLI use `kody dev` / mocks / `--local` before publish. `package_authoring`: START HERE when creating or materially changing a Kody package: shape, required README.md and AGENTS.md, README Intent, per-export JSDoc, runtime input checking, public-visibility hygiene, and secret-using approvals. `package_export_jsdoc`: Per-export JSDoc rules for Kody packages: what search's Exports Purpose column reads, the required what/when line, @param, @returns, and an importing @example, and where JSDoc must sit for types files and re-exports. `package_sharing`: Give a person or team Read, Use, Contribute, or Manage on one package with a grant, invite someone who is not in your organization yet, share private source with one person (Read, then they fork it), and know what each side can run, read, and pay for. Also covers unmappable credentials: share-time warnings, the owner-only change lock, and the per-grant \"allow changes despite unmappable credentials\" option. `shared_packages`: Build one package that many callers import, each with its own account of the same provider. Declare the need once, let each caller map it on its own package, pick per run, open several accounts with multiple, or pass a client in. `package_skills`: Put skills/<name>/SKILL.md in a package, publish, and expose them over MCP to hosts that support Skills-over-MCP. `making_great_apps`: Start every package app from a recommended starter so it ships with light and dark themes, a mobile layout, accessible components, loading and error states, and sign-in and storage already wired up. Ask who the app is for, fork a starter, fill in content and logic, then run `kody app check`. `package_apps`: Give a package a hosted Worker app on `*.kody.run`. Covers the fetch-handler contract, mount-stripped URLs, `packageContext` / `kody:runtime`, the platform-built browser client (`kody.app.client`) and static assets directory (`kody.app.assets`), session handoff, optional CLI local testing with `kody dev` when available, MCP-only validate via `repoRunChecks`, smoke tests with appFetch, a Remix recipe (Example A), the same-origin proxy, lean forks, compiled clients, and listing verification. `package_app_custom_domains`: Serve an app on a domain you own. Covers which hostnames are allowed, the exact DNS records (DNS only, proxy off), how Kody checks status and emails you, and what pending, active, and needs attention mean. `package_subscriptions`: Use package.json#kody.subscriptions for package-owned event handlers; discover subscribers with packageSubscriptionsList; smoke-test one handler from interactive MCP with packageSubscriptionDispatch; follow metadata-first email, run.error.recorded activity notifiers, integration.auth.failed / integration.auth.succeeded reconnect notifiers, mcp.server.disconnected / mcp.server.reconnected connection episodes, follow.published / follow.pushed follow notifiers, community.fork.upstream_updated fork notifiers, resource change events (credentials, packages, jobs, triggers, membership, memories), and repo / package lifecycle topics. `mcp_events`: Opt a package topic into MCP Events so ChatGPT (and other webhook-capable MCP clients) can subscribe. Delivery reuses the same package event bus as kody.subscriptions. Behind the mcp-events-extension flag. `wake_your_agent`: Recipe for waking a connected agent when something happens in Kody (a failed run, a package event, inbound mail). Lead with MCP Events when the MCP client supports the events extension (behind the mcp-events-extension flag; ChatGPT today). Otherwise use a package subscription or job that POSTs to the agent's webhook URL, or the email-wake pattern. Pick by what the client supports. `heavy_work_offload`: When package checks or publish rebuilds exceed isolate memory or CPU - usually a large npm graph such as PDF.js - keep the Kody package as a thin orchestrator and run the heavy work in a process the owner operates (Cloudflare Container, Fly machine, or similar). Do not provision paid infra without asking. `publish_large_packages`: When a cloud build hits the worker's memory, CPU, or payload limits, build the package on your own machine (`kody package publish --build local`) or on an execution context you operate (`--build context`). Local builds push HEAD first. Context builds use the pushed commit. Kody checks the upload, links its `kody:@` imports, and writes the registry. `integration_bootstrap`: START HERE when a third-party integration must work before saving a dependent package or package app: inspect integration/secret state, stop for setup, run an authenticated smoke test, then communitySearch before building from scratch. `oauth`: START HERE for third-party OAuth: hosted /connect/oauth, the exact redirect URI (https://kody.codes/connect/oauth), required query params, PKCE vs confidential, the post-connect copyable agent prompt, and how it differs from MCP OAuth. `google_oauth`: Interactive transcript of a coding agent walking a naive user through Google OAuth for Gmail inbox reading: official guides first, one console step at a time, prefilled /connect/oauth, refuse secrets in chat, then a Gmail profile smoke test. `secret_backed_integration`: Default non-OAuth recipe for secret-backed integrations: research auth, collect secrets through /connect/secret-set, run a smoke test, build the downstream package, then surface package secret approval links (prefer bulk) before calling the work complete. `connect_secret`: Send the user a prefilled /connect/secret-set link when they must type a secret value such as an API key, PAT, or token into Kody themselves. Covers the link URL shape and its parameters (name, description, allowed hosts, expiry as expiresAt, scope), approval policy, and post-hoc package approval URLs including bulk approve. `openapi_integrations`: Prefer a close community helpers package, then fork `@kody/openapi` to bind and call selected operations. `local_mcp_tunnels`: Run an MCP server beside a vault, CLI, or home device, publish it with Cloudflare Tunnel and Access, and connect its HTTPS URL to Kody. `locked_mcp_server`: Restrict a connected MCP server to specific packages and wrap the tools you need in a thin published export. `locked_gmail_drafts`: Google has gmail.send but no drafts-only scope. gmail.compose can manage drafts and send. Publish a drafts-only package, lock it, then resourceLock the connection so execute cannot use the token. `provider_discord`: Verified walkthrough for connecting Discord to Kody: the OAuth user-token lane for identity and server membership, the bot-token lane required for reading or posting in servers, 7-day rotating tokens, prefilled connect links, and users/@me smoke tests for both lanes. `provider_dropbox`: Walkthrough for connecting Dropbox to Kody with your own Dropbox app: app console setup, the PKCE connect link with offline refresh tokens, the three Dropbox API hosts (api, content, notify), and a smoke test through a Community helper. `provider_figma`: Verified walkthrough for connecting Figma to Kody (BYO OAuth or personal/plan access token), then using @kody/figma over Figma REST, not Figma's remote MCP. `provider_github`: Verified walkthrough for connecting GitHub to Kody: fine-grained personal access tokens, bring-your-own OAuth Apps, scope choices, prefilled connect links, and copy-paste smoke tests. `provider_google`: Verified walkthrough for connecting Google to Kody: bring-your-own OAuth client, Google Auth Platform console steps, the Testing-status 7-day refresh-token trap, and a Calendar or Gmail smoke test. `provider_notion`: Verified walkthrough for connecting Notion to Kody: the personal internal connection token lane (fastest), the public connection OAuth lane, the page-picker access model (Notion has no OAuth scopes), prefilled connect links, and a users/me smoke test for both lanes. `provider_origin`: Verified walkthrough for connecting Cursor Origin to Kody: Origin Apps with Ed25519 signing keys, installation access tokens, the community helpers package, and a rate-limit smoke test. Cloud Agents API keys are not Origin credentials. `provider_salesforce`: Verified connect walkthrough for Salesforce: bring-your-own Connected App or External Client App, the exact /connect/oauth callback, production vs sandbox login hosts, scopes, prefilled connect links, and a smoke test. `provider_slack`: Verified walkthrough for connecting Slack to Kody with a user-token Slack app, then calling it from `@kody/slack`. `provider_spotify`: Verified walkthrough for connecting Spotify to Kody: dashboard app creation, the Development Mode Premium requirement and endpoint limits in force since February 2026, the PKCE public-client connect link, listening and playback scopes, and a profile smoke test. `limited_browser_sign_in`: Sign in to a Kody package app from a browser that cannot run Kody's page JavaScript (e-readers, older Chromium, JavaScript off) with your email and password, or with Sign in with another device (short code plus QR code). `cant_open_or_get_mail`: Unblock NextDNS and similar DNS filters for kody.codes, and recover missing signup or verification mail when a provider is blocking our domain. `platform_friction`: Use for meaningful Kody friction, bugs, poor experiences, or suggestions: show the exact proposal and account-identity notification disclosure before asking for explicit approval, and write one actionable issue per submission (repro steps, expected vs actual, impact). */\n\tguide: string\n\t/** Optional heading title or slug, or a line anchor (`L165`, `L165-L180`). Oversized guides return a table of contents until a heading is requested. A missing heading or line fails instead of returning the whole guide. */\n\tsection?: string\n}",
 					"outputTypeDefinition": "type CodingGuideGetOutput = {\n\t/** Guide title. */\n\ttitle: string\n\t/** Markdown body, a heading section, or a table of contents when the bundled guide exceeds the search response budget. */\n\tbody: string\n\t/** Whether body is the full guide, a contents index, one requested heading, or a line anchor. */\n\tbodyMode: \"full\" | \"toc\" | \"section\" | \"lines\"\n\t/** The resolved heading when bodyMode is section. */\n\tsection: {\n\ttitle: string\n\tslug: string\n} | null\n\t/** The resolved line window when bodyMode is lines. startLine/endLine include context around a single requested line. */\n\tlines: {\n\tstartLine: number\n\tendLine: number\n\trequestedStartLine: number\n\trequestedEndLine: number\n\ttotalLines: number\n} | null\n\t/** Headings that can be requested with section or guide:{id}#{slug}. Line anchors use L165 or L165-L180. */\n\tsections: Array<{\n\ttitle: string\n\tslug: string\n\tlevel: number\n}>\n}"
 				}
 			]
@@ -62560,7 +62560,9 @@ export const capabilityManifest = {
 				"profile token",
 				"scoped access",
 				"expiry",
-				"experiment"
+				"experiment",
+				"ci oidc",
+				"trusted publishing"
 			],
 			"capabilities": [
 				{
@@ -62836,6 +62838,612 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type ProfileRevokeInput = {\n\t/** Profile id (prf_...). */\n\tprofile_id: string\n}"
+				},
+				{
+					"name": "profileOidcIssuerList",
+					"domain": "profiles",
+					"description": "List the CI OIDC issuers trust rules in this org can use: built-in issuers (GitHub Actions) and custom issuers the org added (labeled custom, with their URL). Each lists its identity claims (a rule needs one) and suggested claims. Guide: guide:ci_oidc.",
+					"keywords": [
+						"ci",
+						"oidc",
+						"trusted publishing",
+						"github actions",
+						"token exchange",
+						"workload identity",
+						"profile",
+						"issuer",
+						"list issuers"
+					],
+					"readOnly": true,
+					"idempotent": true,
+					"destructive": false,
+					"orgPermission": "org:read",
+					"contextRuns": "allow",
+					"requiresLivePerson": "never",
+					"featureFlag": "ci-oidc-exchange",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {},
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type ProfileOidcIssuerListInput = Record<string, never>"
+				},
+				{
+					"name": "profileOidcIssuerCreate",
+					"domain": "profiles",
+					"description": "Add a custom CI OIDC issuer to this org (owners and admins). Kody reads its OpenID discovery document and keys over HTTPS (public hosts only) before saving. A built-in issuer URL cannot be added as custom. At most 10 per org. Owners are emailed. Guide: guide:ci_oidc.",
+					"keywords": [
+						"ci",
+						"oidc",
+						"trusted publishing",
+						"github actions",
+						"token exchange",
+						"workload identity",
+						"profile",
+						"issuer",
+						"add issuer",
+						"gitlab",
+						"circleci",
+						"buildkite"
+					],
+					"readOnly": false,
+					"idempotent": false,
+					"destructive": false,
+					"orgPermission": "org:write",
+					"contextRuns": "deny",
+					"requiresLivePerson": "always",
+					"featureFlag": "ci-oidc-exchange",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"issuer_url": {
+								"type": "string",
+								"minLength": 1,
+								"maxLength": 500,
+								"description": "Exact `iss` value the CI system puts in its tokens (https)."
+							},
+							"label": {
+								"type": "string",
+								"minLength": 1,
+								"maxLength": 80,
+								"description": "Name shown to people."
+							},
+							"preset": {
+								"description": "Claim preset (gitlab, circleci, buildkite, or generic). Default generic.",
+								"type": "string",
+								"enum": [
+									"github-actions",
+									"gitlab",
+									"circleci",
+									"buildkite",
+									"generic"
+								]
+							},
+							"pinned_key_thumbprints": {
+								"anyOf": [
+									{
+										"maxItems": 20,
+										"type": "array",
+										"items": {
+											"type": "string"
+										}
+									},
+									{
+										"type": "null"
+									}
+								],
+								"description": "Optional key pins: RFC 7638 SHA-256 JWK thumbprints. When set, Kody accepts only tokens signed by these keys. null clears the pin."
+							}
+						},
+						"required": [
+							"issuer_url",
+							"label"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type ProfileOidcIssuerCreateInput = {\n\t/** Exact `iss` value the CI system puts in its tokens (https). */\n\tissuer_url: string\n\t/** Name shown to people. */\n\tlabel: string\n\t/** Claim preset (gitlab, circleci, buildkite, or generic). Default generic. */\n\tpreset?: \"github-actions\" | \"gitlab\" | \"circleci\" | \"buildkite\" | \"generic\"\n\t/** Optional key pins: RFC 7638 SHA-256 JWK thumbprints. When set, Kody accepts only tokens signed by these keys. null clears the pin. */\n\tpinned_key_thumbprints?: Array<string> | null\n}"
+				},
+				{
+					"name": "profileOidcIssuerUpdate",
+					"domain": "profiles",
+					"description": "Rename a custom CI OIDC issuer or set or clear its key pins. The issuer URL cannot change; add a new issuer instead. Guide: guide:ci_oidc.",
+					"keywords": [
+						"ci",
+						"oidc",
+						"trusted publishing",
+						"github actions",
+						"token exchange",
+						"workload identity",
+						"profile",
+						"issuer",
+						"key pinning"
+					],
+					"readOnly": false,
+					"idempotent": true,
+					"destructive": false,
+					"orgPermission": "org:write",
+					"contextRuns": "deny",
+					"requiresLivePerson": "always",
+					"featureFlag": "ci-oidc-exchange",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"issuer_id": {
+								"type": "string",
+								"minLength": 1,
+								"description": "Custom issuer id (oidci_...)."
+							},
+							"label": {
+								"type": "string",
+								"minLength": 1,
+								"maxLength": 80
+							},
+							"pinned_key_thumbprints": {
+								"anyOf": [
+									{
+										"maxItems": 20,
+										"type": "array",
+										"items": {
+											"type": "string"
+										}
+									},
+									{
+										"type": "null"
+									}
+								],
+								"description": "Optional key pins: RFC 7638 SHA-256 JWK thumbprints. When set, Kody accepts only tokens signed by these keys. null clears the pin."
+							}
+						},
+						"required": [
+							"issuer_id"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type ProfileOidcIssuerUpdateInput = {\n\t/** Custom issuer id (oidci_...). */\n\tissuer_id: string\n\tlabel?: string\n\t/** Optional key pins: RFC 7638 SHA-256 JWK thumbprints. When set, Kody accepts only tokens signed by these keys. null clears the pin. */\n\tpinned_key_thumbprints?: Array<string> | null\n}"
+				},
+				{
+					"name": "profileOidcIssuerDelete",
+					"domain": "profiles",
+					"description": "Delete a custom CI OIDC issuer. Refused while any trust rule uses it. Guide: guide:ci_oidc.",
+					"keywords": [
+						"ci",
+						"oidc",
+						"trusted publishing",
+						"github actions",
+						"token exchange",
+						"workload identity",
+						"profile",
+						"issuer",
+						"delete issuer"
+					],
+					"readOnly": false,
+					"idempotent": true,
+					"destructive": true,
+					"orgPermission": "org:write",
+					"contextRuns": "deny",
+					"requiresLivePerson": "always",
+					"featureFlag": "ci-oidc-exchange",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"issuer_id": {
+								"type": "string",
+								"minLength": 1,
+								"description": "Custom issuer id (oidci_...)."
+							}
+						},
+						"required": [
+							"issuer_id"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type ProfileOidcIssuerDeleteInput = {\n\t/** Custom issuer id (oidci_...). */\n\tissuer_id: string\n}"
+				},
+				{
+					"name": "profileOidcTrustRuleList",
+					"domain": "profiles",
+					"description": "List the CI OIDC trust rules on one of your profiles: issuer, claim conditions, scopes, token lifetime, and last use. Guide: guide:ci_oidc.",
+					"keywords": [
+						"ci",
+						"oidc",
+						"trusted publishing",
+						"github actions",
+						"token exchange",
+						"workload identity",
+						"profile",
+						"trust rule",
+						"list trust rules"
+					],
+					"readOnly": true,
+					"idempotent": true,
+					"destructive": false,
+					"orgPermission": "profile:manage",
+					"contextRuns": "allow",
+					"requiresLivePerson": "never",
+					"featureFlag": "ci-oidc-exchange",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"profile_id": {
+								"type": "string",
+								"minLength": 1,
+								"description": "Profile id (prf_...)."
+							}
+						},
+						"required": [
+							"profile_id"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type ProfileOidcTrustRuleListInput = {\n\t/** Profile id (prf_...). */\n\tprofile_id: string\n}"
+				},
+				{
+					"name": "profileOidcTrustRuleCreate",
+					"domain": "profiles",
+					"description": "Let CI jobs act as one of your profiles: add a trust rule (issuer plus claim conditions). A job whose OIDC token matches can exchange it at POST /v1/oidc/token (or `kody auth oidc`) for a short-lived token bound to the profile. GitHub pull request runs are always refused. Owners are emailed. At most 20 rules per profile. Guide: guide:ci_oidc.",
+					"keywords": [
+						"ci",
+						"oidc",
+						"trusted publishing",
+						"github actions",
+						"token exchange",
+						"workload identity",
+						"profile",
+						"trust rule",
+						"add trust rule"
+					],
+					"readOnly": false,
+					"idempotent": false,
+					"destructive": false,
+					"orgPermission": "profile:manage",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"featureFlag": "ci-oidc-exchange",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"profile_id": {
+								"type": "string",
+								"minLength": 1,
+								"description": "Profile id (prf_...)."
+							},
+							"issuer": {
+								"type": "string",
+								"minLength": 1,
+								"description": "Issuer id from profileOidcIssuerList: a built-in id such as github-actions, or a custom issuer id (oidci_...)."
+							},
+							"conditions": {
+								"minItems": 1,
+								"maxItems": 20,
+								"type": "array",
+								"items": {
+									"oneOf": [
+										{
+											"type": "object",
+											"properties": {
+												"claim": {
+													"type": "string",
+													"minLength": 1,
+													"maxLength": 100,
+													"pattern": "^[A-Za-z0-9_.:/-]+$"
+												},
+												"op": {
+													"type": "string",
+													"const": "equals"
+												},
+												"value": {
+													"type": "string",
+													"minLength": 1,
+													"maxLength": 500
+												}
+											},
+											"required": [
+												"claim",
+												"op",
+												"value"
+											],
+											"additionalProperties": false
+										},
+										{
+											"type": "object",
+											"properties": {
+												"claim": {
+													"type": "string",
+													"minLength": 1,
+													"maxLength": 100,
+													"pattern": "^[A-Za-z0-9_.:/-]+$"
+												},
+												"op": {
+													"type": "string",
+													"const": "one_of"
+												},
+												"values": {
+													"minItems": 1,
+													"maxItems": 50,
+													"type": "array",
+													"items": {
+														"type": "string",
+														"minLength": 1,
+														"maxLength": 500
+													}
+												}
+											},
+											"required": [
+												"claim",
+												"op",
+												"values"
+											],
+											"additionalProperties": false
+										},
+										{
+											"type": "object",
+											"properties": {
+												"claim": {
+													"type": "string",
+													"minLength": 1,
+													"maxLength": 100,
+													"pattern": "^[A-Za-z0-9_.:/-]+$"
+												},
+												"op": {
+													"type": "string",
+													"const": "glob"
+												},
+												"value": {
+													"type": "string",
+													"minLength": 1,
+													"maxLength": 500
+												}
+											},
+											"required": [
+												"claim",
+												"op",
+												"value"
+											],
+											"additionalProperties": false
+										}
+									]
+								},
+								"description": "Claim conditions that must all match: {claim, op: \"equals\", value}, {claim, op: \"one_of\", values}, or {claim, op: \"glob\", value} (* matches anything). One must be an exact match on an identity claim of the issuer (for GitHub Actions: repository_id, repository_owner_id, or sub); issuer-only rules are refused. Prefer numeric ids over names, and add ref, environment, or job_workflow_ref."
+							},
+							"scopes": {
+								"minItems": 1,
+								"maxItems": 64,
+								"type": "array",
+								"items": {
+									"type": "string",
+									"minLength": 1
+								},
+								"description": "API token scopes the exchanged token gets, such as org:execute. The profile grants still decide what it can reach."
+							},
+							"token_lifetime_seconds": {
+								"type": "integer",
+								"minimum": 60,
+								"maximum": 21600,
+								"description": "Seconds the exchanged profile token lasts (default 900, at most 21600). The CLI exchanges again on expiry."
+							},
+							"description": {
+								"type": "string",
+								"maxLength": 200
+							}
+						},
+						"required": [
+							"profile_id",
+							"issuer",
+							"conditions",
+							"scopes"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type ProfileOidcTrustRuleCreateInput = {\n\t/** Profile id (prf_...). */\n\tprofile_id: string\n\t/** Issuer id from profileOidcIssuerList: a built-in id such as github-actions, or a custom issuer id (oidci_...). */\n\tissuer: string\n\t/** Claim conditions that must all match: {claim, op: \"equals\", value}, {claim, op: \"one_of\", values}, or {claim, op: \"glob\", value} (* matches anything). One must be an exact match on an identity claim of the issuer (for GitHub Actions: repository_id, repository_owner_id, or sub); issuer-only rules are refused. Prefer numeric ids over names, and add ref, environment, or job_workflow_ref. */\n\tconditions: Array<{\n\tclaim: string\n\top: \"equals\"\n\tvalue: string\n} | {\n\tclaim: string\n\top: \"one_of\"\n\tvalues: Array<string>\n} | {\n\tclaim: string\n\top: \"glob\"\n\tvalue: string\n}>\n\t/** API token scopes the exchanged token gets, such as org:execute. The profile grants still decide what it can reach. */\n\tscopes: Array<string>\n\t/** Seconds the exchanged profile token lasts (default 900, at most 21600). The CLI exchanges again on expiry. */\n\ttoken_lifetime_seconds?: number\n\tdescription?: string\n}"
+				},
+				{
+					"name": "profileOidcTrustRuleUpdate",
+					"domain": "profiles",
+					"description": "Change a CI OIDC trust rule on one of your profiles. Omitted fields stay the same; conditions replace the whole list. Owners are emailed when the issuer, conditions, or scopes change. Guide: guide:ci_oidc.",
+					"keywords": [
+						"ci",
+						"oidc",
+						"trusted publishing",
+						"github actions",
+						"token exchange",
+						"workload identity",
+						"profile",
+						"trust rule",
+						"edit trust rule"
+					],
+					"readOnly": false,
+					"idempotent": true,
+					"destructive": false,
+					"orgPermission": "profile:manage",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"featureFlag": "ci-oidc-exchange",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"rule_id": {
+								"type": "string",
+								"minLength": 1,
+								"description": "Trust rule id (oidctr_...)."
+							},
+							"issuer": {
+								"type": "string",
+								"minLength": 1
+							},
+							"conditions": {
+								"description": "Claim conditions that must all match: {claim, op: \"equals\", value}, {claim, op: \"one_of\", values}, or {claim, op: \"glob\", value} (* matches anything). One must be an exact match on an identity claim of the issuer (for GitHub Actions: repository_id, repository_owner_id, or sub); issuer-only rules are refused. Prefer numeric ids over names, and add ref, environment, or job_workflow_ref.",
+								"minItems": 1,
+								"maxItems": 20,
+								"type": "array",
+								"items": {
+									"oneOf": [
+										{
+											"type": "object",
+											"properties": {
+												"claim": {
+													"type": "string",
+													"minLength": 1,
+													"maxLength": 100,
+													"pattern": "^[A-Za-z0-9_.:/-]+$"
+												},
+												"op": {
+													"type": "string",
+													"const": "equals"
+												},
+												"value": {
+													"type": "string",
+													"minLength": 1,
+													"maxLength": 500
+												}
+											},
+											"required": [
+												"claim",
+												"op",
+												"value"
+											],
+											"additionalProperties": false
+										},
+										{
+											"type": "object",
+											"properties": {
+												"claim": {
+													"type": "string",
+													"minLength": 1,
+													"maxLength": 100,
+													"pattern": "^[A-Za-z0-9_.:/-]+$"
+												},
+												"op": {
+													"type": "string",
+													"const": "one_of"
+												},
+												"values": {
+													"minItems": 1,
+													"maxItems": 50,
+													"type": "array",
+													"items": {
+														"type": "string",
+														"minLength": 1,
+														"maxLength": 500
+													}
+												}
+											},
+											"required": [
+												"claim",
+												"op",
+												"values"
+											],
+											"additionalProperties": false
+										},
+										{
+											"type": "object",
+											"properties": {
+												"claim": {
+													"type": "string",
+													"minLength": 1,
+													"maxLength": 100,
+													"pattern": "^[A-Za-z0-9_.:/-]+$"
+												},
+												"op": {
+													"type": "string",
+													"const": "glob"
+												},
+												"value": {
+													"type": "string",
+													"minLength": 1,
+													"maxLength": 500
+												}
+											},
+											"required": [
+												"claim",
+												"op",
+												"value"
+											],
+											"additionalProperties": false
+										}
+									]
+								}
+							},
+							"scopes": {
+								"minItems": 1,
+								"maxItems": 64,
+								"type": "array",
+								"items": {
+									"type": "string",
+									"minLength": 1
+								},
+								"description": "API token scopes the exchanged token gets, such as org:execute. The profile grants still decide what it can reach."
+							},
+							"token_lifetime_seconds": {
+								"type": "integer",
+								"minimum": 60,
+								"maximum": 21600,
+								"description": "Seconds the exchanged profile token lasts (default 900, at most 21600). The CLI exchanges again on expiry."
+							},
+							"description": {
+								"type": "string",
+								"maxLength": 200
+							}
+						},
+						"required": [
+							"rule_id"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type ProfileOidcTrustRuleUpdateInput = {\n\t/** Trust rule id (oidctr_...). */\n\trule_id: string\n\tissuer?: string\n\t/** Claim conditions that must all match: {claim, op: \"equals\", value}, {claim, op: \"one_of\", values}, or {claim, op: \"glob\", value} (* matches anything). One must be an exact match on an identity claim of the issuer (for GitHub Actions: repository_id, repository_owner_id, or sub); issuer-only rules are refused. Prefer numeric ids over names, and add ref, environment, or job_workflow_ref. */\n\tconditions?: Array<{\n\tclaim: string\n\top: \"equals\"\n\tvalue: string\n} | {\n\tclaim: string\n\top: \"one_of\"\n\tvalues: Array<string>\n} | {\n\tclaim: string\n\top: \"glob\"\n\tvalue: string\n}>\n\t/** API token scopes the exchanged token gets, such as org:execute. The profile grants still decide what it can reach. */\n\tscopes?: Array<string>\n\t/** Seconds the exchanged profile token lasts (default 900, at most 21600). The CLI exchanges again on expiry. */\n\ttoken_lifetime_seconds?: number\n\tdescription?: string\n}"
+				},
+				{
+					"name": "profileOidcTrustRuleDelete",
+					"domain": "profiles",
+					"description": "Delete a CI OIDC trust rule. Tokens already exchanged keep working until they expire; revoke them with tokenRevoke if needed. Guide: guide:ci_oidc.",
+					"keywords": [
+						"ci",
+						"oidc",
+						"trusted publishing",
+						"github actions",
+						"token exchange",
+						"workload identity",
+						"profile",
+						"trust rule",
+						"delete trust rule"
+					],
+					"readOnly": false,
+					"idempotent": true,
+					"destructive": true,
+					"orgPermission": "profile:manage",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"featureFlag": "ci-oidc-exchange",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"rule_id": {
+								"type": "string",
+								"minLength": 1,
+								"description": "Trust rule id (oidctr_...)."
+							}
+						},
+						"required": [
+							"rule_id"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type ProfileOidcTrustRuleDeleteInput = {\n\t/** Trust rule id (oidctr_...). */\n\trule_id: string\n}"
 				}
 			]
 		},

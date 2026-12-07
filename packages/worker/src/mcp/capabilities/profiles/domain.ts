@@ -7,6 +7,7 @@ import {
 	profileRevokeCapability,
 	profileUpdateCapability,
 } from './capabilities.ts'
+import { profileOidcTrustCapabilities } from './oidc-trust-capabilities.ts'
 
 export const profilesDomain = defineDomain({
 	name: capabilityDomainNames.profiles,
@@ -24,6 +25,8 @@ export const profilesDomain = defineDomain({
 		'scoped access',
 		'expiry',
 		'experiment',
+		'ci oidc',
+		'trusted publishing',
 	],
 	capabilities: [
 		profileListCapability,
@@ -31,5 +34,6 @@ export const profilesDomain = defineDomain({
 		profileCreateCapability,
 		profileUpdateCapability,
 		profileRevokeCapability,
+		...profileOidcTrustCapabilities,
 	],
 })

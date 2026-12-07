@@ -100,6 +100,8 @@ export const notSelfServeExperimentFlags: Partial<
 > = {
 	'files-workspace':
 		'Architecture review and controlled experimenter rollout are required before self-serve access.',
+	'ci-oidc-exchange':
+		'Gates a credential authority boundary (CI tokens become profile tokens), so orgs are enrolled deliberately rather than self-serve.',
 	'publish-offload':
 		'Turned on and off with the execution-contexts experiment (its linkedFlagKeys), so publishing from a context needs no second opt-in.',
 }

@@ -193,6 +193,18 @@ export const featureFlagDefinitions = [
 			"Publish offload: build a package on the CLI machine or an execution context the publisher runs, upload the bundles, and let the server verify them before it serves the commit. Off by default. Publishing on an execution context (by chain, a named context, or a package's kody.publish.execution.context binding) also needs execution-contexts; `--build local` needs only this flag. Product choices live in #worker/publish-offload/policy.ts.",
 	},
 	{
+		key: 'ci-oidc-exchange',
+		removeWhen:
+			'CI OIDC token exchange ships to everyone; delete the flag and gate sites.',
+		reviewBy: '2027-03-01',
+		defaultEnabled: false,
+		defaultAudience: 'experiments_opt_in',
+		description:
+			'CI OIDC token exchange (trusted publishing): a CI job trades a short-lived OIDC JWT from its issuer for a short-lived profile token when a trust rule on that profile matches. Gates the exchange endpoint and the issuer and trust rule capabilities. Off by default; enable with audience experiments_opt_in.',
+		// Intentionally no successMetric: a credential authority boundary, not
+		// a product experiment.
+	},
+	{
 		key: 'credential-need-enforcement',
 		removeWhen:
 			'Enforcement is on for everyone with no new credential_need_undeclared regressions; delete the flag and gate sites.',
@@ -249,6 +261,8 @@ export const executionContextsFlagKey =
 export const publishOffloadFlagKey = 'publish-offload' satisfies FeatureFlagKey
 export const packageWasmModulesFlagKey =
 	'package-wasm-modules' satisfies FeatureFlagKey
+
+export const ciOidcExchangeFlagKey = 'ci-oidc-exchange' satisfies FeatureFlagKey
 
 export const credentialNeedEnforcementFlagKey =
 	'credential-need-enforcement' satisfies FeatureFlagKey
