@@ -179,21 +179,23 @@ await kody.adminCredentialTransfer({
   allowed packages, and fill placement (`placement_json`, the placement opt-in)
   exactly. The dry run lists them, and a change after the dry run is plan drift.
   Local reads and raw signing reset to off (`credential_setting_reset`).
-- It lands in the target's org-level (user-scope) bucket. The batch creates that
-  bucket if the target has none. A same-named secret there is a
+- A secret lands in the target's org-level (user-scope) bucket. The batch
+  creates that bucket if the target has none. A same-named secret there is a
   `target_entry_exists` clash.
 - `credential_mappings` rows of packages in the batch that name a moved
   credential move with them, so those packages and their jobs keep resolving it
   with no reconnect.
-- A platform OAuth connection keeps its credential id, provider account, scopes
-  and OAuth grant. Apply re-seals its access and refresh tokens and checks the
-  connection's refresh lease. Apply refuses with
-  `connection_refresh_in_progress` while any holder remains, even after the
-  lease expires. Retry after it finishes. If the lease was abandoned, refresh or
-  reconnect in the source org and review a fresh dry run. If a refresh races the
-  commit or changes the sealed grant after the plan reads it, the batch aborts
-  without moving anything. A same-named connection or MCP server in the target
-  clashes.
+- A platform OAuth connection stays in `user_integrations` under the target org
+  and keeps its credential id, provider account, scopes, and OAuth grant (see
+  the
+  [credential transfer test](../../packages/worker/src/package-transfer/credential-transfer.node.test.ts)).
+  Apply re-seals its access and refresh tokens and checks the connection's
+  refresh lease. Apply refuses with `connection_refresh_in_progress` while any
+  holder remains, even after the lease expires. Retry after it finishes. If the
+  lease was abandoned, refresh or reconnect in the source org and review a fresh
+  dry run. If a refresh races the commit or changes the sealed grant after the
+  plan reads it, the batch aborts without moving anything. A same-named
+  connection or MCP server in the target clashes.
 
 The move refuses (`credential_used_in_source`) while anything left in the source
 still uses a moved credential. The dry run lists each in
