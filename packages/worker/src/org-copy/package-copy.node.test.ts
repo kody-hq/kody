@@ -6,8 +6,10 @@ import {
 	type OwnerId,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
+import { AccountDeletionWritersActiveError } from '#worker/account/deletion-state.ts'
 import { upsertGrant } from '#worker/orgs/access-writes.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
+import { softDeleteOrg } from '#worker/orgs/soft-delete.ts'
 import { insertSavedPackage } from '#worker/package-registry/repo.ts'
 import {
 	getEntitySourceByIdForUser,
@@ -23,6 +25,7 @@ import {
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { buildPackageStorageId } from '#worker/storage-ids.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
+import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
 import { runPackageCopy } from './package-copy.ts'
 
 const { writeDraft, loadPublished } = vi.hoisted(() => ({
@@ -97,6 +100,7 @@ async function fixture() {
 		new URL('../../../jobs-worker/migrations/', import.meta.url),
 	)
 	const env = {
+		...createInMemoryUserMeterEnv(),
 		APP_DB: db,
 		AUDIT_DB: auditDb,
 		JOBS: createD1JobsStore(createD1FromSqlite(jobsDb)),
@@ -236,6 +240,7 @@ async function fixture() {
 			...(targetName && { targetName }),
 		})
 	return {
+		env,
 		db,
 		sqlite,
 		auditDb,
@@ -252,6 +257,26 @@ async function fixture() {
 		insertPackage,
 	}
 }
+
+test('holds the target org write lease while writing the copied Git draft', async () => {
+	const t = await fixture()
+	await t.grantRead()
+	t.allowTargetCreate()
+	const plan = await t.plan()
+	writeDraft.mockImplementationOnce(async () => {
+		await expect(
+			softDeleteOrg({
+				env: t.env,
+				orgId: t.targetOrg,
+				actorUserId: 'owner',
+			}),
+		).rejects.toBeInstanceOf(AccountDeletionWritersActiveError)
+	})
+	await expect(t.apply(plan.fingerprint)).resolves.toMatchObject({
+		outcome: 'applied',
+	})
+	expect(writeDraft).toHaveBeenCalledTimes(1)
+})
 
 test('separately requires source Read and target Create', async () => {
 	const t = await fixture()

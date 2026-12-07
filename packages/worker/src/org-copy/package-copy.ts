@@ -1,6 +1,7 @@
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
+import { withAccountWriteLease } from '#worker/account/deletion-state.ts'
 import {
 	getApiTokenRecord,
 	getApiTokenStatus,
@@ -392,98 +393,115 @@ export async function runPackageCopy(input: CopyInput) {
 	}
 	const db = env.APP_DB
 	const userId = to.org.id
+	const { published_commit: publishedCommit } = source
+	const { target_name: targetName } = plan
 	const audit = orgAuditWriterFromRequest(env, request)
-	await assertWithinEntitlement({
-		db,
-		userId,
-		email: null,
-		resource: 'saved_packages',
-	})
-	const newId = crypto.randomUUID()
-	const target = await ensureEntitySource({
+	return await withAccountWriteLease({
 		db,
 		env,
-		userId,
-		entityId: newId,
-		entityKind: 'package',
-		manifestPath: source.manifest_path,
-		sourceRoot: source.source_root,
-		requirePersistence: true,
-		requiresExplicitFirstPublish: true,
-	})
-	try {
-		await writeIndependentPackageDraft({
-			env,
-			sourceRepoId: source.repo_id,
-			publishedCommit: source.published_commit,
-			targetRepoId: target.repo_id,
-			manifestPath: source.manifest_path,
-			manifest: draft.manifest,
-			files: draft.files,
-		})
-		const details = {
-			fromOrgId: input.fromOrgId,
-			toOrgId: input.toOrgId,
-			sourcePackageId: input.packageId,
-			sourceRevision: source.published_commit,
-			targetPackageId: newId,
-		}
-		const audits = [
-			planOrgAuditOutbox(audit, {
-				orgId: source.user_id,
-				action: 'package.copied_out',
-				resourceType: 'package',
-				resourceId: input.packageId,
-				details,
-			}),
-			planOrgAuditOutbox(audit, {
-				orgId: userId,
-				action: 'package.copied_in',
-				resourceType: 'package',
-				resourceId: newId,
-				details,
-			}),
-		]
-		await insertSavedPackage(
-			db,
-			{
-				id: newId,
-				user_id: userId,
-				source_id: target.id,
-				name: plan.target_name,
-				description: draft.projection.description,
-				tags_json: JSON.stringify(draft.projection.tags),
-				search_text: draft.projection.searchText,
-				has_app: 0,
-				has_skills: 0,
-				hidden: 0,
-				is_private: 1,
-			},
-			null,
-			{
-				stamp: false,
-				auditStatements: audits.map((entry) =>
-					orgAuditOutboxInsertStatement(db, entry),
-				),
-			},
-		)
-		for (const entry of audits) await commitOrgAuditOutbox(audit, entry)
-	} catch (error) {
-		const created = await getSavedPackageById(db, { userId, packageId: newId })
-		if (!created) {
-			await deleteUserScopedArtifactRepo({
+		stableUserId: userId,
+		holder: 'adminPackageCopy',
+		async write() {
+			await assertWithinEntitlement({
+				db,
+				userId,
+				email: null,
+				resource: 'saved_packages',
+			})
+			const newId = crypto.randomUUID()
+			const target = await ensureEntitySource({
+				db,
 				env,
 				userId,
-				repoName: target.repo_id,
-			}).catch((cause: unknown) =>
-				reportHandledError('remove-failed-package-copy-repo', cause),
-			)
-			await deleteEntitySource(env, { id: target.id, userId }).catch(
-				(cause: unknown) =>
-					reportHandledError('remove-failed-package-copy-source', cause),
-			)
-		}
-		throw error
-	}
-	return { ...result, outcome: 'applied' as const, created_package_id: newId }
+				entityId: newId,
+				entityKind: 'package',
+				manifestPath: source.manifest_path,
+				sourceRoot: source.source_root,
+				requirePersistence: true,
+				requiresExplicitFirstPublish: true,
+			})
+			try {
+				await writeIndependentPackageDraft({
+					env,
+					sourceRepoId: source.repo_id,
+					publishedCommit,
+					targetRepoId: target.repo_id,
+					manifestPath: source.manifest_path,
+					manifest: draft.manifest,
+					files: draft.files,
+				})
+				const details = {
+					fromOrgId: input.fromOrgId,
+					toOrgId: input.toOrgId,
+					sourcePackageId: input.packageId,
+					sourceRevision: publishedCommit,
+					targetPackageId: newId,
+				}
+				const audits = [
+					planOrgAuditOutbox(audit, {
+						orgId: source.user_id,
+						action: 'package.copied_out',
+						resourceType: 'package',
+						resourceId: input.packageId,
+						details,
+					}),
+					planOrgAuditOutbox(audit, {
+						orgId: userId,
+						action: 'package.copied_in',
+						resourceType: 'package',
+						resourceId: newId,
+						details,
+					}),
+				]
+				await insertSavedPackage(
+					db,
+					{
+						id: newId,
+						user_id: userId,
+						source_id: target.id,
+						name: targetName,
+						description: draft.projection.description,
+						tags_json: JSON.stringify(draft.projection.tags),
+						search_text: draft.projection.searchText,
+						has_app: 0,
+						has_skills: 0,
+						hidden: 0,
+						is_private: 1,
+					},
+					null,
+					{
+						stamp: false,
+						auditStatements: audits.map((entry) =>
+							orgAuditOutboxInsertStatement(db, entry),
+						),
+					},
+				)
+				for (const entry of audits) await commitOrgAuditOutbox(audit, entry)
+			} catch (error) {
+				const created = await getSavedPackageById(db, {
+					userId,
+					packageId: newId,
+				})
+				if (!created) {
+					await deleteUserScopedArtifactRepo({
+						env,
+						userId,
+						repoName: target.repo_id,
+					}).catch((cause: unknown) =>
+						reportHandledError('remove-failed-package-copy-repo', cause),
+					)
+					await deleteEntitySource(env, { id: target.id, userId }).catch(
+						(cause: unknown) =>
+							reportHandledError('remove-failed-package-copy-source', cause),
+					)
+				}
+				throw error
+			}
+			return {
+				...result,
+				outcome: 'applied' as const,
+				created_package_id: newId,
+			}
+		},
+	})
 }
