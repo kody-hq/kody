@@ -17,7 +17,7 @@ import {
 	publishBuilderVersion,
 	type EcpPublishBuildSource,
 } from '@kody-internal/shared/execution-context-protocol/frames.ts'
-import { buildPublishBuilder } from '../scripts/build-publish-builder.mjs'
+import { buildPublishBuilder } from '../../../tools/build-publish-builder.mjs'
 import {
 	isResourceLimitRefusal,
 	offloadCommandsText,
@@ -28,6 +28,7 @@ import {
 	buildWorkingTreeLocally,
 	contextCloneGitEnv,
 	gitMissingMessage,
+	loadPublishBuilder,
 	postPublishBuilderRequest,
 	publishBuildUploadUrl,
 	runContextPublishBuild,
@@ -595,6 +596,7 @@ test('a builder that fails to start leaves no temp folder', async () => {
 				dir,
 				packageId: 'pkg-1',
 				apiUrl: 'https://kody.test',
+				loadBuilder: () => loadPublishBuilder(),
 			}),
 		)
 	} finally {
@@ -725,6 +727,7 @@ test('the context build uses the server plan even when its bundled schema predat
 		userId: 'user-1',
 		apiUrl: 'https://kody.test',
 		fetchFn: upload.fetchFn,
+		loadBuilder: () => loadPublishBuilder(),
 	}
 	await assert.rejects(
 		runContextPublishBuild({

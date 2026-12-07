@@ -70536,6 +70536,10 @@ export const capabilityManifest = {
 							"builder_version": {
 								"type": "number"
 							},
+							"builder_digest": {
+								"type": "string",
+								"pattern": "^[a-f0-9]{64}$"
+							},
 							"chunk_bytes": {
 								"type": "number"
 							},
@@ -70574,7 +70578,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type PackagePublishBuildCreateInput = {\n\t/** Saved-package UUID. Use when the scoped name is not known, or for a stable ref. */\n\tpackage_id?: string\n\t/** Package name (`@owner/leaf` or the name leaf). Prefer this when you know the name. */\n\tname?: string\n\t/** Deprecated leftover alias for the package name (`@owner/leaf` or the name leaf). Prefer `name` or `package_id`. */\n\tkody_id?: string\n\t/** `cli`: return an upload ticket so this machine builds and uploads. `context`: build on an execution context you operate; the call waits for the context to build and seal the upload. */\n\torigin: \"cli\" | \"context\"\n\t/** Execution context name or id for `origin: context`. Omit to try eligible contexts in your execution chain. A context must take the build. */\n\tcontext?: string\n\t/** The commit the caller is about to build (the CLI sends its pushed HEAD). Refused unless it is the commit Kody sees at the head of the package repo. */\n\texpected_commit?: string\n}",
-					"outputTypeDefinition": "type PackagePublishBuildCreateOutput = {\n\tbuild_id: string\n\tpackage_id: string\n\tcommit: string\n\torigin: \"cli\" | \"context\"\n\tstatus: \"uploading\" | \"sealed\"\n\t/** `cli` only. Bearer token for this one build; it cannot publish. */\n\tupload_ticket?: string\n\t/** Upload API path; join it with the Open API host the caller uses. */\n\tupload_path: string\n\t/** Package source root in the repo; the builder applies its `.kodyignore` to the checked-out files after cloning. */\n\tsource_root: string\n\t/** Repo path of the package.json the builder reads. */\n\tmanifest_path: string\n\texpires_at: string\n\tbuilder_version: number\n\tchunk_bytes: number\n\tmax_source_bytes: number\n\tmax_target_bytes: number\n\tcontext_name?: string | null\n\tdocs_url: string\n}"
+					"outputTypeDefinition": "type PackagePublishBuildCreateOutput = {\n\tbuild_id: string\n\tpackage_id: string\n\tcommit: string\n\torigin: \"cli\" | \"context\"\n\tstatus: \"uploading\" | \"sealed\"\n\t/** `cli` only. Bearer token for this one build; it cannot publish. */\n\tupload_ticket?: string\n\t/** Upload API path; join it with the Open API host the caller uses. */\n\tupload_path: string\n\t/** Package source root in the repo; the builder applies its `.kodyignore` to the checked-out files after cloning. */\n\tsource_root: string\n\t/** Repo path of the package.json the builder reads. */\n\tmanifest_path: string\n\texpires_at: string\n\tbuilder_version: number\n\tbuilder_digest?: string\n\tchunk_bytes: number\n\tmax_source_bytes: number\n\tmax_target_bytes: number\n\tcontext_name?: string | null\n\tdocs_url: string\n}"
 				},
 				{
 					"name": "packageCheck",

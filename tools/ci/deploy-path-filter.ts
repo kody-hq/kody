@@ -48,8 +48,10 @@ const originAndPlatformPathPrefixes = [
 const originOnlyExactPaths = new Set([
 	'packages/worker/universal/blog-display.ts',
 	'vite.config.ts',
+	'tools/build-publish-builder.mjs',
 	'tools/deploy.ts',
 	'tools/origin-worker-config.ts',
+	'tools/vite-publish-builder.ts',
 ])
 
 // Origin still handles package-app origin isolation and inline serving

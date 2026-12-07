@@ -41,6 +41,7 @@ import {
 	purgeExpiredPublishBuilds,
 } from '#worker/publish-offload/store.ts'
 import { publishBuilderVersion } from '#worker/publish-offload/types.ts'
+import { deployedPublishBuilderDigest } from '#worker/publish-offload/builder-artifact.ts'
 import { resolveArtifactSourceHead } from '#worker/repo/artifacts.ts'
 import { resolveOwnedPackageSource } from './resolve-package-source.ts'
 
@@ -152,6 +153,10 @@ const outputSchema = z.toJSONSchema(
 			.describe('Repo path of the package.json the builder reads.'),
 		expires_at: z.string(),
 		builder_version: z.number(),
+		builder_digest: z
+			.string()
+			.regex(/^[a-f0-9]{64}$/)
+			.optional(),
 		chunk_bytes: z.number(),
 		max_source_bytes: z.number(),
 		max_target_bytes: z.number(),
@@ -290,6 +295,7 @@ async function createBuild(
 		commit: head.commit,
 		origin: args.origin,
 	})
+	const builderDigest = deployedPublishBuilderDigest()
 	const common = {
 		build_id: created.buildId,
 		package_id: packageId,
@@ -300,6 +306,7 @@ async function createBuild(
 		manifest_path: source.manifest_path,
 		expires_at: created.expiresAt,
 		builder_version: publishBuilderVersion,
+		...(builderDigest ? { builder_digest: builderDigest } : {}),
 		chunk_bytes: publishOffloadLimits.chunkBytes,
 		max_source_bytes: publishOffloadLimits.maxSourceBytes,
 		max_target_bytes: publishOffloadLimits.maxTargetBytes,

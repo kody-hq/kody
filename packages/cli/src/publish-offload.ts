@@ -88,6 +88,7 @@ async function buildThenPublish(input: {
 		...(pushed ? { expected_commit: pushed.head } : {}),
 	})) as {
 		build_id: string
+		builder_digest?: string
 		package_id: string
 		commit: string
 		upload_path: string
@@ -112,6 +113,9 @@ async function buildThenPublish(input: {
 				buildId: created.build_id,
 				packageId: created.package_id,
 				commit: created.commit,
+				...(created.builder_digest === undefined
+					? {}
+					: { builderDigest: created.builder_digest }),
 				...(created.source_root ? { sourceRoot: created.source_root } : {}),
 				...(created.manifest_path
 					? { manifestPath: created.manifest_path }

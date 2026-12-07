@@ -3,8 +3,8 @@
  * artifact bundler. The upload keeps linked package imports as placeholders;
  * Kody resolves them when it commits the upload.
  *
- * The CLI bundles this as `dist/publish-builder.js`. It needs no registry
- * bindings and can emit server Wasm modules for Kody to validate on upload.
+ * The served builder needs no registry bindings and can emit server Wasm
+ * modules for Kody to validate on upload.
  */
 import {
 	buildPublishedPackageArtifactTargetBundle,

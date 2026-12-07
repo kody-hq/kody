@@ -4,7 +4,7 @@ import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 
-const workerDir = fileURLToPath(new URL('../../worker', import.meta.url))
+const workerDir = fileURLToPath(new URL('../packages/worker', import.meta.url))
 
 // Publish offload builder: the worker's own artifact builders, served from
 // a local workerd (the bundler only runs there), so a CLI or
@@ -41,7 +41,7 @@ function embeddedTypescriptLibMapSource(bundlerSource) {
 	const match = typescriptLibMapPattern.exec(bundlerSource)
 	if (!match) {
 		throw new Error(
-			'@cloudflare/worker-bundler no longer defines createDefaultTypeScriptLibMap the way packages/cli/scripts/build-publish-builder.mjs expects. Update the publish builder so it still embeds the TypeScript lib files instead of downloading them.',
+			'@cloudflare/worker-bundler no longer defines createDefaultTypeScriptLibMap the way tools/build-publish-builder.mjs expects. Update the publish builder so it still embeds the TypeScript lib files instead of downloading them.',
 		)
 	}
 	const require = createRequire(path.join(workerDir, 'index.js'))
@@ -73,6 +73,10 @@ function embeddedTypescriptLibMapSource(bundlerSource) {
  */
 export async function buildPublishBuilder({
 	outDir,
+	entryPoint = path.join(
+		workerDir,
+		'src/publish-offload/builder-workerd-entry.ts',
+	),
 	write = true,
 	metafile = false,
 }) {
@@ -80,10 +84,7 @@ export async function buildPublishBuilder({
 	if (write) mkdirSync(builderWasmDir, { recursive: true })
 	return await build({
 		entryPoints: {
-			'publish-builder': path.join(
-				workerDir,
-				'src/publish-offload/builder-workerd-entry.ts',
-			),
+			'publish-builder': entryPoint,
 		},
 		outdir: outDir,
 		write,
@@ -154,7 +155,7 @@ export async function buildPublishBuilder({
 								return {
 									errors: [
 										{
-											text: `The publish builder imports the worker generated module "${name}", which packages/cli/scripts/build-publish-builder.mjs does not bundle. Add it to workerGeneratedModules, or to workerGeneratedModulesBuildsNeverLoad if no build can load it.`,
+											text: `The publish builder imports the worker generated module "${name}", which tools/build-publish-builder.mjs does not bundle. Add it to workerGeneratedModules, or to workerGeneratedModulesBuildsNeverLoad if no build can load it.`,
 										},
 									],
 								}

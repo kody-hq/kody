@@ -1,11 +1,15 @@
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { request as httpRequest } from 'node:http'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { cliApiHeaders } from './client-telemetry.js'
+import {
+	extractPublishBuilder,
+	resolvePublishBuilderArtifact,
+} from './publish-builder-artifact.js'
 import {
 	publishBuilderVersion,
 	type EcpPublishBuildSource,
@@ -90,18 +94,62 @@ ${wasm}
 }
 
 /**
- * The worker's bundler only runs inside workerd, so serve the builder
- * (`dist/publish-builder.js`, built from the worker's own source) from a
- * local workerd with no network and no bindings, and POST the tree to it.
+ * Run the publish builder in a local workerd with no network or bindings.
  */
-export async function loadPublishBuilder(): Promise<PublishBuilder> {
+export async function loadPublishBuilder(
+	input?: Parameters<typeof resolvePublishBuilderArtifact>[0] & {
+		log?: (line: string) => void
+	},
+): Promise<PublishBuilder> {
 	const { fileURLToPath } = await import('node:url')
-	const distDir =
-		process.env.KODY_PUBLISH_BUILDER_DIR ??
-		path.dirname(fileURLToPath(import.meta.url))
+	const artifact = input
+		? await resolvePublishBuilderArtifact(input)
+		: undefined
+	const override =
+		input === undefined ? process.env.KODY_PUBLISH_BUILDER_DIR : undefined
+	if (artifact && 'fallback' in artifact) {
+		const reason =
+			artifact.fallback === 'offline'
+				? 'offline with no cached builder'
+				: 'the server does not advertise a publish builder'
+		;(input?.log ?? console.error)(
+			`Using the embedded v3 publish builder because ${reason}.`,
+		)
+	}
 	const workDir = await mkdtemp(path.join(tmpdir(), 'kody-publish-builder-'))
 	try {
-		return await startPublishBuilder({ distDir, workDir })
+		let wasmModules: Array<string>
+		if (override) {
+			const { copyFile, readdir } = await import('node:fs/promises')
+			const wasmDir = path.join(override, 'publish-builder-wasm')
+			wasmModules = await readdir(wasmDir).catch(() => [])
+			await copyFile(
+				path.join(override, 'publish-builder.js'),
+				path.join(workDir, 'publish-builder.js'),
+			)
+			await Promise.all(
+				wasmModules.map((name) =>
+					copyFile(path.join(wasmDir, name), path.join(workDir, name)),
+				),
+			)
+		} else {
+			const bytes =
+				artifact && 'bytes' in artifact
+					? artifact.bytes
+					: await readFile(
+							path.join(
+								path.dirname(fileURLToPath(import.meta.url)),
+								'publish-builder-v3.bin',
+							),
+						).catch((error: NodeJS.ErrnoException) => {
+							if (error.code !== 'ENOENT') throw error
+							return readFile(
+								new URL('../publish-builder-fallback/v3.bin', import.meta.url),
+							)
+						})
+			wasmModules = await extractPublishBuilder(bytes, workDir)
+		}
+		return await startPublishBuilder({ wasmModules, workDir })
 	} catch (error) {
 		await rm(workDir, { recursive: true, force: true })
 		throw error
@@ -275,22 +323,13 @@ export function postPublishBuilderRequest(input: {
 }
 
 async function startPublishBuilder(input: {
-	distDir: string
+	wasmModules: Array<string>
 	workDir: string
 }): Promise<PublishBuilder> {
-	const { copyFile, readdir, writeFile } = await import('node:fs/promises')
+	const { writeFile } = await import('node:fs/promises')
 	const { ensureWorkerdBinary } = await import('./workerd-binary.js')
 	const { startWorkerd } = await import('./dev/workerd-process.js')
-	const { distDir, workDir } = input
-	const wasmDir = path.join(distDir, 'publish-builder-wasm')
-	const wasmModules = await readdir(wasmDir).catch(() => [] as Array<string>)
-	await copyFile(
-		path.join(distDir, 'publish-builder.js'),
-		path.join(workDir, 'publish-builder.js'),
-	)
-	for (const name of wasmModules) {
-		await copyFile(path.join(wasmDir, name), path.join(workDir, name))
-	}
+	const { wasmModules, workDir } = input
 	const configPath = path.join(workDir, 'config.capnp')
 	await writeFile(configPath, builderWorkerdConfig({ wasmModules }))
 	const workerdPath = await ensureWorkerdBinary()
@@ -326,6 +365,7 @@ export type PublishBuildTicket = {
 	buildId: string
 	packageId: string
 	commit: string
+	builderDigest?: string
 	/** Entity source root and manifest path; default `/` and `package.json`. */
 	sourceRoot?: string
 	manifestPath?: string
@@ -552,7 +592,16 @@ export async function runLocalPublishBuild(input: {
 	const started = Date.now()
 	const tree = await readCommitTree(input.dir, input.ticket.commit)
 	log(`Building ${tree.length} files at ${input.ticket.commit.slice(0, 12)}…`)
-	const builder = await (input.loadBuilder ?? loadPublishBuilder)()
+	const builder = await (input.loadBuilder?.() ??
+		loadPublishBuilder({
+			mode: 'publish',
+			apiUrl: input.apiUrl,
+			...(input.ticket.builderDigest === undefined
+				? {}
+				: { digest: input.ticket.builderDigest }),
+			...(input.fetchFn ? { fetchFn: input.fetchFn } : {}),
+			...(input.log ? { log: input.log } : {}),
+		}))
 	const { files, targets: built } = await builder
 		.buildPublishTargets({
 			files: tree.map((file) => ({
@@ -704,6 +753,9 @@ export async function runContextPublishBuild(input: {
 				buildId: input.source.buildId,
 				packageId: input.source.packageId,
 				commit: input.source.commit,
+				...(input.source.builderDigest === undefined
+					? {}
+					: { builderDigest: input.source.builderDigest }),
 				...(input.source.sourceRoot
 					? { sourceRoot: input.source.sourceRoot }
 					: {}),
@@ -734,7 +786,6 @@ export async function buildWorkingTreeLocally(input: {
 	apiUrl: string
 	loadBuilder?: () => Promise<PublishBuilder>
 }) {
-	const { readFile } = await import('node:fs/promises')
 	const paths = (
 		await git(input.dir, [
 			'ls-files',
@@ -757,7 +808,11 @@ export async function buildWorkingTreeLocally(input: {
 		}
 	}
 	const started = Date.now()
-	const builder = await (input.loadBuilder ?? loadPublishBuilder)()
+	const builder = await (input.loadBuilder?.() ??
+		loadPublishBuilder({
+			mode: 'check',
+			apiUrl: input.apiUrl,
+		}))
 	const built = await builder
 		.buildPublishTargets({
 			files,

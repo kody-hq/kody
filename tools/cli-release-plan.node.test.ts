@@ -48,7 +48,7 @@ test('the runtime planner and workflow include the shipped entry graph and build
 	).toEqual([])
 })
 
-test('the release workflow watches the shipped CLI and publish builder inputs', async () => {
+test('the release workflow watches shipped CLI inputs but the live publish builder cannot request a CLI release', async () => {
 	const workflow = readFileSync(
 		new URL('../.github/workflows/publish-cli.yml', import.meta.url),
 		'utf8',
@@ -57,19 +57,22 @@ test('the release workflow watches the shipped CLI and publish builder inputs', 
 		([, glob]) => glob!,
 	)
 	const inputs = await collectCliBundleInputs()
-	const schema = 'packages/worker/src/package-registry/types.ts'
 	const builderEntry =
 		'packages/worker/src/publish-offload/builder-workerd-entry.ts'
+	const frozenBuilder = 'packages/cli/publish-builder-fallback/v3.bin'
 	expect(inputs.has(schema)).toBe(true)
-	expect(inputs.has(builderEntry)).toBe(true)
+	expect(inputs.has(builderEntry)).toBe(false)
 	expect(inputs.has('packages/worker/package.json')).toBe(false)
 	expect(
 		[...inputs].filter(
 			(path) => !globs.some((glob) => posix.matchesGlob(path, glob)),
 		),
 	).toEqual([])
-	expect(cliPathAffectsPublishedPackage(schema, inputs)).toBe(true)
-	expect(cliPathAffectsPublishedPackage(builderEntry, inputs)).toBe(true)
+	expect(cliPathAffectsPublishedPackage(builderEntry, inputs)).toBe(false)
+	expect(cliPathAffectsPublishedPackage(frozenBuilder, inputs)).toBe(true)
+	expect(globs.some((glob) => posix.matchesGlob(frozenBuilder, glob))).toBe(
+		true,
+	)
 	expect(
 		cliPathAffectsPublishedPackage(
 			'packages/worker/src/index.node.test.ts',

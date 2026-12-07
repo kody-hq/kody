@@ -1,4 +1,8 @@
 import { officeViewers } from './tools/vite-office-viewers.ts'
+import {
+	buildServedPublishBuilder,
+	servePublishBuilder,
+} from './tools/vite-publish-builder.ts'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { cloudflare } from '@cloudflare/vite-plugin'
@@ -179,11 +183,13 @@ export default defineConfig(async ({ command }) => {
 			.map((value) => value?.trim().toLowerCase() ?? '')
 			.find((value) => /^[a-f0-9]{40}$/.test(value)) ?? ''
 
+	const publishBuilder = await buildServedPublishBuilder()
 	return {
 		base: '/',
 		publicDir: 'packages/worker/public',
 		define: {
 			__KODY_APP_COMMIT_SHA__: JSON.stringify(bakedAppCommitSha),
+			__KODY_PUBLISH_BUILDER_DIGEST__: JSON.stringify(publishBuilder.digest),
 		},
 		environments: {
 			client: {
@@ -227,6 +233,7 @@ export default defineConfig(async ({ command }) => {
 			outDir: process.env.KODY_VITE_OUTDIR ?? 'dist',
 		},
 		plugins: [
+			servePublishBuilder(publishBuilder),
 			officeViewers(),
 			harfbuzzWorker(),
 			markdownAsText(),
