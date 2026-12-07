@@ -107,6 +107,7 @@ function buildOrigin(skipBuild: boolean) {
 			APP_COMMIT_SHA: '',
 			DEPLOY_COMMIT_SHA: '',
 			GITHUB_SHA: '',
+			KODY_DEV_RUNTIME_BUILD: '1',
 		})
 	const server = join(repoRoot, 'dist/server')
 	const client = join(repoRoot, 'dist/client')
@@ -143,6 +144,7 @@ function buildSibling(worker: SiblingWorker) {
 		out,
 	])
 	stripSourceMaps(out)
+	rmSync(join(out, 'README.md'), { force: true })
 	relocateGeneratedModules(out)
 	const production = flattenProductionConfig(
 		parseJsonc<Record<string, unknown>>(readFileSync(configPath, 'utf8')),
@@ -175,6 +177,7 @@ function buildMockCloudflare() {
 		out,
 	])
 	stripSourceMaps(out)
+	rmSync(join(out, 'README.md'), { force: true })
 	const source = parseJsonc<Record<string, unknown>>(
 		readFileSync(configPath, 'utf8'),
 	)

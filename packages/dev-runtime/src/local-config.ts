@@ -45,6 +45,8 @@ const droppedKeys = [
 	'preview_urls',
 	'workers_dev',
 	'account_id',
+	'configPath',
+	'userConfigPath',
 ] as const
 
 /**
