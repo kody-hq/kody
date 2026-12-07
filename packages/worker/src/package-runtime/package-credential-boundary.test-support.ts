@@ -6,6 +6,7 @@ import { env } from 'cloudflare:workers'
 import { vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { runBundledModuleWithRegistry } from '#mcp/run-kody-registry.ts'
+import { storePublishedCredentialNeeds } from '#worker/credentials/credential-needs-closure.ts'
 import { ensureEntitlementTestSchema } from '#worker/entitlements/test-schema.ts'
 import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
 import { ensurePersonalOrg } from '#worker/orgs/provision.ts'
@@ -181,6 +182,12 @@ export async function publishForkedPackage(input: {
 		userId: input.userId,
 		source,
 		snapshot: { files: input.sourceFiles },
+	})
+	await storePublishedCredentialNeeds({
+		env,
+		source,
+		publishedCommit: source.published_commit,
+		files: input.sourceFiles,
 	})
 	for (const target of input.exports) {
 		const artifactBundle = await buildKodyImportableModuleBundle({

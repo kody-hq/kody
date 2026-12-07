@@ -599,9 +599,9 @@ test('publishSession on a large package runs every heavy step on its own throwaw
 	expect(isolateRuns.map((run) => run.op)).toEqual([
 		'notices',
 		'approval',
+		'store-credential-needs',
 		'write-snapshot',
 		'store-credential-stamp',
-		'store-credential-needs',
 		'refresh-projection',
 	])
 	expect(new Set(isolateRuns.map((run) => run.name)).size).toBe(
@@ -863,9 +863,9 @@ test('packagePublishExternalPush clones, checks, and finalizes a large package o
 		'checks',
 		'notices',
 		'approval',
+		'store-credential-needs',
 		'write-snapshot',
 		'store-credential-stamp',
-		'store-credential-needs',
 		'refresh-projection',
 	])
 	expect(isAncestorCommit).toHaveBeenCalledWith({

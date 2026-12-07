@@ -1,6 +1,10 @@
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
-import { packageSourceFiles } from '#worker/credentials/credential-needs-closure.ts'
+import {
+	packageSourceFiles,
+	storePublishedCredentialNeeds,
+	UnresolvedStagedCredentialDependencyError,
+} from '#worker/credentials/credential-needs-closure.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { readPublishedSourceSnapshot } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import type { PublishedPackageArtifactBuildTarget } from '#worker/package-runtime/published-bundle-artifacts.ts'
@@ -15,6 +19,7 @@ import { normalizeRepoWorkspacePath } from '#worker/repo/manifest.ts'
 import { stagePackageTransferCommit } from '#worker/repo/published-source-sync.ts'
 import type { TransferStagingFailure } from './approval-disposition.ts'
 import { rewriteTransferRelease } from './renamed-release.ts'
+import { StagedTransferCredentialNeedsUnavailable } from './staged-credential-needs.ts'
 
 export type TransferStage = {
 	packageId: string
@@ -35,6 +40,11 @@ export type TransferStage = {
 	}>
 }
 
+export type TransferStageFailure = {
+	failure: TransferStagingFailure
+	message?: string
+}
+
 export async function stageRenamedTransferRelease(input: {
 	env: Env
 	baseUrl: string
@@ -44,7 +54,7 @@ export async function stageRenamedTransferRelease(input: {
 	to: { id: OwnerId; slug: string }
 	targetName: string
 	renames: ReadonlyMap<string, string>
-}): Promise<{ stage: TransferStage } | { failure: TransferStagingFailure }> {
+}): Promise<{ stage: TransferStage } | TransferStageFailure> {
 	const { env } = input
 	let failure: TransferStagingFailure = 'published_source_read_failed'
 	try {
@@ -128,6 +138,23 @@ export async function stageRenamedTransferRelease(input: {
 			files: rewritten.files,
 			editPaths: rewritten.edits,
 			async beforePush(git) {
+				try {
+					await storePublishedCredentialNeeds({
+						env,
+						source: { ...source, user_id: input.to.id },
+						publishedCommit: git.commit,
+						files: rewritten.files,
+						stagedTransfer: true,
+					})
+				} catch (error) {
+					if (error instanceof UnresolvedStagedCredentialDependencyError)
+						throw error
+					throw new StagedTransferCredentialNeedsUnavailable(
+						source.id,
+						git.commit,
+						error,
+					)
+				}
 				await env.APP_DB.prepare(`INSERT INTO package_transfer_staged_releases
 					(repo_id, ref, source_id, branch, old_commit, staged_commit, expires_at)
 					VALUES (?, ?, ?, ?, ?, ?, ?)`)
@@ -159,6 +186,14 @@ export async function stageRenamedTransferRelease(input: {
 		}
 	} catch (error) {
 		reportHandledError('stage-renamed-transfer-release', error)
+		if (
+			error instanceof StagedTransferCredentialNeedsUnavailable ||
+			error instanceof UnresolvedStagedCredentialDependencyError
+		)
+			return {
+				failure: 'staged_credential_needs_unavailable',
+				message: error.message,
+			}
 		return { failure }
 	}
 }

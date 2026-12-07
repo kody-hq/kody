@@ -11,19 +11,18 @@ import {
 	putStagedJson,
 } from '#worker/repo/chunked-kv-staging.ts'
 import { isolatedArtifactRebuildStagingTtlSeconds } from '#worker/repo/isolated-artifact-rebuild.ts'
-import {
-	planTransferredPackageApprovals,
-	type TransferStagingFailure,
-} from './approval-disposition.ts'
+import { planTransferredPackageApprovals } from './approval-disposition.ts'
 import { reviewStagedTransferCapabilities } from './review-staged-capabilities.ts'
 import {
 	stageRenamedTransferRelease,
 	type TransferStage,
+	type TransferStageFailure,
 } from './stage-release.ts'
+import { StagedTransferCredentialNeedsUnavailable } from './staged-credential-needs.ts'
 
 type ReviewSubject = {
 	id: string
-	release: { stage: TransferStage } | { failure: TransferStagingFailure }
+	release: { stage: TransferStage } | TransferStageFailure
 }
 
 type StoredPlan = {
@@ -105,7 +104,13 @@ export async function reviewTransferReleases(input: {
 					})
 				} catch (error) {
 					reportHandledError('review-staged-transfer-capabilities', error)
-					release = { failure: 'target_review_unavailable' }
+					release =
+						error instanceof StagedTransferCredentialNeedsUnavailable
+							? {
+									failure: 'staged_credential_needs_unavailable',
+									message: error.message,
+								}
+							: { failure: 'target_review_unavailable' }
 				}
 			}
 			const visible = Number(row['is_internet_visible']) === 1

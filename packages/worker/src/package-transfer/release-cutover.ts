@@ -11,6 +11,7 @@ import { verifyStagedPackageTransferCommit } from '#worker/repo/published-source
 import { readStagedCheckBundle } from '#worker/repo/staged-check-bundle.ts'
 import type { TransferReleaseReview } from './release-plan.ts'
 import { fingerprintTransferRelease } from './stage-release.ts'
+import { requireStagedTransferCredentialNeeds } from './staged-credential-needs.ts'
 
 type PreparedCutover = {
 	statements: Array<D1PreparedStatement>
@@ -37,6 +38,7 @@ export async function prepareTransferReleaseCutover(input: {
 		const capabilities = pkg.reviewedCapabilities
 		if (!capabilities || stage.expiresAt <= Date.now())
 			throw new Error('The staged release expired.')
+		await requireStagedTransferCredentialNeeds({ env, ...stage })
 		const [source, files] = await Promise.all([
 			readEntitySourceById(db, stage.sourceId),
 			getStagedJson<Record<string, string>>({

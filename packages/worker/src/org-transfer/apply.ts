@@ -3,6 +3,7 @@ import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { requirePackageIdFromJobId } from '#worker/jobs/package-job-id.ts'
 import type { TransferReleaseReview } from '#worker/package-transfer/release-plan.ts'
 import type { prepareTransferReleaseCutover } from '#worker/package-transfer/release-cutover.ts'
+import { StagedTransferCredentialNeedsUnavailable } from '#worker/package-transfer/staged-credential-needs.ts'
 import type {
 	McpHubServerImportResult,
 	McpHubServerTransfer,
@@ -380,6 +381,11 @@ async function planWithFingerprint(input: {
 		...plan.clashes,
 		...plan.blockers,
 	]
+	for (const pkg of review?.reviewed ?? []) {
+		if ('failure' in pkg.release && pkg.release.message) {
+			refusals.push({ code: 'plan_drifted', message: pkg.release.message })
+		}
+	}
 	if (
 		review &&
 		!(input.mode === 'dry-run' && input.expectedFingerprint === undefined) &&
@@ -577,7 +583,9 @@ async function applyUnderLease(input: {
 			refusals.push({
 				code: 'plan_drifted',
 				message:
-					'The staged release expired or no longer matches the reviewed plan. Run a fresh dry run.',
+					error instanceof StagedTransferCredentialNeedsUnavailable
+						? error.message
+						: 'The staged release expired or no longer matches the reviewed plan. Run a fresh dry run.',
 			})
 		}
 	}

@@ -4,7 +4,7 @@
  * closures of the packages it statically imports, then stores it keyed by
  * source and published commit.
  */
-import * as Sentry from '@sentry/cloudflare'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
 import type { AuthoredPackageJson } from '#worker/package-registry/types.ts'
 import { resolveSavedPackageImport } from '#worker/package-runtime/package-import-resolution.ts'
@@ -25,7 +25,6 @@ import {
 	loadPublishedEntitySource,
 	PublishedSourceUnavailableError,
 } from '#worker/repo/published-source.ts'
-import { servingCommitForSource } from '#worker/repo/serving-commit.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
 import { isPackageCredentialSuppliersEnabled } from './credential-suppliers-flag.ts'
 import {
@@ -77,16 +76,15 @@ export function packageSourceFiles(input: {
 	}
 }
 
-/**
- * The closure a published package carries: the one stored at its publish.
- * A publish that stored none (an older publish, or a path that skipped it) is
- * computed from its published source. `visiting` breaks import cycles.
- *
- * `fresh` skips this package's stored closure and recomputes it from its own
- * needs and its imports' current closures, which picks up needs a dependency
- * declared after this package last published.
- */
-export async function loadPublishedCredentialNeeds(input: {
+export class PublishedCredentialNeedsMissingError extends Error {
+	constructor() {
+		super(
+			'Published credential needs are missing. Ask the package owner to republish the package.',
+		)
+	}
+}
+
+type PublishedNeedsInput = {
 	env: Env
 	userId: string
 	sourceId: string
@@ -97,15 +95,11 @@ export async function loadPublishedCredentialNeeds(input: {
 	 * re-query. Omit to read from D1.
 	 */
 	source?: EntitySourceRow | null
-	visiting?: ReadonlySet<string>
-	fresh?: boolean
-	readOnly?: boolean
-	persistRecoveredSnapshots?: false
 	supplierSemanticsEnabled?: boolean
 	request?: object | null
-}): Promise<Array<CredentialNeed>> {
-	const visiting = input.visiting ?? new Set<string>()
-	if (visiting.has(input.sourceId)) return []
+}
+
+async function publishedNeedsContext(input: PublishedNeedsInput) {
 	const source =
 		input.source !== undefined
 			? input.source
@@ -116,7 +110,7 @@ export async function loadPublishedCredentialNeeds(input: {
 		!source.published_commit ||
 		source.user_id !== input.userId
 	) {
-		return []
+		return null
 	}
 	const supplierSemanticsEnabled =
 		input.supplierSemanticsEnabled ??
@@ -125,24 +119,87 @@ export async function loadPublishedCredentialNeeds(input: {
 			orgId: input.userId,
 			request: input.request,
 		}))
-	const stored = input.fresh
-		? null
-		: readStoredCredentialNeeds(
-				await readPublishedCredentialNeeds({
-					env: input.env,
-					sourceId: source.id,
-					publishedCommit: source.published_commit,
+	return {
+		source,
+		publishedCommit: source.published_commit,
+		supplierSemanticsEnabled,
+	}
+}
+
+export async function readStoredPublishedCredentialNeeds(input: {
+	env: Env
+	sourceId: string
+	publishedCommit: string
+	supplierSemanticsEnabled: boolean
+	loadManifest: () => Promise<AuthoredPackageJson | null>
+}) {
+	const stored = readStoredCredentialNeeds(
+		await readPublishedCredentialNeeds(input),
+		{ supplierSemanticsEnabled: input.supplierSemanticsEnabled },
+	)
+	if (!stored) throw new PublishedCredentialNeedsMissingError()
+	const manifest = await input.loadManifest()
+	if (!manifest) return { needs: stored, hasManifest: false }
+	const byKey = new Map(stored.map((need) => [need.key, need]))
+	for (const need of implicitWebhookCredentialNeeds(manifest)) {
+		if (!byKey.has(need.key) || byKey.get(need.key)?.from)
+			byKey.set(need.key, need)
+	}
+	return {
+		needs: [...byKey.values()].sort((left, right) =>
+			left.key.localeCompare(right.key),
+		),
+		hasManifest: true,
+	}
+}
+
+export function loadPublishedCredentialNeeds(input: PublishedNeedsInput) {
+	return loadStoredNeedsForSource(input)
+}
+
+async function loadStoredNeedsForSource(
+	input: PublishedNeedsInput,
+	readOnly?: boolean,
+): Promise<Array<CredentialNeed>> {
+	const context = await publishedNeedsContext(input)
+	if (!context) return []
+	const { source, publishedCommit, supplierSemanticsEnabled } = context
+	const { needs } = await readStoredPublishedCredentialNeeds({
+		env: input.env,
+		sourceId: source.id,
+		publishedCommit,
+		supplierSemanticsEnabled,
+		loadManifest: () =>
+			loadPublishedEntityManifest({ ...input, source, readOnly })
+				.then(({ manifest }) => manifest)
+				.catch((error: unknown) => {
+					reportHandledError(
+						'published-credential-needs-webhook-manifest',
+						error,
+					)
+					return null
 				}),
-				{ supplierSemanticsEnabled },
-			)
+	})
+	return needs
+}
+
+async function computeNeedsFromPublishedSource(
+	input: PublishedNeedsInput & {
+		visiting?: ReadonlySet<string>
+		storedDependenciesOnly?: boolean
+		persistRecoveredSnapshots?: false
+	},
+): Promise<Array<CredentialNeed>> {
+	const context = await publishedNeedsContext(input)
+	if (!context) return []
+	const { source, supplierSemanticsEnabled } = context
 	const { manifest, recoveredFiles } = await loadPublishedEntityManifest({
 		env: input.env,
 		userId: input.userId,
 		sourceId: source.id,
 		source,
-		readOnly: input.persistRecoveredSnapshots === false ? true : input.readOnly,
+		readOnly: input.persistRecoveredSnapshots === false,
 	}).catch((error: unknown) => {
-		if (stored) return { manifest: null, recoveredFiles: undefined }
 		if (
 			input.persistRecoveredSnapshots === false &&
 			error instanceof PublishedSourceUnavailableError
@@ -152,17 +209,6 @@ export async function loadPublishedCredentialNeeds(input: {
 			)
 		throw error
 	})
-	if (stored) {
-		if (!manifest) return stored
-		const byKey = new Map(stored.map((need) => [need.key, need]))
-		for (const need of implicitWebhookCredentialNeeds(manifest)) {
-			if (!byKey.has(need.key) || byKey.get(need.key)?.from)
-				byKey.set(need.key, need)
-		}
-		return [...byKey.values()].sort((left, right) =>
-			left.key.localeCompare(right.key),
-		)
-	}
 	if (!manifest && input.persistRecoveredSnapshots === false)
 		throw new UnrecoverableDependencyClosureError(
 			'Published credential needs manifest is unavailable.',
@@ -195,7 +241,7 @@ export async function loadPublishedCredentialNeeds(input: {
 				).files)
 			: undefined)
 	if (!files) {
-		if (input.readOnly)
+		if (input.persistRecoveredSnapshots === false)
 			throw new Error(
 				'Published credential needs source snapshot is unavailable.',
 			)
@@ -208,10 +254,10 @@ export async function loadPublishedCredentialNeeds(input: {
 		userId: input.userId,
 		manifest,
 		files: packageSourceFiles({ source, files }).files,
-		visiting: new Set([...visiting, source.id]),
+		visiting: new Set([...(input.visiting ?? []), source.id]),
 		supplierSemanticsEnabled,
 		request: input.request,
-		readOnly: input.readOnly,
+		storedDependenciesOnly: input.storedDependenciesOnly,
 		persistRecoveredSnapshots: input.persistRecoveredSnapshots,
 	})
 	if (input.persistRecoveredSnapshots === false && conflicts.length > 0)
@@ -223,6 +269,21 @@ export async function loadPublishedCredentialNeeds(input: {
 
 export class UnrecoverableDependencyClosureError extends Error {}
 export class ConflictingDependencyCredentialNeedsError extends Error {}
+
+export function computePublishedSourceCredentialNeedsForPublish(
+	input: PublishedNeedsInput,
+) {
+	return computeNeedsFromPublishedSource(input)
+}
+
+export function recomputeCredentialNeedsForEnforcementRetry(
+	input: PublishedNeedsInput,
+) {
+	return computeNeedsFromPublishedSource({
+		...input,
+		storedDependenciesOnly: true,
+	})
+}
 
 /**
  * Each statically imported package's current closure, which is what the
@@ -244,8 +305,9 @@ async function loadDependencyCredentialNeeds(input: {
 	supplierSemanticsEnabled: boolean
 	request?: object | null
 	importNodesCache?: ModuleImportNodesCache
-	readOnly?: boolean
+	storedDependenciesOnly?: boolean
 	persistRecoveredSnapshots?: false
+	requireResolvedDependencies?: true
 }): Promise<Array<DependencyCredentialNeeds>> {
 	const names = [
 		...new Set(
@@ -265,6 +327,8 @@ async function loadDependencyCredentialNeeds(input: {
 				userId: input.userId,
 				specifier: { packageName, exportName: '.' },
 			})
+			if (!resolution && input.requireResolvedDependencies)
+				throw new UnresolvedStagedCredentialDependencyError(packageName)
 			return resolution ? { packageName, resolution } : null
 		}),
 	)
@@ -283,44 +347,46 @@ async function loadDependencyCredentialNeeds(input: {
 	const sourcesById = new Map(sourceRows.map((row) => [row.id, row]))
 	const dependencies = await Promise.all(
 		found.map(async ({ packageName, resolution }) => {
-			const source = sourcesById.get(resolution.row.sourceId)
-			const commits =
-				source && input.readOnly
-					? [
-							...new Set([
-								servingCommitForSource(source),
-								source.published_commit,
-								source.held_commit ?? null,
-							]),
-						].filter((commit) => commit !== null)
-					: []
-			const versions =
-				commits.length > 0 && source
-					? commits.map((published_commit) => ({ ...source, published_commit }))
-					: [source ?? null]
-			const needs = await Promise.all(
-				versions.map((version) =>
-					loadPublishedCredentialNeeds({
-						env: input.env,
-						userId: resolution.row.userId,
-						sourceId: resolution.row.sourceId,
-						source: version,
-						visiting: input.visiting,
-						supplierSemanticsEnabled: input.supplierSemanticsEnabled,
-						request: input.request,
-						readOnly: input.readOnly,
-						persistRecoveredSnapshots: input.persistRecoveredSnapshots,
-					}),
-				),
-			)
-			return { packageName, needs: needs.flat() }
+			const sourceId = resolution.row.sourceId
+			if (input.visiting.has(sourceId)) return { packageName, needs: [] }
+			const published = {
+				env: input.env,
+				userId: resolution.row.userId,
+				sourceId,
+				source: sourcesById.get(sourceId) ?? null,
+				supplierSemanticsEnabled: input.supplierSemanticsEnabled,
+				request: input.request,
+			}
+			const needs = await loadStoredNeedsForSource(
+				published,
+				input.persistRecoveredSnapshots === false,
+			).catch((error: unknown) => {
+				if (
+					input.storedDependenciesOnly ||
+					!(error instanceof PublishedCredentialNeedsMissingError)
+				)
+					throw error
+				return computeNeedsFromPublishedSource({
+					...published,
+					visiting: input.visiting,
+					persistRecoveredSnapshots: input.persistRecoveredSnapshots,
+				})
+			})
+			return { packageName, needs }
 		}),
 	)
 	return dependencies
 }
 
-/** `files` are relative to the package's source root. */
-export async function computeCredentialNeedsClosure(input: {
+export class UnresolvedStagedCredentialDependencyError extends Error {
+	constructor(packageName: string) {
+		super(
+			`Dependency "${packageName}" is unavailable in the target organization. Make it available there before restaging the transfer.`,
+		)
+	}
+}
+
+type ComputeCredentialNeedsInput = {
 	env: Env
 	userId: string
 	manifest: AuthoredPackageJson
@@ -329,9 +395,31 @@ export async function computeCredentialNeedsClosure(input: {
 	supplierSemanticsEnabled?: boolean
 	request?: object | null
 	importNodesCache?: ModuleImportNodesCache
-	readOnly?: boolean
 	persistRecoveredSnapshots?: false
-}) {
+	requireResolvedDependencies?: true
+}
+
+/** `files` are relative to the package's source root. */
+export function computeCredentialNeedsForPublishOrBackfill(
+	input: ComputeCredentialNeedsInput,
+) {
+	return computeCredentialNeedsClosure(input)
+}
+
+export function computeAppEntryCredentialNeeds(
+	input: ComputeCredentialNeedsInput,
+) {
+	return computeCredentialNeedsClosure({
+		...input,
+		storedDependenciesOnly: true,
+	})
+}
+
+async function computeCredentialNeedsClosure(
+	input: ComputeCredentialNeedsInput & {
+		storedDependenciesOnly?: boolean
+	},
+) {
 	const supplierSemanticsEnabled =
 		input.supplierSemanticsEnabled ??
 		(await isPackageCredentialSuppliersEnabled({
@@ -353,26 +441,7 @@ export async function computeCredentialNeedsClosure(input: {
 		dependencies,
 		supplierSemanticsEnabled,
 	})
-	if (input.readOnly) {
-		const needs = new Map<string, CredentialNeed>()
-		for (const need of [
-			...merged.needs,
-			...own,
-			...dependencies.flatMap(({ packageName, needs }) =>
-				needs.map((need) => ({ ...need, from: need.from ?? packageName })),
-			),
-		]) {
-			const key = JSON.stringify([
-				need.key,
-				need.kind,
-				need.provider,
-				need.supplier,
-				need.from,
-			])
-			if (!needs.has(key)) needs.set(key, need)
-		}
-		return { ...merged, needs: [...needs.values()] }
-	}
+
 	if (!supplierSemanticsEnabled) return merged
 	const publisherKeys = new Set(
 		merged.needs
@@ -395,43 +464,57 @@ export async function computeCredentialNeedsClosure(input: {
 }
 
 /**
- * Stores the closure for one package publish. Best effort: a publish whose
- * closure was not stored is computed from its source when read, so a failure
- * here never fails the publish. Conflicts were refused by checks.
+ * Stores the closure for one package publish. Conflicts were refused by checks.
  */
 export async function storePublishedCredentialNeeds(input: {
 	env: Env
 	source: EntitySourceRow
 	publishedCommit: string
 	files: Record<string, string>
+	stagedTransfer?: true
 }) {
 	if (input.source.entity_kind !== 'package') return
 	try {
-		const { files, manifestContent } = packageSourceFiles(input)
-		if (typeof manifestContent !== 'string') return
-		const { needs } = await computeCredentialNeedsClosure({
-			env: input.env,
-			userId: input.source.user_id,
-			manifest: parseAuthoredPackageJson({
-				content: manifestContent,
-				mode: 'published',
-			}),
-			files,
-			visiting: new Set([input.source.id]),
-		})
-		await writePublishedCredentialNeeds({
+		const artifact = {
 			env: input.env,
 			sourceId: input.source.id,
 			publishedCommit: input.publishedCommit,
-			needs,
-		})
+		}
+		if (
+			input.stagedTransfer &&
+			readStoredCredentialNeeds(
+				await readPublishedCredentialNeeds(artifact).catch((error: unknown) => {
+					if (error instanceof SyntaxError) return null
+					throw error
+				}),
+			)
+		)
+			return
+		const { files, manifestContent } = packageSourceFiles(input)
+		if (typeof manifestContent !== 'string')
+			throw new Error('The package manifest is missing.')
+		const { needs, conflicts } =
+			await computeCredentialNeedsForPublishOrBackfill({
+				env: input.env,
+				userId: input.source.user_id,
+				manifest: parseAuthoredPackageJson({
+					content: manifestContent,
+					mode: 'published',
+				}),
+				files,
+				visiting: new Set([input.source.id]),
+				requireResolvedDependencies: input.stagedTransfer,
+			})
+		if (input.stagedTransfer && conflicts.length > 0)
+			throw new Error('Staged credential needs conflict with a dependency.')
+		await writePublishedCredentialNeeds({ ...artifact, needs })
 	} catch (error) {
-		Sentry.captureException(error, {
-			tags: { scope: 'repo.publish.store-credential-needs' },
-			extra: {
-				sourceId: input.source.id,
-				publishedCommit: input.publishedCommit,
+		if (input.stagedTransfer) throw error
+		throw new Error(
+			'Could not store published credential needs. Retry the publish.',
+			{
+				cause: error,
 			},
-		})
+		)
 	}
 }

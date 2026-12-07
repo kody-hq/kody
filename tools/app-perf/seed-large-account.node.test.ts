@@ -3,6 +3,7 @@ import { expect, test } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
 import {
+	buildPublishedCredentialNeedsKvKey,
 	buildPublishedSourceManifestSnapshotKvKey,
 	buildPublishedSourceSnapshotKvKey,
 } from '#worker/package-runtime/published-runtime-artifacts.ts'
@@ -29,7 +30,14 @@ test('large account seed emits matching entity_sources rows and published KV sna
 		shape,
 		now,
 	})
-	expect(entries).toHaveLength(4)
+	expect(entries).toHaveLength(6)
+	for (let index = 0; index < shape.packages; index += 1) {
+		const info = largeAccountPackageSourceInfo(ownerId, index)
+		expect(entries).toContainEqual({
+			key: buildPublishedCredentialNeedsKvKey(info),
+			value: '[]',
+		})
+	}
 
 	const info = largeAccountPackageSourceInfo(ownerId, 0)
 	expect(sql).toContain('INSERT OR REPLACE INTO entity_sources')

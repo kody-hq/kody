@@ -14,7 +14,7 @@ import {
 } from '#worker/credentials/credential-candidates.ts'
 import { loadAllCredentialMappingsForPackage } from '#worker/credentials/credential-mappings.ts'
 import {
-	computeCredentialNeedsClosure,
+	computeAppEntryCredentialNeeds,
 	loadPublishedCredentialNeeds,
 	packageSourceFiles,
 } from '#worker/credentials/credential-needs-closure.ts'
@@ -240,7 +240,7 @@ export async function computePackageCapabilitySet(input: {
 		(hasApp
 			? appReachable
 				? (
-						await computeCredentialNeedsClosure({
+						await computeAppEntryCredentialNeeds({
 							env: input.env,
 							userId: input.ownerUserId,
 							manifest: rootManifest,

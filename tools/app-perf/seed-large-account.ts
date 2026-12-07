@@ -16,6 +16,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { parseArgs } from 'node:util'
+import { buildPublishedCredentialNeedsKvKey } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import { isExecutedDirectly, resolveLocalBinary } from '../node-runtime.ts'
 import { quoteSqlString } from '@kody-internal/shared/sql-literals.ts'
 import { seedStableUserIdFromEmail } from '../seed-sql.ts'
@@ -240,6 +241,10 @@ export function buildLargeAccountBundleArtifactsKvEntries(input: {
 				manifestContent,
 				createdAt,
 			}),
+		})
+		entries.push({
+			key: buildPublishedCredentialNeedsKvKey({ sourceId, publishedCommit }),
+			value: JSON.stringify([]),
 		})
 	}
 	return entries

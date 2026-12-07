@@ -8,6 +8,7 @@ export type TransferStagingFailure =
 	| 'renamed_build_failed'
 	| 'staged_git_ref_unavailable'
 	| 'target_review_unavailable'
+	| 'staged_credential_needs_unavailable'
 
 type TransferCapabilityReview =
 	| { fingerprint: string }
