@@ -4765,6 +4765,29 @@ class RunLogBase extends DurableObject<Env> {
 		return { imported }
 	}
 
+	async countRetainedPackageVersionRuns(input: {
+		sourceId: string
+		commit: string
+		since: string
+		until: string
+	}): Promise<{ jobRuns: number; appRequests: number }> {
+		const [row] = this.ctx.storage.sql
+			.exec<{ job_runs: number; app_requests: number }>(
+				`SELECT COUNT(CASE WHEN surface = 'job' THEN 1 END) AS job_runs,
+				COUNT(CASE WHEN surface = 'app_fetch' THEN 1 END) AS app_requests
+			FROM runs
+			WHERE started_at >= ? AND started_at < ?
+				AND source_id = ? AND published_commit = ?
+				AND surface IN ('job', 'app_fetch')`,
+				input.since,
+				input.until,
+				input.sourceId,
+				input.commit,
+			)
+			.toArray()
+		return { jobRuns: row?.job_runs ?? 0, appRequests: row?.app_requests ?? 0 }
+	}
+
 	async listRuns(input: ListRunsInput): Promise<RunRecordPage> {
 		const limit = normalizePageSize(input.limit, runRecordDefaultPageSize)
 		const clauses: Array<string> = ['1 = 1']
@@ -5867,6 +5890,12 @@ export type RunLogRpc = DurableObjectPitrRpc & {
 		logs: Array<RunLogEntryInput>
 	}) => Promise<{ ok: true; wrote: boolean }>
 	listRuns: (input: ListRunsInput) => Promise<RunRecordPage>
+	countRetainedPackageVersionRuns: (input: {
+		sourceId: string
+		commit: string
+		since: string
+		until: string
+	}) => Promise<{ jobRuns: number; appRequests: number }>
 	updateRunErrorTriage: (
 		input: UpdateRunErrorTriageInput,
 	) => Promise<UpdateRunErrorTriageResult>

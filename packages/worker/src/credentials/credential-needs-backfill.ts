@@ -5,6 +5,7 @@ import {
 	parseJsonText,
 	reportHandledError,
 } from '#worker/outbound/typed-failure.ts'
+import { sanitizeInvocationErrorMessage } from '#worker/package-invocations/invocation-error-summary.ts'
 import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
 import {
 	servedPackageCapabilityApprovalFilterSql,
@@ -23,6 +24,7 @@ import {
 	UnrecoverableDependencyClosureError,
 	ConflictingDependencyCredentialNeedsError,
 } from './credential-needs-closure.ts'
+import { createCredentialNeedsEvidenceReader } from './credential-needs-identify-evidence.ts'
 
 export const credentialNeedsBackfillMaxLimit = 50
 export const credentialNeedsIdentifyMaxLimit = 10
@@ -236,7 +238,14 @@ type LegacyClassification = {
 				| 'conflicting_declarations'
 				| 'backfillable'
 	  }
-	| { reason: 'other'; errorClass: string }
+	| {
+			reason: 'other'
+			errorClass: string
+			errorName: string
+			errorMessage: string | null
+			errorCauseName?: string
+			errorCauseMessage?: string
+	  }
 )
 
 const versionSchema = z.object({ version: z.string() })
@@ -262,7 +271,13 @@ async function classifyLegacyVersion(
 		}
 		const { files, manifestContent } = readBackfillSource(snapshot)
 		if (manifestContent === null)
-			return { reason: 'other', errorClass: 'MissingManifest', version }
+			return {
+				reason: 'other',
+				errorClass: 'MissingManifest',
+				errorName: 'MissingManifest',
+				errorMessage: 'The published source snapshot has no manifest.',
+				version,
+			}
 		const manifest = parseAuthoredPackageJson({
 			content: manifestContent,
 			manifestPath: snapshot.manifestPath,
@@ -295,7 +310,31 @@ async function classifyLegacyVersion(
 							? 'Error'
 							: 'UnknownError'
 		reportHandledError('credential-needs-identify-version', errorClass)
-		return { reason: 'other', errorClass, version }
+		return {
+			reason: 'other',
+			errorClass,
+			errorName:
+				error instanceof Error
+					? sanitizeInvocationErrorMessage(error.name).slice(0, 200)
+					: errorClass,
+			errorMessage:
+				error instanceof Error || typeof error === 'string'
+					? sanitizeInvocationErrorMessage(
+							error instanceof Error ? error.message : error,
+						).slice(0, 200)
+					: null,
+			...(error instanceof Error && error.cause instanceof Error
+				? {
+						errorCauseName: sanitizeInvocationErrorMessage(
+							error.cause.name,
+						).slice(0, 200),
+						errorCauseMessage: sanitizeInvocationErrorMessage(
+							error.cause.message,
+						).slice(0, 200),
+					}
+				: {}),
+			version,
+		}
 	}
 }
 
@@ -401,6 +440,7 @@ export async function identifyCredentialNeedsBackfillVersions(input: {
 		? await readLegacyVersionRoles(env.APP_DB, legacy)
 		: []
 	const versions = []
+	const readEvidence = createCredentialNeedsEvidenceReader(env)
 	for (const row of roles) {
 		const classification = await classifyLegacyVersion(env, {
 			source_id: row.source_id,
@@ -433,6 +473,13 @@ export async function identifyCredentialNeedsBackfillVersions(input: {
 			communityListingPin,
 			internetVisibleAppPin,
 			pinningArtifactCount: row.pinning_artifact_count,
+			sourceId: row.source_id,
+			...(await readEvidence({
+				ownerId: row.user_id,
+				packageId: row.entity_id,
+				sourceId: row.source_id,
+				commit: row.commit_sha,
+			})),
 		})
 	}
 	return { totalScanned: page.length, versions, nextCursor }
