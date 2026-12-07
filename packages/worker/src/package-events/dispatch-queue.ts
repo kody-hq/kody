@@ -1,4 +1,5 @@
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
+import { backgroundExecutorTimeoutMs } from '#mcp/executor-budgets.ts'
 import { deliverPackageEvent } from '#worker/package-invocations/service.ts'
 import { processInboundDeliveryEffects } from '#worker/email/inbound-effects.ts'
 import {
@@ -39,14 +40,17 @@ const packageEventsDispatchMaxRetries = 3
  * every slot. Matches `webhookAckOwnerStartedLimit`.
  */
 export const packageEventsOwnerInFlightLimit = 4
-/** A queue consumer invocation ends within 15 minutes; a killed one frees its slot by then. */
-const packageEventSlotTtlMs = 15 * 60 * 1000
+const packageEventsQueueInvocationTimeoutMs = 15 * 60_000
+/** Reserve time for the slot claim and for delivery work outside the sandbox. */
+const packageEventDeliveryStartWindowMs =
+	outboundTimeoutMs.durableObject + backgroundExecutorTimeoutMs + 60_000
 
 export async function handlePackageEventsDispatchQueue(
 	batch: MessageBatch<unknown>,
 	env: Env,
 	ctx: ExecutionContext,
 ) {
+	const deadlineMs = Date.now() + packageEventsQueueInvocationTimeoutMs
 	const inboundEffects: Array<Message<unknown>> = []
 	const consentOutbox: Array<Message<unknown>> = []
 	const categoryMerges: Array<Message<unknown>> = []
@@ -78,7 +82,7 @@ export async function handlePackageEventsDispatchQueue(
 		),
 		handleMarketingConsentOutboxQueueMessages(consentOutbox, env, ctx),
 		handleSessionCategoryMergedQueueMessages(categoryMerges, env, ctx),
-		handlePackageEventsQueueMessages(packageEvents, env, ctx),
+		handlePackageEventsQueueMessages(packageEvents, env, ctx, deadlineMs),
 	])
 }
 
@@ -199,6 +203,7 @@ async function handlePackageEventsQueueMessages(
 	messages: Array<Message<unknown>>,
 	env: Env,
 	ctx: ExecutionContext,
+	deadlineMs: number,
 ) {
 	if (messages.length === 0) return
 	const baseUrl = getAppBaseUrl({ env })
@@ -219,12 +224,20 @@ async function handlePackageEventsQueueMessages(
 			queueMessage.retry()
 			continue
 		}
+		if (deadlineMs - Date.now() < packageEventDeliveryStartWindowMs) {
+			queueMessage.retry({
+				delaySeconds: packageEventsDispatchRetryDelaySeconds,
+			})
+			continue
+		}
 		const { claimed } = await claimPackageEventSlot({
 			env,
 			userId: message.userId,
 			id: queueMessage.id,
 			limit: packageEventsOwnerInFlightLimit,
-			expiresAt: new Date(Date.now() + packageEventSlotTtlMs).toISOString(),
+			expiresAt: new Date(
+				Date.now() + packageEventsQueueInvocationTimeoutMs,
+			).toISOString(),
 		})
 		if (!claimed) {
 			await deferPackageEvent(queueMessage, message, env)

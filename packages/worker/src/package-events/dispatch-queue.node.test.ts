@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs'
-import { parse } from 'jsonc-parser'
 import type * as categoryMergedDelivery from '#worker/session-analytics/category-merged-delivery.ts'
 import {
 	ownerIdFromStored,
@@ -9,7 +7,6 @@ import { expect, test, vi } from 'vitest'
 import { consoleError } from '#worker/test-support/console-spies.ts'
 import { sessionRequestLineage } from '#worker/test-support/request-context.ts'
 import { parsePackageEventsDispatchQueueMessage } from './dispatch-queue-producer.ts'
-import { packageEventsDispatchQueueName } from './dispatch-queue-names.ts'
 
 const mocks = vi.hoisted(() => ({
 	deliverPackageEvent:
@@ -88,18 +85,6 @@ function createBatch(messages: Array<ReturnType<typeof createQueueMessage>>) {
 	} as unknown as MessageBatch<unknown>
 }
 
-test('production gives each package event its own queue invocation', () => {
-	const config = parse(
-		readFileSync(new URL('../../wrangler.jsonc', import.meta.url), 'utf8'),
-	) as { env: { production: { queues: { consumers: Array<unknown> } } } }
-	expect(config.env.production.queues.consumers).toContainEqual(
-		expect.objectContaining({
-			queue: packageEventsDispatchQueueName,
-			max_batch_size: 1,
-		}),
-	)
-})
-
 test('package events queue delivers valid messages and acks invalid ones', async () => {
 	consoleError.mockImplementation(() => {})
 	const valid = createQueueMessage('queue-valid', createMessageBody())
@@ -160,6 +145,41 @@ test('package events queue delivers valid messages and acks invalid ones', async
 			error: expect.any(Error),
 		}),
 	)
+})
+
+test('package events without enough time for a full delivery retry before claiming a slot', async () => {
+	let now = Date.now()
+	using _clock = vi.spyOn(Date, 'now').mockImplementation(() => now)
+	const first = createQueueMessage('first', createMessageBody())
+	const second = createQueueMessage('second', createMessageBody())
+	const third = createQueueMessage('third', createMessageBody())
+	mocks.deliverPackageEvent.mockImplementationOnce(async () => {
+		now += 7 * 60_000
+		return { delivered: 1, failed: 0, subscribers: [] }
+	})
+
+	await handlePackageEventsDispatchQueue(
+		createBatch([first, second, third]),
+		{ APP_DB: {} } as Env,
+		{
+			waitUntil: vi.fn<(promise: Promise<unknown>) => void>(),
+		} as unknown as ExecutionContext,
+	)
+
+	expect(first.ack).toHaveBeenCalledOnce()
+	expect(first.retry).not.toHaveBeenCalled()
+	expect(mocks.deliverPackageEvent).toHaveBeenCalledOnce()
+	expect(mocks.claimPackageEventSlot).toHaveBeenCalledOnce()
+	expect(mocks.claimPackageEventSlot).toHaveBeenCalledWith(
+		expect.objectContaining({ id: first.id }),
+	)
+	for (const message of [second, third]) {
+		expect(message.ack).not.toHaveBeenCalled()
+		expect(message.retry).toHaveBeenCalledExactlyOnceWith({
+			delaySeconds: 30,
+		})
+	}
+	expect(second.retry).toHaveBeenCalledBefore(third.retry)
 })
 
 test('package events queue message parsing rejects malformed bodies', () => {
