@@ -25,11 +25,18 @@ test('an exact Linux cache restore must pass provenance and installed-tree check
 	)
 })
 
-test.each(['deploy', 'cleanup'])(
-	'Preview %s restores the npm download cache only on an installed-tree miss',
-	(job) => {
+test.each([
+	['preview', 'deploy'],
+	['preview', 'cleanup'],
+	['preview-sweep', 'sweep'],
+	['preview-pr-cleanup', 'cleanup'],
+	['preview-rehearsal', 'rehearsal'],
+	['validate', 'e2e_report'],
+])(
+	'%s job %s restores the npm download cache only on an installed-tree miss',
+	(file, job) => {
 		const workflow = readFileSync(
-			new URL('../../.github/workflows/preview.yml', import.meta.url),
+			new URL(`../../.github/workflows/${file}.yml`, import.meta.url),
 			'utf8',
 		)
 		const [steps] = workflow.split(`\n  ${job}:\n`)[1]!.split(/\n {2}\w+:\n/)
