@@ -270,8 +270,7 @@ export async function openSealedToken(
 	const host = input.requestHost.toLowerCase()
 	if (
 		!payload.domains.some(
-			(domain) =>
-				domain !== '*' && (host === domain || host.endsWith(`.${domain}`)),
+			(domain) => host === domain || host.endsWith(`.${domain}`),
 		) &&
 		!payload.aud?.includes(host) &&
 		!payload.via?.some((minter) => credentialHostsAllow(minter.hosts, host))

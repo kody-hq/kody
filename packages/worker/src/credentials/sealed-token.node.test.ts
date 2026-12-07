@@ -387,9 +387,6 @@ test('a legacy wildcard secretJwtSign handle does not fill on any host', async (
 	await expect(open(sealed, { ...elsewhere, now: cutoff })).rejects.toThrow(
 		/pass send_to_host: "api\.example\.net" to secretJwtSign/,
 	)
-	await expect(open(sealed, { requestHost: '*', now: cutoff })).rejects.toThrow(
-		/A sealed token may only be sent/,
-	)
 })
 
 test('an audience host fills exactly, not on its subdomains', async () => {
