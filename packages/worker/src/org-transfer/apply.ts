@@ -302,9 +302,10 @@ async function planWithFingerprint(input: {
 	mode: OrgTransferMode
 	scope?: OrgTransferScope
 }) {
-	const snapshot = await (
-		input.scope?.loadSnapshot ?? input.effects.loadSnapshot
-	)({ from: input.from, to: input.to, actorUserId: input.actorUserId })
+	const { from, to, actorUserId } = input
+	const snapshot = await (input.scope?.loadSnapshot
+		? input.scope.loadSnapshot({ from, to, actorUserId })
+		: input.effects.loadSnapshot({ from, to }))
 	const plan = await addStorageClashes(
 		input.effects,
 		planOrgTransfer(input.scope ? input.scope.narrow(snapshot) : snapshot),

@@ -681,6 +681,7 @@ export async function readPublishedSourceSnapshot(input: {
 	env: Env
 	sourceId: string
 	publishedCommit: string | null
+	maxBytes?: number
 }) {
 	if (!input.publishedCommit) return null
 	const key = buildPublishedSourceSnapshotKvKey({
@@ -690,6 +691,7 @@ export async function readPublishedSourceSnapshot(input: {
 	const stored = await readPublishedPayloadJson(
 		getBundleArtifactsKv(input.env),
 		key,
+		input.maxBytes,
 	)
 	if (!stored || typeof stored !== 'object') return null
 	const snapshot = stored as PublishedSourceSnapshot

@@ -72,7 +72,7 @@ export type PackageCredentialUse = {
 	digest?: string
 }
 
-export type CredentialUsePackage = {
+type CredentialUsePackage = {
 	id: string
 	name: string
 	sourceId: string
@@ -104,9 +104,10 @@ type MappingRow = {
 }
 
 function parseDependencies(json: string): Array<Dependency> | null {
+	if (json.length > 128 * 1024) return null
 	try {
 		const parsed: unknown = JSON.parse(json || '[]')
-		if (!Array.isArray(parsed)) return null
+		if (!Array.isArray(parsed) || parsed.length > 512) return null
 		return parsed.flatMap((entry) => {
 			if (!entry || typeof entry !== 'object') return []
 			const record = entry as Record<string, unknown>
@@ -151,18 +152,22 @@ async function rows<T>(
 	sql: string,
 	...binds: Array<string>
 ): Promise<Array<T>> {
+	const maxRows = 2000
 	const { results } = await db
-		.prepare(sql)
+		.prepare(`${sql} LIMIT ${maxRows + 1}`)
 		.bind(...binds)
 		.all<T>()
+	if ((results?.length ?? 0) > maxRows) throw new CredentialScanMetadataLimit()
 	return results ?? []
 }
+
+class CredentialScanMetadataLimit extends Error {}
 
 /**
  * Bump when the scanner's logic changes: every cached result keyed under the
  * old version stops matching.
  */
-export const credentialUseScannerVersion = 15
+export const credentialUseScannerVersion = 16
 const credentialUseCacheTtlSeconds = 86_400
 
 async function sha256Hex(text: string) {
@@ -176,7 +181,25 @@ async function sha256Hex(text: string) {
 }
 
 /** Scan source-org credential use; report unfinished packages as unknown. */
-export async function scanPackagesCredentialUse(input: {
+export async function scanPackagesCredentialUse(
+	input: Parameters<typeof scanPackagesCredentialUseWithinBudget>[0],
+): Promise<Array<PackageCredentialUse>> {
+	try {
+		return await scanPackagesCredentialUseWithinBudget(input)
+	} catch (error) {
+		if (!(error instanceof CredentialScanMetadataLimit)) throw error
+		return input.packages.map((pkg) => ({
+			package_id: pkg.id,
+			package: pkg.name,
+			status: 'unknown',
+			unknown_reason:
+				'Credential usage scan exceeded the metadata budget of 2000 rows per lookup.',
+			uses: [],
+		}))
+	}
+}
+
+async function scanPackagesCredentialUseWithinBudget(input: {
 	env: Env
 	ownerId: string
 	packages: ReadonlyArray<CredentialUsePackage>
@@ -829,6 +852,14 @@ export async function scanPackagesCredentialUse(input: {
 					continue
 				}
 				bundlesRead += 1
+				if (names === 'oversized') {
+					unknown.push(
+						bundle.via
+							? `bundle of ${bundle.via} exceeds the scan byte budget`
+							: 'bundle exceeds the scan byte budget',
+					)
+					continue
+				}
 				if (names === 'missing') {
 					unknown.push(
 						bundle.via ? `bundle of ${bundle.via} missing` : 'bundle missing',

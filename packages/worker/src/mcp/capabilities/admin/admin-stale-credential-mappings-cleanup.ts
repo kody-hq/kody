@@ -46,7 +46,7 @@ export const adminStaleCredentialMappingsCleanupCapability =
 		name: 'adminStaleCredentialMappingsCleanup',
 		contextRuns: 'deny',
 		description:
-			'Preview stale credential mappings for one page of packages in an org. A need must be absent from the package and its checked dependency versions. To delete the reviewed rows, apply the same page with its fingerprint. Apply is audited; unreadable needs and packages serving an older commit are skipped.',
+			'Preview stale credential mappings for one page of packages in an org. A need must be absent from the package and its checked dependency versions. If any credential dependency scan is incomplete, the entire page is refused. To delete the reviewed rows, apply the same page with its fingerprint. Apply is audited; packages serving an older commit are skipped.',
 		keywords: ['admin', 'credential', 'mapping', 'stale', 'cleanup'],
 		destructive: true,
 		inputSchema: z.object({
@@ -133,7 +133,6 @@ export const adminStaleCredentialMappingsCleanupCapability =
 						}>()
 					const packages = results.slice(0, pageSize)
 					const plans = []
-					const unreadable_packages = []
 					for (const pkg of packages) {
 						const scope = {
 							env: ctx.env,
@@ -143,11 +142,11 @@ export const adminStaleCredentialMappingsCleanupCapability =
 							publishedCommit: pkg.published_commit,
 						}
 						const plan = await planPublishedCredentialMappingPrune(scope)
-						if (plan.unreadableReason)
-							unreadable_packages.push({
-								package: pkg.name,
-								reason: plan.unreadableReason,
-							})
+						if (plan.unreadableReason) {
+							throw new McpCallerError(
+								`Credential cleanup refused: the scan is incomplete for ${pkg.name}. ${plan.unreadableReason} No mappings were returned or deleted. Retry this page after the scan can complete.`,
+							)
+						}
 						if (plan.rows.length) plans.push({ pkg, scope, ...plan })
 					}
 					const candidates = plans.flatMap(({ pkg, rows, checkedVersions }) =>
@@ -161,7 +160,7 @@ export const adminStaleCredentialMappingsCleanupCapability =
 								pkg.id,
 								dependencyVersions,
 							]),
-							unreadable: unreadable_packages,
+							unreadable: [],
 							rows: candidates.toSorted((a, b) =>
 								a.row.id.localeCompare(b.row.id),
 							),
@@ -197,7 +196,7 @@ export const adminStaleCredentialMappingsCleanupCapability =
 					return {
 						applied: apply,
 						packages_scanned: packages.length,
-						packages_unreadable: unreadable_packages.length,
+						packages_unreadable: 0,
 						stale_count: candidates.length,
 						deleted_count: deletedIds.size,
 						fingerprint,
@@ -213,7 +212,7 @@ export const adminStaleCredentialMappingsCleanupCapability =
 								target: row.target,
 								reason: `No checked package version declares or resolves this need. Checked stored credential needs and manifests for: ${checkedVersions.map(([source, commit]) => `${source}@${commit}`).join(', ')}.`,
 							})),
-						unreadable_packages,
+						unreadable_packages: [],
 						next_cursor: results.length > pageSize ? packages.at(-1)!.id : null,
 					}
 				},

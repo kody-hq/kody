@@ -38,6 +38,7 @@ import {
 	reconcileTransferReleases,
 } from './reconcile-releases.ts'
 import { rewriteTransferRelease } from './renamed-release.ts'
+import { collectEventDispatchEdits } from './rewrite-event-dispatch.ts'
 import { packageTransferScope } from './run.ts'
 
 const git = vi.hoisted(() => ({
@@ -117,6 +118,260 @@ test('renames literal require specifiers in a source-root snapshot using reposit
 	expect(rewritten.edits).toEqual([manifestPath, 'packages/demo/index.ts'])
 	expect(rewritten.files['packages/demo/index.ts']).toBe(
 		'const dep = require("kody:@after/lib/helpers")',
+	)
+})
+
+test('an over-budget published snapshot refuses staging before starting a build', async () => {
+	const { db } = await seed()
+	const { kv } = createMemoryKvNamespace()
+	const env = { APP_DB: db, BUNDLE_ARTIFACTS_KV: kv } as Env
+	const sourceId = 'src-alpha'
+	const source = (await getEntitySourceById(db, sourceId))!
+	await kv.put(
+		buildPublishedSourceSnapshotKvKey({
+			sourceId,
+			publishedCommit: source.published_commit!,
+		}),
+		JSON.stringify({ large: 'x'.repeat(8 * 1024 * 1024) }),
+	)
+	const builds = buildCheck.mock.calls.length
+	expect(
+		await stageRenamedTransferRelease({
+			env,
+			baseUrl: 'https://example.test',
+			packageId: pkgA,
+			sourceId,
+			from: { id: src, slug: 'bradhave' },
+			to: { id: dst, slug: 'haveman' },
+			targetName: '@haveman/alpha',
+			renames: new Map(),
+		}),
+	).toEqual({
+		failure: 'published_source_read_failed',
+		message:
+			'Could not verify retained bundle dependencies for @haveman/alpha: the published release exceeds the 8 MiB transfer staging budget.',
+	})
+	expect(buildCheck.mock.calls).toHaveLength(builds)
+})
+
+test('verifies and rewrites normalized, guarded dispatches only within the emitter source root', async () => {
+	const emit = `import { events } from 'kody:runtime'
+export function publish(payload) {
+	if (events) {
+		events.dispatch({ topic: '@before/demo.updated', payload: payload.events })
+		events.dispatch({ topic: '  @before/demo.updated  ', payload })
+	}
+}
+`
+	const manifestPath = 'packages/demo/package.json'
+	const emitterPath = 'packages/demo/emit.js'
+	const siblingPath = 'packages/demo-other/emit.js'
+	const release = {
+		files: {
+			[manifestPath]: JSON.stringify({
+				name: '@before/demo',
+				version: '0.0.1',
+				kody: {
+					id: 'demo',
+					description: 'Fixture package',
+					emits: { '@before/demo.updated': { description: 'Update' } },
+				},
+			}),
+			[emitterPath]: emit,
+			[siblingPath]: emit,
+			'packages/demo-other/config.js': 'not valid JavaScript.',
+		},
+		manifestPath,
+		sourceRoot: 'packages/demo/',
+		targetName: '@after/demo',
+		fromSlug: 'before',
+		toSlug: 'after',
+		renames: new Map<string, string>(),
+		requiredEmittedTopics: ['@after/demo.updated'],
+	}
+	const rewritten = await rewriteTransferRelease(release)
+	expect(rewritten.edits).toEqual([manifestPath, emitterPath])
+	expect(rewritten.files[emitterPath]).toBe(
+		emit.replaceAll(/' *@before\/demo\.updated *'/gu, '"@after/demo.updated"'),
+	)
+	expect(rewritten.files[siblingPath]).toBe(emit)
+	await expect(
+		rewriteTransferRelease({
+			...release,
+			files: { ...release.files, [emitterPath]: '' },
+		}),
+	).rejects.toThrow('Could not verify dispatch')
+	await expect(
+		rewriteTransferRelease({
+			...release,
+			files: {
+				...release.files,
+				[emitterPath]: emit + '\nconst alias = events\n',
+			},
+		}),
+	).rejects.toThrow('Could not verify dispatch')
+})
+
+test('dispatch verification allows type-only namespace imports but refuses runtime namespace imports', async () => {
+	const check = (typeOnly: string) =>
+		collectEventDispatchEdits(
+			`import ${typeOnly}* as Runtime from 'kody:runtime'
+import { events } from 'kody:runtime'
+events.dispatch({ topic: '@before/demo.updated' })`,
+			'emit.ts',
+			new Map([['@before/demo.updated', '@after/demo.updated']]),
+			new Set(),
+		)
+	await expect(check('type ')).resolves.toEqual([
+		expect.objectContaining({ topic: '@after/demo.updated' }),
+	])
+	await expect(check('')).rejects.toThrow('Could not verify dispatch')
+})
+
+test('dispatch verification distinguishes payload keys from shorthand and computed references', async () => {
+	const check = (payload: string) =>
+		collectEventDispatchEdits(
+			`import { events } from 'kody:runtime'
+events.dispatch({ topic: '@before/demo.updated', payload: { ${payload} } })`,
+			'emit.js',
+			new Map([['@before/demo.updated', '@after/demo.updated']]),
+			new Set(),
+		)
+	await expect(check('events: [], events() {}')).resolves.toEqual([
+		expect.objectContaining({ topic: '@after/demo.updated' }),
+	])
+	await expect(check('events')).rejects.toThrow('Could not verify dispatch')
+	await expect(check('[events]: []')).rejects.toThrow(
+		'Could not verify dispatch',
+	)
+	await expect(check('events: events')).rejects.toThrow(
+		'Could not verify dispatch',
+	)
+})
+
+test('dispatch verification permits erased references but not runtime aliases', async () => {
+	const check = (alias: string) =>
+		collectEventDispatchEdits(
+			`import { events } from 'kody:runtime'
+type Dispatch = typeof events.dispatch
+const dispatch = events.dispatch({ topic: '@before/demo.updated' }) as Dispatch
+${alias}`,
+			'emit.ts',
+			new Map([['@before/demo.updated', '@after/demo.updated']]),
+			new Set(),
+		)
+	await expect(check('')).resolves.toEqual([
+		expect.objectContaining({ topic: '@after/demo.updated' }),
+	])
+	await expect(check('const alias = events as typeof events')).rejects.toThrow(
+		'Could not verify dispatch',
+	)
+})
+
+test('dispatch verification refuses oversized source and dense syntax', async () => {
+	const check = (source: string) =>
+		collectEventDispatchEdits(source, 'emit.ts', new Map(), new Set())
+	await expect(check('!'.repeat(128 * 1024 + 1))).rejects.toThrow(
+		'128 Ki code unit scan limit',
+	)
+	await expect(check('0;'.repeat(10_001))).rejects.toThrow(
+		'20,000 syntax node scan limit',
+	)
+})
+
+test('repoints a subscription in a rebuilt manifest without changing its handler', async () => {
+	const subscription = {
+		handler: './receive.ts',
+		description: 'Receive updates',
+	}
+	const release = {
+		files: {
+			'emit.js': `import { events as runtimeEvents } from 'kody:runtime'
+export default () => runtimeEvents.dispatch({
+	topic: '@before/demo.updated',
+	payload: { id: 42 },
+})
+`,
+			'package.json': JSON.stringify({
+				name: '@before/demo',
+				version: '0.0.1',
+				kody: {
+					id: 'demo',
+					description: 'Fixture package',
+					emits: { '@before/demo.updated': { description: 'Update' } },
+					subscriptions: { '@before/source.changed': subscription },
+				},
+			}),
+		},
+		manifestPath: 'package.json',
+		targetName: '@after/demo',
+		fromSlug: 'before',
+		toSlug: 'after',
+		renames: new Map<string, string>(),
+		subscriptions: new Map([
+			['@before/source.changed', '@after/source.changed'],
+		]),
+		requiredEmittedTopics: ['@after/demo.updated'],
+	}
+	const rewritten = await rewriteTransferRelease(release)
+	expect(rewritten.manifest.kody.subscriptions).toEqual({
+		'@after/source.changed': expect.objectContaining(subscription),
+	})
+	const subscriber = await rewriteTransferRelease({
+		...release,
+		targetName: '@after/subscriber',
+		requiredEmittedTopics: [],
+		subscriptions: new Map([['@before/demo.updated', '@after/demo.updated']]),
+		files: {
+			'package.json': release.files['package.json']
+				.replace('"id":"demo"', '"id":"subscriber"')
+				.replace('@before/source.changed', '@before/demo.updated'),
+		},
+	})
+	const receive = vi.fn()
+	const emit = new Function(
+		'runtimeEvents',
+		rewritten.files['emit.js']!.replace(/^import[^\n]*\n/u, '').replace(
+			'export default',
+			'return',
+		),
+	)({
+		dispatch({ topic, payload }: { topic: string; payload: unknown }) {
+			expect(rewritten.manifest.kody.emits).toHaveProperty([topic])
+			if (
+				subscriber.manifest.kody.subscriptions?.[topic]?.handler ===
+				'./receive.ts'
+			)
+				receive(payload)
+		},
+	})
+	await emit()
+	expect(receive).toHaveBeenCalledExactlyOnceWith({ id: 42 })
+	await expect(
+		rewriteTransferRelease({
+			...release,
+			files: {
+				...release.files,
+				'emit.js': release.files['emit.js'].replace(
+					"topic: '@before/demo.updated'",
+					'topic: chooseTopic()',
+				),
+			},
+		}),
+	).rejects.toThrow('Could not verify dispatch')
+	await expect(
+		rewriteTransferRelease({
+			...release,
+			files: { 'package.json': release.files['package.json'] },
+		}),
+	).rejects.toThrow('Could not verify dispatch')
+	await expect(
+		rewriteTransferRelease({
+			...release,
+			requiredEmittedTopics: ['@after/demo.missing'],
+		}),
+	).rejects.toThrow(
+		'The published release does not emit the required destination topic.',
 	)
 })
 
@@ -549,6 +804,58 @@ test('a thrown builder error is sanitized before logging', async () => {
 	} finally {
 		log.mockRestore()
 	}
+})
+
+test('staging refuses to repoint a subscriber from a held release with a different handler', async () => {
+	const { sqlite, db } = await seed()
+	const { kv } = createMemoryKvNamespace()
+	const env = { APP_DB: db, BUNDLE_ARTIFACTS_KV: kv } as Env
+	const sourceId = 'src-alpha'
+	const fromTopic = '@outside/demo.updated'
+	for (const [commit, handler] of [
+		['commit-1', './receive.ts'],
+		['held', './other.ts'],
+	] as const) {
+		sqlite
+			.prepare(`UPDATE entity_sources SET manifest_path = 'package.json',
+				published_commit = ?, serving_commit = 'commit-1', held_commit = ? WHERE id = ?`)
+			.run(commit, commit === 'held' ? commit : null, sourceId)
+		await writePublishedSourceSnapshot({
+			env,
+			source: (await getEntitySourceById(db, sourceId))!,
+			files: {
+				'package.json': JSON.stringify({
+					name: '@bradhave/alpha',
+					version: '1.0.0',
+					kody: {
+						id: 'alpha',
+						description: 'Fixture package',
+						subscriptions: { [fromTopic]: { handler } },
+					},
+				}),
+				[handler.slice(2)]: 'export default function receive() {}',
+			},
+		})
+	}
+	await expect(
+		stageRenamedTransferRelease({
+			env,
+			baseUrl: 'https://example.test',
+			packageId: pkgA,
+			sourceId,
+			from: { id: src, slug: 'bradhave' },
+			to: { id: dst, slug: 'haveman' },
+			targetName: '@haveman/alpha',
+			renames: new Map(),
+			subscriptions: new Map([[fromTopic, '@haveman/demo.updated']]),
+			subscriberCommit: 'commit-1',
+		}),
+	).resolves.toEqual({
+		failure: 'renamed_source_invalid',
+		message:
+			'The published revision for @haveman/alpha does not match the reviewed serving revision. Resolve any pending publish, then run a fresh dry run.',
+	})
+	expect(git.stage).not.toHaveBeenCalled()
 })
 
 test('staging refuses a co-transfer import in a file with no bundle target', async () => {

@@ -3,6 +3,7 @@ import { isLiveRow, type OrgTransferPlan } from '#worker/org-transfer/plan.ts'
 import type { OrgTransferSnapshot } from '#worker/org-transfer/snapshot.ts'
 import type { PackageCredentialUse } from './credential-use.ts'
 import type { CredentialTransferDetails } from './credentials.ts'
+import type { VerifiedSubscriptionRepoint } from './subscription-repoints.ts'
 
 export type PackageOwnerRedirectRow = {
 	old_owner_id: string
@@ -29,6 +30,7 @@ export type PackageTransferReviewInput = {
 	emittedTopics: ReadonlyMap<string, ReadonlyArray<string>>
 	/** Verified source emitter names, when identifiable from the topic. */
 	sourceEmitters?: ReadonlyMap<string, ReadonlyArray<string>>
+	subscriptionRepoints?: ReadonlyArray<VerifiedSubscriptionRepoint>
 	/** Whether each org is in FIRST_PARTY_ORG_IDS. */
 	firstParty: { from: boolean; to: boolean }
 	/** Source `credential_mappings` rows of the selected packages. */
@@ -67,6 +69,7 @@ export type PackageTransferDetails = {
 	credential_use?: Array<PackageCredentialUse>
 	/** Set when the batch also moves credentials. */
 	credential_transfer?: CredentialTransferDetails
+	subscription_repoints?: ReadonlyArray<VerifiedSubscriptionRepoint>
 }
 
 function text(row: Record<string, unknown>, column: string) {
@@ -163,6 +166,12 @@ export function reviewPackageTransfer(input: PackageTransferReviewInput): {
 		const topic = text(row, 'trigger_name')
 		const packageId = text(row, 'package_id')
 		const moved = packageIds.has(packageId)
+		if (
+			input.subscriptionRepoints?.some(
+				(row) => row.packageId === packageId && row.fromTopic === topic,
+			)
+		)
+			continue
 		if (!moved && movedTopics.has(topic)) {
 			blockers.push({
 				code: 'event_edge_broken',
@@ -395,6 +404,9 @@ export function reviewPackageTransfer(input: PackageTransferReviewInput): {
 		details: {
 			transfer: 'packages',
 			package_ids: [...packageIds].toSorted(),
+			...(input.subscriptionRepoints?.length && {
+				subscription_repoints: input.subscriptionRepoints,
+			}),
 			redirects_added: redirectsAdded,
 			redirects_restored: redirectsRestored,
 			redirects_ended: redirectsEnded,

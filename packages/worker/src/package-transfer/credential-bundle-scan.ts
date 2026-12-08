@@ -5,6 +5,7 @@ import {
 import { readPublishedPayloadStream } from '#worker/package-runtime/published-payload-kv.ts'
 
 const decodeWindowBytes = 64 * 1024
+const maxBundleScanBytes = 32 * 1024 * 1024
 
 function escapeRegExp(value: string) {
 	return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -70,7 +71,7 @@ export function createCredentialBundleScanner(input: {
 		}
 		signal.addEventListener('abort', cancel, { once: true })
 		const decoder = new TextDecoder()
-		let sawBytes = false
+		let bytes = 0
 		try {
 			while (true) {
 				const next = await reader.read()
@@ -78,11 +79,15 @@ export function createCredentialBundleScanner(input: {
 					const text = decoder.decode()
 					scanPlaceholders(text)
 					scanLiterals(text, true)
-					return sawBytes
+					return bytes > 0
 						? { placeholders, userScoped, literals }
 						: ('missing' as const)
 				}
-				sawBytes ||= next.value.byteLength > 0
+				bytes += next.value.byteLength
+				if (bytes > maxBundleScanBytes) {
+					await reader.cancel()
+					return 'oversized' as const
+				}
 				for (
 					let offset = 0;
 					offset < next.value.length;

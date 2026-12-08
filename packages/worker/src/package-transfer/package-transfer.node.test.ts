@@ -27,6 +27,9 @@ import {
 	withSubscriberEdges,
 } from '#worker/package-transfer/run.ts'
 import { loadPackageTransferSnapshot } from '#worker/package-transfer/snapshot.ts'
+import { reviewSubscriptionRepoints } from './subscription-repoints.ts'
+import { planOrgTransfer } from '#worker/org-transfer/plan.ts'
+import { scanPackagesCredentialUse } from './credential-use.ts'
 import type { DatabaseSync } from 'node:sqlite'
 import {
 	type OrgTransferScope,
@@ -49,6 +52,10 @@ import {
 
 const jobsMock = vi.hoisted(() => ({ jobs: [] as Array<unknown> }))
 const servingEmits = new Map<string, Record<string, { description: string }>>()
+const servingSubscriptions = new Map<
+	string,
+	Record<string, { handler: string }>
+>()
 
 const memoryVectorMock = vi.hoisted(() => ({
 	deleteMemoryVector: vi.fn(async () => {}),
@@ -70,7 +77,13 @@ vi.mock('#worker/package-registry/source.ts', async (importOriginal) => ({
 	}: {
 		sourceId: string
 	}) => ({
-		manifest: { kody: { emits: servingEmits.get(sourceId) } },
+		source: { published_commit: 'commit-1' },
+		manifest: {
+			kody: {
+				emits: servingEmits.get(sourceId),
+				subscriptions: servingSubscriptions.get(sourceId),
+			},
+		},
 	}),
 }))
 
@@ -92,6 +105,7 @@ vi.mock('#worker/mcp-client/hub-transfer.ts', () => ({
 
 beforeEach(() => {
 	servingEmits.clear()
+	servingSubscriptions.clear()
 	jobsMock.jobs = []
 	hubMock.serverIds = { [src]: ['server-1'] }
 	memoryVectorMock.deleteMemoryVector.mockClear()
@@ -490,6 +504,218 @@ test('an old-org importer and a broken event edge block the package transfer', a
 	expect(together.refusals).toEqual([])
 })
 
+test('a repoint verifies destination and same-batch emitters but rejects a staying source', async () => {
+	const { sqlite, db } = await seed()
+	const env = { APP_DB: db } as Env
+	const fromTopic = '@bradhave/source.changed'
+	const toTopic = '@haveman/source.changed'
+	servingSubscriptions.set('src-alpha', {
+		[fromTopic]: { handler: 'receive.ts' },
+	})
+	servingEmits.set('src-beta', { [fromTopic]: { description: 'Updated' } })
+	const review = async (
+		ids: Array<string>,
+		repoint = { packageId: pkgA, fromTopic, toTopic, emitterPackageId: pkgB },
+	) => {
+		const packageIds = new Set(ids)
+		const snapshot = await loadPackageTransferSnapshot({
+			env,
+			from: { id: src, slug: 'bradhave' },
+			to: { id: dst, slug: 'haveman' },
+			packageIds,
+		})
+		const plan = planOrgTransfer(
+			narrowOrgTransferSnapshotToPackages(snapshot, packageIds),
+		)
+		return reviewSubscriptionRepoints({
+			env,
+			baseUrl: 'https://kody.test',
+			plan,
+			repoints: [repoint],
+		})
+	}
+	expect((await review([pkgA])).verified).toEqual([])
+	expect((await review([pkgA, pkgB])).verified).toEqual([
+		{
+			packageId: pkgA,
+			fromTopic,
+			toTopic,
+			emitterPackageId: pkgB,
+			subscriberCommit: 'commit-1',
+			emitterCommit: 'commit-1',
+			movingEmitter: true,
+		},
+	])
+	sqlite
+		.prepare('UPDATE saved_packages SET user_id = ? WHERE id = ?')
+		.run(dst, pkgB)
+	sqlite
+		.prepare("UPDATE entity_sources SET user_id = ? WHERE id = 'src-beta'")
+		.run(dst)
+	servingEmits.set('src-beta', { [toTopic]: { description: 'Updated' } })
+	expect((await review([pkgA])).verified).toEqual([
+		{
+			packageId: pkgA,
+			fromTopic,
+			toTopic,
+			emitterPackageId: pkgB,
+			subscriberCommit: 'commit-1',
+			emitterCommit: 'commit-1',
+			movingEmitter: false,
+		},
+	])
+	expect(
+		(
+			await review([pkgA], {
+				packageId: pkgA,
+				fromTopic,
+				toTopic: '@other/source.changed',
+				emitterPackageId: pkgB,
+			})
+		).blockers,
+	).toMatchObject([{ code: 'event_edge_broken' }])
+
+	const verified = (await review([pkgA])).verified
+	const emailTopic = 'email.message.received'
+	servingSubscriptions.set('src-alpha', {
+		[fromTopic]: { handler: 'receive.ts' },
+		[emailTopic]: { handler: 'email.ts' },
+	})
+	const insertEmailRule = sqlite.prepare(
+		`INSERT INTO enablements (
+			id, org_id, package_id, trigger_kind, trigger_name, instance_id,
+			enabler_user_id, state, origin, enabled_at, updated_at, sender_kind, sender_value
+		) VALUES (?, ?, ?, 'subscription', ?, ?, 'person-brad', 'on', 'enabled', ?, ?, 'address', ?)`,
+	)
+	insertEmailRule.run(
+		'email-one',
+		src,
+		pkgA,
+		emailTopic,
+		pkgA,
+		now,
+		now,
+		'one@example.test',
+	)
+	insertEmailRule.run(
+		'email-two',
+		src,
+		pkgA,
+		emailTopic,
+		pkgA,
+		now,
+		now,
+		'two@example.test',
+	)
+	const emailRepoint = await review([pkgA], {
+		packageId: pkgA,
+		fromTopic: emailTopic,
+		toTopic,
+		emitterPackageId: pkgB,
+	})
+	expect(emailRepoint.verified).toEqual([])
+	expect(emailRepoint.blockers).toMatchObject([
+		{
+			code: 'event_edge_broken',
+			message:
+				'Inbound-email subscriptions cannot be repointed because their sender rules do not apply to package events.',
+		},
+	])
+	const insertEnablement = sqlite.prepare(
+		`INSERT INTO enablements (
+			id, org_id, package_id, trigger_kind, trigger_name, instance_id,
+			enabler_user_id, state, origin, enabled_at, updated_at
+		) VALUES (?, ?, ?, 'subscription', ?, ?, 'person-brad', 'paused', 'enabled', ?, ?)`,
+	)
+	insertEnablement.run('cutover-match', dst, pkgA, fromTopic, pkgA, now, now)
+	insertEnablement.run('cutover-stays', src, pkgA, fromTopic, pkgA, now, now)
+	const cutoverStatements = () =>
+		buildPackageTransferStatements({
+			db,
+			transferId: 'repoint-test',
+			fromOrgId: src,
+			toOrgId: dst,
+			actorUserId: 'person-brad',
+			fingerprint: 'fixture',
+			backupKey: null,
+			now,
+			details: {
+				transfer: 'packages',
+				package_ids: [pkgA],
+				redirects_added: [],
+				redirects_restored: [],
+				redirects_ended: [],
+				package_secrets: [],
+				credentials: [],
+				app_hosts: [],
+				follows: [],
+				forks: 0,
+				webhooks_kept: [],
+				subscription_repoints: verified,
+			},
+		})
+	const moveSubscriber = () =>
+		db
+			.prepare('UPDATE saved_packages SET user_id = ? WHERE id = ?')
+			.bind(dst, pkgA)
+	const publishEmitter = sqlite.prepare(
+		"UPDATE entity_sources SET published_commit = ? WHERE id = 'src-beta'",
+	)
+	const serveEmitter = sqlite.prepare(
+		"UPDATE entity_sources SET serving_commit = ? WHERE id = 'src-beta'",
+	)
+	for (const [publishedCommit, servingCommit] of [
+		['commit-2', null],
+		['commit-1', 'commit-2'],
+	] as const) {
+		publishEmitter.run(publishedCommit)
+		serveEmitter.run(servingCommit)
+		await expect(
+			db.batch([moveSubscriber(), ...cutoverStatements()]),
+		).rejects.toThrow('malformed JSON')
+		expect(
+			sqlite
+				.prepare('SELECT user_id FROM saved_packages WHERE id = ?')
+				.get(pkgA),
+		).toEqual({ user_id: src })
+		expect(
+			sqlite
+				.prepare(
+					"SELECT trigger_name FROM enablements WHERE id = 'cutover-match'",
+				)
+				.get(),
+		).toEqual({ trigger_name: fromTopic })
+		expect(
+			sqlite
+				.prepare("SELECT id FROM package_transfers WHERE id = 'repoint-test'")
+				.get(),
+		).toBeUndefined()
+		expect(
+			sqlite
+				.prepare(
+					"SELECT published_commit, serving_commit FROM entity_sources WHERE id = 'src-beta'",
+				)
+				.get(),
+		).toEqual({
+			published_commit: publishedCommit,
+			serving_commit: servingCommit,
+		})
+	}
+	publishEmitter.run('commit-2')
+	serveEmitter.run('commit-1')
+	await db.batch([moveSubscriber(), ...cutoverStatements()])
+	expect(
+		sqlite
+			.prepare(
+				"SELECT id, trigger_name, state FROM enablements WHERE id LIKE 'cutover-%' ORDER BY id",
+			)
+			.all(),
+	).toEqual([
+		{ id: 'cutover-match', trigger_name: toTopic, state: 'paused' },
+		{ id: 'cutover-stays', trigger_name: fromTopic, state: 'paused' },
+	])
+})
+
 test('dry run names a verified emitter left behind and calls for a target-org topic', async () => {
 	const { sqlite, db } = await seed()
 	servingEmits.set('src-beta', {
@@ -751,6 +977,35 @@ function countingDb(db: D1Database) {
 		}),
 	}
 }
+
+test('credential scan refuses over-budget organization metadata without reporting no use', async () => {
+	const { sqlite, db } = await seed()
+	sqlite
+		.prepare(`WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n < 2001)
+		INSERT INTO saved_packages (id, user_id, name, kody_id, description, source_id)
+		SELECT 'large-metadata-' || n, ?, '@bradhave/large-metadata-' || n, 'large-metadata-' || n, 'fixture', 'large-source-' || n
+		FROM seq`)
+		.run(src)
+	const scan = () =>
+		scanPackagesCredentialUse({
+			env: { APP_DB: db } as Env,
+			ownerId: src,
+			packages: [{ id: pkgA, name: '@bradhave/alpha', sourceId: 'src-alpha' }],
+			credentials: [],
+		})
+	const first = await scan()
+	expect(first).toEqual([
+		{
+			package_id: pkgA,
+			package: '@bradhave/alpha',
+			status: 'unknown',
+			unknown_reason:
+				'Credential usage scan exceeded the metadata budget of 2000 rows per lookup.',
+			uses: [],
+		},
+	])
+	expect(await scan()).toEqual(first)
+})
 
 /** Sized like a large personal org: hundreds of packages, two bundles each. */
 function seedLargeOrg(
