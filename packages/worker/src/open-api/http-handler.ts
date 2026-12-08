@@ -700,19 +700,21 @@ export async function handleOpenApiRequest(input: {
 }): Promise<Response> {
 	const url = new URL(input.request.url)
 	const serverTiming: Array<ServerTimingEntry> = []
-	let finishHop = (response: Response) => response
+	let hop: { binding: HopDiagnosticBinding; hopId: string } | undefined
 	const onHopDiagnostic = (binding: HopDiagnosticBinding) => {
-		const hopId = newHopDiagnosticId(binding.owner.runId)
-		finishHop = (response) => {
-			input.waitUntil(
-				emitHopDiagnostic(input.env, binding, hopId, response.status).catch(
-					(error: unknown) => reportHandledError('emit-hop-diagnostic', error),
-				),
-			)
-			const correlated = new Response(response.body, response)
-			correlated.headers.set(hopDiagnosticHeader, hopId)
-			return correlated
-		}
+		hop = { binding, hopId: newHopDiagnosticId(binding.owner.runId) }
+	}
+	const finishHop = (response: Response) => {
+		if (!hop) return response
+		const { binding, hopId } = hop
+		const correlated = new Response(response.body, response)
+		correlated.headers.set(hopDiagnosticHeader, hopId)
+		input.waitUntil(
+			emitHopDiagnostic(input.env, binding, hopId, response.status).catch(
+				(error: unknown) => reportHandledError('emit-hop-diagnostic', error),
+			),
+		)
+		return correlated
 	}
 	try {
 		if (url.pathname === openApiDocumentPath) {
@@ -759,9 +761,13 @@ export async function handleOpenApiRequest(input: {
 		if (isLocalExecutePackageWasmRoute(url.pathname)) {
 			return await handleLocalExecutePackageWasmRoute({ ...input, url })
 		}
-		return finishHop(
-			await handleOperation({ ...input, url, serverTiming, onHopDiagnostic }),
-		)
+		const response = await handleOperation({
+			...input,
+			url,
+			serverTiming,
+			onHopDiagnostic,
+		})
+		return finishHop(response)
 	} catch (error) {
 		const apiError = toApiError(error)
 		reportApiServerError({
