@@ -75,6 +75,10 @@ const packageAppBundleCache =
 	createPublishedPackagePromiseCache<RuntimeBundle>()
 const moduleBundleCache = createPublishedPackagePromiseCache<RuntimeBundle>()
 
+type DependencyResolutionObserver = Parameters<
+	typeof resolveKodyDependenciesForEntryPoint
+>[0]['onResolvedDependencies']
+
 type EsbuildRuntimeResolveArgs = {
 	path: string
 	resolveDir: string
@@ -479,6 +483,7 @@ export async function buildKodyModuleBundle(input: {
 	 * its own modules, unchanged, and bundle only the rest of the graph.
 	 */
 	attachPublishedArtifacts?: boolean
+	onResolvedDependencies?: DependencyResolutionObserver
 }) {
 	const prepared = await getOrPrepareKodyGraphFiles({
 		env: input.env,
@@ -632,6 +637,7 @@ export async function buildKodyImportableModuleBundle(input: {
 	linkKodyPackageImports?: boolean
 	/** Publish builds: one cache for every target, so each npm package is bundled once. */
 	sharedModules?: SharedNpmModuleCache
+	onResolvedDependencies?: DependencyResolutionObserver
 }) {
 	const prepared = await getOrPrepareKodyGraphFiles({
 		env: input.env,
@@ -709,6 +715,7 @@ export async function buildKodyAppBundle(input: {
 	linkKodyPackageImports?: boolean
 	/** Publish builds: one cache for every target, so each npm package is bundled once. */
 	sharedModules?: SharedNpmModuleCache
+	onResolvedDependencies?: DependencyResolutionObserver
 }) {
 	const buildBundle = async () => {
 		const prepared = await getOrPrepareKodyGraphFiles({

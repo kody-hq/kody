@@ -291,6 +291,9 @@ export async function resolveKodyDependenciesForEntryPoint(input: {
 	loadedPackages?: Map<string, LoadedDependencyPackage>
 	/** Shared across targets so each module is parsed once per publish step. */
 	importNodesCache?: ModuleImportNodesCache
+	onResolvedDependencies?: (
+		dependencies: ReadonlyArray<BundleArtifactDependency>,
+	) => void
 }) {
 	const rootPackage = readRootPackage(input.sourceFiles, input.rootManifest)
 	const entryPoint =
@@ -389,9 +392,11 @@ export async function resolveKodyDependenciesForEntryPoint(input: {
 				loadedPackages: input.loadedPackages,
 			})
 		: []
-	return [...dependencies, ...transitiveDependencies].sort(
+	const resolved = [...dependencies, ...transitiveDependencies].sort(
 		(left, right) =>
 			left.kodyId.localeCompare(right.kodyId) ||
 			left.sourceId.localeCompare(right.sourceId),
 	)
+	input.onResolvedDependencies?.(resolved)
+	return resolved
 }

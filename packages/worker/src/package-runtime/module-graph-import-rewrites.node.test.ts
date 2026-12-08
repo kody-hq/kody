@@ -416,6 +416,111 @@ export default async function run() {
 	mockModule.loadPublishedBundleArtifactsByIdentities.mockReset()
 })
 
+test('live dependency observations exclude historical pins from composed artifacts', async () => {
+	passThroughBundler()
+	const wrapper = createSavedPackageRecord()
+	const dependency = {
+		...createSavedPackageRecord({
+			name: '@kentcdodds/dependency',
+			kodyId: 'dependency',
+			sourceId: 'dep-source',
+		}),
+		id: 'dep-package',
+	}
+	const loaded = createLoadedPackageSource()
+	const snapshot = {
+		sourceId: dependency.sourceId,
+		packageId: dependency.id,
+		kodyId: dependency.kodyId,
+		publishedCommit: 'dep-old',
+	}
+	mockModule.getSavedPackageByName.mockImplementation(
+		async (_db, { name }) =>
+			[wrapper, dependency].find((row) => row.name === name) ?? null,
+	)
+	mockModule.loadPackageSourceBySourceId.mockImplementation(
+		async ({ sourceId }) =>
+			sourceId === wrapper.sourceId
+				? loaded
+				: {
+						...loaded,
+						source: {
+							id: dependency.sourceId,
+							published_commit: 'dep-current',
+						},
+						manifest: { ...loaded.manifest, name: dependency.name },
+					},
+	)
+	mockModule.loadPublishedBundleArtifactsByIdentities.mockResolvedValue(
+		new Map(),
+	)
+	mockModule.loadPublishedBundleArtifactByIdentity.mockImplementation(
+		async ({ sourceId }) =>
+			sourceId === wrapper.sourceId
+				? {
+						row: {},
+						artifact: {
+							kind: 'importable-module',
+							mainModule: 'index.js',
+							modules: {
+								'index.js': 'export const value = "built with dep-old"',
+							},
+							dependencies: [snapshot],
+							packageContext: null,
+						},
+					}
+				: null,
+	)
+	const onResolvedDependencies = vi.fn()
+	const input = {
+		...graphInput,
+		onResolvedDependencies,
+		sourceFiles: makePackageFiles(
+			'@kentcdodds/local-package',
+			{
+				...localKody,
+				dependencies: [wrapper.name, dependency.name],
+			},
+			{
+				'wrapper.js': `export { value } from 'kody:${wrapper.name}'`,
+				'direct.js': `export { value } from 'kody:${dependency.name}'`,
+			},
+		),
+	}
+
+	const viaWrapper = await buildKodyModuleBundle({
+		...input,
+		entryPoint: 'wrapper.js',
+	})
+	const direct = await buildKodyModuleBundle({
+		...input,
+		entryPoint: 'direct.js',
+	})
+
+	expect(viaWrapper.dependencies).toContainEqual({
+		...snapshot,
+		transitive: true,
+	})
+	expect(direct.dependencies).toContainEqual(
+		expect.objectContaining({
+			sourceId: dependency.sourceId,
+			publishedCommit: 'dep-current',
+		}),
+	)
+	expect(onResolvedDependencies).toHaveBeenNthCalledWith(1, [
+		expect.objectContaining({
+			sourceId: wrapper.sourceId,
+			publishedCommit: 'commit-1',
+		}),
+	])
+	expect(onResolvedDependencies).toHaveBeenNthCalledWith(2, [
+		expect.objectContaining({
+			sourceId: dependency.sourceId,
+			publishedCommit: 'dep-current',
+		}),
+	])
+})
+
 test('buildKodyModuleBundle rejects nested dynamic kody package import rewrites clearly', async () => {
 	await expect(
 		buildLocal(`export default async function run() {

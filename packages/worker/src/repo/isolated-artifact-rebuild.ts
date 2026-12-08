@@ -149,6 +149,7 @@ export type IsolatedArtifactRebuildTargetResult = {
 	stagedBundle?: {
 		key: string
 		sha256: string
+		/** Live resolutions only; composed artifacts retain their own snapshots. */
 		dependencyPins: Array<{ sourceId: string; publishedCommit: string }>
 	}
 	target: PublishedPackageArtifactBuildTarget

@@ -4155,6 +4155,12 @@ class RepoSessionBase extends DurableObject<Env> {
 		sourceFiles: Record<string, string>
 		rootPackageId?: string
 		prepareCache: PreparedKodyGraphCache
+		onResolvedDependencies?: (
+			dependencies: ReadonlyArray<{
+				sourceId: string
+				publishedCommit: string
+			}>,
+		) => void
 	}): Promise<PublishedPackageArtifactBuilders> {
 		const {
 			buildKodyAppBundle,
@@ -4169,6 +4175,7 @@ class RepoSessionBase extends DurableObject<Env> {
 			sourceFiles: input.sourceFiles,
 			...(input.rootPackageId ? { rootPackageId: input.rootPackageId } : {}),
 			prepareCache: input.prepareCache,
+			onResolvedDependencies: input.onResolvedDependencies,
 			sharedModules: new Map() as SharedNpmModuleCache,
 		}
 		return memoizePublishedPackageArtifactBuilders({
@@ -4270,12 +4277,21 @@ class RepoSessionBase extends DurableObject<Env> {
 				'Isolated artifact build check staging data expired or is missing; run the check again.',
 			)
 		}
+		const dependencyPins: NonNullable<
+			IsolatedArtifactRebuildTargetResult['stagedBundle']
+		>['dependencyPins'] = []
 		const builders = await this.publishedPackageArtifactBuilders({
 			userId: input.userId,
 			baseUrl: input.baseUrl,
 			sourceFiles: staged.sourceFiles,
 			...(input.rootPackageId ? { rootPackageId: input.rootPackageId } : {}),
 			prepareCache: new Map(),
+			...(input.saveStagedBundles && {
+				onResolvedDependencies(dependencies) {
+					for (const { sourceId, publishedCommit } of dependencies)
+						dependencyPins.push({ sourceId, publishedCommit })
+				},
+			}),
 		})
 		const results: Array<IsolatedArtifactRebuildTargetResult> = []
 		const stagedWrites = new Map<
@@ -4304,17 +4320,13 @@ class RepoSessionBase extends DurableObject<Env> {
 						? {
 								stagedBundle: {
 									...stagedBundle,
-									dependencyPins: bundle.dependencies.map(
-										({ sourceId, publishedCommit }) => ({
-											sourceId,
-											publishedCommit,
-										}),
-									),
+									dependencyPins: dependencyPins.splice(0),
 								},
 							}
 						: {}),
 				})
 			} catch (error) {
+				dependencyPins.length = 0
 				results.push(artifactBuildCheckTargetFailure(target, error))
 			}
 		}
