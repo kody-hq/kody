@@ -8,6 +8,7 @@ import {
 } from '@kody-internal/shared/owner-person-ids.ts'
 import type * as MemoryService from '#mcp/memory/service.ts'
 import type * as SecretService from '#mcp/secrets/service.ts'
+import type { RunRecord } from '#worker/run-records/types.ts'
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
@@ -453,11 +454,32 @@ test('a job:execute-only token can read the manual run it started, nothing else'
 			},
 		},
 	}
-	const run = (overrides: Record<string, unknown>) => ({
+	const run = (overrides: Partial<RunRecord>) => ({
 		run: {
 			id: 'run-1',
+			surface: 'job',
+			status: 'running',
+			name: `Job ${otherJobId}`,
+			packageId: null,
+			kodyId: null,
+			sourceId: null,
+			publishedCommit: null,
+			storageId: null,
 			jobId: otherJobId,
+			workflowId: null,
+			invocationId: null,
+			sessionId: null,
 			idempotencyKey: null,
+			parentRunId: null,
+			startedAt: '2026-10-12T00:00:00.000Z',
+			finishedAt: null,
+			durationMs: null,
+			errorName: null,
+			errorMessage: null,
+			errorTriage: null,
+			triageNote: null,
+			triagedAt: null,
+			triagedBy: null,
 			startedBy: {
 				userId: ownerId,
 				username: null,
@@ -465,21 +487,15 @@ test('a job:execute-only token can read the manual run it started, nothing else'
 				label: null,
 			},
 			metadata: { trigger: 'manual' },
+			logCount: 0,
 			...overrides,
-		},
+		} satisfies RunRecord,
 		logs: [],
 	})
-	const errorOf = (call: Promise<unknown>) =>
-		call.then(
-			() => null,
-			(caught: unknown) => caught,
-		)
 
 	mocks.getRunRecord.mockResolvedValue(run({}))
-	// Past authorization, this fails only on the mocked run row shape.
-	expect(
-		await errorOf(runGetCapability.handler({ run_id: 'run-1' }, executeOnly)),
-	).not.toBeInstanceOf(AuthorizationError)
+	const got = await runGetCapability.handler({ run_id: 'run-1' }, executeOnly)
+	expect(got.run.id).toBe('run-1')
 
 	for (const denied of [
 		run({ metadata: { trigger: 'scheduled' } }),
