@@ -247,6 +247,7 @@ export type RepoSessionRpc = {
 		privateVisibilityChangeConfirmed?: boolean
 		rebuildPackageArtifacts?: boolean
 		trackPackageFinalization?: boolean
+		absorbedUpstreamCommit?: string
 		expectedPackageScope?: string
 		commitMessage?: string
 		credentialNeedsApproved?: boolean
@@ -259,7 +260,7 @@ export type RepoSessionRpc = {
 		sessionId: string
 		userId: OwnerId
 		publishedCommit: string
-	}) => Promise<RepoSessionLastPublish>
+	}) => Promise<RepoSessionLastPublish & { notice?: string }>
 	publishFromExternalRef: (payload: {
 		sessionId: string
 		sourceId: string

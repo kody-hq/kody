@@ -24,7 +24,6 @@ import { reportCapabilityProgress } from '#mcp/progress.ts'
 import { loadHeldForApprovalPublishStatus } from '#mcp/capabilities/packages/held-for-approval-publish-status.ts'
 import { openPackageMergeRequest } from '#worker/app/package-merge-requests.ts'
 import { routes } from '#universal/routes.ts'
-import { absorbCommunityForkUpstream } from '#worker/community/service.ts'
 import { buildPackageCapabilityApprovalUrl } from '#worker/package-capabilities/capability-approval-url.ts'
 import { createCredentialNeedsApprovalMessage } from '#worker/credentials/credential-needs-approval.ts'
 import {
@@ -32,14 +31,12 @@ import {
 	pausedPublishBundleMessage,
 } from '#worker/approval-bundles/paused-publishes.ts'
 import { optionalApprovalViewerForCaller } from '#mcp/capabilities/packages/approval-bundle-shared.ts'
-import { CommunityActionError } from '#worker/community/errors.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { isDurableObjectIsolateResourceLimitResetError } from '#worker/durable-object-reset-retry.ts'
 import {
 	isPublishUserComputeLimitFailure,
 	publishComputeLimitMessage,
 } from '#worker/repo/isolated-runner-limit-message.ts'
-import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	isRepoSessionEmptyBaseMovedMessage,
 	isRepoSessionEmptyPublishMessage,
@@ -146,6 +143,9 @@ export const repoPublishSessionCapability = defineDomainCapability(
 									...(isPackageSession && {
 										rebuildPackageArtifacts: false,
 										trackPackageFinalization: true,
+										...(args.absorbed_upstream_commit && {
+											absorbedUpstreamCommit: args.absorbed_upstream_commit,
+										}),
 									}),
 									expectedPackageScope: isPackageSession
 										? owner.ownerScope
@@ -188,14 +188,7 @@ export const repoPublishSessionCapability = defineDomainCapability(
 							finished.error_message ?? finalizingMessage,
 						)
 					}
-					const absorbNotice = args.absorbed_upstream_commit
-						? await absorbForkUpstreamAfterPublish({
-								env: ctx.env,
-								userId: owner.ownerUserId,
-								sourceId: sessionInfo.source_id,
-								originCommit: args.absorbed_upstream_commit,
-							})
-						: null
+					const absorbNotice = finished.notice
 					const held = await loadHeldForApprovalStatusForSource({
 						env: ctx.env,
 						baseUrl: ctx.callerContext.baseUrl,
@@ -370,39 +363,6 @@ export const repoPublishSessionCapability = defineDomainCapability(
 		},
 	},
 )
-
-async function absorbForkUpstreamAfterPublish(input: {
-	env: Env
-	userId: OwnerId
-	sourceId: string
-	originCommit: string
-}) {
-	const source = await getEntitySourceByIdForUser(input.env.APP_DB, {
-		id: input.sourceId,
-		userId: input.userId,
-	})
-	if (!source) {
-		return 'Published, but absorb could not find the package source for this session. Retry repoPublishSession with absorbed_upstream_commit.'
-	}
-	try {
-		await absorbCommunityForkUpstream({
-			env: input.env,
-			userId: input.userId,
-			packageId: source.entity_id,
-			originCommit: input.originCommit,
-		})
-		return null
-	} catch (error) {
-		if (
-			error instanceof CommunityActionError &&
-			error.message.includes('self-authored')
-		) {
-			return null
-		}
-		reportHandledError('absorb-fork-upstream-after-publish', error)
-		return `Published, but the behind-upstream banner did not clear: ${getErrorMessage(error)}. Retry repoPublishSession with absorbed_upstream_commit.`
-	}
-}
 
 async function loadHeldForApprovalStatusForSource(input: {
 	env: Env

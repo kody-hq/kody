@@ -32,6 +32,7 @@ import {
 	createExternalClone,
 	createFakeRepoSessionBlobs,
 	setCommonSessionFixtures,
+	sessionRow,
 	workspaceTreeHash,
 } from '#worker/test-support/repo-session-do.ts'
 
@@ -161,6 +162,25 @@ const publishNotes = vi.hoisted(() => ({
 	read: vi.fn(),
 }))
 
+const recovery = vi.hoisted(() => ({
+	source: vi.fn(),
+	provenance: vi.fn(async () => []),
+	advance: vi.fn(async () => true),
+}))
+
+vi.mock('./published-bundle-artifacts-repo.ts', async (importOriginal) => ({
+	...(await importOriginal<object>()),
+	listPublishedBundleArtifactProvenance: recovery.provenance,
+}))
+
+vi.mock(
+	'#worker/package-capabilities/serving-commit-advance.ts',
+	async (importOriginal) => ({
+		...(await importOriginal<object>()),
+		advanceServingCommit: recovery.advance,
+	}),
+)
+
 vi.mock('./publish-git-notes.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof PublishGitNotes>()),
 	attachPublishGitNoteBestEffort: publishNotes.attach,
@@ -179,6 +199,7 @@ vi.mock('./repo-sessions.ts', () => ({
 }))
 
 vi.mock('./entity-sources.ts', () => ({
+	getEntitySourceByIdForUser: recovery.source,
 	getEntitySourceById: (
 		...args: Parameters<typeof EntitySources.getEntitySourceById>
 	) => mockModule.getEntitySourceById(...args),
@@ -953,6 +974,7 @@ test('a publish whose HEAD left the session branch reattaches it before pushing,
 
 test('a tracked publish persists the finalization alarm before closing the session', async () => {
 	setCommonSessionFixtures()
+	mockModule.updateRepoSession.mockResolvedValue(true)
 	const files = largePackageFiles()
 	seedSessionWorkspace(files)
 	recordHeavyMocks()
@@ -983,6 +1005,56 @@ test('a tracked publish persists the finalization alarm before closing the sessi
 		state: 'finalizing',
 		published_commit: 'commit-head',
 	})
+})
+
+test('after resetting at the handoff, publishing is blocked and the alarm closes the editing session', async () => {
+	setCommonSessionFixtures()
+	const files = largePackageFiles()
+	seedSessionWorkspace(files)
+	recordHeavyMocks()
+	const state = await checkedPublishState(files)
+	const setAlarm = vi.fn(async () => {})
+	Object.assign(state.storage, {
+		setAlarm,
+		deleteAlarm: vi.fn(async () => {}),
+		transaction: async (run: (tx: unknown) => Promise<void>) =>
+			await run(state.storage),
+	})
+	mockModule.updateRepoSession.mockImplementation(async (_env, payload) => {
+		if (payload.status === 'published') throw new Error('reset at handoff')
+		return true
+	})
+	const { env } = createIsolateEnv()
+	await expect(
+		repoSession(env, state).publishSession({
+			...session,
+			trackPackageFinalization: true,
+		}),
+	).rejects.toThrow('reset at handoff')
+	const recovered = repoSession(env, state)
+	const pushes = mockModule.rawPush.mock.calls.length
+	await expect(recovered.publishSession(session)).rejects.toThrow(
+		'already recorded a package publish',
+	)
+	expect(mockModule.rawPush).toHaveBeenCalledTimes(pushes)
+	recovery.source.mockResolvedValue({
+		published_commit: 'commit-head',
+		serving_commit: 'commit-head',
+	})
+	mockModule.updateRepoSession.mockImplementation(async (_env, payload) => {
+		if (payload.status === 'published')
+			mockModule.getRepoSessionById.mockResolvedValue(
+				sessionRow({ status: 'published', base_commit: 'commit-head' }),
+			)
+		return true
+	})
+	await recovered.alarm()
+	await recovered.alarm()
+	expect((await recovered.getSessionInfo(session)).last_publish).toMatchObject({
+		state: 'published',
+		published_commit: 'commit-head',
+	})
+	expect(recovery.advance).toHaveBeenCalledTimes(1)
 })
 
 test('a push the remote never confirms publishes nothing, reports failed in last_publish, and a reset mid-publish reads as interrupted', async () => {

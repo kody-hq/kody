@@ -2524,6 +2524,7 @@ export async function absorbCommunityForkUpstream(input: {
 	packageId?: string
 	kodyId?: string
 	originCommit?: string
+	publishedRevision?: { sourceId: string; commit: string }
 	/**
 	 * Person absorbing. Needed to read the upstream HEAD of a private package
 	 * fork when `originCommit` is omitted; they must still hold package:read.
@@ -2603,6 +2604,9 @@ export async function absorbCommunityForkUpstream(input: {
 		forkerUserId: input.userId,
 		forkedPackageId: savedPackage.id,
 		originCommit,
+		...(input.publishedRevision && {
+			publishedRevision: input.publishedRevision,
+		}),
 	})
 	if (!updated) {
 		throw new CommunityActionError(

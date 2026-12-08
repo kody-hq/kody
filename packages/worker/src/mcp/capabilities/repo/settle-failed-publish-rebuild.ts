@@ -30,25 +30,37 @@ export async function settleFailedPublishRebuild(input: {
 	sourceId: string
 	failedCommit: string
 	sentryScope: string
+	clearSealOnlyAfterRestore?: boolean
 }): Promise<
 	| { status: 'restored'; commit: string }
 	| { status: 'superseded' | 'unchanged' }
 > {
-	await clearPublishedPublishChecksVersion({
-		env: input.env,
-		sourceId: input.sourceId,
-		publishedCommit: input.failedCommit,
-	})
+	const clearSeal = () =>
+		clearPublishedPublishChecksVersion({
+			env: input.env,
+			sourceId: input.sourceId,
+			publishedCommit: input.failedCommit,
+		})
+	if (!input.clearSealOnlyAfterRestore) await clearSeal()
 	const sourceKey = { id: input.sourceId, userId: input.ownerUserId }
 	let restoredCommit = await revertEntitySourcePublishedCommit(
 		input.env.APP_DB,
 		{ ...sourceKey, failedCommit: input.failedCommit },
 	)
+	if (restoredCommit && input.clearSealOnlyAfterRestore) await clearSeal()
 	if (!restoredCommit) {
 		const current = await getEntitySourceByIdForUser(
 			input.env.APP_DB,
 			sourceKey,
 		)
+		if (
+			input.clearSealOnlyAfterRestore &&
+			current?.published_commit !== input.failedCommit &&
+			current?.serving_commit !== input.failedCommit &&
+			current?.held_commit !== input.failedCommit
+		) {
+			await clearSeal()
+		}
 		if (current?.published_commit === input.failedCommit) {
 			return { status: 'unchanged' }
 		}

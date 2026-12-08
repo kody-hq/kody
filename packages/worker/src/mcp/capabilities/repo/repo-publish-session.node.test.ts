@@ -26,6 +26,17 @@ const mockModule = vi.hoisted(() => ({
 	getSavedPackageById: vi.fn(),
 	refreshSavedPackageProjection: vi.fn(),
 	loadHeldForApprovalPublishStatus: vi.fn(),
+	listPublishedBundleArtifactProvenance: vi.fn(),
+	advanceServingCommit: vi.fn(),
+}))
+
+vi.mock('#worker/repo/published-bundle-artifacts-repo.ts', () => ({
+	listPublishedBundleArtifactProvenance:
+		mockModule.listPublishedBundleArtifactProvenance,
+}))
+
+vi.mock('#worker/package-capabilities/serving-commit-advance.ts', () => ({
+	advanceServingCommit: mockModule.advanceServingCommit,
 }))
 
 vi.mock('#worker/package-registry/service.ts', () => ({
@@ -107,6 +118,7 @@ function resetMocks() {
 		fn.mockReset()
 	}
 	mockModule.getMcpUserPackageScope.mockResolvedValue('user')
+	mockModule.listPublishedBundleArtifactProvenance.mockResolvedValue([])
 	mockModule.rebuildPublishedPackageArtifactsViaRepoSession.mockResolvedValue(
 		undefined,
 	)
@@ -177,7 +189,8 @@ test('a dropped caller mid-wave leaves a lease and alarm that resume the remaini
 		resetMocks()
 		const { storage, setAlarm } = finalizationStorage()
 		const { env } = createCtx()
-		const first = new SessionPublishFinalization(storage, env)
+		const close = vi.fn(async () => {})
+		const first = new SessionPublishFinalization(storage, env, close)
 		const source = {
 			published_commit: 'commit-new',
 			serving_commit: 'commit-old',
@@ -187,6 +200,7 @@ test('a dropped caller mid-wave leaves a lease and alarm that resume the remaini
 		let abandonedSignal: AbortSignal | undefined
 		rebuild.mockImplementationOnce(({ signal }: { signal: AbortSignal }) => {
 			abandonedSignal = signal
+			mockModule.listPublishedBundleArtifactProvenance.mockResolvedValue([{}])
 			return new Promise(() => {})
 		})
 		await first.schedule(finalizationInput)
@@ -204,11 +218,23 @@ test('a dropped caller mid-wave leaves a lease and alarm that resume the remaini
 		await vi.advanceTimersByTimeAsync(119_000)
 		expect((await call).state).toBe('finalizing')
 		expect(abandonedSignal?.aborted).toBe(true)
-		const recovered = new SessionPublishFinalization(storage, env)
+		const recovered = new SessionPublishFinalization(storage, env, close)
 		await recovered.alarm()
 		expect(rebuild).toHaveBeenCalledTimes(1)
 		const expiry = setAlarm.mock.lastCall![0]
 		await vi.advanceTimersByTimeAsync(expiry - Date.now())
+		for (let built = 2; built <= 4; built++) {
+			rebuild.mockImplementationOnce(() => {
+				mockModule.listPublishedBundleArtifactProvenance.mockResolvedValue(
+					Array.from({ length: built }, () => ({})),
+				)
+				return new Promise(() => {})
+			})
+			const alarm = recovered.alarm()
+			await vi.advanceTimersByTimeAsync(120_000)
+			await alarm
+			await vi.advanceTimersByTimeAsync(setAlarm.mock.lastCall![0] - Date.now())
+		}
 		rebuild.mockResolvedValueOnce({
 			rebuiltTargetCount: 8,
 			remainingTargetCount: 2,
@@ -224,7 +250,8 @@ test('a dropped caller mid-wave leaves a lease and alarm that resume the remaini
 			state: 'published',
 			published_commit: 'commit-new',
 		})
-		expect(rebuild).toHaveBeenCalledTimes(3)
+		expect(rebuild).toHaveBeenCalledTimes(6)
+		expect(close).toHaveBeenCalledTimes(2)
 		expect(rebuild).toHaveBeenLastCalledWith(
 			expect.objectContaining({ maxTargets: 8, publishedCommit: 'commit-new' }),
 		)
@@ -249,7 +276,8 @@ test('a repeatedly stalled finalizer stops with a durable reason and an untracke
 		mockModule.getEntitySourceByIdForUser.mockResolvedValue({
 			published_commit: 'commit-new',
 		})
-		const finalization = new SessionPublishFinalization(storage, ctx.env)
+		const close = async () => {}
+		const finalization = new SessionPublishFinalization(storage, ctx.env, close)
 		await finalization.alarm()
 		expect(await finalization.status()).toBeNull()
 		const rebuild = mockModule.rebuildPublishedPackageArtifactsViaRepoSession
@@ -257,15 +285,13 @@ test('a repeatedly stalled finalizer stops with a durable reason and an untracke
 		rebuild.mockImplementation(() => new Promise(() => {}))
 		await finalization.schedule(finalizationInput)
 		for (let attempt = 0; attempt < 3; attempt++) {
-			const wake = new SessionPublishFinalization(storage, ctx.env)
+			const wake = new SessionPublishFinalization(storage, ctx.env, close)
 			const alarm = wake.alarm()
 			await vi.advanceTimersByTimeAsync(120_000)
 			await alarm
-			if (attempt < 2)
-				await vi.advanceTimersByTimeAsync(
-					setAlarm.mock.lastCall![0] - Date.now(),
-				)
+			await vi.advanceTimersByTimeAsync(setAlarm.mock.lastCall![0] - Date.now())
 		}
+		await new SessionPublishFinalization(storage, ctx.env, close).alarm()
 		expect(await finalization.status()).toMatchObject({
 			state: 'finalization_failed',
 			error_message: expect.stringContaining('timed out after three attempts'),
@@ -273,6 +299,61 @@ test('a repeatedly stalled finalizer stops with a durable reason and an untracke
 		expect(rebuild).toHaveBeenCalledTimes(3)
 		await finalization.alarm()
 		expect(rebuild).toHaveBeenCalledTimes(3)
+	} finally {
+		vi.useRealTimers()
+	}
+})
+
+test('recovery closes the session, finishes interrupted promotion, and absorbs the saved fork pin once', async () => {
+	vi.useFakeTimers()
+	try {
+		resetMocks()
+		const { storage, setAlarm } = finalizationStorage()
+		const { env } = createCtx()
+		const close = vi.fn(async () => {})
+		const source = {
+			published_commit: 'commit-new',
+			serving_commit: 'commit-old',
+		}
+		mockModule.getEntitySourceByIdForUser.mockResolvedValue(source)
+		const original = new SessionPublishFinalization(storage, env, close)
+		await original.schedule({
+			...finalizationInput,
+			absorbedUpstreamCommit: 'origin-head',
+		})
+		expect(close).not.toHaveBeenCalled()
+		mockModule.rebuildPublishedPackageArtifactsViaRepoSession.mockImplementationOnce(
+			() => {
+				source.serving_commit = 'commit-new'
+				return new Promise(() => {})
+			},
+		)
+		const recover = () => new SessionPublishFinalization(storage, env, close)
+		const interrupted = recover().alarm()
+		await vi.advanceTimersByTimeAsync(120_000)
+		await interrupted
+		expect(close).toHaveBeenCalledTimes(1)
+		expect(mockModule.absorbCommunityForkUpstream).not.toHaveBeenCalled()
+		await vi.advanceTimersByTimeAsync(setAlarm.mock.lastCall![0] - Date.now())
+		const recovered = recover()
+		await recovered.alarm()
+		await expect(recovered.status()).resolves.toMatchObject({
+			state: 'published',
+		})
+		expect(mockModule.advanceServingCommit).toHaveBeenCalledWith(
+			expect.objectContaining({ commit: 'commit-new' }),
+		)
+		expect(mockModule.absorbCommunityForkUpstream).toHaveBeenCalledWith(
+			expect.objectContaining({
+				originCommit: 'origin-head',
+				publishedRevision: { sourceId: 'source-1', commit: 'commit-new' },
+			}),
+		)
+		await recover().alarm()
+		expect(mockModule.absorbCommunityForkUpstream).toHaveBeenCalledTimes(1)
+		expect(
+			mockModule.rebuildPublishedPackageArtifactsViaRepoSession,
+		).toHaveBeenCalledTimes(1)
 	} finally {
 		vi.useRealTimers()
 	}
@@ -291,7 +372,7 @@ test('repoPublishSession keeps a successful publish when fork absorb fails and s
 			expected: {
 				...published,
 				notice:
-					'Published, but the behind-upstream banner did not clear: origin listing is gone. Retry repoPublishSession with absorbed_upstream_commit.',
+					'Published, but the behind-upstream banner did not clear. Absorb the upstream commit separately if this revision is still current.',
 			},
 		},
 		{
@@ -304,10 +385,27 @@ test('repoPublishSession keeps a successful publish when fork absorb fails and s
 	for (const { absorbError, expected } of cases) {
 		resetMocks()
 		mockModule.absorbCommunityForkUpstream.mockRejectedValue(absorbError)
+		const { storage } = finalizationStorage()
+		const ctx = createCtx()
+		const recovered = new SessionPublishFinalization(
+			storage,
+			ctx.env,
+			async () => {},
+		)
+		await recovered.schedule({
+			...finalizationInput,
+			commit: 'commit-1',
+			absorbedUpstreamCommit: 'origin-head',
+		})
+		const rpc = mockModule.repoSessionRpc()
+		rpc.finishPackagePublish.mockImplementation(
+			(request: Parameters<typeof recovered.finish>[0]) =>
+				recovered.finish(request),
+		)
 
 		const result = await repoPublishSessionCapability.handler(
 			{ session_id: 'session-1', absorbed_upstream_commit: 'origin-head' },
-			createCtx(),
+			ctx,
 		)
 
 		expect(result).toEqual(expected)
@@ -494,7 +592,11 @@ test('repoPublishSession rolls a failed artifact rebuild back to the last built 
 			BUNDLE_ARTIFACTS_KV: kv,
 		} as unknown as Env
 		const { storage } = finalizationStorage()
-		const finalizer = new SessionPublishFinalization(storage, ctx.env)
+		const finalizer = new SessionPublishFinalization(
+			storage,
+			ctx.env,
+			async () => {},
+		)
 		const sealKey = buildPublishedPublishChecksKvKey({
 			sourceId: 'source-1',
 			publishedCommit: 'commit-new',

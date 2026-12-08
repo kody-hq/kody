@@ -303,6 +303,7 @@ type RepoSessionPublishInput = {
 	privateVisibilityChangeConfirmed?: boolean
 	rebuildPackageArtifacts?: boolean
 	trackPackageFinalization?: boolean
+	absorbedUpstreamCommit?: string
 	expectedPackageScope?: string
 	commitMessage?: string
 	credentialNeedsApproved?: boolean
@@ -664,6 +665,7 @@ class RepoSessionBase extends DurableObject<Env> {
 	private async releasePublishedSessionScratch(
 		sessionId: string,
 		userId: OwnerId,
+		retryOnError = false,
 	): Promise<void> {
 		try {
 			await this.clearCachedSessionState(sessionId)
@@ -674,6 +676,7 @@ class RepoSessionBase extends DurableObject<Env> {
 			await this.deleteStorageInventory(sessionId, userId)
 			this.initializedSessionId = null
 		} catch (error) {
+			if (retryOnError) throw error
 			console.warn(
 				JSON.stringify({
 					message: 'published session scratch release failed',
@@ -4658,12 +4661,16 @@ class RepoSessionBase extends DurableObject<Env> {
 	async publishSession(
 		input: RepoSessionPublishInput,
 	): Promise<RepoSessionPublishResult> {
-		if (input.trackPackageFinalization && this.publishesInFlight > 0) {
+		if (
+			(input.trackPackageFinalization || this.trackedPublishInFlight) &&
+			this.publishesInFlight > 0
+		) {
 			throw new McpCallerError(
 				'This session already has a publish in progress. Check repoGetSession for its outcome.',
 			)
 		}
 		const startedAt = nowIso()
+		this.trackedPublishInFlight = input.trackPackageFinalization === true
 		this.publishesInFlight += 1
 		const attempt = ++this.publishAttempts
 		// An older overlapping publish must not overwrite the latest attempt.
@@ -4671,6 +4678,11 @@ class RepoSessionBase extends DurableObject<Env> {
 			if (attempt === this.publishAttempts) await this.writeLastPublish(value)
 		}
 		try {
+			if (await this.sessionFinalization().status()) {
+				throw new McpCallerError(
+					'This session already recorded a package publish. Check repoGetSession for its outcome and open a new session for further edits.',
+				)
+			}
 			await writeOutcome({
 				state: 'running',
 				started_at: startedAt,
@@ -4718,10 +4730,12 @@ class RepoSessionBase extends DurableObject<Env> {
 			throw error
 		} finally {
 			this.publishesInFlight -= 1
+			if (input.trackPackageFinalization) this.trackedPublishInFlight = false
 		}
 	}
 
 	private publishesInFlight = 0
+	private trackedPublishInFlight = false
 	private publishAttempts = 0
 	private finalization?: SessionPublishFinalization
 
@@ -4729,7 +4743,34 @@ class RepoSessionBase extends DurableObject<Env> {
 		return (this.finalization ??= new SessionPublishFinalization(
 			this.ctx.storage,
 			this.env,
+			(record) => this.closeTrackedPackageSession(record),
 		))
+	}
+
+	private async closeTrackedPackageSession(input: {
+		sessionId: string
+		userId: OwnerId
+		commit: string
+	}) {
+		const row = await getRepoSessionById(this.env, input)
+		if (row?.status === 'active') {
+			const closed = await updateRepoSession(this.env, {
+				id: row.id,
+				userId: input.userId,
+				status: 'published',
+				baseCommit: input.commit,
+				lastCheckpointCommit: input.commit,
+				lastCheckpointAt: nowIso(),
+				expiresAt: buildPublishedSessionExpiresAt(),
+			})
+			if (!closed)
+				throw new Error(
+					'The tracked package publish could not close its editing session.',
+				)
+		}
+		if (row?.status === 'active' || row?.status === 'published') {
+			await this.releasePublishedSessionScratch(row.id, input.userId, true)
+		}
 	}
 
 	async finishPackagePublish(input: {
@@ -5189,33 +5230,36 @@ class RepoSessionBase extends DurableObject<Env> {
 					packageId: source.entity_id,
 					commit: publishedCommit,
 					startedAt,
+					absorbedUpstreamCommit: input.absorbedUpstreamCommit,
 				})
-			}
-			await updateRepoSession(this.env, {
-				id: sessionRow.id,
-				userId: sessionRow.user_id,
-				status: 'published',
-				baseCommit: sessionHeadCommit ?? sessionRow.base_commit,
-				lastCheckpointCommit: sessionHeadCommit,
-				lastCheckpointAt: nowIso(),
-				expiresAt: buildPublishedSessionExpiresAt(),
-			})
-			await this.writeCachedSessionState({
-				sessionRow: {
-					...sessionRow,
+				await this.sessionFinalization().closeSession()
+			} else {
+				await updateRepoSession(this.env, {
+					id: sessionRow.id,
+					userId: sessionRow.user_id,
 					status: 'published',
-					base_commit: publishedCommit,
-					last_checkpoint_commit: sessionHeadCommit,
-				},
-				source: {
-					...source,
-					published_commit: publishedCommit,
-				},
-			})
-			await this.releasePublishedSessionScratch(
-				sessionRow.id,
-				sessionRow.user_id,
-			)
+					baseCommit: sessionHeadCommit ?? sessionRow.base_commit,
+					lastCheckpointCommit: sessionHeadCommit,
+					lastCheckpointAt: nowIso(),
+					expiresAt: buildPublishedSessionExpiresAt(),
+				})
+				await this.writeCachedSessionState({
+					sessionRow: {
+						...sessionRow,
+						status: 'published',
+						base_commit: publishedCommit,
+						last_checkpoint_commit: sessionHeadCommit,
+					},
+					source: {
+						...source,
+						published_commit: publishedCommit,
+					},
+				})
+				await this.releasePublishedSessionScratch(
+					sessionRow.id,
+					sessionRow.user_id,
+				)
+			}
 			return {
 				status: 'ok',
 				sessionId: sessionRow.id,

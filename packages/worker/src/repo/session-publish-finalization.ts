@@ -5,9 +5,11 @@ import {
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
+import { CommunityActionError } from '#worker/community/errors.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { isUserCodeError } from '#worker/user-code-error.ts'
 import { getEntitySourceByIdForUser } from './entity-sources.ts'
+import { listPublishedBundleArtifactProvenance } from './published-bundle-artifacts-repo.ts'
 import type { RepoSessionLastPublish } from './types.ts'
 
 const storageKey = 'repo-session:package-finalization'
@@ -23,6 +25,10 @@ type Finalization = {
 	packageId: string
 	commit: string
 	startedAt: string
+	absorbedUpstreamCommit?: string
+	builtTargets?: number
+	lastAttemptTimedOut?: boolean
+	notice?: string
 	leaseUntil: number
 	attempts: number
 	finishedAt: string | null
@@ -32,14 +38,21 @@ type Finalization = {
 export class SessionPublishFinalization {
 	private readonly storage: DurableObjectStorage
 	private readonly env: Env
+	private readonly close: (record: Finalization) => Promise<void>
+	private closing?: Promise<void>
 	private activeWave?: Promise<{
 		record: Finalization
 		progressed: boolean
 	} | null>
 
-	constructor(storage: DurableObjectStorage, env: Env) {
+	constructor(
+		storage: DurableObjectStorage,
+		env: Env,
+		close: (record: Finalization) => Promise<void>,
+	) {
 		this.storage = storage
 		this.env = env
+		this.close = close
 	}
 
 	async schedule(
@@ -69,6 +82,23 @@ export class SessionPublishFinalization {
 		return record ? publishStatus(record) : null
 	}
 
+	async closeSession(record?: Finalization) {
+		if (!this.closing) {
+			this.closing = (async () => {
+				const tracked =
+					record ?? (await this.storage.get<Finalization>(storageKey))
+				if (tracked) await this.close(tracked)
+			})()
+		}
+		const closing = this.closing
+		try {
+			await closing
+		} catch (error) {
+			if (this.closing === closing) this.closing = undefined
+			throw error
+		}
+	}
+
 	async finish(input: {
 		sessionId: string
 		userId: OwnerId
@@ -91,7 +121,10 @@ export class SessionPublishFinalization {
 			current = next.record
 			if (!next.progressed) break
 		}
-		return publishStatus(current)
+		return {
+			...publishStatus(current),
+			...(current.notice ? { notice: current.notice } : {}),
+		}
 	}
 
 	async alarm() {
@@ -119,28 +152,72 @@ export class SessionPublishFinalization {
 			await this.storage.setAlarm(current.leaseUntil)
 			return { record: current, progressed: false }
 		}
+		const sourceKey = { id: current.sourceId, userId: current.userId }
+		const revision = {
+			env: this.env,
+			userId: current.userId,
+			sourceId: current.sourceId,
+			commit: current.commit,
+		}
+		const builtTargets = (
+			await listPublishedBundleArtifactProvenance(this.env.APP_DB, {
+				...revision,
+				publishedCommit: current.commit,
+			})
+		).length
+		const madeProgress =
+			current.builtTargets !== undefined && builtTargets > current.builtTargets
+		const priorAttempts = madeProgress ? 0 : current.attempts
 		const claimed = {
 			...current,
 			leaseUntil: Date.now() + waveLeaseMs,
-			attempts: current.attempts + 1,
+			attempts: priorAttempts + 1,
+			builtTargets,
 		}
 		await this.write(claimed, claimed.leaseUntil)
 		const baseUrl = getAppBaseUrl({ env: this.env })
 		let error: string | null = null
+		let notice: string | undefined
+		const source = await getEntitySourceByIdForUser(this.env.APP_DB, sourceKey)
+		const alreadyPromoted =
+			source?.published_commit === claimed.commit &&
+			(source.serving_commit === claimed.commit ||
+				source.held_commit === claimed.commit)
 		try {
-			const source = await getEntitySourceByIdForUser(this.env.APP_DB, {
-				id: claimed.sourceId,
-				userId: claimed.userId,
-			})
+			await this.closeSession(claimed)
+		} catch (cause) {
+			reportHandledError('repo-session-finalization-close', cause)
+			if (priorAttempts < maxWaveAttempts)
+				return { record: claimed, progressed: false }
+			const failed = {
+				...claimed,
+				finishedAt: new Date().toISOString(),
+				error: 'The tracked publish could not close its editing session.',
+			}
+			await this.write(failed, null)
+			return { record: failed, progressed: true }
+		}
+		try {
 			if (source?.published_commit !== claimed.commit) {
 				error =
 					'A newer publish or ownership change superseded this finalization.'
-			} else if (current.attempts >= maxWaveAttempts) {
-				error = await this.fail(
-					claimed,
-					baseUrl,
-					'The artifact rebuild wave stopped making progress after three attempts.',
+			} else if (alreadyPromoted && priorAttempts <= maxWaveAttempts) {
+				const { advanceServingCommit } =
+					await import('#worker/package-capabilities/serving-commit-advance.ts')
+				await withDeadline(
+					{ label: 'session.finalization_promotion', timeoutMs: waveTimeoutMs },
+					() => advanceServingCommit(revision),
 				)
+			} else if (priorAttempts >= maxWaveAttempts) {
+				error = alreadyPromoted
+					? 'The revision was promoted, but post-build finalization did not complete.'
+					: await this.fail(
+							claimed,
+							baseUrl,
+							current.lastAttemptTimedOut
+								? 'The artifact rebuild wave timed out after three attempts without progress.'
+								: 'The artifact rebuild wave stopped making progress after three attempts.',
+						)
 			} else {
 				const { rebuildPublishedPackageArtifactsViaRepoSession } =
 					await import('#mcp/capabilities/repo/package-artifact-rebuild.ts')
@@ -159,43 +236,84 @@ export class SessionPublishFinalization {
 						}),
 				)
 				if ((result.remainingTargetCount ?? 0) > 0) {
-					const next = { ...claimed, leaseUntil: 0, attempts: 0 }
+					const next = { ...claimed, leaseUntil: 0, lastAttemptTimedOut: false }
 					await this.write(next, Date.now())
 					return { record: next, progressed: true }
 				}
-				const settled = await getEntitySourceByIdForUser(this.env.APP_DB, {
-					id: claimed.sourceId,
-					userId: claimed.userId,
-				})
+			}
+			if (!error) {
+				const settled = await getEntitySourceByIdForUser(
+					this.env.APP_DB,
+					sourceKey,
+				)
 				if (
 					settled?.published_commit !== claimed.commit ||
 					(settled.serving_commit !== claimed.commit &&
 						settled.held_commit !== claimed.commit)
 				) {
 					error = 'This commit did not become the serving or held revision.'
+				} else if (claimed.absorbedUpstreamCommit) {
+					notice = await this.absorb(claimed, claimed.absorbedUpstreamCommit)
 				}
 			}
 		} catch (cause) {
-			if (
-				isDeadlineExceededError(cause) &&
-				claimed.attempts < maxWaveAttempts
-			) {
-				return { record: claimed, progressed: false }
+			const timedOut = isDeadlineExceededError(cause)
+			if (timedOut || alreadyPromoted || (await this.isPromoted(claimed))) {
+				const retry = { ...claimed, lastAttemptTimedOut: timedOut }
+				await this.write(retry, retry.leaseUntil)
+				return { record: retry, progressed: false }
 			}
 			reportHandledError('repo-session-finalization', cause)
 			error = await this.fail(
 				claimed,
 				baseUrl,
-				isDeadlineExceededError(cause)
-					? 'The artifact rebuild wave timed out after three attempts.'
-					: isUserCodeError(cause)
-						? getErrorMessage(cause).slice(0, 1600)
-						: 'The bundle artifact rebuild failed.',
+				isUserCodeError(cause)
+					? getErrorMessage(cause).slice(0, 1600)
+					: 'The bundle artifact rebuild failed.',
 			)
 		}
-		const finished = { ...claimed, finishedAt: new Date().toISOString(), error }
+		const finished = {
+			...claimed,
+			finishedAt: new Date().toISOString(),
+			error,
+			notice,
+		}
 		await this.write(finished, null)
 		return { record: finished, progressed: true }
+	}
+
+	private async isPromoted(record: Finalization) {
+		const source = await getEntitySourceByIdForUser(this.env.APP_DB, {
+			id: record.sourceId,
+			userId: record.userId,
+		})
+		return (
+			source?.published_commit === record.commit &&
+			(source.serving_commit === record.commit ||
+				source.held_commit === record.commit)
+		)
+	}
+
+	private async absorb(record: Finalization, originCommit: string) {
+		try {
+			const { absorbCommunityForkUpstream } =
+				await import('#worker/community/service.ts')
+			await absorbCommunityForkUpstream({
+				env: this.env,
+				userId: record.userId,
+				packageId: record.packageId,
+				originCommit,
+				publishedRevision: { sourceId: record.sourceId, commit: record.commit },
+			})
+		} catch (error) {
+			if (
+				error instanceof CommunityActionError &&
+				error.message.includes('self-authored')
+			)
+				return
+			reportHandledError('absorb-fork-upstream-after-publish', error)
+			return 'Published, but the behind-upstream banner did not clear. Absorb the upstream commit separately if this revision is still current.'
+		}
 	}
 
 	private async fail(record: Finalization, baseUrl: string, reason: string) {
@@ -209,6 +327,7 @@ export class SessionPublishFinalization {
 				packageId: record.packageId,
 				sourceId: record.sourceId,
 				failedCommit: record.commit,
+				clearSealOnlyAfterRestore: true,
 				sentryScope: 'repoPublishSession.restore-after-rebuild-failure',
 			})
 			if (result.status === 'restored') {
