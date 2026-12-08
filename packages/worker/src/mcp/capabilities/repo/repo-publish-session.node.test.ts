@@ -420,6 +420,88 @@ test.each([null, 'commit-new', 'commit-other'])(
 	},
 )
 
+test.each([false, true])(
+	'interrupted adoption rollback resumes only for the same publish attempt (superseded: %s)',
+	async (superseded) => {
+		vi.useFakeTimers()
+		const release = Promise.withResolvers<void>()
+		try {
+			using sqlite = new DatabaseSync(':memory:')
+			sqlite.exec(entitySourcesTableSql)
+			const db = createD1FromSqlite(sqlite)
+			const { wake, setAlarm, seal, note, input } = await adoptablePublish(db)
+			sqlite
+				.prepare(
+					`INSERT INTO entity_sources (id, user_id, entity_kind, entity_id, repo_id, published_commit, serving_commit, published_attempt, created_at, updated_at)
+				VALUES (?, ?, 'package', ?, 'repo-1', 'commit-new', 'commit-old', 5, '2026-11-01', '2026-11-01')`,
+				)
+				.run(input.sourceId, input.userId, input.packageId)
+			const real = await vi.importActual<typeof EntitySourcesModule>(
+				'#worker/repo/entity-sources.ts',
+			)
+			mockModule.getEntitySourceByIdForUser.mockImplementation(
+				real.getEntitySourceByIdForUser,
+			)
+			await seal()
+			note.mockResolvedValue({ found: true })
+			mockModule.rebuildPublishedPackageArtifactsViaRepoSession.mockResolvedValue(
+				{ rebuiltTargetCount: 8 },
+			)
+			mockModule.advanceServingCommit.mockRejectedValue(
+				new Error('Job limit exceeded'),
+			)
+			const entered = Promise.withResolvers<void>()
+			const refresh = mockModule.refreshSavedPackageProjection
+			refresh.mockImplementationOnce(async () => {
+				entered.resolve()
+				await release.promise
+			})
+			await wake().adopt(input)
+			await wake().alarm()
+			await wake().alarm()
+			for (let n = 0; n < 2; n++) {
+				await vi.advanceTimersByTimeAsync(
+					setAlarm.mock.lastCall![0] - Date.now(),
+				)
+				await wake().alarm()
+			}
+			await vi.advanceTimersByTimeAsync(setAlarm.mock.lastCall![0] - Date.now())
+			const interrupted = wake().alarm()
+			try {
+				await Promise.race([entered.promise, interrupted])
+				expect(refresh).toHaveBeenCalledTimes(1)
+				expect(
+					await real.getEntitySourceByIdForUser(db, {
+						id: input.sourceId,
+						userId: input.userId,
+					}),
+				).toMatchObject({
+					published_commit: 'commit-old',
+					serving_commit: 'commit-old',
+					published_attempt: 5,
+				})
+				if (superseded)
+					sqlite
+						.prepare('UPDATE entity_sources SET published_attempt = 6')
+						.run()
+				await vi.advanceTimersByTimeAsync(
+					setAlarm.mock.lastCall![0] - Date.now(),
+				)
+				await wake().alarm()
+				expect(refresh).toHaveBeenCalledTimes(superseded ? 1 : 2)
+				expect(await wake().status()).toMatchObject({
+					state: 'finalization_failed',
+				})
+			} finally {
+				release.resolve()
+				await interrupted
+			}
+		} finally {
+			vi.useRealTimers()
+		}
+	},
+)
+
 test('provenance outages rearm the alarm without consuming rebuild attempts', async () => {
 	vi.useFakeTimers()
 	try {

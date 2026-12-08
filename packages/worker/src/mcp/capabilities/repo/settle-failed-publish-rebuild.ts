@@ -32,6 +32,7 @@ export async function settleFailedPublishRebuild(input: {
 	sentryScope: string
 	clearSealOnlyAfterRestore?: boolean
 	expectedServingCommit?: string
+	expectedPublishedAttempt?: number
 }): Promise<
 	| { status: 'restored'; commit: string }
 	| { status: 'superseded' | 'unchanged' }
@@ -50,32 +51,44 @@ export async function settleFailedPublishRebuild(input: {
 			...sourceKey,
 			failedCommit: input.failedCommit,
 			expectedServingCommit: input.expectedServingCommit,
+			expectedPublishedAttempt: input.expectedPublishedAttempt,
 		},
 	)
 	if (restoredCommit && input.clearSealOnlyAfterRestore) await clearSeal()
-	if (!restoredCommit && input.expectedServingCommit !== undefined)
-		return { status: 'unchanged' }
 	if (!restoredCommit) {
 		const current = await getEntitySourceByIdForUser(
 			input.env.APP_DB,
 			sourceKey,
 		)
-		if (
-			input.clearSealOnlyAfterRestore &&
-			current?.published_commit !== input.failedCommit &&
-			current?.serving_commit !== input.failedCommit &&
-			current?.held_commit !== input.failedCommit
-		) {
-			await clearSeal()
+		if (input.expectedServingCommit !== undefined) {
+			if (
+				input.expectedPublishedAttempt === undefined ||
+				current?.published_attempt !== input.expectedPublishedAttempt ||
+				current.published_commit !== input.expectedServingCommit ||
+				current.serving_commit !== input.expectedServingCommit ||
+				current.held_commit !== null
+			)
+				return { status: 'unchanged' }
+			restoredCommit = input.expectedServingCommit
+			if (input.clearSealOnlyAfterRestore) await clearSeal()
+		} else {
+			if (
+				input.clearSealOnlyAfterRestore &&
+				current?.published_commit !== input.failedCommit &&
+				current?.serving_commit !== input.failedCommit &&
+				current?.held_commit !== input.failedCommit
+			) {
+				await clearSeal()
+			}
+			if (current?.published_commit === input.failedCommit) {
+				return { status: 'unchanged' }
+			}
+			const builtCommit = current?.held_commit ?? current?.serving_commit
+			if (!builtCommit || current?.published_commit !== builtCommit) {
+				return { status: 'superseded' }
+			}
+			restoredCommit = builtCommit
 		}
-		if (current?.published_commit === input.failedCommit) {
-			return { status: 'unchanged' }
-		}
-		const builtCommit = current?.held_commit ?? current?.serving_commit
-		if (!builtCommit || current?.published_commit !== builtCommit) {
-			return { status: 'superseded' }
-		}
-		restoredCommit = builtCommit
 	}
 	try {
 		await refreshSavedPackageProjection({

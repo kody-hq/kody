@@ -33,6 +33,7 @@ type Finalization = {
 	absorbedUpstreamCommit?: string
 	expectedPriorServingCommit?: string
 	readyToPromote?: boolean
+	rollback?: { reason: string; publishedAttempt: number }
 	builtTargets?: number
 	lastAttemptTimedOut?: boolean
 	notice?: string
@@ -238,6 +239,22 @@ export class SessionPublishFinalization {
 			await this.write(current, current.leaseUntil)
 			return { record: current, progressed: false }
 		}
+		if (current.rollback) {
+			const claimed = { ...current, leaseUntil: Date.now() + waveLeaseMs }
+			if (!(await this.write(claimed, claimed.leaseUntil))) return null
+			const error = await this.fail(
+				claimed,
+				getAppBaseUrl({ env: this.env }),
+				current.rollback.reason,
+			)
+			const finished = {
+				...claimed,
+				finishedAt: new Date().toISOString(),
+				error,
+			}
+			await this.write(finished, null)
+			return { record: finished, progressed: true }
+		}
 		const sourceKey = { id: current.sourceId, userId: current.userId }
 		const revision = {
 			env: this.env,
@@ -279,6 +296,15 @@ export class SessionPublishFinalization {
 				source.held_commit === claimed.commit)
 		const adopted = claimed.expectedPriorServingCommit !== undefined
 		const reconcile = adopted ? claimed.readyToPromote : alreadyPromoted
+		const fail = async (reason: string) => {
+			if (!adopted || !source) return await this.fail(claimed, baseUrl, reason)
+			const rollback = {
+				...claimed,
+				rollback: { reason, publishedAttempt: source.published_attempt },
+			}
+			if (!(await this.write(rollback, rollback.leaseUntil))) return reason
+			return await this.fail(rollback, baseUrl, reason)
+		}
 		try {
 			await this.closeSession(claimed)
 		} catch (cause) {
@@ -319,15 +345,9 @@ export class SessionPublishFinalization {
 					? adopted
 						? alreadyPromoted
 							? 'Serving or job reconciliation failed after three attempts. Inspect the serving revision and job bindings.'
-							: await this.fail(
-									claimed,
-									baseUrl,
-									'Serving promotion failed after three attempts.',
-								)
+							: await fail('Serving promotion failed after three attempts.')
 						: 'The revision was promoted, but post-build finalization did not complete.'
-					: await this.fail(
-							claimed,
-							baseUrl,
+					: await fail(
 							current.lastAttemptTimedOut
 								? 'The artifact rebuild wave timed out after three attempts without progress.'
 								: 'The artifact rebuild wave stopped making progress after three attempts.',
@@ -406,9 +426,7 @@ export class SessionPublishFinalization {
 				return { record: retry, progressed: false }
 			}
 			reportHandledError('repo-session-finalization', cause)
-			error = await this.fail(
-				claimed,
-				baseUrl,
+			error = await fail(
 				isUserCodeError(cause)
 					? getErrorMessage(cause).slice(0, 1600)
 					: 'The bundle artifact rebuild failed.',
@@ -472,6 +490,7 @@ export class SessionPublishFinalization {
 				clearSealOnlyAfterRestore: true,
 				...(record.expectedPriorServingCommit !== undefined && {
 					expectedServingCommit: record.expectedPriorServingCommit,
+					expectedPublishedAttempt: record.rollback?.publishedAttempt,
 				}),
 				sentryScope: 'repoPublishSession.restore-after-rebuild-failure',
 			})
