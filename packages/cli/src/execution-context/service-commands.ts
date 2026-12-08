@@ -89,6 +89,7 @@ export type ServiceCommandEnv = {
 	tmpDir?: string | null
 	/** How long install waits for the service to report it is up. */
 	startupWaitMs?: number
+	delay?: (ms: number) => Promise<void>
 }
 
 export function terminalConfirm() {
@@ -361,21 +362,24 @@ export async function installDaemonService(
 		env.write(`${handAddedWarning(envPlan.handAdded)}\n`)
 	}
 	const before = runtimeState(paths.statePath)
-	const result = installService({
+	const result = await installService({
 		unit,
 		paths,
 		ecid: input.ecid,
 		restart:
 			before !== null && compareVersions(before.version, env.clientVersion) < 0,
 		...(env.run ? { run: env.run } : {}),
+		...(env.delay ? { delay: env.delay } : {}),
 	})
 	for (const warning of result.warnings) env.write(`${warning}\n`)
-	const started = await waitForStart(
-		env,
-		paths.statePath,
-		manager,
-		result.launched ? before : null,
-	)
+	const started = result.failed
+		? false
+		: await waitForStart(
+				env,
+				paths.statePath,
+				manager,
+				result.launched ? before : null,
+			)
 	const status = serviceStatus({
 		apiUrl: env.apiUrl,
 		ecid: input.ecid,
@@ -389,16 +393,17 @@ export async function installDaemonService(
 		...(env.tmpDir === undefined ? {} : { tmpDir: env.tmpDir }),
 	})
 	const name = readStoredContext(env.apiUrl, input.ecid)?.name
+	const restarted = result.restarted && status.running
 	env.write(
-		`${result.changed ? 'Installed' : 'Checked'} the kody daemon service for ${name ?? input.ecid} (${manager}).${result.restarted ? ' Restarted it onto this version.' : ''}\n`,
+		`${result.changed ? 'Installed' : 'Checked'} the kody daemon service for ${name ?? input.ecid} (${manager}).${restarted ? ' Restarted it onto this version.' : ''}\n`,
 	)
-	if (!started) {
+	if (!result.failed && !started) {
 		env.write(
 			`The service has not reported in yet. Recent log lines (${paths.logPath}):\n${tail(paths.logPath, 15) || '  (empty)'}\n`,
 		)
 	}
 	env.write(`${formatServiceStatus(status, name)}\n`)
-	return { ...status, started, ok: started && status.running }
+	return { ...status, started, ok: !result.failed && started && status.running }
 }
 
 export type ServiceProgramRepair =
@@ -638,10 +643,16 @@ async function startOrStopRunner(
 	if (input.start) {
 		if (installed && input.manager) {
 			if (stopRequestedPath) rmSync(stopRequestedPath, { force: true })
-			startService({
+			await startService({
 				manager: input.manager,
 				ecid: input.ecid,
+				unitPath: servicePaths({
+					apiUrl: env.apiUrl,
+					ecid: input.ecid,
+					manager: input.manager,
+				}).unitPath,
 				...(env.run ? { run: env.run } : {}),
+				...(env.delay ? { delay: env.delay } : {}),
 			})
 			say('Started the kody daemon service.', { service: input.manager })
 			return 0
@@ -709,6 +720,7 @@ export async function runDaemonEnvCommand(
 	const usage =
 		'Usage: kody daemon env [list] | set KEY=VALUE [KEY=VALUE...] | unset KEY [KEY...] [--context <name>] [--json]'
 	const action = input.action ?? 'list'
+	let applyFailed = false
 	if (action === 'set' || action === 'unset') {
 		if (input.args.length === 0) throw new Error(usage)
 		if (action === 'set') {
@@ -722,10 +734,11 @@ export async function runDaemonEnvCommand(
 			for (const key of input.args) validateServiceEnvKey(key)
 			await updateServiceEnv({ unset: input.args })
 		}
-		const applied = applyServiceEnv(env, input.context)
+		const applied = await applyServiceEnv(env, input.context)
+		applyFailed = !applied.ok
 		if (!env.json) {
 			env.write(
-				`${action === 'set' ? 'Saved' : 'Removed'} ${input.args.map((arg) => arg.split('=')[0]).join(', ')} for the kody daemon service. ${applied}\n`,
+				`${action === 'set' ? 'Saved' : 'Removed'} ${input.args.map((arg) => arg.split('=')[0]).join(', ')} for the kody daemon service. ${applied.message}\n`,
 			)
 		}
 	} else if (action !== 'list') {
@@ -733,8 +746,14 @@ export async function runDaemonEnvCommand(
 	}
 	const configured = readServiceEnvSync()
 	if (env.json) {
-		env.write(`${JSON.stringify({ env: configured }, null, 2)}\n`)
-		return 0
+		env.write(
+			`${JSON.stringify(
+				applyFailed ? { env: configured, ok: false } : { env: configured },
+				null,
+				2,
+			)}\n`,
+		)
+		return applyFailed ? 1 : 0
 	}
 	if (action === 'list') {
 		const keys = Object.keys(configured)
@@ -744,32 +763,48 @@ export async function runDaemonEnvCommand(
 				: `${keys.map((key) => `${key}=${configured[key]}`).join('\n')}\n`,
 		)
 	}
-	return 0
+	return applyFailed ? 1 : 0
 }
 
 /** Rewrites an installed service file with the configured env and restarts it. */
-function applyServiceEnv(env: ServiceCommandEnv, context?: string) {
+async function applyServiceEnv(
+	env: ServiceCommandEnv,
+	context?: string,
+): Promise<{ ok: boolean; message: string }> {
 	const manager = serviceManagerFor(env.platform)
 	const ecid = localContextId(env.apiUrl, context)
-	if (!manager || !ecid) return 'It applies when you run: kody daemon install'
+	if (!manager || !ecid) {
+		return { ok: true, message: 'It applies when you run: kody daemon install' }
+	}
 	const { paths, unit, envPlan } = expectedUnit(env, ecid, manager)
 	if (!existsSync(paths.unitPath)) {
-		return 'It applies when you run: kody daemon install'
+		return { ok: true, message: 'It applies when you run: kody daemon install' }
 	}
 	if (envPlan.handAdded.length > 0) {
 		env.write(`${handAddedWarning(envPlan.handAdded)}\n`)
 	}
-	const result = installService({
+	const result = await installService({
 		unit,
 		paths,
 		ecid,
 		restart: true,
 		...(env.run ? { run: env.run } : {}),
+		...(env.delay ? { delay: env.delay } : {}),
 	})
 	for (const warning of result.warnings) env.write(`${warning}\n`)
-	return result.changed
-		? 'Rewrote the service file and restarted the daemon so it uses it.'
-		: 'The service file already had it.'
+	if (result.failed) {
+		return {
+			ok: false,
+			message:
+				'Rewrote the service file, but could not load the daemon service. Run: kody daemon install',
+		}
+	}
+	return {
+		ok: true,
+		message: result.changed
+			? 'Rewrote the service file and restarted the daemon so it uses it.'
+			: 'The service file already had it.',
+	}
 }
 
 /** `kody daemon auto-update on|off|status`. */
@@ -979,11 +1014,13 @@ export async function runDaemonServiceCommand(
 	if (input.sub === 'restart') {
 		rmSync(paths.stopRequestedPath, { force: true })
 		const before = runtimeState(paths.statePath)
-		restartService({
+		await restartService({
 			manager,
 			ecid,
 			statePath: paths.statePath,
+			unitPath: paths.unitPath,
 			...(env.run ? { run: env.run } : {}),
+			...(env.delay ? { delay: env.delay } : {}),
 		})
 		env.write(
 			'Restarting the kody daemon service. Runs in flight finish first.\n',
