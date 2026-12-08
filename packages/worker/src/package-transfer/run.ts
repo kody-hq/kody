@@ -1,8 +1,10 @@
 import { readPublishedPayloadStream } from '#worker/package-runtime/published-payload-kv.ts'
 import {
+	DeadlineExceededError,
 	outboundTimeoutMs,
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
+import { McpCallerError } from '#mcp/caller-error.ts'
 import { firstPartyOrgIds } from '#worker/first-party-orgs.ts'
 import {
 	runOrgResourceTransfer,
@@ -602,8 +604,7 @@ export async function withSubscriberEdges(input: {
 	}
 }
 
-/** Move selected packages between orgs (adminPackageTransfer). */
-export async function runPackageTransfer(input: {
+type PackageTransferInput = {
 	env: Env
 	baseUrl: string
 	actor: { userId: string; username: string | null }
@@ -624,7 +625,30 @@ export async function runPackageTransfer(input: {
 	applyGate?: () => Promise<Array<OrgTransferFinding>>
 	/** The package_transfers record id; the apply workflow passes its instance id. */
 	transferId?: string
-}) {
+}
+
+/** Move selected packages between orgs (adminPackageTransfer). */
+export async function runPackageTransfer(input: PackageTransferInput) {
+	if (input.mode !== 'dry-run') return runPackageTransferPlan(input)
+	const label = 'package_transfer.dry_run'
+	try {
+		return await withDeadline(
+			{ label, timeoutMs: packageTransferDryRunBudgetMs },
+			(signal) => runPackageTransferPlan(input, signal),
+		)
+	} catch (error) {
+		if (!(error instanceof DeadlineExceededError) || error.label !== label)
+			throw error
+		throw new McpCallerError(
+			`Transfer refused: the dry run did not complete within the ${packageTransferDryRunBudgetMs / 1000}s planning budget. No fingerprint was issued. Split the batch and run fresh dry runs.`,
+		)
+	}
+}
+
+async function runPackageTransferPlan(
+	input: PackageTransferInput,
+	signal?: AbortSignal,
+) {
 	const transferId = input.transferId ?? crypto.randomUUID()
 	const startedAt = Date.now()
 	const result = await runOrgResourceTransfer({
@@ -633,6 +657,7 @@ export async function runPackageTransfer(input: {
 			env: input.env,
 			baseUrl: input.baseUrl,
 			actor: input.actor,
+			planningSignal: signal,
 		}),
 		actorUserId: input.actor.userId,
 		fromOrgId: input.fromOrgId,
@@ -641,6 +666,7 @@ export async function runPackageTransfer(input: {
 		skipOrphans: false,
 		expectedFingerprint: input.expectedFingerprint,
 		transferId,
+		planningSignal: signal,
 		scope: packageTransferScope({
 			env: input.env,
 			baseUrl: input.baseUrl,
@@ -651,6 +677,7 @@ export async function runPackageTransfer(input: {
 			applyGate: input.applyGate,
 		}),
 	})
+	signal?.throwIfAborted()
 	if (result.applied) {
 		bumpUsableCredentialsGeneration(input.env.APP_DB)
 		bumpCredentialMappingGeneration(input.env.APP_DB)
@@ -679,6 +706,7 @@ export async function runPackageTransfer(input: {
 					),
 				})
 			: null
+	signal?.throwIfAborted()
 	const credentialUseScan =
 		dryRun && (input.credentialIds?.length ?? 0) > 0
 			? await scanCredentialSourceUsage({
@@ -702,6 +730,7 @@ export async function runPackageTransfer(input: {
 					},
 				})
 			: null
+	signal?.throwIfAborted()
 	const sourceReferenceScan =
 		dryRun && input.packageIds.length > 0
 			? await scanPackageTransferSourceReferences({

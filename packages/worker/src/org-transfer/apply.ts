@@ -301,18 +301,22 @@ async function planWithFingerprint(input: {
 	expectedFingerprint: string | undefined
 	mode: OrgTransferMode
 	scope?: OrgTransferScope
+	planningSignal?: AbortSignal
 }) {
 	const { from, to, actorUserId } = input
 	const snapshot = await (input.scope?.loadSnapshot
 		? input.scope.loadSnapshot({ from, to, actorUserId })
 		: input.effects.loadSnapshot({ from, to }))
+	input.planningSignal?.throwIfAborted()
 	const plan = await addStorageClashes(
 		input.effects,
 		planOrgTransfer(input.scope ? input.scope.narrow(snapshot) : snapshot),
 	)
+	input.planningSignal?.throwIfAborted()
 	let details: Record<string, unknown> = {}
 	if (input.scope) {
 		const reviewed = await input.scope.review({ plan, snapshot })
+		input.planningSignal?.throwIfAborted()
 		plan.clashes.push(...reviewed.clashes)
 		plan.blockers.push(...reviewed.blockers)
 		plan.warnings.push(...reviewed.warnings)
@@ -332,6 +336,7 @@ async function planWithFingerprint(input: {
 					details,
 				})
 			: undefined
+	input.planningSignal?.throwIfAborted()
 	if (review) {
 		summary.package_releases = review.reports
 		const carriedApprovalIds = new Set(
@@ -378,6 +383,7 @@ async function planWithFingerprint(input: {
 		})
 	}
 	const fingerprint = await fingerprintOrgTransferSummary(summary)
+	input.planningSignal?.throwIfAborted()
 	const refusals: Array<OrgTransferFinding> = [
 		...plan.clashes,
 		...plan.blockers,
@@ -491,6 +497,7 @@ export async function runOrgResourceTransfer(input: {
 	scope?: OrgTransferScope
 	transferId?: string
 	applyGate?: () => Promise<Array<OrgTransferFinding>>
+	planningSignal?: AbortSignal
 }): Promise<OrgTransferResult> {
 	const { db, effects } = input
 	const now = input.now ?? (() => new Date())
@@ -498,7 +505,9 @@ export async function runOrgResourceTransfer(input: {
 		throw new OrgTransferRefusedError('Source and target org are the same.')
 	}
 	const from = await resolveOrg(db, input.fromOrgId, 'source')
+	input.planningSignal?.throwIfAborted()
 	const to = await resolveOrg(db, input.toOrgId, 'target')
+	input.planningSignal?.throwIfAborted()
 
 	if (input.mode === 'dry-run') {
 		const planned = await planWithFingerprint({
@@ -510,6 +519,7 @@ export async function runOrgResourceTransfer(input: {
 			expectedFingerprint: input.expectedFingerprint,
 			mode: 'dry-run',
 			scope: input.scope,
+			planningSignal: input.planningSignal,
 		})
 		return notApplied({
 			mode: 'dry-run',

@@ -48,6 +48,7 @@ export async function reviewTransferReleases(input: {
 	expectedFingerprint?: string
 	canStage: boolean
 	maxPackages?: number
+	signal?: AbortSignal
 	subscriptionRepoints?: ReadonlyArray<VerifiedSubscriptionRepoint>
 	mappingsMoved: Parameters<
 		typeof reviewStagedTransferCapabilities
@@ -83,6 +84,7 @@ export async function reviewTransferReleases(input: {
 		plan.moves.saved_packages,
 		1,
 		async (row) => {
+			input.signal?.throwIfAborted()
 			const id = String(row['id'])
 			const sourceId = String(row['source_id'])
 			const repoints = (input.subscriptionRepoints ?? []).filter(
@@ -117,8 +119,10 @@ export async function reviewTransferReleases(input: {
 								subscriptions,
 								subscriberCommit,
 								requiredEmittedTopics,
+								signal: input.signal,
 							})
 						: { failure: 'no_published_source' }))
+			input.signal?.throwIfAborted()
 			let reviewedCapabilities: Awaited<
 				ReturnType<typeof reviewStagedTransferCapabilities>
 			> | null = null

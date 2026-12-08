@@ -52,6 +52,7 @@ export async function runPackageCheckArtifactBuild(input: {
 	/** The saved package's id, when the checked package was published before. */
 	rootPackageId?: string
 	saveStagedBundles?: true
+	signal?: AbortSignal
 	onStagedBundle?: (
 		target: PublishedPackageArtifactBuildTarget,
 		bundle: { key: string; sha256: string },
@@ -92,6 +93,7 @@ async function buildStagedTargets(input: {
 	baseUrl: string
 	rootPackageId?: string
 	saveStagedBundles?: true
+	signal?: AbortSignal
 	onStagedBundle?: (
 		target: PublishedPackageArtifactBuildTarget,
 		bundle: { key: string; sha256: string },
@@ -150,8 +152,9 @@ async function buildStagedTargets(input: {
 		runChunk: (chunk) =>
 			runChunkSplittingOnIsolateLimit(
 				chunk,
-				(targets) =>
-					input.runner.buildCheck({
+				(targets) => {
+					input.signal?.throwIfAborted()
+					return input.runner.buildCheck({
 						stagingKey,
 						userId: input.userId,
 						baseUrl: input.baseUrl,
@@ -160,10 +163,14 @@ async function buildStagedTargets(input: {
 							? { rootPackageId: input.rootPackageId }
 							: {}),
 						targets,
-					}),
+					})
+				},
 				refreshStaging,
 			),
-		beforeNextWave: refreshStaging,
+		beforeNextWave: () => {
+			input.signal?.throwIfAborted()
+			return refreshStaging()
+		},
 		recordChunk: (chunk, result) => {
 			doneChunks += 1
 			// Progress is best effort and must not hold up or fail the build.

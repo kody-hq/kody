@@ -20,7 +20,6 @@ import {
 	readPublishedSourceSnapshot,
 } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import { readEntitySourceById } from '#worker/repo/entity-sources.ts'
-import { listPublishedBundleArtifactsBySourceId } from '#worker/repo/published-bundle-artifacts-repo.ts'
 import { servingCommitForSource } from '#worker/repo/serving-commit.ts'
 import { z } from 'zod'
 
@@ -94,30 +93,41 @@ export async function readCredentialNeedsForPrune(input: {
 			return `Credential needs or manifest could not be read for ${label}.`
 		}
 		if (!declared) return `Stored credential needs are missing for ${label}.`
-		if (!declared.hasManifest)
-			return `Published manifest is missing for ${label}.`
+		if (!declared.manifest) return `Published manifest is missing for ${label}.`
 		needs.push(...declared.needs)
-		const artifacts = (
-			await listPublishedBundleArtifactsBySourceId(
-				env.APP_DB,
-				ownerId,
-				sourceId,
-			)
-		).filter((row) => row.publishedCommit === publishedCommit)
+		const { results: artifacts } = await env.APP_DB.prepare(
+			`SELECT artifact_kind, entry_point, dependencies_json
+			 FROM published_bundle_artifacts
+			 WHERE user_id = ? AND source_id = ? AND published_commit = ?
+			 ORDER BY artifact_kind, artifact_name, entry_point`,
+		)
+			.bind(ownerId, sourceId, publishedCommit)
+			.all<{
+				artifact_kind: string
+				entry_point: string
+				dependencies_json: string | null
+			}>()
+		const revision = `${declared.manifest.name} at commit ${publishedCommit} (source ${sourceId})`
+		const repair =
+			sourceId === input.sourceId
+				? 'Republish this package to regenerate its bundle dependency metadata.'
+				: 'Republish the package being scanned and any intermediate dependents, starting with the direct dependent, to refresh this pin to a revision with bundle dependency metadata.'
 		if (artifacts.length === 0)
-			return `No published bundle dependency metadata for ${label}.`
+			return `No published_bundle_artifacts rows with dependencies_json for ${revision}. ${repair}`
 		const pins = new Map<string, Set<string>>()
 		for (const artifact of artifacts) {
 			try {
 				for (const dep of pinnedDependenciesSchema.parse(
-					JSON.parse(artifact.dependenciesJson),
+					artifact.dependencies_json == null
+						? null
+						: JSON.parse(artifact.dependencies_json),
 				)) {
 					const commits = pins.get(dep.sourceId) ?? new Set<string>()
 					commits.add(dep.publishedCommit)
 					pins.set(dep.sourceId, commits)
 				}
 			} catch {
-				return `Published bundle dependency metadata is invalid for ${label}.`
+				return `Invalid published_bundle_artifacts.dependencies_json for ${revision}, ${artifact.artifact_kind} entry ${artifact.entry_point}. ${repair}`
 			}
 		}
 		for (const id of [...pins.keys()].sort()) {
@@ -195,25 +205,27 @@ async function readNeeds(input: {
 }) {
 	const { env, sourceId, publishedCommit } = input
 	const artifact = { env, sourceId, publishedCommit }
+	const loadManifest = async () => {
+		const manifestSnapshot = await readPublishedSourceManifestSnapshot(artifact)
+		const manifestContent =
+			manifestSnapshot?.manifestContent ??
+			getSnapshotFiles(await readPublishedSourceSnapshot(artifact))
+				?.manifestContent
+		return manifestContent == null
+			? null
+			: parseAuthoredPackageJson({
+					content: manifestContent,
+					mode: 'published',
+				})
+	}
+	let manifest: ReturnType<typeof loadManifest> | undefined
 	try {
-		return await readStoredPublishedCredentialNeeds({
+		const result = await readStoredPublishedCredentialNeeds({
 			...artifact,
 			supplierSemanticsEnabled: true,
-			loadManifest: async () => {
-				const manifestSnapshot =
-					await readPublishedSourceManifestSnapshot(artifact)
-				const manifestContent =
-					manifestSnapshot?.manifestContent ??
-					getSnapshotFiles(await readPublishedSourceSnapshot(artifact))
-						?.manifestContent
-				return manifestContent == null
-					? null
-					: parseAuthoredPackageJson({
-							content: manifestContent,
-							mode: 'published',
-						})
-			},
+			loadManifest: () => (manifest ??= loadManifest()),
 		})
+		return { ...result, manifest: (await manifest) ?? null }
 	} catch (error) {
 		if (error instanceof PublishedCredentialNeedsMissingError) return null
 		throw error

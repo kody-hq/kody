@@ -18,6 +18,7 @@ import {
 	buildPublishedSourceSnapshotKvKey,
 } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import { scanCredentialSourceUsage } from '#worker/package-transfer/credentials.ts'
+import { readCredentialNeedsForPrune } from '#worker/package-transfer/credential-needs-for-scan.ts'
 import { resolveSavedPackageImport } from '#worker/package-runtime/package-import-resolution.ts'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import {
@@ -1094,6 +1095,39 @@ test('an older stored closure does not hide a live webhook mapping from transfer
 			audit: null,
 		}),
 	).toEqual({ stale: 0, deleted: 0, unreadable: true })
+})
+
+test('cleanup names the missing revision and does not trust a newer bundle row', async () => {
+	const { sqlite, db } = await seedCredential()
+	const identity = { sourceId: 'src-beta', publishedCommit: 'commit-1' }
+	const scan = () =>
+		readCredentialNeedsForPrune({
+			env: testEnv(db),
+			ownerId: src,
+			...identity,
+		})
+	sqlite
+		.prepare(
+			"UPDATE published_bundle_artifacts SET published_commit = 'commit-2' WHERE source_id = 'src-beta'",
+		)
+		.run()
+	kvValues.set(
+		buildPublishedSourceManifestSnapshotKvKey(identity),
+		JSON.stringify({
+			version: 1,
+			...identity,
+			manifestContent: JSON.stringify({
+				name: '@bradhave/beta',
+				exports: { '.': './index.ts' },
+				kody: { description: 'Example package.' },
+			}),
+		}),
+	)
+	expect(await scan()).toEqual({
+		unreadableReason: expect.stringContaining(
+			'No published_bundle_artifacts rows with dependencies_json for @bradhave/beta at commit commit-1 (source src-beta). Republish this package',
+		),
+	})
 })
 
 test('stale mapping cleanup refuses an incomplete page and paginates after repair', async () => {

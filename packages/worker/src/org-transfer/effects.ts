@@ -38,6 +38,7 @@ export function defaultOrgTransferEffects(input: {
 	env: Env
 	baseUrl: string
 	actor: { userId: string; username: string | null }
+	planningSignal?: AbortSignal
 }): OrgTransferEffects {
 	const { env, baseUrl } = input
 	return {
@@ -50,6 +51,7 @@ export function defaultOrgTransferEffects(input: {
 							...review,
 							env,
 							baseUrl,
+							signal: input.planningSignal,
 							maxPackages: details.transfer === 'packages' ? 16 : undefined,
 							subscriptionRepoints: (details as Partial<PackageTransferDetails>)
 								.subscription_repoints,

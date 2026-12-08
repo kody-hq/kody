@@ -23,6 +23,7 @@ import {
 	packageTransferDryRunBudgetMs,
 	packageTransferScope,
 	packageTransferSourceScanBudget,
+	runPackageTransfer,
 	scanPackageTransferSourceReferences,
 	withSubscriberEdges,
 } from '#worker/package-transfer/run.ts'
@@ -51,6 +52,44 @@ import {
 } from '#worker/test-support/org-transfer.ts'
 
 const jobsMock = vi.hoisted(() => ({ jobs: [] as Array<unknown> }))
+
+test('a slow package transfer plan returns a budget refusal before the execute deadline', async () => {
+	let finishLookup!: (value: {
+		id: string
+		slug: string
+		suspended_at: null
+	}) => void
+	const first = vi.fn(
+		() =>
+			new Promise((resolve) => {
+				finishLookup = resolve
+			}),
+	)
+	const prepare = vi.fn(() => ({ bind: () => ({ first }) }))
+	vi.useFakeTimers()
+	try {
+		const plan = runPackageTransfer({
+			env: { APP_DB: { prepare } } as unknown as Env,
+			baseUrl: 'https://kody.test',
+			actor: { userId: 'person-brad', username: null },
+			fromOrgId: src,
+			toOrgId: dst,
+			packageIds: [pkgA],
+			mode: 'dry-run',
+		})
+		await Promise.all([
+			expect(plan).rejects.toThrow(
+				'Transfer refused: the dry run did not complete within the 45s planning budget. No fingerprint was issued.',
+			),
+			vi.advanceTimersByTimeAsync(packageTransferDryRunBudgetMs),
+		])
+		finishLookup({ id: src, slug: 'bradhave', suspended_at: null })
+		await vi.advanceTimersByTimeAsync(0)
+		expect(prepare).toHaveBeenCalledTimes(1)
+	} finally {
+		vi.useRealTimers()
+	}
+})
 const servingEmits = new Map<string, Record<string, { description: string }>>()
 const servingSubscriptions = new Map<
 	string,
