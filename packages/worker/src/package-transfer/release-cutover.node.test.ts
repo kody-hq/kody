@@ -1743,6 +1743,23 @@ test('staging uses the current target build for transitive pins and ignores inva
 		}),
 	)
 
+	const rewrite = { from: '@bradhave/beta', to: '@haveman/helper' }
+	const helper = addPackage(sqlite, 'helper', 'export default 42')
+	sqlite
+		.prepare('UPDATE saved_packages SET user_id = ?, name = ? WHERE id = ?')
+		.run(dst, rewrite.to, helper)
+	sqlite
+		.prepare('UPDATE entity_sources SET user_id = ? WHERE id = ?')
+		.run(dst, 'src-helper')
+	buildCheck.mockRejectedValueOnce(new Error('Target build unavailable'))
+	const mappedFallback = await restage([pkgA], [rewrite])
+	expect(mappedFallback.refusals).toEqual([
+		{
+			code: 'pinned_dependency_stays_in_source',
+			message: expect.stringContaining(rewrite.from),
+		},
+	])
+
 	sqlite
 		.prepare(
 			`UPDATE published_bundle_artifacts

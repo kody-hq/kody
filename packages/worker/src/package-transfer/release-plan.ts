@@ -70,12 +70,13 @@ export async function reviewTransferReleases(input: {
 	const stagingBudgetExceeded =
 		input.maxPackages !== undefined &&
 		plan.moves.saved_packages.length > input.maxPackages
-	const renames = new Map(
+	const batchRenames = new Map(
 		plan.moves.saved_packages.map((row) => [
 			String(row['name']),
 			transferredPackageName(row, plan.to.slug),
 		]),
 	)
+	const renames = new Map(batchRenames)
 	for (const rewrite of input.dependencyRewrites ?? []) {
 		renames.set(rewrite.from, rewrite.to)
 	}
@@ -208,6 +209,7 @@ export async function reviewTransferReleases(input: {
 					} else {
 						const refusal = await checkUnstagedTransferDependencies({
 							...dependencyContext,
+							renames: batchRenames,
 							rewriteSources,
 						})
 						if (refusal) release = { ...release, ...refusal }

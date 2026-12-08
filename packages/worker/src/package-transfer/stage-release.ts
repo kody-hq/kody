@@ -168,7 +168,6 @@ async function pinnedDependenciesStayingInSource(input: {
 		input.sourceId,
 	)
 	const pins = new Map<string, Set<string>>()
-	const directSources = new Set<string>()
 	for (const artifact of artifacts) {
 		try {
 			let dependencies: unknown
@@ -208,14 +207,6 @@ async function pinnedDependenciesStayingInSource(input: {
 				const pinnedNames = pins.get(pin.sourceId) ?? new Set<string>()
 				if (pin.packageName) pinnedNames.add(pin.packageName)
 				pins.set(pin.sourceId, pinnedNames)
-				if (input.requiredRewriteSources?.size && !pin.transitive) {
-					directSources.add(pin.sourceId)
-					if (
-						pin.packageName &&
-						input.requiredRewriteSources.has(pin.packageName)
-					)
-						names.add(pin.packageName)
-				}
 			}
 		} catch (error) {
 			if (input.includeTransitive) throw error
@@ -227,12 +218,11 @@ async function pinnedDependenciesStayingInSource(input: {
 			userId: input.fromId,
 			sourceId,
 		})
-		if (
-			ownerPackage &&
-			directSources.has(sourceId) &&
-			input.requiredRewriteSources?.has(ownerPackage.name)
-		)
+		if (ownerPackage && input.requiredRewriteSources?.has(ownerPackage.name))
 			names.add(ownerPackage.name)
+		for (const name of pinnedNames) {
+			if (input.requiredRewriteSources?.has(name)) names.add(name)
+		}
 		if (!ownerPackage || input.renames.has(ownerPackage.name)) continue
 		if (pinnedNames.size === 0) pinnedNames.add(ownerPackage.name)
 		for (const packageName of pinnedNames) {
