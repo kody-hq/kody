@@ -1,3 +1,4 @@
+import type { PackageTransferTimings } from './timings.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { mapWithConcurrency } from '#worker/concurrency.ts'
 import {
@@ -49,6 +50,7 @@ export async function reviewTransferReleases(input: {
 	canStage: boolean
 	maxPackages?: number
 	signal?: AbortSignal
+	timings?: PackageTransferTimings
 	subscriptionRepoints?: ReadonlyArray<VerifiedSubscriptionRepoint>
 	mappingsMoved: Parameters<
 		typeof reviewStagedTransferCapabilities
@@ -80,12 +82,17 @@ export async function reviewTransferReleases(input: {
 		stored.actor === actorUserId
 			? stored
 			: null
+	const stageConcurrency =
+		input.signal && input.canStage && plan.moves.saved_packages.length > 1
+			? 2
+			: 1
 	const reviewed = await mapWithConcurrency(
 		plan.moves.saved_packages,
-		1,
+		stageConcurrency,
 		async (row) => {
 			input.signal?.throwIfAborted()
 			const id = String(row['id'])
+			const finishStage = input.timings?.start('staging', id)
 			const sourceId = String(row['source_id'])
 			const repoints = (input.subscriptionRepoints ?? []).filter(
 				(row) => row.packageId === id,
@@ -120,6 +127,8 @@ export async function reviewTransferReleases(input: {
 								subscriberCommit,
 								requiredEmittedTopics,
 								signal: input.signal,
+								timings: input.timings,
+								serialBuildChunks: stageConcurrency > 1,
 							})
 						: { failure: 'no_published_source' }))
 			input.signal?.throwIfAborted()
@@ -206,6 +215,7 @@ export async function reviewTransferReleases(input: {
 						: { fingerprint: reviewedCapabilities!.capabilitySet.fingerprint },
 				orphans: plan.orphans,
 			})
+			finishStage?.()
 			return {
 				id,
 				release,

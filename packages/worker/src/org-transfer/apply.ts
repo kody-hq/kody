@@ -2,6 +2,7 @@ import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { requirePackageIdFromJobId } from '#worker/jobs/package-job-id.ts'
 import type { TransferReleaseReview } from '#worker/package-transfer/release-plan.ts'
+import type { PackageTransferTimings } from '#worker/package-transfer/timings.ts'
 import type { prepareTransferReleaseCutover } from '#worker/package-transfer/release-cutover.ts'
 import { StagedTransferCredentialNeedsUnavailable } from '#worker/package-transfer/staged-credential-needs.ts'
 import type {
@@ -302,6 +303,7 @@ async function planWithFingerprint(input: {
 	mode: OrgTransferMode
 	scope?: OrgTransferScope
 	planningSignal?: AbortSignal
+	finishGraph?: () => void
 }) {
 	const { from, to, actorUserId } = input
 	const snapshot = await (input.scope?.loadSnapshot
@@ -324,6 +326,7 @@ async function planWithFingerprint(input: {
 	}
 	const summary = summarizeOrgTransferPlan(plan)
 	if (input.scope) summary.scope = details
+	input.finishGraph?.()
 	const review =
 		plan.moves.saved_packages.length > 0
 			? await input.effects.reviewReleases?.({
@@ -498,12 +501,14 @@ export async function runOrgResourceTransfer(input: {
 	transferId?: string
 	applyGate?: () => Promise<Array<OrgTransferFinding>>
 	planningSignal?: AbortSignal
+	timings?: PackageTransferTimings
 }): Promise<OrgTransferResult> {
 	const { db, effects } = input
 	const now = input.now ?? (() => new Date())
 	if (input.fromOrgId === input.toOrgId) {
 		throw new OrgTransferRefusedError('Source and target org are the same.')
 	}
+	const finishGraph = input.timings?.start('graph')
 	const from = await resolveOrg(db, input.fromOrgId, 'source')
 	input.planningSignal?.throwIfAborted()
 	const to = await resolveOrg(db, input.toOrgId, 'target')
@@ -520,6 +525,7 @@ export async function runOrgResourceTransfer(input: {
 			mode: 'dry-run',
 			scope: input.scope,
 			planningSignal: input.planningSignal,
+			finishGraph,
 		})
 		return notApplied({
 			mode: 'dry-run',

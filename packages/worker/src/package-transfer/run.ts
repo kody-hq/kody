@@ -29,6 +29,10 @@ import { storageRunnerTransferStub } from '#worker/storage-runner.ts'
 import { createIsolatedArtifactRebuildRunner } from '#worker/repo/isolated-artifact-rebuild.ts'
 import { narrowOrgTransferSnapshotToPackages } from './narrow.ts'
 import { loadPackageTransferSnapshot } from './snapshot.ts'
+import {
+	createPackageTransferTimings,
+	type PackageTransferTimings,
+} from './timings.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { listOrgReachableCredentials } from '#worker/credentials/credential-candidates.ts'
 import {
@@ -629,18 +633,21 @@ type PackageTransferInput = {
 
 /** Move selected packages between orgs (adminPackageTransfer). */
 export async function runPackageTransfer(input: PackageTransferInput) {
-	if (input.mode !== 'dry-run') return runPackageTransferPlan(input)
+	if (input.mode !== 'dry-run')
+		return { ...(await runPackageTransferPlan(input)), timings: null }
+	const timings = createPackageTransferTimings()
 	const label = 'package_transfer.dry_run'
 	try {
-		return await withDeadline(
+		const result = await withDeadline(
 			{ label, timeoutMs: packageTransferDryRunBudgetMs },
-			(signal) => runPackageTransferPlan(input, signal),
+			(signal) => runPackageTransferPlan(input, signal, timings),
 		)
+		return { ...result, timings: timings.report() }
 	} catch (error) {
 		if (!(error instanceof DeadlineExceededError) || error.label !== label)
 			throw error
 		throw new McpCallerError(
-			`Transfer refused: the dry run did not complete within the ${packageTransferDryRunBudgetMs / 1000}s planning budget. No fingerprint was issued. Split the batch and run fresh dry runs.`,
+			`Transfer refused: the dry run did not complete within the ${packageTransferDryRunBudgetMs / 1000}s planning budget. No fingerprint was issued. Phase timings: ${JSON.stringify(timings.report())}`,
 		)
 	}
 }
@@ -648,6 +655,7 @@ export async function runPackageTransfer(input: PackageTransferInput) {
 async function runPackageTransferPlan(
 	input: PackageTransferInput,
 	signal?: AbortSignal,
+	timings?: PackageTransferTimings,
 ) {
 	const transferId = input.transferId ?? crypto.randomUUID()
 	const startedAt = Date.now()
@@ -658,6 +666,7 @@ async function runPackageTransferPlan(
 			baseUrl: input.baseUrl,
 			actor: input.actor,
 			planningSignal: signal,
+			timings,
 		}),
 		actorUserId: input.actor.userId,
 		fromOrgId: input.fromOrgId,
@@ -667,6 +676,7 @@ async function runPackageTransferPlan(
 		expectedFingerprint: input.expectedFingerprint,
 		transferId,
 		planningSignal: signal,
+		timings,
 		scope: packageTransferScope({
 			env: input.env,
 			baseUrl: input.baseUrl,
@@ -689,67 +699,75 @@ async function runPackageTransferPlan(
 	const movedIds = new Set(
 		scope?.credential_transfer?.credentials.map(({ id }) => id),
 	)
+	const measure = <T>(phase: string, call: () => Promise<T>) =>
+		timings ? timings.measure(phase, call) : call()
 	const credentialUse =
 		dryRun && input.packageIds.length > 0
-			? await movedPackagesCredentialUse({
-					env: input.env,
-					fromOrgId: result.summary.from.id,
-					actorUserId: input.actor.userId,
-					fromSlug: result.summary.from.slug,
-					toSlug: result.summary.to.slug,
-					baseUrl: input.baseUrl,
-					packageIds: new Set(input.packageIds),
-					movedCredentialIds: movedIds,
-					budgetMs: Math.min(
-						packageTransferCredentialUseBudget.budgetMs,
-						remainingMs() / 3,
-					),
-				})
+			? await measure('moved_package_credentials', () =>
+					movedPackagesCredentialUse({
+						env: input.env,
+						fromOrgId: result.summary.from.id,
+						actorUserId: input.actor.userId,
+						fromSlug: result.summary.from.slug,
+						toSlug: result.summary.to.slug,
+						baseUrl: input.baseUrl,
+						packageIds: new Set(input.packageIds),
+						movedCredentialIds: movedIds,
+						budgetMs: Math.min(
+							packageTransferCredentialUseBudget.budgetMs,
+							remainingMs() / 3,
+						),
+					}),
+				)
 			: null
 	signal?.throwIfAborted()
 	const credentialUseScan =
 		dryRun && (input.credentialIds?.length ?? 0) > 0
-			? await scanCredentialSourceUsage({
-					env: input.env,
-					from: result.summary.from,
-					credentialIds: movedIds,
-					packageIds: new Set(input.packageIds),
-					cursor: input.credentialUseCursor ?? null,
-					budget: {
-						...packageTransferCredentialUseBudget,
-						budgetMs: Math.min(
-							packageTransferCredentialUseBudget.budgetMs,
-							remainingMs() / 2,
-						),
-						// The page's first package may run on past that, leaving
-						// the source reference scan room inside the route limit.
-						leadBudgetMs: Math.min(
-							packageTransferCredentialUseBudget.leadBudgetMs,
-							remainingMs() - 20_000,
-						),
-					},
-				})
+			? await measure('source_credential_scan', () =>
+					scanCredentialSourceUsage({
+						env: input.env,
+						from: result.summary.from,
+						credentialIds: movedIds,
+						packageIds: new Set(input.packageIds),
+						cursor: input.credentialUseCursor ?? null,
+						budget: {
+							...packageTransferCredentialUseBudget,
+							budgetMs: Math.min(
+								packageTransferCredentialUseBudget.budgetMs,
+								remainingMs() / 2,
+							),
+							// The page's first package may run on past that, leaving
+							// the source reference scan room inside the route limit.
+							leadBudgetMs: Math.min(
+								packageTransferCredentialUseBudget.leadBudgetMs,
+								remainingMs() - 20_000,
+							),
+						},
+					}),
+				)
 			: null
 	signal?.throwIfAborted()
 	const sourceReferenceScan =
 		dryRun && input.packageIds.length > 0
-			? await scanPackageTransferSourceReferences({
-					env: input.env,
-					fromOrgId: result.summary.from.id,
-					fromSlug: result.summary.from.slug,
-					packageIds: input.packageIds,
-					cursor: input.sourceReferenceCursor ?? null,
-					budget: {
-						...packageTransferSourceScanBudget,
-						budgetMs: Math.max(
-							0,
-							Math.min(
-								packageTransferSourceScanBudget.budgetMs,
-								packageTransferDryRunBudgetMs - (Date.now() - startedAt),
+			? await measure('source_reference_scan', () =>
+					scanPackageTransferSourceReferences({
+						env: input.env,
+						fromOrgId: result.summary.from.id,
+						fromSlug: result.summary.from.slug,
+						packageIds: input.packageIds,
+						cursor: input.sourceReferenceCursor ?? null,
+						budget: {
+							...packageTransferSourceScanBudget,
+							budgetMs: Math.max(
+								0,
+								Math.min(
+									packageTransferSourceScanBudget.budgetMs,
+									packageTransferDryRunBudgetMs - (Date.now() - startedAt),
+								),
 							),
-						),
-					},
-				})
+						},
+					}),
+				)
 			: null
 	return { ...result, sourceReferenceScan, credentialUse, credentialUseScan }
 }
@@ -934,7 +952,7 @@ function escapeRegExp(value: string) {
  * inside this, well under the 90s request limit; the scan gets what the plan
  * left. The large-org test holds the plan to it.
  */
-export const packageTransferDryRunBudgetMs = 45_000
+export const packageTransferDryRunBudgetMs = 60_000
 
 export const packageTransferSourceScanBudget = {
 	pageSize: 100,

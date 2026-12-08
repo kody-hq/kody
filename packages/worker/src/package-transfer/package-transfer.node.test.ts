@@ -79,7 +79,7 @@ test('a slow package transfer plan returns a budget refusal before the execute d
 		})
 		await Promise.all([
 			expect(plan).rejects.toThrow(
-				'Transfer refused: the dry run did not complete within the 45s planning budget. No fingerprint was issued.',
+				`Transfer refused: the dry run did not complete within the ${packageTransferDryRunBudgetMs / 1000}s planning budget. No fingerprint was issued. Phase timings: [{"phase":"graph","elapsed_ms":${packageTransferDryRunBudgetMs},"completed":false}]`,
 			),
 			vi.advanceTimersByTimeAsync(packageTransferDryRunBudgetMs),
 		])

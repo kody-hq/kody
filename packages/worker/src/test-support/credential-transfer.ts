@@ -35,6 +35,8 @@ const kv = {
 		clockMs += msPerRead
 		const value = kvValues.get(key) ?? null
 		if (value !== null && type === 'stream') return new Blob([value]).stream()
+		if (value !== null && type === 'arrayBuffer')
+			return new Blob([value]).arrayBuffer()
 		return value !== null && type === 'json' ? JSON.parse(value) : value
 	},
 } as unknown as KVNamespace

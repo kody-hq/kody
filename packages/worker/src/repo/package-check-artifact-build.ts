@@ -53,6 +53,7 @@ export async function runPackageCheckArtifactBuild(input: {
 	rootPackageId?: string
 	saveStagedBundles?: true
 	signal?: AbortSignal
+	serialChunks?: boolean
 	onStagedBundle?: (
 		target: PublishedPackageArtifactBuildTarget,
 		bundle: { key: string; sha256: string },
@@ -94,6 +95,7 @@ async function buildStagedTargets(input: {
 	rootPackageId?: string
 	saveStagedBundles?: true
 	signal?: AbortSignal
+	serialChunks?: boolean
 	onStagedBundle?: (
 		target: PublishedPackageArtifactBuildTarget,
 		bundle: { key: string; sha256: string },
@@ -149,6 +151,7 @@ async function buildStagedTargets(input: {
 	await input.onChunkDone?.({ done: 0, total: totalChunks })
 	await runIsolatedArtifactRebuildWaves({
 		chunks,
+		serial: input.serialChunks,
 		runChunk: (chunk) =>
 			runChunkSplittingOnIsolateLimit(
 				chunk,

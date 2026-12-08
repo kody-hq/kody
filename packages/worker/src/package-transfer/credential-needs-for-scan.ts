@@ -15,7 +15,15 @@ import {
 } from '#worker/credentials/credential-needs.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
+import { collectPublishedPackageArtifactTargets } from '#worker/package-runtime/package-artifact-targets.ts'
 import {
+	normalizeArtifactName,
+	normalizeEntryPoint,
+} from '#worker/package-runtime/published-bundle-artifact-persist.ts'
+import { readPublishedPayloadJson } from '#worker/package-runtime/published-payload-kv.ts'
+import {
+	buildPublishedBundleArtifactKvKey,
+	isUsableStoredPublishedBundleArtifact,
 	readPublishedSourceManifestSnapshot,
 	readPublishedSourceSnapshot,
 } from '#worker/package-runtime/published-runtime-artifacts.ts'
@@ -96,7 +104,7 @@ export async function readCredentialNeedsForPrune(input: {
 		if (!declared.manifest) return `Published manifest is missing for ${label}.`
 		needs.push(...declared.needs)
 		const { results: artifacts } = await env.APP_DB.prepare(
-			`SELECT artifact_kind, entry_point, dependencies_json
+			`SELECT artifact_kind, artifact_name, entry_point, dependencies_json
 			 FROM published_bundle_artifacts
 			 WHERE user_id = ? AND source_id = ? AND published_commit = ?
 			 ORDER BY artifact_kind, artifact_name, entry_point`,
@@ -104,6 +112,7 @@ export async function readCredentialNeedsForPrune(input: {
 			.bind(ownerId, sourceId, publishedCommit)
 			.all<{
 				artifact_kind: string
+				artifact_name: string | null
 				entry_point: string
 				dependencies_json: string | null
 			}>()
@@ -112,20 +121,69 @@ export async function readCredentialNeedsForPrune(input: {
 			sourceId === input.sourceId
 				? 'Republish this package to regenerate its bundle dependency metadata.'
 				: 'Republish the package being scanned and any intermediate dependents, starting with the direct dependent, to refresh this pin to a revision with bundle dependency metadata.'
-		if (artifacts.length === 0)
-			return `No published_bundle_artifacts rows with dependencies_json for ${revision}. ${repair}`
 		const pins = new Map<string, Set<string>>()
+		function addPins(dependencies: unknown) {
+			for (const dep of pinnedDependenciesSchema.parse(dependencies)) {
+				const commits = pins.get(dep.sourceId) ?? new Set<string>()
+				commits.add(dep.publishedCommit)
+				pins.set(dep.sourceId, commits)
+			}
+		}
+		const source = sources.get(sourceId)
+		if (
+			artifacts.length === 0 ||
+			(source && source.published_commit !== publishedCommit)
+		) {
+			const targets = collectPublishedPackageArtifactTargets(declared.manifest)
+			for (const target of targets) {
+				const artifactName = normalizeArtifactName(target.artifactName)
+				const entryPoint = normalizeEntryPoint(target.entryPoint)
+				if (
+					artifacts.some(
+						(row) =>
+							row.artifact_kind === target.kind &&
+							row.artifact_name === artifactName &&
+							row.entry_point === entryPoint,
+					)
+				)
+					continue
+				signal.throwIfAborted()
+				const kvKey = buildPublishedBundleArtifactKvKey({
+					...artifact,
+					kind: target.kind,
+					artifactName,
+					entryPoint,
+				})
+				try {
+					const retained = await readPublishedPayloadJson<
+						Record<string, unknown>
+					>(env.BUNDLE_ARTIFACTS_KV, kvKey, 16 * 1024 * 1024)
+					if (retained == null)
+						return `No published_bundle_artifacts rows with dependencies_json for ${revision}. ${repair}`
+					if (
+						!isUsableStoredPublishedBundleArtifact(retained) ||
+						retained['sourceId'] !== sourceId ||
+						retained['publishedCommit'] !== publishedCommit ||
+						retained['kind'] !== target.kind ||
+						(retained['artifactName'] ?? null) !== artifactName ||
+						retained['entryPoint'] !== entryPoint
+					)
+						return `Retained bundle identity or format is invalid for ${revision}, ${target.kind} entry ${target.entryPoint}. ${repair}`
+					addPins(retained['dependencies'])
+				} catch (error) {
+					signal.throwIfAborted()
+					reportHandledError('prune-retained-bundle-dependencies', error)
+					return `Retained bundle dependencies could not be read for ${revision}, ${target.kind} entry ${target.entryPoint}. ${repair}`
+				}
+			}
+		}
 		for (const artifact of artifacts) {
 			try {
-				for (const dep of pinnedDependenciesSchema.parse(
+				addPins(
 					artifact.dependencies_json == null
 						? null
 						: JSON.parse(artifact.dependencies_json),
-				)) {
-					const commits = pins.get(dep.sourceId) ?? new Set<string>()
-					commits.add(dep.publishedCommit)
-					pins.set(dep.sourceId, commits)
-				}
+				)
 			} catch {
 				return `Invalid published_bundle_artifacts.dependencies_json for ${revision}, ${artifact.artifact_kind} entry ${artifact.entry_point}. ${repair}`
 			}

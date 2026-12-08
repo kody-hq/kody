@@ -14,6 +14,7 @@ import { openCredentialClient } from '#worker/credentials/credential-client.ts'
 import { verifyCredentialClientHandle } from '#worker/credentials/credential-client-handle.ts'
 import {
 	buildPublishedCredentialNeedsKvKey,
+	buildPublishedBundleArtifactKvKey,
 	buildPublishedSourceManifestSnapshotKvKey,
 	buildPublishedSourceSnapshotKvKey,
 } from '#worker/package-runtime/published-runtime-artifacts.ts'
@@ -868,6 +869,30 @@ test('publish prunes only undeclared mappings, at the serving commit, and audits
 	])
 })
 
+function retainFixtureBundles(
+	identity: { sourceId: string; publishedCommit: string },
+	dependencies: Array<unknown>,
+) {
+	for (const kind of ['module', 'importable-module'] as const) {
+		const target = {
+			...identity,
+			kind,
+			entryPoint: 'index.ts',
+			artifactName: '.',
+		}
+		kvValues.set(
+			buildPublishedBundleArtifactKvKey(target),
+			JSON.stringify({
+				...target,
+				version: 1,
+				mainModule: 'index.js',
+				modules: { 'index.js': 'export default 1' },
+				dependencies,
+			}),
+		)
+	}
+}
+
 test('pruning keeps mappings declared by nested pinned or pending dependencies', async () => {
 	const { sqlite, db, credentialId } = await seedCredential()
 	declareExampleNeed(sqlite, 'alpha')
@@ -888,6 +913,8 @@ test('pruning keeps mappings declared by nested pinned or pending dependencies',
 		FROM published_bundle_artifacts WHERE source_id = 'src-gamma';
 	`)
 	const pending = { sourceId: 'src-gamma', publishedCommit: 'commit-2' }
+	const gammaPins = [{ sourceId: 'src-alpha', publishedCommit: 'commit-1' }]
+	retainFixtureBundles({ ...pending, publishedCommit: 'commit-1' }, gammaPins)
 	kvValues.set(
 		buildPublishedCredentialNeedsKvKey(pending),
 		JSON.stringify([
@@ -979,6 +1006,7 @@ test('pruning keeps mappings declared by nested pinned or pending dependencies',
 		FROM published_bundle_artifacts WHERE id = 'pending-gamma';
 	`)
 	const next = { sourceId: 'src-gamma', publishedCommit: 'commit-3' }
+	retainFixtureBundles(next, gammaPins)
 	const manifest = kvValues.get(
 		buildPublishedSourceManifestSnapshotKvKey(pending),
 	)!
@@ -1127,6 +1155,29 @@ test('cleanup names the missing revision and does not trust a newer bundle row',
 		unreadableReason: expect.stringContaining(
 			'No published_bundle_artifacts rows with dependencies_json for @bradhave/beta at commit commit-1 (source src-beta). Republish this package',
 		),
+	})
+	retainFixtureBundles(identity, [gammaDependency])
+	kvValues.set(
+		buildPublishedSourceManifestSnapshotKvKey({
+			sourceId: 'src-gamma',
+			publishedCommit: 'commit-1',
+		}),
+		JSON.stringify({
+			version: 1,
+			sourceId: 'src-gamma',
+			publishedCommit: 'commit-1',
+			manifestContent: JSON.stringify({
+				name: '@bradhave/gamma',
+				exports: { '.': './index.ts' },
+				kody: { description: 'Fixture' },
+			}),
+		}),
+	)
+	expect(await scan()).toMatchObject({
+		checkedVersions: [
+			['src-beta', 'commit-1'],
+			['src-gamma', 'commit-1'],
+		],
 	})
 })
 

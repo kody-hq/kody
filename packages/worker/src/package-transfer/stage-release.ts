@@ -1,3 +1,4 @@
+import type { PackageTransferTimings } from './timings.ts'
 import { PublishedPayloadLimitError } from '#worker/package-runtime/published-payload-kv.ts'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
@@ -275,6 +276,8 @@ export async function stageRenamedTransferRelease(input: {
 	subscriberCommit?: string
 	requiredEmittedTopics?: ReadonlyArray<string>
 	signal?: AbortSignal
+	timings?: PackageTransferTimings
+	serialBuildChunks?: boolean
 }): Promise<{ stage: TransferStage } | TransferStageFailure> {
 	const { env } = input
 	let failure: TransferStagingFailure = 'published_source_read_failed'
@@ -355,6 +358,7 @@ export async function stageRenamedTransferRelease(input: {
 			sourceFiles: files,
 		})
 		const bundles: TransferStage['bundles'] = []
+		const finishBuild = input.timings?.start('builds', input.packageId)
 		try {
 			input.signal?.throwIfAborted()
 			const result = await runPackageCheckArtifactBuild({
@@ -367,6 +371,7 @@ export async function stageRenamedTransferRelease(input: {
 				rootPackageId: input.packageId,
 				saveStagedBundles: true,
 				signal: input.signal,
+				serialChunks: input.serialBuildChunks,
 				onStagedBundle: (target, bundle) => {
 					bundles.push({ target, ...bundle })
 				},
@@ -380,6 +385,7 @@ export async function stageRenamedTransferRelease(input: {
 			)
 			return renamedBuildFailure(error)
 		} finally {
+			finishBuild?.()
 			await runner.discard(stagingKey)
 		}
 		input.signal?.throwIfAborted()
