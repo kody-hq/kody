@@ -69,6 +69,7 @@ export async function collectEventDispatchEdits(
 		if (node.type !== 'ImportDeclaration' || module?.value !== 'kody:runtime')
 			continue
 		runtimeSources.add(module)
+		if (node.importKind === 'type') continue
 		for (const specifier of node.specifiers as Array<ModuleAstNode>) {
 			const imported = ast(specifier.imported)
 			if (specifier.type === 'ImportNamespaceSpecifier')
@@ -92,6 +93,14 @@ export async function collectEventDispatchEdits(
 	)
 		throw new UnverifiedTransferEventDispatch()
 	for (const node of nodes) {
+		if (
+			(node.type === 'ObjectProperty' || node.type === 'ObjectMethod') &&
+			!node.computed &&
+			!node.shorthand
+		) {
+			const key = ast(node.key)
+			if (key) verifiedUses.add(key)
+		}
 		const safeUse =
 			node.type === 'IfStatement' || node.type === 'ConditionalExpression'
 				? ast(node.test)

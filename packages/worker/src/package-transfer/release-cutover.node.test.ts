@@ -38,6 +38,7 @@ import {
 	reconcileTransferReleases,
 } from './reconcile-releases.ts'
 import { rewriteTransferRelease } from './renamed-release.ts'
+import { collectEventDispatchEdits } from './rewrite-event-dispatch.ts'
 import { packageTransferScope } from './run.ts'
 
 const git = vi.hoisted(() => ({
@@ -209,6 +210,43 @@ export function publish(payload) {
 			},
 		}),
 	).rejects.toThrow('Could not verify dispatch')
+})
+
+test('dispatch verification allows type-only namespace imports but refuses runtime namespace imports', async () => {
+	const check = (typeOnly: string) =>
+		collectEventDispatchEdits(
+			`import ${typeOnly}* as Runtime from 'kody:runtime'
+import { events } from 'kody:runtime'
+events.dispatch({ topic: '@before/demo.updated' })`,
+			'emit.ts',
+			new Map([['@before/demo.updated', '@after/demo.updated']]),
+			new Set(),
+		)
+	await expect(check('type ')).resolves.toEqual([
+		expect.objectContaining({ topic: '@after/demo.updated' }),
+	])
+	await expect(check('')).rejects.toThrow('Could not verify dispatch')
+})
+
+test('dispatch verification distinguishes payload keys from shorthand and computed references', async () => {
+	const check = (payload: string) =>
+		collectEventDispatchEdits(
+			`import { events } from 'kody:runtime'
+events.dispatch({ topic: '@before/demo.updated', payload: { ${payload} } })`,
+			'emit.js',
+			new Map([['@before/demo.updated', '@after/demo.updated']]),
+			new Set(),
+		)
+	await expect(check('events: [], events() {}')).resolves.toEqual([
+		expect.objectContaining({ topic: '@after/demo.updated' }),
+	])
+	await expect(check('events')).rejects.toThrow('Could not verify dispatch')
+	await expect(check('[events]: []')).rejects.toThrow(
+		'Could not verify dispatch',
+	)
+	await expect(check('events: events')).rejects.toThrow(
+		'Could not verify dispatch',
+	)
 })
 
 test('repoints a subscription in a rebuilt manifest without changing its handler', async () => {
