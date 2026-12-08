@@ -1156,6 +1156,19 @@ test('cleanup names the missing revision and does not trust a newer bundle row',
 			'No published_bundle_artifacts rows with dependencies_json for @bradhave/beta at commit commit-1 (source src-beta). Republish this package to regenerate its bundle dependency metadata.',
 	})
 	retainFixtureBundles(identity, [gammaDependency])
+	const largeKey = buildPublishedBundleArtifactKvKey({
+		...identity,
+		kind: 'importable-module',
+		entryPoint: 'index.ts',
+		artifactName: '.',
+	})
+	kvValues.set(
+		largeKey,
+		JSON.stringify({
+			...JSON.parse(kvValues.get(largeKey)!),
+			modules: { 'index.js': 'x'.repeat(17 * 1024 * 1024) },
+		}),
+	)
 	kvValues.set(
 		buildPublishedSourceManifestSnapshotKvKey({
 			sourceId: 'src-gamma',
@@ -1178,6 +1191,14 @@ test('cleanup names the missing revision and does not trust a newer bundle row',
 			['src-gamma', 'commit-1'],
 		],
 	})
+	const largeBundle = kvValues.get(largeKey)!
+	kvValues.set(largeKey, largeBundle.slice(0, -1))
+	expect(await scan()).toEqual({
+		unreadableReason: expect.stringContaining(
+			'Retained bundle dependencies could not be read for @bradhave/beta',
+		),
+	})
+	kvValues.set(largeKey, largeBundle)
 	sqlite.exec(`
 		UPDATE entity_sources SET published_commit = 'commit-2' WHERE id = 'src-beta';
 		UPDATE published_bundle_artifacts

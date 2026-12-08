@@ -20,7 +20,7 @@ import {
 	normalizeArtifactName,
 	normalizeEntryPoint,
 } from '#worker/package-runtime/published-bundle-artifact-persist.ts'
-import { readPublishedPayloadJson } from '#worker/package-runtime/published-payload-kv.ts'
+import { readRetainedBundleMetadata } from '#worker/package-runtime/retained-bundle-metadata.ts'
 import {
 	buildPublishedBundleArtifactKvKey,
 	isUsableStoredPublishedBundleArtifact,
@@ -158,9 +158,11 @@ export async function readCredentialNeedsForPrune(input: {
 					entryPoint,
 				})
 				try {
-					const retained = await readPublishedPayloadJson<
-						Record<string, unknown>
-					>(env.BUNDLE_ARTIFACTS_KV, kvKey, 16 * 1024 * 1024)
+					const retained = await readRetainedBundleMetadata(
+						env.BUNDLE_ARTIFACTS_KV,
+						kvKey,
+						signal,
+					)
 					if (retained == null)
 						return `No published_bundle_artifacts rows with dependencies_json for ${revision}. ${repair}`
 					if (
