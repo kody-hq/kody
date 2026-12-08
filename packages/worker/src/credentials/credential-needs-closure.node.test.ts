@@ -913,11 +913,12 @@ test('an uncovered export must verify at the observed revision even if the root 
 	})
 	mocks.snapshots.set(
 		'report-auth:n1',
-		snapshotFiles(
-			manifest('@acme/report-auth', {
+		snapshotFiles({
+			...manifest('@acme/report-auth', {
 				reportToken: { kind: 'secret', description: 'Observed token.' },
 			}),
-		),
+			exports: { '.': './index.ts', './audit': './index.ts' },
+		}),
 	)
 	const historicalEdge = {
 		importer: null,
@@ -1028,6 +1029,20 @@ test('an uncovered export must verify at the observed revision even if the root 
 	await expect(verify(reusedArtifact)).rejects.toThrow(
 		'Republish "@acme/report-auth"',
 	)
+	rebuildExport.mockResolvedValueOnce([
+		{
+			...reusedArtifact,
+			pin: { sourceId: 'report-auth', publishedCommit: 'n2' },
+		},
+	])
+	await expect(
+		verify({ ...reusedArtifact, specifier: 'kody:@acme/report-auth/audit' }),
+	).resolves.toMatchObject({
+		needs: expect.arrayContaining([
+			expect.objectContaining({ key: 'reportToken' }),
+			expect.objectContaining({ key: 'newToken' }),
+		]),
+	})
 	rebuildExport.mockResolvedValueOnce(null)
 	await expect(verify()).rejects.toThrow('Republish "@acme/wrapper"')
 	mocks.snapshots.set('wrapper:w1', snapshotFiles(wrapper))

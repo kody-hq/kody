@@ -639,32 +639,16 @@ async function verifyStagedCredentialImports(input: {
 		]),
 	)
 	const rootPins = new Map<string, Map<string, StagedCredentialPin>>()
-	const builtRevisionsBySource = new Map<string, Set<string>>()
 	const builtRevisionsByImport = new Map<string, Set<string>>()
 	function importKey(edge: StagedCredentialImport) {
 		return JSON.stringify([edge.pin.sourceId, edge.specifier])
 	}
-	function recordRevision(
-		revisions: Map<string, Set<string>>,
-		key: string,
-		commit: string,
-	) {
-		const commits = revisions.get(key) ?? new Set()
-		commits.add(commit)
-		revisions.set(key, commits)
-	}
 	for (const graph of graphs.values()) {
 		for (const edge of graph) {
-			recordRevision(
-				builtRevisionsBySource,
-				edge.pin.sourceId,
-				edge.pin.publishedCommit,
-			)
-			recordRevision(
-				builtRevisionsByImport,
-				importKey(edge),
-				edge.pin.publishedCommit,
-			)
+			const key = importKey(edge)
+			const commits = builtRevisionsByImport.get(key) ?? new Set<string>()
+			commits.add(edge.pin.publishedCommit)
+			builtRevisionsByImport.set(key, commits)
 			if (edge.importer !== null) continue
 			const { packageName } = parseKodyPackageSpecifier(edge.specifier)
 			const pins = rootPins.get(packageName) ?? new Map()
@@ -736,9 +720,7 @@ async function verifyStagedCredentialImports(input: {
 		)
 		const snapshot = await load(edge.pin, packageName)
 		if (rebuiltGraphs.has(edges) && !historical) {
-			const built =
-				builtRevisionsByImport.get(importKey(edge)) ??
-				builtRevisionsBySource.get(edge.pin.sourceId)
+			const built = builtRevisionsByImport.get(importKey(edge))
 			const live = livePinsBySource.get(edge.pin.sourceId)
 			if (
 				built
