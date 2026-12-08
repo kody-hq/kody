@@ -402,6 +402,8 @@ export const adminAdoptPackageFinalizationCapability = defineDomainCapability(
 				{
 					successReason: (result) =>
 						`dry_run=${dryRun};package=${args.packageId};outcome=${result.outcome}`,
+					resultOf: (result) =>
+						result.outcome === 'refused' ? 'failure' : 'success',
 				},
 			)
 		},

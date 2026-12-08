@@ -56,6 +56,7 @@ export class SessionPublishFinalization {
 	private readonly env: Env
 	private readonly close: (record: Finalization) => Promise<void>
 	private closing?: Promise<void>
+	private purged = false
 	private activeWave?: Promise<{
 		record: Finalization
 		progressed: boolean
@@ -78,6 +79,7 @@ export class SessionPublishFinalization {
 		>,
 	) {
 		await this.storage.transaction(async (tx) => {
+			if (this.purged) throw new Error('This session has been purged.')
 			if (await tx.get(storageKey))
 				throw new Error(
 					'This session already has package finalization recorded.',
@@ -210,7 +212,12 @@ export class SessionPublishFinalization {
 		await this.runWave()
 	}
 
+	stopForPurge() {
+		this.purged = true
+	}
+
 	private async runWave() {
+		if (this.purged) return null
 		if (this.activeWave) return await this.activeWave
 		this.activeWave = this.attemptWave()
 		try {
@@ -228,7 +235,7 @@ export class SessionPublishFinalization {
 		if (!current) return null
 		if (current.finishedAt) return { record: current, progressed: false }
 		if (current.leaseUntil > Date.now()) {
-			await this.storage.setAlarm(current.leaseUntil)
+			await this.write(current, current.leaseUntil)
 			return { record: current, progressed: false }
 		}
 		const sourceKey = { id: current.sourceId, userId: current.userId }
@@ -261,7 +268,7 @@ export class SessionPublishFinalization {
 			attempts: priorAttempts + 1,
 			builtTargets,
 		}
-		await this.write(claimed, claimed.leaseUntil)
+		if (!(await this.write(claimed, claimed.leaseUntil))) return null
 		const baseUrl = getAppBaseUrl({ env: this.env })
 		let error: string | null = null
 		let notice: string | undefined
@@ -383,12 +390,17 @@ export class SessionPublishFinalization {
 			}
 		} catch (cause) {
 			const timedOut = isDeadlineExceededError(cause)
-			if (
-				timedOut ||
+			const needsReconciliation =
 				reconcile ||
 				alreadyPromoted ||
-				(await this.isPromoted(claimed))
-			) {
+				(!timedOut && (await this.isPromoted(claimed)))
+			if (timedOut || needsReconciliation) {
+				reportHandledError(
+					needsReconciliation
+						? 'repo-session-finalization-serving-or-job-reconciliation-incomplete'
+						: 'repo-session-finalization-wave-incomplete',
+					cause,
+				)
 				const retry = { ...claimed, lastAttemptTimedOut: timedOut }
 				await this.write(retry, retry.leaseUntil)
 				return { record: retry, progressed: false }
@@ -476,10 +488,12 @@ export class SessionPublishFinalization {
 	}
 
 	private async write(record: Finalization, wakeAt: number | null) {
-		await this.storage.transaction(async (tx) => {
+		return await this.storage.transaction(async (tx) => {
+			if (this.purged || !(await tx.get(storageKey))) return false
 			await tx.put(storageKey, record)
 			if (wakeAt === null) await tx.deleteAlarm()
 			else await tx.setAlarm(wakeAt)
+			return true
 		})
 	}
 }

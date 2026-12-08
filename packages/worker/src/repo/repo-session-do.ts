@@ -2583,6 +2583,7 @@ class RepoSessionBase extends DurableObject<Env> {
 				buildRepoSessionNotFoundForUserMessage(input.sessionId),
 			)
 		}
+		this.sessionFinalization().stopForPurge()
 		await this.clearCachedSessionState(input.sessionId)
 		await this.resetWorkspace().catch(() => {
 			// deleteAll below clears the SQLite-backed workspace state even if the
@@ -2591,6 +2592,7 @@ class RepoSessionBase extends DurableObject<Env> {
 		this.inMemorySessionState.delete(input.sessionId)
 		this.initializedSessionId = null
 		await this.ctx.storage.deleteAll()
+		await this.ctx.storage.deleteAlarm()
 		await this.purgeWorkspaceBlobs()
 		await this.deleteStorageInventory(input.sessionId, input.userId)
 		return {

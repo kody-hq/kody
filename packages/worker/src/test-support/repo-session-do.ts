@@ -475,6 +475,7 @@ export function createDurableObjectState() {
 			deleteAll: vi.fn(async () => {
 				storageState.clear()
 			}),
+			deleteAlarm: vi.fn(async () => {}),
 			sync: vi.fn(async () => undefined),
 		},
 		waitUntil: vi.fn(),

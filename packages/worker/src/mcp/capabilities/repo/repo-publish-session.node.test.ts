@@ -175,7 +175,8 @@ function finalizationStorage() {
 		},
 		setAlarm: vi.fn(async (_when: number) => {}),
 		deleteAlarm: vi.fn(async () => {}),
-		transaction: async (run: (tx: unknown) => Promise<void>) =>
+		deleteAll: async () => values.clear(),
+		transaction: async <T>(run: (tx: unknown) => Promise<T>) =>
 			await run(storage),
 	}
 	return {
@@ -223,7 +224,7 @@ async function adoptablePublish(db = {} as D1Database) {
 		expectedPriorServingCommit: 'commit-old',
 		dryRun: false,
 	}
-	return { wake, setAlarm, close, source, note, seal, input }
+	return { wake, storage, setAlarm, close, source, note, seal, input }
 }
 
 test('admin adoption refuses mismatched revisions or missing publish evidence and dry run never schedules', async () => {
@@ -262,6 +263,7 @@ test.each([true, false])(
 	'adopted job reconciliation retries after promotion (recovers: %s)',
 	async (recovers) => {
 		vi.useFakeTimers()
+		const log = vi.spyOn(console, 'info')
 		try {
 			const { wake, setAlarm, close, source, note, seal, input } =
 				await adoptablePublish()
@@ -293,6 +295,11 @@ test.each([true, false])(
 			expect(source.serving_commit).toBe('commit-old')
 			await wake().alarm()
 			expect(source.serving_commit).toBe('commit-new')
+			expect(log).toHaveBeenCalledWith(
+				expect.stringMatching(
+					/repo-session-finalization-serving-or-job-reconciliation-incomplete.*job sync unavailable/,
+				),
+			)
 			expect(await wake().status()).toMatchObject({ state: 'finalizing' })
 			for (let n = 0; n < (recovers ? 1 : 3); n++) {
 				await vi.advanceTimersByTimeAsync(
@@ -315,10 +322,40 @@ test.each([true, false])(
 						},
 			})
 		} finally {
+			log.mockRestore()
 			vi.useRealTimers()
 		}
 	},
 )
+
+test('a wave completing after purge cannot restore the record or alarm', async () => {
+	const { wake, storage, setAlarm, note, seal, input } =
+		await adoptablePublish()
+	const finalization = wake()
+	await seal()
+	note.mockResolvedValue({ found: true })
+	const entered = Promise.withResolvers<void>()
+	const release = Promise.withResolvers<void>()
+	const rebuild = mockModule.rebuildPublishedPackageArtifactsViaRepoSession
+	rebuild.mockImplementation(async () => {
+		entered.resolve()
+		await release.promise
+		return { rebuiltTargetCount: 8 }
+	})
+
+	await finalization.adopt(input)
+	const alarm = finalization.alarm()
+	await entered.promise
+	finalization.stopForPurge()
+	await storage.deleteAll()
+	await storage.deleteAlarm()
+	setAlarm.mockClear()
+	release.resolve()
+	await alarm
+
+	expect(await wake().status()).toBeNull()
+	expect(setAlarm).not.toHaveBeenCalled()
+})
 
 test.each([null, 'commit-new', 'commit-other'])(
 	'adoption only restores metadata when the expected prior revision serves with no competing held revision (%s)',
