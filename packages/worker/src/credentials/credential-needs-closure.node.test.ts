@@ -1,10 +1,15 @@
 import { beforeEach, expect, test, vi } from 'vitest'
 import type { AuthoredPackageJson } from '#worker/package-registry/types.ts'
 import type { StagedCredentialImport } from '#worker/package-runtime/module-graph-workspace.ts'
+import {
+	buildPublishedBundleArtifactKvKey,
+	type PublishedBundleArtifact,
+} from '#worker/package-runtime/published-runtime-artifacts.ts'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 
 const mocks = vi.hoisted(() => ({
 	kv: new Map<string, unknown>(),
+	artifacts: new Map<string, PublishedBundleArtifact>(),
 	packages: new Map<string, { userId: string; sourceId: string }>(),
 	redirects: new Map<string, string>(),
 	sources: new Map<
@@ -13,6 +18,7 @@ const mocks = vi.hoisted(() => ({
 			id: string
 			user_id: string
 			published_commit: string | null
+			entity_id?: string
 			manifest_path?: string
 			source_root?: string
 		}
@@ -46,28 +52,36 @@ vi.mock('./credential-suppliers-flag.ts', () => ({
 	isPackageCredentialSuppliersEnabled: mocks.supplierFlag,
 }))
 
-vi.mock('#worker/package-runtime/published-runtime-artifacts.ts', () => ({
-	readPublishedCredentialNeeds: async (input: {
-		sourceId: string
-		publishedCommit: string
-	}) => mocks.kv.get(`${input.sourceId}:${input.publishedCommit}`) ?? null,
-	writePublishedCredentialNeeds: async (input: {
-		sourceId: string
-		publishedCommit: string
-		needs: unknown
-	}) => {
-		mocks.kv.set(`${input.sourceId}:${input.publishedCommit}`, input.needs)
-	},
-	readPublishedSourceSnapshot: async (input: {
-		sourceId: string
-		publishedCommit: string
-	}) => {
-		const files = mocks.snapshots.get(
-			`${input.sourceId}:${input.publishedCommit}`,
-		)
-		return files ? { files } : null
-	},
-}))
+vi.mock(
+	'#worker/package-runtime/published-runtime-artifacts.ts',
+	async (importOriginal) => ({
+		...(await importOriginal<
+			typeof import('#worker/package-runtime/published-runtime-artifacts.ts')
+		>()),
+		readPublishedBundleArtifact: async ({ kvKey }: { kvKey: string }) =>
+			mocks.artifacts.get(kvKey) ?? null,
+		readPublishedCredentialNeeds: async (input: {
+			sourceId: string
+			publishedCommit: string
+		}) => mocks.kv.get(`${input.sourceId}:${input.publishedCommit}`) ?? null,
+		writePublishedCredentialNeeds: async (input: {
+			sourceId: string
+			publishedCommit: string
+			needs: unknown
+		}) => {
+			mocks.kv.set(`${input.sourceId}:${input.publishedCommit}`, input.needs)
+		},
+		readPublishedSourceSnapshot: async (input: {
+			sourceId: string
+			publishedCommit: string
+		}) => {
+			const files = mocks.snapshots.get(
+				`${input.sourceId}:${input.publishedCommit}`,
+			)
+			return files ? { files } : null
+		},
+	}),
+)
 
 vi.mock('#worker/package-registry/repo.ts', () => ({
 	getSavedPackageByName: async (
@@ -157,6 +171,7 @@ function addPackage(input: {
 	mocks.packages.set(input.name, { userId: 'org-1', sourceId: input.sourceId })
 	mocks.sources.set(input.sourceId, {
 		id: input.sourceId,
+		entity_id: `package-${input.sourceId}`,
 		user_id: 'org-1',
 		published_commit: input.commit,
 		manifest_path: 'package.json',
@@ -176,6 +191,7 @@ function snapshotFiles(value: AuthoredPackageJson, entry = 'export default 1') {
 }
 
 beforeEach(() => {
+	mocks.artifacts.clear()
 	mocks.reachability.mockClear()
 	mocks.kv.clear()
 	mocks.packages.clear()
@@ -825,12 +841,20 @@ test('a transitive staging pin preserves its importer supplier override unless t
 		'package.json': JSON.stringify(manifest('@acme/root', undefined)),
 		'index.ts': "import wrapper from 'kody:@acme/wrapper'",
 	}
+	const rebuildExport = async () => [
+		{
+			importer: null,
+			specifier: 'kody:@acme/nested',
+			pin: { sourceId: 'src-nested', publishedCommit: 'n1' },
+		},
+	]
 	await expect(
 		preparePinnedStagedCredentialNeeds({
 			env,
 			source,
 			files,
 			stagedDependencyPins,
+			rebuildExport,
 		}),
 	).resolves.toMatchObject({
 		needs: [
@@ -846,6 +870,7 @@ test('a transitive staging pin preserves its importer supplier override unless t
 			env,
 			source,
 			stagedDependencyPins,
+			rebuildExport,
 			files: {
 				...files,
 				'unbundled.ts': "import nested from 'kody:@acme/nested'",
@@ -889,6 +914,31 @@ test('an uncovered export must verify at the observed revision even if the root 
 			}),
 		),
 	)
+	const historicalEdge = {
+		importer: null,
+		specifier: 'kody:@acme/report-auth',
+		pin: { sourceId: 'report-auth', publishedCommit: 'n1' },
+	}
+	const identity = {
+		kind: 'importable-module' as const,
+		sourceId: 'wrapper',
+		publishedCommit: 'w1',
+		artifactName: './report',
+		entryPoint: 'report.ts',
+	}
+	const key = buildPublishedBundleArtifactKvKey(identity)
+	mocks.artifacts.set(key, {
+		...identity,
+		version: 1,
+		mainModule: 'report.js',
+		modules: { 'report.js': 'export default 1' },
+		dependencies: [],
+		credentialImports: [historicalEdge],
+		packageContext: null,
+		createdAt: '',
+	})
+	const rebuildExport =
+		vi.fn<() => Promise<Array<StagedCredentialImport> | null>>()
 	const verify = () =>
 		preparePinnedStagedCredentialNeeds({
 			env,
@@ -908,11 +958,8 @@ test('an uncovered export must verify at the observed revision even if the root 
 			},
 			stagedDependencyPins: new Map([
 				['@acme/wrapper', { sourceId: 'wrapper', publishedCommit: 'w2' }],
-				[
-					'@acme/report-auth',
-					{ sourceId: 'report-auth', publishedCommit: 'n1', transitive: true },
-				],
 			]),
+			rebuildExport,
 			credentialImportGraphs: [
 				[
 					{
@@ -927,6 +974,20 @@ test('an uncovered export must verify at the observed revision even if the root 
 	await expect(verify()).resolves.toMatchObject({
 		needs: [expect.objectContaining({ key: 'reportToken' })],
 	})
+	expect(rebuildExport).not.toHaveBeenCalled()
+	mocks.artifacts.delete(key)
+	rebuildExport.mockResolvedValueOnce([historicalEdge])
+	await expect(verify()).resolves.toMatchObject({
+		needs: [expect.objectContaining({ key: 'reportToken' })],
+	})
+	expect(rebuildExport).toHaveBeenCalledExactlyOnceWith({
+		files: exact,
+		packageId: 'package-wrapper',
+		entryPoint: 'report.ts',
+		exportName: './report',
+	})
+	rebuildExport.mockResolvedValueOnce(null)
+	await expect(verify()).rejects.toThrow('Republish "@acme/wrapper"')
 	mocks.snapshots.set('wrapper:w1', snapshotFiles(wrapper))
 	await expect(verify()).rejects.toThrow('Republish "@acme/wrapper"')
 })

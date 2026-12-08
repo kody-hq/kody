@@ -4,6 +4,10 @@ import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { z } from 'zod'
+import {
+	isDeadlineExceededError,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { runWithoutRequestPermissions } from '#worker/authorization/authorize.ts'
 import {
@@ -375,7 +379,7 @@ export async function stageRenamedTransferRelease(input: {
 		const prefix = input.checkpoint
 			? await sha256Hex(
 					JSON.stringify([
-						'credential-import-evidence-v4',
+						'credential-import-evidence-v5',
 						input.packageId,
 						await fingerprintTransferRelease(
 							publishedCommit,
@@ -530,6 +534,56 @@ export async function stageRenamedTransferRelease(input: {
 						files: rewritten.files,
 						stagedDependencyPins,
 						credentialImportGraphs,
+						signal: input.signal,
+						async rebuildExport({ files, packageId, entryPoint, exportName }) {
+							const label = 'package_transfer.credential_export_build'
+							try {
+								return await withDeadline(
+									{ label, timeoutMs: 60_000 },
+									async (buildSignal) => {
+										const signal = input.signal
+											? AbortSignal.any([input.signal, buildSignal])
+											: buildSignal
+										signal.throwIfAborted()
+										const evidenceKey = await runner.stage({
+											userId: input.to.id,
+											sourceFiles: files,
+										})
+										try {
+											signal.throwIfAborted()
+											const result = await runner.buildCheck({
+												stagingKey: evidenceKey,
+												userId: input.to.id,
+												baseUrl: input.baseUrl,
+												rootPackageId: packageId,
+												verifyCredentialImports: true,
+												targets: [
+													{
+														kind: 'importable-module',
+														bundleKind: 'importable-module',
+														artifactName: exportName,
+														entryPoint,
+													},
+												],
+											})
+											signal.throwIfAborted()
+											const graphs = result.results[0]?.credentialImportGraphs
+											return result.ok &&
+												result.results[0]?.ok &&
+												graphs?.length === 1
+												? graphs[0]!
+												: null
+										} finally {
+											await runner.discard(evidenceKey)
+										}
+									},
+								)
+							} catch (error) {
+								if (isDeadlineExceededError(error) && error.label === label)
+									return null
+								throw error
+							}
+						},
 					}).catch((error: unknown) => {
 						if (
 							!(

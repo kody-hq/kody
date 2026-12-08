@@ -4312,10 +4312,11 @@ class RepoSessionBase extends DurableObject<Env> {
 					packages.add(name)
 				},
 			}),
-			...(input.saveStagedBundles && {
+			...((input.saveStagedBundles || input.verifyCredentialImports) && {
 				onResolvedDependencies(dependencies, credentialImports) {
-					if (credentialImports.length > 0)
+					if (!input.saveStagedBundles || credentialImports.length > 0)
 						credentialImportGraphs.push(credentialImports)
+					if (!input.saveStagedBundles) return
 					for (const {
 						sourceId,
 						publishedCommit,
@@ -4356,6 +4357,10 @@ class RepoSessionBase extends DurableObject<Env> {
 					ok: true,
 					message: 'Built.',
 					target,
+					...(!stagedBundle &&
+						input.verifyCredentialImports && {
+							credentialImportGraphs: credentialImportGraphs.splice(0),
+						}),
 					...(stagedBundle
 						? {
 								stagedBundle: {

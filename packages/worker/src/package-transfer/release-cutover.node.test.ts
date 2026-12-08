@@ -143,38 +143,62 @@ test('profiles a seven-package dry run without exceeding two concurrent build ch
 	let peak = 0
 	let pinnedCommit = 'dep-one'
 	let verifyCredentialRead = false
+	let evidenceOutcome: 'built' | 'failed' = 'built'
 	const previousBuild = buildCheck.getMockImplementation()
 	const previousStage = git.stage.getMockImplementation()
-	buildCheck.mockImplementation(async ({ targets }) => {
-		peak = Math.max(peak, ++active)
-		await new Promise<void>((resolve) => setTimeout(resolve, 25))
-		active--
-		return {
-			ok: true,
-			message: 'Built',
-			results: targets.map((target) => ({
+	buildCheck.mockImplementation(
+		async ({ targets, verifyCredentialImports, saveStagedBundles }) => {
+			if (verifyCredentialImports && !saveStagedBundles) {
+				const ok = evidenceOutcome === 'built'
+				return {
+					ok,
+					message: evidenceOutcome,
+					results: targets.map((target) => ({
+						ok,
+						target,
+						message: evidenceOutcome,
+						credentialImportGraphs: [
+							[
+								{
+									importer: null,
+									specifier: 'kody:@bradhave/cell-1/entry-0',
+									pin: { sourceId: 'src-cell-1', publishedCommit: 'commit-1' },
+								},
+							],
+						],
+					})),
+				}
+			}
+			peak = Math.max(peak, ++active)
+			await new Promise<void>((resolve) => setTimeout(resolve, 25))
+			active--
+			return {
 				ok: true,
-				target,
 				message: 'Built',
-				stagedBundle: {
-					key: 'fixture',
-					sha256: 'fixture',
-					dependencyPins: [
-						{ sourceId: 'dependency', publishedCommit: pinnedCommit },
-						...(verifyCredentialRead
-							? [
-									{
-										sourceId: 'src-cell-0',
-										publishedCommit: 'commit-1',
-										packageName: '@bradhave/cell-0',
-									},
-								]
-							: []),
-					],
-				},
-			})),
-		}
-	})
+				results: targets.map((target) => ({
+					ok: true,
+					target,
+					message: 'Built',
+					stagedBundle: {
+						key: 'fixture',
+						sha256: 'fixture',
+						dependencyPins: [
+							{ sourceId: 'dependency', publishedCommit: pinnedCommit },
+							...(verifyCredentialRead
+								? [
+										{
+											sourceId: 'src-cell-0',
+											publishedCommit: 'commit-1',
+											packageName: '@bradhave/cell-0',
+										},
+									]
+								: []),
+						],
+					},
+				})),
+			}
+		},
+	)
 	git.stage.mockImplementation(async (request) => {
 		const identity = {
 			ref: `refs/kody/staged/${request.contentHash}`,
@@ -391,17 +415,18 @@ test('profiles a seven-package dry run without exceeding two concurrent build ch
 			sourceId: 'src-cell-0',
 			publishedCommit: 'commit-1',
 		})
+		const leafFiles = {
+			'package.json': JSON.stringify({
+				name: '@bradhave/cell-0',
+				exports: { '.': './index.ts' },
+				kody: { description: 'Fixture' },
+			}),
+			'index.ts': 'export default 1',
+		}
 		await writePublishedSourceSnapshot({
 			env,
 			source: (await getEntitySourceById(db, 'src-cell-0'))!,
-			files: {
-				'package.json': JSON.stringify({
-					name: '@bradhave/cell-0',
-					exports: { '.': './index.ts' },
-					kody: { description: 'Fixture' },
-				}),
-				'index.ts': 'export default 1',
-			},
+			files: leafFiles,
 		})
 		let transientRead = true
 		const credentialRead = vi
@@ -433,6 +458,63 @@ test('profiles a seven-package dry run without exceeding two concurrent build ch
 			}),
 		)
 		expect(buildCheck).toHaveBeenCalledTimes(beforeRetry + 1)
+		await writePublishedSourceSnapshot({
+			env,
+			source: (await getEntitySourceById(db, 'src-cell-0'))!,
+			files: {
+				...leafFiles,
+				'index.ts': "export { default } from 'kody:@bradhave/cell-1/entry-0'",
+			},
+		})
+		verifyCredentialRead = true
+		try {
+			const result = await stageRenamedTransferRelease({
+				...stageInput,
+				checkpoint: async (_name, work) => await work(),
+			})
+			expect(result).toHaveProperty('stage')
+			if (!('stage' in result)) throw new Error('Expected staging to finish')
+			expect(result.stage.bundles).not.toContainEqual(
+				expect.objectContaining({
+					target: expect.objectContaining({ entryPoint: 'index.ts' }),
+				}),
+			)
+			expect(buildCheck).toHaveBeenLastCalledWith(
+				expect.objectContaining({
+					rootPackageId: selections[0]!.id,
+					verifyCredentialImports: true,
+					targets: [
+						{
+							kind: 'importable-module',
+							bundleKind: 'importable-module',
+							artifactName: '.',
+							entryPoint: 'index.ts',
+						},
+					],
+				}),
+			)
+			expect(buildCheck.mock.lastCall?.[0]).not.toHaveProperty(
+				'saveStagedBundles',
+			)
+			evidenceOutcome = 'failed'
+			const stagedBeforeFailure = git.stage.mock.calls.length
+			await expect(
+				stageRenamedTransferRelease({
+					...stageInput,
+					checkpoint: async (_name, work) => await work(),
+				}),
+			).rejects.toThrow(
+				/Republish "@bradhave\/cell-0".*No fingerprint was issued/,
+			)
+			expect(git.stage).toHaveBeenCalledTimes(stagedBeforeFailure)
+		} finally {
+			verifyCredentialRead = false
+			await writePublishedSourceSnapshot({
+				env,
+				source: (await getEntitySourceById(db, 'src-cell-0'))!,
+				files: leafFiles,
+			})
+		}
 		buildCheck.mockImplementationOnce(
 			async ({ targets, verifyCredentialImports }) => {
 				expect(verifyCredentialImports).toBe(true)

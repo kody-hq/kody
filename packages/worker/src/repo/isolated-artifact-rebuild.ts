@@ -150,6 +150,8 @@ export type IsolatedArtifactRebuildTargetResult = {
 	unverifiedCredentialPackages?: Array<string>
 	skipped?: boolean
 	kvKey?: string | null
+	/** Evidence-only checks return their observed graphs without saving bundles. */
+	credentialImportGraphs?: Array<Array<StagedCredentialImport>>
 	stagedBundle?: {
 		key: string
 		sha256: string
