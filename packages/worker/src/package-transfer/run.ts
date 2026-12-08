@@ -762,7 +762,7 @@ async function runPackageTransferPlan(
 								0,
 								Math.min(
 									packageTransferSourceScanBudget.budgetMs,
-									packageTransferDryRunBudgetMs - (Date.now() - startedAt),
+									remainingMs() - 1_000,
 								),
 							),
 						},
@@ -960,6 +960,7 @@ export const packageTransferSourceScanBudget = {
 	maxArtifacts: 600,
 	budgetMs: 30_000,
 } as const
+const startSourceScanCursor = ':start'
 
 type PackageTransferSourceReference = {
 	importer_id: string
@@ -981,15 +982,21 @@ async function matchSourceReferences<T extends { pattern: RegExp }>(
 	stream: ReadableStream<Uint8Array> | null,
 	patterns: ReadonlyArray<T>,
 	overlap: number,
+	signal: AbortSignal,
 ) {
 	if (!stream) return []
 	const reader = stream.getReader()
+	// A failed read has already rejected the scan; cancellation is best effort.
+	const cancel = () => reader.cancel().catch(() => {})
+	signal.addEventListener('abort', cancel, { once: true })
 	const decoder = new TextDecoder()
 	const hits = new Set<T>()
 	let tail = ''
 	try {
 		while (true) {
+			signal.throwIfAborted()
 			const part = await reader.read()
+			signal.throwIfAborted()
 			const text =
 				tail +
 				(part.done
@@ -1005,6 +1012,8 @@ async function matchSourceReferences<T extends { pattern: RegExp }>(
 			tail = text.slice(-overlap)
 		}
 	} finally {
+		signal.removeEventListener('abort', cancel)
+		await cancel()
 		reader.releaseLock()
 	}
 	return [...hits]
@@ -1036,39 +1045,44 @@ export async function scanPackageTransferSourceReferences(input: {
 	const startedAt = nowMs()
 	const db = input.env.APP_DB
 	const packageIdsJson = JSON.stringify([...new Set(input.packageIds)])
-	const { results: moved } = await db
-		.prepare(
-			`SELECT id, name FROM saved_packages
+	const label = 'package_transfer.source_reference_scan'
+	const references = new Map<string, PackageTransferSourceReference>()
+	let cursor =
+		input.cursor === startSourceScanCursor ? '' : (input.cursor ?? '')
+	let scanned = 0
+	let done = false
+	try {
+		await withDeadline(
+			{ label, timeoutMs: budget.budgetMs },
+			async (signal) => {
+				const { results: moved } = await db
+					.prepare(
+						`SELECT id, name FROM saved_packages
 			 WHERE user_id = ?1 AND deleted_at IS NULL
 			   AND id IN (SELECT value FROM json_each(?2))
 			 ORDER BY id`,
-		)
-		.bind(input.fromOrgId, packageIdsJson)
-		.all<{ id: string; name: string }>()
-	const patterns = (moved ?? []).map((row) => ({
-		row,
-		pattern: new RegExp(`kody:${escapeRegExp(row.name)}(?![\\w-])`, 'i'),
-	}))
-	const overlap = patterns.reduce(
-		(max, { row }) => Math.max(max, 'kody:'.length + row.name.length),
-		0,
-	)
-	const references = new Map<string, PackageTransferSourceReference>()
-	let cursor = input.cursor ?? ''
-	let scanned = 0
-	let done = patterns.length === 0
-	// The first page always runs, so every call makes progress.
-	let pages = 0
-	while (
-		!done &&
-		scanned < budget.maxArtifacts &&
-		(pages === 0 || nowMs() - startedAt < budget.budgetMs)
-	) {
-		pages += 1
-		const limit = Math.min(budget.pageSize, budget.maxArtifacts - scanned)
-		const { results } = await db
-			.prepare(
-				`SELECT a.id, a.kv_key, p.id AS importer_id, p.name AS importer_name
+					)
+					.bind(input.fromOrgId, packageIdsJson)
+					.all<{ id: string; name: string }>()
+				signal.throwIfAborted()
+				const patterns = (moved ?? []).map((row) => ({
+					row,
+					pattern: new RegExp(`kody:${escapeRegExp(row.name)}(?![\\w-])`, 'i'),
+				}))
+				const overlap = patterns.reduce(
+					(max, { row }) => Math.max(max, 'kody:'.length + row.name.length),
+					0,
+				)
+				done = patterns.length === 0
+				while (
+					!done &&
+					scanned < budget.maxArtifacts &&
+					(scanned === 0 || nowMs() - startedAt < budget.budgetMs)
+				) {
+					const limit = Math.min(budget.pageSize, budget.maxArtifacts - scanned)
+					const { results } = await db
+						.prepare(
+							`SELECT a.id, a.kv_key, p.id AS importer_id, p.name AS importer_name
 				 FROM published_bundle_artifacts a
 				 JOIN entity_sources s ON s.id = a.source_id AND s.user_id = a.user_id
 				 JOIN saved_packages p ON p.id = s.entity_id AND p.user_id = a.user_id
@@ -1079,47 +1093,83 @@ export async function scanPackageTransferSourceReferences(input: {
 				   AND a.id > ?3
 				 ORDER BY a.id
 				 LIMIT ?4`,
-			)
-			.bind(input.fromOrgId, packageIdsJson, cursor, limit)
-			.all<{
-				id: string
-				kv_key: string
-				importer_id: string
-				importer_name: string
-			}>()
-		const page = results ?? []
-		const hits = await mapWithConcurrency(
-			page,
-			budget.concurrency,
-			(artifact) =>
-				withDeadline(
-					{ label: 'bundle_artifacts.get', timeoutMs: outboundTimeoutMs.kv },
-					async () =>
-						matchSourceReferences(
-							await readPublishedPayloadStream(
-								input.env.BUNDLE_ARTIFACTS_KV,
-								artifact.kv_key,
-							),
-							patterns,
-							overlap,
-						),
-				),
+						)
+						.bind(input.fromOrgId, packageIdsJson, cursor, limit)
+						.all<{
+							id: string
+							kv_key: string
+							importer_id: string
+							importer_name: string
+						}>()
+					signal.throwIfAborted()
+					const page = results ?? []
+					for (
+						let offset = 0;
+						offset < page.length;
+						offset += budget.concurrency
+					) {
+						if (scanned > 0 && nowMs() - startedAt >= budget.budgetMs) return
+						const wave = page.slice(offset, offset + budget.concurrency)
+						const hits = new Map<number, Array<(typeof patterns)[number]>>()
+						let next = 0
+						let timedOut = false
+						await Promise.all(
+							wave.map(async (artifact, index) => {
+								const readLabel = 'bundle_artifacts.get'
+								const found = await withDeadline(
+									{
+										label: readLabel,
+										timeoutMs: outboundTimeoutMs.kv,
+									},
+									async (readSignal) =>
+										matchSourceReferences(
+											await readPublishedPayloadStream(
+												input.env.BUNDLE_ARTIFACTS_KV,
+												artifact.kv_key,
+											),
+											patterns,
+											overlap,
+											AbortSignal.any([signal, readSignal]),
+										),
+								).catch((error: unknown) => {
+									if (
+										!(error instanceof DeadlineExceededError) ||
+										error.label !== readLabel
+									)
+										throw error
+									timedOut = true
+									return null
+								})
+								if (!found) return
+								signal.throwIfAborted()
+								hits.set(index, found)
+								while (hits.has(next)) {
+									const finished = wave[next]!
+									for (const { row } of hits.get(next)!) {
+										const key = `${finished.importer_id}\u0000${row.id}`
+										if (references.has(key)) continue
+										references.set(key, {
+											importer_id: finished.importer_id,
+											importer: finished.importer_name,
+											package_id: row.id,
+											package: row.name,
+										})
+									}
+									cursor = finished.id
+									scanned += 1
+									next += 1
+								}
+							}),
+						)
+						if (timedOut) return
+					}
+					if (page.length < limit) done = true
+				}
+			},
 		)
-		page.forEach((artifact, index) => {
-			for (const { row } of hits[index] ?? []) {
-				const key = `${artifact.importer_id}\u0000${row.id}`
-				if (references.has(key)) continue
-				references.set(key, {
-					importer_id: artifact.importer_id,
-					importer: artifact.importer_name,
-					package_id: row.id,
-					package: row.name,
-				})
-			}
-		})
-		scanned += page.length
-		if (page.length > 0) cursor = page.at(-1)!.id
-		if (page.length < limit) done = true
+	} catch (error) {
+		if (!(error instanceof DeadlineExceededError) || error.label !== label)
+			throw error
 	}
 	const sorted = [...references.values()].toSorted(
 		(a, b) =>
@@ -1128,7 +1178,7 @@ export async function scanPackageTransferSourceReferences(input: {
 	)
 	return {
 		scanned,
-		next_cursor: done ? null : cursor,
+		next_cursor: done ? null : cursor || startSourceScanCursor,
 		references: sorted,
 		warnings: sorted.map((reference) => ({
 			code: 'old_org_source_reference',

@@ -178,7 +178,43 @@ test('profiles a seven-package dry run without exceeding two concurrent build ch
 			mode: 'dry-run' as const,
 		}
 		const result = await runPackageTransfer(input)
-		const repeated = await runPackageTransfer(input)
+		sqlite
+			.prepare(`INSERT INTO published_bundle_artifacts (
+			id, user_id, source_id, published_commit, artifact_kind, entry_point,
+			kv_key, dependencies_json, created_at, updated_at
+		) VALUES ('advisory-a', ?, 'src-beta', 'commit-1', 'module', 'a', 'advisory-a', '[]', ?, ?),
+		         ('advisory-b', ?, 'src-beta', 'commit-1', 'module', 'b', 'advisory-b', '[]', ?, ?)`)
+			.run(src, now, now, src, now, now)
+		const get = kv.get.bind(kv)
+		const reads = vi
+			.spyOn(kv, 'get')
+			.mockImplementation((key, ...options) =>
+				key === 'advisory-b' ? new Promise(() => {}) : get(key, ...options),
+			)
+		vi.useFakeTimers({ shouldAdvanceTime: true })
+		let partial
+		try {
+			const run = runPackageTransfer(input)
+			await vi.waitFor(() =>
+				expect(reads.mock.calls.some(([key]) => key === 'advisory-b')).toBe(
+					true,
+				),
+			)
+			await vi.advanceTimersByTimeAsync(30_000)
+			partial = await run
+		} finally {
+			vi.useRealTimers()
+			reads.mockRestore()
+		}
+		expect(partial.fingerprint).toBe(result.fingerprint)
+		expect(partial.sourceReferenceScan).toMatchObject({
+			scanned: 1,
+			next_cursor: 'advisory-a',
+		})
+		const repeated = await runPackageTransfer({
+			...input,
+			sourceReferenceCursor: partial.sourceReferenceScan!.next_cursor!,
+		})
 		expect(repeated.fingerprint).toBe(result.fingerprint)
 		expect(repeated.refusals).toEqual(result.refusals)
 		expect(result.applied).toBe(false)
