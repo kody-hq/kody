@@ -524,7 +524,7 @@ export async function stageRenamedTransferRelease(input: {
 						)
 							throw error
 						throw new TransferCheckpointRefused(
-							`Transfer refused: ${error instanceof SyntaxError ? 'The pinned staged credential snapshot is invalid. Republish the dependency and try again.' : error.message} No fingerprint was issued.`,
+							`Transfer refused: ${getErrorMessage(error)} No fingerprint was issued.`,
 						)
 					})
 				: undefined
