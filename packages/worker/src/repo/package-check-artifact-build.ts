@@ -54,6 +54,7 @@ export async function runPackageCheckArtifactBuild(input: {
 	saveStagedBundles?: true
 	signal?: AbortSignal
 	serialChunks?: boolean
+	targetWindow?: { offset: number; limit: number }
 	onStagedBundle?: (
 		target: PublishedPackageArtifactBuildTarget,
 		bundle: { key: string; sha256: string },
@@ -76,7 +77,13 @@ export async function runPackageCheckArtifactBuild(input: {
 			? { expectedPackageScope: input.expectedPackageScope }
 			: {}),
 	})
-	const allTargets = collectPublishedPackageArtifactTargets(manifest)
+	const targets = collectPublishedPackageArtifactTargets(manifest)
+	const allTargets = input.targetWindow
+		? targets.slice(
+				input.targetWindow.offset,
+				input.targetWindow.offset + input.targetWindow.limit,
+			)
+		: targets
 	if (allTargets.length === 0) {
 		return {
 			kind: 'bundle',

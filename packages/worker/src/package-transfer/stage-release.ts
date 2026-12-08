@@ -43,6 +43,13 @@ import { StagedTransferCredentialNeedsUnavailable } from './staged-credential-ne
 
 const transferSnapshotMaxBytes = 8 * 1024 * 1024
 const transferMaxArtifactTargets = 128
+const backgroundTransferMaxArtifactTargets = 512
+const backgroundTransferWaveTargets = 8
+
+export type TransferStageCheckpoint = <T>(
+	name: string,
+	work: () => Promise<T>,
+) => Promise<T>
 
 export type TransferStage = {
 	packageId: string
@@ -278,6 +285,8 @@ export async function stageRenamedTransferRelease(input: {
 	signal?: AbortSignal
 	timings?: PackageTransferTimings
 	serialBuildChunks?: boolean
+	checkpoint?: TransferStageCheckpoint
+	dryRunJobId?: string
 }): Promise<{ stage: TransferStage } | TransferStageFailure> {
 	const { env } = input
 	let failure: TransferStagingFailure = 'published_source_read_failed'
@@ -294,6 +303,7 @@ export async function stageRenamedTransferRelease(input: {
 		) {
 			return { failure: 'no_published_source' }
 		}
+		const publishedCommit = source.published_commit
 		if (
 			input.subscriberCommit !== undefined &&
 			(source.published_commit !== input.subscriberCommit ||
@@ -333,13 +343,16 @@ export async function stageRenamedTransferRelease(input: {
 			subscriptions: input.subscriptions,
 			requiredEmittedTopics: input.requiredEmittedTopics,
 		})
-		if (
-			collectPublishedPackageArtifactTargets(rewritten.manifest).length >
-			transferMaxArtifactTargets
-		)
+		const targetCount = collectPublishedPackageArtifactTargets(
+			rewritten.manifest,
+		).length
+		const targetBudget = input.checkpoint
+			? backgroundTransferMaxArtifactTargets
+			: transferMaxArtifactTargets
+		if (targetCount > targetBudget)
 			return {
 				failure: 'renamed_build_failed',
-				message: `The release for ${input.targetName} exceeds the transfer budget of ${transferMaxArtifactTargets} build targets.`,
+				message: `The release for ${input.targetName} exceeds the transfer budget of ${targetBudget} build targets.`,
 			}
 		const { files, manifestContent } = packageSourceFiles({
 			source,
@@ -351,32 +364,73 @@ export async function stageRenamedTransferRelease(input: {
 		input.signal?.throwIfAborted()
 		if (!runner)
 			return renamedBuildFailure('The artifact build runner is unavailable.')
-		const expiresAt =
-			Date.now() + isolatedArtifactRebuildStagingTtlSeconds * 1_000
-		const stagingKey = await runner.stage({
-			userId: input.to.id,
-			sourceFiles: files,
-		})
+		const prefix = input.checkpoint
+			? await sha256Hex(
+					JSON.stringify([
+						input.packageId,
+						await fingerprintTransferRelease(
+							publishedCommit,
+							rewritten.files,
+							[],
+						),
+					]),
+				)
+			: input.packageId
+		const checkpoint: TransferStageCheckpoint =
+			input.checkpoint ?? ((_name, work) => work())
+		const { stagingKey, expiresAt } = await checkpoint(
+			`${prefix}-tree`,
+			async () => ({
+				expiresAt:
+					Date.now() + isolatedArtifactRebuildStagingTtlSeconds * 1_000,
+				stagingKey: await runner.stage({
+					userId: input.to.id,
+					sourceFiles: files,
+				}),
+			}),
+		)
 		const bundles: TransferStage['bundles'] = []
 		const finishBuild = input.timings?.start('builds', input.packageId)
 		try {
 			input.signal?.throwIfAborted()
-			const result = await runPackageCheckArtifactBuild({
-				runner,
-				stagingKey,
-				manifestContent,
-				userId: input.to.id,
-				baseUrl: input.baseUrl,
-				expectedPackageScope: input.to.slug,
-				rootPackageId: input.packageId,
-				saveStagedBundles: true,
-				signal: input.signal,
-				serialChunks: input.serialBuildChunks,
-				onStagedBundle: (target, bundle) => {
-					bundles.push({ target, ...bundle })
-				},
-			})
-			if (!result.ok) return renamedBuildFailure(result.message)
+			const limit = input.checkpoint
+				? backgroundTransferWaveTargets
+				: Math.max(1, targetCount)
+			for (let offset = 0; offset < Math.max(1, targetCount); offset += limit) {
+				input.signal?.throwIfAborted()
+				const wave = await checkpoint(
+					`${prefix}-targets-${offset}`,
+					async () => {
+						const completed: TransferStage['bundles'] = []
+						const result = await runPackageCheckArtifactBuild({
+							runner,
+							stagingKey,
+							manifestContent,
+							userId: input.to.id,
+							baseUrl: input.baseUrl,
+							expectedPackageScope: input.to.slug,
+							rootPackageId: input.packageId,
+							saveStagedBundles: true,
+							signal: input.signal,
+							serialChunks: input.serialBuildChunks,
+							...(input.checkpoint ? { targetWindow: { offset, limit } } : {}),
+							onStagedBundle: (target, bundle) =>
+								completed.push({ target, ...bundle }),
+						})
+						return { result, completed }
+					},
+				)
+				if (!wave.result.ok) return renamedBuildFailure(wave.result.message)
+				if (
+					input.checkpoint &&
+					wave.completed.length !== Math.min(limit, targetCount - offset)
+				) {
+					return renamedBuildFailure(
+						'The wave did not stage every artifact target.',
+					)
+				}
+				bundles.push(...wave.completed)
+			}
 		} catch (error) {
 			input.signal?.throwIfAborted()
 			reportHandledError(
@@ -386,89 +440,95 @@ export async function stageRenamedTransferRelease(input: {
 			return renamedBuildFailure(error)
 		} finally {
 			finishBuild?.()
-			await runner.discard(stagingKey)
+			if (!input.checkpoint) await runner.discard(stagingKey)
 		}
-		input.signal?.throwIfAborted()
-		const contentHash = await fingerprintTransferRelease(
-			source.published_commit,
-			rewritten.files,
-			bundles,
-		)
-		const stageId = await sha256Hex(
-			JSON.stringify([contentHash, input.packageId, crypto.randomUUID()]),
-		)
-		const filesKey = `package-transfer:files:${stageId}`
-		input.signal?.throwIfAborted()
-		await putStagedJson({
-			kv: env.BUNDLE_ARTIFACTS_KV,
-			key: filesKey,
-			value: rewritten.files,
-			expirationTtl: isolatedArtifactRebuildStagingTtlSeconds,
-		})
-		input.signal?.throwIfAborted()
-		failure = 'staged_git_ref_unavailable'
-		const git = await stagePackageTransferCommit({
-			env,
-			repoId: source.repo_id,
-			publishedCommit: source.published_commit,
-			contentHash: stageId,
-			files: rewritten.files,
-			editPaths: rewritten.edits,
-			signal: input.signal,
-			async beforePush(git) {
-				input.signal?.throwIfAborted()
-				try {
-					await storePublishedCredentialNeeds({
-						env,
-						source: { ...source, user_id: input.to.id },
-						publishedCommit: git.commit,
-						files: rewritten.files,
-						stagedTransfer: true,
-					})
-				} catch (error) {
-					if (error instanceof UnresolvedStagedCredentialDependencyError)
-						throw error
-					throw new StagedTransferCredentialNeedsUnavailable(
-						source.id,
-						git.commit,
-						error,
-					)
-				}
-				input.signal?.throwIfAborted()
-				await env.APP_DB.prepare(
-					`INSERT INTO package_transfer_staged_releases
+		return await checkpoint(`${prefix}-release`, async () => {
+			input.signal?.throwIfAborted()
+			const contentHash = await fingerprintTransferRelease(
+				publishedCommit,
+				rewritten.files,
+				bundles,
+			)
+			const stageId = await sha256Hex(
+				JSON.stringify([
+					contentHash,
+					input.packageId,
+					input.dryRunJobId ?? crypto.randomUUID(),
+				]),
+			)
+			const filesKey = `package-transfer:files:${stageId}`
+			input.signal?.throwIfAborted()
+			await putStagedJson({
+				kv: env.BUNDLE_ARTIFACTS_KV,
+				key: filesKey,
+				value: rewritten.files,
+				expirationTtl: isolatedArtifactRebuildStagingTtlSeconds,
+			})
+			input.signal?.throwIfAborted()
+			failure = 'staged_git_ref_unavailable'
+			const git = await stagePackageTransferCommit({
+				env,
+				repoId: source.repo_id,
+				publishedCommit,
+				contentHash: stageId,
+				files: rewritten.files,
+				editPaths: rewritten.edits,
+				signal: input.signal,
+				async beforePush(git) {
+					input.signal?.throwIfAborted()
+					try {
+						await storePublishedCredentialNeeds({
+							env,
+							source: { ...source, user_id: input.to.id },
+							publishedCommit: git.commit,
+							files: rewritten.files,
+							stagedTransfer: true,
+						})
+					} catch (error) {
+						if (error instanceof UnresolvedStagedCredentialDependencyError)
+							throw error
+						throw new StagedTransferCredentialNeedsUnavailable(
+							source.id,
+							git.commit,
+							error,
+						)
+					}
+					input.signal?.throwIfAborted()
+					await env.APP_DB.prepare(
+						`INSERT OR IGNORE INTO package_transfer_staged_releases
 					(repo_id, ref, source_id, branch, old_commit, staged_commit, expires_at)
 					VALUES (?, ?, ?, ?, ?, ?, ?)`,
-				)
-					.bind(
-						source.repo_id,
-						git.ref,
-						source.id,
-						git.branch,
-						source.published_commit,
-						git.commit,
-						expiresAt,
 					)
-					.run()
-			},
+						.bind(
+							source.repo_id,
+							git.ref,
+							source.id,
+							git.branch,
+							publishedCommit,
+							git.commit,
+							expiresAt,
+						)
+						.run()
+				},
+			})
+			return {
+				stage: {
+					packageId: input.packageId,
+					sourceId: source.id,
+					repoId: source.repo_id,
+					expectedHead: publishedCommit,
+					...(input.subscriberCommit !== undefined && {
+						requireServingHead: true,
+					}),
+					...git,
+					contentHash,
+					refHash: stageId,
+					filesKey,
+					expiresAt,
+					bundles,
+				},
+			}
 		})
-		return {
-			stage: {
-				packageId: input.packageId,
-				sourceId: source.id,
-				repoId: source.repo_id,
-				expectedHead: source.published_commit,
-				...(input.subscriberCommit !== undefined && {
-					requireServingHead: true,
-				}),
-				...git,
-				contentHash,
-				refHash: stageId,
-				filesKey,
-				expiresAt,
-				bundles,
-			},
-		}
 	} catch (error) {
 		input.signal?.throwIfAborted()
 		if (error instanceof UnverifiedTransferEventDispatch)

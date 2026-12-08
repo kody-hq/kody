@@ -22,6 +22,8 @@ import {
 import { runPackageTransfer } from './run.ts'
 import { reconcileTransferReleases } from './reconcile-releases.ts'
 import type { SubscriptionRepoint } from './subscription-repoints.ts'
+import { McpCallerError } from '#mcp/caller-error.ts'
+import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 
 /** Ids only: the workflow never holds a credential value. */
 export type OrgTransferApplyPayload = {
@@ -33,7 +35,66 @@ export type OrgTransferApplyPayload = {
 	credentialIds: Array<string>
 	subscriptionRepoints?: ReadonlyArray<SubscriptionRepoint>
 	expectedFingerprint: string
+	dryRunJobId?: string
 	wholeOrg?: { skipOrphans: boolean }
+}
+
+export type PackageTransferDryRunPayload = Omit<
+	OrgTransferApplyPayload,
+	'credentialIds' | 'expectedFingerprint' | 'wholeOrg' | 'dryRunJobId'
+> & {
+	dryRun: true
+	sourceReferenceCursor?: string
+}
+
+export async function packageTransferDryRunIdPrefix(actorId: string) {
+	return `package-dry-run-${(await sha256Hex(actorId)).slice(0, 32)}-`
+}
+
+export async function runPackageTransferDryRunJob(input: {
+	env: Env
+	instanceId: string
+	payload: PackageTransferDryRunPayload
+	step: Pick<WorkflowStep, 'do'>
+	startedAt: number
+}) {
+	const { env, instanceId, payload, step } = input
+	const denied = await step.do('authorize dry run', () =>
+		actorDenied(env, payload),
+	)
+	if (denied)
+		return { outcome: 'refused' as const, reason: denied.message, plan: null }
+	try {
+		const plan = await runPackageTransfer({
+			...payload,
+			env,
+			transferId: instanceId,
+			dryRunJobId: instanceId,
+			mode: 'dry-run',
+			background: {
+				deadline: input.startedAt + 10 * 60_000,
+				checkpoint: async (name, work) => {
+					const result = await step.do(
+						name,
+						{ timeout: '2 minutes', retries: { limit: 2, delay: '3 seconds' } },
+						async () => JSON.stringify(await work()),
+					)
+					return JSON.parse(result)
+				},
+			},
+		})
+		return {
+			outcome:
+				plan.refusals.length === 0
+					? ('complete' as const)
+					: ('refused' as const),
+			reason: null,
+			plan,
+		}
+	} catch (error) {
+		if (!(error instanceof McpCallerError)) throw error
+		return { outcome: 'refused' as const, reason: error.message, plan: null }
+	}
 }
 
 export type OrgTransferApplyOutput = {
@@ -81,7 +142,9 @@ const completionUnavailable: OrgTransferFinding = {
 export function orgTransferWorkflows(env: Env) {
 	const binding = (
 		env as Env & {
-			ORG_TRANSFER_WORKFLOWS?: Workflow<OrgTransferApplyPayload>
+			ORG_TRANSFER_WORKFLOWS?: Workflow<
+				OrgTransferApplyPayload | PackageTransferDryRunPayload
+			>
 		}
 	).ORG_TRANSFER_WORKFLOWS
 	if (!binding) {
@@ -156,6 +219,7 @@ export async function runOrgTransferApply(input: {
 			subscriptionRepoints: payload.subscriptionRepoints,
 			mode: 'dry-run',
 			expectedFingerprint: payload.expectedFingerprint,
+			dryRunJobId: payload.dryRunJobId,
 			skipScans: true,
 		})
 		return {
@@ -225,6 +289,7 @@ export async function runOrgTransferApply(input: {
 			subscriptionRepoints: payload.subscriptionRepoints,
 			mode: 'apply',
 			expectedFingerprint: payload.expectedFingerprint,
+			dryRunJobId: payload.dryRunJobId,
 			transferId: input.instanceId,
 			applyGate: async () => {
 				// Under both write leases: the actor may have lost admin or
@@ -371,9 +436,9 @@ async function committedTransfer(env: Env, instanceId: string) {
 
 async function actorDenied(
 	env: Env,
-	payload: OrgTransferApplyPayload,
+	payload: OrgTransferApplyPayload | PackageTransferDryRunPayload,
 ): Promise<OrgTransferFinding | null> {
-	if (payload.wholeOrg) {
+	if ('wholeOrg' in payload && payload.wholeOrg) {
 		return (await isActiveSiteAdmin(env.APP_DB, payload.actor.userId))
 			? null
 			: {
@@ -407,12 +472,23 @@ async function actorDenied(
 
 class OrgTransferApplyWorkflowBase extends WorkflowEntrypoint<
 	Env,
-	OrgTransferApplyPayload
+	OrgTransferApplyPayload | PackageTransferDryRunPayload
 > {
 	override async run(
-		event: WorkflowEvent<OrgTransferApplyPayload>,
+		event: WorkflowEvent<
+			OrgTransferApplyPayload | PackageTransferDryRunPayload
+		>,
 		step: WorkflowStep,
 	) {
+		if ('dryRun' in event.payload) {
+			return await runPackageTransferDryRunJob({
+				env: this.env,
+				instanceId: event.instanceId,
+				payload: event.payload,
+				step,
+				startedAt: event.timestamp.getTime(),
+			})
+		}
 		return await runOrgTransferApply({
 			env: this.env,
 			instanceId: event.instanceId,

@@ -242,6 +242,58 @@ test('profiles a seven-package dry run without exceeding two concurrent build ch
 		)
 		expect(result.timings?.every(({ completed }) => completed)).toBe(true)
 		expect(peak).toBe(2)
+		const factory = selections[2]!
+		const checkpoints = new Map<string, unknown>()
+		const checkpoint = async <T>(name: string, work: () => Promise<T>) => {
+			if (checkpoints.has(name)) return checkpoints.get(name) as T
+			const result = await work()
+			checkpoints.set(name, result)
+			return result
+		}
+		const stageInput = {
+			env,
+			baseUrl: input.baseUrl,
+			packageId: factory.id,
+			sourceId: `src-${factory.name}`,
+			from: { id: src, slug: 'bradhave' },
+			to: { id: dst, slug: 'target' },
+			targetName: `@target/${factory.name}`,
+			renames: new Map(),
+		}
+		const beforeBackground = buildCheck.mock.calls.length
+		const background = await stageRenamedTransferRelease({
+			...stageInput,
+			checkpoint,
+		})
+		expect(background).toHaveProperty('stage')
+		if (!('stage' in background)) throw new Error('Expected a staged release')
+		expect(background.stage.bundles.length).toBeGreaterThan(128)
+		expect(buildCheck.mock.calls.length).toBeGreaterThan(beforeBackground)
+		const waves = [...checkpoints.values()].filter(
+			(value) => value && typeof value === 'object' && 'completed' in value,
+		) as Array<{ completed: Array<unknown> }>
+		expect(waves.length).toBeGreaterThan(1)
+		expect(
+			waves.every(
+				({ completed }) => completed.length > 0 && completed.length <= 8,
+			),
+		).toBe(true)
+		const afterBackground = buildCheck.mock.calls.length
+		const releaseCheckpoint = [...checkpoints.keys()].find((name) =>
+			name.endsWith('-release'),
+		)!
+		checkpoints.delete(releaseCheckpoint)
+		const resumed = await stageRenamedTransferRelease({
+			...stageInput,
+			checkpoint,
+		})
+		expect(resumed).toMatchObject({
+			stage: {
+				contentHash: background.stage.contentHash,
+				bundles: background.stage.bundles,
+			},
+		})
+		expect(buildCheck).toHaveBeenCalledTimes(afterBackground)
 		if (process.env['KODY_PROFILE_TRANSFER'])
 			process.stdout.write(
 				`transfer fixture timings ${JSON.stringify(result.timings?.map(({ phase, elapsed_ms }) => [phase, elapsed_ms]))}\n`,
