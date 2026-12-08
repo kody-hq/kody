@@ -249,6 +249,36 @@ events.dispatch({ topic: '@before/demo.updated', payload: { ${payload} } })`,
 	)
 })
 
+test('dispatch verification permits erased references but not runtime aliases', async () => {
+	const check = (alias: string) =>
+		collectEventDispatchEdits(
+			`import { events } from 'kody:runtime'
+type Dispatch = typeof events.dispatch
+const dispatch = events.dispatch({ topic: '@before/demo.updated' }) as Dispatch
+${alias}`,
+			'emit.ts',
+			new Map([['@before/demo.updated', '@after/demo.updated']]),
+			new Set(),
+		)
+	await expect(check('')).resolves.toEqual([
+		expect.objectContaining({ topic: '@after/demo.updated' }),
+	])
+	await expect(check('const alias = events as typeof events')).rejects.toThrow(
+		'Could not verify dispatch',
+	)
+})
+
+test('dispatch verification refuses oversized source and dense syntax', async () => {
+	const check = (source: string) =>
+		collectEventDispatchEdits(source, 'emit.ts', new Map(), new Set())
+	await expect(check('!'.repeat(128 * 1024 + 1))).rejects.toThrow(
+		'128 Ki code unit scan limit',
+	)
+	await expect(check('0;'.repeat(10_001))).rejects.toThrow(
+		'20,000 syntax node scan limit',
+	)
+})
+
 test('repoints a subscription in a rebuilt manifest without changing its handler', async () => {
 	const subscription = {
 		handler: './receive.ts',
@@ -774,6 +804,58 @@ test('a thrown builder error is sanitized before logging', async () => {
 	} finally {
 		log.mockRestore()
 	}
+})
+
+test('staging refuses to repoint a subscriber from a held release with a different handler', async () => {
+	const { sqlite, db } = await seed()
+	const { kv } = createMemoryKvNamespace()
+	const env = { APP_DB: db, BUNDLE_ARTIFACTS_KV: kv } as Env
+	const sourceId = 'src-alpha'
+	const fromTopic = '@outside/demo.updated'
+	for (const [commit, handler] of [
+		['commit-1', './receive.ts'],
+		['held', './other.ts'],
+	] as const) {
+		sqlite
+			.prepare(`UPDATE entity_sources SET manifest_path = 'package.json',
+				published_commit = ?, serving_commit = 'commit-1', held_commit = ? WHERE id = ?`)
+			.run(commit, commit === 'held' ? commit : null, sourceId)
+		await writePublishedSourceSnapshot({
+			env,
+			source: (await getEntitySourceById(db, sourceId))!,
+			files: {
+				'package.json': JSON.stringify({
+					name: '@bradhave/alpha',
+					version: '1.0.0',
+					kody: {
+						id: 'alpha',
+						description: 'Fixture package',
+						subscriptions: { [fromTopic]: { handler } },
+					},
+				}),
+				[handler.slice(2)]: 'export default function receive() {}',
+			},
+		})
+	}
+	await expect(
+		stageRenamedTransferRelease({
+			env,
+			baseUrl: 'https://example.test',
+			packageId: pkgA,
+			sourceId,
+			from: { id: src, slug: 'bradhave' },
+			to: { id: dst, slug: 'haveman' },
+			targetName: '@haveman/alpha',
+			renames: new Map(),
+			subscriptions: new Map([[fromTopic, '@haveman/demo.updated']]),
+			subscriberCommit: 'commit-1',
+		}),
+	).resolves.toEqual({
+		failure: 'renamed_source_invalid',
+		message:
+			'The published revision for @haveman/alpha does not match the reviewed serving revision. Resolve any pending publish, then run a fresh dry run.',
+	})
+	expect(git.stage).not.toHaveBeenCalled()
 })
 
 test('staging refuses a co-transfer import in a file with no bundle target', async () => {

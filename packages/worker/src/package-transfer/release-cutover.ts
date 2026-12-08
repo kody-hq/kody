@@ -57,6 +57,9 @@ export async function prepareTransferReleaseCutover(input: {
 			source.repo_id !== stage.repoId ||
 			source.user_id !== from ||
 			source.published_commit !== stage.expectedHead ||
+			(stage.requireServingHead &&
+				(source.serving_commit ?? source.published_commit) !==
+					stage.expectedHead) ||
 			(await fingerprintTransferRelease(
 				stage.expectedHead,
 				files,
@@ -85,9 +88,16 @@ export async function prepareTransferReleaseCutover(input: {
 			db
 				.prepare(`SELECT CASE WHEN NOT EXISTS (
 				SELECT 1 FROM entity_sources WHERE id = ? AND user_id = ? AND published_commit = ?
+				AND (? = 0 OR COALESCE(serving_commit, published_commit) = ?)
 				AND deleted_at IS NULL
 			) THEN json('staged transfer source changed') END`)
-				.bind(stage.sourceId, to, stage.expectedHead),
+				.bind(
+					stage.sourceId,
+					to,
+					stage.expectedHead,
+					stage.requireServingHead ? 1 : 0,
+					stage.expectedHead,
+				),
 			db
 				.prepare(`UPDATE entity_sources SET published_commit = ?, serving_commit = ?,
 				held_commit = NULL, updated_at = ? WHERE id = ? AND user_id = ?

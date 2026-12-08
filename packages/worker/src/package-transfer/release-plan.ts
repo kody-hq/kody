@@ -16,6 +16,7 @@ import { reviewStagedTransferCapabilities } from './review-staged-capabilities.t
 import {
 	checkUnstagedTransferDependencies,
 	stageRenamedTransferRelease,
+	subscriberRevisionRefusal,
 	type TransferStage,
 	type TransferStageFailure,
 } from './stage-release.ts'
@@ -84,11 +85,13 @@ export async function reviewTransferReleases(input: {
 		async (row) => {
 			const id = String(row['id'])
 			const sourceId = String(row['source_id'])
-			const subscriptions = new Map(
-				(input.subscriptionRepoints ?? [])
-					.filter((row) => row.packageId === id)
-					.map((row) => [row.fromTopic, row.toTopic]),
+			const repoints = (input.subscriptionRepoints ?? []).filter(
+				(row) => row.packageId === id,
 			)
+			const subscriptions = new Map(
+				repoints.map((row) => [row.fromTopic, row.toTopic]),
+			)
+			const subscriberCommit = repoints[0]?.subscriberCommit
 			const requiredEmittedTopics = (input.subscriptionRepoints ?? [])
 				.filter((row) => row.movingEmitter && row.emitterPackageId === id)
 				.map((row) => row.toTopic)
@@ -112,12 +115,20 @@ export async function reviewTransferReleases(input: {
 								baseUrl: input.baseUrl,
 								packageId: id,
 								subscriptions,
+								subscriberCommit,
 								requiredEmittedTopics,
 							})
 						: { failure: 'no_published_source' }))
 			let reviewedCapabilities: Awaited<
 				ReturnType<typeof reviewStagedTransferCapabilities>
 			> | null = null
+			if (
+				'stage' in release &&
+				subscriberCommit !== undefined &&
+				(!release.stage.requireServingHead ||
+					release.stage.expectedHead !== subscriberCommit)
+			)
+				release = subscriberRevisionRefusal(dependencyContext.targetName)
 			if ('stage' in release) {
 				try {
 					if (release.stage.expiresAt <= Date.now())

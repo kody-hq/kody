@@ -3,11 +3,14 @@ import { normalizePackageSubscriptionTopic } from '#worker/package-runtime/subsc
 
 type TopicEdit = { start: number; end: number; topic: string }
 
+const maxDispatchSourceLength = 128 * 1024
+const maxDispatchAstNodes = 20_000
+
 export class UnverifiedTransferEventDispatch extends Error {
-	constructor() {
-		super(
-			'Could not verify dispatch of the required destination topics. Use direct events.dispatch calls with literal topics in the published emitter release.',
-		)
+	constructor(
+		message = 'Could not verify dispatch of the required destination topics. Use direct events.dispatch calls with literal topics in the published emitter release.',
+	) {
+		super(message)
 	}
 }
 
@@ -41,6 +44,10 @@ export async function collectEventDispatchEdits(
 	topics: ReadonlyMap<string, string>,
 	verified: Set<string>,
 ): Promise<Array<TopicEdit>> {
+	if (source.length > maxDispatchSourceLength)
+		throw new UnverifiedTransferEventDispatch(
+			'Could not verify dispatch: an emitter source file exceeds the 128 Ki code unit scan limit.',
+		)
 	let root: unknown
 	try {
 		root = await parseModuleSource(source, { filePath })
@@ -48,17 +55,29 @@ export async function collectEventDispatchEdits(
 		throw new UnverifiedTransferEventDispatch()
 	}
 	const nodes: Array<ModuleAstNode> = []
-	const pending = [root]
+	const pending = [{ value: root, erased: false }]
+	let visited = 0
 	while (pending.length) {
-		const value = pending.pop()
+		const { value, erased } = pending.pop()!
 		if (Array.isArray(value)) {
-			for (const item of value) pending.push(item)
+			for (const item of value) pending.push({ value: item, erased })
 			continue
 		}
 		const node = ast(value)
 		if (!node) continue
-		nodes.push(node)
-		for (const child of Object.values(node)) pending.push(child)
+		if (++visited > maxDispatchAstNodes)
+			throw new UnverifiedTransferEventDispatch(
+				'Could not verify dispatch: an emitter source file exceeds the 20,000 syntax node scan limit.',
+			)
+		const typeOnly =
+			erased ||
+			(node.type.startsWith('TSType') && node.type !== 'TSTypeAssertion') ||
+			node.type === 'TSInterfaceDeclaration' ||
+			node.type === 'TSInterfaceBody' ||
+			node.type === 'TSExpressionWithTypeArguments'
+		if (!typeOnly) nodes.push(node)
+		for (const child of Object.values(node))
+			pending.push({ value: child, erased: typeOnly })
 	}
 	const bindings = new Set<string>()
 	const verifiedUses = new Set<ModuleAstNode>()

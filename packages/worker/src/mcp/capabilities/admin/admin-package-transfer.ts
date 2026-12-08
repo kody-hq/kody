@@ -162,6 +162,7 @@ export const packageTransferDetailsSchema = z.object({
 	subscription_repoints: z
 		.array(
 			subscriptionRepointSchema.extend({
+				subscriberCommit: z.string(),
 				emitterCommit: z.string(),
 				movingEmitter: z.boolean(),
 			}),

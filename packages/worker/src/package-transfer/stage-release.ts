@@ -22,7 +22,10 @@ import {
 	readPublishedSourceSnapshot,
 	type BundleArtifactKind,
 } from '#worker/package-runtime/published-runtime-artifacts.ts'
-import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
+import {
+	getEntitySourceById,
+	readEntitySourceById,
+} from '#worker/repo/entity-sources.ts'
 import { putStagedJson } from '#worker/repo/chunked-kv-staging.ts'
 import {
 	createIsolatedArtifactRebuildRunner,
@@ -45,6 +48,7 @@ export type TransferStage = {
 	sourceId: string
 	repoId: string
 	expectedHead: string
+	requireServingHead?: boolean
 	commit: string
 	ref: string
 	branch: string
@@ -65,6 +69,15 @@ export type TransferStageFailure = {
 	build_diagnostic?: {
 		code: 'target_dependency_unavailable' | 'artifact_build_error'
 		message: string
+	}
+}
+
+export function subscriberRevisionRefusal(
+	targetName: string,
+): TransferStageFailure {
+	return {
+		failure: 'renamed_source_invalid',
+		message: `The published revision for ${targetName} does not match the reviewed serving revision. Resolve any pending publish, then run a fresh dry run.`,
 	}
 }
 
@@ -259,12 +272,17 @@ export async function stageRenamedTransferRelease(input: {
 	targetName: string
 	renames: ReadonlyMap<string, string>
 	subscriptions?: ReadonlyMap<string, string>
+	subscriberCommit?: string
 	requiredEmittedTopics?: ReadonlyArray<string>
 }): Promise<{ stage: TransferStage } | TransferStageFailure> {
 	const { env } = input
 	let failure: TransferStagingFailure = 'published_source_read_failed'
 	try {
-		const source = await getEntitySourceById(env.APP_DB, input.sourceId)
+		const readSource =
+			input.subscriberCommit === undefined
+				? getEntitySourceById
+				: readEntitySourceById
+		const source = await readSource(env.APP_DB, input.sourceId)
 		if (
 			!source ||
 			source.user_id !== input.from.id ||
@@ -272,6 +290,13 @@ export async function stageRenamedTransferRelease(input: {
 		) {
 			return { failure: 'no_published_source' }
 		}
+		if (
+			input.subscriberCommit !== undefined &&
+			(source.published_commit !== input.subscriberCommit ||
+				(source.serving_commit ?? source.published_commit) !==
+					input.subscriberCommit)
+		)
+			return subscriberRevisionRefusal(input.targetName)
 		const snapshot = await readPublishedSourceSnapshot({
 			env,
 			sourceId: source.id,
@@ -415,6 +440,9 @@ export async function stageRenamedTransferRelease(input: {
 				sourceId: source.id,
 				repoId: source.repo_id,
 				expectedHead: source.published_commit,
+				...(input.subscriberCommit !== undefined && {
+					requireServingHead: true,
+				}),
 				...git,
 				contentHash,
 				refHash: stageId,

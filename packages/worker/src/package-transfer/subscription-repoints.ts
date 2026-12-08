@@ -79,7 +79,8 @@ export async function reviewSubscriptionRepoints(input: {
 			.map((row) => JSON.stringify([row['package_id'], row['trigger_name']])),
 	)
 	for (const row of repoints) {
-		const subscriber = manifests.get(row.packageId)?.manifest.kody.subscriptions
+		const subscriber = manifests.get(row.packageId)
+		const subscriptions = subscriber?.manifest.kody.subscriptions
 		const emitter = manifests.get(row.emitterPackageId)
 		const movingEmitter = moved.has(row.emitterPackageId)
 		const publishesTopic =
@@ -96,10 +97,11 @@ export async function reviewSubscriptionRepoints(input: {
 		const reason = isInboundEmailApprovalTopic(row.fromTopic)
 			? 'Inbound-email subscriptions cannot be repointed because their sender rules do not apply to package events.'
 			: !moved.has(row.packageId) ||
-				  !subscriber ||
-				  !Object.hasOwn(subscriber, row.fromTopic)
+				  !subscriber?.source.published_commit ||
+				  !subscriptions ||
+				  !Object.hasOwn(subscriptions, row.fromTopic)
 				? 'The subscription is not declared by a moving package.'
-				: Object.hasOwn(subscriber, row.toTopic) ||
+				: Object.hasOwn(subscriptions, row.toTopic) ||
 					  existingTopics.has(JSON.stringify([row.packageId, row.toTopic])) ||
 					  related.filter(
 							(candidate) =>
@@ -112,7 +114,7 @@ export async function reviewSubscriptionRepoints(input: {
 						  !emitter.source.published_commit
 						? 'The destination topic must be published by the named destination package or a package moving in this batch.'
 						: null
-		if (reason || !emitter) {
+		if (reason || !emitter || !subscriber) {
 			blockers.push({
 				code: 'event_edge_broken' as const,
 				message: reason ?? 'The destination emitter could not be read.',
@@ -122,6 +124,7 @@ export async function reviewSubscriptionRepoints(input: {
 		} else {
 			verified.push({
 				...row,
+				subscriberCommit: subscriber.source.published_commit!,
 				emitterCommit: emitter.source.published_commit!,
 				movingEmitter,
 			})
