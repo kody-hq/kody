@@ -864,8 +864,9 @@ export async function listOffEnablementsForEnabler(input: {
 
 /**
  * Turn an off enablement back on as it was (same id, enabler, scopes, and
- * sender). Changes no row unless it is off. Throws the one-live unique error
- * when another live row holds the webhook URL or email sender.
+ * sender). Changes no row unless it is off and its package still belongs to
+ * the same org. Throws the one-live unique error when another live row holds
+ * the webhook URL or email sender.
  */
 export function buildReenableEnablementStatement(input: {
 	db: D1Database
@@ -881,7 +882,11 @@ export function buildReenableEnablementStatement(input: {
 			     paused_reason = NULL, paused_permission = NULL,
 			     paused_resource_type = NULL, paused_resource_id = NULL,
 			     paused_credential_id = NULL, paused_at = NULL
-			 WHERE id = ? AND org_id = ? AND state = 'off'`,
+			 WHERE id = ? AND org_id = ? AND state = 'off'
+			   AND EXISTS (
+				SELECT 1 FROM saved_packages p
+				WHERE p.id = enablements.package_id AND p.user_id = enablements.org_id${andLiveDeletedAtSql('p')}
+			   )`,
 		)
 		.bind(now, now, input.id, input.orgId)
 }

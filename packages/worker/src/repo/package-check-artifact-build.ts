@@ -15,6 +15,7 @@ import {
 	runChunkSplittingOnIsolateLimit,
 	runIsolatedArtifactRebuildWaves,
 	type IsolatedArtifactRebuildRunner,
+	type IsolatedArtifactRebuildTargetResult,
 } from './isolated-artifact-rebuild.ts'
 
 type RepoCheckResult = RepoCheckRunResult['results'][number]
@@ -54,10 +55,10 @@ export async function runPackageCheckArtifactBuild(input: {
 	saveStagedBundles?: true
 	signal?: AbortSignal
 	serialChunks?: boolean
-	targetWindow?: { offset: number; limit: number }
+	targets?: Array<PublishedPackageArtifactBuildTarget>
 	onStagedBundle?: (
 		target: PublishedPackageArtifactBuildTarget,
-		bundle: { key: string; sha256: string },
+		bundle: NonNullable<IsolatedArtifactRebuildTargetResult['stagedBundle']>,
 	) => void
 	/**
 	 * Targets the publish rebuild would copy from the current artifact instead
@@ -78,12 +79,7 @@ export async function runPackageCheckArtifactBuild(input: {
 			: {}),
 	})
 	const targets = collectPublishedPackageArtifactTargets(manifest)
-	const allTargets = input.targetWindow
-		? targets.slice(
-				input.targetWindow.offset,
-				input.targetWindow.offset + input.targetWindow.limit,
-			)
-		: targets
+	const allTargets = input.targets ?? targets
 	if (allTargets.length === 0) {
 		return {
 			kind: 'bundle',
@@ -105,7 +101,7 @@ async function buildStagedTargets(input: {
 	serialChunks?: boolean
 	onStagedBundle?: (
 		target: PublishedPackageArtifactBuildTarget,
-		bundle: { key: string; sha256: string },
+		bundle: NonNullable<IsolatedArtifactRebuildTargetResult['stagedBundle']>,
 	) => void
 	reuseSource?: Pick<EntitySourceRow, 'id' | 'manifest_path' | 'source_root'>
 	onReuseScanDone?: () => Promise<void>

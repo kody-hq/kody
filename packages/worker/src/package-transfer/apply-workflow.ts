@@ -7,6 +7,7 @@ import {
 import type { OrgTransferFinding } from '#worker/org-transfer/findings.ts'
 import { runOrgResourceTransfer } from '#worker/org-transfer/apply.ts'
 import { defaultOrgTransferEffects } from '#worker/org-transfer/effects.ts'
+import type { EnablementTransferMode } from '#worker/org-transfer/plan.ts'
 import { isActiveSiteAdmin } from '#worker/identity/permissions-db.ts'
 import { buildSentryOptions } from '#worker/sentry-options.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
@@ -24,6 +25,7 @@ import { reconcileTransferReleases } from './reconcile-releases.ts'
 import type { SubscriptionRepoint } from './subscription-repoints.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
+import { TransferCheckpointRefused } from './stage-release.ts'
 
 /** Ids only: the workflow never holds a credential value. */
 export type OrgTransferApplyPayload = {
@@ -34,6 +36,7 @@ export type OrgTransferApplyPayload = {
 	packageIds: Array<string>
 	credentialIds: Array<string>
 	subscriptionRepoints?: ReadonlyArray<SubscriptionRepoint>
+	enablements?: EnablementTransferMode
 	expectedFingerprint: string
 	dryRunJobId?: string
 	wholeOrg?: { skipOrphans: boolean }
@@ -59,13 +62,17 @@ async function runPackageTransferDryRunJob(input: {
 	startedAt: number
 }) {
 	const { env, instanceId, payload, step } = input
-	const orgs = { fromOrgId: payload.fromOrgId, toOrgId: payload.toOrgId }
+	const review = {
+		fromOrgId: payload.fromOrgId,
+		toOrgId: payload.toOrgId,
+		enablements: payload.enablements ?? 'move',
+	}
 	const denied = await step.do('authorize dry run', () =>
 		actorDenied(env, payload),
 	)
 	if (denied)
 		return {
-			...orgs,
+			...review,
 			outcome: 'refused' as const,
 			reason: denied.message,
 			plan: null,
@@ -83,14 +90,21 @@ async function runPackageTransferDryRunJob(input: {
 					const result = await step.do(
 						name,
 						{ timeout: '2 minutes', retries: { limit: 2, delay: '3 seconds' } },
-						async () => JSON.stringify(await work()),
+						async () => {
+							const denial = await actorDenied(env, payload)
+							return denial
+								? { denied: denial.message }
+								: { completed: JSON.stringify(await work()) }
+						},
 					)
-					return JSON.parse(result)
+					if (result.denied !== undefined)
+						throw new TransferCheckpointRefused(result.denied)
+					return JSON.parse(result.completed)
 				},
 			},
 		})
 		return {
-			...orgs,
+			...review,
 			outcome:
 				plan.refusals.length === 0
 					? ('complete' as const)
@@ -101,7 +115,7 @@ async function runPackageTransferDryRunJob(input: {
 	} catch (error) {
 		if (!(error instanceof McpCallerError)) throw error
 		return {
-			...orgs,
+			...review,
 			outcome: 'refused' as const,
 			reason: error.message,
 			plan: null,
@@ -229,6 +243,7 @@ export async function runOrgTransferApply(input: {
 			packageIds: payload.packageIds,
 			credentialIds: payload.credentialIds,
 			subscriptionRepoints: payload.subscriptionRepoints,
+			enablements: payload.enablements,
 			mode: 'dry-run',
 			expectedFingerprint: payload.expectedFingerprint,
 			dryRunJobId: payload.dryRunJobId,
@@ -299,6 +314,7 @@ export async function runOrgTransferApply(input: {
 			packageIds: payload.packageIds,
 			credentialIds: payload.credentialIds,
 			subscriptionRepoints: payload.subscriptionRepoints,
+			enablements: payload.enablements,
 			mode: 'apply',
 			expectedFingerprint: payload.expectedFingerprint,
 			dryRunJobId: payload.dryRunJobId,

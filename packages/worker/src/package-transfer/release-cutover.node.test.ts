@@ -141,6 +141,7 @@ test('profiles a seven-package dry run without exceeding two concurrent build ch
 	}
 	let active = 0
 	let peak = 0
+	let pinnedCommit = 'dep-one'
 	const previousBuild = buildCheck.getMockImplementation()
 	const previousStage = git.stage.getMockImplementation()
 	buildCheck.mockImplementation(async ({ targets }) => {
@@ -154,7 +155,13 @@ test('profiles a seven-package dry run without exceeding two concurrent build ch
 				ok: true,
 				target,
 				message: 'Built',
-				stagedBundle: { key: 'fixture', sha256: 'fixture' },
+				stagedBundle: {
+					key: 'fixture',
+					sha256: 'fixture',
+					dependencyPins: [
+						{ sourceId: 'dependency', publishedCommit: pinnedCommit },
+					],
+				},
 			})),
 		}
 	})
@@ -294,13 +301,55 @@ test('profiles a seven-package dry run without exceeding two concurrent build ch
 			},
 		})
 		expect(buildCheck).toHaveBeenCalledTimes(afterBackground)
+		const sharedEntries = Object.fromEntries(
+			Array.from({ length: 10 }, (_, index) => [
+				`./shared-${index}`,
+				'./entry-0.ts',
+			]),
+		)
+		await writePublishedSourceSnapshot({
+			env,
+			source: (await getEntitySourceById(db, stageInput.sourceId))!,
+			files: {
+				'package.json': JSON.stringify({
+					name: `@bradhave/${factory.name}`,
+					version: '1.0.0',
+					exports: sharedEntries,
+					kody: { description: 'Fixture' },
+				}),
+				'entry-0.ts': 'export default 1',
+			},
+		})
+		const shared = await stageRenamedTransferRelease({
+			...stageInput,
+			checkpoint,
+		})
+		expect(shared).toHaveProperty('stage')
+		expect(
+			buildCheck.mock.calls
+				.slice(afterBackground)
+				.map(([request]) => request.targets.length),
+		).toEqual([20])
+		const prepare = vi.spyOn(db, 'prepare')
+		try {
+			await expect(
+				runPackageTransfer({
+					...input,
+					background: { deadline: Date.now(), checkpoint },
+				}),
+			).rejects.toThrow('No fingerprint was issued')
+			expect(prepare).not.toHaveBeenCalled()
+		} finally {
+			prepare.mockRestore()
+		}
+		expect(buildCheck).toHaveBeenCalledTimes(afterBackground + 1)
 		await expect(
 			runPackageTransfer({
 				...input,
 				background: {
 					deadline: Date.now() + 600_000,
 					checkpoint: async (name, work) => {
-						if (name.endsWith('-targets-8'))
+						if (name.endsWith('-build-wave-1'))
 							throw new Error('Checkpoint retries exhausted')
 						return await work()
 					},
@@ -308,6 +357,22 @@ test('profiles a seven-package dry run without exceeding two concurrent build ch
 			}),
 		).rejects.toThrow(
 			'a staging checkpoint did not finish. No fingerprint was issued.',
+		)
+		await expect(
+			runPackageTransfer({
+				...input,
+				background: {
+					deadline: Date.now() + 600_000,
+					checkpoint: async (name, work) => {
+						pinnedCommit = name.endsWith('-build-wave-1')
+							? 'dep-two'
+							: 'dep-one'
+						return await work()
+					},
+				},
+			}),
+		).rejects.toThrow(
+			'a staged dependency changed revision between builds. No fingerprint was issued.',
 		)
 		if (process.env['KODY_PROFILE_TRANSFER'])
 			process.stdout.write(

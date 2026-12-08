@@ -4300,7 +4300,19 @@ class RepoSessionBase extends DurableObject<Env> {
 					ok: true,
 					message: 'Built.',
 					target,
-					...(stagedBundle ? { stagedBundle } : {}),
+					...(stagedBundle
+						? {
+								stagedBundle: {
+									...stagedBundle,
+									dependencyPins: bundle.dependencies.map(
+										({ sourceId, publishedCommit }) => ({
+											sourceId,
+											publishedCommit,
+										}),
+									),
+								},
+							}
+						: {}),
 				})
 			} catch (error) {
 				results.push(artifactBuildCheckTargetFailure(target, error))

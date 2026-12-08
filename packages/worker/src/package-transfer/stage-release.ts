@@ -30,6 +30,7 @@ import {
 } from '#worker/repo/entity-sources.ts'
 import { putStagedJson } from '#worker/repo/chunked-kv-staging.ts'
 import {
+	chunkArtifactTargetsPerIsolate,
 	createIsolatedArtifactRebuildRunner,
 	isolatedArtifactRebuildStagingTtlSeconds,
 } from '#worker/repo/isolated-artifact-rebuild.ts'
@@ -45,14 +46,14 @@ import { StagedTransferCredentialNeedsUnavailable } from './staged-credential-ne
 const transferSnapshotMaxBytes = 8 * 1024 * 1024
 const transferMaxArtifactTargets = 128
 const backgroundTransferMaxArtifactTargets = 512
-const backgroundTransferWaveTargets = 8
+const backgroundTransferWaveBuilds = 8
 
 export type TransferStageCheckpoint = <T>(
 	name: string,
 	work: () => Promise<T>,
 ) => Promise<T>
 
-class TransferCheckpointRefused extends McpCallerError {}
+export class TransferCheckpointRefused extends McpCallerError {}
 
 export type TransferStage = {
 	packageId: string
@@ -346,9 +347,8 @@ export async function stageRenamedTransferRelease(input: {
 			subscriptions: input.subscriptions,
 			requiredEmittedTopics: input.requiredEmittedTopics,
 		})
-		const targetCount = collectPublishedPackageArtifactTargets(
-			rewritten.manifest,
-		).length
+		const targets = collectPublishedPackageArtifactTargets(rewritten.manifest)
+		const targetCount = targets.length
 		const targetBudget = input.checkpoint
 			? backgroundTransferMaxArtifactTargets
 			: transferMaxArtifactTargets
@@ -383,8 +383,9 @@ export async function stageRenamedTransferRelease(input: {
 			if (!input.checkpoint) return await work()
 			try {
 				return await input.checkpoint(name, work)
-			} catch {
+			} catch (error) {
 				input.signal?.throwIfAborted()
+				if (error instanceof TransferCheckpointRefused) throw error
 				throw new TransferCheckpointRefused(
 					'Transfer refused: a staging checkpoint did not finish. No fingerprint was issued.',
 				)
@@ -405,15 +406,18 @@ export async function stageRenamedTransferRelease(input: {
 		const finishBuild = input.timings?.start('builds', input.packageId)
 		try {
 			input.signal?.throwIfAborted()
-			const limit = input.checkpoint
-				? backgroundTransferWaveTargets
-				: Math.max(1, targetCount)
-			for (let offset = 0; offset < Math.max(1, targetCount); offset += limit) {
+			const waves = input.checkpoint
+				? chunkArtifactTargetsPerIsolate(targets, backgroundTransferWaveBuilds)
+				: [targets]
+			const pinned = new Map<string, string>()
+			for (const [index, waveTargets] of waves.entries()) {
 				input.signal?.throwIfAborted()
 				const wave = await checkpoint(
-					`${prefix}-targets-${offset}`,
+					`${prefix}-build-wave-${index}`,
 					async () => {
 						const completed: TransferStage['bundles'] = []
+						const pins = new Map<string, string>()
+						let conflictingPins = false
 						const result = await runPackageCheckArtifactBuild({
 							runner,
 							stagingKey,
@@ -425,22 +429,38 @@ export async function stageRenamedTransferRelease(input: {
 							saveStagedBundles: true,
 							signal: input.signal,
 							serialChunks: input.serialBuildChunks,
-							...(input.checkpoint ? { targetWindow: { offset, limit } } : {}),
-							onStagedBundle: (target, bundle) =>
-								completed.push({ target, ...bundle }),
+							...(input.checkpoint ? { targets: waveTargets } : {}),
+							onStagedBundle: (target, { key, sha256, dependencyPins }) => {
+								completed.push({ target, key, sha256 })
+								if (!input.checkpoint) return
+								for (const { sourceId, publishedCommit } of dependencyPins) {
+									const prior = pins.get(sourceId)
+									if (prior !== undefined && prior !== publishedCommit)
+										conflictingPins = true
+									pins.set(sourceId, publishedCommit)
+								}
+							},
 						})
-						return { result, completed }
+						return { result, completed, pins: [...pins], conflictingPins }
 					},
 				)
 				if (!wave.result.ok) return renamedBuildFailure(wave.result.message)
-				if (
-					input.checkpoint &&
-					wave.completed.length !== Math.min(limit, targetCount - offset)
-				) {
+				if (input.checkpoint && wave.completed.length !== waveTargets.length) {
 					return renamedBuildFailure(
 						'The wave did not stage every artifact target.',
 					)
 				}
+				if (
+					wave.conflictingPins ||
+					wave.pins.some(
+						([sourceId, commit]) =>
+							pinned.has(sourceId) && pinned.get(sourceId) !== commit,
+					)
+				)
+					throw new TransferCheckpointRefused(
+						'Transfer refused: a staged dependency changed revision between builds. No fingerprint was issued.',
+					)
+				for (const [sourceId, commit] of wave.pins) pinned.set(sourceId, commit)
 				bundles.push(...wave.completed)
 			}
 		} catch (error) {

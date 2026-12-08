@@ -158,6 +158,23 @@ export function buildOrgTransferStatements(input: {
 	const sealedFor = (table: string, row: OrgTransferRow) =>
 		sealed.get(sealedRowKey(table, row.__rowid)) ?? {}
 
+	if (plan.enablementMode === 'leave') {
+		statements.push(
+			db
+				.prepare(
+					`SELECT CASE WHEN EXISTS (
+						SELECT 1 FROM enablements WHERE org_id = ?
+						AND (state <> 'off' OR trigger_kind = 'webhook')
+						AND package_id IN (SELECT value FROM json_each(?))
+					) THEN json('live or webhook enablement would stay in source') END`,
+				)
+				.bind(
+					fromId,
+					JSON.stringify(plan.moves.saved_packages.map((row) => row['id'])),
+				),
+		)
+	}
+
 	for (const table of orgTransferRepointedTables) {
 		const column = ownerColumn(table)
 		for (const ids of chunks(rowids(plan.moves[table]), rowidChunkSize)) {

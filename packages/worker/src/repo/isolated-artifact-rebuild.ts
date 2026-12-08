@@ -146,7 +146,11 @@ export type IsolatedArtifactRebuildTargetResult = {
 	callerFailure?: boolean
 	skipped?: boolean
 	kvKey?: string | null
-	stagedBundle?: { key: string; sha256: string }
+	stagedBundle?: {
+		key: string
+		sha256: string
+		dependencyPins: Array<{ sourceId: string; publishedCommit: string }>
+	}
 	target: PublishedPackageArtifactBuildTarget
 }
 
