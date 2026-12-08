@@ -3,6 +3,7 @@ import type {
 	PackageCheckPrepareResult,
 } from './package-check-upload.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
+import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { StageUploadedPublishBuildResult } from '#worker/publish-offload/types.ts'
 import type { ArtifactBootstrapAccess } from './artifacts.ts'
 import type { PublishedPackageArtifactBuildTarget } from '#worker/package-runtime/published-bundle-artifacts.ts'
@@ -27,6 +28,7 @@ import type {
 	RepoExternalPublishResult,
 	RepoExternalRefCheckResult,
 	RepoSessionInfoResult,
+	RepoSessionLastPublish,
 	RepoSessionPublishResult,
 	RepoSessionRebaseResult,
 	RepoSessionSearchResult,
@@ -244,6 +246,7 @@ export type RepoSessionRpc = {
 		destructiveOverwriteConfirmed?: boolean
 		privateVisibilityChangeConfirmed?: boolean
 		rebuildPackageArtifacts?: boolean
+		trackPackageFinalization?: boolean
 		expectedPackageScope?: string
 		commitMessage?: string
 		credentialNeedsApproved?: boolean
@@ -252,6 +255,11 @@ export type RepoSessionRpc = {
 		publisherRequest?: RequestContext | null
 		expectedHeadCommit?: string
 	}) => Promise<RepoSessionPublishResult>
+	finishPackagePublish: (payload: {
+		sessionId: string
+		userId: OwnerId
+		publishedCommit: string
+	}) => Promise<RepoSessionLastPublish>
 	publishFromExternalRef: (payload: {
 		sessionId: string
 		sourceId: string

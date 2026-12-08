@@ -8,6 +8,7 @@ import {
 	type IsolatedModuleArtifactRebuildRequest,
 } from '#worker/package-invocations/module-artifacts.ts'
 import { repoSessionState } from './repo-session-state.ts'
+import { SessionPublishFinalization } from './session-publish-finalization.ts'
 import {
 	deletePackageSourceBranch,
 	runPackageMergeEngine,
@@ -301,6 +302,7 @@ type RepoSessionPublishInput = {
 	destructiveOverwriteConfirmed?: boolean
 	privateVisibilityChangeConfirmed?: boolean
 	rebuildPackageArtifacts?: boolean
+	trackPackageFinalization?: boolean
 	expectedPackageScope?: string
 	commitMessage?: string
 	credentialNeedsApproved?: boolean
@@ -4656,6 +4658,11 @@ class RepoSessionBase extends DurableObject<Env> {
 	async publishSession(
 		input: RepoSessionPublishInput,
 	): Promise<RepoSessionPublishResult> {
+		if (input.trackPackageFinalization && this.publishesInFlight > 0) {
+			throw new McpCallerError(
+				'This session already has a publish in progress. Check repoGetSession for its outcome.',
+			)
+		}
 		const startedAt = nowIso()
 		this.publishesInFlight += 1
 		const attempt = ++this.publishAttempts
@@ -4663,17 +4670,17 @@ class RepoSessionBase extends DurableObject<Env> {
 		const writeOutcome = async (value: RepoSessionLastPublish) => {
 			if (attempt === this.publishAttempts) await this.writeLastPublish(value)
 		}
-		await writeOutcome({
-			state: 'running',
-			started_at: startedAt,
-			finished_at: null,
-			published_commit: null,
-			result_status: null,
-			error_name: null,
-			error_message: null,
-		})
 		try {
-			const result = await this.runPublishSession(input)
+			await writeOutcome({
+				state: 'running',
+				started_at: startedAt,
+				finished_at: null,
+				published_commit: null,
+				result_status: null,
+				error_name: null,
+				error_message: null,
+			})
+			const result = await this.runPublishSession(input, startedAt)
 			await writeOutcome({
 				state:
 					result.status !== 'ok'
@@ -4716,6 +4723,26 @@ class RepoSessionBase extends DurableObject<Env> {
 
 	private publishesInFlight = 0
 	private publishAttempts = 0
+	private finalization?: SessionPublishFinalization
+
+	private sessionFinalization() {
+		return (this.finalization ??= new SessionPublishFinalization(
+			this.ctx.storage,
+			this.env,
+		))
+	}
+
+	async finishPackagePublish(input: {
+		sessionId: string
+		userId: OwnerId
+		publishedCommit: string
+	}) {
+		return await this.sessionFinalization().finish(input)
+	}
+
+	async alarm() {
+		await this.sessionFinalization().alarm()
+	}
 
 	private async writeLastPublish(value: RepoSessionLastPublish) {
 		try {
@@ -4731,6 +4758,8 @@ class RepoSessionBase extends DurableObject<Env> {
 
 	/** A `running` record this instance is not running was cut off by a reset. */
 	private async readLastPublish(): Promise<RepoSessionLastPublish | null> {
+		const finalization = await this.sessionFinalization().status()
+		if (finalization) return finalization
 		const stored =
 			(await this.ctx.storage.get<RepoSessionLastPublish>(
 				lastPublishStorageKey,
@@ -4743,6 +4772,7 @@ class RepoSessionBase extends DurableObject<Env> {
 
 	private async runPublishSession(
 		input: RepoSessionPublishInput,
+		startedAt: string,
 	): Promise<RepoSessionPublishResult> {
 		const { sessionRow, source, sessionAccess } = await this.getSessionState(
 			input.sessionId,
@@ -5106,7 +5136,9 @@ class RepoSessionBase extends DurableObject<Env> {
 				publishedCommit,
 				work,
 				baseUrl: getAppBaseUrl({ env: this.env }),
-				rebuildPackageArtifacts: input.rebuildPackageArtifacts ?? true,
+				rebuildPackageArtifacts: input.trackPackageFinalization
+					? false
+					: (input.rebuildPackageArtifacts ?? true),
 				actorUserId: input.requestedByUserId ?? undefined,
 				actorProfileId: input.publisherRequest?.credential.profileId ?? null,
 				// Omitted: a platform rewrite of code a person already published.
@@ -5149,6 +5181,16 @@ class RepoSessionBase extends DurableObject<Env> {
 					? 'published'
 					: sessionRow.status,
 			)
+			if (input.trackPackageFinalization) {
+				await this.sessionFinalization().schedule({
+					sessionId: input.sessionId,
+					userId: input.userId,
+					sourceId: source.id,
+					packageId: source.entity_id,
+					commit: publishedCommit,
+					startedAt,
+				})
+			}
 			await updateRepoSession(this.env, {
 				id: sessionRow.id,
 				userId: sessionRow.user_id,

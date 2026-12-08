@@ -2,6 +2,7 @@ import {
 	ownerIdFromStored,
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
+import { withDeadline } from '@kody-internal/shared/with-deadline.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
@@ -12,6 +13,7 @@ import type * as HeldForApprovalNoticeModule from '#mcp/capabilities/packages/he
 import { entitySourcesTableSql } from '#worker/repo/entity-sources-test-schema.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
+import { SessionPublishFinalization } from '#worker/repo/session-publish-finalization.ts'
 
 const mockModule = vi.hoisted(() => ({
 	repoSessionRpc: vi.fn(),
@@ -128,6 +130,7 @@ function resetMocks() {
 	})
 	mockModule.loadHeldForApprovalPublishStatus.mockResolvedValue(null)
 	mockModule.repoSessionRpc.mockReturnValue({
+		finishPackagePublish: vi.fn(async () => ({ state: 'published' })),
 		getSessionInfo: vi.fn(async () => ({
 			entity_type: 'package',
 			source_id: 'source-1',
@@ -140,6 +143,140 @@ function resetMocks() {
 		})),
 	})
 }
+
+function finalizationStorage() {
+	const values = new Map<string, unknown>()
+	const storage = {
+		get: async (key: string) => values.get(key),
+		put: async (key: string, value: unknown) => {
+			values.set(key, value)
+		},
+		setAlarm: vi.fn(async (_when: number) => {}),
+		deleteAlarm: vi.fn(async () => {}),
+		transaction: async (run: (tx: unknown) => Promise<void>) =>
+			await run(storage),
+	}
+	return {
+		storage: storage as unknown as DurableObjectStorage,
+		setAlarm: storage.setAlarm,
+	}
+}
+
+const finalizationInput = {
+	sessionId: 'session-1',
+	userId: ownerIdFromStored('user-1'),
+	sourceId: 'source-1',
+	packageId: 'package-1',
+	commit: 'commit-new',
+	startedAt: '2026-12-08T03:04:00.000Z',
+}
+
+test('a dropped caller mid-wave leaves a lease and alarm that resume the remaining targets', async () => {
+	vi.useFakeTimers()
+	try {
+		resetMocks()
+		const { storage, setAlarm } = finalizationStorage()
+		const { env } = createCtx()
+		const first = new SessionPublishFinalization(storage, env)
+		const source = {
+			published_commit: 'commit-new',
+			serving_commit: 'commit-old',
+		}
+		mockModule.getEntitySourceByIdForUser.mockResolvedValue(source)
+		const rebuild = mockModule.rebuildPublishedPackageArtifactsViaRepoSession
+		let abandonedSignal: AbortSignal | undefined
+		rebuild.mockImplementationOnce(({ signal }: { signal: AbortSignal }) => {
+			abandonedSignal = signal
+			return new Promise(() => {})
+		})
+		await first.schedule(finalizationInput)
+		const call = first.finish({
+			...finalizationInput,
+			publishedCommit: 'commit-new',
+		})
+		const caller = expect(
+			withDeadline({ label: 'caller', timeoutMs: 1_000 }, () => call),
+		).rejects.toThrow('caller exceeded its 1000ms deadline')
+		await vi.advanceTimersByTimeAsync(1_000)
+		await caller
+		expect(await first.status()).toMatchObject({ state: 'finalizing' })
+		expect(abandonedSignal?.aborted).toBe(false)
+		await vi.advanceTimersByTimeAsync(119_000)
+		expect((await call).state).toBe('finalizing')
+		expect(abandonedSignal?.aborted).toBe(true)
+		const recovered = new SessionPublishFinalization(storage, env)
+		await recovered.alarm()
+		expect(rebuild).toHaveBeenCalledTimes(1)
+		const expiry = setAlarm.mock.lastCall![0]
+		await vi.advanceTimersByTimeAsync(expiry - Date.now())
+		rebuild.mockResolvedValueOnce({
+			rebuiltTargetCount: 8,
+			remainingTargetCount: 2,
+		})
+		rebuild.mockImplementationOnce(async () => {
+			source.serving_commit = 'commit-new'
+			return { rebuiltTargetCount: 2 }
+		})
+		await recovered.alarm()
+		expect((await recovered.status())?.state).toBe('finalizing')
+		await recovered.alarm()
+		expect(await recovered.status()).toMatchObject({
+			state: 'published',
+			published_commit: 'commit-new',
+		})
+		expect(rebuild).toHaveBeenCalledTimes(3)
+		expect(rebuild).toHaveBeenLastCalledWith(
+			expect.objectContaining({ maxTargets: 8, publishedCommit: 'commit-new' }),
+		)
+	} finally {
+		vi.useRealTimers()
+	}
+})
+
+test('a repeatedly stalled finalizer stops with a durable reason and an untracked publish is ignored', async () => {
+	vi.useFakeTimers()
+	try {
+		resetMocks()
+		const { storage, setAlarm } = finalizationStorage()
+		const ctx = createCtx()
+		const sqlite = new DatabaseSync(':memory:')
+		sqlite.exec(entitySourcesTableSql)
+		const { kv } = createMemoryKvNamespace()
+		ctx.env = {
+			APP_DB: createD1FromSqlite(sqlite),
+			BUNDLE_ARTIFACTS_KV: kv,
+		} as Env
+		mockModule.getEntitySourceByIdForUser.mockResolvedValue({
+			published_commit: 'commit-new',
+		})
+		const finalization = new SessionPublishFinalization(storage, ctx.env)
+		await finalization.alarm()
+		expect(await finalization.status()).toBeNull()
+		const rebuild = mockModule.rebuildPublishedPackageArtifactsViaRepoSession
+		expect(rebuild).not.toHaveBeenCalled()
+		rebuild.mockImplementation(() => new Promise(() => {}))
+		await finalization.schedule(finalizationInput)
+		for (let attempt = 0; attempt < 3; attempt++) {
+			const wake = new SessionPublishFinalization(storage, ctx.env)
+			const alarm = wake.alarm()
+			await vi.advanceTimersByTimeAsync(120_000)
+			await alarm
+			if (attempt < 2)
+				await vi.advanceTimersByTimeAsync(
+					setAlarm.mock.lastCall![0] - Date.now(),
+				)
+		}
+		expect(await finalization.status()).toMatchObject({
+			state: 'finalization_failed',
+			error_message: expect.stringContaining('timed out after three attempts'),
+		})
+		expect(rebuild).toHaveBeenCalledTimes(3)
+		await finalization.alarm()
+		expect(rebuild).toHaveBeenCalledTimes(3)
+	} finally {
+		vi.useRealTimers()
+	}
+})
 
 test('repoPublishSession keeps a successful publish when fork absorb fails and stays quiet for self-authored packages', async () => {
 	const published = {
@@ -351,6 +488,13 @@ test('repoPublishSession rolls a failed artifact rebuild back to the last built 
 				)
 				.run(commit)
 		const { kv } = createMemoryKvNamespace()
+		const ctx = createCtx()
+		ctx.env = {
+			APP_DB: createD1FromSqlite(sqlite),
+			BUNDLE_ARTIFACTS_KV: kv,
+		} as unknown as Env
+		const { storage } = finalizationStorage()
+		const finalizer = new SessionPublishFinalization(storage, ctx.env)
 		const sealKey = buildPublishedPublishChecksKvKey({
 			sourceId: 'source-1',
 			publishedCommit: 'commit-new',
@@ -363,9 +507,14 @@ test('repoPublishSession rolls a failed artifact rebuild back to the last built 
 			})),
 			// What RepoSession finalize leaves behind with
 			// rebuildPackageArtifacts: false: pointer moved and tip sealed.
-			publishSession: vi.fn(async () => {
+			publishSession: vi.fn(async (options) => {
+				expect(options).toMatchObject({
+					rebuildPackageArtifacts: false,
+					trackPackageFinalization: true,
+				})
 				setPublishedCommit('commit-new')
 				await kv.put(sealKey, JSON.stringify({ version: 1 }))
+				await finalizer.schedule(finalizationInput)
 				return {
 					status: 'ok',
 					sessionId: 'session-1',
@@ -373,6 +522,9 @@ test('repoPublishSession rolls a failed artifact rebuild back to the last built 
 					message: 'Published session to repo-1.',
 				}
 			}),
+			finishPackagePublish: vi.fn(
+				async (request) => await finalizer.finish(request),
+			),
 		})
 		mockModule.rebuildPublishedPackageArtifactsViaRepoSession.mockImplementation(
 			async () => {
@@ -384,11 +536,6 @@ test('repoPublishSession rolls a failed artifact rebuild back to the last built 
 				)
 			},
 		)
-		const ctx = createCtx()
-		ctx.env = {
-			APP_DB: createD1FromSqlite(sqlite),
-			BUNDLE_ARTIFACTS_KV: kv,
-		} as unknown as Env
 		const error = await repoPublishSessionCapability
 			.handler(
 				{ session_id: 'session-1', absorbed_upstream_commit: 'origin-head' },
@@ -403,6 +550,10 @@ test('repoPublishSession rolls a failed artifact rebuild back to the last built 
 				`SELECT published_commit, serving_commit FROM entity_sources WHERE id = 'source-1'`,
 			)
 			.get()
+		expect(await finalizer.status()).toMatchObject({
+			state: 'finalization_failed',
+			error_message: (error as Error).message,
+		})
 		return { error, row, sealed: (await kv.get(sealKey)) != null }
 	}
 

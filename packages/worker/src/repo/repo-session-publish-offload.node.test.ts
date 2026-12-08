@@ -951,6 +951,40 @@ test('a publish whose HEAD left the session branch reattaches it before pushing,
 	})
 })
 
+test('a tracked publish persists the finalization alarm before closing the session', async () => {
+	setCommonSessionFixtures()
+	const files = largePackageFiles()
+	seedSessionWorkspace(files)
+	recordHeavyMocks()
+	const state = await checkedPublishState(files)
+	const setAlarm = vi.fn(async () => {})
+	Object.assign(state.storage, {
+		transaction: async (run: (tx: unknown) => Promise<void>) =>
+			await run({ get: state.storage.get, put: state.storage.put, setAlarm }),
+	})
+	const { env } = createIsolateEnv()
+	const repo = repoSession(env, state)
+	await expect(
+		repo.publishSession({ ...session, trackPackageFinalization: true }),
+	).resolves.toMatchObject({
+		status: 'ok',
+		publishedCommit: 'commit-head',
+	})
+	const closeCall = mockModule.updateRepoSession.mock.calls.findIndex(
+		([, payload]) => payload.status === 'published',
+	)
+	expect(closeCall).toBeGreaterThanOrEqual(0)
+	expect(setAlarm.mock.invocationCallOrder[0]).toBeLessThan(
+		mockModule.updateRepoSession.mock.invocationCallOrder[closeCall]!,
+	)
+	expect(
+		(await repoSession(env, state).getSessionInfo(session)).last_publish,
+	).toMatchObject({
+		state: 'finalizing',
+		published_commit: 'commit-head',
+	})
+})
+
 test('a push the remote never confirms publishes nothing, reports failed in last_publish, and a reset mid-publish reads as interrupted', async () => {
 	consoleWarn.mockImplementation(() => {})
 	setCommonSessionFixtures()
