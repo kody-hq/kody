@@ -189,16 +189,18 @@ test('profiles a seven-package dry run without exceeding two concurrent build ch
 		const reads = vi
 			.spyOn(kv, 'get')
 			.mockImplementation((key, ...options) =>
-				key === 'advisory-b' ? new Promise(() => {}) : get(key, ...options),
+				String(key) === 'advisory-b'
+					? new Promise(() => {})
+					: get(key, ...options),
 			)
 		vi.useFakeTimers({ shouldAdvanceTime: true })
 		let partial
 		try {
 			const run = runPackageTransfer(input)
 			await vi.waitFor(() =>
-				expect(reads.mock.calls.some(([key]) => key === 'advisory-b')).toBe(
-					true,
-				),
+				expect(
+					reads.mock.calls.some(([key]) => String(key) === 'advisory-b'),
+				).toBe(true),
 			)
 			await vi.advanceTimersByTimeAsync(30_000)
 			partial = await run
