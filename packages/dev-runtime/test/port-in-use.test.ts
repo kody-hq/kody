@@ -22,6 +22,7 @@ type Runtime = {
 	startDevRuntime: (input: {
 		stateDir: string
 		username: string
+		port?: number
 	}) => Promise<{ origin: string; close: () => Promise<void> }>
 }
 
@@ -50,6 +51,37 @@ test(
 						error.message,
 						new RegExp(
 							`^Port ${saved.ports.origin}, saved for local Kody state at .*, is in use by another process\\.`,
+						),
+					)
+					return true
+				},
+			)
+		} finally {
+			await new Promise((done) => squatter.close(done))
+			await rm(stateDir, { recursive: true, force: true })
+		}
+	},
+)
+
+test(
+	'a requested origin port held by another process fails without retrying',
+	{ skip, timeout: 240_000 },
+	async () => {
+		const { startDevRuntime } = (await import(entry)) as Runtime
+		const stateDir = await mkdtemp(join(tmpdir(), 'kody-dev-port-in-use-'))
+		const squatter = createServer((socket) => socket.destroy())
+		await new Promise<void>((done) => squatter.listen(0, '127.0.0.1', done))
+		const port = (squatter.address() as { port: number }).port
+		try {
+			await assert.rejects(
+				startDevRuntime({ stateDir, username: 'ports', port }),
+				(error: { code?: string; port?: number; message: string }) => {
+					assert.equal(error.code, 'dev_port_in_use')
+					assert.equal(error.port, port)
+					assert.match(
+						error.message,
+						new RegExp(
+							`^Port ${port}, requested for local Kody, is in use by another process\\.`,
 						),
 					)
 					return true

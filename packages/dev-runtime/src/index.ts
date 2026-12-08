@@ -629,11 +629,13 @@ async function waitForOk(
 			const message = `Local Kody stopped before ${url} was ready.${logTail()}`
 			const inUse = recentLogs()
 				.map((line) => addressInUse.exec(line))
-				.find((match) => match !== null)
-			if (inUse) {
+				.filter((match) => match !== null)
+			if (inUse.length > 0) {
+				// A line that names the port beats a port-less workerd socket line.
+				const named = inUse.findLast((match) => match[1])?.[1]
 				throw new DevPortInUseError(
 					message,
-					inUse[1] ? Number.parseInt(inUse[1], 10) : null,
+					named ? Number.parseInt(named, 10) : null,
 				)
 			}
 			throw new Error(message)
@@ -951,13 +953,21 @@ async function startDevRuntimeOnce(
 	} catch (error) {
 		await close()
 		if (error instanceof DevPortInUseError) {
+			const find = `find it with \`lsof -nP -iTCP:${error.port} -sTCP:LISTEN\``
+			if (error.port !== null && error.port === input.port) {
+				throw new DevPortInUseError(
+					`Port ${error.port}, requested for local Kody, is in use by another process. Stop that process (${find}), or pick another port.\n${error.message}`,
+					error.port,
+					false,
+				)
+			}
 			const savedPortTaken =
 				!fresh &&
 				error.port !== null &&
 				Object.values(state.ports).includes(error.port)
 			if (savedPortTaken) {
 				throw new DevPortInUseError(
-					`Port ${error.port}, saved for local Kody state at ${stateDir}, is in use by another process. Stop that process (find it with \`lsof -nP -iTCP:${error.port} -sTCP:LISTEN\`), or delete ${stateDir} to start over on new ports.\n${error.message}`,
+					`Port ${error.port}, saved for local Kody state at ${stateDir}, is in use by another process. Stop that process (${find}), or delete ${stateDir} to start over on new ports.\n${error.message}`,
 					error.port,
 					false,
 				)
