@@ -6,6 +6,7 @@ import {
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { consoleInfo, consoleWarn } from '#worker/test-support/console-spies.ts'
+import type * as HeldForApprovalPublishStatusModule from './held-for-approval-publish-status.ts'
 import type * as PublishedRuntimeArtifactsModule from '#worker/package-runtime/published-runtime-artifacts.ts'
 
 import type { advanceServingCommit } from '#worker/package-capabilities/serving-commit-advance.ts'
@@ -70,6 +71,11 @@ vi.mock(
 			mockModule.clearPublishedPublishChecksVersion(...args),
 	}),
 )
+
+vi.mock('./held-for-approval-publish-status.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof HeldForApprovalPublishStatusModule>()),
+	loadAppAccessApprovalNotice: async () => null,
+}))
 
 vi.mock('#worker/package-capabilities/held-for-approval.ts', () => ({
 	loadHeldForApproval: (...args: Array<unknown>) =>

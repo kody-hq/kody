@@ -23,7 +23,10 @@ import { rebuildPublishedPackageArtifactsViaRepoSession } from './package-artifa
 import { settleFailedPublishRebuild } from './settle-failed-publish-rebuild.ts'
 import { assertPackagePublishCurrent } from './assert-package-publish-current.ts'
 import { reportCapabilityProgress } from '#mcp/progress.ts'
-import { loadHeldForApprovalPublishStatus } from '#mcp/capabilities/packages/held-for-approval-publish-status.ts'
+import {
+	loadAppAccessApprovalNotice,
+	loadHeldForApprovalPublishStatus,
+} from '#mcp/capabilities/packages/held-for-approval-publish-status.ts'
 import { openPackageMergeRequest } from '#worker/app/package-merge-requests.ts'
 import { routes } from '#universal/routes.ts'
 import { absorbCommunityForkUpstream } from '#worker/community/service.ts'
@@ -177,13 +180,14 @@ export const repoPublishSessionCapability = defineDomainCapability(
 								originCommit: args.absorbed_upstream_commit,
 							})
 						: null
-					const held = await loadHeldForApprovalStatusForSource({
-						env: ctx.env,
-						baseUrl: ctx.callerContext.baseUrl,
-						ownerUserId: owner.ownerUserId,
-						ownerScope: owner.ownerScope,
-						sourceId: sessionInfo.source_id,
-					})
+					const { held, appAccessApprovalNotice } =
+						await loadPublishStatusForSource({
+							env: ctx.env,
+							baseUrl: ctx.callerContext.baseUrl,
+							ownerUserId: owner.ownerUserId,
+							ownerScope: owner.ownerScope,
+							sourceId: sessionInfo.source_id,
+						})
 					await reportCapabilityProgress(ctx.reportProgress, {
 						progress: 3,
 						total: progressTotal,
@@ -204,12 +208,15 @@ export const repoPublishSessionCapability = defineDomainCapability(
 							...(absorbNotice ? { notice: absorbNotice } : {}),
 						}
 					}
+					const notice = [absorbNotice, appAccessApprovalNotice]
+						.filter((text): text is string => Boolean(text))
+						.join('\n\n')
 					return {
 						status: 'ok' as const,
 						session_id: result.sessionId,
 						published_commit: result.publishedCommit,
 						message: result.message,
-						...(absorbNotice ? { notice: absorbNotice } : {}),
+						...(notice ? { notice } : {}),
 					}
 				}
 				const source = await getEntitySourceByIdForUser(ctx.env.APP_DB, {
@@ -433,7 +440,9 @@ async function absorbForkUpstreamAfterPublish(input: {
 	}
 }
 
-async function loadHeldForApprovalStatusForSource(input: {
+const nothingWaits = { held: null, appAccessApprovalNotice: null } as const
+
+async function loadPublishStatusForSource(input: {
 	env: Env
 	baseUrl: string
 	ownerUserId: OwnerId
@@ -444,18 +453,23 @@ async function loadHeldForApprovalStatusForSource(input: {
 		id: input.sourceId,
 		userId: input.ownerUserId,
 	})
-	if (!source || source.entity_kind !== 'package') return null
+	if (!source || source.entity_kind !== 'package') return nothingWaits
 	const savedPackage = await getSavedPackageById(input.env.APP_DB, {
 		userId: input.ownerUserId,
 		packageId: source.entity_id,
 	})
-	if (!savedPackage) return null
-	return await loadHeldForApprovalPublishStatus({
+	if (!savedPackage) return nothingWaits
+	const target = {
 		env: input.env,
 		baseUrl: input.baseUrl,
 		ownerUserId: input.ownerUserId,
 		ownerScope: input.ownerScope,
 		packageId: savedPackage.id,
 		kodyId: savedPackage.kodyId,
-	})
+	}
+	const [held, appAccessApprovalNotice] = await Promise.all([
+		loadHeldForApprovalPublishStatus(target),
+		loadAppAccessApprovalNotice(target),
+	])
+	return { held, appAccessApprovalNotice }
 }

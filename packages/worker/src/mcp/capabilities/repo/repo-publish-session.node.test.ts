@@ -78,6 +78,7 @@ vi.mock(
 		...(await importOriginal<typeof HeldForApprovalNoticeModule>()),
 		loadHeldForApprovalPublishStatus: (...args: Array<unknown>) =>
 			mockModule.loadHeldForApprovalPublishStatus(...args),
+		loadAppAccessApprovalNotice: async () => null,
 	}),
 )
 

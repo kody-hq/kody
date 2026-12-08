@@ -989,6 +989,17 @@ test('an uncertain private publish asks an owner for its new access, and approvi
 			orgId: t.orgId,
 			packageId: t.scope.packageId,
 		})
+	const { loadAppAccessApprovalNotice } =
+		await import('#mcp/capabilities/packages/held-for-approval-publish-status.ts')
+	const publishNotice = async () =>
+		await loadAppAccessApprovalNotice({
+			env: t.env,
+			baseUrl: 'https://example.com',
+			ownerUserId: t.orgId,
+			ownerScope: 'acme',
+			packageId: t.scope.packageId,
+			kodyId: 'app',
+		})
 	const heldPermissions = async (profileId: string) =>
 		(await loadProfileGrants(t.db, { orgId: t.orgId, profileIds: [profileId] }))
 			.get(profileId)
@@ -1003,6 +1014,10 @@ test('an uncertain private publish asks an owner for its new access, and approvi
 		reasons: [expect.any(String)],
 	})
 	expect(await heldPermissions(first.profileId)).toEqual([])
+	// The publish result tells the publisher where the access waits.
+	expect(await publishNotice()).toMatch(
+		/^Published, but this app's new access waits for an owner: .+ https:\/\/example\.com\/@acme\/app\/approve-capabilities, /,
+	)
 
 	// Approving applies the recorded access and settles the review.
 	expect(
@@ -1015,6 +1030,7 @@ test('an uncertain private publish asks an owner for its new access, and approvi
 		}),
 	).toEqual({ status: 'granted', added: 1 })
 	expect(await review()).toBeNull()
+	expect(await publishNotice()).toBeNull()
 	expect(await heldPermissions(first.profileId)).toEqual(['secret:use'])
 
 	// A later uncertain publish that asks for nothing new waits for no one.
@@ -1041,6 +1057,7 @@ test('an uncertain private publish asks an owner for its new access, and approvi
 		}),
 	).toBe(true)
 	expect(await review()).toMatchObject({ status: 'denied', commit: 'commit-3' })
+	expect(await publishNotice()).toBeNull()
 	expect(await heldPermissions(first.profileId)).toEqual(['secret:use'])
 	// Denying twice changes nothing; the next publish asks again.
 	expect(
