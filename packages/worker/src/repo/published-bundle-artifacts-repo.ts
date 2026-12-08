@@ -1081,7 +1081,7 @@ export async function updatePublishedBundleArtifactRowForLiveCommit(
 	return (result.meta.changes ?? 0) > 0
 }
 
-export async function updatePublishedBundleArtifactRow(
+async function updatePublishedBundleArtifactRow(
 	db: D1Database,
 	input: { id: string } & PublishedBundleArtifactUpsertInput,
 ) {
