@@ -2,6 +2,8 @@
 import { Button } from '../components/button.tsx'
 import { orgSlugFromPathname } from '#universal/org-pages.ts'
 import {
+	Suspense,
+	lazy,
 	useCallback,
 	useContext,
 	useMemo,
@@ -16,10 +18,17 @@ import { ShortcutProvider } from './shortcut-provider.tsx'
 import { commandCatalog } from './catalog.ts'
 import { toast } from '#client/toast.ts'
 import { CommandContext } from './context.tsx'
-import { CommandDialog } from './dialog.tsx'
-import { ShortcutsDialog } from './shortcuts-dialog.tsx'
 import type { Command } from './model.ts'
 import { renderIcon } from '../components/icon.tsx'
+
+const CommandDialog = lazy(() =>
+	import('./dialog.tsx').then((module) => ({ default: module.CommandDialog })),
+)
+const ShortcutsDialog = lazy(() =>
+	import('./shortcuts-dialog.tsx').then((module) => ({
+		default: module.ShortcutsDialog,
+	})),
+)
 
 export function CommandProvider({ children }: { children: ReactNode }) {
 	const { session } = useShellData()
@@ -108,25 +117,29 @@ function CommandController({ children }: { children: ReactNode }) {
 		<CommandContext value={context}>
 			{children}
 			{open ? (
-				<HotkeysProvider scope="command-menu" exclusive>
-					<CommandDialog
-						key={JSON.stringify([
-							session?.username,
-							session?.organizations.map((org) => [org.slug, org.role]),
-						])}
-						session={session}
-						pathname={pathname}
-						pageCommands={Object.values(registrations).flat()}
-						onClose={() => setOpen(false)}
-						onShortcuts={() => {
-							setOpen(false)
-							setShortcuts(true)
-						}}
-					/>
-				</HotkeysProvider>
+				<Suspense fallback={null}>
+					<HotkeysProvider scope="command-menu" exclusive>
+						<CommandDialog
+							key={JSON.stringify([
+								session?.username,
+								session?.organizations.map((org) => [org.slug, org.role]),
+							])}
+							session={session}
+							pathname={pathname}
+							pageCommands={Object.values(registrations).flat()}
+							onClose={() => setOpen(false)}
+							onShortcuts={() => {
+								setOpen(false)
+								setShortcuts(true)
+							}}
+						/>
+					</HotkeysProvider>
+				</Suspense>
 			) : null}
 			{shortcuts ? (
-				<ShortcutsDialog onClose={() => setShortcuts(false)} />
+				<Suspense fallback={null}>
+					<ShortcutsDialog onClose={() => setShortcuts(false)} />
+				</Suspense>
 			) : null}
 		</CommandContext>
 	)

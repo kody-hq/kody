@@ -113,6 +113,12 @@ Edit [`tools/site-perf/budget.json`](../../tools/site-perf/budget.json) when the
 live site has a new honest baseline. Bump a threshold only after the change is
 on production and the collector agrees.
 
+`sameOriginJsBytes` is also enforced as a CI gate on every PR by
+[`tools/site-perf/check-client-entry-budget.ts`](../../tools/site-perf/check-client-entry-budget.ts)
+inside `npm run worker-startup-bundles:check`, checking the largest homepage JS
+chunk (`__root__` and `/`) from the production Vite build and naming the largest
+contributing modules on failure.
+
 `htmlBytes` counts the full anonymous document, including the intentionally
 inlined `styles.css` `<style>` block (see
 [the native document shell](../../packages/worker/start/routes/__root.tsx)). The
