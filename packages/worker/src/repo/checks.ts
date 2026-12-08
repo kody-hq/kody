@@ -810,6 +810,8 @@ declare module "kody:runtime" {
   export const KodyRuntime: {
     readonly defaultValue: {
       kody: typeof kody;
+      hasScope: typeof hasScope;
+      hasVisitorCredential: typeof hasVisitorCredential;
       createAuthenticatedFetch: typeof createAuthenticatedFetch;
       secretHeaders: typeof secretHeaders;
       oauthClientCredentials: typeof oauthClientCredentials;

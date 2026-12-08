@@ -205,6 +205,19 @@ export async function openVisitorGithub() {
 	expect(typecheck).toMatchObject({ kind: 'typecheck', ok: true })
 })
 
+test('publish typecheck includes visitor consent helpers on the default runtime', async () => {
+	const typecheck = await runTypecheck({
+		'package.json': createManifest({}),
+		'tsconfig.json': packageTsconfig,
+		'src/index.ts': `import runtime from 'kody:runtime'
+export default function canRead(request: Request): boolean {
+  return runtime.hasScope(request, 'app:read') && runtime.hasVisitorCredential(request, 'github')
+}
+`,
+	})
+	expect(typecheck).toMatchObject({ kind: 'typecheck', ok: true })
+})
+
 test('export modules with only named exports pass publish typecheck', async () => {
 	const typecheck = await runTypecheck({
 		'package.json': createManifest({
