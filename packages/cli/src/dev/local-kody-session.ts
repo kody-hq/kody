@@ -8,6 +8,7 @@ export const devCallUnavailable = Symbol('devCallUnavailable')
 export async function resolveLocalKodySession(input: {
 	manifest: KodyPackageManifest
 	requireRunningServer?: boolean
+	waitForJobCompletion?: boolean
 	onStatus?: (message: string) => void
 	passthroughHosts?: ReadonlyArray<string>
 	allowPrivateNetwork?: boolean
@@ -65,6 +66,7 @@ export async function resolveLocalKodySession(input: {
 	const local = await import('./local-kody.js')
 	const kody = await local.startLocalKody({
 		manifest: input.manifest,
+		waitForJobCompletion: input.waitForJobCompletion,
 		packageAppPort: defaultDevPort(input.manifest.kodyId),
 		passthroughHosts: input.passthroughHosts,
 		allowPrivateNetwork: input.allowPrivateNetwork,
@@ -84,10 +86,7 @@ export async function resolveLocalKodySession(input: {
 				const packageId = upstream.packageId()
 				return await upstream.call(
 					operation,
-					packageId &&
-						operation !== 'jobList' &&
-						operation !== 'jobRunNow' &&
-						operation !== 'runGet'
+					packageId && operation !== 'jobList' && operation !== 'jobRunNow'
 						? { ...args, package_id: packageId }
 						: args,
 				)

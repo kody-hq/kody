@@ -140,8 +140,9 @@ test(
 				0,
 			)
 			const settled = JSON.parse(output)
-			assert.equal(settled.run?.status, 'success', output)
-			assert.deepEqual(settled.result, { finished: true }, output)
+			assert.equal(settled.status, 'completed', output)
+			assert.deepEqual(settled.execution?.result, { finished: true }, output)
+			assert.equal(settled.job?.last_run_status, 'success', output)
 		} finally {
 			if (previousCache === undefined) delete process.env.KODY_CACHE_DIR
 			else process.env.KODY_CACHE_DIR = previousCache

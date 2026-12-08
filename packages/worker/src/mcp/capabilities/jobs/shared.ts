@@ -23,6 +23,7 @@ import type {
 	JobView,
 } from '#worker/jobs/types.ts'
 import type { RunRecord } from '#worker/run-records/types.ts'
+import { isKodyDevStack } from '#worker/package-runtime/kody-dev-simulation.ts'
 
 const intervalScheduleSchema = z.object({
 	type: z.literal('interval'),
@@ -642,6 +643,10 @@ export async function runJobNowFromArgs(input: {
 		jobId: input.args.id,
 		callerContext: input.callerContext,
 		wait: input.args.wait ?? true,
+		...(isKodyDevStack(input.env) &&
+			input.env.KODY_DEV_WAIT_FOR_JOB_COMPLETION === 'true' && {
+				waitForCompletion: true,
+			}),
 	})
 	if (result.status === 'in_progress') return result
 	const enablementHint = await resolveCronJobEnablementHint({

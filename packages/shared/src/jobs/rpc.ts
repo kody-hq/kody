@@ -68,6 +68,7 @@ export type RunJobNowFollowInput = {
 	jobId: string
 	callerContext: McpCallerContext
 	wait: boolean
+	waitForCompletion?: boolean
 }
 
 export type RunJobNowFollowResult =

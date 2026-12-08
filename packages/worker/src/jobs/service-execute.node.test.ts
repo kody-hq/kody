@@ -937,125 +937,148 @@ test('runJobNow refuses a run that has no person', async () => {
 	expect(executeSpy).not.toHaveBeenCalled()
 })
 
-test('JobManager returns a pollable long run and owns its completion and audit', async () => {
-	silenceIncidentalRuntimeWarnings()
-	const { env } = createExecuteEnv()
-	mockRepoPersistence()
-	const callerContext = createBaseCallerContext()
-	const userId = personalOrgId(callerContext.user.userId)
-	const job = await insertPackageJob({
-		env,
-		callerContext,
-		body: {
-			name: 'long-job',
-			schedule: recurringSchedule,
-			code: 'export default async () => ({ done: true })',
-		},
-	})
-	const runRows = new Map<string, { id: string; status: string }>()
-	const runLog = {
-		async startRun({ run }: { run: { id: string; status: string } }) {
-			runRows.set(run.id, run)
-		},
-		async finishRun({ run }: { run: { id: string; status: string } }) {
-			runRows.set(run.id, run)
-			return { wrote: true }
-		},
-		async getRun({ runId }: { runId: string }) {
-			const run = runRows.get(runId)
-			return run ? { run, logs: [] } : null
-		},
-		async getJobRunObservability() {
-			return null
-		},
-	}
-	const auditDb = createAuditTestDb()
-	using auditOutboxSqlite = new DatabaseSync(':memory:')
-	applyMigrations(auditOutboxSqlite)
-	const auditOutbox = createD1FromSqlite(auditOutboxSqlite)
-	const hostEnv = {
-		...env,
-		APP_DB: {
-			...env.APP_DB,
-			prepare: (query: string) =>
-				query.includes('org_audit_outbox')
-					? auditOutbox.prepare(query)
-					: env.APP_DB.prepare(query),
-		} as D1Database,
-		AUDIT_DB: auditDb,
-		RUN_LOG: {
-			idFromName: (name: string) => name,
-			get: () => runLog,
-		} as unknown as Env['RUN_LOG'],
-	}
-	const held: Array<Promise<unknown>> = []
-	const manager = new JobManagerBase(
-		{
-			waitUntil: (work: Promise<unknown>) => held.push(work),
-		} as unknown as DurableObjectState,
-		{
-			HOST: {
-				runJobNow: (args: Parameters<typeof runJobNow>[0]) =>
-					runJobNow({ ...args, env: hostEnv }),
-			},
-		} as never,
-	)
-	const synced = vi.spyOn(manager, 'syncAlarm').mockResolvedValue({
-		ok: true,
-		userId,
-		nextRunAt: null,
-	})
-	const ran = Promise.withResolvers<void>()
-	vi.useFakeTimers()
-	try {
-		vi.spyOn(registry, 'runBundledModuleWithRegistry').mockImplementation(
-			async () => {
-				const work = new Promise((resolve) => setTimeout(resolve, 65_000))
-				ran.resolve()
-				await work
-				return { result: { done: true }, logs: ['done'] }
-			},
-		)
-		const audit = async () =>
-			(
-				await auditDb
-					.prepare('SELECT action, details_json FROM org_audit_events')
-					.all()
-			).results
-		const request = manager.runNowFollow({
-			userId,
-			jobId: job.id,
+test.each([
+	{ mode: 'bounded wait', waitForCompletion: false },
+	{ mode: 'full wait', waitForCompletion: true },
+])(
+	'JobManager owns long run completion and audit with $mode',
+	async ({ waitForCompletion }) => {
+		silenceIncidentalRuntimeWarnings()
+		const { env } = createExecuteEnv()
+		mockRepoPersistence()
+		const callerContext = createBaseCallerContext()
+		const userId = personalOrgId(callerContext.user.userId)
+		const job = await insertPackageJob({
+			env,
 			callerContext,
-			wait: true,
+			body: {
+				name: 'long-job',
+				schedule: recurringSchedule,
+				code: 'export default async () => ({ done: true })',
+			},
 		})
-		await Promise.race([ran.promise, request])
-		await vi.advanceTimersByTimeAsync(45_000)
-		const follow = await request
-		expect(follow).toEqual({
-			status: 'in_progress',
-			run_id: expect.any(String),
+		const runRows = new Map<string, { id: string; status: string }>()
+		const runLog = {
+			async startRun({ run }: { run: { id: string; status: string } }) {
+				runRows.set(run.id, run)
+			},
+			async finishRun({ run }: { run: { id: string; status: string } }) {
+				runRows.set(run.id, run)
+				return { wrote: true }
+			},
+			async getRun({ runId }: { runId: string }) {
+				const run = runRows.get(runId)
+				return run ? { run, logs: [] } : null
+			},
+			async getJobRunObservability() {
+				return null
+			},
+		}
+		const auditDb = createAuditTestDb()
+		using auditOutboxSqlite = new DatabaseSync(':memory:')
+		applyMigrations(auditOutboxSqlite)
+		const auditOutbox = createD1FromSqlite(auditOutboxSqlite)
+		const hostEnv = {
+			...env,
+			APP_DB: {
+				...env.APP_DB,
+				prepare: (query: string) =>
+					query.includes('org_audit_outbox')
+						? auditOutbox.prepare(query)
+						: env.APP_DB.prepare(query),
+			} as D1Database,
+			AUDIT_DB: auditDb,
+			RUN_LOG: {
+				idFromName: (name: string) => name,
+				get: () => runLog,
+			} as unknown as Env['RUN_LOG'],
+		}
+		const held: Array<Promise<unknown>> = []
+		const manager = new JobManagerBase(
+			{
+				waitUntil: (work: Promise<unknown>) => held.push(work),
+			} as unknown as DurableObjectState,
+			{
+				HOST: {
+					runJobNow: (args: Parameters<typeof runJobNow>[0]) =>
+						runJobNow({ ...args, env: hostEnv }),
+				},
+			} as never,
+		)
+		const synced = vi.spyOn(manager, 'syncAlarm').mockResolvedValue({
+			ok: true,
+			userId,
+			nextRunAt: null,
 		})
-		const poll = () =>
-			getRunRecord({ env: hostEnv, userId, runId: follow.run_id })
-		expect(await poll()).toMatchObject({ run: { status: 'running' } })
-		expect(await audit()).toEqual([])
-		expect(synced).not.toHaveBeenCalled()
-		expect(held).toHaveLength(1)
+		const ran = Promise.withResolvers<void>()
+		vi.useFakeTimers()
+		try {
+			vi.spyOn(registry, 'runBundledModuleWithRegistry').mockImplementation(
+				async () => {
+					const work = new Promise((resolve) => setTimeout(resolve, 65_000))
+					ran.resolve()
+					await work
+					return { result: { done: true }, logs: ['done'] }
+				},
+			)
+			const audit = async () =>
+				(
+					await auditDb
+						.prepare('SELECT action, details_json FROM org_audit_events')
+						.all()
+				).results
+			const responded = vi.fn()
+			const request = manager
+				.runNowFollow({
+					userId,
+					jobId: job.id,
+					callerContext,
+					wait: true,
+					waitForCompletion,
+				})
+				.then((result) => {
+					responded(result)
+					return result
+				})
+			await Promise.race([ran.promise, request])
+			await vi.advanceTimersByTimeAsync(45_000)
+			if (waitForCompletion) {
+				expect(responded).not.toHaveBeenCalled()
+			}
+			const runId = [...runRows.keys()][0]!
+			if (!waitForCompletion) {
+				expect(await request).toEqual({ status: 'in_progress', run_id: runId })
+			}
+			const poll = () => getRunRecord({ env: hostEnv, userId, runId })
+			expect(await poll()).toMatchObject({ run: { status: 'running' } })
+			expect(await audit()).toEqual([])
+			expect(synced).not.toHaveBeenCalled()
+			expect(held).toHaveLength(1)
 
-		await vi.advanceTimersByTimeAsync(20_000)
-		await Promise.all(held)
-		expect(await poll()).toMatchObject({ run: { status: 'success' } })
-		expect(synced).toHaveBeenCalledOnce()
-		expect(await audit()).toEqual([
-			expect.objectContaining({
-				action: 'job.ran',
-				details_json: expect.stringContaining('"ok":true'),
-			}),
-		])
-	} finally {
-		vi.useRealTimers()
-	}
-})
+			await vi.advanceTimersByTimeAsync(20_000)
+			if (waitForCompletion) {
+				expect(await request).toMatchObject({
+					status: 'completed',
+					run_id: runId,
+					execution: { ok: true, result: { done: true } },
+					job: { lastRunStatus: 'success' },
+				})
+			} else {
+				await Promise.all(held)
+			}
+			expect(await poll()).toMatchObject({ run: { status: 'success' } })
+			expect(synced).toHaveBeenCalledOnce()
+			expect(await audit()).toEqual([
+				expect.objectContaining({
+					action: 'job.ran',
+					details_json: expect.stringContaining('"ok":true'),
+				}),
+			])
+		} finally {
+			vi.useRealTimers()
+		}
+	},
+)
 
 test('runJobNow keeps the job row package storage context so later scheduled runs can fill package secrets', async () => {
 	silenceIncidentalRuntimeWarnings()

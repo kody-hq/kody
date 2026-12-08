@@ -319,7 +319,15 @@ export class JobManagerBase extends DurableObject<JobsWorkerEnv> {
 		this.ctx.waitUntil(settled)
 		const run_id = await started.promise
 		const pending = { status: 'in_progress', run_id } as const
-		if (!input.wait || Date.now() >= deadline) return pending
+		if (!input.wait) return pending
+		if (input.waitForCompletion) {
+			const outcome = await settled
+			if (!outcome.ok) throw outcome.error
+			const { result } = outcome
+			if (result.execution.ok && result.execution.deferred) return pending
+			return { status: 'completed', run_id, ...result }
+		}
+		if (Date.now() >= deadline) return pending
 		let timer: ReturnType<typeof setTimeout> | undefined
 		try {
 			return await Promise.race([
