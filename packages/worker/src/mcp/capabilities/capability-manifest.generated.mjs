@@ -78440,6 +78440,109 @@ export const capabilityManifest = {
 					"outputTypeDefinition": "type RunGetOutput = {\n\trun: {\n\tid: string\n\tsurface: \"execute\" | \"export\" | \"subscription\" | \"app_fetch\" | \"app_realtime\" | \"job\" | \"workflow\" | \"webhook\"\n\tstatus: \"running\" | \"success\" | \"error\"\n\tname: string | null\n\tpackage_id: string | null\n\tkody_id: string | null\n\tsource_id: string | null\n\t/** Immutable commit SHA of the package source this run executed. Package workflow runs record it per attempt; see metadata.enqueued_commit for the commit resolved at enqueue. */\n\tpublished_commit: string | null\n\tstorage_id: string | null\n\tjob_id: string | null\n\tworkflow_id: string | null\n\tinvocation_id: string | null\n\tsession_id: string | null\n\tidempotency_key: string | null\n\tparent_run_id: string | null\n\tstarted_at: string\n\tfinished_at: string | null\n\tduration_ms: number | null\n\terror_name: string | null\n\terror_message: string | null\n\t/** Soft triage for error runs: ignored, resolved, or null when open / not an error. */\n\terror_triage: \"ignored\" | \"resolved\" | null\n\ttriage_note: string | null\n\ttriaged_at: string | null\n\ttriaged_by: string | null\n\t/** Who started this run (person + client). Null for legacy rows recorded before started_by existed, or when begin had no request context. Background clients (schedule, webhook, inbound-email, platform-event) name the enablement owner, not an interactive click. */\n\tstarted_by: {\n\tuser_id: string | null\n\tusername: string | null\n\tclient: \"session\" | \"mcp\" | \"cli\" | \"api-token\" | \"package-app\" | \"schedule\" | \"webhook\" | \"inbound-email\" | \"platform-event\" | \"execution-context\"\n\t/** Optional display label such as an API token name. Never a secret. */\n\tlabel: string | null\n} | null\n\tmetadata: Record<string, unknown>\n\tlog_count: number\n}\n\t/** Return value of a finished run (same bounded snapshot as run.metadata.result, capped at 4 KiB). Omitted while running or when the run kept none. */\n\tresult?: unknown\n\tlogs: Array<{\n\trun_id: string\n\tsequence: number\n\tlevel: \"debug\" | \"info\" | \"log\" | \"warn\" | \"error\"\n\tmessage: string\n\tfields: Record<string, unknown> | null\n}>\n\thop_samples?: Array<{\n\tatMs: number\n\tms: number\n\tconnectMs?: number\n\tserverMs?: number\n\tleaseMs?: number\n\tleaseSessionMs?: number\n\tleaseOutsideSessionMs?: number\n\taccessMs?: number\n\taccountStateMs?: number\n\twriteLeaseMs?: number\n\toperationMs?: number\n\tdispatchMs?: number\n\tstorageAuthorityMs?: number\n\tstorageLimitMs?: number\n\tstorageUsageMs?: number\n\tstorageUsageMeterMs?: number\n\tstorageUsageInventoryMs?: number\n\tstorageInventorySqlMs?: number\n\tstorageInventoryRowsRead?: number\n\tstorageInventoryRetryCount?: number\n\tstorageInventoryD1RetryCount?: number\n\tstorageInventoryBackoffMs?: number\n\tstorageUsageProbeMs?: number\n\tstorageSetRpcMs?: number\n\tstorageSetSetupMs?: number\n\tstorageSetToDoEntryMs?: number\n\tstorageSetSqliteMs?: number\n\tstorageSetPostWriteMs?: number\n\top: string\n\tstorageInventoryRegion?: string\n\tstorageInventoryPrimary?: boolean\n}> | null\n}"
 				},
 				{
+					"name": "runWorkerLogsQuery",
+					"domain": "runs",
+					"description": "Read up to 100 Worker hop diagnostics from the last three hours for an execution-context run you started. Supply run_id, hop_id, or both. Returns fixed HTTP status and lease rejection codes, never raw log text.",
+					"keywords": [
+						"run",
+						"worker",
+						"logs",
+						"execution context",
+						"hop",
+						"diagnostics"
+					],
+					"readOnly": true,
+					"idempotent": true,
+					"destructive": false,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "always",
+					"featureFlag": "run-worker-logs",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"run_id": {
+								"description": "A run you started on an execution context. Required unless hop_id is supplied.",
+								"type": "string",
+								"minLength": 1,
+								"maxLength": 128
+							},
+							"hop_id": {
+								"description": "A hop correlation ID from this capability or the Kody-ECP-Hop response header.",
+								"type": "string",
+								"maxLength": 208,
+								"pattern": "^[A-Za-z0-9_-]+\\.[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$"
+							}
+						},
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"status": {
+								"type": "string",
+								"enum": [
+									"ok",
+									"not_found",
+									"not_configured",
+									"query_failed"
+								]
+							},
+							"events": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"hop_id": {
+											"type": "string",
+											"maxLength": 208,
+											"pattern": "^[A-Za-z0-9_-]+\\.[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$"
+										},
+										"at": {
+											"type": "string",
+											"format": "date-time",
+											"pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+										},
+										"status_code": {
+											"type": "integer",
+											"minimum": 100,
+											"maximum": 599
+										},
+										"lease_rejection": {
+											"anyOf": [
+												{
+													"type": "string",
+													"const": "lease_ended"
+												},
+												{
+													"type": "null"
+												}
+											]
+										}
+									},
+									"required": [
+										"hop_id",
+										"at",
+										"status_code",
+										"lease_rejection"
+									],
+									"additionalProperties": false
+								}
+							}
+						},
+						"required": [
+							"status",
+							"events"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type RunWorkerLogsQueryInput = {\n\t/** A run you started on an execution context. Required unless hop_id is supplied. */\n\trun_id?: string\n\t/** A hop correlation ID from this capability or the Kody-ECP-Hop response header. */\n\thop_id?: string\n}",
+					"outputTypeDefinition": "type RunWorkerLogsQueryOutput = {\n\tstatus: \"ok\" | \"not_found\" | \"not_configured\" | \"query_failed\"\n\tevents: Array<{\n\thop_id: string\n\tat: string\n\tstatus_code: number\n\tlease_rejection: \"lease_ended\" | null\n}>\n}"
+				},
+				{
 					"name": "runSummary",
 					"domain": "runs",
 					"description": "Summarize recent run totals, open error count (excluding ignored/resolved), ignored/resolved counts, still-running count, and per-surface breakdown to answer \"is anything broken?\" before drilling into runList or runGet. Use runUpdate to mark handled error noise. Counts include successful ad-hoc execute runs. Records are retained about 30 days, capped per user, and pruned failure-last.",

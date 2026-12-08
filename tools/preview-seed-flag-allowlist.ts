@@ -16,6 +16,7 @@ export const previewSeedFlagAllowlist = [
 	'mcp-tasks',
 	'package-credential-suppliers',
 	'publish-offload',
+	'run-worker-logs',
 	'search-confident-match-detail',
 ] as const satisfies ReadonlyArray<FeatureFlagKey>
 

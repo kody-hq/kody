@@ -1,3 +1,4 @@
+import type { HopDiagnosticOwner } from './hop-diagnostic.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	outboundTimeoutMs,
@@ -3173,7 +3174,11 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		bodySha256: string
 	}): Promise<
 		| { ok: true; lease: ExecutionContextLease; sessionMs: number }
-		| { ok: false; code: string }
+		| {
+				ok: false
+				code: 'revoked' | 'bad_signature' | 'clock_skew' | 'replay'
+		  }
+		| { ok: false; code: 'lease_ended'; owner?: HopDiagnosticOwner }
 	> {
 		const startedAt = Date.now()
 		const snapshot = this.#snapshot()
@@ -3204,10 +3209,20 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 			return { ok: false, code: 'replay' }
 		}
 		const run = this.#run(input.runId)
-		if (!run || run.state !== 'committed') {
-			return { ok: false, code: 'lease_ended' }
+		if (!run) return { ok: false, code: 'lease_ended' }
+		if (run.state !== 'committed' || now > run.deadline) {
+			if (run.started_at === null) return { ok: false, code: 'lease_ended' }
+			const lease = JSON.parse(run.lease_json) as ExecutionContextLease
+			return {
+				ok: false,
+				code: 'lease_ended',
+				owner: {
+					runId: lease.runId,
+					orgId: lease.orgId,
+					requesterId: lease.requester.userId,
+				},
+			}
 		}
-		if (now > run.deadline) return { ok: false, code: 'lease_ended' }
 		return {
 			ok: true,
 			lease: JSON.parse(run.lease_json) as ExecutionContextLease,

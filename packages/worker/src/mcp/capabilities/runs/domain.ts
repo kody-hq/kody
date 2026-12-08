@@ -5,6 +5,7 @@ import { runListCapability } from './run-list.ts'
 import { runSummaryCapability } from './run-summary.ts'
 import { runUpdateBulkCapability } from './run-update-bulk.ts'
 import { runUpdateCapability } from './run-update.ts'
+import { runWorkerLogsQueryCapability } from './run-worker-logs-query.ts'
 
 export const runsDomain = defineDomain({
 	name: capabilityDomainNames.runs,
@@ -29,6 +30,7 @@ export const runsDomain = defineDomain({
 	capabilities: [
 		runListCapability,
 		runGetCapability,
+		runWorkerLogsQueryCapability,
 		runSummaryCapability,
 		runUpdateCapability,
 		runUpdateBulkCapability,

@@ -1,4 +1,5 @@
 import type { ErrorEvent } from '@sentry/core'
+import type * as Sentry from '@sentry/cloudflare'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { DeadlineExceededError } from '@kody-internal/shared/with-deadline.ts'
 import {
@@ -12,6 +13,13 @@ import {
 	filterSentryEvent,
 } from '#worker/sentry-options.ts'
 import { ApiError } from './errors.ts'
+import { handleOpenApiRequest } from './http-handler.ts'
+import {
+	hopDiagnosticHeader,
+	hopDiagnosticEventType,
+	runIdFromHopDiagnosticId,
+} from '#worker/execution-contexts/hop-diagnostic.ts'
+import { consoleInfo } from '#worker/test-support/console-spies.ts'
 
 const mocks = vi.hoisted(() => {
 	const authorizeRunCall = vi.fn()
@@ -26,7 +34,8 @@ const mocks = vi.hoisted(() => {
 	}
 })
 
-vi.mock('@sentry/cloudflare', () => ({
+vi.mock('@sentry/cloudflare', async (importOriginal) => ({
+	...(await importOriginal<typeof Sentry>()),
 	withScope: (
 		callback: (scope: {
 			setTag: typeof mocks.setTag
@@ -266,4 +275,84 @@ test('missing hop signature or disallowed route returns 401 without consuming Se
 	expect((routeError as ApiError).status).toBe(401)
 	expect((routeError as ApiError).code).toBe('execution_context_lease_invalid')
 	expect(mocks.captureException).not.toHaveBeenCalled()
+})
+
+test('the response and diagnostic for a signed ended lease use only server-resolved ownership', async () => {
+	const owner = {
+		runId: 'run_bound',
+		orgId: 'org_bound',
+		requesterId: 'person_bound',
+	}
+	mocks.authorizeRunCall.mockResolvedValueOnce({
+		ok: false,
+		code: 'lease_ended',
+		owner,
+	})
+	const pending: Array<Promise<unknown>> = []
+	const response = await handleOpenApiRequest({
+		...authBase,
+		env: {
+			...env,
+			COOKIE_SECRET: 'local signing fixture, not a deployed credential',
+		},
+		request: signedHopRequest({ runId: owner.runId }),
+		waitUntil: (promise) => pending.push(promise),
+	})
+	await Promise.all(pending)
+	expect(response.status).toBe(401)
+	const hopId = response.headers.get(hopDiagnosticHeader)
+	expect(hopId && runIdFromHopDiagnosticId(hopId)).toBe(owner.runId)
+	const event = consoleInfo.mock.calls
+		.map(([value]) => value)
+		.find((value) => value?.diagnosticType === hopDiagnosticEventType)
+	expect(event).toEqual({
+		diagnosticType: hopDiagnosticEventType,
+		diagnosticRunId: owner.runId,
+		diagnosticOrgId: owner.orgId,
+		diagnosticRequesterId: owner.requesterId,
+		diagnosticProof: expect.any(String),
+		hop_id: hopId,
+		at: expect.any(String),
+		status_code: 401,
+		lease_rejection: 'lease_ended',
+	})
+	expect(mocks.captureException).toHaveBeenCalledOnce()
+})
+
+test('a spoofed run header without an authenticated binding earns no diagnostic', async () => {
+	const response = await handleOpenApiRequest({
+		...authBase,
+		request: signedHopRequest({ runId: 'run_spoofed', omitSignature: true }),
+	})
+	expect(response.status).toBe(401)
+	expect(response.headers.has(hopDiagnosticHeader)).toBe(false)
+	expect(mocks.authorizeRunCall).not.toHaveBeenCalled()
+	expect(
+		consoleInfo.mock.calls.some(
+			([value]) => value?.diagnosticType === hopDiagnosticEventType,
+		),
+	).toBe(false)
+})
+
+test('a lease verdict for another run cannot be used to correlate a hop', async () => {
+	mocks.authorizeRunCall.mockResolvedValueOnce({
+		ok: false,
+		code: 'lease_ended',
+		owner: {
+			runId: 'run_bound',
+			orgId: 'org_bound',
+			requesterId: 'person_bound',
+		},
+	})
+	const response = await handleOpenApiRequest({
+		...authBase,
+		request: signedHopRequest({ runId: 'run_spoofed' }),
+	})
+	expect(response.status).toBe(401)
+	expect(response.headers.has(hopDiagnosticHeader)).toBe(false)
+	expect(
+		consoleInfo.mock.calls.some(
+			([value]) => value?.diagnosticType === hopDiagnosticEventType,
+		),
+	).toBe(false)
 })
