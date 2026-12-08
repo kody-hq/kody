@@ -23,6 +23,7 @@ import {
 	hasPublishedRuntimeArtifacts,
 	isDirectBundleDependency,
 	readPublishedBundleArtifact,
+	readPackageAppWorkerTemplate,
 	readPublishedSourceSnapshot,
 	writePublishedBundleArtifact,
 } from './published-runtime-artifacts.ts'
@@ -91,6 +92,20 @@ export function publishedBundleLoadIdentityKey(input: {
 	})
 }
 
+async function matchesIndexedBundle(
+	row: PublishedBundleArtifactRecord,
+	artifact: PublishedBundleArtifact,
+) {
+	// The index keeps only the newest row per target. Historical serving
+	// payloads still use the commit-keyed fallback without digest verification.
+	if (row.publishedCommit !== artifact.publishedCommit) return true
+	return (
+		row.dependenciesJson === JSON.stringify(artifact.dependencies) &&
+		(row.bundleSha256 == null ||
+			row.bundleSha256 === (await bundleArtifactSha256(artifact)))
+	)
+}
+
 async function hydratePublishedBundleArtifactRow(input: {
 	env: Env
 	row: PublishedBundleArtifactRecord
@@ -134,7 +149,8 @@ async function hydratePublishedBundleArtifactRow(input: {
 			kind: input.kind,
 			artifactName: input.artifactName,
 			entryPoint: input.entryPoint,
-		})
+		}) ||
+		!(await matchesIndexedBundle(input.row, artifact))
 	) {
 		return {
 			row: row,
@@ -178,6 +194,54 @@ export async function loadPublishedBundleArtifactByIdentity(input: {
 		entryPoint,
 		commit: input.commit,
 	})
+}
+
+export async function loadPublishedPackageAppWorkerTemplate(
+	input: Parameters<typeof readPackageAppWorkerTemplate>[0] & {
+		userId: string
+	},
+) {
+	const parts = await readPackageAppWorkerTemplate(input)
+	const [app, client] = await Promise.all([
+		(async () => {
+			if (!parts.app) return null
+			const entryPoint = normalizeEntryPoint(input.appEntry)
+			const row = await getPublishedBundleArtifactByIdentity(input.env.APP_DB, {
+				userId: input.userId,
+				sourceId: input.sourceId,
+				artifactKind: 'app',
+				artifactName: null,
+				entryPoint,
+			})
+			if (!row) return null
+			return (await matchesIndexedBundle(row, parts.app)) ? parts.app : null
+		})(),
+		(async () => {
+			if (!parts.client || !input.clientEntry) return parts.client
+			const entryPoint = normalizeEntryPoint(input.clientEntry)
+			const row = await getPublishedBundleArtifactByIdentity(input.env.APP_DB, {
+				userId: input.userId,
+				sourceId: input.sourceId,
+				artifactKind: 'app-client',
+				artifactName: null,
+				entryPoint,
+			})
+			if (!row) return undefined
+			if (row.publishedCommit !== input.publishedCommit) return parts.client
+			// The pointer carries only the module name, not the indexed bundle.
+			const { artifact } = await hydratePublishedBundleArtifactRow({
+				env: input.env,
+				row,
+				kind: 'app-client',
+				artifactName: null,
+				entryPoint,
+			})
+			return artifact?.mainModule === parts.client.mainModule
+				? parts.client
+				: undefined
+		})(),
+	])
+	return { app, client }
 }
 
 /**

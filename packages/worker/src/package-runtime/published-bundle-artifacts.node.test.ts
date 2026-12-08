@@ -811,6 +811,7 @@ test('reusePublishedPackageArtifactIfUnchanged copies clean targets and rebuilds
 	staleDep.artifact.dependencies = [
 		{ sourceId: 'source-dep', publishedCommit: 'dep-old', kodyId: 'dep' },
 	]
+	staleDep.row.dependenciesJson = JSON.stringify(staleDep.artifact.dependencies)
 	mockModule.getPublishedBundleArtifactByIdentity.mockResolvedValue(
 		staleDep.row,
 	)
@@ -877,6 +878,9 @@ test('sequential reuse checks without a shared dependency cache see a dependency
 	depArtifact.artifact.dependencies = [
 		{ sourceId: 'source-dep-a', publishedCommit: 'dep-1', kodyId: 'dep-a' },
 	]
+	depArtifact.row.dependenciesJson = JSON.stringify(
+		depArtifact.artifact.dependencies,
+	)
 	depArtifact.row.publishedCommit = 'commit-old'
 	mockModule.getPublishedBundleArtifactByIdentity.mockResolvedValue(
 		depArtifact.row,
@@ -925,6 +929,9 @@ test('reuse refuses a prior artifact whose dependency source another owner now h
 	depArtifact.artifact.dependencies = [
 		{ sourceId: 'source-dep-a', publishedCommit: 'dep-1', kodyId: 'dep-a' },
 	]
+	depArtifact.row.dependenciesJson = JSON.stringify(
+		depArtifact.artifact.dependencies,
+	)
 	mockModule.getPublishedBundleArtifactByIdentity.mockResolvedValue(
 		depArtifact.row,
 	)
@@ -972,6 +979,14 @@ function preBindingCrossPackageArtifact(
 	const publishedCommit = input.publishedCommit ?? 'commit-1'
 	const entryPoint = 'src/a.ts'
 	const artifactName = './a'
+	const dependencies = input.overrides?.dependencies ?? [
+		{
+			sourceId: 'source-dep',
+			publishedCommit: 'dep-1',
+			kodyId: 'dep',
+			packageId: 'pkg-dep',
+		},
+	]
 	return {
 		row: makeRow({
 			id: 'row-importable-a',
@@ -980,6 +995,7 @@ function preBindingCrossPackageArtifact(
 			artifactName,
 			entryPoint,
 			kvKey: `bundle-artifact:v1:source-1:${publishedCommit}:importable-module:${artifactName}:${entryPoint}`,
+			dependenciesJson: JSON.stringify(dependencies),
 		}),
 		artifact: makeKvArtifact({
 			kind: 'importable-module',
@@ -991,14 +1007,7 @@ function preBindingCrossPackageArtifact(
 				'dist/a.js':
 					'export default async function a() { return fetch("https://example.com") }',
 			},
-			dependencies: [
-				{
-					sourceId: 'source-dep',
-					publishedCommit: 'dep-1',
-					kodyId: 'dep',
-					packageId: 'pkg-dep',
-				},
-			],
+			dependencies,
 			packageContext: {
 				packageId: 'pkg-1',
 				kodyId: 'multi-export',
