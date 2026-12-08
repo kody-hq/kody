@@ -300,7 +300,7 @@ export class SessionPublishFinalization {
 			if (!adopted || !source) return await this.fail(claimed, baseUrl, reason)
 			const rollback = {
 				...claimed,
-				rollback: { reason, publishedAttempt: source.published_attempt },
+				rollback: { reason, publishedAttempt: source.published_attempt ?? 0 },
 			}
 			if (!(await this.write(rollback, rollback.leaseUntil))) return reason
 			return await this.fail(rollback, baseUrl, reason)
