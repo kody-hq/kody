@@ -115,7 +115,7 @@ export async function reviewTransferReleases(input: {
 			let release: ReviewSubject['release'] = stagingBudgetExceeded
 				? {
 						failure: 'renamed_build_failed',
-						message: `The transfer exceeds the staging budget of ${input.maxPackages} packages. Split the batch and run fresh dry runs.`,
+						message: `The transfer exceeds the staging budget of ${input.maxPackages} packages. No release was staged.`,
 					}
 				: (prior?.packages.find((pkg) => pkg.id === id)?.release ??
 					(input.canStage

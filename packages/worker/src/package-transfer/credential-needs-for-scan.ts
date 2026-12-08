@@ -129,6 +129,9 @@ export async function readCredentialNeedsForPrune(input: {
 				pins.set(dep.sourceId, commits)
 			}
 		}
+		if (artifacts.length > 0 && !sources.has(sourceId)) {
+			sources.set(sourceId, await readEntitySourceById(env.APP_DB, sourceId))
+		}
 		const source = sources.get(sourceId)
 		if (
 			artifacts.length === 0 ||

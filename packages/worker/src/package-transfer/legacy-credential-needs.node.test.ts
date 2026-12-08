@@ -1152,9 +1152,8 @@ test('cleanup names the missing revision and does not trust a newer bundle row',
 		}),
 	)
 	expect(await scan()).toEqual({
-		unreadableReason: expect.stringContaining(
-			'No published_bundle_artifacts rows with dependencies_json for @bradhave/beta at commit commit-1 (source src-beta). Republish this package',
-		),
+		unreadableReason:
+			'No published_bundle_artifacts rows with dependencies_json for @bradhave/beta at commit commit-1 (source src-beta). Republish this package to regenerate its bundle dependency metadata.',
 	})
 	retainFixtureBundles(identity, [gammaDependency])
 	kvValues.set(
@@ -1173,6 +1172,18 @@ test('cleanup names the missing revision and does not trust a newer bundle row',
 			}),
 		}),
 	)
+	expect(await scan()).toMatchObject({
+		checkedVersions: [
+			['src-beta', 'commit-1'],
+			['src-gamma', 'commit-1'],
+		],
+	})
+	sqlite.exec(`
+		UPDATE entity_sources SET published_commit = 'commit-2' WHERE id = 'src-beta';
+		UPDATE published_bundle_artifacts
+		SET published_commit = 'commit-1', artifact_name = '.', dependencies_json = '[]'
+		WHERE source_id = 'src-beta';
+	`)
 	expect(await scan()).toMatchObject({
 		checkedVersions: [
 			['src-beta', 'commit-1'],
