@@ -703,14 +703,15 @@ function managerState(input: {
 	}
 	const printed = input.run('launchctl', ['print', launchdTarget(input.ecid)])
 	const disabled = input.run('launchctl', ['print-disabled', `gui/${uid()}`])
+	const reachable = printed.ok || disabled.ok
 	const pid = Number(printed.stdout.match(/\bpid = (\d+)/)?.[1])
 	const isDisabled = new RegExp(
 		`"${launchdLabel(input.ecid).replace(/\./g, '\\.')}" => (true|disabled)`,
 	).test(disabled.stdout)
 	return {
-		reachable: true,
+		reachable,
 		loaded: printed.ok,
-		enabled: !isDisabled,
+		enabled: disabled.ok ? !isDisabled : printed.ok ? true : null,
 		running: printed.ok && /\bstate = running\b/.test(printed.stdout),
 		pid: printed.ok && Number.isInteger(pid) && pid > 0 ? pid : null,
 		loadedNode: printed.ok ? launchdLoadedNode(printed.stdout) : null,
@@ -899,10 +900,18 @@ export function serviceStatus(input: {
 			})
 		}
 	}
+	if (manager === 'launchd' && !state.reachable) {
+		base.problems.push({
+			code: 'user-manager-unavailable',
+			message:
+				'launchd GUI session is not reachable (for example over SSH with nobody logged in at the Mac). The service starts at the next login.',
+			fix: 'kody daemon install (from a logged-in Mac session)',
+		})
+	}
 	base.enabled = state.enabled
 	base.running = state.running
 	base.pid = state.pid
-	if (!state.enabled && !base.stopped) {
+	if (state.enabled === false && !base.stopped) {
 		base.problems.push({
 			code: 'not-enabled',
 			message:
@@ -910,7 +919,13 @@ export function serviceStatus(input: {
 			fix: 'kody daemon install',
 		})
 	}
-	if ('loaded' in state && !state.loaded && state.enabled && !base.stopped) {
+	if (
+		'loaded' in state &&
+		state.reachable &&
+		!state.loaded &&
+		state.enabled === true &&
+		!base.stopped
+	) {
 		base.problems.push({
 			code: 'not-loaded',
 			message: 'The service is installed but not loaded in launchd.',
@@ -920,7 +935,12 @@ export function serviceStatus(input: {
 	if (!state.running && !base.stopped) {
 		base.stopRequested = readJson<{ at: string }>(paths.stopRequestedPath)
 	}
-	if (!state.running && !base.stopped && !base.stopRequested) {
+	if (
+		!state.running &&
+		!base.stopped &&
+		!base.stopRequested &&
+		!(manager === 'launchd' && !state.reachable)
+	) {
 		base.problems.push({
 			code: 'not-running',
 			message: 'The service is not running.',
@@ -987,8 +1007,8 @@ export function formatServiceStatus(
 	return lines.join('\n')
 }
 
-const launchdUnloadPollMs = 100
-const launchdUnloadMaxAttempts = 50
+const launchdUnloadPollMs = 200
+const launchdUnloadMaxAttempts = 150
 const launchdBootstrapRetryDelaysMs = [100, 200, 400, 800, 1000]
 
 function isTransientLaunchdBootstrapError(stderr: string) {

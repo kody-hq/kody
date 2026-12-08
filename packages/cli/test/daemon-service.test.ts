@@ -1675,6 +1675,23 @@ test('launchd status distinguishes installed-but-not-loaded from disabled', () =
 		disabled.problems.map((p) => p.code),
 		['not-enabled', 'not-running'],
 	)
+
+	const unreachable = service.serviceStatus({
+		apiUrl,
+		ecid,
+		cliVersion: '1.2.3',
+		platform: 'darwin',
+		isRoot: false,
+		tmpDir: null,
+		expectedUnit: unit,
+		readText: (path) => (path === paths.unitPath ? unit : null),
+		run: () => ({ ok: false, stdout: '', stderr: 'Could not find domain' }),
+	})
+	assert.equal(unreachable.enabled, null)
+	assert.deepEqual(
+		unreachable.problems.map((p) => p.code),
+		['user-manager-unavailable'],
+	)
 })
 
 test('daemon env set reports failure instead of restarted when launchd bootstrap fails', async () => {
