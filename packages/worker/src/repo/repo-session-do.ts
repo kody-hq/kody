@@ -8,7 +8,10 @@ import {
 	type IsolatedModuleArtifactRebuildRequest,
 } from '#worker/package-invocations/module-artifacts.ts'
 import { repoSessionState } from './repo-session-state.ts'
-import { SessionPublishFinalization } from './session-publish-finalization.ts'
+import {
+	SessionPublishFinalization,
+	type AdoptPackageFinalizationInput,
+} from './session-publish-finalization.ts'
 import {
 	deletePackageSourceBranch,
 	runPackageMergeEngine,
@@ -4769,6 +4772,10 @@ class RepoSessionBase extends DurableObject<Env> {
 		if (row?.status === 'active' || row?.status === 'published') {
 			await this.releasePublishedSessionScratch(row.id, input.userId)
 		}
+	}
+
+	async adoptPackageFinalization(input: AdoptPackageFinalizationInput) {
+		return await this.sessionFinalization().adopt(input)
 	}
 
 	async finishPackagePublish(input: {

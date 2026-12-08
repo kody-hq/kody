@@ -37,6 +37,10 @@ import type {
 import type { RepoCheckStep } from './isolated-runner-limit-message.ts'
 import type { PackageServingUpdate } from './package-serving-update.ts'
 import type { PackageMergeRequestResult } from './package-merge-result.ts'
+import type {
+	AdoptPackageFinalizationInput,
+	SessionPublishFinalization,
+} from './session-publish-finalization.ts'
 // Type-only: an inline `type` specifier keeps a runtime import of
 // publish-work.ts and creates an import cycle through checks.ts.
 import type {
@@ -256,6 +260,9 @@ export type RepoSessionRpc = {
 		publisherRequest?: RequestContext | null
 		expectedHeadCommit?: string
 	}) => Promise<RepoSessionPublishResult>
+	adoptPackageFinalization: (
+		input: AdoptPackageFinalizationInput,
+	) => ReturnType<SessionPublishFinalization['adopt']>
 	finishPackagePublish: (payload: {
 		sessionId: string
 		userId: OwnerId

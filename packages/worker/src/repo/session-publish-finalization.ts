@@ -7,8 +7,13 @@ import {
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { CommunityActionError } from '#worker/community/errors.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import {
+	publishChecksVersion,
+	readPublishedPublishChecksVersion,
+} from '#worker/package-runtime/published-runtime-artifacts.ts'
 import { isUserCodeError } from '#worker/user-code-error.ts'
 import { getEntitySourceByIdForUser } from './entity-sources.ts'
+import { readPublishGitNoteFromArtifactsRepo } from './publish-git-notes.ts'
 import { listPublishedBundleArtifactProvenance } from './published-bundle-artifacts-repo.ts'
 import type { RepoSessionLastPublish } from './types.ts'
 
@@ -26,6 +31,8 @@ type Finalization = {
 	commit: string
 	startedAt: string
 	absorbedUpstreamCommit?: string
+	expectedPriorServingCommit?: string
+	readyToPromote?: boolean
 	builtTargets?: number
 	lastAttemptTimedOut?: boolean
 	notice?: string
@@ -33,6 +40,15 @@ type Finalization = {
 	attempts: number
 	finishedAt: string | null
 	error: string | null
+}
+
+export type AdoptPackageFinalizationInput = {
+	userId: OwnerId
+	sourceId: string
+	packageId: string
+	expectedSealedCommit: string
+	expectedPriorServingCommit: string
+	dryRun: boolean
 }
 
 export class SessionPublishFinalization {
@@ -82,12 +98,75 @@ export class SessionPublishFinalization {
 		return record ? publishStatus(record) : null
 	}
 
+	async adopt(input: AdoptPackageFinalizationInput) {
+		const { sourceId, packageId, userId, expectedPriorServingCommit } = input
+		const commit = input.expectedSealedCommit
+		const refusal = (reason: string) => ({
+			outcome: 'refused' as const,
+			reason,
+		})
+		const source = await getEntitySourceByIdForUser(this.env.APP_DB, {
+			id: sourceId,
+			userId,
+		})
+		if (source?.entity_kind !== 'package' || source.entity_id !== packageId)
+			return refusal('Package source not found.')
+		const existing = await this.storage.get<Finalization>(storageKey)
+		if (existing) {
+			if (
+				existing.commit !== commit ||
+				existing.expectedPriorServingCommit !== expectedPriorServingCommit
+			)
+				return refusal('A different finalization handoff is already recorded.')
+			return { outcome: 'tracked' as const, status: publishStatus(existing) }
+		}
+		if (source.published_commit !== commit)
+			return refusal(
+				'The published commit does not match the expected sealed commit.',
+			)
+		if (
+			commit === expectedPriorServingCommit ||
+			source.serving_commit !== expectedPriorServingCommit
+		)
+			return refusal(
+				'The serving commit does not match a distinct expected prior commit.',
+			)
+		const seal = await readPublishedPublishChecksVersion({
+			env: this.env,
+			sourceId,
+			publishedCommit: commit,
+		})
+		if (seal !== publishChecksVersion)
+			return refusal(
+				'The expected published commit has no current publish seal.',
+			)
+		const note = await readPublishGitNoteFromArtifactsRepo({
+			env: this.env,
+			repoId: source.repo_id,
+			commitOid: commit,
+		})
+		if (!note.found)
+			return refusal('The expected published commit has no publish note.')
+		if (input.dryRun) return { outcome: 'would_schedule' as const }
+		await this.schedule({
+			sessionId: `admin-adopt-publish-${sourceId}-${commit}`,
+			sourceId,
+			packageId,
+			userId,
+			commit,
+			expectedPriorServingCommit,
+			startedAt: new Date().toISOString(),
+		})
+		return { outcome: 'scheduled' as const }
+	}
+
 	async closeSession(record?: Finalization) {
 		if (!this.closing) {
 			this.closing = (async () => {
 				const tracked =
 					record ?? (await this.storage.get<Finalization>(storageKey))
-				if (tracked) await this.close(tracked)
+				if (tracked && tracked.expectedPriorServingCommit === undefined)
+					await this.close(tracked)
 			})()
 		}
 		const closing = this.closing
@@ -191,6 +270,8 @@ export class SessionPublishFinalization {
 			source?.published_commit === claimed.commit &&
 			(source.serving_commit === claimed.commit ||
 				source.held_commit === claimed.commit)
+		const adopted = claimed.expectedPriorServingCommit !== undefined
+		const reconcile = adopted ? claimed.readyToPromote : alreadyPromoted
 		try {
 			await this.closeSession(claimed)
 		} catch (cause) {
@@ -209,7 +290,17 @@ export class SessionPublishFinalization {
 			if (source?.published_commit !== claimed.commit) {
 				error =
 					'A newer publish or ownership change superseded this finalization.'
-			} else if (alreadyPromoted && priorAttempts <= maxWaveAttempts) {
+			} else if (
+				claimed.expectedPriorServingCommit !== undefined &&
+				source.serving_commit !== claimed.expectedPriorServingCommit &&
+				source.serving_commit !== claimed.commit
+			) {
+				error =
+					'The serving commit changed after adoption; no revision was promoted.'
+			} else if (
+				reconcile &&
+				priorAttempts < maxWaveAttempts + (adopted ? 0 : 1)
+			) {
 				const { advanceServingCommit } =
 					await import('#worker/package-capabilities/serving-commit-advance.ts')
 				await withDeadline(
@@ -217,8 +308,10 @@ export class SessionPublishFinalization {
 					() => advanceServingCommit(revision),
 				)
 			} else if (priorAttempts >= maxWaveAttempts) {
-				error = alreadyPromoted
-					? 'The revision was promoted, but post-build finalization did not complete.'
+				error = reconcile
+					? adopted
+						? 'Serving or job reconciliation failed after three attempts. Inspect the serving revision and job bindings.'
+						: 'The revision was promoted, but post-build finalization did not complete.'
 					: await this.fail(
 							claimed,
 							baseUrl,
@@ -240,6 +333,7 @@ export class SessionPublishFinalization {
 							publishedCommit: claimed.commit,
 							baseUrl,
 							maxTargets: maxTargetsPerWave,
+							...(adopted ? { deferServingAdvance: true } : {}),
 							signal,
 						}),
 				)
@@ -253,6 +347,17 @@ export class SessionPublishFinalization {
 					}
 					await this.write(next, Date.now())
 					return { record: next, progressed: true }
+				}
+				if (adopted) {
+					const ready = {
+						...claimed,
+						readyToPromote: true,
+						attempts: 0,
+						leaseUntil: 0,
+						lastAttemptTimedOut: false,
+					}
+					await this.write(ready, Date.now())
+					return { record: ready, progressed: true }
 				}
 			}
 			if (!error) {
@@ -272,7 +377,12 @@ export class SessionPublishFinalization {
 			}
 		} catch (cause) {
 			const timedOut = isDeadlineExceededError(cause)
-			if (timedOut || alreadyPromoted || (await this.isPromoted(claimed))) {
+			if (
+				timedOut ||
+				reconcile ||
+				alreadyPromoted ||
+				(await this.isPromoted(claimed))
+			) {
 				const retry = { ...claimed, lastAttemptTimedOut: timedOut }
 				await this.write(retry, retry.leaseUntil)
 				return { record: retry, progressed: false }

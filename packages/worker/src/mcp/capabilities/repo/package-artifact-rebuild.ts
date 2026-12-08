@@ -876,6 +876,7 @@ export async function rebuildPublishedPackageArtifactsViaRepoSession(input: {
 	force?: boolean
 	/** Rebuild at most this many unbuilt targets per call (resumable). */
 	maxTargets?: number
+	deferServingAdvance?: boolean
 	signal?: AbortSignal
 	/**
 	 * Publish offload: persist this verified upload (every target, checked
@@ -902,7 +903,11 @@ export async function rebuildPublishedPackageArtifactsViaRepoSession(input: {
 			input.signal?.throwIfAborted()
 			// Only a full pass (every package target, none left for a later
 			// batch) proves the commit is complete enough to serve.
-			if (input.targets == null && (result.remainingTargetCount ?? 0) === 0) {
+			if (
+				!input.deferServingAdvance &&
+				input.targets == null &&
+				(result.remainingTargetCount ?? 0) === 0
+			) {
 				await advanceServingCommit({
 					env: input.env,
 					sourceId: input.sourceId,

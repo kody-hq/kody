@@ -337,3 +337,73 @@ export const adminPublishFinalizeResumeCapability = defineDomainCapability(
 		},
 	},
 )
+
+export const adminAdoptPackageFinalizationCapability = defineDomainCapability(
+	capabilityDomainNames.admin,
+	{
+		...adminMutationCapabilityAccess,
+		destructive: true,
+		name: 'adminAdoptPackageFinalization',
+		contextRuns: 'deny',
+		description:
+			'Adopt a sealed, noted package publish into durable artifact and serving finalization. Requires the exact published and prior serving commits. Defaults to dry run; repeat with the same inputs to read the tracked outcome.',
+		keywords: ['admin', 'publish', 'finalize', 'adopt', 'package'],
+		inputSchema: z.object({
+			packageId: z.string().min(1),
+			expectedSealedCommit: z.string().min(1),
+			expectedPriorServingCommit: z.string().min(1),
+			dryRun: z.boolean().optional(),
+		}),
+		outputSchema: z.discriminatedUnion('outcome', [
+			z.object({ outcome: z.literal('would_schedule') }),
+			z.object({ outcome: z.literal('scheduled') }),
+			z.object({ outcome: z.literal('refused'), reason: z.string() }),
+			z.object({
+				outcome: z.literal('tracked'),
+				status: z.object({
+					state: z.string(),
+					published_commit: z.string().nullable(),
+					error_message: z.string().nullable(),
+				}),
+			}),
+		]),
+		async handler(args, ctx) {
+			const dryRun = args.dryRun !== false
+			return auditAdminCapabilityInvocation(
+				ctx,
+				'adminAdoptPackageFinalization',
+				async () => {
+					const pkg = await getSavedPackageByIdInAnyOrg(
+						ctx.env.APP_DB,
+						args.packageId,
+					)
+					if (!pkg)
+						return {
+							outcome: 'refused' as const,
+							reason: 'Saved package not found.',
+						}
+					return await withDeadline(
+						{
+							label: 'repo_session.adopt_package_finalization',
+							timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+						},
+						() =>
+							repoSessionRpc(
+								ctx.env,
+								`admin-adopt-publish-${pkg.sourceId}-${args.expectedSealedCommit}`,
+							).adoptPackageFinalization({
+								...args,
+								dryRun,
+								sourceId: pkg.sourceId,
+								userId: pkg.userId,
+							}),
+					)
+				},
+				{
+					successReason: (result) =>
+						`dry_run=${dryRun};package=${args.packageId};outcome=${result.outcome}`,
+				},
+			)
+		},
+	},
+)

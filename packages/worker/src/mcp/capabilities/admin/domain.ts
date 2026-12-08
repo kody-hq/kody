@@ -134,7 +134,10 @@ import { adminPublishedImportableArtifactBackfillCapability } from './admin-publ
 import { adminPublishedSourceSnapshotBackfillCapability } from './admin-published-source-snapshot-backfill.ts'
 import { adminPublishedCommitRefRepairCapability } from './admin-published-commit-ref-repair.ts'
 import { adminProtectedMainMigrateCapability } from './admin-protected-main-migrate.ts'
-import { adminPublishFinalizeResumeCapability } from './admin-publish-finalize-resume.ts'
+import {
+	adminAdoptPackageFinalizationCapability,
+	adminPublishFinalizeResumeCapability,
+} from './admin-publish-finalize-resume.ts'
 import { adminCredentialInventoryScanCapability } from './admin-credential-inventory-scan.ts'
 import { adminLegacyCredentialUsageCapability } from './admin-legacy-credential-usage.ts'
 import { adminCredentialPathSegmentImpactCapability } from './admin-credential-path-segment-impact.ts'
@@ -276,6 +279,7 @@ export const adminDomain = defineDomain({
 		adminPackageAppHostMigrationOwnerNoticeCapability,
 		adminPublishedImportableArtifactBackfillCapability,
 		adminPublishFinalizeResumeCapability,
+		adminAdoptPackageFinalizationCapability,
 		adminPreBindingArtifactRebuildCapability,
 		adminListedPackageFetchBindingScanCapability,
 		adminCredentialAttributionLogReportCapability,

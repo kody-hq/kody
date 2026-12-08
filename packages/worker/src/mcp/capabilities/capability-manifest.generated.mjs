@@ -15342,6 +15342,143 @@ export const capabilityManifest = {
 					"outputTypeDefinition": "type AdminPublishFinalizeResumeOutput = {\n\tdryRun: boolean\n\toutcomes: Array<{\n\tpackageId: string\n\townerUserId: string | null\n\tsourceId: string | null\n\tpublishedCommit: string | null\n\toutcome: \"complete\" | \"incomplete\" | \"resumed\" | \"partially_resumed\" | \"skipped_not_found\" | \"skipped_unpublished\" | \"skipped_head_differs\" | \"failed\"\n\tsealed?: boolean\n\tstaleJobCount?: number\n\tpublishNoteFound?: boolean\n\tunbuiltArtifactTargetCount?: number\n\trebuiltTargetCount?: number\n\tremainingTargetCount?: number\n\terror?: string\n}>\n}"
 				},
 				{
+					"name": "adminAdoptPackageFinalization",
+					"domain": "admin",
+					"description": "Adopt a sealed, noted package publish into durable artifact and serving finalization. Requires the exact published and prior serving commits. Defaults to dry run; repeat with the same inputs to read the tracked outcome.",
+					"keywords": [
+						"admin",
+						"publish",
+						"finalize",
+						"adopt",
+						"package"
+					],
+					"readOnly": false,
+					"idempotent": false,
+					"destructive": true,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"requiredRole": "admin",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"packageId": {
+								"type": "string",
+								"minLength": 1
+							},
+							"expectedSealedCommit": {
+								"type": "string",
+								"minLength": 1
+							},
+							"expectedPriorServingCommit": {
+								"type": "string",
+								"minLength": 1
+							},
+							"dryRun": {
+								"type": "boolean"
+							}
+						},
+						"required": [
+							"packageId",
+							"expectedSealedCommit",
+							"expectedPriorServingCommit"
+						],
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"oneOf": [
+							{
+								"type": "object",
+								"properties": {
+									"outcome": {
+										"type": "string",
+										"const": "would_schedule"
+									}
+								},
+								"required": [
+									"outcome"
+								],
+								"additionalProperties": false
+							},
+							{
+								"type": "object",
+								"properties": {
+									"outcome": {
+										"type": "string",
+										"const": "scheduled"
+									}
+								},
+								"required": [
+									"outcome"
+								],
+								"additionalProperties": false
+							},
+							{
+								"type": "object",
+								"properties": {
+									"outcome": {
+										"type": "string",
+										"const": "refused"
+									},
+									"reason": {
+										"type": "string"
+									}
+								},
+								"required": [
+									"outcome",
+									"reason"
+								],
+								"additionalProperties": false
+							},
+							{
+								"type": "object",
+								"properties": {
+									"outcome": {
+										"type": "string",
+										"const": "tracked"
+									},
+									"status": {
+										"type": "object",
+										"properties": {
+											"state": {
+												"type": "string"
+											},
+											"published_commit": {
+												"type": [
+													"string",
+													"null"
+												]
+											},
+											"error_message": {
+												"type": [
+													"string",
+													"null"
+												]
+											}
+										},
+										"required": [
+											"state",
+											"published_commit",
+											"error_message"
+										],
+										"additionalProperties": false
+									}
+								},
+								"required": [
+									"outcome",
+									"status"
+								],
+								"additionalProperties": false
+							}
+						]
+					},
+					"inputTypeDefinition": "type AdminAdoptPackageFinalizationInput = {\n\tpackageId: string\n\texpectedSealedCommit: string\n\texpectedPriorServingCommit: string\n\tdryRun?: boolean\n}",
+					"outputTypeDefinition": "type AdminAdoptPackageFinalizationOutput = {\n\toutcome: \"would_schedule\"\n} | {\n\toutcome: \"scheduled\"\n} | {\n\toutcome: \"refused\"\n\treason: string\n} | {\n\toutcome: \"tracked\"\n\tstatus: {\n\tstate: string\n\tpublished_commit: string | null\n\terror_message: string | null\n}\n}"
+				},
+				{
 					"name": "adminPreBindingArtifactRebuild",
 					"domain": "admin",
 					"description": "Rebuild pre-binding module/importable/job/app bundles (GHSA-5fv3), not browser app-client bundles. Works at the current published commit without source, version, visibility, enablement, job or hostname changes. Rechecks each target; not yet current is rebuilt_unverified, not failed. dryRun defaults true. Page one call at a time until nextCursor is null. Use maxTargets to split large packages.",

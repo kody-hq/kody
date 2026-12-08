@@ -7,7 +7,10 @@ import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { CommunityActionError } from '#worker/community/errors.ts'
-import { buildPublishedPublishChecksKvKey } from '#worker/package-runtime/published-runtime-artifacts.ts'
+import {
+	buildPublishedPublishChecksKvKey,
+	publishChecksVersion,
+} from '#worker/package-runtime/published-runtime-artifacts.ts'
 import type * as EntitySourcesModule from '#worker/repo/entity-sources.ts'
 import type * as HeldForApprovalNoticeModule from '#mcp/capabilities/packages/held-for-approval-publish-status.ts'
 import { entitySourcesTableSql } from '#worker/repo/entity-sources-test-schema.ts'
@@ -28,6 +31,13 @@ const mockModule = vi.hoisted(() => ({
 	loadHeldForApprovalPublishStatus: vi.fn(),
 	listPublishedBundleArtifactProvenance: vi.fn(),
 	advanceServingCommit: vi.fn(),
+	readPublishGitNoteFromArtifactsRepo: vi.fn(),
+}))
+
+vi.mock('#worker/repo/publish-git-notes.ts', async (importOriginal) => ({
+	...(await importOriginal<object>()),
+	readPublishGitNoteFromArtifactsRepo:
+		mockModule.readPublishGitNoteFromArtifactsRepo,
 }))
 
 vi.mock('#worker/repo/published-bundle-artifacts-repo.ts', () => ({
@@ -182,6 +192,133 @@ const finalizationInput = {
 	commit: 'commit-new',
 	startedAt: '2026-12-08T03:04:00.000Z',
 }
+
+async function adoptablePublish() {
+	resetMocks()
+	const { storage, setAlarm } = finalizationStorage()
+	const { kv } = createMemoryKvNamespace()
+	const env = { APP_DB: {}, BUNDLE_ARTIFACTS_KV: kv } as Env
+	const close = vi.fn(async () => {})
+	const wake = () => new SessionPublishFinalization(storage, env, close)
+	const source = {
+		entity_kind: 'package',
+		entity_id: finalizationInput.packageId,
+		repo_id: 'repo-1',
+		published_commit: 'commit-new',
+		serving_commit: 'commit-old',
+	}
+	mockModule.getEntitySourceByIdForUser.mockResolvedValue(source)
+	const note = mockModule.readPublishGitNoteFromArtifactsRepo
+	const seal = () =>
+		kv.put(
+			buildPublishedPublishChecksKvKey({
+				sourceId: finalizationInput.sourceId,
+				publishedCommit: 'commit-new',
+			}),
+			JSON.stringify({ version: publishChecksVersion }),
+		)
+	const input = {
+		...finalizationInput,
+		expectedSealedCommit: 'commit-new',
+		expectedPriorServingCommit: 'commit-old',
+		dryRun: false,
+	}
+	return { wake, setAlarm, close, source, note, seal, input }
+}
+
+test('admin adoption refuses mismatched revisions or missing publish evidence and dry run never schedules', async () => {
+	const { wake, setAlarm, note, seal, input } = await adoptablePublish()
+	await expect(
+		wake().adopt({ ...input, expectedSealedCommit: 'other' }),
+	).resolves.toMatchObject({
+		outcome: 'refused',
+		reason: expect.stringContaining('published commit'),
+	})
+	await expect(
+		wake().adopt({ ...input, expectedPriorServingCommit: 'other' }),
+	).resolves.toMatchObject({
+		outcome: 'refused',
+		reason: expect.stringContaining('serving commit'),
+	})
+	await expect(wake().adopt(input)).resolves.toMatchObject({
+		outcome: 'refused',
+		reason: expect.stringContaining('seal'),
+	})
+	await seal()
+	note.mockResolvedValue({ found: false })
+	await expect(wake().adopt(input)).resolves.toMatchObject({
+		outcome: 'refused',
+		reason: expect.stringContaining('publish note'),
+	})
+	note.mockResolvedValue({ found: true })
+	await expect(wake().adopt({ ...input, dryRun: true })).resolves.toEqual({
+		outcome: 'would_schedule',
+	})
+	expect(setAlarm).not.toHaveBeenCalled()
+	expect(await wake().status()).toBeNull()
+})
+
+test.each([true, false])(
+	'adopted job reconciliation retries after promotion (recovers: %s)',
+	async (recovers) => {
+		vi.useFakeTimers()
+		try {
+			const { wake, setAlarm, close, source, note, seal, input } =
+				await adoptablePublish()
+			await seal()
+			note.mockResolvedValue({ found: true })
+			const rebuild = mockModule.rebuildPublishedPackageArtifactsViaRepoSession
+			rebuild.mockResolvedValue({ rebuiltTargetCount: 8 })
+			const advance = mockModule.advanceServingCommit
+			advance.mockImplementation(async () => {
+				source.serving_commit = 'commit-new'
+				throw new Error('job sync unavailable')
+			})
+			if (recovers) {
+				advance
+					.mockImplementationOnce(async () => {
+						source.serving_commit = 'commit-new'
+						throw new Error('job sync unavailable')
+					})
+					.mockResolvedValueOnce(true)
+			}
+			expect(await wake().adopt(input)).toEqual({ outcome: 'scheduled' })
+			await wake().alarm()
+			expect(rebuild).toHaveBeenCalledWith(
+				expect.objectContaining({
+					publishedCommit: 'commit-new',
+					deferServingAdvance: true,
+				}),
+			)
+			expect(source.serving_commit).toBe('commit-old')
+			await wake().alarm()
+			expect(source.serving_commit).toBe('commit-new')
+			expect(await wake().status()).toMatchObject({ state: 'finalizing' })
+			for (let n = 0; n < (recovers ? 1 : 3); n++) {
+				await vi.advanceTimersByTimeAsync(
+					setAlarm.mock.lastCall![0] - Date.now(),
+				)
+				await wake().alarm()
+			}
+			expect(rebuild).toHaveBeenCalledTimes(1)
+			expect(close).not.toHaveBeenCalled()
+			expect(advance).toHaveBeenCalledTimes(recovers ? 2 : 3)
+			expect(await wake().adopt({ ...input, dryRun: true })).toMatchObject({
+				outcome: 'tracked',
+				status: recovers
+					? { state: 'published' }
+					: {
+							state: 'finalization_failed',
+							error_message: expect.stringContaining(
+								'job reconciliation failed',
+							),
+						},
+			})
+		} finally {
+			vi.useRealTimers()
+		}
+	},
+)
 
 test('provenance outages rearm the alarm without consuming rebuild attempts', async () => {
 	vi.useFakeTimers()
