@@ -412,7 +412,23 @@ async function readDryRunJob(env: Env, actorId: string, instanceId: string) {
 		!/^[0-9a-f-]{36}$/.test(instanceId.slice(prefix.length))
 	)
 		throw new McpCallerError('No matching package transfer dry-run job.')
-	return await (await orgTransferWorkflows(env).get(instanceId)).status()
+	const status = await (
+		await orgTransferWorkflows(env).get(instanceId)
+	).status()
+	const orgs = z
+		.object({ fromOrgId: z.string(), toOrgId: z.string() })
+		.safeParse(status.output)
+	if (status.output != null) {
+		if (!orgs.success)
+			throw new McpCallerError('No matching package transfer dry-run job.')
+		const owned = await Promise.all([
+			ownsOrg(env.APP_DB, orgs.data.fromOrgId, actorId),
+			ownsOrg(env.APP_DB, orgs.data.toOrgId, actorId),
+		])
+		if (!owned.every(Boolean))
+			throw new McpCallerError('The acting admin must own both orgs.')
+	}
+	return status
 }
 
 export const adminPackageTransferDryRunJobCapability = defineDomainCapability(
@@ -463,7 +479,7 @@ export const adminPackageTransferDryRunJobCapability = defineDomainCapability(
 							instance_id: instanceId,
 							status: status.status,
 							result: status.output ?? null,
-							error: status.error?.message ?? null,
+							error: status.error ? 'The dry-run workflow failed.' : null,
 						}
 					}
 					if (!fromOrgId || !toOrgId || !packageIds || fromOrgId === toOrgId)

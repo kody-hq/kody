@@ -59,11 +59,17 @@ async function runPackageTransferDryRunJob(input: {
 	startedAt: number
 }) {
 	const { env, instanceId, payload, step } = input
+	const orgs = { fromOrgId: payload.fromOrgId, toOrgId: payload.toOrgId }
 	const denied = await step.do('authorize dry run', () =>
 		actorDenied(env, payload),
 	)
 	if (denied)
-		return { outcome: 'refused' as const, reason: denied.message, plan: null }
+		return {
+			...orgs,
+			outcome: 'refused' as const,
+			reason: denied.message,
+			plan: null,
+		}
 	try {
 		const plan = await runPackageTransfer({
 			...payload,
@@ -84,6 +90,7 @@ async function runPackageTransferDryRunJob(input: {
 			},
 		})
 		return {
+			...orgs,
 			outcome:
 				plan.refusals.length === 0
 					? ('complete' as const)
@@ -93,7 +100,12 @@ async function runPackageTransferDryRunJob(input: {
 		}
 	} catch (error) {
 		if (!(error instanceof McpCallerError)) throw error
-		return { outcome: 'refused' as const, reason: error.message, plan: null }
+		return {
+			...orgs,
+			outcome: 'refused' as const,
+			reason: error.message,
+			plan: null,
+		}
 	}
 }
 

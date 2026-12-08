@@ -294,6 +294,21 @@ test('profiles a seven-package dry run without exceeding two concurrent build ch
 			},
 		})
 		expect(buildCheck).toHaveBeenCalledTimes(afterBackground)
+		await expect(
+			runPackageTransfer({
+				...input,
+				background: {
+					deadline: Date.now() + 600_000,
+					checkpoint: async (name, work) => {
+						if (name.endsWith('-targets-8'))
+							throw new Error('Checkpoint retries exhausted')
+						return await work()
+					},
+				},
+			}),
+		).rejects.toThrow(
+			'a staging checkpoint did not finish. No fingerprint was issued.',
+		)
 		if (process.env['KODY_PROFILE_TRANSFER'])
 			process.stdout.write(
 				`transfer fixture timings ${JSON.stringify(result.timings?.map(({ phase, elapsed_ms }) => [phase, elapsed_ms]))}\n`,

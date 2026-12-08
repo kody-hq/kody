@@ -4,6 +4,7 @@ import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { z } from 'zod'
+import { McpCallerError } from '#mcp/caller-error.ts'
 import { runWithoutRequestPermissions } from '#worker/authorization/authorize.ts'
 import {
 	packageSourceFiles,
@@ -50,6 +51,8 @@ export type TransferStageCheckpoint = <T>(
 	name: string,
 	work: () => Promise<T>,
 ) => Promise<T>
+
+class TransferCheckpointRefused extends McpCallerError {}
 
 export type TransferStage = {
 	packageId: string
@@ -376,8 +379,17 @@ export async function stageRenamedTransferRelease(input: {
 					]),
 				)
 			: input.packageId
-		const checkpoint: TransferStageCheckpoint =
-			input.checkpoint ?? ((_name, work) => work())
+		const checkpoint: TransferStageCheckpoint = async (name, work) => {
+			if (!input.checkpoint) return await work()
+			try {
+				return await input.checkpoint(name, work)
+			} catch {
+				input.signal?.throwIfAborted()
+				throw new TransferCheckpointRefused(
+					'Transfer refused: a staging checkpoint did not finish. No fingerprint was issued.',
+				)
+			}
+		}
 		const { stagingKey, expiresAt } = await checkpoint(
 			`${prefix}-tree`,
 			async () => ({
@@ -433,6 +445,7 @@ export async function stageRenamedTransferRelease(input: {
 			}
 		} catch (error) {
 			input.signal?.throwIfAborted()
+			if (error instanceof TransferCheckpointRefused) throw error
 			reportHandledError(
 				'stage-renamed-transfer-build',
 				summarizeInvocationError(error) ?? 'The artifact builder failed.',
@@ -531,6 +544,7 @@ export async function stageRenamedTransferRelease(input: {
 		})
 	} catch (error) {
 		input.signal?.throwIfAborted()
+		if (error instanceof TransferCheckpointRefused) throw error
 		if (error instanceof UnverifiedTransferEventDispatch)
 			return { failure: 'renamed_source_invalid', message: error.message }
 		if (error instanceof PublishedPayloadLimitError)
