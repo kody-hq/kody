@@ -1,9 +1,11 @@
 import { beforeEach, expect, test, vi } from 'vitest'
 import type { AuthoredPackageJson } from '#worker/package-registry/types.ts'
+import { consoleWarn } from '#worker/test-support/console-spies.ts'
 
 const mocks = vi.hoisted(() => ({
 	kv: new Map<string, unknown>(),
 	packages: new Map<string, { userId: string; sourceId: string }>(),
+	redirects: new Map<string, string>(),
 	sources: new Map<
 		string,
 		{
@@ -54,11 +56,24 @@ vi.mock('#worker/package-registry/repo.ts', () => ({
 		const row = mocks.packages.get(input.name)
 		return row && row.userId === input.userId ? row : null
 	},
-	findSavedPackageIdByOwnerRedirect: async () => null,
+	findSavedPackageIdByOwnerRedirect: async (
+		_db: unknown,
+		input: { ref: string },
+	) => mocks.redirects.get(input.ref) ?? null,
+	getSavedPackageById: async (
+		_db: unknown,
+		input: { userId: string; packageId: string },
+	) => {
+		const row = mocks.packages.get(input.packageId)
+		return row && row.userId === input.userId
+			? { ...row, name: input.packageId }
+			: null
+	},
 }))
 
 vi.mock('#worker/identity/user-lookup.ts', () => ({
-	findPublicOwnerIdentityByHandle: async () => null,
+	findPublicOwnerIdentityByHandle: async (input: { handle: string }) =>
+		input.handle === 'formerly' ? { ownerId: 'old-org' } : null,
 }))
 
 vi.mock('#worker/repo/entity-sources.ts', () => ({
@@ -138,6 +153,7 @@ function addPackage(input: {
 beforeEach(() => {
 	mocks.kv.clear()
 	mocks.packages.clear()
+	mocks.redirects.clear()
 	mocks.sources.clear()
 	mocks.manifests.clear()
 	mocks.snapshots.clear()
@@ -773,6 +789,7 @@ test('a transitive staging pin preserves its importer supplier override unless t
 })
 
 test('staged credential verification follows rebuilt edges or exact historical artifact pins', async () => {
+	consoleWarn.mockImplementation(() => {})
 	mocks.supplierFlag.mockResolvedValue(true)
 	const wrapper = manifest('@acme/wrapper', {
 		calendar: {
@@ -824,6 +841,7 @@ test('staged credential verification follows rebuilt edges or exact historical a
 		files: files(nested(true)),
 	})
 	mocks.snapshots.set('nested:n1', files(nested(false)))
+	mocks.redirects.set('@formerly/nested', '@acme/nested')
 	const root = {
 		env,
 		source: {
@@ -902,6 +920,27 @@ test('staged credential verification follows rebuilt edges or exact historical a
 		}),
 	])
 	expect(historical.digest).not.toBe(live.digest)
+	mocks.redirects.set('@formerly/nested', '@acme/wrapper')
+	await expect(
+		preparePinnedStagedCredentialNeeds({
+			...root,
+			credentialImportGraphs: [
+				[
+					wrapperEdge,
+					{
+						importer: wrapperEdge.specifier,
+						specifier: 'kody:@formerly/nested',
+						pin: {
+							sourceId: 'nested',
+							publishedCommit: 'n2',
+							packageName: '@acme/nested',
+						},
+					},
+				],
+			],
+		}),
+	).rejects.toThrow('Republish "@formerly/nested"')
+	mocks.redirects.set('@formerly/nested', '@acme/nested')
 	await expect(
 		preparePinnedStagedCredentialNeeds({
 			...root,
@@ -944,6 +983,10 @@ test('staged credential verification follows rebuilt edges or exact historical a
 			],
 		}),
 	).rejects.toThrow('Republish "@acme/wrapper"')
+	expect(consoleWarn).toHaveBeenCalledWith(
+		'package-import-redirect',
+		expect.objectContaining({ deprecation: expect.any(String) }),
+	)
 })
 
 test('a dependency lookup failure throws instead of yielding a partial closure', async () => {

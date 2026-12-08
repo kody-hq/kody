@@ -472,6 +472,7 @@ export async function preparePinnedStagedCredentialNeeds(input: {
 	})
 	const verifiedDependencies = await verifyStagedCredentialImports({
 		env: input.env,
+		userId: input.source.user_id,
 		graphs: input.credentialImportGraphs ?? [],
 		supplierSemanticsEnabled,
 	})
@@ -485,6 +486,7 @@ export async function preparePinnedStagedCredentialNeeds(input: {
 
 async function verifyStagedCredentialImports(input: {
 	env: Env
+	userId: string
 	graphs: ReadonlyArray<ReadonlyArray<StagedCredentialImport>>
 	supplierSemanticsEnabled: boolean
 }) {
@@ -494,7 +496,11 @@ async function verifyStagedCredentialImports(input: {
 		)
 	const sources = new Map<
 		string,
-		Promise<{ files: Record<string, string>; manifest: AuthoredPackageJson }>
+		Promise<{
+			files: Record<string, string>
+			manifest: AuthoredPackageJson
+			userId: string
+		}>
 	>()
 	function load(pin: StagedCredentialPin, label: string) {
 		const key = JSON.stringify([pin.sourceId, pin.publishedCommit])
@@ -525,6 +531,7 @@ async function verifyStagedCredentialImports(input: {
 				try {
 					return {
 						files,
+						userId: source.user_id,
 						manifest: parseAuthoredPackageJson({
 							content: manifestContent,
 							mode: 'published',
@@ -604,10 +611,21 @@ async function verifyStagedCredentialImports(input: {
 	type Edges = ReturnType<typeof graphEdges>
 	async function walk(
 		edge: StagedCredentialImport,
+		importerUserId: string,
 		stack: ReadonlySet<string>,
 		edges: Edges,
 	): Promise<DependencyCredentialNeeds> {
 		const { packageName } = parseKodyPackageSpecifier(edge.specifier)
+		const snapshot = await load(edge.pin, packageName)
+		if (packageName !== (edge.pin.packageName ?? snapshot.manifest.name)) {
+			const resolved = await resolveSavedPackageImport({
+				db: input.env.APP_DB,
+				userId: importerUserId,
+				specifier: edge.specifier,
+			})
+			if (resolved?.row.sourceId !== edge.pin.sourceId)
+				throw badSnapshot(packageName)
+		}
 		if (stack.has(edge.pin.sourceId)) return { packageName, needs: [] }
 		const nestedEdges =
 			edge.embeddedImports === undefined
@@ -635,6 +653,7 @@ async function verifyStagedCredentialImports(input: {
 			dependencies.push(
 				await walk(
 					observed,
+					edge.embeddedImports === undefined ? importerUserId : snapshot.userId,
 					new Set([...stack, edge.pin.sourceId]),
 					nestedEdges,
 				),
@@ -648,7 +667,7 @@ async function verifyStagedCredentialImports(input: {
 	for (const key of [...graphs.keys()].sort()) {
 		const edges = graphEdges(graphs.get(key)!)
 		for (const edge of edges.get(null)?.values() ?? []) {
-			const dependency = await walk(edge, new Set(), edges)
+			const dependency = await walk(edge, input.userId, new Set(), edges)
 			const values = verified.get(dependency.packageName) ?? []
 			values.push(dependency)
 			verified.set(dependency.packageName, values)
