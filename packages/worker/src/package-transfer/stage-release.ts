@@ -295,6 +295,7 @@ export async function stageRenamedTransferRelease(input: {
 		const rewritten = await rewriteTransferRelease({
 			files: transferSnapshotRepoFiles(source, snapshot.files),
 			manifestPath: source.manifest_path,
+			sourceRoot: source.source_root,
 			targetName: input.targetName,
 			fromSlug: input.from.slug,
 			toSlug: input.to.slug,

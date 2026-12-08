@@ -1,4 +1,5 @@
 import { parseModuleSource, type ModuleAstNode } from '#worker/module-source.ts'
+import { normalizePackageSubscriptionTopic } from '#worker/package-runtime/subscription-artifacts.ts'
 
 type TopicEdit = { start: number; end: number; topic: string }
 
@@ -91,6 +92,15 @@ export async function collectEventDispatchEdits(
 	)
 		throw new UnverifiedTransferEventDispatch()
 	for (const node of nodes) {
+		const safeUse =
+			node.type === 'IfStatement' || node.type === 'ConditionalExpression'
+				? ast(node.test)
+				: (node.type === 'MemberExpression' ||
+							node.type === 'OptionalMemberExpression') &&
+					  !node.computed
+					? ast(node.property)
+					: undefined
+		if (safeUse) verifiedUses.add(safeUse)
 		if (node.type !== 'CallExpression') continue
 		const callee = ast(node.callee)
 		const receiver = ast(callee?.object)
@@ -127,7 +137,7 @@ export async function collectEventDispatchEdits(
 		)
 			throw new UnverifiedTransferEventDispatch()
 		verifiedUses.add(receiver)
-		const topic = topics.get(oldTopic)
+		const topic = topics.get(normalizePackageSubscriptionTopic(oldTopic))
 		if (!topic) continue
 		verified.add(topic)
 		edits.push({ start: literal.start, end: literal.end, topic })

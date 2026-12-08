@@ -153,6 +153,64 @@ test('an over-budget published snapshot refuses staging before starting a build'
 	expect(buildCheck.mock.calls).toHaveLength(builds)
 })
 
+test('verifies and rewrites normalized, guarded dispatches only within the emitter source root', async () => {
+	const emit = `import { events } from 'kody:runtime'
+export function publish(payload) {
+	if (events) {
+		events.dispatch({ topic: '@before/demo.updated', payload: payload.events })
+		events.dispatch({ topic: '  @before/demo.updated  ', payload })
+	}
+}
+`
+	const manifestPath = 'packages/demo/package.json'
+	const emitterPath = 'packages/demo/emit.js'
+	const siblingPath = 'packages/demo-other/emit.js'
+	const release = {
+		files: {
+			[manifestPath]: JSON.stringify({
+				name: '@before/demo',
+				version: '0.0.1',
+				kody: {
+					id: 'demo',
+					description: 'Fixture package',
+					emits: { '@before/demo.updated': { description: 'Update' } },
+				},
+			}),
+			[emitterPath]: emit,
+			[siblingPath]: emit,
+			'packages/demo-other/config.js': 'not valid JavaScript.',
+		},
+		manifestPath,
+		sourceRoot: 'packages/demo/',
+		targetName: '@after/demo',
+		fromSlug: 'before',
+		toSlug: 'after',
+		renames: new Map<string, string>(),
+		requiredEmittedTopics: ['@after/demo.updated'],
+	}
+	const rewritten = await rewriteTransferRelease(release)
+	expect(rewritten.edits).toEqual([manifestPath, emitterPath])
+	expect(rewritten.files[emitterPath]).toBe(
+		emit.replaceAll(/' *@before\/demo\.updated *'/gu, '"@after/demo.updated"'),
+	)
+	expect(rewritten.files[siblingPath]).toBe(emit)
+	await expect(
+		rewriteTransferRelease({
+			...release,
+			files: { ...release.files, [emitterPath]: '' },
+		}),
+	).rejects.toThrow('Could not verify dispatch')
+	await expect(
+		rewriteTransferRelease({
+			...release,
+			files: {
+				...release.files,
+				[emitterPath]: emit + '\nconst alias = events\n',
+			},
+		}),
+	).rejects.toThrow('Could not verify dispatch')
+})
+
 test('repoints a subscription in a rebuilt manifest without changing its handler', async () => {
 	const subscription = {
 		handler: './receive.ts',

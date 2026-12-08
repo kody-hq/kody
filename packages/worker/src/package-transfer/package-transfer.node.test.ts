@@ -548,6 +548,9 @@ test('a repoint verifies destination and same-batch emitters but rejects a stayi
 	sqlite
 		.prepare('UPDATE saved_packages SET user_id = ? WHERE id = ?')
 		.run(dst, pkgB)
+	sqlite
+		.prepare("UPDATE entity_sources SET user_id = ? WHERE id = 'src-beta'")
+		.run(dst)
 	servingEmits.set('src-beta', { [toTopic]: { description: 'Updated' } })
 	expect((await review([pkgA])).verified).toEqual([
 		{
@@ -624,7 +627,7 @@ test('a repoint verifies destination and same-batch emitters but rejects a stayi
 	)
 	insertEnablement.run('cutover-match', dst, pkgA, fromTopic, pkgA, now, now)
 	insertEnablement.run('cutover-stays', src, pkgA, fromTopic, pkgA, now, now)
-	await db.batch(
+	const cutoverStatements = () =>
 		buildPackageTransferStatements({
 			db,
 			transferId: 'repoint-test',
@@ -648,8 +651,42 @@ test('a repoint verifies destination and same-batch emitters but rejects a stayi
 				webhooks_kept: [],
 				subscription_repoints: verified,
 			},
-		}),
+		})
+	const moveSubscriber = () =>
+		db
+			.prepare('UPDATE saved_packages SET user_id = ? WHERE id = ?')
+			.bind(dst, pkgA)
+	const publishEmitter = sqlite.prepare(
+		"UPDATE entity_sources SET published_commit = ? WHERE id = 'src-beta'",
 	)
+	publishEmitter.run('commit-2')
+	await expect(
+		db.batch([moveSubscriber(), ...cutoverStatements()]),
+	).rejects.toThrow('malformed JSON')
+	expect(
+		sqlite.prepare('SELECT user_id FROM saved_packages WHERE id = ?').get(pkgA),
+	).toEqual({ user_id: src })
+	expect(
+		sqlite
+			.prepare(
+				"SELECT trigger_name FROM enablements WHERE id = 'cutover-match'",
+			)
+			.get(),
+	).toEqual({ trigger_name: fromTopic })
+	expect(
+		sqlite
+			.prepare("SELECT id FROM package_transfers WHERE id = 'repoint-test'")
+			.get(),
+	).toBeUndefined()
+	expect(
+		sqlite
+			.prepare(
+				"SELECT published_commit FROM entity_sources WHERE id = 'src-beta'",
+			)
+			.get(),
+	).toEqual({ published_commit: 'commit-2' })
+	publishEmitter.run('commit-1')
+	await db.batch([moveSubscriber(), ...cutoverStatements()])
 	expect(
 		sqlite
 			.prepare(

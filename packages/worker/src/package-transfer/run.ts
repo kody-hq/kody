@@ -166,6 +166,16 @@ export function buildPackageTransferStatements(input: {
 		statements.push(
 			db
 				.prepare(
+					`SELECT CASE WHEN NOT EXISTS (
+						SELECT 1 FROM saved_packages AS p
+						JOIN entity_sources AS s ON s.id = p.source_id AND s.user_id = p.user_id
+						WHERE p.id = ? AND p.user_id = ? AND p.deleted_at IS NULL
+						  AND s.published_commit = ? AND s.deleted_at IS NULL
+					) THEN json('destination emitter changed during transfer') END`,
+				)
+				.bind(row.emitterPackageId, input.toOrgId, row.emitterCommit),
+			db
+				.prepare(
 					`UPDATE enablements SET trigger_name = ?, updated_at = ?
 				 WHERE org_id = ? AND package_id = ? AND trigger_kind = 'subscription' AND trigger_name = ?`,
 				)

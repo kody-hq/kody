@@ -1,5 +1,6 @@
 import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
 import { collectModuleImportNodes } from '#worker/package-runtime/import-specifiers.ts'
+import { normalizeRepoWorkspacePath } from '#worker/repo/manifest.ts'
 import {
 	collectEventDispatchEdits,
 	UnverifiedTransferEventDispatch,
@@ -9,6 +10,7 @@ import { transferTopic } from './subscription-repoints.ts'
 export async function rewriteTransferRelease(input: {
 	files: Record<string, string>
 	manifestPath: string
+	sourceRoot?: string | null
 	targetName: string
 	fromSlug: string
 	toSlug: string
@@ -68,12 +70,19 @@ export async function rewriteTransferRelease(input: {
 	const files = { ...input.files }
 	const edits = [input.manifestPath]
 	const verifiedTopics = new Set<string>()
+	const root = normalizeRepoWorkspacePath(input.sourceRoot ?? '').replace(
+		/\/+$/u,
+		'',
+	)
 	files[input.manifestPath] = `${JSON.stringify(manifest, null, '\t')}\n`
 	for (const [path, original] of Object.entries(input.files)) {
 		if (!/\.[cm]?[jt]sx?$/u.test(path)) continue
 		const replacements: Array<{ start: number; end: number; value: string }> =
 			[]
-		if (dispatchTopics.size)
+		if (
+			dispatchTopics.size &&
+			(!root || normalizeRepoWorkspacePath(path).startsWith(`${root}/`))
+		)
 			for (const edit of await collectEventDispatchEdits(
 				original,
 				path,
