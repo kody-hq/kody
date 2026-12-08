@@ -716,6 +716,32 @@ declare module "kody:runtime" {
   export const email: KodyEmailRuntime;
   export const workflows: KodyWorkflowsRuntime;
   export const events: KodyEventsRuntime;
+  type RealtimeFilters = { topic?: string | null; facet?: string | null };
+  type KodyRealtime = {
+    broadcast(input: RealtimeFilters & { data: unknown }): Promise<{
+      deliveredCount: number;
+      sessionIds: string[];
+      limitedCount?: number;
+    }>;
+    emit(sessionId: string, data: unknown): Promise<{ delivered: boolean; reason?: string }>;
+    listSessions(input?: RealtimeFilters): Promise<{
+      sessions: Array<{
+        session_id: string;
+        facet: string;
+        topics: string[];
+        connected_at: string;
+        last_seen_at: string;
+        anonymous: boolean;
+        visitor: {
+          userId: string;
+          username: string;
+          role: string | null;
+          profile?: { id: string; name: string } | null;
+        } | null;
+      }>;
+    }>;
+    disconnect(sessionId: string, input?: { code?: number; reason?: string }): Promise<{ ok: boolean }>;
+  };
   /**
    * A client for one credential. It holds no value: \`fetch\` sends the
    * credential only to its hosts, and \`sign\` / \`callTool\` run on the host.
@@ -784,6 +810,8 @@ declare module "kody:runtime" {
   export const KodyRuntime: {
     readonly defaultValue: {
       kody: typeof kody;
+      hasScope?: typeof hasScope;
+      hasVisitorCredential?: typeof hasVisitorCredential;
       createAuthenticatedFetch: typeof createAuthenticatedFetch;
       secretHeaders: typeof secretHeaders;
       oauthClientCredentials: typeof oauthClientCredentials;
@@ -797,8 +825,11 @@ declare module "kody:runtime" {
       workflows: typeof workflows;
       events: typeof events;
       packageSecrets: typeof packageSecrets;
+      realtime: KodyRealtime;
     };
   };
+  const runtime: typeof KodyRuntime.defaultValue;
+  export default runtime;
 }
 `.trim()
 }

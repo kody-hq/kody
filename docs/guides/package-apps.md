@@ -1008,6 +1008,33 @@ Handle close code `1008` with reason `session-expired`, `signed-out` or
 `access-revoked` by reconnecting
 ([timing](../contributing/security.md#member-realtime-re-authorization)).
 
+### Realtime from package runs
+
+Hosted saved-package exports, declared `kody.jobs` jobs, and subscription
+handlers can notify open tabs for their own app. This also works with the local
+Workers runtime in `kody dev`.
+
+```ts
+import runtime from 'kody:runtime'
+
+await runtime.realtime.broadcast({
+	data: { type: 'records-changed' },
+})
+```
+
+The same helper supports `broadcast({ data, topic?, facet? })`,
+`emit(sessionId, data)`, `listSessions({ topic?, facet? })`, and
+`disconnect(sessionId, { code?, reason? })`. There is no package ID argument.
+The host binds the helper to the saved package's app. Listing requires
+`app:read`; sending and disconnecting require `app:execute` on that app. The
+run's profile and credential scopes still apply.
+
+If the saved package has no `kody.app.entry`, the call fails. Ad hoc execute,
+standalone static imports of another package's export, and local workerd or
+execution-context runs without a server-verified package app binding fail with a
+verified package app context error. To send a notification, invoke the saved
+export, job, or subscription in a supported runtime.
+
 ### Anonymous realtime
 
 By default only owning-org members get `/ws` and `/ws/{facet}`; others get `403`

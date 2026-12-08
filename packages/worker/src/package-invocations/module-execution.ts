@@ -583,6 +583,7 @@ export async function runSavedPackageModuleOnce(
 					},
 				},
 				packageContext,
+				packageRealtime: true,
 				packageInvokeDepth: input.runtimeInvokeDepth ?? 0,
 				waitUntil: input.waitUntil,
 			},

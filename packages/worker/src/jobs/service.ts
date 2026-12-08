@@ -496,6 +496,7 @@ async function executePublishedJobArtifact(input: {
 		input.job.params,
 		{
 			...(packageContext ? { packageContext } : {}),
+			packageRealtime: true,
 			executorTimeoutMs: backgroundExecutorTimeoutMs,
 			runRecord,
 			runRecordHandle: input.runRecordHandle,
