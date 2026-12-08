@@ -62,6 +62,8 @@ export function defaultOrgTransferEffects(input: {
 							maxPackages: details.transfer === 'packages' ? 16 : undefined,
 							subscriptionRepoints: (details as Partial<PackageTransferDetails>)
 								.subscription_repoints,
+							dependencyRewrites: (details as Partial<PackageTransferDetails>)
+								.dependency_rewrites,
 							mappingsMoved:
 								(details as Partial<PackageTransferDetails>).credential_transfer
 									?.mappings_moved ?? [],

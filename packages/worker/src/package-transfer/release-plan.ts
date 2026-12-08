@@ -24,6 +24,7 @@ import {
 } from './stage-release.ts'
 import { StagedTransferCredentialNeedsUnavailable } from './staged-credential-needs.ts'
 import type { VerifiedSubscriptionRepoint } from './subscription-repoints.ts'
+import type { VerifiedDependencyRewrite } from './dependency-rewrites.ts'
 
 type ReviewSubject = {
 	id: string
@@ -60,6 +61,7 @@ export async function reviewTransferReleases(input: {
 	dryRunJobId?: string
 	timings?: PackageTransferTimings
 	subscriptionRepoints?: ReadonlyArray<VerifiedSubscriptionRepoint>
+	dependencyRewrites?: ReadonlyArray<VerifiedDependencyRewrite>
 	mappingsMoved: Parameters<
 		typeof reviewStagedTransferCapabilities
 	>[0]['mappingsMoved']
@@ -68,11 +70,21 @@ export async function reviewTransferReleases(input: {
 	const stagingBudgetExceeded =
 		input.maxPackages !== undefined &&
 		plan.moves.saved_packages.length > input.maxPackages
-	const renames = new Map(
+	const batchRenames = new Map(
 		plan.moves.saved_packages.map((row) => [
 			String(row['name']),
 			transferredPackageName(row, plan.to.slug),
 		]),
+	)
+	const renames = new Map(batchRenames)
+	for (const rewrite of input.dependencyRewrites ?? []) {
+		renames.set(rewrite.from, rewrite.to)
+	}
+	const rewriteTargets = new Map(
+		input.dependencyRewrites?.map((rewrite) => [rewrite.to, rewrite]),
+	)
+	const rewriteSources = new Set(
+		input.dependencyRewrites?.map((rewrite) => rewrite.from),
 	)
 	const kv = env.BUNDLE_ARTIFACTS_KV
 	const expected = input.expectedFingerprint
@@ -132,6 +144,7 @@ export async function reviewTransferReleases(input: {
 					(input.canStage
 						? await stageRenamedTransferRelease({
 								...dependencyContext,
+								rewriteTargets,
 								baseUrl: input.baseUrl,
 								packageId: id,
 								subscriptions,
@@ -194,8 +207,11 @@ export async function reviewTransferReleases(input: {
 							dependencyContext.targetName,
 						)
 					} else {
-						const refusal =
-							await checkUnstagedTransferDependencies(dependencyContext)
+						const refusal = await checkUnstagedTransferDependencies({
+							...dependencyContext,
+							renames: batchRenames,
+							rewriteSources,
+						})
 						if (refusal) release = { ...release, ...refusal }
 					}
 				} catch {

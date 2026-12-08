@@ -32,6 +32,25 @@ await kody.adminPackageTransfer({
 For the shared transfer engine, see
 [org resource transfer](./org-resource-transfer.md).
 
+### Use existing destination dependencies
+
+If a static dependency will stay in the source org, provide a
+`dependencyRewrites` array on the package dry run (inline or checkpointed) and
+on apply. For example:
+
+```ts
+dependencyRewrites: [{ from: '@source/helper', to: '@destination/helper' }]
+```
+
+The transfer rewrites static `kody:` imports and manifest dependency keys in
+staged releases, preserving export paths and leaving the live source unchanged
+until cutover. The replacement must already be published and serving in the
+destination; it is not moved. The dry run reports the verified mappings under
+`scope.dependency_rewrites` with the replacement IDs and serving commits. Those
+details are fingerprinted. Apply refuses a missing replacement or a changed
+plan. The destination build still has to resolve the imported exports. This does
+not rewrite dynamic invocation strings or wire credentials.
+
 ## What moves and what stays
 
 The package id stays the same. The package becomes `@<target>/<kody_id>`.
