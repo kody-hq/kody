@@ -820,15 +820,20 @@ async function storeAsOlderBundle(
 				false,
 			)
 		}
-		const artifact = await readPublishedBundleArtifact({
+		let storedDigest: string | undefined
+		await readPublishedBundleArtifact({
 			env,
 			kvKey: row.kv_key,
+			verify: async (artifact) => {
+				storedDigest = await bundleArtifactSha256(artifact)
+				return false
+			},
 		})
-		if (!artifact) throw new Error('Expected the simulated older artifact.')
+		if (!storedDigest) throw new Error('Expected the simulated older artifact.')
 		await env.APP_DB.prepare(
 			'UPDATE published_bundle_artifacts SET bundle_sha256 = ? WHERE source_id = ? AND kv_key = ?',
 		)
-			.bind(await bundleArtifactSha256(artifact), sourceId, row.kv_key)
+			.bind(storedDigest, sourceId, row.kv_key)
 			.run()
 	}
 	return restoredReads
