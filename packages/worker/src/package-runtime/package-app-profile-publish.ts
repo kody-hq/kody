@@ -515,6 +515,10 @@ async function auditAddedProfileGrants(input: {
  * hold every one live; a missing one fails the approval, naming it. Visitors
  * never reach this: only people who may approve the package do.
  */
+function permissionCount(grants: ReadonlyArray<RequestedProfileGrant>) {
+	return grants.reduce((total, grant) => total + grant.permissions.length, 0)
+}
+
 function filterGrantsToAllowed(
 	recorded: ReadonlyArray<RequestedProfileGrant>,
 	allowed: ReadonlyArray<RequestedProfileGrant>,
@@ -671,6 +675,8 @@ export async function applyApprovedPackageAppProfileGrants(input: {
 		packageId: input.packageId,
 		commit: input.commit,
 		grantsJson: recorded.json,
+		// Needs the approval did not cover keep their review waiting.
+		keepReview: permissionCount(grants) !== permissionCount(recordedGrants),
 		now: new Date().toISOString(),
 	})
 	await auditAddedProfileGrants({

@@ -1100,6 +1100,15 @@ test('an uncertain private publish asks an owner for its new access, and approvi
 		grantsJson: '[]',
 		now: '2026-11-02T00:00:00.000Z',
 	})
+	// And an approval that covered only part of the recorded needs.
+	await markPackageAppProfileGrantsApplied({
+		db: t.db,
+		orgId: t.orgId,
+		packageId: t.scope.packageId,
+		commit: 'commit-4',
+		keepReview: true,
+		now: '2026-11-02T00:00:00.000Z',
+	})
 	expect(await review()).toMatchObject({
 		status: 'pending',
 		commit: 'commit-4',

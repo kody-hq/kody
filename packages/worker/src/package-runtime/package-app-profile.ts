@@ -481,10 +481,12 @@ export async function markPackageAppProfileGrantsApplied(input: {
 	packageId: string
 	commit: string
 	grantsJson?: string
+	/** Grants only part of the recorded needs, so the review keeps waiting. */
+	keepReview?: boolean
 	now: string
 }) {
 	const settles = `profile_grants_commit = ?1
-		AND (?2 IS NULL OR profile_grants_json = ?2)`
+		AND (?2 IS NULL OR profile_grants_json = ?2) AND ?6 = 0`
 	await input.db
 		.prepare(
 			`UPDATE package_app_authority SET profile_grants_applied_at = ?3,
@@ -500,6 +502,7 @@ export async function markPackageAppProfileGrantsApplied(input: {
 			input.now,
 			input.packageId,
 			input.orgId,
+			input.keepReview ? 1 : 0,
 		)
 		.run()
 }
