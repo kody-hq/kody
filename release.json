@@ -1,9 +1,9 @@
 {
-	"commit": "eaca5097fce961f73c00883a89622a684fc3fe55",
+	"commit": "647eda2f214fa417221f65e4a5af7377e24e140c",
 	"versions": {
-		"platform": "4d369113-bdff-4f2a-8a4b-6e852ccbdbbd",
-		"runtime": "bda67a8e-9230-423a-a2fe-05687f4048e9",
-		"origin": "cc51e072-eef4-4a00-957a-da42fe2fc76e"
+		"platform": "b21cb39c-af1d-4cb6-9c8c-99977100309a",
+		"runtime": "82545db6-e854-4a96-a09d-6ca073f425b6",
+		"origin": "f803e708-04bb-4a2f-ac6c-c8ad15267192"
 	},
 	"migrationHead": {
 		"packages/worker/migrations": "95d7f62421ed48b3f183948de348bdad38c77c32:0382-mcp-task-dispatch-token.sql",
