@@ -665,7 +665,6 @@ class RepoSessionBase extends DurableObject<Env> {
 	private async releasePublishedSessionScratch(
 		sessionId: string,
 		userId: OwnerId,
-		retryOnError = false,
 	): Promise<void> {
 		try {
 			await this.clearCachedSessionState(sessionId)
@@ -676,7 +675,6 @@ class RepoSessionBase extends DurableObject<Env> {
 			await this.deleteStorageInventory(sessionId, userId)
 			this.initializedSessionId = null
 		} catch (error) {
-			if (retryOnError) throw error
 			console.warn(
 				JSON.stringify({
 					message: 'published session scratch release failed',
@@ -4769,7 +4767,7 @@ class RepoSessionBase extends DurableObject<Env> {
 				)
 		}
 		if (row?.status === 'active' || row?.status === 'published') {
-			await this.releasePublishedSessionScratch(row.id, input.userId, true)
+			await this.releasePublishedSessionScratch(row.id, input.userId)
 		}
 	}
 

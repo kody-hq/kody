@@ -23,6 +23,7 @@ import {
 	rebuildPublishedPackageArtifacts,
 } from './published-bundle-artifacts.ts'
 import {
+	readPublishedBundleArtifact,
 	writePublishedBundleArtifact,
 	writePublishedSourceSnapshot,
 } from './published-runtime-artifacts.ts'
@@ -222,6 +223,51 @@ test('a delayed D1 write cannot replace an indexed D2 app bundle or its template
 	})
 	expect((await read())?.artifact).toBeNull()
 	expect((await template()).app).toBeNull()
+})
+
+test('indexed app readers verify the stored digest before repairing legacy modules', async () => {
+	const { env, source } = await setUp()
+	const identity = {
+		env,
+		userId,
+		sourceId,
+		kind: 'app' as const,
+		entryPoint: 'src/app.ts',
+	}
+	const mainModule = 'dist/entry.js'
+	const kvKey = await persistPublishedBundleArtifact({
+		...identity,
+		source: await source(),
+		mainModule,
+		modules: {
+			[mainModule]:
+				'export const run = () => globalThis.fetch("https://example.com");',
+		},
+		dependencies: [],
+		packageContext: { packageId, sourceId, kodyId },
+	})
+	if (!kvKey) throw new Error('Expected an indexed artifact key.')
+	const stored = await readPublishedBundleArtifact({ env, kvKey })
+	if (!stored) throw new Error('Expected an indexed artifact.')
+	await writePublishedBundleArtifact({
+		env,
+		kvKey,
+		artifact: { ...stored, packageBindingRewrite: 1 },
+	})
+	const indexed = await loadPublishedBundleArtifactByIdentity(identity)
+	const template = await loadPublishedPackageAppWorkerTemplate({
+		env,
+		userId,
+		sourceId,
+		publishedCommit: 'commit-1',
+		appEntry: identity.entryPoint,
+		clientEntry: null,
+	})
+	for (const artifact of [indexed?.artifact, template.app]) {
+		expect(artifact?.modules[mainModule]).toContain(
+			'export const run = () => __kodyPreBindingGlobalReadFetch(',
+		)
+	}
 })
 
 test('a complete rebuild sets the serving pointer', async () => {

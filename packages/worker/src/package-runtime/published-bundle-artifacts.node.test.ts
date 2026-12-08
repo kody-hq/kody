@@ -169,8 +169,14 @@ vi.mock('./published-runtime-artifacts.ts', async () => {
 	)
 	return {
 		...actual,
-		readPublishedBundleArtifact: (...args: Array<unknown>) =>
-			mockModule.readPublishedBundleArtifact(...args),
+		readPublishedBundleArtifact: async (
+			input: Parameters<typeof actual.readPublishedBundleArtifact>[0],
+		) => {
+			const artifact = await mockModule.readPublishedBundleArtifact(input)
+			return artifact && input.verify && !(await input.verify(artifact))
+				? null
+				: artifact
+		},
 		readPublishedSourceSnapshot: (...args: Array<unknown>) =>
 			mockModule.readPublishedSourceSnapshot(...args),
 		writePublishedBundleArtifact: (...args: Array<unknown>) =>
