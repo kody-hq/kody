@@ -9,6 +9,7 @@ import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { createMswNodeServer } from '#worker/test-support/msw-node-server.ts'
 import { sessionRequestLineage } from '#worker/test-support/request-context.ts'
+import { mcpEventTeamCandidateLimit } from './constants.ts'
 import { fanOutPackageEventToMcpSubscriptions } from './fan-out.ts'
 import {
 	buildMcpEventSubscriptionId,
@@ -25,13 +26,25 @@ const liveMcpMocks = vi.hoisted(() => ({
 	stillExposes: true as boolean,
 }))
 
-vi.mock('#worker/package-registry/repo.ts', () => ({
-	getSavedPackageById: vi.fn(async () =>
-		liveMcpMocks.stillExposes
-			? { id: 'pkg-gateway', sourceId: 'src-1', kodyId: 'discord-gateway' }
-			: null,
-	),
-}))
+vi.mock('#worker/package-registry/repo.ts', async (importOriginal) => {
+	const actual =
+		await importOriginal<typeof import('#worker/package-registry/repo.ts')>()
+	return {
+		getSavedPackageById: vi.fn(
+			async (db: D1Database, key: { userId: string; packageId: string }) =>
+				liveMcpMocks.stillExposes
+					? key.userId.startsWith('team-')
+						? actual.getSavedPackageById(db, key)
+						: {
+								id: 'pkg-gateway',
+								userId: key.userId,
+								sourceId: 'src-1',
+								kodyId: 'discord-gateway',
+							}
+					: null,
+		),
+	}
+})
 
 vi.mock('#worker/package-registry/source.ts', () => ({
 	loadPackageManifestBySourceId: vi.fn(async () => ({
@@ -133,10 +146,13 @@ async function subscribe(
 		callbackUrl: string
 		oauthClientId?: string
 		eventName?: string
+		userId?: typeof stableUserId
+		teamOrgId?: typeof stableUserId
 	},
 ) {
 	const key = {
-		userId: stableUserId,
+		userId: input.userId ?? stableUserId,
+		teamOrgId: input.teamOrgId,
 		oauthClientId: input.oauthClientId ?? 'client-a',
 		eventName: input.eventName ?? topic,
 		arguments: {},
@@ -319,6 +335,170 @@ test('events from distinct personal org IDs reach only their owning person', asy
 		}),
 	).resolves.toMatchObject({ status: 'no_subscriptions' })
 	expect(received).toHaveLength(1)
+})
+
+function seedTeam(
+	sqlite: DatabaseSync,
+	orgId: string,
+	members: Array<string>,
+	packageId: string,
+) {
+	sqlite
+		.prepare(`INSERT INTO orgs (id, slug, created_at, updated_at)
+		VALUES (?, ?, ?, ?)`)
+		.run(orgId, orgId, emittedAt, emittedAt)
+	sqlite
+		.prepare(`INSERT INTO saved_packages (id, user_id, name, kody_id, description, source_id)
+		VALUES (?, ?, ?, 'events', '', ?)`)
+		.run(packageId, orgId, `@${orgId}/events`, `source-${packageId}`)
+	for (const userId of members) {
+		sqlite
+			.prepare(`INSERT INTO org_memberships (org_id, user_id, role, created_at)
+			VALUES (?, ?, 'member', ?)`)
+			.run(orgId, userId, emittedAt)
+	}
+}
+
+function grantTeamPackageRead(
+	sqlite: DatabaseSync,
+	orgId: string,
+	packageId: string,
+	member: string,
+) {
+	const id = `${orgId}-${member}`
+	sqlite
+		.prepare(`INSERT INTO grants (
+		id, org_id, resource_type, resource_id, subject_type, subject_id,
+		preset, created_by_user_id, created_at, updated_at
+	) VALUES (?, ?, 'package', ?, 'user', ?, 'read', ?, ?, ?)`)
+		.run(id, orgId, packageId, member, stableUserId, emittedAt, emittedAt)
+	sqlite
+		.prepare(`INSERT INTO grant_permissions (grant_id, permission)
+		VALUES (?, 'package:read')`)
+		.run(id)
+	return id
+}
+
+test('team fan-out delivers a private package only to current members with read access and the flag in that org', async () => {
+	const { sqlite, env } = createEnv()
+	const orgId = ownerIdFromStored('team-events')
+	const otherOrgId = ownerIdFromStored('team-other')
+	const read = ownerIdFromStored('person-reader')
+	const noRead = ownerIdFromStored('person-no-read')
+	const removed = ownerIdFromStored('person-removed')
+	const flagOff = ownerIdFromStored('person-flag-off')
+	const packageId = 'team-source'
+	const people = [read, noRead, removed, flagOff]
+	for (const person of people) {
+		sqlite
+			.prepare(`INSERT INTO users (username, email, stable_user_id, password_hash)
+			VALUES (?, ?, ?, 'x')`)
+			.run(person, `${person}@example.com`, person)
+	}
+	seedTeam(sqlite, orgId, people, packageId)
+	seedTeam(sqlite, otherOrgId, [read], 'other-source')
+	sqlite
+		.prepare(`INSERT INTO feature_flag_org_overrides (flag_key, org_id, enabled)
+		VALUES ('mcp-events-extension', ?, 1), ('mcp-events-extension', ?, 1)`)
+		.run(orgId, otherOrgId)
+	sqlite
+		.prepare(`INSERT INTO feature_flag_user_overrides (flag_key, user_id, enabled)
+		SELECT 'mcp-events-extension', id, 0 FROM users WHERE stable_user_id = ?`)
+		.run(flagOff)
+	const grantId = grantTeamPackageRead(sqlite, orgId, packageId, read)
+	grantTeamPackageRead(sqlite, orgId, packageId, removed)
+	grantTeamPackageRead(sqlite, orgId, packageId, flagOff)
+	grantTeamPackageRead(sqlite, otherOrgId, 'other-source', read)
+
+	const callbackUrl = 'https://hooks.example.com/ok'
+	const [readerId] = await Promise.all(
+		people.map((userId) =>
+			subscribe(env, { callbackUrl, userId, teamOrgId: orgId }),
+		),
+	)
+	const otherId = await subscribe(env, {
+		callbackUrl,
+		userId: read,
+		teamOrgId: otherOrgId,
+	})
+	await subscribe(env, { callbackUrl, userId: read })
+	sqlite
+		.prepare(
+			`UPDATE org_memberships SET deleted_at = ? WHERE org_id = ? AND user_id = ?`,
+		)
+		.run(emittedAt, orgId, removed)
+	const emit = (userId: typeof orgId, packageId: string) =>
+		fanOutPackageEventToMcpSubscriptions({
+			env,
+			baseUrl,
+			now,
+			message: message({ userId, source: { packageId, kodyId: 'events' } }),
+		})
+
+	await expect(emit(orgId, packageId)).resolves.toMatchObject({
+		delivered: 1,
+		denied: 2,
+	})
+	expect(received.map((item) => item.headers['x-mcp-subscription-id'])).toEqual(
+		[readerId],
+	)
+	await expect(emit(otherOrgId, 'other-source')).resolves.toMatchObject({
+		delivered: 1,
+		denied: 0,
+	})
+	expect(received.map((item) => item.headers['x-mcp-subscription-id'])).toEqual(
+		[readerId, otherId],
+	)
+
+	await env.APP_DB.batch([
+		env.APP_DB.prepare(`UPDATE grants SET deleted_at = ? WHERE id = ?`).bind(
+			emittedAt,
+			grantId,
+		),
+		env.APP_DB.prepare(
+			`UPDATE orgs SET access_epoch = access_epoch + 1 WHERE id = ?`,
+		).bind(orgId),
+	])
+	await expect(emit(orgId, packageId)).resolves.toMatchObject({
+		delivered: 0,
+		denied: 3,
+	})
+	expect(received).toHaveLength(2)
+})
+
+test('team fan-out pages by subscription id and warns at the per-event candidate limit', async () => {
+	consoleWarn.mockImplementation(() => {})
+	const { sqlite, env } = createEnv()
+	const orgId = ownerIdFromStored('team-limit')
+	const packageId = 'team-source'
+	seedTeam(sqlite, orgId, [stableUserId], packageId)
+	grantTeamPackageRead(sqlite, orgId, packageId, stableUserId)
+	const ids = await Promise.all(
+		Array.from({ length: mcpEventTeamCandidateLimit + 1 }, (_, i) =>
+			subscribe(env, {
+				teamOrgId: orgId,
+				callbackUrl: `https://hooks.example.com/ok?callback=${i}`,
+			}),
+		),
+	)
+	await expect(
+		fanOutPackageEventToMcpSubscriptions({
+			env,
+			baseUrl,
+			now,
+			message: message({
+				userId: orgId,
+				source: { packageId, kodyId: 'events' },
+			}),
+		}),
+	).resolves.toMatchObject({ delivered: mcpEventTeamCandidateLimit, failed: 0 })
+	expect(
+		received.map((item) => item.headers['x-mcp-subscription-id']).sort(),
+	).toEqual(ids.sort().slice(0, mcpEventTeamCandidateLimit))
+	expect(consoleWarn).toHaveBeenCalledWith('mcp-event-team-fan-out-limit', {
+		packageId,
+		limit: mcpEventTeamCandidateLimit,
+	})
 })
 
 test('queue redelivery re-sends with the same webhook-id for receiver dedupe', async () => {

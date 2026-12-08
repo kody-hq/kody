@@ -1,4 +1,9 @@
-import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
+import {
+	personIdFromStored,
+	type OwnerId,
+	type PersonId,
+} from '@kody-internal/shared/owner-person-ids.ts'
+import type { OrgRole } from '@kody-internal/shared/request-context.ts'
 import { canonicalJsonStringify } from '@kody-internal/shared/canonical-json.ts'
 import { toHex } from '@kody-internal/shared/hex.ts'
 import {
@@ -6,6 +11,11 @@ import {
 	encryptMcpEventSubscriptionSecret,
 	userMcpEventSubscriptionSecretContext,
 } from '#mcp/secrets/crypto.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import {
+	andActiveOrgSql,
+	andLiveDeletedAtSql,
+} from '#worker/soft-delete/live-sql.ts'
 import {
 	mcpEventSecretRotationGraceMs,
 	type McpEventDeliveryErrorCategory,
@@ -16,12 +26,12 @@ import {
  * plus the profile (ADR 0092) that granted subscribe. Kody's principal is
  * the stable user id plus the OAuth client the grant was issued to. Profile
  * is part of the id so a refresh from a different (or unrestricted) grant
- * cannot overwrite another grant's stored limits.
+ * cannot overwrite another grant's stored limits. Team org scope keeps
+ * subscriptions for different organizations separate.
  */
-import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
-import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 export type McpEventSubscriptionKey = {
 	userId: OwnerId
+	teamOrgId?: OwnerId | null
 	oauthClientId: string
 	/** Profile (ADR 0092) of the subscribing credential; part of the id when set. */
 	profileId?: string | null
@@ -57,6 +67,13 @@ export type DeliverableMcpEventSubscription = McpEventSubscriptionRecord & {
 	encryptedSecrets: McpEventSubscriptionEncryptedSecrets
 	/** The OAuth client is an owned client that was revoked. */
 	oauthClientRevoked: boolean
+}
+
+export type TeamMcpEventSubscription = DeliverableMcpEventSubscription & {
+	personId: PersonId
+	featureFlagUserId: number
+	orgSlug: string
+	role: OrgRole
 }
 
 type McpEventSubscriptionRow = {
@@ -151,6 +168,7 @@ export async function buildMcpEventSubscriptionId(
 		new TextEncoder().encode(
 			canonicalJsonStringify({
 				userId: key.userId,
+				...(key.teamOrgId ? { teamOrgId: key.teamOrgId } : {}),
 				oauthClientId: key.oauthClientId,
 				// Kept so ids minted before connection profiles were removed still match.
 				connectionProfileName: null,
@@ -205,7 +223,7 @@ export async function loadMcpEventSubscriptionForSubscribe(input: {
 	existing: StoredMcpEventSubscription | null
 	livePrincipalSubscriptions: number
 }> {
-	const { userId, oauthClientId } = input.key
+	const { userId, oauthClientId, teamOrgId } = input.key
 	const nowIso = input.now.toISOString()
 	const [, rowResult, countResult] = await input.db.batch([
 		input.db
@@ -218,10 +236,10 @@ export async function loadMcpEventSubscriptionForSubscribe(input: {
 		input.db
 			.prepare(
 				`SELECT COUNT(*) AS count FROM mcp_event_subscriptions
-				 WHERE user_id = ? AND oauth_client_id = ?
+				 WHERE user_id = ? AND oauth_client_id = ? AND team_org_id IS ?
 				   AND (refresh_before IS NULL OR refresh_before > ?)${andLiveDeletedAtSql()}`,
 			)
-			.bind(userId, oauthClientId, nowIso),
+			.bind(userId, oauthClientId, teamOrgId ?? null, nowIso),
 	])
 	const row =
 		(rowResult?.results as Array<McpEventSubscriptionRow> | undefined)?.[0] ??
@@ -380,11 +398,11 @@ async function writeMcpEventSubscription(input: {
 	return input.db
 		.prepare(
 			`INSERT INTO mcp_event_subscriptions (
-				id, user_id, oauth_client_id, profile_id,
+					id, user_id, team_org_id, oauth_client_id, profile_id,
 				event_name, arguments_json, callback_url, secret_encrypted,
 				previous_secret_encrypted, previous_secret_expires_at,
 				refresh_before, verified_at, active, created_at, updated_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, 1, ?, ?)
+				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, 1, ?, ?)
 			ON CONFLICT(id) DO UPDATE SET
 				profile_id = excluded.profile_id,
 				secret_encrypted = excluded.secret_encrypted,
@@ -400,6 +418,7 @@ async function writeMcpEventSubscription(input: {
 		.bind(
 			input.id,
 			input.key.userId,
+			input.key.teamOrgId ?? null,
 			input.key.oauthClientId,
 			input.key.profileId ?? null,
 			input.key.eventName,
@@ -447,14 +466,21 @@ export async function listDeliverableMcpEventSubscriptions(input: {
 			   c.revoked_at IS NOT NULL AS oauth_client_revoked
 			 FROM mcp_event_subscriptions s
 			 LEFT JOIN user_mcp_oauth_clients c ON c.client_id = s.oauth_client_id
-			 WHERE s.user_id = ? AND s.event_name = ? AND s.active = 1
+			 WHERE s.user_id = ? AND s.team_org_id IS NULL
+			   AND s.event_name = ? AND s.active = 1
 			   AND s.verified_at IS NOT NULL
 			   AND (s.refresh_before IS NULL OR s.refresh_before > ?)${andLiveDeletedAtSql('s')}
 			 ORDER BY s.id`,
 		)
 		.bind(input.userId, input.eventName, input.now.toISOString())
 		.all<McpEventSubscriptionRow & { oauth_client_revoked: number }>()
-	return (result.results ?? []).map((row) => ({
+	return (result.results ?? []).map(toDeliverableSubscription)
+}
+
+function toDeliverableSubscription(
+	row: McpEventSubscriptionRow & { oauth_client_revoked: number },
+): DeliverableMcpEventSubscription {
+	return {
 		...toRecord(row),
 		encryptedSecrets: {
 			current: row.secret_encrypted,
@@ -462,6 +488,59 @@ export async function listDeliverableMcpEventSubscriptions(input: {
 			previousExpiresAt: row.previous_secret_expires_at,
 		},
 		oauthClientRevoked: row.oauth_client_revoked === 1,
+	}
+}
+
+/** Indexed candidates with current membership, not a roster-wide scan. */
+export async function listTeamMcpEventSubscriptionPage(input: {
+	db: D1Database
+	orgId: OwnerId
+	eventName: string
+	now: Date
+	afterId: string
+	limit: number
+}): Promise<Array<TeamMcpEventSubscription>> {
+	const result = await input.db
+		.prepare(
+			`SELECT ${columnNames.map((column) => `s.${column}`).join(', ')},
+			   0 AS oauth_client_revoked, u.id AS feature_flag_user_id,
+			   u.stable_user_id AS person_id,
+			   o.slug AS org_slug, m.role
+			 FROM mcp_event_subscriptions s
+			 JOIN orgs o ON o.id = s.team_org_id${andActiveOrgSql('o')}
+			 JOIN org_memberships m ON m.org_id = s.team_org_id
+			   AND m.user_id = s.user_id${andLiveDeletedAtSql('m')}
+			 JOIN users u ON u.stable_user_id = s.user_id
+			   AND u.suspended_at IS NULL AND u.deleting_at IS NULL${andLiveDeletedAtSql('u')}
+			 LEFT JOIN user_mcp_oauth_clients c ON c.client_id = s.oauth_client_id
+			 WHERE s.team_org_id = ? AND s.event_name = ? AND s.id > ?
+			   AND o.deleting_at IS NULL AND c.revoked_at IS NULL
+			   AND s.active = 1 AND s.verified_at IS NOT NULL
+			   AND (s.refresh_before IS NULL OR s.refresh_before > ?)${andLiveDeletedAtSql('s')}
+			 ORDER BY s.id LIMIT ?`,
+		)
+		.bind(
+			input.orgId,
+			input.eventName,
+			input.afterId,
+			input.now.toISOString(),
+			input.limit,
+		)
+		.all<
+			McpEventSubscriptionRow & {
+				oauth_client_revoked: number
+				feature_flag_user_id: number
+				person_id: string
+				org_slug: string
+				role: OrgRole
+			}
+		>()
+	return (result.results ?? []).map((row) => ({
+		...toDeliverableSubscription(row),
+		personId: personIdFromStored(row.person_id),
+		featureFlagUserId: row.feature_flag_user_id,
+		orgSlug: row.org_slug,
+		role: row.role,
 	}))
 }
 
