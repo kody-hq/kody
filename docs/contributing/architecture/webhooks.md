@@ -91,11 +91,12 @@ Route: `GET|POST /@:username/webhooks/:packageKodyId/:webhookName/:urlSecret`
    new-URL POST accepted for dispatch; HMAC, rate-limit, payload, declaration
    rejects and challenges do not retire it. Expired previous hashes are unknown.
    Signing-secret rotation (mapped credential or value change) keeps previous
-   material (`previous_hmac_secret_*`) for 24h; verifying under the current key
-   retires it early. See
-   [signature resolution](../../../packages/worker/src/webhooks/signing-secret.ts)
-   and the
-   [delivery checks](../../../packages/worker/src/webhooks/http.workers.test.ts).
+   material (`previous_hmac_secret_*`) for up to 24h. It retires early only
+   after a delivery verified with the current key is successfully enqueued in
+   ack mode or returns 2xx from sync dispatch. See the
+   [retirement check](../../../packages/worker/src/webhooks/http.ts#L196-L226)
+   and
+   [`sync rejected dispatch does not retire previous HMAC grace`](../../../packages/worker/src/webhooks/http.workers.test.ts#L1340).
 5. Per-webhook rate limit (declared value if the name is live, else 60; max 600)
    → **429**, no history. A missing declaration then **404**s and records a
    rejected delivery.
