@@ -161,8 +161,9 @@ Runs start `running` and become `completed` only when paged to a null cursor.
 - **`failed`:** run-level throws (paging, ledger); item failures never fail the
   run.
 - **`abandoned`:** admin stop (`POST /admin/codemods/run/stop.json`: button,
-  step ceiling, stuck cursor) or lazy reconciliation when admin history loads
-  and the heartbeat is over an hour old. There is no sweeper.
+  step ceiling, stuck cursor), explicit MCP recovery or lazy reconciliation when
+  admin history loads and the heartbeat is over an hour old. There is no
+  sweeper.
 
 Abandoned and failed apply runs can hold `applied` items and can be reverted
 (the UI blocks revert only while `running`).
@@ -232,6 +233,8 @@ Admin-only (`requiredRole: 'admin'`,
 
 - `adminPackageCodemodScan`, `adminPackageCodemodDryRun`,
   `adminPackageCodemodApply`, `adminPackageCodemodRevert`
+- `adminCodemodStaleRunList` and `adminCodemodStaleRunRecover`
+  ([stale run recovery](#stale-run-recovery))
 - `adminPackageCodemodOwnerNotice` ([owner notice](#owner-notice)) and
   `adminPackageAppHostMigrationOwnerNotice`
   ([host notice](#package-app-host-migration-notice))
@@ -249,6 +252,21 @@ with a fixed "excluded by the operator" finding) and `scope`
 (`'credential-need-enforcement'` keeps runs to packages non-authors may run;
 [`0013`](./package-codemod-catalog.md#0013-declare-credential-needs)). Reverts
 ignore `scope`.
+
+### Stale run recovery
+
+`kody.adminCodemodStaleRunList({})` previews running runs whose last heartbeat
+is more than one hour old, along with their stored scope and the action the
+history page would take. Pass the returned `nextCursor` as `cursor` to page.
+Listing does not change any runs.
+
+Call `kody.adminCodemodStaleRunRecover({ runId, action: 'abandon' })` to abandon
+one stale run. Use `action: 'resume'` to set a stale, abandoned or failed run
+back to running and refresh its heartbeat. Recovery is audited and does not
+process packages. To do the work, call the matching codemod capability with the
+same `runId` and the last returned continuation cursor, if available. For a
+revert, also pass the listed `revertOfRunId`. The history page still
+automatically abandons stale running runs and audits those changes.
 
 ## Rollout doctrine
 

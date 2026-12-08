@@ -13891,6 +13891,197 @@ export const capabilityManifest = {
 					"outputTypeDefinition": "type AdminPackageCodemodRevertOutput = {\n\t/** Codemod run id; pass back when paging. */\n\trunId: string\n\tcodemodId: string\n\tmode: \"scan\" | \"dry-run\" | \"apply\" | \"revert\"\n\titems: Array<{\n\titemId: string\n\tuserId: string\n\tpackageId: string\n\tkodyId: string\n\tstatus: \"detected\" | \"clean\" | \"dry_run_ok\" | \"dry_run_new_failures\" | \"needs_manual\" | \"skipped_drift\" | \"skipped_unpublished\" | \"skipped_opted_out\" | \"applied\" | \"proposed\" | \"declined\" | \"reverted\" | \"failed\"\n\tchangedPaths: Array<string>\n\tfindings: Array<{\n\tpath: string | null\n\tmessage: string\n}>\n\tbeforeCommit: string | null\n\tafterCommit: string | null\n\tproposedCommit?: string | null\n\tcheckSummary: {\n\tok: boolean\n\tnewFailures: Array<string>\n} | null\n\terror: string | null\n}>\n\t/** Opaque cursor for the next page, or null when this is the last page. */\n\tnextCursor: string | null\n\tsummary: Record<string, number>\n\t/** Page size this step used. After a step on this run ran out of CPU or memory, the next step halves it, then each finished step doubles it back toward the requested limit. A scan, dry-run, or apply step also stops early at its time or source-size budget and returns nextCursor at the last package it finished. */\n\tlimit: number\n\t/** Item counts by status for the whole run so far. On the page with nextCursor null this is the exact run total, even when some pages were retried. */\n\trunSummary: Record<string, number>\n\t/** What to do with nextCursor. Dry-run, apply, and revert continue in a new execute or workflow sandbox. */\n\tnextStep: string\n}"
 				},
 				{
+					"name": "adminCodemodStaleRunList",
+					"domain": "admin",
+					"description": "List running package codemod runs whose last heartbeat is more than one hour old. Read-only preview of runs the admin history would abandon. Page with nextCursor.",
+					"keywords": [
+						"admin",
+						"codemod",
+						"stale",
+						"heartbeat",
+						"recovery"
+					],
+					"readOnly": true,
+					"idempotent": true,
+					"destructive": false,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"requiredRole": "admin",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"cursor": {
+								"type": "string",
+								"minLength": 1
+							},
+							"limit": {
+								"type": "integer",
+								"minimum": 1,
+								"maximum": 50
+							}
+						},
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"runs": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"runId": {
+											"type": "string"
+										},
+										"codemodId": {
+											"type": "string"
+										},
+										"mode": {
+											"type": "string"
+										},
+										"scopeUserId": {
+											"description": "Null for a fleet run.",
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"filtersJson": {
+											"type": "string",
+											"description": "Stored run scope filters, including user and package IDs."
+										},
+										"revertOfRunId": {
+											"description": "Source run for a revert.",
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"startedAt": {
+											"type": "string"
+										},
+										"lastHeartbeatAt": {
+											"type": "string"
+										},
+										"status": {
+											"type": "string",
+											"const": "running"
+										},
+										"action": {
+											"type": "string",
+											"const": "abandon"
+										}
+									},
+									"required": [
+										"runId",
+										"codemodId",
+										"mode",
+										"scopeUserId",
+										"filtersJson",
+										"revertOfRunId",
+										"startedAt",
+										"lastHeartbeatAt",
+										"status",
+										"action"
+									],
+									"additionalProperties": false
+								}
+							},
+							"nextCursor": {
+								"type": [
+									"string",
+									"null"
+								]
+							}
+						},
+						"required": [
+							"runs",
+							"nextCursor"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type AdminCodemodStaleRunListInput = {\n\tcursor?: string\n\tlimit?: number\n}",
+					"outputTypeDefinition": "type AdminCodemodStaleRunListOutput = {\n\truns: Array<{\n\trunId: string\n\tcodemodId: string\n\tmode: string\n\t/** Null for a fleet run. */\n\tscopeUserId: string | null\n\t/** Stored run scope filters, including user and package IDs. */\n\tfiltersJson: string\n\t/** Source run for a revert. */\n\trevertOfRunId: string | null\n\tstartedAt: string\n\tlastHeartbeatAt: string\n\tstatus: \"running\"\n\taction: \"abandon\"\n}>\n\tnextCursor: string | null\n}"
+				},
+				{
+					"name": "adminCodemodStaleRunRecover",
+					"domain": "admin",
+					"description": "Recover one package codemod run. Abandon requires a running run with a heartbeat more than one hour old. Resume reopens a stale running, abandoned, or failed run with a fresh heartbeat. No packages are processed; use the matching codemod capability with the same runId to continue.",
+					"keywords": [
+						"admin",
+						"codemod",
+						"stale",
+						"heartbeat",
+						"abandon",
+						"resume"
+					],
+					"readOnly": false,
+					"idempotent": false,
+					"destructive": false,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"requiredRole": "admin",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"runId": {
+								"type": "string",
+								"minLength": 1
+							},
+							"action": {
+								"type": "string",
+								"enum": [
+									"abandon",
+									"resume"
+								]
+							}
+						},
+						"required": [
+							"runId",
+							"action"
+						],
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"runId": {
+								"type": "string"
+							},
+							"codemodId": {
+								"type": "string"
+							},
+							"status": {
+								"type": "string",
+								"enum": [
+									"abandoned",
+									"running"
+								]
+							},
+							"updatedAt": {
+								"type": "string"
+							}
+						},
+						"required": [
+							"runId",
+							"codemodId",
+							"status",
+							"updatedAt"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type AdminCodemodStaleRunRecoverInput = {\n\trunId: string\n\taction: \"abandon\" | \"resume\"\n}",
+					"outputTypeDefinition": "type AdminCodemodStaleRunRecoverOutput = {\n\trunId: string\n\tcodemodId: string\n\tstatus: \"abandoned\" | \"running\"\n\tupdatedAt: string\n}"
+				},
+				{
 					"name": "adminPackageCodemodKodyCommitReport",
 					"domain": "admin",
 					"description": "Read-only counts of live packages each codemod wrote a commit to: how many were written before codemod commits kept their parent (so may have a parentless commit) and how many still serve the codemod commit. Counts only. Admin-only.",
