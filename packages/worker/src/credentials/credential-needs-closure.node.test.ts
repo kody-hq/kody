@@ -688,6 +688,80 @@ test('staged credential needs use verified pins and still resolve uncovered impo
 	)
 })
 
+test('a transitive staging pin preserves its importer supplier override unless the root also imports it', async () => {
+	mocks.supplierFlag.mockResolvedValue(true)
+	const need = {
+		key: 'calendar',
+		provider: 'calendar',
+		description: 'Calendar.',
+		multiple: false,
+	}
+	addPackage({
+		name: '@acme/wrapper',
+		sourceId: 'src-wrapper',
+		commit: 'w1',
+		storedNeeds: [{ ...need, supplier: 'publisher' }],
+	})
+	addPackage({
+		name: '@acme/nested',
+		sourceId: 'src-nested',
+		commit: 'n2',
+		storedNeeds: [{ ...need, supplier: 'publisher' }],
+	})
+	mocks.kv.set('src-nested:n1', [
+		{ ...need, supplier: 'executor', required: true },
+	])
+	const source = {
+		id: 'src-root',
+		user_id: 'org-1',
+		entity_kind: 'package',
+		manifest_path: 'package.json',
+		source_root: '/',
+	} as never
+	const stagedDependencyPins = new Map([
+		['@acme/wrapper', { sourceId: 'src-wrapper', publishedCommit: 'w1' }],
+		[
+			'@acme/nested',
+			{
+				sourceId: 'src-nested',
+				publishedCommit: 'n1',
+				transitive: true as const,
+			},
+		],
+	])
+	const files = {
+		'package.json': JSON.stringify(manifest('@acme/root', undefined)),
+		'index.ts': "import wrapper from 'kody:@acme/wrapper'",
+	}
+	await expect(
+		preparePinnedStagedCredentialNeeds({
+			env,
+			source,
+			files,
+			stagedDependencyPins,
+		}),
+	).resolves.toMatchObject({
+		needs: [
+			expect.objectContaining({
+				key: 'calendar',
+				supplier: 'publisher',
+				from: '@acme/wrapper',
+			}),
+		],
+	})
+	await expect(
+		preparePinnedStagedCredentialNeeds({
+			env,
+			source,
+			stagedDependencyPins,
+			files: {
+				...files,
+				'unbundled.ts': "import nested from 'kody:@acme/nested'",
+			},
+		}),
+	).rejects.toThrow('Staged credential needs conflict with a dependency.')
+})
+
 test('a dependency lookup failure throws instead of yielding a partial closure', async () => {
 	addPackage({
 		name: '@acme/connector',

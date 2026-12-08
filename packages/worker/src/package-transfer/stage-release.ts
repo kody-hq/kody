@@ -406,7 +406,7 @@ export async function stageRenamedTransferRelease(input: {
 		const bundles: TransferStage['bundles'] = []
 		const stagedDependencyPins = new Map<
 			string,
-			{ sourceId: string; publishedCommit: string }
+			{ sourceId: string; publishedCommit: string; transitive?: true }
 		>()
 		const finishBuild = input.timings?.start('builds', input.packageId)
 		try {
@@ -425,6 +425,7 @@ export async function stageRenamedTransferRelease(input: {
 							sourceId: string
 							publishedCommit: string
 							packageName?: string
+							transitive?: true
 						}> = []
 						const result = await runPackageCheckArtifactBuild({
 							runner,
@@ -455,7 +456,12 @@ export async function stageRenamedTransferRelease(input: {
 						'The wave did not stage every artifact target.',
 					)
 				}
-				for (const { sourceId, publishedCommit, packageName } of wave.pins) {
+				for (const {
+					sourceId,
+					publishedCommit,
+					packageName,
+					transitive,
+				} of wave.pins) {
 					const previous = pinned.get(sourceId)
 					const named = packageName && stagedDependencyPins.get(packageName)
 					if (
@@ -466,8 +472,12 @@ export async function stageRenamedTransferRelease(input: {
 							'Transfer refused: a staged dependency changed revision between builds. No fingerprint was issued.',
 						)
 					pinned.set(sourceId, publishedCommit)
-					if (packageName)
-						stagedDependencyPins.set(packageName, { sourceId, publishedCommit })
+					if (packageName && (!named || named.transitive))
+						stagedDependencyPins.set(packageName, {
+							sourceId,
+							publishedCommit,
+							transitive,
+						})
 				}
 				bundles.push(...wave.completed)
 			}

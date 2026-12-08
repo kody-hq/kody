@@ -4289,8 +4289,18 @@ class RepoSessionBase extends DurableObject<Env> {
 			prepareCache: new Map(),
 			...(input.saveStagedBundles && {
 				onResolvedDependencies(dependencies) {
-					for (const { sourceId, publishedCommit, packageName } of dependencies)
-						dependencyPins.push({ sourceId, publishedCommit, packageName })
+					for (const {
+						sourceId,
+						publishedCommit,
+						packageName,
+						transitive,
+					} of dependencies)
+						dependencyPins.push({
+							sourceId,
+							publishedCommit,
+							packageName,
+							...(transitive && { transitive }),
+						})
 				},
 			}),
 		})

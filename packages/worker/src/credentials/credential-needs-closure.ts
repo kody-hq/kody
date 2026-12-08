@@ -314,7 +314,11 @@ async function loadDependencyCredentialNeeds(input: {
 				})
 			)
 				.map((imported) => imported.packageName)
-				.concat([...(input.stagedDependencyPins?.keys() ?? [])])
+				.concat(
+					[...(input.stagedDependencyPins ?? [])]
+						.filter(([, pin]) => !pin.transitive)
+						.map(([name]) => name),
+				)
 				.filter((name) => name !== input.manifest.name),
 		),
 	].sort()
@@ -434,6 +438,7 @@ type ComputeCredentialNeedsInput = {
 type StagedCredentialDependencyPin = {
 	sourceId: string
 	publishedCommit: string
+	transitive?: true
 }
 
 export async function preparePinnedStagedCredentialNeeds(input: {

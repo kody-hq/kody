@@ -155,6 +155,7 @@ export type IsolatedArtifactRebuildTargetResult = {
 			sourceId: string
 			publishedCommit: string
 			packageName?: string
+			transitive?: true
 		}>
 	}
 	target: PublishedPackageArtifactBuildTarget
