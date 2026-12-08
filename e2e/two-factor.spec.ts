@@ -89,16 +89,6 @@ test('two-factor lifecycle rejects invalid codes and recovers on enable, login, 
 	expect(new URL(page.url()).searchParams.get('redirectTo')).toBe(resume)
 	await waitForClientHydration(page)
 
-	await page.route(
-		'**/oauth/authorize?**',
-		(route) =>
-			route.fulfill({
-				status: 200,
-				contentType: 'text/html',
-				body: '<h1>Authorization resumed</h1>',
-			}),
-		{ times: 1 },
-	)
 	clearAuthRateLimitsInE2eDatabase()
 	const verificationUrl = page.url()
 	await page.getByLabel('Verification code').fill(await rejectedCodeFor(secret))
@@ -127,6 +117,16 @@ test('two-factor lifecycle rejects invalid codes and recovers on enable, login, 
 		document.documentElement.dataset.verificationDocument = 'pending'
 	})
 	await page.getByLabel('Verification code').fill(await currentCodeFor(secret))
+	await page.route(
+		'**/oauth/authorize?**',
+		(route) =>
+			route.fulfill({
+				status: 200,
+				contentType: 'text/html',
+				body: '<h1>Authorization resumed</h1>',
+			}),
+		{ times: 1 },
+	)
 	await page.getByRole('button', { name: 'Verify' }).click()
 	await expect(
 		page.getByRole('heading', { name: 'Authorization resumed' }),
