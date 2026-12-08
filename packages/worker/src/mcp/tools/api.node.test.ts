@@ -61,23 +61,26 @@ async function createAgent(
 	}
 }
 
-test('the api tool returns a job follow handle as a successful response', async () => {
-	const pending = { status: 'in_progress', run_id: 'run-123' } as const
-	const runJobNowFollow = vi.fn(async () => pending)
-	const agent = await createAgent({ runJobNowFollow })
-	const result = await agent.handler()({
-		operationId: 'jobRunNow',
-		params: { id: 'job-123', wait: false },
-	})
-	expect(result.isError).toBeUndefined()
-	expect(result.structuredContent).toEqual({
-		operationId: 'jobRunNow',
-		result: pending,
-	})
-	expect(runJobNowFollow).toHaveBeenCalledExactlyOnceWith(
-		expect.objectContaining({ jobId: 'job-123', wait: false }),
-	)
-})
+test.each([undefined, false])(
+	'the api tool returns a job follow handle with wait: %s',
+	async (wait) => {
+		const pending = { status: 'in_progress', run_id: 'run-123' } as const
+		const runJobNowFollow = vi.fn(async () => pending)
+		const agent = await createAgent({ runJobNowFollow })
+		const result = await agent.handler()({
+			operationId: 'jobRunNow',
+			params: { id: 'job-123', ...(wait === undefined ? {} : { wait }) },
+		})
+		expect(result.isError).toBeUndefined()
+		expect(result.structuredContent).toEqual({
+			operationId: 'jobRunNow',
+			result: pending,
+		})
+		expect(runJobNowFollow).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({ jobId: 'job-123', wait: false }),
+		)
+	},
+)
 
 test('the api tool registers for signed-in callers and runs operations', async () => {
 	const agent = await createAgent()

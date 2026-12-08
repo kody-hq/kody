@@ -263,7 +263,7 @@ export const jobRunNowInputSchema = z.object({
 		.boolean()
 		.optional()
 		.describe(
-			'Wait briefly for the result (default true). Use false to return a run id as soon as the run starts.',
+			'Wait briefly for the result. Defaults to false, which returns a run id as soon as the run starts.',
 		),
 })
 
@@ -642,7 +642,7 @@ export async function runJobNowFromArgs(input: {
 		userId: ownerIdFromCaller(input.callerContext),
 		jobId: input.args.id,
 		callerContext: input.callerContext,
-		wait: input.args.wait ?? true,
+		wait: input.args.wait ?? false,
 		...(isKodyDevStack(input.env) &&
 			input.env.KODY_DEV_WAIT_FOR_JOB_COMPLETION === 'true' && {
 				waitForCompletion: true,

@@ -59007,7 +59007,7 @@ export const capabilityManifest = {
 				{
 					"name": "jobRunNow",
 					"domain": "jobs",
-					"description": "Run an existing scheduled job immediately by id. By default, wait briefly for the updated job state and execution result. With wait: false or if the job is still running when the wait ends, return an in_progress status and run_id to poll with runGet. Recurring schedules belong on a package (`kody.jobs`); deferred one-shots use `workflows.create`.",
+					"description": "Run an existing scheduled job immediately by id. By default, return an in_progress status and run_id as soon as the run starts. Poll runGet with that id. Pass wait: true to wait briefly for the updated job state and execution result; if the job is still running when the wait ends, return the same in_progress response. Recurring schedules belong on a package (`kody.jobs`); deferred one-shots use `workflows.create`.",
 					"keywords": [
 						"job",
 						"run",
@@ -59036,7 +59036,7 @@ export const capabilityManifest = {
 								"description": "Existing job id to execute immediately."
 							},
 							"wait": {
-								"description": "Wait briefly for the result (default true). Use false to return a run id as soon as the run starts.",
+								"description": "Wait briefly for the result. Defaults to false, which returns a run id as soon as the run starts.",
 								"type": "boolean"
 							}
 						},
@@ -59350,7 +59350,7 @@ export const capabilityManifest = {
 							}
 						]
 					},
-					"inputTypeDefinition": "type JobRunNowInput = {\n\t/** Existing job id to execute immediately. */\n\tid: string\n\t/** Wait briefly for the result (default true). Use false to return a run id as soon as the run starts. */\n\twait?: boolean\n}",
+					"inputTypeDefinition": "type JobRunNowInput = {\n\t/** Existing job id to execute immediately. */\n\tid: string\n\t/** Wait briefly for the result. Defaults to false, which returns a run id as soon as the run starts. */\n\twait?: boolean\n}",
 					"outputTypeDefinition": "type JobRunNowOutput = {\n\tstatus: \"completed\"\n\trun_id: string\n\tjob: {\n\tjob_id: string\n\tname: string\n\tsource_id: string\n\tpublished_commit: string | null\n\tstorage_id: string\n\tparams?: Record<string, unknown>\n\t/** Recurring package schedule (cron or interval). One-shot delayed work uses workflows.create(...). */\n\tschedule: {\n\ttype: \"interval\"\n\t/** Recurring interval such as 15m, 1h, or 1d using ms, s, m, h, or d units. */\n\tevery: string\n} | {\n\ttype: \"cron\"\n\t/** Standard 5-field cron expression: minute hour day-of-month month day-of-week. */\n\texpression: string\n}\n\tschedule_summary: string\n\ttimezone: string\n\tenabled: boolean\n\t/** Why the job is off: the reason given when someone turned it off, or what Kody did (expiry or auto-disable). Null while the job is on. */\n\tdisabled_reason: string | null\n\tkill_switch_enabled: boolean\n\texpires_at: string | null\n\texpired: boolean\n\tcreated_at: string\n\tupdated_at: string\n\tlast_run_at?: string\n\tlast_run_status?: \"success\" | \"error\"\n\tlast_run_error?: string\n\tlast_duration_ms?: number\n\tnext_run_at: string\n\trun_count: number\n\tsuccess_count: number\n\terror_count: number\n\trun_history: Array<{\n\t/** Run record id for drill-down with runGet when available. */\n\tid?: string\n\tstarted_at: string\n\tfinished_at: string\n\tstatus: \"success\" | \"error\"\n\tduration_ms: number\n\terror?: string\n}>\n\t/** When the job is enabled but has no on enablement (or only paused ones), an agent-directed message that includes the exact enablementEnable call. Null when the job is off or already has an on enablement. */\n\tenablement_hint: string | null\n}\n\texecution: {\n\tok: true\n\tresult?: unknown\n\tlogs: Array<string>\n} | {\n\tok: false\n\terror: string\n\tlogs: Array<string>\n}\n} | {\n\tstatus: \"in_progress\"\n\t/** Poll runGet with this run_id. */\n\trun_id: string\n}"
 				},
 				{

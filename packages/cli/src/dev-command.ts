@@ -623,7 +623,7 @@ export async function runDevJob(input: {
 			}
 			const started = await call('jobRunNow', {
 				id: match.id,
-				...(input.wait === false ? { wait: false } : {}),
+				wait: input.wait !== false,
 			})
 			if (
 				kind === 'one-shot' &&

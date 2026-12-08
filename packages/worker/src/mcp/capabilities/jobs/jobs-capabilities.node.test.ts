@@ -359,7 +359,7 @@ test('jobUpdate accepts interval and cron schedule replacements and round-trips 
 	}
 })
 
-test('jobRunNow executes jobs immediately', async () => {
+test('jobRunNow returns the execution result with wait: true', async () => {
 	const appContext = createMcpCallerContext({
 		source: { kind: 'mcp-oauth' },
 		baseUrl: 'https://example.com',
@@ -397,7 +397,7 @@ test('jobRunNow executes jobs immediately', async () => {
 	})
 
 	const successResult = await jobRunNowCapability.handler(
-		{ id: 'job-123' },
+		{ id: 'job-123', wait: true },
 		{ env, callerContext: appContext },
 	)
 	expect(mockModule.runJobNowFollowViaManager).toHaveBeenCalledWith({
@@ -447,6 +447,17 @@ test('jobRunNow returns the started run id without waiting when requested', asyn
 		expect.objectContaining({ jobId: 'job-123', wait: false }),
 	)
 	expect(mockModule.resolveCronJobEnablementHint).not.toHaveBeenCalled()
+})
+
+test('jobRunNow defaults to returning the started run id without waiting', async () => {
+	const pending = { status: 'in_progress', run_id: 'run-123' }
+	mockModule.runJobNowFollowViaManager.mockResolvedValueOnce(pending)
+	await expect(
+		jobRunNowCapability.handler({ id: 'job-123' }, ctx),
+	).resolves.toEqual(pending)
+	expect(mockModule.runJobNowFollowViaManager).toHaveBeenLastCalledWith(
+		expect.objectContaining({ jobId: 'job-123', wait: false }),
+	)
 })
 
 test('jobRunNow refuses a caller without job:execute', async () => {
