@@ -1,8 +1,16 @@
 import { env } from 'cloudflare:workers'
 import { runInDurableObject } from 'cloudflare:test'
 import { expect, test } from 'vitest'
-import { seedPackageAppPublisherProfile } from '#worker/test-support/package-app-publisher-profile.ts'
-import { seedAccount } from '#worker/test-support/workers-seed.ts'
+import { createMcpCallerContext } from '#mcp/context.ts'
+import { runWithCurrentSecretAuthority } from '#mcp/secrets/secret-authority.ts'
+import {
+	grantPackageAppProfile,
+	seedPackageAppPublisherProfile,
+} from '#worker/test-support/package-app-publisher-profile.ts'
+import {
+	ensurePackageSubscriptionTestSchema,
+	seedAccount,
+} from '#worker/test-support/workers-seed.ts'
 import { ensureSecretBucketsTestSchema } from '#worker/secrets-test-schema.ts'
 import { ensureUsersTestSchema } from '#worker/users-test-schema.ts'
 import {
@@ -16,8 +24,107 @@ import {
 	packageAppRunsAsUnavailableMessages,
 } from './package-app-authority.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
+import { createPackageRunRealtimeTool } from './package-run-realtime.ts'
 
-import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import {
+	ownerIdFromStored,
+	personIdFromStored,
+} from '@kody-internal/shared/owner-person-ids.ts'
+
+test('package run realtime honors app grants and credential scopes', async () => {
+	const db = env.APP_DB
+	const id = crypto.randomUUID()
+	const email = `realtime-${id}@example.com`
+	const personId = testStableUserIdFromEmail(email)
+	await ensureUsersTestSchema({ db, columns: ['email_verified_at'] })
+	await seedAccount({
+		db,
+		email,
+		username: `realtime-${id}`,
+		stableUserId: personId,
+	})
+	await ensurePackageSubscriptionTestSchema(db)
+	await ensureSecretBucketsTestSchema(db)
+	const packageId = `package-${id}`
+	const now = new Date().toISOString()
+	await db
+		.prepare(
+			`INSERT INTO saved_packages (id, user_id, name, kody_id, description, source_id, has_app, created_at, updated_at)
+		 VALUES (?, ?, ?, ?, 'Realtime test', ?, 1, ?, ?)`,
+		)
+		.bind(
+			packageId,
+			personId,
+			`@realtime/${packageId}`,
+			packageId,
+			`source-${id}`,
+			now,
+			now,
+		)
+		.run()
+	const profileInput = { db, orgId: personId, packageId, publisherId: personId }
+	const profile = await seedPackageAppPublisherProfile(profileInput)
+	await grantPackageAppProfile({
+		...profileInput,
+		grants: [
+			{ resourceType: 'app', resourceId: packageId, permissions: ['app:read'] },
+			{
+				resourceType: 'app',
+				resourceId: 'other-package',
+				permissions: ['app:execute'],
+			},
+		],
+	})
+	const context = {
+		baseUrl: 'https://example.com',
+		user: {
+			userId: personIdFromStored(personId),
+			email,
+			displayName: 'Realtime test',
+		},
+		storageContext: {
+			appId: packageId,
+			packageId,
+			storageId: null,
+			sessionId: null,
+		},
+	}
+	const withProfile = createPackageRunRealtimeTool({
+		env,
+		packageId,
+		callerContext: createMcpCallerContext({
+			...context,
+			source: { kind: 'session' },
+			profileId: profile.profileId,
+		}),
+	})
+	const scoped = createPackageRunRealtimeTool({
+		env,
+		packageId,
+		callerContext: createMcpCallerContext({
+			...context,
+			source: { kind: 'api-token', tokenId: 'realtime-test' },
+			scopes: ['app:read'],
+		}),
+	})
+	const write = { operation: 'broadcast', data: 'hello' }
+	await runWithCurrentSecretAuthority(packageId, async () => {
+		await expect(withProfile(write)).rejects.toMatchObject({
+			code: 'profile_grant',
+			permission: 'app:execute',
+		})
+		await expect(scoped(write)).rejects.toMatchObject({
+			code: 'credential_scope',
+			permission: 'app:execute',
+		})
+		await expect(withProfile({ operation: 'listSessions' })).resolves.toEqual({
+			sessions: [],
+		})
+	})
+	await expect(withProfile(write)).rejects.toThrow(
+		/verified package app context/,
+	)
+})
 
 const memberConnect = {
 	visitSession: {

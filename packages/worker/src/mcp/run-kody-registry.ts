@@ -8,6 +8,8 @@ import {
 import { createMcpClientHubClient } from '#worker/mcp-client/hub-client.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { executeModuleEntryFile } from '@kody-internal/shared/execute-module.ts'
+import { packageRunRealtimeToolName } from '@kody-internal/shared/package-realtime-runtime-source.ts'
+import { createPackageRunRealtimeTool } from '#worker/package-runtime/package-run-realtime.ts'
 import { resolvePackageAppRunLocations } from '#worker/package-app-public-url.ts'
 import {
 	createPackageSecretRefKey,
@@ -1380,6 +1382,7 @@ export async function runBundledModuleWithRegistry(
 		executorExports?: typeof workerExports
 		additionalTools?: AdditionalKodyTools
 		packageContext?: PackageContextOptions
+		packageRealtime?: boolean
 		emailTools?: EmailToolOptions
 		workflowTools?: PackageWorkflowTools
 		/**
@@ -2101,11 +2104,23 @@ export async function runBundledModuleWithRegistry(
 					grantedPackageIds: grantedPackageStorageIds,
 				})
 			: undefined
+		const realtimePackageId = options?.packageRealtime
+			? options.packageContext?.packageId
+			: undefined
 		const provider = await buildKodyProvider(env, callerContext, {
 			trackSecretInputValue: (value) => {
 				secretRedactor.track(value)
 			},
-			additionalTools: options?.additionalTools,
+			additionalTools: realtimePackageId
+				? {
+						...options?.additionalTools,
+						[packageRunRealtimeToolName]: createPackageRunRealtimeTool({
+							env,
+							callerContext,
+							packageId: realtimePackageId,
+						}),
+					}
+				: options?.additionalTools,
 			packageStorageTools,
 			packageSecretTools,
 			credentialClientTools,
@@ -2221,6 +2236,7 @@ ${runtimeHelperPreludeSource}
     // Internal proxy. User modules reach it only via import { kody } from 'kody:runtime'.
     kody: ${kodyProviderEvaluateBindingName},
 ${runtimeHelperRuntimePropertySource}
+    __kodyRealtimePackageId: ${JSON.stringify(realtimePackageId ?? null)},
     packageContext: __kodyTrustedPackageContext,
     packageApps: __kodyPackageApps,
   };
