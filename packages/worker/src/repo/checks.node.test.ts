@@ -1212,6 +1212,34 @@ test('an isolate reset during a check phase becomes a failed check, not a crash'
 	)
 })
 
+test('a generic Worker memory limit during an isolated typecheck is a failed check', async () => {
+	const { env } = isolatedEnv(async (request) => {
+		if (request.phase === 'typecheck') {
+			throw new Error('Worker has exceeded memory limit.')
+		}
+		return { ok: true, message: 'Isolated phase passed.' }
+	})
+	const { result } = await runChecks(
+		packageFiles(
+			manifest('memory-limit-package', {
+				jobs: { daily: recurringJob('./src/index.ts') },
+			}),
+			{
+				'src/index.ts': 'export default async function main() {}\n',
+			},
+		),
+		{ env, baseUrl: '/', userId: ownerIdFromStored('user-123') },
+	)
+
+	expect(result.ok).toBe(false)
+	expect(findCheck(result, 'typecheck')).toMatchObject({
+		ok: false,
+		message: expect.stringContaining(
+			"The TypeScript typecheck exceeded the isolated check runner's memory or CPU limits",
+		),
+	})
+})
+
 /** Enough modules and syntax nodes for the credential scan to need chunks. */
 function largeCredentialScanTree(indexSource: string) {
 	const statements = Array.from(

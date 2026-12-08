@@ -411,6 +411,14 @@ test('the reuse scan spreads a 65-artifact package over throwaway isolates and m
 	const reset = await runner.reuseScan(request)
 	expect(reset.ok).toBe(false)
 	expect(reset.ok ? '' : reset.message).toContain('memory or CPU limits')
+
+	runIsolatedArtifactReuseScan.mockRejectedValueOnce(
+		new Error('Worker has exceeded memory limit.'),
+	)
+	await expect(runner.reuseScan(request)).resolves.toMatchObject({
+		ok: false,
+		message: expect.stringContaining('memory or CPU limits'),
+	})
 })
 
 test('persistUploaded runs one batch on a throwaway DO and maps an isolate reset to the caller message', async () => {
