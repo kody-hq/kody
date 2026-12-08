@@ -20,7 +20,7 @@ import {
 	manifestFieldLabel,
 	noCapabilitiesMessage,
 	reachingDependency,
-	selfPublishReasonText,
+	uniqueReasonLines,
 	storageSummary,
 	storageTitle,
 	unboundNeedState,
@@ -644,15 +644,13 @@ export function AccountPackageApproveCapabilitiesRoute({
 							<>
 								Agents cannot make this internet-visible without you.{' '}
 								<span data-testid="package-self-publish-blocker-reasons">
-									{blocker.reasons.map((reason, index) => (
-										<Fragment key={`${reason.kind}-${String(index)}`}>
+									{uniqueReasonLines(
+										blocker.reasons,
+										payload.package.sourceId,
+									).map((line, index) => (
+										<Fragment key={`${line.kind}-${String(index)}`}>
 											{index > 0 ? ' ' : null}
-											<span data-reason-kind={reason.kind}>
-												{selfPublishReasonText(
-													reason,
-													payload.package.sourceId,
-												)}
-											</span>
+											<span data-reason-kind={line.kind}>{line.text}</span>
 										</Fragment>
 									))}
 								</span>

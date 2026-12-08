@@ -125,7 +125,7 @@ function namedNeeds(needs: NonNullable<SelfPublishReason['needs']>) {
 }
 
 /** Plain-language line for one reason self-publish does not apply. */
-export function selfPublishReasonText(
+function selfPublishReasonText(
 	reason: SelfPublishReason,
 	rootSourceId: string,
 ) {
@@ -194,6 +194,22 @@ export function selfPublishReasonText(
 		default:
 			return 'Something in this package needs your approval.'
 	}
+}
+
+/** Reason lines without repeats: several sources can share one sentence. */
+export function uniqueReasonLines(
+	reasons: ReadonlyArray<SelfPublishReason>,
+	rootSourceId: string,
+) {
+	const seen = new Set<string>()
+	const lines: Array<{ kind: SelfPublishReason['kind']; text: string }> = []
+	for (const reason of reasons) {
+		const text = selfPublishReasonText(reason, rootSourceId)
+		if (seen.has(text)) continue
+		seen.add(text)
+		lines.push({ kind: reason.kind, text })
+	}
+	return lines
 }
 
 export function storageSummary(entry: CapabilityEntry) {
