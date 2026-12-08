@@ -1829,9 +1829,11 @@ test('dashboard aggregates complete owner history and excludes exports, child ru
 
 test('dashboard day counts survive the 2000-run cap across several UTC days', async () => {
 	const userId = uniqueUserId('dashboard-cap')
-	const now = new Date('2026-10-22T18:00:00.000Z')
-	const windowStart = new Date('2026-10-16T00:00:00.000Z')
 	const dayCount = 7
+	const today = new Date()
+	today.setUTCHours(0, 0, 0, 0)
+	const now = new Date(today.getTime() + 18 * 60 * 60 * 1000)
+	const windowStart = new Date(today.getTime() - (dayCount - 1) * dayMs)
 	const perDay = Math.floor(runRecordMaxRunsPerUser / dayCount) + 1
 	const totalCounted = perDay * dayCount
 	expect(totalCounted).toBeGreaterThan(runRecordMaxRunsPerUser)

@@ -179,16 +179,45 @@ export default defineConfig(async ({ command }) => {
 		},
 		environments: {
 			client: {
-				// The late-injected Buffer polyfill is missed by the initial dependency scan.
-				// Prebundle it so first use cannot reload a page with an unfinished form.
-				optimizeDeps: { include: ['buffer'] },
+				// Prebundle the late-injected Buffer polyfill and lazy feature
+				// dependencies so first use cannot reload an unfinished form.
+				optimizeDeps: {
+					include: [
+						'buffer',
+						'd3-scale',
+						'@tanstack/charts/hierarchy/treemap',
+						'@tanstack/charts/hierarchy/tree',
+						'@tiptap/pm/tables',
+						'@tiptap/pm/history',
+					],
+				},
 			},
 			ssr: {
 				// Keep server mappings under Cloudflare's aggregate upload limit.
 				build: {
-					rolldownOptions: { output: { sourcemapExcludeSources: true } },
+					rolldownOptions: {
+						output: {
+							sourcemapExcludeSources: true,
+							codeSplitting: {
+								groups: [
+									{
+										// Univer's facades extend classes during module initialization.
+										name: 'workbook-engine',
+										test: /[\\/](?:@univerjs[\\/]|workbook-formulas\.ts$)/,
+									},
+								],
+							},
+						},
+					},
 				},
-				optimizeDeps: { noDiscovery: true, include: [] },
+				optimizeDeps: {
+					noDiscovery: true,
+					include: [
+						'd3-scale',
+						'@tanstack/charts/hierarchy/treemap',
+						'@tanstack/charts/hierarchy/tree',
+					],
+				},
 				resolve: { noExternal: ['@tanstack/redact'] },
 			},
 		},

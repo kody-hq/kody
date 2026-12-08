@@ -589,6 +589,12 @@ export const bakedOpenApiRoutes = [
 		pathParamNames: ['file_id'],
 	},
 	{
+		operationId: 'filePageBacklinks',
+		method: 'GET',
+		pathTemplate: '/v1/files/{file_id}/backlinks',
+		pathParamNames: ['file_id'],
+	},
+	{
 		operationId: 'filePresenceSet',
 		method: 'PUT',
 		pathTemplate: '/v1/files/{file_id}/presence',
@@ -1129,6 +1135,24 @@ export const bakedOpenApiRoutes = [
 		pathParamNames: ['file_id'],
 	},
 	{
+		operationId: 'presentationImportHyperFrames',
+		method: 'POST',
+		pathTemplate: '/v1/files/hyperframes/import',
+		pathParamNames: [],
+	},
+	{
+		operationId: 'presentationImportPowerPoint',
+		method: 'POST',
+		pathTemplate: '/v1/files/powerpoint/import',
+		pathParamNames: [],
+	},
+	{
+		operationId: 'presentationPatch',
+		method: 'POST',
+		pathTemplate: '/v1/files/{file_id}/slides',
+		pathParamNames: ['file_id'],
+	},
+	{
 		operationId: 'profileCreate',
 		method: 'POST',
 		pathTemplate: '/v1/profiles',
@@ -1589,6 +1613,12 @@ export const bakedOpenApiRoutes = [
 		method: 'POST',
 		pathTemplate: '/v1/webhooks/{webhookName}/url/rotate',
 		pathParamNames: ['webhookName'],
+	},
+	{
+		operationId: 'workbookPatch',
+		method: 'POST',
+		pathTemplate: '/v1/files/{file_id}/cells',
+		pathParamNames: ['file_id'],
 	},
 	{
 		operationId: 'workflowRunCancel',

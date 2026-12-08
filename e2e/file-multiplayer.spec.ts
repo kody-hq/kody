@@ -74,7 +74,9 @@ test('collaborators jump to a live caret and merge edits after a disconnect', as
 			.click()
 		const guestEditor = collaborator.getByLabel('Page content', { exact: true })
 		await expect(guestEditor).toContainText('Shared paragraph')
+		await collaborator.bringToFront()
 		await guestEditor.getByText('Shared paragraph', { exact: true }).click()
+		await expect(guestEditor).toBeFocused()
 		await guestEditor.press('End')
 		await guestEditor.pressSequentially(' together')
 		await expect(ownerEditor).toContainText('Shared paragraph together')
@@ -117,13 +119,21 @@ test('collaborators jump to a live caret and merge edits after a disconnect', as
 		await page.keyboard.insertText('Live: ')
 		await expect(ownerEditor).toContainText('Live: Shared paragraph together')
 		await expect(ownerEditor).not.toContainText('with offline edits')
+		const movedBlockId = await ownerEditor
+			.locator('[data-page-block-id]')
+			.last()
+			.getAttribute('data-page-block-id')
+		await ownerEditor.press('Alt+Shift+ArrowUp')
+		await expect(ownerEditor.locator('.block-text').first()).toContainText(
+			'Live: Shared paragraph together',
+		)
 		connected = true
 
 		const merged = 'Live: Shared paragraph together with offline edits'
 		const paragraphText = (editor: Locator) =>
 			editor
 				.locator('.block-text')
-				.last()
+				.first()
 				.evaluate((paragraph) => {
 					const content = paragraph.cloneNode(true) as HTMLElement
 					for (const marker of content.querySelectorAll(
@@ -138,8 +148,43 @@ test('collaborators jump to a live caret and merge edits after a disconnect', as
 		await expect
 			.poll(() => paragraphText(guestEditor), { timeout: 20_000 })
 			.toBe(merged)
+		await expect(
+			guestEditor.locator('[data-page-block-id]').first(),
+		).toHaveAttribute('data-page-block-id', movedBlockId!)
 		await collaborator.reload()
 		await expect.poll(() => paragraphText(guestEditor)).toBe(merged)
+		await guestEditor.getByRole('button', { name: 'Block 1 actions' }).click()
+		await collaborator.getByRole('menuitem', { name: 'Move down' }).click()
+		await expect(ownerEditor.locator('.block-text').first()).toContainText(
+			'Earlier notes.',
+		)
+		const earlier = guestEditor.locator('.block-text').first()
+		await expect(earlier).toContainText('Earlier notes.')
+		const drag = await collaborator.evaluateHandle(() => new DataTransfer())
+		await guestEditor
+			.getByRole('button', { name: 'Block 2 actions' })
+			.dispatchEvent('dragstart', { dataTransfer: drag })
+		expect(
+			await drag.evaluate((value) =>
+				value.getData('application/x-kody-page-block'),
+			),
+		).toBe(movedBlockId)
+		await earlier.evaluate((element) =>
+			element.scrollIntoView({ block: 'start' }),
+		)
+		const bounds = (await earlier.boundingBox())!
+		await earlier.dispatchEvent('drop', {
+			dataTransfer: drag,
+			clientX: bounds.x + 30,
+			clientY: bounds.y + 2,
+		})
+		await expect.poll(() => paragraphText(ownerEditor)).toBe(merged)
+		await guestEditor.press('ControlOrMeta+z')
+		await expect(
+			ownerEditor.locator('[data-page-block-id]').last(),
+		).toHaveAttribute('data-page-block-id', movedBlockId!)
+		await guestEditor.press('ControlOrMeta+Shift+z')
+		await expect.poll(() => paragraphText(ownerEditor)).toBe(merged)
 	} finally {
 		await context.close()
 	}

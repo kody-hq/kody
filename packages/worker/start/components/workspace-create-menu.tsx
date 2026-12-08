@@ -17,12 +17,16 @@ export function WorkspaceCreateMenu({
 	parentId,
 	disabled,
 	onUpload,
+	onCreatePageFromTemplate,
+	onCreateOfficeFile,
 	canManageStorage = false,
 }: {
 	orgSlug: string
 	parentId?: string
 	disabled?: boolean
 	onUpload: () => void
+	onCreatePageFromTemplate?: () => void
+	onCreateOfficeFile?: (kind: 'workbook' | 'presentation') => void
 	canManageStorage?: boolean
 }) {
 	const [storageOpen, setStorageOpen] = useState(false)
@@ -78,6 +82,14 @@ export function WorkspaceCreateMenu({
 							>
 								New page
 							</Menu.LinkItem>
+							{onCreatePageFromTemplate && (
+								<Menu.Item
+									css={overlayItemCss}
+									onClick={onCreatePageFromTemplate}
+								>
+									New page from template
+								</Menu.Item>
+							)}
 							<Menu.LinkItem
 								css={overlayItemCss}
 								render={
@@ -88,6 +100,22 @@ export function WorkspaceCreateMenu({
 							>
 								New directory
 							</Menu.LinkItem>
+							{onCreateOfficeFile && (
+								<>
+									<Menu.Item
+										css={overlayItemCss}
+										onClick={() => onCreateOfficeFile('workbook')}
+									>
+										New workbook
+									</Menu.Item>
+									<Menu.Item
+										css={overlayItemCss}
+										onClick={() => onCreateOfficeFile('presentation')}
+									>
+										New presentation
+									</Menu.Item>
+								</>
+							)}
 							<Menu.Item css={overlayItemCss} onClick={onUpload}>
 								Upload files
 							</Menu.Item>

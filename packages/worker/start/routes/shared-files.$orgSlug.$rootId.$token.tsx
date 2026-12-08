@@ -1,16 +1,29 @@
 /** @jsxImportSource @emotion/react */
+import {
+	presentationMemberAudienceToken,
+	type PresentationMediaState,
+} from '#universal/presentation-session.ts'
 import { createFileRoute } from '@tanstack/react-router'
-import { lazy, Suspense, useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { z } from 'zod'
-import { loadPublicFile } from '#start/server/public-files'
+import {
+	loadPublicFile,
+	loadPublicPresentationPosition,
+} from '#start/server/public-files'
 import {
 	PublicFileShell,
 	SharedFileUnavailable,
 } from '../pages/public-file-shell.tsx'
 import {
 	workspacePageMediaType,
+	type PageFileReference,
 	workspaceDirectoryMediaType,
 } from '#universal/workspace-page.ts'
+import { workspacePresentationMediaType } from '#universal/workspace-presentation.ts'
+import { workspaceWorkbookMediaType } from '#universal/workspace-workbook.ts'
+import { WorkspacePresentationView } from '../pages/workspace-presentation-view.tsx'
+import { SyncedPageBlock } from '../pages/synced-page-block.tsx'
+import { WorkspaceWorkbookGrid } from '../pages/workspace-workbook-grid.tsx'
 import { FileViewer } from '../pages/file-viewers/file-viewer.tsx'
 import { HtmlPreview } from '../pages/file-viewers/html-file-viewer.tsx'
 import { CsvPreview } from '../pages/file-viewers/csv-file-viewer.tsx'
@@ -32,10 +45,23 @@ export const Route = createFileRoute('/shared-files/$orgSlug/$rootId/$token')({
 	validateSearch: z.object({
 		item: z.uuid().optional(),
 		use: z.coerce.boolean().optional(),
+		session: z.uuid().optional(),
+		invite: z.coerce.boolean().optional(),
 	}),
-	loaderDeps: ({ search }) => ({ item: search.item }),
+	loaderDeps: ({ search }) => ({
+		item: search.item,
+		sessionId: search.session,
+		invite: search.invite,
+	}),
 	loader: ({ params, deps }) =>
-		loadPublicFile({ data: { ...params, itemId: deps.item } }),
+		loadPublicFile({
+			data: {
+				...params,
+				itemId: deps.item,
+				sessionId: deps.sessionId,
+				invite: deps.invite,
+			},
+		}),
 	head: () => ({
 		meta: [
 			{ title: 'Shared file' },
@@ -51,6 +77,7 @@ function SharedFile() {
 		params = Route.useParams()
 	const search = Route.useSearch()
 	if (!result.ok) return <SharedFileUnavailable />
+	if ('liveOnly' in result) return <PublicPresentation file={result.file} />
 	return (
 		<PublicFileShell
 			scope={params}
@@ -79,7 +106,15 @@ function SharedFile() {
 	)
 }
 
-function PublicEmbed({ id, depth }: { id: string; depth: number }) {
+function PublicEmbed({
+	id,
+	depth,
+	reference,
+}: {
+	id: string
+	depth: number
+	reference?: PageFileReference
+}) {
 	const params = Route.useParams(),
 		[result, setResult] = useState<Result | null>(null)
 	useEffect(() => {
@@ -98,22 +133,225 @@ function PublicEmbed({ id, depth }: { id: string; depth: number }) {
 	}, [params.orgSlug, params.rootId, params.token, id])
 	if (!result) return <LoadingIndicator label="Loading file" />
 	if (!result.ok) return <span>File unavailable</span>
+	if (reference?.sourceBlockId)
+		return result.file.mediaType === workspacePageMediaType ? (
+			<SyncedPageBlock
+				content={result.file.content}
+				blockId={reference.sourceBlockId}
+			/>
+		) : (
+			<span>Source block unavailable</span>
+		)
+
 	return (
 		<div css={{ minHeight: 240, display: 'flex', flexDirection: 'column' }}>
-			<PublicPreview result={result} depth={depth} />
+			<PublicPreview result={result} depth={depth} reference={reference} />
 		</div>
 	)
 }
+function PublicPresentation({
+	file,
+}: {
+	file: Extract<Result, { ok: true }>['file']
+}) {
+	const { orgSlug, rootId, token } = Route.useParams()
+	const { session: sessionId, invite } = Route.useSearch()
+	const [sessionStatus, setSessionStatus] = useState<
+		'live' | 'reconnecting' | 'ended'
+	>()
+	const [updatedFile, setUpdatedFile] = useState<typeof file>()
+	const revision = useRef(file.revisionId)
+	const [position, setPosition] = useState<{
+		slideId: string | null
+		fragment?: number
+		media?: PresentationMediaState
+		mediaElapsedMs?: number
+	} | null>(null)
+	const [unavailable, setUnavailable] = useState(false)
+	useEffect(() => {
+		if (!sessionId) return
+		let active = true
+		let finished = false
+		let socket: WebSocket | undefined
+		let retry: ReturnType<typeof setTimeout>
+		let delay = 200
+		let checkedAccess = false
+		type Snapshot = Extract<
+			Awaited<ReturnType<typeof loadPublicPresentationPosition>>,
+			{ status: 'live' | 'reconnecting' | 'ended' }
+		>
+		function apply(snapshot: Snapshot) {
+			setSessionStatus(snapshot.status)
+			if (snapshot.deck) {
+				revision.current = snapshot.deck.revisionId
+				setUpdatedFile(snapshot.deck)
+			}
+			setPosition(snapshot.position)
+			finished = snapshot.status === 'ended'
+		}
+		function connect(id: string) {
+			const url = new URL(
+				`/file-session/${encodeURIComponent(orgSlug)}/${file.id}`,
+				location.origin,
+			)
+			url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
+			url.searchParams.set('session', id)
+			url.searchParams.set('root', rootId)
+			url.searchParams.set('audience', token)
+			if (invite) url.searchParams.set('invite', '1')
+			if (revision.current) url.searchParams.set('revision', revision.current)
+			const connection = new WebSocket(url)
+			socket = connection
+			let received = false
+			connection.onmessage = (event) => {
+				if (!active || finished) return
+				const snapshot = JSON.parse(event.data) as
+					| Snapshot
+					| { unavailable: true }
+				if ('unavailable' in snapshot) {
+					finished = true
+					setUnavailable(true)
+					connection.close()
+					return
+				}
+				received = true
+				checkedAccess = false
+				delay = 200
+				apply(snapshot)
+			}
+			connection.onclose = async (event) => {
+				if (!active || finished) return
+				if (event.code === 4003) {
+					finished = true
+					setUnavailable(true)
+					return
+				}
+				setSessionStatus((status) => (status ? 'reconnecting' : status))
+				// Upgrade failures don't expose their HTTP status to WebSocket clients.
+				// Check access once on a failed handshake before trying again.
+				if (!received && !checkedAccess) {
+					checkedAccess = true
+					try {
+						const result = await loadPublicPresentationPosition({
+							data: {
+								orgSlug,
+								rootId,
+								token,
+								itemId: file.id,
+								sessionId: id,
+								invite,
+								knownRevision: revision.current ?? undefined,
+							},
+						})
+						if (!active) return
+						if (!result.ok) {
+							finished = true
+							setUnavailable(true)
+							return
+						}
+						if ('status' in result && result.status === 'ended') {
+							apply(result)
+							return
+						}
+					} catch {
+						if (!active) return
+					}
+				}
+				retry = setTimeout(() => connect(id), delay)
+				delay = Math.min(5000, delay * 2)
+			}
+		}
+		connect(sessionId)
+		return () => {
+			active = false
+			clearTimeout(retry)
+			socket?.close()
+		}
+	}, [orgSlug, rootId, token, file.id, sessionId, invite])
+
+	if (unavailable) return <SharedFileUnavailable />
+	if (sessionId && !sessionStatus)
+		return <LoadingIndicator label="Joining presentation" />
+	if (sessionStatus === 'ended') {
+		const deck = new URLSearchParams({ item: file.id })
+		return (
+			<p role="status">
+				This live session has ended.{' '}
+				{!invite && (
+					<a
+						href={
+							token === presentationMemberAudienceToken
+								? `/@${orgSlug}/-/files?file=${file.id}`
+								: `/shared-files/${orgSlug}/${rootId}/${token}?${deck}`
+						}
+					>
+						Open deck
+					</a>
+				)}
+			</p>
+		)
+	}
+	return (
+		<>
+			{sessionStatus === 'reconnecting' && (
+				<small role="status">Presenter reconnecting</small>
+			)}
+			<WorkspacePresentationView
+				orgSlug={orgSlug}
+				dataRevision={
+					revision.current
+						? { fileId: file.id, id: revision.current }
+						: undefined
+				}
+				content={updatedFile?.content ?? file.content}
+				publicAssetScope={
+					token === presentationMemberAudienceToken
+						? undefined
+						: { rootId, token, sessionId, deckId: file.id, invite }
+				}
+				name={updatedFile?.name ?? file.name}
+				publicFollow={
+					sessionId
+						? {
+								enabled: true,
+								slideId: position?.slideId ?? null,
+								fragment: position?.fragment,
+								media: position?.media,
+								mediaElapsedMs: position?.mediaElapsedMs,
+							}
+						: undefined
+				}
+			/>
+		</>
+	)
+}
+
 function PublicPreview({
 	result,
 	depth,
+	reference,
 }: {
 	result: Extract<Result, { ok: true }>
 	depth: number
+	reference?: PageFileReference
 }) {
 	const params = Route.useParams(),
 		file = result.file
 	const src = `/shared-file-assets/${params.orgSlug}/${params.rootId}/${params.token}/${file.id}`
+	if (file.mediaType === workspacePresentationMediaType)
+		return <PublicPresentation key={file.id} file={file} />
+	if (file.mediaType === workspaceWorkbookMediaType)
+		return (
+			<WorkspaceWorkbookGrid
+				key={file.id}
+				name={file.name}
+				content={file.content}
+				embedded={depth > 0}
+				rangeLink={reference?.workbookRange}
+				filterViewId={reference?.workbookFilterView}
+				sheetLink={reference?.workbookRange?.split(':')[0]}
+			/>
+		)
 	if (file.mediaType === workspaceDirectoryMediaType) return null
 	if (file.mediaType === workspacePageMediaType)
 		return (
@@ -130,12 +368,12 @@ function PublicPreview({
 					<PageEditor
 						content={file.content}
 						files={[]}
-						renderFile={(id) =>
+						renderFile={(id, reference) =>
 							depth < 3 ? (
-								<PublicEmbed id={id} depth={depth + 1} />
+								<PublicEmbed id={id} depth={depth + 1} reference={reference} />
 							) : (
 								<SiteLink
-									href={`/shared-files/${params.orgSlug}/${params.rootId}/${params.token}?item=${id}`}
+									href={`/shared-files/${params.orgSlug}/${params.rootId}/${params.token}?item=${id}${reference?.sourceBlockId ? '#block-' + reference.sourceBlockId : ''}`}
 								>
 									Open file
 								</SiteLink>

@@ -3,6 +3,7 @@
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 
 type ChartLegendItem = {
+	id?: string
 	label: string
 	color: string
 	value?: string
@@ -10,24 +11,27 @@ type ChartLegendItem = {
 
 type ChartLegendProps = {
 	items: Array<ChartLegendItem>
+	vertical?: boolean
 }
 
 /** Wrapped inline legend of colored dots for the larger charts. */
 export function ChartLegend(props: ChartLegendProps) {
 	return (
 		<ul
+			aria-label="Chart legend"
 			css={{
 				listStyle: 'none',
 				margin: 0,
 				padding: 0,
 				display: 'flex',
-				flexWrap: 'wrap',
+				flexDirection: props.vertical ? 'column' : 'row',
+				flexWrap: props.vertical ? 'nowrap' : 'wrap',
 				gap: `${spacing.xs} ${spacing.lg}`,
 			}}
 		>
 			{props.items.map((item) => (
 				<li
-					key={item.label}
+					key={item.id ?? item.label}
 					css={{
 						display: 'flex',
 						alignItems: 'center',
@@ -46,7 +50,7 @@ export function ChartLegend(props: ChartLegendProps) {
 							flexShrink: 0,
 						}}
 					/>
-					{item.label}
+					<span css={{ overflowWrap: 'anywhere' }}>{item.label}</span>
 					{item.value ? (
 						<span
 							css={{

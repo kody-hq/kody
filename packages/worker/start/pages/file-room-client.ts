@@ -1,4 +1,5 @@
 import * as Y from 'yjs'
+import { workbookRevisionOrigin } from '#universal/collaborative-document.ts'
 import { actorColor, sessionNumber } from '#universal/collaboration-color.ts'
 import { Awareness, applyAwarenessUpdate } from 'y-protocols/awareness'
 import * as encoding from 'lib0/encoding'
@@ -97,6 +98,7 @@ export class FileRoomClient {
 		snapshot: null,
 	}
 	private pending = new Map<string, string>()
+	private trackedWorkbookRevisions = new Set<string>()
 	private pendingComments: CommentCommand[] = []
 	private awaiting = new Map<
 		string,
@@ -107,6 +109,8 @@ export class FileRoomClient {
 	private disposed = false
 	private reconnect: ReturnType<typeof setTimeout> | undefined
 	private heartbeat: ReturnType<typeof setInterval> | undefined
+	private presentingSlideId: string | undefined
+	private presentingFragment: number | undefined
 	private presenceTimer: ReturnType<typeof setTimeout> | undefined
 	private persistTimer: ReturnType<typeof setTimeout> | undefined
 	private failedConnections = 0
@@ -115,12 +119,22 @@ export class FileRoomClient {
 	readonly orgSlug: string
 	readonly fileId: string
 	private key: string
+	trackWorkbookRevision(revisionId: string) {
+		this.trackedWorkbookRevisions.add(revisionId)
+		return () => this.trackedWorkbookRevisions.delete(revisionId)
+	}
+
 	constructor(orgSlug: string, fileId: string, personId: string) {
 		this.orgSlug = orgSlug
 		this.fileId = fileId
 		this.key = `${personId}:${orgSlug}:${fileId}`
 		this.doc.on('update', (update: Uint8Array, origin: unknown) => {
-			if (origin === 'remote' || origin === 'cache') return
+			if (
+				origin === 'remote' ||
+				origin === 'cache' ||
+				origin === workbookRevisionOrigin
+			)
+				return
 			const id = crypto.randomUUID()
 			this.pending.set(id, encodeCollaborationBytes(update))
 			this.set({
@@ -291,7 +305,9 @@ export class FileRoomClient {
 			Y.applyUpdate(
 				this.doc,
 				decodeCollaborationBytes(message.update),
-				'remote',
+				this.trackedWorkbookRevisions.delete(message.revisionId)
+					? workbookRevisionOrigin
+					: 'remote',
 			)
 			if (this.value.snapshot)
 				this.set({
@@ -351,10 +367,28 @@ export class FileRoomClient {
 					?.reject(new Error(message.message))
 				this.awaiting.delete(message.operationId)
 			}
-			this.set({
-				status: message.code === 'forbidden' ? 'forbidden' : 'error',
-				message: message.message,
-			})
+			const rejectedDecision = this.pendingComments.some(
+				(command) =>
+					command.operationId === message.operationId &&
+					command.kind === 'decide-suggestion',
+			)
+			if (rejectedDecision) {
+				this.pendingComments = this.pendingComments.filter(
+					(command) => command.operationId !== message.operationId,
+				)
+				this.set({
+					status:
+						this.pending.size || this.pendingComments.length
+							? 'pending'
+							: 'saved',
+					message: '',
+				})
+			} else {
+				this.set({
+					status: message.code === 'forbidden' ? 'forbidden' : 'error',
+					message: message.message,
+				})
+			}
 		}
 		if (this.persistTimer) clearTimeout(this.persistTimer)
 		this.persistTimer = setTimeout(() => void this.persist(), 100)
@@ -411,10 +445,22 @@ export class FileRoomClient {
 			this.publishPresence()
 		}, 80)
 	}
+	setPresentingSlide(slideId: string | undefined, fragment?: number) {
+		if (
+			this.presentingSlideId === slideId &&
+			this.presentingFragment === fragment
+		)
+			return
+		this.presentingSlideId = slideId
+		this.presentingFragment = fragment
+		this.sendPresence()
+	}
 	private publishPresence() {
 		const cursor = this.awareness.getLocalState()?.cursor
 		this.send({
 			type: 'presence',
+			presentingSlideId: this.presentingSlideId,
+			presentingFragment: this.presentingFragment,
 			state: document.hidden ? 'idle' : cursor ? 'editing' : 'viewing',
 			selection: cursor
 				? {
@@ -434,8 +480,11 @@ export class FileRoomClient {
 		if (this.value.snapshot?.access.write)
 			for (const [operationId, update] of this.pending)
 				this.send({ type: 'update', operationId, update })
-		if (this.value.snapshot?.access.comment)
-			for (const command of this.pendingComments)
+		const access = this.value.snapshot?.access
+		for (const command of this.pendingComments)
+			if (
+				command.kind === 'decide-suggestion' ? access?.write : access?.comment
+			)
 				this.send({ type: 'comment', command })
 	}
 	async loadMoreThreads() {
@@ -496,8 +545,18 @@ export class FileRoomClient {
 	}
 
 	async comment(command: CommentCommand) {
-		if (command.kind !== 'read' && !this.value.snapshot?.access.comment)
+		const access = this.value.snapshot?.access
+		if (command.kind === 'decide-suggestion') {
+			if (!access?.write) throw new Error('File edit access is required.')
+			if (
+				this.socket?.readyState !== WebSocket.OPEN ||
+				this.value.status === 'error' ||
+				this.value.status === 'forbidden'
+			)
+				throw new Error('Reconnect to review suggested edits.')
+		} else if (command.kind !== 'read' && !access?.comment) {
 			throw new Error('Comment access is required.')
+		}
 		this.pendingComments.push(command)
 		this.set({
 			status:

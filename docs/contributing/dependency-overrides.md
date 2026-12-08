@@ -50,6 +50,31 @@ bumps, floors, or overrides a dependency (including an audit fix):
 
 ## Production overrides
 
+### `image-size` via `pptxgenjs`
+
+PowerPoint export uses PptxGenJS to write editable text boxes. Its locked
+release requests an older image parser with known infinite loops. Pin the
+patched parser for this dependency. PptxGenJS maps the parser out of its browser
+build.
+
+[Image parser advisory](https://github.com/advisories/GHSA-5p2g-fcmc-qvqq) ·
+[ICNS advisory](https://github.com/advisories/GHSA-w3rx-r6r6-pgpr)
+
+### `cross-spawn` → `>=7.1.0 <8.0.0`
+
+Both MCP client packages can resolve to 7.0.6. Require the patched 7.x release
+for the two Windows argument-handling advisories.
+
+- [GHSA-ghv9-86vm-4v8m](https://github.com/advisories/GHSA-ghv9-86vm-4v8m)
+- [GHSA-m6qr-m48x-3xhh](https://github.com/advisories/GHSA-m6qr-m48x-3xhh)
+
+### `ws` (under `miniflare`) → `>=8.23.0 <9.0.0`
+
+Miniflare resolves to an affected 8.x release. Require the patched version for
+the WebSocket memory exhaustion advisory.
+
+- [GHSA-37g9-w4hg-h9qr](https://github.com/advisories/GHSA-37g9-w4hg-h9qr)
+
 ### `@modelcontextprotocol/sdk` → `1.32.1`
 
 Pins a single MCP SDK copy across the workspace and floors it above the current

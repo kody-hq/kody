@@ -10,7 +10,7 @@ import type { FileMetadata } from '#universal/files.ts'
 import type { PageBlock } from '#universal/workspace-page.ts'
 import { colors, typography } from '#universal/styles/tokens.ts'
 
-type TextKind = Exclude<PageBlock['kind'], 'file'>
+type TextKind = Extract<PageBlock, { text: string }>['kind']
 const blockTypes: Array<{
 	kind: TextKind
 	label: string
@@ -30,12 +30,24 @@ const blockTypes: Array<{
 		icon: '≡',
 		description: 'An unordered list',
 	},
+	{
+		kind: 'ordered',
+		label: 'Numbered list',
+		icon: '1.',
+		description: 'An ordered list',
+	},
 	{ kind: 'task', label: 'Checklist', icon: '☑', description: 'Track a task' },
 	{
 		kind: 'quote',
 		label: 'Quote',
 		icon: '❞',
-		description: 'A quotation or callout',
+		description: 'Set off a quotation',
+	},
+	{
+		kind: 'callout',
+		label: 'Callout',
+		icon: '!',
+		description: 'Highlight an important note',
 	},
 	{
 		kind: 'code',
@@ -44,20 +56,22 @@ const blockTypes: Array<{
 		description: 'Preserve code formatting',
 	},
 ]
-export type BlockChoice = { kind: TextKind } | { kind: 'file'; fileId: string }
+export type BlockChoice =
+	| { kind: TextKind | 'toc' | 'table' }
+	| { kind: 'file'; fileId: string }
 
 export function BlockPicker({
 	anchor,
 	initialQuery = '',
 	files,
-	includeFiles,
+	includeNonTextBlocks,
 	onSelect,
 	onClose,
 }: {
 	anchor: DOMRect
 	initialQuery?: string
 	files: FileMetadata[]
-	includeFiles: boolean
+	includeNonTextBlocks: boolean
 	onSelect: (choice: BlockChoice) => void
 	onClose: (restoreFocus?: boolean) => void
 }) {
@@ -70,7 +84,29 @@ export function BlockPicker({
 			description: type.description,
 			choice: { kind: type.kind } as BlockChoice,
 		})),
-		...(includeFiles
+		...(includeNonTextBlocks
+			? [
+					{
+						id: 'toc',
+						label: 'Table of contents',
+						icon: '≡',
+						description: 'Link to headings on this page',
+						choice: { kind: 'toc' } as BlockChoice,
+					},
+				]
+			: []),
+		...(includeNonTextBlocks
+			? [
+					{
+						id: 'table',
+						label: 'Table',
+						icon: '▦',
+						description: 'Rows and columns',
+						choice: { kind: 'table' } as BlockChoice,
+					},
+				]
+			: []),
+		...(includeNonTextBlocks
 			? files.map((file) => ({
 					id: file.id,
 					label: file.name,

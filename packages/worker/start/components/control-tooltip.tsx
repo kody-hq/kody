@@ -1,18 +1,24 @@
 /** @jsxImportSource @emotion/react */
 import { Tooltip } from '@base-ui/react/tooltip'
-import type { ReactElement, ReactNode } from 'react'
+import { useState, type ReactElement, type ReactNode } from 'react'
 import { colors } from '#universal/styles/tokens.ts'
 import { overlayPopupCss, overlayPositionerCss } from './overlay-styles.ts'
 
 export function ControlTooltip({
 	trigger,
 	children,
+	forceOpen,
 }: {
 	trigger: ReactElement
 	children: ReactNode
+	forceOpen?: boolean
 }) {
+	const [open, setOpen] = useState(false)
 	return (
-		<Tooltip.Root>
+		<Tooltip.Root
+			open={forceOpen === undefined ? undefined : forceOpen || open}
+			onOpenChange={forceOpen === undefined ? undefined : setOpen}
+		>
 			<Tooltip.Trigger render={trigger} delay={350} />
 			<Tooltip.Portal>
 				<Tooltip.Positioner

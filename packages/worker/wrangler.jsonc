@@ -237,8 +237,14 @@
 	// 0016); the main worker has no scheduled handler.
 	"env": {
 		"production": {
+			"browser": { "binding": "PRESENTATION_BROWSER" },
 			"version_metadata": { "binding": "CF_VERSION_METADATA" },
 			"ratelimits": [
+				{
+					"name": "PRESENTATION_CAPTURE_LIMITER",
+					"namespace_id": "1009",
+					"simple": { "limit": 300, "period": 60 },
+				},
 				{
 					"name": "AUTH_RATE_LIMITER",
 					"namespace_id": "1001",
@@ -759,6 +765,7 @@
 			},
 		},
 		"preview": {
+			"browser": { "binding": "PRESENTATION_BROWSER" },
 			// Previews: traces off, 10% of logs (Workers Observability cost).
 			// `wrangler tail` still streams every log line live.
 			"observability": {
@@ -876,6 +883,11 @@
 				},
 			],
 			"ratelimits": [
+				{
+					"name": "PRESENTATION_CAPTURE_LIMITER",
+					"namespace_id": "1010",
+					"simple": { "limit": 300, "period": 60 },
+				},
 				{
 					"name": "AUTH_RATE_LIMITER",
 					"namespace_id": "1002",

@@ -1,7 +1,8 @@
 /** @jsxImportSource @emotion/react */
 import { AlertDialog } from '@base-ui/react/alert-dialog'
 import { Dialog } from '@base-ui/react/dialog'
-import type { ReactNode } from 'react'
+import { HotkeysProvider } from '@tanstack/react-hotkeys'
+import { useId, type ReactNode, type RefObject } from 'react'
 import { colors, radius, shadows } from '#universal/styles/tokens.ts'
 
 export function ModalDialog({
@@ -13,6 +14,7 @@ export function ModalDialog({
 	flush = false,
 	dismissOnOutside = false,
 	testId,
+	finalFocus,
 	children,
 }: {
 	label: string
@@ -23,8 +25,10 @@ export function ModalDialog({
 	flush?: boolean
 	dismissOnOutside?: boolean
 	testId?: string
+	finalFocus?: RefObject<HTMLElement | null>
 	children: ReactNode
 }) {
+	const scope = useId()
 	const Primitive = alert ? AlertDialog : Dialog
 	return (
 		<Primitive.Root
@@ -44,6 +48,7 @@ export function ModalDialog({
 					}}
 				/>
 				<Primitive.Popup
+					finalFocus={finalFocus}
 					aria-label={label}
 					data-testid={testId}
 					css={{
@@ -81,7 +86,9 @@ export function ModalDialog({
 						outline: 'none',
 					}}
 				>
-					{children}
+					<HotkeysProvider scope={'dialog-' + scope} exclusive>
+						{children}
+					</HotkeysProvider>
 				</Primitive.Popup>
 			</Primitive.Portal>
 		</Primitive.Root>

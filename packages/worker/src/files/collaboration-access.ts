@@ -20,6 +20,7 @@ export async function fileCollaborationAccess(
 	request: RequestContext
 	access: CollaborationAccess
 	actor: CollaborationActor
+	enabled: boolean
 }> {
 	if (!request.actor) throw new Error('Sign in to open this file.')
 	const binding = await loadLiveOrgBindingForOrg(
@@ -53,6 +54,7 @@ export async function fileCollaborationAccess(
 	const agent = request.credential.kind !== 'session'
 	return {
 		request: fresh,
+		enabled,
 		access: {
 			read,
 			write,

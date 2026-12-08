@@ -1,3 +1,11 @@
+import {
+	readWorkspacePresentation,
+	workspacePresentationMediaType,
+} from '#universal/workspace-presentation.ts'
+import {
+	readWorkspaceWorkbook,
+	workspaceWorkbookMediaType,
+} from '#universal/workspace-workbook.ts'
 import type { FileAssetSettings } from '#universal/file-assets.ts'
 import { allStorageRows } from './storage-pages.ts'
 import { providerObjectStore, storageEndpoint } from './object-storage.ts'
@@ -13,6 +21,7 @@ import {
 	isWorkspaceContainer,
 	workspaceDirectoryMediaType,
 	readWorkspacePage,
+	workspacePageFileReferences,
 	workspacePageMediaType,
 } from '#universal/workspace-page.ts'
 import { DurableObject } from 'cloudflare:workers'
@@ -54,6 +63,7 @@ export type FileStoreRpc = Pick<
 	| 'history'
 	| 'revision'
 	| 'directoryPage'
+	| 'pageBacklinks'
 	| 'setPublicLink'
 	| 'assetSettings'
 	| 'setAssetSettings'
@@ -388,6 +398,41 @@ export class FileStore extends DurableObject<Env> {
 			.map(publicMetadata)
 			.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
 	}
+	async pageBacklinks(
+		ownerId: OwnerId,
+		targetId: string,
+		paths: string[],
+		allowedIds: string[],
+		cursor?: string,
+	) {
+		return this.serial(async () => {
+			await this.scope(ownerId)
+			const catalog = this.catalog()
+			const pending = catalog.pagesMissingLinks(
+				workspacePageMediaType,
+				allowedIds,
+				13,
+				cursor,
+			)
+			for (const { id, revision_id } of pending.slice(0, 12)) {
+				const file = await this.read(ownerId, id, revision_id)
+				const page = readWorkspacePage(file.content)
+				if (!page) throw new Error('A Page could not be indexed.')
+				await this.ctx.storage.transaction(async () => {
+					catalog.setPageLinks(
+						id,
+						revision_id,
+						workspacePageFileReferences(page.blocks),
+					)
+				})
+			}
+			return {
+				sourceIds: catalog.referencingPages(targetId, paths, allowedIds),
+				nextCursor: pending.length > 12 ? pending[11]!.id : null,
+			}
+		})
+	}
+
 	async metadata(ownerId: OwnerId, fileId: string) {
 		await this.scope(ownerId)
 		const file = this.catalog().get(fileId)
@@ -465,11 +510,21 @@ export class FileStore extends DurableObject<Env> {
 					? filePayloadSchema.parse(input.content)
 					: fileContentSchema.parse(input.content)
 			const mediaType = file?.mediaType ?? input.create?.mediaType
-			if (
-				mediaType === workspacePageMediaType &&
-				(encoding !== 'utf8' || !readWorkspacePage(content))
-			)
+			const page =
+				mediaType === workspacePageMediaType && encoding === 'utf8'
+					? readWorkspacePage(content)
+					: null
+			if (mediaType === workspacePageMediaType && !page)
 				throw new Error('Invalid workspace page contents.')
+			if (mediaType === workspacePresentationMediaType) {
+				if (encoding !== 'utf8')
+					throw new Error('Invalid presentation encoding.')
+				readWorkspacePresentation(content)
+			}
+			if (mediaType === workspaceWorkbookMediaType) {
+				if (encoding !== 'utf8') throw new Error('Invalid workbook encoding.')
+				readWorkspaceWorkbook(content)
+			}
 			if (
 				mediaType === workspaceDirectoryMediaType &&
 				(encoding !== 'utf8' || content !== '')
@@ -673,6 +728,12 @@ export class FileStore extends DurableObject<Env> {
 			}
 			await this.ctx.storage.transaction(async (transaction) => {
 				this.catalog().put(next)
+				if (page)
+					this.catalog().setPageLinks(
+						next.id,
+						input.writeId,
+						workspacePageFileReferences(page.blocks),
+					)
 				await transaction.delete(`pending:${input.writeId}`)
 			})
 			return {

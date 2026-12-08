@@ -3,6 +3,7 @@ import {
 	createContext,
 	useContext,
 	useEffect,
+	useId,
 	useRef,
 	useState,
 	type ReactNode,
@@ -11,6 +12,7 @@ import {
 import { createTouchHold } from './touch-hold.ts'
 import { colors } from '#universal/styles/tokens.ts'
 import { Menu } from '@base-ui/react/menu'
+import { HotkeysProvider } from '@tanstack/react-hotkeys'
 import {
 	overlayItemCss,
 	overlayPopupCss,
@@ -68,21 +70,25 @@ export function ContextMenuSurface({
 	children,
 	resolve,
 	allowTextEditing = false,
+	label = 'Context actions',
 }: {
 	children: ReactNode
-	allowTextEditing?: boolean
+	allowTextEditing?: boolean | ((target: Element) => boolean)
+	label?: string | ((target: Element) => string)
 	resolve: (
 		target: Element,
 		point?: { x: number; y: number },
 	) => ContextAction[] | undefined
 }) {
 	const trigger = useRef<HTMLElement | null>(null)
+	const hotkeyScope = useId()
 	const [hold] = useState(createTouchHold)
 	const suppressClick = useRef<{ until: number; target: Element } | null>(null)
 	const [open, setOpen] = useState<{
 		anchor: { getBoundingClientRect: () => DOMRect }
 		container: HTMLElement | null
 		actions: ContextAction[]
+		label: string
 	} | null>(null)
 	useEffect(() => hold.cancel, [hold])
 	function actionsAt(
@@ -92,11 +98,17 @@ export function ContextMenuSurface({
 	) {
 		if (
 			!(target instanceof Element) ||
-			target.closest('input, select, [role="menu"]')
+			target.closest(
+				'input:not([data-context-menu-input]), select, [role="menu"]',
+			)
 		)
 			return
+		const allowEditingContext =
+			typeof allowTextEditing === 'function'
+				? allowTextEditing(target)
+				: allowTextEditing
 		if (
-			!(fromContextMenu && allowTextEditing) &&
+			!(fromContextMenu && allowEditingContext) &&
 			target.closest('textarea, [contenteditable="true"]')
 		)
 			return
@@ -110,11 +122,14 @@ export function ContextMenuSurface({
 		actions: ContextAction[],
 	) {
 		trigger.current =
-			target.closest<HTMLElement>('a, button, [tabindex]') ?? null
+			target.closest<HTMLElement>(
+				'a, button, input[data-context-menu-input], [tabindex]',
+			) ?? null
 		setOpen({
 			anchor: { getBoundingClientRect: () => new DOMRect(x, y, 0, 0) },
 			container: target.closest<HTMLElement>('dialog, [popover], :fullscreen'),
 			actions,
+			label: typeof label === 'function' ? label(target) : label,
 		})
 	}
 	return (
@@ -129,9 +144,10 @@ export function ContextMenuSurface({
 			<div
 				css={{
 					display: 'contents',
-					'& [data-workspace-item], & [data-page-block-id]': {
-						WebkitTouchCallout: 'none',
-					},
+					'& [data-workspace-item], & [data-page-block-id], & input[data-context-menu-input]':
+						{
+							WebkitTouchCallout: 'none',
+						},
 					'& input, & textarea, & select, & [contenteditable="true"]': {
 						WebkitTouchCallout: 'default',
 					},
@@ -199,45 +215,51 @@ export function ContextMenuSurface({
 				}}
 			>
 				{children}
-				<Menu.Root
-					modal={false}
-					open={!!open}
-					onOpenChange={(next) => {
-						if (!next) setOpen(null)
-					}}
+				<HotkeysProvider
+					scope={'context-menu-' + hotkeyScope}
+					enabled={!!open}
+					exclusive
 				>
-					<Menu.Portal container={open?.container ?? undefined}>
-						<Menu.Positioner
-							anchor={open?.anchor}
-							align="start"
-							css={overlayPositionerCss}
-						>
-							<Menu.Popup
-								aria-label="Context actions"
-								finalFocus={(type) =>
-									type === 'keyboard' ? trigger.current : false
-								}
-								css={{ ...overlayPopupCss, minWidth: 180 }}
+					<Menu.Root
+						modal={false}
+						open={!!open}
+						onOpenChange={(next) => {
+							if (!next) setOpen(null)
+						}}
+					>
+						<Menu.Portal container={open?.container ?? undefined}>
+							<Menu.Positioner
+								anchor={open?.anchor}
+								align="start"
+								css={overlayPositionerCss}
 							>
-								{open?.actions.map((action) => (
-									<Menu.Item
-										key={action.id}
-										disabled={action.disabled}
-										css={{
-											...overlayItemCss,
-											minHeight: 32,
-											color: action.danger ? colors.danger : colors.text,
-											'@media (pointer: coarse)': { minHeight: 44 },
-										}}
-										onClick={() => void action.run()}
-									>
-										{action.label}
-									</Menu.Item>
-								))}
-							</Menu.Popup>
-						</Menu.Positioner>
-					</Menu.Portal>
-				</Menu.Root>
+								<Menu.Popup
+									aria-label={open?.label}
+									finalFocus={(type) =>
+										type === 'keyboard' ? trigger.current : false
+									}
+									css={{ ...overlayPopupCss, minWidth: 180 }}
+								>
+									{open?.actions.map((action) => (
+										<Menu.Item
+											key={action.id}
+											disabled={action.disabled}
+											css={{
+												...overlayItemCss,
+												minHeight: 32,
+												color: action.danger ? colors.danger : colors.text,
+												'@media (pointer: coarse)': { minHeight: 44 },
+											}}
+											onClick={() => void action.run()}
+										>
+											{action.label}
+										</Menu.Item>
+									))}
+								</Menu.Popup>
+							</Menu.Positioner>
+						</Menu.Portal>
+					</Menu.Root>
+				</HotkeysProvider>
 			</div>
 		</ContextMenuOpener>
 	)

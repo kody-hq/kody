@@ -1,13 +1,39 @@
 import { expect, test } from 'vitest'
+import { importMarkdownPage } from './page-markdown-import.ts'
 import {
 	patchWorkspacePage,
 	readWorkspacePage,
 	workspacePageMarkdown,
+	workspacePagePrintDocument,
 	writeWorkspacePage,
 } from './workspace-page.ts'
 const a = '00000000-0000-4000-8000-000000000001'
 const b = '00000000-0000-4000-8000-000000000002'
 const c = '00000000-0000-4000-8000-000000000003'
+
+test('nested list depth survives Markdown round trips and prints as nested lists', () => {
+	const content = importMarkdownPage(
+		'1. Parent\n    - Child\n        - [ ] Grandchild\n2. Sibling',
+	)
+	const items = readWorkspacePage(content)?.blocks.map(
+		({ id: _id, ...block }) => block,
+	)
+	expect(items).toEqual([
+		{ kind: 'ordered', text: 'Parent' },
+		{ kind: 'bullet', text: 'Child', listDepth: 1 },
+		{ kind: 'task', text: 'Grandchild', checked: false, listDepth: 2 },
+		{ kind: 'ordered', text: 'Sibling' },
+	])
+	const markdown = workspacePageMarkdown('Checklist', content, [])
+	const reimported = readWorkspacePage(
+		importMarkdownPage(markdown),
+	)?.blocks.slice(1)
+	expect(reimported?.map(({ id: _id, ...block }) => block)).toEqual(items)
+	const print = workspacePagePrintDocument('Checklist', content, [])
+	expect(print).toMatch(
+		/<ol><li[^>]+>Parent<ul><li[^>]+>Child<ul class="task-list">/,
+	)
+})
 
 test('block batches preserve ids and unrelated blocks, and reject broken anchors atomically', () => {
 	const content = writeWorkspacePage([
@@ -67,5 +93,159 @@ test('Markdown exports preserve tasks, multiline quotes, literal markup, code fe
 	expect(exported).toContain('````\n```js\nconst value = 1\n```\n````')
 	expect(exported).toContain(
 		'[Report.csv](<https://example.test/files?id=' + a + '>)',
+	)
+})
+
+test('Markdown export preserves overlapping styles and escapes formatted table cells', () => {
+	const content = writeWorkspacePage([
+		{
+			id: a,
+			kind: 'paragraph',
+			text: 'Bold both',
+			marks: [
+				{ style: 'bold', from: 0, to: 9 },
+				{ style: 'italic', from: 5, to: 9 },
+			],
+		},
+		{
+			id: b,
+			kind: 'table',
+			rows: [
+				[
+					{
+						colspan: 2,
+						header: true,
+						paragraphs: [
+							{
+								text: '<script>',
+								marks: [{ style: 'code', from: 0, to: 8 }],
+							},
+						],
+					},
+				],
+			],
+		},
+	])
+	const markdown = workspacePageMarkdown('Page', content, [])
+	expect(markdown).toContain('**Bold *both***')
+	expect(markdown).toContain(
+		'<th colspan="2"><p><code>&lt;script&gt;</code></p></th>',
+	)
+	expect(markdown).not.toContain('<script>')
+})
+
+test('simple Page tables export as Markdown tables with formatting', () => {
+	const content = writeWorkspacePage([
+		{
+			id: a,
+			kind: 'table',
+			rows: [
+				[{ header: true, paragraphs: [{ text: 'Status' }] }],
+				[
+					{
+						paragraphs: [
+							{ text: 'Ready', marks: [{ style: 'bold', from: 0, to: 5 }] },
+						],
+					},
+				],
+			],
+		},
+	])
+	expect(workspacePageMarkdown('Page', content, [])).toContain(
+		'| Status |\n| --- |\n| **Ready** |',
+	)
+})
+
+test('Page print uses stable heading links and safe, formatted document content', () => {
+	const content = writeWorkspacePage([
+		{ id: a, kind: 'toc' },
+		{ id: b, kind: 'heading', text: 'Plan <script>' },
+		{
+			id: c,
+			kind: 'task',
+			text: 'Ready',
+			checked: true,
+			marks: [{ style: 'bold', from: 0, to: 5 }],
+		},
+		{ id: '00000000-0000-4000-8000-000000000004', kind: 'file', fileId: a },
+	])
+	const document = workspacePagePrintDocument('Launch <plan>', content, [
+		{ id: a, name: 'Attachment', href: 'javascript:alert(1)' },
+	])
+	expect(document).toContain('<h1>Launch &lt;plan&gt;</h1>')
+	expect(document).toContain('href="#block-' + b + '"')
+	expect(document).toContain(
+		'<h2 id="block-' + b + '">Plan &lt;script&gt;</h2>',
+	)
+	expect(document).toContain('☑</span> <strong>Ready</strong>')
+	expect(document).not.toContain('javascript:')
+})
+
+test('Page links survive Markdown and print export, and unsafe URLs are rejected', () => {
+	const href = 'https://example.com/plan?section=one&source=page'
+	const content = writeWorkspacePage([
+		{
+			id: a,
+			kind: 'paragraph',
+			text: 'Launch plan',
+			marks: [
+				{ style: 'bold', from: 0, to: 6 },
+				{ style: 'link', href, from: 0, to: 11 },
+			],
+		},
+	])
+	expect(workspacePageMarkdown('Page', content, [])).toContain(
+		'[**Launch** plan](<' + href + '>)',
+	)
+	expect(workspacePagePrintDocument('Page', content, [])).toContain(
+		'href="https://example.com/plan?section=one&amp;source=page"',
+	)
+	expect(
+		readWorkspacePage(content.replace(href, 'javascript:alert(1)')),
+	).toBeNull()
+	expect(
+		readWorkspacePage(content.replace(href, '//example.com/plan')),
+	).toBeNull()
+})
+
+test.each(['heading', 'paragraph', 'bullet'] as const)(
+	'links to a %s carry a stable target into Markdown and print exports',
+	(kind) => {
+		const href = '#block-' + b
+		const content = writeWorkspacePage([
+			{
+				id: a,
+				kind: 'paragraph',
+				text: 'Jump',
+				marks: [{ style: 'link', href, from: 0, to: 4 }],
+			},
+			{ id: b, kind, text: 'Review' },
+		])
+		expect(workspacePageMarkdown('Page', content, [])).toContain(
+			'[Jump](<' + href + '>)',
+		)
+		expect(workspacePageMarkdown('Page', content, [])).toContain(
+			'<a id="block-' + b + '"></a>',
+		)
+		expect(workspacePagePrintDocument('Page', content, [])).toContain(
+			'<a href="' + href + '">Jump</a>',
+		)
+		expect(readWorkspacePage(content.replace(href, '#unexpected'))).toBeNull()
+	},
+)
+
+test('callouts keep their distinct style in Markdown and print', () => {
+	const content = writeWorkspacePage([
+		{
+			id: a,
+			kind: 'callout',
+			text: 'Review before publishing.\nAsk the owner.',
+		},
+	])
+	expect(workspacePageMarkdown('Launch', content, [])).toContain(
+		'> [!NOTE]\n> Review before publishing.\n> Ask the owner.',
+	)
+	expect(workspacePagePrintDocument('Launch', content, [])).toContain(
+		'class="callout">Review before publishing.<br>Ask the owner.</aside>',
 	)
 })

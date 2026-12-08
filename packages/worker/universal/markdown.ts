@@ -60,3 +60,23 @@ export function parseKodyMarkdown(markdown: string, firstParty = false) {
 			: [angleLinks],
 	})
 }
+
+function slugifyMarkdownHeading(text: string): string {
+	return text
+		.normalize('NFKD')
+		.replace(/[\u0300-\u036f]/g, '')
+		.toLowerCase()
+		.replace(/[^\p{L}\p{N}._-]+/gu, '-')
+		.replace(/-+/g, '-')
+		.replace(/^-+|-+$/g, '')
+}
+
+export function nextMarkdownHeadingId(
+	used: Map<string, number>,
+	text: string,
+): string {
+	const base = slugifyMarkdownHeading(text) || 'section'
+	const seen = used.get(base) ?? 0
+	used.set(base, seen + 1)
+	return seen === 0 ? base : `${base}-${seen + 1}`
+}

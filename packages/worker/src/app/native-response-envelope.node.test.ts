@@ -156,3 +156,31 @@ test('WebSocket upgrades retain the original connection response', () => {
 		),
 	).toBe(upgrade)
 })
+
+test('the HyperFrames presenter wrapper can embed its opaque host without broadening app CSP', () => {
+	for (const path of [
+		'/html-preview/jane?mode=hyperframes-presenter',
+		'/html-preview/jane',
+		'/account?mode=hyperframes-presenter',
+	]) {
+		const response = secureNativeResponse(
+			new Request(`https://kody.test${path}`),
+			new Response('wrapper', {
+				headers: {
+					'Content-Type': 'text/html',
+					'X-Kody-Isolated-Preview': 'hyperframes-presenter',
+				},
+			}),
+			env,
+			'nonce',
+		)
+		const allowed = path === '/html-preview/jane?mode=hyperframes-presenter'
+		const policy = response.headers.get('Content-Security-Policy')!
+		expect(policy.includes('frame-src about: blob: data:')).toBe(allowed)
+		if (allowed) {
+			expect(policy).toContain("frame-ancestors 'self'")
+			expect(policy).toContain("default-src 'none'")
+			expect(response.headers.get('Cache-Control')).toBe('private, no-store')
+		}
+	}
+})

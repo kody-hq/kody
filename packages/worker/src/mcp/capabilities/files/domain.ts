@@ -1,3 +1,11 @@
+import { base64ToBytes } from '@kody-internal/shared/base64.ts'
+import {
+	hyperFramesImportSchema,
+	powerPointImportSchema,
+	presentationPatchSchema,
+	workspacePresentationMediaType,
+} from '#universal/workspace-presentation.ts'
+import { workbookPatchSchema } from '#universal/workspace-workbook.ts'
 import {
 	prepareSharedCopy,
 	copySharedItem,
@@ -31,6 +39,7 @@ import { defineDomainCapability } from '#mcp/capabilities/define-domain-capabili
 import { capabilityDomainNames } from '../domain-metadata.ts'
 import {
 	fileAccessSchema,
+	fileContentSchema,
 	fileManageSchema,
 	fileCreateSchema,
 	fileDocumentSchema,
@@ -52,8 +61,11 @@ import {
 	deleteFile,
 	manageFile,
 	patchPage,
+	patchWorkbook,
+	patchPresentation,
 	getFile,
 	listFiles,
+	listPageBacklinks,
 	writeFile,
 } from '#worker/files/service.ts'
 
@@ -440,7 +452,7 @@ export const filesDomain = defineDomain({
 			readOnly: false,
 			destructive: false,
 			description:
-				'Create or reply to a file discussion, edit your own comment, resolve/reopen a thread, remove a comment under moderation policy, or mark a discussion read. Use unique operation IDs for safe retries and expectedVersion for changes. Video and audio anchors use timeMs from the start of playback. Audio, image, JSON and CSV anchors require the current revisionId from fileCollaborationGet. Image x and y are fractions from the top-left of the image. JSON pointer is a JSON Pointer (empty string for the root). CSV row and column are zero-based and row 0 is the header. Text anchors use encoded Yjs relative positions. Author identity comes from authentication. Mentions do not start agents.',
+				'Create or reply to a file discussion, edit your own comment, resolve/reopen a thread, remove a comment under moderation policy, or mark a discussion read. Use unique operation IDs for safe retries and expectedVersion for changes. Video and audio anchors use timeMs from the start of playback. Audio, image, JSON and CSV anchors require the current revisionId from fileCollaborationGet. Image x and y are fractions from the top-left of the image. JSON pointer is a JSON Pointer (empty string for the root). CSV row and column are zero-based and row 0 is the header. For workbook-cell anchors, read fileGet and use the stable sheetId, rowId, and columnId. For presentation anchors, read fileGet and use the stable slideId and optional explicit revealId. Text anchors use encoded Yjs relative positions. On Pages, suggest accepts a blockId and zero-based UTF-16 from/to offsets from the current revisionId. Use decide-suggestion with expectedVersion and accept true or false. Only writers can decide. Author identity comes from authentication. Mentions do not start agents.',
 			inputSchema: z.object({
 				file_id: fileIdSchema,
 				command: commentCommandSchema,
@@ -470,6 +482,24 @@ export const filesDomain = defineDomain({
 				writes_enabled: z.boolean(),
 			}),
 			handler: (args, ctx) => listFiles(ctx, args.include_trash),
+		}),
+		defineDomainCapability(domain, {
+			...common,
+			name: 'filePageBacklinks',
+			orgPermission: 'file:read',
+			readOnly: true,
+			destructive: false,
+			description:
+				'List Pages you can read that link to or embed this workspace file. Results use saved Page revisions. If nextCursor is present, call again with that cursor to finish indexing older Pages. Each response includes all backlinks found so far.',
+			inputSchema: z.object({
+				file_id: fileIdSchema,
+				cursor: fileIdSchema.optional(),
+			}),
+			outputSchema: z.object({
+				pages: z.array(fileMetadataSchema.pick({ id: true, name: true })),
+				nextCursor: fileIdSchema.nullable(),
+			}),
+			handler: (args, ctx) => listPageBacklinks(ctx, args.file_id, args.cursor),
 		}),
 		defineDomainCapability(domain, {
 			...common,
@@ -520,10 +550,195 @@ export const filesDomain = defineDomain({
 			readOnly: false,
 			destructive: false,
 			description:
-				'Edit workspace page blocks by stable ID with an atomic batch of insert, replace, remove, and move operations. Read fileGet first, supply its headVersion (or revisionId when absent) as base_revision_id and a unique write_id. A null after_id inserts or moves to the beginning. Replacement retains the supplied block ID. Stale bases return a revision conflict without overwriting newer work. Reuse the same write_id and operations when retrying.',
+				'Edit workspace page blocks by stable ID with an atomic batch of insert, replace, remove, and move operations. Read fileGet first, supply its headVersion (or revisionId when absent) as base_revision_id and a unique write_id. A null after_id inserts or moves to the beginning. Replacement retains the supplied block ID. Moving existing blocks is available on Pages without live collaboration. Stale bases return a revision conflict without overwriting newer work. Reuse the same write_id and operations when retrying.',
 			inputSchema: pagePatchSchema,
 			outputSchema: fileWriteOutputSchema,
 			handler: (args, ctx) => patchPage(ctx, args),
+		}),
+		defineDomainCapability(domain, {
+			...common,
+			name: 'presentationImportHyperFrames',
+			orgPermission: ['file:create', 'file:write'],
+			readOnly: false,
+			destructive: false,
+			description:
+				'Create a Files presentation from self-contained HyperFrames HTML. Import the slideshow manifest as slides and reveal stops, and move its speaker notes to private slide metadata. Supply assets by relative path or exact URL to include scripts, stylesheets, fonts and media. Supply timeline_asset with a distinct file ID and write ID to save larger HTML as a sibling Files asset. Read importDiagnostics in the resulting file JSON for warnings and errors that block sharing. Reuse IDs to retry.',
+			inputSchema: hyperFramesImportSchema,
+			outputSchema: fileWriteOutputSchema,
+			handler: async (
+				{ html, assets, timeline_asset: timelineAsset, ...file },
+				ctx,
+			) => {
+				const { importHyperFramesPresentation } =
+					await import('#worker/files/hyperframes-import.ts')
+				let imported: Awaited<ReturnType<typeof importHyperFramesPresentation>>
+				try {
+					const source = assets
+						? (
+								await import('#worker/files/presentation-bundle.ts')
+							).assemblePresentationBundle(html, assets)
+						: html
+					imported = await importHyperFramesPresentation(file.file_id, source)
+				} catch (error) {
+					throw new McpCallerError(
+						error instanceof Error
+							? error.message
+							: 'Could not import the HyperFrames deck.',
+					)
+				}
+				const { presentation, timelineHtml } = imported
+				const timelineBytes = new TextEncoder().encode(timelineHtml)
+				if (timelineBytes.byteLength > 16 * 1024 * 1024)
+					throw new McpCallerError('The assembled timeline exceeds 16 MiB.')
+				if (timelineAsset) {
+					const timelineFile = {
+						fileId: timelineAsset.file_id,
+						revisionId: timelineAsset.file_id,
+					}
+					presentation.timelineFile = timelineFile
+					if (
+						!fileContentSchema.safeParse(JSON.stringify(presentation)).success
+					)
+						throw new McpCallerError(
+							'The presentation manifest exceeds 64 KiB.',
+						)
+					const asset = await writeFile(ctx, {
+						...timelineAsset,
+						parent_id: file.parent_id,
+						name: file.name.slice(0, 180) + ' timeline.html',
+						media_type: 'text/html',
+						encoding: 'base64',
+						content: encodeCollaborationBytes(timelineBytes),
+					})
+					if (!asset.ok) return asset
+					if (!asset.file.revisionId)
+						throw new McpCallerError(
+							'The timeline asset is not ready. Retry the import.',
+						)
+					timelineFile.revisionId = asset.file.revisionId
+				} else {
+					presentation.timelineHtml = timelineHtml
+				}
+				const content = fileContentSchema.safeParse(
+					JSON.stringify(presentation),
+				)
+				if (!content.success)
+					throw new McpCallerError(
+						'The presentation exceeds 64 KiB. Supply timeline_asset for the HTML.',
+					)
+				return writeFile(ctx, {
+					...file,
+					media_type: workspacePresentationMediaType,
+					content: content.data,
+				})
+			},
+		}),
+		defineDomainCapability(domain, {
+			...common,
+			name: 'presentationImportPowerPoint',
+			orgPermission: ['file:create', 'file:write'],
+			readOnly: false,
+			destructive: false,
+			description:
+				'Import a PowerPoint file from Files as a Kody presentation. Imports slide order, basic slide content, and private speaker notes. Supply timeline_asset with separate IDs for large decks. Read importDiagnostics for fidelity warnings and reuse IDs to retry.',
+			inputSchema: powerPointImportSchema,
+			outputSchema: fileWriteOutputSchema,
+			handler: async (
+				{
+					source_file_id,
+					source_revision_id,
+					timeline_asset: timelineAsset,
+					...file
+				},
+				ctx,
+			) => {
+				const { file: source } = await getFile(
+					ctx,
+					source_file_id,
+					source_revision_id,
+				)
+				if (
+					source.encoding !== 'base64' ||
+					(!/\.pptx$/i.test(source.name) &&
+						source.mediaType !==
+							'application/vnd.openxmlformats-officedocument.presentationml.presentation')
+				)
+					throw new McpCallerError('Choose a PowerPoint (.pptx) file.')
+				const { importPowerPointPresentation } =
+					await import('#worker/files/powerpoint-import.ts')
+				const { presentation, timelineHtml } =
+					await importPowerPointPresentation(
+						file.file_id,
+						new Uint8Array(base64ToBytes(source.content)),
+					).catch((error: unknown) => {
+						throw new McpCallerError(
+							error instanceof Error
+								? error.message
+								: 'Could not import the PowerPoint file.',
+						)
+					})
+				if (timelineHtml) {
+					if (!timelineAsset)
+						throw new McpCallerError(
+							'Supply timeline_asset to import this large deck.',
+						)
+					presentation.timelineFile = {
+						fileId: timelineAsset.file_id,
+						revisionId: timelineAsset.file_id,
+					}
+					if (
+						!fileContentSchema.safeParse(JSON.stringify(presentation)).success
+					)
+						throw new McpCallerError(
+							'The presentation manifest exceeds 64 KiB.',
+						)
+					const asset = await writeFile(ctx, {
+						...timelineAsset,
+						parent_id: file.parent_id,
+						name: file.name.slice(0, 180) + ' timeline.html',
+						media_type: 'text/html',
+						encoding: 'base64',
+						content: encodeCollaborationBytes(
+							new TextEncoder().encode(timelineHtml),
+						),
+					})
+					if (!asset.ok) return asset
+					if (!asset.file.revisionId)
+						throw new McpCallerError(
+							'The timeline asset is not ready. Retry the import.',
+						)
+					presentation.timelineFile.revisionId = asset.file.revisionId
+				}
+				return writeFile(ctx, {
+					...file,
+					media_type: workspacePresentationMediaType,
+					content: JSON.stringify(presentation),
+				})
+			},
+		}),
+		defineDomainCapability(domain, {
+			...common,
+			name: 'presentationPatch',
+			orgPermission: 'file:write',
+			readOnly: false,
+			destructive: false,
+			description:
+				'Insert, update, move, or remove slides by stable ID in one atomic write. A slide can hold custom HTML and JavaScript and optional speaker notes. Replace a shared timeline with timeline_html or a pinned HTML revision in timeline_file. Kody rechecks the timeline and updates importDiagnostics. Declare named workspace JSON data sources in data_sources. A file manager can explicitly approve public snapshot values in approve_audience_data. Read fileGet first and supply headVersion or revisionId as base_revision_id. A null after_id inserts at the beginning. Reuse write_id when retrying.',
+			inputSchema: presentationPatchSchema,
+			outputSchema: fileWriteOutputSchema,
+			handler: (args, ctx) => patchPresentation(ctx, args),
+		}),
+		defineDomainCapability(domain, {
+			...common,
+			name: 'workbookPatch',
+			orgPermission: 'file:write',
+			readOnly: false,
+			destructive: false,
+			description:
+				'Update workbook cell inputs, formulas, number formats, horizontal and vertical alignment, font size and family, text wrapping and overflow, text rotation, text and fill colors, borders, notes, links, bold, italic, underline, strikethrough, or checkboxes in one atomic batch. Set numberFormatCode on a cell for an Excel-style format such as 0000. Set it to null to clear the custom code. Use format for a standard format. Set rotation to an angle from -90 to 90 degrees, stacked for vertical text, or null to clear it. Pass rename_sheet with the sheet ID and new name to rename a tab and update direct formula references. Use delete_sheet with a sheet ID to remove a tab. The workbook must keep a visible sheet. Use add_sheet to create a blank tab. Optionally supply a name and after_sheet_id to insert after an existing tab. Otherwise the tab goes at the end. Use duplicate_sheet with a sheet ID and optional name to copy a tab immediately after its source. Use copy_sheet_from with the source file_id, revision_id, and sheet_id to append a copy of a tab from a readable workbook. Keep the source revision_id fixed on retry. Formulas that reference other tabs may need new references. Use move_sheet to move a tab before or after another tab by ID. Use randomize_range with the sheet ID and stable first and last row and column IDs to shuffle selected rows as a unit. Use replace_text with query and replacement to replace every match. Supply range endpoints, set scope to sheet with a sheet ID, or set scope to workbook to search all visible sheets. Optional flags are regex, match_case, match_entire_cell, and include_formulas. Formulas are skipped by default. Use clear_formatting with range endpoints to reset styles and number formats while keeping inputs, notes, links, and checkboxes. Use trim_whitespace with the same range endpoints to remove extra spaces from text while preserving formulas and nonbreaking spaces. Use remove_duplicates with the range endpoints and matching column IDs to keep the first row with each set of values. Set header to true to keep the first row out of the comparison. Use sort_range with the range endpoints and ordered rules containing a column ID and direction (ascending or descending). Set header to true to leave the first row in place. Use split_text with range endpoints to split text from the leftmost selected column into columns to its right. Omit separator to detect it or supply one character. Occupied destination cells are protected. Use fill_range with range endpoints and a direction (down, up, right, or left) to copy from the opposite edge of the range. Fill replaces destination cells, carries formatting, and adjusts relative formula references. Reuse write_id on retry. Use append_lines with a sheet ID, axis (rows or columns), and new UUIDs to add lines at the end. You may also edit the new cells in the same patch. Keep the same UUIDs on retry. Use insert_lines with a sheet ID, axis, before_id, and new UUIDs to insert lines before an existing row or column and update direct formula references. You can edit the inserted cells in the same patch. Use delete_lines with a sheet ID, axis, and stable line IDs to remove rows or columns and update surviving ranges and formulas. Use import_data with delimited text and a placement. Set new-sheet and sheet_name to create an imported tab. For cell, append, and replace placements supply a sheet ID. Cell writes at a row and column ID, append writes below existing data, and replace clears old values and writes from A1. The grid grows as needed within workbook limits. Set delimiter or custom_separator to choose a separator, and plain_text to keep values as text. Use sheet_visibility to hide or show a sheet without changing its contents. Use sheet_gridlines to show or hide the gridlines on a sheet. Use sheet_tab_color with the sheet ID and a hex color, or null to clear it. Use resize_column or resize_row with a stable sheet and line ID and a size in pixels, or null for the default. Use freeze with a sheet ID, axis, and count of leading rows or columns to pin. Pass zero to unfreeze. Use named_range with a name and stable range endpoints to add or retarget a name, or null as range to remove it. Use chart with a sheet ID, chart ID, and chart definition to add or update a chart, or null as chart to remove it. Use pivot with a sheet ID, pivot ID, and pivot definition to add or update a pivot table, or null as pivot to remove it. Use pivot_snapshot with a sheet ID, saved pivot ID, and optional name to copy current pivot results into a new tab. Formatted percentages remain numeric. Use pivot_details with the same IDs and optional row_labels and column_labels to put matching source rows in a new tab. Supply labels in grouping order, use a leading subset for subtotals, or omit labels for the grand total. Use conditional_format or dropdown with a sheet ID, rule ID, and rule definition, or null as rule to remove it. Use filter_view with a sheet ID, view ID, and named filter view to save scoped filters, or null as view to remove it. Use line_visibility with a sheet ID, axis, and stable line IDs to hide or show rows or columns. Use line_group with a sheet ID, group ID, and group endpoints to create or expand a group, set collapsed to true to collapse it, or pass null as group to remove it. Use merge_cells with stable range IDs to merge empty cells around the first cell or remove a merge with null. Omit fields to preserve them, use null to clear the number format, alignment, color, borders, note, or link, and use false to remove a text style, wrapping, or checkbox. Read fileGet for the workbook JSON and stable sheet, row, and column IDs. Supply headVersion or revisionId as base_revision_id and reuse write_id when retrying. A stale base cannot overwrite newer edits.',
+			inputSchema: workbookPatchSchema,
+			outputSchema: fileWriteOutputSchema,
+			handler: (args, ctx) => patchWorkbook(ctx, args),
 		}),
 		defineDomainCapability(domain, {
 			...common,

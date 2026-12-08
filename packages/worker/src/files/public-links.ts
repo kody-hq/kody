@@ -1,4 +1,8 @@
 import {
+	publicWorkspacePresentation,
+	workspacePresentationMediaType,
+} from '#universal/workspace-presentation.ts'
+import {
 	defaultFileAssetSettings,
 	signedAssetRouteToken,
 	type FileAssetSettings,
@@ -50,6 +54,14 @@ export async function changeFilePublicLink(
 		throw new McpCallerError(
 			'A restricted parent blocks public links on this item.',
 		)
+	if (enabled) {
+		const file = await fileStoreRpc(ctx.env, request.org.id).metadata(
+			request.org.id,
+			fileId,
+		)
+		if (file?.mediaType === workspacePresentationMediaType)
+			await readScopedPublishedFile(ctx.env, request.org.id, file)
+	}
 	const token = enabled
 		? crypto.randomUUID().replaceAll('-', '') +
 			crypto.randomUUID().replaceAll('-', '')
@@ -169,11 +181,26 @@ export async function readScopedPublishedFile(
 	ownerId: Parameters<typeof fileStoreRpc>[1],
 	file: FileMetadata,
 ) {
-	return file.collaboration
+	const published = file.collaboration
 		? await fileRoomRpc(env, ownerId, file.id).readPublished(ownerId, file.id)
 		: file.encoding === 'base64'
 			? { ...file, content: '' }
 			: await fileStoreRpc(env, ownerId).read(ownerId, file.id)
+	return published.mediaType === workspacePresentationMediaType
+		? {
+				...published,
+				content: publicWorkspacePresentation(
+					published.content,
+					file.collaboration
+						? await fileRoomRpc(env, ownerId, file.id).presentationAudienceData(
+								ownerId,
+								file.id,
+								published.headVersion ?? published.revisionId!,
+							)
+						: undefined,
+				),
+			}
+		: published
 }
 
 export async function publicFileScope(
@@ -305,4 +332,105 @@ export async function mintFileAssetUrl(
 		expiresAt: new Date(expiresAt).toISOString(),
 		revisionId,
 	}
+}
+
+/** Session tokens grant only the pinned live deck and its declared timeline. */
+async function loadPresentationAudienceScope(
+	env: Env,
+	orgSlug: string,
+	fileId: string,
+) {
+	if (env.FILES_COLLABORATION_ENABLED === 'false')
+		throw new Error('Presentation unavailable.')
+	const org = await getOrgBySlug(env.APP_DB, orgSlug)
+	if (
+		!org ||
+		!(await isOrgActive(env.APP_DB, org.id)) ||
+		!(await fileLinkEnabled(env, org.id))
+	)
+		throw new Error('Presentation unavailable.')
+	const ownerId = ownerIdFromStored(org.id)
+	const store = fileStoreRpc(env, ownerId)
+	const chain = await loadFileAncestors(
+		(id) => store.metadata(ownerId, id),
+		fileId,
+	)
+	const file = chain.get(fileId)
+	if (
+		!file ||
+		file.trashedAt ||
+		file.mediaType !== workspacePresentationMediaType
+	)
+		throw new Error('Presentation unavailable.')
+	return { ownerId, file, store, chain }
+}
+
+export async function resolveLivePresentationFile(
+	env: Env,
+	orgSlug: string,
+	fileId: string,
+) {
+	const { ownerId, file, chain } = await loadPresentationAudienceScope(
+		env,
+		orgSlug,
+		fileId,
+	)
+	if (!filePublicParentAllows(chain, fileId))
+		throw new Error('Presentation unavailable.')
+	return { ownerId, file }
+}
+
+export async function resolvePublicPresentationFile(
+	env: Env,
+	orgSlug: string,
+	rootId: string,
+	fileId: string,
+	tokenHash: string,
+) {
+	const { ownerId, file, store, chain } = await loadPresentationAudienceScope(
+		env,
+		orgSlug,
+		fileId,
+	)
+	if (
+		!filePublicParentAllows(chain, rootId) ||
+		!(await store.publicLinkMatches(ownerId, rootId, tokenHash))
+	)
+		throw new Error('Presentation unavailable.')
+	for (const entry of chain.values()) {
+		if (entry.id === rootId) return { ownerId, file }
+		if (entry.trashedAt || entry.accessMode === 'restricted') break
+	}
+	throw new Error('Presentation unavailable.')
+}
+
+export async function resolveLivePresentationInvitation(
+	env: Env,
+	orgSlug: string,
+	fileId: string,
+	sessionId: string,
+	token: string,
+	knownRevision?: string,
+) {
+	if (!/^[a-f0-9]{64}$/.test(token))
+		throw new Error('Presentation unavailable.')
+	const { ownerId, file } = await resolveLivePresentationFile(
+		env,
+		orgSlug,
+		fileId,
+	)
+
+	const result = await fileRoomRpc(
+		env,
+		ownerId,
+		fileId,
+	).publicPresentationSession(
+		ownerId,
+		fileId,
+		sessionId,
+		knownRevision,
+		await sha256(token),
+	)
+	if (!result) throw new Error('Presentation unavailable.')
+	return { ownerId, file, ...result }
 }

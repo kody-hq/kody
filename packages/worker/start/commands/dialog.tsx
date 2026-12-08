@@ -27,11 +27,13 @@ export function CommandDialog({
 	session,
 	pathname,
 	pageCommands,
+	scopeLabel,
 	onClose,
 }: {
 	session: SessionInfo | null
 	pathname: string
 	pageCommands: Command[]
+	scopeLabel?: string
 	onClose: () => void
 }) {
 	const router = useRouter()
@@ -118,6 +120,7 @@ export function CommandDialog({
 						signal,
 					}),
 				enabled: Boolean(
+					!scopeLabel &&
 					org &&
 					org.role !== null &&
 					(!parsedDebounced.commandsOnly || kind === 'job') &&
@@ -133,10 +136,11 @@ export function CommandDialog({
 		}),
 	})
 	const loading =
-		query !== debounced || searches.some((search) => search.isFetching)
-	const failures = searches.flatMap((search, i) =>
-		search.isError ? [kinds[i]] : [],
-	)
+		!scopeLabel &&
+		(query !== debounced || searches.some((search) => search.isFetching))
+	const failures = scopeLabel
+		? []
+		: searches.flatMap((search, i) => (search.isError ? [kinds[i]] : []))
 	const catalog = commandCatalog(session, slug, pathname)
 	const copyPage: Command = {
 		id: 'copy-page',
@@ -162,7 +166,7 @@ export function CommandDialog({
 		},
 	}
 	const resourceCommands = useJobCommands(
-		org && org.role !== null
+		!scopeLabel && org && org.role !== null
 			? searches.flatMap(
 					(search, i) =>
 						search.data ??
@@ -183,18 +187,20 @@ export function CommandDialog({
 			: [],
 		slug,
 	)
-	const all = [
-		...catalog,
-		...resourceCommands,
-		...(slug ===
-		(session?.organizations?.find(
-			(item) => orgSlugFromPathname(pathname) === item.slug,
-		)?.slug ?? session?.organizations?.find((item) => item.personal)?.slug)
-			? pageCommands
-			: []),
-		copyPage,
-		clearHistory,
-	]
+	const all = scopeLabel
+		? pageCommands
+		: [
+				...catalog,
+				...resourceCommands,
+				...(slug ===
+				(session?.organizations?.find(
+					(item) => orgSlugFromPathname(pathname) === item.slug,
+				)?.slug ?? session?.organizations?.find((item) => item.personal)?.slug)
+					? pageCommands
+					: []),
+				copyPage,
+				clearHistory,
+			]
 	const ranked = rankCommands(
 		[...new Map(all.map((command) => [command.id, command])).values()],
 		query,
@@ -461,7 +467,7 @@ export function CommandDialog({
 	return (
 		<dialog
 			ref={dialog}
-			aria-label="Search and commands"
+			aria-label={scopeLabel ?? 'Search and commands'}
 			css={dialogCss}
 			onCancel={(event) => {
 				event.preventDefault()
@@ -521,9 +527,9 @@ export function CommandDialog({
 							placeholder={
 								actions
 									? `Actions for ${actions.title}`
-									: 'Search Kody or type a command…'
+									: (scopeLabel ?? 'Search Kody or type a command…')
 							}
-							aria-label="Search Kody"
+							aria-label={scopeLabel ?? 'Search Kody'}
 							role="combobox"
 							aria-expanded="true"
 							aria-controls={`${id}-results`}
@@ -564,22 +570,24 @@ export function CommandDialog({
 							</button>
 						) : (
 							<>
-								<select
-									aria-label="Search workspace"
-									value={slug ?? ''}
-									onChange={(event) => {
-										setSlug(event.target.value)
-										resetSelection()
-									}}
-									css={{ ...smallButtonCss, maxWidth: 230 }}
-								>
-									{session?.organizations?.map((org) => (
-										<option key={org.slug} value={org.slug}>
-											@{org.slug}
-										</option>
-									))}
-									{!session ? <option value="">Kody</option> : null}
-								</select>
+								{!scopeLabel && (
+									<select
+										aria-label="Search workspace"
+										value={slug ?? ''}
+										onChange={(event) => {
+											setSlug(event.target.value)
+											resetSelection()
+										}}
+										css={{ ...smallButtonCss, maxWidth: 230 }}
+									>
+										{session?.organizations?.map((org) => (
+											<option key={org.slug} value={org.slug}>
+												@{org.slug}
+											</option>
+										))}
+										{!session ? <option value="">Kody</option> : null}
+									</select>
+								)}
 								<button
 									css={smallButtonCss}
 									aria-pressed={favorites}
@@ -590,19 +598,21 @@ export function CommandDialog({
 								>
 									Favorites
 								</button>
-								<button
-									css={smallButtonCss}
-									aria-pressed={parsed.commandsOnly}
-									onClick={() =>
-										updateQuery(
-											parsed.commandsOnly
-												? query.replace(/^\s*>\s*/, '')
-												: `> ${query}`,
-										)
-									}
-								>
-									Commands
-								</button>
+								{!scopeLabel && (
+									<button
+										css={smallButtonCss}
+										aria-pressed={parsed.commandsOnly}
+										onClick={() =>
+											updateQuery(
+												parsed.commandsOnly
+													? query.replace(/^\s*>\s*/, '')
+													: `> ${query}`,
+											)
+										}
+									>
+										Commands
+									</button>
+								)}
 							</>
 						)}
 						<span
@@ -707,7 +717,9 @@ export function CommandDialog({
 									? 'No matching favorites. Select a result and use Favorite to save it.'
 									: loading
 										? 'Searching your workspace…'
-										: 'No matches. Try a different name or switch workspaces.'}
+										: scopeLabel
+											? 'No matching tools.'
+											: 'No matches. Try a different name or switch workspaces.'}
 							</p>
 						) : null}
 					</div>

@@ -1,11 +1,7 @@
 import { Extension } from '@tiptap/core'
 import { Plugin } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
-import * as Y from 'yjs'
-import {
-	relativePositionToAbsolutePosition,
-	ySyncPluginKey,
-} from '@tiptap/y-tiptap'
+import { pageEditorPositions } from './workspace-page-positions.ts'
 import type {
 	FileThread,
 	CommentAnchor,
@@ -27,7 +23,7 @@ export function workspaceCommentMarks(
 					props: {
 						decorations(state) {
 							const marks: Decoration[] = []
-							const binding = ySyncPluginKey.getState(state)?.binding
+							const positions = pageEditorPositions(state)
 							const data = current()
 							const threads = data.threads.filter(
 								(thread) =>
@@ -57,22 +53,10 @@ export function workspaceCommentMarks(
 												Decoration.node(offset, offset + node.nodeSize, attrs),
 											)
 									})
-								} else if (anchor.kind === 'text' && binding) {
+								} else if (anchor.kind === 'text' && positions) {
 									try {
-										const from = relativePositionToAbsolutePosition(
-											binding.doc,
-											binding.type,
-											Y.createRelativePositionFromJSON(
-												JSON.parse(anchor.start),
-											),
-											binding.mapping,
-										)
-										const to = relativePositionToAbsolutePosition(
-											binding.doc,
-											binding.type,
-											Y.createRelativePositionFromJSON(JSON.parse(anchor.end)),
-											binding.mapping,
-										)
+										const from = positions.decode(anchor.start)
+										const to = positions.decode(anchor.end)
 										if (from !== null && to !== null && from !== to)
 											marks.push(
 												Decoration.inline(

@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
+import { workbookRangeLinkSchema } from '#universal/workspace-workbook.ts'
 import { fileIdSchema } from '#universal/files.ts'
 import { loadPageQuery, usePageQuery } from '../page-query.ts'
 import { filesPageQuery } from '../files-query.ts'
@@ -10,6 +11,9 @@ export const Route = createFileRoute('/_app/@{$orgSlug}_/-/files')({
 		search: Record<string, unknown>,
 	): {
 		file?: string
+		filterView?: string
+		workbookRange?: string
+		workbookSheet?: string
 		active?: string
 		collection?: 'packages'
 		repo?: string
@@ -36,7 +40,14 @@ export const Route = createFileRoute('/_app/@{$orgSlug}_/-/files')({
 				: fileIdSchema.safeParse(search.active).data
 		const id = fileIdSchema.safeParse(search.file)
 		return id.success
-			? { file: id.data, active }
+			? {
+					file: id.data,
+					active,
+					filterView: fileIdSchema.safeParse(search.filterView).data,
+					workbookSheet: fileIdSchema.safeParse(search.workbookSheet).data,
+					workbookRange: workbookRangeLinkSchema.safeParse(search.workbookRange)
+						.data,
+				}
 			: search.trash === '1' || search.trash === true
 				? { trash: true }
 				: search.new === 'folder' ||
@@ -60,29 +71,46 @@ export const Route = createFileRoute('/_app/@{$orgSlug}_/-/files')({
 								}
 							: { active }
 	},
-	loaderDeps: ({ search }) => ({ fileId: search.file }),
+	loaderDeps: ({ search }) => ({
+		fileId: search.file,
+		newPage: search.new === true && search.page === true,
+	}),
 	staticData: {
 		workspaceSwitch: { section: 'files' },
 		navigation: { rail: 'workspace', item: 'files' },
 		orgScope: { section: 'files' },
 	},
-	loader: ({ context, preload, params, deps }) =>
-		loadPageQuery(
+	loader: async ({ context, preload, params, deps }) => {
+		const routeData = await loadPageQuery(
 			context.queryClient,
 			filesPageQuery(context.actorKey, {
 				orgSlug: params.orgSlug,
 				fileId: deps.fileId,
 			}),
 			preload,
-		),
+		)
+		return {
+			...routeData,
+			...(deps.newPage && {
+				newPageDraft: {
+					fileId: crypto.randomUUID(),
+					blockId: crypto.randomUUID(),
+				},
+			}),
+		}
+	},
 	head: ({ loaderData }) => documentHead(loaderData?.head),
 	component: Page,
 })
 function Page() {
 	const { orgSlug } = Route.useParams()
+	const { newPageDraft } = Route.useLoaderData()
 	const navigate = Route.useNavigate()
 	const {
 		file,
+		filterView,
+		workbookRange,
+		workbookSheet,
 		active,
 		collection,
 		repo,
@@ -148,6 +176,9 @@ function Page() {
 				(isNew ? `new:${page}:${folder}:${parent}` : trash ? 'trash' : 'index')
 			}
 			finderActive={active}
+			workbookFilterView={filterView}
+			workbookRange={workbookRange}
+			workbookSheet={workbookSheet}
 			onFinderSelectionChange={(id) => {
 				void navigate({
 					search: (previous) => ({ ...previous, active: id ?? 'root' }),
@@ -156,7 +187,7 @@ function Page() {
 			}}
 			data={data}
 			initialCreating={isNew}
-			initialPage={page}
+			initialPage={page ? newPageDraft : undefined}
 			initialDirectory={folder}
 			showTrash={trash}
 			showPackages={collection === 'packages'}

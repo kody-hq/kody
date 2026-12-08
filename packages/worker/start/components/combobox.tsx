@@ -32,6 +32,7 @@ type ComboboxProps = {
 	options: Array<ComboboxOption>
 	disabled?: boolean
 	onChange: (value: string) => void
+	onSearchInput?: () => void
 }
 
 function matchesOption(option: ComboboxOption, query: string) {
@@ -124,6 +125,9 @@ export function Combobox(props: ComboboxProps) {
 					value={selected?.id ? selected : null}
 					onValueChange={(option) => {
 						if (option) props.onChange(option.id)
+					}}
+					onInputValueChange={(_, details) => {
+						if (details.reason === 'input-change') props.onSearchInput?.()
 					}}
 					itemToStringLabel={(option) => option.label}
 					itemToStringValue={(option) => option.id}

@@ -265,3 +265,78 @@ the browser XML parser, with no Office layout engines. The ZIP directory reader
 powers a lazy read-only ZIP browser with folder navigation and uncompressed
 entry sizes, without another parser or decompressor. Extraction is not enabled.
 Encrypted, split, ZIP64, and oversized archives show a download fallback.
+
+### Authoring workspace presentations
+
+Create a deck with `fileCreate` and the media type
+`application/vnd.kody.presentation+json`. The document contains `version: 1` and
+`slides`. Give each slide a UUID, a title, and its own HTML. A slide can have
+multiple reveal stops. Assign each stop a stable UUID in `revealIds` and give
+`fragments` a matching number of entries. Use `presentationPatch` with the
+current file revision to make edits while the deck is open. Keep the same IDs
+for slides and reveals that already exist.
+
+Custom HTML can read `globalThis.kodyPresentationPosition` for the current
+`slideId`, `revealId`, `index`, and `fragment`. Listen for
+`kody-presentation-position` to update the slide on each reveal. Read
+`globalThis.kodyPresentationData` for named JSON values and listen for
+`kody-presentation-data` to react to changes. Declare those names in
+`presentationPatch.data_sources`. Viewers see live values from files they can
+read, with the approved snapshot as a fallback.
+
+Use `presentationImportHyperFrames` for an existing deck with a shared animation
+timeline. Supply its HTML and bundled assets, then read `importDiagnostics` on
+the resulting deck to see which issues need fixing before sharing. Kody drives
+its slide order, reveals, and presenter controls. Keep speaker notes in the
+deck's notes fields so Kody can keep them private.
+
+Supply `timeline_asset` with its own file ID and write ID when the deck exceeds
+the 64 KiB inline limit. The deck then points to an immutable revision of a
+sibling HTML file. The importer can assemble a timeline up to 16 MiB. Bundle the
+exact script and stylesheet URLs the deck references so playback can run without
+network access. Keep `animationFragments` from the source manifest. They can
+include animation cues between the reveal stops Kody uses for navigation.
+
+The React Summit deck exercises this path with 32 slides, 105 reveal stops,
+pinned GSAP scripts, and a timeline of about 1.8 MiB. To check it after player
+changes, leave the title slide open until the prompt rotates and check that its
+caret blinks. Start a live session in a second browser tab, advance through
+`about-me`, and check that the audience follows both the slide and the next
+reveal while the teleprompter advances only in the presenter tab.
+
+See the [workbook parity backlog](./workbook-parity.md) for Google Sheets gaps
+to revisit when users ask.
+
+### Pages and Presentations parity backlog
+
+- Page tabs, headers, footers, and page numbering need examples of the Word
+  documents people want to keep in Kody. Take those examples through import,
+  editing, printing, and export before choosing the Page format changes.
+- Word import reads the accepted text from tracked revisions. Keep the original
+  Word file when the review history matters. Revisit editable tracked-change
+  round trips when users need to continue a review in Word.
+- Notion-style databases need a separate decision about how records, views, and
+  permissions relate to Pages and linked workbooks.
+- Native slides export editable objects. Custom slides export still frames with
+  separate speaker notes. Revisit editable PowerPoint export for custom decks
+  when users bring a deck with objects they need to edit in PowerPoint.
+- The React Summit capture was verified against a local Kody server. Verify the
+  Cloudflare browser binding on a deployed preview before relying on hosted
+  capture for release validation.
+
+### Reordering blocks in a shared Page
+
+The shared Page keeps text in its original Yjs XML nodes and stores block ranks
+by block ID. The editor and saved Page content display blocks in rank order. The
+editor translates displayed positions back to their original text nodes for
+typing, selections, carets, comments, and suggestions.
+
+Keyboard shortcuts, block actions, and drag handles update ranks in the editor.
+Agent edits through `pagePatch` keep the existing XML sequence and change only
+the ranks needed to express the requested order. When two peers insert into the
+same gap and get the same rank, block ID resolves the tie. Local undo tracks
+typing and moves while preserving remote edits.
+
+The Files room initializes ranks from the original XML sequence when opening an
+older Page and assigns ranks to new blocks as it accepts edits. Reading an older
+revision without ranks still uses XML order.

@@ -34,7 +34,9 @@ export function CommandProvider({ children }: { children: ReactNode }) {
 function CommandController({ children }: { children: ReactNode }) {
 	const { session } = useShellData()
 	const pathname = useLocation({ select: (location) => location.pathname })
-	const [open, setOpen] = useState(false)
+	const [open, setOpen] = useState<
+		true | { id: string; label: string } | false
+	>(false)
 	const [registrations, setRegistrations] = useState<Record<string, Command[]>>(
 		{},
 	)
@@ -48,7 +50,11 @@ function CommandController({ children }: { children: ReactNode }) {
 			})
 	}, [])
 	const context = useMemo(
-		() => ({ open: () => setOpen(true), register }),
+		() => ({
+			open: () => setOpen(true),
+			openScoped: (id: string, label: string) => setOpen({ id, label }),
+			register,
+		}),
 		[register],
 	)
 	useHotkey(commandHotkeys['commands.open'], () => setOpen((value) => !value), {
@@ -88,10 +94,16 @@ function CommandController({ children }: { children: ReactNode }) {
 						key={JSON.stringify([
 							session?.username,
 							session?.organizations.map((org) => [org.slug, org.role]),
+							open === true ? null : open.id,
 						])}
 						session={session}
 						pathname={pathname}
-						pageCommands={Object.values(registrations).flat()}
+						pageCommands={
+							open === true
+								? Object.values(registrations).flat()
+								: (registrations[open.id] ?? [])
+						}
+						scopeLabel={open === true ? undefined : open.label}
 						onClose={() => setOpen(false)}
 					/>
 				</HotkeysProvider>

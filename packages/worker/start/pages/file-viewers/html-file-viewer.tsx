@@ -7,27 +7,52 @@ export function HtmlPreview({
 	orgSlug,
 	inline,
 	fill,
+	backdrop = 'white',
+	title = 'HTML preview',
+	timelineTime,
+	viewport,
 }: {
 	content: string
 	orgSlug: string
 	inline: boolean
 	fill: boolean
+	backdrop?: string
+	title?: string
+	timelineTime?: number
+	viewport?: { width: number; height: number }
 }) {
 	const frame = useRef<HTMLIFrameElement>(null)
+	const timeline = timelineTime !== undefined
 	const sendContent = () =>
 		frame.current?.contentWindow?.postMessage(
-			{ type: 'kody-html-preview', content },
+			{ type: 'kody-html-preview', content, timeline, viewport },
 			'*',
 		)
-	useLayoutEffect(sendContent, [content])
+	const sendTime = () => {
+		if (timelineTime !== undefined)
+			frame.current?.contentWindow?.postMessage(
+				{ type: 'kody-timeline-seek', time: timelineTime },
+				'*',
+			)
+	}
+	useLayoutEffect(sendContent, [
+		content,
+		timeline,
+		viewport?.width,
+		viewport?.height,
+	])
+	useLayoutEffect(sendTime, [timelineTime])
 
 	return (
 		<>
 			<iframe
 				ref={frame}
 				src={htmlPreviewPath(orgSlug)}
-				onLoad={sendContent}
-				title="HTML preview"
+				onLoad={() => {
+					sendContent()
+					sendTime()
+				}}
+				title={title}
 				sandbox="allow-scripts"
 				referrerPolicy="no-referrer"
 				css={{
@@ -39,7 +64,7 @@ export function HtmlPreview({
 					boxSizing: 'border-box',
 					border: fill ? 0 : `1px solid ${colors.border}`,
 					borderRadius: fill ? 0 : 8,
-					background: 'white',
+					background: backdrop,
 				}}
 			/>
 		</>

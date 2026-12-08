@@ -55,6 +55,7 @@ test('native selection, copy, cross-block deletion, and undo preserve a single d
 	expect(copied).toContain('Review with Kent')
 	expect(copied).toContain('Notes for the team.')
 	expect(copied).not.toContain('⠿')
+	await editor.press('ArrowLeft')
 	const start = await page.locator('.block-text').nth(0).boundingBox()
 	const end = await page.locator('.block-text').nth(1).boundingBox()
 	await page.mouse.move(start!.x + 1, start!.y + start!.height / 2)
@@ -121,4 +122,332 @@ test('block controls, splitting, shortcuts, and read-only mode keep working', as
 	await expect(
 		page.getByRole('button', { name: 'Block 2 actions', exact: true }),
 	).toHaveCount(0)
+})
+
+test('the page outline links to stable blocks and restores the target after reload', async ({
+	page,
+}) => {
+	const outline = page.getByRole('navigation', { name: 'Page outline' })
+	await page.getByText('Outline', { exact: true }).click()
+	const link = outline.getByRole('link', { name: 'Launch checklist' })
+	const hash = await link.getAttribute('href')
+	expect(hash).toBe('#block-00000000-0000-4000-8000-000000000001')
+	await link.click()
+	await expect(page).toHaveURL(/#block-00000000-0000-4000-8000-000000000001$/)
+	await page.reload()
+	await expect(page.locator(':target')).toContainText('Launch checklist')
+})
+
+test('the link shortcut inserts linked text and edits an existing link at the caret', async ({
+	page,
+}) => {
+	const editor = page.getByRole('textbox', { name: 'Page content' })
+	await editor.locator('.block-text').last().click()
+	await page.keyboard.press('End')
+	await page.keyboard.press('Space')
+	await page.keyboard.press('ControlOrMeta+k')
+	const insert = page.getByRole('dialog', { name: 'Insert link' })
+	await insert.getByRole('textbox', { name: 'Link text' }).fill('Project notes')
+	await insert
+		.getByRole('textbox', { name: 'Link address' })
+		.fill('https://example.com/notes')
+	await insert.getByRole('button', { name: 'Save link' }).click()
+	const link = editor.getByRole('link', { name: 'Project notes' })
+	await expect(link).toHaveAttribute('href', 'https://example.com/notes')
+	await link.click()
+	await page.keyboard.press('ControlOrMeta+k')
+	const edit = page.getByRole('dialog', { name: 'Edit link' })
+	await expect(edit.getByRole('textbox', { name: 'Link address' })).toHaveValue(
+		'https://example.com/notes',
+	)
+	await edit
+		.getByRole('textbox', { name: 'Link address' })
+		.fill('https://example.com/updated')
+	await edit.getByRole('button', { name: 'Save link' }).click()
+	await expect(link).toHaveAttribute('href', 'https://example.com/updated')
+})
+
+test('collapsing a Page section preserves its contents and Find reveals a match', async ({
+	page,
+}) => {
+	const editor = page.getByRole('textbox', { name: 'Page content' })
+	const contents = page.getByTestId('page-json')
+	const original = await contents.textContent()
+	const collapse = editor.getByRole('button', {
+		name: 'Collapse Launch checklist',
+	})
+	const notes = editor.getByText('Notes for the team.', { exact: true })
+	await collapse.click()
+	await expect(notes).toBeHidden()
+	await expect(contents).toHaveText(original!)
+	const expand = editor.getByRole('button', { name: 'Expand Launch checklist' })
+	await expect(expand).toHaveAttribute('aria-expanded', 'false')
+	await page.getByRole('button', { name: 'Find in page' }).click()
+	await page
+		.getByRole('searchbox', { name: 'Find text' })
+		.fill('Notes for the team')
+	await expect(notes).toBeVisible()
+	await expect(collapse).toHaveAttribute('aria-expanded', 'true')
+	await expect(contents).toHaveText(original!)
+})
+
+test('word count distinguishes the page from the current selection', async ({
+	page,
+}) => {
+	await page.getByRole('button', { name: 'Word count', exact: true }).click()
+	const pageCount = page.getByRole('dialog', { name: 'Page word count' })
+	await expect(pageCount.getByText('9 words')).toBeVisible()
+	await pageCount.getByRole('button', { name: 'Done' }).click()
+	const editor = page.getByRole('textbox', { name: 'Page content' })
+	await editor.click()
+	await editor
+		.getByText('Review with Kent', { exact: true })
+		.evaluate((block) => {
+			const range = document.createRange()
+			range.selectNodeContents(block)
+			const selection = window.getSelection()
+			selection?.removeAllRanges()
+			selection?.addRange(range)
+		})
+	await page.keyboard.press('ControlOrMeta+Shift+c')
+	const selectionCount = page.getByRole('dialog', {
+		name: 'Selection word count',
+	})
+	await expect(selectionCount.getByText('3 words')).toBeVisible()
+	await expect(selectionCount.getByText('16 characters')).toBeVisible()
+})
+
+test('find highlights matches and replace all is a single undo', async ({
+	page,
+}) => {
+	const editor = page.getByRole('textbox', { name: 'Page content' })
+	await editor.click()
+	await page.keyboard.press('ControlOrMeta+f')
+	const find = page.getByRole('region', { name: 'Find in page' })
+	const query = find.getByRole('searchbox', { name: 'Find text' })
+	await query.fill('te')
+	await expect(find.getByRole('status')).toHaveText('1 of 2')
+	await query.press('Enter')
+	await expect(find.getByRole('status')).toHaveText('2 of 2')
+	await expect(editor.locator('.page-find-current')).toHaveText('te')
+	const wholeWords = find.getByRole('checkbox', { name: 'Whole words' })
+	await wholeWords.check()
+	await expect(find.getByRole('status')).toHaveText('No matches')
+	await query.fill('team')
+	await expect(find.getByRole('status')).toHaveText('1 of 1')
+	await wholeWords.uncheck()
+	await query.fill('te')
+	await find.getByRole('textbox', { name: 'Replace with' }).fill('XX')
+	await find.getByRole('button', { name: 'Replace all' }).click()
+	await expect(editor).toContainText('NoXXs for the XXam.')
+	await query.press('Escape')
+	await expect(find).toBeHidden()
+	await expect(editor).toBeFocused()
+	await editor.press('ControlOrMeta+z')
+	await expect(editor).toContainText('Notes for the team.')
+})
+
+test('rich paste preserves headings, list types, tasks, and code whitespace', async ({
+	page,
+}) => {
+	const editor = page.getByRole('textbox', { name: 'Page content' })
+	await editor.click()
+	await editor.press('ControlOrMeta+a')
+	await editor.evaluate((element) => {
+		const clipboardData = new DataTransfer()
+		clipboardData.setData(
+			'text/html',
+			[
+				'<h4>Rollout</h4>',
+				'<ol><li><p>First</p><ul><li><p>Nested</p></li></ul></li><li><p>Second</p></li></ol>',
+				'<ul><li><p>One bullet</p></li><li><input type="checkbox" checked>Done task</li></ul>',
+				'<blockquote><p>Quoted text</p></blockquote>',
+				'<pre><code>if (ready) {\n  launch()\n}</code></pre>',
+			].join(''),
+		)
+		element.dispatchEvent(
+			new ClipboardEvent('paste', {
+				clipboardData,
+				bubbles: true,
+				cancelable: true,
+			}),
+		)
+	})
+	await expect
+		.poll(async () =>
+			JSON.parse(
+				(await page.getByTestId('page-json').textContent())!,
+			).blocks.map(({ id: _id, ...block }: { id: string }) => block),
+		)
+		.toEqual([
+			{ kind: 'heading', text: 'Rollout' },
+			{ kind: 'ordered', text: 'First' },
+			{ kind: 'bullet', text: 'Nested', listDepth: 1 },
+			{ kind: 'ordered', text: 'Second' },
+			{ kind: 'bullet', text: 'One bullet' },
+			{ kind: 'task', text: 'Done task', checked: true },
+			{ kind: 'quote', text: 'Quoted text' },
+			{ kind: 'code', text: 'if (ready) {\n  launch()\n}' },
+		])
+	const second = editor
+		.locator('.workspace-block')
+		.filter({ hasText: 'Second' })
+	const secondId = await second.getAttribute('data-page-block-id')
+	await second.locator('.block-text').click()
+	await page.keyboard.press('Tab')
+	await expect(second).toHaveAttribute('data-list-depth', '1')
+	await page.keyboard.press('Shift+Tab')
+	await expect(second).toHaveAttribute('data-list-depth', '0')
+	await expect(second).toHaveAttribute('data-page-block-id', secondId!)
+})
+
+test('pasted inline formatting survives page serialization', async ({
+	page,
+}) => {
+	const editor = page.getByRole('textbox', { name: 'Page content' })
+	await editor.click()
+	await editor.press('ControlOrMeta+a')
+	await editor.evaluate((element) => {
+		const clipboardData = new DataTransfer()
+		clipboardData.setData(
+			'text/html',
+			'<p><strong>Bold <em>both</em></strong> and <u>underlined</u></p>',
+		)
+		element.dispatchEvent(
+			new ClipboardEvent('paste', {
+				clipboardData,
+				bubbles: true,
+				cancelable: true,
+			}),
+		)
+	})
+	await expect(editor.locator('strong em')).toHaveText('both')
+	await expect(editor.locator('u')).toHaveText('underlined')
+	await expect
+		.poll(
+			async () =>
+				JSON.parse((await page.getByTestId('page-json').textContent())!)
+					.blocks[0].marks,
+		)
+		.toEqual([
+			{ style: 'bold', from: 0, to: 9 },
+			{ style: 'italic', from: 5, to: 9 },
+			{ style: 'underline', from: 14, to: 24 },
+		])
+	await editor.locator('u').evaluate((element) => {
+		const range = document.createRange()
+		range.selectNodeContents(element)
+		const selection = window.getSelection()
+		selection?.removeAllRanges()
+		selection?.addRange(range)
+	})
+	await page
+		.getByRole('toolbar', { name: 'Text selection' })
+		.getByRole('button', { name: 'Bold', exact: true })
+		.click()
+	await expect(editor.locator('u')).toContainText('underlined')
+	await expect(editor.locator('strong').last()).toHaveText('underlined')
+})
+
+test('an inserted table of contents follows heading edits and works read-only', async ({
+	page,
+}) => {
+	await page.getByRole('button', { name: 'Add block', exact: true }).click()
+	await page.getByRole('option', { name: /Table of contents/ }).click()
+	const contents = page.getByRole('navigation', { name: 'Table of contents' })
+	const link = contents.getByRole('link', { name: 'Launch checklist' })
+	await expect(link).toHaveAttribute(
+		'href',
+		'#block-00000000-0000-4000-8000-000000000001',
+	)
+	const editor = page.getByRole('textbox', { name: 'Page content' })
+	const heading = editor.locator('[data-kind="heading"] .block-text')
+	await heading.click()
+	await heading.evaluate((element) => {
+		const range = document.createRange()
+		range.selectNodeContents(element)
+		const selection = window.getSelection()
+		selection?.removeAllRanges()
+		selection?.addRange(range)
+	})
+	await page.keyboard.insertText('Launch plan')
+	const renamed = contents.getByRole('link', { name: 'Launch plan' })
+	await expect(renamed).toBeVisible()
+	await page.getByRole('button', { name: 'Toggle readonly' }).click()
+	await renamed.click()
+	await expect(page.locator(':target')).toContainText('Launch plan')
+})
+
+test('pasted tables preserve their cells and accept row edits', async ({
+	page,
+}) => {
+	const editor = page.getByRole('textbox', { name: 'Page content' })
+	await editor.click()
+	await editor.press('ControlOrMeta+a')
+	await editor.evaluate((element) => {
+		const clipboardData = new DataTransfer()
+		clipboardData.setData(
+			'text/html',
+			'<table><tr><th>Team</th><th>Plan</th></tr><tr><td><p>Design</p></td><td><p><b>Review</b></p></td></tr></table>',
+		)
+		element.dispatchEvent(
+			new ClipboardEvent('paste', {
+				clipboardData,
+				bubbles: true,
+				cancelable: true,
+			}),
+		)
+	})
+	const table = editor.getByRole('table')
+	await expect(table.getByRole('columnheader', { name: 'Team' })).toBeVisible()
+	await expect(
+		table.getByRole('cell', { name: 'Review' }).locator('strong'),
+	).toBeVisible()
+	const cell = table.getByRole('cell', { name: 'Design' })
+	await cell.click({ button: 'right' })
+	await page
+		.getByRole('menuitem', { name: 'Insert row below', exact: true })
+		.click()
+	await expect(table.getByRole('row')).toHaveCount(3)
+	await table.getByRole('row').last().getByRole('cell').first().click()
+	await page.keyboard.insertText('Engineering')
+	await expect(page.getByTestId('page-json')).toContainText('Engineering')
+	await page.getByRole('button', { name: 'Word count', exact: true }).click()
+	await expect(
+		page.getByRole('dialog', { name: 'Page word count' }).getByText('5 words'),
+	).toBeVisible()
+})
+
+test('moves a selected group of blocks with their IDs and selection intact', async ({
+	page,
+}) => {
+	const editor = page.getByRole('textbox', { name: 'Page content' })
+	const saved = page.getByTestId('page-json')
+	const original = (await saved.textContent())!
+	const originalBlocks = JSON.parse(original).blocks
+	await editor.focus()
+	await editor.evaluate((element) => {
+		const [, quote, paragraph] = element.querySelectorAll('.block-text')
+		const range = document.createRange()
+		const text = (block: Element) =>
+			document.createTreeWalker(block, NodeFilter.SHOW_TEXT).nextNode()!
+		range.setStart(text(quote!), 0)
+		range.setEnd(text(paragraph!), 5)
+		const selection = window.getSelection()!
+		selection.removeAllRanges()
+		selection.addRange(range)
+	})
+	await page.getByRole('button', { name: 'Move selected blocks up' }).click()
+	const moved = JSON.stringify({
+		version: 1,
+		blocks: [originalBlocks[1], originalBlocks[2], originalBlocks[0]],
+	})
+	await expect(saved).toHaveText(moved)
+	await expect
+		.poll(() => page.evaluate(() => window.getSelection()?.toString()))
+		.toContain('Notes')
+	await editor.press('Alt+Shift+ArrowDown')
+	await expect(saved).toHaveText(original)
+	await editor.press('ControlOrMeta+z')
+	await expect(saved).toHaveText(moved)
 })

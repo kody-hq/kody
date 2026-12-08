@@ -3,13 +3,15 @@ import type { Command } from './model.ts'
 
 export const CommandContext = createContext<{
 	open: () => void
+	openScoped: (id: string, label: string) => void
 	register: (id: string, commands: Command[]) => () => void
 } | null>(null)
 
 /** Page actions use the same mutation and settlement as their visible controls. */
-export function usePageCommands(commands: Command[]) {
+export function usePageCommands(commands: Command[], scope?: string) {
 	const context = useContext(CommandContext)
-	const id = useId()
+	const generatedId = useId()
+	const id = scope ?? generatedId
 	const latest = useRef(commands)
 	useEffect(() => {
 		latest.current = commands
@@ -30,6 +32,17 @@ export function usePageCommands(commands: Command[]) {
 			})),
 		)
 	}, [context, id, signature])
+}
+
+export function PageCommands({
+	commands,
+	scope,
+}: {
+	commands: Command[]
+	scope: string
+}) {
+	usePageCommands(commands, scope)
+	return null
 }
 
 function commandMetadata({ run: _run, ...command }: Command) {
