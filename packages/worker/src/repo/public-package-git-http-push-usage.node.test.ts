@@ -15,8 +15,7 @@ vi.mock('#worker/api-tokens/service.ts', () => ({
 		record: { user_id: 'user-1', scopes: null },
 	}),
 	getApiTokenIssuedAtMs: () => 0,
-	slideApiTokenExpiry: () => null,
-	touchApiToken: async () => false,
+	recordApiTokenUse: async ({ record }: { record: unknown }) => record,
 }))
 
 vi.mock('#worker/mcp-auth-user-context.ts', () => ({

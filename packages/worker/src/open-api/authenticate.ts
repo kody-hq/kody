@@ -23,8 +23,7 @@ import { createMcpCallerContext } from '#mcp/context.ts'
 import {
 	authenticateApiToken,
 	getApiTokenIssuedAtMs,
-	slideApiTokenExpiry,
-	touchApiToken,
+	recordApiTokenUse,
 	type ApiTokenAuthenticationFailure,
 	type ApiTokenRecord,
 } from '#worker/api-tokens/service.ts'
@@ -271,17 +270,6 @@ async function authenticateWithApiToken(input: {
 			personalOrgIdForPerson(authContext.user),
 		)
 	}
-	const slid = slideApiTokenExpiry(record, now)
-	if (slid) {
-		input.waitUntil(
-			touchApiToken({ db: input.env.APP_DB, record: slid }).catch(
-				(error: unknown) => {
-					// The request still succeeds; the token keeps its previous idle expiry.
-					reportHandledError('api_token.touch', error)
-				},
-			),
-		)
-	}
 	const orgBinding = await resolveOrgBindingForApiTokenRecord({
 		db: input.env.APP_DB,
 		userId: authContext.user.userId,
@@ -303,6 +291,26 @@ async function authenticateWithApiToken(input: {
 			personalOrgIdForPerson(authContext.user),
 		)
 	}
+	const profileChain = record.profile_id
+		? (
+				await loadProfileChain(input.env.APP_DB, {
+					orgId: orgBinding.org.id,
+					profileId: record.profile_id,
+				})
+			).map((row) => row.id)
+		: null
+	const used = await recordApiTokenUse({
+		db: input.env.APP_DB,
+		record,
+		waitUntil: input.waitUntil,
+		deferredErrorLabel: 'api_token.touch',
+	})
+	if (!used)
+		throw unauthorized(
+			'API token is no longer active.',
+			true,
+			personalOrgIdForPerson(authContext.user),
+		)
 	return createApiInvocationContext({
 		env: input.env,
 		callerContext: {
@@ -312,20 +320,13 @@ async function authenticateWithApiToken(input: {
 				executionOrigin: 'interactive',
 				user: authContext.user,
 				profileId: record.profile_id ?? null,
-				profileChain: record.profile_id
-					? (
-							await loadProfileChain(input.env.APP_DB, {
-								orgId: orgBinding.org.id,
-								profileId: record.profile_id,
-							})
-						).map((row) => row.id)
-					: null,
+				profileChain,
 				orgBinding,
 				scopes: record.scopes,
 			}),
 			user: authContext.user,
 		},
-		principal: { kind: 'token', token: slid ?? record },
+		principal: { kind: 'token', token: used },
 		waitUntil: input.waitUntil,
 	})
 }

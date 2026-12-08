@@ -465,6 +465,7 @@ function requireBootstrapOrgId(orgId: unknown): string {
  */
 export async function redeemCliCredentialBootstrap(input: {
 	db: D1Database
+	auditDb?: D1Database
 	code: string
 	lifetime?: string | null
 	idleTtlSeconds?: number
@@ -573,19 +574,16 @@ export async function redeemCliCredentialBootstrap(input: {
 				storedPasswordChangedAt: user.password_changed_at,
 			})
 
-		const consumedAt = now.toISOString()
-		const burned = await input.db
-			.prepare(
-				`UPDATE cli_credential_bootstrap_codes
+		if (invalidated) {
+			const consumedAt = now.toISOString()
+			await input.db
+				.prepare(
+					`UPDATE cli_credential_bootstrap_codes
 				 SET consumed_at = ?
 				 WHERE id = ? AND consumed_at IS NULL AND expires_at > ?`,
-			)
-			.bind(consumedAt, row.id, consumedAt)
-			.run()
-		if ((burned.meta.changes ?? 0) !== 1) {
-			throw new McpCallerError('CLI bootstrap code was already redeemed.')
-		}
-		if (invalidated) {
+				)
+				.bind(consumedAt, row.id, consumedAt)
+				.run()
 			throw new McpCallerError('Invalid CLI bootstrap code.')
 		}
 
@@ -598,6 +596,8 @@ export async function redeemCliCredentialBootstrap(input: {
 
 		const token = await mintCliToken({
 			db: input.db,
+			bootstrapCodeId: row.id,
+			...(input.auditDb ? { auditDb: input.auditDb } : {}),
 			userId: row.user_id,
 			orgId,
 			orgBinding,

@@ -24,13 +24,14 @@ import { routes } from '#universal/routes.ts'
 import {
 	authenticateApiToken,
 	getApiTokenIssuedAtMs,
-	slideApiTokenExpiry,
-	touchApiToken,
+	recordApiTokenUse,
 } from '#worker/api-tokens/service.ts'
 import { resolveCommunityPackageUrl } from '#worker/community/package-url.ts'
 import { getCommunityListingById } from '#worker/community/repo.ts'
 import { buildMcpUserContextFromGrantProps } from '#worker/mcp-auth-user-context.ts'
 import { isCredentialInvalidatedByStoredPasswordChange } from '#worker/password-change-lockout.ts'
+import { profileStatus } from '#worker/profiles/rules.ts'
+import { loadProfileChain } from '#worker/profiles/store.ts'
 import { kodyPackageIdPattern } from '#worker/package-registry/types.ts'
 import { getSavedPackageById } from '#worker/package-registry/repo.ts'
 import { isSavedPackageLocked } from '#worker/package-registry/package-publish-lock.ts'
@@ -79,6 +80,10 @@ const publicGitProxyAgent = 'kody-public-git'
 const authenticatedGitProxyAgent = 'kody-git'
 const publicGitTokenTtlSeconds = 300
 const authenticatedGitTokenTtlSeconds = 300
+const inactiveGitToken = {
+	kind: 'unauthorized',
+	message: 'API token is no longer active.',
+} as const
 const publicGitRateLimit = { maxRequests: 120, windowSeconds: 60 } as const
 /** Anonymous upload-pack bodies are tiny (want/have negotiation). Cap memory. */
 const publicGitUploadPackMaxBodyBytes = 256 * 1024
@@ -400,11 +405,13 @@ async function resolvePublicGitTarget(input: {
 	env: Env
 	username: string
 	kodyId: string
+	recordActivity?: () => Promise<boolean>
 }): Promise<
 	| { kind: 'ok'; target: ResolvedPublicGitTarget }
 	| { kind: 'not_found' }
 	| { kind: 'redirect'; to: string }
 	| { kind: 'unavailable'; message: string }
+	| typeof inactiveGitToken
 > {
 	const urlTarget = await resolveCommunityPackageUrl({
 		db: input.env.APP_DB,
@@ -444,6 +451,9 @@ async function resolvePublicGitTarget(input: {
 		}
 	}
 
+	if (input.recordActivity && !(await input.recordActivity())) {
+		return inactiveGitToken
+	}
 	const repo = await resolveExistingArtifactSourceRepo(
 		input.env,
 		source.repo_id,
@@ -1435,6 +1445,10 @@ type AuthenticatedGitTargetResult =
 	| { kind: 'unavailable'; message: string }
 	| { kind: 'rate_limited'; error: WalletGuardLimitError }
 
+type CredentialedGitTargetResult =
+	| AuthenticatedGitTargetResult
+	| { kind: 'redirect'; to: string }
+
 type GitTargetAccess = NonNullable<
 	Awaited<ReturnType<typeof resolveGitHttpTargetAccess>>
 >
@@ -1465,6 +1479,7 @@ async function resolveGitTargetWithAccess(input: {
 	access: GitTargetAccess | null
 	actorUserId: string
 	needWrite: boolean
+	recordActivity?: () => Promise<boolean>
 }): Promise<AuthenticatedGitTargetResult> {
 	const access = input.access
 	if (!access) return { kind: 'not_found' }
@@ -1481,6 +1496,9 @@ async function resolveGitTargetWithAccess(input: {
 		return { kind: 'not_found' }
 	}
 
+	if (input.recordActivity && !(await input.recordActivity())) {
+		return inactiveGitToken
+	}
 	const repo = await resolveExistingArtifactSourceRepo(input.env, access.repoId)
 	if (!repo) return { kind: 'not_found' }
 
@@ -1605,7 +1623,7 @@ async function resolveAuthenticatedGitTarget(input: {
 	apiToken: string
 	needWrite: boolean
 	waitUntil?: (promise: Promise<unknown>) => void
-}): Promise<AuthenticatedGitTargetResult> {
+}): Promise<CredentialedGitTargetResult> {
 	const authentication = await authenticateApiToken({
 		db: input.env.APP_DB,
 		token: input.apiToken,
@@ -1643,16 +1661,22 @@ async function resolveAuthenticatedGitTarget(input: {
 		}
 	}
 
-	const slid = slideApiTokenExpiry(record, new Date())
-	if (slid) {
-		const touch = touchApiToken({
-			db: input.env.APP_DB,
-			record: slid,
-		}).catch((error: unknown) =>
-			reportHandledError('resolve-authenticated-git-target-touch-token', error),
-		)
-		if (input.waitUntil) input.waitUntil(touch)
-		else void touch
+	if (record.profile_id) {
+		const chain = await loadProfileChain(input.env.APP_DB, {
+			orgId: record.org_id,
+			profileId: record.profile_id,
+		})
+		if (
+			chain[0]?.parent_profile_id !== null ||
+			chain.at(-1)?.id !== record.profile_id ||
+			profileStatus(chain, new Date().toISOString()) !== 'active'
+		) {
+			return {
+				kind: 'unauthorized',
+				message:
+					'The API token profile or a parent profile is no longer active.',
+			}
+		}
 	}
 
 	const access = await resolveGitHttpTargetAccess({
@@ -1663,12 +1687,31 @@ async function resolveAuthenticatedGitTarget(input: {
 		scopes: record.scopes,
 		needWrite: input.needWrite,
 	})
-	return resolveGitTargetWithAccess({
+	let activity: Promise<boolean> | undefined
+	const recordActivity = () =>
+		(activity ??= recordApiTokenUse({
+			db: input.env.APP_DB,
+			record,
+			waitUntil: input.waitUntil,
+			deferredErrorLabel: 'resolve-authenticated-git-target-touch-token',
+		}).then(Boolean))
+	const result = await resolveGitTargetWithAccess({
 		env: input.env,
 		access,
 		actorUserId: authContext.user.userId,
 		needWrite: input.needWrite,
+		recordActivity,
 	})
+	// Without private access, credentialed reads can use the public snapshot.
+	if (result.kind === 'not_found' && !input.needWrite) {
+		const publicTarget = await resolvePublicGitTarget({
+			...input,
+			recordActivity,
+		})
+		if (publicTarget.kind !== 'ok') return publicTarget
+		return { kind: 'ok', target: toProxiedPublicTarget(publicTarget.target) }
+	}
+	return result
 }
 
 async function resolvePackageGitRemoteTarget(input: {
@@ -1735,24 +1778,11 @@ async function resolveGitHttpProxyTarget(input: {
 	authorization: string | null
 	needWrite: boolean
 	waitUntil?: (promise: Promise<unknown>) => void
-}): Promise<
-	| { kind: 'ok'; target: ProxiedGitTarget }
-	| { kind: 'not_found' }
-	| { kind: 'redirect'; to: string }
-	| { kind: 'auth_required' }
-	| { kind: 'unauthorized'; message?: string }
-	| { kind: 'forbidden'; message: string }
-	| { kind: 'unavailable'; message: string }
-	| { kind: 'rate_limited'; error: WalletGuardLimitError }
-> {
+}): Promise<CredentialedGitTargetResult | { kind: 'auth_required' }> {
 	const credential = readGitHttpCredential(input.authorization)
 
-	// Credentials present → prefer access-based live HEAD. If the caller has no
-	// private access, fall back to the public published snapshot for reads so
-	// `kody auth setup-git` (which sends kody_at_ on every kody.codes request)
-	// does not break anonymous-equivalent clones of public packages.
 	if (credential.kind === 'api_token') {
-		const authenticated = await resolveAuthenticatedGitTarget({
+		return resolveAuthenticatedGitTarget({
 			env: input.env,
 			username: input.username,
 			kodyId: input.kodyId,
@@ -1760,22 +1790,6 @@ async function resolveGitHttpProxyTarget(input: {
 			needWrite: input.needWrite,
 			waitUntil: input.waitUntil,
 		})
-		if (authenticated.kind !== 'not_found') return authenticated
-		if (input.needWrite) return { kind: 'not_found' }
-		const publicFallback = await resolvePublicGitTarget({
-			env: input.env,
-			username: input.username,
-			kodyId: input.kodyId,
-		})
-		if (publicFallback.kind === 'ok') {
-			return {
-				kind: 'ok',
-				target: toProxiedPublicTarget(publicFallback.target),
-			}
-		}
-		if (publicFallback.kind === 'redirect') return publicFallback
-		if (publicFallback.kind === 'unavailable') return publicFallback
-		return { kind: 'not_found' }
 	}
 	if (credential.kind === 'package_git_remote') {
 		return resolvePackageGitRemoteTarget({
@@ -1806,6 +1820,7 @@ async function resolveGitHttpProxyTarget(input: {
 	}
 	if (publicResolved.kind === 'redirect') return publicResolved
 	if (publicResolved.kind === 'unavailable') return publicResolved
+	if (publicResolved.kind === 'unauthorized') return publicResolved
 	return { kind: 'auth_required' }
 }
 
