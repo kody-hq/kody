@@ -34,7 +34,7 @@ import {
 	publishedBundleArtifactIdentityKey,
 	type PublishedBundleArtifactIdentity,
 	type PublishedBundleArtifactRecord,
-	updatePublishedBundleArtifactRow,
+	updatePublishedBundleArtifactRowForLiveCommit,
 } from '#worker/repo/published-bundle-artifacts-repo.ts'
 import { listEntitySourcesByIds } from '#worker/repo/entity-sources.ts'
 import {
@@ -500,6 +500,7 @@ export async function reusePublishedPackageArtifactIfUnchanged(input: {
 	sourceId: string
 	publishedCommit: string
 	target: PublishedPackageArtifactBuildTarget
+	signal?: AbortSignal
 	snapshotCache?: PublishedPackageArtifactReuseSnapshotCache
 	dependencySourceCache?: PublishedPackageArtifactDependencySourceCache
 	/** Share across a rebuild's targets so each source is parsed once. */
@@ -517,6 +518,7 @@ export async function reusePublishedPackageArtifactIfUnchanged(input: {
 	 */
 	preloaded?: LoadedPublishedBundleArtifact | null
 }) {
+	input.signal?.throwIfAborted()
 	if (!hasPublishedRuntimeArtifacts(input.env)) return false
 	const loaded = await resolvePublishedBundleArtifactForTarget({
 		env: input.env,
@@ -608,21 +610,25 @@ export async function reusePublishedPackageArtifactIfUnchanged(input: {
 			: null,
 		bundleSha256: await bundleArtifactSha256(artifact),
 	})
+	input.signal?.throwIfAborted()
 	try {
 		await writePublishedBundleArtifact({
 			env: input.env,
 			artifact,
 			kvKey,
 		})
-		const updated = await updatePublishedBundleArtifactRow(input.env.APP_DB, {
-			id: loaded.row.id,
-			...rowInput,
-		})
-		if (!updated) {
-			throw new Error('Published bundle artifact identity row was not updated.')
-		}
-		return true
+		input.signal?.throwIfAborted()
+		const updated = await updatePublishedBundleArtifactRowForLiveCommit(
+			input.env.APP_DB,
+			{
+				id: loaded.row.id,
+				prior: loaded.row,
+				...rowInput,
+			},
+		)
+		return updated
 	} catch (error) {
+		input.signal?.throwIfAborted()
 		reportHandledError('reuse-published-package-artifact-if-unchanged', error)
 		return false
 	}

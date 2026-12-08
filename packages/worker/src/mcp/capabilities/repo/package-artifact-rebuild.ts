@@ -253,7 +253,9 @@ async function filterTargetsNeedingRebuild(input: {
 	publishedCommit: string
 	targets: ReadonlyArray<PublishedPackageArtifactBuildTarget>
 	force?: boolean
+	signal?: AbortSignal
 }) {
+	input.signal?.throwIfAborted()
 	if (input.force) {
 		return {
 			remaining: [...input.targets],
@@ -288,6 +290,7 @@ async function filterTargetsNeedingRebuild(input: {
 		input.targets,
 		publishedArtifactPreloadChunkSize,
 	)) {
+		input.signal?.throwIfAborted()
 		const loadedByIdentity = hasPublishedRuntimeArtifacts(input.env)
 			? await loadPublishedBundleArtifactsForPackageTargets({
 					env: input.env,
@@ -297,6 +300,7 @@ async function filterTargetsNeedingRebuild(input: {
 				})
 			: null
 		for (const target of chunk) {
+			input.signal?.throwIfAborted()
 			const preloaded = loadedByIdentity
 				? publishedBundleArtifactForPackageTarget({
 						sourceId: input.sourceId,
@@ -317,12 +321,14 @@ async function filterTargetsNeedingRebuild(input: {
 				alreadyBuilt.push(target)
 				continue
 			}
+			input.signal?.throwIfAborted()
 			const didReuse = await reusePublishedPackageArtifactIfUnchanged({
 				env: input.env,
 				userId: input.userId,
 				sourceId: input.sourceId,
 				publishedCommit: input.publishedCommit,
 				target,
+				signal: input.signal,
 				snapshotCache,
 				importNodesCache,
 				...sharedSnapshot,
@@ -337,6 +343,7 @@ async function filterTargetsNeedingRebuild(input: {
 			remaining.push(target)
 		}
 	}
+	input.signal?.throwIfAborted()
 	return { remaining, alreadyBuilt, reused }
 }
 
@@ -462,6 +469,7 @@ async function rebuildPublishedPackageArtifactsOnSession(input: {
 		publishedCommit: input.publishedCommit,
 		targets: input.targets,
 		force: input.force,
+		signal: input.signal,
 	})
 	const { alreadyBuilt, reused } = filtered
 	const { batch: remaining, remainingTargetCount } = capRebuildTargets(
@@ -598,6 +606,7 @@ async function rebuildPublishedPackageArtifactsViaRepoSessionOnce(input: {
 		publishedCommit: input.publishedCommit,
 		targets,
 		force: input.force,
+		signal: input.signal,
 	})
 	const { alreadyBuilt, reused } = filtered
 	const { batch: remaining, remainingTargetCount } = capRebuildTargets(

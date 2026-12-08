@@ -690,9 +690,13 @@ function prepareUnguardedUpdate(
 
 function prepareGuardedUpdate(
 	db: D1Database,
-	input: { id: string } & PublishedBundleArtifactUpsertInput,
+	input: {
+		id: string
+		prior?: PublishedBundleArtifactRecord
+	} & PublishedBundleArtifactUpsertInput,
 	now: string,
 ) {
+	const prior = input.prior
 	return db
 		.prepare(
 			`UPDATE published_bundle_artifacts
@@ -701,6 +705,15 @@ function prepareGuardedUpdate(
 				built_in = ?, built_context_name = ?, bundle_sha256 = ?,
 				updated_at = ?
 			WHERE id = ?
+				${
+					prior
+						? `AND user_id = ? AND source_id = ? AND published_commit = ?
+					AND artifact_kind = ? AND artifact_name IS ? AND entry_point = ?
+					AND kv_key = ? AND dependencies_json = ? AND built_in IS ?
+					AND built_context_name IS ? AND bundle_sha256 IS ?
+					AND created_at = ? AND updated_at = ?`
+						: ''
+				}
 				AND EXISTS (
 					SELECT 1 FROM entity_sources
 					WHERE id = ?
@@ -723,6 +736,23 @@ function prepareGuardedUpdate(
 			input.bundleSha256 ?? null,
 			now,
 			input.id,
+			...(prior
+				? [
+						prior.userId,
+						prior.sourceId,
+						prior.publishedCommit,
+						prior.artifactKind,
+						prior.artifactName,
+						prior.entryPoint,
+						prior.kvKey,
+						prior.dependenciesJson,
+						prior.builtIn,
+						prior.builtContextName,
+						prior.bundleSha256,
+						prior.createdAt,
+						prior.updatedAt,
+					]
+				: []),
 			input.sourceId,
 			input.userId,
 			input.publishedCommit,
@@ -1039,9 +1069,12 @@ async function runPublishedBundleArtifactUpsertPlan(
  * `liveCommit == null` in `upsertPublishedBundleArtifactRow`. Failures
  * propagate — never fall back to an unguarded UPDATE.
  */
-async function updatePublishedBundleArtifactRowForLiveCommit(
+export async function updatePublishedBundleArtifactRowForLiveCommit(
 	db: D1Database,
-	input: { id: string } & PublishedBundleArtifactUpsertInput,
+	input: {
+		id: string
+		prior?: PublishedBundleArtifactRecord
+	} & PublishedBundleArtifactUpsertInput,
 ) {
 	const now = new Date().toISOString()
 	const result = await prepareGuardedUpdate(db, input, now).run()

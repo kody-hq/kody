@@ -148,7 +148,7 @@ vi.mock('#worker/repo/published-bundle-artifacts-repo.ts', async () => {
 			mockModule.listPublishedBundleArtifactsByIdentities(...args),
 		insertPublishedBundleArtifactRow: (...args: Array<unknown>) =>
 			mockModule.insertPublishedBundleArtifactRow(...args),
-		updatePublishedBundleArtifactRow: (...args: Array<unknown>) =>
+		updatePublishedBundleArtifactRowForLiveCommit: (...args: Array<unknown>) =>
 			mockModule.updatePublishedBundleArtifactRow(...args),
 		upsertPublishedBundleArtifactRow: (
 			...args: Parameters<
@@ -705,12 +705,14 @@ test('reusePublishedPackageArtifactIfUnchanged copies clean targets and rebuilds
 			typeof reusePublishedPackageArtifactIfUnchanged
 		>[0]['snapshotCache']
 		env?: Env
+		signal?: AbortSignal
 	}) =>
 		reusePublishedPackageArtifactIfUnchanged({
 			env: input.env ?? kvEnv,
 			userId: ownerIdFromStored('user-1'),
 			sourceId: 'source-1',
 			publishedCommit: input.publishedCommit ?? 'commit-2',
+			signal: input.signal,
 			target: {
 				kind: 'module',
 				artifactName: input.entry === 'a' ? '.' : `./${input.entry}`,
@@ -738,11 +740,26 @@ test('reusePublishedPackageArtifactIfUnchanged copies clean targets and rebuilds
 			id: 'row-.',
 			publishedCommit: 'commit-2',
 			kvKey: 'bundle-artifact:v1:source-1:commit-2:module:.:src/a.ts',
+			prior: expect.objectContaining({
+				id: 'row-.',
+				publishedCommit: 'commit-old',
+			}),
 		}),
 	)
 	mockModule.updatePublishedBundleArtifactRow.mockResolvedValueOnce(false)
 	expect(await reuse({ entry: 'a', snapshotCache })).toBe(false)
 	expect(mockModule.deletePublishedBundleArtifact).not.toHaveBeenCalled()
+	mockModule.updatePublishedBundleArtifactRow.mockClear()
+	const controller = new AbortController()
+	const cancellation = new Error('cancelled during bundle write')
+	mockModule.writePublishedBundleArtifact.mockImplementationOnce(async () => {
+		controller.abort(cancellation)
+		return 'kv:reused'
+	})
+	await expect(
+		reuse({ entry: 'a', snapshotCache, signal: controller.signal }),
+	).rejects.toBe(cancellation)
+	expect(mockModule.updatePublishedBundleArtifactRow).not.toHaveBeenCalled()
 	expect(await reuse({ entry: 'b', snapshotCache })).toBe(false)
 
 	// A changed local import dirties only the importing target.
