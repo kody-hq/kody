@@ -1,6 +1,7 @@
 /** @jsxImportSource @emotion/react */
 import { createFileRoute } from '@tanstack/react-router'
 import { staticDocumentHead } from '../components/document-head.ts'
+import { FeaturePage } from '../pages/features.tsx'
 import { WithTanStackPage } from '../pages/with-tanstack.tsx'
 
 export const Route = createFileRoute('/with/tanstack')({
@@ -10,5 +11,9 @@ export const Route = createFileRoute('/with/tanstack')({
 		sessionVerification: 'public',
 	},
 	head: staticDocumentHead('withTanStack'),
-	component: WithTanStackPage,
+	component: () => (
+		<FeaturePage>
+			<WithTanStackPage />
+		</FeaturePage>
+	),
 })

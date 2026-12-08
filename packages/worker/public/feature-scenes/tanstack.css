@@ -1,0 +1,1168 @@
+/* /with/tanstack: the TanStack partner page, on the feature-page system
+   (`feature-pages.css`) and the shared `.pw` stage look (`styles.css`).
+
+   Motion rules for this page:
+   - Without `data-motion` every scene is the finished still. That is the
+     server render, the no-JS view, and the reduced-motion view.
+   - Every loop starts and ends on that still, so adding `data-motion` after
+     hydration never makes anything jump.
+   - Keyframes only touch transform and opacity. Nothing animates size or
+     position in flow, so the page never shifts. */
+
+.feature-detail:has(.tanstack),
+.feature-detail .tanstack {
+	--hue: 220;
+}
+
+.pw.pw-tanstack {
+	--pw-accent: light-dark(oklch(0.58 0.13 220), oklch(0.76 0.12 220));
+	--pw-ink: light-dark(oklch(0.43 0.11 225), oklch(0.86 0.08 220));
+	--pw-soft: light-dark(oklch(0.95 0.03 220), oklch(0.32 0.05 220));
+	--ts-term-bg: light-dark(oklch(0.25 0.02 240), oklch(0.16 0.012 240));
+	--ts-term-text: oklch(0.93 0.01 240);
+	--ts-ok: oklch(0.8 0.15 152);
+	--ts-loop: 11s;
+	--ts-flow-loop: 9s;
+}
+
+.feature-detail .tanstack h1 em,
+.feature-detail .tanstack h2 em {
+	font-style: normal;
+	color: var(--accent);
+}
+
+.feature-detail .tanstack code {
+	font-family: ui-monospace, monospace;
+}
+
+.ts-check {
+	flex: none;
+	width: 1em;
+	height: 1em;
+	fill: none;
+	stroke: currentColor;
+	stroke-width: 2;
+	stroke-linecap: round;
+	stroke-linejoin: round;
+}
+
+/* ---------- Hero ---------- */
+
+.feature-detail .tanstack .ts-hero {
+	grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr);
+}
+
+.feature-detail .ts-lockup {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 12px 18px;
+	margin-bottom: 30px;
+}
+
+.ts-lockup-kody {
+	display: inline-flex;
+	align-items: center;
+	gap: 10px;
+	font: 700 33px/1 var(--font-display);
+	letter-spacing: -0.02em;
+}
+
+.ts-lockup-x {
+	font: 300 30px/1 var(--font-display);
+	color: var(--muted);
+}
+
+.ts-lockup-tanstack,
+.ts-lockup-tanstack img {
+	display: block;
+}
+
+/* Height drives the size; the width/height attributes give the box its
+   aspect ratio before the SVG arrives. */
+.ts-lockup-tanstack img {
+	width: auto;
+	height: 34px;
+	aspect-ratio: 321.33 / 50;
+}
+
+.feature-detail .tanstack .ts-hero h1 {
+	max-width: 620px;
+}
+
+.pw.ts-hero-scene {
+	font-size: 15px;
+	padding: 22px;
+}
+
+.ts-term {
+	--ts-cover-bg: var(--ts-term-bg);
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.4em 1em;
+	padding: 0.75em 0.95em;
+	border-radius: 0.75em;
+	background: var(--ts-term-bg);
+	color: var(--ts-term-text);
+	font-family: ui-monospace, monospace;
+	font-size: 0.9em;
+	box-shadow:
+		0 1px 1px var(--pw-shadow),
+		0 0.4em 1.2em var(--pw-shadow);
+}
+
+.ts-term-line {
+	display: inline-flex;
+	gap: 0.6em;
+	white-space: nowrap;
+}
+
+.ts-term-prompt {
+	color: oklch(0.8 0.11 220);
+}
+
+.ts-term-cmd,
+.ts-field-typed {
+	position: relative;
+	display: inline-block;
+}
+
+.ts-cover {
+	position: absolute;
+	inset: -0.1em -0.2em;
+	background: var(--ts-cover-bg);
+	transform: scaleX(0);
+	transform-origin: right center;
+}
+
+.ts-term-done {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.35em;
+	padding: 0.15em 0.6em;
+	border-radius: 99em;
+	background: color-mix(in oklab, var(--ts-ok) 16%, transparent);
+	color: var(--ts-ok);
+	font-size: 0.86em;
+	font-weight: 650;
+}
+
+.ts-drop {
+	position: relative;
+	height: 1.9em;
+}
+
+.ts-drop::before {
+	content: '';
+	position: absolute;
+	top: 0.2em;
+	bottom: 0.2em;
+	left: calc(50% - 1px);
+	width: 2px;
+	background: repeating-linear-gradient(
+		to bottom,
+		var(--pw-line) 0 0.3em,
+		transparent 0.3em 0.55em
+	);
+}
+
+.ts-drop-dot {
+	position: absolute;
+	top: 0;
+	left: calc(50% - 0.3em);
+	width: 0.6em;
+	height: 0.6em;
+	border-radius: 50%;
+	background: var(--pw-accent);
+	box-shadow: 0 0 0 0.25em
+		color-mix(in oklab, var(--pw-accent) 25%, transparent);
+	opacity: 0;
+}
+
+.ts-browser {
+	overflow: hidden;
+	border: 1px solid var(--pw-line);
+	border-radius: 0.9em;
+	background: var(--pw-surface);
+	box-shadow:
+		0 1px 1px var(--pw-shadow),
+		0 0.6em 1.6em var(--pw-shadow);
+}
+
+.ts-chrome {
+	display: flex;
+	align-items: center;
+	gap: 0.6em;
+	padding: 0.55em 0.75em;
+	border-bottom: 1px solid var(--pw-line);
+	background: color-mix(in oklab, var(--pw-accent) 7%, var(--pw-surface));
+}
+
+.ts-dots {
+	flex: none;
+	width: 2.6em;
+	height: 0.7em;
+	background:
+		radial-gradient(circle at 0.32em 50%, #ff6159 0.28em, transparent 0.3em),
+		radial-gradient(circle at 1.32em 50%, #ffbd2e 0.28em, transparent 0.3em),
+		radial-gradient(circle at 2.32em 50%, #28c941 0.28em, transparent 0.3em);
+}
+
+.ts-url {
+	position: relative;
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	padding: 0.2em 0.7em 0.3em;
+	border-radius: 99px;
+	background: var(--pw-stage);
+	font-family: ui-monospace, monospace;
+	font-size: 0.78em;
+	text-align: center;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.ts-url::after {
+	content: '';
+	position: absolute;
+	right: 0.8em;
+	bottom: 0.1em;
+	left: 0.8em;
+	height: 2px;
+	border-radius: 99px;
+	background: var(--pw-accent);
+	transform-origin: left center;
+}
+
+.ts-app {
+	display: flex;
+	flex-direction: column;
+	gap: 0.3em;
+	padding: 0.9em 1.1em 1.1em;
+}
+
+.ts-app-nav {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: 0.2em 1em;
+	margin-bottom: 0.55em;
+	padding-bottom: 0.6em;
+	border-bottom: 1px solid var(--pw-line);
+	color: var(--pw-muted);
+	font-size: 0.8em;
+}
+
+.ts-app-nav strong {
+	margin-right: auto;
+	color: var(--pw-text);
+	font-size: 1.05em;
+}
+
+.ts-app-nav [data-on] {
+	color: var(--pw-ink);
+	font-weight: 650;
+	text-decoration: underline;
+	text-underline-offset: 0.3em;
+}
+
+.ts-app-title {
+	font-size: 1.25em;
+	line-height: 1.2;
+}
+
+.ts-app-lede {
+	color: var(--pw-muted);
+	font-size: 0.82em;
+}
+
+.ts-app-label {
+	margin-top: 0.45em;
+	font-size: 0.78em;
+	font-weight: 650;
+}
+
+.ts-app-form {
+	display: flex;
+	gap: 0.5em;
+	font-size: 0.88em;
+}
+
+.ts-field {
+	--ts-cover-bg: var(--pw-surface);
+	position: relative;
+	display: flex;
+	flex: 1;
+	align-items: center;
+	min-width: 0;
+	height: 2.6em;
+	padding: 0 0.75em;
+	border: 1px solid var(--pw-line);
+	border-radius: 0.5em;
+	background: var(--pw-surface);
+	white-space: nowrap;
+}
+
+.ts-field-empty {
+	position: absolute;
+	top: 0.6em;
+	bottom: 0.6em;
+	left: 0.75em;
+	width: 1.5px;
+	background: var(--pw-ink);
+}
+
+.ts-field-typed {
+	opacity: 0;
+}
+
+.ts-btn {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	height: 2.6em;
+	padding: 0 1em;
+	border-radius: 0.5em;
+	background: var(--pw-accent);
+	color: var(--pw-on-accent);
+	font-weight: 650;
+}
+
+.ts-items {
+	display: flex;
+	flex-direction: column;
+	gap: 0.45em;
+	margin-top: 0.7em;
+	font-size: 0.86em;
+}
+
+.ts-items-rest {
+	display: flex;
+	flex-direction: column;
+	gap: 0.45em;
+}
+
+.ts-item {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 1em;
+	height: 2.4em;
+	padding: 0 0.8em;
+	border: 1px solid var(--pw-line);
+	border-radius: 0.5em;
+	background: var(--pw-surface);
+	white-space: nowrap;
+}
+
+.ts-item small {
+	color: var(--pw-muted);
+	font-size: 0.85em;
+}
+
+.ts-item-new {
+	position: relative;
+	z-index: 1;
+	border-color: var(--pw-accent);
+	background: var(--pw-soft);
+}
+
+.ts-toast {
+	display: inline-flex;
+	align-self: flex-start;
+	align-items: center;
+	gap: 0.4em;
+	margin-top: 0.75em;
+	padding: 0.25em 0.7em;
+	border-radius: 99em;
+	background: var(--pw-soft);
+	color: var(--pw-ink);
+	font-family: ui-monospace, monospace;
+	font-size: 0.75em;
+}
+
+/* Hero loop: publish, the app comes up, a visitor saves an item. */
+
+.pw-tanstack[data-motion] .ts-term-cmd .ts-cover {
+	animation: ts-cmd-cover var(--ts-loop) linear infinite;
+}
+
+.pw-tanstack[data-motion] .ts-term-done {
+	animation: ts-pop-late var(--ts-loop) var(--pw-ease) infinite;
+}
+
+.pw-tanstack[data-motion] .ts-drop-dot {
+	animation: ts-drop var(--ts-loop) var(--pw-ease) infinite;
+}
+
+.pw-tanstack[data-motion] .ts-url::after {
+	animation: ts-url-line var(--ts-loop) var(--pw-ease) infinite;
+}
+
+.pw-tanstack[data-motion] .ts-app {
+	animation: ts-app-live var(--ts-loop) var(--pw-ease) infinite;
+}
+
+.pw-tanstack[data-motion] .ts-field-empty {
+	animation: ts-caret var(--ts-loop) linear infinite;
+}
+
+.pw-tanstack[data-motion] .ts-field-typed {
+	animation: ts-typed var(--ts-loop) linear infinite;
+}
+
+.pw-tanstack[data-motion] .ts-field-typed .ts-cover {
+	animation: ts-typed-cover var(--ts-loop) linear infinite;
+}
+
+.pw-tanstack[data-motion] .ts-btn {
+	animation: ts-press var(--ts-loop) var(--pw-ease) infinite;
+}
+
+.pw-tanstack[data-motion] .ts-item-new {
+	animation: ts-item-in var(--ts-loop) var(--pw-ease) infinite;
+}
+
+.pw-tanstack[data-motion] .ts-items-rest {
+	animation: ts-items-make-room var(--ts-loop) var(--pw-ease) infinite;
+}
+
+.pw-tanstack[data-motion] .ts-toast {
+	animation: ts-toast var(--ts-loop) var(--pw-ease) infinite;
+}
+
+@keyframes ts-cmd-cover {
+	0%,
+	6% {
+		transform: scaleX(0);
+	}
+	7% {
+		transform: scaleX(1);
+	}
+	11% {
+		transform: scaleX(1);
+		animation-timing-function: steps(20, end);
+	}
+	22%,
+	100% {
+		transform: scaleX(0);
+	}
+}
+
+@keyframes ts-pop-late {
+	0%,
+	6% {
+		opacity: 1;
+		transform: none;
+	}
+	7%,
+	23% {
+		opacity: 0;
+		transform: scale(0.85);
+	}
+	27%,
+	100% {
+		opacity: 1;
+		transform: none;
+	}
+}
+
+@keyframes ts-drop {
+	0%,
+	26% {
+		opacity: 0;
+		transform: translateY(0);
+	}
+	27% {
+		opacity: 1;
+		transform: translateY(0);
+	}
+	33% {
+		opacity: 1;
+		transform: translateY(1.3em);
+	}
+	35%,
+	100% {
+		opacity: 0;
+		transform: translateY(1.3em);
+	}
+}
+
+@keyframes ts-url-line {
+	0%,
+	6% {
+		transform: scaleX(1);
+	}
+	7%,
+	33% {
+		transform: scaleX(0);
+	}
+	41%,
+	100% {
+		transform: scaleX(1);
+	}
+}
+
+@keyframes ts-app-live {
+	0%,
+	6% {
+		opacity: 1;
+	}
+	8%,
+	33% {
+		opacity: 0.6;
+	}
+	40%,
+	100% {
+		opacity: 1;
+	}
+}
+
+@keyframes ts-caret {
+	0%,
+	44% {
+		opacity: 1;
+	}
+	45%,
+	62% {
+		opacity: 0;
+	}
+	63%,
+	100% {
+		opacity: 1;
+	}
+}
+
+@keyframes ts-typed {
+	0%,
+	44% {
+		opacity: 0;
+	}
+	45%,
+	62% {
+		opacity: 1;
+	}
+	63%,
+	100% {
+		opacity: 0;
+	}
+}
+
+@keyframes ts-typed-cover {
+	0%,
+	46% {
+		transform: scaleX(1);
+		animation-timing-function: steps(15, end);
+	}
+	56%,
+	100% {
+		transform: scaleX(0);
+	}
+}
+
+@keyframes ts-press {
+	0%,
+	58% {
+		transform: none;
+	}
+	60% {
+		transform: scale(0.93);
+	}
+	62%,
+	100% {
+		transform: none;
+	}
+}
+
+@keyframes ts-item-in {
+	0%,
+	6% {
+		opacity: 1;
+		transform: none;
+	}
+	8%,
+	62% {
+		opacity: 0;
+		transform: translateY(-0.5em) scale(0.97);
+	}
+	68%,
+	100% {
+		opacity: 1;
+		transform: none;
+	}
+}
+
+/* One row is the item height plus the gap (both in `.ts-items` ems). */
+@keyframes ts-items-make-room {
+	0%,
+	6% {
+		transform: none;
+	}
+	8%,
+	62% {
+		transform: translateY(-2.85em);
+	}
+	68%,
+	100% {
+		transform: none;
+	}
+}
+
+@keyframes ts-toast {
+	0%,
+	6% {
+		opacity: 1;
+		transform: none;
+	}
+	8%,
+	67% {
+		opacity: 0;
+		transform: translateY(0.35em);
+	}
+	72%,
+	100% {
+		opacity: 1;
+		transform: none;
+	}
+}
+
+/* ---------- Repo to running app ---------- */
+
+.feature-detail .ts-section-head {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+	gap: 24px 60px;
+	align-items: end;
+	margin-bottom: 44px;
+}
+
+.feature-detail .story-section .ts-section-head h2 {
+	margin-bottom: 0;
+}
+
+.feature-detail .story-section .ts-section-head p {
+	margin: 0;
+	color: var(--muted);
+}
+
+.pw.ts-flow-scene {
+	font-size: 15px;
+	padding: clamp(18px, 3vw, 34px);
+}
+
+.ts-flow {
+	display: grid;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	gap: 3em;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.ts-node {
+	position: relative;
+	display: flex;
+}
+
+.ts-node-card {
+	position: relative;
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	gap: 0.4em;
+	min-width: 0;
+	padding: 1em 1.1em 1.1em;
+	border: 1px solid var(--pw-line);
+	border-radius: 0.8em;
+	background: var(--pw-surface);
+	box-shadow:
+		0 1px 1px var(--pw-shadow),
+		0 0.3em 0.9em var(--pw-shadow);
+}
+
+.ts-node:last-child .ts-node-card {
+	border-color: var(--pw-accent);
+}
+
+.ts-node-ring {
+	position: absolute;
+	inset: -1px;
+	border: 2px solid var(--pw-accent);
+	border-radius: inherit;
+	box-shadow: 0 0 0 0.3em color-mix(in oklab, var(--pw-accent) 22%, transparent);
+	opacity: 0;
+	pointer-events: none;
+}
+
+.ts-node-kicker {
+	color: var(--pw-ink);
+	font-family: ui-monospace, monospace;
+	font-size: 0.74em;
+	font-weight: 650;
+	letter-spacing: 0.06em;
+}
+
+.ts-node-card strong {
+	font-size: 1.1em;
+	line-height: 1.2;
+}
+
+.ts-node-card code,
+.ts-service code {
+	align-self: flex-start;
+	max-width: 100%;
+	padding: 0.2em 0.5em;
+	border-radius: 0.35em;
+	background: var(--pw-stage);
+	color: var(--pw-ink);
+	font-size: 0.78em;
+	overflow-wrap: anywhere;
+}
+
+.ts-node-body {
+	color: var(--pw-muted);
+	font-size: 0.86em;
+	line-height: 1.45;
+}
+
+.ts-wire {
+	position: absolute;
+	top: 50%;
+	right: 100%;
+	width: 3em;
+	height: 2px;
+	background: var(--pw-line);
+}
+
+.ts-wire::after {
+	content: '';
+	position: absolute;
+	top: -0.3em;
+	right: 0.1em;
+	width: 0.6em;
+	height: 0.6em;
+	border-top: 2px solid var(--pw-line);
+	border-right: 2px solid var(--pw-line);
+	transform: rotate(45deg);
+}
+
+.ts-wire-dot,
+.ts-branch-dot {
+	position: absolute;
+	width: 0.6em;
+	height: 0.6em;
+	border-radius: 50%;
+	background: var(--pw-accent);
+	box-shadow: 0 0 0 0.25em
+		color-mix(in oklab, var(--pw-accent) 25%, transparent);
+	opacity: 0;
+}
+
+.ts-wire-dot {
+	top: -0.3em;
+	left: -0.3em;
+}
+
+/* Down from "Live" (the third column's centre) to the runtime tray. */
+.ts-branch {
+	position: relative;
+	height: 2.4em;
+	margin-left: calc(100% - (100% - 6em) / 6 - 1px);
+}
+
+.ts-branch::before {
+	content: '';
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	left: 0;
+	width: 2px;
+	background: var(--pw-accent);
+}
+
+.ts-branch-dot {
+	top: -0.3em;
+	left: calc(1px - 0.3em);
+}
+
+.ts-runtime {
+	padding: 1em;
+	border: 1px solid color-mix(in oklab, var(--pw-accent) 45%, var(--pw-line));
+	border-radius: 1em;
+	background: color-mix(in oklab, var(--pw-accent) 6%, var(--pw-surface));
+}
+
+.feature-detail .story-section .ts-runtime-label {
+	margin: 0 0 0.8em;
+	color: var(--pw-ink);
+	font-family: ui-monospace, monospace;
+	font-size: 0.74em;
+	font-weight: 650;
+	letter-spacing: 0.06em;
+	line-height: 1.3;
+	text-transform: uppercase;
+}
+
+.ts-services {
+	display: grid;
+	grid-template-columns: repeat(4, minmax(0, 1fr));
+	gap: 0.7em;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.ts-service {
+	position: relative;
+	display: flex;
+	flex-direction: column;
+	gap: 0.35em;
+	min-width: 0;
+	overflow: hidden;
+	padding: 0.85em 0.9em;
+	border: 1px solid var(--pw-line);
+	border-radius: 0.7em;
+	background: var(--pw-surface);
+}
+
+.ts-service > :not(.ts-service-glow) {
+	position: relative;
+}
+
+.ts-service strong {
+	font-size: 0.98em;
+}
+
+.ts-service > span:last-child {
+	color: var(--pw-muted);
+	font-size: 0.82em;
+	line-height: 1.4;
+}
+
+.ts-service-glow {
+	position: absolute;
+	inset: 0;
+	background: linear-gradient(
+		180deg,
+		color-mix(in oklab, var(--pw-accent) 22%, transparent),
+		transparent 75%
+	);
+	opacity: 0;
+}
+
+.pw-tanstack[data-motion] .ts-node-ring {
+	animation: ts-ring var(--ts-flow-loop) var(--pw-ease) infinite;
+	animation-delay: calc(var(--i, 0) * 1.3s);
+}
+
+.pw-tanstack[data-motion] .ts-wire-dot {
+	animation: ts-wire-x var(--ts-flow-loop) var(--pw-ease) infinite;
+	animation-delay: calc(var(--i, 1) * 1.3s - 0.75s);
+}
+
+.pw-tanstack[data-motion] .ts-branch-dot {
+	animation: ts-branch-y var(--ts-flow-loop) var(--pw-ease) infinite;
+	animation-delay: 3.1s;
+}
+
+.pw-tanstack[data-motion] .ts-service-glow {
+	animation: ts-glow var(--ts-flow-loop) var(--pw-ease) infinite;
+	animation-delay: calc(3.75s + var(--i, 0) * 0.35s);
+}
+
+@keyframes ts-ring {
+	0% {
+		opacity: 0;
+	}
+	4%,
+	16% {
+		opacity: 1;
+	}
+	24%,
+	100% {
+		opacity: 0;
+	}
+}
+
+@keyframes ts-wire-x {
+	0% {
+		opacity: 0;
+		transform: translateX(0);
+	}
+	1% {
+		opacity: 1;
+	}
+	8% {
+		opacity: 1;
+		transform: translateX(2.6em);
+	}
+	9%,
+	100% {
+		opacity: 0;
+		transform: translateX(2.6em);
+	}
+}
+
+@keyframes ts-wire-y {
+	0% {
+		opacity: 0;
+		transform: translateY(0);
+	}
+	1% {
+		opacity: 1;
+	}
+	8% {
+		opacity: 1;
+		transform: translateY(1.9em);
+	}
+	9%,
+	100% {
+		opacity: 0;
+		transform: translateY(1.9em);
+	}
+}
+
+@keyframes ts-branch-y {
+	0% {
+		opacity: 0;
+		transform: translateY(0);
+	}
+	1% {
+		opacity: 1;
+	}
+	7% {
+		opacity: 1;
+		transform: translateY(2.4em);
+	}
+	8%,
+	100% {
+		opacity: 0;
+		transform: translateY(2.4em);
+	}
+}
+
+@keyframes ts-glow {
+	0% {
+		opacity: 0;
+	}
+	4%,
+	30% {
+		opacity: 1;
+	}
+	42%,
+	100% {
+		opacity: 0;
+	}
+}
+
+.feature-detail .ts-footnote {
+	margin-top: 22px;
+}
+
+/* ---------- The starter ---------- */
+
+.feature-detail .tanstack .ts-starter {
+	align-items: start;
+}
+
+.feature-detail .ts-includes {
+	display: grid;
+	gap: 10px;
+	margin: 26px 0 0;
+	padding: 0;
+	list-style: none;
+}
+
+.feature-detail .ts-includes li {
+	display: flex;
+	align-items: flex-start;
+	gap: 10px;
+	line-height: 1.5;
+}
+
+.feature-detail .ts-includes .ts-check {
+	margin-top: 0.25em;
+	color: var(--accent);
+}
+
+/* Every snippet is at most 15 short lines, so switching tabs never changes
+   the window's height, on phones either. */
+.feature-detail .tanstack .ts-code .fx-code {
+	min-height: calc(15lh + 40px);
+}
+
+/* ---------- Make it yours ---------- */
+
+.feature-detail .ts-steps {
+	display: grid;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	gap: 20px;
+	margin: 36px 0 0;
+	padding: 0;
+	list-style: none;
+}
+
+.feature-detail .ts-steps li {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	padding: 26px 24px 28px;
+	border: 1px solid var(--border);
+	border-radius: 14px;
+	background: var(--surface);
+}
+
+.feature-detail .ts-step-number {
+	display: grid;
+	place-items: center;
+	width: 44px;
+	height: 44px;
+	margin-bottom: 8px;
+	border-radius: 50%;
+	background: var(--selected);
+	color: var(--accent);
+	font: 700 20px/1 var(--font-display);
+}
+
+.feature-detail .ts-steps strong {
+	font: 650 21px/1.25 var(--font-display);
+}
+
+.feature-detail .ts-steps li > span:last-child {
+	color: var(--muted);
+	line-height: 1.55;
+}
+
+/* ---------- Narrow screens ---------- */
+
+@media (max-width: 1100px) {
+	.ts-services {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+}
+
+@media (max-width: 800px) {
+	.feature-detail .tanstack .ts-hero {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	.feature-detail .ts-lockup {
+		gap: 10px 14px;
+		margin-bottom: 24px;
+	}
+
+	.ts-lockup-kody {
+		font-size: 27px;
+	}
+
+	.ts-lockup-kody svg {
+		width: auto;
+		height: 32px;
+	}
+
+	.ts-lockup-x {
+		font-size: 24px;
+	}
+
+	.ts-lockup-tanstack img {
+		height: 28px;
+	}
+
+	.pw.ts-hero-scene {
+		padding: 16px;
+		font-size: 14px;
+	}
+
+	.feature-detail .ts-section-head {
+		grid-template-columns: minmax(0, 1fr);
+		margin-bottom: 32px;
+	}
+
+	.pw.ts-flow-scene {
+		font-size: 14px;
+	}
+
+	.ts-flow {
+		grid-template-columns: minmax(0, 1fr);
+		gap: 2.2em;
+	}
+
+	.ts-wire {
+		top: auto;
+		right: auto;
+		bottom: 100%;
+		left: 2em;
+		width: 2px;
+		height: 2.2em;
+	}
+
+	.ts-wire::after {
+		top: auto;
+		right: auto;
+		bottom: 0.1em;
+		left: -0.3em;
+		transform: rotate(135deg);
+	}
+
+	.pw-tanstack[data-motion] .ts-wire-dot {
+		animation-name: ts-wire-y;
+	}
+
+	.ts-branch {
+		margin-left: calc(2em - 1px);
+	}
+
+	.feature-detail .ts-steps {
+		grid-template-columns: minmax(0, 1fr);
+		gap: 14px;
+	}
+
+	.feature-detail .ts-steps li {
+		padding: 22px 20px 24px;
+	}
+}
+
+@media (max-width: 460px) {
+	.ts-services {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	.ts-app-nav span:not([data-on]) {
+		display: none;
+	}
+}
+
+/* `.story-section svg` makes illustrations full width; icons stay 1em. */
+.feature-detail .tanstack .story-section svg.ts-check {
+	display: inline-block;
+	max-width: none;
+	margin: 0;
+	width: 1em;
+	height: 1em;
+	overflow: visible;
+}
+
+.feature-detail .tanstack .ts-includes svg.ts-check {
+	margin-top: 0.25em;
+	width: 18px;
+	height: 18px;
+}
+
+/* The shared Button reads --color-primary; keep the CTA in this page's teal. */
+.feature-detail .tanstack {
+	--color-primary: var(--accent);
+	--color-primary-hover: color-mix(in oklab, var(--accent) 86%, var(--text));
+	--color-primary-active: color-mix(in oklab, var(--accent) 78%, var(--text));
+	--color-on-primary: var(--on-accent);
+}
+
+.pw-tanstack .ts-wire {
+	background: color-mix(in oklab, var(--pw-accent) 45%, var(--pw-line));
+}
+
+.pw-tanstack .ts-wire::after {
+	border-color: color-mix(in oklab, var(--pw-accent) 45%, var(--pw-line));
+}

@@ -1,390 +1,517 @@
 /** @jsxImportSource @emotion/react */
-import { keyframes, type CSSObject } from '@emotion/react'
+import type { CSSProperties, ReactNode } from 'react'
 import { buildAuthLink } from '#client/auth-links.ts'
 import { routes } from '#universal/routes.ts'
-import {
-	articleMeasure,
-	pageGutter,
-} from '#universal/styles/style-primitives.ts'
-import {
-	colors,
-	mq,
-	radius,
-	spacing,
-	typography,
-} from '#universal/styles/tokens.ts'
-import { Button } from '../components/button.tsx'
-import { TextLink } from '../components/text-link.tsx'
+import { KodyMark } from '../components/kody-mark.tsx'
+import { usePrimitiveWidgetMotion } from '../components/primitive-widget-motion.ts'
+import { revealRef } from '../components/reveal.ts'
+import { SiteLink } from '../components/site-link.tsx'
+import { publicAsset } from '../public-assets.ts'
+import { FeatureCtaLink } from './features/feature-cta.tsx'
+import { FeatureExample } from './features/feature-example.tsx'
+import { FeatureRelated } from './features/feature-related.tsx'
+
+/**
+ * `/with/tanstack`: the landing page for TanStack's partner link. It sits on
+ * the feature-page system (`feature-pages.css` plus
+ * `public/feature-scenes/tanstack.css`). The scenes are finished stills on
+ * the server; `usePrimitiveWidgetMotion` adds `data-motion` once a scene is on
+ * screen (never under reduced motion), and every loop starts and ends on that
+ * still, so nothing jumps when motion begins. Animations only touch transform
+ * and opacity.
+ *
+ * Starter facts on this page come from the published `@kody/app-starter`
+ * source (`package.json`, `app/server.tsx`, `app/client.tsx`,
+ * `app/router.tsx`, `app/routes/items.tsx`, `app/data/items.ts`).
+ */
 
 const starterHref = routes.communityPackage.href({
 	username: 'kody',
 	kodyId: 'app-starter',
 })
 const signupHref = buildAuthLink(routes.signup.href(), starterHref)
-const hostedUrl = 'https://<package>--<handle>.kody.run/'
-const packageSteps = [
-	{ name: 'Git repository', detail: 'package.json → kody.app.entry' },
-	{ name: 'Edit and check', detail: 'MCP search + execute' },
-	{ name: 'Publish', detail: 'kody package publish' },
-	{ name: 'Hosted app', detail: '<package>--<handle>.kody.run' },
-]
-const runtimeTools = ['Credentials', 'packageStorage()', 'Jobs', 'Webhooks']
-const starterLibraries = ['Router', 'Query', 'Form']
+const signupLabel = 'Sign up and fork the starter'
 
-function SignupButton() {
+/** Official TanStack landscape logo (TanStack/tanstack.com, public/images/brand). */
+const tanstackLogo = {
+	light: '/images/partners/tanstack-landscape-black.svg',
+	dark: '/images/partners/tanstack-landscape-white.svg',
+	width: 283,
+	height: 44,
+} as const
+
+function MotionScene(props: {
+	className: string
+	label?: string
+	children: ReactNode
+}) {
+	const motion = usePrimitiveWidgetMotion()
 	return (
-		<Button href={signupHref} variant="primary" size="lg">
-			Sign up and fork the starter
-		</Button>
+		<div
+			className={`pw pw-tanstack ${props.className}`}
+			role={props.label ? 'img' : undefined}
+			aria-label={props.label}
+			ref={motion}
+		>
+			{props.children}
+		</div>
 	)
 }
 
-function FlowArrow() {
+function Lockup() {
 	return (
-		<svg
-			aria-hidden="true"
-			width="22"
-			height="22"
-			viewBox="0 0 22 22"
-			fill="none"
-			css={arrowCss}
+		<p className="ts-lockup" data-rise style={rise(0)}>
+			<span className="ts-lockup-kody">
+				<KodyMark size={40} />
+				<span>Kody</span>
+			</span>
+			<span className="ts-lockup-x" aria-hidden="true">
+				×
+			</span>
+			<picture className="ts-lockup-tanstack">
+				<source
+					media="(prefers-color-scheme: dark)"
+					srcSet={publicAsset(tanstackLogo.dark)}
+					width={tanstackLogo.width}
+					height={tanstackLogo.height}
+				/>
+				<img
+					src={publicAsset(tanstackLogo.light)}
+					alt="TanStack"
+					width={tanstackLogo.width}
+					height={tanstackLogo.height}
+					decoding="async"
+					fetchPriority="high"
+				/>
+			</picture>
+		</p>
+	)
+}
+
+function Cover() {
+	return <span className="ts-cover" aria-hidden="true"></span>
+}
+
+const heroItems = [
+	{ text: 'Swap in your theme tokens', className: 'ts-item' },
+	{ text: 'Add a route under app/routes', className: 'ts-item' },
+] as const
+
+/** Publish, the app comes up on kody.run, and a signed-in visitor saves an item. */
+function HeroScene() {
+	return (
+		<MotionScene
+			className="ts-hero-scene"
+			label="Illustration: kody package publish finishes, the app starter opens at app-starter--you.kody.run, and an item added with the TanStack Form field is saved to package storage."
 		>
-			<path
-				d="M3 11h15m-5-5 5 5-5 5"
-				stroke="currentColor"
-				strokeWidth="1.5"
-				strokeLinecap="round"
-				strokeLinejoin="round"
-			/>
+			<div className="ts-term">
+				<span className="ts-term-line">
+					<span className="ts-term-prompt">$</span>
+					<span className="ts-term-cmd">
+						kody package publish
+						<Cover />
+					</span>
+				</span>
+				<span className="ts-term-done">
+					<CheckIcon />
+					Published
+				</span>
+			</div>
+			<div className="ts-drop" aria-hidden="true">
+				<span className="ts-drop-dot"></span>
+			</div>
+			<div className="ts-browser">
+				<div className="ts-chrome">
+					<span className="ts-dots"></span>
+					<span className="ts-url">app-starter--you.kody.run/items</span>
+				</div>
+				<div className="ts-app">
+					<div className="ts-app-nav">
+						<strong>App starter</strong>
+						<span>Home</span>
+						<span data-on="">List</span>
+						<span>Account</span>
+					</div>
+					<strong className="ts-app-title">Your list</strong>
+					<span className="ts-app-lede">
+						Saved to your account with package storage.
+					</span>
+					<span className="ts-app-label">New item</span>
+					<div className="ts-app-form">
+						<span className="ts-field">
+							<span className="ts-field-empty"></span>
+							<span className="ts-field-typed">
+								Ship it on Kody
+								<Cover />
+							</span>
+						</span>
+						<span className="ts-btn">Add item</span>
+					</div>
+					<div className="ts-items">
+						<span className="ts-item ts-item-new">
+							Ship it on Kody<small>Delete</small>
+						</span>
+						<span className="ts-items-rest">
+							{heroItems.map((item) => (
+								<span className={item.className} key={item.text}>
+									{item.text}
+									<small>Delete</small>
+								</span>
+							))}
+						</span>
+					</div>
+					<span className="ts-toast">
+						<CheckIcon />
+						packageStorage().set()
+					</span>
+				</div>
+			</div>
+		</MotionScene>
+	)
+}
+
+function CheckIcon() {
+	return (
+		<svg className="ts-check" viewBox="0 0 16 16" aria-hidden="true">
+			<path d="M3 8.5 6.5 12 13 4" />
 		</svg>
 	)
 }
 
-function PackageDiagram() {
+const flowSteps = [
+	{
+		step: '01',
+		name: 'Git repo',
+		code: 'kody.codes/@you/app-starter.git',
+		body: 'Every package is a repo. Your agent edits it over MCP, or you clone it and push.',
+	},
+	{
+		step: '02',
+		name: 'Publish',
+		code: 'kody package publish',
+		body: 'Kody checks the source and bundles the browser entry. No build server to run.',
+	},
+	{
+		step: '03',
+		name: 'Live',
+		code: 'app-starter--you.kody.run',
+		body: 'Your fetch handler serves the app on its own kody.run origin.',
+	},
+] as const
+
+const runtimeServices = [
+	{
+		name: 'Storage',
+		code: 'packageStorage()',
+		body: 'Durable data that stays with the package.',
+	},
+	{
+		name: 'Jobs',
+		code: 'kody.jobs',
+		body: 'Cron schedules declared in package.json.',
+	},
+	{
+		name: 'Credentials',
+		code: 'credential(key)',
+		body: 'Kody fills keys at the network boundary.',
+	},
+	{
+		name: 'Sign-in',
+		code: 'X-Kody-Visitor',
+		body: 'Kody signs visitors in and sets this header on each request.',
+	},
+] as const
+
+function rise(step: number): CSSProperties {
+	return { '--rise': String(step) } as CSSProperties
+}
+
+function sequence(index: number): CSSProperties {
+	return { '--i': String(index) } as CSSProperties
+}
+
+function FlowScene() {
 	return (
-		<figure
-			role="img"
-			aria-label="A Git repo declares a fetch handler in package.json under kody.app.entry. Your agent edits and checks it through MCP search and execute. Publishing builds the hosted app. Kody provides credentials, packageStorage, jobs and webhooks."
-			css={diagramCss}
-		>
-			<div css={diagramLabelCss}>Package app pipeline</div>
-			<div css={packageFlowCss}>
-				{packageSteps.map((step, index) => (
-					<div key={step.name} css={flowGroupCss}>
-						{index > 0 ? <FlowArrow /> : null}
-						<div
-							css={index === packageSteps.length - 1 ? outputCardCss : cardCss}
-						>
-							<span css={diagramLabelCss}>0{index + 1}</span>
+		<MotionScene className="ts-flow-scene">
+			<ol className="ts-flow" aria-label="From Git repo to hosted app">
+				{flowSteps.map((step, index) => (
+					<li className="ts-node" key={step.step} style={sequence(index)}>
+						{index > 0 ? (
+							<span className="ts-wire" aria-hidden="true">
+								<span className="ts-wire-dot"></span>
+							</span>
+						) : null}
+						<span className="ts-node-card">
+							<span className="ts-node-ring" aria-hidden="true"></span>
+							<span className="ts-node-kicker">{step.step}</span>
 							<strong>{step.name}</strong>
-							<code>{step.detail}</code>
-						</div>
-					</div>
-				))}
-			</div>
-			<div css={toolTrayCss}>
-				<span css={diagramLabelCss}>Provided by Kody</span>
-				<div css={tagsCss}>
-					{runtimeTools.map((tool) => (
-						<span key={tool} css={tagCss}>
-							{tool}
+							<code>{step.code}</code>
+							<span className="ts-node-body">{step.body}</span>
 						</span>
-					))}
-				</div>
+					</li>
+				))}
+			</ol>
+			<div className="ts-branch" aria-hidden="true">
+				<span className="ts-branch-dot"></span>
 			</div>
-		</figure>
+			<div className="ts-runtime">
+				<p className="ts-runtime-label">Built into every package app</p>
+				<ul className="ts-services">
+					{runtimeServices.map((service, index) => (
+						<li
+							className="ts-service"
+							key={service.name}
+							style={sequence(index)}
+						>
+							<span className="ts-service-glow" aria-hidden="true"></span>
+							<strong>{service.name}</strong>
+							<code>{service.code}</code>
+							<span>{service.body}</span>
+						</li>
+					))}
+				</ul>
+			</div>
+		</MotionScene>
 	)
 }
 
-function StarterDiagram() {
-	return (
-		<figure
-			role="img"
-			aria-label="The App starter renders on the server in app/server.tsx and hydrates in the browser in app/client.tsx. It uses TanStack Router, Query and Form."
-			css={diagramCss}
-		>
-			<div css={diagramLabelCss}>@kody/app-starter</div>
-			<div css={starterFlowCss}>
-				<div css={cardCss}>
-					<span css={diagramLabelCss}>Server</span>
-					<strong>Render the page</strong>
-					<code>app/server.tsx</code>
-				</div>
-				<FlowArrow />
-				<div css={outputCardCss}>
-					<span css={diagramLabelCss}>Browser</span>
-					<strong>Hydrate the UI</strong>
-					<code>app/client.tsx</code>
-				</div>
-			</div>
-			<div css={toolTrayCss}>
-				<span css={diagramLabelCss}>TanStack libraries</span>
-				<div css={tagsCss}>
-					{starterLibraries.map((library) => (
-						<span key={library} css={tagCss}>
-							{library}
-						</span>
-					))}
-				</div>
-			</div>
-		</figure>
-	)
-}
+/** Trimmed from `@kody/app-starter`; the calls are the starter's own. */
+const starterTabs = [
+	{
+		id: 'router',
+		label: 'Router',
+		summary: 'Showing app/router.tsx: the TanStack Router setup.',
+		code: `// app/router.tsx
+import { createRouter } from
+  '@tanstack/react-router'
+
+const routeTree = rootRoute.addChildren([
+  indexRoute, itemsRoute, accountRoute,
+])
+
+export function createAppRouter(input) {
+  return createRouter({
+    routeTree,
+    history: input.history,
+    context: input.context,
+  })
+}`,
+	},
+	{
+		id: 'query',
+		label: 'Query',
+		summary:
+			'Showing app/routes/items.tsx: TanStack Query loads and saves the list.',
+		code: `// app/routes/items.tsx
+import { useMutation, useSuspenseQuery }
+  from '@tanstack/react-query'
+
+// Route loader: prefetch the list
+loader: ({ context }) => context.queryClient
+  .ensureQueryData(itemsQuery(context.api)),
+
+// In the component
+const { data: items } =
+  useSuspenseQuery(itemsQuery(api))
+const add = useMutation({
+  mutationFn: (text) => api.addItem(text),
+  onSuccess: refresh,
+})`,
+	},
+	{
+		id: 'form',
+		label: 'Form',
+		summary:
+			'Showing app/routes/items.tsx: TanStack Form handles the new item field.',
+		code: `// app/routes/items.tsx
+import { useForm }
+  from '@tanstack/react-form'
+
+const form = useForm({
+  defaultValues: { text: '' },
+  onSubmit: async ({ value, formApi }) => {
+    await add.mutateAsync(value.text.trim())
+    formApi.reset()
+  },
+})
+
+<form.Field name="text">
+  {(field) => <TextField {...} />}
+</form.Field>`,
+	},
+	{
+		id: 'storage',
+		label: 'Storage',
+		summary:
+			'Showing app/data/items.ts: each signed-in person gets a list in package storage.',
+		code: `// app/data/items.ts
+import { packageStorage }
+  from 'kody:runtime'
+
+// One list per signed-in person
+async function addItem(userId, text) {
+  const item = {
+    id: crypto.randomUUID(), text,
+    createdAt: new Date().toISOString(),
+  }
+  const list = await listItems(userId)
+  await packageStorage()
+    .set(keyFor(userId), [item, ...list])
+  return item
+}`,
+	},
+] as const
+
+const starterIncludes = [
+	'Light and dark theme tokens in public/tokens.css',
+	'A mobile-first layout with a skip link',
+	'Accessible button, field, alert and empty-state components',
+	'Pending, error and not-found states on every route',
+	'Sign in with Kody and per-person storage',
+] as const
+
+const makeItYours = [
+	{
+		title: 'Create your Kody account',
+		body: 'Sign up, and Kody brings you back to the starter.',
+	},
+	{
+		title: 'Fork @kody/app-starter',
+		body: 'Your copy is a package in your workspace, with its own repo.',
+	},
+	{
+		title: 'Change it and publish',
+		body: 'Edit app/content/site.ts, public/tokens.css and app/routes, or ask your agent to. Then publish.',
+	},
+] as const
 
 export function WithTanStackPage() {
 	return (
-		<article css={pageCss}>
-			<header css={heroCss}>
-				<p css={eyebrowCss}>Hosted package apps</p>
-				<h1>
-					Kody + <span>TanStack</span>
-				</h1>
-				<p css={introCss}>
-					Fork a TanStack starter and ship it as a web app. Your agent works on
-					the repo; Kody hosts the app and runs its backend.
-				</p>
-				<div css={actionsCss}>
-					<SignupButton />
-					<TextLink href={starterHref}>View the starter</TextLink>
+		<div className="study tanstack">
+			<div className="split ts-hero">
+				<div className="ts-hero-copy">
+					<Lockup />
+					<h1 data-rise style={rise(0.6)}>
+						Start with TanStack.
+						<br />
+						<em>Ship it on Kody.</em>
+					</h1>
+					<p className="lead" data-rise style={rise(1.2)}>
+						Kody’s app starter is a TanStack Router, Query and Form app with
+						sign-in and storage already wired up. Fork it, change it with your
+						agent, and publish. Kody hosts it on kody.run.
+					</p>
+					<div className="controls" data-rise style={rise(1.8)}>
+						<FeatureCtaLink href={signupHref}>{signupLabel}</FeatureCtaLink>
+						<SiteLink href={starterHref}>View the starter</SiteLink>
+					</div>
 				</div>
-			</header>
+				<div>
+					<span className="example">
+						Illustration of the starter after you publish
+					</span>
+					<HeroScene />
+				</div>
+			</div>
 
-			<section aria-labelledby="package-app-heading" css={sectionCss}>
-				<div css={sectionHeadingCss}>
-					<p css={eyebrowCss}>01 / The platform</p>
-					<h2 id="package-app-heading">From Git repo to hosted app</h2>
+			<section
+				className="story-section ts-flow-section"
+				aria-labelledby="ts-flow-heading"
+			>
+				<div className="ts-section-head" ref={revealRef()}>
+					<h2 id="ts-flow-heading">
+						A repo goes in.
+						<br />
+						<em>An app comes out.</em>
+					</h2>
 					<p>
-						A package app is a Git repo with a fetch handler declared in{' '}
-						<code>package.json</code>. Your agent can edit and check it through
-						MCP. Publish to give it a URL.
+						A Kody package app is a Git repo whose <code>package.json</code>{' '}
+						points <code>kody.app.entry</code> at a fetch handler. Publish it
+						and Kody serves it, with the backend pieces an app needs already
+						there.
 					</p>
 				</div>
-				<PackageDiagram />
-				<p css={captionCss}>
-					Apps generally live at <code>{hostedUrl}</code>, where{' '}
-					<code>handle</code> is your username or team org slug.
+				<FlowScene />
+				<p className="ts-footnote">
+					<SiteLink href="/docs/package-apps">How package apps work ↗</SiteLink>
 				</p>
 			</section>
 
-			<section aria-labelledby="tanstack-starter-heading" css={sectionCss}>
-				<div css={sectionHeadingCss}>
-					<p css={eyebrowCss}>02 / The template</p>
-					<h2 id="tanstack-starter-heading">Start with TanStack</h2>
+			<section
+				className="story-section story-split ts-starter"
+				aria-labelledby="ts-starter-heading"
+			>
+				<div ref={revealRef()}>
+					<h2 id="ts-starter-heading">
+						Plain TanStack.
+						<br />
+						<em>No build step.</em>
+					</h2>
 					<p>
-						The starter uses TanStack Router, Query and Form with server
-						rendering and browser hydration. Kody bundles the source when you
-						publish. No separate build step.
+						The starter uses TanStack Router, Query and Form. Each request is
+						rendered on the server in <code>app/server.tsx</code> and hydrated
+						in the browser by <code>app/client.tsx</code>. There is no bundler
+						config: Kody bundles the source when you publish.
 					</p>
+					<ul className="ts-includes">
+						{starterIncludes.map((item) => (
+							<li key={item}>
+								<CheckIcon />
+								{item}
+							</li>
+						))}
+					</ul>
 				</div>
-				<StarterDiagram />
+				<div className="ts-code" ref={revealRef(120)}>
+					<FeatureExample
+						title="@kody/app-starter"
+						state="Source"
+						tabsLabel="Starter source files"
+						tabs={starterTabs}
+					/>
+				</div>
 			</section>
 
-			<section aria-labelledby="tanstack-start-heading" css={startCss}>
-				<div css={sectionHeadingCss}>
-					<p css={eyebrowCss}>03 / Your turn</p>
-					<h2 id="tanstack-start-heading">Fork it and make it yours</h2>
-					<ol>
-						<li>Create your Kody account.</li>
-						<li>Open the starter and fork it into your workspace.</li>
-						<li>
-							Edit the routes or ask your connected agent to “make an app” via
-							MCP.
+			<section
+				className="story-section ts-steps-section"
+				aria-labelledby="ts-steps-heading"
+			>
+				<h2 id="ts-steps-heading" ref={revealRef()}>
+					Make it yours.
+				</h2>
+				<ol className="ts-steps">
+					{makeItYours.map((step, index) => (
+						<li key={step.title} ref={revealRef(index * 110, 'reveal-card')}>
+							<span className="ts-step-number" aria-hidden="true">
+								{index + 1}
+							</span>
+							<strong>{step.title}</strong>
+							<span>{step.body}</span>
 						</li>
-					</ol>
-				</div>
-				<div css={actionsCss}>
-					<SignupButton />
-				</div>
+					))}
+				</ol>
 			</section>
 
-			<p css={captionCss}>
-				Kody is a TanStack Bronze partner.{' '}
-				<TextLink
-					href="https://tanstack.com/blog/kody-partnership"
-					tone="prose"
-				>
-					Read the partnership announcement
-				</TextLink>
-				.
-			</p>
-		</article>
+			<FeatureRelated
+				links={[
+					{ href: '/features/apps', label: 'Package apps' },
+					{ href: '/features/packages', label: 'Reusable packages' },
+					{ href: '/docs/making-great-apps', label: 'Making a great app' },
+				]}
+			/>
+			<div className="feature-start">
+				<div>
+					<h2>Fork the TanStack starter.</h2>
+					<p>
+						Kody is a TanStack Bronze partner, supporting the maintenance of the
+						open-source libraries this starter is built on.{' '}
+						<SiteLink href="https://tanstack.com/blog/kody-partnership">
+							Read the announcement ↗
+						</SiteLink>
+					</p>
+				</div>
+				<FeatureCtaLink href={signupHref}>{signupLabel}</FeatureCtaLink>
+			</div>
+		</div>
 	)
-}
-
-const pageCss: CSSObject = {
-	width: `min(68rem, 100% - 2 * ${pageGutter})`,
-	marginInline: 'auto',
-	paddingBlock: `clamp(${spacing['2xl']}, 7vw, 2 * ${spacing['2xl']}) ${spacing['2xl']}`,
-	display: 'grid',
-	gap: `clamp(${spacing.xl}, 6vw, ${spacing['2xl']} + ${spacing.xl})`,
-	'& code': {
-		fontFamily: typography.fontFamilyMono,
-		overflowWrap: 'anywhere',
-	},
-}
-const heroCss: CSSObject = {
-	display: 'grid',
-	justifyItems: 'center',
-	textAlign: 'center',
-	gap: spacing.md,
-	'& h1': {
-		margin: 0,
-		fontSize: 'clamp(3rem, 8vw, 6rem)',
-		lineHeight: 1,
-		letterSpacing: '-0.055em',
-		'& span': { color: colors.primaryText },
-	},
-}
-const diagramLabelCss: CSSObject = {
-	fontFamily: typography.fontFamilyMono,
-	fontSize: typography.fontSize.xs,
-	fontWeight: typography.fontWeight.semibold,
-	letterSpacing: '0.06em',
-	textTransform: 'uppercase',
-	color: colors.textMuted,
-}
-const eyebrowCss: CSSObject = {
-	...diagramLabelCss,
-	color: colors.primaryText,
-	margin: 0,
-}
-const introCss: CSSObject = {
-	margin: 0,
-	maxWidth: '36rem',
-	fontSize: 'clamp(1.1rem, 2.4vw, 1.375rem)',
-	lineHeight: 1.55,
-	color: colors.textMuted,
-}
-const actionsCss: CSSObject = {
-	display: 'flex',
-	alignItems: 'center',
-	justifyContent: 'center',
-	flexWrap: 'wrap',
-	gap: `${spacing.md} ${spacing.lg}`,
-	marginTop: spacing.sm,
-}
-const sectionCss: CSSObject = {
-	display: 'grid',
-	gap: spacing.md,
-}
-const sectionHeadingCss: CSSObject = {
-	display: 'grid',
-	gap: spacing.sm,
-	maxWidth: articleMeasure,
-	'& h2': {
-		margin: 0,
-		fontSize: 'clamp(1.75rem, 4.3vw, 2.75rem)',
-		lineHeight: 1.1,
-		letterSpacing: '-0.035em',
-	},
-	'& p:not(:first-of-type), & ol': {
-		margin: 0,
-		color: colors.textMuted,
-	},
-	'& ol': { paddingInlineStart: spacing.lg },
-}
-const diagramCss: CSSObject = {
-	display: 'grid',
-	gap: spacing.md,
-	minWidth: 0,
-	margin: 0,
-	padding: `clamp(${spacing.md}, 2.8vw, ${spacing.lg})`,
-	border: `1px solid ${colors.border}`,
-	borderRadius: radius.card,
-	backgroundColor: colors.surface,
-	backgroundImage: `radial-gradient(${colors.border} 0.6px, transparent 0.6px)`,
-	backgroundSize: '1rem 1rem',
-}
-const packageFlowCss: CSSObject = {
-	display: 'grid',
-	gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
-	[mq.mobile]: {
-		gridTemplateColumns: 'minmax(0, 1fr)',
-	},
-}
-const flowGroupCss: CSSObject = {
-	display: 'grid',
-	gridTemplateColumns: 'minmax(0, 1fr)',
-	'&:not(:first-of-type)': {
-		gridTemplateColumns: '2rem minmax(0, 1fr)',
-		[mq.mobile]: {
-			gridTemplateColumns: 'minmax(0, 1fr)',
-			gridTemplateRows: '1.75rem auto',
-		},
-	},
-}
-const starterFlowCss: CSSObject = {
-	display: 'grid',
-	gridTemplateColumns: 'minmax(0, 1fr) 3rem minmax(0, 1fr)',
-	[mq.mobile]: {
-		gridTemplateColumns: 'minmax(0, 1fr)',
-		gridTemplateRows: 'auto 1.75rem auto',
-	},
-}
-const cardCss: CSSObject = {
-	display: 'grid',
-	alignContent: 'center',
-	gap: spacing.xs,
-	minWidth: 0,
-	minHeight: '6.25rem',
-	padding: spacing.md,
-	border: `1px solid ${colors.border}`,
-	borderRadius: radius.md,
-	backgroundColor: colors.background,
-	'& strong': { fontSize: typography.fontSize.base, lineHeight: 1.2 },
-	'& code': { fontSize: typography.fontSize.xs, color: colors.textMuted },
-	[mq.mobile]: { minHeight: '5rem' },
-}
-const outputCardCss: CSSObject = {
-	...cardCss,
-	borderColor: colors.primaryText,
-	backgroundColor: `color-mix(in srgb, ${colors.background} 92%, ${colors.primary})`,
-}
-const arrowPulse = keyframes({
-	'0%, 100%': { opacity: 1 },
-	'50%': { opacity: 0.45 },
-})
-const arrowCss: CSSObject = {
-	placeSelf: 'center',
-	color: colors.primaryText,
-	[mq.mobile]: { transform: 'rotate(90deg)' },
-	'@media (prefers-reduced-motion: no-preference)': {
-		animation: `${arrowPulse} 1s ease-in-out 2`,
-	},
-}
-const toolTrayCss: CSSObject = {
-	display: 'flex',
-	alignItems: 'center',
-	flexWrap: 'wrap',
-	gap: `${spacing.sm} ${spacing.md}`,
-	borderTop: `1px solid ${colors.border}`,
-	paddingTop: spacing.md,
-}
-const tagsCss: CSSObject = {
-	display: 'flex',
-	flexWrap: 'wrap',
-	gap: spacing.xs,
-}
-const tagCss: CSSObject = {
-	border: `1px solid ${colors.border}`,
-	borderRadius: radius.full,
-	backgroundColor: colors.background,
-	padding: `${spacing.xs} ${spacing.sm}`,
-	fontSize: typography.fontSize.sm,
-}
-const captionCss: CSSObject = {
-	margin: 0,
-	color: colors.textMuted,
-	fontSize: typography.fontSize.sm,
-}
-const startCss: CSSObject = {
-	display: 'flex',
-	flexWrap: 'wrap',
-	alignItems: 'center',
-	justifyContent: 'space-between',
-	gap: `${spacing.md} ${spacing.lg}`,
-	padding: `clamp(${spacing.md}, 3vw, ${spacing.xl})`,
-	border: `1px solid ${colors.border}`,
-	borderRadius: radius.card,
-	backgroundColor: colors.surface,
 }

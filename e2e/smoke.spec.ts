@@ -8,9 +8,15 @@ test('TanStack partner page renders and links to signup with the starter destina
 	const response = await page.goto('/with/tanstack')
 	expect(response?.status()).toBe(200)
 	await expect(
-		page.getByRole('heading', { level: 1, name: 'Kody + TanStack' }),
+		page.getByRole('heading', { level: 1, name: /Start with TanStack/ }),
 	).toBeVisible()
 	await expect(page).toHaveTitle('Kody + TanStack')
+	await expect(
+		page.getByRole('img', { name: 'TanStack', exact: true }),
+	).toBeVisible()
+	await expect(
+		page.locator('link[rel="stylesheet"][href*="feature-scenes/tanstack.css"]'),
+	).toHaveCount(1)
 	await expect(page.locator('meta[name="description"]')).toHaveAttribute(
 		'content',
 		/TanStack Router, Query and Form/,
