@@ -54,3 +54,21 @@ test.each([
 		'metadata exceeds its read budget',
 	)
 })
+
+test('validates deeply nested JSON modules without collecting their contents', async () => {
+	const open = '{"nested":['.repeat(128)
+	const close = ']}'.repeat(128)
+	const payload = `{"modules":{"data.json":{"json":${open}null${close}}},"dependencies":[]}`
+	expect(await read(payload, 7)).toEqual({ modules: {}, dependencies: [] })
+	await expect(read(payload.replace('null]', 'null}'), 7)).rejects.toThrow(
+		'Invalid retained bundle JSON',
+	)
+})
+
+test('bounds the nesting stack of skipped module data', async () => {
+	const depth = 17 * 1024
+	const payload = `{"modules":{"data.json":{"json":${'['.repeat(depth)}null${']'.repeat(depth)}}},"dependencies":[]}`
+	await expect(read(payload, 1024)).rejects.toThrow(
+		'exceeds its nesting budget',
+	)
+})

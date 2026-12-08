@@ -13,6 +13,7 @@ const identityFields = new Set([
 const identityLimit = 4 * 1024
 const dependenciesLimit = 128 * 1024
 const maxDepth = 64
+const maxSkippedDepth = 16 * 1024
 
 export async function readRetainedBundleMetadata(
 	kv: KVNamespace,
@@ -136,26 +137,50 @@ async function projectMetadata(
 			invalid()
 	}
 
-	async function value(depth: number): Promise<void> {
-		if (depth > maxDepth) invalid()
-		const first = await spaced()
-		if (first === '"') return await string()
-		if (first !== '{' && first !== '[') return await scalar()
-		consume(1)
-		const close = first === '{' ? '}' : ']'
-		if ((await spaced()) !== close) {
-			for (;;) {
-				if (first === '{') {
+	async function value(): Promise<void> {
+		const stack: Array<'}' | ']'> = []
+		for (;;) {
+			if (capture && stack.length >= maxDepth) invalid()
+			const first = await spaced()
+			if (first === '{' || first === '[') {
+				consume(1)
+				const close = first === '{' ? '}' : ']'
+				if ((await spaced()) !== close) {
+					if (stack.length >= maxSkippedDepth) {
+						throw new Error('Retained bundle JSON exceeds its nesting budget.')
+					}
+					stack.push(close)
+					if (close === '}') {
+						await string()
+						expectChar(await spaced(), ':')
+					}
+					continue
+				}
+				consume(1)
+			} else if (first === '"') {
+				await string()
+			} else {
+				await scalar()
+			}
+
+			while (stack.length > 0) {
+				const close = stack.at(-1)!
+				const next = await spaced()
+				if (next === close) {
+					consume(1)
+					stack.pop()
+					continue
+				}
+				expectChar(next, ',')
+				await spaced()
+				if (close === '}') {
 					await string()
 					expectChar(await spaced(), ':')
 				}
-				await value(depth + 1)
-				if ((await spaced()) === close) break
-				expectChar(buffer[offset], ',')
-				await spaced()
+				break
 			}
+			if (stack.length === 0) return
 		}
-		consume(1)
 	}
 
 	async function readCaptured(
@@ -184,15 +209,15 @@ async function projectMetadata(
 				if (Object.hasOwn(output, name)) invalid()
 				if (name === 'modules') {
 					output[name] = first === '{' ? {} : null
-					await value(1)
+					await value()
 				} else {
 					output[name] = await readCaptured(
 						name === 'dependencies' ? dependenciesLimit : identityLimit,
-						() => value(1),
+						value,
 					)
 				}
 			} else {
-				await value(1)
+				await value()
 			}
 			if ((await spaced()) === '}') break
 			expectChar(buffer[offset], ',')
