@@ -34,6 +34,15 @@ test('filterSentryEvent redacts Kody credentials from event messages', () => {
 	)
 })
 
+test('a generic Worker memory limit outside a throwaway RPC stays visible to Sentry', () => {
+	const message = 'Worker has exceeded memory limit.'
+	const event: ErrorEvent = { type: undefined, message }
+
+	expect(
+		filterSentryEvent(event, { originalException: new Error(message) }),
+	).toBe(event)
+})
+
 test('test-env config with a DSN present still yields no Sentry options', () => {
 	// Local packages/worker/.env may inject a real DSN into wrangler env=test;
 	// automated runs must never initialize ingest (KODY-AG / KODY-AF).

@@ -1,7 +1,10 @@
 import type { CloudflareOptions } from '@sentry/cloudflare'
 import type { ErrorEvent, EventHint } from '@sentry/core'
 import { redactKodyCredentials } from '@kody-internal/shared/api-token-format.ts'
-import { getErrorCauseChain } from '@kody-internal/shared/error-message.ts'
+import {
+	errorCauseChainIncludes,
+	getErrorCauseChain,
+} from '@kody-internal/shared/error-message.ts'
 import { isRetryableD1LockSentryEvent } from './d1-retry.ts'
 import { isCloudflareKvTransientHttpErrorMessage } from './cloudflare-kv-platform-error.ts'
 import { isCloudflareOpaqueInternalErrorMessage } from './cloudflare-opaque-internal-error.ts'
@@ -655,6 +658,18 @@ export function isDurableObjectIsolateResourceLimitResetMessage(
 		normalized === durableObjectIsolateMemoryResetMessage ||
 		normalized === durableObjectIsolateCpuResetMessage ||
 		normalized === durableObjectSqliteOutOfMemoryMessage
+	)
+}
+
+/** Use at throwaway isolate RPC boundaries, not to filter host-side errors. */
+export function isThrowawayIsolateResourceLimitError(error: unknown) {
+	return errorCauseChainIncludes(
+		error,
+		(message) =>
+			isDurableObjectIsolateResourceLimitResetMessage(message) ||
+			/^(?:Error:\s*)?Worker has exceeded memory limit\.?$/.test(
+				message.trim(),
+			),
 	)
 }
 
