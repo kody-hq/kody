@@ -321,10 +321,12 @@ a commit subject or squash body, paired with a change to that client's shipped
 code. Scope lists such as `feat(cli,dev-runtime): ...` work too. Fixes ride
 along with the next release. To ship an urgent client fix sooner, add a
 `Client-Release: cli` or `Client-Release: dev-runtime` commit trailer (comma
-lists work here too). Backend, generated-route, CI, docs, and test changes do
-not trigger a client release on their own. The package version in git stays
-`0.0.0-semantically-released`. Tags are `cli-vX.Y.Z` created by the CLI publish
-workflow ([`tools/publish-cli.ts`](../../tools/publish-cli.ts) /
+lists work here too). A trailer does not require a change in the client's
+package, but unchanged package contents still skip release. Backend,
+generated-route, CI, docs, and test changes do not trigger a client release on
+their own. The package version in git stays `0.0.0-semantically-released`. Tags
+are `cli-vX.Y.Z` created by the CLI publish workflow
+([`tools/publish-cli.ts`](../../tools/publish-cli.ts) /
 [`tools/cli-release-plan.ts`](../../tools/cli-release-plan.ts)).
 
 The two packages version independently. When the CLI releases, the workflow also

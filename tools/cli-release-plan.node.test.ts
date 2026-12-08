@@ -5,8 +5,8 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import {
 	clientReleaseIntents,
+	featureReleaseIntent,
 	isClientShipPath,
-	releaseIntent,
 } from './client-release-intent.ts'
 import {
 	cliBaselineVersion,
@@ -363,22 +363,25 @@ test('does not skip a collision from a commit that is not an ancestor', () => {
 
 test('scoped features in the subject or squash body choose the bump', () => {
 	expect(
-		releaseIntent('cli', { subject: 'feat(cli): add a flag', body: '' }),
+		featureReleaseIntent('cli', { subject: 'feat(cli): add a flag', body: '' }),
 	).toBe('minor')
 	expect(
-		releaseIntent('cli', {
+		featureReleaseIntent('cli', {
 			subject: 'feat: add login',
 			body: '* feat(cli, dev-runtime)!: add login',
 		}),
 	).toBe('major')
 	expect(
-		releaseIntent('dev-runtime', {
+		featureReleaseIntent('dev-runtime', {
 			subject: 'Add login',
 			body: 'feat(cli, dev-runtime): add login',
 		}),
 	).toBe('minor')
 	expect(
-		releaseIntent('desktop', { subject: 'feat(cli): add login', body: '' }),
+		featureReleaseIntent('desktop', {
+			subject: 'feat(cli): add login',
+			body: '',
+		}),
 	).toBeUndefined()
 })
 
@@ -393,10 +396,16 @@ test.each([
 	'feat(worker): extend bundler',
 	'Prefer local CLI execute over hosted MCP',
 ])('%s does not request a CLI release', (subject) => {
-	expect(releaseIntent('cli', { subject, body: '' })).toBeUndefined()
+	expect(featureReleaseIntent('cli', { subject, body: '' })).toBeUndefined()
 })
 
-test('a commit trailer opts a fix in only when the same commit touches its client', () => {
+function withReleaseRepo(
+	run: (fixture: {
+		cwd: string
+		git: (...args: Array<string>) => string
+		commit: (file: string, subject: string, body: string) => string
+	}) => void,
+) {
 	const cwd = mkdtempSync(join(tmpdir(), 'client-release-intent-'))
 	const git = (...args: Array<string>) =>
 		execFileSync('git', args, { cwd, encoding: 'utf8' }).trim()
@@ -420,6 +429,14 @@ test('a commit trailer opts a fix in only when the same commit touches its clien
 	}
 	try {
 		git('init', '-q')
+		run({ cwd, git, commit })
+	} finally {
+		rmSync(cwd, { recursive: true, force: true })
+	}
+}
+
+test('scoped features require client ship paths and only actual trailers opt in a fix', () => {
+	withReleaseRepo(({ cwd, commit }) => {
 		const base = commit('README.md', 'Initial commit', '')
 		const backend = commit(
 			'packages/worker/src/backend.ts',
@@ -436,7 +453,7 @@ test('a commit trailer opts a fix in only when the same commit touches its clien
 			'fix(cli): retry login',
 			'Client-Release: cli\n\nThis text is after the trailer example.',
 		)
-		commit(
+		const wrongScope = commit(
 			'packages/desktop/main.cjs',
 			'feat(cli): wrong scope',
 			'Client-Release: dev-runtime',
@@ -465,14 +482,46 @@ test('a commit trailer opts a fix in only when the same commit touches its clien
 		expect(
 			planNpmRelease({ currentVersion: cliBaselineVersion, intents }),
 		).toEqual({ version: '1.27.0' })
-		expect(clientReleaseIntents('desktop', base, feature, cwd)).toEqual([])
+		expect(clientReleaseIntents('desktop', fix, feature, cwd)).toEqual([])
 		expect(clientReleaseIntents('desktop', base, 'HEAD', cwd)).toEqual([
 			{ sha: desktop, bump: 'minor' },
+			{ sha: fix, bump: 'patch' },
 		])
-		expect(clientReleaseIntents('dev-runtime', base, 'HEAD', cwd)).toEqual([])
-	} finally {
-		rmSync(cwd, { recursive: true, force: true })
-	}
+		expect(clientReleaseIntents('dev-runtime', base, 'HEAD', cwd)).toEqual([
+			{ sha: wrongScope, bump: 'patch' },
+			{ sha: backend, bump: 'patch' },
+		])
+	})
+})
+
+test('the same shared-only fix selects a CLI release only with a trailer', () => {
+	withReleaseRepo(({ cwd, git, commit }) => {
+		const base = commit('README.md', 'Initial commit', '')
+		const subject = 'fix: retry local module startup'
+		const fix = commit(
+			'packages/shared/src/execute-module.ts',
+			subject,
+			'Client-Release: cli',
+		)
+		const withoutTrailer = git(
+			'-c',
+			'user.name=Test',
+			'-c',
+			'user.email=test@example.com',
+			'commit-tree',
+			`${fix}^{tree}`,
+			'-p',
+			base,
+			'-m',
+			subject,
+		)
+		expect(clientReleaseIntents('cli', base, withoutTrailer, cwd)).toEqual([])
+		const intents = clientReleaseIntents('cli', base, fix, cwd)
+		expect(intents).toEqual([{ sha: fix, bump: 'patch' }])
+		expect(
+			planNpmRelease({ currentVersion: cliBaselineVersion, intents }),
+		).toEqual({ version: '1.26.4' })
+	})
 })
 
 test('an actual CLI release pulls dev-runtime through its own planner', async () => {

@@ -4,43 +4,6 @@ on:
   push:
     branches:
       - main
-    paths:
-      - 'packages/cli/**'
-      - '!packages/cli/README.md'
-      - '!packages/cli/test/**'
-      - 'packages/dev-runtime/**'
-      - 'packages/worker/**'
-      - 'packages/shared/**'
-      - 'packages/platform-worker/**'
-      - 'packages/runtime-worker/**'
-      - 'packages/jobs-worker/**'
-      - 'packages/highlight-worker/**'
-      - 'packages/mock-servers/cloudflare/**'
-      - 'package.json'
-      - 'package-lock.json'
-      - 'patches/**'
-      - 'tsconfig*.json'
-      - 'vite.config.ts'
-      - 'tools/ci/**'
-      - 'tools/vite-*.ts'
-      - 'tools/local-*-dev-config.ts'
-      - 'tools/local-d1-persist.ts'
-      - 'tools/local-dev-migrations.ts'
-      - 'tools/mock-artifacts-git-server.ts'
-      - 'tools/preview-seed-flag-allowlist.ts'
-      - 'tools/seed-sql.ts'
-      - 'tools/write-generated-config.ts'
-      - 'tools/build-worker-bundler-modules.ts'
-      - 'tools/build-guide-catalog-modules.ts'
-      - 'tools/build-publish-builder.mjs'
-      - 'tools/node-runtime.ts'
-      - 'docs/guides/**'
-      - 'tools/cli-release-plan.ts'
-      - 'tools/client-release-intent.ts'
-      - 'tools/publish-cli.ts'
-      - 'tools/npm-release-readiness.ts'
-      - 'tools/npm-release-content.ts'
-      - '.github/workflows/publish-cli.yml'
 
 permissions:
   contents: write

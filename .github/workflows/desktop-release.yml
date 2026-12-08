@@ -3,13 +3,6 @@ name: Desktop release
 on:
   push:
     branches: [main]
-    # Bundled CLI and shared changes ride along with the next desktop release.
-    paths:
-      - 'packages/desktop/**'
-      - '!packages/desktop/**/*.md'
-      - '!packages/desktop/test/**'
-      - 'tools/client-release-intent.ts'
-      - '.github/workflows/desktop-release.yml'
   workflow_dispatch:
     inputs:
       force:

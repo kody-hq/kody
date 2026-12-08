@@ -9,18 +9,16 @@ function scopesInclude(scopes: string, client: ReleaseClient) {
 	return scopes.split(',').some((scope) => scope.trim() === client)
 }
 
-export function releaseIntent(
+export function featureReleaseIntent(
 	client: ReleaseClient,
 	{
 		subject,
 		body,
-		trailers = [],
 	}: {
 		subject: string
 		body: string
-		trailers?: Array<string>
 	},
-): ReleaseBump | undefined {
+): Exclude<ReleaseBump, 'patch'> | undefined {
 	let feature = false
 	for (const line of [subject, ...body.split('\n')]) {
 		const match = /^(?:[-*]\s+)?feat\(([^)]+)\)(!)?:\s+\S/.exec(line.trim())
@@ -29,7 +27,6 @@ export function releaseIntent(
 		feature = true
 	}
 	if (feature) return 'minor'
-	if (trailers.some((value) => scopesInclude(value, client))) return 'patch'
 }
 
 export function isClientShipPath(client: ReleaseClient, path: string) {
@@ -81,29 +78,28 @@ export function clientReleaseIntents(
 	return commits
 		.trim()
 		.split('\x1e')
-		.flatMap((line) => {
+		.flatMap<{ sha: string; bump: ReleaseBump }>((line) => {
 			const [sha, subject, body, trailers = ''] = line.trim().split('\x1f')
 			if (!sha || subject === undefined || body === undefined) return []
-			const bump = releaseIntent(client, {
-				subject,
-				body,
-				trailers: trailers.split('\x1d'),
-			})
-			if (!bump) return []
-			const paths = git([
-				'diff-tree',
-				'--no-commit-id',
-				'--name-only',
-				'-z',
-				'-r',
-				'--root',
-				'--diff-merges=first-parent',
-				sha,
-				'--',
-			]).split('\0')
-			return paths.some((path) => isClientShipPath(client, path))
-				? [{ sha, bump }]
-				: []
+			const feature = featureReleaseIntent(client, { subject, body })
+			if (feature) {
+				const paths = git([
+					'diff-tree',
+					'--no-commit-id',
+					'--name-only',
+					'-z',
+					'-r',
+					'--root',
+					'--diff-merges=first-parent',
+					sha,
+					'--',
+				]).split('\0')
+				if (paths.some((path) => isClientShipPath(client, path)))
+					return [{ sha, bump: feature }]
+			}
+			if (trailers.split('\x1d').some((value) => scopesInclude(value, client)))
+				return [{ sha, bump: 'patch' }]
+			return []
 		})
 }
 
