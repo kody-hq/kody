@@ -387,11 +387,22 @@ test('profiles a seven-package dry run without exceeding two concurrent build ch
 			}),
 		)
 		verifyCredentialRead = true
-		const credentialKey = buildPublishedCredentialNeedsKvKey({
+		const credentialKey = buildPublishedSourceSnapshotKvKey({
 			sourceId: 'src-cell-0',
 			publishedCommit: 'commit-1',
 		})
-		await kv.put(credentialKey, '[]')
+		await writePublishedSourceSnapshot({
+			env,
+			source: (await getEntitySourceById(db, 'src-cell-0'))!,
+			files: {
+				'package.json': JSON.stringify({
+					name: '@bradhave/cell-0',
+					exports: { '.': './index.ts' },
+					kody: { description: 'Fixture' },
+				}),
+				'index.ts': 'export default 1',
+			},
+		})
 		let transientRead = true
 		const credentialRead = vi
 			.spyOn(kv, 'get')
@@ -431,7 +442,7 @@ test('profiles a seven-package dry run without exceeding two concurrent build ch
 					results: targets.map((target) => ({
 						ok: false,
 						target,
-						message: 'Missing npm install',
+						message: 'Missing npm install; api_key=example-value-not-a-secret',
 						unverifiedCredentialPackages: ['@target/wrapper'],
 					})),
 				}
@@ -443,7 +454,7 @@ test('profiles a seven-package dry run without exceeding two concurrent build ch
 				checkpoint: async (_name, work) => await work(),
 			}),
 		).rejects.toThrow(
-			'the credential needs for @target/wrapper could not be verified after attempting to rebuild from source. Republish the listed packages and run a fresh dry run. No fingerprint was issued.',
+			/artifact build failed: .*Missing npm install; api_key=\[redacted\].*Staging attempted a credential source fallback for @target\/wrapper\..*No fingerprint was issued\./s,
 		)
 		await expect(
 			runPackageTransfer({

@@ -1,5 +1,6 @@
 import { beforeEach, expect, test, vi } from 'vitest'
 import type { AuthoredPackageJson } from '#worker/package-registry/types.ts'
+import type { StagedCredentialImport } from '#worker/package-runtime/module-graph-workspace.ts'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 
 const mocks = vi.hoisted(() => ({
@@ -19,7 +20,27 @@ const mocks = vi.hoisted(() => ({
 	manifests: new Map<string, unknown>(),
 	snapshots: new Map<string, Record<string, string>>(),
 	supplierFlag: vi.fn(async () => false),
+	reachability: vi.fn(),
 }))
+
+vi.mock(
+	'#worker/package-runtime/module-graph-workspace.ts',
+	async (importOriginal) => {
+		const actual =
+			await importOriginal<
+				typeof import('#worker/package-runtime/module-graph-workspace.ts')
+			>()
+		return {
+			...actual,
+			collectReachableSourceFilePaths: (
+				...args: Parameters<typeof actual.collectReachableSourceFilePaths>
+			) => {
+				mocks.reachability(...args)
+				return actual.collectReachableSourceFilePaths(...args)
+			},
+		}
+	},
+)
 
 vi.mock('./credential-suppliers-flag.ts', () => ({
 	isPackageCredentialSuppliersEnabled: mocks.supplierFlag,
@@ -150,7 +171,12 @@ function addPackage(input: {
 	}
 }
 
+function snapshotFiles(value: AuthoredPackageJson, entry = 'export default 1') {
+	return { 'package.json': JSON.stringify(value), 'index.ts': entry }
+}
+
 beforeEach(() => {
+	mocks.reachability.mockClear()
 	mocks.kv.clear()
 	mocks.packages.clear()
 	mocks.redirects.clear()
@@ -669,14 +695,32 @@ test('staged credential needs use verified pins and still resolve uncovered impo
 		sourceId: 'src-dep',
 		commit: 'd2',
 		storedNeeds: [makeNeed('new')],
+		files: snapshotFiles(
+			manifest('@acme/dependency', {
+				new: { kind: 'secret', description: 'New.' },
+			}),
+		),
 	})
 	addPackage({
 		name: '@acme/uncovered',
 		sourceId: 'src-extra',
 		commit: 'e1',
 		storedNeeds: [makeNeed('uncovered')],
+		files: snapshotFiles(
+			manifest('@acme/uncovered', {
+				uncovered: { kind: 'secret', description: 'Uncovered.' },
+			}),
+		),
 	})
 	mocks.kv.set('src-dep:d1', [makeNeed('old')])
+	mocks.snapshots.set(
+		'src-dep:d1',
+		snapshotFiles(
+			manifest('@acme/dependency', {
+				old: { kind: 'secret', description: 'Old.' },
+			}),
+		),
+	)
 	const stageInput = {
 		env,
 		source: {
@@ -706,7 +750,7 @@ test('staged credential needs use verified pins and still resolve uncovered impo
 	expect(second.needs.map(({ key }) => key)).toEqual(['new', 'uncovered'])
 	expect(second.digest).not.toBe(first.digest)
 	await expect(verify('missing')).rejects.toThrow(
-		'Published credential needs are missing',
+		'Republish "@acme/dependency"',
 	)
 	mocks.packages.delete('@acme/uncovered')
 	await expect(verify('d1')).rejects.toThrow(
@@ -727,6 +771,16 @@ test('a transitive staging pin preserves its importer supplier override unless t
 		sourceId: 'src-wrapper',
 		commit: 'w1',
 		storedNeeds: [{ ...need, supplier: 'publisher' }],
+		files: snapshotFiles(
+			manifest('@acme/wrapper', {
+				calendar: {
+					kind: 'secret',
+					description: 'Calendar.',
+					supplier: 'publisher',
+				},
+			}),
+			"export { default } from 'kody:@acme/nested'",
+		),
 	})
 	addPackage({
 		name: '@acme/nested',
@@ -737,6 +791,18 @@ test('a transitive staging pin preserves its importer supplier override unless t
 	mocks.kv.set('src-nested:n1', [
 		{ ...need, supplier: 'executor', required: true },
 	])
+	mocks.snapshots.set(
+		'src-nested:n1',
+		snapshotFiles(
+			manifest('@acme/nested', {
+				calendar: {
+					kind: 'secret',
+					description: 'Calendar.',
+					supplier: 'executor',
+				},
+			}),
+		),
+	)
 	const source = {
 		id: 'src-root',
 		user_id: 'org-1',
@@ -786,6 +852,83 @@ test('a transitive staging pin preserves its importer supplier override unless t
 			},
 		}),
 	).rejects.toThrow('Staged credential needs conflict with a dependency.')
+})
+
+test('an uncovered export must verify at the observed revision even if the root export already verified', async () => {
+	const wrapper = {
+		...manifest('@acme/wrapper', undefined),
+		exports: { '.': './index.ts', './report': './report.ts' },
+	}
+	addPackage({
+		name: wrapper.name,
+		sourceId: 'wrapper',
+		commit: 'w2',
+		files: snapshotFiles(wrapper),
+	})
+	const exact = {
+		...snapshotFiles(wrapper),
+		'report.ts': "export { default } from 'kody:@acme/report-auth'",
+	}
+	mocks.snapshots.set('wrapper:w1', exact)
+	mocks.kv.set('wrapper:w1', [])
+	addPackage({
+		name: '@acme/report-auth',
+		sourceId: 'report-auth',
+		commit: 'n2',
+		files: snapshotFiles(
+			manifest('@acme/report-auth', {
+				newToken: { kind: 'secret', description: 'Current token.' },
+			}),
+		),
+	})
+	mocks.snapshots.set(
+		'report-auth:n1',
+		snapshotFiles(
+			manifest('@acme/report-auth', {
+				reportToken: { kind: 'secret', description: 'Observed token.' },
+			}),
+		),
+	)
+	const verify = () =>
+		preparePinnedStagedCredentialNeeds({
+			env,
+			source: {
+				id: 'root',
+				user_id: 'org-1',
+				entity_kind: 'package',
+				manifest_path: 'package.json',
+				source_root: '/',
+			} as never,
+			files: {
+				...snapshotFiles(
+					manifest('@acme/root', undefined),
+					"export { default } from 'kody:@acme/wrapper'",
+				),
+				'unbundled.ts': "export { default } from 'kody:@acme/wrapper/report'",
+			},
+			stagedDependencyPins: new Map([
+				['@acme/wrapper', { sourceId: 'wrapper', publishedCommit: 'w2' }],
+				[
+					'@acme/report-auth',
+					{ sourceId: 'report-auth', publishedCommit: 'n1', transitive: true },
+				],
+			]),
+			credentialImportGraphs: [
+				[
+					{
+						importer: null,
+						specifier: 'kody:@acme/wrapper',
+						pin: { sourceId: 'wrapper', publishedCommit: 'w1' },
+						embeddedImports: [],
+					},
+				],
+			],
+		})
+	await expect(verify()).resolves.toMatchObject({
+		needs: [expect.objectContaining({ key: 'reportToken' })],
+	})
+	mocks.snapshots.set('wrapper:w1', snapshotFiles(wrapper))
+	await expect(verify()).rejects.toThrow('Republish "@acme/wrapper"')
 })
 
 test('staged credential verification follows rebuilt edges or exact historical artifact pins', async () => {
@@ -1080,6 +1223,149 @@ test.each([
 		])
 	},
 )
+
+test('credential verification walks separate embedded graphs at the same revision and export', async () => {
+	const specifier = (name: string) => `kody:@acme/${name}`
+	const edge = (
+		name: string,
+		importer: string | null,
+		embeddedImports?: Array<StagedCredentialImport>,
+	): StagedCredentialImport => ({
+		importer: importer ? specifier(importer) : null,
+		specifier: specifier(name),
+		pin: { sourceId: name, publishedCommit: 'one' },
+		embeddedImports,
+	})
+	for (const [name, child] of [
+		['a', 'b'],
+		['b', 'a'],
+		['leaf', ''],
+	] as const) {
+		const declared = manifest(
+			`@acme/${name}`,
+			name === 'leaf'
+				? {
+						historical: {
+							kind: 'secret',
+							description: 'Historical credential.',
+						},
+					}
+				: undefined,
+		)
+		addPackage({
+			name: declared.name,
+			sourceId: name,
+			commit: 'one',
+			files: snapshotFiles(
+				declared,
+				child ? `export { default } from '${specifier(child)}'` : undefined,
+			),
+		})
+	}
+	mocks.snapshots.set(
+		'b:old',
+		snapshotFiles(
+			manifest('@acme/b', undefined),
+			`export { default } from '${specifier('leaf')}'`,
+		),
+	)
+	const oldB = {
+		...edge('b', null, [edge('leaf', null)]),
+		pin: { sourceId: 'b', publishedCommit: 'old' },
+	}
+	await expect(
+		preparePinnedStagedCredentialNeeds({
+			env,
+			source: {
+				id: 'root',
+				user_id: 'org-1',
+				manifest_path: 'package.json',
+				source_root: '/',
+			} as never,
+			files: snapshotFiles(
+				manifest('@acme/root', undefined),
+				`export { default } from '${specifier('a')}'`,
+			),
+			stagedDependencyPins: new Map(),
+			credentialImportGraphs: [
+				[edge('a', null), edge('b', 'a', [edge('a', null, [oldB])])],
+			],
+		}),
+	).resolves.toMatchObject({
+		needs: [expect.objectContaining({ key: 'historical' })],
+	})
+})
+
+test('credential verification reuses complete diamond subgraphs but not cyclic results', async () => {
+	const specifier = (name: string) => `kody:@acme/${name}`
+	const edge = (
+		name: string,
+		importer: string | null,
+	): StagedCredentialImport => ({
+		importer: importer ? specifier(importer) : null,
+		specifier: specifier(name),
+		pin: { sourceId: name, publishedCommit: 'one' },
+	})
+	for (const [name, children] of Object.entries({
+		left: ['shared', 'a'],
+		right: ['shared', 'b'],
+		shared: [],
+		a: ['b'],
+		b: ['a'],
+	})) {
+		const declared = manifest(
+			`@acme/${name}`,
+			name === 'shared'
+				? { shared: { kind: 'secret', description: 'Shared credential.' } }
+				: undefined,
+		)
+		addPackage({
+			name: declared.name,
+			sourceId: name,
+			commit: 'one',
+			files: snapshotFiles(
+				declared,
+				children.map((child) => `import '${specifier(child)}';`).join('\n'),
+			),
+		})
+	}
+	await expect(
+		preparePinnedStagedCredentialNeeds({
+			env,
+			source: {
+				id: 'root',
+				user_id: 'org-1',
+				manifest_path: 'package.json',
+				source_root: '/',
+			} as never,
+			files: snapshotFiles(
+				manifest('@acme/root', undefined),
+				`import '${specifier('left')}'; import '${specifier('right')}';`,
+			),
+			stagedDependencyPins: new Map(),
+			credentialImportGraphs: [
+				[
+					edge('left', null),
+					edge('right', null),
+					edge('shared', 'left'),
+					edge('shared', 'right'),
+					edge('a', 'left'),
+					edge('b', 'right'),
+					edge('b', 'a'),
+					edge('a', 'b'),
+				],
+			],
+		}),
+	).resolves.toMatchObject({
+		needs: [expect.objectContaining({ key: 'shared' })],
+	})
+	const scanned = mocks.reachability.mock.calls.map(
+		([{ rootPackage }]) => rootPackage.manifest.name,
+	)
+	expect(scanned.filter((name) => name === '@acme/shared')).toHaveLength(1)
+	expect(scanned.filter((name) => name === '@acme/a')).toHaveLength(2)
+	expect(scanned.filter((name) => name === '@acme/b')).toHaveLength(2)
+})
 
 test('a dependency lookup failure throws instead of yielding a partial closure', async () => {
 	addPackage({

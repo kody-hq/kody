@@ -108,6 +108,7 @@ export async function collectReachableSourceFilePaths(input: {
 		prefix: string
 	} | null
 	includeTypeOnly?: boolean
+	includeRequire?: boolean
 	/**
 	 * Optional request-scoped AST cache so prepare can reuse the same parse
 	 * when rewriting the same source files.
@@ -136,6 +137,7 @@ export async function collectReachableSourceFilePaths(input: {
 		for (const node of (
 			await collectModuleImportNodesCached(input.importNodesCache, source, {
 				includeTypeOnly: input.includeTypeOnly,
+				includeRequire: input.includeRequire,
 				filePath,
 			})
 		).literalImports) {
@@ -255,6 +257,7 @@ async function observeStagedCredentialImports(input: {
 			files: loaded.files,
 			entryPoint: resolvePackageExportSourcePath({ ...loaded, exportName }),
 			rootPackage: { manifest: loaded.manifest, prefix: '' },
+			includeRequire: true,
 		})
 		const files = Object.fromEntries(
 			Object.entries(loaded.files).filter(([path]) => reachable.has(path)),
@@ -343,6 +346,7 @@ async function collectTransitiveKodyDependencies(input: {
 			files: loaded.files,
 			entryPoint: exportEntryPoint,
 			rootPackage: { manifest: loaded.manifest, prefix: '' },
+			includeRequire: true,
 		})
 		const reachableFiles = Object.fromEntries(
 			Object.entries(loaded.files).filter(([filePath]) =>
@@ -392,6 +396,7 @@ export async function resolveKodyDependenciesForEntryPoint(input: {
 		files: input.sourceFiles,
 		entryPoint,
 		rootPackage,
+		includeRequire: true,
 		...(input.importNodesCache
 			? { importNodesCache: input.importNodesCache }
 			: {}),

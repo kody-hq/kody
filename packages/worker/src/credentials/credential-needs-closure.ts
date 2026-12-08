@@ -316,9 +316,9 @@ async function loadDependencyCredentialNeeds(input: {
 	storedDependenciesOnly?: boolean
 	persistRecoveredSnapshots?: false
 	requireResolvedDependencies?: true
-	stagedDependencyPins?: ReadonlyMap<string, StagedCredentialDependencyPin>
-	verifiedDependencies?: ReadonlyMap<string, Array<DependencyCredentialNeeds>>
+	verifiedDependencies?: Array<DependencyCredentialNeeds>
 }): Promise<Array<DependencyCredentialNeeds>> {
+	if (input.verifiedDependencies) return input.verifiedDependencies
 	const names = [
 		...new Set(
 			(
@@ -327,20 +327,11 @@ async function loadDependencyCredentialNeeds(input: {
 				})
 			)
 				.map((imported) => imported.packageName)
-				.concat(
-					[...(input.stagedDependencyPins ?? [])]
-						.filter(([, pin]) => !pin.transitive)
-						.map(([name]) => name),
-				)
-				.concat([...(input.verifiedDependencies?.keys() ?? [])])
 				.filter((name) => name !== input.manifest.name),
 		),
 	].sort()
 	const resolutions = await Promise.all(
 		names.map(async (packageName) => {
-			if (input.verifiedDependencies?.has(packageName)) return null
-			const pin = input.stagedDependencyPins?.get(packageName)
-			if (pin) return { packageName, sourceId: pin.sourceId, pin }
 			const resolution = await resolveSavedPackageImport({
 				db: input.env.APP_DB,
 				userId: input.userId,
@@ -360,8 +351,7 @@ async function loadDependencyCredentialNeeds(input: {
 	const found = resolutions.filter(
 		(entry): entry is NonNullable<typeof entry> => entry !== null,
 	)
-	const verified = [...(input.verifiedDependencies?.values() ?? [])].flat()
-	if (found.length === 0) return verified
+	if (found.length === 0) return []
 	const sourceIds = [...new Set(found.map(({ sourceId }) => sourceId))]
 	const [singleId] = sourceIds
 	const sourceRows =
@@ -376,30 +366,6 @@ async function loadDependencyCredentialNeeds(input: {
 			const { packageName, sourceId } = entry
 			if (input.visiting.has(sourceId)) return { packageName, needs: [] }
 			const source = sourcesById.get(sourceId)
-			if (entry.pin) {
-				const { publishedCommit } = entry.pin
-				if (!source) throw new PublishedCredentialNeedsMissingError()
-				const { needs, hasManifest } = await readStoredPublishedCredentialNeeds(
-					{
-						env: input.env,
-						sourceId,
-						publishedCommit,
-						supplierSemanticsEnabled: input.supplierSemanticsEnabled,
-						loadManifest: async () =>
-							(
-								await loadPublishedEntityManifest({
-									env: input.env,
-									userId: source.user_id,
-									sourceId,
-									source: { ...source, published_commit: publishedCommit },
-									readOnly: true,
-								})
-							).manifest,
-					},
-				)
-				if (!hasManifest) throw new PublishedCredentialNeedsMissingError()
-				return { packageName, needs }
-			}
 			const published = {
 				env: input.env,
 				userId: entry.userId,
@@ -426,9 +392,7 @@ async function loadDependencyCredentialNeeds(input: {
 			return { packageName, needs }
 		}),
 	)
-	return [...verified, ...dependencies].sort((a, b) =>
-		a.packageName.localeCompare(b.packageName),
-	)
+	return dependencies.sort((a, b) => a.packageName.localeCompare(b.packageName))
 }
 
 export class StagedCredentialVerificationError extends Error {}
@@ -454,8 +418,7 @@ type ComputeCredentialNeedsInput = {
 	importNodesCache?: ModuleImportNodesCache
 	persistRecoveredSnapshots?: false
 	requireResolvedDependencies?: true
-	stagedDependencyPins?: ReadonlyMap<string, StagedCredentialDependencyPin>
-	verifiedDependencies?: ReadonlyMap<string, Array<DependencyCredentialNeeds>>
+	verifiedDependencies?: Array<DependencyCredentialNeeds>
 }
 
 type StagedCredentialDependencyPin = {
@@ -480,11 +443,16 @@ export async function preparePinnedStagedCredentialNeeds(input: {
 		userId: input.source.user_id,
 		graphs: input.credentialImportGraphs ?? [],
 		supplierSemanticsEnabled,
+		sourceFallback: {
+			...packageSourceFiles(input),
+			stagedDependencyPins: input.stagedDependencyPins,
+		},
 	})
 	const needs = await computePublishCredentialNeeds({
 		...input,
 		supplierSemanticsEnabled,
 		verifiedDependencies,
+		stagedTransfer: true,
 	})
 	return { needs, digest: await sha256Hex(canonicalJsonStringify(needs)) }
 }
@@ -515,6 +483,9 @@ async function verifyStagedCredentialImports(input: {
 	userId: string
 	graphs: ReadonlyArray<ReadonlyArray<StagedCredentialImport>>
 	supplierSemanticsEnabled?: boolean
+	sourceFallback?: ReturnType<typeof packageSourceFiles> & {
+		stagedDependencyPins: ReadonlyMap<string, StagedCredentialDependencyPin>
+	}
 }) {
 	const badSnapshot = (name: string) =>
 		new StagedCredentialVerificationError(
@@ -591,6 +562,7 @@ async function verifyStagedCredentialImports(input: {
 			files,
 			entryPoint,
 			rootPackage: { manifest, prefix: '' },
+			includeRequire: true,
 		})
 		const imports = await collectStaticKodyPackageImportsFromFiles(
 			Object.fromEntries(
@@ -620,7 +592,10 @@ async function verifyStagedCredentialImports(input: {
 		if (conflicts.length > 0) throw badSnapshot(label)
 		return needs
 	}
-	const verified = new Map<string, Array<DependencyCredentialNeeds>>()
+	const verified: Array<DependencyCredentialNeeds> = []
+	const covered = new Set<string>()
+	const coveredPackages = new Set<string>()
+	const coveredSources = new Set<string>()
 	const graphs = new Map(
 		input.graphs.map((graph) => [canonicalJsonStringify(graph), graph]),
 	)
@@ -631,15 +606,83 @@ async function verifyStagedCredentialImports(input: {
 			children.set(edge.specifier, edge)
 			edges.set(edge.importer, children)
 		}
-		return edges
+		return { edges, memo: new Map<string, DependencyCredentialNeeds>() }
 	}
 	type Edges = ReturnType<typeof graphEdges>
+	const fallback = input.sourceFallback
+	const fallbackGraph = graphEdges([])
+	const livePinsBySource = new Map(
+		[...(fallback?.stagedDependencyPins.values() ?? [])].map((pin) => [
+			pin.sourceId,
+			pin,
+		]),
+	)
+	const rootPins = new Map<string, Map<string, StagedCredentialPin>>()
+	for (const graph of graphs.values()) {
+		for (const edge of graph) {
+			if (edge.importer !== null) continue
+			const { packageName } = parseKodyPackageSpecifier(edge.specifier)
+			const pins = rootPins.get(packageName) ?? new Map()
+			pins.set(
+				JSON.stringify([edge.pin.sourceId, edge.pin.publishedCommit]),
+				edge.pin,
+			)
+			rootPins.set(packageName, pins)
+		}
+	}
+	const fallbackPins = new Map<string, Promise<StagedCredentialImport>>()
+	function resolveFallback(specifier: string) {
+		let pending = fallbackPins.get(specifier)
+		if (!pending) {
+			pending = (async () => {
+				const { packageName } = parseKodyPackageSpecifier(specifier)
+				const namedPin = fallback?.stagedDependencyPins.get(packageName)
+				const resolved = namedPin
+					? null
+					: await resolveSavedPackageImport({
+							db: input.env.APP_DB,
+							userId: input.userId,
+							specifier,
+						})
+				const sourceId = namedPin?.sourceId ?? resolved?.row.sourceId
+				if (!sourceId)
+					throw new UnresolvedStagedCredentialDependencyError(packageName)
+				const candidates = rootPins.get(packageName)
+				const live = namedPin ?? livePinsBySource.get(sourceId)
+				const rootPin =
+					candidates?.size === 1 ? candidates.values().next().value : undefined
+				if (candidates && (!rootPin || rootPin.sourceId !== sourceId))
+					throw badSnapshot(packageName)
+				const observed = rootPin ?? live
+				const source = observed
+					? null
+					: await getEntitySourceById(input.env.APP_DB, sourceId)
+				const publishedCommit =
+					observed?.publishedCommit ??
+					source?.serving_commit ??
+					source?.published_commit
+				if (!publishedCommit) throw badSnapshot(packageName)
+				return {
+					importer: null,
+					specifier,
+					pin: {
+						sourceId,
+						publishedCommit,
+						packageName: resolved?.row.name ?? packageName,
+					},
+				}
+			})()
+			fallbackPins.set(specifier, pending)
+		}
+		return pending
+	}
+	const embeddedGraphs = new WeakMap<StagedCredentialImport, Edges>()
 	async function walk(
 		edge: StagedCredentialImport,
 		historical: boolean,
 		stack: ReadonlySet<string>,
 		edges: Edges,
-	): Promise<DependencyCredentialNeeds> {
+	): Promise<{ dependency: DependencyCredentialNeeds; complete: boolean }> {
 		const { packageName, exportName } = parseKodyPackageSpecifier(
 			edge.specifier,
 		)
@@ -660,13 +703,21 @@ async function verifyStagedCredentialImports(input: {
 			edge.pin.sourceId,
 			edge.pin.publishedCommit,
 			normalizePackageExportKey(exportName),
+			edge.specifier,
+			edge.embeddedImports !== undefined,
+			edge.embeddedPins?.length ?? null,
 		])
-		if (stack.has(revisionExport)) return { packageName, needs: [] }
-		const nestedEdges =
-			edge.embeddedImports === undefined
-				? edges
-				: graphEdges(edge.embeddedImports)
-		const childEdges = nestedEdges.get(
+		let nestedEdges = edges
+		if (edge.embeddedImports !== undefined) {
+			nestedEdges = embeddedGraphs.get(edge) ?? graphEdges(edge.embeddedImports)
+			embeddedGraphs.set(edge, nestedEdges)
+		}
+		const contextStack = nestedEdges === edges ? stack : new Set<string>()
+		if (contextStack.has(revisionExport))
+			return { dependency: { packageName, needs: [] }, complete: false }
+		const memoized = nestedEdges.memo.get(revisionExport)
+		if (memoized) return { dependency: memoized, complete: true }
+		const childEdges = nestedEdges.edges.get(
 			edge.embeddedImports === undefined ? edge.specifier : null,
 		)
 		const dependencies: Array<DependencyCredentialNeeds> = []
@@ -680,21 +731,26 @@ async function verifyStagedCredentialImports(input: {
 			(children.length > 0 || edge.embeddedPins.length > 0)
 		)
 			throw badSnapshot(packageName)
-		if (children.length !== (childEdges?.size ?? 0))
+		if (edges !== fallbackGraph && children.length !== (childEdges?.size ?? 0))
 			throw badSnapshot(packageName)
+		let complete = true
+		const nextStack = new Set([...contextStack, revisionExport])
 		for (const child of children) {
-			const observed = childEdges?.get(child)
+			const observed =
+				edges === fallbackGraph
+					? await resolveFallback(child)
+					: childEdges?.get(child)
 			if (!observed) throw badSnapshot(packageName)
-			dependencies.push(
-				await walk(
-					observed,
-					historical || edge.embeddedImports !== undefined,
-					new Set([...stack, revisionExport]),
-					nestedEdges,
-				),
+			const result = await walk(
+				observed,
+				historical || edge.embeddedImports !== undefined,
+				nextStack,
+				nestedEdges,
 			)
+			dependencies.push(result.dependency)
+			complete &&= result.complete
 		}
-		return {
+		const dependency = {
 			packageName,
 			needs:
 				input.supplierSemanticsEnabled === undefined
@@ -706,17 +762,54 @@ async function verifyStagedCredentialImports(input: {
 							input.supplierSemanticsEnabled,
 						),
 		}
+		if (complete) nestedEdges.memo.set(revisionExport, dependency)
+		return { dependency, complete }
 	}
 	for (const key of [...graphs.keys()].sort()) {
 		const edges = graphEdges(graphs.get(key)!)
-		for (const edge of edges.get(null)?.values() ?? []) {
-			const dependency = await walk(edge, false, new Set(), edges)
-			const values = verified.get(dependency.packageName) ?? []
-			values.push(dependency)
-			verified.set(dependency.packageName, values)
+		for (const edge of edges.edges.get(null)?.values() ?? []) {
+			const { dependency } = await walk(edge, false, new Set(), edges)
+			verified.push(dependency)
+			covered.add(edge.specifier)
+			coveredPackages.add(dependency.packageName)
+			coveredSources.add(edge.pin.sourceId)
 		}
 	}
-	return verified
+	if (fallback?.manifestContent) {
+		const manifest = parseAuthoredPackageJson({
+			content: fallback.manifestContent,
+			mode: 'published',
+		})
+		for (const {
+			packageName,
+			specifier,
+		} of await collectStaticKodyPackageImportsFromFiles(fallback.files)) {
+			if (packageName === manifest.name || covered.has(specifier)) continue
+			const edge = await resolveFallback(specifier)
+			const { dependency } = await walk(edge, false, new Set(), fallbackGraph)
+			verified.push(dependency)
+			covered.add(specifier)
+			coveredPackages.add(packageName)
+			coveredSources.add(edge.pin.sourceId)
+		}
+		for (const [packageName, pin] of fallback.stagedDependencyPins) {
+			if (
+				pin.transitive ||
+				coveredPackages.has(packageName) ||
+				coveredSources.has(pin.sourceId) ||
+				packageName === manifest.name
+			)
+				continue
+			const { dependency } = await walk(
+				await resolveFallback(`kody:${packageName}`),
+				false,
+				new Set(),
+				fallbackGraph,
+			)
+			verified.push(dependency)
+		}
+	}
+	return verified.sort((a, b) => a.packageName.localeCompare(b.packageName))
 }
 
 /** `files` are relative to the package's source root. */
@@ -787,9 +880,8 @@ async function computePublishCredentialNeeds(input: {
 	env: Env
 	source: EntitySourceRow
 	files: Record<string, string>
-	stagedDependencyPins?: ReadonlyMap<string, StagedCredentialDependencyPin>
 	stagedTransfer?: true
-	verifiedDependencies?: ReadonlyMap<string, Array<DependencyCredentialNeeds>>
+	verifiedDependencies?: Array<DependencyCredentialNeeds>
 	supplierSemanticsEnabled?: boolean
 }) {
 	const { files, manifestContent } = packageSourceFiles(input)
@@ -807,18 +899,12 @@ async function computePublishCredentialNeeds(input: {
 			}),
 			files,
 			visiting: new Set([input.source.id]),
-			requireResolvedDependencies: input.stagedDependencyPins
-				? true
-				: input.stagedTransfer,
-			stagedDependencyPins: input.stagedDependencyPins,
+			requireResolvedDependencies: input.stagedTransfer,
 			verifiedDependencies: input.verifiedDependencies,
 			supplierSemanticsEnabled: input.supplierSemanticsEnabled,
 		},
 	)
-	if (
-		(input.stagedTransfer || input.stagedDependencyPins) &&
-		conflicts.length > 0
-	)
+	if (input.stagedTransfer && conflicts.length > 0)
 		throw new StagedCredentialVerificationError(
 			'Staged credential needs conflict with a dependency.',
 		)

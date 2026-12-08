@@ -375,7 +375,7 @@ export async function stageRenamedTransferRelease(input: {
 		const prefix = input.checkpoint
 			? await sha256Hex(
 					JSON.stringify([
-						'credential-import-evidence-v3',
+						'credential-import-evidence-v4',
 						input.packageId,
 						await fingerprintTransferRelease(
 							publishedCommit,
@@ -466,10 +466,14 @@ export async function stageRenamedTransferRelease(input: {
 								graphs.push(...(credentialImportGraphs ?? []))
 							},
 						})
-						if (!result.ok && unverified.size > 0)
+						if (!result.ok && unverified.size > 0) {
+							const diagnostic = renamedBuildFailure(
+								result.message,
+							).build_diagnostic
 							throw new TransferCheckpointRefused(
-								`Transfer refused: the credential needs for ${[...unverified].sort().join(', ')} could not be verified after attempting to rebuild from source. Republish the listed packages and run a fresh dry run. No fingerprint was issued.`,
+								`Transfer refused: the artifact build failed: ${diagnostic?.message ?? 'No build diagnostic was available.'} Staging attempted a credential source fallback for ${[...unverified].sort().join(', ')}. If their credential evidence is missing, republish those packages before running a fresh dry run. No fingerprint was issued.`,
 							)
+						}
 						return { result, completed, pins, graphs }
 					},
 				)

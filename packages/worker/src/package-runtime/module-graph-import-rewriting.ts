@@ -1002,6 +1002,7 @@ export async function prepareKodyGraphFiles(input: {
 		}) ?? normalizePackageWorkspacePath(input.entryPoint)
 	const importNodesCache: ModuleImportNodesCache = new Map()
 	const reachableRootFiles = await collectReachableSourceFilePaths({
+		includeRequire: true,
 		files: graphFiles,
 		entryPoint,
 		rootPackage,
