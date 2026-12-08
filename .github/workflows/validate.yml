@@ -126,15 +126,18 @@ concurrency:
 # machine. Local `npm run validate` remains the authoritative single-command
 # gate.
 jobs:
+  # Main pushes skip every verification job below when the pushed tree, its
+  # base tree, and the CI inputs outside the tree already passed a same-repo PR
+  # Validate run (or, during queue retirement, a passing merge_group run). A
+  # miss or any lookup error runs the full suite. Deploy runs on any green
+  # Validate on main.
   tested_tree:
     runs-on: ubuntu-latest
     name: 🌳 Tested tree lookup
     timeout-minutes: 3
     if: >-
       github.event_name == 'merge_group' || github.event_name == 'pull_request'
-      || github.event_name == 'push' || (github.event_name ==
-      'workflow_dispatch' && github.ref == 'refs/heads/main' &&
-      !inputs.iteration && !inputs.nightly)
+      || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     permissions:
       actions: read
       contents: read
@@ -142,11 +145,12 @@ jobs:
       statuses: read
     outputs:
       skip:
-        ${{ github.event_name == 'push' || github.event_name ==
-        'workflow_dispatch' || steps.lookup.outputs.skip == 'true' }}
-      pr_url: ${{ steps.lookup.outputs.pr_url }}
+        ${{ steps.lookup.outputs.skip == 'true' ||
+        steps.main_lookup.outputs.skip == 'true' }}
+      pr_url:
+        ${{ steps.main_lookup.outputs.pr_url || steps.lookup.outputs.pr_url }}
       stamp_run_url:
-        ${{ steps.handoff.outputs.stamp_run_url ||
+        ${{ steps.main_lookup.outputs.stamp_run_url ||
         steps.lookup.outputs.stamp_run_url }}
       windows: ${{ steps.paths.outputs.windows }}
       dev_runtime: ${{ steps.paths.outputs.dev_runtime }}
@@ -182,14 +186,14 @@ jobs:
           EVENT_BASE: ${{ github.event.merge_group.base_sha }}
         run: node tools/ci/tested-tree.ts lookup-pr
 
-      - name: 🌳 Resolve the passing queue stamp
-        id: handoff
-        if:
-          github.event_name == 'push' || github.event_name ==
-          'workflow_dispatch'
+      - name: 🌳 Look up tested tree stamp
+        id: main_lookup
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node tools/ci/tested-tree.ts lookup-queue
+          EVENT_BEFORE: ${{ github.event.before }}
+        run: node tools/ci/tested-tree.ts lookup
 
       - name: Choose PR-only platform lanes
         id: paths
@@ -197,8 +201,12 @@ jobs:
         continue-on-error: true
         run: node tools/ci/validate-paths.ts
 
+      # The advisory database changes without the tree changing, so a reused
+      # run still reports main's production audit like the 🧹 Static job does.
       - name: 🔐 Production dependency audit
-        if: steps.handoff.outcome == 'success'
+        if:
+          github.event_name == 'push' && steps.main_lookup.outputs.skip ==
+          'true'
         env:
           AUDIT_MODE: report
         run: npm run audit:prod
@@ -1383,63 +1391,6 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: node tools/ci/worker-release-rehearsal.ts cleanup-pr "$PR_NUMBER"
-
-  queue_shadow:
-    name: 🔬 Queue affected tests (shadow)
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    continue-on-error: true
-    needs: tested_tree
-    if:
-      github.event_name == 'merge_group' && needs.tested_tree.outputs.skip !=
-      'true'
-    outputs:
-      mode: ${{ steps.related.outputs.mode }}
-      outcome: ${{ steps.related.outcome }}
-    steps:
-      - uses: actions/checkout@v6.0.2
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: ./.github/actions/setup-validate
-        with:
-          worker-env: 'true'
-      - name: Run the unit tests affected on both sides
-        id: related
-        env:
-          QUEUE_BASE: ${{ github.event.merge_group.base_sha }}
-        run: node tools/ci/validate-paths.ts shadow
-
-  queue_shadow_report:
-    name: 🔬 Compare shadow and full queue verdicts
-    runs-on: ubuntu-latest
-    timeout-minutes: 3
-    needs: [tested_tree, queue_shadow, static, validate]
-    if: >-
-      always() && !cancelled() && github.event_name == 'merge_group' &&
-      needs.tested_tree.outputs.skip != 'true'
-    continue-on-error: true
-    steps:
-      - name: Record comparison
-        env:
-          MODE: ${{ needs.queue_shadow.outputs.mode }}
-          SHADOW: ${{ needs.queue_shadow.outputs.outcome }}
-          STATIC: ${{ needs.static.result }}
-          FULL: ${{ needs.validate.result }}
-        run: |
-          if [[ "$MODE" == full ]]; then
-            verdict="full fallback ($FULL)"
-          elif [[ -z "$MODE" || -z "$SHADOW" ]]; then
-            verdict="unavailable"
-          elif [[ "$STATIC" == success && "$SHADOW" == success ]]; then
-            verdict="pass"
-          else
-            verdict="fail"
-          fi
-          echo "Queue verdict: $FULL; affected-test shadow: $verdict" >> "$GITHUB_STEP_SUMMARY"
-          if [[ "$verdict" == pass && "$FULL" != success ]]; then
-            echo "::warning title=Queue shadow divergence::The shadow passed but the required queue gate did not."
-          fi
 
   validate:
     # Final merge gate stays on GitHub-hosted ubuntu-latest even when
