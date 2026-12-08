@@ -49,7 +49,10 @@ import { listPublishedBundleArtifactsBySourceId } from '#worker/repo/published-b
 import { stagePackageTransferCommit } from '#worker/repo/published-source-sync.ts'
 import type { VerifiedDependencyRewrite } from './dependency-rewrites.ts'
 import type { TransferStagingFailure } from './approval-disposition.ts'
-import { rewriteTransferRelease } from './renamed-release.ts'
+import {
+	rewriteTransferRelease,
+	usesTransferDependencyRewrite,
+} from './renamed-release.ts'
 import { UnverifiedTransferEventDispatch } from './rewrite-event-dispatch.ts'
 import { StagedTransferCredentialNeedsUnavailable } from './staged-credential-needs.ts'
 
@@ -156,6 +159,7 @@ async function pinnedDependenciesStayingInSource(input: {
 	fromId: OwnerId
 	toId: OwnerId
 	renames: ReadonlyMap<string, string>
+	requiredRewriteSources?: ReadonlySet<string>
 }) {
 	const names = new Set<string>()
 	const artifacts = await listPublishedBundleArtifactsBySourceId(
@@ -164,6 +168,7 @@ async function pinnedDependenciesStayingInSource(input: {
 		input.sourceId,
 	)
 	const pins = new Map<string, Set<string>>()
+	const directSources = new Set<string>()
 	for (const artifact of artifacts) {
 		try {
 			let dependencies: unknown
@@ -203,6 +208,14 @@ async function pinnedDependenciesStayingInSource(input: {
 				const pinnedNames = pins.get(pin.sourceId) ?? new Set<string>()
 				if (pin.packageName) pinnedNames.add(pin.packageName)
 				pins.set(pin.sourceId, pinnedNames)
+				if (input.requiredRewriteSources?.size && !pin.transitive) {
+					directSources.add(pin.sourceId)
+					if (
+						pin.packageName &&
+						input.requiredRewriteSources.has(pin.packageName)
+					)
+						names.add(pin.packageName)
+				}
 			}
 		} catch (error) {
 			if (input.includeTransitive) throw error
@@ -214,6 +227,12 @@ async function pinnedDependenciesStayingInSource(input: {
 			userId: input.fromId,
 			sourceId,
 		})
+		if (
+			ownerPackage &&
+			directSources.has(sourceId) &&
+			input.requiredRewriteSources?.has(ownerPackage.name)
+		)
+			names.add(ownerPackage.name)
 		if (!ownerPackage || input.renames.has(ownerPackage.name)) continue
 		if (pinnedNames.size === 0) pinnedNames.add(ownerPackage.name)
 		for (const packageName of pinnedNames) {
@@ -247,6 +266,7 @@ export async function checkUnstagedTransferDependencies(input: {
 	to: { id: OwnerId }
 	targetName: string
 	renames: ReadonlyMap<string, string>
+	rewriteSources?: ReadonlySet<string>
 }) {
 	const { env, sourceId } = input
 	const source = await getEntitySourceById(env.APP_DB, sourceId)
@@ -263,6 +283,20 @@ export async function checkUnstagedTransferDependencies(input: {
 			publishedCommit,
 			maxBytes: transferSnapshotMaxBytes,
 		})
+		if (
+			input.rewriteSources?.size &&
+			snapshot &&
+			(await usesTransferDependencyRewrite(
+				transferSnapshotRepoFiles(source, snapshot.files),
+				source.manifest_path,
+				input.rewriteSources,
+			))
+		) {
+			return {
+				failure: 'renamed_build_failed',
+				message: `A staged release for ${input.targetName} is required to rewrite dependencies. Fix the release failure and run a fresh dry run.`,
+			} satisfies TransferStageFailure
+		}
 		const stays = await pinnedDependenciesStayingInSource({
 			db: env.APP_DB,
 			sourceId,
@@ -276,6 +310,7 @@ export async function checkUnstagedTransferDependencies(input: {
 			fromId: input.from.id,
 			toId: input.to.id,
 			renames: input.renames,
+			requiredRewriteSources: input.rewriteSources,
 		})
 		for (const name of stays) names.add(name)
 	}

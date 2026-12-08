@@ -1048,6 +1048,28 @@ test('rewrites a retained dependency to a serving destination package and refuse
 	const { env, sqlite, restage } = await fixture()
 	const rewrite = { from: '@bradhave/beta', to: '@haveman/helper' }
 	const helper = addPackage(sqlite, 'helper', 'export default 42')
+	const unrelated = addPackage(sqlite, 'unrelated', 'export default 1')
+	sqlite
+		.prepare(
+			"UPDATE entity_sources SET manifest_path = 'package.json' WHERE id = 'src-unrelated'",
+		)
+		.run()
+	await writePublishedSourceSnapshot({
+		env,
+		source: (await getEntitySourceById(env.APP_DB, 'src-unrelated'))!,
+		files: {
+			'package.json': JSON.stringify({
+				name: '@bradhave/unrelated',
+				version: '1.0.0',
+				kody: { description: 'Unrelated fixture' },
+			}),
+		},
+	})
+	sqlite
+		.prepare(
+			"UPDATE entity_sources SET published_commit = 'pending-commit', serving_commit = 'commit-1' WHERE id = 'src-unrelated'",
+		)
+		.run()
 	sqlite
 		.prepare('UPDATE saved_packages SET user_id = ?, name = ? WHERE id = ?')
 		.run(dst, rewrite.to, helper)
@@ -1102,8 +1124,14 @@ test('rewrites a retained dependency to a serving destination package and refuse
 			})),
 		}
 	})
-	const reviewed = await restage([pkgA], [rewrite])
+	const reviewed = await restage([pkgA, unrelated], [rewrite])
 	expect(reviewed.refusals).toEqual([])
+	expect(reviewed.summary.package_releases).toContainEqual(
+		expect.objectContaining({
+			id: unrelated,
+			staging: { failure: 'no_published_source' },
+		}),
+	)
 	const mapping = {
 		...rewrite,
 		package_id: helper,
@@ -1143,7 +1171,11 @@ test('rewrites a retained dependency to a serving destination package and refuse
 			"UPDATE entity_sources SET serving_commit = 'commit-2' WHERE id = 'src-helper'",
 		)
 		.run()
-	const changed = await restage([pkgA], [rewrite], reviewed.fingerprint)
+	const changed = await restage(
+		[pkgA, unrelated],
+		[rewrite],
+		reviewed.fingerprint,
+	)
 	expect(changed.refusals).toEqual(
 		expect.arrayContaining([expect.objectContaining({ code: 'plan_drifted' })]),
 	)

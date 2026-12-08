@@ -82,6 +82,9 @@ export async function reviewTransferReleases(input: {
 	const rewriteTargets = new Map(
 		input.dependencyRewrites?.map((rewrite) => [rewrite.to, rewrite]),
 	)
+	const rewriteSources = new Set(
+		input.dependencyRewrites?.map((rewrite) => rewrite.from),
+	)
 	const kv = env.BUNDLE_ARTIFACTS_KV
 	const expected = input.expectedFingerprint
 	const stored =
@@ -189,13 +192,11 @@ export async function reviewTransferReleases(input: {
 			if (
 				'failure' in release &&
 				!release.message &&
-				(subscriptions.size > 0 ||
-					requiredEmittedTopics.length > 0 ||
-					input.dependencyRewrites?.length)
+				(subscriptions.size > 0 || requiredEmittedTopics.length > 0)
 			) {
 				release = {
 					...release,
-					message: `A staged release for ${dependencyContext.targetName} is required to ${input.dependencyRewrites?.length ? 'rewrite dependencies' : 'repoint subscriptions'}. Fix the release failure and run a fresh dry run.`,
+					message: `A staged release for ${dependencyContext.targetName} is required to repoint subscriptions. Fix the release failure and run a fresh dry run.`,
 				}
 			}
 			if ('failure' in release && !release.message) {
@@ -205,8 +206,10 @@ export async function reviewTransferReleases(input: {
 							dependencyContext.targetName,
 						)
 					} else {
-						const refusal =
-							await checkUnstagedTransferDependencies(dependencyContext)
+						const refusal = await checkUnstagedTransferDependencies({
+							...dependencyContext,
+							rewriteSources,
+						})
 						if (refusal) release = { ...release, ...refusal }
 					}
 				} catch {

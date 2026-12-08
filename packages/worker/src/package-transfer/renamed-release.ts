@@ -7,6 +7,45 @@ import {
 } from './rewrite-event-dispatch.ts'
 import { transferTopic } from './subscription-repoints.ts'
 
+const scopedKodyImport = /^kody:(@[^/]+\/[^/#?]+)(.*)$/u
+
+async function transferImportNodes(path: string, content: string) {
+	if (!content.includes('kody:@')) return []
+	const nodes = await collectModuleImportNodes(content, {
+		includeTypeOnly: true,
+		includeRequire: true,
+		filePath: path,
+	})
+	if (nodes.parseError) throw new Error('Could not parse package imports.')
+	return nodes.literalImports
+}
+
+export async function usesTransferDependencyRewrite(
+	files: Record<string, string>,
+	manifestPath: string,
+	rewriteSources: ReadonlySet<string>,
+) {
+	const content = files[manifestPath]
+	if (typeof content !== 'string') throw new Error('Missing package manifest.')
+	const manifest = JSON.parse(content) as {
+		kody?: { dependencies?: Record<string, unknown> }
+	}
+	if (
+		Object.keys(manifest.kody?.dependencies ?? {}).some((name) =>
+			rewriteSources.has(name),
+		)
+	)
+		return true
+	for (const [path, original] of Object.entries(files)) {
+		if (!/\.[cm]?[jt]sx?$/u.test(path)) continue
+		for (const node of await transferImportNodes(path, original)) {
+			const match = scopedKodyImport.exec(node.specifier)
+			if (match && rewriteSources.has(match[1]!)) return true
+		}
+	}
+	return false
+}
+
 export async function rewriteTransferRelease(input: {
 	files: Record<string, string>
 	manifestPath: string
@@ -90,16 +129,8 @@ export async function rewriteTransferRelease(input: {
 				verifiedTopics,
 			))
 				replacements.push({ ...edit, value: edit.topic })
-		const nodes = original.includes('kody:@')
-			? await collectModuleImportNodes(original, {
-					includeTypeOnly: true,
-					includeRequire: true,
-					filePath: path,
-				})
-			: null
-		if (nodes?.parseError) throw new Error('Could not parse package imports.')
-		for (const node of nodes?.literalImports ?? []) {
-			const match = /^kody:(@[^/]+\/[^/#?]+)(.*)$/u.exec(node.specifier)
+		for (const node of await transferImportNodes(path, original)) {
+			const match = scopedKodyImport.exec(node.specifier)
 			if (!match) continue
 			const renamed = input.renames.get(match[1]!)
 			if (!renamed) continue
