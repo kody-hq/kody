@@ -1019,7 +1019,6 @@ import runtime from 'kody:runtime'
 
 await runtime.realtime.broadcast({
 	data: { type: 'records-changed' },
-	topic: 'records',
 })
 ```
 
