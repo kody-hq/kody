@@ -98,6 +98,7 @@ import {
 	persistTargetFailure,
 } from '#worker/package-runtime/published-bundle-artifact-persist.ts'
 import {
+	type BundleArtifactDependency,
 	deletePublishedSourceSnapshot,
 	hasPublishedRuntimeArtifacts,
 	loadPublishedSourceManifestSnapshot,
@@ -4156,11 +4157,7 @@ class RepoSessionBase extends DurableObject<Env> {
 		rootPackageId?: string
 		prepareCache: PreparedKodyGraphCache
 		onResolvedDependencies?: (
-			dependencies: ReadonlyArray<{
-				sourceId: string
-				publishedCommit: string
-				packageName?: string
-			}>,
+			dependencies: ReadonlyArray<BundleArtifactDependency>,
 		) => void
 	}): Promise<PublishedPackageArtifactBuilders> {
 		const {
