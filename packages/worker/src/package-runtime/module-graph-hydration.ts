@@ -114,6 +114,7 @@ export async function resolveCurrentDynamicPackageArtifact(input: {
 		sourceFiles: loaded.files,
 		entryPoint,
 		rootPackageId: row.id,
+		recordCredentialImports: true,
 	})
 	await persistPublishedBundleArtifact({
 		env: input.env,

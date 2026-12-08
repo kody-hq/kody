@@ -266,7 +266,10 @@ async function buildPublishedJobBundle(input: {
 	// jobs/service.ts do not eagerly pull the heavy bundler stack.
 	const { buildKodyModuleBundle } =
 		await import('#worker/package-runtime/module-graph.ts')
-	return await buildKodyModuleBundle(input)
+	return await buildKodyModuleBundle({
+		...input,
+		recordCredentialImports: true,
+	})
 }
 
 async function persistPublishedJobBundleArtifact(input: {

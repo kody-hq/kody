@@ -4184,6 +4184,7 @@ class RepoSessionBase extends DurableObject<Env> {
 			prepareCache: input.prepareCache,
 			onResolvedDependencies: input.onResolvedDependencies,
 			onCredentialSourceFallback: input.onCredentialSourceFallback,
+			recordCredentialImports: true as const,
 			sharedModules: new Map() as SharedNpmModuleCache,
 		}
 		return memoizePublishedPackageArtifactBuilders({

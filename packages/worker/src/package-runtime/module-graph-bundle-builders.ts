@@ -489,6 +489,7 @@ export async function buildKodyModuleBundle(input: {
 	 */
 	attachPublishedArtifacts?: boolean
 	onResolvedDependencies?: DependencyResolutionObserver
+	recordCredentialImports?: true
 	onCredentialSourceFallback?: CredentialSourceFallback
 }) {
 	const prepared = await getOrPrepareKodyGraphFiles({
@@ -576,9 +577,12 @@ export async function buildKodyModuleBundle(input: {
 						...input,
 						loadedPackages: packages,
 						composedCredentialPins: prepared.composedCredentialPins,
-						onCredentialImports: (imports) => {
-							credentialImports = imports
-						},
+						onCredentialImports:
+							input.recordCredentialImports || input.onResolvedDependencies
+								? (imports) => {
+										credentialImports = imports
+									}
+								: undefined,
 					}),
 					publishedArtifactDependencies,
 				})
@@ -610,7 +614,9 @@ export async function buildKodyModuleBundle(input: {
 	})
 	let built = false
 	const cached = await moduleBundleCache.getOrCreate({
-		cacheKey,
+		cacheKey: input.recordCredentialImports
+			? `${cacheKey}:credential-imports`
+			: cacheKey,
 		create: async () => {
 			built = true
 			return await assembleBundle()
@@ -651,6 +657,7 @@ export async function buildKodyImportableModuleBundle(input: {
 	/** Publish builds: one cache for every target, so each npm package is bundled once. */
 	sharedModules?: SharedNpmModuleCache
 	onResolvedDependencies?: DependencyResolutionObserver
+	recordCredentialImports?: true
 	onCredentialSourceFallback?: CredentialSourceFallback
 }) {
 	const prepared = await getOrPrepareKodyGraphFiles({
@@ -703,9 +710,12 @@ export async function buildKodyImportableModuleBundle(input: {
 					...input,
 					loadedPackages: packages,
 					composedCredentialPins: prepared.composedCredentialPins,
-					onCredentialImports: (imports) => {
-						credentialImports = imports
-					},
+					onCredentialImports:
+						input.recordCredentialImports || input.onResolvedDependencies
+							? (imports) => {
+									credentialImports = imports
+								}
+							: undefined,
 				}),
 				publishedArtifactDependencies,
 			})
@@ -738,6 +748,7 @@ export async function buildKodyAppBundle(input: {
 	/** Publish builds: one cache for every target, so each npm package is bundled once. */
 	sharedModules?: SharedNpmModuleCache
 	onResolvedDependencies?: DependencyResolutionObserver
+	recordCredentialImports?: true
 	onCredentialSourceFallback?: CredentialSourceFallback
 }) {
 	const buildBundle = async () => {
@@ -791,9 +802,12 @@ export async function buildKodyAppBundle(input: {
 						...input,
 						loadedPackages: packages,
 						composedCredentialPins: prepared.composedCredentialPins,
-						onCredentialImports: (imports) => {
-							credentialImports = imports
-						},
+						onCredentialImports:
+							input.recordCredentialImports || input.onResolvedDependencies
+								? (imports) => {
+										credentialImports = imports
+									}
+								: undefined,
 					}),
 					publishedArtifactDependencies,
 				})
@@ -812,7 +826,9 @@ export async function buildKodyAppBundle(input: {
 	}
 
 	return await packageAppBundleCache.getOrCreate({
-		cacheKey,
+		cacheKey: input.recordCredentialImports
+			? `${cacheKey}:credential-imports`
+			: cacheKey,
 		create: buildBundle,
 	})
 }

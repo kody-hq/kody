@@ -4509,6 +4509,7 @@ async function resolvePackageAppBundledArtifact(input: {
 		entryPoint: rebuildAppEntry,
 		rootPackageId: input.savedPackage.id,
 		cacheKey: inMemoryCacheKey,
+		recordCredentialImports: true,
 	})
 	const persistableSource = await resolvePersistablePackageSource({
 		env: input.env,
@@ -4534,6 +4535,7 @@ async function resolvePackageAppBundledArtifact(input: {
 		modules: compiled.modules,
 		dependencies: compiled.dependencies,
 		dynamicDependencies: compiled.dynamicDependencies,
+		credentialImports: compiled.credentialImports,
 		packageContext: {
 			packageId: input.savedPackage.id,
 			kodyId: input.savedPackage.kodyId,
