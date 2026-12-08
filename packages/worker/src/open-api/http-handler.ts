@@ -40,6 +40,13 @@ import {
 	usageAttributionFieldsFromRequest,
 } from '#worker/usage/record-usage.ts'
 import { authenticateApiRequest } from './authenticate.ts'
+import {
+	emitHopDiagnostic,
+	hopDiagnosticHeader,
+	newHopDiagnosticId,
+	type HopDiagnosticBinding,
+} from '#worker/execution-contexts/hop-diagnostic.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { recordClientVersion } from '#worker/usage/client-version-telemetry.ts'
 import { getRequestIp } from '#worker/audit-log.ts'
 import {
@@ -264,6 +271,7 @@ async function handleOperation(input: {
 	waitUntil: (promise: Promise<unknown>) => void
 	loopbackExports?: Cloudflare.Exports
 	serverTiming: Array<ServerTimingEntry>
+	onHopDiagnostic: (binding: HopDiagnosticBinding) => void
 }) {
 	const match = matchApiRoute(input.request.method, input.url.pathname)
 	switch (match.kind) {
@@ -692,6 +700,22 @@ export async function handleOpenApiRequest(input: {
 }): Promise<Response> {
 	const url = new URL(input.request.url)
 	const serverTiming: Array<ServerTimingEntry> = []
+	let hop: { binding: HopDiagnosticBinding; hopId: string } | undefined
+	const onHopDiagnostic = (binding: HopDiagnosticBinding) => {
+		hop = { binding, hopId: newHopDiagnosticId(binding.owner.runId) }
+	}
+	const finishHop = (response: Response) => {
+		if (!hop) return response
+		const { binding, hopId } = hop
+		const correlated = new Response(response.body, response)
+		correlated.headers.set(hopDiagnosticHeader, hopId)
+		input.waitUntil(
+			emitHopDiagnostic(input.env, binding, hopId, response.status).catch(
+				(error: unknown) => reportHandledError('emit-hop-diagnostic', error),
+			),
+		)
+		return correlated
+	}
 	try {
 		if (url.pathname === openApiDocumentPath) {
 			if (input.request.method !== 'GET' && input.request.method !== 'HEAD') {
@@ -737,7 +761,13 @@ export async function handleOpenApiRequest(input: {
 		if (isLocalExecutePackageWasmRoute(url.pathname)) {
 			return await handleLocalExecutePackageWasmRoute({ ...input, url })
 		}
-		return await handleOperation({ ...input, url, serverTiming })
+		const response = await handleOperation({
+			...input,
+			url,
+			serverTiming,
+			onHopDiagnostic,
+		})
+		return finishHop(response)
 	} catch (error) {
 		const apiError = toApiError(error)
 		reportApiServerError({
@@ -762,6 +792,6 @@ export async function handleOpenApiRequest(input: {
 					: 'Server-Timing'
 			apiError.headers[header] = formatServerTimingHeader(serverTiming)
 		}
-		return apiErrorResponse(apiError)
+		return finishHop(apiErrorResponse(apiError))
 	}
 }
