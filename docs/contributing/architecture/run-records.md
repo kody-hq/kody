@@ -326,6 +326,14 @@ table.
 | `package_run_successes` | Per-package success counters toward activation.                                                                                                                                                                                               | Never pruned.                                                                                                                                                                            |
 | `activation_milestones` | One row each for `package_run_succeeded` and `package_activated` (`package_id` on the second). High-frequency HTTP surfaces (`webhook`, `app_fetch`) do not count; activation means two unattended capability successes for the same package. | Never pruned.                                                                                                                                                                            |
 
+Reconcile can skip creating a publish workflow when RunLog already has an active
+run or live reservation for the same binding, package, source, and enqueued
+commit. RunLog checks publish provenance on both external-push and
+reconciled-push projections; for older reconcile rows without package and source
+columns populated, it checks the source and commit in the idempotency key. See
+the
+[reservation test](../../../packages/worker/src/run-records/dedicated-state.workers.test.ts).
+
 `package_app_cpu_samples` holds sampled package-app CPU and wall time for
 [Activity](../../use/activity.md#app-performance-sampled).
 `DynamicWorkerUsageTail` on package-app isolates (loader suffix `-cpus1`) stores

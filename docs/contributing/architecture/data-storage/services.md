@@ -209,6 +209,10 @@ Two D1 reporting projections deliberately remain:
   (`derived-cache:v1:mcp-oauth-refresh-family:` / `-replay:`). Account deletion
   deletes keys derived from D1 source, commit, artifact, listing and package
   ids.
+  [Published JSON payloads](../../../../packages/worker/src/package-runtime/published-payload-kv.ts)
+  may be stored inline or split across KV keys. Callers can pass a byte budget
+  to `readPublishedPayloadJson`; exceeding it raises
+  `PublishedPayloadLimitError` instead of parsing the payload.
 
 ## R2 (`COMMUNITY_ASSETS`, `EMAIL_BLOBS`, `FILE_BLOBS`, `REPO_SESSION_BLOBS`)
 

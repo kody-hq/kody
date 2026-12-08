@@ -117,8 +117,8 @@ orphans, clashes, blockers, and warnings. It never returns row values.
   (`/@<slug>/webhooks/<kody id>/<name>/<url secret>`), and the URL secret moves
   with the endpoint, so the new URL is the old URL with the old prefix swapped
   for the new one. The URL secret segment is never in the output.
-- `enablements`: package, `trigger_kind`, `trigger_name`, `state`,
-  `enabler_user_id`, and `enabler_is_target_member`.
+- `enablements`: rows planned to move, with package, `trigger_kind`,
+  `trigger_name`, `state`, `enabler_user_id`, and `enabler_is_target_member`.
 - `jobs`: id, name, package, and the schedule summary.
 - `clashes`, `blockers`, and `warnings` are findings:
   `{ code, message, table?, subject? }`. `subject` names the row (a package,
@@ -130,11 +130,11 @@ orphans, clashes, blockers, and warnings. It never returns row values.
   suppressions, memory vectors, and memory embed fingerprints are left
   untouched. `skipOrphans` does not delete them.
 - `refusals`: the findings apply would refuse on (see the list that follows).
-- `fingerprint`: SHA-256 of the summary, with keys and list entries sorted. The
-  same plan always has the same fingerprint. It covers what an operator can
-  review (names, counts, destinations, findings), not values: secrets, tokens,
-  and storage contents move as they are when apply runs. Integration tokens
-  refresh on their own, so a fingerprint over values would drift constantly.
+- `fingerprint`: SHA-256 of the normalized summary, with keys and list entries
+  sorted. It covers names, planned counts, destinations, and findings. It
+  excludes secret and token values, storage contents, the user storage bucket
+  inventory count, and transient staging details (see
+  [release and approval review](./package-transfer.md#release-and-approval-review)).
 
 Apply refuses when the plan has any of these:
 
@@ -142,9 +142,9 @@ Apply refuses when the plan has any of these:
   OAuth app, MCP server, or webhook with the same identity. Clashes also cover a
   server id already registered in the target's McpClientHub, and a target
   StorageRunner that already holds data.
-- Blockers: resource grants naming source-org subjects, trigger enablements by
-  someone outside the target org, an integration whose OAuth app is not live, or
-  an MCP server with no connection in the source hub.
+- Blockers: resource grants naming source-org subjects, on or paused trigger
+  enablements whose enabler is not a target-org member, an integration whose
+  OAuth app is not live, or an MCP server with no connection in the source hub.
 - Orphans, unless `skipOrphans: true` (`orphans_present`).
 - A missing or mismatched `expectedFingerprint` on
   [apply through the admin capability](../../packages/worker/src/mcp/capabilities/admin/admin-org-resource-transfer.ts)

@@ -69,6 +69,7 @@ export type OrgTransferPlan = {
 	/** Rows re-pointed to the target owner, by table. */
 	moves: Record<OrgTransferMovedTable, Array<OrgTransferRow>>
 	enablementMode: EnablementTransferMode
+	/** Source enablements retained in leave mode, including rows that block apply. */
 	retainedEnablements: Array<OrgTransferRow>
 	/** Source bucket id → existing target bucket id (same scope and binding). */
 	bucketMerges: {

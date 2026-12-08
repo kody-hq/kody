@@ -14,15 +14,15 @@ does not open ingress; a minted URL secret in D1 does.**
 `package.json#kody.webhooks` entries (parsed by `parseAuthoredPackageJson` /
 `listPackageWebhooks`, `packages/worker/src/package-registry/`):
 
-| Field                | Rule                                                                                                                                                                                                                    |
-| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `name`, `export`     | Slug name; export must exist in `package.json#exports` (one to one, no `*`).                                                                                                                                            |
-| `responseMode`       | `ack` (default) or `sync`.                                                                                                                                                                                              |
-| `inputMode`          | `request` (default) or `params`.                                                                                                                                                                                        |
-| `rateLimitPerMinute` | Default 60, max 600 (gateway fan-in); still bounds a leaked URL.                                                                                                                                                        |
-| `verification`       | HMAC (algorithm, header, encoding, `secretName` only for provider-issued secrets; omit it for package-owned HMAC minted onto the URL record), `oidc-jwt` (issuer, JWKS URL, audience, optional email), or `url-secret`. |
-| `challenge`          | Platform-answered ownership quiz on the same URL.                                                                                                                                                                       |
-| `replay`             | Timestamp window and delivery-id dedupe (opt-in).                                                                                                                                                                       |
+| Field                | Rule                                                                                                                                                                                                                                        |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`, `export`     | Slug name; export must exist in `package.json#exports` (one to one, no `*`).                                                                                                                                                                |
+| `responseMode`       | `ack` (default) or `sync`.                                                                                                                                                                                                                  |
+| `inputMode`          | `request` (default) or `params`.                                                                                                                                                                                                            |
+| `rateLimitPerMinute` | Default 60, max 600 (gateway fan-in); still bounds a leaked URL.                                                                                                                                                                            |
+| `verification`       | HMAC (algorithm, header, encoding, `secretName` only for provider-issued secrets; omit it for package-owned HMAC minted onto the URL record), `oidc-jwt` (issuer, JWKS URL, audience, sender pin by subject and/or email), or `url-secret`. |
+| `challenge`          | Platform-answered ownership quiz on the same URL.                                                                                                                                                                                           |
+| `replay`             | Timestamp window and delivery-id dedupe (opt-in).                                                                                                                                                                                           |
 
 **Challenge** (`webhooks/challenge.ts`): the only type is
 `subscription-challenge`, with knobs for method, token location, proof and echo.
@@ -90,9 +90,12 @@ Route: `GET|POST /@:username/webhooks/:packageKodyId/:webhookName/:urlSecret`
    overlap, the previous hash. The previous URL lives 24h or until the first
    new-URL POST accepted for dispatch; HMAC, rate-limit, payload, declaration
    rejects and challenges do not retire it. Expired previous hashes are unknown.
-   Signing-secret rotation (`secretName` rename or value change) keeps previous
+   Signing-secret rotation (mapped credential or value change) keeps previous
    material (`previous_hmac_secret_*`) for 24h; verifying under the current key
-   retires it early.
+   retires it early. See
+   [signature resolution](../../../packages/worker/src/webhooks/signing-secret.ts)
+   and the
+   [delivery checks](../../../packages/worker/src/webhooks/http.workers.test.ts).
 5. Per-webhook rate limit (declared value if the name is live, else 60; max 600)
    → **429**, no history. A missing declaration then **404**s and records a
    rejected delivery.
@@ -103,19 +106,26 @@ Route: `GET|POST /@:username/webhooks/:packageKodyId/:webhookName/:urlSecret`
    - `url-secret` or omitted (permanently the same): the URL is the credential;
      signature headers are ignored. Declared HMAC or `oidc-jwt` never falls
      back.
-   - `oidc-jwt`: `verifyWebhookOidcJwt` (`webhooks/oidc-jwt.ts`, separate from
-     Kody's issuer in `src/oidc/`) reads `Authorization: Bearer`, checks RS256 /
-     ES256 against the JWKS (isolate cache bounded by entries, size and
-     `Cache-Control`; one refresh per minute on unknown `kid`), then `iss`,
-     `aud`, `exp` / `nbf` / `iat` (60s skew) and optional `email` with
-     `email_verified`. Failure → **401** with an `oidc_*` log error;
-     `Authorization` never reaches the export.
+   - `oidc-jwt`:
+     [the webhook verifier](../../../packages/worker/src/webhooks/oidc-jwt.ts)
+     reads `Authorization: Bearer` and delegates signature, JWKS caching and
+     time checks to the
+     [shared external OIDC verifier](../../../packages/worker/src/oidc-external/jwt.ts).
+     It matches the declared issuer and audience, plus any declared `sub`
+     (exact) and `email` (case-insensitive, with `email_verified` required to be
+     true if present). A validation failure returns **401** with an `oidc_*` log
+     error. The
+     [delivery test](../../../packages/worker/src/webhooks/http.workers.test.ts)
+     checks rejection and that `Authorization` is not forwarded in the export
+     headers.
    - HMAC: resolve `verification.secretName` by credential ID from the endpoint
-     mapping or org default. An absent, explicit None, or unusable mapping
-     returns **401** and records `verification_secret_unmapped:<key>`. With a
-     mapped Key, try it first, then the previous secret in grace, then
-     package-owned `webhook_endpoints.hmac_secret_encrypted`. Missing secret or
-     mismatch → **401** (missing secrets get a clear log error).
+     [mapping or org default](../../../packages/worker/src/webhooks/secret-needs.ts).
+     An endpoint mapping takes precedence, including explicit None. An absent or
+     unusable mapping returns **401** and records
+     `verification_secret_unmapped:<key>`; there is no lookup by credential
+     name. With a usable mapping, verification tries the mapped Key, the
+     previous signing value in grace, then any stored HMAC copy on the endpoint.
+     Without `secretName`, verification uses the package-owned HMAC.
    - Declared `replay.timestampHeader`: missing, unparseable or stale → same
      generic **401** before dispatch or any accepting run record. Declared
      `deliveryIdHeader`: missing → same; present → idempotency key.

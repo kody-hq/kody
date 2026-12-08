@@ -124,6 +124,21 @@ number. See the
 [pointer writes](../../../../packages/worker/src/repo/entity-sources.ts) and
 [publish pointer model](../../../models/publish-pointer/PublishPointer.tla).
 
+A resumed rollback passes the restored commit and attempt to
+`refreshSavedPackageProjection`. Its saved-package update checks the same live
+source, matching published and serving commits, matching published attempt, and
+no held commit in the write itself. A mismatch is reported as superseded; see
+the
+[race test for a newer publish landing during refresh](../../../../packages/worker/src/package-registry/service.node.test.ts).
+
+For the current indexed bundle commit, the
+[`published-bundle-artifacts` reader](../../../../packages/worker/src/package-runtime/published-bundle-artifacts.ts)
+checks the payload against the identity row, including its dependencies and,
+when present, its digest. Historical serving commits use their commit-keyed
+payload without comparing against a newer row's digest. The
+[app serving tests](../../../../packages/worker/src/package-runtime/published-bundle-artifacts-serving.node.test.ts)
+cover stale writes and mismatched indexed digests.
+
 ### Reconcile cron
 
 `packages/worker/src/jobs/reconcile-artifacts-pushes.ts` is a safety net for

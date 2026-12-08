@@ -73,10 +73,12 @@ another URL** in Settings, then pick the verification and challenge Keys on that
 URL's card in Triggers. Those saves leave the new URL off and do not change
 other URLs. Click **Approve this URL** when the picks are ready. The endpoint
 mapping beats the org default. An absent mapping, explicit **None**, or an
-unusable mapping rejects verification with a 401 and records
-`verification_secret_unmapped:<key>` in delivery history. Verification tries the
-mapped Key, the previous Key during rotation grace, then a stored HMAC copy.
-Never inline a secret value.
+unusable mapping
+[rejects verification](../../packages/worker/src/webhooks/secret-needs.ts)
+without looking up a Key by name. Delivery returns 401 and records
+`verification_secret_unmapped:<key>`. With a usable mapping, verification tries
+the mapped Key, the previous signing value during rotation grace, then any
+stored HMAC copy. Never inline a secret value.
 
 Declaring a webhook does **not** open ingress.
 

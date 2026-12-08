@@ -277,6 +277,7 @@ export async function refreshSavedPackageProjection(input: {
 	userEmail?: string | null
 	packageId: string
 	sourceId: string
+	/** Fence a rollback refresh to the restored serving revision. */
 	expectedServingRevision?: { commit: string; attempt: number }
 	rebuildArtifacts?: boolean
 	/**

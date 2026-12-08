@@ -289,6 +289,7 @@ export async function updateSavedPackage(
 		 * Used so a concurrent clearer cannot be overwritten by a stale writer.
 		 */
 		expectedUpdatedAt?: string
+		/** Match the live source's published and serving commit and attempt, with no held commit. */
 		expectedServingRevision?: {
 			sourceId: string
 			commit: string

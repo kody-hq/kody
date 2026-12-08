@@ -95,18 +95,19 @@ callbacks on loopback. CLI API tokens do not work on `/mcp`.
 
 ### MCP Tasks pilot
 
-MCP Tasks are off by default. A selected account needs an explicit `mcp-tasks`
-user override, and a global disable overrides that setting. An opted-in OAuth
-client that declares Tasks can receive a task for an admitted cloud `execute`
-once its code is prepared. The workflow uses the existing five-minute sandbox
-budget and counts against the workspace's concurrent workflow limit. Calls
-routed through an execution context, and calls whose prepared graph may resolve
-computed Kody package imports, keep their usual follow handles.
+Eligible cloud `execute` calls can return a task that the client polls for the
+result. The pilot is off by default.
 
-The client polls the same run without starting it again. The task is accessible
-only through the issuing OAuth grant and expires after one hour. Cancellation
-attempts to terminate the workflow. Work already running in the sandbox may
-continue.
+- **Opt in:** The account needs an explicit `mcp-tasks` user override, the flag
+  must not be globally disabled, and the modern OAuth client must declare Tasks.
+- **Follow the result:** Tasks expire after one hour. A
+  [different OAuth grant gets the same response as an unknown task ID](../../packages/worker/src/mcp/tasks/tasks-wire.node.test.ts).
+  Cancellation attempts to terminate the workflow; work already running in the
+  sandbox may continue.
+
+See the
+[pilot details](../contributing/decisions/0005-mcp-dual-lane-stateless-migration.md#mcp-tasks-compatibility-pilot)
+for routing exceptions, admission and workflow limits.
 
 ### Coding vs non-coding agents
 
