@@ -6,7 +6,8 @@ import {
 import { useRouteContext } from '@tanstack/react-router'
 import { pageQueryInputOrg } from './page-query-scope.ts'
 
-const credentialResources = new Set([
+/** Every page that reads credential state, including MCP servers and OAuth connections. */
+export const credentialResources = [
 	'loadCredentialsPage',
 	'loadPackageCredentialsPage',
 	'loadSecretsPage',
@@ -17,7 +18,8 @@ const credentialResources = new Set([
 	'loadWorkflowsPage',
 	'loadWorkflowDetail',
 	'loadWebhooksPage',
-])
+] as const
+const credentialResourceSet = new Set<string>(credentialResources)
 /** Both direct credential edits and approval decisions refresh the same consumers. */
 export async function invalidateCredentialResources(
 	client: QueryClient,
@@ -29,7 +31,7 @@ export async function invalidateCredentialResources(
 		predicate: ({ queryKey }: { queryKey: ReadonlyArray<unknown> }) =>
 			queryKey[0] === 'page' &&
 			queryKey[1] === actorKey &&
-			credentialResources.has(String(queryKey[2])) &&
+			credentialResourceSet.has(String(queryKey[2])) &&
 			pageQueryInputOrg(queryKey[3]) === orgSlug,
 	}
 	await client.cancelQueries({

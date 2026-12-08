@@ -3,7 +3,7 @@ import {
 	QueryClient,
 	QueryObserver,
 } from '@tanstack/react-query'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { mcpServerMutationOptions } from './pages/account-mcp-server-mutation.ts'
 
 test.each([false, true])(
@@ -76,6 +76,63 @@ test.each([false, true])(
 		expect(reads).toBe(1)
 		expect(client.getQueryData(key)).toEqual({ enabled: false })
 		unsubscribe()
+		client.clear()
+	},
+)
+
+test.each([false, true])(
+	'Close during a pending MCP write still shows the committed status in Credentials, lost response: %s',
+	async (lost) => {
+		const client = new QueryClient({
+			defaultOptions: { queries: { retry: false } },
+		})
+		const credentials = [
+			'page',
+			'actor-a',
+			'loadCredentialsPage',
+			{ orgSlug: 'org-a', credentialId: 'server-1' },
+		]
+		let enabled = true
+		let releaseWrite!: () => void
+		let releaseRead!: () => void
+		const mutation = new MutationObserver(
+			client,
+			mcpServerMutationOptions(
+				client,
+				{ actorKey: 'actor-a', orgSlug: 'org-a' },
+				async (_id: string) => {
+					await new Promise<void>((resolve) => {
+						releaseWrite = resolve
+					})
+					enabled = false
+					if (lost) throw new Error('Response lost')
+					return { ok: true }
+				},
+			),
+		)
+		const settled = mutation.mutate('server-1').catch(() => undefined)
+		await vi.waitFor(() => expect(releaseWrite).toBeTypeOf('function'), {
+			interval: 1,
+		})
+		const read = vi.fn(async () => {
+			const snapshot = enabled
+			if (snapshot)
+				await new Promise<void>((resolve) => {
+					releaseRead = resolve
+				})
+			return { enabled: snapshot }
+		})
+		const close = client.fetchQuery({ queryKey: credentials, queryFn: read })
+		await vi.waitFor(() => expect(releaseRead).toBeTypeOf('function'), {
+			interval: 1,
+		})
+		releaseWrite()
+		await Promise.resolve()
+		releaseRead()
+		await expect(close).resolves.toEqual({ enabled: true })
+		await settled
+		expect(read).toHaveBeenCalledTimes(2)
+		expect(client.getQueryData(credentials)).toEqual({ enabled: false })
 		client.clear()
 	},
 )
