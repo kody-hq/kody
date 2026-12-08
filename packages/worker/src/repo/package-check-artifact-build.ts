@@ -100,6 +100,7 @@ async function buildStagedTargets(input: {
 	saveStagedBundles?: true
 	signal?: AbortSignal
 	serialChunks?: boolean
+	retryStagedWrites?: true
 	onStagedBundle?: (
 		target: PublishedPackageArtifactBuildTarget,
 		bundle: NonNullable<IsolatedArtifactRebuildTargetResult['stagedBundle']>,
