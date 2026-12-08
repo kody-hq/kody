@@ -1492,6 +1492,7 @@ export async function runBundledModuleWithRegistry(
 	let runRecordFinished = false
 	const callerOwnsScheduledJobRun =
 		options?.runRecordHandle != null &&
+		options.runRecordHandle.context.metadata?.trigger !== 'manual' &&
 		(options.runRecord?.surface === 'job' ||
 			options.runRecordHandle.context.surface === 'job')
 	let exposeRunId = runRecordHandle?.persistence === 'eager'

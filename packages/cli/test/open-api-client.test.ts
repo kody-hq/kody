@@ -327,6 +327,21 @@ test('buildOpenApiHttpRequest splits path / query / body like MCP api params', (
 	)
 })
 
+test('jobRunNow uses the job id in the path and preserves wait: false in the body', () => {
+	assert.deepEqual(
+		buildOpenApiHttpRequest({
+			route: {
+				operationId: 'jobRunNow',
+				method: 'POST',
+				pathTemplate: '/v1/jobs/{id}/run',
+				pathParamNames: ['id'],
+			},
+			params: { id: 'job-123', wait: false },
+		}),
+		{ method: 'POST', path: '/v1/jobs/job-123/run', body: { wait: false } },
+	)
+})
+
 test('assertApiOperationAllowed refuses bootstrap redeem', () => {
 	assert.throws(
 		() => assertApiOperationAllowed(cliCredentialBootstrapRedeemOperationId),

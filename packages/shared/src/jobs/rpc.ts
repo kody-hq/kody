@@ -35,6 +35,7 @@ export type JobsServiceContract = JobsStore & {
 		callerContext?: McpCallerContext | null
 		repoCheckPolicyOverride?: JobRepoCheckPolicy | null
 	}): Promise<RunJobNowResult>
+	runJobNowFollow(input: RunJobNowFollowInput): Promise<RunJobNowFollowResult>
 	/**
 	 * Resends a parked `kody-scheduled-dispatch-dlq` body to the scheduled
 	 * dispatch queue (the jobs worker owns that producer). Rejects bodies that
@@ -61,6 +62,22 @@ export type RunJobNowResult = {
 	job: JobView
 	execution: JobExecutionResult
 }
+
+export type RunJobNowFollowInput = {
+	userId: OwnerId
+	jobId: string
+	callerContext: McpCallerContext
+	wait: boolean
+}
+
+export type RunJobNowFollowResult =
+	| {
+			status: 'completed'
+			run_id: string
+			job: JobView
+			execution: JobExecutionResult
+	  }
+	| { status: 'in_progress'; run_id: string }
 
 /**
  * Service-binding contract the main worker exposes to the jobs worker
@@ -90,6 +107,7 @@ export type JobsHostContract = {
 		jobId: string
 		callerContext?: McpCallerContext | null
 		repoCheckPolicyOverride?: JobRepoCheckPolicy | null
+		onStarted?: (runId: string) => Promise<void>
 	}): Promise<RunJobNowResult>
 	/** Execute one platform scheduled lane with failure isolation. */
 	runScheduledLane(message: ScheduledLaneMessage): Promise<ScheduledLaneOutcome>

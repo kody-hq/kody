@@ -1,5 +1,6 @@
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
+import type { RunJobNowFollowInput } from '@kody-internal/shared/jobs/rpc.ts'
 import type { JobManagerDebugState } from '@kody-internal/shared/jobs/manager-debug.ts'
 import {
 	optionalOrgAuditWriter,
@@ -124,9 +125,7 @@ export async function exportJobManagerForUser(input: {
 }
 
 /**
- * Run one job now (trigger `manual`). Both manual lanes, the website Run now
- * button and the `jobRunNow` capability, come through here, so the `job.ran`
- * org audit row is recorded here once the run finishes, success or error.
+ * Run one job now from the website and record the terminal audit row.
  */
 export async function runJobNowViaManager(input: {
 	env: Env
@@ -159,4 +158,15 @@ export async function runJobNowViaManager(input: {
 		},
 	)
 	return result
+}
+
+export async function runJobNowFollowViaManager(
+	input: RunJobNowFollowInput & { env: Env },
+) {
+	const { env, ...request } = input
+	const jobs = jobsService(env)
+	if (!jobs) {
+		throw new Error('Missing JOBS binding for jobs scheduling.')
+	}
+	return jobs.runJobNowFollow(request)
 }

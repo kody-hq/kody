@@ -680,7 +680,12 @@ modules
   60s idle timeout.
 - `jobUpdate` changes schedule, timezone, enabled, kill switch, params and
   `expires_at` (UTC ISO auto-disable; null clears). Name and source change in
-  the repo. `jobRunNow` runs it immediately.
+  the repo. `jobRunNow` starts it immediately and normally waits for the result.
+  Pass `wait: false` to return as soon as it starts. If the request does not
+  wait or reaches its wait limit, it returns `status: "in_progress"` and
+  `run_id`. Poll `runGet` with that ID instead of starting another run. The same
+  flag works in MCP and the Open API, including
+  `kody api jobRunNow --params '{"id":"<job-id>","wait":false}'`.
 - The scheduler disables a job at `expires_at`, or when it cannot compute the
   next run (emailing org owners); re-enable at `/@<slug>/-/jobs`.
 

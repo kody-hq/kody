@@ -100,7 +100,7 @@ Usage:
                [--credential <key=id:credential-id>]… [--context <id|name>] [--fallback chain] [--requires fs,lan] [--chain <a,b,cloud>] [--target prod|mock] [--token <token>] [--api-url <url>] [--local] [--allow-private-network]
   kody dev [serve] [--org <slug>] [--target prod|mock] [--reset-storage] [--host <addr>] [--expose-prod] [--port <n>] [--app-base-path <path>] [--allow-private-network] [--no-live-reload] [--run-jobs] [--simulate-latency] [--cold] [--clock <iso|ms>] [--cpu-limit-ms <n>] [--json] [--ready-file <path>]
   kody dev fetch <path> [--method <verb>] [--body <file>] [--target prod|mock] [--json] [--no-attach]
-  kody dev job <name> [--target prod|mock] [--dry-run] [--json]
+  kody dev job <name> [--target prod|mock] [--dry-run] [--no-wait] [--json]
   kody dev webhook <name> --body <file.json> [--target prod|mock] [--dry-run] [--json]
   kody dev emit <event> --body <event.json> [--target prod|mock] [--dry-run] [--json]
   kody dev check [--target prod|mock] [--build local] [--offline] [--debug] [--json]
@@ -420,6 +420,9 @@ ${orgBlock}
   --dry-run  With \`kody dev job|webhook|emit\`, print the module path and
              params that would run without invoking (safe against prod side
              effects). Does not apply to serve/fetch/check.
+
+  --no-wait  With \`kody dev job\` attached to a running mock dev server,
+             return the run ID as soon as the run starts.
 
   --passthrough <host,…>
              With \`--target mock\` and a package \`.kody/mocks.ts\`, allow

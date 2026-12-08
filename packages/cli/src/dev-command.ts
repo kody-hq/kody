@@ -503,6 +503,7 @@ export async function runDevFetch(input: {
 async function tryAttachedDevCall(input: {
 	target: KodyTarget
 	cwd?: string
+	requireRunningServer?: boolean
 	steps: (
 		call: (
 			operation: string,
@@ -522,6 +523,7 @@ async function tryAttachedDevCall(input: {
 	}
 	const session = await resolveLocalKodySession({
 		manifest,
+		requireRunningServer: input.requireRunningServer,
 		onStatus: (message) => input.io.stderr(`${message}\n`),
 	}).catch(async (error: unknown) => {
 		await input.closeMock?.()
@@ -557,6 +559,7 @@ export async function runDevJob(input: {
 	cwd?: string
 	json?: boolean
 	dryRun?: boolean
+	wait?: false
 	allowPrivateNetwork?: boolean
 	io: DevIo
 }): Promise<number> {
@@ -592,6 +595,7 @@ export async function runDevJob(input: {
 	const attached = await tryAttachedDevCall({
 		target: input.target,
 		cwd: input.cwd,
+		requireRunningServer: input.wait === false,
 		io: input.io,
 		closeMock: input.auth.closeMock,
 		steps: async (call) => {
@@ -608,10 +612,22 @@ export async function runDevJob(input: {
 					target: input.target,
 				})
 			}
-			return await call('jobRunNow', { id: match.id })
+			return await call('jobRunNow', {
+				id: match.id,
+				...(input.wait === false ? { wait: false } : {}),
+			})
 		},
 	})
 	if (attached !== null) return attached
+	if (input.wait === false) {
+		await input.auth.closeMock?.()
+		throw new StructuredCliError({
+			code: 'dev_local_call_failed',
+			message:
+				'`--no-wait` requires a running `kody dev` with `--target mock`.',
+			target: input.target,
+		})
+	}
 	// Scheduler contract: no params. Without a running kody dev this runs once.
 	return await runPackageModuleOnce({
 		manifest,

@@ -10,6 +10,7 @@ import {
 	changedJobFields,
 	jobAuditActions,
 	recordJobAudit,
+	recordJobRunAudit,
 } from './job-audit.ts'
 import {
 	optionalOrgAuditWriter,
@@ -55,6 +56,8 @@ import { runBundledModuleWithRegistry } from '#mcp/run-kody-registry.ts'
 import {
 	abandonRunRecord,
 	claimRunRecord,
+	createRunRecordHandle,
+	ensureRunRecordStarted,
 	finishRunRecord,
 	getJobRunObservability,
 	getRunRecord,
@@ -451,6 +454,9 @@ async function executePublishedJobArtifact(input: {
 					kodyId: packageContext.kodyId,
 				}
 			: {}),
+	}
+	if (input.runRecordHandle?.context.metadata?.trigger === 'manual') {
+		Object.assign(input.runRecordHandle.context, runRecord)
 	}
 	// Avoid a top-level jobs -> package-invocations cycle during capability
 	// registry initialization.
@@ -1232,6 +1238,7 @@ export async function executeJobOnce(input: {
 						// surfaces the error immediately.
 						if (
 							input.runRecordHandle &&
+							input.runRecordHandle.context.metadata?.trigger !== 'manual' &&
 							isTransientJobExecutionError(result.error)
 						) {
 							throw new TransientJobExecutionError(errorMessage, {
@@ -1264,7 +1271,11 @@ export async function executeJobOnce(input: {
 				if (error instanceof TransientJobExecutionError) {
 					throw error
 				}
-				if (input.runRecordHandle && isTransientJobExecutionError(error)) {
+				if (
+					input.runRecordHandle &&
+					input.runRecordHandle.context.metadata?.trigger !== 'manual' &&
+					isTransientJobExecutionError(error)
+				) {
 					throw new TransientJobExecutionError(
 						formatScheduledJobExecutionError(error),
 						{
@@ -1452,7 +1463,9 @@ async function runRepoBackedJob(input: {
 			entryPoint: resolved.entryPoint,
 			missingDependencies,
 			snapshotCreatedAt: resolved.snapshotCreatedAt,
-			retryable: input.runRecordHandle != null,
+			retryable:
+				input.runRecordHandle != null &&
+				input.runRecordHandle.context.metadata?.trigger !== 'manual',
 		})
 	}
 	return await rebuildAndExecuteJobArtifact({
@@ -1488,6 +1501,7 @@ export async function runJobNow(input: {
 	callerContext?: McpCallerContext | null
 	repoCheckPolicyOverride?: JobRepoCheckPolicy | null
 	waitUntil?: (promise: Promise<unknown>) => void
+	onStarted?: (runId: string) => Promise<void>
 }) {
 	return await withAccountWriteLease({
 		db: input.env.APP_DB,
@@ -1514,14 +1528,63 @@ export async function runJobNow(input: {
 					`Job "${input.jobId}" has no stored execution context. Re-publish the package to refresh it.`,
 				)
 			}
-			const outcome = await executeJobOnce({
-				env: input.env,
-				job: row.record,
-				callerContext: storedCallerContext,
-				source,
-				repoCheckPolicyOverride: input.repoCheckPolicyOverride,
-				waitUntil: input.waitUntil,
-			})
+			const handle = input.onStarted
+				? await startManualJobRun({ ...input, job: row.record })
+				: null
+			let outcome: JobExecutionOutcome
+			try {
+				if (handle) await input.onStarted?.(handle.id)
+				outcome = await executeJobOnce({
+					env: input.env,
+					job: row.record,
+					callerContext: storedCallerContext,
+					source,
+					repoCheckPolicyOverride: input.repoCheckPolicyOverride,
+					waitUntil: input.waitUntil,
+					runRecordHandle: handle,
+				})
+			} catch (error) {
+				if (!handle) throw error
+				const now = new Date().toISOString()
+				outcome = {
+					execution: { ok: false, error: formatJobError(error), logs: [] },
+					startedAt: handle.startedAt,
+					finishedAt: now,
+					durationMs: Date.parse(now) - Date.parse(handle.startedAt),
+				}
+			}
+			const execution = outcome.execution
+			const deferred = Boolean(execution.ok && execution.deferred)
+			if (handle) {
+				if (!deferred) {
+					await finishRunRecord({
+						env: input.env,
+						handle,
+						status: execution.ok ? 'success' : 'error',
+						logs: execution.logs,
+						...(execution.ok
+							? { result: execution.result }
+							: { error: execution.error }),
+						onlyIfRunning: true,
+						waitUntil: input.waitUntil,
+					})
+				}
+				await recordJobRunAudit(
+					optionalOrgAuditWriter(
+						input.env,
+						input.callerContext?.request ?? null,
+						input.callerContext
+							? orgAuditCauseFromCaller(input.callerContext)
+							: null,
+					),
+					{
+						orgId: input.userId,
+						jobId: row.id,
+						name: row.record.name,
+						ok: execution.ok,
+					},
+				)
+			}
 			const updated = applyExecutionOutcome(row.record, outcome, {
 				nextRunAt: computeNextRunAt({
 					schedule: row.record.schedule,
@@ -1533,9 +1596,6 @@ export async function runJobNow(input: {
 			// before it would undo a turn-off, edit, or publish made meanwhile.
 			// Deferred execution-context runs advance nextRunAt immediately while
 			// preserving lastRunStatus/lastRunAt for terminal context settlement.
-			const deferred = Boolean(
-				outcome.execution.ok && outcome.execution.deferred,
-			)
 			await jobsData(input.env).recordJobRunNowOutcome({
 				userId: input.userId,
 				jobId: input.jobId,
@@ -1562,6 +1622,33 @@ export async function runJobNow(input: {
 			}
 		},
 	})
+}
+
+async function startManualJobRun(input: {
+	env: Env
+	userId: OwnerId
+	job: JobRecord
+	callerContext?: McpCallerContext | null
+}) {
+	const handle = createRunRecordHandle({
+		env: input.env,
+		userId: input.userId,
+		request: input.callerContext?.request,
+		context: {
+			surface: 'job',
+			name: input.job.name,
+			jobId: input.job.id,
+			storageId: input.job.storageId,
+			sourceId: input.job.sourceId,
+			packageId: requirePackageIdFromJobId(input.job.id),
+			publishedCommit: input.job.publishedCommit,
+			metadata: { trigger: 'manual' },
+		},
+	})
+	if (!handle || !(await ensureRunRecordStarted({ env: input.env, handle }))) {
+		throw new Error('Could not record the job run. The job was not started.')
+	}
+	return handle
 }
 
 async function resolveScheduledJobRunAttribution(input: {

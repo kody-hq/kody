@@ -7,6 +7,7 @@ export const devCallUnavailable = Symbol('devCallUnavailable')
 
 export async function resolveLocalKodySession(input: {
 	manifest: KodyPackageManifest
+	requireRunningServer?: boolean
 	onStatus?: (message: string) => void
 	passthroughHosts?: ReadonlyArray<string>
 	allowPrivateNetwork?: boolean
@@ -55,7 +56,8 @@ export async function resolveLocalKodySession(input: {
 		}
 	}
 	// The stub runtime only exists for the CLI's own offline test suite.
-	if (process.env.KODY_DEV_STUB_RUNTIME === '1') return null
+	if (input.requireRunningServer || process.env.KODY_DEV_STUB_RUNTIME === '1')
+		return null
 	input.onStatus?.(
 		'Starting one-shot local Kody with the package dev-state store.',
 	)
