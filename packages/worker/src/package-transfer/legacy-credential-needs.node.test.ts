@@ -1096,7 +1096,7 @@ test('an older stored closure does not hide a live webhook mapping from transfer
 	).toEqual({ stale: 0, deleted: 0, unreadable: true })
 })
 
-test('stale mapping cleanup preserves an unreadable importer and returns the next page', async () => {
+test('stale mapping cleanup refuses an incomplete page and paginates after repair', async () => {
 	const { sqlite, db, credentialId } = await seedCredential()
 	const putManifest = (kodyId: string, imports?: string) => {
 		const identity = { sourceId: `src-${kodyId}`, publishedCommit: 'commit-1' }
@@ -1137,17 +1137,34 @@ test('stale mapping cleanup preserves an unreadable importer and returns the nex
 	)
 	const map =
 		sqlite.prepare(`INSERT INTO credential_mappings (id, org_id, package_id, need_key, target, credential_ids_json, created_at, updated_at)
-		VALUES (?, ?, ?, 'removed', 'org', ?, ?, ?)`)
-	map.run('map-beta', src, pkgB, JSON.stringify([credentialId]), now, now)
-	for (let index = 0; index < 20; index += 1) {
+		VALUES (?, ?, ?, ?, 'org', ?, ?, ?)`)
+	map.run(
+		'map-beta',
+		src,
+		pkgB,
+		'example',
+		JSON.stringify([credentialId]),
+		now,
+		now,
+	)
+	const addCleanupCandidate = (index: number) => {
 		const kodyId = `cleanup-${index}`
 		const id = addPackage(sqlite, kodyId, 'export default () => 1')
 		sqlite
 			.prepare('UPDATE entity_sources SET entity_id = ? WHERE id = ?')
 			.run(id, `src-${kodyId}`)
 		putManifest(kodyId)
-		map.run(`map-${kodyId}`, src, id, JSON.stringify([credentialId]), now, now)
+		map.run(
+			`map-${kodyId}`,
+			src,
+			id,
+			'removed',
+			JSON.stringify([credentialId]),
+			now,
+			now,
+		)
 	}
+	for (let index = 0; index < 19; index += 1) addCleanupCandidate(index)
 	const ctx = {
 		env: { ...testEnv(db), AUDIT_DB: createAuditTestDb() },
 		callerContext: createMcpCallerContext({
@@ -1163,6 +1180,17 @@ test('stale mapping cleanup preserves an unreadable importer and returns the nex
 		}),
 	}
 	const cleanup = adminStaleCredentialMappingsCleanupCapability.handler
+	await expect(cleanup({ org_id: src }, ctx)).rejects.toThrow(
+		'Credential cleanup refused: the scan is incomplete for @bradhave/beta. Stored credential needs are missing for src-beta@commit-1. No mappings were returned or deleted.',
+	)
+	await expect(cleanup({ org_id: src, apply: true }, ctx)).rejects.toThrow(
+		'Credential cleanup refused: the scan is incomplete',
+	)
+	expect(
+		sqlite.prepare('SELECT COUNT(*) AS count FROM credential_mappings').get(),
+	).toEqual({ count: 20 })
+	declareExampleNeed(sqlite, 'beta')
+	addCleanupCandidate(19)
 	const preview = await cleanup({ org_id: src, apply: false }, ctx)
 	expect(preview).toMatchObject({ applied: false, deleted_count: 0 })
 	expect(preview.fingerprint).toMatch(/^[a-f0-9]{64}$/)
@@ -1215,14 +1243,9 @@ test('stale mapping cleanup preserves an unreadable importer and returns the nex
 	expect(first.next_cursor).not.toBeNull()
 	const second = await apply(first.next_cursor!)
 	expect(second.next_cursor).toBeNull()
-	expect(first.packages_unreadable + second.packages_unreadable).toBe(1)
+	expect(first.packages_unreadable + second.packages_unreadable).toBe(0)
 	expect([...first.unreadable_packages, ...second.unreadable_packages]).toEqual(
-		[
-			{
-				package: expect.stringMatching(/\/beta$/),
-				reason: 'Stored credential needs are missing for src-beta@commit-1.',
-			},
-		],
+		[],
 	)
 	expect(first.deleted_count + second.deleted_count).toBe(20)
 	expect(first.stale_mappings.length + second.stale_mappings.length).toBe(20)

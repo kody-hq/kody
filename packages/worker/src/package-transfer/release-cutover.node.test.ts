@@ -120,6 +120,81 @@ test('renames literal require specifiers in a source-root snapshot using reposit
 	)
 })
 
+test('an over-budget published snapshot refuses staging before starting a build', async () => {
+	const { db } = await seed()
+	const { kv } = createMemoryKvNamespace()
+	const env = { APP_DB: db, BUNDLE_ARTIFACTS_KV: kv } as Env
+	const sourceId = 'src-alpha'
+	const source = (await getEntitySourceById(db, sourceId))!
+	await kv.put(
+		buildPublishedSourceSnapshotKvKey({
+			sourceId,
+			publishedCommit: source.published_commit!,
+		}),
+		JSON.stringify({ large: 'x'.repeat(8 * 1024 * 1024) }),
+	)
+	const builds = buildCheck.mock.calls.length
+	expect(
+		await stageRenamedTransferRelease({
+			env,
+			baseUrl: 'https://example.test',
+			packageId: pkgA,
+			sourceId,
+			from: { id: src, slug: 'bradhave' },
+			to: { id: dst, slug: 'haveman' },
+			targetName: '@haveman/alpha',
+			renames: new Map(),
+		}),
+	).toEqual({
+		failure: 'published_source_read_failed',
+		message:
+			'Could not verify retained bundle dependencies for @haveman/alpha: the published release exceeds the 8 MiB transfer staging budget.',
+	})
+	expect(buildCheck.mock.calls).toHaveLength(builds)
+})
+
+test('repoints a subscription in a rebuilt manifest without changing its handler', async () => {
+	const subscription = {
+		handler: './receive.ts',
+		description: 'Receive updates',
+	}
+	const release = {
+		files: {
+			'package.json': JSON.stringify({
+				name: '@before/demo',
+				version: '0.0.1',
+				kody: {
+					id: 'demo',
+					description: 'Fixture package',
+					emits: { '@before/demo.updated': { description: 'Update' } },
+					subscriptions: { '@before/source.changed': subscription },
+				},
+			}),
+		},
+		manifestPath: 'package.json',
+		targetName: '@after/demo',
+		fromSlug: 'before',
+		toSlug: 'after',
+		renames: new Map<string, string>(),
+		subscriptions: new Map([
+			['@before/source.changed', '@after/source.changed'],
+		]),
+		requiredEmittedTopics: ['@after/demo.updated'],
+	}
+	const rewritten = await rewriteTransferRelease(release)
+	expect(rewritten.manifest.kody.subscriptions).toEqual({
+		'@after/source.changed': expect.objectContaining(subscription),
+	})
+	await expect(
+		rewriteTransferRelease({
+			...release,
+			requiredEmittedTopics: ['@after/demo.missing'],
+		}),
+	).rejects.toThrow(
+		'The published release does not emit the required destination topic.',
+	)
+})
+
 test('expiry gives other staged refs a turn when a batch fails', async () => {
 	const { sqlite, db } = await seed()
 	for (let index = 0; index < 11; index++) {

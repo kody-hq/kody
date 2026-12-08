@@ -21,6 +21,7 @@ import {
 } from './credentials.ts'
 import { runPackageTransfer } from './run.ts'
 import { reconcileTransferReleases } from './reconcile-releases.ts'
+import type { SubscriptionRepoint } from './subscription-repoints.ts'
 
 /** Ids only: the workflow never holds a credential value. */
 export type OrgTransferApplyPayload = {
@@ -30,6 +31,7 @@ export type OrgTransferApplyPayload = {
 	toOrgId: string
 	packageIds: Array<string>
 	credentialIds: Array<string>
+	subscriptionRepoints?: ReadonlyArray<SubscriptionRepoint>
 	expectedFingerprint: string
 	wholeOrg?: { skipOrphans: boolean }
 }
@@ -151,6 +153,7 @@ export async function runOrgTransferApply(input: {
 			toOrgId: payload.toOrgId,
 			packageIds: payload.packageIds,
 			credentialIds: payload.credentialIds,
+			subscriptionRepoints: payload.subscriptionRepoints,
 			mode: 'dry-run',
 			expectedFingerprint: payload.expectedFingerprint,
 			skipScans: true,
@@ -219,6 +222,7 @@ export async function runOrgTransferApply(input: {
 			toOrgId: payload.toOrgId,
 			packageIds: payload.packageIds,
 			credentialIds: payload.credentialIds,
+			subscriptionRepoints: payload.subscriptionRepoints,
 			mode: 'apply',
 			expectedFingerprint: payload.expectedFingerprint,
 			transferId: input.instanceId,

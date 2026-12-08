@@ -22,6 +22,7 @@ import {
 import {
 	ownsOrg,
 	packageTransferDetailsSchema,
+	subscriptionRepointsInput,
 } from './admin-package-transfer.ts'
 
 export const adminCredentialTransferCapability = defineDomainCapability(
@@ -42,6 +43,7 @@ export const adminCredentialTransferCapability = defineDomainCapability(
 		],
 		destructive: true,
 		inputSchema: z.object({
+			subscriptionRepoints: subscriptionRepointsInput,
 			fromOrgId: z.string().min(1).describe('Source org id (orgs.id).'),
 			toOrgId: z.string().min(1).describe('Target org id (orgs.id).'),
 			credentialIds: z
@@ -150,6 +152,7 @@ export const adminCredentialTransferCapability = defineDomainCapability(
 							fromOrgId: args.fromOrgId,
 							toOrgId: args.toOrgId,
 							packageIds,
+							subscriptionRepoints: args.subscriptionRepoints,
 							credentialIds,
 							mode: 'dry-run',
 							expectedFingerprint: args.expectedFingerprint,
@@ -171,6 +174,7 @@ export const adminCredentialTransferCapability = defineDomainCapability(
 							fromOrgId: args.fromOrgId,
 							toOrgId: args.toOrgId,
 							packageIds,
+							subscriptionRepoints: args.subscriptionRepoints,
 							credentialIds,
 							expectedFingerprint: args.expectedFingerprint,
 						}
@@ -195,6 +199,7 @@ export const adminCredentialTransferCapability = defineDomainCapability(
 						fromOrgId: args.fromOrgId,
 						toOrgId: args.toOrgId,
 						packageIds,
+						subscriptionRepoints: args.subscriptionRepoints,
 						credentialIds,
 						mode: args.mode,
 						expectedFingerprint: args.expectedFingerprint,

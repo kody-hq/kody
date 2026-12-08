@@ -11,6 +11,10 @@ import {
 } from '#worker/org-transfer/apply.ts'
 import { defaultOrgTransferEffects } from '#worker/org-transfer/effects.ts'
 import type { OrgTransferFinding } from '#worker/org-transfer/findings.ts'
+import {
+	reviewSubscriptionRepoints,
+	type SubscriptionRepoint,
+} from './subscription-repoints.ts'
 import type {
 	OrgTransferRow,
 	OrgTransferSnapshot,
@@ -20,6 +24,7 @@ import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { listPackageEmittedEvents } from '#worker/package-registry/manifest.ts'
 import { loadServingPackageManifestBySourceId } from '#worker/package-registry/source.ts'
 import { storageRunnerTransferStub } from '#worker/storage-runner.ts'
+import { createIsolatedArtifactRebuildRunner } from '#worker/repo/isolated-artifact-rebuild.ts'
 import { narrowOrgTransferSnapshotToPackages } from './narrow.ts'
 import { loadPackageTransferSnapshot } from './snapshot.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
@@ -157,6 +162,16 @@ export function buildPackageTransferStatements(input: {
 }): Array<D1PreparedStatement> {
 	const { db, details, now } = input
 	const statements: Array<D1PreparedStatement> = []
+	for (const row of details.subscription_repoints ?? []) {
+		statements.push(
+			db
+				.prepare(
+					`UPDATE enablements SET trigger_name = ?, updated_at = ?
+				 WHERE org_id = ? AND package_id = ? AND trigger_kind = 'subscription' AND trigger_name = ?`,
+				)
+				.bind(row.toTopic, now, input.toOrgId, row.packageId, row.fromTopic),
+		)
+	}
 	for (const redirect of [
 		...details.redirects_restored,
 		...details.redirects_ended,
@@ -230,6 +245,7 @@ export function packageTransferScope(input: {
 	packageIds: Array<string>
 	/** Credentials to move in the same batch (adminCredentialTransfer). */
 	credentialIds?: Array<string>
+	subscriptionRepoints?: ReadonlyArray<SubscriptionRepoint>
 	transferId: string
 	nowMs?: () => number
 	/** Replaces the whole-source credential-use gate (the apply workflow's recheck). */
@@ -296,27 +312,35 @@ export function packageTransferScope(input: {
 				),
 			])
 			const emittedTopics = new Map(
-				await Promise.all(
-					plan.moves.saved_packages
-						.filter(
-							(row) => typeof row['source_id'] === 'string' && row['source_id'],
-						)
-						.map(async (row) => {
-							const loaded = await loadServingPackageManifestBySourceId({
-								env,
-								baseUrl: input.baseUrl,
-								userId: plan.from.id,
-								sourceId: String(row['source_id']),
-							})
-							return [
-								String(row['id']),
-								listPackageEmittedEvents(loaded.manifest).map(
-									(event) => event.topic,
-								),
-							] as const
-						}),
+				await mapWithConcurrency(
+					plan.moves.saved_packages.filter(
+						(row) => typeof row['source_id'] === 'string' && row['source_id'],
+					),
+					2,
+					async (row) => {
+						const loaded = await loadServingPackageManifestBySourceId({
+							env,
+							baseUrl: input.baseUrl,
+							userId: plan.from.id,
+							sourceId: String(row['source_id']),
+						})
+						return [
+							String(row['id']),
+							listPackageEmittedEvents(loaded.manifest).map(
+								(event) => event.topic,
+							),
+						] as const
+					},
 				),
 			)
+			const repoints = input.subscriptionRepoints?.length
+				? await reviewSubscriptionRepoints({
+						env,
+						baseUrl: input.baseUrl,
+						plan,
+						repoints: input.subscriptionRepoints,
+					})
+				: null
 			const firstParty = new Set(firstPartyOrgIds(env))
 			const movedCredentialIds = new Set(
 				movedCredentialRows(plan).map((row) => String(row['id'] ?? '')),
@@ -331,6 +355,7 @@ export function packageTransferScope(input: {
 				plan,
 				packageIds,
 				emittedTopics,
+				subscriptionRepoints: repoints?.verified,
 				sourceEmitters: await identifySourceEmitters({
 					env,
 					baseUrl: input.baseUrl,
@@ -356,6 +381,18 @@ export function packageTransferScope(input: {
 			})
 			const clashes = [...reviewed.clashes]
 			const blockers = [...reviewed.blockers]
+			if (repoints) blockers.push(...repoints.blockers)
+			if (
+				repoints?.verified.length &&
+				!createIsolatedArtifactRebuildRunner(env)
+			) {
+				blockers.push({
+					code: 'event_edge_broken',
+					message:
+						'Repointing subscriptions requires a staged release, but the artifact build runner is unavailable.',
+					table: 'enablements',
+				})
+			}
 			const warnings = [...reviewed.warnings]
 			const details: PackageTransferDetails = { ...reviewed.details }
 			if (credentialIds.size > 0) {
@@ -565,6 +602,7 @@ export async function runPackageTransfer(input: {
 	packageIds: Array<string>
 	/** Credentials to move in the same batch (adminCredentialTransfer). */
 	credentialIds?: Array<string>
+	subscriptionRepoints?: ReadonlyArray<SubscriptionRepoint>
 	mode: OrgTransferMode
 	expectedFingerprint?: string
 	/** `next_cursor` from an earlier dry run's source reference scan. */
@@ -598,6 +636,7 @@ export async function runPackageTransfer(input: {
 			baseUrl: input.baseUrl,
 			packageIds: input.packageIds,
 			credentialIds: input.credentialIds,
+			subscriptionRepoints: input.subscriptionRepoints,
 			transferId,
 			applyGate: input.applyGate,
 		}),

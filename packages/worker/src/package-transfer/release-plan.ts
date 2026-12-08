@@ -20,6 +20,7 @@ import {
 	type TransferStageFailure,
 } from './stage-release.ts'
 import { StagedTransferCredentialNeedsUnavailable } from './staged-credential-needs.ts'
+import type { VerifiedSubscriptionRepoint } from './subscription-repoints.ts'
 
 type ReviewSubject = {
 	id: string
@@ -45,11 +46,16 @@ export async function reviewTransferReleases(input: {
 	actorUserId: string
 	expectedFingerprint?: string
 	canStage: boolean
+	maxPackages?: number
+	subscriptionRepoints?: ReadonlyArray<VerifiedSubscriptionRepoint>
 	mappingsMoved: Parameters<
 		typeof reviewStagedTransferCapabilities
 	>[0]['mappingsMoved']
 }) {
 	const { env, plan, snapshot, actorUserId } = input
+	const stagingBudgetExceeded =
+		input.maxPackages !== undefined &&
+		plan.moves.saved_packages.length > input.maxPackages
 	const renames = new Map(
 		plan.moves.saved_packages.map((row) => [
 			String(row['name']),
@@ -74,10 +80,18 @@ export async function reviewTransferReleases(input: {
 			: null
 	const reviewed = await mapWithConcurrency(
 		plan.moves.saved_packages,
-		2,
+		1,
 		async (row) => {
 			const id = String(row['id'])
 			const sourceId = String(row['source_id'])
+			const subscriptions = new Map(
+				(input.subscriptionRepoints ?? [])
+					.filter((row) => row.packageId === id)
+					.map((row) => [row.fromTopic, row.toTopic]),
+			)
+			const requiredEmittedTopics = (input.subscriptionRepoints ?? [])
+				.filter((row) => row.movingEmitter && row.emitterPackageId === id)
+				.map((row) => row.toTopic)
 			const dependencyContext = {
 				env,
 				sourceId,
@@ -86,15 +100,21 @@ export async function reviewTransferReleases(input: {
 				targetName: transferredPackageName(row, plan.to.slug),
 				renames,
 			}
-			let release: ReviewSubject['release'] =
-				prior?.packages.find((pkg) => pkg.id === id)?.release ??
-				(input.canStage
-					? await stageRenamedTransferRelease({
-							...dependencyContext,
-							baseUrl: input.baseUrl,
-							packageId: id,
-						})
-					: { failure: 'no_published_source' })
+			let release: ReviewSubject['release'] = stagingBudgetExceeded
+				? {
+						failure: 'renamed_build_failed',
+						message: `The transfer exceeds the staging budget of ${input.maxPackages} packages. Split the batch and run fresh dry runs.`,
+					}
+				: (prior?.packages.find((pkg) => pkg.id === id)?.release ??
+					(input.canStage
+						? await stageRenamedTransferRelease({
+								...dependencyContext,
+								baseUrl: input.baseUrl,
+								packageId: id,
+								subscriptions,
+								requiredEmittedTopics,
+							})
+						: { failure: 'no_published_source' }))
 			let reviewedCapabilities: Awaited<
 				ReturnType<typeof reviewStagedTransferCapabilities>
 			> | null = null
@@ -118,6 +138,16 @@ export async function reviewTransferReleases(input: {
 									message: error.message,
 								}
 							: { failure: 'target_review_unavailable' }
+				}
+			}
+			if (
+				'failure' in release &&
+				!release.message &&
+				(subscriptions.size > 0 || requiredEmittedTopics.length > 0)
+			) {
+				release = {
+					...release,
+					message: `A staged release for ${dependencyContext.targetName} is required to repoint subscriptions. Fix the release failure and run a fresh dry run.`,
 				}
 			}
 			if ('failure' in release && !release.message) {

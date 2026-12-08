@@ -1,3 +1,4 @@
+import { PublishedPayloadLimitError } from '#worker/package-runtime/published-payload-kv.ts'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
@@ -13,6 +14,7 @@ import { summarizeInvocationError } from '#worker/package-invocations/invocation
 import { getSavedPackageBySourceId } from '#worker/package-registry/repo.ts'
 import { resolveSavedPackageImport } from '#worker/package-runtime/package-import-resolution.ts'
 import {
+	collectPublishedPackageArtifactTargets,
 	loadPublishedBundleArtifactByIdentity,
 	type PublishedPackageArtifactBuildTarget,
 } from '#worker/package-runtime/published-bundle-artifacts.ts'
@@ -33,6 +35,9 @@ import { stagePackageTransferCommit } from '#worker/repo/published-source-sync.t
 import type { TransferStagingFailure } from './approval-disposition.ts'
 import { rewriteTransferRelease } from './renamed-release.ts'
 import { StagedTransferCredentialNeedsUnavailable } from './staged-credential-needs.ts'
+
+const transferSnapshotMaxBytes = 8 * 1024 * 1024
+const transferMaxArtifactTargets = 128
 
 export type TransferStage = {
 	packageId: string
@@ -220,6 +225,7 @@ export async function checkUnstagedTransferDependencies(input: {
 			env,
 			sourceId,
 			publishedCommit,
+			maxBytes: transferSnapshotMaxBytes,
 		})
 		const stays = await pinnedDependenciesStayingInSource({
 			db: env.APP_DB,
@@ -251,6 +257,8 @@ export async function stageRenamedTransferRelease(input: {
 	to: { id: OwnerId; slug: string }
 	targetName: string
 	renames: ReadonlyMap<string, string>
+	subscriptions?: ReadonlyMap<string, string>
+	requiredEmittedTopics?: ReadonlyArray<string>
 }): Promise<{ stage: TransferStage } | TransferStageFailure> {
 	const { env } = input
 	let failure: TransferStagingFailure = 'published_source_read_failed'
@@ -267,6 +275,7 @@ export async function stageRenamedTransferRelease(input: {
 			env,
 			sourceId: source.id,
 			publishedCommit: source.published_commit,
+			maxBytes: transferSnapshotMaxBytes,
 		})
 		if (!snapshot) return { failure: 'no_published_source' }
 		const stays = await pinnedDependenciesStayingInSource({
@@ -289,7 +298,17 @@ export async function stageRenamedTransferRelease(input: {
 			fromSlug: input.from.slug,
 			toSlug: input.to.slug,
 			renames: input.renames,
+			subscriptions: input.subscriptions,
+			requiredEmittedTopics: input.requiredEmittedTopics,
 		})
+		if (
+			collectPublishedPackageArtifactTargets(rewritten.manifest).length >
+			transferMaxArtifactTargets
+		)
+			return {
+				failure: 'renamed_build_failed',
+				message: `The release for ${input.targetName} exceeds the transfer budget of ${transferMaxArtifactTargets} build targets.`,
+			}
 		const { files, manifestContent } = packageSourceFiles({
 			source,
 			files: rewritten.files,
@@ -403,6 +422,11 @@ export async function stageRenamedTransferRelease(input: {
 			},
 		}
 	} catch (error) {
+		if (error instanceof PublishedPayloadLimitError)
+			return {
+				failure: 'published_source_read_failed',
+				message: `Could not verify retained bundle dependencies for ${input.targetName}: the published release exceeds the 8 MiB transfer staging budget.`,
+			}
 		reportHandledError(
 			'stage-renamed-transfer-release',
 			failure === 'renamed_build_failed'

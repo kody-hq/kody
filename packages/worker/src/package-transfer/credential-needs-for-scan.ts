@@ -74,6 +74,8 @@ export async function readCredentialNeedsForPrune(input: {
 		signal.throwIfAborted()
 		const key = JSON.stringify([sourceId, publishedCommit])
 		if (visited.has(key)) return null
+		if (visited.size >= 128)
+			return 'Credential dependency scan exceeded the budget of 128 package versions.'
 		visited.set(key, [sourceId, publishedCommit])
 		const label = `${sourceId}@${publishedCommit}`
 		const artifact = { env, sourceId, publishedCommit }

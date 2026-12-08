@@ -1,5 +1,6 @@
 import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
 import { collectModuleImportNodes } from '#worker/package-runtime/import-specifiers.ts'
+import { transferTopic } from './subscription-repoints.ts'
 
 export async function rewriteTransferRelease(input: {
 	files: Record<string, string>
@@ -8,6 +9,8 @@ export async function rewriteTransferRelease(input: {
 	fromSlug: string
 	toSlug: string
 	renames: ReadonlyMap<string, string>
+	subscriptions?: ReadonlyMap<string, string>
+	requiredEmittedTopics?: ReadonlyArray<string>
 }) {
 	const manifestContent = input.files[input.manifestPath]
 	if (typeof manifestContent !== 'string')
@@ -16,6 +19,7 @@ export async function rewriteTransferRelease(input: {
 		name: string
 		kody?: {
 			emits?: Record<string, unknown>
+			subscriptions?: Record<string, unknown>
 			dependencies?: Record<string, unknown>
 		}
 	}
@@ -29,16 +33,29 @@ export async function rewriteTransferRelease(input: {
 		)
 	}
 	if (manifest.kody?.emits) {
-		const oldScope = `@${input.fromSlug}/`
-		const targetScope = `@${input.toSlug}/`
 		manifest.kody.emits = Object.fromEntries(
 			Object.entries(manifest.kody.emits).map(([topic, schema]) => [
-				topic.startsWith(oldScope)
-					? targetScope + topic.slice(oldScope.length)
-					: topic,
+				transferTopic(topic, input.fromSlug, input.toSlug),
 				schema,
 			]),
 		)
+	}
+	for (const [from, to] of input.subscriptions ?? []) {
+		const subscriptions = manifest.kody?.subscriptions
+		if (
+			!subscriptions ||
+			!Object.hasOwn(subscriptions, from) ||
+			Object.hasOwn(subscriptions, to)
+		)
+			throw new Error('The published subscription cannot be repointed.')
+		subscriptions[to] = subscriptions[from]
+		delete subscriptions[from]
+	}
+	for (const topic of input.requiredEmittedTopics ?? []) {
+		if (!Object.hasOwn(manifest.kody?.emits ?? {}, topic))
+			throw new Error(
+				'The published release does not emit the required destination topic.',
+			)
 	}
 	const files = { ...input.files }
 	const edits = [input.manifestPath]

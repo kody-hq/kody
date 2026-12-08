@@ -24,6 +24,21 @@ const redirectSchema = z.object({
 	package_id: z.string(),
 })
 
+const subscriptionRepointSchema = z.object({
+	packageId: z.string().min(1).max(128),
+	fromTopic: z.string().min(1).max(512),
+	toTopic: z.string().min(1).max(512),
+	emitterPackageId: z.string().min(1).max(128),
+})
+
+export const subscriptionRepointsInput = z
+	.array(subscriptionRepointSchema)
+	.max(50)
+	.optional()
+	.describe(
+		'Repoint declared subscriptions of moving packages to topics published by destination packages or packages moving in this batch.',
+	)
+
 const credentialUseSchema = z.object({
 	package_id: z.string(),
 	package: z.string(),
@@ -144,6 +159,14 @@ export const packageTransferDetailsSchema = z.object({
 	credential_transfer: credentialTransferDetailsSchema
 		.optional()
 		.describe('Set when the batch also moves credentials.'),
+	subscription_repoints: z
+		.array(
+			subscriptionRepointSchema.extend({
+				emitterCommit: z.string(),
+				movingEmitter: z.boolean(),
+			}),
+		)
+		.optional(),
 })
 
 export async function ownsOrg(db: D1Database, orgId: string, userId: string) {
@@ -187,6 +210,7 @@ export const adminPackageTransferCapability = defineDomainCapability(
 				.describe(
 					'dry-run stages package releases without moving resources; apply starts the transfer workflow.',
 				),
+			subscriptionRepoints: subscriptionRepointsInput,
 			expectedFingerprint: z
 				.string()
 				.min(1)
@@ -259,6 +283,7 @@ export const adminPackageTransferCapability = defineDomainCapability(
 						fromOrgId: args.fromOrgId,
 						toOrgId: args.toOrgId,
 						packageIds,
+						subscriptionRepoints: args.subscriptionRepoints,
 						mode: 'dry-run',
 						skipScans: apply,
 						expectedFingerprint: args.expectedFingerprint,
@@ -278,6 +303,7 @@ export const adminPackageTransferCapability = defineDomainCapability(
 								fromOrgId: args.fromOrgId,
 								toOrgId: args.toOrgId,
 								packageIds,
+								subscriptionRepoints: args.subscriptionRepoints,
 								credentialIds: [],
 								expectedFingerprint: args.expectedFingerprint!,
 							},
