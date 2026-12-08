@@ -38,7 +38,6 @@ import { effectivePackageAppCapabilities } from './package-app-effective-capabil
 import {
 	hasPublishedRuntimeArtifacts,
 	type PublishedBundleArtifact,
-	readPackageAppWorkerTemplate,
 	readRawPackageAppWorkerTemplate,
 } from './published-runtime-artifacts.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
@@ -106,6 +105,7 @@ import { assertPublishedSourceCanRebuildWithoutInstallingDeps } from './publishe
 import {
 	isPublishedBundleArtifactCurrentForCommit,
 	loadPublishedBundleArtifactByIdentity,
+	loadPublishedPackageAppWorkerTemplate,
 	persistPublishedBundleArtifact,
 } from './published-bundle-artifacts.ts'
 import { createPublishedPackagePromiseCache } from '#worker/package-registry/published-package-cache.ts'
@@ -4759,6 +4759,7 @@ async function buildPackageAppWorkerOptionsUncached(
 			tracePackageAppPhase('kody.app.published_template', () =>
 				readPublishedPackageAppWorkerTemplate({
 					env: input.env,
+					userId: input.userId,
 					manifest,
 					savedPackage: input.savedPackage,
 					...(prefetch?.rawTemplate && { rawApp: prefetch.rawTemplate }),
@@ -4971,6 +4972,7 @@ async function buildPackageAppWorkerOptionsUncached(
  */
 async function readPublishedPackageAppWorkerTemplate(input: {
 	env: Env
+	userId: OwnerId
 	manifest: AuthoredPackageJson
 	savedPackage: { sourceId: string; publishedCommit: string | null }
 	rawApp?: Promise<unknown>
@@ -4983,8 +4985,9 @@ async function readPublishedPackageAppWorkerTemplate(input: {
 	if (!publishedCommit || !appEntry) return null
 	if (!hasPublishedRuntimeArtifacts(input.env)) return null
 	try {
-		const parts = await readPackageAppWorkerTemplate({
+		const parts = await loadPublishedPackageAppWorkerTemplate({
 			env: input.env,
+			userId: input.userId,
 			sourceId: input.savedPackage.sourceId,
 			publishedCommit,
 			appEntry,

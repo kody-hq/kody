@@ -265,6 +265,8 @@ function toSavedPackageInsertRow(input: {
 	}
 }
 
+export class PackageProjectionSupersededError extends Error {}
+
 export async function refreshSavedPackageProjection(input: {
 	env: Env
 	baseUrl: string
@@ -275,6 +277,7 @@ export async function refreshSavedPackageProjection(input: {
 	userEmail?: string | null
 	packageId: string
 	sourceId: string
+	expectedServingRevision?: { commit: string; attempt: number }
 	rebuildArtifacts?: boolean
 	/**
 	 * When the caller already holds the published file set (one-click install
@@ -338,6 +341,18 @@ export async function refreshSavedPackageProjection(input: {
 					userId: input.userId,
 					packageId: input.packageId,
 				})
+				const revision = input.expectedServingRevision
+				if (
+					revision &&
+					(!existing ||
+						loaded.source.published_commit !== revision.commit ||
+						loaded.source.serving_commit !== revision.commit ||
+						(loaded.source.published_attempt ?? 0) !== revision.attempt ||
+						loaded.source.held_commit !== null)
+				)
+					throw new PackageProjectionSupersededError(
+						'The restored publish no longer owns the package projection.',
+					)
 				const loadedFilesForSkills: Record<string, string> | null =
 					input.sourceFiles ??
 					('files' in loaded ? (loaded.files as Record<string, string>) : null)
@@ -396,7 +411,7 @@ export async function refreshSavedPackageProjection(input: {
 				// projection refreshes (publish, codemod) must not stamp anyone.
 				const activationUserId = input.actorUserId ?? input.userId
 				if (existing) {
-					await updateSavedPackage(input.env.APP_DB, {
+					const changed = await updateSavedPackage(input.env.APP_DB, {
 						userId: input.userId,
 						packageId: input.packageId,
 						name: row.name,
@@ -406,8 +421,18 @@ export async function refreshSavedPackageProjection(input: {
 						sourceId: row.source_id,
 						hasApp: row.has_app === 1,
 						hasSkills: row.has_skills === 1,
+						...(revision && {
+							expectedServingRevision: {
+								...revision,
+								sourceId: input.sourceId,
+							},
+						}),
 						audit: null,
 					})
+					if (revision && !changed)
+						throw new PackageProjectionSupersededError(
+							'The restored publish no longer owns the package projection.',
+						)
 					// The name leaf is the second half of the package's canonical URL,
 					// so renaming the package moves that URL. Retire the old slug here
 					// rather than in the community layer: the slug belongs to the

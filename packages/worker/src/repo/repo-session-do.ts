@@ -9,6 +9,10 @@ import {
 } from '#worker/package-invocations/module-artifacts.ts'
 import { repoSessionState } from './repo-session-state.ts'
 import {
+	SessionPublishFinalization,
+	type AdoptPackageFinalizationInput,
+} from './session-publish-finalization.ts'
+import {
 	deletePackageSourceBranch,
 	runPackageMergeEngine,
 	type PackageMergeEngineInput,
@@ -301,6 +305,8 @@ type RepoSessionPublishInput = {
 	destructiveOverwriteConfirmed?: boolean
 	privateVisibilityChangeConfirmed?: boolean
 	rebuildPackageArtifacts?: boolean
+	trackPackageFinalization?: boolean
+	absorbedUpstreamCommit?: string
 	expectedPackageScope?: string
 	commitMessage?: string
 	credentialNeedsApproved?: boolean
@@ -2577,6 +2583,7 @@ class RepoSessionBase extends DurableObject<Env> {
 				buildRepoSessionNotFoundForUserMessage(input.sessionId),
 			)
 		}
+		this.sessionFinalization().stopForPurge()
 		await this.clearCachedSessionState(input.sessionId)
 		await this.resetWorkspace().catch(() => {
 			// deleteAll below clears the SQLite-backed workspace state even if the
@@ -2585,6 +2592,7 @@ class RepoSessionBase extends DurableObject<Env> {
 		this.inMemorySessionState.delete(input.sessionId)
 		this.initializedSessionId = null
 		await this.ctx.storage.deleteAll()
+		await this.ctx.storage.deleteAlarm()
 		await this.purgeWorkspaceBlobs()
 		await this.deleteStorageInventory(input.sessionId, input.userId)
 		return {
@@ -4656,24 +4664,38 @@ class RepoSessionBase extends DurableObject<Env> {
 	async publishSession(
 		input: RepoSessionPublishInput,
 	): Promise<RepoSessionPublishResult> {
+		if (
+			(input.trackPackageFinalization || this.trackedPublishInFlight) &&
+			this.publishesInFlight > 0
+		) {
+			throw new McpCallerError(
+				'This session already has a publish in progress. Check repoGetSession for its outcome.',
+			)
+		}
 		const startedAt = nowIso()
+		this.trackedPublishInFlight = input.trackPackageFinalization === true
 		this.publishesInFlight += 1
 		const attempt = ++this.publishAttempts
 		// An older overlapping publish must not overwrite the latest attempt.
 		const writeOutcome = async (value: RepoSessionLastPublish) => {
 			if (attempt === this.publishAttempts) await this.writeLastPublish(value)
 		}
-		await writeOutcome({
-			state: 'running',
-			started_at: startedAt,
-			finished_at: null,
-			published_commit: null,
-			result_status: null,
-			error_name: null,
-			error_message: null,
-		})
 		try {
-			const result = await this.runPublishSession(input)
+			if (await this.sessionFinalization().status()) {
+				throw new McpCallerError(
+					'This session already recorded a package publish. Check repoGetSession for its outcome and open a new session for further edits.',
+				)
+			}
+			await writeOutcome({
+				state: 'running',
+				started_at: startedAt,
+				finished_at: null,
+				published_commit: null,
+				result_status: null,
+				error_name: null,
+				error_message: null,
+			})
+			const result = await this.runPublishSession(input, startedAt)
 			await writeOutcome({
 				state:
 					result.status !== 'ok'
@@ -4711,11 +4733,64 @@ class RepoSessionBase extends DurableObject<Env> {
 			throw error
 		} finally {
 			this.publishesInFlight -= 1
+			if (input.trackPackageFinalization) this.trackedPublishInFlight = false
 		}
 	}
 
 	private publishesInFlight = 0
+	private trackedPublishInFlight = false
 	private publishAttempts = 0
+	private finalization?: SessionPublishFinalization
+
+	private sessionFinalization() {
+		return (this.finalization ??= new SessionPublishFinalization(
+			this.ctx.storage,
+			this.env,
+			(record) => this.closeTrackedPackageSession(record),
+		))
+	}
+
+	private async closeTrackedPackageSession(input: {
+		sessionId: string
+		userId: OwnerId
+		commit: string
+	}) {
+		const row = await getRepoSessionById(this.env, input)
+		if (row?.status === 'active') {
+			const closed = await updateRepoSession(this.env, {
+				id: row.id,
+				userId: input.userId,
+				status: 'published',
+				baseCommit: input.commit,
+				lastCheckpointCommit: input.commit,
+				lastCheckpointAt: nowIso(),
+				expiresAt: buildPublishedSessionExpiresAt(),
+			})
+			if (!closed)
+				throw new Error(
+					'The tracked package publish could not close its editing session.',
+				)
+		}
+		if (row?.status === 'active' || row?.status === 'published') {
+			await this.releasePublishedSessionScratch(row.id, input.userId)
+		}
+	}
+
+	async adoptPackageFinalization(input: AdoptPackageFinalizationInput) {
+		return await this.sessionFinalization().adopt(input)
+	}
+
+	async finishPackagePublish(input: {
+		sessionId: string
+		userId: OwnerId
+		publishedCommit: string
+	}) {
+		return await this.sessionFinalization().finish(input)
+	}
+
+	async alarm() {
+		await this.sessionFinalization().alarm()
+	}
 
 	private async writeLastPublish(value: RepoSessionLastPublish) {
 		try {
@@ -4731,6 +4806,8 @@ class RepoSessionBase extends DurableObject<Env> {
 
 	/** A `running` record this instance is not running was cut off by a reset. */
 	private async readLastPublish(): Promise<RepoSessionLastPublish | null> {
+		const finalization = await this.sessionFinalization().status()
+		if (finalization) return finalization
 		const stored =
 			(await this.ctx.storage.get<RepoSessionLastPublish>(
 				lastPublishStorageKey,
@@ -4743,6 +4820,7 @@ class RepoSessionBase extends DurableObject<Env> {
 
 	private async runPublishSession(
 		input: RepoSessionPublishInput,
+		startedAt: string,
 	): Promise<RepoSessionPublishResult> {
 		const { sessionRow, source, sessionAccess } = await this.getSessionState(
 			input.sessionId,
@@ -5106,7 +5184,9 @@ class RepoSessionBase extends DurableObject<Env> {
 				publishedCommit,
 				work,
 				baseUrl: getAppBaseUrl({ env: this.env }),
-				rebuildPackageArtifacts: input.rebuildPackageArtifacts ?? true,
+				rebuildPackageArtifacts: input.trackPackageFinalization
+					? false
+					: (input.rebuildPackageArtifacts ?? true),
 				actorUserId: input.requestedByUserId ?? undefined,
 				actorProfileId: input.publisherRequest?.credential.profileId ?? null,
 				// Omitted: a platform rewrite of code a person already published.
@@ -5149,31 +5229,44 @@ class RepoSessionBase extends DurableObject<Env> {
 					? 'published'
 					: sessionRow.status,
 			)
-			await updateRepoSession(this.env, {
-				id: sessionRow.id,
-				userId: sessionRow.user_id,
-				status: 'published',
-				baseCommit: sessionHeadCommit ?? sessionRow.base_commit,
-				lastCheckpointCommit: sessionHeadCommit,
-				lastCheckpointAt: nowIso(),
-				expiresAt: buildPublishedSessionExpiresAt(),
-			})
-			await this.writeCachedSessionState({
-				sessionRow: {
-					...sessionRow,
+			if (input.trackPackageFinalization) {
+				await this.sessionFinalization().schedule({
+					sessionId: input.sessionId,
+					userId: input.userId,
+					sourceId: source.id,
+					packageId: source.entity_id,
+					commit: publishedCommit,
+					startedAt,
+					absorbedUpstreamCommit: input.absorbedUpstreamCommit,
+				})
+				await this.sessionFinalization().closeSession()
+			} else {
+				await updateRepoSession(this.env, {
+					id: sessionRow.id,
+					userId: sessionRow.user_id,
 					status: 'published',
-					base_commit: publishedCommit,
-					last_checkpoint_commit: sessionHeadCommit,
-				},
-				source: {
-					...source,
-					published_commit: publishedCommit,
-				},
-			})
-			await this.releasePublishedSessionScratch(
-				sessionRow.id,
-				sessionRow.user_id,
-			)
+					baseCommit: sessionHeadCommit ?? sessionRow.base_commit,
+					lastCheckpointCommit: sessionHeadCommit,
+					lastCheckpointAt: nowIso(),
+					expiresAt: buildPublishedSessionExpiresAt(),
+				})
+				await this.writeCachedSessionState({
+					sessionRow: {
+						...sessionRow,
+						status: 'published',
+						base_commit: publishedCommit,
+						last_checkpoint_commit: sessionHeadCommit,
+					},
+					source: {
+						...source,
+						published_commit: publishedCommit,
+					},
+				})
+				await this.releasePublishedSessionScratch(
+					sessionRow.id,
+					sessionRow.user_id,
+				)
+			}
 			return {
 				status: 'ok',
 				sessionId: sessionRow.id,

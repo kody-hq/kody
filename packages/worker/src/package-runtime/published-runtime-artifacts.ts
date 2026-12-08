@@ -1025,6 +1025,7 @@ export async function readPackageAppWorkerTemplate(input: {
 	appEntry: string
 	clientEntry: string | null
 	rawApp?: Promise<unknown>
+	verify?: VerifyStoredBundleArtifact
 }): Promise<PackageAppWorkerTemplateParts> {
 	const kv = getBundleArtifactsKv(input.env)
 	const identity = {
@@ -1042,7 +1043,11 @@ export async function readPackageAppWorkerTemplate(input: {
 				)
 			: null,
 	])
-	const app = await parseStoredPublishedBundleArtifact(input.env, storedApp)
+	const app = await parseStoredPublishedBundleArtifact(
+		input.env,
+		storedApp,
+		input.verify,
+	)
 	const appMatches =
 		app?.kind === 'app' &&
 		app.sourceId === input.sourceId &&
@@ -1068,6 +1073,7 @@ export async function readPackageAppWorkerTemplate(input: {
 export async function readPublishedBundleArtifact(input: {
 	env: Env
 	kvKey: string
+	verify?: VerifyStoredBundleArtifact
 }) {
 	const kv = getBundleArtifactsKv(input.env)
 	return await parseStoredPublishedBundleArtifact(
@@ -1076,12 +1082,18 @@ export async function readPublishedBundleArtifact(input: {
 			kv,
 			stored: await readPublishedPayloadJson(kv, input.kvKey),
 		}),
+		input.verify,
 	)
 }
+
+type VerifyStoredBundleArtifact = (
+	artifact: PublishedBundleArtifact,
+) => Promise<boolean>
 
 async function parseStoredPublishedBundleArtifact(
 	env: Env,
 	stored: unknown,
+	verify?: VerifyStoredBundleArtifact,
 ): Promise<PublishedBundleArtifact | null> {
 	if (!stored || typeof stored !== 'object') return null
 	const artifact = stored as StoredPublishedBundleArtifact
@@ -1114,6 +1126,7 @@ async function parseStoredPublishedBundleArtifact(
 			? {}
 			: { packageBindingRewrite: artifact.packageBindingRewrite }),
 	}
+	if (verify && !(await verify(loaded))) return null
 	// Browser bundles (`app-client`) are served byte-identical: the pre-binding
 	// repair imports the shared runtime module, which only resolves inside a
 	// Worker isolate. Only isolate-loaded kinds get the read-time repair.

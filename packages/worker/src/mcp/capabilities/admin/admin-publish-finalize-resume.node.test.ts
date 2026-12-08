@@ -1,7 +1,11 @@
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
-import { adminPublishFinalizeResumeCapability } from './admin-publish-finalize-resume.ts'
+import { auditEventSummaries } from '#worker/test-support/audit-log-spy.ts'
+import {
+	adminAdoptPackageFinalizationCapability,
+	adminPublishFinalizeResumeCapability,
+} from './admin-publish-finalize-resume.ts'
 
 const mocks = vi.hoisted(() => ({
 	getSavedPackageByIdInAnyOrg: vi.fn(),
@@ -119,6 +123,23 @@ beforeEach(() => {
 	mocks.rebuildPublishedPackageArtifactsViaRepoSession.mockResolvedValue({
 		rebuiltTargetCount: 3,
 	})
+})
+
+test('refused adoption is audited as a failure', async () => {
+	mocks.getSavedPackageByIdInAnyOrg.mockResolvedValueOnce(null)
+	await expect(
+		adminAdoptPackageFinalizationCapability.handler(
+			{
+				packageId: 'package-1',
+				expectedSealedCommit: 'commit-new',
+				expectedPriorServingCommit: 'commit-old',
+			},
+			createContext(['admin']),
+		),
+	).resolves.toMatchObject({ outcome: 'refused' })
+	expect(auditEventSummaries()).toEqual([
+		'adminAdoptPackageFinalization:failure',
+	])
 })
 
 test('requires admin and defaults to a dry-run report of the interrupted publish', async () => {

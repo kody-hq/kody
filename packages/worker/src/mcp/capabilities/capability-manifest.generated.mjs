@@ -15342,6 +15342,143 @@ export const capabilityManifest = {
 					"outputTypeDefinition": "type AdminPublishFinalizeResumeOutput = {\n\tdryRun: boolean\n\toutcomes: Array<{\n\tpackageId: string\n\townerUserId: string | null\n\tsourceId: string | null\n\tpublishedCommit: string | null\n\toutcome: \"complete\" | \"incomplete\" | \"resumed\" | \"partially_resumed\" | \"skipped_not_found\" | \"skipped_unpublished\" | \"skipped_head_differs\" | \"failed\"\n\tsealed?: boolean\n\tstaleJobCount?: number\n\tpublishNoteFound?: boolean\n\tunbuiltArtifactTargetCount?: number\n\trebuiltTargetCount?: number\n\tremainingTargetCount?: number\n\terror?: string\n}>\n}"
 				},
 				{
+					"name": "adminAdoptPackageFinalization",
+					"domain": "admin",
+					"description": "Adopt a sealed, noted package publish into durable artifact and serving finalization. Requires the exact published and prior serving commits. Defaults to dry run; repeat with the same inputs to read the tracked outcome.",
+					"keywords": [
+						"admin",
+						"publish",
+						"finalize",
+						"adopt",
+						"package"
+					],
+					"readOnly": false,
+					"idempotent": false,
+					"destructive": true,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"requiredRole": "admin",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"packageId": {
+								"type": "string",
+								"minLength": 1
+							},
+							"expectedSealedCommit": {
+								"type": "string",
+								"minLength": 1
+							},
+							"expectedPriorServingCommit": {
+								"type": "string",
+								"minLength": 1
+							},
+							"dryRun": {
+								"type": "boolean"
+							}
+						},
+						"required": [
+							"packageId",
+							"expectedSealedCommit",
+							"expectedPriorServingCommit"
+						],
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"oneOf": [
+							{
+								"type": "object",
+								"properties": {
+									"outcome": {
+										"type": "string",
+										"const": "would_schedule"
+									}
+								},
+								"required": [
+									"outcome"
+								],
+								"additionalProperties": false
+							},
+							{
+								"type": "object",
+								"properties": {
+									"outcome": {
+										"type": "string",
+										"const": "scheduled"
+									}
+								},
+								"required": [
+									"outcome"
+								],
+								"additionalProperties": false
+							},
+							{
+								"type": "object",
+								"properties": {
+									"outcome": {
+										"type": "string",
+										"const": "refused"
+									},
+									"reason": {
+										"type": "string"
+									}
+								},
+								"required": [
+									"outcome",
+									"reason"
+								],
+								"additionalProperties": false
+							},
+							{
+								"type": "object",
+								"properties": {
+									"outcome": {
+										"type": "string",
+										"const": "tracked"
+									},
+									"status": {
+										"type": "object",
+										"properties": {
+											"state": {
+												"type": "string"
+											},
+											"published_commit": {
+												"type": [
+													"string",
+													"null"
+												]
+											},
+											"error_message": {
+												"type": [
+													"string",
+													"null"
+												]
+											}
+										},
+										"required": [
+											"state",
+											"published_commit",
+											"error_message"
+										],
+										"additionalProperties": false
+									}
+								},
+								"required": [
+									"outcome",
+									"status"
+								],
+								"additionalProperties": false
+							}
+						]
+					},
+					"inputTypeDefinition": "type AdminAdoptPackageFinalizationInput = {\n\tpackageId: string\n\texpectedSealedCommit: string\n\texpectedPriorServingCommit: string\n\tdryRun?: boolean\n}",
+					"outputTypeDefinition": "type AdminAdoptPackageFinalizationOutput = {\n\toutcome: \"would_schedule\"\n} | {\n\toutcome: \"scheduled\"\n} | {\n\toutcome: \"refused\"\n\treason: string\n} | {\n\toutcome: \"tracked\"\n\tstatus: {\n\tstate: string\n\tpublished_commit: string | null\n\terror_message: string | null\n}\n}"
+				},
+				{
 					"name": "adminPreBindingArtifactRebuild",
 					"domain": "admin",
 					"description": "Rebuild pre-binding module/importable/job/app bundles (GHSA-5fv3), not browser app-client bundles. Works at the current published commit without source, version, visibility, enablement, job or hostname changes. Rechecks each target; not yet current is rebuilt_unverified, not failed. dryRun defaults true. Page one call at a time until nextCursor is null. Use maxTargets to split large packages.",
@@ -74880,12 +75017,14 @@ export const capabilityManifest = {
 															"enum": [
 																"running",
 																"interrupted",
+																"finalizing",
+																"finalization_failed",
 																"published",
 																"pushed",
 																"not_published",
 																"failed"
 															],
-															"description": "running: in progress. interrupted: the server restarted mid-publish; for a package session retry repoPublishSession to resume (for a plain repo, check the source ref first). published: done. pushed: pushed without promotion (promotePublished: false); published_commit did not change. not_published: returned a non-ok status (see result_status). failed: the call errored. For a package session nothing was published unless published_commit moved; for a plain repo, check the source ref (an unknown push outcome says so in error_message)."
+															"description": "running: in progress. interrupted: the server restarted mid-publish; for a package session retry repoPublishSession to resume (for a plain repo, check the source ref first). finalizing: the source commit was recorded and artifacts are being built; recovery continues without the caller. finalization_failed: artifact finalization stopped; see error_message. published: done. pushed: pushed without promotion (promotePublished: false); published_commit did not change. not_published: returned a non-ok status (see result_status). failed: the call errored. For a package session nothing was published unless published_commit moved; for a plain repo, check the source ref (an unknown push outcome says so in error_message)."
 														},
 														"started_at": {
 															"type": "string"
@@ -75064,7 +75203,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type RepoListSessionsInput = {\n\t/** Which repo session lifecycle status to include. Defaults to active sessions. */\n\tstatus?: \"active\" | \"published\" | \"discarded\" | \"all\"\n\t/** Optional repo-backed source id to narrow the session list. */\n\tsource_id?: string\n\t/** Maximum sessions to return. Capped at 100. */\n\tlimit?: number\n}",
-					"outputTypeDefinition": "type RepoListSessionsOutput = {\n\tsessions: Array<{\n\tid: string\n\tsource_id: string\n\tsource_root: string\n\tbase_commit: string\n\tsession_branch: string\n\tsource_branch: string\n\tconversation_id: string | null\n\tlast_checkpoint_commit: string | null\n\tlast_check_run_id: string | null\n\tlast_check_tree_hash: string | null\n\texpires_at: string | null\n\tcreated_at: string\n\tupdated_at: string\n\tpublished_commit: string | null\n\tmanifest_path: string\n\tentity_type: \"package\" | \"repo\"\n\tlast_publish?: {\n\t/** running: in progress. interrupted: the server restarted mid-publish; for a package session retry repoPublishSession to resume (for a plain repo, check the source ref first). published: done. pushed: pushed without promotion (promotePublished: false); published_commit did not change. not_published: returned a non-ok status (see result_status). failed: the call errored. For a package session nothing was published unless published_commit moved; for a plain repo, check the source ref (an unknown push outcome says so in error_message). */\n\tstate: \"running\" | \"interrupted\" | \"published\" | \"pushed\" | \"not_published\" | \"failed\"\n\tstarted_at: string\n\tfinished_at: string | null\n\tpublished_commit: string | null\n\tresult_status: string | null\n\terror_name: string | null\n\terror_message: string | null\n} | null\n\tstatus: \"active\" | \"published\" | \"discarded\"\n\tresolved_target: {\n\tkind: \"source\"\n\tsource_id: string\n\tentity_kind: \"package\" | \"repo\"\n\tentity_id: string\n} | {\n\tkind: \"package\"\n\tsource_id: string\n\tpackage_id: string\n\tkody_id: string\n\tname: string\n} | {\n\tkind: \"repo\"\n\tsource_id: string\n\trepo_id: string\n\tname: string\n}\n}>\n}"
+					"outputTypeDefinition": "type RepoListSessionsOutput = {\n\tsessions: Array<{\n\tid: string\n\tsource_id: string\n\tsource_root: string\n\tbase_commit: string\n\tsession_branch: string\n\tsource_branch: string\n\tconversation_id: string | null\n\tlast_checkpoint_commit: string | null\n\tlast_check_run_id: string | null\n\tlast_check_tree_hash: string | null\n\texpires_at: string | null\n\tcreated_at: string\n\tupdated_at: string\n\tpublished_commit: string | null\n\tmanifest_path: string\n\tentity_type: \"package\" | \"repo\"\n\tlast_publish?: {\n\t/** running: in progress. interrupted: the server restarted mid-publish; for a package session retry repoPublishSession to resume (for a plain repo, check the source ref first). finalizing: the source commit was recorded and artifacts are being built; recovery continues without the caller. finalization_failed: artifact finalization stopped; see error_message. published: done. pushed: pushed without promotion (promotePublished: false); published_commit did not change. not_published: returned a non-ok status (see result_status). failed: the call errored. For a package session nothing was published unless published_commit moved; for a plain repo, check the source ref (an unknown push outcome says so in error_message). */\n\tstate: \"running\" | \"interrupted\" | \"finalizing\" | \"finalization_failed\" | \"published\" | \"pushed\" | \"not_published\" | \"failed\"\n\tstarted_at: string\n\tfinished_at: string | null\n\tpublished_commit: string | null\n\tresult_status: string | null\n\terror_name: string | null\n\terror_message: string | null\n} | null\n\tstatus: \"active\" | \"published\" | \"discarded\"\n\tresolved_target: {\n\tkind: \"source\"\n\tsource_id: string\n\tentity_kind: \"package\" | \"repo\"\n\tentity_id: string\n} | {\n\tkind: \"package\"\n\tsource_id: string\n\tpackage_id: string\n\tkody_id: string\n\tname: string\n} | {\n\tkind: \"repo\"\n\tsource_id: string\n\trepo_id: string\n\tname: string\n}\n}>\n}"
 				},
 				{
 					"name": "repoOpenSession",
@@ -75278,12 +75417,14 @@ export const capabilityManifest = {
 												"enum": [
 													"running",
 													"interrupted",
+													"finalizing",
+													"finalization_failed",
 													"published",
 													"pushed",
 													"not_published",
 													"failed"
 												],
-												"description": "running: in progress. interrupted: the server restarted mid-publish; for a package session retry repoPublishSession to resume (for a plain repo, check the source ref first). published: done. pushed: pushed without promotion (promotePublished: false); published_commit did not change. not_published: returned a non-ok status (see result_status). failed: the call errored. For a package session nothing was published unless published_commit moved; for a plain repo, check the source ref (an unknown push outcome says so in error_message)."
+												"description": "running: in progress. interrupted: the server restarted mid-publish; for a package session retry repoPublishSession to resume (for a plain repo, check the source ref first). finalizing: the source commit was recorded and artifacts are being built; recovery continues without the caller. finalization_failed: artifact finalization stopped; see error_message. published: done. pushed: pushed without promotion (promotePublished: false); published_commit did not change. not_published: returned a non-ok status (see result_status). failed: the call errored. For a package session nothing was published unless published_commit moved; for a plain repo, check the source ref (an unknown push outcome says so in error_message)."
 											},
 											"started_at": {
 												"type": "string"
@@ -75446,7 +75587,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type RepoOpenSessionInput = {\n\t/** Shared source id to open a session for. Prefer `target` when you know the saved package identity instead of the internal source id. */\n\tsource_id?: string\n\t/** User-facing repo-backed package identity. Use this instead of `source_id` when opening a saved package session. */\n\ttarget?: {\n\tkind: \"package\"\n\t/** Saved-package UUID. Use when the scoped name is not known, or for a stable ref. */\n\tpackage_id: string\n} | {\n\tkind: \"package\"\n\t/** Deprecated leftover alias for the package name (`@owner/leaf` or the name leaf). Prefer `name` or `package_id`. */\n\tkody_id: string\n} | {\n\tkind: \"repo\"\n\t/** Plain repo id to open or edit by stable identifier. */\n\trepo_id: string\n} | {\n\tkind: \"repo\"\n\t/** Plain repo name to open or edit by user-facing identity. */\n\tname: string\n}\n\t/** Optional conversation id to associate with this repo session for default resolution in later calls. */\n\tconversation_id?: string\n\t/** Optional repo subdirectory to treat as the working source root. */\n\tsource_root?: string\n\t/** Optional default branch name hint for session creation. */\n\tdefault_branch?: string\n}",
-					"outputTypeDefinition": "type RepoOpenSessionOutput = {\n\tid: string\n\tsource_id: string\n\tsource_root: string\n\tbase_commit: string\n\tsession_branch: string\n\tsource_branch: string\n\tconversation_id: string | null\n\tlast_checkpoint_commit: string | null\n\tlast_check_run_id: string | null\n\tlast_check_tree_hash: string | null\n\texpires_at: string | null\n\tcreated_at: string\n\tupdated_at: string\n\tpublished_commit: string | null\n\tmanifest_path: string\n\tentity_type: \"package\" | \"repo\"\n\tlast_publish?: {\n\t/** running: in progress. interrupted: the server restarted mid-publish; for a package session retry repoPublishSession to resume (for a plain repo, check the source ref first). published: done. pushed: pushed without promotion (promotePublished: false); published_commit did not change. not_published: returned a non-ok status (see result_status). failed: the call errored. For a package session nothing was published unless published_commit moved; for a plain repo, check the source ref (an unknown push outcome says so in error_message). */\n\tstate: \"running\" | \"interrupted\" | \"published\" | \"pushed\" | \"not_published\" | \"failed\"\n\tstarted_at: string\n\tfinished_at: string | null\n\tpublished_commit: string | null\n\tresult_status: string | null\n\terror_name: string | null\n\terror_message: string | null\n} | null\n\tresolved_target: {\n\tkind: \"source\"\n\tsource_id: string\n\tentity_kind: \"package\" | \"repo\"\n\tentity_id: string\n} | {\n\tkind: \"package\"\n\tsource_id: string\n\tpackage_id: string\n\tkody_id: string\n\tname: string\n} | {\n\tkind: \"repo\"\n\tsource_id: string\n\trepo_id: string\n\tname: string\n}\n}"
+					"outputTypeDefinition": "type RepoOpenSessionOutput = {\n\tid: string\n\tsource_id: string\n\tsource_root: string\n\tbase_commit: string\n\tsession_branch: string\n\tsource_branch: string\n\tconversation_id: string | null\n\tlast_checkpoint_commit: string | null\n\tlast_check_run_id: string | null\n\tlast_check_tree_hash: string | null\n\texpires_at: string | null\n\tcreated_at: string\n\tupdated_at: string\n\tpublished_commit: string | null\n\tmanifest_path: string\n\tentity_type: \"package\" | \"repo\"\n\tlast_publish?: {\n\t/** running: in progress. interrupted: the server restarted mid-publish; for a package session retry repoPublishSession to resume (for a plain repo, check the source ref first). finalizing: the source commit was recorded and artifacts are being built; recovery continues without the caller. finalization_failed: artifact finalization stopped; see error_message. published: done. pushed: pushed without promotion (promotePublished: false); published_commit did not change. not_published: returned a non-ok status (see result_status). failed: the call errored. For a package session nothing was published unless published_commit moved; for a plain repo, check the source ref (an unknown push outcome says so in error_message). */\n\tstate: \"running\" | \"interrupted\" | \"finalizing\" | \"finalization_failed\" | \"published\" | \"pushed\" | \"not_published\" | \"failed\"\n\tstarted_at: string\n\tfinished_at: string | null\n\tpublished_commit: string | null\n\tresult_status: string | null\n\terror_name: string | null\n\terror_message: string | null\n} | null\n\tresolved_target: {\n\tkind: \"source\"\n\tsource_id: string\n\tentity_kind: \"package\" | \"repo\"\n\tentity_id: string\n} | {\n\tkind: \"package\"\n\tsource_id: string\n\tpackage_id: string\n\tkody_id: string\n\tname: string\n} | {\n\tkind: \"repo\"\n\tsource_id: string\n\trepo_id: string\n\tname: string\n}\n}"
 				},
 				{
 					"name": "repoEditFiles",
@@ -76085,7 +76226,7 @@ export const capabilityManifest = {
 				{
 					"name": "repoGetSession",
 					"domain": "repo",
-					"description": "Inspect one repo editing session by id so the model can resume work without reopening it. `last_publish` reports the latest repoPublishSession attempt (running, interrupted, published, not_published, failed), so after an error or dropped connection you can tell whether anything was published before retrying. `published` there means the commit was recorded; packageGet `serving_commit` and `held_commit` say whether it is live or held for approval.",
+					"description": "Inspect one repo editing session by id so the model can resume work without reopening it. `last_publish` reports source publish and artifact finalization, including finalizing after a dropped connection and finalization_failed with a reason. Check packageGet `serving_commit` and `held_commit` to tell what is live or held for approval.",
 					"keywords": [
 						"repo",
 						"session",
@@ -76198,12 +76339,14 @@ export const capabilityManifest = {
 												"enum": [
 													"running",
 													"interrupted",
+													"finalizing",
+													"finalization_failed",
 													"published",
 													"pushed",
 													"not_published",
 													"failed"
 												],
-												"description": "running: in progress. interrupted: the server restarted mid-publish; for a package session retry repoPublishSession to resume (for a plain repo, check the source ref first). published: done. pushed: pushed without promotion (promotePublished: false); published_commit did not change. not_published: returned a non-ok status (see result_status). failed: the call errored. For a package session nothing was published unless published_commit moved; for a plain repo, check the source ref (an unknown push outcome says so in error_message)."
+												"description": "running: in progress. interrupted: the server restarted mid-publish; for a package session retry repoPublishSession to resume (for a plain repo, check the source ref first). finalizing: the source commit was recorded and artifacts are being built; recovery continues without the caller. finalization_failed: artifact finalization stopped; see error_message. published: done. pushed: pushed without promotion (promotePublished: false); published_commit did not change. not_published: returned a non-ok status (see result_status). failed: the call errored. For a package session nothing was published unless published_commit moved; for a plain repo, check the source ref (an unknown push outcome says so in error_message)."
 											},
 											"started_at": {
 												"type": "string"
@@ -76278,7 +76421,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type RepoGetSessionInput = {\n\t/** Active repo session id from repoOpenSession or repoListSessions. */\n\tsession_id: string\n}",
-					"outputTypeDefinition": "type RepoGetSessionOutput = {\n\tid: string\n\tsource_id: string\n\tsource_root: string\n\tbase_commit: string\n\tsession_branch: string\n\tsource_branch: string\n\tconversation_id: string | null\n\tlast_checkpoint_commit: string | null\n\tlast_check_run_id: string | null\n\tlast_check_tree_hash: string | null\n\texpires_at: string | null\n\tcreated_at: string\n\tupdated_at: string\n\tpublished_commit: string | null\n\tmanifest_path: string\n\tentity_type: \"package\" | \"repo\"\n\tlast_publish?: {\n\t/** running: in progress. interrupted: the server restarted mid-publish; for a package session retry repoPublishSession to resume (for a plain repo, check the source ref first). published: done. pushed: pushed without promotion (promotePublished: false); published_commit did not change. not_published: returned a non-ok status (see result_status). failed: the call errored. For a package session nothing was published unless published_commit moved; for a plain repo, check the source ref (an unknown push outcome says so in error_message). */\n\tstate: \"running\" | \"interrupted\" | \"published\" | \"pushed\" | \"not_published\" | \"failed\"\n\tstarted_at: string\n\tfinished_at: string | null\n\tpublished_commit: string | null\n\tresult_status: string | null\n\terror_name: string | null\n\terror_message: string | null\n} | null\n}"
+					"outputTypeDefinition": "type RepoGetSessionOutput = {\n\tid: string\n\tsource_id: string\n\tsource_root: string\n\tbase_commit: string\n\tsession_branch: string\n\tsource_branch: string\n\tconversation_id: string | null\n\tlast_checkpoint_commit: string | null\n\tlast_check_run_id: string | null\n\tlast_check_tree_hash: string | null\n\texpires_at: string | null\n\tcreated_at: string\n\tupdated_at: string\n\tpublished_commit: string | null\n\tmanifest_path: string\n\tentity_type: \"package\" | \"repo\"\n\tlast_publish?: {\n\t/** running: in progress. interrupted: the server restarted mid-publish; for a package session retry repoPublishSession to resume (for a plain repo, check the source ref first). finalizing: the source commit was recorded and artifacts are being built; recovery continues without the caller. finalization_failed: artifact finalization stopped; see error_message. published: done. pushed: pushed without promotion (promotePublished: false); published_commit did not change. not_published: returned a non-ok status (see result_status). failed: the call errored. For a package session nothing was published unless published_commit moved; for a plain repo, check the source ref (an unknown push outcome says so in error_message). */\n\tstate: \"running\" | \"interrupted\" | \"finalizing\" | \"finalization_failed\" | \"published\" | \"pushed\" | \"not_published\" | \"failed\"\n\tstarted_at: string\n\tfinished_at: string | null\n\tpublished_commit: string | null\n\tresult_status: string | null\n\terror_name: string | null\n\terror_message: string | null\n} | null\n}"
 				},
 				{
 					"name": "repoTree",

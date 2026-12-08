@@ -253,7 +253,9 @@ async function filterTargetsNeedingRebuild(input: {
 	publishedCommit: string
 	targets: ReadonlyArray<PublishedPackageArtifactBuildTarget>
 	force?: boolean
+	signal?: AbortSignal
 }) {
+	input.signal?.throwIfAborted()
 	if (input.force) {
 		return {
 			remaining: [...input.targets],
@@ -288,6 +290,7 @@ async function filterTargetsNeedingRebuild(input: {
 		input.targets,
 		publishedArtifactPreloadChunkSize,
 	)) {
+		input.signal?.throwIfAborted()
 		const loadedByIdentity = hasPublishedRuntimeArtifacts(input.env)
 			? await loadPublishedBundleArtifactsForPackageTargets({
 					env: input.env,
@@ -297,6 +300,7 @@ async function filterTargetsNeedingRebuild(input: {
 				})
 			: null
 		for (const target of chunk) {
+			input.signal?.throwIfAborted()
 			const preloaded = loadedByIdentity
 				? publishedBundleArtifactForPackageTarget({
 						sourceId: input.sourceId,
@@ -317,12 +321,14 @@ async function filterTargetsNeedingRebuild(input: {
 				alreadyBuilt.push(target)
 				continue
 			}
+			input.signal?.throwIfAborted()
 			const didReuse = await reusePublishedPackageArtifactIfUnchanged({
 				env: input.env,
 				userId: input.userId,
 				sourceId: input.sourceId,
 				publishedCommit: input.publishedCommit,
 				target,
+				signal: input.signal,
 				snapshotCache,
 				importNodesCache,
 				...sharedSnapshot,
@@ -337,6 +343,7 @@ async function filterTargetsNeedingRebuild(input: {
 			remaining.push(target)
 		}
 	}
+	input.signal?.throwIfAborted()
 	return { remaining, alreadyBuilt, reused }
 }
 
@@ -451,6 +458,7 @@ async function rebuildPublishedPackageArtifactsOnSession(input: {
 	targets: ReadonlyArray<PublishedPackageArtifactBuildTarget>
 	force?: boolean
 	maxTargets?: number
+	signal?: AbortSignal
 }): Promise<RebuildPublishedPackageArtifactsResult> {
 	const session = repoSessionRpc(input.env, input.rpcSessionId)
 	const succeeded: Array<PublishedPackageArtifactBuildTarget> = []
@@ -461,6 +469,7 @@ async function rebuildPublishedPackageArtifactsOnSession(input: {
 		publishedCommit: input.publishedCommit,
 		targets: input.targets,
 		force: input.force,
+		signal: input.signal,
 	})
 	const { alreadyBuilt, reused } = filtered
 	const { batch: remaining, remainingTargetCount } = capRebuildTargets(
@@ -478,6 +487,7 @@ async function rebuildPublishedPackageArtifactsOnSession(input: {
 		remaining,
 		publishedPackageArtifactRebuildConcurrency,
 	)) {
+		input.signal?.throwIfAborted()
 		if (failed.length > 0) break
 
 		const settled = await Promise.allSettled(
@@ -556,6 +566,7 @@ async function rebuildPublishedPackageArtifactsViaRepoSessionOnce(input: {
 	targets?: ReadonlyArray<PublishedPackageArtifactBuildTarget>
 	force?: boolean
 	maxTargets?: number
+	signal?: AbortSignal
 }): Promise<RebuildPublishedPackageArtifactsResult> {
 	const session = repoSessionRpc(input.env, input.rpcSessionId)
 	const isolatedRunner = createIsolatedArtifactRebuildRunner(input.env)
@@ -595,6 +606,7 @@ async function rebuildPublishedPackageArtifactsViaRepoSessionOnce(input: {
 		publishedCommit: input.publishedCommit,
 		targets,
 		force: input.force,
+		signal: input.signal,
 	})
 	const { alreadyBuilt, reused } = filtered
 	const { batch: remaining, remainingTargetCount } = capRebuildTargets(
@@ -609,6 +621,7 @@ async function rebuildPublishedPackageArtifactsViaRepoSessionOnce(input: {
 		return { rebuiltTargetCount: reused.length }
 	}
 
+	input.signal?.throwIfAborted()
 	let stagingKey: string
 	try {
 		;({ stagingKey } = await withDeadline(
@@ -646,8 +659,9 @@ async function rebuildPublishedPackageArtifactsViaRepoSessionOnce(input: {
 			runChunk: (chunk) =>
 				runChunkSplittingOnIsolateLimit(
 					chunk,
-					(targets) =>
-						isolatedRunner.run({
+					(targets) => {
+						input.signal?.throwIfAborted()
+						return isolatedRunner.run({
 							stagingKey,
 							sourceId: input.sourceId,
 							userId: input.userId,
@@ -655,7 +669,8 @@ async function rebuildPublishedPackageArtifactsViaRepoSessionOnce(input: {
 							targets,
 							baseUrl: input.baseUrl,
 							force: input.force,
-						}),
+						})
+					},
 					refreshStaging,
 				),
 			beforeNextWave: refreshStaging,
@@ -861,6 +876,8 @@ export async function rebuildPublishedPackageArtifactsViaRepoSession(input: {
 	force?: boolean
 	/** Rebuild at most this many unbuilt targets per call (resumable). */
 	maxTargets?: number
+	deferServingAdvance?: boolean
+	signal?: AbortSignal
 	/**
 	 * Publish offload: persist this verified upload (every target, checked
 	 * against the tree) instead of building. Nothing is rebuilt on Kody.
@@ -878,13 +895,19 @@ export async function rebuildPublishedPackageArtifactsViaRepoSession(input: {
 	let lastTransientError: unknown = null
 	let attempt = 0
 	for (;;) {
+		input.signal?.throwIfAborted()
 		attempt += 1
 		try {
 			const result =
 				await rebuildPublishedPackageArtifactsViaRepoSessionOnce(input)
+			input.signal?.throwIfAborted()
 			// Only a full pass (every package target, none left for a later
 			// batch) proves the commit is complete enough to serve.
-			if (input.targets == null && (result.remainingTargetCount ?? 0) === 0) {
+			if (
+				!input.deferServingAdvance &&
+				input.targets == null &&
+				(result.remainingTargetCount ?? 0) === 0
+			) {
 				await advanceServingCommit({
 					env: input.env,
 					sourceId: input.sourceId,
@@ -894,6 +917,7 @@ export async function rebuildPublishedPackageArtifactsViaRepoSession(input: {
 			}
 			return result
 		} catch (error) {
+			input.signal?.throwIfAborted()
 			if (!isTransientArtifactRebuildError(error)) {
 				throw error
 			}

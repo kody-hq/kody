@@ -19,14 +19,11 @@ import {
 	repoPublishSessionInputSchema,
 	repoPublishSessionOutputSchema,
 } from './repo-shared.ts'
-import { rebuildPublishedPackageArtifactsViaRepoSession } from './package-artifact-rebuild.ts'
-import { settleFailedPublishRebuild } from './settle-failed-publish-rebuild.ts'
 import { assertPackagePublishCurrent } from './assert-package-publish-current.ts'
 import { reportCapabilityProgress } from '#mcp/progress.ts'
 import { loadHeldForApprovalPublishStatus } from '#mcp/capabilities/packages/held-for-approval-publish-status.ts'
 import { openPackageMergeRequest } from '#worker/app/package-merge-requests.ts'
 import { routes } from '#universal/routes.ts'
-import { absorbCommunityForkUpstream } from '#worker/community/service.ts'
 import { buildPackageCapabilityApprovalUrl } from '#worker/package-capabilities/capability-approval-url.ts'
 import { createCredentialNeedsApprovalMessage } from '#worker/credentials/credential-needs-approval.ts'
 import {
@@ -34,20 +31,18 @@ import {
 	pausedPublishBundleMessage,
 } from '#worker/approval-bundles/paused-publishes.ts'
 import { optionalApprovalViewerForCaller } from '#mcp/capabilities/packages/approval-bundle-shared.ts'
-import { CommunityActionError } from '#worker/community/errors.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
-import { UserCodeError } from '#worker/user-code-error.ts'
 import { isDurableObjectIsolateResourceLimitResetError } from '#worker/durable-object-reset-retry.ts'
 import {
 	isPublishUserComputeLimitFailure,
 	publishComputeLimitMessage,
 } from '#worker/repo/isolated-runner-limit-message.ts'
-import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	isRepoSessionEmptyBaseMovedMessage,
 	isRepoSessionEmptyPublishMessage,
 } from '#worker/repo/repo-session-caller-error.ts'
 import {
+	isDeadlineExceededError,
 	outboundTimeoutMs,
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
@@ -113,6 +108,12 @@ export const repoPublishSessionCapability = defineDomainCapability(
 					}),
 			)
 			const isPackageSession = sessionInfo.entity_type === 'package'
+			const last = sessionInfo.last_publish
+			if (last?.state === 'finalization_failed') {
+				throw new McpCallerError(
+					last.error_message ?? 'Package publish finalization failed.',
+				)
+			}
 			const progressTotal = isPackageSession ? 3 : 2
 			await reportCapabilityProgress(ctx.reportProgress, {
 				progress: 1,
@@ -120,27 +121,41 @@ export const repoPublishSessionCapability = defineDomainCapability(
 				message:
 					'Running publish checks on the session tree — lint, typecheck, the works…',
 			})
-			const result = await withDeadline(
-				{
-					label: 'session.publish_session',
-					timeoutMs: outboundTimeoutMs.durableObjectLongWork,
-				},
-				() =>
-					session.publishSession({
-						sessionId: args.session_id,
-						userId: owner.ownerUserId,
-						requestedByUserId: ctx.callerContext.user?.userId ?? null,
-						publisherRequest: ctx.callerContext.request ?? null,
-						rebuildPackageArtifacts: false,
-						expectedPackageScope: isPackageSession
-							? owner.ownerScope
-							: undefined,
-						privateVisibilityChangeConfirmed:
-							args.confirm_private_visibility_change,
-					}),
-			).catch((error: unknown) => {
-				throw toPublishComputeLimitCallerError(error)
-			})
+			const result =
+				last?.state === 'finalizing' && last.published_commit
+					? {
+							status: 'ok' as const,
+							sessionId: args.session_id,
+							publishedCommit: last.published_commit,
+							message: `Published session ${args.session_id}.`,
+						}
+					: await withDeadline(
+							{
+								label: 'session.publish_session',
+								timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+							},
+							() =>
+								session.publishSession({
+									sessionId: args.session_id,
+									userId: owner.ownerUserId,
+									requestedByUserId: ctx.callerContext.user?.userId ?? null,
+									publisherRequest: ctx.callerContext.request ?? null,
+									...(isPackageSession && {
+										rebuildPackageArtifacts: false,
+										trackPackageFinalization: true,
+										...(args.absorbed_upstream_commit && {
+											absorbedUpstreamCommit: args.absorbed_upstream_commit,
+										}),
+									}),
+									expectedPackageScope: isPackageSession
+										? owner.ownerScope
+										: undefined,
+									privateVisibilityChangeConfirmed:
+										args.confirm_private_visibility_change,
+								}),
+						).catch((error: unknown) => {
+							throw toPublishComputeLimitCallerError(error)
+						})
 			if (result.status === 'ok') {
 				if (isPackageSession) {
 					await reportCapabilityProgress(ctx.reportProgress, {
@@ -149,34 +164,31 @@ export const repoPublishSessionCapability = defineDomainCapability(
 						message:
 							'Rebuilding published package artifacts — bundling for the big leagues…',
 					})
-					await rebuildPublishedPackageArtifactsViaRepoSession({
-						env: ctx.env,
-						rpcSessionId: args.session_id,
-						repoSessionId: args.session_id,
-						sourceId: sessionInfo.source_id,
-						userId: owner.ownerUserId,
-						publishedCommit: result.publishedCommit,
-						baseUrl: ctx.callerContext.baseUrl,
-					}).catch(async (error: unknown) => {
-						throw toPublishComputeLimitCallerError(
-							await settleFailedSessionRebuild({
-								env: ctx.env,
-								baseUrl: ctx.callerContext.baseUrl,
-								ownerUserId: owner.ownerUserId,
-								sourceId: sessionInfo.source_id,
-								failedCommit: result.publishedCommit,
-								error,
-							}),
-						)
-					})
-					const absorbNotice = args.absorbed_upstream_commit
-						? await absorbForkUpstreamAfterPublish({
-								env: ctx.env,
+					const finalizingMessage =
+						'Package publish finalization is still running. Check repoGetSession for its outcome.'
+					const finished = await withDeadline(
+						{
+							label: 'session.finish_package_publish',
+							timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+						},
+						() =>
+							session.finishPackagePublish({
+								sessionId: args.session_id,
 								userId: owner.ownerUserId,
-								sourceId: sessionInfo.source_id,
-								originCommit: args.absorbed_upstream_commit,
-							})
-						: null
+								publishedCommit: result.publishedCommit,
+							}),
+					).catch((error: unknown) => {
+						if (isDeadlineExceededError(error)) {
+							throw new McpCallerError(finalizingMessage, { cause: error })
+						}
+						throw error
+					})
+					if (finished.state !== 'published') {
+						throw new McpCallerError(
+							finished.error_message ?? finalizingMessage,
+						)
+					}
+					const absorbNotice = finished.notice
 					const held = await loadHeldForApprovalStatusForSource({
 						env: ctx.env,
 						baseUrl: ctx.callerContext.baseUrl,
@@ -351,87 +363,6 @@ export const repoPublishSessionCapability = defineDomainCapability(
 		},
 	},
 )
-
-/** Returns the rebuild error with the current rollback outcome. */
-async function settleFailedSessionRebuild(input: {
-	env: Env
-	baseUrl: string
-	ownerUserId: OwnerId
-	sourceId: string
-	failedCommit: string
-	error: unknown
-}) {
-	const source = await getEntitySourceByIdForUser(input.env.APP_DB, {
-		id: input.sourceId,
-		userId: input.ownerUserId,
-	})
-	if (!source) return input.error
-	let settled: Awaited<ReturnType<typeof settleFailedPublishRebuild>>
-	try {
-		settled = await settleFailedPublishRebuild({
-			env: input.env,
-			baseUrl: input.baseUrl,
-			ownerUserId: input.ownerUserId,
-			packageId: source.entity_id,
-			sourceId: input.sourceId,
-			failedCommit: input.failedCommit,
-			sentryScope: 'repoPublishSession.restore-after-rebuild-failure',
-		})
-	} catch (error) {
-		reportHandledError('settle-failed-session-rebuild', error)
-		// The settle reported its own failure; the caller needs the rebuild's.
-		return input.error
-	}
-	const notice =
-		settled.status === 'restored'
-			? `This publish did not land. published_commit points to the built commit "${settled.commit}". Commit "${input.failedCommit}" stays on the source branch. Publish it again with packagePublishExternalPush.`
-			: settled.status === 'superseded'
-				? 'This publish did not land; a newer publish already owns published_commit.'
-				: null
-	if (!notice) return input.error
-	const message = `${getErrorMessage(input.error)} ${notice}`
-	const options = { cause: input.error }
-	if (input.error instanceof McpCallerError) {
-		return new McpCallerError(message, options)
-	}
-	if (input.error instanceof UserCodeError) {
-		return new UserCodeError(message, options)
-	}
-	return new Error(message, options)
-}
-
-async function absorbForkUpstreamAfterPublish(input: {
-	env: Env
-	userId: OwnerId
-	sourceId: string
-	originCommit: string
-}) {
-	const source = await getEntitySourceByIdForUser(input.env.APP_DB, {
-		id: input.sourceId,
-		userId: input.userId,
-	})
-	if (!source) {
-		return 'Published, but absorb could not find the package source for this session. Retry repoPublishSession with absorbed_upstream_commit.'
-	}
-	try {
-		await absorbCommunityForkUpstream({
-			env: input.env,
-			userId: input.userId,
-			packageId: source.entity_id,
-			originCommit: input.originCommit,
-		})
-		return null
-	} catch (error) {
-		if (
-			error instanceof CommunityActionError &&
-			error.message.includes('self-authored')
-		) {
-			return null
-		}
-		reportHandledError('absorb-fork-upstream-after-publish', error)
-		return `Published, but the behind-upstream banner did not clear: ${getErrorMessage(error)}. Retry repoPublishSession with absorbed_upstream_commit.`
-	}
-}
 
 async function loadHeldForApprovalStatusForSource(input: {
 	env: Env

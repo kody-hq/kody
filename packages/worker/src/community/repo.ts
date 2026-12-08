@@ -1157,15 +1157,30 @@ export async function updateCommunityForkOriginCommit(
 		forkerUserId: string
 		forkedPackageId: string
 		originCommit: string
+		publishedRevision?: { sourceId: string; commit: string }
 	},
 ): Promise<CommunityForkRecord | null> {
 	const result = await db
 		.prepare(
 			`UPDATE community_forks
 			SET origin_commit = ?
-			WHERE forked_package_id = ? AND forker_user_id = ?`,
+			WHERE forked_package_id = ? AND forker_user_id = ?
+				AND (? IS NULL OR EXISTS (
+					SELECT 1 FROM entity_sources
+					WHERE id = ? AND user_id = community_forks.forker_user_id
+						AND entity_kind = 'package' AND entity_id = community_forks.forked_package_id
+						AND deleted_at IS NULL AND published_commit = ?
+						AND (serving_commit = published_commit OR held_commit = published_commit)
+				))`,
 		)
-		.bind(input.originCommit, input.forkedPackageId, input.forkerUserId)
+		.bind(
+			input.originCommit,
+			input.forkedPackageId,
+			input.forkerUserId,
+			input.publishedRevision?.sourceId ?? null,
+			input.publishedRevision?.sourceId ?? null,
+			input.publishedRevision?.commit ?? null,
+		)
 		.run()
 	if ((result.meta.changes ?? 0) === 0) return null
 	return getCommunityForkByForkedPackageId(db, {
