@@ -720,6 +720,7 @@ export async function runDaemonEnvCommand(
 	const usage =
 		'Usage: kody daemon env [list] | set KEY=VALUE [KEY=VALUE...] | unset KEY [KEY...] [--context <name>] [--json]'
 	const action = input.action ?? 'list'
+	let applyFailed = false
 	if (action === 'set' || action === 'unset') {
 		if (input.args.length === 0) throw new Error(usage)
 		if (action === 'set') {
@@ -734,9 +735,10 @@ export async function runDaemonEnvCommand(
 			await updateServiceEnv({ unset: input.args })
 		}
 		const applied = await applyServiceEnv(env, input.context)
+		applyFailed = !applied.ok
 		if (!env.json) {
 			env.write(
-				`${action === 'set' ? 'Saved' : 'Removed'} ${input.args.map((arg) => arg.split('=')[0]).join(', ')} for the kody daemon service. ${applied}\n`,
+				`${action === 'set' ? 'Saved' : 'Removed'} ${input.args.map((arg) => arg.split('=')[0]).join(', ')} for the kody daemon service. ${applied.message}\n`,
 			)
 		}
 	} else if (action !== 'list') {
@@ -744,8 +746,14 @@ export async function runDaemonEnvCommand(
 	}
 	const configured = readServiceEnvSync()
 	if (env.json) {
-		env.write(`${JSON.stringify({ env: configured }, null, 2)}\n`)
-		return 0
+		env.write(
+			`${JSON.stringify(
+				applyFailed ? { env: configured, ok: false } : { env: configured },
+				null,
+				2,
+			)}\n`,
+		)
+		return applyFailed ? 1 : 0
 	}
 	if (action === 'list') {
 		const keys = Object.keys(configured)
@@ -755,17 +763,22 @@ export async function runDaemonEnvCommand(
 				: `${keys.map((key) => `${key}=${configured[key]}`).join('\n')}\n`,
 		)
 	}
-	return 0
+	return applyFailed ? 1 : 0
 }
 
 /** Rewrites an installed service file with the configured env and restarts it. */
-async function applyServiceEnv(env: ServiceCommandEnv, context?: string) {
+async function applyServiceEnv(
+	env: ServiceCommandEnv,
+	context?: string,
+): Promise<{ ok: boolean; message: string }> {
 	const manager = serviceManagerFor(env.platform)
 	const ecid = localContextId(env.apiUrl, context)
-	if (!manager || !ecid) return 'It applies when you run: kody daemon install'
+	if (!manager || !ecid) {
+		return { ok: true, message: 'It applies when you run: kody daemon install' }
+	}
 	const { paths, unit, envPlan } = expectedUnit(env, ecid, manager)
 	if (!existsSync(paths.unitPath)) {
-		return 'It applies when you run: kody daemon install'
+		return { ok: true, message: 'It applies when you run: kody daemon install' }
 	}
 	if (envPlan.handAdded.length > 0) {
 		env.write(`${handAddedWarning(envPlan.handAdded)}\n`)
@@ -780,11 +793,18 @@ async function applyServiceEnv(env: ServiceCommandEnv, context?: string) {
 	})
 	for (const warning of result.warnings) env.write(`${warning}\n`)
 	if (result.failed) {
-		return 'Rewrote the service file, but could not load the daemon service. Run: kody daemon install'
+		return {
+			ok: false,
+			message:
+				'Rewrote the service file, but could not load the daemon service. Run: kody daemon install',
+		}
 	}
-	return result.changed
-		? 'Rewrote the service file and restarted the daemon so it uses it.'
-		: 'The service file already had it.'
+	return {
+		ok: true,
+		message: result.changed
+			? 'Rewrote the service file and restarted the daemon so it uses it.'
+			: 'The service file already had it.',
+	}
 }
 
 /** `kody daemon auto-update on|off|status`. */

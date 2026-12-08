@@ -1727,7 +1727,7 @@ test('daemon env set reports failure instead of restarted when launchd bootstrap
 		return { ok: true, stdout: '', stderr: '' }
 	}
 	const lines: Array<string> = []
-	await serviceCommands.runDaemonEnvCommand(
+	const code = await serviceCommands.runDaemonEnvCommand(
 		{
 			apiUrl,
 			clientVersion: '1.2.3',
@@ -1742,6 +1742,7 @@ test('daemon env set reports failure instead of restarted when launchd bootstrap
 		},
 		{ action: 'set', args: ['MY_FLAG=1'], context: ecid },
 	)
+	assert.equal(code, 1)
 	const output = lines.join('')
 	assert.match(
 		output,
