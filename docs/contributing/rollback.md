@@ -122,10 +122,10 @@ live), and after a rollback every later `main` commit is ahead, so any finishing
 `main` Validate would promote over the rollback. Waiting is the only supported
 handling for queued or running Deploy and `main` Validate runs.
 
-1. [Set the repository merge freeze](./merge-queue.md#merge-freeze). Do not land
-   Path B or manually dispatch Deploy until Path A is verified or you switch to
-   Path B. Run `gh workflow disable main-validate-watchdog.yml` (it
-   re-dispatches Validate, which deploys); re-enable after.
+1. [Set the repository production freeze](#production-freeze). Do not land Path
+   B or manually dispatch Deploy until Path A is verified or you switch to Path
+   B. Run `gh workflow disable main-validate-watchdog.yml` (it re-dispatches
+   Validate, which deploys); re-enable after.
 2. Inspect:
 
 ```sh
@@ -475,12 +475,19 @@ is queued or running during replacement: GitHub updates the three secrets
 individually. If a write fails partway through, repeat replacement before
 resuming those workflows.
 
-On two consecutive live probe failures, Deploy sets
+### Production freeze
+
+The freeze flag is the existence of `refs/heads/deploy-state/merge-freeze`.
+Deploy checks this ref before mutating production (a read error also fails
+closed). On two consecutive live probe failures, Deploy sets
 `refs/heads/deploy-state/merge-freeze` and re-promotes the changed workers to
-the exact versions read at the start of that run. The required
-[merge queue check](./merge-queue.md#merge-freeze) reads this same ref. Restrict
-writes to deployment automation and approved operators. Remove the ref only
-after verifying production and reviewing the failed deployment.
+the exact versions read at the start of that run. Nightly Validate also sets
+this ref on failure. For a manual freeze, an approved operator can push the
+existing main tip to that ref with
+`git push origin origin/main:refs/heads/deploy-state/merge-freeze`. Restrict
+writes to deployment automation and approved operators. Remove the ref with
+`git push origin :refs/heads/deploy-state/merge-freeze` only after verifying
+production and reviewing the failure. A green nightly does not clear it.
 
 After the production release checks pass, the Deploy workflow appends the three
 live version IDs, the checked-out commit, and the migration heads to

@@ -271,6 +271,10 @@ jobs:
           fi
           rm -f "$PATH_FILTER_LIST"
 
+      - name: 🧊 Check production freeze
+        if: steps.sha_guard.outputs.should_deploy == 'true'
+        run: node tools/ci/production-merge-freeze.ts check
+
       # Cloudflare token split (#2010). CLOUDFLARE_API_TOKEN is the deploy token:
       # wrangler and tools/ci authenticate with it, and it is never uploaded to a
       # Worker. Each Worker's CLOUDFLARE_API_TOKEN secret comes from its own
