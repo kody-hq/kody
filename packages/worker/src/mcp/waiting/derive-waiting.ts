@@ -725,7 +725,7 @@ export async function collectMergeRequestSignals(input: {
  * Private apps whose access waits for an owner (ADR 0104), only on packages
  * the viewer may approve (`package:publish`, the same check as approving).
  */
-export async function collectAppAccessApprovalSignals(input: {
+async function collectAppAccessApprovalSignals(input: {
 	env: Env
 	user: Pick<DeriveWaitingUser, 'stableUserId' | 'personId' | 'username'>
 	packages: ReadonlyArray<{
