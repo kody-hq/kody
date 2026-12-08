@@ -121,7 +121,7 @@ function normalizeApiOrigin(apiUrl: string): string {
  * - When `apiUrl` is omitted, falls back to `mcpUrl`.
  * Permanent: production keeps `credentials-kody.codes.json` for older CLI compatibility.
  */
-export function credentialStoreTarget(
+function credentialStoreTarget(
 	mcpUrl: string = defaultMcpUrl,
 	apiUrl?: string,
 ): string {
