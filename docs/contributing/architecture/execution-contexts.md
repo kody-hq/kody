@@ -214,21 +214,6 @@ defines capabilities; Kody stores who may use them.
   change; audited `machine_capabilities_changed`. Folders count toward the
   100-entry report limit.
 
-```json
-{
-	"name": "kdocker",
-	"description": "Inspect and restart containers on the NAS",
-	"exec": ["node", "/volume1/docker/kody-docker-helper/kdocker.mjs"],
-	"args": [
-		["ps"],
-		["logs", { "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}$" }],
-		["compose", "rebuild"]
-	],
-	"background": false,
-	"timeoutMs": 120000
-}
-```
-
 **Named commands:** `kody.command.run({ capability, args })`. `HostCommands`
 resolves from local policy, refuses fields other than `args`, `timeoutMs`,
 `maxOutputBytes`, and sends `kody.command.authorize` (name and args). Origin
@@ -238,21 +223,13 @@ rule over the lease's entry packages (`assertMachinePackageAccess`; a truncated
 package set is refused). It does not need the shell opt-in; turning the shell
 off leaves named-command jobs running.
 
-**Shell** (`shell` / `shell`): added by migration 0283 where host commands are
-on and by `ensureShellCapability` when turned on; listed only while on; keeps
-its list across off/on. Both the default package rule and an operator-set list
-apply before starting commands or using shell job lifecycle operations.
-
-- While on with an empty list the operator holds an `open_shell` notice
-  (`refreshOpenShellNotice` in `box-notices.ts`, backfilled by 0286), recomputed
-  on host-command toggle, list change and with other notices. Fingerprint is
-  constant `open-shell`, so "keep the shell" holds until the notice clears and
-  re-raises.
-- `executionContextShellSuggestions` (`suggestShellNarrowing` in
-  `machine-access.ts`, operator only) groups the newest 1000 capability-less
-  `command_started` audit rows of the caller's org from the session DO by entry
-  package and program (`shell-suggestions.ts`), shown in the notice. Computed on
-  read, never stored, so it cannot outlive 30-day audit retention.
+**Shell** (`shell` / `shell`): both the default rule and an explicit package
+list apply to
+[starting commands and managing shell jobs](../../../packages/worker/src/execution-contexts/commands.node.test.ts).
+When the shell is on with an empty list, the
+[`open_shell` notice](../../../packages/worker/src/execution-contexts/box-notices.ts)
+offers
+[suggestions from recent shell use](../../../packages/worker/src/execution-contexts/machine-access.ts).
 
 **Whole local network** (`grant.egress.mode` `public-and-lan`) is `lan` / `*`, a
 name no machine can define: added by 0284 and `ensureNetworkCapability`, listed
@@ -288,17 +265,13 @@ call with `EACCES` and re-asks next time. A missing `fs` row returns
 `machine_capability_off` and fails the operation. Run code cannot call
 `kody.fs.authorize`.
 
-**Package lists:** `executionContextMachineAccessPackagesSet`
-(`setMachineAccessPackages`; `shell`, `command`, `lan`, `fs`; saved package ids,
-max 50; audited `machine_access_packages_changed`) writes
-`allowed_packages_json`, which survives reports and clears when the machine
-removes the entry. A non-empty list requires every entry package to be listed
-and refuses ad hoc code. An empty list permits ad hoc code and saved packages
-owned by the context's org, including its forks. Shell, whole LAN and folders
-check the full served graph (`packages.all` on the run lease) under that
-default, so another org's transitive dependency can also cause a refusal. Attach
-an org to share context access there; attachment does not change package
-ownership or the allowlist.
+**Package lists:** `executionContextMachineAccessPackagesSet` sets a
+capability's list. With a non-empty list,
+[`assertMachinePackageAccess`](../../../packages/worker/src/execution-contexts/commands.ts)
+requires listed entry packages and rejects ad hoc code. With an empty list, the
+package rule allows ad hoc code and checks package ownership against the
+context's org: entry packages for named commands and destinations, the full
+served graph for shell, whole LAN and host folders.
 
 **Package declarations:** every entry package of a run using a named command or
 network destination must declare it in its served published `kody.machine` by

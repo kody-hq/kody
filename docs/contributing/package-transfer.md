@@ -1,10 +1,21 @@
 # Package transfer
 
-`adminPackageTransfer` moves selected packages from one org to another. It
-shares the [org resource transfer](./org-resource-transfer.md) engine (write
-leases, R2 backup, storage copy, job hand-off, one D1 batch, audit, post-commit
-refresh) and narrows it to the packages you name. The acting admin must own both
-orgs.
+`adminPackageTransfer` moves selected packages between orgs without changing
+their package IDs. Run a dry run, review the plan, then apply it with the
+reviewed fingerprint and poll for completion. The
+[transfer handler](../../packages/worker/src/mcp/capabilities/admin/admin-package-transfer.ts)
+requires the acting admin to own both orgs.
+
+- **Running a transfer?** Follow the [runbook](#runbook) and
+  [apply status instructions](#apply).
+- **Reviewing a plan?** Check [what moves](#what-moves-and-what-stays),
+  [enablements](#enablements), [blockers](#dry-run-blockers), and
+  [release and approval changes](#release-and-approval-review).
+- **Preparing the target?** Inventory the
+  [credentials in use](#credentials-the-packages-use) and decide
+  [which to move](#moving-credentials).
+
+## Dry-run example
 
 ```ts
 await kody.adminPackageTransfer({
@@ -18,10 +29,8 @@ await kody.adminPackageTransfer({
 })
 ```
 
-The package-specific parts live in `packages/worker/src/package-transfer/`.
-Apply returns `outcome: 'started'` after plan validation. Poll
-`adminOrgTransferApplyStatus({ instanceId })` with `workflow.instance_id` before
-treating the transfer as complete.
+For the shared transfer engine, see
+[org resource transfer](./org-resource-transfer.md).
 
 ## What moves and what stays
 
@@ -359,6 +368,10 @@ capability audit. Each moved OAuth connection also records
 the target.
 
 ## Apply
+
+Apply returns `outcome: 'started'` after plan validation. Poll
+`adminOrgTransferApplyStatus({ instanceId })` with `workflow.instance_id` before
+treating the transfer as complete.
 
 Apply refuses on any clash, blocker, or fingerprint drift. Each package and job
 StorageRunner is frozen for the copy and commit. Storage calls in that window

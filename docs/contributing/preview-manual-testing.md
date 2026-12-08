@@ -1,15 +1,28 @@
 # Manual preview testing
 
-Prefer local [control-kody](./control-kody.md) proof (`dev` / `login` /
-`request` / `browse` / `execute`). Use a PR preview only when local cannot
-exercise the change: Workers or service bindings, Durable Objects, real OAuth or
-inbound webhooks, deploy / wrangler / config, the real Artifacts namespace
-(local `packageSave` / publish use the mock), or isolated preview workers and
-mocks with a **logged-in user holding the data the change cares about**. Medium
-or high risk recaps (`extends` / `adds` in
-[`.agents/skills/visual-recap/SKILL.md`](../../.agents/skills/visual-recap/SKILL.md))
-need that proof. None of this replaces `npm run validate`; a green health/login
-smoke is not evidence for an untested flow.
+Test locally with [control-kody](./control-kody.md) first. Use a preview when
+you need deployed behavior, and exercise the changed flow as a signed-in user
+with the data it needs. A health or login smoke test does not replace that proof
+or `npm run validate`.
+
+- **Need a PR preview?** Start with [one command](#one-command), then
+  [exercise the logged-in flow](#logged-in-data-and-ui-pass).
+- **Need a specific account state?** See [seed login](#seed-login),
+  [feature flags](#feature-flags-on-the-preview-seed), or
+  [authorization checks](#authorization-checks).
+- **Need site-admin access?** Use
+  [local admin coverage or a branch rehearsal](#admin-testing).
+- **Blocked?** Check [when a preview exists](#when-a-preview-exists) or
+  [find the missing preview](#if-the-script-cannot-find-a-preview).
+
+## When to use a preview
+
+Use a preview for behavior you cannot exercise locally, such as Workers or
+service bindings, Durable Objects, real OAuth or inbound webhooks, deployment
+configuration, or the real Artifacts namespace (local `packageSave` and publish
+use a mock). Medium or high risk recaps (`extends` / `adds` in
+[the visual-recap skill](../../.agents/skills/visual-recap/SKILL.md)) need proof
+of the changed flow.
 
 ## One command
 
@@ -121,18 +134,6 @@ behavior, proof is the Node tests
   `/login?redirectTo=%2F%40user-me%2Fyour-pkg`, or skip typing with
   `npm run control-kody -- browse --origin <preview> --path <path>` (reuses
   `.tmp/control-kody-cookie`).
-- **No admin on previews** (public credentials; `/admin` is 403). Admin-only
-  states (suspension, outbound-email pause, deletion kickoff, fleet flags) need
-  the local admin seed (`kody@example.com` / `ilikecode`) plus targeted Workers
-  or unit tests, never raw D1 writes. To smoke-test an admin capability change
-  on a real deploy, deploy the PR branch as a branch preview (`preview.yml`
-  `action=deploy target=branch preview_name=<slug>`), make a key pair, and run
-  the [migration rehearsal](./preview-migration-rehearsal.md) `seed` action,
-  then its `credentials` action with your public key (`seed` seals nothing when
-  the roster already exists). The `preview-rehearsal-credentials` artifact holds
-  the `rh-admin` site admin's sign-in and CLI token. Agents dispatch both
-  workflows as kody-bot through the `@kentcdodds/github` Kody package. PR
-  previews (`kody-pr-*`) never get an admin.
 - **Creating data:** never seed preview D1 from the VM with
   `tools/ci/preview-resources.ts` unless you are an operator with Cloudflare
   credentials. Use MCP via `control-kody execute` / `search`, the browser, or
@@ -154,6 +155,24 @@ behavior, proof is the Node tests
   to the original, run the fork. `package-secret-authority.workers.test.ts` is
   authoritative
   ([package approval](../use/secrets-and-values.md#package-approval)).
+
+## Admin testing
+
+The [standard preview seed](../../.github/workflows/preview.yml) uses non-admin
+accounts (see the [`--admin` default](../../tools/seed-test-data.ts)). For
+admin-only states such as suspension or fleet flags, use the local admin seed
+(`kody@example.com` / `ilikecode`) and targeted Workers or unit tests rather
+than direct D1 writes.
+
+For a deployed admin capability smoke test, deploy your PR branch with
+`preview.yml` (`action=deploy target=branch preview_name=<slug>`). Follow the
+[rehearsal setup](./preview-migration-rehearsal.md#the-run-in-order) to make a
+key pair and seed the branch preview, then use the
+[`credentials` action and sealed artifact](./preview-migration-rehearsal.md#credentials)
+to sign in as `rh-admin` or use its CLI token. The
+[rehearsal workflow](../../.github/workflows/preview-rehearsal.yml) accepts
+branch previews and rejects PR preview names. Agents dispatch these workflows as
+kody-bot through the `@kentcdodds/github` Kody package.
 
 ## Feature flags on the preview seed
 
