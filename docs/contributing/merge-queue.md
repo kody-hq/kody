@@ -1,21 +1,72 @@
 # Main merge queue
 
-The required check is still `✅ Validate`. The queue reuses passing same-repo PR
-verification only for the exact tree, base tree, and CI inputs. Otherwise it
-runs the full suite. PRs always run UI Verify. Windows x64 and dev runtime are
-path-conditioned on PRs, but not on a full queue run or the nightly.
+Merges to `main` go through the GitHub merge queue with `✅ Validate` as the
+required check. `tools/ci/tested-tree.ts` reuses passing same-repo PR
+verification when the tree, base tree, and CI inputs match, and stamps each
+passing queue tree so `main` Validate verifies the stamp instead of rerunning
+the full suite.
 
-The queue gate stamps the tested tree and checks the merge freeze last. On main,
-Validate only verifies that stamp, retains the matching release archive for
-Deploy, and runs the dependency audit in report mode. There is no full suite
-fallback on main pushes or direct Validate dispatches on main. Nightly and bench
-use dedicated reusable-workflow inputs. Do not bypass the queue: without a
-passing queue stamp and its artifact, main's Validate fails closed. The E2E
-report and affected-test shadow never gate a merge.
+Load only the section you need:
+
+- [Tree-stamp reuse and main handoff](#tree-stamp-reuse-and-main-handoff) — what
+  the queue reuses, what fails closed on `main`, and how to recover from a
+  direct-merge bypass
+- [Merge freeze](#merge-freeze) — setting, checking, and clearing
+  `refs/heads/deploy-state/merge-freeze`
+- [Enable and protect the queue](#enable-and-protect-the-queue) — ruleset JSON
+  and cutover steps
+- [Cutover test plan](#cutover-test-plan) — verification checklist for queue
+  changes
+
+## Tree-stamp reuse and main handoff
+
+- **PR Validate:** always runs UI Verify; Windows x64 and dev runtime are
+  path-conditioned on PRs (`tools/ci/validate-paths.ts`). The E2E report and
+  affected-test shadow never gate a merge.
+- **Merge queue (`merge_group`):** `lookup-pr` in `tools/ci/tested-tree.ts`
+  reuses a same-repo PR's `kody/tested-tree` stamp only when the tree, base
+  tree, `.github` tree, runner, and Node version match and an unexpired
+  `worker-release-<tree>` artifact exists. Otherwise the queue runs the full
+  suite (including Windows x64 and dev runtime). At the end of a passing queue
+  run, `stamp-queue` posts `kody/queue-tested-tree` and the gate checks the
+  merge freeze last.
+- **Main handoff:** on `main`, Validate runs `lookup-queue` in
+  [`tools/ci/tested-tree.ts`](../../tools/ci/tested-tree.ts), retains the
+  matching release archive for Deploy, and runs the dependency audit in report
+  mode. There is no full-suite fallback on `main` pushes or direct Validate
+  dispatches on `main`; without a passing `kody/queue-tested-tree` stamp from
+  `github-actions[bot]` and its unexpired release artifact, `lookup-queue`
+  throws and fails closed. Nightly and bench use dedicated reusable-workflow
+  inputs.
+
+### Recovering from a direct-merge bypass
+
+An admin-bypass direct merge (for example, a ship-pr `merge` call) skips the
+queue. Main Validate fails at **Resolve the passing queue stamp**, and nothing
+deploys. To recover, enqueue the next PR with GraphQL `enqueuePullRequest` or
+**Merge when ready**. Its `merge_group` run stamps a tree containing the stuck
+commits. Never merge directly while the queue is required.
+
+## Merge freeze
+
+The flag is **the existence of** `refs/heads/deploy-state/merge-freeze`. Deploy
+may set it during automatic re-promotion and Nightly Validate sets it on
+failure. For a manual freeze, an approved operator can push the existing `main`
+tip to that ref with
+`git push origin origin/main:refs/heads/deploy-state/merge-freeze`. Clear the
+ref only after reviewing the failure and verifying production. A green nightly
+does not clear it. Re-enqueue affected PRs to get a fresh check.
+
+The queue checks the live ref immediately before reporting success; a read error
+also fails the check (`isFrozen()` in
+[`tools/ci/production-merge-freeze.ts`](../../tools/ci/production-merge-freeze.ts)).
+This is not an atomic hook in GitHub's merge transaction. During an incident,
+also pause or dequeue entries with an already-green queue check before relying
+on the freeze.
 
 ## Enable and protect the queue
 
-Pause other merges and direct writes to main during cutover. Use
+Pause other merges and direct writes to `main` during cutover. Use
 `kody:@kody/github/request` in org `kody` with the GitHub credential
 `github-kody-bot`. The credential must have repository Administration write. Do
 not apply these settings from CI.
@@ -65,12 +116,11 @@ endpoint. Use `dryRun: true` with the Kody export to preview the request, then
 }
 ```
 
-The existing Validate workflow already listens for `merge_group`. Enqueue only
-the queue change first. Inspect the new queue run: it must show **Stamp merge
-queue tree** and **Check the repository merge freeze** in the required gate. If
-the run uses the old workflow, do not proceed with an unstamped cutover. Pause
-the queue and restore the previous ruleset if the queue cannot run the required
-check.
+The Validate workflow listens for `merge_group`. Enqueue only the queue change
+first. Inspect the new queue run: it must show **Stamp merge queue tree** and
+**Check the repository merge freeze** in the required gate. If the run uses an
+older workflow, do not proceed with an unstamped cutover. Pause the queue and
+restore the previous ruleset if the queue cannot run the required check.
 
 ### After the queued merge and its main handoff succeed
 
@@ -95,29 +145,8 @@ resume normal queue use.
 ```
 
 If the main handoff fails, stop and read its logs. Do not direct-push or deploy
-an unverified tree. Once the queue change is on main, turning off the merge
+an unverified tree. Once the queue change is on `main`, turning off the merge
 queue without rolling back the code strands new Deploys.
-
-An admin-bypass direct merge (for example, a ship-pr `merge` call) skips the
-queue. Main Validate fails at **Resolve the passing queue stamp**, and nothing
-deploys. To recover, enqueue the next PR with GraphQL `enqueuePullRequest` or
-**Merge when ready**. Its `merge_group` run stamps a tree containing the stuck
-commits. Never merge directly while the queue is required.
-
-## Merge freeze
-
-The flag is **the existence of** `refs/heads/deploy-state/merge-freeze`. Deploy
-may set it during automatic re-promotion and Nightly Validate sets it on
-failure. For a manual freeze, an approved operator can push the existing main
-tip to that ref with
-`git push origin origin/main:refs/heads/deploy-state/merge-freeze`. Clear the
-ref only after reviewing the failure and verifying production. A green nightly
-does not clear it. Re-enqueue affected PRs to get a fresh check.
-
-The queue checks the live ref immediately before reporting success; a read error
-also fails the check. This is not an atomic hook in GitHub's merge transaction.
-During an incident, also pause or dequeue entries with an already-green queue
-check before relying on the freeze.
 
 ## Cutover test plan
 
