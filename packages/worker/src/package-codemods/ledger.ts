@@ -18,6 +18,8 @@ import {
 
 export type { PackageCodemodRunStatus } from './package-codemod-run-state.ts'
 
+export const packageHistoryRepairId = 'history-repair'
+
 const abandonGuard = sqlSourcesOf(packageCodemodRunState, 'ABANDON', [
 	'running',
 ])
@@ -368,8 +370,9 @@ export async function recoverStalePackageCodemodRuns(
 	const guard =
 		input.action === 'abandon'
 			? staleRunningGuard
-			: `((${staleRunningGuard}) OR status IN ${resumeGuard})`
+			: `((${staleRunningGuard}) OR status IN ${resumeGuard}) AND codemod_id != ?`
 	const params = [status, new Date(now).toISOString(), cutoff]
+	if (input.action === 'resume') params.push(packageHistoryRepairId)
 	if (input.runId !== undefined) params.push(input.runId)
 	const { results } = await db
 		.prepare(

@@ -147,3 +147,44 @@ test('admins can preview and recover stale runs without overwriting fresh heartb
 		adminCodemodStaleRunListCapability.handler({}, ctx),
 	).resolves.toEqual({ runs: [], nextCursor: null })
 })
+
+test('a stale history repair can be abandoned but cannot be resumed by run ID', async () => {
+	using clock = vi.spyOn(Date, 'now')
+	const now = '2026-07-30T13:00:00.000Z'
+	clock.mockReturnValue(Date.parse(now))
+	using sqlite = new DatabaseSync(':memory:')
+	applyAllMigrations(
+		sqlite,
+		new URL('../../../../migrations/', import.meta.url),
+	)
+	const db = createD1FromSqlite(sqlite)
+	const ctx = createContext(db, ['admin'])
+	const runId = 'run-repair'
+	const heartbeat = '2026-07-30T10:00:00.000Z'
+	await createPackageCodemodRun(db, {
+		id: runId,
+		codemodId: 'history-repair',
+		mode: 'apply',
+		scopeUserId: null,
+		initiatedByUserId: 'actor-1',
+		createdAt: heartbeat,
+		updatedAt: heartbeat,
+	})
+
+	const recover = (action: 'abandon' | 'resume') =>
+		adminCodemodStaleRunRecoverCapability.handler({ runId, action }, ctx)
+	await expect(recover('resume')).rejects.toThrow('no longer eligible')
+	expect(
+		(await adminCodemodStaleRunListCapability.handler({}, ctx)).runs,
+	).toMatchObject([{ runId, action: 'abandon', lastHeartbeatAt: heartbeat }])
+	await expect(recover('abandon')).resolves.toMatchObject({
+		status: 'abandoned',
+	})
+
+	clock.mockReturnValue(Date.parse(now) + 1000)
+	await expect(recover('resume')).rejects.toThrow('no longer eligible')
+	expect(await getPackageCodemodRunById(db, runId)).toMatchObject({
+		status: 'abandoned',
+		updatedAt: now,
+	})
+})

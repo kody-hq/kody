@@ -266,7 +266,9 @@ back to running and refresh its heartbeat. Recovery is audited and does not
 process packages. To do the work, call the matching codemod capability with the
 same `runId` and the last returned continuation cursor, if available. For a
 revert, also pass the listed `revertOfRunId`. The history page still
-automatically abandons stale running runs and audits those changes.
+automatically abandons stale running runs and audits those changes. Stale
+`history-repair` runs can only be abandoned. History repair pages use a new run
+ID for every apply page and continue by cursor, not run ID.
 
 ## Rollout doctrine
 
