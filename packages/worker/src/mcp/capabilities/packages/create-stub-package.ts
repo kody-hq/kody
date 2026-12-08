@@ -17,10 +17,10 @@ import { upsertSavedPackageVector } from '#worker/package-registry/vectorize.ts'
 import { ensureEntitySource } from '#worker/repo/source-service.ts'
 import { syncArtifactSourceSnapshot } from '#worker/repo/source-sync.ts'
 
-export const defaultStubPackageDescription =
+const defaultStubPackageDescription =
 	'Stub package created for a clone-edit-push workflow. Replace this description on the first real publish.'
 
-export function buildStubPackageFiles(input: {
+function buildStubPackageFiles(input: {
 	name: string
 	description: string
 }): Record<string, string> {
@@ -64,7 +64,7 @@ export function buildStubPackageFiles(input: {
 			'`repoRunChecks` then `repoPublishSession`; git lane — local checks,',
 			'commit, push, then `packagePublishExternalPush` (server-side checks;',
 			'sessions refuse unpublished HEAD).',
-			'After publish, when Node ≥22 + CLI are available, prefer',
+			'After publish, when Node ≥22.19 + CLI are available, prefer',
 			'`npx @kodycodes/cli execute --local` (`kody login` or headless',
 			'`KODY_API_TOKEN`; `guide:local_execute`). MCP-only hosts (no shell)',
 			'smoke with the matching post-publish surface or a static `kody:@…`',
@@ -124,7 +124,7 @@ export async function createStubSavedPackage(input: {
  * Publish `files` as a new private saved package owned by `owner`, then
  * refresh its projection (which syncs any `kody.jobs` into job rows).
  */
-export async function createSavedPackageFromFiles(input: {
+async function createSavedPackageFromFiles(input: {
 	env: Env
 	baseUrl: string
 	owner: PackageOwnerContext

@@ -10,8 +10,12 @@ import {
 } from '@kody-internal/shared/owner-person-ids.ts'
 import type { FileStorageConfig } from '#universal/file-storage.ts'
 import { fileStoreRpc } from './client.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
-export type FileBlobObject = Pick<
+type FileBlobObject = Pick<
 	R2ObjectBody,
 	'body' | 'arrayBuffer' | 'size' | 'httpEtag' | 'httpMetadata'
 >
@@ -26,7 +30,7 @@ export type FileObjectStore = {
 		bytes: Uint8Array,
 		options?: { httpMetadata?: { contentType?: string } },
 	): Promise<unknown>
-	delete(key: string | string[]): Promise<void>
+	delete(key: string | Array<string>): Promise<void>
 }
 /** Accept R2 and AWS S3 endpoints. Arbitrary hosts never receive storage credentials. */
 export function storageEndpoint(value: string) {
@@ -215,7 +219,13 @@ export function fileObjectReader(env: Env, ownerId: OwnerId) {
 		return providerObjectStore(
 			env,
 			ownerId,
-			await fileStoreRpc(env, ownerId).objectProvider(ownerId, key),
+			await withDeadline(
+				{
+					label: 'file_store.object_provider',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() => fileStoreRpc(env, ownerId).objectProvider(ownerId, key),
+			),
 		)
 	}
 	return {

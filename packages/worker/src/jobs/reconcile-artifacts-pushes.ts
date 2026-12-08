@@ -7,19 +7,25 @@ import {
 } from '#worker/repo/entity-sources.ts'
 import { resolveArtifactSourceHead } from '#worker/repo/artifacts.ts'
 import { revokeStaleArtifactsTokens } from '#worker/repo/artifacts-tokens.ts'
-import { isPublishConcurrencyCallerMessage } from '#worker/repo/publish-concurrency-caller-error.ts'
-import { repoSessionRpc } from '#worker/repo/repo-session-rpc.ts'
-import { getSavedPackageLockedAt } from '#worker/package-registry/repo.ts'
+import { dispatchReconciledPushPublish } from './reconciled-push-publish.ts'
+import { getSavedPackageById } from '#worker/package-registry/repo.ts'
 import { isSavedPackageLocked } from '#worker/package-registry/package-publish-lock.ts'
 import { getPendingPackageApprovalRequest } from '#worker/package-capabilities/approval-requests-repo.ts'
+import {
+	clearExpiredPackageGitWriteMinters,
+	findPackageAppPusher,
+} from '#worker/package-runtime/package-app-authority.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export type ReconcileArtifactsPushesResult = {
 	checked: number
-	published: number
+	dispatched: number
+	activePublishSkipped: number
 	alreadyPublished: number
 	missingHead: number
-	checksFailed: number
-	notFastForward: number
 	lockedSkipped: number
 	approvalRequiredSkipped: number
 	failedHeadSkipped: number
@@ -39,16 +45,15 @@ const defaultStaleAfterMinutes = 5
  * this budget, so throughput scales with available time instead of being
  * capped at one batch per five-minute tick.
  */
-export const reconcileTimeBudgetMs = 60_000
+const reconcileTimeBudgetMs = 60_000
 /**
- * Most one source may hold a tick. Without it a single clone + checks publish
- * kept ticks running to the 15-minute consumer limit, and overlapping ticks
- * stacked up in one isolate. The abandoned publish finishes on its own; the
- * source is re-selected by a later tick.
+ * Most one source may hold a tick. A tick only reads HEAD and dispatches the
+ * publish run, so a source past this is a slow read; a later tick re-selects
+ * it.
  */
-export const reconcileSourceTimeoutMs = 45_000
+const reconcileSourceTimeoutMs = 45_000
 /** How long a HEAD whose checks failed is skipped before checks run again. */
-export const failedHeadRetryWindowMinutes = 6 * 60
+const failedHeadRetryWindowMinutes = 6 * 60
 
 type SourceOutcome =
 	| 'missingHead'
@@ -56,9 +61,8 @@ type SourceOutcome =
 	| 'alreadyPublished'
 	| 'approvalRequiredSkipped'
 	| 'failedHeadSkipped'
-	| 'published'
-	| 'checksFailed'
-	| 'notFastForward'
+	| 'activePublishSkipped'
+	| 'dispatched'
 
 class ReconcileSourceTimeoutError extends Error {
 	constructor(timeoutMs: number) {
@@ -115,11 +119,10 @@ export async function reconcileArtifactsPushes(input: {
 	const deadlineMs = Date.now() + (input.timeBudgetMs ?? reconcileTimeBudgetMs)
 	const result: ReconcileArtifactsPushesResult = {
 		checked: 0,
-		published: 0,
+		dispatched: 0,
+		activePublishSkipped: 0,
 		alreadyPublished: 0,
 		missingHead: 0,
-		checksFailed: 0,
-		notFastForward: 0,
 		lockedSkipped: 0,
 		approvalRequiredSkipped: 0,
 		failedHeadSkipped: 0,
@@ -203,51 +206,26 @@ async function reconcileSource(input: {
 		)
 		result[outcome] += 1
 	} catch (error) {
-		const message = getErrorMessage(error)
 		if (error instanceof ReconcileSourceTimeoutError) {
 			result.sourceTimeouts += 1
 			console.warn('reconcile_artifacts_pushes source failed', {
 				sourceId: source.id,
 				repoId: source.repo_id,
-				error: message,
-			})
-		} else if (isPublishConcurrencyCallerMessage(message)) {
-			// Another push/publish won the race. Guards stay in place; the next
-			// stale tick retries with the newer tip. No Sentry (KODY-DZ).
-			console.warn('reconcile_artifacts_pushes publish concurrency race', {
-				sourceId: source.id,
-				repoId: source.repo_id,
-				error: message,
+				error: getErrorMessage(error),
 			})
 		} else {
 			result.errors += 1
 			console.warn('reconcile_artifacts_pushes source failed', {
 				sourceId: source.id,
 				repoId: source.repo_id,
-				error: message,
+				error: getErrorMessage(error),
 			})
 		}
 		try {
-			// A HEAD whose publish outlives the deadline is too heavy for this
-			// lane: back it off like a checks_failed HEAD instead of starting the
-			// same cloud publish again every tick. The abandoned publish still
-			// finishes on its own; if it lands, the next tick sees the tip match.
-			const timedOutHead =
-				error instanceof ReconcileSourceTimeoutError
-					? await resolveArtifactSourceHead(env, source.repo_id)
-							.then((head) => head.commit)
-							.catch(() => null)
-					: null
 			await updateEntitySource(env.APP_DB, {
 				id: source.id,
 				userId: source.user_id,
 				lastExternalCheckAt: now.toISOString(),
-				...(timedOutHead
-					? {
-							externalCheckFailedCommit: timedOutHead,
-							externalCheckFailedAt: now.toISOString(),
-						}
-					: {}),
 			})
 		} catch (updateError) {
 			console.warn('reconcile_artifacts_pushes cursor update failed', {
@@ -274,7 +252,24 @@ async function checkSource(input: {
 			userId: source.user_id,
 			lastExternalCheckAt: now.toISOString(),
 		})
-	const head = await resolveArtifactSourceHead(env, source.repo_id)
+	// Once HEAD is published, an expired write token cannot push anything newer.
+	const clearExpiredMinters = async () => {
+		if (source.entity_kind !== 'package') return
+		await clearExpiredPackageGitWriteMinters({
+			db: env.APP_DB,
+			scope: { orgId: source.user_id, packageId: source.entity_id },
+			now,
+		}).catch((error: unknown) => {
+			console.warn(
+				'reconcile_artifacts_pushes: could not clear expired git write minters, so a later push may publish as unknown',
+				error,
+			)
+		})
+	}
+	const head = await withDeadline(
+		{ label: 'artifacts.source_head', timeoutMs: outboundTimeoutMs.artifacts },
+		() => resolveArtifactSourceHead(env, source.repo_id),
+	)
 	if (input.shouldCleanupTokens) {
 		try {
 			const cleanup = await revokeStaleArtifactsTokens(env, source.repo_id, {
@@ -296,28 +291,25 @@ async function checkSource(input: {
 		await advanceCursor()
 		return 'missingHead'
 	}
-	if (
-		source.entity_kind === 'package' &&
-		isSavedPackageLocked(
-			await getSavedPackageLockedAt(env.APP_DB, {
-				userId: source.user_id,
-				packageId: source.entity_id,
-			}),
-		)
-	) {
+	const savedPackage = await getSavedPackageById(env.APP_DB, {
+		userId: source.user_id,
+		packageId: source.entity_id,
+	})
+	if (isSavedPackageLocked(savedPackage?.lockedAt)) {
 		await advanceCursor()
 		return 'lockedSkipped'
 	}
 	if (head.commit === source.published_commit) {
-		const horizonPassed =
-			source.external_check_until !== null &&
-			source.external_check_until <= now.toISOString()
+		const horizon = source.external_check_until
+		const horizonPassed = horizon !== null && horizon <= now.toISOString()
+		// A push may extend the horizon after this scan read it; keep that.
 		await updateEntitySource(env.APP_DB, {
 			id: source.id,
 			userId: source.user_id,
 			lastExternalCheckAt: now.toISOString(),
-			...(horizonPassed ? { externalCheckUntil: null } : {}),
+			...(horizonPassed ? { clearExternalCheckUntilIf: horizon } : {}),
 		})
+		await clearExpiredMinters()
 		return 'alreadyPublished'
 	}
 	const pendingApproval =
@@ -351,63 +343,25 @@ async function checkSource(input: {
 		await advanceCursor()
 		return 'failedHeadSkipped'
 	}
-	const sessionId = `external-reconcile-${source.id}`
-	const publishResult = await repoSessionRpc(
+	// Publish as the person who pushed this HEAD; otherwise the publisher is
+	// unknown.
+	const pusher =
+		source.entity_kind === 'package'
+			? await findPackageAppPusher({
+					db: env.APP_DB,
+					scope: { orgId: source.user_id, packageId: source.entity_id },
+					commit: head.commit,
+				})
+			: null
+	if (!savedPackage) throw new Error('Reconcile package was not found.')
+	const outcome = await dispatchReconciledPushPublish({
 		env,
-		sessionId,
-	).publishFromExternalRef({
-		sessionId,
-		sourceId: source.id,
-		userId: source.user_id,
-		newCommit: head.commit,
-		expectedHead: head.commit,
-		allowForce: false,
 		baseUrl: input.baseUrl,
+		source,
+		kodyId: savedPackage.kodyId,
+		commit: head.commit,
+		pusher,
 	})
-	const outcome = publishOutcome(publishResult.status)
-	const settled = outcome === 'published' || outcome === 'alreadyPublished'
-	await updateEntitySource(env.APP_DB, {
-		id: source.id,
-		userId: source.user_id,
-		lastExternalCheckAt: now.toISOString(),
-		...(settled
-			? {
-					externalCheckUntil: null,
-					externalCheckFailedCommit: null,
-					externalCheckFailedAt: null,
-				}
-			: {}),
-		...(outcome === 'checksFailed'
-			? {
-					externalCheckFailedCommit: head.commit,
-					externalCheckFailedAt: now.toISOString(),
-				}
-			: {}),
-	})
+	if (outcome !== 'dispatched') await advanceCursor()
 	return outcome
-}
-
-function publishOutcome(
-	status: Awaited<
-		ReturnType<ReturnType<typeof repoSessionRpc>['publishFromExternalRef']>
-	>['status'],
-): SourceOutcome {
-	switch (status) {
-		case 'already_published':
-			return 'alreadyPublished'
-		case 'published':
-			return 'published'
-		case 'checks_failed':
-			return 'checksFailed'
-		case 'not_fast_forward':
-			return 'notFastForward'
-		case 'locked':
-			return 'lockedSkipped'
-		case 'approval_required':
-			return 'approvalRequiredSkipped'
-		default: {
-			const exhaustive: never = status
-			throw new Error(`Unknown external publish status: ${String(exhaustive)}`)
-		}
-	}
 }

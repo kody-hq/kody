@@ -11,7 +11,7 @@ import { tooltipRows } from './tooltip-content.ts'
 
 type Member = { id: string; parentId: string | null; note: string }
 
-export function workbookOrgLayout(members: Member[]) {
+export function workbookOrgLayout(members: Array<Member>) {
 	if (!members.length) throw new Error('Include at least one group member.')
 	const byId = new Map<string, Member>()
 	for (const member of members) {

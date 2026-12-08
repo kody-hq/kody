@@ -34,18 +34,12 @@ export const softDeleteAppTables = [
 	'api_tokens',
 ] as const
 
-export type SoftDeleteAppTable = (typeof softDeleteAppTables)[number]
-
-export const softDeleteJobsTables = ['jobs'] as const
-
-export type SoftDeleteJobsTable = (typeof softDeleteJobsTables)[number]
+const softDeleteJobsTables = ['jobs'] as const
 
 export const softDeleteTables = [
 	...softDeleteAppTables,
 	...softDeleteJobsTables,
 ] as const
-
-export type SoftDeleteTable = (typeof softDeleteTables)[number]
 
 const softDeleteTableSet = new Set<string>(softDeleteTables)
 

@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import {
@@ -49,7 +50,7 @@ export async function vectorEmbedContentHash(input: {
 	return sha256Hex(material)
 }
 
-export async function readVectorEmbedFingerprints(input: {
+async function readVectorEmbedFingerprints(input: {
 	db: D1Database
 	keys: ReadonlyArray<{ userId: OwnerId; vectorId: string }>
 }): Promise<Map<string, string>> {
@@ -81,7 +82,7 @@ export async function readVectorEmbedFingerprints(input: {
 	return found
 }
 
-export async function writeVectorEmbedFingerprints(input: {
+async function writeVectorEmbedFingerprints(input: {
 	db: D1Database
 	rows: ReadonlyArray<{
 		userId: OwnerId
@@ -105,7 +106,7 @@ export async function writeVectorEmbedFingerprints(input: {
 	}
 }
 
-export async function deleteVectorEmbedFingerprint(input: {
+async function deleteVectorEmbedFingerprint(input: {
 	db: D1Database
 	vectorId: string
 }) {
@@ -125,7 +126,8 @@ export async function tryReadVectorEmbedFingerprints(input: {
 			db: input.env.APP_DB,
 			keys: input.keys,
 		})
-	} catch {
+	} catch (error) {
+		reportHandledError('read-vector-embed-fingerprints', error)
 		return null
 	}
 }
@@ -144,7 +146,8 @@ export async function tryWriteVectorEmbedFingerprints(input: {
 			db: input.env.APP_DB,
 			rows: input.rows,
 		})
-	} catch {
+	} catch (error) {
+		reportHandledError('write-vector-embed-fingerprints', error)
 		// Fail-open: a derived skip cache must not break upsert or delete.
 	}
 }
@@ -159,7 +162,8 @@ export async function tryDeleteVectorEmbedFingerprint(input: {
 			db: input.env.APP_DB,
 			vectorId: input.vectorId,
 		})
-	} catch {
+	} catch (error) {
+		reportHandledError('delete-vector-embed-fingerprints', error)
 		// Fail-open: a derived skip cache must not break upsert or delete.
 	}
 }

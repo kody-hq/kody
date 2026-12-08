@@ -8,7 +8,7 @@ type LegendEntry = { label: string; color: string; value?: string }
 async function workbookChartImage(
 	chart: SVGSVGElement,
 	title: string,
-	legend: LegendEntry[],
+	legend: Array<LegendEntry>,
 	format: 'svg' | 'png',
 	position: LegendPosition,
 ) {
@@ -161,7 +161,7 @@ async function workbookChartImage(
 export async function copyWorkbookChartImage(
 	chart: SVGSVGElement,
 	title: string,
-	legend: LegendEntry[],
+	legend: Array<LegendEntry>,
 	position: LegendPosition,
 ) {
 	const clipboard = chart.ownerDocument.defaultView?.navigator.clipboard
@@ -182,7 +182,7 @@ export async function copyWorkbookChartImage(
 export async function downloadWorkbookChart(
 	chart: SVGSVGElement,
 	title: string,
-	legend: LegendEntry[],
+	legend: Array<LegendEntry>,
 	format: 'svg' | 'png',
 	position: LegendPosition,
 ) {

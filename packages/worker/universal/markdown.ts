@@ -27,7 +27,7 @@ const docQuotes: MarkdownExtension = {
 	name: 'kody-doc-quotes',
 	parseBlock(context) {
 		if (
-			!/^\s*>\s*\[!(?:WATCH|DIAGRAM|NOTE|TIP|IMPORTANT|WARNING)\]/.test(
+			!/^\s*>\s*\[!(?:WATCH|WATCH-VERTICAL|DIAGRAM|NOTE|TIP|IMPORTANT|WARNING)\]/.test(
 				context.lines[context.index] ?? '',
 			)
 		)
@@ -61,22 +61,16 @@ export function parseKodyMarkdown(markdown: string, firstParty = false) {
 	})
 }
 
-function slugifyMarkdownHeading(text: string): string {
-	return text
-		.normalize('NFKD')
-		.replace(/[\u0300-\u036f]/g, '')
-		.toLowerCase()
-		.replace(/[^\p{L}\p{N}._-]+/gu, '-')
-		.replace(/-+/g, '-')
-		.replace(/^-+|-+$/g, '')
-}
-
-export function nextMarkdownHeadingId(
-	used: Map<string, number>,
-	text: string,
-): string {
-	const base = slugifyMarkdownHeading(text) || 'section'
+export function nextMarkdownHeadingId(used: Map<string, number>, text: string) {
+	const base =
+		text
+			.normalize('NFKD')
+			.replace(/[\u0300-\u036f]/g, '')
+			.toLowerCase()
+			.replace(/[^\p{L}\p{N}._-]+/gu, '-')
+			.replace(/-+/g, '-')
+			.replace(/^-+|-+$/g, '') || 'section'
 	const seen = used.get(base) ?? 0
 	used.set(base, seen + 1)
-	return seen === 0 ? base : `${base}-${seen + 1}`
+	return seen === 0 ? base : base + '-' + String(seen + 1)
 }

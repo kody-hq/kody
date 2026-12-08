@@ -1,7 +1,8 @@
 /** @jsxImportSource @emotion/react */
+import { Button } from './button.tsx'
 import { LoadingIndicator } from './loading-indicator.tsx'
 import { createUiFeedback, type UiFeedback } from '#client/ui-feedback.ts'
-import { useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useContext, useState, type ReactNode } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
 	isNotFound,
@@ -39,17 +40,13 @@ import {
 import { orgResourcePath } from '#universal/org-pages.ts'
 import { renderIcon } from './icon.tsx'
 import {
-	getDangerPillCss,
-	getGhostButtonCss,
-	getPillButtonCss,
-	getSelectCss,
-} from '#universal/styles/style-primitives.ts'
-import {
 	colors,
 	radius,
 	spacing,
 	typography,
 } from '#universal/styles/tokens.ts'
+import { Select } from './input.tsx'
+import { Checkbox } from './choice-controls.tsx'
 
 export function PackageFollowProvider(props: {
 	username: string
@@ -97,11 +94,10 @@ function FollowProvider({
 			open: typeof value === 'function' ? value(open) : value,
 		})
 	}
-	const panelRef = useRef<HTMLElement>(null)
 	const [selectedSlug, setSelectedSlug] = useState<string | null>(null)
 	const [draft, setDraft] = useState<{
 		slug: string
-		events: FollowEvent[]
+		events: Array<FollowEvent>
 	} | null>(null)
 	const [feedback, setFeedback] = useState<UiFeedback | null>(() =>
 		createUiFeedback(null, 'info'),
@@ -126,7 +122,9 @@ function FollowProvider({
 				? draft.events
 				: initialFollowEventChoice(state, workspace.follow)
 			: []
-	function setChosenEvents(update: (previous: FollowEvent[]) => FollowEvent[]) {
+	function setChosenEvents(
+		update: (previous: Array<FollowEvent>) => Array<FollowEvent>,
+	) {
 		if (workspace)
 			setDraft({ slug: workspace.slug, events: update(chosenEvents) })
 	}
@@ -145,7 +143,7 @@ function FollowProvider({
 				orgSlug: string
 				name: string
 				kind: 'package' | 'repo'
-				events?: FollowEvent[]
+				events?: Array<FollowEvent>
 			}) => followTarget({ data: input }),
 		),
 	)
@@ -158,9 +156,6 @@ function FollowProvider({
 		),
 	)
 	const submitting = followMutation.isPending || unfollowMutation.isPending
-	useEffect(() => {
-		if (open) panelRef.current?.focus()
-	}, [open])
 	function toggle() {
 		if (!open && read.isError) void read.refetch()
 		setOpen((previous) => !previous)
@@ -222,7 +217,7 @@ function FollowProvider({
 	const panel =
 		open && follow?.loggedIn ? (
 			<section
-				ref={panelRef}
+				ref={focusPanel}
 				id={PACKAGE_FOLLOW_PANEL_ID}
 				tabIndex={-1}
 				aria-labelledby="package-follow-title"
@@ -233,15 +228,15 @@ function FollowProvider({
 					<h2 id="package-follow-title" css={panelTitleCss}>
 						{state ? `Follow ${state.target.name}` : 'Follow'}
 					</h2>
-					<button
+					<Button
 						type="button"
 						aria-label="Close follow options"
 						data-testid="package-follow-close"
-						css={getGhostButtonCss({ size: 'sm' })}
+						variant="secondary"
 						onClick={() => setOpen(false)}
 					>
 						{renderIcon('close', { size: '1.05rem' })}
-					</button>
+					</Button>
 				</div>
 				{read.isPending && !state ? (
 					<LoadingIndicator label="Loading follow options…" />
@@ -295,10 +290,9 @@ function FollowProvider({
 				{current.workspaces.length > 1 ? (
 					<label css={fieldCss}>
 						<span css={labelCss}>Follow in</span>
-						<select
+						<Select
 							data-testid="package-follow-workspace"
 							disabled={submitting}
-							css={getSelectCss()}
 							value={workspace.slug}
 							onChange={(event) => {
 								selectWorkspace(event.currentTarget.value)
@@ -312,7 +306,7 @@ function FollowProvider({
 									{option.follow ? ' (following)' : ''}
 								</option>
 							))}
-						</select>
+						</Select>
 					</label>
 				) : (
 					<p css={mutedCss}>Events go to {workspaceLabel(workspace)}.</p>
@@ -354,8 +348,7 @@ function FollowProvider({
 								data-testid={`package-follow-event-${option.event}`}
 								css={optionCss}
 							>
-								<input
-									type="checkbox"
+								<Checkbox
 									name="events"
 									value={option.event}
 									checked={checked}
@@ -393,24 +386,24 @@ function FollowProvider({
 					</p>
 				) : null}
 				<div css={actionsCss}>
-					<button
+					<Button
 						type="button"
 						data-testid="package-follow-submit"
 						disabled={
 							submitting || blocked || nothingChosen || Boolean(unchanged)
 						}
-						css={getPillButtonCss({ size: 'sm' })}
+						variant="primary"
 						onClick={() => void submit('follow')}
 					>
 						{renderIcon(follow ? 'check' : 'eye', { size: '1.05rem' })}
 						{submitting ? 'Saving…' : primaryLabel}
-					</button>
+					</Button>
 					{follow ? (
-						<button
+						<Button
 							type="button"
 							data-testid="package-follow-unfollow"
 							disabled={submitting}
-							css={getDangerPillCss({ size: 'sm' })}
+							variant="danger"
 							onBlur={() => setConfirmed(false)}
 							onClick={() =>
 								confirmed ? void submit('unfollow') : setConfirmed(true)
@@ -418,7 +411,7 @@ function FollowProvider({
 						>
 							{renderIcon('close', { size: '1.05rem' })}
 							{confirmed ? 'Confirm unfollow' : 'Unfollow'}
-						</button>
+						</Button>
 					) : null}
 				</div>
 				{nothingChosen && !blocked ? (
@@ -544,7 +537,7 @@ const optionCss = {
 	alignItems: 'flex-start',
 	gap: spacing.sm,
 	cursor: 'pointer',
-	'& input': { marginTop: '0.25rem' },
+	'& input': { marginTop: spacing.xs },
 	'&:has(input:disabled)': { cursor: 'not-allowed' },
 }
 
@@ -556,4 +549,8 @@ const actionsCss = {
 	display: 'flex',
 	flexWrap: 'wrap' as const,
 	gap: spacing.sm,
+}
+
+function focusPanel(node: HTMLElement | null) {
+	node?.focus()
 }

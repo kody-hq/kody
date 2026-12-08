@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { parseModuleSource, type ModuleAstNode } from '#worker/module-source.ts'
 import {
 	createRelativeImportSpecifier,
@@ -43,11 +44,11 @@ export function moduleSourceHasInlinedKodyRuntime(source: string) {
  * original source when no rewrite is needed or the runtime sections cannot be
  * identified safely (CLI ALS install remains the fallback for those shapes).
  */
-export function rewriteInlinedLocalExecuteBundleSource(input: {
+export async function rewriteInlinedLocalExecuteBundleSource(input: {
 	modulePath: string
 	source: string
 	primaryRuntimePath: string
-}): { source: string; rewritten: boolean; packageId: string | null } {
+}): Promise<{ source: string; rewritten: boolean; packageId: string | null }> {
 	if (!moduleSourceHasInlinedKodyRuntime(input.source)) {
 		return { source: input.source, rewritten: false, packageId: null }
 	}
@@ -65,7 +66,7 @@ export function rewriteInlinedLocalExecuteBundleSource(input: {
 		.filter((section) => !isRemovableRuntimeSection(section.banner))
 		.map((section) => section.source)
 		.join('')
-	const authorBindings = collectTopLevelBindingNames(retained)
+	const authorBindings = await collectTopLevelBindingNames(retained)
 	if (authorBindings == null) {
 		// Retained author source is not parseable as a module; refuse rather
 		// than emit aliases that might collide with undetectable bindings.
@@ -188,6 +189,8 @@ type PackageBoundBinding = {
 	kind: PackageBoundBindingKind
 	name: string
 	packageId: string
+	/** `readOnlyPackageStorage`: the storage factory's `{ readOnly: true }`. */
+	readOnly?: true
 }
 
 const packageBoundFactoryPatterns: ReadonlyArray<{
@@ -265,6 +268,17 @@ const sharedRuntimeExportFactoryPatterns: ReadonlyArray<{
 	},
 ]
 
+/** `, { readOnly: true }` in any spelling the publish verifier accepts. */
+function isReadOnlyStorageOptionsSource(source: string | undefined) {
+	if (!source) return false
+	const withoutComments = source
+		.replace(/\/\*[\s\S]*?\*\//g, ' ')
+		.replace(/\/\/[^\n]*/g, ' ')
+	return /^,\s*\{\s*(?:readOnly|"readOnly"|'readOnly')\s*:\s*(?:true|!\s*0)\s*,?\s*\}$/.test(
+		withoutComments,
+	)
+}
+
 /**
  * Every package-stamped factory assignment in the removed preamble, in source
  * order. Multi-facade graphs bind dependency storage/secrets before the root;
@@ -279,22 +293,27 @@ export function readPackageBoundBindings(
 	const bindings: Array<PackageBoundBinding & { index: number }> = []
 	for (const { kind, rhs } of packageBoundFactoryPatterns) {
 		const pattern = new RegExp(
-			`(?:(?:var|let|const)\\s+)?([A-Za-z_$][\\w$]*)\\s*=\\s*${rhs.source}\\s*["']([^"']+)["']`,
+			`(?:(?:var|let|const)\\s+)?([A-Za-z_$][\\w$]*)\\s*=\\s*${rhs.source}\\s*["']([^"']+)["']\\s*(,\\s*\\{[^{}]*\\})?`,
 			'g',
 		)
 		for (const match of preambleSource.matchAll(pattern)) {
 			const name = match[1]
 			const packageId = match[2]
 			if (!name || !packageId) continue
-			bindings.push({ kind, name, packageId, index: match.index ?? 0 })
+			bindings.push({
+				kind,
+				name,
+				packageId,
+				...(kind === 'packageStorage' &&
+				isReadOnlyStorageOptionsSource(match[3])
+					? { readOnly: true as const }
+					: {}),
+				index: match.index ?? 0,
+			})
 		}
 	}
 	bindings.sort((left, right) => left.index - right.index)
-	return bindings.map(({ kind, name, packageId }) => ({
-		kind,
-		name,
-		packageId,
-	}))
+	return bindings.map(({ index: _index, ...binding }) => binding)
 }
 
 /**
@@ -305,7 +324,7 @@ export function readPackageBoundBindings(
  * modules keep those names; the replacement preamble must alias them to the
  * shim.
  */
-export function readRemovableSharedRuntimeExportAliases(
+function readRemovableSharedRuntimeExportAliases(
 	preambleSource: string,
 ): Array<SharedRuntimeExportAlias> {
 	const aliases: Array<SharedRuntimeExportAlias & { index: number }> = []
@@ -358,7 +377,7 @@ export function readRemovableSharedRuntimeExportAliases(
  * intentional unbound checks and must keep returning `"undefined"` rather
  * than gaining a shim binding.
  */
-export function readRetainedSharedRuntimeExportAliases(
+function readRetainedSharedRuntimeExportAliases(
 	retainedSource: string,
 	authorBindings: ReadonlySet<string>,
 ): Array<SharedRuntimeExportAlias> {
@@ -420,7 +439,7 @@ function isPrecededByTypeof(source: string, index: number) {
  * `ReferenceError: init_… is not defined` under local workerd after the
  * rewrite clears the SyntaxError path.
  */
-export function readRemovableEsmInitNames(preambleSource: string) {
+function readRemovableEsmInitNames(preambleSource: string) {
 	const names: Array<string> = []
 	const seen = new Set<string>()
 	for (const match of preambleSource.matchAll(
@@ -475,8 +494,14 @@ function lastBindingNameForKind(
 export function readInlinedBindingNames(preambleSource: string) {
 	const packageBoundBindings = readPackageBoundBindings(preambleSource)
 	const packageStorage =
-		lastBindingNameForKind(packageBoundBindings, 'packageStorage') ??
-		'packageStorage'
+		lastBindingNameForKind(
+			packageBoundBindings.filter((binding) => !binding.readOnly),
+			'packageStorage',
+		) ?? 'packageStorage'
+	const readOnlyPackageStorage = lastBindingNameForKind(
+		packageBoundBindings.filter((binding) => binding.readOnly),
+		'packageStorage',
+	)
 	const packageSecrets =
 		lastBindingNameForKind(packageBoundBindings, 'packageSecrets') ??
 		'packageSecrets'
@@ -508,6 +533,7 @@ export function readInlinedBindingNames(preambleSource: string) {
 		) ?? null
 	return {
 		packageStorage,
+		readOnlyPackageStorage,
 		packageSecrets,
 		createAuthenticatedFetch,
 		oauthClientCredentials,
@@ -581,10 +607,12 @@ function collectPatternBoundNames(node: unknown, names: Set<string>) {
  * Top-level value bindings in retained author source. Returns `null` when the
  * source cannot be parsed (caller should refuse the rewrite).
  */
-function collectTopLevelBindingNames(source: string): Set<string> | null {
+async function collectTopLevelBindingNames(
+	source: string,
+): Promise<Set<string> | null> {
 	if (!source.trim()) return new Set()
 	try {
-		const parsed = parseModuleSource(source) as unknown as ModuleAstNode
+		const parsed = (await parseModuleSource(source)) as unknown as ModuleAstNode
 		const program = parsed.program as
 			| { body?: Array<ModuleAstNode> }
 			| undefined
@@ -658,7 +686,8 @@ function collectTopLevelBindingNames(source: string): Set<string> | null {
 			}
 		}
 		return names
-	} catch {
+	} catch (error) {
+		reportHandledError('collect-top-level-binding-names-parse', error)
 		return null
 	}
 }
@@ -788,6 +817,7 @@ function createInlinedRuntimeReplacementPreamble(input: {
 }) {
 	const {
 		packageStorage,
+		readOnlyPackageStorage,
 		packageSecrets,
 		createAuthenticatedFetch,
 		oauthClientCredentials,
@@ -798,7 +828,7 @@ function createInlinedRuntimeReplacementPreamble(input: {
 	const facadeDefaultObject = `{
 	createAuthenticatedFetch: ${createAuthenticatedFetch},
 	oauthClientCredentials: ${oauthClientCredentials},
-	packageStorage: ${packageStorage},
+	packageStorage: ${packageStorage},${readOnlyPackageStorage ? `\n\treadOnlyPackageStorage: ${readOnlyPackageStorage},` : ''}
 	packageSecrets: ${packageSecrets},
 	secretHeaders,
 	kody,
@@ -888,7 +918,7 @@ function createInlinedRuntimeReplacementPreamble(input: {
 			switch (binding.kind) {
 				case 'packageStorage':
 					packageBoundLines.push(
-						`var ${binding.name} = ${factory.__kodyCreatePackageBoundStorage}(${idLiteral});`,
+						`var ${binding.name} = ${factory.__kodyCreatePackageBoundStorage}(${idLiteral}${binding.readOnly ? ', { readOnly: true }' : ''});`,
 					)
 					break
 				case 'packageSecrets':

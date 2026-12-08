@@ -1,10 +1,8 @@
 /** @jsxImportSource @emotion/react */
+import { Button } from '../components/button.tsx'
+import { Checkbox } from '../components/choice-controls.tsx'
 import { useId, useState, type RefObject } from 'react'
-import {
-	getGhostButtonCss,
-	getPrimaryButtonCss,
-} from '#universal/styles/style-primitives.ts'
-import { colors } from '#universal/styles/tokens.ts'
+import { spacing, colors } from '#universal/styles/tokens.ts'
 import type { WorkbookSortRule } from '#universal/workspace-workbook.ts'
 import { Combobox, type ComboboxOption } from '../components/combobox.tsx'
 import { ModalDialog } from '../components/modal-dialog.tsx'
@@ -16,15 +14,15 @@ const directions = [
 
 export function WorkbookSortDialog(props: {
 	address: string
-	columns: ComboboxOption[]
+	columns: Array<ComboboxOption>
 	headerLabel: (column: string) => string
 	onClose: () => void
 	returnFocus: RefObject<HTMLButtonElement | null>
-	onSort: (options: { rules: WorkbookSortRule[]; header: boolean }) => void
+	onSort: (options: { rules: Array<WorkbookSortRule>; header: boolean }) => void
 }) {
 	const id = useId()
 	const [header, setHeader] = useState(false)
-	const [rules, setRules] = useState<WorkbookSortRule[]>([
+	const [rules, setRules] = useState<Array<WorkbookSortRule>>([
 		{ column: props.columns[0]!.id, direction: 'ascending' },
 	])
 	const title = `Sort range · ${props.address}`
@@ -42,11 +40,10 @@ export function WorkbookSortDialog(props: {
 			finalFocus={props.returnFocus}
 			width={520}
 		>
-			<div css={{ display: 'grid', gap: 12 }}>
+			<div css={{ display: 'grid', gap: `calc(${spacing.xs} * 12 / 4)` }}>
 				<h2 css={{ margin: 0, fontSize: '1rem' }}>{title}</h2>
-				<label css={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-					<input
-						type="checkbox"
+				<label css={{ display: 'flex', alignItems: 'center', gap: spacing.sm }}>
+					<Checkbox
 						checked={header}
 						onChange={(event) => setHeader(event.currentTarget.checked)}
 						css={{ accentColor: colors.primary }}
@@ -59,7 +56,7 @@ export function WorkbookSortDialog(props: {
 						css={{
 							display: 'grid',
 							gridTemplateColumns: '1fr 1fr auto',
-							gap: 8,
+							gap: spacing.sm,
 							alignItems: 'end',
 						}}
 					>
@@ -93,16 +90,17 @@ export function WorkbookSortDialog(props: {
 							}}
 						/>
 						{rules.length > 1 && (
-							<button
+							<Button
 								type="button"
-								css={getGhostButtonCss({ size: 'sm' })}
+								variant="ghost"
+								size="sm"
 								aria-label={`Remove sort column ${index + 1}`}
 								onClick={() =>
 									setRules((current) => current.filter((_, i) => index !== i))
 								}
 							>
 								Remove
-							</button>
+							</Button>
 						)}
 					</div>
 				))}
@@ -111,12 +109,13 @@ export function WorkbookSortDialog(props: {
 						display: 'flex',
 						justifyContent: 'space-between',
 						flexWrap: 'wrap',
-						gap: 8,
+						gap: spacing.sm,
 					}}
 				>
-					<button
+					<Button
 						type="button"
-						css={getGhostButtonCss({ size: 'sm' })}
+						variant="ghost"
+						size="sm"
 						disabled={!unused.length}
 						onClick={() => {
 							const next = unused[0]
@@ -128,22 +127,24 @@ export function WorkbookSortDialog(props: {
 						}}
 					>
 						Add sort column
-					</button>
-					<div css={{ display: 'flex', gap: 4 }}>
-						<button
+					</Button>
+					<div css={{ display: 'flex', gap: spacing.xs }}>
+						<Button
 							type="button"
-							css={getGhostButtonCss({ size: 'sm' })}
+							variant="ghost"
+							size="sm"
 							onClick={props.onClose}
 						>
 							Cancel
-						</button>
-						<button
+						</Button>
+						<Button
 							type="button"
-							css={getPrimaryButtonCss()}
+							variant="primary"
+							size="sm"
 							onClick={() => props.onSort({ rules, header })}
 						>
 							Sort
-						</button>
+						</Button>
 					</div>
 				</div>
 			</div>

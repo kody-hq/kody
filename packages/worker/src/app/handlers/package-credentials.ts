@@ -18,10 +18,13 @@ import {
 	armCronJobsForCallerEnablementIds,
 	disableEnablementForCaller,
 	enableTriggerForCaller,
+	hasApprovedOffWebhookEnablement,
+	isNarrowableEmailCatchAll,
+	narrowEmailCatchAllForCaller,
 	planTriggerEnablementForCaller,
 	runNewEnablementPlans,
-	TriggerEnablementError,
 } from '#worker/enablements/service.ts'
+import { TriggerEnablementError } from '#worker/enablements/trigger-enablement-error.ts'
 import { isMcpCallerError } from '#mcp/caller-error.ts'
 import { operationResult } from '../operation-result.ts'
 import { packageCredentialChangesSchema } from '#universal/credential-mutations.ts'
@@ -93,6 +96,27 @@ async function validateEnablementActions(input: {
 					'trigger_unknown',
 					'This package does not declare that trigger.',
 				)
+			if (action.narrowTo) {
+				if (!action.enablementId || action.createInstance) {
+					throw new TriggerEnablementError(
+						'trigger_unknown',
+						'Limiting an email rule to one sender needs its enablement id.',
+					)
+				}
+				const named = await requirePackageTriggerEnablement({
+					env: input.env,
+					scope: input.scope,
+					enablementId: action.enablementId,
+					trigger: action.trigger,
+				})
+				if (!isNarrowableEmailCatchAll(named)) {
+					throw new TriggerEnablementError(
+						'trigger_unknown',
+						'Only an email rule that runs for any authenticated sender can be limited to one sender.',
+					)
+				}
+				continue
+			}
 			if (
 				trigger.kind === 'subscription' &&
 				isInboundEmailApprovalTopic(trigger.name)
@@ -134,14 +158,29 @@ async function validateEnablementActions(input: {
 						(row) => String(row.enablerUserId) === String(actorId),
 					)
 				) {
-					throw new TriggerEnablementError(
-						'webhook_approval_required',
-						'A webhook requires approval before its first turn-on.',
-					)
+					const hasApprovedOff = await hasApprovedOffWebhookEnablement({
+						db: input.env.APP_DB,
+						orgId: input.scope.savedPackage.userId,
+						instanceId: trigger.instanceId,
+						triggerName: trigger.name,
+						enablerUserId: String(actorId),
+					})
+					if (!hasApprovedOff) {
+						throw new TriggerEnablementError(
+							'webhook_approval_required',
+							'A webhook requires approval before its first turn-on.',
+						)
+					}
 				}
 			}
 		}
 		if (action.state === 'off') {
+			if (action.narrowTo) {
+				throw new TriggerEnablementError(
+					'trigger_unknown',
+					'A rule that is being turned off cannot also be limited to a sender.',
+				)
+			}
 			if (!action.enablementId) {
 				throw new TriggerEnablementError(
 					'trigger_unknown',
@@ -187,6 +226,16 @@ async function applyEnablementActions(input: {
 				env: input.env,
 				request: input.scope.request,
 				enablementId: action.enablementId!,
+				baseUrl: input.scope.baseUrl,
+			})
+			continue
+		}
+		if (action.narrowTo) {
+			await narrowEmailCatchAllForCaller({
+				env: input.env,
+				request: input.scope.request,
+				enablementId: action.enablementId!,
+				sender: action.narrowTo,
 			})
 			continue
 		}
@@ -258,11 +307,13 @@ async function applyEnablementActions(input: {
 export async function mutatePackageCredentialMappings({
 	scope,
 	body,
+	includePickerChoices,
 }: {
 	scope: NonNullable<
 		Awaited<ReturnType<typeof loadPackageMappingScopeForViewer>>
 	>
 	body: unknown
+	includePickerChoices?: boolean
 }) {
 	const env = scope.env
 	const parsed = packageCredentialChangesSchema.safeParse(body)
@@ -378,5 +429,7 @@ export async function mutatePackageCredentialMappings({
 		savedPackage: scope.savedPackage,
 		canManage: scope.canManage,
 	})
-	return operationResult(await buildPackageCredentialsView(fresh))
+	return operationResult(
+		await buildPackageCredentialsView(fresh, { includePickerChoices }),
+	)
 }

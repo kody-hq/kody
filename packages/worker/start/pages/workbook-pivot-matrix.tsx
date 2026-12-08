@@ -1,7 +1,7 @@
 /** @jsxImportSource @emotion/react */
 import { useRef, type KeyboardEvent } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
-import { colors } from '#universal/styles/tokens.ts'
+import { spacing, colors } from '#universal/styles/tokens.ts'
 import {
 	type summarizeWorkbookPivot,
 	workbookPivotRowLabel,
@@ -43,10 +43,10 @@ export function WorkbookPivotMatrix({
 	rowHeading: string
 	compactRows?: boolean
 	hideRepeatedRowLabels?: boolean
-	valueHeadings: string[]
+	valueHeadings: Array<string>
 	showTotalsRow: boolean
 	showTotalsColumn: boolean
-	onDetails?: (rowLabels?: string[], columnLabels?: string[]) => void
+	onDetails?: (rowLabels?: Array<string>, columnLabels?: Array<string>) => void
 	number: (
 		value: number | undefined,
 		index: number,
@@ -85,7 +85,7 @@ export function WorkbookPivotMatrix({
 	const cellCss = {
 		boxSizing: 'border-box',
 		height: '100%',
-		padding: '6px 8px',
+		padding: `calc(${spacing.xs} * 6 / 4) ${spacing.sm}`,
 		overflow: 'hidden',
 		textOverflow: 'ellipsis',
 		whiteSpace: 'nowrap',

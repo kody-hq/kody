@@ -1,8 +1,8 @@
 /** @jsxImportSource @emotion/react */
+import { Button } from '../components/button.tsx'
 import { uiState, uiContext, sendUiEvent } from '#client/ui-actor.ts'
 import {
 	useCallback,
-	useEffect,
 	useId,
 	useRef,
 	useState,
@@ -15,22 +15,18 @@ import {
 	type UsernameSignupState,
 } from '#client/routes/username-signup-state.ts'
 import { useServerFn } from '@tanstack/react-start'
-import { handlePermanenceConfirmMessage } from '@kody-internal/shared/handle-permanence.ts'
+import { signupConfirmSubmitAgainMessage } from '@kody-internal/shared/handle-permanence.ts'
 import { completeOauthPendingSignup } from '#start/server/auth-mutations'
 import type { CSSObject } from '@emotion/react'
-import { colors } from '#universal/styles/tokens.ts'
-import {
-	getPillButtonCss,
-	getSwapLabelCss,
-	hoverMq,
-} from '#universal/styles/style-primitives.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
+import { getSwapLabelCss, hoverMq } from '#universal/styles/style-primitives.ts'
 import { buildAuthLink } from '#client/auth-links.ts'
 import { normalizeRedirectTo } from '#universal/safe-redirect.ts'
 import { SiteLink } from '../components/site-link.tsx'
 import { useHydrated } from '../components/use-hydrated.ts'
 import {
 	UsernameChoiceField,
-	type UsernameAvailabilityView,
+	useUsernameAvailability,
 } from '../components/username-choice-field.tsx'
 import {
 	formMessageCss,
@@ -54,14 +50,17 @@ export function SignupChooseUsernamePage(props: {
 	const hydrated = useHydrated()
 	const handleId = useId()
 	const lifecycle = useRef<AbortController | null>(null)
-	useEffect(() => {
+	const trackLifecycle = useCallback((node: HTMLDivElement | null) => {
+		if (!node) return
 		const controller = new AbortController()
 		lifecycle.current = controller
 		return () => controller.abort()
 	}, [])
 	const [username, setUsername] = useState(props.suggestedUsername)
-	const [availability, setAvailability] = useState<UsernameAvailabilityView>({
-		status: 'idle',
+	const availability = useUsernameAvailability(username, {
+		email: props.email,
+		providerUsername: props.providerUsername,
+		displayName: props.displayName,
 	})
 	const [confirmedUsername, setConfirmedUsername] = useState<string | null>(
 		null,
@@ -128,7 +127,7 @@ export function SignupChooseUsernamePage(props: {
 				type: 'CONFIRM_USERNAME',
 				data: uiContext({
 					status: 'confirming',
-					message: handlePermanenceConfirmMessage(nextUsername),
+					message: signupConfirmSubmitAgainMessage,
 				}).data,
 			} as Parameters<typeof flowActor.send>[0])
 			return
@@ -202,8 +201,8 @@ export function SignupChooseUsernamePage(props: {
 	}
 
 	return (
-		<div css={authLayoutCss}>
-			{renderLoginVisualPanel()}
+		<div ref={trackLifecycle} css={authLayoutCss}>
+			{renderLoginVisualPanel('new')}
 			<div css={authPanelCss}>
 				{renderMobileBrand()}
 				<div css={authCardCss}>
@@ -244,7 +243,6 @@ export function SignupChooseUsernamePage(props: {
 									data: uiContext({ status: 'idle' }).data,
 								} as Parameters<typeof flowActor.send>[0])
 							}}
-							onAvailabilityChange={setAvailability}
 							seeds={{
 								email: props.email,
 								providerUsername: props.providerUsername,
@@ -267,9 +265,11 @@ export function SignupChooseUsernamePage(props: {
 							</p>
 						) : null}
 
-						<button
+						<Button
 							type="submit"
 							disabled={!hydrated || isSubmitting || !canSubmit}
+							variant="primary"
+							size="lg"
 							css={authSubmitCss}
 						>
 							<span
@@ -286,7 +286,7 @@ export function SignupChooseUsernamePage(props: {
 							>
 								Creating account…
 							</span>
-						</button>
+						</Button>
 					</form>
 
 					<footer
@@ -323,13 +323,13 @@ const authPanelCss: CSSObject = {
 	display: 'flex',
 	flexDirection: 'column',
 	justifyContent: 'center',
-	gap: '2rem',
-	padding: 'clamp(1.5rem, 4vw, 3rem)',
+	gap: spacing.xl,
+	padding: `clamp(${spacing.lg}, 4vw, ${spacing['2xl']})`,
 	position: 'relative',
 	backgroundColor: colors.surface,
 	[mobileMq]: {
 		justifyContent: 'flex-start',
-		paddingTop: 'clamp(1.75rem, 6vw, 2.75rem)',
+		paddingTop: `clamp(${spacing.xl}, 6vw, ${spacing['2xl']})`,
 	},
 }
 
@@ -338,7 +338,7 @@ const authCardCss: CSSObject = {
 	marginInline: 'auto',
 	display: 'flex',
 	flexDirection: 'column',
-	gap: '1.7rem',
+	gap: spacing.lg,
 }
 
 const authHeadCss: CSSObject = {
@@ -350,7 +350,7 @@ const authHeadCss: CSSObject = {
 		lineHeight: 1.05,
 	},
 	'& p': {
-		margin: '0.5rem 0 0',
+		margin: `${spacing.sm} 0 0`,
 		color: colors.textMuted,
 	},
 	[mobileMq]: {
@@ -361,14 +361,13 @@ const authHeadCss: CSSObject = {
 const formCss: CSSObject = {
 	display: 'flex',
 	flexDirection: 'column',
-	gap: '1.1rem',
+	gap: spacing.md,
 }
 
 const authSubmitCss = [
-	getPillButtonCss(),
 	getSwapLabelCss(),
 	{
-		marginTop: '0.3rem',
+		marginTop: spacing.xs,
 		'&:disabled, &[aria-disabled="true"]': {
 			opacity: 0.7,
 			cursor: 'progress',
@@ -385,7 +384,7 @@ const authSubmitCss = [
 
 const authFootCss: CSSObject = {
 	borderTop: `1px solid ${colors.border}`,
-	paddingTop: '1.3rem',
+	paddingTop: spacing.lg,
 	'& p': {
 		margin: 0,
 		fontSize: '0.95rem',

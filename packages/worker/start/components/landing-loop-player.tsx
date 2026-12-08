@@ -1,13 +1,13 @@
 /** @jsxImportSource @emotion/react */
-import { useQueryClient } from '@tanstack/react-query'
+import { Button } from './button.tsx'
 import {
-	useEffect,
 	useCallback,
 	useRef,
 	useState,
 	useSyncExternalStore,
 	type ReactNode,
 } from 'react'
+import { useResourceLifetime } from '../lib/primitives.ts'
 import {
 	isElementNearViewport,
 	observeNearViewport,
@@ -19,7 +19,8 @@ import {
 } from '#universal/walkthrough-hosts.ts'
 import type { TranscriptLine } from '#client/routes/interactive-guide-transcript.ts'
 import { renderIcon } from './icon.tsx'
-import { fetchLandingLoopHighlights } from '../landing-loop-highlights.ts'
+import { useQueryClient } from '@tanstack/react-query'
+import { landingLoopHighlightsQuery } from '../landing-loop-highlights.ts'
 import {
 	createLandingLoopPlayer,
 	flattenTranscriptActs,
@@ -41,7 +42,7 @@ type LoopLineRenderer = (line: TranscriptLine, actId: string) => ReactNode
 export function LandingLoopPlayer({ hosts }: { hosts?: WalkthroughHostPick }) {
 	const queryClient = useQueryClient()
 	const [content, setContent] = useState<{
-		beats: LandingLoopBeat[]
+		beats: Array<LandingLoopBeat>
 		renderLine: LoopLineRenderer
 		reducedMotion: boolean
 	} | null>(null)
@@ -80,24 +81,18 @@ export function LandingLoopPlayer({ hosts }: { hosts?: WalkthroughHostPick }) {
 		},
 		[reducedMotion],
 	)
-	useEffect(
-		() => () => {
-			if (autoScrollTimer.current) clearTimeout(autoScrollTimer.current)
-		},
-		[],
-	)
-	useEffect(() => {
-		const node = loop.current
-		if (!node) return
-		return observeNearViewport(node, () => setLoadRequested(true))
-	}, [])
-	useEffect(() => {
-		if (!loadRequested) return
+	useResourceLifetime(() => {
+		if (!loadRequested) return () => {}
 		const controller = new AbortController()
 		void Promise.all([
 			import('#client/routes/how-kody-works-transcript.ts'),
 			import('../pages/interactive-guide-walkthrough.tsx'),
-			fetchLandingLoopHighlights(queryClient),
+			queryClient
+				.ensureQueryData({
+					...landingLoopHighlightsQuery(),
+					revalidateIfStale: true,
+				})
+				.catch(() => ({})),
 		])
 			.then(([transcript, walkthrough, highlights]) => {
 				if (controller.signal.aborted) return
@@ -131,29 +126,36 @@ export function LandingLoopPlayer({ hosts }: { hosts?: WalkthroughHostPick }) {
 			})
 		return () => controller.abort()
 	}, [loadRequested, hosts, queryClient])
-	useEffect(() => {
-		const node = loop.current
-		if (!node) return
-		const sync = () => {
-			if (isElementNearViewport(node)) setLoadRequested(true)
-			player.setOffscreen(!isElementNearViewport(node, '0px'))
-		}
-		const observer =
-			typeof IntersectionObserver === 'undefined'
-				? null
-				: new IntersectionObserver(sync)
-		observer?.observe(node)
-		window.addEventListener('scroll', sync, { passive: true })
-		window.addEventListener('resize', sync, { passive: true })
-		sync()
-		return () => {
-			observer?.disconnect()
-			window.removeEventListener('scroll', sync)
-			window.removeEventListener('resize', sync)
-		}
-	}, [player])
-	useEffect(() => {
-		if (!content || reducedMotion) return
+	const loopRef = useCallback(
+		(node: HTMLDivElement | null) => {
+			loop.current = node
+			if (!node) return
+			const stopNearViewport = observeNearViewport(node, () =>
+				setLoadRequested(true),
+			)
+			const sync = () => {
+				if (isElementNearViewport(node)) setLoadRequested(true)
+				player.setOffscreen(!isElementNearViewport(node, '0px'))
+			}
+			const observer =
+				typeof IntersectionObserver === 'undefined'
+					? null
+					: new IntersectionObserver(sync)
+			observer?.observe(node)
+			window.addEventListener('scroll', sync, { passive: true })
+			window.addEventListener('resize', sync, { passive: true })
+			sync()
+			return () => {
+				stopNearViewport()
+				observer?.disconnect()
+				window.removeEventListener('scroll', sync)
+				window.removeEventListener('resize', sync)
+			}
+		},
+		[player],
+	)
+	useResourceLifetime(() => {
+		if (!content || reducedMotion) return () => {}
 		const controller = new AbortController()
 		void (async () => {
 			while (!controller.signal.aborted) {
@@ -171,28 +173,32 @@ export function LandingLoopPlayer({ hosts }: { hosts?: WalkthroughHostPick }) {
 		})()
 		return () => controller.abort()
 	}, [content, player, reducedMotion])
-	useEffect(() => {
-		if (!content || userDriven.current) return
+	useResourceLifetime(() => {
+		if (!content || userDriven.current) return () => {}
 		const frame = requestAnimationFrame(() => scrollTo())
 		return () => cancelAnimationFrame(frame)
+		// oxlint-disable-next-line react/exhaustive-deps -- each new snapshot scrolls the chat
 	}, [snapshot, content, scrollTo])
-	useEffect(() => {
-		const node = chat.current
-		if (!node) return
-		const explore = (event: Event) => {
-			if (event.target instanceof HTMLDetailsElement && event.target.open)
-				player.setExplore(true)
-		}
-		const scrollEnd = () => {
-			autoScrolling.current = false
-		}
-		node.addEventListener('toggle', explore, true)
-		node.addEventListener('scrollend', scrollEnd)
-		return () => {
-			node.removeEventListener('toggle', explore, true)
-			node.removeEventListener('scrollend', scrollEnd)
-		}
-	}, [player])
+	const chatRef = useCallback(
+		(node: HTMLDivElement | null) => {
+			chat.current = node
+			if (!node) return
+			const explore = (event: Event) => {
+				if (event.target instanceof HTMLDetailsElement && event.target.open)
+					player.setExplore(true)
+			}
+			const scrollEnd = () => {
+				autoScrolling.current = false
+			}
+			node.addEventListener('toggle', explore, true)
+			node.addEventListener('scrollend', scrollEnd)
+			return () => {
+				node.removeEventListener('toggle', explore, true)
+				node.removeEventListener('scrollend', scrollEnd)
+			}
+		},
+		[player],
+	)
 	const visibleBeats = content?.beats.slice(0, player.revealedCount)
 	const groups = visibleBeats ? groupLandingLoopScenes(visibleBeats) : []
 	const ended = !!content && player.isEnded() && !reducedMotion
@@ -203,7 +209,7 @@ export function LandingLoopPlayer({ hosts }: { hosts?: WalkthroughHostPick }) {
 	const label = landingLoopToggleLabel({ reducedMotion, ended, paused })
 	return (
 		<div
-			ref={loop}
+			ref={loopRef}
 			className="landing-loop"
 			data-paused={paused ? 'true' : undefined}
 			data-playing={playing ? 'true' : undefined}
@@ -226,7 +232,9 @@ export function LandingLoopPlayer({ hosts }: { hosts?: WalkthroughHostPick }) {
 				<span className="landing-loop-toggle-slot">
 					{label ? (
 						<>
-							<button
+							<Button
+								size="sm"
+								variant="secondary"
 								type="button"
 								className="landing-loop-toggle"
 								aria-label={label}
@@ -244,8 +252,10 @@ export function LandingLoopPlayer({ hosts }: { hosts?: WalkthroughHostPick }) {
 							>
 								<span className="landing-loop-status-dot" />
 								{renderLoopToggleIcon(label)}
-							</button>
-							<button
+							</Button>
+							<Button
+								size="sm"
+								variant="secondary"
 								type="button"
 								className="landing-loop-toggle"
 								aria-label="Skip to the end"
@@ -260,13 +270,13 @@ export function LandingLoopPlayer({ hosts }: { hosts?: WalkthroughHostPick }) {
 								}}
 							>
 								{renderLoopSkipIcon()}
-							</button>
+							</Button>
 						</>
 					) : null}
 				</span>
 			</div>
 			<div
-				ref={chat}
+				ref={chatRef}
 				className="landing-loop-chat"
 				onPointerDown={() => {
 					userDriven.current = true

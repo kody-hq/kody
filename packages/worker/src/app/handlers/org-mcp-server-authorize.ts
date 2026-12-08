@@ -126,7 +126,7 @@ function consentTokenBinding(
 	}
 }
 
-export async function buildConsentLoaderData(input: {
+async function buildConsentLoaderData(input: {
 	env: Env
 	context: ConsentContext
 	error?: string | null

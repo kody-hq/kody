@@ -1,10 +1,12 @@
 import { readFile, writeFile } from 'node:fs/promises'
 import {
 	dynamicCallableWorkflowName,
+	orgTransferWorkflowName,
 	parseJsonc,
 	setArtifactsNamespaceOnWranglerEnv,
 } from './resource-utils.ts'
 import { isExecutedDirectly } from '../node-runtime.ts'
+import { alignSplitVectorEntriesWithMain } from './vectorize-split-config.ts'
 
 /**
  * Generate deployable Wrangler configs for the platform Durable Object
@@ -203,10 +205,10 @@ function copyResourceIdentifiers(input: {
 }
 
 /**
- * The runtime script does not exist yet when a fresh platform script first
- * deploys, so the bootstrap upload carries no binding that resolves to it.
- * Nothing calls the platform Worker in the window before its full redeploy
- * (origin deploys last), so the missing bindings are never dereferenced.
+ * The runtime script may not exist yet (fresh preview), or may bind a platform
+ * class this upload creates, so the bootstrap upload carries no binding that
+ * resolves to runtime. The full platform redeploy follows the runtime deploy
+ * within the same run, so the missing bindings are only absent briefly.
  */
 function removeRuntimeReferencesFromPlatformEnv(
 	platformEnv: JsonRecord,
@@ -247,17 +249,20 @@ function removeRuntimeReferencesFromPlatformEnv(
 function alignCrossScriptWorkflowName(
 	envRecord: JsonRecord,
 	runtimeWorkerName: string,
+	platformWorkerName: string,
 ) {
 	if (!Array.isArray(envRecord.workflows)) return
-	if (envRecord.workflows.length > 1) {
-		fail(
-			`platform workflows declares ${String(envRecord.workflows.length)} entries; the generator only knows how to name the single dynamic-callable workflow. Extend the naming logic before adding workflows.`,
-		)
-	}
-	const workflowName = dynamicCallableWorkflowName(runtimeWorkerName)
 	for (const entry of envRecord.workflows) {
-		if (entry && typeof entry === 'object') {
-			;(entry as JsonRecord).name = workflowName
+		if (!entry || typeof entry !== 'object') continue
+		const record = entry as JsonRecord
+		if (record.binding === 'DYNAMIC_CALLABLE_WORKFLOWS') {
+			record.name = dynamicCallableWorkflowName(runtimeWorkerName)
+		} else if (record.binding === 'ORG_TRANSFER_WORKFLOWS') {
+			record.name = orgTransferWorkflowName(platformWorkerName)
+		} else {
+			fail(
+				`platform workflows binding "${String(record.binding)}" has no naming rule; extend alignCrossScriptWorkflowName before adding workflows.`,
+			)
 		}
 	}
 }
@@ -344,13 +349,18 @@ export async function generate(options: CliOptions) {
 	// not match the origin worker's cross-script bindings (`kody-platform`).
 	platformEnv.name = options.platformWorkerName
 	delete platformConfig.$schema
+	alignSplitVectorEntriesWithMain({ workerEnv: platformEnv, mainEnv })
 	copyResourceIdentifiers({
 		platformEnv,
 		mainEnv,
 		envName: options.envName,
 	})
 	rewriteWorkerNameReferences(platformConfig, names)
-	alignCrossScriptWorkflowName(platformEnv, options.runtimeWorkerName)
+	alignCrossScriptWorkflowName(
+		platformEnv,
+		options.runtimeWorkerName,
+		options.platformWorkerName,
+	)
 	platformEnv.workers_dev = true
 	await writeFile(
 		options.outConfigPath,

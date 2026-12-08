@@ -15,7 +15,7 @@ import type {
 	MailboxThreadInput,
 } from './mailbox-do.ts'
 
-export function mailboxEnv(): { MAILBOX: DurableObjectNamespace<Mailbox> } {
+function mailboxEnv(): { MAILBOX: DurableObjectNamespace<Mailbox> } {
 	const mailbox = env.MAILBOX
 	if (!mailbox) {
 		throw new Error(
@@ -42,12 +42,7 @@ export async function assertMailboxThrows(
 	pattern: RegExp,
 	run: () => Promise<unknown>,
 ) {
-	try {
-		await run()
-		throw new Error(`Expected mailbox RPC to throw matching ${pattern}`)
-	} catch (error) {
-		expect(String(error)).toMatch(pattern)
-	}
+	await expect(run()).rejects.toSatisfy((error) => pattern.test(String(error)))
 }
 
 /** Complete thread snapshot; overrides may be Partial. */

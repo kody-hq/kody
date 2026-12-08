@@ -1,15 +1,20 @@
 /** @jsxImportSource @emotion/react */
+import { PageSection } from '../components/page-section.tsx'
+import { createPageQuery } from '../page-query.ts'
+import { Field } from '../components/field.tsx'
+import { Button } from '../components/button.tsx'
 import { createUiFeedback, type UiFeedback } from '#client/ui-feedback.ts'
-import { useRef, useState, type FormEvent } from 'react'
-import { PackageInviteLinksPanel } from './package-collaborators-invite-links.tsx'
+import { useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { PackageCollaboratorInvites } from './package-collaborators-invites.tsx'
 import {
 	useMutation,
 	useMutationState,
 	useQueryClient,
 } from '@tanstack/react-query'
-import { SiteLink } from '../components/site-link.tsx'
+import { TextLink } from '../components/text-link.tsx'
 import {
+	loadPackageCollaboratorOptions,
+	loadPackageCollaboratorProfiles,
 	grantPackageCollaborator,
 	revokePackageCollaborator,
 	createPackageCollaboratorInvite,
@@ -25,18 +30,16 @@ import {
 	AccountManagementMessage,
 	AccountManagementPanel,
 	accountActionsCss,
-	accountFieldCss,
-	accountFieldLabelCss,
-	accountFieldNoteCss,
 } from './account-management-components.tsx'
 import { renderIcon } from '../components/icon.tsx'
 import { resolvePackageListIconUrl } from '#universal/identity-icon-urls.ts'
 import {
+	type PackageCollaboratorProfileOption,
 	type PackageCollaboratorPermission,
 	type PackageCollaboratorPreset,
 	type PackageCollaboratorsChange,
 	type PackageCollaboratorsLoaderData,
-	type PackageCollaboratorsView,
+	type PackageCollaboratorOptions,
 	type PackageCollaboratorsWriteResult,
 	type PackageCollaboratorView,
 	packageCollaboratorPresetDescription,
@@ -50,11 +53,8 @@ import {
 	PackageRepoTabPanel,
 	renderPackageRepoChrome,
 } from '../components/package-repo-nav.tsx'
+import { spacing } from '#universal/styles/tokens.ts'
 import { routes } from '#universal/routes.ts'
-import {
-	getDangerPillCss,
-	getPillButtonCss,
-} from '#universal/styles/style-primitives.ts'
 import { UserAvatar } from '../components/user-avatar.tsx'
 import { detailArticleCss } from '../components/community-detail-sections.tsx'
 import {
@@ -77,13 +77,27 @@ import {
 	unmappableAllowCss,
 	unmappableWarningCss,
 } from './package-collaborators-parts.tsx'
+import { Select } from '../components/input.tsx'
+import { Checkbox } from '../components/choice-controls.tsx'
+
+const collaboratorPreviewCount = 20
+const grantOptionsQuery = createPageQuery(
+	'loadPackageCollaboratorOptions',
+	loadPackageCollaboratorOptions,
+)
+const profilesQuery = createPageQuery(
+	'loadPackageCollaboratorProfiles',
+	loadPackageCollaboratorProfiles,
+)
 
 export function PackageCollaboratorsRoute({
 	payload,
 	actorKey,
+	inviteLinks,
 }: {
 	payload: Extract<PackageCollaboratorsLoaderData, { ok: true }>
 	actorKey: string | null
+	inviteLinks: ReactNode
 }) {
 	const client = useQueryClient()
 	const { shell, view } = payload
@@ -99,6 +113,7 @@ export function PackageCollaboratorsRoute({
 	const messageTone = feedback?.tone ?? 'info'
 
 	const [warnings, setWarnings] = useState<Array<string>>([])
+	const [showAllCollaborators, setShowAllCollaborators] = useState(false)
 	const [teamId, setTeamId] = useState('')
 	const [memberId, setMemberId] = useState('')
 	const [teamPreset, setTeamPreset] = useState<PackageCollaboratorPreset>('use')
@@ -222,10 +237,10 @@ export function PackageCollaboratorsRoute({
 
 	async function addEveryone(
 		event: FormEvent<HTMLFormElement>,
-		view: PackageCollaboratorsView,
+		options: PackageCollaboratorOptions,
 	) {
 		event.preventDefault()
-		const everyone = view.options.everyone
+		const everyone = options.everyone
 		if (!everyone) return
 		await postChange(
 			'add-everyone',
@@ -241,10 +256,10 @@ export function PackageCollaboratorsRoute({
 
 	async function addTeam(
 		event: FormEvent<HTMLFormElement>,
-		view: PackageCollaboratorsView,
+		options: PackageCollaboratorOptions,
 	) {
 		event.preventDefault()
-		const team = view.options.teams.find((option) => option.id === teamId)
+		const team = options.teams.find((option) => option.id === teamId)
 		if (!team) return
 		const accepted = await postChange(
 			'add-team',
@@ -264,12 +279,10 @@ export function PackageCollaboratorsRoute({
 
 	async function addMember(
 		event: FormEvent<HTMLFormElement>,
-		view: PackageCollaboratorsView,
+		options: PackageCollaboratorOptions,
 	) {
 		event.preventDefault()
-		const member = view.options.members.find(
-			(option) => option.userId === memberId,
-		)
+		const member = options.members.find((option) => option.userId === memberId)
 		if (!member) return
 		const accepted = await postChange(
 			'add-member',
@@ -289,12 +302,10 @@ export function PackageCollaboratorsRoute({
 
 	async function addProfile(
 		event: FormEvent<HTMLFormElement>,
-		view: PackageCollaboratorsView,
+		profiles: Array<PackageCollaboratorProfileOption>,
 	) {
 		event.preventDefault()
-		const profile = view.options.profiles?.find(
-			(option) => option.id === profileId,
-		)
+		const profile = profiles.find((option) => option.id === profileId)
 		if (!profile) return
 		const accepted = await postChange(
 			'add-profile',
@@ -309,9 +320,7 @@ export function PackageCollaboratorsRoute({
 		if (accepted) setProfileId('')
 	}
 
-	function renderAddProfile(view: PackageCollaboratorsView) {
-		const profiles = view.options.profiles
-		if (!profiles) return null
+	function renderAddProfile(profiles: Array<PackageCollaboratorProfileOption>) {
 		return (
 			<AccountManagementPanel
 				title="Add one of your profiles"
@@ -320,17 +329,19 @@ export function PackageCollaboratorsRoute({
 				{profiles.length === 0 ? (
 					<p css={mutedCopyCss}>
 						You have no active profiles in this organization.{' '}
-						<SiteLink href="/docs/profiles">Learn about profiles</SiteLink>.
+						<TextLink tone="prose" href="/docs/profiles">
+							Learn about profiles
+						</TextLink>
+						.
 					</p>
 				) : (
 					<form
 						data-testid="package-collaborators-add-profile"
 						css={formCss}
-						onSubmit={(event) => void addProfile(event, view)}
+						onSubmit={(event) => void addProfile(event, profiles)}
 					>
-						<label css={accountFieldCss}>
-							<span css={accountFieldLabelCss}>Profile</span>
-							<select
+						<Field label="Profile">
+							<Select
 								aria-label="Profile"
 								value={profileId}
 								required
@@ -347,8 +358,8 @@ export function PackageCollaboratorsRoute({
 											: profile.name}
 									</option>
 								))}
-							</select>
-						</label>
+							</Select>
+						</Field>
 						{renderPresetField({
 							label: 'Access for the profile',
 							value: profilePreset,
@@ -357,14 +368,14 @@ export function PackageCollaboratorsRoute({
 							},
 						})}
 						<div css={accountActionsCss}>
-							<button
+							<Button
 								type="submit"
 								disabled={busy !== null || profileId === ''}
-								css={getPillButtonCss({ size: 'sm' })}
+								variant="primary"
 							>
 								{renderIcon('plus', { size: '1.05rem' })}
 								{busy === 'add-profile' ? 'Adding…' : 'Add profile'}
-							</button>
+							</Button>
 						</div>
 					</form>
 				)}
@@ -414,8 +425,7 @@ export function PackageCollaboratorsRoute({
 				</span>
 				{canAllow ? (
 					<label css={unmappableAllowCss}>
-						<input
-							type="checkbox"
+						<Checkbox
 							data-testid="package-collaborator-allow-unmappable"
 							checked={collaborator.allowUnmappableCredentialChanges === true}
 							disabled={busy !== null}
@@ -473,7 +483,7 @@ export function PackageCollaboratorsRoute({
 								: `Custom (${collaborator.permissions.length} permissions)`}
 						</span>
 					) : (
-						<select
+						<Select
 							aria-label={`Access for ${name}`}
 							value={collaborator.preset ?? ''}
 							disabled={busy !== null}
@@ -494,12 +504,12 @@ export function PackageCollaboratorsRoute({
 								</option>
 							) : null}
 							{renderPresetOptions(collaborator.preset)}
-						</select>
+						</Select>
 					)}
-					<button
+					<Button
 						type="button"
 						disabled={busy !== null}
-						css={getDangerPillCss({ size: 'sm' })}
+						variant="danger"
 						onBlur={() => setConfirmed(null)}
 						onClick={() => {
 							if (confirmed !== checkKey) {
@@ -516,7 +526,7 @@ export function PackageCollaboratorsRoute({
 					>
 						{renderIcon('user-cross', { size: '1.05rem' })}
 						{confirmed === checkKey ? 'Confirm remove' : 'Remove'}
-					</button>
+					</Button>
 				</span>
 			</li>
 		)
@@ -534,9 +544,13 @@ export function PackageCollaboratorsRoute({
 	}) {
 		return (
 			<>
-				<label css={accountFieldCss}>
-					<span css={accountFieldLabelCss}>Access</span>
-					<select
+				<Field
+					label="Access"
+					description={
+						<>{packageCollaboratorPresetDescription(input.value)}.</>
+					}
+				>
+					<Select
 						aria-label={input.label}
 						value={input.value}
 						css={selectCss}
@@ -547,11 +561,8 @@ export function PackageCollaboratorsRoute({
 						}}
 					>
 						{renderPresetOptions(input.value)}
-					</select>
-					<p css={accountFieldNoteCss}>
-						{packageCollaboratorPresetDescription(input.value)}.
-					</p>
-				</label>
+					</Select>
+				</Field>
 				{input.advanced ? (
 					<AdvancedPermissionsField
 						value={input.advanced.permissions}
@@ -564,8 +575,8 @@ export function PackageCollaboratorsRoute({
 		)
 	}
 
-	function renderAddEveryone(view: PackageCollaboratorsView) {
-		const everyone = view.options.everyone
+	function renderAddEveryone(options: PackageCollaboratorOptions) {
+		const everyone = options.everyone
 		return (
 			<AccountManagementPanel
 				title="Everyone in this organization"
@@ -580,7 +591,7 @@ export function PackageCollaboratorsRoute({
 					<form
 						data-testid="package-collaborators-add-everyone"
 						css={formCss}
-						onSubmit={(event) => void addEveryone(event, view)}
+						onSubmit={(event) => void addEveryone(event, options)}
 					>
 						{renderPresetField({
 							label: 'Access for everyone in this organization',
@@ -595,16 +606,12 @@ export function PackageCollaboratorsRoute({
 							},
 						})}
 						<div css={accountActionsCss}>
-							<button
-								type="submit"
-								disabled={busy !== null}
-								css={getPillButtonCss({ size: 'sm' })}
-							>
+							<Button type="submit" disabled={busy !== null} variant="primary">
 								{renderIcon('plus', { size: '1.05rem' })}
 								{busy === 'add-everyone'
 									? 'Adding…'
 									: `Add everyone (${everyone.memberCount} ${everyone.memberCount === 1 ? 'member' : 'members'})`}
-							</button>
+							</Button>
 						</div>
 					</form>
 				)}
@@ -612,24 +619,27 @@ export function PackageCollaboratorsRoute({
 		)
 	}
 
-	function renderAddTeam(view: PackageCollaboratorsView) {
+	function renderAddTeam(options: PackageCollaboratorOptions) {
 		const teamsHref = routes.orgTeams.href({ orgSlug: view.org.slug })
 		return (
 			<AccountManagementPanel title="Add a team">
-				{view.options.teams.length === 0 ? (
+				{options.teams.length === 0 ? (
 					<p css={mutedCopyCss}>
 						Every team in this organization already has access, or there are no
-						teams yet. <SiteLink href={teamsHref}>Manage teams</SiteLink>.
+						teams yet.{' '}
+						<TextLink tone="prose" href={teamsHref}>
+							Manage teams
+						</TextLink>
+						.
 					</p>
 				) : (
 					<form
 						data-testid="package-collaborators-add-team"
 						css={formCss}
-						onSubmit={(event) => void addTeam(event, view)}
+						onSubmit={(event) => void addTeam(event, options)}
 					>
-						<label css={accountFieldCss}>
-							<span css={accountFieldLabelCss}>Team</span>
-							<select
+						<Field label="Team">
+							<Select
 								aria-label="Team"
 								value={teamId}
 								required
@@ -639,14 +649,14 @@ export function PackageCollaboratorsRoute({
 								}}
 							>
 								<option value="">Choose a team</option>
-								{view.options.teams.map((team) => (
+								{options.teams.map((team) => (
 									<option key={team.id} value={team.id}>
 										{team.name} ({team.memberCount}{' '}
 										{team.memberCount === 1 ? 'member' : 'members'})
 									</option>
 								))}
-							</select>
-						</label>
+							</Select>
+						</Field>
 						{renderPresetField({
 							label: 'Access for the team',
 							value: teamPreset,
@@ -660,14 +670,14 @@ export function PackageCollaboratorsRoute({
 							},
 						})}
 						<div css={accountActionsCss}>
-							<button
+							<Button
 								type="submit"
 								disabled={busy !== null || teamId === ''}
-								css={getPillButtonCss({ size: 'sm' })}
+								variant="primary"
 							>
 								{renderIcon('plus', { size: '1.05rem' })}
 								{busy === 'add-team' ? 'Adding…' : 'Add team'}
-							</button>
+							</Button>
 						</div>
 					</form>
 				)}
@@ -675,22 +685,19 @@ export function PackageCollaboratorsRoute({
 		)
 	}
 
-	function renderAddMember(view: PackageCollaboratorsView) {
+	function renderAddMember(options: PackageCollaboratorOptions) {
 		return (
 			<AccountManagementPanel title="Add an org member">
-				{view.options.members.length === 0 ? (
-					<p css={mutedCopyCss}>
-						No members left to add. Owners and Admins already have full access.
-					</p>
+				{options.members.length === 0 ? (
+					<p css={mutedCopyCss}>No members left to add.</p>
 				) : (
 					<form
 						data-testid="package-collaborators-add-member"
 						css={formCss}
-						onSubmit={(event) => void addMember(event, view)}
+						onSubmit={(event) => void addMember(event, options)}
 					>
-						<label css={accountFieldCss}>
-							<span css={accountFieldLabelCss}>Member</span>
-							<select
+						<Field label="Member">
+							<Select
 								aria-label="Member"
 								value={memberId}
 								required
@@ -700,14 +707,14 @@ export function PackageCollaboratorsRoute({
 								}}
 							>
 								<option value="">Choose a member</option>
-								{view.options.members.map((member) => (
+								{options.members.map((member) => (
 									<option key={member.userId} value={member.userId}>
 										{member.username ? `@${member.username}` : member.userId}
 										{member.displayName ? ` (${member.displayName})` : ''}
 									</option>
 								))}
-							</select>
-						</label>
+							</Select>
+						</Field>
 						{renderPresetField({
 							label: 'Access for the member',
 							value: memberPreset,
@@ -721,14 +728,14 @@ export function PackageCollaboratorsRoute({
 							},
 						})}
 						<div css={accountActionsCss}>
-							<button
+							<Button
 								type="submit"
 								disabled={busy !== null || memberId === ''}
-								css={getPillButtonCss({ size: 'sm' })}
+								variant="primary"
 							>
 								{renderIcon('plus', { size: '1.05rem' })}
 								{busy === 'add-member' ? 'Adding…' : 'Add member'}
-							</button>
+							</Button>
 						</div>
 					</form>
 				)}
@@ -752,6 +759,7 @@ export function PackageCollaboratorsRoute({
 				viewerCanManageAccess: true,
 				viewerCanSeeConnectedPeople:
 					shell?.viewerCanSeeConnectedPeople ?? false,
+				openMergeRequestCount: shell?.openMergeRequestCount,
 				active: 'collaborators',
 				filesHref: getPackageTreeHref({
 					username,
@@ -826,14 +834,52 @@ export function PackageCollaboratorsRoute({
 								</p>
 							) : (
 								<ul css={listCss} data-testid="package-collaborators-list">
-									{view.collaborators.map(renderCollaborator)}
+									{(showAllCollaborators
+										? view.collaborators
+										: view.collaborators.slice(0, collaboratorPreviewCount)
+									).map(renderCollaborator)}
 								</ul>
 							)}
+							{!showAllCollaborators &&
+							view.collaborators.length > collaboratorPreviewCount ? (
+								<Button
+									type="button"
+									variant="ghost"
+									size="sm"
+									css={{ justifySelf: 'start' }}
+									data-testid="package-collaborators-show-all"
+									onClick={() => setShowAllCollaborators(true)}
+								>
+									Show all ({view.collaborators.length})
+								</Button>
+							) : null}
 						</AccountManagementPanel>
-						{view.org.personal ? null : renderAddEveryone(view)}
-						{view.org.personal ? null : renderAddTeam(view)}
-						{view.org.personal ? null : renderAddMember(view)}
-						{renderAddProfile(view)}
+						{view.org.personal ? null : (
+							<PageSection
+								query={grantOptionsQuery(actorKey, page)}
+								label="Grant access"
+								loadWhenVisible
+								minBlockSize="8rem"
+								placeholder={null}
+							>
+								{(options) => (
+									<div css={{ display: 'grid', gap: spacing.lg }}>
+										{renderAddEveryone(options)}
+										{renderAddTeam(options)}
+										{renderAddMember(options)}
+									</div>
+								)}
+							</PageSection>
+						)}
+						<PageSection
+							query={profilesQuery(actorKey, page)}
+							label="Profiles"
+							loadWhenVisible
+							minBlockSize="8rem"
+							placeholder={null}
+						>
+							{renderAddProfile}
+						</PageSection>
 						{view.org.personal ? (
 							<PackageCollaboratorInvites
 								key={`${actorKey}/${username}/${kodyId}`}
@@ -843,13 +889,7 @@ export function PackageCollaboratorsRoute({
 								postChange={postChange}
 							/>
 						) : null}
-						<PackageInviteLinksPanel
-							username={username}
-							kodyId={kodyId}
-							orgSlug={view.org.slug}
-							personal={view.org.personal}
-							actorKey={actorKey}
-						/>
+						{inviteLinks}
 					</>
 				) : null}
 			</PackageRepoTabPanel>

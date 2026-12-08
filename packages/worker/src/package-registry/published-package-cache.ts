@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 type PublishedPackageCacheSource = {
 	id: string
 	published_commit: string | null
@@ -5,8 +6,8 @@ type PublishedPackageCacheSource = {
 	source_root: string
 }
 
-export const publishedPackageCacheLimit = 50
-export const publishedPackageCacheTtlMs = 5 * 60 * 1000
+const publishedPackageCacheLimit = 50
+const publishedPackageCacheTtlMs = 5 * 60 * 1000
 
 export function createPublishedPackageCacheKey(input: {
 	userId: string
@@ -31,16 +32,20 @@ export function createPublishedPackageCacheKey(input: {
  * How long a request waits on another request's in-flight entry before it
  * starts its own `create()`. A Workers isolate serves many requests, and a
  * promise created by one request never settles once that request ends or is
- * canceled (for example when its client disconnects). A request that awaits
- * such a promise has no I/O of its own, so the runtime cancels it as hung
- * ("error code: 1101"). The timer keeps the waiter alive and lets it recover.
+ * canceled (for example when its client disconnects). Awaiting it either
+ * hangs the waiter ("error code: 1101") or, with the runtime's
+ * `handle_cross_request_promise_resolution` behavior, rejects it with "This
+ * promise was created by a request that has since ended". The timer covers
+ * the hang; a rejection makes the waiter rebuild in its own request.
  */
 export const promiseLruCacheInFlightWaitMs = 5_000
 
 type PromiseLruCacheEntry<T> = {
 	expiresAt: number
+	writeVersion: number
 	pending: Promise<T>
-	settled: boolean
+	/** Set once `pending` resolves; hits are served from it, not `pending`. */
+	settled: { value: T } | null
 	bytes: number
 	lastUsed: number
 }
@@ -50,7 +55,7 @@ type PromiseLruCacheEntry<T> = {
  * byte lengths, walked through plain objects and arrays. Class instances
  * (bindings, stubs) and functions are skipped; they are not ours to size.
  */
-export function estimateRetainedBytes(value: unknown): number {
+function estimateRetainedBytes(value: unknown): number {
 	const seen = new Set<object>()
 	const stack: Array<unknown> = [value]
 	let bytes = 0
@@ -153,17 +158,19 @@ export class RetainedByteBudget {
  * and published artifacts. A Workers isolate has 128 MiB for everything; this
  * keeps reuse for hot packages while leaving most of it to live requests.
  */
-export const packageArtifactCacheMaxBytes = 24 * 1024 * 1024
+const packageArtifactCacheMaxBytes = 24 * 1024 * 1024
 export const packageArtifactCacheBudget = new RetainedByteBudget(
 	packageArtifactCacheMaxBytes,
 )
 
 export class PromiseLruCache<T> {
 	private readonly cache = new Map<string, PromiseLruCacheEntry<T>>()
+	private writeVersion = 0
 
 	constructor(input?: {
 		ttlMs?: number
 		limit?: number
+		/** `Infinity` never takes over a slow owner, only a rejected one. */
 		inFlightWaitMs?: number
 		/**
 		 * Bound retained bytes, not just entries. Settled values are sized with
@@ -172,12 +179,18 @@ export class PromiseLruCache<T> {
 		 */
 		byteBudget?: RetainedByteBudget
 		sizeOf?: (value: T) => number
+		/**
+		 * `false` shares only in-flight work: an entry is dropped once it
+		 * settles, so every later call runs its own `create()`.
+		 */
+		retainSettled?: boolean
 	}) {
 		this.ttlMs = input?.ttlMs ?? publishedPackageCacheTtlMs
 		this.limit = input?.limit ?? publishedPackageCacheLimit
 		this.inFlightWaitMs = input?.inFlightWaitMs ?? promiseLruCacheInFlightWaitMs
 		this.byteBudget = input?.byteBudget ?? null
 		this.sizeOf = input?.sizeOf ?? estimateRetainedBytes
+		this.retainSettled = input?.retainSettled ?? true
 		this.byteBudget?.register(this)
 	}
 
@@ -186,6 +199,7 @@ export class PromiseLruCache<T> {
 	private readonly inFlightWaitMs: number
 	private readonly byteBudget: RetainedByteBudget | null
 	private readonly sizeOf: (value: T) => number
+	private readonly retainSettled: boolean
 
 	/** @internal Least recently used settled entry that holds sized bytes. */
 	oldestSizedEntry() {
@@ -218,15 +232,30 @@ export class PromiseLruCache<T> {
 		return cached
 	}
 
+	/**
+	 * A settled value, as a promise owned by the caller's request. Never
+	 * another request's in-flight promise: use `getOrCreate` to wait on one.
+	 */
 	get(key: string) {
-		return this.getEntry(key)?.pending ?? null
+		const settled = this.getEntry(key)?.settled
+		return settled ? Promise.resolve(settled.value) : null
 	}
 
-	set(key: string, pending: Promise<T>) {
+	snapshotVersion() {
+		return this.writeVersion
+	}
+
+	wasWrittenAfter(key: string, version: number) {
+		const entry = this.getEntry(key)
+		return entry !== null && entry.writeVersion > version
+	}
+
+	set(key: string, pending: Promise<T>, readStartedAt = Date.now()) {
 		const entry: PromiseLruCacheEntry<T> = {
-			expiresAt: Date.now() + this.ttlMs,
+			expiresAt: readStartedAt + this.ttlMs,
+			writeVersion: ++this.writeVersion,
 			pending,
-			settled: false,
+			settled: null,
 			bytes: 0,
 			lastUsed: 0,
 		}
@@ -235,9 +264,14 @@ export class PromiseLruCache<T> {
 		this.touch(entry)
 		void pending.then(
 			(value) => {
-				entry.settled = true
+				if (!this.retainSettled) {
+					if (this.cache.get(key) === entry) this.delete(key)
+					return
+				}
+				entry.settled = { value }
 				this.recordSize(key, entry, value)
 			},
+			// pending is returned to callers, who observe its rejection.
 			() => {},
 		)
 		this.enforceLimit()
@@ -247,10 +281,10 @@ export class PromiseLruCache<T> {
 	getOrCreate(input: { cacheKey: string; create: () => Promise<T> }) {
 		const cached = this.getEntry(input.cacheKey)
 		if (cached?.settled) {
-			return cached.pending
+			return Promise.resolve(cached.settled.value)
 		}
 		if (cached) {
-			return this.waitForInFlight(cached, input)
+			return this.waitForInFlight(cached, input, { retried: false })
 		}
 		return this.createEntry(input)
 	}
@@ -265,6 +299,17 @@ export class PromiseLruCache<T> {
 			this.byteBudget?.adjust(-entry.bytes)
 			entry.bytes = 0
 		}
+	}
+
+	/** Drop every entry whose key matches, e.g. one owner's prefix. */
+	deleteWhere(matches: (key: string) => boolean) {
+		for (const key of [...this.cache.keys()]) {
+			if (matches(key)) this.delete(key)
+		}
+	}
+
+	clear() {
+		this.deleteWhere(() => true)
 	}
 
 	private recordSize(key: string, entry: PromiseLruCacheEntry<T>, value: T) {
@@ -296,31 +341,41 @@ export class PromiseLruCache<T> {
 
 	/**
 	 * Await an entry another request may own. If it has not settled within
-	 * `inFlightWaitMs`, treat it as orphaned: replace it (when it is still the
-	 * cached entry) and run `create()` in this request.
+	 * `inFlightWaitMs`, or it rejects, treat it as orphaned: replace it (when
+	 * it is still the cached entry) and run `create()` in this request. The
+	 * owner may have ended, and its failure is not this request's. A waiter
+	 * shares at most one other rebuild; if that one also fails or stalls, it
+	 * runs its own `create()`, so the only rejection a caller sees is one
+	 * from a `create()` it ran.
 	 */
 	private waitForInFlight(
 		entry: PromiseLruCacheEntry<T>,
 		input: { cacheKey: string; create: () => Promise<T> },
+		options: { retried: boolean },
 	) {
-		return new Promise<T>((resolve, reject) => {
+		return new Promise<T>((resolve) => {
 			let done = false
-			const timer = setTimeout(() => {
-				if (done) return
-				done = true
+			const takeOver = () => {
 				if (this.cache.get(input.cacheKey) === entry) {
 					this.delete(input.cacheKey)
 				}
 				// Another waiter may already have started a rebuild: share it
 				// instead of replacing it with a second create().
 				const current = this.getEntry(input.cacheKey)
-				const next = !current
-					? this.createEntry(input)
-					: current.settled
-						? current.pending
-						: this.waitForInFlight(current, input)
-				next.then(resolve, reject)
-			}, this.inFlightWaitMs)
+				const next = current?.settled
+					? Promise.resolve(current.settled.value)
+					: !current || options.retried
+						? this.createEntry(input)
+						: this.waitForInFlight(current, input, { retried: true })
+				resolve(next)
+			}
+			const timer = Number.isFinite(this.inFlightWaitMs)
+				? setTimeout(() => {
+						if (done) return
+						done = true
+						takeOver()
+					}, this.inFlightWaitMs)
+				: undefined
 			entry.pending.then(
 				(value) => {
 					if (done) return
@@ -332,7 +387,8 @@ export class PromiseLruCache<T> {
 					if (done) return
 					done = true
 					clearTimeout(timer)
-					reject(error)
+					reportHandledError('wait-for-published-package-in-flight', error)
+					takeOver()
 				},
 			)
 		})
@@ -346,6 +402,29 @@ export class PromiseLruCache<T> {
 			}
 			this.delete(oldestKey)
 		}
+	}
+}
+
+/**
+ * One {@link PromiseLruCache} per binding object (a `D1Database`, an `env`),
+ * so test databases never share entries and a dropped binding frees its cache.
+ */
+export function createPromiseLruCacheByBinding<T>(
+	options?: ConstructorParameters<typeof PromiseLruCache<T>>[0],
+) {
+	const caches = new WeakMap<object, PromiseLruCache<T>>()
+	return {
+		for(binding: object) {
+			let cache = caches.get(binding)
+			if (!cache) {
+				cache = new PromiseLruCache<T>(options)
+				caches.set(binding, cache)
+			}
+			return cache
+		},
+		clear(binding: object) {
+			caches.get(binding)?.clear()
+		},
 	}
 }
 

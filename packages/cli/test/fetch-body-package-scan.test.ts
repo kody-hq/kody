@@ -7,9 +7,63 @@ import {
 	findPackageFetchBodyWarnings,
 	moduleLoaderForPath,
 } from '../src/fetch-body-package-scan.js'
+import { formatFetchBodySecretResolutionWarning } from '../src/fetch-body-secret-resolution.js'
 
 const unresolvedBodyFetch =
 	"export async function send(body: string) {\n\treturn fetch('https://api.example.com', { method: 'POST', body })\n}\n"
+
+test('only warns on spread headers it cannot verify and on a Headers instance', async () => {
+	await withTree(
+		{
+			'index.js': [
+				'export async function post(url, body, init = {}, mode) {',
+				"  await fetch(url, { body, headers: { ...init.headers, 'x-kody-secret-resolution': 'headers-only' } })",
+				"  await fetch(url, { body, headers: { 'x-kody-secret-resolution': 'headers-only', ...init.headers } })",
+				"  await fetch(url, { body, headers: { ...init.headers, 'x-kody-secret-resolution': mode } })",
+				"  await fetch(url, { body, headers: { ...init.headers, 'x-kody-secret-resolution': 'on' } })",
+				'  const headers = new Headers(init.headers)',
+				"  headers.set('x-kody-secret-resolution', 'headers-only')",
+				'  return fetch(url, { body, headers })',
+				'}',
+			].join('\n'),
+		},
+		async (root) => {
+			const hits = await findPackageFetchBodyWarnings({
+				entryPath: join(root, 'index.js'),
+				packageRoot: root,
+			})
+			assert.deepEqual(
+				hits.map(({ line }) => line),
+				[3, 4, 5, 8],
+			)
+			const warning = formatFetchBodySecretResolutionWarning(hits) ?? ''
+			assert.match(warning, /Kody could not verify .*x-kody-secret-resolution/)
+			assert.match(warning, /after the last spread in a headers object literal/)
+		},
+	)
+})
+
+test('warns when a type assertion is followed by a different headers value', async () => {
+	await withTree(
+		{
+			'index.ts': [
+				'export function post(url: string, body: string, base: Record<string, string>) {',
+				"  const safe = { ...base, 'x-kody-secret-resolution': 'headers-only' } as const",
+				'  fetch(url, { body, headers: safe })',
+				"  const replaced = { ...base, 'x-kody-secret-resolution': 'headers-only' } as Record<string, string> && {}",
+				'  return fetch(url, { body, headers: replaced })',
+				'}',
+			].join('\n'),
+		},
+		async (root) => {
+			const hits = await findPackageFetchBodyWarnings({
+				entryPath: join(root, 'index.ts'),
+				packageRoot: root,
+			})
+			assert.deepEqual(hits, [{ path: 'index.ts', line: 5 }])
+		},
+	)
+})
 
 async function withTree(
 	files: Record<string, string>,
@@ -71,6 +125,40 @@ test('follows imports from a .tsx entry with JSX', async () => {
 				packageRoot: root,
 			})
 			assert.deepEqual(hits, [{ path: 'src/send.ts', line: 2 }])
+		},
+	)
+})
+
+test('skips a shared headers-only const and a browser script string', async () => {
+	await withTree(
+		{
+			'src/app.ts': [
+				"import { send } from './send.ts'",
+				"const escapeTicks = (text: string) => text.replace(/`/g, '\\\\x60')",
+				'const SCRIPT = `<script>',
+				"await fetch(record.url, { method: 'POST', body: new URLSearchParams(record.fields) })",
+				'</script>`',
+				"export default { async fetch() { await send(escapeTicks(SCRIPT)); return new Response('ok') } }",
+				'',
+			].join('\n'),
+			'src/send.ts': [
+				'const ROUTER_HEADERS = {',
+				"\tAuthorization: 'Bearer {{secret:router}}',",
+				"\t'x-kody-secret-resolution': 'headers-only',",
+				'}',
+				'export async function send(body: string) {',
+				"\tawait fetch('https://api.example.com', { method: 'POST', headers: ROUTER_HEADERS, body })",
+				"\treturn fetch('https://api.example.com', { method: 'POST', body })",
+				'}',
+				'',
+			].join('\n'),
+		},
+		async (root) => {
+			const hits = await findPackageFetchBodyWarnings({
+				entryPath: join(root, 'src/app.ts'),
+				packageRoot: root,
+			})
+			assert.deepEqual(hits, [{ path: 'src/send.ts', line: 7 }])
 		},
 	)
 })

@@ -1,6 +1,8 @@
 import { expect, test } from 'vitest'
 import {
 	classifyValidateNeeds,
+	deployRehearsalForkPrDetail,
+	deployRehearsalNotRequiredDetail,
 	macosOnMainDetail,
 	renderVerdict,
 	type Needs,
@@ -15,17 +17,19 @@ function needs(overrides: Needs = {}): Needs {
 		node: success,
 		workers: {
 			result: 'success',
-			outputs: { outcome_1: 'pass', outcome_2: 'pass' },
+			outputs: { outcome_1: 'pass', outcome_2: 'pass', outcome_3: 'pass' },
 		},
 		workers_retry: { result: 'skipped', outputs: {} },
 		mcp: success,
 		e2e: success,
-		e2e_report: success,
+		ui_verify: success,
 		cli: success,
 		cli_windows: success,
+		dev_runtime: success,
 		host_commands: success,
 		host_commands_macos: success,
 		host_commands_macos_fallback: { result: 'skipped', outputs: {} },
+		deploy_rehearsal: { result: 'skipped', outputs: {} },
 		...overrides,
 	}
 }
@@ -35,6 +39,24 @@ test('passes when every job succeeds', () => {
 	expect(result.verdict).toBe('pass')
 	expect(renderVerdict(result).annotations).toEqual([])
 })
+
+test.each(['failure', 'cancelled', 'skipped'])(
+	'E2E matrix result %s prevents the gate from passing',
+	(result) => {
+		expect(classifyValidateNeeds(needs({ e2e: { result } })).verdict).toBe(
+			'fail',
+		)
+	},
+)
+
+test.each(['failure', 'cancelled', 'skipped'])(
+	'UI Verify matrix result %s prevents the gate from passing',
+	(result) => {
+		expect(
+			classifyValidateNeeds(needs({ ui_verify: { result } })).verdict,
+		).toBe('fail')
+	},
+)
 
 test('a never-assigned macos-15 job passes only when the Intel fallback runs and passes', () => {
 	const recovered = classifyValidateNeeds(
@@ -124,6 +146,33 @@ test('skipped is never a pass outside the reused-tree path', () => {
 	).toBe('fail')
 })
 
+test('allows expected platform skips only on PRs, not queue or nightly runs', () => {
+	const skipped = needs({
+		tested_tree: {
+			result: 'success',
+			outputs: { windows: 'false', dev_runtime: 'false' },
+		},
+		cli_windows: { result: 'skipped' },
+		dev_runtime: { result: 'skipped' },
+	})
+	expect(
+		classifyValidateNeeds(skipped, { event: 'pull_request' }).verdict,
+	).toBe('pass')
+	expect(classifyValidateNeeds(skipped, { event: 'merge_group' }).verdict).toBe(
+		'fail',
+	)
+	expect(
+		classifyValidateNeeds(skipped, { event: 'schedule', nightly: true })
+			.verdict,
+	).toBe('fail')
+	expect(
+		classifyValidateNeeds(
+			{ ...skipped, tested_tree: { result: 'failure' } },
+			{ event: 'pull_request' },
+		).verdict,
+	).toBe('fail')
+})
+
 test('an abandoned job elsewhere is infra, but a real failure still wins', () => {
 	expect(
 		classifyValidateNeeds(needs({ host_commands: { result: 'abandoned' } }))
@@ -142,7 +191,7 @@ test('an abandoned job elsewhere is infra, but a real failure still wins', () =>
 test('a Workers shard that hit the budget passes only on its fresh-runner retry', () => {
 	const timedOut = {
 		result: 'failure',
-		outputs: { outcome_1: 'timeout', outcome_2: 'pass' },
+		outputs: { outcome_1: 'timeout', outcome_2: 'pass', outcome_3: 'pass' },
 	}
 	expect(
 		classifyValidateNeeds(
@@ -176,7 +225,7 @@ test('Workers assertion failures never pass through the retry', () => {
 			needs({
 				workers: {
 					result: 'failure',
-					outputs: { outcome_1: 'fail', outcome_2: 'pass' },
+					outputs: { outcome_1: 'fail', outcome_2: 'pass', outcome_3: 'pass' },
 				},
 				workers_retry: { result: 'success', outputs: { outcome_1: 'pass' } },
 			}),
@@ -189,7 +238,73 @@ test('fails closed when a Workers shard reports no outcome', () => {
 		needs({ workers: { result: 'success', outputs: { outcome_1: 'pass' } } }),
 	)
 	expect(result.verdict).toBe('fail')
-	expect(result.jobs.find((job) => job.job === 'workers 2/2')?.detail).toBe(
+	expect(result.jobs.find((job) => job.job === 'workers 2/3')?.detail).toBe(
 		'no outcome reported (workers=success)',
 	)
+})
+
+test('deploy_rehearsal is skipped quietly when not required and required on deploy-path PRs', () => {
+	const ordinary = classifyValidateNeeds(
+		needs({
+			static: {
+				result: 'success',
+				outputs: { deploy_rehearsal_required: 'false' },
+			},
+			deploy_rehearsal: { result: 'skipped', outputs: {} },
+		}),
+		{ event: 'pull_request' },
+	)
+	expect(ordinary.verdict).toBe('pass')
+	expect(
+		ordinary.jobs.find((job) => job.job === 'deploy_rehearsal')?.detail,
+	).toBe(deployRehearsalNotRequiredDetail)
+	expect(renderVerdict(ordinary).annotations).toEqual([])
+
+	const requiredStatic = {
+		result: 'success',
+		outputs: { deploy_rehearsal_required: 'true' },
+	}
+	expect(
+		classifyValidateNeeds(
+			needs({
+				static: requiredStatic,
+				deploy_rehearsal: { result: 'success', outputs: {} },
+			}),
+			{ event: 'pull_request', isForkPr: false },
+		).verdict,
+	).toBe('pass')
+
+	for (const result of ['failure', 'cancelled', 'skipped']) {
+		expect(
+			classifyValidateNeeds(
+				needs({
+					static: requiredStatic,
+					deploy_rehearsal: { result, outputs: {} },
+				}),
+				{ event: 'pull_request', isForkPr: false },
+			).verdict,
+		).toBe('fail')
+	}
+
+	expect(
+		classifyValidateNeeds(
+			needs({
+				static: requiredStatic,
+				deploy_rehearsal: { result: 'abandoned', outputs: {} },
+			}),
+			{ event: 'pull_request', isForkPr: false },
+		).verdict,
+	).toBe('infra')
+
+	const forkPr = classifyValidateNeeds(
+		needs({
+			static: requiredStatic,
+			deploy_rehearsal: { result: 'skipped', outputs: {} },
+		}),
+		{ event: 'pull_request', isForkPr: true },
+	)
+	expect(forkPr.verdict).toBe('pass')
+	expect(renderVerdict(forkPr).annotations).toEqual([
+		`::notice title=Not gating fork PR: deploy_rehearsal::${deployRehearsalForkPrDetail}`,
+	])
 })

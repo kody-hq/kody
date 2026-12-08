@@ -12,12 +12,12 @@ import { createD1FromSqlite } from './create-d1-from-sqlite.ts'
 import { testStableUserIdFromEmail } from './stable-user-id.ts'
 import { createInMemoryUserMeterEnv } from './user-meter.ts'
 
-export type OpenApiTestResponseBody = Record<string, unknown> & {
+type OpenApiTestResponseBody = Record<string, unknown> & {
 	error?: { code: string; message: string; details?: unknown }
 }
 
 const migrationsDirectory = new URL('../../migrations/', import.meta.url)
-export const openApiTestApiOrigin = 'https://api.kody.test'
+const openApiTestApiOrigin = 'https://api.kody.test'
 export const openApiTestAppOrigin = 'https://kody.test'
 
 /**
@@ -68,6 +68,7 @@ export async function createOpenApiTestHarness(
 		AUDIT_DB: createAuditTestDb(),
 		COOKIE_SECRET: 'test-cookie-secret',
 		SECRET_STORE_KEY: 'test-secret-store-key-32-chars-minimum',
+		SENTRY_ENVIRONMENT: 'test',
 		...userMeter.env,
 		...(oauthAccessToken !== undefined
 			? {

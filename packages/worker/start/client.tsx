@@ -1,22 +1,27 @@
 /** @jsxImportSource react */
-import { StrictMode, startTransition, useEffect } from 'react'
+import { StrictMode, startTransition } from 'react'
 import { hydrateRoot } from 'react-dom/client'
 import { hydrateStart } from '@tanstack/react-start/client'
 import { RouterProvider, type AnyRouter } from '@tanstack/react-router'
 import { documentHydrationDiagnostics } from './document-hydration-diagnostics.ts'
 import { documentMetaDiagnostics } from './document-meta-diagnostics.ts'
+import { armNavigationLoads } from '#client/navigation-load.ts'
 import {
 	clearStaleRouteChunkReloadFlag,
 	onVitePreloadError,
-	setStaleRouteChunkReloadArmed,
 } from '#client/reload-on-stale-route-chunk.ts'
 import { clearDeploySkewReloadFlag } from '#client/reload-on-deploy-skew.ts'
-import { clearUnknownStartReleaseReloadFlag } from '#client/reload-on-unknown-start-release.ts'
 import {
 	captureClientException,
 	initSentryClient,
 	type ClientErrorContext,
 } from '#client/sentry-client.ts'
+import { captureFirstTouchAttributionFromLocation } from '#client/first-touch-attribution.ts'
+import { persistReferralCookieFromLocation } from '#client/referral-cookie.ts'
+import { scheduleConsumeAccountCreatedFathomSignal } from '#client/fathom-events.ts'
+import { locationWithoutHomeOgParam } from '#universal/home-og-variants.ts'
+import { createScarfPageTracker } from '#client/scarf-analytics.ts'
+import { syncSidebarViewportWithRouter } from './components/sidebar-preferences.tsx'
 import { isPermissionDeniedError } from '#universal/permission-denied.ts'
 
 initSentryClient(document)
@@ -28,31 +33,77 @@ function reportReactError(error: unknown, context?: ClientErrorContext) {
 	captureClientException(error, context)
 }
 
-function HydratedApp({ router }: { router: AnyRouter }) {
-	useEffect(() => {
-		// A failed recovery must retain the one-shot flag across another reload.
+function clearReloadFlagsAfterSuccessfulHydration(router: AnyRouter) {
+	// A failed recovery must retain the one-shot flag across another reload.
+	if (
+		router.state.matches.length > 0 &&
+		router.state.matches.every((match) => match.status === 'success')
+	) {
+		clearDeploySkewReloadFlag()
+		clearStaleRouteChunkReloadFlag()
+	}
+}
+
+function startBrowserLocationEffects(router: AnyRouter) {
+	scheduleConsumeAccountCreatedFathomSignal({
+		replaceHref: (next) =>
+			router.history.replace(next, router.history.location.state),
+	})
+	// Signup clears the first-touch cookie; a signed-in page must not recreate it.
+	let signedOut = false
+	const sync = () => {
+		const nextSignedOut =
+			(router.state.matches[0]?.context as { actorKey?: unknown } | undefined)
+				?.actorKey === null
+		if (nextSignedOut && !signedOut) captureFirstTouchAttributionFromLocation()
+		signedOut = nextSignedOut
+		persistReferralCookieFromLocation()
+		const next = locationWithoutHomeOgParam(window.location.href)
+		if (next) router.history.replace(next, router.history.location.state)
+	}
+	sync()
+	router.subscribe('onResolved', sync)
+	const trackScarfPage = createScarfPageTracker()
+	let scarfHref: string | undefined
+	const trackPage = () => {
+		const href = router.state.resolvedLocation?.href
 		if (
-			router.state.matches.length > 0 &&
-			router.state.matches.every((match) => match.status === 'success')
-		) {
-			clearUnknownStartReleaseReloadFlag()
-			clearDeploySkewReloadFlag()
-			clearStaleRouteChunkReloadFlag()
-		}
-	}, [router])
-	return <RouterProvider router={router} />
+			!href ||
+			href === scarfHref ||
+			router.state.matches.some((match) => match.error)
+		)
+			return
+		scarfHref = href
+		trackScarfPage()
+	}
+	trackPage()
+	router.subscribe('onResolved', trackPage)
+	let focusFrame = 0
+	router.subscribe('onResolved', ({ pathChanged }) => {
+		if (!pathChanged) return
+		cancelAnimationFrame(focusFrame)
+		const fileColumnNavigation =
+			router.state.resolvedLocation?.state.fileColumnNavigation
+		focusFrame = requestAnimationFrame(() => {
+			if (
+				fileColumnNavigation &&
+				document.activeElement?.closest('[data-file-column-browser]')
+			)
+				return
+			const target =
+				document.querySelector<HTMLElement>('[data-docs-heading]') ??
+				document.getElementById('main')
+			target?.focus({ preventScroll: true })
+		})
+	})
 }
 
 hydrateStart()
 	.then((router) => {
-		// Arm only while a route load is in flight. Chunk import rejection and
-		// the route error boundary both run before `onResolved`.
-		router.subscribe('onBeforeLoad', () => {
-			setStaleRouteChunkReloadArmed(true)
-		})
-		router.subscribe('onResolved', () => {
-			setStaleRouteChunkReloadArmed(false)
-		})
+		clearReloadFlagsAfterSuccessfulHydration(router)
+		startBrowserLocationEffects(router)
+		syncSidebarViewportWithRouter(router)
+		armNavigationLoads(router)
 		const reportDocumentError = (
 			error: unknown,
 			context?: ClientErrorContext,
@@ -88,7 +139,7 @@ hydrateStart()
 			hydrateRoot(
 				document,
 				<StrictMode>
-					<HydratedApp router={router} />
+					<RouterProvider router={router} />
 				</StrictMode>,
 				{
 					onCaughtError: reportDocumentError,

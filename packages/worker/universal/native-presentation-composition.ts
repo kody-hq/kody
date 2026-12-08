@@ -12,7 +12,7 @@ export function nativePresentationComposition({
 	slides,
 	viewport = { width: 1600, height: 900 },
 }: Presentation) {
-	const scenes: string[] = []
+	const scenes: Array<string> = []
 	let start = 0
 	const manifest = slides.map((slide) => {
 		const cueCount = slide.fragments?.length ?? 1

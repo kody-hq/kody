@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { loadWritableAccountSavedPackage } from '#app/account-package-write-access.ts'
 import { loadOrgBindingForOrg } from '#worker/orgs/repo.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
@@ -26,9 +27,19 @@ import { readArtifactTreeAtCommit } from '#worker/repo/artifact-file.ts'
 import { resolveArtifactSourceHead } from '#worker/repo/artifacts.ts'
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
 import { repoSessionRpc } from '#worker/repo/repo-session-rpc.ts'
+import { runProtectedMainMigrationForPackage } from '#worker/app/package-merge-requests.ts'
 import { resolveListingBehindPublishHint } from '#worker/community/resolve-listing-behind-publish-hint.ts'
 import { loadSecretMountCompatNotice } from '#worker/package-runtime/secret-mount-compat.ts'
 import { buildCredentialAllowedPackagesPublishWarningNotice } from '#worker/credentials/credential-allowed-packages-publish-warning.ts'
+import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
+import {
+	buildOidcWebhookPublishNotice,
+	loadPublishedOidcWebhookNotice,
+} from '#worker/package-registry/oidc-webhook-publish.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 type AuthenticatedUser = NonNullable<
 	Awaited<ReturnType<typeof readAuthenticatedAppUser>>
@@ -47,7 +58,7 @@ export async function loadAccountPackageApprovePublishData(input: {
 		env: input.env,
 		user: input.user,
 		packageId: input.packageId,
-		permission: 'package:write',
+		permission: 'package:publish',
 	})
 	if (!resolved.ok) {
 		return { ok: false, error: 'Package not found.' }
@@ -71,7 +82,13 @@ export async function loadAccountPackageApprovePublishData(input: {
 		}
 		pendingCommit = requestedCommit.toLowerCase()
 	} else {
-		const head = await resolveArtifactSourceHead(input.env, source.repo_id)
+		const head = await withDeadline(
+			{
+				label: 'artifacts.source_head',
+				timeoutMs: outboundTimeoutMs.artifacts,
+			},
+			() => resolveArtifactSourceHead(input.env, source.repo_id),
+		)
 		pendingCommit = head.commit
 	}
 	const publishedCommit = source.published_commit
@@ -108,19 +125,79 @@ export async function loadAccountPackageApprovePublishData(input: {
 		ownerUserId,
 	)
 	const ownerUsername = ownerBinding?.org.slug ?? input.user.username
-	// Listing auto-follows promote. A behind hint here means sync or backfill
-	// has not caught up yet — rare, and not a manual republish step.
-	const listing =
-		publishedCommit == null
-			? null
-			: await resolveListingBehindPublishHint({
-					db: input.env.APP_DB,
-					ownerUserId,
-					packageId: savedPackage.id,
-					ownerUsername,
-					kodyId: savedPackage.kodyId,
-					promotedCommit: publishedCommit,
-				})
+	if (isSavedPackageLocked(savedPackage.lockedAt)) {
+		const mergeRequestsUrl = new URL(
+			routes.communityPackageMergeRequests.href({
+				username: ownerUsername,
+				kodyId: savedPackage.kodyId,
+			}),
+			getAppBaseUrl({ env: input.env, requestUrl: input.request.url }),
+		).toString()
+		return {
+			ok: false,
+			error: `This package is protected. Push changes to a branch and open a merge request: ${mergeRequestsUrl}`,
+		}
+	}
+	const oidcNotice = alreadyPublished
+		? loadPublishedOidcWebhookNotice({
+				env: input.env,
+				userId: ownerUserId,
+				sourceId: source.id,
+				source,
+			})
+		: buildPendingOidcWebhookNotice({
+				manifestPath: source.manifest_path,
+				publishedContent: publishedFiles.files[source.manifest_path],
+				pendingContent: pendingFiles.files[source.manifest_path],
+			})
+	// The listing, publish notices, and diff use the same resolved commits.
+	const [listing, secretMountCompatNotice, allowedPackagesPublishNotice, diff] =
+		await Promise.all([
+			publishedCommit == null
+				? null
+				: resolveListingBehindPublishHint({
+						db: input.env.APP_DB,
+						ownerUserId,
+						packageId: savedPackage.id,
+						ownerUsername,
+						kodyId: savedPackage.kodyId,
+						promotedCommit: publishedCommit,
+					}),
+			pendingCommit == null
+				? null
+				: loadSecretMountCompatNotice({
+						env: input.env,
+						userId: ownerUserId,
+						sourceId: source.id,
+						nextCommit: pendingCommit,
+						nextFiles: pendingFiles.files,
+						previousCommit: publishedCommit,
+						previousFiles: publishedFiles.files,
+						sourceRoot: source.source_root,
+					}),
+			pendingCommit == null
+				? null
+				: buildCredentialAllowedPackagesPublishWarningNotice({
+						env: input.env,
+						baseUrl: getAppBaseUrl({ env: input.env }),
+						userId: ownerUserId,
+						orgSlug: ownerUsername,
+						packageId: savedPackage.id,
+						packageDisplayName: savedPackage.name,
+						kodyId: savedPackage.kodyId,
+						files: pendingFiles.files,
+						sourceRoot: source.source_root,
+					}).catch((error: unknown) => {
+						reportHandledError(
+							'load-account-package-approve-publish-pending-checks',
+							error,
+						)
+						return null
+					}),
+			unpublishedCompare || pendingMissing
+				? { files: [], omittedCount: 0 }
+				: buildPublishCommitDiff(publishedFiles.files, pendingFiles.files),
+		])
 	return {
 		ok: true,
 		email: input.user.email,
@@ -144,38 +221,38 @@ export async function loadAccountPackageApprovePublishData(input: {
 			kodyId: savedPackage.kodyId,
 		}),
 		listing,
-		listingWillLagAfterPromote: false,
-		secretMountCompatNotice:
-			pendingCommit == null
-				? null
-				: await loadSecretMountCompatNotice({
-						env: input.env,
-						userId: ownerUserId,
-						sourceId: source.id,
-						nextCommit: pendingCommit,
-						nextFiles: pendingFiles.files,
-						previousCommit: publishedCommit,
-						previousFiles: publishedFiles.files,
-						sourceRoot: source.source_root,
-					}),
-		allowedPackagesPublishNotice:
-			pendingCommit == null
-				? null
-				: await buildCredentialAllowedPackagesPublishWarningNotice({
-						env: input.env,
-						baseUrl: getAppBaseUrl({ env: input.env }),
-						userId: ownerUserId,
-						orgSlug: ownerUsername,
-						packageId: savedPackage.id,
-						packageDisplayName: savedPackage.name,
-						kodyId: savedPackage.kodyId,
-						files: pendingFiles.files,
-						sourceRoot: source.source_root,
-					}).catch(() => null),
-		diff:
-			unpublishedCompare || pendingMissing
-				? { files: [], omittedCount: 0 }
-				: buildPublishCommitDiff(publishedFiles.files, pendingFiles.files),
+		secretMountCompatNotice,
+		allowedPackagesPublishNotice,
+		oidcWebhookPublishNotice: await oidcNotice,
+		diff,
+	}
+}
+
+function buildPendingOidcWebhookNotice(input: {
+	manifestPath: string
+	publishedContent: string | undefined
+	pendingContent: string | undefined
+}) {
+	if (input.publishedContent == null || input.pendingContent == null) {
+		return null
+	}
+	try {
+		const previous = parseAuthoredPackageJson({
+			content: input.publishedContent,
+			manifestPath: input.manifestPath,
+			mode: 'published',
+		})
+		const pending = parseAuthoredPackageJson({
+			content: input.pendingContent,
+			manifestPath: input.manifestPath,
+		})
+		return buildOidcWebhookPublishNotice(pending, previous)
+	} catch (error) {
+		reportHandledError(
+			'load-account-package-approve-publish-oidc-notice',
+			error,
+		)
+		return null
 	}
 }
 
@@ -207,7 +284,8 @@ async function loadPublishCompareTree(input: {
 		})
 		if (files == null) return { files: {}, resolved: false }
 		return { files, resolved: true }
-	} catch {
+	} catch (error) {
+		reportHandledError('load-publish-compare-tree-artifact-read', error)
 		return { files: {}, resolved: false }
 	}
 }
@@ -248,7 +326,7 @@ async function changePackagePublishState(
 		env: input.env,
 		user: input.user,
 		packageId,
-		permission: 'package:write',
+		permission: 'package:publish',
 	})
 	if (!resolved.ok)
 		return packageMutationResult(
@@ -272,7 +350,21 @@ async function changePackagePublishState(
 				404,
 			)
 		}
-		return packageMutationResult({ ok: true, packageId })
+		const protectedMainMigration =
+			action === 'lock'
+				? await runProtectedMainMigrationForPackage({
+						env: input.env,
+						packageId,
+						dryRun: false,
+					})
+				: undefined
+		return packageMutationResult({
+			ok: true,
+			packageId,
+			...(protectedMainMigration
+				? { protected_main_migration: protectedMainMigration }
+				: {}),
+		})
 	}
 
 	const commit = ('commit' in input ? input.commit : '').trim().toLowerCase()
@@ -286,6 +378,28 @@ async function changePackagePublishState(
 		)
 	}
 	const locked = isSavedPackageLocked(savedPackage.lockedAt)
+	if (locked) {
+		const ownerBinding = await loadOrgBindingForOrg(
+			input.env.APP_DB,
+			input.user.mcpUser.userId,
+			ownerUserId,
+		)
+		const ownerUsername = ownerBinding?.org.slug ?? input.user.username
+		const mergeRequestsUrl = new URL(
+			routes.communityPackageMergeRequests.href({
+				username: ownerUsername,
+				kodyId: savedPackage.kodyId,
+			}),
+			getAppBaseUrl({ env: input.env, requestUrl: input.request.url }),
+		).toString()
+		return packageMutationResult(
+			{
+				ok: false,
+				error: `This package is protected. Open a merge request to publish changes: ${mergeRequestsUrl}`,
+			},
+			409,
+		)
+	}
 	const source = await getEntitySourceById(
 		input.env.APP_DB,
 		savedPackage.sourceId,
@@ -301,28 +415,31 @@ async function changePackagePublishState(
 		ReturnType<ReturnType<typeof repoSessionRpc>['publishFromExternalRef']>
 	>
 	try {
-		publishResult = await repoSessionRpc(
-			input.env,
-			sessionId,
-		).publishFromExternalRef({
-			sessionId,
-			sourceId: source.id,
-			userId: ownerUserId,
-			newCommit: commit,
-			...(locked ? { allowLockedPublish: true } : {}),
-			requestedByUserId: actorUserId,
-			// Owner explicitly chose this commit on approve-publish. If a
-			// published-only fleet migration advanced published_commit to a sibling
-			// of pending HEAD, this is not a fast-forward; allowForce + overwrite
-			// confirmation (this click) still requires a restorable backup.
-			allowForce: true,
-			destructiveOverwriteConfirmed: true,
-			baseUrl: getAppBaseUrl({
-				env: input.env,
-				requestUrl: input.request.url,
-			}),
-			rebuildPackageArtifacts: true,
-		})
+		publishResult = await withDeadline(
+			{
+				label: 'repo_session.publish_from_external_ref',
+				timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+			},
+			() =>
+				repoSessionRpc(input.env, sessionId).publishFromExternalRef({
+					sessionId,
+					sourceId: source.id,
+					userId: ownerUserId,
+					newCommit: commit,
+					requestedByUserId: actorUserId,
+					// Owner explicitly chose this commit on approve-publish. If a
+					// published-only fleet migration advanced published_commit to a sibling
+					// of pending HEAD, this is not a fast-forward; allowForce + overwrite
+					// confirmation (this click) still requires a restorable backup.
+					allowForce: true,
+					destructiveOverwriteConfirmed: true,
+					baseUrl: getAppBaseUrl({
+						env: input.env,
+						requestUrl: input.request.url,
+					}),
+					rebuildPackageArtifacts: true,
+				}),
+		)
 	} catch (error) {
 		// Only the checkout classifier's message. A later NotFoundError
 		// (ancestry walk, missing blob) must not be relabeled as this commit.
@@ -377,12 +494,9 @@ async function changePackagePublishState(
 				{ ok: false, error: publishResult.message },
 				400,
 			)
-		case 'locked':
+		case 'protected':
 			return packageMutationResult(
-				{
-					ok: false,
-					error: 'Could not promote this locked package. Reload and try again.',
-				},
+				{ ok: false, error: publishResult.message },
 				409,
 			)
 		case 'approval_required':
@@ -397,11 +511,11 @@ async function changePackagePublishState(
 	}
 }
 
-export const publishChecksFailedLead =
+const publishChecksFailedLead =
 	'Publish checks failed for this commit. Fix the package, push a new commit, and approve that one.'
 
 /** Lead line plus each failed check message, as publish reports them. */
-export function formatPublishChecksFailedMessage(
+function formatPublishChecksFailedMessage(
 	failedChecks: ReadonlyArray<{ ok?: boolean; message: string }>,
 ): string {
 	const messages = failedChecks
@@ -432,11 +546,33 @@ export async function checkAccountPackagePublishCommit(input: {
 				env: input.env,
 				user: input.user,
 				packageId,
-				permission: 'package:write',
+				permission: 'package:publish',
 			})
 		: null
 	if (!resolved?.ok) {
 		return { data: { ok: false, error: 'Package not found.' }, status: 404 }
+	}
+	if (isSavedPackageLocked(resolved.package.savedPackage.lockedAt)) {
+		const { savedPackage, ownerUserId } = resolved.package
+		const ownerBinding = await loadOrgBindingForOrg(
+			input.env.APP_DB,
+			input.user.mcpUser.userId,
+			ownerUserId,
+		)
+		const mergeRequestsUrl = new URL(
+			routes.communityPackageMergeRequests.href({
+				username: ownerBinding?.org.slug ?? input.user.username,
+				kodyId: savedPackage.kodyId,
+			}),
+			getAppBaseUrl({ env: input.env, requestUrl: input.request.url }),
+		).toString()
+		return {
+			data: {
+				ok: false,
+				error: `This package is protected. Push changes to a branch and open a merge request: ${mergeRequestsUrl}`,
+			},
+			status: 409,
+		}
 	}
 	const commit = input.commit.trim().toLowerCase()
 	if (!isGitCommitSha(commit)) {
@@ -458,15 +594,22 @@ export async function checkAccountPackagePublishCommit(input: {
 	}
 	const sessionId = `approve-publish-check-${savedPackage.id}`
 	try {
-		const result = await repoSessionRpc(input.env, sessionId).checkExternalRef({
-			sourceId: source.id,
-			userId: ownerUserId,
-			commit,
-			baseUrl: getAppBaseUrl({
-				env: input.env,
-				requestUrl: input.request.url,
-			}),
-		})
+		const result = await withDeadline(
+			{
+				label: 'repo_session.check_external_ref',
+				timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+			},
+			() =>
+				repoSessionRpc(input.env, sessionId).checkExternalRef({
+					sourceId: source.id,
+					userId: ownerUserId,
+					commit,
+					baseUrl: getAppBaseUrl({
+						env: input.env,
+						requestUrl: input.request.url,
+					}),
+				}),
+		)
 		return {
 			data: {
 				ok: true,

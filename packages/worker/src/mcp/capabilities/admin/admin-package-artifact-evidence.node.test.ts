@@ -197,6 +197,9 @@ function createTest() {
 	)
 	const kvPut = vi.fn()
 	const kv = {
+		async list() {
+			return { keys: [], list_complete: true }
+		},
 		async get(key: string, type?: 'text' | 'json') {
 			const value = kvStore.get(key)
 			if (value === undefined) return null
@@ -268,6 +271,7 @@ function createTest() {
 		artifactName?: string | null
 		entryPoint: string
 		code: string
+		extraModules?: Record<string, { wasm: ArrayBuffer }>
 	}) =>
 		persistPublishedBundleArtifact({
 			env,
@@ -280,6 +284,7 @@ function createTest() {
 			modules: {
 				'index.js': input.code,
 				'chunk.js': { js: `export const chunk = '${input.commit}'` },
+				...input.extraModules,
 			},
 			dependencies: [],
 		})
@@ -666,6 +671,30 @@ test('evidence reports missing, malformed, and mismatched payloads explicitly', 
 	})
 	expect(JSON.stringify(outage.targets)).not.toContain(secretMarker)
 
+	// The same holds when the read that fails is a linked dependency's modules.
+	const intactPayload = (await realGet(brokenKey, 'text'))!
+	await t.kv.put(
+		brokenKey,
+		JSON.stringify({
+			...JSON.parse(intactPayload),
+			linkedArtifacts: [
+				{ prefix: '.__kody_linked__/artifacts/ab', sha256: 'x' },
+			],
+		}),
+	)
+	mutableKv.get = (async (k: string, type?: 'text' | 'json') => {
+		if (k.startsWith('linked-artifact:')) throw new Error('kv down')
+		return realGet(k, type as 'text')
+	}) as typeof realGet
+	const linkedOutage = await evidence(t)
+	mutableKv.get = realGet
+	await t.kv.put(brokenKey, intactPayload)
+	expect(
+		linkedOutage.targets.find(
+			(target) => target.key === 'module|.|src/index.ts',
+		),
+	).toMatchObject({ selected: { status: 'kv_unavailable' } })
+
 	// Manifest snapshot missing: never recovered or written on read, and
 	// identity rows and jobs are still reported.
 	await t.kv.delete(t.manifestSnapshotKey)
@@ -740,6 +769,47 @@ test('evidence reports the app template runtime serves even without an identity 
 	expect(t.loader.get).not.toHaveBeenCalled()
 	expect(t.loader.load).not.toHaveBeenCalled()
 	expect(mocks.rebuild).not.toHaveBeenCalled()
+})
+
+test('evidence reads Wasm pointers and reports each binary without its bytes', async () => {
+	const t = createTest()
+	await seedOldPublish(t)
+	// Exports `mul(i32, i32) -> i32`.
+	const mulWasm = new Uint8Array([
+		0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x01, 0x07, 0x01, 0x60,
+		0x02, 0x7f, 0x7f, 0x01, 0x7f, 0x03, 0x02, 0x01, 0x00, 0x07, 0x07, 0x01,
+		0x03, 0x6d, 0x75, 0x6c, 0x00, 0x00, 0x0a, 0x09, 0x01, 0x07, 0x00, 0x20,
+		0x00, 0x20, 0x01, 0x6c, 0x0b,
+	])
+	await t.writeArtifact({
+		commit: oldCommit,
+		kind: 'module',
+		artifactName: '.',
+		entryPoint: 'src/index.ts',
+		code: `export default 'wasm'`,
+		extraModules: {
+			'.__kody_wasm__/mul.wasm': { wasm: mulWasm.slice().buffer },
+		},
+	})
+
+	const { targets } = await evidence(t)
+	const selected = targets.find(
+		(target) => target.key === 'module|.|src/index.ts',
+	)!.selected!
+	expect(selected.status).toBe('valid')
+	expect(selected.modules.map((module) => module.path)).toContain(
+		'.__kody_wasm__/mul.wasm',
+	)
+	expect(selected.wasmModules).toEqual([
+		{
+			sha256: expect.stringMatching(/^[0-9a-f]{64}$/),
+			byteSize: mulWasm.byteLength,
+			storage: 'inline',
+			imports: [],
+			exports: ['mul (function)'],
+		},
+	])
+	expect(JSON.stringify(targets)).not.toContain('AGFzbQ')
 })
 
 test('evidence cursors refuse a page after the package state changed', async () => {
@@ -995,7 +1065,6 @@ test('failed-publish settlement resumes after a refresh failure and restores old
 			packageId,
 			sourceId,
 			failedCommit,
-			restoreCommit: oldCommit,
 			sentryScope: 'test',
 		})
 	mocks.refreshSavedPackageProjection
@@ -1014,7 +1083,7 @@ test('failed-publish settlement resumes after a refresh failure and restores old
 	expect(t.jobRow('job-reconcile').published_commit).toBe(failedCommit)
 
 	// Retry finishes the repair instead of reporting `superseded`.
-	expect(await settle()).toBe('restored')
+	expect(await settle()).toEqual({ status: 'restored', commit: oldCommit })
 	expect(mocks.refreshSavedPackageProjection).toHaveBeenCalledTimes(2)
 	expect(mocks.refreshSavedPackageProjection).toHaveBeenLastCalledWith(
 		expect.objectContaining({ sourceId, rebuildArtifacts: false }),
@@ -1028,7 +1097,7 @@ test('failed-publish settlement resumes after a refresh failure and restores old
 		enabled: 0,
 	})
 	// A further retry stays a safe repeat.
-	expect(await settle()).toBe('restored')
+	expect(await settle()).toEqual({ status: 'restored', commit: oldCommit })
 
 	const { targets } = await evidence(t)
 	expect(selectedHashes(targets)).toEqual(selectedHashes(before.targets))
@@ -1059,10 +1128,9 @@ test('failed-publish settlement never touches a pointer a newer publish owns', a
 			packageId,
 			sourceId,
 			failedCommit,
-			restoreCommit: oldCommit,
 			sentryScope: 'test',
 		}),
-	).toBe('superseded')
+	).toEqual({ status: 'superseded' })
 	expect(mocks.refreshSavedPackageProjection).not.toHaveBeenCalled()
 	expect(
 		t.sqlite
@@ -1071,4 +1139,28 @@ test('failed-publish settlement never touches a pointer a newer publish owns', a
 	).toEqual({ published_commit: newerCommit })
 	expect(t.jobRow('job-reconcile').published_commit).toBe(newerCommit)
 	expect(t.jobRow('job-periodic').enabled).toBe(0)
+})
+
+test('failed-publish settlement keeps a commit already served by an overlapping attempt', async () => {
+	const t = createTest()
+	await simulateFailedPublish(t)
+	t.setSource(failedCommit, failedCommit)
+
+	await expect(
+		settleFailedPublishRebuild({
+			env: t.env,
+			baseUrl: 'https://example.com',
+			ownerUserId: ownerIdFromStored(ownerId),
+			packageId,
+			sourceId,
+			failedCommit,
+			sentryScope: 'test',
+		}),
+	).resolves.toEqual({ status: 'unchanged' })
+	expect(mocks.refreshSavedPackageProjection).not.toHaveBeenCalled()
+	expect(
+		t.sqlite
+			.prepare(`SELECT published_commit FROM entity_sources WHERE id = ?`)
+			.get(sourceId),
+	).toEqual({ published_commit: failedCommit })
 })

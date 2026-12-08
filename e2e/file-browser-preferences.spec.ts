@@ -6,7 +6,7 @@ const modes = ['columns', 'icons', 'list', 'gallery'] as const
 test.beforeAll(async () => {
 	const result = await build({
 		stdin: {
-			contents: `import React from'react';import{renderToString}from'react-dom/server';import{hydrateRoot}from'react-dom/client';import{SidebarPreferencesProvider}from'./packages/worker/start/components/sidebar-preferences.tsx';import{parseSidebarPreferences}from'./packages/worker/universal/sidebar-preferences.ts';import{useFileBrowserPreferences}from'./packages/worker/start/components/use-file-browser-preferences.ts';window.views=[];function Probe(){const prefs=useFileBrowserPreferences();const value=prefs.ready?prefs.view:'pending';window.views.push(value);return <section data-testid="view" data-view={value} data-size={prefs.thumbnailSize}>{['columns','icons','list','gallery'].map(view=><button key={view} onClick={()=>prefs.changeView(view)}>{view}</button>)}</section>}const app=<SidebarPreferencesProvider value={parseSidebarPreferences(document.cookie)}><Probe/></SidebarPreferencesProvider>;const root=document.getElementById('root');root.innerHTML=renderToString(app);window.initialView=root.querySelector('section').dataset.view;hydrateRoot(root,app);`,
+			contents: `import React from'react';import{renderToString}from'react-dom/server';import{hydrateRoot}from'react-dom/client';import{SidebarPreferencesProvider}from'./packages/worker/start/components/sidebar-preferences.tsx';import{parseSidebarPreferences}from'./packages/worker/universal/sidebar-preferences.ts';import{useFileBrowserPreferences}from'./packages/worker/start/components/use-file-browser-preferences.ts';window.views=[];function Probe(){const prefs=useFileBrowserPreferences();const value=prefs.ready?prefs.view:'pending';window.views.push(value);return <section data-testid="view" data-view={value} data-size={prefs.thumbnailSize} data-column={prefs.columnWidth} data-columns={prefs.columnWidths.join()}>{['columns','icons','list','gallery'].map(view=><button key={view} onClick={()=>prefs.changeView(view)}>{view}</button>)}</section>}const app=<SidebarPreferencesProvider value={parseSidebarPreferences(document.cookie)}><Probe/></SidebarPreferencesProvider>;const root=document.getElementById('root');root.innerHTML=renderToString(app);window.initialView=root.querySelector('section').dataset.view;window.initialColumn=root.querySelector('section').dataset.column;window.initialColumns=root.querySelector('section').dataset.columns;hydrateRoot(root,app);`,
 			loader: 'tsx',
 			resolveDir: process.cwd(),
 		},
@@ -41,15 +41,24 @@ for (const view of modes)
 				name: 'kody-sidebar',
 				url: 'https://finder-preferences.test/',
 				value: encodeURIComponent(
-					JSON.stringify({ files: { view, thumbnailSize: 180 } }),
+					JSON.stringify({
+						files: {
+							view,
+							thumbnailSize: 180,
+							columnWidth: 300,
+							columnWidths: [260, 340],
+						},
+					}),
 				),
 			},
 		])
 		await page.addInitScript((view) => {
 			localStorage.setItem('kody.files.view', view)
 			localStorage.setItem('kody.files.thumbnailSize', '180')
+			localStorage.setItem('kody.files.columnWidth', '300')
+			localStorage.setItem('kody.files.columnWidths', '[260,340]')
 		}, view)
-		const errors: string[] = []
+		const errors: Array<string> = []
 		page.on('pageerror', (error) => errors.push(error.message))
 		await page.goto('https://finder-preferences.test/')
 		expect(
@@ -59,9 +68,24 @@ for (const view of modes)
 		).toBe(view)
 		await expect(page.getByTestId('view')).toHaveAttribute('data-view', view)
 		await expect(page.getByTestId('view')).toHaveAttribute('data-size', '180')
+		await expect(page.getByTestId('view')).toHaveAttribute('data-column', '300')
+		expect(
+			await page.evaluate(
+				() => (window as unknown as { initialColumn: string }).initialColumn,
+			),
+		).toBe('300')
+		await expect(page.getByTestId('view')).toHaveAttribute(
+			'data-columns',
+			'260,340',
+		)
+		expect(
+			await page.evaluate(
+				() => (window as unknown as { initialColumns: string }).initialColumns,
+			),
+		).toBe('260,340')
 		expect(
 			await page.evaluate(() =>
-				(window as unknown as { views: string[] }).views.every(
+				(window as unknown as { views: Array<string> }).views.every(
 					(value) =>
 						value ===
 						document.querySelector('section')!.getAttribute('data-view'),
@@ -90,7 +114,9 @@ test('legacy local storage migrates without rendering the default view', async (
 	).toBe('pending')
 	await expect(page.getByTestId('view')).toHaveAttribute('data-view', 'gallery')
 	expect(
-		await page.evaluate(() => (window as unknown as { views: string[] }).views),
+		await page.evaluate(
+			() => (window as unknown as { views: Array<string> }).views,
+		),
 	).not.toContain('columns')
 	await expect
 		.poll(async () => {

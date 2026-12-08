@@ -13,7 +13,7 @@ import type { AccountMcpOauthClientsLoaderData } from '#universal/loader-data.ts
 import {
 	auditDatabaseFromEnv,
 	getRequestIp,
-	logAuditEvent,
+	deferAuditEvent,
 } from '#worker/audit-log.ts'
 export async function loadClientsPayload(
 	db: D1Database,
@@ -81,7 +81,7 @@ export async function createAccountMcpOauthClient({
 		return operationResult({ ok: false, error: minted.error }, minted.status)
 	}
 
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(env),
 		category: 'oauth',
 		action: 'mcp_oauth_client_create',
@@ -132,7 +132,7 @@ export async function revokeAccountMcpOauthClient({
 		return operationResult({ ok: false, error: revoked.error }, revoked.status)
 	}
 
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(env),
 		category: 'oauth',
 		action: 'mcp_oauth_client_revoke',

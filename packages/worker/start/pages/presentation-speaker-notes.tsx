@@ -1,5 +1,8 @@
 /** @jsxImportSource @emotion/react */
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useLayoutMeasure } from '../lib/primitives.ts'
+import { Textarea } from '../components/input.tsx'
+import { Button } from '../components/button.tsx'
+import { useMemo, useRef, useState } from 'react'
 import {
 	type readWorkspacePresentation,
 	presentationNoteCues,
@@ -7,12 +10,12 @@ import {
 	maxPresentationNotesLength,
 } from '#universal/workspace-presentation.ts'
 import {
-	getGhostButtonCss,
-	textareaCss,
+	getTextareaControlCss,
+	getButtonCss,
 } from '#universal/styles/style-primitives.ts'
-import { colors } from '#universal/styles/tokens.ts'
+import { spacing, colors } from '#universal/styles/tokens.ts'
 
-const modeButton = getGhostButtonCss({ size: 'sm' })
+const modeButton = getButtonCss({ variant: 'ghost', size: 'sm' })
 
 export function PresentationSpeakerNotes({
 	slides,
@@ -53,7 +56,7 @@ export function PresentationSpeakerNotes({
 		replacePresentationNoteCue(currentSlide?.notes, fragment, ' ').length +
 		1
 
-	useEffect(() => {
+	useLayoutMeasure(() => {
 		const container = scrollport.current
 		if (!container) return
 		const cue = activeCue.current
@@ -86,8 +89,8 @@ export function PresentationSpeakerNotes({
 					display: 'flex',
 					alignItems: 'center',
 					justifyContent: 'space-between',
-					gap: 8,
-					padding: '6px 12px',
+					gap: spacing.sm,
+					padding: `calc(${spacing.xs} * 6 / 4) calc(${spacing.xs} * 12 / 4)`,
 				}}
 			>
 				<strong css={{ fontSize: 13 }}>Speaker notes</strong>
@@ -97,7 +100,8 @@ export function PresentationSpeakerNotes({
 					css={{ display: 'flex', gap: 2 }}
 				>
 					{(['slide', 'teleprompter'] as const).map((value) => (
-						<button
+						<Button
+							variant="ghost"
 							key={value}
 							type="button"
 							aria-pressed={mode === value}
@@ -118,7 +122,7 @@ export function PresentationSpeakerNotes({
 							]}
 						>
 							{value === 'slide' ? 'One slide' : 'Teleprompter'}
-						</button>
+						</Button>
 					))}
 				</div>
 			</div>
@@ -134,14 +138,14 @@ export function PresentationSpeakerNotes({
 					minHeight: 0,
 					overflow: 'auto',
 					overscrollBehavior: 'contain',
-					padding: '12px 16px',
+					padding: `calc(${spacing.xs} * 12 / 4) ${spacing.md}`,
 					whiteSpace: 'pre-wrap',
 					overflowWrap: 'anywhere',
 				}}
 			>
 				{mode === 'slide' ? (
 					onNoteChange && currentSlide ? (
-						<textarea
+						<Textarea
 							key={currentSlide.id + ':' + fragment}
 							aria-label="Note for this reveal"
 							placeholder="Add a note…"
@@ -151,7 +155,7 @@ export function PresentationSpeakerNotes({
 								onNoteChange(currentSlide.id, fragment, event.target.value)
 							}
 							css={{
-								...textareaCss,
+								...getTextareaControlCss(),
 								display: 'block',
 								width: '100%',
 								height: '100%',
@@ -174,7 +178,7 @@ export function PresentationSpeakerNotes({
 								aria-current={cueIndex === activeIndex ? 'step' : undefined}
 								hidden={!cue.text && cueIndex !== activeIndex}
 								css={{
-									margin: '0 0 12px',
+									margin: `0 0 calc(${spacing.xs} * 12 / 4)`,
 									fontSize: 18,
 									lineHeight: 1.5,
 									fontWeight: cueIndex === activeIndex ? 600 : 400,

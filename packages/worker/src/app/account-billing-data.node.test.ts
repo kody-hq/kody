@@ -55,19 +55,23 @@ function createBillingEnv(input: {
 	stripePlan: string | null
 	stripeCustomerId: string | null
 	orgStripeCustomerId?: string | null
+	secondAgentGiftExpiresAt?: string | null
 }) {
 	const userRow = {
 		plan: 'free',
 		username: 'billing-user',
 		stable_user_id: 'stable-user-id',
+		org_id: 'stable-user-id',
 		stripe_plan: input.stripePlan,
 		stripe_customer_id: input.stripeCustomerId,
 		stripe_plan_refreshed_at: null,
-		second_agent_standard_gift_expires_at: null,
+		second_agent_standard_gift_expires_at:
+			input.secondAgentGiftExpiresAt ?? null,
 		referral_standard_credit_expires_at: null,
 	}
 	const orgRow = {
 		plan: 'free',
+		slug: 'acme',
 		stripe_plan: null,
 		stripe_credits_eligible: 0,
 		stripe_customer_id: input.orgStripeCustomerId ?? null,
@@ -210,7 +214,10 @@ test("a team organization reads and refreshes its own Stripe customer, not the v
 		creditsEligible: true,
 		creditsHref: '/@acme/-/usage#credits',
 		usageHref: '/@acme/-/usage',
-		referralProgram: null,
+		referralProgram: expect.objectContaining({
+			sharePath: '/?ref=acme',
+			referredBy: { state: 'closed' },
+		}),
 		org: {
 			slug: 'acme',
 			displayName: 'Acme',
@@ -252,4 +259,39 @@ test('loadAccountBillingData fails closed when the personal plan row is missing'
 			seats: 1,
 		}),
 	).rejects.toBeInstanceOf(BillingPlanUnavailableError)
+})
+
+test('a Pro trial with no subscription is Pro until the trial ends, not paid', async () => {
+	const now = new Date('2026-12-04T12:00:00.000Z')
+	const trialEndsAt = '2026-12-10T00:00:00.000Z'
+	expect(
+		await loadAccountBillingData({
+			env: createBillingEnv({
+				stripePlan: null,
+				stripeCustomerId: null,
+				secondAgentGiftExpiresAt: trialEndsAt,
+			}),
+			userId: 4,
+			org: personalOrg,
+			seats: 1,
+			now,
+		}),
+	).toMatchObject({
+		stripePlan: null,
+		effectivePlan: 'pro',
+		temporaryProEndsAt: trialEndsAt,
+	})
+	expect(
+		await loadAccountBillingData({
+			env: createBillingEnv({
+				stripePlan: 'pro',
+				stripeCustomerId: 'cus_test',
+				secondAgentGiftExpiresAt: trialEndsAt,
+			}),
+			userId: 4,
+			org: personalOrg,
+			seats: 1,
+			now,
+		}),
+	).toMatchObject({ stripePlan: 'pro', temporaryProEndsAt: null })
 })

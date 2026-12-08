@@ -1,9 +1,8 @@
 /** @jsxImportSource @emotion/react */
 import { publicAsset } from '../public-assets.ts'
 import type { CSSObject } from '@emotion/react'
-import { useEffect } from 'react'
+import {} from 'react'
 import { SiteLink } from '../components/site-link.tsx'
-import { useRouter } from '@tanstack/react-router'
 import {
 	type McpClientKind,
 	type OnboardingAgentChooserPick,
@@ -30,6 +29,7 @@ import {
 	radius,
 	transitions,
 	typography,
+	spacing,
 } from '#universal/styles/tokens.ts'
 import { hoverMq } from '#universal/styles/style-primitives.ts'
 import type { HighlightedCode } from '#universal/highlighted-code.ts'
@@ -38,7 +38,6 @@ import {
 	renderPanelContent,
 	renderPanelWarning,
 } from './onboarding-mcp-client-panels.tsx'
-import { onboardingAgentPickerPrefetchHrefs } from '#client/routes/onboarding-picker-prefetch.ts'
 
 type OnboardingMcpClientTabsProps = {
 	mcpServerUrl: string
@@ -160,7 +159,6 @@ function AgentHelpLink(props: {
  * Step 3 passes `ecosystemGroups` and renders those groups instead.
  */
 export function OnboardingMcpClientTabs(props: OnboardingMcpClientTabsProps) {
-	const router = useRouter()
 	const { mcpServerUrl, highlights } = props
 	const selectedAgent = props.selectedAgent ?? null
 	const chooser = props.chooser ?? canonicalOnboardingAgentChooser()
@@ -171,18 +169,6 @@ export function OnboardingMcpClientTabs(props: OnboardingMcpClientTabsProps) {
 	const greyedTitles = props.greyedTitles ?? {}
 	const ecosystemGroups = props.ecosystemGroups
 
-	useEffect(() => {
-		const prefetchAgentIds = ecosystemGroups?.flatMap((group) => group.agents)
-		const hrefs = onboardingAgentPickerPrefetchHrefs(
-			selectedAgent,
-			chooser,
-			search,
-			agentHref,
-			prefetchAgentIds,
-		)
-		for (const href of hrefs)
-			void router.preloadRoute({ to: href }).catch(() => {})
-	}, [router, selectedAgent, chooser, search, agentHref, ecosystemGroups])
 	if (!selectedAgent && ecosystemGroups && ecosystemGroups.length > 0) {
 		return (
 			<div
@@ -403,7 +389,6 @@ export function AgentPickerGrid(props: {
 						<SiteLink
 							href={props.agentHref(id, search)}
 							data-testid={`onboarding-agent-${id}`}
-							resetScroll={false}
 							data-greyed={connectedMark ? 'true' : undefined}
 							data-greyed-reason={connectedMark ? reason : undefined}
 							title={connectedMark ? (title ?? undefined) : undefined}
@@ -428,13 +413,13 @@ export function AgentPickerGrid(props: {
 
 const installLayoutCss: CSSObject = {
 	display: 'grid',
-	gap: '1.15rem',
+	gap: spacing.md,
 }
 
 /* Warning and authenticate callouts are siblings of the instruction
    stack. Without a gap they sit flush and read as one block. */
 const agentSurfaceStackCss: CSSObject = {
-	gap: '1rem',
+	gap: spacing.md,
 	alignContent: 'start' as const,
 }
 
@@ -446,12 +431,12 @@ const pickerLedeCss: CSSObject = {
 
 const ecosystemPickerCss: CSSObject = {
 	display: 'grid',
-	gap: '1.25rem',
+	gap: spacing.lg,
 }
 
 const ecosystemGroupCss: CSSObject = {
 	display: 'grid',
-	gap: '0.5rem',
+	gap: spacing.sm,
 }
 
 const ecosystemLabelCss: CSSObject = {
@@ -470,18 +455,18 @@ const pickerGridCss: CSSObject = {
 	display: 'grid',
 	alignItems: 'stretch',
 	gridTemplateColumns: 'repeat(auto-fill, minmax(min(10.5rem, 100%), 1fr))',
-	gap: '0.75rem',
+	gap: spacing.md,
 }
 
 const pickerCardCss: CSSObject = {
 	display: 'grid',
 	justifyItems: 'center',
 	alignContent: 'center',
-	gap: '0.55rem',
+	gap: spacing.sm,
 	width: '100%',
 	height: '100%',
 	minWidth: 0,
-	padding: '1.05rem 0.85rem',
+	padding: `${spacing.md} ${spacing.md}`,
 	backgroundColor: colors.background,
 	border: `1.5px solid ${colors.border}`,
 	borderRadius: radius.card,
@@ -533,7 +518,7 @@ const pickerMarkInlineCss: CSSObject = {
 	height: '1cap',
 	overflow: 'hidden',
 	verticalAlign: 'baseline',
-	marginInlineEnd: '0.25em',
+	marginInlineEnd: spacing.xs,
 	color: colors.text,
 }
 
@@ -559,7 +544,7 @@ const pickerIconImgInlineCss: CSSObject = {
 
 const selectedPanelCss: CSSObject = {
 	display: 'grid',
-	gap: '0.9rem',
+	gap: spacing.md,
 	minWidth: 0,
 	color: colors.text,
 	'@media (prefers-reduced-motion: no-preference)': {
@@ -583,7 +568,7 @@ const selectedPanelCss: CSSObject = {
 		backgroundColor: colors.background,
 		border: `1px solid ${colors.border}`,
 		borderRadius: '6px',
-		padding: '0.1em 0.4em',
+		padding: `0.1em ${spacing.sm}`,
 	},
 	'& pre code': {
 		font: 'inherit',
@@ -599,7 +584,7 @@ const agentHelpCss: CSSObject = {
 	// Beat `selectedPanelCss` `& > p { margin: 0 }` so this sits off the
 	// authenticate banner.
 	'&&': {
-		margin: '0 0 1rem',
+		margin: `0 0 ${spacing.md}`,
 	},
 	fontSize: typography.fontSize.sm,
 }

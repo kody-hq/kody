@@ -10,9 +10,8 @@ semantics live in [environment-variables.md](./environment-variables.md). Crypto
 key rotation lives in [secret-rotation.md](./secret-rotation.md). Production
 data recovery lives in [disaster-recovery.md](./disaster-recovery.md).
 
-Dashboard-only facts the repo cannot name (registrar, account logins, vault item
-names, dashboard object ids) live in the operator password manager, never here.
-Lines marked `Password manager:` say what is recorded there; see
+Dashboard-only facts (registrar, logins, vault item names, dashboard object ids)
+live in the operator password manager, listed in
 [Password manager coverage](#password-manager-coverage).
 
 ## Cloudflare
@@ -30,18 +29,17 @@ above. Account-level API tokens: **Manage Account → Account API Tokens**.
 
 ### Zones
 
-| Zone             | Account    | Role                                                                                                      |
-| ---------------- | ---------- | --------------------------------------------------------------------------------------------------------- |
-| `kody.codes`     | production | App origin, `status.kody.codes`, `nx-cache.kody.codes`, `inbox.kody.codes`, system mail `kody@kody.codes` |
-| `kody.run`       | production | Hosted package apps (`{username}.kody.run`). Zone routes only — not a Workers custom domain               |
-| `kentcdodds.com` | KCD / DR   | `kody-dr.kentcdodds.com` custom domain on the backup control-plane Worker                                 |
+| Zone             | Account    | Role                                                                                                             |
+| ---------------- | ---------- | ---------------------------------------------------------------------------------------------------------------- |
+| `kody.codes`     | production | App origin, legacy `status.kody.codes`, `nx-cache.kody.codes`, `inbox.kody.codes`, system mail `kody@kody.codes` |
+| `kody.build`     | production | Canonical public status page at `status.kody.build`                                                              |
+| `kody.run`       | production | Hosted package apps (`{username}.kody.run`). Zone routes only — not a Workers custom domain                      |
+| `kentcdodds.com` | KCD / DR   | `kody-dr.kentcdodds.com` custom domain on the backup control-plane Worker                                        |
 
 Retired brand hosts (`heykody.app`, `heykody.dev`, `kodyapps.dev`,
 `status.heykody.dev`) stay retired
 ([0044](./decisions/0044-retired-brand-domains-stay-retired.md)). They may still
 answer as Cloudflare-level redirects. Registrar ownership is not in the repo.
-
-`Password manager: registrar for kody.codes, kody.run, and the retired heykody.* / kodyapps.dev zones.`
 
 ### Workers fleet
 
@@ -52,7 +50,7 @@ answer as Cloudflare-level redirects. Registrar ownership is not in the repo.
 | `kody-runtime`               | `{user}.kody.run`; `/__runtime/health` | `packages/runtime-worker/wrangler.jsonc`                               |
 | `kody-jobs`                  | none (workers.dev health only)         | `packages/jobs-worker/wrangler.jsonc`                                  |
 | `kody-highlight`             | none                                   | `packages/highlight-worker/wrangler.jsonc`                             |
-| `kody-status`                | `https://status.kody.codes`            | `packages/status/wrangler.jsonc`                                       |
+| `kody-status`                | `https://status.kody.build`            | `packages/status/wrangler.jsonc`                                       |
 | `kody-nx-cache`              | `https://nx-cache.kody.codes`          | `packages/nx-cache/wrangler.jsonc`                                     |
 | `kody-production-d1-backups` | `https://kody-dr.kentcdodds.com`       | `packages/backup-control-plane/wrangler.jsonc` (DR account)            |
 | `kody-domain-redirect`       | `www.kody.codes`, `www.kody.run`       | Mentioned in [setup-manifest.md](./setup-manifest.md); apex `www` 301s |
@@ -298,8 +296,6 @@ Recovery: GitHub account login for `kentcdodds` plus org/repo admin. A second
 GitHub owner is not configured in-repo. Losing the user account without a
 recovery code blocks Actions secret edits and CLA recording.
 
-`Password manager: GitHub OAuth App display name; entry for PREVIEW_ENVIRONMENT_ADMIN_TOKEN and the kody-bot GitHub user login.`
-
 ## Stripe
 
 Account subscription billing. Checkout, Customer Portal, webhooks, dunning
@@ -372,8 +368,6 @@ Recovery: Stripe account login. Customers and subscriptions live in Stripe;
 by webhooks and `StripePlanRefresh`. Losing `STRIPE_WEBHOOK_SECRET` returns 503
 from `/webhooks/stripe` until it is replaced.
 
-`Password manager: Stripe webhook endpoint id; entry for STRIPE_SECRET_KEY / STRIPE_WEBHOOK_SECRET.`
-
 ## Sentry
 
 Error reporting, error-only session replay, source maps, and production OTLP
@@ -416,8 +410,6 @@ project DSN public key.
 Recovery: Sentry org owner login. A missing DSN disables reporting; the app
 stays up.
 
-`Password manager: Sentry org slug; alert-rule destination (email / Discord webhook); entry for SENTRY_AUTH_TOKEN.`
-
 ## Fathom
 
 Privacy-first pageviews on production SSR pages only.
@@ -440,8 +432,6 @@ duration and `trackEvent` (pageviews use the image beacon).
 Recovery: Fathom account login. Losing the site id only drops analytics; the app
 stays up.
 
-`Password manager: Fathom account login entry.`
-
 ## Scarf
 
 Company-level page analytics on production `kody.codes` public marketing and
@@ -454,8 +444,6 @@ secret in the Worker.
 
 Recovery: Scarf account login. Losing the pixel id only drops company analytics;
 the app stays up.
-
-`Password manager: Scarf account login entry.`
 
 ## Kit
 
@@ -481,8 +469,6 @@ skip Kit while the key is unset.
 
 Recovery: Kit account login (`hello@kentcdodds.com` is the documented sequence
 sender). Subscriber list lives in Kit, not D1.
-
-`Password manager: Kit account login entry.`
 
 ## Discord
 
@@ -514,8 +500,6 @@ Recovery: Discord account that owns the application and the official guild.
 Login and billing succeed when the bot secrets are unset; join/role writes and
 shipped-PR posts skip.
 
-`Password manager: Discord application name(s) for social login vs shipped-PR bot; guild name.`
-
 ## Google
 
 Social-login OAuth client (`openid email profile`). Worker secrets
@@ -532,8 +516,6 @@ deploy.
 Recovery: Google account that owns the Cloud project. GitHub login succeeds when
 Google is unset.
 
-`Password manager: Google Cloud project name / OAuth client name.`
-
 ## X
 
 Social-login OAuth 2.0 confidential client
@@ -549,8 +531,6 @@ Rotation: regenerate the OAuth 2.0 client secret, update
 
 Recovery: X developer account that owns the project/app. X often omits email;
 those users connect from `/account` while already signed in.
-
-`Password manager: X project / app name.`
 
 ## Cursor
 
@@ -570,8 +550,6 @@ the packages that read it. No Actions secret.
 
 Recovery: Cursor account login for Kent. Losing the key blocks agent spawn and
 ship-pr Discord cost lookup; production Kody stays up.
-
-`Password manager: entry for the Cursor API key / cursorApiKey.`
 
 ## MCP Registry
 
@@ -600,16 +578,12 @@ Recovery: registrar login plus Cloudflare zone access. A registrar lockout
 without Cloudflare nameserver control still leaves DNS editable in Cloudflare
 until the registration expires.
 
-`Password manager: registrar name and account login for each registrable domain (kody.codes, kody.run, kentcdodds.com, retired heykody.* / kodyapps.dev).`
-
 ## Password manager and escrow
 
 `SECRET_ESCROW_PASSPHRASE` lives in the personal password manager **and** as a
 GitHub Actions secret. It unwraps `escrow/secret-store-key.v1.json` in the DR
 bucket ([secret-rotation.md escrow](./secret-rotation.md#escrow),
 [disaster-recovery.md](./disaster-recovery.md)).
-
-`Password manager: vault / item names for SECRET_ESCROW_PASSPHRASE, SECRET_STORE_KEY, COOKIE_SECRET, OIDC private key, Cloudflare tokens, and the other secrets listed above.`
 
 ## Password manager coverage
 

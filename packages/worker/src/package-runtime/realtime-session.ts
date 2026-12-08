@@ -1,5 +1,12 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import { servingCommitForSource } from '#worker/repo/serving-commit.ts'
 import { DurableObject } from 'cloudflare:workers'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
+import type { RuntimePackageAppVisitSession } from '@kody-internal/shared/runtime-worker.ts'
+import {
+	checkPackageAppVisitSession,
+	type PackageAppVisitSessionStatus,
+} from '#app/package-app-visit-authorization.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { buildFacetName } from '#mcp/app-runner-facet-names.ts'
 import { resolveBackgroundMcpUser } from '#worker/identity/background-mcp-user.ts'
@@ -7,20 +14,28 @@ import {
 	accountSuspendedErrorCode,
 	isAccountSuspendedError,
 } from '#worker/account/account-suspension.ts'
-import { loadOrgBindingForOrg } from '#worker/orgs/repo.ts'
 import { getSavedPackageById } from '#worker/package-registry/repo.ts'
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
-import { loadPackageSourceBySourceId } from '#worker/package-registry/source.ts'
+import { loadServingPackageSourceBySourceId } from '#worker/package-registry/source.ts'
 import { packageRealtimeSessionDurableObjectName } from '#worker/user-scoped-durable-object-name.ts'
+import { isPersonalOrg } from '#worker/orgs/is-personal-org.ts'
 import { resolveInternetVisibleApprovedCommit } from '#worker/app/package-app-internet-visible.ts'
 import { recordUsage } from '#worker/usage/record-usage.ts'
 import {
 	computeOverageLimitErrorCode,
 	isComputeOverageLimitError,
 } from '#worker/entitlements/errors.ts'
+import {
+	loadPackageAppRunsAs,
+	PackageAppRunsAsUnavailableError,
+} from './package-app-authority.ts'
 import { buildPackageAppWorker } from './package-app.ts'
 import { endPackageAppVisit } from './package-app-visit-ticket.ts'
 import { isWebSocketUpgradeRequest } from '#worker/package-runtime/websocket-upgrade.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 const includeUsedUpCloseReason = 'include-used-up'
 
@@ -53,22 +68,34 @@ export const anonymousRealtimeLimits = {
 	/** Two-way only; a socket over it is closed with 1008. */
 	inboundMessagesPerSecond: 10,
 	inboundMessageBurst: 20,
-	/** How often live public sockets recheck the app's approved commit. */
-	accessRecheckMs: 5 * 60 * 1000,
 } as const
+
+/**
+ * How often the access alarm re-authorizes open sockets: public ones against
+ * the app's approved commit, member ones against their visit session. This
+ * bounds how long a socket outlives revoked access (sign-out closes at once,
+ * cookie expiry exactly at expiry).
+ */
+export const realtimeAccessRecheckMs = 60 * 1000
+
+const sessionExpiredCloseReason = 'session-expired'
+const accessRevokedCloseReason = 'access-revoked'
+const signedOutCloseReason = 'signed-out'
 
 /** Text frame the platform answers without waking the app or its hooks. */
 export const packageRealtimePingMessage = 'kody:ping'
 export const packageRealtimePongMessage = 'kody:pong'
 
 /** Who may open sockets and whether app hooks run for their messages. */
-export type PackageRealtimeAccess = 'member' | 'receive' | 'two-way'
+type PackageRealtimeAccess = 'member' | 'receive' | 'two-way'
 
 /** Signed-in Kody user behind a socket; `role` is null outside the org. */
-export type PackageRealtimeVisitor = {
+type PackageRealtimeVisitor = {
 	userId: string
 	username: string
 	role: string | null
+	/** The agent profile visiting for the person, as on `X-Kody-Visitor`. */
+	profile?: { id: string; name: string } | null
 }
 
 type PackageRealtimeSocketAttachment = {
@@ -80,6 +107,8 @@ type PackageRealtimeSocketAttachment = {
 	visitor: PackageRealtimeVisitor | null
 	/** Commit the owner approved for public visitors when the socket opened. */
 	approvedCommit: string | null
+	/** Member sockets only: the session to re-authorize while it is open. */
+	visitSession?: RuntimePackageAppVisitSession | null
 }
 
 type PersistedPackageRealtimeSession = PackageRealtimeSocketAttachment & {
@@ -235,11 +264,18 @@ type PackageRealtimeConnectPayload = {
 	approvedCommit?: string | null
 	/** Public access only: hashed client IP for the per-IP caps. */
 	ipHash?: string | null
+	/** Member access only, and required for it. */
+	visitSession?: RuntimePackageAppVisitSession | null
 }
 
 export type PackageRealtimeConnectOptions = Pick<
 	PackageRealtimeConnectPayload,
-	'access' | 'visitor' | 'approvedCommit' | 'ipHash'
+	'access' | 'visitor' | 'approvedCommit' | 'ipHash' | 'visitSession'
+>
+
+type PackageRealtimeEndVisitPayload = Pick<
+	RuntimePackageAppVisitSession,
+	'stableUserId' | 'issuedAt' | 'expiresAt'
 >
 
 type PackageRealtimeEmitPayload = {
@@ -282,6 +318,14 @@ function ipTag(ipHash: string) {
 
 function isPublicAccess(access: PackageRealtimeAccess | undefined) {
 	return access === 'receive' || access === 'two-way'
+}
+
+function visitSessionExpired(
+	session: PersistedPackageRealtimeSession,
+	now = Date.now(),
+) {
+	if (isPublicAccess(session.access)) return false
+	return !session.visitSession || session.visitSession.expiresAt <= now
 }
 
 function readSocketAttachment(
@@ -478,18 +522,19 @@ export async function resolvePackageAppWorkerBuildInput(input: {
 	env: Env
 	binding: PackageRealtimeBindingState
 }) {
-	// Realtime connects only through hosted serving, which serves a person's
-	// own personal-org apps, so the org id is that person and they are its
-	// Owner. A team org has no such person and is refused.
-	const orgBinding = await loadOrgBindingForOrg(
-		input.env.APP_DB,
-		input.binding.userId,
-		input.binding.userId,
-	)
-	if (!orgBinding) {
-		throw new Error(
-			"Package realtime serves only a person's own personal-org apps.",
-		)
+	// What a hook asks Kody to do runs as the app's runs-as person in the org
+	// that owns it, the same person its HTTP calls run as: the app worker
+	// resolves that person live on each call. With nobody to run as the hook
+	// is refused here.
+	const runsAs = await loadPackageAppRunsAs({
+		env: input.env,
+		scope: {
+			orgId: input.binding.userId,
+			packageId: input.binding.packageId,
+		},
+	})
+	if (runsAs.status !== 'ready') {
+		throw new PackageAppRunsAsUnavailableError(runsAs.reason)
 	}
 	const savedPackage = await getSavedPackageById(input.env.APP_DB, {
 		userId: input.binding.userId,
@@ -498,20 +543,37 @@ export async function resolvePackageAppWorkerBuildInput(input: {
 	if (!savedPackage || !savedPackage.hasApp) {
 		throw new Error('Saved package app was not found.')
 	}
-	const packageSource = await loadPackageSourceBySourceId({
+	const packageSource = await loadServingPackageSourceBySourceId({
 		env: input.env,
 		baseUrl: input.binding.baseUrl,
 		userId: input.binding.userId,
 		sourceId: input.binding.sourceId,
 	})
+	const personalOrg = await isPersonalOrg(
+		input.env.APP_DB,
+		input.binding.userId,
+	)
 	const callerContext = createMcpCallerContext({
 		baseUrl: input.binding.baseUrl,
 		executionOrigin: 'background',
-		user: await resolveBackgroundMcpUser(
-			input.env.APP_DB,
-			input.binding.userId,
-		),
-		orgBinding,
+		// The visit a hook carries names a person only in a personal org, where
+		// the owner is the one person the app has. A team-org hook serves every
+		// socket, so it carries no visitor: naming the runs-as person would hand
+		// their identity, storage and consent to whoever sent the frame.
+		...(personalOrg
+			? {
+					user: {
+						userId: runsAs.personId,
+						email: runsAs.email,
+						username: runsAs.username,
+						displayName: runsAs.displayName,
+					},
+					orgBinding: {
+						org: { id: input.binding.userId, slug: runsAs.request.org.slug },
+						role: runsAs.role,
+					},
+				}
+			: { user: null }),
 		storageContext: {
 			sessionId: null,
 			appId: input.binding.packageId,
@@ -536,15 +598,20 @@ export async function resolvePackageAppWorkerBuildInput(input: {
 		sourceFiles: packageSource.files,
 		runtime: {
 			callerContext,
+			// With no visitor the visit has no org of its own, so name the
+			// owning org for what the hook reads about its publisher.
+			...(personalOrg || !runsAs.request.org.slug
+				? {}
+				: { servingUsername: runsAs.request.org.slug }),
 		},
 	}
 }
 
 /**
- * The approved internet-visible commit when it is also the live published
- * commit, else null. Same rule as `refuseUnapprovedAnonymousServe`.
+ * The approved internet-visible commit when it is also the serving commit,
+ * else null. Same rule as `refuseUnapprovedAnonymousServe`.
  */
-export async function resolvePublicRealtimeCommit(input: {
+async function resolvePublicRealtimeCommit(input: {
 	env: Env
 	binding: PackageRealtimeBindingState
 }) {
@@ -557,11 +624,14 @@ export async function resolvePublicRealtimeCommit(input: {
 		resolveInternetVisibleApprovedCommit({
 			env: input.env,
 			lookup: { savedPackage, retired: false },
-			requestUrl: input.binding.baseUrl,
 		}),
 		getEntitySourceById(input.env.APP_DB, savedPackage.sourceId),
 	])
-	if (!approvedCommit || source?.published_commit !== approvedCommit) {
+	if (
+		!approvedCommit ||
+		!source ||
+		servingCommitForSource(source) !== approvedCommit
+	) {
 		return null
 	}
 	return approvedCommit
@@ -571,19 +641,36 @@ export async function resolvePackageAppWorkerCacheKey(input: {
 	env: Pick<Env, 'APP_DB'>
 	binding: PackageRealtimeBindingState
 }) {
-	const source = await getEntitySourceById(
-		input.env.APP_DB,
-		input.binding.sourceId,
-	)
+	// The build input carries the runs-as person, their role and whether the
+	// org is personal (a personal-org hook carries its owner as the visitor),
+	// so a change to any of them rebuilds it. With nobody to run as, the hook is refused the
+	// way the app's HTTP calls are.
+	const [source, personalOrg, runsAs] = await Promise.all([
+		getEntitySourceById(input.env.APP_DB, input.binding.sourceId),
+		isPersonalOrg(input.env.APP_DB, input.binding.userId),
+		loadPackageAppRunsAs({
+			env: input.env,
+			scope: {
+				orgId: input.binding.userId,
+				packageId: input.binding.packageId,
+			},
+		}),
+	])
 	if (!source || source.user_id !== input.binding.userId) {
 		throw new Error('Saved package source was not found.')
 	}
+	if (runsAs.status !== 'ready') {
+		throw new PackageAppRunsAsUnavailableError(runsAs.reason)
+	}
 	return JSON.stringify([
+		personalOrg,
+		runsAs.personId,
+		runsAs.role,
 		input.binding.userId,
 		input.binding.packageId,
 		input.binding.sourceId,
 		input.binding.baseUrl,
-		source.published_commit ?? null,
+		servingCommitForSource(source),
 	])
 }
 
@@ -872,16 +959,19 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 		const now = Date.now()
 		const cached = this.publicAccessLookup
 		if (cached && cached.expiresAt > now) return cached.commit
-		const commit = resolvePublicRealtimeCommit({ env: this.env, binding })
+		const commit: Promise<string | null> = resolvePublicRealtimeCommit({
+			env: this.env,
+			binding,
+		}).catch((error: unknown) => {
+			if (this.publicAccessLookup?.commit === commit) {
+				this.publicAccessLookup = null
+			}
+			throw error
+		})
 		this.publicAccessLookup = {
 			commit,
 			expiresAt: now + packageAppWorkerCacheKeyRefreshMs,
 		}
-		commit.catch(() => {
-			if (this.publicAccessLookup?.commit === commit) {
-				this.publicAccessLookup = null
-			}
-		})
 		return commit
 	}
 
@@ -951,6 +1041,11 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 		const socket = this.getSocketBySessionId(sessionId)
 		if (!socket) {
 			await this.forgetSession(sessionId)
+			return { delivered: false, reason: 'session_not_connected' as const }
+		}
+		const session = this.stateSnapshot.sessions[sessionId]
+		if (session && visitSessionExpired(session)) {
+			closeSocket(socket, 1008, sessionExpiredCloseReason)
 			return { delivered: false, reason: 'session_not_connected' as const }
 		}
 		try {
@@ -1166,50 +1261,119 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 	}
 
 	/**
-	 * Close public sockets past the session cap, or whose approved commit is
-	 * no longer what the app serves to public visitors (republished without
-	 * approval, opted out, or no longer internet-visible).
+	 * Re-authorize every open socket. A public socket closes past the session
+	 * cap or once its approved commit is no longer what the app serves to
+	 * public visitors. A member socket closes once its visit session expires
+	 * or would be refused by the next HTTP request from the same session.
 	 */
 	async alarm() {
 		const binding = this.stateSnapshot.binding
 		if (!binding) return
-		const sockets = this.ctx.getWebSockets(publicSocketTag)
+		const sockets = this.ctx.getWebSockets()
 		if (sockets.length === 0) return
-		this.publicAccessLookup = null
-		const commit = await this.resolvePublicAccessCommit(binding).then(
-			(value) => ({ ok: true as const, value }),
-			(error: unknown) => {
-				console.warn('package-realtime-access-recheck-failed', error)
-				return { ok: false as const }
-			},
-		)
 		const now = Date.now()
+		const visitChecks = new Map<
+			string,
+			Promise<PackageAppVisitSessionStatus | null>
+		>()
+		let publicCommit: Promise<
+			{ ok: true; value: string | null } | { ok: false }
+		> | null = null
 		for (const ws of sockets) {
 			const session = this.sessionForSocket(ws)
 			if (!session) continue
+			if (!isPublicAccess(session.access)) {
+				const closure = await this.memberAccessClosure(
+					binding,
+					session,
+					now,
+					visitChecks,
+				)
+				if (closure) closeSocket(ws, 1008, closure)
+				continue
+			}
 			if (
 				now - Date.parse(session.connectedAt) >=
 				anonymousRealtimeLimits.maxSessionMs
 			) {
 				closeSocket(ws, 1001, 'max-session-duration')
-			} else if (commit.ok && commit.value !== session.approvedCommit) {
+				continue
+			}
+			publicCommit ??= this.recheckPublicAccessCommit(binding)
+			const commit = await publicCommit
+			if (commit.ok && commit.value !== session.approvedCommit) {
 				closeSocket(ws, 1012, 'app-updated')
 			}
 		}
 		await this.scheduleAccessAlarm()
 	}
 
+	private recheckPublicAccessCommit(binding: PackageRealtimeBindingState) {
+		this.publicAccessLookup = null
+		return this.resolvePublicAccessCommit(binding).then(
+			(value) => ({ ok: true as const, value }),
+			(error: unknown) => {
+				console.warn('package-realtime-access-recheck-failed', error)
+				return { ok: false as const }
+			},
+		)
+	}
+
+	/**
+	 * Why a member socket must close, or null while its visit session holds.
+	 * Sockets sharing a session share one check per alarm. A failed check
+	 * keeps the socket open until the next alarm.
+	 */
+	private async memberAccessClosure(
+		binding: PackageRealtimeBindingState,
+		session: PersistedPackageRealtimeSession,
+		now: number,
+		checks: Map<string, Promise<PackageAppVisitSessionStatus | null>>,
+	) {
+		const visit = session.visitSession
+		if (!visit || visitSessionExpired(session, now)) {
+			return sessionExpiredCloseReason
+		}
+		const key = JSON.stringify(visit)
+		let check = checks.get(key)
+		if (!check) {
+			check = this.checkVisitSession(binding, visit).catch((error: unknown) => {
+				console.warn('package-realtime-visit-recheck-failed', error)
+				return null
+			})
+			checks.set(key, check)
+		}
+		const status = await check
+		if (status === 'expired') return sessionExpiredCloseReason
+		if (status === 'revoked') return accessRevokedCloseReason
+		return null
+	}
+
+	private checkVisitSession(
+		binding: PackageRealtimeBindingState,
+		session: RuntimePackageAppVisitSession,
+	) {
+		return checkPackageAppVisitSession({
+			env: this.env,
+			session,
+			appId: binding.packageId,
+		})
+	}
+
 	private async scheduleAccessAlarm() {
-		const sockets = this.ctx.getWebSockets(publicSocketTag)
+		const sockets = this.ctx.getWebSockets()
 		if (sockets.length === 0) return
 		const now = Date.now()
-		let next = now + anonymousRealtimeLimits.accessRecheckMs
+		let next = now + realtimeAccessRecheckMs
 		for (const ws of sockets) {
 			const session = this.sessionForSocket(ws)
 			if (!session) continue
 			next = Math.min(
 				next,
-				Date.parse(session.connectedAt) + anonymousRealtimeLimits.maxSessionMs,
+				isPublicAccess(session.access)
+					? Date.parse(session.connectedAt) +
+							anonymousRealtimeLimits.maxSessionMs
+					: (session.visitSession?.expiresAt ?? now),
 			)
 		}
 		next = Math.max(next, now + 1_000)
@@ -1219,10 +1383,34 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 		}
 	}
 
+	/** Sign-out: close the sockets opened from one visit session. */
+	private endVisitSession(ended: PackageRealtimeEndVisitPayload) {
+		let closed = 0
+		for (const ws of this.ctx.getWebSockets()) {
+			const visit = this.sessionForSocket(ws)?.visitSession
+			if (
+				visit?.stableUserId === ended.stableUserId &&
+				visit.issuedAt === ended.issuedAt &&
+				visit.expiresAt === ended.expiresAt
+			) {
+				closeSocket(ws, 1008, signedOutCloseReason)
+				closed += 1
+			}
+		}
+		return closed
+	}
+
 	private async handleConnectRequest(payload: PackageRealtimeConnectPayload) {
 		await this.initializeBinding(payload.binding)
 		const access = payload.access ?? 'member'
 		const isPublic = isPublicAccess(access)
+		const visitSession = isPublic ? null : (payload.visitSession ?? null)
+		if (!isPublic && !visitSession) {
+			return new Response(
+				'Member realtime needs the visit session it was opened from.',
+				{ status: 403 },
+			)
+		}
 		const approvedCommit = isPublic ? (payload.approvedCommit ?? null) : null
 		const facet = buildFacetName(payload.facet)
 		const ipHash = pickString(payload.ipHash) ?? 'unknown'
@@ -1257,6 +1445,7 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 			access,
 			visitor: payload.visitor ?? null,
 			approvedCommit,
+			visitSession,
 		}
 		const tags = [sessionTag(sessionId), facetTag(facet)]
 		if (isPublic) tags.push(publicSocketTag, ipTag(ipHash))
@@ -1268,7 +1457,7 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 			lastSeenAt: now,
 		}
 		this.stateSnapshot.sessions[sessionId] = session
-		if (isPublic) await this.scheduleAccessAlarm()
+		await this.scheduleAccessAlarm()
 		// Receive-only sockets never run app code: no connect hook either.
 		if (access === 'receive') {
 			return new Response(null, { status: 101, webSocket: client })
@@ -1402,6 +1591,11 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 			return Response.json({ ok: true })
 		}
 
+		if (request.method === 'POST' && url.pathname.endsWith('/end-visit')) {
+			const body = (await request.json()) as PackageRealtimeEndVisitPayload
+			return Response.json({ closed: this.endVisitSession(body) })
+		}
+
 		if (request.method === 'POST' && url.pathname.endsWith('/purge')) {
 			const body = (await request.json()) as {
 				binding: PackageRealtimeBindingState
@@ -1451,6 +1645,10 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 		const session = this.stateSnapshot.sessions[sessionId]
 		const binding = this.stateSnapshot.binding
 		if (!session || !binding) return
+		if (visitSessionExpired(session)) {
+			closeSocket(ws, 1008, sessionExpiredCloseReason)
+			return
+		}
 		if (isPublicAccess(session.access)) {
 			const refusal = await this.checkPublicInbound(
 				ws,
@@ -1535,7 +1733,11 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 			binding.userId,
 		).then(
 			() => false,
-			(error: unknown) => isAccountSuspendedError(error),
+			(error: unknown) => {
+				if (isAccountSuspendedError(error)) return true
+				// The suspension gate must not fail open when the lookup fails.
+				throw error
+			},
 		)
 		if (suspended) this.closeAllSockets(1008, 'account-suspended')
 		return suspended
@@ -1562,6 +1764,7 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 				outcome: 'success',
 				packageId: binding.packageId,
 				packageAppVisitorUserId: visitorUserId,
+				packageAppVisitorProfileId: session.visitor?.profile?.id,
 				actorUserId: visitorUserId,
 			}),
 		)
@@ -1585,7 +1788,12 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 		if (session.access === 'receive') return
 		if (
 			isPublicAccess(session.access) &&
-			!(await this.publicAccessAllowed(binding, session).catch(() => false))
+			!(await this.publicAccessAllowed(binding, session).catch(
+				(error: unknown) => {
+					reportHandledError('handle-disconnect-public-access-check', error)
+					return false
+				},
+			))
 		) {
 			return
 		}
@@ -1642,6 +1850,39 @@ function getPackageRealtimeStub(input: {
 	return namespace.get(id) as unknown as PackageRealtimeSessionRpc
 }
 
+/**
+ * Close the realtime sockets a package-app visit session opened on one app,
+ * when that session signs out. Other access changes reach open sockets
+ * through the access alarm.
+ */
+export async function endPackageRealtimeVisitSession(input: {
+	env: Env
+	userId: OwnerId
+	packageId: string
+	session: PackageRealtimeEndVisitPayload
+}) {
+	const response = await withDeadline(
+		{
+			label: 'package_realtime.end_visit',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		(signal) =>
+			getPackageRealtimeStub(input).fetch(
+				new Request('https://package-realtime.invalid/session/end-visit', {
+					method: 'POST',
+					signal,
+					headers: { 'Content-Type': 'application/json' },
+					body: JSON.stringify({
+						stableUserId: input.session.stableUserId,
+						issuedAt: input.session.issuedAt,
+						expiresAt: input.session.expiresAt,
+					} satisfies PackageRealtimeEndVisitPayload),
+				}),
+			),
+	)
+	return (await response.json()) as { closed: number }
+}
+
 export function packageRealtimeSessionRpc(input: {
 	env: Env
 	userId: OwnerId
@@ -1675,31 +1916,47 @@ export function packageRealtimeSessionRpc(input: {
 				},
 			}
 			// Plain-object headers survive Sentry's Fetcher instrumentation merge.
-			return await stub.fetch(request.url, {
-				headers: {
-					Upgrade: 'websocket',
-					[packageRealtimeConnectHeaderName]: encodeURIComponent(
-						JSON.stringify(payload),
-					),
+			// No signal: the deadline covers only the wait for the 101.
+			return await withDeadline(
+				{
+					label: 'package_realtime.connect',
+					timeoutMs: outboundTimeoutMs.http,
 				},
-			})
+				() =>
+					stub.fetch(request.url, {
+						headers: {
+							Upgrade: 'websocket',
+							[packageRealtimeConnectHeaderName]: encodeURIComponent(
+								JSON.stringify(payload),
+							),
+						},
+					}),
+			)
 		},
 		async emit(
 			sessionId: string,
 			data: unknown,
 		): Promise<PackageRealtimeEmitResult> {
-			const response = await stub.fetch(
-				new Request('https://package-realtime.invalid/session/emit', {
-					method: 'POST',
-					headers: {
-						'Content-Type': 'application/json',
-					},
-					body: JSON.stringify({
-						binding,
-						sessionId,
-						data,
-					} satisfies PackageRealtimeEmitPayload),
-				}),
+			const response = await withDeadline(
+				{
+					label: 'package_realtime.emit',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				(signal) =>
+					stub.fetch(
+						new Request('https://package-realtime.invalid/session/emit', {
+							method: 'POST',
+							signal,
+							headers: {
+								'Content-Type': 'application/json',
+							},
+							body: JSON.stringify({
+								binding,
+								sessionId,
+								data,
+							} satisfies PackageRealtimeEmitPayload),
+						}),
+					),
 			)
 			return (await response.json()) as PackageRealtimeEmitResult
 		},
@@ -1708,19 +1965,27 @@ export function packageRealtimeSessionRpc(input: {
 			topic?: string | null
 			facet?: string | null
 		}): Promise<PackageRealtimeBroadcastResult> {
-			const response = await stub.fetch(
-				new Request('https://package-realtime.invalid/session/broadcast', {
-					method: 'POST',
-					headers: {
-						'Content-Type': 'application/json',
-					},
-					body: JSON.stringify({
-						binding,
-						data: input2.data,
-						topic: input2.topic,
-						facet: input2.facet,
-					} satisfies PackageRealtimeBroadcastPayload),
-				}),
+			const response = await withDeadline(
+				{
+					label: 'package_realtime.broadcast',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				(signal) =>
+					stub.fetch(
+						new Request('https://package-realtime.invalid/session/broadcast', {
+							method: 'POST',
+							signal,
+							headers: {
+								'Content-Type': 'application/json',
+							},
+							body: JSON.stringify({
+								binding,
+								data: input2.data,
+								topic: input2.topic,
+								facet: input2.facet,
+							} satisfies PackageRealtimeBroadcastPayload),
+						}),
+					),
 			)
 			return (await response.json()) as PackageRealtimeBroadcastResult
 		},
@@ -1728,18 +1993,26 @@ export function packageRealtimeSessionRpc(input: {
 			topic?: string | null
 			facet?: string | null
 		}): Promise<PackageRealtimeListResult> {
-			const response = await stub.fetch(
-				new Request('https://package-realtime.invalid/session/sessions', {
-					method: 'POST',
-					headers: {
-						'Content-Type': 'application/json',
-					},
-					body: JSON.stringify({
-						binding,
-						topic: input2?.topic,
-						facet: input2?.facet,
-					} satisfies PackageRealtimeListPayload),
-				}),
+			const response = await withDeadline(
+				{
+					label: 'package_realtime.list_sessions',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				(signal) =>
+					stub.fetch(
+						new Request('https://package-realtime.invalid/session/sessions', {
+							method: 'POST',
+							signal,
+							headers: {
+								'Content-Type': 'application/json',
+							},
+							body: JSON.stringify({
+								binding,
+								topic: input2?.topic,
+								facet: input2?.facet,
+							} satisfies PackageRealtimeListPayload),
+						}),
+					),
 			)
 			return (await response.json()) as PackageRealtimeListResult
 		},
@@ -1747,33 +2020,49 @@ export function packageRealtimeSessionRpc(input: {
 			sessionId: string,
 			input2?: { code?: number; reason?: string },
 		) {
-			const response = await stub.fetch(
-				new Request('https://package-realtime.invalid/session/disconnect', {
-					method: 'POST',
-					headers: {
-						'Content-Type': 'application/json',
-					},
-					body: JSON.stringify({
-						binding,
-						sessionId,
-						code: input2?.code,
-						reason: input2?.reason,
-					}),
-				}),
+			const response = await withDeadline(
+				{
+					label: 'package_realtime.disconnect',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				(signal) =>
+					stub.fetch(
+						new Request('https://package-realtime.invalid/session/disconnect', {
+							method: 'POST',
+							signal,
+							headers: {
+								'Content-Type': 'application/json',
+							},
+							body: JSON.stringify({
+								binding,
+								sessionId,
+								code: input2?.code,
+								reason: input2?.reason,
+							}),
+						}),
+					),
 			)
 			return await response.json()
 		},
 		async purge() {
-			const response = await stub.fetch(
-				new Request('https://package-realtime.invalid/session/purge', {
-					method: 'POST',
-					headers: {
-						'Content-Type': 'application/json',
-					},
-					body: JSON.stringify({
-						binding,
-					}),
-				}),
+			const response = await withDeadline(
+				{
+					label: 'package_realtime.purge',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				(signal) =>
+					stub.fetch(
+						new Request('https://package-realtime.invalid/session/purge', {
+							method: 'POST',
+							signal,
+							headers: {
+								'Content-Type': 'application/json',
+							},
+							body: JSON.stringify({
+								binding,
+							}),
+						}),
+					),
 			)
 			return (await response.json()) as { ok: true }
 		},

@@ -32,7 +32,7 @@ const formatCoordinate = new Intl.NumberFormat('en-US', {
 }).format
 
 function domain(
-	points: ScatterPoint[],
+	points: Array<ScatterPoint>,
 	axis: 'x' | 'y',
 	singlePointPadding?: number,
 ): [number, number] {
@@ -68,7 +68,7 @@ export function ScatterChart({
 	ariaLabel,
 	height = 300,
 }: {
-	points: ScatterPoint[]
+	points: Array<ScatterPoint>
 	xLabel: string
 	formatX?: (value: number) => string
 	yAxisTitle?: string
@@ -92,7 +92,7 @@ export function ScatterChart({
 			(maximum, point) => Math.max(maximum, point.size ?? 0),
 			0,
 		)
-		const groups = new Map<string, ScatterPoint[]>()
+		const groups = new Map<string, Array<ScatterPoint>>()
 		for (const point of points) {
 			const group = groups.get(point.seriesId)
 			if (group) group.push(point)

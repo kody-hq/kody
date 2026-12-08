@@ -3,17 +3,13 @@ import { WorkspaceFileStatus } from './workspace-file-status.tsx'
 import { isNotFound } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { loadOrgRepositories } from '#start/server/org-management'
-import { colors } from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 import { createPageQuery } from '../page-query.ts'
 import { useMatchedPageScope } from '../use-matched-page-scope.ts'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
 import { SiteLink } from '../components/site-link.tsx'
 
-const packageQuery = createPageQuery(
-	'loadOrgRepositories',
-	loadOrgRepositories,
-	{ freshAuthorization: true },
-)
+const packageQuery = createPageQuery('loadOrgRepositories', loadOrgRepositories)
 export const packagesDirectoryHref = (orgSlug: string) =>
 	`/@${orgSlug}/-/files?collection=packages`
 export function useWorkspacePackages(orgSlug: string, enabled: boolean) {
@@ -21,7 +17,6 @@ export function useWorkspacePackages(orgSlug: string, enabled: boolean) {
 	return useQuery({
 		...packageQuery(actorKey, { slug: orgSlug, query: '' }),
 		enabled,
-		refetchOnMount: 'always',
 		refetchOnWindowFocus: true,
 		refetchInterval: enabled ? 30_000 : false,
 		retry: (count, error) => !isNotFound(error) && count < 3,
@@ -75,14 +70,14 @@ export function WorkspacePackages({
 			/>
 		)
 	return (
-		<div css={{ display: 'grid', gap: 2, paddingLeft: 24 }}>
+		<div css={{ display: 'grid', gap: 2, paddingLeft: spacing.lg }}>
 			{items.map((item) => (
 				<SiteLink
 					key={item.kodyId}
 					href={repoWorkspaceHref(orgSlug, item.kodyId)}
 					aria-current={item.kodyId === activeRepo ? 'page' : undefined}
 					css={{
-						padding: '5px 7px',
+						padding: `${spacing.xs} ${spacing.sm}`,
 						fontSize: 12,
 						overflow: 'hidden',
 						textOverflow: 'ellipsis',

@@ -1,20 +1,30 @@
 /** @jsxImportSource @emotion/react */
+import { useId, useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { loadMcpServerUsagePackages } from '#start/server/account-collections'
+import { createPageQuery } from '../page-query.ts'
+import { useMatchedPageScope } from '../use-matched-page-scope.ts'
+import { Button } from '../components/button.tsx'
+import { renderIcon } from '../components/icon.tsx'
 import {
 	McpServerOAuthClientSection,
 	type McpServerOAuthClientInput,
 } from './account-mcp-servers-oauth-client.tsx'
-import { SiteLink } from '../components/site-link.tsx'
 import { ProviderMark } from '../components/provider-icons.tsx'
 import {
+	accountActionsCss,
 	AccountManagementMessage,
 	MetadataGrid,
 	TimestampValue,
 } from './account-management-components.tsx'
 import { recordBodyCss } from './record-table.tsx'
+import { RecordCloseAction } from './record-close-action.tsx'
 import {
 	type McpServerListItem,
 	type McpServerUsageDraft,
 	hostFromUrl,
+	mcpCodeCss,
+	mcpDetailSectionCss,
 	stateColor,
 	stateLabel,
 } from './account-mcp-servers-shared.tsx'
@@ -29,106 +39,121 @@ import {
 	descriptionCss,
 	fieldCss,
 	fieldLabelCss,
-	type getDangerPillCss,
-	type getGhostButtonCss,
-	getPillButtonCss,
+	getAccentCalloutCss,
+	sectionTitleCss,
 } from '#universal/styles/style-primitives.ts'
+import { Checkbox, Radio } from '../components/choice-controls.tsx'
+
+const usagePackagesQuery = createPageQuery(
+	'loadMcpServerUsagePackages',
+	loadMcpServerUsagePackages,
+)
 
 function McpServerUsageForm(props: {
 	server: McpServerListItem
-	savedPackages: ReadonlyArray<{ id: string; kodyId: string }>
 	draft: McpServerUsageDraft
 	saving: boolean
 	onDraftChange: (draft: McpServerUsageDraft) => void
 	onSave: () => void
 }) {
-	const { server, savedPackages, draft, saving, onDraftChange, onSave } = props
+	const { server, draft, saving, onDraftChange, onSave } = props
+	const { actorKey, orgSlug } = useMatchedPageScope()
+	const packages = useQuery({
+		...usagePackagesQuery(actorKey, { orgSlug: orgSlug ?? '' }),
+		enabled: orgSlug !== null && draft.usageMode === 'packages',
+	})
+	const savedPackages = packages.data ?? []
+	const choiceCss = {
+		display: 'flex',
+		gap: spacing.xs,
+		alignItems: 'flex-start',
+		minWidth: 0,
+		color: colors.text,
+		fontSize: typography.fontSize.sm,
+		overflowWrap: 'anywhere',
+	} as const
+	const headingId = `mcp-server-usage-heading-${server.id}`
 	return (
 		<section
 			data-testid="mcp-server-usage"
-			css={{ display: 'grid', gap: spacing.xs }}
+			aria-labelledby={headingId}
+			css={mcpDetailSectionCss}
 		>
-			<p
-				css={{
-					...fieldLabelCss,
-					margin: 0,
-				}}
-			>
+			<h3 id={headingId} css={sectionTitleCss}>
 				Usage
+			</h3>
+			<p css={{ ...descriptionCss, fontSize: typography.fontSize.sm }}>
+				Choose who can call{' '}
+				<code css={mcpCodeCss}>kody.mcp[&quot;{server.name}&quot;]</code>.
+				Limiting it to packages keeps execute and other packages out.
 			</p>
-			<p css={{ ...descriptionCss, margin: 0 }}>
-				Limit this server so only listed packages can call{' '}
-				<code>kody.mcp[&quot;{server.name}&quot;]</code>. Execute and other
-				packages are denied.
-			</p>
-			<label
-				css={{
-					display: 'flex',
-					gap: spacing.xs,
-					alignItems: 'flex-start',
-					color: colors.text,
-					fontSize: typography.fontSize.sm,
-				}}
+			<div
+				role="radiogroup"
+				aria-labelledby={headingId}
+				css={{ display: 'grid', gap: spacing.xs }}
 			>
-				<input
-					type="radio"
-					name={`mcp-usage-mode-${server.id}`}
-					checked={draft.usageMode === 'any'}
-					disabled={saving}
-					onChange={() =>
-						onDraftChange({
-							usageMode: 'any',
-							allowedPackageIds: [],
-						})
-					}
-				/>
-				<span>Any context (execute and every package)</span>
-			</label>
-			<label
-				css={{
-					display: 'flex',
-					gap: spacing.xs,
-					alignItems: 'flex-start',
-					color: colors.text,
-					fontSize: typography.fontSize.sm,
-				}}
-			>
-				<input
-					type="radio"
-					name={`mcp-usage-mode-${server.id}`}
-					checked={draft.usageMode === 'packages'}
-					disabled={saving}
-					onChange={() =>
-						onDraftChange({
-							usageMode: 'packages',
-							allowedPackageIds: draft.allowedPackageIds,
-						})
-					}
-				/>
-				<span>Specific packages only</span>
-			</label>
+				<label css={choiceCss}>
+					<Radio
+						name={`mcp-usage-mode-${server.id}`}
+						checked={draft.usageMode === 'any'}
+						disabled={saving}
+						onChange={() =>
+							onDraftChange({
+								usageMode: 'any',
+								allowedPackageIds: [],
+							})
+						}
+					/>
+					<span>Any context (execute and every package)</span>
+				</label>
+				<label css={choiceCss}>
+					<Radio
+						name={`mcp-usage-mode-${server.id}`}
+						checked={draft.usageMode === 'packages'}
+						disabled={saving}
+						onChange={() =>
+							onDraftChange({
+								usageMode: 'packages',
+								allowedPackageIds: draft.allowedPackageIds,
+							})
+						}
+					/>
+					<span>Specific packages only</span>
+				</label>
+			</div>
 			{draft.usageMode === 'packages' ? (
-				savedPackages.length === 0 ? (
-					<p css={{ ...descriptionCss, margin: 0 }}>
+				packages.isError ? (
+					<p role="alert" css={descriptionCss}>
+						Couldn’t load packages.{' '}
+						<Button type="button" onClick={() => void packages.refetch()}>
+							Retry
+						</Button>
+					</p>
+				) : packages.isPending ? (
+					<p role="status" css={descriptionCss}>
+						Loading packages…
+					</p>
+				) : savedPackages.length === 0 ? (
+					<p css={{ ...descriptionCss, fontSize: typography.fontSize.sm }}>
 						Save a package first, then approve it here. Execute cannot use this
 						server while it is limited to specific packages.
 					</p>
 				) : (
-					<div css={{ display: 'grid', gap: spacing.xs }}>
+					<div
+						css={{
+							display: 'grid',
+							gap: spacing.xs,
+							paddingLeft: spacing.lg,
+						}}
+					>
 						{savedPackages.map((savedPackage) => {
 							const checked = draft.allowedPackageIds.includes(savedPackage.id)
 							return (
 								<label
 									key={savedPackage.id}
-									css={{
-										display: 'flex',
-										gap: spacing.xs,
-										alignItems: 'center',
-										fontSize: typography.fontSize.sm,
-									}}
+									css={{ ...choiceCss, alignItems: 'center' }}
 								>
-									<input
-										type="checkbox"
+									<Checkbox
 										checked={checked}
 										disabled={saving}
 										onChange={() =>
@@ -149,31 +174,78 @@ function McpServerUsageForm(props: {
 					</div>
 				)
 			) : null}
-			<button
-				type="button"
-				data-testid="save-mcp-server-usage"
-				disabled={saving}
-				onClick={onSave}
-				css={getPillButtonCss({ size: 'sm' })}
-			>
-				{saving ? 'Saving…' : 'Save usage'}
-			</button>
+			<div>
+				<Button
+					type="button"
+					data-testid="save-mcp-server-usage"
+					disabled={saving}
+					onClick={onSave}
+					variant="primary"
+					mobileFullWidth
+				>
+					{saving ? 'Saving…' : 'Save usage'}
+				</Button>
+			</div>
+		</section>
+	)
+}
+
+type McpServerPackageApproval = {
+	packageId: string
+	packageName: string
+	alreadyGranted: boolean
+}
+
+function McpServerPackageApprovalCard(props: {
+	server: McpServerListItem
+	approval: McpServerPackageApproval
+	saving: boolean
+	onApprove: () => void
+}) {
+	const { server, approval, saving, onApprove } = props
+	return (
+		<section
+			data-testid="mcp-server-approval-card"
+			css={{ ...getAccentCalloutCss(), gap: spacing.sm }}
+		>
+			<p css={{ ...sectionTitleCss, margin: 0 }}>Approve MCP server access</p>
+			<p css={{ margin: 0, color: colors.text, overflowWrap: 'anywhere' }}>
+				{approval.alreadyGranted ? 'Package ' : 'Allow package '}
+				<strong css={{ color: colors.text }}>{approval.packageName}</strong>
+				{approval.alreadyGranted ? ' can already call ' : ' to call '}
+				<code css={mcpCodeCss}>kody.mcp[&quot;{server.name}&quot;]</code>.
+			</p>
+			{approval.alreadyGranted ? null : (
+				<div>
+					<Button
+						type="button"
+						data-testid="approve-mcp-server-package"
+						disabled={saving}
+						onClick={onApprove}
+						variant="primary"
+						mobileFullWidth
+					>
+						{saving ? 'Approving…' : 'Approve'}
+					</Button>
+				</div>
+			)}
 		</section>
 	)
 }
 
 export type McpServerDetailProps = {
+	statusPending?: boolean
 	server: McpServerListItem
-	savedPackages: ReadonlyArray<{ id: string; kodyId: string }>
+	packageApproval: McpServerPackageApproval | null
+	onPackageApprove: () => void
 	usageDraft: McpServerUsageDraft
 	usageSaving: boolean
 	isMutating: boolean
+	/** The server's read-only view, where Close and Escape return. */
+	closeHref: string
 	deleteArmed: boolean
 	onDeleteArm: () => void
 	onDeleteReset: () => void
-	primaryButtonCss: ReturnType<typeof getPillButtonCss>
-	secondaryButtonCss: ReturnType<typeof getGhostButtonCss>
-	dangerButtonCss: ReturnType<typeof getDangerPillCss>
 	onUsageDraftChange: (draft: McpServerUsageDraft) => void
 	onUsageSave: () => void
 	onReconnect: () => void
@@ -184,19 +256,73 @@ export type McpServerDetailProps = {
 	onOAuthClientRemove: () => void
 }
 
+function McpServerDiscoveredTools({ tools }: { tools: Array<string> }) {
+	const [expanded, setExpanded] = useState(false)
+	const id = useId()
+	const headingId = `${id}-heading`
+	const listId = `${id}-tools`
+	return (
+		<section aria-labelledby={headingId} css={mcpDetailSectionCss}>
+			<h3 id={headingId} css={sectionTitleCss}>
+				<Button
+					type="button"
+					variant="ghost"
+					aria-expanded={expanded}
+					aria-controls={listId}
+					onClick={() => setExpanded((value) => !value)}
+				>
+					Discovered tools ({tools.length})
+					{renderIcon(expanded ? 'chevron-up' : 'chevron-down')}
+				</Button>
+			</h3>
+			<div id={listId} hidden={!expanded}>
+				{expanded ? (
+					<ul
+						css={{
+							margin: 0,
+							padding: 0,
+							listStyle: 'none',
+							display: 'flex',
+							flexWrap: 'wrap',
+							gap: spacing.xs,
+							minWidth: 0,
+						}}
+					>
+						{tools.map((tool) => (
+							<li key={tool} css={{ minWidth: 0, maxWidth: '100%' }}>
+								<code
+									css={{
+										...mcpCodeCss,
+										display: 'block',
+										padding: `${spacing.xs} ${spacing.sm}`,
+										borderRadius: radius.sm,
+										border: `1px solid ${colors.borderSubtle}`,
+										backgroundColor: colors.background,
+									}}
+								>
+									{tool}
+								</code>
+							</li>
+						))}
+					</ul>
+				) : null}
+			</div>
+		</section>
+	)
+}
+
 export function renderMcpServerDetail(props: McpServerDetailProps) {
 	const {
 		server,
-		savedPackages,
+		packageApproval,
+		onPackageApprove,
 		usageDraft,
 		usageSaving,
 		isMutating,
+		closeHref,
 		deleteArmed,
 		onDeleteArm,
 		onDeleteReset,
-		primaryButtonCss,
-		secondaryButtonCss,
-		dangerButtonCss,
 		onUsageDraftChange,
 		onUsageSave,
 		onReconnect,
@@ -206,13 +332,15 @@ export function renderMcpServerDetail(props: McpServerDetailProps) {
 		onOAuthClientSave,
 		onOAuthClientRemove,
 	} = props
+	const host = hostFromUrl(server.url)
 	return (
-		<section css={recordBodyCss}>
-			<div
+		<section aria-label={`${server.name} details`} css={recordBodyCss}>
+			<header
 				css={{
 					display: 'flex',
-					alignItems: 'flex-start',
+					alignItems: 'center',
 					gap: spacing.md,
+					minWidth: 0,
 				}}
 			>
 				<ProviderMark
@@ -220,112 +348,134 @@ export function renderMcpServerDetail(props: McpServerDetailProps) {
 					label={server.name}
 					autoLogoPath={server.autoLogoPath}
 					catalogLogoPath={server.catalogLogoPath}
-					host={hostFromUrl(server.url)}
+					host={host}
 				/>
-				<div css={{ display: 'grid', gap: spacing.xs }}>
-					<h2 css={cardTitleCss}>{server.name}</h2>
-					<p css={descriptionCss}>
-						Saved MCP server connection. Kody keeps OAuth tokens and connection
-						state isolated to your account.
+				<div css={{ display: 'grid', gap: spacing.xs, minWidth: 0 }}>
+					<h2 css={{ ...cardTitleCss, overflowWrap: 'anywhere' }}>
+						{server.name}
+					</h2>
+					<p css={{ ...descriptionCss, overflowWrap: 'anywhere' }}>
+						{host ?? 'MCP server'}
 					</p>
 				</div>
-			</div>
+			</header>
 
 			<MetadataGrid
 				items={[
 					{
 						label: 'Status',
 						value: (
-							<div
-								css={{
-									display: 'grid',
-									gap: spacing.xs,
-									color: stateColor(server),
-								}}
+							<span
+								data-testid="mcp-server-status"
+								css={{ color: stateColor(server), fontWeight: 600 }}
 							>
-								<span>{stateLabel(server)}</span>
-								{server.error ? (
-									<AccountManagementMessage tone="error">
-										{server.error}
-									</AccountManagementMessage>
-								) : null}
-							</div>
+								{props.statusPending && server.enabled
+									? 'Checking…'
+									: stateLabel(server)}
+							</span>
 						),
 					},
 					{
 						label: 'Tools',
-						value: server.connected ? `${server.toolCount} discovered` : '—',
-					},
-					{
-						label: 'Added',
-						value: <TimestampValue value={server.createdAt} />,
-					},
-					{
-						label: 'Updated',
-						value: <TimestampValue value={server.updatedAt} />,
+						value:
+							props.statusPending && server.enabled
+								? 'Checking…'
+								: server.connected
+									? `${server.toolCount} discovered`
+									: 'Available once connected',
 					},
 				]}
 			/>
+
+			{server.error ? (
+				<div
+					css={{
+						...getAccentCalloutCss({ accentColor: colors.error }),
+						backgroundColor: `color-mix(in srgb, ${colors.error} 6%, transparent)`,
+					}}
+				>
+					<AccountManagementMessage tone="error">
+						<span css={{ overflowWrap: 'anywhere' }}>{server.error}</span>
+					</AccountManagementMessage>
+				</div>
+			) : null}
+
+			{server.state === 'authenticating' && !server.authUrl ? (
+				<div css={getAccentCalloutCss()}>
+					<AccountManagementMessage tone="info">
+						Authorization needed. Click Reconnect to create a new authorization
+						link. You may need to approve access once more.
+					</AccountManagementMessage>
+				</div>
+			) : null}
+
+			{server.authUrl && server.state === 'authenticating' ? (
+				<div css={{ ...getAccentCalloutCss(), gap: spacing.sm }}>
+					<p css={{ margin: 0, color: colors.text }}>
+						Authorization needed. Approve access before this server&apos;s tools
+						become available.
+					</p>
+					<div>
+						<Button
+							href={server.authUrl}
+							rel="noopener noreferrer"
+							variant="primary"
+							mobileFullWidth
+							css={{ textDecoration: 'none' }}
+						>
+							Authorize {server.name}
+						</Button>
+					</div>
+				</div>
+			) : null}
+
+			{packageApproval ? (
+				<McpServerPackageApprovalCard
+					server={server}
+					approval={packageApproval}
+					saving={usageSaving}
+					onApprove={onPackageApprove}
+				/>
+			) : null}
 
 			<div css={fieldCss}>
 				<span css={fieldLabelCss}>Server URL</span>
 				<code
 					css={{
-						padding: spacing.sm,
+						...mcpCodeCss,
+						padding: `${spacing.xs} ${spacing.sm}`,
 						borderRadius: radius.md,
-						border: `1px solid ${colors.border}`,
+						border: `1px solid ${colors.borderSubtle}`,
 						backgroundColor: colors.background,
-						color: colors.text,
-						fontFamily: 'monospace',
-						fontSize: typography.fontSize.sm,
-						overflowWrap: 'anywhere',
 					}}
 				>
 					{server.url}
 				</code>
-			</div>
-
-			{server.state === 'authenticating' && !server.authUrl ? (
-				<AccountManagementMessage tone="info">
-					Authorization needed. Click Reconnect to create a new authorization
-					link. You may need to approve access once more.
-				</AccountManagementMessage>
-			) : null}
-
-			{server.authUrl && server.state === 'authenticating' ? (
-				<div
+				<p
 					css={{
-						display: 'grid',
-						gap: spacing.sm,
-						padding: spacing.md,
-						borderRadius: radius.md,
-						border: `1px solid ${colors.primary}`,
-						backgroundColor: colors.primarySoftest,
+						...descriptionCss,
+						display: 'flex',
+						flexWrap: 'wrap',
+						columnGap: spacing.md,
+						rowGap: spacing.xs,
+						fontSize: typography.fontSize.sm,
 					}}
 				>
-					<span css={{ color: colors.text }}>
-						Authorization needed. Approve access before this server&apos;s tools
-						become available.
+					<span>
+						Added <TimestampValue value={server.createdAt} />
 					</span>
-					<div>
-						<SiteLink
-							href={server.authUrl}
-							rel="noopener noreferrer"
-							css={{
-								...primaryButtonCss,
-								display: 'inline-block',
-								textDecoration: 'none',
-							}}
-						>
-							Authorize {server.name}
-						</SiteLink>
-					</div>
-				</div>
+					<span>
+						Updated <TimestampValue value={server.updatedAt} />
+					</span>
+				</p>
+			</div>
+
+			{server.connected && server.tools.length > 0 ? (
+				<McpServerDiscoveredTools key={server.id} tools={server.tools} />
 			) : null}
 
 			<McpServerUsageForm
 				server={server}
-				savedPackages={savedPackages}
 				draft={usageDraft}
 				saving={usageSaving}
 				onDraftChange={onUsageDraftChange}
@@ -336,76 +486,43 @@ export function renderMcpServerDetail(props: McpServerDetailProps) {
 				key={server.id}
 				server={server}
 				isMutating={isMutating}
-				primaryButtonCss={primaryButtonCss}
-				secondaryButtonCss={secondaryButtonCss}
-				dangerButtonCss={dangerButtonCss}
 				onSave={onOAuthClientSave}
 				onRemove={onOAuthClientRemove}
 			/>
 
-			{server.connected && server.tools.length > 0 ? (
-				<div css={fieldCss}>
-					<span css={fieldLabelCss}>Discovered tools</span>
-					<ul
-						css={{
-							margin: 0,
-							paddingLeft: spacing.lg,
-							color: colors.text,
-							display: 'grid',
-							gap: spacing.xs,
-						}}
-					>
-						{server.tools.map((tool) => (
-							<li key={tool}>
-								<code
-									css={{
-										fontFamily: 'monospace',
-										fontSize: typography.fontSize.sm,
-									}}
-								>
-									{tool}
-								</code>
-							</li>
-						))}
-					</ul>
-				</div>
-			) : null}
-
-			<div
-				css={{
-					display: 'flex',
-					gap: spacing.sm,
-					flexWrap: 'wrap',
-				}}
-			>
-				<button
+			<div css={{ ...mcpDetailSectionCss, ...accountActionsCss }}>
+				<Button
 					type="button"
 					disabled={isMutating}
 					onClick={onReconnect}
-					css={primaryButtonCss}
+					variant="primary"
+					mobileFullWidth
 				>
 					Reconnect
-				</button>
-				<button
+				</Button>
+				<Button
 					type="button"
 					disabled={isMutating}
 					onClick={onRefresh}
-					css={secondaryButtonCss}
+					variant="secondary"
+					mobileFullWidth
 				>
 					Refresh tools
-				</button>
-				<button
+				</Button>
+				<Button
 					type="button"
 					disabled={isMutating}
 					onClick={onToggleEnabled}
-					css={secondaryButtonCss}
+					variant="secondary"
+					mobileFullWidth
 				>
 					{server.enabled ? 'Disable' : 'Enable'}
-				</button>
-				<button
+				</Button>
+				<Button
 					type="button"
 					disabled={isMutating}
-					css={dangerButtonCss}
+					variant="danger"
+					mobileFullWidth
 					onBlur={onDeleteReset}
 					onClick={() => {
 						if (deleteArmed) onDelete()
@@ -413,7 +530,8 @@ export function renderMcpServerDetail(props: McpServerDetailProps) {
 					}}
 				>
 					{deleteArmed ? 'Confirm remove' : 'Remove'}
-				</button>
+				</Button>
+				<RecordCloseAction href={closeHref} />
 			</div>
 		</section>
 	)

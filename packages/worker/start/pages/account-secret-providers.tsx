@@ -1,23 +1,24 @@
 /** @jsxImportSource @emotion/react */
+import { SelectCombobox } from '../components/select-combobox.tsx'
+import { createPageQuery } from '../page-query.ts'
+import { loadSecretProviderBindingOptions } from '#start/server/account-collections'
+import { Field } from '../components/field.tsx'
+import { Button } from '../components/button.tsx'
 import {
 	bindSecretProvider,
 	unbindSecretProvider,
 	grantSecretProvider,
 	revokeSecretProvider,
+	saveVaultItemCredential,
 } from '#start/server/account-mutations'
 import type { AccountSecretProvidersLoaderData } from '#universal/loader-data.ts'
 import { relocateAccountHref } from '#universal/org-pages.ts'
 import {
-	fieldCss,
-	fieldLabelCss,
 	getAccentCalloutCss,
-	getDangerPillCss,
-	getPrimaryButtonCss,
-	getSecondaryButtonCss,
 	pageDescriptionCss,
 } from '#universal/styles/style-primitives.ts'
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRouter } from '@tanstack/react-router'
 import { useState } from 'react'
 import { secretMutationOptions } from '../secret-mutation.ts'
@@ -28,8 +29,54 @@ import {
 	AccountManagementPanel,
 	AccountManagementShell,
 	AccountPageHeader,
-	accountInputCss,
 } from './account-management-components.tsx'
+import { Input, Select } from '../components/input.tsx'
+
+const bindingOptionsQuery = createPageQuery(
+	'loadSecretProviderBindingOptions',
+	loadSecretProviderBindingOptions,
+)
+
+function ProviderBindingPicker(props: {
+	kind: 'package' | 'door-secret'
+	label: string
+	placeholder: string
+	value: string
+	onChange: (value: string) => void
+	disabled: boolean
+}) {
+	const { actorKey, orgSlug } = useMatchedPageScope()
+	const [open, setOpen] = useState(false)
+	const options = useQuery({
+		...bindingOptionsQuery(actorKey, {
+			orgSlug: orgSlug ?? '',
+			kind: props.kind,
+		}),
+		enabled: open && Boolean(orgSlug),
+	})
+	return (
+		<SelectCombobox
+			id={`provider-bind-${props.kind}`}
+			label={props.label}
+			placeholder={props.placeholder}
+
+			value={props.value}
+			onChange={props.onChange}
+			onOpenChange={setOpen}
+			disabled={props.disabled}
+			options={options.data ?? []}
+			optionsStatus={
+				options.isError
+					? 'Options could not load.'
+					: options.isFetching && !options.data
+						? 'Loading options…'
+						: options.data?.length === 0
+							? 'No options available.'
+							: undefined
+			}
+		/>
+	)
+}
 
 export function AccountSecretProvidersPage({
 	payload,
@@ -48,7 +95,6 @@ export function AccountSecretProvidersPage({
 	const [bindPackageId, setBindPackageId] = useState('')
 	const [bindDoorSecret, setBindDoorSecret] = useState('')
 	const [bindConfig, setBindConfig] = useState('')
-	const dangerButtonCss = getDangerPillCss({ size: 'sm' })
 
 	function grantKey(grant: {
 		provider: string
@@ -95,8 +141,21 @@ export function AccountSecretProvidersPage({
 			revokeSecretProvider,
 		),
 	)
+	const saveVaultItem = useMutation(
+		secretMutationOptions(
+			queryClient,
+			actorKey,
+			orgSlug,
+			mutationResources,
+			saveVaultItemCredential,
+		),
+	)
 	const status =
-		bind.isPending || unbind.isPending || grant.isPending || revoke.isPending
+		bind.isPending ||
+		unbind.isPending ||
+		grant.isPending ||
+		revoke.isPending ||
+		saveVaultItem.isPending
 			? 'saving'
 			: 'idle'
 	async function submit(run: () => Promise<unknown>, successHref: string) {
@@ -178,10 +237,10 @@ export function AccountSecretProvidersPage({
 						<p css={{ margin: 0, color: colors.error }}>{approval.error}</p>
 					) : null}
 					{approval.error ? null : approval.alreadyGranted ? (
-						<button
+						<Button
 							type="button"
 							disabled={disabled}
-							css={dangerButtonCss}
+							variant="danger"
 							onBlur={() => setRevokeArmed(null)}
 							onClick={() => {
 								if (revokeArmed !== grantKey(approval)) {
@@ -201,9 +260,9 @@ export function AccountSecretProvidersPage({
 							}}
 						>
 							{revokeArmed === grantKey(approval) ? 'Revoke now' : 'Revoke'}
-						</button>
+						</Button>
 					) : (
-						<button
+						<Button
 							type="button"
 							disabled={disabled}
 							onClick={() => {
@@ -218,10 +277,11 @@ export function AccountSecretProvidersPage({
 									relocateAccountHref('/account/secret-providers', currentHref),
 								)
 							}}
-							css={getPrimaryButtonCss()}
+							variant="primary"
+							size="md"
 						>
 							Allow
-						</button>
+						</Button>
 					)}
 				</section>
 			) : null}
@@ -250,7 +310,7 @@ export function AccountSecretProvidersPage({
 								<p css={pageDescriptionCss}>
 									Package {binding.kodyId}. Door key {binding.doorSecretName}.
 								</p>
-								<button
+								<Button
 									type="button"
 									disabled={disabled}
 									onClick={() => {
@@ -266,15 +326,80 @@ export function AccountSecretProvidersPage({
 											),
 										)
 									}}
-									css={getSecondaryButtonCss()}
+									variant="secondary"
+									size="md"
 								>
 									Unbind
-								</button>
+								</Button>
 							</li>
 						))}
 					</ul>
 				)}
 			</AccountManagementPanel>
+			{payload.bindings.length ? (
+				<AccountManagementPanel title="Create a vault-backed Key">
+					<p css={pageDescriptionCss}>
+						Choose a binding and enter the vault item ID and field. The saved
+						Key can be mapped by ID; each package also needs a grant for the
+						item field.
+					</p>
+					<form
+						css={{ display: 'grid', gap: spacing.md }}
+						onSubmit={(event) => {
+							event.preventDefault()
+							const form = event.currentTarget
+							const data = new FormData(form)
+							const get = (name: string) => String(data.get(name) ?? '').trim()
+							void submit(
+								async () => {
+									await saveVaultItem.mutateAsync({
+										orgSlug: orgSlug ?? undefined,
+										bindingId: get('binding'),
+										itemId: get('item'),
+										field: get('field'),
+										name: get('keyName'),
+										hosts: get('hosts')
+											.split(',')
+											.map((host) => host.trim())
+											.filter(Boolean),
+										provider: get('provider') || undefined,
+									})
+									form.reset()
+								},
+								relocateAccountHref('/account/credentials', currentHref),
+							)
+						}}
+					>
+						<Field label="Provider binding">
+							<Select name="binding" required>
+								{payload.bindings.map((binding) => (
+									<option key={binding.id} value={binding.id}>
+										{binding.provider}
+									</option>
+								))}
+							</Select>
+						</Field>
+						<Field label="Vault item ID">
+							<Input name="item" required />
+						</Field>
+						<Field label="Item field">
+							<Input name="field" required />
+						</Field>
+						<Field label="Key label">
+							<Input name="keyName" required />
+						</Field>
+						<Field label="Approved hosts (comma-separated)">
+							<Input name="hosts" required />
+						</Field>
+						<Field label="API provider slug (optional)">
+							<Input name="provider" />
+						</Field>
+						<Button type="submit" disabled={disabled}>
+							Create Key
+						</Button>
+					</form>
+				</AccountManagementPanel>
+			) : null}
 			<AccountManagementPanel title="Package grants">
 				{payload.grants.length === 0 ? (
 					<p css={pageDescriptionCss}>
@@ -302,10 +427,10 @@ export function AccountSecretProvidersPage({
 								<p css={pageDescriptionCss}>
 									<code>{grant.canonicalRef}</code> · package {grant.kodyId}
 								</p>
-								<button
+								<Button
 									type="button"
 									disabled={disabled}
-									css={dangerButtonCss}
+									variant="danger"
 									onBlur={() => setRevokeArmed(null)}
 									onClick={() => {
 										if (revokeArmed !== grantKey(grant)) {
@@ -328,74 +453,48 @@ export function AccountSecretProvidersPage({
 									}}
 								>
 									{revokeArmed === grantKey(grant) ? 'Revoke now' : 'Revoke'}
-								</button>
+								</Button>
 							</li>
 						))}
 					</ul>
 				)}
 			</AccountManagementPanel>
 			<AccountManagementPanel title="Bind a provider">
-				<label css={fieldCss}>
-					<span css={fieldLabelCss}>Provider id</span>
-					<input
+				<Field label="Provider id">
+					<Input
 						onInput={(event) => {
 							setBindProvider(event.currentTarget.value)
 						}}
-						css={accountInputCss}
 						value={bindProvider}
 						disabled={disabled}
 					/>
-				</label>
-				<label css={fieldCss}>
-					<span css={fieldLabelCss}>Package</span>
-					<select
-						onChange={(event) => {
-							setBindPackageId(event.currentTarget.value)
-						}}
-						css={accountInputCss}
-						value={bindPackageId}
-						disabled={disabled}
-					>
-						<option value="">Select a package</option>
-						{payload.packages.map((savedPackage) => (
-							<option key={savedPackage.id} value={savedPackage.id}>
-								{savedPackage.kodyId}
-							</option>
-						))}
-					</select>
-				</label>
-				<label css={fieldCss}>
-					<span css={fieldLabelCss}>Door-key secret</span>
-					<select
-						onChange={(event) => {
-							setBindDoorSecret(event.currentTarget.value)
-						}}
-						css={accountInputCss}
-						value={bindDoorSecret}
-						disabled={disabled}
-					>
-						<option value="">Select a user secret</option>
-						{payload.doorSecrets.map((name) => (
-							<option key={name} value={name}>
-								{name}
-							</option>
-						))}
-					</select>
-				</label>
-				<label css={fieldCss}>
-					<span css={fieldLabelCss}>
-						Optional config JSON (non-secret, for example a Connect base URL)
-					</span>
-					<input
+				</Field>
+				<ProviderBindingPicker
+					kind="package"
+					label="Package"
+					placeholder="Select a package"
+					value={bindPackageId}
+					onChange={setBindPackageId}
+					disabled={disabled}
+				/>
+				<ProviderBindingPicker
+					kind="door-secret"
+					label="Door-key secret"
+					placeholder="Select a user secret"
+					value={bindDoorSecret}
+					onChange={setBindDoorSecret}
+					disabled={disabled}
+				/>
+				<Field label="Optional config JSON (non-secret, for example a Connect base URL)">
+					<Input
 						onInput={(event) => {
 							setBindConfig(event.currentTarget.value)
 						}}
-						css={accountInputCss}
 						value={bindConfig}
 						disabled={disabled}
 					/>
-				</label>
-				<button
+				</Field>
+				<Button
 					type="button"
 					disabled={disabled}
 					onClick={() => {
@@ -428,19 +527,19 @@ export function AccountSecretProvidersPage({
 									orgSlug: orgSlug ?? undefined,
 									provider: bindProvider,
 									packageId: bindPackageId,
-									doorSecretName: bindDoorSecret,
+									doorCredentialId: bindDoorSecret,
 									config,
 								}),
 							relocateAccountHref('/account/secret-providers', currentHref),
 						)
 					}}
-					css={{
-						...getPrimaryButtonCss({ mobileFullWidth: true }),
-						justifySelf: 'start',
-					}}
+					variant="primary"
+					size="md"
+					mobileFullWidth
+					css={{ justifySelf: 'start' }}
 				>
 					Bind provider
-				</button>
+				</Button>
 			</AccountManagementPanel>
 		</AccountManagementShell>
 	)

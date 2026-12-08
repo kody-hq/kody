@@ -56,8 +56,11 @@ For the morning PR summary:
 3. Under **Repository access**, choose **Only select repositories** and pick the
    four repos.
 4. Under **Repository permissions**, set **Pull requests** and **Contents** to
-   **Read-only**. Add **Commit statuses** or **Checks** read-only if you want CI
-   results. Leave everything else at **No access**.
+   **Read-only**. That already covers the PR's overall CI verdict (the GraphQL
+   status check rollup). Fine-grained tokens have no Checks permission, so they
+   can't read individual check runs. Add **Commit statuses** and **Actions**
+   read-only if you want status and GitHub Actions job names. Leave everything
+   else at **No access**.
 5. Pick an expiration. 90 days is a sensible default for something you'll
    revisit.
 
@@ -78,22 +81,29 @@ the token. It sends a link to a Kody page, prefilled with:
 
 You paste the token into that page. It never goes through the conversation.
 
-From then on, code refers to the token by name. Kody fills the value in at the
-network boundary, only over HTTPS, and only for `api.github.com`:
+From then on, code asks for a scoped client instead of the token. Kody fills the
+value in at the network boundary, only over HTTPS, and only for
+`api.github.com`:
 
 ```ts
-const response = await fetch(
+import { credential } from 'kody:runtime'
+
+const github = await credential.named('githubAccessToken')
+const response = await github.fetch(
 	'https://api.github.com/repos/acme/web/pulls?state=open',
-	{ headers: { Authorization: 'Bearer {{secret:githubAccessToken}}' } },
 )
 ```
 
-If anything tries to send `{{secret:githubAccessToken}}` to any other host, the
-request is refused. If GitHub's response echoes the token, Kody redacts it
-before the code sees it. And there's no capability that returns the value, so
-there's nothing for an injected instruction to ask for. When the expiry passes,
-Kody treats the token as missing and stops sending it, which is a nice backstop
-if the GitHub side gets forgotten.
+If anything tries to send that credential to any other host, the request is
+refused. If GitHub's response echoes the token, Kody redacts it before the code
+sees it. And there's no capability that returns the value, so there's nothing
+for an injected instruction to ask for. When the expiry passes, Kody treats the
+token as missing and stops sending it, which is a nice backstop if the GitHub
+side gets forgotten.
+
+`credential.named` works only in ad hoc execute and in unshared packages of your
+personal org. In a package, declare the credential in
+`package.json#kody.credentials` and call `credential(key)`, as step 3 shows.
 
 ## Step 3: turn the task into a package instead of a prompt
 

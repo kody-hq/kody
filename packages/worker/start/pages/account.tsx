@@ -1,4 +1,9 @@
 /** @jsxImportSource @emotion/react */
+import { TextLink } from '../components/text-link.tsx'
+import { loadAccountOnboardingBanner } from '#start/server/account-page'
+import { createPageQuery } from '../page-query.ts'
+import { PageSection } from '../components/page-section.tsx'
+import { Button } from '../components/button.tsx'
 import { createUiFeedback, type UiFeedback } from '#client/ui-feedback.ts'
 import { listenForAvatarFileDrop } from '#client/listen-for-avatar-file-drop.ts'
 import type { AccountPagePayloads } from '#client/routes/account-page-data.ts'
@@ -10,10 +15,6 @@ import { shouldShowOnboardingChecklist } from '#universal/onboarding-checklist.t
 import { toast } from '#client/toast.ts'
 import { saveProfile, updateAvatar } from '#start/server/account-mutations'
 import type { ProfileVisibility } from '#universal/loader-data.ts'
-import {
-	getGhostButtonCss,
-	mutedLinkCss,
-} from '#universal/styles/style-primitives.ts'
 import {
 	colors,
 	radius,
@@ -27,14 +28,8 @@ import {
 	useQueryClient,
 } from '@tanstack/react-query'
 import { useRouteContext } from '@tanstack/react-router'
-import {
-	useEffect,
-	useEffectEvent,
-	useRef,
-	useState,
-	type FormEvent,
-} from 'react'
-import { SiteLink } from '../components/site-link.tsx'
+import { useEffectEvent, useRef, useState, type FormEvent } from 'react'
+import { useResourceLifetime } from '../lib/primitives.ts'
 import { useSubmitterScope } from '../use-submitter-scope.ts'
 import { usePageInvalidation } from '../page-invalidation.ts'
 import { usePendingProfile } from './account-profile-query.ts'
@@ -64,6 +59,11 @@ import {
 } from './email-verification-prompt.tsx'
 import { renderOnboardingBanner } from './onboarding-banner.tsx'
 
+const accountOnboardingBannerQuery = createPageQuery(
+	'loadAccountOnboardingBanner',
+	loadAccountOnboardingBanner,
+)
+
 export function AccountPage({
 	payloads,
 	currentHref,
@@ -76,13 +76,14 @@ export function AccountPage({
 	const queryClient = useQueryClient()
 	const { actorKey } = useRouteContext({ from: '__root__' })
 	const captureAccountSubmitter = useSubmitterScope()
-	useEffect(() => {
+	useResourceLifetime(() => {
 		setAvatarPreview(undefined)
 		setAvatarStatus('idle')
 		setEditorFile(null)
 		return () => {
 			releaseOptimisticAvatar()
 		}
+		// oxlint-disable-next-line react/exhaustive-deps -- a new actor or page clears the avatar draft
 	}, [actorKey, currentHref])
 	const invalidatePages = usePageInvalidation(mutationResources, {
 		refreshShell: true,
@@ -137,8 +138,6 @@ export function AccountPage({
 		initial.email,
 		initial.formerEmails ?? [],
 	)
-	const needsOnboarding = payloads.onboarding?.needsOnboarding === true
-	const onboardingChecklist = payloads.onboarding?.checklist ?? null
 
 	function releaseOptimisticAvatar() {
 		if (!optimisticAvatar.current) return
@@ -154,7 +153,7 @@ export function AccountPage({
 	}
 
 	const onDroppedFile = useEffectEvent((file: File) => openAvatarEditor(file))
-	useEffect(() => {
+	useResourceLifetime(() => {
 		const controller = new AbortController()
 		listenForAvatarFileDrop({
 			signal: controller.signal,
@@ -412,11 +411,6 @@ export function AccountPage({
 								secondaryLabel: 'Verification page',
 							})
 						: null}
-					{emailVerified &&
-					(needsOnboarding ||
-						shouldShowOnboardingChecklist(onboardingChecklist))
-						? renderOnboardingBanner({ checklist: onboardingChecklist })
-						: null}
 					<AccountWorkspaceNote username={username} />
 					<AccountProfilePanel
 						{...{
@@ -458,6 +452,23 @@ export function AccountPage({
 								accountEmailClaims.updateEmailChangePassword,
 						}}
 					/>
+					{emailVerified ? (
+						<PageSection
+							query={accountOnboardingBannerQuery(actorKey, undefined)}
+							label="Get started with Kody"
+							minBlockSize={1}
+							placeholder={null}
+							loadWhenVisible
+						>
+							{(data) =>
+								data &&
+								(data.needsOnboarding ||
+									shouldShowOnboardingChecklist(data.checklist))
+									? renderOnboardingBanner({ checklist: data.checklist })
+									: null
+							}
+						</PageSection>
+					) : null}
 					<AccountConvertPersonalOrgPanel key={actorKey} username={username} />
 				</>
 			) : null}
@@ -498,22 +509,20 @@ export function AccountPage({
 						description="Download a portable JSON export of your Kody account data for backup or migration. Secret values are never included; secret entries export metadata such as names, hosts, and allowlists only."
 					>
 						<div>
-							<SiteLink
+							<Button
 								href="/account/export.json"
 								download="kody-account-export.json"
-								css={compactGhostButtonCss}
+								variant="secondary"
 							>
 								Download account export
-							</SiteLink>
+							</Button>
 						</div>
 					</AccountManagementPanel>
 					<AccountManagementPanel
 						title="Delete account"
-						description="Permanently delete this Kody account and every isolated store attached to it. This cannot be undone."
+						description="Permanently delete this Kody account. This cannot be undone."
 					>
-						<AccountDeletePanel
-							hasUsablePassword={accountConnections.hasUsablePassword}
-						/>
+						<AccountDeletePanel />
 					</AccountManagementPanel>
 				</>
 			) : null}
@@ -559,19 +568,17 @@ export function AccountPage({
 				</div>
 			) : null}
 			<p css={{ margin: 0 }}>
-				<SiteLink href="/privacy" css={mutedLinkCss}>
+				<TextLink tone="muted" href="/privacy">
 					Privacy
-				</SiteLink>
+				</TextLink>
 				{' · '}
-				<SiteLink href="/terms" css={mutedLinkCss}>
+				<TextLink tone="muted" href="/terms">
 					Terms
-				</SiteLink>
+				</TextLink>
 			</p>
 		</AccountManagementShell>
 	)
 }
-
-const compactGhostButtonCss = getGhostButtonCss({ size: 'sm' })
 
 const mutationResources = [
 	'loadAccountPage',

@@ -1,14 +1,15 @@
-import {
-	parsePackageJobSchedule,
-	type PackageJobSchedule as SharedPackageJobSchedule,
-} from '@kody-internal/shared/jobs/package-job-schedule.ts'
+import { parsePackageJobSchedule } from '@kody-internal/shared/jobs/package-job-schedule.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { mcpServerNamePattern } from '@kody-internal/shared/mcp-servers.ts'
+import { normalizePackageAppAssetsPath } from '@kody-internal/shared/package-app-assets-declaration.ts'
+import { webhookSignedPayloadValues } from '@kody-internal/shared/webhook-signed-payload.ts'
 import { z } from 'zod'
 import { automationExecutionSchema } from '#worker/execution-contexts/automation-execution-schema.ts'
 import { communityPackageCategories } from '#universal/community-categories.ts'
 import type { ForkListingRelation } from '#universal/community-listing-ahead.ts'
 import { credentialFillPlacementViewSchema } from '#universal/credential-fill-placement.ts'
+
+export type { WebhookSignedPayload } from '@kody-internal/shared/webhook-signed-payload.ts'
 
 export const kodyPackageIdPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 
@@ -31,9 +32,7 @@ export const packageJobScheduleSchema = z
 		return parsed.schedule
 	})
 
-export type PackageJobSchedule = SharedPackageJobSchedule
-
-export const packageJobDefinitionSchema = z.object({
+const packageJobDefinitionSchema = z.object({
 	entry: z.string().min(1),
 	schedule: packageJobScheduleSchema,
 	timezone: z.string().min(1).optional(),
@@ -41,15 +40,13 @@ export const packageJobDefinitionSchema = z.object({
 	execution: automationExecutionSchema.optional(),
 })
 
-export type PackageJobDefinition = z.infer<typeof packageJobDefinitionSchema>
-
 /**
  * A bare package specifier the browser bundle leaves as an `import` for the
  * page's import map to resolve (for example `lit`). Relative
  * paths, URLs, and Worker-only schemes are not externals: the first two need
  * no declaration and the last never belong in a browser graph.
  */
-export const packageAppClientExternalSchema = z
+const packageAppClientExternalSchema = z
 	.string()
 	.trim()
 	.min(1)
@@ -64,7 +61,7 @@ export const packageAppClientExternalSchema = z
 		},
 	)
 
-export const packageAppClientDefinitionSchema = z.object({
+const packageAppClientDefinitionSchema = z.object({
 	/** Browser entry (`.ts`/`.tsx`/`.js`/`.jsx`). */
 	entry: z.string().trim().min(1),
 	/**
@@ -75,10 +72,6 @@ export const packageAppClientDefinitionSchema = z.object({
 	externals: z.array(packageAppClientExternalSchema).optional(),
 })
 
-export type PackageAppClientDefinition = z.infer<
-	typeof packageAppClientDefinitionSchema
->
-
 /**
  * Slot names land inside `{{secret:NAME}}`-style placeholders, so they use the
  * placeholder name characters. `@` and `/` stay out: `@me/NAME` and
@@ -87,7 +80,7 @@ export type PackageAppClientDefinition = z.infer<
 export const packageCredentialSlotNamePattern = /^[A-Za-z][A-Za-z0-9._-]{0,63}$/
 
 /** A built-in Kody capability name, e.g. `secretList`. */
-export const packageAppCapabilityNamePattern = /^[A-Za-z][A-Za-z0-9_]{0,99}$/
+const packageAppCapabilityNamePattern = /^[A-Za-z][A-Za-z0-9_]{0,99}$/
 
 /**
  * The tool part of an MCP tool capability (`mcpServerToolName`): word
@@ -101,7 +94,7 @@ const mcpToolCapabilitySegment = '[A-Za-z0-9_]{1,137}'
  * `mcp:<server>:<tool>`, where `<server>` is the connected server's name
  * (`mcpServerNamePattern`).
  */
-export const packageMcpToolCapabilityNamePattern = new RegExp(
+const packageMcpToolCapabilityNamePattern = new RegExp(
 	`^mcp:${mcpServerNamePattern.source.replace(/^\^|\$$/g, '')}:${mcpToolCapabilitySegment}$`,
 )
 
@@ -141,7 +134,7 @@ const packageCapabilityDeclarationsSchema = z
 /** Lowercase so the consent scope `need:<key>` reads the same everywhere. */
 export const packageAppVisitorNeedKeyPattern = /^[a-z][a-z0-9-]{0,39}$/
 
-export const packageAppVisitorNeedSchema = z
+const packageAppVisitorNeedSchema = z
 	.strictObject({
 		/** Plain words for the consent screen: what the app will do. */
 		description: z.string().trim().min(1).max(200),
@@ -159,10 +152,26 @@ export const packageAppVisitorNeedSchema = z
 	)
 
 /** `kody.app.realtime.anonymous` values. */
-export const packageAppAnonymousRealtimeModes = ['receive', 'two-way'] as const
+const packageAppAnonymousRealtimeModes = ['receive', 'two-way'] as const
 
 export type PackageAppAnonymousRealtimeMode =
 	(typeof packageAppAnonymousRealtimeModes)[number]
+
+const packageAppPathSchema = z
+	.string()
+	.trim()
+	.max(512)
+	.regex(/^\/(?!\/)[^\s\\]*$/, 'Use a path inside the app, like /menubar.')
+
+const packageAppAssetsPathSchema = z.string().transform((path, ctx) => {
+	const normalized = normalizePackageAppAssetsPath(path)
+	if (normalized !== null && !/[?*[\]{}]/.test(normalized)) return normalized
+	ctx.addIssue({
+		code: 'custom',
+		message: 'Expected a relative directory path, not a glob.',
+	})
+	return z.NEVER
+})
 
 export const packageAppDefinitionSchema = z.object({
 	/**
@@ -184,7 +193,15 @@ export const packageAppDefinitionSchema = z.object({
 	 * Directory of static files served as-is under `<appBasePath>/_assets/`
 	 * (no bundling; content types inferred from the extension).
 	 */
-	assets: z.string().trim().min(1).optional(),
+	assets: z
+		.union([
+			z.string().trim().min(1),
+			z.object({
+				directory: packageAppAssetsPathSchema,
+				immutable: z.array(packageAppAssetsPathSchema).min(1),
+			}),
+		])
+		.optional(),
 	/**
 	 * Cookie names the app's page scripts must read. Kody normally adds
 	 * HttpOnly to cookies that look like sign-in or session cookies; names
@@ -230,25 +247,36 @@ export const packageAppDefinitionSchema = z.object({
 			anonymous: z.enum(packageAppAnonymousRealtimeModes).optional(),
 		})
 		.optional(),
+	/**
+	 * Kody desktop app install settings. `icon` is a path the app serves (like
+	 * `/icons/icon-512.png`) used for the launcher instead of `.kody/icon`.
+	 * `menuBar` is a page the desktop app offers as a menu-bar popover after
+	 * install, once the person grants the menu bar permission.
+	 */
+	desktop: z
+		.strictObject({
+			icon: packageAppPathSchema.optional(),
+			menuBar: z
+				.strictObject({
+					path: packageAppPathSchema,
+					tooltip: z.string().trim().min(1).max(120).optional(),
+				})
+				.optional(),
+		})
+		.optional(),
 })
-
-export type PackageAppDefinition = z.infer<typeof packageAppDefinitionSchema>
 export type PackageAppVisitorNeed = z.infer<typeof packageAppVisitorNeedSchema>
 
-export const packageSecretMountDefinitionSchema = z.object({
+const packageSecretMountDefinitionSchema = z.object({
 	name: z.string().min(1),
 	scope: z.enum(['user', 'package', 'session']).optional(),
 })
 
-export const packageSecretProviderIdPattern = /^[a-z0-9][a-z0-9._-]{0,63}$/
+const packageSecretProviderIdPattern = /^[a-z0-9][a-z0-9._-]{0,63}$/
 
-export const packageSecretProviderSchema = z.object({
+const packageSecretProviderSchema = z.object({
 	id: z.string().regex(packageSecretProviderIdPattern),
 })
-
-export type PackageSecretMountDefinition = z.infer<
-	typeof packageSecretMountDefinitionSchema
->
 
 export const packageCredentialKindValues = [
 	'secret',
@@ -275,20 +303,39 @@ export const packageCredentialSlotKindValues = [
 export type PackageCredentialSlotKind =
 	(typeof packageCredentialSlotKindValues)[number]
 
-export function isSavedCredentialKind(
-	kind: PackageCredentialSlotKind,
-): kind is PackageCredentialKind {
-	return kind !== secretProviderSlotKind
+const credentialSlotPrefixValueMessage =
+	'kody.credentials prefix takes only true: the slot then also covers names that are its key, a hyphen, then a purpose (such as "google-work" for the slot "google"). Leave it out for an exact key.'
+
+/** Slot kinds a `prefix` slot may declare: the ones a name-based use fills. */
+export const credentialSlotPrefixKindValues = [
+	'secret',
+	'oauth',
+] as const satisfies ReadonlyArray<PackageCredentialSlotKind>
+
+const credentialSlotPrefixSuffixPattern = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
+
+/**
+ * Whether a `prefix: true` slot keyed `key` covers `name`: the key, one
+ * hyphen, then a non-empty purpose, and the whole name is a valid slot name.
+ * The key itself is an exact match, which callers check first.
+ */
+export function credentialSlotPrefixCoversName(key: string, name: string) {
+	const head = `${key}-`
+	return (
+		name.startsWith(head) &&
+		packageCredentialSlotNamePattern.test(name) &&
+		credentialSlotPrefixSuffixPattern.test(name.slice(head.length))
+	)
 }
 
-export const ownerCredentialForVisitorsValueMessage =
+const ownerCredentialForVisitorsValueMessage =
 	'kody.credentials ownerCredentialForVisitors is deprecated: it is a legacy alias for supplier "publisher", and apps already use the publisher’s credentials. If you still set it, it takes only true.'
 
 /**
  * Kinds that satisfy a need with no declared `kind`: any fetch-capable
  * credential for the provider (ADR 0068 amendment 2026-10-12).
  */
-export const fetchCapableCredentialKindValues = [
+const fetchCapableCredentialKindValues = [
 	'secret',
 	'oauth',
 	'login',
@@ -304,7 +351,7 @@ export function isFetchCapableCredentialKind(
 	)
 }
 
-export const packageCredentialSlotSchema = z.strictObject({
+const packageCredentialSlotSchema = z.strictObject({
 	/**
 	 * Optional. Omit for any fetch-capable credential for the provider
 	 * (secret/Key, oauth, login). Declare only when a specific shape is needed
@@ -324,6 +371,16 @@ export const packageCredentialSlotSchema = z.strictObject({
 	package: z.string().trim().min(1).max(165).optional(),
 	/** `credentials(key)` returns the caller's picks as an array. */
 	multiple: z.boolean().optional(),
+	/**
+	 * The slot also covers names that are its key, a hyphen, then a purpose
+	 * (`google` covers `google-work`), for uses that name a credential: fetch
+	 * gateway placeholders, `createAuthenticatedFetch`, and secret mounts.
+	 * `credential(key)` still takes the exact key. See
+	 * {@link credentialSlotPrefixCoversName}.
+	 */
+	prefix: z
+		.literal(true, { error: credentialSlotPrefixValueMessage })
+		.optional(),
 	/** Shown to callers choosing a credential for this need. */
 	description: z.string().trim().min(1).max(500),
 	/**
@@ -370,6 +427,19 @@ export const packageCredentialsSchema = z
 					message: `kody.credentials.${name}.package is only valid with kind: "secret-provider".`,
 				})
 			}
+			if (
+				slot.prefix === true &&
+				slot.kind !== undefined &&
+				!(credentialSlotPrefixKindValues as ReadonlyArray<string>).includes(
+					slot.kind,
+				)
+			) {
+				ctx.addIssue({
+					code: 'custom',
+					path: [name, 'prefix'],
+					message: `kody.credentials.${name}.prefix applies only to a slot with no kind, or kind "secret" or "oauth": it covers credentials a package uses by name.`,
+				})
+			}
 			if (slot.required !== undefined && slot.supplier !== 'executor') {
 				ctx.addIssue({
 					code: 'custom',
@@ -397,6 +467,7 @@ export const secretProviderSlotPackagePattern =
 const secretProviderSlotOnlyFields = [
 	'provider',
 	'multiple',
+	'prefix',
 	'ownerCredentialForVisitors',
 	'supplier',
 	'required',
@@ -428,31 +499,28 @@ function addSecretProviderSlotIssues(
 	}
 }
 
-export const packageSubscriptionDefinitionSchema = z.object({
+const packageSubscriptionDefinitionSchema = z.object({
 	handler: z.string().min(1),
 	description: z.string().min(1).optional(),
 	filters: z.record(z.string().min(1), z.unknown()).optional(),
 	execution: automationExecutionSchema.optional(),
 })
 
-export type PackageSubscriptionDefinition = z.infer<
-	typeof packageSubscriptionDefinitionSchema
->
-
 /** RFC 9110 token characters for HTTP field names. */
 const httpFieldNamePattern = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/
 
-export const webhookSignedPayloadValues = ['body', 'timestamp.body'] as const
-export type WebhookSignedPayload = (typeof webhookSignedPayloadValues)[number]
+export const webhookSignedPayloadSchema = z.enum(webhookSignedPayloadValues)
 
-export const webhookTimestampFormatValues = [
+const webhookTimestampFormatValues = [
 	'unix-seconds',
 	'unix-millis',
 	'iso-8601',
 	'stripe-signature',
 ] as const
-export type WebhookTimestampFormat =
-	(typeof webhookTimestampFormatValues)[number]
+type WebhookTimestampFormat = (typeof webhookTimestampFormatValues)[number]
+
+export const webhookFormFieldsValues = ['received', 'dedupe'] as const
+export type WebhookFormFields = (typeof webhookFormFieldsValues)[number]
 
 export const packageWebhookHmacVerificationSchema = z.object({
 	type: z.enum(['hmac-sha256', 'hmac-sha1']),
@@ -466,7 +534,9 @@ export const packageWebhookHmacVerificationSchema = z.object({
 	secretName: z.string().min(1).optional(),
 	encoding: z.enum(['hex', 'base64']),
 	prefix: z.string().optional(),
-	signedPayload: z.enum(webhookSignedPayloadValues).optional(),
+	signedPayload: webhookSignedPayloadSchema.optional(),
+	formFields: z.enum(webhookFormFieldsValues).optional(),
+	profile: z.literal('standard-webhooks').optional(),
 })
 
 /**
@@ -474,34 +544,74 @@ export const packageWebhookHmacVerificationSchema = z.object({
  * only credential. A webhook that declares an HMAC type never falls back to
  * this; requests without a valid signature are refused.
  */
-export const packageWebhookUrlSecretVerificationSchema = z.object({
+const packageWebhookUrlSecretVerificationSchema = z.object({
 	type: z.literal('url-secret'),
 })
 
-export const packageWebhookVerificationSchema = z.discriminatedUnion('type', [
-	packageWebhookHmacVerificationSchema,
-	packageWebhookUrlSecretVerificationSchema,
-])
-
-export type PackageWebhookHmacVerification = z.infer<
-	typeof packageWebhookHmacVerificationSchema
->
-
-export type PackageWebhookVerification = z.infer<
-	typeof packageWebhookVerificationSchema
->
+function absoluteHttpsUrlSchema(
+	field: string,
+	{ allowFragment }: { allowFragment: boolean },
+) {
+	const fragmentRule = allowFragment ? '' : ' or a fragment'
+	return z
+		.string()
+		.min(1)
+		.refine(
+			(value) => {
+				if (!URL.canParse(value)) return false
+				const url = new URL(value)
+				return (
+					url.protocol === 'https:' &&
+					!url.username &&
+					!url.password &&
+					(allowFragment || !value.includes('#'))
+				)
+			},
+			{
+				message: `verification.${field} must be an absolute https URL without credentials${fragmentRule}.`,
+			},
+		)
+}
 
 /**
- * Platform-handled ownership quizzes on the minted webhook URL. Challenge
- * requests never invoke package code: the worker answers from query/body +
- * optional named secret only.
- *
- * Only `subscription-challenge` (generic knobs) is supported. Do not add
- * vendor-named type ids (see decision 0054); configure providers with
- * documented presets under this type.
+ * For senders that sign deliveries with an OIDC JWT in
+ * `Authorization: Bearer`. Ingress verifies the signature against `jwksUrl`
+ * and checks `iss`, `aud`, `exp`, `nbf`, and any pinned `sub` or `email` before the
+ * export runs. Ingress refuses a non-public `jwksUrl` host when it fetches
+ * keys. Strict so a misspelled or unsupported check fails publish
+ * instead of being silently ignored.
  */
-export const webhookChallengeTypeValues = ['subscription-challenge'] as const
-export type WebhookChallengeType = (typeof webhookChallengeTypeValues)[number]
+export const packageWebhookOidcJwtVerificationSchema = z
+	.object({
+		type: z.literal('oidc-jwt'),
+		// OIDC issuers never carry a fragment, and the JWKS URL is fetched.
+		issuer: absoluteHttpsUrlSchema('issuer', { allowFragment: false }),
+		jwksUrl: absoluteHttpsUrlSchema('jwksUrl', { allowFragment: false }),
+		audience: absoluteHttpsUrlSchema('audience', { allowFragment: true }),
+		sub: z.string().min(1).optional(),
+		email: z.string().trim().email().max(320).optional(),
+	})
+	.strict()
+
+export const oidcWebhookSenderPinMessage =
+	'Pin the claim that identifies the token sender. Prefer verification.sub: OIDC Core requires sub in every ID token. The email claim is optional in OIDC, but pinning verification.email also satisfies this check. See https://kody.codes/docs/credentials#webhook-verification.'
+
+export function hasOidcWebhookSenderPin(
+	verification: z.infer<typeof packageWebhookOidcJwtVerificationSchema>,
+) {
+	return verification.sub !== undefined || verification.email !== undefined
+}
+
+export const packageWebhookOidcJwtPublishVerificationSchema =
+	packageWebhookOidcJwtVerificationSchema.refine(hasOidcWebhookSenderPin, {
+		message: oidcWebhookSenderPinMessage,
+	})
+
+const packageWebhookVerificationSchema = z.discriminatedUnion('type', [
+	packageWebhookHmacVerificationSchema,
+	packageWebhookUrlSecretVerificationSchema,
+	packageWebhookOidcJwtVerificationSchema,
+])
 
 const webhookChallengeParamKeySchema = z
 	.string()
@@ -517,7 +627,7 @@ const webhookChallengeWhenValueSchema = z.union([
 	z.array(z.string().min(1)).min(1),
 ])
 
-export const packageWebhookSubscriptionChallengeSchema = z.object({
+const packageWebhookSubscriptionChallengeSchema = z.object({
 	type: z.literal('subscription-challenge'),
 	method: z.enum(['GET', 'POST']),
 	/** Where the challenge token arrives. */
@@ -647,15 +757,6 @@ export type PackageWebhookChallenge = z.infer<
 	typeof packageWebhookChallengeSchema
 >
 
-/** Secret name used by a challenge declaration's prove block, if any. */
-export function webhookChallengeSecretName(
-	challenge: PackageWebhookChallenge,
-): string | undefined {
-	const prove = challenge.prove
-	if (!prove || prove.kind === 'none') return undefined
-	return prove.secretName
-}
-
 const webhookTimestampFormatSchema = z.string().superRefine((value, ctx) => {
 	if (
 		!(webhookTimestampFormatValues as ReadonlyArray<string>).includes(value)
@@ -667,7 +768,7 @@ const webhookTimestampFormatSchema = z.string().superRefine((value, ctx) => {
 	}
 }) as z.ZodType<WebhookTimestampFormat>
 
-export const packageWebhookReplaySchema = z
+const packageWebhookReplaySchema = z
 	.object({
 		timestampHeader: z.string().regex(httpFieldNamePattern).optional(),
 		timestampFormat: webhookTimestampFormatSchema.optional(),
@@ -693,13 +794,10 @@ export const packageWebhookReplaySchema = z
 		}
 	})
 
-export type PackageWebhookReplay = z.infer<typeof packageWebhookReplaySchema>
-
-export const webhookInputModeValues = ['request', 'params'] as const
-export type WebhookInputMode = (typeof webhookInputModeValues)[number]
+const webhookInputModeValues = ['request', 'params'] as const
 
 export const webhookDefaultRateLimitPerMinute = 60
-export const webhookMaxRateLimitPerMinute = 600
+const webhookMaxRateLimitPerMinute = 600
 
 export const packageWebhookDefinitionSchema = z
 	.object({
@@ -720,9 +818,67 @@ export const packageWebhookDefinitionSchema = z
 		execution: automationExecutionSchema.optional(),
 	})
 	.superRefine((webhook, ctx) => {
+		const verification = webhook.verification
 		if (
-			webhook.verification?.type !== 'url-secret' &&
-			webhook.verification?.signedPayload === 'timestamp.body' &&
+			(verification?.type === 'hmac-sha256' ||
+				verification?.type === 'hmac-sha1') &&
+			verification.formFields !== undefined &&
+			verification.signedPayload !== 'url.form-sorted'
+		) {
+			ctx.addIssue({
+				code: 'custom',
+				path: ['verification', 'formFields'],
+				message:
+					'verification.formFields requires signedPayload "url.form-sorted".',
+			})
+		}
+		if (
+			webhook.inputMode === 'params' &&
+			(verification?.type === 'hmac-sha256' ||
+				verification?.type === 'hmac-sha1') &&
+			verification.signedPayload === 'url.form-sorted'
+		) {
+			ctx.addIssue({
+				code: 'custom',
+				path: ['inputMode'],
+				message:
+					'Form-signed webhooks receive the request; inputMode "params" requires a JSON body.',
+			})
+		}
+		if (
+			(verification?.type === 'hmac-sha256' ||
+				verification?.type === 'hmac-sha1') &&
+			verification.profile === 'standard-webhooks'
+		) {
+			const replay = webhook.replay
+			const headers = [
+				verification.header,
+				replay?.timestampHeader,
+				replay?.deliveryIdHeader,
+			].map((header) => header?.toLowerCase())
+			if (
+				verification.type !== 'hmac-sha256' ||
+				verification.encoding !== 'base64' ||
+				!verification.secretName ||
+				verification.prefix !== undefined ||
+				verification.signedPayload !== undefined ||
+				replay?.timestampFormat !== 'unix-seconds' ||
+				(replay.toleranceSeconds ?? 300) > 300 ||
+				headers.includes(undefined) ||
+				new Set(headers).size !== 3
+			) {
+				ctx.addIssue({
+					code: 'custom',
+					path: ['verification', 'profile'],
+					message:
+						'Standard Webhooks requires a saved HMAC-SHA256 key, base64 signatures, distinct signature, delivery ID, and Unix timestamp headers, and a replay tolerance of at most 300 seconds. The profile fixes the signature prefix and payload.',
+				})
+			}
+		}
+		if (
+			(webhook.verification?.type === 'hmac-sha256' ||
+				webhook.verification?.type === 'hmac-sha1') &&
+			webhook.verification.signedPayload === 'timestamp.body' &&
 			!webhook.replay?.timestampHeader
 		) {
 			ctx.addIssue({
@@ -733,10 +889,6 @@ export const packageWebhookDefinitionSchema = z
 			})
 		}
 	})
-
-export type PackageWebhookDefinition = z.infer<
-	typeof packageWebhookDefinitionSchema
->
 
 const packageWebhooksSchema = z
 	.array(packageWebhookDefinitionSchema)
@@ -754,7 +906,7 @@ const packageWebhooksSchema = z
 		}
 	})
 
-export const packageEmittedEventDefinitionSchema = z.object({
+const packageEmittedEventDefinitionSchema = z.object({
 	description: z.string().min(1),
 	// JSON Schema subset for dispatch-time payload validation; the supported
 	// keyword set is enforced in parseAuthoredPackageJson (manifest.ts) so
@@ -764,10 +916,6 @@ export const packageEmittedEventDefinitionSchema = z.object({
 	// events/subscribe). Absent or false keeps the topic package-internal.
 	mcp: z.boolean().optional(),
 })
-
-export type PackageEmittedEventDefinition = z.infer<
-	typeof packageEmittedEventDefinitionSchema
->
 
 const packageExportConditionSchema = z
 	.object({
@@ -786,7 +934,7 @@ const packageExportConditionSchema = z
 		},
 	)
 
-export const packageExportTargetSchema = z.union([
+const packageExportTargetSchema = z.union([
 	z.string().min(1),
 	packageExportConditionSchema,
 ])
@@ -805,14 +953,12 @@ export const kodyPackageDependencySchema = z
 
 export const kodyPackageDependencyWildcard = '*' as const
 
-export type KodyPackageDependencyWildcard = typeof kodyPackageDependencyWildcard
+type KodyPackageDependencyWildcard = typeof kodyPackageDependencyWildcard
 
 export type KodyPackageDependencies = Record<
 	string,
 	KodyPackageDependencyWildcard
 >
-
-export type KodyPackageDependency = z.infer<typeof kodyPackageDependencySchema>
 
 export function listKodyPackageDependencyNames(
 	dependencies:
@@ -918,11 +1064,138 @@ export const packagePublishDefinitionSchema = z.strictObject({
 		.optional(),
 })
 
-export type PackagePublishDefinition = z.infer<
-	typeof packagePublishDefinitionSchema
->
+const packageMachineNeedNamePattern = /^[a-z0-9][a-z0-9_-]{0,62}$/
+const maxPackageMachineNeeds = 20
+const machineNeedDescription = z.string().min(1).max(500)
 
-export const authoredPackageKodySchema = z.object({
+/**
+ * One `kody.machine` entry: machine access the package's code uses on an
+ * execution context. The key is the name the machine gives the entry. `hosts`,
+ * `ports` and `mode` say what the package expects, for the person approving;
+ * the machine's own definition is what a run gets.
+ */
+const packageMachineNeedSchema = z.discriminatedUnion('kind', [
+	z.strictObject({
+		kind: z.literal('command'),
+		description: machineNeedDescription,
+	}),
+	z.strictObject({
+		kind: z.literal('lan'),
+		description: machineNeedDescription,
+		hosts: z
+			.array(z.union([z.ipv4(), z.ipv6(), z.cidrv4(), z.cidrv6()]))
+			.min(1)
+			.max(20)
+			.optional(),
+		ports: z
+			.array(z.number().int().min(1).max(65535))
+			.min(1)
+			.max(20)
+			.optional(),
+	}),
+	z.strictObject({
+		kind: z.literal('fs'),
+		description: machineNeedDescription,
+		mode: z.enum(['ro', 'rw']),
+	}),
+])
+
+export type PackageMachineNeed = z.infer<typeof packageMachineNeedSchema>
+
+/**
+ * A machine may give a command, a local network destination and a host folder
+ * the same name, so one key can hold a list with one entry per kind.
+ */
+const packageMachineNeedListSchema = z
+	.array(packageMachineNeedSchema)
+	.min(1)
+	.max(3)
+	.refine(
+		(needs) => new Set(needs.map((need) => need.kind)).size === needs.length,
+		{ message: 'A list can hold one entry per kind.' },
+	)
+
+// Not a union: its error would hide which field of the entry is wrong.
+const packageMachineNeedEntrySchema = z.unknown().transform((value, ctx) => {
+	const parsed = Array.isArray(value)
+		? packageMachineNeedListSchema.safeParse(value)
+		: packageMachineNeedSchema.safeParse(value)
+	if (parsed.success) return parsed.data
+	for (const issue of parsed.error.issues) {
+		ctx.addIssue({ code: 'custom', message: issue.message, path: issue.path })
+	}
+	return z.NEVER
+})
+
+/** The needs a `kody.machine` map declares under `name`. */
+export function packageMachineNeedsFor(
+	needs:
+		| Record<string, PackageMachineNeed | Array<PackageMachineNeed>>
+		| undefined,
+	name: string,
+): Array<PackageMachineNeed> {
+	const entry = needs && Object.hasOwn(needs, name) ? needs[name] : undefined
+	return entry === undefined ? [] : Array.isArray(entry) ? entry : [entry]
+}
+
+export const packageMachineNeedsSchema = z
+	.record(z.string(), packageMachineNeedEntrySchema)
+	.superRefine((needs, ctx) => {
+		const names = Object.keys(needs)
+		const count = names.reduce(
+			(total, name) => total + packageMachineNeedsFor(needs, name).length,
+			0,
+		)
+		if (count > maxPackageMachineNeeds) {
+			ctx.addIssue({
+				code: 'custom',
+				message: `kody.machine can declare at most ${maxPackageMachineNeeds} entries.`,
+			})
+		}
+		for (const name of names) {
+			if (!packageMachineNeedNamePattern.test(name)) {
+				ctx.addIssue({
+					code: 'custom',
+					path: [name],
+					message: `kody.machine key ${JSON.stringify(name)} must be the entry's name on the machine: lowercase letters, digits, "-" or "_" (at most 63 characters), e.g. "kdocker".`,
+				})
+			}
+		}
+	})
+
+/**
+ * A `.wasm` file fetched once at publish from a pinned https URL instead of
+ * living in the repo. The key is the workspace path code imports.
+ */
+const packageWasmExternalSchema = z
+	.object({
+		url: z
+			.string()
+			.refine((value) => value.startsWith('https://'), {
+				message: 'kody.wasm url must use https.',
+			})
+			.optional(),
+		sha256: z
+			.string()
+			.regex(/^[0-9a-f]{64}$/, {
+				message: 'kody.wasm sha256 must be 64 lowercase hex characters.',
+			})
+			.optional(),
+		target: z.enum(['server', 'client', 'both']).default('server'),
+		/** Where the binary comes from: a repo and commit, or a URL. */
+		source: z.string().trim().min(1).max(500).optional(),
+		/** One-line recipe that rebuilds the binary from `source`. */
+		build: z.string().trim().min(1).max(500).optional(),
+	})
+	.refine(
+		(entry) => (entry.url === undefined) === (entry.sha256 === undefined),
+		{
+			message:
+				'kody.wasm url and sha256 go together; omit both to declare only source and build for a .wasm file in the package.',
+		},
+	)
+
+const authoredPackageKodySchema = z.object({
 	id: z.string().regex(kodyPackageIdPattern).optional(),
 	// No max here: this schema is shared by load/parse. Enforce
 	// KODY_DESCRIPTION_MAX_LENGTH only at write/publish boundaries via
@@ -939,6 +1212,8 @@ export const authoredPackageKodySchema = z.object({
 	 */
 	capabilities: packageCapabilityDeclarationsSchema.optional(),
 	credentials: packageCredentialsSchema.optional(),
+	/** Machine access the package's code uses on an execution context. */
+	machine: packageMachineNeedsSchema.optional(),
 	secretMounts: z
 		.record(z.string().min(1), packageSecretMountDefinitionSchema)
 		.optional(),
@@ -953,9 +1228,17 @@ export const authoredPackageKodySchema = z.object({
 	jobs: z.record(z.string().min(1), packageJobDefinitionSchema).optional(),
 	webhooks: packageWebhooksSchema.optional(),
 	publish: packagePublishDefinitionSchema.optional(),
+	wasm: z
+		.record(
+			z.string().regex(/\.wasm$/, {
+				message: 'kody.wasm keys are workspace paths ending in .wasm.',
+			}),
+			packageWasmExternalSchema,
+		)
+		.optional(),
 })
 
-export type AuthoredPackageKody = Omit<
+type AuthoredPackageKody = Omit<
 	z.infer<typeof authoredPackageKodySchema>,
 	'id'
 > & {
@@ -1001,6 +1284,7 @@ export type SavedPackageRow = {
 	is_private: 0 | 1
 	/** Anonymous public app serving. Independent of forkable (`is_private`). */
 	is_internet_visible: 0 | 1
+	redirect_page_to_app?: 0 | 1
 	locked_at: string | null
 	created_at: string
 	updated_at: string
@@ -1024,7 +1308,13 @@ export type SavedPackageRecord = {
 	 * capability approval. Independent of `isPrivate` (forkable/public source).
 	 */
 	isInternetVisible: boolean
+	/**
+	 * Owner opt-in: browser visitors to the package page are sent to the
+	 * hosted app. Only takes effect while the package has an app.
+	 */
+	redirectPageToApp?: boolean
 	lockedAt: string | null
+	codemodsOptedOutAt?: string | null
 	createdAt: string
 	updatedAt: string
 }

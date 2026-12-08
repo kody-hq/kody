@@ -1,6 +1,7 @@
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { embedTextsForVectorize } from './embedding.ts'
+import { upsertVectors } from './vector-index-resolver.ts'
 import {
 	hasVectorEmbedFingerprintDb,
 	tryReadVectorEmbedFingerprints,
@@ -9,7 +10,7 @@ import {
 	vectorEmbedFingerprintKey,
 } from './embed-fingerprints.ts'
 
-export type VectorReindexFailurePhase = 'load' | 'embed' | 'upsert'
+type VectorReindexFailurePhase = 'load' | 'embed' | 'upsert'
 
 export type VectorReindexFailure = {
 	id: string
@@ -80,7 +81,6 @@ export function mergeVectorReindexResults(
 
 export async function reindexVectorCandidates(input: {
 	env: Env
-	index: VectorizeIndex
 	kind: string
 	candidates: ReadonlyArray<VectorReindexCandidate>
 	force?: boolean
@@ -115,7 +115,7 @@ export async function reindexVectorCandidates(input: {
 		)
 	}
 
-	async function splitOrRecord(
+	async function recordBatchError(
 		batch: ReadonlyArray<VectorReindexCandidate>,
 		phase: VectorReindexFailurePhase,
 		error: unknown,
@@ -177,12 +177,13 @@ export async function reindexVectorCandidates(input: {
 				pending.map((candidate) => candidate.text),
 			)
 		} catch (error) {
-			await splitOrRecord(pending, 'embed', error)
+			await recordBatchError(pending, 'embed', error)
 			return
 		}
 
 		try {
-			await input.index.upsert(
+			await upsertVectors(
+				input.env,
 				pending.map((candidate, index_) => ({
 					id: candidate.id,
 					values: embeddings[index_]!,
@@ -212,7 +213,7 @@ export async function reindexVectorCandidates(input: {
 				})
 			}
 		} catch (error) {
-			await splitOrRecord(pending, 'upsert', error)
+			await recordBatchError(pending, 'upsert', error)
 		}
 	}
 

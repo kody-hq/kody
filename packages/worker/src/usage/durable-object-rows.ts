@@ -1,8 +1,8 @@
 import { queueDurableObjectRowsRead } from './durable-object-usage.ts'
 import type { UsageEnv } from './record-usage.ts'
 
-export const durableObjectRowsReadEventType = 'durable_object_rows_read'
-export const durableObjectPlatformRowsReadEventType =
+const durableObjectRowsReadEventType = 'durable_object_rows_read'
+const durableObjectPlatformRowsReadEventType =
 	'durable_object_platform_rows_read'
 
 /**
@@ -21,6 +21,8 @@ export function recordDurableObjectRowsRead(input: {
 	packageId?: string | null
 	/** Present for package-app visitor reads; empty string means anonymous. */
 	packageAppVisitorUserId?: string
+	/** The agent profile behind the visit, when one acted for the visitor. */
+	packageAppVisitorProfileId?: string
 	/** The app's owning org when `userId` is a visiting org (ADR 0095). */
 	packageAppOwnerOrgId?: string
 }): void {

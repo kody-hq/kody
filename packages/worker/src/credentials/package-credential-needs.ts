@@ -14,11 +14,12 @@ import {
 } from './credential-candidates.ts'
 import {
 	loadCredentialMappings,
-	resolveStoredMapping,
 	type CredentialMappingRow,
 } from './credential-mappings.ts'
-import { mappedCredentialFitsNeed } from './credential-need-fit.ts'
+import { resolveDeclaredCredentialNeed } from './resolve-declared-credential-need.ts'
 import { loadPublishedCredentialNeeds } from './credential-needs-closure.ts'
+import { findNeedNearMisses } from './need-near-misses.ts'
+import type { EntitySourceRow } from '#worker/repo/types.ts'
 import {
 	savedCredentialNeeds,
 	type SavedCredentialNeed,
@@ -51,13 +52,11 @@ function resolveNeedForCaller(
 	const layer = (target: 'mine' | 'org') =>
 		rows.find((row) => row.needKey === need.key && row.target.target === target)
 			?.credentialIds ?? null
-	const stored = resolveStoredMapping({
-		trigger: null,
+	const resolution = resolveDeclaredCredentialNeed(need, usable, {
 		mine: layer('mine'),
 		org: layer('org'),
-		usable,
-		accepts: (credential) => mappedCredentialFitsNeed(credential, need),
 	})
+	const stored = resolution.mapping
 	if (stored?.status === 'ready') {
 		const [first] = stored.credentials
 		return {
@@ -68,22 +67,16 @@ function resolveNeedForCaller(
 			source: stored.source === 'mine' ? 'mine' : 'org',
 		}
 	}
-	if (stored?.status === 'none') {
+	if (stored) {
 		return {
 			status: 'unbound',
 			autoPick: null,
 			source: stored.source === 'mine' ? 'mine' : 'org',
 		}
 	}
-	const resolution = resolveNeedCandidates(
-		need,
-		need.supplier === 'publisher'
-			? usable.filter((credential) => credential.scope === 'org')
-			: usable,
-	)
 	return {
-		status: resolution.status,
-		autoPick: resolution.autoPick?.name ?? null,
+		status: resolution.auto.status,
+		autoPick: resolution.auto.autoPick?.name ?? null,
 		source: 'auto',
 	}
 }
@@ -97,6 +90,12 @@ export async function describePackageCredentialNeeds(input: {
 	packageId: string
 	/** The caller's already-read flag result, so the needs agree with it. */
 	supplierSemanticsEnabled?: boolean
+	/**
+	 * The source row to read the needs at, for a caller that describes a
+	 * commit other than the latest publish (the serving commit while a publish
+	 * is held for approval). Omit to read the latest publish.
+	 */
+	source?: EntitySourceRow
 }) {
 	try {
 		const needs = savedCredentialNeeds(
@@ -104,6 +103,7 @@ export async function describePackageCredentialNeeds(input: {
 				env: input.env,
 				userId: input.ownerUserId,
 				sourceId: input.sourceId,
+				...(input.source ? { source: input.source } : {}),
 				request: input.request,
 				supplierSemanticsEnabled: input.supplierSemanticsEnabled,
 			}),
@@ -125,9 +125,10 @@ export async function describePackageCredentialNeeds(input: {
 		])
 		return needs.map((need) => {
 			const resolution = resolveNeedCandidates(need, usable)
+			const forCaller = resolveNeedForCaller(need, usable, rows)
 			return {
 				...need,
-				...resolveNeedForCaller(need, usable, rows),
+				...forCaller,
 				// Provider matches only. Same-kind credentials with no provider
 				// are counted, not listed, so a GitHub need does not list every
 				// unlabeled Key.
@@ -146,6 +147,24 @@ export async function describePackageCredentialNeeds(input: {
 							: {}),
 						hosts: option.hosts,
 					})),
+				// A default mapped to none on purpose wins over any fix here.
+				nearMisses:
+					forCaller.status === 'unbound' && forCaller.source === 'auto'
+						? findNeedNearMisses(
+								need,
+								need.supplier === 'publisher'
+									? usable.filter((credential) => credential.scope === 'org')
+									: usable,
+							).map(({ credential, reason, hint }) => ({
+								id: credential.id,
+								name: credential.name,
+								scope: credential.scope,
+								kind: credential.kind,
+								provider: credential.provider,
+								reason,
+								hint,
+							}))
+						: [],
 			}
 		})
 	} catch (error) {

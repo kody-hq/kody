@@ -129,7 +129,7 @@ function table(
 	let columnCount = 1
 	const rows = block.rows.map((row, index) => {
 		let column = 0
-		const cells: string[] = []
+		const cells: Array<string> = []
 		const continuation = () => {
 			const active = merged.get(column)
 			if (!active || active.until <= index) return false
@@ -189,7 +189,7 @@ function relationship(
 	return `<Relationship Id="${id}" Type="${office}/${type}" Target="${escapeXml(target)}"${external ? ' TargetMode="External"' : ''}/>`
 }
 
-function relationships(items: string[]) {
+function relationships(items: Array<string>) {
 	return `${xml}<Relationships xmlns="${packageRelationships}">${items.join('')}</Relationships>`
 }
 
@@ -247,6 +247,7 @@ export async function exportPageWord(
 				block.kind !== 'heading' &&
 				(block.kind === 'file' ||
 					block.kind === 'toc' ||
+					block.kind === 'contents' ||
 					!targets.has(block.id))
 			)
 				return []
@@ -291,7 +292,7 @@ export async function exportPageWord(
 		.map((block, index) => {
 			if (block.kind === 'table')
 				return table(block, link, (runs) => bookmark(block.id, runs))
-			if (block.kind === 'toc') {
+			if (block.kind === 'toc' || block.kind === 'contents') {
 				return headings
 					.map(({ id, text }) =>
 						paragraph(
@@ -327,7 +328,7 @@ export async function exportPageWord(
 			)
 			if (block.kind === 'heading')
 				return paragraph(runs, '<w:pStyle w:val="Heading1"/>')
-			if (block.kind === 'ordered') {
+			if (block.kind === 'ordered' || block.kind === 'numbered') {
 				if (!orderedId || !isPageListKind(page.blocks[index - 1]?.kind)) {
 					orderedId = numbering.length + 1
 					numbering.push(
@@ -335,7 +336,11 @@ export async function exportPageWord(
 					)
 				}
 			}
-			if (block.kind === 'bullet' || block.kind === 'ordered') {
+			if (
+				block.kind === 'bullet' ||
+				block.kind === 'ordered' ||
+				block.kind === 'numbered'
+			) {
 				const id = block.kind === 'bullet' ? 1 : orderedId
 				return paragraph(
 					runs,

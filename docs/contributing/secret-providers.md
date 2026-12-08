@@ -7,24 +7,24 @@ provider-agnostic.
 
 ## Grammar
 
-`{{secret/<provider>:<ref>}}` splits on the **first** `:` after `secret/`. The
-`ref` is opaque to core. Angle-bracket markers such as `<provider>`,
-`<item-id>`, or `<field>`, and the grammar metavariable form
-`{{secret/provider:ref}}`, make a token inert documentation (never filled,
-including in ordinary message bodies). The publish stamp also ignores vault
-tokens that appear only in display/help text (for example `status()` example
-fields), even with a concrete provider id and ref. A token in a fetch/request or
-credential-mapped site stamps only when the package declares a described
-`kind: "secret-provider"` slot whose `package` (looked up in the publishing org)
-declares the token's literal provider id as `kody.secretProvider.id`; that slot
-key is sealed into the stamp. At run time a provider use is declared only when
-the org's binding for the id names the declared package (an older slot keyed by
-the provider id still counts).
+A legacy provider placeholder wraps `secret/<provider>:<ref>` in the placeholder
+delimiters and splits on the **first** `:` after `secret/`. The `ref` is opaque
+to core. Angle-bracket markers such as `<provider>`, `<item-id>`, or `<field>`,
+and the grammar metavariable form (provider `provider`, ref `ref`), make a token
+inert documentation (never filled, including in ordinary message bodies). The
+publish stamp also ignores vault tokens that appear only in display/help text
+(for example `status()` example fields), even with a concrete provider id and
+ref. A token in a fetch/request or credential-mapped site stamps only when the
+package declares a described `kind: "secret-provider"` slot whose `package`
+(looked up in the publishing org) declares the token's literal provider id as
+`kody.secretProvider.id`; that slot key is sealed into the stamp. At run time a
+provider use is declared only when the org's binding for the id names the
+declared package (an older slot keyed by the provider id still counts).
 
-- `{{secret/1password:i/<item-id>/password}}` — canonical form (`<item-id>` is a
+- `secret/1password:i/<item-id>/password` — canonical form (`<item-id>` is a
   UUID or a 1Password Connect 26-char id `^[a-z0-9]{26}$`)
-- `{{secret/1password:op://Vault/Item/password}}` — writable synonym only
-- `{{secret:name}}` — user-secret placeholders (separate grammar)
+- `secret/1password:op://Vault/Item/password` — writable synonym only
+- `secret:<name>` — user-secret placeholders (separate grammar)
 
 ## Canonicalization
 
@@ -57,8 +57,25 @@ A saved package may declare it can serve a provider id:
 
 Declaring metadata does **not** bind the provider. The account owner pins one
 saved package identity to that provider id on `/@<slug>/-/secret-providers` (or
-`secretProviderBind`), plus the **Kody user secret** that holds the door key and
-optional non-secret config (for example a Connect base URL).
+`secretProviderBind`), plus the **Kody Key** that holds the door key and
+optional non-secret config (for example a Connect base URL). Use the door
+credential ID (`door_credential_id` in the capability); the
+[binding service](../../packages/worker/src/mcp/secrets/secret-providers/service.ts)
+also accepts a legacy door secret name.
+
+The Credentials page uses a
+[separate binding list](../../packages/worker/src/credentials/credential-provider-bindings.ts)
+for the current org. It displays the live door credential's name when available
+and the stored door secret name otherwise.
+
+## Vault-backed Keys
+
+A vault-backed Key maps one field in a provider binding to an ordinary Key need.
+[Creation](../../packages/worker/src/credentials/vault-item-credential.ts)
+stores an encrypted item reference; resolution checks the current binding, the
+actor's use of the binding, the package's item grant, and the provider's item
+hosts. The Key has its own host settings as well. This is distinct from the
+`secret-provider` slot used for legacy provider placeholders below.
 
 ## Sealed resolve
 
@@ -78,7 +95,7 @@ websites fail closed.
 - Ad hoc execute may use provider placeholders without a package grant (same
   spirit as unlocked user secrets).
 - Saved packages need a `kind: "secret-provider"` slot for the provider (see
-  [Use a provider in a saved package](../guides/secret-providers.md#use-a-provider-in-a-saved-package))
+  [Legacy provider placeholders](../guides/secret-providers.md#legacy-provider-placeholders))
   and an explicit `(provider, canonicalRef) → package` grant. `resourceLock`
   returns the approval URL; only the owner can grant or revoke on
   `/@<slug>/-/secret-providers`. Unbind, and rebind to a different provider

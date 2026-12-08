@@ -48,7 +48,7 @@ export function splitWorkbookText(
 	{ top, bottom, left }: { top: number; bottom: number; left: number },
 	separator?: string,
 	isSpill?: (key: string) => boolean,
-): WorkbookCellUpdate[] | undefined {
+): Array<WorkbookCellUpdate> | undefined {
 	const sources = sheet.rows.slice(top, bottom + 1).flatMap((row) => {
 		const cell = sheet.cells[row + ':' + sheet.columns[left]]
 		if (
@@ -61,7 +61,7 @@ export function splitWorkbookText(
 	})
 	separator ??= detectWorkbookSeparator(sources.map(({ input }) => input))
 	if (!separator) return undefined
-	const updates: WorkbookCellUpdate[] = []
+	const updates: Array<WorkbookCellUpdate> = []
 	for (const { row, input: source } of sources) {
 		if (!source.includes(separator)) continue
 		const parsed = parseDelimitedPreview(source, separator)
@@ -118,7 +118,7 @@ export function readWorkbookDelimitedRows(
 	return values
 }
 
-function hasConsistentColumns(rows: string[][] | null): boolean {
+function hasConsistentColumns(rows: Array<Array<string>> | null): boolean {
 	if (!rows) return false
 	const nonblank = rows.filter((row) => row.length > 1 || row[0] !== '')
 	const width = nonblank[0]?.length ?? 0
@@ -126,7 +126,7 @@ function hasConsistentColumns(rows: string[][] | null): boolean {
 }
 
 export function workbookSheetFromRows(
-	values: (string | CellValue)[][],
+	values: Array<Array<string | CellValue>>,
 	name: string,
 	options?: {
 		formulaLikeText?: boolean
@@ -170,7 +170,7 @@ export function workbookSheetFromRows(
 }
 
 export function workbookSheetFromDelimitedRows(
-	values: string[][],
+	values: Array<Array<string>>,
 	name: string,
 	options?: NonNullable<Parameters<typeof workbookSheetFromRows>[2]> & {
 		plainText?: boolean
@@ -209,7 +209,7 @@ export function workbookPivotResultsRows(
 	pivot: WorkbookPivot,
 	result: NonNullable<ReturnType<typeof summarizeWorkbookPivot>>,
 	label: (column: string) => string,
-): CellValue[][] {
+): Array<Array<CellValue>> {
 	const values = workbookPivotValues(pivot)
 	const groupHeadings = workbookPivotRowHeadings(pivot, label)
 	const rowHeadings = pivot.compactRows
@@ -276,7 +276,7 @@ export function workbookPivotResultsRows(
 }
 
 export function workbookRowsToDelimitedText(
-	rows: readonly (readonly string[])[],
+	rows: ReadonlyArray<ReadonlyArray<string>>,
 	delimiter: 'comma' | 'tab',
 ) {
 	return rows
@@ -299,7 +299,7 @@ export type WorkbookDataImport = {
 	rowId?: string
 	columnId?: string
 	placement: 'cell' | 'append' | 'replace'
-	values: string[][]
+	values: Array<Array<string>>
 	source?: 'paste' | 'paste-values'
 	plainText: boolean
 }
@@ -400,7 +400,7 @@ export function applyWorkbookDataImport(
 export function prepareWorkbookCellWrites(
 	workbook: WorkspaceWorkbook,
 	sheet: Sheet,
-	updates: WorkbookCellUpdate[],
+	updates: Array<WorkbookCellUpdate>,
 	operation: 'Importing' | 'Pasting',
 ) {
 	assertWorkbookMergeUpdates(sheet, updates)

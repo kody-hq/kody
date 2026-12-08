@@ -25,7 +25,7 @@ import {
 	type OauthProfile,
 	type OauthProviderId,
 } from '#app/oauth-providers.ts'
-import { isTwoFactorEnabled } from '#app/two-factor.ts'
+import { isTwoFactorEnabled } from '#worker/identity/two-factor.ts'
 import {
 	createVerifySessionCookie,
 	setVerifySessionSecret,
@@ -37,6 +37,11 @@ import {
 	type AccountEmailRejectionCode,
 } from '#worker/identity/account-email-policy.ts'
 import { serializeReferralCookie } from '#universal/referral-cookie.ts'
+import {
+	findRestorableDeletedAccountByEmail,
+	findRestorableDeletedAccountById,
+	startAccountRecovery,
+} from '#worker/identity/account-recovery-operations.ts'
 import { routes } from '#universal/routes.ts'
 import { resolvePostAuthLandingPath } from '#universal/safe-redirect.ts'
 import {
@@ -46,7 +51,7 @@ import {
 import {
 	auditDatabaseFromEnv,
 	getRequestIp,
-	logAuditEvent,
+	deferAuditEvent,
 } from '#worker/audit-log.ts'
 import { reconcileSignupWelcomeCreditsIfPending } from '#worker/billing/signup-welcome-credits.ts'
 import { getUniqueConstraintField } from '#worker/database-errors.ts'
@@ -66,6 +71,7 @@ import { getAvailableUsernameFromBase } from '#worker/identity/generated-usernam
 import { normalizeEmail } from '#worker/identity/normalize-email.ts'
 import { getCallbackRedirectUri } from '#worker/identity/oauth-provider-redirect.ts'
 import { recordOnboardingFunnelEvent } from '#worker/identity/onboarding-funnel.ts'
+import { onEmailVerified } from '#worker/identity/email-verified.ts'
 import { unusablePasswordHash } from '#worker/identity/usable-password.ts'
 import { usernameFromEmail } from '#worker/identity/username.ts'
 import type { OAuthGrantHelpers } from '#worker/oauth-grants.ts'
@@ -82,7 +88,6 @@ import {
 	GuestClaimError,
 	guestClaimDonePath,
 	guestComesWithCounts,
-	mergeGuestIntoAccount,
 } from '#worker/guest/guest-claim.ts'
 
 function oauthCodeForAccountEmail(
@@ -230,7 +235,7 @@ export function createAuthProviderCallbackHandler(env: Env) {
 		const session = (await readLiveAuthSession(request, env)).parsed?.session
 
 		function fail(code: OauthLoginErrorCode, reason: string) {
-			void logAuditEvent({
+			deferAuditEvent({
 				db: auditDatabaseFromEnv(env),
 				category: 'auth',
 				action: 'oauth_login',
@@ -339,7 +344,7 @@ export function createAuthProviderCallbackHandler(env: Env) {
 					{ stableUserId, email: user.email, rememberMe: false },
 					secure,
 				)
-				void logAuditEvent({
+				deferAuditEvent({
 					db: auditDatabaseFromEnv(env),
 					category: 'auth',
 					action: 'oauth_login_2fa_challenge',
@@ -376,7 +381,7 @@ export function createAuthProviderCallbackHandler(env: Env) {
 					personIdFromStored(user.stable_user_id),
 				),
 			})
-			void logAuditEvent({
+			deferAuditEvent({
 				db: auditDatabaseFromEnv(env),
 				category: 'auth',
 				action: 'oauth_login',
@@ -402,7 +407,7 @@ export function createAuthProviderCallbackHandler(env: Env) {
 				redirect(`${claimPath}?error=${encodeURIComponent(error)}`, [
 					clearStateCookie,
 				])
-			const guest = await readGuestAccountByClaimCode(env.APP_DB, claim.code)
+			const guest = await readGuestAccountByClaimCode(env, claim.code)
 			if (!guest || guest.claimedAt) {
 				return redirect(claimPath, [clearStateCookie])
 			}
@@ -420,14 +425,6 @@ export function createAuthProviderCallbackHandler(env: Env) {
 				}
 				if (existingConnection && !target) return back('account_unavailable')
 				if (target) {
-					await mergeGuestIntoAccount({
-						env,
-						guest,
-						target,
-						baseUrl: url.origin,
-						method: 'social',
-						provider,
-					})
 					if (!existingConnection) {
 						await createConnection({
 							provider,
@@ -445,7 +442,7 @@ export function createAuthProviderCallbackHandler(env: Env) {
 							email: target.email,
 						},
 						claimPath,
-						{ destination: guestClaimDonePath(claim.code, 'merge', comesWith) },
+						{ destination: claimPath },
 					)
 				}
 				if (!email) return back('no_verified_email')
@@ -498,6 +495,35 @@ export function createAuthProviderCallbackHandler(env: Env) {
 				? await findSoftDeletedAccountById(env.APP_DB, connection.user_id)
 				: null
 		const releasedUsernames: Array<string> = []
+		// Inside the restore window the person chooses on the restore page:
+		// restore the account, or release it and start a new one.
+		if (!session && !loginState.guestClaim) {
+			const restorable = supersededAccount
+				? await findRestorableDeletedAccountById(
+						env.APP_DB,
+						supersededAccount.id,
+					)
+				: // An identity linked to a live account signs in to that account.
+					// An unverified deleted signup may be someone else's; it takes
+					// the supersede path below instead of coming back to life.
+					!connection && profile.email && profile.emailVerified
+					? await findRestorableDeletedAccountByEmail(
+							env.APP_DB,
+							normalizeEmail(profile.email),
+						)
+					: null
+			if (restorable && (supersededAccount || restorable.emailVerified)) {
+				return redirect(routes.restoreAccount.href(), [
+					...(await startAccountRecovery({
+						env,
+						request,
+						account: restorable,
+						proof: 'provider',
+					})),
+					clearStateCookie,
+				])
+			}
+		}
 		if (supersededAccount) connection = null
 
 		// 0. Claiming a guest account from /claim/<code>.
@@ -558,7 +584,7 @@ export function createAuthProviderCallbackHandler(env: Env) {
 				discordUserId: profile.providerUserId,
 				accessToken,
 			})
-			void logAuditEvent({
+			deferAuditEvent({
 				db: auditDatabaseFromEnv(env),
 				category: 'auth',
 				action: 'oauth_connection_linked',
@@ -652,7 +678,7 @@ export function createAuthProviderCallbackHandler(env: Env) {
 						)
 					}
 					sessionIssuedAt = reclaim.changedAtMs + 1
-					void logAuditEvent({
+					deferAuditEvent({
 						db: auditDatabaseFromEnv(env),
 						category: 'auth',
 						action: 'social_link_reclaimed_unverified_account',
@@ -700,6 +726,10 @@ export function createAuthProviderCallbackHandler(env: Env) {
 						userId: personalOrgId(
 							personIdFromStored(existingUser.stable_user_id),
 						),
+					})
+					await onEmailVerified({
+						env,
+						stableUserId: existingUser.stable_user_id,
 					})
 				}
 				if ((stamped.meta.changes ?? 0) !== 1) {
@@ -756,14 +786,13 @@ export function createAuthProviderCallbackHandler(env: Env) {
 				displayName: profile.displayName,
 				suggestedUsername,
 				redirectTo,
-				attribution: loginState.attribution,
 				csrf: generateOauthRandomValue(),
 				accessToken,
 				issuedAt: Date.now(),
 			},
 			secure,
 		)
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'auth',
 			action: 'oauth_signup_pending',

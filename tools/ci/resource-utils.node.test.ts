@@ -11,6 +11,7 @@ import {
 	deleteArtifactsNamespace,
 	deleteCloudflareQueue,
 	dynamicCallableWorkflowName,
+	orgTransferWorkflowName,
 	emailSendingEventTypes,
 	emptyR2Bucket,
 	encodeR2ObjectKey,
@@ -53,6 +54,18 @@ test('dynamicCallableWorkflowName stays within 64 chars and digests collisions',
 	expect(a).not.toBe(b)
 	expect(a).toMatch(/-[0-9a-f]{8}-dynamic-callable-workflows$/)
 	expect(b).toMatch(/-[0-9a-f]{8}-dynamic-callable-workflows$/)
+})
+
+test('orgTransferWorkflowName stays within 64 chars and digests collisions', () => {
+	expect(orgTransferWorkflowName('kody-pr-7-platform')).toBe(
+		'kody-pr-7-platform-org-transfer',
+	)
+	const a = orgTransferWorkflowName(`kody-branch-${'a'.repeat(50)}-platform`)
+	const b = orgTransferWorkflowName(`kody-branch-${'a'.repeat(49)}b-platform`)
+	expect(a.length).toBeLessThanOrEqual(cloudflareWorkflowNameMaxLength)
+	expect(b.length).toBeLessThanOrEqual(cloudflareWorkflowNameMaxLength)
+	expect(a).not.toBe(b)
+	expect(a).toMatch(/-[0-9a-f]{8}-org-transfer$/)
 })
 
 const thisDir = path.dirname(fileURLToPath(import.meta.url))
@@ -100,11 +113,14 @@ const productionArgs = (outConfigPath: string) => ({
 	jobsD1DatabaseId: 'dry-run-kody-jobs',
 	oauthKvId: 'dry-run-kody-oauth',
 	bundleArtifactsKvId: 'dry-run-kody-bundle-artifacts',
+	credentialUseCacheKvId: 'dry-run-kody-credential-use-cache',
 	communityAssetsBucketName: 'kody-community-assets',
 	emailBlobsBucketName: 'kody-email-blobs',
 	repoSessionBlobsBucketName: 'kody-repo-session-blobs',
 	fileBlobsBucketName: 'kody-file-blobs',
+	packageWasmBucketName: 'kody-package-wasm',
 	operatorBackupsBucketName: 'kody-operator-backups',
+	recapArchiveBucketName: 'kody-recap-archive',
 })
 
 type GeneratedEnv = {
@@ -224,6 +240,9 @@ test('writeGeneratedWranglerConfig preserves migrations and copies environment a
 
 	const productionConfig = await readConfig(productionOutPath)
 	const production = productionConfig.env?.production
+	expect(production?.vars?.STATUS_MANUAL_INCIDENT_ORIGIN).toBe(
+		'https://status.kody.build',
+	)
 	const migrationTags = productionConfig.migrations.map((m) => m.tag)
 	const v11Index = migrationTags.indexOf('v11')
 	const v13Index = migrationTags.indexOf('v13')
@@ -262,8 +281,10 @@ test('writeGeneratedWranglerConfig preserves migrations and copies environment a
 		{ binding: 'COMMUNITY_ASSETS', bucket_name: 'kody-community-assets' },
 		{ binding: 'EMAIL_BLOBS', bucket_name: 'kody-email-blobs' },
 		{ binding: 'REPO_SESSION_BLOBS', bucket_name: 'kody-repo-session-blobs' },
+		{ binding: 'PACKAGE_WASM', bucket_name: 'kody-package-wasm' },
 		{ binding: 'FILE_BLOBS', bucket_name: 'kody-file-blobs' },
 		{ binding: 'OPERATOR_BACKUPS', bucket_name: 'kody-operator-backups' },
+		{ binding: 'RECAP_ARCHIVE', bucket_name: 'kody-recap-archive' },
 	])
 	// Routes are generated from the base-URL vars rather than committed (a
 	// committed route would make `wrangler dev` resolve every local request as
@@ -288,11 +309,14 @@ test('writeGeneratedWranglerConfig preserves migrations and copies environment a
 		auditD1DatabaseId: 'dry-run-kody-pr-123-audit-db',
 		oauthKvId: 'dry-run-kody-pr-123-oauth',
 		bundleArtifactsKvId: 'dry-run-kody-pr-123-bundle-artifacts',
+		credentialUseCacheKvId: 'dry-run-kody-pr-123-credential-use-cache',
 		communityAssetsBucketName: 'kody-pr-123-community-assets',
 		emailBlobsBucketName: 'kody-pr-123-email-blobs',
 		repoSessionBlobsBucketName: 'kody-pr-123-repo-session-blobs',
 		fileBlobsBucketName: 'kody-pr-123-file-blobs',
+		packageWasmBucketName: 'kody-pr-123-package-wasm',
 		operatorBackupsBucketName: 'kody-pr-123-operator-backups',
+		recapArchiveBucketName: 'kody-pr-123-recap-archive',
 		queueBindings: [
 			{
 				binding: 'WEBHOOK_DISPATCH_QUEUE',
@@ -304,6 +328,7 @@ test('writeGeneratedWranglerConfig preserves migrations and copies environment a
 
 	const previewConfig = await readConfig(previewOutPath)
 	const preview = previewConfig.env?.preview
+	expect(preview?.vars?.DR_D1_PACED_SOURCES).toBe('')
 	expect(previewConfig.assets).toEqual(preview?.assets)
 	expect(previewConfig.assets?.run_worker_first?.length).toBeGreaterThan(0)
 	expect(preview?.d1_databases).toEqual([
@@ -331,11 +356,13 @@ test('writeGeneratedWranglerConfig preserves migrations and copies environment a
 			binding: 'REPO_SESSION_BLOBS',
 			bucket_name: 'kody-pr-123-repo-session-blobs',
 		},
+		{ binding: 'PACKAGE_WASM', bucket_name: 'kody-pr-123-package-wasm' },
 		{ binding: 'FILE_BLOBS', bucket_name: 'kody-pr-123-file-blobs' },
 		{
 			binding: 'OPERATOR_BACKUPS',
 			bucket_name: 'kody-pr-123-operator-backups',
 		},
+		{ binding: 'RECAP_ARCHIVE', bucket_name: 'kody-pr-123-recap-archive' },
 	])
 	expect(preview?.queues).toEqual(
 		expect.objectContaining({
@@ -483,7 +510,7 @@ test('writeGeneratedWranglerConfig rejects WRANGLER_IS_LOCAL_DEV on deploy envs'
 	)
 })
 
-test('writeGeneratedWranglerConfig leaves paced sources alone while the lane flag is off', async () => {
+test('writeGeneratedWranglerConfig expands DR_D1_PACED_SOURCES with live D1 UUIDs including AUDIT_DB', async () => {
 	consoleError.mockImplementation(() => {})
 	await using temp = await createTempDir()
 	const outPath = path.join(temp.dir, 'wrangler-production.json')
@@ -491,32 +518,10 @@ test('writeGeneratedWranglerConfig leaves paced sources alone while the lane fla
 		...productionArgs(outPath),
 		workerVars: {
 			APP_BASE_URL: 'https://heykody.dev',
-			DR_D1_PACED_BACKUP_ENABLED: 'false',
 		},
 	})
 
 	const production = (await readConfig(outPath)).env?.production
-	expect(production?.vars?.DR_D1_PACED_BACKUP_ENABLED).toBe('false')
-	expect(String(production?.vars?.DR_D1_PACED_SOURCES)).toContain('APP_DB')
-	expect(String(production?.vars?.DR_D1_PACED_SOURCES)).not.toContain(
-		'dry-run-kody-audit',
-	)
-})
-
-test('writeGeneratedWranglerConfig expands DR_D1_PACED_SOURCES with live D1 UUIDs including AUDIT_DB when enabled', async () => {
-	consoleError.mockImplementation(() => {})
-	await using temp = await createTempDir()
-	const outPath = path.join(temp.dir, 'wrangler-production.json')
-	await writeGeneratedWranglerConfig({
-		...productionArgs(outPath),
-		workerVars: {
-			APP_BASE_URL: 'https://heykody.dev',
-			DR_D1_PACED_BACKUP_ENABLED: 'true',
-		},
-	})
-
-	const production = (await readConfig(outPath)).env?.production
-	expect(production?.vars?.DR_D1_PACED_BACKUP_ENABLED).toBe('true')
 	expect(JSON.parse(String(production?.vars?.DR_D1_PACED_SOURCES))).toEqual([
 		{
 			binding: 'APP_DB',
@@ -536,16 +541,52 @@ test('writeGeneratedWranglerConfig expands DR_D1_PACED_SOURCES with live D1 UUID
 	])
 })
 
-test('ensureR2BucketLifecycle dry-run returns the policy without calling Wrangler', () => {
+test('writeGeneratedWranglerConfig leaves an empty DR_D1_PACED_SOURCES list unexpanded', async () => {
+	consoleError.mockImplementation(() => {})
+	await using temp = await createTempDir()
+	const outPath = path.join(temp.dir, 'wrangler-production.json')
+	await writeGeneratedWranglerConfig({
+		...productionArgs(outPath),
+		workerVars: {
+			APP_BASE_URL: 'https://heykody.dev',
+			DR_D1_PACED_SOURCES: '[]',
+		},
+	})
+
+	const production = (await readConfig(outPath)).env?.production
+	expect(production?.vars?.DR_D1_PACED_SOURCES).toBe('[]')
+})
+
+test('writeGeneratedWranglerConfig keeps declared DR_D1_PACED_SOURCES membership', async () => {
+	consoleError.mockImplementation(() => {})
+	await using temp = await createTempDir()
+	const outPath = path.join(temp.dir, 'wrangler-production.json')
+	await writeGeneratedWranglerConfig({
+		...productionArgs(outPath),
+		workerVars: {
+			APP_BASE_URL: 'https://heykody.dev',
+			DR_D1_PACED_SOURCES: JSON.stringify([
+				{ binding: 'APP_DB', name: 'stale', id: 'stale-id' },
+			]),
+		},
+	})
+
+	const production = (await readConfig(outPath)).env?.production
+	expect(JSON.parse(String(production?.vars?.DR_D1_PACED_SOURCES))).toEqual([
+		{ binding: 'APP_DB', name: 'kody', id: 'dry-run-kody' },
+	])
+})
+
+test('ensureR2BucketLifecycle dry-run returns the policy without calling Wrangler', async () => {
 	consoleError.mockImplementation(() => {})
 	const policy = {
 		rules: [
 			{ id: 'expire-example', enabled: true, conditions: { prefix: 'v1/' } },
 		],
 	}
-	expect(
+	await expect(
 		ensureR2BucketLifecycle({ name: 'kody-nx-cache', policy, dryRun: true }),
-	).toEqual({ name: 'kody-nx-cache', policy })
+	).resolves.toEqual({ name: 'kody-nx-cache', policy })
 	expect(consoleError).toHaveBeenCalledWith(
 		'[dry-run] set R2 lifecycle for kody-nx-cache',
 	)
@@ -562,7 +603,11 @@ test('Queue and Email Sending subscription ensure creates and reconciles Cloudfl
 		name: 'kody-email-delivery',
 		fetcher: queueFetch,
 	})
-	expect(queue).toEqual({ id: 'queue-1', name: 'kody-email-delivery' })
+	expect(queue).toEqual({
+		id: 'queue-1',
+		name: 'kody-email-delivery',
+		created: true,
+	})
 	expect(queueFetch).toHaveBeenNthCalledWith(
 		2,
 		`${accountApi}/queues`,
@@ -582,7 +627,11 @@ test('Queue and Email Sending subscription ensure creates and reconciles Cloudfl
 			],
 			fetcher: reusedQueueFetch,
 		}),
-	).resolves.toEqual({ id: 'queue-existing', name: 'kody-email-delivery' })
+	).resolves.toEqual({
+		id: 'queue-existing',
+		name: 'kody-email-delivery',
+		created: false,
+	})
 	expect(reusedQueueFetch).not.toHaveBeenCalled()
 
 	const subscriptionArgs = {
@@ -764,7 +813,7 @@ test('ensureArtifactsNamespace creates when missing and deleteArtifactsNamespace
 			namespace: 'kody-pr-42',
 			fetcher: ensureFetcher,
 		}),
-	).resolves.toEqual({ namespace: 'kody-pr-42' })
+	).resolves.toEqual({ namespace: 'kody-pr-42', created: true })
 	expect(ensureFetcher).toHaveBeenNthCalledWith(
 		2,
 		`${accountApi}/artifacts/namespaces`,

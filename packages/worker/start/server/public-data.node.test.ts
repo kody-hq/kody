@@ -1,3 +1,4 @@
+import type * as CloudflareWorkersModule from 'cloudflare:workers'
 import { beforeEach, expect, test, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
@@ -36,7 +37,7 @@ vi.mock('@tanstack/react-start', () => ({
 	},
 }))
 vi.mock('cloudflare:workers', async (importOriginal) => ({
-	...(await importOriginal<typeof import('cloudflare:workers')>()),
+	...(await importOriginal<typeof CloudflareWorkersModule>()),
 	env: { COOKIE_SECRET: 'test' },
 }))
 vi.mock('@tanstack/react-start/server', () => ({
@@ -82,6 +83,7 @@ vi.mock('./document-head.ts', () => ({
 }))
 vi.mock('../../src/app/session-info.ts', () => ({
 	loadSessionInfo: async () => ({ session: null, setCookie: null }),
+	loadSessionViewer: async () => ({ user: null, setCookie: null }),
 }))
 vi.mock('../../universal/identity-icon-urls.ts', () => ({
 	resolvePackageListIconUrl: () => null,

@@ -1,14 +1,14 @@
 /** @jsxImportSource @emotion/react */
+import { TextLink } from '../components/text-link.tsx'
+import { Field } from '../components/field.tsx'
+import { Button } from '../components/button.tsx'
 import type { CSSObject } from '@emotion/react'
-
-import { SiteLink } from '../components/site-link.tsx'
 
 import {
 	AccountManagementMessage,
 	IdValue,
 	MetadataGrid,
 	TimestampValue,
-	noticeCardCss,
 } from './account-management-components.tsx'
 import {
 	packageWebhookCardId,
@@ -23,19 +23,12 @@ import type { PackageWebhookListItem } from '#universal/loader-data.ts'
 import { packageCredentialsTabHref } from '#universal/package-credentials-page.ts'
 import {
 	descriptionCss,
+	insetCardCss,
 	fieldCss,
 	fieldLabelCss,
-	getDangerPillCss,
-	getGhostButtonCss,
-	getPillButtonCss,
-	mutedLinkCss,
-	primaryLinkCss,
 } from '#universal/styles/style-primitives.ts'
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
-
-const primaryButtonCss = getPillButtonCss({ size: 'sm' })
-const secondaryButtonCss = getGhostButtonCss({ size: 'sm' })
-const dangerButtonCss = getDangerPillCss({ size: 'sm' })
+import { Input } from '../components/input.tsx'
 
 export type WebhookConfirmation = {
 	armed: boolean
@@ -43,8 +36,10 @@ export type WebhookConfirmation = {
 	onBlur: () => void
 }
 
+/** Inset block inside the Webhooks panel, so cards never stack on cards. */
 const cardCss = {
-	...noticeCardCss,
+	...insetCardCss,
+	gap: spacing.md,
 	// The card is a hash target from the account index; give the jump some
 	// breathing room above the heading.
 	scrollMarginTop: spacing.xl,
@@ -63,7 +58,7 @@ const cardTitleCss = {
 	fontSize: typography.fontSize.lg,
 	fontWeight: typography.fontWeight.semibold,
 	color: colors.text,
-	fontFamily: 'monospace',
+	fontFamily: typography.fontFamilyMono,
 } satisfies CSSObject
 
 const statusPillCss = {
@@ -87,6 +82,30 @@ function verificationValue(webhook: PackageWebhookListItem) {
 		)
 	}
 	if (verification.type === 'url-secret') return 'URL secret only (no HMAC)'
+	if (verification.type === 'oidc-jwt') {
+		return (
+			<span css={{ display: 'grid', gap: spacing.xs }}>
+				<span>
+					oidc-jwt · <code>{verification.issuer}</code>
+				</span>
+				<span css={{ color: colors.textMuted }}>
+					audience <code>{verification.audience}</code>
+					{verification.sub ? (
+						<>
+							{' '}
+							· sub <code>{verification.sub}</code>
+						</>
+					) : null}
+					{verification.email ? (
+						<>
+							{' '}
+							· email <code>{verification.email}</code>
+						</>
+					) : null}
+				</span>
+			</span>
+		)
+	}
 	return (
 		<span css={{ display: 'grid', gap: spacing.xs }}>
 			<span>
@@ -101,8 +120,8 @@ function verificationValue(webhook: PackageWebhookListItem) {
 					'package-owned HMAC'
 				)}
 				{verification.prefix ? ` · prefix ${verification.prefix}` : ''}
-				{verification.signedPayload === 'timestamp.body'
-					? ' · signs timestamp.body'
+				{verification.signedPayload && verification.signedPayload !== 'body'
+					? ` · signs ${verification.signedPayload}`
 					: ''}
 			</span>
 		</span>
@@ -286,14 +305,14 @@ export function renderPackageWebhookCard(input: {
 				>
 					{!webhook.approved ? (
 						webhook.approvalUrl ? (
-							<SiteLink
+							<Button
 								href={webhook.approvalUrl}
 								aria-label={`Approve ${webhookLabel}`}
 								data-testid="package-webhook-approve"
-								css={primaryButtonCss}
+								variant="primary"
 							>
 								Approve
-							</SiteLink>
+							</Button>
 						) : (
 							<span css={{ color: colors.textMuted }}>
 								Approve it from this package's Credentials page.
@@ -301,18 +320,18 @@ export function renderPackageWebhookCard(input: {
 						)
 					) : null}
 					{webhook.approved ? (
-						<SiteLink
+						<TextLink
+							tone="muted"
 							href={packageCredentialsTabHref({
 								username,
 								kodyId,
 								tab: 'triggers',
 							})}
-							css={mutedLinkCss}
 						>
 							Turn off on Triggers
-						</SiteLink>
+						</TextLink>
 					) : null}
-					<button
+					<Button
 						type="button"
 						disabled={isMutating}
 						aria-label={
@@ -320,15 +339,15 @@ export function renderPackageWebhookCard(input: {
 								? `Confirm rotate URL for ${webhookLabel}`
 								: `Rotate URL for ${webhookLabel}`
 						}
-						css={dangerButtonCss}
+						variant="danger"
 						onClick={rotateCheck.onClick}
 						onBlur={rotateCheck.onBlur}
 					>
 						{rotateCheck.armed ? 'Confirm rotate' : 'Rotate URL'}
-					</button>
-					<SiteLink href={input.deliveriesHref} css={mutedLinkCss}>
+					</Button>
+					<TextLink tone="muted" href={input.deliveriesHref}>
 						Recent deliveries
-					</SiteLink>
+					</TextLink>
 				</div>
 			) : null}
 
@@ -350,18 +369,16 @@ export function renderPackageWebhookCard(input: {
 			{webhook.minted ? (
 				<p css={descriptionCss}>
 					Turning it off on Triggers makes this URL answer 404. Turn it back on
-					by Approving the same URL. Removing the declaration from the package
-					manifest retires the ingress.{' '}
-					<SiteLink href={webhooksDocHref} css={primaryLinkCss}>
-						Inbound webhooks docs
-					</SiteLink>
+					by Approving the same URL, or with enablementEnable while nothing
+					changed since you approved it. Removing the declaration from the
+					package manifest retires the ingress.{' '}
+					<TextLink href={webhooksDocHref}>Inbound webhooks docs</TextLink>
 				</p>
 			) : null}
 
 			{showMintAnother && webhook.minted ? (
 				<details
 					css={{
-						marginTop: spacing.sm,
 						paddingTop: spacing.sm,
 						borderTop: `1px solid ${colors.border}`,
 					}}
@@ -394,33 +411,27 @@ export function renderPackageWebhookCard(input: {
 							Creates another URL under <code>{webhook.name}</code> with its own
 							Approve. Give it a short label so you can tell them apart.
 						</p>
-						<label css={fieldCss}>
-							<span css={fieldLabelCss}>Instance label</span>
-							<input
+						<Field label="Instance label">
+							<Input
+								size="sm"
 								name="instanceLabel"
 								type="text"
 								required
 								maxLength={64}
 								placeholder="staging"
 								disabled={isMutating}
-								css={{
-									padding: `${spacing.xs} ${spacing.sm}`,
-									border: `1px solid ${colors.border}`,
-									borderRadius: '4px',
-									fontFamily: 'inherit',
-								}}
 							/>
-						</label>
+						</Field>
 						<div>
-							<button
+							<Button
 								type="submit"
 								disabled={isMutating}
 								aria-label={`Mint another URL for ${webhook.packageKodyId}/${webhook.name}`}
 								data-testid="package-webhook-mint-another-submit"
-								css={primaryButtonCss}
+								variant="primary"
 							>
 								Mint another URL
-							</button>
+							</Button>
 						</div>
 					</form>
 				</details>
@@ -447,16 +458,16 @@ function renderUrlSection(input: {
 					export once approved.
 				</p>
 				<div>
-					<button
+					<Button
 						type="button"
 						disabled={isMutating}
 						aria-label={`Mint URL for ${webhook.packageKodyId}/${webhook.name}`}
 						data-testid="package-webhook-mint"
-						css={primaryButtonCss}
+						variant="primary"
 						onClick={() => onIntent({ intent: 'mint' })}
 					>
 						Mint URL
-					</button>
+					</Button>
 				</div>
 			</div>
 		)
@@ -471,15 +482,15 @@ function renderUrlSection(input: {
 					variant="pill"
 				/>
 				<div>
-					<button
+					<Button
 						type="button"
 						aria-label={`Hide URL for ${webhook.packageKodyId}/${webhook.name}`}
 						data-testid="package-webhook-hide-url"
-						css={secondaryButtonCss}
+						variant="secondary"
 						onClick={onHideUrl}
 					>
 						Hide URL
-					</button>
+					</Button>
 				</div>
 			</div>
 		)
@@ -500,16 +511,16 @@ function renderUrlSection(input: {
 				audit log.
 			</p>
 			<div>
-				<button
+				<Button
 					type="button"
 					disabled={isMutating}
 					aria-label={`Reveal URL for ${webhook.packageKodyId}/${webhook.name}`}
 					data-testid="package-webhook-reveal"
-					css={secondaryButtonCss}
+					variant="secondary"
 					onClick={() => onIntent({ intent: 'reveal' })}
 				>
 					Reveal URL
-				</button>
+				</Button>
 			</div>
 		</div>
 	)

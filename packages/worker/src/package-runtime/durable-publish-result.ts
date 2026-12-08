@@ -2,34 +2,79 @@ import {
 	publishPhaseTimingFields,
 	type PublishPhaseTimings,
 } from '#worker/repo/publish-phase-timing.ts'
-import { terminalInlineWorkflowErrorPrefix } from './workflow-statuses.ts'
+import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
+import { jobsData } from '#worker/jobs/jobs-data.ts'
+import { getEntitySourceByIdForUser } from '#worker/repo/entity-sources.ts'
+import type { RepoCheckResult } from '#worker/repo/checks.ts'
+import { isPlatformCheckFailure } from '#worker/repo/repo-checks-failed-error.ts'
 
+/**
+ * Statuses whose commit is live. `held_for_approval` is not one: its commit
+ * is built but serves nobody until the owner approves it.
+ */
 const publishedExternalPushStatuses = ['published', 'already_published']
 
 /**
- * The module a durable `packagePublishExternalPush` run executes. A publish
- * that did not publish fails its run once (no step retries) with the reason as
- * last_error, so the run is not recorded as a success and its idempotency key
- * is released for the next attempt.
+ * The module a durable `packagePublishExternalPush` run executes. The engine
+ * stores what it returns, then fails the run when it did not publish (see
+ * {@link durablePublishRefusalReason}).
  */
 export const durablePublishWorkflowCode = `import { kody } from 'kody:runtime'
-const publishedStatuses = ${JSON.stringify(publishedExternalPushStatuses)}
 export default async function main(params = {}) {
-	const result = await kody.packagePublishExternalPush(params)
-	const status = result && typeof result === 'object' ? result.status : null
-	if (publishedStatuses.includes(status)) return result
-	const failedChecks = Array.isArray(result?.failed_checks)
-		? result.failed_checks
-				.filter((check) => check && check.ok === false)
-				.map((check) => String(check.kind) + ': ' + String(check.message ?? '').slice(0, 600))
+	return await kody.packagePublishExternalPush(params)
+}`
+
+/**
+ * Why a durable publish run that did not publish fails, or null when it
+ * published. Such a run fails once (no step retries) with this as last_error,
+ * so it is not recorded as a success and its idempotency key is released for
+ * the next attempt. The full refusal stays readable with packageRunResult.
+ */
+export function durablePublishRefusalReason(value: unknown): string | null {
+	const result =
+		value && typeof value === 'object' && !Array.isArray(value)
+			? (value as Record<string, unknown>)
+			: {}
+	const status = typeof result['status'] === 'string' ? result['status'] : null
+	if (status !== null && publishedExternalPushStatuses.includes(status)) {
+		return null
+	}
+	const failedChecks = Array.isArray(result['failed_checks'])
+		? result['failed_checks']
+				.filter(
+					(check): check is Record<string, unknown> =>
+						Boolean(check) && typeof check === 'object' && check.ok === false,
+				)
+				.map(
+					(check) =>
+						`${String(check['kind'])}: ${String(check['message'] ?? '').slice(0, 600)}`,
+				)
 				.join('; ')
 		: ''
-	const detail = failedChecks || String(result?.message ?? '').slice(0, 1200)
-	throw new Error(
-		${JSON.stringify(terminalInlineWorkflowErrorPrefix)} +
-			'packagePublishExternalPush returned ' + String(status) + (detail ? ': ' + detail : ''),
+	const detail = failedChecks || String(result['message'] ?? '').slice(0, 1200)
+	return `packagePublishExternalPush returned ${String(status)}${detail ? `: ${detail}` : ''}`
+}
+
+/**
+ * True when a durable publish refusal came from a check Kody's own
+ * infrastructure failed, so the refusal is a platform failure, not the
+ * owner's outcome.
+ */
+export function durablePublishFailedOnPlatform(value: unknown): boolean {
+	const failedChecks =
+		value && typeof value === 'object' && !Array.isArray(value)
+			? (value as Record<string, unknown>)['failed_checks']
+			: null
+	return (
+		Array.isArray(failedChecks) &&
+		failedChecks.some(
+			(check) =>
+				Boolean(check) &&
+				typeof check === 'object' &&
+				isPlatformCheckFailure(check as RepoCheckResult),
+		)
 	)
-}`
+}
 
 /**
  * What a durable `packagePublishExternalPush` run keeps as `metadata.result`.
@@ -88,4 +133,44 @@ export function compactDurablePublishResult(
  */
 export function isDurablePublishWorkflowCode(code: string) {
 	return code === durablePublishWorkflowCode
+}
+
+export async function describeDurablePublishState(input: {
+	env: Env
+	userId: OwnerId
+	sourceId?: string | null
+	commit?: string | null
+}) {
+	const { env, userId, sourceId, commit } = input
+	let applied = 'unknown'
+	let jobPins = 'unknown'
+	if (sourceId && commit) {
+		const [source, jobs] = await Promise.allSettled([
+			Promise.resolve().then(() =>
+				getEntitySourceByIdForUser(env.APP_DB, { id: sourceId, userId }),
+			),
+			Promise.resolve().then(() => jobsData(env).listJobsForUser({ userId })),
+		])
+		if (source.status === 'fulfilled' && source.value) {
+			const row = source.value
+			applied =
+				row.serving_commit === commit
+					? 'this commit is serving'
+					: row.published_commit === commit
+						? row.held_commit === commit
+							? 'this commit is recorded and held for approval'
+							: 'this commit is recorded, not serving yet'
+						: row.serving_commit
+							? `this commit was not published; ${row.serving_commit.slice(0, 7)} still serves`
+							: 'this commit was not published; nothing serves yet'
+		}
+		if (jobs.status === 'fulfilled') {
+			const pins = jobs.value.filter((job) => job.source_id === sourceId)
+			const matching = pins.filter((job) => job.published_commit === commit)
+			jobPins = pins.length
+				? `${matching.length} of ${pins.length} existing jobs pinned to this commit`
+				: 'no existing package jobs'
+		}
+	}
+	return `Package state: ${applied}. Job rebind: ${jobPins}.`
 }

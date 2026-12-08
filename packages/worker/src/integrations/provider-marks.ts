@@ -8,6 +8,10 @@ import {
 	type PlatformOauthAppLogoContentType,
 	type ServedFittedLogo,
 } from './platform-app-logo.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 const providerMarkLogoR2KeyPrefix = 'platform-provider-marks/'
 const providerMarkLogoCacheControl = 'public, max-age=31536000, immutable'
@@ -437,12 +441,16 @@ export async function setPlatformProviderMarkLogo(input: {
 		const contentHash = (await sha256Hex(processed.bytes)).slice(0, 16)
 		nextKey = `${providerMarkLogoR2KeyPrefix}${mark.slug}/${contentHash}.${extensionForContentType(processed.contentType)}`
 		nextContentType = processed.contentType
-		await input.env.COMMUNITY_ASSETS.put(nextKey, processed.bytes, {
-			httpMetadata: {
-				contentType: processed.contentType,
-				cacheControl: providerMarkLogoCacheControl,
-			},
-		})
+		await withDeadline(
+			{ label: 'community_assets.put', timeoutMs: outboundTimeoutMs.r2 },
+			() =>
+				input.env.COMMUNITY_ASSETS.put(nextKey!, processed.bytes, {
+					httpMetadata: {
+						contentType: processed.contentType,
+						cacheControl: providerMarkLogoCacheControl,
+					},
+				}),
+		)
 	}
 	await input.db
 		.prepare(
@@ -454,7 +462,10 @@ export async function setPlatformProviderMarkLogo(input: {
 		.run()
 	if (previousKey && previousKey !== nextKey) {
 		try {
-			await input.env.COMMUNITY_ASSETS.delete(previousKey)
+			await withDeadline(
+				{ label: 'community_assets.delete', timeoutMs: outboundTimeoutMs.r2 },
+				() => input.env.COMMUNITY_ASSETS.delete(previousKey),
+			)
 		} catch (error) {
 			console.error(
 				'platform-provider-mark-logo-previous-delete-failed',
@@ -482,7 +493,10 @@ export async function deletePlatformProviderMarkLogoAsset(input: {
 	if (!input.logoKey) return
 	if (!input.logoKey.startsWith(providerMarkLogoR2KeyPrefix)) return
 	try {
-		await input.env.COMMUNITY_ASSETS.delete(input.logoKey)
+		await withDeadline(
+			{ label: 'community_assets.delete', timeoutMs: outboundTimeoutMs.r2 },
+			() => input.env.COMMUNITY_ASSETS.delete(input.logoKey!),
+		)
 	} catch (error) {
 		console.error(
 			'platform-provider-mark-logo-delete-failed',
@@ -498,7 +512,10 @@ export async function loadFittedProviderMarkLogo(input: {
 }): Promise<ServedFittedLogo | null> {
 	if (!input.mark.logoKey) return null
 	if (!input.mark.logoKey.startsWith(providerMarkLogoR2KeyPrefix)) return null
-	const object = await input.env.COMMUNITY_ASSETS.get(input.mark.logoKey)
+	const object = await withDeadline(
+		{ label: 'community_assets.get', timeoutMs: outboundTimeoutMs.r2 },
+		() => input.env.COMMUNITY_ASSETS.get(input.mark.logoKey!),
+	)
 	if (!object) return null
 	return servedLogoFromObject(
 		object,

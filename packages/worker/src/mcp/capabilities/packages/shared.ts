@@ -48,11 +48,16 @@ export const packageSummarySchema = z.object({
 		.describe(
 			'When true, the hosted package app may be served on the public internet after capability approval. Independent of visibility/forkable. Defaults false.',
 		),
+	redirect_page_to_app: z
+		.boolean()
+		.describe(
+			'Owner opt-in for app packages: when true, browser visitors to the package page (/@owner/leaf) are sent to the hosted app with a temporary redirect. People who can manage the package still see the page, and ?stay shows it to anyone allowed to see it. For a private package whose app is internet-visible, logged-out visitors are redirected to the app without seeing package details. Agents and API, MCP, and CLI reads are unaffected. Requires an app (package.json kody.app). Defaults false.',
+		),
 	locked_at: z
 		.string()
 		.nullable()
 		.describe(
-			'When set, publishes require a website click at /@{username}/{kodyId}/approve-publish?commit=<full 40-character SHA>. Agents may lock via packageUpdate (`changes.locked: true`). Unlocking is website-only at /@{username}/{kodyId}/settings. Do not abbreviate the commit.',
+			'When set, the default branch is protected. Push a topic branch and open a merge request for the owner to merge on the website. Agents need package:publish to lock via packageUpdate (`changes.locked: true`). Unlocking is website-only. Do not abbreviate commit values.',
 		),
 	source_id: z.string(),
 	created_at: z.string(),
@@ -194,6 +199,7 @@ export function toPackageSummary(savedPackage: SavedPackageRecord) {
 			? ('private' as const)
 			: ('public' as const),
 		internet_visible: savedPackage.isInternetVisible,
+		redirect_page_to_app: savedPackage.redirectPageToApp === true,
 		locked_at: savedPackage.lockedAt ?? null,
 		source_id: savedPackage.sourceId,
 		created_at: savedPackage.createdAt,
@@ -217,7 +223,7 @@ export function toPackageSummaryWithCommunityProvenance(
 	}
 }
 
-export const packageExportSurfaceSchema = z.object({
+const packageExportSurfaceSchema = z.object({
 	subpath: z
 		.string()
 		.describe('Package export subpath from package.json exports.'),
@@ -284,7 +290,7 @@ export const packageExportSurfaceSchema = z.object({
 		),
 })
 
-export const packageCredentialNeedSchema = z.object({
+const packageCredentialNeedSchema = z.object({
 	key: z.string(),
 	kind: z
 		.enum(packageCredentialKindValues)
@@ -320,7 +326,7 @@ export const packageCredentialNeedSchema = z.object({
 	status: z
 		.enum(['ready', 'ambiguous', 'unbound', 'expired', 'executor_supplied'])
 		.describe(
-			'executor_supplied: a `supplier: "executor"` need; each app visitor or runner picks their own credential (on Sign in with Kody consent for apps), so your credentials and default mappings never fill it. ready: a stored default mapping (yours, then the org default) names a credential you can Use, or auto-resolve finds one (exactly one of your credentials matches the need kind filter and provider, or one Key bound to this package is named exactly like the need key); it resolves with no call map entry. ambiguous: several match, no default mapping applies, and no package-bound Key matches the need key by name; pick one with a call map or propose a default with credentialMappingPropose. unbound: none match, or a default maps the need to no credential on purpose. expired: the resolved Key is bound but past expires_at (not missing; refresh or wait for the package to rewrite it).',
+			'executor_supplied: a `supplier: "executor"` need; each app visitor or runner picks their own credential (on Sign in with Kody consent for apps), so your credentials and default mappings never fill it. ready: a stored default mapping (yours, then the org default) names a credential you can Use, or auto-resolve finds one (exactly one of your credentials matches the need kind filter and provider, or one Key stored for this package, package scope, is named exactly like the need key; a Key only locked to the package does not count); it resolves with no call map entry. ambiguous: several match, no default mapping applies, and no package-bound Key matches the need key by name; pick one with a call map or propose a default with credentialMappingPropose. unbound: none match, or a default maps the need to no credential on purpose; nearMisses names same-named credentials that did not match and how to fix each. expired: the resolved Key is bound but past expires_at (not missing; refresh or wait for the package to rewrite it).',
 		),
 	autoPick: z
 		.string()
@@ -352,6 +358,21 @@ export const packageCredentialNeedSchema = z.object({
 		.describe(
 			'Matching-kind credentials you can Use that have no provider set. A call map may still pick one by name; set its provider to list and auto-resolve it.',
 		),
+	nearMisses: z
+		.array(
+			z.object({
+				id: z.string(),
+				name: z.string(),
+				scope: z.enum(['org', 'personal']),
+				kind: z.enum(packageCredentialKindValues),
+				provider: z.string().nullable(),
+				reason: z.enum(['no_provider', 'provider_mismatch', 'kind_mismatch']),
+				hint: z.string().describe('Why it did not match and the exact fix.'),
+			}),
+		)
+		.describe(
+			'Unbound needs only (source auto): credentials you can Use named exactly like the need key that still did not fill it, each with the reason and the fix (set its provider with credentialUpdate, map it with credentialMappingPropose, or store a credential of the right kind). A name alone never fills a need unless the Key is stored for this package. Never carries values.',
+		),
 })
 
 export const packageDetailSchema =
@@ -365,11 +386,65 @@ export const packageDetailSchema =
 			.describe(
 				"Where the published version was built: Kody cloud, the publisher's CLI (--build local), or one of their execution contexts (--build context).",
 			),
+		provenance: z
+			.object({
+				commit: z.string(),
+				artifacts: z.array(
+					z.object({
+						kind: z.string(),
+						name: z.string().nullable(),
+						entry_point: z.string(),
+						built_in: z.enum(['cloud', 'cli', 'context']).nullable(),
+						context_name: z.string().nullable(),
+						bundle_sha256: z.string().nullable(),
+					}),
+				),
+			})
+			.optional()
+			.describe(
+				"Informational record of the stored artifacts of the published commit: where each was built (Kody cloud, the publisher's CLI, or one of their execution contexts) and a SHA-256 of its modules. Null fields mean the artifact was stored before this was recorded. Kody does not check that an uploaded build was compiled from the pushed source, and nothing uses this record to allow or refuse a publish or a listing.",
+			),
 		published_commit: z
 			.string()
 			.nullable()
 			.describe(
-				'Current published Artifacts commit for this package source (same field as `repoShowPublishNote` defaults to). Null when nothing has been published yet.',
+				'Latest commit whose publish completed and was not held for approval. Never the held commit: while a publish is held this is the serving commit. Null when nothing has been published yet.',
+			),
+		kody_commit: z
+			.object({
+				commit: z.string(),
+				codemod_id: z.string(),
+				written_at: z.string(),
+				message: z.string(),
+			})
+			.nullable()
+			.optional()
+			.describe(
+				'Set when Kody, not the owner, wrote the published commit (a platform codemod). A clone made before then does not have it, so fetch and merge it before the next push or the push is not a fast-forward.',
+			),
+		serving_commit: z
+			.string()
+			.nullable()
+			.describe(
+				'The commit that is live: what apps, exports, jobs, and subscriptions run right now. It trails published_commit only while a new publish is still building. Null when nothing serves yet.',
+			),
+		held_commit: z
+			.string()
+			.nullable()
+			.describe(
+				'A commit that is built but held for capability approval. It serves nobody until the owner approves it at approval_url. Null when nothing is held, and for callers who cannot edit this package.',
+			),
+		approval_url: z
+			.string()
+			.nullable()
+			.describe(
+				'Owner page that approves held_commit. Null when held_commit is null.',
+			),
+		app_runs_as_warning: z
+			.string()
+			.optional()
+			.describe(
+				'Present when the package has an app that has no one to run as: its server-side Kody calls that act as the publisher fail until it is published again by the person the app should act as.',
 			),
 		exports: z.array(packageExportSurfaceSchema),
 		package_secrets: z
@@ -393,5 +468,21 @@ export const packageDetailSchema =
 			})
 			.describe(
 				'Credential needs (ADR 0068): the published `kody.credentials` closure, including needs inherited from statically imported packages (`from`), each with how it resolves for you. Options list only credentials you can Use; never values.',
+			),
+		machine: z
+			.object({
+				needs: z.array(
+					z.object({
+						name: z.string().describe('The name the machine gives the entry.'),
+						kind: z.enum(['command', 'lan', 'fs']),
+						description: z.string(),
+						hosts: z.array(z.string()).optional(),
+						ports: z.array(z.number()).optional(),
+						mode: z.enum(['ro', 'rw']).optional(),
+					}),
+				),
+			})
+			.describe(
+				'Machine access the package declares in `kody.machine`: named commands, local network destinations and host folders its code uses on an execution context. Only its own declarations; a package it imports does not pass access on. Declaring grants nothing: the machine defines each entry and its operator approves the package.',
 			),
 	})

@@ -5,6 +5,8 @@ import {
 	ensureArtifactsNamespace,
 	ensureD1Database,
 	ensureR2Bucket,
+	ensureR2BucketLifecycle,
+	listWithRetry,
 	isWranglerNotFoundOutput,
 	type runWrangler,
 	wranglerFailureLogLines,
@@ -53,10 +55,14 @@ test('ensureD1Database retries transient creates and reconciles already-existing
 				delays.push(ms)
 			},
 		}),
-	).resolves.toEqual({ name: 'kody-audit', id: 'database-uuid' })
+	).resolves.toEqual({
+		name: 'kody-audit',
+		id: 'database-uuid',
+		created: false,
+	})
 	expect(run).toHaveBeenCalledTimes(2)
 	expect(list).toHaveBeenCalledTimes(4)
-	expect(delays).toEqual([250, 1_000, 1_000])
+	expect(delays).toEqual([2_000, 1_000, 1_000])
 })
 
 test('ensureD1Database never guesses an ID when an existing database is not listed', async () => {
@@ -85,6 +91,126 @@ test('ensureD1Database never guesses an ID when an existing database is not list
 	expect(list).toHaveBeenCalledTimes(4)
 })
 
+const r2Name = 'kody-email-blobs'
+const wranglerOnly = { accountId: '', apiToken: '' }
+const r2Info = ['r2', 'bucket', 'info', r2Name]
+const r2Create = ['r2', 'bucket', 'create', r2Name]
+const r2Found = { status: 0, stdout: '', stderr: '', errorMessage: '' }
+const r2Missing = {
+	...r2Found,
+	status: 1,
+	stderr: 'The specified bucket does not exist. [code: 10006]',
+}
+const r2InternalError = {
+	...r2Found,
+	status: 1,
+	stderr:
+		'A request to the Cloudflare API (/accounts/acct/r2/buckets) failed. [code: 10001]',
+}
+
+test('ensureR2Bucket does not create a bucket that already exists', async () => {
+	consoleError.mockImplementation(() => {})
+	const run = vi.fn<typeof runWrangler>().mockReturnValue(r2Found)
+	await expect(
+		ensureR2Bucket({ ...wranglerOnly, name: r2Name, dryRun: false, run }),
+	).resolves.toEqual({ name: r2Name, created: false })
+	expect(run.mock.calls.map(([args]) => args)).toEqual([r2Info])
+})
+
+test('ensureR2Bucket accepts an existing bucket after a 10001 create error without retrying', async () => {
+	consoleError.mockImplementation(() => {})
+	const fetcher = mockFetch(
+		Response.json(
+			{
+				success: false,
+				errors: [
+					{ code: 10006, message: 'The specified bucket does not exist.' },
+				],
+			},
+			{ status: 404 },
+		),
+		ok({ name: r2Name }),
+	)
+	const run = vi.fn<typeof runWrangler>().mockReturnValue(r2InternalError)
+	const sleep = vi.fn<() => Promise<void>>()
+	await expect(
+		ensureR2Bucket({ ...creds, name: r2Name, fetcher, run, sleep }),
+	).resolves.toEqual({ name: r2Name, created: false })
+	expect(run.mock.calls.map(([args]) => args)).toEqual([r2Create])
+	const url = `https://api.cloudflare.com/client/v4/accounts/${creds.accountId}/r2/buckets/${r2Name}`
+	expect(
+		fetcher.mock.calls.map(([url, options]) => [url, options?.method]),
+	).toEqual([
+		[url, 'GET'],
+		[url, 'GET'],
+	])
+	expect(fetcher.mock.invocationCallOrder[0]).toBeLessThan(
+		run.mock.invocationCallOrder[0]!,
+	)
+	expect(run.mock.invocationCallOrder[0]).toBeLessThan(
+		fetcher.mock.invocationCallOrder[1]!,
+	)
+	expect(sleep).not.toHaveBeenCalled()
+})
+
+test('ensureR2Bucket fails after retrying a genuine create error while the bucket is missing', async () => {
+	consoleError.mockImplementation(() => {})
+	using exit = vi.spyOn(process, 'exit').mockImplementation(() => {
+		throw new Error('process exited')
+	})
+	const run = vi
+		.fn<typeof runWrangler>()
+		.mockImplementation((args) =>
+			args[2] === 'info' ? r2Missing : r2InternalError,
+		)
+	const sleep = vi.fn<(ms: number) => Promise<void>>()
+	await expect(
+		ensureR2Bucket({
+			...wranglerOnly,
+			name: r2Name,
+			dryRun: false,
+			run,
+			sleep,
+			maxAttempts: 3,
+		}),
+	).rejects.toThrow('process exited')
+	expect(exit).toHaveBeenCalledWith(1)
+	expect(consoleError).toHaveBeenCalledWith(
+		`Failed to create R2 bucket: ${r2Name}`,
+	)
+	expect(run.mock.calls.map(([args]) => args)).toEqual([
+		r2Info,
+		r2Create,
+		r2Info,
+		r2Create,
+		r2Info,
+		r2Create,
+		r2Info,
+	])
+	expect(sleep.mock.calls).toEqual([[2_000], [4_000]])
+})
+
+test('ensureR2Bucket creates a missing bucket and records that it was created', async () => {
+	consoleError.mockImplementation(() => {})
+	const run = vi
+		.fn<typeof runWrangler>()
+		.mockReturnValueOnce(r2Missing)
+		.mockReturnValueOnce(r2Found)
+	await expect(
+		ensureR2Bucket({ ...wranglerOnly, name: r2Name, dryRun: false, run }),
+	).resolves.toEqual({ name: r2Name, created: true })
+	expect(run.mock.calls.map(([args]) => args)).toEqual([r2Info, r2Create])
+})
+
+test('ensureR2Bucket dry run never probes or creates a bucket', async () => {
+	consoleError.mockImplementation(() => {})
+	const run = vi.fn<typeof runWrangler>()
+	await expect(
+		ensureR2Bucket({ name: r2Name, dryRun: true, run }),
+	).resolves.toEqual({ name: r2Name, created: false })
+	expect(run).not.toHaveBeenCalled()
+})
+
 test('ensureR2Bucket retries Cloudflare API flakes and accepts an already-created bucket', async () => {
 	consoleError.mockImplementation(() => {})
 	const run = vi
@@ -105,17 +231,19 @@ test('ensureR2Bucket retries Cloudflare API flakes and accepts an already-create
 	const delays: Array<number> = []
 	await expect(
 		ensureR2Bucket({
+			...wranglerOnly,
 			name: 'kody-email-blobs',
 			dryRun: false,
-			run,
+			run: (args, options) =>
+				args[2] === 'info' ? r2Missing : run(args, options),
 			sleep: async (ms) => {
 				delays.push(ms)
 			},
 			maxAttempts: 3,
 		}),
-	).resolves.toEqual({ name: 'kody-email-blobs' })
+	).resolves.toEqual({ name: 'kody-email-blobs', created: false })
 	expect(run).toHaveBeenCalledTimes(2)
-	expect(delays).toEqual([250])
+	expect(delays).toEqual([2_000])
 })
 
 function namespaceNotFound() {
@@ -167,7 +295,7 @@ test('ensureArtifactsNamespace waits for an activating namespace to become visib
 				now += ms
 			},
 		}),
-	).resolves.toEqual({ namespace: 'kody-pr-42' })
+	).resolves.toEqual({ namespace: 'kody-pr-42', created: true })
 	expect(fetcher).toHaveBeenCalledTimes(4)
 	expect(delays).toEqual([5_000])
 })
@@ -293,4 +421,87 @@ test('quiet wrangler failures skip the log when the caller expects the output', 
 		'wrangler (failed): wrangler delete gone --force',
 		'Authentication error [code: 10000]',
 	])
+})
+
+test('ensureR2BucketLifecycle retries an R2 internal error (10500)', async () => {
+	consoleError.mockImplementation(() => {})
+	const run = vi
+		.fn<typeof runWrangler>()
+		.mockReturnValueOnce({
+			status: 1,
+			stdout: '',
+			stderr:
+				'A request to the Cloudflare API (/accounts/acct/r2/buckets/kody-pr-1-repo-session-blobs/lifecycle) failed. We encountered an internal error. Please try again. [code: 10500]',
+			errorMessage: '',
+		})
+		.mockReturnValueOnce({
+			status: 0,
+			stdout: '',
+			stderr: '',
+			errorMessage: '',
+		})
+	const policy = {
+		rules: [{ id: 'expire', enabled: true, conditions: { prefix: 'v1/' } }],
+	}
+	await expect(
+		ensureR2BucketLifecycle({
+			name: 'kody-pr-1-repo-session-blobs',
+			policy,
+			dryRun: false,
+			run,
+			sleep: async () => {},
+		}),
+	).resolves.toEqual({ name: 'kody-pr-1-repo-session-blobs', policy })
+	expect(run).toHaveBeenCalledTimes(2)
+	for (const [, options] of run.mock.calls) {
+		expect(options?.timeoutMs).toBeUndefined()
+	}
+})
+
+test('listWithRetry retries a failed read-only list, then gives up', async () => {
+	consoleError.mockImplementation(() => {})
+	const delays: Array<number> = []
+	const wait = async (ms: number) => {
+		delays.push(ms)
+	}
+	const flaky = vi
+		.fn<() => Array<string>>()
+		.mockImplementationOnce(() => {
+			throw new Error('Failed to list D1 databases (wrangler d1 list --json).')
+		})
+		.mockReturnValueOnce(['kody-audit'])
+	await expect(listWithRetry(flaky, wait)).resolves.toEqual(['kody-audit'])
+	expect(delays).toEqual([2_000])
+	const broken = vi.fn<() => Array<string>>(() => {
+		throw new Error('still down')
+	})
+	await expect(listWithRetry(broken, wait, 3)).rejects.toThrow('still down')
+	expect(broken).toHaveBeenCalledTimes(3)
+})
+
+test('ensureD1Database retries the verification list after a successful create', async () => {
+	consoleError.mockImplementation(() => {})
+	const list = vi
+		.fn<() => Array<{ name: string; uuid: string }>>()
+		.mockReturnValueOnce([])
+		.mockImplementationOnce(() => {
+			throw new Error('Failed to list D1 databases (wrangler d1 list --json).')
+		})
+		.mockReturnValueOnce([{ name: 'kody-pr-1-db', uuid: 'db-1' }])
+	const run = vi.fn<typeof runWrangler>(() => ({
+		status: 0,
+		stdout: '',
+		stderr: '',
+		errorMessage: '',
+	}))
+	await expect(
+		ensureD1Database({
+			name: 'kody-pr-1-db',
+			dryRun: false,
+			list,
+			run,
+			sleep: async () => {},
+		}),
+	).resolves.toEqual({ name: 'kody-pr-1-db', id: 'db-1', created: true })
+	expect(list).toHaveBeenCalledTimes(3)
 })

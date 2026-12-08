@@ -1,7 +1,5 @@
-import {
-	getCapabilityVectorIndex,
-	isCapabilitySearchOffline,
-} from '#worker/vectorize/embedding.ts'
+import { hasVectorIndex } from '#worker/vectorize/vector-index-resolver.ts'
+import { isCapabilitySearchOffline } from '#worker/vectorize/embedding.ts'
 import {
 	reindexPagedVectorRows,
 	type VectorReindexSweepOptions,
@@ -22,9 +20,8 @@ export async function reindexJobVectors(
 	env: Env,
 	options?: VectorReindexSweepOptions,
 ): Promise<VectorReindexSweepResult> {
-	const index = getCapabilityVectorIndex(env)
-	if (!index) {
-		throw new Error('CAPABILITY_VECTOR_INDEX binding is not configured')
+	if (!hasVectorIndex(env)) {
+		throw new Error('Capability vector index binding is not configured')
 	}
 	if (isCapabilitySearchOffline(env)) {
 		return { upserted: 0, complete: true, afterId: null }
@@ -32,7 +29,6 @@ export async function reindexJobVectors(
 
 	return reindexPagedVectorRows({
 		env,
-		index,
 		kind: 'job',
 		pageSize: reindexPageSize,
 		afterId: options?.afterId,

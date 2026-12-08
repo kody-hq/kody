@@ -1,10 +1,27 @@
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdtempSync, readdirSync, writeFileSync } from 'node:fs'
+import {
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from 'node:fs'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { test } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
+import { gzipSync } from 'node:zlib'
+import {
+	publishBuilderVersion,
+	type EcpPublishBuildSource,
+} from '@kody-internal/shared/execution-context-protocol/frames.ts'
+import { publishBuilderArtifactPath } from '@kody-internal/shared/publish-builder-artifact.ts'
+import { buildPublishBuilder } from '../../../tools/build-publish-builder.mjs'
+import { runDevCheck } from '../src/dev-command.js'
 import {
 	isResourceLimitRefusal,
 	offloadCommandsText,
@@ -14,10 +31,15 @@ import {
 import {
 	buildWorkingTreeLocally,
 	contextCloneGitEnv,
+	gitMissingMessage,
+	loadPublishBuilder,
+	postPublishBuilderRequest,
 	publishBuildUploadUrl,
+	runContextPublishBuild,
 	runLocalPublishBuild,
 } from '../src/local-publish-build.js'
 import { OpenApiError } from '../src/open-api-client.js'
+import { ensureWorkerdBinary } from '../src/workerd-binary.js'
 
 function git(dir: string, ...args: Array<string>) {
 	return execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim()
@@ -38,7 +60,7 @@ function repo(files: Record<string, string>) {
 
 const encoder = new TextEncoder()
 const fakeBuilder = async () => ({
-	publishBuilderVersion: 2,
+	publishBuilderVersion,
 	close: async () => {},
 	buildPublishTargets: async (input: {
 		files: Array<{ path: string; base64: string }>
@@ -75,6 +97,7 @@ const fakeBuilder = async () => ({
 
 function fakeServer(alreadyUploaded: Array<string> = []) {
 	const puts: Array<string> = []
+	const chunks = new Map<string, Buffer>()
 	let sealed: Record<string, unknown> | null = null
 	const fetchFn = (async (url: string, init?: RequestInit) => {
 		assert.equal(
@@ -85,13 +108,15 @@ function fakeServer(alreadyUploaded: Array<string> = []) {
 			return Response.json({ uploaded_chunks: alreadyUploaded })
 		}
 		if (init.method === 'PUT') {
-			puts.push(url.split('/').at(-1)!)
+			const hash = url.split('/').at(-1)!
+			puts.push(hash)
+			chunks.set(hash, Buffer.from(init.body as Uint8Array))
 			return Response.json({ ok: true })
 		}
 		sealed = JSON.parse(String(init.body))
 		return Response.json({ ok: true, status: 'sealed' })
 	}) as typeof fetch
-	return { fetchFn, puts, sealed: () => sealed }
+	return { fetchFn, puts, chunks, sealed: () => sealed }
 }
 
 const ticket = (commit: string) => ({
@@ -154,6 +179,93 @@ test('a rerun resumes: chunks Kody already has are not uploaded again', async ()
 	assert.equal(result.reusedChunks, 1)
 })
 
+async function multiChunkBuilder() {
+	const builder = await fakeBuilder()
+	return {
+		...builder,
+		async buildPublishTargets(
+			input: Parameters<typeof builder.buildPublishTargets>[0],
+		) {
+			const result = await builder.buildPublishTargets(input)
+			Object.assign(
+				result.targets[0]!.modules,
+				Object.fromEntries(
+					Array.from({ length: 8 }, (_, index) => [
+						`chunk-${index}.js`,
+						encoder.encode(`js\0export default ${index}`),
+					]),
+				),
+			)
+			return result
+		},
+	}
+}
+
+test('uploads at most four distinct chunks at a time and waits before sealing', async (t) => {
+	const { dir, commit } = repo({ 'index.ts': 'export default 1' })
+	t.after(() => rmSync(dir, { recursive: true, force: true }))
+	const server = fakeServer()
+	let active = 0
+	let peak = 0
+	const result = await runLocalPublishBuild({
+		dir,
+		ticket: ticket(commit),
+		apiUrl: 'https://kody.test',
+		fetchFn: async (url, init) => {
+			if (init?.method === 'POST') {
+				assert.equal(active, 0)
+				assert.equal(server.puts.length, 8)
+			}
+			if (init?.method !== 'PUT') return server.fetchFn(url, init)
+			peak = Math.max(peak, ++active)
+			try {
+				await delay(10)
+				return await server.fetchFn(url, init)
+			} finally {
+				active -= 1
+			}
+		},
+		loadBuilder: multiChunkBuilder,
+	})
+	assert.equal(peak, 4)
+	assert.equal(new Set(server.puts).size, 8)
+	assert.equal(result.uploadedChunks, 8)
+	assert.equal(result.reusedChunks, 1)
+	assert.ok(server.sealed())
+})
+
+test('a rejected chunk PUT stops new uploads, drains in-flight PUTs, and does not seal', async (t) => {
+	const { dir, commit } = repo({ 'index.ts': 'export default 1' })
+	t.after(() => rmSync(dir, { recursive: true, force: true }))
+	const server = fakeServer()
+	let started = 0
+	let finished = 0
+	await assert.rejects(
+		runLocalPublishBuild({
+			dir,
+			ticket: ticket(commit),
+			apiUrl: 'https://kody.test',
+			fetchFn: async (url, init) => {
+				if (init?.method !== 'PUT') return server.fetchFn(url, init)
+				if (++started === 1) {
+					return Response.json(
+						{ error: { message: 'Build is not uploading' } },
+						{ status: 409 },
+					)
+				}
+				await delay(10)
+				finished += 1
+				return server.fetchFn(url, init)
+			},
+			loadBuilder: multiChunkBuilder,
+		}),
+		/Publish build upload failed: Build is not uploading/,
+	)
+	assert.equal(started, 4)
+	assert.equal(finished, 3)
+	assert.equal(server.sealed(), null)
+})
+
 test('local publish build refuses a dirty tree or a HEAD that is not the pushed commit', async () => {
 	const { dir, commit } = repo({
 		'package.json': '{}',
@@ -194,12 +306,20 @@ function repoWithKodyRemote(files: Record<string, string>) {
 
 function fakePublishCall(input: {
 	remote: string
+	/** What `packageGetGitRemote` returns; defaults to the bare repo path. */
+	mintedRemote?: string
 	confirm?: (expected: string) => string
 }) {
 	const calls: Array<{ operationId: string; params: Record<string, unknown> }> =
 		[]
 	const call = async (operationId: string, params: Record<string, unknown>) => {
 		calls.push({ operationId, params })
+		if (operationId === 'packageGetGitRemote') {
+			return {
+				remote: input.mintedRemote ?? input.remote,
+				git_extra_header: 'Authorization: Bearer minted-for-this-publish',
+			}
+		}
 		if (operationId === 'packagePublishBuildCreate') {
 			const expected = String(params.expected_commit)
 			// Kody resolves the commit from its own copy of the repo.
@@ -274,11 +394,125 @@ test('--build local pushes an unpushed HEAD, has Kody confirm it, then builds it
 	assert.equal(git(remote, 'rev-parse', 'refs/heads/main'), head)
 	assert.deepEqual(
 		kody.calls.map((entry) => entry.operationId),
-		['packagePublishBuildCreate', 'packagePublishExternalPush'],
+		[
+			'packageGetGitRemote',
+			'packagePublishBuildCreate',
+			'packagePublishExternalPush',
+		],
 	)
-	assert.equal(kody.calls[0]!.params.expected_commit, head)
+	assert.deepEqual(kody.calls[0]!.params, {
+		kody_id: '@me/pkg',
+		scope: 'write',
+		ttl_seconds: 900,
+	})
+	assert.equal(kody.calls[1]!.params.expected_commit, head)
 	assert.equal((server.sealed() as { commit: string }).commit, head)
 })
+
+for (const outcome of ['recovered', 'exhausted', 'non-404'] as const) {
+	test(`--build local rollout retry: ${outcome}`, async (t) => {
+		const { dir, remote, commit } = repoWithKodyRemote({
+			'package.json': '{}',
+			'index.ts': 'export default 1',
+		})
+		t.after(() => {
+			for (const path of [dir, remote])
+				rmSync(path, { recursive: true, force: true })
+		})
+		const events =
+			[{ type: 'files', files: [] }, { type: 'done' }]
+				.map((event) => JSON.stringify(event))
+				.join('\n') + '\n'
+		const artifact = gzipSync(
+			JSON.stringify({
+				entry: Buffer.from(
+					`export default { fetch: () => new Response(${JSON.stringify(events)}) }; // ${dir}`,
+				).toString('base64'),
+				wasm: {},
+			}),
+		)
+		const unavailable = '0'.repeat(64)
+		const available = createHash('sha256').update(artifact).digest('hex')
+		const kody = fakePublishCall({ remote })
+		let attempts = 0
+		const downloads: Array<string> = []
+		const uploads: Array<string> = []
+		const publish = runPublishWithBuild({
+			build: 'local',
+			target: { kody_id: '@me/pkg' },
+			call: async (operation, params) => {
+				const result = await kody.call(operation, params)
+				if (operation !== 'packagePublishBuildCreate') return result
+				assert.equal(params.expected_commit, commit)
+				const attempt = ++attempts
+				return {
+					...result,
+					build_id: `pb_${attempt}`,
+					upload_path: `/v1/publish-builds/pb_${attempt}`,
+					upload_ticket: `ticket_${attempt}`,
+					builder_digest:
+						outcome === 'recovered' && attempt > 1 ? available : unavailable,
+				}
+			},
+			apiUrl: 'https://kody.test',
+			cwd: dir,
+			interactive: false,
+			writeErr: () => {},
+			fetchFn: async (url, init) => {
+				const path = new URL(String(url)).pathname
+				if (path.startsWith('/v1/publish-builders/')) {
+					downloads.push(path)
+					if (path === publishBuilderArtifactPath(available))
+						return new Response(artifact)
+					assert.equal(path, publishBuilderArtifactPath(unavailable))
+					return new Response(null, {
+						status: outcome === 'non-404' ? 503 : 404,
+					})
+				}
+				uploads.push(path)
+				assert.equal(
+					new Headers(init?.headers).get('authorization'),
+					'Bearer ticket_2',
+				)
+				return Response.json({ status: 'sealed' })
+			},
+		})
+		if (outcome === 'recovered') {
+			assert.deepEqual(await publish, { status: 'published' })
+			assert.deepEqual(
+				downloads,
+				[unavailable, available].map(publishBuilderArtifactPath),
+			)
+			assert.deepEqual(uploads, [
+				'/v1/publish-builds/pb_2',
+				'/v1/publish-builds/pb_2/seal',
+			])
+			assert.equal(kody.calls.at(-1)?.params.publish_build_id, 'pb_2')
+		} else {
+			await assert.rejects(
+				publish,
+				outcome === 'exhausted'
+					? /still unavailable .* after retrying with fresh tickets/
+					: /HTTP 503/,
+			)
+			assert.equal(attempts, outcome === 'exhausted' ? 4 : 1)
+			assert.equal(downloads.length, attempts)
+			assert.deepEqual(uploads, [])
+			assert.equal(
+				kody.calls.some(
+					({ operationId }) => operationId === 'packagePublishExternalPush',
+				),
+				false,
+			)
+		}
+		assert.equal(
+			kody.calls.filter(
+				({ operationId }) => operationId === 'packageGetGitRemote',
+			).length,
+			1,
+		)
+	})
+}
 
 test('--build local never builds or uploads a commit Kody does not confirm', async () => {
 	const { dir, remote } = repoWithKodyRemote({
@@ -311,7 +545,10 @@ test('--build local never builds or uploads a commit Kody does not confirm', asy
 		runPublishWithBuild({
 			build: 'local',
 			target: { kody_id: '@me/pkg' },
-			call: async () => {
+			call: async (operationId, params) => {
+				if (operationId !== 'packagePublishBuildCreate') {
+					return await kody.call(operationId, params)
+				}
 				throw new Error(
 					'Kody sees abc, not your commit def. Nothing was built.',
 				)
@@ -330,8 +567,107 @@ test('--build local never builds or uploads a commit Kody does not confirm', asy
 	assert.equal(server.sealed(), null)
 	assert.deepEqual(
 		kody.calls.map((entry) => entry.operationId),
-		['packagePublishBuildCreate'],
+		['packageGetGitRemote', 'packagePublishBuildCreate', 'packageGetGitRemote'],
 	)
+})
+
+/**
+ * Serves a bare repo over git smart HTTP (`git http-backend`) and answers 401
+ * unless the request carries `authorization`, like a Kody minted remote.
+ */
+async function authenticatedGitRemote(bareDir: string, authorization: string) {
+	const server = createServer((request, response) => {
+		if (request.headers.authorization !== authorization) {
+			response.writeHead(401, { 'www-authenticate': 'Basic realm="kody"' })
+			response.end()
+			return
+		}
+		const url = new URL(request.url ?? '/', 'http://127.0.0.1')
+		const backend = spawn('git', ['http-backend'], {
+			env: {
+				...process.env,
+				GIT_PROJECT_ROOT: dirname(bareDir),
+				GIT_HTTP_EXPORT_ALL: '1',
+				REMOTE_USER: 'x',
+				REQUEST_METHOD: request.method ?? 'GET',
+				PATH_INFO: url.pathname,
+				QUERY_STRING: url.search.slice(1),
+				CONTENT_TYPE: request.headers['content-type'] ?? '',
+				HTTP_CONTENT_ENCODING: request.headers['content-encoding'] ?? '',
+				HTTP_GIT_PROTOCOL: String(request.headers['git-protocol'] ?? ''),
+			},
+		})
+		request.pipe(backend.stdin)
+		const chunks: Array<Buffer> = []
+		backend.stdout.on('data', (chunk: Buffer) => chunks.push(chunk))
+		backend.on('close', () => {
+			const output = Buffer.concat(chunks)
+			const split = output.indexOf('\r\n\r\n')
+			const headers = output.subarray(0, split).toString('utf8').split('\r\n')
+			let status = 200
+			for (const line of headers) {
+				const [name, ...rest] = line.split(':')
+				const value = rest.join(':').trim()
+				if (name!.toLowerCase() === 'status') status = Number.parseInt(value)
+				else response.setHeader(name!, value)
+			}
+			response.writeHead(status)
+			response.end(output.subarray(split + 4))
+		})
+	})
+	await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+	const { port } = server.address() as AddressInfo
+	return {
+		url: `http://127.0.0.1:${port}/${basename(bareDir)}`,
+		close: () => new Promise((resolve) => server.close(resolve)),
+	}
+}
+
+test('--build local pushes with a remote Kody mints, not the expired credential the clone stored', async () => {
+	const { dir, remote } = repoWithKodyRemote({
+		'package.json': '{}',
+		'index.ts': 'export default 1',
+	})
+	// The clone's remote answers 403 the way an Artifacts remote does once
+	// the token the checkout stored has expired.
+	const expired = createServer((_request, response) => {
+		response.writeHead(403).end('token expired')
+	})
+	await new Promise<void>((resolve) => expired.listen(0, '127.0.0.1', resolve))
+	const minted = await authenticatedGitRemote(
+		remote,
+		'Bearer minted-for-this-publish',
+	)
+	try {
+		const { port } = expired.address() as AddressInfo
+		git(
+			dir,
+			'remote',
+			'set-url',
+			'kody',
+			`http://x:expired-token@127.0.0.1:${port}/package.git`,
+		)
+		writeFileSync(join(dir, 'index.ts'), 'export default 2')
+		git(dir, 'commit', '--quiet', '-am', 'local change')
+		const head = git(dir, 'rev-parse', 'HEAD')
+		const kody = fakePublishCall({ remote, mintedRemote: minted.url })
+		const result = await runPublishWithBuild({
+			build: 'local',
+			target: { kody_id: '@me/pkg' },
+			call: kody.call,
+			apiUrl: 'https://kody.test',
+			cwd: dir,
+			interactive: false,
+			writeErr: () => {},
+			fetchFn: fakeServer().fetchFn,
+			loadBuilder: fakeBuilder,
+		})
+		assert.deepEqual(result, { status: 'published' })
+		assert.equal(git(remote, 'rev-parse', 'refs/heads/main'), head)
+	} finally {
+		await new Promise((resolve) => expired.close(resolve))
+		await minted.close()
+	}
 })
 
 test('a cloud resource-limit refusal prints the offload commands and docs link for agents', async () => {
@@ -442,6 +778,58 @@ test('the context clone token goes in git config env, never argv or the URL', ()
 	assert.equal(env.GIT_TERMINAL_PROMPT, '0')
 })
 
+test('dev check with offline and local build uses the frozen builder without fetching', async (t) => {
+	const { dir } = repo({
+		'package.json': JSON.stringify({
+			name: '@test/offline',
+			exports: { '.': './index.ts' },
+			kody: { id: 'offline', description: 'Offline check fixture' },
+		}),
+		'index.ts': 'export default function run() { return 1 }',
+		'README.md': '# Offline check fixture',
+		'AGENTS.md': '# Offline check fixture',
+	})
+	const cache = mkdtempSync(join(tmpdir(), 'kody-offline-check-'))
+	const previousCache = process.env.KODY_CACHE_DIR
+	const previousWorkerd = process.env.KODY_WORKERD_PATH
+	t.after(() => {
+		if (previousCache === undefined) delete process.env.KODY_CACHE_DIR
+		else process.env.KODY_CACHE_DIR = previousCache
+		if (previousWorkerd === undefined) delete process.env.KODY_WORKERD_PATH
+		else process.env.KODY_WORKERD_PATH = previousWorkerd
+		for (const path of [dir, cache])
+			rmSync(path, { recursive: true, force: true })
+	})
+	process.env.KODY_WORKERD_PATH = await ensureWorkerdBinary()
+	process.env.KODY_CACHE_DIR = cache
+	const fetch = t.mock.method(
+		globalThis,
+		'fetch',
+		async () => new Response(null, { status: 503 }),
+	)
+	const notice = t.mock.method(console, 'error', () => {})
+	let stdout = ''
+	const code = await runDevCheck({
+		target: 'mock',
+		cwd: dir,
+		io: {
+			stdout: (line) => {
+				stdout += line
+			},
+			stderr: () => {},
+		},
+		offline: true,
+		localBuild: { apiUrl: 'https://kody.test' },
+	})
+	assert.equal(code, 0, stdout)
+	assert.match(stdout, /local publish build.*2 targets/)
+	assert.match(
+		String(notice.mock.calls[0]?.arguments[0]),
+		/Using the embedded v3 publish builder/,
+	)
+	assert.equal(fetch.mock.callCount(), 0)
+})
+
 test('a builder that fails to start leaves no temp folder', async () => {
 	const { dir } = repo({ 'index.ts': 'export default 1' })
 	const leftovers = () =>
@@ -457,6 +845,7 @@ test('a builder that fails to start leaves no temp folder', async () => {
 				dir,
 				packageId: 'pkg-1',
 				apiUrl: 'https://kody.test',
+				loadBuilder: () => loadPublishBuilder(),
 			}),
 		)
 	} finally {
@@ -496,4 +885,248 @@ test('--context asks Kody to build on that context and is refused with --build l
 		/cannot be combined with --build local/,
 	)
 	assert.equal(calls.length, 1)
+})
+
+test('the context build uses the server plan even when its bundled schema predates form signing', async (t) => {
+	const manifest = JSON.stringify({
+		name: '@probe/form-webhook',
+		version: '1.0.0',
+		exports: { './receive': './receive.ts', './helper': './helper.ts' },
+		kody: {
+			id: 'form-webhook',
+			description: 'Synthetic form-signed webhook.',
+			webhooks: [
+				{
+					name: 'receive',
+					export: './receive',
+					verification: {
+						type: 'hmac-sha1',
+						header: 'x-form-signature',
+						secretName: 'exampleKey',
+						encoding: 'base64',
+						signedPayload: 'url.form-sorted',
+					},
+				},
+			],
+		},
+	})
+	const { dir, commit } = repo({
+		'package.json': manifest,
+		'receive.ts':
+			'import helper from "kody:@probe/form-webhook/helper"; export default function receive() { return new Response(helper()) }',
+		'helper.ts':
+			'export default function helper() { return "self-import marker" }',
+	})
+	const builderDir = join(dir, 'builder')
+	const previous = process.env.KODY_PUBLISH_BUILDER_DIR
+	process.env.KODY_PUBLISH_BUILDER_DIR = builderDir
+	t.after(() => {
+		if (previous === undefined) delete process.env.KODY_PUBLISH_BUILDER_DIR
+		else process.env.KODY_PUBLISH_BUILDER_DIR = previous
+		rmSync(dir, { recursive: true, force: true })
+	})
+	await buildPublishBuilder({ outDir: builderDir })
+	const bundlePath = join(builderDir, 'publish-builder.js')
+	const bundle = readFileSync(bundlePath, 'utf8')
+	const bundledEnum =
+		/webhookSignedPayloadValues = \[[^\]]+"url\.form-sorted"[^\]]*\]/
+	assert.match(bundle, bundledEnum)
+	writeFileSync(
+		bundlePath,
+		bundle.replace(
+			bundledEnum,
+			'webhookSignedPayloadValues = ["body", "timestamp.body"]',
+		),
+	)
+
+	const artifactTargets = [
+		{
+			kind: 'module',
+			bundleKind: 'module',
+			entryPoint: 'receive.ts',
+			artifactName: './receive',
+		},
+		{
+			kind: 'importable-module',
+			bundleKind: 'importable-module',
+			entryPoint: 'receive.ts',
+			artifactName: './receive',
+		},
+	] satisfies EcpPublishBuildSource['plan']['artifactTargets']
+	const source = {
+		kind: 'publish-build',
+		buildId: 'pb_1',
+		packageId: 'pkg-1',
+		packageName: '@probe/form-webhook',
+		commit,
+		builderVersion: publishBuilderVersion,
+		plan: {
+			manifestSha256: createHash('sha256').update(manifest).digest('hex'),
+			rootManifest: JSON.parse(manifest),
+			artifactTargets,
+			typecheckTargets: [
+				{ path: 'receive.ts', kind: 'module', emittedEventTopics: [] },
+			],
+		},
+		clone: { remote: dir, token: 'synthetic-clone', expiresAt: '' },
+		upload: { path: '/v1/publish-builds/pb_1', ticket: 'kpb_ticket' },
+	} satisfies EcpPublishBuildSource
+	const upload = fakeServer()
+	const input = {
+		userId: 'user-1',
+		apiUrl: 'https://kody.test',
+		fetchFn: upload.fetchFn,
+		loadBuilder: () => loadPublishBuilder(),
+	}
+	await assert.rejects(
+		runContextPublishBuild({
+			...input,
+			source: {
+				...source,
+				plan: { ...source.plan, manifestSha256: 'a'.repeat(64) },
+			},
+		}),
+		/package.json does not match the server's publish build plan/,
+	)
+	assert.equal(upload.sealed(), null)
+	await assert.rejects(
+		runContextPublishBuild({
+			...input,
+			source: { ...source, builderVersion: 2 },
+		}),
+		/supported server publish build plan/,
+	)
+	const result = await runContextPublishBuild({ ...input, source })
+	assert.equal(result.targets, artifactTargets.length)
+	assert.equal(upload.sealed()?.builderVersion, publishBuilderVersion)
+	const sealedTargets = upload.sealed()?.targets
+	assert(Array.isArray(sealedTargets))
+	assert.deepEqual(
+		sealedTargets.map(({ kind, bundleKind, entryPoint, artifactName }) => ({
+			kind,
+			bundleKind,
+			entryPoint,
+			artifactName,
+		})),
+		artifactTargets,
+	)
+	const modules = [...upload.chunks.values()].map((bytes) => bytes.toString())
+	assert(!modules.some((source) => source.includes('.__kody_linked__/')))
+	assert(modules.some((source) => source.includes('self-import marker')))
+})
+
+test('a context publish build on a machine without git says so', async () => {
+	const path = process.env.PATH
+	process.env.PATH = mkdtempSync(join(tmpdir(), 'kody-no-git-'))
+	try {
+		await assert.rejects(
+			runContextPublishBuild({
+				source: {
+					kind: 'publish-build',
+					buildId: 'pb_1',
+					packageId: 'pkg-1',
+					packageName: '@probe/package',
+					commit: 'a'.repeat(40),
+					builderVersion: publishBuilderVersion,
+					plan: {
+						manifestSha256: 'a'.repeat(64),
+						rootManifest: {},
+						artifactTargets: [],
+						typecheckTargets: [],
+					},
+					clone: {
+						remote: 'https://example.com/repo.git',
+						token: 'token',
+						expiresAt: '',
+					},
+					upload: { path: '/v1/publish-builds/pb_1', ticket: 'ticket' },
+				},
+				userId: 'user-1',
+				apiUrl: 'https://kody.example',
+			}),
+			{ message: gitMissingMessage },
+		)
+	} finally {
+		process.env.PATH = path
+	}
+})
+
+test('postPublishBuilderRequest streams NDJSON targets with binary Wasm bytes and surfaces premature close', async () => {
+	const wasmTagged = Buffer.concat([
+		Buffer.from('wasm\0', 'utf8'),
+		Buffer.from([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]),
+	])
+	let mode: 'ok' | 'error' | 'truncated' = 'ok'
+	const server = createServer((req, res) => {
+		req.resume()
+		req.on('end', () => {
+			res.writeHead(200, { 'content-type': 'application/x-ndjson' })
+			if (mode === 'error') {
+				res.end(
+					`${JSON.stringify({ type: 'error', message: 'Typecheck failed' })}\n`,
+				)
+				return
+			}
+			const filesLine = `${JSON.stringify({
+				type: 'files',
+				files: [{ path: 'src/add.wasm', size: 8, sha256: 'a'.repeat(64) }],
+			})}\n`
+			res.write(filesLine.slice(0, 20))
+			res.write(filesLine.slice(20))
+			if (mode === 'truncated') {
+				res.end()
+				return
+			}
+			res.write(
+				`${JSON.stringify({
+					type: 'target',
+					target: {
+						kind: 'export',
+						bundleKind: 'module',
+						artifactName: '.',
+						entryPoint: 'src/index.ts',
+					},
+					mainModule: 'bundle.js',
+					modules: {
+						'bundle.js': Buffer.from('js\0export default 1').toString('base64'),
+						'./.__kody_wasm__/add.wasm': wasmTagged.toString('base64'),
+					},
+				})}\n`,
+			)
+			res.end(`${JSON.stringify({ type: 'done' })}\n`)
+		})
+	})
+	await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+	const port = (server.address() as AddressInfo).port
+	try {
+		const built = await postPublishBuilderRequest({
+			port,
+			payload: '{}',
+			getStderr: () => '',
+		})
+		assert.equal(built.files.length, 1)
+		assert.equal(built.targets.length, 1)
+		assert.deepEqual(
+			built.targets[0]?.modules['./.__kody_wasm__/add.wasm'],
+			new Uint8Array(wasmTagged),
+		)
+
+		mode = 'error'
+		await assert.rejects(
+			postPublishBuilderRequest({ port, payload: '{}', getStderr: () => '' }),
+			/Typecheck failed/,
+		)
+
+		mode = 'truncated'
+		await assert.rejects(
+			postPublishBuilderRequest({
+				port,
+				payload: '{}',
+				getStderr: () => 'workerd exited early',
+			}),
+			/builder stream ended before completion[\s\S]*workerd exited early/,
+		)
+	} finally {
+		await new Promise<void>((resolve) => server.close(() => resolve()))
+	}
 })

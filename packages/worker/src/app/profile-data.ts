@@ -17,7 +17,7 @@ import {
 	type EffectivePermissions,
 } from '#worker/authorization/authorize.ts'
 import {
-	getCommunityProfileByUsername,
+	prepareCommunityProfileByUsername,
 	getCommunityTeamOrgProfileBySlug,
 	getProfileActivity,
 	listProfileRepositories,
@@ -185,12 +185,14 @@ async function loadProfileDataUncached(
 		return null
 	}
 
-	const user = await readAuthenticatedAppUser(request, env, options)
-	const profile = await getCommunityProfileByUsername({
-		env,
-		username,
-		includePrivate: true,
-	})
+	const [user, profile] = await Promise.all([
+		readAuthenticatedAppUser(request, env, options),
+		prepareCommunityProfileByUsername({
+			env,
+			username,
+			includePrivate: true,
+		}),
+	])
 	if (!profile)
 		return await loadTeamOrgProfileData({
 			env,
@@ -205,50 +207,72 @@ async function loadProfileDataUncached(
 		return null
 	}
 
-	const ownerOrgId = await resolveProfileOwnerOrgId({
-		env,
-		username: profile.username,
-		personId: profile.userId,
-	})
-	const binding = user
-		? await loadOrgBindingForOrg(env.APP_DB, user.mcpUser.userId, ownerOrgId)
-		: null
-
-	const packageLimit = resource.limit
-	const serverQuery =
-		packageLimit == null ? undefined : resource.query || undefined
-	// Owners, members, and grant holders: list private inventory then filter
-	// with canSeeResource (uncapped so the limit cannot hide visible rows).
-	// Everyone else: SQL public-only so private names never leave the server.
-	const includePrivate = binding != null
-
-	const [repositories, activity, access] = await Promise.all([
-		listProfileRepositories({
-			env,
-			ownerStableUserId: ownerOrgId,
-			ownerUsername: profile.username,
-			...(serverQuery ? { query: serverQuery } : {}),
-			...(includePrivate || packageLimit == null
-				? {}
-				: { limit: packageLimit }),
-			includePrivate,
-		}),
+	const [
+		profileDetails,
+		activity,
+		{ ownerOrgId, binding, packageLimit, includePrivate, repositories, access },
+	] = await Promise.all([
+		profile.loadDetails(),
 		getProfileActivity({
 			env,
 			actorUserId: profile.userId,
 			limit: defaultProfileActivityLimit,
 			isSelf,
 		}),
-		binding && user
-			? computeEffectivePermissions({
+		(async () => {
+			const ownerOrgId = await resolveProfileOwnerOrgId({
+				env,
+				username: profile.username,
+				personId: profile.userId,
+			})
+			const binding = user
+				? await loadOrgBindingForOrg(
+						env.APP_DB,
+						user.mcpUser.userId,
+						ownerOrgId,
+					)
+				: null
+
+			const packageLimit = resource.limit
+			const serverQuery =
+				packageLimit == null ? undefined : resource.query || undefined
+			// Owners, members, and grant holders: list private inventory then filter
+			// with canSeeResource (uncapped so the limit cannot hide visible rows).
+			// Everyone else: SQL public-only so private names never leave the server.
+			const includePrivate = binding != null
+
+			const [repositories, access] = await Promise.all([
+				listProfileRepositories({
 					env,
-					request: deriveRequestContext({
-						user: user.mcpUser,
-						source: { kind: 'session' },
-						orgBinding: binding,
-					}),
-				})
-			: Promise.resolve(null),
+					ownerStableUserId: ownerOrgId,
+					ownerUsername: profile.username,
+					...(serverQuery ? { query: serverQuery } : {}),
+					...(includePrivate || packageLimit == null
+						? {}
+						: { limit: packageLimit }),
+					includePrivate,
+				}),
+				binding && user
+					? computeEffectivePermissions({
+							env,
+							request: deriveRequestContext({
+								user: user.mcpUser,
+								source: { kind: 'session' },
+								orgBinding: binding,
+							}),
+						})
+					: Promise.resolve(null),
+			])
+
+			return {
+				ownerOrgId,
+				binding,
+				packageLimit,
+				includePrivate,
+				repositories,
+				access,
+			}
+		})(),
 	])
 
 	const allVisible =
@@ -270,7 +294,7 @@ async function loadProfileDataUncached(
 
 	return {
 		ok: true,
-		profile: toPublicCommunityProfile(profile),
+		profile: toPublicCommunityProfile(profileDetails),
 		packages: visible.map((pkg) => {
 			if (!pkg.hasPackage || !access || !binding) {
 				return toPublicProfilePackageItem(pkg, {

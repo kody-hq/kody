@@ -1,17 +1,24 @@
 /** @jsxImportSource @emotion/react */
+import { useResourceLifetime } from '../lib/primitives.ts'
+import { Input } from '../components/input.tsx'
+import { Button } from '../components/button.tsx'
 import {
 	presentationNoteCues,
 	presentationRevealIds,
 	type PresentationSlideOperation,
 	type readWorkspacePresentation,
 } from '#universal/workspace-presentation.ts'
-import { colors, radius, typography } from '#universal/styles/tokens.ts'
 import {
-	getGhostButtonCss,
-	getPrimaryButtonCss,
-	inputCss,
+	spacing,
+	colors,
+	radius,
+	typography,
+} from '#universal/styles/tokens.ts'
+import {
+	getButtonCss,
+	getFieldControlCss,
 } from '#universal/styles/style-primitives.ts'
-import { useEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import { PresentationLayoutEditor } from './presentation-layout-editor.tsx'
 import { ModalDialog } from '../components/modal-dialog.tsx'
 import {
@@ -22,8 +29,12 @@ import {
 	type SlideLayoutContent,
 } from '#universal/presentation-slide-layouts.ts'
 import { htmlPreviewMaxBytes } from '#universal/html-preview.ts'
-import { Menu } from '@base-ui/react/menu'
-import { ScopedMenuPopup } from '../components/scoped-menu-popup.tsx'
+import {
+	Menu,
+	MenuContent,
+	MenuItem,
+	MenuTrigger,
+} from '../components/menu.tsx'
 import { renderIcon } from '../components/icon.tsx'
 import {
 	overlayItemCss,
@@ -32,7 +43,7 @@ import {
 
 type Slide = ReturnType<typeof readWorkspacePresentation>['slides'][number]
 
-const buttonCss = getGhostButtonCss({ size: 'sm' })
+const buttonCss = getButtonCss({ variant: 'ghost', size: 'sm' })
 
 function SlideThumbnail({
 	aspectRatio,
@@ -43,9 +54,9 @@ function SlideThumbnail({
 }) {
 	const root = useRef<HTMLDivElement>(null)
 	const [visible, setVisible] = useState(false)
-	useEffect(() => {
+	useResourceLifetime(() => {
 		const element = root.current
-		if (!element) return
+		if (!element) return () => {}
 		const observer = new IntersectionObserver(([entry]) =>
 			setVisible(Boolean(entry?.isIntersecting)),
 		)
@@ -80,7 +91,7 @@ export function PresentationSlideRail({
 	renderThumbnail,
 	onEdit,
 }: {
-	slides: Slide[]
+	slides: Array<Slide>
 	index: number
 	imported: boolean
 	aspectRatio: number
@@ -144,9 +155,16 @@ export function PresentationSlideRail({
 			}}
 		>
 			{onEdit && (
-				<div css={{ display: 'flex', gap: 4, padding: 6 }}>
+				<div
+					css={{
+						display: 'flex',
+						gap: spacing.xs,
+						padding: `calc(${spacing.xs} * 6 / 4)`,
+					}}
+				>
 					{!imported && (
-						<button
+						<Button
+							variant="ghost"
 							type="button"
 							aria-label="Add slide"
 							css={buttonCss}
@@ -161,142 +179,138 @@ export function PresentationSlideRail({
 							}
 						>
 							{renderIcon('plus')}
-						</button>
+						</Button>
 					)}
-					<Menu.Root>
-						<Menu.Trigger aria-label="Slide options" css={buttonCss}>
+					<Menu>
+						<MenuTrigger aria-label="Slide options" css={buttonCss}>
 							⋯
-						</Menu.Trigger>
-						<Menu.Portal>
-							<Menu.Positioner sideOffset={4} align="start">
-								<ScopedMenuPopup
-									aria-label="Slide options"
-									css={overlayPopupCss}
+						</MenuTrigger>
+						<MenuContent
+							scopeHotkeys
+							sideOffset={4}
+							align="start"
+							aria-label="Slide options"
+							css={overlayPopupCss}
+						>
+							<MenuItem
+								css={overlayItemCss}
+								onClick={() =>
+									setRename({ id: current.id, title: current.title })
+								}
+							>
+								Rename slide
+							</MenuItem>
+							<MenuItem css={overlayItemCss} onClick={openReveals}>
+								Edit reveals
+							</MenuItem>
+							{currentLayout && (
+								<MenuItem
+									css={overlayItemCss}
+									onClick={() =>
+										setLayout({
+											id: currentLayout.layout,
+											label: 'Edit slide content',
+											edit: {
+												...currentLayout,
+												slideId: current.id,
+												html: current.html,
+											},
+										})
+									}
 								>
-									<Menu.Item
+									Edit slide content
+								</MenuItem>
+							)}
+							{!imported &&
+								slides.some((slide) =>
+									readPresentationSlideLayout(slide.html),
+								) && (
+									<MenuItem
 										css={overlayItemCss}
 										onClick={() =>
-											setRename({ id: current.id, title: current.title })
+											setDeckBackground(
+												currentLayout?.background ??
+													nativeSlideLayoutStyle.background,
+											)
 										}
 									>
-										Rename slide
-									</Menu.Item>
-									<Menu.Item css={overlayItemCss} onClick={openReveals}>
-										Edit reveals
-									</Menu.Item>
-									{currentLayout && (
-										<Menu.Item
-											css={overlayItemCss}
-											onClick={() =>
-												setLayout({
-													id: currentLayout.layout,
-													label: 'Edit slide content',
-													edit: {
-														...currentLayout,
-														slideId: current.id,
-														html: current.html,
-													},
-												})
-											}
-										>
-											Edit slide content
-										</Menu.Item>
-									)}
-									{!imported &&
-										slides.some((slide) =>
-											readPresentationSlideLayout(slide.html),
-										) && (
-											<Menu.Item
-												css={overlayItemCss}
-												onClick={() =>
-													setDeckBackground(
-														currentLayout?.background ??
-															nativeSlideLayoutStyle.background,
-													)
-												}
-											>
-												Change deck background
-											</Menu.Item>
-										)}
-									{!imported &&
-										presentationSlideLayouts.map((item) => (
-											<Menu.Item
-												key={item.id}
-												css={overlayItemCss}
-												disabled={slides.length >= 250}
-												onClick={() => setLayout(item)}
-											>
-												Add {item.label.toLowerCase()}
-											</Menu.Item>
-										))}
-									<Menu.Item
+										Change deck background
+									</MenuItem>
+								)}
+							{!imported &&
+								presentationSlideLayouts.map((item) => (
+									<MenuItem
+										key={item.id}
 										css={overlayItemCss}
 										disabled={slides.length >= 250}
-										onClick={() =>
-											insert({
-												...current,
-												id: crypto.randomUUID(),
-												title: (current.title.slice(0, 195) + ' copy').trim(),
-												...(imported && {
-													sceneId: current.sceneId ?? current.title,
-												}),
-											})
-										}
+										onClick={() => setLayout(item)}
 									>
-										Duplicate slide
-									</Menu.Item>
-									<Menu.Item
-										css={overlayItemCss}
-										disabled={index === 0}
-										onClick={() =>
-											onEdit({
-												kind: 'move',
-												id: current.id,
-												after_id: slides[index - 2]?.id ?? null,
-											})
-										}
-									>
-										Move earlier
-									</Menu.Item>
-									<Menu.Item
-										css={overlayItemCss}
-										disabled={index === slides.length - 1}
-										onClick={() => {
-											const next = slides[index + 1]
-											if (next)
-												onEdit({
-													kind: 'move',
-													id: current.id,
-													after_id: next.id,
-												})
-										}}
-									>
-										Move later
-									</Menu.Item>
-									<Menu.Item
-										css={overlayItemCss}
-										disabled={slides.length === 1}
-										onClick={() => {
-											const adjacent = slides[index + 1] ?? slides[index - 1]
-											if (
-												adjacent &&
-												onEdit({ kind: 'remove', id: current.id })
-											)
-												onSelect(adjacent.id)
-										}}
-									>
-										Remove slide
-									</Menu.Item>
-								</ScopedMenuPopup>
-							</Menu.Positioner>
-						</Menu.Portal>
-					</Menu.Root>
+										Add {item.label.toLowerCase()}
+									</MenuItem>
+								))}
+							<MenuItem
+								css={overlayItemCss}
+								disabled={slides.length >= 250}
+								onClick={() =>
+									insert({
+										...current,
+										id: crypto.randomUUID(),
+										title: (current.title.slice(0, 195) + ' copy').trim(),
+										...(imported && {
+											sceneId: current.sceneId ?? current.title,
+										}),
+									})
+								}
+							>
+								Duplicate slide
+							</MenuItem>
+							<MenuItem
+								css={overlayItemCss}
+								disabled={index === 0}
+								onClick={() =>
+									onEdit({
+										kind: 'move',
+										id: current.id,
+										after_id: slides[index - 2]?.id ?? null,
+									})
+								}
+							>
+								Move earlier
+							</MenuItem>
+							<MenuItem
+								css={overlayItemCss}
+								disabled={index === slides.length - 1}
+								onClick={() => {
+									const next = slides[index + 1]
+									if (next)
+										onEdit({
+											kind: 'move',
+											id: current.id,
+											after_id: next.id,
+										})
+								}}
+							>
+								Move later
+							</MenuItem>
+							<MenuItem
+								css={overlayItemCss}
+								disabled={slides.length === 1}
+								onClick={() => {
+									const adjacent = slides[index + 1] ?? slides[index - 1]
+									if (adjacent && onEdit({ kind: 'remove', id: current.id }))
+										onSelect(adjacent.id)
+								}}
+							>
+								Remove slide
+							</MenuItem>
+						</MenuContent>
+					</Menu>
 				</div>
 			)}
 			<ol
 				css={{
 					margin: 0,
-					padding: 6,
+					padding: `calc(${spacing.xs} * 6 / 4)`,
 					listStyle: 'none',
 					overflowY: 'auto',
 					minHeight: 0,
@@ -351,7 +365,7 @@ export function PresentationSlideRail({
 						}}
 						css={{
 							position: 'relative',
-							marginBlockEnd: 6,
+							marginBlockEnd: `calc(${spacing.xs} * 6 / 4)`,
 							opacity: draggedSlide === slide.id ? 0.6 : 1,
 							...(dropTarget?.id === slide.id && {
 								'&::after': {
@@ -372,7 +386,8 @@ export function PresentationSlideRail({
 								render={() => renderThumbnail(slide)}
 							/>
 						)}
-						<button
+						<Button
+							variant="ghost"
 							type="button"
 							aria-current={position === index ? 'true' : undefined}
 							onClick={() => onSelect(slide.id)}
@@ -380,10 +395,10 @@ export function PresentationSlideRail({
 								display: 'grid',
 								gridTemplateColumns: '2ch minmax(0, 1fr)',
 								alignItems: 'baseline',
-								gap: 6,
+								gap: `calc(${spacing.xs} * 6 / 4)`,
 								textAlign: 'start',
 								width: '100%',
-								padding: '6px 5px',
+								padding: `calc(${spacing.xs} * 6 / 4) calc(${spacing.xs} * 5 / 4)`,
 								border: 0,
 								borderRadius: radius.sm,
 								font: 'inherit',
@@ -402,7 +417,7 @@ export function PresentationSlideRail({
 						>
 							<span css={{ color: colors.textMuted }}>{position + 1}</span>
 							<span css={{ overflowWrap: 'anywhere' }}>{slide.title}</span>
-						</button>
+						</Button>
 					</li>
 				))}
 			</ol>
@@ -413,7 +428,7 @@ export function PresentationSlideRail({
 					onClose={() => setRename(undefined)}
 				>
 					<form
-						css={{ display: 'grid', gap: 12 }}
+						css={{ display: 'grid', gap: `calc(${spacing.xs} * 12 / 4)` }}
 						onSubmit={(event) => {
 							event.preventDefault()
 							const title = rename.title.trim()
@@ -434,8 +449,8 @@ export function PresentationSlideRail({
 					>
 						<label>
 							Slide title
-							<input
-								css={inputCss}
+							<Input
+								css={getFieldControlCss()}
 								value={rename.title}
 								required
 								maxLength={200}
@@ -444,13 +459,14 @@ export function PresentationSlideRail({
 								}
 							/>
 						</label>
-						<button
+						<Button
 							type="submit"
-							css={getPrimaryButtonCss()}
+							variant="primary"
+							size="sm"
 							disabled={!rename.title.trim()}
 						>
 							Rename
-						</button>
+						</Button>
 					</form>
 				</ModalDialog>
 			)}
@@ -461,7 +477,7 @@ export function PresentationSlideRail({
 					onClose={() => setReveals(undefined)}
 				>
 					<form
-						css={{ display: 'grid', gap: 12 }}
+						css={{ display: 'grid', gap: `calc(${spacing.xs} * 12 / 4)` }}
 						onSubmit={(event) => {
 							event.preventDefault()
 							const latest = slides.find(({ id }) => id === reveals.slide.id)
@@ -494,8 +510,8 @@ export function PresentationSlideRail({
 						<ol
 							css={{
 								display: 'grid',
-								gap: 8,
-								paddingInlineStart: 20,
+								gap: spacing.sm,
+								paddingInlineStart: `calc(${spacing.xs} * 20 / 4)`,
 								margin: 0,
 								maxHeight: '45vh',
 								overflowY: 'auto',
@@ -511,17 +527,21 @@ export function PresentationSlideRail({
 								return (
 									<li key={entry.id}>
 										<div
-											css={{ display: 'flex', alignItems: 'center', gap: 6 }}
+											css={{
+												display: 'flex',
+												alignItems: 'center',
+												gap: `calc(${spacing.xs} * 6 / 4)`,
+											}}
 										>
 											{imported && (
-												<input
+												<Input
 													aria-label={
 														'Timeline position for reveal ' +
 														(index + 1) +
 														' in seconds'
 													}
 													type="number"
-													css={inputCss}
+													css={getFieldControlCss()}
 													min={0}
 													step="any"
 													required
@@ -547,7 +567,8 @@ export function PresentationSlideRail({
 												{cue?.split('\n')[0] || 'No speaker cue'}
 											</span>
 											{[-1, 1].map((delta) => (
-												<button
+												<Button
+													variant="ghost"
 													key={delta}
 													type="button"
 													css={buttonCss}
@@ -567,9 +588,10 @@ export function PresentationSlideRail({
 													<span aria-hidden="true">
 														{delta < 0 ? '↑' : '↓'}
 													</span>
-												</button>
+												</Button>
 											))}
-											<button
+											<Button
+												variant="ghost"
 												type="button"
 												css={buttonCss}
 												aria-label={'Remove reveal ' + (index + 1)}
@@ -584,7 +606,7 @@ export function PresentationSlideRail({
 												}
 											>
 												<span aria-hidden="true">×</span>
-											</button>
+											</Button>
 										</div>
 									</li>
 								)
@@ -592,7 +614,8 @@ export function PresentationSlideRail({
 						</ol>
 						{revealError && <p role="alert">{revealError}</p>}
 						<div css={{ display: 'flex', justifyContent: 'space-between' }}>
-							<button
+							<Button
+								variant="ghost"
 								type="button"
 								css={buttonCss}
 								disabled={reveals.entries.length >= 100}
@@ -610,10 +633,10 @@ export function PresentationSlideRail({
 								}
 							>
 								Add reveal
-							</button>
-							<button type="submit" css={getPrimaryButtonCss()}>
+							</Button>
+							<Button type="submit" variant="primary" size="sm">
 								Save reveals
-							</button>
+							</Button>
 						</div>
 					</form>
 				</ModalDialog>
@@ -625,7 +648,7 @@ export function PresentationSlideRail({
 					onClose={() => setDeckBackground(undefined)}
 				>
 					<form
-						css={{ display: 'grid', gap: 12 }}
+						css={{ display: 'grid', gap: `calc(${spacing.xs} * 12 / 4)` }}
 						onSubmit={(event) => {
 							event.preventDefault()
 							if (
@@ -637,7 +660,9 @@ export function PresentationSlideRail({
 								setDeckBackground(undefined)
 						}}
 					>
-						<label css={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+						<label
+							css={{ display: 'flex', alignItems: 'center', gap: spacing.sm }}
+						>
 							Background color
 							<input
 								type="color"
@@ -645,9 +670,9 @@ export function PresentationSlideRail({
 								onChange={(event) => setDeckBackground(event.target.value)}
 							/>
 						</label>
-						<button type="submit" css={getPrimaryButtonCss()}>
+						<Button type="submit" variant="primary" size="sm">
 							Apply to layout slides
-						</button>
+						</Button>
 					</form>
 				</ModalDialog>
 			)}

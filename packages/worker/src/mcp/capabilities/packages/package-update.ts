@@ -4,7 +4,11 @@ import {
 } from '#worker/orgs/org-audit.ts'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
-import { authorizePackageWrite } from '#worker/authorization/authorize.ts'
+import {
+	authorize,
+	authorizePackageWrite,
+	packageResource,
+} from '#worker/authorization/authorize.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import {
@@ -51,6 +55,7 @@ import {
 } from '#worker/package-capabilities/security-audit-next-step.ts'
 import { packageSecurityAuditRecordOperation } from '#universal/package-security-audit-prompt.ts'
 import { packageSummarySchema, toPackageSummary } from './shared.ts'
+import { runProtectedMainMigrationForPackage } from '#worker/app/package-merge-requests.ts'
 
 const securityAuditNextStepSchema = z.object({
 	next_step: z.string(),
@@ -63,7 +68,7 @@ const securityAuditNextStepSchema = z.object({
 			fingerprint: z.string(),
 		})
 		.describe(
-			`Exact values for ${packageSecurityAuditRecordOperation}. Add verdict ("pass" or "concerns"), summary, and optionally auditor.`,
+			`Exact values for ${packageSecurityAuditRecordOperation}. Add summary, criteria (a grade for every rubric criterion in audit_prompt), and optional metadata; the server computes the verdict.`,
 		),
 	audit_prompt: z
 		.string()
@@ -92,7 +97,7 @@ const packageUpdateChangesSchema = z
 			.boolean()
 			.optional()
 			.describe(
-				'When true, lock publishes so later agent publishes need a website click. Agents can lock but cannot unlock; send the owner to the package page (/@{username}/{kodyId}) to unlock.',
+				'When true, protect the default branch and route changes through merge requests. Agents need package:publish to lock. Only the owner can unlock on the website.',
 			),
 		visibility: z
 			.enum(['public', 'private'])
@@ -104,11 +109,18 @@ const packageUpdateChangesSchema = z
 			.boolean()
 			.optional()
 			.describe(
-				`Internet-visible app serving. Independent of visibility/forkable. Setting true makes the package internet-visible right away when either (1) self-publish applies (the resolved capability set is empty, nothing in the dependency tree declares a credential or another capability, a security audit with verdict pass is recorded for the current published commit + fingerprint, and the caller may package:publish), or (2) the owner already approved the current capability set (matching pin) — then went_public is approved without another Approve click. An unpublished package is refused with an error: publish it first. Otherwise agents cannot approve the capability set: it returns an approval_url for the owner website and self_publish_blocker (or self_publish_error when applying a matching pin failed) says why. When the published version has no security audit, it also returns security_audit: run that audit and record it with ${packageSecurityAuditRecordOperation} using security_audit.args. Recording verdict pass re-evaluates the pending request and self-publishes when everything else allows it; otherwise hand the owner approval_url. Calling this again with internet_visible true also re-evaluates. Setting false turns off public app serving (requires confirm_name).`,
+				`Internet-visible app serving. Independent of visibility/forkable. Setting true makes the package internet-visible right away when either (1) self-publish applies (the resolved capability set is empty, nothing in the dependency tree declares a credential or another capability, a security audit with verdict pass is recorded for the current published commit + fingerprint, and the caller may package:publish), or (2) the owner already approved the current capability set (matching pin) — then went_public is approved without another Approve click. An unpublished package is refused with an error: publish it first. Otherwise agents cannot approve the capability set: it returns an approval_url for the owner website and self_publish_blocker (or self_publish_error when applying a matching pin failed) says why. When the published version has no security audit, it also returns security_audit: run that audit and record it with ${packageSecurityAuditRecordOperation} using security_audit.args. Recording an audit whose computed verdict is pass re-evaluates the pending request and self-publishes when everything else allows it; otherwise hand the owner approval_url. Calling this again with internet_visible true also re-evaluates. Setting false turns off public app serving (requires confirm_name).`,
+			),
+		redirect_page_to_app: z
+			.boolean()
+			.optional()
+			.describe(
+				'Owner opt-in for app packages: when true, browser visitors to the package page (/@owner/leaf) are sent to the hosted app with a temporary redirect. People who can manage the package still see the page, and ?stay shows it to anyone allowed to see it. For a private package whose app is internet-visible, logged-out visitors are redirected to the app without seeing package details. Agents and API, MCP, and CLI reads are unaffected. Requires an app (package.json kody.app). Defaults false.',
 			),
 	})
 	.refine(
 		(changes) =>
+			changes.redirect_page_to_app !== undefined ||
 			changes.hidden !== undefined ||
 			changes.locked !== undefined ||
 			changes.visibility !== undefined ||
@@ -125,7 +137,7 @@ export const packageUpdateCapability = defineDomainCapability(
 		contextRuns: 'allow',
 		orgPermission: 'package:write',
 		description:
-			'Update mutable settings for a saved package: hidden search-discovery, publish lock (`changes.locked: true`; agents cannot unlock), repo visibility / forkable (`changes.visibility`), and internet-visible app serving (`changes.internet_visible`). Making a package public lists it on /community with full source and fork. Before setting visibility public, review source, README, Intent, description, tags, examples, and hardcoded identifiers for overly personal material. If anything looks personal or household-specific, do not publish yet — tell the user what you found, suggest how to generalize, and wait for explicit go-ahead. No MIT, logo, or Intent platform gates. Making it private unlists it (public URLs 404; forks keep their copies) — pass confirm_name matching the package slug after the owner typed that name. Internet-visible is independent of forkable and requires owner capability approval on the website. Canonical package metadata such as name, description, and tags remains derived from package.json. Visibility is not package.json#private.',
+			'Change search visibility, publish protection (changes.locked), repo visibility (changes.visibility), internet-visible app serving (changes.internet_visible), or redirect package page visitors to the hosted app (changes.redirect_page_to_app). Locking protects the default branch and moves pending commits into a merge request. Agents need package:publish; only the owner can unlock or merge on the website. Public lists full source and fork on /community. Before making public, review source, README, Intent, description, tags, examples and hardcoded IDs for personal/household details. Stop if found: report them, suggest generalizing and wait for explicit approval. No MIT, logo or Intent gate. Private unlists (public URLs 404; forks remain). Pass confirm_name only after the owner types the matching slug. Internet-visible is separate and requires owner capability approval on the website. Metadata comes from package.json; visibility is not package.json#private.',
 		keywords: [
 			'package',
 			'update',
@@ -181,7 +193,7 @@ export const packageUpdateCapability = defineDomainCapability(
 			self_publish_blocker: selfPublishBlockerSchema
 				.optional()
 				.describe(
-					`Why internet_visible waits on owner Approve instead of self-publishing: the capability set has credentials or storage to approve, a package in the tree is unpublished, a dependency republished since this package's publish (stale_dependencies: publish this package again), the tree declares credentials, the tree declares other capabilities, the current published commit + fingerprint has no security audit (not_audited) or one with verdict concerns (audit_concerns), or the caller may not publish this package. For not_audited: audit, record verdict pass with ${packageSecurityAuditRecordOperation}; that re-evaluates the pending request.`,
+					`Why internet_visible waits on owner Approve instead of self-publishing: the capability set has credentials or storage to approve, a package in the tree is unpublished, a dependency republished since this package's publish (stale_dependencies: publish this package again), the tree declares credentials, the tree declares other capabilities, the current published commit + fingerprint has no security audit (not_audited) or one whose computed verdict is fix_first or do_not_approve (audit_not_passed), or the caller may not publish this package. For not_audited: audit, record graded criteria that compute verdict pass with ${packageSecurityAuditRecordOperation}; that re-evaluates the pending request.`,
 				),
 			self_publish_blocker_reasons: z
 				.array(selfPublishBlockerReasonSchema)
@@ -200,6 +212,25 @@ export const packageUpdateCapability = defineDomainCapability(
 				.optional()
 				.describe(
 					'Present when self-publish applied but its approval failed; internet_visible waits on owner Approve at approval_url instead.',
+				),
+			protected_main_migration: z
+				.object({
+					outcome: z.string(),
+					default_branch: z.string().optional(),
+					default_branch_head: z.string().nullable().optional(),
+					pending_branch: z.string().optional(),
+					pending_commit: z.string().optional(),
+					request_id: z.string().optional(),
+					request_url: z.string().optional(),
+					backup_key: z.string().optional(),
+					tokens_checked: z.number().int().nonnegative().optional(),
+					tokens_revoked: z.number().int().nonnegative().optional(),
+					tokens_would_revoke: z.number().int().nonnegative().optional(),
+					error: z.string().optional(),
+				})
+				.optional()
+				.describe(
+					'Present when this call locks the package. Reports the protected-main migration result and merge request when pending commits were found.',
 				),
 		}),
 		async handler(args, ctx) {
@@ -223,6 +254,13 @@ export const packageUpdateCapability = defineDomainCapability(
 					label: existing.name,
 				},
 			)
+			if (args.changes.locked === true) {
+				await authorize(
+					{ env: ctx.env, request: ctx.callerContext.request },
+					'package:publish',
+					packageResource(existing),
+				)
+			}
 			if (args.changes.locked === false) {
 				throw new McpCallerError(
 					createPackageUnlockRequiredMessage(
@@ -234,11 +272,20 @@ export const packageUpdateCapability = defineDomainCapability(
 					),
 				)
 			}
-			if (args.changes.hidden !== undefined) {
+			if (args.changes.redirect_page_to_app === true && !existing.hasApp) {
+				throw new McpCallerError(
+					'redirect_page_to_app needs a package with an app. Add kody.app to package.json and publish first.',
+				)
+			}
+			if (
+				args.changes.hidden !== undefined ||
+				args.changes.redirect_page_to_app !== undefined
+			) {
 				const changed = await updateSavedPackage(ctx.env.APP_DB, {
 					userId: owner.ownerUserId,
 					packageId: args.package_id,
 					hidden: args.changes.hidden,
+					redirectPageToApp: args.changes.redirect_page_to_app,
 					audit: optionalOrgAuditWriter(
 						ctx.env,
 						ctx.callerContext.request ?? null,
@@ -262,6 +309,14 @@ export const packageUpdateCapability = defineDomainCapability(
 					throw new McpCallerError('Saved package not found for this user.')
 				}
 			}
+			const protectedMainMigration =
+				args.changes.locked === true && !isSavedPackageLocked(existing.lockedAt)
+					? await runProtectedMainMigrationForPackage({
+							env: ctx.env,
+							packageId: args.package_id,
+							dryRun: false,
+						})
+					: undefined
 			if (args.changes.visibility === 'public' && existing.isPrivate) {
 				await publishCommunityListing({
 					env: ctx.env,
@@ -491,6 +546,58 @@ export const packageUpdateCapability = defineDomainCapability(
 					? { security_audit: toSecurityAuditNextStepOutput(securityAudit) }
 					: {}),
 				...(selfPublished ? { self_published: true as const } : {}),
+				...(protectedMainMigration
+					? {
+							protected_main_migration: {
+								outcome: protectedMainMigration.outcome,
+								...(protectedMainMigration.defaultBranch !== undefined
+									? {
+											default_branch: protectedMainMigration.defaultBranch,
+										}
+									: {}),
+								...(protectedMainMigration.defaultBranchHead !== undefined
+									? {
+											default_branch_head:
+												protectedMainMigration.defaultBranchHead,
+										}
+									: {}),
+								...(protectedMainMigration.pendingBranch
+									? {
+											pending_branch: protectedMainMigration.pendingBranch,
+										}
+									: {}),
+								...(protectedMainMigration.pendingCommit
+									? {
+											pending_commit: protectedMainMigration.pendingCommit,
+										}
+									: {}),
+								...(protectedMainMigration.requestId
+									? { request_id: protectedMainMigration.requestId }
+									: {}),
+								...(protectedMainMigration.requestUrl
+									? { request_url: protectedMainMigration.requestUrl }
+									: {}),
+								...(protectedMainMigration.backupKey
+									? { backup_key: protectedMainMigration.backupKey }
+									: {}),
+								...(protectedMainMigration.tokensChecked !== undefined
+									? { tokens_checked: protectedMainMigration.tokensChecked }
+									: {}),
+								...(protectedMainMigration.tokensRevoked !== undefined
+									? { tokens_revoked: protectedMainMigration.tokensRevoked }
+									: {}),
+								...(protectedMainMigration.tokensWouldRevoke !== undefined
+									? {
+											tokens_would_revoke:
+												protectedMainMigration.tokensWouldRevoke,
+										}
+									: {}),
+								...(protectedMainMigration.error
+									? { error: protectedMainMigration.error }
+									: {}),
+							},
+						}
+					: {}),
 			}
 		},
 	},

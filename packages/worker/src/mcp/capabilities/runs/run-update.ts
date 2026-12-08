@@ -64,14 +64,13 @@ export const runUpdateCapability = defineDomainCapability(
 		outputSchema,
 		async handler(args, ctx) {
 			requireMcpUser(ctx.callerContext)
-			await authorizeOrgWide(
-				{ env: ctx.env, request: requireMcpRequest(ctx.callerContext) },
-				'job:write',
-			)
+			const request = requireMcpRequest(ctx.callerContext)
+			await authorizeOrgWide({ env: ctx.env, request }, 'job:write')
 			const errorTriage = args.triage === 'open' ? null : args.triage
 			const outcome = await updateRunErrorTriage({
 				env: ctx.env,
 				userId: ownerIdFromCaller(ctx.callerContext),
+				triagedBy: request.actor?.userId ?? null,
 				runId: args.run_id,
 				errorTriage,
 				triageNote: args.note,

@@ -258,12 +258,34 @@ export function listLanePlacements(input: {
 		const primary = wrapUnitInterval(itemIndex * stride - offset, totalWidth)
 		const firstLap = Math.floor((viewLeft - cardWidth - primary) / totalWidth)
 		const lastLap = Math.ceil((viewRight - primary) / totalWidth)
-		let copies = 0
+		const copies: Array<{ x: number; lap: number; overlap: number }> = []
 		for (let lap = firstLap; lap <= lastLap; lap += 1) {
 			const x = primary + lap * totalWidth
 			if (x >= viewRight || x + cardWidth <= viewLeft) continue
-			placements.push({ itemIndex, x, seam: copies > 0 })
-			copies += 1
+			copies.push({
+				x,
+				lap,
+				overlap: Math.max(
+					0,
+					Math.min(viewportWidth, x + cardWidth) - Math.max(0, x),
+				),
+			})
+		}
+		const realCopy = copies.reduce<(typeof copies)[number] | undefined>(
+			(best, copy) =>
+				best === undefined ||
+				copy.overlap > best.overlap ||
+				(copy.overlap === best.overlap && copy.lap === 0 && best.lap !== 0)
+					? copy
+					: best,
+			undefined,
+		)
+		for (const copy of copies) {
+			placements.push({
+				itemIndex,
+				x: copy.x,
+				seam: copy !== realCopy,
+			})
 		}
 	}
 

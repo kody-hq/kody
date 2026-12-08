@@ -26,6 +26,8 @@ vi.mock('#worker/audit-log.ts', async (importOriginal) => {
 		...actual,
 		logAuditEvent: (...args: Array<unknown>) =>
 			mockModule.logAuditEvent(...args),
+		deferAuditEvent: (...args: Array<unknown>) =>
+			mockModule.logAuditEvent(...args),
 	}
 })
 

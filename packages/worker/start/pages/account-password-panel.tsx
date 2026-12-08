@@ -1,30 +1,25 @@
 /** @jsxImportSource @emotion/react */
+import { Field } from '../components/field.tsx'
+import { fieldDescriptionCss } from '#universal/styles/style-primitives.ts'
+import { Button } from '../components/button.tsx'
 import { useActorRef } from '@xstate/react'
 import { submissionGateState } from '#client/routes/submission-gate-state.ts'
 import { createUiFeedback, type UiFeedback } from '#client/ui-feedback.ts'
-import { useMatchedPageScope } from '../use-matched-page-scope.ts'
+import { useSubmitterScope } from '../use-submitter-scope.ts'
 import { usePageInvalidation } from '../page-invalidation.ts'
 import { useHydrated } from '../components/use-hydrated.ts'
-import { useState, useEffect, useRef, type FormEvent } from 'react'
+import { useState, type FormEvent } from 'react'
 import { useMutation } from '@tanstack/react-query'
-import { SiteLink } from '../components/site-link.tsx'
 import { toast } from '#client/toast.ts'
 import {
 	AccountManagementPanel,
 	accountActionsCss,
 	accountDisclosureCss,
-	accountFieldCss,
-	accountFieldLabelCss,
-	accountFieldNoteCss,
-	accountInputCss,
 } from './account-management-components.tsx'
 import { changePassword } from '#start/server/security-mutations'
 import { minPasswordLength } from '@kody-internal/shared/password-policy.ts'
 import { colors, spacing } from '#universal/styles/tokens.ts'
-import {
-	getGhostButtonCss,
-	getPillButtonCss,
-} from '#universal/styles/style-primitives.ts'
+import { Input } from '../components/input.tsx'
 export function AccountPasswordPanel(props: {
 	hasUsablePassword: boolean
 	onPasswordSet: () => void
@@ -32,15 +27,7 @@ export function AccountPasswordPanel(props: {
 	const invalidatePages = usePageInvalidation(mutationResources, {
 		refreshShell: true,
 	})
-	const { actorKey } = useMatchedPageScope()
-	const href = useMatchedPageScope().pageLocation.href
-	const scope = useRef<object | null>(null)
-	useEffect(() => {
-		scope.current = {}
-		return () => {
-			scope.current = null
-		}
-	}, [actorKey, href])
+	const captureScope = useSubmitterScope()
 	const mutation = useMutation({
 		gcTime: 0,
 		mutationFn: async (data: {
@@ -115,13 +102,13 @@ export function AccountPasswordPanel(props: {
 
 				setFeedback(createUiFeedback(null, 'info'))
 
-				const submittedScope = scope.current
+				const isSubmissionCurrent = captureScope()
 				try {
 					const payload = await mutation.mutateAsync({
 						...(props.hasUsablePassword ? { currentPassword } : {}),
 						newPassword,
 					})
-					if (!submittedScope || scope.current !== submittedScope) return
+					if (!isSubmissionCurrent()) return
 					setCurrentPassword('')
 					setNewPassword('')
 					setConfirmPassword('')
@@ -133,7 +120,7 @@ export function AccountPasswordPanel(props: {
 					}
 					toast.success('Password updated.')
 				} catch (error) {
-					if (!submittedScope || scope.current !== submittedScope) return
+					if (!isSubmissionCurrent()) return
 					setFeedback(
 						createUiFeedback(
 							error instanceof Error
@@ -176,67 +163,58 @@ export function AccountPasswordPanel(props: {
 						}}
 						onSubmit={handleSubmit}
 					>
-						<p css={accountFieldNoteCss}>
+						<p css={fieldDescriptionCss}>
 							{hasUsablePassword
 								? 'Other browser sessions and connected MCP hosts will need to sign in again.'
 								: 'This account signs in with a connected provider or passkey. Setting a password lets you also sign in with email.'}
 						</p>
 						{hasUsablePassword ? (
-							<label css={accountFieldCss}>
-								<span css={accountFieldLabelCss}>Current password</span>
-								<input
+							<Field label="Current password">
+								<Input
 									type="password"
 									name="currentPassword"
-									data-field-ring
 									required
 									autoComplete="current-password"
 									value={currentPassword}
-									css={accountInputCss}
 									onInput={updateCurrentPassword}
 								/>
-							</label>
+							</Field>
 						) : null}
-						<label css={accountFieldCss}>
-							<span css={accountFieldLabelCss}>New password</span>
-							<input
+						<Field label="New password">
+							<Input
 								type="password"
 								name="newPassword"
-								data-field-ring
 								required
 								minLength={minPasswordLength}
 								autoComplete="new-password"
 								placeholder={`At least ${minPasswordLength} characters`}
 								value={newPassword}
-								css={accountInputCss}
 								onInput={updateNewPassword}
 							/>
-						</label>
-						<label css={accountFieldCss}>
-							<span css={accountFieldLabelCss}>Confirm new password</span>
-							<input
+						</Field>
+						<Field label="Confirm new password">
+							<Input
 								type="password"
 								name="confirmPassword"
-								data-field-ring
 								required
 								minLength={minPasswordLength}
 								autoComplete="new-password"
 								value={confirmPassword}
-								css={accountInputCss}
 								onInput={updateConfirmPassword}
 							/>
-						</label>
+						</Field>
 						<div>
-							<button
+							<Button
 								type="submit"
 								disabled={!hydrated || isSaving || !canSubmit}
-								css={compactPillButtonCss}
+								variant="primary"
 							>
 								{isSaving
 									? 'Saving...'
 									: hasUsablePassword
 										? 'Update password'
 										: 'Set password'}
-							</button>
+							</Button>
 						</div>
 						{message ? (
 							<p
@@ -252,19 +230,16 @@ export function AccountPasswordPanel(props: {
 					</form>
 				</details>
 				<div css={accountActionsCss}>
-					<SiteLink href="/account/two-factor" css={compactGhostButtonCss}>
+					<Button href="/account/two-factor" variant="secondary">
 						Two-factor authentication
-					</SiteLink>
-					<SiteLink href="/account/passkeys" css={compactGhostButtonCss}>
+					</Button>
+					<Button href="/account/passkeys" variant="secondary">
 						Passkeys
-					</SiteLink>
+					</Button>
 				</div>
 			</AccountManagementPanel>
 		)
 	}
 }
-
-const compactPillButtonCss = getPillButtonCss({ size: 'sm' })
-const compactGhostButtonCss = getGhostButtonCss({ size: 'sm' })
 
 const mutationResources = ['loadAccountPage'] as const

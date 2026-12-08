@@ -65,6 +65,7 @@ import {
 	type MailboxUpsertMessageGraphInput,
 	type MailboxUpsertMessageGraphResult,
 } from './mailbox-types.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 /**
  * Per-owner Mailbox Durable Object: SQLite metadata for threads, messages,
@@ -548,9 +549,10 @@ class MailboxBase extends DurableObject<Env> implements MailboxRpc {
 
 	async getMessage(input: {
 		messageId: string
+		includeTextBody?: boolean
 	}): Promise<MailboxMessageRecord | null> {
 		this.assertReadable()
-		return this.store.getMessage(input.messageId)
+		return this.store.getMessage(input.messageId, input.includeTextBody)
 	}
 
 	async getMessageByMessageIdHeader(input: {
@@ -680,7 +682,11 @@ class MailboxBase extends DurableObject<Env> implements MailboxRpc {
 		result: MailboxCountResult
 	}): Promise<{ ok: true }> {
 		await this.maintenance.blockConcurrencySafely(async () => {
-			await this.ctx.storage.deleteAlarm().catch(() => undefined)
+			await this.ctx.storage
+				.deleteAlarm()
+				.catch((error) =>
+					reportHandledError('complete-drill-delete-alarm', error),
+				)
 			this.store.completeDrill(input.ownerId, input.result)
 		})
 		return { ok: true }
@@ -923,7 +929,9 @@ class MailboxBase extends DurableObject<Env> implements MailboxRpc {
 	async purge(input: { ownerId: OwnerId }): Promise<{ ok: true }> {
 		await this.ctx.blockConcurrencyWhile(async () => {
 			this.store.assertOwner(input.ownerId)
-			await this.ctx.storage.deleteAlarm().catch(() => undefined)
+			await this.ctx.storage
+				.deleteAlarm()
+				.catch((error) => reportHandledError('purge-delete-alarm', error))
 			await this.ctx.storage.deleteAll()
 			this.maintenance.resetAfterPurge()
 			this.store.initializeSchema()
@@ -946,7 +954,6 @@ export {
 	mailboxRetentionRetryDelayMs,
 	type MailboxAttachmentInput,
 	type MailboxAttachmentRecord,
-	type MailboxBlobReference,
 	type MailboxBlobReferencePage,
 	type MailboxCountResult,
 	type MailboxDeleteDeliveryEventInput,
@@ -956,12 +963,10 @@ export {
 	type MailboxDeliveryEventInput,
 	type MailboxDeliveryEventRecord,
 	type MailboxExportResult,
-	type MailboxExportRow,
 	type MailboxMessageInput,
 	type MailboxMessageRecord,
 	type MailboxPartialMutationResult,
 	type MailboxRunRetentionNowResult,
-	type MailboxRestoreStatus,
 	type MailboxSetMessageClassificationInput,
 	type MailboxThreadInput,
 	type MailboxThreadRecord,

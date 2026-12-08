@@ -1,22 +1,22 @@
 /** @jsxImportSource @emotion/react */
+import { Field } from '../components/field.tsx'
+import { Button } from '../components/button.tsx'
 import { useState } from 'react'
 import { PasswordRevealInput } from '../components/password-reveal-input.tsx'
-import { accountInputCss } from './account-management-components.tsx'
-import type { McpServerListItem } from './account-mcp-servers-shared.tsx'
 import {
-	colors,
-	radius,
-	spacing,
-	typography,
-} from '#universal/styles/tokens.ts'
+	type McpServerListItem,
+	mcpCodeCss,
+	mcpDetailSectionCss,
+} from './account-mcp-servers-shared.tsx'
+import { accountActionsCss } from './account-management-components.tsx'
+import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import {
 	descriptionCss,
 	fieldCss,
 	fieldLabelCss,
-	type getDangerPillCss,
-	type getGhostButtonCss,
-	type getPillButtonCss,
+	sectionTitleCss,
 } from '#universal/styles/style-primitives.ts'
+import { Input } from '../components/input.tsx'
 
 export type McpServerOAuthClientInput = {
 	clientId: string
@@ -25,17 +25,11 @@ export type McpServerOAuthClientInput = {
 export function McpServerOAuthClientSection({
 	server,
 	isMutating,
-	primaryButtonCss,
-	secondaryButtonCss,
-	dangerButtonCss,
 	onSave,
 	onRemove,
 }: {
 	server: McpServerListItem
 	isMutating: boolean
-	primaryButtonCss: ReturnType<typeof getPillButtonCss>
-	secondaryButtonCss: ReturnType<typeof getGhostButtonCss>
-	dangerButtonCss: ReturnType<typeof getDangerPillCss>
 	onSave: (client: McpServerOAuthClientInput) => Promise<boolean>
 	onRemove: () => void
 }) {
@@ -56,25 +50,20 @@ export function McpServerOAuthClientSection({
 		<section
 			data-testid="mcp-server-oauth-client"
 			aria-labelledby={headingId}
-			css={{
-				display: 'grid',
-				gap: spacing.sm,
-				padding: spacing.md,
-				borderRadius: radius.md,
-				border: `1px solid ${colors.border}`,
-				backgroundColor: colors.background,
-			}}
+			css={mcpDetailSectionCss}
 		>
 			<div css={{ display: 'grid', gap: spacing.xs }}>
-				<h3 id={headingId} css={{ ...fieldLabelCss, margin: 0 }}>
-					OAuth client <span css={{ color: colors.textMuted }}>(optional)</span>
+				<h3 id={headingId} css={sectionTitleCss}>
+					OAuth client{' '}
+					<span css={{ color: colors.textMuted, fontWeight: 400 }}>
+						(optional)
+					</span>
 				</h3>
-				<p css={{ ...descriptionCss, margin: 0 }}>
-					Kody registers itself with most authorization servers on its own. Add
-					a client ID and secret only when the server supports neither Client ID
-					Metadata Documents nor dynamic client registration (for example
-					GitHub), or when you must use a client you registered. Set its
-					redirect URI to the OAuth redirect URI shown above.
+				<p css={{ ...descriptionCss, fontSize: typography.fontSize.sm }}>
+					Kody registers itself with most servers. Add a client only when the
+					server supports neither Client ID Metadata Documents nor dynamic
+					client registration (for example GitHub), or when you must use your
+					own. Set its redirect URI to the OAuth redirect URI above.
 				</p>
 			</div>
 			{configured ? (
@@ -90,17 +79,16 @@ export function McpServerOAuthClientSection({
 						}}
 					>
 						<strong>Configured.</strong> Client ID{' '}
-						<code css={{ fontFamily: 'monospace', overflowWrap: 'anywhere' }}>
-							{server.oauthClientId}
-						</code>
-						. The secret is stored sealed and is not shown again.
+						<code css={mcpCodeCss}>{server.oauthClientId}</code>. The secret is
+						stored sealed and is not shown again.
 					</p>
 					{!editing ? (
-						<div css={{ display: 'flex', gap: spacing.sm, flexWrap: 'wrap' }}>
-							<button
+						<div css={accountActionsCss}>
+							<Button
 								type="button"
+								mobileFullWidth
 								disabled={isMutating}
-								css={secondaryButtonCss}
+								variant="secondary"
 								onClick={() => {
 									setEditing(true)
 									setClientId(server.oauthClientId ?? '')
@@ -109,11 +97,12 @@ export function McpServerOAuthClientSection({
 								}}
 							>
 								Replace
-							</button>
-							<button
+							</Button>
+							<Button
 								type="button"
+								mobileFullWidth
 								disabled={isMutating}
-								css={dangerButtonCss}
+								variant="danger"
 								onBlur={() => setRemoveArmed(false)}
 								onClick={() => {
 									if (removeArmed) {
@@ -123,7 +112,7 @@ export function McpServerOAuthClientSection({
 								}}
 							>
 								{removeArmed ? 'Confirm remove OAuth client' : 'Remove'}
-							</button>
+							</Button>
 						</div>
 					) : null}
 				</div>
@@ -143,20 +132,17 @@ export function McpServerOAuthClientSection({
 						if (saved) reset()
 					}}
 				>
-					<label css={fieldCss}>
-						<span css={fieldLabelCss}>Client ID</span>
-						<input
-							data-field-ring
+					<Field label="Client ID">
+						<Input
 							name="clientId"
 							value={clientId}
 							disabled={isMutating}
 							required
 							autoComplete="off"
 							spellCheck={false}
-							css={accountInputCss}
 							onChange={(event) => setClientId(event.currentTarget.value)}
 						/>
-					</label>
+					</Field>
 					<div css={fieldCss}>
 						<label htmlFor={secretId} css={fieldLabelCss}>
 							Client secret
@@ -172,31 +158,32 @@ export function McpServerOAuthClientSection({
 							data-1p-ignore
 							data-lpignore="true"
 							revealNoun="client secret"
-							css={accountInputCss}
 							onChange={(event) => setClientSecret(event.currentTarget.value)}
 						/>
 					</div>
-					<div css={{ display: 'flex', gap: spacing.sm, flexWrap: 'wrap' }}>
-						<button
+					<div css={accountActionsCss}>
+						<Button
 							type="submit"
+							mobileFullWidth
 							disabled={isMutating || !clientId.trim() || !clientSecret.trim()}
-							css={primaryButtonCss}
+							variant="primary"
 						>
 							{isMutating
 								? 'Saving…'
 								: configured
 									? 'Replace OAuth client'
 									: 'Save OAuth client'}
-						</button>
+						</Button>
 						{editing ? (
-							<button
+							<Button
 								type="button"
+								mobileFullWidth
 								disabled={isMutating}
-								css={secondaryButtonCss}
+								variant="secondary"
 								onClick={reset}
 							>
 								Cancel
-							</button>
+							</Button>
 						) : null}
 					</div>
 				</form>

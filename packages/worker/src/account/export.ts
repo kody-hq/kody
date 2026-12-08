@@ -1,4 +1,6 @@
+import { McpCallerError } from '#mcp/caller-error.ts'
 import { fileStoreRpc } from '#worker/files/client.ts'
+import { linkedArtifactSourceKvPrefix } from '#worker/package-runtime/linked-artifact-store.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import {
 	personalOrgId,
@@ -52,6 +54,10 @@ import {
 import type { RepoSessionIndexExportResult } from '#worker/repo/repo-session-index-do.ts'
 import { listAccountUserStorageIds } from '#worker/account/user-inventory.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 const accountExportSchemaVersion = 1
 const defaultExportPageSize = 100
@@ -152,14 +158,39 @@ type ManifestInventoryCounts = {
 	r2Objects: number
 }
 
-export type AccountExportManifestSection = {
+type AccountExportManifestSection = {
 	count: number
 	warnings: Array<string>
 	redactedColumns?: Array<string>
-	discovery?: {
-		section: AccountExportSectionName
-		kind?: string
-	}
+	discovery?: AccountExportSectionDiscovery
+}
+
+/** The accountExportSection arguments that read a manifest section. */
+type AccountExportSectionDiscovery = {
+	section: AccountExportSectionName
+	kind?: 'storage_runner' | 'job_manager'
+	table?: string
+}
+
+const nonD1ManifestSectionDiscovery = {
+	storage_runners: {
+		section: 'durable_object_summaries',
+		kind: 'storage_runner',
+	},
+	job_manager: { section: 'job_manager' },
+	run_records: { section: 'run_records' },
+	user_meter: { section: 'user_meter' },
+	mailbox: { section: 'mailbox' },
+	file_store: { section: 'file_store' },
+	repo_session_index: { section: 'repo_session_index' },
+	oauth_grants: { section: 'oauth_grants' },
+	artifact_repos: { section: 'artifact_repos' },
+	kv_keys: { section: 'kv_keys' },
+	r2_object: { section: 'r2_object' },
+} as const satisfies Record<string, AccountExportSectionDiscovery>
+
+function d1TableDiscovery(table: string): AccountExportSectionDiscovery {
+	return { section: 'd1_table', table }
 }
 
 export type AccountExportManifest = {
@@ -211,7 +242,7 @@ export type AccountExportD1Table = {
 	warnings: Array<string>
 }
 
-export type AccountExportArtifactRepo = {
+type AccountExportArtifactRepo = {
 	sourceId: string
 	entityKind: string
 	entityId: string
@@ -741,6 +772,7 @@ async function listUserBundleKvKeys(input: {
 	const prefixes = input.sourceSnapshots.flatMap((source) => [
 		`source-snapshot:v1:${source.sourceId}:`,
 		`source-manifest-snapshot:v1:${source.sourceId}:`,
+		linkedArtifactSourceKvPrefix(source.sourceId),
 	])
 	for (const prefix of prefixes) {
 		let cursor: string | undefined
@@ -920,6 +952,7 @@ async function countUserBundleKvKeys(input: {
 			for (const prefix of [
 				`source-snapshot:v1:${source.id}:`,
 				`source-manifest-snapshot:v1:${source.id}:`,
+				linkedArtifactSourceKvPrefix(source.id),
 			]) {
 				const canonical = source.published_commit
 					? `${prefix}${source.published_commit}`
@@ -987,12 +1020,19 @@ async function collectManifestInventoryCounts(input: {
 		}),
 		safeCount('user meter counters', async () => {
 			if (!userMeterNamespace(input.env)) return 0
-			const page = await userMeterRpc({
-				env: input.env,
-				userId: input.userId,
-			}).exportCounters({
-				pageSize: maxExportPageSize,
-			})
+			const page = await withDeadline(
+				{
+					label: 'user_meter.export_counters',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() =>
+					userMeterRpc({
+						env: input.env,
+						userId: input.userId,
+					}).exportCounters({
+						pageSize: maxExportPageSize,
+					}),
+			)
 			return countUserMeterExportEntries(page)
 		}),
 		safeCount('mailbox rows', async () => {
@@ -1009,18 +1049,32 @@ async function collectManifestInventoryCounts(input: {
 		}),
 		safeCount('repo session index rows', async () => {
 			if (!repoSessionIndexNamespace(input.env)) return 0
-			return await repoSessionIndexRpc({
-				env: input.env,
-				userId: input.userId,
-			}).countAll({
-				ownerId: input.userId,
-			})
+			return await withDeadline(
+				{
+					label: 'repo_session_index.count_all',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() =>
+					repoSessionIndexRpc({
+						env: input.env,
+						userId: input.userId,
+					}).countAll({
+						ownerId: input.userId,
+					}),
+			)
 		}),
 		safeCount('file rows', async () =>
 			input.env.FILE_STORE
 				? (
-						await fileStoreRpc(input.env, input.userId).exportMetadata(
-							input.userId,
+						await withDeadline(
+							{
+								label: 'file_store.export_metadata',
+								timeoutMs: outboundTimeoutMs.durableObject,
+							},
+							() =>
+								fileStoreRpc(input.env, input.userId).exportMetadata(
+									input.userId,
+								),
 						)
 					).files.length
 				: 0,
@@ -1198,6 +1252,7 @@ async function collectD1TableCounts(input: {
 				{
 					count,
 					warnings: [],
+					discovery: d1TableDiscovery(table),
 					...(count > 0 && redactedColumns.length > 0
 						? { redactedColumns }
 						: {}),
@@ -1206,17 +1261,30 @@ async function collectD1TableCounts(input: {
 		} catch (error) {
 			const warning = `D1 export failed for ${table}: ${getErrorMessage(error)}`
 			input.warnings.push(warning)
-			sections.push([`d1.${table}`, { count: 0, warnings: [warning] }])
+			sections.push([
+				`d1.${table}`,
+				{ count: 0, warnings: [warning], discovery: d1TableDiscovery(table) },
+			])
 		}
 	}
 	for (const table of jobsWorkerExportTables) {
 		try {
 			const rows = await listJobsWorkerTableRows(input.env, input.mcpUserId)
-			sections.push([`d1.${table}`, { count: rows.length, warnings: [] }])
+			sections.push([
+				`d1.${table}`,
+				{
+					count: rows.length,
+					warnings: [],
+					discovery: d1TableDiscovery(table),
+				},
+			])
 		} catch (error) {
 			const warning = `Jobs export failed for ${table}: ${getErrorMessage(error)}`
 			input.warnings.push(warning)
-			sections.push([`d1.${table}`, { count: 0, warnings: [warning] }])
+			sections.push([
+				`d1.${table}`,
+				{ count: 0, warnings: [warning], discovery: d1TableDiscovery(table) },
+			])
 		}
 	}
 	return Object.fromEntries(
@@ -1341,11 +1409,18 @@ async function exportStorageRunners(input: {
 	const storageRunners: AccountExportDurableObjects['storageRunners'] = []
 	for (const storageId of input.storageIds) {
 		try {
-			const runnerExport = await storageRunnerRpc({
-				env: input.env,
-				userId: input.userId,
-				storageId,
-			}).exportStorage({ pageSize: maxExportPageSize })
+			const runnerExport = await withDeadline(
+				{
+					label: 'storage_runner.export_storage',
+					timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+				},
+				() =>
+					storageRunnerRpc({
+						env: input.env,
+						userId: input.userId,
+						storageId,
+					}).exportStorage({ pageSize: maxExportPageSize }),
+			)
 			storageRunners.push({ storageId, export: runnerExport })
 			if (runnerExport.truncated) {
 				input.warnings.push(
@@ -1396,12 +1471,19 @@ async function exportUserMeterCounters(input: {
 			)
 			return null
 		}
-		const page = await userMeterRpc({
-			env: input.env,
-			userId: input.userId,
-		}).exportCounters({
-			pageSize: maxExportPageSize,
-		})
+		const page = await withDeadline(
+			{
+				label: 'user_meter.export_counters',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() =>
+				userMeterRpc({
+					env: input.env,
+					userId: input.userId,
+				}).exportCounters({
+					pageSize: maxExportPageSize,
+				}),
+		)
 		if (page.truncated) {
 			input.warnings.push(
 				`User meter counters were truncated in the full export; use accountExportSection with section "user_meter" to retrieve additional pages.`,
@@ -1449,13 +1531,20 @@ async function exportRepoSessionIndexRows(input: {
 			)
 			return null
 		}
-		const page = await repoSessionIndexRpc({
-			env: input.env,
-			userId: input.userId,
-		}).exportSessions({
-			ownerId: input.userId,
-			pageSize: maxExportPageSize,
-		})
+		const page = await withDeadline(
+			{
+				label: 'repo_session_index.export_sessions',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() =>
+				repoSessionIndexRpc({
+					env: input.env,
+					userId: input.userId,
+				}).exportSessions({
+					ownerId: input.userId,
+					pageSize: maxExportPageSize,
+				}),
+		)
 		if (page.truncated) {
 			input.warnings.push(
 				`Repo session index rows were truncated in the full export; use accountExportSection with section "repo_session_index" to retrieve additional pages.`,
@@ -1517,8 +1606,13 @@ async function exportDurableObjects(input: {
 	let fileStore: AccountExportDurableObjects['fileStore'] = null
 	try {
 		if (input.env.FILE_STORE)
-			fileStore = await fileStoreRpc(input.env, input.userId).exportMetadata(
-				input.userId,
+			fileStore = await withDeadline(
+				{
+					label: 'file_store.export_metadata',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() =>
+					fileStoreRpc(input.env, input.userId).exportMetadata(input.userId),
 			)
 	} catch (error) {
 		input.warnings.push(`File store export failed: ${getErrorMessage(error)}`)
@@ -1554,6 +1648,7 @@ function buildManifest(input: {
 		sections[`d1.${table}`] = {
 			count: exportTable.rows.length,
 			warnings: exportTable.warnings,
+			discovery: d1TableDiscovery(table),
 			...(exportTable.redactedColumns.length > 0
 				? { redactedColumns: exportTable.redactedColumns }
 				: {}),
@@ -1567,17 +1662,14 @@ function buildManifest(input: {
 		warnings: input.warnings.filter((warning) =>
 			warning.startsWith('Storage runner '),
 		),
-		discovery: {
-			section: 'durable_object_summaries',
-			kind: 'storage_runner',
-		},
+		discovery: nonD1ManifestSectionDiscovery.storage_runners,
 	}
 	sections.job_manager = {
 		count: 1,
 		warnings: input.warnings.filter((warning) =>
 			warning.startsWith('Job manager '),
 		),
-		discovery: { section: 'job_manager' },
+		discovery: nonD1ManifestSectionDiscovery.job_manager,
 	}
 	sections.run_records = {
 		// Full exports count every RunLog table returned by exportRuns (runs,
@@ -1590,7 +1682,7 @@ function buildManifest(input: {
 		warnings: input.warnings.filter((warning) =>
 			warning.startsWith('Run records '),
 		),
-		discovery: { section: 'run_records' },
+		discovery: nonD1ManifestSectionDiscovery.run_records,
 	}
 	sections.user_meter = {
 		count:
@@ -1601,7 +1693,7 @@ function buildManifest(input: {
 			(warning) =>
 				warning.startsWith('User meter ') || warning.startsWith('USER_METER '),
 		),
-		discovery: { section: 'user_meter' },
+		discovery: nonD1ManifestSectionDiscovery.user_meter,
 	}
 	sections.mailbox = {
 		count:
@@ -1612,7 +1704,7 @@ function buildManifest(input: {
 			(warning) =>
 				warning.startsWith('Mailbox ') || warning.startsWith('MAILBOX '),
 		),
-		discovery: { section: 'mailbox' },
+		discovery: nonD1ManifestSectionDiscovery.mailbox,
 	}
 	sections.file_store = {
 		count:
@@ -1622,7 +1714,7 @@ function buildManifest(input: {
 		warnings: input.warnings.filter((warning) =>
 			warning.startsWith('File store'),
 		),
-		discovery: { section: 'file_store' },
+		discovery: nonD1ManifestSectionDiscovery.file_store,
 	}
 	sections.repo_session_index = {
 		count:
@@ -1634,13 +1726,14 @@ function buildManifest(input: {
 				warning.startsWith('Repo session index ') ||
 				warning.startsWith('REPO_SESSION_INDEX '),
 		),
-		discovery: { section: 'repo_session_index' },
+		discovery: nonD1ManifestSectionDiscovery.repo_session_index,
 	}
 	sections.oauth_grants = {
 		count: input.oauthGrantCount ?? input.oauthGrants?.length ?? 0,
 		warnings: input.warnings.filter((warning) =>
 			warning.startsWith('OAuth grant '),
 		),
+		discovery: nonD1ManifestSectionDiscovery.oauth_grants,
 	}
 	sections.artifact_repos = {
 		count:
@@ -1648,6 +1741,7 @@ function buildManifest(input: {
 			input.inventory?.artifactRepos.length ??
 			0,
 		warnings: [],
+		discovery: nonD1ManifestSectionDiscovery.artifact_repos,
 	}
 	sections.kv_keys = {
 		count:
@@ -1655,11 +1749,13 @@ function buildManifest(input: {
 			input.inventory?.bundleKvKeys.length ??
 			0,
 		warnings: input.warnings.filter((warning) => warning.startsWith('KV ')),
+		discovery: nonD1ManifestSectionDiscovery.kv_keys,
 	}
 	sections.r2_object = {
 		count:
 			input.inventoryCounts?.r2Objects ?? input.inventory?.r2ObjectCount ?? 0,
 		warnings: input.warnings.filter((warning) => warning.includes('R2 object')),
+		discovery: nonD1ManifestSectionDiscovery.r2_object,
 	}
 	return {
 		schemaVersion: accountExportSchemaVersion,
@@ -1744,11 +1840,13 @@ export async function createAccountExportManifest(input: {
 	/**
 	 * Person id for OAuth grants. Defaults to the same bytes as the owner id
 	 * (legacy equal-id personal orgs).
+	 * Remove when: no org still has the legacy equal-id shape (`orgs.id` equals the person's stable user id, #3053).
 	 */
 	personUserId?: PersonId
 	/**
 	 * Backward-compatible single id: used as owner when `ownerUserId` is
 	 * omitted, and as person when `personUserId` is omitted.
+	 * Remove when: no org still has the legacy equal-id shape (`orgs.id` equals the person's stable user id, #3053).
 	 */
 	mcpUserId?: OwnerId
 	generatedAt?: string
@@ -1867,6 +1965,78 @@ async function readR2ObjectSection(input: {
 	}
 }
 
+const storageIdListingCall =
+	'accountExportSection with section: "durable_object_summaries" and kind: "storage_runner"'
+
+const exportableD1TablesHint =
+	'Exportable tables are the "d1.<table>" keys in accountExportManifest sections; pass the name after "d1." (each entry\'s discovery holds the exact arguments).'
+
+const durableObjectSummariesCursorMessage =
+	'start_after is not a durable_object_summaries cursor. Pass next_start_after from the previous durable_object_summaries page unchanged, or omit start_after to start over.'
+
+function parseDurableObjectSummariesCursor(startAfter: string | undefined) {
+	if (!startAfter) return {}
+	let cursor: unknown
+	try {
+		cursor = JSON.parse(startAfter)
+	} catch {
+		throw new McpCallerError(durableObjectSummariesCursorMessage)
+	}
+	if (!cursor || typeof cursor !== 'object' || Array.isArray(cursor)) {
+		throw new McpCallerError(durableObjectSummariesCursorMessage)
+	}
+	return cursor as Record<string, unknown>
+}
+
+function isExportableD1Table(input: {
+	table: string
+	dbUserId: number
+	mcpUserId: OwnerId
+	personUserId: PersonId
+}) {
+	return (
+		jobsWorkerExportTables.includes(
+			input.table as (typeof jobsWorkerExportTables)[number],
+		) || buildD1TableConditions(input).has(input.table)
+	)
+}
+
+function formatSectionCall(discovery: AccountExportSectionDiscovery) {
+	return [
+		`section: "${discovery.section}"`,
+		...(discovery.kind ? [`kind: "${discovery.kind}"`] : []),
+		...(discovery.table ? [`table: "${discovery.table}"`] : []),
+	].join(', ')
+}
+
+function unknownD1TableError(input: {
+	table: string
+	dbUserId: number
+	mcpUserId: OwnerId
+	personUserId: PersonId
+}) {
+	const { table } = input
+	const sectionDiscovery = Object.hasOwn(nonD1ManifestSectionDiscovery, table)
+		? nonD1ManifestSectionDiscovery[
+				table as keyof typeof nonD1ManifestSectionDiscovery
+			]
+		: null
+	if (sectionDiscovery) {
+		return new McpCallerError(
+			`"${table}" is an account export section, not a D1 table. Call accountExportSection with ${formatSectionCall(sectionDiscovery)} instead of section: "d1_table".`,
+		)
+	}
+	const unprefixed = table.startsWith('d1.') ? table.slice('d1.'.length) : null
+	if (unprefixed && isExportableD1Table({ ...input, table: unprefixed })) {
+		return new McpCallerError(
+			`Table "${table}" is a manifest key, not a table name. Call accountExportSection with ${formatSectionCall(d1TableDiscovery(unprefixed))}.`,
+		)
+	}
+	return new McpCallerError(
+		`Table "${table}" is not part of account export. ${exportableD1TablesHint}`,
+	)
+}
+
 export async function readAccountExportSection(input: {
 	env: AccountExportEnv
 	dbUserId: number
@@ -1894,7 +2064,9 @@ export async function readAccountExportSection(input: {
 	}
 	if (input.section === 'storage_runner') {
 		if (!input.storageId) {
-			throw new Error('storage_id is required when section is storage_runner.')
+			throw new McpCallerError(
+				`storage_id is required when section is storage_runner. List storage ids with ${storageIdListingCall}.`,
+			)
 		}
 		const storageOwned = await isExportDiscoverableStorageId(
 			input.env,
@@ -1902,17 +2074,26 @@ export async function readAccountExportSection(input: {
 			input.storageId,
 		)
 		if (!storageOwned) {
-			throw new Error('Storage runner was not found for account export.')
+			throw new McpCallerError(
+				`Storage runner "${input.storageId}" was not found for account export. List storage ids with ${storageIdListingCall}.`,
+			)
 		}
 		const pageSize = normalizePageSize(input.pageSize)
-		const runnerExport = await storageRunnerRpc({
-			env: input.env,
-			userId: ownerUserId,
-			storageId: input.storageId,
-		}).exportStorage({
-			pageSize,
-			startAfter: input.startAfter,
-		})
+		const runnerExport = await withDeadline(
+			{
+				label: 'storage_runner.export_storage',
+				timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+			},
+			() =>
+				storageRunnerRpc({
+					env: input.env,
+					userId: ownerUserId,
+					storageId: input.storageId!,
+				}).exportStorage({
+					pageSize,
+					startAfter: input.startAfter,
+				}),
+		)
 		return {
 			section: input.section,
 			items: runnerExport.entries,
@@ -1963,13 +2144,20 @@ export async function readAccountExportSection(input: {
 			throw new Error('USER_METER binding was unavailable.')
 		}
 		const pageSize = normalizePageSize(input.pageSize)
-		const page = await userMeterRpc({
-			env: input.env,
-			userId: ownerUserId,
-		}).exportCounters({
-			pageSize,
-			startAfter: input.startAfter ?? null,
-		})
+		const page = await withDeadline(
+			{
+				label: 'user_meter.export_counters',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() =>
+				userMeterRpc({
+					env: input.env,
+					userId: ownerUserId,
+				}).exportCounters({
+					pageSize,
+					startAfter: input.startAfter ?? null,
+				}),
+		)
 		return {
 			section: input.section,
 			items: page.counters,
@@ -2002,7 +2190,14 @@ export async function readAccountExportSection(input: {
 	if (input.section === 'file_store') {
 		const pageSize = normalizePageSize(input.pageSize)
 		const metadata = input.env.FILE_STORE
-			? await fileStoreRpc(input.env, ownerUserId).exportMetadata(ownerUserId)
+			? await withDeadline(
+					{
+						label: 'file_store.export_metadata',
+						timeoutMs: outboundTimeoutMs.durableObject,
+					},
+					() =>
+						fileStoreRpc(input.env, ownerUserId).exportMetadata(ownerUserId),
+				)
 			: null
 		const files = (metadata?.files ?? []).map((file) => {
 			const collaboration =
@@ -2041,14 +2236,21 @@ export async function readAccountExportSection(input: {
 			throw new Error('REPO_SESSION_INDEX binding was unavailable.')
 		}
 		const pageSize = normalizePageSize(input.pageSize)
-		const page = await repoSessionIndexRpc({
-			env: input.env,
-			userId: ownerUserId,
-		}).exportSessions({
-			ownerId: ownerUserId,
-			pageSize,
-			startAfter: input.startAfter ?? null,
-		})
+		const page = await withDeadline(
+			{
+				label: 'repo_session_index.export_sessions',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() =>
+				repoSessionIndexRpc({
+					env: input.env,
+					userId: ownerUserId,
+				}).exportSessions({
+					ownerId: ownerUserId,
+					pageSize,
+					startAfter: input.startAfter ?? null,
+				}),
+		)
 		return {
 			section: input.section,
 			items: page.rows,
@@ -2062,7 +2264,9 @@ export async function readAccountExportSection(input: {
 	switch (input.section) {
 		case 'd1_table': {
 			if (!input.table) {
-				throw new Error('table is required when section is d1_table.')
+				throw new McpCallerError(
+					`table is required when section is d1_table. ${exportableD1TablesHint}`,
+				)
 			}
 			const page = await readD1TableSectionPage({
 				env: input.env,
@@ -2075,7 +2279,12 @@ export async function readAccountExportSection(input: {
 				warnings,
 			})
 			if (!page) {
-				throw new Error(`Table "${input.table}" is not part of account export.`)
+				throw unknownD1TableError({
+					table: input.table,
+					dbUserId: input.dbUserId,
+					mcpUserId: ownerUserId,
+					personUserId,
+				})
 			}
 			return {
 				section: input.section,
@@ -2114,14 +2323,12 @@ export async function readAccountExportSection(input: {
 		}
 		case 'durable_object_summaries': {
 			if (!input.kind) {
-				throw new Error(
-					'kind is required when section is durable_object_summaries.',
+				throw new McpCallerError(
+					'kind is required when section is durable_object_summaries. Pass kind: "storage_runner" to list storage ids or kind: "job_manager".',
 				)
 			}
 			const pageSize = normalizePageSize(input.pageSize)
-			const cursor = input.startAfter
-				? (JSON.parse(input.startAfter) as Record<string, unknown>)
-				: {}
+			const cursor = parseDurableObjectSummariesCursor(input.startAfter)
 			if (input.kind === 'job_manager') {
 				return {
 					section: input.section,
@@ -2193,9 +2400,7 @@ export async function readAccountExportSection(input: {
 					warnings,
 				}
 			}
-			throw new Error(
-				`Unknown durable_object_summaries storage_runner stage: ${stage}`,
-			)
+			throw new McpCallerError(durableObjectSummariesCursorMessage)
 		}
 		default: {
 			const exhaustive: never = input.section

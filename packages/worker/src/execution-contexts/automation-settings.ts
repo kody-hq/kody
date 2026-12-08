@@ -1,12 +1,14 @@
 /**
  * Effective execution setting for one automation: the override set from the
- * API, CLI or UI, else the `execution` its package manifest declares.
+ * API, CLI or UI, else the manifest's `execution`, else the acting person's
+ * chain.
  */
 import {
 	type AutomationExecution,
 	parseAutomationExecution,
 } from './automation-execution-schema.ts'
 import type { AutomationRouting } from './automation-execution.ts'
+import { automationExecutionUsesContext } from './automation-handler.ts'
 
 export const automationExecutionKinds = [
 	'job',
@@ -19,8 +21,30 @@ export type AutomationExecutionKind = (typeof automationExecutionKinds)[number]
 export type AutomationExecutionTarget =
 	| { kind: 'job'; name: string; jobId: string }
 	| { kind: 'webhook' | 'subscription'; name: string }
-	/** Package workflows carry their setting from `workflows.create`. */
-	| { kind: 'workflow'; exportName: string; execution: AutomationExecution }
+	/** Package workflows carry their setting from `workflows.create` (null follows the chain). */
+	| {
+			kind: 'workflow'
+			exportName: string
+			execution: AutomationExecution | null
+	  }
+
+export const automationInternalSpecifierMarker = '__kody_internal_automation__'
+
+export type AutomationInternalHandler = {
+	packageName: string
+	kind: 'job' | 'subscription'
+	name: string
+	modulePath: string
+	specifier: string
+}
+
+export function automationInternalSpecifier(
+	packageName: string,
+	kind: 'job' | 'subscription',
+	name: string,
+) {
+	return `kody:${packageName}/${automationInternalSpecifierMarker}/${kind}/${encodeURIComponent(name)}`
+}
 
 export type AutomationExecutionOverride = {
 	execution: AutomationExecution
@@ -105,8 +129,6 @@ export async function setAutomationExecutionOverride(
 		.run()
 }
 
-/** `kody:@scope/pkg/<export>`; the root export is the bare package. */
-/** Module a context runs for a package-export automation: call the export with the run's params. */
 export function buildExecuteInvokePassthroughSource(specifier: string): string {
 	return `import action from ${JSON.stringify(specifier)}
 
@@ -115,43 +137,18 @@ export default async function main(params) {
 }`
 }
 
+/** `kody:@scope/pkg/<export>`; the root export is the bare package. */
 export function packageExportSpecifier(packageName: string, exportKey: string) {
 	const key = exportKey.replace(/^\.\/?/, '')
 	return `kody:${packageName}${key ? `/${key}` : ''}`
 }
 
-type ManifestExports = Record<string, unknown>
-
 /**
- * The export whose runtime target is `path`. A context runs package code by
- * importing it, so a job or subscription handler on a context must also be
- * an export.
- */
-export function exportKeyForPath(exports: ManifestExports, path: string) {
-	const wanted = normalizePath(path)
-	for (const [key, target] of Object.entries(exports)) {
-		const runtime =
-			typeof target === 'string'
-				? target
-				: target && typeof target === 'object'
-					? ((target as { import?: unknown; default?: unknown }).import ??
-						(target as { default?: unknown }).default)
-					: null
-		if (typeof runtime === 'string' && normalizePath(runtime) === wanted) {
-			return key
-		}
-	}
-	return null
-}
-
-function normalizePath(path: string) {
-	return path.trim().replace(/^\.\//, '')
-}
-
-/**
- * Routing for one automation run, or null to run on Kody cloud. A setting
- * whose code cannot be imported still routes, so the run fails with a clear
- * reason instead of silently running on Kody cloud.
+ * Resolve routing for a declared job, webhook, or subscription.
+ *
+ * A bare cloud pin returns null. Unset (`setting: null`) uses the acting
+ * person's chain. Unexported job and subscription handlers use an internal
+ * specifier when their declared path and name are available.
  */
 export async function resolveAutomationRouting(input: {
 	db: D1Database
@@ -161,20 +158,48 @@ export async function resolveAutomationRouting(input: {
 	declared: unknown
 	packageName: string | null
 	exportKey: string | null
+	handlerPath?: string | null
+	name?: string | null
 }): Promise<AutomationRouting | null> {
 	const override = await getAutomationExecutionOverride(input.db, input)
 	const setting =
 		override?.execution ?? parseAutomationExecution(input.declared)
-	if (!setting) return null
-	// An explicit cloud override runs on Kody cloud exactly as before.
-	if (setting.context === 'cloud' && !setting.requires?.length) return null
+	if (!automationExecutionUsesContext(setting)) return null
+	if (input.packageName && input.exportKey !== null) {
+		return {
+			setting,
+			packageName: input.packageName,
+			contextCode: buildExecuteInvokePassthroughSource(
+				packageExportSpecifier(input.packageName, input.exportKey),
+			),
+		}
+	}
+	if (
+		input.packageName &&
+		input.handlerPath &&
+		input.name &&
+		(input.kind === 'job' || input.kind === 'subscription')
+	) {
+		const specifier = automationInternalSpecifier(
+			input.packageName,
+			input.kind,
+			input.name,
+		)
+		return {
+			setting,
+			packageName: input.packageName,
+			contextCode: buildExecuteInvokePassthroughSource(specifier),
+			internalHandler: {
+				packageName: input.packageName,
+				kind: input.kind,
+				name: input.name,
+				modulePath: input.handlerPath,
+				specifier,
+			},
+		}
+	}
 	return {
 		setting,
-		contextCode:
-			input.packageName && input.exportKey !== null
-				? buildExecuteInvokePassthroughSource(
-						packageExportSpecifier(input.packageName, input.exportKey),
-					)
-				: null,
+		contextCode: null,
 	}
 }

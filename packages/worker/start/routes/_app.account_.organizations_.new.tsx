@@ -5,6 +5,7 @@ import { loadPageQuery } from '../page-query.ts'
 import { CreateOrganizationPage } from '../pages/org-organizations.tsx'
 export const Route = createFileRoute('/_app/account_/organizations_/new')({
 	staticData: {
+		sessionVerification: 'page-data',
 		navigation: { rail: 'account', item: 'organizations' },
 	},
 	loader: ({ context, preload }) =>

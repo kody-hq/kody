@@ -1,10 +1,8 @@
 /** @jsxImportSource @emotion/react */
-import { Menu } from '@base-ui/react/menu'
-import {
-	overlayItemCss,
-	overlayPopupCss,
-	overlayPositionerCss,
-} from './overlay-styles.ts'
+import { appHotkeys } from '../commands/hotkeys.ts'
+import { ShortcutContext } from '../commands/shortcut-context.tsx'
+import { Button } from './button.tsx'
+import { Menu, MenuCheckboxItem, MenuContent, MenuTrigger } from './menu.tsx'
 import { useHotkeys } from '@tanstack/react-hotkeys'
 import { useRouter } from '@tanstack/react-router'
 import { WorkspaceBreadcrumbs } from '../pages/workspace-breadcrumbs.tsx'
@@ -17,7 +15,7 @@ import type { CSSObject } from '@emotion/react'
 import {
 	type ReactNode,
 	useId,
-	useLayoutEffect,
+	useCallback,
 	useMemo,
 	useRef,
 	useState,
@@ -27,8 +25,8 @@ import { LoadingIndicator } from './loading-indicator.tsx'
 import { SiteLink } from './site-link.tsx'
 import { withInstallOrg } from '#universal/community-search.ts'
 
-import { ControlTooltip } from './control-tooltip.tsx'
-import { Combobox } from './combobox.tsx'
+import { Tooltip } from './tooltip.tsx'
+import { SelectCombobox } from './select-combobox.tsx'
 import { CopyTextButton } from './copy-text-button.tsx'
 
 import { matchesSearchQuery } from '#client/search-filter.ts'
@@ -65,10 +63,11 @@ import {
 	typography,
 } from '#universal/styles/tokens.ts'
 import {
-	getGhostButtonCss,
+	getSquircleCss,
 	packageDetailPageCss,
 	proseCss,
 } from '#universal/styles/style-primitives.ts'
+import { Input } from './input.tsx'
 
 function formatBytes(bytes: number) {
 	if (bytes < 1024) return `${bytes} B`
@@ -83,6 +82,7 @@ function fileByteLength(data: PackageFilesLoaderData) {
 }
 
 declare module '@tanstack/history' {
+	// oxlint-disable-next-line typescript/consistent-type-definitions -- declaration merging
 	interface HistoryState {
 		fileColumnNavigation?: boolean
 	}
@@ -157,27 +157,33 @@ function PackageFilesExplorerContent({
 	const fullView = canOpen && fullPath === data.selectedPath
 	const wasFullView = useRef(false)
 
-	useLayoutEffect(() => {
-		if (wasFullView.current === fullView) return
-		wasFullView.current = fullView
-		if (fullView) {
-			fileView.current?.focus({ preventScroll: true })
-			return
-		}
-		const frame = requestAnimationFrame(() => {
-			const selected = columns.current?.querySelector<HTMLElement>(
-				`[data-browser-item="${CSS.escape(data.selectedPath)}"]`,
-			)
-			const target = selected ?? viewToggle.current
-			target?.focus({ preventScroll: true })
-		})
-		return () => cancelAnimationFrame(frame)
-	}, [data.selectedPath, fullView])
+	// The explorer stays mounted while the preview comes and goes, so it owns
+	// focus handoff between the file view and the columns.
+	const explorerRef = useCallback(
+		(node: HTMLDivElement | null) => {
+			explorer.current = node
+			if (!node || wasFullView.current === fullView) return
+			wasFullView.current = fullView
+			if (fullView) {
+				fileView.current?.focus({ preventScroll: true })
+				return
+			}
+			const frame = requestAnimationFrame(() => {
+				const selected = columns.current?.querySelector<HTMLElement>(
+					`[data-browser-item="${CSS.escape(data.selectedPath)}"]`,
+				)
+				const target = selected ?? viewToggle.current
+				target?.focus({ preventScroll: true })
+			})
+			return () => cancelAnimationFrame(frame)
+		},
+		[data.selectedPath, fullView],
+	)
 
 	useHotkeys(
 		[
 			{
-				hotkey: 'Mod+O',
+				hotkey: appHotkeys['files.open'],
 				callback: (event) => {
 					const item = (event.target as Element).closest<HTMLElement>(
 						'[data-browser-item]',
@@ -193,7 +199,7 @@ function PackageFilesExplorerContent({
 				},
 			},
 			{
-				hotkey: 'Escape',
+				hotkey: appHotkeys['files.parent'],
 				callback: (event) => {
 					if (
 						!fullView ||
@@ -266,38 +272,44 @@ function PackageFilesExplorerContent({
 			tabIndex={fullView ? -1 : undefined}
 			data-file-column-browser={fullView ? true : undefined}
 		>
-			<FileContent
+			<div
 				key={data.contentPath ?? data.selectedPath}
-				data={data}
-				fileHref={hrefForFile}
-				wrapLines={wrapLines}
-				onWrapLinesChange={setWrapLines}
-				fullBreadcrumbs={
-					fullView ? (
-						<WorkspaceBreadcrumbs
-							files={entries}
-							directory={entries.find(
-								(entry) => entry.id === data.selectedPath,
-							)}
-							orgSlug={data.username ?? ''}
-							rootHref={hrefForFile('')}
-							itemHref={hrefForFile}
-						/>
-					) : undefined
-				}
-				viewAction={
-					canOpen && !fullView ? (
-						<button
-							ref={viewToggle}
-							type="button"
-							css={openButtonCss}
-							onClick={() => setFullPath(data.selectedPath)}
-						>
-							Open
-						</button>
-					) : undefined
-				}
-			/>
+				ref={resetPreviewScroll}
+				css={{ display: 'contents' }}
+			>
+				<FileContent
+					data={data}
+					fileHref={hrefForFile}
+					wrapLines={wrapLines}
+					onWrapLinesChange={setWrapLines}
+					fullBreadcrumbs={
+						fullView ? (
+							<WorkspaceBreadcrumbs
+								files={entries}
+								directory={entries.find(
+									(entry) => entry.id === data.selectedPath,
+								)}
+								orgSlug={data.username ?? ''}
+								rootHref={hrefForFile('')}
+								itemHref={hrefForFile}
+							/>
+						) : undefined
+					}
+					viewAction={
+						canOpen && !fullView ? (
+							<Button
+								ref={viewToggle}
+								type="button"
+								variant="secondary"
+								css={[rawLinkCss, openButtonCss]}
+								onClick={() => setFullPath(data.selectedPath)}
+							>
+								Open
+							</Button>
+						) : undefined
+					}
+				/>
+			</div>
 		</section>
 	)
 
@@ -330,6 +342,7 @@ function PackageFilesExplorerContent({
 					viewerCanManage: data.viewerCanManage ?? false,
 					viewerCanManageAccess: data.viewerCanManageAccess,
 					viewerCanSeeConnectedPeople: data.viewerCanSeeConnectedPeople,
+					openMergeRequestCount: data.openMergeRequestCount,
 					active: 'files',
 					actions: renderPackageRepoActions(data.repoActions ?? null),
 					filesHref: data.filesBasePath,
@@ -355,13 +368,14 @@ function PackageFilesExplorerContent({
 			<Panel>
 				{installStrip}
 				<div
-					ref={explorer}
+					ref={explorerRef}
 					css={[
 						layoutCss,
 						embedded && { marginTop: 0 },
 						fillHeight && { flex: 1, minHeight: 0 },
 					]}
 				>
+					<ShortcutContext id="files" />
 					{!hideExplorer && (
 						<div
 							ref={columns}
@@ -381,7 +395,7 @@ function PackageFilesExplorerContent({
 								<h2 css={treeHeadingCss}>Files</h2>
 								<div css={filterFieldCss}>
 									<span css={filterIconCss}>{searchIcon()}</span>
-									<input
+									<Input
 										type="text"
 										role="searchbox"
 										inputMode="search"
@@ -434,8 +448,30 @@ function PackageFilesExplorerContent({
 											fullView
 												? undefined
 												: (file) =>
-														file.id === data.selectedPath ? (
-															preview
+														file.id === data.selectedPath ||
+														data.kind === 'file' ? (
+															// The previous file stays readable until the
+															// next one arrives, instead of a blank column.
+															// The wrapper is always present so the kept file
+															// keeps its scroll position and view state.
+															<div
+																{...(file.id === data.selectedPath
+																	? {}
+																	: {
+																			'aria-busy': 'true',
+																			'data-stale-preview': '',
+																			// Its buttons would act on a file the
+																			// reader has left.
+																			inert: true,
+																		})}
+																css={
+																	file.id === data.selectedPath
+																		? { display: 'contents' }
+																		: stalePreviewCss
+																}
+															>
+																{preview}
+															</div>
 														) : (
 															<LoadingIndicator label="Loading file" />
 														)
@@ -470,6 +506,21 @@ function PackageFilesExplorerContent({
 	)
 }
 
+/** A new file starts at its first line, even when the preview column was reused. */
+function resetPreviewScroll(node: HTMLElement | null) {
+	node?.closest('[data-workspace-item]')?.scrollTo({ top: 0, left: 0 })
+}
+
+const stalePreviewCss: CSSObject = {
+	display: 'flex',
+	flexDirection: 'column',
+	flex: 1,
+	minWidth: 0,
+	minHeight: 0,
+	animation: 'stale-preview-dim 0.2s ease 300ms forwards',
+	'@media (prefers-reduced-motion: reduce)': { animationDuration: '0s' },
+}
+
 const maxFilterMatches = 100
 
 function renderMatches(
@@ -492,6 +543,7 @@ function renderMatches(
 					<li key={path}>
 						<SiteLink
 							href={fileHref(path)}
+							resetScroll={false}
 							aria-current={data.selectedPath === path ? 'page' : undefined}
 							css={data.selectedPath === path ? rowCurrentCss : rowCss}
 						>
@@ -540,7 +592,7 @@ function FileContent({
 				<div
 					css={[
 						contentToolbarCss,
-						{ padding: '0.4rem 0.65rem', flexShrink: 0 },
+						{ padding: `${spacing.sm} ${spacing.sm}`, flexShrink: 0 },
 					]}
 				>
 					<div css={contentHeadingWrapCss}>
@@ -601,7 +653,10 @@ function FileContent({
 			css={{ display: 'flex', flexDirection: 'column', minHeight: 0, flex: 1 }}
 		>
 			<div
-				css={[contentToolbarCss, { padding: '0.4rem 0.65rem', flexShrink: 0 }]}
+				css={[
+					contentToolbarCss,
+					{ padding: `${spacing.sm} ${spacing.sm}`, flexShrink: 0 },
+				]}
 			>
 				{viewAction}
 				<div
@@ -649,10 +704,10 @@ function FileContent({
 								},
 							}}
 						>
-							<Combobox
+							<SelectCombobox
 								id={displayId}
 								label="File display"
-								selectOnly
+
 								minListWidth={144}
 								hideLabel
 								value={raw ? 'raw' : 'formatted'}
@@ -671,25 +726,30 @@ function FileContent({
 							aria-label="File actions"
 						>
 							{data.rawHref ? (
-								<ControlTooltip
-									trigger={
-										<a
-											href={data.rawHref}
-											download={
-												data.rawHref.startsWith('data:')
-													? packageFileBaseName(heading)
-													: undefined
-											}
-											data-testid="package-files-raw-link"
-											aria-label={`View raw ${heading}`}
-											css={rawLinkCss}
-										>
-											{renderIcon('arrow-up-right', { size: '14' })}
-										</a>
+								<Button
+									href={data.rawHref}
+									download={
+										new URL(data.rawHref, 'https://kody.local').protocol ===
+										'data:'
+											? packageFileBaseName(heading)
+											: undefined
 									}
+									data-testid="package-files-raw-link"
+									aria-label={`View raw ${heading}`}
+									aria-describedby="package-files-raw-tooltip"
+									variant="secondary"
+									reloadDocument
+									css={rawLinkCss}
 								>
-									Open raw file
-								</ControlTooltip>
+									{renderIcon('arrow-up-right', { size: '14' })}
+									<Tooltip
+										id="package-files-raw-tooltip"
+										side="bottom"
+										align="end"
+									>
+										Open raw file
+									</Tooltip>
+								</Button>
 							) : null}
 							{canCopy ? (
 								<CopyTextButton
@@ -700,18 +760,18 @@ function FileContent({
 									variant="ghost"
 									size="sm"
 									ariaLabel={`Copy ${heading}`}
-									wrapButton={(button) => (
-										<ControlTooltip trigger={button}>
-											Copy source
-										</ControlTooltip>
-									)}
+									tooltip={{
+										id: 'package-files-copy-tooltip',
+										align: 'end',
+										text: 'Copy source',
+									}}
 								/>
 							) : null}
 						</div>
 					)}
 					{canWrap && (
-						<Menu.Root modal={false}>
-							<Menu.Trigger
+						<Menu>
+							<MenuTrigger
 								type="button"
 								aria-label="Preview options"
 								title="Preview options"
@@ -724,44 +784,17 @@ function FileContent({
 									},
 								]}
 							>
-								<svg
-									aria-hidden="true"
-									width="16"
-									height="16"
-									viewBox="0 0 16 16"
-									fill="currentColor"
+								{renderIcon('dots-horizontal', { size: '16px' })}
+							</MenuTrigger>
+							<MenuContent align="end" aria-label="Preview options">
+								<MenuCheckboxItem
+									checked={wrapLines}
+									onCheckedChange={onWrapLinesChange}
 								>
-									<circle cx="3" cy="8" r="1.2" />
-									<circle cx="8" cy="8" r="1.2" />
-									<circle cx="13" cy="8" r="1.2" />
-								</svg>
-							</Menu.Trigger>
-							<Menu.Portal>
-								<Menu.Positioner
-									align="end"
-									sideOffset={4}
-									css={overlayPositionerCss}
-								>
-									<Menu.Popup
-										aria-label="Preview options"
-										css={{ ...overlayPopupCss, minWidth: 170 }}
-									>
-										<Menu.CheckboxItem
-											checked={wrapLines}
-											onCheckedChange={onWrapLinesChange}
-											css={overlayItemCss}
-										>
-											<span css={{ width: '1rem' }}>
-												<Menu.CheckboxItemIndicator>
-													✓
-												</Menu.CheckboxItemIndicator>
-											</span>
-											Wrap lines
-										</Menu.CheckboxItem>
-									</Menu.Popup>
-								</Menu.Positioner>
-							</Menu.Portal>
-						</Menu.Root>
+									Wrap lines
+								</MenuCheckboxItem>
+							</MenuContent>
+						</Menu>
 					)}
 				</div>
 			</div>
@@ -973,19 +1006,7 @@ const filterInputCss = {
 	width: '100%',
 	minWidth: 0,
 	height: '2.25rem',
-	padding: `0 ${spacing.sm} 0 1.875rem`,
-	border: `1px solid ${colors.border}`,
-	borderRadius: radius.sm,
-	backgroundColor: colors.background,
-	color: colors.text,
-	fontFamily: typography.fontFamily,
-	fontSize: typography.fontSize.sm,
-	boxSizing: 'border-box' as const,
-	'&:focus-visible': {
-		outline: `2px solid ${colors.primary}`,
-		outlineOffset: '-1px',
-		borderColor: 'transparent',
-	},
+	padding: `0 ${spacing.sm} 0 ${spacing.xl}`,
 } satisfies CSSObject
 
 const treeScrollCss = {
@@ -1108,17 +1129,15 @@ const contentActionsCss = {
 } satisfies CSSObject
 
 const rawLinkCss = {
-	...getGhostButtonCss({ size: 'sm' }),
 	textDecoration: 'none',
 }
 
 const openButtonCss = {
-	...rawLinkCss,
 	height: '2rem',
 	minHeight: 0,
 	boxSizing: 'border-box',
 	padding: `0 ${spacing.sm}`,
-	borderRadius: radius.sm,
+	...getSquircleCss('xs'),
 	border: 0,
 	boxShadow: 'none',
 	'&:not(:disabled):hover, &:not(:disabled):active': {
@@ -1185,7 +1204,7 @@ const markdownCss = {
 		width: 'max-content',
 		maxWidth: '100%',
 		overflowX: 'auto',
-		margin: '1.15rem 0 0',
+		margin: `${spacing.md} 0 0`,
 		borderCollapse: 'collapse',
 		fontSize: typography.fontSize.sm,
 	},
@@ -1207,7 +1226,7 @@ const markdownCss = {
 		display: 'block',
 		maxWidth: '100%',
 		height: 'auto',
-		margin: '1.15rem 0 0',
+		margin: `${spacing.md} 0 0`,
 		borderRadius: radius.md,
 		border: `1px solid ${colors.border}`,
 	},

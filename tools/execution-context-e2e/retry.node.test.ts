@@ -1,61 +1,120 @@
 import { expect, test } from 'vitest'
+import { transientDatabaseUnavailableMessage } from '@kody-internal/shared/d1-retry.ts'
 import {
-	cliFailureText,
-	isRetryableExecutionContextCliFailure,
+	capabilityReportErrorText,
+	shouldRetryExecutionContextCapabilityReport,
 	shouldRetryExecutionContextCli,
 } from './retry.ts'
 
-test('retries the windows-latest context register fetch-failed envelope', () => {
-	const windowsRegisterLog = [
-		'Error: Command failed: C:\\hostedtoolcache\\windows\\node\\26.13.0\\x64\\node.exe D:\\a\\kody\\kody\\packages\\cli\\dist\\bin.js context register --name e2e-win32-x64-41872749631 --json --no-install',
-		'{"error":true,"message":"fetch failed"}',
-	].join('\n')
-	expect(isRetryableExecutionContextCliFailure(windowsRegisterLog)).toBe(true)
+test('retries context register after a bare fetch failed', () => {
 	expect(
-		isRetryableExecutionContextCliFailure(
-			'Could not reach the Kody API at https://kody-pr-4871-api.kody-a99.workers.dev (fetch failed: ECONNREFUSED). The request was not sent.',
+		shouldRetryExecutionContextCli(new Error('fetch failed'), [
+			'context',
+			'register',
+			'--name',
+			'e2e',
+			'--json',
+		]),
+	).toBe(true)
+})
+
+test('retries capability add after Kody storage was briefly unavailable', () => {
+	expect(transientDatabaseUnavailableMessage).toMatch(
+		/Kody storage was briefly unavailable/,
+	)
+	expect(
+		shouldRetryExecutionContextCli(
+			new Error(transientDatabaseUnavailableMessage),
+			['context', 'capability', 'add', 'lan', 'lan.json', '--json'],
+		),
+	).toBe(true)
+	expect(
+		shouldRetryExecutionContextCli(
+			new Error(
+				`MCP tool failed: Error (internal_error): ${transientDatabaseUnavailableMessage}`,
+			),
+			['context', 'capability', 'add', 'command', 'command.json', '--json'],
 		),
 	).toBe(true)
 })
 
-test('does not retry experiment-off, scope, or host-folder assertion failures', () => {
+test('does not retry execute, capability remove, or a validation error', () => {
 	expect(
-		isRetryableExecutionContextCliFailure(
-			'Execution contexts are an experiment that is off for this account.',
+		shouldRetryExecutionContextCli(new Error('fetch failed'), [
+			'execute',
+			'--file',
+			'module.ts',
+			'--json',
+		]),
+	).toBe(false)
+	expect(
+		shouldRetryExecutionContextCli(
+			new Error(transientDatabaseUnavailableMessage),
+			['context', 'capability', 'remove', 'lan', 'e2e-lan', '--json'],
 		),
 	).toBe(false)
 	expect(
-		isRetryableExecutionContextCliFailure(
-			'This credential lacks org:execution_context:register.',
-		),
-	).toBe(false)
-	expect(
-		isRetryableExecutionContextCliFailure(
-			'The run did not return the host folder read.',
+		shouldRetryExecutionContextCli(
+			new Error('A machine can define at most 100 named commands'),
+			['context', 'capability', 'add', 'lan', 'lan.json', '--json'],
 		),
 	).toBe(false)
 })
 
-test('shouldRetryExecutionContextCli reads execFileSync stdout', () => {
-	const error = Object.assign(
-		new Error('Command failed: kody context register'),
-		{
-			stdout: '{"error":true,"message":"fetch failed"}\n',
-			stderr: null,
-		},
-	)
-	expect(cliFailureText(error)).toContain('fetch failed')
-	expect(shouldRetryExecutionContextCli(error, ['context', 'register'])).toBe(
-		true,
-	)
-	expect(shouldRetryExecutionContextCli(error, ['execute'])).toBe(false)
+const addLan = ['context', 'capability', 'add', 'lan', 'lan.json', '--json']
+const removeLan = [
+	'context',
+	'capability',
+	'remove',
+	'lan',
+	'e2e-lan',
+	'--json',
+]
+
+test('retries a capability JSON report only when the hop is add and every context error is a storage blip', () => {
 	expect(
-		shouldRetryExecutionContextCli(error, ['context', 'commands', 'on']),
+		shouldRetryExecutionContextCapabilityReport(
+			[{ id: 'ec_1', error: transientDatabaseUnavailableMessage }],
+			addLan,
+		),
+	).toBe(true)
+	expect(
+		shouldRetryExecutionContextCapabilityReport(
+			[
+				{ id: 'ec_1' },
+				{ id: 'ec_2', error: transientDatabaseUnavailableMessage },
+			],
+			addLan,
+		),
+	).toBe(true)
+	expect(
+		shouldRetryExecutionContextCapabilityReport(
+			[{ id: 'ec_1', error: transientDatabaseUnavailableMessage }],
+			removeLan,
+		),
 	).toBe(false)
 	expect(
-		shouldRetryExecutionContextCli(error, ['context', 'policy', 'allow']),
+		shouldRetryExecutionContextCapabilityReport(
+			[
+				{ id: 'ec_1', error: transientDatabaseUnavailableMessage },
+				{
+					id: 'ec_2',
+					error: 'A machine can define at most 100 named commands',
+				},
+			],
+			addLan,
+		),
 	).toBe(false)
 	expect(
-		shouldRetryExecutionContextCli(new Error('The daemon never came online.')),
+		shouldRetryExecutionContextCapabilityReport([{ id: 'ec_1' }], addLan),
 	).toBe(false)
+})
+
+test('capability report error text names each rejected context', () => {
+	expect(
+		capabilityReportErrorText([
+			{ id: 'ec_ok' },
+			{ id: 'ec_1', error: transientDatabaseUnavailableMessage },
+		]),
+	).toBe(`ec_1: ${transientDatabaseUnavailableMessage}`)
 })

@@ -61,19 +61,15 @@ class IsomorphicGitStat {
 	}
 }
 
-function toFileSystemError(path: string, cause: unknown) {
+function toFileSystemError(cause: unknown) {
 	if (
-		cause instanceof Error &&
-		'code' in cause &&
-		typeof cause.code === 'string'
+		!(cause instanceof Error) ||
+		'code' in cause ||
+		!cause.message.startsWith('ENOENT: ')
 	) {
 		return cause
 	}
-	const error = new Error(
-		cause instanceof Error ? cause.message : `ENOENT: ${path}`,
-	)
-	Object.assign(error, { code: 'ENOENT' })
-	return error
+	return Object.assign(new Error(cause.message, { cause }), { code: 'ENOENT' })
 }
 
 /**
@@ -86,6 +82,7 @@ export function createIsomorphicGitFs(
 	fileSystem: IsomorphicGitSourceFileSystem,
 ) {
 	return {
+		[Symbol.for('kody.isomorphic-git.lock-scope')]: fileSystem,
 		promises: {
 			async readFile(path: string, options?: EncodingOptions) {
 				const encoding =
@@ -96,7 +93,7 @@ export function createIsomorphicGitFs(
 					}
 					return await fileSystem.readFileBytes(path)
 				} catch (error) {
-					throw toFileSystemError(path, error)
+					throw toFileSystemError(error)
 				}
 			},
 			async writeFile(path: string, data: string | Uint8Array) {
@@ -114,7 +111,7 @@ export function createIsomorphicGitFs(
 				try {
 					await fileSystem.rm(path)
 				} catch (error) {
-					throw toFileSystemError(path, error)
+					throw toFileSystemError(error)
 				}
 			},
 			readdir(path: string) {
@@ -132,21 +129,21 @@ export function createIsomorphicGitFs(
 				try {
 					return new IsomorphicGitStat(await fileSystem.stat(path))
 				} catch (error) {
-					throw toFileSystemError(path, error)
+					throw toFileSystemError(error)
 				}
 			},
 			async lstat(path: string) {
 				try {
 					return new IsomorphicGitStat(await fileSystem.lstat(path))
 				} catch (error) {
-					throw toFileSystemError(path, error)
+					throw toFileSystemError(error)
 				}
 			},
 			async readlink(path: string) {
 				try {
 					return await fileSystem.readlink(path)
 				} catch (error) {
-					throw toFileSystemError(path, error)
+					throw toFileSystemError(error)
 				}
 			},
 			symlink(target: string, path: string) {
@@ -155,4 +152,14 @@ export function createIsomorphicGitFs(
 			async chmod(_path: string, _mode: number) {},
 		},
 	}
+}
+
+export function isMissingFileError(error: unknown) {
+	return error instanceof Error && 'code' in error && error.code === 'ENOENT'
+}
+
+export function isGitObjectNotFoundError(error: unknown) {
+	return (
+		error instanceof Error && 'code' in error && error.code === 'NotFoundError'
+	)
 }

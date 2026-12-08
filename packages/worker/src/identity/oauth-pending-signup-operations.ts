@@ -1,3 +1,4 @@
+import { timingSafeEqualString } from '@kody-internal/shared/timing-safe.ts'
 import { authOperationResult } from './auth-operation-result.ts'
 import { createOauthSignupAccount } from './oauth-signup-account.ts'
 import {
@@ -11,13 +12,14 @@ import {
 	readOauthPendingSignup,
 	setOauthPendingSignupSecret,
 } from '#app/oauth-pending-signup.ts'
-import { isTwoFactorEnabled } from '#app/two-factor.ts'
+import { isTwoFactorEnabled } from '#worker/identity/two-factor.ts'
 import {
 	createVerifySessionCookie,
 	setVerifySessionSecret,
 } from '#app/verify-session.ts'
 import { loadPersonalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import { withAccountCreatedQuery } from '#universal/fathom-events.ts'
+import { serializeFirstTouchAttributionCookie } from '#universal/first-touch-attribution.ts'
 import { serializeReferralCookie } from '#universal/referral-cookie.ts'
 import {
 	defaultPostVerificationRedirect,
@@ -27,7 +29,7 @@ import {
 import {
 	auditDatabaseFromEnv,
 	getRequestIp,
-	logAuditEvent,
+	deferAuditEvent,
 } from '#worker/audit-log.ts'
 import { reconcileSignupWelcomeCreditsIfPending } from '#worker/billing/signup-welcome-credits.ts'
 import { touchLastActiveAt } from '#worker/identity/activation-stamps.ts'
@@ -76,7 +78,7 @@ export async function completeOauthPendingSignup({
 
 	const pending = await readOauthPendingSignup(request)
 	if (!pending) {
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'auth',
 			action: 'oauth_signup',
@@ -102,8 +104,8 @@ export async function completeOauthPendingSignup({
 			: typeof body.pendingCsrf === 'string'
 				? body.pendingCsrf
 				: ''
-	if (!csrf || csrf !== pending.csrf) {
-		void logAuditEvent({
+	if (!csrf || !(await timingSafeEqualString(csrf, pending.csrf))) {
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'auth',
 			action: 'oauth_signup',
@@ -140,7 +142,6 @@ export async function completeOauthPendingSignup({
 		providerDisplayName: pending.providerUsername ?? pending.displayName,
 		email: pending.email,
 		username,
-		attribution: pending.attribution,
 		accessToken: pending.accessToken,
 		requestIp,
 		path: url.pathname,
@@ -166,7 +167,7 @@ export async function completeOauthPendingSignup({
 				{ status: created.reason === 'username_exists' ? 409 : 400 },
 			)
 		}
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'auth',
 			action: 'oauth_signup',
@@ -209,10 +210,10 @@ export async function completeOauthPendingSignup({
 			secure,
 		)
 		appendCookies(headers, [verifyCookie, await destroyAuthCookie(secure)])
-		headers.append(
-			'Set-Cookie',
+		appendCookies(headers, [
 			serializeReferralCookie({ code: null, secure }),
-		)
+			serializeFirstTouchAttributionCookie({ attribution: null, secure }),
+		])
 		return authOperationResult(
 			{
 				ok: true as const,
@@ -240,6 +241,7 @@ export async function completeOauthPendingSignup({
 	appendCookies(headers, [
 		sessionCookie,
 		serializeReferralCookie({ code: null, secure }),
+		serializeFirstTouchAttributionCookie({ attribution: null, secure }),
 	])
 
 	return authOperationResult(
@@ -254,7 +256,7 @@ export async function completeOauthPendingSignup({
 }
 
 /** Restart sign-up without dropping a pending OAuth authorization. */
-export function buildSignupRestartPath(redirectTo: string | null | undefined) {
+function buildSignupRestartPath(redirectTo: string | null | undefined) {
 	const safeRedirectTo = normalizeRedirectTo(redirectTo)
 	return safeRedirectTo
 		? `/signup?${new URLSearchParams({ redirectTo: safeRedirectTo })}`

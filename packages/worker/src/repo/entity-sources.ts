@@ -1,9 +1,14 @@
+import { memoizeReadPerRequest } from '#worker/request-context.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	chunkArray,
 	maxD1BoundParameters,
 } from '@kody-internal/shared/chunk.ts'
 import { runD1WithRetry } from '#worker/d1-retry.ts'
+import {
+	deletePublishedSourceSnapshotsForSource,
+	deleteUnreferencedPublishedBundlesForSource,
+} from '#worker/package-runtime/published-runtime-artifacts.ts'
 import {
 	repoSessionIndexNamespace,
 	type RepoSessionIndexEnv,
@@ -16,7 +21,11 @@ import {
 } from './types.ts'
 
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
-function mapEntitySourceRow(row: Record<string, unknown>): EntitySourceRow {
+
+/** Parse a D1 entity-source row into the schema-validated domain record. */
+export function mapEntitySourceRow(
+	row: Record<string, unknown>,
+): EntitySourceRow {
 	const userId = String(row['user_id']) as OwnerId
 	const parsed = entitySourceRowSchema.parse({
 		id: String(row['id']),
@@ -26,8 +35,11 @@ function mapEntitySourceRow(row: Record<string, unknown>): EntitySourceRow {
 		repo_id: String(row['repo_id']),
 		published_commit:
 			row['published_commit'] == null ? null : String(row['published_commit']),
+		publish_attempt_seq: Number(row['publish_attempt_seq'] ?? 0),
+		published_attempt: Number(row['published_attempt'] ?? 0),
 		serving_commit:
 			row['serving_commit'] == null ? null : String(row['serving_commit']),
+		held_commit: row['held_commit'] == null ? null : String(row['held_commit']),
 		indexed_commit:
 			row['indexed_commit'] == null ? null : String(row['indexed_commit']),
 		manifest_path: String(row['manifest_path']),
@@ -49,14 +61,16 @@ function mapEntitySourceRow(row: Record<string, unknown>): EntitySourceRow {
 export async function insertEntitySource(
 	db: D1Database,
 	row: EntitySourceRow,
+	options?: { requiresExplicitFirstPublish?: boolean },
 ): Promise<void> {
+	const explicitFirstPublish = options?.requiresExplicitFirstPublish === true
 	await db
 		.prepare(
 			`INSERT INTO entity_sources (
 				id, user_id, entity_kind, entity_id, repo_id, published_commit, indexed_commit,
 				manifest_path, source_root, last_external_check_at, external_check_until,
-				created_at, updated_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				created_at, updated_at${explicitFirstPublish ? ', requires_explicit_first_publish' : ''}
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?${explicitFirstPublish ? ', 1' : ''})`,
 		)
 		.bind(
 			row.id,
@@ -77,6 +91,21 @@ export async function insertEntitySource(
 }
 
 export async function getEntitySourceById(
+	db: D1Database,
+	id: string,
+): Promise<EntitySourceRow | null> {
+	return await memoizeReadPerRequest({
+		key: `entity-source:${id}`,
+		load: () => readEntitySourceById(db, id),
+	})
+}
+
+/**
+ * Reads the row from D1 every time. For a check that must see a write made
+ * by another request after this one started, where
+ * {@link getEntitySourceById} would return the row this request already read.
+ */
+export async function readEntitySourceById(
 	db: D1Database,
 	id: string,
 ): Promise<EntitySourceRow | null> {
@@ -215,6 +244,8 @@ export async function updateEntitySource(
 		sourceRoot?: string
 		lastExternalCheckAt?: string | null
 		externalCheckUntil?: string | null
+		/** Clear the horizon only while it still holds this observed value. */
+		clearExternalCheckUntilIf?: string
 		externalCheckFailedCommit?: string | null
 		externalCheckFailedAt?: string | null
 		entityKind?: EntityKind
@@ -242,6 +273,11 @@ export async function updateEntitySource(
 	}
 	if (input.externalCheckUntil !== undefined) {
 		add('external_check_until', input.externalCheckUntil)
+	} else if (input.clearExternalCheckUntilIf !== undefined) {
+		assignments.push(
+			'external_check_until = CASE WHEN external_check_until = ? THEN NULL ELSE external_check_until END',
+		)
+		values.push(input.clearExternalCheckUntilIf)
 	}
 	if (input.externalCheckFailedCommit !== undefined) {
 		add('external_check_failed_commit', input.externalCheckFailedCommit)
@@ -263,33 +299,100 @@ export async function updateEntitySource(
 	return (result.meta.changes ?? 0) > 0
 }
 
+export async function claimEntitySourcePublishAttempt(
+	db: D1Database,
+	input: { id: string; userId: OwnerId },
+): Promise<number | null> {
+	const row = await runD1WithRetry(() =>
+		db
+			.prepare(
+				`UPDATE entity_sources
+				SET publish_attempt_seq = publish_attempt_seq + 1
+				WHERE id = ? AND user_id = ?${andLiveDeletedAtSql()}
+				RETURNING publish_attempt_seq`,
+			)
+			.bind(input.id, input.userId)
+			.first<{ publish_attempt_seq: number }>(),
+	)
+	return row ? Number(row.publish_attempt_seq) : null
+}
+
 /**
- * Move `published_commit` back from a publish that did not succeed. Guarded by
- * compare-and-set on the failed commit so a newer publish that already won the
- * pointer is never clobbered.
+ * Move the pointer from the expected commit for the latest claimed attempt.
+ * Record that attempt even when the commit is unchanged.
  */
-export async function revertEntitySourcePublishedCommit(
+export async function moveEntitySourcePublishedCommit(
 	db: D1Database,
 	input: {
 		id: string
 		userId: OwnerId
-		failedCommit: string
-		restoreCommit: string
+		attempt: number
+		expectedCommit: string | null
+		publishedCommit: string
+		manifestPath: string
+		sourceRoot: string
+		externalCheckUntil?: string | null
 	},
 ): Promise<boolean> {
 	const result = await runD1WithRetry(() =>
 		db
 			.prepare(
 				`UPDATE entity_sources
-			SET published_commit = ?, updated_at = ?
-			WHERE id = ? AND user_id = ? AND published_commit = ?${andLiveDeletedAtSql()}`,
+				SET published_commit = ?, manifest_path = ?, source_root = ?,
+					external_check_until = CASE WHEN ? THEN ? ELSE external_check_until END,
+					published_attempt = ?, updated_at = ?
+				WHERE id = ? AND user_id = ? AND published_commit IS ?
+					AND published_attempt < ? AND publish_attempt_seq = ?${andLiveDeletedAtSql()}`,
 			)
 			.bind(
-				input.restoreCommit,
+				input.publishedCommit,
+				input.manifestPath,
+				input.sourceRoot,
+				input.externalCheckUntil !== undefined ? 1 : 0,
+				input.externalCheckUntil ?? null,
+				input.attempt,
 				new Date().toISOString(),
 				input.id,
 				input.userId,
-				input.failedCommit,
+				input.expectedCommit,
+				input.attempt,
+				input.attempt,
+			)
+			.run(),
+	)
+	return (result.meta.changes ?? 0) > 0
+}
+
+/** Restore the prior pointer if this attempt still owns its last move. */
+export async function revertEntitySourcePublishedCommitTo(
+	db: D1Database,
+	input: {
+		id: string
+		userId: OwnerId
+		attempt: number
+		previousCommit: string | null
+		manifestPath: string
+		sourceRoot: string
+		externalCheckUntil: string | null
+	},
+): Promise<boolean> {
+	const result = await runD1WithRetry(() =>
+		db
+			.prepare(
+				`UPDATE entity_sources
+			SET published_commit = ?, manifest_path = ?, source_root = ?,
+				external_check_until = ?, updated_at = ?
+			WHERE id = ? AND user_id = ? AND published_attempt = ?${andLiveDeletedAtSql()}`,
+			)
+			.bind(
+				input.previousCommit,
+				input.manifestPath,
+				input.sourceRoot,
+				input.externalCheckUntil,
+				new Date().toISOString(),
+				input.id,
+				input.userId,
+				input.attempt,
 			)
 			.run(),
 	)
@@ -297,9 +400,55 @@ export async function revertEntitySourcePublishedCommit(
 }
 
 /**
+ * Roll back a failed publish to the most recent built commit. An earlier
+ * publish may have moved the published pointer without finishing its build.
+ * Choose the rollback target from the built pointers in the same write.
+ */
+export async function revertEntitySourcePublishedCommit(
+	db: D1Database,
+	input: {
+		id: string
+		userId: OwnerId
+		failedCommit: string
+		expectedServingCommit?: string
+		expectedPublishedAttempt?: number
+	},
+): Promise<string | null> {
+	const row = await runD1WithRetry(() =>
+		db
+			.prepare(
+				`UPDATE entity_sources
+			SET published_commit = COALESCE(held_commit, serving_commit), updated_at = ?
+			WHERE id = ? AND user_id = ? AND published_commit = ?${andLiveDeletedAtSql()}
+				AND COALESCE(held_commit, serving_commit) IS NOT NULL
+				AND serving_commit IS NOT published_commit
+				AND held_commit IS NOT published_commit
+				AND (? IS NULL OR (serving_commit = ? AND held_commit IS NULL))
+				AND (? IS NULL OR published_attempt = ?)
+			RETURNING published_commit`,
+			)
+			.bind(
+				new Date().toISOString(),
+				input.id,
+				input.userId,
+				input.failedCommit,
+				input.expectedServingCommit ?? null,
+				input.expectedServingCommit ?? null,
+				input.expectedPublishedAttempt ?? null,
+				input.expectedPublishedAttempt ?? null,
+			)
+			.first<{ published_commit: string }>(),
+	)
+	return row?.published_commit ?? null
+}
+
+/**
  * Compare-and-set the serving pointer to `commit` once every artifact target
  * for it is saved. Succeeds only while `commit` is still the published
  * commit, so a stale rebuild cannot move serving to a superseded commit.
+ * `alsoWrite` statements run in the same D1 transaction, before the pointer
+ * moves; `thenWrite` statements run in it right after. Publish and rebuild code advance through `advanceServingCommit`
+ * (package-capabilities), which carries an app's public approval forward.
  */
 export async function advanceEntitySourceServingCommit(
 	db: D1Database,
@@ -308,13 +457,61 @@ export async function advanceEntitySourceServingCommit(
 		userId: OwnerId
 		commit: string
 	},
+	alsoWrite: ReadonlyArray<D1PreparedStatement> = [],
+	thenWrite: ReadonlyArray<D1PreparedStatement> = [],
+): Promise<boolean> {
+	const advance = db
+		.prepare(
+			`UPDATE entity_sources
+			SET serving_commit = ?, held_commit = ?, updated_at = ?
+			WHERE id = ? AND user_id = ? AND published_commit = ?${andLiveDeletedAtSql()}`,
+		)
+		.bind(
+			input.commit,
+			null,
+			new Date().toISOString(),
+			input.id,
+			input.userId,
+			input.commit,
+		)
+	if (alsoWrite.length === 0 && thenWrite.length === 0) {
+		const result = await runD1WithRetry(() => advance.run())
+		return (result.meta.changes ?? 0) > 0
+	}
+	const results = await runD1WithRetry(() =>
+		db.batch([...alsoWrite, advance, ...thenWrite]),
+	)
+	return (results[alsoWrite.length]?.meta.changes ?? 0) > 0
+}
+
+/**
+ * Record that `commit` (still the published commit) is built but waits for
+ * capability approval, leaving `serving_commit` where it is.
+ */
+export async function holdEntitySourceCommit(
+	db: D1Database,
+	input: { id: string; userId: OwnerId; commit: string; fingerprint?: string },
 ): Promise<boolean> {
 	const result = await runD1WithRetry(() =>
 		db
 			.prepare(
 				`UPDATE entity_sources
-			SET serving_commit = ?, updated_at = ?
-			WHERE id = ? AND user_id = ? AND published_commit = ?${andLiveDeletedAtSql()}`,
+				SET held_commit = ?, updated_at = ?
+				WHERE id = ? AND user_id = ? AND published_commit = ?${andLiveDeletedAtSql()}
+					AND serving_commit IS NOT published_commit
+					AND EXISTS (
+						SELECT 1 FROM saved_packages AS package
+						WHERE package.source_id = entity_sources.id
+							AND package.is_internet_visible = 1${andLiveDeletedAtSql('package')}
+							AND (? IS NULL OR ? IS NOT (
+								SELECT approval.fingerprint
+								FROM package_capability_approvals AS approval
+								WHERE approval.package_id = package.id
+									AND approval.owner_user_id = entity_sources.user_id
+									AND approval.published_commit = entity_sources.published_commit
+								ORDER BY approval.approved_at DESC LIMIT 1
+							))
+					)`,
 			)
 			.bind(
 				input.commit,
@@ -322,6 +519,8 @@ export async function advanceEntitySourceServingCommit(
 				input.id,
 				input.userId,
 				input.commit,
+				input.fingerprint ?? null,
+				input.fingerprint ?? null,
 			)
 			.run(),
 	)
@@ -438,6 +637,7 @@ export async function listEntitySourcesForExternalReconcile(
 		.prepare(
 			`SELECT * FROM entity_sources
 			WHERE entity_kind = 'package'
+				AND (published_commit IS NOT NULL OR requires_explicit_first_publish = 0)
 				${pendingClause}
 				${afterClause}${andLiveDeletedAtSql()}
 			ORDER BY COALESCE(last_external_check_at, created_at) ASC, id ASC
@@ -459,12 +659,35 @@ export async function listEntitySourcesForExternalReconcile(
 }
 
 export async function deleteEntitySource(
-	env: { APP_DB: D1Database } & Partial<RepoSessionIndexEnv>,
+	env: {
+		APP_DB: D1Database
+		BUNDLE_ARTIFACTS_KV?: KVNamespace
+	} & Partial<RepoSessionIndexEnv>,
 	input: {
 		id: string
 		userId: OwnerId
 	},
 ): Promise<boolean> {
+	const kv = env.BUNDLE_ARTIFACTS_KV
+	if (kv && typeof kv.list === 'function') {
+		const owned = await env.APP_DB.prepare(
+			`SELECT 1 FROM entity_sources WHERE id = ? AND user_id = ?${andLiveDeletedAtSql()}`,
+		)
+			.bind(input.id, input.userId)
+			.first()
+		if (!owned) return false
+		await deletePublishedSourceSnapshotsForSource(kv, input.id)
+		const { results } = await env.APP_DB.prepare(
+			`SELECT kv_key FROM published_bundle_artifacts WHERE source_id = ?`,
+		)
+			.bind(input.id)
+			.all<{ kv_key: string }>()
+		await deleteUnreferencedPublishedBundlesForSource({
+			kv,
+			sourceId: input.id,
+			referencedKeys: (results ?? []).map((row) => row.kv_key),
+		})
+	}
 	if (repoSessionIndexNamespace(env as RepoSessionIndexEnv)) {
 		await deleteRepoSessionsBySourceForUser(env as RepoSessionIndexEnv, {
 			userId: input.userId,

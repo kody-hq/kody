@@ -23,7 +23,7 @@ export class RepoChecksFailedError extends Error {
 	}
 }
 
-export const repoChecksPlatformErrorName = 'RepoChecksPlatformError'
+const repoChecksPlatformErrorName = 'RepoChecksPlatformError'
 
 /**
  * Thrown instead of {@link RepoChecksFailedError} when a failed check has
@@ -38,6 +38,13 @@ export class RepoChecksPlatformError extends Error {
 	}
 }
 
+/** A failed check that Kody's own infrastructure caused, not the package. */
+export function isPlatformCheckFailure(
+	check: Pick<RepoCheckResult, 'ok' | 'failureOrigin'>,
+): boolean {
+	return !check.ok && check.failureOrigin === 'platform'
+}
+
 /**
  * The error for an `ok: false` check run: {@link RepoChecksPlatformError}
  * when any failure is Kody's, else {@link RepoChecksFailedError} with the
@@ -47,16 +54,21 @@ export function createRepoChecksError(
 	results: ReadonlyArray<RepoCheckResult>,
 	fallback = 'Publish checks failed.',
 ): RepoChecksFailedError | RepoChecksPlatformError {
-	const platformFailures = results.filter(
-		(entry) => !entry.ok && entry.failureOrigin === 'platform',
-	)
+	const platformFailures = results.filter(isPlatformCheckFailure)
 	if (platformFailures.length > 0) {
 		return new RepoChecksPlatformError(
 			`Publish checks could not finish because of a Kody platform problem. This is a Kody platform failure, not a problem with your package, so there is nothing to fix in it; retry in a moment. Details: ${formatFailedRepoCheckMessages(platformFailures)}`,
 		)
 	}
 	return new RepoChecksFailedError(
-		formatFailedRepoCheckMessages(results, fallback),
+		formatFailedRepoCheckMessages(
+			results.map((result) =>
+				!result.ok && result.kind === 'bundle' && result.message.trim()
+					? { ...result, message: `publish:bundle: ${result.message}` }
+					: result,
+			),
+			fallback,
+		),
 	)
 }
 

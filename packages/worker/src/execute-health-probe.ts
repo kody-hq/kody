@@ -5,13 +5,15 @@ import {
 	MaintenanceFailureError,
 } from './maintenance-handler.ts'
 import { handleMcpRequest, mcpResourcePath } from './mcp-auth.ts'
+import { mediaType } from '@kody-internal/shared/media-type.ts'
+import { isolateMemo } from '#worker/isolate-memo.ts'
 
 export const executeHealthMaintenancePath = '/__maintenance/mcp-execute-health'
-export const executeHealthProbeCode = 'export default async () => 1'
-export const executeHealthProbeClientName = 'kody-execute-health'
+const executeHealthProbeCode = 'export default async () => 1'
+const executeHealthProbeClientName = 'kody-execute-health'
 export const executeHealthProbeScope = 'authenticated-mcp-execute' as const
 export const executeHealthProbeProves = 'platform-mcp-execute' as const
-export const executeHealthProbeExpectedResult = 1
+const executeHealthProbeExpectedResult = 1
 
 type LegacyMcpFetch = Parameters<typeof handleMcpRequest>[0]['fetchMcp']
 
@@ -144,21 +146,13 @@ export async function handleExecuteHealthProbeRequest(
 	})
 }
 
-let legacyMcpFetchMemo: Promise<LegacyMcpFetch> | null = null
-
-function loadLegacyMcpFetch(): Promise<LegacyMcpFetch> {
-	legacyMcpFetchMemo ??= import('./mcp/index.ts')
-		.then(
-			({ MCP }) =>
-				MCP.serve(mcpResourcePath, { binding: 'MCP_OBJECT' })
-					.fetch as LegacyMcpFetch,
-		)
-		.catch((error: unknown) => {
-			legacyMcpFetchMemo = null
-			throw error
-		})
-	return legacyMcpFetchMemo
-}
+const loadLegacyMcpFetch: () => Promise<LegacyMcpFetch> = isolateMemo(() =>
+	import('./mcp/index.ts').then(
+		({ MCP }) =>
+			MCP.serve(mcpResourcePath, { binding: 'MCP_OBJECT' })
+				.fetch as LegacyMcpFetch,
+	),
+)
 
 function mcpJsonRpcRequest(input: {
 	url: string
@@ -205,10 +199,10 @@ async function assertMcpOk(response: Response, step: string) {
 }
 
 async function readMcpJsonRpcBody(response: Response): Promise<unknown> {
-	const contentType = response.headers.get('content-type') ?? ''
+	const contentType = mediaType(response.headers.get('content-type'))
 	const text = await response.text()
 	if (!text.trim()) return null
-	if (contentType.includes('text/event-stream')) {
+	if (contentType === 'text/event-stream') {
 		const dataLines = text
 			.split('\n')
 			.map((line) => line.trim())

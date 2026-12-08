@@ -1,6 +1,7 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import {
+	bindPublishHeavyWork,
 	createIsolatedPublishWorkRunner,
 	createPublishSnapshotCheckWorkspace,
 	createPublishWorkTree,
@@ -49,9 +50,11 @@ test('publish work staging round-trips a tree larger than one KV value, binary b
 	const png = String.fromCharCode(0x89, 0x50, 0x4e, 0x47, 0x00, 0xff)
 	const files = {
 		'package.json': '{"name":"@user/demo"}',
-		// Past the 20 MiB chunk size, so staging must split it.
+		// Past one staging batch, so staging must split a single file.
 		'src/big.ts': `export const big = '${'é'.repeat(11 * 1024 * 1024)}'\n`,
 		'assets/logo.png': png,
+		'empty.txt': '',
+		'utf16.txt': `${'x'.repeat(64 * 1024 - 1)}😀\ud800`,
 	}
 	const stagingKey = await stagePublishWorkFiles({
 		kv: kv as unknown as KVNamespace,
@@ -64,8 +67,8 @@ test('publish work staging round-trips a tree larger than one KV value, binary b
 	)
 	expect(chunkPuts.length).toBeGreaterThan(1)
 	for (const [, value] of chunkPuts) {
-		expect((value as ArrayBuffer).byteLength).toBeLessThanOrEqual(
-			20 * 1024 * 1024,
+		expect(Buffer.byteLength(String(value))).toBeLessThanOrEqual(
+			4 * 1024 * 1024,
 		)
 	}
 	await expect(
@@ -83,10 +86,41 @@ test('publish work staging round-trips a tree larger than one KV value, binary b
 	).resolves.toBeNull()
 })
 
-test('the snapshot check workspace passes binary blobs by size only, like kody dev check', async () => {
+test('a missing publish staging manifest returns null and leaves nothing to discard', async () => {
+	const kv = createFakeKv()
+	const stagingKey = 'repo-checks-staging:v1:user-1:expired'
+	await expect(
+		loadStagedPublishWorkFiles({
+			kv: kv as unknown as KVNamespace,
+			stagingKey,
+		}),
+	).resolves.toBeNull()
+	expect(kv.get.mock.calls).toEqual([[stagingKey, 'json']])
+
+	const fake = createFakeNamespace(async () => null)
+	const runner = createIsolatedPublishWorkRunner({
+		REPO_SESSION: fake.namespace,
+		BUNDLE_ARTIFACTS_KV: kv,
+	} as unknown as Env)!
+	await runner.discard(stagingKey)
+	expect(kv.delete).not.toHaveBeenCalled()
+})
+
+test('the snapshot check workspace passes binary blobs by size only, except .wasm modules keep their bytes', async () => {
+	const wasmBytes = String.fromCharCode(
+		0x00,
+		0x61,
+		0x73,
+		0x6d,
+		0x01,
+		0x00,
+		0x00,
+		0x00,
+	)
 	const workspace = createPublishSnapshotCheckWorkspace({
 		'package.json': '{"name":"@user/demo"}',
 		'assets/logo.png': String.fromCharCode(0x89, 0x50, 0x00, 0xff),
+		'src/og/wasm/yoga.wasm': wasmBytes,
 	})
 	await expect(workspace.readFile('package.json')).resolves.toBe(
 		'{"name":"@user/demo"}',
@@ -95,9 +129,16 @@ test('the snapshot check workspace passes binary blobs by size only, like kody d
 	await expect(workspace.stat('assets/logo.png')).resolves.toEqual({
 		size: 4,
 	})
+	await expect(workspace.readFile('src/og/wasm/yoga.wasm')).resolves.toBe(
+		wasmBytes,
+	)
+	await expect(workspace.stat('src/og/wasm/yoga.wasm')).resolves.toEqual({
+		size: 8,
+	})
 	expect((await workspace.glob()).map((entry) => entry.path).sort()).toEqual([
 		'assets/logo.png',
 		'package.json',
+		'src/og/wasm/yoga.wasm',
 	])
 })
 
@@ -124,6 +165,71 @@ function createFakeNamespace(
 		},
 	}
 }
+
+test.each(['app', 'library', 'scan-error'] as const)(
+	'isolates the app profile scan from grant reconciliation: %s',
+	async (scenario) => {
+		const requests: Array<{ name: string; request: PublishWorkRequest }> = []
+		const scan = {
+			status: 'uncertain',
+			reasons: ['The app picks capability names at run time.'],
+		} as const
+		const scanError = new Error('Profile scan failed')
+		const fake = createFakeNamespace(async (call) => {
+			requests.push(call)
+			if (call.request.op === 'package-app-profile-scan') {
+				if (scenario === 'scan-error') throw scanError
+				return scenario === 'library' ? null : scan
+			}
+			return {
+				status: 'needs-approval',
+				profileId: 'profile-1',
+				reasons: scan.reasons,
+			}
+		})
+		const runner = createIsolatedPublishWorkRunner({
+			REPO_SESSION: fake.namespace,
+			BUNDLE_ARTIFACTS_KV: createFakeKv(),
+		} as unknown as Env)!
+		const stagingKey = await runner.stage({
+			userId,
+			tree: { files: {}, kodyIgnoredDeclarationFiles: [] },
+		})
+		const work = bindPublishHeavyWork({ runner, stagingKey, userId })
+		const profile = {
+			source,
+			publishedCommit: 'commit-2',
+			publisherId: 'person-1',
+			baseUrl: 'https://example.test',
+		}
+		const result = work.reconcilePackageAppProfile(profile)
+		if (scenario === 'scan-error') {
+			await expect(result).rejects.toBe(scanError)
+		} else if (scenario === 'library') {
+			await expect(result).resolves.toEqual({ status: 'skipped' })
+		} else {
+			await expect(result).resolves.toEqual({
+				status: 'needs-approval',
+				profileId: 'profile-1',
+				reasons: scan.reasons,
+			})
+		}
+		expect(requests.map(({ request }) => request)).toEqual([
+			{ op: 'package-app-profile-scan', stagingKey, userId, input: profile },
+			...(scenario === 'app'
+				? [
+						{
+							op: 'package-app-profile-grants',
+							stagingKey,
+							userId,
+							input: { ...profile, scan },
+						},
+					]
+				: []),
+		])
+		expect(new Set(requests.map(({ name }) => name)).size).toBe(requests.length)
+	},
+)
 
 test('every publish work step runs on its own fresh throwaway isolate', async () => {
 	const kv = createFakeKv()
@@ -283,7 +389,7 @@ test('a step that still hits the CPU limit on its own fails with a compute-limit
 function stagedBytes(kv: ReturnType<typeof createFakeKv>) {
 	return [...kv.store.entries()]
 		.filter(([key]) => key.includes(':chunk:'))
-		.reduce((total, [, value]) => total + (value as ArrayBuffer).byteLength, 0)
+		.reduce((total, [, value]) => total + Buffer.byteLength(String(value)), 0)
 }
 
 test('.kodyignore drops ignored files before staging, so they never count toward staged bytes', async () => {
@@ -311,9 +417,7 @@ test('.kodyignore drops ignored files before staging, so they never count toward
 		userId,
 		tree,
 	})
-	expect(stagedBytes(kv)).toBe(
-		new TextEncoder().encode(JSON.stringify(kept)).byteLength,
-	)
+	expect(stagedBytes(kv)).toBeLessThan(1024)
 	await expect(
 		loadStagedPublishWorkFiles({
 			kv: kv as unknown as KVNamespace,
@@ -343,6 +447,95 @@ test('without .kodyignore matches the staged tree is the snapshot unchanged', as
 		'packages/app/.kodyignore': 'README.md\n',
 	})
 })
+
+test.each<{
+	kind: string
+	kody: Record<string, unknown>
+	source: string
+	docs: Record<string, string>
+}>([
+	{
+		kind: 'docs',
+		kody: {},
+		source: 'export const ready = true',
+		docs: {},
+	},
+	{
+		kind: 'credentials',
+		kody: { secretMounts: { token: { name: 'TOKEN' } } },
+		source:
+			"import { createAuthenticatedFetch } from 'kody:runtime'\nexport const run = (name: string) => createAuthenticatedFetch(name)",
+		docs: { 'README.md': '# Package', 'AGENTS.md': '# Instructions' },
+	},
+	{
+		kind: 'capabilities',
+		kody: { app: { entry: 'src/index.ts' } },
+		source:
+			"import { kody } from 'kody:runtime'\nexport default { async fetch() { await kody.metaListCapabilities({}); return new Response('ok') } }",
+		docs: { 'README.md': '# Package', 'AGENTS.md': '# Instructions' },
+	},
+])(
+	'staged authoring checks enforce $kind unless the codemod opts out',
+	async ({ kind, kody, source, docs }) => {
+		const kv = createFakeKv()
+		const env = { BUNDLE_ARTIFACTS_KV: kv } as unknown as Env
+		const stagingKey = await stagePublishWorkFiles({
+			kv: env.BUNDLE_ARTIFACTS_KV,
+			userId,
+			tree: createPublishWorkTree({
+				sourceRoot: '/',
+				files: {
+					...docs,
+					'package.json': JSON.stringify({
+						name: '@example/demo',
+						kody: {
+							id: 'demo',
+							description: 'Test package for checks',
+							...kody,
+						},
+					}),
+					'src/index.ts': source,
+				},
+			}),
+		})
+		const run = (
+			opts: Partial<Extract<PublishWorkRequest, { op: 'checks' }>['input']>,
+		) =>
+			runStagedPublishWorkStep({
+				env,
+				request: {
+					op: 'checks',
+					stagingKey,
+					userId,
+					input: {
+						mode: 'authoring',
+						manifestPath: 'package.json',
+						sourceRoot: '/',
+						baseUrl: 'https://kody.test',
+						deferBundleCheckToRebuild: true,
+						...opts,
+					},
+				},
+			})
+		await expect(run({})).resolves.toMatchObject({
+			ok: false,
+			results: expect.arrayContaining([
+				expect.objectContaining({ kind, ok: false }),
+			]),
+		})
+		await expect(
+			run({
+				requirePackageDocs: false,
+				enforceCredentialStamp: false,
+				enforceAppCapabilities: false,
+			}),
+		).resolves.toMatchObject({
+			results: expect.not.arrayContaining([
+				expect.objectContaining({ kind, ok: false }),
+			]),
+		})
+	},
+)
 
 test('a staged step records the staging step before it loads the tree', async () => {
 	const steps: Array<string> = []

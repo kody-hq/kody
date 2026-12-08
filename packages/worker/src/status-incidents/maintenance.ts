@@ -1,9 +1,10 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { timingSafeEqualString } from '@kody-internal/shared/timing-safe.ts'
 import { dispatchStatusIncidentSubscriptionEvent } from './package-subscriptions.ts'
 import { parseStatusIncidentEvent } from './parse-event.ts'
 
 export const statusIncidentEventPath = '/__maintenance/status-incidents'
-export const statusIncidentEventsNotConfiguredMessage =
+const statusIncidentEventsNotConfiguredMessage =
 	'Status incident events are not configured'
 
 function readBearerToken(request: Request) {
@@ -39,7 +40,10 @@ export async function handleStatusIncidentEventRequest(
 		return new Response('Unauthorized', { status: 401 })
 	}
 
-	const body = await request.json().catch(() => null)
+	const body = await request.json().catch((error: unknown) => {
+		reportHandledError('parse-status-incident-event-body', error)
+		return null
+	})
 	const parsed = parseStatusIncidentEvent(body)
 	if (!parsed.ok) {
 		return Response.json({ ok: false, error: parsed.error }, { status: 400 })

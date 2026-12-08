@@ -47,6 +47,7 @@ import {
 	deleteSecretEntry,
 	getSecretBucket,
 	getSecretEntry,
+	getSecretEntryById,
 	getStoredCredentialEntry,
 	listPackageScopeSecretMetadata,
 	listSecretBucketsByScope,
@@ -87,6 +88,7 @@ import {
 	sealedTokenValueRefusal,
 } from '#worker/credentials/sealed-token.ts'
 import { isDisconnectedSecretEncryptedValue } from '#mcp/secrets/disconnected.ts'
+import { readVaultItemConfig } from '#mcp/secrets/vault-item-config.ts'
 import { prepareUpdateSecretEntryPlacementStatement } from '#mcp/secrets/update-secret-placement.ts'
 import {
 	credentialAuditActions,
@@ -99,6 +101,7 @@ import {
 import { auditDatabaseFromEnv } from '#worker/audit-log.ts'
 import { getSavedPackageById } from '#worker/package-registry/repo.ts'
 import { stampFirstSecret } from '#worker/identity/activation-stamps.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 type SecretOwnerContext = {
 	userId: OwnerId
@@ -128,6 +131,7 @@ type SaveSecretInput = SecretOwnerContext &
 		userEmail?: string | null
 		waitUntil?: (promise: Promise<unknown>) => void
 		credential?: SaveSecretCredential
+		createOnly?: boolean
 		/**
 		 * Placement written only when inserting a new `(bucket, name)` row.
 		 * Omitted → headers-only default. Explicit `null` preserves anywhere when
@@ -179,6 +183,8 @@ type ListSecretsInput = SecretOwnerContext & {
 type ResolveSecretInput = SecretOwnerContext & {
 	env: Pick<Env, 'APP_DB' | 'SECRET_STORE_KEY'>
 	name: string
+	/** Set by a host-owned credential selector, never an untrusted package reference. */
+	credentialId?: string
 	scope?: SecretScope | null
 	includeExpired?: boolean
 }
@@ -210,7 +216,10 @@ export type ResolvedSecret = {
 	allowedPackages: Array<string>
 	/** Null means anywhere (placeholders may fill any request part). */
 	placement: CredentialFillPlacement | null
-	/** How fill placement was chosen; null/omitted on legacy rows or when not found. */
+	/**
+	 * How fill placement was chosen; null/omitted on legacy rows or when not found.
+	 * Remove when: every secret credential row has a stored placement (null placements backfilled).
+	 */
 	placementOrigin?: CredentialPlacementOrigin | null
 }
 
@@ -262,7 +271,8 @@ async function secretValueChanged(input: {
 			userSecretContext(input.userId),
 		)
 		return previous !== input.nextValue
-	} catch {
+	} catch (error) {
+		reportHandledError('secret-value-changed-decrypt', error)
 		return true
 	}
 }
@@ -327,23 +337,37 @@ function assertNotSealedTokenValue(value: string) {
 	}
 }
 
+function secretNotFoundError(input: {
+	name: string
+	scope: SecretScope
+	hint?: string
+}) {
+	return new McpCallerError(
+		`Secret "${input.name}" not found in ${input.scope} scope. ${
+			input.hint ?? 'Check the secret name and scope.'
+		}`,
+	)
+}
+
 export async function saveSecret(
 	input: SaveSecretInput,
 ): Promise<SecretMetadata> {
 	const name = input.name.trim()
 	if (!name) {
-		throw new Error('Secret name is required.')
+		throw new McpCallerError('Secret name is required.')
 	}
 	assertSecretNameAllowed(name)
 	const value = input.value.trim()
 	if (!value) {
-		throw new Error('Secret value is required.')
+		throw new McpCallerError('Secret value is required.')
 	}
 	assertNotSealedTokenValue(value)
 	const description = input.description?.trim() ?? ''
 	const credential = input.credential ?? null
 	if (credential && input.scope !== 'user') {
-		throw new Error('Credential fields apply only to user-scope secrets.')
+		throw new McpCallerError(
+			'Credential fields apply only to user-scope secrets.',
+		)
 	}
 	const bucket = await getOrCreateSecretBucket({
 		db: input.env.APP_DB,
@@ -357,6 +381,16 @@ export async function saveSecret(
 		bucketId: bucket.id,
 		name,
 	})
+	if (input.createOnly && existingEntry) {
+		throw new McpCallerError(
+			'A credential already uses this name. Choose a new name.',
+		)
+	}
+	if (existingEntry && readVaultItemConfig(existingEntry.config_json)) {
+		throw new McpCallerError(
+			'This Key is backed by a vault item. Create a new Key to use another item.',
+		)
+	}
 	// With credential fields, the caller validated the value for its new kind.
 	if (!credential) assertValueFitsStoredKind(existingEntry, value)
 	if (existingEntry == null) {
@@ -416,7 +450,8 @@ export async function saveSecret(
 				existingEntry.encrypted_value,
 				userSecretContext(input.userId),
 			)
-		} catch {
+		} catch (error) {
+			reportHandledError('save-secret-previous-decrypt', error)
 			previousPlaintext = null
 		}
 	}
@@ -457,6 +492,7 @@ export async function saveSecret(
 				prepareUpsertCredentialSecretEntryStatement({
 					db: input.env.APP_DB,
 					row,
+					createOnly: input.createOnly,
 					credential: {
 						id: credentialId,
 						kind: credential.kind,
@@ -634,6 +670,7 @@ export async function saveSecret(
 			env: input.env,
 			userId: input.userId,
 			secretName: name,
+			credentialId: existingEntry?.id,
 			previousPlaintext,
 			nextPlaintext: value,
 			now,
@@ -778,7 +815,7 @@ export async function updateUserSecretForPackage(input: {
 		waitUntil: input.waitUntil,
 	})
 	if (!saved) {
-		throw new Error(
+		throw new McpCallerError(
 			`User secret "${input.name.trim()}" no longer exists or is not approved for package "${input.packageId.trim()}".`,
 		)
 	}
@@ -832,7 +869,7 @@ export async function setSecretsAtomically(input: {
 		}
 		for (const secret of input.secrets) {
 			const name = secret.name.trim()
-			if (!name) throw new Error('Secret name is required.')
+			if (!name) throw new McpCallerError('Secret name is required.')
 			// findSecret (not resolveSecret): a disconnected row still exists and
 			// reconnect must fill that same credential, not look like a create.
 			const existing = await findSecret({
@@ -906,7 +943,12 @@ export async function updateUserSecretsForPackageAtomically(input: {
 		scope: 'user',
 		storageContext: null,
 	})
-	if (!bucket) throw new Error('User secret not found.')
+	if (!bucket) {
+		throw secretNotFoundError({
+			name: input.secrets[0]!.name.trim(),
+			scope: 'user',
+		})
+	}
 
 	const now = new Date().toISOString()
 	const prepared: Array<{
@@ -920,17 +962,17 @@ export async function updateUserSecretsForPackageAtomically(input: {
 
 	for (const secret of input.secrets) {
 		const name = secret.name.trim()
-		if (!name) throw new Error('Secret name is required.')
+		if (!name) throw new McpCallerError('Secret name is required.')
 		assertSecretNameAllowed(name)
 		const value = secret.value.trim()
-		if (!value) throw new Error('Secret value is required.')
+		if (!value) throw new McpCallerError('Secret value is required.')
 		assertNotSealedTokenValue(value)
 		const existingEntry = await getSecretEntry({
 			db: input.env.APP_DB,
 			bucketId: bucket.id,
 			name,
 		})
-		if (!existingEntry) throw new Error('User secret not found.')
+		if (!existingEntry) throw secretNotFoundError({ name, scope: 'user' })
 		assertValueFitsStoredKind(existingEntry, value)
 		const description = secret.description?.trim() ?? existingEntry.description
 		const encryptedValue = await encryptSecretValue(
@@ -996,7 +1038,7 @@ export async function updateUserSecretsForPackageAtomically(input: {
 		const message = error instanceof Error ? error.message : String(error)
 		if (message.includes('package cannot mutate one or more secrets')) {
 			const names = prepared.map((entry) => entry.name).join(', ')
-			throw new Error(
+			throw new McpCallerError(
 				`User secret(s) "${names}" no longer exist or are not approved for package "${packageId}".`,
 			)
 		}
@@ -1011,7 +1053,11 @@ export async function updateUserSecretsForPackageAtomically(input: {
 				entry.existingEntry.encrypted_value,
 				userSecretContext(input.userId),
 			)
-		} catch {
+		} catch (error) {
+			reportHandledError(
+				'update-user-secrets-for-package-previous-decrypt',
+				error,
+			)
 			continue
 		}
 		const nextValue = input.secrets.find(
@@ -1022,6 +1068,7 @@ export async function updateUserSecretsForPackageAtomically(input: {
 			env: input.env,
 			userId: input.userId,
 			secretName: entry.name,
+			credentialId: entry.existingEntry.id,
 			previousPlaintext,
 			nextPlaintext: nextValue.trim(),
 			now,
@@ -1119,10 +1166,10 @@ async function saveSecretsAtomically(input: {
 
 	for (const secret of input.secrets) {
 		const name = secret.name.trim()
-		if (!name) throw new Error('Secret name is required.')
+		if (!name) throw new McpCallerError('Secret name is required.')
 		assertSecretNameAllowed(name)
 		const value = secret.value.trim()
-		if (!value) throw new Error('Secret value is required.')
+		if (!value) throw new McpCallerError('Secret value is required.')
 		assertNotSealedTokenValue(value)
 		const description = secret.description?.trim() ?? ''
 		const existingEntry = await getSecretEntry({
@@ -1338,7 +1385,8 @@ async function saveSecretsAtomically(input: {
 					entry.existingEntry.encrypted_value,
 					userSecretContext(input.userId),
 				)
-			} catch {
+			} catch (error) {
+				reportHandledError('save-secrets-atomically-previous-decrypt', error)
 				continue
 			}
 			const trimmedNext = nextValue.trim()
@@ -1347,6 +1395,7 @@ async function saveSecretsAtomically(input: {
 				env: input.env,
 				userId: input.userId,
 				secretName: entry.name,
+				credentialId: entry.existingEntry?.id,
 				previousPlaintext,
 				nextPlaintext: trimmedNext,
 				now,
@@ -1437,7 +1486,8 @@ export async function listSecrets(
 export type FoundSecret = Omit<ResolvedSecret, 'value'>
 
 async function findSecretEntry(input: ResolveSecretInput) {
-	assertSecretNameAllowed(input.name)
+	const { credentialId } = input
+	if (!credentialId) assertSecretNameAllowed(input.name)
 	const scopes = input.scope
 		? [input.scope]
 		: resolveSecretScopeOrder(input.storageContext ?? null)
@@ -1450,12 +1500,12 @@ async function findSecretEntry(input: ResolveSecretInput) {
 				storageContext: input.storageContext ?? null,
 			})
 			if (!bucket) return null
-			const entry = await getSecretEntry({
-				db: input.env.APP_DB,
-				bucketId: bucket.id,
-				name: input.name,
-			})
+			const lookup = { db: input.env.APP_DB, bucketId: bucket.id }
+			const entry = credentialId
+				? await getSecretEntryById({ ...lookup, credentialId })
+				: await getSecretEntry({ ...lookup, name: input.name })
 			if (!entry) return null
+			if (credentialId && isReservedSecretName(entry.name)) return null
 			if (!input.includeExpired && isSecretExpired(entry.expires_at)) {
 				return null
 			}
@@ -1506,17 +1556,27 @@ export async function findSecret(
 /**
  * One lookup for `resolveCredential`: the metadata it authorizes on, and a
  * `readValue` that decrypts only when the door calls it after authorizing.
- * Only a `secret` is found: a later kind places its own value through its
- * resolver, so a placeholder never fills it.
+ * Looks up stored secrets. A mapped webhook lookup can opt in to a stored
+ * signing credential by ID.
  */
-export async function findSecretForUse(input: ResolveSecretInput): Promise<{
+export async function findSecretForUse(
+	input: ResolveSecretInput & { allowSigning?: boolean },
+): Promise<{
 	found: FoundSecret
+	storedName?: string
+	injectJson?: string
 	readValue: () => Promise<ResolvedSecret>
 }> {
 	const found = await findSecretEntry(input)
 	if (
 		!found ||
-		found.entry.kind !== 'secret' ||
+		(found.entry.kind !== 'secret' &&
+			!(
+				input.allowSigning &&
+				input.credentialId &&
+				found.entry.kind === 'signing'
+			)) ||
+		readVaultItemConfig(found.entry.config_json) ||
 		isDisconnectedSecretEncryptedValue(found.entry.encrypted_value)
 	) {
 		const missing: ResolvedSecret = {
@@ -1543,6 +1603,8 @@ export async function findSecretForUse(input: ResolveSecretInput): Promise<{
 	}
 	return {
 		found: metadata,
+		storedName: found.entry.name,
+		injectJson: found.entry.inject_json,
 		readValue: async () => ({
 			...metadata,
 			value: await decryptSecretValue(
@@ -1578,6 +1640,7 @@ export async function storedCredentialRevision(
 
 export type StoredCredential = {
 	credentialId: string
+	packageId: string | null
 	/** The org that owns the row (the personal org for a personal credential). */
 	ownerId: OwnerId
 	name: string
@@ -1629,6 +1692,7 @@ export async function findStoredCredentialForUse(input: {
 	return {
 		found: {
 			credentialId: row.id,
+			packageId: row.package_id,
 			ownerId: input.ownerId,
 			name: row.name,
 			kind: row.kind,
@@ -1639,12 +1703,18 @@ export async function findStoredCredentialForUse(input: {
 			revision: await storedCredentialRevision(revisionFields),
 			revisionFields,
 		},
-		readValue: () =>
-			decryptSecretValue(
+		readValue: () => {
+			if (readVaultItemConfig(row.config_json)) {
+				throw new McpCallerError(
+					'A vault-backed Key is available only to scoped fetch.',
+				)
+			}
+			return decryptSecretValue(
 				input.env,
 				row.encrypted_value,
 				userSecretContext(input.ownerId),
-			),
+			)
+		},
 	}
 }
 
@@ -1654,6 +1724,7 @@ export async function resolveSecret(
 	const found = await findSecretEntry(input)
 	if (
 		!found ||
+		readVaultItemConfig(found.entry.config_json) ||
 		isDisconnectedSecretEncryptedValue(found.entry.encrypted_value)
 	) {
 		return {
@@ -1780,7 +1851,7 @@ export async function renameSecret(input: {
 	const fromName = input.fromName.trim()
 	const toName = input.toName.trim()
 	if (!fromName || !toName) {
-		throw new Error('Secret name is required.')
+		throw new McpCallerError('Secret name is required.')
 	}
 	assertSecretNameAllowed(fromName)
 	assertSecretNameAllowed(toName)
@@ -1790,16 +1861,15 @@ export async function renameSecret(input: {
 		scope: input.scope,
 		storageContext: input.storageContext ?? null,
 	})
-	if (!bucket) {
-		throw new Error('Secret not found for this scope.')
-	}
-	const existing = await getSecretEntry({
-		db: input.env.APP_DB,
-		bucketId: bucket.id,
-		name: fromName,
-	})
-	if (!existing) {
-		throw new Error('Secret not found for this scope.')
+	const existing = bucket
+		? await getSecretEntry({
+				db: input.env.APP_DB,
+				bucketId: bucket.id,
+				name: fromName,
+			})
+		: null
+	if (!bucket || !existing) {
+		throw secretNotFoundError({ name: fromName, scope: input.scope })
 	}
 	if (fromName === toName) {
 		return toSecretMetadata({
@@ -1825,7 +1895,9 @@ export async function renameSecret(input: {
 		name: toName,
 	})
 	if (taken) {
-		throw new Error('A secret with that name and scope already exists.')
+		throw new McpCallerError(
+			`A secret named "${toName}" already exists in ${input.scope} scope.`,
+		)
 	}
 	const now = new Date().toISOString()
 	const renamed = await renameSecretEntry({
@@ -1836,7 +1908,7 @@ export async function renameSecret(input: {
 		updatedAt: now,
 	})
 	if (!renamed) {
-		throw new Error('Secret not found for this scope.')
+		throw new Error('Secret rename updated no row after the source was found.')
 	}
 	const updated = await getSecretEntry({
 		db: input.env.APP_DB,
@@ -1889,7 +1961,7 @@ export async function readSecretMetadata(
 		? await getSecretEntry({ db: input.env.APP_DB, bucketId: bucket.id, name })
 		: null
 	if (!bucket || !entry) {
-		throw new Error('Secret not found for this scope.')
+		throw secretNotFoundError({ name, scope: input.scope })
 	}
 	return toSecretMetadata({
 		name,
@@ -1912,30 +1984,9 @@ export async function updateSecret(
 ): Promise<SecretMetadata> {
 	const name = input.name.trim()
 	if (!name) {
-		throw new Error('Secret name is required.')
+		throw new McpCallerError('Secret name is required.')
 	}
 	assertSecretNameAllowed(name)
-	const bucket = await getExistingBucketForScope({
-		db: input.env.APP_DB,
-		userId: input.userId,
-		scope: input.scope,
-		storageContext: input.storageContext ?? null,
-	})
-	if (!bucket) {
-		throw new Error('Secret not found for this scope.')
-	}
-	const existingEntry = await getSecretEntry({
-		db: input.env.APP_DB,
-		bucketId: bucket.id,
-		name,
-	})
-	if (!existingEntry) {
-		throw new Error('Secret not found for this scope.')
-	}
-	const nextDescription =
-		input.description == null
-			? existingEntry.description
-			: input.description.trim()
 	const hasValueUpdate = input.value != null
 	const nextValue = input.value?.trim() ?? null
 	if (
@@ -1943,13 +1994,33 @@ export async function updateSecret(
 		input.description == null &&
 		input.expiresAt === undefined
 	) {
-		throw new Error(
+		throw new McpCallerError(
 			'Provide a new secret value, description, or expires_at to update.',
 		)
 	}
 	if (hasValueUpdate && !nextValue) {
-		throw new Error('Secret value must not be empty.')
+		throw new McpCallerError('Secret value must not be empty.')
 	}
+	const bucket = await getExistingBucketForScope({
+		db: input.env.APP_DB,
+		userId: input.userId,
+		scope: input.scope,
+		storageContext: input.storageContext ?? null,
+	})
+	const existingEntry = bucket
+		? await getSecretEntry({ db: input.env.APP_DB, bucketId: bucket.id, name })
+		: null
+	if (!bucket || !existingEntry) {
+		throw secretNotFoundError({
+			name,
+			scope: input.scope,
+			hint: 'Updating without a value only changes the description or expires_at of an existing secret; pass a non-empty `value` to create it. Check the scope, or call secretList to see saved secrets.',
+		})
+	}
+	const nextDescription =
+		input.description == null
+			? existingEntry.description
+			: input.description.trim()
 	if (nextValue) assertValueFitsStoredKind(existingEntry, nextValue)
 	let previousPlaintext: string | null = null
 	if (hasValueUpdate) {
@@ -1959,7 +2030,8 @@ export async function updateSecret(
 				existingEntry.encrypted_value,
 				userSecretContext(input.userId),
 			)
-		} catch {
+		} catch (error) {
+			reportHandledError('update-secret-previous-decrypt', error)
 			previousPlaintext = null
 		}
 	}
@@ -2016,6 +2088,7 @@ export async function updateSecret(
 			env: input.env,
 			userId: input.userId,
 			secretName: name,
+			credentialId: existingEntry.id,
 			previousPlaintext,
 			nextPlaintext: nextValue!,
 			now,
@@ -2269,7 +2342,7 @@ export async function setSecretsAllowedHosts(input: {
 	for (const update of input.updates) {
 		const name = update.name.trim()
 		if (!name) {
-			throw new Error('Secret name is required.')
+			throw new McpCallerError('Secret name is required.')
 		}
 		assertSecretNameAllowed(name)
 		namedUpdates.push({ name, allowedHosts: update.allowedHosts })
@@ -2282,7 +2355,10 @@ export async function setSecretsAllowedHosts(input: {
 		storageContext: input.storageContext ?? null,
 	})
 	if (!bucket) {
-		throw new Error('Secret not found for this scope.')
+		throw secretNotFoundError({
+			name: namedUpdates[0]!.name,
+			scope: input.scope,
+		})
 	}
 
 	const entries = await Promise.all(
@@ -2297,7 +2373,7 @@ export async function setSecretsAllowedHosts(input: {
 	const prepared = namedUpdates.map((update, index) => {
 		const existingEntry = entries[index]
 		if (!existingEntry) {
-			throw new Error('Secret not found for this scope.')
+			throw secretNotFoundError({ name: update.name, scope: input.scope })
 		}
 		return { ...update, existingEntry }
 	})
@@ -2381,7 +2457,7 @@ export async function setSecretAllowedHosts(input: {
 		audit: input.audit,
 	})
 	if (!updated) {
-		throw new Error('Secret not found for this scope.')
+		throw new Error('Batch secret update returned no row for its one update.')
 	}
 	return updated
 }
@@ -2399,11 +2475,13 @@ export async function setSecretsAllowedPackages(input: {
 	updates: Array<{ name: string; allowedPackages: Array<string> }>
 	storageContext?: StorageContext | null
 	audit: OrgAuditWriter | null
-}): Promise<Array<SecretMetadata>> {
+}): Promise<Array<ListedSecret>> {
 	if (input.updates.length === 0) return []
 	if (input.scope !== 'user') {
 		if (input.updates.some((update) => update.allowedPackages.length > 0)) {
-			throw new Error('Package approvals are only supported for user secrets.')
+			throw new McpCallerError(
+				'Package approvals are only supported for user secrets.',
+			)
 		}
 	}
 
@@ -2414,7 +2492,7 @@ export async function setSecretsAllowedPackages(input: {
 	for (const update of input.updates) {
 		const name = update.name.trim()
 		if (!name) {
-			throw new Error('Secret name is required.')
+			throw new McpCallerError('Secret name is required.')
 		}
 		assertSecretNameAllowed(name)
 		namedUpdates.push({ name, allowedPackages: update.allowedPackages })
@@ -2427,7 +2505,10 @@ export async function setSecretsAllowedPackages(input: {
 		storageContext: input.storageContext ?? null,
 	})
 	if (!bucket) {
-		throw new Error('Secret not found for this scope.')
+		throw secretNotFoundError({
+			name: namedUpdates[0]!.name,
+			scope: input.scope,
+		})
 	}
 
 	const entries = await Promise.all(
@@ -2442,7 +2523,7 @@ export async function setSecretsAllowedPackages(input: {
 	const prepared = namedUpdates.map((update, index) => {
 		const existingEntry = entries[index]
 		if (!existingEntry) {
-			throw new Error('Secret not found for this scope.')
+			throw secretNotFoundError({ name: update.name, scope: input.scope })
 		}
 		return { ...update, existingEntry }
 	})
@@ -2486,8 +2567,9 @@ export async function setSecretsAllowedPackages(input: {
 		await recordCredentialAudit(input.audit, auditChanges)
 	}
 
-	return prepared.map((entry) =>
-		toSecretMetadata({
+	return prepared.map((entry) => ({
+		credentialId: entry.existingEntry.id,
+		...toSecretMetadata({
 			name: entry.name,
 			scope: input.scope,
 			description: entry.existingEntry.description,
@@ -2505,7 +2587,7 @@ export async function setSecretsAllowedPackages(input: {
 			),
 			placementOrigin: entry.existingEntry.placement_origin ?? null,
 		}),
-	)
+	}))
 }
 
 export async function setSecretAllowedPackages(input: {
@@ -2526,7 +2608,7 @@ export async function setSecretAllowedPackages(input: {
 		audit: input.audit,
 	})
 	if (!updated) {
-		throw new Error('Secret not found for this scope.')
+		throw new Error('Batch secret update returned no row for its one update.')
 	}
 	return updated
 }
@@ -2553,14 +2635,14 @@ export async function inspectUserSecretPackageGrant(input: {
 }): Promise<UserSecretPackageGrantState> {
 	const packageId = input.packageId.trim()
 	if (!packageId) {
-		throw new Error('Package id is required.')
+		throw new McpCallerError('Package id is required.')
 	}
 	const savedPackage = await getSavedPackageById(input.env.APP_DB, {
 		userId: input.userId,
 		packageId,
 	})
 	if (!savedPackage) {
-		throw new Error('Saved package not found for this user.')
+		throw new McpCallerError('Saved package not found for this user.')
 	}
 	const bucket = await getExistingBucketForScope({
 		db: input.env.APP_DB,
@@ -2568,21 +2650,17 @@ export async function inspectUserSecretPackageGrant(input: {
 		scope: 'user',
 		storageContext: null,
 	})
-	if (!bucket) {
-		throw new Error('Secret not found for this scope.')
-	}
-	const existingEntry = await getSecretEntry({
-		db: input.env.APP_DB,
-		bucketId: bucket.id,
-		name: input.name.trim(),
-	})
-	if (!existingEntry) {
-		throw new Error('Secret not found for this scope.')
+	const name = input.name.trim()
+	const existingEntry = bucket
+		? await getSecretEntry({ db: input.env.APP_DB, bucketId: bucket.id, name })
+		: null
+	if (!bucket || !existingEntry) {
+		throw secretNotFoundError({ name, scope: 'user' })
 	}
 	const currentPackages = parseAllowedPackages(existingEntry.allowed_packages)
 	return {
 		secret: toSecretMetadata({
-			name: input.name.trim(),
+			name,
 			scope: 'user',
 			description: existingEntry.description,
 			packageId: null,
@@ -2623,14 +2701,16 @@ export async function lockSecretToPackage(input: {
 	if (state.alreadyGranted) {
 		return state.secret
 	}
-	return setSecretAllowedPackages({
-		env: input.env,
-		userId: input.userId,
-		name: input.name,
-		scope: 'user',
-		allowedPackages: [...state.secret.allowedPackages, state.savedPackage.id],
-		audit: input.audit,
-	})
+	const { credentialId: _credentialId, ...secret } =
+		await setSecretAllowedPackages({
+			env: input.env,
+			userId: input.userId,
+			name: input.name,
+			scope: 'user',
+			allowedPackages: [...state.secret.allowedPackages, state.savedPackage.id],
+			audit: input.audit,
+		})
+	return secret
 }
 
 function optInNeedsRow(

@@ -1,4 +1,5 @@
 import { isRecord } from '@kody-internal/shared/is-record.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 /**
  * Extract JSON-RPC request IDs from a parsed body. Only messages with both
@@ -39,6 +40,7 @@ export function extractJsonRpcRequestIds(
  *
  * Only 200 SSE streaming responses to POST requests are guarded; every
  * other shape (non-200, non-SSE, non-POST) passes through unchanged.
+ * Remove when: MCP protocol metrics show no 2025-era lane traffic.
  */
 export function guardLegacyLaneSseResponse(
 	requestIds: Array<string | number>,
@@ -91,12 +93,14 @@ export function guardLegacyLaneSseResponse(
 				}
 
 				controller.enqueue(value)
-			} catch {
+			} catch (error) {
+				reportHandledError('guard-sse-response-upstream-read', error)
 				if (pendingIds.size > 0) injectOrphanErrors(controller)
 				controller.close()
 			}
 		},
 		cancel(reason) {
+			// A failed cancel only means the upstream is already gone.
 			reader.cancel(reason).catch(() => {})
 		},
 	})

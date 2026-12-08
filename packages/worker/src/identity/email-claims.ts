@@ -271,7 +271,7 @@ export async function allocateSignupIdentity(
 	return { ok: true, stableUserId: mintPersonId() }
 }
 
-export class EmailClaimConflictError extends Error {
+class EmailClaimConflictError extends Error {
 	readonly email: string
 
 	constructor(email: string) {

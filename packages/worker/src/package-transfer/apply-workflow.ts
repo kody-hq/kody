@@ -1,0 +1,586 @@
+import * as Sentry from '@sentry/cloudflare'
+import {
+	WorkflowEntrypoint,
+	type WorkflowEvent,
+	type WorkflowStep,
+} from 'cloudflare:workers'
+import type { OrgTransferFinding } from '#worker/org-transfer/findings.ts'
+import { runOrgResourceTransfer } from '#worker/org-transfer/apply.ts'
+import { defaultOrgTransferEffects } from '#worker/org-transfer/effects.ts'
+import type { EnablementTransferMode } from '#worker/org-transfer/plan.ts'
+import { isActiveSiteAdmin } from '#worker/identity/permissions-db.ts'
+import { buildSentryOptions } from '#worker/sentry-options.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import type { OrgTransferMcpConnection } from '#worker/org-transfer/post-commit-result.ts'
+import { packageTransferCredentialUseBudget } from './credential-use.ts'
+import {
+	credentialSourceUsagePage,
+	credentialUseUnknownFinding,
+	driveCredentialSourceUsageScan,
+	orgTransferApplyMaxScanPages,
+	scanCredentialSourceUsage,
+} from './credentials.ts'
+import { runPackageTransfer } from './run.ts'
+import { reconcileTransferReleases } from './reconcile-releases.ts'
+import type { SubscriptionRepoint } from './subscription-repoints.ts'
+import { McpCallerError } from '#mcp/caller-error.ts'
+import { sha256Hex } from '@kody-internal/shared/sha256.ts'
+import {
+	DeadlineExceededError,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
+import {
+	getStagedJson,
+	putStagedJson,
+} from '#worker/repo/chunked-kv-staging.ts'
+import { isolatedArtifactRebuildStagingTtlSeconds } from '#worker/repo/isolated-artifact-rebuild.ts'
+import { TransferCheckpointRefused } from './stage-release.ts'
+
+const inlineCheckpointMaxBytes = 384 * 1024
+
+/** Ids only: the workflow never holds a credential value. */
+export type OrgTransferApplyPayload = {
+	actor: { userId: string; username: string | null }
+	baseUrl: string
+	fromOrgId: string
+	toOrgId: string
+	packageIds: Array<string>
+	credentialIds: Array<string>
+	subscriptionRepoints?: ReadonlyArray<SubscriptionRepoint>
+	enablements?: EnablementTransferMode
+	expectedFingerprint: string
+	dryRunJobId?: string
+	wholeOrg?: { skipOrphans: boolean }
+}
+
+export type PackageTransferDryRunPayload = Omit<
+	OrgTransferApplyPayload,
+	'credentialIds' | 'expectedFingerprint' | 'wholeOrg' | 'dryRunJobId'
+> & {
+	dryRun: true
+	sourceReferenceCursor?: string
+}
+
+export async function packageTransferDryRunIdPrefix(actorId: string) {
+	return `package-dry-run-${(await sha256Hex(actorId)).slice(0, 32)}-`
+}
+
+async function runPackageTransferDryRunJob(input: {
+	env: Env
+	instanceId: string
+	payload: PackageTransferDryRunPayload
+	step: Pick<WorkflowStep, 'do'>
+	startedAt: number
+}) {
+	const { env, instanceId, payload, step } = input
+	const review = {
+		fromOrgId: payload.fromOrgId,
+		toOrgId: payload.toOrgId,
+		enablements: payload.enablements ?? 'move',
+	}
+	const deadline = input.startedAt + 10 * 60_000
+	const authorizationLabel = 'package_transfer.dry_run.authorize'
+	try {
+		const timeoutMs = deadline - Date.now()
+		const denied = await withDeadline(
+			{ label: authorizationLabel, timeoutMs },
+			() =>
+				step.do(
+					'authorize dry run',
+					{
+						timeout: `${Math.max(1, Math.ceil(timeoutMs / 1_000))} seconds`,
+						retries: { limit: 0, delay: '1 second' },
+					},
+					() => actorDenied(env, payload),
+				),
+		)
+		if (denied) throw new McpCallerError(denied.message)
+		const plan = await runPackageTransfer({
+			...payload,
+			env,
+			transferId: instanceId,
+			dryRunJobId: instanceId,
+			mode: 'dry-run',
+			background: {
+				deadline,
+				checkpoint: async (name, work) => {
+					const result = await step.do(
+						name,
+						{ timeout: '2 minutes', retries: { limit: 2, delay: '3 seconds' } },
+						async () => {
+							const denial = await actorDenied(env, payload)
+							if (denial) return { refused: denial.message }
+							try {
+								const completed = JSON.stringify(await work())
+								if (
+									new TextEncoder().encode(completed).byteLength <=
+									inlineCheckpointMaxBytes
+								)
+									return { completed }
+								const digest = await sha256Hex(completed)
+								const key = `package-transfer:checkpoint:${instanceId}:${crypto.randomUUID()}`
+								await putStagedJson({
+									kv: env.BUNDLE_ARTIFACTS_KV,
+									key,
+									value: completed,
+									expirationTtl: isolatedArtifactRebuildStagingTtlSeconds,
+								})
+								return { key, digest }
+							} catch (error) {
+								if (error instanceof TransferCheckpointRefused)
+									return { refused: error.message }
+								throw error
+							}
+						},
+					)
+					if (result.refused !== undefined)
+						throw new TransferCheckpointRefused(result.refused)
+					if (result.completed !== undefined)
+						return JSON.parse(result.completed)
+					const completed = await getStagedJson<string>({
+						kv: env.BUNDLE_ARTIFACTS_KV,
+						key: result.key,
+					})
+					if (
+						completed === null ||
+						(await sha256Hex(completed)) !== result.digest
+					)
+						throw new TransferCheckpointRefused(
+							'Transfer refused: an oversized staging checkpoint is missing or changed. No fingerprint was issued.',
+						)
+					return JSON.parse(completed)
+				},
+			},
+		})
+		return {
+			...review,
+			outcome:
+				plan.refusals.length === 0
+					? ('complete' as const)
+					: ('refused' as const),
+			reason: null,
+			plan,
+		}
+	} catch (error) {
+		const timedOut =
+			error instanceof DeadlineExceededError &&
+			error.label === authorizationLabel
+		if (!timedOut && !(error instanceof McpCallerError)) throw error
+		return {
+			...review,
+			outcome: 'refused' as const,
+			reason: timedOut
+				? 'Transfer refused: authorization did not complete within the background planning budget. No fingerprint was issued.'
+				: error.message,
+			plan: null,
+		}
+	}
+}
+
+export type OrgTransferApplyOutput = {
+	outcome: 'refused' | 'failed' | 'applied'
+	applied: boolean
+	fingerprint: string
+	refusals: Array<OrgTransferFinding>
+	failure: { failed_step: string; message: string } | null
+	backup_key: string | null
+	parked_releases?: Array<{ source_id: string; reason: string }>
+	post_commit_warnings?: Array<OrgTransferFinding>
+	mcp_connections?: Array<OrgTransferMcpConnection>
+	/** `cached`: packages read from the scan cache instead of scanned. */
+	scan: { pages: number; scanned: number; cached: number; rechecked: number }
+}
+
+export { orgTransferApplyMaxScanPages }
+
+const scanStepConfig = {
+	retries: { limit: 3, delay: '5 seconds', backoff: 'exponential' },
+	timeout: '2 minutes',
+} as const
+
+/** Do not retry the move; a replay checks the instance's commit record. */
+const applyStepConfig = {
+	retries: { limit: 0, delay: '1 second' },
+	timeout: '10 minutes',
+} as const
+
+const reconcileStepConfig = {
+	retries: { limit: 2, delay: '1 second', backoff: 'exponential' },
+	timeout: '2 minutes',
+} as const
+
+type TransferCompletion = Required<
+	Pick<OrgTransferApplyOutput, 'post_commit_warnings' | 'mcp_connections'>
+>
+
+const completionUnavailable: OrgTransferFinding = {
+	code: 'post_commit_step_failed',
+	message: 'The move committed, but completion details could not be recovered.',
+}
+
+/** Bound on kody-platform, where MCP capabilities run. */
+export function orgTransferWorkflows(env: Env) {
+	const binding = (
+		env as Env & {
+			ORG_TRANSFER_WORKFLOWS?: Workflow<
+				OrgTransferApplyPayload | PackageTransferDryRunPayload
+			>
+		}
+	).ORG_TRANSFER_WORKFLOWS
+	if (!binding) {
+		throw new Error('ORG_TRANSFER_WORKFLOWS is not bound on this worker.')
+	}
+	return binding
+}
+
+export function orgTransferApplyInstanceId() {
+	return `org-transfer-${crypto.randomUUID()}`
+}
+
+/**
+ * Applies a reviewed selective or whole-org transfer. Selective credential
+ * moves page the usage scan, then recheck changed inputs under the leases.
+ * Branch reconciliation runs separately after the move.
+ */
+export async function runOrgTransferApply(input: {
+	env: Env
+	instanceId: string
+	payload: OrgTransferApplyPayload
+	step: Pick<WorkflowStep, 'do'>
+	nowMs?: () => number
+	transfer?: typeof runPackageTransfer
+}): Promise<OrgTransferApplyOutput> {
+	const { env, payload, step } = input
+	const transfer =
+		input.transfer ??
+		(payload.wholeOrg
+			? (args: Parameters<typeof runPackageTransfer>[0]) =>
+					runOrgResourceTransfer({
+						db: env.APP_DB,
+						effects: defaultOrgTransferEffects({
+							env,
+							baseUrl: args.baseUrl,
+							actor: args.actor,
+						}),
+						actorUserId: args.actor.userId,
+						fromOrgId: args.fromOrgId,
+						toOrgId: args.toOrgId,
+						mode: args.mode,
+						skipOrphans: payload.wholeOrg!.skipOrphans,
+						expectedFingerprint: args.expectedFingerprint,
+						transferId: args.transferId,
+						applyGate: args.applyGate,
+					})
+			: runPackageTransfer)
+	const credentialIds = new Set(payload.credentialIds)
+	const packageIds = new Set(payload.packageIds)
+	const refused = (
+		refusals: Array<OrgTransferFinding>,
+		fingerprint: string,
+		scan: OrgTransferApplyOutput['scan'],
+	): OrgTransferApplyOutput => ({
+		outcome: 'refused',
+		applied: false,
+		fingerprint,
+		refusals,
+		failure: null,
+		backup_key: null,
+		scan,
+	})
+	const planned = await step.do('plan', scanStepConfig, async () => {
+		const result = await transfer({
+			env,
+			baseUrl: payload.baseUrl,
+			actor: payload.actor,
+			fromOrgId: payload.fromOrgId,
+			toOrgId: payload.toOrgId,
+			packageIds: payload.packageIds,
+			credentialIds: payload.credentialIds,
+			subscriptionRepoints: payload.subscriptionRepoints,
+			enablements: payload.enablements,
+			mode: 'dry-run',
+			expectedFingerprint: payload.expectedFingerprint,
+			dryRunJobId: payload.dryRunJobId,
+			skipScans: true,
+		})
+		return {
+			fingerprint: result.fingerprint,
+			refusals: result.refusals,
+			from: { id: result.summary.from.id, slug: result.summary.from.slug },
+		}
+	})
+	const scan = { pages: 0, scanned: 0, cached: 0, rechecked: 0 }
+	if (planned.refusals.length > 0) {
+		return refused(planned.refusals, planned.fingerprint, scan)
+	}
+	const scanned =
+		credentialIds.size > 0
+			? await driveCredentialSourceUsageScan({
+					from: planned.from,
+					runPage: async (from, index) =>
+						await step.do(`scan page ${index + 1}`, scanStepConfig, async () =>
+							credentialSourceUsagePage(
+								await scanCredentialSourceUsage({
+									env,
+									from: planned.from,
+									credentialIds,
+									packageIds,
+									cursor: from,
+									budget: packageTransferCredentialUseBudget,
+									nowMs: input.nowMs,
+								}),
+							),
+						),
+				})
+			: { digests: new Map<string, string>(), refusals: [], progress: scan }
+	const digests = scanned.digests
+	scan.pages = scanned.progress.pages
+	scan.scanned = scanned.progress.scanned
+	scan.cached = scanned.progress.cached
+	if (scanned.refusals.length > 0) {
+		return refused(scanned.refusals, planned.fingerprint, scan)
+	}
+	const result = await step.do('apply', applyStepConfig, async () => {
+		// Steps run at least once: a replay after this instance's commit
+		// finds the package_transfers record the commit batch wrote.
+		const committed = await committedTransfer(env, input.instanceId)
+		if (committed) {
+			return {
+				outcome: 'applied',
+				applied: true,
+				fingerprint: planned.fingerprint,
+				refusals: [],
+				failure: null,
+				backup_key: committed.backup_key,
+				...(committed.completion_json
+					? (JSON.parse(committed.completion_json) as TransferCompletion)
+					: { post_commit_warnings: [completionUnavailable] }),
+				scan,
+			} satisfies OrgTransferApplyOutput
+		}
+		let rechecked = 0
+		const result = await transfer({
+			env,
+			baseUrl: payload.baseUrl,
+			actor: payload.actor,
+			fromOrgId: payload.fromOrgId,
+			toOrgId: payload.toOrgId,
+			packageIds: payload.packageIds,
+			credentialIds: payload.credentialIds,
+			subscriptionRepoints: payload.subscriptionRepoints,
+			enablements: payload.enablements,
+			mode: 'apply',
+			expectedFingerprint: payload.expectedFingerprint,
+			dryRunJobId: payload.dryRunJobId,
+			transferId: input.instanceId,
+			applyGate: async () => {
+				// Under both write leases: the actor may have lost admin or
+				// ownership since the request that started this instance.
+				const denied = await actorDenied(env, payload)
+				if (denied) return [denied]
+				if (credentialIds.size === 0) return []
+				const now = await scanCredentialSourceUsage({
+					env,
+					from: planned.from,
+					credentialIds,
+					packageIds,
+					cursor: null,
+					digestsOnly: true,
+				})
+				const changed = new Set(
+					now.digests
+						.filter(([id, digest]) => digests.get(id) !== digest)
+						.map(([id]) => id),
+				)
+				rechecked = changed.size
+				if (changed.size === 0) return []
+				const recheck = await scanCredentialSourceUsage({
+					env,
+					from: planned.from,
+					credentialIds,
+					packageIds,
+					cursor: null,
+					onlyPackageIds: changed,
+					budget: packageTransferCredentialUseBudget,
+					nowMs: input.nowMs,
+				})
+				return [
+					...recheck.blockers,
+					...(recheck.unknown.length > 0
+						? [credentialUseUnknownFinding(recheck.unknown, planned.from.slug)]
+						: []),
+					...(recheck.next_cursor !== null
+						? [
+								{
+									code: 'credential_use_unscanned' as const,
+									message: `${changed.size} package(s) in @${planned.from.slug} changed during the scan and could not all be rechecked under the write lease; nothing moved. Apply again.`,
+									table: 'saved_packages',
+									subject: `${changed.size} package(s) changed`,
+								},
+							]
+						: []),
+				]
+			},
+		})
+		const completion: TransferCompletion = {
+			post_commit_warnings: result.postCommitWarnings,
+			mcp_connections: result.mcpConnections,
+		}
+		if (result.applied) {
+			try {
+				await env.APP_DB.prepare(
+					'UPDATE package_transfers SET completion_json = ? WHERE id = ?',
+				)
+					.bind(JSON.stringify(completion), input.instanceId)
+					.run()
+			} catch (error) {
+				reportHandledError('transfer-record-completion', error)
+			}
+		}
+		return {
+			outcome:
+				result.outcome === 'applied'
+					? 'applied'
+					: result.outcome === 'failed'
+						? 'failed'
+						: 'refused',
+			applied: result.applied,
+			fingerprint: result.fingerprint,
+			refusals: result.refusals,
+			failure: result.failure && {
+				failed_step: result.failure.failed_step,
+				message: result.failure.message,
+			},
+			backup_key: result.backupKey,
+			...completion,
+			scan: { ...scan, rechecked },
+		} satisfies OrgTransferApplyOutput
+	})
+	if (!result.applied || !env.BUNDLE_ARTIFACTS_KV || !env.REPO_SESSION)
+		return result
+	try {
+		const parked = await step.do(
+			'reconcile staged releases',
+			reconcileStepConfig,
+			() => reconcileTransferReleases(env, input.instanceId),
+		)
+		return parked.length === 0 ? result : { ...result, parked_releases: parked }
+	} catch (error) {
+		reportHandledError('transfer-reconcile-step-exhausted', error)
+		const reason =
+			'Could not confirm branch reconciliation after bounded retries; inspect the staged releases before writing.'
+		Sentry.captureMessage('Package transfer reconciliation step exhausted', {
+			level: 'error',
+			extra: { transferId: input.instanceId, reason },
+		})
+		let parked: Array<{ source_id: string; reason: string }> | undefined
+		try {
+			parked = await step.do(
+				'park unresolved releases',
+				reconcileStepConfig,
+				async () => {
+					await env.APP_DB.prepare(
+						`UPDATE package_transfer_staged_releases SET state = 'parked', reason = ?
+					 WHERE transfer_id = ? AND state = 'pending'`,
+					)
+						.bind(reason, input.instanceId)
+						.run()
+					const rows = await env.APP_DB.prepare(
+						`SELECT source_id, reason FROM package_transfer_staged_releases
+					 WHERE transfer_id = ? AND state = 'parked'`,
+					)
+						.bind(input.instanceId)
+						.all<{ source_id: string; reason: string }>()
+					return rows.results
+				},
+			)
+		} catch (parkError) {
+			reportHandledError('transfer-park-unresolved-releases', parkError)
+		}
+		return {
+			...result,
+			...(parked ? { parked_releases: parked } : {}),
+			post_commit_warnings: [
+				...(result.post_commit_warnings ?? []),
+				{ code: 'post_commit_step_failed', message: reason },
+			],
+		}
+	}
+}
+
+async function committedTransfer(env: Env, instanceId: string) {
+	return await env.APP_DB.prepare(
+		`SELECT backup_key, completion_json FROM package_transfers WHERE id = ?1`,
+	)
+		.bind(instanceId)
+		.first<{ backup_key: string | null; completion_json: string | null }>()
+}
+
+async function actorDenied(
+	env: Env,
+	payload: OrgTransferApplyPayload | PackageTransferDryRunPayload,
+): Promise<OrgTransferFinding | null> {
+	if ('wholeOrg' in payload && payload.wholeOrg) {
+		return (await isActiveSiteAdmin(env.APP_DB, payload.actor.userId))
+			? null
+			: {
+					code: 'actor_not_authorized',
+					message:
+						'The admin who started this transfer is no longer a site admin; nothing moved.',
+				}
+	}
+	const [admin, owners] = await Promise.all([
+		isActiveSiteAdmin(env.APP_DB, payload.actor.userId),
+		env.APP_DB.prepare(
+			`SELECT org_id FROM org_memberships
+			 WHERE user_id = ?1 AND role = 'owner' AND deleted_at IS NULL
+			   AND org_id IN (?2, ?3)`,
+		)
+			.bind(payload.actor.userId, payload.fromOrgId, payload.toOrgId)
+			.all<{ org_id: string }>(),
+	])
+	const owned = new Set(owners.results.map((row) => row.org_id))
+	if (admin && owned.has(payload.fromOrgId) && owned.has(payload.toOrgId)) {
+		return null
+	}
+	return {
+		code: 'actor_not_authorized',
+		message:
+			'The admin who started this transfer is no longer a site admin and Owner of both orgs; nothing moved.',
+		table: 'org_memberships',
+		subject: payload.actor.userId,
+	}
+}
+
+class OrgTransferApplyWorkflowBase extends WorkflowEntrypoint<
+	Env,
+	OrgTransferApplyPayload | PackageTransferDryRunPayload
+> {
+	override async run(
+		event: WorkflowEvent<
+			OrgTransferApplyPayload | PackageTransferDryRunPayload
+		>,
+		step: WorkflowStep,
+	) {
+		if ('dryRun' in event.payload) {
+			return await runPackageTransferDryRunJob({
+				env: this.env,
+				instanceId: event.instanceId,
+				payload: event.payload,
+				step,
+				startedAt: event.timestamp.getTime(),
+			})
+		}
+		return await runOrgTransferApply({
+			env: this.env,
+			instanceId: event.instanceId,
+			payload: event.payload,
+			step,
+		})
+	}
+}
+
+export const OrgTransferApplyWorkflow = Sentry.instrumentWorkflowWithSentry(
+	(env: Env) => buildSentryOptions(env),
+	OrgTransferApplyWorkflowBase,
+)

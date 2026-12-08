@@ -5,6 +5,7 @@
  * via `createPackageJobCallerContext`.
  */
 
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { packageIdFromJobId } from '@kody-internal/shared/jobs/package-job-id.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
@@ -21,14 +22,14 @@ export const jobCallerContextPackageIdBackfillLimitDefault =
 	defaultBackfillLimit
 export const jobCallerContextPackageIdBackfillLimitMax = maxBackfillLimit
 
-export type JobCallerContextPackageIdBackfillRowOutcome =
+type JobCallerContextPackageIdBackfillRowOutcome =
 	| 'repaired'
 	| 'already_ok'
 	| 'skipped_bad_job_id'
 	| 'skipped_deleted'
 	| 'failed'
 
-export type JobCallerContextPackageIdBackfillCounts = {
+type JobCallerContextPackageIdBackfillCounts = {
 	scanned: number
 	repaired: number
 	alreadyOk: number
@@ -37,7 +38,7 @@ export type JobCallerContextPackageIdBackfillCounts = {
 	failed: number
 }
 
-export type JobCallerContextPackageIdBackfillOutcome = {
+type JobCallerContextPackageIdBackfillOutcome = {
 	jobId: string
 	orgId: string
 	packageId: string | null
@@ -212,6 +213,7 @@ export async function backfillJobCallerContextPackageIds(input: {
 				outcome: 'repaired',
 			})
 		} catch (error) {
+			reportHandledError('backfill-job-caller-context-package-id', error)
 			counts.failed += 1
 			outcomes.push({
 				jobId,

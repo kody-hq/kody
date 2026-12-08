@@ -10,7 +10,7 @@ export const tinyWebpBytes = Uint8Array.from(
 	(character) => character.charCodeAt(0),
 )
 
-export type FakeImagesCall = {
+type FakeImagesCall = {
 	inputBytes: Uint8Array
 	transform: ImageTransform | null
 	output: ImageOutputOptions

@@ -1,12 +1,13 @@
 import { resolve } from 'node:path'
 import { defineProject, mergeConfig } from 'vitest/config'
+import { nodeForkTestFiles, nodeTestGlobs } from './tools/node-test-pool.ts'
 import {
 	rootDir,
 	sharedProjectConfig,
 	sharedTestExclude,
 } from './vitest-shared.ts'
 
-export default mergeConfig(
+const config = mergeConfig(
 	sharedProjectConfig,
 	defineProject({
 		ssr: {
@@ -128,6 +129,13 @@ export default mergeConfig(
 					),
 				},
 				{
+					find: './node_modules/.kody-generated/module-source-parser.mjs',
+					replacement: resolve(
+						rootDir,
+						'packages/worker/src/module-source-parser-module.ts',
+					),
+				},
+				{
 					find: './node_modules/.kody-generated/codemode-normalize.mjs',
 					replacement: resolve(
 						rootDir,
@@ -139,7 +147,6 @@ export default mergeConfig(
 		test: {
 			name: 'node-unit',
 			environment: 'node',
-			include: ['**/*.node.test.ts'],
 			exclude: [...sharedTestExclude],
 			globalSetup: [resolve(rootDir, 'tools/vitest-global-setup-node.ts')],
 			// Merged with the shared setupFiles (console spies). Routes the
@@ -148,9 +155,32 @@ export default mergeConfig(
 				resolve(rootDir, 'packages/worker/src/test-support/audit-log-spy.ts'),
 				resolve(
 					rootDir,
+					'packages/worker/src/test-support/mail-domain-dns-stub.ts',
+				),
+				resolve(
+					rootDir,
 					'packages/worker/src/test-support/cloudflare-global-stub.ts',
 				),
 			],
 		},
 	}),
 )
+
+const forkFiles = nodeForkTestFiles(rootDir, sharedTestExclude)
+
+export function nodeUnitProject(pool: 'forks' | 'threads') {
+	return mergeConfig(
+		config,
+		defineProject({
+			test: {
+				name: pool === 'forks' ? 'node-unit' : 'node-unit-threads',
+				pool,
+				isolate: true,
+				include: pool === 'forks' ? forkFiles : nodeTestGlobs,
+				exclude: pool === 'forks' ? [] : forkFiles,
+			},
+		}),
+	)
+}
+
+export default nodeUnitProject('forks')

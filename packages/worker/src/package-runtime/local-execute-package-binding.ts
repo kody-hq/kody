@@ -3,19 +3,21 @@
  *
  * Hosted runs keep each package's identity in host-built per-package
  * bindings, so sandbox code cannot name another package. Local runs talk to
- * origin through CapabilityProxy, which used to accept a plain package id from
- * the sandbox. Now the package graph mints one signed binding per package it
- * serves, the local runtime shim keeps those bindings module-private and sends
- * them in place of the id, and CapabilityProxy accepts only a binding it
- * signed for the same org and actor. A raw package id is refused. Origin still
- * checks `package:execute` on every use, so a binding is never more than the
- * actor's own access to that package.
+ * origin through CapabilityProxy. The package graph mints one signed binding
+ * per package it serves; the local runtime shim keeps those bindings
+ * module-private and sends them in place of the id; CapabilityProxy accepts
+ * only a binding it signed for the same org and actor. A raw package id is
+ * refused. Origin verifies the binding signature on every call and checks
+ * `package:execute` on each use. For execution-context runs, a passed check is
+ * reused for a bounded window, so a revoked grant can stay effective until
+ * that window ends. Failed checks are not reused.
  */
 import {
 	base64UrlToBytes,
 	bytesToBase64Url,
 } from '@kody-internal/shared/base64.ts'
 import { z } from 'zod'
+import { isolateMemoByKey } from '#worker/isolate-memo.ts'
 
 const bindingPrefix = 'kpb1.'
 // One graph serves one local run. `kody dev` keeps a graph for its whole
@@ -37,7 +39,7 @@ const bindingPayloadSchema = z.object({
 	entries: z.array(z.string().min(1)).optional(),
 })
 
-export type LocalExecutePackageBinding = z.infer<typeof bindingPayloadSchema>
+type LocalExecutePackageBinding = z.infer<typeof bindingPayloadSchema>
 
 export type LocalExecutePackageBindingSubject = {
 	/** Org owner id (`ownerIdFromCaller`). */
@@ -46,36 +48,28 @@ export type LocalExecutePackageBindingSubject = {
 	actor: string | null
 }
 
-const signingKeys = new Map<string, Promise<CryptoKey>>()
-
-function signingKey(secretStoreKey: string) {
-	let key = signingKeys.get(secretStoreKey)
-	if (!key) {
-		key = (async () => {
-			const base = await crypto.subtle.importKey(
-				'raw',
-				new TextEncoder().encode(secretStoreKey),
-				'HKDF',
-				false,
-				['deriveKey'],
-			)
-			return await crypto.subtle.deriveKey(
-				{
-					name: 'HKDF',
-					hash: 'SHA-256',
-					salt: new Uint8Array(),
-					info: signingInfo,
-				},
-				base,
-				{ name: 'HMAC', hash: 'SHA-256', length: 256 },
-				false,
-				['sign', 'verify'],
-			)
-		})()
-		signingKeys.set(secretStoreKey, key)
-	}
-	return key
-}
+const signingKey: (secretStoreKey: string) => Promise<CryptoKey> =
+	isolateMemoByKey(async (secretStoreKey) => {
+		const base = await crypto.subtle.importKey(
+			'raw',
+			new TextEncoder().encode(secretStoreKey),
+			'HKDF',
+			false,
+			['deriveKey'],
+		)
+		return await crypto.subtle.deriveKey(
+			{
+				name: 'HKDF',
+				hash: 'SHA-256',
+				salt: new Uint8Array(),
+				info: signingInfo,
+			},
+			base,
+			{ name: 'HMAC', hash: 'SHA-256', length: 256 },
+			false,
+			['sign', 'verify'],
+		)
+	})
 
 export function isLocalExecutePackageBindingToken(value: unknown) {
 	return typeof value === 'string' && value.startsWith(bindingPrefix)

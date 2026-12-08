@@ -1,10 +1,16 @@
 import { z } from 'zod'
 import {
+	webhookDeliveryStateValues,
+	type WebhookDeliveryState,
+} from '#worker/webhooks/types.ts'
+import {
 	packageIdLookupDescription,
 	packageKodyIdOptionalCamelInput,
 } from '#worker/package-registry/package-name.ts'
 import {
 	packageWebhookChallengeSchema,
+	webhookFormFieldsValues,
+	webhookSignedPayloadSchema,
 	type PackageWebhookChallenge,
 } from '#worker/package-registry/types.ts'
 
@@ -21,9 +27,19 @@ export const webhookVerificationPublicSchema = z
 			secretName: z.string().optional(),
 			encoding: z.enum(['hex', 'base64']),
 			prefix: z.string().optional(),
-			signedPayload: z.enum(['body', 'timestamp.body']).optional(),
+			signedPayload: webhookSignedPayloadSchema.optional(),
+			formFields: z.enum(webhookFormFieldsValues).optional(),
+			profile: z.literal('standard-webhooks').optional(),
 		}),
 		z.object({ type: z.literal('url-secret') }),
+		z.object({
+			type: z.literal('oidc-jwt'),
+			issuer: z.string(),
+			jwksUrl: z.string(),
+			audience: z.string(),
+			sub: z.string().optional(),
+			email: z.string().optional(),
+		}),
 	])
 	.nullable()
 
@@ -38,10 +54,10 @@ export const webhookReplayPublicSchema = z
 	})
 	.nullable()
 
-export const webhookChallengePublicSchema = packageWebhookChallengeSchema
+const webhookChallengePublicSchema = packageWebhookChallengeSchema
 	.nullable()
 	.describe(
-		'Platform-answered subscription challenge from package.json#kody.webhooks[].challenge (secretName is a secret-store name, never a value). Null when not declared.',
+		'Platform-answered subscription challenge from package.json#kody.webhooks[].challenge (secretName is a credential need key, never a value). Null when not declared.',
 	)
 
 export const listedWebhookSchema = z.object({
@@ -151,7 +167,21 @@ export const webhookDeliverySchema = z.object({
 	package_id: z.string(),
 	webhook_name: z.string(),
 	received_at: z.string(),
-	outcome: z.enum(['delivered', 'rejected', 'failed']),
+	outcome: z
+		.enum(['delivered', 'rejected', 'failed', 'pending'])
+		.describe(
+			'Terminal result; `pending` while an ack delivery is accepted, queued, or started.',
+		),
+	state: z
+		.enum(webhookDeliveryStateValues)
+		.describe(
+			'Delivery lifecycle: accepted (row written before the 202), queued, started (a consumer attempt is running), then succeeded, failed, or rejected.',
+		),
+	attempts: z
+		.number()
+		.int()
+		.nullable()
+		.describe('Queue delivery attempts so far (ack mode); null for sync.'),
 	http_status: z.number().int(),
 	error: z.string().nullable(),
 	payload_bytes: z.number().int(),
@@ -163,6 +193,46 @@ export function requirePackageRef(input: {
 }) {
 	if (!input.packageId && !input.kodyId) {
 		throw new Error('Provide packageId or kodyId.')
+	}
+}
+
+export const orphanedWebhookEndpointSchema = z.object({
+	package_id: z.string(),
+	package_kody_id: z.string(),
+	package_name: z.string(),
+	name: z
+		.string()
+		.describe('Webhook name the URL was minted for. No longer declared.'),
+	endpoint_id: z.string().describe('Pass to webhookEndpointDelete.'),
+	instance_label: z.string().nullable(),
+	handle: z.string(),
+	approved: z
+		.boolean()
+		.describe('True when an enablement is still live for this endpoint.'),
+	created_at: z.string(),
+})
+
+export function toOrphanedWebhookEndpointCapability(endpoint: {
+	packageId: string
+	packageKodyId: string
+	packageName: string
+	name: string
+	endpointId: string
+	instanceLabel: string | null
+	handle: string
+	approved: boolean
+	createdAt: string
+}) {
+	return {
+		package_id: endpoint.packageId,
+		package_kody_id: endpoint.packageKodyId,
+		package_name: endpoint.packageName,
+		name: endpoint.name,
+		endpoint_id: endpoint.endpointId,
+		instance_label: endpoint.instanceLabel,
+		handle: endpoint.handle,
+		approved: endpoint.approved,
+		created_at: endpoint.createdAt,
 	}
 }
 
@@ -265,7 +335,9 @@ export function toDeliveryCapability(delivery: {
 	packageId: string
 	webhookName: string
 	receivedAt: string
-	outcome: 'delivered' | 'rejected' | 'failed'
+	outcome: 'delivered' | 'rejected' | 'failed' | 'pending'
+	state: WebhookDeliveryState
+	attempts: number | null
 	httpStatus: number
 	error: string | null
 	payloadBytes: number
@@ -276,6 +348,8 @@ export function toDeliveryCapability(delivery: {
 		webhook_name: delivery.webhookName,
 		received_at: delivery.receivedAt,
 		outcome: delivery.outcome,
+		state: delivery.state,
+		attempts: delivery.attempts,
 		http_status: delivery.httpStatus,
 		error: delivery.error,
 		payload_bytes: delivery.payloadBytes,

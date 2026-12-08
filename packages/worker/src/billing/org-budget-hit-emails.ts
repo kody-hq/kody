@@ -1,3 +1,4 @@
+import type { BrowserPushEnv } from '#worker/push/deliver.ts'
 import { utcMonthKey } from '@kody-internal/shared/date-keys.ts'
 import { escapeHtml } from '@kody-internal/shared/escape-html.ts'
 import { sendGatedTransactionalEmail } from '#worker/email/transactional-send-policy.ts'
@@ -12,7 +13,7 @@ import {
 } from '#worker/entitlements/errors.ts'
 import { sendToOrgBillingRecipients } from './org-billing-emails.ts'
 
-export const orgBudgetHitKvKeyPrefix = 'org-budget-hit:v1'
+const orgBudgetHitKvKeyPrefix = 'org-budget-hit:v1'
 /** Long enough to cover a UTC month plus clock skew; refreshed keys expire naturally. */
 export const orgBudgetHitClaimTtlSeconds = 45 * 24 * 60 * 60
 
@@ -25,7 +26,7 @@ export function orgBudgetHitKvKey(input: {
 	return `${orgBudgetHitKvKeyPrefix}:${input.orgId}:${input.kind}:${input.actorKey}:${input.month}`
 }
 
-export function orgBudgetHitActorKey(input: {
+function orgBudgetHitActorKey(input: {
 	kind: BudgetLimitKind
 	actorUserId: string | null
 }) {
@@ -88,7 +89,8 @@ export async function sendBudgetHitEmail(input: {
 		| 'CLOUDFLARE_API_BASE_URL'
 		| 'CLOUDFLARE_API_TOKEN'
 	> &
-		TransactionalEmailEnv
+		TransactionalEmailEnv &
+		Partial<Omit<BrowserPushEnv, 'APP_DB'>>
 	db: D1Database
 	orgId: string
 	details: BudgetLimitErrorDetails
@@ -132,6 +134,7 @@ export async function sendBudgetHitEmail(input: {
 			sendOne: async (recipient) => {
 				const sendResult = await sendGatedTransactionalEmail({
 					db: input.db,
+					notificationEnv: { ...input.env, APP_DB: input.db },
 					config: {
 						accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
 						apiBaseUrl: input.env.CLOUDFLARE_API_BASE_URL,

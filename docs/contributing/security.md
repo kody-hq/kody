@@ -1,354 +1,278 @@
 # Security
 
-Security-relevant patterns in the Worker, and the reasoning behind them. This
-doc is the authoritative record of what is protected, what is intentionally out
-of scope, and the invariants future changes must not regress. See the 2026-05-01
-and 2026-07-01 internal security audits for the underlying findings, and
-[the 2026-09-16 codebase audit](../audits/2026-09-16-codebase-audit.md) for a
-later cross-cutting review.
+What is protected, what is out of scope, and the invariants changes must not
+regress. The root invariant: **every read and write path is scoped by
+`userId`**; cross-user sharing is a bug. Fleet layout:
+[architecture](architecture/index.md#production-worker-fleet). Later
+cross-cutting review:
+[2026-09-16 codebase audit](../audits/2026-09-16-codebase-audit.md).
 
-Kody is a multi-worker Cloudflare app: a TanStack Start browser UI and
-OAuth-protected MCP HTTP on origin, platform Durable Objects on `kody-platform`,
-package apps on `kody-runtime`, and cron on `kody-jobs`. It is multi-user, so
-the overarching invariant is that **every read/write path is scoped by
-`userId`** (see [`AGENTS.md`](../../AGENTS.md)). Cross-user data sharing is a
-bug, not a feature. See
-[architecture](architecture/index.md#production-worker-fleet).
+- Read the [invariants](#invariants-for-future-agents-do-not-regress) before
+  touching auth, routing, responses or package-app surfaces.
+- Fix the pattern, not the line: [variant check](#variant-check).
+- Identity flows: [authentication](./architecture/authentication.md). Roles and
+  grants: [authorization](./architecture/authorization.md). Quotas and abuse
+  ceilings: [entitlements](./architecture/entitlements.md).
 
 ## Invariants for future agents (do not regress)
 
-Read this list before touching auth, routing, response construction, or the
-package-app surfaces:
-
-1. **First-party HTML keeps its security headers.** All trusted account/auth
-   pages must go through `render()` (`packages/worker/src/app/render.ts`), which
-   applies `packages/worker/src/app/security-headers.ts`. Never add
-   `'unsafe-inline'` to the CSP `script-src`. The scroll-restoration restore
-   script is allowed only by its sha256 hash, not by relaxing `script-src`.
+1. **First-party HTML keeps its security headers.** Trusted pages render through
+   `render()` (`packages/worker/src/app/render.ts`), which applies
+   `app/security-headers.ts`. Never add `'unsafe-inline'` to `script-src`; the
+   scroll-restoration script is allowed by sha256 hash only.
 2. **Untrusted surfaces stay off the strict CSP.** Hosted package apps
-   (`https://{username}.<package-app host>/*` in production, or
-   `/@username/packages/*` when served inline) execute author-supplied HTML/JS
-   and intentionally do not use the first-party CSP. Do not "unify" the two.
-   Because they have no CSP backstop, their isolation comes from the origin they
-   run on and the credentials they never receive — see invariant 9.
-3. **Developer-only routes fail closed.** Anything that runs attacker-authored
-   content or aids debugging must be gated behind `isNonProductionRuntime`
-   (`packages/worker/src/app/deployment-env.ts`) so it is unreachable in
-   production.
-4. **Credential endpoints are rate limited.** Any new endpoint that accepts a
-   password, token, or reset code must join the shared `auth:ip` bucket: either
-   list the path in `packages/worker/src/origin-handler.ts`
-   (`rateLimitedAuthPaths`), or consume the same bucket from the Start function
-   that handles the request (password reset and two-factor login do this today).
-5. **New passwords go through the shared policy.** Use `getPasswordPolicyError`
-   from `@kody-internal/shared/password-policy.ts` wherever a password is set.
-6. **OAuth PKCE stays S256-only.** Keep the `getPkceValidationError` check in
-   `oauth-handlers.ts` (reject `code_challenge_method` other than S256 when a
-   challenge is present). `@cloudflare/workers-oauth-provider` is S256-only (no
-   `allowPlainPKCE`); see the OAuth section below.
-7. **Every data path is `userId`-scoped.** New D1 queries, Durable Object names,
-   and Vectorize filters must include `userId`. Prefer parameterized SQL
-   (`.prepare(...).bind(...)`); never interpolate user input into SQL.
-8. **Untrusted markdown renders through the safe renderer only.** Community
-   READMEs (and any future third-party-authored markdown shown on first-party
-   pages) must go through `packages/worker/start/components/markdown-view.tsx`,
-   which builds JSX from an allowlist of TanStack Markdown document nodes: raw
-   HTML renders as escaped text (first-party guides may additionally emit
-   allowlisted `<details>`/`<summary>` and GitHub-style `> [!TIP]` callouts;
-   untrusted markdown never does), and links are restricted to absolute
-   `http:`/`https:`/`mailto:` URLs with `/@...` user-scope paths and
-   `/packages/...` package-app mount paths refused on any host so a README can
-   never point viewers at hosted package endpoints. `<img>` is emitted only for
-   in-repo relative image paths rewritten to that package's first-party
-   `/assets/` route (published or pinned package bytes, sniffed type,
-   size-capped) and only when the viewed markdown is that same commit. Remote
-   and other author-chosen URLs stay links. Never render third-party markdown
-   via an HTML string, `innerHTML`, or a markdown-to-HTML renderer.
-9. **Package code never receives first-party credentials, and never executes on
-   the app origin in production.** Every request handed to package code goes
-   through `createPackageCodeRequest`
-   (`packages/worker/src/app/handlers/package-app.ts`), which strips `Cookie`,
-   `Authorization`, `Proxy-Authorization`, and every `X-Kody-*` header — for the
-   forwarded HTTP request _and_ the realtime connect upgrade, because the
-   realtime `connect` hook is handed the request headers too. Production also
-   sets `PACKAGE_APP_BASE_URL` so package apps run on their own registrable
-   domain, cross-site from the app origin. Do not add a first-party route to the
-   package-app origin, and do not reintroduce cookie forwarding "just for
-   convenience". See
-   [Hosted package app origin isolation](#hosted-package-app-origin-isolation).
-10. **CSRF protection is `SameSite=Lax` + JSON content types, not tokens.**
-    Every mutating first-party endpoint must keep requiring a JSON
-    `Content-Type` (which cross-site form posts cannot send) and the
-    `kody_session` cookie must stay `SameSite=Lax`. Do not add a mutating
-    endpoint that accepts `application/x-www-form-urlencoded` or
-    `multipart/form-data` from the browser, and do not relax the cookie to
-    `SameSite=None`, without adding CSRF tokens at the same time.
+   (`https://{username}.<package-app host>/*`, or `/@username/packages/*`
+   inline) run author HTML/JS without the first-party CSP. Do not unify them;
+   their isolation is their origin and the credentials they never get (invariant
+   9).
+3. **Developer-only routes fail closed** behind `isNonProductionRuntime`
+   (`app/deployment-env.ts`).
+4. **Credential endpoints are rate limited.** Anything accepting a password,
+   token or reset code joins the `auth:ip` bucket: list it in
+   `rateLimitedAuthPaths` (`origin-handler.ts`) or consume the bucket from its
+   Start function (password reset and two-factor login do).
+5. **New passwords use `getPasswordPolicyError`**
+   (`@kody-internal/shared/password-policy.ts`).
+6. **OAuth PKCE stays S256-only.** Keep `getPkceValidationError` in
+   `oauth-handlers.ts`; `@cloudflare/workers-oauth-provider` has no
+   `allowPlainPKCE` ([OAuth](#oauth--mcp-hardening)).
+7. **Every data path is `userId`-scoped:** D1 queries, DO names, Vectorize
+   filters. Use `.prepare(...).bind(...)`; never interpolate input into SQL.
+8. **Untrusted markdown uses the safe renderer only**
+   (`start/components/markdown-view.tsx`, JSX from an allowlist of TanStack
+   Markdown nodes). Never an HTML string, `innerHTML` or markdown-to-HTML.
+   - Raw HTML renders as escaped text. Only first-party guides may emit
+     allowlisted `<details>`/`<summary>` and `> [!TIP]` callouts.
+   - Links: absolute `http:`/`https:`/`mailto:` only; `/@...` and
+     `/packages/...` paths are refused on any host, so READMEs never point at
+     hosted package endpoints.
+   - `<img>` only for in-repo relative paths rewritten to that package's
+     first-party `/assets/` route (published or pinned bytes, sniffed type,
+     size-capped) when viewing that same commit. Other URLs stay links.
+9. **Package code never receives first-party credentials or runs on the app
+   origin in production.** `createPackageCodeRequest`
+   (`app/handlers/package-app.ts`) strips `Cookie`, `Authorization`,
+   `Proxy-Authorization` and every `X-Kody-*` header from the HTTP request _and_
+   the realtime connect upgrade (the `connect` hook sees headers).
+   `PACKAGE_APP_BASE_URL` puts apps on their own registrable domain. Never add a
+   first-party route there or forward cookies
+   ([origin isolation](#hosted-package-app-origin-isolation)).
+10. **CSRF is `SameSite=Lax` + JSON content types, not tokens.** Mutating
+    first-party endpoints require JSON `Content-Type` and `kody_session` stays
+    `SameSite=Lax`. Accepting browser `application/x-www-form-urlencoded` or
+    `multipart/form-data`, or `SameSite=None`, needs CSRF tokens in the same
+    change.
 11. **Email change requires a verified current address.**
-    `POST /account/email-change.json` refuses to start a change when
-    `users.email_verified_at` is null (403, audit reason `email_unverified`).
-    Starting a change also requires the current password. The new address must
-    confirm via `/verify-email-change` before `users.email` updates. After that
-    commit, Kody emails the previous address (`email_changed` transactional
-    kind) with a partial mask of the new address, when/IP/UA/country when
-    available, and links to account settings, password reset, and `support@` on
-    the system email domain. A former-email claim collision at password or
-    social-login signup is a controlled 409 with audit reason
-    `former_email_claimed` (copy tells the person to sign in with the email that
-    account uses now, or release the address from Account settings — never
-    leaking the current email). The owner re-verifies the former address
-    (`POST /account/email-claim-release.json` plus
-    `/verify-email-claim-release`) to drop the claim; that path is rate limited.
-    New accounts get random `stable_user_id` values. Only `users.email` and
-    active `user_email_claims` rows reserve an address; a legacy email-hash
-    `stable_user_id` reserves nothing and is never recomputed from an email.
+    - `POST /account/email-change.json` returns 403 (audit `email_unverified`)
+      when `users.email_verified_at` is null, and requires the current password.
+      `users.email` updates only after `/verify-email-change`; then the old
+      address gets `email_changed` mail (partial new-address mask, when, IP, UA,
+      country, links to settings, reset and system-domain `support@`).
+    - Signup colliding with a former-email claim is a 409 (audit
+      `former_email_claimed`) that never leaks the current email. The owner
+      releases it via `POST /account/email-claim-release.json` plus
+      `/verify-email-claim-release` (rate limited).
+    - New `stable_user_id`s are random. Only `users.email` and active
+      `user_email_claims` reserve an address; legacy email-hash ids reserve
+      nothing and are never recomputed.
 12. **Unverified accounts are reclaimed on a provider-verified social match.**
-    When a social login profile presents a verified email that matches
-    `users.email` and `email_verified_at` is null, treat the row as a possible
-    squat before linking: rotate `password_hash` to an unusable sentinel, stamp
-    `password_changed_at` (browser sessions and MCP bearers fail closed), revoke
-    MCP grants, delete TOTP rows, passkeys, other `oauth_connections`, and
-    outstanding `password_resets`, then link the provider and mark the account
-    verified. An already-verified match only links and signs in.
-13. **Unverified person accounts older than seven days are purged.** The hourly
-    `unverified_account_purge` lane deletes `person` accounts whose
-    `email_verified_at` is still null, `created_at` is older than seven days,
-    and no `oauth_connections` row exists. The `oauth_connections` exemption is
-    sound only because signed-in provider linking refuses a live
-    `email_verified_at IS NULL` row (the insert is fenced on
-    `email_verified_at IS NOT NULL AND deleting_at IS NULL`) and unauthenticated
-    social sign-in always verifies. Each candidate is claimed with an atomic
-    `UPDATE` that restamps `deleting_at` only while that eligibility still
-    holds. Once claimed, email verification and social-login reclaim refuse the
-    fenced row. A claim-created fence is released only on pre-cleanup failures
-    (active writers or inventory); a partial-cleanup failure leaves the fence
-    for retry. Never-attempted rows are processed before retries. Deletion uses
-    the inventory-driven account-deletion path. Each purge writes an
-    `unverified_account_purged` audit row; each failed deletion writes an
-    `unverified_account_purge_failed` audit row (hashed email, reason
-    `<ErrorClassName>: <first inventory/cleanup warning or message>` with email
-    addresses redacted and bounded to 200 characters) and a Sentry event tagged
-    `scheduled.lane`, so a lane that fails every hour is visible without Workers
-    Logs. Both are best-effort: an `AUDIT_DB` or Sentry outage is logged and
-    skipped, not fatal. Operators run one pass on demand with the admin-only
-    `adminUnverifiedAccountPurgeRun` MCP capability (`dryRun` previews the next
-    claim page; results carry stable user ids, never emails or usernames).
-    Password signups are the only unverified path; social-login accounts are
-    verified at creation. Signed-in linking of a provider to a password account
-    also requires that live verified email.
+    If a verified social email matches `users.email` with null
+    `email_verified_at`, treat it as a squat: set `password_hash` to an unusable
+    sentinel, stamp `password_changed_at` (sessions and MCP bearers fail
+    closed), revoke MCP grants, delete TOTP, passkeys, other `oauth_connections`
+    and `password_resets`, then link and verify. A verified match only links and
+    signs in.
+13. **Unverified person accounts older than seven days are purged** by hourly
+    `unverified_account_purge` (null `email_verified_at`, `created_at` over
+    seven days, no `oauth_connections`).
+    - The `oauth_connections` exemption holds because signed-in linking refuses
+      unverified rows (insert fenced on
+      `email_verified_at IS NOT NULL AND deleting_at IS NULL`) and anonymous
+      social sign-in always verifies. Password signup is the only unverified
+      path; linking a provider to a password account needs a verified email.
+    - Claims are an atomic `UPDATE` restamping `deleting_at` while still
+      eligible; verification and social reclaim then refuse the row. The fence
+      is released only on pre-cleanup failures (active writers, inventory);
+      partial cleanup keeps it for retry. Never-attempted rows go first.
+      Deletion uses the inventory-driven path.
+    - Audit rows `unverified_account_purged` and
+      `unverified_account_purge_failed` (hashed email, reason
+      `<ErrorClassName>: <first inventory/cleanup warning or message>`, emails
+      redacted, ≤200 chars) plus a Sentry event tagged `scheduled.lane`; both
+      best-effort.
+    - On demand: admin-only `adminUnverifiedAccountPurgeRun` (`dryRun` previews
+      the next claim page; results carry stable user ids only).
 14. **Password-reset confirmation clears second factors and linked providers.**
-    `confirmWebsitePasswordReset` on `/reset-password` disables TOTP, deletes
-    passkeys and `oauth_connections`, and tells the owner in the confirmation
-    email. Signed-in `changePassword` leaves those factors in place.
-15. **User-secret trust grants are never applied by MCP or package runtimes.**
+    `confirmWebsitePasswordReset` disables TOTP, deletes passkeys and
+    `oauth_connections`, and says so in the email. Signed-in `changePassword`
+    keeps them.
+15. **MCP and package runtimes never apply user-secret trust grants.**
     `resourceLock({ kind: 'secret', name, package_id })` returns a website
-    approval URL and does not write `allowed_packages`. Community fork adoption
-    widens implicit user-secret read/use for a fork, so only the signed-in
-    account session writes it (`adopt-community-fork` on
-    `POST /account/packages.json`, from the package settings page).
-    `communityForkAdopt` is read-only and returns that link. Interactive
-    `execute` runs imported package code with the agent's caller context, so no
-    `kody.*` capability may adopt: an unadopted fork would adopt itself. Package
-    apps, jobs, webhooks, and other package runtimes cannot adopt or grant
-    themselves secrets.
+    approval URL and writes no `allowed_packages`. Fork adoption widens implicit
+    secret read/use, so only the signed-in session writes it
+    (`adopt-community-fork` on `POST /account/packages.json`);
+    `communityForkAdopt` is read-only and returns that link. No `kody.*`
+    capability may adopt, because interactive `execute` runs imported package
+    code with the agent's context (a fork would adopt itself). Apps, jobs and
+    webhooks cannot grant themselves secrets.
+16. **Agents may narrow access; only owners widen it.** Use-only holders
+    (`secret:use`, `integration:use`) may lock an any-context resource to its
+    first package. Adding a package to an existing list returns
+    `approval_required` with an owner `approval_url` and writes nothing.
+    Integration and MCP server locks go through `planPackageLock`
+    ([`allowed-packages.ts`](../../packages/worker/src/mcp/secrets/allowed-packages.ts));
+    the table test
+    ([`resource-lock.node.test.ts`](../../packages/worker/src/mcp/capabilities/secrets/resource-lock.node.test.ts))
+    fails when a kind widens or lacks a row.
+
+## Variant check
+
+Fix the pattern, not the line. Before shipping, check **sibling kinds** (every
+`resourceLock` kind, grant-list mutator, surface reaching the same service),
+**the other repo** (kody-hq/kody and kody-hq/kody-celld share flows) and
+**docs** promising the property (fix unbacked claims, link claims to tests:
+[documentation](./documentation.md)). List them under **Variants checked** in
+the PR body.
 
 ## First-party HTTP security headers
 
-`render()` attaches the header set in
-`packages/worker/src/app/security-headers.ts` to every trusted HTML response
-(login, signup, account pages, the OAuth consent screen, and the SPA shell):
+`render()` attaches `app/security-headers.ts` to every trusted HTML response
+(login, signup, account, OAuth consent, SPA shell). Package apps deliberately do
+not get them.
 
-- `Content-Security-Policy` with `script-src 'self' https://cdn.usefathom.com`
-  (no `'unsafe-inline'`; the Fathom Analytics tracker is the only allowed
-  external script; its image pageview beacon is allowed in `img-src` and its
-  `sendBeacon` duration/event pings are allowed in `connect-src`; the
-  scroll-restoration restore script is an inline classic script allowed only by
-  its sha256 hash), `img-src` also allowlists `https://static.scarf.sh` for the
-  Scarf page pixel on public marketing and docs, `frame-ancestors 'none'`,
-  `base-uri 'self'`, `object-src 'none'`, `form-action 'self'`,
-  `worker-src 'self' blob:` (for Sentry Session Replay), and `connect-src`
-  limited to `'self'` plus the Fathom, Cloudflare Web Analytics, and Turnstile
-  beacon hosts. The client bundle loads as an external module. `style-src`
-  allows `'unsafe-inline'` because SSR-streamed styles arrive as inline
-  `<style>` tags; style injection is far lower risk than script injection.
-- `X-Frame-Options: DENY` plus `frame-ancestors 'none'` — stops clickjacking of
-  the OAuth consent screen and account pages.
-- `X-Content-Type-Options: nosniff`.
-- `Referrer-Policy: strict-origin-when-cross-origin`.
-- `Strict-Transport-Security` (ignored by browsers over plain HTTP, enforced
-  over HTTPS).
-
-These headers are deliberately **not** applied to hosted package apps, which
-need their own looser policies to run author-authored code.
+- `Content-Security-Policy`:
+  - `script-src 'self' https://cdn.usefathom.com`, no `'unsafe-inline'`; Fathom
+    is the only external script (pageview beacon in `img-src`, `sendBeacon`
+    pings in `connect-src`); the scroll-restoration inline script is allowed by
+    sha256 hash; the client bundle is an external module.
+  - `img-src` also allows `https://static.scarf.sh` (Scarf pixel on marketing
+    and docs).
+  - `frame-ancestors 'none'`, `base-uri 'self'`, `object-src 'none'`,
+    `form-action 'self'`, `worker-src 'self' blob:` (Sentry Session Replay).
+  - `connect-src` is `'self'` plus Fathom, Cloudflare Web Analytics and
+    Turnstile beacon hosts.
+  - `style-src` allows `'unsafe-inline'` for SSR-streamed `<style>` tags (style
+    injection is far lower risk than script).
+- `X-Frame-Options: DENY` (with `frame-ancestors`, stops clickjacking consent
+  and account pages), `X-Content-Type-Options: nosniff`,
+  `Referrer-Policy: strict-origin-when-cross-origin`,
+  `Strict-Transport-Security`.
 
 ## Hosted package app origin isolation
 
-Hosted package apps execute author-supplied HTML, JS, and worker code. In
-production they run on per-user subdomains of the package-app domain
-(`https://{username}.kody.run/{leaf}/...`); confirmed non-production runtimes
-may serve them inline on the app origin at `/@{username}/packages/{leaf}/...`
-instead. Anything that shares an origin with a package app is inside its reach,
-and package apps get no CSP backstop (invariant 2), so the origin boundary _is_
-the control.
+Package apps run author HTML, JS and worker code with no CSP backstop (invariant
+2), so the origin boundary _is_ the control. Production serves them at
+`https://{username}.kody.run/{leaf}/...`; confirmed non-production runtimes may
+serve them inline at `/@{username}/packages/{leaf}/...`. Start with
+[host routing](#package-app-host-routing); agent browser visits:
+[open-link exchange](../use/app-fetch.md#link-exchange-and-visit-access).
 
-**Threat model.** Author-supplied package code must not act as the owner, and
-one user's package apps must not reach another user's browser state. If package
-apps shared the app origin and the handler forwarded a clone of the original
-request into the package worker, author code would have two ways to act as the
-owner:
+**Threat model.** Package code must not act as its owner, and one user's apps
+must not reach another's browser state. On a shared origin, a forwarded request
+would leak `kody_session` (and `Authorization`) server-side, and author JS could
+`fetch('/account/secrets.json', { credentials: 'include' })` client-side. One
+shared package origin would also let owners read or plant each other's cookies.
+That is a vulnerability, not an accepted risk; three independent controls close
+it.
 
-- server-side, the forwarded request would carry the owner's `kody_session`
-  cookie (and any `Authorization` header), so package code could read it and
-  replay it;
-- client-side, a same-origin package page could
-  `fetch('/account/secrets.json', { credentials: 'include' })` from author JS
-  and read the owner's secrets or mutate their account.
+1. **Credential stripping (always on, every mode).** `createPackageCodeRequest`
+   drops `Cookie`, `Authorization`, `Proxy-Authorization` and `X-Kody-*` from
+   the HTTP request and the WebSocket upgrade (`PackageRealtimeSession`'s
+   `connect` hook sees upgrade headers).
+2. **A separate registrable domain (production).** `PACKAGE_APP_BASE_URL`
+   (`https://kody.run`, the apex; deploy publishes apex and wildcard **zone
+   routes** on the runtime Worker, never a Workers custom domain in this zone:
+   [setup manifest](./setup-manifest.md)) makes apps cross-site, so the
+   `SameSite=Lax`, `HttpOnly` `kody_session` never attaches and package pages
+   get no CORS grant (`withCors` reflects same-origin, plus `/mcp`). A subdomain
+   of the app origin would still be same-site. `getPackageAppBaseUrl`
+   (`app-base-url.ts`) resolves the apex; `getAppBaseUrl` refuses it, so
+   callbacks and first-party links always point at the app.
+3. **Per-user subdomains (production).** `{username}.<package-app host>`
+   (`buildPackageAppSubdomainOrigin`, `packages/shared/src/public-urls.ts`)
+   keeps cookies, storage and `document` per account. Labels must match
+   `dnsSafeUsernamePattern`: lowercase letters, digits, hyphens, 3–32 chars,
+   alphanumeric edges, no `--` (so `{leaf}--{handle}` splits once).
+   `package-app-host-label.ts` reserves leaf `xn` and caps the combined label at
+   63 chars at publish and org transfer. Underscores are rejected everywhere; no
+   lenient tier (decision 0017). Wildcard DNS still routes bad or nested labels,
+   which fail closed with `404`.
 
-If every user's package apps shared one origin on the package-app domain, one
-owner's package could also read or plant cookies and call same-origin endpoints
-for another owner's packages. That is a real vulnerability, not an accepted
-risk. Three independent controls close it.
+**Reserved usernames.** Usernames are also `{username}@<platform domain>` mail
+locals, so `identity/reserved-usernames.ts` blocks brand, infrastructure,
+mailbox and trust labels (`autodiscover`, `mta-sts`, `wpad`, system-email locals
+and the rest).
 
-**1. Credential stripping (always on).** `createPackageCodeRequest` builds the
-request package code sees without `Cookie`, `Authorization`,
-`Proxy-Authorization`, or `X-Kody-*` headers. It is applied to the forwarded
-HTTP request and to the realtime WebSocket upgrade, because
-`PackageRealtimeSession`'s `connect` hook receives the upgrade request's
-headers. This holds regardless of hosting mode, so local dev and preview are
-covered too.
+- Operators add or unreserve at runtime via
+  `platform-settings:v1:reserved-usernames`; system-email locals and
+  `kody`-prefixed built-ins are permanently locked. Signup, admin creation and
+  social username generation use built-in plus KV.
+- Inbound routing (`resolveInboundMailboxRoute`) checks only the RFC 5233 base
+  local with `isPermanentlyReservedUsername` / `isSystemEmailLocal`, never the
+  plus-tag or substring matcher: `alice+kody@inbox…` is mail for `alice`.
+- A claim fails when the lowercase-trimmed name equals a reserved token, or its
+  hyphen/underscore-stripped form does (`f-aq` matches `faq`). Substring
+  blocking applies only to KV tokens and brand/system roots (`kody`, `kent`,
+  permanent system-email locals, `kody`-prefixed built-ins) of length ≥4, so
+  `assistant` passes even if KV adds `ass`; `user`, `test`, `help` are
+  exact-only. Underscores are stripped for matching only.
+- Error: `This username is reserved.` Existing holders keep colliding names;
+  `adminReservedUsernameList` `conflicts` lists them. Resolve conflicts before
+  expanding the built-in list (not a mandatory post-expansion run). Operators
+  may still rename abusive or impersonating handles
+  ([`/terms`](https://kody.codes/terms)).
+- Generated usernames take numeric suffixes only when the base is claimable but
+  taken; a substring-reserved base jumps to a random compact candidate
+  (`support-2` still contains `support`).
 
-**2. A separate registrable domain (production).** `PACKAGE_APP_BASE_URL`
-(production Worker var, `https://kody.run` — the apex; the deploy publishes apex
-and wildcard **zone routes** on the runtime Worker for that host, never a
-Workers custom domain in this zone — see
-[`setup-manifest.md`](./setup-manifest.md)) makes package apps cross-site from
-the app origin, so the `SameSite=Lax`, `HttpOnly` `kody_session` cookie never
-attaches to them and cross-origin `fetch` from package pages has no CORS grant
-(`withCors` only reflects same-origin, plus `/mcp`). It must stay a **separate
-registrable domain**: a subdomain of the app origin would still be same-site for
-cookie purposes. `getPackageAppBaseUrl` (`packages/worker/src/app-base-url.ts`)
-resolves the apex origin, and `getAppBaseUrl` refuses to resolve the package-app
-origin as the app origin so package runtime callbacks and first-party links
-always point back at the app.
+Site admins skip the name policy when they claim a handle themselves through
+`createOrg` (`orgCreate` and the website) or `convertPersonalOrg` (their own
+username change): built-in and permanently reserved names (including the `kody`
+prefix lock) and operator-added KV names. Format rules and collisions with an
+existing user or org still apply. Each skip is audit-logged with the admin, the
+handle, and the skipped checks: `org.name_policy_bypassed` in the org audit log,
+`username_policy_bypassed` in the admin audit log. Signup, OAuth signup, guest
+claim, and generated usernames never take the exemption. Kody has no org slug
+rename, so there is no third path.
 
-**3. Per-user subdomains (production).** Each owner's hosted apps are served
-from `{username}.<package-app host>` (`buildPackageAppSubdomainOrigin` in
-`packages/shared/src/public-urls.ts`), so browser state (cookies, storage,
-`document` access) never crosses accounts. The username label in the hostname
-must be a valid single DNS label: lowercase letters, digits, and hyphens only,
-3–32 characters, alphanumeric edges (`dnsSafeUsernamePattern` in
-`packages/shared/src/public-urls.ts`). Every username satisfies this shape —
-underscores are rejected everywhere, and there is no lenient recognition tier
-(decision 0017). Wildcard DNS still routes invalid or nested labels to the
-Worker, so hostnames that are not exactly one valid username label fail closed
-with `404`.
+### Package app host routing
 
-Usernames are also `{username}@<platform domain>` mail locals. The built-in
-reserved list in `packages/worker/src/identity/reserved-usernames.ts` blocks
-brand, infrastructure, mailbox, and trust labels (`autodiscover`, `mta-sts`,
-`wpad`, system-email locals, and the rest of the denylist) so those labels
-cannot become package-app subdomains or inbound mailboxes. Operators add or
-unreserve names at runtime through `platform-settings:v1:reserved-usernames`
-without a deploy; system-email locals and `kody`-prefixed built-in names stay
-permanently locked. Signup, admin user creation, and social username generation
-consult the effective set (built-in plus KV). Inbound mailbox routing
-(`resolveInboundMailboxRoute`) uses only the RFC 5233 base local with
-`isPermanentlyReservedUsername` / `isSystemEmailLocal` — never the plus-tag and
-never the claim-denylist substring matcher — so `alice+kody@inbox…` is user mail
-for `alice`.
+[`package-app-origin.ts`](../../packages/worker/src/app/package-app-origin.ts)
+dispatches by hostname and path:
 
-A new claim fails when the case-insensitive (lowercase-trimmed) username is an
-exact reserved token or when the hyphen/underscore-stripped form equals a
-reserved token. Substring matching is narrower: only KV-added tokens and
-built-in brand/system roots (`kody`, `kent`, permanent system-email locals, and
-other `kody`-prefixed built-ins) block compact substrings, and only when the
-compact token is length 4 or more. Infrastructure labels such as `user`, `test`,
-and `help` stay exact/compact-equal only; abuse and impersonation also lean on
-KV-added terms and operator discretion on [`/terms`](https://kody.codes/terms).
-Underscores are stripped for matching only; stored handles still allow letters,
-digits, and hyphens (3–32, alphanumeric edges). Three-letter tokens still block
-exact and compact-equal claims (`f-aq` matches `faq`) but do not substring-match
-(`assistant` is allowed even if `ass` is added in KV). The user-facing error is
-`This username is reserved.` Accounts that already hold a colliding username
-keep it at signup; `adminReservedUsernameList` `conflicts` lists those holders
-when invoked. Resolve conflicts before expanding the built-in list; do not treat
-`conflicts` as a mandatory post-expansion run. Operators may still change an
-existing username at their discretion when a handle is abusive, reserved,
-impersonating, or otherwise a problem — that policy is stated on
-[`/terms`](https://kody.codes/terms). Generated usernames keep numeric suffixes
-only when the preferred base is claimable but taken; a substring-eligible
-reserved base skips to a random compact candidate because `support-2` still
-contains `support`.
-
-Dispatch lives in `packages/worker/src/app/package-app-origin.ts`, called first
-in the Worker `fetch` handler:
-
-- **App origin, `/@{username}/packages/*`:** never executes package code.
-  Anonymous visitors and signed-in outsiders stay on the app origin. A
-  session-gated app sends anonymous GET/HEAD to `/login` there. An approved
-  internet-visible app shows the saved-package page when that page can link to
-  the app, and a same-origin landing with that link otherwise. A signed-in
-  person who may run the app still hands off: safe methods redirect (`302`) to
-  the owner's package-app subdomain or verified custom hostname with a handoff
-  token; other methods get a `307` to that host with no token. Retired slugs
-  still `308` on the app origin.
-- **Package-app apex** (`kody.run`): serves no package code. `/` redirects to
-  the app origin. Legacy path-based URLs (`/@{username}/packages/*`) redirect
-  (`302`/`307`) to the owning user's subdomain. Everything else — including
-  `/account/*`, `/login`, `/mcp`, and the `/webhooks/*` machine API — is `404`.
-  Webhook ingress stays on the app origin on purpose: it is authenticated by its
-  own URL secret, it is never called by package browser code, and hosting it on
-  the package-app domain would only widen its surface. Retired
-  `/@{username}/connectors/*` paths also 404.
-- **Per-user package-app subdomain** (`{username}.kody.run`): serves only
-  `/{leaf}/*` for that hostname's username label (legacy `/packages/{leaf}`
-  still served). `/` redirects to the app origin; every other path is `404`.
+| Host                                       | Behavior                                                                                                                                                                                                                                                                                                                                                                                                        |
+| ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| App origin, `/@{username}/packages/*`      | Never runs package code. Session-gated apps send anonymous GET/HEAD to `/login`; approved internet-visible apps show the saved-package page when it can link the app, else a same-origin landing. People allowed to run the app hand off: safe methods `302` to the subdomain or verified custom hostname with a handoff token, others `307` without one. Retired slugs `308`.                                  |
+| Package-app apex (`kody.run`)              | No package code. `/` redirects to the app origin; legacy `/@{username}/packages/*` redirects (`302`/`307`) to the owner subdomain; everything else (`/account/*`, `/login`, `/mcp`, `/webhooks/*`, retired `/@{username}/connectors/*`) is `404`. Webhooks stay on the app origin: they use their own URL secret, browser package code never calls them, and the package domain would only widen their surface. |
+| Per-user subdomain (`{username}.kody.run`) | Serves only `/{leaf}/*` for that label (legacy `/packages/{leaf}` too); `/` redirects to the app origin; anything else `404`.                                                                                                                                                                                                                                                                                   |
 
 **Handoff session and fixation defense.** The app origin mints a short-lived
-single-use handoff token; the owner's subdomain exchanges it for a host-scoped
-package-app session cookie (`packages/worker/src/app/package-app-session.ts`).
-On secure requests the cookie is named `__Host-kody_pkg_session_<hash>` (one
-name per package leaf; hash is `sha256(leaf)[0:12]`); plain HTTP local dev uses
-`kody_pkg_session_<hash>` because browsers refuse `__Host-` cookies on insecure
-origins. The `__Host-` prefix requires `Secure`, `Path=/`, and no `Domain`
-attribute, so browsers reject any variant with a `Domain` — this blocks
-cross-subdomain cookie tossing even before the package-app domain is on the
-Public Suffix List. `readPackageAppSession` only reads the names for the
-request's scheme, so on HTTPS an unprefixed name tossed from a sibling subdomain
-is ignored. Serving additionally requires the resolved session account's
-username, the subdomain label, and the path's owner username to all match
-(`servePackageAppRequest` in
-`packages/worker/src/package-runtime/package-app-serve.ts`), so a handoff minted
-for one account cannot authorize another user's subdomain.
+single-use token; the subdomain exchanges it for a host-scoped cookie
+(`app/package-app-session.ts`): `__Host-kody_pkg_session_<hash>` on HTTPS (hash
+`sha256(leaf)[0:12]`, one per leaf), `kody_pkg_session_<hash>` on plain-HTTP
+local dev. `__Host-` forbids `Domain`, blocking cross-subdomain cookie tossing
+before the PSL entry; `readPackageAppSession` reads only the scheme's names, so
+tossed unprefixed names are ignored on HTTPS. `servePackageAppRequest`
+(`package-runtime/package-app-serve.ts`) also requires session username,
+subdomain label and path owner to match.
 
-**Set-Cookie Domain scrub (HTTP).** Until `kody.run` is on the Public Suffix
-List, a response from `{username}.kody.run` (or the apex) could otherwise set
-`Domain=kody.run` / `.kody.run` and have browsers send that cookie to every
-other tenant subdomain and to apex routes. Every response leaving a package-app
-host (author apps, proxied upstreams, and platform `/-/` routes) therefore runs
-through `scrubPackageAppSetCookieDomains`
-(`packages/worker/src/package-runtime/package-app-set-cookie.ts`): Domain
-attributes that cover a configured package-app apex or another host under that
-apex are removed so the cookie becomes host-only; exact-host Domain values and
-cookies with no Domain stay. Strips are logged as
-`package-app-set-cookie-domain-stripped` (Worker logs at the origin boundary;
-author-app strips also `console.warn` inside the isolate so they appear on the
-package Activity run). This does **not** stop
-`document.cookie = "...; Domain=kody.run"` from page JavaScript; browsers only
-refuse that once the apex is on the PSL (operational follow-up in decision
-0017).
+**Set-Cookie Domain scrub.** Until `kody.run` is on the Public Suffix List,
+`Domain=kody.run` would reach every tenant. Every package-app host response
+(author apps, proxied upstreams, platform `/-/` routes) runs through
+`scrubPackageAppSetCookieDomains` (`package-runtime/package-app-set-cookie.ts`):
+Domains covering the apex or another host under it are removed (host-only);
+exact-host and no-Domain cookies stay. Strips log
+`package-app-set-cookie-domain-stripped` (author-app strips also `console.warn`
+into package Activity). Page JS `document.cookie` with `Domain=kody.run` is only
+stopped by the PSL (decision 0017 follow-up).
 
-**Package-app HttpOnly cookies (HTTP).** After the Domain scrub and package
-cookie-prefix filter, the author-entrypoint response path uses
-`isPackageAppAuthCookie` in
-`packages/worker/src/package-runtime/package-app-cookie-httponly.ts` as its
-single auth-cookie identification rule. Kody appends HttpOnly to matching
-cookies and leaves other cookies unchanged, recording warning findings by cookie
-name only, never values, for the package owner's dashboard. This only covers
-`Set-Cookie` headers; cookies written by page scripts through `document.cookie`
-are out of reach.
-
-An app whose page scripts must read an auth-looking cookie can list its
-unprefixed name in `kody.app.cookies.clientReadable`:
+**HttpOnly auth cookies.** After the scrub and prefix filter, the
+author-entrypoint path uses `isPackageAppAuthCookie`
+(`package-runtime/package-app-cookie-httponly.ts`) as the single auth-cookie
+rule: it appends HttpOnly and records warnings by cookie name only (never
+values) on the owner dashboard. `document.cookie` writes are out of reach. Apps
+whose scripts must read an auth-looking cookie list exact, case-sensitive
+unprefixed names; exempted cookies still appear on the dashboard:
 
 ```json
 {
@@ -363,150 +287,156 @@ unprefixed name in `kody.app.cookies.clientReadable`:
 }
 ```
 
-Names match exactly and case-sensitively. Exempted cookies stay as set and
-continue to appear in the owner's dashboard. If page scripts do not need to read
-a cookie, keep HttpOnly on it. Use `clientReadable` or a name that does not look
-like auth or session state only for cookies that page scripts must read.
+**Origin check on mutations.** Sibling subdomains stay same-site until the PSL
+entry, so `SameSite=Lax` cookies attach across tenants and CORS blocks only the
+response, not the side effect. Mutating requests on a subdomain or custom
+hostname require any `Origin` to match the host (requests without one use their
+own auth); cross-origin `POST`, `PUT`, `PATCH`, `DELETE` are `403`. `OPTIONS` is
+forwarded as preflight; a throwing `OPTIONS` handler gets `204`, not the crash
+page. Apps must not mutate on GET. WebSocket upgrades (GET, outside CORS) get
+the same check: cross-origin upgrade is `403`.
 
-Sibling subdomains also stay **same-site** with each other until the domain is
-on the Public Suffix List, so a `SameSite=Lax` cookie still attaches to their
-cross-origin requests. In a browser holding sessions for two accounts (a shared
-machine), one user's package code could otherwise send a credentialed mutating
-request to the other user's app — CORS blocks the response, not the side effect.
-Mutating requests on a subdomain or a package-app custom hostname therefore
-require any `Origin` header to match that host; requests without one
-(non-browser clients, synthetic dispatch) authenticate through their own paths.
-`OPTIONS` is not part of that block: it is the CORS preflight and is forwarded
-to the app. If the app handler throws on `OPTIONS`, the platform answers `204`
-instead of the package-entrypoint crash page. Same-site credentialed GETs remain
-possible until the PSL entry lands; package apps must not mutate on GET, which
-HTTP already demands. Cross-origin `POST`, `PUT`, `PATCH`, and `DELETE` stay
-`403`. A WebSocket upgrade is a `GET`, but CORS does not cover WebSockets, so a
-cross-origin page would get a full read/write realtime socket: upgrades get the
-same `Origin` check and a cross-origin upgrade is `403` too.
+**Cross-origin subresource reads.** The same `SameSite=Lax` cookies also attach
+when a sibling host embeds this host's URLs as subresources (`<img>`, `<link>`,
+`<script>`, media, `no-cors` fetch). The package-app host boundary
+(`handlePackageAppOriginRequest`) passes `resourcePolicy` to the shared rewrite,
+which sends `Cross-Origin-Resource-Policy: same-origin` on every response except
+anonymous ones to a request with no `Cookie` header and anonymous public
+immutable assets (published bytes, shared-cached without `Vary: Cookie`).
+Signed-in and ticket-authenticated responses, requests carrying app cookies,
+access denials and `/-/` routes are same-origin only. Cookieless public
+responses stay embeddable; navigations and iframes are unaffected (no Kody
+origin sends COEP).
 
-**Public realtime (`kody.app.realtime.anonymous`).** A realtime upgrade from
-anyone outside the owning org (anonymous or a signed-in outsider) is `403`
-unless the app is internet-visible, its approved manifest opts in, and the
-published commit is the one the owner approved (ADR 0069). The opt-in is part of
-the capability fingerprint, so a publish that turns it on or changes the mode
-waits for owner approval. It is the same bar as an anonymous HTTP `POST`: app
-code runs with publisher authority and bills the owning org (ADR 0095). The
-`PackageRealtimeSession` Durable Object
-(`packages/worker/src/package-runtime/realtime-session.ts`) enforces the rest:
+**Public realtime (`kody.app.realtime.anonymous`).** Upgrades from outside the
+owning org are `403` unless the app is internet-visible, the approved manifest
+opts in, and the published commit is the approved one (ADR 0069). The opt-in is
+in the capability fingerprint, so enabling or changing it waits for approval
+(same bar as anonymous HTTP `POST`: publisher authority, owner org billed, ADR
+0095). `PackageRealtimeSession` (`package-runtime/realtime-session.ts`)
+enforces:
 
-- **Receive-only** sockets never run app hooks. Inbound frames close with `1008`
-  and `kody:ping` is answered by `setWebSocketAutoResponse`, so a stranger
-  cannot run owner code, and keepalive pings never wake the Durable Object.
-- **Pin:** hooks for a public socket build only from its approved commit (a
-  mismatch closes it with `1012`), and an alarm rechecks the approved commit
-  every 5 minutes so republishing or turning off internet visibility drops open
-  public sockets.
-- **Visitor context:** hooks get `visitor` (`null` when anonymous) and sessions
-  carry `anonymous`, so app code cannot mistake a stranger for a member.
-- **Caps** (public sockets only, `anonymousRealtimeLimits`): 2,000 per app, 20
-  per client IP, 30 connects a minute per IP, 24 hours per session, 64 KiB per
-  inbound frame and per outbound payload, a soft 20 broadcasts a second per app,
-  and 10 inbound messages a second (burst 20) per two-way socket. Client IPs are
-  kept only as a package-salted SHA-256 prefix in a socket tag. Per-socket state
-  is stored under its own key, so a busy socket does not rewrite every session's
-  state.
+- **Receive-only:** inbound frames close with `1008`; `kody:ping` uses
+  `setWebSocketAutoResponse`, so strangers run no owner code and pings never
+  wake the DO.
+- **Pin:**
+  [hooks build only from the approved commit](../../packages/worker/src/package-runtime/realtime-session.ts);
+  a per-minute access alarm
+  [closes with `1012` (`app-updated`)](../../packages/worker/src/package-runtime/realtime-session-anonymous.workers.test.ts)
+  when that commit stops serving (visibility off, new commit).
+- **Visitor context:** hooks get `visitor` (`null` anonymous) and sessions carry
+  `anonymous`.
+- **Caps** (`anonymousRealtimeLimits`, public only): 2,000 per app, 20 per IP,
+  30 connects/min per IP, 24h per session, 64 KiB per inbound frame and outbound
+  payload, soft 20 broadcasts/s per app, 10 inbound msgs/s (burst 20) per
+  two-way socket. IPs survive only as a package-salted SHA-256 prefix in a tag;
+  state is per-socket keyed.
 
-Team-org realtime (team-scoped sockets) is still not supported
-([#5067](https://github.com/kody-hq/kody/issues/5067)).
+### Member realtime re-authorization
 
-- **No redirect cycle:** the app origin only ever redirects _to_ a package-app
-  subdomain, the apex only redirects to a subdomain or the app origin, and a
-  subdomain only redirects within itself to drop a consumed token from the URL
-  (plus its bare `/`, which goes home to the app origin — a terminal hop, not
-  part of the handoff). A package-app request with no usable session terminates
-  in a `403` that links back to the app origin, so a browser that refuses the
-  cookie fails visibly instead of ping-ponging between hosts.
+Member upgrades without a package-app visit session
+[get `403`](../../packages/worker/src/package-runtime/realtime-session-member-access.workers.test.ts).
+The DO stores person id, session `issuedAt` and cookie expiry, org handle, app
+slug, and for `appOpenLink` visits credential kind, token id, scopes and profile
+chain. Member sockets close with `1008`:
 
-Production fails closed with `500` before executing package code when
-`PACKAGE_APP_BASE_URL` is missing, invalid, equal to `APP_BASE_URL`, or on the
-same registrable domain. There is no production inline fallback.
+- `session-expired`: the access alarm
+  [closes expired sessions](../../packages/worker/src/package-runtime/realtime-session-member-access.workers.test.ts)
+  at cookie expiry (minimum delay one second);
+  [message handlers](../../packages/worker/src/package-runtime/realtime-session.ts)
+  check expiry before every send or inbound delivery.
+- `signed-out`:
+  [app logout](../../packages/worker/src/app/package-app-oauth-host-auth.ts)
+  clears the cookie and best-effort
+  [closes that visit's sockets](../../packages/worker/src/package-runtime/realtime-session-member-access.workers.test.ts);
+  on failure a socket can live until cookie expiry.
+- `access-revoked`: the
+  [next recheck that sees lost access](../../packages/worker/src/package-runtime/realtime-session-member-access.workers.test.ts)
+  closes it. The one-minute alarm uses
+  [`checkPackageAppVisitSession`](../../packages/worker/src/app/package-app-visit-authorization.ts),
+  the same `authorizePackageAppVisitorForOrg` as HTTP.
+  [A throwing check](../../packages/worker/src/package-runtime/realtime-session.ts)
+  logs and retries later instead of closing.
 
-Preview, tests, E2E, and `npm run dev` may keep serving package apps inline when
-no package-app origin resolves. That path is still credential-stripped, but it
-is same-origin, so **do not treat a non-production inline run as representative
-of the production isolation boundary**. To exercise the two-origin flow locally,
-set `PACKAGE_APP_BASE_URL=http://packages.localhost:<port>` in
-`packages/worker/.env`; `npm run dev` forwards it to the runtime Worker, which
-owns package-app host routing (`tools/local-sibling-dev-config.ts`).
+Team-org apps: upgrades take the HTTP serving path, so a visitor HTTP would
+refuse gets no socket. Hooks run as the app's live-checked
+[runs-as person](../../packages/worker/src/package-runtime/package-app-authority.ts);
+with nobody to run as (no chosen person or publisher, or they left or are
+suspended)
+[the hook is refused](../../packages/worker/src/package-runtime/realtime-session.workers.test.ts).
+A team hook serves every socket, so its visit
+[names no visitor](../../packages/worker/src/package-runtime/realtime-session.node.test.ts):
+the runs-as identity, storage and consent never pass to frame senders. Public
+sockets keep the pin and caps.
 
-The cross-site handoff (how the owner is recognized on the package-app subdomain
-without giving package code a first-party session) is documented in
-[`architecture/authentication.md`](./architecture/authentication.md#package-app-origin-handoff).
+### Redirects and origin configuration
 
-Because hosted package apps are served from this deployment's own origins, code
-that decides whether a URL is "ours" must accept every production shape.
-`parsePackageSearchIdentity`
-(`packages/worker/src/mcp/tools/package-search-identity.ts`) accepts a
-`https://{username}.<package-app host>/{leaf}` URL, a
-`/@{username}/packages/{leaf}` URL on the app or package-app apex, and
-`/account/packages/{packageId}` on the app origin — so a URL copied out of a
-running package app resolves to that package — while other `/account/*` paths
-stay app-origin only. Untrusted markdown is the opposite case:
-`getSafeMarkdownLinkHref` refuses any `/@...` user-scope path and any
-`/packages/...` package-app mount path regardless of host, so a community README
-cannot link into either origin's package surface.
+- **No redirect cycle:** app origin only redirects _to_ a subdomain; apex only
+  to a subdomain or the app origin; a subdomain only to itself to drop a
+  consumed token (and bare `/` home, a terminal hop). No usable session ends in
+  a `403` linking to the app origin, so refused cookies fail visibly.
+- **Production fails closed** with `500` before running package code when
+  `PACKAGE_APP_BASE_URL` is missing, invalid, equal to `APP_BASE_URL` or on the
+  same registrable domain. No inline fallback.
+- **Non-production inline** (preview, tests, E2E, `npm run dev`) is
+  credential-stripped but same-origin: **not representative of production
+  isolation**. To test two origins locally set
+  `PACKAGE_APP_BASE_URL=http://packages.localhost:<port>` in
+  `packages/worker/.env`; `npm run dev` forwards it to the runtime Worker
+  (`tools/local-sibling-dev-config.ts`).
+- **Handoff:**
+  [authentication](./architecture/authentication.md#package-app-origin-handoff).
+- **"Is this URL ours":** `parsePackageSearchIdentity`
+  (`mcp/tools/package-search-identity.ts`) accepts
+  `https://{username}.<package-app host>/{leaf}`, `/@{username}/packages/{leaf}`
+  on app or apex, and `/account/packages/{packageId}` on the app origin (other
+  `/account/*` stay app-only). Untrusted markdown is the opposite:
+  `getSafeMarkdownLinkHref` refuses `/@...` and `/packages/...` on any host.
 
-**Out of scope (deliberate).** User-to-user isolation is complete: each owner's
-apps run on a distinct origin. Two packages owned by the **same** user still
-share that user's subdomain origin, so one of that owner's package apps can
-reach another's `__Host-kody_pkg_session`-authorized endpoints from the browser.
-That is a smaller blast radius than first-party access (all of it stays inside
-one owner's own data, since serving is `userId`-scoped and the session is bound
-to one account), but it is not zero.
+**Out of scope (deliberate).** Packages of the **same** owner share a subdomain,
+so one can reach another's `__Host-kody_pkg_session` endpoints from the browser.
+The blast radius stays inside that owner's data (serving is `userId`-scoped, the
+session bound to one account) but is not zero.
 
 **Operational follow-up (not code).** Submit `kody.run` to the
-[Public Suffix List](https://publicsuffix.org/submit/) for defense-in-depth
-(sibling subdomains treated as separate registrable domains by browsers). That
-requires a `_psl` TXT record on the zone and a PR to
-[publicsuffix/list](https://github.com/publicsuffix/list) by the domain owner,
-plus 2+ years remaining on the registration. Abuse/contact mail is
-`psl@kody.codes`, a reserved operator system inbox (same storage as `abuse@` and
-`security@`). Do not enable `allowPrivateDomains` on tldts:
-`readPackageAppZoneName` must keep resolving the public-suffix zone without the
-PRIVATE list. The `__Host-` cookie is the primary cookie-tossing control; PSL
-entry is an additional layer.
+[Public Suffix List](https://publicsuffix.org/submit/): needs a `_psl` TXT
+record, a PR to [publicsuffix/list](https://github.com/publicsuffix/list) by the
+domain owner and 2+ years of registration; contact `psl@kody.codes` (reserved
+operator inbox, like `abuse@` and `security@`). Do not enable
+`allowPrivateDomains` on tldts: `readPackageAppZoneName` must resolve the zone
+without the PRIVATE list. `__Host-` stays the primary control; PSL is extra.
 
 ## Non-canonical hosts
 
-All three product workers keep `workers_dev = true` so secret bulk-reapply does
-not drop zone routes. That leaves a second hostname (`*.workers.dev`) pointing
-at the same scripts as `kody.codes` and `kody.run`. WebAuthn `rpID` derives from
-the request host, and CSP/CORS reasoning assumes one origin, so production must
-not serve the app, `/mcp`, or OAuth on that trigger.
+All three product workers keep `workers_dev = true` (so secret bulk-reapply does
+not drop zone routes), which leaves `*.workers.dev` pointing at production
+scripts. WebAuthn `rpID` and CSP/CORS assume one origin, so production must not
+serve the app, `/mcp` or OAuth there.
 
-`refuseNonCanonicalProductionHost` (`packages/worker/src/app/canonical-host.ts`)
-runs at the start of origin, platform, and runtime `fetch`. In production
-(`!isNonProductionRuntime(env)`), a request whose host is not the `APP_BASE_URL`
-host, not a package-app apex or `{username}.<package-app host>` shape
-(`parsePackageAppRequestHost` / `getPackageAppBaseUrl`), and not an
-`APP_LEGACY_HOSTS` entry, receives `404` `{ error: 'not_found' }` with
-`Cache-Control: no-store`. Preview, local, and test runtimes skip the check
-because preview URLs are `*.workers.dev`.
+`refuseNonCanonicalProductionHost` (`app/canonical-host.ts`) runs first in
+origin, platform and runtime `fetch`. In production, a host that is not the
+`APP_BASE_URL` host, a package-app apex or `{username}.<package-app host>`
+(`parsePackageAppRequestHost` / `getPackageAppBaseUrl`), or an
+`APP_LEGACY_HOSTS` entry gets `404` `{ error: 'not_found' }` with
+`Cache-Control: no-store`. Preview, local and tests skip it (preview is
+`*.workers.dev`).
 
-Deploy health checks hit the origin at `APP_BASE_URL/health` when that var is
-set, and fall back to the workers.dev URL from `wrangler deploy` output.
-Platform and runtime health checks always use the workers.dev URL
-(`/__platform/health`, `/__runtime/health`). Those exact probe paths stay
-reachable on any host; every other workers.dev path in production is `404`.
+Exceptions: health probes (origin `APP_BASE_URL/health` when set, else the
+deploy's workers.dev URL; platform and runtime always workers.dev
+`/__platform/health`, `/__runtime/health`) answer on any host, as do static
+files Cloudflare serves before the Worker (`/favicon.svg`, `/fonts/…`,
+`/images/…`, hashed `/assets/…`), which carry no user data or cookies.
 
 ## Auth rate limiting
 
-Credential-accepting POST endpoints share one per-IP auth rate-limit bucket
-(`auth:ip:<ip>`, `packages/worker/src/app/rate-limit.ts`, default 10 requests
-per 60-second window). Deployed environments use the Cloudflare rate-limit
-binding (`AUTH_RATE_LIMITER` in `packages/worker/wrangler.jsonc`); local dev,
-tests, and self-hosted configs fall back to a D1 atomic limiter. Production
-fails closed: env validation (`packages/worker/src/app/env.ts`) rejects a
-production runtime without the binding, so the D1 fallback can never silently
-become the production limiter. The shared bucket means brute-force attempts
-cannot fan out across parallel paths. Covered HTTP paths (`rateLimitedAuthPaths`
-in `packages/worker/src/origin-handler.ts`):
+Credential POSTs share one per-IP bucket (`auth:ip:<ip>`, `app/rate-limit.ts`,
+default 10 per 60 s), so brute force cannot fan out. Deployed: binding
+`AUTH_RATE_LIMITER` (`wrangler.jsonc`); local, tests and self-hosted: a D1
+limiter (batched INSERT + COUNT in one transaction, no KV read-then-write race).
+`app/env.ts` rejects a production runtime without the binding. Excess gets `429`
+with `Retry-After`.
+
+`rateLimitedAuthPaths` (`origin-handler.ts`):
 
 - `POST /auth` (password login/signup)
 - `POST /auth/github`, `POST /auth/google`, `POST /auth/x`, `POST /auth/discord`
@@ -516,361 +446,264 @@ in `packages/worker/src/origin-handler.ts`):
 - `POST /webauthn/authentication` (passkey authentication)
 
 Password reset (`requestWebsitePasswordReset` / `confirmWebsitePasswordReset`)
-and two-factor login (`verifyWebsiteTwoFactor`) join the same `auth:ip` bucket
-from their Start functions. Two-factor management also uses a per-user
-`auth:2fa-manage` budget. Signed-in password change (`changePassword`) uses a
-per-user `password-change` budget only.
+and `verifyWebsiteTwoFactor` consume `auth:ip` from Start functions; two-factor
+management adds per-user `auth:2fa-manage`; signed-in `changePassword` uses only
+per-user `password-change`.
 
-Public signup requires Turnstile in production: both `TURNSTILE_SITE_KEY` and
-`TURNSTILE_SECRET_KEY` must be set or the worker refuses to boot. If either key
-is missing at request time, public forms refuse with a `503` (reported to
-Sentry) instead of failing open. Local development (`WRANGLER_IS_LOCAL_DEV`),
-previews, and tests may omit the keys and skip the challenge — including when
-local generated wrangler still copies `SENTRY_ENVIRONMENT=production`.
-
-Excess requests receive `429 Too Many Requests` with a `Retry-After` header. The
-D1 approach uses a batched INSERT + COUNT in a single transaction, avoiding the
-read-then-write race that KV-backed limiters suffer under concurrency.
+**Turnstile:** production refuses to boot without both `TURNSTILE_SITE_KEY` and
+`TURNSTILE_SECRET_KEY`; a key missing at request time makes public forms `503`
+(reported to Sentry), never fail open. Local dev (`WRANGLER_IS_LOCAL_DEV`, even
+with copied `SENTRY_ENVIRONMENT=production`), previews and tests may skip it.
 
 ## Sentry tunnel rate limiting
 
 `POST /sentry-tunnel` is unauthenticated and exempt from cross-origin
-protection, and its DSN check authorizes nothing: a Sentry DSN ships inside the
-client bundle. The forward target is always derived from the Worker's own
-`SENTRY_DSN`, so the exposure is ingestion quota and a polluted error stream
-rather than an open proxy. The handler therefore consumes a per-IP bucket
-(`sentry-tunnel:ip:<ip>`, 120 requests per 60-second window) before it buffers
-the body, using the `SENTRY_TUNNEL_RATE_LIMITER` binding when deployed and the
-same D1 limiter elsewhere. The ceiling clears steady error-replay traffic from
-one browser while capping a scripted flood. Requests without a `content-length`
-header are refused with `411 Length Required` so no unbounded body is read
-before the 10 MB cap can apply.
+protection; the DSN check authorizes nothing (DSNs ship in the bundle). The
+target always comes from the Worker's own `SENTRY_DSN`, so exposure is quota and
+noise, not an open proxy. Before buffering it consumes `sentry-tunnel:ip:<ip>`
+(120 per 60 s; `SENTRY_TUNNEL_RATE_LIMITER` deployed, D1 elsewhere), and refuses
+missing `content-length` with `411` so nothing unbounded is read before the 10
+MB cap.
 
 ## Password policy
 
-Signup, password-reset confirmation, and signed-in password change enforce a
-minimum password length via `@kody-internal/shared/password-policy.ts`. The
-server is the trust boundary; the browser hint is advisory. Login does not
-re-check length, so existing accounts are never locked out.
+One server-side policy (`@kody-internal/shared/password-policy.ts`) for signup,
+reset and change; login never re-checks length. Details:
+[authentication](./architecture/authentication.md#password-policy).
 
 ## OAuth / MCP hardening
 
-- PKCE is validated at the application layer: `getPkceValidationError`
-  (`packages/worker/src/oauth-handlers.ts`) rejects an authorize request whose
-  `code_challenge_method` is anything other than `S256` when a `code_challenge`
-  is present. Plain PKCE offers no protection against code interception.
-  `@cloudflare/workers-oauth-provider` is S256-only (no `allowPlainPKCE`). Keep
-  the app-layer check; plain PKCE cannot be re-enabled.
-- Dynamic client registration (`/oauth/register`) is intentionally **open**: the
-  MCP OAuth spec requires it, and clients (including native/public clients using
-  PKCE) rely on it. This is a deliberate acceptance, not a gap. Do not add
-  `disallowPublicClientRegistration` without a plan for how MCP clients
-  register.
-- `/mcp` requires a bearer token whose audience matches the origin
-  (`packages/worker/src/mcp-auth.ts`).
+- **PKCE:** `getPkceValidationError` (`oauth-handlers.ts`) rejects any
+  `code_challenge_method` other than `S256` when a `code_challenge` is present
+  (plain PKCE does not stop code interception). The provider is S256-only; keep
+  the app-layer check.
+- **Dynamic client registration** (`/oauth/register`) is deliberately **open**:
+  the MCP OAuth spec requires it and public PKCE clients rely on it. Do not add
+  `disallowPublicClientRegistration` without a registration plan for MCP
+  clients.
+- `/mcp` requires a bearer whose audience matches the origin (`mcp-auth.ts`).
 
 ## MCP denial visibility
 
-MCP authentication and authorization denials are recorded in `audit_events`
-(`category: 'auth'`, `result: 'failure'`) via `recordMcpAuthDenial`
-(`packages/worker/src/mcp/auth-audit.ts`), not in Sentry. Browser auth events
-(signup, login, 2FA, password reset, passkeys, verification, and account
-credential changes) persist to the same `audit_events` table through
-`logAuditEvent` with `db: auditDatabaseFromEnv(env)`. A single denial is a
-routine agent turn, so it is not an error; a burst from one principal is how
-permission probing or a compromised account would look, and the audit log is the
-surface built for that — hashed identifiers, 180-day retention, an admin-only
-query (`adminAuditLogQuery`), and the failure-per-day and failure-per-hour
-charts on `/admin/insights`. Two sites record:
+MCP auth denials go to `audit_events` (`category: 'auth'`, `result: 'failure'`)
+via `recordMcpAuthDenial` (`mcp/auth-audit.ts`), not Sentry; browser auth events
+(signup, login, 2FA, reset, passkeys, verification, credential changes) use
+`logAuditEvent` with `db: auditDatabaseFromEnv(env)`. One denial is routine;
+bursts from one principal signal probing or compromise. The audit log has hashed
+ids, 180-day retention, admin-only `adminAuditLogQuery` and per-day / per-hour
+failure charts on `/admin/insights`. Recording sites:
 
 - `handleMcpRequest` rejecting a resolved grant (`mcp_token_rejected`):
   unidentifiable grant, unverified email, suspended account.
-- `assertCallerCanAccessCapability` refusing a capability
-  (`mcp_capability_denied`): missing user, role, permission, or feature flag.
-  This is the single choke point every capability call passes through, so it
-  covers the whole authorization surface.
+- `assertCallerCanAccessCapability` (`mcp_capability_denied`): missing user,
+  role, permission or flag. Every capability call passes here.
 
-An hourly cron lane (`auth_denial_alert` in `packages/worker/src/scheduled/`,
-implemented by `checkAuthDenialBurstAndNotify` in
-`packages/worker/src/app/auth-denial-alerts.ts`) fans `auth.denial.burst` to
-admin-owned packages when MCP auth denials in the last 60 minutes cross a
-threshold (default 50). A KV cooldown prevents re-paging on the same sustained
-spike. Charts on `/admin/insights` remain the browse surface; the event is the
-input a notifier package can page from.
+Hourly lanes fan admin events (KV cooldowns stop re-paging one spike):
 
-A second hourly lane (`email_delivery_alert`, implemented by
-`checkEmailDeliveryBurstAndNotify` in
-`packages/worker/src/app/email-delivery-alerts.ts`) fans `email.delivery.burst`
-when platform-wide Cloudflare Email Sending outcomes of `complained` or
-`bounced` in the last 60 minutes cross a threshold (default 20). Those match the
-outbound-abuse reputation signals (`failed` / `rejected` are not counted).
-Cooldown is 6 hours via `BUNDLE_ARTIFACTS_KV`. This complements the per-user
-outbound pause in `outbound-abuse.ts` — that path stops one account; the cron
-pages when the shared sending domain is under platform-wide pressure. Review the
-Email delivery health chart on `/admin/insights`.
+| Lane                             | Implementation                                                                     | Fires                                                                                                                                                                                                                       |
+| -------------------------------- | ---------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `auth_denial_alert`              | `checkAuthDenialBurstAndNotify` (`app/auth-denial-alerts.ts`)                      | `auth.denial.burst` when MCP denials in 60 min cross a threshold (default 50).                                                                                                                                              |
+| `email_delivery_alert`           | `checkEmailDeliveryBurstAndNotify` (`app/email-delivery-alerts.ts`)                | `email.delivery.burst` when platform-wide `complained` or `bounced` outcomes in 60 min cross 20 (`failed` / `rejected` excluded); 6h cooldown in `BUNDLE_ARTIFACTS_KV`. Complements the per-user pause below.               |
+| `email_verification_stall_alert` | `checkEmailVerificationStallsAndNotify` (`app/email-verification-stall-alerts.ts`) | `user.email_verification.stalled` when an unverified person's latest verify send is still `accepted` after 60 min with no lifecycle event; pages 50 rows with a KV watermark. Bounces use `user.email_verification.failed`. |
 
-A third hourly lane (`email_verification_stall_alert`, implemented by
-`checkEmailVerificationStallsAndNotify` in
-`packages/worker/src/app/email-verification-stall-alerts.ts`) fans
-`user.email_verification.stalled` when an unverified person account's latest
-signup/verify send is still `accepted` after 60 minutes with no Cloudflare
-lifecycle event. The scan pages 50 rows at a time and advances a
-`BUNDLE_ARTIFACTS_KV` watermark so later sends are not starved. Terminal bounces
-still use `user.email_verification.failed`; this lane covers silent drops that
-never produce a bounce.
-
-**Deliberately not recorded:** rejections that happen before a grant resolves —
-a missing, empty, or unparseable bearer token. Those are reachable by any
-anonymous request, so auditing them would let a stranger drive unbounded D1
-writes, and "someone sent a bad token" is not attributable to a principal. The
-consequence is that **brute-forcing or replaying tokens against `/mcp` does not
-appear in the audit log**; flood control for anonymous traffic belongs at the
-edge (Cloudflare rate limiting / WAF), not in application writes.
+**Deliberately not recorded:** rejections before a grant resolves (missing,
+empty or unparseable bearer). Any anonymous request reaches them, so auditing
+would allow unbounded D1 writes for an unattributable event. Consequence:
+**token brute force or replay against `/mcp` is absent from the audit log**;
+anonymous flood control belongs at the edge (Cloudflare rate limiting / WAF).
 
 ## Retired connector routes
 
-Former user-scoped connector ingress (`/@{username}/connectors/...` and
-`/connectors/...`) is removed. Those paths return `404` for every method,
-including WebSocket upgrades. Home automation and other outbound tools use
-normal user-added MCP servers (`kody.mcp["name"]`) instead.
+`/@{username}/connectors/...` and `/connectors/...` return `404` for every
+method, including WebSocket upgrades. Outbound tools use user-added MCP servers
+(`kody.mcp["name"]`).
 
 ## Maintenance route guard
 
-Any `/__maintenance/*` path that does not match a known handler returns `404`
-with a JSON body. This prevents unhandled maintenance paths from falling through
-to the SPA shell and silently returning `200 OK`. Known maintenance handlers are
-guarded by a bearer secret comparison.
+Unknown `/__maintenance/*` paths return JSON `404` instead of falling through to
+the SPA shell with `200`. Known handlers compare a bearer secret.
 
 ## Secrets and user code execution (in-scope model)
 
-- Saved secrets are encrypted at rest with AES-GCM under `SECRET_STORE_KEY` and
-  scoped by `userId` (`packages/worker/src/mcp/secrets/`). Ciphertexts are
-  `v2.<iv>.<ct>` and bound via AES-GCM additional authenticated data to their
-  purpose and owning identity (`user:<userId>` for user secrets, `app:<slug>`
-  for platform OAuth client secrets), so a ciphertext copied into another user's
-  row fails to decrypt. Integration-owned OAuth tokens and user-lane client
-  secrets live only as ciphertext on `user_integrations` / `user_oauth_apps`;
-  they are not stored in `secret_entries`. Row swaps already require write
-  access to the database, so AAD binding is defense-in-depth, not a standing
-  hole.
-- `SECRET_STORE_KEY` is escrowed for disaster recovery as a passphrase-sealed
-  blob in the DR backup bucket (solo operator; see
-  [Disaster recovery](./disaster-recovery.md) and
-  [Secret rotation](./secret-rotation.md)). The plaintext key must not appear in
-  backup SQL, manifests, or repository files.
-- Outbound secret use goes through the fetch gateway
-  (`packages/worker/src/mcp/fetch-gateway.ts`), which is deny-by-default: a
-  credential placeholder is filled only for a host the credential allows (a
-  secret's hosts the user approved in the account UI, an integration's
-  `requiredHosts` and `apiBaseUrl` host, a vault item's websites) and only over
-  HTTPS. It may sit in a header, the URL path or query, a text body (JSON values
-  are JSON-escaped, form values form-encoded), or a literal `{{…}}` in a
-  `multipart/*` part. Streamed bodies are filled chunk by chunk. A
-  percent-encoded or base64-encoded placeholder form the gateway will not fill
-  is refused. Percent-encoded placeholders in the URL path or query, and in
-  form-urlencoded components the gateway already fills, stay supported. A
-  placeholder on plain HTTP, in the URL host or user info, or bound for a host
-  the credential does not allow is refused before anything resolves
-  (`packages/worker/src/mcp/secrets/secret-placement.ts` and the credential
-  door), so none is sent unfilled. The values are redacted from echoes in the
-  response (also URL-, form-, and JSON-encoded) and from fetch errors.
-  `x-kody-secret-resolution: headers-only` fills headers only, for a body that
-  quotes the syntax; `off` skips resolution entirely. The control header is
-  stripped before the request leaves, on both the gateway and local native fetch
-  paths. Policy writes (allowed hosts/capabilities/ packages) are only reachable
-  through the authenticated account UI.
-- User code runs in a Cloudflare Worker Loader isolate without the parent `env`;
-  capabilities are RPC'd back to handlers that enforce the caller's `userId`.
-- The DR control-plane Admin UI is protected by Cloudflare Access plus in-worker
-  `Cf-Access-Jwt-Assertion` verification; production restore is a graduated
-  prepare → typed confirmation → Workflow path, never a single click.
+- **At rest:** AES-GCM under `SECRET_STORE_KEY`, `userId`-scoped
+  (`mcp/secrets/`). Ciphertexts `v2.<iv>.<ct>` bind purpose and owner via AAD
+  (`user:<userId>`, `app:<slug>` for platform OAuth client secrets), so a copied
+  row fails to decrypt (defense-in-depth: swaps already need DB write).
+  Integration OAuth tokens and user-lane client secrets live only as ciphertext
+  on `user_integrations` / `user_oauth_apps`, not `secret_entries`. Guest claim
+  codes use the same seal (purpose `guest-claim-code`, context
+  `guest:<personId>:claim-code`); `guest_accounts.claim_code` holds only a
+  SHA-256 lookup hash.
+- **Escrow:** `SECRET_STORE_KEY` is a passphrase-sealed blob in the DR bucket
+  ([disaster recovery](./disaster-recovery.md),
+  [secret rotation](./secret-rotation.md)); plaintext never appears in backup
+  SQL, manifests or repo files.
+- **Fetch gateway** (`mcp/fetch-gateway.ts`) is deny-by-default: placeholders
+  fill only over HTTPS for hosts the credential allows (approved secret hosts,
+  integration `requiredHosts` and `apiBaseUrl`, vault item websites).
+  - Allowed spots: headers, URL path or query, text bodies (JSON-escaped,
+    form-encoded), literal `{{…}}` in `multipart/*` parts; streamed bodies fill
+    chunk by chunk. Percent-encoded placeholders in path, query and filled form
+    components work; other percent- or base64-encoded forms are refused.
+  - Plain HTTP, URL host or user info, or disallowed hosts are refused before
+    resolution (`mcp/secrets/secret-placement.ts`, credential door), so nothing
+    is sent unfilled.
+  - Values are redacted from response echoes (also URL-, form-, JSON-encoded)
+    and fetch errors.
+  - `x-kody-secret-resolution: headers-only` fills only headers; `off` skips
+    resolution. The header is stripped on gateway and local native paths.
+  - Policy writes (hosts, capabilities, packages) are only in the authenticated
+    account UI.
+  - The hostname check runs before every fetch the gateway issues, including
+    redirects it follows
+    ([tests](../../packages/worker/src/mcp/fetch-gateway-redirect.node.test.ts)),
+    not on DNS results or runtime-followed redirects.
+- **User code** runs in Worker Loader isolates without parent `env`;
+  capabilities RPC back to handlers enforcing the caller's `userId`.
+- **DR Admin UI:** Cloudflare Access plus in-worker `Cf-Access-Jwt-Assertion`
+  verification; production restore is prepare → typed confirmation → Workflow,
+  never one click.
 
 ## Inbound email spam controls
 
-Inbound mail is classified at receive time (`accepted` or `quarantined`) before
-package subscription dispatch. Trusted Cloudflare Authentication-Results are
-decided first (authserv-id `*.cloudflare.net` on Email Worker `message.headers`
-only; sender-forged AR/ARC and third-party ARC seals are ignored). DMARC fail,
-or both SPF and DKIM fail/softfail with no DMARC policy → suspect and
-quarantined with reason `Failed sender authentication.`; missing or untrusted
-header fails open. Per-user sender rules then apply against the RFC5322 From
-(exact address or domain with subdomain matching; address rules beat domain
-rules; SMTP `block` still matches the envelope): `block` rejects at SMTP before
-quota is charged, `quarantine` stores as flagged, `allow` overrides
-auto-quarantine for failed sender authentication. When no rule matches, suspect
-mail is quarantined and other mail is accepted. The same path covers operator
-system inboxes. Accepted user mail dispatches `email.message.received`;
-quarantined user mail dispatches `email.message.quarantined` instead.
-`emailReply` refuses a quarantined inbound message (`quarantined_inbound_reply`)
-before any send or daily send quota is used, so a reply cannot backscatter to a
-spoofed sender. Release it with `emailMessageClassify` (classification
-`accepted`) or Not spam on `/@<slug>/-/email`, then reply. Reply-all
-(`reply_all: true`) takes recipients only from the stored message, never Bcc,
-and only on a thread where an authenticated message from one of the owner's
-verified destinations had the inbox in To or Cc; otherwise it refuses with
-`reply_all_not_allowed`, so a stranger cannot Cc a Kody address to make it mail
-third parties. It is capped per thread (`replyAllThreadSendLimit` in
-`email/reply-all.ts`). Quarantined operator system-inbox mail is stored but
-suppresses `email.system-message.received`. Before user-inbox dispatch,
-`classifyInboundEmailSender` decides the sender. A verified, authenticated
-account email of a current org member is `member` (only packages they hold
-`package:execute` on are considered). Any other From that authenticates by DMARC
-pass or aligned SPF is `inbox-owner`. Packages run only when a per-sender
-enablement matches; the run acts as that enablement's enabler, with credentials
-checked and audited under them. DKIM-only, a missing Authentication-Results
-header, failed auth, a missing From, or a spoofed member address runs nothing
-and logs `inbound-email-sender-unverified`. Successful reserved-sender sends fan
-`email.system-message.sent` (admin-only) with the sent correspondence.
-Reclassification never retroactively fires subscription events. Users manage
-rules via `email_sender_rule_*` (200-rule cap), reclassify via
-`emailMessageClassify` or `/@<slug>/-/email`, and delete stored messages via
-`emailMessageDelete` or the delete action on `/@<slug>/-/email`; operators use
-`admin_system_email_sender_rule_*` for system inboxes. Upstream, Cloudflare
-Email Routing already rejects mail failing both SPF and DKIM and honors sender
-DMARC policy.
+Mail is classified `accepted` or `quarantined` before subscription dispatch.
+
+1. **Sender authentication:** only Cloudflare Authentication-Results count
+   (authserv-id `*.cloudflare.net` on Email Worker `message.headers`; forged
+   AR/ARC and third-party ARC seals ignored). DMARC fail, or SPF and DKIM both
+   fail/softfail without DMARC, is suspect: quarantined with
+   `Failed sender authentication.`. Missing or untrusted headers fail open.
+   Upstream, Email Routing already rejects mail failing both SPF and DKIM and
+   honors DMARC.
+2. **Per-user sender rules** on RFC5322 From (exact address, or domain with
+   subdomains; address beats domain; SMTP `block` also matches envelope):
+   `block` rejects at SMTP before quota, `quarantine` stores flagged, `allow`
+   overrides auth quarantine. No match: suspect quarantined, rest accepted. Same
+   path for operator system inboxes. Rules: `email_sender_rule_*` (200 cap);
+   operators `admin_system_email_sender_rule_*`.
+3. **Dispatch:** accepted user mail fans `email.message.received`, quarantined
+   `email.message.quarantined`; quarantined system-inbox mail is stored but
+   suppresses `email.system-message.received`. Reclassification never fires
+   events retroactively. Reserved-sender sends fan admin-only
+   `email.system-message.sent`.
+4. **Sender classification** (`classifyInboundEmailSender`): a verified,
+   authenticated account email of a current org member is `member` (only
+   packages they hold `package:execute` on); other DMARC-pass or aligned-SPF
+   From is `inbox-owner`. Packages run only on a matching per-sender enablement,
+   as its enabler (credentials checked and audited under them). DKIM-only,
+   missing AR, failed auth, missing From or spoofed member runs nothing and logs
+   `inbound-email-sender-unverified`.
+5. **Replies:** `emailReply` refuses quarantined mail
+   (`quarantined_inbound_reply`) before any send or quota, so no backscatter;
+   release via `emailMessageClassify` (`accepted`) or Not spam on
+   `/@<slug>/-/email`. Reply-all (`reply_all: true`) uses only stored recipients
+   (never Bcc), only on threads where an authenticated message from an owner's
+   verified destination had the inbox in To or Cc, else `reply_all_not_allowed`;
+   capped by `replyAllThreadSendLimit` (`email/reply-all.ts`).
+6. Users reclassify with `emailMessageClassify` or `/@<slug>/-/email` and delete
+   with `emailMessageDelete` or the delete action there.
 
 ## Abuse controls (suspension, email pause, compute quotas)
 
-One bad actor can poison shared platform identity — every user sends mail from
-one platform domain through one Cloudflare Email Sending account, and every
-sandbox fetch leaves through the same Worker egress. Three controls bound that
-blast radius:
+All users share one sending domain, one Email Sending account and one Worker
+egress, so one bad actor can poison shared identity.
 
-- **Platform suspension (`users.suspended_at`).** An admin-set kill switch,
-  distinct from a community ban (which only blocks community-surface actions).
-  Enforced fail-closed at every chokepoint: browser session resolution
-  (`readAuthenticatedAppUser` / `loadSessionInfo` treat a suspended session as
-  signed out), MCP bearer auth (`handleMcpRequest` returns a 403
-  `account_suspended` response, mirroring the email-verification gate),
-  package-app owner resolution, webhook ingress (403 `account_suspended`,
-  recorded as a rejected delivery), background work, and both email directions
-  (inbound storage rejects with a bounded `account-suspension` rejection event;
-  outbound send throws). Background lanes — jobs, package invocations and
-  subscriptions, workflows, and realtime hooks — share one choke point:
-  `resolveBackgroundMcpUser` throws `AccountSuspendedError`, which package
-  invocations surface as 403 `account_suspended` and workflow steps raise as a
-  non-retryable failure. That resolver caches identities per isolate for 60
-  seconds, so a new suspension can take up to that long to stop background work
-  already warm in an isolate. Set and cleared through the audited `suspend_user`
-  / `unsuspend_user` actions on `POST /admin/users.json`. Hard delete is a
-  separate audited action (`adminUserAccountDelete` plus the admin users
-  **Delete account** modal). It requires a one-page approval or a typed-handle
-  confirmation and frees the handle immediately.
-- **Automatic outbound-email pause (`orgs.email_outbound_paused_at`).** The
-  delivery queue evaluates provider delivery events
-  (`packages/worker/src/email/outbound-abuse.ts`): one spam complaint, or five
-  or more bounced sends within a UTC day, pauses that account's outbound email
-  and fans `user.email_outbound.paused` to admin-owned packages. The pause write
-  is idempotent (only transitions NULL), the send path rejects while paused, and
-  the audited `resume_email_outbound` admin action clears it after review. The
-  `/admin/insights` "Email delivery health" chart shows platform-wide outcome
-  trends so reputation trouble is visible before providers act on it. The hourly
-  `email_delivery_alert` cron fans `email.delivery.burst` on a platform-wide
-  spike (see above) without replacing this per-user pause.
-- **Compute quotas.** `execute_unique_workers_per_day` (new sandbox workers, the
-  billed unit) and `outbound_fetches_per_day` entitlements bound sandbox compute
-  and egress per org per UTC day, with public-ladder weekly hard caps on the
-  same meters (Monday–Sunday; whichever window hits first blocks). Warm repeats
-  are bounded separately by a per-org execute runaway brake (300 calls per
-  minute per paid seat, raised by admin overrides). See
-  [`architecture/entitlements.md`](./architecture/entitlements.md).
+- **Platform suspension (`users.suspended_at`)**, distinct from a community ban.
+  Fail-closed everywhere: browser sessions (`readAuthenticatedAppUser` /
+  `loadSessionInfo` treat it as signed out), MCP bearer (`handleMcpRequest` 403
+  `account_suspended`), package-app owner resolution, webhooks (403
+  `account_suspended`, rejected delivery), inbound mail (bounded
+  `account-suspension` rejection event) and outbound send (throws). Background
+  lanes (jobs, invocations, subscriptions, workflows, realtime hooks) share
+  `resolveBackgroundMcpUser`, which throws `AccountSuspendedError` (403
+  `account_suspended` for invocations, non-retryable for workflow steps); its
+  60-second per-isolate cache can delay a new suspension that long. Toggle via
+  audited `suspend_user` / `unsuspend_user` on `POST /admin/users.json`. Hard
+  delete is separate (`adminUserAccountDelete`, admin **Delete account** modal),
+  needs a one-page approval or typed-handle confirmation, and frees the handle
+  immediately.
+- **Outbound-email pause (`orgs.email_outbound_paused_at`).**
+  `email/outbound-abuse.ts` pauses on one spam complaint or ≥5 bounces in a UTC
+  day and fans `user.email_outbound.paused`. The write only transitions NULL,
+  sends reject while paused, and audited `resume_email_outbound` clears it. The
+  "Email delivery health" chart and `email_delivery_alert` cover platform-wide
+  trends.
+- **Compute quotas:** `execute_unique_workers_per_day` and
+  `outbound_fetches_per_day` per org per UTC day, with public-ladder weekly caps
+  (Monday–Sunday; first window hit blocks), plus an execute runaway brake (300
+  calls/min per paid seat, raised by overrides):
+  [entitlements](./architecture/entitlements.md).
 
 ## Accepted residual risks and out-of-scope items
 
-These were reviewed and intentionally left as-is for this project. Document any
-change to these decisions here so future agents do not relitigate them.
+Reviewed and intentionally kept. Record any change here so agents do not
+relitigate them.
 
-- **Stateless sessions revoke after a password change and expire at the absolute
-  lifetime.** `kody_session` is a signed cookie with no server store, so there
-  is no separate "log out everywhere" button. Password reset confirmation and
-  signed-in password change (`changePassword`) both revoke every MCP OAuth grant
-  for the user, stamp `users.password_changed_at`, then revoke again.
-  Password-reset confirmation also disables TOTP, deletes passkeys, and deletes
-  `oauth_connections`. Browser and package-app sessions carry `issuedAt`;
-  `resolveRequestAuth` rejects cookies issued at or before that timestamp
-  (missing `issuedAt` fails closed once a password change exists) and also
-  rejects cookies whose `issuedAt` plus the cookie TTL (7 days, or 30 with
-  remember-me) is in the past, clearing the cookie the same way as a
-  password-change revocation. A cookie that omits `issuedAt` is treated as
-  already expired. Package-app sessions expire server-side via `expiresAt` (12
-  hour fallback from `issuedAt` when the field is missing). `/mcp` applies the
-  password-change timestamp to the access token `createdAt` (Unix seconds) so
-  already-issued bearers fail closed as `invalid_token`; MCP bearer lifetime
-  stays the OAuth provider TTLs. A signed-in password change re-issues the
-  current browser cookie so that tab stays signed in; every other session still
-  dies. Reclaiming an unverified account on a provider-verified social match
-  uses the same `password_changed_at` lockout. Every password change also
-  deletes the user's `pending_email_changes`. Code that acts on the cookie's
-  identity (OAuth authorize, provider linking, email-change re-mint, social
-  start) reads it through `readLiveAuthSession`, never the signature-only
-  `readParsedAuthSession`, so a rejected cookie counts as signed out.
-- **OAuth authorize client reset is grant-scoped.** A signed-in user can reset a
-  mismatched DCR client for **their** grants only. `deleteClient` runs only when
-  `user_mcp_oauth_clients` shows they own that registration. Shared host clients
-  (Cursor, Claude, Gemini) stay registered for other users.
-- **Account secret reveal is owner-scoped, not password-reauthenticated.** See
-  the "Account secret reveal" section of
-  [`architecture/authentication.md`](./architecture/authentication.md).
-- **Signup does not confirm whether an email is registered, except through the
-  session cookie.** `POST /auth` with `mode: signup` for an address that already
-  has an account returns the same `200` body as a fresh signup
-  (`emailVerificationRequired: true`), creates nothing, sends nothing, and
-  audits `signup` / `email_exists`. Only the fresh signup carries a
-  `Set-Cookie: kody_session` header, so a scripted caller that inspects headers
-  can still distinguish the two; the shared per-IP auth rate limit bounds that
-  probing to 10 attempts a minute. Closing the header side channel means not
-  issuing a session at signup at all (session on verification instead), which is
-  a larger onboarding change than the copy-level fix. Usernames are public
-  identifiers, so a duplicate username still returns `409`.
-- **Turnstile tokens must come from the request's own hostname.**
-  `verifyPublicFormProtection` rejects a siteverify success whose `hostname`
-  differs from the request URL's hostname (logged as
-  `turnstile-hostname-mismatch`), so a token minted on a preview deployment or a
-  third-party page embedding the same sitekey is not accepted on production.
-- **Sandbox `fetch` has no general SSRF denylist.** Secret-bearing requests are
-  constrained by per-secret host allowlists; non-secret requests rely on the
-  Cloudflare Workers platform egress model.
-- **PBKDF2-SHA256 (100k iterations)** is used for password hashing rather than a
-  memory-hard KDF. Workers' WebCrypto has no argon2/scrypt, and Cloudflare's
-  production runtime rejects PBKDF2 above 100,000 iterations (deriveBits throws
-  `NotSupportedError`; local workerd does not enforce the cap), so 100k is the
-  strongest setting the platform allows — below OWASP's 600k PBKDF2-SHA256
-  guidance. Iteration counts above the runtime cap are rejected during
-  verification (they could never derive in production), and lower-iteration
-  hashes are transparently re-hashed after a successful login
-  (`packages/worker/src/password-upgrade.ts`), so the setting can be raised
-  without a migration if the platform cap ever lifts.
-- **No CSRF tokens.** State-changing requests are protected by `SameSite=Lax`
-  cookies plus JSON `Content-Type` on mutating endpoints. This is a deliberate
-  decision, restated as invariant 10 above: it holds only while both halves
-  hold, so revisit if any mutating endpoint starts accepting cross-site form
-  posts or `SameSite=None`.
-- **Production `workers.dev` health probes stay reachable.** Origin `/health`,
-  platform `/__platform/health`, and runtime `/__runtime/health` answer on the
-  workers.dev trigger so deploy and status probes can hit the script directly.
-  The rest of those hostnames return `404`.
-- **Role, membership, and billing actions need a live person.** Every member,
-  role, invite, or member/billing grant change declares `requiresLivePerson`, so
-  a job, webhook, subscription, or inbound email run (and package code it
-  starts) is denied even when its enabler is an Owner
-  ([#2393](https://github.com/kody-hq/kody/issues/2393)). See
-  [Capabilities that need a live person](./architecture/authorization.md#capabilities-that-need-a-live-person).
-- **A triggered run never exceeds the credential that turned it on.** An
-  enablement stores the enabling credential's token scopes and profile
-  (`enabler_scopes_json`, `enabler_profile_id`), and scheduled, webhook,
-  inbound-email, and subscription runs derive their request with them
-  (`automation()` in `request-context.ts`). A package app visit ticket carries
-  the visitor credential's scopes and profile the same way. Enablements turned
-  on before this was recorded store none and do not narrow.
-- **Site-admin tools run from automation only for a site admin, and are
-  audited.** Background package runs resolve the owner's roles with a short
-  cache (`packages/worker/src/identity/background-mcp-user.ts`), so a triggered
-  run that calls a site-admin capability also re-reads the role for the person
-  it acts for from D1, and every such call writes an `admin` audit row naming
-  the trigger type and id. See
-  [Site-admin capabilities from triggered runs](./architecture/authorization.md#site-admin-capabilities-from-triggered-runs).
-- **Package inbound webhook replay protection is opt-in.** HMAC over the raw
-  body without a `replay` declaration does not bind a timestamp or delivery id,
-  so a captured signed payload can be replayed until the URL secret is rotated.
-  Authors opt in per webhook with `replay.timestampHeader` and/or
+- **Stateless sessions revoke on password change and expire at absolute
+  lifetime.** `kody_session` is a signed cookie with no store, so no "log out
+  everywhere".
+  - Reset confirmation and `changePassword` revoke every MCP grant, stamp
+    `users.password_changed_at`, revoke again, and delete
+    `pending_email_changes`; reset also clears TOTP, passkeys and
+    `oauth_connections`. Social reclaim uses the same lockout.
+  - `resolveRequestAuth` rejects cookies with `issuedAt` at or before the stamp
+    (missing `issuedAt` fails closed once a change exists, and counts as
+    expired) or past `issuedAt` + TTL (7 days, 30 with remember-me), clearing
+    the cookie. Package-app sessions expire via `expiresAt` (12h fallback).
+  - `/mcp` compares the stamp with access token `createdAt` (Unix seconds), so
+    old bearers fail as `invalid_token`; bearer lifetimes stay provider TTLs.
+  - `changePassword` re-issues the current tab's cookie; all other sessions die.
+  - Identity-acting code (OAuth authorize, provider linking, email-change
+    re-mint, social start) uses `readLiveAuthSession`, never signature-only
+    `readParsedAuthSession`.
+- **OAuth client reset is grant-scoped.** Users reset a mismatched DCR client
+  for their grants only; `deleteClient` runs only when `user_mcp_oauth_clients`
+  shows they own it. Shared host clients (Cursor, Claude, Gemini) stay.
+- **Account secret reveal is owner-scoped, not password-reauthenticated**
+  ([authentication](./architecture/authentication.md), "Account secret reveal").
+- **Signup reveals registration only via the cookie.** `POST /auth`
+  `mode: signup` for an existing email returns the same `200`
+  (`emailVerificationRequired: true`), creates and sends nothing, audits
+  `signup` / `email_exists`; only fresh signups set `kody_session`, bounded by
+  the 10/min auth limit. Closing it means issuing sessions at verification, a
+  larger onboarding change. Duplicate usernames (public) still `409`.
+- **Turnstile tokens must match the request hostname:**
+  `verifyPublicFormProtection` rejects mismatches
+  (`turnstile-hostname-mismatch`), so preview or embedding-page tokens fail on
+  production.
+- **Sandbox `fetch` refuses non-public hosts by literal, not DNS.** Every
+  gateway hop (first request, login retry, followed redirect) refuses loopback
+  names and private, link-local and reserved literals (`isPublicFetchHostname`,
+  `mcp/events/ssrf.ts`); token endpoints are checked on save and per request
+  (`isPublicCredentialEndpoint`, loopback allowed for mocks). Private resolution
+  and runtime-followed redirects (`redirect: 'follow'` without a deferred body)
+  rely on `global_fetch_strictly_public`; secret requests are also
+  host-allowlisted.
+- **PBKDF2-SHA256 at 100k iterations**, not memory-hard: WebCrypto lacks
+  argon2/scrypt and production rejects >100,000 (`NotSupportedError`; local
+  workerd does not), below OWASP's 600k. Higher counts are rejected on verify;
+  lower ones rehash after login (`password-upgrade.ts`), so raising needs no
+  migration.
+- **No CSRF tokens** (invariant 10): holds only while `SameSite=Lax` and JSON
+  mutations both hold.
+- **Production `workers.dev` health probes stay reachable** (`/health`,
+  `/__platform/health`, `/__runtime/health`); everything else there is `404`.
+- **Role, membership and billing actions need a live person:** they declare
+  `requiresLivePerson`, so job, webhook, subscription and inbound-email runs
+  (and their package code) are denied even for an Owner enabler
+  ([#2393](https://github.com/kody-hq/kody/issues/2393),
+  [live person](./architecture/authorization.md#capabilities-that-need-a-live-person)).
+- **Triggered runs never exceed the enabling credential.** Enablements store
+  `enabler_scopes_json` and `enabler_profile_id` (independently); `automation()`
+  (`request-context.ts`) derives runs from them, and visit tickets carry the
+  visitor's scopes and profile. Only enablements with neither stay unnarrowed;
+  scopes without profile still narrow.
+- **Site-admin tools from automation run only for a live site admin, audited.**
+  Triggered runs re-read the acting person's role from D1 despite the
+  `identity/background-mcp-user.ts` cache and write an `admin` audit row naming
+  trigger type and id; package apps check the publisher's live role (ADR 0104)
+  ([details](./architecture/authorization.md#site-admin-capabilities-from-triggered-runs)).
+- **Webhook replay protection is opt-in.** HMAC without `replay` binds no
+  timestamp or delivery id, so captured payloads replay until the secret
+  rotates; opt in with `replay.timestampHeader` and/or
   `replay.deliveryIdHeader`.

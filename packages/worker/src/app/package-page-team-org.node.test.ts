@@ -1,3 +1,4 @@
+import type * as AccountPackagesDataModule from '#app/account-packages-data.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
 import { retirePackageSlug } from '#worker/community/package-url.ts'
@@ -15,8 +16,7 @@ vi.mock('#app/authenticated-user.ts', () => ({
 }))
 
 vi.mock('#app/account-packages-data.ts', async (importOriginal) => {
-	const actual =
-		await importOriginal<typeof import('#app/account-packages-data.ts')>()
+	const actual = await importOriginal<typeof AccountPackagesDataModule>()
 	return {
 		...actual,
 		loadAccountPackageDetail: (
@@ -149,15 +149,15 @@ test('team package pages open for viewers who can read the package in the team o
 	})
 	expect(mocks.packageDetailInputs).not.toHaveLength(0)
 	const manageable = mocks.packageDetailInputs.filter((input) =>
-		Object.hasOwn(input, 'creditAttributionUsername'),
+		Object.hasOwn(input, 'ownerUsername'),
 	)
 	const readOnly = mocks.packageDetailInputs.filter(
-		(input) => !Object.hasOwn(input, 'creditAttributionUsername'),
+		(input) => !Object.hasOwn(input, 'ownerUsername'),
 	)
 	expect(manageable.length).toBeGreaterThan(0)
 	expect(readOnly.length).toBeGreaterThan(0)
 	for (const input of manageable) {
-		expect(input).toMatchObject({ creditAttributionUsername: 'acme' })
+		expect(input).toMatchObject({ ownerUsername: 'acme' })
 	}
 })
 
@@ -203,7 +203,9 @@ test('a package page reads the org access epoch once per load', async () => {
 	const prepare = vi.spyOn(env.APP_DB, 'prepare')
 	const epochReads = () =>
 		prepare.mock.calls.filter(([sql]) =>
-			/SELECT access_epoch\b[^;]*FROM orgs WHERE id = \?/.test(String(sql)),
+			/SELECT id, access_epoch\b[^;]*FROM orgs\s+WHERE id IN \(/.test(
+				String(sql),
+			),
 		).length
 
 	await expect(loadAs(env, memberId, 'shared')).resolves.toMatchObject({

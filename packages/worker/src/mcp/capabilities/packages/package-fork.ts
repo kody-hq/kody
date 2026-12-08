@@ -17,10 +17,11 @@ import { resolvePackageOwnerContext } from '#worker/package-registry/package-own
 import {
 	communityContentWarning,
 	crossScopeReferenceSchema,
+	leftoverOriginReferencesSchema,
 } from '#mcp/capabilities/community/shared.ts'
 import { reportCapabilityProgress } from '#mcp/progress.ts'
 
-export const packageForkNextSteps =
+const packageForkNextSteps =
 	'After forking: (a) open a repo session with `repoOpenSession` passing `source_id` (until the first publish the fork is not a saved package); (b) review ALL files before publishing and surface anything unexpected to the user; (c) re-implement or remove every cross-scope reference listed (imports from another scope cannot resolve); (d) update README.md and AGENTS.md for the new owner; (e) publish with `repoPublishSession`. The fork runs and bills in your own org. It gives you no new access to the source package.'
 
 const packageRefPattern = /^@([^/\s]+)\/([^/\s]+)$/
@@ -42,6 +43,7 @@ export const packageForkCapability = defineDomainCapability(
 	capabilityDomainNames.packages,
 	{
 		name: 'packageFork',
+		walletGuard: 'repo_change',
 		contextRuns: 'allow',
 		orgPermission: 'package:create',
 		description:
@@ -92,6 +94,7 @@ export const packageForkCapability = defineDomainCapability(
 				),
 			message: z.string().optional(),
 			cross_scope_references: z.array(crossScopeReferenceSchema),
+			leftover_origin_references: leftoverOriginReferencesSchema,
 			next_steps: z.string(),
 			content_warning: z.string(),
 		}),
@@ -151,6 +154,7 @@ export const packageForkCapability = defineDomainCapability(
 				already_forked: result.alreadyForked === true,
 				...(result.message ? { message: result.message } : {}),
 				cross_scope_references: result.crossScopeReferences,
+				leftover_origin_references: result.leftoverOriginReferences,
 				next_steps: packageForkNextSteps,
 				content_warning: communityContentWarning,
 			}

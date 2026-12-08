@@ -1,7 +1,7 @@
 export function parseCsvPreview(
 	content: string,
 	delimiter: 'comma' | 'tab' | 'semicolon' = 'comma',
-): string[][] | null {
+): Array<Array<string>> | null {
 	return parseDelimitedPreview(
 		content,
 		{ comma: ',', tab: '\t', semicolon: ';' }[delimiter],
@@ -11,13 +11,13 @@ export function parseCsvPreview(
 export function parseDelimitedPreview(
 	content: string,
 	separatorChar: string,
-): string[][] | null {
+): Array<Array<string>> | null {
 	const characters = [...separatorChar]
 	if (characters.length !== 1 || /["\r\n]/.test(separatorChar)) return null
 	const escapedSeparator =
 		'\\u{' + separatorChar.codePointAt(0)!.toString(16) + '}'
-	const rows: string[][] = []
-	let row: string[] = []
+	const rows: Array<Array<string>> = []
+	let row: Array<string> = []
 	// A quoted field can contain commas, line breaks, and doubled quotes.
 	const source = content.replace(/^\uFEFF/, '')
 	const field = new RegExp(
@@ -42,7 +42,7 @@ export function parseDelimitedPreview(
 	return rows
 }
 
-export function detectWorkbookSeparator(values: readonly string[]) {
+export function detectWorkbookSeparator(values: ReadonlyArray<string>) {
 	const candidates = [',', ';', '\t', '|'].map((separator) => ({
 		separator,
 		matches: countSeparatedValues(values, separator),
@@ -53,7 +53,10 @@ export function detectWorkbookSeparator(values: readonly string[]) {
 	return winners.length === 1 ? winners[0]?.separator : undefined
 }
 
-function countSeparatedValues(values: readonly string[], separator: string) {
+function countSeparatedValues(
+	values: ReadonlyArray<string>,
+	separator: string,
+) {
 	let matches = 0
 	for (const value of values) {
 		if (!value.includes(separator)) continue

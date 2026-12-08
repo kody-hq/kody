@@ -1,4 +1,9 @@
 import { withAccountWriteLease } from '#worker/account/deletion-state.ts'
+import { reviewTransferReleases } from '#worker/package-transfer/release-plan.ts'
+import { prepareTransferReleaseCutover } from '#worker/package-transfer/release-cutover.ts'
+import { createIsolatedArtifactRebuildRunner } from '#worker/repo/isolated-artifact-rebuild.ts'
+import type { PackageTransferDetails } from '#worker/package-transfer/review.ts'
+import type { PackageTransferTimings } from '#worker/package-transfer/timings.ts'
 import {
 	createPackageJobCallerContext,
 	serializeCallerContext,
@@ -25,14 +30,44 @@ import {
 	copyOwnerStorage,
 	isOwnerStorageEmpty,
 } from './storage-copy.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export function defaultOrgTransferEffects(input: {
 	env: Env
 	baseUrl: string
 	actor: { userId: string; username: string | null }
+	planningSignal?: AbortSignal
+	stageCheckpoint?: Parameters<typeof reviewTransferReleases>[0]['checkpoint']
+	dryRunJobId?: string
+	timings?: PackageTransferTimings
 }): OrgTransferEffects {
 	const { env, baseUrl } = input
 	return {
+		prepareReleaseCutover: (cutover) =>
+			prepareTransferReleaseCutover({ env, ...cutover }),
+		...(createIsolatedArtifactRebuildRunner(env)
+			? {
+					reviewReleases: ({ details, ...review }) =>
+						reviewTransferReleases({
+							...review,
+							env,
+							baseUrl,
+							signal: input.planningSignal,
+							checkpoint: input.stageCheckpoint,
+							dryRunJobId: input.dryRunJobId,
+							timings: input.timings,
+							maxPackages: details.transfer === 'packages' ? 16 : undefined,
+							subscriptionRepoints: (details as Partial<PackageTransferDetails>)
+								.subscription_repoints,
+							mappingsMoved:
+								(details as Partial<PackageTransferDetails>).credential_transfer
+									?.mappings_moved ?? [],
+						}),
+				}
+			: {}),
 		withWriteLease: (ownerId, write) =>
 			withAccountWriteLease({
 				db: env.APP_DB,
@@ -51,30 +86,62 @@ export function defaultOrgTransferEffects(input: {
 			await writeOrgTransferBackup({ bucket, key, backup })
 		},
 		async copyLogo(copy) {
-			const object = await env.COMMUNITY_ASSETS.get(copy.fromKey)
+			const object = await withDeadline(
+				{ label: 'community_assets.get', timeoutMs: outboundTimeoutMs.r2 },
+				() => env.COMMUNITY_ASSETS.get(copy.fromKey),
+			)
 			if (!object) throw new Error(`Logo ${copy.fromKey} was not found.`)
-			await env.COMMUNITY_ASSETS.put(copy.toKey, await object.arrayBuffer(), {
-				httpMetadata: object.httpMetadata,
-			})
+			await withDeadline(
+				{ label: 'community_assets.put', timeoutMs: outboundTimeoutMs.r2 },
+				async () =>
+					env.COMMUNITY_ASSETS.put(copy.toKey, await object.arrayBuffer(), {
+						httpMetadata: object.httpMetadata,
+					}),
+			)
 		},
-		deleteLogo: (key) => env.COMMUNITY_ASSETS.delete(key),
+		deleteLogo: (key) =>
+			withDeadline(
+				{ label: 'community_assets.delete', timeoutMs: outboundTimeoutMs.r2 },
+				() => env.COMMUNITY_ASSETS.delete(key),
+			),
 		isStorageEmpty: ({ userId, storageId }) =>
 			isOwnerStorageEmpty({ env, userId, storageId }),
 		copyStorage: (copy) => copyOwnerStorage({ env, ...copy }),
 		clearStorage: ({ userId, storageId }) =>
 			clearOwnerStorage({ env, userId, storageId }),
 		exportMcpServer: ({ userId, serverId }) =>
-			mcpClientHubTransferStub({ env, userId }).exportServerForTransfer({
-				serverId,
-			}),
+			withDeadline(
+				{
+					label: 'mcp_client_hub_transfer.export_server_for_transfer',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() =>
+					mcpClientHubTransferStub({ env, userId }).exportServerForTransfer({
+						serverId,
+					}),
+			),
 		importMcpServer: ({ userId, transfer }) =>
-			mcpClientHubTransferStub({ env, userId }).importServerForTransfer(
-				transfer,
+			withDeadline(
+				{
+					label: 'mcp_client_hub_transfer.import_server_for_transfer',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() =>
+					mcpClientHubTransferStub({ env, userId }).importServerForTransfer(
+						transfer,
+					),
 			),
 		discardMcpServerImport: ({ userId, serverId }) =>
-			mcpClientHubTransferStub({ env, userId }).discardTransferredServer({
-				serverId,
-			}),
+			withDeadline(
+				{
+					label: 'mcp_client_hub_transfer.discard_transferred_server',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() =>
+					mcpClientHubTransferStub({ env, userId }).discardTransferredServer({
+						serverId,
+					}),
+			),
 		async planPinnedMemberWipes({ orgId, appSlugs }) {
 			const connections = []
 			for (const appSlug of appSlugs) {
@@ -111,8 +178,12 @@ export function defaultOrgTransferEffects(input: {
 				planOrgAuditOutbox(writer, {
 					orgId: event.orgId,
 					action: event.action,
-					resourceType: 'org',
-					resourceId: event.orgId,
+					resourceType: event.credentialId
+						? 'credential'
+						: event.packageId
+							? 'package'
+							: 'org',
+					resourceId: event.credentialId ?? event.packageId ?? event.orgId,
 					details: event.details,
 				}),
 			)
@@ -125,7 +196,7 @@ export function defaultOrgTransferEffects(input: {
 				},
 			}
 		},
-		afterCommit: ({ plan, cleanupOrphans }) =>
-			runOrgTransferPostCommit({ env, baseUrl, plan, cleanupOrphans }),
+		afterCommit: ({ plan, cleanupOrphans, scoped }) =>
+			runOrgTransferPostCommit({ env, baseUrl, plan, cleanupOrphans, scoped }),
 	}
 }

@@ -1,7 +1,10 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useRouter } from '@tanstack/react-router'
 import { createPageQuery } from './page-query.ts'
-import { loadExecutionContextsPage } from '#start/server/execution-contexts'
+import {
+	loadExecutionContextsPage,
+	loadExecutionContextMachineAccess,
+} from '#start/server/execution-contexts'
 
 export const executionContextsPresentationSearchKeys = ['q', 'status'] as const
 
@@ -17,9 +20,14 @@ export function validateExecutionContextsSearch(
 			search.status === 'not-in-chain'
 				? search.status
 				: undefined,
+		cursor:
+			typeof search.cursor === 'string' && search.cursor
+				? search.cursor
+				: undefined,
 	} as {
 		q?: string
 		status?: 'online' | 'offline' | 'revoked' | 'not-in-chain'
+		cursor?: string
 	}
 }
 
@@ -27,15 +35,20 @@ export function validateExecutionContextsSearch(
 const pageQuery = createPageQuery(
 	'loadExecutionContextsPage',
 	loadExecutionContextsPage,
-	{ freshAuthorization: true, staleTime: 5_000 },
+	{ staleTime: 5_000 },
 )
 
 export function executionContextsPageQuery(
 	actorKey: string | null,
-	input: { orgSlug: string; contextId?: string },
+	input: { orgSlug: string; contextId?: string; cursor?: string },
 ) {
 	return pageQuery(actorKey, { ...input, search: [] })
 }
+
+export const executionContextMachineAccessQuery = createPageQuery(
+	'loadExecutionContextMachineAccess',
+	loadExecutionContextMachineAccess,
+)
 
 /** Router invalidation alone reuses the cached page query, so refetch it too. */
 export function useRefreshExecutionContextsPage() {
@@ -47,7 +60,8 @@ export function useRefreshExecutionContextsPage() {
 				predicate: (query) =>
 					query.queryKey[0] === 'execution-context-audit' ||
 					(query.queryKey[0] === 'page' &&
-						query.queryKey[2] === 'loadExecutionContextsPage'),
+						(query.queryKey[2] === 'loadExecutionContextsPage' ||
+							query.queryKey[2] === 'loadExecutionContextMachineAccess')),
 			})
 			.then(() => router.invalidate())
 	}

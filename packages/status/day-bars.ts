@@ -12,10 +12,20 @@ export type IncidentSpan = {
 
 export type DayBarKind = 'empty' | 'ok' | 'partial' | 'bad'
 
+export const uptimeWindowDays = 90
+
 const dayMs = 24 * 60 * 60 * 1000
 const minuteMs = 60_000
 const majorIncidentMinutes = 60
 const majorFailedRatio = 0.05
+
+export function uptimeWindowDates(now: number): Array<string> {
+	return Array.from({ length: uptimeWindowDays }, (_, index) =>
+		new Date(now - (uptimeWindowDays - 1 - index) * dayMs)
+			.toISOString()
+			.slice(0, 10),
+	)
+}
 
 function utcDayStartMs(day: string): number {
 	return Date.parse(`${day}T00:00:00.000Z`)
@@ -42,6 +52,7 @@ export function incidentMinutesForDay(
 }
 
 export function dayBarKind(day: ComponentDayStat): DayBarKind {
+	if (day.declaredOutageMinutes) return 'bad'
 	if (day.total === 0) return 'empty'
 	if (day.incidentMinutes === 0) return 'ok'
 	const failedRatio = day.failed / day.total
@@ -72,6 +83,9 @@ export function dayBarClassName(kind: DayBarKind): string {
 }
 
 export function dayBarTitle(day: ComponentDayStat): string {
+	if (day.declaredOutageMinutes) {
+		return `${day.day}: ${day.declaredOutageMinutes} min declared outage`
+	}
 	const kind = dayBarKind(day)
 	switch (kind) {
 		case 'empty':

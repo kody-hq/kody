@@ -32,14 +32,18 @@ export function isCredentialFolderError(error: unknown): boolean {
 }
 
 /**
- * Folder where `kody login` keeps its credential file (and falls back to when
- * the OS keychain is unavailable).
+ * Folder where `kody login` / `kody auth bootstrap` keep per-API-host
+ * credential files (and fall back to when the OS keychain is unavailable).
  */
 export function credentialDirFor(
 	mcpUrl: string,
 	resolution?: StoreResolution,
+	apiUrl?: string,
 ): string {
-	return dirname(resolution?.fileStorePath?.(mcpUrl) ?? fileStorePath(mcpUrl))
+	return dirname(
+		resolution?.fileStorePath?.(mcpUrl) ??
+			fileStorePath(mcpUrl, undefined, apiUrl),
+	)
 }
 
 function quote(path: string): string {

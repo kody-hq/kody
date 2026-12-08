@@ -1,5 +1,14 @@
 /** @jsxImportSource @emotion/react */
-import { SiteLink } from '../components/site-link.tsx'
+import type { loadJobParams } from '#start/server/account-collections'
+import { PageSection } from '../components/page-section.tsx'
+import {
+	jobParamsQuery,
+	jobRecentRunsQuery,
+	type JobDetailForPage,
+} from '../jobs-query.ts'
+import { TextLink } from '../components/text-link.tsx'
+import { Table } from '../components/table.tsx'
+import { Button } from '../components/button.tsx'
 import { AutomationExecutionSettings } from '../components/automation-execution-settings.tsx'
 import { formatTimestamp } from '#client/format-timestamp.ts'
 import {
@@ -23,9 +32,6 @@ import {
 	descriptionCss,
 	fieldCss,
 	fieldLabelCss,
-	getGhostButtonCss,
-	getPillButtonCss,
-	primaryLinkCss,
 } from '#universal/styles/style-primitives.ts'
 import {
 	colors,
@@ -41,8 +47,6 @@ import {
 	statusColor,
 	statusLabel,
 } from './account-jobs-shared.ts'
-const primaryButtonCss = getPillButtonCss({ size: 'sm' })
-const secondaryButtonCss = getGhostButtonCss({ size: 'sm' })
 function packageValue(
 	username: string,
 	job: Pick<AccountJobDetail, 'packageName' | 'packageKodyId'>,
@@ -54,9 +58,7 @@ function packageValue(
 	})
 	if (scope && job.packageName) {
 		return (
-			<SiteLink href={packageHrefFromScope(scope)} css={primaryLinkCss}>
-				{job.packageName}
-			</SiteLink>
+			<TextLink href={packageHrefFromScope(scope)}>{job.packageName}</TextLink>
 		)
 	}
 	return job.packageName ?? 'Package'
@@ -79,10 +81,11 @@ export function renderJobDetailPlaceholder(title: string, body: string) {
 	)
 }
 export function renderAccountJobDetail(input: {
+	actorKey: string | null
 	username: string
 	orgSlug?: string | null
 	currentHref: string
-	detail: AccountJobDetail
+	detail: JobDetailForPage
 	isMutating: boolean
 	runJobAction: PostAccountJobsAction<{ id: string }>
 	setKillSwitchAction: PostAccountJobsAction<{
@@ -211,163 +214,38 @@ export function renderAccountJobDetail(input: {
 				declaration and publish the package again.
 			</p>
 
-			<div css={fieldCss}>
-				<span css={fieldLabelCss}>Recent runs</span>
-				{detail.recentRuns.length === 0 ? (
-					<p css={{ margin: 0, color: colors.textMuted }}>
-						No runs recorded yet.
-					</p>
-				) : (
-					<div
-						css={{
-							overflowX: 'auto',
-							border: `1px solid ${colors.border}`,
-							borderRadius: radius.md,
-						}}
-					>
-						<table
-							css={{
-								width: '100%',
-								borderCollapse: 'collapse',
-								fontSize: typography.fontSize.sm,
-							}}
-						>
-							<thead>
-								<tr>
-									{[
-										'Started',
-										'Finished',
-										'Status',
-										'Trigger',
-										'Duration',
-										'Error',
-										'',
-									].map((heading) => (
-										<th
-											key={heading || 'logs'}
-											css={{
-												textAlign: 'left',
-												padding: spacing.sm,
-												borderBottom: `1px solid ${colors.border}`,
-												color: colors.textMuted,
-												fontWeight: typography.fontWeight.medium,
-											}}
-										>
-											{heading}
-										</th>
-									))}
-								</tr>
-							</thead>
-							<tbody>
-								{detail.recentRuns.map((run) => (
-									<tr key={run.id}>
-										<td
-											css={{
-												padding: spacing.sm,
-												borderBottom: `1px solid ${colors.border}`,
-											}}
-										>
-											{formatTimestamp(run.startedAt)}
-										</td>
-										<td
-											css={{
-												padding: spacing.sm,
-												borderBottom: `1px solid ${colors.border}`,
-											}}
-										>
-											{formatTimestamp(run.finishedAt)}
-										</td>
-										<td
-											css={{
-												padding: spacing.sm,
-												borderBottom: `1px solid ${colors.border}`,
-												color:
-													run.status === 'error'
-														? colors.error
-														: run.status === 'running'
-															? colors.textMuted
-															: colors.primary,
-											}}
-										>
-											{run.status}
-										</td>
-										<td
-											css={{
-												padding: spacing.sm,
-												borderBottom: `1px solid ${colors.border}`,
-											}}
-										>
-											{run.trigger}
-										</td>
-										<td
-											css={{
-												padding: spacing.sm,
-												borderBottom: `1px solid ${colors.border}`,
-											}}
-										>
-											{formatDurationMs(run.durationMs)}
-										</td>
-										<td
-											css={{
-												padding: spacing.sm,
-												borderBottom: `1px solid ${colors.border}`,
-												color: colors.textMuted,
-												maxWidth: '16rem',
-												overflowWrap: 'anywhere',
-											}}
-										>
-											{run.error ?? '—'}
-										</td>
-										<td
-											css={{
-												padding: spacing.sm,
-												borderBottom: `1px solid ${colors.border}`,
-											}}
-										>
-											<SiteLink
-												href={relocateAccountHref(
-													`/account/activity/${encodeURIComponent(run.id)}`,
-													input.currentHref,
-												)}
-												css={primaryLinkCss}
-											>
-												Logs
-											</SiteLink>
-										</td>
-									</tr>
-								))}
-							</tbody>
-						</table>
-					</div>
-				)}
-			</div>
+			{input.orgSlug ? (
+				<PageSection
+					key={`runs:${detail.id}`}
+					query={jobRecentRunsQuery(input.actorKey, {
+						orgSlug: input.orgSlug,
+						jobId: detail.id,
+					})}
+					label="Recent runs"
+					loadWhenVisible
+					minBlockSize="3rem"
+					placeholder={null}
+				>
+					{(runs) =>
+						runs ? renderJobRecentRuns(runs, input.currentHref) : null
+					}
+				</PageSection>
+			) : null}
 
-			{detail.params ? (
-				<div css={fieldCss}>
-					<span css={fieldLabelCss}>Params</span>
-					<div
-						css={{
-							'& pre': {
-								margin: 0,
-								padding: spacing.sm,
-								borderRadius: radius.md,
-								border: `1px solid ${colors.border}`,
-								fontFamily: 'monospace',
-								fontSize: typography.fontSize.sm,
-								overflowX: 'auto',
-								whiteSpace: 'pre-wrap',
-							},
-						}}
-					>
-						{renderHighlightedCode(
-							detail.paramsHighlighted ??
-								plainHighlightedCode(
-									JSON.stringify(detail.params, null, 2),
-									'json',
-								),
-						)}
-					</div>
-				</div>
+			{input.orgSlug && detail.hasParams ? (
+				<PageSection
+					key={`params:${detail.id}`}
+					query={jobParamsQuery(input.actorKey, {
+						orgSlug: input.orgSlug,
+						jobId: detail.id,
+					})}
+					label="Params"
+					loadWhenVisible
+					minBlockSize="3rem"
+					placeholder={null}
+				>
+					{(result) => (result ? renderJobParams(result) : null)}
+				</PageSection>
 			) : null}
 
 			<div
@@ -377,7 +255,7 @@ export function renderAccountJobDetail(input: {
 					flexWrap: 'wrap',
 				}}
 			>
-				<button
+				<Button
 					type="button"
 					disabled={isMutating}
 					onClick={() =>
@@ -388,11 +266,11 @@ export function renderAccountJobDetail(input: {
 							failureMessage: 'Unable to run job now.',
 						})
 					}
-					css={primaryButtonCss}
+					variant="primary"
 				>
 					Run now
-				</button>
-				<button
+				</Button>
+				<Button
 					type="button"
 					disabled={isMutating}
 					onClick={() =>
@@ -406,13 +284,176 @@ export function renderAccountJobDetail(input: {
 							failureMessage: 'Unable to update kill switch.',
 						})
 					}
-					css={secondaryButtonCss}
+					variant="secondary"
 				>
 					{detail.killSwitchEnabled
 						? 'Clear kill switch'
 						: 'Enable kill switch'}
-				</button>
+				</Button>
 			</div>
 		</section>
+	)
+}
+
+function renderJobRecentRuns(
+	runs: AccountJobDetail['recentRuns'],
+	currentHref: string,
+) {
+	return (
+		<div css={fieldCss}>
+			<span css={fieldLabelCss}>Recent runs</span>
+			{runs.length === 0 ? (
+				<p css={{ margin: 0, color: colors.textMuted }}>
+					No runs recorded yet.
+				</p>
+			) : (
+				<div
+					css={{
+						overflowX: 'auto',
+						border: `1px solid ${colors.border}`,
+						borderRadius: radius.md,
+					}}
+				>
+					<Table>
+						<thead>
+							<tr>
+								{[
+									'Started',
+									'Finished',
+									'Status',
+									'Trigger',
+									'Duration',
+									'Error',
+									'',
+								].map((heading) => (
+									<th
+										key={heading || 'logs'}
+										css={{
+											textAlign: 'left',
+											padding: spacing.sm,
+											borderBottom: `1px solid ${colors.border}`,
+											color: colors.textMuted,
+											fontWeight: typography.fontWeight.medium,
+										}}
+									>
+										{heading}
+									</th>
+								))}
+							</tr>
+						</thead>
+						<tbody>
+							{runs.map((run) => (
+								<tr key={run.id}>
+									<td
+										css={{
+											padding: spacing.sm,
+											borderBottom: `1px solid ${colors.border}`,
+										}}
+									>
+										{formatTimestamp(run.startedAt)}
+									</td>
+									<td
+										css={{
+											padding: spacing.sm,
+											borderBottom: `1px solid ${colors.border}`,
+										}}
+									>
+										{formatTimestamp(run.finishedAt)}
+									</td>
+									<td
+										css={{
+											padding: spacing.sm,
+											borderBottom: `1px solid ${colors.border}`,
+											color:
+												run.status === 'error'
+													? colors.error
+													: run.status === 'running'
+														? colors.textMuted
+														: colors.primary,
+										}}
+									>
+										{run.status}
+									</td>
+									<td
+										css={{
+											padding: spacing.sm,
+											borderBottom: `1px solid ${colors.border}`,
+										}}
+									>
+										{run.trigger}
+									</td>
+									<td
+										css={{
+											padding: spacing.sm,
+											borderBottom: `1px solid ${colors.border}`,
+										}}
+									>
+										{formatDurationMs(run.durationMs)}
+									</td>
+									<td
+										css={{
+											padding: spacing.sm,
+											borderBottom: `1px solid ${colors.border}`,
+											color: colors.textMuted,
+											maxWidth: '16rem',
+											overflowWrap: 'anywhere',
+										}}
+									>
+										{run.error ?? '—'}
+									</td>
+									<td
+										css={{
+											padding: spacing.sm,
+											borderBottom: `1px solid ${colors.border}`,
+										}}
+									>
+										<TextLink
+											href={relocateAccountHref(
+												`/account/activity/${encodeURIComponent(run.id)}`,
+												currentHref,
+											)}
+										>
+											Logs
+										</TextLink>
+									</td>
+								</tr>
+							))}
+						</tbody>
+					</Table>
+				</div>
+			)}
+		</div>
+	)
+}
+
+function renderJobParams(
+	result: NonNullable<Awaited<ReturnType<typeof loadJobParams>>>,
+) {
+	return (
+		<div css={fieldCss}>
+			<span css={fieldLabelCss}>Params</span>
+			<div
+				css={{
+					'& pre': {
+						margin: 0,
+						padding: spacing.sm,
+						borderRadius: radius.md,
+						border: `1px solid ${colors.border}`,
+						fontFamily: 'monospace',
+						fontSize: typography.fontSize.sm,
+						overflowX: 'auto',
+						whiteSpace: 'pre-wrap',
+					},
+				}}
+			>
+				{renderHighlightedCode(
+					result.highlighted ??
+						plainHighlightedCode(
+							JSON.stringify(result.params, null, 2),
+							'json',
+						),
+				)}
+			</div>
+		</div>
 	)
 }

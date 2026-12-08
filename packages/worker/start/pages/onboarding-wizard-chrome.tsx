@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { Button } from '../components/button.tsx'
 import type { CSSObject } from '@emotion/react'
 import { type CSSProperties, useState } from 'react'
 import { SiteLink } from '../components/site-link.tsx'
@@ -15,10 +16,9 @@ import {
 	radius,
 	transitions,
 	typography,
+	spacing,
 } from '#universal/styles/tokens.ts'
 import {
-	getGhostButtonCss,
-	getPillButtonCss,
 	hoverMq,
 	inlineSpinnerCss,
 	visuallyHiddenCss,
@@ -205,9 +205,9 @@ export function WizardStepsNav(props: {
    next, filled once the earlier step is done. */
 const wizardStepsCss = {
 	position: 'relative' as const,
-	marginTop: 'clamp(2.2rem, 5vw, 3.2rem)',
+	marginTop: `clamp(${spacing.xl}, 5vw, ${spacing['2xl']})`,
 	display: 'grid',
-	gap: '0.85rem',
+	gap: spacing.md,
 } satisfies CSSObject
 
 const stepsProgressCss = {
@@ -250,7 +250,7 @@ const stepLinkCss = {
 	display: 'flex',
 	flexDirection: 'column' as const,
 	alignItems: 'center',
-	gap: '0.4rem',
+	gap: spacing.sm,
 	minWidth: 0,
 	maxWidth: '11rem',
 	font: `550 0.82rem/1.25 ${typography.fontFamilyBody}`,
@@ -425,9 +425,11 @@ export function WizardNavigation(props: {
 	}
 	return (
 		<footer css={wizardNavCss}>
-			<button
+			<Button
 				type="button"
 				disabled={!onBack && previousStep == null}
+				variant="secondary"
+				size="lg"
 				css={wizardBackButtonCss}
 				onClick={() => {
 					if (onBack) onBack()
@@ -435,17 +437,19 @@ export function WizardNavigation(props: {
 				}}
 			>
 				Back
-			</button>
+			</Button>
 			<div css={wizardNavTrailingCss}>
 				{onSkip && skipLabel ? (
-					<button
+					<Button
 						type="button"
+						variant="secondary"
+						size="lg"
 						css={wizardSkipButtonCss}
 						onClick={onSkip}
 						data-testid="onboarding-wizard-skip"
 					>
 						{skipLabel}
-					</button>
+					</Button>
 				) : null}
 				{connectWaitLabel ? (
 					<div
@@ -457,18 +461,22 @@ export function WizardNavigation(props: {
 						<span css={visuallyHiddenCss}>{connectWaitLabel}</span>
 					</div>
 				) : lastStep ? (
-					<SiteLink
+					<Button
 						href={lastStep.exploreHref}
 						data-testid="onboarding-wizard-explore-packages"
+						variant="secondary"
+						size="lg"
 						css={wizardExploreLinkCss}
 					>
 						{onboardingExplorePackagesLabel}
-					</SiteLink>
+					</Button>
 				) : (
-					<button
+					<Button
 						type="button"
 						disabled={!onNext && nextStep == null}
 						aria-label={nextLabels.full}
+						variant="primary"
+						size="lg"
 						css={wizardNextButtonCss}
 						onBlur={() => setConfirmed(false)}
 						onClick={() => {
@@ -487,7 +495,7 @@ export function WizardNavigation(props: {
 						<span data-next-label="terse" css={wizardNextLabelTerseCss}>
 							{nextLabels.terse}
 						</span>
-					</button>
+					</Button>
 				)}
 			</div>
 		</footer>
@@ -525,7 +533,7 @@ function connectedCheckIcon() {
 export const connectStatusCss = {
 	display: 'inline-flex',
 	alignItems: 'center',
-	gap: '0.55rem',
+	gap: spacing.sm,
 	width: 'fit-content',
 	maxWidth: '100%',
 	boxSizing: 'border-box' as const,
@@ -533,7 +541,7 @@ export const connectStatusCss = {
 	backgroundColor: `oklch(from ${colors.primary} l c h / 0.08)`,
 	border: `1.5px dashed oklch(from ${colors.primary} l c h / 0.45)`,
 	borderRadius: '999px',
-	padding: '0.35rem 0.95rem 0.35rem 0.4rem',
+	padding: `${spacing.xs} ${spacing.md} ${spacing.xs} ${spacing.sm}`,
 	lineHeight: 1,
 	'&[data-connected]': {
 		borderStyle: 'solid',
@@ -575,9 +583,9 @@ const wizardNavNarrow = `@container ${wizardNavContainerName} (max-width: 36rem)
 const wizardNavCss = {
 	display: 'flex',
 	justifyContent: 'space-between',
-	gap: '0.8rem',
-	marginTop: '0.3rem',
-	paddingTop: '1.1rem',
+	gap: spacing.md,
+	marginTop: spacing.xs,
+	paddingTop: spacing.md,
 	borderTop: `1px solid ${colors.border}`,
 	containerType: 'inline-size' as const,
 	containerName: wizardNavContainerName,
@@ -596,11 +604,10 @@ const wizardNavTrailingCss = {
 	display: 'flex',
 	justifyContent: 'flex-end',
 	flexWrap: 'wrap' as const,
-	gap: '0.6rem',
+	gap: spacing.sm,
 } satisfies CSSObject
 
 const wizardSkipButtonCss = {
-	...getGhostButtonCss(),
 	minWidth: '6.5rem',
 } satisfies CSSObject
 
@@ -614,7 +621,6 @@ const wizardButtonDisabledCss = {
 } satisfies CSSObject
 
 const wizardNextButtonCss = {
-	...getPillButtonCss(),
 	minWidth: '6.5rem',
 	...wizardButtonDisabledCss,
 } satisfies CSSObject
@@ -627,7 +633,7 @@ const wizardConnectWaitCss = {
 	justifyContent: 'center',
 	boxSizing: 'border-box' as const,
 	minWidth: '6.5rem',
-	padding: '0.95rem 1.7rem',
+	padding: `${spacing.md} ${spacing.lg}`,
 	borderRadius: radius.full,
 	backgroundColor: `oklch(from ${colors.primary} l c h / 0.08)`,
 	color: colors.primaryText,
@@ -636,12 +642,10 @@ const wizardConnectWaitCss = {
 } satisfies CSSObject
 
 const wizardExploreLinkCss = {
-	...getGhostButtonCss(),
 	minWidth: '6.5rem',
 } satisfies CSSObject
 
 const wizardBackButtonCss = {
-	...getGhostButtonCss(),
 	minWidth: '6.5rem',
 	...wizardButtonDisabledCss,
 	'&:disabled': {

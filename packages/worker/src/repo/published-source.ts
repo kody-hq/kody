@@ -1,4 +1,7 @@
+import { memoizeReadPerRequest } from '#worker/request-context.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
+import { PackageSourceNotPublishedError } from '#worker/repo/source-not-published-error.ts'
 import { getSavedPackageById } from '#worker/package-registry/repo.ts'
 import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
 import type { AuthoredPackageJson } from '#worker/package-registry/types.ts'
@@ -9,7 +12,11 @@ import {
 	persistPublishedSourceSnapshot,
 	publishedSourceSnapshotCreatedAt,
 } from '#worker/package-runtime/published-runtime-artifacts.ts'
-import { readArtifactTreeAtCommit } from './artifact-file.ts'
+import {
+	ArtifactTreeRepoNotFoundError,
+	readArtifactTreeAtCommit,
+} from './artifact-file.ts'
+import { classifyArtifactsGitExhaustedFailure } from './artifacts-git-retry.ts'
 import { readArtifactSourceSnapshot } from './artifact-source-snapshot.ts'
 import { getEntitySourceById } from './entity-sources.ts'
 
@@ -18,13 +25,17 @@ export type PublishedEntitySource = {
 	files: Record<string, string>
 	/** KV snapshot `createdAt` when finalize wrote this commit; null on artifact backfill. */
 	snapshotCreatedAt: string | null
+	invalidateArtifactsBefore?: string
 }
 
 export type PublishedEntityManifest = {
 	source: Awaited<ReturnType<typeof getEntitySourceById>>
 	manifest: AuthoredPackageJson
 	content: string
+	recoveredFiles?: Record<string, string>
 }
+
+export class PublishedSourceUnavailableError extends McpCallerError {}
 
 function freezeFiles(files: Record<string, string>) {
 	return Object.freeze({ ...files }) as Record<string, string>
@@ -34,7 +45,7 @@ function assertPublishedCommit(
 	source: NonNullable<PublishedEntitySource['source']>,
 ) {
 	if (!source.published_commit) {
-		throw new Error(`Source "${source.id}" has no published commit.`)
+		throw new PackageSourceNotPublishedError(source.id)
 	}
 	return source.published_commit
 }
@@ -50,14 +61,25 @@ async function describeMissingPublishedSnapshot(input: {
 		const saved = await getSavedPackageById(input.env.APP_DB, {
 			userId: input.source.user_id,
 			packageId: input.source.entity_id,
-		}).catch(() => null)
+		}).catch((error: unknown) => {
+			reportHandledError('describe-missing-published-snapshot-package', error)
+			return null
+		})
 		packageLabel = saved
 			? `package "${saved.name}" (${saved.id})`
 			: `package "${input.source.entity_id}"`
 	}
 	// Keep Artifacts remotes/hosts out of the caller-facing message; attach
 	// the recovery cause for logs/Sentry without leaking it into Open API.
-	return new McpCallerError(
+	const gitFailure = classifyArtifactsGitExhaustedFailure(input.cause)
+	const ErrorClass =
+		input.cause === undefined ||
+		input.cause instanceof ArtifactTreeRepoNotFoundError ||
+		(gitFailure.statusClass === 'missing_object' &&
+			gitFailure.httpStatus === null)
+			? PublishedSourceUnavailableError
+			: McpCallerError
+	return new ErrorClass(
 		`Published snapshot for ${packageLabel} at commit "${input.publishedCommit}" is missing and could not be recovered from the artifact repo. Republish the package to restore it.`,
 		input.cause !== undefined ? { cause: input.cause } : undefined,
 	)
@@ -82,8 +104,9 @@ async function loadSourceSnapshotFromArtifacts(input: {
 		if (mockSnapshot?.files) {
 			return mockSnapshot.files
 		}
-	} catch {
+	} catch (error) {
 		// Local mock API is optional; fall through to Artifacts git.
+		reportHandledError('load-source-snapshot-from-artifacts-mock', error)
 	}
 	try {
 		const files = await readArtifactTreeAtCommit({
@@ -127,7 +150,7 @@ async function loadManifestSnapshotFromArtifacts(input: {
 	const files = await loadSourceSnapshotFromArtifacts(input)
 	const content = files[input.source.manifest_path]
 	if (!content) {
-		throw new McpCallerError(
+		throw new PublishedSourceUnavailableError(
 			`Published manifest for source "${input.source.id}" at path "${input.source.manifest_path}" was not found. Republish the package to restore it.`,
 		)
 	}
@@ -139,6 +162,7 @@ export async function loadPublishedEntitySource(input: {
 	userId: string
 	sourceId: string
 	source?: NonNullable<PublishedEntitySource['source']>
+	readOnly?: boolean
 }): Promise<PublishedEntitySource> {
 	const source =
 		input.source ??
@@ -161,7 +185,7 @@ export async function loadPublishedEntitySource(input: {
 			env: input.env,
 			source,
 		}))
-	if (!storedSnapshot) {
+	if (!storedSnapshot && !input.readOnly) {
 		await persistPublishedSourceSnapshot({
 			env: input.env,
 			userId: input.userId,
@@ -176,6 +200,7 @@ export async function loadPublishedEntitySource(input: {
 		source,
 		files: freezeFiles(files),
 		snapshotCreatedAt: publishedSourceSnapshotCreatedAt(storedSnapshot),
+		invalidateArtifactsBefore: storedSnapshot?.invalidateArtifactsBefore,
 	}
 }
 
@@ -184,6 +209,7 @@ export async function loadPublishedEntityManifest(input: {
 	userId: string
 	sourceId: string
 	source?: NonNullable<PublishedEntityManifest['source']>
+	readOnly?: boolean
 }): Promise<PublishedEntityManifest> {
 	const source =
 		input.source ??
@@ -195,28 +221,39 @@ export async function loadPublishedEntityManifest(input: {
 		throw new Error(`Published source "${input.sourceId}" was not found.`)
 	}
 	assertPublishedCommit(source)
-	const storedManifest = await loadPublishedSourceManifestSnapshot({
-		env: input.env,
-		userId: input.userId,
-		source,
+	const { content, recoveredFiles } = await memoizeReadPerRequest({
+		key: `published-entity-manifest:${JSON.stringify([input.userId, source.id, source.published_commit, input.readOnly === true])}`,
+		load: () =>
+			loadPublishedEntityManifestContent(input.env, source, input.readOnly),
 	})
-	if (storedManifest) {
-		return {
-			source,
-			content: storedManifest.manifestContent,
-			manifest: parsePublishedManifest({
-				source,
-				content: storedManifest.manifestContent,
-			}),
-		}
+	return {
+		source,
+		content,
+		manifest: parsePublishedManifest({ source, content }),
+		...(recoveredFiles ? { recoveredFiles } : {}),
 	}
-	const recovered = await loadManifestSnapshotFromArtifacts({
-		env: input.env,
+}
+
+async function loadPublishedEntityManifestContent(
+	env: Env,
+	source: NonNullable<PublishedEntityManifest['source']>,
+	readOnly?: boolean,
+) {
+	const storedManifest = await loadPublishedSourceManifestSnapshot({
+		env,
+		userId: source.user_id,
 		source,
 	})
+	if (storedManifest) return { content: storedManifest.manifestContent }
+	const recovered = await loadManifestSnapshotFromArtifacts({
+		env,
+		source,
+	})
+	if (readOnly)
+		return { content: recovered.content, recoveredFiles: recovered.files }
 	await persistPublishedSourceManifestSnapshot({
-		env: input.env,
-		userId: input.userId,
+		env,
+		userId: source.user_id,
 		source,
 		snapshot: {
 			manifestContent: recovered.content,
@@ -225,20 +262,15 @@ export async function loadPublishedEntityManifest(input: {
 	// Also persist the full tree when recovering from artifacts so the next
 	// source load does not pay another git fetch.
 	await persistPublishedSourceSnapshot({
-		env: input.env,
-		userId: input.userId,
+		env,
+		userId: source.user_id,
 		source,
 		snapshot: {
 			files: recovered.files,
 		},
 		recoveredFromArtifacts: true,
-	}).catch(() => undefined)
-	return {
-		source,
-		content: recovered.content,
-		manifest: parsePublishedManifest({
-			source,
-			content: recovered.content,
-		}),
-	}
+	}).catch((error: unknown) =>
+		reportHandledError('recover-published-source-snapshot-write', error),
+	)
+	return { content: recovered.content }
 }

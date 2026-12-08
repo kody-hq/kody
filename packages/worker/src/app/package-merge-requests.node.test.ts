@@ -1,0 +1,982 @@
+import { beforeEach, expect, test, vi } from 'vitest'
+import {
+	allowReplicaReads,
+	beginD1ReplicaReads,
+	installD1ReplicaReads,
+	refreshD1ReplicaReadRollout,
+	renderWithReplicaReads,
+} from '#worker/d1-replica-reads.ts'
+import { runWithRequestContext } from '#worker/request-context.ts'
+import { consoleWarn } from '#worker/test-support/console-spies.ts'
+import { fakeReplicatedD1 } from '#worker/test-support/replicated-d1.ts'
+import type { PackageMergeRequestResult } from '#worker/repo/package-merge-result.ts'
+
+const mockModule = vi.hoisted(() => {
+	const noticePromises: Array<Promise<unknown>> = []
+	const request = {
+		id: 'mr-1',
+		packageId: 'package-1',
+		ownerUserId: 'owner-1',
+		branch: 'agent/change',
+		baseCommit: 'base-1',
+		headCommit: 'head-1',
+		title: 'Change',
+		description: '',
+		requestedByUserId: 'opener-1',
+		codemodId: null,
+		status: 'open' as const,
+		rejectReason: null,
+		resolvedByUserId: null,
+		mergedCommit: null,
+		createdAt: '2026-01-01T00:00:00.000Z',
+		resolvedAt: null,
+	}
+	const savedPackage = {
+		id: 'package-1',
+		userId: 'owner-1',
+		name: '@owner/package',
+		kodyId: 'package',
+		sourceId: 'source-1',
+		lockedAt: null as string | null,
+	}
+	const ownerRecipients: Array<{ userId: string; email: string }> = []
+	const mergePackageRequest = vi.fn(
+		async (_input?: {
+			enforceAppCapabilities?: false
+		}): Promise<PackageMergeRequestResult> => ({
+			status: 'merged',
+			merged_commit: 'merge-1',
+			published_commit: 'merge-1',
+		}),
+	)
+	return {
+		request,
+		savedPackage,
+		noticePromises,
+		ownerRecipients,
+		mergePackageRequest,
+		ownerMembership: false,
+		authorize: vi.fn(async (_ctx: unknown, _permission: unknown) => undefined),
+		packageResource: vi.fn(() => ({})),
+		buildMcpUserContextFromGrantProps: vi.fn(
+			async (_env: unknown, input: { userId: string }) => ({
+				user: {
+					userId: input.userId,
+					displayName: input.userId === 'opener-1' ? 'Agent Author' : 'Owner',
+					username: input.userId === 'opener-1' ? 'agent-author' : 'owner',
+				},
+			}),
+		),
+		loadOrgBindingForOrg: vi.fn(async () => ({})),
+		deriveRequestContext: vi.fn(() => ({})),
+		getSavedPackageById: vi.fn(async () => savedPackage),
+		getEntitySourceById: vi.fn(async () => ({
+			id: 'source-1',
+			repo_id: 'repo-1',
+		})),
+		getCommunityForkByForkedPackageId: vi.fn(
+			async (): Promise<{ listingId: string } | null> => null,
+		),
+		getCommunityListingById: vi.fn(
+			async (): Promise<{ pinnedCommit: string } | null> => null,
+		),
+		checkSourceRepoCommitAncestry: vi.fn(async () => ({ isAncestor: false })),
+		absorbCommunityForkUpstream: vi.fn(async () => undefined),
+		resolveArtifactSourceRepo: vi.fn(async () => ({
+			info: async () => ({
+				remote: 'https://artifacts.test/repo',
+				defaultBranch: 'main',
+			}),
+			createToken: async () => ({ plaintext: 'read-token' }),
+		})),
+		resolveArtifactDefaultBranchHead: vi.fn(async () => ({
+			commit: 'base-1',
+			defaultBranch: 'main',
+		})),
+		listArtifactServerRefs: vi.fn(async () => [
+			{ ref: 'refs/heads/agent/change', oid: 'head-1' },
+		]),
+		deleteMergeRequestBranch: vi.fn(async () => undefined),
+		repoSessionRpc: vi.fn(() => ({
+			mergePackageRequest,
+			deleteMergeRequestBranch: mockModule.deleteMergeRequestBranch,
+		})),
+		getPackageMergeRequest: vi.fn(async () => request),
+		getPackageMergeRequestForOwner: vi.fn(async () => request),
+		getOpenPackageMergeRequestForBranch: vi.fn(async () => null),
+		insertPackageMergeRequest: vi.fn(async () => request),
+		listPackageMergeRequests: vi.fn(async () => [request]),
+		refreshPackageMergeRequestHead: vi.fn<
+			typeof import('#worker/package-capabilities/merge-requests-repo.ts').refreshPackageMergeRequestHead
+		>(async () => true),
+		resolvePackageMergeRequest: vi.fn(async (..._args: Array<unknown>) => true),
+		updatePackageMergeRequestDraft: vi.fn(async () => true),
+		updatePackageCodemodRunItem: vi.fn(async () => undefined),
+		decidePackagePushRef: vi.fn(() => null),
+		getAppBaseUrl: vi.fn(() => 'https://kody.test'),
+		loadOrgOwnerRecipientEmails: vi.fn(async () => ownerRecipients),
+		loadOrgSlug: vi.fn(async () => 'owner'),
+		resolveTransactionalEmailConfig: vi.fn(
+			(): { fromEmail: string } | null => null,
+		),
+		sendGatedTransactionalEmail: vi.fn(async (..._args: Array<unknown>) => ({
+			ok: true,
+		})),
+		waitUntil: vi.fn((promise: Promise<unknown>) => {
+			noticePromises.push(promise)
+		}),
+		captureException: vi.fn(() => undefined),
+	}
+})
+
+const callMock = (mock: unknown, args: Array<unknown>) =>
+	(mock as (...values: Array<unknown>) => unknown)(...args)
+
+vi.mock('cloudflare:workers', async (importOriginal) => ({
+	...(await importOriginal<object>()),
+	waitUntil: (...args: Array<unknown>) => callMock(mockModule.waitUntil, args),
+}))
+vi.mock('@sentry/cloudflare', async (importOriginal) => ({
+	...(await importOriginal<object>()),
+	captureException: (...args: Array<unknown>) =>
+		callMock(mockModule.captureException, args),
+}))
+vi.mock('#app/email/sender-config.ts', () => ({
+	resolveTransactionalEmailConfig: (...args: Array<unknown>) =>
+		callMock(mockModule.resolveTransactionalEmailConfig, args),
+}))
+vi.mock('#worker/app-base-url.ts', () => ({
+	getAppBaseUrl: (...args: Array<unknown>) =>
+		callMock(mockModule.getAppBaseUrl, args),
+}))
+vi.mock('#worker/mcp-auth-user-context.ts', () => ({
+	buildMcpUserContextFromGrantProps: (...args: Array<unknown>) =>
+		callMock(mockModule.buildMcpUserContextFromGrantProps, args),
+}))
+vi.mock('#worker/authorization/authorize.ts', () => ({
+	authorize: (...args: Array<unknown>) => callMock(mockModule.authorize, args),
+	packageResource: (...args: Array<unknown>) =>
+		callMock(mockModule.packageResource, args),
+}))
+vi.mock('#worker/orgs/repo.ts', () => ({
+	loadOrgBindingForOrg: (...args: Array<unknown>) =>
+		callMock(mockModule.loadOrgBindingForOrg, args),
+}))
+vi.mock('#worker/request-context/request-context.ts', () => ({
+	deriveRequestContext: (...args: Array<unknown>) =>
+		callMock(mockModule.deriveRequestContext, args),
+}))
+vi.mock('#worker/package-registry/repo.ts', () => ({
+	getSavedPackageById: (...args: Array<unknown>) =>
+		callMock(mockModule.getSavedPackageById, args),
+}))
+vi.mock('#worker/package-codemods/ledger.ts', () => ({
+	updatePackageCodemodRunItem: (...args: Array<unknown>) =>
+		callMock(mockModule.updatePackageCodemodRunItem, args),
+}))
+vi.mock('#worker/repo/entity-sources.ts', () => ({
+	getEntitySourceById: (...args: Array<unknown>) =>
+		callMock(mockModule.getEntitySourceById, args),
+}))
+vi.mock('#worker/community/repo.ts', () => ({
+	getCommunityForkByForkedPackageId: (...args: Array<unknown>) =>
+		callMock(mockModule.getCommunityForkByForkedPackageId, args),
+	getCommunityListingById: (...args: Array<unknown>) =>
+		callMock(mockModule.getCommunityListingById, args),
+}))
+vi.mock('#worker/community/service.ts', () => ({
+	absorbCommunityForkUpstream: (...args: Array<unknown>) =>
+		callMock(mockModule.absorbCommunityForkUpstream, args),
+}))
+vi.mock('#worker/repo/commit-ancestry.ts', () => ({
+	checkSourceRepoCommitAncestry: (...args: Array<unknown>) =>
+		callMock(mockModule.checkSourceRepoCommitAncestry, args),
+}))
+vi.mock('#worker/repo/artifacts.ts', () => ({
+	listArtifactServerRefs: (...args: Array<unknown>) =>
+		callMock(mockModule.listArtifactServerRefs, args),
+	resolveArtifactDefaultBranchHead: (...args: Array<unknown>) =>
+		callMock(mockModule.resolveArtifactDefaultBranchHead, args),
+	resolveArtifactSourceRepo: (...args: Array<unknown>) =>
+		callMock(mockModule.resolveArtifactSourceRepo, args),
+}))
+vi.mock('#worker/repo/repo-session-rpc.ts', () => ({
+	repoSessionRpc: (...args: Array<unknown>) =>
+		callMock(mockModule.repoSessionRpc, args),
+}))
+vi.mock('#worker/package-capabilities/merge-requests-repo.ts', () => ({
+	KODY_PACKAGE_MIGRATION_ACTOR_ID: 'kody',
+	getPackageMergeRequest: (...args: Array<unknown>) =>
+		callMock(mockModule.getPackageMergeRequest, args),
+	getPackageMergeRequestForOwner: (...args: Array<unknown>) =>
+		callMock(mockModule.getPackageMergeRequestForOwner, args),
+	getOpenPackageMergeRequestForBranch: (...args: Array<unknown>) =>
+		callMock(mockModule.getOpenPackageMergeRequestForBranch, args),
+	insertPackageMergeRequest: (...args: Array<unknown>) =>
+		callMock(mockModule.insertPackageMergeRequest, args),
+	listPackageMergeRequests: (...args: Array<unknown>) =>
+		callMock(mockModule.listPackageMergeRequests, args),
+	refreshPackageMergeRequestHead: (...args: Array<unknown>) =>
+		callMock(mockModule.refreshPackageMergeRequestHead, args),
+	resolvePackageMergeRequest: (...args: Array<unknown>) =>
+		callMock(mockModule.resolvePackageMergeRequest, args),
+	updatePackageMergeRequestDraft: (...args: Array<unknown>) =>
+		callMock(mockModule.updatePackageMergeRequestDraft, args),
+}))
+vi.mock('#worker/repo/package-push-ref-policy.ts', () => ({
+	decidePackagePushRef: (...args: Array<unknown>) =>
+		callMock(mockModule.decidePackagePushRef, args),
+}))
+vi.mock('#worker/email/transactional-send-policy.ts', () => ({
+	sendGatedTransactionalEmail: (...args: Array<unknown>) =>
+		callMock(mockModule.sendGatedTransactionalEmail, args),
+}))
+vi.mock('#worker/orgs/owner-emails.ts', () => ({
+	loadOrgOwnerRecipientEmails: (...args: Array<unknown>) =>
+		callMock(mockModule.loadOrgOwnerRecipientEmails, args),
+	loadOrgSlug: (...args: Array<unknown>) =>
+		callMock(mockModule.loadOrgSlug, args),
+}))
+
+const {
+	getPackageMergeRequestForPackage,
+	listPackageMergeRequestsForPackage,
+	mergePackageMergeRequest,
+	openPackageMergeRequest,
+	rejectPackageMergeRequest,
+	updatePackageMergeRequest,
+} = await import('./package-merge-requests.ts')
+
+function testEnv(codemodHead = 'head-1') {
+	const APP_DB = {
+		prepare(query: string) {
+			return {
+				bind(...values: Array<unknown>) {
+					return {
+						async first() {
+							if (query.includes('FROM users')) {
+								return {
+									display_name: 'Owner',
+									username: 'owner',
+									email: 'owner@example.com',
+								}
+							}
+							if (query.includes('FROM package_codemod_run_items AS items')) {
+								return values[1] === codemodHead
+									? { id: 'item-1', revert_of_run_id: null, found: 1 }
+									: null
+							}
+							if (
+								query.includes('FROM org_memberships') &&
+								mockModule.ownerMembership
+							) {
+								return { owner: true }
+							}
+							return null
+						},
+					}
+				},
+			}
+		},
+	}
+	return { APP_DB } as unknown as Env
+}
+
+beforeEach(() => {
+	vi.clearAllMocks()
+	mockModule.savedPackage.lockedAt = null
+	mockModule.savedPackage.userId = 'owner-1'
+	mockModule.ownerMembership = false
+	mockModule.authorize.mockResolvedValue(undefined)
+	mockModule.getPackageMergeRequestForOwner.mockResolvedValue(
+		mockModule.request,
+	)
+	mockModule.getPackageMergeRequest.mockResolvedValue(mockModule.request)
+	mockModule.refreshPackageMergeRequestHead.mockResolvedValue(true)
+	mockModule.resolveArtifactDefaultBranchHead.mockResolvedValue({
+		commit: 'base-1',
+		defaultBranch: 'main',
+	})
+	mockModule.listArtifactServerRefs.mockResolvedValue([
+		{ ref: 'refs/heads/agent/change', oid: 'head-1' },
+	])
+	mockModule.mergePackageRequest.mockResolvedValue({
+		status: 'merged',
+		merged_commit: 'merge-1',
+		published_commit: 'merge-1',
+	})
+	mockModule.noticePromises.length = 0
+	mockModule.ownerRecipients.length = 0
+	mockModule.loadOrgOwnerRecipientEmails.mockResolvedValue(
+		mockModule.ownerRecipients,
+	)
+	mockModule.resolveTransactionalEmailConfig.mockReturnValue(null)
+	mockModule.sendGatedTransactionalEmail.mockResolvedValue({ ok: true })
+	mockModule.waitUntil.mockClear()
+	mockModule.captureException.mockClear()
+})
+
+test('opening a request requires package:write while merging requires package:publish', async () => {
+	const env = testEnv()
+	mockModule.authorize.mockImplementation(async (_ctx, permission) => {
+		if (permission === 'package:write') throw new Error('denied')
+	})
+	await expect(
+		openPackageMergeRequest({
+			env,
+			ownerUserId: 'owner-1',
+			packageId: 'package-1',
+			actorUserId: 'opener-1',
+			branch: 'agent/change',
+			title: 'Change',
+		}),
+	).rejects.toMatchObject({ code: 'permission_denied' })
+
+	mockModule.authorize.mockImplementation(async (_ctx, permission) => {
+		if (permission === 'package:publish') throw new Error('denied')
+	})
+	await expect(
+		mergePackageMergeRequest({
+			env,
+			packageId: 'package-1',
+			requestId: 'mr-1',
+			ownerUserId: 'owner-1',
+			mergerUserId: 'person-1',
+			via: 'agent',
+			expectedHeadCommit: 'head-1',
+			expectedBaseCommit: 'base-1',
+		}),
+	).rejects.toMatchObject({ code: 'permission_denied' })
+})
+
+test('only the opener or package owner may update a request', async () => {
+	const env = testEnv()
+	await expect(
+		updatePackageMergeRequest({
+			env,
+			ownerUserId: 'owner-1',
+			packageId: 'package-1',
+			actorUserId: 'opener-1',
+			requestId: 'mr-1',
+			title: 'Updated by opener',
+			description: '',
+		}),
+	).resolves.toEqual(mockModule.request)
+	await expect(
+		updatePackageMergeRequest({
+			env,
+			ownerUserId: 'owner-1',
+			packageId: 'package-1',
+			actorUserId: 'owner-1',
+			requestId: 'mr-1',
+			title: 'Updated by owner',
+			description: '',
+		}),
+	).resolves.toEqual(mockModule.request)
+	await expect(
+		updatePackageMergeRequest({
+			env,
+			ownerUserId: 'owner-1',
+			packageId: 'package-1',
+			actorUserId: 'other-person',
+			requestId: 'mr-1',
+			title: 'Unauthorized edit',
+			description: '',
+		}),
+	).rejects.toMatchObject({ code: 'permission_denied' })
+})
+
+test('merge request lookup is scoped to the requested package', async () => {
+	await expect(
+		mergePackageMergeRequest({
+			env: testEnv(),
+			packageId: 'another-package',
+			requestId: 'mr-1',
+			ownerUserId: 'owner-1',
+			mergerUserId: 'owner-1',
+			via: 'website',
+			expectedHeadCommit: 'head-1',
+			expectedBaseCommit: 'base-1',
+		}),
+	).rejects.toMatchObject({ code: 'not_found' })
+	expect(mockModule.mergePackageRequest).not.toHaveBeenCalled()
+})
+
+test('live request does not close while its hidden merge ref exists', async () => {
+	mockModule.listArtifactServerRefs.mockResolvedValue([
+		{ ref: 'refs/heads/main', oid: 'base-1' },
+		{ ref: 'refs/heads/kody/merge/mr-1', oid: 'base-1' },
+	])
+
+	const result = await getPackageMergeRequestForPackage({
+		env: testEnv(),
+		ownerUserId: 'owner-1',
+		packageId: 'package-1',
+		actorUserId: 'owner-1',
+		requestId: 'mr-1',
+	})
+
+	expect(mockModule.resolveArtifactDefaultBranchHead).toHaveBeenCalledTimes(1)
+	expect(result.status).toBe('open')
+	expect(mockModule.resolvePackageMergeRequest).not.toHaveBeenCalled()
+	expect(mockModule.refreshPackageMergeRequestHead).not.toHaveBeenCalled()
+})
+
+test.each([
+	{ view: 'list', head: 'head-1', base: 'base-2', moved: false },
+	{ view: 'detail', head: 'head-1', base: 'base-2', moved: false },
+	{ view: 'list', head: 'head-2', base: 'base-2', moved: true },
+	{ view: 'detail', head: 'head-2', base: 'base-2', moved: true },
+	{
+		view: 'detail',
+		head: 'head-1',
+		base: 'base-2',
+		moved: true,
+		rereadHead: 'head-2',
+	},
+])(
+	'the $view GET stays on the replica unless the head differs (live: $head, reread override: $rereadHead)',
+	async ({ view, head, base, moved, rereadHead }) => {
+		const { refreshPackageMergeRequestHead } = await vi.importActual<
+			typeof import('#worker/package-capabilities/merge-requests-repo.ts')
+		>('#worker/package-capabilities/merge-requests-repo.ts')
+		const { db, served } = fakeReplicatedD1({
+			enabled: 1,
+			rollout_percent: null,
+		})
+		const env = { APP_DB: db } as Env
+		installD1ReplicaReads(env)
+		await refreshD1ReplicaReadRollout(env)
+		served.length = 0
+		mockModule.listArtifactServerRefs.mockResolvedValue([
+			{ ref: 'refs/heads/agent/change', oid: head },
+		])
+		if (rereadHead) {
+			mockModule.getPackageMergeRequest
+				.mockResolvedValueOnce(mockModule.request)
+				.mockResolvedValue({ ...mockModule.request, headCommit: rereadHead })
+		}
+		if (moved) consoleWarn.mockImplementation(() => {})
+		mockModule.resolveArtifactDefaultBranchHead.mockResolvedValue({
+			commit: base,
+			defaultBranch: 'main',
+		})
+		mockModule.authorize.mockImplementation(async () => {
+			await env.APP_DB.prepare('SELECT role').first()
+		})
+		const request = new Request('https://kody.test/_serverFn/review')
+		const input = {
+			env,
+			ownerUserId: 'owner-1',
+			packageId: 'package-1',
+			actorUserId: 'owner-1',
+			requestId: 'mr-1',
+		}
+		mockModule.refreshPackageMergeRequestHead.mockImplementation(
+			async (db, update) => {
+				const refreshed = await refreshPackageMergeRequestHead(db, update)
+				mockModule.getPackageMergeRequest.mockResolvedValue({
+					...mockModule.request,
+					headCommit: update.headCommit,
+				})
+				return refreshed
+			},
+		)
+		const response = await runWithRequestContext(request, async () => {
+			beginD1ReplicaReads(request, env, 'server-function')
+			allowReplicaReads(request)
+			return renderWithReplicaReads(request, async () => {
+				const result =
+					view === 'list'
+						? (await listPackageMergeRequestsForPackage(input))[0]
+						: await getPackageMergeRequestForPackage(input)
+				return Response.json(result)
+			})
+		})
+		expect(response.status).toBe(200)
+		expect(await response.json()).toMatchObject({
+			headCommit: head,
+			baseCommit: 'base-1',
+			...(view === 'detail' ? { current_base_commit: base } : {}),
+		})
+		expect(mockModule.resolvePackageMergeRequest).not.toHaveBeenCalled()
+		if (moved) {
+			expect(mockModule.refreshPackageMergeRequestHead).toHaveBeenCalledTimes(2)
+			expect(
+				mockModule.refreshPackageMergeRequestHead,
+			).toHaveBeenLastCalledWith(env.APP_DB, {
+				id: 'mr-1',
+				packageId: 'package-1',
+				ownerUserId: 'owner-1',
+				headCommit: head,
+			})
+			expect(served).toEqual([
+				'replica:SELECT role',
+				'primary:SELECT role',
+				expect.stringMatching(/^primary:UPDATE package_merge_requests/),
+			])
+			expect(consoleWarn).toHaveBeenCalledWith(
+				expect.stringContaining(
+					'GET /_serverFn/review wrote (UPDATE package_merge_requests',
+				),
+			)
+		} else {
+			expect(mockModule.refreshPackageMergeRequestHead).not.toHaveBeenCalled()
+			expect(served).toEqual(['replica:SELECT role'])
+			expect(consoleWarn).not.toHaveBeenCalled()
+		}
+	},
+)
+
+test('live request closes when its hidden merge ref is not the current main', async () => {
+	mockModule.listArtifactServerRefs.mockResolvedValue([
+		{ ref: 'refs/heads/main', oid: 'base-1' },
+		{ ref: 'refs/heads/kody/merge/mr-1', oid: 'merge-1' },
+	])
+
+	await getPackageMergeRequestForPackage({
+		env: testEnv(),
+		ownerUserId: 'owner-1',
+		packageId: 'package-1',
+		actorUserId: 'owner-1',
+		requestId: 'mr-1',
+	})
+
+	expect(mockModule.resolvePackageMergeRequest).toHaveBeenCalledWith(
+		expect.anything(),
+		expect.objectContaining({
+			status: 'closed',
+			rejectReason: 'branch deleted',
+		}),
+	)
+})
+
+test('publishers may reject while an opener without publish may close their request', async () => {
+	const env = testEnv()
+	mockModule.authorize.mockImplementation(async (_ctx, permission) => {
+		if (permission === 'package:publish') throw new Error('denied')
+	})
+	await expect(
+		rejectPackageMergeRequest({
+			env,
+			ownerUserId: 'owner-1',
+			packageId: 'package-1',
+			actorUserId: 'other-person',
+			requestId: 'mr-1',
+		}),
+	).rejects.toMatchObject({ code: 'permission_denied' })
+
+	mockModule.authorize.mockResolvedValue(undefined)
+	mockModule.deleteMergeRequestBranch.mockClear()
+	mockModule.resolvePackageMergeRequest.mockClear()
+	await rejectPackageMergeRequest({
+		env,
+		ownerUserId: 'owner-1',
+		packageId: 'package-1',
+		actorUserId: 'owner-1',
+		requestId: 'mr-1',
+		reason: '  needs more work  ',
+	})
+	expect(mockModule.deleteMergeRequestBranch).toHaveBeenCalledWith({
+		sourceId: 'source-1',
+		ownerUserId: 'owner-1',
+		branch: 'agent/change',
+	})
+	expect(
+		mockModule.deleteMergeRequestBranch.mock.invocationCallOrder[0],
+	).toBeLessThan(
+		mockModule.resolvePackageMergeRequest.mock.invocationCallOrder[0]!,
+	)
+	expect(mockModule.resolvePackageMergeRequest).toHaveBeenCalledWith(
+		env.APP_DB,
+		expect.objectContaining({
+			status: 'rejected',
+			rejectReason: 'needs more work',
+		}),
+	)
+	mockModule.resolvePackageMergeRequest.mockClear()
+	mockModule.deleteMergeRequestBranch.mockRejectedValueOnce(
+		new Error('Branch deletion failed.'),
+	)
+	await expect(
+		rejectPackageMergeRequest({
+			env,
+			ownerUserId: 'owner-1',
+			packageId: 'package-1',
+			actorUserId: 'owner-1',
+			requestId: 'mr-1',
+		}),
+	).rejects.toThrow('Branch deletion failed.')
+	expect(mockModule.resolvePackageMergeRequest).not.toHaveBeenCalled()
+	mockModule.resolvePackageMergeRequest.mockClear()
+	mockModule.deleteMergeRequestBranch.mockResolvedValue(undefined)
+	mockModule.authorize.mockRejectedValueOnce(new Error('denied'))
+	await rejectPackageMergeRequest({
+		env,
+		ownerUserId: 'owner-1',
+		packageId: 'package-1',
+		actorUserId: 'opener-1',
+		requestId: 'mr-1',
+		reason: 'closing my request',
+	})
+	expect(mockModule.resolvePackageMergeRequest).toHaveBeenCalledWith(
+		env.APP_DB,
+		expect.objectContaining({
+			status: 'closed',
+			rejectReason: 'closing my request',
+		}),
+	)
+})
+
+test('a publisher who opened a request can reject it', async () => {
+	const env = testEnv()
+	await rejectPackageMergeRequest({
+		env,
+		ownerUserId: 'owner-1',
+		packageId: 'package-1',
+		actorUserId: 'opener-1',
+		requestId: 'mr-1',
+		reason: 'rejecting my own request',
+	})
+
+	expect(mockModule.resolvePackageMergeRequest).toHaveBeenCalledWith(
+		env.APP_DB,
+		expect.objectContaining({
+			status: 'rejected',
+			rejectReason: 'rejecting my own request',
+		}),
+	)
+})
+
+test('a merged codemod request records its ledger item as applied', async () => {
+	const env = testEnv()
+	mockModule.getPackageMergeRequest.mockResolvedValue({
+		...mockModule.request,
+		requestedByUserId: 'kody',
+		codemodId: 'codemod-1',
+	} as never)
+
+	await mergePackageMergeRequest({
+		env,
+		packageId: 'package-1',
+		requestId: 'mr-1',
+		ownerUserId: 'owner-1',
+		mergerUserId: 'owner-1',
+		via: 'website',
+		expectedHeadCommit: 'head-1',
+		expectedBaseCommit: 'base-1',
+	})
+
+	expect(mockModule.updatePackageCodemodRunItem).toHaveBeenCalledWith(
+		env.APP_DB,
+		expect.objectContaining({ id: 'item-1', status: 'applied' }),
+	)
+})
+
+test.each([
+	{ actor: 'kody', recordedHead: 'head-1', enforcement: false },
+	{ actor: 'kody', recordedHead: 'other-head', enforcement: undefined },
+	{ actor: 'opener-1', recordedHead: 'head-1', enforcement: undefined },
+])(
+	'only the recorded platform codemod commit gets advisory capability checks ($actor, $recordedHead)',
+	async ({ actor, recordedHead, enforcement }) => {
+		const env = testEnv(recordedHead)
+		const request = {
+			...mockModule.request,
+			branch: 'kody/codemod-0018',
+			requestedByUserId: actor,
+			codemodId: '0018',
+		}
+		mockModule.getPackageMergeRequestForOwner.mockResolvedValue(
+			request as never,
+		)
+		mockModule.getPackageMergeRequest.mockResolvedValue(request as never)
+		mockModule.listArtifactServerRefs.mockResolvedValue([
+			{ ref: 'refs/heads/kody/codemod-0018', oid: 'head-1' },
+		])
+
+		await mergePackageMergeRequest({
+			env,
+			packageId: 'package-1',
+			requestId: 'mr-1',
+			ownerUserId: 'owner-1',
+			mergerUserId: 'owner-1',
+			via: 'website',
+			expectedHeadCommit: 'head-1',
+			expectedBaseCommit: 'base-1',
+		})
+
+		const [payload] = mockModule.mergePackageRequest.mock.calls[0] ?? []
+		expect(payload).toBeDefined()
+		expect(payload?.enforceAppCapabilities).toBe(enforcement)
+		expect(payload).not.toHaveProperty('requirePackageDocs')
+		expect(payload).not.toHaveProperty('enforceCredentialStamp')
+	},
+)
+
+test('locked agent merge returns owner guidance but website merge allows locked publish', async () => {
+	const env = testEnv()
+	mockModule.savedPackage.lockedAt = '2026-01-01T00:00:00.000Z'
+	mockModule.mergePackageRequest.mockResolvedValueOnce({
+		status: 'owner_must_merge',
+		request_url: 'https://kody.test/@owner/package?merge_request=mr-1',
+	})
+	const agentResult = await mergePackageMergeRequest({
+		env,
+		packageId: 'package-1',
+		requestId: 'mr-1',
+		ownerUserId: 'owner-1',
+		mergerUserId: 'person-1',
+		via: 'agent',
+		expectedHeadCommit: 'head-1',
+		expectedBaseCommit: 'base-1',
+	})
+	expect(agentResult).toMatchObject({
+		status: 'owner_must_merge',
+		request_url: 'https://kody.test/@owner/package?merge_request=mr-1',
+	})
+	expect(mockModule.mergePackageRequest).toHaveBeenCalled()
+
+	const websiteResult = await mergePackageMergeRequest({
+		env,
+		packageId: 'package-1',
+		requestId: 'mr-1',
+		ownerUserId: 'owner-1',
+		mergerUserId: 'owner-1',
+		via: 'website',
+		expectedHeadCommit: 'head-1',
+		expectedBaseCommit: 'base-1',
+		credentialNeedsApproved: true,
+	})
+	expect(websiteResult).toMatchObject({ status: 'merged' })
+	expect(mockModule.mergePackageRequest).toHaveBeenCalledWith(
+		expect.objectContaining({
+			via: 'website',
+			protectedMainMerge: true,
+			mergerUserId: 'owner-1',
+		}),
+	)
+})
+
+test('locked merge returns unpublished default-branch commit details unchanged', async () => {
+	const env = testEnv()
+	mockModule.savedPackage.lockedAt = '2026-01-01T00:00:00.000Z'
+	mockModule.mergePackageRequest.mockResolvedValueOnce({
+		status: 'main_not_published',
+		current_base_commit: 'main-tip',
+		published_commit: null,
+	})
+	const result = await mergePackageMergeRequest({
+		env,
+		packageId: 'package-1',
+		requestId: 'mr-1',
+		ownerUserId: 'owner-1',
+		mergerUserId: 'person-1',
+		via: 'agent',
+		expectedHeadCommit: 'head-1',
+		expectedBaseCommit: 'base-1',
+	})
+	expect(result).toEqual({
+		status: 'main_not_published',
+		current_base_commit: 'main-tip',
+		published_commit: null,
+	})
+})
+
+test('merge uses the refreshed default-branch pin after another request advances main', async () => {
+	mockModule.resolveArtifactDefaultBranchHead.mockResolvedValue({
+		commit: 'base-2',
+		defaultBranch: 'main',
+	})
+
+	const result = await mergePackageMergeRequest({
+		env: testEnv(),
+		packageId: 'package-1',
+		requestId: 'mr-1',
+		ownerUserId: 'owner-1',
+		mergerUserId: 'owner-1',
+		via: 'website',
+		expectedHeadCommit: 'head-1',
+		expectedBaseCommit: 'base-2',
+	})
+
+	expect(result).toMatchObject({ status: 'merged' })
+	expect(mockModule.mergePackageRequest).toHaveBeenCalledWith(
+		expect.objectContaining({ expectedBaseCommit: 'base-2' }),
+	)
+	expect(mockModule.resolvePackageMergeRequest).toHaveBeenCalledWith(
+		expect.anything(),
+		expect.objectContaining({
+			status: 'merged',
+			baseCommit: 'base-2',
+		}),
+	)
+})
+
+test('finish-publishing retry preserves the stored base when main equals the merge', async () => {
+	mockModule.resolveArtifactDefaultBranchHead.mockResolvedValue({
+		commit: 'merge-1',
+		defaultBranch: 'main',
+	})
+	const env = testEnv()
+
+	await mergePackageMergeRequest({
+		env,
+		packageId: 'package-1',
+		requestId: 'mr-1',
+		ownerUserId: 'owner-1',
+		mergerUserId: 'owner-1',
+		via: 'website',
+		expectedHeadCommit: 'head-1',
+		expectedBaseCommit: 'merge-1',
+	})
+
+	const resolveInput = mockModule.resolvePackageMergeRequest.mock.calls[0]?.[1]
+	expect(resolveInput).not.toHaveProperty('baseCommit')
+})
+
+test('website merge acknowledges an upstream commit contained in the merged tree', async () => {
+	const env = testEnv()
+	mockModule.savedPackage.lockedAt = '2026-01-01T00:00:00.000Z'
+	mockModule.getCommunityForkByForkedPackageId.mockResolvedValueOnce({
+		listingId: 'listing-1',
+	})
+	mockModule.getCommunityListingById.mockResolvedValueOnce({
+		pinnedCommit: 'upstream-1',
+	})
+	mockModule.checkSourceRepoCommitAncestry.mockResolvedValueOnce({
+		isAncestor: true,
+	})
+
+	await mergePackageMergeRequest({
+		env,
+		packageId: 'package-1',
+		requestId: 'mr-1',
+		ownerUserId: 'owner-1',
+		mergerUserId: 'owner-1',
+		via: 'website',
+		expectedHeadCommit: 'head-1',
+		expectedBaseCommit: 'base-1',
+	})
+
+	expect(mockModule.checkSourceRepoCommitAncestry).toHaveBeenCalledWith({
+		env,
+		repoId: 'repo-1',
+		ancestor: 'upstream-1',
+		descendant: 'merge-1',
+	})
+	expect(mockModule.absorbCommunityForkUpstream).toHaveBeenCalledWith({
+		env,
+		userId: 'owner-1',
+		packageId: 'package-1',
+		originCommit: 'upstream-1',
+	})
+})
+
+test('non-owner merge request notice is plain text and excludes the description', async () => {
+	const env = testEnv()
+	const description = 'Do not email this agent-authored description.'
+	mockModule.request.title = 'Add a feature'
+	mockModule.request.description = description
+	mockModule.resolveTransactionalEmailConfig.mockReturnValue({
+		fromEmail: 'kody@example.com',
+	})
+	mockModule.ownerRecipients.push({
+		userId: 'owner-1',
+		email: 'owner@example.com',
+	})
+
+	await openPackageMergeRequest({
+		env,
+		ownerUserId: 'owner-1',
+		packageId: 'package-1',
+		actorUserId: 'opener-1',
+		branch: 'agent/change',
+		title: mockModule.request.title,
+		description,
+	})
+	expect(mockModule.waitUntil).toHaveBeenCalledOnce()
+	await Promise.all(mockModule.noticePromises)
+
+	const sent = mockModule.sendGatedTransactionalEmail.mock.calls[0]?.[0] as
+		| {
+				kind: string
+				category: string
+				message: { subject: string; text: string; html: string }
+		  }
+		| undefined
+	expect(sent).toMatchObject({
+		kind: 'package_owner_notice',
+		category: 'essential',
+		message: {
+			subject: 'Merge request opened for @owner/package',
+			text: [
+				'Add a feature',
+				'Package: @owner/package',
+				'Opened by: Agent Author (@agent-author)',
+				'Review: https://kody.test/@owner/package?merge_request=mr-1',
+			].join('\n\n'),
+		},
+	})
+	const body = sent?.message.text ?? ''
+	expect(body).not.toContain(description)
+	expect(sent?.message.html).not.toContain(description)
+	expect(sent?.message.html).not.toMatch(/<\/?(?:p|a)\b/iu)
+})
+
+test('opening a request as an organization owner sends no owner email', async () => {
+	const env = testEnv()
+	mockModule.savedPackage.userId = 'owner-org'
+	mockModule.ownerMembership = true
+	mockModule.resolveTransactionalEmailConfig.mockReturnValue({
+		fromEmail: 'kody@example.com',
+	})
+	mockModule.ownerRecipients.push({
+		userId: 'owner-1',
+		email: 'owner@example.com',
+	})
+
+	await openPackageMergeRequest({
+		env,
+		ownerUserId: 'owner-org',
+		packageId: 'package-1',
+		actorUserId: 'owner-1',
+		branch: 'agent/change',
+		title: 'Add a feature',
+	})
+
+	expect(mockModule.waitUntil).not.toHaveBeenCalled()
+	expect(mockModule.sendGatedTransactionalEmail).not.toHaveBeenCalled()
+})
+
+test('owner notice failures are captured and never fail opening a request', async () => {
+	const env = testEnv()
+	consoleWarn.mockImplementation(() => {})
+	mockModule.resolveTransactionalEmailConfig.mockReturnValue({
+		fromEmail: 'kody@example.com',
+	})
+	mockModule.ownerRecipients.push({
+		userId: 'owner-1',
+		email: 'owner@example.com',
+	})
+	mockModule.sendGatedTransactionalEmail.mockRejectedValueOnce(
+		new Error('email service unavailable'),
+	)
+
+	await expect(
+		openPackageMergeRequest({
+			env,
+			ownerUserId: 'owner-1',
+			packageId: 'package-1',
+			actorUserId: 'opener-1',
+			branch: 'agent/change',
+			title: 'Add a feature',
+		}),
+	).resolves.toBe(mockModule.request)
+	await Promise.all(mockModule.noticePromises)
+	expect(mockModule.captureException).toHaveBeenCalledOnce()
+	expect(consoleWarn).toHaveBeenCalledWith(
+		'package-merge-request-owner-email-failed',
+		expect.objectContaining({ requestId: 'mr-1' }),
+	)
+})

@@ -6,17 +6,22 @@ import {
 	showPopoverPanel,
 } from '#client/popover-open.ts'
 import type { CSSObject } from '@emotion/react'
-import { useEffect, useRef, useState } from 'react'
-import { useLocation } from '@tanstack/react-router'
+import { useCallback, useRef, useState } from 'react'
+import { useCloseOnNavigation } from './close-on-navigation.ts'
 import { SiteLink } from './site-link.tsx'
 import { renderIcon } from './icon.tsx'
-import { colors, shadows, typography } from '#universal/styles/tokens.ts'
+import {
+	colors,
+	shadows,
+	typography,
+	spacing,
+} from '#universal/styles/tokens.ts'
 import {
 	pageGutter,
 	layoutMaxWidths,
 } from '#universal/styles/style-primitives.ts'
 
-const features = [
+export const featureMenuItems = [
 	{
 		id: 'memory',
 		name: 'Memory',
@@ -41,6 +46,31 @@ const features = [
 		id: 'apps',
 		name: 'Apps',
 		description: 'Give your work an interface.',
+	},
+	{
+		id: 'skills',
+		name: 'Skills',
+		description: 'Playbooks that ship with your packages.',
+	},
+	{
+		id: 'agent-profiles',
+		name: 'Agent profiles',
+		description: 'A scoped identity for each agent.',
+	},
+	{
+		id: 'context',
+		name: 'Execution contexts',
+		description: 'Run work on your own machine.',
+	},
+	{
+		id: 'email',
+		name: 'Email',
+		description: 'An inbox your agents can work from.',
+	},
+	{
+		id: 'files',
+		name: 'Files',
+		description: 'Pages and files you edit together.',
 	},
 ] as const
 const panelId = 'features-navigation'
@@ -70,14 +100,22 @@ export function FeaturesMenu(props: Props) {
 			}
 		}, 180)
 	}
-	useEffect(() => () => clearTimeout(closeTimer.current), [])
+	const triggerRef = useCallback((node: HTMLButtonElement | null) => {
+		trigger.current = node
+		if (!node) return
+		return () => {
+			trigger.current = null
+			clearTimeout(closeTimer.current)
+		}
+	}, [])
 	const mobile = useRef<HTMLDetailsElement>(null)
-	const href = useLocation({ select: (location) => location.href })
-	useEffect(() => {
-		cancelClose()
+	const closeMenus = useCallback(() => {
+		clearTimeout(closeTimer.current)
 		dismissOpenPopoverPanel(panel.current)
 		if (mobile.current) mobile.current.open = false
-	}, [href])
+	}, [])
+	const mobileRef = useCloseOnNavigation(closeMenus, { ref: mobile })
+	const panelRef = useCloseOnNavigation(closeMenus, { ref: panel })
 
 	function links() {
 		return (
@@ -93,10 +131,9 @@ export function FeaturesMenu(props: Props) {
 					<span aria-hidden="true">↗</span>
 				</SiteLink>
 				<div css={gridCss}>
-					{features.map((feature) => (
+					{featureMenuItems.map((feature) => (
 						<SiteLink
 							key={feature.id}
-							aria-label={feature.name}
 							href={`/features/${feature.id}`}
 							aria-current={
 								props.currentPathname === `/features/${feature.id}`
@@ -113,7 +150,10 @@ export function FeaturesMenu(props: Props) {
 							/>
 							<span>
 								<strong>{feature.name}</strong>
-								<small>{feature.description}</small>
+								{/* Hidden so the link is named by the feature alone. An
+								    aria-label here would also match form-field lookups
+								    such as the Email input. */}
+								<small aria-hidden="true">{feature.description}</small>
 							</span>
 						</SiteLink>
 					))}
@@ -122,7 +162,7 @@ export function FeaturesMenu(props: Props) {
 		)
 	}
 	return props.mobile ? (
-		<details ref={mobile} id="features-navigation-mobile" css={mobileCss}>
+		<details ref={mobileRef} id="features-navigation-mobile" css={mobileCss}>
 			<summary>
 				Features{' '}
 				<span aria-hidden="true">
@@ -152,8 +192,9 @@ export function FeaturesMenu(props: Props) {
 				}
 			}}
 		>
+			{/* oxlint-disable-next-line kody-custom/prefer-shared-button -- nav menu trigger styled as a nav link */}
 			<button
-				ref={trigger}
+				ref={triggerRef}
 				onPointerDown={(event) => {
 					lastPointerType.current = event.pointerType
 				}}
@@ -188,7 +229,7 @@ export function FeaturesMenu(props: Props) {
 			</button>
 			<div
 				id={panelId}
-				ref={panel}
+				ref={panelRef}
 				popover="auto"
 				aria-label="Features"
 				css={panelCss}
@@ -204,7 +245,7 @@ const triggerCss: CSSObject = {
 	anchorName: '--features-navigation',
 	display: 'inline-flex',
 	alignItems: 'center',
-	gap: '.4rem',
+	gap: spacing.sm,
 	padding: 0,
 	minHeight: '44px',
 	border: 0,
@@ -228,7 +269,7 @@ const panelCss: CSSObject = {
 	maxHeight: 'calc(100dvh - 6rem)',
 	overflowY: 'auto' as const,
 	margin: 0,
-	padding: '.6rem',
+	padding: spacing.sm,
 	boxSizing: 'border-box' as const,
 	border: `1px solid ${colors.border}`,
 	borderRadius: '1rem',
@@ -239,7 +280,7 @@ const panelCss: CSSObject = {
 		positionAnchor: '--features-navigation',
 		top: 'anchor(bottom)',
 		left: 'anchor(start)',
-		marginTop: '.75rem',
+		marginTop: spacing.md,
 		positionTryFallbacks: 'flip-inline',
 	},
 	'&:popover-open': { display: 'block' },
@@ -256,8 +297,8 @@ const overviewCss: CSSObject = {
 	display: 'flex',
 	alignItems: 'center',
 	justifyContent: 'space-between',
-	gap: '1rem',
-	padding: '.85rem',
+	gap: spacing.md,
+	padding: spacing.md,
 	textDecoration: 'none',
 	color: colors.text,
 	fontWeight: 600,
@@ -270,20 +311,20 @@ const overviewCss: CSSObject = {
 const gridCss: CSSObject = {
 	display: 'grid',
 	gridTemplateColumns: '1fr 1fr',
-	gap: '.25rem',
+	gap: spacing.xs,
 	borderTop: `1px solid ${colors.border}`,
-	paddingTop: '.5rem',
-	marginTop: '.3rem',
+	paddingTop: spacing.sm,
+	marginTop: spacing.xs,
 }
 const featureCss: CSSObject = {
 	display: 'flex',
 	alignItems: 'center',
-	gap: '.7rem',
-	padding: '.85rem',
+	gap: spacing.sm,
+	padding: spacing.md,
 	borderRadius: '.6rem',
 	textDecoration: 'none',
 	color: colors.text,
-	'& > span': { display: 'grid', gap: '.25rem' },
+	'& > span': { display: 'grid', gap: spacing.xs },
 	// Full orbs need room for the white glyph; keep a 16px floor.
 	'& img': { flexShrink: 0, minWidth: 16, minHeight: 16 },
 	'& strong': { fontWeight: 600, fontSize: '.95rem' },
@@ -299,7 +340,7 @@ const mobileCss: CSSObject = {
 		alignItems: 'center',
 		justifyContent: 'space-between',
 		minHeight: '44px',
-		padding: '0 .85rem',
+		padding: `0 ${spacing.md}`,
 		fontWeight: 550,
 		cursor: 'pointer',
 		listStyle: 'none',

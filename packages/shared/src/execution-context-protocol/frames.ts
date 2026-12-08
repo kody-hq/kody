@@ -28,15 +28,22 @@ export const ecpCommitGraceMs = 2_000
 /** Kody cancels a committed run this long after its deadline (`deadline`). */
 export const ecpDeadlineCancelGraceMs = 5_000
 export const ecpLostAfterDeadlineMs = 30_000
+/**
+ * A daemon with {@link ecpRunStartAckFeature} answers `run.commit` with
+ * `run.ready` and starts on `run.start`. A committed run with no `run.ready`
+ * this long after the commit is lost unstarted.
+ */
+export const ecpRunReadyWindowMs = 5_000
 export const ecpMaxRunLogLines = 200
 export const ecpMaxConcurrentRunsCap = 8
-export const ecpMaxChainContexts = 3
+export const ecpMaxChainContexts = 8
 export const ecpFramesPerSecond = 50
 
 export const ecpServerFrameTypes = [
 	'welcome',
 	'run.request',
 	'run.commit',
+	'run.start',
 	'run.abort',
 	'run.cancel',
 	'run.result.ack',
@@ -53,8 +60,10 @@ export const ecpContextFrameTypes = [
 	'capabilities.update',
 	'run.accept',
 	'run.reject',
+	'run.ready',
 	'run.log',
 	'run.result',
+	'run.hops',
 	'run.cancel.ack',
 	'grant.ack',
 	'command.finished',
@@ -123,7 +132,12 @@ export type EcpGrant = {
 	 * turn it off. The daemon also requires its local policy to allow it.
 	 */
 	commands?: EcpCommandsGrant
-	limits: { timeoutMs: number; memoryMb: number; maxConcurrent: number }
+	limits: {
+		timeoutMs: number
+		timeoutMsExplicit?: boolean
+		memoryMb: number
+		maxConcurrent: number
+	}
 	payload: {
 		maxRequestBytes: number
 		maxResultBytes: number
@@ -177,6 +191,29 @@ export type EcpRunSource =
 	| { kind: 'code'; code: string; sha256: string }
 	| EcpPublishBuildSource
 
+/** Version of the publish plan and sealed build document, separate from ECP. */
+export const publishBuilderVersion = 3
+
+export type PublishBuildArtifactTarget = {
+	kind: 'app' | 'app-client' | 'importable-module' | 'job' | 'module'
+	artifactName?: string | null
+	entryPoint: string
+	bundleKind: 'app' | 'app-client' | 'module' | 'importable-module'
+}
+
+export type PublishBuildTypecheckTarget = {
+	path: string
+	kind: 'callable' | 'module'
+	emittedEventTopics: Array<string>
+}
+
+export type PublishBuildPlan = {
+	manifestSha256: string
+	rootManifest: Record<string, unknown>
+	artifactTargets: Array<PublishBuildArtifactTarget>
+	typecheckTargets: Array<PublishBuildTypecheckTarget>
+}
+
 export type EcpPublishBuildSource = {
 	kind: 'publish-build'
 	buildId: string
@@ -184,6 +221,8 @@ export type EcpPublishBuildSource = {
 	packageName: string
 	commit: string
 	builderVersion: number
+	builderDigest?: string
+	plan: PublishBuildPlan
 	/** Entity source root and manifest path; default `/` and `package.json`. */
 	sourceRoot?: string
 	manifestPath?: string
@@ -199,8 +238,35 @@ export type EcpPublishBuildSource = {
  * when its daemon does not advertise it (older daemons mount them for all).
  */
 export const ecpHostOperatorOnlyFeature = 'host-operator-only'
+/**
+ * The daemon starts a committed run only after Kody confirms it heard the
+ * daemon was ready (`run.commit` with `startAck`, then `run.ready`, then
+ * `run.start`). A run lost before `run.ready` never started, so Kody can
+ * send it to the next target. Daemons from CLI releases before this feature
+ * start on `run.commit`; Kody keeps serving them, as it does for every
+ * feature here, and treats their lost runs as possibly started.
+ */
+export const ecpRunStartAckFeature = 'run-start-ack'
+export const ecpCancelTimingFeature = 'cancel-timing'
+/**
+ * The daemon transpiles execute code as TypeScript, like Kody cloud. Older
+ * daemons run it as plain JavaScript, so TypeScript skips them.
+ */
+export const ecpTypeScriptSourceFeature = 'typescript-source'
+/**
+ * The daemon has git and can build from Kody's manifest plan.
+ */
+export const ecpPublishBuildFeature = 'publish-build-server-plan'
+/**
+ * The daemon's run store carries the package-bound runtime services a hosted
+ * run store carries (`packageStorage`, `readOnlyPackageStorage`,
+ * `packageSecrets`, `credential`). Older daemons lack them, so Kody skips them
+ * for code that loads saved packages.
+ */
+export const ecpPackageRuntimeStoreFeature = 'package-runtime-store'
 
 export type EcpRunRequestBody = {
+	hopRecordingExpiresAt?: number
 	runId: string
 	deadline: number
 	acceptBy: number
@@ -213,13 +279,16 @@ export type EcpRunRequestBody = {
 	source: EcpRunSource
 	params: unknown
 	conversationId?: string
+	/** Soft cap on the serialized result value, matching cloud `execute`. */
+	responseLimit?: number
 	credentialPicks: Record<string, Array<string>>
 	limits: { timeoutMs: number; maxResultBytes: number; memoryMb: number }
 	grantVersion: number
 	apiUrl: string
 	/**
 	 * True for runs whose requester is not the operator. The daemon gives
-	 * these runs no host folders and no host commands.
+	 * these runs no host folders and no shell, only the named commands and
+	 * local network destinations Kody says they were granted.
 	 */
 	sharedRun?: boolean
 }
@@ -237,6 +306,107 @@ export type EcpRunResultBody = {
 	timing?: EcpRunTiming
 }
 
+export const packageGraphCacheMissReasons = [
+	'no_entry',
+	'revision_changed',
+	'no_revision',
+	'no_cache',
+] as const
+
+export type PackageGraphCacheMiss =
+	(typeof packageGraphCacheMissReasons)[number]
+
+export type EcpHopOperation = {
+	op: string
+	count: number
+	totalMs: number
+	p50Ms: number
+	p95Ms: number
+	maxMs: number
+	serverMs: number
+	accountStateMs: number
+	writeLeaseMs: number
+	dispatchMs: number
+	failed: number
+}
+
+export type EcpSlowHop = {
+	op: string
+	ms: number
+	atMs: number
+	serverMs?: number
+	accountStateMs?: number
+	writeLeaseMs?: number
+	dispatchMs?: number
+	leaseMs?: number
+	newConnection?: boolean
+	failed: boolean
+}
+
+export const ecpHopAttributionMaxBytes = 8 * 1024
+export const ecpHopRecordingChunkSize = 256
+
+export const ecpHopSampleTimingFields = [
+	'atMs',
+	'ms',
+	'connectMs',
+	// Sum of the exclusive top-level Server-Timing phases.
+	'serverMs',
+	'leaseMs',
+	'leaseSessionMs',
+	'leaseOutsideSessionMs',
+	'accessMs',
+	'accountStateMs',
+	'writeLeaseMs',
+	'operationMs',
+	'dispatchMs',
+	'storageAuthorityMs',
+	'storageLimitMs',
+	'storageUsageMs',
+	'storageUsageMeterMs',
+	'storageUsageInventoryMs',
+	'storageInventorySqlMs',
+	'storageInventoryRowsRead',
+	'storageInventoryRetryCount',
+	'storageInventoryD1RetryCount',
+	'storageInventoryBackoffMs',
+	'storageUsageProbeMs',
+	'storageSetRpcMs',
+	'storageSetSetupMs',
+	'storageSetToDoEntryMs',
+	'storageSetSqliteMs',
+	'storageSetPostWriteMs',
+] as const
+
+export const ecpStorageInventoryRegionPattern = /^[A-Za-z0-9_-]{1,32}$/
+
+export type EcpHopSample = {
+	op: string
+	atMs: number
+	ms: number
+	storageInventoryRegion?: string
+	storageInventoryPrimary?: boolean
+} & Partial<Record<(typeof ecpHopSampleTimingFields)[number], number>>
+export const ecpHopOpMaxLength = 80
+export const ecpHopOperationLimit = 20
+export const ecpSlowHopLimit = 10
+
+export function boundHopAttribution(
+	hopOps: Array<EcpHopOperation>,
+	hopSlowest: Array<EcpSlowHop>,
+) {
+	const attribution = { hopOps, hopSlowest }
+	const encoder = new TextEncoder()
+	while (
+		encoder.encode(JSON.stringify(attribution)).byteLength >
+		ecpHopAttributionMaxBytes
+	) {
+		if (hopSlowest.length > 0) hopSlowest.pop()
+		else hopOps.pop()
+	}
+	return attribution
+}
+
 /** Where a run's time went on the daemon, in ms on the daemon's clock. */
 export type EcpRunTiming = {
 	/** run.commit received until the run started. */
@@ -245,7 +415,44 @@ export type EcpRunTiming = {
 	setupMs: number
 	packageGraphMs?: number
 	packageGraphCached?: boolean
+	packageGraphCacheMiss?: PackageGraphCacheMiss
 	executeMs: number
+	/** Number of CapabilityProxy HTTP hops made during the run. */
+	hopCount?: number
+	/** Total wall-clock ms spent waiting on CapabilityProxy HTTP hops. */
+	hopMs?: number
+	/** Median and slowest single hop, client wall time. */
+	hopP50Ms?: number
+	hopP95Ms?: number
+	hopMaxMs?: number
+	/** Hops that opened a new connection, and their total DNS / TCP / TLS ms. */
+	hopNewConnections?: number
+	hopConnectMs?: number
+	/** Median of Kody's Server-Timing total, and of client time minus it (network). */
+	hopServerP50Ms?: number
+	hopWireP50Ms?: number
+	/** Median Server-Timing phases: lease check (and its time inside the session), run access, account state, dispatch. */
+	hopLeaseP50Ms?: number
+	hopLeaseSessionP50Ms?: number
+	hopAccessP50Ms?: number
+	hopAccountP50Ms?: number
+	hopAccountStateP50Ms?: number
+	hopWriteLeaseP50Ms?: number
+	hopOperationP50Ms?: number
+	hopDispatchP50Ms?: number
+	hopServerMs?: number
+	hopWireMs?: number
+	hopAccountStateMs?: number
+	hopWriteLeaseMs?: number
+	hopOperationMs?: number
+	hopDispatchMs?: number
+	hopLeaseMs?: number
+	hopReadCount?: number
+	hopWriteCount?: number
+	hopFailedCount?: number
+	hopSamplesDropped?: number
+	hopOps?: Array<EcpHopOperation>
+	hopSlowest?: Array<EcpSlowHop>
 	/** run.commit received until the result was sent. */
 	daemonMs: number
 }

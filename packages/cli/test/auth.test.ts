@@ -35,10 +35,10 @@ const previous: StoredCredentials = {
 	scope: 'profile email',
 }
 
-function captureWarns(): { warnings: string[]; restore: () => void } {
-	const warnings: string[] = []
+function captureWarns(): { warnings: Array<string>; restore: () => void } {
+	const warnings: Array<string> = []
 	const original = console.warn
-	console.warn = (...args: unknown[]) => {
+	console.warn = (...args: Array<unknown>) => {
 		warnings.push(args.map(String).join(' '))
 	}
 	return {

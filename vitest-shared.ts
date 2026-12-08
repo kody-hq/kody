@@ -65,11 +65,16 @@ export const sharedProjectConfig = {
 		// Wrangler servers on 4-core machines; leave a core free so their
 		// startup is not starved by test workers. Workers-unit may lower this
 		// further under `KODY_VALIDATE_LOAD` (see vitest.workers.config.ts).
-		maxWorkers: process.env.CI ? 3 : undefined,
+		maxWorkers:
+			process.env.CI && !process.env.KODY_UNIT_TEST_SHARD_SLOTS ? 3 : undefined,
 		clearMocks: true,
 		mockReset: true,
 		setupFiles: [
 			resolve(rootDir, 'packages/worker/src/test-support/console-spies.ts'),
+			// Records evaluated modules for pre-push selection (tools/test-module-map.ts).
+			...(process.env.KODY_TEST_MODULE_MAP_OUT
+				? [resolve(rootDir, 'tools/vitest-module-map-setup.ts')]
+				: []),
 		],
 		// msw's cookie store probes `typeof localStorage`, which trips Node's
 		// experimental localStorage warning in every fork that loads it.

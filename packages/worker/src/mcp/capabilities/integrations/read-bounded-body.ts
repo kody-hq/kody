@@ -50,6 +50,7 @@ export async function readBoundedBodyBytes(
 
 			totalBytes += value.byteLength
 			if (totalBytes > maxBytes) {
+				// A failed cancel only means the upstream is already gone.
 				void reader.cancel().catch(() => {})
 				throw new BoundedBodyTooLargeError(maxBytes)
 			}
@@ -60,6 +61,7 @@ export async function readBoundedBodyBytes(
 		if (error instanceof BoundedBodyTooLargeError) {
 			throw error
 		}
+		// A failed cancel only means the upstream is already gone.
 		void reader.cancel().catch(() => {})
 		throw error
 	}
@@ -107,6 +109,7 @@ export async function readBoundedBody(
 
 			totalBytes += value.byteLength
 			if (totalBytes > maxBytes) {
+				// A failed cancel only means the upstream is already gone.
 				void reader.cancel().catch(() => {})
 				throw new BoundedBodyTooLargeError(maxBytes)
 			}
@@ -120,6 +123,7 @@ export async function readBoundedBody(
 		if (error instanceof BoundedBodyTooLargeError) {
 			throw error
 		}
+		// A failed cancel only means the upstream is already gone.
 		void reader.cancel().catch(() => {})
 		throw error
 	}

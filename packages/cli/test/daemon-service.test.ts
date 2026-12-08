@@ -1,6 +1,8 @@
+import type { WrappingKeySource } from '../src/execution-context/keystore.js'
 import assert from 'node:assert/strict'
 import {
 	existsSync,
+	mkdirSync,
 	mkdtempSync,
 	rmSync,
 	readFileSync,
@@ -9,8 +11,9 @@ import {
 } from 'node:fs'
 import os, { tmpdir } from 'node:os'
 import { syncBuiltinESMExports } from 'node:module'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { mock, test } from 'node:test'
+import type { CommandRunner } from '../src/execution-context/service.js'
 
 const configHome = mkdtempSync(join(tmpdir(), 'kody-daemon-service-'))
 // macOS ignores XDG_CONFIG_HOME, and Windows uses APPDATA. Keep daemon
@@ -26,15 +29,14 @@ const { generateContextKey, importContextKey } =
 const { runDaemon } = await import('../src/execution-context/daemon.js')
 const keystore = await import('../src/execution-context/keystore.js')
 const service = await import('../src/execution-context/service.js')
+const runnerLock = await import('../src/execution-context/runner-lock.js')
 const serviceCommands =
 	await import('../src/execution-context/service-commands.js')
 
 const apiUrl = 'https://api.kody.test'
 const entry = join(configHome, 'cli', 'dist', 'bin.js')
 writeFileSync(join(configHome, 'placeholder'), '')
-await import('node:fs').then(({ mkdirSync }) =>
-	mkdirSync(join(configHome, 'cli', 'dist'), { recursive: true }),
-)
+mkdirSync(join(configHome, 'cli', 'dist'), { recursive: true })
 writeFileSync(entry, '')
 const program = { node: process.execPath, entry, version: '1.2.3' }
 
@@ -48,7 +50,6 @@ function unitInput(
 		apiUrl,
 		program,
 		paths: service.servicePaths({ apiUrl, ecid, manager }),
-		maxConcurrent: 3,
 		platform:
 			manager === 'systemd'
 				? 'linux'
@@ -93,7 +94,7 @@ test('the systemd unit restarts on crashes, not on a revoke, and holds no secret
 	)
 	assert.match(
 		unit,
-		/ExecStart=".*node(?:\.exe)?" ".*bin\.js" "daemon" "--context" "ec_unit" "--api-url" "https:\/\/api\.kody\.test" "--max-concurrent" "3"/,
+		/ExecStart=".*node(?:\.exe)?" ".*bin\.js" "daemon" "--context" "ec_unit" "--api-url" "https:\/\/api\.kody\.test"$/m,
 	)
 	assertNoSecrets(unit)
 	assert.deepEqual(service.programInUnit(unit, 'systemd'), {
@@ -224,13 +225,10 @@ test('the Windows logon task supervises the daemon without secrets or admin righ
 	assert.match(xml, /-WindowStyle Hidden -File &quot;C:\\Users\\me &amp; you/)
 })
 
-test('Task Scheduler status, restart, and disable drive schtasks', () => {
+test('Task Scheduler status, restart, and disable drive schtasks', async () => {
 	const calls: Array<Call> = []
 	let state = 'Running'
-	const run: import('../src/execution-context/service.js').CommandRunner = (
-		command,
-		args,
-	) => {
+	const run: CommandRunner = (command, args) => {
 		calls.push([command, ...args])
 		if (command === 'powershell.exe')
 			return { ok: true, stdout: `${state}\r\n`, stderr: '' }
@@ -274,12 +272,16 @@ test('Task Scheduler status, restart, and disable drive schtasks', () => {
 	})
 	assert.equal(disabled.enabled, false)
 	calls.length = 0
-	service.restartService({ manager: 'taskscheduler', ecid: 'ec_win', run })
+	await service.restartService({
+		manager: 'taskscheduler',
+		ecid: 'ec_win',
+		run,
+	})
 	assert.deepEqual(calls, [
 		['schtasks.exe', '/Run', '/TN', '\\Kody\\kody-daemon-ec_win'],
 	])
 	calls.length = 0
-	service.startService({ manager: 'taskscheduler', ecid: 'ec_win', run })
+	await service.startService({ manager: 'taskscheduler', ecid: 'ec_win', run })
 	assert.deepEqual(calls, [
 		['schtasks.exe', '/Change', '/TN', '\\Kody\\kody-daemon-ec_win', '/ENABLE'],
 		['schtasks.exe', '/Run', '/TN', '\\Kody\\kody-daemon-ec_win'],
@@ -334,10 +336,7 @@ function fakeSystemd(state: {
 	pid?: number
 }) {
 	const calls: Array<Call> = []
-	const run: import('../src/execution-context/service.js').CommandRunner = (
-		command,
-		args,
-	) => {
+	const run: CommandRunner = (command, args) => {
 		calls.push([command, ...args])
 		if (command === 'loginctl')
 			return { ok: true, stdout: `${state.linger}\n`, stderr: '' }
@@ -363,16 +362,18 @@ function fakeSystemd(state: {
 
 async function storeContext(
 	ecid: string,
-	wrapping: import('../src/execution-context/keystore.js').WrappingKeySource,
+	wrapping: WrappingKeySource,
+	name = 'Build box',
+	orgSlug: string | null = null,
 ) {
 	const { publicKeyJwk, privateKeyJwk } = await generateContextKey()
 	await keystore.saveContext({
 		context: {
 			version: 1,
 			ecid,
-			name: 'Build box',
+			name,
 			apiUrl,
-			orgSlug: null,
+			orgSlug,
 			publicKeyJwk,
 		},
 		privateJwk: privateKeyJwk,
@@ -548,6 +549,389 @@ test('install writes the unit, starts it, repairs on re-run, and restarts onto a
 	)
 })
 
+function fakeLaunchd() {
+	const calls: Array<Call> = []
+	let loaded = true
+	const run: CommandRunner = (command, args) => {
+		calls.push([command, ...args])
+		if (args[0] === 'bootout') {
+			loaded = false
+			return { ok: true, stdout: '', stderr: '' }
+		}
+		if (args[0] === 'bootstrap') {
+			loaded = true
+			return { ok: true, stdout: '', stderr: '' }
+		}
+		if (args[0] === 'print')
+			return loaded
+				? { ok: true, stdout: 'state = running\npid = 493\n', stderr: '' }
+				: { ok: false, stdout: '', stderr: 'Could not find service' }
+		return { ok: true, stdout: '', stderr: '' }
+	}
+	return { calls, run }
+}
+
+function fakeTaskScheduler() {
+	const calls: Array<Call> = []
+	const run: CommandRunner = (command, args) => {
+		calls.push([command, ...args])
+		if (command === 'powershell.exe')
+			return { ok: true, stdout: 'Running\r\n', stderr: '' }
+		return { ok: true, stdout: '', stderr: '' }
+	}
+	return { calls, run }
+}
+
+test('install leaves a running, current service alone and reports it up without waiting for a new pid', async () => {
+	const managers = [
+		{
+			manager: 'systemd',
+			platform: 'linux',
+			fake: () => fakeSystemd({ active: true, enabled: true, linger: 'yes' }),
+			restarts: (c: Call) => c[2] === 'restart' || c[2] === 'start',
+		},
+		{
+			manager: 'launchd',
+			platform: 'darwin',
+			fake: fakeLaunchd,
+			restarts: (c: Call) => c[1] === 'kickstart' || c[1] === 'bootstrap',
+		},
+		{
+			manager: 'taskscheduler',
+			platform: 'win32',
+			fake: fakeTaskScheduler,
+			restarts: (c: Call) => c[1] === '/Run' || c[1] === '/End',
+		},
+	] as const
+	for (const { manager, platform, fake, restarts } of managers) {
+		const ecid = `ec_current_${manager}`
+		await storeContext(
+			ecid,
+			keystore.fileWrappingKey({ apiUrl, ecid, create: true }),
+		)
+		const { calls, run } = fake()
+		const lines: Array<string> = []
+		const env = {
+			apiUrl,
+			clientVersion: '1.2.3',
+			write: (text: string) => lines.push(text),
+			platform,
+			isRoot: false,
+			entryPath: entry,
+			tmpDir: null,
+			run,
+			startupWaitMs: 0,
+		}
+		await serviceCommands.installDaemonService(env, { ecid })
+		const paths = service.servicePaths({ apiUrl, ecid, manager })
+		service.writeJson(paths.statePath, {
+			pid: manager === 'launchd' ? 493 : 4242,
+			version: '1.2.3',
+			service: manager,
+			startedAt: 'x',
+		})
+		calls.length = 0
+		lines.length = 0
+		const startedAt = Date.now()
+		const status = await serviceCommands.installDaemonService(
+			{ ...env, startupWaitMs: 5_000 },
+			{ ecid },
+		)
+		assert.ok(Date.now() - startedAt < 4_000, `${manager} did not wait`)
+		assert.deepEqual(calls.filter(restarts), [], `${manager} restarts nothing`)
+		assert.equal(status.started, true, manager)
+		assert.equal(status.ok, true, manager)
+		assert.equal(status.runningVersion, '1.2.3', manager)
+		const output = lines.join('')
+		assert.match(output, /Checked the kody daemon service/)
+		assert.doesNotMatch(output, /has not reported in yet/)
+	}
+})
+
+test('install does not count a terminal daemon holding the context as the service coming up', async () => {
+	const ecid = 'ec_foreground'
+	await storeContext(
+		ecid,
+		keystore.fileWrappingKey({ apiUrl, ecid, create: true }),
+	)
+	const systemd = fakeSystemd({ active: true, enabled: true, linger: 'yes' })
+	const lines: Array<string> = []
+	const env = {
+		apiUrl,
+		clientVersion: '1.2.3',
+		write: (text: string) => lines.push(text),
+		platform: 'linux' as const,
+		isRoot: false,
+		entryPath: entry,
+		tmpDir: null,
+		run: systemd.run,
+		startupWaitMs: 0,
+	}
+	await serviceCommands.installDaemonService(env, { ecid })
+	const paths = service.servicePaths({ apiUrl, ecid, manager: 'systemd' })
+	service.writeJson(paths.statePath, {
+		pid: 7777,
+		version: '1.2.3',
+		service: null,
+		startedAt: 'x',
+	})
+	lines.length = 0
+	const status = await serviceCommands.installDaemonService(
+		{ ...env, startupWaitMs: 300 },
+		{ ecid },
+	)
+	assert.equal(status.started, false)
+	assert.equal(status.ok, false)
+	assert.match(lines.join(''), /has not reported in yet/)
+})
+
+test('install starts a loaded LaunchAgent that is not running', async () => {
+	const ecid = 'ec_launchd_stopped'
+	await storeContext(
+		ecid,
+		keystore.fileWrappingKey({ apiUrl, ecid, create: true }),
+	)
+	const { calls, run } = fakeLaunchd()
+	const env = {
+		apiUrl,
+		clientVersion: '1.2.3',
+		write: () => {},
+		platform: 'darwin' as const,
+		isRoot: false,
+		entryPath: entry,
+		tmpDir: null,
+		run,
+		startupWaitMs: 0,
+	}
+	await serviceCommands.installDaemonService(env, { ecid })
+	const stopped: typeof run = (command, args) =>
+		args[0] === 'print'
+			? (calls.push([command, ...args]),
+				{ ok: true, stdout: 'state = not running\n', stderr: '' })
+			: run(command, args)
+	calls.length = 0
+	await serviceCommands.installDaemonService({ ...env, run: stopped }, { ecid })
+	const started = calls.filter(
+		(c) => c[1] === 'kickstart' || c[1] === 'bootstrap',
+	)
+	assert.deepEqual(
+		started.map((c) => c.slice(0, 2)),
+		[['launchctl', 'kickstart']],
+	)
+	assert.ok(!started[0]?.includes('-k'), 'starts without killing anything')
+})
+
+test('a service whose node an upgrade deleted is rewritten onto a node that exists, keeping its CLI entry', async () => {
+	const ecid = 'ec_repair'
+	const paths = service.servicePaths({ apiUrl, ecid, manager: 'systemd' })
+	const gone = '/opt/homebrew/Cellar/node/26.13.1_4/bin/node'
+	const writeUnit = (node: string, cliEntry = entry) => {
+		mkdirSync(dirname(paths.unitPath), { recursive: true })
+		writeFileSync(
+			paths.unitPath,
+			service.systemdUnit({
+				...unitInput('systemd', ecid),
+				program: { ...program, node, entry: cliEntry },
+			}),
+		)
+	}
+	const { calls, run } = fakeSystemd({
+		active: true,
+		enabled: true,
+		linger: 'yes',
+	})
+	const env = {
+		apiUrl,
+		clientVersion: '1.2.3',
+		write: () => {},
+		platform: 'linux' as const,
+		nodePath: process.execPath,
+		run,
+	}
+	const lines: Array<string> = []
+	const log = (line: string) => lines.push(line)
+
+	writeUnit(process.execPath)
+	assert.deepEqual(
+		await serviceCommands.repairServiceProgram(env, { ecid, log }),
+		{
+			kind: 'ok',
+		},
+	)
+	assert.deepEqual(lines, [])
+
+	writeUnit(gone)
+	const repaired = await serviceCommands.repairServiceProgram(env, {
+		ecid,
+		log,
+	})
+	assert.equal(repaired.kind, 'repaired')
+	const rewritten = service.programInUnit(
+		readFileSync(paths.unitPath, 'utf8'),
+		'systemd',
+	)
+	assert.equal(rewritten.entry, entry)
+	assert.ok(rewritten.node && existsSync(rewritten.node))
+	assert.notEqual(rewritten.node, gone)
+	assert.ok(calls.some((c) => c.join(' ') === 'systemctl --user daemon-reload'))
+	assert.match(
+		lines.join('\n'),
+		/no longer exists \(\/opt\/homebrew\/Cellar\/node\/26\.13\.1_4\/bin\/node\)/,
+	)
+	assert.match(lines.join('\n'), /rewrote .* to start .* \(Node\.js v/)
+
+	// The CLI it starts is gone too: nothing to point at, so it says how to fix it.
+	writeUnit(gone, join(configHome, 'gone', 'bin.js'))
+	const failed = await serviceCommands.repairServiceProgram(env, { ecid, log })
+	assert.equal(failed.kind, 'failed')
+	assert.match(
+		(failed as { error: string }).error,
+		/Fix: npm install -g @kodycodes\/cli && kody daemon install$/,
+	)
+	rmSync(paths.unitPath, { force: true })
+
+	// launchd keeps the deleted program loaded after the file is fixed, so a
+	// later restart in the same process must not exit onto it either.
+	const plist = service.servicePaths({ apiUrl, ecid, manager: 'launchd' })
+	mkdirSync(dirname(plist.unitPath), { recursive: true })
+	writeFileSync(
+		plist.unitPath,
+		service.launchdPlist({
+			...unitInput('launchd', ecid),
+			program: { ...program, node: gone },
+		}),
+	)
+	const mac = { ...env, platform: 'darwin' as const }
+	assert.deepEqual(
+		await serviceCommands.repairServiceProgram(mac, { ecid, log }),
+		{ kind: 'repaired' },
+	)
+	assert.deepEqual(
+		await serviceCommands.repairServiceProgram(mac, { ecid, log }),
+		{ kind: 'repaired' },
+	)
+	rmSync(plist.unitPath, { force: true })
+})
+
+test('install reloads a LaunchAgent whose loaded definition still starts a deleted node', async () => {
+	const ecid = 'ec_launchd_stale'
+	await storeContext(
+		ecid,
+		keystore.fileWrappingKey({ apiUrl, ecid, create: true }),
+	)
+	const gone = '/opt/homebrew/Cellar/node/26.13.1_4/bin/node'
+	const { calls, run } = fakeLaunchd()
+	const env = {
+		apiUrl,
+		clientVersion: '1.2.3',
+		write: () => {},
+		platform: 'darwin' as const,
+		isRoot: false,
+		entryPath: entry,
+		nodePath: process.execPath,
+		tmpDir: null,
+		run,
+		startupWaitMs: 0,
+		delay: async () => {},
+	}
+	await serviceCommands.installDaemonService(env, { ecid })
+	const stale: typeof run = (command, args) =>
+		args[0] === 'print'
+			? (calls.push([command, ...args]),
+				{
+					ok: true,
+					stdout: `state = running\npid = 493\nprogram = ${gone}\narguments = {\n\t\t${gone}\n\t\t${entry}\n\t}\n`,
+					stderr: '',
+				})
+			: run(command, args)
+	calls.length = 0
+	await serviceCommands.installDaemonService({ ...env, run: stale }, { ecid })
+	assert.deepEqual(
+		calls
+			.filter((c) => c[1] === 'bootout' || c[1] === 'bootstrap')
+			.map((c) => c[1]),
+		['bootout', 'bootstrap'],
+	)
+	const status = service.serviceStatus({
+		apiUrl,
+		ecid,
+		cliVersion: '1.2.3',
+		platform: 'darwin',
+		isRoot: false,
+		tmpDir: null,
+		run: stale,
+	})
+	const reload = status.problems.find((p) => p.code === 'unit-reload-pending')
+	assert.equal(reload?.fix, 'kody daemon install')
+	assert.ok(reload?.message.includes(gone))
+})
+
+test('install restarting an older daemon waits for the new process and fails when none reports in', async () => {
+	const ecid = 'ec_restart_wait'
+	await storeContext(
+		ecid,
+		keystore.fileWrappingKey({ apiUrl, ecid, create: true }),
+	)
+	const paths = service.servicePaths({ apiUrl, ecid, manager: 'systemd' })
+	const systemd = fakeSystemd({ active: true, enabled: true, linger: 'yes' })
+	let comesBack = true
+	const run: CommandRunner = (command, args) => {
+		if (args[1] === 'restart' && comesBack) {
+			service.writeJson(paths.statePath, {
+				pid: 4242,
+				version: '1.2.3',
+				service: 'systemd',
+				startedAt: 'after-restart',
+			})
+		}
+		return systemd.run(command, args)
+	}
+	const lines: Array<string> = []
+	const env = {
+		apiUrl,
+		clientVersion: '1.2.3',
+		write: (text: string) => lines.push(text),
+		platform: 'linux' as const,
+		isRoot: false,
+		entryPath: entry,
+		tmpDir: null,
+		run,
+		startupWaitMs: 0,
+	}
+	await serviceCommands.installDaemonService(env, { ecid })
+	const older = {
+		pid: 4242,
+		version: '1.0.0',
+		service: 'systemd',
+		startedAt: 'before',
+	}
+	const verbs = () =>
+		systemd.calls.filter((c) => c[0] === 'systemctl').map((c) => c[2])
+
+	service.writeJson(paths.statePath, older)
+	systemd.calls.length = 0
+	const restarted = await serviceCommands.installDaemonService(
+		{ ...env, startupWaitMs: 5_000 },
+		{ ecid },
+	)
+	assert.ok(verbs().includes('restart'))
+	assert.equal(restarted.started, true)
+	assert.equal(restarted.ok, true)
+
+	comesBack = false
+	service.writeJson(paths.statePath, older)
+	systemd.calls.length = 0
+	lines.length = 0
+	const failed = await serviceCommands.installDaemonService(
+		{ ...env, startupWaitMs: 300 },
+		{ ecid },
+	)
+	assert.ok(verbs().includes('restart'))
+	assert.equal(failed.started, false)
+	assert.equal(failed.ok, false)
+	assert.match(lines.join(''), /has not reported in yet/)
+})
+
 test('uninstall removes the service and offers to revoke; revoking offers to uninstall', async () => {
 	const ecid = 'ec_uninstall'
 	await storeContext(
@@ -595,14 +979,129 @@ test('uninstall removes the service and offers to revoke; revoking offers to uni
 				`systemctl --user disable --now kody-daemon-${ecid}.service`,
 		),
 	)
+	assert.equal(keystore.readStoredContext(apiUrl, ecid), null)
 
+	await storeContext(
+		ecid,
+		keystore.fileWrappingKey({ apiUrl, ecid, create: true }),
+	)
 	await serviceCommands.installDaemonService(env, { ecid })
 	await serviceCommands.offerUninstallAfterRevoke(env, {
 		ref: 'Build box',
 		ecid,
+		reason: 'revoked',
 	})
 	assert.ok(!existsSync(unitPath))
 	assert.match(questions.at(-1)!, /Remove the service/)
+	assert.equal(keystore.readStoredContext(apiUrl, ecid), null)
+})
+
+test('a name registered again resolves to the live context, and the revoked one is cleaned up', async () => {
+	const name = 'Re-registered box'
+	const revoked = 'ec_reregister_a'
+	const live = 'ec_reregister_b'
+	// Revoked from the website while no daemon ran, so nothing marked it.
+	const unmarked = 'ec_reregister_0'
+	await storeContext(
+		unmarked,
+		keystore.fileWrappingKey({ apiUrl, ecid: unmarked, create: true }),
+		name,
+	)
+	const otherOrg = 'ec_reregister_2'
+	await storeContext(
+		otherOrg,
+		keystore.fileWrappingKey({ apiUrl, ecid: otherOrg, create: true }),
+		name,
+		'other-org',
+	)
+	// Renamed in Kody, so its local copy still has the old name, but it is live.
+	const renamed = 'ec_reregister_1'
+	await storeContext(
+		renamed,
+		keystore.fileWrappingKey({ apiUrl, ecid: renamed, create: true }),
+		name,
+	)
+	await storeContext(
+		revoked,
+		keystore.fileWrappingKey({ apiUrl, ecid: revoked, create: true }),
+		name,
+	)
+	await storeContext(
+		live,
+		keystore.fileWrappingKey({ apiUrl, ecid: live, create: true }),
+		name,
+	)
+	service.markContextGoneForGood(apiUrl, revoked, 'revoked')
+	assert.equal(serviceCommands.localContextId(apiUrl, revoked), revoked)
+	assert.ok(!serviceCommands.liveStoredContextIds(apiUrl).includes(revoked))
+
+	const systemd = fakeSystemd({ active: false, enabled: false, linger: 'yes' })
+	const env = {
+		apiUrl,
+		clientVersion: '1.2.3',
+		write: () => {},
+		platform: 'linux' as const,
+		isRoot: false,
+		entryPath: entry,
+		tmpDir: null,
+		run: systemd.run,
+		startupWaitMs: 0,
+	}
+	assert.deepEqual(
+		serviceCommands.forgetGoneContextsNamed(env, {
+			name,
+			orgSlug: null,
+			keep: live,
+			live: new Map([
+				[live, name],
+				[renamed, 'Renamed box'],
+			]),
+		}),
+		[unmarked, revoked],
+	)
+	assert.equal(keystore.readStoredContext(apiUrl, renamed)?.name, 'Renamed box')
+	assert.equal(serviceCommands.localContextId(apiUrl, 'Renamed box'), renamed)
+	assert.equal(
+		keystore.readStoredContext(apiUrl, otherOrg)?.orgSlug,
+		'other-org',
+	)
+	assert.equal(keystore.readStoredContext(apiUrl, revoked), null)
+	assert.equal(keystore.readStoredContext(apiUrl, unmarked), null)
+	assert.equal(keystore.readStoredContext(apiUrl, live)?.name, name)
+	assert.ok(serviceCommands.storedContextIds(apiUrl).includes(live))
+})
+
+test('uninstalling a revoked context removes its local key instead of offering to revoke it', async () => {
+	const ecid = 'ec_uninstall_revoked'
+	await storeContext(
+		ecid,
+		keystore.fileWrappingKey({ apiUrl, ecid, create: true }),
+	)
+	const systemd = fakeSystemd({ active: false, enabled: false, linger: 'yes' })
+	const written: Array<string> = []
+	const env = {
+		apiUrl,
+		clientVersion: '1.2.3',
+		write: (text: string) => {
+			written.push(text)
+		},
+		platform: 'linux' as const,
+		isRoot: false,
+		entryPath: entry,
+		tmpDir: null,
+		run: systemd.run,
+		startupWaitMs: 0,
+		confirm: async () => assert.fail('must not ask to revoke again'),
+	}
+	await serviceCommands.installDaemonService(env, { ecid })
+	service.markContextGoneForGood(apiUrl, ecid, 'revoked')
+	await serviceCommands.runDaemonServiceCommand(env, {
+		sub: 'uninstall',
+		context: ecid,
+		revoke: async () => assert.fail('must not revoke again'),
+	})
+	assert.ok(!serviceCommands.storedContextIds(apiUrl).includes(ecid))
+	assert.match(written.join(''), /can never connect again/)
 })
 
 test('the file wrapping key is 600 and replaces a passphrase without a passphrase in the service', async () => {
@@ -649,7 +1148,6 @@ async function daemonInput(fetchFn: typeof fetch) {
 			ecid: 'ec_test',
 			privateKey: await importContextKey(privateKeyJwk),
 			serverKeys: [],
-			maxConcurrent: 1,
 			client: { name: 'kody-cli', version: '0.0.0' },
 			capabilities: {},
 			execute: async () => ({ isError: false }),
@@ -714,7 +1212,7 @@ test('a drained daemon does not connect again', async () => {
 	assert.equal(calls, 0)
 })
 
-test('repair keeps --max-concurrent from a systemd unit, a LaunchAgent plist, and a logon task script', () => {
+test('service units carry no --max-concurrent: Kody sets the run limit', () => {
 	for (const manager of ['systemd', 'launchd', 'taskscheduler'] as const) {
 		const text =
 			manager === 'systemd'
@@ -722,9 +1220,8 @@ test('repair keeps --max-concurrent from a systemd unit, a LaunchAgent plist, an
 				: manager === 'launchd'
 					? service.launchdPlist(unitInput(manager))
 					: service.taskSchedulerScript(unitInput(manager))
-		assert.equal(serviceCommands.maxConcurrentInUnit(text), 3, manager)
+		assert.doesNotMatch(text, /max-concurrent/, manager)
 	}
-	assert.equal(serviceCommands.maxConcurrentInUnit(null), undefined)
 })
 
 test('a passphrase context refuses --key-storage keyring for a service', async () => {
@@ -753,4 +1250,503 @@ test('a passphrase context refuses --key-storage keyring for a service', async (
 		),
 		/passphrase-protected context[\s\S]*--key-storage file/,
 	)
+})
+
+test('daemon health exits 0 only while the running daemon is connected and heard Kody lately', async () => {
+	const ecid = 'ec_health'
+	await storeContext(
+		ecid,
+		keystore.fileWrappingKey({ apiUrl, ecid, create: true }),
+	)
+	const out: Array<string> = []
+	const env = {
+		apiUrl,
+		clientVersion: '1.2.3',
+		write: (text: string) => out.push(text),
+		platform: 'linux' as const,
+		isRoot: false,
+		tmpDir: null,
+		json: true,
+	}
+	const health = async (maxAge?: string) => {
+		out.length = 0
+		const code = await serviceCommands.runDaemonServiceCommand(env, {
+			sub: 'health',
+			context: ecid,
+			...(maxAge ? { maxAge } : {}),
+			revoke: async () => {},
+		})
+		return { code, body: JSON.parse(out.join('')) }
+	}
+	assert.deepEqual(
+		await health().then(({ code, body }) => [code, body.reason]),
+		[1, 'not-running'],
+	)
+
+	const { statePath } = service.servicePaths({
+		apiUrl,
+		ecid,
+		manager: service.serviceManagerFor() ?? 'systemd',
+	})
+	const startedAt = new Date(Date.now() - 3_600_000).toISOString()
+	const held = runnerLock.acquireRunnerLock(runnerLock.lockPathFor(statePath), {
+		version: '1.2.3',
+		launcher: 'terminal',
+		startedAt,
+	})
+	assert.ok(held.ok)
+	const write = (connected: boolean, heardMsAgo: number) =>
+		service.writeJson(statePath, {
+			pid: process.pid,
+			version: '1.2.3',
+			service: null,
+			startedAt,
+			connection: {
+				connected,
+				since: startedAt,
+				lastHeardAt: new Date(Date.now() - heardMsAgo).toISOString(),
+				updatedAt: new Date().toISOString(),
+			},
+		})
+	try {
+		write(true, 10_000)
+		const ok = await health()
+		assert.equal(ok.code, 0)
+		assert.equal(ok.body.healthy, true)
+		assert.equal(ok.body.connected, true)
+		assert.equal(ok.body.ecid, ecid)
+		assert.ok(ok.body.lastHeartbeatAgeSeconds >= 10)
+		assert.ok('lastError' in ok.body.autoUpdate)
+		assert.deepEqual(
+			await health('5').then(({ code, body }) => [code, body.reason]),
+			[1, 'heartbeat-stale'],
+		)
+
+		write(false, 600_000)
+		assert.deepEqual(
+			await health().then(({ code, body }) => [code, body.reason]),
+			[1, 'disconnected'],
+		)
+		out.length = 0
+		const statusCode = await serviceCommands.runDaemonServiceCommand(env, {
+			sub: 'status',
+			context: ecid,
+			revoke: async () => {},
+		})
+		const status = JSON.parse(out.join(''))
+		assert.equal(status.health.reason, 'disconnected')
+		assert.equal(statusCode, 1)
+		await assert.rejects(health('soon'), /--max-age needs a number/)
+	} finally {
+		if (held.ok) held.release()
+	}
+})
+
+test('launchd install waits for bootout unload and retries transient bootstrap errors', async () => {
+	const ecid = 'ec_launchd_race_ok'
+	await storeContext(
+		ecid,
+		keystore.fileWrappingKey({ apiUrl, ecid, create: true }),
+	)
+	const calls: Array<Call> = []
+	let loaded = true
+	let unloadPollsRemaining = 0
+	let transientBootstrapFailures = 2
+	const run: CommandRunner = (command, args) => {
+		calls.push([command, ...args])
+		if (args[0] === 'bootout') {
+			unloadPollsRemaining = 2
+			return { ok: true, stdout: '', stderr: '' }
+		}
+		if (args[0] === 'print') {
+			if (unloadPollsRemaining > 0) {
+				unloadPollsRemaining--
+				if (unloadPollsRemaining === 0) loaded = false
+				return { ok: true, stdout: 'state = running\npid = 493\n', stderr: '' }
+			}
+			return loaded
+				? { ok: true, stdout: 'state = running\npid = 510\n', stderr: '' }
+				: { ok: false, stdout: '', stderr: 'Could not find service' }
+		}
+		if (args[0] === 'bootstrap') {
+			if (transientBootstrapFailures > 0) {
+				transientBootstrapFailures--
+				return {
+					ok: false,
+					stdout: '',
+					stderr:
+						transientBootstrapFailures === 1
+							? 'Bootstrap failed: 5: Input/output error'
+							: 'Bootstrap failed: 37: Operation already in progress',
+				}
+			}
+			loaded = true
+			return { ok: true, stdout: '', stderr: '' }
+		}
+		return { ok: true, stdout: '', stderr: '' }
+	}
+	const paths = service.servicePaths({ apiUrl, ecid, manager: 'launchd' })
+	mkdirSync(dirname(paths.unitPath), { recursive: true })
+	writeFileSync(paths.unitPath, '<plist>old</plist>')
+	const lines: Array<string> = []
+	const delays: Array<number> = []
+	const status = await serviceCommands.installDaemonService(
+		{
+			apiUrl,
+			clientVersion: '1.2.3',
+			write: (text) => lines.push(text),
+			platform: 'darwin',
+			isRoot: false,
+			entryPath: entry,
+			tmpDir: null,
+			run,
+			startupWaitMs: 0,
+			delay: async (ms) => {
+				delays.push(ms)
+			},
+		},
+		{ ecid },
+	)
+	const verbs = calls.map((c) => c[1])
+	const bootoutIndex = verbs.indexOf('bootout')
+	const firstBootstrapIndex = verbs.indexOf('bootstrap')
+	assert.ok(bootoutIndex >= 0, 'ran bootout')
+	assert.ok(firstBootstrapIndex > bootoutIndex, 'bootstrapped after bootout')
+	assert.ok(
+		verbs.slice(bootoutIndex + 1, firstBootstrapIndex).includes('print'),
+		'polled launchctl print between bootout and bootstrap',
+	)
+	assert.equal(
+		verbs.filter((v) => v === 'bootstrap').length,
+		3,
+		'retried transient bootstrap failures until success',
+	)
+	assert.ok(delays.length >= 3)
+	assert.equal(status.ok, true)
+	assert.equal(status.running, true)
+	assert.match(lines.join(''), /Restarted it onto this version\./)
+	assert.doesNotMatch(lines.join(''), /launchctl bootstrap failed/)
+})
+
+test('launchd install reports failure clearly when bootstrap fails after bootout', async () => {
+	const ecid = 'ec_launchd_race_fail'
+	await storeContext(
+		ecid,
+		keystore.fileWrappingKey({ apiUrl, ecid, create: true }),
+	)
+	const calls: Array<Call> = []
+	let loaded = true
+	const run: CommandRunner = (command, args) => {
+		calls.push([command, ...args])
+		if (args[0] === 'bootout') {
+			loaded = false
+			return { ok: true, stdout: '', stderr: '' }
+		}
+		if (args[0] === 'print') {
+			return loaded
+				? { ok: true, stdout: 'state = running\npid = 493\n', stderr: '' }
+				: { ok: false, stdout: '', stderr: 'Could not find service' }
+		}
+		if (args[0] === 'bootstrap') {
+			return {
+				ok: false,
+				stdout: '',
+				stderr: 'Bootstrap failed: 5: Input/output error',
+			}
+		}
+		return { ok: true, stdout: '', stderr: '' }
+	}
+	const paths = service.servicePaths({ apiUrl, ecid, manager: 'launchd' })
+	mkdirSync(dirname(paths.unitPath), { recursive: true })
+	writeFileSync(paths.unitPath, '<plist>old</plist>')
+	const lines: Array<string> = []
+	const status = await serviceCommands.installDaemonService(
+		{
+			apiUrl,
+			clientVersion: '1.2.3',
+			write: (text) => lines.push(text),
+			platform: 'darwin',
+			isRoot: false,
+			entryPath: entry,
+			tmpDir: null,
+			run,
+			startupWaitMs: 5_000,
+			delay: async () => {},
+		},
+		{ ecid },
+	)
+	const output = lines.join('')
+	assert.equal(
+		calls.filter((c) => c[1] === 'bootstrap').length,
+		6,
+		'tried initial bootstrap plus 5 bounded retries',
+	)
+	assert.equal(status.ok, false)
+	assert.equal(status.started, false)
+	assert.equal(status.running, false)
+	assert.equal(status.enabled, true)
+	assert.match(output, /launchctl bootstrap failed.*Input\/output error/)
+	assert.match(
+		output,
+		/The service was not loaded or started\. Run `kody daemon install` to retry\./,
+	)
+	assert.doesNotMatch(output, /Over SSH with nobody logged in at the Mac/)
+	assert.doesNotMatch(output, /Restarted it onto this version/)
+	assert.ok(status.problems.some((p) => p.code === 'not-loaded'))
+	assert.ok(!status.problems.some((p) => p.code === 'not-enabled'))
+})
+
+test('launchd install keeps the SSH explanation when no GUI session exists', async () => {
+	const ecid = 'ec_launchd_no_gui'
+	await storeContext(
+		ecid,
+		keystore.fileWrappingKey({ apiUrl, ecid, create: true }),
+	)
+	const calls: Array<Call> = []
+	const run: CommandRunner = (command, args) => {
+		calls.push([command, ...args])
+		if (args[0] === 'print') {
+			return { ok: false, stdout: '', stderr: 'Could not find domain' }
+		}
+		if (args[0] === 'bootstrap') {
+			return {
+				ok: false,
+				stdout: '',
+				stderr:
+					'Bootstrap failed: 125: Domain does not support specified action',
+			}
+		}
+		return { ok: true, stdout: '', stderr: '' }
+	}
+	const lines: Array<string> = []
+	const status = await serviceCommands.installDaemonService(
+		{
+			apiUrl,
+			clientVersion: '1.2.3',
+			write: (text) => lines.push(text),
+			platform: 'darwin',
+			isRoot: false,
+			entryPath: entry,
+			tmpDir: null,
+			run,
+			startupWaitMs: 0,
+			delay: async () => {},
+		},
+		{ ecid },
+	)
+	const output = lines.join('')
+	assert.equal(
+		calls.filter((c) => c[1] === 'bootstrap').length,
+		1,
+		'does not retry non-transient error 125',
+	)
+	assert.equal(status.ok, false)
+	assert.match(output, /Over SSH with nobody logged in at the Mac/)
+	assert.match(output, /kody daemon install/)
+	assert.doesNotMatch(output, /Restarted it onto this version/)
+})
+
+test('launchd restart and start bootstrap an installed-but-unloaded service', async () => {
+	const ecid = 'ec_launchd_restart_unloaded'
+	await storeContext(
+		ecid,
+		keystore.fileWrappingKey({ apiUrl, ecid, create: true }),
+	)
+	const paths = service.servicePaths({ apiUrl, ecid, manager: 'launchd' })
+	mkdirSync(dirname(paths.unitPath), { recursive: true })
+	writeFileSync(paths.unitPath, '<plist>installed</plist>')
+	let loaded = false
+	const calls: Array<Call> = []
+	const run: CommandRunner = (command, args) => {
+		calls.push([command, ...args])
+		if (args[0] === 'kickstart') {
+			return loaded
+				? { ok: true, stdout: '', stderr: '' }
+				: { ok: false, stdout: '', stderr: 'Could not find service' }
+		}
+		if (args[0] === 'print') {
+			return loaded
+				? { ok: true, stdout: 'state = running\npid = 700\n', stderr: '' }
+				: { ok: false, stdout: '', stderr: 'Could not find service' }
+		}
+		if (args[0] === 'bootstrap') {
+			loaded = true
+			return { ok: true, stdout: '', stderr: '' }
+		}
+		return { ok: true, stdout: '', stderr: '' }
+	}
+	const env = {
+		apiUrl,
+		clientVersion: '1.2.3',
+		write: () => {},
+		platform: 'darwin' as const,
+		isRoot: false,
+		entryPath: entry,
+		tmpDir: null,
+		run,
+		startupWaitMs: 0,
+		delay: async () => {},
+	}
+	const restartCode = await serviceCommands.runDaemonServiceCommand(env, {
+		sub: 'restart',
+		context: ecid,
+		revoke: async () => {},
+	})
+	assert.equal(restartCode, 0)
+	assert.ok(calls.some((c) => c[1] === 'enable'))
+	assert.ok(calls.some((c) => c[1] === 'bootstrap' && c[3] === paths.unitPath))
+
+	loaded = false
+	calls.length = 0
+	const startCode = await serviceCommands.runDaemonServiceCommand(env, {
+		sub: 'start',
+		context: ecid,
+		revoke: async () => {},
+	})
+	assert.equal(startCode, 0)
+	assert.ok(calls.some((c) => c[1] === 'bootstrap' && c[3] === paths.unitPath))
+})
+
+test('launchd status distinguishes installed-but-not-loaded from disabled', () => {
+	const ecid = 'ec_launchd_status'
+	const paths = service.servicePaths({ apiUrl, ecid, manager: 'launchd' })
+	const unit = service.launchdPlist({ ...unitInput('launchd', ecid), paths })
+
+	const unloaded = service.serviceStatus({
+		apiUrl,
+		ecid,
+		cliVersion: '1.2.3',
+		platform: 'darwin',
+		isRoot: false,
+		tmpDir: null,
+		expectedUnit: unit,
+		readText: (path) => (path === paths.unitPath ? unit : null),
+		run: (_command, args) => {
+			if (args[0] === 'print')
+				return { ok: false, stdout: '', stderr: 'Could not find service' }
+			if (args[0] === 'print-disabled')
+				return {
+					ok: true,
+					stdout: `"codes.kody.daemon.${ecid}" => enabled\n`,
+					stderr: '',
+				}
+			return { ok: true, stdout: '', stderr: '' }
+		},
+	})
+	assert.equal(unloaded.enabled, true)
+	assert.equal(unloaded.running, false)
+	assert.deepEqual(
+		unloaded.problems.map((p) => p.code),
+		['not-loaded', 'not-running'],
+	)
+	const notLoadedProblem = unloaded.problems.find(
+		(p) => p.code === 'not-loaded',
+	)
+	assert.match(notLoadedProblem?.fix ?? '', /kody daemon restart/)
+	assert.match(notLoadedProblem?.fix ?? '', /kody daemon install/)
+	assert.match(
+		service.formatServiceStatus(unloaded),
+		/Status: not loaded in launchd/,
+	)
+
+	const disabled = service.serviceStatus({
+		apiUrl,
+		ecid,
+		cliVersion: '1.2.3',
+		platform: 'darwin',
+		isRoot: false,
+		tmpDir: null,
+		expectedUnit: unit,
+		readText: (path) => (path === paths.unitPath ? unit : null),
+		run: (_command, args) => {
+			if (args[0] === 'print')
+				return { ok: false, stdout: '', stderr: 'Could not find service' }
+			if (args[0] === 'print-disabled')
+				return {
+					ok: true,
+					stdout: `"codes.kody.daemon.${ecid}" => disabled\n`,
+					stderr: '',
+				}
+			return { ok: true, stdout: '', stderr: '' }
+		},
+	})
+	assert.equal(disabled.enabled, false)
+	assert.deepEqual(
+		disabled.problems.map((p) => p.code),
+		['not-enabled', 'not-running'],
+	)
+
+	const unreachable = service.serviceStatus({
+		apiUrl,
+		ecid,
+		cliVersion: '1.2.3',
+		platform: 'darwin',
+		isRoot: false,
+		tmpDir: null,
+		expectedUnit: unit,
+		readText: (path) => (path === paths.unitPath ? unit : null),
+		run: () => ({ ok: false, stdout: '', stderr: 'Could not find domain' }),
+	})
+	assert.equal(unreachable.enabled, null)
+	assert.deepEqual(
+		unreachable.problems.map((p) => p.code),
+		['user-manager-unavailable'],
+	)
+})
+
+test('daemon env set reports failure instead of restarted when launchd bootstrap fails', async () => {
+	const ecid = 'ec_launchd_env_fail'
+	await storeContext(
+		ecid,
+		keystore.fileWrappingKey({ apiUrl, ecid, create: true }),
+	)
+	const paths = service.servicePaths({ apiUrl, ecid, manager: 'launchd' })
+	mkdirSync(dirname(paths.unitPath), { recursive: true })
+	writeFileSync(
+		paths.unitPath,
+		service.launchdPlist({ ...unitInput('launchd', ecid), paths }),
+	)
+	let loaded = true
+	const run: CommandRunner = (_command, args) => {
+		if (args[0] === 'bootout') {
+			loaded = false
+			return { ok: true, stdout: '', stderr: '' }
+		}
+		if (args[0] === 'print') {
+			return loaded
+				? { ok: true, stdout: 'state = running\npid = 493\n', stderr: '' }
+				: { ok: false, stdout: '', stderr: 'Could not find service' }
+		}
+		if (args[0] === 'bootstrap') {
+			return {
+				ok: false,
+				stdout: '',
+				stderr: 'Bootstrap failed: 5: Input/output error',
+			}
+		}
+		return { ok: true, stdout: '', stderr: '' }
+	}
+	const lines: Array<string> = []
+	const code = await serviceCommands.runDaemonEnvCommand(
+		{
+			apiUrl,
+			clientVersion: '1.2.3',
+			write: (text) => lines.push(text),
+			platform: 'darwin',
+			isRoot: false,
+			entryPath: entry,
+			tmpDir: null,
+			run,
+			startupWaitMs: 0,
+			delay: async () => {},
+		},
+		{ action: 'set', args: ['MY_FLAG=1'], context: ecid },
+	)
+	assert.equal(code, 1)
+	const output = lines.join('')
+	assert.match(
+		output,
+		/could not load the daemon service\. Run: kody daemon install/,
+	)
+	assert.doesNotMatch(output, /restarted the daemon so it uses it/)
 })

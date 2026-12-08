@@ -64,13 +64,23 @@ jobs:
 
       - name: 📎 Upload report
         if: env.LATENCY_BENCH_ORIGIN != '' && env.LATENCY_BENCH_TOKEN != ''
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: latency-bench-report
           path: latency-bench.json
 
-      - name: ⏭ Skipped
+      - name: ⏭ Not configured
         if: env.LATENCY_BENCH_ORIGIN == '' || env.LATENCY_BENCH_TOKEN == ''
-        run:
-          echo "LATENCY_BENCH_ORIGIN / LATENCY_BENCH_TOKEN not configured;
-          skipping." >> "$GITHUB_STEP_SUMMARY"
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          missing=()
+          [ -n "$LATENCY_BENCH_ORIGIN" ] || missing+=(LATENCY_BENCH_ORIGIN)
+          [ -n "$LATENCY_BENCH_TOKEN" ] || missing+=(LATENCY_BENCH_TOKEN)
+          message="No latency numbers: ${missing[*]} not configured."
+          echo "$message" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$EVENT_NAME" = workflow_dispatch ]; then
+            echo "::error::$message"
+            exit 1
+          fi
+          echo "::warning::$message"

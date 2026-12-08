@@ -7,7 +7,7 @@ import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
  * The label prepended to the app hostname to form the default user email
  * domain (`inbox.kody.codes` for `APP_BASE_URL` `https://kody.codes`).
  */
-export const defaultUserEmailSubdomainLabel = 'inbox'
+const defaultUserEmailSubdomainLabel = 'inbox'
 
 const bareHostnamePattern = /^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/
 
@@ -256,6 +256,7 @@ const maxEmailLocalPartLength = 64
  * on an accepted user email domain. Legacy domains map to the canonical
  * domain. Returns null for anything the sender does not own: another
  * handle, another domain, an empty or malformed tag.
+ * Permanent: old public links and addresses keep resolving.
  */
 export function resolveOwnedSenderAddress(input: {
 	address: string

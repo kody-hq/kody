@@ -1,7 +1,9 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	describeModuleSourceParseError,
+	loadModuleSourceParser,
 	moduleSourceParserPlugins,
-	parseModuleSource,
+	parseModuleSourceForImports,
 	type ModuleAstNode,
 	type ModuleSourceParseError,
 } from '#worker/module-source.ts'
@@ -24,6 +26,7 @@ export type DynamicImportExpressionNode = {
 export type CollectedModuleImportNodes = {
 	literalImports: Array<LiteralImportNode>
 	dynamicImportExpressions: Array<DynamicImportExpressionNode>
+	parseError?: boolean
 }
 
 /**
@@ -92,6 +95,7 @@ function isTypeOnlyImportOrExport(node: ModuleAstNode) {
 
 export type ModuleImportScanOptions = {
 	includeTypeOnly?: boolean
+	includeRequire?: boolean
 	/** Module path; picks the parser by extension (`.ts` is not TSX). */
 	filePath?: string | null
 }
@@ -102,18 +106,18 @@ function moduleImportNodesCacheKey(
 ) {
 	const parser = moduleSourceParserPlugins(options?.filePath).join('+')
 	const typeOnly = options?.includeTypeOnly === true ? 'type' : ''
-	return `\0${typeOnly}\0${parser}\0${source}`
+	return `\0${typeOnly}\0${options?.includeRequire === true}\0${parser}\0${source}`
 }
 
 /**
- * One Babel parse + one AST walk for both literal import sites and dynamic
- * `import()` expressions. Callers that previously parsed twice for rewrite
- * should use this (or {@link collectModuleImportNodesCached}) instead.
+ * One parse + one AST walk for both literal import sites and dynamic
+ * `import()` expressions. Callers that need both kinds of nodes should use
+ * this (or {@link collectModuleImportNodesCached}).
  */
-export function collectModuleImportNodes(
+export async function collectModuleImportNodes(
 	source: string,
 	options?: ModuleImportScanOptions,
-): CollectedModuleImportNodes {
+): Promise<CollectedModuleImportNodes> {
 	const literalImports: Array<LiteralImportNode> = []
 	const dynamicImportExpressions: Array<DynamicImportExpressionNode> = []
 
@@ -127,11 +131,34 @@ export function collectModuleImportNodes(
 		const typedNode = node as ModuleAstNode & {
 			start?: number
 			end?: number
+			callee?: { type?: string; name?: unknown }
+			arguments?: Array<{ start?: number; end?: number }>
 			source?: {
 				type?: string
 				value?: unknown
 				start?: number
 				end?: number
+			}
+		}
+		if (
+			options?.includeRequire &&
+			typedNode.type === 'CallExpression' &&
+			typedNode.callee?.type === 'Identifier' &&
+			typedNode.callee.name === 'require'
+		) {
+			const argument = typedNode.arguments?.[0]
+			const specifier = readStaticSpecifierNode(argument)
+			if (
+				specifier !== null &&
+				typeof argument?.start === 'number' &&
+				typeof argument.end === 'number'
+			) {
+				literalImports.push({
+					start: argument.start,
+					end: argument.end,
+					specifier,
+					kind: 'static',
+				})
 			}
 		}
 		if (
@@ -209,11 +236,21 @@ export function collectModuleImportNodes(
 		}
 	}
 
+	// A parser that fails to load is a broken build, not unparseable source.
+	await loadModuleSourceParser()
 	try {
-		const program = parseModuleSource(source, { filePath: options?.filePath })
-		visit(program)
-	} catch {
-		return { literalImports: [], dynamicImportExpressions: [] }
+		visit(
+			await parseModuleSourceForImports(source, {
+				filePath: options?.filePath,
+			}),
+		)
+	} catch (error) {
+		reportHandledError('collect-module-import-nodes-parse', error)
+		return {
+			literalImports: [],
+			dynamicImportExpressions: [],
+			parseError: true,
+		}
 	}
 
 	return {
@@ -226,27 +263,27 @@ export function collectModuleImportNodes(
 	}
 }
 
-export function collectModuleImportNodesCached(
+export async function collectModuleImportNodesCached(
 	cache: ModuleImportNodesCache | undefined,
 	source: string,
 	options?: ModuleImportScanOptions,
-): CollectedModuleImportNodes {
+): Promise<CollectedModuleImportNodes> {
 	if (!cache) {
-		return collectModuleImportNodes(source, options)
+		return await collectModuleImportNodes(source, options)
 	}
 	const key = moduleImportNodesCacheKey(source, options)
 	const hit = cache.get(key)
 	if (hit) return hit
-	const nodes = collectModuleImportNodes(source, options)
+	const nodes = await collectModuleImportNodes(source, options)
 	cache.set(key, nodes)
 	return nodes
 }
 
-export function collectLiteralImportNodes(
+export async function collectLiteralImportNodes(
 	source: string,
 	options?: ModuleImportScanOptions,
-): Array<LiteralImportNode> {
-	return collectModuleImportNodes(source, options).literalImports
+): Promise<Array<LiteralImportNode>> {
+	return (await collectModuleImportNodes(source, options)).literalImports
 }
 
 const typeOnlyWrapperNodeTypes = new Set([
@@ -300,11 +337,11 @@ function readStaticSpecifierNode(wrapped: unknown): string | null {
  * are skipped. Returns null when the source does not parse, so callers can
  * fail closed instead of treating unparseable code as import-free.
  */
-export function collectBundlerResolvedSpecifiers(
+export async function collectBundlerResolvedSpecifiers(
 	source: string,
 	options?: { filePath?: string | null },
-): Array<string> | null {
-	const result = parseBundlerResolvedSpecifiers(source, options)
+): Promise<Array<string> | null> {
+	const result = await parseBundlerResolvedSpecifiers(source, options)
 	return result.ok ? result.specifiers : null
 }
 
@@ -312,15 +349,19 @@ export function collectBundlerResolvedSpecifiers(
  * {@link collectBundlerResolvedSpecifiers} with the parse error (line,
  * column, message) kept so callers can report why a module did not parse.
  */
-export function parseBundlerResolvedSpecifiers(
+export async function parseBundlerResolvedSpecifiers(
 	source: string,
 	options?: { filePath?: string | null },
-):
+): Promise<
 	| { ok: true; specifiers: Array<string> }
-	| { ok: false; error: ModuleSourceParseError } {
+	| { ok: false; error: ModuleSourceParseError }
+> {
+	await loadModuleSourceParser()
 	let program: unknown
 	try {
-		program = parseModuleSource(source, { filePath: options?.filePath })
+		program = await parseModuleSourceForImports(source, {
+			filePath: options?.filePath,
+		})
 	} catch (error) {
 		return { ok: false, error: describeModuleSourceParseError(error) }
 	}
@@ -381,19 +422,21 @@ export function parseBundlerResolvedSpecifiers(
 	return { ok: true, specifiers }
 }
 
-export function collectLiteralImportSpecifiers(
+export async function collectLiteralImportSpecifiers(
 	source: string,
 	options?: ModuleImportScanOptions,
-): Array<string> {
-	return collectLiteralImportNodes(source, options).map(
+): Promise<Array<string>> {
+	return (await collectLiteralImportNodes(source, options)).map(
 		(node) => node.specifier,
 	)
 }
 
-export function collectDynamicImportExpressionNodes(
+export async function collectDynamicImportExpressionNodes(
 	source: string,
-): Array<DynamicImportExpressionNode> {
-	return collectModuleImportNodes(source).dynamicImportExpressions
+	options?: ModuleImportScanOptions,
+): Promise<Array<DynamicImportExpressionNode>> {
+	return (await collectModuleImportNodes(source, options))
+		.dynamicImportExpressions
 }
 
 export function isBarePackageImportSpecifier(specifier: string) {
@@ -419,4 +462,13 @@ export function getBarePackageNameFromSpecifier(specifier: string) {
 		return `${scope}/${name}`
 	}
 	return specifier.split('/', 2)[0] ?? specifier
+}
+
+/**
+ * `kody:runtime` and `kody:@owner/package` exist only in source. A build
+ * rewrites every one to a module the loader supplies, so one left in a
+ * bundle is an import the loader cannot provide.
+ */
+export function isKodyVirtualImportSpecifier(specifier: string) {
+	return specifier.startsWith('kody:')
 }

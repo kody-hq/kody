@@ -7,7 +7,7 @@ import {
 } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { homedir } from 'node:os'
-import { defaultMcpUrl } from './defaults.js'
+import { defaultApiUrl, defaultMcpUrl, isPairedApiUrl } from './defaults.js'
 import { KeychainTimeoutError, createKeyringEntry } from './keyring-entry.js'
 
 export { secretServiceKeyringOptions } from './keyring-entry.js'
@@ -16,6 +16,7 @@ export { secretServiceKeyringOptions } from './keyring-entry.js'
  * Per-org OAuth credentials used by login / MCP / local-execute Bearer.
  * `org` is the bound organization slug (ADR 0064). Legacy single-org payloads
  * may omit it until silent migration discovers the slug via metaGetCurrentUser.
+ * Remove when: the CLI drops support for pre-ADR 0064 credential stores in a major release.
  */
 export type StoredCredentials = {
 	version: 1
@@ -33,19 +34,40 @@ export type StoredCredentials = {
 	scope?: string
 	/** API origin a saved `kody_at_…` was minted for (`auth bootstrap --api-url`). */
 	apiUrl?: string
+	/** Token org binding (`user` covers any org the user belongs to via `?org=`). */
+	orgBinding?: 'org' | 'user'
+	/** Saved by `kody auth oidc`: how to exchange again when the token expires. */
+	oidc?: StoredOidcExchange
 }
 
-/** On-disk / keychain envelope for one or more org logins (same MCP origin). */
+/** A CI OIDC exchange the CLI can repeat instead of using a refresh token. */
+export type StoredOidcExchange = {
+	profile: string
+	apiUrl: string
+	/** `github-actions` re-requests a GitHub ID token; `manual` cannot. */
+	source: 'github-actions' | 'manual'
+}
+
+/** On-disk / keychain envelope for one or more org logins (keyed per API host). */
 export type MultiOrgCredentialStore = {
 	version: 2
 	mcpUrl: string
-	/** Active org slug; null while a legacy v1 session awaits slug discovery. */
+	/**
+	 * Normalized API origin this store belongs to.
+	 * Permanent: older single-host files omit apiUrl and are treated as production.
+	 */
+	apiUrl?: string
+	/**
+	 * Active org slug; null while a legacy v1 session awaits slug discovery.
+	 * Remove when: the CLI drops support for pre-ADR 0064 credential stores in a major release.
+	 */
 	activeOrg: string | null
 	/** Org slug → credentials (without version/mcpUrl envelope fields). */
 	orgs: Record<string, OrgCredentialRecord>
 	/**
 	 * Legacy single-org tokens waiting for an org slug. At most one. Cleared
 	 * once metaGetCurrentUser (or login --org) promotes them into `orgs`.
+	 * Remove when: the CLI drops support for pre-ADR 0064 credential stores in a major release.
 	 */
 	pending?: OrgCredentialRecord
 }
@@ -61,6 +83,9 @@ type OrgCredentialRecord = {
 	tokenType: string
 	expiresAt?: number
 	scope?: string
+	apiUrl?: string
+	orgBinding?: 'org' | 'user'
+	oidc?: StoredOidcExchange
 }
 
 export type SecretBackend = {
@@ -76,15 +101,72 @@ export type StoreResolution = {
 	fileStorePath?: (mcpUrl: string) => string
 }
 
-export function accountForMcpUrl(mcpUrl: string): string {
-	return `cli:${new URL(mcpUrl).origin}`
+const defaultApiOrigin = new URL(defaultApiUrl).origin
+const defaultMcpOrigin = new URL(defaultMcpUrl).origin
+
+function normalizeApiOrigin(apiUrl: string): string {
+	return new URL(apiUrl).origin
+}
+
+/**
+ * Storage target URL for a `(mcpUrl, apiUrl)` pair.
+ *
+ * Credentials and `activeOrg` are isolated per API host:
+ * - Production API (`https://api.kody.codes`) stays at the production slot
+ *   (`credentials-kody.codes.json` / `cli:https://kody.codes`) so existing
+ *   files migrate in place and older CLI versions keep working safely.
+ * - Any non-production API host (PR preview, staging, local dev) gets its own
+ *   slot keyed by API origin (`credentials-<api-host>.json` / `cli:<api-origin>`),
+ *   so preview bootstrap never reads, overwrites, or switches production state.
+ * - When `apiUrl` is omitted, falls back to `mcpUrl`.
+ * Permanent: production keeps `credentials-kody.codes.json` for older CLI compatibility.
+ */
+function credentialStoreTarget(
+	mcpUrl: string = defaultMcpUrl,
+	apiUrl?: string,
+): string {
+	if (!apiUrl) return mcpUrl
+	const apiOrigin = normalizeApiOrigin(apiUrl)
+	if (apiOrigin === defaultApiOrigin) {
+		return defaultMcpUrl
+	}
+	return apiOrigin
+}
+
+/**
+ * Fallback for non-production paired hosts written by an older CLI under
+ * `credentials-<preview-mcp>.json`. Never falls back to production for a
+ * non-production API host.
+ * Remove when: the CLI drops support for pre-host-keyed preview credential files in a major release.
+ */
+function legacyPairedMcpTarget(mcpUrl: string, apiUrl?: string): string | null {
+	if (!apiUrl) return null
+	const target = credentialStoreTarget(mcpUrl, apiUrl)
+	let mcpOrigin: string
+	let targetOrigin: string
+	try {
+		mcpOrigin = new URL(mcpUrl).origin
+		targetOrigin = new URL(target).origin
+	} catch {
+		return null
+	}
+	if (mcpOrigin === defaultMcpOrigin) return null
+	if (mcpOrigin === targetOrigin) return null
+	return isPairedApiUrl(apiUrl, mcpUrl) ? mcpUrl : null
+}
+
+export function accountForMcpUrl(mcpUrl: string, apiUrl?: string): string {
+	const target = credentialStoreTarget(mcpUrl, apiUrl)
+	return `cli:${new URL(target).origin}`
 }
 
 export function fileStorePath(
 	mcpUrl: string,
 	home: string = homedir(),
+	apiUrl?: string,
 ): string {
-	const origin = new URL(mcpUrl).host.replace(/[^a-zA-Z0-9.-]/g, '_')
+	const target = credentialStoreTarget(mcpUrl, apiUrl)
+	const origin = new URL(target).host.replace(/[^a-zA-Z0-9.-]/g, '_')
 	return join(cliConfigDir(home), `credentials-${origin}.json`)
 }
 
@@ -211,8 +293,10 @@ function recordToCredentials(
 	mcpUrl: string,
 	record: OrgCredentialRecord,
 	org?: string,
+	storeApiUrl?: string,
 ): StoredCredentials {
 	const slug = org ?? record.org
+	const apiUrl = record.apiUrl ?? storeApiUrl
 	return withDerivedIssuer({
 		version: 1,
 		mcpUrl,
@@ -230,6 +314,11 @@ function recordToCredentials(
 		tokenType: record.tokenType,
 		...(record.expiresAt !== undefined ? { expiresAt: record.expiresAt } : {}),
 		...(record.scope !== undefined ? { scope: record.scope } : {}),
+		...(apiUrl !== undefined ? { apiUrl } : {}),
+		...(record.orgBinding !== undefined
+			? { orgBinding: record.orgBinding }
+			: {}),
+		...(record.oidc !== undefined ? { oidc: record.oidc } : {}),
 	})
 }
 
@@ -253,6 +342,11 @@ function credentialsToRecord(
 			? { expiresAt: credentials.expiresAt }
 			: {}),
 		...(credentials.scope !== undefined ? { scope: credentials.scope } : {}),
+		...(credentials.apiUrl !== undefined ? { apiUrl: credentials.apiUrl } : {}),
+		...(credentials.orgBinding !== undefined
+			? { orgBinding: credentials.orgBinding }
+			: {}),
+		...(credentials.oidc !== undefined ? { oidc: credentials.oidc } : {}),
 	}
 }
 
@@ -289,13 +383,32 @@ function parseOrgRecord(value: unknown): OrgCredentialRecord | null {
 			? { expiresAt: value.expiresAt }
 			: {}),
 		...(typeof value.scope === 'string' ? { scope: value.scope } : {}),
+		...(typeof value.apiUrl === 'string' && value.apiUrl.trim()
+			? { apiUrl: normalizeApiOrigin(value.apiUrl) }
+			: {}),
+		...(value.orgBinding === 'user' || value.orgBinding === 'org'
+			? { orgBinding: value.orgBinding }
+			: {}),
+		...(parseOidcExchange(value.oidc)
+			? { oidc: parseOidcExchange(value.oidc)! }
+			: {}),
 	}
+}
+
+function parseOidcExchange(value: unknown): StoredOidcExchange | null {
+	if (!isRecord(value)) return null
+	if (typeof value.profile !== 'string' || !value.profile) return null
+	if (typeof value.apiUrl !== 'string' || !value.apiUrl) return null
+	if (value.source !== 'github-actions' && value.source !== 'manual')
+		return null
+	return { profile: value.profile, apiUrl: value.apiUrl, source: value.source }
 }
 
 /** Parse v1 single-org or v2 multi-org JSON from the credential backend. */
 export function parseCredentialStore(
 	raw: string,
 	fallbackMcpUrl: string = defaultMcpUrl,
+	fallbackApiUrl?: string,
 ): MultiOrgCredentialStore {
 	const parsed: unknown = JSON.parse(raw)
 	if (!isRecord(parsed) || typeof parsed.version !== 'number') {
@@ -306,6 +419,12 @@ export function parseCredentialStore(
 			typeof parsed.mcpUrl === 'string' && parsed.mcpUrl
 				? parsed.mcpUrl
 				: fallbackMcpUrl
+		const apiUrl =
+			typeof parsed.apiUrl === 'string' && parsed.apiUrl.trim()
+				? normalizeApiOrigin(parsed.apiUrl)
+				: fallbackApiUrl
+					? normalizeApiOrigin(fallbackApiUrl)
+					: undefined
 		const orgs: Record<string, OrgCredentialRecord> = {}
 		if (isRecord(parsed.orgs)) {
 			for (const [key, value] of Object.entries(parsed.orgs)) {
@@ -340,6 +459,7 @@ export function parseCredentialStore(
 		return {
 			version: 2,
 			mcpUrl,
+			...(apiUrl ? { apiUrl } : {}),
 			activeOrg,
 			orgs,
 			...(pending ? { pending } : {}),
@@ -347,7 +467,11 @@ export function parseCredentialStore(
 	}
 	if (parsed.version === 1) {
 		const credentials = parseCredentials(JSON.stringify(parsed))
-		return migrateV1ToMultiOrg(credentials)
+		const migrated = migrateV1ToMultiOrg(credentials)
+		if (fallbackApiUrl && !migrated.apiUrl) {
+			return { ...migrated, apiUrl: normalizeApiOrigin(fallbackApiUrl) }
+		}
+		return migrated
 	}
 	throw new Error('Stored Kody credentials are invalid. Run `kody login`.')
 }
@@ -361,6 +485,9 @@ export function migrateV1ToMultiOrg(
 	credentials: StoredCredentials,
 ): MultiOrgCredentialStore {
 	const record = credentialsToRecord(withDerivedIssuer(credentials))
+	const apiUrl = credentials.apiUrl
+		? normalizeApiOrigin(credentials.apiUrl)
+		: undefined
 	const slug =
 		typeof credentials.org === 'string' && credentials.org.trim()
 			? credentials.org.trim().toLowerCase()
@@ -369,6 +496,7 @@ export function migrateV1ToMultiOrg(
 		return {
 			version: 2,
 			mcpUrl: credentials.mcpUrl,
+			...(apiUrl ? { apiUrl } : {}),
 			activeOrg: slug,
 			orgs: { [slug]: { ...record, org: slug } },
 		}
@@ -376,6 +504,7 @@ export function migrateV1ToMultiOrg(
 	return {
 		version: 2,
 		mcpUrl: credentials.mcpUrl,
+		...(apiUrl ? { apiUrl } : {}),
 		activeOrg: null,
 		orgs: {},
 		pending: record,
@@ -398,10 +527,11 @@ export function parseCredentials(raw: string): StoredCredentials {
 function readStore(
 	store: SecretBackend,
 	mcpUrl: string,
+	apiUrl?: string,
 ): MultiOrgCredentialStore | null {
 	const raw = store.get()
 	if (!raw) return null
-	return parseCredentialStore(raw, mcpUrl)
+	return parseCredentialStore(raw, mcpUrl, apiUrl)
 }
 
 function writeStore(
@@ -411,24 +541,62 @@ function writeStore(
 	store.set(JSON.stringify(snapshot))
 }
 
-function emptyStore(mcpUrl: string): MultiOrgCredentialStore {
-	return { version: 2, mcpUrl, activeOrg: null, orgs: {} }
+function emptyStore(mcpUrl: string, apiUrl?: string): MultiOrgCredentialStore {
+	return {
+		version: 2,
+		mcpUrl,
+		...(apiUrl ? { apiUrl: normalizeApiOrigin(apiUrl) } : {}),
+		activeOrg: null,
+		orgs: {},
+	}
+}
+
+function loadCredentialStoreForTarget(
+	target: string,
+	mcpUrl: string,
+	apiUrl: string | undefined,
+	backend?: SecretBackend,
+	resolution?: StoreResolution,
+): MultiOrgCredentialStore | null {
+	const store = resolveBackend(target, backend, resolution)
+	try {
+		const loaded = readStore(store, mcpUrl, apiUrl)
+		if (loaded) return loaded
+	} catch (error) {
+		if (!(store.kind === 'keyring' && !backend)) throw error
+	}
+	if (store.kind === 'keyring' && !backend) {
+		return readStore(fileBackendFor(target, resolution), mcpUrl, apiUrl)
+	}
+	return null
 }
 
 export function loadCredentialStore(
 	mcpUrl: string = defaultMcpUrl,
 	backend?: SecretBackend,
 	resolution?: StoreResolution,
+	options?: { apiUrl?: string },
 ): MultiOrgCredentialStore | null {
-	const store = resolveBackend(mcpUrl, backend, resolution)
-	try {
-		const loaded = readStore(store, mcpUrl)
-		if (loaded) return loaded
-	} catch (error) {
-		if (!(store.kind === 'keyring' && !backend)) throw error
-	}
-	if (store.kind === 'keyring' && !backend) {
-		return readStore(fileBackendFor(mcpUrl, resolution), mcpUrl)
+	const target = credentialStoreTarget(mcpUrl, options?.apiUrl)
+	const loaded = loadCredentialStoreForTarget(
+		target,
+		mcpUrl,
+		options?.apiUrl,
+		backend,
+		resolution,
+	)
+	if (loaded) return loaded
+	if (!backend) {
+		const legacy = legacyPairedMcpTarget(mcpUrl, options?.apiUrl)
+		if (legacy) {
+			return loadCredentialStoreForTarget(
+				legacy,
+				mcpUrl,
+				options?.apiUrl,
+				undefined,
+				resolution,
+			)
+		}
 	}
 	return null
 }
@@ -437,14 +605,19 @@ function saveCredentialStore(
 	snapshot: MultiOrgCredentialStore,
 	backend?: SecretBackend,
 	resolution?: StoreResolution,
+	apiUrl?: string,
 ): { backend: SecretBackend } {
-	const store = resolveBackend(snapshot.mcpUrl, backend, resolution)
+	const target = credentialStoreTarget(
+		snapshot.mcpUrl,
+		apiUrl ?? snapshot.apiUrl,
+	)
+	const store = resolveBackend(target, backend, resolution)
 	try {
 		writeStore(store, snapshot)
 		return { backend: store }
 	} catch (error) {
 		if (store.kind === 'keyring' && !backend) {
-			const fallback = fileBackendFor(snapshot.mcpUrl, resolution)
+			const fallback = fileBackendFor(target, resolution)
 			writeStore(fallback, snapshot)
 			return { backend: fallback }
 		}
@@ -455,27 +628,54 @@ function saveCredentialStore(
 /**
  * Resolve one org's credentials. Precedence for which org: explicit `org`
  * option, else the store's active org, else the sole pending legacy session.
+ * Remove when: the CLI drops support for pre-ADR 0064 credential stores in a major release.
  */
 export function loadCredentials(
 	mcpUrl: string = defaultMcpUrl,
 	backend?: SecretBackend,
 	resolution?: StoreResolution,
-	options?: { org?: string },
+	options?: { org?: string; allowUserOwnedFallback?: boolean; apiUrl?: string },
 ): StoredCredentials | null {
-	const snapshot = loadCredentialStore(mcpUrl, backend, resolution)
+	const snapshot = loadCredentialStore(
+		mcpUrl,
+		backend,
+		resolution,
+		options?.apiUrl ? { apiUrl: options.apiUrl } : undefined,
+	)
 	if (!snapshot) return null
-	return pickCredentialsFromStore(snapshot, options?.org)
+	const direct = pickCredentialsFromStore(snapshot, options?.org)
+	if (direct || !options?.org || !options?.allowUserOwnedFallback) {
+		return direct
+	}
+	const fallback = pickCredentialsFromStore(snapshot)
+	if (
+		fallback &&
+		fallback.orgBinding === 'user' &&
+		fallback.accessToken.startsWith('kody_at_')
+	) {
+		return fallback
+	}
+	return null
 }
 
-/** Legacy pending session only (not the active named org). */
+/**
+ * Legacy pending session only (not the active named org).
+ * Remove when: the CLI drops support for pre-ADR 0064 credential stores in a major release.
+ */
 export function loadPendingCredentials(
 	mcpUrl: string = defaultMcpUrl,
 	backend?: SecretBackend,
 	resolution?: StoreResolution,
+	options?: { apiUrl?: string },
 ): StoredCredentials | null {
-	const snapshot = loadCredentialStore(mcpUrl, backend, resolution)
+	const snapshot = loadCredentialStore(mcpUrl, backend, resolution, options)
 	if (!snapshot?.pending) return null
-	return recordToCredentials(snapshot.mcpUrl, snapshot.pending)
+	return recordToCredentials(
+		snapshot.mcpUrl,
+		snapshot.pending,
+		undefined,
+		snapshot.apiUrl,
+	)
 }
 
 function pickCredentialsFromStore(
@@ -485,12 +685,25 @@ function pickCredentialsFromStore(
 	const requested = org?.trim().toLowerCase()
 	if (requested) {
 		const record = snapshot.orgs[requested]
-		if (record) return recordToCredentials(snapshot.mcpUrl, record, requested)
+		if (record) {
+			return recordToCredentials(
+				snapshot.mcpUrl,
+				record,
+				requested,
+				snapshot.apiUrl,
+			)
+		}
 		// Pending-only legacy store: keep commands working when discovery has
 		// not named the session yet, but do NOT attach the requested slug —
 		// that would let a refresh persist an unverified org name.
+		// Remove when: the CLI drops support for pre-ADR 0064 credential stores in a major release.
 		if (snapshot.pending && Object.keys(snapshot.orgs).length === 0) {
-			return recordToCredentials(snapshot.mcpUrl, snapshot.pending)
+			return recordToCredentials(
+				snapshot.mcpUrl,
+				snapshot.pending,
+				undefined,
+				snapshot.apiUrl,
+			)
 		}
 		return null
 	}
@@ -499,15 +712,26 @@ function pickCredentialsFromStore(
 			snapshot.mcpUrl,
 			snapshot.orgs[snapshot.activeOrg],
 			snapshot.activeOrg,
+			snapshot.apiUrl,
 		)
 	}
 	if (snapshot.pending) {
-		return recordToCredentials(snapshot.mcpUrl, snapshot.pending)
+		return recordToCredentials(
+			snapshot.mcpUrl,
+			snapshot.pending,
+			undefined,
+			snapshot.apiUrl,
+		)
 	}
 	const only = Object.keys(snapshot.orgs)
 	if (only.length === 1) {
 		const slug = only[0]!
-		return recordToCredentials(snapshot.mcpUrl, snapshot.orgs[slug]!, slug)
+		return recordToCredentials(
+			snapshot.mcpUrl,
+			snapshot.orgs[slug]!,
+			slug,
+			snapshot.apiUrl,
+		)
 	}
 	return null
 }
@@ -524,11 +748,18 @@ export function saveCredentials(
 	credentials: StoredCredentials,
 	backend?: SecretBackend,
 	resolution?: StoreResolution,
-	options?: { activate?: boolean },
+	options?: { activate?: boolean; apiUrl?: string },
 ): { backend: SecretBackend } {
 	const mcpUrl = credentials.mcpUrl
+	const apiUrl = options?.apiUrl ?? credentials.apiUrl
+	const normalizedApiUrl = apiUrl ? normalizeApiOrigin(apiUrl) : undefined
 	const existing =
-		loadCredentialStore(mcpUrl, backend, resolution) ?? emptyStore(mcpUrl)
+		loadCredentialStore(
+			mcpUrl,
+			backend,
+			resolution,
+			normalizedApiUrl ? { apiUrl: normalizedApiUrl } : undefined,
+		) ?? emptyStore(mcpUrl, normalizedApiUrl)
 	const slug =
 		typeof credentials.org === 'string' && credentials.org.trim()
 			? credentials.org.trim().toLowerCase()
@@ -536,6 +767,7 @@ export function saveCredentials(
 	const record = credentialsToRecord({
 		...credentials,
 		...(slug ? { org: slug } : {}),
+		...(normalizedApiUrl ? { apiUrl: normalizedApiUrl } : {}),
 		authorizationServerUrl:
 			withDerivedIssuer(credentials).authorizationServerUrl,
 	})
@@ -552,6 +784,11 @@ export function saveCredentials(
 		next = {
 			version: 2,
 			mcpUrl,
+			...(normalizedApiUrl
+				? { apiUrl: normalizedApiUrl }
+				: existing.apiUrl
+					? { apiUrl: existing.apiUrl }
+					: {}),
 			activeOrg: activate || !currentActive ? slug : currentActive,
 			orgs: {
 				...existing.orgs,
@@ -559,6 +796,7 @@ export function saveCredentials(
 			},
 			// Keep an unresolved legacy session unless this save is promoting it
 			// (pending tokens matched / were the only login being named).
+			// Remove when: the CLI drops support for pre-ADR 0064 credential stores in a major release.
 			...(existing.pending &&
 			existing.pending.accessToken !== record.accessToken
 				? { pending: existing.pending }
@@ -568,26 +806,33 @@ export function saveCredentials(
 		next = {
 			version: 2,
 			mcpUrl,
+			...(normalizedApiUrl
+				? { apiUrl: normalizedApiUrl }
+				: existing.apiUrl
+					? { apiUrl: existing.apiUrl }
+					: {}),
 			activeOrg: existing.activeOrg,
 			orgs: existing.orgs,
 			pending: record,
 		}
 	}
-	return saveCredentialStore(next, backend, resolution)
+	return saveCredentialStore(next, backend, resolution, normalizedApiUrl)
 }
 
 /**
  * Promote pending legacy tokens into `orgs[slug]`.
  * Never overwrites an existing named login (a fresh `kody login` wins), and
  * never steals `activeOrg` away from an already-active named org.
+ * Remove when: the CLI drops support for pre-ADR 0064 credential stores in a major release.
  */
 export function promotePendingOrg(
 	mcpUrl: string,
 	org: string,
 	backend?: SecretBackend,
 	resolution?: StoreResolution,
+	options?: { apiUrl?: string },
 ): MultiOrgCredentialStore | null {
-	const snapshot = loadCredentialStore(mcpUrl, backend, resolution)
+	const snapshot = loadCredentialStore(mcpUrl, backend, resolution, options)
 	if (!snapshot?.pending) return snapshot
 	const slug = org.trim().toLowerCase()
 	if (!slug) {
@@ -609,10 +854,11 @@ export function promotePendingOrg(
 	const next: MultiOrgCredentialStore = {
 		version: 2,
 		mcpUrl: snapshot.mcpUrl,
+		...(snapshot.apiUrl ? { apiUrl: snapshot.apiUrl } : {}),
 		activeOrg: activeIsNamed ? snapshot.activeOrg : slug,
 		orgs,
 	}
-	saveCredentialStore(next, backend, resolution)
+	saveCredentialStore(next, backend, resolution, options?.apiUrl)
 	return next
 }
 
@@ -621,8 +867,9 @@ export function setActiveOrg(
 	org: string,
 	backend?: SecretBackend,
 	resolution?: StoreResolution,
+	options?: { apiUrl?: string },
 ): MultiOrgCredentialStore {
-	const snapshot = loadCredentialStore(mcpUrl, backend, resolution)
+	const snapshot = loadCredentialStore(mcpUrl, backend, resolution, options)
 	if (!snapshot) {
 		throw new Error('Not logged in. Run `kody login`.')
 	}
@@ -639,7 +886,7 @@ export function setActiveOrg(
 		...snapshot,
 		activeOrg: slug,
 	}
-	saveCredentialStore(next, backend, resolution)
+	saveCredentialStore(next, backend, resolution, options?.apiUrl)
 	return next
 }
 
@@ -650,7 +897,10 @@ function listOrgSlugs(snapshot: MultiOrgCredentialStore): Array<string> {
 export type ListedOrg = {
 	slug: string
 	active: boolean
-	/** True when this row is the unresolved legacy session (no slug yet). */
+	/**
+	 * True when this row is the unresolved legacy session (no slug yet).
+	 * Remove when: the CLI drops support for pre-ADR 0064 credential stores in a major release.
+	 */
 	pending?: boolean
 }
 
@@ -659,8 +909,9 @@ export function listStoredOrgs(
 	mcpUrl: string = defaultMcpUrl,
 	backend?: SecretBackend,
 	resolution?: StoreResolution,
+	options?: { apiUrl?: string },
 ): Array<ListedOrg> {
-	const snapshot = loadCredentialStore(mcpUrl, backend, resolution)
+	const snapshot = loadCredentialStore(mcpUrl, backend, resolution, options)
 	if (!snapshot) return []
 	const rows: Array<ListedOrg> = listOrgSlugs(snapshot).map((slug) => ({
 		slug,
@@ -672,16 +923,17 @@ export function listStoredOrgs(
 	return rows
 }
 
-export function deleteCredentials(
-	mcpUrl: string = defaultMcpUrl,
-	backend?: SecretBackend,
-	resolution?: StoreResolution,
-	options?: { org?: string },
+function deleteCredentialsForTarget(
+	target: string,
+	mcpUrl: string,
+	backend: SecretBackend | undefined,
+	resolution: StoreResolution | undefined,
+	options?: { org?: string; apiUrl?: string },
 ): { deleted: boolean; backend: SecretBackend; remaining: number } {
-	const store = resolveBackend(mcpUrl, backend, resolution)
+	const store = resolveBackend(target, backend, resolution)
 	const snapshot = (() => {
 		try {
-			return readStore(store, mcpUrl)
+			return readStore(store, mcpUrl, options?.apiUrl)
 		} catch {
 			return null
 		}
@@ -692,28 +944,42 @@ export function deleteCredentials(
 		// when that is all that remains). Documented in help.
 		if (!snapshot) {
 			if (store.kind === 'keyring' && !backend) {
-				const file = fileBackendFor(mcpUrl, resolution)
-				const fileSnap = readStore(file, mcpUrl)
+				const file = fileBackendFor(target, resolution)
+				const fileSnap = readStore(file, mcpUrl, options?.apiUrl)
 				if (!fileSnap) return { deleted: false, backend: store, remaining: 0 }
-				return deleteCredentials(mcpUrl, file, resolution, options)
+				return deleteCredentialsForTarget(
+					target,
+					mcpUrl,
+					file,
+					resolution,
+					options,
+				)
 			}
 			return { deleted: false, backend: store, remaining: 0 }
 		}
-		const target =
+		const targetOrg =
 			snapshot.activeOrg ??
 			(snapshot.pending ? null : (listOrgSlugs(snapshot)[0] ?? null))
-		if (target) {
-			return deleteOrgFromStore(snapshot, target, store, backend, resolution)
+		if (targetOrg) {
+			return deleteOrgFromStore(
+				target,
+				snapshot,
+				targetOrg,
+				store,
+				backend,
+				resolution,
+			)
 		}
 		if (snapshot.pending) {
 			const next: MultiOrgCredentialStore = {
 				version: 2,
 				mcpUrl: snapshot.mcpUrl,
+				...(snapshot.apiUrl ? { apiUrl: snapshot.apiUrl } : {}),
 				activeOrg: snapshot.activeOrg,
 				orgs: snapshot.orgs,
 			}
 			if (Object.keys(next.orgs).length === 0) {
-				return wipeStore(mcpUrl, store, backend, resolution)
+				return wipeStore(target, store, backend, resolution)
 			}
 			writeStore(store, next)
 			return {
@@ -722,23 +988,56 @@ export function deleteCredentials(
 				remaining: Object.keys(next.orgs).length,
 			}
 		}
-		return wipeStore(mcpUrl, store, backend, resolution)
+		return wipeStore(target, store, backend, resolution)
 	}
 
 	const slug = options.org.trim().toLowerCase()
 	if (!snapshot) {
 		if (store.kind === 'keyring' && !backend) {
-			const file = fileBackendFor(mcpUrl, resolution)
-			const fileSnap = readStore(file, mcpUrl)
+			const file = fileBackendFor(target, resolution)
+			const fileSnap = readStore(file, mcpUrl, options?.apiUrl)
 			if (!fileSnap) return { deleted: false, backend: store, remaining: 0 }
-			return deleteCredentials(mcpUrl, file, resolution, options)
+			return deleteCredentialsForTarget(
+				target,
+				mcpUrl,
+				file,
+				resolution,
+				options,
+			)
 		}
 		return { deleted: false, backend: store, remaining: 0 }
 	}
-	return deleteOrgFromStore(snapshot, slug, store, backend, resolution)
+	return deleteOrgFromStore(target, snapshot, slug, store, backend, resolution)
+}
+
+export function deleteCredentials(
+	mcpUrl: string = defaultMcpUrl,
+	backend?: SecretBackend,
+	resolution?: StoreResolution,
+	options?: { org?: string; apiUrl?: string },
+): { deleted: boolean; backend: SecretBackend; remaining: number } {
+	const target = credentialStoreTarget(mcpUrl, options?.apiUrl)
+	const result = deleteCredentialsForTarget(
+		target,
+		mcpUrl,
+		backend,
+		resolution,
+		options,
+	)
+	if (result.deleted || backend) return result
+	const legacy = legacyPairedMcpTarget(mcpUrl, options?.apiUrl)
+	if (!legacy) return result
+	return deleteCredentialsForTarget(
+		legacy,
+		mcpUrl,
+		undefined,
+		resolution,
+		options,
+	)
 }
 
 function deleteOrgFromStore(
+	target: string,
 	snapshot: MultiOrgCredentialStore,
 	slug: string,
 	store: SecretBackend,
@@ -755,7 +1054,7 @@ function deleteOrgFromStore(
 	const { [slug]: _removed, ...rest } = snapshot.orgs
 	const remainingSlugs = Object.keys(rest)
 	if (remainingSlugs.length === 0 && !snapshot.pending) {
-		return wipeStore(snapshot.mcpUrl, store, backend, resolution)
+		return wipeStore(target, store, backend, resolution)
 	}
 	const nextActive =
 		snapshot.activeOrg === slug
@@ -764,6 +1063,7 @@ function deleteOrgFromStore(
 	const next: MultiOrgCredentialStore = {
 		version: 2,
 		mcpUrl: snapshot.mcpUrl,
+		...(snapshot.apiUrl ? { apiUrl: snapshot.apiUrl } : {}),
 		activeOrg: nextActive,
 		orgs: rest,
 		...(snapshot.pending ? { pending: snapshot.pending } : {}),
@@ -773,7 +1073,7 @@ function deleteOrgFromStore(
 		return { deleted: true, backend: store, remaining: remainingSlugs.length }
 	} catch (error) {
 		if (store.kind === 'keyring' && !backend) {
-			const fallback = fileBackendFor(snapshot.mcpUrl, resolution)
+			const fallback = fileBackendFor(target, resolution)
 			writeStore(fallback, next)
 			// Drop the stale keyring secret so the next load prefers the file
 			// (loadCredentials prefers keyring over file when both exist).
@@ -793,7 +1093,7 @@ function deleteOrgFromStore(
 }
 
 function wipeStore(
-	mcpUrl: string,
+	target: string,
 	store: SecretBackend,
 	backend: SecretBackend | undefined,
 	resolution: StoreResolution | undefined,
@@ -805,7 +1105,7 @@ function wipeStore(
 		deleted = false
 	}
 	if (store.kind === 'keyring' && !backend) {
-		const file = fileBackendFor(mcpUrl, resolution)
+		const file = fileBackendFor(target, resolution)
 		deleted = file.delete() || deleted
 	}
 	return { deleted, backend: store, remaining: 0 }

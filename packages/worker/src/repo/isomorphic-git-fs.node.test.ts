@@ -61,3 +61,17 @@ test('workspace filesystem adapter supports raw isomorphic-git operations', asyn
 	)
 	await expect(workspaceFileSystem.stat('/remove-me')).rejects.toThrow(Error)
 })
+
+test('workspace filesystem adapter only normalizes actual missing paths', async () => {
+	const workspaceFileSystem = new InMemoryFs()
+	const storageError = new Error('Workspace storage unavailable')
+	workspaceFileSystem.readFileBytes = async () => {
+		throw storageError
+	}
+	const { promises } = createIsomorphicGitFs(workspaceFileSystem)
+
+	await expect(promises.readFile('/AGENTS.md')).rejects.toBe(storageError)
+	await expect(promises.lstat('/missing.md')).rejects.toMatchObject({
+		code: 'ENOENT',
+	})
+})

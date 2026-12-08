@@ -1,3 +1,4 @@
+import type { WalletGuardName } from '#universal/wallet-guards.ts'
 import type { JsonSchemaToolDescriptor } from '@cloudflare/codemode'
 import { z, type ZodType } from 'zod'
 import type { PermissionString, RoleName } from '#universal/permissions.ts'
@@ -54,7 +55,7 @@ export type CapabilityContext = {
 	credentialClientBinding?: string
 }
 
-export type CapabilityResult = unknown
+type CapabilityResult = unknown
 
 /**
  * Whether a run on a registered execution context may call this capability
@@ -62,16 +63,16 @@ export type CapabilityResult = unknown
  * runs, token, credential and access management, member and team
  * management, package publish and delete, and execution context management.
  */
-export type CapabilityContextRunsPolicy = 'allow' | 'deny'
+type CapabilityContextRunsPolicy = 'allow' | 'deny'
 
 export type CapabilityJsonSchema = JsonSchemaToolDescriptor['inputSchema']
 
 // Capability authors may provide Zod or raw JSON Schema.
 export type CapabilitySchemaDefinition = CapabilityJsonSchema | ZodType
 
-export type CapabilitySource = 'builtin' | 'mcp-server'
+type CapabilitySource = 'builtin' | 'mcp-server'
 
-export type CapabilityMcpServerMetadata = {
+type CapabilityMcpServerMetadata = {
 	serverId: string
 	serverName: string
 	kodyName: string
@@ -108,6 +109,11 @@ export type CapabilityDefinition<
 	 * operator may call it. The operator's own runs are not gated.
 	 */
 	contextRuns: CapabilityContextRunsPolicy
+	/**
+	 * Denial-of-wallet guard this call counts against, per person and per
+	 * org, before the handler runs. See `#universal/wallet-guards.ts`.
+	 */
+	walletGuard?: WalletGuardName
 	/**
 	 * The capability needs a live person: role, membership, and invite
 	 * changes. It never runs from a triggered run (cron

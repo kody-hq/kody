@@ -1,15 +1,11 @@
 /** @jsxImportSource @emotion/react */
-import { uiState, uiContext, sendUiEvent } from '#client/ui-actor.ts'
-import { useCallback, useEffect, useId, useRef, type ChangeEvent } from 'react'
-import { useActor } from '@xstate/react'
-import {
-	usernameAvailabilityState,
-	type UsernameAvailabilityView as AvailabilityView,
-} from '#client/routes/username-availability-state.ts'
+import { useId, useRef, type ChangeEvent } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import type { UsernameAvailabilityView as AvailabilityView } from '#client/routes/username-availability-state.ts'
 import { useServerFn } from '@tanstack/react-start'
 import {
 	handleFormatHint,
-	getHandleFormatError,
+	getHandleFormatProblem,
 } from '@kody-internal/shared/handle-rules.ts'
 import {
 	handleEmailLocalPreview,
@@ -19,20 +15,23 @@ import {
 } from '@kody-internal/shared/handle-permanence.ts'
 import { permanentHandleInputProps } from '#client/handle-field.ts'
 import { checkWebsiteUsernameAvailability } from '#start/server/auth-mutations'
+import { waitForDebounce } from '#client/verified-handle-suggestion.ts'
 import {
 	colors,
 	radius,
 	shadows,
 	typography,
+	spacing,
 } from '#universal/styles/tokens.ts'
-import {
-	authFieldCss,
-	authFieldLabelCss,
-	getAuthInputCss,
-	hoverMq,
-} from '#universal/styles/style-primitives.ts'
+import { fieldCss, fieldLabelCss } from '#universal/styles/style-primitives.ts'
 import type { CSSObject } from '@emotion/react'
+import { Button } from './button.tsx'
 import { renderIcon } from './icon.tsx'
+import { Input } from './input.tsx'
+import {
+	HandleSuggestion,
+	useVerifiedHandleSuggestion,
+} from './handle-suggestion.tsx'
 export type UsernameAvailabilityView = AvailabilityView
 
 export type UsernameChoiceSeeds = {
@@ -44,10 +43,111 @@ export type UsernameChoiceSeeds = {
 const availabilityDebounceMs = 300
 const visibleSuggestionLimit = 2
 
+const unknownAvailabilityReason =
+	"Couldn't check availability. We'll verify on submit."
+
+function unknownAvailability(
+	username: string,
+	reason = unknownAvailabilityReason,
+): UsernameAvailabilityView {
+	return { status: 'unknown', username, reason, suggestions: [] }
+}
+
+function availabilityFromResponse(
+	trimmed: string,
+	result: unknown,
+): UsernameAvailabilityView {
+	const response =
+		result && typeof result === 'object'
+			? (result as Record<string, unknown>)
+			: null
+	if (!response || response.ok !== true)
+		return unknownAvailability(
+			trimmed.toLowerCase(),
+			typeof response?.error === 'string'
+				? response.error
+				: unknownAvailabilityReason,
+		)
+	const status = response.status
+	const username =
+		typeof response.username === 'string'
+			? response.username
+			: trimmed.toLowerCase()
+	if (
+		status !== 'available' &&
+		status !== 'taken' &&
+		status !== 'reserved' &&
+		status !== 'invalid'
+	)
+		return unknownAvailability(username)
+	return {
+		status,
+		username,
+		reason:
+			typeof response.reason === 'string' || response.reason === null
+				? response.reason
+				: null,
+		suggestions: Array.isArray(response.suggestions)
+			? response.suggestions.filter(
+					(value): value is string => typeof value === 'string',
+				)
+			: [],
+	}
+}
+
+/**
+ * Live availability for a username draft: idle when empty, invalid on a
+ * format problem, otherwise a debounced server check. The check is keyed on
+ * the username alone: seeds only shape suggestions for a taken name, so
+ * editing them (like the email beside the field) never starts a new check.
+ */
+export function useUsernameAvailability(
+	value: string,
+	seeds?: UsernameChoiceSeeds,
+): UsernameAvailabilityView {
+	const checkAvailability = useServerFn(checkWebsiteUsernameAvailability)
+	const trimmed = value.trim()
+	const formatError = trimmed ? getHandleFormatProblem(trimmed)?.message : null
+	const query = useQuery({
+		queryKey: ['username-availability', trimmed],
+		queryFn: async ({ signal }) => {
+			const data = {
+				username: trimmed,
+				email: seeds?.email ?? null,
+				providerUsername: seeds?.providerUsername ?? null,
+				displayName: seeds?.displayName ?? null,
+			}
+			await waitForDebounce(availabilityDebounceMs, signal)
+			try {
+				return availabilityFromResponse(
+					trimmed,
+					await checkAvailability({ signal, data }),
+				)
+			} catch (error) {
+				if (signal.aborted) throw error
+				return unknownAvailability(trimmed.toLowerCase())
+			}
+		},
+		enabled: Boolean(trimmed) && !formatError,
+		staleTime: 0,
+		gcTime: 0,
+		retry: false,
+		refetchOnWindowFocus: false,
+	})
+	if (!trimmed) return { status: 'idle' }
+	if (formatError)
+		return {
+			status: 'invalid',
+			username: trimmed.toLowerCase(),
+			reason: formatError,
+			suggestions: [],
+		}
+	return query.data && !query.isFetching ? query.data : { status: 'checking' }
+}
+
 export function UsernameChoiceField(props: {
 	value: string
 	onChange: (value: string) => void
-	onAvailabilityChange?: (view: UsernameAvailabilityView) => void
 	seeds?: UsernameChoiceSeeds
 	disabled?: boolean
 	autoFocus?: boolean
@@ -55,190 +155,24 @@ export function UsernameChoiceField(props: {
 	describedBy?: string
 	invalid?: boolean
 	statusId?: string
-	/** When true, show the confirm-step permanence restatement under the field. */
+	/** When true, announce the confirm-step permanence restatement under the field. */
 	confirming?: boolean
 }) {
-	const checkAvailability = useServerFn(checkWebsiteUsernameAvailability)
 	const generatedId = useId()
 	const inputId = props.inputId ?? `${generatedId}-username`
-	const tipId = `${generatedId}-username-tip`
-	const tipAnchor = `--${generatedId.replace(/:/g, '')}-username-tip`
-	const availabilityId = `${generatedId}-username-availability`
-	const [availabilitySnapshot, , availabilityActor] = useActor(
-		usernameAvailabilityState,
+	const idPrefix = props.inputId ?? generatedId
+	const tipId = `${idPrefix}-username-tip`
+	const tipAnchor = `--${idPrefix.replace(/:/g, '')}-username-tip`
+	const availabilityId = `${idPrefix}-username-availability`
+	const availability = useUsernameAvailability(props.value, props.seeds)
+
+	const inputRef = useRef<HTMLInputElement>(null)
+	const formatProblem = props.value.trim()
+		? getHandleFormatProblem(props.value.trim())
+		: null
+	const formatSuggestion = useVerifiedHandleSuggestion(
+		formatProblem?.suggestion ?? null,
 	)
-	const availability = uiState<UsernameAvailabilityView>(availabilitySnapshot)
-	const setAvailability = useCallback(
-		(event: Parameters<typeof availabilityActor.send>[0]) =>
-			sendUiEvent(availabilityActor, event),
-		[availabilityActor],
-	)
-
-	const requestSeq = useRef(0)
-	const lifecycle = useRef<AbortController | null>(null)
-
-	useEffect(() => {
-		const controller = new AbortController()
-		lifecycle.current = controller
-		return () => controller.abort()
-	}, [])
-
-	const onAvailabilityChange = props.onAvailabilityChange
-	useEffect(() => {
-		onAvailabilityChange?.(availability)
-	}, [availability, onAvailabilityChange])
-
-	useEffect(() => {
-		const seq = ++requestSeq.current
-		const trimmed = props.value.trim()
-		if (!trimmed) {
-			setAvailability({
-				...({
-					type: 'EDIT',
-					data: uiContext({ status: 'idle' }).data,
-				} as Parameters<typeof availabilityActor.send>[0]),
-				requestId: seq,
-			})
-			return
-		}
-
-		const formatError = getHandleFormatError(trimmed)
-		if (formatError) {
-			setAvailability({
-				...({
-					type: 'INVALID_DRAFT',
-					data: uiContext({
-						status: 'invalid',
-						username: trimmed.toLowerCase(),
-						reason: formatError,
-						suggestions: [],
-					}).data,
-				} as Parameters<typeof availabilityActor.send>[0]),
-				requestId: seq,
-			})
-			return
-		}
-
-		setAvailability({
-			...({
-				type: 'CHECK',
-				data: uiContext({ status: 'checking' }).data,
-			} as Parameters<typeof availabilityActor.send>[0]),
-			requestId: seq,
-		})
-		const timer = setTimeout(() => {
-			void (async () => {
-				try {
-					const result = await checkAvailability({
-						signal: lifecycle.current?.signal,
-						data: {
-							username: trimmed,
-							email: props.seeds?.email ?? null,
-							providerUsername: props.seeds?.providerUsername ?? null,
-							displayName: props.seeds?.displayName ?? null,
-						},
-					})
-					if (lifecycle.current?.signal.aborted) return
-					if (seq !== requestSeq.current) return
-					if (!result || result.ok !== true) {
-						setAvailability({
-							...({
-								type: 'RESPONSE_UNKNOWN',
-								data: uiContext({
-									status: 'unknown',
-									username: trimmed.toLowerCase(),
-									reason:
-										typeof result?.error === 'string'
-											? result.error
-											: "Couldn't check availability. We'll verify on submit.",
-									suggestions: [],
-								}).data,
-							} as Parameters<typeof availabilityActor.send>[0]),
-							requestId: seq,
-						})
-						return
-					}
-					const status = result.status
-					const username =
-						typeof result.username === 'string'
-							? result.username
-							: trimmed.toLowerCase()
-					if (
-						status !== 'available' &&
-						status !== 'taken' &&
-						status !== 'reserved' &&
-						status !== 'invalid'
-					) {
-						setAvailability({
-							...({
-								type: 'RESPONSE_UNKNOWN',
-								data: uiContext({
-									status: 'unknown',
-									username,
-									reason:
-										"Couldn't check availability. We'll verify on submit.",
-									suggestions: [],
-								}).data,
-							} as Parameters<typeof availabilityActor.send>[0]),
-							requestId: seq,
-						})
-						return
-					}
-					setAvailability({
-						...({
-							type:
-								status === 'available'
-									? 'RESPONSE_AVAILABLE'
-									: status === 'taken'
-										? 'RESPONSE_TAKEN'
-										: status === 'reserved'
-											? 'RESPONSE_RESERVED'
-											: 'RESPONSE_INVALID',
-							data: uiContext({
-								status,
-								username,
-								reason:
-									typeof result.reason === 'string' || result.reason === null
-										? result.reason
-										: null,
-								suggestions: Array.isArray(result.suggestions)
-									? result.suggestions.filter(
-											(value): value is string => typeof value === 'string',
-										)
-									: [],
-							}).data,
-						} as Parameters<typeof availabilityActor.send>[0]),
-						requestId: seq,
-					})
-				} catch {
-					if (lifecycle.current?.signal.aborted) return
-					if (seq !== requestSeq.current) return
-					setAvailability({
-						...({
-							type: 'RESPONSE_UNKNOWN',
-							data: uiContext({
-								status: 'unknown',
-								username: trimmed.toLowerCase(),
-								reason: "Couldn't check availability. We'll verify on submit.",
-								suggestions: [],
-							}).data,
-						} as Parameters<typeof availabilityActor.send>[0]),
-						requestId: seq,
-					})
-				}
-			})()
-		}, availabilityDebounceMs)
-
-		return () => clearTimeout(timer)
-	}, [
-		props.value,
-		props.seeds?.email,
-		props.seeds?.providerUsername,
-		props.seeds?.displayName,
-		checkAvailability,
-		setAvailability,
-	])
-
 	const preview = props.value.trim().toLowerCase() || 'your-username'
 	const suggestions =
 		availability.status === 'taken' ||
@@ -255,24 +189,28 @@ export function UsernameChoiceField(props: {
 		.join(' ')
 
 	function applySuggestion(suggestion: string) {
+		inputRef.current?.focus()
 		props.onChange(suggestion)
 	}
 
 	return (
-		<div css={authFieldCss}>
+		<div css={fieldCss}>
 			<div css={labelRowCss}>
-				<label htmlFor={inputId} css={authFieldLabelCss}>
+				<label htmlFor={inputId} css={fieldLabelCss}>
 					Username
 				</label>
-				<button
+				<Button
 					type="button"
+					variant="ghost"
+					size="xs"
+					iconOnly
 					popoverTarget={tipId}
 					aria-label="About this handle"
 					disabled={props.disabled}
-					css={{ ...tipButtonCss, anchorName: tipAnchor }}
+					css={{ anchorName: tipAnchor }}
 				>
 					{renderIcon('information', { size: '1.05rem' })}
-				</button>
+				</Button>
 				<div
 					id={tipId}
 					popover="auto"
@@ -290,24 +228,24 @@ export function UsernameChoiceField(props: {
 					</p>
 				</div>
 			</div>
-			<input
+			<Input
+				ref={inputRef}
 				id={inputId}
 				type="text"
 				name="username"
 				required
 				autoFocus={props.autoFocus}
 				autoComplete="username"
-				placeholder="kent"
+				placeholder="yourname"
 				disabled={props.disabled}
 				value={props.value}
-				data-field-ring
 				aria-invalid={props.invalid ? true : undefined}
 				aria-describedby={describedBy}
 				{...permanentHandleInputProps({ caseInsensitivePattern: true })}
 				onChange={(event: ChangeEvent<HTMLInputElement>) =>
 					props.onChange(event.currentTarget.value)
 				}
-				css={authInputCss}
+				background="canvas"
 			/>
 			<div css={statusRowCss}>
 				<p
@@ -318,30 +256,44 @@ export function UsernameChoiceField(props: {
 					data-status={availability.status}
 				>
 					{availabilityMessage(availability)}
+					{formatProblem && availability.status === 'invalid' ? (
+						<HandleSuggestion
+							suggestion={formatSuggestion}
+							onApply={applySuggestion}
+							disabled={props.disabled}
+						/>
+					) : null}
 				</p>
 				{suggestions.length > 0 ? (
 					<ul css={suggestionsCss} aria-label="Available username suggestions">
 						{suggestions.map((suggestion) => (
 							<li key={suggestion}>
-								<button
+								<Button
 									type="button"
+									variant="secondary"
+									size="xs"
 									disabled={props.disabled}
 									onClick={() => applySuggestion(suggestion)}
-									css={suggestionButtonCss}
 								>
 									{suggestion}
-								</button>
+								</Button>
 							</li>
 						))}
 					</ul>
 				) : null}
 			</div>
-			{props.confirming ? (
-				<p css={confirmCss} data-testid="username-permanence-confirm">
-					You're choosing <strong>{preview}</strong>.{' '}
-					{signupUsernamePermanentNote}
-				</p>
-			) : null}
+			<p
+				role="status"
+				css={confirmCss}
+				data-testid="username-permanence-confirm"
+			>
+				{props.confirming ? (
+					<>
+						You're choosing <strong>{preview}</strong>.{' '}
+						{signupUsernamePermanentNote}
+					</>
+				) : null}
+			</p>
 		</div>
 	)
 }
@@ -369,43 +321,12 @@ function availabilityMessage(view: UsernameAvailabilityView) {
 	}
 }
 
-const authInputCss = getAuthInputCss({ background: 'canvas' })
-
 const labelRowCss: CSSObject = {
 	display: 'flex',
 	alignItems: 'center',
-	gap: '0.35rem',
+	gap: spacing.xs,
 	'& > label': {
 		margin: 0,
-	},
-}
-
-const tipButtonCss: CSSObject = {
-	display: 'inline-flex',
-	flex: 'none',
-	alignItems: 'center',
-	justifyContent: 'center',
-	width: '1.55rem',
-	height: '1.55rem',
-	padding: 0,
-	border: 'none',
-	borderRadius: radius.full,
-	background: 'transparent',
-	color: colors.textMuted,
-	cursor: 'pointer',
-	[hoverMq]: {
-		'&:hover': {
-			color: colors.text,
-			backgroundColor: colors.primarySoft,
-		},
-	},
-	'&:focus-visible': {
-		outline: `2px solid ${colors.primary}`,
-		outlineOffset: '2px',
-	},
-	'&:disabled': {
-		opacity: 0.6,
-		cursor: 'not-allowed',
 	},
 }
 
@@ -414,15 +335,15 @@ const tipPanelCss: CSSObject = {
 	positionTryFallbacks: 'flip-block, flip-inline',
 	inset: 'auto',
 	width: 'min(22rem, calc(100vw - 2.5rem))',
-	margin: '0.35rem',
-	padding: '0.85rem 1rem',
+	margin: spacing.xs,
+	padding: `${spacing.md} ${spacing.md}`,
 	border: `1px solid ${colors.border}`,
 	borderRadius: radius.lg,
 	background: colors.surface,
 	color: colors.text,
 	boxShadow: shadows.md,
 	boxSizing: 'border-box' as const,
-	gap: '0.55rem',
+	gap: spacing.sm,
 	'&:popover-open': {
 		display: 'grid',
 	},
@@ -440,7 +361,7 @@ const statusRowCss: CSSObject = {
 	display: 'flex',
 	flexWrap: 'wrap',
 	alignItems: 'center',
-	gap: '0.4rem 0.65rem',
+	gap: `${spacing.sm} ${spacing.sm}`,
 	minHeight: '1.7rem',
 }
 
@@ -467,31 +388,15 @@ const suggestionsCss: CSSObject = {
 	padding: 0,
 	display: 'flex',
 	flexWrap: 'wrap',
-	gap: '0.35rem',
+	gap: spacing.xs,
 	flex: '0 1 auto',
 }
 
-const suggestionButtonCss: CSSObject = {
-	appearance: 'none',
-	border: `1px solid ${colors.border}`,
-	background: colors.background,
-	color: colors.text,
-	borderRadius: '0.45rem',
-	padding: '0.2rem 0.55rem',
-	fontSize: typography.fontSize.sm,
-	cursor: 'pointer',
-	'&:hover': {
-		borderColor: colors.primary,
-		color: colors.primaryText,
-	},
-	'&:disabled': {
-		opacity: 0.6,
-		cursor: 'not-allowed',
-	},
-}
-
+// The live region stays mounted so screen readers announce the confirm
+// line; while empty it leaves the grid so it adds no gap.
 const confirmCss: CSSObject = {
 	margin: 0,
+	'&:empty': { position: 'absolute' },
 	fontSize: typography.fontSize.sm,
 	lineHeight: 1.4,
 	color: colors.textMuted,

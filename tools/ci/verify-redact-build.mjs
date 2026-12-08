@@ -41,6 +41,14 @@ for (const environment of ['client', 'server']) {
 			`${environment}: retired website rendering runtime remains in the build: ${JSON.stringify(retiredWebsiteRuntime)}`,
 		)
 	}
+	const devOnly = modules.filter((source) =>
+		/(?:^|\/)packages\/worker\/start\/perf-probe\.ts$/.test(source),
+	)
+	if (devOnly.length > 0) {
+		throw new Error(
+			`${environment}: the dev-only binding probe remains in the build: ${JSON.stringify(devOnly)}`,
+		)
+	}
 	if (environment === 'client') {
 		const serverOnly = modules.filter(
 			(source) =>
@@ -52,6 +60,15 @@ for (const environment of ['client', 'server']) {
 		if (serverOnly.length > 0)
 			throw new Error(
 				`client: server-only OAuth or image rasterization modules remain in the build: ${JSON.stringify(serverOnly)}`,
+			)
+		// Vite swaps Node builtins for an empty stub in the browser, so a
+		// server module that reaches the client graph fails only at runtime.
+		const nodeBuiltinStubs = modules.filter((source) =>
+			/(?:^|\/)__vite-browser-external(?::|$)/.test(source),
+		)
+		if (nodeBuiltinStubs.length > 0)
+			throw new Error(
+				`client: Node builtin imports reached the client build (server-only module in a client chunk): ${JSON.stringify(nodeBuiltinStubs)}`,
 			)
 	}
 	console.log(

@@ -1,7 +1,9 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { createD1JobsStore } from '@kody-internal/shared/jobs/store.ts'
+import { buildPackageJobId } from '@kody-internal/shared/jobs/package-job-id.ts'
+import { DeadlineExceededError } from '@kody-internal/shared/with-deadline.ts'
 import { DatabaseSync } from 'node:sqlite'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import type { JobsWorkerEnv } from './env.ts'
@@ -39,6 +41,89 @@ function createService(db: D1Database) {
 	const env = { JOBS_DB: db } as unknown as JobsWorkerEnv
 	return new JobsService({ props: {} } as never, env)
 }
+
+function createRunNowService(runNow: () => Promise<unknown>) {
+	const env = {
+		JOB_MANAGER: {
+			idFromName: (name: string) => name,
+			get: () => ({ runNow }),
+		},
+	} as unknown as JobsWorkerEnv
+	return new JobsService({ props: {} } as never, env)
+}
+
+test('runJobNow returns a job result after the ordinary Durable Object deadline', async () => {
+	vi.useFakeTimers()
+	try {
+		const jobId = buildPackageJobId('package-1', 'nightly')
+		const expected = { job: { id: jobId }, execution: { ok: true, logs: [] } }
+		const service = createRunNowService(
+			() =>
+				new Promise((resolve) => setTimeout(() => resolve(expected), 180_000)),
+		)
+		const result = service.runJobNow({
+			userId: ownerIdFromStored('org-jobs'),
+			jobId,
+		})
+		const [outcome] = await Promise.all([
+			result,
+			vi.advanceTimersByTimeAsync(180_000),
+		])
+		expect(outcome).toEqual(expected)
+	} finally {
+		vi.useRealTimers()
+	}
+})
+
+test('runJobNow rejects a hung manager RPC at its six-minute deadline', async () => {
+	vi.useFakeTimers()
+	try {
+		const service = createRunNowService(() => new Promise(() => {}))
+		const onRejected = vi.fn()
+		const settled = service
+			.runJobNow({
+				userId: ownerIdFromStored('org-jobs'),
+				jobId: buildPackageJobId('package-1', 'nightly'),
+			})
+			.catch(onRejected)
+		await vi.advanceTimersByTimeAsync(359_999)
+		expect(onRejected).not.toHaveBeenCalled()
+		await vi.advanceTimersByTimeAsync(1)
+		await settled
+		expect(onRejected).toHaveBeenCalledExactlyOnceWith(
+			expect.any(DeadlineExceededError),
+		)
+		expect(onRejected.mock.calls[0]?.[0]).toMatchObject({
+			label: 'job_manager.run_now',
+			timeoutMs: 360_000,
+		})
+	} finally {
+		vi.useRealTimers()
+	}
+})
+
+test('retrying a committed package job insert preserves the existing runtime state', async () => {
+	const { sqlite, db } = createJobsDb()
+	const store = createD1JobsStore(db)
+	const userId = ownerIdFromStored('org-jobs')
+	const jobId = buildPackageJobId('package-1', 'nightly')
+	insertJob(sqlite, { id: jobId, userId })
+	const row = await store.getJobById({ userId, jobId })
+	if (!row) throw new Error('Expected the committed job.')
+	const insert = {
+		userId,
+		job: { ...row.record, enabled: !row.record.enabled },
+		callerContextJson: '{"attempt":2}',
+	}
+	await expect(store.insertJob(insert)).resolves.toBeUndefined()
+	await expect(store.getJobById({ userId, jobId })).resolves.toEqual(row)
+	await expect(
+		store.insertJob({
+			...insert,
+			job: { ...insert.job, publishedCommit: 'different' },
+		}),
+	).rejects.toThrow('conflicts with an existing job')
+})
 
 test('listJobIdsForUser returns the user’s live job ids from the jobs D1 only', async () => {
 	const { sqlite, db } = createJobsDb()

@@ -1,4 +1,8 @@
 /** @jsxImportSource @emotion/react */
+import { Button } from '../components/button.tsx'
+import { PageSection } from '../components/page-section.tsx'
+import { createPageQuery } from '../page-query.ts'
+import { loadIntegrationPlatformCatalog } from '#start/server/account-collections'
 import {
 	setIntegrationUsage,
 	approveIntegrationPackage,
@@ -27,8 +31,7 @@ import type {
 	AccountIntegrationsLoaderData,
 	AccountOauthAppListItem,
 } from '#universal/loader-data.ts'
-import { useState, useRef, useEffect, useLayoutEffect, useMemo } from 'react'
-import { SiteLink } from '../components/site-link.tsx'
+import { useCallback, useState, useRef, useMemo } from 'react'
 import { useUndoableAction } from '../components/use-undoable-action.ts'
 import { UndoToast } from '../components/undo-toast.tsx'
 import {
@@ -37,10 +40,6 @@ import {
 	AccountPageHeader,
 } from './account-management-components.tsx'
 import { RecordTable, RecordTableSearch } from './record-table.tsx'
-import {
-	getGhostButtonCss,
-	primaryLinkCss,
-} from '#universal/styles/style-primitives.ts'
 import {
 	type IntegrationUsageDraft,
 	buildIntegrationHref,
@@ -62,9 +61,15 @@ import {
 } from './account-integrations-detail.tsx'
 import {
 	renderApprovalCard,
+	renderIntegrationsPlatformCatalog,
 	renderIntegrationsSetupSections,
 	renderRecordNotFound,
 } from './account-integrations-sections.tsx'
+
+const integrationCatalogQuery = createPageQuery(
+	'loadIntegrationPlatformCatalog',
+	loadIntegrationPlatformCatalog,
+)
 
 export function AccountIntegrationsPage({
 	payload,
@@ -92,7 +97,6 @@ export function AccountIntegrationsPage({
 	)
 	const integrations = projected.integrations
 	const apps = projected.apps
-	const savedPackages = payload.savedPackages ?? []
 	const platformCatalog = payload.platformCatalog ?? []
 	const approval = payload.approval ?? null
 	function updatePayload(
@@ -116,6 +120,7 @@ export function AccountIntegrationsPage({
 	function invalidatePages() {
 		return settleConnectionResources(queryClient, actorKey, orgSlug, [
 			'loadIntegrationsPage',
+			'loadIntegrationPlatformCatalog',
 		])
 	}
 	const [usageDrafts, setUsageDrafts] = useState(
@@ -139,16 +144,18 @@ export function AccountIntegrationsPage({
 	const [holdingOptimisticRemoval, setHoldingOptimisticRemoval] =
 		useState(false)
 	const mounted = useRef(false)
-	useEffect(() => {
-		mounted.current = true
-		return () => {
-			mounted.current = false
-		}
-	}, [])
 	const live = useRef({ integrations, apps })
-	useLayoutEffect(() => {
-		live.current = { integrations, apps }
-	}, [integrations, apps])
+	const trackShell = useCallback(
+		(node: HTMLElement | null) => {
+			if (!node) return
+			live.current = { integrations, apps }
+			mounted.current = true
+			return () => {
+				mounted.current = false
+			}
+		},
+		[integrations, apps],
+	)
 
 	function isHoldingOptimisticRemoval() {
 		return Boolean(undoable.pending) || holdingOptimisticRemoval
@@ -426,10 +433,10 @@ export function AccountIntegrationsPage({
 	const search = filters.q?.trim() ?? ''
 	const setupIntro =
 		apps.length === 0
-			? 'No integrations yet. Pick a service and copy its prompt into your agent — setup takes a few minutes.'
+			? 'No integrations yet. Pick a service and copy its prompt into your agent. Setup takes a few minutes.'
 			: 'Add another service: copy a prompt into your agent.'
 	const filteredApps = filterOauthApps(apps, search)
-	const { selectedApp, highlightedConnectionName, missingKind } =
+	const { selectedApp, managedConnectionName, missingKind } =
 		resolveIntegrationsSelection({
 			selection,
 			apps,
@@ -439,14 +446,15 @@ export function AccountIntegrationsPage({
 		missingKind === 'integration' && !isHoldingOptimisticRemoval()
 	const showConnectionNotFound =
 		missingKind === 'connection' && !isHoldingOptimisticRemoval()
-	const highlightedConnection = highlightedConnectionName
+	const managedConnection = managedConnectionName
 		? (integrations.find(
-				(connection) => connection.name === highlightedConnectionName,
+				(connection) => connection.name === managedConnectionName,
 			) ?? null)
 		: null
 
 	return (
 		<AccountManagementShell
+			ref={trackShell}
 			layout="list"
 			currentHref={currentHref}
 			busy={false}
@@ -458,12 +466,12 @@ export function AccountIntegrationsPage({
 				currentHref={currentHref}
 				actions={
 					orgSlug ? (
-						<SiteLink
+						<Button
 							href={credentialsConnectionsHref(orgSlug)}
-							css={getGhostButtonCss({ size: 'sm' })}
+							variant="secondary"
 						>
 							Connections in Credentials
-						</SiteLink>
+						</Button>
 					) : null
 				}
 			/>
@@ -539,12 +547,12 @@ export function AccountIntegrationsPage({
 						record={
 							selectedApp
 								? renderIntegrationRecord({
+										canWriteShared: payload.canWriteShared ?? false,
 										selectedApp,
 										integrations,
 										apps,
-										savedPackages,
-										highlightedConnectionName,
-										highlightedConnection,
+										managedConnectionName,
+										managedConnection,
 										currentHref,
 										currentSearch: getCurrentSearch(),
 										deleteAppConfirmation,
@@ -568,13 +576,23 @@ export function AccountIntegrationsPage({
 				</>
 			}
 
-			{renderIntegrationsSetupSections(setupIntro, platformCatalog)}
+			{renderIntegrationsSetupSections(
+				setupIntro,
+				orgSlug ? (
+					<PageSection
+						query={integrationCatalogQuery(actorKey, { orgSlug })}
+						label="Built-in integrations"
+						loadWhenVisible
+						minBlockSize="1px"
+						placeholder={null}
+					>
+						{renderIntegrationsPlatformCatalog}
+					</PageSection>
+				) : (
+					renderIntegrationsPlatformCatalog(platformCatalog)
+				),
+			)}
 
-			<p css={{ margin: 0 }}>
-				<SiteLink href="/account" css={primaryLinkCss}>
-					Back to account
-				</SiteLink>
-			</p>
 			{undoable.pending ? (
 				<UndoToast
 					message={undoable.pending.message}

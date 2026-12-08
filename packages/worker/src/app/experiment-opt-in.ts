@@ -2,7 +2,7 @@ import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
 import {
 	auditDatabaseFromEnv,
 	getRequestIp,
-	logAuditEvent,
+	deferAuditEvent,
 } from '#worker/audit-log.ts'
 import { setSelfServeExperimentForUser } from '#worker/feature-flags/self-serve-experiments.ts'
 import type { SelfServeExperimentId } from '#universal/feature-flags/experiments.ts'
@@ -20,7 +20,7 @@ export async function setWebsiteExperiment(input: {
 		id: experiment,
 		enabled,
 	})
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(env),
 		category: 'account',
 		action: enabled ? 'feature_flag_self_opt_in' : 'feature_flag_self_opt_out',

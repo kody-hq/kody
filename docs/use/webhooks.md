@@ -1,34 +1,27 @@
 # Inbound webhooks
 
-Kody inbound webhooks are **package-centered**: you declare them in
-`package.json#kody.webhooks`, mint an opaque handle with `webhookUrlMint`, then
-register the credential with `webhookUrlApply` (generic HTTPS, including the
-GitHub Hooks API) or copy the URL yourself from the package's
-[settings page](#manage-webhook-urls-in-package-settings). MCP and execute never
-return the credential URL or `url_secret`. Each delivery invokes the bound
-package export as its enabler.
+Webhooks are package-centered and the HTTP sibling of
+[email primitives](./email-primitives.md): vendors (Sentry, GitHub, Stripe) and
+trusted clients (gateways, CLIs) POST to a minted URL, and each delivery runs
+the bound export as its enabler.
 
-Minting does not turn a webhook on. Mint and rotate return `approval_url` while
-the endpoint has no enablement that is on or paused; a person opens it and
-clicks Approve, which turns the webhook on for them and maps the credentials it
-uses in the same step. Before the first approval, deliveries answer **409**
-`enablement_not_on` with that link; a paused enablement also answers **409**
-with its approval link. An endpoint with only `off` enablements answers **404**
-before rate limiting. An existing enablement is left alone; remint or rotate
-never changes who the webhook runs as.
+1. Declare in `package.json#kody.webhooks` (one name binds one export; no `*`).
+2. `webhookUrlMint` returns an opaque `handle`, `url_host` and `approval_url`,
+   never the URL or `url_secret`.
+3. Register with `webhookUrlApply`, or the owner copies the URL from
+   [package settings](#manage-webhook-urls-in-package-settings). Treat the URL
+   as a credential.
+4. A person opens `approval_url` and clicks Approve, turning it on for them and
+   mapping its credentials.
 
-This is the HTTP sibling of [email primitives](./email-primitives.md). Webhooks
-are the external HTTP knock: vendor providers (Sentry, GitHub, Stripe) and
-first-party trusted clients (gateway proxies, CLIs) both POST to a minted URL.
+| Endpoint state                     | Delivery answer                                         |
+| ---------------------------------- | ------------------------------------------------------- |
+| No approval yet                    | **409** `enablement_not_on` with link                   |
+| Paused enablement                  | **409** with its approval link                          |
+| Only `off` enablements             | **404**, before rate limiting                           |
+| Orphaned (not in serving manifest) | rejected ([remove it](#remove-an-orphaned-webhook-url)) |
 
-There is no `*` / multi-export URL. One declared webhook name binds one export.
-
-Treat every minted URL as a **credential**. Mint and rotate return an opaque
-`handle` (and `url_host`), never the URL or `url_secret`. Register the URL with
-`webhookUrlApply` so the credential stays inside Kody, or open the package's
-[settings page](#manage-webhook-urls-in-package-settings) and copy it yourself
-for providers without an apply adapter. MCP and execute never return the URL;
-the owner does that from package settings.
+Remint or rotate never changes who an existing enablement runs as.
 
 ## Declare a webhook in the package manifest
 
@@ -58,153 +51,109 @@ the owner does that from package settings.
 }
 ```
 
-Rules:
+| Field                        | Values and rules                                                                                                                                                                                                 |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`                       | Slug unique in the package                                                                                                                                                                                       |
+| `export`                     | A declared `package.json#exports` entry (checked at save/publish)                                                                                                                                                |
+| `responseMode`               | `ack` (default) or `sync`                                                                                                                                                                                        |
+| `inputMode`                  | `request` (default, vendors) or `params` ([trusted clients](#trusted-clients))                                                                                                                                   |
+| `rateLimitPerMinute`         | Default **60**, max **600**; no unlimited setting                                                                                                                                                                |
+| `verification.type`          | `hmac-sha256`, `hmac-sha1`, [`oidc-jwt`](#oidc-jwt-senders-oidc-jwt), or [`url-secret`](#senders-that-cannot-sign-url-secret). `secretName`, `encoding`, `prefix`, `signedPayload`, `profile` apply to HMAC only |
+| `verification.signedPayload` | `'body'` (default), `'timestamp.body'` (`` `${timestamp}.${rawBody}` ``), or `'url.form-sorted'` ([URL and sorted form fields](#url-and-sorted-form-fields))                                                     |
+| `challenge`                  | Platform answers ownership quizzes on the same URL without running the export ([Subscription challenges](#subscription-challenges))                                                                              |
+| `replay`                     | Timestamp window and/or delivery id. Without it, body-only HMAC is **replayable**. Trusted clients send `Idempotency-Key` instead                                                                                |
 
-- `name` is a slug unique within the package.
-- `export` must reference a declared `package.json#exports` entry (validated at
-  save/publish). One webhook name ↔ one export. There is no wildcard export.
-- `responseMode` is `ack` (default) or `sync`.
-- `inputMode` is `request` (default) or `params`. Vendor handlers stay on
-  `request`. First-party trusted clients that send invoke-shaped JSON use
-  `params` (see [Trusted clients](#trusted-clients)).
-- `rateLimitPerMinute` is optional. Default **60**. Maximum **600** (gateway
-  fan-in). A leaked URL is still bounded; there is no unlimited setting.
-- `verification.type` is `hmac-sha256`, `hmac-sha1`, or `url-secret` for senders
-  that cannot sign (see
-  [Senders that cannot sign](#senders-that-cannot-sign-url-secret)). The
-  remaining `verification` fields apply to the HMAC types only.
-- `verification.secretName` is **optional**. Omit it for GitHub-style hooks
-  where Kody mints package-owned HMAC onto the webhook URL record at
-  `webhookUrlMint` (not listed in account secrets, no host Allow). Set it only
-  for **provider-issued** signing secrets that must live in the secret store
-  (for example Sentry or Stripe). Inbound signatures are checked against the
-  named secret first, on the same URL; a signing secret Kody stored on the
-  endpoint earlier (generated, or copied at mint) is still accepted as a
-  fallback. Never put an inline secret value in the manifest.
-- `verification.signedPayload` is `'body'` (default) or `'timestamp.body'`. Use
-  `'timestamp.body'` when the provider HMAC covers
-  `` `${timestamp}.${rawBody}` ``.
-- `challenge` is optional. When set, the platform answers the provider's
-  ownership quiz on the **same minted URL** (GET CRC / hub challenge, or Slack
-  `url_verification` POST) without invoking your export. See
-  [Subscription challenges](#subscription-challenges).
-- `replay` is optional. Without it, body-only HMAC is **replayable**: anyone who
-  observes one legitimate signed delivery can POST it again. Opt in per webhook
-  with a timestamp window and/or a unique delivery id. Trusted clients send
-  `Idempotency-Key` instead of `replay.deliveryIdHeader`.
+**`verification.secretName`** is optional. Omit it for GitHub-style hooks: mint
+stores package-owned HMAC on the URL record (not in account secrets, no host
+Allow). Set it only for provider-issued secrets (Sentry, Stripe) as a
+`kody.credentials` need with `kind: "secret"`, then pick the Key in the
+package's **Credentials > Triggers** or set an org default (the need is inferred
+if it is not declared). For another URL under the same webhook, use **Mint
+another URL** in Settings, then pick the verification and challenge Keys on that
+URL's card in Triggers. Those saves leave the new URL off and do not change
+other URLs. Click **Approve this URL** when the picks are ready. The endpoint
+mapping beats the org default. An absent mapping, explicit **None**, or an
+unusable mapping
+[rejects verification](../../packages/worker/src/webhooks/secret-needs.ts)
+without looking up a Key by name. Delivery returns 401 and records
+`verification_secret_unmapped:<key>`. With a usable mapping, verification tries
+the mapped Key, the previous signing value during rotation grace, then any
+stored HMAC copy. Never inline a secret value.
 
-Declaring a webhook does **not** open ingress by itself.
+Declaring a webhook does **not** open ingress.
 
 ## Mint a handle
 
-Use the MCP `webhooks` domain:
+1. Publish the package with `kody.webhooks`.
+2. Provider-issued HMAC only: store the Key and map it to the `secretName` need.
+   Hooks using `{{webhookSecret}}` on apply omit `secretName`.
+3. `webhookUrlMint` with the scoped name (or `package_id`) and `webhookName`.
+4. `webhookUrlApply` with the `handle` and a `type: "http"` destination
+   (`{{webhookUrl}}` substitution, for example GitHub
+   `POST /repos/{owner}/{repo}/hooks`), or copy from
+   `/@<username>/<packageKodyId>/settings#webhooks`.
 
-1. Save/publish the package with `kody.webhooks`.
-2. For provider-issued HMAC only, store that secret with `secretSet` under
-   `verification.secretName` (for example `sentryWebhookSecret`). GitHub-style
-   hooks that use `{{webhookSecret}}` on apply should **omit**
-   `verification.secretName` — Kody mints package-owned signing material when
-   you mint the URL.
-3. Call `webhookUrlMint` with the scoped package name (or `package_id` when the
-   name is not known) and `webhookName`.
-4. Call `webhookUrlApply` with the returned `handle` and a `type: "http"`
-   destination. Kody POSTs/PUTs the minted URL into any HTTPS registration
-   endpoint via `{{webhookUrl}}` substitution (for example GitHub's
-   `POST /repos/{owner}/{repo}/hooks`). The owner can copy the URL from the
-   package's [settings page](#manage-webhook-urls-in-package-settings)
-   (`/@<username>/<packageKodyId>/settings#webhooks`) when that is simpler.
+Also: `webhookList` (declarations including `verification`, `replay`,
+`challenge`, joined with handle and approval state), `webhookUrlRotate`,
+`webhookDeliveryList` (metadata only; bodies are never stored, also on
+[Activity](./activity.md)), and
+[`webhookSyntheticDispatch`](#synthetic-smoke-test). None return the URL.
 
-Other capabilities: `webhookList` (declarations — including `verification`,
-`replay`, and `challenge` — joined with minted handle / approval state),
-`webhookUrlRotate`, `webhookDeliveryList` (metadata only; bodies are never
-stored), and `webhookSyntheticDispatch` (interactive-MCP smoke test for a minted
-webhook — see [Synthetic smoke test](#synthetic-smoke-test)). The same delivery
-history also appears under [Activity](./activity.md) (`/@<slug>/-/activity` and
-the `runs` capabilities). List, mint, rotate, apply, and synthetic dispatch
-never return the credential URL.
+### Remove an orphaned webhook URL
+
+A minted URL whose webhook left the serving manifest is orphaned and
+[rejected](../../packages/worker/src/webhooks/http.ts). `webhookList` returns it
+in `orphaned_endpoints`; settings shows "No longer declared" with Remove URL.
+Remove with `webhookEndpointDelete` (`packageId` or `kodyId`, plus `endpointId`)
+or `DELETE /v1/webhooks/endpoints/{endpointId}?kodyId=<packageKodyId>`: the URL
+stops resolving, enablements turn off, and the audit log records it.
+[Declared webhooks cannot be removed](../../packages/worker/src/webhooks/service.node.test.ts);
+turn them off or rotate. Restoring a declaration before removal reuses its URL.
 
 ## Manage webhook URLs in package settings
 
-Webhooks belong to the package that declares them, so the signed-in owner
-manages their URLs on that package's settings page:
-`/@<username>/<packageKodyId>/settings`, **Webhooks** section (for example
-`/@kentcdodds/raycast/settings#webhooks`). The section lists every webhook the
-package declares, joined with its minted state, one card per webhook:
+The owner manages URLs at `/@<username>/<packageKodyId>/settings`, **Webhooks**
+section (for example `/@kentcdodds/raycast/settings#webhooks`), one card per
+declared webhook:
 
-- **Mint URL** issues the first credential for a declared webhook and shows the
-  URL once so you can paste it into the provider.
-- **Reveal URL** shows a minted URL again, with a copy button. Each reveal is
-  written to the account audit log.
-- **Rotate URL** replaces the secret. The previous URL stays active for **24
-  hours**, or until the first accepted delivery arrives on the new URL. Rerun
-  `webhookUrlApply` (same handle) or paste the new URL into the provider. The
-  card shows “Previous URL active until …” during that overlap.
-- **Turn off** is available from the package's Triggers tab. The URL remains
-  minted but answers 404. Turn it back on by Approving the same URL again; the
-  HMAC secret stays the same.
+- **Mint URL**: first credential, shown once.
+- **Reveal URL**: shows it again with copy; each reveal is audit-logged. Mints
+  before encrypted storage cannot be shown; Rotate them.
+- **Rotate URL**: new secret; the old URL stays live **24 hours** or until the
+  new URL's first accepted delivery ("Previous URL active until …"). Re-run
+  `webhookUrlApply` (same handle) or re-paste. Rotate does not change on/off.
+- **Turn off** (Triggers tab): answers 404; the HMAC secret stays. Re-enable
+  rules:
+  [Turning triggers on in an org](../guides/triggers.md#turning-triggers-on-in-an-org)
+  (`endpointId` when several URLs are live).
 
-Rotate changes the URL secret, not whether the webhook is on. A webhook with no
-enablement or a paused enablement answers 409 `enablement_not_on` with its
-approval link; one with only off enablements answers 404 before rate limiting.
-
-The URL is the human path. Agents get the handle and `url_host` through MCP and
-either apply the handle (`type: "http"`) or ask the owner to copy the URL from
-package settings. Mints that predate encrypted secret storage cannot be shown;
-the card offers Rotate for those.
-
-`/@<slug>/-/webhooks` (account rail → Webhooks) is a read-only index of every
-webhook across your packages. Each row links to the owning package's Webhooks
-section; nothing is minted or revealed from the index.
+Agents get the handle and `url_host`, then apply or ask the owner to copy.
+`/@<slug>/-/webhooks` is a read-only index linking to each package's section.
 
 ### Apply a handle to a destination
 
-`webhookUrlApply` resolves the handle inside Kody and registers the URL through
-an outbound HTTPS request (`type: "http"`). The model never sees the secret:
-Kody injects the minted URL server-side via `{{webhookUrl}}` and returns only
-`{ ok, url_host, http_status, remote_id, error }`. Remote bodies that echo the
-hook URL are redacted.
+`webhookUrlApply` (interactive MCP only; package runtimes cannot use it) sends
+one HTTPS request with `{{webhookUrl}}` (required) and optional
+`{{webhookSecret}}` substituted server-side into `url`, header values or `body`
+(form bodies re-encoded), and returns only
+`{ ok, url_host, http_status, remote_id, error }`, redacting echoed URLs. Docs
+examples space the braces (`{ {webhookUrl} }`); remove the spaces.
 
-Owner rationale: the signed-in owner can already reveal and paste the URL from
-package settings. Opaque apply exists so agents can register that same
-credential without pulling plaintext into model context — including at
-caller-chosen HTTPS endpoints. Settings reveal/paste is owner consent. Silent
-model-chosen apply to an arbitrary URL is not: prompt injection could POST the
-long-lived credential to an attacker endpoint. Generic `http` therefore requires
-an interactive hard confirm that surfaces the exact destination before the
-outbound request runs.
+**Approval.** A model-chosen destination could leak the credential, so the first
+call returns `approval_url` to `/connect/webhook-apply` showing method, URL,
+injection sites, headers, body and auth mode (with credential id). The owner (an
+org member with Write on the package; `?org=<slug>` grants nothing alone) clicks
+**Allow**, then the agent retries. The grant pins the destination shape and the
+**stable credential id**: rotating a value keeps it; deleting and recreating a
+name needs a new Allow.
 
-Generic HTTPS (`type: "http"`) — Kody sends the request and substitutes
-`{{webhookUrl}}` (and optional `{{webhookSecret}}`) into `url`, header values,
-and/or `body` (form bodies are decoded/re-encoded). `{{webhookUrl}}` is
-required. `{{webhookSecret}}` injects **package-owned HMAC signing material**
-stored on the minted webhook URL record (not a user secrets-list entry, and not
-host-gated). When a package declares `verification.secretName`, reminting (or
-rotating) the URL copies that value onto the endpoint when the named secret
-exists and the endpoint holds no signing secret yet — apply never does a live
-`secretName` lookup for `{{webhookSecret}}` (so changing the name after
-destination Allow cannot swap credentials). Destination `secretName` /
-`integration` Bearer auth requires host approval / integration allowlists.
-Destination URLs must be `https://`. Redirects are not followed. Auth is
-optional via `secretName` or `integration` (Bearer), or a caller-supplied
-`Authorization` header — not both. Destination `secretName` / `integration`
-authorize the outbound request; they are not the webhook HMAC signing secret.
-Owner destination approvals pin that auth to the **stable credential id** the
-name resolves to (same idea as credential grants), plus the destination shape
-(method, URL/host, headers, body). Rotating the credential's value keeps the
-approval; deleting and recreating the same name requires a fresh Allow.
-
-That path is **interactive MCP only** and reuses the same **account owner
-approval flow** as secret host approval (`/connect/secrets`), secret package
-grants, and locked-package publish approval: the capability returns an
-`approval_url` to `/connect/webhook-apply` with the exact method, URL,
-`{{webhookUrl}}` / `{{webhookSecret}}` injection sites, headers, body template,
-and auth mode (including the credential id when `secretName` / `integration` is
-set). A team org's link names the org (`?org=<slug>`); the page, Allow, and
-Reject re-check that the signed-in person is a member with Write on the
-webhook's package, so the query alone grants nothing. The signed-in owner Allows
-on the website (writing a durable destination grant); the agent then retries and
-the outbound request runs. Package runtimes cannot use `http` apply. Agents
-never grant access and never see the webhook credential.
+**Rules.** `https://` only; redirects are not followed. Auth is `secretName` or
+`integration` (Bearer, host-approved), or a caller `Authorization` header, not
+both; these authorize the request and are not the HMAC secret.
+`{{webhookSecret}}` is package-owned HMAC on the URL record; with
+`verification.secretName`, mint or rotate copies the Key value there once, and
+apply never looks it up live. The placeholder fails clearly when verification is
+undeclared or the HMAC is missing.
 
 ```ts
 await kody.webhooks.webhookUrlApply({
@@ -214,21 +163,14 @@ await kody.webhooks.webhookUrlApply({
 		url: 'https://hooks.example/register',
 		method: 'POST',
 		headers: { 'Content-Type': 'application/json' },
-		body: '{"webhookUrl":"{{webhookUrl}}"}',
+		body: '{"webhookUrl":"{ {webhookUrl} }"}',
 		secretName: 'hooksRegistrationToken',
 	},
 })
-// If approval is required, send the owner approval_url (/connect/webhook-apply),
-// wait for Allow, then retry the same call.
+// On approval_url: owner Allows, then retry the same call.
 ```
 
-GitHub repository hooks use the same `http` path against the Hooks API
-(`POST https://api.github.com/repos/{owner}/{repo}/hooks`). Put `{{webhookUrl}}`
-in `config.url`, include `User-Agent: kody` (GitHub requires a User-Agent), send
-the GitHub Accept / API-Version headers, and authorize with
-`integration: 'github'` (or a host-approved token via `secretName`). Declare
-HMAC `verification` **without** `secretName` so mint stores package-owned
-signing material, and put `{{webhookSecret}}` in `config.secret`:
+GitHub repo hooks: declare HMAC `verification` without `secretName`, then:
 
 ```ts
 await kody.webhooks.webhookUrlApply({
@@ -248,10 +190,10 @@ await kody.webhooks.webhookUrlApply({
 			active: true,
 			events: ['push', 'pull_request'],
 			config: {
-				url: '{{webhookUrl}}',
+				url: '{ {webhookUrl} }',
 				content_type: 'json',
 				insecure_ssl: '0',
-				secret: '{{webhookSecret}}',
+				secret: '{ {webhookSecret} }',
 			},
 		}),
 		integration: 'github',
@@ -259,102 +201,94 @@ await kody.webhooks.webhookUrlApply({
 })
 ```
 
-`{{webhookSecret}}` injects package-owned HMAC from the webhook URL record (or a
-value copied from `verification.secretName` at mint/rotate). If the placeholder
-is present but verification is undeclared, or package-owned HMAC is missing,
-apply fails with a clear error. Omit `{{webhookSecret}}` when the webhook has no
-HMAC verification. GitHub-style hooks that declare `verification.secretName` can
-drop that secrets-list entry after reminting (with the named secret present so
-mint can copy it) or after reminting without `secretName`.
-
-Prefer `http` for Workers and any provider API that accepts a callback URL
-field. Providers that need an ownership quiz (X Activity CRC, WebSub / YouTube,
-Meta, Slack URL verification) use a declared
-[`challenge`](#subscription-challenges) on the webhook — you do not need a shim
-Worker for those. Do not invent per-vendor apply adapters when a single HTTPS
-registration request is enough. The owner can also reveal and paste the URL from
-package settings.
+Use one `http` request rather than per-vendor adapters. Ownership quizzes (X
+CRC, WebSub/YouTube, Meta, Slack) use a declared
+[`challenge`](#subscription-challenges), not a shim Worker.
 
 ## Ingress URL
 
 `GET|POST https://<origin>/@<username>/webhooks/<packageKodyId>/<webhookName>/<urlSecret>`
 
-- Unknown / unminted / renamed-away / wrong secret → **404** (no distinction).
-- An endpoint with only `off` enablements → **404** before rate limiting; no
-  delivery row is recorded.
-- `GET` is allowed only when the webhook declares a GET-capable
-  [`challenge`](#subscription-challenges); otherwise **405**.
-- Payload > **1 MB** → **413**.
-- No enablement or a paused enablement → **409**
-  `{ "ok": false, "error": { "code": "enablement_not_on", "message", "details": { "approvalUrl" } } }`.
-  The message says which, and includes the approval link.
-- Rate limit per minted webhook → **429**. Default **60**/min; override with
-  `rateLimitPerMinute` up to **600**.
-- `ack`: **202** `{ "ok": true }` after Kody durably queues the delivery; the
-  export runs in the background. Bodies use the same **1 MB** cap as sync;
-  oversized queue messages spill to ephemeral storage until the consumer runs. A
-  temporary queue failure returns **503** so the provider can retry without Kody
-  claiming acceptance. Activity duration for ack deliveries measures queue
-  consumer + export time (ingress receive time is kept as metadata). Failed
-  deliveries keep diagnostic logs — including when the export never reached user
-  code.
-- `sync`: waits for the export JSON result (**502** on failure). The failure
-  body is `{ "ok": false, "error": { "code", "message" }, "runId" }` and never
-  carries package internals. `runId` names the delivery's Activity run, where
-  the owner sees the full error; it is omitted when the run could not be
-  recorded. `code` is `invocation_failed` unless the fetch gateway refused the
-  package's request because a credential placeholder was bound for a host the
-  credential does not allow, went over plain HTTP, sat in the URL host or user
-  info, or sat in a request part (header, query, path, or body) outside the
-  credential's fill placement: then it is `credential_placement_refused`. When
-  the refusal concerns one named slot, `error.slot` carries that slot name
-  (never a value); a Basic Auth pair or a vault reference omits it. A fill
-  placement refusal also sets `error.part` to the refused part. Ack deliveries
-  record the same code in Activity.
+| Response | When                                                                                                                            |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| **404**  | Unknown, unminted, renamed, wrong secret (indistinguishable), or only `off` enablements (before rate limiting, no delivery row) |
+| **405**  | `GET` without a GET-capable [`challenge`](#subscription-challenges)                                                             |
+| **413**  | Payload over **1 MB**                                                                                                           |
+| **409**  | No or paused enablement: `{ "ok": false, "error": { "code": "enablement_not_on", "message", "details": { "approvalUrl" } } }`   |
+| **429**  | Over `rateLimitPerMinute` (default 60, max 600)                                                                                 |
+| **202**  | `ack`: `{ "ok": true }` once recorded and queued ([lifecycle](#ack-delivery-lifecycle))                                         |
+| **503**  | `ack`: temporary queue failure, so the provider retries                                                                         |
+| **502**  | `sync` export failure: `{ "ok": false, "error": { "code", "message" }, "runId" }`                                               |
 
-Background delivery retries keep the same idempotency key, so a transient
-platform persistence failure does not duplicate a completed export. Ack (queued)
-deliveries run the export with a 5-minute budget on every plan. `sync`
-deliveries keep the interactive ~90-second budget, and the HTTP response stops
-waiting after 30 seconds. Exports that exceed their budget receive an explicit
-timeout failure and should split or checkpoint their work, or hand long work to
-a [workflow](./workflows.md).
+- `sync` returns the export JSON. Failure bodies never carry package internals;
+  `runId` names the Activity run (omitted if unrecorded).
+- `code` is `invocation_failed`, or `credential_placement_refused` when the
+  fetch gateway refused a credential placeholder (wrong host, plain HTTP, in the
+  URL host or userinfo, or outside its fill placement). `error.slot` names a
+  single slot (never a value; omitted for Basic pairs and vault refs);
+  `error.part` names a refused part. Ack deliveries record the same code.
+- Ack bodies spill to ephemeral storage when large; Activity duration measures
+  consumer plus export time; failed deliveries keep diagnostic logs.
+
+### Ack delivery lifecycle
+
+Every 202 delivery has a `webhookDeliveryList` and Activity row with one id
+across retries:
+
+| `state`     | `outcome`   | Meaning                                                                                               |
+| ----------- | ----------- | ----------------------------------------------------------------------------------------------------- |
+| `accepted`  | `pending`   | Recorded before the 202, waiting on the shared queue.                                                 |
+| `queued`    | `pending`   | Waiting to retry (`error` holds the reason) or for the per-account limit (no `error`).                |
+| `started`   | `pending`   | Attempt running: payload hydration, package load, export. `attempts` counts them.                     |
+| `succeeded` | `delivered` | The export returned.                                                                                  |
+| `failed`    | `failed`    | Export failed, a prior step failed for good, retries ran out, or the attempt was killed. Has `error`. |
+| `rejected`  | `rejected`  | Refused at ingress (signature, enablement, size, replay). Never queued.                               |
+
+- **Latency.** Usually seconds; the queue is shared, so `accepted` can last
+  minutes under load. Ack is at-least-once and eventual; use `sync` when the
+  caller needs the result.
+- **Per-account limit.** 4 concurrent ack deliveries; extras wait (a few seconds
+  up to 5 minutes between checks) without using retries or delaying others.
+- **Retries.** Failures before the export (payload storage, package load, crash,
+  platform kill) retry about every 30 seconds, 10 times, then `failed` with
+  `invocation_retry_exhausted`. Stuck rows (about an hour queued, 10 minutes
+  started) turn `failed` as interrupted; a late real outcome replaces it.
+- **Dedupe.** With `replay.deliveryIdHeader` (GitHub `X-GitHub-Delivery`), the
+  export runs at most once per delivery id; repeats get rows that finish
+  `succeeded` with the original result (or wait in `queued` while it runs).
+  GitHub "Redeliver" reuses the id, so send a fresh event for a second run.
+  Without the header every POST runs. Retries reuse the idempotency key.
+- **Budgets.** Ack exports get 5 minutes on every plan; `sync` keeps ~90 seconds
+  and the response stops waiting at 30 seconds. Timeouts fail explicitly; split,
+  checkpoint or hand off to a [workflow](./workflows.md).
 
 ## Subscription challenges
 
-Some providers prove URL ownership with a fixed quiz before they send events:
-HMAC a challenge token, echo a hub challenge, or return a JSON challenge field.
-Kody answers those on the minted webhook URL **in the platform** — the bound
-export never runs for the quiz, and challenge handling does not mutate account
-state, call MCP, or fetch outbound.
-
-Declare one `challenge` object next to (or instead of, when the provider has no
-POST HMAC) `verification`. Use the generic `subscription-challenge` type with
-knobs, or copy a documented preset below.
+Providers that quiz URL ownership (HMAC a token, echo a hub challenge, return a
+JSON field) get answered by the platform on the minted URL: the export never
+runs, and nothing mutates state, calls MCP or fetches outbound. Declare
+`challenge` next to `verification` (or alone when events are not signed). Later
+POSTs still need the URL secret and any HMAC.
 
 ### Generic `subscription-challenge`
 
-| Knob        | Role                                                                                                                                                                                     |
-| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `method`    | `GET` or `POST`                                                                                                                                                                          |
-| `challenge` | Where the token arrives: `{ in: "query" \| "json", key }`                                                                                                                                |
-| `when`      | Optional filters (`query` / `json`). GET mismatch → **400**; POST mismatch → not a quiz (delivery continues). **Required for POST** (`when.json`) so ordinary event bodies fall through. |
-| `prove`     | `none`, `verify-token` (query secret match), `hmac` (CRC of token), or `request-hmac` (sign the request)                                                                                 |
-| `respond`   | `text` echo, `json` echo under `key`, or `json-hmac` (CRC response)                                                                                                                      |
+| Knob        | Role                                                                                                                                      |
+| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `method`    | `GET` or `POST`                                                                                                                           |
+| `challenge` | Where the token arrives: `{ in: "query" \| "json", key }`                                                                                 |
+| `when`      | Filters (`query` / `json`). GET mismatch → **400**; POST mismatch is not a quiz (delivery continues). **Required for POST** (`when.json`) |
+| `prove`     | `none`, `verify-token` (query secret match), `hmac` (CRC of token), or `request-hmac` (sign the request). Omitted: echo without check     |
+| `respond`   | `text` echo, `json` echo under `key`, or `json-hmac` (CRC response)                                                                       |
 
-`prove.*.secretName` is the same named secret-store reference as
-`verification.secretName` — never an inline value. Later provider POSTs still go
-through normal URL-secret + optional HMAC verification; only verified deliveries
-reach the export.
-
-Platform schema stays vendor-agnostic
-([0054](../contributing/decisions/0054-no-vendor-specific-platform-logic.md)):
-configure providers with knobs or documented presets, not new `foo-hub` type
-ids.
+`prove.*.secretName` names a credential need like `verification.secretName`
+(pick the Key at Approve; both may share one need; no inline values). A proof
+without a usable mapping returns 401 with `verification_secret_unmapped:<key>`.
+Configure providers with knobs or presets, not vendor type ids
+([0054](../contributing/decisions/0054-no-vendor-specific-platform-logic.md)).
 
 ### Presets (copy into `challenge`)
 
-**Hub echo as `text/plain` (Meta / Facebook / WhatsApp-style):**
+Hub echo as `text/plain` (Meta, Facebook, WhatsApp):
 
 ```json
 {
@@ -372,62 +306,14 @@ ids.
 }
 ```
 
-**Hub echo as JSON `{ "hub.challenge" }` (Strava-style):**
+- **Strava**: same, with `"respond": { "as": "json", "key": "hub.challenge" }`.
+  Store the `verify_token` you pass on subscription create and register the URL
+  as `callback_url`.
+- **WebSub / YouTube**: same without `prove` (add `verify-token` when the hub
+  sends `hub.verify_token`) and
+  `"when": { "query": { "hub.mode": ["subscribe", "unsubscribe"] } }`.
 
-```json
-{
-	"type": "subscription-challenge",
-	"method": "GET",
-	"challenge": { "in": "query", "key": "hub.challenge" },
-	"when": { "query": { "hub.mode": "subscribe" } },
-	"prove": {
-		"kind": "verify-token",
-		"in": "query",
-		"key": "hub.verify_token",
-		"secretName": "stravaVerifyToken"
-	},
-	"respond": { "as": "json", "key": "hub.challenge" }
-}
-```
-
-Store the same `verify_token` value you pass when creating the Strava push
-subscription. Mint the webhook, register the revealed URL as `callback_url`, and
-pass that secret as `verify_token` on create.
-
-**WebSub / YouTube hub (optional verify token; allows unsubscribe):**
-
-```json
-{
-	"type": "subscription-challenge",
-	"method": "GET",
-	"challenge": { "in": "query", "key": "hub.challenge" },
-	"when": { "query": { "hub.mode": ["subscribe", "unsubscribe"] } },
-	"respond": { "as": "text" }
-}
-```
-
-Add a `prove.verify-token` block with `secretName` when the hub sends
-`hub.verify_token`.
-
-**CRC of query token → JSON HMAC field (X Account Activity-style):**
-
-```json
-{
-	"type": "subscription-challenge",
-	"method": "GET",
-	"challenge": { "in": "query", "key": "crc_token" },
-	"prove": {
-		"kind": "hmac",
-		"secretName": "xConsumerSecret",
-		"algorithm": "hmac-sha256",
-		"encoding": "base64",
-		"prefix": "sha256="
-	},
-	"respond": { "as": "json-hmac", "key": "response_token" }
-}
-```
-
-**JSON body challenge + optional request signature (Slack Events-style):**
+Slack Events (JSON body challenge with request signature):
 
 ```json
 {
@@ -449,11 +335,10 @@ Add a `prove.verify-token` block with `secretName` when the hub sends
 }
 ```
 
-When `prove` is omitted, the platform echoes without a signature check. Event
-POSTs still use the normal delivery path — declare a matching `verification`
-block when those deliveries must also verify request signing.
-
 ### X Activity (CRC) example for `@kentcdodds/x`
+
+CRC GETs never invoke the export; activity POSTs do after HMAC. Map
+`xConsumerSecret` to the X consumer secret Key, mint, then register with X.
 
 ```json
 {
@@ -482,10 +367,6 @@ block when those deliveries must also verify request signing.
 }
 ```
 
-Store the X consumer secret with `secretSet` under `xConsumerSecret`, mint the
-webhook, then register the revealed URL directly with X. CRC GETs never invoke
-`./activity-event`; activity POSTs do, after HMAC verification.
-
 ## Payload shape seen by the package export
 
 ```ts
@@ -505,59 +386,45 @@ webhook, then register the revealed URL directly with X. CRC GETs never invoke
 }
 ```
 
-Example export:
-
-```js
-export async function handleSentryWebhook(input) {
-	const event = input.request.json
-	// ... automate ...
-	return { ok: true }
-}
-```
+The export reads `input.request.json` and returns JSON such as `{ ok: true }`.
 
 ## Signature verification examples
 
 ### Signing presets
 
-Every webhook should declare `verification`. Match your sender in the table,
-then copy the JSON from its section. Omit `secretName` where the table says so:
-mint then stores a package-owned signing secret on the URL record, and
-`webhookUrlApply` can hand it to the sender as `{{webhookSecret}}`.
+Every webhook should declare `verification`. "Omit `secretName`" means mint
+stores package-owned HMAC for `{ {webhookSecret} }` on apply.
 
-| Sender                               | `verification`                                                                                                            | Secret                                       |
-| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------- |
-| Stripe                               | `hmac-sha256`, header `Stripe-Signature`, `hex`, `signedPayload: "timestamp.body"`, plus `replay` (see [Stripe](#stripe)) | `secretName` (Stripe's signing secret)       |
-| GitHub                               | `hmac-sha256`, header `x-hub-signature-256`, `hex`, prefix `sha256=`                                                      | Omit `secretName`; apply `{{webhookSecret}}` |
-| Sentry Integration Platform webhook  | `hmac-sha256`, header `sentry-hook-signature`, `hex`                                                                      | `secretName` (Sentry's client secret)        |
-| X Account Activity                   | `hmac-sha256`, header `X-Twitter-Webhooks-Signature`, `base64`, prefix `sha256=`                                          | `secretName` (consumer secret)               |
-| Bitbucket Cloud                      | `hmac-sha256`, header `X-Hub-Signature`, `hex`, prefix `sha256=` (see [Bitbucket Cloud](#bitbucket-cloud))                | Omit `secretName`; apply `{{webhookSecret}}` |
-| Your own caller (script, server, CI) | `hmac-sha256`, header `x-kody-signature`, `hex`, prefix `sha256=` (see [Your own caller](#your-own-caller))               | Omit `secretName`; apply `{{webhookSecret}}` |
-| A sender that cannot sign            | `{ "type": "url-secret" }` (see [Senders that cannot sign](#senders-that-cannot-sign-url-secret))                         | The URL itself                               |
+| Sender                               | `verification`                                                                                                                           | Secret                                         |
+| ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------- |
+| Stripe                               | `hmac-sha256`, header `Stripe-Signature`, `hex`, `signedPayload: "timestamp.body"`, plus `replay` (see [Stripe](#stripe))                | `secretName` (Stripe's signing secret)         |
+| Twilio (form deliveries)             | `hmac-sha1`, header `X-Twilio-Signature`, `base64`, `signedPayload: "url.form-sorted"` (see [form signing](#url-and-sorted-form-fields)) | `secretName` (Twilio auth token)               |
+| GitHub                               | `hmac-sha256`, header `x-hub-signature-256`, `hex`, prefix `sha256=`                                                                     | Omit `secretName`; apply `{ {webhookSecret} }` |
+| Sentry Integration Platform webhook  | `hmac-sha256`, header `sentry-hook-signature`, `hex`                                                                                     | `secretName` (Sentry's client secret)          |
+| X Account Activity                   | `hmac-sha256`, header `X-Twitter-Webhooks-Signature`, `base64`, prefix `sha256=`                                                         | `secretName` (consumer secret)                 |
+| Bitbucket Cloud                      | `hmac-sha256`, header `X-Hub-Signature`, `hex`, prefix `sha256=` (see [Bitbucket Cloud](#bitbucket-cloud))                               | Omit `secretName`; apply `{ {webhookSecret} }` |
+| Your own caller (script, server, CI) | `hmac-sha256`, header `x-kody-signature`, `hex`, prefix `sha256=` (see [Your own caller](#your-own-caller))                              | Omit `secretName`; apply `{ {webhookSecret} }` |
+| Google Pub/Sub push (OIDC token)     | `oidc-jwt`, Google issuer and JWKS URL, your audience, push service account `email` (see [Google Pub/Sub push](#google-pubsub-push))     | None: the issuer's public keys                 |
+| Any OIDC JWT sender                  | `oidc-jwt` with `issuer`, `jwksUrl`, `audience`, and `sub` or `email` (see [OIDC JWT senders](#oidc-jwt-senders-oidc-jwt))               | None: the issuer's public keys                 |
+| A sender that cannot sign            | `{ "type": "url-secret" }` (see [Senders that cannot sign](#senders-that-cannot-sign-url-secret))                                        | The URL itself                                 |
 
 X Account Activity's `verification` block is on the
-[CRC example](#x-activity-crc-example-for-kentcdodds-x), next to its challenge.
+[CRC example](#x-activity-crc-example-for-kentcdoddsx), next to its challenge.
 
-Kody cannot verify these senders yet. Declare `url-secret` for them (Discord
-also needs a relay):
+Not verifiable yet; declare `url-secret`:
 
-- **Discord interactions (Ed25519).** Discord signs with an Ed25519 key pair
-  (`X-Signature-Ed25519` over `X-Signature-Timestamp` + body), and
-  `verification` supports only HMAC. Discord also checks that an interactions
-  endpoint rejects bad signatures, so point Discord at a bot or gateway that
-  verifies them and forwards to the webhook, rather than at the minted URL.
-- **Slack Events.** Slack signs `v0:{timestamp}:{body}`; delivery verification
-  supports only `body` and `timestamp.body`.
-- **Telegram.** Bots send a static `X-Telegram-Bot-Api-Secret-Token` header, not
-  an HMAC.
-- **Gmail Pub/Sub push** (OIDC JWT), **Microsoft Graph** (`clientState`),
-  **Azure DevOps service hooks** (basic auth), and **PostHog** (Standard
-  Webhooks; not yet verifiable).
+- **Discord interactions** sign with Ed25519 (`X-Signature-Ed25519` over
+  `X-Signature-Timestamp` + body) and test that bad signatures are rejected, so
+  point Discord at a verifying bot or gateway that forwards here.
+- **Slack Events** sign `v0:{timestamp}:{body}`, unsupported for deliveries.
+- **Telegram** sends a static `X-Telegram-Bot-Api-Secret-Token`.
+- **Microsoft Graph** (`clientState`), **Azure DevOps** (basic auth),
+  **PostHog** (Standard Webhooks).
 
 ### Sentry Integration Platform webhook
 
-Integration Platform webhooks sign the raw body with the integration client
-secret and send it in `sentry-hook-signature`. Project Service Hooks differ:
-they use the hook secret from registration, so this block does not verify them.
+Signs the raw body with the integration client secret. Project Service Hooks use
+a different secret and are not verified by this block.
 
 ```json
 {
@@ -570,20 +437,9 @@ they use the hook secret from registration, so this block does not verify them.
 
 ### GitHub
 
-Omit `secretName` so `webhookUrlMint` stores package-owned HMAC on the URL
-record (not in account secrets). Use `{{webhookSecret}}` on apply:
-
-```json
-{
-	"type": "hmac-sha256",
-	"header": "x-hub-signature-256",
-	"encoding": "hex",
-	"prefix": "sha256="
-}
-```
-
-GitHub HMAC covers the raw body only. Add `replay.deliveryIdHeader` so a
-replayed `X-GitHub-Delivery` is acknowledged without running the export again:
+Omit `secretName` (mint stores package-owned HMAC; apply `{ {webhookSecret} }`).
+HMAC covers the body only, so add `replay.deliveryIdHeader` to skip re-runs of a
+replayed `X-GitHub-Delivery`:
 
 ```json
 {
@@ -603,9 +459,8 @@ replayed `X-GitHub-Delivery` is acknowledged without running the export again:
 
 ### Stripe
 
-Stripe signs `` `${t}.${rawBody}` `` and sends both the unix timestamp and HMAC
-in `Stripe-Signature`. Declare `signedPayload: "timestamp.body"` and a timestamp
-window:
+Stripe signs `` `${t}.${rawBody}` `` and sends `t=<unix>` plus the HMAC in
+`Stripe-Signature`:
 
 ```json
 {
@@ -626,16 +481,105 @@ window:
 }
 ```
 
-`stripe-signature` reads `t=<unix>` from the header. Deliveries whose timestamp
-is missing, unparseable, or older than `toleranceSeconds` (default 300) are
-rejected with the same generic 401 as a bad HMAC.
+Missing, unparseable or older-than-`toleranceSeconds` (default 300) timestamps
+get the same generic 401 as a bad HMAC.
+
+### URL and sorted form fields
+
+`url.form-sorted` signs `request.url` exactly as the Worker received it (scheme,
+host, non-default port, path, query; explicit default ports drop). `Forwarded` /
+`X-Forwarded-*` are ignored, so URL-rewriting proxies are unsupported. The body
+must be `application/x-www-form-urlencoded` (parameters like `charset=UTF-8`
+allowed; other types 401 with `unsupported_content_type`). Kody decodes the form
+(`+` and percent escapes), sorts names by UTF-16 code unit, and appends each
+name then value with no separators. `formFields: "received"` (default) appends
+repeated names once per value in received order; `"dedupe"` appends once per
+distinct value, sorted. `formFields` requires `url.form-sorted`. An empty form
+signs just the URL. `inputMode: "params"` is not allowed (it needs JSON).
+`bodySHA256` query verification is deferred.
+
+**Limits.** No separators means a captured delivery can shift characters between
+a name and value: validate fields in the handler, and keep the URL and key
+secret. No timestamp is required and no headers are signed. With
+`replay.deliveryIdHeader` (a header, not a form field; for example
+`X-Message-Sid`), a blank header is 401 and the ID becomes an idempotency key
+per owner, package and webhook unless an `Idempotency-Key` is sent. It dedupes
+retries but not a captured request with a changed ID; check provider state for
+stronger guarantees
+([header check](../../packages/worker/src/webhooks/http.ts#L746-L751),
+[key selection](../../packages/worker/src/webhooks/http.ts#L924-L958),
+[dedupe test](../../packages/worker/src/webhooks/http.workers.test.ts#L1476-L1521)).
+
+**Two needs.** A package that also calls the API maps `apiFetch` to a Key with
+an inject rule (`(await credential('apiFetch')).fetch(...)`; Basic with a
+literal username uses
+`{ kind: 'basic', valueAs: 'password', other: 'account-id' }`) and `webhookHmac`
+to the verifying Key. Use `login` only for session-token exchange. Twilio
+example (`dedupe` matches its helper):
+
+```json
+{
+	"name": "@example/form-deliveries",
+	"exports": { "./handle-form-webhook": "./src/handle-form-webhook.ts" },
+	"kody": {
+		"description": "Makes API calls and handles signed form deliveries.",
+		"credentials": {
+			"apiFetch": {
+				"kind": "secret",
+				"description": "Key for outbound API calls."
+			},
+			"webhookHmac": {
+				"kind": "secret",
+				"description": "Key for verifying inbound signatures."
+			}
+		},
+		"webhooks": [
+			{
+				"name": "inbound",
+				"export": "./handle-form-webhook",
+				"verification": {
+					"type": "hmac-sha1",
+					"header": "X-Twilio-Signature",
+					"secretName": "webhookHmac",
+					"encoding": "base64",
+					"signedPayload": "url.form-sorted",
+					"formFields": "dedupe"
+				}
+			}
+		]
+	}
+}
+```
+
+### Standard Webhooks
+
+For a symmetric [Standard Webhooks](https://www.standardwebhooks.com/) sender,
+save the issued key as a Key and use the profile (rename headers if the sender
+differs). Kody verifies a v1 signature over body, delivery ID and timestamp,
+decodes the `whsec_` key, and dedupes by delivery ID. Replay tolerance up to 300
+seconds.
+
+```json
+{
+	"verification": {
+		"type": "hmac-sha256",
+		"profile": "standard-webhooks",
+		"header": "webhook-signature",
+		"encoding": "base64",
+		"secretName": "incomingWebhookKey"
+	},
+	"replay": {
+		"deliveryIdHeader": "webhook-id",
+		"timestampHeader": "webhook-timestamp",
+		"timestampFormat": "unix-seconds"
+	}
+}
+```
 
 ### Bitbucket Cloud
 
-Omit `secretName` so `webhookUrlMint` stores package-owned HMAC on the URL
-record (not in account secrets). Bitbucket Cloud sends
-`X-Hub-Signature: sha256=<hex HMAC-SHA256 of the raw body>`. Put
-`{{webhookSecret}}` in the webhook secret when you register the URL:
+Omit `secretName`; register `{ {webhookSecret} }` as the webhook secret.
+Bitbucket sends `X-Hub-Signature: sha256=<hex HMAC-SHA256 of the raw body>`:
 
 ```json
 {
@@ -648,9 +592,10 @@ record (not in account secrets). Bitbucket Cloud sends
 
 ### Your own caller
 
-Omit `secretName`. A caller you control signs each request with
-`x-kody-signature: sha256=<lowercase hex HMAC-SHA256 of the raw request body>`,
-keyed by the secret `webhookUrlApply` delivered as `{{webhookSecret}}`:
+Omit `secretName`. Sign each request with
+`x-kody-signature: sha256=<lowercase hex HMAC-SHA256 of the raw body>` using the
+secret `webhookUrlApply` delivered as `{ {webhookSecret} }`. Package code never
+sees secret plaintext, so package-to-webhook calls use `url-secret`.
 
 ```json
 {
@@ -661,18 +606,68 @@ keyed by the secret `webhookUrlApply` delivered as `{{webhookSecret}}`:
 }
 ```
 
-Kody package code cannot compute that signature (packages never see secret
-plaintext), so package-to-webhook calls use `url-secret`.
+### OIDC JWT senders: `oidc-jwt`
+
+For any issuer with a JWKS that sends `Authorization: Bearer <jwt>`:
+
+```json
+{
+	"type": "oidc-jwt",
+	"issuer": "https://idp.example.com",
+	"jwksUrl": "https://idp.example.com/.well-known/jwks.json",
+	"audience": "https://hooks.example.com/acme-pubsub-push",
+	"sub": "push-sender-123"
+}
+```
+
+- `issuer`, `jwksUrl` (public host), and `audience` are required absolute
+  `https` URLs. `iss` must equal `issuer`; `aud` must equal or contain
+  `audience`.
+- `audience` is never derived from the request. Use the same stable value on the
+  sender and in the manifest. Never include the minted URL or its secret.
+- Prefer `sub`: OIDC Core requires it in every ID token, and Kody matches it
+  exactly. You can pin `email` if the issuer provides it. Kody matches email
+  case insensitively and refuses explicitly unverified email claims. If you pin
+  both, both must match.
+- Validate and publish require a sender pin on new or changed OIDC verification.
+  Already-published webhooks with unchanged unpinned verification keep running
+  and show a warning until you publish a sender pin.
+- Kody accepts `RS256` and `ES256` only and checks `exp` (required), `nbf`, and
+  `iat` with 60 seconds of skew.
+- Kody caches JWKS per `Cache-Control: max-age` (1 minute to 24 hours, 1 hour
+  default). An unknown `kid` refreshes at most once a minute. Responses must be
+  under 64 KB; Kody reads at most 20 keys.
+
+Bad or missing tokens get 401 with no URL-secret fallback; a valid token on a
+wrong URL is 404. `Authorization` is not forwarded to the export.
+
+### Google Pub/Sub push
+
+Authenticated push subscriptions (including Gmail `users.watch`):
+
+```json
+{
+	"name": "pubsub-push",
+	"export": "./handle-pubsub-push",
+	"verification": {
+		"type": "oidc-jwt",
+		"issuer": "https://accounts.google.com",
+		"jwksUrl": "https://www.googleapis.com/oauth2/v3/certs",
+		"audience": "https://hooks.example.com/acme-pubsub-push",
+		"email": "pubsub-push@acme-project.iam.gserviceaccount.com"
+	}
+}
+```
+
+Enable authentication with the `email` service account and override the default
+audience (the push URL, which carries the secret) with the same `audience`.
 
 ### Senders that cannot sign: `url-secret`
 
-Declare `url-secret` when the sender has no way to sign requests, or signs in a
-way Kody cannot verify yet (Telegram, Microsoft Graph, Azure DevOps, PostHog, a
-cron service; see [Signing presets](#signing-presets)). The URL secret is then
-the only credential and signature headers are ignored: a POST to the minted URL
-runs the export once it passes any declared `replay` checks (a matching
-`challenge` POST is answered without running it). This is a supported, permanent
-verification type:
+A permanent, supported type for senders that cannot sign or that Kody cannot
+verify yet ([Signing presets](#signing-presets)). The URL secret is the only
+credential; signature headers are ignored, and the export runs after any
+`replay` checks (matching `challenge` POSTs are answered without it).
 
 ```json
 {
@@ -682,23 +677,15 @@ verification type:
 }
 ```
 
-A webhook that declares an HMAC type never falls back to the URL secret: a
-request without a valid signature is refused with 401, even on the right URL.
-Prefer an HMAC type whenever the sender can sign.
-
-A webhook that omits `verification` is treated as `url-secret`, and publish
-accepts it. Declare a type so the manifest says how the webhook authenticates:
-`url-secret` when the sender cannot sign, an HMAC type when it can.
-
-Either way, the webhook runs as its enabler, the person who turned it on. Only
-`off` enablements answer 404 before rate limiting; no enablement or a paused
-enablement answers 409 `enablement_not_on` with the approval link.
+HMAC and `oidc-jwt` never fall back to the URL secret (401). Omitting
+`verification` means `url-secret` and still publishes; declare it anyway so the
+manifest says how the webhook authenticates.
 
 ## Synthetic smoke test
 
-After mint, smoke-test the bound export from **interactive MCP** with
-`webhookSyntheticDispatch` instead of POSTing a real provider delivery to
-yourself. Search the `webhooks` domain, then call:
+After mint, smoke the export from **interactive MCP** with
+`webhookSyntheticDispatch` (owner-only; not from package runtimes; never returns
+the URL):
 
 ```json
 {
@@ -710,23 +697,16 @@ yourself. Search the `webhooks` domain, then call:
 }
 ```
 
-For `inputMode: "params"` webhooks, pass `params` (the first-arg object) instead
-of `request`. The platform skips the public URL and HMAC path, marks the
-Activity webhook run `synthetic: true`, and counts the invoke against automation
-usage like a normal delivery. **Side effects are real.** The capability is
-owner-only and unavailable from package jobs, subscriptions, webhooks, or other
-package runtimes. It never returns `url` / `url_secret`.
-
-Do not confuse platform synthetic dispatch with a package-local `dryRun` field
-on trusted-client POSTs — those are unrelated contracts. Sibling fields such as
-`route` and `dryRun` on `params`-mode fixtures are preserved for the export; the
-platform only sets top-level `synthetic: true`.
+`inputMode: "params"` webhooks pass `params` instead of `request`. It skips the
+URL and HMAC, marks the run `synthetic: true`, and counts as automation usage.
+**Side effects are real.** Unrelated to a package's own `dryRun` field; sibling
+fields like `route` and `dryRun` are preserved.
 
 ## Trusted clients
 
-A first-party caller (Discord gateway proxy, YouTube WebSub worker, Raycast
-extension, social-launch client) mints a webhook URL and POSTs JSON. No
-`Authorization: Bearer`. One webhook per export they actually call.
+First-party callers (gateway proxy, WebSub worker, Raycast extension) POST JSON
+to a minted URL with no `Authorization: Bearer`, one webhook per export called
+(no `*`).
 
 ```json
 {
@@ -739,55 +719,33 @@ extension, social-launch client) mints a webhook URL and POSTs JSON. No
 }
 ```
 
-Use `sync` when the caller needs the export JSON (or a **409** idempotency
-conflict). Use `ack` when the caller only needs acceptance; the queue consumer
-applies the same idempotency ledger.
-
-`inputMode: "params"` passes a JSON object as the export's **first argument**.
-If the body is the invoke envelope (`{ "params": { … } }` with optional
-`idempotencyKey`, `source`, and `topic`), the platform unwraps `params`.
-`idempotencyKey` counts only as a non-empty string, and `source` / `topic` only
-as a string or null. A top-level JSON object that is not that envelope is the
-first argument as-is, so sibling fields such as `route` and `dryRun` stay
-visible even when a nested `params` object is present. Arrays and non-objects
-are **400** `invalid_params`. Default `inputMode: "request"` passes
-`{ webhook, request }` as the export's first argument.
-
-Send **`Idempotency-Key`** (standard header). In `params` mode, JSON
-`idempotencyKey` is accepted when the header is absent. Same key + same payload
-replays the stored result. On `sync`, a different payload is **409**
-`idempotency_mismatch` and an in-progress key is **409**
-`invocation_in_progress`. `ack` still returns **202** after enqueue; the
-consumer records the ledger outcome. This works without HMAC: the URL secret is
-the credential.
-
-Caller keys use the same package-invocation idempotency ledger as
-`replay.deliveryIdHeader`. Delivery-id keys still match by id alone (vendor
-retries change `receivedAt`). Caller keys hash the payload: in `params` mode
-that is the export first argument; in `request` mode it is the JSON body so
-`receivedAt` does not break retries.
-
-Do not declare a `*` webhook. A client that calls several exports gets one
-webhook declaration per export.
+- `sync` when the caller needs the JSON (or a **409**); `ack` for acceptance
+  only (same idempotency ledger).
+- `inputMode: "params"`: a JSON object is the export's first argument. An invoke
+  envelope `{ "params": { … } }` (optional `idempotencyKey` as non-empty string,
+  `source` / `topic` as string or null) is unwrapped; any other object passes
+  as-is. Arrays and non-objects are **400** `invalid_params`. `request` mode
+  passes `{ webhook, request }`.
+- Send `Idempotency-Key` (or JSON `idempotencyKey` in `params` mode). Same key
+  and payload replays; on `sync`, a different payload is **409**
+  `idempotency_mismatch`, an in-progress key **409** `invocation_in_progress`.
+  Caller keys hash the payload (first argument, or JSON body in `request` mode
+  so `receivedAt` does not matter); delivery-id keys match by id alone.
 
 ## Lifecycle
 
-Republishing a package that removes or renames a webhook deactivates that
-ingress (unknown name → 404). Turn a webhook off with `enablementDisable`
-without deleting the mint; the URL answers 404 before rate limiting and without
-recording a delivery. Turn it back on by Approving that same URL again; the HMAC
-secret is unchanged. Rotate the URL secret with `webhookUrlRotate` when a
-credential may have leaked, then call `webhookUrlApply` again with the same
-handle so providers get the new URL. The
-[settings card](#manage-webhook-urls-in-package-settings) describes the 24-hour
-/ first-accepted-delivery overlap. Changing `verification.secretName` or
-rotating the secret value it names keeps the previous signing key valid for the
-same 24-hour window (a delivery that verifies under the new key retires it
-early). A webhook that declares HMAC still never falls back to the URL secret.
-Rotate does not change whether the webhook is on.
+- Removing or renaming a webhook in a republish deactivates it (404).
+- `enablementDisable` turns it off (404, no delivery row) without deleting the
+  mint; re-enable rules are in
+  [Turning triggers on](../guides/triggers.md#turning-triggers-on-in-an-org).
+  Deleting the URL revokes the approval.
+- `webhookUrlRotate` after a possible leak, then re-apply with the same handle
+  (24-hour overlap, see [settings](#manage-webhook-urls-in-package-settings)).
+- Changing `secretName` or rotating its value keeps the old signing key valid 24
+  hours (retired early by a delivery verifying under the new key).
 
 ## Related
 
-- Packages: [Packages](./packages.md)
-- Architecture: [Inbound webhooks](../contributing/architecture/webhooks.md)
-- Secrets: [Secrets and host approval](./secrets-and-values.md)
+- [Packages](./packages.md)
+- [Inbound webhooks architecture](../contributing/architecture/webhooks.md)
+- [Secrets and host approval](./secrets-and-values.md)

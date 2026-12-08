@@ -1,3 +1,4 @@
+import { recordMarketingVerifiedAccount } from '#worker/newsletter/consent-outbox.ts'
 import { scheduleFounderWelcomeEmail } from '#app/founder-welcome-email.ts'
 import { maybeTagKitSubscriberOnSignup } from '#app/kit-signup.ts'
 import {
@@ -7,11 +8,11 @@ import {
 import { invalidatePackageAppOwnerCache } from '#app/package-app-owner.ts'
 import {
 	firstTouchAttributionCreateFields,
-	type FirstTouchAttribution,
+	readFirstTouchAttributionFromCookie,
 } from '#universal/first-touch-attribution.ts'
 import { resolvePlanWrite } from '#universal/plans.ts'
 import { resolveReferralCodeForSignup } from '#universal/referral-cookie.ts'
-import { auditDatabaseFromEnv, logAuditEvent } from '#worker/audit-log.ts'
+import { auditDatabaseFromEnv, deferAuditEvent } from '#worker/audit-log.ts'
 import { maybeGrantSignupWelcomeCredits } from '#worker/billing/signup-welcome-credits.ts'
 import { getUniqueConstraintField } from '#worker/database-errors.ts'
 import { createDb, usersTable } from '#worker/db.ts'
@@ -50,7 +51,7 @@ import type { OauthProviderId } from '#app/oauth-providers.ts'
 
 const oauthNoUsablePasswordHash = unusablePasswordHash.oauthCreated
 
-export type OauthSignupAccountFailureReason =
+type OauthSignupAccountFailureReason =
 	| 'invalid_username'
 	| 'username_exists'
 	| 'former_email_claimed'
@@ -85,7 +86,6 @@ export async function createOauthSignupAccount(input: {
 	providerDisplayName: string | null
 	email: string
 	username: string
-	attribution: FirstTouchAttribution | null
 	accessToken: string | null
 	requestIp?: string
 	path: string
@@ -97,6 +97,7 @@ export async function createOauthSignupAccount(input: {
 	const email = input.email
 	const username = normalizeUsername(input.username)
 	const provider = input.provider
+	const attribution = readFirstTouchAttributionFromCookie(input.cookieHeader)
 
 	const usernameError = await getEffectiveUsernameValidationError(username, env)
 	if (usernameError) {
@@ -184,7 +185,7 @@ export async function createOauthSignupAccount(input: {
 				personal_org_id: signupPersonalOrgId,
 				password_hash: oauthNoUsablePasswordHash,
 				email_verified_at: createdAt,
-				...firstTouchAttributionCreateFields(input.attribution),
+				...firstTouchAttributionCreateFields(attribution),
 				last_active_at: createdAt,
 			},
 			{ returnRow: true },
@@ -325,7 +326,7 @@ export async function createOauthSignupAccount(input: {
 			email,
 		},
 		source: 'oauth',
-		attribution: input.attribution,
+		attribution,
 	})
 	scheduleFounderWelcomeEmail({ env, email, stableUserId })
 	await maybeGrantSignupWelcomeCredits({
@@ -346,7 +347,7 @@ export async function createOauthSignupAccount(input: {
 		console.warn('referral-attribution-failed', error)
 	}
 
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(env),
 		category: 'auth',
 		action: 'oauth_signup',
@@ -364,6 +365,7 @@ export async function createOauthSignupAccount(input: {
 		stage: 'email_verified',
 		userId: stableUserId,
 	})
+	await recordMarketingVerifiedAccount({ env, stableUserId })
 
 	return { ok: true, user: newUser }
 }

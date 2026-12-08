@@ -64,8 +64,8 @@ export type AccountRailItem = {
 	icon: IconName
 	/** One line for the workspace overview card. */
 	description?: string
-	/** Short marker beside the label, such as `Experiment` for a flag-off feature. */
-	badge?: string
+	/** Marks a feature that is still an experiment. */
+	experiment?: boolean
 	/**
 	 * Sibling pages shown as tabs under the page title. Each tab page also
 	 * marks this item current, so the rail lists the group once.
@@ -97,6 +97,12 @@ const accountRailItems: Array<AccountRailItem> = [
 		id: 'security',
 		label: 'Security',
 		icon: 'shield',
+	},
+	{
+		href: routes.accountNotifications.href(),
+		id: 'notifications',
+		label: 'Notifications',
+		icon: 'announcement',
 	},
 	{
 		href: routes.accountOrganizations.href(),
@@ -380,7 +386,7 @@ function executionContextsRailItem(
 	enabled: boolean,
 ): AccountRailItem {
 	return {
-		...(enabled ? {} : { badge: 'Experiment' }),
+		experiment: true,
 		href: orgSectionHref(orgSlug, 'execution-contexts'),
 		id: 'execution-contexts',
 		label: 'Execution contexts',
@@ -390,16 +396,9 @@ function executionContextsRailItem(
 	}
 }
 
-/**
- * Agent profiles (ADR 0092). Shown with the flag off too, marked as an
- * experiment, so people find the page and its opt-in.
- */
-function profilesRailItem(
-	orgSlug: string | null | undefined,
-	enabled: boolean,
-): AccountRailItem {
+/** Agent profiles (ADR 0092). */
+function profilesRailItem(orgSlug: string | null | undefined): AccountRailItem {
 	return {
-		...(enabled ? {} : { badge: 'Experiment' }),
 		href: orgSectionHref(orgSlug, 'profiles'),
 		id: 'profiles',
 		label: 'Agent profiles',
@@ -537,7 +536,6 @@ function workspaceResourceGroups(
 	orgSlug: string | null | undefined,
 	personal: boolean,
 	executionContexts = false,
-	profiles = false,
 	files = false,
 ): Array<AccountRailGroup> {
 	return [
@@ -593,13 +591,14 @@ function workspaceResourceGroups(
 							{
 								id: 'files',
 								label: 'Files',
+								experiment: true,
 								icon: 'file' as const,
 								href: orgSectionHref(orgSlug, 'files'),
 							},
 						]
 					: []),
 				agentsRailItem(orgSlug),
-				profilesRailItem(orgSlug, profiles),
+				profilesRailItem(orgSlug),
 				{
 					href: orgSectionHref(orgSlug, 'skills'),
 					id: 'skills',
@@ -641,12 +640,11 @@ export function workspaceRailGroups(input: {
 	 * The person's username on their personal org. A legacy rename can leave
 	 * it different from the immutable org slug, and the profile lives at the
 	 * username.
+	 * Permanent: a renamed account keeps its immutable org slug.
 	 */
 	profileUsername?: string | null
 	/** The `execution-contexts` flag is on for the viewer. */
 	executionContexts?: boolean
-	/** The `profiles` flag is on for the viewer. */
-	profiles?: boolean
 	files?: boolean
 }): Array<AccountRailGroup> {
 	const { orgSlug, personal, role } = input
@@ -728,7 +726,6 @@ export function workspaceRailGroups(input: {
 			orgSlug,
 			personal,
 			input.executionContexts,
-			input.profiles,
 			input.files,
 		),
 		{ label: 'Organization', items: organizationItems },

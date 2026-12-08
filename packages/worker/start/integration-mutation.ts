@@ -1,14 +1,14 @@
 import type { QueryClient } from '@tanstack/react-query'
 import type { AccountIntegrationsLoaderData } from '#universal/loader-data.ts'
 import { integrationListId } from './pages/account-integrations-shared.ts'
-import { settleConnectionResources } from './connection-resource-settlement.ts'
+import { settleCredentialConnectionResources } from './connection-resource-settlement.ts'
 
 export type IntegrationWrite = {
 	write: () => Promise<unknown>
 	actorKey: string | null
 	orgSlug: string | null
 	decision?: Promise<boolean>
-	removeNames?: string[]
+	removeNames?: Array<string>
 	removeApp?: string
 }
 export function integrationMutationOptions(client: QueryClient) {
@@ -23,8 +23,8 @@ export function integrationMutationOptions(client: QueryClient) {
 			_error: unknown,
 			{ actorKey, orgSlug }: IntegrationWrite,
 		) =>
-			settleConnectionResources(client, actorKey, orgSlug, [
-				'loadIntegrationsPage',
+			settleCredentialConnectionResources(client, actorKey, orgSlug, [
+				'loadIntegrationPlatformCatalog',
 			]),
 	}
 }
@@ -33,7 +33,7 @@ export function integrationMutationOptions(client: QueryClient) {
  * a visible removal, and undo/failure never restores a stale snapshot. */
 export function projectIntegrationWrites(
 	payload: AccountIntegrationsLoaderData,
-	writes: IntegrationWrite[],
+	writes: Array<IntegrationWrite>,
 ): AccountIntegrationsLoaderData {
 	const names = new Set(writes.flatMap((write) => write.removeNames ?? []))
 	const apps = new Set(

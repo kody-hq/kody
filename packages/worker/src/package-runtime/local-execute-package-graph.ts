@@ -1,10 +1,28 @@
 import { AuthorizationError } from '#worker/authorization/authorize.ts'
+import type { AutomationInternalHandler } from '#worker/execution-contexts/automation-settings.ts'
 import { isRetryableD1LockError } from '#worker/d1-retry.ts'
+import type { PackageAppRunLocation } from '#worker/package-app-public-url.ts'
 import { loadLocalExecuteRuntimeSupport } from '#worker/local-execute-runtime-support-load.ts'
+import { bytesToBase64 } from '@kody-internal/shared/base64.ts'
+import { snapshotStringToBytes } from '#universal/package-file-media.ts'
+import { sha256Hex } from '#worker/publish-offload/module-hashes.ts'
 import { signLocalExecutePackageBindings } from './local-execute-package-binding.ts'
+import { signLocalExecuteWasmGrant } from './local-execute-package-wasm-grant.ts'
+import {
+	buildPackageWasmR2Key,
+	getPackageWasmBucket,
+} from './package-wasm-modules.ts'
 import { packageSpecifierPrefix } from './package-import-resolution.ts'
-import { collectDynamicImportExpressionNodes } from './import-specifiers.ts'
-import { prepareKodyGraphFiles } from './module-graph-import-rewriting.ts'
+import {
+	collectDynamicImportExpressionNodes,
+	collectLiteralImportNodes,
+} from './import-specifiers.ts'
+import {
+	assertNoKodyVirtualModuleReference,
+	prepareKodyGraphFiles,
+	type KodyGraphModuleRole,
+	type PreparedKodyGraph,
+} from './module-graph-import-rewriting.ts'
 import {
 	createPackageProxyPathSegment,
 	createRelativeImportSpecifier,
@@ -14,7 +32,6 @@ import {
 	packageRuntimeModulePrefix,
 	packageSourcePrefix,
 	resolveRelativeModulePath,
-	rootSourcePrefix,
 	runtimeModulePath,
 } from './module-graph-paths.ts'
 import { rewriteLocalExecuteModuleForSecretAwareFetch } from './rewrite-local-execute-secret-fetch.ts'
@@ -31,10 +48,22 @@ import { collectStaticKodyPackageImportsFromFiles } from './static-kody-imports.
 /** Host module name the CLI registers in local workerd (`localWorkerModuleNames.runtime`). */
 export const localExecuteHostRuntimeModuleName = 'kody:runtime'
 
-export type LocalExecutePackageModule = {
-	name: string
-	esModule: string
+/**
+ * A Wasm module in a graph. Bytes stored in `PACKAGE_WASM` stay out of the
+ * JSON: the CLI fetches them by sha256 with the `grant` signed for it.
+ */
+export type LocalExecutePackageWasm = {
+	sha256: string
+	byteSize: number
+	/** The bytes, when they are not in `PACKAGE_WASM`. */
+	base64?: string
+	/** Added at sign time to modules without `base64`. */
+	grant?: string
 }
+
+export type LocalExecutePackageModule =
+	| { name: string; esModule: string; wasm?: never }
+	| { name: string; wasm: LocalExecutePackageWasm; esModule?: never }
 
 export type LocalExecutePackageGraph = {
 	modules: Array<LocalExecutePackageModule>
@@ -51,6 +80,38 @@ export type LocalExecutePackageGraph = {
 	 * pick the binding for a local package run / facade rewrite.
 	 */
 	packageIdsByImport: Record<string, string>
+	/**
+	 * Saved packages the code imports directly. Origin keeps this for run
+	 * attribution; it is not part of the HTTP response.
+	 */
+	entryPackageIds: Array<string>
+	firstBundleMissingDependencyIds?: { id: string; name: string }
+}
+
+/**
+ * A package graph before it is signed for one caller: the heavy part of a
+ * graph build. It depends only on the org, the base URL, the imports, and
+ * each imported package's serving commit, so it is what the package graph
+ * cache stores. {@link signLocalExecutePackageGraph} adds the caller's
+ * signed package bindings and the primary runtime shim.
+ */
+export type UnsignedLocalExecutePackageGraph = {
+	/** Sorted, without the primary runtime shim. */
+	modules: Array<LocalExecutePackageModule>
+	primaryRuntimePath: string
+	/** True when the graph needs the primary shim even with no bindings. */
+	includesPrimaryRuntime: boolean
+	imports: Array<string>
+	packageIdsByImport: Record<string, string>
+	graphPackageIds: Array<string>
+	entryPackageIds: Array<string>
+	firstBundleMissingDependencyIds?: { id: string; name: string }
+	/**
+	 * Saved packages the build resolved live (by name, at their serving
+	 * commit). Published artifact dependencies are pinned by the artifact
+	 * and are not listed.
+	 */
+	resolvedPackageIds: Array<string>
 }
 
 export class LocalExecutePackageGraphError extends Error {
@@ -58,15 +119,21 @@ export class LocalExecutePackageGraphError extends Error {
 		| 'package_import_unresolved'
 		| 'package_import_unpublished'
 		| 'unsupported_dynamic_package_import'
+		| 'package_graph_resource_limit'
+		| 'package_graph_too_large'
+		| 'package_wasm_blocked'
+	/** Structured detail for the client, sent as the API error's `details`. */
+	readonly details: Record<string, unknown> | undefined
 
 	constructor(
 		code: LocalExecutePackageGraphError['code'],
 		message: string,
-		options?: ErrorOptions,
+		options?: ErrorOptions & { details?: Record<string, unknown> },
 	) {
 		super(message, options)
 		this.name = 'LocalExecutePackageGraphError'
 		this.code = code
+		this.details = options?.details
 	}
 }
 
@@ -88,57 +155,66 @@ export function synthesizeLocalExecutePackageGraphEntry(
 }
 
 /**
- * Resolve published, stamped `kody:@…` modules for CLI `execute --local`
- * embedding. Does not execute the user module and does not claim a dynamic
- * worker day — callers meter this as an Open API prep operation.
+ * The static `kody:@…` imports a package graph build serves for `code`.
+ * Rejects literal dynamic saved-package imports, which it cannot bind.
  */
-export async function buildLocalExecutePackageGraph(input: {
-	env: Env
-	baseUrl: string
-	userId: string
-	/**
-	 * Org actor the CLI authenticated as. Each package in the graph gets a
-	 * binding signed for this org and actor; the shim sends that binding in
-	 * place of the bare package id, so CapabilityProxy can tell which package
-	 * a call comes from without trusting sandbox code.
-	 */
-	actorUserId: string | null
-	code: string
-}): Promise<LocalExecutePackageGraph> {
-	assertNoLiteralDynamicSavedPackageImports(input.code)
-
-	const sourceFiles = { 'entry.ts': input.code }
-	const staticImports = uniqueSpecifiers(
-		collectStaticKodyPackageImportsFromFiles(sourceFiles).map(
+export async function collectLocalExecutePackageGraphImports(code: string) {
+	await assertNoLiteralDynamicSavedPackageImports(code)
+	const imports = uniqueSpecifiers(
+		(await collectStaticKodyPackageImportsFromFiles({ 'entry.ts': code })).map(
 			(entry) => entry.specifier,
 		),
 	)
+	// Cached graphs skip the build's source checks, so check the entry here.
+	try {
+		await assertNoKodyVirtualModuleReference('entry.ts', code)
+	} catch (error) {
+		throw mapPrepareFailure(error, imports)
+	}
+	return imports
+}
+
+/**
+ * The graph for an entry with no `kody:@` imports: only the gateway-fetch
+ * runtime shim. Ad-hoc scripts that call ambient `fetch` with `{{secret:…}}`
+ * placeholders still need globalThis.fetch wrapped so the hop expands on
+ * origin (or fails closed) instead of sending the raw template to a third
+ * party (kody#3020).
+ */
+export const emptyUnsignedLocalExecutePackageGraph: UnsignedLocalExecutePackageGraph =
+	{
+		modules: [],
+		primaryRuntimePath: runtimeModulePath,
+		includesPrimaryRuntime: true,
+		imports: [],
+		packageIdsByImport: {},
+		graphPackageIds: [],
+		entryPackageIds: [],
+		resolvedPackageIds: [],
+	}
+
+/**
+ * Resolve published, stamped `kody:@…` modules for CLI `execute --local`
+ * embedding. Does not execute the user module and does not claim a dynamic
+ * worker day. This is the heavy, memory-hungry part of a graph build, so it
+ * runs only in a throwaway isolate
+ * (`#worker/package-runtime/isolated-local-execute-package-graph.ts`).
+ */
+export async function buildUnsignedLocalExecutePackageGraph(input: {
+	env: Env
+	baseUrl: string
+	userId: string
+	code: string
+	internalAutomationHandler?: AutomationInternalHandler | null
+}): Promise<UnsignedLocalExecutePackageGraph> {
+	const staticImports = await collectLocalExecutePackageGraphImports(input.code)
+	if (staticImports.length === 0) return emptyUnsignedLocalExecutePackageGraph
+	const sourceFiles = { 'entry.ts': input.code }
 
 	const {
 		rewriteInlinedLocalExecuteBundleSource,
-		createLocalExecuteRuntimeShimSource,
 		createLocalExecutePackageRuntimeModuleSource,
 	} = await loadLocalExecuteRuntimeSupport()
-
-	// Always embed the gateway-fetch runtime shim, even when the entry has no
-	// `kody:@` imports. Ad-hoc scripts that call ambient `fetch` with
-	// `{{secret:…}}` placeholders still need globalThis.fetch wrapped so the
-	// hop expands on origin (or fails closed) instead of sending the raw
-	// template to a third party (kody#3020).
-	if (staticImports.length === 0) {
-		return {
-			modules: [
-				{
-					name: runtimeModulePath,
-					esModule: createLocalExecuteRuntimeShimSource(runtimeModulePath),
-				},
-			],
-			imports: [],
-			warnings: [],
-			packageBindings: {},
-			packageIdsByImport: {},
-		}
-	}
 
 	let prepared: Awaited<ReturnType<typeof prepareKodyGraphFiles>>
 	try {
@@ -148,18 +224,33 @@ export async function buildLocalExecutePackageGraph(input: {
 			userId: input.userId,
 			sourceFiles,
 			entryPoint: 'entry.ts',
+			...(input.internalAutomationHandler
+				? { internalAutomationHandler: input.internalAutomationHandler }
+				: {}),
 		})
 	} catch (error) {
 		throw mapPrepareFailure(error, staticImports)
 	}
 
 	const modulesByName = new Map<string, string>()
+	const wasmBytesByName = new Map<string, Uint8Array>()
 	const runtimeModulePaths: Array<string> = []
 	for (const [modulePath, source] of Object.entries(prepared.files)) {
 		const normalized = normalizeWorkspaceModulePath(modulePath)
-		if (shouldOmitPreparedModule(normalized)) continue
+		if (
+			shouldOmitLocalExecutePreparedModule(
+				normalized,
+				prepared.moduleRoles.get(modulePath),
+			)
+		) {
+			continue
+		}
 		if (isKodyRuntimeModulePath(normalized)) {
 			runtimeModulePaths.push(normalized)
+			continue
+		}
+		if (normalized.endsWith('.wasm')) {
+			wasmBytesByName.set(normalized, snapshotStringToBytes(source, normalized))
 			continue
 		}
 		const packageRuntimeId = parsePackageRuntimeModulePathPackageId(normalized)
@@ -179,11 +270,10 @@ export async function buildLocalExecutePackageGraph(input: {
 	const primaryRuntimePath =
 		pickLocalExecutePrimaryRuntimePath(runtimeModulePaths)
 	for (const modulePath of runtimeModulePaths) {
+		if (modulePath === primaryRuntimePath) continue
 		modulesByName.set(
 			modulePath,
-			modulePath === primaryRuntimePath
-				? createLocalExecuteRuntimeShimSource(modulePath)
-				: createRuntimeModuleReexportSource(modulePath, primaryRuntimePath),
+			createRuntimeModuleReexportSource(modulePath, primaryRuntimePath),
 		)
 	}
 
@@ -244,7 +334,7 @@ export async function buildLocalExecutePackageGraph(input: {
 	for (const [modulePath, source] of modulesByName.entries()) {
 		if (isKodyRuntimeModulePath(modulePath)) continue
 		if (parsePackageRuntimeModulePathPackageId(modulePath) != null) continue
-		const rewritten = rewriteInlinedLocalExecuteBundleSource({
+		const rewritten = await rewriteInlinedLocalExecuteBundleSource({
 			modulePath,
 			source,
 			primaryRuntimePath,
@@ -285,7 +375,7 @@ export async function buildLocalExecutePackageGraph(input: {
 		const packageId =
 			packageIdByModulePath.get(modulePath) ??
 			packageIdForModulePath(modulePath, packageIdsByPrefix)
-		const rewritten = rewriteLocalExecuteModuleForSecretAwareFetch({
+		const rewritten = await rewriteLocalExecuteModuleForSecretAwareFetch({
 			modulePath,
 			source,
 			primaryRuntimePath,
@@ -296,9 +386,7 @@ export async function buildLocalExecutePackageGraph(input: {
 		}
 	}
 
-	// Sign one binding per package this graph serves and embed them in the
-	// primary shim (module-private, never exported). Nested runtime copies
-	// re-export the primary, so they share its bindings.
+	// Every package this graph serves gets a binding at sign time.
 	const graphPackageIds = new Set<string>([
 		...packageIdsByPrefix.values(),
 		...packageIdByModulePath.values(),
@@ -314,7 +402,7 @@ export async function buildLocalExecutePackageGraph(input: {
 		graphPackageIds.add(loaded.row.id)
 	}
 	for (const dependency of prepared.publishedArtifactDependencies) {
-		if (dependency.packageId) graphPackageIds.add(dependency.packageId)
+		if (dependency.packageId?.trim()) graphPackageIds.add(dependency.packageId)
 	}
 	// The entry code is ad hoc, so its direct imports are the run's entries
 	// (`credentialNeedsEntryPackageIds`); each binding carries them so
@@ -342,40 +430,125 @@ export async function buildLocalExecutePackageGraph(input: {
 			(a?.sourceId ?? left).localeCompare(b?.sourceId ?? right)
 		)
 	})
-	const packageBindings = await signLocalExecutePackageBindings({
-		env: input.env,
-		packageIds: graphPackageIds,
-		subject: { org: input.userId, actor: input.actorUserId },
-		entryPackageIds,
+	await assertLocalExecuteModuleGraphIsClosed({
+		modulesByName,
+		wasmModuleNames: new Set(wasmBytesByName.keys()),
+		entryModuleNames: staticImports,
+		primaryRuntimePath,
+		prepared,
 	})
-	if (modulesByName.has(primaryRuntimePath) || packageBindings.size > 0) {
-		modulesByName.set(
-			primaryRuntimePath,
-			createLocalExecuteRuntimeShimSource(primaryRuntimePath, {
-				packageBindings: Object.fromEntries(packageBindings),
-			}),
-		)
-	}
-
-	const modules = [...modulesByName.entries()]
-		.sort(([left], [right]) => left.localeCompare(right))
-		.map(([name, esModule]) => ({ name, esModule }))
+	const modules: Array<LocalExecutePackageModule> = [
+		...[...modulesByName.entries()].map(([name, esModule]) => ({
+			name,
+			esModule,
+		})),
+		...(await Promise.all(
+			[...wasmBytesByName.entries()].map(async ([name, bytes]) => ({
+				name,
+				wasm: await describeLocalExecuteWasm(input.env, bytes),
+			})),
+		)),
+	].sort((left, right) => left.name.localeCompare(right.name))
 
 	return {
 		modules,
+		primaryRuntimePath,
+		includesPrimaryRuntime: runtimeModulePaths.includes(primaryRuntimePath),
 		imports: staticImports,
-		warnings: [],
-		packageBindings: Object.fromEntries(packageBindings),
 		packageIdsByImport: Object.fromEntries(
 			[...packageIdsByImport.entries()].sort(([left], [right]) =>
 				left.localeCompare(right),
 			),
 		),
+		graphPackageIds: [...graphPackageIds].sort(),
+		entryPackageIds,
+		firstBundleMissingDependencyIds: prepared.firstBundleMissingDependencyIds,
+		resolvedPackageIds: [...prepared.packages.values()]
+			.map((loaded) => loaded.row.id)
+			.sort(),
 	}
 }
 
-function assertNoLiteralDynamicSavedPackageImports(code: string) {
-	for (const node of collectDynamicImportExpressionNodes(code)) {
+async function describeLocalExecuteWasm(
+	env: Env,
+	bytes: Uint8Array,
+): Promise<LocalExecutePackageWasm> {
+	const sha256 = await sha256Hex(bytes as Uint8Array<ArrayBuffer>)
+	const stored = await getPackageWasmBucket(env).head(
+		buildPackageWasmR2Key(sha256),
+	)
+	return stored
+		? { sha256, byteSize: bytes.byteLength }
+		: { sha256, byteSize: bytes.byteLength, base64: bytesToBase64(bytes) }
+}
+
+/**
+ * Sign one binding per package the graph serves for this caller and embed
+ * them in the primary shim (module-private, never exported). Nested runtime
+ * copies re-export the primary, so they share its bindings. Cheap: runs in
+ * the API isolate for every request, cached graph or not.
+ */
+export async function signLocalExecutePackageGraph(input: {
+	env: Pick<Env, 'SECRET_STORE_KEY'>
+	graph: UnsignedLocalExecutePackageGraph
+	/**
+	 * Org and actor the CLI authenticated as. The shim sends the signed
+	 * binding in place of the bare package id, so CapabilityProxy can tell
+	 * which package a call comes from without trusting sandbox code.
+	 */
+	subject: { org: string; actor: string | null }
+	/** App locations for the graph's packages (`resolvePackageAppRunLocations`). */
+	packageApps?: Record<string, PackageAppRunLocation>
+}): Promise<LocalExecutePackageGraph> {
+	const { graph } = input
+	const { createLocalExecuteRuntimeShimSource } =
+		await loadLocalExecuteRuntimeSupport()
+	const packageBindings = await signLocalExecutePackageBindings({
+		env: input.env,
+		packageIds: graph.graphPackageIds,
+		subject: input.subject,
+		entryPackageIds: graph.entryPackageIds,
+	})
+	const modules = await Promise.all(
+		graph.modules.map(async (module) =>
+			module.wasm === undefined || module.wasm.base64 !== undefined
+				? module
+				: {
+						name: module.name,
+						wasm: {
+							...module.wasm,
+							grant: await signLocalExecuteWasmGrant({
+								env: input.env,
+								sha256: module.wasm.sha256,
+								subject: input.subject,
+							}),
+						},
+					},
+		),
+	)
+	if (graph.includesPrimaryRuntime || packageBindings.size > 0) {
+		modules.push({
+			name: graph.primaryRuntimePath,
+			esModule: createLocalExecuteRuntimeShimSource(graph.primaryRuntimePath, {
+				packageBindings: Object.fromEntries(packageBindings),
+				packageApps: input.packageApps,
+			}),
+		})
+		modules.sort((left, right) => left.name.localeCompare(right.name))
+	}
+	return {
+		modules,
+		imports: [...graph.imports],
+		warnings: [],
+		packageBindings: Object.fromEntries(packageBindings),
+		packageIdsByImport: { ...graph.packageIdsByImport },
+		entryPackageIds: [...graph.entryPackageIds],
+		firstBundleMissingDependencyIds: graph.firstBundleMissingDependencyIds,
+	}
+}
+
+async function assertNoLiteralDynamicSavedPackageImports(code: string) {
+	for (const node of await collectDynamicImportExpressionNodes(code)) {
 		if (node.literalSpecifier?.startsWith(packageSpecifierPrefix)) {
 			throw new LocalExecutePackageGraphError(
 				'unsupported_dynamic_package_import',
@@ -391,20 +564,151 @@ function uniqueSpecifiers(specifiers: ReadonlyArray<string>) {
 	)
 }
 
-function shouldOmitPreparedModule(modulePath: string) {
+const relativeSpecifierCandidatePattern = /["'`](\.\.?\/[^"'`\n]*)["'`]/g
+
+/**
+ * Every relative import reachable from the entry's `kody:@…` aliases must
+ * name a served module. workerd would otherwise fail on the caller's machine
+ * with "No such module" after this route answered 200, which is how a layout
+ * that `shouldOmitLocalExecutePreparedModule` did not know went unnoticed. A
+ * module Kody prepared but did not serve throws a plain error, a server fault,
+ * because the caller cannot fix a dropped module. A published artifact that
+ * imports a file Kody never had is the package's bug, a typed client error.
+ *
+ * The first pass avoids parsing: it follows every quoted relative string that
+ * names a served module and parses a module only when one names nothing. That
+ * can reach modules no import reaches, so a miss it finds is confirmed by a
+ * second pass that follows parsed static imports only, the ones workerd links
+ * before running anything. A complete graph costs no parse.
+ */
+async function assertLocalExecuteModuleGraphIsClosed(input: {
+	modulesByName: ReadonlyMap<string, string>
+	wasmModuleNames: ReadonlySet<string>
+	entryModuleNames: ReadonlyArray<string>
+	primaryRuntimePath: string
+	prepared: Pick<PreparedKodyGraph, 'files' | 'moduleRoles'>
+}) {
+	const { prepared, ...scan } = input
+	if ((await findUnservedImport({ ...scan, parseEveryModule: false })) == null)
+		return
+	const unserved = await findUnservedImport({
+		...scan,
+		parseEveryModule: true,
+	})
+	if (unserved == null) return
+	const preparedRoleByPath = new Map(
+		Object.keys(prepared.files).map((modulePath) => [
+			normalizeWorkspaceModulePath(modulePath),
+			prepared.moduleRoles.get(modulePath),
+		]),
+	)
+	if (
+		preparedRoleByPath.get(unserved.modulePath) === 'published-artifact' &&
+		!preparedRoleByPath.has(unserved.target)
+	) {
+		throw new LocalExecutePackageGraphError(
+			'package_import_unresolved',
+			`Saved package import ${unserved.entry} cannot run: its published bundle imports "${unserved.specifier}", a file the bundle does not contain. The package author must add the file or fix the import path, then publish the package again.`,
+			{
+				details: {
+					import: unserved.entry,
+					importer: unserved.modulePath,
+					specifier: unserved.specifier,
+				},
+			},
+		)
+	}
+	throw new Error(
+		`Local execute package graph is incomplete: "${unserved.modulePath}" imports "${unserved.specifier}", but "${unserved.target}" is not among the served modules.`,
+	)
+}
+
+async function findUnservedImport(input: {
+	modulesByName: ReadonlyMap<string, string>
+	wasmModuleNames: ReadonlySet<string>
+	entryModuleNames: ReadonlyArray<string>
+	primaryRuntimePath: string
+	parseEveryModule: boolean
+}) {
+	const { modulesByName, primaryRuntimePath } = input
+	const visited = new Set<string>()
+	const pending = input.entryModuleNames.map((entry) => ({
+		modulePath: entry,
+		entry,
+	}))
+	while (pending.length > 0) {
+		const { modulePath, entry } = pending.pop()!
+		if (visited.has(modulePath)) continue
+		visited.add(modulePath)
+		// The primary runtime shim joins the graph when it is signed.
+		const source = modulesByName.get(modulePath)
+		if (source == null) continue
+		if (!input.parseEveryModule) {
+			const candidateTargets: Array<string> = []
+			let hasUnservedCandidate = false
+			for (const match of source.matchAll(relativeSpecifierCandidatePattern)) {
+				const target = resolveRelativeModulePath(modulePath, match[1] ?? '')
+				if (target == null) continue
+				if (modulesByName.has(target)) candidateTargets.push(target)
+				else if (input.wasmModuleNames.has(target)) continue
+				else if (target !== primaryRuntimePath) hasUnservedCandidate = true
+			}
+			if (!hasUnservedCandidate) {
+				pending.push(
+					...candidateTargets.map((target) => ({ modulePath: target, entry })),
+				)
+				continue
+			}
+		}
+		// A module that does not parse yields no imports; workerd reports it.
+		for (const { specifier, kind } of await collectLiteralImportNodes(source, {
+			filePath: modulePath,
+		})) {
+			if (kind !== 'static') continue
+			const target = resolveRelativeModulePath(modulePath, specifier)
+			if (target == null || target === primaryRuntimePath) continue
+			if (input.wasmModuleNames.has(target)) continue
+			if (!modulesByName.has(target)) {
+				return { modulePath, specifier, target, entry }
+			}
+			pending.push({ modulePath: target, entry })
+		}
+	}
+	return null
+}
+
+/**
+ * Whether local execute leaves a prepared module out of the served graph. It
+ * serves published artifacts and the runtime modules they import; root and
+ * package source, npm dependency copies, and cloud import proxies stay out.
+ * A module with no role is served: an unneeded module costs bytes, a dropped
+ * one fails in the caller's workerd.
+ */
+export function shouldOmitLocalExecutePreparedModule(
+	modulePath: string,
+	role: KodyGraphModuleRole | undefined,
+) {
 	if (modulePath === 'package.json') return true
-	if (modulePath.startsWith(`${rootSourcePrefix}/`)) return true
 	if (isKodyPublicRuntimeModulePath(modulePath)) return true
-	// Cloud import proxies are replaced by `kody:@…` aliases in the response.
-	if (modulePath.startsWith(`${packageImportProxyPrefix}/`)) return true
 	if (isKodyRuntimeModulePath(modulePath)) return false
 	if (parsePackageRuntimeModulePathPackageId(modulePath) != null) return false
-	// Prefer published importable-module artifacts only — omit live package
-	// source and npm dependency copies from a rebuild miss.
-	if (modulePath.includes('/.__published_bundle__/')) return false
-	if (modulePath.startsWith(`${packageSourcePrefix}/`)) return true
-	if (modulePath.startsWith('.__kody_virtual__/')) return false
-	return true
+	switch (role) {
+		case 'root-config':
+		case 'root-dependency':
+		case 'root-source':
+		case 'public-runtime':
+		// Cloud import proxies are replaced by `kody:@…` aliases in the response.
+		case 'import-proxy':
+		// Prefer published importable-module artifacts only: omit live package
+		// source and npm dependency copies from a rebuild miss.
+		case 'package-source':
+			return true
+		case 'runtime':
+		case 'package-runtime':
+		case 'published-artifact':
+		case undefined:
+			return false
+	}
 }
 
 function shouldRewritePublishedModuleForSecretAwareFetch(modulePath: string) {
@@ -565,8 +869,9 @@ function mapPrepareFailure(
 
 /**
  * Local workerd supplies `kody:runtime` (CapabilityProxy bridge). Stamped
- * package moka published-bundle copies re-export one shim (and one relative hop to
- * host `kody:runtime`). Artifact-only graphs fall back to the shortest path.
+ * packages' published-bundle copies re-export one shim (and one relative hop
+ * to host `kody:runtime`). Artifact-only graphs fall back to the shortest
+ * path.
  */
 export function pickLocalExecutePrimaryRuntimePath(
 	paths: ReadonlyArray<string>,

@@ -27,7 +27,16 @@ import {
 } from '#worker/entitlements/service.ts'
 import { userMeterRpc } from '#worker/entitlements/user-meter-client.ts'
 import { recordUsage } from '#worker/usage/record-usage.ts'
+import { McpCallerError } from '#mcp/caller-error.ts'
+import {
+	findWalletGuardLimitError,
+	prepareWalletGuard,
+} from '#worker/wallet-guard/enforce.ts'
 import type { ClaimWorkerDay } from './executor.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 /**
  * Per-seat base for the hosted execute runaway brake. The org limit is
@@ -50,11 +59,15 @@ export const executeRateLimitedErrorCode = 'execute_rate_limited' as const
  * params runs normally.
  */
 export const identicalExecuteCallsPerWindow = 20
-export const identicalExecuteCallWindowMs = 60_000
+const identicalExecuteCallWindowMs = 60_000
 
 export const executeLoopDetectedErrorCode = 'execute_loop_detected' as const
 
-export class ExecuteLoopDetectedError extends Error {
+/**
+ * Brake refusals are caller-clearable (wait or stop looping), so they are
+ * {@link McpCallerError}s: they stay on `mcp-event` lines and out of Sentry.
+ */
+class ExecuteLoopDetectedError extends McpCallerError {
 	readonly code = executeLoopDetectedErrorCode
 	readonly retryAfterMs: number
 
@@ -98,7 +111,7 @@ export async function executeRepeatKey(input: {
 	)
 }
 
-export class ExecuteRateLimitedError extends Error {
+export class ExecuteRateLimitedError extends McpCallerError {
 	readonly code = executeRateLimitedErrorCode
 	readonly retryAfterMs: number
 
@@ -122,6 +135,8 @@ export function executeAdmissionStructuredContent(error: unknown) {
 			admission: { code: error.code, retryAfterMs: error.retryAfterMs },
 		}
 	}
+	const walletGuardError = findWalletGuardLimitError(error)
+	if (walletGuardError) return { rateLimit: walletGuardError.details }
 	return {}
 }
 
@@ -130,6 +145,8 @@ export async function admitHostedExecuteCall(input: {
 	env: Env
 	ownerId: OwnerId
 	email: string | null | undefined
+	/** From `walletGuardActorUserId`; null for automation. */
+	actorUserId: string | null
 	repeatKey?: string
 	now?: Date
 }): Promise<void> {
@@ -146,24 +163,48 @@ export async function admitHostedExecuteCall(input: {
 		'execute_calls_per_minute',
 		now,
 	)
-	const admission = await userMeterRpc({
+	const walletGuard = await prepareWalletGuard({
 		env: input.env,
-		userId: input.ownerId,
-	}).admitExecuteCall({
-		nowMs: now.getTime(),
-		limitPerMinute,
-		...(input.repeatKey
-			? {
-					repeat: {
-						key: input.repeatKey,
-						limit: identicalExecuteCallsPerWindow,
-						windowMs: identicalExecuteCallWindowMs,
-					},
-				}
-			: {}),
+		ownerId: input.ownerId,
+		email: input.email,
+		actorUserId: input.actorUserId,
+		guard: 'execute',
+		now,
 	})
+	const admission = await withDeadline(
+		{
+			label: 'user_meter.admit_execute_call',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			userMeterRpc({
+				env: input.env,
+				userId: input.ownerId,
+			}).admitExecuteCall({
+				nowMs: now.getTime(),
+				limitPerMinute,
+				...(walletGuard ? { walletGuard: { checks: walletGuard.checks } } : {}),
+				...(input.repeatKey
+					? {
+							repeat: {
+								key: input.repeatKey,
+								limit: identicalExecuteCallsPerWindow,
+								windowMs: identicalExecuteCallWindowMs,
+							},
+						}
+					: {}),
+			}),
+	)
 	if (admission.admitted) return
 	switch (admission.reason) {
+		case 'wallet_guard': {
+			if (!walletGuard) {
+				throw new Error(
+					'Execute was refused by a wallet guard it did not send.',
+				)
+			}
+			throw walletGuard.refuse(admission)
+		}
 		case 'rate':
 			throw new ExecuteRateLimitedError({
 				limitPerMinute,
@@ -281,7 +322,7 @@ export function claimedUsageForNow(
 	return utcDayKey(claimed.claimedAt) === utcDayKey(now) ? claimed.usage : null
 }
 
-export type ExecuteUsageWindow = {
+type ExecuteUsageWindow = {
 	used: number
 	limit: number
 	remaining: number

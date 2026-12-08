@@ -1,7 +1,7 @@
 /** @jsxImportSource @emotion/react */
 import { FileAnchorMarker } from '../file-anchor-markers.tsx'
 import { parseCsvPreview } from '#universal/csv-preview.ts'
-import { colors, typography } from '#universal/styles/tokens.ts'
+import { colors, typography, spacing } from '#universal/styles/tokens.ts'
 import { WorkspaceFileStatus } from '../workspace-file-status.tsx'
 const hover = colors.borderSubtle
 export function CsvPreview({ content }: { content: string }) {
@@ -11,7 +11,7 @@ export function CsvPreview({ content }: { content: string }) {
 			<pre
 				css={{
 					margin: 0,
-					padding: '12px 16px',
+					padding: `${spacing.md} ${spacing.md}`,
 					fontFamily: typography.fontFamilyMono,
 					fontSize: typography.fontSize.sm,
 					whiteSpace: 'pre-wrap',
@@ -32,6 +32,7 @@ export function CsvPreview({ content }: { content: string }) {
 				borderRadius: 6,
 			}}
 		>
+			{/* oxlint-disable-next-line kody-custom/no-raw-table -- dense file preview with a sticky header and hover rows. */}
 			<table
 				aria-label="CSV preview"
 				css={{
@@ -40,7 +41,7 @@ export function CsvPreview({ content }: { content: string }) {
 					fontSize: typography.fontSize.xs,
 					'& th, & td': {
 						textAlign: 'start',
-						padding: '5px 9px',
+						padding: `${spacing.xs} ${spacing.sm}`,
 						whiteSpace: 'pre-wrap',
 						borderBottom: `1px solid ${colors.borderSubtle}`,
 					},

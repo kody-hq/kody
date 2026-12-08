@@ -1,5 +1,6 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { quoteSqlIdentifier } from '@kody-internal/shared/sql-literals.ts'
+import { readFileSync } from 'node:fs'
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
 import {
@@ -30,6 +31,18 @@ import type { RepoSessionRow } from '#worker/repo/types.ts'
 function createRetentionDb() {
 	const sqlite = new DatabaseSync(':memory:')
 	sqlite.exec('PRAGMA foreign_keys = ON')
+	sqlite.exec(
+		readFileSync(
+			new URL('../../migrations/0381-mcp-tasks.sql', import.meta.url),
+			'utf8',
+		),
+	)
+	sqlite.exec(
+		readFileSync(
+			new URL('../../migrations/0354-client-installs.sql', import.meta.url),
+			'utf8',
+		),
+	)
 	sqlite.exec(`
 		CREATE TABLE mcp_memory_conversation_suppressions (
 			user_id TEXT NOT NULL,
@@ -47,6 +60,7 @@ function createRetentionDb() {
 			entity_id TEXT NOT NULL,
 			repo_id TEXT NOT NULL,
 			published_commit TEXT,
+			serving_commit TEXT,
 			deleted_at TEXT,
 			created_at TEXT NOT NULL,
 			updated_at TEXT NOT NULL
@@ -61,6 +75,9 @@ function createRetentionDb() {
 			entry_point TEXT NOT NULL,
 			kv_key TEXT NOT NULL,
 			dependencies_json TEXT NOT NULL DEFAULT '[]',
+			built_in TEXT,
+			built_context_name TEXT,
+			bundle_sha256 TEXT,
 			created_at TEXT NOT NULL,
 			updated_at TEXT NOT NULL
 		);
@@ -119,6 +136,11 @@ function createRetentionDb() {
 			credential_id TEXT NOT NULL,
 			created_at TEXT NOT NULL
 		);
+		CREATE TABLE credential_attribution_log (day TEXT NOT NULL);
+		CREATE TABLE usage_attribution_daily (day TEXT NOT NULL);
+		CREATE TABLE durable_object_duration_daily (day TEXT NOT NULL);
+		CREATE TABLE durable_object_duration_coverage_daily (day TEXT NOT NULL);
+		CREATE TABLE package_app_visitor_attribution_daily (day TEXT NOT NULL);
 		CREATE TABLE platform_feedback (
 			id TEXT PRIMARY KEY NOT NULL,
 			submitter_user_id TEXT NOT NULL,
@@ -150,6 +172,13 @@ function createRetentionDb() {
 			updated_at TEXT NOT NULL,
 			CHECK (owner_kind <> 'person' OR acting_user_id IS NOT NULL),
 			CHECK ((parent_profile_id IS NULL) = (depth = 1))
+		);
+		CREATE TABLE IF NOT EXISTS oidc_exchange_jtis (
+			issuer_url TEXT NOT NULL,
+			jti TEXT NOT NULL,
+			org_id TEXT NOT NULL,
+			expires_at TEXT NOT NULL,
+			PRIMARY KEY (issuer_url, jti)
 		);
 		CREATE TABLE grants (
 			id TEXT PRIMARY KEY NOT NULL,
@@ -605,6 +634,7 @@ test('published bundle artifact retention deletes stale rows, KV blobs, and sour
 		deletedSnapshotKvKeys: 4,
 		kvDeleteErrors: 0,
 		hasMore: false,
+		cursor: { createdAt: '2026-06-06T00:00:00.000Z', id: 'artifact-session' },
 	})
 	expect(kvDelete).toHaveBeenCalledWith('kv:artifact-delete')
 	expect(kvDelete).toHaveBeenCalledWith(
@@ -623,6 +653,43 @@ test('published bundle artifact retention deletes stale rows, KV blobs, and sour
 		'artifact-current',
 		'artifact-fresh',
 		'artifact-session',
+	])
+})
+
+test("published bundle retention deletes a commit's linked dependency modules with its last artifact", async () => {
+	const { sqlite, db } = createRetentionDb()
+	const stored = new Set([
+		'linked-artifact:v1:source-gone:commit-old:hash-a',
+		'linked-artifact:v1:source-kept:commit-old:hash-b',
+	])
+	const env = {
+		APP_DB: db,
+		BUNDLE_ARTIFACTS_KV: {
+			delete: async (key: string) => void stored.delete(key),
+			list: async ({ prefix }: { prefix: string }) => ({
+				keys: [...stored]
+					.filter((name) => name.startsWith(prefix))
+					.map((name) => ({ name })),
+				list_complete: true,
+			}),
+		},
+		REPO_SESSION_INDEX:
+			createInMemoryRepoSessionIndexEnv(db).REPO_SESSION_INDEX,
+	} as unknown as Pick<Env, 'APP_DB' | 'BUNDLE_ARTIFACTS_KV'>
+	const stale = publishedBundleArtifactRetentionDays + 1
+	insertRows(sqlite, 'published_bundle_artifacts', artifactColumns, [
+		artifactRow('gone', 'source-gone', 'commit-old', stale),
+		artifactRow('kept-old', 'source-kept', 'commit-old', stale),
+		artifactRow('kept-new', 'source-kept', 'commit-old', stale - 1),
+	])
+
+	await prunePublishedBundleArtifactsForRetention({ env, now, batchSize: 10 })
+
+	expect(selectColumn(sqlite, 'published_bundle_artifacts', 'id')).toEqual([
+		'kept-new',
+	])
+	expect([...stored]).toEqual([
+		'linked-artifact:v1:source-kept:commit-old:hash-b',
 	])
 })
 
@@ -671,6 +738,60 @@ test('published bundle retention keeps artifacts while entity_sources are soft-d
 	])
 })
 
+test('published bundle retention keeps the serving commit while a newer publish is unfinished', async () => {
+	const { sqlite, db } = createRetentionDb()
+	const kvDelete = vi.fn(async () => undefined)
+	const env = {
+		APP_DB: db,
+		BUNDLE_ARTIFACTS_KV: { delete: kvDelete },
+		REPO_SESSION_INDEX:
+			createInMemoryRepoSessionIndexEnv(db).REPO_SESSION_INDEX,
+	} as unknown as Pick<Env, 'APP_DB' | 'BUNDLE_ARTIFACTS_KV'>
+	// published_commit moved to commit-new, its finalize died before any
+	// target was built, and everyone still runs commit-serving.
+	insertRows(sqlite, 'entity_sources', entitySourceColumns, [
+		entitySourceRow('source-unfinished', 'commit-new'),
+	])
+	sqlite
+		.prepare(
+			`UPDATE entity_sources SET serving_commit = 'commit-serving' WHERE id = 'source-unfinished'`,
+		)
+		.run()
+	const stale = publishedBundleArtifactRetentionDays + 1
+	insertRows(sqlite, 'published_bundle_artifacts', artifactColumns, [
+		artifactRow(
+			'artifact-serving',
+			'source-unfinished',
+			'commit-serving',
+			stale,
+		),
+		artifactRow('artifact-old', 'source-unfinished', 'commit-old', stale),
+	])
+
+	expect(
+		await prunePublishedBundleArtifactsForRetention({
+			env,
+			now,
+			batchSize: 10,
+		}),
+	).toEqual({
+		deletedRows: 1,
+		deletedKvKeys: 1,
+		deletedSnapshotKvKeys: 4,
+		kvDeleteErrors: 0,
+		hasMore: false,
+		cursor: { createdAt: '2026-06-06T00:00:00.000Z', id: 'artifact-old' },
+	})
+	expect(kvDelete).toHaveBeenCalledWith('kv:artifact-old')
+	expect(kvDelete).not.toHaveBeenCalledWith('kv:artifact-serving')
+	expect(kvDelete).not.toHaveBeenCalledWith(
+		'source-snapshot:v1:source-unfinished:commit-serving',
+	)
+	expect(selectColumn(sqlite, 'published_bundle_artifacts', 'id')).toEqual([
+		'artifact-serving',
+	])
+})
+
 test('published bundle retention keeps the commit an active community listing pins', async () => {
 	const { sqlite, db } = createRetentionDb()
 	const kvDelete = vi.fn(async () => undefined)
@@ -712,6 +833,7 @@ test('published bundle retention keeps the commit an active community listing pi
 		deletedSnapshotKvKeys: 8,
 		kvDeleteErrors: 0,
 		hasMore: false,
+		cursor: { createdAt: '2026-06-06T00:00:00.000Z', id: 'artifact-unpinned' },
 	})
 	expect(kvDelete).not.toHaveBeenCalledWith('kv:artifact-pinned')
 	expect(kvDelete).not.toHaveBeenCalledWith(
@@ -776,6 +898,7 @@ test('published bundle artifact retention rechecks staleness before deleting sel
 		deletedSnapshotKvKeys: 0,
 		kvDeleteErrors: 0,
 		hasMore: false,
+		cursor: { createdAt: '2026-06-06T00:00:00.000Z', id: 'artifact-race' },
 	})
 	expect(refreshedBeforeDelete).toBe(true)
 	expect(kvDelete).not.toHaveBeenCalled()

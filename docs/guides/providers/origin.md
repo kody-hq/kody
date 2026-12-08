@@ -13,24 +13,8 @@ lastVerified: 2026-08
 
 # Connect Origin
 
-Origin is Cursor's code forge. Its public REST API lives at
-`https://api.cursor.com/v1/origin` and authenticates with **Origin App JWTs**
-and short-lived **installation access tokens** (`oit_…`), not with Cloud Agents
-API keys.
-
-A saved Cursor dashboard key (`crsr_…` / `cursorApiKey`) can call Cloud Agents
-and `/v1/me`. Origin rejects that same Bearer token. Use an Origin App.
-
-## What you get
-
-Once connected, you can ask Kody things like:
-
-- "List the Origin repos this app installation can see."
-- "Show open pull requests on acme/api."
-- "What is left on this installation's Origin rate-limit budget?"
-
-GitHub-mirrored-in repos stay outside installations. Native Origin repos and
-repos Origin mirrors _out_ to GitHub are in scope.
+Use an Origin App and its installation for durable repo and pull request access.
+Use a CLI user token only for a one-off check.
 
 ## Before you start
 
@@ -69,24 +53,24 @@ repos Origin mirrors _out_ to GitHub are in scope.
 
 ### Save the private key in Kody
 
-Save the PKCS#8 PEM through the account secrets page — never paste it into chat:
+Save the PKCS#8 PEM through the account secrets page - never paste it into chat:
 
 ```text
-https://kody.codes/connect/secret-set?name=originAppPrivateKey&description=Origin%20App%20Ed25519%20PKCS%238%20private%20key&allowedHosts=api.cursor.com&scope=user
+https://kody.codes/@<org-slug>/-/credentials/new?kind=secret&name=originAppPrivateKey&description=Origin%20App%20Ed25519%20PKCS%238%20private%20key&allowedHosts=api.cursor.com&scope=user
 ```
 
-Approve `api.cursor.com` on that page. The name `originAppPrivateKey` is what
-`@kentcdodds/origin` reads by default.
+Approve `api.cursor.com`. The Community Origin helper expects
+`originAppPrivateKey` by default.
 
 ### Save the readable ids
 
 App id and installation id are not secrets. Put them in a memory
 (`metaMemoryVerify`, then `metaMemoryUpsert`) so later agents can recall them.
-Inside a saved package, `packageStorage()` holds that package's own knobs — do
+Inside a saved package, `packageStorage()` holds that package's own knobs - do
 not call it from bare `execute`.
 
-- `originAppId` — the `app_01…` id (JWT `iss` and `kid`)
-- `originInstallationId` — the `i_01…` id used to mint installation tokens
+- `originAppId` - the `app_01…` id (JWT `iss` and `kid`)
+- `originInstallationId` - the `i_01…` id used to mint installation tokens
 
 Set `originInstallationId` explicitly. Do not select an installation implicitly
 when more than one installation is available.
@@ -136,7 +120,7 @@ export default async function main(params: { appId?: string } = {}) {
 ```
 
 A `401` that says the request is missing a Bearer token usually means Origin did
-not accept the credential kind — confirm you are signing with the Origin App
+not accept the credential kind - confirm you are signing with the Origin App
 private key, not `cursorApiKey`.
 
 After the smoke test passes, prefer a community helpers package
@@ -154,7 +138,7 @@ The Origin helpers package (community-search `origin`) wraps:
 - `originRequest` for unwrapped Origin paths
 
 Fork or install that listing after the smoke test. Do not treat Origin as a
-second backer for Kody repos — Artifacts stays the durable home for Kody package
+second backer for Kody repos - Artifacts stays the durable home for Kody package
 source.
 
 ## Lane B: one-off CLI user token (not durable)
@@ -166,7 +150,6 @@ should keep calling.
 
 ## Related
 
-- [Origin API](https://cursor.com/docs/api/origin)
-- [Secret-backed integration recipe](../secret-backed-integration.md)
-- [Account secret setup](../account-secret-setup.md)
-- [Secrets and host approval](../../use/secrets-and-values.md)
+[Origin API](https://cursor.com/docs/api/origin),
+[Key setup](../account-secret-setup.md), and
+[secret-backed integrations](../secret-backed-integration.md).

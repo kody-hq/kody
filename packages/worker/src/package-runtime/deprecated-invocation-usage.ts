@@ -1,4 +1,5 @@
-import { parseModuleSource } from '#worker/module-source.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import { parseModuleSourceForImports } from '#worker/module-source.ts'
 import { collectLiteralImportNodes } from './import-specifiers.ts'
 import { packageSpecifierPrefix } from './package-import-resolution.ts'
 import { isTypeDeclarationFilePath } from './static-kody-imports.ts'
@@ -9,7 +10,7 @@ import { isTypeDeclarationFilePath } from './static-kody-imports.ts'
  * and literal dynamic `import("kody:@...")`. Publish checks fail on these;
  * permanent repair codemods cover mechanical migrations.
  */
-export type DeprecatedInvocationUsageKind =
+type DeprecatedInvocationUsageKind =
 	| 'packages.check'
 	| 'packages.invokeChecked'
 	| 'packages.invoke-object'
@@ -27,14 +28,16 @@ type InvocationExpressionNode = {
 	expression?: InvocationExpressionNode
 }
 
-function collectDeprecatedPackagesMemberKinds(
+async function collectDeprecatedPackagesMemberKinds(
 	source: string,
-): Set<DeprecatedInvocationUsageKind> {
+	filePath: string,
+): Promise<Set<DeprecatedInvocationUsageKind>> {
 	const kinds = new Set<DeprecatedInvocationUsageKind>()
 	let program: unknown
 	try {
-		program = parseModuleSource(source)
-	} catch {
+		program = await parseModuleSourceForImports(source, { filePath })
+	} catch (error) {
+		reportHandledError('collect-deprecated-packages-member-kinds-parse', error)
 		return kinds
 	}
 
@@ -112,29 +115,35 @@ function collectDeprecatedPackagesMemberKinds(
 	return kinds
 }
 
-function moduleHasLiteralDynamicKodyImport(source: string) {
-	return collectLiteralImportNodes(source).some(
+async function moduleHasLiteralDynamicKodyImport(
+	source: string,
+	filePath: string,
+) {
+	return (await collectLiteralImportNodes(source, { filePath })).some(
 		(node) =>
 			node.kind === 'dynamic' &&
 			node.specifier.startsWith(packageSpecifierPrefix),
 	)
 }
 
-export function collectDeprecatedInvocationUsage(
+export async function collectDeprecatedInvocationUsage(
 	sourceFiles: Record<string, string>,
-): Array<DeprecatedInvocationUsage> {
+): Promise<Array<DeprecatedInvocationUsage>> {
 	const usages: Array<DeprecatedInvocationUsage> = []
 	for (const [filePath, source] of Object.entries(sourceFiles)) {
 		if (!scannableModuleFilePattern.test(filePath)) continue
 		if (isTypeDeclarationFilePath(filePath)) continue
 		if (source.includes('packages')) {
-			for (const kind of collectDeprecatedPackagesMemberKinds(source)) {
+			for (const kind of await collectDeprecatedPackagesMemberKinds(
+				source,
+				filePath,
+			)) {
 				usages.push({ filePath, kind })
 			}
 		}
 		if (
 			source.includes(packageSpecifierPrefix) &&
-			moduleHasLiteralDynamicKodyImport(source)
+			(await moduleHasLiteralDynamicKodyImport(source, filePath))
 		) {
 			usages.push({ filePath, kind: 'dynamic-kody-import' })
 		}

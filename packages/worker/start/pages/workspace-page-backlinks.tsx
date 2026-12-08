@@ -1,8 +1,8 @@
 /** @jsxImportSource @emotion/react */
+import { Button } from '../components/button.tsx'
 import { useRef, useState } from 'react'
 import { readPageBacklinks } from '#start/server/files'
-import { colors } from '#universal/styles/tokens.ts'
-import { getGhostButtonCss } from '#universal/styles/style-primitives.ts'
+import { spacing, colors } from '#universal/styles/tokens.ts'
 import { SiteLink } from '../components/site-link.tsx'
 
 export function PageBacklinks({
@@ -33,7 +33,7 @@ export function PageBacklinks({
 	}
 	return (
 		<details
-			css={{ marginTop: 12 }}
+			css={{ marginTop: `calc(${spacing.xs} * 12 / 4)` }}
 			onToggle={(event) => {
 				if (event.currentTarget.open && !result) void load()
 			}}
@@ -42,7 +42,12 @@ export function PageBacklinks({
 				Linked from
 			</summary>
 			{result && result.pages.length > 0 && (
-				<ul css={{ margin: '6px 0', paddingInlineStart: 18 }}>
+				<ul
+					css={{
+						margin: `calc(${spacing.xs} * 6 / 4) 0`,
+						paddingInlineStart: `calc(${spacing.xs} * 18 / 4)`,
+					}}
+				>
 					{result.pages.map(({ id, name }) => (
 						<li key={id}>
 							<SiteLink href={`/@${orgSlug}/-/files?file=${id}`}>
@@ -65,14 +70,15 @@ export function PageBacklinks({
 				</div>
 			)}
 			{(error || result?.nextCursor) && (
-				<button
-					css={getGhostButtonCss({ size: 'sm' })}
+				<Button
+					variant="ghost"
+					size="sm"
 					type="button"
 					disabled={loading}
 					onClick={() => void load(result?.nextCursor ?? undefined)}
 				>
 					{error ? 'Retry loading links' : 'Check older Pages'}
-				</button>
+				</Button>
 			)}
 		</details>
 	)

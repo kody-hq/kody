@@ -8,7 +8,7 @@ import {
 } from '../components/overlay-styles.ts'
 import type { FileMetadata } from '#universal/files.ts'
 import type { PageBlock } from '#universal/workspace-page.ts'
-import { colors, typography } from '#universal/styles/tokens.ts'
+import { colors, typography, spacing } from '#universal/styles/tokens.ts'
 
 type TextKind = Extract<PageBlock, { text: string }>['kind']
 const blockTypes: Array<{
@@ -50,6 +50,24 @@ const blockTypes: Array<{
 		description: 'Highlight an important note',
 	},
 	{
+		kind: 'collapse',
+		label: 'Collapsible block',
+		icon: '▸',
+		description: 'Hide or show content',
+	},
+	{
+		kind: 'link',
+		label: 'Link card',
+		icon: '↗',
+		description: 'Preview a link',
+	},
+	{
+		kind: 'mermaid',
+		label: 'Mermaid diagram',
+		icon: '◇',
+		description: 'Draw a diagram from text',
+	},
+	{
 		kind: 'code',
 		label: 'Code',
 		icon: '</>',
@@ -70,7 +88,7 @@ export function BlockPicker({
 }: {
 	anchor: DOMRect
 	initialQuery?: string
-	files: FileMetadata[]
+	files: Array<FileMetadata>
 	includeNonTextBlocks: boolean
 	onSelect: (choice: BlockChoice) => void
 	onClose: (restoreFocus?: boolean) => void
@@ -158,7 +176,7 @@ export function BlockPicker({
 								boxSizing: 'border-box',
 								border: 0,
 								borderBottom: `1px solid ${colors.borderSubtle}`,
-								padding: '8px 9px',
+								padding: `${spacing.sm} ${spacing.sm}`,
 								background: 'transparent',
 								color: 'inherit',
 								font: 'inherit',
@@ -167,7 +185,7 @@ export function BlockPicker({
 						/>
 						<Combobox.List
 							aria-label="Block types and files"
-							css={{ paddingTop: 4 }}
+							css={{ paddingTop: spacing.xs }}
 						>
 							{(entry: (typeof choices)[number]) => (
 								<Combobox.Item
@@ -211,7 +229,9 @@ export function BlockPicker({
 								</Combobox.Item>
 							)}
 						</Combobox.List>
-						<Combobox.Empty css={{ padding: 8, color: colors.textMuted }}>
+						<Combobox.Empty
+							css={{ padding: spacing.sm, color: colors.textMuted }}
+						>
 							No matching blocks or files.
 						</Combobox.Empty>
 					</Combobox.Popup>

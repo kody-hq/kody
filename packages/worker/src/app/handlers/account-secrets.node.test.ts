@@ -1,3 +1,4 @@
+import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import type * as authenticatedUserModule from '#app/authenticated-user.ts'
 import type * as AllowedHosts from '#mcp/secrets/allowed-hosts.ts'
 import type * as HostApproval from '#mcp/secrets/host-approval.ts'
@@ -14,6 +15,7 @@ import {
 	ownerIdFromStored,
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
+import { generateKeyPairSync } from 'node:crypto'
 import { expect, test, vi } from 'vitest'
 const mockModule = vi.hoisted(() => ({
 	readAuthenticatedAppUser: vi.fn<
@@ -138,6 +140,7 @@ const mockModule = vi.hoisted(() => ({
 	setSecretAllowedPackages: vi.fn<
 		typeof secretsService.setSecretAllowedPackages
 	>(async (input) => ({
+		credentialId: 'saved-credential-id',
 		name: input.name,
 		scope: input.scope,
 		description: '',
@@ -155,6 +158,7 @@ const mockModule = vi.hoisted(() => ({
 		typeof secretsService.setSecretsAllowedPackages
 	>(async (input) =>
 		input.updates.map((update) => ({
+			credentialId: `fixture-${update.name}`,
 			name: update.name,
 			scope: input.scope,
 			description: '',
@@ -277,10 +281,12 @@ const mockModule = vi.hoisted(() => ({
 	),
 }))
 
+const signingKeyPem = generateKeyPairSync('ec', {
+	namedCurve: 'prime256v1',
+}).privateKey.export({ type: 'pkcs8', format: 'pem' }) as string
+
 vi.mock('#app/authenticated-user.ts', () => ({
-	readAuthenticatedAppUser: (
-		...args: Parameters<typeof authenticatedUserModule.readAuthenticatedAppUser>
-	) => mockModule.readAuthenticatedAppUser(...args),
+	readAuthenticatedAppUser: mockModule.readAuthenticatedAppUser,
 }))
 
 vi.mock('#app/auth-session.ts', () => ({
@@ -303,52 +309,30 @@ vi.mock('#mcp/secrets/host-approval.ts', async (importOriginal) => {
 	const actual = await importOriginal<typeof HostApproval>()
 	return {
 		...actual,
-		buildSecretHostApprovalUrl: (
-			...args: Parameters<typeof HostApproval.buildSecretHostApprovalUrl>
-		) => mockModule.buildSecretHostApprovalUrl(...args),
+		buildSecretHostApprovalUrl: mockModule.buildSecretHostApprovalUrl,
 	}
 })
 
 vi.mock('#mcp/secrets/service.ts', () => ({
-	saveSecret: (...args: Parameters<typeof secretsService.saveSecret>) =>
-		mockModule.saveSecret(...args),
-	setSecretAllowedHosts: (
-		...args: Parameters<typeof secretsService.setSecretAllowedHosts>
-	) => mockModule.setSecretAllowedHosts(...args),
-	setSecretsAllowedHosts: (
-		...args: Parameters<typeof secretsService.setSecretsAllowedHosts>
-	) => mockModule.setSecretsAllowedHosts(...args),
-	listSecrets: (...args: Parameters<typeof secretsService.listSecrets>) =>
-		mockModule.listSecrets(...args),
-	listPackageSecretsByPackageIds: (
-		...args: Parameters<typeof secretsService.listPackageSecretsByPackageIds>
-	) => mockModule.listPackageSecretsByPackageIds(...args),
-	resolveSecret: (...args: Parameters<typeof secretsService.resolveSecret>) =>
-		mockModule.resolveSecret(...args),
-	deleteSecret: (...args: Parameters<typeof secretsService.deleteSecret>) =>
-		mockModule.deleteSecret(...args),
-	renameSecret: (...args: Parameters<typeof secretsService.renameSecret>) =>
-		mockModule.renameSecret(...args),
-	findSecret: (...args: Parameters<typeof secretsService.findSecret>) =>
-		mockModule.findSecret(...args),
-	setSecretAllowedPackages: (
-		...args: Parameters<typeof secretsService.setSecretAllowedPackages>
-	) => mockModule.setSecretAllowedPackages(...args),
-	setSecretsAllowedPackages: (
-		...args: Parameters<typeof secretsService.setSecretsAllowedPackages>
-	) => mockModule.setSecretsAllowedPackages(...args),
+	saveSecret: mockModule.saveSecret,
+	setSecretAllowedHosts: mockModule.setSecretAllowedHosts,
+	setSecretsAllowedHosts: mockModule.setSecretsAllowedHosts,
+	listSecrets: mockModule.listSecrets,
+	listPackageSecretsByPackageIds: mockModule.listPackageSecretsByPackageIds,
+	resolveSecret: mockModule.resolveSecret,
+	deleteSecret: mockModule.deleteSecret,
+	renameSecret: mockModule.renameSecret,
+	findSecret: mockModule.findSecret,
+	setSecretAllowedPackages: mockModule.setSecretAllowedPackages,
+	setSecretsAllowedPackages: mockModule.setSecretsAllowedPackages,
 }))
 
 vi.mock('#worker/credentials/credential-fields.ts', async (importOriginal) => {
 	const actual = await importOriginal<typeof CredentialFields>()
 	return {
 		...actual,
-		updateCredentialFields: (
-			...args: Parameters<typeof CredentialFields.updateCredentialFields>
-		) => mockModule.updateCredentialFields(...args),
-		readStoredCredentialPlacement: (
-			...args: Parameters<typeof CredentialFields.readStoredCredentialPlacement>
-		) => mockModule.readStoredCredentialPlacement(...args),
+		updateCredentialFields: mockModule.updateCredentialFields,
+		readStoredCredentialPlacement: mockModule.readStoredCredentialPlacement,
 	}
 })
 
@@ -360,31 +344,13 @@ vi.mock('#worker/orgs/org-audit.ts', () => ({
 vi.mock('#worker/integrations/service.ts', async (importOriginal) => {
 	const actual = await importOriginal<typeof IntegrationsService>()
 	return {
-		upsertIntegration: (
-			...args: Parameters<typeof IntegrationsService.upsertIntegration>
-		) => mockModule.upsertIntegration(...args),
-		upsertOauthAppWithoutConnection: (
-			...args: Parameters<
-				typeof IntegrationsService.upsertOauthAppWithoutConnection
-			>
-		) => mockModule.upsertOauthAppWithoutConnection(...args),
-		getAvailablePlatformApp: (
-			...args: Parameters<typeof IntegrationsService.getAvailablePlatformApp>
-		) => mockModule.getAvailablePlatformApp(...args),
-		upsertPlatformIntegration: (
-			...args: Parameters<typeof IntegrationsService.upsertPlatformIntegration>
-		) => mockModule.upsertPlatformIntegration(...args),
-		getJoinedIntegration: (
-			...args: Parameters<typeof IntegrationsService.getJoinedIntegration>
-		) => mockModule.getJoinedIntegration(...args),
-		getOauthApp: (
-			...args: Parameters<typeof IntegrationsService.getOauthApp>
-		) => mockModule.getOauthApp(...args),
-		findOauthAppForProviderSetup: (
-			...args: Parameters<
-				typeof IntegrationsService.findOauthAppForProviderSetup
-			>
-		) => mockModule.findOauthAppForProviderSetup(...args),
+		upsertIntegration: mockModule.upsertIntegration,
+		upsertOauthAppWithoutConnection: mockModule.upsertOauthAppWithoutConnection,
+		getAvailablePlatformApp: mockModule.getAvailablePlatformApp,
+		upsertPlatformIntegration: mockModule.upsertPlatformIntegration,
+		getJoinedIntegration: mockModule.getJoinedIntegration,
+		getOauthApp: mockModule.getOauthApp,
+		findOauthAppForProviderSetup: mockModule.findOauthAppForProviderSetup,
 		findOauthAppReusedByConfig: async () => null,
 		// Real scope validation so handler ordering tests exercise the actual
 		// allowlist semantics.
@@ -393,41 +359,24 @@ vi.mock('#worker/integrations/service.ts', async (importOriginal) => {
 })
 
 vi.mock('#worker/integrations/package-subscriptions.ts', () => ({
-	dispatchIntegrationAuthSucceededSubscriptionEvents: (
-		...args: Parameters<
-			typeof packageSubscriptions.dispatchIntegrationAuthSucceededSubscriptionEvents
-		>
-	) => mockModule.dispatchIntegrationAuthSucceededSubscriptionEvents(...args),
+	dispatchIntegrationAuthSucceededSubscriptionEvents:
+		mockModule.dispatchIntegrationAuthSucceededSubscriptionEvents,
 	dispatchIntegrationAuthFailedSubscriptionEvents: vi.fn(async () => []),
 	integrationAuthFailedTopic: 'integration.auth.failed',
 	integrationAuthSucceededTopic: 'integration.auth.succeeded',
 }))
 
 vi.mock('#worker/integrations/platform-apps.ts', () => ({
-	getPlatformOauthAppClientSecret: (
-		...args: Parameters<typeof platformApps.getPlatformOauthAppClientSecret>
-	) => mockModule.getPlatformOauthAppClientSecret(...args),
+	getPlatformOauthAppClientSecret: mockModule.getPlatformOauthAppClientSecret,
 }))
 
 vi.mock('#worker/integrations/credentials.ts', async (importOriginal) => {
 	const actual = await importOriginal<typeof IntegrationsCredentials>()
 	return {
 		...actual,
-		persistIntegrationTokens: (
-			...args: Parameters<
-				typeof IntegrationsCredentials.persistIntegrationTokens
-			>
-		) => mockModule.persistIntegrationTokens(...args),
-		persistUserOauthAppClientSecret: (
-			...args: Parameters<
-				typeof IntegrationsCredentials.persistUserOauthAppClientSecret
-			>
-		) => mockModule.persistUserOauthAppClientSecret(...args),
-		resolveUserOauthAppClientSecret: (
-			...args: Parameters<
-				typeof IntegrationsCredentials.resolveUserOauthAppClientSecret
-			>
-		) => mockModule.resolveUserOauthAppClientSecret(...args),
+		persistIntegrationTokens: mockModule.persistIntegrationTokens,
+		persistUserOauthAppClientSecret: mockModule.persistUserOauthAppClientSecret,
+		resolveUserOauthAppClientSecret: mockModule.resolveUserOauthAppClientSecret,
 	}
 })
 
@@ -438,9 +387,7 @@ vi.mock('#worker/integrations/repo.ts', async (importOriginal) => ({
 }))
 
 vi.mock('#worker/package-registry/repo.ts', () => ({
-	listSavedPackagesByUserId: (
-		...args: Parameters<typeof packageRepo.listSavedPackagesByUserId>
-	) => mockModule.listSavedPackagesByUserId(...args),
+	listSavedPackagesByUserId: mockModule.listSavedPackagesByUserId,
 }))
 
 const { testAccountSecretsApiHandler } =
@@ -494,6 +441,28 @@ function mockSecretsListing(secrets: Array<unknown>) {
 	mockModule.listSavedPackagesByUserId.mockResolvedValue([])
 	mockModule.listPackageSecretsByPackageIds.mockResolvedValue(new Map())
 }
+
+test('save_oauth_app refuses a missing token URL, an unsafe token URL, or a missing client id', async () => {
+	const call = createHandler()
+	const valid = {
+		action: 'save_oauth_app',
+		provider: 'GitHub',
+		authorizeUrl: 'https://github.com/login/oauth/authorize',
+		tokenUrl: 'https://github.com/login/oauth/access_token',
+		flow: 'pkce',
+		clientId: 'github-client-id-value',
+	}
+	for (const [fields, error] of [
+		[{ tokenUrl: '' }, 'Token URL is required.'],
+		[{ tokenUrl: 'http://169.254.169.254/token' }, expect.any(String)],
+		[{ clientId: '  ' }, 'Client ID is required.'],
+	] as const) {
+		const response = await call(postRequest({ ...valid, ...fields }))
+		expect(response.status).toBe(400)
+		expect(response.data).toEqual({ ok: false, error })
+	}
+	expect(mockModule.upsertOauthAppWithoutConnection).not.toHaveBeenCalled()
+})
 
 test('save_oauth_app persists the app (client id + endpoints) before authorize redirect', async () => {
 	const call = createHandler()
@@ -790,16 +759,12 @@ test('connect oauth rejects invalid authorization metadata', async () => {
 	expect(mockModule.upsertIntegration).not.toHaveBeenCalled()
 })
 
-test('account secrets API loads selected secret values and deletes the selected user secret', async () => {
+test('account secrets API loads selected secret metadata and deletes the selected user secret', async () => {
 	mockModule.listSecrets.mockResolvedValueOnce([
 		makeSecret('myApiKey', { description: 'API key' }),
 	] as never)
 	mockModule.listSavedPackagesByUserId.mockResolvedValueOnce([])
 	mockModule.listPackageSecretsByPackageIds.mockResolvedValueOnce(new Map())
-	mockModule.resolveSecret.mockResolvedValueOnce({
-		found: true,
-		value: 'seeded-secret-value',
-	} as never)
 
 	const call = createHandler()
 	const getResponse = await call(getRequest('?selected=user::::myApiKey'))
@@ -813,15 +778,9 @@ test('account secrets API loads selected secret values and deletes the selected 
 	expect(getPayload.selectedSecret).toMatchObject({
 		name: 'myApiKey',
 		description: 'API key',
-		value: 'seeded-secret-value',
 	})
-	expect(mockModule.resolveSecret).toHaveBeenCalledWith(
-		expect.objectContaining({
-			name: 'myApiKey',
-			scope: 'user',
-			storageContext: userStorage,
-		}),
-	)
+	expect(getPayload.selectedSecret).not.toHaveProperty('value')
+	expect(mockModule.resolveSecret).not.toHaveBeenCalled()
 
 	mockModule.deleteSecret.mockResolvedValueOnce(true)
 	mockModule.listSavedPackagesByUserId.mockResolvedValueOnce([])
@@ -876,6 +835,7 @@ test('account secrets save returns the new secret after a successful write', asy
 	expect(response.status).toBe(200)
 	expect(response.data).toMatchObject({
 		ok: true,
+		credentialId: 'saved-credential-id',
 		selectedSecret: {
 			id: 'user::::newApiKey',
 			name: 'newApiKey',
@@ -1045,7 +1005,7 @@ test('account secrets save stores url, login, and signing credentials with their
 			await save({
 				kind: 'signing',
 				hosts: ['*.example.com'],
-				value: '-----BEGIN PRIVATE KEY-----',
+				value: signingKeyPem,
 			})
 		).status,
 	).toBe(200)
@@ -1457,6 +1417,7 @@ test('oauth_exchange maps provider failures and forwards exchange styles', async
 			401,
 		),
 	)
+	consoleWarn.mockImplementation(() => {})
 	const notionFailure = await exchange(
 		notionTokenUrl,
 		{ client_id: 'notion-client-id', code: 'bad-code' },
@@ -1466,11 +1427,16 @@ test('oauth_exchange maps provider failures and forwards exchange styles', async
 	const notionFailureBody = JSON.stringify(notionFailure.data)
 	expect(JSON.parse(notionFailureBody)).toEqual({
 		ok: false,
-		error: 'invalid_client',
+		error:
+			'Token exchange failed: invalid_client (Client authentication failed)',
+		providerError: 'invalid_client',
 		error_description: 'Client authentication failed',
 		providerStatus: 401,
 	})
 	expect(notionFailureBody).not.toContain('notion-client-secret')
+	expect(JSON.stringify(consoleWarn.mock.calls)).not.toContain(
+		'notion-client-secret',
+	)
 
 	vi.unstubAllGlobals()
 })
@@ -1557,6 +1523,96 @@ const publishedGithubPlatformApp = {
 	createdAt: epoch,
 	updatedAt: epoch,
 }
+
+test('platform oauth exchange reports the reason the provider gave and logs it without the secret', async () => {
+	const fetchMock = vi.fn()
+	vi.stubGlobal('fetch', fetchMock)
+	consoleWarn.mockImplementation(() => {})
+	mockModule.getAvailablePlatformApp.mockResolvedValue(
+		publishedGithubPlatformApp,
+	)
+	mockModule.getPlatformOauthAppClientSecret.mockResolvedValue(
+		'shared-platform-secret',
+	)
+	const call = createHandler()
+	const exchange = () =>
+		call(
+			postRequest({
+				action: 'oauth_exchange',
+				platformAppSlug: 'github-platform',
+				params: new URLSearchParams({
+					grant_type: 'authorization_code',
+					code: 'auth-code',
+					redirect_uri: 'https://example.com/connect/oauth',
+				}).toString(),
+			}),
+		)
+
+	// GitHub refuses with HTTP 200 and an OAuth error body.
+	fetchMock.mockResolvedValueOnce(
+		new Response(
+			JSON.stringify({
+				error: 'incorrect_client_credentials',
+				error_description:
+					'The client_id and/or client_secret passed are incorrect.',
+				error_uri: 'https://docs.github.com/',
+			}),
+			{ status: 200, headers: { 'Content-Type': 'application/json' } },
+		),
+	)
+	const refused = await exchange()
+	expect(refused.status).toBe(502)
+	expect(refused.data).toEqual({
+		ok: false,
+		error:
+			'Token exchange failed: incorrect_client_credentials (The client_id and/or client_secret passed are incorrect.)',
+		providerError: 'incorrect_client_credentials',
+		error_description:
+			'The client_id and/or client_secret passed are incorrect.',
+		providerStatus: 200,
+	})
+
+	fetchMock.mockResolvedValueOnce(
+		new Response('<html>Too many requests shared-platform-secret</html>', {
+			status: 429,
+			headers: { 'Content-Type': 'text/html' },
+		}),
+	)
+	const notJson = await exchange()
+	expect(notJson.status).toBe(502)
+	expect(notJson.data).toEqual({
+		ok: false,
+		error:
+			'Token exchange failed: the provider returned HTTP 429 with a response that was not JSON',
+		providerStatus: 429,
+	})
+
+	const logged = consoleWarn.mock.calls
+		.filter(([label]) => label === 'oauth-token-exchange-failed')
+		.map(([, detail]) => JSON.parse(String(detail)))
+	expect(logged).toEqual([
+		{
+			tokenHost: 'github.com',
+			providerStatus: 200,
+			providerError: 'incorrect_client_credentials',
+			providerErrorDescription:
+				'The client_id and/or client_secret passed are incorrect.',
+			contentType: 'application/json',
+		},
+		{
+			tokenHost: 'github.com',
+			providerStatus: 429,
+			providerError: null,
+			providerErrorDescription: null,
+			contentType: 'text/html',
+		},
+	])
+	expect(JSON.stringify(consoleWarn.mock.calls)).not.toContain(
+		'shared-platform-secret',
+	)
+
+	vi.unstubAllGlobals()
+})
 
 test('platform-lane oauth exchange and connect reject apps that are not discoverable', async () => {
 	const fetchMock = vi.fn()

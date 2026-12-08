@@ -1,14 +1,14 @@
 import { packageNameLeafPattern } from '#worker/package-registry/package-name.ts'
 
 /** Cap alternate probes so a packed account cannot spin forever. */
-export const communityForkAlternateLeafMaxAttempts = 50
+const communityForkAlternateLeafMaxAttempts = 50
 
 /**
  * Next candidate leaves when the preferred listing leaf is taken by an
  * unrelated saved package (no `community_forks` row for this listing at that
  * leaf). `demo` → `demo-2`, `demo-3`, …
  */
-export function communityForkAlternateLeafCandidates(
+function communityForkAlternateLeafCandidates(
 	preferredLeaf: string,
 	maxAttempts = communityForkAlternateLeafMaxAttempts,
 ): Array<string> {

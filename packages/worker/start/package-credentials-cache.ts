@@ -6,7 +6,7 @@ export function packageCredentialsQueryFilter(input: {
 }) {
 	return {
 		queryKey: ['page', input.actorKey, 'loadPackageCredentialsPage'],
-		predicate: (query: { queryKey: readonly unknown[] }) => {
+		predicate: (query: { queryKey: ReadonlyArray<unknown> }) => {
 			const page = query.queryKey[3]
 			return (
 				typeof page === 'object' &&
@@ -18,4 +18,17 @@ export function packageCredentialsQueryFilter(input: {
 			)
 		},
 	}
+}
+
+export function packageMappingPickerKey(input: {
+	actorKey: string | null
+	username: string
+	kodyId: string
+}) {
+	return [
+		'package-mapping-picker',
+		input.actorKey,
+		input.username,
+		input.kodyId,
+	] as const
 }

@@ -10,22 +10,24 @@ import {
 type TableCell = { display: string; number?: number }
 
 export function workbookTableChartData(
-	fields: { id: string; label: string }[],
-	records: { id: string; cells: TableCell[] }[],
+	fields: Array<{ id: string; label: string }>,
+	records: Array<{ id: string; cells: Array<TableCell> }>,
 ) {
-	const columns: RecordTableColumn[] = fields.map(({ id, label }, index) => {
-		const cells = records.flatMap(({ cells }) =>
-			cells[index]?.display ? [cells[index]] : [],
-		)
-		const numeric =
-			cells.length > 0 && cells.every((cell) => cell.number !== undefined)
-		return {
-			key: id,
-			label,
-			...(numeric && { sortType: 'number', align: 'end' }),
-		}
-	})
-	const rows: RecordTableRow[] = records.map(({ id, cells }) => ({
+	const columns: Array<RecordTableColumn> = fields.map(
+		({ id, label }, index) => {
+			const cells = records.flatMap(({ cells }) =>
+				cells[index]?.display ? [cells[index]] : [],
+			)
+			const numeric =
+				cells.length > 0 && cells.every((cell) => cell.number !== undefined)
+			return {
+				key: id,
+				label,
+				...(numeric && { sortType: 'number', align: 'end' }),
+			}
+		},
+	)
+	const rows: Array<RecordTableRow> = records.map(({ id, cells }) => ({
 		id,
 		cells: Object.fromEntries(
 			fields.map(({ id }, index) => [id, cells[index]?.display ?? '']),
@@ -49,8 +51,8 @@ export function WorkbookTableChart({
 	height,
 	pageSize,
 }: {
-	columns: RecordTableColumn[]
-	rows: RecordTableRow[]
+	columns: Array<RecordTableColumn>
+	rows: Array<RecordTableRow>
 	ariaLabel: string
 	height: number
 	pageSize: number

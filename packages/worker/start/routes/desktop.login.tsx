@@ -1,6 +1,6 @@
 /** @jsxImportSource @emotion/react */
+import { Button } from '../components/button.tsx'
 import { AuthLayout } from '../components/auth-layout.tsx'
-import { getPrimaryButtonCss } from '#universal/styles/style-primitives.ts'
 import { parseDesktopAuthRequest } from '#app/desktop-auth-request.ts'
 import { createFileRoute } from '@tanstack/react-router'
 import { useHydrated } from '../components/use-hydrated.ts'
@@ -10,7 +10,11 @@ import {
 	approveDesktopLogin,
 } from '#start/server/desktop-auth'
 export const Route = createFileRoute('/desktop/login')({
-	staticData: { shell: { mode: 'auth' }, documentNavigation: true },
+	staticData: {
+		sessionVerification: 'page-data',
+		shell: { mode: 'auth' },
+		documentNavigation: true,
+	},
 	loaderDeps: ({ search }) => search,
 	loader: ({ location }) =>
 		loadDesktopLogin({
@@ -34,8 +38,9 @@ function DesktopLogin() {
 				<>
 					<p>Continue as {email}</p>
 					<p>Only continue if you opened sign-in from Kody on this computer.</p>
-					<button
-						css={getPrimaryButtonCss()}
+					<Button
+						variant="primary"
+						size="md"
 						disabled={busy || !hydrated}
 						onClick={async () => {
 							setBusy(true)
@@ -62,7 +67,7 @@ function DesktopLogin() {
 						}}
 					>
 						{busy ? 'Connecting…' : 'Continue to Kody desktop'}
-					</button>
+					</Button>
 					{error && <p role="alert">{error}</p>}
 				</>
 			)}

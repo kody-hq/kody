@@ -14,12 +14,12 @@ import {
 	twoFactorSetupVerificationType,
 	twoFactorVerificationType,
 	verifyTwoFactorCode,
-} from '#app/two-factor.ts'
+} from '#worker/identity/two-factor.ts'
 import type { AccountTwoFactorLoaderData } from '#universal/loader-data.ts'
 import {
 	auditDatabaseFromEnv,
 	getRequestIp,
-	logAuditEvent,
+	deferAuditEvent,
 } from '#worker/audit-log.ts'
 
 async function limitTwoFactorMutation(
@@ -83,12 +83,12 @@ export async function startAccountTwoFactorSetup({
 		}
 	}
 	const { otpUri, secret } = await createTwoFactorSetup({
-		db: env.APP_DB,
+		env,
 		userId: user.userId,
 		accountName: user.email,
 		issuer: url.hostname,
 	})
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(env),
 		category: 'account',
 		action: 'two_factor_setup_start',
@@ -135,13 +135,13 @@ export async function confirmAccountTwoFactorSetup({
 		return { ok: false, error: 'No two-factor setup is in progress.' }
 	}
 	const codeValid = await verifyTwoFactorCode({
-		db: env.APP_DB,
+		env,
 		userId: user.userId,
 		code,
 		type: twoFactorSetupVerificationType,
 	})
 	if (!codeValid) {
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'account',
 			action: 'two_factor_enable',
@@ -157,7 +157,7 @@ export async function confirmAccountTwoFactorSetup({
 	if (!promoted) {
 		return { ok: false, error: 'No two-factor setup is in progress.' }
 	}
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(env),
 		category: 'account',
 		action: 'two_factor_enable',
@@ -206,13 +206,13 @@ export async function disableAccountTwoFactor({
 		return { ok: false, error: 'Verification code is required.' }
 	}
 	const codeValid = await verifyTwoFactorCode({
-		db: env.APP_DB,
+		env,
 		userId: user.userId,
 		code,
 		type: twoFactorVerificationType,
 	})
 	if (!codeValid) {
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'account',
 			action: 'two_factor_disable',
@@ -225,7 +225,7 @@ export async function disableAccountTwoFactor({
 		return { ok: false, error: 'Invalid code.' }
 	}
 	await disableTwoFactor(env.APP_DB, user.userId)
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(env),
 		category: 'account',
 		action: 'two_factor_disable',

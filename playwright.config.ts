@@ -1,35 +1,49 @@
-import { defineConfig, devices } from '@playwright/test'
+import { existsSync } from 'node:fs'
+import {
+	defineConfig,
+	devices,
+	type ReporterDescription,
+} from '@playwright/test'
+import { e2ePersistPathForPort } from './tools/check-stale-local-migrations.ts'
 import { parseCiShard } from './tools/ci-shard.ts'
+import { balancedE2eShardCount } from './tools/e2e-shard-reporter.ts'
 
 const hasExplicitBaseUrl = Boolean(process.env.PLAYWRIGHT_BASE_URL)
 const defaultPlaywrightPort = process.env.PLAYWRIGHT_PORT ?? '3847'
 const baseURL =
 	process.env.PLAYWRIGHT_BASE_URL ?? `http://127.0.0.1:${defaultPlaywrightPort}`
 const webServerCommand = `npm run e2e:web-server -- --port ${defaultPlaywrightPort}`
+const shard = parseCiShard(process.env.E2E_SHARD)
+const reporters: Array<ReporterDescription> = process.env.CI
+	? [['blob', { outputDir: 'blob-report' }], ['github']]
+	: [['list']]
+if (shard?.total === balancedE2eShardCount) {
+	reporters.push(['./tools/e2e-shard-reporter.ts'])
+}
 
 export default defineConfig({
 	testDir: './e2e',
 	// Vitest node-unit helpers live beside Playwright specs as
-	// `*.node.test.ts`; do not treat them as Playwright tests.
-	testIgnore: ['**/*.node.test.ts'],
+	// `*.node.test.ts(x)`; do not treat them as Playwright tests.
+	// `npm run ui:verify` owns e2e/ui-verify (playwright.ui-verify.config.ts).
+	testIgnore: ['**/*.node.test.{ts,tsx}', '**/ui-verify/**'],
 	fullyParallel: true,
-	shard: parseCiShard(process.env.E2E_SHARD),
+	shard,
 	forbidOnly: !!process.env.CI,
 	retries: process.env.CI ? 1 : 0,
 	// CI runs `validate`, which executes unit, MCP, and Playwright suites
 	// concurrently on one runner. The default 30s per-test budget flakes under
 	// that resource contention (page.goto alone has been observed taking >30s).
 	timeout: process.env.CI ? 60_000 : 30_000,
-	// Every worker hits the same local D1 file (`.wrangler/state/e2e`) through
+	// Every worker hits the same local D1 file (`.wrangler/state/e2e`, or
+	// `.wrangler/state/e2e-<PLAYWRIGHT_PORT>` on another port) through
 	// Wrangler and the `d1 execute` helpers. Parallel workers cause SQLITE_BUSY
 	// and transient 500s during auth/admin flows.
 	workers: 1,
 	// CI shards upload blob reports; the Validate merge job runs
 	// `playwright merge-reports` into one HTML artifact. Keep `github` for
 	// per-shard annotations on the Actions UI.
-	reporter: process.env.CI
-		? [['blob', { outputDir: 'blob-report' }], ['github']]
-		: 'list',
+	reporter: reporters,
 	use: {
 		baseURL,
 		trace: 'on-first-retry',
@@ -45,7 +59,13 @@ export default defineConfig({
 		// parallel unit workers during `validate`, and the default 60s budget
 		// times out on 4-core CI runners. Both budgets also cover one 60s
 		// mock-start retry (`startCloudflareMockWithRetry`).
-		timeout: process.env.CI ? 300_000 : 150_000,
+		// A fresh local persist dir first applies every APP_DB migration (about
+		// two minutes on an 8-core VM), so it gets the CI budget too.
+		timeout:
+			process.env.CI ||
+			!existsSync(e2ePersistPathForPort(defaultPlaywrightPort))
+				? 300_000
+				: 150_000,
 		reuseExistingServer: hasExplicitBaseUrl,
 		// Playwright ignores webServer stdout by default, which hid why a start
 		// failed (`Exit code: 1` and nothing else, #4916). Vite, wrangler and

@@ -1,4 +1,8 @@
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
+import {
+	AuthorizationError,
+	authorizeOrgWide,
+} from '#worker/authorization/authorize.ts'
 import type {
 	AccountIntegrationListItem,
 	AccountOauthAppListItem,
@@ -17,7 +21,7 @@ import { canonicalIntegrationName } from '#mcp/capabilities/integrations/integra
 import {
 	findOauthAppForProviderSetup,
 	getAvailablePlatformApp,
-	getJoinedIntegration,
+	getManagedJoinedIntegration,
 	getOauthApp,
 	listJoinedIntegrations,
 	listOauthApps,
@@ -36,7 +40,10 @@ import {
 } from '#worker/integrations/provider-marks.ts'
 import type { JoinedIntegration } from '#worker/integrations/types.ts'
 import { getOauthAppClientSecretCiphertext } from '#worker/integrations/repo.ts'
-import { listSavedPackagesByUserId } from '#worker/package-registry/repo.ts'
+import {
+	listSavedPackagesByIds,
+	listSavedPackagesByUserId,
+} from '#worker/package-registry/repo.ts'
 
 type AuthenticatedUser = NonNullable<
 	Awaited<ReturnType<typeof readAuthenticatedAppUser>>
@@ -308,6 +315,24 @@ function buildOauthAppRecords(
 	})
 }
 
+export async function loadIntegrationPackageOptions(
+	env: Env,
+	user: AuthenticatedUser,
+	packageId?: string,
+) {
+	const userId = ownerIdFromCaller({
+		request: user.request,
+		user: user.mcpUser,
+	})
+	const packages = packageId
+		? await listSavedPackagesByIds(env.APP_DB, {
+				userId,
+				packageIds: [packageId],
+			})
+		: await listSavedPackagesByUserId(env.APP_DB, { userId })
+	return packages.map(({ id, kodyId }) => ({ id, kodyId }))
+}
+
 export async function loadAccountIntegrationsData(
 	env: Env,
 	user: AuthenticatedUser,
@@ -315,11 +340,14 @@ export async function loadAccountIntegrationsData(
 		waitUntil?: (promise: Promise<unknown>) => void
 		approvalName?: string
 		approvalPackageId?: string
+		includeSavedPackages?: boolean
+		includePlatformCatalog?: boolean
 	},
 ): Promise<{
 	ok: true
 	email: string
 	username: string
+	canWriteShared: boolean
 	integrations: Array<AccountIntegrationRecord>
 	apps: Array<AccountOauthAppRecord>
 	savedPackages: Array<{ id: string; kodyId: string }>
@@ -336,13 +364,31 @@ export async function loadAccountIntegrationsData(
 		request: user.request,
 		user: user.mcpUser,
 	})
-	const [joined, apps, savedPackages, marks, platformCatalog] =
+	const reads = {
+		joined: listJoinedIntegrations({ env, userId }),
+		marks: listPlatformProviderMarks({ db: env.APP_DB }),
+	}
+	const approvalName = options?.approvalName?.trim() ?? ''
+	const approvalPackageId = options?.approvalPackageId?.trim() ?? ''
+	const [joined, apps, savedPackages, marks, platformCatalog, canWriteShared] =
 		await Promise.all([
-			listJoinedIntegrations({ env, userId }),
+			reads.joined,
 			listOauthApps({ env, userId }),
-			listSavedPackagesByUserId(env.APP_DB, { userId }),
-			listPlatformProviderMarks({ db: env.APP_DB }),
-			loadPlatformIntegrationCatalog({ env, userId }),
+			options?.includeSavedPackages !== false
+				? loadIntegrationPackageOptions(env, user)
+				: approvalName && approvalPackageId
+					? loadIntegrationPackageOptions(env, user, approvalPackageId)
+					: [],
+			reads.marks,
+			options?.includePlatformCatalog === false
+				? []
+				: loadPlatformIntegrationCatalog({ env, userId, reads }),
+			authorizeOrgWide({ env, request: user.request }, 'integration:write')
+				.then(() => true)
+				.catch((error: unknown) => {
+					if (error instanceof AuthorizationError) return false
+					throw error
+				}),
 		])
 	const integrations = joined
 		.map((entry) =>
@@ -362,12 +408,6 @@ export async function loadAccountIntegrationsData(
 		waitUntil: options?.waitUntil,
 	})
 
-	const packageRecords = savedPackages.map((entry) => ({
-		id: entry.id,
-		kodyId: entry.kodyId,
-	}))
-	const approvalName = options?.approvalName?.trim() ?? ''
-	const approvalPackageId = options?.approvalPackageId?.trim() ?? ''
 	let approval: {
 		name: string
 		packageId: string
@@ -378,7 +418,7 @@ export async function loadAccountIntegrationsData(
 	if (approvalName && approvalPackageId) {
 		const connection = integrations.find((entry) => entry.name === approvalName)
 		if (connection) {
-			const savedPackage = packageRecords.find(
+			const savedPackage = savedPackages.find(
 				(entry) => entry.id === approvalPackageId,
 			)
 			const usageMode = connection.usageMode === 'packages' ? 'packages' : 'any'
@@ -398,11 +438,12 @@ export async function loadAccountIntegrationsData(
 		ok: true,
 		email: user.email,
 		username: user.username,
+		canWriteShared,
 		integrations,
 		apps: buildOauthAppRecords(apps, joined).map((app) =>
 			attachCatalogLogoPath(app, marks),
 		),
-		savedPackages: packageRecords,
+		savedPackages,
 		approval,
 		platformCatalog,
 	}
@@ -475,7 +516,7 @@ async function resolveAccountIntegrationByName(
 	// discoverable; draft or disabled built-ins reconnect bring-your-own.
 	// This runs before `platform=` so a built-in link never silently converts
 	// a bring-your-own connection that already holds the name.
-	const joined = await getJoinedIntegration({
+	const joined = await getManagedJoinedIntegration({
 		env,
 		userId: ownerIdFromCaller({ request: user.request, user: user.mcpUser }),
 		name,
@@ -559,7 +600,7 @@ export async function loadExistingConnectionSummary(
 	user: AuthenticatedUser,
 	name: string,
 ): Promise<ConnectOauthExistingConnection | null> {
-	const joined = await getJoinedIntegration({
+	const joined = await getManagedJoinedIntegration({
 		env,
 		userId: ownerIdFromCaller({ request: user.request, user: user.mcpUser }),
 		name,

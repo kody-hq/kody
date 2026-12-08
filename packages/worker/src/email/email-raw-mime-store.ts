@@ -1,5 +1,9 @@
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { emailRawMimeKey } from './blob-keys.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export class RetryableInboundStorageError extends Error {
 	override name = 'RetryableInboundStorageError'
@@ -8,7 +12,7 @@ export class RetryableInboundStorageError extends Error {
 	}
 }
 
-export class EmailRawMimeStorageError extends RetryableInboundStorageError {
+class EmailRawMimeStorageError extends RetryableInboundStorageError {
 	override name = 'EmailRawMimeStorageError'
 	constructor(messageId: string, cause?: unknown) {
 		super(
@@ -26,7 +30,10 @@ export async function putEmailRawMime(input: {
 }) {
 	const key = emailRawMimeKey(input.userId, input.messageId)
 	try {
-		await input.blobs.put(key, input.rawMime)
+		await withDeadline(
+			{ label: 'blobs.put', timeoutMs: outboundTimeoutMs.r2 },
+			() => input.blobs.put(key, input.rawMime),
+		)
 		return key
 	} catch (error) {
 		throw new EmailRawMimeStorageError(input.messageId, error)

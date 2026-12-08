@@ -2,6 +2,7 @@
  * KODY-CS: one execution's gateway fetches read each feature flag (and the
  * org-owner lookup behind it) from D1 once; the next execution reads again.
  */
+import type * as CloudflareWorkersModule from 'cloudflare:workers'
 import { DatabaseSync } from 'node:sqlite'
 import {
 	ownerIdFromStored,
@@ -27,7 +28,7 @@ import { saveSecret } from './secrets/service.ts'
 import { executeGatewayFetch } from './fetch-gateway.ts'
 
 vi.mock('cloudflare:workers', async (importOriginal) => ({
-	...(await importOriginal<typeof import('cloudflare:workers')>()),
+	...(await importOriginal<typeof CloudflareWorkersModule>()),
 	waitUntil: () => {},
 }))
 

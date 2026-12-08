@@ -12,7 +12,7 @@
  * palettes here are original.
  */
 
-export const communityIconFallbackArtVersion = 1 as const
+const communityIconFallbackArtVersion = 1 as const
 
 type FallbackPalette = {
 	id: string
@@ -26,7 +26,7 @@ type FallbackPalette = {
  * Mid-chroma, high-wash families. Hue spans stay under ~40° so ribbons cannot
  * mix into mud. No neon, no complementary pairs.
  */
-export const communityIconFallbackPalettes = [
+const communityIconFallbackPalettes = [
 	{
 		id: 'dusk',
 		wash: '#eee8f6',
@@ -89,7 +89,7 @@ const tileSize = 256
 const tileRadius = 56
 const spiralSamples = 22
 
-export function hashCommunityIconSeed(name: string) {
+function hashCommunityIconSeed(name: string) {
 	let hash = 2166136261
 	for (const character of name) {
 		hash ^= character.charCodeAt(0)
@@ -109,7 +109,7 @@ function mulberry32(seed: number) {
 	}
 }
 
-export function pickCommunityIconFallbackPalette(name: string) {
+function pickCommunityIconFallbackPalette(name: string) {
 	const palettes = communityIconFallbackPalettes
 	return palettes[hashCommunityIconSeed(name) % palettes.length] ?? palettes[0]
 }

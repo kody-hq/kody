@@ -21,10 +21,7 @@ import { waitUntil } from 'cloudflare:workers'
 import { utcDayKey } from '@kody-internal/shared/date-keys.ts'
 import { sendPaymentFailedEmail } from '#app/user-account-emails.ts'
 import { readSignupOrgSlug } from '#worker/orgs/signup-org-slug.ts'
-import {
-	isBillingConfigured,
-	selectKodyPlanRetainingSubscriptions,
-} from './billing-config.ts'
+import { isBillingConfigured } from './billing-config.ts'
 import { recordCheckoutFunnelEvent } from '#worker/identity/onboarding-funnel.ts'
 import {
 	BillingLinkError,
@@ -33,11 +30,7 @@ import {
 	refreshStripePlanForStripeCustomer,
 	refreshStripePlanForUser,
 } from './subscription-sync.ts'
-import {
-	listSubscriptions,
-	planTransferMetadataKey,
-	readStripeSubscriptionPeriodEndUnix,
-} from './stripe-client.ts'
+import { planTransferMetadataKey } from './stripe-client.ts'
 import {
 	isQualifyingPaidReferralInvoice,
 	readStripeInvoiceCustomerId,
@@ -46,7 +39,7 @@ import {
 	readStripeInvoiceSubscriptionId,
 	rewardReferralForPaidInvoice,
 } from '#worker/entitlements/referral-program.ts'
-import { unixSecondsToIso } from '#universal/referral-program.ts'
+import { latestReferrerPaidPeriodEnd } from './referrer-paid-period.ts'
 import {
 	StripeWebhookSignatureError,
 	verifyStripeWebhookSignature,
@@ -109,7 +102,7 @@ function readStringField(
  * Records a successfully processed event. UNIQUE conflict means another
  * delivery already finished the same event — treat as duplicate success.
  */
-export async function recordStripeWebhookEvent(input: {
+async function recordStripeWebhookEvent(input: {
 	env: Env
 	eventId: string
 	eventType: string
@@ -384,32 +377,6 @@ async function handleInvoicePaymentFailed(input: {
 	)
 }
 
-export async function latestReferrerPaidPeriodEnd(input: {
-	env: Env
-	referrerStableUserId: string
-}): Promise<string | null> {
-	const row = await input.env.APP_DB.prepare(
-		`SELECT stripe_customer_id FROM orgs WHERE id = ? AND deleted_at IS NULL`,
-	)
-		.bind(input.referrerStableUserId)
-		.first<{ stripe_customer_id: string | null }>()
-	const customerId = row?.stripe_customer_id?.trim()
-	if (!customerId) return null
-	const subscriptions = selectKodyPlanRetainingSubscriptions(
-		input.env,
-		await listSubscriptions(input.env, customerId),
-	)
-	let latest: string | null = null
-	for (const subscription of subscriptions) {
-		const iso = unixSecondsToIso(
-			readStripeSubscriptionPeriodEndUnix(subscription),
-		)
-		if (!iso) continue
-		if (!latest || Date.parse(iso) > Date.parse(latest)) latest = iso
-	}
-	return latest
-}
-
 async function handleInvoicePaid(input: {
 	env: Env
 	object: Record<string, unknown>
@@ -435,12 +402,12 @@ async function handleInvoicePaid(input: {
 	})
 	if (!qualifies) return
 
-	const user = await input.env.APP_DB.prepare(
-		`SELECT id AS stable_user_id FROM orgs WHERE stripe_customer_id = ? AND deleted_at IS NULL`,
+	const org = await input.env.APP_DB.prepare(
+		`SELECT id FROM orgs WHERE stripe_customer_id = ? AND deleted_at IS NULL`,
 	)
 		.bind(customerId)
-		.first<{ stable_user_id: string }>()
-	if (!user?.stable_user_id) {
+		.first<{ id: string }>()
+	if (!org?.id) {
 		// Soft-deleted (or unlinked) accounts must not fail the webhook: Stripe
 		// retries and can disable the endpoint for every customer. Soft-delete
 		// cancels Kody subscriptions; acknowledge and skip referral handling.
@@ -455,24 +422,34 @@ async function handleInvoicePaid(input: {
 		 SET referral_first_paid_at = COALESCE(referral_first_paid_at, ?)
 		 WHERE id = ? AND deleted_at IS NULL`,
 	)
-		.bind((input.now ?? new Date()).toISOString(), user.stable_user_id)
+		.bind((input.now ?? new Date()).toISOString(), org.id)
 		.run()
 
+	// A referee's reward invoice is their personal org's invoice.
 	const pending = await input.env.APP_DB.prepare(
-		`SELECT referrer_stable_user_id
-		 FROM referrals
-		 WHERE referee_stable_user_id = ? AND status = 'pending'`,
+		`SELECT r.referee_stable_user_id, r.referrer_org_id
+		 FROM referrals r
+		 WHERE r.status = 'pending'
+		   AND r.referee_stable_user_id IN (
+		     SELECT u.stable_user_id FROM users u
+		     WHERE u.personal_org_id = ? AND u.deleted_at IS NULL
+		     UNION
+		     SELECT u.stable_user_id FROM users u
+		     WHERE u.stable_user_id = ?
+		       AND COALESCE(TRIM(u.personal_org_id), '') = ''
+		       AND u.deleted_at IS NULL
+		   )`,
 	)
-		.bind(user.stable_user_id)
-		.first<{ referrer_stable_user_id: string }>()
+		.bind(org.id, org.id)
+		.first<{ referee_stable_user_id: string; referrer_org_id: string }>()
 	if (pending) {
 		const referrerPaidPeriodEndAt = await latestReferrerPaidPeriodEnd({
 			env: input.env,
-			referrerStableUserId: pending.referrer_stable_user_id,
+			referrerOrgId: pending.referrer_org_id,
 		})
 		await rewardReferralForPaidInvoice({
 			db: input.env.APP_DB,
-			refereeStableUserId: user.stable_user_id,
+			refereeStableUserId: pending.referee_stable_user_id,
 			invoiceId,
 			invoiceQualifies: true,
 			paidPeriodEndAt: readStripeInvoicePeriodEndIso(input.object),
@@ -484,11 +461,11 @@ async function handleInvoicePaid(input: {
 	const heldAsReferrer = await input.env.APP_DB.prepare(
 		`SELECT referee_stable_user_id, held_invoice_id, held_period_end_at
 		 FROM referrals
-		 WHERE referrer_stable_user_id = ?
+		 WHERE referrer_org_id = ?
 		   AND status = 'pending'
 		   AND held_invoice_id IS NOT NULL`,
 	)
-		.bind(user.stable_user_id)
+		.bind(org.id)
 		.all<{
 			referee_stable_user_id: string
 			held_invoice_id: string | null
@@ -499,7 +476,7 @@ async function handleInvoicePaid(input: {
 
 	const referrerPaidPeriodEndAt = await latestReferrerPaidPeriodEnd({
 		env: input.env,
-		referrerStableUserId: user.stable_user_id,
+		referrerOrgId: org.id,
 	})
 	for (const row of heldRows) {
 		if (!row.held_invoice_id) continue
@@ -515,7 +492,7 @@ async function handleInvoicePaid(input: {
 	}
 }
 
-export async function processStripeWebhookEvent(input: {
+async function processStripeWebhookEvent(input: {
 	env: Env
 	eventType: string
 	object: Record<string, unknown>

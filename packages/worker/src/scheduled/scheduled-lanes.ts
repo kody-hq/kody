@@ -1,4 +1,10 @@
+import { runSessionAnalyticsMaintenance } from '#worker/session-analytics/weekly.ts'
+import { runDataBackfillTick } from './data-backfills.ts'
 import { pruneExpiredGuestAccounts } from '#worker/guest/guest-account-purge.ts'
+import { checkAppDbStorageAndAlert } from '#worker/app-db-storage-alert.ts'
+import { checkD1ReplicaReadsAndAlert } from '#worker/d1-replica-read-alert.ts'
+import { checkVectorizeAccountsAndAlert } from '#worker/vectorize/vectorize-account-alert.ts'
+import { runPackageAppHostMigrationReminder } from '#worker/package-codemods/host-migration-reminder.ts'
 import { reconcileSecondAgentStandardGifts } from '#worker/entitlements/second-agent-gift-reconciliation.ts'
 import * as Sentry from '@sentry/cloudflare'
 import {
@@ -39,11 +45,13 @@ import { reconcileD1StorageBytes } from '#worker/entitlements/d1-storage-reconci
 import { jobsData } from '#worker/jobs/jobs-data.ts'
 import { reconcileArtifactsPushes } from '#worker/jobs/reconcile-artifacts-pushes.ts'
 import { cleanupRepoSessionBranches } from '#worker/repo/repo-session-cleanup.ts'
+import { expireTransferReleases } from '#worker/package-transfer/reconcile-releases.ts'
 import { backfillCommunityListingsBehindPublished } from '#worker/community/listing-behind-backfill.ts'
 import { backfillStorageBucketEstimates } from '#worker/storage-buckets/estimate-backfill.ts'
 import { refreshAdminInsightsRunLogSnapshot } from '#worker/admin/insights-runlog-snapshot.ts'
 import { refreshFleetPackageErrorRateSnapshot } from '#worker/usage/fleet-package-error-rate.ts'
 import { aggregateUsageRollups } from '#worker/usage/aggregate-rollups.ts'
+import { runRecapRollupsLane } from '#worker/usage/recap-lane.ts'
 import { aggregateConnectionUsageDaily } from '#worker/usage/connection-usage-rollup.ts'
 import { aggregateCreditAttributionDaily } from '#worker/usage/credit-attribution.ts'
 import { runDurableObjectDurationAttribution } from '#worker/usage/durable-object-duration-attribution.ts'
@@ -60,9 +68,6 @@ import {
 } from './scheduled-lane-lease.ts'
 
 export {
-	isScheduledLaneName,
-	parseScheduledLaneMessage,
-	scheduledLaneNames,
 	type ScheduledLaneMessage,
 	type ScheduledLaneName,
 } from '@kody-internal/shared/jobs/scheduled-lanes.ts'
@@ -71,6 +76,10 @@ import {
 	type ScheduledLaneMessage,
 	type ScheduledLaneName,
 } from '@kody-internal/shared/jobs/scheduled-lanes.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 /**
  * Execute one platform scheduled lane in the main worker. The cron trigger
@@ -98,6 +107,7 @@ export async function runScheduledLane(input: {
 				now: input.scheduledAt,
 			})
 		case 'repo_session_cleanup':
+			await expireTransferReleases(input.env, input.scheduledAt)
 			return cleanupRepoSessionBranches({
 				env: input.env,
 				now: input.scheduledAt,
@@ -122,6 +132,8 @@ export async function runScheduledLane(input: {
 			return backfillCommunityListingsBehindPublished({
 				env: input.env,
 			})
+		case 'data_backfills':
+			return runDataBackfillTick(input.env.APP_DB)
 		case 'd1_storage_reconciliation':
 			return reconcileD1StorageBytes({
 				db: input.env.APP_DB,
@@ -137,7 +149,13 @@ export async function runScheduledLane(input: {
 		case 'oauth_purge_expired': {
 			const id = input.env.OAUTH_PURGE_COORDINATOR.idFromName('global')
 			const stub = input.env.OAUTH_PURGE_COORDINATOR.get(id)
-			return stub.run({ scheduledAt: input.scheduledAt.getTime() })
+			return withDeadline(
+				{
+					label: 'stub.run',
+					timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+				},
+				() => stub.run({ scheduledAt: input.scheduledAt.getTime() }),
+			)
 		}
 		case 'org_audit_outbox':
 			return drainOrgAuditOutbox({
@@ -146,6 +164,11 @@ export async function runScheduledLane(input: {
 			})
 		case 'package_app_custom_hostnames_reconcile':
 			return reconcilePackageAppCustomHostnames({
+				env: input.env,
+				now: input.scheduledAt,
+			})
+		case 'package_app_host_migration_reminder':
+			return runPackageAppHostMigrationReminder({
 				env: input.env,
 				now: input.scheduledAt,
 			})
@@ -220,6 +243,18 @@ export async function runScheduledLane(input: {
 					reason: 'query_failed',
 				}
 			}
+			let sessionAnalytics:
+				| Awaited<ReturnType<typeof runSessionAnalyticsMaintenance>>
+				| { status: 'failed' }
+			try {
+				sessionAnalytics = await runSessionAnalyticsMaintenance({
+					env: input.env,
+					now: input.scheduledAt,
+				})
+			} catch (error) {
+				console.warn('session-analytics-maintenance-failed', error)
+				sessionAnalytics = { status: 'failed' }
+			}
 			let runLogSnapshot: { status: 'ok' | 'failed' }
 			try {
 				await refreshAdminInsightsRunLogSnapshot({
@@ -250,9 +285,15 @@ export async function runScheduledLane(input: {
 				fleetPackageErrorRate,
 				packageOwnerErrorSpike,
 				runLogSnapshot,
+				sessionAnalytics,
 				creditDebits,
 			}
 		}
+		case 'recap_rollups':
+			return runRecapRollupsLane({
+				env: input.env,
+				now: input.scheduledAt,
+			})
 		case 'durable_object_duration_attribution':
 			return runDurableObjectDurationAttribution({
 				env: input.env,
@@ -383,6 +424,21 @@ export async function runScheduledLane(input: {
 			})
 		case 'fleet_users_affected_alert':
 			return refreshFleetUsersAffectedAndMaybeAlert({
+				env: input.env,
+				now: input.scheduledAt,
+			})
+		case 'd1_replica_read_alert':
+			return checkD1ReplicaReadsAndAlert({
+				env: input.env,
+				now: input.scheduledAt,
+			})
+		case 'app_db_storage_alert':
+			return checkAppDbStorageAndAlert({
+				env: input.env,
+				now: input.scheduledAt,
+			})
+		case 'vectorize_account_alert':
+			return checkVectorizeAccountsAndAlert({
 				env: input.env,
 				now: input.scheduledAt,
 			})

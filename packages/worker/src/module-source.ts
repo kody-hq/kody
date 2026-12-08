@@ -1,4 +1,31 @@
-import { parse, type ParserPlugin } from '@babel/parser'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import { isolateMemo } from '#worker/isolate-memo.ts'
+/**
+ * `@babel/parser` loads from the deferred
+ * `node_modules/.kody-generated/module-source-parser.mjs` additional module so
+ * it stays off the platform and runtime startup entries. The specifier must
+ * stay relative to `packages/worker/src` (see `codemode-normalize-load.ts`).
+ * Type the payload with `import(...)` type queries only; esbuild walks a
+ * top-level `import type` edge.
+ */
+type BabelParse = typeof import('@babel/parser').parse
+type ParserPlugin = import('@babel/parser').ParserPlugin
+
+/**
+ * The one async boundary for parsing: loads `@babel/parser` once and returns
+ * sync parse functions. Code that parses many files in a sync walk awaits
+ * this once and passes the parser down.
+ */
+export const loadModuleSourceParser: () => Promise<ModuleSourceParser> =
+	isolateMemo(() =>
+		import('./node_modules/.kody-generated/module-source-parser.mjs').then(
+			(module) =>
+				createModuleSourceParser(
+					module.parse,
+					module.parseCompactJavaScriptModule,
+				),
+		),
+	)
 
 export type ModuleAstNode = {
 	type: string
@@ -39,15 +66,28 @@ export function moduleSourceParserPlugins(filePath?: string | null) {
 	}
 }
 
-export function parseModuleSource(
+export async function parseModuleSource(
 	source: string,
 	options?: { filePath?: string | null },
 ) {
-	return parse(source, {
-		sourceType: 'module',
-		plugins: moduleSourceParserPlugins(options?.filePath),
-		createImportExpressions: true,
-	})
+	return (await loadModuleSourceParser()).parseModuleSource(source, options)
+}
+
+export function isPlainJavaScriptModule(filePath?: string | null) {
+	return moduleSourceParserPlugins(filePath) === plainJavaScriptPlugins
+}
+
+export const plainJavaScriptTypeSyntaxAdvice =
+	'For TypeScript syntax, rename the file to .ts or .tsx, or remove the TypeScript syntax.'
+
+export async function parseModuleSourceForImports(
+	source: string,
+	options?: { filePath?: string | null },
+) {
+	const parser = await loadModuleSourceParser()
+	return isPlainJavaScriptModule(options?.filePath)
+		? parser.parseCompactJavaScriptModule(source)
+		: parser.parseModuleSource(source, options)
 }
 
 export type ModuleSourceParseError = {
@@ -74,32 +114,65 @@ export function describeModuleSourceParseError(
 	}
 }
 
-const fallbackParserPlugins: Array<ParserPlugin[]> = [
+const fallbackParserPlugins: Array<Array<ParserPlugin>> = [
 	['typescript', 'decorators-legacy'],
 	['typescript', 'jsx', 'decorators-legacy'],
 ]
 
 /**
- * Like `parseModuleSource`, but retries without JSX so `.ts` code that uses
- * `<T>value` type assertions (a JSX parse error) still yields an AST, and with
- * decorators so decorated classes are scanned instead of skipped.
+ * Scan plain JavaScript with the compact parser. For other extensions, retry
+ * with Babel grammars that support JSX, angle-bracket type assertions, or
+ * decorators.
  */
-export function parseModuleSourceAllowingTypeAssertions(source: string) {
-	try {
-		return parseModuleSource(source)
-	} catch (error) {
-		for (const plugins of fallbackParserPlugins) {
-			try {
-				return parse(source, {
-					sourceType: 'module',
-					plugins,
-					createImportExpressions: true,
-				})
-			} catch {
-				// Try the next plugin set; rethrow the original error if none parse.
+export async function parseModuleSourceAllowingTypeAssertions(
+	source: string,
+	filePath?: string,
+) {
+	const parser = await loadModuleSourceParser()
+	// Typed source keeps Babel's grammar; replacing it requires a TS grammar parity matrix.
+	return isPlainJavaScriptModule(filePath)
+		? parser.parseCompactJavaScriptModule(source)
+		: parser.parseModuleSourceAllowingTypeAssertions(source)
+}
+
+export type ModuleSourceParser = ReturnType<typeof createModuleSourceParser>
+
+function createModuleSourceParser(
+	parse: BabelParse,
+	parseCompactJavaScriptModule: typeof import('./compact-javascript-module.ts').parseCompactJavaScriptModule,
+) {
+	function parseModuleSource(
+		source: string,
+		options?: { filePath?: string | null },
+	) {
+		return parse(source, {
+			sourceType: 'module',
+			plugins: moduleSourceParserPlugins(options?.filePath),
+			createImportExpressions: true,
+		})
+	}
+	function parseModuleSourceAllowingTypeAssertions(source: string) {
+		try {
+			return parseModuleSource(source)
+		} catch (error) {
+			for (const plugins of fallbackParserPlugins) {
+				try {
+					return parse(source, {
+						sourceType: 'module',
+						plugins,
+						createImportExpressions: true,
+					})
+				} catch {
+					// Try the next plugin set; rethrow the original error if none parse.
+				}
 			}
+			throw error
 		}
-		throw error
+	}
+	return {
+		parseModuleSource,
+		parseModuleSourceAllowingTypeAssertions,
+		parseCompactJavaScriptModule,
 	}
 }
 
@@ -118,11 +191,11 @@ function getNodeName(node: unknown) {
 	return null
 }
 
-export function hasTopLevelDefaultExport(source: string) {
+export async function hasTopLevelDefaultExport(source: string) {
 	if (!source) return false
 	try {
 		const body = getProgramBody(
-			parseModuleSource(source) as unknown as ModuleAstNode,
+			(await parseModuleSource(source)) as unknown as ModuleAstNode,
 		)
 		return body.some((statement) => {
 			if (statement.type === 'ExportDefaultDeclaration') return true
@@ -134,7 +207,8 @@ export function hasTopLevelDefaultExport(source: string) {
 					getNodeName((specifier as ModuleAstNode).exported) === 'default',
 			)
 		})
-	} catch {
+	} catch (error) {
+		reportHandledError('has-top-level-default-export-parse', error)
 		return false
 	}
 }

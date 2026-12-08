@@ -10,6 +10,7 @@
  *
  * Does not change fill, access, publish, or save behavior.
  */
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	scanPackageCredentials,
@@ -29,7 +30,7 @@ import { resolveSecretPageOrgSlug } from '#mcp/secrets/package-access.ts'
 import { findSecret } from '#mcp/secrets/service.ts'
 import { normalizeRepoWorkspacePath } from '#worker/repo/manifest.ts'
 
-export type AllowedPackagesListEntry =
+type AllowedPackagesListEntry =
 	| { kind: 'package'; id: string; displayName: string }
 	| { kind: 'not-a-package-id'; value: string }
 
@@ -47,14 +48,14 @@ const packageCredentialKinds: ReadonlySet<string> = new Set(
 /**
  * Pure message for one mismatched credential. Never includes credential values.
  */
-export function formatCredentialAllowedPackagesPublishWarning(
+function formatCredentialAllowedPackagesPublishWarning(
 	input: CredentialAllowedPackagesPublishWarning,
 ): string {
 	const allowedList = formatAllowedPackagesList(input.allowedEntries)
 	return `Credential "${input.credentialName}" is allowed only for ${allowedList}, not ${input.packageDisplayName}, so Kody denies ${input.packageDisplayName} when it uses this credential, whether it runs on its own, through another package, or in a one-off execute run. To allow it, approve: ${input.approvalUrl}. Or move this credential use into a package that is already allowed.`
 }
 
-export function formatAllowedPackagesList(
+function formatAllowedPackagesList(
 	entries: ReadonlyArray<AllowedPackagesListEntry>,
 ): string {
 	if (entries.length === 0) return '(empty list)'
@@ -74,7 +75,7 @@ export function formatAllowedPackagesList(
 		.join(', ')
 }
 
-export function formatCredentialAllowedPackagesPublishWarnings(
+function formatCredentialAllowedPackagesPublishWarnings(
 	warnings: ReadonlyArray<CredentialAllowedPackagesPublishWarning>,
 ): string | null {
 	if (warnings.length === 0) return null
@@ -106,7 +107,7 @@ export function collectLiteralUserSecretNames(
 	return [...names].sort((left, right) => left.localeCompare(right))
 }
 
-export function resolveAllowedPackagesListEntries(input: {
+function resolveAllowedPackagesListEntries(input: {
 	allowedPackages: ReadonlyArray<string>
 	packagesById: ReadonlyMap<
 		string,
@@ -146,15 +147,19 @@ export async function buildCredentialAllowedPackagesPublishWarningNotice(input: 
 	try {
 		const warnings = await buildCredentialAllowedPackagesPublishWarnings(input)
 		return formatCredentialAllowedPackagesPublishWarnings(warnings)
-	} catch {
+	} catch (error) {
+		reportHandledError(
+			'build-credential-allowed-packages-publish-warning-notice',
+			error,
+		)
 		// Non-blocking: any warning failure leaves the save/publish result unchanged.
 		return null
 	}
 }
 
 /**
- * Resolve the saved package then build the notice. Swallows lookup/scan
- * failures so stub APP_DB in unit tests and transient D1 errors never fail
+ * Resolve the saved package then build the notice. Lookup and scan
+ * failures are reported and tolerated, so a transient D1 error never fails
  * publish or save.
  */
 export async function loadCredentialAllowedPackagesPublishWarningNotice(input: {
@@ -185,7 +190,11 @@ export async function loadCredentialAllowedPackagesPublishWarningNotice(input: {
 			sourceRoot: input.sourceRoot,
 			slots: input.slots,
 		})
-	} catch {
+	} catch (error) {
+		reportHandledError(
+			'load-credential-allowed-packages-publish-warning-notice',
+			error,
+		)
 		return null
 	}
 }
@@ -230,13 +239,17 @@ export async function buildCredentialAllowedPackagesPublishWarnings(input: {
 		const scopedFiles = filesForPackageSourceRoot(input.files, input.sourceRoot)
 		let scan: PackageCredentialScan
 		try {
-			scan = scanPackageCredentials({
+			scan = await scanPackageCredentials({
 				files: scopedFiles,
 				slots:
 					input.slots ??
 					readDeclaredCredentialSlots(scopedFiles['package.json']),
 			})
-		} catch {
+		} catch (error) {
+			reportHandledError(
+				'build-credential-allowed-packages-publish-warnings-scan',
+				error,
+			)
 			return []
 		}
 		const secretNames = collectLiteralUserSecretNames(scan)
@@ -305,7 +318,11 @@ export async function buildCredentialAllowedPackagesPublishWarnings(input: {
 				storageContext,
 			}),
 		}))
-	} catch {
+	} catch (error) {
+		reportHandledError(
+			'build-credential-allowed-packages-publish-warnings',
+			error,
+		)
 		return []
 	}
 }

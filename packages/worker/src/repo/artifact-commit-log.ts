@@ -1,7 +1,7 @@
 import {
 	buildArtifactsGitAuth,
 	buildAuthenticatedArtifactsRemote,
-	isLoopbackArtifactsRemote,
+	isSnapshotOnlyArtifactsRemote,
 	resolveExistingArtifactSourceRepo,
 } from './artifacts.ts'
 import {
@@ -10,8 +10,12 @@ import {
 } from './artifacts-git-retry.ts'
 import { createEphemeralGitWorkspace } from './ephemeral-git-workspace.ts'
 import { loadIsomorphicGit } from './isomorphic-git-lazy.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
-export type ArtifactCommitSummary = {
+type ArtifactCommitSummary = {
 	commit: string
 	subject: string
 	authoredAt: string | null
@@ -38,10 +42,17 @@ export async function listArtifactCommitsAfter(input: {
 }): Promise<ArtifactCommitsAfter | null> {
 	const repo = await resolveExistingArtifactSourceRepo(input.env, input.repoId)
 	if (!repo) return null
-	const info = await repo.info()
-	if (!info?.remote || isLoopbackArtifactsRemote(info.remote)) return null
+	const info = await withDeadline(
+		{ label: 'artifacts.info', timeoutMs: outboundTimeoutMs.artifacts },
+		() => repo.info(),
+	)
+	if (!info?.remote || isSnapshotOnlyArtifactsRemote(input.env, info.remote))
+		return null
 
-	const token = await repo.createToken('read', 300)
+	const token = await withDeadline(
+		{ label: 'artifacts.create_token', timeoutMs: outboundTimeoutMs.artifacts },
+		() => repo.createToken('read', 300),
+	)
 	const remote = buildAuthenticatedArtifactsRemote({
 		remote: info.remote,
 		token: token.plaintext,
@@ -59,19 +70,23 @@ export async function listArtifactCommitsAfter(input: {
 				remote: 'origin',
 				url: remote,
 			})
-			await git.fetch({
-				fs: workspace.fs,
-				http,
-				dir: workspace.dir,
-				remote: 'origin',
-				ref: input.head,
-				depth,
-				singleBranch: true,
-				tags: false,
-				onAuth() {
-					return auth
-				},
-			})
+			await withDeadline(
+				{ label: 'git.fetch', timeoutMs: outboundTimeoutMs.git },
+				() =>
+					git.fetch({
+						fs: workspace.fs,
+						http,
+						dir: workspace.dir,
+						remote: 'origin',
+						ref: input.head,
+						depth,
+						singleBranch: true,
+						tags: false,
+						onAuth() {
+							return auth
+						},
+					}),
+			)
 			const log = await git.log({
 				fs: workspace.fs,
 				dir: workspace.dir,

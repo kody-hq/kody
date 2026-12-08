@@ -106,6 +106,9 @@ test('account export documents and excludes operator-owned system email rows', a
 		'email_attachments',
 		'email_delivery_events',
 		'entitlement_daily_counters',
+		'incident_email_audiences',
+		'incident_email_audience_recipients',
+		'incident_email_deliveries',
 	]) {
 		expect(accountExport.d1).not.toHaveProperty(table)
 	}
@@ -120,6 +123,16 @@ test('account export documents and excludes operator-owned system email rows', a
 				name: 'system_email_messages',
 				reason: expect.stringContaining('operator-owned system email'),
 			}),
+			...[
+				'incident_email_audiences',
+				'incident_email_audience_recipients',
+				'incident_email_deliveries',
+			].map((name) =>
+				expect.objectContaining({
+					name,
+					reason: expect.stringContaining('Operator-only incident'),
+				}),
+			),
 		]),
 	)
 })
@@ -174,6 +187,30 @@ test('account export includes submitted feedback but excludes reviewer-only rela
 	expect(
 		accountExport.manifest.sections['d1.platform_feedback']?.redactedColumns,
 	).toEqual(reviewerColumns)
+})
+
+test('account export includes notification preferences and browser subscriptions', async () => {
+	const { sqlite, db } = createMigratedDbWithUser()
+	const initial = await exportFor({ APP_DB: db } as Env)
+	expect(d1Table(initial, 'notification_preferences').rows).toEqual([])
+	sqlite.exec(
+		`INSERT INTO notification_preferences (user_id, kind, channel, enabled, source, updated_at) VALUES ('user-aaa', 'newsletter', 'email', 1, 'email_link', '2026-11-14T00:00:00.000Z')`,
+	)
+	sqlite.exec(
+		`INSERT INTO browser_push_subscriptions (id, user_id, endpoint, p256dh, auth, label, enabled, created_at, updated_at) VALUES ('sub-1', 'user-aaa', 'https://fcm.googleapis.com/fcm/send/abc', 'key', 'auth', 'Chrome on macOS', 1, '2026-11-14T00:00:00.000Z', '2026-11-14T00:00:00.000Z')`,
+	)
+	const updated = await exportFor({ APP_DB: db } as Env)
+	expect(d1Table(updated, 'notification_preferences').rows).toEqual([
+		expect.objectContaining({
+			kind: 'newsletter',
+			channel: 'email',
+			enabled: 1,
+			source: 'email_link',
+		}),
+	])
+	expect(d1Table(updated, 'browser_push_subscriptions').rows).toEqual([
+		expect.objectContaining({ id: 'sub-1', label: 'Chrome on macOS' }),
+	])
 })
 
 test('account export includes profile fields and social graph edges for either side', async () => {
@@ -752,4 +789,35 @@ test('distinct personal org resolves export identity and splits oauth vs invento
 	expect(oauthSection.items).toEqual([
 		{ id: 'grant-person-1', clientId: 'client' },
 	])
+})
+
+test('account export includes own recap monthly rollups only', async () => {
+	const { sqlite, db } = createMigratedDbWithUser()
+	const insert = sqlite.prepare(
+		`INSERT INTO recap_monthly_rollups (user_id, subject_kind, month, source, executes)
+		VALUES (?, ?, ?, 'events', ?)`,
+	)
+	insert.run('user-aaa', 'user', '2026-12', 4)
+	insert.run('user-aaa', 'org', '2026-12', 9)
+	insert.run('user-bbb', 'user', '2026-12', 1)
+	const env = { APP_DB: db } as Env
+
+	const rows = d1Table(await exportFor(env), 'recap_monthly_rollups').rows
+	expect(rows).toHaveLength(2)
+	expect(rows).toEqual(
+		expect.arrayContaining([
+			expect.objectContaining({ subject_kind: 'user', executes: 4 }),
+			expect.objectContaining({ subject_kind: 'org', executes: 9 }),
+		]),
+	)
+
+	const page = await readAccountExportSection({
+		env,
+		dbUserId: 1,
+		mcpUserId: ownerIdFromStored('user-aaa'),
+		section: 'd1_table',
+		table: 'recap_monthly_rollups',
+	})
+	expect(page.warnings ?? []).toEqual([])
+	expect(page.items).toHaveLength(2)
 })

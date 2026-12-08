@@ -1,10 +1,27 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import type { WorkflowEvent, WorkflowStep } from 'cloudflare:workers'
+import { NonRetryableError } from 'cloudflare:workflows'
 import { expect, test, vi } from 'vitest'
+import { AuthorizationError } from '#worker/authorization/authorize.ts'
+import {
+	AuthorizationUnavailableError,
+	isAuthorizationUnavailableError,
+} from '#worker/authorization/authorization-unavailable.ts'
+import { isMcpCallerError } from '#mcp/caller-error.ts'
+import { filterSentryEvent } from '#worker/sentry-options.ts'
 import { sessionRequestLineage } from '#worker/test-support/request-context.ts'
 import type * as PackageInvocationsService from '#worker/package-invocations/service.ts'
 import type * as RunKodyRegistry from '#mcp/run-kody-registry.ts'
 import type * as RunRecordsServiceModule from '#worker/run-records/service.ts'
+import type * as ReconciledPushPublishModule from '#worker/jobs/reconciled-push-publish.ts'
+import {
+	reconcileSourceId,
+	reconciledPushPublishWorkflowCode,
+	reconciledPushPublishWorkflowName,
+} from '#worker/jobs/reconciled-push-publish.constants.ts'
+import { publishedCommitMovedDuringPublishMessage } from '#worker/repo/publish-concurrency-caller-error.ts'
+import { packageRunResultKey } from '#worker/repo/package-run-staging-keys.ts'
+import { updateEntitySource } from '#worker/repo/entity-sources.ts'
 import { isEntitlementLimitError } from '#worker/entitlements/errors.ts'
 import { planLimits } from '#universal/plans.ts'
 import { activeWorkflowStatusValues } from '#worker/package-runtime/workflow-statuses.ts'
@@ -16,6 +33,7 @@ import {
 	DynamicCallableWorkflowBase,
 	cancelWorkflowRunForUser,
 	createDynamicCallableWorkflow,
+	getPackageRunForUser,
 	dynamicCallableWorkflowsBindingName,
 	listWorkflowRunPageForUser,
 	listWorkflowRunsForUser,
@@ -53,6 +71,7 @@ vi.mock('#worker/identity/background-mcp-user.ts', () => ({
 }))
 
 vi.mock('#worker/run-records/service.ts', () => ({
+	findCompetingPackagePublishes: overlapMocks.findCompeting,
 	beginRunRecord: (
 		...args: Parameters<typeof RunRecordsServiceModule.beginRunRecord>
 	) => runRecordMocks.beginRunRecord(...args),
@@ -64,6 +83,11 @@ vi.mock('#worker/run-records/service.ts', () => ({
 			typeof RunRecordsServiceModule.closeStoppedWorkflowAttemptRuns
 		>
 	) => runRecordMocks.closeStoppedWorkflowAttemptRuns(...args),
+	ensureRunRecordStarted: () => runRecordMocks.ensureRunRecordStarted(),
+	readWorkflowStepExternalWrites: (input: {
+		workflowId: string
+		runId: string | null
+	}) => runRecordMocks.readWorkflowStepExternalWrites(input),
 	upsertWorkflowProjection: (...args: Array<unknown>) =>
 		runRecordMocks.upsertWorkflowProjection(
 			...(args as [
@@ -74,10 +98,12 @@ vi.mock('#worker/run-records/service.ts', () => ({
 				},
 			]),
 		),
-	releaseWorkflowProjectionIdempotencyKey: (...args: Array<unknown>) =>
-		runRecordMocks.releaseWorkflowProjectionIdempotencyKey(
-			...(args as [{ env: Env; userId: string; id: string }]),
-		),
+	setWorkflowProjectionProgress: async (input: {
+		id: string
+		progress: unknown
+	}) => {
+		reportedRunProgress.push({ id: input.id, progress: input.progress })
+	},
 	getWorkflowProjection: (...args: Array<unknown>) =>
 		runRecordMocks.getWorkflowProjection(
 			...(args as [{ env: Env; userId: string; id: string }]),
@@ -130,6 +156,18 @@ vi.mock('#worker/run-records/service.ts', () => ({
 		),
 }))
 
+const overlapMocks = vi.hoisted(() => ({
+	findCompeting:
+		vi.fn<typeof RunRecordsServiceModule.findCompetingPackagePublishes>(),
+	publishReconciled:
+		vi.fn<typeof ReconciledPushPublishModule.publishReconciledPush>(),
+}))
+
+vi.mock('#worker/jobs/reconciled-push-publish.ts', async (original) => ({
+	...(await original<typeof ReconciledPushPublishModule>()),
+	publishReconciledPush: overlapMocks.publishReconciled,
+}))
+
 const inlineCode =
 	'export default async function main() { return { ok: true } }'
 const packageBody = {
@@ -146,8 +184,23 @@ function createWorkflowEnv(
 		DYNAMIC_CALLABLE_WORKFLOWS: binding.workflow,
 		APP_BASE_URL: 'https://app.example.com',
 		RUN_LOG: {} as DurableObjectNamespace,
-	} as Env
+		REPO_SESSION_BLOBS: {
+			async get(key: string) {
+				const stored = storedRunResults.get(key)
+				return stored === undefined ? null : { json: () => JSON.parse(stored) }
+			},
+			async put(key: string, value: string) {
+				storedRunResults.set(key, value)
+			},
+		},
+	} as unknown as Env
 }
+
+/** Progress runs reported on their workflow projection, in order. */
+const reportedRunProgress: Array<{ id: string; progress: unknown }> = []
+
+/** What runs wrote to R2 staging, by object key. */
+const storedRunResults = new Map<string, string>()
 
 function createInline(
 	env: Env,
@@ -265,11 +318,16 @@ test('createDynamicCallableWorkflow dedupes queued runs by user and idempotency 
 	runRecordMocks.resetProjections()
 	const binding = createStatefulWorkflowBinding()
 	const env = createWorkflowEnv(binding)
-	const packageRun = (runAt: string, idempotencyKey = 'idempotency-repro') =>
+	const packageRun = (
+		runAt: string,
+		idempotencyKey = 'idempotency-repro',
+		rerunOf?: string,
+	) =>
 		createDynamicCallableWorkflow({
 			env,
 			userId: ownerIdFromStored('user-1'),
 			lineage: sessionRequestLineage('user-1'),
+			rerunOf,
 			body: {
 				...packageBody,
 				runAt,
@@ -298,8 +356,9 @@ test('createDynamicCallableWorkflow dedupes queued runs by user and idempotency 
 		}),
 	])
 
-	// Terminal (errored) projections still satisfy same-key replay until the
-	// key is released (durable escalation releases after a dead terminal).
+	// A terminal (errored) run still satisfies same-key replay until a caller
+	// names it in rerunOf; each rerun then gets a fresh engine id and becomes
+	// the run the key resolves to.
 	runRecordMocks.resetProjections()
 	const erroredFirst = await packageRun(
 		'2026-05-08T19:30:00.000Z',
@@ -316,41 +375,39 @@ test('createDynamicCallableWorkflow dedupes queued runs by user and idempotency 
 	expect(erroredReplay.status).toBe('errored')
 	expect(binding.create).toHaveBeenCalledTimes(2)
 
-	await runRecordMocks.releaseWorkflowProjectionIdempotencyKey({
-		env,
-		userId: ownerIdFromStored('user-1'),
-		id: erroredFirst.id,
-	})
-	const afterRelease = await packageRun(
-		'2026-05-08T19:32:00.000Z',
-		'terminal-key',
-	)
-	expect(afterRelease.id).not.toBe(erroredFirst.id)
-	expect(afterRelease.status).toBe('queued')
-	expect(binding.create).toHaveBeenCalledTimes(3)
-	expect(findRun(erroredFirst.id)?.idempotencyKey).toBe(
-		`released:${erroredFirst.id}`,
-	)
-	expect(findRun(afterRelease.id)?.idempotencyKey).toBe('terminal-key')
-
-	// A second terminal failure must walk the successor chain (not reuse B).
-	const secondStored = findRun(afterRelease.id)
-	if (!secondStored) throw new Error('Expected second workflow projection.')
-	secondStored.status = 'errored'
-	await runRecordMocks.releaseWorkflowProjectionIdempotencyKey({
-		env,
-		userId: ownerIdFromStored('user-1'),
-		id: afterRelease.id,
-	})
-	const afterSecondRelease = await packageRun(
-		'2026-05-08T19:33:00.000Z',
-		'terminal-key',
-	)
-	expect(afterSecondRelease.id).not.toBe(erroredFirst.id)
-	expect(afterSecondRelease.id).not.toBe(afterRelease.id)
-	expect(afterSecondRelease.status).toBe('queued')
-	expect(binding.create).toHaveBeenCalledTimes(4)
-	expect(findRun(afterSecondRelease.id)?.idempotencyKey).toBe('terminal-key')
+	// Every rerun of a dead run gets a fresh engine id, however long the chain.
+	const seen = new Set([erroredFirst.id])
+	let replaced = erroredFirst
+	vi.useFakeTimers()
+	try {
+		for (let attempt = 1; attempt <= 20; attempt += 1) {
+			vi.setSystemTime(new Date(Date.UTC(2030, 0, 1, 0, attempt)))
+			const rerun = await packageRun(
+				`2026-05-08T20:${String(attempt).padStart(2, '0')}:00.000Z`,
+				'terminal-key',
+				replaced.id,
+			)
+			expect(seen.has(rerun.id)).toBe(false)
+			expect(rerun.status).toBe('queued')
+			expect(findRun(rerun.id)?.idempotencyKey).toBe('terminal-key')
+			expect(findRun(replaced.id)?.idempotencyKey).toBe('terminal-key')
+			await expect(
+				packageRun('2026-05-08T21:00:00.000Z', 'terminal-key'),
+			).resolves.toMatchObject({ id: rerun.id, status: 'queued' })
+			// A racing rerun of the same dead run converges on the same successor.
+			await expect(
+				packageRun('2026-05-08T21:00:00.000Z', 'terminal-key', replaced.id),
+			).resolves.toMatchObject({ id: rerun.id })
+			seen.add(rerun.id)
+			const stored = findRun(rerun.id)
+			if (!stored) throw new Error('Expected rerun workflow projection.')
+			stored.status = 'errored'
+			replaced = rerun
+		}
+	} finally {
+		vi.useRealTimers()
+	}
+	expect(binding.create).toHaveBeenCalledTimes(22)
 
 	// The key is scoped per user.
 	runRecordMocks.resetProjections()
@@ -592,6 +649,126 @@ test('listWorkflowRunsForUser refreshes before applying status filter', async ()
 		filter: { status: 'running' },
 	})
 	expect(stillRunning).toEqual([])
+})
+
+test('a run the engine ended before it wrote its own end keeps the engine reason and a retry hint', async () => {
+	runRecordMocks.resetProjections()
+	const userId = ownerIdFromStored('user-1')
+	const seedRunning = (env: Env, id: string, workflowName: string) =>
+		runRecordMocks.upsertWorkflowProjection({
+			env,
+			userId,
+			projection: {
+				id,
+				bindingName: dynamicCallableWorkflowsBindingName,
+				sourceType: 'inline',
+				workflowName,
+				idempotencyKey: `${id}-key`,
+				runAt: '2026-12-04T19:38:15.000Z',
+				status: 'running',
+				createdAt: '2026-12-04T19:38:15.000Z',
+				updatedAt: '2026-12-04T19:38:15.000Z',
+			},
+		})
+
+	// Dec 4: the payload check threw before the run's own error handling, so
+	// only the engine knew why.
+	const lineageEnv = createWorkflowEnv(
+		createWorkflowBinding({
+			existing: {
+				id: 'dynwf-no-lineage',
+				status: 'errored',
+				error: 'Dynamic callable workflow payload has no request lineage.',
+			},
+		}),
+	)
+	await seedRunning(
+		lineageEnv,
+		'dynwf-no-lineage',
+		'packagePublishExternalPush',
+	)
+	const lineageRun = await getPackageRunForUser({
+		env: lineageEnv,
+		userId,
+		id: 'dynwf-no-lineage',
+	})
+	expect(lineageRun).toMatchObject({
+		status: 'errored',
+		lastError:
+			"Kody's workflow engine stopped the run: Dynamic callable workflow payload has no request lineage.",
+		retryHint: expect.stringContaining('Safe to retry'),
+	})
+	await expect(
+		runRecordMocks.getWorkflowProjection({
+			env: lineageEnv,
+			userId,
+			id: 'dynwf-no-lineage',
+		}),
+	).resolves.toMatchObject({
+		status: 'errored',
+		lastError: lineageRun?.lastError,
+		retryHint: lineageRun?.retryHint,
+	})
+
+	// An out-of-memory or evicted Worker leaves no engine error at all.
+	const evictedEnv = createWorkflowEnv(
+		createWorkflowBinding({
+			existing: { id: 'dynwf-evicted', status: 'errored' },
+		}),
+	)
+	await seedRunning(evictedEnv, 'dynwf-evicted', 'packageCheck')
+	const evictedRuns = await listWorkflowRunsForUser({
+		env: evictedEnv,
+		userId,
+	})
+	expect(evictedRuns.find((row) => row.id === 'dynwf-evicted')).toMatchObject({
+		status: 'errored',
+		lastError: expect.stringContaining('ran out of memory or was evicted'),
+		retryHint: expect.stringContaining('run the check again'),
+	})
+})
+
+test('getPackageRunForUser follows check and publish runs only, refreshed from the engine', async () => {
+	runRecordMocks.resetProjections()
+	const binding = createWorkflowBinding({
+		existing: { id: 'dynwf-stopped', status: 'errored' },
+	})
+	const env = createWorkflowEnv(binding)
+	const userId = ownerIdFromStored('user-1')
+	const seed = (id: string, workflowName: string, status: string) =>
+		runRecordMocks.upsertWorkflowProjection({
+			env,
+			userId,
+			projection: {
+				id,
+				bindingName: dynamicCallableWorkflowsBindingName,
+				sourceType: 'inline',
+				workflowName,
+				idempotencyKey: `${id}-key`,
+				runAt: '2026-05-08T19:30:00.000Z',
+				status,
+				createdAt: '2026-05-08T19:30:00.000Z',
+				updatedAt: '2026-05-08T19:30:00.000Z',
+			},
+		})
+	// The engine stopped this run; its projection still says running.
+	await seed('dynwf-stopped', 'packageCheck', 'running')
+	// A duplicate dispatch can hand back a run that is still being created.
+	await seed('dynwf-creating', 'packagePublishExternalPush', 'creating')
+	await seed('dynwf-other', 'nightly-sync', 'errored')
+
+	await expect(
+		getPackageRunForUser({ env, userId, id: 'dynwf-stopped' }),
+	).resolves.toMatchObject({ status: 'errored' })
+	await expect(
+		getPackageRunForUser({ env, userId, id: 'dynwf-creating' }),
+	).resolves.toMatchObject({ status: 'queued' })
+	await expect(
+		getPackageRunForUser({ env, userId, id: 'dynwf-other' }),
+	).resolves.toBeNull()
+	await expect(
+		getPackageRunForUser({ env, userId, id: 'dynwf-missing' }),
+	).resolves.toBeNull()
 })
 
 test('listWorkflowRunsForUser status filter keeps older exact matches beyond the active window', async () => {
@@ -1033,30 +1210,6 @@ test('package-launched inline runs record package and commit provenance at enque
 	})
 })
 
-test('package and commit provenance survive an idempotency key release', async () => {
-	runRecordMocks.resetProjections()
-	const env = createWorkflowEnv()
-	const created = await createPublishRun(env, 'user-1:publish-released')
-	await runRecordMocks.releaseWorkflowProjectionIdempotencyKey({
-		env,
-		userId: 'user-1',
-		id: created.id,
-	})
-
-	const [row] = await listWorkflowRunsForUser({
-		env,
-		userId: ownerIdFromStored('user-1'),
-		filter: { packageId: syntheticPublishContext.packageId },
-	})
-	expect(row).toMatchObject({
-		id: created.id,
-		idempotencyKey: `released:${created.id}`,
-		packageId: syntheticPublishContext.packageId,
-		sourceId: syntheticPublishContext.sourceId,
-		enqueuedCommit: syntheticPublishCommit,
-	})
-})
-
 test('the queued inline payload carries the enqueued commit through validation', async () => {
 	runRecordMocks.resetProjections()
 	const binding = createStatefulWorkflowBinding()
@@ -1118,6 +1271,315 @@ test('listWorkflowRunPageForUser pages past one page with next_cursor', async ()
 	}
 })
 
+test('reconcile refreshes a stopped manual publish before reserving the same commit', async () => {
+	runRecordMocks.resetProjections()
+	const binding = createWorkflowBinding({
+		existing: { id: 'dynwf-manual-stopped', status: 'terminated' },
+	})
+	const env = createWorkflowEnv(binding)
+	const userId = ownerIdFromStored('user-1')
+	const manualId = 'dynwf-manual-stopped'
+	const runAt = '2026-05-08T19:30:00.000Z'
+	await runRecordMocks.upsertWorkflowProjection({
+		env,
+		userId,
+		projection: {
+			...syntheticPublishContext,
+			id: manualId,
+			bindingName: dynamicCallableWorkflowsBindingName,
+			sourceType: 'inline',
+			workflowName: 'packagePublishExternalPush',
+			enqueuedCommit: syntheticPublishCommit,
+			status: 'running',
+			idempotencyKey: 'manual-key',
+			runAt,
+		},
+	})
+	const projection = findRun(manualId)
+	if (!projection) throw new Error('Expected manual publish projection.')
+	const skipped = {
+		reserved: false,
+		inserted: false,
+		countBeforeReservation: 1,
+		projection,
+		skippedActivePublish: true,
+	}
+	runRecordMocks.reserveWorkflowProjectionSlot.mockResolvedValueOnce(skipped)
+	binding.get.mockRejectedValueOnce(
+		new Error('workflow instance does not exist'),
+	)
+	const created = await createDynamicCallableWorkflow({
+		env,
+		userId,
+		packageContext: syntheticPublishContext,
+		enqueuedCommit: syntheticPublishCommit,
+		lineage: {
+			actor: null,
+			attribution: {
+				kind: 'automation',
+				source: 'event',
+				sourceId: reconcileSourceId,
+			},
+			credential: {
+				kind: 'platform-event',
+				id: reconcileSourceId,
+				orgId: userId,
+				scopes: null,
+			},
+			membership: null,
+		},
+		body: {
+			workflowName: reconciledPushPublishWorkflowName,
+			code: reconciledPushPublishWorkflowCode,
+			idempotencyKey: 'reconcile-stale-publish',
+		},
+	})
+	expect(findRun(manualId)?.status).toBe('terminated')
+	expect(binding.create).toHaveBeenCalledTimes(1)
+	expect(created.id).not.toBe(manualId)
+	expect(created.skippedActivePublish).toBeUndefined()
+})
+
+test.each([
+	'manual',
+	'reconcile',
+	'lookup failed',
+	'different commit',
+] as const)(
+	'publish overlap classifies the %s case using the available winner evidence',
+	async (loser) => {
+		runRecordMocks.resetProjections()
+		overlapMocks.findCompeting.mockClear()
+		const binding = createStatefulWorkflowBinding()
+		const reconcileLoses = loser === 'reconcile'
+		const publishedCommit =
+			loser === 'manual'
+				? syntheticPublishCommit
+				: loser === 'different commit'
+					? 'commit-newer'
+					: 'commit-old'
+		const userEmail = 'overlap-owner@example.com'
+		const userId = ownerIdFromStored(testStableUserIdFromEmail(userEmail))
+		const env = createWorkflowEnv(
+			binding,
+			createWorkflowRunsDatabase({
+				users: [{ email: userEmail, plan: 'pro', stable_user_id: userId }],
+				savedPackage: {
+					id: syntheticPublishContext.packageId,
+					user_id: userId,
+					kody_id: syntheticPublishContext.kodyId,
+					source_id: syntheticPublishContext.sourceId,
+				},
+				publishedCommit: 'commit-old',
+			}),
+		)
+		const publishScope = {
+			env,
+			userId,
+			userEmail,
+			packageContext: syntheticPublishContext,
+			enqueuedCommit: syntheticPublishCommit,
+		}
+		const manual = await createDynamicCallableWorkflow({
+			...publishScope,
+			lineage: sessionRequestLineage(userId),
+			body: {
+				workflowName: 'packagePublishExternalPush',
+				idempotencyKey: 'manual-overlap',
+				code: durablePublishWorkflowCode,
+			},
+		})
+		const reconcile = await createDynamicCallableWorkflow({
+			...publishScope,
+			lineage: {
+				actor: null,
+				attribution: {
+					kind: 'automation',
+					source: 'event',
+					sourceId: reconcileSourceId,
+				},
+				credential: {
+					kind: 'platform-event',
+					id: reconcileSourceId,
+					orgId: userId,
+					scopes: null,
+				},
+				membership: null,
+			},
+			body: {
+				workflowName: reconciledPushPublishWorkflowName,
+				code: reconciledPushPublishWorkflowCode,
+				idempotencyKey: 'reconcile-overlap',
+				params: {
+					source_id: syntheticPublishContext.sourceId,
+					package_id: syntheticPublishContext.packageId,
+					commit: syntheticPublishCommit,
+					base_url: 'https://app.example.com',
+					pusher: null,
+				},
+			},
+		})
+		const workflow = new DynamicCallableWorkflowBase(
+			{} as ExecutionContext,
+			env,
+		)
+		const run = (id: string) =>
+			workflow.run(queuedPayload(binding, id), createInlineStep())
+		const movePublishedCommit = () =>
+			updateEntitySource(env.APP_DB, {
+				id: syntheticPublishContext.sourceId,
+				userId,
+				publishedCommit,
+			})
+		if (loser === 'manual') {
+			await expect(
+				getPackageRunForUser({ env, userId, id: reconcile.id }),
+			).resolves.toMatchObject({ status: 'queued' })
+			overlapMocks.publishReconciled.mockResolvedValueOnce({
+				status: 'published',
+				commit: syntheticPublishCommit,
+			})
+		}
+		if (reconcileLoses) {
+			overlapMocks.publishReconciled.mockResolvedValueOnce({
+				status: 'superseded',
+				commit: syntheticPublishCommit,
+				message: publishedCommitMovedDuringPublishMessage,
+			})
+		} else {
+			invocationMocks.runModuleWithRegistry.mockResolvedValueOnce({
+				result: null,
+				error: `Failed while checking and recording the source commit: ${publishedCommitMovedDuringPublishMessage}`,
+			})
+		}
+		const losingId = reconcileLoses ? reconcile.id : manual.id
+		const winningId = reconcileLoses ? manual.id : reconcile.id
+		const findOverlapRun = (id: string) =>
+			runRecordMocks.listForUser(userId).find((row) => row.id === id)
+		expect(findOverlapRun(reconcile.id)).toMatchObject({
+			...syntheticPublishContext,
+			enqueuedCommit: syntheticPublishCommit,
+		})
+		const candidate = findOverlapRun(winningId)
+		if (!candidate) throw new Error('Expected competing publish projection.')
+		if (loser === 'lookup failed' || loser === 'different commit') {
+			if (loser === 'lookup failed') {
+				overlapMocks.findCompeting.mockRejectedValueOnce(
+					new Error('RunLog unavailable'),
+				)
+			} else {
+				const newerId = 'dynwf-newer'
+				storedRunResults.set(
+					packageRunResultKey(userId, newerId),
+					JSON.stringify({
+						kind: 'packagePublishExternalPush',
+						result: { status: 'published', published_commit: publishedCommit },
+					}),
+				)
+				overlapMocks.findCompeting
+					.mockImplementationOnce(async () => {
+						await movePublishedCommit()
+						return [candidate]
+					})
+					.mockResolvedValueOnce([
+						{
+							...candidate,
+							id: newerId,
+							status: 'complete',
+							workflowName: 'packagePublishExternalPush',
+							enqueuedCommit: publishedCommit,
+						},
+					])
+			}
+			await expect(run(losingId)).rejects.toBeInstanceOf(NonRetryableError)
+			expect(findOverlapRun(losingId)).toMatchObject({
+				status: 'errored',
+				lastError: expect.stringContaining(
+					'The published commit moved while this publish was running.',
+				),
+				retryHint: null,
+			})
+			expect(findOverlapRun(losingId)?.lastError).not.toContain(
+				'Retry the publish',
+			)
+			expect(runRecordMocks.finishRunRecord).toHaveBeenLastCalledWith(
+				expect.objectContaining({
+					status: 'error',
+					skipErrorSubscriptions: false,
+				}),
+			)
+			if (loser === 'different commit') {
+				expect(overlapMocks.findCompeting).toHaveBeenNthCalledWith(
+					2,
+					expect.objectContaining({
+						scope: expect.objectContaining({
+							commit: publishedCommit,
+							completedOnly: true,
+						}),
+					}),
+				)
+			}
+			return
+		}
+		if (loser === 'manual') {
+			overlapMocks.findCompeting.mockImplementationOnce(async () => {
+				await movePublishedCommit()
+				await run(reconcile.id)
+				const completed = findOverlapRun(reconcile.id)
+				if (!completed)
+					throw new Error('Expected completed reconcile projection.')
+				return [completed]
+			})
+		} else {
+			overlapMocks.findCompeting
+				.mockResolvedValueOnce([candidate])
+				.mockResolvedValueOnce([])
+		}
+		const expected = {
+			status: 'deduped',
+			commit: syntheticPublishCommit,
+			winning_workflow_id: winningId,
+			message: `Publish of commit ${syntheticPublishCommit} is handled by workflow ${winningId}.`,
+		}
+		await expect(run(losingId)).resolves.toEqual(expected)
+		expect(findOverlapRun(losingId)).toMatchObject({
+			status: 'complete',
+			lastError: null,
+			retryHint: null,
+		})
+		expect(overlapMocks.findCompeting).toHaveBeenNthCalledWith(
+			1,
+			expect.objectContaining({
+				userId,
+				scope: {
+					bindingName: dynamicCallableWorkflowsBindingName,
+					packageId: syntheticPublishContext.packageId,
+					sourceId: syntheticPublishContext.sourceId,
+					commit: syntheticPublishCommit,
+					runId: losingId,
+				},
+			}),
+		)
+		if (loser === 'manual') {
+			await expect(
+				getPackageRunForUser({ env, userId, id: reconcile.id }),
+			).resolves.toMatchObject({ status: 'complete', lastError: null })
+			await expect(
+				getPackageRunForUser({
+					env,
+					userId: ownerIdFromStored('user-1'),
+					id: reconcile.id,
+				}),
+			).resolves.toBeNull()
+			expect(
+				JSON.parse(
+					storedRunResults.get(packageRunResultKey(userId, losingId))!,
+				),
+			).toMatchObject({ kind: 'packagePublishExternalPush', result: expected })
+		}
+	},
+)
+
 test('a durable publish run keeps a compact result and records its published commit', async () => {
 	runRecordMocks.resetProjections()
 	runRecordMocks.finishRunRecord.mockClear()
@@ -1160,12 +1622,78 @@ test('a durable publish run keeps a compact result and records its published com
 			createInlineStep(),
 		),
 	).resolves.toEqual(expected)
+	expect(invocationMocks.runModuleWithRegistry).toHaveBeenLastCalledWith(
+		expect.anything(),
+		expect.anything(),
+		durablePublishWorkflowCode,
+		expect.objectContaining({ expected_head: syntheticPublishCommit }),
+		expect.anything(),
+	)
 	const finish = runRecordMocks.finishRunRecord.mock.calls.at(-1)?.[0]
 	expect(finish).toMatchObject({ status: 'success', result: expected })
 	expect(finish?.handle?.context.publishedCommit).toBe(syntheticPublishCommit)
 	expect(
 		new TextEncoder().encode(JSON.stringify(finish?.result)).length,
 	).toBeLessThan(runRecordMaxResultSnapshotBytes)
+	// The full answer is stored under the run id for packageRunResult.
+	const stored = JSON.parse(
+		storedRunResults.get(`package-runs/results/user-1/${created.id}.json`)!,
+	)
+	expect(stored.kind).toBe('packagePublishExternalPush')
+	expect(stored.result.manifest.exports).toEqual(exports)
+})
+
+test('a durable publish run that did not publish fails once and still stores the full refusal', async () => {
+	runRecordMocks.resetProjections()
+	runRecordMocks.finishRunRecord.mockClear()
+	const binding = createStatefulWorkflowBinding()
+	const env = createWorkflowEnv(binding)
+	const created = await createPublishRun(
+		env,
+		'user-1:publish-refused',
+		durablePublishWorkflowCode,
+	)
+	const refusal = {
+		status: 'checks_failed',
+		failed_checks: [{ kind: 'typecheck', ok: false, message: 'TS2345' }],
+		manifest: null,
+	}
+	// The publish reports a phase while it runs, as the capability would.
+	reportedRunProgress.length = 0
+	invocationMocks.runModuleWithRegistry.mockImplementationOnce(
+		async (...args: Array<unknown>) => {
+			const options = args[4] as {
+				reportProgress?: (update: {
+					progress: number
+					message?: string
+				}) => Promise<void>
+			}
+			await options.reportProgress?.({
+				progress: 1,
+				message: 'Running publish checks.',
+			})
+			return { result: refusal, logs: [] }
+		},
+	)
+	await expect(
+		new DynamicCallableWorkflowBase({} as ExecutionContext, env).run(
+			queuedPayload(binding, created.id),
+			createInlineStep(),
+		),
+	).rejects.toThrow(
+		'packagePublishExternalPush returned checks_failed: typecheck: TS2345',
+	)
+	expect(reportedRunProgress).toEqual([
+		{
+			id: created.id,
+			progress: { phase: 'publish', message: 'Running publish checks.' },
+		},
+	])
+	expect(
+		JSON.parse(
+			storedRunResults.get(`package-runs/results/user-1/${created.id}.json`)!,
+		),
+	).toEqual({ kind: 'packagePublishExternalPush', result: refusal })
 })
 
 test('a custom inline workflow that reuses the publish name keeps its own result', async () => {
@@ -1188,4 +1716,153 @@ test('a custom inline workflow that reuses the publish name keeps its own result
 		status: 'success',
 		result: custom,
 	})
+})
+
+test('durable publish failures keep platform attribution and report current publish and job state', async () => {
+	runRecordMocks.resetProjections()
+	const binding = createStatefulWorkflowBinding()
+	const db = createWorkflowRunsDatabase({
+		savedPackage: {
+			id: syntheticPublishContext.packageId,
+			user_id: 'user-1',
+			kody_id: syntheticPublishContext.kodyId,
+			source_id: syntheticPublishContext.sourceId,
+		},
+		publishedCommit: syntheticPublishCommit,
+	})
+	const env = createWorkflowEnv(binding, db)
+	env.JOBS = {
+		listJobsForUser: async () => [
+			{
+				source_id: syntheticPublishContext.sourceId,
+				published_commit: 'old',
+			},
+			{
+				source_id: syntheticPublishContext.sourceId,
+				published_commit: syntheticPublishCommit,
+			},
+			{ source_id: 'unrelated-source', published_commit: 'old' },
+		],
+	} as unknown as Env['JOBS']
+	const created = await createPublishRun(
+		env,
+		'user-1:publish-platform-error',
+		durablePublishWorkflowCode,
+	)
+	const detail =
+		"Failed while finalizing the uploaded build: Cannot read properties of undefined (reading 'get')"
+	invocationMocks.runModuleWithRegistry.mockResolvedValueOnce({
+		result: null,
+		error: detail,
+		logs: [],
+	})
+
+	const message = `Publish workflow: ${detail} Package state: this commit is recorded, not serving yet. Job rebind: 1 of 2 existing jobs pinned to this commit.`
+	await expect(
+		new DynamicCallableWorkflowBase({} as ExecutionContext, env).run(
+			queuedPayload(binding, created.id),
+			createInlineStep(),
+		),
+	).rejects.toMatchObject({ name: 'Error', message })
+	expect(runRecordMocks.finishRunRecord.mock.calls.at(-1)?.[0]).toMatchObject({
+		status: 'error',
+		error: { name: 'Error', message },
+	})
+})
+
+async function failDurablePublishWithCapabilityError(
+	key: string,
+	capabilityError: Error,
+) {
+	runRecordMocks.resetProjections()
+	const binding = createStatefulWorkflowBinding()
+	const db = createWorkflowRunsDatabase({
+		savedPackage: {
+			id: syntheticPublishContext.packageId,
+			user_id: 'user-1',
+			kody_id: syntheticPublishContext.kodyId,
+			source_id: syntheticPublishContext.sourceId,
+		},
+		publishedCommit: syntheticPublishCommit,
+	})
+	const env = createWorkflowEnv(binding, db)
+	env.JOBS = {
+		listJobsForUser: async () => [],
+	} as unknown as Env['JOBS']
+	const created = await createPublishRun(env, key, durablePublishWorkflowCode)
+	// The sandbox only carries the message; the run keeps the host error.
+	invocationMocks.runModuleWithRegistry.mockResolvedValueOnce({
+		result: null,
+		error: capabilityError.message,
+		logs: [],
+		capabilityError,
+	})
+	const failure: unknown = await new DynamicCallableWorkflowBase(
+		{} as ExecutionContext,
+		env,
+	)
+		.run(queuedPayload(binding, created.id), createInlineStep())
+		.then(
+			() => {
+				throw new Error('Expected the publish run to fail.')
+			},
+			(error: unknown) => error,
+		)
+	return failure as Error
+}
+
+function sentryEventFor(error: Error) {
+	return filterSentryEvent(
+		{
+			exception: { values: [{ type: error.name, value: error.message }] },
+		} as Parameters<typeof filterSentryEvent>[0],
+		{ originalException: error },
+	)
+}
+
+const durablePublishStateSuffix =
+	'Package state: this commit is recorded, not serving yet. Job rebind: no existing package jobs.'
+
+test('a durable publish without package:write fails once as a caller error that keeps the grant advice', async () => {
+	const denial = new AuthorizationError({
+		code: 'missing_permission',
+		permission: 'package:write',
+		orgId: null,
+		resource: null,
+		message:
+			'Missing package:write. An org Owner can grant it org-wide on the Grants page or with accessGrant resource_type org.',
+	})
+	const failure = await failDurablePublishWithCapabilityError(
+		'user-1:publish-missing-grant',
+		denial,
+	)
+
+	expect(failure.message).toBe(
+		`Publish workflow: ${denial.message} ${durablePublishStateSuffix}`,
+	)
+	expect(failure).toBeInstanceOf(NonRetryableError)
+	expect(isMcpCallerError(failure)).toBe(true)
+	expect(sentryEventFor(failure)).toBeNull()
+	expect(runRecordMocks.finishRunRecord.mock.calls.at(-1)?.[0]).toMatchObject({
+		status: 'error',
+		error: { message: failure.message },
+	})
+})
+
+test('a durable publish that could not read permissions stays a reported, retryable platform error', async () => {
+	const unavailable = new AuthorizationUnavailableError({
+		cause: new Error('permission store read failed'),
+	})
+	const failure = await failDurablePublishWithCapabilityError(
+		'user-1:publish-authorization-unavailable',
+		unavailable,
+	)
+
+	expect(failure.message).toBe(
+		`Publish workflow: ${unavailable.message} ${durablePublishStateSuffix}`,
+	)
+	expect(failure).not.toBeInstanceOf(NonRetryableError)
+	expect(isMcpCallerError(failure)).toBe(false)
+	expect(isAuthorizationUnavailableError(failure)).toBe(true)
+	expect(sentryEventFor(failure)).not.toBeNull()
 })

@@ -71,7 +71,13 @@ const secretUrl =
 function listPayload(
 	webhooks: Array<PackageWebhookListItem>,
 ): PackageWebhooksLoaderData {
-	return { ok: true, username: 'jane', kodyId: 'raycast', webhooks }
+	return {
+		ok: true,
+		username: 'jane',
+		kodyId: 'raycast',
+		webhooks,
+		orphanedEndpoints: [],
+	}
 }
 
 const renderCard = (
@@ -104,6 +110,20 @@ test('a webhook card points legacy mints at Rotate instead of Reveal and links a
 	expect(html).toContain(
 		'Turning it off on Triggers makes this URL answer 404.',
 	)
+})
+
+test('a webhook card shows the pinned OIDC subject', async () => {
+	const html = await renderCard({
+		...run,
+		verification: {
+			type: 'oidc-jwt',
+			issuer: 'https://idp.acme.dev',
+			jwksUrl: 'https://idp.acme.dev/jwks',
+			audience: 'https://hooks.acme.dev/push',
+			sub: 'Acme:Push',
+		},
+	})
+	expect(html).toContain('sub <code>Acme:Push</code>')
 })
 
 test('a webhook card shows previous URL overlap until the grace timestamp', async () => {
@@ -270,6 +290,37 @@ test.each([{ webhooks: [] }, { webhooks: [run] }])(
 		}
 	},
 )
+
+test('native settings list a URL the package no longer declares with a remove button', async () => {
+	const payload: PackageWebhooksLoaderData = {
+		...listPayload([run]),
+		orphanedEndpoints: [
+			{
+				endpointId: 'endpoint-old',
+				name: 'ship-report',
+				instanceLabel: null,
+				handle: 'whk_old',
+				approved: false,
+				createdAt: '2026-01-01T00:00:00.000Z',
+			},
+		],
+	}
+	const html = await renderStartPage(
+		jsx(PackageWebhookSettings, { username: 'jane', kodyId: 'raycast' }),
+		'/@jane/raycast/settings',
+		null,
+		(client) => {
+			client.setQueryData(
+				packageWebhooksQuery(null, { username: 'jane', kodyId: 'raycast' })
+					.queryKey,
+				payload,
+			)
+		},
+	)
+	expect(html).toContain('package-webhook-orphaned')
+	expect(html).toContain('ship-report')
+	expect(html).toContain('Remove URL for ship-report')
+})
 
 test('webhook settlement keeps an uncached navigation alive', async () => {
 	const client = new QueryClient()

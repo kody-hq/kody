@@ -1,4 +1,5 @@
 import * as Sentry from '@sentry/cloudflare'
+import { isWalletGuardLimitError } from '#worker/wallet-guard/enforce.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import { getErrorCauseChain } from '@kody-internal/shared/error-message.ts'
 import { CommunityActionError } from '#worker/community/errors.ts'
@@ -24,8 +25,11 @@ import {
 	isRepoSearchInvalidRegexMessage,
 	isRepoSessionApplyPatchCallerMessage,
 	isRepoSessionDirectoryTargetCallerMessage,
-	isRepoSessionInactiveMessage,
-	isRepoSessionNotFoundMessage,
+	isRepoSessionRebaseStoppedMessage,
+	isRepoSessionEmptyBaseMovedMessage,
+	isRepoSessionEmptyPublishMessage,
+	isRepoSessionSourceBranchMismatchMessage,
+	isRepoRestorePathNotFoundMessage,
 	isRepoSessionStructuralEditCallerMessage,
 	isRawWorkspaceEisdirMessage,
 } from '#worker/repo/repo-session-caller-error.ts'
@@ -37,7 +41,7 @@ import {
 	isPrivateVisibilityChangeConfirmationMessage,
 } from '#worker/repo/source-safety-policy.ts'
 import { isUserStorageSqlCallerMessage } from '#worker/storage-sql-caller-error.ts'
-import { isIntegrationTokenRefreshCallerMessage } from '#worker/integrations/token-refresh.ts'
+import { isIntegrationTokenRefreshCallerMessage } from '#worker/integrations/token-refresh-caller-error.ts'
 import { isUserCodeError } from '#worker/user-code-error.ts'
 import { isMcpCallerError } from './caller-error.ts'
 
@@ -64,6 +68,11 @@ export type McpObservabilityPayload = {
 	 */
 	conversationId?: string
 	/**
+	 * Whether a search or execute call carried `memoryContext`. Presence only:
+	 * the content is never logged.
+	 */
+	hasMemoryContext?: boolean
+	/**
 	 * Bound durable storage id for execute/capability calls that run against a
 	 * specific bucket. Kept on context (not tags) for the same reason.
 	 */
@@ -76,6 +85,11 @@ export type McpObservabilityPayload = {
 	 */
 	callerError?: boolean
 	registeredCapabilityCount?: number
+	/**
+	 * Names of input fields a capability call sent that its schema does not
+	 * know and dropped. Names only, never values.
+	 */
+	ignoredInputFields?: Array<string>
 	errorName?: string
 	errorMessage?: string
 	message?: string
@@ -128,6 +142,7 @@ function isCallerFailure(payload: McpObservabilityPayload, cause?: unknown) {
 	if (isUserCodeError(cause)) return true
 	if (getErrorCauseChain(cause).some(isEntitlementLimitError)) return true
 	if (getErrorCauseChain(cause).some(isSearchRateLimitError)) return true
+	if (getErrorCauseChain(cause).some(isWalletGuardLimitError)) return true
 	if (getErrorCauseChain(cause).some(isComputeOverageLimitError)) return true
 	if (getErrorCauseChain(cause).some(isJobIntervalFloorError)) return true
 	// Community preconditions (rate before fork, self-rate, banned, …) are
@@ -188,26 +203,30 @@ function isCallerFailure(payload: McpObservabilityPayload, cause?: unknown) {
 	) {
 		return true
 	}
-	// Published / inactive / missing repo sessions, invalid repoSearch
-	// regexes, blank/whitespace-only repoSearch patterns (KODY-BA),
+	// Invalid repoSearch regexes, blank/whitespace-only repoSearch patterns (KODY-BA),
 	// disallowed repo paths, structural delete/move validation, directory
 	// read/edit targets (KODY-A6, KODY-CA), and malformed / non-applying repoApplyPatch
-	// diffs are thrown inside the RepoSession Durable Object as plain
-	// Errors. Match the stable phrases so they stay out of Sentry even when
-	// a capability forgets to re-wrap as McpCallerError.
-	// KODY-9B, KODY-A3, KODY-A6, KODY-BA, KODY-CA.
+	// diffs, and rebase merge/checkout conflicts are thrown inside the
+	// RepoSession Durable Object as plain Errors. Match the stable phrases so
+	// they stay out of Sentry even when a capability forgets to re-wrap as
+	// McpCallerError.
+	// KODY-A3, KODY-A6, KODY-BA, KODY-CA, KODY-HH. Published and missing
+	// sessions are McpCallerError at the throw site (KODY-9B, KODY-JZ).
 	if (
 		getErrorCauseChain(cause).some(
 			(entry) =>
 				entry instanceof Error &&
-				(isRepoSessionInactiveMessage(entry.message) ||
-					isRepoSessionNotFoundMessage(entry.message) ||
-					isRepoSearchInvalidRegexMessage(entry.message) ||
+				(isRepoSearchInvalidRegexMessage(entry.message) ||
 					isRepoSearchEmptyPatternMessage(entry.message) ||
 					isRepoDisallowedPathMessage(entry.message) ||
 					isRepoSessionStructuralEditCallerMessage(entry.message) ||
 					isRepoSessionDirectoryTargetCallerMessage(entry.message) ||
-					isRepoSessionApplyPatchCallerMessage(entry.message)),
+					isRepoSessionApplyPatchCallerMessage(entry.message) ||
+					isRepoSessionRebaseStoppedMessage(entry.message) ||
+					isRepoSessionEmptyPublishMessage(entry.message) ||
+					isRepoSessionEmptyBaseMovedMessage(entry.message) ||
+					isRepoSessionSourceBranchMismatchMessage(entry.message) ||
+					isRepoRestorePathNotFoundMessage(entry.message)),
 		)
 	) {
 		return true

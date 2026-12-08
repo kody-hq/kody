@@ -1,4 +1,4 @@
-import { refreshContextNotices } from './box-notices.ts'
+import { refreshContextNotices, refreshOpenShellNotice } from './box-notices.ts'
 import { experimentOffMessage } from '#universal/feature-flags/experiments.ts'
 import {
 	ecpSignatureHeader,
@@ -15,14 +15,31 @@ import {
 import { authorizeOrgWide } from '#worker/authorization/authorize.ts'
 import { isExecutionContextsEnabledFor } from './flag.ts'
 import { authenticateApiRequest } from '#worker/open-api/authenticate.ts'
+import { recordClientVersion } from '#worker/usage/client-version-telemetry.ts'
 import { ApiError, invalidRequest } from '#worker/open-api/errors.ts'
+import {
+	buildExecutionContextLimitMessage,
+	entitlementLimitErrorCode,
+	executionContextOrgLimit,
+} from '#worker/entitlements/errors.ts'
+import { getCachedUserEntitlement } from '#worker/entitlements/service.ts'
+import { countLiveSeats } from '#worker/orgs/billing.ts'
+import { entitlementEmailForOwner } from '#worker/request-context/owner-id.ts'
+import { resolveEntitlementLimits } from '#universal/plans.ts'
 import { readRequestBodyUpTo } from '#worker/read-request-body-up-to.ts'
 import { registrationAuthorizationError } from './errors.ts'
+import {
+	listMachineDefinedCapabilities,
+	parseMachineDefinedCapabilities,
+	syncMachineDefinedCapabilities,
+	ensureShellCapability,
+} from './machine-capabilities.ts'
 import productionServerKeys from './server-keys.production.json'
 import testServerKeys from './server-keys.local.json'
 import {
 	chainCounts,
 	consumeRegistrationChallenge,
+	countLiveOwnedContexts,
 	createRegistrationChallenge,
 	getExecutionContext,
 	getExecutionContextByThumbprint,
@@ -34,9 +51,13 @@ import {
 	type ExecutionContextRow,
 } from './store.ts'
 import { registrationNextSteps, registrationTrustNotice } from './trust-copy.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 /** Key-authenticated routes (protocol 3.1) that sit outside the Bearer pipeline. */
-export const executionContextsBasePath = '/v1/execution-contexts'
+const executionContextsBasePath = '/v1/execution-contexts'
 const maxRegisterBodyBytes = 64 * 1024
 const contextNamePattern = /^[a-z0-9][a-z0-9-]{0,62}$/
 
@@ -47,12 +68,13 @@ export function isExecutionContextKeyRoute(method: string, pathname: string) {
 		pathname === `${executionContextsBasePath}/connect-ticket` ||
 		pathname === `${executionContextsBasePath}/connect` ||
 		pathname === `${executionContextsBasePath}/commands` ||
+		pathname === `${executionContextsBasePath}/capabilities` ||
 		pathname === `${executionContextsBasePath}/login` ||
 		pathname === `${executionContextsBasePath}/server-keys`
 	)
 }
 
-export function featureDisabled() {
+function featureDisabled() {
 	return new ApiError({
 		status: 403,
 		code: 'feature_disabled',
@@ -175,7 +197,14 @@ export async function handleExecutionContextKeyRoute(input: {
 		const ticket = url.searchParams.get('ticket') ?? ''
 		const ecid = ticket.split('.')[0] ?? ''
 		if (!ecid.startsWith('ec_')) throw signatureError('bad_ticket')
-		return await sessionStub(env, ecid).fetch(request)
+		// No signal: the deadline covers only the wait for the 101.
+		return await withDeadline(
+			{
+				label: 'execution_context.connect_upgrade',
+				timeoutMs: outboundTimeoutMs.http,
+			},
+			() => sessionStub(env, ecid).fetch(request),
+		)
 	}
 	if (path === `${executionContextsBasePath}/connect-ticket`) {
 		if (request.method !== 'POST') throw methodNotAllowed('POST')
@@ -201,10 +230,17 @@ export async function handleExecutionContextKeyRoute(input: {
 				details: { reason: 'revoked' },
 			})
 		}
-		const issued = await sessionStub(env, row.id).issueConnectTicket({
-			snapshot: snapshotOf(row),
-			nonce: signature.n,
-		})
+		const issued = await withDeadline(
+			{
+				label: 'session.issue_connect_ticket',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() =>
+				sessionStub(env, row.id).issueConnectTicket({
+					snapshot: snapshotOf(row),
+					nonce: signature.n,
+				}),
+		)
 		if (!issued.ok) {
 			if (issued.code === 'rate_limited') {
 				throw new ApiError({
@@ -215,6 +251,14 @@ export async function handleExecutionContextKeyRoute(input: {
 			}
 			throw signatureError(issued.code)
 		}
+		input.waitUntil(
+			recordClientVersion({
+				env,
+				headers: request.headers,
+				surface: 'api',
+				userId: () => row.operator_user_id,
+			}),
+		)
 		return json({
 			ticket: issued.ticket,
 			expiresAt: new Date(issued.expiresAt).toISOString(),
@@ -224,6 +268,10 @@ export async function handleExecutionContextKeyRoute(input: {
 	if (path === `${executionContextsBasePath}/commands`) {
 		if (request.method !== 'POST') throw methodNotAllowed('POST')
 		return json(await setCommandsFromMachine({ request, url, env }))
+	}
+	if (path === `${executionContextsBasePath}/capabilities`) {
+		if (request.method !== 'POST') throw methodNotAllowed('POST')
+		return json(await syncCapabilitiesFromMachine({ request, url, env }))
 	}
 
 	const api = await authenticateApiRequest({
@@ -352,8 +400,56 @@ export async function handleExecutionContextKeyRoute(input: {
 		...boxLoginColumns(caller),
 		login_checked_at: new Date().toISOString(),
 	}
+	const [entitlement, seats] = await Promise.all([
+		getCachedUserEntitlement(env.APP_DB, {
+			userId: caller.org.id,
+			email: entitlementEmailForOwner(api.callerContext, caller.org.id),
+		}),
+		countLiveSeats(env.APP_DB, caller.org.id),
+	])
+	const perSeat =
+		resolveEntitlementLimits(entitlement).maxExecutionContextsPerSeat
+	const caps = {
+		perOperator: perSeat,
+		perOrg: executionContextOrgLimit({
+			plan: entitlement.plan,
+			perSeat,
+			seats,
+		}),
+	}
 	try {
-		await insertExecutionContext(env.APP_DB, row)
+		if (!(await insertExecutionContext(env.APP_DB, row, caps))) {
+			const live = await countLiveOwnedContexts(env.APP_DB, {
+				orgId: caller.org.id,
+				operatorUserId: userId,
+			})
+			const orgSlug = caller.org.slug ?? caller.org.id
+			const scope = live.operator >= caps.perOperator ? 'seat' : 'org'
+			const current = scope === 'seat' ? live.operator : live.org
+			throw new ApiError({
+				status: 429,
+				code: 'entitlement_limit',
+				message: buildExecutionContextLimitMessage({
+					scope,
+					plan: entitlement.plan,
+					perSeat,
+					seats,
+					current,
+					orgSlug,
+				}),
+				details: {
+					code: entitlementLimitErrorCode,
+					resource:
+						scope === 'seat'
+							? 'execution_contexts_per_seat'
+							: 'execution_contexts_per_org',
+					plan: entitlement.plan,
+					limit: scope === 'seat' ? caps.perOperator : caps.perOrg,
+					current,
+					orgSlug,
+				},
+			})
+		}
 	} catch (error) {
 		if (String(error).includes('UNIQUE')) {
 			throw new ApiError({
@@ -450,9 +546,16 @@ async function recordLoginFromMachine(input: {
 			details: { reason: 'not_operator' },
 		})
 	}
-	const nonce = await sessionStub(env, row.id).consumeMachineNonce({
-		nonce: signature.n,
-	})
+	const nonce = await withDeadline(
+		{
+			label: 'session.consume_machine_nonce',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			sessionStub(env, row.id).consumeMachineNonce({
+				nonce: signature.n,
+			}),
+	)
 	if (!nonce.ok) throw signatureError(nonce.code)
 	const login = boxLoginColumns(caller)
 	const checkedAt = new Date().toISOString()
@@ -475,7 +578,8 @@ async function recordLoginFromMachine(input: {
 		)
 		.run()
 	const fresh = { ...row, ...login, login_checked_at: checkedAt }
-	if (changed) await refreshContextNotices(env.APP_DB, fresh, row.org_id)
+	if (changed)
+		await refreshContextNotices(env.APP_DB, fresh, row.org_id, { notify: env })
 	return {
 		id: row.id,
 		login: {
@@ -487,12 +591,8 @@ async function recordLoginFromMachine(input: {
 	}
 }
 
-/**
- * Host commands opt-in (ADR 0093). Signed with the context key, so only the
- * machine itself can turn commands on; it may also turn them off. Website and
- * API callers can only turn them off (executionContextUpdate).
- */
-async function setCommandsFromMachine(input: {
+/** A request signed with the context key: only the machine itself can send it. */
+async function readMachineRequest(input: {
 	request: Request
 	url: URL
 	env: Env
@@ -527,6 +627,110 @@ async function setCommandsFromMachine(input: {
 	} catch {
 		parsed = null
 	}
+	return { row, signature, session, parsed }
+}
+
+const maxAuditNames = 8
+
+function auditNames(key: string, names: ReadonlyArray<string>) {
+	if (names.length === 0) return {}
+	return {
+		[key]: names.slice(0, maxAuditNames),
+		...(names.length > maxAuditNames
+			? { [`${key}More`]: names.length - maxAuditNames }
+			: {}),
+	}
+}
+
+/**
+ * Machine access: the machine reports the named commands and local network
+ * destinations its local policy defines, signed with the context key, so only
+ * the machine can add or widen one. Send `{}` to read what Kody has.
+ */
+async function syncCapabilitiesFromMachine(input: {
+	request: Request
+	url: URL
+	env: Env
+}) {
+	const { row, signature, session, parsed } = await readMachineRequest(input)
+	const view = async (changes?: {
+		added: Array<string>
+		changed: Array<string>
+		removed: Array<string>
+	}) => ({
+		id: row.id,
+		name: row.name,
+		capabilities: (
+			await listMachineDefinedCapabilities(input.env.APP_DB, row.id)
+		).map((capability) => ({
+			id: capability.id,
+			kind: capability.kind,
+			name: capability.name,
+			description: capability.description,
+		})),
+		...(changes ? { changes } : {}),
+	})
+	const reported = (parsed as { capabilities?: unknown } | null)?.capabilities
+	if (reported === undefined && parsed && typeof parsed === 'object') {
+		return await view()
+	}
+	const defined = parseMachineDefinedCapabilities(reported)
+	if (typeof defined === 'string') {
+		throw new ApiError({
+			status: 400,
+			code: 'invalid_request',
+			message: defined,
+		})
+	}
+	const nonce = await withDeadline(
+		{
+			label: 'session.consume_machine_nonce',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() => session.consumeMachineNonce({ nonce: signature.n }),
+	)
+	if (!nonce.ok) throw signatureError(nonce.code)
+	const changes = await syncMachineDefinedCapabilities(
+		input.env.APP_DB,
+		row,
+		defined,
+	)
+	if (changes.added.length + changes.changed.length + changes.removed.length) {
+		await withDeadline(
+			{
+				label: 'session.record_audit',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() =>
+				session.recordAudit({
+					event: 'machine_capabilities_changed',
+					actor: { userId: row.operator_user_id, handle: null },
+					orgId: row.org_id,
+					// Audit detail is cut at 2048 characters, so long lists are counted, not listed.
+					detail: {
+						source: 'machine',
+						...auditNames('added', changes.added),
+						...auditNames('changed', changes.changed),
+						...auditNames('removed', changes.removed),
+					},
+				}),
+		)
+	}
+	return await view(changes)
+}
+
+/**
+ * Host commands opt-in (ADR 0093). Signed with the context key, so only the
+ * machine itself can turn commands on; it may also turn them off. Website and
+ * API callers can only turn them off (executionContextUpdate).
+ */
+async function setCommandsFromMachine(input: {
+	request: Request
+	url: URL
+	env: Env
+}) {
+	const { env } = input
+	const { row, signature, session, parsed } = await readMachineRequest(input)
 	const enabled = (parsed as { enabled?: unknown } | null)?.enabled
 	if (enabled === undefined && parsed && typeof parsed === 'object') {
 		const commands = parseGrant(row).commands ?? { enabled: false }
@@ -544,7 +748,13 @@ async function setCommandsFromMachine(input: {
 			message: 'Send {"enabled": true} or {"enabled": false}.',
 		})
 	}
-	const nonce = await session.consumeMachineNonce({ nonce: signature.n })
+	const nonce = await withDeadline(
+		{
+			label: 'session.consume_machine_nonce',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() => session.consumeMachineNonce({ nonce: signature.n }),
+	)
 	if (!nonce.ok) throw signatureError(nonce.code)
 	const current = parseGrant(row)
 	const wasOn = current.commands?.enabled === true
@@ -575,16 +785,36 @@ async function setCommandsFromMachine(input: {
 				'The context grant changed while this request ran. Run `kody context commands status`, then try again.',
 		})
 	}
-	await session.updateGrant({
-		snapshot: { ...snapshotOf(row), grant, grantVersion },
-	})
+	if (enabled) await ensureShellCapability(env.APP_DB, row)
+	await refreshOpenShellNotice(
+		env.APP_DB,
+		{ ...row, grant_json: JSON.stringify(grant) },
+		env,
+	)
+	await withDeadline(
+		{
+			label: 'session.update_grant',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			session.updateGrant({
+				snapshot: { ...snapshotOf(row), grant, grantVersion },
+			}),
+	)
 	if (wasOn !== enabled) {
-		await session.recordAudit({
-			event: enabled ? 'commands_enabled' : 'commands_disabled',
-			actor: { userId: row.operator_user_id, handle: null },
-			orgId: row.org_id,
-			detail: { source: 'machine' },
-		})
+		await withDeadline(
+			{
+				label: 'session.record_audit',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() =>
+				session.recordAudit({
+					event: enabled ? 'commands_enabled' : 'commands_disabled',
+					actor: { userId: row.operator_user_id, handle: null },
+					orgId: row.org_id,
+					detail: { source: 'machine' },
+				}),
+		)
 	}
 	return {
 		id: row.id,
@@ -595,7 +825,7 @@ async function setCommandsFromMachine(input: {
 }
 
 /** The box login (ADR 0096) a registering or rebinding credential gives. */
-export function boxLoginColumns(caller: {
+function boxLoginColumns(caller: {
 	actor: { userId: string } | null
 	credential: { kind: string; id: string | null; profileId?: string | null }
 }) {

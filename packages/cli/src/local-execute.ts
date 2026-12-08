@@ -4,12 +4,17 @@ import {
 	egressGateModuleName,
 	egressNeedsPrivateNetwork,
 	localExecuteEgressPolicy,
+	wholeLanCapabilityName,
 	type LocalEgressPolicy,
 } from './local-egress.js'
 import { randomBytes } from 'node:crypto'
 import { rmSync } from 'node:fs'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
-import type { EffectiveFs } from './execution-context/fs-access.js'
+import {
+	FsAccessError,
+	type EffectiveFs,
+	type FsMount,
+} from './execution-context/fs-access.js'
 import {
 	type HostFsRequest,
 	handleHostFsRequest,
@@ -42,7 +47,7 @@ import {
 	sessionSupportsCredentialCallMap,
 	type CredentialCallMapInput,
 } from './credential-call-map.js'
-import { assertLocalExecuteNodeEngine } from './node-engine.js'
+import { assertNodeEngine, localExecuteNodeEngine } from './node-engine.js'
 import { apiTokenEnvVar } from './defaults.js'
 import {
 	hasSavedPackageImports,
@@ -61,7 +66,11 @@ import {
 	runSecretHeader,
 	type WorkerdPackageModuleFile,
 } from './local-runtime-source.js'
-import { bundleLocalUserModule } from './local-bundle.js'
+import {
+	BundleError,
+	bundleLocalUserModuleWithInputs,
+	stripLocalUserModuleTypes,
+} from './local-bundle.js'
 import { installMockFetchShimModules } from './mock/install-mock-fetch-shim.js'
 import {
 	resolveMockFetchGateway,
@@ -73,6 +82,7 @@ import { ensureWorkerdBinary } from './workerd-binary.js'
 import { raiseSignal } from './process-tree.js'
 import type { PackageGraphCacheSlot } from './execution-context/package-graph-cache.js'
 import type { LocalWorkerTracker } from './execution-context/worker-tracker.js'
+import type { PackageGraphCacheMiss } from '@kody-internal/shared/execution-context-protocol/index.ts'
 
 export {
 	hasSavedPackageImports,
@@ -84,6 +94,7 @@ export type LocalExecuteTiming = {
 	/** Package-graph fetch (0 when served from the daemon's cache). */
 	packageGraphMs: number
 	packageGraphCached: boolean
+	packageGraphCacheMiss?: PackageGraphCacheMiss
 	/** From the start of the run until the module was ready in workerd. */
 	setupMs: number
 	executeMs: number
@@ -131,6 +142,15 @@ export type LocalExecuteInput = {
 	 * Defaults to public-only, or public + LAN with `allowPrivateNetwork`.
 	 */
 	egress?: LocalEgressPolicy
+	/**
+	 * Asked before each named local network use, so a destination the machine
+	 * narrowed or removed during the run stops working.
+	 */
+	lanStillCovers?: (lan: {
+		capability: string
+		host: string
+		port: number
+	}) => Promise<boolean>
 	/**
 	 * Hosts that may hit the real network under --target mock when
 	 * `.kody/mocks.ts` is active (never carries real secrets).
@@ -220,7 +240,7 @@ export const localExecutePackageGraphResolveStatus =
 export async function runLocalExecute(
 	input: LocalExecuteInput,
 ): Promise<ToolCallResult> {
-	assertLocalExecuteNodeEngine()
+	assertNodeEngine(localExecuteNodeEngine)
 	assertTokenSafeApiUrl(input.apiUrl)
 	const setupStartedAt = new Date()
 	const setupStartedMs = performance.now()
@@ -232,10 +252,28 @@ export async function runLocalExecute(
 			conversationId: input.conversationId,
 		})
 	if (input.signal?.aborted) return cancelledDuringSetup()
-	const code =
-		input.modulePath !== undefined
-			? await bundleLocalUserModule(input.modulePath)
-			: input.code
+	let code: string
+	if (input.modulePath !== undefined) {
+		const bundled = await bundleLocalUserModuleWithInputs(input.modulePath)
+		if (bundled.wasmModules.length > 0) {
+			throw new BundleError(
+				`Could not bundle ${input.modulePath}: WebAssembly is only available through a published package; import one that uses it.`,
+				[],
+			)
+		}
+		code = bundled.code
+	} else {
+		const stripped = await stripLocalUserModuleTypes(input.code)
+		if ('syntaxError' in stripped) {
+			return buildLocalExecuteResult({
+				sandbox: { error: stripped.syntaxError },
+				startedAt: setupStartedAt,
+				endedAt: new Date(),
+				conversationId: input.conversationId,
+			})
+		}
+		code = stripped.code
+	}
 	const client = {
 		apiUrl: input.apiUrl,
 		token: input.token,
@@ -244,26 +282,17 @@ export async function runLocalExecute(
 	}
 	// Skip the session preflight on the hot path (package-graph authenticates).
 	// `--credential` still opens a session for feature detection + call-map check.
-	const credentials = input.credentials
+	let credentials = input.credentials
+	let pinnedCredentials: CredentialCallMapInput | undefined
 	if (credentials) {
-		const preflight = await untilAborted(
+		const supported = await untilAborted(
 			(async () => {
 				const session = await openCapabilityProxySession(client)
 				assertCredentialCallMapSupported(session, input)
-				input.onStatus?.('Checking --credential picks against CapabilityProxy…')
-				const { warnings } = await checkCredentialCallMap({
-					...client,
-					credentials,
-					conversationId: input.conversationId,
-				})
-				return warnings
 			})(),
 			input.signal,
 		)
-		if (preflight === setupCancelled) return cancelledDuringSetup()
-		for (const warning of preflight) {
-			input.onStatus?.(warning)
-		}
+		if (supported === setupCancelled) return cancelledDuringSetup()
 	}
 
 	// Always fetch package-graph: origin returns the gateway-fetch shim even
@@ -277,25 +306,65 @@ export async function runLocalExecute(
 	)
 	if (input.signal?.aborted) return cancelledDuringSetup()
 	const graphStartedMs = performance.now()
-	// Saved package code is re-fetched every run so package access is re-checked.
-	const graphCache = importsSavedPackages ? undefined : input.packageGraphCache
+	// The cached graph is a revalidation hint: origin re-checks access and
+	// package commits on every run and resends modules that changed.
+	const graphCache = input.packageGraphCache
 	const cachedGraph = graphCache?.get()
-	const packageGraph =
-		cachedGraph ??
-		(await untilAborted(
-			resolveLocalPackageGraph({
+	const packageGraph = await untilAborted(
+		resolveLocalPackageGraph({
+			...client,
+			code,
+			conversationId: input.conversationId,
+			...(cachedGraph ? { cached: cachedGraph } : {}),
+			...(input.depResolve ? { depResolve: input.depResolve } : {}),
+			...(input.packageRoot ? { packageRoot: input.packageRoot } : {}),
+			onStatus: input.onStatus,
+		}),
+		input.signal,
+	)
+	if (packageGraph === setupCancelled) return cancelledDuringSetup()
+	// A reused graph is already stored; only a new revision is written.
+	if (packageGraph.revision && !packageGraph.reused) {
+		graphCache?.set(packageGraph)
+	}
+	const packageGraphMs = performance.now() - graphStartedMs
+	const packageGraphCacheMiss = packageGraph.reused
+		? undefined
+		: !graphCache
+			? 'no_cache'
+			: !packageGraph.revision
+				? 'no_revision'
+				: cachedGraph
+					? 'revision_changed'
+					: 'no_entry'
+
+	if (credentials) {
+		// Every signed binding carries the run's entry packages, so imported
+		// packages' needs count here. Claim a direct import's binding: origin
+		// checks `package:execute` on it, which a bundled dependency may fail.
+		const entryBinding = packageGraph.imports
+			.map((specifier) => packageGraph.packageIdsByImport?.[specifier])
+			.map((packageId) =>
+				packageId ? packageGraph.packageBindings?.[packageId] : undefined,
+			)
+			.find((binding) => binding !== undefined)
+		input.onStatus?.('Checking --credential picks against CapabilityProxy…')
+		const preflight = await untilAborted(
+			checkCredentialCallMap({
 				...client,
-				code,
+				credentials,
 				conversationId: input.conversationId,
-				...(input.depResolve ? { depResolve: input.depResolve } : {}),
-				...(input.packageRoot ? { packageRoot: input.packageRoot } : {}),
-				onStatus: input.onStatus,
+				...(entryBinding ? { packageId: entryBinding } : {}),
 			}),
 			input.signal,
-		))
-	if (packageGraph === setupCancelled) return cancelledDuringSetup()
-	if (!cachedGraph) graphCache?.set(packageGraph)
-	const packageGraphMs = performance.now() - graphStartedMs
+		)
+		if (preflight === setupCancelled) return cancelledDuringSetup()
+		credentials = preflight.credentials ?? credentials
+		pinnedCredentials = preflight.credentials
+		for (const warning of preflight.warnings) {
+			input.onStatus?.(warning)
+		}
+	}
 
 	const workerdPath =
 		input.workerdPath ??
@@ -337,9 +406,56 @@ export async function runLocalExecute(
 			(startFs.mounts.length > 0 || startFs.grantRoots.length > 0)
 				? input.hostFs
 				: undefined
+		// One ask per folder per run; a refusal is asked again on the next call.
+		const folderAsks = new Map<string, Promise<void>>()
+		const authorizeFolder = async (mount: FsMount) => {
+			let ask = folderAsks.get(mount.name)
+			if (!ask) {
+				ask = callCapabilityProxy({
+					...client,
+					path: ['kody', 'fs', 'authorize'],
+					args: [{ capability: mount.name }],
+					conversationId: input.conversationId,
+					signal: input.signal,
+				}).then(
+					() => undefined,
+					(error: unknown) => {
+						folderAsks.delete(mount.name)
+						throw new FsAccessError(
+							'EACCES',
+							error instanceof Error ? error.message : String(error),
+						)
+					},
+				)
+				folderAsks.set(mount.name, ask)
+			}
+			await ask
+		}
 		bridge = await startLocalRuntimeBridge({
 			runSecret,
 			forwardCall: async (call, signal) => {
+				if (
+					call.path.length === 3 &&
+					call.path[0] === 'kody' &&
+					call.path[1] === 'fs' &&
+					call.path[2] === 'authorize'
+				) {
+					// Only the daemon's own hop (authorizeFolder above) may authorize.
+					throw new Error(
+						'kody.fs.authorize is internal; use node:fs on the folder and Kody is asked for you. (invalid_request)',
+					)
+				}
+				if (
+					call.path.length === 3 &&
+					call.path[0] === 'kody' &&
+					call.path[1] === 'lan' &&
+					call.path[2] === 'authorize'
+				) {
+					// Only the egress gate's hop (authorizeLan below) may authorize.
+					throw new Error(
+						'kody.lan.authorize is internal; fetch the address and Kody is asked for you. (invalid_request)',
+					)
+				}
 				if (
 					call.path.length === 3 &&
 					call.path[0] === 'kody' &&
@@ -387,16 +503,43 @@ export async function runLocalExecute(
 					...client,
 					...call,
 					conversationId: input.conversationId,
-					...(input.credentials !== undefined
-						? { credentials: input.credentials }
-						: {}),
+					...(credentials !== undefined ? { credentials } : {}),
 					signal,
 				})
 			},
+			...(input.egress?.lan?.length || input.egress?.askWholeLan
+				? {
+						authorizeLan: async (lan: {
+							capability: string
+							host: string
+							port: number
+						}) => {
+							if (
+								lan.capability !== wholeLanCapabilityName &&
+								input.lanStillCovers &&
+								!(await input.lanStillCovers(lan))
+							) {
+								throw new Error(
+									`This machine no longer allows ${lan.host}:${lan.port} for local network destination "${lan.capability}". (machine_capability_off)`,
+								)
+							}
+							await callCapabilityProxy({
+								...client,
+								path: ['kody', 'lan', 'authorize'],
+								args: [lan],
+								conversationId: input.conversationId,
+								signal: input.signal,
+							})
+						},
+					}
+				: {}),
 			...(hostFs
 				? {
 						forwardHostFs: async (body: unknown) =>
-							await handleHostFsRequest(hostFs(), body as HostFsRequest),
+							await handleHostFsRequest(
+								{ ...hostFs(), authorize: authorizeFolder },
+								body as HostFsRequest,
+							),
 					}
 				: {}),
 			forwardGatewayFetchStream: async ({ request, response, signal }) => {
@@ -405,6 +548,7 @@ export async function runLocalExecute(
 					response,
 					signal,
 					client,
+					...(pinnedCredentials ? { pinnedCredentials } : {}),
 					...(mockFetchGateway ? { mockFetchGateway } : {}),
 				})
 			},
@@ -441,7 +585,15 @@ export async function runLocalExecute(
 		}
 		await writeFile(
 			join(workDir, files.entry),
-			createLocalEntrySource({ sideEffectModules: gatewayFetchShimModules }),
+			createLocalEntrySource({
+				sideEffectModules: gatewayFetchShimModules,
+				...(hostFs ? { hostFsModule: hostFsShimModules[1].name } : {}),
+				...(packageGraph.modules.some(
+					(module) => module.name === localExecuteGatewayFetchShimModuleName,
+				)
+					? { packageRuntimeModule: localExecuteGatewayFetchShimModuleName }
+					: {}),
+			}),
 		)
 		await writeFile(join(workDir, files.user), code)
 		await writeFile(
@@ -519,7 +671,8 @@ export async function runLocalExecute(
 		}
 		input.onTiming?.({
 			packageGraphMs: Math.round(packageGraphMs),
-			packageGraphCached: cachedGraph !== undefined,
+			packageGraphCached: packageGraph.reused === true,
+			packageGraphCacheMiss,
 			setupMs: Math.round(executeStartedMs - setupStartedMs),
 			executeMs: Math.round(performance.now() - executeStartedMs),
 		})

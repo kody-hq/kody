@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { createCookie } from 'remix/cookie'
 import { create as createQrCode } from 'qrcode/lib/core/qrcode.js'
 import { sha256Base64Url } from '@kody-internal/shared/sha256.ts'
@@ -23,7 +24,7 @@ import { continueNavigationResponse } from '#app/continue-navigation.ts'
 import {
 	auditDatabaseFromEnv,
 	getRequestIp,
-	logAuditEvent,
+	deferAuditEvent,
 } from '#worker/audit-log.ts'
 import { createDb, usersTable } from '#worker/db.ts'
 import { deviceAuthorizationStartRateLimit } from '#worker/oauth-device/authorization-endpoint.ts'
@@ -59,6 +60,7 @@ import {
 	parsePackageAppDeviceRequest,
 	type PackageAppDeviceRequest,
 } from '#app/package-app-device-request.ts'
+import { mediaType } from '@kody-internal/shared/media-type.ts'
 
 /**
  * "Sign in on another device" for package-app visitors on limited browsers
@@ -169,7 +171,7 @@ async function serializeDeviceCookie(input: {
 	})
 }
 
-export async function destroyPackageAppDeviceCookie(input: {
+async function destroyPackageAppDeviceCookie(input: {
 	env: Env
 	secure: boolean
 }) {
@@ -234,10 +236,17 @@ export async function startPackageAppDeviceSignIn(input: {
 			headers: { 'Cache-Control': 'no-store' },
 		})
 	}
-	const contentType = request.headers.get('Content-Type') ?? ''
-	const form = contentType.includes('application/x-www-form-urlencoded')
-		? await request.formData().catch(() => null)
-		: null
+	const contentType = mediaType(request.headers.get('Content-Type'))
+	const form =
+		contentType === 'application/x-www-form-urlencoded'
+			? await request.formData().catch((error: unknown) => {
+					reportHandledError(
+						'start-package-app-device-sign-in-form-read',
+						error,
+					)
+					return null
+				})
+			: null
 	const target = normalizeRedirectTo(
 		typeof form?.get('authorize') === 'string'
 			? String(form?.get('authorize'))
@@ -351,7 +360,7 @@ export async function createPackageAppDeviceSignIn(input: {
 			headers: { 'Cache-Control': 'no-store' },
 		})
 	}
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(env),
 		category: 'oauth',
 		action: 'device_authorization',
@@ -505,7 +514,7 @@ export async function handlePackageAppDeviceSignInDocument(input: {
 	}
 	const ip = getRequestIp(request) ?? undefined
 	const fail = (reason: string) => {
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'oauth',
 			action: 'device_token',
@@ -549,7 +558,7 @@ export async function handlePackageAppDeviceSignInDocument(input: {
 		},
 	})
 	if (!minted) return fail('code_storage_unavailable')
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(env),
 		category: 'oauth',
 		action: 'device_token',

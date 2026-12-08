@@ -1,8 +1,12 @@
 import { env, exports } from 'cloudflare:workers'
+import { createExecutionContext, waitOnExecutionContext } from 'cloudflare:test'
+import { ensurePackageAppLastOpenedTestSchema } from '#worker/test-support/package-app-last-opened-test-schema.ts'
 import { expect, test } from 'vitest'
+import runtimeWorker from '#worker/runtime-worker.ts'
 import { ensureAuditEventsTestSchema } from '#worker/test-support/audit-events-test-schema.ts'
 import { createAuthCookie, setAuthSessionSecret } from '#app/auth-session.ts'
 import { packageAppHandoffQueryParam } from '#app/package-app-handoff.ts'
+import { createVerifiedCustomHostnameResolver } from '#app/package-app-origin.ts'
 import { packageAppOauthPaths } from '#universal/package-app-oauth-paths.ts'
 import { silenceExpectedConsoleErrors } from '#worker/test-support/console-spies.ts'
 import {
@@ -14,7 +18,6 @@ import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.t
 import { ensurePackageAppCustomHostnamesTestSchema } from '#worker/test-support/package-app-custom-hostnames-test-schema.ts'
 import {
 	accessFixture,
-	accessFixtureOrigin,
 	seedPackageAppAccessFixture,
 } from '#worker/test-support/package-app-access-fixture.ts'
 
@@ -39,8 +42,23 @@ async function workerFetch(url: string | URL, init: RequestInit = {}) {
 	)
 }
 
+async function runtimeFetch(url: string, init: RequestInit = {}) {
+	const ctx = createExecutionContext()
+	const response = await runtimeWorker.fetch!(
+		new Request(url, { redirect: 'manual', ...init }) as Request<
+			unknown,
+			IncomingRequestCfProperties
+		>,
+		env,
+		ctx,
+	)
+	await waitOnExecutionContext(ctx)
+	return response
+}
+
 async function seedOwnerSessionCookie() {
 	await ensureAuditEventsTestSchema(env.AUDIT_DB)
+	await ensurePackageAppLastOpenedTestSchema()
 	await ensureRbacTestSchema(env.APP_DB)
 	await ensurePackageSubscriptionTestSchema(env.APP_DB)
 	try {
@@ -156,6 +174,63 @@ async function deleteLeftoverFlagRow() {
 	).run()
 }
 
+test('verified custom hostnames upgrade HTTP on runtime and single-worker ingress', async () => {
+	configureOrigins()
+	await seedOwnerSessionCookie()
+	await seedCustomHostnamePackage()
+	const request = new Request(customOrigin)
+	const resolveCustomHostname = createVerifiedCustomHostnameResolver(
+		request,
+		env,
+	)
+	const mapping = resolveCustomHostname()
+	expect(resolveCustomHostname()).toBe(mapping)
+	await expect(mapping).resolves.toMatchObject({ hostname: customHostname })
+	expect(resolveCustomHostname()).toBe(mapping)
+	expect(createVerifiedCustomHostnameResolver(request, env)()).not.toBe(mapping)
+
+	for (const fetch of [runtimeFetch, workerFetch]) {
+		for (const [method, suffix] of [
+			['GET', '/'],
+			['HEAD', '/path?one=1'],
+			['POST', '/a%2Fb?x=%2B&x=%20'],
+		]) {
+			const response = await fetch(`http://${customHostname}${suffix}`, {
+				method,
+			})
+			expect(response.status).toBe(301)
+			expect(response.headers.get('Location')).toBe(`${customOrigin}${suffix}`)
+			expect(response.headers.get('Strict-Transport-Security')).toBeNull()
+		}
+	}
+	const pendingHostname = 'pending.customer-test.example'
+	await env.APP_DB.prepare(
+		`INSERT INTO package_app_custom_hostnames (
+			id, hostname, binding_kind, package_id, hostname_status, ssl_status,
+			created_at, updated_at
+		) VALUES ('host-pending', ?, 'app', ?, 'active', 'pending', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+	)
+		.bind(pendingHostname, packageId)
+		.run()
+	const pending = await runtimeFetch(`http://${pendingHostname}/`)
+	expect(pending.status).toBe(404)
+	expect(pending.headers.get('Location')).toBeNull()
+	expect(pending.headers.get('Strict-Transport-Security')).toBeNull()
+	await env.APP_DB.prepare(
+		'DELETE FROM package_app_custom_hostnames WHERE hostname = ?',
+	)
+		.bind(pendingHostname)
+		.run()
+
+	for (const path of ['acme-challenge', 'pki-validation']) {
+		const challenge = await runtimeFetch(
+			`http://${customHostname}/.well-known/${path}/token`,
+		)
+		expect(challenge.status).not.toBe(301)
+		expect(challenge.headers.get('Strict-Transport-Security')).toBeNull()
+	}
+})
+
 test('a leftover disabled row for the deleted flag key does not hide a verified custom hostname', async () => {
 	configureOrigins()
 	const sessionCookie = await seedOwnerSessionCookie()
@@ -186,6 +261,9 @@ test('verified app custom host OAuth uses the configured Kody origin', async () 
 		`${customOrigin}${packageAppOauthPaths.login}?scope=profile`,
 	)
 	expect(response.status).toBe(302)
+	expect(response.headers.get('Strict-Transport-Security')).toBe(
+		'max-age=604800',
+	)
 	expect(new URL(response.headers.get('Location') ?? '').origin).toBe(appOrigin)
 })
 
@@ -252,9 +330,20 @@ test('anonymous and signed-in outsiders are not redirected to an app custom host
 	expect(new URL(ownerResponse.headers.get('Location') ?? '').origin).toBe(
 		customOrigin,
 	)
+
+	// A visitor who started on the app's own host returns there: the custom
+	// hostname would hold the session and leave the app host signed out.
+	const appHostResponse = await workerFetch(
+		`${appOrigin}/@${ownerUsername}/packages/demo/open?__kody_app_host=1`,
+		{ headers: { Cookie: sessionCookie } },
+	)
+	expect(appHostResponse.status).toBe(302)
+	expect(new URL(appHostResponse.headers.get('Location') ?? '').origin).toBe(
+		`https://demo--${ownerUsername}.packages.isolated.test`,
+	)
 })
 
-test('a verified app custom hostname serves at / behind the same host-only handoff', async () => {
+test('a private app on its verified custom hostname serves at / behind the same host-only handoff', async () => {
 	silenceExpectedConsoleErrors([
 		'Package app handler failed:',
 		'package-app-http-error',
@@ -311,6 +400,7 @@ test('a verified app custom hostname serves at / behind the same host-only hando
 	// serve may 404 (missing app) or 500 (host-setup); either means we passed
 	// the session gate. A 403/302 would mean handoff/session failed.
 	expect([404, 500]).toContain(served.status)
+	expect(served.headers.get('Strict-Transport-Security')).toBe('max-age=604800')
 	expect(served.headers.get('X-Kody-Handoff')).toBeNull()
 	expect(served.headers.get('Location')).toBeNull()
 	// OPTIONS is a preflight, not a mutation, so a foreign Origin still reaches
@@ -357,6 +447,7 @@ test('internet-visible apps skip an org-level custom hostname and go to the subd
 
 	const robots = await workerFetch(`https://${orgHostname}/robots.txt`)
 	expect(robots.status).toBe(200)
+	expect(robots.headers.get('Strict-Transport-Security')).toBe('max-age=604800')
 	expect(robots.headers.get('x-kody-default')).toBe('robots.txt')
 	await expect(robots.text()).resolves.toBe('User-agent: *\nAllow: /\n')
 
@@ -379,6 +470,28 @@ test('internet-visible apps skip an org-level custom hostname and go to the subd
 		orgHostname,
 	)
 
+	// The path-mount cutover retires `{handle}.kody.run/{app}/` only. The org
+	// domain keeps serving its apps by path, so the handoff still lands.
+	const mutableEnv = env as unknown as Record<string, string | undefined>
+	mutableEnv.PACKAGE_APP_PATH_MOUNT_CUTOVER_AT = '2020-01-01T00:00:00Z'
+	try {
+		const afterCutoverEntry = await workerFetch(
+			`${appOrigin}/@${orgSlug}/packages/${privateApp.slug}`,
+			{ headers: { Cookie: memberSession.split(';')[0] ?? '' } },
+		)
+		const handoffLocation = new URL(
+			afterCutoverEntry.headers.get('Location') ?? '',
+		)
+		expect(handoffLocation.host).toBe(orgHostname)
+		const handoff = await workerFetch(handoffLocation)
+		expect(handoff.status).toBe(302)
+		expect(
+			new URL(handoff.headers.get('Location') ?? '', handoffLocation).host,
+		).toBe(orgHostname)
+	} finally {
+		delete mutableEnv.PACKAGE_APP_PATH_MOUNT_CUTOVER_AT
+	}
+
 	// The org domain serves only session-gated apps. A signed-out visitor of
 	// an internet-visible app is not redirected there or to the subdomain;
 	// the page links at the subdomain.
@@ -388,7 +501,9 @@ test('internet-visible apps skip an org-level custom hostname and go to the subd
 	expect(publicEntry.status).toBe(200)
 	expect(publicEntry.headers.get('Location')).toBeNull()
 	const publicBody = await publicEntry.text()
-	expect(publicBody).toContain(`${accessFixtureOrigin}/${publicApp.slug}`)
+	expect(publicBody).toContain(
+		`https://${publicApp.slug}--${orgSlug}.packages.isolated.test/`,
+	)
 	expect(publicBody).not.toContain(orgHostname)
 	const publicPost = await workerFetch(
 		`${appOrigin}/@${orgSlug}/packages/${publicApp.slug}`,

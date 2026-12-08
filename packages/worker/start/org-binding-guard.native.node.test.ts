@@ -40,6 +40,8 @@ const personScopedAccountRoutes: Record<string, string> = {
 	'/account/usage': 'redirects to personal org usage',
 	'/account/credits': 'redirects to personal org credits ledger',
 	'/account/credentials': 'redirects to signup org credentials',
+	'/account/connected-apps':
+		'only shares a prefix with the org connect approval page',
 }
 
 type RouteEntry = {

@@ -1,14 +1,17 @@
 import { test, expect } from '@playwright/test'
 import { build } from 'esbuild'
 import { resolve } from 'node:path'
+import { spacingTokenCss } from './design-token-css.ts'
 let script: string
 const stubs: Record<string, string> = {
 	'../commands/provider.tsx': `export function CommandTrigger(){return null}`,
 	'workspace-uploads.tsx': `export function WorkspaceUploads({children}){return children}`,
-	'@tanstack/react-router': `export function useMatches(){return[{staticData:{navigation:{item:'files'}}}]}export function Outlet(){return <section data-testid="content" style={{height:'100vh',flex:1}}>Content</section>}`,
+	// Re-exports the real router so a new import in the layout still bundles;
+	// only the hooks the layout calls without a RouterProvider are faked.
+	'@tanstack/react-router': `export * from '@tanstack/react-router';export function useMatches(){return[{staticData:{navigation:{item:'files'}}}]}export function Outlet(){return <section data-testid="content" style={{height:'100vh',flex:1}}>Content</section>}`,
 	'__root.tsx': `export function useShellData(){return {session:{username:'jane',email:'jane@example.com',roles:[],organizations:[],featureFlags:{}}}}`,
 	'workspace-layout-policy.ts': `export function workspaceLayoutNavigation(){return {rail:'workspace'}}`,
-	'account-management-components.tsx': `export const noticeCardCss={};export function ShellWorkspaceSwitcher(){return <div style={{height:48,padding:'0 16px'}}><span>J</span><span data-rail-label>@jane</span></div>}export function ShellNavigation(){return <nav data-account-nav><a href="#" style={{display:'flex',alignItems:'center',gap:8,padding:'8px 12px'}}><svg data-testid="rail-icon" width="16" height="16"><path d="M0 0h16v16H0z"/></svg><span data-rail-label>Overview</span></a></nav>}`,
+	'account-management-components.tsx': `import{ExperimentBadge}from'./packages/worker/start/components/experiment-badge.tsx';export const noticeCardCss={};export function ShellWorkspaceSwitcher(){return <div style={{height:48,padding:'0 16px'}}><span>J</span><span data-rail-label>@jane</span></div>}export function ShellNavigation(){return <nav data-account-nav><a href="#" style={{display:'flex',alignItems:'center',gap:8,padding:'8px 12px'}}><svg data-testid="rail-icon" width="16" height="16"><path d="M0 0h16v16H0z"/></svg><span data-rail-label>Overview</span></a><a href="#execution-contexts"><span data-rail-label>Execution contexts</span><ExperimentBadge id="experiment-rail"/></a></nav>}`,
 	'account-management-link-nav.tsx': `export const accountManagementNarrowMq='@media(max-width:600px)'`,
 	'brand-context-menu.tsx': `export function BrandContextMenu({children}){return children}`,
 	'demo-indicator.tsx': `export function DemoIndicator(){return null}`,
@@ -18,7 +21,7 @@ const stubs: Record<string, string> = {
 test.beforeAll(async () => {
 	const result = await build({
 		stdin: {
-			contents: `import React from'react';import{createRoot}from'react-dom/client';import{WorkspaceLayout}from'./packages/worker/start/components/workspace-layout.tsx';import{WorkspaceExplorerLayout}from'./packages/worker/start/components/workspace-explorer-layout.tsx';const sidebar=<><div style={{display:'flex',alignItems:'center',padding:'2px 0',height:28,boxSizing:'content-box'}}><button style={{height:28}}>Files</button></div><input aria-label="Find files"/><a href="#">Launch</a></>;createRoot(document.getElementById('root')).render(new URL(location.href).searchParams.has('outer')?<WorkspaceLayout/>:<div style={{height:'100vh',display:'flex'}}><WorkspaceExplorerLayout sidebar={sidebar}>{toggle=><section aria-label="Document" style={{padding:'10px 32px',flex:1}}><div data-workspace-toolbar><button aria-label="Share" style={{height:28,border:0}}>Share</button>{toggle}</div>Content</section>}</WorkspaceExplorerLayout></div>);`,
+			contents: `import React from'react';import{createRoot}from'react-dom/client';import{WorkspaceLayout}from'./packages/worker/start/components/workspace-layout.tsx';import{WorkspaceExplorerLayout}from'./packages/worker/start/components/workspace-explorer-layout.tsx';const sidebar=<><div style={{display:'flex',alignItems:'center',padding:'2px 0',height:28,boxSizing:'content-box'}}><button style={{height:28}}>Files</button></div><input aria-label="Find files"/><a href="#">Launch</a></>;createRoot(document.getElementById('root')).render(new URL(location.href).searchParams.has('outer')?<WorkspaceLayout/>:<div style={{height:'100vh',display:'flex'}}><WorkspaceExplorerLayout sidebar={sidebar}>{toggle=><section aria-label="Document" style={{padding:'10px 32px',flex:1}}><div data-workspace-toolbar style={{display:'flex',alignItems:'center'}}><button aria-label="Share" style={{height:28,border:0}}>Share</button>{toggle}</div>Content</section>}</WorkspaceExplorerLayout></div>);`,
 			resolveDir: process.cwd(),
 			loader: 'tsx',
 		},
@@ -39,7 +42,10 @@ test.beforeAll(async () => {
 							filter:
 								/^(?:@tanstack\/react-router)$|(?:__root\.tsx|workspace-layout-policy\.ts|account-management-components\.tsx|account-management-link-nav\.tsx|workspace-uploads\.tsx|brand-context-menu\.tsx|demo-indicator\.tsx|org-switcher\.tsx|commands\/provider\.tsx|site-link\.tsx)$/,
 						},
-						(args) => ({ path: args.path, namespace: 'stub' }),
+						(args) =>
+							args.namespace === 'stub'
+								? undefined
+								: { path: args.path, namespace: 'stub' },
 					)
 					builder.onLoad({ filter: /.*/, namespace: 'stub' }, (args) => ({
 						loader: 'tsx',
@@ -59,7 +65,7 @@ test.beforeEach(async ({ page }) => {
 				? { contentType: 'application/javascript', body: script }
 				: {
 						contentType: 'text/html',
-						body: '<!doctype html><html><head><style>body{margin:0;font:14px system-ui}button{font:inherit}</style></head><body><div id="root"></div><script src="/app.js"></script></body></html>',
+						body: `<!doctype html><html><head><style>${spacingTokenCss}body{margin:0;font:14px system-ui}button{font:inherit}</style></head><body><div id="root"></div><script src="/app.js"></script></body></html>`,
 					},
 		),
 	)
@@ -71,17 +77,23 @@ test('file explorer resizes within limits, persists, and reveals over full-width
 	const separator = page.getByRole('separator', {
 		name: 'Resize file explorer',
 	})
-	await expect(separator).toHaveAttribute('aria-valuenow', '232')
+	const min = await separator.getAttribute('aria-valuemin')
+	const max = await separator.getAttribute('aria-valuemax')
+	const initial = Number(await separator.getAttribute('aria-valuenow'))
+	expect(min).toBeTruthy()
+	expect(max).toBeTruthy()
+	expect(Number(min)).toBeLessThan(initial)
+	expect(initial).toBeLessThan(Number(max))
 	await separator.press('End')
-	await expect(separator).toHaveAttribute('aria-valuenow', '360')
+	await expect(separator).toHaveAttribute('aria-valuenow', max!)
 	await separator.press('Home')
-	await expect(separator).toHaveAttribute('aria-valuenow', '180')
+	await expect(separator).toHaveAttribute('aria-valuenow', min!)
 	const box = (await separator.boundingBox())!
 	await page.mouse.move(box.x + 3, box.y + 100)
 	await page.mouse.down()
 	await page.mouse.move(box.x + 700, box.y + 100)
 	await page.mouse.up()
-	await expect(separator).toHaveAttribute('aria-valuenow', '360')
+	await expect(separator).toHaveAttribute('aria-valuenow', max!)
 	await page
 		.getByRole('button', { name: 'Hide file explorer', exact: true })
 		.click()
@@ -123,7 +135,7 @@ test('file explorer resizes within limits, persists, and reveals over full-width
 	await page.getByRole('button', { name: 'Keep file explorer open' }).click()
 	await expect(
 		page.getByRole('separator', { name: 'Resize file explorer' }),
-	).toHaveAttribute('aria-valuenow', '360')
+	).toHaveAttribute('aria-valuenow', max!)
 	await page.reload()
 	await expect(
 		page.getByRole('button', { name: 'Hide file explorer' }),
@@ -139,15 +151,35 @@ test('compact workspace rail centers its icons and uses 150ms/300ms hover intent
 			name: 'Workspace navigation',
 		}),
 		icon = page.getByTestId('rail-icon')
-	const before = (await icon.boundingBox())!
 	const bar = page.getByRole('group', { name: 'Sidebar mode' })
 	const pinnedBar = (await bar.boundingBox())!
+	const expandedWidth = (await rail.boundingBox())!.width
 	await page.getByRole('button', { name: 'Hide sidebar' }).click()
 	await page.mouse.move(900, 300)
-	await expect(rail).toHaveCSS('width', '52px')
+	await expect(rail).toHaveAttribute('data-rail-compact', 'true')
+	await expect(rail).not.toHaveAttribute('data-rail-expanded', 'true')
+	let compactColumn = Number.POSITIVE_INFINITY
+	await expect
+		.poll(async () => {
+			const next = (await page.getByTestId('content').boundingBox())!.x
+			const settled =
+				next > 0 &&
+				next < expandedWidth / 2 &&
+				Math.abs(next - compactColumn) < 1
+			compactColumn = next
+			return settled
+		})
+		.toBe(true)
+	await expect
+		.poll(async () => (await rail.boundingBox())!.width)
+		.toBeLessThan(expandedWidth)
+	const compactBox = (await rail.boundingBox())!
 	await expect(page.getByRole('group', { name: 'Sidebar mode' })).toBeHidden()
-	const after = (await icon.boundingBox())!
-	expect(after.x).toBeCloseTo(before.x - 8, 1)
+	const iconBox = (await icon.boundingBox())!
+	expect(iconBox.x).toBeGreaterThanOrEqual(compactBox.x)
+	expect(iconBox.x + iconBox.width).toBeLessThanOrEqual(
+		compactBox.x + compactBox.width + 1,
+	)
 	await expect(page.getByText('Overview', { exact: true })).toHaveCSS(
 		'opacity',
 		'0',
@@ -161,7 +193,10 @@ test('compact workspace rail centers its icons and uses 150ms/300ms hover intent
 	const floatingBar = (await bar.boundingBox())!
 	expect(floatingBar.x).toBeCloseTo(pinnedBar.x, 1)
 	expect(floatingBar.width).toBeCloseTo(pinnedBar.width, 1)
-	expect((await page.getByTestId('content').boundingBox())!.x).toBe(52)
+	const overlay = (await rail.boundingBox())!
+	const contentX = (await page.getByTestId('content').boundingBox())!.x
+	expect(Math.abs(contentX - compactColumn)).toBeLessThan(1)
+	expect(overlay.x + overlay.width).toBeGreaterThan(contentX)
 	await page.mouse.move(900, 300)
 	await page.clock.runFor(299)
 	await expect(rail).toHaveAttribute('data-rail-expanded', 'true')
@@ -178,6 +213,30 @@ test('compact workspace rail centers its icons and uses 150ms/300ms hover intent
 	)
 })
 
+test('Escape on a focused experiment link hides its tooltip before closing the compact rail', async ({
+	page,
+}) => {
+	await page.goto('https://sidebars.test/?outer')
+	const rail = page.getByRole('complementary', { name: 'Workspace navigation' })
+	await page.getByRole('button', { name: 'Hide sidebar' }).click()
+	await page.mouse.move(900, 300)
+	await expect(rail).toHaveAttribute('data-rail-compact', 'true')
+	const link = page.getByRole('link', { name: 'Execution contexts Experiment' })
+	for (let i = 0; i < 20; i++) {
+		if (await link.evaluate((el) => el === document.activeElement)) break
+		await page.keyboard.press('Tab')
+	}
+	await expect(link).toBeFocused()
+	await expect(rail).toHaveAttribute('data-rail-expanded', 'true')
+	const tooltip = page.locator('[role=tooltip]', { hasText: 'Experiment' })
+	await expect(tooltip).toBeVisible()
+	await page.keyboard.press('Escape')
+	await expect(tooltip).toBeHidden()
+	await expect(link).toBeFocused()
+	await expect(rail).toHaveAttribute('data-rail-expanded', 'true')
+	await page.keyboard.press('Escape')
+	await expect(rail).not.toHaveAttribute('data-rail-expanded', 'true')
+})
 test('sidebar modes persist and Keep open overrides responsive collapse', async ({
 	page,
 }) => {
@@ -242,7 +301,7 @@ test('responsive sidebar hydrates at a narrow width with the app renderer', asyn
 		},
 		define: { 'process.env.NODE_ENV': '"development"' },
 	})
-	const errors: string[] = []
+	const errors: Array<string> = []
 	page.on('pageerror', (error) => errors.push(error.message))
 	await page.route('https://sidebar-hydration.test/**', (route) =>
 		route.fulfill(
@@ -294,7 +353,7 @@ test('saved sidebar preferences are present in server markup and survive hydrati
 			url: 'https://saved-sidebars.test/',
 		},
 	])
-	const errors: string[] = []
+	const errors: Array<string> = []
 	page.on('pageerror', (error) => errors.push(error.message))
 	await page.route('https://saved-sidebars.test/**', (route) =>
 		route.fulfill(

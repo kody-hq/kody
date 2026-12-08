@@ -34,10 +34,11 @@ export const deletePackageCapability = defineDomainCapability(
 	capabilityDomainNames.packages,
 	{
 		name: 'packageDelete',
+		walletGuard: 'repo_change',
 		contextRuns: 'deny',
 		orgPermission: 'package:delete',
 		description:
-			'Permanently delete a saved package the signed-in user owns. This cannot be undone. It removes the package from the account and from /community if it was public, stops its jobs, clears package storage and package-scoped secrets, and best-effort deletes Artifacts repos. Existing forks keep their copies. Hiding (`packageUpdate` hidden) or making a package private is not deletion. Do not call this because a package is unused, failing, or over quota unless the owner explicitly asked to delete that specific package. Load it with packageGet or packageList, show the owner the package name and what will be destroyed, wait for them to type that name, then pass package_id and confirm_name matching the package name exactly.',
+			'Permanently delete an owned package: unlist from /community, stop jobs, clear package storage/scoped secrets and best-effort delete Artifacts repos. Forks remain. Hiding or making private is not deletion. Only call if the owner asks to delete this specific package. Load with packageGet or packageList; show name and losses, wait for the owner to type the exact name, then pass package_id and matching confirm_name.',
 		keywords: [
 			'package',
 			'delete',

@@ -1,5 +1,6 @@
 /** @jsxImportSource @emotion/react */
-import { useRef, useLayoutEffect } from 'react'
+import { useLayoutMeasure } from '../../lib/primitives.ts'
+import { useCallback, useRef } from 'react'
 import { colors } from '#universal/styles/tokens.ts'
 import { htmlPreviewPath } from '#universal/html-preview.ts'
 export function HtmlPreview({
@@ -35,18 +36,22 @@ export function HtmlPreview({
 				'*',
 			)
 	}
-	useLayoutEffect(sendContent, [
-		content,
-		timeline,
-		viewport?.width,
-		viewport?.height,
-	])
-	useLayoutEffect(sendTime, [timelineTime])
+	const frameRef = useCallback(
+		(node: HTMLIFrameElement | null) => {
+			frame.current = node
+			node?.contentWindow?.postMessage(
+				{ type: 'kody-html-preview', content, timeline, viewport },
+				'*',
+			)
+		},
+		[content, timeline, viewport],
+	)
+	useLayoutMeasure(sendTime, [timelineTime])
 
 	return (
 		<>
 			<iframe
-				ref={frame}
+				ref={frameRef}
 				src={htmlPreviewPath(orgSlug)}
 				onLoad={() => {
 					sendContent()

@@ -3,18 +3,17 @@ import {
 	CAPABILITY_EMBEDDING_DIMENSIONS,
 	deterministicEmbedding,
 	embedTextForVectorize,
-	getCapabilityVectorIndex,
 	isCapabilitySearchOffline,
 } from '#worker/vectorize/embedding.ts'
 import {
 	CAPABILITY_SEARCH_RRF_K,
-	blendLexicalAndVectorScore,
 	cosineSimilarity,
 	lexicalScore,
 	reciprocalRankFusion,
 	sortIdsByScore,
 	tokenizeSearchText,
 } from '#worker/vectorize/scoring.ts'
+import { vectorIndexForRead } from '#worker/vectorize/vector-index-resolver.ts'
 import { BUILTIN_VECTOR_NAMESPACE } from '#worker/vectorize/vector-namespaces.ts'
 
 /**
@@ -22,14 +21,14 @@ import { BUILTIN_VECTOR_NAMESPACE } from '#worker/vectorize/vector-namespaces.ts
  * CAPABILITY_VECTOR_INDEX (see capability-reindex.ts). Distinct from package /
  * memory / job kinds in the same index.
  */
-export const CAPABILITY_VECTOR_KIND = 'builtin'
+const CAPABILITY_VECTOR_KIND = 'builtin'
 
 /**
  * Always scope capability Vectorize queries to builtin capability vectors.
  * Caller-supplied RBAC/provider filters are merged with implicit AND; `kind` is
  * forced to builtin so callers cannot widen into packages or other corpora.
  */
-export function buildCapabilityVectorMetadataFilter(
+function buildCapabilityVectorMetadataFilter(
 	callerFilter?: VectorizeVectorMetadataFilter,
 ): VectorizeVectorMetadataFilter {
 	if (!callerFilter || Object.keys(callerFilter).length === 0) {
@@ -66,18 +65,7 @@ function capabilityLexicalScore(
 	return Math.min(1, documentScore + identityScore)
 }
 
-export function hybridSearchScore(lexical: number, vector: number): number {
-	return blendLexicalAndVectorScore(lexical, vector)
-}
-
-export function normalizeHybridSearchScore(input: {
-	lexical: number
-	vector: number
-}): number {
-	return hybridSearchScore(input.lexical, input.vector)
-}
-
-export type CapabilitySummaryRow = {
+type CapabilitySummaryRow = {
 	name: string
 	domain: string
 	description: string
@@ -85,7 +73,7 @@ export type CapabilitySummaryRow = {
 	requiredInputFields: Array<string>
 }
 
-export type CapabilityDetailRow = CapabilitySummaryRow & {
+type CapabilityDetailRow = CapabilitySummaryRow & {
 	description: string
 	keywords: Array<string>
 	readOnly: boolean
@@ -97,7 +85,7 @@ export type CapabilityDetailRow = CapabilitySummaryRow & {
 	outputFields?: Array<string>
 }
 
-export type RankedCapabilityHit = CapabilitySummaryRow | CapabilityDetailRow
+type RankedCapabilityHit = CapabilitySummaryRow | CapabilityDetailRow
 
 export type CapabilitySearchHit = RankedCapabilityHit & {
 	fusedScore: number
@@ -156,6 +144,11 @@ export async function searchCapabilities(input: {
 	 * once and pass the vector here to avoid a second Workers AI round-trip.
 	 */
 	queryVector?: ReadonlyArray<number>
+	/**
+	 * Caller's owner namespace. Builtins are duplicated into every split index,
+	 * so reading them from the caller's index keeps one search on one index.
+	 */
+	callerNamespace?: string | null
 }): Promise<{ matches: Array<CapabilitySearchHit>; offline: boolean }> {
 	const q = input.query.trim()
 	const specs = input.specs
@@ -204,13 +197,15 @@ export async function searchCapabilities(input: {
 		vectorOrder = sortIdsByScore(ids, (id) => vectorScoreById[id]!)
 		vectorHitIds = new Set(ids)
 	} else {
-		const index = getCapabilityVectorIndex(input.env)
-		if (!index) {
+		const vectorIndex = vectorIndexForRead(input.env, {
+			namespace: BUILTIN_VECTOR_NAMESPACE,
+			callerNamespace: input.callerNamespace,
+		})
+		if (!vectorIndex) {
 			throw new Error(
-				'CAPABILITY_VECTOR_INDEX binding is required for capability search outside offline mode.',
+				'A capability vector index binding is required for capability search outside offline mode.',
 			)
 		}
-		const vectorIndex = index
 		// Clone at the Vectorize boundary — Workers may mutate the query array.
 		const qVec = [
 			...(input.queryVector ?? (await embedTextForVectorize(input.env, q))),

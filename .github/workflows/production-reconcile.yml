@@ -1,0 +1,55 @@
+name: Daily production reconciliation
+
+on:
+  schedule:
+    - cron: '41 08 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  reconcile:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 20
+    environment: production
+    env:
+      HUSKY: '0'
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+      queue: max
+    steps:
+      - uses: actions/checkout@v6.0.2
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci
+      # The existing @kody/ci-cards integration files a Factory card for
+      # failed workflows on the default branch.
+      - name: Fully reconcile production resources and audit managed secrets
+        env:
+          DEPLOY_STATE_SECRET: ${{ secrets.COOKIE_SECRET }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_ZONE_ID: ${{ vars.CLOUDFLARE_ZONE_ID }}
+          APP_BASE_URL: ${{ vars.APP_BASE_URL }}
+          APP_LEGACY_HOSTS: ${{ vars.APP_LEGACY_HOSTS }}
+          APP_LEGACY_REDIRECT: ${{ vars.APP_LEGACY_REDIRECT }}
+          PACKAGE_APP_LEGACY_HOSTS: ${{ vars.PACKAGE_APP_LEGACY_HOSTS }}
+          PACKAGE_APP_LEGACY_REDIRECT: ${{ vars.PACKAGE_APP_LEGACY_REDIRECT }}
+          USER_EMAIL_DOMAIN: ${{ vars.USER_EMAIL_DOMAIN }}
+          SYSTEM_EMAIL_DOMAIN: ${{ vars.SYSTEM_EMAIL_DOMAIN }}
+          LEGACY_USER_EMAIL_DOMAINS: ${{ vars.LEGACY_USER_EMAIL_DOMAINS }}
+          LEGACY_SYSTEM_EMAIL_DOMAINS: ${{ vars.LEGACY_SYSTEM_EMAIL_DOMAINS }}
+          DMARC_REPORT_FORWARD_TO: ${{ vars.DMARC_REPORT_FORWARD_TO }}
+          PACKAGE_APP_ZONE_ID:
+            ${{ secrets.PACKAGE_APP_ZONE_ID || vars.PACKAGE_APP_ZONE_ID }}
+        run: |
+          status=0
+          node tools/ci/reconcile-inputs.ts origin --full || status=1
+          node tools/ci/reconcile-inputs.ts jobs --full || status=1
+          node tools/ci/reconcile-inputs.ts secrets || status=1
+          exit "$status"

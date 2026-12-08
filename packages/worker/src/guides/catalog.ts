@@ -12,6 +12,7 @@ import {
 	type DocsNavSection,
 } from '#universal/docs-nav.ts'
 import accountSecretSetup from '../../../../docs/guides/account-secret-setup.md'
+import ciOidc from '../../../../docs/guides/ci-oidc.md'
 import adminEvents from '../../../../docs/guides/admin-events.md'
 import connectYourAgent from '../../../../docs/guides/connect-your-agent.md'
 import museChat from '../../../../docs/guides/muse-chat.md'
@@ -40,7 +41,9 @@ import organizations from '../../../../docs/guides/organizations.md'
 import packageSharing from '../../../../docs/guides/package-sharing.md'
 import sharedPackages from '../../../../docs/guides/shared-packages.md'
 import packageSkills from '../../../../docs/guides/package-skills.md'
+import packageExportJsdoc from '../../../../docs/guides/package-export-jsdoc.md'
 import packageApps from '../../../../docs/guides/package-apps.md'
+import makingGreatApps from '../../../../docs/guides/making-great-apps.md'
 import packageAppCustomDomains from '../../../../docs/guides/package-app-custom-domains.md'
 import packageLifecycle from '../../../../docs/guides/package-lifecycle.md'
 import platformEfficiency from '../../../../docs/guides/platform-efficiency.md'
@@ -54,6 +57,7 @@ import packageSubscriptions from '../../../../docs/guides/package-subscriptions.
 import mcpEvents from '../../../../docs/guides/mcp-events.md'
 import executionContexts from '../../../../docs/guides/execution-contexts.md'
 import profiles from '../../../../docs/guides/profiles.md'
+import agentApps from '../../../../docs/guides/agent-apps.md'
 import wakeYourAgent from '../../../../docs/guides/wake-your-agent.md'
 import textYourAgent from '../../../../docs/guides/text-your-agent.md'
 import openmuse from '../../../../docs/guides/openmuse.md'
@@ -125,12 +129,16 @@ const guideSources: Array<{ slug: string; raw: string }> = [
 	{ slug: 'package-sharing', raw: packageSharing },
 	{ slug: 'shared-packages', raw: sharedPackages },
 	{ slug: 'package-skills', raw: packageSkills },
+	{ slug: 'package-export-jsdoc', raw: packageExportJsdoc },
+	{ slug: 'making-great-apps', raw: makingGreatApps },
 	{ slug: 'package-apps', raw: packageApps },
 	{ slug: 'package-app-custom-domains', raw: packageAppCustomDomains },
 	{ slug: 'package-subscriptions', raw: packageSubscriptions },
 	{ slug: 'mcp-events', raw: mcpEvents },
 	{ slug: 'execution-contexts', raw: executionContexts },
 	{ slug: 'profiles', raw: profiles },
+	{ slug: 'ci-oidc', raw: ciOidc },
+	{ slug: 'agent-apps', raw: agentApps },
 	{ slug: 'wake-your-agent', raw: wakeYourAgent },
 	{ slug: 'heavy-work-offload', raw: heavyWorkOffload },
 	{ slug: 'publish-large-packages', raw: publishLargePackages },
@@ -228,17 +236,6 @@ function guideIsAdvertised(guide: Guide, includeAdmin: boolean): boolean {
 	if (guide.unadvertised) return false
 	if (guide.adminOnly && !includeAdmin) return false
 	return true
-}
-
-/** Advertised platform docs in reading order. */
-export function listPlatformGuides(
-	options?: ListGuidesOptions,
-): ReadonlyArray<Guide> {
-	const includeAdmin = options?.includeAdmin === true
-	return guides.filter(
-		(guide) =>
-			guideIsAdvertised(guide, includeAdmin) && guide.category === 'platform',
-	)
 }
 
 /**

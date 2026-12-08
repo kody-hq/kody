@@ -12,6 +12,7 @@ const orgOwnedAccountSections = [
 	'agents',
 	'apps',
 	'credentials',
+	'dev-mockups',
 	'email',
 	'execution-contexts',
 	'files',
@@ -129,9 +130,10 @@ export function orgOwnedSectionForPath(
  * sections), so billing binds team organizations as well as the signup one.
  */
 export function parseOrgBillingPath(pathname: string): { slug: string } | null {
-	const match = /^\/@([^/]+)\/-\/billing(?:\/success|\/move-plan)?\/?$/.exec(
-		pathname,
-	)
+	const match =
+		/^\/@([^/]+)\/-\/billing(?:\/success|\/move-plan|\/checkout)?\/?$/.exec(
+			pathname,
+		)
 	const slug = match?.[1] ?? ''
 	return isOrganizationSlug(slug) ? { slug } : null
 }
@@ -162,6 +164,10 @@ function parseOrgApprovalBundlePath(
 	const slug = match?.[1] ?? ''
 	const bundleId = match?.[2] ?? ''
 	return isOrganizationSlug(slug) && bundleId ? { slug, bundleId } : null
+}
+
+export function orgSessionInsightsPath(slug: string) {
+	return `/@${slug}/${orgPageSeparator}/settings/session-insights`
 }
 
 export function orgUsagePath(slug: string) {
@@ -331,11 +337,14 @@ export function parseOrgManagementPath(
 	pathname: string,
 ): { slug: string; section: OrgManagementSection } | null {
 	const match = new RegExp(
-		`^/@([^/]+)/${orgPageSeparator}/(settings|members|teams|collaborators|grants(?:/user/[^/.]+|/team/[^/.]+|/everyone)?)/?$`,
+		`^/@([^/]+)/${orgPageSeparator}/(settings(?:/session-insights)?|members|teams|collaborators|grants(?:/user/[^/.]+|/team/[^/.]+|/everyone)?)/?$`,
 	).exec(pathname)
 	if (!match) return null
 	const slug = match[1] ?? ''
-	const section = match[2]?.replace(/\/(?:user\/.*|team\/.*|everyone)$/, '')
+	const section = match[2]?.replace(
+		/\/(?:user\/.*|team\/.*|everyone|session-insights)$/,
+		'',
+	)
 	if (
 		!isOrganizationSlug(slug) ||
 		!section ||
@@ -344,6 +353,15 @@ export function parseOrgManagementPath(
 		return null
 	}
 	return { slug, section: section as OrgManagementSection }
+}
+
+/** `/@acme/-/connect/secrets`: an approval page for a credential the org owns. */
+function parseOrgConnectPath(pathname: string): { slug: string } | null {
+	const match = new RegExp(
+		`^/@([^/]+)/${orgPageSeparator}/connect/secrets/?$`,
+	).exec(pathname)
+	const slug = match?.[1] ?? ''
+	return isOrganizationSlug(slug) ? { slug } : null
 }
 
 /**
@@ -361,6 +379,7 @@ export function orgSlugFromOrgOwnedPath(pathname: string) {
 		parseOrgCreditsPath(pathname)?.slug ??
 		parseOrgManagementPath(pathname)?.slug ??
 		parseOrgOverviewPath(pathname)?.slug ??
+		parseOrgConnectPath(pathname)?.slug ??
 		null
 	)
 }

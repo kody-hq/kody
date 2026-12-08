@@ -14,7 +14,9 @@ import {
 	invokeContractFreshnessCacheLimit,
 	invokeContractFreshnessTtlMs,
 } from '#worker/package-invocations/invoke-contract-cache.ts'
+import { getPackageNameScope } from '#worker/package-registry/package-name.ts'
 import { PromiseLruCache } from '#worker/package-registry/published-package-cache.ts'
+import { memoizePerRequest } from '#worker/request-context.ts'
 import {
 	parsePersonId,
 	personalOrgId,
@@ -83,39 +85,73 @@ export type PackageAppOrgOwner = {
  * Per-isolate cache for handle → org resolution on the package-app serving
  * path, same 15 s freshness tier as the owner row cache. Every package-app
  * request (HTML and `/_assets`) names its org by handle, so without this each
- * one pays the handle and org reads. Misses are not retained.
+ * one pays the handle and org reads. Misses are not retained across requests,
+ * so a just-created handle serves on its next request.
  */
 const packageAppOrgOwnerCache = new PromiseLruCache<PackageAppOrgOwner | null>({
 	ttlMs: invokeContractFreshnessTtlMs,
 	limit: invokeContractFreshnessCacheLimit,
 })
 
+/**
+ * The org a package found under `hostOrg` runs as. A package moved to another
+ * org keeps serving on its old host through the owner redirect, but always as
+ * its current owner; null when that owner no longer resolves.
+ */
+export async function resolveCurrentPackageAppOwner(input: {
+	env: Env
+	hostOrg: PackageAppOrgOwner
+	savedPackage: { userId: string; name: string } | null | undefined
+}): Promise<PackageAppOrgOwner | null> {
+	const ownerId = input.savedPackage?.userId
+	if (!input.savedPackage || !ownerId || ownerId === input.hostOrg.userId) {
+		return input.hostOrg
+	}
+	const handle = getPackageNameScope(input.savedPackage.name)
+	const current = handle
+		? await resolvePackageAppOrgOwnerByHandle({ env: input.env, handle })
+		: null
+	return current?.userId === ownerId ? current : null
+}
+
 export async function resolvePackageAppOrgOwnerByHandle(input: {
 	env: Env
 	handle: string
+	load?: () => Promise<PackageAppOrgOwner | null>
 }): Promise<PackageAppOrgOwner | null> {
 	const cacheKey = input.handle.trim().toLowerCase()
-	return await packageAppOrgOwnerCache.getOrCreate({
-		cacheKey,
-		create: async () => {
-			const identity = await findPublicOwnerIdentityByHandle({
-				db: input.env.APP_DB,
-				handle: input.handle,
-			})
-			const org = identity
-				? await getOrgById(input.env.APP_DB, identity.ownerId)
-				: null
-			if (!identity || !org) {
-				packageAppOrgOwnerCache.delete(cacheKey)
-				return null
-			}
-			return {
+	// One package-app request resolves its handle from several steps (profile
+	// app check, retired slug redirect, serve). The request memo keeps a miss
+	// to one handle and org read per request.
+	return await memoizePerRequest({
+		key: `package-app-org-owner:${cacheKey}`,
+		load: () =>
+			packageAppOrgOwnerCache.getOrCreate({
+				cacheKey,
+				create: async () => {
+					const org = await (input.load?.() ?? loadPackageAppOrgOwner(input))
+					if (!org) packageAppOrgOwnerCache.delete(cacheKey)
+					return org
+				},
+			}),
+	})
+}
+
+async function loadPackageAppOrgOwner(input: { env: Env; handle: string }) {
+	const identity = await findPublicOwnerIdentityByHandle({
+		db: input.env.APP_DB,
+		handle: input.handle,
+	})
+	const org = identity
+		? await getOrgById(input.env.APP_DB, identity.ownerId)
+		: null
+	return identity && org
+		? {
 				userId: identity.ownerId,
 				username: identity.handle,
 				displayName: org.display_name?.trim() || org.slug,
 			}
-		},
-	})
+		: null
 }
 
 export function invalidatePackageAppOwnerCache(input: {

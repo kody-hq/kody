@@ -27,8 +27,10 @@ export type PackageAppCapabilityHostFacts = {
 		names: Array<string>
 		computedCalls: number
 		mcpCalls: number
-		/** Imports that could not be followed (missing, computed, unparsable). */
+		/** Imports of other packages that could not be followed (missing, computed, unparsable). */
 		unresolvedImports: number
+		/** Imports in the app's own files that cannot be followed (computed `import()`, unparsable file). */
+		computedImports: number
 	}
 	observed: {
 		/** `capability_not_declared` call names from fallbacks and rejections. */
@@ -36,11 +38,11 @@ export type PackageAppCapabilityHostFacts = {
 		/** Observed `credential.named` refusals; no capability entry covers them. */
 		credentialNamedCalls: number
 	}
-	/** Builtin capability names; only these are ever added to a manifest. */
+	/** Builtin capability names eligible for addition from runtime evidence. */
 	platformCapabilityNames: Array<string>
 }
 
-export type PackageCodemodHostFactKind = 'package-app-capabilities'
+type PackageCodemodHostFactKind = 'package-app-capabilities'
 
 /** Host facts about the package being repaired, never read from its files. */
 export type PackageCodemodContext = {
@@ -59,36 +61,17 @@ export type PackageCodemodContext = {
 	packageAppCapabilities?: PackageAppCapabilityHostFacts
 }
 
-/**
- * How apply/revert write when Artifacts default-branch HEAD has drifted from
- * `published_commit`.
- *
- * - `head-and-published` (default) — today's path: require HEAD == published,
- *   then `syncArtifactSourceSnapshot` (moves HEAD and published together).
- *   Drifted packages stay `skipped_drift`.
- * - `published-only` — on drift, commit the transformed published tree as a
- *   child of `published_commit`, push to the durable `kody-published` ref, and
- *   advance published via finalize — without moving default-branch HEAD.
- *   Non-drifted applies still use `syncArtifactSourceSnapshot`.
- */
-export type PackageCodemodApplyMode = 'head-and-published' | 'published-only'
-
 export type PackageCodemod = {
 	id: string
 	description: string
-	/**
-	 * Opt-in write lane for drifted packages. Omit for the historical
-	 * head-and-published behavior (fleet default).
-	 */
-	applyMode?: PackageCodemodApplyMode
 	/** Host facts the engine computes and passes in through the context. */
 	hostFacts?: Array<PackageCodemodHostFactKind>
 	detect(
 		files: Record<string, string>,
 		context: PackageCodemodContext,
-	): Array<PackageCodemodFinding>
+	): Array<PackageCodemodFinding> | Promise<Array<PackageCodemodFinding>>
 	transform(
 		files: Record<string, string>,
 		context: PackageCodemodContext,
-	): PackageCodemodTransformResult
+	): PackageCodemodTransformResult | Promise<PackageCodemodTransformResult>
 }

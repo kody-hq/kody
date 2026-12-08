@@ -1,3 +1,4 @@
+import type * as BillingModule from './billing.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
@@ -9,7 +10,7 @@ import { provisionPersonalOrg } from './provision.ts'
 import { FreeOrgLimitError, countLiveFreeOwnedOrgs } from './billing.ts'
 
 vi.mock('./billing.ts', async (importOriginal) => {
-	const actual = await importOriginal<typeof import('./billing.ts')>()
+	const actual = await importOriginal<typeof BillingModule>()
 	return {
 		...actual,
 		countLiveFreeOwnedOrgs: vi.fn(actual.countLiveFreeOwnedOrgs),
@@ -29,6 +30,7 @@ import {
 	restoreResourceRow,
 	softDeleteOrg,
 	softDeleteUserAccount,
+	OrgRestoreNoOwnerError,
 } from './soft-delete.ts'
 import { withAccountWriteLease } from '#worker/account/deletion-state.ts'
 import * as JobManager from '#worker/jobs/manager-client.ts'
@@ -315,7 +317,7 @@ test('soft-delete tombstones memberships with the org even when a later step fai
 })
 
 test('org soft delete revokes team-bound API tokens and bootstrap codes', async () => {
-	const { env, appDb } = await createHarness()
+	const { env, appDb, auditDb } = await createHarness()
 	const orgId = ownerIdFromStored('org-token-revoke')
 	const memberId = 'member-token-1'
 	await seedOrg(appDb, orgId, 'token-revoke')
@@ -359,6 +361,10 @@ test('org soft delete revokes team-bound API tokens and bootstrap codes', async 
 		.bind(memberId, orgId, ts, ts)
 		.run()
 
+	await appDb
+		.prepare(`UPDATE api_tokens SET last_used_at = ? WHERE id = 'token-team'`)
+		.bind(now.toISOString())
+		.run()
 	const deleted = await softDeleteOrg({
 		env,
 		orgId,
@@ -379,6 +385,23 @@ test('org soft delete revokes team-bound API tokens and bootstrap codes', async 
 		.first<{ revoked_at: string | null; deleted_at: string | null }>()
 	expect(otherToken?.revoked_at).toBeNull()
 	expect(otherToken?.deleted_at).toBeNull()
+	expect(
+		await auditDb
+			.prepare(
+				`SELECT resource_id, actor_user_id, target_user_id, details_json FROM org_audit_events
+			 WHERE action = 'token.api_token.revoked'`,
+			)
+			.all(),
+	).toMatchObject({
+		results: [
+			{
+				resource_id: 'token-team',
+				actor_user_id: 'actor-1',
+				target_user_id: memberId,
+				details_json: JSON.stringify({ reason: 'org_deleted' }),
+			},
+		],
+	})
 	const boot = await appDb
 		.prepare(
 			`SELECT COUNT(*) AS n FROM cli_credential_bootstrap_codes WHERE id = 'boot-team'`,
@@ -530,7 +553,7 @@ test('org restore does not revive memberships for soft-deleted users', async () 
 	await appDb
 		.prepare(
 			`INSERT INTO org_memberships (org_id, user_id, role, created_at)
-			 VALUES (?, ?, 'member', ?), (?, ?, 'member', ?)`,
+			 VALUES (?, ?, 'owner', ?), (?, ?, 'member', ?)`,
 		)
 		.bind(orgId, liveMember, ts, orgId, deletedMember, ts)
 		.run()
@@ -560,6 +583,37 @@ test('org restore does not revive memberships for soft-deleted users', async () 
 		.bind(orgId, deletedMember)
 		.first<{ deleted_at: string | null }>()
 	expect(gone?.deleted_at).toBe(deleted.deletedAt)
+})
+
+test('restore refuses to revive members when no Owner survives', async () => {
+	const { env, appDb } = await createHarness()
+	const orgId = ownerIdFromStored('org-restore-no-owner')
+	await seedOrg(appDb, orgId, 'restore-no-owner')
+	const ts = '2026-01-01T00:00:00.000Z'
+	await appDb
+		.prepare(
+			`INSERT INTO users (
+				id, email, username, password_hash, created_at, updated_at, stable_user_id
+			) VALUES (1, 'member@example.com', 'member', 'x', ?, ?, 'member-only-1')`,
+		)
+		.bind(ts, ts)
+		.run()
+	await appDb
+		.prepare(
+			`INSERT INTO org_memberships (org_id, user_id, role, created_at)
+			 VALUES (?, 'member-only-1', 'member', ?), (?, 'purged-owner-1', 'owner', ?)`,
+		)
+		.bind(orgId, ts, orgId, ts)
+		.run()
+	await softDeleteOrg({ env, orgId, actorUserId: 'purged-owner-1', now })
+	await expect(
+		restoreOrg({ env, orgId, now: new Date(now.getTime() + 60_000) }),
+	).rejects.toBeInstanceOf(OrgRestoreNoOwnerError)
+	const org = await appDb
+		.prepare(`SELECT deleted_at FROM orgs WHERE id = ?`)
+		.bind(orgId)
+		.first<{ deleted_at: string | null }>()
+	expect(org?.deleted_at).toBeTruthy()
 })
 
 test('restore outside the 30-day window fails', async () => {

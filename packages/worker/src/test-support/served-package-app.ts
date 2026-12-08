@@ -1,3 +1,4 @@
+import { seedPackageAppPublisherProfile } from '#worker/test-support/package-app-publisher-profile.ts'
 import {
 	mintPersonId,
 	ownerIdFromStored,
@@ -8,6 +9,7 @@ import { env } from 'cloudflare:workers'
 import { expect } from 'vitest'
 import { ensureCreditWalletTestSchema } from '#worker/billing/test-schema.ts'
 import { ensureCommunityFlowSchema } from '#worker/community/community-flow-test-schema.ts'
+import { storePublishedCredentialNeeds } from '#worker/credentials/credential-needs-closure.ts'
 import { ensureEntitlementTestSchema } from '#worker/entitlements/test-schema.ts'
 import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
 import { ensurePersonalOrg } from '#worker/orgs/provision.ts'
@@ -85,6 +87,9 @@ async function ensureSchema() {
 		entry_point TEXT NOT NULL,
 		kv_key TEXT NOT NULL,
 		dependencies_json TEXT NOT NULL DEFAULT '[]',
+		built_in TEXT,
+		built_context_name TEXT,
+		bundle_sha256 TEXT,
 		created_at TEXT NOT NULL,
 		updated_at TEXT NOT NULL
 	)`)
@@ -98,12 +103,8 @@ async function ensureSchema() {
 		dependency_snapshot_json TEXT NOT NULL DEFAULT '{}',
 		approved_by_user_id TEXT NOT NULL,
 		approved_at TEXT NOT NULL,
-		created_at TEXT NOT NULL
-	)`)
-	await runSql(`CREATE TABLE IF NOT EXISTS package_app_rate_limits (
-		bucket_key TEXT PRIMARY KEY,
-		window_start INTEGER NOT NULL,
-		count INTEGER NOT NULL
+		created_at TEXT NOT NULL,
+		served_at TEXT
 	)`)
 	await ensureSecretBucketsTestSchema(env.APP_DB)
 	await ensureSoftDeleteTestColumns(env.APP_DB)
@@ -177,6 +178,12 @@ export async function setupServedPackageApp(input: {
 		now,
 		now,
 	)
+	await seedPackageAppPublisherProfile({
+		db: env.APP_DB,
+		orgId: appOwnerId,
+		packageId: savedPackage.id,
+		publisherId: ownerId,
+	})
 	await runSql(
 		`INSERT INTO entity_sources (
 			id, user_id, entity_kind, entity_id, repo_id, published_commit,
@@ -228,13 +235,19 @@ export async function setupServedPackageApp(input: {
 		source,
 		snapshot: { files: sourceFiles },
 	})
+	await storePublishedCredentialNeeds({
+		env,
+		source,
+		publishedCommit: savedPackage.publishedCommit,
+		files: sourceFiles,
+	})
 	const owner = {
 		userId: ownerIdFromStored(appOwnerId),
 		username: appSlug,
 		email: 'owner@example.com',
 	}
 
-	async function serve(input: {
+	async function fetchApp(input: {
 		visitor: RuntimePackageAppVisitor | null
 		identity?: { userId: string; username: string } | null
 		inboundHeaders?: Record<string, string>
@@ -283,9 +296,13 @@ export async function setupServedPackageApp(input: {
 			}),
 			appWorker.visit.ticket,
 		)
-		const response = await appWorker.stub
+		return await appWorker.stub
 			.getEntrypoint(appWorker.entrypointName)
 			.fetch(request)
+	}
+
+	async function serve(input: Parameters<typeof fetchApp>[0]) {
+		const response = await fetchApp(input)
 		const text = await response.text()
 		expect(response.status).toBe(200)
 		return JSON.parse(text) as Record<string, unknown>
@@ -298,6 +315,7 @@ export async function setupServedPackageApp(input: {
 		appSlug,
 		packageId: savedPackage.id,
 		savedPackage,
+		fetchApp,
 		serve,
 	}
 }

@@ -23,10 +23,11 @@ import {
 } from '#mcp/memory/memory-owner.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import { requireMcpRequest, requireMcpUser } from './require-user.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 export const memoryPersonalOnlyOrgPermission = 'none' as const
 
-export const memoryRequiresPersonActorMessage =
+const memoryRequiresPersonActorMessage =
 	'Memory is personal-only and needs a person actor. Team-owned background jobs without an enablement actor cannot read or write personal memory.'
 
 export type PersonalMemoryAuth = {
@@ -40,9 +41,7 @@ export type PersonalMemoryAuth = {
  * user id. Team-owned background jobs use a synthetic MCP user whose id is the
  * team org; their actor is the enabling person.
  */
-export function resolvePersonalMemoryPersonId(
-	ctx: CapabilityContext,
-): PersonId {
+function resolvePersonalMemoryPersonId(ctx: CapabilityContext): PersonId {
 	const user = requireMcpUser(ctx.callerContext)
 	const bound = requireMcpRequest(ctx.callerContext)
 	if (bound.actor?.userId) return bound.actor.userId
@@ -58,9 +57,7 @@ export function resolvePersonalMemoryPersonId(
 	return user.userId
 }
 
-export function requirePersonalMemoryAuth(
-	ctx: CapabilityContext,
-): PersonalMemoryAuth {
+function requirePersonalMemoryAuth(ctx: CapabilityContext): PersonalMemoryAuth {
 	const user = requireMcpUser(ctx.callerContext)
 	const bound = requireMcpRequest(ctx.callerContext)
 	const personId = resolvePersonalMemoryPersonId(ctx)
@@ -95,7 +92,8 @@ async function loadPersonEmail(
 			.bind(personOwnerId)
 			.first<{ email: string | null }>()
 		return row?.email ?? null
-	} catch {
+	} catch (error) {
+		reportHandledError('load-person-email', error)
 		return null
 	}
 }

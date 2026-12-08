@@ -10,7 +10,8 @@ import { publicAsset } from '../public-assets.ts'
  *   types, so every string goes through the framework's escaping.
  * - Raw HTML tokens (block and inline) are rendered as escaped literal text,
  *   never as markup. First-party guides (`linkPolicy: 'first-party'`) may
- *   additionally emit allowlisted `<details>` / `<summary>`, GitHub-style
+ *   additionally emit standalone section anchors, allowlisted `<details>` /
+ *   `<summary>`, GitHub-style
  *   `> [!TIP]` callouts, `> [!WATCH]` YouTube figures (validated video
  *   id, privacy-enhanced embed, click to play), and `> [!DIAGRAM] <id>`
  *   figures drawn from a fixed first-party registry. Untrusted markdown
@@ -58,6 +59,7 @@ import { renderMarkdownHeadingAnchor } from './markdown-heading-anchor.tsx'
 import { renderDocDiagram } from './doc-diagrams.tsx'
 import {
 	markdownInlineText,
+	markdownSectionAnchor,
 	decodeMarkdownText,
 	markdownBlockText,
 	firstPartyAlertKind,
@@ -81,7 +83,8 @@ import {
 	getAccentCalloutCss,
 	nativeDisclosureCss,
 } from '#universal/styles/style-primitives.ts'
-import { colors } from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
+import { Checkbox } from './choice-controls.tsx'
 
 const allowedLinkProtocols = new Set(['http:', 'https:', 'mailto:'])
 
@@ -214,7 +217,11 @@ function getSafeMarkdownLinkHref(href: string): string | null {
 	return url.href
 }
 
-type ResolvedMarkdownLink = { href: string; external: boolean }
+type ResolvedMarkdownLink = {
+	href: string
+	external: boolean
+	fragment?: boolean
+}
 
 /**
  * Resolves a link under the render options' policy. Under `first-party`,
@@ -226,6 +233,10 @@ function resolveMarkdownLink(
 	href: string,
 	options: ResolvedRenderOptions,
 ): ResolvedMarkdownLink | null {
+	// Same-page heading or footnote anchors stay on the page under any policy.
+	if (/^#[^\s#]+$/.test(href)) {
+		return { href, external: false, fragment: true }
+	}
 	if (options.linkPolicy === 'first-party' && href.startsWith('/')) {
 		let url: URL
 		try {
@@ -288,6 +299,13 @@ function renderLink(
 ): ReactNode {
 	const resolved = resolveMarkdownLink(href, options)
 	if (!resolved) return <span key={key}>{children}</span>
+	if (resolved.fragment) {
+		return (
+			<a key={key} href={resolved.href}>
+				{children}
+			</a>
+		)
+	}
 	if (!resolved.external) {
 		return (
 			<SiteLink key={key} href={resolved.href}>
@@ -387,6 +405,7 @@ function renderToken(
 							videoId={watch.videoId}
 							title={watch.title}
 							label={watch.label}
+							vertical={watch.vertical}
 						/>
 					)
 				}
@@ -454,7 +473,7 @@ function renderToken(
 			const items = listToken.items.map((item, index) => (
 				<li key={index}>
 					{item.checked !== undefined ? (
-						<input type="checkbox" disabled checked={item.checked} />
+						<Checkbox disabled checked={item.checked} />
 					) : null}
 					{item.children.map((child, childIndex) =>
 						child.type === 'paragraph' && !listToken.loose ? (
@@ -487,6 +506,7 @@ function renderToken(
 					data-markdown-table=""
 					data-markdown-table-compact-last={compactLast ? '' : undefined}
 				>
+					{/* oxlint-disable-next-line kody-custom/no-raw-table -- authored markdown tables use the prose stylesheet. */}
 					<table>
 						<thead>
 							<tr>
@@ -576,7 +596,12 @@ function renderToken(
 			return renderLink(key, token.src, token.alt || token.src, options)
 		}
 		case 'html':
-		case 'inlineHtml':
+		case 'inlineHtml': {
+			const anchor =
+				token.type === 'html' &&
+				options.linkPolicy === 'first-party' &&
+				markdownSectionAnchor(token.value)
+			if (anchor) return <span key={key} id={anchor} aria-hidden="true" />
 			// Comment-only tokens carry author/agent notes (guides embed agent
 			// steering in HTML comments); showing them as literal text would
 			// leak scaffolding into the page, so they render as nothing under
@@ -585,6 +610,7 @@ function renderToken(
 			// document.
 			if (isHtmlCommentOnly(token.value)) return null
 			return token.value
+		}
 		case 'text':
 			return decodeMarkdownText(token.value)
 		default:
@@ -629,7 +655,7 @@ export function renderMarkdownNodes(
 }
 
 const firstPartyCalloutBoxCss = {
-	margin: '0 0 1.4rem',
+	margin: `0 0 ${spacing.lg}`,
 	maxWidth: '62ch',
 	'& > strong': {
 		fontSize: '0.92rem',
@@ -643,6 +669,6 @@ const firstPartyCalloutBoxCss = {
 
 const firstPartyDetailsCss = {
 	...nativeDisclosureCss,
-	margin: '1.4rem 0 0',
+	margin: `${spacing.lg} 0 0`,
 	maxWidth: '62ch',
 } satisfies CSSObject

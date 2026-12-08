@@ -1,7 +1,10 @@
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
-import { resolveOwnedPackageSource } from '#mcp/capabilities/packages/resolve-package-source.ts'
+import {
+	type PackageLookupCaller,
+	resolveOwnedPackageSource,
+} from '#mcp/capabilities/packages/resolve-package-source.ts'
 import { getSavedPackageById } from '#worker/package-registry/repo.ts'
 import {
 	getEntitySourceByEntity,
@@ -48,6 +51,7 @@ async function requirePackageTarget(input: {
 	userId: OwnerId
 	ownerScope: string
 	target: Extract<RepoTarget, { kind: 'package' }>
+	caller: PackageLookupCaller
 }): Promise<{ source: EntitySourceRow; resolvedTarget: RepoResolvedTarget }> {
 	const resolved = await resolveOwnedPackageSource({
 		db: input.db,
@@ -57,6 +61,7 @@ async function requirePackageTarget(input: {
 			'package_id' in input.target
 				? { package_id: input.target.package_id }
 				: { kody_id: input.target.kody_id },
+		caller: input.caller,
 	})
 	return {
 		source: resolved.source,
@@ -114,6 +119,7 @@ export async function resolveRepoSourceReference(input: {
 	userId: OwnerId
 	ownerScope: string
 	args: Pick<RepoOpenSessionInput, 'source_id' | 'target'>
+	caller: PackageLookupCaller
 }): Promise<{ source: EntitySourceRow; resolvedTarget: RepoResolvedTarget }> {
 	if (input.args.source_id) {
 		const source = await requireOwnedEntitySource({
@@ -140,6 +146,7 @@ export async function resolveRepoSourceReference(input: {
 				userId: input.userId,
 				ownerScope: input.ownerScope,
 				target: input.args.target,
+				caller: input.caller,
 			})
 		case 'repo':
 			return requirePlainRepoTarget({
@@ -156,7 +163,7 @@ export async function resolveRepoSourceReference(input: {
 	}
 }
 
-export async function resolveRepoTargetFromSource(input: {
+async function resolveRepoTargetFromSource(input: {
 	db: D1Database
 	userId: OwnerId
 	sourceId: string

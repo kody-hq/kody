@@ -1,16 +1,17 @@
 /** @jsxImportSource @emotion/react */
-import { ModalDialog } from '../components/modal-dialog.tsx'
-import { useEffect, useState, useId } from 'react'
+import { Button } from '../components/button.tsx'
+import { Dialog } from '../components/dialog.tsx'
+import { useCallback, useState, useId } from 'react'
 import type { CSSObject } from '@emotion/react'
 import { CopyTextButton } from '../components/copy-text-button.tsx'
 import { formatTimestampDate } from '../components/local-timestamp.tsx'
 import type { AccountPackageSecurityAudit } from '#universal/loader-data.ts'
 import { packageSecurityAuditAnchor } from '#universal/package-security-audit-prompt.ts'
-import { communityStatusPillBoxCss } from '#universal/community-status-pill.ts'
 import {
-	getGhostButtonCss,
-	hoverMq,
-} from '#universal/styles/style-primitives.ts'
+	PackageSecurityAuditReport,
+	PackageSecurityAuditVerdictBadge,
+} from '../components/package-security-audit-report.tsx'
+import { hoverMq } from '#universal/styles/style-primitives.ts'
 import {
 	colors,
 	radius,
@@ -44,16 +45,14 @@ export function PackageSecurityAuditField({
 	function openDialog() {
 		setOpen(true)
 	}
+	// The audited link mounts once the audit lands, so a deep link opens it then.
+	const openFromHash = useCallback((node: HTMLAnchorElement | null) => {
+		if (node && window.location.hash === `#${packageSecurityAuditAnchor}`)
+			setOpen(true)
+	}, [])
 	function closeDialog() {
 		setOpen(false)
 	}
-	useEffect(() => {
-		if (
-			audit.status === 'audited' &&
-			window.location.hash === `#${packageSecurityAuditAnchor}`
-		)
-			openDialog()
-	}, [audit.status])
 
 	return (
 		<section
@@ -71,6 +70,7 @@ export function PackageSecurityAuditField({
 					No security audit performed. Publish this package to audit it.
 				</p>
 			) : audit.status === 'not_audited' ? (
+				// oxlint-disable-next-line kody-custom/prefer-shared-button -- the field value itself, styled as the same text link as the audited row's anchor
 				<button
 					type="button"
 					data-testid="package-security-audit-open"
@@ -82,13 +82,9 @@ export function PackageSecurityAuditField({
 				</button>
 			) : (
 				<p css={auditedRowCss}>
-					<span
-						data-testid="package-security-audit-verdict"
-						css={audit.verdict === 'pass' ? passPillCss : concernsPillCss}
-					>
-						{audit.verdict === 'pass' ? 'Pass' : 'Concerns'}
-					</span>
+					<PackageSecurityAuditVerdictBadge verdict={audit.verdict} />
 					<a
+						ref={openFromHash}
 						href={`#${packageSecurityAuditAnchor}`}
 						data-testid="package-security-audit-open"
 						aria-haspopup="dialog"
@@ -114,16 +110,17 @@ export function PackageSecurityAuditField({
 					: 'Informational only. Have your agent review this version before you approve. It never approves anything for you.'}
 			</p>
 			{open && audit.status !== 'unpublished' && (
-				<ModalDialog
-					label={
+				<Dialog
+					open
+					aria-label={
 						audit.status === 'not_audited'
 							? 'Ask your agent for a security audit'
-							: 'Security audit summary'
+							: 'Security audit'
 					}
-					testId="package-security-audit-dialog"
-					width={640}
+					data-testid="package-security-audit-dialog"
+					size="lg"
 					flush
-					dismissOnOutside
+					dismissOnOutsideClick
 					onClose={closeDialog}
 				>
 					<div css={dialogBodyCss}>
@@ -151,28 +148,29 @@ export function PackageSecurityAuditField({
 										variant="pill"
 										size="sm"
 									/>
-									<button
+									<Button
 										type="button"
 										data-testid="package-security-audit-close"
-										css={getGhostButtonCss({ size: 'sm' })}
+										variant="secondary"
 										onClick={closeDialog}
 									>
 										Close
-									</button>
+									</Button>
 								</div>
 							</>
 						) : (
 							<>
 								<h3 id={dialogTitleId} css={dialogTitleCss}>
-									Security audit summary
+									Security audit
 								</h3>
-								<p css={dialogTextCss}>
-									{auditedLabel(audit)}
-									{audit.recordedBy ? ` · recorded by ${audit.recordedBy}` : ''}
-									{' · '}
-									{audit.verdict === 'pass'
-										? 'No concerns found'
-										: 'Concerns found'}
+								<p css={auditedRowCss}>
+									<PackageSecurityAuditVerdictBadge verdict={audit.verdict} />
+									<span css={dialogTextCss}>
+										{auditedLabel(audit)}
+										{audit.recordedBy
+											? ` · recorded by ${audit.recordedBy}`
+											: ''}
+									</span>
 								</p>
 								<p
 									data-testid="package-security-audit-summary"
@@ -180,20 +178,36 @@ export function PackageSecurityAuditField({
 								>
 									{audit.summary}
 								</p>
+								<PackageSecurityAuditReport audit={audit} detail />
+								{audit.reauditPrompt ? (
+									<details data-testid="package-security-audit-reaudit">
+										<summary css={linkButtonCss}>
+											Re-audit for the full rubric
+										</summary>
+										<pre css={promptCss}>{audit.reauditPrompt}</pre>
+										<CopyTextButton
+											value={audit.reauditPrompt}
+											idleLabel="Copy prompt"
+											ariaLabel="Copy security audit prompt"
+											variant="pill"
+											size="sm"
+										/>
+									</details>
+								) : null}
 								<div css={dialogActionsCss}>
-									<button
+									<Button
 										type="button"
 										data-testid="package-security-audit-close"
-										css={getGhostButtonCss({ size: 'sm' })}
+										variant="secondary"
 										onClick={closeDialog}
 									>
 										Close
-									</button>
+									</Button>
 								</div>
 							</>
 						)}
 					</div>
-				</ModalDialog>
+				</Dialog>
 			)}
 		</section>
 	)
@@ -261,18 +275,6 @@ const auditedRowCss: CSSObject = {
 	alignItems: 'center',
 	gap: spacing.sm,
 	minWidth: 0,
-}
-
-const passPillCss: CSSObject = {
-	...communityStatusPillBoxCss,
-	color: colors.primaryText,
-	backgroundColor: colors.primarySoft,
-}
-
-const concernsPillCss: CSSObject = {
-	...communityStatusPillBoxCss,
-	color: colors.warningText,
-	backgroundColor: 'color-mix(in srgb, var(--color-warning) 18%, transparent)',
 }
 
 const dialogBodyCss: CSSObject = {

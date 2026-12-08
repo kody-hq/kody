@@ -11,6 +11,33 @@ import {
 } from '#worker/test-support/module-graph.ts'
 import { SavedPackageNotFoundError } from './package-import-resolution.ts'
 
+const publishedSnapshots = new Map<string, Record<string, string>>()
+
+vi.mock('#worker/repo/entity-sources.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof import('#worker/repo/entity-sources.ts')>()),
+	getEntitySourceById: async (_db: unknown, sourceId: string) => ({
+		id: sourceId,
+		user_id: 'user-1',
+		manifest_path: 'package.json',
+		source_root: '/',
+	}),
+}))
+
+vi.mock('#worker/repo/published-source.ts', async (importOriginal) => ({
+	...(await importOriginal<
+		typeof import('#worker/repo/published-source.ts')
+	>()),
+	loadPublishedEntitySource: async (input: {
+		sourceId: string
+		source: { published_commit: string }
+	}) => ({
+		files:
+			publishedSnapshots.get(
+				`${input.sourceId}:${input.source.published_commit}`,
+			) ?? {},
+	}),
+}))
+
 vi.mock('#worker/worker-bundler-modules.ts', () => ({
 	importWorkerBundler: async () => ({
 		createWorker: (...args: Array<unknown>) => mockModule.createWorker(...args),
@@ -22,6 +49,15 @@ vi.mock('#worker/package-registry/repo.ts', () => ({
 		mockModule.resolveSavedPackageRef(...args),
 	getSavedPackageByName: (...args: Array<unknown>) =>
 		mockModule.getSavedPackageByName(...args),
+	findSavedPackageIdByOwnerRedirect: async () => null,
+}))
+
+vi.mock('#worker/identity/user-lookup.ts', () => ({
+	findPublicOwnerIdentityByHandle: async () => null,
+}))
+
+vi.mock('#worker/orgs/repo.ts', () => ({
+	getOrgById: async () => null,
 }))
 
 vi.mock('#worker/package-registry/source.ts', () => ({
@@ -407,6 +443,292 @@ export default async function run() {
 	mockModule.loadPublishedBundleArtifactsByIdentities.mockReset()
 })
 
+test('live dependency observations exclude historical pins from composed artifacts', async () => {
+	passThroughBundler()
+	const wrapper = createSavedPackageRecord()
+	const dependency = {
+		...createSavedPackageRecord({
+			name: '@kentcdodds/dependency',
+			kodyId: 'dependency',
+			sourceId: 'dep-source',
+		}),
+		id: 'dep-package',
+	}
+	const loaded = createLoadedPackageSource()
+	const snapshot = {
+		sourceId: dependency.sourceId,
+		packageId: dependency.id,
+		kodyId: dependency.kodyId,
+		publishedCommit: 'dep-old',
+	}
+	const wrapperEntry =
+		loaded.manifest.exports?.['.']?.replace(/^\.\//u, '') ?? 'index.js'
+	publishedSnapshots.set(
+		`${wrapper.sourceId}:commit-1`,
+		makePackageFiles(wrapper.name, loaded.manifest.kody, {
+			[wrapperEntry]: `export { value } from 'kody:${dependency.name}'`,
+		}),
+	)
+	const historicalWrapperFiles = makePackageFiles(
+		wrapper.name,
+		loaded.manifest.kody,
+		{
+			[wrapperEntry]: "export { value } from 'kody:@former/dependency'",
+		},
+	)
+	historicalWrapperFiles['package.json'] = JSON.stringify({
+		...JSON.parse(historicalWrapperFiles['package.json']!),
+		dependencies: { lodash: '^4.0.0' },
+	})
+	publishedSnapshots.set(
+		`${wrapper.sourceId}:wrapper-built-old`,
+		historicalWrapperFiles,
+	)
+	publishedSnapshots.set(
+		`${dependency.sourceId}:dep-old`,
+		makePackageFiles(
+			dependency.name,
+			{ ...loaded.manifest.kody, id: dependency.kodyId },
+			{ 'index.js': 'export const value = "leaf"' },
+		),
+	)
+	mockModule.getSavedPackageByName.mockImplementation(
+		async (_db, { name }) =>
+			[wrapper, dependency].find((row) => row.name === name) ?? null,
+	)
+	mockModule.loadPackageSourceBySourceId.mockImplementation(
+		async ({ sourceId }) =>
+			sourceId === wrapper.sourceId
+				? {
+						...loaded,
+						manifest: { ...loaded.manifest, dependencies: [dependency.name] },
+						files: {
+							...loaded.files,
+							[wrapperEntry]: `export { value } from 'kody:${dependency.name}'`,
+						},
+					}
+				: {
+						...loaded,
+						source: {
+							id: dependency.sourceId,
+							published_commit: 'dep-current',
+						},
+						manifest: { ...loaded.manifest, name: dependency.name },
+					},
+	)
+	mockModule.loadPublishedBundleArtifactsByIdentities.mockResolvedValue(
+		new Map(),
+	)
+	mockModule.loadPublishedBundleArtifactByIdentity.mockImplementation(
+		async ({ sourceId }) =>
+			sourceId === wrapper.sourceId
+				? {
+						row: {},
+						artifact: {
+							kind: 'importable-module',
+							mainModule: 'index.js',
+							publishedCommit: 'commit-1',
+							modules: {
+								'index.js': 'export const value = "built with dep-old"',
+							},
+							dependencies: [snapshot],
+							packageContext: null,
+						},
+					}
+				: null,
+	)
+	const onResolvedDependencies = vi.fn()
+	const input = {
+		...graphInput,
+		onResolvedDependencies,
+		sourceFiles: makePackageFiles(
+			'@kentcdodds/local-package',
+			{
+				...localKody,
+				dependencies: [wrapper.name, dependency.name],
+			},
+			{
+				'wrapper.js': `export { value } from 'kody:${wrapper.name}'`,
+				'direct.js': `export { value } from 'kody:${dependency.name}'`,
+			},
+		),
+	}
+
+	const viaWrapper = await buildKodyModuleBundle({
+		...input,
+		entryPoint: 'wrapper.js',
+	})
+	const direct = await buildKodyModuleBundle({
+		...input,
+		entryPoint: 'direct.js',
+	})
+
+	expect(viaWrapper.dependencies).toContainEqual({
+		...snapshot,
+		transitive: true,
+	})
+	expect(direct.dependencies).toContainEqual(
+		expect.objectContaining({
+			sourceId: dependency.sourceId,
+			publishedCommit: 'dep-current',
+		}),
+	)
+	expect(onResolvedDependencies).toHaveBeenNthCalledWith(
+		1,
+		[
+			expect.objectContaining({
+				sourceId: wrapper.sourceId,
+				publishedCommit: 'commit-1',
+			}),
+		],
+		[
+			{
+				importer: null,
+				specifier: `kody:${wrapper.name}`,
+				pin: {
+					sourceId: wrapper.sourceId,
+					publishedCommit: 'commit-1',
+					packageName: wrapper.name,
+				},
+				embeddedPins: [
+					{
+						sourceId: dependency.sourceId,
+						publishedCommit: 'dep-old',
+						packageName: undefined,
+					},
+				],
+			},
+		],
+	)
+	expect(onResolvedDependencies).toHaveBeenNthCalledWith(
+		2,
+		[
+			expect.objectContaining({
+				sourceId: dependency.sourceId,
+				publishedCommit: 'dep-current',
+			}),
+		],
+		[
+			expect.objectContaining({
+				importer: null,
+				specifier: `kody:${dependency.name}`,
+				pin: {
+					sourceId: dependency.sourceId,
+					publishedCommit: 'dep-current',
+					packageName: dependency.name,
+				},
+			}),
+		],
+	)
+	const onCredentialSourceFallback = vi.fn()
+	const rebuilt = await buildKodyModuleBundle({
+		...input,
+		entryPoint: 'wrapper.js',
+		onCredentialSourceFallback,
+	})
+	expect(onCredentialSourceFallback).toHaveBeenCalledExactlyOnceWith(
+		wrapper.name,
+		'wrapper.js',
+	)
+	expect(rebuilt.credentialImports).toEqual([
+		expect.objectContaining({
+			importer: null,
+			specifier: `kody:${wrapper.name}`,
+		}),
+		expect.objectContaining({
+			importer: `kody:${wrapper.name}`,
+			specifier: `kody:${dependency.name}`,
+			pin: expect.objectContaining({ publishedCommit: 'dep-current' }),
+		}),
+	])
+	expect(onResolvedDependencies).toHaveBeenNthCalledWith(3, expect.any(Array), [
+		expect.objectContaining({
+			importer: null,
+			specifier: `kody:${wrapper.name}`,
+		}),
+		expect.objectContaining({
+			importer: `kody:${wrapper.name}`,
+			specifier: `kody:${dependency.name}`,
+			pin: expect.objectContaining({ publishedCommit: 'dep-current' }),
+		}),
+	])
+	mockModule.loadPackageSourceBySourceId.mockImplementation(async () => ({
+		...loaded,
+		files: {
+			...historicalWrapperFiles,
+			[wrapperEntry]: 'export const value = "current"',
+		},
+	}))
+	mockModule.loadPublishedBundleArtifactByIdentity.mockImplementation(
+		async ({ sourceId }) =>
+			sourceId === wrapper.sourceId
+				? {
+						row: {},
+						artifact: {
+							kind: 'importable-module',
+							mainModule: 'index.js',
+							publishedCommit: 'wrapper-built-old',
+							modules: {
+								'index.js': 'export const value = "built with dep-old"',
+							},
+							dependencies: [snapshot],
+							credentialImports: [
+								{
+									importer: null,
+									specifier: 'kody:@former/dependency',
+									pin: {
+										sourceId: dependency.sourceId,
+										publishedCommit: 'dep-old',
+									},
+									embeddedPins: [],
+								},
+							],
+							packageBindingRewrite: 1,
+							packageContext: null,
+						},
+					}
+				: null,
+	)
+	onCredentialSourceFallback.mockClear()
+	const composed = await buildKodyModuleBundle({
+		...input,
+		entryPoint: 'wrapper.js',
+		onCredentialSourceFallback,
+	})
+	expect(onCredentialSourceFallback).not.toHaveBeenCalled()
+	expect(composed.credentialImports).toEqual([
+		{
+			importer: null,
+			specifier: `kody:${wrapper.name}`,
+			pin: {
+				sourceId: wrapper.sourceId,
+				publishedCommit: 'wrapper-built-old',
+				packageName: wrapper.name,
+			},
+			embeddedImports: [
+				{
+					importer: null,
+					specifier: 'kody:@former/dependency',
+					pin: { sourceId: dependency.sourceId, publishedCommit: 'dep-old' },
+					embeddedPins: [],
+				},
+			],
+		},
+	])
+	publishedSnapshots.delete(`${dependency.sourceId}:dep-old`)
+	await expect(
+		buildKodyModuleBundle({
+			...input,
+			entryPoint: 'wrapper.js',
+			onCredentialSourceFallback,
+		}),
+	).rejects.toThrow('declares npm dependencies ("lodash")')
+	expect(onCredentialSourceFallback).toHaveBeenCalledExactlyOnceWith(
+		wrapper.name,
+		'wrapper.js',
+	)
+})
+
 test('buildKodyModuleBundle rejects nested dynamic kody package import rewrites clearly', async () => {
 	await expect(
 		buildLocal(`export default async function run() {
@@ -498,7 +820,7 @@ test('buildKodyModuleBundle rejects kody id shorthand imports', async () => {
 	).catch((error: unknown) => error)
 	expect(thrown).toBeInstanceOf(SavedPackageNotFoundError)
 	expect((thrown as Error).message).toBe(
-		'Saved package "@example-package/follow-up-on-pr-agent" was not found in this org. Imports resolve only within the caller\'s org; to use a package from another org, communityFork it into this org and import the copy.',
+		'Saved package "@example-package/follow-up-on-pr-agent" was not found in this org. Imports resolve only within the caller\'s org; to use a package from another org, communityFork it into this org and import the copy. If you have access to the owning org, run with --org <slug> (or set KODY_ORG), or use that org\'s MCP connection.',
 	)
 	expect(mockModule.getSavedPackageByName).toHaveBeenCalledWith(
 		{},

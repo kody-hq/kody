@@ -16,7 +16,7 @@ import {
 	requireDeadLetterQueue,
 } from './dead-letter-queue-shared.ts'
 
-export const deadLetterPurgeBatchSize = 200
+const deadLetterPurgeBatchSize = 200
 const auditWriteChunkSize = 25
 
 const inputSchema = z.object({

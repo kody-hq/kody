@@ -1,10 +1,17 @@
 /** @jsxImportSource @emotion/react */
+import { Table } from '../components/table.tsx'
+import { appHotkeys } from '../commands/hotkeys.ts'
+import {
+	useExternalInstanceSync,
+	useResourceLifetime,
+} from '../lib/primitives.ts'
 import {
 	createContext,
 	createElement,
 	useContext,
 	useCallback,
-	useEffect,
+	lazy,
+	Suspense,
 	useRef,
 	useMemo,
 	useId,
@@ -35,6 +42,21 @@ import {
 	isInTable,
 	toggleHeaderRow,
 } from '@tiptap/pm/tables'
+import {
+	workspaceContentsNode,
+	workspaceTextAttributes,
+} from '#universal/workspace-page-document.ts'
+import {
+	WorkspaceTable as LegacyWorkspaceTable,
+	workspaceTableParts,
+	WorkspaceTables,
+	workspaceTableLimitMessage,
+} from './workspace-table.ts'
+import {
+	agentEditLayerStyle,
+	editRangeRects,
+	mountAgentEditOverlay,
+} from './file-agent-edit-overlay.ts'
 import { workspaceTableExtensions } from './workspace-page-table.ts'
 import { workspaceFileAncestors } from './workspace-breadcrumbs.tsx'
 import StarterKit from '@tiptap/starter-kit'
@@ -75,6 +97,7 @@ import {
 	isPageListKind,
 	maxPageListDepth,
 	pageLinkBlockId,
+	workspaceLinkUrl,
 	writeWorkspacePage,
 	workspacePageHeadings,
 	workspacePageMediaType,
@@ -89,21 +112,30 @@ import {
 	type ContextAction,
 } from '../components/context-menu-surface.tsx'
 import { BlockPicker, type BlockChoice } from './block-picker.tsx'
-import {
-	getPrimaryButtonCss,
-	getGhostButtonCss,
-	inputCss,
-} from '#universal/styles/style-primitives.ts'
+import { getFieldControlCss } from '#universal/styles/style-primitives.ts'
 import { Combobox } from '../components/combobox.tsx'
 import { ControlTooltip } from '../components/control-tooltip.tsx'
-import { renderIcon } from '../components/icon.tsx'
 import { ModalDialog } from '../components/modal-dialog.tsx'
 import {
 	WorkspacePageFind,
 	WorkspacePageFindExtension,
 } from './workspace-page-find.tsx'
-import { colors, typography } from '#universal/styles/tokens.ts'
+import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import { workspaceProse } from './workspace-prose.ts'
+import { Textarea, Input } from '../components/input.tsx'
+import { renderIcon } from '../components/icon.tsx'
+import { Checkbox } from '../components/choice-controls.tsx'
+import { Button } from '../components/button.tsx'
+
+const MermaidPreview = lazy(() => import('./workspace-mermaid.tsx'))
+
+function WorkspaceMermaid({ source }: { source: string }) {
+	return (
+		<Suspense fallback={null}>
+			<MermaidPreview source={source} />
+		</Suspense>
+	)
+}
 
 const labels = {
 	paragraph: 'Text',
@@ -113,6 +145,10 @@ const labels = {
 	task: 'Checklist',
 	quote: 'Quote',
 	callout: 'Callout',
+	numbered: 'Numbered list item',
+	link: 'Link URL',
+	mermaid: 'Mermaid source',
+	collapse: 'Collapsible block',
 	code: 'Code',
 }
 const inlineStyles = {
@@ -159,26 +195,29 @@ const control = {
 	background: 'transparent',
 	border: 0,
 	borderRadius: 4,
-	padding: '3px 5px',
+	padding: `${spacing.xs} ${spacing.xs}`,
 	cursor: 'pointer',
 	'&:hover': {
 		background: `color-mix(in srgb, ${colors.text} 7%, transparent)`,
 	},
 }
-function PlusIcon() {
-	return (
-		<svg
-			aria-hidden="true"
-			width="14"
-			height="14"
-			viewBox="0 0 16 16"
-			fill="none"
-			stroke="currentColor"
-			strokeWidth="1.3"
-		>
-			<path d="M8 3v10M3 8h10" />
-		</svg>
-	)
+function isolateEditorControl(event: { stopPropagation(): void }) {
+	event.stopPropagation()
+}
+function blockPlainText(block: Exclude<PageBlock, { kind: 'file' }>) {
+	if (block.kind === 'table')
+		return block.rows
+			.map((row) =>
+				row
+					.map((cell) => cell.paragraphs.map(({ text }) => text).join(' '))
+					.join('\t'),
+			)
+			.join('\n')
+	if (block.kind === 'contents' || block.kind === 'toc')
+		return 'Table of contents'
+	if (block.kind === 'collapse' || block.kind === 'link')
+		return [block.title, block.text].filter(Boolean).join('\n')
+	return block.text
 }
 
 const SingleSourceBlock = Extension.create({
@@ -211,7 +250,30 @@ const SingleSourceBlock = Extension.create({
 	},
 })
 
-const noThreads: FileThread[] = []
+function LinkCard({ title, source }: { title: string; source: string }) {
+	const url = workspaceLinkUrl(source)
+	if (!url)
+		return (
+			<div className="block-text">
+				{[title, source].filter(Boolean).join('\n')}
+			</div>
+		)
+	return (
+		<a
+			className="block-link-card"
+			href={url.href}
+			target="_blank"
+			rel="noopener noreferrer"
+		>
+			<strong>{title.trim() || url.hostname}</strong>
+			<span>
+				{title.trim() ? url.host : url.pathname + url.search + url.hash}
+			</span>
+		</a>
+	)
+}
+
+const noThreads: Array<FileThread> = []
 export function WorkspacePageEditor({
 	content,
 	onChange,
@@ -221,6 +283,7 @@ export function WorkspacePageEditor({
 	pageId,
 	orgSlug,
 	embedded = false,
+	loadLinkTitle,
 	collaboration,
 	onComment,
 	onSuggest,
@@ -233,7 +296,7 @@ export function WorkspacePageEditor({
 	pageId?: string
 	orgSlug?: string
 	embedded?: boolean
-	threads?: FileThread[]
+	threads?: Array<FileThread>
 	onSelectThread?: (thread: FileThread) => void
 	onComment?: (anchor: CommentAnchor) => void
 	onSuggest?: (
@@ -244,9 +307,10 @@ export function WorkspacePageEditor({
 	draftAnchor?: CommentAnchor
 	collaboration?: FileRoomClient
 	onChange?: (value: string) => void
-	files: FileMetadata[]
-	linkFiles?: FileMetadata[]
+	files: Array<FileMetadata>
+	linkFiles?: Array<FileMetadata>
 	renderFile: RenderPageFile<ReactNode>
+	loadLinkTitle?: (url: string) => Promise<string | null>
 }) {
 	const blocks = useMemo(
 		() => readWorkspacePage(content)?.blocks ?? [],
@@ -299,6 +363,7 @@ export function WorkspacePageEditor({
 	const [suggesting, setSuggesting] = useState(false)
 	const [suggestionError, setSuggestionError] = useState('')
 	const canvas = useRef<HTMLDivElement>(null)
+	const editLayer = useRef<HTMLDivElement>(null)
 	const editorSurface = useRef<HTMLDivElement>(null)
 	const [count, setCount] = useState<{
 		selected: boolean
@@ -377,7 +442,11 @@ export function WorkspacePageEditor({
 			...documentExtensions.map((extension) =>
 				collaboration && extension.name === 'starterKit'
 					? extension.configure({ undoRedo: false })
-					: extension,
+					: extension.name === WorkspaceTables.name
+						? extension.configure({
+								onTableLimit: () => setMessage(workspaceTableLimitMessage),
+							})
+						: extension,
 			),
 			...(collaboration
 				? [
@@ -448,7 +517,7 @@ export function WorkspacePageEditor({
 							: null
 					if (!target) return true
 					const doc = view.state.doc
-					const ids: string[] = []
+					const ids: Array<string> = []
 					doc.forEach((node) => ids.push(node.attrs.id))
 					const index = ids.indexOf(target.dataset.pageBlockId ?? '')
 					if (index < 0 || !ids.includes(id)) return true
@@ -528,7 +597,9 @@ export function WorkspacePageEditor({
 				empty &&
 				$from.parent.type.name === 'workspaceText' &&
 				$from.parent.textContent === '/' &&
-				$from.parent.attrs.kind !== 'code'
+				!['code', 'callout', 'collapse', 'link', 'mermaid'].includes(
+					$from.parent.attrs.kind,
+				)
 			) {
 				const element = editor.view.nodeDOM($from.before())
 				if (element instanceof HTMLElement)
@@ -619,8 +690,8 @@ export function WorkspacePageEditor({
 		enabled: !!editor && editable && !linkEditorOpen,
 		meta: { name: 'Insert or edit a link' },
 	})
-	useEffect(() => {
-		if (embedded) return
+	useResourceLifetime(() => {
+		if (embedded || (!editor && blocks.length === 0)) return () => {}
 		function followBlockLink() {
 			const hash = window.location.hash
 			const id = pageLinkBlockId(hash)
@@ -648,7 +719,7 @@ export function WorkspacePageEditor({
 		}
 	}, [blocks, editor, embedded, hiddenBlocks, revealSection])
 
-	useEffect(() => {
+	useExternalInstanceSync(() => {
 		const anchor = threads?.find(
 			(thread) => thread.id === activeThreadId,
 		)?.anchor
@@ -662,9 +733,10 @@ export function WorkspacePageEditor({
 		)
 	}, [activeThreadId, threads, hiddenBlocks, revealSection])
 
-	useEffect(() => {
+	useExternalInstanceSync(() => {
 		if (editor)
 			editor.view.dispatch(editor.state.tr.setMeta('comments-updated', true))
+		// oxlint-disable-next-line react/exhaustive-deps -- comment changes redraw the editor decorations
 	}, [editor, threads, activeThreadId, draftAnchor])
 	function selectedCommentAnchor(): CommentAnchor | null {
 		if (!editor || !collaboration) return null
@@ -726,14 +798,13 @@ export function WorkspacePageEditor({
 			setCommentRect(null)
 		}
 	}
-	useHotkey('Mod+Alt+M', commentSelection, {
+	useHotkey(appHotkeys['editor.comment'], commentSelection, {
 		target: canvas,
 		ignoreInputs: false,
 		enabled: !!onComment && !!collaboration,
-		meta: { name: 'Comment on selection' },
 	})
-	useEffect(() => {
-		if (!editor || (!editable && !(onComment && collaboration))) return
+	useResourceLifetime(() => {
+		if (!editor || (!editable && !(onComment && collaboration))) return () => {}
 		const update = () => {
 			const range = window.getSelection()
 			const active = document.activeElement
@@ -780,23 +851,61 @@ export function WorkspacePageEditor({
 			window.removeEventListener('resize', update)
 		}
 	}, [editor, onComment, collaboration, editable])
-	useEffect(() => {
+	useResourceLifetime(() => {
+		const layer = editLayer.current
+		if (!editor || !collaboration || !layer) return () => {}
+		const view = editor.view
+		return mountAgentEditOverlay(
+			collaboration,
+			view.dom,
+			view.dom,
+			layer,
+			({ start, end }) => {
+				const positions = pageEditorPositions(view.state)
+				if (!positions) return []
+				const from = positions.decode(JSON.stringify(start))
+				const to = positions.decode(JSON.stringify(end))
+				if (
+					from === null ||
+					to === null ||
+					from < 0 ||
+					to < from ||
+					to > view.state.doc.content.size
+				)
+					return []
+				if (from === to) {
+					const { left, top, bottom } = view.coordsAtPos(from)
+					return [new DOMRect(left, top, 0, bottom - top)]
+				}
+				return editRangeRects(view.domAtPos(from, 1), view.domAtPos(to, -1))
+			},
+		)
+	}, [editor, collaboration])
+	useExternalInstanceSync(() => {
 		editor?.setEditable(editable)
 	}, [editor, editable])
-	useEffect(() => {
+	useExternalInstanceSync(() => {
 		if (collaboration || !editor) return
 		const document = editor.schema.nodeFromJSON(blocksToDocument(blocks))
 		if (!editor.state.doc.eq(document))
 			editor.commands.setContent(document, { emitUpdate: false })
 	}, [editor, blocks, collaboration])
-	useEffect(() => {
+	useExternalInstanceSync(() => {
 		if (!focus || !editor) return
 		editor.state.doc.forEach((node, pos) => {
-			if (node.attrs.id === focus.id && node.isTextblock)
+			if (node.attrs.id !== focus.id) return
+			if (node.type.name === 'workspaceTable') editor.commands.focus(pos + 3)
+			else if (node.isTextblock) {
+				const element = editor.view.nodeDOM(pos)
+				if (element instanceof HTMLElement) {
+					const section = element.querySelector('details')
+					if (section) section.open = true
+				}
 				editor.commands.focus(focus.end ? pos + node.nodeSize - 1 : pos + 1)
+			}
 		})
 	}, [focus, editor])
-	function change(next: PageBlock[]) {
+	function change(next: Array<PageBlock>) {
 		if (!editor || !onChange) return
 		if (collaboration) {
 			replaceCollaborativeContent(
@@ -847,27 +956,39 @@ export function WorkspacePageEditor({
 									})),
 								),
 							}
-						: {
-								id,
-								kind: choice.kind,
-								text,
-								...(existing &&
-									'listDepth' in existing &&
-									isPageListKind(choice.kind) && {
-										listDepth: existing.listDepth,
-									}),
-								...(existing &&
-								'text' in existing &&
-								existing.text === text &&
-								existing.marks
-									? { marks: existing.marks }
-									: {}),
-								...(existing &&
-								'text' in existing &&
-								existing.checked !== undefined
-									? { checked: existing.checked }
-									: {}),
-							}
+						: choice.kind === 'link' || choice.kind === 'collapse'
+							? {
+									id,
+									kind: choice.kind,
+									text,
+									title: existing && 'title' in existing ? existing.title : '',
+									marks:
+										existing && 'text' in existing && existing.text === text
+											? existing.marks
+											: undefined,
+								}
+							: {
+									id,
+									kind: choice.kind,
+									text,
+
+									...(existing &&
+										'listDepth' in existing &&
+										isPageListKind(choice.kind) && {
+											listDepth: existing.listDepth,
+										}),
+									...(existing &&
+									'text' in existing &&
+									existing.text === text &&
+									existing.marks
+										? { marks: existing.marks }
+										: {}),
+									...(existing &&
+									'checked' in existing &&
+									existing.checked !== undefined
+										? { checked: existing.checked }
+										: {}),
+								}
 		if (picker.mode !== 'insert' && existing) update(next)
 		else if (blocks.length < 250)
 			change([
@@ -886,7 +1007,7 @@ export function WorkspacePageEditor({
 		}
 		setPicker(null)
 	}
-	function actions(target: Element): ContextAction[] | undefined {
+	function actions(target: Element): Array<ContextAction> | undefined {
 		if (embedded) return
 		const id = target.closest<HTMLElement>('[data-page-block-id]')?.dataset
 			.pageBlockId
@@ -895,7 +1016,7 @@ export function WorkspacePageEditor({
 		if (!block) return
 		// File previews retain file actions, while their gutter manages the embed block.
 		if (block.kind === 'file' && !target.closest('[data-block-gutter]')) return
-		const result: ContextAction[] = [
+		const result: Array<ContextAction> = [
 			{
 				id: 'copy-link',
 				label: 'Copy block link',
@@ -931,7 +1052,7 @@ export function WorkspacePageEditor({
 				label: 'Copy text',
 				run: async () => {
 					try {
-						await navigator.clipboard.writeText(block.text)
+						await navigator.clipboard.writeText(blockPlainText(block))
 					} catch {
 						setMessage('Could not copy the text.')
 					}
@@ -943,7 +1064,7 @@ export function WorkspacePageEditor({
 				block.kind === 'file'
 					? (files.find((file) => file.id === block.fileId)?.name ??
 						'Attached file')
-					: block.kind === 'toc'
+					: block.kind === 'toc' || block.kind === 'contents'
 						? 'Table of contents'
 						: block.kind === 'table'
 							? 'Table'
@@ -1071,6 +1192,7 @@ export function WorkspacePageEditor({
 				editable: !!onChange,
 				openPicker: setPicker,
 				headings,
+				loadLinkTitle,
 				collapsible,
 				collapsedSections,
 				hiddenBlocks,
@@ -1099,7 +1221,8 @@ export function WorkspacePageEditor({
 						{editable &&
 							editor &&
 							Object.entries(inlineStyles).map(([style, item]) => (
-								<button
+								<Button
+									variant="ghost"
 									key={style}
 									type="button"
 									aria-label={item.label}
@@ -1117,12 +1240,13 @@ export function WorkspacePageEditor({
 									onClick={() => editor.chain().focus().toggleMark(style).run()}
 								>
 									{createElement(item.tag, null, item.letter)}
-								</button>
+								</Button>
 							))}
 						{editable && editor && !editor.state.selection.empty && (
 							<ControlTooltip
 								trigger={
-									<button
+									<Button
+										variant="ghost"
 										type="button"
 										aria-label={
 											editor.isActive('link') ? 'Edit link' : 'Add link'
@@ -1132,7 +1256,7 @@ export function WorkspacePageEditor({
 										onClick={openLinkEditor}
 									>
 										{renderIcon('link')}
-									</button>
+									</Button>
 								}
 							>
 								{editor.isActive('link') ? 'Edit link' : 'Add link'}
@@ -1153,7 +1277,8 @@ export function WorkspacePageEditor({
 								<ControlTooltip
 									key={label}
 									trigger={
-										<button
+										<Button
+											variant="ghost"
 											type="button"
 											aria-label={'Move selected blocks ' + label}
 											css={{ ...control, minWidth: 28, minHeight: 30 }}
@@ -1172,7 +1297,7 @@ export function WorkspacePageEditor({
 											{renderIcon(
 												label === 'up' ? 'chevron-up' : 'chevron-down',
 											)}
-										</button>
+										</Button>
 									}
 								>
 									{'Move selected blocks ' + label}
@@ -1188,7 +1313,8 @@ export function WorkspacePageEditor({
 								'workspaceText' && (
 								<ControlTooltip
 									trigger={
-										<button
+										<Button
+											variant="ghost"
 											type="button"
 											aria-label="Suggest an edit"
 											css={{ ...control, minWidth: 28 }}
@@ -1196,7 +1322,7 @@ export function WorkspacePageEditor({
 											onClick={suggestSelection}
 										>
 											{renderIcon('edit')}
-										</button>
+										</Button>
 									}
 								>
 									Suggest an edit
@@ -1217,7 +1343,7 @@ export function WorkspacePageEditor({
 						/>
 					)}
 					{!embedded && headings.length > 0 && (
-						<details css={{ marginBlockEnd: '1rem' }}>
+						<details css={{ marginBlockEnd: spacing.md }}>
 							<summary css={{ color: colors.textMuted, cursor: 'pointer' }}>
 								Outline
 							</summary>
@@ -1225,7 +1351,16 @@ export function WorkspacePageEditor({
 						</details>
 					)}
 					{editor ? (
-						<EditorContent editor={editor} ref={editorSurface} />
+						<>
+							<EditorContent editor={editor} ref={editorSurface} />
+							{collaboration && (
+								<div
+									ref={editLayer}
+									aria-hidden="true"
+									css={agentEditLayerStyle}
+								/>
+							)}
+						</>
 					) : (
 						blocks.map((block) => (
 							<div
@@ -1243,14 +1378,23 @@ export function WorkspacePageEditor({
 							>
 								{block.kind === 'file' ? (
 									renderFile(block.fileId, block)
-								) : block.kind === 'toc' ? (
+								) : block.kind === 'toc' || block.kind === 'contents' ? (
 									<PageHeadingLinks
 										label="Table of contents"
 										headings={headings}
 									/>
+								) : block.kind === 'link' ? (
+									<LinkCard title={block.title} source={block.text} />
+								) : block.kind === 'mermaid' && block.text.trim() ? (
+									<WorkspaceMermaid source={block.text} />
+								) : block.kind === 'collapse' ? (
+									<details>
+										<summary>{block.title || 'Section'}</summary>
+										<div className="block-text">{renderInlineText(block)}</div>
+									</details>
 								) : block.kind === 'table' ? (
 									<div className="workspace-table-scroll">
-										<table>
+										<Table>
 											<tbody>
 												{block.rows.map((row, rowIndex) => (
 													<tr key={rowIndex}>
@@ -1272,19 +1416,19 @@ export function WorkspacePageEditor({
 													</tr>
 												))}
 											</tbody>
-										</table>
+										</Table>
 									</div>
 								) : (
 									<div className="block-row">
 										{block.kind === 'task' && (
-											<input
-												type="checkbox"
+											<Checkbox
 												aria-label={block.text || 'Task'}
 												checked={block.checked ?? false}
 												disabled
 											/>
 										)}
-										{block.kind === 'ordered' && (
+										{(block.kind === 'ordered' ||
+											block.kind === 'numbered') && (
 											<span className="block-number" aria-hidden="true" />
 										)}
 										{block.kind === 'bullet' && (
@@ -1302,15 +1446,11 @@ export function WorkspacePageEditor({
 						))
 					)}
 					{onChange && !embedded && blocks.length < 250 && (
-						<button
+						<Button
 							type="button"
-							css={{
-								...control,
-								display: 'flex',
-								alignItems: 'center',
-								gap: 7,
-								marginTop: 8,
-							}}
+							variant="ghost"
+							size="xs"
+							css={{ marginTop: spacing.sm }}
 							aria-label="Add block"
 							onClick={(event) =>
 								setPicker({
@@ -1321,9 +1461,9 @@ export function WorkspacePageEditor({
 								})
 							}
 						>
-							<PlusIcon />
+							{renderIcon('plus', { size: '14px' })}
 							Add block
-						</button>
+						</Button>
 					)}
 					{picker && (
 						<BlockPicker
@@ -1336,17 +1476,23 @@ export function WorkspacePageEditor({
 							onClose={closePicker}
 						/>
 					)}
-					<button type="button" css={control} onClick={showWordCount}>
+					<Button
+						variant="ghost"
+						type="button"
+						css={control}
+						onClick={showWordCount}
+					>
 						Word count
-					</button>
+					</Button>
 					{editor && !findOpen && (
-						<button
+						<Button
+							variant="ghost"
 							type="button"
 							css={control}
 							onClick={() => setFindOpen(true)}
 						>
 							Find in page
-						</button>
+						</Button>
 					)}
 					{count && (
 						<ModalDialog
@@ -1361,13 +1507,14 @@ export function WorkspacePageEditor({
 							</h2>
 							<p>{count.words.toLocaleString()} words</p>
 							<p>{count.characters.toLocaleString()} characters</p>
-							<button
+							<Button
+								variant="ghost"
 								type="button"
 								css={control}
 								onClick={() => setCount(null)}
 							>
 								Done
-							</button>
+							</Button>
 						</ModalDialog>
 					)}
 					{linkDraft && editor && (
@@ -1377,7 +1524,7 @@ export function WorkspacePageEditor({
 							onClose={() => setLinkDraft(undefined)}
 						>
 							<form
-								css={{ display: 'grid', gap: 12 }}
+								css={{ display: 'grid', gap: `calc(${spacing.xs} * 12 / 4)` }}
 								onSubmit={(event) => {
 									event.preventDefault()
 									let href = linkDraft.href.trim()
@@ -1424,10 +1571,10 @@ export function WorkspacePageEditor({
 								}}
 							>
 								{linkDraft.text !== undefined && (
-									<label css={{ display: 'grid', gap: 4 }}>
+									<label css={{ display: 'grid', gap: spacing.xs }}>
 										Link text
-										<input
-											css={inputCss}
+										<Input
+											css={getFieldControlCss()}
 											value={linkDraft.text}
 											onChange={(event) =>
 												setLinkDraft({ ...linkDraft, text: event.target.value })
@@ -1435,12 +1582,12 @@ export function WorkspacePageEditor({
 										/>
 									</label>
 								)}
-								<label css={{ display: 'grid', gap: 4 }}>
+								<label css={{ display: 'grid', gap: spacing.xs }}>
 									Link address
-									<input
+									<Input
 										type="text"
 										inputMode="url"
-										css={inputCss}
+										css={getFieldControlCss()}
 										value={linkDraft.href}
 										placeholder="https://example.com"
 										onChange={(event) =>
@@ -1473,10 +1620,17 @@ export function WorkspacePageEditor({
 										}}
 									/>
 								)}
-								<div css={{ display: 'flex', justifyContent: 'end', gap: 8 }}>
+								<div
+									css={{
+										display: 'flex',
+										justifyContent: 'end',
+										gap: spacing.sm,
+									}}
+								>
 									{isPageLink(linkDraft.href.trim()) && (
-										<a
-											css={[getGhostButtonCss(), { marginInlineEnd: 'auto' }]}
+										<Button
+											variant="ghost"
+											css={{ marginInlineEnd: 'auto' }}
 											href={linkDraft.href.trim()}
 											target={
 												pageLinkBlockId(linkDraft.href.trim())
@@ -1487,10 +1641,11 @@ export function WorkspacePageEditor({
 											rel="noopener noreferrer"
 										>
 											Open link
-										</a>
+										</Button>
 									)}
 									{editor.isActive('link') && (
-										<button
+										<Button
+											variant="ghost"
 											css={control}
 											type="button"
 											onClick={() => {
@@ -1512,17 +1667,19 @@ export function WorkspacePageEditor({
 											}}
 										>
 											Remove link
-										</button>
+										</Button>
 									)}
-									<button
+									<Button
+										variant="ghost"
 										css={control}
 										type="button"
 										onClick={() => setLinkDraft(undefined)}
 									>
 										Cancel
-									</button>
-									<button
-										css={getPrimaryButtonCss()}
+									</Button>
+									<Button
+										variant="primary"
+										size="sm"
 										type="submit"
 										disabled={
 											!isPageLink(linkDraft.href.trim()) ||
@@ -1530,7 +1687,7 @@ export function WorkspacePageEditor({
 										}
 									>
 										Save link
-									</button>
+									</Button>
 								</div>
 							</form>
 						</ModalDialog>
@@ -1545,7 +1702,7 @@ export function WorkspacePageEditor({
 							}}
 						>
 							<form
-								css={{ display: 'grid', gap: 12 }}
+								css={{ display: 'grid', gap: `calc(${spacing.xs} * 12 / 4)` }}
 								onSubmit={async (event) => {
 									event.preventDefault()
 									if (
@@ -1582,8 +1739,8 @@ export function WorkspacePageEditor({
 								</blockquote>
 								<label>
 									Replacement
-									<textarea
-										css={inputCss}
+									<Textarea
+										css={getFieldControlCss()}
 										value={suggestion.replacement}
 										rows={3}
 										maxLength={8000}
@@ -1599,26 +1756,32 @@ export function WorkspacePageEditor({
 								</label>
 								{suggestionError && <p role="alert">{suggestionError}</p>}
 								<div
-									css={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}
+									css={{
+										display: 'flex',
+										gap: spacing.sm,
+										justifyContent: 'flex-end',
+									}}
 								>
-									<button
+									<Button
 										type="button"
-										css={getGhostButtonCss({ size: 'sm' })}
+										variant="ghost"
+										size="sm"
 										disabled={suggesting}
 										onClick={() => setSuggestion(undefined)}
 									>
 										Cancel
-									</button>
-									<button
+									</Button>
+									<Button
 										type="submit"
-										css={getPrimaryButtonCss()}
+										variant="primary"
+										size="sm"
 										disabled={
 											suggesting ||
 											suggestion.replacement === suggestion.anchor.quote
 										}
 									>
 										Suggest edit
-									</button>
+									</Button>
 								</div>
 							</form>
 						</ModalDialog>
@@ -1641,6 +1804,7 @@ type PickerState = {
 const WorkspaceEditorContext = createContext<{
 	renderFile: RenderPageFile<ReactNode>
 	editable: boolean
+	loadLinkTitle?: (url: string) => Promise<string | null>
 	embedded: boolean
 	openPicker: (picker: PickerState) => void
 	headings: ReturnType<typeof workspacePageHeadings>
@@ -1690,7 +1854,8 @@ function SectionToggle({ id, text }: { id: string; text: string }) {
 	if (embedded || !collapsible.has(id)) return null
 	const collapsed = collapsedSections.has(id)
 	return (
-		<button
+		<Button
+			variant="ghost"
 			type="button"
 			contentEditable={false}
 			aria-expanded={!collapsed}
@@ -1701,14 +1866,119 @@ function SectionToggle({ id, text }: { id: string; text: string }) {
 				...control,
 				flexShrink: 0,
 				alignSelf: 'flex-start',
-				marginTop: 14,
+				marginTop: `calc(${spacing.xs} * 14 / 4)`,
 			}}
 			onClick={() => toggleSection(id)}
 		>
 			{renderIcon(collapsed ? 'chevron-right' : 'chevron-down', {
 				size: '14px',
 			})}
-		</button>
+		</Button>
+	)
+}
+
+function WorkspaceLinkBlock({
+	node,
+	editor,
+	getPos,
+	updateAttributes,
+}: Pick<NodeViewProps, 'node' | 'editor' | 'getPos' | 'updateAttributes'>) {
+	const { editable, loadLinkTitle } = useContext(WorkspaceEditorContext)
+	const source = node.textContent
+	const title = node.attrs.title ?? ''
+	const url = workspaceLinkUrl(source)
+	const [editing, setEditing] = useState(!url)
+	const [fetching, setFetching] = useState(false)
+	const [message, setMessage] = useState('')
+	const showFields = editable && (editing || !url)
+
+	async function fetchTitle(href: string) {
+		if (!loadLinkTitle) return
+		setFetching(true)
+		setMessage('')
+		try {
+			const fetched = await loadLinkTitle(href)
+			const pos = getPos()
+			const current =
+				typeof pos === 'number' ? editor.state.doc.nodeAt(pos) : null
+			if (
+				!current ||
+				current.attrs.kind !== 'link' ||
+				current.textContent !== source ||
+				current.attrs.title !== node.attrs.title
+			)
+				return
+			if (fetched) updateAttributes({ title: fetched })
+			else setMessage('Could not fetch the page title.')
+		} catch {
+			setMessage('Could not fetch the page title.')
+		} finally {
+			setFetching(false)
+		}
+	}
+
+	return (
+		<>
+			{!showFields && (
+				<div contentEditable={false}>
+					<LinkCard title={title} source={source} />
+					{editable && (
+						<Button
+							type="button"
+							variant="ghost"
+							size="xs"
+							onClick={() => setEditing(true)}
+						>
+							Edit link
+						</Button>
+					)}
+				</div>
+			)}
+			<NodeViewContent
+				className="block-text block-link-url"
+				aria-label="Link URL"
+				data-placeholder={labels.link}
+				hidden={!showFields}
+				onPointerDown={() => setEditing(true)}
+			/>
+			{showFields && (
+				<div className="block-link-controls" contentEditable={false}>
+					<Input
+						className="block-section-title"
+						aria-label="Link title"
+						placeholder="Link title"
+						value={title}
+						onPointerDown={isolateEditorControl}
+						onMouseDown={isolateEditorControl}
+						onChange={(event) =>
+							updateAttributes({ title: event.target.value })
+						}
+					/>
+					{loadLinkTitle && url?.protocol === 'https:' && (
+						<Button
+							type="button"
+							variant="ghost"
+							size="xs"
+							disabled={fetching}
+							onClick={() => void fetchTitle(url.href)}
+						>
+							{fetching ? 'Fetching title…' : 'Fetch page title'}
+						</Button>
+					)}
+					{url && (
+						<Button
+							type="button"
+							variant="ghost"
+							size="xs"
+							onClick={() => setEditing(false)}
+						>
+							Done
+						</Button>
+					)}
+					{message && <span role="status">{message}</span>}
+				</div>
+			)}
+		</>
 	)
 }
 
@@ -1728,9 +1998,10 @@ function WorkspaceBlockView({
 			? 'file'
 			: node.type.name === 'workspaceContents'
 				? 'toc'
-				: node.type.name === 'table'
+				: ['table', 'workspaceTable'].includes(node.type.name)
 					? 'table'
 					: node.attrs.kind
+	const [expanded, setExpanded] = useState(editable)
 	return (
 		<NodeViewWrapper
 			className="workspace-block"
@@ -1748,6 +2019,7 @@ function WorkspaceBlockView({
 					data-block-gutter=""
 					className="block-gutter"
 				>
+					{/* oxlint-disable-next-line kody-custom/prefer-shared-button -- block gutter handle sized by the gutter stylesheet */}
 					<button
 						type="button"
 						css={control}
@@ -1761,7 +2033,7 @@ function WorkspaceBlockView({
 							})
 						}
 					>
-						<PlusIcon />
+						{renderIcon('plus', { size: '14px' })}
 					</button>
 					<span data-drag-handle="">
 						<ContextMenuButton
@@ -1789,16 +2061,61 @@ function WorkspaceBlockView({
 				</div>
 			) : kind === 'toc' ? (
 				<PageHeadingLinks label="Table of contents" headings={headings} />
+			) : kind === 'link' ? (
+				<WorkspaceLinkBlock {...{ node, editor, getPos, updateAttributes }} />
+			) : kind === 'mermaid' ? (
+				<>
+					<NodeViewContent
+						className="block-text"
+						aria-label="Mermaid source"
+						data-placeholder={labels.mermaid}
+						hidden={!editable}
+					/>
+					{node.textContent.trim() && (
+						<div contentEditable={false}>
+							<WorkspaceMermaid
+								source={node.textBetween(0, node.content.size, '\n', '\n')}
+							/>
+						</div>
+					)}
+				</>
 			) : kind === 'table' ? (
 				<div className="workspace-table-scroll">
 					<NodeViewContent<'table'> as="table" />
 				</div>
+			) : kind === 'collapse' ? (
+				<details
+					open={expanded}
+					onToggle={(event) => setExpanded(event.currentTarget.open)}
+				>
+					<summary contentEditable={false}>
+						{editable ? (
+							<Input
+								className="block-section-title"
+								aria-label="Section title"
+								placeholder="Section title"
+								value={node.attrs.title ?? ''}
+								onPointerDown={isolateEditorControl}
+								onMouseDown={isolateEditorControl}
+								onClick={isolateEditorControl}
+								onChange={(event) =>
+									updateAttributes({ title: event.target.value })
+								}
+							/>
+						) : (
+							node.attrs.title || 'Section'
+						)}
+					</summary>
+					<NodeViewContent
+						className="block-text"
+						data-placeholder={labels.collapse}
+					/>
+				</details>
 			) : (
 				<div className="block-row">
 					{kind === 'task' && (
-						<input
+						<Checkbox
 							contentEditable={false}
-							type="checkbox"
 							aria-label={node.textContent || 'Task'}
 							checked={node.attrs.checked ?? false}
 							disabled={!editable}
@@ -1807,7 +2124,7 @@ function WorkspaceBlockView({
 							}
 						/>
 					)}
-					{kind === 'ordered' && (
+					{(kind === 'ordered' || kind === 'numbered') && (
 						<span
 							contentEditable={false}
 							className="block-number"
@@ -1919,12 +2236,7 @@ const WorkspaceText = Node.create({
 	content: 'inline*',
 	draggable: true,
 	addAttributes() {
-		return {
-			id: { default: null },
-			kind: { default: 'paragraph' },
-			checked: { default: null },
-			listDepth: { default: null },
-		}
+		return workspaceTextAttributes
 	},
 	parseHTML() {
 		return [
@@ -1992,20 +2304,22 @@ const WorkspaceText = Node.create({
 				const { $from, empty } = this.editor.state.selection
 				const node = $from.parent
 				if (node.type.name !== 'workspaceText') return false
-				if (node.attrs.kind === 'code')
-					return this.editor.commands.setHardBreak()
 				if (
-					empty &&
-					!node.textContent &&
-					['bullet', 'ordered', 'task'].includes(node.attrs.kind)
+					node.attrs.kind === 'code' ||
+					node.attrs.kind === 'callout' ||
+					node.attrs.kind === 'collapse' ||
+					node.attrs.kind === 'mermaid'
 				)
+					return this.editor.commands.setHardBreak()
+				if (node.attrs.kind === 'link') return true
+				if (empty && !node.textContent && isPageListKind(node.attrs.kind))
 					return this.editor.commands.updateAttributes(
 						'workspaceText',
 						node.attrs.listDepth
 							? { listDepth: node.attrs.listDepth - 1 || null }
 							: { kind: 'paragraph', checked: null, listDepth: null },
 					)
-				const kind = ['bullet', 'ordered', 'task'].includes(node.attrs.kind)
+				const kind = isPageListKind(node.attrs.kind)
 					? node.attrs.kind
 					: 'paragraph'
 				return this.editor
@@ -2072,11 +2386,11 @@ const WorkspaceFile = Node.create({
 })
 const WorkspaceContents = Node.create({
 	name: 'workspaceContents',
-	group: 'block',
+	group: workspaceContentsNode.group,
 	atom: true,
 	draggable: true,
 	addAttributes() {
-		return { id: { default: null } }
+		return workspaceContentsNode.attrs
 	},
 	parseHTML() {
 		return [{ tag: 'div[data-workspace-contents]' }]
@@ -2148,6 +2462,15 @@ const documentExtensions = [
 	WorkspaceFile,
 	WorkspaceContents,
 	...workspaceTableExtensions(WorkspaceTable),
+	LegacyWorkspaceTable.extend({
+		addNodeView() {
+			return ReactNodeViewRenderer(WorkspaceBlockView, {
+				contentDOMElementTag: 'tbody',
+			})
+		},
+	}),
+	...workspaceTableParts,
+	WorkspaceTables,
 	StableBlockIds,
 	WorkspacePageFindExtension,
 ]
@@ -2158,6 +2481,7 @@ const listCounters = Array.from(
 const resetListCounters = listCounters.map((name) => name + ' 0')
 const documentCss: import('@emotion/react').CSSObject = {
 	...workspaceProse.body,
+	position: 'relative',
 	'& a': {
 		color: colors.primary,
 		textDecoration: 'underline',
@@ -2172,7 +2496,7 @@ const documentCss: import('@emotion/react').CSSObject = {
 	'& .workspace-table-scroll th, & .workspace-table-scroll td': {
 		position: 'relative',
 		border: `1px solid ${colors.border}`,
-		padding: '5px 9px',
+		padding: `calc(${spacing.xs} * 5 / 4) calc(${spacing.xs} * 9 / 4)`,
 		minWidth: '6rem',
 		verticalAlign: 'top',
 	},
@@ -2204,7 +2528,7 @@ const documentCss: import('@emotion/react').CSSObject = {
 		position: 'absolute',
 		bottom: '100%',
 		left: -2,
-		padding: '1px 5px',
+		padding: `1px ${spacing.xs}`,
 		borderRadius: '3px 3px 3px 0',
 		fontSize: 11,
 		color: '#fff',
@@ -2219,7 +2543,7 @@ const documentCss: import('@emotion/react').CSSObject = {
 	'& .block-row': {
 		display: 'flex',
 		alignItems: 'baseline',
-		gap: 8,
+		gap: spacing.sm,
 		minWidth: 0,
 	},
 	'& .block-text': {
@@ -2238,7 +2562,7 @@ const documentCss: import('@emotion/react').CSSObject = {
 		background: colors.primarySoft,
 		borderInlineStart: '3px solid ' + colors.primary,
 		borderRadius: 6,
-		padding: '6px 10px',
+		padding: `calc(${spacing.xs} * 6 / 4) calc(${spacing.xs} * 10 / 4)`,
 	},
 	'& [data-kind="code"] .block-text': workspaceProse.code,
 	'& .block-gutter': {
@@ -2267,7 +2591,7 @@ const documentCss: import('@emotion/react').CSSObject = {
 					? `min(${depth * 24}px, ${depth * 4}%)`
 					: undefined,
 				counterSet: resetListCounters.slice(depth).join(' '),
-				'&[data-kind="ordered"]': {
+				'&:is([data-kind="ordered"], [data-kind="numbered"])': {
 					counterIncrement: counter,
 					counterSet: resetListCounters.slice(depth + 1).join(' ') || 'none',
 				},
@@ -2310,7 +2634,7 @@ const documentCss: import('@emotion/react').CSSObject = {
 	},
 	'@media (hover: none)': { '& .block-gutter': { opacity: 1 } },
 	'@media (max-width:760px)': {
-		paddingInlineStart: 28,
+		paddingInlineStart: spacing.xl,
 		'& .block-gutter': { insetInlineStart: -30, gap: 0 },
 		'& .block-gutter button': { width: 15 },
 	},

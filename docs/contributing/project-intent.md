@@ -93,8 +93,9 @@ When working in this repo, do not assume:
   administration (`:any` on `user`/`role` only, behind explicit guards),
   operator-owned system email for reserved platform addresses, explicitly
   approved, attributed platform feedback exposed through role-gated admin review
-  capabilities, and role-gated community activity metadata for public listings —
-  see [Authorization](./architecture/authorization.md).
+  capabilities, role-gated community activity metadata for public listings, and
+  role-gated aggregate counts that carry no ids or names — see
+  [Authorization](./architecture/authorization.md).
 - One conversation or one agent per signed-in user. Concurrent chats and
   completely separate agents for the same user are expected. Do not key
   conversation-scoped behavior on the user alone, or on an MCP transport session
@@ -129,8 +130,9 @@ If you are an agent working in this repo:
   layer. Access from another org goes through a membership or grant checked by
   `authorize`. Any other cross-org access requires an explicit guard and one of
   the documented narrow boundaries: account administration, operator-owned
-  system email, user-approved platform feedback, or public-listing community
-  activity metadata — see [Authorization](./architecture/authorization.md).
+  system email, user-approved platform feedback, public-listing community
+  activity metadata, or identifier-free aggregate counts — see
+  [Authorization](./architecture/authorization.md).
 - Isolation between orgs is not the same as one conversation per user. The same
   signed-in user can run concurrent chats and completely separate agents at
   once. Do not hide or bind conversation-scoped context (memories, nudges,

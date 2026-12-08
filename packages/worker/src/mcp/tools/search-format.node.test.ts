@@ -15,6 +15,22 @@ import type {
 	SearchMatch,
 	SlimSearchMatch,
 } from './search-format-types.ts'
+import { loadModuleSourceParser } from '#worker/module-source.ts'
+import { buildPackageSearchProjection } from '#worker/package-registry/manifest.ts'
+
+const parser = await loadModuleSourceParser()
+
+function withExports(
+	detail: Omit<Extract<SearchEntityDetail, { type: 'package' }>, 'exports'>,
+): Extract<SearchEntityDetail, { type: 'package' }> {
+	return {
+		...detail,
+		exports: buildPackageSearchProjection(detail.manifest, {
+			files: detail.files,
+			parser,
+		}).exports,
+	}
+}
 
 type PackageDetail = Extract<SearchEntityDetail, { type: 'package' }>
 type CapabilitySpecInput = Extract<
@@ -88,40 +104,42 @@ function packageDetail(input: {
 	files?: Record<string, string>
 }) {
 	const { kodyId, name, description } = input
-	return formatEntityDetailMarkdown({
-		type: 'package',
-		id: kodyId,
-		title: name,
-		description,
-		baseUrl: 'http://localhost',
-		ownerUsername: 'test-user',
-		hostedUrl: input.hostedUrl ?? null,
-		listingAhead: input.listingAhead ?? null,
-		record: {
-			id: input.recordId,
-			userId: ownerIdFromStored('user-1'),
-			name,
-			kodyId,
+	return formatEntityDetailMarkdown(
+		withExports({
+			type: 'package',
+			id: kodyId,
+			title: name,
 			description,
-			tags: [],
-			searchText: null,
-			sourceId: `source-${input.recordId}`,
-			hasApp: input.hasApp ?? false,
-			hasSkills: false,
-			hidden: false,
-			isPrivate: false,
-			isInternetVisible: false,
-			lockedAt: null,
-			createdAt: '2026-03-20T00:00:00.000Z',
-			updatedAt: '2026-03-20T00:00:00.000Z',
-		},
-		manifest: {
-			name,
-			exports: input.exports ?? { '.': './index.ts' },
-			kody: { id: kodyId, description, ...input.kody },
-		},
-		files: { 'package.json': '{}', ...input.files },
-	})
+			baseUrl: 'http://localhost',
+			ownerUsername: 'test-user',
+			hostedUrl: input.hostedUrl ?? null,
+			listingAhead: input.listingAhead ?? null,
+			record: {
+				id: input.recordId,
+				userId: ownerIdFromStored('user-1'),
+				name,
+				kodyId,
+				description,
+				tags: [],
+				searchText: null,
+				sourceId: `source-${input.recordId}`,
+				hasApp: input.hasApp ?? false,
+				hasSkills: false,
+				hidden: false,
+				isPrivate: false,
+				isInternetVisible: false,
+				lockedAt: null,
+				createdAt: '2026-03-20T00:00:00.000Z',
+				updatedAt: '2026-03-20T00:00:00.000Z',
+			},
+			manifest: {
+				name,
+				exports: input.exports ?? { '.': './index.ts' },
+				kody: { id: kodyId, description, ...input.kody },
+			},
+			files: { 'package.json': '{}', ...input.files },
+		}),
+	)
 }
 
 function packageMatch(
@@ -276,7 +294,9 @@ test('search formatting keeps entity refs and generates safe, runnable usage sni
 		id: 'secret "name"',
 		entityRef: 'secret:secret "name"',
 	})
-	expect(usageOf(structuredMatches[2])).not.toContain('{{secret:')
+	expect(usageOf(structuredMatches[2])).toContain(
+		'credential.named("secret \\"name\\"")',
+	)
 
 	const githubConfig = {
 		name: 'github',
@@ -348,6 +368,44 @@ test('search formatting keeps entity refs and generates safe, runnable usage sni
 	)
 	expect(leanIntegrationDetail.markdown).not.toContain('package:github')
 	expect(leanIntegrationDetail.markdown).not.toContain('listing-1')
+})
+
+test('secret search usage teaches scoped credential clients, never the legacy placeholder', () => {
+	const legacyPlaceholder = /\{\{\s*secret/
+	for (const name of ['openaiKey', 'secret "name"']) {
+		const usage = usageOf(
+			slim([{ type: 'secret', name, description: 'Saved secret.' }])[0],
+		)
+		expect(usage).not.toMatch(legacyPlaceholder)
+		expect(usage).toContain('from "kody:runtime"')
+		expect(usage).toContain(`credential.named(${JSON.stringify(name)})`)
+		expect(usage).toContain('credential(key)')
+	}
+
+	const detail = formatEntityDetailMarkdown({
+		type: 'secret',
+		id: 'openaiKey',
+		title: 'openaiKey',
+		description: 'OpenAI API key',
+		row: {
+			name: 'openaiKey',
+			scope: 'user',
+			description: 'OpenAI API key',
+			packageId: null,
+			updatedAt: '2026-12-01T00:00:00.000Z',
+			credentialId: 'cred-openai',
+		},
+	})
+	expect(detail.markdown).not.toMatch(legacyPlaceholder)
+	expect(detail.markdown).not.toMatch(/placeholder/i)
+	expect(detail.markdown).toContain('credential.named("openaiKey")')
+	expect(detail.markdown).toContain('credential(key)')
+	expect(detail.markdown).toContain('--credential key=id:cred-openai')
+	expect(detail.structured).toMatchObject({
+		type: 'secret',
+		usage: expect.stringContaining('credential.named("openaiKey")'),
+	})
+	expect(JSON.stringify(detail.structured)).not.toMatch(legacyPlaceholder)
 })
 
 test('package entity detail is a slim index with explicit follow-up, webhook challenges, and agent docs', () => {

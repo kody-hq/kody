@@ -25,7 +25,7 @@ export const waitingSummaryCapability = defineDomainCapability(
 		contextRuns: 'allow',
 		orgPermission: 'org:read',
 		description:
-			'List things currently waiting on the signed-in human: email verification, OAuth reconnects, your own paused automations (enablements whose run lost access it needs), expired secrets, MCP reconnects, locked-package publishes, plan caps, wizard resume, first-use setup (search, memory, execute, package, job, integration, secret, Discord membership), and an elevated open-error rate that still needs Activity triage. Ignored and resolved Activity errors do not keep that card around. This is a current-state queue, not run history — use runSummary for Activity. Vendor outages do not appear here.',
+			'List current actions waiting on the signed-in human: verify email, reconnect OAuth/MCP, restore access for paused automations, renew secrets, merge requests, approve held publishes, plan caps, resume setup and triage elevated open errors. Ignored/resolved errors and vendor outages are excluded. For history use runSummary.',
 		keywords: [
 			'waiting',
 			'inbox',
@@ -80,9 +80,7 @@ export const waitingSummaryCapability = defineDomainCapability(
 					why: item.why,
 					who: item.who,
 					do_label: item.doLabel,
-					href: item.href.startsWith('http')
-						? item.href
-						: `${origin}${item.href}`,
+					href: new URL(item.href, origin).href,
 					severity: item.severity,
 				})),
 			}

@@ -2,7 +2,10 @@ import { Extension, Node } from '@tiptap/core'
 import type { NodeSpec, TagParseRule } from '@tiptap/pm/model'
 import { Plugin } from '@tiptap/pm/state'
 import { goToNextCell, tableEditing } from '@tiptap/pm/tables'
-import { pageTableNodes } from '#universal/workspace-page-document.ts'
+import {
+	pageTableNodes,
+	workspaceTableNodes,
+} from '#universal/workspace-page-document.ts'
 
 export function workspaceTableExtensions(
 	table: ReturnType<typeof Node.create>,
@@ -56,7 +59,8 @@ export function workspaceTableExtensions(
 			name: 'workspaceTableEditing',
 			extendNodeSchema(node) {
 				const spec: NodeSpec | undefined =
-					pageTableNodes[node.name as keyof typeof pageTableNodes]
+					pageTableNodes[node.name as keyof typeof pageTableNodes] ??
+					workspaceTableNodes[node.name as keyof typeof workspaceTableNodes]
 				return spec?.tableRole ? { tableRole: spec.tableRole } : {}
 			},
 			addProseMirrorPlugins() {

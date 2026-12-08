@@ -31,12 +31,12 @@ async function slideId(fileId: string, scene: string, index: number) {
 export async function importHyperFramesPresentation(
 	fileId: string,
 	html: string,
-	requiredSceneIds: string[] = [],
+	requiredSceneIds: Array<string> = [],
 ) {
-	const pending: DefaultTreeAdapterTypes.Node[] = [
+	const pending: Array<DefaultTreeAdapterTypes.Node> = [
 		parse(html, { sourceCodeLocationInfo: true }),
 	]
-	const manifests: DefaultTreeAdapterTypes.Element[] = []
+	const manifests: Array<DefaultTreeAdapterTypes.Element> = []
 	const sceneTitles = new Map<string, string>()
 	const diagnostics: Array<z.infer<typeof presentationImportDiagnosticSchema>> =
 		[]

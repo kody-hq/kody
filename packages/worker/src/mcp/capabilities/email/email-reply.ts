@@ -1,3 +1,4 @@
+import { McpCallerError } from '#mcp/caller-error.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -5,6 +6,7 @@ import {
 	emailOwnerOrgId,
 	requireVerifiedEmailAccountUser,
 } from './require-verified-user.ts'
+import { authorizeEmailMessageInbox } from '#worker/email/authorize-email-message.ts'
 import { sendOutboundEmail } from '#worker/email/outbound.ts'
 import { mailboxRpc } from '#worker/email/mailbox-client.ts'
 import { mailboxMessageToEmailMessageRecord } from '#worker/email/mailbox-record-mappers.ts'
@@ -15,6 +17,10 @@ import {
 	toMessageSummary,
 	toOutboundEmailAttachments,
 } from './shared.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 const recipientsNotAccepted = z
 	.unknown()
@@ -34,7 +40,7 @@ export const emailReplyCapability = defineDomainCapability(
 		contextRuns: 'allow',
 		orgPermission: 'email:send',
 		description:
-			'Reply to a stored inbound email, preserving thread headers (In-Reply-To, References) and optionally attaching files (base64 content). The reply is sent from the address the original was sent to when that is your platform address {username}@<platform domain> or a plus alias of it ({username}+{tag}@), so a message to {username}+support@ is answered from {username}+support@ with Reply-To set to the alias and the thread stays on it. Otherwise it is sent from {username}@<platform domain>. Pass `from` to choose another plus alias of your own address; any other From is refused. Recipients always come from the stored message. By default the reply goes only to its sender (Reply-To, else From). Pass reply_all: true to reply to everyone on it: its Reply-To or From plus To on To, and Cc on Cc, minus the addresses of this inbox. Reply-all is allowed only on a thread the inbox owner put the inbox on (some message on the thread was sent from one of the verified email destinations of the owner with this inbox in To or Cc); later replies from other participants on that thread also qualify. Otherwise it refuses with reply_all_not_allowed. Pass drop_recipients to leave addresses off a reply-all; recipients can never be added and Bcc is never used (to, cc, and bcc are refused). Reply-all is capped at 5 sends per thread per 24 hours (reply_all_thread_limit), and the sent message records its To and Cc. Refuses with quarantined_inbound_reply when that message is still quarantined, before any send or daily send quota is used, because replies to quarantined mail usually reach spoofed senders. Release it first with emailMessageClassify (classification "accepted") or Not spam on the email inbox page, then reply.',
+			'Reply to stored inbound mail with thread headers and optional base64 attachments. From is the addressed platform mailbox/plus alias (alias also sets Reply-To), else your base platform address. Pass from only to pick another alias of your own. Default recipient: stored Reply-To, else From. reply_all: true adds stored To and Cc minus this inbox; only a thread where a verified inbox-owner destination sent to this inbox in To/Cc qualifies, including later participant replies. Otherwise reply_all_not_allowed. drop_recipients can remove, never add; to, cc and bcc inputs are refused. Reply-all allows 5 sends per thread per 24h (reply_all_thread_limit). quarantined_inbound_reply refuses before send/quota use. Release with emailMessageClassify (classification "accepted") or Not spam, then retry.',
 		keywords: [
 			'email',
 			'reply',
@@ -99,12 +105,19 @@ export const emailReplyCapability = defineDomainCapability(
 		outputSchema: emailReplyOutputSchema,
 		async handler(args, ctx) {
 			const user = await requireVerifiedEmailAccountUser(ctx)
-			const originalRecord = await mailboxRpc({
-				env: ctx.env,
-				userId: emailOwnerOrgId(ctx, user),
-			}).getMessage({
-				messageId: args.message_id,
-			})
+			const originalRecord = await withDeadline(
+				{
+					label: 'mailbox.get_message',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() =>
+					mailboxRpc({
+						env: ctx.env,
+						userId: emailOwnerOrgId(ctx, user),
+					}).getMessage({
+						messageId: args.message_id,
+					}),
+			)
 			const original = originalRecord
 				? mailboxMessageToEmailMessageRecord(
 						originalRecord,
@@ -112,7 +125,16 @@ export const emailReplyCapability = defineDomainCapability(
 					)
 				: null
 			if (!original)
-				throw new Error(`Email message not found: ${args.message_id}`)
+				throw new McpCallerError(`Email message not found: ${args.message_id}`)
+			for (const permission of ['email:read', 'email:send'] as const) {
+				await authorizeEmailMessageInbox({
+					env: ctx.env,
+					request: ctx.callerContext.request,
+					ownerId: emailOwnerOrgId(ctx, user),
+					message: original,
+					permission,
+				})
+			}
 			// The recipient is derived from the stored message inside
 			// sendOutboundEmail; this capability never chooses it.
 			const result = await sendOutboundEmail({

@@ -134,6 +134,55 @@ test('openCapabilityProxySession explains rejected login OAuth and names the pla
 	)
 })
 
+test('callCapabilityProxy preserves actionable EC hop lease rejection and session overload errors', async () => {
+	const leaseRejected = respondWith(401, {
+		error: {
+			code: 'execution_context_lease_invalid',
+			message:
+				'This run lease has ended on the execution context session, so it can no longer call Kody (lease_ended).',
+		},
+	})
+	await assert.rejects(
+		() =>
+			callCapabilityProxy({
+				apiUrl: 'https://api.kody.codes',
+				token,
+				path: ['packageStorageSql'],
+				args: [],
+				fetchFn: leaseRejected.fetchFn,
+			}),
+		(error: Error) => {
+			assert.match(error.message, /lease_ended/)
+			assert.doesNotMatch(error.message, /kody login/)
+			assert.doesNotMatch(error.message, /API token/)
+			return true
+		},
+	)
+
+	const overloaded = respondWith(503, {
+		error: {
+			code: 'execution_context_unavailable',
+			message:
+				'The execution context session is temporarily overloaded and could not validate this hop (session_overloaded).',
+		},
+	})
+	await assert.rejects(
+		() =>
+			callCapabilityProxy({
+				apiUrl: 'https://api.kody.codes',
+				token,
+				path: ['packageStorageSql'],
+				args: [],
+				fetchFn: overloaded.fetchFn,
+			}),
+		(error: Error) => {
+			assert.match(error.message, /session_overloaded/)
+			assert.doesNotMatch(error.message, /Internal error/)
+			return true
+		},
+	)
+})
+
 test('openCapabilityProxySession names the local-execute flag when it is off', async () => {
 	const { fetchFn } = respondWith(403, {
 		error: { code: 'feature_disabled', message: 'local-execute is off' },
@@ -344,6 +393,21 @@ test('checkCredentialCallMap preflights picks and surfaces structured failures',
 				credentials: { github: 'a' },
 			}),
 		/credential_ambiguous: Several match\.[\s\S]*retry: --credential github=org:work/,
+	)
+})
+
+test('checkCredentialCallMap checks picks in the selected org', async () => {
+	const ok = respondWith(200, { result: { ok: true, value: {} } })
+	await checkCredentialCallMap({
+		apiUrl: 'https://api.kody.codes',
+		token,
+		fetchFn: ok.fetchFn,
+		org: 'team',
+		credentials: { youtube: 'channel' },
+	})
+	assert.equal(
+		new URL(ok.requests[0]?.url ?? '').searchParams.get('org'),
+		'team',
 	)
 })
 

@@ -19,6 +19,7 @@ export const Route = createFileRoute('/agent/claim')({
 		},
 	},
 	staticData: {
+		sessionVerification: 'page-data',
 		documentNavigation: true,
 		shell: { preserveLoginReturn: true },
 	},

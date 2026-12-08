@@ -7,7 +7,7 @@ import { pageBlocksToDocument } from '#universal/workspace-page-document.ts'
 export { pageDocumentToBlocks as documentToBlocks } from '#universal/workspace-page-document.ts'
 import type { PageBlock } from '#universal/workspace-page.ts'
 
-export function blocksToDocument(blocks: PageBlock[]): JSONContent {
+export function blocksToDocument(blocks: Array<PageBlock>): JSONContent {
 	return pageBlocksToDocument(
 		blocks.length
 			? blocks
@@ -25,7 +25,7 @@ export function stableBlockIdsPlugin() {
 				mapping.appendMapping(transaction.mapping)
 			const original = new Map<string, number>()
 			old.doc.forEach((node, pos) => original.set(node.attrs.id, pos))
-			const groups = new Map<string, number[]>()
+			const groups = new Map<string, Array<number>>()
 			state.doc.forEach((node, pos) =>
 				groups.set(node.attrs.id, [...(groups.get(node.attrs.id) ?? []), pos]),
 			)

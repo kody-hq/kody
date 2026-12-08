@@ -1,4 +1,5 @@
 import { runD1WithRetry } from '#worker/d1-retry.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { isResourceChangeAuditAction } from '#worker/resource-events/projection.ts'
 
 /**
@@ -81,7 +82,7 @@ function serializeDetails(
 	})
 }
 
-export function buildOrgAuditOutboxPayload(
+function buildOrgAuditOutboxPayload(
 	writer: OrgAuditWriter,
 	event: OrgAuditOutboxEvent,
 ): OrgAuditOutboxPayload {
@@ -138,9 +139,7 @@ export function orgAuditOutboxInsertStatement(
 		)
 }
 
-export function parseOrgAuditOutboxPayload(
-	raw: string,
-): OrgAuditOutboxPayload | null {
+function parseOrgAuditOutboxPayload(raw: string): OrgAuditOutboxPayload | null {
 	try {
 		const parsed = JSON.parse(raw) as OrgAuditOutboxPayload
 		if (
@@ -228,16 +227,19 @@ export async function tryDeliverOrgAuditOutboxPlan(
 			parseOrgAuditOutboxPayload(live.payload_json) ?? plan.payload
 		const delivery = await deliverOrgAuditOutboxPayload(writer.db, payload)
 		if (delivery === 'inserted' || delivery === 'already_exists') {
-			await deleteOrgAuditOutboxRow(writer.appDb, plan.outboxId)
 			// Only the delivery that inserted the row emits, so a retried or
-			// concurrent drain never emits the same change twice.
+			// concurrent drain never emits the same change twice. It emits
+			// before the outbox delete: a retry after a failed delete sees
+			// `already_exists` and would never emit.
 			if (delivery === 'inserted') {
 				await scheduleResourceChangeEvent(writer.env, payload)
 			}
+			await deleteOrgAuditOutboxRow(writer.appDb, plan.outboxId)
 			return true
 		}
 		return false
-	} catch {
+	} catch (error) {
+		reportHandledError('try-deliver-org-audit-outbox-plan-delivery', error)
 		return false
 	}
 }

@@ -454,14 +454,9 @@ test('kody dev check retries the publish checks after a compute limit or respons
 		})
 		assert.equal(calls, 3)
 		assert.equal(code, 0)
-		assert.match(
-			stderr,
-			/attempt 1 of 3\)\. CPU and memory use vary between runs, so a retry can pass; retrying/,
-		)
-		assert.match(
-			stderr,
-			/attempt 2 of 3\)\. CPU and memory use vary between runs, so a retry can pass; retrying/,
-		)
+		assert.match(stderr, /attempt 1 of 3/)
+		assert.match(stderr, /attempt 2 of 3/)
+		assert.match(stderr, /retrying, as publish does/)
 
 		const exhausted = capture()
 		await runDevCheck({
@@ -472,8 +467,35 @@ test('kody dev check retries the publish checks after a compute limit or respons
 			runPublishChecks: async () => limited,
 		})
 		assert.match(exhausted.stdout, /build outside Kody cloud/)
-		assert.match(exhausted.stdout, /kody package publish --build local/)
+		assert.match(exhausted.stdout, /package publish <package> --build local/)
 		assert.match(exhausted.stdout, /--context <name>/)
+
+		const credentialLimited = capture()
+		const credentialLimitMessage =
+			'The credential stamp scan of the executable module "app.js" exceeded the isolated check runner\'s memory or CPU limits even on its own. Split the server bundle into smaller modules (for example, enable code splitting for SSR chunks).'
+		let credentialCalls = 0
+		const credentialCode = await runDevCheck({
+			target: 'mock',
+			cwd: root,
+			io: credentialLimited.io,
+			publishChecksRetryDelayMs: 0,
+			runPublishChecks: async () => {
+				credentialCalls += 1
+				return {
+					ok: false,
+					checks: [
+						{ kind: 'credentials', ok: false, message: credentialLimitMessage },
+					],
+				}
+			},
+		})
+		assert.equal(credentialCode, 1)
+		assert.equal(credentialCalls, 3)
+		assert.ok(credentialLimited.stdout.includes(credentialLimitMessage))
+		assert.doesNotMatch(
+			credentialLimited.stdout,
+			/build outside Kody cloud|--build local/,
+		)
 
 		let refusedCalls = 0
 		await runDevCheck({

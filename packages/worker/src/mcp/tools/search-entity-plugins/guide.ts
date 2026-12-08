@@ -1,10 +1,12 @@
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
-import { guideMetadataList } from '#worker/guide-catalog-modules.ts'
+import {
+	guideMetadataList,
+	importGuideCatalog,
+} from '#worker/guide-catalog-modules.ts'
 import { resolveMarkdownDocument } from '#worker/guides/document-sections.ts'
 import type { GuideMetadata } from '#worker/guides/guide-types.ts'
 import { formatRequestedLineLabel } from '#worker/guides/line-anchor.ts'
-import { lexicalScore } from '#worker/vectorize/scoring.ts'
+import { lexicalScore, tokenizeSearchText } from '#worker/vectorize/scoring.ts'
 
 import type { SearchEntityPlugin } from '../search-entity-plugin.ts'
 import { maxChars } from '../search-constants.ts'
@@ -20,9 +22,11 @@ import { buildEntityRef, buildGuideUsage } from '../search-format-helpers.ts'
 import { buildCandidateBaseScore } from '../search-scoring.ts'
 import {
 	buildSearchPhrases,
+	dropSearchStopwords,
 	extractMeaningfulSearchTokens,
 	extractSearchTokens,
 	normalizeSearchText,
+	singularizeSearchToken,
 } from '../understand-search-query.ts'
 
 const advertisedPublicGuides = guideMetadataList.filter(
@@ -40,12 +44,6 @@ function guideBelongsInDomain(domain: string | undefined) {
 	return domain == null || domain === capabilityDomainNames.coding
 }
 
-function guideSearchText(guide: GuideMetadata) {
-	return [guide.id, guide.slug, guide.title, guide.provider]
-		.filter((value): value is string => Boolean(value))
-		.join('\n')
-}
-
 const guideDiscoveryNoise = new Set([
 	'guide',
 	'guides',
@@ -53,6 +51,53 @@ const guideDiscoveryNoise = new Set([
 	'documentation',
 	'official',
 ])
+
+const guideLearnIntentTerms = new Set([
+	...guideDiscoveryNoise,
+	'how',
+	'what',
+	'why',
+	'when',
+	'explain',
+	'usage',
+])
+
+const guideSectionQueryFiller = new Set([
+	...guideLearnIntentTerms,
+	'can',
+	'could',
+	'should',
+	'would',
+	'does',
+	'do',
+	'it',
+	'that',
+	'this',
+	'before',
+])
+
+/**
+ * Plural-folded overlap, so "revoke api key" scores the "API keys" guide as a
+ * full match instead of tying with any guide that says "API key".
+ */
+function guideLexicalScore(query: string, doc: string) {
+	const fold = (text: string) =>
+		extractSearchTokens(text).map(singularizeSearchToken).join(' ')
+	return lexicalScore(fold(query), fold(doc))
+}
+
+/** How much a heading match counts against an identity match. */
+const guideHeadingWeight = 0.9
+/** How much a summary match counts against an identity match. */
+const guideSummaryWeight = 0.8
+/** How much a section body match counts against an identity match. */
+const guideSectionWeight = 0.72
+
+function guideSearchText(guide: GuideMetadata) {
+	return [guide.id, guide.slug, guide.title, guide.provider]
+		.filter((value): value is string => Boolean(value))
+		.join('\n')
+}
 
 function phraseHasMultipleTokens(phrase: string) {
 	return extractSearchTokens(phrase).length >= 2
@@ -62,6 +107,185 @@ function guideQueryTokens(query: string) {
 	return extractMeaningfulSearchTokens(query).filter(
 		(token) => !guideDiscoveryNoise.has(token),
 	)
+}
+
+function queryHasGuideOrLearnIntent(query: string) {
+	return extractMeaningfulSearchTokens(query).some((token) =>
+		guideLearnIntentTerms.has(token),
+	)
+}
+
+function foldedGuideTokenSet(text: string): ReadonlySet<string> {
+	const tokens = new Set<string>()
+	for (const token of tokenizeSearchText(text)) {
+		tokens.add(singularizeSearchToken(token))
+	}
+	return tokens
+}
+
+function guideSectionContentTokens(query: string): Array<string> {
+	const seen = new Set<string>()
+	const tokens: Array<string> = []
+	for (const token of extractMeaningfulSearchTokens(query)) {
+		if (guideSectionQueryFiller.has(token)) continue
+		const folded = singularizeSearchToken(token)
+		if (seen.has(folded)) continue
+		seen.add(folded)
+		tokens.push(folded)
+	}
+	return tokens
+}
+
+type IndexedGuideSection = {
+	heading: string
+	normalizedHeading: string
+	headingMeaningfulTokens: ReadonlyArray<string>
+	headingTokens: ReadonlySet<string>
+	sectionTokens: ReadonlySet<string>
+	sentences: ReadonlyArray<string>
+}
+
+const headingLinePattern = /^#{2,6}\s+(.+?)\s*$/
+const fencedBlockPattern = /^(`{3,}|~{3,})/
+
+function stripHtmlComments(markdown: string): string {
+	return markdown.replace(/<!--[\s\S]*?-->/g, '')
+}
+
+function cleanMarkdownForExcerpt(text: string): string {
+	return text
+		.replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+		.replace(/`([^`]+)`/g, '$1')
+		.replace(/\*\*([^*]+)\*\*/g, '$1')
+		.replace(/\*([^*]+)\*/g, '$1')
+		.replace(/^\s*[-*+]\s+/gm, '')
+		.replace(/\s+/g, ' ')
+		.trim()
+}
+
+function extractSectionSentences(
+	sectionLines: ReadonlyArray<string>,
+): ReadonlyArray<string> {
+	const cleaned = cleanMarkdownForExcerpt(sectionLines.join(' '))
+	if (!cleaned) return []
+	return cleaned
+		.split(/(?<=[.!?])\s+/)
+		.map((sentence) => sentence.trim())
+		.filter((sentence) => sentence.length > 0)
+}
+
+function buildGuideSectionRerankSummary(
+	section: IndexedGuideSection,
+	queryTokens: ReadonlyArray<string>,
+): string | null {
+	let bestSentence = section.sentences[0] ?? ''
+	if (section.sentences.length > 1 && queryTokens.length > 0) {
+		let bestHits = -1
+		for (const sentence of section.sentences) {
+			const sentenceTokens = foldedGuideTokenSet(sentence)
+			const hits = queryTokens.filter((token) =>
+				sentenceTokens.has(token),
+			).length
+			if (hits > bestHits) {
+				bestHits = hits
+				bestSentence = sentence
+			}
+		}
+	}
+	if (section.heading && bestSentence) {
+		return `${section.heading}: ${bestSentence}`
+	}
+	return section.heading || bestSentence || null
+}
+
+function indexGuideSections(body: string): ReadonlyArray<IndexedGuideSection> {
+	const lines = stripHtmlComments(body).split('\n')
+	const rawSections: Array<{ heading: string; lines: Array<string> }> = []
+	let currentHeading = ''
+	let currentLines: Array<string> = []
+	let fence: string | null = null
+
+	const flush = () => {
+		if (currentHeading || currentLines.length > 0) {
+			rawSections.push({ heading: currentHeading, lines: currentLines })
+		}
+	}
+
+	for (const line of lines) {
+		const fenceMatch = line.match(fencedBlockPattern)
+		if (fenceMatch) {
+			const marker = fenceMatch[1] ?? ''
+			if (fence == null) {
+				fence = marker
+			} else if (
+				marker[0] === fence[0] &&
+				marker.length >= fence.length &&
+				line.slice(marker.length).trim() === ''
+			) {
+				fence = null
+			}
+			continue
+		}
+		if (fence != null) continue
+
+		const headingMatch = line.match(headingLinePattern)
+		if (headingMatch) {
+			flush()
+			currentHeading = (headingMatch[1] ?? '').replace(/\s+#+\s*$/, '').trim()
+			currentLines = []
+		} else {
+			currentLines.push(line)
+		}
+	}
+	flush()
+
+	return rawSections.map(({ heading, lines: sectionLines }) => {
+		const normalizedHeading = heading
+			? `${normalizeSearchText(heading)}\n${dropSearchStopwords(heading)}`
+			: ''
+		const headingMeaningfulTokens = heading
+			? extractMeaningfulSearchTokens(heading).map(singularizeSearchToken)
+			: []
+		const headingTokens = heading
+			? foldedGuideTokenSet(heading)
+			: new Set<string>()
+		const sectionTokens = foldedGuideTokenSet(
+			`${heading}\n${sectionLines.join('\n')}`,
+		)
+		const sentences = extractSectionSentences(sectionLines)
+		return {
+			heading,
+			normalizedHeading,
+			headingMeaningfulTokens,
+			headingTokens,
+			sectionTokens,
+			sentences,
+		}
+	})
+}
+
+let cachedGuideSectionsPromise: Promise<
+	ReadonlyMap<string, ReadonlyArray<IndexedGuideSection>>
+> | null = null
+
+function loadIndexedGuideSections(): Promise<
+	ReadonlyMap<string, ReadonlyArray<IndexedGuideSection>>
+> {
+	if (!cachedGuideSectionsPromise) {
+		cachedGuideSectionsPromise = importGuideCatalog()
+			.then(({ guides }) => {
+				const map = new Map<string, ReadonlyArray<IndexedGuideSection>>()
+				for (const guide of guides) {
+					map.set(guide.id, indexGuideSections(guide.body))
+				}
+				return map
+			})
+			.catch((error) => {
+				cachedGuideSectionsPromise = null
+				throw error
+			})
+	}
+	return cachedGuideSectionsPromise
 }
 
 function identityTokensCoveredByQuery(
@@ -94,7 +318,10 @@ function queryNarrowsGuideBySummary(
 }
 
 function guideHasStrongQueryMatch(query: string, guide: GuideMetadata) {
-	const identity = normalizeSearchText(guideSearchText(guide))
+	const searchText = guideSearchText(guide)
+	// The query drops stopwords, so match phrases against both forms: "ask user"
+	// must hit a title that says "Ask the user".
+	const identity = `${normalizeSearchText(searchText)}\n${dropSearchStopwords(searchText)}`
 	const tokens = guideQueryTokens(query)
 	if (tokens.length === 0) return false
 	const focusedQuery = tokens.join(' ')
@@ -119,6 +346,207 @@ function guideHasStrongQueryMatch(query: string, guide: GuideMetadata) {
 	return buildSearchPhrases(tokens).some((phrase) => identity.includes(phrase))
 }
 
+function evaluateGuideHeadings(
+	query: string,
+	headings: ReadonlyArray<string>,
+): {
+	matched: boolean
+	needsSectionCheck: boolean
+	headingScore: number
+	bestHeading: string | null
+} {
+	const tokens = guideQueryTokens(query)
+	if (tokens.length === 0 || headings.length === 0) {
+		return {
+			matched: false,
+			needsSectionCheck: false,
+			headingScore: 0,
+			bestHeading: null,
+		}
+	}
+	const foldedQueryTokens = tokens.map(singularizeSearchToken)
+	const foldedQuerySet = new Set(foldedQueryTokens)
+	const focusedQuery = tokens.join(' ')
+	const queryPhrases = buildSearchPhrases(tokens)
+
+	let matched = false
+	let needsSectionCheck = false
+	let bestHeadingScore = 0
+	let bestHeading: string | null = null
+
+	for (const heading of headings) {
+		const headingTokens = foldedGuideTokenSet(heading)
+		const headingMatchedCount = foldedQueryTokens.filter((token) =>
+			headingTokens.has(token),
+		).length
+		if (headingMatchedCount === 0) continue
+
+		const headingScore = guideLexicalScore(query, heading)
+		if (headingScore > bestHeadingScore) {
+			bestHeadingScore = headingScore
+			bestHeading = heading
+		}
+
+		const normalizedHeading = `${normalizeSearchText(heading)}\n${dropSearchStopwords(heading)}`
+		const headingMeaningfulTokens = extractMeaningfulSearchTokens(heading).map(
+			singularizeSearchToken,
+		)
+		const exactPhraseInHeading =
+			tokens.length >= 2
+				? normalizedHeading.includes(focusedQuery)
+				: normalizeSearchText(heading) === focusedQuery
+		const queryCoversHeading =
+			headingMeaningfulTokens.length >= 2 &&
+			headingMeaningfulTokens.every((token) => foldedQuerySet.has(token))
+		const headingCoversQuery =
+			foldedQueryTokens.length >= 2 &&
+			headingMatchedCount === foldedQueryTokens.length
+
+		if (exactPhraseInHeading || queryCoversHeading || headingCoversQuery) {
+			matched = true
+			continue
+		}
+
+		if (foldedQueryTokens.length >= 2) {
+			const phraseHitInHeading = queryPhrases.some((phrase) =>
+				normalizedHeading.includes(phrase),
+			)
+			if (phraseHitInHeading || headingMatchedCount >= 2) {
+				needsSectionCheck = true
+			}
+		}
+	}
+
+	return {
+		matched,
+		needsSectionCheck,
+		headingScore: bestHeadingScore,
+		bestHeading,
+	}
+}
+
+function evaluateGuideSections(
+	query: string,
+	sections: ReadonlyArray<IndexedGuideSection>,
+): {
+	matched: boolean
+	headingScore: number
+	sectionScore: number
+	bestSectionSummary: string | null
+} {
+	const tokens = guideQueryTokens(query)
+	if (tokens.length === 0 || sections.length === 0) {
+		return {
+			matched: false,
+			headingScore: 0,
+			sectionScore: 0,
+			bestSectionSummary: null,
+		}
+	}
+	const foldedQueryTokens = tokens.map(singularizeSearchToken)
+	const foldedQuerySet = new Set(foldedQueryTokens)
+	const focusedQuery = tokens.join(' ')
+	const queryPhrases = buildSearchPhrases(tokens)
+	const hasLearnIntent = queryHasGuideOrLearnIntent(query)
+	const contentTokens = guideSectionContentTokens(query)
+
+	let matched = false
+	let bestHeadingScore = 0
+	let bestSectionScore = 0
+	let bestMatchedRank = -1
+	let bestMatchedSection: IndexedGuideSection | null = null
+
+	for (const section of sections) {
+		let sectionHeadingScore = 0
+		let sectionMatched = false
+		if (section.heading) {
+			const headingMatchedCount = foldedQueryTokens.filter((token) =>
+				section.headingTokens.has(token),
+			).length
+			if (headingMatchedCount > 0) {
+				sectionHeadingScore = guideLexicalScore(query, section.heading)
+				const exactPhraseInHeading =
+					tokens.length >= 2
+						? section.normalizedHeading.includes(focusedQuery)
+						: normalizeSearchText(section.heading) === focusedQuery
+				const queryCoversHeading =
+					section.headingMeaningfulTokens.length >= 2 &&
+					section.headingMeaningfulTokens.every((token) =>
+						foldedQuerySet.has(token),
+					)
+				const headingCoversQuery =
+					foldedQueryTokens.length >= 2 &&
+					headingMatchedCount === foldedQueryTokens.length
+				const phraseHitInHeading = queryPhrases.some((phrase) =>
+					section.normalizedHeading.includes(phrase),
+				)
+				const sectionCoversAllQueryTokens =
+					foldedQueryTokens.length >= 2 &&
+					foldedQueryTokens.every((token) => section.sectionTokens.has(token))
+
+				if (
+					exactPhraseInHeading ||
+					queryCoversHeading ||
+					headingCoversQuery ||
+					((hasLearnIntent || sectionCoversAllQueryTokens) &&
+						(phraseHitInHeading || headingMatchedCount >= 2) &&
+						sectionCoversAllQueryTokens)
+				) {
+					matched = true
+					sectionMatched = true
+				}
+				if (sectionHeadingScore > bestHeadingScore) {
+					bestHeadingScore = sectionHeadingScore
+				}
+			}
+		}
+
+		let sectionBodyScore = 0
+		if (contentTokens.length > 0) {
+			const sectionMatchedCount = contentTokens.filter((token) =>
+				section.sectionTokens.has(token),
+			).length
+			sectionBodyScore = sectionMatchedCount / contentTokens.length
+			if (sectionBodyScore > bestSectionScore) {
+				bestSectionScore = sectionBodyScore
+			}
+			if (
+				(hasLearnIntent &&
+					sectionMatchedCount >= 3 &&
+					sectionBodyScore >= 0.7) ||
+				(!hasLearnIntent &&
+					sectionMatchedCount >= 4 &&
+					sectionBodyScore >= 0.75)
+			) {
+				matched = true
+				sectionMatched = true
+			}
+		}
+
+		if (sectionMatched) {
+			const sectionRank = Math.max(
+				sectionHeadingScore * guideHeadingWeight,
+				sectionBodyScore * guideSectionWeight,
+			)
+			if (sectionRank > bestMatchedRank) {
+				bestMatchedRank = sectionRank
+				bestMatchedSection = section
+			}
+		}
+	}
+
+	const summaryTokens =
+		contentTokens.length > 0 ? contentTokens : foldedQueryTokens
+	return {
+		matched,
+		headingScore: bestHeadingScore,
+		sectionScore: bestSectionScore,
+		bestSectionSummary: bestMatchedSection
+			? buildGuideSectionRerankSummary(bestMatchedSection, summaryTokens)
+			: null,
+	}
+}
+
 export const guideSearchEntityPlugin = {
 	type: 'guide',
 	buildDescriptors(input) {
@@ -130,46 +558,94 @@ export const guideSearchEntityPlugin = {
 			primaryAliases: [guide.id, guide.slug, guide.title],
 			secondaryAliases: [
 				guide.summary,
+				...guide.headings,
 				...(guide.provider ? [guide.provider] : []),
 				'official guide',
 			],
 		}))
 	},
-	buildCandidates(input) {
+	async buildCandidates(input) {
 		if (!guideBelongsInDomain(input.domain)) return []
-		return searchableGuides(input.includeAdminGuides === true)
-			.filter((guide) => guideHasStrongQueryMatch(input.query, guide))
-			.map((guide) => {
-				// A summary-phrase match has no identity overlap to score.
-				const lexical =
-					lexicalScore(input.query, guideSearchText(guide)) ||
-					lexicalScore(input.query, guide.summary)
-				return {
-					match: {
-						type: 'guide' as const,
-						id: guide.id,
-						title: guide.title,
-						description: guide.summary,
-						category: guide.category,
-						slug: guide.slug,
-						provider: guide.provider,
-					},
+		const guides = searchableGuides(input.includeAdminGuides === true)
+		const headingEvals = guides.map((guide) =>
+			evaluateGuideHeadings(input.query, guide.headings),
+		)
+		const needsSectionBodies =
+			guideSectionContentTokens(input.query).length >= 3 ||
+			headingEvals.some((evalResult) => evalResult.needsSectionCheck)
+		const sectionsByGuideId = needsSectionBodies
+			? await loadIndexedGuideSections()
+			: null
+		const candidates = []
+		for (let index = 0; index < guides.length; index += 1) {
+			const guide = guides[index]!
+			const headingEval = headingEvals[index]!
+			const strongIdentityMatch = guideHasStrongQueryMatch(input.query, guide)
+			const sectionEval = sectionsByGuideId
+				? evaluateGuideSections(
+						input.query,
+						sectionsByGuideId.get(guide.id) ?? [],
+					)
+				: {
+						matched: headingEval.matched,
+						headingScore: headingEval.headingScore,
+						sectionScore: 0,
+						bestSectionSummary: headingEval.bestHeading
+							? `${headingEval.bestHeading}: ${guide.summary}`
+							: null,
+					}
+			if (
+				!strongIdentityMatch &&
+				!headingEval.matched &&
+				!sectionEval.matched
+			) {
+				continue
+			}
+			const rerankSummary =
+				sectionEval.bestSectionSummary ??
+				(headingEval.matched && headingEval.bestHeading
+					? `${headingEval.bestHeading}: ${guide.summary}`
+					: undefined)
+			// Score across identity, headings, summary, and section body in
+			// decreasing specificity so title matches still outrank heading,
+			// summary, or body matches on equal token overlap.
+			const lexical = Math.max(
+				guideLexicalScore(input.query, guideSearchText(guide)),
+				Math.max(headingEval.headingScore, sectionEval.headingScore) *
+					guideHeadingWeight,
+				guideLexicalScore(input.query, guide.summary) * guideSummaryWeight,
+				sectionEval.sectionScore * guideSectionWeight,
+			)
+			const scoreComponents = buildCandidateBaseScore({ lexical })
+			if (scoreComponents.base <= 0) continue
+			candidates.push({
+				match: {
 					type: 'guide' as const,
 					id: guide.id,
 					title: guide.title,
-					searchFields: [
-						guide.id,
-						guide.slug,
-						guide.title,
-						...(guide.provider ? [guide.provider] : []),
-					],
-					identityFields: [guide.id, guide.slug],
-					scoreComponents: buildCandidateBaseScore({
-						lexical,
-					}),
-				}
+					description: guide.summary,
+					category: guide.category,
+					slug: guide.slug,
+					provider: guide.provider,
+				},
+				type: 'guide' as const,
+				id: guide.id,
+				title: guide.title,
+				searchFields: [
+					guide.id,
+					guide.slug,
+					guide.title,
+					guide.summary,
+					...guide.headings,
+					'guide',
+					...(guide.provider ? [guide.provider] : []),
+				],
+				identityFields: [guide.id, guide.slug],
+				...(rerankSummary ? { rerankSummary } : {}),
+				scoreComponents,
 			})
-			.filter((candidate) => candidate.scoreComponents.base > 0)
+		}
+		return candidates
 	},
 	formatSlimMatch({ match }) {
 		return {
@@ -189,23 +665,15 @@ export const guideSearchEntityPlugin = {
 		const headerLines = options?.omitSharedMetadata
 			? buildGuideBatchRepeatHeaderLines(detail)
 			: buildGuideDetailHeaderLines(detail)
-		let resolved
-		try {
-			resolved = resolveMarkdownDocument({
-				markdown: detail.body,
-				maxChars: guideSearchBodyBudget({
-					...detail,
-					maxChars,
-				}),
-				entityRef,
-				...(detail.section ? { section: detail.section } : {}),
-			})
-		} catch (error) {
-			throw new McpCallerError(
-				error instanceof Error ? error.message : String(error),
-				{ cause: error },
-			)
-		}
+		const resolved = resolveMarkdownDocument({
+			markdown: detail.body,
+			maxChars: guideSearchBodyBudget({
+				...detail,
+				maxChars,
+			}),
+			entityRef,
+			...(detail.section ? { section: detail.section } : {}),
+		})
 		const lineLabel = resolved.lines
 			? formatRequestedLineLabel(resolved.lines)
 			: null

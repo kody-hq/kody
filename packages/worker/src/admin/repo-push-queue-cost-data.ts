@@ -1,7 +1,8 @@
 /**
  * Aggregate cost and outcome numbers for plain-repo pushes (`git_push` usage
- * events), split by receive-pack path: `queued` (repo-push-queue Durable
- * Object) vs `direct` (isolate-local wait-and-retry proxy). Read by the
+ * events), split by receive-pack path: `queued` (the per-repo push queue
+ * Durable Object, every push today) vs `direct` (the retired isolate-local
+ * proxy, historical events only). Read by the
  * `adminRepoPushQueueCost` capability.
  *
  * Aggregates only: no owner ids, usernames, or repo ids leave this module.
@@ -23,12 +24,12 @@ import type {
 export const repoPushQueueCostDefaultDays = 7
 export const repoPushQueueCostMaxDays = 31
 
-export const receivePackPaths = [
+const receivePackPaths = [
 	'queued',
 	'direct',
 ] as const satisfies ReadonlyArray<ReceivePackPath>
 
-export type RepoPushQueueCostPath = {
+type RepoPushQueueCostPath = {
 	path: ReceivePackPath
 	pushes: number
 	ok: number
@@ -56,14 +57,14 @@ export type RepoPushQueueCostPath = {
 	maxQueueDepth: number
 }
 
-export type RepoPushQueueCostErrorRow = {
+type RepoPushQueueCostErrorRow = {
 	path: ReceivePackPath
 	errorName: string
 	outcome: Exclude<ReceivePackOutcomeKind, 'ok'>
 	pushes: number
 }
 
-export type RepoPushQueueCostMonthRollup = {
+type RepoPushQueueCostMonthRollup = {
 	month: string
 	pushes: number
 	errors: number
@@ -143,9 +144,7 @@ function ratio(numerator: number, denominator: number) {
 	return denominator > 0 ? numerator / denominator : null
 }
 
-export function outcomeForGitPushErrorName(
-	errorName: string,
-): ReceivePackOutcomeKind {
+function outcomeForGitPushErrorName(errorName: string): ReceivePackOutcomeKind {
 	if (errorName === '') return 'ok'
 	if (errorName === 'busy') return 'busy'
 	if (errorName === 'timeout') return 'timeout'
@@ -286,7 +285,7 @@ export async function loadRepoPushQueueCost(input: {
 	})
 	if (input.env.WRANGLER_IS_LOCAL_DEV === 'true') {
 		return unavailable(
-			'Per-path breakdown needs Analytics Engine SQL, which local dev cannot read; monthRollup and the repo-push-queue flag readout still work locally.',
+			'Per-path breakdown needs Analytics Engine SQL, which local dev cannot read; monthRollup still works locally.',
 		)
 	}
 	const accountId = input.env.CLOUDFLARE_ACCOUNT_ID?.trim()

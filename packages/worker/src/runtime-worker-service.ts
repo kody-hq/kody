@@ -1,7 +1,7 @@
 import { exports as workerExports } from 'cloudflare:workers'
 import type { RuntimeWorkerServiceContract } from '@kody-internal/shared/runtime-worker.ts'
 
-export const packageAppRuntimeBridgeMissingMessage =
+const packageAppRuntimeBridgeMissingMessage =
 	'PackageAppRuntimeBridge is not exported on this Worker script. Slim origin must forward package-app construction via RUNTIME_WORKER (servePackageAppRequest); do not construct package apps in-process without the bridge or that forward.'
 
 export const packageAppRuntimeForwardUnavailableMessage =
@@ -15,7 +15,7 @@ export const packageAppRuntimeForwardUnavailableMessage =
  * HTTP package-app traffic is already runtime-owned via
  * `isRuntimeWorkerOwnedRequest` + wholesale `RUNTIME_WORKER.fetch`. This
  * helper is for the remaining in-process hole (stateless MCP
- * `packageAppFetch` → `servePackageAppRequest` on slim origin).
+ * `appFetch` → `servePackageAppRequest` on slim origin).
  */
 export function hasLocalPackageAppRuntimeBridge() {
 	return typeof workerExports.PackageAppRuntimeBridge === 'function'

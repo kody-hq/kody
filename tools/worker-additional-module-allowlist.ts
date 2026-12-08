@@ -15,15 +15,30 @@ export const guideGeneratedModuleNames = [
 	'guide-metadata.mjs',
 ] as const
 
+/**
+ * Committed generated modules under `packages/worker/src`, kept out of the
+ * main script and loaded through `import()` (see `builtin-domains.ts`).
+ */
+export const committedGeneratedEsModuleNames = [
+	'capability-manifest.generated.mjs',
+] as const
+
+export const workerBundlerSourceEntries = {
+	'local-execute-runtime-support.mjs':
+		'src/package-runtime/local-execute-runtime-support.ts',
+	'isomorphic-git.mjs': 'src/repo/isomorphic-git-module.ts',
+	'postal-mime.mjs': 'src/email/postal-mime-module.ts',
+	'codemode-normalize.mjs': 'src/mcp/codemode-normalize-module.ts',
+	'module-source-parser.mjs': 'src/module-source-parser-module.ts',
+	'disposable-email-domains.mjs':
+		'src/identity/disposable-email-domains-module.ts',
+} as const
+
 export const kodyGeneratedEsModuleNames = [
 	'worker-bundler.mjs',
 	'worker-bundler-typescript.mjs',
 	'oauth-provider.mjs',
-	'local-execute-runtime-support.mjs',
-	'isomorphic-git.mjs',
-	'postal-mime.mjs',
-	'codemode-normalize.mjs',
-	'disposable-email-domains.mjs',
+	...Object.keys(workerBundlerSourceEntries),
 ] as const
 
 export const kodyGeneratedWasmNames = ['esbuild.wasm'] as const

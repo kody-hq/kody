@@ -1,3 +1,16 @@
+import { assertWorkerModulesWasmAllowed } from '#worker/package-runtime/package-wasm-modules.ts'
+import { kodyMcpUnlistedToolDispatchName } from '#mcp/kody-mcp-unlisted-tool.ts'
+import { McpCallerError } from '#mcp/caller-error.ts'
+import {
+	createCloudCallTiming,
+	timeCloudDispatch,
+} from '#mcp/cloud-call-timing.ts'
+import { createMcpClientHubClient } from '#worker/mcp-client/hub-client.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import { executeModuleEntryFile } from '@kody-internal/shared/execute-module.ts'
+import { packageRunRealtimeToolName } from '@kody-internal/shared/package-realtime-runtime-source.ts'
+import { createPackageRunRealtimeTool } from '#worker/package-runtime/package-run-realtime.ts'
+import { resolvePackageAppRunLocations } from '#worker/package-app-public-url.ts'
 import {
 	createPackageSecretRefKey,
 	issuePackageSecretRef,
@@ -23,6 +36,7 @@ import type {
 import {
 	createExecuteExecutor,
 	createNamedExecutionError,
+	executeBillingModules,
 	type ClaimWorkerDay,
 } from '#mcp/executor.ts'
 import {
@@ -53,8 +67,15 @@ import {
 	type ExecutionSecretRedactor,
 } from '#mcp/secrets/execution-secret-redactor.ts'
 import type { BuiltCapabilityRegistry } from '#mcp/capabilities/build-capability-registry.ts'
-import { assertCallerCanAccessCapability } from '#mcp/capabilities/access-control.ts'
-import { getCapabilityRegistryForContext } from '#mcp/capabilities/registry.ts'
+import {
+	assertCallerCanAccessCapability,
+	callerCanAccessCapability,
+	resolveCallerFeatureFlags,
+} from '#mcp/capabilities/access-control.ts'
+import {
+	getCapabilityRegistryForContext,
+	getStaticRegistry,
+} from '#mcp/capabilities/registry.ts'
 import type {
 	KodyMcpServerMetadata,
 	KodyResolvedProvider,
@@ -68,25 +89,28 @@ import {
 	type AdditionalKodyTools,
 	type CredentialClientToolOptions,
 	type EmailToolOptions,
-	type PackageEventTools,
 	type PackageSecretToolOptions,
+	type RunPackageEventTools,
 	type PackageStorageToolOptions,
 	type PackageWorkflowTools,
 } from '#mcp/runtime-helper-manifest.ts'
+import type { createRunPackageEventTools as createRunPackageEventToolsType } from '#worker/package-invocations/subscription-dispatch.ts'
 import { newRunCredentialClientBinding } from '#worker/credentials/credential-client-handle.ts'
 import { resolveCallerCredentialPackageId } from '#mcp/credential-client-tools.ts'
-import type {
-	CredentialCallMap,
-	RunCredentialCallMap,
+import {
+	credentialCallMapToJson,
+	type CredentialCallMap,
+	type RunCredentialCallMap,
 } from '#worker/credentials/credential-call-map.ts'
 import {
 	loadRunCredentialNeedEntries,
 	validateCredentialCallMap,
 } from '#worker/credentials/credential-client.ts'
-import {
-	buildKodyModuleBundle,
-	hydrateKodyRuntimeModules,
-} from '#worker/package-runtime/module-graph.ts'
+import { hydrateKodyRuntimeModules } from '#worker/package-runtime/module-graph.ts'
+import { buildExecuteModuleBundle } from '#worker/package-runtime/isolated-execute-bundle.ts'
+import type { ExecutedPackage } from '#worker/credentials/reported-caller.ts'
+import { createExecuteBundleTimeoutMessage } from '#mcp/execute-bundle-limit-messages.ts'
+import { getRequestPermissions } from '#worker/authorization/authorize.ts'
 import {
 	buildComputedPackageImportCallBundle,
 	maxComputedPackageImportDepth,
@@ -97,13 +121,17 @@ import {
 import { kodyProviderEvaluateBindingName } from '#worker/kody-evaluate-bindings.ts'
 import {
 	collectLiteralImportSpecifiers,
+	collectModuleImportNodes,
 	getBarePackageNameFromSpecifier,
 } from '#worker/package-runtime/import-specifiers.ts'
 import {
 	createUnboundRuntimeHelperMessage,
 	findUnboundRuntimeHelperAccess,
 } from '#worker/package-runtime/unbound-runtime-helpers.ts'
-import { runWithTransientDurableObjectResetRetry } from '#worker/durable-object-reset-retry.ts'
+import {
+	isTransientDurableObjectResetError,
+	runWithTransientDurableObjectResetRetry,
+} from '#worker/durable-object-reset-retry.ts'
 import { isPreRunUsageDenial } from '#worker/entitlements/errors.ts'
 import { evaluationHasHostMediatedSideEffects } from '#mcp/evaluation-side-effects.ts'
 import { isTransientJobExecutionError } from '#worker/jobs/execution-safety.ts'
@@ -115,6 +143,9 @@ import {
 } from '#worker/run-records/service.ts'
 import { isExecutionContextsEnabledFor } from '#worker/execution-contexts/flag.ts'
 import { sessionStub } from '#worker/execution-contexts/store.ts'
+import { ecpLostAfterDeadlineMs } from '@kody-internal/shared/execution-context-protocol/index.ts'
+import { backgroundExecutorTimeoutMs } from '#mcp/executor-budgets.ts'
+import { workflowStepContextPendingMessage } from '#mcp/execution-timeout-next-step.ts'
 import {
 	type AutomationRouting,
 	automationContextWaitMs,
@@ -128,7 +159,11 @@ import type {
 } from '#worker/run-records/types.ts'
 import { shouldRecordExecuteUsageForRun } from '#worker/usage/execute-usage-surface.ts'
 import { createDynamicCallableWorkflow } from '#worker/package-runtime/package-workflows.ts'
-import { findKodyRuntimeModulePath } from '#worker/package-runtime/runtime-source-modules.ts'
+import {
+	findKodyRuntimeModulePath,
+	iterateModuleSourceTexts,
+} from '#worker/package-runtime/runtime-source-modules.ts'
+import { createDynamicWorkerBillingId } from '#mcp/dynamic-worker-id.ts'
 import {
 	entitlementEmailForOwner,
 	ownerIdFromCaller,
@@ -142,6 +177,7 @@ import { describePreBindingIdentityError } from '#worker/package-runtime/pre-bin
 import {
 	recordUsage,
 	usageAttributionFieldsFromRequest,
+	usageConnectionFieldsFromRequest,
 	usageErrorNameFromUnknown,
 } from '#worker/usage/record-usage.ts'
 import { createPackageStaticCallMeterTools } from '#worker/usage/package-static-call-usage.ts'
@@ -161,6 +197,10 @@ import {
 	firstCapabilityDispatchWarnTag,
 	shouldWarnFirstCapabilityDispatch,
 } from './first-capability-dispatch.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 /**
  * Wall-clock budget for ad-hoc execute `prepareKodyGraphFiles` + esbuild
@@ -170,12 +210,7 @@ import {
  */
 export const executeBundleTimeoutMs = 90_000
 
-export function createExecuteBundleTimeoutMessage(timeoutMs: number) {
-	const seconds = Math.max(1, Math.round(timeoutMs / 1000))
-	return `Execute module bundling exceeded ${seconds}s before sandbox start. Heavy multi-export package graphs (for example multiple zod-based exports from one package) can exceed this budget; prefer remix/data-schema for agent-facing export validation, or import one heavy export per execute module.`
-}
-
-export class ExecuteBundleTimeoutError extends Error {
+class ExecuteBundleTimeoutError extends Error {
 	override name = 'ExecuteBundleTimeoutError'
 	constructor(timeoutMs: number) {
 		super(createExecuteBundleTimeoutMessage(timeoutMs))
@@ -262,11 +297,11 @@ async function scheduleAgentPackageConversationUses(
 export type {
 	PackageEventDispatchInput,
 	PackageEventTools,
+	RunPackageEventTools,
 	PackageInvokeCheckResult,
 	PackageInvokeContract,
 	PackageInvokeInput,
 	PackageInvokeNormalizedInput,
-	PackageInvokeOptions,
 	PackageWorkflowTools,
 } from '#mcp/runtime-helper-manifest.ts'
 
@@ -276,13 +311,15 @@ export type PackageContextOptions = {
 	sourceId?: string | null
 } | null
 
-export function createAdHocExecuteSourceFiles(code: string) {
-	const sourceFiles: Record<string, string> = { 'entry.ts': code }
+export async function createAdHocExecuteSourceFiles(code: string) {
+	const sourceFiles: Record<string, string> = {
+		[executeModuleEntryFile]: code,
+	}
 	// Most execute modules have no imports. Avoid parsing those entirely so the
 	// existing one-file fast path stays unchanged.
 	if (!code.includes('import') && !code.includes(' from ')) return sourceFiles
 	const packageNames = new Set<string>()
-	for (const specifier of collectLiteralImportSpecifiers(code)) {
+	for (const specifier of await collectLiteralImportSpecifiers(code)) {
 		const packageName = getBarePackageNameFromSpecifier(specifier)
 		if (packageName) packageNames.add(packageName)
 	}
@@ -451,7 +488,14 @@ export async function buildKodyToolContext(
 		credentialClientTools?: CredentialClientToolOptions
 		emailTools?: EmailToolOptions
 		workflowTools?: PackageWorkflowTools
+		packageEventTools?: RunPackageEventTools
 		skipCapabilityRegistry?: boolean
+		/**
+		 * Fast path for a single non-MCP CapabilityProxy hop: resolves only this
+		 * static capability without loading MCP server snapshots or wrapping the
+		 * full registry.
+		 */
+		singleCapabilityName?: string
 		capabilityRegistry?: BuiltCapabilityRegistry
 		reportProgress?: McpReportProgress
 		waitUntil?: (promise: Promise<unknown>) => void
@@ -464,9 +508,36 @@ export async function buildKodyToolContext(
 	tools: AdditionalKodyTools
 	mcpServers: Array<KodyMcpServerMetadata>
 }> {
-	const capabilityMap = options?.skipCapabilityRegistry
-		? {}
-		: options?.capabilityRegistry
+	let capabilityMap: Record<string, Capability>
+	let mcpServers: Array<KodyMcpServerMetadata>
+	if (options?.skipCapabilityRegistry) {
+		capabilityMap = {}
+		mcpServers = []
+	} else if (options?.singleCapabilityName) {
+		const staticRegistry = await getStaticRegistry()
+		const target = Object.hasOwn(
+			staticRegistry.capabilityMap,
+			options.singleCapabilityName,
+		)
+			? staticRegistry.capabilityMap[options.singleCapabilityName]
+			: undefined
+		if (target) {
+			const featureFlags = target.featureFlag
+				? await resolveCallerFeatureFlags(env, callerContext)
+				: undefined
+			capabilityMap = callerCanAccessCapability(
+				callerContext,
+				target,
+				featureFlags,
+			)
+				? { [options.singleCapabilityName]: target }
+				: {}
+		} else {
+			capabilityMap = {}
+		}
+		mcpServers = []
+	} else {
+		capabilityMap = options?.capabilityRegistry
 			? options.capabilityRegistry.capabilityMap
 			: (
 					await getCapabilityRegistryForContext({
@@ -474,16 +545,15 @@ export async function buildKodyToolContext(
 						callerContext,
 					})
 				).capabilityMap
-	// Closed-world / registry-skipped runs have no kody.mcp capabilities.
-	// Assembling server metadata still lists enabled servers and, on a hub
-	// cache miss, drains connection events into package subscriptions.
-	const mcpServers = options?.skipCapabilityRegistry
-		? []
-		: await buildKodyMcpServerMetadata({
-				env,
-				callerContext,
-				capabilityMap,
-			})
+		// Closed-world / registry-skipped runs have no kody.mcp capabilities.
+		// Assembling server metadata still lists enabled servers and, on a hub
+		// cache miss, drains connection events into package subscriptions.
+		mcpServers = await buildKodyMcpServerMetadata({
+			env,
+			callerContext,
+			capabilityMap,
+		})
+	}
 	const additionalTools = options?.additionalTools ?? {}
 	assertNoCapabilityCollisions(capabilityMap, additionalTools)
 	const capabilityKodyTools = Object.fromEntries(
@@ -507,24 +577,26 @@ export async function buildKodyToolContext(
 						toolArgs,
 						options?.trackSecretInputValue,
 					)
-					return await capability.handler(toolArgs, {
-						env,
-						callerContext,
-						...(options?.reportProgress
-							? { reportProgress: options.reportProgress }
-							: {}),
-						...(options?.waitUntil ? { waitUntil: options.waitUntil } : {}),
-						...(options?.openApiPrincipal
-							? { openApiPrincipal: options.openApiPrincipal }
-							: {}),
-						...(options?.localExecuteHop ? { localExecuteHop: true } : {}),
-						...(options?.localPackageStamp
-							? { localPackageStamp: options.localPackageStamp }
-							: {}),
-						...(options?.credentialClientBinding
-							? { credentialClientBinding: options.credentialClientBinding }
-							: {}),
-					})
+					return await timeCloudDispatch(() =>
+						capability.handler(toolArgs, {
+							env,
+							callerContext,
+							...(options?.reportProgress
+								? { reportProgress: options.reportProgress }
+								: {}),
+							...(options?.waitUntil ? { waitUntil: options.waitUntil } : {}),
+							...(options?.openApiPrincipal
+								? { openApiPrincipal: options.openApiPrincipal }
+								: {}),
+							...(options?.localExecuteHop ? { localExecuteHop: true } : {}),
+							...(options?.localPackageStamp
+								? { localPackageStamp: options.localPackageStamp }
+								: {}),
+							...(options?.credentialClientBinding
+								? { credentialClientBinding: options.credentialClientBinding }
+								: {}),
+						}),
+					)
 				} finally {
 					if (shouldSampleFirstDispatch) {
 						const durationMs = Date.now() - dispatchStartedAtMs
@@ -548,6 +620,7 @@ export async function buildKodyToolContext(
 		credentialClientTools: options?.credentialClientTools,
 		emailTools: options?.emailTools,
 		workflowTools: options?.workflowTools,
+		packageEventTools: options?.packageEventTools,
 	})
 	for (const { tools } of runtimeHelperKodyToolSets) {
 		assertNoCapabilityCollisions(capabilityMap, tools)
@@ -556,13 +629,107 @@ export async function buildKodyToolContext(
 		{},
 		...runtimeHelperKodyToolSets.map(({ tools }) => tools),
 	) as AdditionalKodyTools
-	return {
-		tools: {
-			...capabilityKodyTools,
-			...runtimeHelperKodyTools,
-			...additionalTools,
-		},
-		mcpServers,
+	const tools: AdditionalKodyTools = {
+		...capabilityKodyTools,
+		...runtimeHelperKodyTools,
+		...additionalTools,
+	}
+	if (mcpServers.length > 0 && !(kodyMcpUnlistedToolDispatchName in tools)) {
+		type ToolContext = {
+			tools: AdditionalKodyTools
+			mcpServers: typeof mcpServers
+		}
+		// The tools map is keyed by capability name (`mcp:server:tool`), not
+		// by the sanitized name the sandbox dispatches listed tools with.
+		const findTool = (context: ToolContext, server: string, tool: string) =>
+			context.mcpServers
+				.find((entry) => entry.name === server)
+				?.capabilities.some((entry) => entry.name === tool)
+				? context.tools[`mcp:${server}:${tool}`]
+				: undefined
+		// The sandbox keeps the list the run started with, so later calls to
+		// a tool found by a refresh arrive here too. They reuse what it found.
+		let latest: ToolContext = { tools, mcpServers }
+		tools[kodyMcpUnlistedToolDispatchName] = async (args: unknown) => {
+			const call = readUnlistedMcpToolCall(args)
+			let tool = findTool(latest, call.server, call.tool)
+			const known = latest.mcpServers.find(
+				(server) => server.name === call.server,
+			)
+			// The saved tool list can be older than the server (it restarted
+			// with new tools). Ask the server once before calling it unknown.
+			if (
+				!tool &&
+				known &&
+				(await refreshMcpServerTools(env, callerContext, known))
+			) {
+				latest = await buildKodyToolContext(env, callerContext, {
+					...options,
+					capabilityRegistry: undefined,
+				})
+				tool = findTool(latest, call.server, call.tool)
+			}
+			if (!tool) {
+				throw new McpCallerError(
+					formatUnknownMcpToolMessage({
+						server: call.server,
+						tool: call.tool,
+						available:
+							latest.mcpServers
+								.find((server) => server.name === call.server)
+								?.capabilities.map((entry) => entry.name) ?? [],
+					}),
+				)
+			}
+			return await tool(call.args)
+		}
+	}
+	return { tools, mcpServers }
+}
+
+function formatUnknownMcpToolMessage(input: {
+	server: string
+	tool: string
+	available: ReadonlyArray<string>
+}) {
+	const names =
+		input.available.length > 0
+			? input.available.map((name) => JSON.stringify(name)).join(', ')
+			: 'none'
+	return `Unknown MCP tool "${input.tool}" for MCP server "${input.server}". Available capabilities: ${names}.`
+}
+
+function readUnlistedMcpToolCall(args: unknown) {
+	const record =
+		args && typeof args === 'object' ? (args as Record<string, unknown>) : {}
+	if (typeof record.server !== 'string' || typeof record.tool !== 'string') {
+		throw new McpCallerError(
+			`${kodyMcpUnlistedToolDispatchName} needs { server, tool, args }. Call the tool as kody.mcp.SERVER.TOOL(args) instead.`,
+		)
+	}
+	return { server: record.server, tool: record.tool, args: record.args }
+}
+
+/**
+ * Re-reads one MCP server's tool list from the server. False when the
+ * server could not be asked, so the caller keeps the list it had.
+ */
+async function refreshMcpServerTools(
+	env: Env,
+	callerContext: McpCallerContext,
+	server: KodyMcpServerMetadata,
+) {
+	const userId = ownerIdFromCaller(callerContext)
+	if (!userId || !server.status.connected) return false
+	try {
+		const result = await createMcpClientHubClient({
+			env,
+			userId,
+		}).refreshServer({ serverId: server.serverId })
+		return result.state === 'ready'
+	} catch (error) {
+		reportHandledError('mcp.unknown_tool_refresh', error)
+		return false
 	}
 }
 
@@ -657,7 +824,7 @@ async function buildKodyMcpServerMetadata(input: {
 	)
 }
 
-export async function buildKodyProvider(
+async function buildKodyProvider(
 	env: Env,
 	callerContext: McpCallerContext,
 	options?: {
@@ -668,6 +835,7 @@ export async function buildKodyProvider(
 		credentialClientTools?: CredentialClientToolOptions
 		emailTools?: EmailToolOptions
 		workflowTools?: PackageWorkflowTools
+		packageEventTools?: RunPackageEventTools
 		skipCapabilityRegistry?: boolean
 		capabilityRegistry?: BuiltCapabilityRegistry
 		reportProgress?: McpReportProgress
@@ -696,6 +864,61 @@ export async function buildKodyProvider(
 	}) satisfies KodyResolvedProvider
 }
 
+type ExecuteBundle = {
+	mainModule: string
+	modules: WorkerLoaderModules
+	reportedCallerModules?: Record<string, ExecutedPackage>
+	/**
+	 * Bundle dependency metadata recorded at build time (static
+	 * `kody:@scope/package` imports). Used as provenance for
+	 * `packageStorage()` grants; omit it and only the run's own package
+	 * context is granted.
+	 */
+	dependencies?: Array<BundleArtifactDependency>
+	/**
+	 * Marker stamped on post-GHSA lexical-binding publishes. Passed through
+	 * so identity-error rewriting can tell a current artifact from a
+	 * pre-binding one that needs a republish hint.
+	 */
+	packageBindingRewrite?: number
+}
+
+export type PreparedExecuteTaskModule = {
+	bundle: ExecuteBundle
+	wrapped: string
+	billingWorkerId: string
+	dynamicDependencyPackageIds: Array<string>
+	reportedCallerModules?: Record<string, ExecutedPackage>
+}
+
+type ExecuteTaskModuleMode =
+	| {
+			prepare: (
+				artifact: PreparedExecuteTaskModule | null,
+				attribution: Parameters<ClaimWorkerDay>[1],
+			) => void
+	  }
+	| { prepared: PreparedExecuteTaskModule; workerDayCreated: boolean }
+
+async function mayResolveComputedKodyImports(modules: WorkerLoaderModules) {
+	const computedImportBridge =
+		/\b__kody(?:DynamicImportGuard|ComputedPackageImport)\w*\b/
+	for (const [filePath, source] of iterateModuleSourceTexts(
+		executeBillingModules(modules),
+	)) {
+		if (computedImportBridge.test(source)) return true
+		const imports = await collectModuleImportNodes(source, { filePath })
+		if (
+			imports.parseError ||
+			imports.dynamicImportExpressions.some(
+				(node) => node.literalSpecifier === null,
+			)
+		)
+			return true
+	}
+	return false
+}
+
 export async function runModuleWithRegistry(
 	env: Env,
 	callerContext: McpCallerContext,
@@ -709,7 +932,8 @@ export async function runModuleWithRegistry(
 		workflowTools?: PackageWorkflowTools
 		executorTimeoutMs?: number | null
 		signal?: AbortSignal
-		packageEventTools?: PackageEventTools
+		/** Nested package invocation depth of this run (event chains). */
+		packageInvokeDepth?: number
 		capabilityRegistry?: BuiltCapabilityRegistry
 		rawFetchHostSink?: RawFetchHostSink
 		/** Capped unique-worker-day claim for the top-level hosted execute worker. */
@@ -721,6 +945,8 @@ export async function runModuleWithRegistry(
 		conversationId?: string | null
 		runRecord?: RunRecordContext | null
 		runRecordHandle?: RunRecordHandle | null
+		/** Workflow step run whose external writes are counted. */
+		workflowStepRunId?: string | null
 		/**
 		 * Observed run surface when this call does not own a run record
 		 * (keyed package invocations, inline workflows). Used for UWD and
@@ -740,11 +966,14 @@ export async function runModuleWithRegistry(
 		 */
 		reportProgress?: McpReportProgress
 		credentialCallMap?: RunCredentialCallMap | null
+		taskModule?: ExecuteTaskModuleMode
 	},
 ): Promise<
 	ExecuteResult & {
 		runId?: string
 		serverTiming?: Array<{ name: string; durationMs: number }>
+		/** The host error behind `error` when a capability threw it unchanged. */
+		capabilityError?: Error
 	}
 > {
 	const actorUserId = callerContext.user?.userId ?? ''
@@ -755,10 +984,6 @@ export async function runModuleWithRegistry(
 		surface: observedRunSurface(options),
 		hasPackageContext: Boolean(options?.packageContext),
 	})
-	const executeShape = isAdHocExecute ? classifyExecuteThinGlue(code) : null
-	if (isAdHocExecute && !options?.packageContext) {
-		recordExecuteInterpretableEvent(env, { source: code })
-	}
 	// Begin (or reuse a keyed claim) before bundling so a hung/timeout
 	// prepare+esbuild path still leaves a visible run row. Previously
 	// begin lived only inside runBundledModuleWithRegistry — after bundle —
@@ -774,31 +999,42 @@ export async function runModuleWithRegistry(
 		})
 	let enteredBundledRun = false
 	try {
+		const executeShape = isAdHocExecute
+			? await classifyExecuteThinGlue(code)
+			: null
+		if (isAdHocExecute && !options?.packageContext) {
+			await recordExecuteInterpretableEvent(env, { source: code })
+		}
 		await reportExecutePhaseProgress(reportProgress, 'bundle')
 		const bundleStartedAtMs = Date.now()
-		const bundled = await raceWithExecuteBundleDeadline(
-			async () =>
-				await buildKodyModuleBundle({
-					env,
-					baseUrl: callerContext.baseUrl,
-					userId: packageOwnerUserId,
-					sourceFiles: createAdHocExecuteSourceFiles(code),
-					entryPoint: 'entry.ts',
-					reuseCachedBundle: true,
-					bundleContext: 'ad-hoc-execute',
-				}),
-			{
-				timeoutMs: executeBundleTimeoutMs,
-				signal: options?.signal,
-			},
-		)
+		const taskModule = options?.taskModule
+		const bundled =
+			taskModule && 'prepared' in taskModule
+				? taskModule.prepared.bundle
+				: await raceWithExecuteBundleDeadline(
+						async () =>
+							await buildExecuteModuleBundle({
+								env,
+								baseUrl: callerContext.baseUrl,
+								userId: packageOwnerUserId,
+								code,
+								sourceFiles: await createAdHocExecuteSourceFiles(code),
+								// Only a caller that bound request permissions gets them
+								// rebound in the build isolate.
+								request: getRequestPermissions() ? callerContext.request : null,
+							}),
+						{
+							timeoutMs: executeBundleTimeoutMs,
+							signal: options?.signal,
+						},
+					)
 		serverTiming.push({
 			name: 'bundle',
 			durationMs: Date.now() - bundleStartedAtMs,
 		})
 		const conversationId = options?.conversationId?.trim()
 		if (conversationId && actorUserId) {
-			const packageIds = bundled.dependencies
+			const packageIds = (bundled.dependencies ?? [])
 				.filter(isDirectBundleDependency)
 				.map((dependency) => dependency.packageId)
 				.filter((packageId): packageId is string => Boolean(packageId))
@@ -823,6 +1059,7 @@ export async function runModuleWithRegistry(
 				mainModule: bundled.mainModule,
 				modules: bundled.modules,
 				dependencies: bundled.dependencies,
+				reportedCallerModules: bundled.reportedCallerModules,
 			},
 			params,
 			{
@@ -837,7 +1074,6 @@ export async function runModuleWithRegistry(
 						callerContext,
 						packageContext: options?.packageContext ?? null,
 					}),
-				packageEventTools: options?.packageEventTools,
 				conversationId: options?.conversationId ?? null,
 				reportProgress,
 				waitUntil: options?.waitUntil,
@@ -889,6 +1125,26 @@ export async function runModuleWithRegistry(
  * Sandbox-supplied strings never extend it, which is what keeps a malicious
  * module from claiming another installed package's bucket or secret grants.
  */
+/**
+ * Package events for a run: one dispatch path for every surface that runs
+ * package code (`createRunPackageEventTools`). Loaded on first emit to keep
+ * the registry -> package-invocations import out of startup.
+ */
+function createLazyRunPackageEventTools(
+	input: Parameters<typeof createRunPackageEventToolsType>[0],
+): RunPackageEventTools {
+	return {
+		dispatch: async (rawInput, emittingPackageId) => {
+			const { createRunPackageEventTools } =
+				await import('#worker/package-invocations/service.ts')
+			return await createRunPackageEventTools(input).dispatch(
+				rawInput,
+				emittingPackageId,
+			)
+		},
+	}
+}
+
 export function collectPackageStorageGrantIds(input: {
 	packageContext: PackageContextOptions
 	dependencies: Array<BundleArtifactDependency>
@@ -991,12 +1247,12 @@ export function credentialNeedsEntryPackageIds(input: {
  * names. Nested evaluate uses library-load semantics: caller's
  * `packageContext`, callee stamp grants via the importable-module artifact.
  */
-export function createComputedPackageImportTools(input: {
+function createComputedPackageImportTools(input: {
 	env: Env
 	baseUrl: string
 	callerContext: McpCallerContext
 	packageContext: PackageContextOptions
-	packageEventTools?: PackageEventTools
+	packageInvokeDepth?: number
 	emailTools?: EmailToolOptions
 	workflowTools?: PackageWorkflowTools
 	additionalTools?: AdditionalKodyTools
@@ -1006,6 +1262,7 @@ export function createComputedPackageImportTools(input: {
 	signal?: AbortSignal
 	/** Preserve outer execute timeout policy on nested library loads. */
 	executorTimeoutMs?: number | null
+	workflowStepRunId?: string | null
 	computedImportDepth?: number
 	/**
 	 * Agent conversation id from the outer MCP execute. Records the resolved
@@ -1071,6 +1328,7 @@ export function createComputedPackageImportTools(input: {
 				{
 					mainModule: callBundle.mainModule,
 					modules: callBundle.modules,
+					reportedCallerModules: callBundle.reportedCallerModules,
 					dependencies: callBundle.dependencies,
 					...(callBundle.packageBindingRewrite === undefined
 						? {}
@@ -1081,7 +1339,7 @@ export function createComputedPackageImportTools(input: {
 				rawInput.params,
 				{
 					packageContext: input.packageContext,
-					packageEventTools: input.packageEventTools,
+					packageInvokeDepth: input.packageInvokeDepth,
 					emailTools: input.emailTools,
 					workflowTools: input.workflowTools,
 					additionalTools: input.additionalTools,
@@ -1090,6 +1348,7 @@ export function createComputedPackageImportTools(input: {
 					waitUntil: input.waitUntil,
 					executorTimeoutMs: input.executorTimeoutMs,
 					signal: input.signal,
+					workflowStepRunId: input.workflowStepRunId ?? null,
 					computedImportDepth: computedImportDepth + 1,
 					computedPackageImportTools: nestedTools,
 					credentialCallMap: input.credentialCallMap
@@ -1117,31 +1376,20 @@ export function createComputedPackageImportTools(input: {
 export async function runBundledModuleWithRegistry(
 	env: Env,
 	callerContext: McpCallerContext,
-	bundle: {
-		mainModule: string
-		modules: WorkerLoaderModules
-		/**
-		 * Bundle dependency metadata recorded at build time (static
-		 * `kody:@scope/package` imports). Used as provenance for
-		 * `packageStorage()` grants; omit it and only the run's own package
-		 * context is granted.
-		 */
-		dependencies?: Array<BundleArtifactDependency>
-		/**
-		 * Marker stamped on post-GHSA lexical-binding publishes. Passed through
-		 * so identity-error rewriting can tell a current artifact from a
-		 * pre-binding one that needs a republish hint.
-		 */
-		packageBindingRewrite?: number
-	},
+	bundle: ExecuteBundle,
 	params?: Record<string, unknown>,
 	options?: {
 		executorExports?: typeof workerExports
 		additionalTools?: AdditionalKodyTools
 		packageContext?: PackageContextOptions
+		packageRealtime?: boolean
 		emailTools?: EmailToolOptions
 		workflowTools?: PackageWorkflowTools
-		packageEventTools?: PackageEventTools
+		/**
+		 * Nested package invocation depth of this run. Package events emitted
+		 * here carry it so event chains stay bounded.
+		 */
+		packageInvokeDepth?: number
 		/**
 		 * Host bridge for computed `import(specifier)` of caller-owned
 		 * `kody:@` names. When omitted on an authenticated run, a default
@@ -1171,6 +1419,8 @@ export async function runBundledModuleWithRegistry(
 		 * set, begin is skipped so the running row already owns the key.
 		 */
 		runRecordHandle?: RunRecordHandle | null
+		/** Workflow step run whose external writes are counted. */
+		workflowStepRunId?: string | null
 		/**
 		 * Observed run surface when this call does not own a run record
 		 * (keyed package invocations, inline workflows). Used for UWD and
@@ -1194,6 +1444,7 @@ export async function runBundledModuleWithRegistry(
 		executeShape?: ExecuteThinGlueClass | null
 		claimWorkerDay?: ClaimWorkerDay
 		credentialCallMap?: RunCredentialCallMap | null
+		taskModule?: ExecuteTaskModuleMode
 		/** The package a computed-import library load runs. */
 		computedImportCalleePackageId?: string | null
 		/**
@@ -1212,6 +1463,8 @@ export async function runBundledModuleWithRegistry(
 		runId?: string
 		serverTiming?: Array<ExecuteServerTimingEntry>
 		executionContext?: ContextRunDeferral
+		/** The host error behind `error` when a capability threw it unchanged. */
+		capabilityError?: Error
 	}
 > {
 	const runServerTiming: Array<ExecuteServerTimingEntry> = []
@@ -1242,6 +1495,7 @@ export async function runBundledModuleWithRegistry(
 	let runRecordFinished = false
 	const callerOwnsScheduledJobRun =
 		options?.runRecordHandle != null &&
+		options.runRecordHandle.context.metadata?.trigger !== 'manual' &&
 		(options.runRecord?.surface === 'job' ||
 			options.runRecordHandle.context.surface === 'job')
 	let exposeRunId = runRecordHandle?.persistence === 'eager'
@@ -1250,6 +1504,7 @@ export async function runBundledModuleWithRegistry(
 	// provider assembly, and sandbox execution) so pre-executor failures are
 	// still counted as failed package runs.
 	const usageStartedAtMs = Date.now()
+	let cloudCallTiming: ReturnType<typeof createCloudCallTiming> | undefined
 	let usageRecorded = false
 	async function recordPackageExportUsage(
 		outcome: 'success' | 'error',
@@ -1281,6 +1536,14 @@ export async function runBundledModuleWithRegistry(
 		if (input.status === 'error') {
 			exposeRunId = Boolean(runRecordHandle)
 		}
+		if (runRecordHandle && cloudCallTiming) {
+			runRecordHandle.context.metadata = {
+				...runRecordHandle.context.metadata,
+				cloudCalls: cloudCallTiming.summary(
+					runServerTiming.find(({ name }) => name === 'sandbox')?.durationMs,
+				),
+			}
+		}
 		await finishRunRecord({
 			env,
 			handle: runRecordHandle,
@@ -1289,6 +1552,9 @@ export async function runBundledModuleWithRegistry(
 			error: input.error,
 			result: input.result,
 			waitUntil,
+			onlyIfRunning: Boolean(
+				options?.taskModule && 'prepared' in options.taskModule,
+			),
 		})
 		runRecordFinished = true
 	}
@@ -1372,16 +1638,27 @@ export async function runBundledModuleWithRegistry(
 			: null
 		let routed: Awaited<ReturnType<typeof runAutomationOnContext>>
 		try {
+			// The context's writes are counted on its run row, so it must exist
+			// before the context can make one.
+			if (options?.workflowStepRunId && contextRunRecord) {
+				await ensureRunRecordStarted({ env, handle: contextRunRecord })
+			}
 			routed = await runAutomationOnContext({
 				env,
 				callerContext,
 				routing,
 				runRecord: contextRunRecord,
 				params: params ?? {},
-				waitMs: Math.min(
-					options?.executorTimeoutMs ?? automationContextWaitMs,
-					automationContextWaitMs,
-				),
+				// Wait out the run's cloud budget plus its deadline cancel, so a
+				// run that hits its deadline reports that here instead of being
+				// handed off at the deadline; routing stops just past it.
+				waitMs:
+					(routing.needsResult
+						? backgroundExecutorTimeoutMs
+						: Math.min(
+								options?.executorTimeoutMs ?? automationContextWaitMs,
+								automationContextWaitMs,
+							)) + ecpLostAfterDeadlineMs,
 				...(options?.signal ? { signal: options.signal } : {}),
 			})
 		} catch (error) {
@@ -1396,10 +1673,21 @@ export async function runBundledModuleWithRegistry(
 			}
 			throw error
 		}
-		if (routed.kind === 'cloud' && routed.metadata && parentContext) {
-			parentContext.metadata = {
-				...parentContext.metadata,
-				executionContext: routed.metadata,
+		if (
+			(routed.kind === 'cloud' || routed.kind === 'done') &&
+			routed.metadata
+		) {
+			if (parentContext) {
+				parentContext.metadata = {
+					...parentContext.metadata,
+					executionContext: routed.metadata,
+				}
+			}
+			if (runRecordHandle && runRecordHandle.context !== parentContext) {
+				runRecordHandle.context.metadata = {
+					...runRecordHandle.context.metadata,
+					executionContext: routed.metadata,
+				}
 			}
 		}
 		if (routed.kind !== 'done') {
@@ -1419,12 +1707,28 @@ export async function runBundledModuleWithRegistry(
 		}
 		if (routed.kind === 'done' && routed.deferred && routing.needsResult) {
 			// A retried step must not run alongside the attempt it replaces.
-			if (routed.deferred.contextId) {
-				await sessionStub(env, routed.deferred.contextId)
-					.cancel({ runId: routed.deferred.runId, reason: 'caller_cancelled' })
-					.catch(() => undefined)
-			}
-			const message = `${routed.deferred.context} did not finish this workflow step in time, so the step failed. The context run ${routed.deferred.runId} continues in run history (execution_context_result_pending).`
+			const { contextId, runId } = routed.deferred
+			await withDeadline(
+				{
+					label: 'session.cancel',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() =>
+					sessionStub(env, contextId).cancel({
+						runId,
+						reason: 'caller_cancelled',
+					}),
+			).catch((cancelError: unknown) =>
+				reportHandledError(
+					'run-kody-registry-deferred-step-cancel',
+					cancelError,
+				),
+			)
+			const message = workflowStepContextPendingMessage({
+				context: routed.deferred.context,
+				runId: routed.deferred.runId,
+				timeoutMs: backgroundExecutorTimeoutMs,
+			})
 			await finishObservedRun({
 				status: 'error',
 				error: Object.assign(new Error(message), {
@@ -1433,6 +1737,54 @@ export async function runBundledModuleWithRegistry(
 				logs: [message],
 			})
 			return withRunId({ result: undefined, error: message, logs: [message] })
+		}
+		if (routed.kind === 'done' && routed.deferred) {
+			await Promise.all([
+				ensureRunRecordStarted({ env, handle: runRecordHandle }),
+				ensureRunRecordStarted({ env, handle: contextRunRecord }),
+			])
+			if (runRecordHandle) {
+				let attached = false
+				const { contextId, runId } = routed.deferred
+				try {
+					const attachResult = await withDeadline(
+						{
+							label: 'session.attach_parent_run_record',
+							timeoutMs: outboundTimeoutMs.durableObject,
+						},
+						() =>
+							sessionStub(env, contextId).attachParentRunRecord({
+								runId,
+								parentRunRecord: runRecordHandle,
+							}),
+					)
+					attached = attachResult.attached === true
+				} catch (attachError: unknown) {
+					reportHandledError(
+						'run-kody-registry-attach-parent-run-record',
+						attachError,
+					)
+				}
+				if (attached) {
+					runRecordFinished = true
+				} else {
+					await finishObservedRun({
+						status: 'error',
+						error: Object.assign(
+							new Error(
+								'Deferred execution-context run could not attach its parent run record for terminal settlement.',
+							),
+							{ name: 'ExecutionContextAttachFailed' },
+						),
+						logs: routed.result.logs ?? [],
+					})
+				}
+			}
+			const { result } = routed
+			return withRunId({
+				...result,
+				executionContext: routed.deferred,
+			})
 		}
 		if (routed.kind === 'done') {
 			await ensureRunRecordStarted({ env, handle: contextRunRecord })
@@ -1452,7 +1804,6 @@ export async function runBundledModuleWithRegistry(
 			)
 			return withRunId({
 				...result,
-				...(routed.deferred ? { executionContext: routed.deferred } : {}),
 			})
 		}
 	}
@@ -1469,13 +1820,45 @@ export async function runBundledModuleWithRegistry(
 		// rewriting below scans the same module graph the sandbox executed.
 		await reportExecutePhaseProgress(reportProgress, 'hydrate')
 		const hydrateStartedAtMs = Date.now()
-		const { modules: hydratedModules, dynamicDependencyPackageIds } =
-			await hydrateKodyRuntimeModules({
-				env,
-				baseUrl: callerContext.baseUrl,
-				userId: ownerIdFromCaller(callerContext),
-				modules: bundle.modules,
-			})
+		const taskDispatch =
+			options?.taskModule && 'prepared' in options.taskModule
+				? options.taskModule
+				: null
+		const prepared = taskDispatch?.prepared
+		const taskPreparation =
+			options?.taskModule && 'prepare' in options.taskModule
+				? options.taskModule
+				: null
+		const {
+			modules: hydratedModules,
+			dynamicDependencyPackageIds,
+			reportedCallerModules,
+		} = prepared
+			? {
+					modules: prepared.bundle.modules,
+					dynamicDependencyPackageIds: prepared.dynamicDependencyPackageIds,
+					reportedCallerModules: prepared.reportedCallerModules,
+				}
+			: await hydrateKodyRuntimeModules({
+					env,
+					baseUrl: callerContext.baseUrl,
+					userId: ownerIdFromCaller(callerContext),
+					modules: bundle.modules,
+				})
+		// After every build cache and dynamic-import hydration, so a takedown
+		// reaches warm exports, jobs, and execute within the denylist TTL.
+		await assertWorkerModulesWasmAllowed(env, hydratedModules)
+		if (taskPreparation || prepared) {
+			if (await mayResolveComputedKodyImports(hydratedModules)) {
+				if (taskPreparation) {
+					taskPreparation.prepare(null, {})
+					return { result: undefined, logs: [] }
+				}
+				throw new Error(
+					'Computed Kody package imports are unavailable in MCP tasks.',
+				)
+			}
+		}
 		runServerTiming.push({
 			name: 'hydrate',
 			durationMs: Date.now() - hydrateStartedAtMs,
@@ -1504,6 +1887,11 @@ export async function runBundledModuleWithRegistry(
 			dependencies: bundle.dependencies ?? [],
 			dynamicDependencyPackageIds,
 		})
+		const packageApps = await resolvePackageAppRunLocations({
+			env,
+			baseUrl: callerContext.baseUrl,
+			packageIds: grantedPackageStorageIds,
+		})
 		// Static package export calls report through a sandbox bridge with a
 		// bundler-stamped callee package id; accept direct *and* transitive
 		// static dependency ids recorded at build time so a re-export chain
@@ -1523,7 +1911,32 @@ export async function runBundledModuleWithRegistry(
 					.filter((packageId): packageId is string => Boolean(packageId)),
 			),
 		})
+		const packageEventTools = callerContext.user?.userId
+			? createLazyRunPackageEventTools({
+					env,
+					baseUrl: callerContext.baseUrl,
+					callerContext,
+					runPackageContext: options?.packageContext ?? null,
+					loadedPackageIds: grantedPackageStorageIds,
+					knownPackages: (bundle.dependencies ?? []).flatMap((dependency) =>
+						dependency.packageId
+							? [
+									{
+										packageId: dependency.packageId,
+										kodyId: dependency.kodyId,
+										sourceId: dependency.sourceId,
+									},
+								]
+							: [],
+					),
+					parentRunRecord:
+						options?.runRecord ?? runRecordHandle?.context ?? null,
+					packageInvokeDepth: options?.packageInvokeDepth ?? 0,
+					waitUntil: options?.waitUntil,
+				})
+			: undefined
 		const callMap = options?.credentialCallMap ?? null
+		let pinnedCallMap = callMap?.map ?? null
 		const credentialEntryPackageIds = credentialNeedsEntryPackageIds({
 			packageContext: options?.packageContext ?? null,
 			computedImportCalleePackageId:
@@ -1532,7 +1945,7 @@ export async function runBundledModuleWithRegistry(
 			dynamicDependencyPackageIds,
 		})
 		if (callMap && !callMap.checked) {
-			const { warnings } = await validateCredentialCallMap({
+			const { warnings, map } = await validateCredentialCallMap({
 				env,
 				request: callerContext.request ?? null,
 				map: callMap.map,
@@ -1541,6 +1954,7 @@ export async function runBundledModuleWithRegistry(
 				baseUrl: callerContext.baseUrl,
 			})
 			if (warnings.length > 0) callMap.onWarnings?.(warnings)
+			pinnedCallMap = map
 		}
 		const credentialClientBinding = newRunCredentialClientBinding()
 		const credentialClientTools = createRunCredentialClientToolOptions({
@@ -1549,30 +1963,40 @@ export async function runBundledModuleWithRegistry(
 			binding: credentialClientBinding,
 			runPackageId: options?.packageContext?.packageId ?? null,
 			entryPackageIds: credentialEntryPackageIds,
-			callMap: callMap?.map ?? null,
+			callMap: pinnedCallMap,
 			waitUntil: options?.waitUntil,
 		})
 		const packageSecretRefKey = createPackageSecretRefKey()
+		const executorStorageContext = {
+			sessionId: normalizedStorageContext?.sessionId ?? null,
+			appId: normalizedStorageContext?.appId ?? null,
+			packageId:
+				// Run package id for the nested personal-secret rule (GHSA-5fv3).
+				options?.packageContext?.packageId ??
+				normalizedStorageContext?.packageId ??
+				null,
+			storageId: normalizedStorageContext?.storageId ?? null,
+		}
 		const executor = createExecuteExecutor({
 			env,
 			exports: options?.executorExports ?? workerExports,
 			timeoutMs: options?.executorTimeoutMs,
 			signal: options?.signal,
 			gatewayProps: {
-				baseUrl: callerContext.baseUrl,
-				userId: ownerIdFromCaller(callerContext) || null,
-				email: callerContext.user?.email ?? null,
-				request: callerContext.request,
-				storageContext: {
-					sessionId: normalizedStorageContext?.sessionId ?? null,
-					appId: normalizedStorageContext?.appId ?? null,
-					// Run package id for the nested personal-secret rule (GHSA-5fv3).
-					packageId:
-						options?.packageContext?.packageId ??
-						normalizedStorageContext?.packageId ??
-						null,
-					storageId: normalizedStorageContext?.storageId ?? null,
+				reportedCallerModules: {
+					...bundle.reportedCallerModules,
+					...reportedCallerModules,
 				},
+				workflowStepRunId: options?.workflowStepRunId ?? null,
+				baseUrl: callerContext.baseUrl,
+				legacyCredentialPicks: credentialCallMapToJson(pinnedCallMap),
+				userId: ownerIdFromCaller(callerContext) || null,
+				email: entitlementEmailForOwner(
+					callerContext,
+					ownerIdFromCaller(callerContext),
+				),
+				request: callerContext.request,
+				storageContext: executorStorageContext,
 				grantedSecretAuthorityPackageIds: [...grantedPackageStorageIds],
 				packageSecretRefKey,
 				executionId: crypto.randomUUID(),
@@ -1611,7 +2035,16 @@ export async function runBundledModuleWithRegistry(
 						}
 					}
 				: undefined,
-			claimWorkerDay: options?.claimWorkerDay,
+			claimWorkerDay: taskDispatch
+				? async (workerId) => {
+						if (workerId !== taskDispatch.prepared.billingWorkerId) {
+							throw new Error(
+								'The prepared execute artifact does not match its worker-day claim.',
+							)
+						}
+						return { created: taskDispatch.workerDayCreated }
+					}
+				: options?.claimWorkerDay,
 			waitUntil: options?.waitUntil,
 		})
 		const workflowTools =
@@ -1622,14 +2055,22 @@ export async function runBundledModuleWithRegistry(
 				packageContext: options?.packageContext ?? null,
 			})
 		const computedPackageImportTools =
-			options?.computedPackageImportTools ??
+			(prepared
+				? {
+						async callDefault() {
+							throw new Error(
+								'Computed Kody package imports are unavailable in MCP tasks.',
+							)
+						},
+					}
+				: options?.computedPackageImportTools) ??
 			(callerContext.user?.userId
 				? createComputedPackageImportTools({
 						env,
 						baseUrl: callerContext.baseUrl,
 						callerContext,
 						packageContext: options?.packageContext ?? null,
-						packageEventTools: options?.packageEventTools,
+						packageInvokeDepth: options?.packageInvokeDepth,
 						emailTools: options?.emailTools,
 						workflowTools,
 						additionalTools: options?.additionalTools,
@@ -1638,9 +2079,10 @@ export async function runBundledModuleWithRegistry(
 						waitUntil: options?.waitUntil,
 						signal: options?.signal,
 						executorTimeoutMs: options?.executorTimeoutMs,
+						workflowStepRunId: options?.workflowStepRunId ?? null,
 						computedImportDepth: options?.computedImportDepth ?? 0,
 						conversationId: options?.conversationId ?? null,
-						credentialCallMap: callMap?.map ?? null,
+						credentialCallMap: pinnedCallMap,
 					})
 				: undefined)
 		// Register the package_storage_* tools whenever the run has a user, even
@@ -1662,22 +2104,61 @@ export async function runBundledModuleWithRegistry(
 					grantedPackageIds: grantedPackageStorageIds,
 				})
 			: undefined
+		const realtimePackageId = options?.packageRealtime
+			? options.packageContext?.packageId
+			: undefined
 		const provider = await buildKodyProvider(env, callerContext, {
 			trackSecretInputValue: (value) => {
 				secretRedactor.track(value)
 			},
-			additionalTools: options?.additionalTools,
+			additionalTools: realtimePackageId
+				? {
+						...options?.additionalTools,
+						[packageRunRealtimeToolName]: createPackageRunRealtimeTool({
+							env,
+							callerContext,
+							packageId: realtimePackageId,
+						}),
+					}
+				: options?.additionalTools,
 			packageStorageTools,
 			packageSecretTools,
 			credentialClientTools,
 			emailTools: options?.emailTools,
 			workflowTools,
+			packageEventTools,
 			skipCapabilityRegistry: options?.skipCapabilityRegistry,
 			capabilityRegistry: options?.capabilityRegistry,
 			reportProgress,
 			waitUntil: options?.waitUntil,
 			...(credentialClientTools ? { credentialClientBinding } : {}),
 		})
+		// The sandbox only sees a failed capability's message. Keep the host
+		// error so a run that failed with it can still report its type.
+		const lastCapabilityFailure: { error?: unknown } = {}
+		provider.fns = Object.fromEntries(
+			Object.entries(provider.fns).map(([name, fn]) => [
+				name,
+				async (...args: Array<unknown>) => {
+					try {
+						return await fn(...args)
+					} catch (error) {
+						lastCapabilityFailure.error = error
+						throw error
+					}
+				},
+			]),
+		)
+		if (runRecordHandle) {
+			const timing = createCloudCallTiming()
+			cloudCallTiming = timing
+			provider.fns = Object.fromEntries(
+				Object.entries(provider.fns).map(([name, fn]) => [
+					name,
+					(...args: Array<unknown>) => timing.measure(() => fn(...args)),
+				]),
+			)
+		}
 		runServerTiming.push({
 			name: 'provider-assembly',
 			durationMs: Date.now() - providerAssemblyStartedAtMs,
@@ -1692,7 +2173,7 @@ export async function runBundledModuleWithRegistry(
 			credentialClientTools,
 			emailTools: options?.emailTools,
 			workflowTools,
-			packageEventTools: options?.packageEventTools,
+			packageEventTools,
 			computedPackageImportTools,
 			staticCallMeterTools,
 		}
@@ -1711,6 +2192,19 @@ export async function runBundledModuleWithRegistry(
 			createRuntimeHelperRuntimePropertySource()
 		const bundleRuntimeModulePath = findKodyRuntimeModulePath(hydratedModules)
 		const wrapped = `async (__invocation = {}) => {
+  const __kodyPackageApps = (() => {
+    const incoming = __invocation.packageApps;
+    const apps = Object.create(null);
+    if (incoming == null || typeof incoming !== 'object') return Object.freeze(apps);
+    for (const [packageId, app] of Object.entries(incoming)) {
+      if (app == null || typeof app !== 'object') continue;
+      apps[packageId] = Object.freeze({
+        hostedUrl: typeof app.hostedUrl === 'string' ? app.hostedUrl : null,
+        appBasePath: typeof app.appBasePath === 'string' ? app.appBasePath : null,
+      });
+    }
+    return Object.freeze(apps);
+  })();
   const __kodyTrustedPackageContext = (() => {
     const incoming = __invocation.packageContext;
     if (incoming == null || typeof incoming !== 'object') return null;
@@ -1719,6 +2213,11 @@ export async function runBundledModuleWithRegistry(
       kodyId: incoming.kodyId,
     };
     if ('sourceId' in incoming) snapshot.sourceId = incoming.sourceId;
+    const app = __kodyPackageApps[incoming.packageId];
+    if (app) {
+      snapshot.hostedUrl = app.hostedUrl;
+      snapshot.appBasePath = app.appBasePath;
+    }
     return Object.freeze(snapshot);
   })();
   const __kodyTrustedPackageId =
@@ -1737,7 +2236,9 @@ ${runtimeHelperPreludeSource}
     // Internal proxy. User modules reach it only via import { kody } from 'kody:runtime'.
     kody: ${kodyProviderEvaluateBindingName},
 ${runtimeHelperRuntimePropertySource}
+    __kodyRealtimePackageId: ${JSON.stringify(realtimePackageId ?? null)},
     packageContext: __kodyTrustedPackageContext,
+    packageApps: __kodyPackageApps,
   };
   try {
     // Seal dispatcher-backed store members and evaluate the shared runtime
@@ -1788,6 +2289,36 @@ ${runtimeHelperRuntimePropertySource}
     }
   }
 }`
+		if (taskPreparation) {
+			const request = callerContext.request
+			const billingWorkerId = await createDynamicWorkerBillingId({
+				userId: ownerIdFromCaller(callerContext) || null,
+				storageContext: executorStorageContext,
+				code: wrapped,
+				userModules: executeBillingModules(hydratedModules),
+			})
+			taskPreparation.prepare(
+				{
+					bundle: { ...bundle, modules: hydratedModules },
+					wrapped,
+					billingWorkerId,
+					dynamicDependencyPackageIds,
+					reportedCallerModules,
+				},
+				{
+					...(options?.packageContext?.packageId.trim()
+						? { packageId: options.packageContext.packageId.trim() }
+						: {}),
+					...usageConnectionFieldsFromRequest(request),
+				},
+			)
+			return { result: undefined, logs: [] }
+		}
+		if (prepared && wrapped !== prepared.wrapped) {
+			throw new Error(
+				'The prepared execute artifact no longer matches the available runtime helpers.',
+			)
+		}
 		try {
 			const providers: Array<ResolvedProvider> = [
 				provider,
@@ -1797,30 +2328,35 @@ ${runtimeHelperRuntimePropertySource}
 			const sandboxStartedAtMs = Date.now()
 			let result: ExecuteResult
 			try {
-				result = await runWithTransientDurableObjectResetRetry({
-					operation: () =>
-						executor.execute(wrapped, providers, {
-							params,
-							packageContext: options?.packageContext ?? null,
-						}),
-					retryableResultError: (executeResult) => executeResult.error ?? null,
-					shouldRetry: ({ result: executeResult }) =>
-						!evaluationHasHostMediatedSideEffects(
-							executeResult?.hostMediatedSideEffects,
-						),
-					signal: options?.signal,
-					onRetry: ({ attempt, nextDelayMs, error }) => {
-						console.warn(
-							JSON.stringify({
-								message:
-									'runBundledModuleWithRegistry transient Durable Object reset',
-								attempt,
-								nextDelayMs,
-								errorMessage: getErrorMessage(error),
-							}),
-						)
-					},
-				})
+				const evaluate = () =>
+					executor.execute(prepared?.wrapped ?? wrapped, providers, {
+						params,
+						packageContext: options?.packageContext ?? null,
+						packageApps,
+					})
+				result = prepared
+					? await evaluate()
+					: await runWithTransientDurableObjectResetRetry({
+							operation: evaluate,
+							retryableResultError: (executeResult) =>
+								executeResult.error ?? null,
+							shouldRetry: ({ result: executeResult }) =>
+								!evaluationHasHostMediatedSideEffects(
+									executeResult?.hostMediatedSideEffects,
+								),
+							signal: options?.signal,
+							onRetry: ({ attempt, nextDelayMs, error }) => {
+								console.warn(
+									JSON.stringify({
+										message:
+											'runBundledModuleWithRegistry transient Durable Object reset',
+										attempt,
+										nextDelayMs,
+										errorMessage: getErrorMessage(error),
+									}),
+								)
+							},
+						})
 			} finally {
 				const sandboxMs = Date.now() - sandboxStartedAtMs
 				runServerTiming.push({
@@ -1839,6 +2375,9 @@ ${runtimeHelperRuntimePropertySource}
 			}
 			const sanitizedResult = sanitizeExecuteResult(result, secretRedactor)
 			capturedLogs = sanitizedResult.logs
+			if (prepared && isTransientDurableObjectResetError(result.error)) {
+				throw new Error(sanitizedResult.error)
+			}
 			if (!result.error) {
 				staticCallRunFailed = false
 				await finishObservedRun({
@@ -1850,14 +2389,14 @@ ${runtimeHelperRuntimePropertySource}
 				return withRunId(sanitizedResult)
 			}
 			const rewrittenMessage =
-				rewriteUnboundRuntimeHelperError({
+				(await rewriteUnboundRuntimeHelperError({
 					error: result.error,
 					modules: hydratedModules,
 					unboundHelperNames: unboundOptionalRuntimeHelperNames,
-				}) ??
+				})) ??
 				// A stored pre-fix bundle the load site could not rebuild runs an
 				// inlined package as the caller; say so and how to fix it.
-				describePreBindingIdentityError({
+				(await describePreBindingIdentityError({
 					message: getErrorMessage(result.error),
 					artifact: {
 						modules: bundle.modules,
@@ -1869,13 +2408,21 @@ ${runtimeHelperRuntimePropertySource}
 									packageBindingRewrite: bundle.packageBindingRewrite,
 								}),
 					},
-				})
+				}))
+			const capabilityError =
+				!rewrittenMessage &&
+				lastCapabilityFailure.error instanceof Error &&
+				lastCapabilityFailure.error.message === result.error
+					? lastCapabilityFailure.error
+					: undefined
 			const finalResult = rewrittenMessage
 				? {
 						...sanitizedResult,
 						error: secretRedactor.redactErrorMessage(rewrittenMessage),
 					}
-				: sanitizedResult
+				: capabilityError
+					? { ...sanitizedResult, capabilityError }
+					: sanitizedResult
 			if (
 				callerOwnsScheduledJobRun &&
 				isTransientJobExecutionError(finalResult.error)
@@ -1958,7 +2505,8 @@ ${runtimeHelperRuntimePropertySource}
 					}),
 				])
 				clearTimeout(finalizeTimer)
-			} catch {
+			} catch (error) {
+				reportHandledError('run-kody-registry-finalize-metering', error)
 				// Metering never breaks the run it observes.
 			}
 		}
@@ -1971,13 +2519,13 @@ ${runtimeHelperRuntimePropertySource}
  * Enrich the message so `getExecutionErrorDetails` can attach a structured
  * next step naming the unbound helper.
  */
-function rewriteUnboundRuntimeHelperError(input: {
+async function rewriteUnboundRuntimeHelperError(input: {
 	error: unknown
 	modules: WorkerLoaderModules
 	unboundHelperNames: ReadonlySet<string>
 }) {
 	const message = getErrorMessage(input.error)
-	const access = findUnboundRuntimeHelperAccess({
+	const access = await findUnboundRuntimeHelperAccess({
 		errorMessage: message,
 		modules: input.modules,
 		unboundHelperNames: input.unboundHelperNames,
@@ -2013,13 +2561,17 @@ function sanitizeExecuteResult(
 	result: ExecuteResult,
 	secretRedactor: ExecutionSecretRedactor,
 ): ExecuteResult {
+	const redactedResult = secretRedactor.redactUnknown(result.result)
+	const logs = Array.isArray(result.logs)
+		? result.logs.map((entry) => secretRedactor.redactLogMessage(entry))
+		: result.logs
+	const error = redactExecuteError(result.error, secretRedactor)
+	const note = secretRedactor.weakRedactionNote()
 	return {
 		...result,
-		result: secretRedactor.redactUnknown(result.result),
-		logs: Array.isArray(result.logs)
-			? result.logs.map((entry) => secretRedactor.redactErrorMessage(entry))
-			: result.logs,
-		error: redactExecuteError(result.error, secretRedactor),
+		result: redactedResult,
+		logs: note ? [...(logs ?? []), note] : logs,
+		error,
 	}
 }
 
@@ -2028,6 +2580,8 @@ function redactExecuteError(
 	secretRedactor: ExecutionSecretRedactor,
 ): ExecuteResult['error'] {
 	if (error === undefined) return undefined
+	// A thrown message is not parsed, so every value goes wherever it appears.
+	if (typeof error === 'string') return secretRedactor.redactErrorMessage(error)
 	const redacted = secretRedactor.redactUnknown(error)
 	if (typeof redacted === 'string') return redacted
 	if (redacted instanceof Error) return redacted.message

@@ -1,7 +1,8 @@
+import { ifNoneMatchMatches } from '@kody-internal/shared/if-none-match.ts'
 import { toServingSourceView } from '#worker/repo/serving-commit.ts'
 import { snapshotStringToBytes } from '#universal/package-file-media.ts'
 import {
-	getPackageAppAssetsDirectory,
+	getPackageAppAssetsDeclaration,
 	getPackageAppClientEntryPath,
 	parseAuthoredPackageJson,
 } from '#worker/package-registry/manifest.ts'
@@ -11,8 +12,15 @@ import {
 } from '#worker/package-registry/published-package-cache.ts'
 import type { AuthoredPackageJson } from '#worker/package-registry/types.ts'
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
+import { repoRelativeSourceFiles } from '#worker/repo/published-source-files.ts'
 import type { WorkerLoaderModules } from '#worker/worker-loader-types.ts'
 import { buildKodyAppClientBundle } from './module-graph-client-bundle.ts'
+import { markPublicImmutablePackageAppAsset } from './package-app-cache-headers.ts'
+import {
+	publicImmutableAssetCacheControl,
+	serveCachedImmutablePackageAppAsset,
+} from './package-app-immutable-asset-cache.ts'
+import { listPreviouslyServedPackageAppCommits } from './package-app-served-commits.ts'
 import {
 	packageAppClientModuleNamePattern,
 	packageAppVersionAssetName,
@@ -27,6 +35,12 @@ import {
 	persistPublishedBundleArtifact,
 } from './published-bundle-artifacts.ts'
 import { assertPublishedSourceCanRebuildWithoutInstallingDeps } from './published-source-dependencies.ts'
+import { readPublishedSourceSnapshot } from './published-runtime-artifacts.ts'
+import { loadPackageWasmDeniedSha256s } from './package-wasm-denylist.ts'
+import {
+	bundledWasmModulePath,
+	clientWasmAssetDirectory,
+} from '@kody-internal/shared/wasm-bundle-plugin.ts'
 
 /**
  * Platform-served static surface of a hosted package app.
@@ -37,6 +51,9 @@ import { assertPublishedSourceCanRebuildWithoutInstallingDeps } from './publishe
  * - `client.<hash>.js` — the browser ESM built from `kody.app.client`,
  *   served with immutable caching because the hash is in the URL. Only the
  *   current artifact's exact name matches; anything else falls through.
+ * - `wasm/<sha256>.wasm` — a WebAssembly file the client imports with
+ *   `?url`, served from the current artifact with the same immutable
+ *   caching; the hash is the ETag.
  * - `__version.json` — the current `clientModuleUrl`, `assetBasePath`, and
  *   published commit, never cached, so a service worker or page script can
  *   discover the fingerprinted URL instead of hardcoding a hash.
@@ -52,6 +69,9 @@ const packageAppAssetsPathPrefix = `/${packageAppAssetsPathSegment}/`
 const clientModuleCacheControl = 'private, max-age=31536000, immutable'
 const staticAssetCacheControl = 'private, max-age=300'
 const versionAssetCacheControl = 'private, no-cache'
+const clientWasmAssetPattern = new RegExp(
+	`^${clientWasmAssetDirectory}/([0-9a-f]{64})\\.wasm$`,
+)
 
 export type PackageAppClientArtifact = {
 	mainModule: string
@@ -196,6 +216,7 @@ async function resolvePackageAppClientArtifactUncached(input: {
 		bundleLabel: `Saved package app client "${input.savedPackage.kodyId}"`,
 	})
 	const compiled = await buildKodyAppClientBundle({
+		env: input.env,
 		sourceFiles,
 		entryPoint: rebuildEntry,
 	})
@@ -290,7 +311,9 @@ function createAssetResponse(input: {
 	})
 	if (input.etag) {
 		headers.set('ETag', input.etag)
-		if (input.request.headers.get('If-None-Match') === input.etag) {
+		if (
+			ifNoneMatchMatches(input.request.headers.get('If-None-Match'), input.etag)
+		) {
 			return new Response(null, { status: 304, headers })
 		}
 	}
@@ -314,6 +337,75 @@ function readModuleSource(module: WorkerLoaderModules[string] | undefined) {
 	return null
 }
 
+function matchesImmutableAssetPrefix(
+	path: string,
+	prefixes: ReadonlyArray<string>,
+) {
+	return prefixes.some((prefix) => path.startsWith(`${prefix}/`))
+}
+
+async function findPreviouslyServedAsset(input: {
+	env: Env
+	userId: string
+	packageId: string
+	sourceId: string
+	publishedCommit: string
+	relativePath: string
+	publicHistoryOnly: boolean
+}) {
+	const commits = await listPreviouslyServedPackageAppCommits(
+		input.env.APP_DB,
+		{
+			packageId: input.packageId,
+			ownerUserId: input.userId,
+			currentCommit: input.publishedCommit,
+			publicOnly: input.publicHistoryOnly,
+		},
+	)
+	for (const commit of commits) {
+		const snapshot = await readPublishedSourceSnapshot({
+			env: input.env,
+			sourceId: input.sourceId,
+			publishedCommit: commit,
+		})
+		if (
+			snapshot?.entityKind !== 'package' ||
+			snapshot.entityId !== input.packageId
+		)
+			continue
+		const files = repoRelativeSourceFiles({
+			source: {
+				manifest_path: snapshot.manifestPath,
+				source_root: snapshot.sourceRoot,
+			},
+			files: snapshot.files,
+		})
+		const content = files[snapshot.manifestPath]
+		if (!content) continue
+		const assets = getPackageAppAssetsDeclaration(
+			parseAuthoredPackageJson({
+				content,
+				manifestPath: snapshot.manifestPath,
+				mode: 'published',
+			}),
+		)
+		if (
+			!assets ||
+			!matchesImmutableAssetPrefix(input.relativePath, assets.immutablePrefixes)
+		)
+			continue
+		const path = resolvePackageAppAssetSourcePath({
+			assetsDirectory: assets.directory,
+			relativePath: input.relativePath,
+			sourceRoot: snapshot.sourceRoot,
+		})
+		if (!path) continue
+		const bytes = files[path]
+		if (bytes != null) return { path, content: bytes, commit }
+	}
+	return null
+}
+
 /**
  * Answer one `/_assets/<relativePath>` request for the owner's hosted app.
  * The caller has already authenticated the owner and resolved the saved
@@ -327,6 +419,8 @@ export async function servePackageAppAssetRequest(input: {
 	manifest: AuthoredPackageJson
 	savedPackage: PackageAppAssetSavedPackage
 	loadSourceFiles: () => Promise<Record<string, string>>
+	publicHistoryOnly: boolean
+	publicImmutableAssets: boolean
 	relativePath: string
 	/**
 	 * Origin-relative app mount (`/<kodyId>` on a subdomain). A
@@ -364,6 +458,23 @@ export async function servePackageAppAssetRequest(input: {
 				: null,
 		})
 	}
+	const clientWasmSha256 = clientWasmAssetPattern.exec(input.relativePath)?.[1]
+	if (getPackageAppClientEntryPath(input.manifest) && clientWasmSha256) {
+		const artifact = await resolvePackageAppClientArtifact(input)
+		const module = artifact?.modules[bundledWasmModulePath(clientWasmSha256)]
+		if (typeof module === 'object' && module.wasm !== undefined) {
+			const denied = await loadPackageWasmDeniedSha256s(input.env)
+			if (denied.has(clientWasmSha256)) return assetNotFound()
+			return createAssetResponse({
+				request: input.request,
+				body: new Uint8Array(module.wasm),
+				contentType: 'application/wasm',
+				cacheControl: clientModuleCacheControl,
+				etag: `"${clientWasmSha256}"`,
+			})
+		}
+		// Not in the current publish: fall through like a stale client hash.
+	}
 	if (
 		getPackageAppClientEntryPath(input.manifest) &&
 		packageAppClientModuleNamePattern.test(input.relativePath)
@@ -389,35 +500,68 @@ export async function servePackageAppAssetRequest(input: {
 		// through to the assets directory, which normally 404s, so the page
 		// re-reads packageContext.clientModuleUrl.
 	}
-	const assetsDirectory = getPackageAppAssetsDirectory(input.manifest)
-	if (!assetsDirectory) return assetNotFound()
+	const assets = getPackageAppAssetsDeclaration(input.manifest)
+	if (!assets) return assetNotFound()
 	const sourcePath = resolvePackageAppAssetSourcePath({
-		assetsDirectory,
+		assetsDirectory: assets.directory,
 		relativePath: input.relativePath,
+		sourceRoot: input.savedPackage.sourceRoot,
 	})
 	if (!sourcePath) return assetNotFound()
-	const sourceFiles = await input.loadSourceFiles()
-	const content = sourceFiles[sourcePath]
-	if (content == null) return assetNotFound()
 	const publishedCommit = input.savedPackage.publishedCommit
-	const contentType = inferPackageAppAssetContentType(sourcePath)
-	return createAssetResponse({
+	const immutable = matchesImmutableAssetPrefix(
+		input.relativePath,
+		assets.immutablePrefixes,
+	)
+	const publicAsset =
+		immutable && input.publicImmutableAssets && publishedCommit !== null
+	const serve = async () => {
+		const sourceFiles = await input.loadSourceFiles()
+		const currentContent = sourceFiles[sourcePath]
+		let asset =
+			currentContent == null
+				? null
+				: { path: sourcePath, content: currentContent, commit: publishedCommit }
+		if (!asset && immutable && publishedCommit) {
+			asset = await findPreviouslyServedAsset({
+				...input,
+				packageId: input.savedPackage.id,
+				sourceId: input.savedPackage.sourceId,
+				publishedCommit,
+			})
+		}
+		if (!asset) return assetNotFound()
+		const contentType = inferPackageAppAssetContentType(asset.path)
+		const response = createAssetResponse({
+			request: input.request,
+			body: snapshotStringToBytes(asset.content, asset.path),
+			contentType,
+			extraHeaders: contentType.startsWith('text/javascript')
+				? {
+						// Keep script scope inside this app, not a sibling mount.
+						'Service-Worker-Allowed': `${input.appBasePath.replace(/\/+$/, '')}/`,
+					}
+				: undefined,
+			cacheControl: !publishedCommit
+				? 'no-store'
+				: publicAsset
+					? publicImmutableAssetCacheControl
+					: immutable
+						? clientModuleCacheControl
+						: staticAssetCacheControl,
+			etag: asset.commit
+				? `"${asset.commit}:${asset.path.replaceAll('"', '_')}"`
+				: null,
+		})
+		return publicAsset ? markPublicImmutablePackageAppAsset(response) : response
+	}
+	if (!publicAsset) return serve()
+	return serveCachedImmutablePackageAppAsset({
 		request: input.request,
-		body: snapshotStringToBytes(content, sourcePath),
-		contentType,
-		extraHeaders: contentType.startsWith('text/javascript')
-			? {
-					// Slash-terminated: scope matching is a string-prefix check, so a
-					// bare `/packages/app` would also let this worker claim the
-					// sibling mount `/packages/app-secret` on the same origin.
-					'Service-Worker-Allowed': `${input.appBasePath.replace(/\/+$/, '')}/`,
-				}
-			: undefined,
-		// The published snapshot is immutable per commit, so the commit plus
-		// path is a strong validator without hashing the bytes per request.
-		cacheControl: publishedCommit ? staticAssetCacheControl : 'no-store',
-		etag: publishedCommit
-			? `"${publishedCommit}:${sourcePath.replaceAll('"', '_')}"`
-			: null,
+		servingVersion: `v2:${input.savedPackage.sourceId}:${publishedCommit}`,
+		shouldStore: (response) =>
+			response.headers.get('ETag') ===
+			`"${publishedCommit}:${sourcePath.replaceAll('"', '_')}"`,
+		serve,
 	})
 }

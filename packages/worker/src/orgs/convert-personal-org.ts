@@ -5,6 +5,9 @@
  * personal org. See convert-personal-org-policy.ts for product knobs.
  */
 
+import { auditDatabaseFromEnv, deferAuditEvent } from '#worker/audit-log.ts'
+import { isActiveSiteAdmin } from '#worker/identity/permissions-db.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type {
 	OwnerId,
 	PersonId,
@@ -32,7 +35,7 @@ import { ensureDefaultEmailInbox } from '#worker/email/default-inbox.ts'
 import { getPlatformEmailDomain } from '#worker/email/platform-address.ts'
 import { isUsernameClaimedInIdentity } from '#worker/identity/generated-username.ts'
 import {
-	getEffectiveUsernameValidationError,
+	getUsernameClaimValidation,
 	normalizeUsername,
 } from '#worker/identity/username.ts'
 import { mcpClientHubTransferStub } from '#worker/mcp-client/hub-transfer.ts'
@@ -59,6 +62,10 @@ import {
 } from '#worker/orgs/personal-org-id.ts'
 import { personalOrgProvisionStatements } from '#worker/orgs/provision.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export class ConvertPersonalOrgError extends Error {
 	readonly code:
@@ -192,8 +199,10 @@ async function prepareUserSecretEntries(input: {
 	}
 	statements.push(
 		input.db
-			.prepare(`UPDATE secret_buckets SET user_id = ?
- WHERE user_id = ? AND scope = 'user' AND deleted_at IS NULL`)
+			.prepare(
+				`UPDATE secret_buckets SET user_id = ?
+ WHERE user_id = ? AND scope = 'user' AND deleted_at IS NULL`,
+			)
 			.bind(input.toId, input.fromId),
 	)
 	return { statements, moved }
@@ -362,16 +371,29 @@ async function stageMcpServerTransfers(input: {
 	const staged: Array<ConvertMcpServerRow> = []
 	try {
 		for (const row of rows) {
-			const transfer = await sourceHub.exportServerForTransfer({
-				serverId: row.id,
-			})
+			const transfer = await withDeadline(
+				{
+					label: 'source_hub.export_server_for_transfer',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() =>
+					sourceHub.exportServerForTransfer({
+						serverId: row.id,
+					}),
+			)
 			if (!transfer) {
 				throw new ConvertPersonalOrgError(
 					`Unable to move MCP server "${row.name}" during conversion.`,
 					'failed',
 				)
 			}
-			const imported = await targetHub.importServerForTransfer(transfer)
+			const imported = await withDeadline(
+				{
+					label: 'target_hub.import_server_for_transfer',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() => targetHub.importServerForTransfer(transfer),
+			)
 			if (!imported.ok) {
 				throw new ConvertPersonalOrgError(
 					`Unable to import MCP server "${row.name}" during conversion.`,
@@ -383,8 +405,15 @@ async function stageMcpServerTransfers(input: {
 	} catch (error) {
 		for (const row of staged) {
 			try {
-				await targetHub.discardTransferredServer({ serverId: row.id })
-			} catch {
+				await withDeadline(
+					{
+						label: 'target_hub.discard_transferred_server',
+						timeoutMs: outboundTimeoutMs.durableObject,
+					},
+					() => targetHub.discardTransferredServer({ serverId: row.id }),
+				)
+			} catch (error) {
+				reportHandledError('discard-staged-mcp-server', error)
 				// Keep discarding remaining staged servers; preserve the
 				// original convert/import error for the caller.
 			}
@@ -406,8 +435,15 @@ async function discardStagedMcpServerTransfers(input: {
 	})
 	for (const row of input.servers) {
 		try {
-			await targetHub.discardTransferredServer({ serverId: row.id })
-		} catch {
+			await withDeadline(
+				{
+					label: 'target_hub.discard_transferred_server',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() => targetHub.discardTransferredServer({ serverId: row.id }),
+			)
+		} catch (error) {
+			reportHandledError('discard-transferred-mcp-server', error)
 			// Best-effort cleanup; never replace the original convert error.
 		}
 	}
@@ -458,8 +494,20 @@ async function finalizeMcpServerTransfers(input: {
 	let finalized = true
 	for (const row of input.servers) {
 		try {
-			await sourceHub.removeServerForTransfer({ serverId: row.id })
-			await targetHub.connectTransferredServer({ serverId: row.id })
+			await withDeadline(
+				{
+					label: 'source_hub.remove_server_for_transfer',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() => sourceHub.removeServerForTransfer({ serverId: row.id }),
+			)
+			await withDeadline(
+				{
+					label: 'target_hub.connect_transferred_server',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() => targetHub.connectTransferredServer({ serverId: row.id }),
+			)
 		} catch (error) {
 			finalized = false
 			console.warn('convert-personal-org: MCP server finalize failed', {
@@ -513,6 +561,7 @@ async function retargetOauthGrantMetadata(input: {
 async function reindexMovedMemories(input: {
 	env: Env
 	db: D1Database
+	fromId: OwnerId
 	toId: OwnerId
 }) {
 	const { results } = await input.db
@@ -525,7 +574,7 @@ async function reindexMovedMemories(input: {
 	let failed = false
 	for (const row of results ?? []) {
 		try {
-			await deleteMemoryVector(input.env, row.id)
+			await deleteMemoryVector(input.env, row.id, input.fromId)
 			await upsertMemoryVector(input.env, {
 				memoryId: row.id,
 				userId: input.toId,
@@ -533,7 +582,8 @@ async function reindexMovedMemories(input: {
 				status: row.status,
 				embedText: buildMemoryEmbedTextFromRow(row),
 			})
-		} catch {
+		} catch (error) {
+			reportHandledError('reindex-converted-memory-vector', error)
 			// D1 already moved. Report incomplete indexing without retrying conversion.
 			failed = true
 		}
@@ -560,12 +610,13 @@ export async function convertPersonalOrg(input: {
 			'invalid_handle',
 		)
 	}
-	const usernameError = await getEffectiveUsernameValidationError(
+	const usernameClaim = await getUsernameClaimValidation(
 		newUsername,
 		input.env,
+		{ isSiteAdmin: () => isActiveSiteAdmin(db, input.personId) },
 	)
-	if (usernameError) {
-		throw new ConvertPersonalOrgError(usernameError, 'invalid_handle')
+	if (usernameClaim.error) {
+		throw new ConvertPersonalOrgError(usernameClaim.error, 'invalid_handle')
 	}
 
 	const person = await db
@@ -803,11 +854,27 @@ export async function convertPersonalOrg(input: {
 			const indexed = await reindexMovedMemories({
 				env: input.env,
 				db,
+				fromId: convertedOrgId,
 				toId: newPersonalOrgId,
 			})
 			if (!indexed) followUpFailures.push('memory_index')
 		} catch {
 			followUpFailures.push('memory_index')
+		}
+
+		if (usernameClaim.bypassedChecks.length > 0) {
+			deferAuditEvent({
+				db: auditDatabaseFromEnv(input.env),
+				category: 'admin',
+				action: 'username_policy_bypassed',
+				result: 'success',
+				reason: [
+					'surface=username_change',
+					`site_admin_user_id=${input.personId}`,
+					`username=${newUsername}`,
+					`bypassed_checks=${usernameClaim.bypassedChecks.join(',')}`,
+				].join(';'),
+			})
 		}
 
 		return {

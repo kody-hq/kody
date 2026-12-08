@@ -1,8 +1,8 @@
 import type { ToolAnnotations } from '@modelcontextprotocol/sdk/types.js'
 import { z } from 'zod'
+import { guestResultOutputSchemaFields } from '#worker/guest/guest-result-block.ts'
 
 import { maxBatchEntityRefs } from './search-constants.ts'
-import type { StructuredContentFromFields } from './mcp-tool-output.ts'
 import {
 	conversationIdInputField,
 	memoryContextInputField,
@@ -12,18 +12,15 @@ export const searchTool = {
 	name: 'search',
 	title: 'Search catalog',
 	description: `
-Find built-in capabilities, official guides, saved packages, integrations, connected MCP servers, and secret references (metadata only) before \`execute\`. Prefer short task phrases over keyword lists.
+Find capabilities, guides, saved packages, integrations, MCP servers, and secret references (metadata only) before \`execute\`. Search with a short task phrase; an empty or broad query gives you domains to narrow by. Unscoped results show connected servers, not every tool. Prefer a matching package export over its parent hit.
 
-**query** — compact ranked markdown + structured matches (same actionable substance on both channels; major MCP clients usually load one). Empty or broad queries return a domain index; search again with a more specific query. Domain ids appear on capability hits. Connected MCP servers appear as server hits (name, instructions); do not expect every remote tool in unscoped results. Prefer a matching package export hit over only the parent package when it fits the task. High-confidence export hits may include an inlined call contract (import + types + execute example) on both markdown and structured — use it; otherwise open \`entity\` for the full contract.
-
-**entity: "{type}:{id}"** — detail for one hit (\`capability\` | \`guide\` | \`integration\` | \`mcp-server\` | \`package\` | \`secret\`), or 1–10 refs. The first \`:\` is the type; ids may contain colons (\`capability:mcp:home:set_pin\`). Guide detail is the full markdown when it fits the response budget; oversized guides return a table of contents. Open a heading with \`guide:{id}#{slug}\` or lines with \`guide:{id}#L165\` / \`#L165-L180\`. Open one export with \`package:{id}#{subpath}\` (for example \`package:home-controls#bond-area-shades\`). Open one file with \`package:{id}#README.md#slug\` or \`package:{id}#src/file.ts#L165\`. An export subpath still wins. A batch with several refs to one guide sends that guide's description and section list once, in structured \`guides\`. Capability detail includes an execute snippet. MCP server detail lists discovered tools; after that, call \`kody.mcp["name"].tool_name(args)\`.
+Open \`entity\` detail if the hit does not already include it. Use one ref or an array of up to 10; only the first colon separates type and ID. Discover remote tools with \`mcp-server:{name}\`, then call \`kody.mcp["name"].tool_name(args)\`. Guide detail may return a contents list instead of the whole guide. A package fragment that matches an export opens that export before looking for a file.
 
 Example arguments:
-- \`{ "query": "send a message" }\`
-- \`{}\`
-- \`{ "query": "send a message", "domain": "email" }\`
-- \`{ "domain": "jobs" }\`
-- \`{ "entity": "guide:package_authoring" }\`
+- \`{ "query": "send a message" }\` or \`{ "query": "send a message", "domain": "email" }\`
+- \`{}\` or \`{ "domain": "jobs" }\`
+- \`{ "entity": "guide:package_authoring" }\` (add \`#{slug}\` or \`#L165-L180\`)
+- \`{ "entity": "package:{id}#{subpath}" }\` or \`{ "entity": "package:{id}#README.md#heading" }\`
 
 https://raw.githubusercontent.com/kody-hq/kody/main/docs/use/search.md
 	`.trim(),
@@ -72,7 +69,7 @@ export const searchToolInputSchema = {
 		.min(1)
 		.optional()
 		.describe(
-			'Response size budget before trimming low-ranked results. Defaults to 4000.',
+			'Ranked search text budget before trimming low-ranked results. When omitted, ranked results get 4000 and exact-match detail gets its own 8000. When set, exact-match detail counts toward it.',
 		),
 	conversationId: conversationIdInputField,
 	memoryContext: memoryContextInputField,
@@ -134,11 +131,8 @@ export const searchToolOutputSchema = {
 		.describe(
 			'Abuse rate-limit fields when search is refused (code, window, retryAfterSeconds, limit, plan). Omitted otherwise.',
 		),
+	...guestResultOutputSchemaFields,
 }
-
-export type SearchToolStructuredContent = StructuredContentFromFields<
-	typeof searchToolOutputSchema
->
 
 export type SearchToolArgs = {
 	query?: string

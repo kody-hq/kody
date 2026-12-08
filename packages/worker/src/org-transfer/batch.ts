@@ -37,12 +37,13 @@ export const orgTransferRepointedTables = [
 	'package_kody_id_redirects',
 	'package_slug_redirects',
 	'enablements',
-	// Only creator grants whose person is a target member (plan.ts).
+	'profiles',
 	'grants',
 ] as const satisfies ReadonlyArray<OrgTransferMovedTable>
 
 /** Tables rewritten row by row (owner plus rewritten columns). */
 export const orgTransferRewrittenTables = [
+	'package_app_authority',
 	'saved_packages',
 	'community_listings',
 	'user_oauth_apps',
@@ -139,6 +140,12 @@ export function buildOrgTransferStatements(input: {
 	auditStatements: Array<D1PreparedStatement>
 	/** Deletes of members' connections pinned to the moving apps. */
 	pinnedWipeStatements?: Array<D1PreparedStatement>
+	/** Selected-package transfer keeps each package's internet visibility. */
+	keepInternetVisibility?: boolean
+	fenceIntegrationRefresh?: boolean
+	/** Scope rows (package redirects, transfer record), before the audit rows. */
+	scopeStatements?: Array<D1PreparedStatement>
+	releaseStatements?: Array<D1PreparedStatement>
 }): Array<D1PreparedStatement> {
 	const { db, plan, sealed, now } = input
 	const fromId = plan.from.id
@@ -150,6 +157,23 @@ export function buildOrgTransferStatements(input: {
 	]
 	const sealedFor = (table: string, row: OrgTransferRow) =>
 		sealed.get(sealedRowKey(table, row.__rowid)) ?? {}
+
+	if (plan.enablementMode === 'leave') {
+		statements.push(
+			db
+				.prepare(
+					`SELECT CASE WHEN EXISTS (
+						SELECT 1 FROM enablements WHERE org_id = ?
+						AND (state <> 'off' OR trigger_kind = 'webhook')
+						AND package_id IN (SELECT value FROM json_each(?))
+					) THEN json('live or webhook enablement would stay in source') END`,
+				)
+				.bind(
+					fromId,
+					JSON.stringify(plan.moves.saved_packages.map((row) => row['id'])),
+				),
+		)
+	}
 
 	for (const table of orgTransferRepointedTables) {
 		const column = ownerColumn(table)
@@ -163,6 +187,38 @@ export function buildOrgTransferStatements(input: {
 					.bind(toId, fromId, JSON.stringify(ids)),
 			)
 		}
+	}
+
+	for (const ids of chunks(
+		rowids(plan.moves.package_app_authority),
+		rowidChunkSize,
+	)) {
+		statements.push(
+			db
+				.prepare(
+					`UPDATE package_app_authority
+				 SET owner_id = ?1, profile_grants_json = CASE
+					WHEN json_valid(profile_grants_json) THEN CASE
+						WHEN json_type(profile_grants_json) = 'array' THEN (
+							SELECT json_group_array(json(grant_json))
+							FROM (
+								SELECT CASE
+									WHEN g.type = 'object' THEN CASE
+										WHEN g.value ->> '$.resourceType' = 'org'
+										 AND g.value ->> '$.resourceId' = ?2
+										THEN json_set(g.value, '$.resourceId', ?1)
+										ELSE g.value END
+									ELSE profile_grants_json -> g.key END AS grant_json
+								FROM json_each(profile_grants_json) AS g
+								ORDER BY g.key
+							)
+						)
+						ELSE profile_grants_json END
+					ELSE profile_grants_json END
+				 WHERE owner_id = ?2 AND rowid IN (SELECT value FROM json_each(?3))`,
+				)
+				.bind(toId, fromId, JSON.stringify(ids)),
+		)
 	}
 
 	// The org's own connections follow its moving apps. Members' pinned
@@ -194,7 +250,7 @@ export function buildOrgTransferStatements(input: {
 			db
 				.prepare(
 					`UPDATE saved_packages
-					 SET user_id = ?, name = ?, is_internet_visible = 0, updated_at = ?
+					 SET user_id = ?, name = ?, is_internet_visible = ${input.keepInternetVisibility ? 'is_internet_visible' : '0'}, updated_at = ?
 					 WHERE rowid = ? AND user_id = ?`,
 				)
 				.bind(toId, packageName, now, row.__rowid, fromId),
@@ -252,6 +308,38 @@ export function buildOrgTransferStatements(input: {
 		'webhook_endpoints',
 	] as const) {
 		for (const row of plan.moves[table]) {
+			if (table === 'user_integrations' && input.fenceIntegrationRefresh) {
+				// A refresh can rotate the grant without taking the org write lease.
+				// Abort if the grant changed after review or a refresh holder can
+				// still save it. Even an expired lease can authorize a token write.
+				statements.push(
+					db
+						.prepare(
+							`SELECT CASE WHEN NOT EXISTS (
+							SELECT 1 FROM user_integrations
+							WHERE rowid = ? AND user_id = ? AND id = ? AND name = ?
+								AND deleted_at IS NULL AND deleting_at IS NULL
+								AND platform_app_slug IS ? AND app_slug IS NULL
+								AND auth_failed_at IS NULL
+								AND account_label IS ? AND scopes_json IS ? AND granted_scopes_json IS ?
+								AND access_token_encrypted IS ? AND refresh_token_encrypted IS ?
+								AND token_refresh_lease_id IS NULL
+						) THEN json('connection refresh conflict') END`,
+						)
+						.bind(
+							row.__rowid,
+							fromId,
+							row['id'],
+							row['name'],
+							row['platform_app_slug'],
+							row['account_label'] ?? null,
+							row['scopes_json'] ?? null,
+							row['granted_scopes_json'] ?? null,
+							row['access_token_encrypted'] ?? null,
+							row['refresh_token_encrypted'] ?? null,
+						),
+				)
+			}
 			const assignments: Record<string, string> = { ...sealedFor(table, row) }
 			const logoKey = logoKeys.get(`${table}:${row.__rowid}`)
 			if (logoKey) assignments.logo_key = logoKey
@@ -363,6 +451,8 @@ export function buildOrgTransferStatements(input: {
 	statements.push(bumpAccessEpochStatement(db, fromId))
 	statements.push(bumpAccessEpochStatement(db, toId))
 	statements.push(...(input.pinnedWipeStatements ?? []))
+	statements.push(...(input.scopeStatements ?? []))
+	statements.push(...(input.releaseStatements ?? []))
 	statements.push(...input.auditStatements)
 	return statements
 }
@@ -431,6 +521,7 @@ export async function countOrgTransferLeftovers(input: {
 	const leftovers: Record<string, number> = {}
 	for (const table of [
 		...orgTransferRepointedTables,
+		'package_app_authority',
 		'saved_packages',
 		'community_listings',
 		'user_oauth_apps',

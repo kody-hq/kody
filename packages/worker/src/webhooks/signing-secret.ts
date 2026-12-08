@@ -6,9 +6,6 @@ import {
 	encryptWebhookHmacSecret,
 	userWebhookHmacSecretContext,
 } from '#mcp/secrets/crypto.ts'
-import { getAppBaseUrl } from '#worker/app-base-url.ts'
-import { attestedPackageStamp } from '#worker/credentials/package-stamp.ts'
-import { resolveCredential } from '#worker/credentials/resolve-credential.ts'
 import type { PackageWebhookHmacVerificationEntry } from '#worker/package-registry/manifest.ts'
 import { generateWebhookUrlSecret } from './crypto.ts'
 import {
@@ -16,6 +13,11 @@ import {
 	reconcileWebhookHmacVerificationRotation,
 } from './hmac-rotation.ts'
 import { setWebhookEndpointHmacVerificationState } from './repo.ts'
+import {
+	resolveWebhookSecretNeed,
+	WebhookSecretNeedUnmappedError,
+	type WebhookSecretNeedEndpoint,
+} from './secret-needs.ts'
 import {
 	isWebhookPreviousHmacLive,
 	type WebhookEndpointRecord,
@@ -71,12 +73,12 @@ export type WebhookHmacVerificationSecretsResult = {
 
 /**
  * Secrets an inbound signature may match, in order. A declared
- * `verification.secretName` comes first: the endpoint may still hold a
+ * `verification.secretName` requires a usable mapping and its Key comes first.
+ * The endpoint may still hold a
  * Kody-generated secret from before the manifest declared one (enablement
  * migration or an earlier mint), and that must not shadow it. During the
  * 24h signing-secret grace window the previous snapshot is accepted next.
- * The stored secret stays as a fallback so deliveries that verify today keep
- * verifying. Throws when neither exists.
+ * The stored secret remains valid alongside the mapped Key.
  *
  * Reconciles last-seen secretName / declared value on the endpoint when the
  * declared secret resolves, so a rename or value rotation records previous_*
@@ -95,22 +97,20 @@ export async function resolveWebhookHmacVerificationSecrets(input: {
 	const now = input.now ?? new Date()
 
 	if (secretName) {
-		const declared = await resolveDeclaredWebhookSecret({
+		const declared = await resolveWebhookSecretNeed({
 			env: input.env,
-			userId: input.userId,
-			packageId: endpoint.packageId,
-			secretName,
+			endpoint,
+			key: secretName,
 		})
-		if (declared !== null) {
-			endpoint = await reconcileWebhookHmacVerificationRotation({
-				env: input.env,
-				endpoint,
-				secretName,
-				declaredPlaintext: declared,
-				now,
-			})
-			secrets.push({ value: declared, source: 'declared' })
-		}
+		endpoint = await reconcileWebhookHmacVerificationRotation({
+			env: input.env,
+			endpoint,
+			secretName,
+			credentialId: declared.credentialId,
+			declaredPlaintext: declared.value,
+			now,
+		})
+		secrets.push({ value: declared.value, source: 'declared' })
 	} else if (
 		endpoint.hmacSecretName ||
 		endpoint.hmacVerificationSecretEncrypted ||
@@ -124,16 +124,20 @@ export async function resolveWebhookHmacVerificationSecrets(input: {
 			userId: endpoint.userId,
 			endpointId: endpoint.id,
 			hmacSecretName: null,
+			hmacCredentialId: null,
 			hmacVerificationSecretEncrypted: null,
 			previousHmacSecretName: null,
+			previousHmacCredentialId: null,
 			previousHmacSecretEncrypted: null,
 			previousHmacSecretExpiresAt: null,
 		})
 		endpoint = cleared ?? {
 			...endpoint,
 			hmacSecretName: null,
+			hmacCredentialId: null,
 			hmacVerificationSecretEncrypted: null,
 			previousHmacSecretName: null,
+			previousHmacCredentialId: null,
 			previousHmacSecretEncrypted: null,
 			previousHmacSecretExpiresAt: null,
 		}
@@ -189,32 +193,6 @@ export async function resolveWebhookHmacVerificationSecrets(input: {
 	return { secrets, previousHmacSecretEncrypted }
 }
 
-async function resolveDeclaredWebhookSecret(input: {
-	env: Env
-	userId: OwnerId
-	packageId: string
-	secretName: string
-}): Promise<string | null> {
-	try {
-		const resolved = await resolveCredential({
-			env: input.env,
-			orgId: input.userId,
-			actor: null,
-			packageStamp: attestedPackageStamp(input.packageId),
-			baseUrl: getAppBaseUrl({ env: input.env }),
-			credential: { use: 'webhook-secret', name: input.secretName },
-		})
-		return resolved.found && resolved.value ? resolved.value : null
-	} catch (error) {
-		console.warn('webhook-declared-secret-resolve-failed', {
-			packageId: input.packageId,
-			secretName: input.secretName,
-			error,
-		})
-		return null
-	}
-}
-
 /** Mint ciphertext for a new package-owned HMAC (verification without secretName). */
 export async function mintPackageOwnedWebhookHmacCiphertext(input: {
 	env: Env
@@ -232,8 +210,8 @@ export async function mintPackageOwnedWebhookHmacCiphertext(input: {
 
 /**
  * Ciphertext to write on mint/rotate when the endpoint has no package-owned
- * HMAC yet. Fresh mint when secretName is omitted; legacy copy from the named
- * secret when present (so apply no longer needs a live secrets-list lookup).
+ * HMAC yet. Mint a fresh secret when secretName is omitted or copy the mapped
+ * Key when present so Apply does not need a live secret lookup.
  * Returns undefined to leave the column unset / unchanged.
  *
  * An existing ciphertext is never replaced: destination grants approved
@@ -243,40 +221,62 @@ export async function mintPackageOwnedWebhookHmacCiphertext(input: {
 export async function resolveHmacCiphertextForMint(input: {
 	env: Env
 	request: RequestContext
-	baseUrl: string
-	userId: OwnerId
-	endpointId: string
-	packageId: string
+	endpoint: WebhookSecretNeedEndpoint
 	verification: PackageWebhookHmacVerificationEntry | null | undefined
 	existingHmacEncrypted: string | null | undefined
-}): Promise<string | undefined> {
-	if (input.existingHmacEncrypted) return undefined
-	if (!input.verification) return undefined
+}): Promise<{
+	encrypted?: string
+	declared?: {
+		key: string
+		value: string
+		credentialId: string
+	}
+}> {
+	if (!input.verification) return {}
+	const { endpoint } = input
 
 	const secretName = input.verification.secretName?.trim() ?? ''
 	if (!secretName) {
-		return (
-			await mintPackageOwnedWebhookHmacCiphertext({
-				env: input.env,
-				userId: input.userId,
-				endpointId: input.endpointId,
-			})
-		).encrypted
+		if (input.existingHmacEncrypted) return {}
+		return {
+			encrypted: (
+				await mintPackageOwnedWebhookHmacCiphertext({
+					env: input.env,
+					userId: endpoint.userId,
+					endpointId: endpoint.id,
+				})
+			).encrypted,
+		}
 	}
 
-	const resolved = await resolveCredential({
+	const resolution = await resolveWebhookSecretNeed({
 		env: input.env,
-		orgId: input.userId,
 		actor: input.request,
-		packageStamp: attestedPackageStamp(input.packageId),
-		baseUrl: input.baseUrl,
-		credential: { use: 'webhook-secret', name: secretName },
+		endpoint,
+		key: secretName,
+	}).catch((error: unknown) => {
+		if (
+			error instanceof WebhookSecretNeedUnmappedError ||
+			input.existingHmacEncrypted
+		)
+			return null
+		throw error
 	})
-	if (!resolved.found || !resolved.value) return undefined
+	if (!resolution) return {}
+	const { value, credentialId } = resolution
 
-	return encryptWebhookHmacSecret(
-		input.env,
-		resolved.value,
-		userWebhookHmacSecretContext(input.userId, input.endpointId),
-	)
+	return {
+		declared: {
+			key: secretName,
+			value,
+			credentialId,
+		},
+		encrypted: input.existingHmacEncrypted
+			? undefined
+			: await encryptWebhookHmacSecret(
+					input.env,
+					value,
+					userWebhookHmacSecretContext(endpoint.userId, endpoint.id),
+				),
+	}
 }

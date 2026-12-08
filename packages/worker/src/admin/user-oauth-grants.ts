@@ -12,8 +12,9 @@ import {
 } from '#worker/oauth-grants.ts'
 import { oauthGrantCreatedAtIso } from '#universal/connected-mcp-agents.ts'
 import { readOrgIdFromGrantMetadata } from '#worker/orgs/oauth-grant.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
-export type AdminUserOauthGrant = {
+type AdminUserOauthGrant = {
 	grantId: string
 	clientId: string
 	/** Org id stamped on the grant (metadata.orgId), or null if missing. */
@@ -63,7 +64,10 @@ export async function loadAdminUserOauthGrants(input: {
 			listInboundMcpConnectionLastUsed({
 				env: input.env,
 				userId: meterOwnerId,
-			}).catch(() => new Map<string, string>()),
+			}).catch((error) => {
+				reportHandledError('load-admin-user-oauth-grants-last-used-read', error)
+				return new Map<string, string>()
+			}),
 		])
 		return {
 			stableUserId,
@@ -72,7 +76,8 @@ export async function loadAdminUserOauthGrants(input: {
 			grants: grants.map((grant) => toAdminGrant(grant, lastUsedByClientId)),
 			listingFailed: false,
 		}
-	} catch {
+	} catch (error) {
+		reportHandledError('load-admin-user-oauth-grants-list', error)
 		return {
 			stableUserId,
 			username: user.username,

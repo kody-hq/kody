@@ -8,7 +8,7 @@ import { documentHead } from '../components/document-head.ts'
 export const Route = createFileRoute(
 	'/_app/@{$username}_/$kodyId_/approve-credentials',
 )({
-	staticData: { workspaceLayout: 'resource' },
+	staticData: { sessionVerification: 'page-data', workspaceLayout: 'resource' },
 	loaderDeps: ({ search }) => search,
 	context: ({ location, params }) => ({
 		pageQueryInput: {

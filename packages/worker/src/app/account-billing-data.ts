@@ -1,4 +1,7 @@
-import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
+import type {
+	OwnerId,
+	PersonId,
+} from '@kody-internal/shared/owner-person-ids.ts'
 import { orgUsageCreditsPath, orgUsagePath } from '#universal/org-pages.ts'
 import type { AccountBillingLoaderData } from '#universal/loader-data.ts'
 import { getCanonicalAppBaseUrl } from '#worker/app-base-url.ts'
@@ -7,6 +10,7 @@ import {
 	isBillingConfigured,
 	type BillingInterval,
 } from '#worker/billing/billing-config.ts'
+import { resolveGiftTrialCheckout } from '#worker/billing/gift-trial-checkout.ts'
 import { scheduleStripePlanRefreshBackstop } from '#worker/billing/stripe-plan-refresh-client.ts'
 import {
 	refreshStripePlanForOrg,
@@ -18,7 +22,7 @@ import {
 	type PlanName,
 } from '#universal/plans.ts'
 import { laterIsoTimestamp } from '#universal/referral-program.ts'
-import { resolveEffectivePlanWithSecondAgentGift } from '#universal/second-agent-standard-gift.ts'
+import { resolvePlanOverlay } from '#universal/second-agent-standard-gift.ts'
 import {
 	loadReferralProgramSummary,
 	personHasPaidKodyInvoice,
@@ -67,7 +71,7 @@ export class BillingPlanUnavailableError extends Error {
 	}
 }
 
-export function resolveBillingErrorMessage(
+function resolveBillingErrorMessage(
 	errorCode: string | null | undefined,
 ): string | undefined {
 	const trimmed = errorCode?.trim()
@@ -85,7 +89,7 @@ const billingNoticeMessages: Record<string, string> = {
 		'Your plan change is complete. Limits update within a minute. Add credits from Usage & credits.',
 }
 
-export function resolveBillingNoticeMessage(
+function resolveBillingNoticeMessage(
 	noticeCode: string | null | undefined,
 ): string | undefined {
 	const trimmed = noticeCode?.trim()
@@ -101,15 +105,19 @@ type BillingUserRow = {
 	stripe_customer_id: string | null
 	stripe_plan_refreshed_at: string | null
 	stable_user_id: OwnerId
+	org_id: OwnerId
 	second_agent_standard_gift_expires_at: string | null
 	referral_standard_credit_expires_at: string | null
 }
 
 type BillingOrgRow = {
 	plan: string
+	slug: string
 	stripe_plan: string | null
 	stripe_credits_eligible: number | null
 	stripe_customer_id: string | null
+	second_agent_standard_gift_expires_at: string | null
+	referral_standard_credit_expires_at: string | null
 }
 
 /** The organization whose subscription the billing page shows. */
@@ -127,7 +135,16 @@ type PlanState = {
 	creditsEligible: boolean
 	customerId: string | null
 	overlayExpiresAt: string | null
-	referral: { stableUserId: OwnerId; username: string } | null
+	giftTrialExpiresAt: string | null
+	/**
+	 * The referral link this page shows: it credits `orgId`. `refereeStableUserId`
+	 * is set on personal billing only, where the person can add who referred them.
+	 */
+	referral: {
+		orgId: OwnerId
+		handle: string
+		refereeStableUserId: string | null
+	} | null
 }
 
 type RefreshedPlan = {
@@ -143,7 +160,7 @@ async function readPersonalPlanState(
 	userId: number,
 ): Promise<PlanState & { stableUserId: OwnerId | null }> {
 	const row = await env.APP_DB.prepare(
-		`SELECT o.plan, u.username, o.stripe_plan, o.stripe_credits_eligible,
+		`SELECT o.id AS org_id, o.plan, u.username, o.stripe_plan, o.stripe_credits_eligible,
 		        o.stripe_customer_id, o.stripe_plan_refreshed_at,
 		        u.stable_user_id, o.second_agent_standard_gift_expires_at,
 		        o.referral_standard_credit_expires_at
@@ -163,13 +180,18 @@ async function readPersonalPlanState(
 		stripePlan: parseStripePlanName(row.stripe_plan),
 		creditsEligible: Number(row.stripe_credits_eligible) === 1,
 		customerId: row.stripe_customer_id?.trim() || null,
+		giftTrialExpiresAt: row.second_agent_standard_gift_expires_at,
 		overlayExpiresAt: laterIsoTimestamp(
 			row.second_agent_standard_gift_expires_at,
 			row.referral_standard_credit_expires_at,
 		),
 		referral:
 			row.stable_user_id && row.username
-				? { stableUserId: row.stable_user_id, username: row.username }
+				? {
+						orgId: row.org_id,
+						handle: row.username,
+						refereeStableUserId: row.stable_user_id,
+					}
 				: null,
 		stableUserId: row.stable_user_id ?? null,
 	}
@@ -177,7 +199,9 @@ async function readPersonalPlanState(
 
 async function readTeamPlanState(env: Env, orgId: OwnerId): Promise<PlanState> {
 	const row = await env.APP_DB.prepare(
-		`SELECT plan, stripe_plan, stripe_credits_eligible, stripe_customer_id
+		`SELECT plan, slug, stripe_plan, stripe_credits_eligible, stripe_customer_id,
+		        second_agent_standard_gift_expires_at,
+		        referral_standard_credit_expires_at
 		 FROM orgs
 		 WHERE id = ?${andLiveDeletedAtSql()}`,
 	)
@@ -193,8 +217,12 @@ async function readTeamPlanState(env: Env, orgId: OwnerId): Promise<PlanState> {
 		stripePlan: parseStripePlanName(row.stripe_plan),
 		creditsEligible: Number(row.stripe_credits_eligible) === 1,
 		customerId: row.stripe_customer_id?.trim() || null,
-		overlayExpiresAt: null,
-		referral: null,
+		giftTrialExpiresAt: row.second_agent_standard_gift_expires_at,
+		overlayExpiresAt: laterIsoTimestamp(
+			row.second_agent_standard_gift_expires_at,
+			row.referral_standard_credit_expires_at,
+		),
+		referral: { orgId, handle: row.slug, refereeStableUserId: null },
 	}
 }
 
@@ -204,6 +232,7 @@ export async function loadAccountBillingData(input: {
 	userId: number
 	org: BillingPageOrg
 	seats: number
+	includeReferrals?: boolean
 	errorCode?: string | null
 	noticeCode?: string | null
 	now?: Date
@@ -268,44 +297,29 @@ export async function loadAccountBillingData(input: {
 	}
 
 	const purchasablePlans = configured ? getPurchasablePlans(input.env) : []
-	const origin = getCanonicalAppBaseUrl({ env: input.env })
-	const referralProgram = state.referral
-		? await loadReferralProgramSummary({
-				db: input.env.APP_DB,
-				stableUserId: state.referral.stableUserId,
-				username: state.referral.username,
-				origin,
-				personHasPaid: () =>
-					personHasPaidKodyInvoice({
-						db: input.env.APP_DB,
-						stableUserId: state.referral!.stableUserId,
-						listPaidInvoices: referralPaidInvoiceLister(input.env),
-					}),
-				now,
-			}).catch((referralError) => {
-				console.error('account_billing_referral_failed', {
-					userId: input.userId,
-					error:
-						referralError instanceof Error
-							? referralError.message
-							: String(referralError),
-				})
-				return null
-			})
-		: null
+	const referralProgram =
+		input.includeReferrals === false
+			? null
+			: await loadBillingReferralSummary(input, state.referral, now)
 
+	const overlay = resolvePlanOverlay(
+		state.manualPlan,
+		refreshed.stripePlan,
+		state.overlayExpiresAt,
+		now,
+	)
+	const giftTrialCheckout = overlay.isProOverlay
+		? resolveGiftTrialCheckout(state.giftTrialExpiresAt, now)
+		: null
 	return {
 		ok: true,
 		configured,
 		manualPlan: state.manualPlan,
 		stripePlan: refreshed.stripePlan,
 		stripeInterval: refreshed.stripeInterval,
-		effectivePlan: resolveEffectivePlanWithSecondAgentGift(
-			state.manualPlan,
-			refreshed.stripePlan,
-			state.overlayExpiresAt,
-			now,
-		),
+		effectivePlan: overlay.plan,
+		temporaryProEndsAt: overlay.isProOverlay ? state.overlayExpiresAt : null,
+		...(giftTrialCheckout ? { giftTrialCheckout } : {}),
 		hasStripeCustomer: Boolean(customerId),
 		cancelAt: refreshed.cancelAt,
 		subscriptionStatus: refreshed.subscriptionStatus,
@@ -324,4 +338,63 @@ export async function loadAccountBillingData(input: {
 		...(error ? { error } : {}),
 		...(notice ? { notice } : {}),
 	}
+}
+
+async function loadBillingReferralSummary(
+	input: { env: Env; userId: number },
+	referral: PlanState['referral'],
+	now: Date,
+) {
+	const origin = getCanonicalAppBaseUrl({ env: input.env })
+	const refereeStableUserId = referral?.refereeStableUserId ?? null
+	return referral
+		? await loadReferralProgramSummary({
+				db: input.env.APP_DB,
+				orgId: referral.orgId,
+				handle: referral.handle,
+				origin,
+				referee: refereeStableUserId
+					? {
+							stableUserId: refereeStableUserId,
+							personHasPaid: () =>
+								personHasPaidKodyInvoice({
+									db: input.env.APP_DB,
+									stableUserId: refereeStableUserId,
+									listPaidInvoices: referralPaidInvoiceLister(input.env),
+								}),
+						}
+					: undefined,
+				now,
+			}).catch((referralError) => {
+				console.error('account_billing_referral_failed', {
+					userId: input.userId,
+					error:
+						referralError instanceof Error
+							? referralError.message
+							: String(referralError),
+				})
+				return null
+			})
+		: null
+}
+
+export async function loadAccountBillingReferrals(input: {
+	env: Env
+	userId: number
+	org: BillingPageOrg
+	username: string
+	stableUserId: PersonId
+}) {
+	const handle = input.org.personal ? input.username : input.org.slug
+	return loadBillingReferralSummary(
+		input,
+		handle
+			? {
+					orgId: input.org.id,
+					handle,
+					refereeStableUserId: input.org.personal ? input.stableUserId : null,
+				}
+			: null,
+		new Date(),
+	)
 }

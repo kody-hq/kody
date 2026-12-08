@@ -1,4 +1,6 @@
 /** @jsxImportSource @emotion/react */
+import { Field } from '../components/field.tsx'
+import { Button } from '../components/button.tsx'
 import { adoptPackageFork } from '#start/server/package-mutations'
 import type { CSSObject } from '@emotion/react'
 import { useState, type FormEvent } from 'react'
@@ -16,16 +18,14 @@ import type {
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import {
 	getAccentCalloutCss,
-	getPillButtonCss,
+	fieldDescriptionCss,
 } from '#universal/styles/style-primitives.ts'
 import {
+	AccountManagementPanel,
 	TimestampValue,
 	accountActionsCss,
-	accountFieldCss,
-	accountFieldLabelCss,
-	accountFieldNoteCss,
-	accountTextareaCss,
 } from './account-management-components.tsx'
+import { Textarea } from '../components/input.tsx'
 
 export function AccountPackageForkAdoption(props: {
 	packageDetail: AccountPackageDetail
@@ -68,16 +68,12 @@ export function AccountPackageForkAdoption(props: {
 	const { communityFork } = props
 	const upstream = communityFork.listingName ?? 'a community listing'
 	return (
-		<section
+		<AccountManagementPanel
 			id={communityForkAdoptionSectionId}
-			aria-labelledby="community-fork-adoption-title"
-			data-testid="community-fork-adoption"
-			data-adopted={communityFork.adoptedAt ? 'true' : 'false'}
-			css={{ display: 'grid', gap: spacing.sm }}
+			headingId="community-fork-adoption-title"
+			testId="community-fork-adoption"
+			title="Community fork"
 		>
-			<h3 id="community-fork-adoption-title" css={headingCss}>
-				Community fork
-			</h3>
 			{communityFork.adoptedAt ? (
 				<div css={getAccentCalloutCss()}>
 					<p css={{ margin: 0 }}>
@@ -86,7 +82,7 @@ export function AccountPackageForkAdoption(props: {
 						you wrote.
 					</p>
 					{communityFork.adoptionNote ? (
-						<p css={accountFieldNoteCss}>
+						<p css={fieldDescriptionCss}>
 							Review note: {communityFork.adoptionNote}
 						</p>
 					) : null}
@@ -97,23 +93,20 @@ export function AccountPackageForkAdoption(props: {
 					css={{ display: 'grid', gap: spacing.sm }}
 					onSubmit={submitAdoption}
 				>
-					<p css={accountFieldNoteCss}>
+					<p css={fieldDescriptionCss}>
 						This package is a fork of {upstream}. Until you adopt it, it can
 						only read user secrets you allow one at a time. Adopting lets it
 						read and use your user secrets like a package you wrote. Review the
 						source first. Agents cannot adopt for you.
 					</p>
-					<label css={accountFieldCss}>
-						<span css={accountFieldLabelCss}>What you reviewed</span>
-						<textarea
+					<Field label="What you reviewed">
+						<Textarea
 							name="reviewNote"
 							data-testid="community-fork-adoption-note"
-							data-field-ring
 							required
 							minLength={communityForkAdoptionReviewNoteMinLength}
 							placeholder="Which files you read and why you trust this fork."
 							value={reviewNote}
-							css={accountTextareaCss}
 							onChange={(event) => {
 								if (!(event.currentTarget instanceof HTMLTextAreaElement)) {
 									return
@@ -121,14 +114,14 @@ export function AccountPackageForkAdoption(props: {
 								setReviewNote(event.currentTarget.value)
 							}}
 						/>
-					</label>
+					</Field>
 					{error ? (
 						<p role="alert" css={errorTextCss}>
 							{error}
 						</p>
 					) : null}
 					<div css={accountActionsCss}>
-						<button
+						<Button
 							type="submit"
 							data-testid="community-fork-adopt"
 							disabled={
@@ -136,23 +129,16 @@ export function AccountPackageForkAdoption(props: {
 								reviewNote.trim().length <
 									communityForkAdoptionReviewNoteMinLength
 							}
-							css={getPillButtonCss({ size: 'sm' })}
+							variant="primary"
 						>
 							{submitting ? 'Adopting…' : 'Adopt fork'}
-						</button>
+						</Button>
 					</div>
 				</form>
 			)}
-		</section>
+		</AccountManagementPanel>
 	)
 }
-
-const headingCss = {
-	margin: 0,
-	fontSize: typography.fontSize.base,
-	fontWeight: typography.fontWeight.semibold,
-	color: colors.text,
-} satisfies CSSObject
 
 const errorTextCss = {
 	margin: 0,

@@ -1,4 +1,6 @@
 /** @jsxImportSource @emotion/react */
+import { TextLink } from '../components/text-link.tsx'
+import { Button } from '../components/button.tsx'
 import {
 	joinOrganization,
 	declineOrganizationInvite,
@@ -13,15 +15,12 @@ import { ErrorAgentPromptButton } from '../components/error-agent-prompt-button.
 import { buildErrorAgentPrompt } from '#universal/error-agent-prompt.ts'
 import { renderIcon } from '../components/icon.tsx'
 import { UserAvatar } from '../components/user-avatar.tsx'
-import { SiteLink } from '../components/site-link.tsx'
+import { stackCss } from '../components/layout.tsx'
 import type { OrgInviteJoinLoaderData } from '#universal/loader-data.ts'
 import { routes } from '#universal/routes.ts'
 import {
 	cardCss,
 	nativeDisclosureCss,
-	getPrimaryButtonCss,
-	getSecondaryButtonCss,
-	mutedLinkCss,
 	pageDescriptionCss,
 	pageHeaderCss,
 	pageTitleCss,
@@ -93,15 +92,15 @@ export function OrgInviteJoinPage({ data }: { data: OrgInviteJoinLoaderData }) {
 					<h1 css={pageTitleCss}>Invite link</h1>
 					<p css={pageDescriptionCss}>This invite link cannot be used.</p>
 				</header>
-				<div css={cardCss}>
+				<div css={[cardCss, stackCss('lg')]}>
 					<p role="alert" css={bodyCss}>
 						{data.error}
 					</p>
 					<ErrorAgentPromptButton prompt={inviteErrorPrompt(data.error)} />
 					<p css={footerCss}>
-						<SiteLink href="/" css={mutedLinkCss}>
+						<TextLink tone="muted" href="/">
 							Go home
-						</SiteLink>
+						</TextLink>
 					</p>
 				</div>
 			</section>
@@ -131,7 +130,7 @@ export function OrgInviteJoinPage({ data }: { data: OrgInviteJoinLoaderData }) {
 					{data.alreadyMember ? copy.satisfied : copy.description}
 				</p>
 			</header>
-			<div css={cardCss}>
+			<div css={[cardCss, stackCss('lg')]}>
 				<div css={orgRowCss}>
 					<UserAvatar
 						displayName={name}
@@ -166,17 +165,24 @@ export function OrgInviteJoinPage({ data }: { data: OrgInviteJoinLoaderData }) {
 				) : null}
 				{data.alreadyMember ? (
 					<p css={footerCss}>
-						<SiteLink href={copy.openHref} css={linkButtonCss}>
+						<Button
+							href={copy.openHref}
+							variant="primary"
+							size="md"
+							css={linkButtonCss}
+						>
 							{copy.openLabel}
-						</SiteLink>
+						</Button>
 					</p>
 				) : data.authenticated ? (
 					<div css={actionsCss}>
-						<button
+						<Button
 							type="button"
 							disabled={mutation.isPending || mutation.isSuccess}
 							data-testid="org-invite-join-confirm"
-							css={[getPrimaryButtonCss(), iconButtonCss]}
+							variant="primary"
+							size="md"
+							css={iconButtonCss}
 							onClick={() => {
 								const active = capture()
 								mutation.mutate(
@@ -200,12 +206,13 @@ export function OrgInviteJoinPage({ data }: { data: OrgInviteJoinLoaderData }) {
 							{mutation.isPending && mutation.variables.action === 'accept'
 								? 'Accepting…'
 								: copy.acceptLabel}
-						</button>
-						<button
+						</Button>
+						<Button
 							type="button"
 							disabled={mutation.isPending || mutation.isSuccess}
 							data-testid="org-invite-join-decline"
-							css={getSecondaryButtonCss()}
+							variant="secondary"
+							size="md"
 							onClick={() => {
 								const active = capture()
 								mutation.mutate(
@@ -222,19 +229,32 @@ export function OrgInviteJoinPage({ data }: { data: OrgInviteJoinLoaderData }) {
 							{mutation.isPending && mutation.variables.action === 'decline'
 								? 'Declining…'
 								: 'Decline'}
-						</button>
+						</Button>
 					</div>
 				) : (
 					<div css={actionsCss}>
-						<SiteLink href={loginHref} css={linkButtonCss}>
+						<Button
+							href={loginHref}
+							variant="primary"
+							size="md"
+							css={linkButtonCss}
+						>
 							Sign in to accept
-						</SiteLink>
-						<SiteLink href={signupHref} css={linkSecondaryButtonCss}>
+						</Button>
+						<Button
+							href={signupHref}
+							variant="secondary"
+							size="md"
+							css={linkSecondaryButtonCss}
+						>
 							Create an account
-						</SiteLink>
+						</Button>
 					</div>
 				)}
-				<details css={detailsCss} data-testid="org-invite-join-details">
+				<details
+					css={nativeDisclosureCss}
+					data-testid="org-invite-join-details"
+				>
 					<summary>Details</summary>
 					<dl css={detailListCss}>
 						<div>
@@ -275,19 +295,18 @@ const bodyCss: CSSObject = {
 }
 
 const footerCss: CSSObject = {
-	margin: `${spacing.lg} 0 0`,
+	margin: 0,
 }
 
 const orgRowCss: CSSObject = {
 	display: 'flex',
 	alignItems: 'center',
 	gap: spacing.md,
-	marginBottom: spacing.lg,
 }
 
 const orgTextCss: CSSObject = {
 	display: 'grid',
-	gap: '0.2rem',
+	gap: spacing.xs,
 	minWidth: 0,
 }
 
@@ -311,25 +330,20 @@ const actionsCss: CSSObject = {
 }
 
 const infoMessageCss: CSSObject = {
-	margin: `0 0 ${spacing.md}`,
+	margin: 0,
 	color: colors.text,
 }
 
 const errorMessageCss: CSSObject = {
-	margin: `0 0 ${spacing.md}`,
+	margin: 0,
 	color: colors.danger,
 }
 
 const noticeCss = {
-	margin: `0 0 ${spacing.lg}`,
+	margin: 0,
 	color: colors.textMuted,
 	fontSize: typography.fontSize.sm,
 	lineHeight: 1.5,
-}
-
-const detailsCss = {
-	...nativeDisclosureCss,
-	marginTop: spacing.lg,
 }
 
 const detailListCss = {
@@ -354,7 +368,6 @@ const iconButtonCss = {
 }
 
 const linkButtonCss = {
-	...getPrimaryButtonCss(),
 	display: 'inline-flex',
 	alignItems: 'center',
 	justifyContent: 'center',
@@ -365,7 +378,6 @@ const linkButtonCss = {
 }
 
 const linkSecondaryButtonCss = {
-	...getSecondaryButtonCss(),
 	display: 'inline-flex',
 	alignItems: 'center',
 	justifyContent: 'center',

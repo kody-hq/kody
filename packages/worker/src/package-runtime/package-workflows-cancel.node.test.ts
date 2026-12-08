@@ -16,10 +16,16 @@ import {
 } from './package-workflows.ts'
 import type * as RunRecordsServiceModule from '#worker/run-records/service.ts'
 
+const closeStoppedWorkflowAttemptRuns = vi.hoisted(() =>
+	vi.fn(async (..._args: Array<unknown>) => [] as Array<string>),
+)
+
 vi.mock('#worker/run-records/service.ts', async (importOriginal) => {
 	const actual = await importOriginal<typeof RunRecordsServiceModule>()
 	return {
 		...actual,
+		closeStoppedWorkflowAttemptRuns: (...args: Array<unknown>) =>
+			closeStoppedWorkflowAttemptRuns(...args),
 		beginRunRecord: (
 			...args: Parameters<typeof RunRecordsServiceModule.beginRunRecord>
 		) => runRecordMocks.beginRunRecord(...args),
@@ -35,10 +41,6 @@ vi.mock('#worker/run-records/service.ts', async (importOriginal) => {
 						projection: WorkflowProjectionUpsertInput
 					},
 				]),
-			),
-		releaseWorkflowProjectionIdempotencyKey: (...args: Array<unknown>) =>
-			runRecordMocks.releaseWorkflowProjectionIdempotencyKey(
-				...(args as [{ env: Env; userId: string; id: string }]),
 			),
 		getWorkflowProjection: (...args: Array<unknown>) =>
 			runRecordMocks.getWorkflowProjection(
@@ -188,6 +190,7 @@ const findRun = (id: string) =>
 const cannotTerminate = 'Instance is in a state that cannot be terminated'
 
 test('cancelWorkflowRunForUser cancels a queued run and is idempotent', async () => {
+	closeStoppedWorkflowAttemptRuns.mockClear()
 	const { env, binding, createInline, cancel } = createCancelTestEnv()
 	const created = await createInline('cancel-idempotent-key')
 	expect(created.status).toBe('queued')
@@ -202,6 +205,12 @@ test('cancelWorkflowRunForUser cancels a queued run and is idempotent', async ()
 		},
 	})
 	expect(binding.terminateCalls).toEqual([created.id])
+	// The terminated instance never runs its finish writes, so cancel closes
+	// the step run rows it left `running`.
+	expect(closeStoppedWorkflowAttemptRuns).toHaveBeenCalledTimes(1)
+	expect(closeStoppedWorkflowAttemptRuns).toHaveBeenCalledWith(
+		expect.objectContaining({ workflowId: created.id, outcome: 'cancelled' }),
+	)
 	expect(findRun(created.id)).toMatchObject({
 		status: 'cancelled',
 		completedAt: expect.any(String),
@@ -220,6 +229,7 @@ test('cancelWorkflowRunForUser cancels a queued run and is idempotent', async ()
 		run: { id: created.id, status: 'cancelled' },
 	})
 	expect(binding.terminateCalls).toEqual([created.id])
+	expect(closeStoppedWorkflowAttemptRuns).toHaveBeenCalledTimes(1)
 })
 
 test('cancelWorkflowRunForUser enforces user isolation', async () => {

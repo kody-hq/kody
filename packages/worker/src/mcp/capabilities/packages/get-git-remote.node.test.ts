@@ -1,22 +1,39 @@
+import type * as OtherOrgPackageHintModule from '#worker/package-registry/other-org-package-hint.ts'
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
+import type * as KodyCommit from '#worker/package-codemods/kody-commit.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { KODY_DESCRIPTION_MAX_LENGTH } from '#worker/package-registry/types.ts'
 
 const mockModule = vi.hoisted(() => ({
+	getKodyAuthoredPublishedCommit: vi.fn(async () => null as unknown),
 	getSavedPackageById: vi.fn(),
 	resolveSavedPackageRef: vi.fn(),
 	getEntitySourceByIdForUser: vi.fn(),
 	markEntitySourcePendingExternalReconcile: vi.fn(),
+	notePackageGitWriteMinter: vi.fn(),
 	resolveExistingArtifactSourceRepo: vi.fn(),
 	createStubSavedPackage: vi.fn(),
 	resolvePackageOwnerContext: vi.fn(),
 	listServerRefs: vi.fn(),
+}))
+
+vi.mock(
+	'#worker/package-registry/other-org-package-hint.ts',
+	async (importOriginal) => ({
+		...(await importOriginal<typeof OtherOrgPackageHintModule>()),
+		findReadablePackageInOtherOrgs: async () => [],
+	}),
+)
+
+vi.mock('#worker/package-codemods/kody-commit.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof KodyCommit>()),
+	getKodyAuthoredPublishedCommit: mockModule.getKodyAuthoredPublishedCommit,
 }))
 
 vi.mock('#worker/repo/isomorphic-git-lazy.ts', () => ({
@@ -45,6 +62,11 @@ vi.mock('#worker/community/pending-fork-lookup.ts', () => ({
 vi.mock('#worker/package-registry/package-owner.ts', () => ({
 	resolvePackageOwnerContext: (...args: Array<unknown>) =>
 		mockModule.resolvePackageOwnerContext(...args),
+}))
+
+vi.mock('#worker/package-runtime/package-app-authority.ts', () => ({
+	notePackageGitWriteMinter: (...args: Array<unknown>) =>
+		mockModule.notePackageGitWriteMinter(...args),
 }))
 
 vi.mock('#worker/repo/entity-sources.ts', () => ({
@@ -87,7 +109,9 @@ function resetMocks() {
 
 type GitRemoteResult = {
 	expires_at: string
+	remote: string
 	authenticated_remote: string
+	git_extra_header: string
 	setup_commands: Array<string>
 }
 
@@ -130,6 +154,7 @@ async function getRemote(
 	const result = await getGitRemoteCapability.handler(args, {
 		env: {
 			APP_DB: {},
+			COOKIE_SECRET: 'cookie-secret-for-package-git-remote-tests',
 			BUNDLE_ARTIFACTS_KV: {
 				async get(_key: string, type?: 'text' | 'json') {
 					return type === 'json' ? snapshot : null
@@ -292,7 +317,9 @@ test('get_git_remote defaults to write when the caller can write', async () => {
 		ttl_seconds: 1800,
 	})
 	const defaultExpiresAt = new Date(defaultResult.expires_at).getTime()
-	expect(createToken.mock.calls).toEqual([['write', 1800]])
+	expect(createToken.mock.calls).toEqual([['read', 300]])
+	expect(createToken).not.toHaveBeenCalledWith('write', 1800)
+	expect(defaultResult.remote).not.toBe(remote)
 	expect(
 		mockModule.markEntitySourcePendingExternalReconcile,
 	).toHaveBeenCalledWith(expect.anything(), {
@@ -300,22 +327,38 @@ test('get_git_remote defaults to write when the caller can write', async () => {
 		userId: ownerIdFromStored('user-1'),
 		tokenExpiresAt: defaultResult.expires_at,
 	})
+	expect(mockModule.notePackageGitWriteMinter).toHaveBeenCalledWith({
+		db: expect.anything(),
+		scope: { orgId: ownerIdFromStored('user-1'), packageId: 'package-1' },
+		personId: personIdFromStored('user-1'),
+		expiresAt: defaultResult.expires_at,
+	})
 	expect(defaultResult).toMatchObject({
 		package_id: 'package-1',
 		kody_id: 'unleashed-wifi',
 		slug: 'unleashed-wifi',
 		created: false,
-		remote,
 		scope: 'write',
-		git_extra_header: 'Authorization: Bearer art_v1_write_token',
 		git_author: { name: 'user-1', email: 'user-1@example.com' },
 	})
+	expect(defaultResult.remote).toBe(
+		'https://heykody.dev/@kentcdodds/unleashed-wifi.git',
+	)
+	expect(defaultResult.git_extra_header).toMatch(
+		/^Authorization: Bearer kody_gr1\./,
+	)
 	expect(defaultExpiresAt).toBeGreaterThanOrEqual(before + 1799 * 1000)
 	expect(defaultExpiresAt).toBeLessThanOrEqual(Date.now() + 1801 * 1000)
-	expect(defaultResult.authenticated_remote).toContain(
-		'https://x:art_v1_write_token@',
+	const authenticatedRemote = new URL(defaultResult.authenticated_remote)
+	expect(authenticatedRemote.username).toBe('x-access-token')
+	expect(authenticatedRemote.password).toBe(
+		defaultResult.git_extra_header.slice('Authorization: Bearer '.length),
 	)
+	expect(authenticatedRemote.host).toBe('heykody.dev')
 	expect(defaultResult.setup_commands.at(-1)).toMatch(/\bpush\b/)
+	expect(defaultResult.setup_commands.join('\n')).toContain(
+		'https://heykody.dev/@kentcdodds/unleashed-wifi.git',
+	)
 	expect(mockModule.listServerRefs).toHaveBeenCalledWith(
 		expect.objectContaining({
 			protocolVersion: 1,
@@ -329,19 +372,21 @@ test('get_git_remote defaults to write when the caller can write', async () => {
 		name: 'unleashed-wifi',
 		scope: 'read',
 	})
-	expect(readSetup.createToken.mock.calls).toEqual([['read', 14_400]])
+	expect(readSetup.createToken.mock.calls).toEqual([['read', 300]])
+	expect(readSetup.createToken).not.toHaveBeenCalledWith('read', 14_400)
+	expect(readResult.remote).not.toBe(readSetup.remote)
 	expect(readResult).toMatchObject({
 		scope: 'read',
-		remote: readSetup.remote,
-		git_extra_header: 'Authorization: Bearer art_v1_read_token',
+		remote: 'https://heykody.dev/@kentcdodds/unleashed-wifi.git',
 	})
-	expect(readResult.authenticated_remote).toContain(
-		'https://x:art_v1_read_token@',
+	expect(readResult.git_extra_header).toMatch(
+		/^Authorization: Bearer kody_gr1\./,
 	)
 	expect(readResult.setup_commands.join('\n')).not.toMatch(/\bpush\b/)
 	expect(
 		mockModule.markEntitySourcePendingExternalReconcile,
 	).not.toHaveBeenCalled()
+	expect(mockModule.notePackageGitWriteMinter).not.toHaveBeenCalled()
 })
 
 test('get_git_remote defaults to read for read-only credentials and denies explicit write clearly', async () => {
@@ -350,7 +395,8 @@ test('get_git_remote defaults to read for read-only credentials and denies expli
 	await expect(
 		getRemote({ package_id: 'package-1' }, { scopes: ['package:read'] }),
 	).resolves.toMatchObject({ scope: 'read' })
-	expect(createToken).toHaveBeenCalledWith('read', 14_400)
+	expect(createToken.mock.calls).toEqual([['read', 300]])
+	expect(createToken).not.toHaveBeenCalledWith('read', 14_400)
 
 	createToken.mockClear()
 	await expect(
@@ -408,7 +454,8 @@ test('get_git_remote create mode mints write for the new package from package:cr
 			{ scopes: ['package:create', 'package:read'] },
 		),
 	).resolves.toMatchObject({ created: true, scope: 'write' })
-	expect(stub.createToken).toHaveBeenCalledWith('write', 14_400)
+	expect(stub.createToken).toHaveBeenCalledWith('read', 300)
+	expect(stub.createToken).not.toHaveBeenCalledWith('write', 14_400)
 
 	resetMocks()
 	const readStub = stubCreatedPackage()
@@ -418,7 +465,8 @@ test('get_git_remote create mode mints write for the new package from package:cr
 			{ scopes: ['package:create'] },
 		),
 	).resolves.toMatchObject({ created: true, scope: 'read' })
-	expect(readStub.createToken).toHaveBeenCalledWith('read', 14_400)
+	expect(readStub.createToken).toHaveBeenCalledWith('read', 300)
+	expect(readStub.createToken).not.toHaveBeenCalledWith('read', 14_400)
 
 	resetMocks()
 	stubCreatedPackage()
@@ -560,5 +608,6 @@ test('get_git_remote create mode registers stubs for personal and org-bound owne
 	expect(orgResult).toMatchObject({
 		created: true,
 		package_id: 'package-1',
+		remote: 'https://heykody.dev/@acme/unleashed-wifi.git',
 	})
 })

@@ -1,5 +1,6 @@
 /** @jsxImportSource @emotion/react */
 import { xyChartDefaults } from '../charts/xy-chart-defaults.ts'
+import { Table } from '../components/table.tsx'
 import { tooltipRows } from '../charts/tooltip-content.ts'
 import { useMemo } from 'react'
 import { useRouter } from '@tanstack/react-router'
@@ -13,7 +14,7 @@ import { chartColor } from '#client/charts/chart-theme.ts'
 import type { WorkspaceRunCharts } from '#universal/workspace-charts.ts'
 import { formatOnCreditsMicroUsd } from '#universal/usage-presentation.ts'
 import { SiteLink } from '../components/site-link.tsx'
-import { colors } from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 
 const statusColors = {
 	Success: chartColor.emerald,
@@ -91,26 +92,26 @@ export function ExecutionHistoryChart({
 			/>
 			<details css={detailsCss}>
 				<summary>Daily values</summary>
-				<table>
+				<Table>
 					<thead>
 						<tr>
-							<th>Date (UTC)</th>
-							<th>Success</th>
-							<th>Error</th>
-							<th>Running</th>
+							<th scope="col">Date (UTC)</th>
+							<th scope="col">Success</th>
+							<th scope="col">Error</th>
+							<th scope="col">Running</th>
 						</tr>
 					</thead>
 					<tbody>
 						{days.map((day) => (
 							<tr key={day.day}>
-								<th>{day.day}</th>
+								<th scope="row">{day.day}</th>
 								<td>{day.success}</td>
 								<td>{day.error}</td>
 								<td>{day.running}</td>
 							</tr>
 						))}
 					</tbody>
-				</table>
+				</Table>
 			</details>
 		</>
 	)
@@ -227,10 +228,14 @@ export function WorkspaceRankingChart({
 const detailsCss = {
 	fontSize: '0.75rem',
 	color: colors.textMuted,
-	marginTop: '0.5rem',
+	marginTop: spacing.sm,
 	'& summary': { cursor: 'pointer' },
-	'& table': { width: '100%', textAlign: 'left' as const, marginTop: '0.5rem' },
-	'& th, & td': { padding: '0.2rem' },
+	'& table': {
+		width: '100%',
+		textAlign: 'left' as const,
+		marginTop: spacing.sm,
+	},
+	'& th, & td': { padding: spacing.xs },
 }
 
 function countTicks(max: number) {

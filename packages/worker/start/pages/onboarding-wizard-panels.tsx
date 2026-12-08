@@ -1,10 +1,12 @@
 /** @jsxImportSource @emotion/react */
+import { TextLink } from '../components/text-link.tsx'
+import { Button } from '../components/button.tsx'
 import { landingArtAttrs, publicAsset } from '../public-assets.ts'
 import type { CSSObject } from '@emotion/react'
 import type { CSSProperties, RefCallback } from 'react'
-import { SiteLink } from '../components/site-link.tsx'
 import type { HighlightedCode } from '#universal/highlighted-code.ts'
 import { routes } from '#universal/routes.ts'
+import type { SecondAgentStandardGiftState } from '#universal/second-agent-standard-gift.ts'
 import {
 	onboardingAccessLede,
 	onboardingAccessSelectedLede,
@@ -29,6 +31,7 @@ import {
 import {
 	onboardingSecondAgentGreyedPresentation,
 	onboardingStep3EcosystemGroups,
+	onboardingSameEcosystemNote,
 } from '#universal/onboarding-agent-ecosystems.ts'
 import { buildAuthLink } from '#client/auth-links.ts'
 import {
@@ -49,11 +52,12 @@ import {
 	connectStatusContent,
 	connectStatusCss,
 } from './onboarding-wizard-chrome.tsx'
-import { colors, radius, typography } from '#universal/styles/tokens.ts'
 import {
-	getPillButtonCss,
-	primaryLinkCss,
-} from '#universal/styles/style-primitives.ts'
+	colors,
+	radius,
+	typography,
+	spacing,
+} from '#universal/styles/tokens.ts'
 
 type StepNavigationProps = {
 	activeStep: OnboardingWizardStepNumber
@@ -216,7 +220,7 @@ export function renderSecondAgentPanel(
 		entrance: RefCallback<HTMLElement>
 		loggedIn: boolean
 		hasSecondMcpClient: boolean
-		secondAgentGiftActive?: boolean
+		secondAgentGift?: Pick<SecondAgentStandardGiftState, 'active' | 'status'>
 		connectedAgents?: ReadonlyArray<OnboardingConnectedAgentListItem>
 		firstAgent: McpClientKind | null
 		selectedAgent: McpClientKind | null
@@ -234,6 +238,9 @@ export function renderSecondAgentPanel(
 	const selectedAgentLabel = selectedAgent ? props.selectedAgentLabel : null
 	const connectedAgents = props.connectedAgents ?? []
 	const greyed = onboardingSecondAgentGreyedPresentation(connectedAgents)
+	const sameEcosystemNote = props.hasSecondMcpClient
+		? null
+		: onboardingSameEcosystemNote(selectedAgent, connectedAgents)
 	const accessWinMade = onboardingAccessWinMadeLine({
 		memorySubject: props.accessWinMemorySubject,
 		packageName: props.persistedPackageName,
@@ -268,6 +275,11 @@ export function renderSecondAgentPanel(
 					{onboardingSecondAgentLede}
 				</p>
 			) : null}
+			{sameEcosystemNote ? (
+				<p css={panelLedeCss} data-testid="onboarding-same-ecosystem-note">
+					{sameEcosystemNote}
+				</p>
+			) : null}
 			{renderConnectAgentStatus({
 				loggedIn: props.loggedIn,
 				hasMcpClient: props.hasSecondMcpClient,
@@ -278,7 +290,7 @@ export function renderSecondAgentPanel(
 				search: props.search,
 				loginHref: onboardingSecondAgentHref(selectedAgent, props.search ?? ''),
 				connectedLabel: onboardingSecondAgentConnectedStatusLabel(
-					props.secondAgentGiftActive === true,
+					props.secondAgentGift,
 				),
 			})}
 			{renderConnectedAgentsLine(
@@ -301,7 +313,7 @@ export function renderSecondAgentPanel(
 				<div data-testid="onboarding-portability-proof" css={promptBlockCss}>
 					<p css={proofLedeCss}>
 						After it connects, paste this in the new agent. It looks up the
-						portability guide and reuses what you already made — one short proof
+						portability guide and reuses what you already made: one short proof
 						that Kody travels.
 					</p>
 					<CopyCard
@@ -314,9 +326,9 @@ export function renderSecondAgentPanel(
 						data-testid="onboarding-portability-guide-pointer"
 					>
 						Depth lives in the{' '}
-						<SiteLink href={portabilityGuideHref} css={guideLinkCss}>
+						<TextLink href={portabilityGuideHref} css={guideLinkCss}>
 							portability guide
-						</SiteLink>
+						</TextLink>
 						. The prompt tells your agent to retrieve it.
 					</p>
 				</div>
@@ -376,14 +388,14 @@ function renderAgentPanelHead(props: {
 				>
 					<div css={changeSelectionSlotCss}>
 						{props.selectedAgent ? (
-							<SiteLink
+							<TextLink
 								href={props.changeHref}
 								data-testid="onboarding-agent-change"
 								resetScroll={false}
 								css={changeSelectionCss}
 							>
 								Change selection
-							</SiteLink>
+							</TextLink>
 						) : null}
 					</div>
 				</div>
@@ -560,28 +572,29 @@ function renderConnectAgentStatus(props: {
 			props.loginHref ??
 			onboardingAgentHref(props.selectedAgent, props.search ?? '')
 		return (
-			<SiteLink
+			<Button
 				href={buildAuthLink(routes.login.href(), resumeHref)}
 				data-testid="onboarding-agent-login"
+				variant="primary"
 				css={agentLoginCss}
 			>
 				{props.selectedAgentLabel
 					? `Log in to connect ${props.selectedAgentLabel}`
 					: 'Log in to connect'}
-			</SiteLink>
+			</Button>
 		)
 	}
 	return null
 }
 
 const wizardPanelCss: CSSObject = {
-	marginTop: '1rem',
+	marginTop: spacing.md,
 	backgroundColor: colors.surface,
 	border: `1.5px solid ${colors.border}`,
 	borderRadius: radius.card,
-	padding: 'clamp(1.4rem, 3.5vw, 2.2rem)',
+	padding: `clamp(${spacing.lg}, 3.5vw, ${spacing.xl})`,
 	display: 'grid',
-	gap: '1.15rem',
+	gap: spacing.md,
 	minWidth: 0,
 	'& > *': { minWidth: 0 },
 }
@@ -590,7 +603,7 @@ const panelHeadCss: CSSObject = {
 	display: 'flex',
 	justifyContent: 'space-between',
 	alignItems: 'center',
-	gap: '1rem',
+	gap: spacing.md,
 	overflow: 'visible',
 	'@media (max-width: 720px)': {
 		flexDirection: 'column-reverse' as const,
@@ -599,7 +612,7 @@ const panelHeadCss: CSSObject = {
 }
 
 const panelKickerCss: CSSObject = {
-	margin: '0 0 0.35rem',
+	margin: `0 0 ${spacing.xs}`,
 	font: `700 0.78rem/1 ${typography.fontFamilyDisplay}`,
 	textTransform: 'uppercase' as const,
 	letterSpacing: '0.09em',
@@ -609,7 +622,7 @@ const panelKickerCss: CSSObject = {
 const panelTitleRowCss: CSSObject = {
 	display: 'flex',
 	alignItems: 'center',
-	gap: '0.65rem',
+	gap: spacing.sm,
 	flexWrap: 'wrap' as const,
 }
 
@@ -625,7 +638,7 @@ const agentSelectionMetaCss: CSSObject = {
 	display: 'grid',
 	justifyItems: 'start',
 	width: 'fit-content',
-	marginTop: '0.35rem',
+	marginTop: spacing.xs,
 	minHeight: '1.25rem',
 }
 
@@ -636,13 +649,11 @@ const changeSelectionSlotCss: CSSObject = {
 }
 
 const changeSelectionCss: CSSObject = {
-	...primaryLinkCss,
 	display: 'inline-block',
 	fontSize: typography.fontSize.sm,
 }
 
 const agentLoginCss: CSSObject = {
-	...getPillButtonCss({ size: 'sm' }),
 	width: 'fit-content',
 }
 
@@ -651,10 +662,10 @@ const panelArtCss: CSSObject = {
 	width: 'clamp(90px, 11vw, 130px)',
 	height: 'auto',
 	rotate: 'var(--tilt, 0deg)',
-	margin: '-0.4rem 0 -1.4rem',
+	margin: `calc(-1 * ${spacing.sm}) 0 calc(-1 * ${spacing.lg})`,
 	'@media (max-width: 720px)': {
 		width: 'min(34%, 130px)',
-		margin: '-0.4rem 0 0',
+		margin: `calc(-1 * ${spacing.sm}) 0 0`,
 		alignSelf: 'flex-end',
 	},
 }
@@ -678,7 +689,7 @@ const accessWinMadeCss: CSSObject = {
 	margin: 0,
 	width: 'fit-content',
 	maxWidth: '100%',
-	padding: '0.22rem 0.7rem',
+	padding: `${spacing.xs} ${spacing.sm}`,
 	borderRadius: radius.full,
 	border: `1px solid ${colors.border}`,
 	backgroundColor: colors.primarySoft,
@@ -695,7 +706,6 @@ const guidePointerCss: CSSObject = {
 }
 
 const guideLinkCss: CSSObject = {
-	...primaryLinkCss,
 	fontWeight: 600,
 }
 
@@ -707,7 +717,7 @@ const proofLedeCss: CSSObject = {
 
 const promptBlockCss: CSSObject = {
 	display: 'grid',
-	gap: '0.75rem',
+	gap: spacing.md,
 	width: '100%',
 	maxWidth: '68ch',
 	justifyItems: 'stretch',

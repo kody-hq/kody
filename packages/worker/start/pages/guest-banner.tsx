@@ -1,8 +1,7 @@
 /** @jsxImportSource @emotion/react */
-import { useEffect, useState } from 'react'
-import { SiteLink } from '../components/site-link.tsx'
-import { getPillButtonCss } from '#universal/styles/style-primitives.ts'
-import { colors } from '#universal/styles/tokens.ts'
+import { Button } from '../components/button.tsx'
+import { useNow } from '../lib/use-now.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 import { noticeCardCss } from './account-management-components.tsx'
 
 export type GuestBannerInfo = {
@@ -33,15 +32,6 @@ export function formatGuestDate(iso: string) {
 	}).format(new Date(iso))
 }
 
-function useNow(intervalMs = 30_000) {
-	const [now, setNow] = useState(() => Date.now())
-	useEffect(() => {
-		const id = setInterval(() => setNow(Date.now()), intervalMs)
-		return () => clearInterval(id)
-	}, [intervalMs])
-	return now
-}
-
 function claimPath(claimUrl: string) {
 	try {
 		return new URL(claimUrl).pathname
@@ -53,7 +43,7 @@ function claimPath(claimUrl: string) {
 /** Countdown and Claim button shown across the dashboard for guests. */
 export function GuestBanner(props: { guest: GuestBannerInfo }) {
 	const { guest } = props
-	const now = useNow()
+	const now = useNow(30_000)
 	const active =
 		guest.phase === 'active' && Date.parse(guest.fullAccessUntil) > now
 	const title = active
@@ -71,9 +61,9 @@ export function GuestBanner(props: { guest: GuestBannerInfo }) {
 				display: 'flex',
 				alignItems: 'center',
 				flexWrap: 'wrap',
-				gap: '0.9rem 1.2rem',
-				padding: '0.9rem 1.2rem',
-				marginBottom: '1.25rem',
+				gap: `${spacing.md} ${spacing.md}`,
+				padding: `${spacing.md} ${spacing.md}`,
+				marginBottom: spacing.lg,
 				...(active ? null : { borderColor: colors.warning }),
 			}}
 		>
@@ -92,7 +82,7 @@ export function GuestBanner(props: { guest: GuestBannerInfo }) {
 				<p
 					suppressHydrationWarning
 					css={{
-						margin: '0.2rem 0 0',
+						margin: `${spacing.xs} 0 0`,
 						color: colors.textMuted,
 						fontSize: '0.9rem',
 						lineHeight: 1.5,
@@ -101,9 +91,9 @@ export function GuestBanner(props: { guest: GuestBannerInfo }) {
 					{body}
 				</p>
 			</div>
-			<SiteLink href={claimPath(guest.claimUrl)} css={getPillButtonCss()}>
+			<Button href={claimPath(guest.claimUrl)} variant="primary" size="lg">
 				Claim account
-			</SiteLink>
+			</Button>
 		</section>
 	)
 }

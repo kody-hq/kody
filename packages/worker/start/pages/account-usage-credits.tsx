@@ -1,4 +1,6 @@
 /** @jsxImportSource @emotion/react */
+import { TextLink } from '../components/text-link.tsx'
+import { Button } from '../components/button.tsx'
 import { createUiFeedback, type UiFeedback } from '#client/ui-feedback.ts'
 import {
 	startCreditTopUp,
@@ -12,14 +14,10 @@ import {
 import { creditSettingsMutationOptions } from '../credit-settings-mutation.ts'
 import { useSubmitterScope } from '../use-submitter-scope.ts'
 import { useState, type FormEvent } from 'react'
-import { SiteLink } from '../components/site-link.tsx'
 import { formatTimestampDate } from '../components/local-timestamp.tsx'
+import { giftTrialCheckoutCopy } from './gift-trial-checkout-copy.tsx'
 import {
 	accountActionsCss,
-	accountFieldCss,
-	accountFieldLabelCss,
-	accountFieldNoteCss,
-	accountInputCss,
 	AccountManagementMessage,
 	AccountManagementPanel,
 } from './account-management-components.tsx'
@@ -47,15 +45,18 @@ import { buyCreditsUnavailableGuidance } from '#universal/usage-presentation.ts'
 import type {
 	AccountUsageCredits,
 	AccountUsageCreditsWallet,
+	GiftTrialCheckout,
 } from '#universal/loader-data.ts'
 import { orgCreditsPath } from '#universal/org-pages.ts'
 import { colors, mq, spacing, typography } from '#universal/styles/tokens.ts'
 import {
 	descriptionCss,
-	getGhostButtonCss,
-	getPillButtonCss,
-	primaryLinkCss,
+	fieldCss,
+	fieldLabelCss,
+	fieldDescriptionCss,
 } from '#universal/styles/style-primitives.ts'
+import { Input } from '../components/input.tsx'
+import { Checkbox, Radio } from '../components/choice-controls.tsx'
 
 /** Anchor for `/account/usage#credits` (`accountCreditsPath`). */
 const creditsSectionId = 'credits'
@@ -92,6 +93,9 @@ type AccountUsageCreditsSectionProps = {
 	credits: AccountUsageCredits
 	/** Organization this usage page is showing (checkout + top-up target). */
 	orgSlug: string
+	/** No Stripe subscription yet, so Switch to Pro takes a promo code. */
+	newSubscription?: boolean
+	giftTrialCheckout?: GiftTrialCheckout
 	/** Page-load outcome for credits (top-up added, top-up failed). */
 	notice?: string
 	error?: string
@@ -151,6 +155,10 @@ export function AccountUsageCreditsSection(
 	)
 	const saving = settingsMutation.isPending
 	const [switchPending, setSwitchPending] = useState(false)
+	const [switchInterval, setSwitchInterval] = useState<'month' | 'year'>(
+		'month',
+	)
+	const [switchPromoCode, setSwitchPromoCode] = useState('')
 
 	function applyCredits(credits: AccountUsageCredits) {
 		setAppliedCredits(credits)
@@ -232,7 +240,11 @@ export function AccountUsageCreditsSection(
 			return
 		}
 		const isCurrent = capture()
-		const result = await checkout({ orgSlug })
+		const result = await checkout({
+			orgSlug,
+			interval: switchInterval,
+			promoCode: props.newSubscription ? switchPromoCode : '',
+		})
 		if (!result) return
 		if (!isCurrent()) return
 		if (result.ok) {
@@ -261,16 +273,71 @@ export function AccountUsageCreditsSection(
 		) : null
 	}
 
+	function renderSwitchToProChoices() {
+		return (
+			<div css={{ display: 'grid', gap: spacing.sm }}>
+				<fieldset
+					css={{
+						border: 0,
+						margin: 0,
+						padding: 0,
+						display: 'flex',
+						flexWrap: 'wrap',
+						gap: spacing.md,
+					}}
+				>
+					<legend css={fieldLabelCss}>Billing</legend>
+					{(['month', 'year'] as const).map((interval) => (
+						<label
+							key={interval}
+							css={{ display: 'flex', gap: spacing.sm, alignItems: 'center' }}
+						>
+							<Radio
+								name="switch-to-pro-interval"
+								checked={switchInterval === interval}
+								disabled={switchPending}
+								onChange={() => setSwitchInterval(interval)}
+							/>
+							<span>{interval === 'year' ? 'Annual' : 'Monthly'}</span>
+						</label>
+					))}
+				</fieldset>
+				{props.newSubscription ? (
+					<div css={fieldCss}>
+						<label htmlFor="switch-to-pro-promo-code" css={fieldLabelCss}>
+							Promo code (optional)
+						</label>
+						<Input
+							id="switch-to-pro-promo-code"
+							type="text"
+							autoComplete="off"
+							spellCheck={false}
+							maxLength={64}
+							value={switchPromoCode}
+							disabled={switchPending}
+							onInput={(event) => {
+								setSwitchPromoCode(
+									(event.currentTarget as HTMLInputElement).value,
+								)
+							}}
+							css={{ maxWidth: '16rem' }}
+						/>
+					</div>
+				) : null}
+			</div>
+		)
+	}
+
 	function renderSwitchToProButton(label: string) {
 		return (
-			<button
+			<Button
 				type="button"
 				disabled={switchPending}
 				onClick={() => void switchToPro()}
-				css={primaryButtonCss}
+				variant="primary"
 			>
 				{switchPending ? 'Opening Stripe…' : label}
-			</button>
+			</Button>
 		)
 	}
 
@@ -281,22 +348,21 @@ export function AccountUsageCreditsSection(
 		onInput: (value: string) => void
 	}) {
 		return (
-			<div css={accountFieldCss}>
-				<label htmlFor={input.id} css={accountFieldLabelCss}>
+			<div css={fieldCss}>
+				<label htmlFor={input.id} css={fieldLabelCss}>
 					{input.label}
 				</label>
-				<input
+				<Input
 					id={input.id}
 					type="text"
 					inputMode="decimal"
 					autoComplete="off"
 					value={input.value}
 					disabled={saving}
-					data-field-ring
 					onInput={(event) => {
 						input.onInput((event.currentTarget as HTMLInputElement).value)
 					}}
-					css={{ ...accountInputCss, maxWidth: '10rem' }}
+					css={{ maxWidth: '10rem' }}
 				/>
 			</div>
 		)
@@ -316,8 +382,7 @@ export function AccountUsageCreditsSection(
 					color: colors.text,
 				}}
 			>
-				<input
-					type="checkbox"
+				<Checkbox
 					checked={input.checked}
 					disabled={saving}
 					onChange={(event) => {
@@ -337,13 +402,9 @@ export function AccountUsageCreditsSection(
 	function renderLedgerLink(label: string) {
 		return props.orgSlug ? (
 			<p css={descriptionCss}>
-				<SiteLink
-					href={orgCreditsPath(props.orgSlug)}
-					data-credits-ledger-link
-					css={primaryLinkCss}
-				>
+				<TextLink href={orgCreditsPath(props.orgSlug)} data-credits-ledger-link>
 					{label}
-				</SiteLink>
+				</TextLink>
 			</p>
 		) : null
 	}
@@ -357,16 +418,23 @@ export function AccountUsageCreditsSection(
 				title="Credits"
 				description="Credits are available on Pro. Pro usage past its monthly include runs on prepaid credits and stops when they run out."
 			>
-				{renderMessage()}
+				{credits.canSwitchToPro ? renderSwitchToProChoices() : null}
+				{credits.canSwitchToPro && props.giftTrialCheckout ? (
+					<p css={descriptionCss}>
+						{giftTrialCheckoutCopy(
+							props.giftTrialCheckout,
+							switchInterval === 'year' || Boolean(switchPromoCode.trim()),
+						)}
+					</p>
+				) : null}
 				<div css={accountActionsCss}>
 					{credits.canSwitchToPro ? (
 						renderSwitchToProButton('Switch to Pro')
 					) : (
-						<SiteLink href={credits.billingHref} css={primaryLinkCss}>
-							Go to billing
-						</SiteLink>
+						<TextLink href={credits.billingHref}>Go to billing</TextLink>
 					)}
 				</div>
+				{renderMessage()}
 				{renderLedgerLink('See your balance and credit history')}
 			</AccountManagementPanel>
 		)
@@ -388,17 +456,17 @@ export function AccountUsageCreditsSection(
 					) : null}
 					<div css={accountActionsCss}>
 						{credits.packsCents.map((cents) => (
-							<button
+							<Button
 								key={cents}
 								type="button"
 								disabled={topUpDisabled}
 								onClick={() => void startTopUp(cents)}
-								css={secondaryButtonCss}
+								variant="secondary"
 							>
 								{topUpPendingCents === cents
 									? 'Opening Stripe…'
 									: formatWholeDollars(cents)}
-							</button>
+							</Button>
 						))}
 					</div>
 					<form
@@ -415,11 +483,11 @@ export function AccountUsageCreditsSection(
 							alignItems: 'end',
 						}}
 					>
-						<div css={accountFieldCss}>
-							<label htmlFor="credits-custom-amount" css={accountFieldLabelCss}>
+						<div css={fieldCss}>
+							<label htmlFor="credits-custom-amount" css={fieldLabelCss}>
 								Custom amount ($)
 							</label>
-							<input
+							<Input
 								id="credits-custom-amount"
 								type="text"
 								inputMode="decimal"
@@ -427,25 +495,24 @@ export function AccountUsageCreditsSection(
 								placeholder={`${formatWholeDollars(credits.customMinCents)}–${formatWholeDollars(credits.customMaxCents)}`}
 								value={customAmountText}
 								disabled={topUpDisabled}
-								data-field-ring
 								onInput={(event) => {
 									setCustomAmountText(
 										(event.currentTarget as HTMLInputElement).value,
 									)
 								}}
-								css={{ ...accountInputCss, maxWidth: '10rem' }}
+								css={{ maxWidth: '10rem' }}
 							/>
 						</div>
-						<button
+						<Button
 							type="submit"
 							disabled={topUpDisabled || customCents === null}
-							css={primaryButtonCss}
+							variant="primary"
 						>
 							{topUpPendingCents !== null &&
 							!credits.packsCents.includes(topUpPendingCents)
 								? 'Opening Stripe…'
 								: 'Add'}
-						</button>
+						</Button>
 					</form>
 				</AccountManagementPanel>
 
@@ -491,14 +558,14 @@ export function AccountUsageCreditsSection(
 									onInput: (value) => updateDraft({ monthlyCapText: value }),
 								})}
 							</div>
-							<p css={accountFieldNoteCss}>
+							<p css={fieldDescriptionCss}>
 								Threshold at least{' '}
 								{formatWholeDollars(credits.autoRefill.minThresholdCents)}.
 								Refilled this month:{' '}
 								{formatCents(credits.autoRefill.refilledThisMonthCents)}.
 							</p>
 							{!credits.autoRefill.hasPaymentMethod ? (
-								<p css={accountFieldNoteCss}>
+								<p css={fieldDescriptionCss}>
 									Auto-refill starts after your first top-up saves a card.
 								</p>
 							) : null}
@@ -513,7 +580,7 @@ export function AccountUsageCreditsSection(
 							gap: spacing.xs,
 						}}
 					>
-						<legend css={{ ...accountFieldLabelCss, marginBottom: spacing.xs }}>
+						<legend css={{ ...fieldLabelCss, marginBottom: spacing.xs }}>
 							Email me when
 						</legend>
 						{settings.autoRefillEnabled ? (
@@ -538,9 +605,9 @@ export function AccountUsageCreditsSection(
 						)}
 					</fieldset>
 					<div>
-						<button type="submit" disabled={saving} css={primaryButtonCss}>
+						<Button type="submit" disabled={saving} variant="primary">
 							{saving ? 'Saving…' : 'Save'}
-						</button>
+						</Button>
 					</div>
 				</AccountManagementPanel>
 			</>
@@ -568,6 +635,14 @@ export function AccountUsageCreditsSection(
 						<p css={descriptionCss}>
 							Start a Pro subscription if you want to buy credits yourself.
 						</p>
+						{props.giftTrialCheckout ? (
+							<p css={descriptionCss}>
+								{giftTrialCheckoutCopy(
+									props.giftTrialCheckout,
+									switchInterval === 'year' || Boolean(switchPromoCode.trim()),
+								)}
+							</p>
+						) : null}
 						<div css={accountActionsCss}>
 							{renderSwitchToProButton('Start a Pro subscription')}
 						</div>
@@ -731,6 +806,3 @@ export function AccountUsageCreditsSection(
 	if (!credits.eligible) return renderIneligible(credits)
 	return draft ? renderWallet(credits, draft) : null
 }
-
-const primaryButtonCss = getPillButtonCss({ size: 'sm' })
-const secondaryButtonCss = getGhostButtonCss({ size: 'sm' })

@@ -17,11 +17,19 @@ export const entitySourceRowSchema = z.object({
 	entity_id: z.string(),
 	repo_id: z.string(),
 	published_commit: z.string().nullable(),
+	publish_attempt_seq: z.number().default(0),
+	published_attempt: z.number().default(0),
 	/**
 	 * Last published commit whose every bundle artifact target is saved.
 	 * Runtime readers serve this commit; see `toServingSourceView`.
 	 */
 	serving_commit: z.string().nullable().optional(),
+	/**
+	 * A published commit whose build is complete but that waits for its
+	 * internet-visible app's owner to approve wider capabilities. Everyone
+	 * keeps `serving_commit` until then; see `advanceServingCommit`.
+	 */
+	held_commit: z.string().nullable().optional(),
 	indexed_commit: z.string().nullable(),
 	manifest_path: z.string(),
 	source_root: z.string(),
@@ -33,15 +41,15 @@ export const entitySourceRowSchema = z.object({
 
 export type EntitySourceRow = Omit<
 	z.infer<typeof entitySourceRowSchema>,
-	'user_id'
+	'user_id' | 'publish_attempt_seq' | 'published_attempt'
 > & {
 	/** Owner id bytes as stored. Storage keys use this value untrimmed. */
 	user_id: OwnerId
+	publish_attempt_seq?: number
+	published_attempt?: number
 }
 
 export const repoSessionStatusValues = repoSessionState.values
-
-export type { RepoSessionStatus } from './repo-session-state.ts'
 
 export const repoSessionRowSchema = z.object({
 	id: z.string(),
@@ -71,27 +79,6 @@ export type RepoSessionRow = Omit<
 	user_id: OwnerId
 }
 
-export const repoContextSchema = z.object({
-	sourceId: z.string().nullable().optional(),
-	repoId: z.string().nullable().optional(),
-	sessionId: z.string().nullable().optional(),
-	baseCommit: z.string().nullable().optional(),
-	manifestPath: z.string().nullable().optional(),
-	sourceRoot: z.string().nullable().optional(),
-	publishedCommit: z.string().nullable().optional(),
-	entityKind: z.enum(entityKindValues).nullable().optional(),
-	entityId: z.string().nullable().optional(),
-})
-
-export type RepoContext = z.infer<typeof repoContextSchema>
-
-export type SearchProjection = {
-	title: string
-	description: string
-	keywords: Array<string>
-	searchText: string | null
-}
-
 export type RepoSearchMode = 'literal' | 'regex'
 export type RepoSearchOutputMode = 'content' | 'files'
 
@@ -115,25 +102,6 @@ export type RepoSessionSearchResult = {
 	totalMatches: number
 	outputMode: RepoSearchOutputMode
 	truncated: boolean
-}
-
-export type RepoSessionInfo = {
-	id: string
-	sourceId: string
-	sourceRoot: string
-	baseCommit: string
-	sessionBranch: string
-	sourceBranch: string
-	conversationId: string | null
-	lastCheckpointCommit: string | null
-	lastCheckRunId: string | null
-	lastCheckTreeHash: string | null
-	expiresAt: string | null
-	createdAt: string
-	updatedAt: string
-	publishedCommit: string | null
-	manifestPath: string
-	entityType: EntityKind
 }
 
 export type RepoSessionDiscardResult = {
@@ -169,11 +137,15 @@ export type RepoSessionInfoResult = {
  * `published_commit` on the session says otherwise. `not_published`: returned
  * a non-ok status (`result_status`) such as `base_moved`. `pushed`: pushed
  * without promotion; the live `published_commit` did not change.
+ * `finalizing`: the source commit was recorded and artifact finalization
+ * is in progress. `finalization_failed`: it stopped with `error_message`.
  */
 export type RepoSessionLastPublish = {
 	state:
 		| 'running'
 		| 'interrupted'
+		| 'finalizing'
+		| 'finalization_failed'
 		| 'published'
 		| 'pushed'
 		| 'not_published'
@@ -194,7 +166,7 @@ export type RepoSessionTreeResult = {
 	children?: Array<RepoSessionTreeResult>
 }
 
-export type RepoSessionReplaceOptions = {
+type RepoSessionReplaceOptions = {
 	caseSensitive?: boolean
 	regex?: boolean
 	wholeWord?: boolean
@@ -203,17 +175,17 @@ export type RepoSessionReplaceOptions = {
 	maxMatches?: number
 }
 
-export type RepoSessionWriteJsonOptions = {
+type RepoSessionWriteJsonOptions = {
 	spaces?: number
 }
 
-export type RepoSessionWriteEdit = {
+type RepoSessionWriteEdit = {
 	kind: 'write'
 	path: string
 	content: string
 }
 
-export type RepoSessionReplaceEdit = {
+type RepoSessionReplaceEdit = {
 	kind: 'replace'
 	path: string
 	search: string
@@ -221,19 +193,19 @@ export type RepoSessionReplaceEdit = {
 	options?: RepoSessionReplaceOptions
 }
 
-export type RepoSessionWriteJsonEdit = {
+type RepoSessionWriteJsonEdit = {
 	kind: 'writeJson'
 	path: string
 	value: unknown
 	options?: RepoSessionWriteJsonOptions
 }
 
-export type RepoSessionDeleteEdit = {
+type RepoSessionDeleteEdit = {
 	kind: 'delete'
 	path: string
 }
 
-export type RepoSessionMoveEdit = {
+type RepoSessionMoveEdit = {
 	kind: 'move'
 	path: string
 	to: string
@@ -306,14 +278,15 @@ export type RepoSessionPublishResult =
 			repairHint: 'repoRebaseSession'
 	  }
 	| {
-			status: 'locked'
+			status: 'merge_request_ready'
 			sessionId: string
-			message: string
 			publishedCommit: null
 			pendingCommit: string
 			currentPublishedCommit: string | null
 			packageId: string
 			packageName: string
+			branch: string
+			title: string
 			credentialNotice: string | null
 	  }
 	| {
@@ -350,6 +323,7 @@ export type RepoExternalPublishResult =
 			/** Names stale static dependents still reading kept or removed mounts. */
 			secret_mount_compat?: string | null
 			allowed_packages_publish_notice?: string | null
+			oidc_webhook_publish_notice?: string
 	  }
 	| {
 			status: 'not_fast_forward'
@@ -378,9 +352,10 @@ export type RepoExternalPublishResult =
 			 * allowed-packages list excludes it.
 			 */
 			allowed_packages_publish_notice?: string | null
+			oidc_webhook_publish_notice?: string
 	  }
 	| {
-			status: 'locked'
+			status: 'protected'
 			previous_commit: string | null
 			pending_commit: string
 			message: string
@@ -389,6 +364,7 @@ export type RepoExternalPublishResult =
 			/** Names stale static dependents still reading kept or removed mounts. */
 			secret_mount_compat?: string | null
 			allowed_packages_publish_notice?: string | null
+			oidc_webhook_publish_notice?: string
 	  }
 	| {
 			status: 'approval_required'
@@ -398,6 +374,7 @@ export type RepoExternalPublishResult =
 			approval: CredentialNeedsApprovalRequired
 			secret_mount_compat?: string | null
 			allowed_packages_publish_notice?: string | null
+			oidc_webhook_publish_notice?: string
 	  }
 
 export type RepoSourceBootstrapResult = {

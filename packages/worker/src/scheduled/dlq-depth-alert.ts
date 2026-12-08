@@ -2,7 +2,10 @@ import * as Sentry from '@sentry/cloudflare'
 import { isNonProductionRuntime } from '#app/deployment-env.ts'
 import {
 	CloudflareApiError,
+	CloudflareApiUnreachableError,
 	createCloudflareRestClient,
+	isCloudflareApiUnavailableError,
+	isCloudflareApiUnavailableStatus,
 } from '#mcp/cloudflare/cloudflare-rest-client.ts'
 import { deadLetterQueueNames } from '#worker/dead-letter/queues.ts'
 import {
@@ -30,12 +33,16 @@ import {
  * Sentry alert destination, the same path as the webhook auth regression alert.
  */
 export const dlqDepthSustainedMs = 15 * 60 * 1000
-export const dlqDepthAlertCooldownMinutes = 6 * 60
+const dlqDepthAlertCooldownMinutes = 6 * 60
 export const dlqDepthAlertKvKeyPrefix = 'ops-alert:dlq-depth:v1:'
 const dlqDepthStateTtlSeconds = 7 * 24 * 60 * 60
 const queueListPageLimit = 20
-/** Waits before each retry of a Cloudflare 429/5xx (KODY-CX/D1/D2). */
-export const dlqDepthUpstreamRetryDelaysMs: ReadonlyArray<number> = [500, 2_000]
+/**
+ * Waits before each retry of a Cloudflare 429/5xx or transport failure
+ * (KODY-CX/D1/D2). An expired request deadline is not retried: one slow read
+ * already spent 30s, and retrying it could hold the tick for minutes.
+ */
+const dlqDepthUpstreamRetryDelaysMs: ReadonlyArray<number> = [500, 2_000]
 
 export const productionDeadLetterQueueNames = deadLetterQueueNames
 
@@ -160,7 +167,7 @@ export async function checkDlqDepthAndAlert(input: {
 	try {
 		queueIds = await listQueueIds(client, accountId)
 	} catch (error) {
-		if (!isUpstreamUnavailableError(error)) throw error
+		if (!isCloudflareApiUnavailableError(error)) throw error
 		reportUpstreamUnavailable([`queue list (${readFailureDetail(error)})`])
 		return { status: 'upstream_unavailable', reason: 'queue_list' }
 	}
@@ -214,7 +221,8 @@ export async function checkDlqDepthAndAlert(input: {
 				)
 			} catch (error) {
 				const detail = `${queueName} (${readFailureDetail(error)})`
-				if (isUpstreamUnavailableError(error)) upstreamFailures.push(detail)
+				if (isCloudflareApiUnavailableError(error))
+					upstreamFailures.push(detail)
 				else failures.push(detail)
 				return
 			}
@@ -286,37 +294,38 @@ export async function checkDlqDepthAndAlert(input: {
 	}
 }
 
-function isUpstreamUnavailableStatus(status: number) {
-	return status === 429 || status >= 500
-}
-
-function isUpstreamUnavailableError(error: unknown) {
-	return (
-		error instanceof CloudflareApiError &&
-		isUpstreamUnavailableStatus(error.status)
-	)
-}
-
 function withUpstreamRetry(
 	client: CloudflareQueueClient,
 	delaysMs: ReadonlyArray<number>,
 ): CloudflareQueueClient {
 	return {
 		async rawRequest(request) {
-			let response = await client.rawRequest(request)
 			for (const delayMs of delaysMs) {
-				if (!isUpstreamUnavailableStatus(response.status)) return response
+				try {
+					const response = await client.rawRequest(request)
+					if (!isCloudflareApiUnavailableStatus(response.status)) {
+						return response
+					}
+				} catch (error) {
+					if (!isRetryableTransportError(error)) throw error
+				}
 				await new Promise((resolve) => setTimeout(resolve, delayMs))
-				response = await client.rawRequest(request)
 			}
-			return response
+			return await client.rawRequest(request)
 		},
 	}
 }
 
+function isRetryableTransportError(error: unknown) {
+	return (
+		error instanceof CloudflareApiUnreachableError &&
+		error.reason === 'transport'
+	)
+}
+
 /**
- * Cloudflare API 429/5xx that outlasted the retries: a warning on one stable
- * issue, not a lane failure. The next 5 minute tick reads the queues again.
+ * Cloudflare API 429/5xx, transport failure, or expired deadline that
+ * outlasted the retries: a warning on one stable issue, not a lane failure. The next 5 minute tick reads the queues again.
  */
 function reportUpstreamUnavailable(details: Array<string>) {
 	const sorted = [...details].sort()
@@ -470,9 +479,6 @@ export async function readQueueMetrics(
 }
 
 function readFailureDetail(error: unknown) {
-	if (error instanceof CloudflareApiError) {
-		return error.message
-	}
 	if (error instanceof Error) return error.message
 	return 'unknown error'
 }
@@ -488,7 +494,7 @@ async function readState(
 	try {
 		return { state: parseState(await kv.get(kvKey(queueName))), failed: false }
 	} catch (error) {
-		console.debug('dlq-depth-alert-state-read-failed', { queueName, error })
+		console.info('dlq-depth-alert-state-read-failed', { queueName, error })
 		return { state: {}, failed: true }
 	}
 }

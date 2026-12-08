@@ -21,7 +21,7 @@ import { CredentialNeedUndeclaredError } from './credential-need-enforcement.ts'
 import type { PackageStamp } from './package-stamp.ts'
 import { reportOrgAuditWriteFailure } from './report-org-audit-write-failure.ts'
 
-export const credentialResolveAuditAction = 'credential.resolve'
+const credentialResolveAuditAction = 'credential.resolve'
 
 /**
  * Which credential a resolution is for. The row's resource id is the stable
@@ -39,6 +39,7 @@ export type CredentialAuditSubject = {
 	name: string
 	credentialId: string | null
 	details?: Record<string, string | null>
+	companions?: Array<CredentialAuditSubject>
 }
 
 export type CredentialResolutionOutcome =

@@ -24,7 +24,7 @@ import {
 	type EmailMessageView,
 } from '#worker/email/types.ts'
 
-export const adminSystemEmailListItemFieldNames = [
+const adminSystemEmailListItemFieldNames = [
 	'id',
 	'inbox_local_part',
 	'from_address',
@@ -43,7 +43,7 @@ export const adminSystemEmailListItemFieldNames = [
 type AdminSystemEmailListItemFieldName =
 	(typeof adminSystemEmailListItemFieldNames)[number]
 
-export type AdminSystemEmailListItem = Record<
+type AdminSystemEmailListItem = Record<
 	AdminSystemEmailListItemFieldName,
 	unknown
 > & {
@@ -134,7 +134,7 @@ function toListItem(row: Record<string, unknown>): AdminSystemEmailListItem {
 	}
 }
 
-export function readAdminSystemEmailView(
+function readAdminSystemEmailView(
 	value: string | null | undefined,
 ): EmailMessageView {
 	return isEmailMessageView(value) ? value : defaultEmailMessageView
@@ -154,13 +154,7 @@ async function listAttachments(db: D1Database, messageId: string) {
 	}))
 }
 
-export async function loadAdminSystemEmailMessageById(
-	db: D1Database,
-	messageId: string,
-	blobs: R2Bucket,
-): Promise<AdminSystemEmailDetail | null> {
-	const row = await getSystemEmailAdminMessageRow({ db, messageId })
-	if (!row) return null
+function toAdminSystemEmailPreview(row: Record<string, unknown>) {
 	return {
 		...toListItem(row),
 		to_addresses: parseJsonStringArray(
@@ -168,29 +162,62 @@ export async function loadAdminSystemEmailMessageById(
 				? null
 				: String(row['to_addresses_json']),
 		),
-		cc_addresses: parseJsonStringArray(
-			row['cc_addresses_json'] == null
-				? null
-				: String(row['cc_addresses_json']),
-		),
 		reply_to_addresses: parseJsonStringArray(
 			row['reply_to_addresses_json'] == null
 				? null
 				: String(row['reply_to_addresses_json']),
 		),
-		headers: parseHeaders(
-			row['headers_json'] == null ? null : String(row['headers_json']),
-		),
-		text_body: row['text_body'] == null ? null : String(row['text_body']),
 		html_body: row['html_body'] == null ? null : String(row['html_body']),
-		raw_mime: await loadRawMime({
+	}
+}
+
+async function loadAdminSystemEmailMessagePreview(
+	db: D1Database,
+	messageId: string,
+) {
+	const row = await getSystemEmailAdminMessageRow({
+		db,
+		messageId,
+		preview: true,
+	})
+	return row
+		? {
+				...toAdminSystemEmailPreview(row),
+				attachment_count: Number(row['attachment_count'] ?? 0),
+			}
+		: null
+}
+
+export async function loadAdminSystemEmailMessageById(
+	db: D1Database,
+	messageId: string,
+	blobs: R2Bucket,
+): Promise<AdminSystemEmailDetail | null> {
+	const row = await getSystemEmailAdminMessageRow({ db, messageId })
+	if (!row) return null
+	const [attachments, rawMime] = await Promise.all([
+		listAttachments(db, messageId),
+		loadRawMime({
 			blobs,
 			message: {
 				rawMimeKey:
 					row['raw_mime_key'] == null ? null : String(row['raw_mime_key']),
 			},
 		}),
-		attachments: await listAttachments(db, messageId),
+	])
+	return {
+		...toAdminSystemEmailPreview(row),
+		cc_addresses: parseJsonStringArray(
+			row['cc_addresses_json'] == null
+				? null
+				: String(row['cc_addresses_json']),
+		),
+		headers: parseHeaders(
+			row['headers_json'] == null ? null : String(row['headers_json']),
+		),
+		attachments,
+		text_body: row['text_body'] == null ? null : String(row['text_body']),
+		raw_mime: rawMime,
 	}
 }
 
@@ -236,11 +263,7 @@ export async function readAdminSystemEmailData(
 			view,
 		}),
 		selectedMessageId
-			? loadAdminSystemEmailMessageById(
-					env.APP_DB,
-					selectedMessageId,
-					env.EMAIL_BLOBS,
-				)
+			? loadAdminSystemEmailMessagePreview(env.APP_DB, selectedMessageId)
 			: Promise.resolve(null),
 	])
 	return {

@@ -28,6 +28,8 @@ async function ensureSchema(db: D1Database) {
 				is_private INTEGER NOT NULL DEFAULT 1 CHECK (is_private IN (0, 1)),
 				is_internet_visible INTEGER NOT NULL DEFAULT 0,
 				locked_at TEXT,
+				codemods_opted_out_at TEXT,
+				redirect_page_to_app INTEGER NOT NULL DEFAULT 0,
 				created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP),
 				updated_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP)
 			)`,
@@ -37,6 +39,8 @@ async function ensureSchema(db: D1Database) {
 		'is_private INTEGER NOT NULL DEFAULT 1',
 		'is_internet_visible INTEGER NOT NULL DEFAULT 0',
 		'locked_at TEXT',
+		'codemods_opted_out_at TEXT',
+		'redirect_page_to_app INTEGER NOT NULL DEFAULT 0',
 	]) {
 		try {
 			await db.prepare(`ALTER TABLE saved_packages ADD COLUMN ${column}`).run()
@@ -44,6 +48,18 @@ async function ensureSchema(db: D1Database) {
 			// Column already present on newer schemas.
 		}
 	}
+	await db
+		.prepare(
+			`CREATE TABLE IF NOT EXISTS package_owner_redirects (
+				old_owner_id TEXT NOT NULL,
+				old_slug TEXT NOT NULL,
+				package_id TEXT NOT NULL,
+				transfer_id TEXT NOT NULL,
+				created_at TEXT NOT NULL,
+				PRIMARY KEY (old_owner_id, old_slug)
+			)`,
+		)
+		.run()
 	await db
 		.prepare(`DELETE FROM saved_packages WHERE user_id IN (?, ?)`)
 		.bind(userId, otherUserId)

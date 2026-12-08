@@ -1,11 +1,13 @@
 /** @jsxImportSource @emotion/react */
+import { Checkbox } from '../components/choice-controls.tsx'
+import { Button } from '../components/button.tsx'
+import { Input } from '../components/input.tsx'
 import { useId, useState } from 'react'
 import {
-	getGhostButtonCss,
-	getPrimaryButtonCss,
-	inputCss,
+	getButtonCss,
+	getFieldControlCss,
 } from '#universal/styles/style-primitives.ts'
-import { colors } from '#universal/styles/tokens.ts'
+import { spacing, colors } from '#universal/styles/tokens.ts'
 import {
 	workbookConditionalKinds,
 	workbookDatePeriods,
@@ -70,17 +72,17 @@ export function WorkbookConditionalFormatDialog(props: {
 				width={420}
 			>
 				<form
-					css={{ display: 'grid', gap: 12 }}
+					css={{ display: 'grid', gap: `calc(${spacing.xs} * 12 / 4)` }}
 					onSubmit={(event) => {
 						event.preventDefault()
 						if (range) props.onSave({ ...rule, ...range.bounds }, 'current')
 					}}
 				>
 					<h2 css={{ margin: 0, fontSize: '1rem' }}>Alternating colors</h2>
-					<label css={{ display: 'grid', gap: 4 }}>
+					<label css={{ display: 'grid', gap: spacing.xs }}>
 						Apply to range
-						<input
-							css={inputCss}
+						<Input
+							css={getFieldControlCss()}
 							value={address}
 							aria-invalid={Boolean(address && !range)}
 							onChange={(event) => setAddress(event.currentTarget.value)}
@@ -108,7 +110,7 @@ export function WorkbookConditionalFormatDialog(props: {
 							<WorkbookColorMenu
 								kind="fill"
 								value={bandColors[key]}
-								buttonCss={getGhostButtonCss({ size: 'sm' })}
+								buttonCss={getButtonCss({ variant: 'ghost', size: 'sm' })}
 								onChange={(color) =>
 									setRule({
 										...rule,
@@ -125,19 +127,26 @@ export function WorkbookConditionalFormatDialog(props: {
 							/>
 						</div>
 					))}
-					<div css={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+					<div
+						css={{
+							display: 'flex',
+							justifyContent: 'flex-end',
+							gap: spacing.sm,
+						}}
+					>
 						{props.editing && (
-							<button
+							<Button
 								type="button"
-								css={getGhostButtonCss({ size: 'sm' })}
+								variant="ghost"
+								size="sm"
 								onClick={props.onRemove}
 							>
 								Remove alternating colors
-							</button>
+							</Button>
 						)}
-						<button type="submit" css={getPrimaryButtonCss()} disabled={!range}>
+						<Button type="submit" variant="primary" size="sm" disabled={!range}>
 							Apply
-						</button>
+						</Button>
 					</div>
 				</form>
 			</ModalDialog>
@@ -207,7 +216,7 @@ export function WorkbookConditionalFormatDialog(props: {
 	return (
 		<ModalDialog label={title} onClose={props.onClose} width={440}>
 			<form
-				css={{ display: 'grid', gap: 12 }}
+				css={{ display: 'grid', gap: `calc(${spacing.xs} * 12 / 4)` }}
 				onSubmit={(event) => {
 					event.preventDefault()
 					if (valid && range)
@@ -233,10 +242,10 @@ export function WorkbookConditionalFormatDialog(props: {
 				}}
 			>
 				<h2 css={{ fontSize: '1rem', margin: 0 }}>{title}</h2>
-				<label css={{ display: 'grid', gap: 4 }}>
+				<label css={{ display: 'grid', gap: spacing.xs }}>
 					Apply to range
-					<input
-						css={inputCss}
+					<Input
+						css={getFieldControlCss()}
 						value={address}
 						placeholder="A1:B10"
 						aria-invalid={Boolean(address && !range)}
@@ -322,7 +331,7 @@ export function WorkbookConditionalFormatDialog(props: {
 					/>
 				)}
 				{operand !== 'none' && operand !== 'datePeriod' && (
-					<input
+					<Input
 						aria-label={
 							operand === 'formula'
 								? 'Formula'
@@ -344,7 +353,7 @@ export function WorkbookConditionalFormatDialog(props: {
 											? 'Minimum'
 											: 'Number'
 						}
-						css={inputCss}
+						css={getFieldControlCss()}
 						value={rule.value}
 						maxLength={250}
 						onChange={(event) =>
@@ -353,9 +362,10 @@ export function WorkbookConditionalFormatDialog(props: {
 					/>
 				)}
 				{(rule.kind === 'contains' || rule.kind === 'notContains') && (
-					<label css={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-						<input
-							type="checkbox"
+					<label
+						css={{ display: 'flex', alignItems: 'center', gap: spacing.sm }}
+					>
+						<Checkbox
 							checked={Boolean(rule.wildcards)}
 							onChange={(event) =>
 								setRule({
@@ -370,7 +380,7 @@ export function WorkbookConditionalFormatDialog(props: {
 
 				{scale && scaleType('maximum', 'Maximum')}
 				{hasMaximum && (
-					<input
+					<Input
 						aria-label="Maximum value"
 						placeholder={
 							rule.scaleTypes?.maximum
@@ -379,7 +389,7 @@ export function WorkbookConditionalFormatDialog(props: {
 									? 'Automatic maximum'
 									: 'Maximum'
 						}
-						css={inputCss}
+						css={getFieldControlCss()}
 						value={rule.upper ?? ''}
 						maxLength={250}
 						onChange={(event) =>
@@ -388,9 +398,10 @@ export function WorkbookConditionalFormatDialog(props: {
 					/>
 				)}
 				{scale && (
-					<label css={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-						<input
-							type="checkbox"
+					<label
+						css={{ display: 'flex', alignItems: 'center', gap: spacing.sm }}
+					>
+						<Checkbox
 							css={{ accentColor: colors.primary }}
 							checked={Boolean(rule.midpointColor)}
 							onChange={(event) =>
@@ -410,12 +421,12 @@ export function WorkbookConditionalFormatDialog(props: {
 				)}
 				{scale && rule.midpointColor && scaleType('midpoint', 'Midpoint')}
 				{scale && rule.midpointColor && (
-					<input
+					<Input
 						aria-label="Midpoint value"
 						placeholder={
 							rule.scaleTypes?.midpoint ? '0 to 100' : 'Automatic midpoint'
 						}
-						css={inputCss}
+						css={getFieldControlCss()}
 						value={rule.midpoint ?? ''}
 						maxLength={250}
 						onChange={(event) =>
@@ -428,7 +439,7 @@ export function WorkbookConditionalFormatDialog(props: {
 						css={{
 							display: 'flex',
 							flexWrap: 'wrap',
-							gap: 12,
+							gap: `calc(${spacing.xs} * 12 / 4)`,
 							border: 0,
 							padding: 0,
 							margin: 0,
@@ -458,10 +469,9 @@ export function WorkbookConditionalFormatDialog(props: {
 						).map(({ field, label, checked }) => (
 							<label
 								key={field}
-								css={{ display: 'flex', alignItems: 'center', gap: 4 }}
+								css={{ display: 'flex', alignItems: 'center', gap: spacing.xs }}
 							>
-								<input
-									type="checkbox"
+								<Checkbox
 									css={{ accentColor: colors.primary }}
 									checked={checked}
 									onChange={(event) =>
@@ -483,7 +493,7 @@ export function WorkbookConditionalFormatDialog(props: {
 						<WorkbookColorMenu
 							kind="text"
 							value={rule.textColor}
-							buttonCss={getGhostButtonCss({ size: 'sm' })}
+							buttonCss={getButtonCss({ variant: 'ghost', size: 'sm' })}
 							onChange={(textColor) =>
 								setRule({ ...rule, textColor: textColor ?? undefined })
 							}
@@ -516,32 +526,35 @@ export function WorkbookConditionalFormatDialog(props: {
 						display: 'flex',
 						justifyContent: 'flex-end',
 						flexWrap: 'wrap',
-						gap: 4,
+						gap: spacing.xs,
 					}}
 				>
 					{props.editing && (
-						<button
+						<Button
 							type="button"
-							css={getGhostButtonCss({ size: 'sm' })}
+							variant="ghost"
+							size="sm"
 							onClick={props.onRemove}
 						>
 							Remove rule
-						</button>
+						</Button>
 					)}
-					<button
+					<Button
 						type="button"
-						css={getGhostButtonCss({ size: 'sm' })}
+						variant="ghost"
+						size="sm"
 						onClick={props.onClose}
 					>
 						Cancel
-					</button>
-					<button
+					</Button>
+					<Button
 						type="submit"
-						css={getPrimaryButtonCss()}
+						variant="primary"
+						size="sm"
 						disabled={!valid || !range}
 					>
 						Save rule
-					</button>
+					</Button>
 				</div>
 			</form>
 		</ModalDialog>
@@ -561,7 +574,7 @@ function RuleColor({
 		<div
 			role="group"
 			aria-label={label}
-			css={{ display: 'flex', alignItems: 'center', gap: 4 }}
+			css={{ display: 'flex', alignItems: 'center', gap: spacing.xs }}
 		>
 			{label !== 'Highlight color' && (
 				<span aria-hidden="true" css={{ minWidth: 104, fontSize: '0.8125rem' }}>
@@ -569,13 +582,14 @@ function RuleColor({
 				</span>
 			)}
 			{(['green', 'amber', 'red'] as const).map((color) => (
-				<button
+				<Button
+					variant="ghost"
 					key={color}
 					type="button"
 					aria-label={color}
 					aria-pressed={current === color}
 					css={{
-						...getGhostButtonCss({ size: 'sm' }),
+						...getButtonCss({ variant: 'ghost', size: 'sm' }),
 						background: current === color ? colors.primarySoftest : undefined,
 					}}
 					onClick={() => onChange(color)}
@@ -589,13 +603,13 @@ function RuleColor({
 							borderRadius: 4,
 						}}
 					/>
-				</button>
+				</Button>
 			))}
 			<WorkbookColorMenu
 				kind="fill"
 				label={label + ' palette'}
 				value={current.startsWith('#') ? current : undefined}
-				buttonCss={getGhostButtonCss({ size: 'sm' })}
+				buttonCss={getButtonCss({ variant: 'ghost', size: 'sm' })}
 				onChange={(value) => onChange(value ?? 'green')}
 			/>
 		</div>

@@ -1,5 +1,6 @@
 /** @jsxImportSource @emotion/react */
 import { WorkspaceUploads } from './workspace-uploads.tsx'
+import { Button } from './button.tsx'
 import { useWorkspaceRail } from './use-workspace-rail.ts'
 import { CommandTrigger } from '../commands/provider.tsx'
 import { Outlet, useMatches } from '@tanstack/react-router'
@@ -19,7 +20,7 @@ import { AccountMenu } from './org-switcher.tsx'
 import { SiteLink } from './site-link.tsx'
 import { renderIcon } from './icon.tsx'
 import { workspaceTextureCss } from '#universal/styles/style-primitives.ts'
-import { colors, typography } from '#universal/styles/tokens.ts'
+import { colors, typography, spacing } from '#universal/styles/tokens.ts'
 
 export function WorkspaceLayout() {
 	const rail = useWorkspaceRail()
@@ -35,15 +36,15 @@ export function WorkspaceLayout() {
 			aria-label="Resources"
 			css={{
 				display: 'grid',
-				gap: '0.25rem',
+				gap: spacing.xs,
 				borderTop: `1px solid ${colors.border}`,
-				paddingTop: '0.75rem',
+				paddingTop: spacing.md,
 				fontSize: '0.875rem',
 				'& a': {
 					display: 'flex',
 					alignItems: 'center',
-					gap: '0.5rem',
-					padding: '0.4rem 0.65rem',
+					gap: spacing.sm,
+					padding: `${spacing.sm} ${spacing.sm}`,
 					borderRadius: '0.5rem',
 					color: colors.textMuted,
 					textDecoration: 'none',
@@ -57,8 +58,8 @@ export function WorkspaceLayout() {
 			<h2
 				data-rail-label
 				css={{
-					margin: '0 0 0.25rem',
-					paddingInline: '0.65rem',
+					margin: `0 0 ${spacing.xs}`,
+					paddingInline: spacing.sm,
 					fontSize: '0.7rem',
 					fontWeight: 600,
 					letterSpacing: '0.06em',
@@ -78,7 +79,7 @@ export function WorkspaceLayout() {
 		<div
 			css={{
 				flexShrink: 0,
-				padding: '0.75rem 1rem',
+				padding: `${spacing.md} ${spacing.md}`,
 				borderTop: `1px solid ${colors.border}`,
 			}}
 		>
@@ -87,8 +88,8 @@ export function WorkspaceLayout() {
 				css={{
 					display: 'flex',
 					alignItems: 'center',
-					gap: 8,
-					padding: '0.4rem 0.65rem',
+					gap: spacing.sm,
+					padding: `${spacing.sm} ${spacing.sm}`,
 					borderRadius: '0.5rem',
 					color: colors.textMuted,
 					textDecoration: 'none',
@@ -109,12 +110,13 @@ export function WorkspaceLayout() {
 			<WorkspaceLayoutContext value={true}>
 				<div
 					data-workspace-layout
+					data-workspace-files={fullPanel || undefined}
 					css={{
 						display: 'grid',
 						gridTemplateColumns: `${rail.compact ? 52 : 248}px minmax(0, 1fr)`,
 						transition: 'grid-template-columns 240ms cubic-bezier(.22,1,.36,1)',
 						'@media(prefers-reduced-motion:reduce)': { transition: 'none' },
-						minHeight: '100dvh',
+						minHeight: 'calc(100dvh - var(--desktop-toolbar-height, 0px))',
 						width: '100%',
 						[accountManagementNarrowMq]: {
 							gridTemplateColumns: 'minmax(0, 1fr)',
@@ -142,10 +144,10 @@ export function WorkspaceLayout() {
 									width: 264,
 								},
 								'&[data-rail-compact] [data-rail-mode-bar]': {
-									paddingInline: 16,
+									paddingInline: spacing.md,
 								},
 								'&[data-rail-compact]:not([data-rail-expanded]) [data-rail-switcher]':
-									{ paddingBottom: 4 },
+									{ paddingBottom: spacing.xs },
 								'&[data-rail-compact]:not([data-rail-expanded]) [data-account-nav-heading]':
 									{ paddingBottom: 0 },
 								'&[data-rail-compact]:not([data-rail-expanded]) [data-workspace-scroll]':
@@ -156,7 +158,7 @@ export function WorkspaceLayout() {
 									{
 										width: 36,
 										boxSizing: 'border-box',
-										paddingInline: 10,
+										paddingInline: spacing.sm,
 										'& > span:first-of-type': {
 											display: 'flex',
 											flex: '0 0 16px',
@@ -166,7 +168,7 @@ export function WorkspaceLayout() {
 								'&[data-rail-compact]:not([data-rail-expanded]) [aria-label="Resources"] h2':
 									{ maxHeight: 0, margin: 0, overflow: 'hidden' },
 								'&[data-rail-compact]:not([data-rail-expanded]) [data-rail-header]':
-									{ paddingBlock: 4 },
+									{ paddingBlock: spacing.xs },
 								'&[data-rail-compact]:not([data-rail-expanded]) [data-account-nav-heading] button':
 									{
 										width: 36,
@@ -183,7 +185,7 @@ export function WorkspaceLayout() {
 									{
 										width: 36,
 										boxSizing: 'border-box',
-										padding: '6px 10px',
+										padding: `${spacing.sm} ${spacing.sm}`,
 									},
 								'&[data-rail-compact]:not([data-rail-expanded]) [data-rail-mark] > svg':
 									{
@@ -209,7 +211,7 @@ export function WorkspaceLayout() {
 									'width 240ms cubic-bezier(.22,1,.36,1), height 240ms cubic-bezier(.22,1,.36,1), margin 240ms cubic-bezier(.22,1,.36,1)',
 							},
 							'& [data-account-nav-heading] button': {
-								paddingLeft: 5,
+								paddingLeft: spacing.xs,
 								'& > :first-child': {
 									transition:
 										'width 240ms cubic-bezier(.22,1,.36,1), height 240ms cubic-bezier(.22,1,.36,1), font-size 240ms ease',
@@ -218,7 +220,7 @@ export function WorkspaceLayout() {
 									'width 240ms cubic-bezier(.22,1,.36,1), min-height 240ms cubic-bezier(.22,1,.36,1), padding 240ms cubic-bezier(.22,1,.36,1), border-radius 240ms ease',
 							},
 							'& [data-account-nav] a': {
-								paddingInline: 10,
+								paddingInline: spacing.sm,
 								'& [data-icon]': { width: 16, height: 16 },
 								whiteSpace: 'nowrap',
 								minHeight: 34,
@@ -247,9 +249,8 @@ export function WorkspaceLayout() {
 								'& [data-rail-header], & [data-rail-switcher], & [data-account-nav-heading] button > :first-child, & [data-rail-label], & [data-rail-section], & [data-account-nav] a, & [data-account-nav] a:hover, & [data-account-nav-heading] button, & > div, & [data-rail-mark] > svg':
 									{ transition: 'none' },
 							},
-							top: 0,
-							paddingTop: 'var(--desktop-corner-height, 0px)',
-							height: '100dvh',
+							top: 'var(--desktop-toolbar-height, 0px)',
+							height: 'calc(100dvh - var(--desktop-toolbar-height, 0px))',
 							boxSizing: 'border-box',
 							display: 'flex',
 							flexDirection: 'column',
@@ -281,6 +282,7 @@ export function WorkspaceLayout() {
 									pointerEvents: 'auto',
 								},
 								position: 'relative',
+								top: 0,
 								height: 'auto',
 								borderRight: 0,
 								boxShadow: `0 4px 18px color-mix(in srgb, ${colors.text} 3%, transparent)`,
@@ -311,7 +313,7 @@ export function WorkspaceLayout() {
 								data-rail-header
 								css={{
 									transition: 'padding 240ms cubic-bezier(.22,1,.36,1)',
-									padding: '1rem',
+									padding: spacing.md,
 									flexShrink: 0,
 									display: 'flex',
 									alignItems: 'center',
@@ -325,7 +327,7 @@ export function WorkspaceLayout() {
 										css={{
 											display: 'inline-flex',
 											alignItems: 'center',
-											gap: '0.2rem',
+											gap: spacing.xs,
 											color: colors.text,
 											textDecoration: 'none',
 											font: `700 1.5rem/1 ${typography.fontFamilyDisplay}`,
@@ -350,7 +352,11 @@ export function WorkspaceLayout() {
 								</BrandContextMenu>
 								<div
 									data-rail-label
-									css={{ display: 'flex', alignItems: 'center', gap: 4 }}
+									css={{
+										display: 'flex',
+										alignItems: 'center',
+										gap: spacing.xs,
+									}}
 								>
 									<CommandTrigger />
 									<AccountMenu
@@ -370,10 +376,10 @@ export function WorkspaceLayout() {
 									flex: 1,
 									minHeight: 0,
 									overflowY: 'auto',
-									padding: '0 1rem 1rem',
+									padding: `0 ${spacing.md} ${spacing.md}`,
 									display: 'flex',
 									flexDirection: 'column',
-									gap: '1rem',
+									gap: spacing.md,
 									'& > *': { flexShrink: 0 },
 									[accountManagementNarrowMq]: {
 										overflow: 'visible',
@@ -405,7 +411,7 @@ export function WorkspaceLayout() {
 							<div
 								data-rail-mode-bar
 								css={{
-									padding: '8px',
+									padding: spacing.sm,
 									transition: 'opacity 140ms ease, visibility 140ms',
 									flexShrink: 0,
 									borderTop: `1px solid ${colors.borderSubtle}`,
@@ -434,7 +440,9 @@ export function WorkspaceLayout() {
 										boxSizing: 'border-box',
 									}}
 								>
-									<button
+									<Button
+										variant="ghost"
+										size="xs"
 										ref={rail.toggle}
 										onClick={() => rail.setMode('compact')}
 										aria-label="Hide sidebar"
@@ -442,46 +450,24 @@ export function WorkspaceLayout() {
 										aria-pressed={rail.mode === 'compact'}
 										css={sidebarModeButton}
 									>
-										<svg
-											aria-hidden="true"
-											width="14"
-											height="14"
-											viewBox="0 0 24 24"
-											fill="none"
-											stroke="currentColor"
-											strokeWidth="1.5"
-										>
-											<rect x="3" y="3" width="18" height="14" rx="3" />
-											<path d="M9 3v18m8-13-4 4 4 4" />
-										</svg>
+										{renderIcon('sidebar-collapse', { size: '12px' })}
 										<span data-rail-label>Hide</span>
-									</button>
-									<button
+									</Button>
+									<Button
+										variant="ghost"
+										size="xs"
 										css={sidebarModeButton}
 										onClick={() => rail.setMode('auto')}
 										aria-label="Automatic sidebar"
 										aria-pressed={rail.mode === 'auto'}
 										title="Adjust sidebar to screen width"
 									>
-										<svg
-											aria-hidden="true"
-											width="14"
-											height="14"
-											viewBox="0 0 24 24"
-											fill="none"
-											stroke="currentColor"
-											strokeWidth="1.8"
-										>
-											<rect x="3" y="3" width="18" height="18" rx="3" />
-											<path
-												d="M8 3v18m3-5 3-8 3 8m-5-3h4"
-												strokeLinecap="round"
-												strokeLinejoin="round"
-											/>
-										</svg>
+										{renderIcon('sidebar-auto', { size: '12px' })}
 										Auto
-									</button>
-									<button
+									</Button>
+									<Button
+										variant="ghost"
+										size="xs"
 										onClick={() => rail.setMode('show')}
 										aria-label="Keep sidebar open"
 										aria-pressed={rail.mode === 'show'}
@@ -489,20 +475,9 @@ export function WorkspaceLayout() {
 										data-rail-label
 										css={sidebarModeButton}
 									>
-										<svg
-											aria-hidden="true"
-											width="14"
-											height="14"
-											viewBox="0 0 24 24"
-											fill="none"
-											stroke="currentColor"
-											strokeWidth="1.8"
-										>
-											<rect x="5" y="10" width="14" height="11" rx="2" />
-											<path d="M8 10V7a4 4 0 0 1 8 0v3" />
-										</svg>
+										{renderIcon('lock', { size: '12px' })}
 										Keep open
-									</button>
+									</Button>
 								</div>
 							</div>
 						</div>
@@ -542,7 +517,6 @@ export function WorkspaceLayout() {
 							'--control-line-height': '1.5',
 							'--control-padding-y': '0.375rem',
 							'--control-padding-x': '0.625rem',
-							'--control-radius': '0.375rem',
 							'@media (pointer: coarse)': {
 								'--control-font-size': '1rem',
 								'--control-min-height': '44px',
@@ -561,23 +535,7 @@ export function WorkspaceLayout() {
 }
 
 const sidebarModeButton = {
-	display: 'flex',
-	alignItems: 'center',
-	justifyContent: 'center',
-	gap: 4,
 	minWidth: 0,
-	height: 28,
-	padding: '0 6px',
-	border: 0,
-	borderRadius: 5,
-	background: 'transparent',
-	color: colors.text,
-	cursor: 'pointer',
-	whiteSpace: 'nowrap',
-	fontSize: 12,
-	'&:hover': { background: colors.primarySoftest, color: colors.text },
-	'&[aria-pressed=true]': {
-		color: colors.text,
-		background: colors.primarySoft,
-	},
+	paddingInline: spacing.sm,
+	'&[aria-pressed=true]': { background: colors.primarySoft },
 } as const

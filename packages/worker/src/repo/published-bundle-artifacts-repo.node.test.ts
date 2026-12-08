@@ -7,9 +7,11 @@ import {
 	getPublishedBundleArtifactByIdentity,
 	insertPublishedBundleArtifactRow,
 	isPublishedBundleArtifactIdentityConflict,
+	listPublishedBundleArtifactProvenance,
 	listPublishedBundleArtifactsByIdentities,
 	listStaticDependentBundleArtifactRows,
 	publishedBundleArtifactIdentityKey,
+	updatePublishedBundleArtifactRowForLiveCommit,
 	upsertPublishedBundleArtifactRow,
 	upsertPublishedBundleArtifactRows,
 } from './published-bundle-artifacts-repo.ts'
@@ -27,6 +29,9 @@ function createPublishedBundleArtifactsDb() {
 			entry_point TEXT NOT NULL,
 			kv_key TEXT NOT NULL,
 			dependencies_json TEXT NOT NULL DEFAULT '[]',
+			built_in TEXT,
+			built_context_name TEXT,
+			bundle_sha256 TEXT,
 			created_at TEXT NOT NULL,
 			updated_at TEXT NOT NULL
 		);
@@ -381,6 +386,38 @@ test('upsertPublishedBundleArtifactRow does not retarget identity when live comm
 		}),
 	)
 })
+
+test.each(['unchanged', 'live commit moved', 'prior row changed'])(
+	'guarded reuse compares the live commit and prior row (%s)',
+	async (state) => {
+		const db = createPublishedBundleArtifactsDb()
+		const previous = artifactRow('importable-module', 'commit-1')
+		const next = artifactRow('importable-module', 'commit-2')
+		const id = await insertPublishedBundleArtifactRow(db, previous)
+		const prior = await lookup(db, 'importable-module')
+		if (!prior) throw new Error('Missing prior artifact')
+		await setLivePublishedCommit(db, {
+			...next,
+			publishedCommit: state === 'live commit moved' ? 'commit-3' : 'commit-2',
+		})
+		if (state === 'prior row changed') {
+			await db
+				.prepare(
+					'UPDATE published_bundle_artifacts SET bundle_sha256 = ? WHERE id = ?',
+				)
+				.bind('new-bundle', id)
+				.run()
+		}
+		await expect(
+			updatePublishedBundleArtifactRowForLiveCommit(db, { ...next, id, prior }),
+		).resolves.toBe(state === 'unchanged')
+		await expect(lookup(db, 'importable-module')).resolves.toMatchObject({
+			id,
+			publishedCommit: state === 'unchanged' ? 'commit-2' : 'commit-1',
+			bundleSha256: state === 'prior row changed' ? 'new-bundle' : null,
+		})
+	},
+)
 
 test('upsertPublishedBundleArtifactRow does not insert when live commit moves during insert', async () => {
 	const db = createPublishedBundleArtifactsDb()
@@ -1086,4 +1123,80 @@ test('listPublishedBundleArtifactsByIdentities issues a fixed number of queries 
 		)
 	}
 	prepareSpy.mockRestore()
+})
+
+test('provenance is stored with the row and listed for one commit only', async () => {
+	const db = createPublishedBundleArtifactsDb()
+	const base = {
+		userId: 'user-1',
+		sourceId: 'source-1',
+		artifactKind: 'module',
+		artifactName: null,
+		kvKey: 'kv',
+		dependenciesJson: '[]',
+	}
+	await upsertPublishedBundleArtifactRow(db, {
+		...base,
+		entryPoint: 'src/a.ts',
+		publishedCommit: 'commit-2',
+		builtIn: 'context',
+		builtContextName: 'laptop',
+		bundleSha256: 'aa',
+	})
+	await upsertPublishedBundleArtifactRow(db, {
+		...base,
+		entryPoint: 'src/b.ts',
+		publishedCommit: 'commit-2',
+	})
+	await upsertPublishedBundleArtifactRow(db, {
+		...base,
+		entryPoint: 'src/old.ts',
+		publishedCommit: 'commit-1',
+		builtIn: 'cloud',
+		bundleSha256: 'bb',
+	})
+
+	expect(
+		await listPublishedBundleArtifactProvenance(db, {
+			userId: 'user-1',
+			sourceId: 'source-1',
+			publishedCommit: 'commit-2',
+		}),
+	).toEqual([
+		{
+			artifactKind: 'module',
+			artifactName: null,
+			entryPoint: 'src/a.ts',
+			builtIn: 'context',
+			builtContextName: 'laptop',
+			bundleSha256: 'aa',
+		},
+		{
+			artifactKind: 'module',
+			artifactName: null,
+			entryPoint: 'src/b.ts',
+			builtIn: null,
+			builtContextName: null,
+			bundleSha256: null,
+		},
+	])
+
+	// A cloud rebuild of the same identity replaces the earlier origin.
+	await upsertPublishedBundleArtifactRow(db, {
+		...base,
+		entryPoint: 'src/a.ts',
+		publishedCommit: 'commit-2',
+		builtIn: 'cloud',
+		bundleSha256: 'cc',
+	})
+	const [rebuilt] = await listPublishedBundleArtifactProvenance(db, {
+		userId: 'user-1',
+		sourceId: 'source-1',
+		publishedCommit: 'commit-2',
+	})
+	expect(rebuilt).toMatchObject({
+		builtIn: 'cloud',
+		builtContextName: null,
+		bundleSha256: 'cc',
+	})
 })

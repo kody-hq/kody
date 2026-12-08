@@ -32,14 +32,22 @@ import {
 	queryAnalyticsEngineSql,
 	resolveUsageEventsDataset,
 } from '#worker/usage/aggregate-rollups.ts'
-import type { FeatureFlagSuccessMetric } from '#universal/feature-flags/registry.ts'
+import {
+	getFeatureFlagExposureRecording,
+	isFeatureFlagKey,
+	type FeatureFlagSuccessMetric,
+} from '#universal/feature-flags/registry.ts'
+import {
+	loadMcpEventsClientSupportReadout,
+	type McpEventsClientSupportReadoutEnv,
+} from './mcp-events-client-support-readout.ts'
 import type {
 	AdminFeatureFlag,
 	AdminFeatureFlagMetricReadout,
 	FeatureFlagMetricCohort,
 } from '#universal/feature-flags/types.ts'
 
-export type FeatureFlagReadoutEnv = {
+export type FeatureFlagReadoutEnv = McpEventsClientSupportReadoutEnv & {
 	APP_DB: D1Database
 	FLAG_EXPOSURES?: AnalyticsEngineDataset
 	USAGE_EVENTS?: AnalyticsEngineDataset
@@ -54,9 +62,7 @@ export type FeatureFlagReadoutEnv = {
  * The Analytics Engine SQL API dataset (= table name) written by the
  * `FLAG_EXPOSURES` binding; see `packages/worker/wrangler.jsonc`.
  */
-export function resolveFlagExposuresDataset(env: {
-	SENTRY_ENVIRONMENT?: string
-}) {
+function resolveFlagExposuresDataset(env: { SENTRY_ENVIRONMENT?: string }) {
 	return env.SENTRY_ENVIRONMENT === 'preview'
 		? 'kody_flag_exposures_preview'
 		: 'kody_flag_exposures'
@@ -472,11 +478,21 @@ export async function attachFeatureFlagMetricReadouts(
 	await Promise.all(
 		flags.map(async (flag) => {
 			if (flag.stale || !flag.successMetric) return
-			flag.metricReadout = await loadFeatureFlagSuccessMetricReadout(
-				env,
-				{ flagKey: flag.key, successMetric: flag.successMetric },
-				now,
-			)
+			const [metricReadout, clientSupportReadout] = await Promise.all([
+				loadFeatureFlagSuccessMetricReadout(
+					env,
+					{ flagKey: flag.key, successMetric: flag.successMetric },
+					now,
+				),
+				isFeatureFlagKey(flag.key) &&
+				getFeatureFlagExposureRecording(flag.key) === 'mcp-events-clients'
+					? loadMcpEventsClientSupportReadout(env, now)
+					: undefined,
+			])
+			flag.metricReadout = metricReadout
+			if (clientSupportReadout) {
+				flag.clientSupportReadout = clientSupportReadout
+			}
 		}),
 	)
 	return flags

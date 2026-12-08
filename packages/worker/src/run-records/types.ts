@@ -16,17 +16,15 @@
  */
 
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
+import {
+	backgroundExecutorTimeoutMs,
+	isBackgroundDeliveryRunSurface,
+} from '#mcp/executor-budgets.ts'
 import type { RunStartedBy } from './run-started-by.ts'
 import { runState, type RunStatus } from './run-state.ts'
 
-export type { RunStartedBy, RunStartedByClient } from './run-started-by.ts'
-export {
-	isRunStartedByClient,
-	normalizeRunStartedBy,
-	runStartedByClientFromCredentialKind,
-	runStartedByClientValues,
-	runStartedByFromRequest,
-} from './run-started-by.ts'
+export type { RunStartedBy } from './run-started-by.ts'
+export { runStartedByClientValues } from './run-started-by.ts'
 
 export const runSurfaceValues = [
 	'execute',
@@ -140,7 +138,7 @@ export type RunLogLevel = (typeof runLogLevelValues)[number]
  */
 export type RunPersistence = 'eager' | 'on-failure'
 
-export function runPersistenceForSurface(surface: RunSurface): RunPersistence {
+function runPersistenceForSurface(surface: RunSurface): RunPersistence {
 	switch (surface) {
 		case 'execute':
 		case 'export':
@@ -182,6 +180,7 @@ export type RunRecordContext = {
 	 * Who started this run (person + client). Omitted on legacy rows and when
 	 * the caller had no request context. Prefer
 	 * {@link runStartedByFromRequest} at begin/claim sites.
+	 * Permanent: rows written before this field existed keep null; there is no backfill.
 	 */
 	startedBy?: RunStartedBy | null
 	metadata?: Record<string, unknown> | null
@@ -250,6 +249,7 @@ export type RunRecord = {
 	/**
 	 * Who started this run. `null` for legacy rows recorded before started_by
 	 * existed, or when begin had no request context.
+	 * Permanent: rows written before this field existed keep null; there is no backfill.
 	 */
 	startedBy: RunStartedBy | null
 	metadata: Record<string, unknown>
@@ -303,6 +303,11 @@ export type RunRecordFilter = {
 	startedByUserId?: string | null
 	/** Exact match on the execution context a run ran on or tried. */
 	executionContextId?: string | null
+	/**
+	 * Where the run finished: `cloud`, `local` (CLI --local), or an execution
+	 * context id. Same values as the Activity `ranOn` query param.
+	 */
+	ranOn?: string | null
 }
 
 export type RunRecordPage = {
@@ -359,7 +364,7 @@ export const runRecordRetentionEveryNFinishes = 32
  * {@link runRecordStaleRunningTtlMsForSurface} so short-lived surfaces heal
  * in minutes instead of a day.
  */
-export const runRecordStaleRunningTtlMs = 24 * 60 * 60 * 1000
+const runRecordStaleRunningTtlMs = 24 * 60 * 60 * 1000
 
 /**
  * Execute / export / similar sandbox surfaces default to a 90s host timeout.
@@ -370,10 +375,10 @@ export const runRecordStaleRunningTtlMs = 24 * 60 * 60 * 1000
 export const runRecordStaleRunningTtlMsShortLived = 3 * 60 * 1000
 
 /**
- * Webhook runs: ack-queue deliveries get the 5-minute background sandbox
- * budget, so a legitimate run must not be reconciled before it can finish.
+ * Background deliveries need their full sandbox budget plus time to persist.
  */
-export const runRecordStaleRunningTtlMsBackground = 10 * 60 * 1000
+export const runRecordStaleRunningTtlMsBackground =
+	backgroundExecutorTimeoutMs + 5 * 60_000
 
 /** Jobs can run longer than a single sandbox invoke; still bound the history row. */
 export const runRecordStaleRunningTtlMsJob = 6 * 60 * 60 * 1000
@@ -397,7 +402,7 @@ export function isScheduledJobIdempotencyKey(
  * How a job surface run was started. Stored on run `metadata.trigger` for new
  * rows; older rows derive from the scheduled-tick idempotency key.
  */
-export const jobRunTriggerValues = ['manual', 'scheduled'] as const
+const jobRunTriggerValues = ['manual', 'scheduled'] as const
 
 export type JobRunTrigger = (typeof jobRunTriggerValues)[number]
 
@@ -413,6 +418,7 @@ export function jobRunTriggerForContext(input: {
  * Resolve a job run's trigger for UI and APIs. Prefer the stored metadata
  * value (including any future/non-canonical string); fall back for legacy
  * rows that only have the scheduled-job idempotency key.
+ * Permanent: stored data or clients from before this change still exist.
  */
 export function jobRunTriggerFromRecord(
 	run: Pick<RunRecord, 'idempotencyKey' | 'metadata'>,
@@ -433,15 +439,15 @@ export function jobRunTriggerFromRecord(
 export function runRecordStaleRunningTtlMsForSurface(
 	surface: RunSurface,
 ): number {
+	if (isBackgroundDeliveryRunSurface(surface)) {
+		return runRecordStaleRunningTtlMsBackground
+	}
 	switch (surface) {
 		case 'execute':
 		case 'export':
-		case 'subscription':
 		case 'app_fetch':
 		case 'app_realtime':
 			return runRecordStaleRunningTtlMsShortLived
-		case 'webhook':
-			return runRecordStaleRunningTtlMsBackground
 		case 'job':
 			return runRecordStaleRunningTtlMsJob
 		case 'workflow':
@@ -462,6 +468,13 @@ export const runRecordRetentionAlarmMs = 60 * 60 * 1000
  */
 export const runRecordRetentionEmptyBackoffMinMs = 15_000
 
+/**
+ * Retention alarm passes run at most this often. Busy objects otherwise woke
+ * once per run (cap eviction, short stale TTLs); stale heal and cap eviction
+ * may lag by up to this long.
+ */
+export const runRecordRetentionMinPassIntervalMs = 15_000
+
 /** Cap for empty-pass alarm backoff. Doubles from the min on each empty pass. */
 export const runRecordRetentionEmptyBackoffMaxMs = 15 * 60 * 1000
 
@@ -473,6 +486,7 @@ export const runRecordRetentionEmptyBackoffMaxMs = 15 * 60 * 1000
  * `package_invocations` sweep used — and are pruned by the DO's own retention
  * passes. `in_progress` rows are never pruned so duplicate requests cannot
  * bypass the in-flight guard.
+ * Permanent: stored data or clients from before this change still exist.
  */
 export const packageInvocationLedgerRetentionDays = 90
 
@@ -482,5 +496,6 @@ export const packageInvocationLedgerRetentionDays = 90
  * from run-list caps). Active / running rows are never age-pruned. Stale
  * `creating` reservations use a short TTL
  * ({@link workflowProjectionCreatingTtlMs} in `workflow-projection.ts`).
+ * Remove when: production `PACKAGE_APP_LEGACY_HOSTS` is empty and legacy `/packages` mount and `/_kody/auth` hits stay at zero.
  */
 export const workflowProjectionRetentionDays = 90

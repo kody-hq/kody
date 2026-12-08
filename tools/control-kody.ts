@@ -7,8 +7,13 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { chmod, mkdir, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import path from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath } from 'node:url'
 import { checkInstalledLockfile } from './check-installed-lockfile.ts'
+import {
+	localPersistEnv,
+	resolveLocalD1PersistPath,
+} from './local-d1-persist.ts'
 import {
 	createDefaultEnsureDevDeps,
 	ensureDev,
@@ -142,6 +147,8 @@ const usageLines = [
 	'  --params-file <p>    Optional JSON object passed to execute or api',
 	'  --operation <id>     Required for api (operationId, e.g. cliCredentialBootstrap)',
 	'  --execute-args-file <p>  Optional JSON object merged into the execute call (e.g. credentials)',
+	'  --idempotency-key <k>    execute: read or resume the run with this key',
+	'  --follow-minutes <n>     execute: re-read an in-progress run for n minutes (default 15, 0 returns the handle)',
 	'  --query <text>       search query',
 	'  --domain <id>        Optional search domain',
 	'  --entity <ref>       Optional search entity ref',
@@ -233,6 +240,8 @@ export type ControlKodyOptions = {
 	codeFile: string | null
 	paramsFile: string | null
 	executeArgsFile: string | null
+	idempotencyKey: string | null
+	followMinutes: number | null
 	query: string | null
 	operationId: string | null
 	domain: string | null
@@ -307,6 +316,8 @@ export function parseControlArgs(argv: Array<string>): ControlKodyOptions {
 		codeFile: null,
 		paramsFile: null,
 		executeArgsFile: null,
+		idempotencyKey: null,
+		followMinutes: null,
 		query: null,
 		operationId: null,
 		domain: null,
@@ -557,6 +568,26 @@ function parseSharedFlags(
 				index += 1
 				break
 			}
+			case '--idempotency-key': {
+				options.idempotencyKey = requireValue(
+					argv[index + 1],
+					'--idempotency-key',
+				)
+				index += 1
+				break
+			}
+			case '--follow-minutes': {
+				const raw = requireValue(argv[index + 1], '--follow-minutes')
+				const minutes = Number(raw)
+				if (!Number.isFinite(minutes) || minutes < 0) {
+					throw new ControlKodyError(
+						'--follow-minutes must be a non-negative number',
+					)
+				}
+				options.followMinutes = minutes
+				index += 1
+				break
+			}
 			case '--operation': {
 				options.operationId = requireValue(argv[index + 1], '--operation')
 				index += 1
@@ -710,6 +741,7 @@ export type DoctorDeps = {
 	origin: string | null
 	persistRoot: string
 	probeLocalLogin?: (origin: string) => Promise<LocalLoginProbe>
+	hasLocalUsersTable?: (persistRoot: string) => boolean
 }
 
 export async function runDoctor(deps: DoctorDeps): Promise<DoctorReport> {
@@ -829,6 +861,13 @@ async function runLocalAppDbCheck(
 	}
 
 	const persistOk = existsSync(deps.persistRoot)
+	if (persistOk && deps.hasLocalUsersTable?.(deps.persistRoot) === false) {
+		return {
+			name: 'local-d1',
+			ok: false,
+			detail: `local persist at ${deps.persistRoot} has no readable users table (migrations not applied?)\n${formatLocalAppDbRemediation()}`,
+		}
+	}
 	if (persistOk) {
 		return {
 			name: 'local-d1',
@@ -1471,6 +1510,35 @@ export function runMapCheck(input: {
 	})
 }
 
+export function localD1HasUsersTable(persistRoot: string) {
+	const d1Dir = path.join(persistRoot, 'v3', 'd1', 'miniflare-D1DatabaseObject')
+	let names: Array<string>
+	try {
+		names = readdirSync(d1Dir)
+	} catch {
+		return false
+	}
+	return names
+		.filter((name) => name.endsWith('.sqlite'))
+		.some((name) => {
+			let db: DatabaseSync | undefined
+			try {
+				db = new DatabaseSync(path.join(d1Dir, name), { readOnly: true })
+				return Boolean(
+					db
+						.prepare(
+							"SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'users'",
+						)
+						.get(),
+				)
+			} catch {
+				return false
+			} finally {
+				db?.close()
+			}
+		})
+}
+
 export function defaultDoctorDeps(origin: string | null = null): DoctorDeps {
 	return {
 		nodeVersion: process.version,
@@ -1485,7 +1553,11 @@ export function defaultDoctorDeps(origin: string | null = null): DoctorDeps {
 		probeHealth: (value) => isWorkerHealthOk(value),
 		ports: workerPortRange(),
 		origin,
-		persistRoot: path.join(process.cwd(), '.wrangler', 'state'),
+		persistRoot: path.resolve(
+			process.cwd(),
+			resolveLocalD1PersistPath({ env: localPersistEnv() }),
+		),
+		hasLocalUsersTable: localD1HasUsersTable,
 		probeLocalLogin: async (value) => {
 			const session = await loginToOrigin({
 				origin: value,
@@ -1883,6 +1955,12 @@ async function runCommand(options: ControlKodyOptions) {
 				code: readFileSync(options.codeFile, 'utf8'),
 				params,
 				extraArguments,
+				...(options.idempotencyKey
+					? { idempotencyKey: options.idempotencyKey }
+					: {}),
+				...(options.followMinutes !== null
+					? { followTimeoutMs: options.followMinutes * 60_000 }
+					: {}),
 				cookieHeader: cached.cookieHeader,
 				oauth: cached.oauth,
 				orgSlug: cached.orgSlug,

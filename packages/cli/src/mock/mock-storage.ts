@@ -1,7 +1,7 @@
 /**
  * Scratch storage for `--target mock`, keyed by the mock session id
  * (`KODY_MOCK_SESSION_ID`, or `default`) under the user cache
- * (`mock-sessions/<id>/`). Reset with `--reset-storage`.
+ * (`mock-sessions/<id>/`). `--reset-storage` deletes it (reset-mock-storage.ts).
  */
 
 import { mkdirSync } from 'node:fs'
@@ -23,16 +23,23 @@ import {
 	type StatementSync,
 } from 'node:sqlite'
 import {
+	maxStorageSqlBoundParameters,
+	normalizeStorageSqlBatch,
+	runStorageSqlBatchStatements,
+	StorageSqlBatchStatementError,
+} from '@kody-internal/shared/storage-sql-batch.ts'
+import {
 	collectStorageSqlCursor,
 	settleStorageSqlRead,
 	type StorageSqlReadCursor,
 	type StorageSqlReadResult,
+	type StorageSqlReadRowObserver,
 	type StorageSqlReadValue,
 } from '@kody-internal/shared/storage-sql-read-policy.ts'
 import {
 	isStorageSqlReturningMutation,
 	isStorageSqlWrite,
-	maskSqlLiteralsAndComments,
+	sqlBindParameterTokens,
 	maxStorageSqlQueryRows,
 	normalizeSqlParams,
 } from '@kody-internal/shared/storage-sql-statement.ts'
@@ -75,7 +82,7 @@ export type MockSessionState = {
 
 const mockStateFile = 'state.json'
 
-function mockSessionRoot(
+export function mockSessionRoot(
 	sessionId: string,
 	env: NodeJS.ProcessEnv = process.env,
 ): string {
@@ -91,14 +98,10 @@ export function defaultMockSessionId(
 export async function loadMockSession(input: {
 	sessionId?: string
 	env?: NodeJS.ProcessEnv
-	reset?: boolean
 }): Promise<MockSessionState> {
 	const env = input.env ?? process.env
 	const sessionId = input.sessionId ?? defaultMockSessionId(env)
 	const root = mockSessionRoot(sessionId, env)
-	if (input.reset) {
-		await rm(root, { recursive: true, force: true })
-	}
 	await mkdir(root, { recursive: true })
 	const existing = await readMockStateFile(join(root, mockStateFile), sessionId)
 	if (existing) return existing
@@ -156,7 +159,28 @@ async function persistMockSession(
 	// Write then rename so a reader in another process never sees half a file.
 	const temp = `${path}.${process.pid}.${randomUUID()}.tmp`
 	await writeFile(temp, `${JSON.stringify(state, null, 2)}\n`)
-	await rename(temp, path)
+	await retryWhileFileBusy(() => rename(temp, path))
+}
+
+/**
+ * Windows refuses to replace, read, or create a file another process holds
+ * open or is still deleting (EPERM, EACCES, EBUSY); such a moment passes.
+ */
+const fileBusyCodes = new Set(['EPERM', 'EACCES', 'EBUSY'])
+
+function isFileBusyError(error: unknown) {
+	return fileBusyCodes.has((error as NodeJS.ErrnoException)?.code ?? '')
+}
+
+async function retryWhileFileBusy<T>(fn: () => Promise<T>): Promise<T> {
+	for (let attempt = 1; ; attempt++) {
+		try {
+			return await fn()
+		} catch (error) {
+			if (!isFileBusyError(error) || attempt >= 20) throw error
+			await sleep(10 * attempt)
+		}
+	}
 }
 
 /**
@@ -178,7 +202,7 @@ async function readMockStateFile(
 	for (let attempt = 0; ; attempt++) {
 		let text: string
 		try {
-			text = await readFile(path, 'utf8')
+			text = await retryWhileFileBusy(() => readFile(path, 'utf8'))
 		} catch (error) {
 			if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
 			throw error
@@ -219,14 +243,16 @@ async function withMockStoreLock<T>(
 			await (await open(lockPath, 'wx')).close()
 			break
 		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+			// Windows answers EPERM while the last holder's lock is still deleting.
+			const code = (error as NodeJS.ErrnoException).code
+			if (code !== 'EEXIST' && !isFileBusyError(error)) throw error
 			const heldMs = await stat(lockPath).then(
 				(info) => Date.now() - info.mtimeMs,
 				() => 0,
 			)
 			// A process that died mid-write leaves its lock behind.
 			if (heldMs > mockStoreStaleLockMs) {
-				await rm(lockPath, { force: true })
+				await retryWhileFileBusy(() => rm(lockPath, { force: true }))
 				continue
 			}
 			if (Date.now() > deadline) {
@@ -240,7 +266,7 @@ async function withMockStoreLock<T>(
 	try {
 		return await fn()
 	} finally {
-		await rm(lockPath, { force: true })
+		await retryWhileFileBusy(() => rm(lockPath, { force: true }))
 	}
 }
 
@@ -400,7 +426,63 @@ export function packageStorageSql(
 	env: NodeJS.ProcessEnv = process.env,
 ): StorageSqlReadResult {
 	const db = openPackageSqlDb(state, packageId, env)
+	const settled = settleStorageSqlRead(
+		collectMockStorageSql(db, query, bindings),
+	)
+	if (settled.outcome === 'error') throw settled.error
+	return settled.result
+}
+
+export function packageStorageSqlBatch(
+	state: MockSessionState,
+	packageId: string,
+	input: unknown,
+	env: NodeJS.ProcessEnv = process.env,
+): Array<StorageSqlReadResult> {
+	const statements = normalizeStorageSqlBatch(input)
+	const db = openPackageSqlDb(state, packageId, env)
+	db.exec('BEGIN')
+	try {
+		const results = runStorageSqlBatchStatements(
+			statements,
+			({ query, params }, onResultRow) =>
+				collectMockStorageSql(db, query, params, onResultRow),
+		)
+		db.exec('COMMIT')
+		return results
+	} catch (error) {
+		try {
+			db.exec('ROLLBACK')
+		} catch (rollbackError) {
+			if (
+				!(rollbackError instanceof Error) ||
+				!rollbackError.message.includes('no transaction is active')
+			) {
+				throw new StorageSqlBatchStatementError(
+					statements.length - 1,
+					rollbackError,
+				)
+			}
+		}
+		throw error instanceof StorageSqlBatchStatementError
+			? error
+			: new StorageSqlBatchStatementError(statements.length - 1, error)
+	}
+}
+
+function collectMockStorageSql(
+	db: DatabaseSync,
+	query: string,
+	bindings: Array<unknown>,
+	onResultRow?: StorageSqlReadRowObserver,
+) {
 	const params: Array<SQLInputValue> = normalizeSqlParams(bindings)
+	if (params.length > maxStorageSqlBoundParameters) {
+		// Hosted Durable Object SQLite rejects these; fail locally the same way.
+		throw new Error(
+			`too many SQL variables: packageStorage().sql allows at most ${maxStorageSqlBoundParameters} bound parameters per statement (got ${params.length}). Split the batch.`,
+		)
+	}
 	let remaining = query
 	for (;;) {
 		const stmt = prepareMockSqlStatement(db, remaining)
@@ -419,24 +501,24 @@ export function packageStorageSql(
 		if (slots.length !== params.length) {
 			throw new Error('Wrong number of parameter bindings for SQL query.')
 		}
-		const settled = settleStorageSqlRead(
-			collectStorageSqlCursor(
-				mockSqlCursor(db, stmt, bindMockSqlParams(slots, params)),
-				{
-					drainOverflow: isStorageSqlReturningMutation(stmt.sourceSQL),
-					writeFinished: isStorageSqlWrite(stmt.sourceSQL),
-					maxRows: maxStorageSqlQueryRows,
-				},
-			),
+		return collectStorageSqlCursor(
+			mockSqlCursor(db, stmt, bindMockSqlParams(slots, params)),
+			{
+				drainOverflow: isStorageSqlReturningMutation(stmt.sourceSQL),
+				writeFinished: isStorageSqlWrite(stmt.sourceSQL),
+				maxRows: maxStorageSqlQueryRows,
+				onResultRow,
+			},
 		)
-		if (settled.outcome === 'error') throw settled.error
-		return settled.result
 	}
 }
 
 function prepareMockSqlStatement(db: DatabaseSync, sql: string) {
 	try {
-		return db.prepare(sql)
+		const stmt = db.prepare(sql)
+		// SQLite treats `$a`, `:a`, and `$a(x)` as distinct names, so bind by full token.
+		stmt.setAllowBareNamedParameters(false)
+		return stmt
 	} catch (error) {
 		// Match the workerd message for empty SQL or a trailing comment.
 		if (
@@ -464,18 +546,16 @@ type SqlParameterSlot = { index: number; name: string | null }
  * positional values where workerd throws, so the mock counts them itself.
  */
 export function sqlParameterSlots(sql: string): Array<SqlParameterSlot> {
-	const masked = maskSqlLiteralsAndComments(sql)
 	const slots = new Map<number, SqlParameterSlot>()
 	const named = new Map<string, number>()
 	let maxIndex = 0
-	const pattern = /\?(\d*)|[:@$]([A-Za-z_][A-Za-z0-9_]*)/g
-	for (const match of masked.matchAll(pattern)) {
-		const [, numbered, name] = match
-		if (name !== undefined) {
-			if (named.has(name)) continue
+	for (const token of sqlBindParameterTokens(sql)) {
+		const numbered = /^\?(\d*)$/.exec(token)?.[1]
+		if (numbered === undefined) {
+			if (named.has(token)) continue
 			maxIndex += 1
-			named.set(name, maxIndex)
-			slots.set(maxIndex, { index: maxIndex, name })
+			named.set(token, maxIndex)
+			slots.set(maxIndex, { index: maxIndex, name: token })
 			continue
 		}
 		const index = numbered ? Number(numbered) : maxIndex + 1

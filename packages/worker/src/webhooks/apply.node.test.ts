@@ -1,3 +1,5 @@
+import type * as PackageAccessModule from '#worker/integrations/package-access.ts'
+import type * as TokenRefreshModule from '#worker/integrations/token-refresh.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi, type Mock } from 'vitest'
 import {
@@ -14,6 +16,10 @@ import {
 	revealWebhookUrlForWebsite,
 } from './service.ts'
 import { parseWebhookUrlHandle } from './handle.ts'
+import {
+	buildWriteCredentialMappingStatement,
+	runCredentialMappingWrite,
+} from '#worker/credentials/credential-mappings.ts'
 import { sessionRequestContext } from '#worker/test-support/request-context.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 
@@ -52,17 +58,13 @@ vi.mock('#worker/integrations/credentials.ts', () => ({
 }))
 
 vi.mock('#worker/integrations/package-access.ts', async (importOriginal) => ({
-	...(await importOriginal<
-		typeof import('#worker/integrations/package-access.ts')
-	>()),
+	...(await importOriginal<typeof PackageAccessModule>()),
 	assertCanUseIntegration: (...args: Array<unknown>) =>
 		integrationMocks.assertCanUseIntegration(...args),
 }))
 
 vi.mock('#worker/integrations/token-refresh.ts', async (importOriginal) => ({
-	...(await importOriginal<
-		typeof import('#worker/integrations/token-refresh.ts')
-	>()),
+	...(await importOriginal<typeof TokenRefreshModule>()),
 	refreshIntegrationTokens: (...args: Array<unknown>) =>
 		integrationMocks.refreshIntegrationTokens(...args),
 }))
@@ -207,7 +209,7 @@ const redactedFailure = { ok: false, leaked: [], redacted: true }
 async function setupOwner(
 	input: {
 		verification?: boolean | 'package-owned' | 'secret-name'
-		legacySecretValue?: string
+		mappedSecretValue?: string
 	} = {},
 ) {
 	const verificationMode =
@@ -216,9 +218,9 @@ async function setupOwner(
 			: input.verification === false || input.verification === undefined
 				? null
 				: input.verification
-	const legacyMintHmac =
+	const mappedMintHmac =
 		verificationMode === 'secret-name'
-			? (input.legacySecretValue ?? 'legacy_minted_hmac_value')
+			? (input.mappedSecretValue ?? 'mapped_minted_hmac_value')
 			: null
 	vi.mocked(loadPackageManifestBySourceId).mockResolvedValue({
 		manifest: {
@@ -272,10 +274,24 @@ async function setupOwner(
 		stableUserId: userId,
 		username: 'owner',
 	})
-	if (legacyMintHmac) {
+	if (mappedMintHmac) {
+		await runCredentialMappingWrite(
+			db,
+			buildWriteCredentialMappingStatement({
+				db,
+				orgId: userId,
+				packageId: 'pkg-1',
+				needKey: 'githubWebhookSecret',
+				target: { target: 'org' },
+				credentialIds: ['signing-key'],
+				updatedByUserId: userId,
+				now: new Date().toISOString(),
+			}),
+		)
 		secretMocks.resolveSecret.mockResolvedValue({
 			found: true,
-			value: legacyMintHmac,
+			value: mappedMintHmac,
+			credentialId: 'signing-key',
 			allowedHosts: [],
 			allowedPackages: ['pkg-1'],
 			scope: 'user',
@@ -295,7 +311,7 @@ async function setupOwner(
 		db,
 		env,
 		handle,
-		legacyMintHmac,
+		mappedMintHmac,
 		reveal: async () =>
 			(
 				await revealWebhookUrlForWebsite({
@@ -703,8 +719,8 @@ test('webhookUrlApply injects the default signing secret when the manifest decla
 	expect(JSON.stringify(applied)).not.toContain(plaintext)
 })
 
-test('webhookUrlApply uses HMAC copied from legacy secretName at mint, not a live secrets lookup', async () => {
-	const { db, handle, legacyMintHmac, reveal, apply } = await setupOwner({
+test('webhookUrlApply uses HMAC copied from a mapped Key at mint, not a live secrets lookup', async () => {
+	const { db, handle, mappedMintHmac, reveal, apply } = await setupOwner({
 		verification: 'secret-name',
 	})
 	const url = await reveal()
@@ -731,7 +747,7 @@ test('webhookUrlApply uses HMAC copied from legacy secretName at mint, not a liv
 
 	expect(applied).toMatchObject({ ok: true, remoteId: '42' })
 	expect(JSON.parse(String(requestOf(fetchMock).init.body)).config).toEqual(
-		expect.objectContaining({ url, secret: legacyMintHmac }),
+		expect.objectContaining({ url, secret: mappedMintHmac }),
 	)
 	// Apply must not re-resolve verification.secretName (prevents post-Allow
 	// secret swaps into an already-approved destination).
@@ -760,10 +776,10 @@ test('webhookUrlApply still requires host Allow for destination.secretName Beare
 
 test('webhookUrlApply redacts {{webhookSecret}} from JSON and form-encoded error bodies', async () => {
 	{
-		const { apply, legacyMintHmac } = await setupOwner({
+		const { apply, mappedMintHmac } = await setupOwner({
 			verification: 'secret-name',
 		})
-		const hookSecret = legacyMintHmac!
+		const hookSecret = mappedMintHmac!
 		mockIntegration()
 		using _fetch = fetchResponding(`invalid secret ${hookSecret}`, {
 			status: 400,
@@ -777,11 +793,11 @@ test('webhookUrlApply redacts {{webhookSecret}} from JSON and form-encoded error
 	}
 
 	{
-		const { apply, legacyMintHmac } = await setupOwner({
+		const { apply, mappedMintHmac } = await setupOwner({
 			verification: 'secret-name',
-			legacySecretValue: 'hook secret with spaces',
+			mappedSecretValue: 'hook secret with spaces',
 		})
-		const spacedSecret = legacyMintHmac!
+		const spacedSecret = mappedMintHmac!
 		const formEncoded = new URLSearchParams({ v: spacedSecret })
 			.toString()
 			.slice('v='.length)

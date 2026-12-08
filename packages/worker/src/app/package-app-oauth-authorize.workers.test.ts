@@ -1,6 +1,13 @@
+import type * as ModuleArtifactsModule from '#worker/package-invocations/module-artifacts.ts'
+import type * as CredentialNeedsClosureModule from '#worker/credentials/credential-needs-closure.ts'
+import type * as CredentialCandidatesModule from '#worker/credentials/credential-candidates.ts'
 import { env } from 'cloudflare:workers'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { ensurePackageAppCustomHostnamesTestSchema } from '#worker/test-support/package-app-custom-hostnames-test-schema.ts'
+import {
+	adminRemovePackageAppCustomHostname,
+	deletePackageAppCustomHostname,
+} from '#worker/package-app-custom-hostnames/service.ts'
 import { createAuthCookie, setAuthSessionSecret } from '#app/auth-session.ts'
 import {
 	handlePackageAppOauthHostAuth,
@@ -22,10 +29,7 @@ import { ensureUsersTestSchema } from '#worker/users-test-schema.ts'
 vi.mock(
 	'#worker/package-invocations/module-artifacts.ts',
 	async (importOriginal) => {
-		const actual =
-			await importOriginal<
-				typeof import('#worker/package-invocations/module-artifacts.ts')
-			>()
+		const actual = await importOriginal<typeof ModuleArtifactsModule>()
 		return {
 			...actual,
 			loadInvokeManifestBySourceId: async () => ({
@@ -46,10 +50,7 @@ const usableCredentials = vi.hoisted(() =>
 vi.mock(
 	'#worker/credentials/credential-needs-closure.ts',
 	async (importOriginal) => {
-		const actual =
-			await importOriginal<
-				typeof import('#worker/credentials/credential-needs-closure.ts')
-			>()
+		const actual = await importOriginal<typeof CredentialNeedsClosureModule>()
 		return {
 			...actual,
 			loadPublishedCredentialNeeds: async () => [
@@ -70,10 +71,7 @@ vi.mock(
 vi.mock(
 	'#worker/credentials/credential-candidates.ts',
 	async (importOriginal) => {
-		const actual =
-			await importOriginal<
-				typeof import('#worker/credentials/credential-candidates.ts')
-			>()
+		const actual = await importOriginal<typeof CredentialCandidatesModule>()
 		return {
 			...actual,
 			listUsableCredentials: usableCredentials,
@@ -144,8 +142,11 @@ async function ensureOauthGrantSchema() {
 	).run()
 }
 
-async function seedOwnerPackageApp(slug = 'demo') {
-	const ownerId = testStableUserIdFromEmail(ownerEmail)
+async function seedOwnerPackageApp(
+	slug = 'demo',
+	{ email = ownerEmail, username = ownerUsername } = {},
+) {
+	const ownerId = testStableUserIdFromEmail(email)
 	const now = '2026-10-16T00:00:00.000Z'
 	await env.APP_DB.prepare(
 		`INSERT OR REPLACE INTO saved_packages (
@@ -155,11 +156,11 @@ async function seedOwnerPackageApp(slug = 'demo') {
 		) VALUES (?, ?, ?, ?, '', '[]', NULL, ?, 1, 0, 1, 0, ?, ?)`,
 	)
 		.bind(
-			`pkg-oauth-${ownerUsername}-${slug}`,
+			`pkg-oauth-${username}-${slug}`,
 			ownerId,
-			`@${ownerUsername}/${slug}`,
+			`@${username}/${slug}`,
 			slug,
-			`src-oauth-${ownerUsername}-${slug}`,
+			`src-oauth-${username}-${slug}`,
 			now,
 			now,
 		)
@@ -257,6 +258,135 @@ test('package-app OAuth authorize refuses unallowlisted redirect_uri', async () 
 	expect(response.status).toBe(400)
 	await expect(response.text()).resolves.toMatch(/redirect_uri/)
 })
+
+test.each(['app', 'org'] as const)(
+	'package-app OAuth accepts every live verified %s hostname for the client',
+	async (bindingKind) => {
+		configureOrigins()
+		await seedOwnerSessionCookie()
+		const ownerId = testStableUserIdFromEmail(ownerEmail)
+		const foreignEmail = 'pkg-oauth-foreign@example.com'
+		if (bindingKind === 'app') {
+			await seedOwnerPackageApp('sibling')
+		} else {
+			await seedAccount({
+				db: env.APP_DB,
+				email: foreignEmail,
+				username: 'oauth-foreign',
+			})
+			await seedOwnerPackageApp('demo', {
+				email: foreignEmail,
+				username: 'oauth-foreign',
+			})
+		}
+		const now = '2026-10-16T00:00:00.000Z'
+		const hostnameFor = (label: string) => `${label}.${bindingKind}.example`
+		const addHostname = (
+			label: string,
+			hostnameStatus = 'active',
+			sslStatus = 'active',
+			foreign = false,
+		) =>
+			env.APP_DB.prepare(
+				`INSERT INTO package_app_custom_hostnames (
+					id, hostname, binding_kind, package_id, org_id,
+					hostname_status, ssl_status, created_at, updated_at
+				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			)
+				.bind(
+					hostnameFor(label),
+					hostnameFor(label),
+					bindingKind,
+					bindingKind === 'app'
+						? `pkg-oauth-${ownerUsername}-${foreign ? 'sibling' : 'demo'}`
+						: null,
+					bindingKind === 'org'
+						? foreign
+							? testStableUserIdFromEmail(foreignEmail)
+							: ownerId
+						: null,
+					hostnameStatus,
+					sslStatus,
+					now,
+					now,
+				)
+				.run()
+		await addHostname('a-first')
+		await addHostname('z-second')
+		await addHostname('pending', 'pending', 'active')
+		await addHostname('unverified', 'active', 'pending_validation')
+		await addHostname('removed')
+		await addHostname('taken-down')
+		await addHostname('foreign', 'active', 'active', true)
+
+		const authorizeFor = async (label: string) => {
+			const url = new URL(packageAppOauthPaths.authorize, appOrigin)
+			url.searchParams.set('response_type', 'code')
+			url.searchParams.set('client_id', `${ownerUsername}/demo`)
+			url.searchParams.set(
+				'redirect_uri',
+				`https://${hostnameFor(label)}${packageAppOauthPaths.callback}`,
+			)
+			url.searchParams.set('code_challenge', 'a'.repeat(43))
+			url.searchParams.set('code_challenge_method', 'S256')
+			return workerFetch(url)
+		}
+
+		for (const label of ['a-first', 'z-second']) {
+			const hostname = hostnameFor(label)
+			const hostLogin = new URL(
+				packageAppOauthPaths.login,
+				`https://${hostname}`,
+			)
+			if (bindingKind === 'org') hostLogin.searchParams.set('app', 'demo')
+			const login = await workerFetch(hostLogin)
+			if (!(login instanceof Response)) throw new Error('Expected host login')
+			expect(login.status).toBe(302)
+			const authorize = new URL(login.headers.get('Location') ?? '', appOrigin)
+			expect(authorize.origin).toBe(appOrigin)
+			expect(authorize.pathname).toBe(packageAppOauthPaths.authorize)
+			expect(authorize.searchParams.get('redirect_uri')).toBe(
+				`https://${hostname}${packageAppOauthPaths.callback}`,
+			)
+			const response = await workerFetch(authorize)
+			if (!(response instanceof Response)) throw new Error('Expected sign-in')
+			expect(response.status).toBe(302)
+			expect(
+				new URL(response.headers.get('Location') ?? '', appOrigin).pathname,
+			).toBe('/login')
+		}
+
+		for (const label of ['removed', 'taken-down']) {
+			const response = await authorizeFor(label)
+			if (!(response instanceof Response)) throw new Error('Expected sign-in')
+			expect(response.status).toBe(302)
+		}
+		await deletePackageAppCustomHostname({
+			env,
+			orgId: ownerId,
+			hostname: hostnameFor('removed'),
+		})
+		await adminRemovePackageAppCustomHostname({
+			env,
+			hostname: hostnameFor('taken-down'),
+		})
+
+		for (const label of [
+			'pending',
+			'unverified',
+			'removed',
+			'taken-down',
+			'foreign',
+		]) {
+			const response = await authorizeFor(label)
+			if (!(response instanceof Response))
+				throw new Error('Expected redirect refusal')
+			expect(response.status).toBe(400)
+			expect(response.headers.get('Location')).toBeNull()
+			await expect(response.text()).resolves.toMatch(/redirect_uri/)
+		}
+	},
+)
 
 test('package-app OAuth authorize returns authenticated consent claims without issuing a code', async () => {
 	configureOrigins()
@@ -762,4 +892,111 @@ test('renewed consent recommends the credential the grant already maps', async (
 	} finally {
 		usableCredentials.mockResolvedValue([])
 	}
+})
+
+async function buildDemoAuthorizeUrl() {
+	const authorizeUrl = new URL(packageAppOauthPaths.authorize, appOrigin)
+	authorizeUrl.searchParams.set('response_type', 'code')
+	authorizeUrl.searchParams.set('client_id', `${ownerUsername}/demo`)
+	authorizeUrl.searchParams.set(
+		'redirect_uri',
+		`https://${ownerUsername}.packages.isolated.test${packageAppOauthPaths.callback}`,
+	)
+	authorizeUrl.searchParams.set(
+		'code_challenge',
+		await createS256CodeChallenge('oauth-workers-test-verifier-32chars!!'),
+	)
+	authorizeUrl.searchParams.set('code_challenge_method', 'S256')
+	authorizeUrl.searchParams.set('scope', 'profile')
+	return authorizeUrl
+}
+
+function expectDemoRetryLink(html: string) {
+	const href = /href="([^"]+)"/.exec(html)?.[1]?.replaceAll('&amp;', '&')
+	const retry = new URL(href ?? '')
+	// Retry restarts sign-in on the redirect host and returns to the app's
+	// path address there.
+	expect(retry.origin).toBe(`https://${ownerUsername}.packages.isolated.test`)
+	expect(retry.pathname).toBe(packageAppOauthPaths.login)
+	expect(retry.searchParams.get('org')).toBe(ownerUsername)
+	expect(retry.searchParams.get('app')).toBe('demo')
+	expect(retry.searchParams.get('return_to')).toBe('/demo')
+}
+
+test('signed-out authorize sends to /login once, then renders a retry page instead of looping', async () => {
+	configureOrigins()
+	await seedOwnerSessionCookie()
+	const authorizeUrl = await buildDemoAuthorizeUrl()
+
+	const first = await workerFetch(authorizeUrl)
+	if (!(first instanceof Response)) throw new Error('Expected login redirect')
+	expect(first.status).toBe(302)
+	const login = new URL(first.headers.get('Location') ?? '')
+	expect(login.pathname).toBe('/login')
+	const redirectTo = new URL(
+		login.searchParams.get('redirectTo') ?? '',
+		appOrigin,
+	)
+	expect(redirectTo.pathname).toBe(packageAppOauthPaths.authorize)
+	expect(redirectTo.searchParams.get('login_attempt')).toBe('1')
+	expect(redirectTo.searchParams.get('client_id')).toBe(`${ownerUsername}/demo`)
+
+	const second = await workerFetch(redirectTo)
+	if (!(second instanceof Response)) throw new Error('Expected error page')
+	expect(second.status).toBe(400)
+	expect(second.headers.get('Location')).toBeNull()
+	expect(second.headers.get('Content-Type')).toContain('text/html')
+	expectDemoRetryLink(await second.text())
+})
+
+test('authorize clears a live session the app gate refuses instead of bouncing through /login', async () => {
+	configureOrigins()
+	const cookie = await seedOwnerSessionCookie()
+	await env.APP_DB.prepare(
+		`UPDATE users SET suspended_at = '2026-11-14 00:00:00' WHERE email = ?`,
+	)
+		.bind(ownerEmail)
+		.run()
+	try {
+		const response = await workerFetch(await buildDemoAuthorizeUrl(), {
+			headers: { Cookie: cookie },
+		})
+		if (!(response instanceof Response)) throw new Error('Expected error page')
+		expect(response.status).toBe(400)
+		expect(response.headers.get('Location')).toBeNull()
+		const setCookie = response.headers.get('Set-Cookie') ?? ''
+		expect(setCookie).toContain('kody_session=')
+		expect(setCookie).toContain('Max-Age=0')
+		expectDemoRetryLink(await response.text())
+	} finally {
+		await env.APP_DB.prepare(
+			`UPDATE users SET suspended_at = NULL WHERE email = ?`,
+		)
+			.bind(ownerEmail)
+			.run()
+	}
+})
+
+test('issued codes carry the expiry of the session authorize already accepted', async () => {
+	configureOrigins()
+	const cookie = await seedOwnerSessionCookie()
+	const before = Date.now()
+	const response = await handlePackageAppOauthAuthorizeRequest(
+		new Request(await buildDemoAuthorizeUrl(), { headers: { Cookie: cookie } }),
+		env,
+	)
+	if (!(response instanceof Response)) throw new Error('Expected code redirect')
+	expect(response.status).toBe(302)
+	const location = new URL(response.headers.get('Location') ?? '')
+	expect(location.searchParams.get('code')).toBeTruthy()
+	const rows = await env.APP_DB.prepare(
+		'SELECT payload FROM package_app_oauth_codes',
+	).all<{ payload: string }>()
+	const expiries = rows.results.map(
+		(row) =>
+			(JSON.parse(row.payload) as { sessionExpiresAt: number })
+				.sessionExpiresAt,
+	)
+	expect(expiries.some((expiresAt) => expiresAt > before)).toBe(true)
+	expect(expiries.every((expiresAt) => expiresAt > 0)).toBe(true)
 })

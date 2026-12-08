@@ -5,6 +5,7 @@ import { NotFoundPage } from '../components/not-found-page.tsx'
 export const Route = createFileRoute(
 	'/_app/account_/packages/$packageId_/approve-publish',
 )({
+	staticData: { sessionVerification: 'page-data' },
 	loaderDeps: ({ search }) => search,
 	loader: ({ abortController, params, location }) =>
 		loadAccountPackageAlias({

@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { isNonProductionRuntime } from '#app/deployment-env.ts'
 
 /**
@@ -9,7 +10,7 @@ import { isNonProductionRuntime } from '#app/deployment-env.ts'
  * OAuth client of GitHub, Google, X, and Discord for user authentication
  * only; no provider access tokens are persisted.
  */
-export const oauthProviderIds = ['github', 'google', 'x', 'discord'] as const
+const oauthProviderIds = ['github', 'google', 'x', 'discord'] as const
 export type OauthProviderId = (typeof oauthProviderIds)[number]
 
 export function isOauthProviderId(value: string): value is OauthProviderId {
@@ -141,10 +142,7 @@ export function getEnabledOauthProviders(env: OauthProviderEnv) {
  * can exercise the full redirect flow without provider apps or network
  * access. Fails closed: mock mode never activates on a production runtime.
  */
-export function isMockOauthProvider(
-	env: OauthProviderEnv,
-	provider: OauthProviderId,
-) {
+function isMockOauthProvider(env: OauthProviderEnv, provider: OauthProviderId) {
 	const config = getOauthClientConfig(env, provider)
 	if (!config) return false
 	return config.clientId.startsWith('MOCK_') && isNonProductionRuntime(env)
@@ -152,7 +150,7 @@ export function isMockOauthProvider(
 
 const mockAuthorizationCode = 'kody-mock-oauth-code'
 
-export function getMockOauthProfile(provider: OauthProviderId): OauthProfile {
+function getMockOauthProfile(provider: OauthProviderId): OauthProfile {
 	switch (provider) {
 		case 'github':
 			return {
@@ -209,7 +207,7 @@ export function generateOauthRandomValue() {
 	return base64UrlEncode(bytes)
 }
 
-export async function createPkceCodeChallenge(codeVerifier: string) {
+async function createPkceCodeChallenge(codeVerifier: string) {
 	const digest = await crypto.subtle.digest(
 		'SHA-256',
 		new TextEncoder().encode(codeVerifier),
@@ -258,7 +256,7 @@ export async function buildAuthorizeRedirectUrl(input: {
 // Worker's full wall-time budget.
 const providerRequestTimeoutMs = 15_000
 
-export class OauthProviderRequestError extends Error {
+class OauthProviderRequestError extends Error {
 	constructor(message: string) {
 		super(message)
 		this.name = 'OauthProviderRequestError'
@@ -309,10 +307,10 @@ async function exchangeCodeForAccessToken(input: {
 		body: body.toString(),
 		signal: AbortSignal.timeout(providerRequestTimeoutMs),
 	})
-	const payload = (await response.json().catch(() => null)) as Record<
-		string,
-		unknown
-	> | null
+	const payload = (await response.json().catch((error: unknown) => {
+		reportHandledError('exchange-code-for-access-token-body-read', error)
+		return null
+	})) as Record<string, unknown> | null
 	const accessToken =
 		payload && typeof payload.access_token === 'string'
 			? payload.access_token
@@ -380,7 +378,8 @@ async function fetchGithubProfile(accessToken: string): Promise<OauthProfile> {
 			email = readString(primaryVerified, 'email')
 			emailVerified = Boolean(email)
 		}
-	} catch {
+	} catch (error) {
+		reportHandledError('fetch-github-profile-emails-read', error)
 		// The user:email scope can be revoked per-user; fall back to the
 		// public profile email (unverified).
 	}

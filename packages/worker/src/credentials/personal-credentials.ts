@@ -51,7 +51,7 @@ export type PersonalCredential = OrgCredential & {
 	ownerPersonId: PersonId
 }
 
-export const pinnedGrantRefusedMessage =
+const pinnedGrantRefusedMessage =
 	"This OAuth connection was made through another org's OAuth app, so it is pinned to that org and cannot be granted to any other org. Connect your account through this org's app, or with your own app, instead."
 
 /**
@@ -73,6 +73,23 @@ export async function loadPinnedOrgId(
 		.bind(ownerOrgId, credentialId)
 		.first<{ app_owner_id: string }>()
 	return row ? ownerIdFromStored(row.app_owner_id) : null
+}
+
+export async function assertCredentialManagedInOrg(
+	db: D1Database,
+	orgId: OwnerId,
+	credential: Pick<OrgCredential, 'kind' | 'id'>,
+	pinnedOrgId?: OwnerId,
+) {
+	const actualPin =
+		credential.kind === 'integration'
+			? await loadPinnedOrgId(db, orgId, credential.id)
+			: null
+	if (actualPin !== (pinnedOrgId ?? null)) {
+		throw new McpCallerError(
+			'Manage this connection in the team organization that owns its OAuth app.',
+		)
+	}
 }
 
 const notFoundMessage =
@@ -422,12 +439,15 @@ export async function deletePersonalCredentialOrgGrantsForMember(input: {
 export async function listPersonalCredentialCandidates(input: {
 	db: D1Database
 	actorPersonId: PersonId | null
+	actorPersonalOrgId?: OwnerId | null
 	orgId: OwnerId
 	now?: Date
 }): Promise<Array<PersonalCredential>> {
 	const actor = input.actorPersonId
 	if (!actor) return []
-	const actorPersonalOrgId = await loadPersonalOrgIdForPerson(input.db, actor)
+	const actorPersonalOrgId =
+		input.actorPersonalOrgId ??
+		(await loadPersonalOrgIdForPerson(input.db, actor))
 	if (input.orgId === actorPersonalOrgId) return []
 	if (!(await loadOrgBindingForOrg(input.db, actor, input.orgId))) return []
 	const rows = await input.db

@@ -1,8 +1,10 @@
 /** @jsxImportSource @emotion/react */
+import { TextLink } from '../components/text-link.tsx'
+import { Button } from '../components/button.tsx'
 import { useActorRef, useActor } from '@xstate/react'
 import { submissionGateState } from '#client/routes/submission-gate-state.ts'
 import { uiState, uiContext, sendUiEvent } from '#client/ui-actor.ts'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useState } from 'react'
 import {
 	passkeyCeremonyState,
 	type PasskeyCeremonyState,
@@ -18,11 +20,7 @@ import {
 	cardCss,
 	cardTitleCss,
 	descriptionCss,
-	getDangerPillCss,
-	getGhostButtonCss,
-	getPillButtonCss,
 	layoutMaxWidths,
-	primaryLinkCss,
 } from '#universal/styles/style-primitives.ts'
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import {
@@ -38,17 +36,16 @@ import {
 	formatNullableTimestamp,
 	formatTimestamp,
 } from '../components/local-timestamp.tsx'
-import { SiteLink } from '../components/site-link.tsx'
 import { useHydrated } from '../components/use-hydrated.ts'
 import { usePageInvalidation } from '../page-invalidation.ts'
 import { passkeyMutationOptions } from '../passkey-mutation.ts'
 import { useSubmitterScope } from '../use-submitter-scope.ts'
 import {
-	accountInputCss,
 	AccountManagementMessage,
 	AccountManagementShell,
 	AccountPageHeader,
 } from './account-management-components.tsx'
+import { Input } from '../components/input.tsx'
 type PasskeyListItem = {
 	id: string
 	name: string
@@ -129,13 +126,17 @@ export function AccountPasskeysPage({
 		onSettled: (_data, _error, submission) => submission.invalidate(),
 	})
 
-	useEffect(() => {
-		return () => {
-			const current = getCeremony()
-			if (current.status !== 'idle') current.controller.abort()
-			WebAuthnAbortService.cancelCeremony()
-		}
-	}, [getCeremony])
+	const cancelCeremonyOnDetach = useCallback(
+		(node: HTMLElement | null) => {
+			if (!node) return
+			return () => {
+				const current = getCeremony()
+				if (current.status !== 'idle') current.controller.abort()
+				WebAuthnAbortService.cancelCeremony()
+			}
+		},
+		[getCeremony],
+	)
 
 	async function handleRegisterPasskey() {
 		if (!runExclusiveActor.getSnapshot().can({ type: 'SUBMIT' })) return
@@ -309,6 +310,7 @@ export function AccountPasskeysPage({
 
 	return (
 		<AccountManagementShell
+			ref={cancelCeremonyOnDetach}
 			layout="form"
 			currentHref={currentHref}
 			maxWidth={layoutMaxWidths.content}
@@ -336,14 +338,14 @@ export function AccountPasskeysPage({
 							itself already satisfies multi-factor authentication.
 						</p>
 						<div>
-							<button
+							<Button
 								type="button"
 								disabled={isBusy}
-								css={primaryButtonCss}
+								variant="primary"
 								onClick={handleRegisterPasskey}
 							>
 								{isBusy ? 'Working...' : 'Register a passkey'}
-							</button>
+							</Button>
 						</div>
 					</section>
 
@@ -405,14 +407,12 @@ export function AccountPasskeysPage({
 														>
 															Nickname
 														</span>
-														<input
-															data-field-ring
+														<Input
 															type="text"
 															value={renameDraft}
 															maxLength={80}
 															disabled={isBusy}
 															aria-label="Passkey nickname"
-															css={accountInputCss}
 															onInput={(event) => {
 																setRenameDraft(
 																	(event.currentTarget as HTMLInputElement)
@@ -466,41 +466,41 @@ export function AccountPasskeysPage({
 											>
 												{isRenaming ? (
 													<>
-														<button
+														<Button
 															type="button"
 															disabled={isBusy}
-															css={primaryButtonCss}
+															variant="primary"
 															onClick={() => handleRenamePasskey(passkey.id)}
 														>
 															Save
-														</button>
-														<button
+														</Button>
+														<Button
 															type="button"
 															disabled={isBusy}
-															css={secondaryButtonCss}
+															variant="secondary"
 															onClick={cancelRename}
 														>
 															Cancel
-														</button>
+														</Button>
 													</>
 												) : (
-													<button
+													<Button
 														type="button"
 														disabled={isBusy}
-														css={secondaryButtonCss}
+														variant="secondary"
 														onClick={() => beginRename(passkey)}
 													>
 														Rename
-													</button>
+													</Button>
 												)}
-												<button
+												<Button
 													type="button"
 													disabled={isBusy}
-													css={dangerButtonCss}
+													variant="danger"
 													onClick={() => handleDeletePasskey(passkey.id)}
 												>
 													Delete
-												</button>
+												</Button>
 											</div>
 										</li>
 									)
@@ -512,16 +512,10 @@ export function AccountPasskeysPage({
 			}
 
 			<p css={{ margin: 0 }}>
-				<SiteLink href="/account" css={primaryLinkCss}>
-					Back to account
-				</SiteLink>
+				<TextLink href="/account">Back to account</TextLink>
 			</p>
 		</AccountManagementShell>
 	)
 }
-
-const primaryButtonCss = getPillButtonCss({ size: 'sm' })
-const secondaryButtonCss = getGhostButtonCss({ size: 'sm' })
-const dangerButtonCss = getDangerPillCss({ size: 'sm' })
 
 const mutationResources = ['loadAccountSecurity', 'loadAccountPage'] as const

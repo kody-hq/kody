@@ -7,6 +7,7 @@ import {
 } from '@kody-internal/shared/owner-person-ids.ts'
 import type { OrgRole } from '@kody-internal/shared/request-context.ts'
 import { expect, test } from 'vitest'
+import { machineAccessGrantSubjects } from '#worker/execution-contexts/machine-access.ts'
 import {
 	contextGrantSubjects,
 	type ExecutionContextRow,
@@ -42,6 +43,7 @@ const workerSrc = fileURLToPath(new URL('../', import.meta.url))
 /** Every lookup that asks "which grants reach this person", by file. */
 const lookupSites: Record<string, GrantSubjectChoices> = {
 	'authorization/access-compile.ts': liveGrantRowSubjects,
+	'execution-contexts/machine-access.ts': machineAccessGrantSubjects,
 	'execution-contexts/store.ts': contextGrantSubjects,
 	'orgs/repo.ts': grantOnlyBindingSubjects,
 	'mcp/capabilities/access/invites.ts': outsideInviterGrantSubjects,
@@ -60,25 +62,48 @@ const handWrittenSubjectMatches: Record<
 		reason:
 			"Lists a context's grantees (ADR 0096) by expanding its user and team grants, not matching a person to a grant.",
 	},
+	'execution-contexts/machine-access.ts': {
+		count: 4,
+		reason:
+			"Lists a capability's grantees by joining each user, team and profile grant to its handle, slug or name, and finds whose profile a grant belongs to on revoke. Neither matches a person to a grant.",
+	},
 	'orgs/access-writes.ts': {
 		count: 3,
 		reason:
 			'Exact subject identity: upsert dedupe and the list filter bind one subject type; listGrants keeps profile grants out of person listings.',
+	},
+	'integrations/pinned-connection-grants.ts': {
+		count: 1,
+		reason:
+			'Exact subject identity: dedupes the pinned owner grant, including past grants.',
 	},
 	'profiles/creator-grants.ts': {
 		count: 1,
 		reason:
 			"Profile subject identity (ADR 0092): checks the profile's own live creator grant.",
 	},
+	'org-transfer/snapshot.ts': {
+		count: 1,
+		reason: 'Joins profile metadata for transfer planning and reporting.',
+	},
+	'package-transfer/credential-caller-scopes.ts': {
+		count: 2,
+		reason: 'Enumerates guest callers by expanding live user and team grants.',
+	},
+	'package-runtime/package-app-profile.ts': {
+		count: 1,
+		reason:
+			"Profile subject identity (ADR 0104): replaces a package app profile's own grants at publish.",
+	},
 	'profiles/package-grants.ts': {
-		count: 3,
+		count: 4,
 		reason:
 			'Profile subject identity (ADR 0092): replace, remove, and list grants to one profile.',
 	},
 	'profiles/store.ts': {
-		count: 2,
+		count: 3,
 		reason:
-			"Profile subject identity (ADR 0092): loads and counts a profile chain's own grants.",
+			"Profile subject identity (ADR 0092): loads and counts a profile chain's own grants and finds one profile grant by id.",
 	},
 	'orgs/offboarding.ts': {
 		count: 1,
@@ -117,7 +142,9 @@ function workerSourceFiles(dir = workerSrc): Array<string> {
 	return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
 		const path = join(dir, entry.name)
 		if (entry.isDirectory()) {
-			return entry.name === 'test-support' ? [] : workerSourceFiles(path)
+			return entry.name === 'test-support' || entry.name.startsWith('.')
+				? []
+				: workerSourceFiles(path)
 		}
 		if (!/\.tsx?$/.test(entry.name) || /\.test\.tsx?$/.test(entry.name)) {
 			return []

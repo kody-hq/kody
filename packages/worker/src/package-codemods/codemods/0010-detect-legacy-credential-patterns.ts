@@ -39,29 +39,27 @@ export type LegacyCredentialPattern = (typeof legacyCredentialPatterns)[number]
  * Fixed messages only: findings reach the fleet operator, so they never
  * carry a credential name, file contents, or manifest values.
  */
-export const legacyCredentialPatternMessages: Record<
-	LegacyCredentialPattern,
-	string
-> = {
-	'literal secret':
-		'literal secret: names a secret, vault ref, or integration with a literal string. Declare it as a kody.credentials slot.',
-	'computed secret':
-		'computed secret: builds a secret name or placeholder at runtime. Declare each secret it can pick as a kody.credentials slot.',
-	'computed integration':
-		'computed integration: picks an integration name at runtime. Declare a kody.credentials oauth slot (multiple when it picks among accounts).',
-	'kody.mcp':
-		'kody.mcp: calls an MCP server by name. Declare a kody.credentials mcp slot for each server.',
-	'|scope=':
-		'|scope=: reads a package- or session-scoped secret bucket. Move the value to an org credential assigned to the package.',
-	secretMounts:
-		'secretMounts: declares kody.secretMounts. Keep mounts that stale static dependents still read (check static_dependents) and delete a mount only once no stale dependent reads it. New package code uses a kody.credentials slot instead of packageSecrets.get.',
-	'webhook secretName':
-		'webhook secretName: a webhook names its signing secret with secretName. Declare that secret as a kody.credentials slot.',
-	'plain http':
-		'plain http: fetches an http:// URL in a module that uses secret placeholders. The fetch gateway substitutes secrets only over HTTPS.',
-	'packageSecrets.get':
-		'packageSecrets.get: reads a kody.secretMounts alias through packageSecrets.get. It returns an opaque {{secret:…}} ref, never the value. The fetch gateway fills the ref in a header, the URL path or query, or a non-multipart text body of an HTTPS request to a host the secret allows.',
-}
+const legacyCredentialPatternMessages: Record<LegacyCredentialPattern, string> =
+	{
+		'literal secret':
+			'literal secret: names a secret, vault ref, or integration with a literal string. Declare it as a kody.credentials slot.',
+		'computed secret':
+			'computed secret: builds a secret name or placeholder at runtime. Declare each secret it can pick as a kody.credentials slot.',
+		'computed integration':
+			'computed integration: picks an integration name at runtime. Declare a kody.credentials oauth slot (multiple when it picks among accounts).',
+		'kody.mcp':
+			'kody.mcp: calls an MCP server by name. Declare a kody.credentials mcp slot for each server.',
+		'|scope=':
+			'|scope=: reads a package- or session-scoped secret bucket. Move the value to an org credential assigned to the package.',
+		secretMounts:
+			'secretMounts: declares kody.secretMounts. Keep mounts that stale static dependents still read (check static_dependents) and delete a mount only once no stale dependent reads it. New package code uses a kody.credentials slot instead of packageSecrets.get.',
+		'webhook secretName':
+			'webhook secretName: a webhook names its signing secret with secretName. Declare that secret as a kody.credentials slot.',
+		'plain http':
+			'plain http: fetches an http:// URL in a module that uses secret placeholders. The fetch gateway substitutes secrets only over HTTPS.',
+		'packageSecrets.get':
+			'packageSecrets.get: reads a kody.secretMounts alias through packageSecrets.get. It returns an opaque {{secret:…}} ref, never the value. The fetch gateway fills the ref in a header, the URL path or query, or a non-multipart text body of an HTTPS request to a host the secret allows.',
+	}
 
 export function legacyCredentialPatternFromMessage(
 	message: string,
@@ -112,12 +110,12 @@ type Scan = CredentialReferenceHandlers & {
 	constants: ReadonlyMap<string, string>
 }
 /**
- * A literal scope word, or a text-fallback computed suffix (`${` / quote +
- * `+`). The bare end-of-piece `|scope=` / `|scope=pack` form is only counted
+ * A literal package or session scope word, or a text-fallback computed
+ * suffix (`${` / quote + `+`). `|scope=user` names the caller's own secret,
+ * the same one an unscoped placeholder fills, so it is no bucket read. The bare end-of-piece `|scope=` / `|scope=pack` form is only counted
  * when {@link hasComputedScopeContinuation} proves a following expression.
  */
-const scopeSuffixPattern =
-	/\|scope=(?:(?:session|package|user)\b|\$\{|['"`]\s*\+)/
+const scopeSuffixPattern = /\|scope=(?:(?:session|package)\b|\$\{|['"`]\s*\+)/
 /** `|scope=` or a partial scope word at the end of a template/concat piece. */
 const computedScopePieceEndPattern = /\|scope=[a-z]*$/
 const textKodyMcpPattern =
@@ -324,7 +322,12 @@ function classifyNamedFields(
 		const key = getNodeName(property.key)
 		if (key == null) continue
 		if (spec.scopeFields.includes(key)) {
-			scan.add('|scope=')
+			// `scope: 'user'` is the caller's own secret, as without a scope.
+			const scope = resolveStringExpression(
+				property.value as AstNode,
+				constantsWithoutShadows(scan.constants, ancestors),
+			)
+			if (scope !== 'user') scan.add('|scope=')
 			continue
 		}
 		if (spec.fields.includes(key)) {
@@ -629,11 +632,11 @@ function readDeclaredSlotKinds(manifestSource: string | undefined) {
  * Scan every runtime-reachable module for credential references, in path
  * order. Unparseable modules fall back to a weaker text scan.
  */
-export function scanModuleCredentialReferences(
+export async function scanModuleCredentialReferences(
 	files: Record<string, string>,
 	handlersFor: (path: string, parsed: boolean) => CredentialReferenceHandlers,
 ) {
-	forEachScannableModule(files, (path, parsed, constants) => {
+	await forEachScannableModule(files, (path, parsed, constants) => {
 		const handlers = handlersFor(path, parsed != null)
 		if (parsed) {
 			detectInParsedModule(parsed, { ...handlers, constants })
@@ -646,9 +649,9 @@ export function scanModuleCredentialReferences(
 	})
 }
 
-function detectLegacyCredentialPatterns(
+async function detectLegacyCredentialPatterns(
 	files: Record<string, string>,
-): Array<PackageCodemodFinding> {
+): Promise<Array<PackageCodemodFinding>> {
 	const findings: Array<PackageCodemodFinding> = []
 	const manifestSource = Object.hasOwn(files, packageManifestPath)
 		? files[packageManifestPath]
@@ -667,7 +670,7 @@ function detectLegacyCredentialPatterns(
 		const patterns = patternsFor(packageManifestPath)
 		detectInManifest(manifestSource, (pattern) => patterns.add(pattern))
 	}
-	scanModuleCredentialReferences(files, (path) => {
+	await scanModuleCredentialReferences(files, (path) => {
 		const patterns = patternsFor(path)
 		const add = (pattern: LegacyCredentialPattern) => patterns.add(pattern)
 		return {
@@ -704,14 +707,14 @@ function detectLegacyCredentialPatterns(
 	)
 }
 
-function transformLegacyCredentialPatterns(
+async function transformLegacyCredentialPatterns(
 	files: Record<string, string>,
-): PackageCodemodTransformResult {
+): Promise<PackageCodemodTransformResult> {
 	return {
 		files,
 		changed: false,
 		changedPaths: [],
-		needsManual: detectLegacyCredentialPatterns(files),
+		needsManual: await detectLegacyCredentialPatterns(files),
 	}
 }
 

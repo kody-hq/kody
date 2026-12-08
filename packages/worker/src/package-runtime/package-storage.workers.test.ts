@@ -57,6 +57,8 @@ async function ensureSavedPackageArtifactSchema() {
 		is_private INTEGER NOT NULL DEFAULT 1 CHECK (is_private IN (0, 1)),
 		is_internet_visible INTEGER NOT NULL DEFAULT 0,
 		locked_at TEXT,
+		codemods_opted_out_at TEXT,
+		redirect_page_to_app INTEGER NOT NULL DEFAULT 0,
 		created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP),
 		updated_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP)
 	)`)
@@ -64,6 +66,8 @@ async function ensureSavedPackageArtifactSchema() {
 		'is_private INTEGER NOT NULL DEFAULT 1',
 		'is_internet_visible INTEGER NOT NULL DEFAULT 0',
 		'locked_at TEXT',
+		'codemods_opted_out_at TEXT',
+		'redirect_page_to_app INTEGER NOT NULL DEFAULT 0',
 	]) {
 		try {
 			await runSql(`ALTER TABLE saved_packages ADD COLUMN ${column}`)
@@ -81,6 +85,9 @@ async function ensureSavedPackageArtifactSchema() {
 		entry_point TEXT NOT NULL,
 		kv_key TEXT NOT NULL,
 		dependencies_json TEXT NOT NULL DEFAULT '[]',
+		built_in TEXT,
+		built_context_name TEXT,
+		bundle_sha256 TEXT,
 		created_at TEXT NOT NULL,
 		updated_at TEXT NOT NULL
 	)`)
@@ -867,5 +874,87 @@ export default async function run() {
 		expect(owner).toEqual({ before: 'do-not-leak', ownerWrote: 'yes' })
 		expect(own).toBe('outer')
 		await expectVaultIntact(userId, vault.packageId)
+	},
+)
+
+test(
+	'readOnlyPackageStorage() reads the bucket and rejects writes while packageStorage() in the same export still writes',
+	{ timeout: 90_000 },
+	async () => {
+		const userId = await setupUser()
+		const { packageId } = await publishPackage(
+			userId,
+			'readonly-notes',
+			'Read-only note storage',
+			'./note-check',
+			`import { packageStorage, readOnlyPackageStorage } from 'kody:runtime'
+export default async function noteCheck() {
+	const reader = readOnlyPackageStorage()
+	const rejected = async (run) => {
+		try {
+			await run()
+			return 'allowed'
+		} catch (error) {
+			return String(error?.message ?? error)
+		}
+	}
+	const insert = await rejected(() =>
+		reader.sql("insert into notes (name) values ('blocked')"),
+	)
+	const hasWriteMethods = ['set', 'delete', 'clear', 'sqlBatch'].some(
+		(name) => typeof reader[name] === 'function',
+	)
+	await packageStorage().set('written-by-export', 'yes')
+	await packageStorage().sql("insert into notes (name) values ('export-write')")
+	const batch = await packageStorage().sqlBatch([
+		{ query: 'insert into notes values (?) returning name', params: ['batch-write'] },
+		{ query: 'select name from notes where name = ?', params: ['seeded'] },
+	])
+	const failedBatch = await rejected(() => packageStorage().sqlBatch([
+		{ query: 'insert into notes values (?)', params: ['rolled back'] },
+		{ query: 'insert into notes values (?)', params: ['seeded'] },
+	]))
+	const rows = await reader.sql('select name from notes order by name asc')
+	return {
+		bucketId: reader.id,
+		readOnly: reader.readOnly,
+		insert,
+		hasWriteMethods,
+		readValue: await reader.get('written-by-export'),
+		batch: batch.map((result) => result.rows),
+		failedBatch,
+		names: rows.rows.map((row) => row.name),
+	}
+}`,
+		)
+		const runner = packageBucketRunner(userId, packageId)
+		for (const query of [
+			'create table if not exists notes (name text primary key)',
+			"insert into notes (name) values ('seeded')",
+		]) {
+			await runner.sqlQuery({ query, writable: true })
+		}
+
+		const bundle = await buildEntry(
+			userId,
+			`import noteCheck from 'kody:@kentcdodds/readonly-notes/note-check'
+export default async function main() {
+	return await noteCheck()
+}`,
+		)
+		const result = await runBundle(userId, bundle)
+		expect(result.error, JSON.stringify(result.result)).toBeUndefined()
+		expect(result.result).toEqual({
+			bucketId: buildPackageStorageId(packageId),
+			readOnly: true,
+			insert: expect.stringContaining(
+				'This package storage handle is read-only, so writes are not allowed.',
+			),
+			hasWriteMethods: false,
+			readValue: 'yes',
+			batch: [[{ name: 'batch-write' }], [{ name: 'seeded' }]],
+			failedBatch: expect.stringContaining('statement index 1'),
+			names: ['batch-write', 'export-write', 'seeded'],
+		})
 	},
 )

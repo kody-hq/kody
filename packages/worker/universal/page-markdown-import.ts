@@ -16,10 +16,13 @@ import {
 	type PageTextMark,
 } from './workspace-page.ts'
 
-type TextKind = Extract<PageBlock, { text: string }>['kind']
+type TextKind = Exclude<
+	Extract<PageBlock, { text: string }>['kind'],
+	'collapse' | 'link'
+>
 
-function inlineText(nodes: InlineNode[]): PageText {
-	const marks: PageTextMark[] = []
+function inlineText(nodes: Array<InlineNode>): PageText {
+	const marks: Array<PageTextMark> = []
 	let text = ''
 	function walk(node: InlineNode) {
 		const from = text.length
@@ -49,7 +52,7 @@ function inlineText(nodes: InlineNode[]): PageText {
 		const range = { from, to: text.length }
 		if (node.type === 'link' || node.type === 'image') {
 			const href = node.type === 'link' ? node.href : node.src
-			if (isPageLink(href) || href.startsWith('#'))
+			if (isPageLink(href) || href[0] === '#')
 				marks.push({ ...range, style: 'link', href })
 			return
 		}
@@ -70,7 +73,7 @@ function inlineText(nodes: InlineNode[]): PageText {
 }
 
 export function importMarkdownPage(source: string) {
-	const blocks: PageBlock[] = []
+	const blocks: Array<PageBlock> = []
 	const anchors = new Map<string, string>()
 	const headingCounts = new Map<string, number>()
 	let pendingAnchor: string | undefined
@@ -85,7 +88,7 @@ export function importMarkdownPage(source: string) {
 		}
 		blocks.push(block)
 	}
-	function convert(nodes: BlockNode[], context?: TextKind, listDepth = 0) {
+	function convert(nodes: Array<BlockNode>, context?: TextKind, listDepth = 0) {
 		for (const node of nodes) {
 			const id = crypto.randomUUID()
 			switch (node.type) {
@@ -173,7 +176,7 @@ export function importMarkdownPage(source: string) {
 	convert(parseKodyMarkdown(source).children)
 	function resolveLinks({ text, marks }: PageText): PageText {
 		const mapped = (marks ?? []).flatMap((mark) => {
-			if (mark.style !== 'link' || !mark.href.startsWith('#')) return [mark]
+			if (mark.style !== 'link' || mark.href[0] !== '#') return [mark]
 			const anchor = mark.href.slice(1)
 			const target = anchors.get(anchor)
 			return target ? [{ ...mark, href: '#block-' + target }] : []
@@ -183,13 +186,7 @@ export function importMarkdownPage(source: string) {
 	const content = writeWorkspacePage(
 		blocks.map((block) =>
 			'text' in block
-				? {
-						id: block.id,
-						kind: block.kind,
-						...resolveLinks(block),
-						...(block.checked !== undefined && { checked: block.checked }),
-						...(block.listDepth && { listDepth: block.listDepth }),
-					}
+				? { ...block, ...resolveLinks(block) }
 				: block.kind === 'table'
 					? {
 							...block,

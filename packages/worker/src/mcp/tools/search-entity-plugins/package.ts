@@ -4,7 +4,6 @@ import { listingAheadSearchNotice } from '#universal/community-listing-ahead.ts'
 import {
 	deterministicEmbedding,
 	embedTextForVectorize,
-	getCapabilityVectorIndex,
 } from '#worker/vectorize/embedding.ts'
 import {
 	CAPABILITY_SEARCH_RRF_K,
@@ -13,10 +12,10 @@ import {
 	reciprocalRankFusion,
 	sortIdsByScore,
 } from '#worker/vectorize/scoring.ts'
+import { vectorIndexForRead } from '#worker/vectorize/vector-index-resolver.ts'
 import { userVectorNamespace } from '#worker/vectorize/vector-namespaces.ts'
 import {
 	buildPackageSearchDocument,
-	buildPackageSearchProjection,
 	type PackageSearchProjection,
 } from '#worker/package-registry/manifest.ts'
 import { buildPackageImportSpecifier } from '#worker/package-registry/package-import-specifier.ts'
@@ -61,7 +60,7 @@ import {
 import type { PackageSearchRow, SearchCandidate } from '../search-types.ts'
 import { extractMeaningfulSearchTokens } from '../understand-search-query.ts'
 
-export function flattenReferencedTypeFields(
+function flattenReferencedTypeFields(
 	referencedTypes:
 		| ReadonlyArray<{ name: string; definition: string }>
 		| undefined,
@@ -95,7 +94,7 @@ function buildPackageExportSearchFields(
  * Parent package identity folded into export candidates so aliases (tags),
  * `kodyId`, scoped name, and name leaf help pick among that package's exports.
  */
-export function buildPackageExportParentIdentityFields(input: {
+function buildPackageExportParentIdentityFields(input: {
 	kodyId: string
 	name: string
 	tags: ReadonlyArray<string>
@@ -108,7 +107,7 @@ export function buildPackageExportParentIdentityFields(input: {
 	]
 }
 
-export function buildPackageActionMatches(input: {
+function buildPackageActionMatches(input: {
 	query: string
 	meaningfulTokens: ReadonlyArray<string>
 	exports: ReadonlyArray<PackageSearchProjection['exports'][number]>
@@ -168,7 +167,7 @@ export function buildPackageActionMatches(input: {
  * when the query clearly targets the export (multi-term hit or strong score)
  * and at least one term hits export-local fields (not parent identity alone).
  */
-export function shouldPromotePackageExportCandidate(
+function shouldPromotePackageExportCandidate(
 	actionMatch: PackageActionMatch,
 ): boolean {
 	const exportLocalMatchedTermCount =
@@ -310,8 +309,11 @@ async function queryPackageVectorScores(input: {
 	limit: number
 	queryVector?: ReadonlyArray<number>
 }): Promise<Map<string, number> | null> {
-	const index = getCapabilityVectorIndex(input.env)
-	if (!index || !input.userId) return null
+	if (!input.userId) return null
+	const index = vectorIndexForRead(input.env, {
+		namespace: userVectorNamespace(input.userId),
+	})
+	if (!index) return null
 	const recordIdByVectorId = new Map(
 		input.rows.map(
 			(row) => [savedPackageVectorId(row.record.id), row.record.id] as const,
@@ -673,9 +675,6 @@ export const packageSearchEntityPlugin = {
 			hidden: match.hidden,
 			...(exportSubpath ? { exportSubpath } : {}),
 			...(match.listingAhead === true ? { listingAhead: true as const } : {}),
-			...(match.exportCallContract
-				? { exportCallContract: match.exportCallContract }
-				: {}),
 			hostedUrl:
 				match.hasApp && username
 					? buildPackageHostedUrl({
@@ -697,13 +696,9 @@ export const packageSearchEntityPlugin = {
 		}
 	},
 	formatEntityDetail(detail, options) {
-		const exportProjection = buildPackageSearchProjection(
-			detail.manifest,
-			detail.files,
-		)
 		if (detail.section) {
 			const exportDetail = findPackageExportByFragment(
-				exportProjection.exports,
+				detail.exports,
 				detail.section,
 			)
 			if (exportDetail) {
@@ -723,11 +718,11 @@ export const packageSearchEntityPlugin = {
 				formatUnknownPackageExportError({
 					entityRef: buildEntityRef(detail.record.kodyId, 'package'),
 					section: detail.section,
-					exports: exportProjection.exports,
+					exports: detail.exports,
 				}),
 			)
 		}
-		const exportDetails = exportProjection.exports.map((exportDetail) => ({
+		const exportDetails = detail.exports.map((exportDetail) => ({
 			subpath: exportDetail.subpath,
 			description:
 				exportDetail.description ??
@@ -746,9 +741,15 @@ export const packageSearchEntityPlugin = {
 				webhook.rateLimitPerMinute ?? webhookDefaultRateLimitPerMinute,
 			replay: webhook.replay ?? null,
 			signedPayload:
-				webhook.verification?.type === 'url-secret'
-					? null
-					: (webhook.verification?.signedPayload ?? null),
+				webhook.verification?.type === 'hmac-sha256' ||
+				webhook.verification?.type === 'hmac-sha1'
+					? (webhook.verification.signedPayload ?? null)
+					: null,
+			formFields:
+				webhook.verification?.type === 'hmac-sha256' ||
+				webhook.verification?.type === 'hmac-sha1'
+					? (webhook.verification.formFields ?? null)
+					: null,
 			challenge: webhook.challenge ?? null,
 		}))
 		const appEntry = detail.manifest.kody.app?.entry ?? null
@@ -794,7 +795,7 @@ export const packageSearchEntityPlugin = {
 				'',
 				'## Skills',
 				'',
-				'Agent Skills shipped in this package (`skills/<name>/SKILL.md`). Open a skill file with search entity detail, or use Skills-over-MCP when the client and `mcp-skills-extension` flag support it.',
+				'Agent Skills shipped in this package (`skills/<name>/SKILL.md`). Open a skill file with search entity detail, or use Skills-over-MCP when the client supports it.',
 				'',
 				...skillManifestPaths.map((path) => {
 					const skillName = path.slice('skills/'.length, -'/SKILL.md'.length)
@@ -826,6 +827,7 @@ export const packageSearchEntityPlugin = {
 				...webhooks.map((webhook) => {
 					const replayParts = [
 						webhook.signedPayload ? `signed ${webhook.signedPayload}` : null,
+						webhook.formFields ? `form fields ${webhook.formFields}` : null,
 						webhook.replay?.timestampHeader
 							? `timestamp ${webhook.replay.timestampHeader}${webhook.replay.timestampFormat ? ` ${webhook.replay.timestampFormat}` : ''}`
 							: null,

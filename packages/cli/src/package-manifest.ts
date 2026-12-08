@@ -4,6 +4,7 @@
 
 import { readFile, realpath } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
+import { readPackageAppAssetsDirectoryValue } from '@kody-internal/shared/package-app-assets-declaration.ts'
 import {
 	formatPackageJobScheduleSummary,
 	parsePackageJobSchedule,
@@ -241,7 +242,7 @@ function parseApp(raw: unknown, where: string): PackageAppManifest | undefined {
 		entry: record.entry,
 		client,
 		...(clientExternals?.length ? { clientExternals } : {}),
-		assets: typeof record.assets === 'string' ? record.assets : undefined,
+		assets: readPackageAppAssetsDirectoryValue(record.assets),
 	}
 }
 

@@ -1,11 +1,11 @@
 import { timingSafeEqualString } from '@kody-internal/shared/timing-safe.ts'
 import { jsonResponse } from '#worker/json-response.ts'
-import {
-	type PackageWebhookChallenge,
-	type PackageWebhookSubscriptionChallenge,
-	webhookChallengeSecretName,
+import type {
+	PackageWebhookChallenge,
+	PackageWebhookSubscriptionChallenge,
 } from '#worker/package-registry/types.ts'
 import { computeWebhookHmacSignature } from './crypto.ts'
+import { WebhookSecretNeedUnmappedError } from './secret-needs.ts'
 
 export type WebhookChallengeConfig = PackageWebhookChallenge
 export type NormalizedWebhookChallenge = PackageWebhookSubscriptionChallenge
@@ -73,7 +73,13 @@ async function resolveChallengeSecret(input: {
 	secretName: string
 	resolveSecret: (name: string) => Promise<string | null>
 }): Promise<{ ok: true; value: string } | { ok: false; response: Response }> {
-	const value = await input.resolveSecret(input.secretName)
+	let value: string | null
+	try {
+		value = await input.resolveSecret(input.secretName)
+	} catch (error) {
+		if (!(error instanceof WebhookSecretNeedUnmappedError)) throw error
+		return { ok: false, response: challengeUnauthorizedResponse(error.message) }
+	}
 	if (value == null || value === '') {
 		return {
 			ok: false,
@@ -98,7 +104,7 @@ function whenValueAllows(
  * Identity for `subscription-challenge` configs. Kept so callers can share
  * one normalized type without branching on challenge.shape.
  */
-export function normalizeWebhookChallenge(
+function normalizeWebhookChallenge(
 	challenge: PackageWebhookChallenge,
 ): NormalizedWebhookChallenge {
 	return challenge
@@ -438,5 +444,3 @@ export function webhookChallengeAllowsPost(
 	if (!challenge) return false
 	return normalizeWebhookChallenge(challenge).method === 'POST'
 }
-
-export { webhookChallengeSecretName }

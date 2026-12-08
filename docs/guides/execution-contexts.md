@@ -2,67 +2,44 @@
 id: execution_contexts
 title: Execution contexts
 summary:
-  Run execute and automations on your own laptop or build server instead of Kody
-  cloud. Credentials stay in Kody cloud; the machine adds host folders, LAN, and
-  (after a local opt-in) shell commands via kody.command.run /
-  kody.command.start, from execute or saved packages, with the
-  execution_context:command grant. An experiment you turn on at
-  /account/experiments.
+  Run execute, jobs, webhooks, or package builds on your laptop or server. Set
+  up a machine, choose cloud fallback, check execute time limits, and share a
+  runner or grant access to named host commands.
+
 category: platform
 audience: agents
 ---
 
 # Execution contexts
 
-An execution context is a machine you run code on: your laptop, a home server,
-or a build box. Run `kody connect` there and `execute`, jobs, webhooks, and
-other automations can run on that machine instead of Kody cloud. Kody cloud is
-always there as the fallback.
-
-Use one when code needs something only a machine has: a folder on disk, a device
-on your local network, or a tool installed there.
-
-> [!WATCH] https://www.youtube.com/watch?v=i5qCOaIiYc8 Watch: Where Kody code
-> runs: the cloud, your laptop, or your own machine
-
-> [!NOTE] Execution contexts are an experiment, off until you turn them on at
-> [Experiments](https://kody.codes/account/experiments). An agent can turn them
-> on for you with `experimentSet` (see How to turn it on below).
+Run `kody connect` on a laptop or server to run code there instead of in Kody
+cloud. Use a machine when work needs local files, LAN access, or tools installed
+on that host. [Enable the experiment](#how-to-turn-it-on), then
+[add the machine](#set-up-a-machine) and
+[choose fallback](#the-chain-and-cloud-fallback).
 
 ## What changes on a machine
 
-A run on your machine has the same permissions and credentials as the same run
-on Kody cloud: the same token scopes, credential picks, package capabilities,
-org grants, Kody APIs, and workflows (a nested `execute` runs on Kody cloud).
-The context's runtime allowlist, if you set one, narrows what runs on it may
-call. Three things are added, and only when you allow them:
+The same token scopes, package grants, credentials, and Kody APIs apply. A
+context runtime allowlist can narrow the capabilities available. A context adds
+host folders, LAN, or [commands](#run-commands-on-the-machine) when allowed.
 
-- **Host folders.** Folders you allow with `kody context policy allow` (and that
-  the context's server grant includes) are mounted for the run.
-- **Local network.** With the server grant's egress set to `public-and-lan`
-  (`kody context grant lan on`), the run can reach devices on your network.
-- **Host commands.** After you turn them on at the machine, runs with the
-  command grant can run shell commands there (see
-  [Run commands on the machine](#run-commands-on-the-machine)).
+Cloud, contexts, and local CLI accept TypeScript modules. Update the daemon
+(`kody daemon update`) if the chain reports `typescript_daemon_outdated` or
+`package_runtime_daemon_outdated`. Published packages use their live runtime
+services, including storage and credential handles, on the context.
 
-Credentials stay in Kody cloud and never reach the machine. When code on your
-machine calls a service with a credential, that request leaves from Kody cloud,
-which adds the credential on the way out. The machine sees the response, not the
-credential.
+Credential-bearing requests leave through Kody cloud. See the
+[execution context protocol](../contributing/architecture/execution-contexts.md)
+for what stays in the cloud and what the machine can do with a run.
 
 ### Storage on a machine
 
-A context has no scratch storage. Ad hoc `execute` there has no
-`packageStorage()`, the same as on Kody cloud: the call throws. A published
-package you import (`import x from 'kody:@scope/package/export'`) uses its real
-hosted bucket, the one its cloud runs read and write. Each storage call (`get`,
-`set`, `list`, `sql`, and the rest) is a separate network round trip from the
-machine to Kody cloud, so a loop of small calls is much slower than the same
-loop on Kody cloud; batch work into fewer `sql` calls. A test that runs an
-imported package on a context touches that package's real data. For scratch
-storage, run the package's own code from its checkout under `kody dev` or
-`execute --target mock` (see
-[Local testing with `kody dev`](./package-apps.md#local-testing-with-kody-dev)).
+Ad hoc code has no `packageStorage()`. An imported published package uses its
+real hosted storage, including writes. Every call crosses the network; batch
+operations with `sql`. For scratch storage, use `kody dev` or
+`execute --target mock` from the
+[checkout](./package-apps.md#local-testing-with-kody-dev).
 
 ## Set up a machine
 
@@ -142,19 +119,25 @@ the context, so the daemon starts at login or boot and restarts after a crash:
   hidden and restarts the daemon after a crash. Windows on Arm runs the x64
   runtime under emulation.
 
-| Command                                        | What it does                                         |
-| ---------------------------------------------- | ---------------------------------------------------- |
-| `kody daemon status` (`--json`)                | Names each problem with the command that fixes it    |
-| `kody daemon logs` (`--lines <n>`, `--follow`) | Shows the daemon log                                 |
-| `kody daemon restart`                          | Restarts after runs in flight finish                 |
-| `kody daemon start` / `stop`                   | Starts or stops the service (or the running daemon)  |
-| `kody daemon pause` / `resume` (`--context`)   | Server-side pause: chains skip it, from anywhere     |
-| `kody daemon update` (`--context`)             | Updates now (same as `kody update` on this machine)  |
-| `kody daemon config [show\|set ...]`           | Concurrency cap and auto-update, from anywhere       |
-| `kody daemon install`                          | Installs the service, or repairs it                  |
-| `kody daemon uninstall` (`--unregister`)       | Removes the service and offers to revoke the context |
-| `kody daemon auto-update on\|off\|status`      | Auto-update switch for every daemon on this machine  |
-| `kody update`                                  | Installs the latest CLI and moves services onto it   |
+Running `kody daemon install` again (as `kody update` does) repairs the service:
+it starts a stopped one, restarts one on an older version or with a changed
+service file, and leaves a running, current one alone. It exits 0 once the
+service runs this CLI's version.
+
+| Command                                        | What it does                                           |
+| ---------------------------------------------- | ------------------------------------------------------ |
+| `kody daemon status` (`--json`)                | Names each problem with the command that fixes it      |
+| `kody daemon health` (`--max-age <s>`)         | Exits 0 only while connected: a container health check |
+| `kody daemon logs` (`--lines <n>`, `--follow`) | Shows the daemon log                                   |
+| `kody daemon restart`                          | Restarts after runs in flight finish                   |
+| `kody daemon start` / `stop`                   | Starts or stops the service (or the running daemon)    |
+| `kody daemon pause` / `resume` (`--context`)   | Server-side pause: chains skip it, from anywhere       |
+| `kody daemon update` (`--context`)             | Updates now (same as `kody update` on this machine)    |
+| `kody daemon config [show\|set ...]`           | Concurrency cap and auto-update, from anywhere         |
+| `kody daemon install`                          | Installs the service, or repairs it                    |
+| `kody daemon uninstall` (`--unregister`)       | Removes the service and offers to revoke the context   |
+| `kody daemon auto-update on\|off\|status`      | Auto-update switch for every daemon on this machine    |
+| `kody update`                                  | Installs the latest CLI and moves services onto it     |
 
 Install the CLI globally (`npm install -g @kodycodes/cli`). The service refuses
 to run from `npx`, `pnpm dlx`, or `bunx`, because those copies are deleted.
@@ -182,24 +165,11 @@ fixes: approve the dialog and retry, move the key to a file with
 `kody connect --name <name> --key-storage file`. Stopping the daemon (Ctrl-C or
 SIGTERM) while the dialog is open also stops the Keychain request.
 
-Daemons auto-update by default: on start and about every 4 hours each daemon
-(service, terminal, or desktop app) checks npm, installs the verified newer
-`@kodycodes/cli` into a Kody-managed folder, waits for runs in flight and
-background host commands to finish, and relaunches onto it. It never downgrades,
-keeps the old version when an update fails, and logs each step.
-`kody daemon auto-update off` (or **This machine** in the desktop app) turns it
-off on that machine; see
-[execution contexts](../use/execution-contexts.md#auto-update).
-
-The context page shows the daemon's CLI version, whether auto-update is on,
-flags it when a newer `@kodycodes/cli` is out (run `kody update` on the
-machine), and says whether it runs as a background service or in a terminal.
-
-One runner per machine: the service, a terminal `kody daemon`, and the desktop
-app share one lock per context, so a second daemon refuses (a service waits)
-instead of replacing the first in a loop. The desktop app adopts an existing
-service and registration instead of starting or registering a second one; see
-[one runner per machine](../use/execution-contexts.md#one-runner-per-machine).
+The context page shows the CLI version and update status. See
+[Auto-update](../use/execution-contexts.md#auto-update) for timing and rollback,
+and
+[One runner per machine](../use/execution-contexts.md#one-runner-per-machine)
+for desktop/service interaction.
 
 ### Stop, pause, and remote control
 
@@ -283,37 +253,71 @@ service disables itself instead of restarting. Remove the leftover service with
 A run on an execution context does not use your Worker compute allowance: the
 code runs in workerd on your machine, not in a Kody cloud Dynamic Worker. When a
 run falls back to Kody cloud, it counts like any other cloud run (one unit the
-first time that worker runs on a UTC day). Anything the run calls that runs on
-Kody cloud, such as a nested `execute`, counts on Kody cloud.
+first time that worker runs on a UTC day). Nested `execute` follows your chain
+too, so it only counts on Kody cloud when it falls back or pins `"cloud"`.
 
 ## The chain and cloud fallback
 
-Your chain is the ordered list of places Kody tries for your runs, up to three
-contexts, with Kody cloud last. For each run Kody walks the chain and uses the
-first entry that can take it. An entry is skipped when it is offline, busy, you
-lost access to it, or it lacks what the run `requires`. When no context can take
-the run, it runs on Kody cloud.
+Kody tries up to eight contexts in order, with cloud last if included. It skips
+a machine that is offline, busy, inaccessible, or missing a requirement.
 
-A run can also pick where it goes:
+| Run field                                    | Routing                                                                                                                         |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `context: "my-laptop"`                       | Pin one machine; add `fallback: "chain"` to allow fallback                                                                      |
+| `chain: ["my-laptop", "build-box", "cloud"]` | Use that order for this run; [omit cloud for strict routing](../../packages/worker/src/execution-contexts/routing.node.test.ts) |
+| `requires: ["fs"]` or `["lan"]`              | Skip cloud and machines without that access                                                                                     |
 
-- `context: "my-laptop"` runs there and does not fall back. Add
-  `fallback: "chain"` to fall back to your chain instead of failing.
-- `chain: ["my-laptop", "build-box", "cloud"]` uses that order for this run. A
-  chain without `"cloud"` is strict: it fails instead of using Kody cloud.
-- `requires: ["fs"]` or `requires: ["lan"]` skips Kody cloud and any context
-  without host folders or LAN.
+Jobs, webhooks, subscriptions, and workflow steps without `execution` follow the
+acting person's chain but use cloud if every machine is offline or busy, even
+with a strict stored chain. Explicit routing keeps its own fallback and
+`whenOffline` rules.
+
+Heartbeats arrive every 30 seconds. Kody skips a machine after 45 seconds
+without one or after 10 seconds without accepting an offer. A waking daemon
+pings before deciding its connection has dropped.
 
 ## Busy machines
 
-The machine decides how many runs it takes at once:
-`kody daemon --max-concurrent <n>` or the `KODY_CONTEXT_MAX_CONCURRENT`
-environment variable, from 1 to 8 (default 2). A shared context's grant can
-lower that limit for other people but never raise it.
+Kody decides how many runs a machine takes at once:
+`kody daemon config set max-concurrent <n>` or `executionContextDaemonConfig`
+with `max_concurrent`, from 1 to 8 (default 2). Changing it needs Manage on the
+context
+([test](../../packages/worker/src/execution-contexts/commands.node.test.ts)). A
+running daemon applies a change live, with no restart, and runs in flight keep
+running.
 
 When every slot is taken, the machine is busy, and busy works like offline: the
 run moves to the next chain entry or Kody cloud. A run that named one `context`
 without `fallback: "chain"` fails instead, with an error that says to retry when
 a run finishes or pass `fallback: "chain"`.
+
+## Time limits on a machine
+
+Hosted execute returns `inProgress` after about 45 s, before the run times out.
+Its default sandbox time budget is 90 s, but cloud work can end sooner after
+that response. See
+[how to follow a hosted run](../use/execute.md#recovering-from-mcp-client-timeouts).
+
+A context uses the same
+[sandbox budget as Kody cloud](../use/execute.md#time-limits) for each surface,
+including 5 minutes for subscription deliveries. This applies to own and shared
+machines. An explicit grant override can raise the limit to 15 minutes; the
+displayed 90 s default does not override it. Publish builds use a
+[separate timeout](../../packages/worker/src/execution-contexts/routing.ts).
+
+Set `executionContextUpdate({ id, grant: { limits: { timeoutMs } } })`. Omit
+`timeoutMs` to leave it unchanged; use `null` to clear it. Check
+`executionContextGet` at `grantSummary.timeoutMsExplicit`.
+
+- **Execute:** MCP stops waiting after about 45 s; `kody execute --context`
+  after about 105 s. Both return `inProgress: true` and `runId` while the
+  machine keeps running.
+- **Automations:** after 5 minutes, the automation result is
+  `status: "running_on_execution_context"` with the context run's `runId`.
+- **Deadline:** `runGet` reports the budget and cancellation reason `deadline`.
+  When hop timing is available, batch slow network calls to Kody. If the machine
+  never reports an end, Kody reconciles to `platform_interrupted` a few minutes
+  after the deadline.
 
 ## Where a run ran: `ranOn`
 
@@ -365,93 +369,84 @@ on Kody cloud cannot be cancelled this way.
 
 ## Run commands on the machine
 
-With host commands on, code in a run on the machine calls `kody.command.*` from
-`kody:runtime`. Commands run as the user running the daemon, in a real shell
-(`$SHELL -c`, else `/bin/sh -c`), with that user's `PATH` and tools. On Windows
-the shell is PowerShell (`pwsh`, else `powershell.exe`, UTF-8 output); pass
-`shell: 'cmd'` for `cmd.exe`. `file` resolves through `PATH`/`PATHEXT`, so
-`{ file: 'npm', args: ['test'] }` runs `npm.cmd`, and every kill ends the whole
-process tree.
+Enable [Host commands](../use/execution-contexts.md#host-commands) only if you
+trust the code you run. The same grant applies to ad hoc, saved package, app,
+and automation code. Pin a context without fallback if commands are required.
 
 ```ts
 import { kody } from 'kody:runtime'
 
 const result = await kody.command.run({
-	command: 'git status --short && npm test',
-	cwd: '/Users/me/code/app', // absolute, must exist
-	env: { CI: '1' }, // added to the daemon's environment
-	timeoutMs: 120_000, // default 60 s, max 15 min
+	file: 'git',
+	args: ['status', '--short'],
+	cwd: '/home/me/project',
+	timeoutMs: 120_000,
 })
-// { commandId, exitCode, signal, timedOut, stdout, stderr,
-//   stdoutTruncated, stderrTruncated, durationMs }
 ```
 
-- `command` is shell text. To skip the shell, pass `file` and `args` instead
-  (`{ file: 'git', args: ['clone', url] }`).
-- `stdin` (string, up to 5 MB) is written to the command, then closed.
-- Output keeps the last `maxOutputBytes` of each stream (default 256 KB, max 4
-  MB); `stdoutTruncated` says when earlier bytes were dropped.
-- A non-zero exit is a result, not an error. Errors are for denials and bad
-  input.
+Use `command` for shell text; use `file` and `args` to run a program. `stdin`
+closes after at most 5 MB of input; `env` adds variables. `timeoutMs` defaults
+to 60 s and caps at 15 min. Output keeps the last `maxOutputBytes` per stream
+(256 KB default, 4 MB max) with truncation flags. A nonzero exit is a result,
+not a tool error.
 
-Builds outlive a run's timeout, so start them in the background and poll:
+For longer work, `kody.command.start` returns a `commandId`. Use `output` with
+returned stdout/stderr offsets, `status`, `kill` (TERM then KILL), or `list`.
+Background commands survive the starting run, not a daemon restart or commands
+being disabled. Up to 16 can run, each for 2 hours by default (24 hours max)
+with 4 MB per output stream. Only the starter can read or kill one.
 
-```ts
-const job = await kody.command.start({
-	command: 'npm ci && npm run build',
-	cwd: '/Users/me/code/app',
-})
-// later, in this or another run on the same machine:
-const page = await kody.command.output({
-	commandId: job.commandId,
-	stdoutOffset: 0, // pass back the returned offsets to read the next chunk
-	stderrOffset: 0,
-})
-// { state, exitCode, stdout, stderr, stdoutOffset, stderrOffset, done, ... }
-await kody.command.status({ commandId: job.commandId })
-await kody.command.kill({ commandId: job.commandId }) // SIGTERM, then SIGKILL
-await kody.command.list() // your background commands on this machine
-```
+| Error                                        | Action                                     |
+| -------------------------------------------- | ------------------------------------------ |
+| `execution_context_commands_off`             | Enable commands on the machine             |
+| `execution_context_command_not_granted`      | Check the context grant and token scope    |
+| `execution_context_command_requires_context` | Route to a machine, not cloud or local CLI |
 
-Background commands run for up to `timeoutMs` (default 2 hours, max 24 hours),
-keep the last 4 MB of each stream, and live in the daemon, so they keep running
-after the run that started them ends. Up to 16 run at once. Only the person who
-started one can read or kill it. Restarting the daemon or turning commands off
-stops them.
-
-When a command cannot run, the error names what is missing:
-
-| Code                                         | Meaning                                                                                      |
-| -------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| `execution_context_commands_off`             | The machine has not turned host commands on                                                  |
-| `execution_context_command_not_granted`      | You lack `execution_context:command` on this context, or the run's token scopes leave it out |
-| `execution_context_command_requires_context` | The run is in Kody cloud (including fallback) or a `--local` run                             |
-
-Busy and offline machines fall back the same way as other runs. A run that fell
-back to Kody cloud gets `execution_context_command_requires_context` from
-`kody.command.*`, so pin `context` without `fallback` when the code needs
-commands. Scheduled, triggered, and app-visit runs routed to the machine use
-commands the same way as `execute`.
-
-Saved packages can call `kody.command.*` too: package code (including an
-imported community package) running on the machine gets the same host commands
-under the same machine opt-in, command grant, and denials as code in `execute`.
-
-Turn host commands on with `kody context commands on` or **Machine › Allow
-commands** in the Kody desktop app. Only the machine can turn them on; turn them
-off from the machine, the website, or `executionContextUpdate` with
-`{ "grant": { "commands": { "enabled": false } } }`. Every command start and
-finish is in `executionContextAuditList` (`command_started`, `command_finished`)
-with the command, folder, exit code, and caller. Environment values are never
-recorded. See [Host commands](../use/execution-contexts.md#host-commands) for
-the security trade-off in plain words.
-
-On macOS, commands that control other apps (Messages via `osascript`) need
-Automation permission for the process running the daemon. Contacts lookups
-through the macOS Contacts framework need a separate Contacts prompt (desktop
-0.1.5 or later). Only the desktop app's own runner gets Kody's permission; a CLI
-service or terminal daemon does not, even when the desktop app adopts it. See
+For process permissions on macOS, see
 [macOS app control](../use/execution-contexts.md#macos-app-control).
+
+### Define a named command
+
+A named command lets runs on the machine start one program with checked
+arguments, with the shell (`kody context commands`) off. Define it on the
+machine with `kody context capability add command <file.json>` (the same name
+replaces it; `kody context capability list` shows what is defined):
+
+```json
+{
+	"name": "kdocker",
+	"description": "Docker compose for the media box",
+	"exec": ["docker", "compose", "-f", "/srv/media/compose.yaml"],
+	"args": [["ps"], ["restart", { "pattern": "[a-z0-9-]+" }]],
+	"timeoutMs": 120000
+}
+```
+
+A run calls
+`kody.command.run({ capability: 'kdocker', args: ['restart', 'plex'] })`, and
+the machine runs `docker compose -f /srv/media/compose.yaml restart plex` with
+no shell (on Windows, a `.cmd` or `.bat` program runs through `cmd.exe`).
+
+- `exec`: the program (a name on `PATH` or an absolute path) and its fixed
+  leading arguments. The call's arguments come after them.
+- `args`: the allowed shapes. A call must match one exactly: the same number of
+  arguments, each equal to the word or matching `{ "pattern": "..." }`.
+- A pattern is a JavaScript regular expression (`u` flag, 1 to 200 characters)
+  that must match the whole argument: it is checked as `^(?:pattern)$`, so
+  `[a-z0-9-]+` refuses `plex; rm -rf ~`.
+- `[[]]` allows only a call with no arguments; add `[]` beside other shapes to
+  allow both.
+- Optional: `cwd` (absolute, default your home folder), `background: true` (also
+  allows `kody.command.start`), `timeoutMs` (the ceiling a call can ask for,
+  1000 to 3600000, default 120000; `kody.command.run` still stops at 15
+  minutes), and `description`.
+
+A named command does not use the `execution_context:command` grant. The operator
+can use it, anyone else needs it shared with
+`executionContextMachineAccessGrant` (`machine_capability:use`), and a token
+needs the `machine_capability:use` scope. A saved package declares it in
+`kody.machine`; see [Host commands](../use/execution-contexts.md#host-commands)
+for every rule.
 
 ## Sharing a context
 
@@ -526,14 +521,17 @@ run with an `execution` setting of the same shape: `context` (with optional
 `fallback: "chain"`) or their own `chain`, plus `requires`. Set it in the
 package manifest (`kody.jobs.<name>.execution`, `kody.webhooks[].execution`,
 `kody.subscriptions.<topic>.execution`) or override it with
-`automationExecutionSet` or in the UI. An override wins over the manifest;
-`{ context: "cloud" }` pins an automation to Kody cloud.
+`automationExecutionSet` or in the UI. An override wins over the manifest; a
+bare `{ context: "cloud" }` pins an automation to Kody cloud. A job's `entry` or
+a subscription's `handler` can run on a context without being listed under
+`exports`. Webhooks name a package export.
 
-By default an automation whose target is offline or busy fails. With
-`whenOffline: "queue"`, a later reachable entry in the chain, Kody cloud
-included, takes the run. The run waits for the machine (for `queueMinutes`,
-default 60, up to 1440) only when nothing later in the chain can take it. Before
-a queued run starts, Kody checks access, the grant, and the flag again.
+If no target can take an explicitly routed run, it fails by default. With
+`whenOffline: "queue"`, Kody can queue the run on an offline or busy machine,
+even when it is the only target. A reachable later target, including Kody cloud,
+takes the run instead. The queue waits for up to `queueMinutes` (default 60, max
+1440). Before a queued run starts, Kody checks access, the grant, and the flag
+again.
 
 ## How to turn it on
 
@@ -553,6 +551,13 @@ Turn it off the same way. It is only for your account.
 
 ## Related
 
+The context operator can turn **Hop recording** on or off in the Daemon card.
+Sharing Manage access does not grant that switch
+([daemon config authorization test](../../packages/worker/src/execution-contexts/mutation-scopes.node.test.ts)).
+Recording expires 24 hours after activation; turning it on while active keeps
+the existing expiry. See
+[recording and reading hop timings](../contributing/execution-context-performance.md#read-the-run-record).
+
 - [Execute field reference](../use/execute.md) for `context`, `chain`,
   `fallback`, and `requires`
 - [Execution contexts field reference](../use/execution-contexts.md)
@@ -561,51 +566,35 @@ Turn it off the same way. It is only for your account.
 
 ## Try publishing from a context
 
-Publishing from a context is part of the Execution contexts experiment. The one
-switch at
-[kody.codes/account/experiments](https://kody.codes/account/experiments) turns
-on both execution contexts and publishing from them; turning it off turns both
-off.
+After [enabling the experiment](#how-to-turn-it-on) and running `kody connect`
+on the build machine:
 
-1. Turn on **Execution contexts** at
-   [Experiments](https://kody.codes/account/experiments).
-2. Run `kody connect` on the machine that should build your packages.
-3. Publish on it: `kody package publish @you/pkg --context my-box`. Use
-   `--context cloud` to build on Kody cloud instead. A named context never falls
-   back.
-4. Optional: bind a package to one machine in `package.json`:
+```sh
+kody package publish @you/pkg --context my-box
+```
 
-   ```json
-   { "kody": { "publish": { "execution": { "context": "my-box" } } } }
-   ```
+A named context never falls back. Use `--context cloud` to override it. To bind
+the package to a machine, set this in `package.json`:
 
-   A bound publish that names no context builds only there. When that machine is
-   offline, busy, or its build fails, the publish fails with an error that says
-   how to pass `--context` or change the binding. It never falls back to your
-   chain or Kody cloud.
+```json
+{ "kody": { "publish": { "execution": { "context": "my-box" } } } }
+```
 
-With no `--context` and no binding, a publish follows your chain like `execute`:
-the contexts you operate, in order, then Kody cloud unless your chain is strict.
-`kody package publish @you/pkg --build local` builds on the machine you run the
-CLI on instead, after pushing HEAD. With the experiment off, every publish
-builds on Kody cloud. More detail:
-[publish large packages](./publish-large-packages.md).
+A bound publish fails if the machine is unavailable or its build fails. Without
+a name or binding, publish follows the operator's chain. With the experiment
+off, builds run on cloud. For a local build of pushed HEAD, use
+`kody package publish @you/pkg --build local`. See
+[Publish large packages](./publish-large-packages.md).
 
 ## Publish builds
 
-With the `publish-offload` flag also on, a publish follows your chain the same
-as `execute`: the first context you operate that can take it builds the package,
-and Kody cloud is last unless your chain is strict. `--context <name>` (or
-`context` on `packagePublishExternalPush`) picks one for this publish and never
-falls back. A package can bind its publishes to one context with
-`kody.publish.execution.context` in `package.json`. A bound publish that names
-no context fails when that context is unavailable, instead of falling back. See
-[where a publish builds](./publish-large-packages.md#where-a-publish-builds).
+With `publish-offload` enabled, `kody package publish <package> --build context`
+uses an execution context to bundle the pushed commit. Kody verifies the upload
+and handles publication.
 
-`kody package publish <package> --build context` asks a context you operate to
-bundle the package. The run carries no user code and no credentials: the daemon
-clones the pushed commit with a read-only, single-repo token that expires in
-about five minutes and uploads the build with a per-build ticket. Kody checks
-the upload and writes the registry itself. Every credential kind, not only CLI
-logins, needs `execution_context:execute` to route a run to a context. See
-[publish large packages](./publish-large-packages.md).
+See [Where a publish builds](./publish-large-packages.md#where-a-publish-builds)
+for context selection and cloud fallback, and
+[What the daemon receives](./publish-large-packages.md#what-the-daemon-receives)
+for the clone token and upload ticket. A scoped credential needs
+`execution_context:execute` to route a run to a context.
+[Routing scope check](../../packages/worker/src/execution-contexts/routing.ts).

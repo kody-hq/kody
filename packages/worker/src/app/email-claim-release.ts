@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { getUniqueConstraintField } from '#worker/database-errors.ts'
 import { isNonProductionRuntime } from '#app/deployment-env.ts'
 import { sendGatedTransactionalEmail } from '#worker/email/transactional-send-policy.ts'
@@ -196,7 +197,12 @@ async function sendEmailClaimReleaseLink(input: {
 
 	async function discardNewToken() {
 		if (restorePrevious) {
-			await restorePrevious().catch(() => undefined)
+			await restorePrevious().catch((error: unknown) => {
+				reportHandledError(
+					'send-email-claim-release-link-restore-previous',
+					error,
+				)
+			})
 			return
 		}
 		await input.env.APP_DB.prepare(
@@ -204,7 +210,9 @@ async function sendEmailClaimReleaseLink(input: {
 		)
 			.bind(tokenHash)
 			.run()
-			.catch(() => undefined)
+			.catch((error: unknown) => {
+				reportHandledError('send-email-claim-release-link-discard-token', error)
+			})
 	}
 
 	const emailConfig = getEmailClaimReleaseConfig({

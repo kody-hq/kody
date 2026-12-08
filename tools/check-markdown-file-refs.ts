@@ -1,5 +1,6 @@
 import { readdir, readFile, stat } from 'node:fs/promises'
 import path from 'node:path'
+import { checkDocLinkTargets } from './check-doc-link-targets.ts'
 import { isExecutedDirectly } from './node-runtime.ts'
 
 /**
@@ -141,7 +142,10 @@ export function evaluateMarkdownFileReferences(input: {
 export async function checkMarkdownFileRefs(
 	repoRoot: string,
 ): Promise<MarkdownFileRefCheckResult> {
-	const references = await collectRepoMarkdownFileReferences(repoRoot)
+	const markdownFiles = await readRepoMarkdownFiles(repoRoot)
+	const references = Array.from(markdownFiles, ([relativePath, content]) =>
+		collectMarkdownFileReferences({ relativePath, content }),
+	).flat()
 	const stats = await prefetchReferenceStats(repoRoot, references)
 	const issues = evaluateMarkdownFileReferences({
 		references,
@@ -152,6 +156,7 @@ export async function checkMarkdownFileRefs(
 				stats.get(repoRelativePath)?.isDirectory() === true,
 		},
 	})
+	issues.push(...(await checkDocLinkTargets(repoRoot, markdownFiles)))
 	return { ok: issues.length === 0, issues }
 }
 
@@ -325,14 +330,14 @@ function parentDirectory(repoRelativePath: string) {
 	return repoRelativePath.slice(0, index)
 }
 
-async function collectRepoMarkdownFileReferences(repoRoot: string) {
+async function readRepoMarkdownFiles(repoRoot: string) {
 	const files = await listMarkdownFiles(repoRoot)
-	const references: Array<MarkdownFileReference> = []
+	const markdownFiles = new Map<string, string>()
 	for (const relativePath of files) {
 		const content = await readFile(path.join(repoRoot, relativePath), 'utf8')
-		references.push(...collectMarkdownFileReferences({ relativePath, content }))
+		markdownFiles.set(relativePath, content)
 	}
-	return references
+	return markdownFiles
 }
 
 async function prefetchReferenceStats(
@@ -397,7 +402,7 @@ export async function main(repoRoot: string = process.cwd()) {
 	console.error(
 		[
 			`Markdown file reference check failed (${String(result.issues.length)} issue(s)).`,
-			'Inline repo paths and relative links must point at files in the tree.',
+			'Repo paths, docs routes, guide IDs and linked anchors must resolve.',
 			'Generated wrangler configs (wrangler-*.generated.json) and local .env files are ignored.',
 			'',
 			...result.issues.map(

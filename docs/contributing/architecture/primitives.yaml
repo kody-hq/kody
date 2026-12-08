@@ -58,6 +58,19 @@ primitives:
       - docs/contributing/decisions/0012-universal-layer.md
       - docs/contributing/decisions/0028-list-detail-expand.md
 
+  - id: page-sections
+    group: surfaces
+    name: Server-rendered page sections
+    summary:
+      TanStack Query reads started in route loaders and streamed through
+      PageSection with size-matched placeholders.
+    code:
+      - packages/worker/start/page-query.ts
+      - packages/worker/start/components/page-section.tsx
+    docs:
+      - docs/contributing/app-performance.md
+    adrs: []
+
   - id: desktop-shell
     group: surfaces
     name: Native desktop shell
@@ -92,7 +105,7 @@ primitives:
     group: surfaces
     name: Public status page
     summary:
-      Independently deployed status worker (status.kody.codes) probing public
+      Independently deployed status worker (status.kody.build) probing public
       endpoints every minute, storing history in its own Durable Object, and
       emailing operator alerts under a capped policy.
     code:
@@ -154,7 +167,7 @@ primitives:
     summary:
       Service-binding-only worker owning RepoPushQueueV1, the per-repo Durable
       Object that lands receive-pack packs in storage and sends them to
-      Artifacts one at a time in FIFO order for repo-push-queue flagged repos.
+      Artifacts one at a time in FIFO order for every plain-repo push.
     code:
       - packages/push-queue-worker/
     adrs:
@@ -227,7 +240,7 @@ primitives:
       - packages/worker/src/app/handlers/account-passkeys.ts
       - packages/worker/src/app/email-verification.ts
       - packages/worker/src/app/onboarding-data.ts
-      - packages/worker/src/app/two-factor.ts
+      - packages/worker/src/identity/two-factor.ts
       - packages/worker/src/app/verify-session.ts
       - packages/worker/src/app/passkeys.ts
       - packages/worker/src/app/webauthn.ts
@@ -237,6 +250,8 @@ primitives:
       - docs/contributing/social-login.md
     adrs:
       - docs/contributing/decisions/0030-discord-guilds-join-on-social-login.md
+      - docs/contributing/decisions/0102-whats-new-email.md
+      - docs/contributing/decisions/0103-marketing-opt-in.md
 
   - id: mcp-oauth
     group: auth
@@ -452,6 +467,8 @@ primitives:
     code:
       - packages/worker/src/package-runtime/package-app.ts
       - packages/worker/src/package-runtime/package-app-authority.ts
+      - packages/worker/src/package-runtime/package-app-profile.ts
+      - packages/worker/src/package-runtime/package-app-profile-publish.ts
       - packages/worker/src/package-runtime/package-app-assets.ts
       - packages/worker/src/package-runtime/package-app-tsconfig.ts
       - packages/worker/src/package-runtime/module-graph-client-bundle.ts
@@ -465,6 +482,7 @@ primitives:
       - docs/contributing/decisions/0071-package-app-custom-domains.md
       - docs/contributing/decisions/0089-packages-declare-capabilities.md
       - docs/contributing/decisions/0098-kody-hosted-build-boxes.md
+      - docs/contributing/decisions/0104-package-apps-act-as-a-publisher-profile.md
 
   - id: jobs
     group: assistant
@@ -568,6 +586,22 @@ primitives:
       - docs/contributing/architecture/data-storage.md
     adrs: []
 
+  - id: app-starters
+    group: assistant
+    name: App starters
+    summary:
+      Admin-ranked list of @kody package apps that search recommends when an
+      agent makes an app, validated against package.json kody.starter.
+    code:
+      - packages/worker/src/app-starters
+      - packages/worker/src/mcp/capabilities/admin/admin-app-starter-add.ts
+      - packages/worker/src/mcp/capabilities/admin/app-starter-shared.ts
+      - packages/worker/src/mcp/tools/search-app-starters.ts
+      - packages/worker/start/pages/admin-starter-templates.tsx
+    docs:
+      - docs/guides/making-great-apps.md
+    adrs: []
+
   - id: account-export
     group: assistant
     name: Account data export
@@ -591,7 +625,25 @@ primitives:
       - docs/use/email-primitives.md
     adrs:
       - docs/contributing/decisions/0041-no-hardcoded-operator-correspondence.md
+      - docs/contributing/decisions/0102-whats-new-email.md
+      - docs/contributing/decisions/0103-marketing-opt-in.md
       - docs/contributing/decisions/0074-org-email-address-and-per-sender-enablement.md
+
+  - id: notifications
+    group: assistant
+    name: Notification preferences and web push
+    summary:
+      Per-user, per-kind, per-channel notification preferences, the central send
+      check, and VAPID browser web push subscriptions.
+    code:
+      - packages/worker/universal/notification-catalog.ts
+      - packages/worker/src/notifications/
+      - packages/worker/src/push/
+      - packages/worker/client/browser-push.ts
+      - packages/worker/public/push-sw.js
+    docs:
+      - docs/contributing/architecture/notifications.md
+    adrs: []
 
   - id: webhooks
     group: assistant
@@ -763,7 +815,7 @@ primitives:
     group: storage
     name: Production backup control plane
     summary:
-      Dedicated scheduled D1 export, production-side multi-store exporter,
+      Production-side paced D1 and multi-store capture, DR-account full seals,
       immutable R2 retention, Access-gated operator UI, isolated restore drills,
       and cross-store recovery contracts.
     code:
@@ -843,6 +895,8 @@ primitives:
       - packages/worker/src/mcp/capabilities/execution-contexts/
     docs:
       - docs/contributing/architecture/execution-contexts.md
+      - docs/contributing/execution-context-performance.md
+      - docs/guides/execution-contexts.md
     adrs:
       - docs/contributing/decisions/0083-context-runs-never-see-credential-values.md
       - docs/contributing/decisions/0086-automation-execution-contexts.md
@@ -856,6 +910,7 @@ primitives:
     code:
       - packages/worker/src/run-records/
       - packages/worker/src/mcp/capabilities/runs/
+      - packages/worker/src/execution-contexts/hop-recording.ts
     docs:
       - docs/contributing/architecture/run-records.md
     adrs:

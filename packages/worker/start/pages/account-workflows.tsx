@@ -1,4 +1,6 @@
 /** @jsxImportSource @emotion/react */
+import { TextLink } from '../components/text-link.tsx'
+import { Button } from '../components/button.tsx'
 import { createUiFeedback, type UiFeedback } from '#client/ui-feedback.ts'
 import { usePageCommands } from '../commands/context.tsx'
 import { createListDetailLinks } from '#client/list-detail-route.ts'
@@ -21,9 +23,6 @@ import { routes } from '#universal/routes.ts'
 import {
 	cardTitleCss,
 	descriptionCss,
-	getDangerPillCss,
-	getGhostButtonCss,
-	primaryLinkCss,
 } from '#universal/styles/style-primitives.ts'
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import {
@@ -32,9 +31,8 @@ import {
 	useQueryClient,
 } from '@tanstack/react-query'
 import { useRouteContext, useRouter } from '@tanstack/react-router'
-import { useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { useSubmitterScope } from '../use-submitter-scope.ts'
-import { SiteLink } from '../components/site-link.tsx'
 import { workflowCancellationMutationOptions } from '../workflow-cancellation-mutation.ts'
 import { collectionSearch } from '../filter-search.ts'
 import { useMatchedPageScope } from '../use-matched-page-scope.ts'
@@ -48,6 +46,7 @@ import {
 } from './account-management-components.tsx'
 import {
 	RecordTable,
+	type RecordTableColumn,
 	RecordTableSearch,
 	RecordTableSelect,
 	recordBodyCss,
@@ -59,6 +58,14 @@ import {
 } from './workflow-name-display.tsx'
 
 type MessageTone = 'info' | 'error'
+
+const workflowColumns: Array<RecordTableColumn> = [
+	{ key: 'name', label: 'Workflow', primary: true },
+	{ key: 'source', label: 'Source' },
+	{ key: 'status', label: 'Status' },
+	{ key: 'runAt', label: 'Run at' },
+	{ key: 'updated', label: 'Updated' },
+]
 
 const workflowsRoute = createListDetailLinks('/account/workflows')
 
@@ -121,9 +128,7 @@ function packageValue(
 	})
 	if (!scope) return '—'
 	return (
-		<SiteLink href={packageHrefFromScope(scope)} css={primaryLinkCss}>
-			{workflow.kodyId}
-		</SiteLink>
+		<TextLink href={packageHrefFromScope(scope)}>{workflow.kodyId}</TextLink>
 	)
 }
 
@@ -197,7 +202,12 @@ export function AccountWorkflowsPage({
 	const message = feedback?.message ?? null
 	const messageTone = feedback?.tone ?? 'info'
 
-	const [cancelArmed, setCancelArmed] = useState(false)
+	const [cancelArmedId, setCancelArmedId] = useState<string | null>(null)
+	const cancelArmed = selectedId !== null && cancelArmedId === selectedId
+	const clearSelectionFeedback = useCallback(() => {
+		setCancelArmedId(null)
+		setFeedback(createUiFeedback(null, 'info'))
+	}, [])
 	const queryClient = useQueryClient()
 	const { actorKey } = useRouteContext({ from: '__root__' })
 	const { orgSlug, pageLocation } = useMatchedPageScope()
@@ -205,9 +215,6 @@ export function AccountWorkflowsPage({
 
 	const isMutating = useIsMutating({ mutationKey }) > 0
 	const router = useRouter()
-
-	const secondaryButtonCss = getGhostButtonCss({ size: 'sm' })
-	const dangerButtonCss = getDangerPillCss({ size: 'sm' })
 
 	function getCurrentHref() {
 		return currentHref
@@ -303,7 +310,7 @@ export function AccountWorkflowsPage({
 		if (queryClient.isMutating({ mutationKey })) return
 		const isCurrent = captureSubmitter()
 		showMessage(null)
-		setCancelArmed(false)
+		setCancelArmedId(null)
 		mutation.mutate(
 			{ ...input, actorKey, orgSlug },
 			{
@@ -320,10 +327,45 @@ export function AccountWorkflowsPage({
 	const filters = collectionSearch(pageLocation.search)
 	const search = filters.q?.trim() ?? ''
 	const view = filters.view
-	const filteredWorkflows = filterAccountWorkflows(workflows, {
-		view,
-		search,
-	})
+	const filteredWorkflows = useMemo(
+		() => filterAccountWorkflows(workflows, { view, search }),
+		[workflows, view, search],
+	)
+	const listHref = workflowsRoute.buildListHref(getCurrentSearch(), currentHref)
+	const listSearch = new URL(listHref, 'http://localhost').search
+	const rows = useMemo(
+		() =>
+			filteredWorkflows.map((item) => ({
+				id: item.id,
+				href: isMutating
+					? undefined
+					: workflowsRoute.buildDetailHref(item.id, listSearch, listHref),
+				cells: {
+					name: renderWorkflowNameCell({
+						name: item.workflowName,
+						idempotencyKey: item.idempotencyKey,
+					}),
+					source: sourceLabel(item),
+					status: (
+						<span css={{ color: statusColor(item.status) }}>
+							{statusLabel(item.status)}
+						</span>
+					),
+					runAt: (
+						<span css={recordStampCss}>
+							<TimestampValue value={item.runAt} />
+						</span>
+					),
+					updated: (
+						<span css={recordStampCss}>
+							<TimestampValue value={item.updatedAt} />
+						</span>
+					),
+				},
+			})),
+		[filteredWorkflows, isMutating, listHref, listSearch],
+	)
+
 	const listEmptyMessage = emptyWorkflowsMessage({
 		totalCount: workflows.length,
 		filteredCount: filteredWorkflows.length,
@@ -346,7 +388,7 @@ export function AccountWorkflowsPage({
 			<AccountPageHeader
 				entity="workflows"
 				title="Workflows"
-				description="Inspect deferred and long-running workflow runs — inline or package-backed — including status, schedule time, and errors. Cancel a run that has not finished yet."
+				description="Inspect deferred and long-running workflow runs, inline or package-backed, including status, schedule time, and errors. Cancel a run that has not finished yet."
 				currentHref={currentHref}
 			/>
 
@@ -362,10 +404,7 @@ export function AccountWorkflowsPage({
 				mode="expand"
 				ariaLabel="Workflow runs"
 				selectedId={selectedId}
-				onNavigate={() => {
-					setCancelArmed(false)
-					showMessage(null)
-				}}
+				onNavigate={clearSelectionFeedback}
 				countLabel={`${filteredWorkflows.length} of ${workflows.length} shown`}
 				emptyLabel={
 					listEmptyMessage ?? 'No workflows match the current filters.'
@@ -402,45 +441,8 @@ export function AccountWorkflowsPage({
 						</RecordTableSelect>
 					</>
 				}
-				columns={[
-					{ key: 'name', label: 'Workflow', primary: true },
-					{ key: 'source', label: 'Source', drop: 2 },
-					{ key: 'status', label: 'Status' },
-					{ key: 'runAt', label: 'Run at', drop: 1 },
-					{ key: 'updated', label: 'Updated', drop: 3 },
-				]}
-				rows={filteredWorkflows.map((item) => ({
-					id: item.id,
-					href: isMutating
-						? undefined
-						: workflowsRoute.buildDetailHref(
-								item.id,
-								getCurrentSearch(),
-								currentHref,
-							),
-					cells: {
-						name: renderWorkflowNameCell({
-							name: item.workflowName,
-							idempotencyKey: item.idempotencyKey,
-						}),
-						source: sourceLabel(item),
-						status: (
-							<span css={{ color: statusColor(item.status) }}>
-								{statusLabel(item.status)}
-							</span>
-						),
-						runAt: (
-							<span css={recordStampCss}>
-								<TimestampValue value={item.runAt} />
-							</span>
-						),
-						updated: (
-							<span css={recordStampCss}>
-								<TimestampValue value={item.updatedAt} />
-							</span>
-						),
-					},
-				}))}
+				columns={workflowColumns}
+				rows={rows}
 				record={
 					detail ? (
 						<section css={recordBodyCss}>
@@ -545,14 +547,14 @@ export function AccountWorkflowsPage({
 										flexWrap: 'wrap',
 									}}
 								>
-									<button
+									<Button
 										type="button"
 										disabled={isMutating}
-										css={dangerButtonCss}
-										onBlur={() => setCancelArmed(false)}
+										variant="danger"
+										onBlur={() => setCancelArmedId(null)}
 										onClick={() => {
 											if (!cancelArmed) {
-												setCancelArmed(true)
+												setCancelArmedId(detail.id)
 												return
 											}
 											void postAction({
@@ -566,18 +568,18 @@ export function AccountWorkflowsPage({
 										}}
 									>
 										{cancelArmed ? 'Confirm cancel' : 'Cancel run'}
-									</button>
+									</Button>
 									{cancelArmed ? (
-										<button
+										<Button
 											type="button"
 											disabled={isMutating}
 											onClick={() => {
-												setCancelArmed(false)
+												setCancelArmedId(null)
 											}}
-											css={secondaryButtonCss}
+											variant="secondary"
 										>
 											Keep running
-										</button>
+										</Button>
 									) : null}
 								</div>
 							) : null}

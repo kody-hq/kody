@@ -52,6 +52,18 @@ Add new steering records to the steering list, not a catch-all numbered dump.
 
 ## Steering list
 
+- [0106: Post-quantum cryptography audit and migration plan](./0106-post-quantum-crypto-audit.md)
+  proposed; TLS coverage first, then Web Push payloads and an ECP standby root
+  before hybrid signatures, no re-encryption at rest
+
+- [0105: Promise + required helpers + lint, not Effect](./0105-promise-helpers-lint-not-effect.md)
+
+- [0104: Package apps act as a hidden publisher profile](./0104-package-apps-act-as-a-publisher-profile.md)
+
+- [0103: One general marketing opt-in](./0103-marketing-opt-in.md)
+
+- [0102: Newsletter consent and a dedicated sender](./0102-whats-new-email.md)
+
 - [0101: Model operations, not arbitrary status-pair graphs](./0101-xstate-lifecycles.md)
   XState lifecycles and actors; status enums for unconstrained replacement
 
@@ -135,20 +147,21 @@ Open these before proposing a new primitive, surface, or storage home.
   bootstrap without a second interactive OAuth, and by 0076 so login OAuth may
   also mint a device `kody_at_` on `POST /v1/tokens/device`
 - [0056 — Explicit MCP/API session → CLI credential bootstrap](./0056-cli-credential-bootstrap.md)
-  (amended 2026-10-06: required lifetimes, 500-token cap, reclaim by soonest
-  expiry; 2026-10-09 Teams P4 + 0092: default scopes restore `local-execute`
-  parity including `integration:read` / `secret:use`; 2026-11-09: redeemed codes
-  mint the same token as `kody login`, so `scopes` and `lifetime` are optional)
-  — one-shot `kody_bc_…` code from `cliCredentialBootstrap` (capability + Open
-  API); CLI redeems for `kody_at_…` without chat-facing secrets or host-token
-  scavenging
+  (amended 2026-10-06: required lifetimes, 500-token cap, reclaim of tokens idle
+  over 24 hours; 2026-10-09 Teams P4 + 0092: default scopes restore
+  `local-execute` parity including `integration:read` / `secret:use`;
+  2026-11-09: redeemed codes mint the same token as `kody login`, so `scopes`
+  and `lifetime` are optional) — one-shot `kody_bc_…` code from
+  `cliCredentialBootstrap` (capability + Open API); CLI redeems for `kody_at_…`
+  without chat-facing secrets or host-token scavenging
 - [0057 — No framework platform affordance for package bundles](./0057-no-framework-platform-affordance.md)
   — do not vendor, mount, inject, sniff, or rewrite package bundles for Remix,
   TanStack, Preact, or any other framework; packages bring frameworks themselves
 - [0058 — Skills over MCP ship as a flagged progressive enhancement](./0058-skills-over-mcp-progressive-enhancement.md)
-  — `mcp-skills-extension` (default off, `experiments_opt_in`), modern lane
-  only; packages stay the source of truth at `skills/<name>/SKILL.md`; no
-  `kody.skills` manifest key; tools stay search/execute/api; supersedes 0015
+  — flag removed after promotion; activates only when the client declares the
+  extension; modern lane only; packages stay the source of truth at
+  `skills/<name>/SKILL.md`; no `kody.skills` manifest key; tools stay
+  search/execute/api; supersedes 0015
 - [0059 — MCP Events extension (webhook profile) behind a flag](./0059-mcp-events-extension-behind-flag.md)
   — `kody.emits` topics with `mcp: true` reach ChatGPT-style webhook subscribers
   through the existing package events consumer; flag plus client capability
@@ -218,8 +231,9 @@ Open these before proposing a new primitive, surface, or storage home.
   `any_authenticated`
 - [0075 — Repo pushes serialize through a per-repo Durable Object in a dedicated worker](./0075-repo-push-queue-worker.md)
   — `kody-push-queue` owns `RepoPushQueueV1`; pack lands before enqueue; FIFO
-  one push at a time; 90s budget then 503 `Retry-After: 2`; no fallback; gated
-  by the repo-scoped `repo-push-queue` flag
+  one push at a time; 90s budget then 503 `Retry-After: 2`; known-stale old-oids
+  get `ng fetch first` when the client asked for report-status; no fallback;
+  every push goes through it (rollout flag and isolate-local path retired)
 - [0076 — CLI login mints a device API token](./0076-cli-login-device-token.md)
   — `POST /v1/tokens/device` exchanges official CLI OAuth for a user-owned
   `kody_at_…`; `POST /v1/execute` is that token with `org:execute`; MCP and
@@ -274,7 +288,7 @@ Open these before proposing a new primitive, surface, or storage home.
   refresh; anonymous stays behind a flag that is off
 - [0092: Profiles are scoped agent identities, capped by their parent chain](./0092-profiles-are-scoped-agent-identities.md)
   Person-owned profiles with snapshot grants, capped at run time by the acting
-  person and every parent; no epoch bump; behind the `profiles` flag
+  person and every parent; no epoch bump; on for everyone
 - [0093: Execution-context runs can run host commands after a local opt-in](./0093-execution-context-host-commands.md)
   Off by default; only the machine turns it on, anyone with access turns it off;
   `execution_context:command` (operator by default, shares only when granted);

@@ -1,5 +1,10 @@
 import type { JobRecord } from '@kody-internal/shared/jobs/types.ts'
-import { mapWithConcurrency } from '#worker/admin/insights-runlog-snapshot.ts'
+import { readPublishedPayloadText } from '#worker/package-runtime/published-payload-kv.ts'
+import {
+	formatWasmExport,
+	formatWasmImport,
+} from '@kody-internal/shared/wasm-binary.ts'
+import { mapWithConcurrency } from '#worker/concurrency.ts'
 import {
 	resolvePackageForProvenance,
 	type PackageProvenanceTarget,
@@ -12,6 +17,7 @@ import {
 	normalizeArtifactName,
 	normalizeEntryPoint,
 } from '#worker/package-runtime/published-bundle-artifact-persist.ts'
+import { restoreLinkedArtifactGroups } from '#worker/package-runtime/linked-artifact-store.ts'
 import { isUnrepairablePreBindingArtifact } from '#worker/package-runtime/pre-binding-artifact-repair.ts'
 import {
 	buildPackageAppClientPointerKvKey,
@@ -24,6 +30,7 @@ import {
 	type BundleArtifactKind,
 	type PublishedBundleArtifact,
 } from '#worker/package-runtime/published-runtime-artifacts.ts'
+import type { WasmModuleRecord } from '#worker/package-runtime/package-wasm-modules.ts'
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
 import {
 	listPublishedBundleArtifactsBySourceId,
@@ -33,11 +40,12 @@ import {
 	servingArtifactCommitForSource,
 	servingCommitForSource,
 } from '#worker/repo/serving-commit.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 export const packageArtifactEvidenceDefaultLimit = 10
 export const packageArtifactEvidenceMaxLimit = 20
 /** Per-target module hash list cap; `moduleCount` is always the full count. */
-export const packageArtifactEvidenceModuleListLimit = 32
+const packageArtifactEvidenceModuleListLimit = 32
 const kvReadConcurrency = 4
 const commitShaPattern = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/
 const bundleArtifactKinds = new Set<string>([
@@ -58,11 +66,9 @@ const bundleArtifactKinds = new Set<string>([
  *   modules in `module-graph-hydration.ts` / `module-graph-import-rewriting.ts`);
  *   null there means the reader uses the newest identity row as-is.
  */
-export type RuntimeArtifactSelector =
-	| 'serving_commit'
-	| 'serving_artifact_commit'
+type RuntimeArtifactSelector = 'serving_commit' | 'serving_artifact_commit'
 
-export function runtimeSelectorForArtifactKind(
+function runtimeSelectorForArtifactKind(
 	kind: BundleArtifactKind,
 ): RuntimeArtifactSelector {
 	return kind === 'importable-module'
@@ -70,14 +76,14 @@ export function runtimeSelectorForArtifactKind(
 		: 'serving_commit'
 }
 
-export type ArtifactPayloadStatus =
+type ArtifactPayloadStatus =
 	| 'valid'
 	| 'missing'
 	| 'malformed'
 	| 'identity_mismatch'
 	| 'kv_unavailable'
 
-export type ArtifactPayloadEvidence = {
+type ArtifactPayloadEvidence = {
 	commit: string | null
 	kvKey: string | null
 	kvKeyDerived: boolean
@@ -97,10 +103,21 @@ export type ArtifactPayloadEvidence = {
 	moduleCount: number | null
 	modules: Array<{ path: string; sha256: string }>
 	modulesTruncated: boolean
+	/** One row per distinct Wasm binary the modules point at. */
+	wasmModules: Array<WasmModuleEvidence>
 	sizeBytes: number | null
 }
 
-export type ClientPointerEvidence = {
+type WasmModuleEvidence = {
+	sha256: string
+	byteSize: number
+	storage: WasmModuleRecord['storage']['kind']
+	/** `module.name (kind)` per import, the binary's reach outside itself. */
+	imports: Array<string>
+	exports: Array<string>
+}
+
+type ClientPointerEvidence = {
 	kvKey: string
 	status: ArtifactPayloadStatus
 	/** Client module file name the pointer names (a name, never bytes). */
@@ -108,7 +125,7 @@ export type ClientPointerEvidence = {
 	matchesSelectedMainModule: boolean | null
 }
 
-export type ArtifactEvidenceTarget = {
+type ArtifactEvidenceTarget = {
 	key: string
 	kind: BundleArtifactKind
 	artifactName: string | null
@@ -208,7 +225,10 @@ const serializedModuleFields = [
 	'text',
 	'dataBase64',
 	'json',
+	'wasm',
 ] as const
+
+const wasmSha256Pattern = /^[0-9a-f]{64}$/
 
 /**
  * Canonical text for one stored (serialized) Worker Loader module. Hashes
@@ -228,6 +248,10 @@ function canonicalModuleText(module: unknown): string | null {
 		if (value === undefined) continue
 		if (field === 'json') {
 			text += `json\u0000${JSON.stringify(value)}\u0000`
+		} else if (field === 'wasm') {
+			const sha256 = wasmPointerSha256(value)
+			if (sha256 == null) return null
+			text += `wasm\u0000${sha256}\u0000`
 		} else if (typeof value === 'string') {
 			text += `${field}\u0000${value}\u0000`
 		} else {
@@ -236,6 +260,51 @@ function canonicalModuleText(module: unknown): string | null {
 		fields += 1
 	}
 	return fields > 0 ? text : null
+}
+
+function wasmPointerSha256(value: unknown) {
+	if (!value || typeof value !== 'object') return null
+	const sha256 = (value as { sha256?: unknown }).sha256
+	return typeof sha256 === 'string' && wasmSha256Pattern.test(sha256)
+		? sha256
+		: null
+}
+
+/** Review metadata for each Wasm pointer, read from `wasmModules`. */
+function wasmModuleEvidence(
+	modules: Record<string, unknown>,
+	records: unknown,
+): Array<WasmModuleEvidence> | null {
+	const shas = new Set<string>()
+	for (const module of Object.values(modules)) {
+		if (!module || typeof module !== 'object') continue
+		const sha256 = wasmPointerSha256((module as { wasm?: unknown }).wasm)
+		if (sha256) shas.add(sha256)
+	}
+	if (shas.size === 0) return []
+	if (!records || typeof records !== 'object') return null
+	const evidence: Array<WasmModuleEvidence> = []
+	for (const sha256 of [...shas].sort()) {
+		const record = (records as Record<string, unknown>)[sha256] as
+			| Partial<WasmModuleRecord>
+			| undefined
+		const storage = record?.storage?.kind
+		if (
+			!record ||
+			typeof record.byteSize !== 'number' ||
+			(storage !== 'inline' && storage !== 'r2' && storage !== 'artifact')
+		) {
+			return null
+		}
+		evidence.push({
+			sha256,
+			byteSize: record.byteSize,
+			storage,
+			imports: (record.imports ?? []).map(formatWasmImport),
+			exports: (record.exports ?? []).map(formatWasmExport),
+		})
+	}
+	return evidence
 }
 
 function safeCommit(value: unknown) {
@@ -275,6 +344,7 @@ function emptyEvidence(input: {
 		moduleCount: null,
 		modules: [],
 		modulesTruncated: false,
+		wasmModules: [],
 		sizeBytes: input.sizeBytes ?? null,
 	}
 }
@@ -303,8 +373,9 @@ async function inspectPayload(input: {
 	if (!input.kv) return emptyEvidence({ ...base, status: 'kv_unavailable' })
 	let raw: string | null
 	try {
-		raw = await input.kv.get(input.kvKey, 'text')
-	} catch {
+		raw = await readPublishedPayloadText(input.kv, input.kvKey)
+	} catch (error) {
+		reportHandledError('inspect-payload-kv-read', error)
 		return emptyEvidence({ ...base, status: 'kv_unavailable' })
 	}
 	if (raw == null) return emptyEvidence({ ...base, status: 'missing' })
@@ -325,6 +396,22 @@ async function inspectPayload(input: {
 			...base,
 			status: 'malformed',
 			malformedReason: 'not_object',
+			sizeBytes,
+		})
+	}
+	// Linked dependency modules are stored apart from the payload; evidence
+	// describes the modules the artifact serves.
+	try {
+		stored = await restoreLinkedArtifactGroups({ kv: input.kv, stored })
+	} catch (error) {
+		reportHandledError('inspect-payload-restore-linked-groups', error)
+		return emptyEvidence({ ...base, status: 'kv_unavailable' })
+	}
+	if (stored == null) {
+		return emptyEvidence({
+			...base,
+			status: 'malformed',
+			malformedReason: 'invalid_modules',
 			sizeBytes,
 		})
 	}
@@ -353,6 +440,15 @@ async function inspectPayload(input: {
 			})
 		}
 		moduleHashes.push({ path, sha256: await sha256Hex(canonical) })
+	}
+	const wasmModules = wasmModuleEvidence(modules, artifact.wasmModules)
+	if (wasmModules == null) {
+		return emptyEvidence({
+			...base,
+			status: 'malformed',
+			malformedReason: 'invalid_modules',
+			sizeBytes,
+		})
 	}
 	moduleHashes.sort((left, right) =>
 		left.path < right.path ? -1 : left.path > right.path ? 1 : 0,
@@ -427,6 +523,7 @@ async function inspectPayload(input: {
 			})),
 		modulesTruncated:
 			moduleHashes.length > packageArtifactEvidenceModuleListLimit,
+		wasmModules,
 	}
 }
 
@@ -451,7 +548,8 @@ async function inspectClientPointer(input: {
 	let raw: string | null
 	try {
 		raw = await input.kv.get(input.kvKey, 'text')
-	} catch {
+	} catch (error) {
+		reportHandledError('inspect-client-pointer-kv-read', error)
 		return { ...base, status: 'kv_unavailable' }
 	}
 	if (raw == null) return { ...base, status: 'missing' }
@@ -502,9 +600,11 @@ async function inspectAppTemplate(input: {
 				clientEntry: input.clientEntry,
 			})
 			servesApp =
-				parts.app != null && !isUnrepairablePreBindingArtifact(parts.app)
+				parts.app != null &&
+				!(await isUnrepairablePreBindingArtifact(parts.app))
 			runtimeClient = parts.client
-		} catch {
+		} catch (error) {
+			reportHandledError('inspect-app-template-read', error)
 			servesApp = false
 			runtimeClient = undefined
 		}
@@ -615,7 +715,8 @@ async function planTargets(input: {
 					jobs: [],
 				})
 			}
-		} catch {
+		} catch (error) {
+			reportHandledError('plan-targets-manifest-read', error)
 			manifest = { status: 'unavailable', commit: null }
 		}
 	}

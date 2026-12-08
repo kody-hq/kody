@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { Button } from '../components/button.tsx'
 import { createPortal } from 'react-dom'
 import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual'
 import {
@@ -11,16 +12,23 @@ import {
 	RecordSelectionCheckbox,
 } from './record-table-data-controls.tsx'
 import { nestedSurfaceDarkCss } from '#universal/styles/surface.ts'
-import type { CSSObject } from '@emotion/react'
+import { keyframes, type CSSObject } from '@emotion/react'
 import {
+	documentDeepLinkFocus,
+	recordHighlightMs,
+	revealDeepLinkedRecord,
+} from './record-deep-link.ts'
+import {
+	memo,
+	useCallback,
 	useId,
 	useRef,
-	useLayoutEffect,
 	useMemo,
 	useState,
 	type ReactNode,
 	type MouseEvent,
 } from 'react'
+import { useLayoutMeasure } from '../lib/primitives.ts'
 import { SiteLink } from '../components/site-link.tsx'
 import {
 	colors,
@@ -72,8 +80,6 @@ export type RecordTableColumn = {
 	label: string
 	/** Numeric columns right-align and take tabular figures. */
 	align?: 'end'
-	/** Legacy layout hint. Columns now stay visible when the table narrows. */
-	drop?: 1 | 2 | 3
 	/**
 	 * The row's heading: carries the link, and is the card's title rather
 	 * than a labeled field below 620px. Exactly one column should set it.
@@ -262,14 +268,14 @@ const toolbarCss: CSSObject = {
 	alignItems: 'center',
 	gap: spacing.sm,
 	flexWrap: 'wrap' as const,
-	padding: `0.7rem ${spacing.md}`,
+	padding: `${spacing.sm} ${spacing.md}`,
 	borderBottom: `1px solid ${colors.borderSubtle}`,
 	// Conditional actions share field sizing so appearing buttons do not grow the row.
-	'& > button': {
+	'& > button:not([data-stack-toggle])': {
 		borderWidth: '1px',
 		fontSize: 'var(--control-font-size, 1rem)',
 		lineHeight: 'var(--control-line-height, 1.2)',
-		paddingBlock: 'var(--control-padding-y, 0.85rem)',
+		paddingBlock: `var(--control-padding-y, ${spacing.md})`,
 		minHeight: 'var(--control-min-height, auto)',
 	},
 	'@container (max-width: 620px)': {
@@ -315,7 +321,7 @@ const headCellCss: CSSObject = {
 }
 
 const cellCss: CSSObject = {
-	padding: `0.55rem ${spacing.md}`,
+	padding: `${spacing.sm} ${spacing.md}`,
 	borderBottom: `1px solid ${colors.borderSubtle}`,
 	verticalAlign: 'middle' as const,
 	color: colors.text,
@@ -330,7 +336,7 @@ const cardFallbackCss: CSSObject = {
 	'& tbody tr[data-record-row]': { padding: 0 },
 	'& tbody tr:not([data-record-row])': {
 		borderBottom: `1px solid ${colors.borderSubtle}`,
-		padding: `0.55rem ${spacing.md}`,
+		padding: `${spacing.sm} ${spacing.md}`,
 	},
 	'& td': {
 		textAlign: 'left',
@@ -356,11 +362,26 @@ const cardFallbackCss: CSSObject = {
 	'& td[data-primary]': {
 		display: 'block',
 		fontSize: typography.fontSize.base,
-		marginBottom: '0.2rem',
+		marginBottom: spacing.xs,
 	},
 	'& td[data-primary]::before': { content: 'none' },
 	'& tr[data-record-row] > td': { padding: 0 },
 	'& tr[data-record-row] > td::before': { content: 'none' },
+}
+
+const recordHighlight = keyframes({
+	from: { backgroundColor: colors.primarySoftStrong },
+	to: { backgroundColor: colors.primarySoftest },
+})
+
+/** The brief flash on a record a deep link opened; static under reduced motion. */
+const recordHighlightCss: CSSObject = {
+	animation: `${recordHighlight} ${recordHighlightMs}ms ease-out`,
+	'@media (prefers-reduced-motion: reduce)': {
+		animation: 'none',
+		outline: `2px solid ${colors.primary}`,
+		outlineOffset: '-2px',
+	},
 }
 
 const rowCss: CSSObject = {
@@ -371,6 +392,7 @@ const rowCss: CSSObject = {
 	// Same offset as `accountSectionCss`: clear the sticky site header when
 	// scroll restoration lands on this row.
 	'&[data-record-focus]': { scrollMarginTop: '5.5rem' },
+	'&[data-record-highlight]': recordHighlightCss,
 	[hoverMq]: {
 		'&:not([data-selected]):hover': { backgroundColor: colors.background },
 	},
@@ -388,6 +410,9 @@ const primaryCellCss: CSSObject = {
 }
 
 const rowLinkCss: CSSObject = {
+	display: 'inline-flex',
+	alignItems: 'center',
+	minHeight: '24px',
 	color: colors.text,
 	textDecoration: 'none',
 	'&:hover': { textDecoration: 'underline' },
@@ -447,12 +472,132 @@ const footerCss: CSSObject = {
 	borderTop: `1px solid ${colors.borderSubtle}`,
 }
 
+function columnCss(column: RecordTableColumn) {
+	return [column.align === 'end' ? numericCss : null]
+}
+
+const RecordTableBodyRow = memo(function RecordTableBodyRow(input: {
+	row: RecordTableRow
+	columns: Array<RecordTableColumn>
+	mode: RecordTableProps['mode']
+	selected: boolean
+	expanded: boolean
+	recordRowId: string
+	virtualIndex?: number
+	measureElement?: (element: Element | null) => void
+	tabIndex?: number
+	onFocusRow?: (id: string) => void
+	onNavigate?: RecordTableProps['onNavigate']
+	pointerHover?: boolean
+	selectionCell?: Slot
+}) {
+	const {
+		row,
+		columns,
+		mode,
+		selected,
+		expanded,
+		recordRowId,
+		virtualIndex,
+		measureElement,
+		tabIndex,
+		onFocusRow,
+		onNavigate,
+		pointerHover,
+		selectionCell,
+	} = input
+	const virtualMode = virtualIndex !== undefined
+	return (
+		<tr
+			{...row.attributes}
+			data-index={virtualIndex}
+			ref={measureElement}
+			aria-rowindex={virtualIndex === undefined ? undefined : virtualIndex + 2}
+			data-selected={selected ? 'true' : undefined}
+			data-record-focus={selected ? 'true' : undefined}
+			css={[
+				rowCss,
+				virtualMode &&
+					pointerHover === false && {
+						'&:hover': { background: 'transparent' },
+					},
+			]}
+		>
+			{selectionCell}
+			{columns.map((column) => {
+				const content = row.cells[column.key] ?? null
+				const rowHref = row.href
+				const primaryLink =
+					column.primary && rowHref ? (
+						<SiteLink
+							href={rowHref}
+							data-browser-item={virtualMode ? row.id : undefined}
+							tabIndex={tabIndex}
+							onFocus={onFocusRow ? () => onFocusRow(row.id) : undefined}
+							resetScroll={false}
+							aria-current={selected ? 'true' : undefined}
+							aria-expanded={
+								mode === 'expand' ? (expanded ? 'true' : 'false') : undefined
+							}
+							aria-controls={expanded ? recordRowId : undefined}
+							css={[
+								rowLinkCss,
+								virtualMode && {
+									outline: 'none',
+									boxShadow: 'none',
+									'&:focus-visible': {
+										outline: 'none',
+										boxShadow: 'none',
+									},
+								},
+							]}
+							onClick={(event: MouseEvent<HTMLAnchorElement>) => {
+								if (!onNavigate) return
+								if (
+									!(event.currentTarget instanceof HTMLAnchorElement) ||
+									event.button !== 0 ||
+									event.metaKey ||
+									event.ctrlKey ||
+									event.altKey ||
+									event.shiftKey ||
+									event.defaultPrevented
+								) {
+									return
+								}
+								onNavigate(row.id)
+							}}
+						>
+							{content}
+						</SiteLink>
+					) : null
+				return (
+					<td
+						key={column.key}
+						data-label={column.label}
+						data-primary={column.primary ? 'true' : undefined}
+						css={[
+							column.primary ? primaryCellCss : cellCss,
+							...columnCss(column),
+						]}
+					>
+						{primaryLink && row.primaryAccessory ? (
+							<span css={primaryCellContentCss}>
+								{primaryLink}
+								{row.primaryAccessory}
+							</span>
+						) : (
+							(primaryLink ?? content)
+						)}
+					</td>
+				)
+			})}
+		</tr>
+	)
+})
+
 export function RecordTable(props: RecordTableProps) {
 	const id = useId()
 	const [stacked, setStacked] = useState(false)
-	function columnCss(column: RecordTableColumn) {
-		return [column.align === 'end' ? numericCss : null]
-	}
 
 	{
 		const { mode, onNavigate } = props
@@ -471,9 +616,13 @@ export function RecordTable(props: RecordTableProps) {
 			resolved.rows,
 			props.dataControls,
 		)
-		const columns = props.columns.filter((column) =>
+		const visibleColumns = props.columns.filter((column) =>
 			model.getColumn(column.key)!.getIsVisible(),
 		)
+		const columns =
+			visibleColumns.length === props.columns.length
+				? props.columns
+				: visibleColumns
 		const modelRows = model.getRowModel().rows
 		const rows = modelRows.map((row) => row.original)
 		const virtualMode = props.dataControls?.scrollMode === 'virtual'
@@ -504,7 +653,7 @@ export function RecordTable(props: RecordTableProps) {
 					rowIndex: item.index,
 				}))
 			: rows.map((row, rowIndex) => ({ row, rowIndex }))
-		useLayoutEffect(() => {
+		useLayoutMeasure(() => {
 			if (!pendingFocus.current) return
 			const link = scrollElement.current?.querySelector<HTMLElement>(
 				`[data-browser-item="${CSS.escape(pendingFocus.current)}"]`,
@@ -513,7 +662,7 @@ export function RecordTable(props: RecordTableProps) {
 				pendingFocus.current = null
 				link.focus({ preventScroll: true })
 			}
-		})
+		}, [renderedRows])
 
 		const selectedId = resolved.selectedId
 		const hasSelection = Boolean(props.dataControls?.selection)
@@ -547,7 +696,30 @@ export function RecordTable(props: RecordTableProps) {
 			(props.recordLoading || props.busy),
 		)
 
+		const sectionRef = useCallback(
+			(section: HTMLElement | null) => {
+				if (!section) return
+				const target = section.querySelector<HTMLElement>('[data-record-focus]')
+				if (
+					documentDeepLinkFocus({
+						// A fragment (such as #fill-placement) owns the landing spot.
+						spaNavigated:
+							document.documentElement.hasAttribute('data-spa-nav') ||
+							window.location.hash !== '',
+						// A create form (`/new`) is not a record a link points at.
+						hasTarget: Boolean(target) && selectedId !== recordTableCreateId,
+					}) &&
+					target
+				) {
+					revealDeepLinkedRecord(target)
+				}
+			},
+			// oxlint-disable-next-line react/exhaustive-deps -- re-check the deep link when the record moves in or out of the table
+			[selectedId, expandedInTable, orphanedRecord],
+		)
+
 		const table = (
+			// oxlint-disable-next-line kody-custom/no-raw-table -- RecordTable owns its responsive card layout, sorting, and row selection.
 			<table
 				aria-label={props.ariaLabel}
 				aria-rowcount={virtualMode ? rows.length + 1 : undefined}
@@ -562,8 +734,13 @@ export function RecordTable(props: RecordTableProps) {
 							<th css={headCellCss} scope="col">
 								<RecordSelectionCheckbox
 									label="Select this page"
-									checked={model.getIsAllPageRowsSelected()}
-									mixed={model.getIsSomePageRowsSelected()}
+									checked={
+										model.getIsAllPageRowsSelected()
+											? true
+											: model.getIsSomePageRowsSelected()
+												? 'mixed'
+												: false
+									}
 									onChange={(value) => model.toggleAllPageRowsSelected(value)}
 								/>
 							</th>
@@ -579,10 +756,10 @@ export function RecordTable(props: RecordTableProps) {
 											? 'descending'
 											: undefined
 								}
-								data-drop={column.drop ? String(column.drop) : undefined}
 								css={[headCellCss, ...columnCss(column)]}
 							>
 								{model.getColumn(column.key)!.getCanSort() ? (
+									// oxlint-disable-next-line kody-custom/prefer-shared-button -- column header sort control that inherits the header text style
 									<button
 										type="button"
 										onClick={model
@@ -655,117 +832,43 @@ export function RecordTable(props: RecordTableProps) {
 									</th>
 								</tr>
 							) : null,
-							<tr
+							<RecordTableBodyRow
 								key={row.id}
-								{...row.attributes}
-								data-index={virtualMode ? rowIndex : undefined}
-								ref={virtualMode ? virtual.measureElement : undefined}
-								aria-rowindex={virtualMode ? rowIndex + 2 : undefined}
-								data-selected={selected ? 'true' : undefined}
-								data-record-focus={selected ? 'true' : undefined}
-								css={[
-									rowCss,
-									virtualMode &&
-										props.pointerHover === false && {
-											'&:hover': { background: 'transparent' },
-										},
-								]}
-							>
-								{hasSelection ? (
-									<td css={cellCss}>
-										<RecordSelectionCheckbox
-											label={`Select ${row.selectionLabel ?? row.id}`}
-											checked={modelRows[rowIndex]!.getIsSelected()}
-											disabled={!modelRows[rowIndex]!.getCanSelect()}
-											onChange={(value) =>
-												modelRows[rowIndex]!.toggleSelected(value)
-											}
-										/>
-									</td>
-								) : null}
-								{columns.map((column) => {
-									const content = row.cells[column.key] ?? null
-									const rowHref = row.href
-									const primaryLink =
-										column.primary && rowHref ? (
-											<SiteLink
-												href={rowHref}
-												data-browser-item={virtualMode ? row.id : undefined}
-												tabIndex={
-													virtualMode
-														? row.id === (focusedId ?? rows[0]?.id)
-															? 0
-															: -1
-														: undefined
+								row={row}
+								columns={columns}
+								mode={mode}
+								selected={selected}
+								expanded={expanded}
+								recordRowId={recordRowId}
+								virtualIndex={virtualMode ? rowIndex : undefined}
+								measureElement={
+									virtualMode ? virtual.measureElement : undefined
+								}
+								tabIndex={
+									virtualMode
+										? row.id === (focusedId ?? rows[0]?.id)
+											? 0
+											: -1
+										: undefined
+								}
+								onFocusRow={virtualMode ? setFocusedId : undefined}
+								pointerHover={props.pointerHover}
+								onNavigate={onNavigate}
+								selectionCell={
+									hasSelection ? (
+										<td css={cellCss}>
+											<RecordSelectionCheckbox
+												label={`Select ${row.selectionLabel ?? row.id}`}
+												checked={modelRows[rowIndex]!.getIsSelected()}
+												disabled={!modelRows[rowIndex]!.getCanSelect()}
+												onChange={(value) =>
+													modelRows[rowIndex]!.toggleSelected(value)
 												}
-												onFocus={
-													virtualMode ? () => setFocusedId(row.id) : undefined
-												}
-												resetScroll={false}
-												aria-current={selected ? 'true' : undefined}
-												aria-expanded={
-													mode === 'expand'
-														? expanded
-															? 'true'
-															: 'false'
-														: undefined
-												}
-												aria-controls={expanded ? recordRowId : undefined}
-												css={[
-													rowLinkCss,
-													virtualMode && {
-														outline: 'none',
-														boxShadow: 'none',
-														'&:focus-visible': {
-															outline: 'none',
-															boxShadow: 'none',
-														},
-													},
-												]}
-												onClick={(event: MouseEvent<HTMLAnchorElement>) => {
-													if (!onNavigate) return
-													if (
-														!(
-															event.currentTarget instanceof HTMLAnchorElement
-														) ||
-														event.button !== 0 ||
-														event.metaKey ||
-														event.ctrlKey ||
-														event.altKey ||
-														event.shiftKey ||
-														event.defaultPrevented
-													) {
-														return
-													}
-													onNavigate(row.id)
-												}}
-											>
-												{content}
-											</SiteLink>
-										) : null
-									return (
-										<td
-											key={column.key}
-											data-label={column.label}
-											data-drop={column.drop ? String(column.drop) : undefined}
-											data-primary={column.primary ? 'true' : undefined}
-											css={[
-												column.primary ? primaryCellCss : cellCss,
-												...columnCss(column),
-											]}
-										>
-											{primaryLink && row.primaryAccessory ? (
-												<span css={primaryCellContentCss}>
-													{primaryLink}
-													{row.primaryAccessory}
-												</span>
-											) : (
-												(primaryLink ?? content)
-											)}
+											/>
 										</td>
-									)
-								})}
-							</tr>,
+									) : undefined
+								}
+							/>,
 							expanded ? (
 								<tr
 									key={`${row.id}-record`}
@@ -830,22 +933,23 @@ export function RecordTable(props: RecordTableProps) {
 							{props.countLabel}
 						</p>
 					) : null}
-					<button
+					<Button
 						hidden={virtualMode}
 						type="button"
+						variant="secondary"
+						size="xs"
+						iconOnly
+						data-stack-toggle=""
 						aria-label="Stack rows"
 						aria-pressed={stacked}
 						title={stacked ? 'Show table rows' : 'Stack rows'}
 						onClick={() => setStacked((value) => !value)}
 						css={{
 							marginInlineStart: props.countLabel ? undefined : 'auto',
-							display: virtualMode ? 'none' : 'inline-flex',
-							padding: '0.35rem',
-							border: `1px solid ${colors.border}`,
-							borderRadius: '0.3rem',
-							color: colors.text,
-							background: stacked ? colors.primarySoftest : colors.surface,
-							cursor: 'pointer',
+							display: virtualMode ? 'none' : undefined,
+							'&[aria-pressed="true"]': {
+								backgroundColor: colors.primarySoftest,
+							},
 						}}
 					>
 						<svg
@@ -861,7 +965,7 @@ export function RecordTable(props: RecordTableProps) {
 								d={stacked ? 'M1.5 6h13M1.5 10h13' : 'M1.5 6h13M6 6v8M10.5 6v8'}
 							/>
 						</svg>
-					</button>
+					</Button>
 					{/*
 					 * Out of flow, so announcing the refetch costs no layout.
 					 * Polite because this narrates something the reader started;
@@ -875,6 +979,7 @@ export function RecordTable(props: RecordTableProps) {
 
 		return (
 			<section
+				ref={sectionRef}
 				aria-label={props.ariaLabel}
 				aria-busy={props.busy ? 'true' : undefined}
 				data-record-focus-pending={focusPending ? 'true' : undefined}
@@ -890,6 +995,7 @@ export function RecordTable(props: RecordTableProps) {
 				]}
 			>
 				<div
+					data-joined=""
 					css={[
 						paneCss,
 						virtualMode && {
@@ -906,7 +1012,7 @@ export function RecordTable(props: RecordTableProps) {
 							boxShadow: 'none',
 							backgroundImage: 'none',
 							'& table': { tableLayout: 'auto', fontSize: '0.8rem' },
-							'& td, & th': { padding: '0.45rem 0.65rem' },
+							'& td, & th': { padding: `${spacing.sm} ${spacing.sm}` },
 							'& th': {
 								textTransform: 'none',
 								letterSpacing: 0,
@@ -1058,7 +1164,11 @@ export function RecordTable(props: RecordTableProps) {
 				{(mode === 'pane' || orphanedRecord) && props.record ? (
 					<div
 						data-record-focus={orphanedRecord ? 'true' : undefined}
-						css={{ ...paneCss, scrollMarginTop: '5.5rem' }}
+						css={{
+							...paneCss,
+							scrollMarginTop: '5.5rem',
+							'&[data-record-highlight]': recordHighlightCss,
+						}}
 					>
 						{props.record}
 					</div>

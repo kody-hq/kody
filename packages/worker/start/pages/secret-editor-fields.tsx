@@ -1,22 +1,19 @@
 /** @jsxImportSource @emotion/react */
+import { Field } from '../components/field.tsx'
+import { Button } from '../components/button.tsx'
 import {
 	fromDatetimeLocalValue,
 	toDatetimeLocalValue,
 } from '@kody-internal/shared/secret-expires-at.ts'
 import type { CSSObject } from '@emotion/react'
-import { useEffect, useRef, useId } from 'react'
+import { useCallback, useRef, useId } from 'react'
 import { passwordManagerIgnoreProps } from '#client/password-manager-ignore.ts'
 import { colors, mq, spacing, typography } from '#universal/styles/tokens.ts'
 import { accountDisclosureCss } from './account-management-components.tsx'
-import {
-	fieldCss,
-	fieldLabelCss,
-	getGhostButtonCss,
-	inputCss,
-	textareaCss,
-} from '#universal/styles/style-primitives.ts'
+import { fieldCss, fieldLabelCss } from '#universal/styles/style-primitives.ts'
 import type { FillPlacementDraft } from '#universal/credential-fill-placement.ts'
 import { CredentialFillPlacementFields } from './credential-fill-placement-fields.tsx'
+import { Input, Textarea } from '../components/input.tsx'
 
 type SecretEditorFieldsProps = {
 	autoFocusKey?: string
@@ -25,6 +22,7 @@ type SecretEditorFieldsProps = {
 	expiresAt: string
 	onExpiresAtChange: (value: string) => void
 	value: string
+	valueRequired: boolean
 	onValueChange: (value: string) => void
 	showSecretValue: boolean
 	onToggleShowSecretValue: () => void
@@ -50,25 +48,26 @@ export function SecretEditorFields(props: SecretEditorFieldsProps) {
 	const valueId = useId()
 	const valueField = useRef<HTMLDivElement>(null)
 	const autoFocusKey = props.autoFocusKey ?? ''
-	useEffect(() => {
-		if (autoFocusKey && valueField.current)
-			focusSecretValueInput(valueField.current)
-	}, [autoFocusKey])
+	const valueFieldRef = useCallback(
+		(node: HTMLDivElement | null) => {
+			valueField.current = node
+			if (node && autoFocusKey) focusSecretValueInput(node)
+		},
+		[autoFocusKey],
+	)
 
 	return (
 		<>
-			<label css={fieldCss}>
-				<span css={fieldLabelCss}>Description</span>
-				<textarea
+			<Field label="Description">
+				<Textarea
 					value={props.description}
 					rows={3}
 					placeholder="What this secret is used for"
 					onInput={(event) => {
 						props.onDescriptionChange(event.currentTarget.value)
 					}}
-					css={textareaCss}
 				/>
-			</label>
+			</Field>
 
 			<CredentialFillPlacementFields
 				draft={props.fillPlacement}
@@ -77,7 +76,7 @@ export function SecretEditorFields(props: SecretEditorFieldsProps) {
 
 			<label css={fieldCss}>
 				<span css={fieldLabelCss}>Expires</span>
-				<input
+				<Input
 					type="datetime-local"
 					value={toDatetimeLocalValue(props.expiresAt || null)}
 					onInput={(event) => {
@@ -89,7 +88,6 @@ export function SecretEditorFields(props: SecretEditorFieldsProps) {
 							props.onExpiresAtChange('')
 						}
 					}}
-					css={inputCss}
 				/>
 				<p css={{ margin: 0, color: colors.textMuted }}>
 					Optional. Leave this empty and Kody keeps the secret until you delete
@@ -103,7 +101,7 @@ export function SecretEditorFields(props: SecretEditorFieldsProps) {
 					Secret value
 				</label>
 				<div
-					ref={valueField}
+					ref={valueFieldRef}
 					css={{
 						position: 'relative',
 						display: 'flex',
@@ -111,9 +109,9 @@ export function SecretEditorFields(props: SecretEditorFieldsProps) {
 					}}
 				>
 					{props.showSecretValue ? (
-						<input
+						<Input
 							type="text"
-							required
+							required={props.valueRequired}
 							autoFocus={Boolean(autoFocusKey)}
 							id={valueId}
 							data-field="secret-value"
@@ -124,14 +122,13 @@ export function SecretEditorFields(props: SecretEditorFieldsProps) {
 								props.onValueChange(event.currentTarget.value)
 							}}
 							css={{
-								...inputCss,
-								paddingRight: '4.5rem',
+								paddingRight: `calc(${spacing['2xl']} + ${spacing.lg})`,
 							}}
 						/>
 					) : (
-						<input
+						<Input
 							type="password"
-							required
+							required={props.valueRequired}
 							autoFocus={Boolean(autoFocusKey)}
 							id={valueId}
 							data-field="secret-value"
@@ -142,12 +139,13 @@ export function SecretEditorFields(props: SecretEditorFieldsProps) {
 								props.onValueChange(event.currentTarget.value)
 							}}
 							css={{
-								...inputCss,
-								paddingRight: '4.5rem',
+								paddingRight: `calc(${spacing['2xl']} + ${spacing.lg})`,
 							}}
 						/>
 					)}
-					<button
+					<Button
+						variant="ghost"
+						size="xs"
 						type="button"
 						aria-label={
 							props.showSecretValue ? 'Hide secret value' : 'Show secret value'
@@ -159,7 +157,7 @@ export function SecretEditorFields(props: SecretEditorFieldsProps) {
 						css={iconButtonCss}
 					>
 						{props.showSecretValue ? 'Hide' : 'Show'}
-					</button>
+					</Button>
 				</div>
 			</div>
 
@@ -180,7 +178,7 @@ export function SecretEditorFields(props: SecretEditorFieldsProps) {
 						>
 							{props.allowedHosts.map((host, index) => (
 								<div key={index} css={repeatedRowCss}>
-									<input
+									<Input
 										type="text"
 										value={typeof host === 'string' ? host : ''}
 										placeholder="api.example.com"
@@ -190,27 +188,26 @@ export function SecretEditorFields(props: SecretEditorFieldsProps) {
 												event.currentTarget.value,
 											)
 										}}
-										css={inputCss}
 									/>
 
-									<button
+									<Button
 										type="button"
 										onClick={() => props.onRemoveAllowedHost(index)}
-										css={secondaryButtonCss}
+										variant="secondary"
 									>
 										Remove
-									</button>
+									</Button>
 								</div>
 							))}
 						</div>
 						<div>
-							<button
+							<Button
 								type="button"
 								onClick={() => props.onAddAllowedHost()}
-								css={secondaryButtonCss}
+								variant="secondary"
 							>
 								Add host
-							</button>
+							</Button>
 						</div>
 					</div>
 				</div>
@@ -218,8 +215,6 @@ export function SecretEditorFields(props: SecretEditorFieldsProps) {
 		</>
 	)
 }
-
-const secondaryButtonCss = getGhostButtonCss({ size: 'sm' })
 
 const advancedDetailsCss: CSSObject = {
 	...accountDisclosureCss,
@@ -230,24 +225,10 @@ const advancedDetailsCss: CSSObject = {
 const iconButtonCss: CSSObject = {
 	position: 'absolute' as const,
 	right: spacing.sm,
-	top: '50%',
-	transform: 'translateY(-50%)',
-	background: 'none',
-	border: 'none',
-	borderRadius: '999px',
-	padding: spacing.xs,
+	insetBlock: 0,
+	marginBlock: 'auto',
+	height: 'fit-content',
 	width: '3.5rem',
-	height: '2rem',
-	color: colors.text,
-	cursor: 'pointer',
-	display: 'flex',
-	alignItems: 'center',
-	justifyContent: 'center',
-	fontSize: '0.75rem',
-	fontWeight: 600,
-	'&:hover': {
-		background: colors.primarySoft,
-	},
 }
 
 const repeatedRowCss: CSSObject = {

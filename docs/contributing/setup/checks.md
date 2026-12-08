@@ -14,28 +14,40 @@ pushes. See the [setup index](./index.md) for the other setup pages.
 - `git push` runs `node tools/git-hook-checks.ts pre-push`. Non-docs pushes run
   CI's `npm run lint` and `npm run format:check` (a few seconds each, and they
   parse every file without the Nx cache), `npm run typecheck`, `npm run knip`,
-  then `vitest related --run` separately for `node-unit` and `workers-unit`,
-  with `CI=1`. Pushes touching `packages/worker/src` or
+  then related unit tests separately for `node-unit` and `workers-unit`, with
+  `CI=1`. Related inputs are the pushed, non-deleted JavaScript/TypeScript
+  source and test paths changed since the remote tip (all updated refs, not just
+  the last commit); a new branch diffs from its merge base with `origin/HEAD`,
+  `origin/main`, or `main`. The hook prints that base and the paths. Related
+  tests are the tests that loaded one of those paths in a recent Validate test
+  module map (`tools/vitest-related-observed.ts`), preferring a map whose tree
+  is in this branch's history, else the newest one. Without a map (or with
+  `KODY_PRE_PUSH_TEST_SELECTION=related`) the hook uses `vitest related`. A
+  shared module such as a run log or a search tool definition relates to most of
+  a project, so each project is capped (40 `workers-unit` and 150 `node-unit`
+  test files): the hook runs the tests closest to the pushed paths (pushed
+  tests, then tests named after a pushed module, then by directory distance),
+  prints which test files ran and which were skipped, and leaves the skipped
+  ones to CI's full suites. Pushes touching `packages/worker/src` or
   `packages/jobs-worker/src` scripts also run CI Static's
-  `node tools/soft-delete-read-filter.ts` (under a second). Related inputs are
-  the pushed, non-deleted JavaScript/TypeScript source and test paths (all
-  updated refs, not just the last commit). Projects with no related tests pass.
-  CI and `npm run validate` remain the full gates; local `test:node` and
-  validate are unsharded.
+  `node tools/soft-delete-read-filter.ts` (under a second). Projects with no
+  related tests pass. CI and `npm run validate` remain the full gates; local
+  `test:node` and validate are unsharded.
 - Global pushed paths fall back to full `npm run test:push`: any package.json,
   package-lock.json, vitest*.ts, vite.config.ts, tsconfig*, nx.json,
-  project.json, wrangler*.jsonc, migrations directory, `patches/**`,
-  `tools/vitest-global-setup*`, or `packages/worker/src/test-support/**`.
-  Deleted globals also force full tests. The hook logs why it chose the full
-  suite (which global paths, or which fallback below). Unreadable pushed paths,
-  or changes without usable related sources (such as assets), fall back to full
-  tests. Deleted-only source changes have no related inputs but still typecheck.
-  Pushed paths whose content matches `origin/main` (else `main`) came from
-  merging main, so they are left to main's CI: they neither force full tests nor
-  feed related selection, and a merge-only push skips unit tests. Runtime
-  filesystem reads, generated/virtual modules and computed dynamic imports can
-  escape dependency selection: related tests are fast feedback, not proof
-  equivalent to the complete CI gate.
+  project.json, wrangler*.jsonc, migrations directory, `patches/**`, or
+  `tools/vitest-global-setup*`. Without a map, a pushed
+  `packages/worker/src/test-support/**` path relates to the whole project (still
+  capped). Deleted globals also force full tests. The hook logs why it chose the
+  full suite (which global paths, or which fallback below). Unreadable pushed
+  paths, or changes without usable related sources (such as assets), fall back
+  to full tests. Deleted-only source changes have no related inputs but still
+  typecheck. Pushed paths whose content matches `origin/main` (else `main`) came
+  from merging main, so they are left to main's CI: they neither force full
+  tests nor feed related selection, and a merge-only push skips unit tests.
+  Runtime filesystem reads, generated/virtual modules and computed dynamic
+  imports can escape dependency selection: related tests are fast feedback, not
+  proof equivalent to the complete CI gate.
 - Knip and full `test:push` retain independent tree-SHA provenance skips from
   `npm run validate` or successful full pre-push checks, stored in
   `.tmp/git-hook-provenance.json`. Related tests **never** record full
@@ -103,8 +115,10 @@ pushes. See the [setup index](./index.md) for the other setup pages.
   `control-kody doctor`'s `deps` check) fails when a root or workspace
   dependency's installed version does not match `package-lock.json`, including
   nested workspace installs (for example `packages/worker/node_modules/satori`).
-  Cloud Agent snapshots can lag a lockfile bump after `git pull`; this is the
-  `run npm ci` hint.
+  The CLI also fails when a `patches/*.patch` file is not applied to
+  `node_modules` (`git apply --reverse --check`), because `patch-package` runs
+  only on install. Cloud Agent snapshots can lag a lockfile bump or a new patch
+  after `git pull`; this is the `run npm ci` hint.
 - `npm run docs:check` (`tools/run-check-group.ts docs`) runs temporal language,
   decision-record numbers, markdown file refs, no hosted-execute fallback, and
   mermaid syntax. It continues after a failure and lists each failed member by

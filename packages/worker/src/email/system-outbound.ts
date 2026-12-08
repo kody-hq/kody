@@ -1,7 +1,16 @@
 import { resolveTransactionalSenderReplyTo } from '@kody-internal/shared/transactional-sender-reply-to.ts'
-import { sendCloudflareEmail } from '#app/email/cloudflare-email.ts'
+import {
+	cloudflareCustomHeaderProblem,
+	cloudflareRequestRejectionMessage,
+	sendCloudflareEmail,
+} from '#app/email/cloudflare-email.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
-import { normalizeEmailAddress } from './address.ts'
+import {
+	findNotificationRecipientUserId,
+	isNotificationEnabled,
+} from '#worker/notifications/preferences.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import { normalizeAddrSpec, normalizeHeaderMailbox } from './address.ts'
 import {
 	loadRecipientSuppression,
 	recipientSuppressedMessage,
@@ -12,10 +21,16 @@ import {
 	isSystemEmailLocal,
 	refundSystemEmailDailySend,
 	systemEmailLocals,
+	systemEmailLimits,
+	transactionalSystemEmailLocals,
 	type SystemEmailLocal,
 } from './system-email.ts'
 import { dispatchSystemEmailSentSubscriptionEvent } from './system-email-sent-package-subscriptions.ts'
 import { buildSystemEmailSentEvent } from './system-email-sent-subscription-event.ts'
+import {
+	claimSystemEmailSendKey,
+	finishSystemEmailSendKey,
+} from './system-email-send-keys.ts'
 import {
 	recordSystemEmailSends,
 	systemEmailOperatorSendKind,
@@ -43,6 +58,8 @@ export type SystemOutboundResult = {
 	from: string
 	to: Array<string>
 	providerMessageId: string | null
+	/** True when an idempotency key matched a finished send and nothing was sent. */
+	replayed?: boolean
 }
 
 function escapeHtml(value: string) {
@@ -73,7 +90,7 @@ function resolveRecipients(to: string | Array<string>): Array<string> {
 	const values = Array.isArray(to) ? to : [to]
 	const recipients: Array<string> = []
 	for (const value of values) {
-		const address = normalizeEmailAddress(value)
+		const address = normalizeHeaderMailbox(value)
 		if (!address) {
 			throw new McpCallerError(`Invalid recipient email address: ${value}`)
 		}
@@ -102,7 +119,7 @@ function resolveRecipients(to: string | Array<string>): Array<string> {
  * runaway caller cannot burn the apex domain's sending reputation. Mail
  * From `kody@<domain>` sets Reply-To to `support@<domain>` unless the
  * caller passes an explicit `replyTo`. Callers are responsible for the
- * authorization check — today only admin-gated, audit-logged capabilities
+ * authorization check: today only admin-gated, audit-logged capabilities
  * and internal platform alerts reach it.
  *
  * Every send is recorded in `system_email_sends` so delivery reports match
@@ -110,7 +127,7 @@ function resolveRecipients(to: string | Array<string>): Array<string> {
  * refused before the counter is consumed (`adminEmailSuppressionClear`
  * lifts it).
  */
-export async function sendSystemEmail(input: {
+type SystemEmailInput = {
 	env: SystemOutboundEnv
 	/** Reserved system local part; defaults to the `kody` sender. */
 	localPart?: SystemEmailLocal
@@ -122,9 +139,112 @@ export async function sendSystemEmail(input: {
 	headers?: Record<string, string>
 	/** Send kind recorded for delivery-report matching. */
 	kind?: string
+	/**
+	 * Newsletter only. Reserved per send kind before the counter or provider
+	 * is touched; see `system-email-send-keys.ts`.
+	 */
+	idempotencyKey?: string
 	now?: Date
 	waitUntil?: (promise: Promise<unknown>) => void
-}): Promise<SystemOutboundResult> {
+	incidentDelivery?: boolean
+}
+
+export class IncidentEmailDeliveryError extends Error {
+	readonly status: 'failed' | 'unknown' | 'rate_limited'
+	constructor(status: 'failed' | 'unknown' | 'rate_limited') {
+		super('Incident email delivery did not complete.')
+		this.status = status
+	}
+}
+
+export async function sendSystemEmail(
+	input: Omit<SystemEmailInput, 'idempotencyKey'>,
+): Promise<SystemOutboundResult> {
+	try {
+		if (
+			!transactionalSystemEmailLocals.includes(
+				(input.localPart ??
+					'kody') as (typeof transactionalSystemEmailLocals)[number],
+			)
+		) {
+			throw new McpCallerError(
+				`Unknown system sender "${input.localPart}". This sender is not available for transactional system email.`,
+			)
+		}
+		return await sendReservedEmail(input, false)
+	} catch (error) {
+		if (
+			input.incidentDelivery &&
+			!(error instanceof IncidentEmailDeliveryError)
+		)
+			throw new IncidentEmailDeliveryError('failed')
+		throw error
+	}
+}
+
+// Newsletter volume and complaints use a dedicated sender and quota, separate
+// from transactional correspondence.
+export async function sendNewsletterEmail(
+	input: Omit<SystemEmailInput, 'localPart' | 'replyTo' | 'kind' | 'to'> & {
+		to: string
+	},
+): Promise<SystemOutboundResult> {
+	if (typeof input.to !== 'string' || !normalizeAddrSpec(input.to)) {
+		throw new McpCallerError(
+			'One newsletter recipient email address is required.',
+		)
+	}
+	const accountId = await findNotificationRecipientUserId(
+		input.env.APP_DB,
+		input.to,
+	)
+	if (
+		accountId &&
+		!(await isNotificationEnabled(input.env.APP_DB, {
+			userId: accountId,
+			kind: 'newsletter',
+			channel: 'email',
+		}))
+	) {
+		throw new McpCallerError(
+			'This recipient has the Kody newsletter turned off in notification settings.',
+		)
+	}
+	return sendReservedEmail(
+		{ ...input, localPart: 'news', kind: 'marketing' },
+		true,
+	)
+}
+
+/**
+ * Double opt-in confirmation for a public newsletter sign-up. It shares the
+ * newsletter sender and quota so abuse of the public form cannot spend
+ * transactional reputation, but records its own kind so it never appears in
+ * newsletter delivery listings.
+ */
+export async function sendNewsletterConfirmationEmail(
+	input: Omit<
+		SystemEmailInput,
+		'localPart' | 'replyTo' | 'kind' | 'to' | 'idempotencyKey'
+	> & {
+		to: string
+	},
+): Promise<SystemOutboundResult> {
+	if (typeof input.to !== 'string' || !normalizeAddrSpec(input.to)) {
+		throw new McpCallerError(
+			'One newsletter recipient email address is required.',
+		)
+	}
+	return sendReservedEmail(
+		{ ...input, localPart: 'news', kind: 'marketing_confirm' },
+		true,
+	)
+}
+
+async function sendReservedEmail(
+	input: SystemEmailInput,
+	newsletter: boolean,
+): Promise<SystemOutboundResult> {
 	const localPart = input.localPart ?? 'kody'
 	if (!isSystemEmailLocal(localPart)) {
 		throw new McpCallerError(
@@ -146,18 +266,130 @@ export async function sendSystemEmail(input: {
 	if (!text && !html) {
 		throw new McpCallerError('Email text or HTML body is required.')
 	}
+	const headerProblem = cloudflareCustomHeaderProblem(input.headers)
+	if (headerProblem) throw new McpCallerError(headerProblem)
 	const explicitReplyTo = input.replyTo
-		? normalizeEmailAddress(input.replyTo)
+		? normalizeHeaderMailbox(input.replyTo)
 		: null
 	if (input.replyTo && !explicitReplyTo) {
 		throw new McpCallerError(`Invalid reply-to address: ${input.replyTo}`)
 	}
-	const replyTo =
-		resolveTransactionalSenderReplyTo({
+	const replyTo = newsletter
+		? `kent@${domain}`
+		: (resolveTransactionalSenderReplyTo({
+				from,
+				replyTo: explicitReplyTo,
+			}) ?? null)
+	const now = input.now ?? new Date()
+	const kind = input.kind ?? systemEmailOperatorSendKind
+	const key = newsletter ? input.idempotencyKey?.trim() || null : null
+	if (key) {
+		const claim = await claimSystemEmailSendKey({
+			db: input.env.APP_DB,
+			kind,
+			key,
+			recipient: to[0]!,
+			now,
+		})
+		if (claim.type === 'replay') {
+			return {
+				from: claim.sender || from,
+				to,
+				providerMessageId: claim.providerMessageId,
+				replayed: true,
+			}
+		}
+	}
+	let providerReached = false
+	try {
+		const result = await deliverReservedEmail({
+			input,
+			newsletter,
+			localPart,
 			from,
-			replyTo: explicitReplyTo,
-		}) ?? null
+			to,
+			subject,
+			text,
+			html,
+			replyTo,
+			kind,
+			onProviderCall: () => {
+				providerReached = true
+			},
+			onAccepted: async (providerMessageId) => {
+				if (!key) return
+				await finishSystemEmailSendKey({
+					db: input.env.APP_DB,
+					kind,
+					key,
+					state: 'sent',
+					sender: from,
+					providerMessageId,
+					now,
+				})
+			},
+		})
+		return result
+	} catch (error) {
+		if (key) {
+			// A thrown provider call may have reached Cloudflare; a definite
+			// rejection or any failure before the call did not.
+			await finishSystemEmailSendKey({
+				db: input.env.APP_DB,
+				kind,
+				key,
+				state:
+					providerReached && !(error instanceof ProviderRejection)
+						? 'unknown'
+						: 'failed',
+				now,
+			}).catch((finishError: unknown) => {
+				console.warn('system-email-send-key-finish-failed', finishError)
+			})
+		}
+		if (error instanceof ProviderRejection) throw error.rejection
+		if (input.incidentDelivery && providerReached)
+			throw new IncidentEmailDeliveryError('unknown')
+		throw error
+	}
+}
 
+/** A definite provider response that the message was not accepted. */
+class ProviderRejection extends Error {
+	readonly rejection: Error
+	constructor(rejection: Error) {
+		super(rejection.message)
+		this.rejection = rejection
+	}
+}
+
+async function deliverReservedEmail({
+	input,
+	newsletter,
+	localPart,
+	from,
+	to,
+	subject,
+	text,
+	html,
+	replyTo,
+	kind,
+	onProviderCall,
+	onAccepted,
+}: {
+	input: SystemEmailInput
+	newsletter: boolean
+	localPart: SystemEmailLocal
+	from: string
+	to: Array<string>
+	subject: string
+	text: string | null
+	html: string | null
+	replyTo: string | null
+	kind: string
+	onProviderCall: () => void
+	onAccepted: (providerMessageId: string | null) => Promise<void>
+}): Promise<SystemOutboundResult> {
 	for (const recipient of to) {
 		const suppression = await loadRecipientSuppression({
 			db: input.env.APP_DB,
@@ -168,29 +400,51 @@ export async function sendSystemEmail(input: {
 		}
 	}
 
-	const now = input.now ?? new Date()
+	const sentAt = input.now ?? new Date()
 	const consumed = await consumeSystemEmailDailySend({
 		db: input.env.APP_DB,
 		localPart,
-		now,
+		now: sentAt,
+		limit: newsletter
+			? systemEmailLimits.maxNewsletterSendsPerDay
+			: systemEmailLimits.maxSendsPerDay,
 	})
 	if (consumed === null) {
+		if (input.incidentDelivery)
+			throw new IncidentEmailDeliveryError('rate_limited')
 		throw new McpCallerError(
-			`Daily system email send limit reached for ${from}. Try again tomorrow.`,
+			newsletter
+				? `Daily newsletter send limit (${systemEmailLimits.maxNewsletterSendsPerDay}) reached for ${from}. Try again tomorrow.`
+				: `Daily system email send limit reached for ${from}. Try again tomorrow.`,
 		)
 	}
 
+	const refundAfterFailure = () =>
+		refundSystemEmailDailySend({
+			db: input.env.APP_DB,
+			localPart,
+			now: sentAt,
+		}).catch(() => {
+			reportHandledError(
+				'system-email-quota-refund-failed',
+				'Quota refund did not complete.',
+			)
+		})
 	let result: Awaited<ReturnType<typeof sendCloudflareEmail>>
+	onProviderCall()
 	try {
 		result = await sendCloudflareEmail(
 			{
 				accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
 				apiBaseUrl: input.env.CLOUDFLARE_API_BASE_URL,
 				apiToken: input.env.CLOUDFLARE_API_TOKEN,
+				retryTransportErrors: !newsletter && !input.incidentDelivery,
+				privateDelivery: input.incidentDelivery,
 			},
 			{
 				to: to.length === 1 ? to[0]! : to,
 				from,
+				...(newsletter ? { fromName: 'Kent from Kody' } : {}),
 				subject,
 				html: html ?? htmlFromText(text ?? ''),
 				text: text ?? undefined,
@@ -199,24 +453,28 @@ export async function sendSystemEmail(input: {
 			},
 		)
 	} catch (error) {
-		await refundSystemEmailDailySend({
-			db: input.env.APP_DB,
-			localPart,
-			now,
-		})
+		await refundAfterFailure()
 		throw error
 	}
 	if (!result.ok) {
-		await refundSystemEmailDailySend({
-			db: input.env.APP_DB,
-			localPart,
-			now,
-		})
-		throw new Error(
-			result.skipped
-				? 'System email was skipped because no Cloudflare Email credentials are configured.'
-				: (result.error ?? 'System email send failed.'),
-		)
+		await refundAfterFailure()
+		const rejection = cloudflareRequestRejectionMessage(result)
+		const error = rejection
+			? new McpCallerError(rejection)
+			: new Error(
+					result.skipped
+						? 'System email was skipped because no Cloudflare Email credentials are configured.'
+						: (result.error ?? 'System email send failed.'),
+				)
+		// Lost transport, a 5xx, or a 2xx without a Cloudflare error code may
+		// still have queued the message. An unreadable 2xx throws earlier.
+		const mayHaveSent =
+			!result.skipped &&
+			!result.messageId &&
+			(result.status === undefined ||
+				result.status >= 500 ||
+				(result.status < 300 && result.providerCode === undefined))
+		throw mayHaveSent ? error : new ProviderRejection(error)
 	}
 	const providerMessageId = result.messageId ?? null
 	await recordSystemEmailSends({
@@ -224,9 +482,12 @@ export async function sendSystemEmail(input: {
 		providerMessageId,
 		recipients: to,
 		sender: from,
-		kind: input.kind ?? systemEmailOperatorSendKind,
-		now,
+		kind,
+		now: sentAt,
+		privateDelivery: input.incidentDelivery,
 	})
+	await onAccepted(providerMessageId)
+	if (input.incidentDelivery) return { from, to, providerMessageId }
 	const resolvedHtml = html ?? htmlFromText(text ?? '')
 	try {
 		await dispatchSystemEmailSentSubscriptionEvent({
@@ -239,7 +500,7 @@ export async function sendSystemEmail(input: {
 				html: resolvedHtml,
 				replyTo,
 				providerMessageId,
-				sentAt: now.toISOString(),
+				sentAt: sentAt.toISOString(),
 			}),
 			waitUntil: input.waitUntil,
 		})

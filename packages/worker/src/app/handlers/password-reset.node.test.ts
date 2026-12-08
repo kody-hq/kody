@@ -53,6 +53,9 @@ vi.mock('#worker/audit-log.ts', async (importOriginal) => {
 		getRequestIp: () => null,
 		logAuditEvent: (...args: Parameters<typeof actual.logAuditEvent>) =>
 			logAuditEventSpy(...args),
+		deferAuditEvent: (...args: Parameters<typeof actual.deferAuditEvent>) => {
+			void logAuditEventSpy(...args)
+		},
 	}
 })
 
@@ -99,6 +102,8 @@ function createEnv(
 				}),
 			}),
 			exec: async () => undefined,
+			batch: async (statements: Array<{ run: () => Promise<unknown> }>) =>
+				Promise.all(statements.map((statement) => statement.run())),
 		},
 		CLOUDFLARE_ACCOUNT_ID: 'account-id',
 		CLOUDFLARE_API_BASE_URL: 'https://api.cloudflare.test',

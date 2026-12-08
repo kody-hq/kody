@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { Button } from '../components/button.tsx'
 import type { QueryKey } from '@tanstack/react-query'
 import {
 	AccountManagementPanel,
@@ -21,9 +22,13 @@ import {
 	orgGrantsPath,
 	orgIdentity,
 } from '#universal/org-pages.ts'
-import { getGhostButtonCss } from '#universal/styles/style-primitives.ts'
 import { renderIcon } from '../components/icon.tsx'
 import { UserAvatar } from '../components/user-avatar.tsx'
+import {
+	ListWindowMore,
+	ListWindowToolbar,
+	useListWindow,
+} from './org-list-window.tsx'
 function personLabel(person: OrgCollaboratorView) {
 	return (
 		person.displayName?.trim() ||
@@ -37,6 +42,10 @@ export function OrgCollaboratorsPage({
 	data: OrgCollaboratorsLoaderData
 	queryKey: QueryKey
 }) {
+	const collaborators = useListWindow(
+		data?.ok ? data.collaborators : [],
+		(person) => [person.displayName, person.username].join(' '),
+	)
 	return (
 		<AccountManagementShell
 			layout="list"
@@ -60,62 +69,75 @@ export function OrgCollaboratorsPage({
 							<SiteLink href={orgGrantsPath(data.org.slug)}>Grants</SiteLink>.
 						</p>
 					) : (
-						<ul css={listCss} data-testid="org-collaborators">
-							{data.collaborators.map((person) => {
-								const identity = orgIdentity(
-									{
-										slug: person.username ?? person.userId,
-										displayName: person.displayName,
-										personal: false,
-										avatarUrl: person.avatarUrl,
-									},
-									{ displayName: '', avatarUrl: null },
-								)
-								return (
-									<li
-										key={person.userId}
-										data-testid="org-collaborator"
-										css={rowItemCss}
-									>
-										<div css={rowCss}>
-											<UserAvatar
-												displayName={identity.avatarName}
-												avatarUrl={person.avatarUrl}
-												size={44}
-												variant="well"
-											/>
-											<span css={rowTextCss}>
-												<span css={rowNameCss}>{personLabel(person)}</span>
-												<span css={rowDetailCss}>
-													{person.username ? `@${person.username} · ` : ''}
-													{person.grants.length} grant
-													{person.grants.length === 1 ? '' : 's'}
+						<>
+							<ListWindowToolbar
+								window={collaborators}
+								label="Search collaborators"
+								noun="collaborators"
+							/>
+							<ul css={listCss} data-testid="org-collaborators">
+								{collaborators.shown.map((person) => {
+									const identity = orgIdentity(
+										{
+											slug: person.username ?? person.userId,
+											displayName: person.displayName,
+											personal: false,
+											avatarUrl: person.avatarUrl,
+										},
+										{ displayName: '', avatarUrl: null },
+									)
+									return (
+										<li
+											key={person.userId}
+											data-testid="org-collaborator"
+											css={rowItemCss}
+										>
+											<div css={rowCss}>
+												<UserAvatar
+													displayName={identity.avatarName}
+													avatarUrl={person.avatarUrl}
+													size={44}
+													variant="well"
+												/>
+												<span css={rowTextCss}>
+													<span css={rowNameCss} title={personLabel(person)}>
+														{personLabel(person)}
+													</span>
+													<span css={rowDetailCss}>
+														{person.username ? `@${person.username} · ` : ''}
+														{person.grants.length} grant
+														{person.grants.length === 1 ? '' : 's'}
+													</span>
+													{person.grants.length > 0 ? (
+														<ul css={grantListCss}>
+															{person.grants.map((grant) => (
+																<li key={grant.id}>
+																	{grant.presetLabel ?? 'Custom'} on{' '}
+																	{grant.resourceLabel}
+																</li>
+															))}
+														</ul>
+													) : null}
 												</span>
-												{person.grants.length > 0 ? (
-													<ul css={grantListCss}>
-														{person.grants.map((grant) => (
-															<li key={grant.id}>
-																{grant.presetLabel ?? 'Custom'} on{' '}
-																{grant.resourceLabel}
-															</li>
-														))}
-													</ul>
-												) : null}
-											</span>
-											<SiteLink
-												href={orgGrantAccessPath(data.org.slug, person.userId)}
-												data-testid="org-collaborator-access"
-												aria-label={`Access for ${personLabel(person)}`}
-												css={getGhostButtonCss({ size: 'sm' })}
-											>
-												{renderIcon('key', { size: '1.05rem' })}
-												Access
-											</SiteLink>
-										</div>
-									</li>
-								)
-							})}
-						</ul>
+												<Button
+													href={orgGrantAccessPath(
+														data.org.slug,
+														person.userId,
+													)}
+													data-testid="org-collaborator-access"
+													aria-label={`Access for ${personLabel(person)}`}
+													variant="secondary"
+												>
+													{renderIcon('key', { size: '1.05rem' })}
+													Access
+												</Button>
+											</div>
+										</li>
+									)
+								})}
+							</ul>
+							<ListWindowMore window={collaborators} />
+						</>
 					)}
 				</AccountManagementPanel>
 			) : null}
@@ -138,10 +160,10 @@ const listCss = {
 
 const grantListCss = {
 	listStyle: 'none',
-	margin: `${spacing.xs} 0 0`,
+	margin: 0,
 	padding: 0,
 	display: 'grid',
-	gap: '0.2rem',
+	gap: spacing.xs,
 	fontSize: typography.fontSize.sm,
 	color: colors.textMuted,
 }
@@ -155,7 +177,7 @@ const rowCss = {
 	alignItems: 'flex-start',
 	gap: spacing.md,
 	minWidth: 0,
-	padding: '0.85rem 1rem',
+	padding: `${spacing.md} ${spacing.md}`,
 	borderRadius: radius.card,
 	border: `1.5px solid ${colors.border}`,
 	backgroundColor: colors.surface,
@@ -163,7 +185,7 @@ const rowCss = {
 
 const rowTextCss = {
 	display: 'grid',
-	gap: '0.15rem',
+	gap: spacing.xs,
 	minWidth: 0,
 	flex: '1 1 auto',
 }
@@ -178,4 +200,5 @@ const rowNameCss = {
 const rowDetailCss = {
 	fontSize: typography.fontSize.sm,
 	color: colors.textMuted,
+	overflowWrap: 'anywhere' as const,
 }

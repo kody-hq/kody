@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { listSavedPackagesPage } from '#worker/package-registry/repo.ts'
@@ -10,7 +11,7 @@ import {
 } from './published-runtime-artifacts.ts'
 
 /** Keyset page size when walking `saved_packages` for gap detection. */
-export const publishedSourceSnapshotBackfillScanPageSize = 50
+const publishedSourceSnapshotBackfillScanPageSize = 50
 
 /**
  * Soft per-step budget for apply. Git tree reads are heavier than a KV get;
@@ -22,7 +23,7 @@ export const publishedSourceSnapshotBackfillApplyLimitMax = 10
 export const publishedSourceSnapshotBackfillScanLimitDefault = 50
 export const publishedSourceSnapshotBackfillScanLimitMax = 200
 
-export type PublishedSourceSnapshotBackfillOutcome =
+type PublishedSourceSnapshotBackfillOutcome =
 	| {
 			packageId: string
 			ownerUserId: OwnerId
@@ -131,7 +132,7 @@ async function listCandidatePackages(input: {
  * the Artifacts git tree at its current published_commit. Idempotent when the
  * snapshot is already present.
  */
-export async function rebuildPublishedSourceSnapshotFromArtifacts(input: {
+async function rebuildPublishedSourceSnapshotFromArtifacts(input: {
 	env: Env
 	userId: OwnerId
 	sourceId: string
@@ -317,6 +318,10 @@ export async function runPublishedSourceSnapshotBackfill(input: {
 				outcome: 'rebuilt',
 			})
 		} catch (error) {
+			reportHandledError(
+				'run-published-source-snapshot-backfill-package',
+				error,
+			)
 			failedPackages += 1
 			outcomes.push({
 				packageId: savedPackage.id,

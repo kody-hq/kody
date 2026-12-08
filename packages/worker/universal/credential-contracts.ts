@@ -60,6 +60,7 @@ export type CredentialTriggerRef = {
 	/**
 	 * Webhook only: the minted endpoint to Approve. Omit for legacy links
 	 * (oldest URL under the name) and for cron / subscription triggers.
+	 * Permanent: stored data or clients from before this change still exist.
 	 */
 	endpointId?: string
 }
@@ -80,6 +81,13 @@ type CredentialProposalSenderKind =
 export type CredentialProposalSender = {
 	kind: CredentialProposalSenderKind
 	value: string | null
+}
+
+/** A sender an `any_authenticated` email rule can be narrowed to. */
+export const narrowedEmailSenderKinds = ['member', 'address', 'domain'] as const
+export type NarrowedEmailSender = {
+	kind: (typeof narrowedEmailSenderKinds)[number]
+	value: string
 }
 
 /** Subscription topics that run only through a per-sender approval. */
@@ -164,6 +172,11 @@ export type PackageCredentialsEnablementAction = {
 	enablementId?: string
 	/** Turn on another instance; ignored when `state` is `off`. */
 	createInstance?: boolean
+	/**
+	 * Limit the carried-over `any_authenticated` email rule named by
+	 * `enablementId` to this sender. Needs `state: 'on'`.
+	 */
+	narrowTo?: NarrowedEmailSender
 }
 
 /** A proposed change always sets picks; proposals cannot clear. */
@@ -175,6 +188,9 @@ export type CredentialInjectView =
 	| { kind: 'header'; name: string; format: string }
 	| { kind: 'basic'; valueAs: 'username' | 'password'; other: string }
 	| { kind: 'query'; param: string }
+	| { kind: 'body' }
+	| { kind: 'path' }
+	| { kind: 'composition' }
 
 export type CredentialListItemStatus =
 	| 'ok'
@@ -187,6 +203,7 @@ export type CredentialListItemStatus =
 /**
  * How fill placement was chosen for a secret credential. Null on legacy rows
  * or non-secret kinds. See worker `CredentialPlacementOrigin`.
+ * Remove when: every secret credential row has a stored placement (null placements backfilled).
  */
 export type CredentialPlacementOriginView =
 	| 'manifest'
@@ -210,6 +227,7 @@ export type CredentialListItem = {
 	 * How fill placement was chosen. Null on legacy rows and non-secret kinds.
 	 * `default_unread` means the package declaration could not be read at
 	 * insert; a later secretSet may repair an untouched headers-only default.
+	 * Remove when: every secret credential row has a stored placement (null placements backfilled).
 	 */
 	placementOrigin: CredentialPlacementOriginView | null
 	packageId: string | null
@@ -251,6 +269,10 @@ export type PackageCredentialNeedView = {
 	}
 	effective: EffectiveCredentialMapping
 	options: Array<CredentialRef>
+	webhookSecretOptions?: {
+		credentials: Array<CredentialRef>
+		triggerNames: Array<string>
+	}
 	createUrl: string
 }
 
@@ -260,6 +282,12 @@ export type PackageTriggerInstanceView = {
 		id: string
 		state: 'on' | 'paused' | 'off'
 		enabledByYou: boolean
+		/**
+		 * Inbound email only: the sender this rule runs for. `narrowable` marks
+		 * a catch-all carried over from the personal-org inbox (ADR 0074) that
+		 * the viewer can limit to one sender.
+		 */
+		emailSender?: (CredentialProposalSender & { narrowable: boolean }) | null
 	}
 	/** Only the enabler edits this instance's credential mappings. */
 	canEdit: boolean
@@ -304,12 +332,23 @@ export type PackageTriggerView = {
 	 * read-only webhook entry when someone else enabled it). Empty when off.
 	 */
 	instances: Array<PackageTriggerInstanceView>
+	pendingWebhooks?: Array<{
+		endpointId: string
+		instanceLabel: string | null
+		mappings: PackageTriggerInstanceView['mappings']
+	}>
 	/**
 	 * The viewer may turn on another copy with its own credential mapping
 	 * (cron and non-email subscriptions), or mint another labeled webhook URL
 	 * in Settings. Inbound email uses sender-scoped Approve instead.
 	 */
 	canAddInstance: boolean
+	/**
+	 * Webhook only: true when the viewer has an off enablement with an approval
+	 * snapshot on record, so the Triggers switch can offer turn-on without
+	 * forcing another Approve round-trip.
+	 */
+	hasApprovedOffEnablement?: boolean
 }
 
 export type PackageCredentialsIncomplete = {
@@ -360,6 +399,7 @@ export const credentialApprovalErrorCodes = [
 	'too_many',
 	'not_allowed',
 	'webhook_not_minted',
+	'webhook_ambiguous',
 	'webhook_other_enabler',
 	'email_approval_required',
 ] as const
@@ -595,6 +635,7 @@ export function parseCredentialCreateQuery(
 	const scope = trimmed(search.get('scope'))
 	const packageId = trimmed(search.get('packageId'))
 	// A bare `packageId` means a package Key, as on the legacy intake page.
+	// Remove when: `/connect/secret-set` gets no traffic; then delete the redirect.
 	const packageScope = scope === 'package' || (scope === null && !!packageId)
 	return {
 		kind,
@@ -869,6 +910,28 @@ export function normalizeProposalSenderValue(
 }
 
 /**
+ * The sender value for narrowing a live rule. Stricter than a proposal: the
+ * text must be exactly one address, hostname, or person id, because a value
+ * that matches nobody would silently stop the rule.
+ */
+export function normalizeNarrowedEmailSenderValue(
+	kind: NarrowedEmailSender['kind'],
+	value: string,
+) {
+	const text = value.trim().toLowerCase()
+	const normalized = normalizeProposalSenderValue(kind, text)
+	if (!normalized) return null
+	if (kind === 'address') return normalized === text ? normalized : null
+	if (kind === 'domain') {
+		return /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(normalized) ? normalized : null
+	}
+	return normalized
+}
+
+const memberSenderValueError =
+	"\"sender_kind=member\" needs a sender_value that is an org member's person id. Turning a package on from a message on your org's Email page fills it in, and agents can read it as user_id from orgMemberList. Or use sender_kind=address with the member's email address."
+
+/**
  * `sender_kind` plus `sender_value`. Absent params are no sender. A kind
  * without a usable value, or a value without a kind, is an error.
  * `any_authenticated` ignores `sender_value`.
@@ -901,13 +964,11 @@ function parseProposalSender(
 	const value = normalizeProposalSenderValue(kind, valueRaw ?? '')
 	if (!value) {
 		errors.push(
-			`"${kind === 'member' ? 'sender_kind=member' : `sender_kind=${kind}`}" needs a sender_value${
-				kind === 'member'
-					? ' that is a person id.'
-					: kind === 'address'
-						? ' that is an email address.'
-						: ' that is a bare domain.'
-			}`,
+			kind === 'member'
+				? memberSenderValueError
+				: `"sender_kind=${kind}" needs a sender_value that is ${
+						kind === 'address' ? 'an email address' : 'a bare domain'
+					}.`,
 		)
 		return null
 	}

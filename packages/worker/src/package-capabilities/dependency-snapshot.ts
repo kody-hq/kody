@@ -1,10 +1,10 @@
 import type { BundleArtifactDependency } from '#worker/package-runtime/published-runtime-artifacts.ts'
+import type { PackageCapabilityDeclarations } from './compute-package-capability-set.ts'
 
 /**
- * Lockfile-like pin recorded with an internet-visible capability approval.
- * Reuses published bundle dependency fields so serving/retention (PR3) can
- * match without a parallel schema. Regular packages keep floating; only
- * internet-visible approvals persist this snapshot.
+ * Lockfile-like dependency and review pin recorded with an internet-visible
+ * capability approval. It reuses published bundle dependency fields and keeps
+ * the declarations reviewed for that commit; regular packages keep floating.
  */
 export type PackageDependencySnapshot = {
 	version: 1
@@ -15,8 +15,10 @@ export type PackageDependencySnapshot = {
 		publishedCommit: string
 	}
 	dependencies: Array<BundleArtifactDependency>
+	reviewDeclarations?: PackageCapabilityDeclarations
 }
 
+/** Create a snapshot with no static dependencies for a published root. */
 export function emptyDependencySnapshot(root: {
 	packageId: string
 	kodyId: string
@@ -35,15 +37,15 @@ export function emptyDependencySnapshot(root: {
 	}
 }
 
+/** Normalize dependency records, dropping incomplete entries and sorting them. */
 export function canonicalizeDependencySnapshot(
 	snapshot: PackageDependencySnapshot,
 ): PackageDependencySnapshot {
-	const dependencies = [...snapshot.dependencies]
+	const dependencies = snapshot.dependencies
+		.map(canonicalizeDependency)
 		.filter(
-			(dependency) =>
-				Boolean(dependency.sourceId) &&
-				Boolean(dependency.publishedCommit) &&
-				Boolean(dependency.kodyId),
+			(dependency): dependency is BundleArtifactDependency =>
+				dependency != null,
 		)
 		.sort(
 			(left, right) =>
@@ -52,17 +54,67 @@ export function canonicalizeDependencySnapshot(
 		)
 	return {
 		version: 1,
-		root: { ...snapshot.root },
+		root: emptyDependencySnapshot(snapshot.root).root,
 		dependencies,
+		...(snapshot.reviewDeclarations
+			? { reviewDeclarations: snapshot.reviewDeclarations }
+			: {}),
 	}
 }
 
+function canonicalizeDependency(
+	entry: unknown,
+): BundleArtifactDependency | null {
+	if (!entry || typeof entry !== 'object') return null
+	const dep = entry as Record<string, unknown>
+	const sourceId = String(dep.sourceId ?? '')
+	const publishedCommit = String(dep.publishedCommit ?? '')
+	const kodyId = String(dep.kodyId ?? '')
+	if (!sourceId || !publishedCommit || !kodyId) return null
+	const capabilities = Array.isArray(dep.capabilities)
+		? dep.capabilities.filter(
+				(value): value is string => typeof value === 'string',
+			)
+		: []
+	return {
+		sourceId,
+		publishedCommit,
+		kodyId,
+		...(typeof dep.packageName === 'string' && dep.packageName.trim()
+			? { packageName: dep.packageName }
+			: {}),
+		...(typeof dep.packageId === 'string' && dep.packageId.trim()
+			? { packageId: dep.packageId }
+			: {}),
+		...(capabilities.length ? { capabilities } : {}),
+		...(dep.transitive === true ? { transitive: true } : {}),
+	}
+}
+
+/** Serialize a snapshot in its canonical form for storage or comparison. */
 export function serializeDependencySnapshot(
 	snapshot: PackageDependencySnapshot,
 ): string {
 	return JSON.stringify(canonicalizeDependencySnapshot(snapshot))
 }
 
+/** Compare dependency pins while ignoring declarations stored for review. */
+export function sameDependencySnapshotPin(
+	archived: string,
+	current: PackageDependencySnapshot,
+) {
+	const snapshot = parseDependencySnapshotJson(archived)
+	return (
+		snapshot != null &&
+		serializeDependencySnapshot({
+			...snapshot,
+			reviewDeclarations: undefined,
+		}) ===
+			serializeDependencySnapshot({ ...current, reviewDeclarations: undefined })
+	)
+}
+
+/** Read a versioned snapshot with a complete root, normalizing optional data. */
 export function parseDependencySnapshotJson(
 	raw: string | null | undefined,
 ): PackageDependencySnapshot | null {
@@ -83,34 +135,23 @@ export function parseDependencySnapshotJson(
 		const dependenciesRaw = Array.isArray(record.dependencies)
 			? record.dependencies
 			: []
-		const dependencies: Array<BundleArtifactDependency> = []
-		for (const entry of dependenciesRaw) {
-			if (!entry || typeof entry !== 'object') continue
-			const dep = entry as Record<string, unknown>
-			const depSourceId = String(dep.sourceId ?? '')
-			const depPublishedCommit = String(dep.publishedCommit ?? '')
-			const depKodyId = String(dep.kodyId ?? '')
-			if (!depSourceId || !depPublishedCommit || !depKodyId) continue
-			const dependency: BundleArtifactDependency = {
-				sourceId: depSourceId,
-				publishedCommit: depPublishedCommit,
-				kodyId: depKodyId,
-			}
-			if (typeof dep.packageName === 'string' && dep.packageName.trim()) {
-				dependency.packageName = dep.packageName
-			}
-			if (typeof dep.packageId === 'string' && dep.packageId.trim()) {
-				dependency.packageId = dep.packageId
-			}
-			if (dep.transitive === true) {
-				dependency.transitive = true
-			}
-			dependencies.push(dependency)
-		}
+		const dependencies = dependenciesRaw
+			.map(canonicalizeDependency)
+			.filter(
+				(dependency): dependency is BundleArtifactDependency =>
+					dependency != null,
+			)
+		const review = record.reviewDeclarations as
+			| PackageCapabilityDeclarations
+			| undefined
 		return canonicalizeDependencySnapshot({
 			version: 1,
 			root: { packageId, kodyId, sourceId, publishedCommit },
 			dependencies,
+			...(Array.isArray(review?.unboundNeeds) &&
+			Array.isArray(review?.manifestFields)
+				? { reviewDeclarations: review }
+				: {}),
 		})
 	} catch {
 		return null

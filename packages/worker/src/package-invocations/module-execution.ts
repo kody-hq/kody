@@ -1,9 +1,13 @@
+import { reportedCallerModulesForArtifact } from '#worker/package-runtime/module-graph-artifacts.ts'
 import { servingCommitForSource } from '#worker/repo/serving-commit.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { persistableExecutionArtifacts } from '#mcp/downstream-mcp-result.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { runBundledModuleWithRegistry } from '#mcp/run-kody-registry.ts'
-import type { AutomationRouting } from '#worker/execution-contexts/automation-execution.ts'
+import type {
+	AutomationRouting,
+	ContextRunDeferral,
+} from '#worker/execution-contexts/automation-execution.ts'
 import { resolvePackageAutomationRouting } from './automation-routing.ts'
 import type { AutomationExecutionTarget } from '#worker/execution-contexts/automation-settings.ts'
 import type {
@@ -20,6 +24,10 @@ import {
 import { getInternalEmailMessageById } from '#worker/email/mailbox-internal-read.ts'
 import { resolveBackgroundMcpUser } from '#worker/identity/background-mcp-user.ts'
 import { isAccountSuspendedError } from '#worker/account/account-suspension.ts'
+import {
+	authorizationUnavailableErrorCode,
+	isAuthorizationUnavailableError,
+} from '#worker/authorization/authorization-unavailable.ts'
 import {
 	CredentialClientError,
 	loadRunCredentialNeeds,
@@ -56,7 +64,6 @@ import {
 	type PackageInvocationActor,
 	type PackageInvocationResponse,
 	type PackageModuleSelector,
-	type PackageRuntimeToolFactories,
 	type PackageSourceRevisionOptions,
 } from './common.ts'
 import {
@@ -64,6 +71,11 @@ import {
 	isMissingPackageModuleError,
 	isTransientModuleArtifactError,
 } from './module-artifacts.ts'
+import {
+	defaultExecutorTimeoutMs,
+	packageModuleDefaultTimeoutMs,
+} from '#mcp/executor-budgets.ts'
+import { entitlementEmailForOwner } from '#worker/request-context/owner-id.ts'
 import { buildSubscriptionInvocationRunMetadata } from './subscription-envelope.ts'
 import {
 	buildExecutionErrorResponse,
@@ -99,6 +111,7 @@ export type SavedPackageModuleRunOutcome =
 			response: PackageInvocationResponse
 			logs: Array<string>
 			result: unknown
+			deferredContextRun?: ContextRunDeferral
 	  }
 	| {
 			kind: 'failed'
@@ -134,7 +147,6 @@ export type SavedPackageModuleRunInput = {
 	topic: string | null
 	notFoundCode: 'export_not_found' | 'subscription_not_found'
 	runtimeInvokeDepth?: number
-	toolFactories: PackageRuntimeToolFactories
 	waitUntil?: (promise: Promise<unknown>) => void
 	/**
 	 * Artifact already prepared by a host invoke check phase moments
@@ -144,9 +156,8 @@ export type SavedPackageModuleRunInput = {
 		ReturnType<typeof ensureModuleArtifact>
 	> | null
 	/**
-	 * Sandbox wall-clock budget. Defaults to the execute/export 90s cap when
-	 * omitted. Workflow invocations pass a longer budget so they can use the
-	 * full Cloudflare Workflow step window.
+	 * Overrides the surface's sandbox wall-clock budget. Workflow and queued
+	 * webhook callers pass the background budget for their export invocations.
 	 */
 	executorTimeoutMs?: number | null
 	/** Parent execute deadline for cooperative cancellation of nested invokes. */
@@ -166,6 +177,8 @@ export type SavedPackageModuleRunInput = {
 	parentRunHandle?: RunRecordHandle | null
 	/** Declared automation whose execution setting applies. */
 	executionTarget?: AutomationExecutionTarget | null
+	/** Workflow step run whose external writes are counted. */
+	workflowStepRunId?: string | null
 	/** Report, and optionally pin, the commit this run resolves. */
 	sourceRevision?: PackageSourceRevisionOptions | null
 }
@@ -292,7 +305,7 @@ export async function runSavedPackageModuleOnce(
 					db: input.env.APP_DB,
 					env: input.env,
 					userId: input.actor.orgId,
-					email: user.email,
+					email: entitlementEmailForOwner({ user }, input.actor.orgId),
 					resource: automationInvocationsPerDayResource,
 					orgBudget: billedActor
 						? {
@@ -407,6 +420,10 @@ export async function runSavedPackageModuleOnce(
 						},
 						callerContext.request,
 					)
+		const executorTimeoutMs =
+			input.executorTimeoutMs === undefined
+				? packageModuleDefaultTimeoutMs(input.moduleSelector.kind)
+				: input.executorTimeoutMs
 		executionStarted = true
 		const executionResult = await runBundledModuleWithRegistry(
 			input.env,
@@ -414,6 +431,7 @@ export async function runSavedPackageModuleOnce(
 			{
 				mainModule: artifact.mainModule,
 				modules: artifact.modules,
+				reportedCallerModules: reportedCallerModulesForArtifact(artifact),
 				dependencies: artifact.dependencies,
 				...(artifact.packageBindingRewrite === undefined
 					? {}
@@ -421,7 +439,7 @@ export async function runSavedPackageModuleOnce(
 			},
 			input.params,
 			{
-				executorTimeoutMs: input.executorTimeoutMs,
+				executorTimeoutMs,
 				signal: input.signal,
 				...(input.executionRouting || executionTarget
 					? {
@@ -442,6 +460,8 @@ export async function runSavedPackageModuleOnce(
 								return routing
 									? {
 											...routing,
+											surfaceTimeoutMs:
+												executorTimeoutMs ?? defaultExecutorTimeoutMs,
 											parentRunRecord: parentHandle?.context ?? null,
 											parentRunId: parentHandle?.id ?? null,
 										}
@@ -456,7 +476,9 @@ export async function runSavedPackageModuleOnce(
 				// the registry must not begin/finish a second one for this run.
 				// Still pass the observed surface so UWD is not inferred as
 				// package_export for subscription / webhook keyed runs.
+				// Permanent: stored data or clients from before this change still exist.
 				runRecord: externalHandle ? null : runRecord,
+				workflowStepRunId: input.workflowStepRunId ?? null,
 				runSurface:
 					runRecord?.surface ??
 					resolveInvocationMeteringSurface({
@@ -561,15 +583,8 @@ export async function runSavedPackageModuleOnce(
 					},
 				},
 				packageContext,
-				packageEventTools: input.toolFactories.createPackageEventTools({
-					env: input.env,
-					baseUrl: input.baseUrl,
-					callerContext,
-					packageContext,
-					parentRunRecord: runRecord,
-					packageInvokeDepth: input.runtimeInvokeDepth ?? 0,
-					waitUntil: input.waitUntil,
-				}),
+				packageRealtime: true,
+				packageInvokeDepth: input.runtimeInvokeDepth ?? 0,
 				waitUntil: input.waitUntil,
 			},
 		)
@@ -607,6 +622,9 @@ export async function runSavedPackageModuleOnce(
 			}),
 			logs: executionResult.logs ?? [],
 			result: persistedArtifacts.result,
+			...(executionResult.executionContext
+				? { deferredContextRun: executionResult.executionContext }
+				: {}),
 		}
 	} catch (error) {
 		if (isAccountSuspendedError(error)) {
@@ -636,6 +654,19 @@ export async function runSavedPackageModuleOnce(
 						'Package artifact preparation failed before execution. Please retry.',
 					idempotencyKey: input.idempotencyKey ?? undefined,
 				}),
+				error,
+			}
+		}
+		if (isAuthorizationUnavailableError(error)) {
+			return {
+				kind: 'failed',
+				response: buildJsonErrorResponse({
+					status: 503,
+					code: authorizationUnavailableErrorCode,
+					message: getErrorMessage(error),
+					idempotencyKey: input.idempotencyKey ?? undefined,
+				}),
+				logs: [],
 				error,
 			}
 		}

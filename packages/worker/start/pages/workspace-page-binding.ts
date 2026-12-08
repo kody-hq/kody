@@ -61,7 +61,7 @@ export const rankedPageBindingKey = new PluginKey<RankedPageBinding>(
 
 export function movePageBlocksInEditor(
 	state: EditorState,
-	ids: readonly string[],
+	ids: ReadonlyArray<string>,
 	before: string | null,
 ) {
 	const binding = rankedPageBindingKey.getState(state)

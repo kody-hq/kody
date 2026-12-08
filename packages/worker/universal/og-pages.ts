@@ -47,7 +47,7 @@ export const publicOgPages = {
 		imageTitle: 'Public packages',
 		imageSubtitle:
 			'Browse packages shared by Kody users, fork them into your own assistant, and rate what works.',
-		ogTitle: 'Public packages — Kody',
+		ogTitle: 'Public packages | Kody',
 		ogDescription: 'Browse public packages shared by Kody users.',
 		path: '/community',
 	},
@@ -55,7 +55,7 @@ export const publicOgPages = {
 		imageTitle: 'Kody Blog',
 		imageSubtitle:
 			'Essays, how-to guides, release notes, and customer stories about Kody.',
-		ogTitle: 'Blog — Kody',
+		ogTitle: 'Blog | Kody',
 		ogDescription:
 			'Essays, how-to guides, release notes, and customer stories about Kody, from Kent C. Dodds.',
 		path: '/blog',
@@ -64,7 +64,7 @@ export const publicOgPages = {
 		imageTitle: 'Your agents\u2019 cloud',
 		imageSubtitle:
 			"For all the agents you use today,\nand the ones you'll use tomorrow",
-		ogTitle: 'Sign in — Kody',
+		ogTitle: 'Sign in | Kody',
 		ogDescription:
 			"For all the agents you use today, and the ones you'll use tomorrow.",
 		path: '/login',
@@ -73,7 +73,7 @@ export const publicOgPages = {
 		imageTitle: 'Your agents\u2019 cloud',
 		imageSubtitle:
 			"For all the agents you use today,\nand the ones you'll use tomorrow",
-		ogTitle: 'Sign up — Kody',
+		ogTitle: 'Sign up | Kody',
 		ogDescription:
 			"For all the agents you use today, and the ones you'll use tomorrow.",
 		path: '/signup',
@@ -132,6 +132,51 @@ export const publicOgPages = {
 			'Build browser interfaces backed by saved packages and durable package storage.',
 		path: '/features/apps',
 	},
+	'feature-skills': {
+		imageTitle: 'Teach every agent the same playbook.',
+		imageSubtitle:
+			'Ship Agent Skills inside a Kody package, validate them at publish, and browse versions and read metrics in your workspace.',
+		ogTitle: 'Agent Skills for your AI agents | Kody',
+		ogDescription:
+			'Ship Agent Skills inside a Kody package, validate them at publish, and browse versions and read metrics in your workspace.',
+		path: '/features/skills',
+	},
+	'feature-agent-profiles': {
+		imageTitle: 'Give each agent its own identity.',
+		imageSubtitle:
+			'Give an agent or bot a scoped identity with its own grants, an expiry that only shortens, and sub-profiles for the agents it starts.',
+		ogTitle: 'Agent profiles: scoped identities for AI agents | Kody',
+		ogDescription:
+			'Give an agent or bot a scoped identity with its own grants, an expiry that only shortens, and sub-profiles for the agents it starts.',
+		path: '/features/agent-profiles',
+	},
+	'feature-context': {
+		imageTitle: 'Run it on your own machine.',
+		imageSubtitle:
+			'Run execute and automations on your laptop or build server, with Kody cloud as the fallback. Credentials stay in Kody cloud.',
+		ogTitle: 'Execution contexts: run agent work on your machine | Kody',
+		ogDescription:
+			'Run execute and automations on your laptop or build server, with Kody cloud as the fallback. Credentials stay in Kody cloud.',
+		path: '/features/context',
+	},
+	'feature-email': {
+		imageTitle: 'An inbox your agents can work from.',
+		imageSubtitle:
+			'Every Kody account has an inbox address. Stored mail can start a package, and agents send and reply within clear limits.',
+		ogTitle: 'Email for your AI agents | Kody',
+		ogDescription:
+			'Every Kody account has an inbox address. Stored mail can start a package, and agents send and reply within clear limits.',
+		path: '/features/email',
+	},
+	'feature-files': {
+		imageTitle: 'Files you and your agents edit together.',
+		imageSubtitle:
+			'A workspace for pages, folders, and uploads with revision history, comments, and sharing. Early access.',
+		ogTitle: 'Workspace files for you and your AI agents | Kody',
+		ogDescription:
+			'A workspace for pages, folders, and uploads with revision history, comments, and sharing. Early access.',
+		path: '/features/files',
+	},
 	business: {
 		imageTitle: 'The agent cloud\nfor your business',
 		imageSubtitle:
@@ -144,7 +189,7 @@ export const publicOgPages = {
 	pricing: {
 		imageTitle: 'Simple Kody pricing',
 		imageSubtitle: 'Every plan is the whole factory. You pay for volume.',
-		ogTitle: 'Pricing — Kody',
+		ogTitle: 'Pricing | Kody',
 		ogDescription:
 			'Every plan is the whole factory. You pay for volume. Paid plans raise the caps.',
 		path: '/pricing',
@@ -153,7 +198,7 @@ export const publicOgPages = {
 		imageTitle: 'FAQ',
 		imageSubtitle:
 			'What Kody is, what it is not, and how your assistant stays yours.',
-		ogTitle: 'FAQ — Kody',
+		ogTitle: 'FAQ | Kody',
 		ogDescription:
 			'Common questions about what Kody is, what it is not, and how your assistant stays yours.',
 		path: '/faq',
@@ -161,10 +206,10 @@ export const publicOgPages = {
 	'case-studies': {
 		imageTitle: 'Case studies',
 		imageSubtitle:
-			'Longer notes from people using Kody — how it shows up in their work.',
-		ogTitle: 'Case studies — Kody',
+			'Longer notes from people using Kody: how it shows up in their work.',
+		ogTitle: 'Case studies | Kody',
 		ogDescription:
-			'Longer notes from people using Kody — how it shows up in their work.',
+			'Longer notes from people using Kody: how it shows up in their work.',
 		path: '/case-studies',
 	},
 	believe: {
@@ -179,7 +224,7 @@ export const publicOgPages = {
 	support: {
 		imageTitle: 'Support',
 		imageSubtitle: 'Contact the hosted kody.codes service.',
-		ogTitle: 'Support — Kody',
+		ogTitle: 'Support | Kody',
 		ogDescription: 'Contact support for the hosted Kody service at kody.codes.',
 		path: '/support',
 	},
@@ -192,10 +237,19 @@ export const publicOgPages = {
 			"Kody is Your agents' cloud for individuals and teams. Built by Kent C. Dodds at kody.codes.",
 		path: '/about',
 	},
+	newsletter: {
+		imageTitle: "What's New in Kody",
+		imageSubtitle:
+			'One short email every other week about what shipped in Kody.',
+		ogTitle: "What's New in Kody newsletter",
+		ogDescription:
+			"Get What's New in Kody: one short email every other week about new capabilities, packages, and what is coming next.",
+		path: '/newsletter',
+	},
 	'brand-guide': {
 		imageTitle: 'Brand guide',
 		imageSubtitle: 'Download the Kody mark and follow simple usage rules.',
-		ogTitle: 'Brand guide — Kody',
+		ogTitle: 'Brand guide | Kody',
 		ogDescription:
 			'Download the Kody koala mark as SVG or PNG, and see light and dark treatments.',
 		path: '/brand-guide',
@@ -212,7 +266,7 @@ export const publicOgPages = {
 		imageTitle: 'Privacy',
 		imageSubtitle:
 			'How Kody stores your data and what a deployment admin can see.',
-		ogTitle: 'Privacy — Kody',
+		ogTitle: 'Privacy | Kody',
 		ogDescription:
 			'How Kody stores your data and what a deployment admin can see.',
 		path: '/privacy',
@@ -220,7 +274,7 @@ export const publicOgPages = {
 	terms: {
 		imageTitle: 'Terms',
 		imageSubtitle: 'Terms and acceptable use for this Kody deployment.',
-		ogTitle: 'Terms — Kody',
+		ogTitle: 'Terms | Kody',
 		ogDescription: 'Terms and acceptable use for this Kody deployment.',
 		path: '/terms',
 	},
@@ -228,7 +282,7 @@ export const publicOgPages = {
 		imageTitle: 'Kody Discord',
 		imageSubtitle:
 			'Join the official server and connect your Kody account for member and plan roles.',
-		ogTitle: 'Discord — Kody',
+		ogTitle: 'Discord | Kody',
 		ogDescription:
 			'Join the official Kody Discord and connect your account so we can assign member and plan roles.',
 		path: '/discord',
@@ -237,7 +291,7 @@ export const publicOgPages = {
 		imageTitle: 'Get started with Kody',
 		imageSubtitle:
 			'Connect your AI agent host and set up Kody for you or your team.',
-		ogTitle: 'Get started — Kody',
+		ogTitle: 'Get started | Kody',
 		ogDescription:
 			'Connect your AI agent host and set up Kody for you or your team.',
 		path: '/onboarding',
@@ -245,7 +299,7 @@ export const publicOgPages = {
 	'reset-password': {
 		imageTitle: 'Reset your password',
 		imageSubtitle: 'Choose a new password for your kody account.',
-		ogTitle: 'Reset password — Kody',
+		ogTitle: 'Reset password | Kody',
 		ogDescription: 'Choose a new password for your kody account.',
 		path: '/reset-password',
 	},

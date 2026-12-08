@@ -1,42 +1,24 @@
 /** @jsxImportSource @emotion/react */
 import { Global, type CSSObject } from '@emotion/react'
-import { useEffect, useState } from 'react'
-import { colors, typography } from '#universal/styles/tokens.ts'
+import { useState, useSyncExternalStore } from 'react'
+import { colors, typography, spacing } from '#universal/styles/tokens.ts'
 import { toast } from '#client/toast.ts'
 import type { DesktopNavigationState, DesktopShell } from '../desktop-shell.ts'
-import { SiteLink } from './site-link.tsx'
 import { renderIcon } from './icon.tsx'
+import { Input } from './input.tsx'
+import { Button } from './button.tsx'
 
-const cornerHeight = 44
-const cornerWidth = 248
+const toolbarHeight = 32
 
 export function DesktopNavigation({ homeHref }: { homeHref: string }) {
-	const [shell, setShell] = useState<DesktopShell | null>(null)
-	const [state, setState] = useState<DesktopNavigationState | null>(null)
+	const { shell, state } = useSyncExternalStore(
+		subscribeNavigation,
+		readNavigation,
+		readServerNavigation,
+	)
 	const [addressOpen, setAddressOpen] = useState(false)
-	useEffect(() => {
-		const bridge = window.kodyDesktop
-		if (bridge?.version !== 1) return
-		let active = true
-		const unsubscribe = bridge.navigation.onChange((next) => {
-			if (active) setState(next)
-		})
-		void bridge.navigation
-			.getState()
-			.then((next) => {
-				if (active) {
-					setShell(bridge)
-					setState(next)
-				}
-			})
-			.catch((error: unknown) => toast.error(String(error)))
-		return () => {
-			active = false
-			unsubscribe()
-		}
-	}, [])
-	if (!shell || !state) return null
-	const mac = state.platform === 'darwin'
+	if (!shell) return null
+	const integratedTitlebar = state?.integratedTitlebar && !state.fullscreen
 	async function navigate(
 		action: 'back' | 'forward' | 'home' | 'copyAddress' | 'openInBrowser',
 	) {
@@ -53,88 +35,105 @@ export function DesktopNavigation({ homeHref }: { homeHref: string }) {
 		<>
 			<Global
 				styles={{
-					...(state.integratedTitlebar && !state.fullscreen
-						? {
-								'a, button, input, select, textarea, [role="button"], [contenteditable="true"]':
-									{ WebkitAppRegion: 'no-drag' },
-							}
-						: {}),
 					':root': {
-						'--desktop-corner-height': `${cornerHeight}px`,
-						'--desktop-corner-width': `${cornerWidth}px`,
+						'--desktop-toolbar-height': `${toolbarHeight}px`,
+						'--app-frame-min-height': '0px',
+					},
+					body: {
+						display: 'flex',
+						flexDirection: 'column',
+						minHeight: '100dvh',
+					},
+					'body:has([data-workspace-files])': {
+						height: '100dvh',
+						'& [data-workspace-content]': {
+							display: 'flex',
+							flexDirection: 'column',
+							minHeight: 0,
+						},
+						'& [data-workspace-files]': {
+							flex: 1,
+							minHeight: 0,
+							gridTemplateRows: 'minmax(0, 1fr)',
+							'@media (max-width: 600px)': {
+								gridTemplateRows: 'auto minmax(0, 1fr)',
+							},
+							'& > aside': { height: 'auto' },
+							'& > [data-workspace-panel]': {
+								minHeight: 0,
+								flexDirection: 'column',
+								'&::before': { maxHeight: 'calc(100% + 3rem)' },
+							},
+						},
+						'& [data-workspace-files-content]': {
+							height: 'auto',
+							minHeight: 0,
+							flex: 1,
+						},
 					},
 				}}
 			/>
-			{state.integratedTitlebar && !state.fullscreen ? (
-				<div
-					aria-hidden="true"
-					data-desktop-drag-strip
-					css={{
-						position: 'fixed',
-						top: 0,
-						insetInline: 0,
-						height: 35,
-						zIndex: 99,
-						WebkitAppRegion: 'drag',
-						pointerEvents: 'none',
-					}}
-				/>
-			) : null}
 			<nav
 				aria-label="App navigation"
 				data-desktop-navigation
 				css={{
-					position: 'fixed',
+					position: 'sticky',
 					top: 0,
-					left: 0,
-					width: cornerWidth,
-					height: cornerHeight,
+					height: toolbarHeight,
+					flexShrink: 0,
 					zIndex: 100,
 					display: 'flex',
 					alignItems: 'center',
-					justifyContent: 'flex-end',
-					gap: 4,
-					paddingInline:
-						mac && state.integratedTitlebar && !state.fullscreen
-							? '88px 16px'
-							: '16px',
+					gap: spacing.xs,
+					paddingInline: integratedTitlebar ? '88px 16px' : '16px',
+					background: colors.surface,
+					borderBottom: `1px solid ${colors.borderSubtle}`,
 					color: colors.textMuted,
 					boxSizing: 'border-box',
 					fontFamily: typography.fontFamily,
-					WebkitAppRegion: 'drag',
+					WebkitAppRegion: integratedTitlebar ? 'drag' : undefined,
 					userSelect: 'none',
 				}}
 			>
-				<button
+				<Button
 					type="button"
 					aria-label="Back"
 					title="Back"
-					disabled={!state.canGoBack}
-					css={buttonCss}
+					disabled={!state?.canGoBack}
+					variant="ghost"
+					size="xs"
+					iconOnly
+					css={noDragCss}
 					onClick={() => void navigate('back')}
 				>
-					{renderIcon('arrow-left', { size: '14px' })}
-				</button>
-				<button
+					{renderIcon('arrow-left', { size: '12px' })}
+				</Button>
+				<Button
 					type="button"
 					aria-label="Forward"
 					title="Forward"
-					disabled={!state.canGoForward}
-					css={buttonCss}
+					disabled={!state?.canGoForward}
+					variant="ghost"
+					size="xs"
+					iconOnly
+					css={noDragCss}
 					onClick={() => void navigate('forward')}
 				>
 					<span css={{ display: 'flex', transform: 'rotate(180deg)' }}>
-						{renderIcon('arrow-left', { size: '14px' })}
+						{renderIcon('arrow-left', { size: '12px' })}
 					</span>
-				</button>
-				<SiteLink
+				</Button>
+				<Button
 					href={homeHref}
 					aria-label="Home"
 					title="Home"
-					css={buttonCss}
+					variant="ghost"
+					size="xs"
+					iconOnly
+					css={noDragCss}
 				>
-					{renderIcon('home', { size: '14px' })}
-				</SiteLink>
+					{renderIcon('home', { size: '12px' })}
+				</Button>
 				<div
 					onKeyDown={(event) => {
 						if (event.key === 'Escape') setAddressOpen(false)
@@ -143,16 +142,19 @@ export function DesktopNavigation({ homeHref }: { homeHref: string }) {
 						WebkitAppRegion: 'no-drag',
 					}}
 				>
-					<button
+					<Button
 						type="button"
 						aria-label="Page address"
 						title="Page address"
 						aria-expanded={addressOpen}
-						css={buttonCss}
+						variant="ghost"
+						size="xs"
+						iconOnly
+						css={noDragCss}
 						onClick={() => setAddressOpen(!addressOpen)}
 					>
-						{renderIcon('link', { size: '14px' })}
-					</button>
+						{renderIcon('link', { size: '12px' })}
+					</Button>
 					{addressOpen ? (
 						<div
 							onKeyDown={(event) => {
@@ -161,48 +163,48 @@ export function DesktopNavigation({ homeHref }: { homeHref: string }) {
 							css={{
 								position: 'absolute',
 								left: 16,
-								top: cornerHeight,
+								top: '100%',
 								width: 'min(420px, calc(100vw - 32px))',
 								boxSizing: 'border-box',
 								background: colors.surface,
 								border: `1px solid ${colors.border}`,
 								borderRadius: 12,
 								boxShadow: '0 8px 28px #0002',
-								padding: 12,
+								padding: spacing.md,
 								display: 'flex',
-								gap: 8,
+								gap: spacing.sm,
 								flexWrap: 'wrap',
 							}}
 						>
-							<input
+							<Input
+								size="sm"
+								background="canvas"
 								aria-label="Page address"
 								readOnly
-								value={state.url}
+								value={state?.url ?? window.location.href}
 								onFocus={(event) => event.currentTarget.select()}
 								css={{
 									width: '100%',
-									boxSizing: 'border-box',
-									padding: 8,
-									color: colors.text,
-									background: colors.background,
-									border: `1px solid ${colors.border}`,
-									borderRadius: 6,
 								}}
 							/>
-							<button
+							<Button
 								type="button"
-								css={textButtonCss}
+								variant="ghost"
+								size="xs"
+								css={noDragCss}
 								onClick={() => void navigate('copyAddress')}
 							>
 								Copy
-							</button>
-							<button
+							</Button>
+							<Button
 								type="button"
-								css={textButtonCss}
+								variant="ghost"
+								size="xs"
+								css={noDragCss}
 								onClick={() => void navigate('openInBrowser')}
 							>
 								Open in browser
-							</button>
+							</Button>
 						</div>
 					) : null}
 				</div>
@@ -210,30 +212,48 @@ export function DesktopNavigation({ homeHref }: { homeHref: string }) {
 		</>
 	)
 }
-const buttonCss: CSSObject = {
-	WebkitAppRegion: 'no-drag',
-	display: 'inline-flex',
-	alignItems: 'center',
-	justifyContent: 'center',
-	width: 28,
-	height: 28,
-	padding: 0,
-	border: 0,
-	borderRadius: 7,
-	background: 'transparent',
-	color: 'inherit',
-	cursor: 'pointer',
-	'&:hover:not(:disabled)': { background: colors.primarySoft },
-	'&:disabled': { opacity: 0.3, cursor: 'default' },
-	'&:focus-visible': {
-		outline: `2px solid ${colors.primary}`,
-		outlineOffset: 2,
-	},
+const noDragCss: CSSObject = { WebkitAppRegion: 'no-drag' }
+
+type NavigationSnapshot = {
+	shell: DesktopShell | null
+	state: DesktopNavigationState | null
 }
-const textButtonCss: CSSObject = {
-	...buttonCss,
-	width: 'auto',
-	paddingInline: 10,
-	fontFamily: 'inherit',
-	fontSize: 13,
+const serverNavigation: NavigationSnapshot = { shell: null, state: null }
+let navigation: NavigationSnapshot | null = null
+const readServerNavigation = () => serverNavigation
+
+function readNavigation() {
+	if (!navigation) {
+		const bridge = window.kodyDesktop
+		navigation =
+			bridge?.version === 1
+				? { shell: bridge, state: bridge.navigation.initialState ?? null }
+				: serverNavigation
+	}
+	return navigation
+}
+
+function subscribeNavigation(notify: () => void) {
+	const shell = readNavigation().shell
+	if (!shell) return () => {}
+	let active = true
+	let receivedUpdate = false
+	const set = (state: DesktopNavigationState | null) => {
+		navigation = { shell, state }
+		notify()
+	}
+	const unsubscribe = shell.navigation.onChange((next) => {
+		receivedUpdate = true
+		if (active) set(next)
+	})
+	void shell.navigation
+		.getState()
+		.then((next) => {
+			if (active && !receivedUpdate) set(next)
+		})
+		.catch((error: unknown) => toast.error(String(error)))
+	return () => {
+		active = false
+		unsubscribe()
+	}
 }

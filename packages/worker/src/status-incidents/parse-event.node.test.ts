@@ -9,7 +9,7 @@ const opened = buildStatusIncidentOpenedEvent({
 	component: 'app_db',
 	detail: 'timeout',
 	startedAt: '2026-08-17T01:11:00.000Z',
-	statusUrl: 'https://status.kody.codes',
+	statusUrl: 'https://status.kody.build',
 })
 
 test('parses opened and resolved status incident events and rejects unsafe fields', () => {
@@ -20,7 +20,7 @@ test('parses opened and resolved status incident events and rejects unsafe field
 		detail: null,
 		startedAt: '2026-08-17T01:11:00.000Z',
 		resolvedAt: '2026-08-17T01:13:00.000Z',
-		statusUrl: 'https://status.kody.codes',
+		statusUrl: 'https://status.kody.build',
 	})
 	expect(parseStatusIncidentEvent(resolved)).toEqual({
 		ok: true,
@@ -42,7 +42,7 @@ test('parses opened and resolved status incident events and rejects unsafe field
 	expect(
 		parseStatusIncidentEvent({
 			...opened,
-			status_url: 'http://status.kody.codes',
+			status_url: 'http://status.kody.build',
 		}),
 	).toEqual({ ok: false, error: 'invalid-status-url' })
 	expect(

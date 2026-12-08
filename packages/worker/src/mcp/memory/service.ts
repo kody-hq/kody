@@ -65,20 +65,20 @@ export function getMemoryMutationNotFoundMessage(memoryId: string) {
 	return `Memory ${JSON.stringify(memoryId)} was not found in mutable memory storage for this signed-in user. If this id came from metaMemorySearch or metaMemoryVerify, copy the full id exactly and retry. If the exact id still fails, rerun metaMemorySearch/metaMemoryVerify to find the current mutable memory or create a replacement by omitting memory_id; the original id may be stale, deleted, owned by another user, or no longer identify a mutable memory.`
 }
 
-function logMemoryVectorSyncError(input: {
+function memoryVectorSyncLogFields(input: {
 	operation: 'upsert' | 'delete'
 	memoryId: string
 	userId: OwnerId
 	category: string | null
 	error: unknown
 }) {
-	console.warn('memory-vector-sync-failed', {
+	return {
 		operation: input.operation,
 		memoryId: input.memoryId,
 		userId: input.userId,
 		category: input.category,
 		error: getErrorMessage(input.error),
-	})
+	}
 }
 
 type MemoryOwnerContext = {
@@ -342,13 +342,16 @@ export async function upsertMemory(input: MemoryUpsertInput): Promise<{
 					}),
 				})
 			} catch (error) {
-				logMemoryVectorSyncError({
-					operation: 'upsert',
-					memoryId: row.id,
-					userId: input.userId,
-					category: row.category,
-					error,
-				})
+				console.warn(
+					'memory-vector-sync-failed',
+					memoryVectorSyncLogFields({
+						operation: 'upsert',
+						memoryId: row.id,
+						userId: input.userId,
+						category: row.category,
+						error,
+					}),
+				)
 			}
 
 			const warnings =
@@ -400,15 +403,22 @@ export async function deleteMemory(
 					action: memoryAuditActions.deleted,
 				})
 				try {
-					await deleteMemoryVector(input.env as Env, input.memoryId)
+					await deleteMemoryVector(
+						input.env as Env,
+						input.memoryId,
+						input.userId,
+					)
 				} catch (error) {
-					logMemoryVectorSyncError({
-						operation: 'delete',
-						memoryId: input.memoryId,
-						userId: input.userId,
-						category: existing.category,
-						error,
-					})
+					console.warn(
+						'memory-vector-sync-failed',
+						memoryVectorSyncLogFields({
+							operation: 'delete',
+							memoryId: input.memoryId,
+							userId: input.userId,
+							category: existing.category,
+							error,
+						}),
+					)
 				}
 				return toMemoryRecord(existing)
 			}
@@ -464,13 +474,16 @@ export async function deleteMemory(
 					}),
 				})
 			} catch (error) {
-				logMemoryVectorSyncError({
-					operation: 'upsert',
-					memoryId: deletedRow.id,
-					userId: input.userId,
-					category: deletedRow.category,
-					error,
-				})
+				console.warn(
+					'memory-vector-sync-failed',
+					memoryVectorSyncLogFields({
+						operation: 'upsert',
+						memoryId: deletedRow.id,
+						userId: input.userId,
+						category: deletedRow.category,
+						error,
+					}),
+				)
 			}
 			return toMemoryRecord(deletedRow)
 		},

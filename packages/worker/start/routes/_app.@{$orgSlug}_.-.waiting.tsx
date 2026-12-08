@@ -10,6 +10,7 @@ const pageQuery = createPageQuery('loadWaitingPage', loadWaitingPage, {
 
 export const Route = createFileRoute('/_app/@{$orgSlug}_/-/waiting')({
 	staticData: {
+		sessionVerification: 'page-data',
 		workspaceSwitch: { section: 'waiting' },
 		navigation: { rail: 'workspace', item: 'waiting' },
 		orgScope: { section: 'waiting' },

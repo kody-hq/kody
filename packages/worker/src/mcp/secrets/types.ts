@@ -1,4 +1,3 @@
-import type { StorageContext } from '#mcp/storage.ts'
 import type { CredentialFillPlacement } from '#worker/credentials/fill-placement.ts'
 import type { CredentialPlacementOrigin } from '#worker/credentials/placement-origin.ts'
 
@@ -63,6 +62,7 @@ export type SecretMetadata = {
 	/**
 	 * How fill placement was chosen. Null/omitted on legacy rows. See
 	 * `CredentialPlacementOrigin`.
+	 * Remove when: every secret credential row has a stored placement (null placements backfilled).
 	 */
 	placementOrigin?: CredentialPlacementOrigin | null
 	/**
@@ -79,5 +79,3 @@ export type SecretSearchRow = Pick<
 	SecretMetadata,
 	'name' | 'scope' | 'description' | 'packageId' | 'updatedAt'
 > & { credentialId: string }
-
-export type { StorageContext }

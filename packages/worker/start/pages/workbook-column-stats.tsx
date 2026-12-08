@@ -1,7 +1,9 @@
 /** @jsxImportSource @emotion/react */
+import { Table } from '../components/table.tsx'
+import { Button } from '../components/button.tsx'
 import type { RefObject } from 'react'
-import { getGhostButtonCss } from '#universal/styles/style-primitives.ts'
-import { colors } from '#universal/styles/tokens.ts'
+import { getButtonCss } from '#universal/styles/style-primitives.ts'
+import { spacing, colors } from '#universal/styles/tokens.ts'
 import { renderIcon } from '../components/icon.tsx'
 import { ModalDialog } from '../components/modal-dialog.tsx'
 
@@ -20,13 +22,13 @@ export function WorkbookColumnStats({
 	finalFocus,
 }: {
 	label: string
-	values: { text: string; number: number | undefined }[]
-	suggestions?: {
+	values: Array<{ text: string; number: number | undefined }>
+	suggestions?: Array<{
 		label: string
 		detail: string
 		apply: () => void
 		actionLabel?: string
-	}[]
+	}>
 	error: string
 	onPrevious?: () => void
 	onNext?: () => void
@@ -34,7 +36,7 @@ export function WorkbookColumnStats({
 	finalFocus?: RefObject<HTMLElement | null>
 }) {
 	const frequencies = new Map<string, number>()
-	const numbers: number[] = []
+	const numbers: Array<number> = []
 	let empty = 0
 	for (const { text, number } of values) {
 		if (text === '') {
@@ -53,7 +55,7 @@ export function WorkbookColumnStats({
 	const maximum = numbers.at(-1)
 	const count = numbers.length
 	const numeric = minimum !== undefined && maximum !== undefined
-	const summary: (readonly [string, number])[] = [
+	const summary: Array<readonly [string, number]> = [
 		['Filled', values.length - empty],
 		['Empty', empty],
 		['Unique', frequencies.size],
@@ -85,7 +87,7 @@ export function WorkbookColumnStats({
 	}
 	const maxBin = Math.max(1, ...bins)
 	const peak = sorted[0]?.[1] ?? 1
-	const buttonCss = getGhostButtonCss({ size: 'sm' })
+	const buttonCss = getButtonCss({ variant: 'ghost', size: 'sm' })
 	return (
 		<ModalDialog
 			label="Column stats"
@@ -94,11 +96,12 @@ export function WorkbookColumnStats({
 			onClose={onClose}
 			finalFocus={finalFocus}
 		>
-			<header css={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+			<header css={{ display: 'flex', alignItems: 'center', gap: spacing.sm }}>
 				<h2 css={{ margin: 0, marginInlineEnd: 'auto', fontSize: '1.125rem' }}>
 					Column stats
 				</h2>
-				<button
+				<Button
+					variant="ghost"
 					type="button"
 					css={buttonCss}
 					disabled={!onPrevious}
@@ -106,9 +109,10 @@ export function WorkbookColumnStats({
 					aria-label="Previous column"
 				>
 					{renderIcon('chevron-left', { size: '16px' })}
-				</button>
+				</Button>
 				<strong aria-live="polite">{label}</strong>
-				<button
+				<Button
+					variant="ghost"
 					type="button"
 					css={buttonCss}
 					disabled={!onNext}
@@ -116,15 +120,16 @@ export function WorkbookColumnStats({
 					aria-label="Next column"
 				>
 					{renderIcon('chevron-right', { size: '16px' })}
-				</button>
-				<button
+				</Button>
+				<Button
+					variant="ghost"
 					type="button"
 					css={buttonCss}
 					onClick={onClose}
 					aria-label="Close column stats"
 				>
 					{renderIcon('close', { size: '16px' })}
-				</button>
+				</Button>
 			</header>
 			{error && (
 				<p role="alert" css={{ color: colors.danger }}>
@@ -132,15 +137,18 @@ export function WorkbookColumnStats({
 				</p>
 			)}
 			{suggestions && (
-				<section aria-label="Cleanup suggestions" css={{ marginBlock: 20 }}>
-					<h3 css={{ fontSize: '0.875rem', margin: '0 0 8px' }}>
+				<section
+					aria-label="Cleanup suggestions"
+					css={{ marginBlock: `calc(${spacing.xs} * 20 / 4)` }}
+				>
+					<h3 css={{ fontSize: '0.875rem', margin: `0 0 ${spacing.sm}` }}>
 						Cleanup suggestions
 					</h3>
 					{suggestions.length ? (
 						<ul
 							css={{
 								display: 'grid',
-								gap: 8,
+								gap: spacing.sm,
 								listStyle: 'none',
 								padding: 0,
 								margin: 0,
@@ -152,25 +160,26 @@ export function WorkbookColumnStats({
 										key={label}
 										css={{
 											display: 'flex',
-											gap: 12,
+											gap: `calc(${spacing.xs} * 12 / 4)`,
 											alignItems: 'center',
 											justifyContent: 'space-between',
 											borderTop: `1px solid ${colors.borderSubtle}`,
-											paddingBlock: 8,
+											paddingBlock: spacing.sm,
 										}}
 									>
 										<div css={{ minWidth: 0, overflowWrap: 'anywhere' }}>
 											<div>{label}</div>
 											<small css={{ color: colors.textMuted }}>{detail}</small>
 										</div>
-										<button
+										<Button
+											variant="ghost"
 											type="button"
 											css={buttonCss}
 											aria-label={label}
 											onClick={apply}
 										>
 											{actionLabel}
-										</button>
+										</Button>
 									</li>
 								),
 							)}
@@ -186,8 +195,8 @@ export function WorkbookColumnStats({
 				css={{
 					display: 'grid',
 					gridTemplateColumns: '1fr auto',
-					gap: '8px 16px',
-					marginBlock: 20,
+					gap: `${spacing.sm} ${spacing.md}`,
+					marginBlock: `calc(${spacing.xs} * 20 / 4)`,
 				}}
 			>
 				{summary.map(([name, value]) => (
@@ -200,10 +209,18 @@ export function WorkbookColumnStats({
 				))}
 			</dl>
 			{numeric && (
-				<section aria-label="Number distribution" css={{ marginBottom: 20 }}>
+				<section
+					aria-label="Number distribution"
+					css={{ marginBottom: `calc(${spacing.xs} * 20 / 4)` }}
+				>
 					<h3 css={{ fontSize: '0.875rem' }}>Number distribution</h3>
 					<div
-						css={{ display: 'flex', alignItems: 'end', gap: 4, height: 72 }}
+						css={{
+							display: 'flex',
+							alignItems: 'end',
+							gap: spacing.xs,
+							height: 72,
+						}}
 						aria-hidden="true"
 					>
 						{bins.map((bin, index) => (
@@ -220,7 +237,7 @@ export function WorkbookColumnStats({
 					<ul
 						css={{
 							padding: 0,
-							margin: '6px 0 0',
+							margin: `calc(${spacing.xs} * 6 / 4) 0 0`,
 							display: 'flex',
 							justifyContent: 'space-between',
 							listStyle: 'none',
@@ -234,7 +251,7 @@ export function WorkbookColumnStats({
 				</section>
 			)}
 			{sorted.length > 0 && (
-				<table
+				<Table
 					css={{
 						width: '100%',
 						tableLayout: 'fixed',
@@ -244,7 +261,11 @@ export function WorkbookColumnStats({
 					}}
 				>
 					<caption
-						css={{ textAlign: 'start', fontWeight: 650, marginBottom: 8 }}
+						css={{
+							textAlign: 'start',
+							fontWeight: 650,
+							marginBottom: spacing.sm,
+						}}
 					>
 						Value frequency
 					</caption>
@@ -264,7 +285,12 @@ export function WorkbookColumnStats({
 								key={text}
 								css={{ borderTop: `1px solid ${colors.borderSubtle}` }}
 							>
-								<td css={{ paddingBlock: 6, overflowWrap: 'anywhere' }}>
+								<td
+									css={{
+										paddingBlock: `calc(${spacing.xs} * 6 / 4)`,
+										overflowWrap: 'anywhere',
+									}}
+								>
 									{text}
 									<div
 										aria-hidden="true"
@@ -284,7 +310,7 @@ export function WorkbookColumnStats({
 							</tr>
 						))}
 					</tbody>
-				</table>
+				</Table>
 			)}
 		</ModalDialog>
 	)

@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { Button } from '../components/button.tsx'
 import { connectSecretsInput } from '../connect-input.ts'
 import { saveSecret as saveSecretRecord } from '#start/server/account-mutations'
 import { routes } from '#universal/routes.ts'
@@ -17,8 +18,6 @@ import { useState, type FormEvent } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { connectSecretSetQuery } from '../connect-secret-set-query.ts'
 import { usePageQuery } from '../page-query.ts'
-import { SiteLink } from '../components/site-link.tsx'
-import type { AccountSecretsLoaderData } from '#universal/loader-data.ts'
 import { fillPlacementViewFromDraft } from '#universal/credential-fill-placement.ts'
 import { CredentialFillPlacementFields } from './credential-fill-placement-fields.tsx'
 import { passwordManagerIgnoreProps } from '#client/password-manager-ignore.ts'
@@ -34,9 +33,7 @@ import {
 	cardCss,
 	fieldCss,
 	fieldLabelCss,
-	getPrimaryButtonCss,
-	getSecondaryButtonCss,
-	inputCss,
+	getFieldControlCss,
 	pageDescriptionCss,
 	pageEyebrowCss,
 	pageHeaderCss,
@@ -53,14 +50,6 @@ const headerCss = {
 	justifyItems: 'center',
 	textAlign: 'center' as const,
 }
-const primaryButtonCss = getPrimaryButtonCss({
-	size: 'lg',
-	weight: 'semibold',
-})
-const secondaryButtonCss = getSecondaryButtonCss({
-	size: 'lg',
-	weight: 'semibold',
-})
 export function ConnectSecretSetRoute({
 	actorKey,
 	currentHref,
@@ -134,7 +123,7 @@ export function ConnectSecretSetRoute({
 			) {
 				throw new Error('Choose at least one fill-placement part.')
 			}
-			const payload = (await saveSecretRecord({
+			const payload = await saveSecretRecord({
 				data: {
 					orgSlug: org || undefined,
 					fields: {
@@ -154,26 +143,29 @@ export function ConnectSecretSetRoute({
 								?.trim() || null,
 					},
 				},
-			})) as AccountSecretsLoaderData
+			})
 
-			return payload
+			if (!payload.ok) throw new Error(payload.error)
+			return readAccountSecretsSaveWarning(payload)
 		},
-		onSuccess: async (payload, { href, actorKey }) => {
+		onSuccess: async (_warning, { href, actorKey }) => {
 			const queryKey = connectSecretSetQuery(
 				actorKey,
 				connectSecretsInput(new URL(href, 'https://kody.local').search),
 			).queryKey
 			await client.cancelQueries({ queryKey, exact: true })
-			client.setQueryData(queryKey, (old) => (old ? { ...old, payload } : old))
-			// Refresh the submitting actor without copying one org response into another org cache.
 			await client.invalidateQueries({
+				queryKey,
+				exact: true,
+				refetchType: 'none',
+			})
+			// Refresh the submitting actor without copying one org response into another org cache.
+			void client.invalidateQueries({
 				queryKey: ['page', actorKey, 'loadSecretsPage'],
 			})
 		},
 	})
-	const saveWarning = mutation.data
-		? readAccountSecretsSaveWarning(mutation.data)
-		: null
+	const saveWarning = mutation.data ?? null
 	const saved = mutation.isSuccess
 	const saving = mutation.isPending
 	const message = mutation.error?.message ?? null
@@ -381,18 +373,19 @@ export function ConnectSecretSetRoute({
 									setShowSecretValue(next)
 								}}
 								onInput={(event) => setValue(event.currentTarget.value)}
-								css={inputCss}
+								css={getFieldControlCss()}
 							/>
 						</div>
 
-						<button
+						<Button
 							type="submit"
 							disabled={saving}
 							data-testid="connect-secret-set-save"
-							css={primaryButtonCss}
+							variant="primary"
+							size="md"
 						>
 							{saving ? 'Saving…' : 'Save secret'}
-						</button>
+						</Button>
 					</form>
 				</section>
 			) : null}
@@ -414,22 +407,24 @@ export function ConnectSecretSetRoute({
 							<code>{state.name}</code>
 						</div>
 					</div>
-					<SiteLink
+					<Button
 						href={routes.accountCredentials.href()}
-						css={secondaryButtonCss}
+						variant="secondary"
+						size="md"
 						data-testid="connect-secret-set-back"
 					>
 						Back to credentials
-					</SiteLink>
+					</Button>
 				</section>
 			) : view.showBackToSecrets ? (
-				<SiteLink
+				<Button
 					href={routes.accountCredentials.href()}
-					css={secondaryButtonCss}
+					variant="secondary"
+					size="md"
 					data-testid="connect-secret-set-back"
 				>
 					Back to credentials
-				</SiteLink>
+				</Button>
 			) : null}
 		</section>
 	)

@@ -35,7 +35,7 @@ function componentSnapshot(
 
 function snapshot(overrides: Partial<StatusSnapshot> = {}): StatusSnapshot {
 	return {
-		generatedAt: '2026-08-04T12:00:00.000Z',
+		generatedAt: '2026-08-06T12:00:00.000Z',
 		overallStatus: 'operational',
 		components: statusComponents.map((component) =>
 			componentSnapshot({ id: component.id, name: component.name }),
@@ -81,6 +81,90 @@ const providerIncident = (shortlink: string): ProviderIncident => ({
 const missing = (html: string, fragments: Array<string>) =>
 	fragments.filter((fragment) => !html.includes(fragment))
 const commitUrl = 'https://github.com/kody-hq/kody/commit/'
+
+test('component history keeps 90 dated slots with one tracked day or no data', () => {
+	const html = renderStatusPage(
+		snapshot({
+			generatedAt: '2026-12-05T12:00:00.000Z',
+			components: [
+				componentSnapshot({
+					id: 'package_execution',
+					name: 'Package execution',
+					uptimePct: 75.27,
+					days: [
+						{
+							day: '2026-12-05',
+							total: 465,
+							failed: 115,
+							incidentMinutes: 115,
+						},
+					],
+				}),
+				componentSnapshot({
+					status: 'unknown',
+					latencyMs: null,
+					uptimePct: null,
+					days: [],
+				}),
+			],
+		}),
+	)
+
+	const rows = Array.from(
+		html.matchAll(
+			/<div class="bars">((?:<div class="bar[^"]*" title="[^"]*"><\/div>)+)<\/div>/g,
+		),
+		(match) => match[1] ?? '',
+	)
+	expect(rows).toHaveLength(2)
+	expect(rows[0]?.match(/class="bar-vacant"/g)).toHaveLength(89)
+	expect(rows[0]?.match(/class="bar bad"/g)).toHaveLength(1)
+	expect(rows[0]).toMatch(
+		/^<div class="bar-vacant" title="2026-09-07: no data"/,
+	)
+	expect(rows[0]).toMatch(
+		/<div class="bar bad" title="2026-12-05: 115 min incident · 75\.27% up"><\/div>$/,
+	)
+	expect(rows[1]?.match(/class="bar-vacant"/g)).toHaveLength(90)
+	expect(html).toContain(
+		'<span>2026-09-07</span><span>75.27% uptime (1 day)</span><span>2026-12-05</span>',
+	)
+	expect(html).toContain(
+		'<span>2026-09-07</span><span>no data yet</span><span>2026-12-05</span>',
+	)
+})
+
+test('manual copy uses safe Markdown and includes a public incident timeline and PWA enrollment', () => {
+	const startedAt = '2026-08-04T12:00:00.000Z'
+	const html = renderStatusPage(
+		snapshot({
+			manualIncidents: [
+				{
+					id: 8,
+					startedAt,
+					resolvedAt: null,
+					title: 'Some requests delayed',
+					bodyMarkdown:
+						'A **delay** occurred. <script>alert(1)</script> [unsafe](javascript:alert(1)) [safe](https://example.com/)',
+					impact: 'degraded',
+					components: ['package_execution'],
+					updates: [
+						{ at: startedAt, action: 'create', note: 'Investigating.' },
+					],
+				},
+			],
+		}),
+	)
+	expect(html).toContain('id="manual-incident-8"')
+	expect(html).toContain('Degraded performance · Package execution')
+	expect(html).toContain('<strong>delay</strong>')
+	expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;')
+	expect(html).not.toContain('href="javascript:')
+	expect(html).toContain('href="https://example.com/"')
+	expect(html).toContain('Opened: Investigating.')
+	expect(html).toContain('href="/status.webmanifest"')
+	expect(html).toContain('adminStatusPushEnrollment')
+})
 
 test('status page renders components, incidents, unknown state, and escapes detail html', () => {
 	const healthy = renderStatusPage(snapshot())
@@ -199,13 +283,13 @@ test('status page renders components, incidents, unknown state, and escapes deta
 	).toEqual([])
 
 	expect(
-		faviconIcoRedirectLocation('https://status.kody.codes/favicon.ico', 'down'),
-	).toBe(`https://status.kody.codes${statusFaviconPath('down')}`)
+		faviconIcoRedirectLocation('https://status.kody.build/favicon.ico', 'down'),
+	).toBe(`https://status.kody.build${statusFaviconPath('down')}`)
 
 	const maintenance = renderMaintenancePage()
 	expect(
 		missing(maintenance, [
-			'href="https://status.kody.codes/"',
+			'href="https://status.kody.build/"',
 			`href="${statusFaviconPath('unknown')}"`,
 		]),
 	).toEqual([])
@@ -250,8 +334,8 @@ test('status page keeps resolved incidents glanceable and expands a retrospectiv
 	const withoutWriteup = renderStatusPage(
 		snapshot({ recentIncidents: [incident()] }),
 	)
-	expect(withoutWriteup).toContain('Jobs outage (resolved) — error')
-	expect(withoutWriteup).not.toContain('<details class="retrospective">')
+	expect(withoutWriteup).toContain('Jobs outage (resolved)</span>')
+	expect(withoutWriteup).not.toContain('<div class="retrospective">')
 
 	const withWriteup = renderStatusPage(
 		snapshot({
@@ -277,11 +361,121 @@ test('status page keeps resolved incidents glanceable and expands a retrospectiv
 	)
 	expect(
 		missing(withWriteup, [
-			'Jobs outage (resolved) — error',
-			'<details class="retrospective">',
+			'<details class="incident resolved" id="probe-incident-10">',
+			'Jobs outage (resolved)</span>',
+			'<p>error</p>',
+			'<div class="retrospective">',
 			'Two failed Jobs probes.',
 			'&lt;script&gt;alert(1)&lt;/script&gt;',
 		]),
 	).toEqual([])
 	expect(withWriteup).not.toContain('<script>alert(1)</script>')
+})
+
+test('attached history keeps the manual permalink and marks excluded probe incidents', () => {
+	const input = snapshot({
+		generatedAt: '2026-12-05T16:00:00.000Z',
+		components: [
+			componentSnapshot({
+				id: 'package_execution',
+				name: 'Package execution',
+				days: [
+					{
+						day: '2026-12-04',
+						total: 126,
+						failed: 126,
+						incidentMinutes: 126,
+						declaredOutageMinutes: 126,
+					},
+					{ day: '2026-12-05', total: 480, failed: 0, incidentMinutes: 0 },
+				],
+			}),
+		],
+		attachedIncidents: [
+			{
+				component: 'package_execution',
+				incident: {
+					id: 1,
+					title: 'Published retrospective',
+					bodyMarkdown: 'A **published** body.',
+					impact: 'major_outage',
+					components: [],
+					startedAt: '2026-12-05T08:01:12.000Z',
+					resolvedAt: '2026-12-05T08:01:13.000Z',
+					updates: [
+						{
+							at: '2026-12-05T08:01:12.000Z',
+							action: 'create',
+							note: null,
+						},
+						{
+							at: '2026-12-05T08:01:13.000Z',
+							action: 'resolve',
+							note: 'Published resolution.',
+						},
+						{
+							at: '2026-12-05T09:00:00.000Z',
+							action: 'update',
+							note: 'Public follow-up & next steps.',
+						},
+					],
+				},
+				windows: [
+					{
+						startedAt: '2026-12-04T19:15:00.000Z',
+						resolvedAt: '2026-12-04T21:12:00.000Z',
+					},
+					{
+						startedAt: '2026-12-04T21:48:00.000Z',
+						resolvedAt: '2026-12-04T21:57:00.000Z',
+					},
+				],
+			},
+		],
+		recentIncidents: [
+			incident({
+				id: 17,
+				component: 'package_execution',
+				componentName: 'Package execution',
+				excludedReason: 'probe false positive',
+			}),
+		],
+	})
+	const html = renderStatusPage(input)
+	expect(html).toContain('126 min declared outage. Published retrospective')
+	expect(html).toContain('href="#manual-incident-1"')
+	expect(html.match(/id="manual-incident-1"/g)).toHaveLength(1)
+	expect(html).toMatch(
+		/Package execution incident history[^]*<details class="incident resolved" id="manual-incident-1">\s*<summary>[^]*Major outage · 2026-12-04/,
+	)
+	expect(html).toContain('A <strong>published</strong> body.')
+	const details = html.match(
+		/<details class="incident resolved" id="manual-incident-1">\s*<summary>([^]*?)<\/summary>([^]*?)<\/details>/,
+	)
+	expect(details?.[1]).not.toContain('2026-12-05T08:01:12')
+	expect(details?.[2]).toContain(
+		'<h3>Incident updates</h3><ol><li>2026-12-05T08:01:12.000Z: Opened</li><li>2026-12-05T08:01:13.000Z: Resolved: Published resolution.</li><li>2026-12-05T09:00:00.000Z: Updated: Public follow-up &amp; next steps.</li></ol>',
+	)
+	expect(html).toContain('Excluded from uptime: probe false positive')
+	expect(html).toContain('Package execution probe incident (resolved)')
+	expect(html).not.toMatch(/<details[^>]*\sopen(?:[\s=>])/)
+
+	const [attachment] = input.attachedIncidents!
+	const multiple = renderStatusPage({
+		...input,
+		attachedIncidents: [
+			attachment!,
+			{
+				...attachment!,
+				incident: { ...attachment!.incident, id: 2, title: 'Second write-up' },
+			},
+		],
+	})
+	expect(multiple).toContain(
+		'126 min declared outage. Published retrospective; Second write-up',
+	)
+	expect(multiple).toContain('href="#incident-history-package_execution"')
+	expect(multiple).toContain('id="incident-history-package_execution"')
+	expect(multiple).toContain('id="manual-incident-1"')
+	expect(multiple).toContain('id="manual-incident-2"')
 })

@@ -1,3 +1,5 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import { isAppStarterPackage } from '#worker/app-starters/repo.ts'
 import { optionalOrgAuditWriter } from '#worker/orgs/org-audit.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
@@ -35,6 +37,7 @@ import {
 	deleteEntitySource,
 	getEntitySourceById,
 } from '#worker/repo/entity-sources.ts'
+import { resolveListingPinAncestry } from './fork-listing-relation.ts'
 import {
 	buildEntityRepoId,
 	resolveArtifactSourceHead,
@@ -116,7 +119,6 @@ import {
 	setCommunityListingStatus,
 	updateCommunityListing,
 	upsertCommunityRating,
-	deleteCommunityBan,
 } from './repo.ts'
 import {
 	readPackageManifestVersion,
@@ -132,11 +134,13 @@ import {
 	rewriteForkedPackageSelfReferences,
 	rewritePackageManifestForFork,
 	scanCrossScopeReferences,
+	scanLeftoverOriginReferences,
 } from './fork-scan.ts'
 import { rethrowCommunityForkFailure } from './fork-resource-limit.ts'
 import { withCommunityForkClaim } from './fork-claims.ts'
 import { deleteCommunitySnapshot } from './snapshot.ts'
 import { deleteCommunityIconAssets } from './community-icon.ts'
+import { readPublishedPackageLicense } from './package-license.ts'
 import type {
 	CommunityForkActor,
 	CommunityForkRecord,
@@ -148,8 +152,13 @@ import type {
 	CommunityReportRecord,
 	CommunityReportResolutionAction,
 	CrossScopeReference,
+	LeftoverOriginReference,
 	ForkCommunityListingResult,
 } from './types.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 const communityBayesianPriorMean = 3.25
 const communityBayesianPriorWeight = 5
@@ -162,9 +171,9 @@ const communityActivityMaxPageSize = 100
 // results. Exact term hits score 1; a term of at least
 // `COMMUNITY_SEARCH_PARTIAL_TERM_MIN_LENGTH` characters inside a longer word
 // (for example "slac" in "slack") scores 0.5. Relevance is the mean term score.
-export const COMMUNITY_SEARCH_MIN_RELEVANCE = 0.2
+const COMMUNITY_SEARCH_MIN_RELEVANCE = 0.2
 
-export const COMMUNITY_SEARCH_PARTIAL_TERM_MIN_LENGTH = 3
+const COMMUNITY_SEARCH_PARTIAL_TERM_MIN_LENGTH = 3
 
 // Community search/browse never scores more than this many listings in
 // memory; candidates are pre-filtered (including stored category) and
@@ -173,14 +182,14 @@ export const COMMUNITY_SEARCH_PARTIAL_TERM_MIN_LENGTH = 3
 // window. Filtered browse ranks within the newest 500 of that
 // category. Revisit with a materialized score column if a single
 // category approaches this size.
-export const COMMUNITY_SEARCH_CANDIDATE_LIMIT = 500
+const COMMUNITY_SEARCH_CANDIDATE_LIMIT = 500
 
 // The LIKE pre-filter is looser than the term scorer (a short term such as
 // "go" matches inside "going"), so a full candidate page can be rejected
 // entirely while an older listing holds the exact term. Search reads further
 // prefiltered pages until it has enough matches (every page when a
 // resultFilter applies), up to this many pages.
-export const COMMUNITY_SEARCH_MAX_CANDIDATE_PAGES = 4
+const COMMUNITY_SEARCH_MAX_CANDIDATE_PAGES = 4
 
 function normalizeCommunityActivityPage(value: number | undefined) {
 	if (value === undefined || !Number.isFinite(value)) return 1
@@ -242,7 +251,7 @@ async function deleteCommunityIconAssetsBestEffort(input: {
 	}
 }
 
-export function scoreCommunityListingSearch(input: {
+function scoreCommunityListingSearch(input: {
 	query: string
 	document: string
 }): number {
@@ -266,17 +275,7 @@ export function scoreCommunityListingSearch(input: {
 	return total / queryTerms.size
 }
 
-export function isCommunityListingSearchMatch(input: {
-	query: string
-	document: string
-}): boolean {
-	if (!input.query.trim()) return true
-	return scoreCommunityListingSearch(input) >= COMMUNITY_SEARCH_MIN_RELEVANCE
-}
-
-export function buildCommunityListingSearchDocument(
-	listing: CommunityListingRecord,
-) {
+function buildCommunityListingSearchDocument(listing: CommunityListingRecord) {
 	const readmeSnippet = listing.readmeContent
 		? listing.readmeContent.slice(0, 1_000)
 		: ''
@@ -292,7 +291,7 @@ export function buildCommunityListingSearchDocument(
 		.join('\n')
 }
 
-export function computeCommunityBayesianScore(input: {
+function computeCommunityBayesianScore(input: {
 	averageStars: number | null
 	ratingCount: number
 }): number {
@@ -304,7 +303,7 @@ export function computeCommunityBayesianScore(input: {
 	)
 }
 
-export function compareCommunityListingsByBayesianAndPublishedAt(
+function compareCommunityListingsByBayesianAndPublishedAt(
 	left: CommunityListingWithAggregates,
 	right: CommunityListingWithAggregates,
 ): number {
@@ -320,7 +319,7 @@ export function compareCommunityListingsByBayesianAndPublishedAt(
 	return right.publishedAt.localeCompare(left.publishedAt)
 }
 
-export function compareCommunityListingsForSort(
+function compareCommunityListingsForSort(
 	left: CommunityListingWithAggregates,
 	right: CommunityListingWithAggregates,
 	sort: CommunityListingSort,
@@ -456,7 +455,7 @@ async function attachListingAggregates(
 	}
 }
 
-export async function attachListingAggregatesBatch(
+async function attachListingAggregatesBatch(
 	db: D1Database,
 	listings: Array<CommunityListingRecord>,
 ): Promise<Array<CommunityListingWithAggregates>> {
@@ -618,7 +617,7 @@ export async function publishCommunityListing(input: {
 			'kody.description must be at most 200 characters (short public tagline).',
 		)
 	}
-	const license = existingListing?.license ?? ''
+	const license = readPublishedPackageLicense(loadedSource.files)
 	const packageVersion = readPackageManifestVersion(packageJsonContent)
 	const fullReadme = buildPackageReadmeDetail({
 		files: loadedSource.files,
@@ -803,6 +802,10 @@ export async function unpublishCommunityListing(input: {
 		)
 	}
 
+	// Delete the legacy snapshot while the row still exists: it is the only
+	// handle a retry or account export has on this key.
+	// Remove when: no org still has the legacy equal-id shape (`orgs.id` equals the person's stable user id, #3053).
+	await deleteCommunitySnapshot(input.env.BUNDLE_ARTIFACTS_KV, input.listingId)
 	const deleted = await deleteCommunityListing(input.env.APP_DB, {
 		listingId: input.listingId,
 		ownerUserId: input.userId,
@@ -823,7 +826,6 @@ export async function unpublishCommunityListing(input: {
 		input.env.APP_DB,
 		input.listingId,
 	)
-	await deleteCommunitySnapshot(input.env.BUNDLE_ARTIFACTS_KV, input.listingId)
 	await updateSavedPackage(input.env.APP_DB, {
 		userId: input.userId,
 		packageId: listing.packageId,
@@ -997,24 +999,18 @@ export async function listCommunityIndexOverview(input: {
 	categoryCounts: CommunityCategoryCounts
 }> {
 	const sort = resolveCommunityListingSort(input.sort)
-	const categoryCounts = await getCommunityCategoryCounts({ env: input.env })
+	const [categoryCounts, withAggregates] = await Promise.all([
+		getCommunityCategoryCounts({ env: input.env }),
+		listCommunityIndexOverviewCandidates(input.env.APP_DB, {
+			limitPerCategory:
+				sort === 'newest'
+					? communityIndexOverviewLimitPerCategory
+					: communityIndexOverviewCandidateLimitPerCategory,
+			categories: communityListingCategories,
+		}).then((rows) => attachListingAggregatesBatch(input.env.APP_DB, rows)),
+	])
 	const populated = communityListingCategories.filter(
 		(category) => categoryCounts[category] > 0,
-	)
-	if (populated.length === 0) {
-		return {
-			listings: [],
-			groups: [],
-			categoryCounts,
-		}
-	}
-	const rows = await listCommunityIndexOverviewCandidates(input.env.APP_DB, {
-		limitPerCategory: communityIndexOverviewCandidateLimitPerCategory,
-		categories: populated,
-	})
-	const withAggregates = await attachListingAggregatesBatch(
-		input.env.APP_DB,
-		rows,
 	)
 	const byCategory = new Map<
 		CommunityListingCategory,
@@ -1264,6 +1260,7 @@ export type PrepareCommunityForkInput = {
 	 * Org that owns the follow. Web install passes the personal org. An
 	 * org-scoped `communityFork` passes the active org. Omit to use `userId`
 	 * (person-keyed fixtures and legacy equal-id rows).
+	 * Remove when: no org still has the legacy equal-id shape (`orgs.id` equals the person's stable user id, #3053).
 	 */
 	followerOrgId?: OwnerId
 	/** Acting person. Omit to use `userId` when that value is already the person. */
@@ -1297,6 +1294,7 @@ export type PreparedCommunityFork = {
 	files: Record<string, string>
 	changedFiles: Record<string, string>
 	crossScopeReferences: Array<CrossScopeReference>
+	leftoverOriginReferences: Array<LeftoverOriginReference>
 }
 
 function logCommunityPhaseTiming(input: {
@@ -1341,13 +1339,41 @@ export async function prepareCommunityFork(
 			`Catalog entry "${input.listingId}" was not found.`,
 		)
 	}
-	const source = await getEntitySourceById(input.env.APP_DB, listing.sourceId)
+	const [source, isStarter] = await Promise.all([
+		getEntitySourceById(input.env.APP_DB, listing.sourceId),
+		isAppStarterPackage(input.env.APP_DB, listing.packageId),
+	])
 	let preferredCommit = listing.pinnedCommit
-	if (source) {
+	let starterHeadIsPublished = false
+	if (source && isStarter) {
+		// Starter checks validate the published revision, so forks copy that one.
+		// Permanent: the listing pin also passed publish checks, so it stands in
+		// for a source that has no published commit.
+		preferredCommit = source.published_commit || listing.pinnedCommit
+		const head = await withDeadline(
+			{
+				label: 'artifacts.source_head',
+				timeoutMs: outboundTimeoutMs.artifacts,
+			},
+			() => resolveArtifactSourceHead(input.env, source.repo_id),
+		).catch((error: unknown) => {
+			// Without the tip, the fork copies the published text snapshot.
+			console.warn('community-fork-starter-head-failed', error)
+			return null
+		})
+		starterHeadIsPublished = head?.commit === preferredCommit
+	} else if (source) {
 		try {
-			const head = await resolveArtifactSourceHead(input.env, source.repo_id)
+			const head = await withDeadline(
+				{
+					label: 'artifacts.source_head',
+					timeoutMs: outboundTimeoutMs.artifacts,
+				},
+				() => resolveArtifactSourceHead(input.env, source.repo_id),
+			)
 			if (head.commit) preferredCommit = head.commit
-		} catch {
+		} catch (error) {
+			reportHandledError('resolve-community-fork-artifact-head', error)
 			preferredCommit = source.published_commit || listing.pinnedCommit
 		}
 	}
@@ -1356,7 +1382,9 @@ export async function prepareCommunityFork(
 		sourceId: listing.sourceId,
 		repoId: source?.repo_id ?? null,
 		preferredCommit,
-		fallbackCommits: [listing.pinnedCommit, source?.published_commit],
+		fallbackCommits: isStarter
+			? []
+			: [listing.pinnedCommit, source?.published_commit],
 	})
 	if (!resolved) {
 		throw new CommunityActionError(
@@ -1379,7 +1407,10 @@ export async function prepareCommunityFork(
 		originCommit,
 		originName: listing.name,
 		originKodyId: listing.kodyId,
-		originRepoId: source?.repo_id ?? null,
+		// A storage-layer repo fork copies the branch tip (and binary files), so
+		// starters use it only when that tip is the published revision.
+		originRepoId:
+			isStarter && !starterHeadIsPublished ? null : (source?.repo_id ?? null),
 		lineage: {
 			listingId: input.listingId,
 			upstreamOwnerId: null,
@@ -1546,12 +1577,19 @@ async function prepareForkFromOriginFiles(args: {
 		...files,
 		'package.json': packageJsonContent,
 	}
+	const originPackageName = rewrittenManifest.originName ?? args.originName
 	const rewrittenFiles = rewriteForkedPackageSelfReferences({
 		files: {
 			...originFiles,
 			'package.json': rewrittenManifest.content,
 		},
-		originPackageName: rewrittenManifest.originName ?? args.originName,
+		originPackageName,
+		nextPackageName: rewrittenManifest.targetName,
+		topicRenames: rewrittenManifest.topicRenames,
+	})
+	const leftoverOriginReferences = scanLeftoverOriginReferences({
+		files: rewrittenFiles,
+		originPackageName,
 		nextPackageName: rewrittenManifest.targetName,
 	})
 	const crossScopeReferences = scanCrossScopeReferences({
@@ -1581,6 +1619,7 @@ async function prepareForkFromOriginFiles(args: {
 			rewrittenFiles,
 		}),
 		crossScopeReferences,
+		leftoverOriginReferences,
 	}
 }
 
@@ -1647,6 +1686,7 @@ export async function persistPreparedCommunityFork(
 	try {
 		let originCommit = prepared.originCommit
 		let syncedFiles = prepared.files
+		let leftoverOriginReferences = prepared.leftoverOriginReferences
 		if (copiedAtStorageLayer) {
 			try {
 				const persisted = await persistForkedArtifactRepoContents({
@@ -1663,6 +1703,8 @@ export async function persistPreparedCommunityFork(
 					serverTiming,
 				})
 				originCommit = persisted.copiedOriginCommit
+				leftoverOriginReferences =
+					persisted.leftoverOriginReferences ?? leftoverOriginReferences
 			} catch (error) {
 				// Storage-layer fork can leave a dest whose git clone fails with
 				// persistent Artifacts HTTP 5xx / corrupt pack even when origin
@@ -1723,6 +1765,11 @@ export async function persistPreparedCommunityFork(
 				}
 				originCommit = fallbackTree.originCommit
 				syncedFiles = fallbackTree.files
+				leftoverOriginReferences = scanLeftoverOriginReferences({
+					files: syncedFiles,
+					originPackageName: prepared.listingName,
+					nextPackageName: prepared.targetName,
+				})
 				const snapshotCommit = await syncArtifactSourceSnapshot({
 					env: prepared.env,
 					baseUrl: prepared.baseUrl,
@@ -1803,6 +1850,7 @@ export async function persistPreparedCommunityFork(
 			targetName: prepared.targetName,
 			originCommit,
 			crossScopeReferences: prepared.crossScopeReferences,
+			leftoverOriginReferences,
 			filesCount: Object.keys(syncedFiles).length,
 			files: syncedFiles,
 			...(serverTiming && serverTiming.length > 0 ? { serverTiming } : {}),
@@ -2020,9 +2068,16 @@ export async function preparePrivatePackageFork(
 	}
 	let preferredCommit: string | null = source.published_commit ?? null
 	try {
-		const head = await resolveArtifactSourceHead(input.env, source.repo_id)
+		const head = await withDeadline(
+			{
+				label: 'artifacts.source_head',
+				timeoutMs: outboundTimeoutMs.artifacts,
+			},
+			() => resolveArtifactSourceHead(input.env, source.repo_id),
+		)
 		if (head.commit) preferredCommit = head.commit
-	} catch {
+	} catch (error) {
+		reportHandledError('resolve-saved-package-fork-artifact-head', error)
 		// Fall back to the published commit, like community forks.
 	}
 	if (!preferredCommit) {
@@ -2181,6 +2236,7 @@ function existingForkResult(
 		targetName,
 		originCommit: fork.originCommit,
 		crossScopeReferences: [],
+		leftoverOriginReferences: [],
 		filesCount: 0,
 		files: {},
 		alreadyForked: true,
@@ -2468,6 +2524,7 @@ export async function absorbCommunityForkUpstream(input: {
 	packageId?: string
 	kodyId?: string
 	originCommit?: string
+	publishedRevision?: { sourceId: string; commit: string }
 	/**
 	 * Person absorbing. Needed to read the upstream HEAD of a private package
 	 * fork when `originCommit` is omitted; they must still hold package:read.
@@ -2524,6 +2581,14 @@ export async function absorbCommunityForkUpstream(input: {
 	})
 	const listing = { id: fork.listingId, pinnedCommit: upstream.pinnedCommit }
 	const originCommit = input.originCommit?.trim() || listing.pinnedCommit
+	if (listing.id && originCommit !== listing.pinnedCommit) {
+		await assertListingHistoryHasCommit({
+			env: input.env,
+			listingId: listing.id,
+			listingPinnedCommit: listing.pinnedCommit,
+			commit: originCommit,
+		})
+	}
 	if (fork.originCommit === originCommit) {
 		return {
 			packageId: savedPackage.id,
@@ -2539,6 +2604,9 @@ export async function absorbCommunityForkUpstream(input: {
 		forkerUserId: input.userId,
 		forkedPackageId: savedPackage.id,
 		originCommit,
+		...(input.publishedRevision && {
+			publishedRevision: input.publishedRevision,
+		}),
 	})
 	if (!updated) {
 		throw new CommunityActionError(
@@ -2553,6 +2621,31 @@ export async function absorbCommunityForkUpstream(input: {
 		listingPinnedCommit: listing.pinnedCommit,
 		alreadyAbsorbed: false,
 	}
+}
+
+/**
+ * A listing fork's origin_commit must be in the history the listing's public
+ * Git remote serves (the pin or one of its ancestors), so the owner can diff
+ * it against the pin with plain git.
+ */
+async function assertListingHistoryHasCommit(input: {
+	env: Env
+	listingId: string
+	listingPinnedCommit: string
+	commit: string
+}) {
+	const inHistory = await resolveListingPinAncestry({
+		env: input.env,
+		listingId: input.listingId,
+		listingPinnedCommit: input.commit,
+		originCommit: input.listingPinnedCommit,
+	})
+	if (inHistory === true) return
+	throw new CommunityActionError(
+		inHistory === false
+			? `Commit ${input.commit} is not in the listing's history (pin ${input.listingPinnedCommit}), so it cannot be recorded as origin_commit. Absorb the listing pin or one of its ancestors.`
+			: `Could not read the listing's history to confirm commit ${input.commit} is in it. Retry, or absorb the listing pin ${input.listingPinnedCommit}.`,
+	)
 }
 
 /**
@@ -2598,7 +2691,13 @@ async function resolveForkUpstreamPin(input: {
 		? await getEntitySourceById(input.env.APP_DB, saved.sourceId)
 		: null
 	const head = source?.repo_id
-		? await resolveArtifactSourceHead(input.env, source.repo_id)
+		? await withDeadline(
+				{
+					label: 'artifacts.source_head',
+					timeoutMs: outboundTimeoutMs.artifacts,
+				},
+				() => resolveArtifactSourceHead(input.env, source.repo_id),
+			)
 		: null
 	if (!head?.commit) {
 		if (explicit) return { pinnedCommit: explicit }
@@ -2618,6 +2717,7 @@ export async function rateCommunityListing(input: {
 	 * connection is bound to. communityFork keys fork rows by that org, which
 	 * differs from the person id for new signups (#3053). Omit for legacy
 	 * callers where the two are equal.
+	 * Remove when: no org still has the legacy equal-id shape (`orgs.id` equals the person's stable user id, #3053).
 	 */
 	forkOwnerId?: OwnerId
 	listingId: string
@@ -2789,6 +2889,12 @@ export async function resolveCommunityReport(input: {
 				listingId: report.listingId,
 				includeDelisted: true,
 			})
+			// Before the row goes, so a failed KV delete leaves the report open
+			// with the listing still there for a retry.
+			await deleteCommunitySnapshot(
+				input.env.BUNDLE_ARTIFACTS_KV,
+				report.listingId,
+			)
 			const deleted = await deleteCommunityListing(input.env.APP_DB, {
 				listingId: report.listingId,
 			})
@@ -2810,10 +2916,6 @@ export async function resolveCommunityReport(input: {
 				)
 				await deleteCommunityActivityEventsByListingId(
 					input.env.APP_DB,
-					report.listingId,
-				)
-				await deleteCommunitySnapshot(
-					input.env.BUNDLE_ARTIFACTS_KV,
 					report.listingId,
 				)
 				invalidateCommunityPublicCache()
@@ -2853,14 +2955,4 @@ export async function banCommunityUser(input: {
 		banned_by_user_id: input.adminUserId,
 		reason: trimmedReason,
 	})
-}
-
-export async function unbanCommunityUser(input: {
-	env: Env
-	userId: OwnerId
-}): Promise<void> {
-	const removed = await deleteCommunityBan(input.env.APP_DB, input.userId)
-	if (!removed) {
-		throw new Error(`Community ban for user "${input.userId}" was not found.`)
-	}
 }

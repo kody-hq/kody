@@ -97,7 +97,7 @@ export type SlideLayoutContent = {
 	secondColumn?: string
 	background?: string
 	offsets?: z.infer<typeof slideOffsets>
-	textBoxes?: SlideTextBox[]
+	textBoxes?: Array<SlideTextBox>
 }
 
 function escapeText(text: string) {

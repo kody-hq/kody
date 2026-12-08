@@ -1,12 +1,17 @@
 import { DatabaseSync } from 'node:sqlite'
-import { expect, test, vi } from 'vitest'
+import { expect, test } from 'vitest'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
+import {
+	apiTokenLifetimeAliases,
+	apiTokenPolicy,
+	getApiTokenRecord,
+	listApiTokens,
+	mintApiToken,
+} from '#worker/api-tokens/service.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { createProfile, revokeProfile, type ProfilesCaller } from './service.ts'
 import { resolveProfileTokenTarget } from './tokens.ts'
-
-vi.mock('./flag.ts', () => ({ isProfilesEnabledFor: async () => true }))
 
 function setup() {
 	const sqlite = new DatabaseSync(':memory:', {
@@ -106,4 +111,65 @@ test('a revoked parent stops tokens for every sub-profile', async () => {
 			profileId: grandchild.id,
 		}),
 	).rejects.toMatchObject({ status: 409 })
+})
+
+test('revoking a profile frees slots for its own and descendant tokens without reclaim', async () => {
+	const { db, callerFor, requestFor, root, grandchild } = await chainOfThree()
+	const replacement = await createProfile(callerFor({}), {
+		name: 'replacement',
+	})
+	const userId = callerFor({}).actor.userId
+	const orgId = callerFor({}).orgId
+	const mintFor = async (profileId: string, name: string) => {
+		const target = await resolveProfileTokenTarget({
+			db,
+			request: requestFor({}),
+			profileId,
+		})
+		return mintApiToken({
+			db,
+			userId,
+			orgId,
+			profileId,
+			profileMaxExpiresAt: target.maxExpiresAt,
+			name,
+			scopes: ['org:read'],
+			createdVia: 'api',
+			...apiTokenLifetimeAliases.short,
+		})
+	}
+	const rootToken = await mintFor(root.id, 'root-token')
+	const descendantToken = await mintFor(grandchild.id, 'descendant-token')
+	for (let i = 2; i < apiTokenPolicy.maxActiveProfileTokensPerUser; i++) {
+		await mintFor(replacement.id, `active-${i}`)
+	}
+	await expect(mintFor(replacement.id, 'over-cap')).rejects.toThrow(
+		/500 active profile token cap/,
+	)
+
+	await revokeProfile(callerFor({}), { profileId: root.id })
+	await expect(
+		mintFor(replacement.id, 'replacement-1'),
+	).resolves.toHaveProperty('id')
+	await expect(
+		mintFor(replacement.id, 'replacement-2'),
+	).resolves.toHaveProperty('id')
+	await expect(mintFor(replacement.id, 'over-cap')).rejects.toThrow(
+		/500 active profile token cap/,
+	)
+	for (const token of [rootToken, descendantToken]) {
+		await expect(
+			getApiTokenRecord({ db, userId, tokenId: token.id }),
+		).resolves.toMatchObject({ revoked_at: null })
+	}
+	const active = await listApiTokens({ db, userId })
+	expect(active).toHaveLength(apiTokenPolicy.maxActiveProfileTokensPerUser)
+	const all = await listApiTokens({ db, userId, includeInactive: true })
+	for (const token of [rootToken, descendantToken]) {
+		expect(active.find(({ id }) => id === token.id)).toBeUndefined()
+		expect(all.find(({ id }) => id === token.id)).toMatchObject({
+			status: 'revoked',
+			revoked_at: null,
+		})
+	}
 })

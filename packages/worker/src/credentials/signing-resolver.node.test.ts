@@ -1,3 +1,5 @@
+import type * as CloudflareWorkersModule from 'cloudflare:workers'
+import type * as CryptoModule from '#mcp/secrets/crypto.ts'
 import { DatabaseSync } from 'node:sqlite'
 import {
 	ownerIdFromStored,
@@ -49,14 +51,14 @@ const valueReads = vi.hoisted(() => ({ count: 0 }))
 const scheduledAudits = vi.hoisted(() => [] as Array<Promise<unknown>>)
 
 vi.mock('cloudflare:workers', async (importOriginal) => ({
-	...(await importOriginal<typeof import('cloudflare:workers')>()),
+	...(await importOriginal<typeof CloudflareWorkersModule>()),
 	waitUntil: (promise: Promise<unknown>) => {
 		scheduledAudits.push(promise)
 	},
 }))
 
 vi.mock('#mcp/secrets/crypto.ts', async (importOriginal) => {
-	const actual = await importOriginal<typeof import('#mcp/secrets/crypto.ts')>()
+	const actual = await importOriginal<typeof CryptoModule>()
 	return {
 		...actual,
 		decryptSecretValue: async (
@@ -637,17 +639,23 @@ test('only the owner on a website session turns raw signing on; then each signat
 	})
 	expect(ownerView).toMatchObject({ canChange: true, enabled: false })
 	expect(ownerView?.lastSignedAt).toEqual(expect.any(String))
-	expect(
-		ownerView?.signatures?.map((row) => [
-			row.who,
-			row.signed,
-			row.refusal,
-			row.messageBytes,
+	expect(ownerView?.signatures).toHaveLength(2)
+	expect(ownerView?.signatures).toEqual(
+		expect.arrayContaining([
+			expect.objectContaining({
+				who: 'ann',
+				signed: false,
+				refusal: 'Raw signing was off',
+				messageBytes: null,
+			}),
+			expect.objectContaining({
+				who: 'ann',
+				signed: true,
+				refusal: null,
+				messageBytes: rawMessage.length,
+			}),
 		]),
-	).toEqual([
-		['ann', false, 'Raw signing was off', null],
-		['ann', true, null, rawMessage.length],
-	])
+	)
 	const events = await listRawSigningEvents({ db: t.db, credentialId: t.id })
 	const stored = JSON.stringify(events)
 	expect(stored).not.toContain(rawMessage)

@@ -1,3 +1,6 @@
+import { reportedCallerModulesForArtifact } from '#worker/package-runtime/module-graph-artifacts.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import type { ContextRunDeferral } from '#worker/execution-contexts/automation-execution.ts'
 import {
 	servingCommitForSource,
 	toServingSourceView,
@@ -7,6 +10,7 @@ import {
 	changedJobFields,
 	jobAuditActions,
 	recordJobAudit,
+	recordJobRunAudit,
 } from './job-audit.ts'
 import {
 	optionalOrgAuditWriter,
@@ -19,7 +23,10 @@ import {
 } from '@kody-internal/shared/owner-person-ids.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import type { ExecuteResult } from '@cloudflare/codemode'
-import { withAccountWriteLease } from '#worker/account/deletion-state.ts'
+import {
+	AccountDeletionInProgressError,
+	withAccountWriteLease,
+} from '#worker/account/deletion-state.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import {
 	backgroundRunBilledActor,
@@ -49,6 +56,8 @@ import { runBundledModuleWithRegistry } from '#mcp/run-kody-registry.ts'
 import {
 	abandonRunRecord,
 	claimRunRecord,
+	createRunRecordHandle,
+	ensureRunRecordStarted,
 	finishRunRecord,
 	getJobRunObservability,
 	getRunRecord,
@@ -100,7 +109,6 @@ import {
 import {
 	computeNextRunAt,
 	computeNextRunAtAfterOccurrence,
-	estimateScheduleMinIntervalMs,
 	formatJobError,
 	isJobExpired,
 	normalizeJobExpiresAt,
@@ -113,7 +121,6 @@ import type {
 	JobExecutionResult,
 	JobRepoCheckPolicy,
 	JobRecord,
-	JobSchedule,
 	JobUpdateInput,
 	PersistedJobCallerContext,
 } from './types.ts'
@@ -123,7 +130,6 @@ import {
 	isBudgetLimitError,
 	isComputeOverageLimitError,
 	isEntitlementLimitError,
-	JobIntervalFloorError,
 } from '#worker/entitlements/errors.ts'
 import { orgBudgetForJobExecution } from '#worker/entitlements/budget-gate.ts'
 import {
@@ -137,11 +143,9 @@ import {
 	type OrgRecord,
 } from '#worker/orgs/repo.ts'
 import {
-	resolvePlanLimits,
-	type CreditWalletState,
-	type EntitlementLadder,
-	type PlanName,
-} from '#universal/plans.ts'
+	assertJobScheduleIntervalFloor,
+	packageJobNeedsIntervalFloor,
+} from './package-job-interval-floor.ts'
 import { resolveBackgroundMcpUser } from '#worker/identity/background-mcp-user.ts'
 import { isAccountSuspendedError } from '#worker/account/account-suspension.ts'
 import {
@@ -158,7 +162,10 @@ import {
 	recordUsage,
 	usageErrorNameFromUnknown,
 } from '#worker/usage/record-usage.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
+import {
+	entitlementEmailForOwner,
+	ownerIdFromCaller,
+} from '#worker/request-context/owner-id.ts'
 import {
 	getEntitySourceById,
 	getEntitySourceByIdForUser,
@@ -188,6 +195,10 @@ import {
 	buildPackageJobId,
 	requirePackageIdFromJobId,
 } from './package-job-id.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export { getJob, getJobInspection, inspectJobsForUser, listJobs }
 
@@ -258,7 +269,10 @@ async function buildPublishedJobBundle(input: {
 	// jobs/service.ts do not eagerly pull the heavy bundler stack.
 	const { buildKodyModuleBundle } =
 		await import('#worker/package-runtime/module-graph.ts')
-	return await buildKodyModuleBundle(input)
+	return await buildKodyModuleBundle({
+		...input,
+		recordCredentialImports: true,
+	})
 }
 
 async function persistPublishedJobBundleArtifact(input: {
@@ -307,6 +321,9 @@ async function persistPublishedJobBundleArtifact(input: {
 		modules: bundle.modules,
 		dependencies: bundle.dependencies,
 		dynamicDependencies: bundle.dynamicDependencies ?? [],
+		...(bundle.credentialImports !== undefined && {
+			credentialImports: bundle.credentialImports,
+		}),
 		packageContext: input.packageContext ?? null,
 		createdAt: new Date().toISOString(),
 	}
@@ -321,6 +338,7 @@ async function persistPublishedJobBundleArtifact(input: {
 		modules: bundle.modules,
 		dependencies: bundle.dependencies,
 		dynamicDependencies: bundle.dynamicDependencies,
+		credentialImports: bundle.credentialImports,
 		packageContext: input.packageContext ?? null,
 	})
 	logJobSchedulerEvent({
@@ -444,10 +462,11 @@ async function executePublishedJobArtifact(input: {
 				}
 			: {}),
 	}
+	if (input.runRecordHandle?.context.metadata?.trigger === 'manual') {
+		Object.assign(input.runRecordHandle.context, runRecord)
+	}
 	// Avoid a top-level jobs -> package-invocations cycle during capability
 	// registry initialization.
-	const { createPackageEventTools } =
-		await import('#worker/package-invocations/service.ts')
 	const { resolvePackageAutomationRouting } =
 		await import('#worker/package-invocations/automation-routing.ts')
 	const resolveExecutionRouting = packageContext
@@ -460,25 +479,13 @@ async function executePublishedJobArtifact(input: {
 					target: { kind: 'job', name: input.job.name, jobId: input.job.id },
 				})
 		: null
-	const packageRuntimeTools = packageContext
-		? {
-				packageEventTools: createPackageEventTools({
-					env: input.env,
-					baseUrl: input.callerContext.baseUrl,
-					callerContext,
-					parentRunRecord: runRecord,
-					packageInvokeDepth: 0,
-					waitUntil: input.waitUntil,
-					packageContext,
-				}),
-			}
-		: {}
 	return await runBundledModuleWithRegistry(
 		input.env,
 		callerContext,
 		{
 			mainModule: input.artifact.mainModule,
 			modules: input.artifact.modules,
+			reportedCallerModules: reportedCallerModulesForArtifact(input.artifact),
 			dependencies: input.artifact.dependencies,
 			...(input.artifact.packageBindingRewrite === undefined
 				? {}
@@ -489,11 +496,11 @@ async function executePublishedJobArtifact(input: {
 		input.job.params,
 		{
 			...(packageContext ? { packageContext } : {}),
+			packageRealtime: true,
 			executorTimeoutMs: backgroundExecutorTimeoutMs,
 			runRecord,
 			runRecordHandle: input.runRecordHandle,
 			...(resolveExecutionRouting ? { resolveExecutionRouting } : {}),
-			...packageRuntimeTools,
 			// Keep waitUntil even when the caller pre-claimed the run record
 			// (scheduled jobs). Terminal run-record writes stay awaited inside
 			// finishRunRecord; waitUntil only owns deferred work such as
@@ -541,6 +548,7 @@ class JobOrgAccessError extends Error {
  * org must be live, and a run-now actor or enabler must still hold access to
  * it. Legacy schedule runs carry no actor, so their binding has no role,
  * exactly as a fresh schedule tick derives it.
+ * Remove when: no org still has the legacy equal-id shape (`orgs.id` equals the person's stable user id, #3053).
  */
 async function resolveJobRunOrgBinding(input: {
 	db: D1Database
@@ -587,6 +595,55 @@ async function resolveJobRuntimeCallerContext(input: {
 	}
 }
 
+/**
+ * Sync a package's jobs to one commit's manifest: the commit about to serve
+ * (`commit`), or the serving commit. Jobs follow the code everyone runs, so a
+ * build still running or held for approval never adds, removes, or rewrites
+ * them.
+ */
+export async function syncPublishedPackageJobs(input: {
+	env: Env
+	userId: OwnerId
+	baseUrl: string
+	packageId: string
+	sourceId: string
+	commit?: string
+	/**
+	 * Only decide whether the sync may run (plan limits), writing nothing.
+	 * A commit is checked before it serves and synced once it does.
+	 */
+	checkOnly?: boolean
+	actorUserId?: PersonId
+	actorCredential?: EnablerCredential | null
+}) {
+	const {
+		loadPackageManifestBySourceId,
+		loadServingPackageManifestBySourceId,
+	} = await import('#worker/package-registry/source.ts')
+	const loaded = input.commit
+		? await loadPackageManifestBySourceId({ ...input, commit: input.commit })
+		: await loadServingPackageManifestBySourceId(input)
+	const changed = await syncPackageJobsForPackage({
+		env: input.env,
+		userId: input.userId,
+		baseUrl: input.baseUrl,
+		packageId: input.packageId,
+		sourceId: input.sourceId,
+		manifest: loaded.manifest,
+		publishedCommit: loaded.source.published_commit,
+		checkOnly: input.checkOnly,
+		actorUserId: input.actorUserId,
+		actorCredential: input.actorCredential ?? null,
+	})
+	if (input.checkOnly) return false
+	// A prior attempt can write the rows and fail before syncing the alarm.
+	// Confirm the alarm even when those rows already match on retry.
+	if (changed || Object.keys(loaded.manifest.kody.jobs ?? {}).length > 0) {
+		await syncJobManagerAlarm({ env: input.env, userId: input.userId })
+	}
+	return changed
+}
+
 export async function syncPackageJobsForPackage(input: {
 	env: Env
 	userId: OwnerId
@@ -594,6 +651,10 @@ export async function syncPackageJobsForPackage(input: {
 	packageId: string
 	sourceId: string
 	manifest: Awaited<ReturnType<typeof parseAuthoredPackageJson>>
+	/** The commit `manifest` was read at; package jobs record it. */
+	publishedCommit: string | null
+	/** Throw where the sync would be refused, and write nothing. */
+	checkOnly?: boolean
 	/** Publishing person when known; preferred enabler over earliest Owner. */
 	actorUserId?: PersonId
 	/** The publishing person's credential; their job runs stay within it. */
@@ -615,21 +676,15 @@ export async function syncPackageJobsForPackage(input: {
 			if (Object.keys(desiredJobs).length === 0 && packageRows.length === 0) {
 				return false
 			}
-			const [callerContext, source] = await Promise.all([
-				createPackageJobCallerContext({
-					env: input.env,
-					db: input.env.APP_DB,
-					baseUrl: input.baseUrl,
-					userId: input.userId,
-					packageId: input.packageId,
-				}),
-				getEntitySourceByIdForUser(input.env.APP_DB, {
-					id: input.sourceId,
-					userId: input.userId,
-				}),
-			])
+			const callerContext = await createPackageJobCallerContext({
+				env: input.env,
+				db: input.env.APP_DB,
+				baseUrl: input.baseUrl,
+				userId: input.userId,
+				packageId: input.packageId,
+			})
 			const callerContextJson = serializeCallerContext(callerContext)
-			const publishedCommit = source?.published_commit ?? null
+			const { publishedCommit } = input
 			const existingByName = new Map(
 				packageRows.map((row) => [row.name, row] as const),
 			)
@@ -644,7 +699,7 @@ export async function syncPackageJobsForPackage(input: {
 				await assertWithinEntitlement({
 					db: input.env.APP_DB,
 					userId: input.userId,
-					email: callerContext.user.email,
+					email: entitlementEmailForOwner(callerContext, input.userId),
 					resource: 'scheduled_jobs',
 					requested: jobsToCreate,
 					getCurrent: async () =>
@@ -658,7 +713,7 @@ export async function syncPackageJobsForPackage(input: {
 			}
 			const entitlement = await getCachedUserEntitlement(input.env.APP_DB, {
 				userId: input.userId,
-				email: callerContext.user.email,
+				email: entitlementEmailForOwner(callerContext, input.userId),
 			})
 			const plan = entitlement.plan
 			for (const [jobName, definition] of Object.entries(desiredJobs)) {
@@ -680,8 +735,12 @@ export async function syncPackageJobsForPackage(input: {
 						schedule,
 						timezone,
 					})
+					// A schedule that cannot be placed is refused here, before
+					// any row is written and before its commit serves.
+					computeNextRunAt({ schedule, timezone })
 				}
 			}
+			if (input.checkOnly) return false
 			const now = new Date().toISOString()
 			let schedulerStateChanged = false
 			const jobAudits: Array<Parameters<typeof recordJobAudit>[1]> = []
@@ -809,16 +868,15 @@ export async function syncPackageJobsForPackage(input: {
 						schedule,
 						timezone,
 					})
+					const jobId = buildPackageJobId(input.packageId, jobName)
 					const created: JobRecord = {
 						version: 1,
-						id: buildPackageJobId(input.packageId, jobName),
+						id: jobId,
 						userId: input.userId,
 						name: jobName,
 						sourceId: input.sourceId,
 						publishedCommit,
-						storageId: createJobStorageId(
-							buildPackageJobId(input.packageId, jobName),
-						),
+						storageId: createJobStorageId(jobId),
 						schedule,
 						timezone,
 						enabled,
@@ -834,6 +892,15 @@ export async function syncPackageJobsForPackage(input: {
 						successCount: 0,
 						errorCount: 0,
 					}
+					// Provision the enablement first. If the insert fails, retry
+					// reuses it. Once a disabled job row exists, republishing
+					// deliberately leaves its enablements alone.
+					await ensureOwnerEnablement({
+						id: created.id,
+						name: jobName,
+						enabled,
+						isCreate: true,
+					})
 					await jobsData(input.env).insertJob({
 						userId: input.userId,
 						job: created,
@@ -845,15 +912,6 @@ export async function syncPackageJobsForPackage(input: {
 						name: jobName,
 						action: jobAuditActions.created,
 						enabled,
-					})
-					// New jobs auto-enable for the creator/owner so the schedule runs
-					// without a separate ask-the-user enablementEnable step. Other
-					// package triggers still never auto-enable on publish.
-					await ensureOwnerEnablement({
-						id: created.id,
-						name: jobName,
-						enabled,
-						isCreate: true,
 					})
 					await stampFirstJob(
 						input.env.APP_DB,
@@ -875,7 +933,7 @@ export async function syncPackageJobsForPackage(input: {
 						name: row.name,
 						action: jobAuditActions.deleted,
 					})
-					await deleteJobVector(input.env, row.id)
+					await deleteJobVector(input.env, row.id, input.userId)
 					schedulerStateChanged = true
 				}
 			} finally {
@@ -889,43 +947,6 @@ export async function syncPackageJobsForPackage(input: {
 			}
 			return schedulerStateChanged
 		},
-	})
-}
-
-function packageJobNeedsIntervalFloor(input: {
-	existingSchedule?: JobSchedule
-	existingTimezone?: string | null
-	schedule: JobSchedule
-	timezone?: string | null
-}) {
-	if (input.existingSchedule === undefined) return true
-	return (
-		JSON.stringify(input.existingSchedule) !== JSON.stringify(input.schedule) ||
-		input.existingTimezone !== input.timezone
-	)
-}
-
-function assertJobScheduleIntervalFloor(input: {
-	plan: PlanName
-	ladder?: EntitlementLadder
-	creditWallet?: CreditWalletState
-	schedule: JobSchedule
-	timezone?: string | null
-}) {
-	const minIntervalMs = resolvePlanLimits(
-		input.plan,
-		input.ladder ?? 'public',
-		input.creditWallet ?? 'none',
-	).minJobIntervalMs
-	if (minIntervalMs <= 0) return
-	const intervalMs = estimateScheduleMinIntervalMs({
-		schedule: input.schedule,
-		timezone: input.timezone,
-	})
-	if (intervalMs == null || intervalMs >= minIntervalMs) return
-	throw new JobIntervalFloorError({
-		plan: input.plan,
-		minIntervalMs,
 	})
 }
 
@@ -991,8 +1012,8 @@ export async function updateJob(input: {
 			if (scheduleChanged || timezoneChanged) {
 				assertJobScheduleIntervalFloor({
 					...(await getCachedUserEntitlement(input.env.APP_DB, {
-						userId: callerContext.user.userId,
-						email: callerContext.user.email,
+						userId: ownerId,
+						email: entitlementEmailForOwner(callerContext, ownerId),
 					})),
 					schedule: nextSchedule,
 					timezone: nextTimezone,
@@ -1193,7 +1214,10 @@ export async function executeJobOnce(input: {
 						db: input.env.APP_DB,
 						env: input.env,
 						userId: input.job.userId,
-						email: backgroundUser.email,
+						email: entitlementEmailForOwner(
+							{ user: backgroundUser },
+							input.job.userId,
+						),
 						resource: 'job_runs_per_day',
 						orgBudget: orgBudgetForJobExecution({
 							orgId: input.job.userId,
@@ -1222,6 +1246,7 @@ export async function executeJobOnce(input: {
 						// surfaces the error immediately.
 						if (
 							input.runRecordHandle &&
+							input.runRecordHandle.context.metadata?.trigger !== 'manual' &&
 							isTransientJobExecutionError(result.error)
 						) {
 							throw new TransientJobExecutionError(errorMessage, {
@@ -1246,6 +1271,7 @@ export async function executeJobOnce(input: {
 								ok: true,
 								result: result.result,
 								logs: result.logs ?? [],
+								...(result.executionContext ? { deferred: true } : {}),
 							}
 					completedOccurrence = true
 				}
@@ -1253,7 +1279,11 @@ export async function executeJobOnce(input: {
 				if (error instanceof TransientJobExecutionError) {
 					throw error
 				}
-				if (input.runRecordHandle && isTransientJobExecutionError(error)) {
+				if (
+					input.runRecordHandle &&
+					input.runRecordHandle.context.metadata?.trigger !== 'manual' &&
+					isTransientJobExecutionError(error)
+				) {
 					throw new TransientJobExecutionError(
 						formatScheduledJobExecutionError(error),
 						{
@@ -1341,7 +1371,7 @@ async function runRepoBackedJob(input: {
 	waitUntil?: (promise: Promise<unknown>) => void
 	runRecordHandle?: RunRecordHandle | null
 	idempotencyKey?: string | null
-}): Promise<ExecuteResult> {
+}): Promise<ExecuteResult & { executionContext?: ContextRunDeferral }> {
 	const resolved = await resolvePublishedJobSource({
 		env: input.env,
 		userId: input.job.userId,
@@ -1395,10 +1425,10 @@ async function runRepoBackedJob(input: {
 		// package's fetch acts as that package (GHSA-5fv3-qv7j-rqf5). Without
 		// this, a scheduled job keeps running the stored bundle and an inlined
 		// dependency's fetch acts as the job's package.
-		!publishedArtifactNeedsPackageBindingRebuild({
+		!(await publishedArtifactNeedsPackageBindingRebuild({
 			artifact: loadedArtifact.artifact,
 			sourceFiles: resolved.files,
-		})
+		}))
 	) {
 		return await executeArtifact(loadedArtifact.artifact)
 	}
@@ -1441,7 +1471,9 @@ async function runRepoBackedJob(input: {
 			entryPoint: resolved.entryPoint,
 			missingDependencies,
 			snapshotCreatedAt: resolved.snapshotCreatedAt,
-			retryable: input.runRecordHandle != null,
+			retryable:
+				input.runRecordHandle != null &&
+				input.runRecordHandle.context.metadata?.trigger !== 'manual',
 		})
 	}
 	return await rebuildAndExecuteJobArtifact({
@@ -1477,6 +1509,7 @@ export async function runJobNow(input: {
 	callerContext?: McpCallerContext | null
 	repoCheckPolicyOverride?: JobRepoCheckPolicy | null
 	waitUntil?: (promise: Promise<unknown>) => void
+	onStarted?: (runId: string) => Promise<void>
 }) {
 	return await withAccountWriteLease({
 		db: input.env.APP_DB,
@@ -1503,14 +1536,63 @@ export async function runJobNow(input: {
 					`Job "${input.jobId}" has no stored execution context. Re-publish the package to refresh it.`,
 				)
 			}
-			const outcome = await executeJobOnce({
-				env: input.env,
-				job: row.record,
-				callerContext: storedCallerContext,
-				source,
-				repoCheckPolicyOverride: input.repoCheckPolicyOverride,
-				waitUntil: input.waitUntil,
-			})
+			const handle = input.onStarted
+				? await startManualJobRun({ ...input, job: row.record })
+				: null
+			let outcome: JobExecutionOutcome
+			try {
+				if (handle) await input.onStarted?.(handle.id)
+				outcome = await executeJobOnce({
+					env: input.env,
+					job: row.record,
+					callerContext: storedCallerContext,
+					source,
+					repoCheckPolicyOverride: input.repoCheckPolicyOverride,
+					waitUntil: input.waitUntil,
+					runRecordHandle: handle,
+				})
+			} catch (error) {
+				if (!handle) throw error
+				const now = new Date().toISOString()
+				outcome = {
+					execution: { ok: false, error: formatJobError(error), logs: [] },
+					startedAt: handle.startedAt,
+					finishedAt: now,
+					durationMs: Date.parse(now) - Date.parse(handle.startedAt),
+				}
+			}
+			const execution = outcome.execution
+			const deferred = Boolean(execution.ok && execution.deferred)
+			if (handle) {
+				if (!deferred) {
+					await finishRunRecord({
+						env: input.env,
+						handle,
+						status: execution.ok ? 'success' : 'error',
+						logs: execution.logs,
+						...(execution.ok
+							? { result: execution.result }
+							: { error: execution.error }),
+						onlyIfRunning: true,
+						waitUntil: input.waitUntil,
+					})
+				}
+				await recordJobRunAudit(
+					optionalOrgAuditWriter(
+						input.env,
+						input.callerContext?.request ?? null,
+						input.callerContext
+							? orgAuditCauseFromCaller(input.callerContext)
+							: null,
+					),
+					{
+						orgId: input.userId,
+						jobId: row.id,
+						name: row.record.name,
+						ok: execution.ok,
+					},
+				)
+			}
 			const updated = applyExecutionOutcome(row.record, outcome, {
 				nextRunAt: computeNextRunAt({
 					schedule: row.record.schedule,
@@ -1520,6 +1602,8 @@ export async function runJobNow(input: {
 			})
 			// Outcome only: the run can take minutes, and saving the row read
 			// before it would undo a turn-off, edit, or publish made meanwhile.
+			// Deferred execution-context runs advance nextRunAt immediately while
+			// preserving lastRunStatus/lastRunAt for terminal context settlement.
 			await jobsData(input.env).recordJobRunNowOutcome({
 				userId: input.userId,
 				jobId: input.jobId,
@@ -1529,6 +1613,7 @@ export async function runJobNow(input: {
 				nextRunAt: updated.nextRunAt,
 				scheduleJson: JSON.stringify(row.record.schedule),
 				timezone: row.record.timezone,
+				...(deferred ? { preserveLastRun: true } : {}),
 			})
 			const current = await jobsData(input.env).getJobById({
 				userId: input.userId,
@@ -1545,6 +1630,33 @@ export async function runJobNow(input: {
 			}
 		},
 	})
+}
+
+async function startManualJobRun(input: {
+	env: Env
+	userId: OwnerId
+	job: JobRecord
+	callerContext?: McpCallerContext | null
+}) {
+	const handle = createRunRecordHandle({
+		env: input.env,
+		userId: input.userId,
+		request: input.callerContext?.request,
+		context: {
+			surface: 'job',
+			name: input.job.name,
+			jobId: input.job.id,
+			storageId: input.job.storageId,
+			sourceId: input.job.sourceId,
+			packageId: requirePackageIdFromJobId(input.job.id),
+			publishedCommit: input.job.publishedCommit,
+			metadata: { trigger: 'manual' },
+		},
+	})
+	if (!handle || !(await ensureRunRecordStarted({ env: input.env, handle }))) {
+		throw new Error('Could not record the job run. The job was not started.')
+	}
+	return handle
 }
 
 async function resolveScheduledJobRunAttribution(input: {
@@ -1889,12 +2001,24 @@ async function executeClaimedScheduledJobRun(input: {
 				}),
 		})
 		if (claim?.claimed) {
-			const retained = await getRunRecord({
-				env: input.env,
-				userId: claim.handle.userId,
-				runId: claim.handle.id,
-			}).catch(() => null)
-			if (!retained || retained.run.status === 'running') {
+			const retained = await withDeadline(
+				{
+					label: 'run_log.get_run',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() =>
+					getRunRecord({
+						env: input.env,
+						userId: claim.handle.userId,
+						runId: claim.handle.id,
+					}),
+			).catch((error: unknown) => {
+				reportHandledError('read-retained-job-run-record', error)
+				return null
+			})
+			const deferred =
+				outcome.execution.ok && outcome.execution.deferred === true
+			if (!deferred && (!retained || retained.run.status === 'running')) {
 				await finishRunRecord({
 					env: input.env,
 					handle: claim.handle,
@@ -1931,6 +2055,25 @@ export async function runDueJobsForUser(input: {
 	> = []
 	try {
 		return await runDueJobsForUserUnderLease(input, autoDisabledNotices)
+	} catch (error) {
+		// Deletion fences user-owned writes, so there is nothing to run. Report
+		// a skip so the JobManager defers instead of Cloudflare retrying.
+		if (error instanceof AccountDeletionInProgressError) {
+			logJobSchedulerEvent({
+				event: 'run_due_jobs_skipped',
+				userId: input.userId,
+				dueJobCount: 0,
+				reason: 'account_deleted',
+			})
+			return {
+				dueJobCount: 0,
+				successCount: 0,
+				errorCount: 0,
+				jobOutcomes: [] satisfies Array<SchedulerJobOutcomeLog>,
+				skippedReason: 'account_deleted' as const,
+			}
+		}
+		throw error
 	} finally {
 		if (autoDisabledNotices.length > 0) {
 			const sending = Promise.all(
@@ -2058,11 +2201,16 @@ async function runDueJobsForUserUnderLease(
 							`Scheduled job "${row.id}" produced no final job state.`,
 						)
 					}
+					const deferred = Boolean(
+						scheduledOutcome.execution.ok &&
+						scheduledOutcome.execution.deferred,
+					)
 					const finalized = await jobsData(input.env).finalizeClaimedJob({
 						userId: input.userId,
 						job: updated,
 						claimToken,
 						scheduledFor: row.claimed_scheduled_for,
+						...(deferred ? { preserveLastRun: true } : {}),
 					})
 					if (!finalized) {
 						// Ordinary edits clear claim_token; lease reclaim can

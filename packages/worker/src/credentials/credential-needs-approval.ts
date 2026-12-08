@@ -15,11 +15,13 @@ import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { isCredentialKind } from '#universal/credential-contracts.ts'
 import { credentialKindLabel } from '#universal/credentials-list.ts'
 import { enqueuePackageApprovalRequest } from '#worker/package-capabilities/approval-requests-repo.ts'
+import { getPublicSelfPublish } from '#worker/package-capabilities/went-public-approval.ts'
 import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
 import { getSavedPackageById } from '#worker/package-registry/repo.ts'
+import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
 import {
-	computeCredentialNeedsClosure,
+	computeCredentialNeedsForPublishOrBackfill,
 	loadPublishedCredentialNeeds,
 	packageSourceFiles,
 } from './credential-needs-closure.ts'
@@ -31,6 +33,7 @@ type NeedShape = Pick<
 	| 'provider'
 	| 'package'
 	| 'multiple'
+	| 'prefix'
 	| 'ownerCredentialForVisitors'
 	| 'supplier'
 	| 'required'
@@ -65,6 +68,7 @@ export type PausedSessionPublish = {
 export type PausedExternalPublish = {
 	allowForce: boolean
 	destructiveOverwriteConfirmed: boolean
+	uploadedBuildId?: string
 }
 
 export type CredentialNeedsApprovalRequired = {
@@ -83,6 +87,7 @@ function shape(need: CredentialNeed): NeedShape {
 		provider: need.provider,
 		...(need.package ? { package: need.package } : {}),
 		multiple: need.multiple,
+		...(need.prefix ? { prefix: true as const } : {}),
 		...(need.ownerCredentialForVisitors
 			? { ownerCredentialForVisitors: true as const }
 			: {}),
@@ -106,7 +111,10 @@ function supplierChanged(prior: CredentialNeed, next: CredentialNeed) {
 	return before !== after && !(before === 'publisher' && after === null)
 }
 
-/** Who fills the need: publisher (or its older alias), executor, or legacy. */
+/**
+ * Who fills the need: publisher (or its older alias), executor, or legacy.
+ * Remove when: no published package declares `ownerCredentialForVisitors`.
+ */
 function needSupplier(
 	need: Pick<CredentialNeed, 'supplier' | 'ownerCredentialForVisitors'>,
 ) {
@@ -141,6 +149,8 @@ export function diffCredentialNeeds(
 			prior.provider !== need.provider ||
 			prior.package !== need.package ||
 			prior.multiple !== need.multiple ||
+			// A prefix slot covers more names; dropping it only narrows.
+			(need.prefix === true && prior.prefix !== true) ||
 			sharesWithVisitors ||
 			supplierChanged(prior, need)
 		) {
@@ -162,8 +172,11 @@ function describeNeedKind(kind: NeedShape['kind']) {
 	return isCredentialKind(kind) ? credentialKindLabel(kind) : kind
 }
 
-function describeNeedTail(need: NeedShape) {
+function describeNeedTail(need: NeedShape, reviewKey?: string) {
 	const viaMultiple = need.multiple ? ' (several allowed)' : ''
+	const viaPrefix = need.prefix
+		? ' (and names that start with this key and a hyphen)'
+		: ''
 	const forVisitors = need.ownerCredentialForVisitors
 		? ' (app visitors may use your credential)'
 		: need.supplier === 'publisher'
@@ -173,8 +186,20 @@ function describeNeedTail(need: NeedShape) {
 					? ' (each person who uses it supplies their own, optional)'
 					: ' (each person who uses it supplies their own, required)'
 				: ''
-	if (need.package) return `secret provider package ${need.package}`
-	return `${describeNeedKind(need.kind)} from ${need.provider}${viaMultiple}${forVisitors}`
+	if (need.package && reviewKey === undefined)
+		return `secret provider package ${need.package}`
+	const kind = need.package
+		? 'secret provider package'
+		: need.kind === undefined && reviewKey !== undefined
+			? 'any kind that can make requests'
+			: describeNeedKind(need.kind)
+	const provider =
+		need.package || need.provider === reviewKey ? '' : ` from ${need.provider}`
+	return `${kind}${provider}${viaMultiple}${viaPrefix}${forVisitors}`
+}
+
+export function describeCredentialNeedForReview(need: NeedShape, key: string) {
+	return `Needs a credential · ${describeNeedTail(need, key)}`
 }
 
 /**
@@ -195,7 +220,7 @@ export function describeCredentialNeedChange(change: CredentialNeedChange) {
 	}
 }
 
-export function describeCredentialNeedChanges(
+function describeCredentialNeedChanges(
 	changes: ReadonlyArray<CredentialNeedChange>,
 ) {
 	return changes.map(describeCredentialNeedChange).join('. ')
@@ -229,7 +254,7 @@ async function computeNeeds(input: {
 			userId: input.source.user_id,
 			sourceId: input.source.id,
 		}),
-		computeCredentialNeedsClosure({
+		computeCredentialNeedsForPublishOrBackfill({
 			env: input.env,
 			userId: input.source.user_id,
 			manifest,
@@ -237,6 +262,92 @@ async function computeNeeds(input: {
 		}).then(({ needs }) => needs),
 	])
 	return { before, after }
+}
+
+async function computeCredentialNeedsChanges(input: {
+	env: Env
+	source: EntitySourceRow
+	pendingCommit: string
+	files: Record<string, string>
+	savedPackage: Awaited<ReturnType<typeof getSavedPackageById>>
+}): Promise<ReturnType<typeof diffCredentialNeeds> | null> {
+	if (
+		input.source.entity_kind !== 'package' ||
+		!input.source.published_commit ||
+		input.source.published_commit === input.pendingCommit ||
+		!input.savedPackage?.isInternetVisible
+	) {
+		return null
+	}
+	let needs: Awaited<ReturnType<typeof computeNeeds>>
+	try {
+		needs = await computeNeeds(input)
+	} catch (error) {
+		Sentry.captureException(error, {
+			tags: { scope: 'credentials.needs-approval.compute' },
+			extra: {
+				sourceId: input.source.id,
+				pendingCommit: input.pendingCommit,
+			},
+		})
+		return null
+	}
+	if (!needs) return null
+	const changes = diffCredentialNeeds(needs.before, needs.after)
+	return changes.length > 0 ? changes : null
+}
+
+export async function reviewsCredentialNeedsAtServingHold(input: {
+	env: Env
+	source: EntitySourceRow
+	savedPackage: SavedPackageRecord
+}) {
+	return Boolean(
+		input.source.serving_commit &&
+		input.savedPackage.hasApp &&
+		(await getPublicSelfPublish(input)),
+	)
+}
+
+export async function diffServingCredentialNeeds(input: {
+	env: Env
+	source: EntitySourceRow
+}) {
+	const servingCommit = input.source.serving_commit
+	if (!servingCommit || servingCommit === input.source.published_commit)
+		return []
+	const load = (source: EntitySourceRow) =>
+		loadPublishedCredentialNeeds({
+			env: input.env,
+			sourceId: source.id,
+			userId: source.user_id,
+			source,
+		})
+	const [before, after] = await Promise.all([
+		load({ ...input.source, published_commit: servingCommit }),
+		load(input.source),
+	])
+	return diffCredentialNeeds(before, after)
+}
+
+/** Compute the publish credential-needs delta without enqueueing an approval. */
+export async function diffCredentialNeedsForPublish(input: {
+	env: Env
+	source: EntitySourceRow
+	pendingCommit: string
+	files: Record<string, string>
+}): Promise<ReturnType<typeof diffCredentialNeeds> | null> {
+	if (input.source.entity_kind !== 'package') return null
+	const savedPackage = await getSavedPackageById(input.env.APP_DB, {
+		userId: input.source.user_id as OwnerId,
+		packageId: input.source.entity_id,
+	})
+	if (
+		savedPackage &&
+		(await reviewsCredentialNeedsAtServingHold({ ...input, savedPackage }))
+	)
+		return null
+	return await computeCredentialNeedsChanges({ ...input, savedPackage })
 }
 
 /**
@@ -268,19 +379,13 @@ export async function requireCredentialNeedsApproval(input: {
 	// (`went_public` / capability approval). Runtime credential checks and
 	// host/secret approval are unchanged.
 	if (!savedPackage.isInternetVisible) return null
-	let needs: Awaited<ReturnType<typeof computeNeeds>>
-	try {
-		needs = await computeNeeds(input)
-	} catch (error) {
-		Sentry.captureException(error, {
-			tags: { scope: 'credentials.needs-approval.compute' },
-			extra: { sourceId: input.source.id, pendingCommit: input.pendingCommit },
-		})
+	if (await reviewsCredentialNeedsAtServingHold({ ...input, savedPackage }))
 		return null
-	}
-	if (!needs) return null
-	const changes = diffCredentialNeeds(needs.before, needs.after)
-	if (changes.length === 0) return null
+	const changes = await computeCredentialNeedsChanges({
+		...input,
+		savedPackage,
+	})
+	if (!changes) return null
 	const request = await enqueuePackageApprovalRequest(input.env.APP_DB, {
 		packageId: savedPackage.id,
 		ownerUserId: input.source.user_id,
@@ -295,6 +400,8 @@ export async function requireCredentialNeedsApproval(input: {
 				: {}),
 		},
 		requestedByUserId: input.requestedByUserId ?? null,
+		replaceSameCommitDetails:
+			input.pausedExternalPublish?.uploadedBuildId != null,
 	})
 	return {
 		requestId: request.id,
@@ -371,5 +478,8 @@ export function readPausedExternalPublish(
 		allowForce: options['allowForce'] === true,
 		destructiveOverwriteConfirmed:
 			options['destructiveOverwriteConfirmed'] === true,
+		...(typeof options['uploadedBuildId'] === 'string'
+			? { uploadedBuildId: options['uploadedBuildId'] }
+			: {}),
 	}
 }

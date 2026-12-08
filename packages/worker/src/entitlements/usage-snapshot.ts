@@ -29,23 +29,23 @@ import {
 	type StorageBucketKind,
 } from '#worker/storage-buckets/service.ts'
 
-export const entitlementUsageWarningThreshold = 0.8
+const entitlementUsageWarningThreshold = 0.8
 
-export type EntitlementUsageWeekWindow = {
+type EntitlementUsageWeekWindow = {
 	current: number
 	limit: number
 	percentOfLimit: number | null
 	overEightyPercent: boolean
 }
 
-export type EntitlementUsageStorageByKind = {
+type EntitlementUsageStorageByKind = {
 	kind: StorageBucketKind
 	label: string
 	bytes: number
 	count: number
 }
 
-export type EntitlementUsageSnapshotRow = {
+type EntitlementUsageSnapshotRow = {
 	resource: EntitlementResource
 	label: string
 	group: EntitlementResourceGroup
@@ -82,6 +82,8 @@ export async function readEntitlementUsageSnapshot(input: {
 	usageUserId: OwnerId
 	/** Effective entitlement: plan, seat pool, and limit overrides. */
 	entitlement: UserEntitlement
+	/** A job count already in flight for this owner and request. */
+	scheduledJobCount?: Promise<number>
 	now?: Date
 }): Promise<EntitlementUsageSnapshot> {
 	const now = input.now ?? new Date()
@@ -115,13 +117,15 @@ export async function readEntitlementUsageSnapshot(input: {
 				const current =
 					visibility.kind === 'per_unit_max'
 						? 0
-						: await readCurrentEntitlementResourceUsage({
-								db: input.db,
-								env: input.env,
-								userId: input.usageUserId,
-								resource,
-								now,
-							})
+						: await (resource === 'scheduled_jobs' && input.scheduledJobCount
+								? input.scheduledJobCount
+								: readCurrentEntitlementResourceUsage({
+										db: input.db,
+										env: input.env,
+										userId: input.usageUserId,
+										resource,
+										now,
+									}))
 				return { resource, current }
 			}),
 		),

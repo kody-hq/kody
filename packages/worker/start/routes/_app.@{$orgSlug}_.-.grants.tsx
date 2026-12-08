@@ -3,11 +3,10 @@ import { createFileRoute } from '@tanstack/react-router'
 import { createPageQuery, loadPageQuery, usePageQuery } from '../page-query.ts'
 import { loadOrgGrants } from '#start/server/org-management'
 import { OrgGrantsPage } from '../pages/org-management.tsx'
-const pageQuery = createPageQuery('loadOrgGrants', loadOrgGrants, {
-	freshAuthorization: true,
-})
+const pageQuery = createPageQuery('loadOrgGrants', loadOrgGrants)
 export const Route = createFileRoute('/_app/@{$orgSlug}_/-/grants')({
 	staticData: {
+		sessionVerification: 'page-data',
 		workspaceSwitch: { section: 'grants' },
 		navigation: { rail: 'workspace', item: 'grants' },
 		orgScope: {},

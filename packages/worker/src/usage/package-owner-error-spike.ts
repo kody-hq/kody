@@ -23,34 +23,34 @@ import {
  * inactivity so a later spike can notify again.
  */
 
-export const packageOwnerErrorSpikeKvKeyPrefix =
+const packageOwnerErrorSpikeKvKeyPrefix =
 	'ops-alert:package-owner-error-spike:v1:'
 /** Index of owner ids currently in `alerted` so inactivity can re-arm. */
 export const packageOwnerErrorSpikeAlertedIndexKvKey =
 	'ops-alert:package-owner-error-spike:alerted-index:v1'
 
 /** Minimum errored events in the last completed hour to consider a spike. */
-export const packageOwnerErrorSpikeMinErrors = 20
+const packageOwnerErrorSpikeMinErrors = 20
 /** Minimum error rate (errors / events) in that hour to trigger. */
-export const packageOwnerErrorSpikeMinRate = 0.25
+const packageOwnerErrorSpikeMinRate = 0.25
 /** Error rate at or below this counts as a healthy window (with min errors). */
-export const packageOwnerErrorSpikeHealthyRate = 0.05
+const packageOwnerErrorSpikeHealthyRate = 0.05
 /** Absolute error count below this also counts as healthy. */
-export const packageOwnerErrorSpikeHealthyMaxErrors = 5
+const packageOwnerErrorSpikeHealthyMaxErrors = 5
 /** Consecutive healthy hourly windows required to re-arm after an alert. */
-export const packageOwnerErrorSpikeHealthyWindowsToRearm = 2
+const packageOwnerErrorSpikeHealthyWindowsToRearm = 2
 /** No activity for this long re-arms even without healthy windows. */
-export const packageOwnerErrorSpikeInactiveRearmMs = 24 * 60 * 60 * 1000
+const packageOwnerErrorSpikeInactiveRearmMs = 24 * 60 * 60 * 1000
 /** Cap named packages in email / admin event payloads. */
-export const packageOwnerErrorSpikeMaxNamedPackages = 8
+const packageOwnerErrorSpikeMaxNamedPackages = 8
 /** Cap owners evaluated per hourly sweep (highest error first). */
-export const packageOwnerErrorSpikeMaxOwnersPerSweep = 40
+const packageOwnerErrorSpikeMaxOwnersPerSweep = 40
 /** Cap package rows loaded from AE before owner fold. */
-export const packageOwnerErrorSpikeMaxPackageRows = 200
+const packageOwnerErrorSpikeMaxPackageRows = 200
 /** Max delivery attempts for a pending spike email (hourly sweeps). */
 export const packageOwnerErrorSpikeMaxDeliveryAttempts = 6
 /** Drop a pending spike if delivery never succeeds within this age. */
-export const packageOwnerErrorSpikePendingMaxAgeMs = 24 * 60 * 60 * 1000
+const packageOwnerErrorSpikePendingMaxAgeMs = 24 * 60 * 60 * 1000
 
 const packageMetrics = ['package_export', 'package_static_call'] as const
 const accountMetrics = ['job_run', 'workflow_run'] as const
@@ -108,9 +108,7 @@ export type PackageOwnerSpikeWindow = {
 	byMetric: Array<PackageOwnerSpikeMetricSummary>
 }
 
-export type { PackageOwnerSpikeStateStatus } from './package-owner-spike-state.ts'
-
-export type PackageOwnerSpikeSnapshot = {
+type PackageOwnerSpikeSnapshot = {
 	startedAt: string
 	windowStart: string
 	windowEnd: string
@@ -136,7 +134,7 @@ export type PackageOwnerSpikeState = {
 	spike: PackageOwnerSpikeSnapshot | null
 }
 
-export type PackageOwnerSpikeTransitionAction =
+type PackageOwnerSpikeTransitionAction =
 	| 'none'
 	| 'alert'
 	| 'retry_alert'
@@ -437,7 +435,7 @@ export function isPendingSpikeExpired(input: {
 }
 
 /** Rebuild the notify window from the retained spike snapshot. */
-export function packageOwnerSpikeWindowFromState(input: {
+function packageOwnerSpikeWindowFromState(input: {
 	ownerId: string
 	state: PackageOwnerSpikeState
 }): PackageOwnerSpikeWindow | null {
@@ -455,7 +453,7 @@ export function packageOwnerSpikeWindowFromState(input: {
 	}
 }
 
-export function emptyOwnerSpikeState(): PackageOwnerSpikeState {
+function emptyOwnerSpikeState(): PackageOwnerSpikeState {
 	return {
 		version: 1,
 		status: 'ok',
@@ -765,7 +763,7 @@ export function foldPackageOwnerSpikeWindows(input: {
 	return windows.sort((left, right) => right.errors - left.errors)
 }
 
-export async function loadPackageOwnersByPackageIds(
+async function loadPackageOwnersByPackageIds(
 	db: D1Database,
 	packageIds: ReadonlyArray<string>,
 ) {
@@ -791,7 +789,7 @@ export async function loadPackageOwnersByPackageIds(
 	return owners
 }
 
-export async function loadPackageOwnerSpikeState(
+async function loadPackageOwnerSpikeState(
 	kv: KVNamespace,
 	ownerId: string,
 ): Promise<PackageOwnerSpikeState | null> {
@@ -800,7 +798,7 @@ export async function loadPackageOwnerSpikeState(
 			await kv.get(packageOwnerErrorSpikeKvKey(ownerId), 'json'),
 		)
 	} catch (error) {
-		console.debug('package-owner-error-spike-state-read-failed', {
+		console.info('package-owner-error-spike-state-read-failed', {
 			ownerId,
 			error,
 		})
@@ -808,7 +806,7 @@ export async function loadPackageOwnerSpikeState(
 	}
 }
 
-export async function writePackageOwnerSpikeState(input: {
+async function writePackageOwnerSpikeState(input: {
 	kv: KVNamespace
 	ownerId: string
 	state: PackageOwnerSpikeState
@@ -904,7 +902,7 @@ async function readAlertedOwnerIndex(kv: KVNamespace): Promise<Array<string>> {
 				typeof entry === 'string' && entry.trim().length > 0,
 		)
 	} catch (error) {
-		console.debug('package-owner-error-spike-alerted-index-read-failed', error)
+		console.info('package-owner-error-spike-alerted-index-read-failed', error)
 		return []
 	}
 }

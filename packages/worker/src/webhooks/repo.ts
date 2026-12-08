@@ -31,10 +31,12 @@ type WebhookEndpointRow = {
 	url_secret_encrypted?: string | null
 	hmac_secret_encrypted?: string | null
 	hmac_secret_name?: string | null
+	hmac_credential_id?: string | null
 	hmac_verification_secret_encrypted?: string | null
 	previous_url_secret_hash?: string | null
 	previous_url_secret_expires_at?: string | null
 	previous_hmac_secret_name?: string | null
+	previous_hmac_credential_id?: string | null
 	previous_hmac_secret_encrypted?: string | null
 	previous_hmac_secret_expires_at?: string | null
 	created_at: string
@@ -52,11 +54,13 @@ function mapEndpointRow(row: WebhookEndpointRow): WebhookEndpointRecord {
 		urlSecretEncrypted: row.url_secret_encrypted ?? null,
 		hmacSecretEncrypted: row.hmac_secret_encrypted ?? null,
 		hmacSecretName: row.hmac_secret_name ?? null,
+		hmacCredentialId: row.hmac_credential_id ?? null,
 		hmacVerificationSecretEncrypted:
 			row.hmac_verification_secret_encrypted ?? null,
 		previousUrlSecretHash: row.previous_url_secret_hash ?? null,
 		previousUrlSecretExpiresAt: row.previous_url_secret_expires_at ?? null,
 		previousHmacSecretName: row.previous_hmac_secret_name ?? null,
+		previousHmacCredentialId: row.previous_hmac_credential_id ?? null,
 		previousHmacSecretEncrypted: row.previous_hmac_secret_encrypted ?? null,
 		previousHmacSecretExpiresAt: row.previous_hmac_secret_expires_at ?? null,
 		createdAt: row.created_at,
@@ -66,6 +70,12 @@ function mapEndpointRow(row: WebhookEndpointRow): WebhookEndpointRecord {
 			: null,
 	}
 }
+
+export const webhookLegacyHmacNameSql =
+	"CASE WHEN legacy_hmac_pin_json IS NULL THEN hmac_secret_name ELSE json_extract(legacy_hmac_pin_json, '$[0]') END"
+
+export const webhookLegacyHmacIdSql =
+	"CASE WHEN legacy_hmac_pin_json IS NULL THEN hmac_credential_id ELSE json_extract(legacy_hmac_pin_json, '$[1]') END"
 
 /**
  * Insert or rotate a minted webhook URL secret. Hash and ciphertext are written
@@ -216,44 +226,6 @@ export function buildSetWebhookEndpointHmacSecretStatement(input: {
 		.bind(input.hmacSecretEncrypted, input.userId, input.endpointId)
 }
 
-/** Persist package-owned HMAC without rotating the URL secret. */
-export async function setWebhookEndpointHmacSecret(input: {
-	db: D1Database
-	userId: string
-	endpointId: string
-	hmacSecretEncrypted: string
-	/** When replacing, keep the outgoing ciphertext live for the grace window. */
-	previousHmacSecretEncrypted?: string | null
-	previousHmacSecretExpiresAt?: string | null
-}): Promise<WebhookEndpointRecord | null> {
-	const writePrevious = input.previousHmacSecretEncrypted !== undefined
-	const result = writePrevious
-		? await input.db
-				.prepare(
-					`UPDATE webhook_endpoints
-					SET hmac_secret_encrypted = ?,
-						previous_hmac_secret_name = NULL,
-						previous_hmac_secret_encrypted = ?,
-						previous_hmac_secret_expires_at = ?
-					WHERE user_id = ? AND id = ?${andLiveDeletedAtSql()}`,
-				)
-				.bind(
-					input.hmacSecretEncrypted,
-					input.previousHmacSecretEncrypted ?? null,
-					input.previousHmacSecretExpiresAt ?? null,
-					input.userId,
-					input.endpointId,
-				)
-				.run()
-		: await buildSetWebhookEndpointHmacSecretStatement(input).run()
-	if ((result.meta.changes ?? 0) === 0) return null
-	return getWebhookEndpointByIdForUser({
-		db: input.db,
-		userId: input.userId,
-		endpointId: input.endpointId,
-	})
-}
-
 /**
  * Persist last-seen declared signing identity / snapshot and optional
  * previous_* grace columns. Does not touch apply's hmac_secret_encrypted.
@@ -263,8 +235,10 @@ export async function setWebhookEndpointHmacVerificationState(input: {
 	userId: string
 	endpointId: string
 	hmacSecretName: string | null
+	hmacCredentialId?: string | null
 	hmacVerificationSecretEncrypted: string | null
 	previousHmacSecretName?: string | null
+	previousHmacCredentialId?: string | null
 	previousHmacSecretEncrypted?: string | null
 	previousHmacSecretExpiresAt?: string | null
 }): Promise<WebhookEndpointRecord | null> {
@@ -274,16 +248,20 @@ export async function setWebhookEndpointHmacVerificationState(input: {
 				.prepare(
 					`UPDATE webhook_endpoints
 					SET hmac_secret_name = ?,
+						hmac_credential_id = ?,
 						hmac_verification_secret_encrypted = ?,
 						previous_hmac_secret_name = ?,
+						previous_hmac_credential_id = ?,
 						previous_hmac_secret_encrypted = ?,
 						previous_hmac_secret_expires_at = ?
 					WHERE user_id = ? AND id = ?${andLiveDeletedAtSql()}`,
 				)
 				.bind(
 					input.hmacSecretName,
+					input.hmacCredentialId ?? null,
 					input.hmacVerificationSecretEncrypted,
 					input.previousHmacSecretName ?? null,
+					input.previousHmacCredentialId ?? null,
 					input.previousHmacSecretEncrypted ?? null,
 					input.previousHmacSecretExpiresAt ?? null,
 					input.userId,
@@ -294,11 +272,13 @@ export async function setWebhookEndpointHmacVerificationState(input: {
 				.prepare(
 					`UPDATE webhook_endpoints
 					SET hmac_secret_name = ?,
+						hmac_credential_id = ?,
 						hmac_verification_secret_encrypted = ?
 					WHERE user_id = ? AND id = ?${andLiveDeletedAtSql()}`,
 				)
 				.bind(
 					input.hmacSecretName,
+					input.hmacCredentialId ?? null,
 					input.hmacVerificationSecretEncrypted,
 					input.userId,
 					input.endpointId,
@@ -330,6 +310,7 @@ export async function clearWebhookEndpointPreviousHmacSecret(input: {
 			.prepare(
 				`UPDATE webhook_endpoints
 				SET previous_hmac_secret_name = NULL,
+					previous_hmac_credential_id = NULL,
 					previous_hmac_secret_encrypted = NULL,
 					previous_hmac_secret_expires_at = NULL
 				WHERE user_id = ? AND id = ? AND previous_hmac_secret_encrypted = ?
@@ -343,6 +324,7 @@ export async function clearWebhookEndpointPreviousHmacSecret(input: {
 		.prepare(
 			`UPDATE webhook_endpoints
 			SET previous_hmac_secret_name = NULL,
+				previous_hmac_credential_id = NULL,
 				previous_hmac_secret_encrypted = NULL,
 				previous_hmac_secret_expires_at = NULL
 			WHERE user_id = ? AND id = ?${andLiveDeletedAtSql()}`,
@@ -356,18 +338,24 @@ export async function listWebhookEndpointsByHmacSecretName(input: {
 	db: D1Database
 	userId: string
 	hmacSecretName: string
+	hmacCredentialId?: string
 	/** When set, only endpoints for this package (package-scoped secrets). */
 	packageId?: string
 }): Promise<Array<WebhookEndpointRecord>> {
 	const packageFilter = input.packageId ? ' AND package_id = ?' : ''
-	const bindings = input.packageId
-		? [input.userId, input.hmacSecretName, input.packageId]
-		: [input.userId, input.hmacSecretName]
+	const bindings = [
+		input.userId,
+		input.hmacCredentialId ?? null,
+		input.hmacSecretName,
+		...(input.packageId ? [input.packageId] : []),
+	]
 	const result = await input.db
 		.prepare(
 			`SELECT *
 			FROM webhook_endpoints
-			WHERE user_id = ? AND hmac_secret_name = ?${packageFilter}${andLiveDeletedAtSql()}`,
+			WHERE user_id = ?
+				AND (hmac_credential_id = ? OR (hmac_credential_id IS NULL AND hmac_secret_name = ?))
+				${packageFilter}${andLiveDeletedAtSql()}`,
 		)
 		.bind(...bindings)
 		.all<WebhookEndpointRow>()
@@ -467,4 +455,38 @@ export async function clearWebhookEndpointPreviousUrlSecret(input: {
 		)
 		.bind(input.userId, input.endpointId, input.urlSecretHash)
 		.run()
+}
+
+/**
+ * Soft-delete one endpoint and turn off its enablements in one batch, so its
+ * URL stops resolving and nothing stays approved for it (off rows lose their
+ * approval, so enablementEnable cannot turn them back on). Returns false when
+ * the endpoint was already gone.
+ */
+export async function deleteWebhookEndpoint(input: {
+	db: D1Database
+	userId: string
+	endpointId: string
+	now?: string
+}): Promise<boolean> {
+	const now = input.now ?? new Date().toISOString()
+	const [deleted] = await input.db.batch([
+		input.db
+			.prepare(
+				`UPDATE webhook_endpoints
+				SET deleted_at = ?
+				WHERE user_id = ? AND id = ?${andLiveDeletedAtSql()}`,
+			)
+			.bind(now, input.userId, input.endpointId),
+		input.db
+			.prepare(
+				`UPDATE enablements
+				SET state = 'off', disabled_at = COALESCE(disabled_at, ?),
+					updated_at = ?, approval_json = NULL
+				WHERE org_id = ? AND trigger_kind = 'webhook' AND instance_id = ?
+					AND (state <> 'off' OR approval_json IS NOT NULL)`,
+			)
+			.bind(now, now, input.userId, input.endpointId),
+	])
+	return (deleted?.meta.changes ?? 0) > 0
 }

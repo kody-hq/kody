@@ -11,7 +11,9 @@ import {
 	nextUtcDayStart,
 	nextUtcWeekStart,
 } from '@kody-internal/shared/date-keys.ts'
+import { orgBillingPath } from '#universal/org-pages.ts'
 import { preferLocalExecuteLimitGuidance } from '#universal/prefer-local-cli-execute.ts'
+import { routes } from '#universal/routes.ts'
 import {
 	entitlementResourceLabels,
 	entitlementResourceWindows,
@@ -126,7 +128,7 @@ export function buildEntitlementUpgradeHint(input: {
 }
 
 /** Absolute reset instant for a metered entitlement window, or null when standing. */
-export function entitlementLimitResetAt(input: {
+function entitlementLimitResetAt(input: {
 	resource: EntitlementResource
 	window?: EntitlementLimitWindow
 	now?: Date
@@ -343,6 +345,48 @@ export class EntitlementLimitError extends Error {
 	}
 }
 
+export type ExecutionContextLimitScope = 'seat' | 'org'
+
+/** Org-wide registration cap; separate from the per-person cap. */
+export function executionContextOrgLimit(input: {
+	plan: PlanName
+	perSeat: number
+	seats: number
+}) {
+	return input.plan === 'free'
+		? input.perSeat
+		: input.perSeat * Math.max(1, input.seats)
+}
+
+/** Format a registration refusal for the cap that blocked it. */
+export function buildExecutionContextLimitMessage(input: {
+	scope: ExecutionContextLimitScope
+	plan: PlanName
+	perSeat: number
+	seats: number
+	current: number
+	orgSlug: string
+}) {
+	const seats = Math.max(1, input.seats)
+	const limit =
+		input.scope === 'seat'
+			? input.perSeat
+			: executionContextOrgLimit({ ...input, seats })
+	const label =
+		input.scope === 'seat'
+			? `${limit} live execution contexts per person in this organization`
+			: input.plan === 'free'
+				? `${limit} live execution contexts in this organization (one pool on Free)`
+				: `${limit} live execution contexts in this organization (${input.perSeat} per seat x ${seats} ${seats === 1 ? 'seat' : 'seats'})`
+	const holder =
+		input.scope === 'seat' ? 'you have registered' : 'the organization has'
+	const page = routes.orgExecutionContexts.href({ orgSlug: input.orgSlug })
+	const next = hasHigherPublicPlan(input.plan)
+		? `upgrade your plan at ${orgBillingPath(input.orgSlug)}`
+		: 'contact support at /support for a higher limit'
+	return `Kody plan limit reached for @${input.orgSlug}: your "${input.plan}" plan allows at most ${label} and ${holder} ${input.current}. Revoke an unused context with \`kody context revoke <name>\` or on the execution contexts page at ${page}, or ${next}.`
+}
+
 export function isEntitlementLimitError(
 	error: unknown,
 ): error is EntitlementLimitError {
@@ -367,7 +411,7 @@ export type JobIntervalFloorErrorDetails = {
 }
 
 /** Free and Pro share the 15-minute floor, so there is no upgrade offer. */
-export const jobIntervalFloorUpgradeHint = 'Space this job out.'
+const jobIntervalFloorUpgradeHint = 'Space this job out.'
 
 export function buildJobIntervalFloorMessage(
 	details: JobIntervalFloorErrorDetails,
@@ -459,7 +503,7 @@ function creditWalletForStatus(
  * monthly Worker compute or Rows read include. Enforcement points must not
  * compose their own messages.
  */
-export function buildComputeOverageLimitMessage(
+function buildComputeOverageLimitMessage(
 	details: ComputeOverageLimitErrorDetails,
 ) {
 	const label = computeOverageWarningResourceLabels[details.resource]
@@ -611,7 +655,7 @@ export type BudgetLimitErrorDetails = {
 	budgetMicroUsd: number
 }
 
-export function formatBudgetMicroUsd(microUsd: number) {
+function formatBudgetMicroUsd(microUsd: number) {
 	return `$${(microUsd / 1_000_000).toFixed(2)}`
 }
 
@@ -633,65 +677,6 @@ export function buildBudgetLimitMessage(details: BudgetLimitErrorDetails) {
 			throw new Error(`Unknown budget limit kind: ${String(exhaustive)}`)
 		}
 	}
-}
-
-export function parseBudgetLimitMessage(
-	message: string,
-): BudgetLimitErrorDetails | null {
-	const automationMatch =
-		/^Automation in org @([^ ]+) reached its monthly budget\. An org Owner or Billing member can raise it\.$/.exec(
-			message,
-		)
-	if (automationMatch) {
-		return {
-			code: budgetLimitErrorCode,
-			kind: 'automation',
-			orgSlug: automationMatch[1] ?? '',
-			spentMicroUsd: 0,
-			budgetMicroUsd: 0,
-		}
-	}
-	const userMatch =
-		/^@([^ ]+) reached their monthly budget in org @([^ ]+) \((\$[\d.]+) of (\$[\d.]+)\)\. An org Owner or Billing member can raise it\.$/.exec(
-			message,
-		)
-	if (userMatch) {
-		const spentMicroUsd = parseBudgetDollarAmount(userMatch[3])
-		const budgetMicroUsd = parseBudgetDollarAmount(userMatch[4])
-		if (spentMicroUsd === null || budgetMicroUsd === null) return null
-		return {
-			code: budgetLimitErrorCode,
-			kind: 'user',
-			actorUsername: userMatch[1],
-			orgSlug: userMatch[2] ?? '',
-			spentMicroUsd,
-			budgetMicroUsd,
-		}
-	}
-	const memberMatch =
-		/^This member reached their monthly budget in org @([^ ]+) \((\$[\d.]+) of (\$[\d.]+)\)\. An org Owner or Billing member can raise it\.$/.exec(
-			message,
-		)
-	if (memberMatch) {
-		const spentMicroUsd = parseBudgetDollarAmount(memberMatch[2])
-		const budgetMicroUsd = parseBudgetDollarAmount(memberMatch[3])
-		if (spentMicroUsd === null || budgetMicroUsd === null) return null
-		return {
-			code: budgetLimitErrorCode,
-			kind: 'user',
-			orgSlug: memberMatch[1] ?? '',
-			spentMicroUsd,
-			budgetMicroUsd,
-		}
-	}
-	return null
-}
-
-function parseBudgetDollarAmount(value: string | undefined) {
-	if (!value?.startsWith('$')) return null
-	const dollars = Number(value.slice(1))
-	if (!Number.isFinite(dollars)) return null
-	return Math.round(dollars * 1_000_000)
 }
 
 export class BudgetLimitError extends Error {
@@ -718,27 +703,6 @@ export function isBudgetLimitError(error: unknown): error is BudgetLimitError {
 			'code' in error.details &&
 			error.details.code === budgetLimitErrorCode)
 	)
-}
-
-/** Rehydrate a budget denial from a Durable Object RPC error. */
-export function coerceBudgetLimitError(
-	error: unknown,
-): BudgetLimitError | null {
-	if (isBudgetLimitError(error)) return error
-	if (!(error instanceof Error)) return null
-	if (
-		'details' in error &&
-		typeof error.details === 'object' &&
-		error.details !== null &&
-		'code' in error.details &&
-		error.details.code === budgetLimitErrorCode
-	) {
-		const details = error.details as BudgetLimitErrorDetails
-		return new BudgetLimitError(details)
-	}
-	const parsed = parseBudgetLimitMessage(error.message)
-	if (!parsed) return null
-	return new BudgetLimitError(parsed)
 }
 
 /**

@@ -2,6 +2,7 @@ import { utcDayKey } from '@kody-internal/shared/date-keys.ts'
 import { systemEmailOwnerId } from './email-owner.ts'
 import { maxRawMimeBytes } from './parser.ts'
 import { pruneRecipientSuppressionTracking } from './recipient-suppression.ts'
+import { pruneSystemEmailSendKeys } from './system-email-send-keys.ts'
 import { pruneSystemEmailSends } from './system-email-sends.ts'
 import { buildPlatformEmailAddress } from './platform-address.ts'
 import {
@@ -22,10 +23,14 @@ import {
 	systemInboundDedupeTombstoneStatements,
 	systemInboundProvider,
 } from './system-inbound-dedupe.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export { systemEmailOwnerId }
 
-export const systemEmailLocals = [
+export const transactionalSystemEmailLocals = [
 	'kody',
 	'support',
 	'abuse',
@@ -39,6 +44,11 @@ export const systemEmailLocals = [
 	// forwards kent@ straight to Kent; accepting it here keeps a catch-all
 	// fallback that lands in the system inbox if that rule is ever removed.
 	'kent',
+] as const
+
+export const systemEmailLocals = [
+	...transactionalSystemEmailLocals,
+	'news',
 ] as const
 
 export type SystemEmailLocal = (typeof systemEmailLocals)[number]
@@ -64,6 +74,7 @@ export const systemEmailLimits = {
 	maxReceivesPerDay: 1000,
 	/** Per-sender ceiling on operator sends (see `sendSystemEmail`). */
 	maxSendsPerDay: 200,
+	maxNewsletterSendsPerDay: 250_000,
 	maxStoredMessages: 5000,
 	retentionDays: 90,
 	pruneBatchSize: 500,
@@ -433,7 +444,10 @@ async function deleteSystemEmailMessagesByIds(input: {
 				...attachmentBlobKeys,
 			]
 			try {
-				await input.blobs.delete(blobKeys)
+				await withDeadline(
+					{ label: 'blobs.delete', timeoutMs: outboundTimeoutMs.r2 },
+					() => input.blobs.delete(blobKeys),
+				)
 				result.deletedRawMimeBlobs += blobRows.filter(
 					(row) => row.raw_mime_key !== null,
 				).length
@@ -493,6 +507,8 @@ export type SystemEmailRetentionResult = {
 	deletedThreads: number
 	/** `system_email_sends` rows past their retention window. */
 	deletedSendRecords: number
+	/** `system_email_send_keys` idempotency keys past the same window. */
+	deletedSendKeys: number
 	/** Unsuppressed below-threshold `email_recipient_suppressions` rows. */
 	deletedSuppressionTracking: number
 	deletedRawMimeBlobs: number
@@ -524,6 +540,7 @@ export async function pruneSystemEmailRetention(input: {
 		deletedCounters: 0,
 		deletedThreads: 0,
 		deletedSendRecords: 0,
+		deletedSendKeys: 0,
 		deletedSuppressionTracking: 0,
 		deletedRawMimeBlobs: 0,
 		deletedAttachmentBlobs: 0,
@@ -634,6 +651,17 @@ export async function pruneSystemEmailRetention(input: {
 			limit: systemEmailLimits.pruneBatchSize,
 		})
 		result.deletedSendRecords += deletedInBatch
+	} while (
+		deletedInBatch >= systemEmailLimits.pruneBatchSize &&
+		Date.now() < deadlineMs
+	)
+	do {
+		deletedInBatch = await pruneSystemEmailSendKeys({
+			db: input.db,
+			now,
+			limit: systemEmailLimits.pruneBatchSize,
+		})
+		result.deletedSendKeys += deletedInBatch
 	} while (
 		deletedInBatch >= systemEmailLimits.pruneBatchSize &&
 		Date.now() < deadlineMs

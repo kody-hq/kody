@@ -28,7 +28,7 @@ export type XlsxCellLayout = {
 	strikethrough?: true
 	textColor?: string
 	fillColor?: string
-	borders?: WorkbookBorderSide[]
+	borders?: Array<WorkbookBorderSide>
 }
 export type XlsxSparkline = {
 	source: string
@@ -94,7 +94,7 @@ function conditionalHex(color: WorkbookConditionalFormat['color']) {
 function conditionalColor(hex: string | undefined) {
 	if (!hex) return undefined
 	const preset = (
-		Object.keys(conditionalFills) as (keyof typeof conditionalFills)[]
+		Object.keys(conditionalFills) as Array<keyof typeof conditionalFills>
 	).find((key) => conditionalFills[key] === hex)
 	return preset ?? '#' + hex
 }
@@ -323,7 +323,7 @@ function readConditions(
 		),
 		([dxf]) => dxf,
 	)
-	const rules: XlsxCondition[] = []
+	const rules: Array<XlsxCondition> = []
 	for (const [, tag, body] of xml.matchAll(
 		/<((?:[\w.-]+:)?conditionalFormatting\b[^>]*?)>([\s\S]*?)<\/(?:[\w.-]+:)?conditionalFormatting>/g,
 	)) {
@@ -383,9 +383,9 @@ function readConditions(
 					absoluteDate[1]?.toUpperCase() === firstCell
 				) {
 					kind = (
-						Object.keys(
-							xlsxDateComparisons,
-						) as (keyof typeof xlsxDateComparisons)[]
+						Object.keys(xlsxDateComparisons) as Array<
+							keyof typeof xlsxDateComparisons
+						>
 					).find((key) => xlsxDateComparisons[key] === absoluteDate[2])
 					value = [
 						absoluteDate[3],
@@ -410,14 +410,14 @@ function readConditions(
 				Number.isFinite(Number(formula))
 			) {
 				kind = (
-					Object.keys(
-						xlsxNumericOperators,
-					) as (keyof typeof xlsxNumericOperators)[]
+					Object.keys(xlsxNumericOperators) as Array<
+						keyof typeof xlsxNumericOperators
+					>
 				).find((key) => xlsxNumericOperators[key] === operator)
 				value = formula
 			} else {
 				kind = (
-					Object.keys(xlsxTextTypes) as (keyof typeof xlsxTextTypes)[]
+					Object.keys(xlsxTextTypes) as Array<keyof typeof xlsxTextTypes>
 				).find((key) => xlsxTextTypes[key] === type)
 				value = text ?? ''
 			}
@@ -585,10 +585,9 @@ const fontMarks = {
 	underline: 'u',
 	strikethrough: 'strike',
 } as const
-const fontMarkEntries = Object.entries(fontMarks) as [
-	keyof typeof fontMarks,
-	string,
-][]
+const fontMarkEntries = Object.entries(fontMarks) as Array<
+	[keyof typeof fontMarks, string]
+>
 function hasFontMark(font: string, name: string) {
 	const tag = font.match(
 		new RegExp('<(?:[\\w.-]+:)?' + name + '\\b[^>]*>'),
@@ -751,8 +750,8 @@ const sparklineMetrics = [
 function readSparklines(
 	xml: string,
 	resolveColor: ResolveXlsxColor,
-): XlsxSparkline[] {
-	const items: XlsxSparkline[] = []
+): Array<XlsxSparkline> {
+	const items: Array<XlsxSparkline> = []
 	for (const [, tag, body] of xml.matchAll(
 		/(<(?:[\w.-]+:)?sparklineGroup\b[^>]*>)([\s\S]*?)<\/(?:[\w.-]+:)?sparklineGroup>/g,
 	)) {
@@ -807,7 +806,7 @@ function readSparklines(
 	return items
 }
 
-function writeSparklines(items: XlsxSparkline[]) {
+function writeSparklines(items: Array<XlsxSparkline>) {
 	const groups = items.map(({ source, target, kind, options }) => {
 		const enabled = (key: string) =>
 			options[key] === true || String(options[key]).toLowerCase() === 'true'
@@ -1081,7 +1080,7 @@ export async function readXlsxSheetMetadata(bytes: ArrayBuffer) {
 						if (r && layout) cellLayouts.set(r, layout)
 					}
 				}
-				const dropdowns: XlsxDropdown[] = []
+				const dropdowns: Array<XlsxDropdown> = []
 				for (const [, tag, body] of xml.matchAll(
 					/<((?:[\w.-]+:)?dataValidation\b[^>]*?)>([\s\S]*?)<\/(?:[\w.-]+:)?dataValidation>/g,
 				)) {
@@ -1108,7 +1107,7 @@ export async function readXlsxSheetMetadata(bytes: ArrayBuffer) {
 							? (
 									Object.keys(
 										xlsxNumericOperators,
-									) as WorkbookValidationOperator[]
+									) as Array<WorkbookValidationOperator>
 								).find(
 									(key) =>
 										xlsxNumericOperators[key] === (operator ?? 'between'),
@@ -1161,17 +1160,17 @@ export async function readXlsxSheetMetadata(bytes: ArrayBuffer) {
 
 export async function writeXlsxSheetMetadata(
 	bytes: ArrayBuffer,
-	sheets: {
+	sheets: Array<{
 		tabColor?: string
 		hideGridlines?: true
 		frozenRows: number
 		frozenColumns: number
 		topLeftCell: string
 		cellLayouts: Map<string, XlsxCellLayout>
-		dropdowns: XlsxDropdown[]
-		conditions: XlsxCondition[]
-		sparklines?: XlsxSparkline[]
-	}[],
+		dropdowns: Array<XlsxDropdown>
+		conditions: Array<XlsxCondition>
+		sparklines?: Array<XlsxSparkline>
+	}>,
 ) {
 	if (
 		!sheets.some(

@@ -129,6 +129,7 @@ export const capabilitySearchEntityPlugin = {
 			limit: Math.max(1, Object.keys(specs).length),
 			detail: false,
 			specs,
+			callerNamespace: input.userId ?? null,
 			...(input.sharedQueryVector
 				? { queryVector: input.sharedQueryVector }
 				: {}),
@@ -249,11 +250,3 @@ export const capabilitySearchEntityPlugin = {
 		}
 	},
 } satisfies SearchEntityPlugin<'capability'>
-
-export async function buildCapabilityCandidates(
-	input: Parameters<
-		NonNullable<typeof capabilitySearchEntityPlugin.buildCandidates>
-	>[0],
-) {
-	return await capabilitySearchEntityPlugin.buildCandidates(input)
-}

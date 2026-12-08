@@ -1,6 +1,7 @@
 /** @jsxImportSource @emotion/react */
+import { useLayoutMeasure } from '../lib/primitives.ts'
 import type { CSSObject } from '@emotion/react'
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import type { WorkbookTextRotation } from '#universal/workspace-workbook.ts'
 
 export function WorkbookRotatedText({
@@ -18,7 +19,7 @@ export function WorkbookRotatedText({
 }) {
 	const content = useRef<HTMLSpanElement>(null)
 	const [height, setHeight] = useState(0)
-	useLayoutEffect(() => {
+	useLayoutMeasure(() => {
 		const element = content.current
 		if (!element) return
 		const measure = () => {

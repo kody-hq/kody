@@ -1,7 +1,8 @@
 /** @jsxImportSource @emotion/react */
+import { Button } from '../components/button.tsx'
 import { useRef, useState, type PointerEvent } from 'react'
-import { colors } from '#universal/styles/tokens.ts'
-import { getGhostButtonCss } from '#universal/styles/style-primitives.ts'
+import { spacing, colors } from '#universal/styles/tokens.ts'
+import { getButtonCss } from '#universal/styles/style-primitives.ts'
 import {
 	workbookChartSize,
 	type WorkbookChart,
@@ -135,7 +136,7 @@ export function WorkbookPlacedChart({
 				insetInlineStart: 3,
 				zIndex: preview ? 7 : 4,
 				boxSizing: 'border-box',
-				padding: 8,
+				padding: spacing.sm,
 				border: `1px solid ${colors.border}`,
 				borderRadius: 8,
 				background: colors.surface,
@@ -149,17 +150,23 @@ export function WorkbookPlacedChart({
 			}}
 		>
 			<div
-				css={{ display: 'flex', alignItems: 'center', gap: 4, marginBottom: 4 }}
+				css={{
+					display: 'flex',
+					alignItems: 'center',
+					gap: spacing.xs,
+					marginBottom: spacing.xs,
+				}}
 			>
 				{onMove && (
 					<ControlTooltip
 						trigger={
-							<button
+							<Button
+								variant="ghost"
 								type="button"
 								id={'move-chart-' + chart.id}
 								aria-label={'Move chart: ' + title}
 								css={{
-									...getGhostButtonCss({ size: 'sm' }),
+									...getButtonCss({ variant: 'ghost', size: 'sm' }),
 									touchAction: 'none',
 									cursor: 'grab',
 								}}
@@ -173,17 +180,18 @@ export function WorkbookPlacedChart({
 								}}
 							>
 								{renderIcon('dots-horizontal')}
-							</button>
+							</Button>
 						}
 					>
 						Drag or use arrow keys to move
 					</ControlTooltip>
 				)}
-				<button
+				<Button
+					variant="ghost"
 					type="button"
 					aria-label={'Open ' + title}
 					css={{
-						...getGhostButtonCss({ size: 'sm' }),
+						...getButtonCss({ variant: 'ghost', size: 'sm' }),
 						minWidth: 0,
 						overflow: 'hidden',
 						textOverflow: 'ellipsis',
@@ -192,7 +200,7 @@ export function WorkbookPlacedChart({
 					onClick={onOpen}
 				>
 					{title}
-				</button>
+				</Button>
 			</div>
 			<WorkbookEmbeddedChart
 				sheet={sheet}
@@ -204,11 +212,12 @@ export function WorkbookPlacedChart({
 			{onResize && (
 				<ControlTooltip
 					trigger={
-						<button
+						<Button
+							variant="ghost"
 							type="button"
 							aria-label={'Resize chart: ' + title}
 							css={{
-								...getGhostButtonCss({ size: 'sm' }),
+								...getButtonCss({ variant: 'ghost', size: 'sm' }),
 								position: 'absolute',
 								insetBlockEnd: 0,
 								insetInlineEnd: 0,
@@ -233,7 +242,7 @@ export function WorkbookPlacedChart({
 							<span css={{ display: 'flex', transform: 'rotate(90deg)' }}>
 								{renderIcon('arrow-up-right', { size: '13px' })}
 							</span>
-						</button>
+						</Button>
 					}
 				>
 					Drag or use arrow keys to resize

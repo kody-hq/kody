@@ -16,6 +16,11 @@ const mockModule = vi.hoisted(() => ({
 	loadCommunityDetailData: vi.fn(),
 	loadAccountPackageDetail: vi.fn(),
 	getUserSocialRowByUsername: vi.fn(),
+	reportHandledError: vi.fn(),
+	resolvePackageAppLinks: vi.fn(),
+	loadPublicPackageSecurityAudit: vi.fn(
+		async (..._args: Array<unknown>) => null as unknown,
+	),
 }))
 
 vi.mock('#worker/community/package-url.ts', () => ({
@@ -43,6 +48,30 @@ vi.mock('#app/account-packages-data.ts', () => ({
 vi.mock('#worker/community/profile-repo.ts', () => ({
 	getUserSocialRowByUsername: (...args: Array<unknown>) =>
 		mockModule.getUserSocialRowByUsername(...args),
+}))
+
+vi.mock('#worker/package-capabilities/security-audit-state.ts', () => ({
+	loadPublicPackageSecurityAudit: (...args: Array<unknown>) =>
+		mockModule.loadPublicPackageSecurityAudit(...args),
+}))
+
+vi.mock('#app/package-repo-actions.ts', async (importOriginal) => {
+	const actual =
+		await importOriginal<typeof import('./package-repo-actions.ts')>()
+	mockModule.resolvePackageAppLinks.mockImplementation(
+		actual.resolvePackageAppLinks,
+	)
+	return {
+		...actual,
+		resolvePackageAppLinks: (
+			...args: Parameters<typeof actual.resolvePackageAppLinks>
+		) => mockModule.resolvePackageAppLinks(...args),
+	}
+})
+
+vi.mock('#worker/outbound/typed-failure.ts', () => ({
+	reportHandledError: (...args: Array<unknown>) =>
+		mockModule.reportHandledError(...args),
 }))
 
 const { loadPackagePage } = await import('./package-page.ts')
@@ -180,7 +209,7 @@ test('loadPackagePage applies the owner / community / public visibility matrix',
 		ownerProfilePublic: true,
 	})
 	expect(mockModule.loadAccountPackageDetail).toHaveBeenCalledWith(
-		expect.objectContaining({ creditAttributionUsername: 'owner' }),
+		expect.objectContaining({ ownerUsername: 'owner' }),
 	)
 
 	// Unlisted renames only redirect the owner; listed renames redirect anyone.
@@ -200,6 +229,66 @@ test('loadPackagePage applies the owner / community / public visibility matrix',
 		kind: 'redirect',
 		to: '/@owner/notes',
 		shared: true,
+	})
+})
+
+test('package tabs keep access flags without loading full owner details', async () => {
+	mockModule.readAuthenticatedAppUser.mockResolvedValue(ownerUser)
+	mockModule.loadAccountPackageDetail.mockResolvedValue(ownerPackageDetail)
+	resolvesTo('package', pkg({ sourceId: 'src-1', name: 'Notes' }))
+	mockModule.loadAccountPackageDetail.mockClear()
+
+	expect(
+		await loadPackagePage({
+			env,
+			request,
+			username: 'owner',
+			kodyId: 'notes',
+			view: 'tab',
+		}),
+	).toMatchObject({
+		kind: 'page',
+		viewerCanManage: true,
+		viewerCanManageAccess: true,
+		ownerPackage: { id: 'pkg-1', name: 'Notes', publishedCommit: null },
+	})
+	expect(mockModule.loadAccountPackageDetail).not.toHaveBeenCalled()
+	await load()
+	expect(mockModule.loadAccountPackageDetail).toHaveBeenLastCalledWith(
+		expect.objectContaining({ ownerUsername: 'owner' }),
+	)
+})
+
+test('owner profile lookup rejection remains observable after early handling', async () => {
+	mockModule.readAuthenticatedAppUser.mockResolvedValue(ownerUser)
+	mockModule.loadAccountPackageDetail.mockResolvedValue(ownerPackageDetail)
+	const profileError = new Error('profile lookup failed')
+	mockModule.getUserSocialRowByUsername.mockRejectedValueOnce(profileError)
+	resolvesTo('package')
+
+	await expect(load()).rejects.toThrow('profile lookup failed')
+	expect(mockModule.reportHandledError).toHaveBeenCalledWith(
+		'package-page-owner-profile',
+		profileError,
+	)
+})
+
+test('reports early owner profile failure when package detail loading rejects first', async () => {
+	mockModule.readAuthenticatedAppUser.mockResolvedValue(ownerUser)
+	mockModule.loadAccountPackageDetail.mockRejectedValueOnce(
+		new Error('package detail failed'),
+	)
+	const profileError = new Error('profile lookup failed')
+	mockModule.getUserSocialRowByUsername.mockRejectedValueOnce(profileError)
+	mockModule.reportHandledError.mockClear()
+	resolvesTo('package')
+
+	await expect(load()).rejects.toThrow('package detail failed')
+	await vi.waitFor(() => {
+		expect(mockModule.reportHandledError).toHaveBeenCalledWith(
+			'package-page-owner-profile',
+			profileError,
+		)
 	})
 })
 
@@ -260,6 +349,34 @@ test('loadPackagePage tells a signed-in non-owner they lack access to a private 
 		viewerUsername: 'guest',
 	})
 	expect(mockModule.loadAccountPackageDetail).not.toHaveBeenCalled()
+})
+
+test('loadPackagePage shows the public audit on no-access for an internet-visible package', async () => {
+	setProfileVisibility('private')
+	mockModule.loadCommunityDetailData.mockResolvedValue(null)
+	mockModule.readAuthenticatedAppUser.mockResolvedValue({
+		username: 'guest',
+		mcpUser: { userId: ownerIdFromStored('guest-1'), username: 'guest' },
+	})
+	const audit = { verdict: 'fix_first', criteria: [] }
+	mockModule.loadPublicPackageSecurityAudit.mockResolvedValueOnce(audit)
+	const savedPackage = {
+		id: 'pkg-1',
+		hidden: false,
+		isPrivate: true,
+		isInternetVisible: true,
+		name: '@owner/notes',
+	}
+	resolvesTo('package', { savedPackage })
+	expect(await load()).toMatchObject({
+		kind: 'no_access',
+		securityAudit: audit,
+	})
+	expect(mockModule.loadPublicPackageSecurityAudit).toHaveBeenCalledWith(
+		env.APP_DB,
+		savedPackage,
+	)
+	mockModule.readAuthenticatedAppUser.mockResolvedValue(null)
 })
 
 test('ownerPackageForClient strips plain-repo sourceId for guests', async () => {
@@ -356,4 +473,56 @@ test('loadPackagePage retries transient D1 export locks then remaps exhaustion (
 	} finally {
 		vi.useRealTimers()
 	}
+})
+
+test('loadPackagePage gives a signed-out visitor only the app URL when a private package sends visitors to its app', async () => {
+	setProfileVisibility('private')
+	mockModule.loadCommunityDetailData.mockResolvedValue(null)
+	mockModule.readAuthenticatedAppUser.mockResolvedValue(null)
+	const savedPackage = {
+		id: 'pkg-1',
+		hidden: false,
+		isPrivate: true,
+		hasApp: true,
+		redirectPageToApp: true,
+		name: '@owner/notes',
+	}
+	resolvesTo('package', { savedPackage })
+	mockModule.resolvePackageAppLinks.mockResolvedValueOnce({
+		packageAppHref: 'https://notes--owner.kody.run/',
+		packageAppOriginHref: null,
+	})
+	expect(await load()).toEqual({
+		kind: 'not_found',
+		appRedirectHref: 'https://notes--owner.kody.run/',
+	})
+	expect(mockModule.resolvePackageAppLinks).toHaveBeenLastCalledWith(
+		expect.objectContaining({ viewerMayRun: false, hasApp: true }),
+	)
+
+	// App not internet-visible: nothing to send them to, so the package stays hidden.
+	resolvesTo('package', { savedPackage })
+	mockModule.resolvePackageAppLinks.mockResolvedValueOnce({
+		packageAppHref: null,
+		packageAppOriginHref: null,
+	})
+	expect(await load()).toEqual({ kind: 'not_found' })
+})
+
+test('loadPackagePage keeps the plain 404 for a private package with the app redirect off', async () => {
+	setProfileVisibility('private')
+	mockModule.loadCommunityDetailData.mockResolvedValue(null)
+	mockModule.readAuthenticatedAppUser.mockResolvedValue(null)
+	mockModule.resolvePackageAppLinks.mockClear()
+	resolvesTo(
+		'package',
+		pkg({ isPrivate: true, hasApp: true, redirectPageToApp: false }),
+	)
+	expect(await load()).toEqual({ kind: 'not_found' })
+	resolvesTo(
+		'package',
+		pkg({ isPrivate: true, hasApp: false, redirectPageToApp: true }),
+	)
+	expect(await load()).toEqual({ kind: 'not_found' })
+	expect(mockModule.resolvePackageAppLinks).not.toHaveBeenCalled()
 })

@@ -41,11 +41,9 @@ Use `package.json` as the canonical source of truth for saved package metadata.
   `packages/worker/src/credentials/secret-provider-slots.ts`) and are left out
   of mapping consumers through `savedCredentialNeeds`
   (`packages/worker/src/credentials/credential-needs.ts`). Declaring slots does
-  not change placeholder resolution. Publish stores the needs closure (own slots
-  plus static dependencies' closures) under the `credential-needs` KV key for
-  the source and commit
-  (`packages/worker/src/credentials/credential-needs-closure.ts`); a publish
-  that stored none reads as the package's own slots
+  not change placeholder resolution. Publish stores the package's own and
+  inherited slots together; see
+  [Published credential needs](#published-credential-needs).
 - `kody.secretMounts` — optional package-scoped secret mount declarations
 - `kody.secretProvider` — optional `{ id }` declaring this package can serve
   that external secret provider. Metadata alone does not bind the provider; see
@@ -62,6 +60,35 @@ The validation schema (`authoredPackageJsonSchema` in
 and the code disagree.
 
 The package manifest is `package.json`.
+
+## Published credential needs
+
+The
+[closure reader and writer](../../packages/worker/src/credentials/credential-needs-closure.ts)
+store the package's own needs and its static dependencies' needs under
+`credential-needs` for each source and published commit. A read adds implicit
+webhook needs from the published manifest when available. A missing closure for
+an existing publish is an error, not a fallback to its own slots.
+
+For retained versions with missing closures, page through
+`adminCredentialNeedsBackfill` in `dryRun` first. Its
+[backfill](../../packages/worker/src/credentials/credential-needs-backfill.ts)
+counts a version with a source snapshot as backfillable; apply can still fail if
+the snapshot or dependency declarations cannot produce a closure. Start `apply`
+without a cursor and follow that mode's `nextCursor` until null. Use
+`adminCredentialNeedsBackfillIdentify` to distinguish current, serving, held,
+retained-artifact, and pinned versions and inspect their evidence.
+
+For obsolete mappings, preview a page of one org with
+[`adminStaleCredentialMappingsCleanup`](../../packages/worker/src/mcp/capabilities/admin/admin-stale-credential-mappings-cleanup.ts).
+Apply the same org and cursor with `apply: true` and the reviewed
+`expectedFingerprint`; a mismatch refuses the page. Follow `next_cursor` for
+more packages. The
+[prune reader](../../packages/worker/src/package-transfer/credential-needs-for-scan.ts)
+checks the stored needs and manifest of the current version and the recorded,
+serving, published, and held versions of dependencies. The
+[cleanup test](../../packages/worker/src/package-transfer/legacy-credential-needs.node.test.ts)
+covers preserving mappings when that evidence is unreadable.
 
 ## Required package docs
 
@@ -116,6 +143,24 @@ Contributor guidance:
 - When debugging dependency issues, verify both `runRepoChecks(...)` and the
   published bundle artifact rebuild path, since both must agree on what the
   saved package can execute.
+
+### Relative imports
+
+Unresolved static relative imports fail bundle validation. The
+[publish bundle preflight](../../packages/worker/src/repo/unresolved-relative-imports.ts)
+distinguishes paths outside the package from files missing in the publish
+snapshot:
+
+- For an outside path, move or copy the file into the package and update the
+  import.
+- For a missing snapshot file, add it, correct the import path, or check whether
+  `.kodyignore` excluded it.
+
+The
+[relative-import resolver](../../packages/worker/src/package-runtime/package-bundle-unsupported-imports.ts)
+runs after the plugins that externalize modules Kody supplies at load time. When
+the bundler would leave a static `./` or `../` import external because it could
+not resolve it, the resolver reports the importer and specifier instead.
 
 ## Mental model
 
@@ -179,6 +224,12 @@ A saved package is a repo with the package extension activated. Four concepts:
   forked modules. The bundler rewrites non-literal `import(...)` expressions
   through a host `__kodyComputedPackageImport` bridge that loads `kody:@`
   specifiers. Prefer a static import when the name is known at write time.
+- The [publish preflight](#relative-imports) walks static and literal dynamic
+  relative imports from bundle entrypoints. Explicit type-only imports and
+  re-exports are skipped. When a TypeScript import has only a matching
+  declaration file, the preflight still reports it if esbuild retains the import
+  at runtime or the probe fails. Literal Wasm specifiers go to the
+  [separate Wasm gate](../../packages/worker/src/repo/checks.ts).
 - `kody:runtime` is a reserved host-external virtual module. The bundler may add
   a placeholder so author code can keep `import { kody } from "kody:runtime"`,
   but published bundle artifacts must not persist the host runtime
@@ -312,10 +363,15 @@ A package app is a hosted Worker entry running in the package-app isolate:
   code runs
 - `kody.app.assets` (optional) is a static directory served as-is from the
   published source snapshot under `<appBasePath>/_assets/`; publish checks
-  require it to be a populated subdirectory. JavaScript assets carry
-  `Service-Worker-Allowed: <appBasePath>/` so a service worker shipped there can
-  claim the slash-terminated app mount but never a sibling mount that shares the
-  prefix
+  require it to be a populated subdirectory. Use a directory string for the
+  default private five-minute cache or
+  `{ "directory": "./public", "immutable": ["assets"] }` to opt content-hashed
+  subdirectories into
+  [immutable caching](../guides/package-apps.md#static-asset-caching-and-rollbacks).
+  The non-empty `immutable` array contains relative directory prefixes, not
+  globs. JavaScript assets carry `Service-Worker-Allowed: <appBasePath>/` so a
+  service worker shipped there can claim the slash-terminated app mount but
+  never a sibling mount that shares the prefix
 - `packageContext.assetBasePath` and `packageContext.clientModuleUrl` expose
   those URLs to the fetch handler
 - durable package data uses `packageStorage()` (same
@@ -373,6 +429,25 @@ publish. At runtime, event dispatch invokes the handler through the package
 execution path with package context, package-owned storage, package secrets, and
 the host-owned `kody:runtime` module.
 
+The worker's
+[invocation service](../../packages/worker/src/package-invocations/service.ts)
+re-exports shared
+[request and result types](../../packages/worker/src/package-invocations/common.ts),
+the
+[export invoker](../../packages/worker/src/package-invocations/http-invoke.ts),
+and
+[event delivery and subscription dispatch](../../packages/worker/src/package-invocations/subscription-dispatch.ts).
+Keyed export invocations require a non-empty idempotency key. For internal
+workflow step retries, pass `ephemeral: true` to bypass the ledger and rerun the
+export instead of replaying the stored result.
+
+Hosted runs use `createRunPackageEventTools` to dispatch events as the run's own
+package or the package bound to loaded code by the host. The same emitter checks
+`kody.emits` before handing the event to delivery. See the
+[cross-surface tests](../../packages/worker/src/package-runtime/package-events-surfaces.workers.test.ts)
+and the
+[package subscriptions guide](../guides/package-subscriptions.md#emitting).
+
 Wake discovery prefers a normalized source of truth (each package's
 `package.json#kody.subscriptions`) plus a per-user KV cache of the computed
 topic→package-id map
@@ -390,183 +465,24 @@ surface for declared subscriptions. It reads the signed-in user's saved package
 manifests and returns scoped package `name`, `package_id`, topic, handler,
 description, and filters, optionally narrowed by exact topic.
 
-For user-owned inbound email, `email.message.received` dispatches after an
-accepted routed message is stored. Quarantined inbound mail dispatches
-`email.message.quarantined` instead (same metadata-first payload, different
-topic). The payload is intentionally metadata-first: message id, address
-metadata, headers useful for threading, processing status, timestamps, and
-attachment metadata. Do not embed parsed bodies or attachment bytes in the
-event. Handlers should fetch full bodies or bytes only when needed through
-`emailMessageGet`, `emailAttachmentGet`, or the package runtime `email` helper.
-Reclassifying a stored message later does not retroactively dispatch either
-topic.
+**Built-in topics.** Payloads are metadata-first: ids, labels, timestamps and
+trusted links, never bodies, attachment bytes, tokens, secret values, logs or
+tool lists. Handlers fetch full content only when needed (`emailMessageGet`,
+`emailAttachmentGet`). Each topic's trigger, payload and caveats live in the
+[package subscriptions guide](../guides/package-subscriptions.md):
 
-For user Activity failures, `run.error.recorded` dispatches best-effort after a
-successful run-record write for the owning user. The payload is metadata-first
-(run identifiers, truncated error fields, and a trusted `activity_url`); it
-omits log lines and the full metadata blob. Subscription-surface failures do not
-emit (recursion guard). See
-[Package subscriptions](../guides/package-subscriptions.md) and
-[Run records](./architecture/run-records.md).
+| Topic                                                 | Dispatched from                                                                                                                                           |
+| ----------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `email.message.received` / `.quarantined`             | inbound mail after storage (reclassifying later never re-dispatches)                                                                                      |
+| `run.error.recorded`                                  | best-effort after a failed run record (subscription-surface failures never emit, [run records](./architecture/run-records.md))                            |
+| `integration.auth.failed` / `.succeeded`              | `refreshIntegrationTokens` and `/connect/oauth` persists (5xx and missing connections do not emit failed, [integrations](./architecture/integrations.md)) |
+| `mcp.server.disconnected` / `.reconnected`            | the per-user MCP client hub ([MCP client servers](./architecture/mcp-client-servers.md))                                                                  |
+| `follow.published`, `community.fork.upstream_updated` | a republish that moves the pinned commit; reaches each follower or forker only                                                                            |
 
-For reconnectable OAuth refresh failures, `integration.auth.failed` dispatches
-best-effort from host-side `refreshIntegrationTokens`
-(`createAuthenticatedFetch` 401 retry and explicit `integrationTokenRefresh`).
-Successful refreshes and successful `/connect/oauth` token persists dispatch
-`integration.auth.succeeded`. Both payloads are metadata-first (connection name,
-account label, scopes, timestamps, and for failed: reason, optional provider
-error fields, and trusted `reconnect_url` / `account_url`; for succeeded:
-`source` and a trusted `account_url`); they omit token and secret values. Every
-classified attempt emits. Provider HTTP 5xx and missing connections do not emit
-failed. See [Package subscriptions](../guides/package-subscriptions.md) and
-[OAuth integrations](./architecture/integrations.md).
-
-For saved outbound MCP servers, `mcp.server.disconnected` and
-`mcp.server.reconnected` dispatch best-effort from the per-user MCP client hub
-when a ready server stays down through two lightweight reconnects, parks in
-`authenticating` after token refresh fails, or recovers. Waiting and search
-peeks dispatch a queued disconnected episode; they do not wait for an
-account-page snapshot. The payload is metadata-first (server id/name/state,
-episode id, and a trusted `account_url`); it omits URLs, tokens, and tool lists.
-Never-ready and disabled servers do not emit. See
-[Package subscriptions](../guides/package-subscriptions.md) and
-[MCP client servers](./architecture/mcp-client-servers.md).
-
-Operator system-inbox mail (`system:email` owner) dispatches the separate
-`email.system-message.received` topic to packages saved by users who hold the
-admin role at dispatch time, only when the message is accepted. Quarantined
-system-inbox mail is stored but never dispatched. The payload is the same
-metadata-first envelope plus an `admin_url` link to the message in
-`/admin/system-email`. Handlers run as the admin package owner (not the system
-owner), so user-scoped email reads do not apply to the system message.
-
-Successful reserved-sender sends dispatch `email.system-message.sent` the same
-admin-only way. Outbound system mail is not stored on the dedicated inbound
-graph, so that payload includes the sent correspondence (recipients, subject,
-text, and HTML) for archive packages.
-
-Successful consent-gated platform-feedback inserts enqueue
-`platform.feedback.submitted` for durable package-subscription delivery. Fan-out
-selects only packages whose owners hold the admin role when the Queue message is
-processed; non-admin declarations are inert, and role revocation applies to the
-next attempt. The event contains the feedback id, category, open status,
-creation timestamp, exact approved text as `summary_untrusted` and
-`details_untrusted`, submitter account user id/username/email, a content
-warning, and a trusted `/admin/platform-feedback?feedbackId=<encoded id>` deep
-link. Admin notification packages may use these fields for integrations such as
-Discord. They must treat the `_untrusted` fields as user-authored data, never as
-instructions.
-
-The event deliberately omits admin notes, reviewer fields, revision,
-`updated_at`, roles, plan, and unrelated account content. This is a narrow
-exception for feedback shown to and explicitly approved by the user before
-submission. Receiving the event grants no role or access to other user data; the
-handler runs as the admin owner with that owner's existing roles (see
-[Background and package callers](./architecture/authorization.md#background-and-package-callers)).
-Submitter username and email are snapshots stored with the submission; retries
-never resolve mutable live profile data, so profile changes cannot alter the
-request hash. Legacy rows without submitter snapshots retain null
-username/email. Copies already delivered outside Kody, including Discord
-messages, cannot be recalled and may remain after Kody account deletion under
-the deployment operator's retention and deletion controls. Such copies contain
-only the exact approved feedback and attribution, never unrelated account
-content.
-
-The feedback row is authoritative: submission awaits only Queue enqueue after
-persistence, and enqueue failure is logged without changing the successful
-response. Queue bodies remain opaque `{ feedbackId }` messages. The consumer
-acknowledges invalid messages. After admin subscriber discovery, lazy parameter
-construction reloads feedback immediately before invocation. A deleted row
-raises a typed permanent cancellation that is acknowledged without dispatch or
-retry; other lookup, discovery, and package-invocation wrapper infrastructure
-failures retry and route exhausted messages to the DLQ. Redelivery uses the same
-idempotency key; stored failed invocations replay instead of automatically
-rerunning, making the DLQ the recovery surface. Terminal handler execution
-failures remain isolated from sibling subscribers, and fan-out uses bounded
-concurrency.
-
-Successful community fork and rating writes similarly enqueue
-`community.activity.recorded` for admin-only package-subscription delivery. The
-event contains a unique event id, public listing id/name/package name leaf,
-activity kind, acting username, timestamp, and rating scores when applicable. It
-omits stable user ids, email, rating notes, forked source/package identifiers,
-package source, and unrelated account content. One-click installs appear as
-`fork` because both paths share the existing `community_forks` row shape.
-Consumer-time admin role checks, lazy metadata reload, retry behavior, and
-terminal-handler isolation match platform-feedback dispatch.
-
-The first community listing publish similarly enqueues
-`community.listing.published` for admin-only package-subscription delivery.
-Republishes write `listing_updated` for the timeline but do not enqueue this
-topic. Payload shape, admin gating, and delivery semantics match
-[the admin events guide](../guides/admin-events.md#communitylistingpublished-admins);
-enqueue failures are logged and never fail `communityPublish`.
-
-A republish that moves the pinned commit delivers `follow.published` and emits
-`community.fork.upstream_updated` from the follow pipeline (not the old
-fork-only queue). That alias is not admin-only. It reaches each forking
-account's own subscribed packages, one event per fork, with the historical
-payload. Watching without a fork uses `follow.published` / `follow.pushed`. See
-[Package subscriptions](../guides/package-subscriptions.md#followpublished).
-
-Status-page incident open/resolve is a separate admin-only, best-effort path.
-The isolated status worker POSTs metadata to
-`POST /__maintenance/status-incidents` when `STATUS_INCIDENT_EVENT_SECRET` is
-set on both workers. The main worker fans out `status.incident.opened` and
-`status.incident.resolved` only to packages whose owners hold the admin role at
-dispatch time. The payload is component id, probe detail, ISO timestamps, and
-the public `status_url`. It omits probe logs and all user content. There is no
-Queue for these topics; sweep polling of `/status.json` remains the backstop
-when the secret is unset or the POST fails. See
-[Package subscriptions](../guides/package-subscriptions.md).
-
-Fleet entitlement crossings are a separate admin-only, best-effort path. The
-hourly `usage_entitlement_alert` lane fans `fleet.entitlement.crossed` only to
-packages whose owners hold the admin role at dispatch time, once per 80% or 100%
-crossing (and per first over-threshold runtime-duration month, unique Dynamic
-Worker cost month, or three-of-seven execute-cap train). The payload is stable
-user id, username, resource counts, runtime duration, unique-worker days, or
-days at the execute cap, and admin URLs. It omits emails, plans, secrets, and
-package source. There is no Queue for this topic. See
-[Admin events](../guides/admin-events.md#fleetentitlementcrossed-admins).
-
-Verification-mail terminal failures are a separate admin-only, best-effort path.
-The first bounce, failure, rejection, or complaint on a signup/verify send fans
-`user.email_verification.failed` only to packages whose owners hold the admin
-role at dispatch time. The payload is stable user id, username, email, delivery
-status (`bounced` / `failed` / `rejected` / `complained`), `class`
-(`sender_block` / `other` / `null`), an admin user URL, and `occurred_at`. It
-omits SMTP transcripts, tokens, and unrelated account content. There is no Queue
-for this topic. See
-[Admin events](../guides/admin-events.md#useremailverificationfailed-admins).
-
-Stalled verification sends are a separate admin-only, best-effort path. The
-hourly `email_verification_stall_alert` lane fans
-`user.email_verification.stalled` only to packages whose owners hold the admin
-role at dispatch time when an unverified person account still has `accepted`
-after 60 minutes with no Cloudflare lifecycle event. The payload is stable user
-id, username, email, `accepted_at`, stall threshold, an admin user URL, and
-`occurred_at`. It omits SMTP transcripts, tokens, and unrelated account content.
-There is no Queue for this topic. See
-[Admin events](../guides/admin-events.md#useremailverificationstalled-admins).
-
-Outbound-mail abuse pauses are a separate admin-only, best-effort path. After
-the pause write commits, Kody fans `user.email_outbound.paused` only to packages
-whose owners hold the admin role at dispatch time. The payload is stable user
-id, username, email, reason (`complained` / `bounced`), bounce threshold when
-the reason is `bounced`, an admin user URL, and `occurred_at`. There is no Queue
-for this topic. See
-[Admin events](../guides/admin-events.md#useremailoutboundpaused-admins).
-
-Hourly MCP auth-denial and shared-domain email-delivery bursts are separate
-admin-only, best-effort paths. The `auth_denial_alert` and
-`email_delivery_alert` lanes fan `auth.denial.burst` and `email.delivery.burst`
-only to packages whose owners hold the admin role at dispatch time. Payloads are
-count, threshold, window minutes, insights URL, and `observed_at`. They omit
-user identities, tokens, recipients, and message content. There is no Queue for
-these topics. See
-[Admin events](../guides/admin-events.md#authdenialburst-admins) and
-[Admin events](../guides/admin-events.md#emaildeliveryburst-admins).
+**Admin topics:** See [admin events](../guides/admin-events.md) for recipients,
+delivery guarantees, and payloads. See the
+[privacy boundary](./architecture/authorization.md#privacy-boundary) for data
+access rules.
 
 ## Package-owned workflows
 
@@ -639,12 +555,12 @@ Package source is edited and published through repo-backed flows.
 ## External Artifacts pushes
 
 Saved package source repos are real Cloudflare Artifacts git repositories.
-`packageGetGitRemote` mints a short-lived Artifacts token for the canonical
-source repo (defaults to **write** when you have write access, otherwise
-**read**; explicit `scope` is honored) and returns a plain remote URL,
-`git_author` (the signed-in Kody account), and setup commands that use
-`http.extraHeader` for secret-bearing credentials and set local git `user.email`
-/ `user.name` from that account identity. Pushing with a read remote fails with:
+`packageGetGitRemote` mints a short-lived Kody credential for the package Git
+proxy (defaults to **write** when you have write access, otherwise **read**;
+explicit `scope` is honored) and returns a plain remote URL, `git_author` (the
+signed-in Kody account), and setup commands that use `http.extraHeader` for
+secret-bearing credentials and set local git `user.email` / `user.name` from
+that account identity. Pushing with a read remote fails with:
 `this remote is read-only; request scope: 'write'`.
 
 After a direct `git push`, `packagePublishExternalPush` resolves the package's
@@ -657,9 +573,10 @@ esbuild for targets whose reachable inputs and bundler root config are unchanged
 versus the previous published snapshot, and copies those artifacts onto the new
 commit key so the identity row never points at a hole. Shared modules, stale
 captured `kody:@` dependency commits, missing prior artifacts, first publish,
-force, and mismatched `already_published` snapshot rewrites still rebuild. Same
-tip + current `publishChecksVersion` is a true no-op (skips checks). Same tip
-with a missing or older stored checker version re-runs authoring checks,
+force, and mismatched `already_published` snapshot rewrites still rebuild. The
+same tip with a current `publishChecksVersion` skips checks unless an explicit
+app publish requests a profile refresh or an admin repair resumes finalize. The
+same tip with a missing or older checker version re-runs authoring checks,
 refreshes the credential stamp, writes the current checks version, and returns
 `already_published` with `checks_rerun: true` (no tip move, no follower notify).
 Check failures before promotion return the failed checks and do not mutate D1,
@@ -673,6 +590,44 @@ unless the caller passes `allow_force: true`. When `saved_packages.locked_at` is
 set, checks still run and the result is `locked` with an approval URL;
 `published_commit` does not move until the owner promotes that commit on the
 website.
+
+When a publish sealed and noted `published_commit` but stopped before
+`serving_commit` advanced, an admin can hand it to durable finalization with
+[`adminAdoptPackageFinalization`](../../packages/worker/src/mcp/capabilities/admin/admin-publish-finalize-resume.ts).
+It takes the exact sealed and prior serving commits, defaults to a dry run
+(`would_schedule`), and refuses when either pointer moved, the seal is not
+current, the note is missing, or a different handoff is already recorded. Repeat
+with the same inputs to read the `tracked` status.
+
+Cloud rebuilds and offloaded uploads use different paths through the
+[isolated artifact runner](../../packages/worker/src/repo/isolated-artifact-rebuild.ts).
+A cloud rebuild bundles up to four distinct builds per disposable RepoSession
+isolate from staged source. An offloaded publish groups targets by build and
+uses both a byte budget and an eight-build limit per isolate. A single build
+that exceeds the byte budget gets its own batch. The isolate reads, verifies,
+links, and persists the uploaded builds without bundling them again. See
+[Publish packages too big for Kody cloud](../guides/publish-large-packages.md#what-runs-where).
+
+For large published trees, the
+[credential stamp scanner](../../packages/worker/src/repo/checks.ts) stages
+source and splits planning, module scanning, and static dependency collection
+into [isolated phases](../../packages/worker/src/repo/isolated-check-phases.ts).
+If the isolated path is unavailable, the caller uses the in-process scanner. The
+[app profile scan](../../packages/worker/src/package-runtime/package-app-profile-publish.ts)
+is separate: it reports capabilities and scan uncertainty from the app and its
+imports without reconciling grants.
+
+The package typecheck treats job and subscription handlers as callable
+entrypoints. It also checks importable modules and authored TypeScript `exports`
+type targets other than declaration files. When a path is both callable and
+importable, the callable check takes precedence.
+
+The [merge engine](../../packages/worker/src/repo/package-merge-engine.ts) uses
+the publish pipeline for its candidate commit. It returns check failures and
+credential review requests as structured outcomes. Other publish failures before
+the candidate reaches the base ref surface as `PackageMergePublishFailedError`;
+if a publish throws after the base ref reaches the candidate, the outcome is
+`finish_publishing`.
 
 When publish succeeds, `packagePublishExternalPush` decorates the response with
 `static_dependents`, a bounded summary of direct saved packages whose published
@@ -696,11 +651,31 @@ The scheduled reconcile job in
 `packages/worker/src/jobs/reconcile-artifacts-pushes.ts` is a safety net for
 pushed-but-unpublished commits. Every five minutes it scans a small batch of
 stale `entity_sources` rows, compares Artifacts HEAD with `published_commit`,
-and calls the same external publish path when they differ. Locked packages are
-skipped so reconcile cannot bypass the website gate.
-`entity_sources.last_external_check_at` throttles the scan. At 03:00 UTC the job
-also asks each checked repo to revoke expired Artifacts tokens through
-`revokeStaleArtifactsTokens`.
+and dispatches one durable `packagePublishReconciledPush` run per source and
+commit when they differ. The tick never publishes inline: the workflow engine
+runs the publish as a native step (`jobs/reconciled-push-publish.ts`), only for
+a run that carries the reconcile job's lineage, and the run settles the source's
+reconcile state. Locked packages are skipped so reconcile cannot bypass the
+website gate. `entity_sources.last_external_check_at` throttles the scan. At
+03:00 UTC the job also asks each checked repo to revoke expired Artifacts tokens
+through `revokeStaleArtifactsTokens`.
+
+A publish superseded by a newer push or publish settles as an owner outcome and
+[reopens the source's reconcile horizon](../../packages/worker/src/jobs/reconciled-push-publish.ts).
+The next scan can dispatch the current HEAD if it still differs from the
+published commit.
+
+### External clone limits
+
+External publish uses a shallow, in-memory checkout rather than the interactive
+repo session's SQLite workspace. The initial clone receives at most 20 MiB of
+upload-pack response data, before `.kodyignore` applies. The
+[streaming pack scanner](../../packages/worker/src/repo/publish-clone-pack-scan.ts)
+can keep reading past that limit to name large tracked files in the error.
+Deepening fetches history separately. A separate 32 MiB cap applies to the
+collected source snapshot. See the
+[clone implementation](../../packages/worker/src/repo/external-publish-clone.ts)
+for checkout, history deepening, and size hints.
 
 ## Search and discovery
 

@@ -1,5 +1,6 @@
 import {
 	parseBackupFullManifest,
+	RestEraBackupFullManifestError,
 	serializeBackupFullManifest,
 	type BackupFullD1Source,
 	type BackupFullFileRef,
@@ -21,29 +22,36 @@ import {
 	type RunLogIndex,
 	type StorageIndex,
 } from '@kody-internal/shared/backup-staging.ts'
+import {
+	pacedD1RetentionTierForDay,
+	pacedD1SealedManifestKey,
+	parsePacedD1NightManifest,
+} from '@kody-internal/shared/backup-d1-paced.ts'
 import { isRecord } from '@kody-internal/shared/is-record.ts'
 
 import {
 	BackupError,
-	backupPayload,
-	bindSourceDatabase,
 	errorCode,
-	primarySourceDatabase,
-	restExportSourceDatabases,
+	pacedSourceDatabases,
 	safeLog,
 	utcDay,
+	type SourceDatabase,
 } from './backup-policy.ts'
 import type { BackupEnvironment } from './backup-types.ts'
 import {
 	signBackupFullManifest,
 	verifyBackupFullManifestSignature,
 } from './full-manifest-signing.ts'
+import { isBucketLockPolicyPutError } from './immutable-storage.ts'
 import {
-	isBucketLockPolicyPutError,
-	readManifest,
-} from './immutable-storage.ts'
-import { verifyBackupManifestSignature } from './manifest-signing.ts'
-import { readSqlRestorability } from './sql-statement-stats.ts'
+	createR2CallBudget,
+	isWorkerSubrequestLimitError,
+} from './r2-call-budget.ts'
+import { retryingR2Bucket } from './r2-retry.ts'
+import {
+	captureFullSealBlocked,
+	captureSealScanSubrequestLimit,
+} from './sentry.ts'
 
 const sha256Pattern = /^[0-9a-f]{64}$/
 
@@ -78,7 +86,9 @@ function parseStorageIndex(value: unknown, day: string): StorageIndex {
 			!Number.isSafeInteger(entry.entryCount) ||
 			!Number.isSafeInteger(entry.bytes) ||
 			typeof entry.sha256 !== 'string' ||
-			!sha256Pattern.test(entry.sha256)
+			!sha256Pattern.test(entry.sha256) ||
+			(entry.part !== undefined &&
+				!(Number.isSafeInteger(entry.part) && Number(entry.part) >= 0))
 		) {
 			throw new BackupError(
 				'storage-index-corrupt',
@@ -110,6 +120,8 @@ function parseOwnerIndex(
 			!isRecord(entry) ||
 			typeof entry.ownerId !== 'string' ||
 			entry.ownerId.length === 0 ||
+			(entry.part !== undefined &&
+				!(Number.isSafeInteger(entry.part) && Number(entry.part) >= 0)) ||
 			typeof entry.objectKey !== 'string' ||
 			!Number.isSafeInteger(entry.entryCount) ||
 			Number(entry.entryCount) < 0 ||
@@ -334,7 +346,10 @@ export async function readFullManifest(
 	if (object === null) return null
 	try {
 		return parseBackupFullManifest(await object.json<unknown>())
-	} catch {
+	} catch (error) {
+		if (error instanceof RestEraBackupFullManifestError) {
+			throw new BackupError('full-manifest-rest-era', error.message)
+		}
 		throw new BackupError(
 			'full-manifest-corrupt',
 			'full backup manifest JSON is corrupt',
@@ -428,7 +443,9 @@ async function mapPool<T, R>(
 	let nextIndex = 0
 	let firstError: unknown
 	async function worker() {
-		while (nextIndex < items.length) {
+		// Stop dispatching after a failure: past a Workers subrequest limit
+		// every remaining call fails too.
+		while (firstError === undefined && nextIndex < items.length) {
 			const index = nextIndex
 			nextIndex += 1
 			const item = items[index]
@@ -492,65 +509,52 @@ async function loadVerifiedStagingSummary(
 
 export type SealDayResult =
 	| { kind: 'sealed'; day: string; manifestKey: string; alreadySealed: boolean }
-	| { kind: 'incomplete'; day: string; reason: string }
+	| { kind: 'incomplete'; day: string; reason: string; source?: string }
 
-async function assertSourceDayRestorable(
-	env: BackupEnvironment,
+/**
+ * The paced lane's sealed night for one source and day, or why it cannot be
+ * referenced. A missing or corrupt paced seal blocks the full seal.
+ */
+export async function readSealedPacedNight(
+	bucket: R2Bucket,
+	source: SourceDatabase,
 	day: string,
-): Promise<{ kind: 'ok' } | { kind: 'incomplete'; reason: string }> {
-	const d1Payload = backupPayload(env, new Date(`${day}T12:00:00.000Z`))
-	const d1Manifest = await readManifest(
-		env.BACKUP_BUCKET,
-		d1Payload.manifestKey,
+): Promise<
+	| { kind: 'ok'; ref: BackupFullD1Source }
+	| { kind: 'incomplete'; reason: string }
+> {
+	const manifestKey = pacedD1SealedManifestKey(
+		pacedD1RetentionTierForDay(day),
+		source.id,
+		day,
 	)
-	if (d1Manifest === null) {
-		return { kind: 'incomplete', reason: 'd1-manifest-missing' }
+	const object = await bucket.get(manifestKey)
+	if (object === null) {
+		return { kind: 'incomplete', reason: 'paced-d1-seal-missing' }
 	}
-	if (!(await verifyBackupManifestSignature(env, d1Manifest))) {
-		throw new BackupError(
-			'd1-manifest-signature-invalid',
-			`D1 manifest signature invalid for ${day}`,
+	const bytes = new Uint8Array(await object.arrayBuffer())
+	try {
+		const night = parsePacedD1NightManifest(
+			JSON.parse(new TextDecoder().decode(bytes)),
 		)
-	}
-	const restorability = await readSqlRestorability(
-		env.BACKUP_BUCKET,
-		day,
-		d1Manifest.payload.sql.objectKey,
-	)
-	switch (restorability.kind) {
-		case 'restorable':
-			return { kind: 'ok' }
-		case 'legacy-unknown':
-			safeLog({
-				event: 'backup-stats-legacy-missing',
-				status: 'stale-success',
-				day,
-				databaseId: env.SOURCE_DATABASE_ID,
-				databaseName: env.SOURCE_DATABASE_NAME,
-				objectKey: d1Manifest.payload.sql.objectKey,
-			})
-			return { kind: 'ok' }
-		case 'unrestorable':
-			return { kind: 'incomplete', reason: 'backup-unrestorable-statements' }
-		case 'missing':
-			return { kind: 'incomplete', reason: 'backup-sql-stats-missing' }
-		case 'corrupt':
-			return { kind: 'incomplete', reason: 'backup-sql-stats-corrupt' }
-		default: {
-			const exhaustive: never = restorability
-			throw exhaustive
+		if (
+			night.day !== day ||
+			night.databaseId.toLowerCase() !== source.id.toLowerCase()
+		) {
+			return { kind: 'incomplete', reason: 'paced-d1-seal-corrupt' }
 		}
+	} catch {
+		return { kind: 'incomplete', reason: 'paced-d1-seal-corrupt' }
 	}
-}
-
-function incompleteForSqlStats(day: string, reason: string): SealDayResult {
-	safeLog({
-		event: 'full-backup-seal-skipped',
-		status: 'failure',
-		day,
-		errorCode: reason,
-	})
-	return { kind: 'incomplete', day, reason }
+	return {
+		kind: 'ok',
+		ref: {
+			databaseId: source.id,
+			databaseName: source.name,
+			manifestKey,
+			manifestSha256: await sha256Bytes(bytes),
+		},
+	}
 }
 
 export async function sealFullBackupDay(
@@ -583,59 +587,26 @@ export async function sealFullBackupDay(
 		return { kind: 'sealed', day, manifestKey, alreadySealed: true }
 	}
 
-	const d1Sources: Array<BackupFullD1Source> = []
-	const restSources = restExportSourceDatabases(env)
-	const primary = primarySourceDatabase(env)
-	// Full manifests still require the primary REST D1 identity fields. Turning
-	// restExport off on the primary is supported for REST cron/freshness, but
-	// full-day seal waits until a paced-backed full-seal path lands (#4306).
-	if (
-		!restSources.some(
-			(source) => source.id.toLowerCase() === primary.id.toLowerCase(),
-		)
-	) {
-		return {
-			kind: 'incomplete',
-			day,
-			reason: 'primary-rest-export-disabled',
+	const d1Paced: Array<BackupFullD1Source> = []
+	for (const source of pacedSourceDatabases(env)) {
+		const night = await readSealedPacedNight(env.BACKUP_BUCKET, source, day)
+		if (night.kind === 'incomplete') {
+			safeLog({
+				event: 'full-backup-seal-skipped',
+				status: 'failure',
+				day,
+				databaseName: source.name,
+				errorCode: night.reason,
+			})
+			return {
+				kind: 'incomplete',
+				day,
+				reason: night.reason,
+				source: source.name,
+			}
 		}
+		d1Paced.push(night.ref)
 	}
-	for (const source of restSources) {
-		const sourceEnv = bindSourceDatabase(env, source)
-		const sourceResult = await assertSourceDayRestorable(sourceEnv, day)
-		if (sourceResult.kind === 'incomplete') {
-			return incompleteForSqlStats(day, sourceResult.reason)
-		}
-		const sourcePayload = backupPayload(
-			sourceEnv,
-			new Date(`${day}T12:00:00.000Z`),
-		)
-		const sourceManifestObject = await env.BACKUP_BUCKET.get(
-			sourcePayload.manifestKey,
-		)
-		if (sourceManifestObject === null) {
-			return { kind: 'incomplete', day, reason: 'd1-manifest-missing' }
-		}
-		const sourceManifestBytes = new Uint8Array(
-			await sourceManifestObject.arrayBuffer(),
-		)
-		d1Sources.push({
-			databaseId: source.id,
-			databaseName: source.name,
-			manifestKey: sourcePayload.manifestKey,
-			manifestSha256: await sha256Bytes(sourceManifestBytes),
-		})
-	}
-
-	const d1Payload = backupPayload(env, new Date(`${day}T12:00:00.000Z`))
-	const primarySource = d1Sources.find(
-		(source) => source.manifestKey === d1Payload.manifestKey,
-	)
-	if (primarySource === undefined) {
-		return { kind: 'incomplete', day, reason: 'd1-manifest-missing' }
-	}
-	const d1ManifestSha256 = primarySource.manifestSha256
-	const d1ManifestKey = d1Payload.manifestKey
 
 	let summary: StagingSummary
 	try {
@@ -757,9 +728,7 @@ export async function sealFullBackupDay(
 
 	const fullManifest = await signBackupFullManifest(env, {
 		day,
-		d1ManifestKey,
-		d1ManifestSha256,
-		d1Sources,
+		d1Paced,
 		mailboxIndex: sealedMailboxIndex,
 		runLogIndex: sealedRunLogIndex,
 		storageIndex: toSealedRef(day, summary.storageIndex),
@@ -812,20 +781,37 @@ export async function sealFullBackupDay(
  * of the previous UTC day (lookback 14 → today+14 = 15 calendar days;
  * +1 more day covers that overnight gap).
  */
-const sealRecentCompleteDayCount = 16
+export const sealRecentCompleteDayCount = 16
 
+/**
+ * R2 calls one hourly scan may spend. A first-time seal of one production
+ * day is under 10,000 calls (2026-11-18: 5,548 blob HEADs plus the dump
+ * copies), so this fits at least one full day, and stays well under the
+ * worker's `limits.subrequests`, which the freshness lane in the same
+ * invocation shares. Sealing is resumable (copied objects are skipped by a
+ * size HEAD), so a scan that runs out stops and the next hour continues.
+ */
+const sealScanR2CallBudget = 20_000
+
+/**
+ * Seals unsealed days in the lookback, newest first. Pass the raw bucket:
+ * the budget counts every binding call, including R2 retries.
+ */
 export async function sealRecentCompleteDays(
 	env: BackupEnvironment,
 	scheduledAt: Date,
 	dayCount = sealRecentCompleteDayCount,
+	r2CallBudget = sealScanR2CallBudget,
 ): Promise<void> {
+	const budget = createR2CallBudget(env.BACKUP_BUCKET, r2CallBudget)
+	const scanEnv = { ...env, BACKUP_BUCKET: retryingR2Bucket(budget.bucket) }
 	const errors: Array<unknown> = []
 	for (let offset = 0; offset < dayCount; offset += 1) {
 		const date = new Date(scheduledAt)
 		date.setUTCDate(date.getUTCDate() - offset)
 		const day = utcDay(date)
 		try {
-			const result = await sealFullBackupDay(env, day, scheduledAt)
+			const result = await sealFullBackupDay(scanEnv, day, scheduledAt)
 			switch (result.kind) {
 				case 'sealed':
 					break
@@ -836,6 +822,16 @@ export async function sealRecentCompleteDays(
 						day,
 						errorCode: result.reason,
 					})
+					// Yesterday's paced seals and staging are done, so an unsealed
+					// day is blocked, not pending. A missing staging summary already
+					// pages from the worker's staging watchdog.
+					if (offset === 1 && result.reason !== 'staging-summary-missing') {
+						captureFullSealBlocked({
+							day,
+							reason: result.reason,
+							...(result.source ? { source: result.source } : {}),
+						})
+					}
 					break
 				default: {
 					const exhaustive: never = result
@@ -843,6 +839,31 @@ export async function sealRecentCompleteDays(
 				}
 			}
 		} catch (error) {
+			if (errorCode(error) === 'r2-call-budget-exhausted') {
+				safeLog({
+					event: 'full-backup-seal-scan-stopped',
+					status: 'success',
+					day,
+					errorCode: 'r2-call-budget-exhausted',
+					r2Calls: budget.used(),
+				})
+				if (offset === 1) {
+					captureFullSealBlocked({ day, reason: 'r2-call-budget-exhausted' })
+				}
+				break
+			}
+			if (isWorkerSubrequestLimitError(error)) {
+				// Every later binding call in this invocation fails the same way.
+				safeLog({
+					event: 'full-backup-seal-scan-stopped',
+					status: 'failure',
+					day,
+					errorCode: 'worker-subrequest-limit',
+					r2Calls: budget.used(),
+				})
+				captureSealScanSubrequestLimit({ day, r2Calls: budget.used() })
+				break
+			}
 			safeLog({
 				event: 'full-backup-seal-failure',
 				status: 'failure',

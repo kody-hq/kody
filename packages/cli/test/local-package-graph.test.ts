@@ -398,6 +398,41 @@ test('fetchLocalPackageGraph lifts oversized size details buried under Invalid p
 	)
 })
 
+test('fetchLocalPackageGraph preserves actionable EC hop lease rejection errors on 401', async () => {
+	const code = `import x from 'kody:@a/pkg/one'\nexport default async () => x`
+	await assert.rejects(
+		() =>
+			fetchLocalPackageGraph({
+				apiUrl: 'http://127.0.0.1:9',
+				token: goodToken,
+				code,
+				fetchFn: async () =>
+					new Response(
+						JSON.stringify({
+							error: {
+								code: 'execution_context_lease_invalid',
+								message:
+									'This run lease has ended on the execution context session, so it can no longer call Kody (lease_ended).',
+							},
+						}),
+						{
+							status: 401,
+							headers: { 'content-type': 'application/json' },
+						},
+					),
+			}),
+		(error: unknown) => {
+			assert.ok(error instanceof LocalPackageGraphError)
+			assert.equal(error.status, 401)
+			assert.equal(error.code, 'execution_context_lease_invalid')
+			assert.match(error.message, /lease_ended/)
+			assert.doesNotMatch(error.message, /kody login/)
+			assert.doesNotMatch(error.message, /API token/)
+			return true
+		},
+	)
+})
+
 test('fetchLocalPackageGraph rejects incomplete module lists', async () => {
 	const code = `import x from 'kody:@a/pkg/one'\nexport default async () => x`
 	await assert.rejects(
@@ -601,7 +636,7 @@ test('rewriteLocalModulesToPackageFacades points flat runtime alias at the bound
 	)
 	assert.ok(local)
 	assert.match(
-		local.esModule,
+		local.esModule!,
 		new RegExp(
 			packageRuntimeFacadeImportSpecifier(packageId).replace(
 				/[.*+?^${}()|[\]\\]/g,
@@ -609,7 +644,7 @@ test('rewriteLocalModulesToPackageFacades points flat runtime alias at the bound
 			),
 		),
 	)
-	assert.doesNotMatch(local.esModule, new RegExp(flat.replace(/\./g, '\\.')))
+	assert.doesNotMatch(local.esModule!, new RegExp(flat.replace(/\./g, '\\.')))
 })
 
 test('resolveLocalPackageGraph probes local package names for bindings without changing module resolution', async () => {
@@ -708,7 +743,7 @@ test('resolveLocalPackageGraph probes local package names for bindings without c
 		assert.equal(
 			graph.modules
 				.find((module) => module.name === 'kody:@someone/pkg/export')
-				?.esModule.includes('local'),
+				?.esModule?.includes('local'),
 			true,
 		)
 		assert.deepEqual(graph.packageBindings, {
@@ -779,8 +814,8 @@ test('mergePackageGraphBindings keeps the primary shim and merges facade binding
 		(module) => module.name === localExecuteGatewayFetchShimModuleName,
 	)
 	assert.ok(shim)
-	assert.match(shim.esModule, /"dep-uuid": "kpb1\.dep\.sig"/)
-	assert.match(shim.esModule, /"pkg-uuid": "kpb1\.pkg\.sig"/)
+	assert.match(shim.esModule!, /"dep-uuid": "kpb1\.dep\.sig"/)
+	assert.match(shim.esModule!, /"pkg-uuid": "kpb1\.pkg\.sig"/)
 	assert.equal(
 		createPackageBindingsLiteral({
 			'pkg-uuid': 'kpb1.pkg.sig',

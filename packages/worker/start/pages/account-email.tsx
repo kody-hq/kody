@@ -1,4 +1,16 @@
 /** @jsxImportSource @emotion/react */
+import { Badge } from '../components/badge.tsx'
+import { Button } from '../components/button.tsx'
+import { PageSection } from '../components/page-section.tsx'
+import {
+	type EmailPageData,
+	emailKeys,
+	emailSearch,
+} from './email-resources.ts'
+import {
+	emailDestinationsQuery,
+	emailUsageQuery,
+} from './email-resource-queries.ts'
 import { useActorRef } from '@xstate/react'
 import { submissionGateState } from '#client/routes/submission-gate-state.ts'
 import { createUiFeedback } from '#client/ui-feedback.ts'
@@ -19,11 +31,9 @@ import {
 import { acceptedEmailVerificationDelivery } from '#universal/email-verification-delivery.ts'
 import type {
 	AccountEmailDestinationsLoaderData,
-	AccountEmailLoaderData,
 	AccountEmailMessageDetail,
 } from '#universal/loader-data.ts'
 import { orgGrantsPath, relocateAccountHref } from '#universal/org-pages.ts'
-import { getGhostButtonCss } from '#universal/styles/style-primitives.ts'
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import {
 	useMutation,
@@ -33,10 +43,11 @@ import {
 import { useRouteContext, useRouter } from '@tanstack/react-router'
 import { useState } from 'react'
 import { formatNullableTimestamp } from '../components/local-timestamp.tsx'
-import { SiteLink } from '../components/site-link.tsx'
 import { useMatchedPageScope } from '../use-matched-page-scope.ts'
 import { useShellData } from '../routes/__root.tsx'
 import { invalidateShellQueries } from '../shell-query.ts'
+import { postPackageCredentialChanges } from '../package-credential-changes.ts'
+import type { NarrowedEmailSender } from '#universal/credential-contracts.ts'
 import { useSubmitterScope } from '../use-submitter-scope.ts'
 import { useAccountEmailDestinations } from './account-email-destinations-client.ts'
 import { renderAccountEmailDestinationsPanel } from './account-email-destinations-panel.tsx'
@@ -51,7 +62,6 @@ import {
 	directionLabel,
 	emailRoute,
 	messageDate,
-	senderBadgeCss,
 	senderClassificationLabel,
 	statusLabel,
 	subjectCellCss,
@@ -63,7 +73,6 @@ import {
 	AccountPageHeader,
 } from './account-management-components.tsx'
 import { emailResumeMutationOptions } from './email-resume-mutation.ts'
-import { emailKeys, emailSearch } from './email-resources.ts'
 import {
 	EmailTriageBadges,
 	emailViewOptions,
@@ -118,12 +127,9 @@ export function AccountEmailMissingGrant({
 					inbox. An org Owner can grant it org-wide on the Grants page.
 				</AccountManagementMessage>
 				<p css={{ margin: 0 }}>
-					<SiteLink
-						href={orgGrantsPath(orgSlug)}
-						css={getGhostButtonCss({ size: 'sm' })}
-					>
+					<Button href={orgGrantsPath(orgSlug)} variant="secondary">
 						Open Grants
-					</SiteLink>
+					</Button>
 				</p>
 			</div>
 		</AccountManagementShell>
@@ -132,12 +138,10 @@ export function AccountEmailMissingGrant({
 
 export function AccountEmailPage({
 	payload,
-	destinations,
 	currentHref,
 	selectedId,
 }: {
-	payload: AccountEmailLoaderData
-	destinations: AccountEmailDestinationsLoaderData
+	payload: EmailPageData
 	currentHref: string
 	selectedId: string | null
 }) {
@@ -162,6 +166,10 @@ export function AccountEmailPage({
 	const setMessage = (text: string | null) =>
 		setNotice(text ? { href: currentHref, text } : null)
 	const [deleteArmedId, setDeleteArmedId] = useState<string | null>(null)
+	const [narrowArmed, setNarrowArmed] = useState<{
+		messageId: string
+		enablementId: string
+	} | null>(null)
 	const deleteArmed =
 		deleteArmedId !== null && deleteArmedId === data.selectedMessage?.id
 	const runResendActor = useActorRef(submissionGateState)
@@ -169,10 +177,6 @@ export function AccountEmailPage({
 		actorKey: string | null
 		email: string | null
 	} | null>(null)
-	const accountEmailDestinations = useAccountEmailDestinations(
-		destinations,
-		actorKey,
-	)
 	const { session } = useShellData()
 	const invalidatePages = () =>
 		Promise.all([
@@ -188,8 +192,6 @@ export function AccountEmailPage({
 			to: relocateAccountHref(href, currentHref),
 			resetScroll: false,
 		})
-
-	const secondaryButtonCss = getGhostButtonCss({ size: 'sm' })
 
 	function getCurrentHref() {
 		return currentHref
@@ -356,6 +358,41 @@ export function AccountEmailPage({
 		gcTime: 0,
 	})
 	const [blockOfferId, setBlockOfferId] = useState<string | null>(null)
+	const narrowMutation = useMutation({
+		mutationFn: async (input: {
+			messageId: string
+			username: string
+			kodyId: string
+			enablementId: string
+			topic: string
+			sender: NarrowedEmailSender
+		}) => {
+			const result = await postPackageCredentialChanges({
+				username: input.username,
+				kodyId: input.kodyId,
+				enablements: [
+					{
+						trigger: { kind: 'subscription', name: input.topic },
+						state: 'on',
+						enablementId: input.enablementId,
+						narrowTo: input.sender,
+					},
+				],
+			})
+			if (result.kind === 'saved') return
+			throw new Error(
+				result.kind === 'error'
+					? result.message
+					: result.kind === 'refused'
+						? (result.errors[0]?.message ?? 'Kody could not limit this rule.')
+						: 'Please sign in again.',
+			)
+		},
+		onSettled: () => invalidatePages(),
+		gcTime: 0,
+	})
+	const ownNarrow =
+		narrowMutation.variables?.messageId === data.selectedMessage?.id
 
 	function deleteSelectedMessage() {
 		const selected = data.selectedMessage
@@ -484,7 +521,6 @@ export function AccountEmailPage({
 							css={{
 								display: 'grid',
 								gap: spacing.sm,
-								marginBottom: spacing.md,
 								padding: spacing.md,
 								border: `1px solid ${colors.border}`,
 								borderRadius: '8px',
@@ -497,9 +533,9 @@ export function AccountEmailPage({
 								Resume once the destination can receive mail from kody.codes
 								again.
 							</p>
-							<button
+							<Button
 								type="button"
-								css={secondaryButtonCss}
+								variant="secondary"
 								disabled={resumeMutation.isPending}
 								data-testid="resume-outbound-email"
 								onClick={() => void resumeOutbound()}
@@ -507,69 +543,17 @@ export function AccountEmailPage({
 								{resumeMutation.isPending
 									? 'Resuming…'
 									: 'Resume outbound email'}
-							</button>
+							</Button>
 						</div>
 					) : null}
-					{data.usage || data.inboxAddress ? (
-						<div
-							css={{
-								display: 'grid',
-								gap: spacing.sm,
-								marginBottom: spacing.md,
-							}}
-						>
-							{data.inboxAddress ? (
-								<p css={{ margin: 0, color: colors.text }}>
-									Inbox address:{' '}
-									<code css={{ overflowWrap: 'anywhere' }}>
-										{data.inboxAddress}
-									</code>
-								</p>
-							) : null}
-							{data.usage ? (
-								<p
-									css={{
-										margin: 0,
-										color: colors.textMuted,
-										fontSize: typography.fontSize.sm,
-									}}
-								>
-									Plan {data.usage.plan}: {data.usage.stored_messages.count}/
-									{data.usage.stored_messages.limit} stored ·{' '}
-									{data.usage.receives_today.count}/
-									{data.usage.receives_today.limit} received today ·{' '}
-									{data.usage.sends_today.count}/{data.usage.sends_today.limit}{' '}
-									sent today
-								</p>
-							) : null}
-						</div>
+					{data.inboxAddress ? (
+						<p css={{ margin: 0, color: colors.text }}>
+							Inbox address:{' '}
+							<code css={{ overflowWrap: 'anywhere' }}>
+								{data.inboxAddress}
+							</code>
+						</p>
 					) : null}
-					{destinations
-						? renderAccountEmailDestinationsPanel({
-								destinations: accountEmailDestinations.destinations,
-								additionalRemaining:
-									accountEmailDestinations.additionalRemaining,
-								additionalLimit: accountEmailDestinations.additionalLimit,
-								draftEmail: accountEmailDestinations.draftEmail,
-								status: accountEmailDestinations.status,
-								message: accountEmailDestinations.message,
-								tone: accountEmailDestinations.tone,
-								pendingId: accountEmailDestinations.pendingId,
-								onDraftEmailInput: accountEmailDestinations.updateDraftEmail,
-								onAddSubmit: (event) => {
-									void accountEmailDestinations.handleAddSubmit(event)
-								},
-								onResend: (id) => {
-									void accountEmailDestinations.resend(id)
-								},
-								onSetDefault: (id) => {
-									void accountEmailDestinations.setDefault(id)
-								},
-								onRemove: (id) => {
-									void accountEmailDestinations.remove(id)
-								},
-							})
-						: null}
 					<RecordTable
 						mode="expand"
 						busy={false}
@@ -613,9 +597,9 @@ export function AccountEmailPage({
 						}
 						columns={[
 							{ key: 'subject', label: 'Subject', primary: true },
-							{ key: 'from', label: 'From', drop: 1 },
-							{ key: 'direction', label: 'Direction', drop: 3 },
-							{ key: 'status', label: 'Status', drop: 2 },
+							{ key: 'from', label: 'From' },
+							{ key: 'direction', label: 'Direction' },
+							{ key: 'status', label: 'Status' },
 							{ key: 'date', label: 'Date' },
 						]}
 						rows={data.messages.map((emailMessage) => ({
@@ -648,16 +632,15 @@ export function AccountEmailPage({
 										{senderClassificationLabel(
 											emailMessage.sender_classification,
 										) ? (
-											<span
+											<Badge
 												title={
 													emailMessage.sender_classification_reason ?? undefined
 												}
-												css={senderBadgeCss}
 											>
 												{senderClassificationLabel(
 													emailMessage.sender_classification,
 												)}
-											</span>
+											</Badge>
 										) : null}
 									</span>
 								),
@@ -683,16 +666,16 @@ export function AccountEmailPage({
 										justifyContent: 'center',
 									}}
 								>
-									<button
+									<Button
 										type="button"
 										disabled={currentPage <= 1}
 										onClick={() => {
 											updateFilters({ pageDelta: -1 })
 										}}
-										css={secondaryButtonCss}
+										variant="secondary"
 									>
 										Previous
-									</button>
+									</Button>
 									<p
 										css={{
 											margin: 0,
@@ -702,22 +685,24 @@ export function AccountEmailPage({
 									>
 										Page {currentPage} of {totalPages}
 									</p>
-									<button
+									<Button
 										type="button"
 										disabled={currentPage >= totalPages}
 										onClick={() => {
 											updateFilters({ pageDelta: 1 })
 										}}
-										css={secondaryButtonCss}
+										variant="secondary"
 									>
 										Next
-									</button>
+									</Button>
 								</div>
 							) : null
 						}
 						record={
 							selectedMessage
 								? renderAccountEmailDetail({
+										actorKey,
+										org,
 										onNavigate: (href) => {
 											void router.navigate({ to: href })
 										},
@@ -736,6 +721,38 @@ export function AccountEmailPage({
 											blockSelectedSender()
 										},
 										onDismissBlockOffer: () => setBlockOfferId(null),
+										narrowState: {
+											pendingId:
+												ownNarrow && narrowMutation.isPending
+													? (narrowMutation.variables?.enablementId ?? null)
+													: null,
+											error:
+												ownNarrow && narrowMutation.error
+													? narrowMutation.error.message
+													: null,
+										},
+										narrowArmedId:
+											narrowArmed?.messageId === selectedMessage.id
+												? narrowArmed.enablementId
+												: null,
+										onNarrowArm: (enablementId) =>
+											setNarrowArmed(
+												enablementId
+													? { messageId: selectedMessage.id, enablementId }
+													: null,
+											),
+										onNarrowCatchAll: (rule) => {
+											const enableSender = selectedMessage.enable_sender
+											if (!enableSender || narrowMutation.isPending) return
+											narrowMutation.mutate({
+												messageId: selectedMessage.id,
+												username: enableSender.org_slug,
+												kodyId: rule.kodyId,
+												enablementId: rule.enablementId,
+												topic: enableSender.topic,
+												sender: enableSender.sender,
+											})
+										},
 										onDelete: () => {
 											void deleteSelectedMessage()
 										},
@@ -743,6 +760,46 @@ export function AccountEmailPage({
 								: null
 						}
 					/>
+					<PageSection
+						query={emailUsageQuery(actorKey, org)}
+						label="Email usage"
+						loadWhenVisible
+						minBlockSize="1.25rem"
+						placeholder={null}
+					>
+						{(usage) =>
+							usage && !('missingGrant' in usage) ? (
+								<p
+									css={{
+										margin: 0,
+										color: colors.textMuted,
+										fontSize: typography.fontSize.sm,
+									}}
+								>
+									Plan {usage.plan}: {usage.stored_messages.count}/
+									{usage.stored_messages.limit} stored ·{' '}
+									{usage.receives_today.count}/{usage.receives_today.limit}{' '}
+									received today · {usage.sends_today.count}/
+									{usage.sends_today.limit} sent today
+								</p>
+							) : null
+						}
+					</PageSection>
+					<PageSection
+						query={emailDestinationsQuery(actorKey)}
+						label="Email destinations"
+						id="email-destinations"
+						loadWhenVisible
+						minBlockSize="8rem"
+						placeholder={null}
+					>
+						{(destinations) => (
+							<EmailDestinations
+								destinations={destinations}
+								actorKey={actorKey}
+							/>
+						)}
+					</PageSection>
 				</>
 			) : null}
 			{showUnverified ? (
@@ -773,4 +830,40 @@ export function AccountEmailPage({
 			) : null}
 		</AccountManagementShell>
 	)
+}
+
+function EmailDestinations({
+	destinations,
+	actorKey,
+}: {
+	destinations: AccountEmailDestinationsLoaderData
+	actorKey: string | null
+}) {
+	const accountEmailDestinations = useAccountEmailDestinations(
+		destinations,
+		actorKey,
+	)
+	return renderAccountEmailDestinationsPanel({
+		destinations: accountEmailDestinations.destinations,
+		additionalRemaining: accountEmailDestinations.additionalRemaining,
+		additionalLimit: accountEmailDestinations.additionalLimit,
+		draftEmail: accountEmailDestinations.draftEmail,
+		status: accountEmailDestinations.status,
+		message: accountEmailDestinations.message,
+		tone: accountEmailDestinations.tone,
+		pendingId: accountEmailDestinations.pendingId,
+		onDraftEmailInput: accountEmailDestinations.updateDraftEmail,
+		onAddSubmit: (event) => {
+			void accountEmailDestinations.handleAddSubmit(event)
+		},
+		onResend: (id) => {
+			void accountEmailDestinations.resend(id)
+		},
+		onSetDefault: (id) => {
+			void accountEmailDestinations.setDefault(id)
+		},
+		onRemove: (id) => {
+			void accountEmailDestinations.remove(id)
+		},
+	})
 }

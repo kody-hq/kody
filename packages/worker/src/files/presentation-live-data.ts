@@ -1,3 +1,7 @@
+import {
+	withDeadline,
+	outboundTimeoutMs,
+} from '@kody-internal/shared/with-deadline.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import {
 	readWorkspacePresentation,
@@ -20,8 +24,20 @@ export async function readPresentationLiveData(
 	const ownerId = request.org.id
 	const store = fileStoreRpc(env, ownerId)
 	const file = revisionId
-		? await store.read(ownerId, fileId, revisionId)
-		: await fileRoomRpc(env, ownerId, fileId).read(request, fileId)
+		? await withDeadline(
+				{
+					label: 'presentation-live-data.read',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() => store.read(ownerId, fileId, revisionId),
+			)
+		: await withDeadline(
+				{
+					label: 'presentation-live-data.read',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() => fileRoomRpc(env, ownerId, fileId).read(request, fileId),
+			)
 	if (file.mediaType !== workspacePresentationMediaType) return {}
 	const sources = readWorkspacePresentation(file.content).dataSources ?? {}
 	const entries = await Promise.all(
@@ -33,7 +49,13 @@ export async function readPresentationLiveData(
 					source.fileId,
 				)
 				if (!sourceAccess.access.read) return []
-				const metadata = await store.metadata(ownerId, source.fileId)
+				const metadata = await withDeadline(
+					{
+						label: 'presentation-live-data.metadata',
+						timeoutMs: outboundTimeoutMs.durableObject,
+					},
+					() => store.metadata(ownerId, source.fileId),
+				)
 				if (
 					!metadata ||
 					metadata.trashedAt ||
@@ -42,15 +64,29 @@ export async function readPresentationLiveData(
 				)
 					return []
 				const head = metadata.collaboration
-					? await fileRoomRpc(env, ownerId, source.fileId).read(
-							sourceAccess.request,
-							source.fileId,
+					? await withDeadline(
+							{
+								label: 'presentation-live-data.read',
+								timeoutMs: outboundTimeoutMs.durableObject,
+							},
+							() =>
+								fileRoomRpc(env, ownerId, source.fileId).read(
+									sourceAccess.request,
+									source.fileId,
+								),
 						)
-					: await store.read(ownerId, source.fileId)
+					: await withDeadline(
+							{
+								label: 'presentation-live-data.read',
+								timeoutMs: outboundTimeoutMs.durableObject,
+							},
+							() => store.read(ownerId, source.fileId),
+						)
 				if (new TextEncoder().encode(head.content).byteLength > 32768) return []
 				const value: unknown = JSON.parse(head.content)
 				return [[key, value]] as const
-			} catch {
+			} catch (error) {
+				console.info('Presentation data source unavailable', error)
 				return []
 			}
 		}),

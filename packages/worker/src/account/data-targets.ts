@@ -14,6 +14,7 @@ export type UserScopedDataTarget =
 	| {
 			kind: 'db_user_id'
 			table: string
+			column?: string
 			includeInExport?: boolean
 			surface?: string
 			reason?: string
@@ -144,6 +145,12 @@ export const accountOperatorOwnedD1Surfaces = [
 			'Platform single-flight leases for scheduled lanes (one short-lived row per lane; no user data).',
 	},
 	{
+		table: 'data_backfill_progress',
+		surface: 'data_backfill_progress',
+		reason:
+			'Platform-owned rollout checkpoints. Backfill cursors must not contain user data.',
+	},
+	{
 		table: 'repo_session_storage_bucket_cursor',
 		surface: 'repo_session_storage_bucket_cursor',
 		reason:
@@ -217,6 +224,8 @@ export const accountUserDataPendingDropTables = [] as const
 export const accountUserDataTargets: ReadonlyArray<UserScopedDataTarget> = [
 	{ kind: 'user_id', table: 'api_tokens' },
 	{ kind: 'user_id', table: 'mcp_event_subscriptions' },
+	{ kind: 'user_id', table: 'mcp_tasks' },
+	{ kind: 'user_id', table: 'mcp_tasks_revoked_grants' },
 	{ kind: 'user_id', table: 'cli_credential_bootstrap_codes' },
 	{ kind: 'user_id', table: 'oauth_device_authorizations' },
 	{ kind: 'user_id', table: 'agent_registrations' },
@@ -228,6 +237,21 @@ export const accountUserDataTargets: ReadonlyArray<UserScopedDataTarget> = [
 		columns: ['actor_user_id'],
 	},
 	{ kind: 'user_id', table: 'usage_attribution_daily' },
+	{ kind: 'user_id', table: 'recap_monthly_rollups' },
+	{
+		kind: 'user_columns',
+		table: 'package_app_run_consents',
+		columns: ['person_id'],
+	},
+	{
+		kind: 'user_columns',
+		table: 'package_app_last_opened',
+		columns: ['person_id', 'org_id'],
+		includeInExport: false,
+		surface: 'package_app_last_opened',
+		reason:
+			'Last-opened times that order the Overview Apps rail, not portable data. Account deletion removes the rows.',
+	},
 	{
 		kind: 'bucket_parent',
 		table: 'package_app_grant_credential_mappings',
@@ -254,6 +278,26 @@ export const accountUserDataTargets: ReadonlyArray<UserScopedDataTarget> = [
 		columns: ['actor_user_id'],
 	},
 	{ kind: 'user_id', table: 'usage_connection_daily' },
+	// Session analytics rows carry the person who ran the session in
+	// `user_id`, in whichever organization they ran it.
+	{
+		kind: 'user_id',
+		table: 'session_analytics_links',
+		includeInExport: false,
+		surface: 'session_analytics_open_state',
+		reason:
+			'Short-lived state for a session still in progress. It holds ids and counters only and is folded into session_analytics_counts when the session closes.',
+	},
+	{
+		kind: 'user_id',
+		table: 'session_analytics_open_sessions',
+		includeInExport: false,
+		surface: 'session_analytics_open_state',
+		reason:
+			'Short-lived state for a session still in progress. It holds ids and counters only and is folded into session_analytics_counts when the session closes.',
+	},
+	{ kind: 'user_id', table: 'session_analytics_counts' },
+	{ kind: 'user_id', table: 'session_analytics_package_counts' },
 	{
 		kind: 'user_columns',
 		table: 'usage_connection_daily',
@@ -268,7 +312,8 @@ export const accountUserDataTargets: ReadonlyArray<UserScopedDataTarget> = [
 	{ kind: 'user_id', table: 'access_cache' },
 	{ kind: 'user_id', table: 'user_usage_campaigns' },
 	{ kind: 'user_id', table: 'user_usage_campaign_sends' },
-	{ kind: 'user_id', table: 'user_tips_email_opt_outs' },
+	{ kind: 'user_id', table: 'notification_preferences' },
+	{ kind: 'user_id', table: 'browser_push_subscriptions' },
 	{ kind: 'user_id', table: 'credit_debit_progress' },
 	// Grants the deleted admin made stay on recipients' ledgers for audit;
 	// only the granter id is anonymized.
@@ -292,11 +337,26 @@ export const accountUserDataTargets: ReadonlyArray<UserScopedDataTarget> = [
 		value: 'deleted-user',
 	},
 	{
+		kind: 'replace_user_column',
+		table: 'package_transfers',
+		matchColumn: 'actor_user_id',
+		setColumn: 'actor_user_id',
+		value: 'deleted-user',
+	},
+	{
 		kind: 'user_columns',
 		table: 'referrals',
-		columns: ['referrer_stable_user_id', 'referee_stable_user_id'],
+		columns: ['referrer_org_id', 'referee_stable_user_id'],
 	},
 	{ kind: 'user_id', table: 'feature_flag_exposure_rollups' },
+	{
+		kind: 'user_id',
+		table: 'client_installs',
+		includeInExport: false,
+		surface: 'Client version telemetry',
+		reason:
+			'Operator-only aggregate analytics; install rows may represent shared devices.',
+	},
 	{ kind: 'user_id', table: 'agent_package_conversation_uses' },
 	// Per-package codemod outcomes belong to the package owner. Delete before
 	// anonymizing run attribution so orphaned items do not outlive the user.
@@ -372,6 +432,12 @@ export const accountUserDataTargets: ReadonlyArray<UserScopedDataTarget> = [
 		matchColumn: 'paused_by_user_id',
 		nullColumns: ['paused_by_user_id'],
 	},
+	// What a machine the person operates offers (machine access).
+	{
+		kind: 'user_columns',
+		table: 'machine_capabilities',
+		columns: ['operator_user_id'],
+	},
 	{ kind: 'user_id', table: 'execution_context_opt_ins' },
 	// Excess-access notices about a person (ADR 0096).
 	{
@@ -381,6 +447,16 @@ export const accountUserDataTargets: ReadonlyArray<UserScopedDataTarget> = [
 	},
 	// Publish builds (publish-offload): short-lived upload jobs for a package
 	// the person owns or published. Their R2 chunks expire with the build.
+	...(['owner_user_id', 'requester_user_id'] as const).map(
+		(parentUserColumn) =>
+			({
+				kind: 'bucket_parent',
+				table: 'publish_build_chunks',
+				parentTable: 'publish_builds',
+				childParentColumn: 'build_id',
+				parentUserColumn,
+			}) as const,
+	),
 	{
 		kind: 'user_columns',
 		table: 'publish_builds',
@@ -407,6 +483,22 @@ export const accountUserDataTargets: ReadonlyArray<UserScopedDataTarget> = [
 		table: 'profiles',
 		matchColumn: 'revoked_by_user_id',
 		setColumn: 'revoked_by_user_id',
+		value: 'deleted-user',
+	},
+	// Who added a CI issuer or trust rule is attribution only; the rows belong
+	// to the org (issuers) or go with the profile (trust rules).
+	{
+		kind: 'replace_user_column',
+		table: 'oidc_issuers',
+		matchColumn: 'created_by_user_id',
+		setColumn: 'created_by_user_id',
+		value: 'deleted-user',
+	},
+	{
+		kind: 'replace_user_column',
+		table: 'profile_oidc_trust_rules',
+		matchColumn: 'created_by_user_id',
+		setColumn: 'created_by_user_id',
 		value: 'deleted-user',
 	},
 	{
@@ -521,6 +613,15 @@ export const accountUserDataTargets: ReadonlyArray<UserScopedDataTarget> = [
 	},
 	{ kind: 'user_id', table: 'user_repos' },
 	{ kind: 'user_id', table: 'saved_packages' },
+	{
+		kind: 'user_columns',
+		table: 'package_app_served_commits',
+		columns: ['owner_user_id'],
+		includeInExport: false,
+		surface: 'package_app_served_commits',
+		reason:
+			'Bounded serving history used for immutable asset delivery, not portable package data. Account deletion removes the rows.',
+	},
 	// Approvals belong to the package owner org. Deleting a teammate who once
 	// clicked Approve must not wipe the attestation; only owner purge does.
 	{
@@ -579,6 +680,25 @@ export const accountUserDataTargets: ReadonlyArray<UserScopedDataTarget> = [
 	{
 		kind: 'replace_user_column',
 		table: 'package_approval_requests',
+		matchColumn: 'resolved_by_user_id',
+		setColumn: 'resolved_by_user_id',
+		value: 'deleted-user',
+	},
+	{
+		kind: 'user_columns',
+		table: 'package_merge_requests',
+		columns: ['owner_user_id'],
+	},
+	{
+		kind: 'replace_user_column',
+		table: 'package_merge_requests',
+		matchColumn: 'requested_by_user_id',
+		setColumn: 'requested_by_user_id',
+		value: 'deleted-user',
+	},
+	{
+		kind: 'replace_user_column',
+		table: 'package_merge_requests',
 		matchColumn: 'resolved_by_user_id',
 		setColumn: 'resolved_by_user_id',
 		value: 'deleted-user',
@@ -855,6 +975,12 @@ export const accountUserDataTargets: ReadonlyArray<UserScopedDataTarget> = [
 	// gone there is nothing left to redirect to.
 	{ kind: 'user_id', table: 'package_kody_id_redirects' },
 	{ kind: 'user_id', table: 'package_slug_redirects' },
+	// Cross-org forwards a deleted org left behind: nothing addresses them.
+	{
+		kind: 'user_columns',
+		table: 'package_owner_redirects',
+		columns: ['old_owner_id'],
+	},
 	// password_resets.user_id is an INTEGER FK to users.id (predates the
 	// stable mcp string user id), so it must be handled with the database
 	// integer id rather than the mcp user id.
@@ -870,6 +996,7 @@ export const accountUserDataTargets: ReadonlyArray<UserScopedDataTarget> = [
 	{ kind: 'db_user_id', table: 'user_mcp_oauth_clients' },
 	{ kind: 'db_user_id', table: 'oauth_connections' },
 	{ kind: 'user_id', table: 'handles' },
+	{ kind: 'user_id', table: 'unified_permission_cutover_members' },
 	{ kind: 'user_id', table: 'org_memberships' },
 	{
 		kind: 'replace_user_column',
@@ -949,6 +1076,28 @@ export const accountUserDataTargets: ReadonlyArray<UserScopedDataTarget> = [
 	// CASCADE), but account deletion still issues an explicit DELETE so the
 	// cascade stays self-contained when FK enforcement is disabled.
 	{ kind: 'db_user_id', table: 'feature_flag_user_overrides' },
+	{
+		kind: 'db_user_id',
+		table: 'incident_email_audience_recipients',
+		includeInExport: false,
+		surface: 'incident_email_audience_recipients',
+		reason: 'Operator-only incident audience membership and send IDs.',
+	},
+	{
+		kind: 'db_user_id',
+		table: 'incident_email_audiences',
+		column: 'self_user_id',
+		includeInExport: false,
+		surface: 'incident_email_audiences',
+		reason: 'Operator-only incident verification audiences and send IDs.',
+	},
+	{
+		kind: 'db_user_id',
+		table: 'incident_email_deliveries',
+		includeInExport: false,
+		surface: 'incident_email_deliveries',
+		reason: 'Operator-only incident email delivery and retry state.',
+	},
 	// Two-factor verification rows are keyed by `target` = stringified db user
 	// id rather than a user_id column, so they need the dedicated kind.
 	{ kind: 'db_user_target', table: 'verifications' },
@@ -960,13 +1109,16 @@ export function getAccountD1UserColumnCoverage() {
 	for (const target of accountUserDataTargets) {
 		switch (target.kind) {
 			case 'user_id':
-			case 'db_user_id':
 			case 'mcp_memory_suppression': {
 				const table =
 					target.kind === 'mcp_memory_suppression'
 						? 'mcp_memory_conversation_suppressions'
 						: target.table
 				covered.add(`${table}.user_id`)
+				break
+			}
+			case 'db_user_id': {
+				covered.add(`${target.table}.${target.column ?? 'user_id'}`)
 				break
 			}
 			case 'user_columns': {
@@ -1043,9 +1195,7 @@ export type UserScopedTargetMatch = {
 		  }
 }
 
-export function resolveUserScopedTargetTable(
-	target: UserScopedDataTarget,
-): string {
+function resolveUserScopedTargetTable(target: UserScopedDataTarget): string {
 	switch (target.kind) {
 		case 'mcp_memory_suppression': {
 			return 'mcp_memory_conversation_suppressions'
@@ -1077,6 +1227,7 @@ export function resolveUserScopedTargetTable(
  * Distinct personal orgs (#3053) store some rows under the person id and some
  * under the org id; matching both cleans both without moving legacy equal-id
  * rows.
+ * Remove when: no org still has the legacy equal-id shape (`orgs.id` equals the person's stable user id, #3053).
  */
 function storageAndPersonIds(input: {
 	mcpUserId: string
@@ -1110,6 +1261,7 @@ export function buildUserScopedTargetMatch(input: {
 	 * Person id when it may differ from {@link mcpUserId} (storage / personal
 	 * org). Omitted or equal keeps single-id matching for legacy equal-id
 	 * accounts and team-org purge.
+	 * Remove when: no org still has the legacy equal-id shape (`orgs.id` equals the person's stable user id, #3053).
 	 */
 	personUserId?: string
 }): UserScopedTargetMatch {
@@ -1128,10 +1280,11 @@ export function buildUserScopedTargetMatch(input: {
 			}
 		}
 		case 'db_user_id': {
+			const column = target.column ?? 'user_id'
 			return {
 				table,
-				whereSql: 'user_id = ?',
-				qualifiedWhereSql: `${table}.user_id = ?`,
+				whereSql: `${column} = ?`,
+				qualifiedWhereSql: `${table}.${column} = ?`,
 				params: [input.dbUserId],
 				mutation: { kind: 'delete' },
 			}
@@ -1370,8 +1523,13 @@ export const accountExportRedactedColumnsByTable: Readonly<
 		'user_code_hash',
 	],
 	email_verifications: ['token_hash'],
+	// Guest rows are not an export target today; listed so a future export
+	// target never leaks the claim lookup hash or sealed claim code.
+	guest_accounts: ['claim_code', 'claim_code_encrypted'],
 	org_invite_links: ['token_hash'],
 	mcp_event_subscriptions: ['secret_encrypted', 'previous_secret_encrypted'],
+	mcp_tasks: ['terminal_result', 'terminal_error', 'grant_id', 'task_id'],
+	mcp_tasks_revoked_grants: ['grant_id'],
 	password_resets: ['token_hash'],
 	pending_email_changes: ['token_hash'],
 	pending_email_claim_releases: ['token_hash'],
@@ -1407,7 +1565,11 @@ export const accountExportForeignUserIdColumnsByTable: Readonly<
 	community_activity_events: ['actor_user_id'],
 	durable_object_duration_daily: ['actor_user_id'],
 	usage_attribution_daily: ['actor_user_id'],
-	package_app_visitor_attribution_daily: ['visitor_user_id', 'billed_org_id'],
+	package_app_visitor_attribution_daily: [
+		'visitor_user_id',
+		'visitor_profile_id',
+		'billed_org_id',
+	],
 	usage_connection_daily: ['holder_user_id'],
 	usage_rollups: ['actor_user_id'],
 	community_reports: ['listing_owner_user_id', 'resolved_by_user_id'],
@@ -1427,7 +1589,7 @@ export const accountExportForeignUserIdColumnsByTable: Readonly<
 	user_integrations: ['connected_by_user_id'],
 	webhook_endpoints: ['created_by_user_id'],
 	package_app_custom_hostnames: ['created_by_user_id'],
-	referrals: ['referrer_stable_user_id', 'referee_stable_user_id'],
+	referrals: ['referrer_org_id', 'referee_stable_user_id'],
 }
 
 export const accountExportRedactedForeignUserId = '[redacted]'

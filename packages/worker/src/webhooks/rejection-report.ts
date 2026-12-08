@@ -1,14 +1,14 @@
+import { mapWithConcurrency } from '#worker/concurrency.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	listWebhookOwners,
-	mapWithConcurrency,
 	readWebhookDeliveries,
 	webhookOwnerScanConcurrency,
 	type WebhookDelivery,
 	type WebhookOwner,
 } from './delivery-outcomes.ts'
 
-export type WebhookRejectionEndpoint = {
+type WebhookRejectionEndpoint = {
 	ownerId: OwnerId
 	ownerSlug: string | null
 	endpointId: string | null
@@ -23,7 +23,7 @@ export type WebhookRejectionEndpoint = {
 	lastDeliveredAt: string | null
 }
 
-export type WebhookRejectionOwner = {
+type WebhookRejectionOwner = {
 	ownerId: OwnerId
 	ownerSlug: string | null
 	endpoints: number
@@ -140,7 +140,7 @@ export async function buildWebhookRejectionReport(input: {
 	}
 }
 
-export function tallyOwnerRejections(input: {
+function tallyOwnerRejections(input: {
 	owner: WebhookOwner
 	deliveries: ReadonlyArray<WebhookDelivery>
 	httpStatus: number

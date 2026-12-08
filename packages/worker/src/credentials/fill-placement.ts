@@ -66,7 +66,7 @@ export const defaultNewCredentialFillPlacement: CredentialFillPlacement = {
 }
 
 /** Human-readable parts for errors and UI (`headers`, `query`, `path`, `body`). */
-export function fillPlacementPartLabels(
+function fillPlacementPartLabels(
 	placement: CredentialFillPlacement | null,
 ): Array<string> {
 	if (placement === null) return ['headers', 'query', 'path', 'body']
@@ -163,7 +163,7 @@ export function fillPlacementAllowsUnderResolution(
 }
 
 /** One label for logs and refusal messages (`header Authorization`, `body`, …). */
-export function fillPlacementSiteLabel(site: CredentialFillSite): string {
+function fillPlacementSiteLabel(site: CredentialFillSite): string {
 	switch (site.part) {
 		case 'header':
 			return `header ${site.name}`
@@ -264,14 +264,15 @@ export function observeFillPlacementWouldBlockSites(input: {
 }
 
 /**
- * Fill site for a scoped `credential()` inject. Inject kinds today are only
- * header, basic (Authorization header), and query — no path or body inject.
+ * Fill site for a scoped `credential()` inject.
  */
 export function fillSiteFromCredentialInject(
 	inject:
 		| { kind: 'header'; name: string }
 		| { kind: 'basic' }
-		| { kind: 'query' },
+		| { kind: 'query' }
+		| { kind: 'body' }
+		| { kind: 'path' },
 ): CredentialFillSite {
 	switch (inject.kind) {
 		case 'header':
@@ -280,6 +281,10 @@ export function fillSiteFromCredentialInject(
 			return { part: 'header', name: 'Authorization' }
 		case 'query':
 			return { part: 'query' }
+		case 'body':
+			return { part: 'body' }
+		case 'path':
+			return { part: 'path' }
 		default: {
 			const exhaustive: never = inject
 			throw new Error(`Unhandled inject: ${String(exhaustive)}`)

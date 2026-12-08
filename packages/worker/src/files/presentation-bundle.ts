@@ -85,7 +85,7 @@ export function assemblePresentationBundle(html: string, assets: Assets) {
 		return asset.content
 	}
 	const document = parse(html)
-	const nodes: DefaultTreeAdapterTypes.Node[] = [document]
+	const nodes: Array<DefaultTreeAdapterTypes.Node> = [document]
 	while (nodes.length) {
 		const node = nodes.pop()!
 		if ('childNodes' in node) nodes.push(...node.childNodes)

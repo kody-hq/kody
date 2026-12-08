@@ -23,11 +23,47 @@ const emailStays =
 	'Email inboxes, addresses, and sender identities stay; the target org gets its own inbox the normal way.'
 const memoriesStay =
 	'Memories are personal: they stay with their owning user and are never moved to another org.'
+const incidentEmailStays =
+	'Site-wide incident audiences and delivery state are keyed by person and incident, not by resource owner org.'
 
 export const orgTransferTables: Record<string, OrgTransferTableDisposition> = {
+	browser_push_subscriptions: keep(personOwned),
+	notification_preferences: keep(personOwned),
 	saved_packages: move(
 		'user_id re-pointed; name rewritten to @<target slug>/<kody_id>.',
 	),
+	package_app_served_commits: keep(
+		'Serving history is scoped to the package owner. The package ownership update clears it, so the destination starts with a fresh history.',
+	),
+	package_app_authority: move(
+		'Owner re-pointed with the app and its publisher profile; recorded org-wide grants re-keyed to the target.',
+	),
+	package_app_authority_rejections: keep(
+		'Call denials are observations scoped to the owner at the time of the call.',
+	),
+	package_app_publish_requests: keep(
+		'Publish requests and their authorization belong to the issuing owner.',
+	),
+	package_git_write_minters: keep(
+		'Git write minting authority belongs to the issuing owner.',
+	),
+	community_fork_claims: keep(
+		'Fork claims are issuance history scoped to the claiming owner.',
+	),
+	credential_allowed_packages_would_block: keep(
+		'Credential enforcement observations belong to the original owner.',
+	),
+	credential_attribution_log: keep(
+		'Credential attribution history belongs to the owner at the time of use.',
+	),
+	credential_attribution_callers: keep(
+		'Reported caller breakdown stays with its credential attribution history.',
+	),
+	feature_flag_org_overrides: keep(orgMembershipShape),
+	file_storage_quota_overrides: keep(usageHistory),
+	org_audit_outbox: keep('Audit events belong to the org where they occurred.'),
+	unified_permission_backfill_progress: keep(orgMembershipShape),
+	unified_permission_backfill_snapshots: keep(orgMembershipShape),
 	package_capability_approvals: keep(
 		'Internet-visible capability approvals are owner attestations. Rows for moved packages are deleted so the destination owner must re-approve; is_internet_visible is cleared on transfer.',
 	),
@@ -40,14 +76,20 @@ export const orgTransferTables: Record<string, OrgTransferTableDisposition> = {
 	package_app_custom_hostnames: keep(
 		'App-level rows bind by package_id (unchanged on transfer), so the hostname follows the moved package. Org-level rows bind by org_id and stay with the source org. created_by_user_id is attribution only.',
 	),
-	package_app_rate_limits: keep(
-		'Rate-limit buckets bind to package ids, which do not change on org transfer.',
+	package_app_run_consents: keep(
+		'Approval belongs to the consenting person and the stable package id.',
+	),
+	package_app_last_opened: keep(
+		'Last-opened times belong to the person in the source org. Reads require the package to still belong to that org, so rows for moved packages never match.',
 	),
 	package_app_grant_credential_mappings: keep(
 		'Visitor credential mappings follow the person and their app grant, not the package owner.',
 	),
 	package_approval_requests: keep(
 		'Approval requests are addressed to the source owner. Rows for moved packages are deleted; the destination owner gets a new request on the next publish.',
+	),
+	package_merge_requests: keep(
+		'Merge requests are addressed to the source owner. Rows for moved packages are deleted so the destination owner can review and open new requests.',
 	),
 	admin_account_deletion_approvals: keep(
 		'Admin hard-delete approvals name a person and the requesting admin. They are not organization resources, so an org transfer leaves them in place.',
@@ -111,6 +153,15 @@ export const orgTransferTables: Record<string, OrgTransferTableDisposition> = {
 	),
 	package_kody_id_redirects: move('user_id re-pointed for moved packages.'),
 	package_slug_redirects: move('user_id re-pointed for moved packages.'),
+	package_owner_redirects: keep(
+		'Cross-org forwards are keyed by the org that gave up the name; the whole-org transfer leaves them (forwards of an org that moved its packages out still point at the package ids).',
+	),
+	package_transfers: keep(
+		'Selected-package transfer audit records name both orgs and the acting admin; they stay as history.',
+	),
+	package_transfer_staged_releases: keep(
+		'Transfer Git ref lifecycle records are keyed by repository and ref, not by owner.',
+	),
 	saved_package_search_index_debt: move(
 		'Rows for moved packages deleted; the reindex under the target writes fresh debt.',
 	),
@@ -120,7 +171,7 @@ export const orgTransferTables: Record<string, OrgTransferTableDisposition> = {
 	enablements: move('org_id re-pointed for triggers of moved packages.'),
 
 	grants: move(
-		"Creator grants (origin 'created') re-pointed when their person is a target member, else soft-deleted; any other resource grant names source-org subjects, so transfer refuses while one exists.",
+		'Eligible creator grants and grants between moved app profiles and moved resources re-pointed. Other grants either stay, are dropped, or refuse transfer.',
 	),
 	access_cache: keep('Compiled access; both orgs bump access_epoch.'),
 	account_write_lease_repairs: keep(personOwned),
@@ -171,6 +222,9 @@ export const orgTransferTables: Record<string, OrgTransferTableDisposition> = {
 	execution_contexts: keep(
 		'Execution contexts are machines their operator controls; they stay in the owning org and are not moved by a resource transfer.',
 	),
+	machine_capabilities: keep(
+		'Machine capabilities belong to an execution context, which stays in the owning org.',
+	),
 	automation_execution_settings: keep(
 		'Org overrides of where an automation runs; the manifest declaration travels with the package and the target org sets its own override.',
 	),
@@ -178,11 +232,21 @@ export const orgTransferTables: Record<string, OrgTransferTableDisposition> = {
 	execution_context_notices: keep(
 		'Notices are about a person and a context that stays in the owning org; nothing to move.',
 	),
+	publish_build_chunks: keep(
+		'Publish build chunk rows count one upload job toward its limits and go away with the build.',
+	),
 	publish_builds: keep(
 		'Publish builds are short-lived upload jobs for one commit; they expire on their own and are not resources a transfer moves.',
 	),
-	profiles: keep(
-		'Profiles are identities a person acts as in one org; they stay in that org and their grants on moved resources are dropped with the other grants.',
+	profiles: move(
+		'Only hidden profiles tied to moved package apps are re-pointed. Personal profiles stay in their original org.',
+	),
+	oidc_issuers: keep(orgMembershipShape),
+	profile_oidc_trust_rules: keep(
+		'CI OIDC trust rules are org access configuration and stay; the target org adds its own rules for a moved profile.',
+	),
+	oidc_exchange_jtis: keep(
+		'Single-use replay markers for past exchanges; they expire on their own.',
 	),
 	execution_context_org_attachments: keep(
 		'Attachments link a context to an org by its operator; they are not resources of the transferred packages.',
@@ -209,8 +273,12 @@ export const orgTransferTables: Record<string, OrgTransferTableDisposition> = {
 	email_sender_rules: keep(emailStays),
 	email_verifications: keep(personOwned),
 	feature_flag_exposure_rollups: keep(usageHistory),
+	client_installs: keep(usageHistory),
 	feature_flag_user_overrides: keep(personOwned),
 	handles: keep(orgMembershipShape),
+	incident_email_audience_recipients: keep(incidentEmailStays),
+	incident_email_audiences: keep(incidentEmailStays),
+	incident_email_deliveries: keep(incidentEmailStays),
 	invites: keep(orgMembershipShape),
 	mcp_agent_sessions: keep('Live MCP sessions belong to the connecting owner.'),
 	mcp_memories: keep(memoriesStay),
@@ -218,6 +286,10 @@ export const orgTransferTables: Record<string, OrgTransferTableDisposition> = {
 	mcp_event_subscriptions: keep(
 		'Client callback subscriptions belong to the OAuth client connection.',
 	),
+	mcp_tasks: keep(
+		'Task results are scoped to the issuing OAuth grant and org.',
+	),
+	mcp_tasks_revoked_grants: keep(personOwned),
 	oauth_connections: keep(personOwned),
 	oauth_device_authorizations: keep(personOwned),
 	agent_registrations: keep(personOwned),
@@ -226,6 +298,7 @@ export const orgTransferTables: Record<string, OrgTransferTableDisposition> = {
 	org_invite_links: keep(orgMembershipShape),
 	org_limit_overrides: keep(orgMembershipShape),
 	org_memberships: keep(orgMembershipShape),
+	unified_permission_cutover_members: keep(orgMembershipShape),
 	org_user_budgets: keep(orgMembershipShape),
 	orgs: keep(orgMembershipShape),
 	package_codemod_run_items: keep(
@@ -240,7 +313,9 @@ export const orgTransferTables: Record<string, OrgTransferTableDisposition> = {
 	pending_email_claim_releases: keep(personOwned),
 	pending_email_destination_verifications: keep(personOwned),
 	platform_feedback: keep(personOwned),
-	referrals: keep(personOwned),
+	referrals: keep(
+		'Referral attribution stays with the referee person and the referrer org that earns the credit.',
+	),
 	repo_session_due_owners: keep(
 		'Repo session scheduling; sessions on moved sources are discarded after commit.',
 	),
@@ -250,17 +325,29 @@ export const orgTransferTables: Record<string, OrgTransferTableDisposition> = {
 	usage_attribution_daily: keep(usageHistory),
 	package_app_visitor_attribution_daily: keep(usageHistory),
 	usage_connection_daily: keep(usageHistory),
+	session_analytics_links: keep(
+		"Session analytics counts describe sessions run in the organization that held the resource at the time, under that organization's own opt-in. They stay there and are never copied to the destination.",
+	),
+	session_analytics_open_sessions: keep(
+		"Session analytics counts describe sessions run in the organization that held the resource at the time, under that organization's own opt-in. They stay there and are never copied to the destination.",
+	),
+	session_analytics_counts: keep(
+		"Session analytics counts describe sessions run in the organization that held the resource at the time, under that organization's own opt-in. They stay there and are never copied to the destination.",
+	),
+	session_analytics_package_counts: keep(
+		"Session analytics counts describe sessions run in the organization that held the resource at the time, under that organization's own opt-in. They stay there and are never copied to the destination.",
+	),
 	jwt_sign_any_host_callers: keep(
 		'Any-host secretJwtSign deprecation state is keyed to the caller org; a moved package starts over as a new caller and must pass send_to_host.',
 	),
 	jwt_sign_any_host_destinations: keep(
 		'Fill-host counts for any-host secretJwtSign JWTs stay with the org that sent them.',
 	),
+	recap_monthly_rollups: keep(usageHistory),
 	usage_rollups: keep(usageHistory),
 	user_email_claims: keep(personOwned),
 	user_mcp_oauth_clients: keep(personOwned),
 	user_roles: keep(personOwned),
-	user_tips_email_opt_outs: keep(personOwned),
 	user_usage_campaign_sends: keep(personOwned),
 	user_usage_campaigns: keep(personOwned),
 	verifications: keep(personOwned),

@@ -52,6 +52,30 @@ test('formatLargestNonRuntimePaths names the files and .kodyignore', () => {
 	expect(message).toContain('`.kodyignore`')
 })
 
+test('limit hints never recommend ignoring the declared app assets', () => {
+	const hints = publishSizeHints({
+		sourceRoot: 'pkg',
+		files: {
+			'pkg/package.json': JSON.stringify({
+				kody: {
+					app: {
+						entry: './app.ts',
+						assets: { directory: './assets/', immutable: ['./assets'] },
+					},
+				},
+			}),
+			'pkg/app.ts': 'export default {}',
+			'pkg/assets/assets/entry.client-hash.js': 'x'.repeat(100_000),
+			'pkg/assets-old/generate.ts': 'x'.repeat(60_000),
+		},
+	})
+	const message = formatPublishSizeHints(hints, 'credentials')
+	expect(message).toContain('`assets-old/generate.ts`')
+	expect(message).toContain('`.kodyignore`')
+	expect(message).not.toContain('`assets`')
+	expect(message).not.toContain('entry.client-hash.js')
+})
+
 test('largestNonRuntimePaths never suggests ignoring the docs publish requires', () => {
 	const files = {
 		'package.json': JSON.stringify({
@@ -96,4 +120,44 @@ test('publishSizeHints names the runtime inputs and npm dependencies, not tiny c
 	expect(message).toContain('`zod`, `effect`')
 	expect(message).not.toContain('tsconfig.json')
 	expect(formatPublishSizeHints(null)).toBe('')
+})
+
+test('publishSizeHints follows an extensionless entry and can leave out type-only files', () => {
+	const files = {
+		'package.json': JSON.stringify({
+			name: '@example/demo',
+			exports: { '.': { types: './src/api.d.ts', default: './src/index' } },
+			kody: { jobs: { types: { entry: './src/job.ts' } } },
+		}),
+		'src/api.d.ts': 'export type Api = string\n',
+		'src/job.ts': 'export default async () => null\n',
+		'src/index.ts': [
+			"import type { Shape } from './shape.ts'",
+			'import {',
+			'\ttype Other,',
+			'\tvalue,',
+			"} from './value.ts'",
+			"export type { Shape } from './shape.ts'",
+			'export default (): Shape | Other => value',
+		].join('\n'),
+		'src/shape.ts': 'export type Shape = string\n',
+		'src/value.ts': 'export type Other = number\nexport const value = 1\n',
+	}
+
+	expect(
+		publishSizeHints({ files })
+			.runtime.largest.map((hint) => hint.path)
+			.sort(),
+	).toEqual([
+		'src/api.d.ts',
+		'src/index.ts',
+		'src/job.ts',
+		'src/shape.ts',
+		'src/value.ts',
+	])
+	expect(
+		publishSizeHints({ files, runtimeOnly: true })
+			.runtime.largest.map((hint) => hint.path)
+			.sort(),
+	).toEqual(['src/index.ts', 'src/job.ts', 'src/value.ts'])
 })

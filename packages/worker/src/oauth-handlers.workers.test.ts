@@ -21,6 +21,10 @@ import {
 } from '#app/auth-session.ts'
 import { createPasswordHash } from '@kody-internal/shared/password-hash.ts'
 import { invalidClientIdMismatchMessage } from '@kody-internal/shared/oauth-messages.ts'
+import {
+	d1OverloadHeaderValue,
+	transientOverloadHeader,
+} from '@kody-internal/shared/d1-retry.ts'
 import { honeypotFieldName } from '#universal/public-form-protection.ts'
 import { oauthAuthorizeClobberedResubmitMessage } from './oauth-authorize-clobber.ts'
 import { originWorkerHandler } from './origin-handler.ts'
@@ -350,6 +354,9 @@ function createEnv(helpers: OAuthHelpers, appDb?: D1Database) {
 		STORAGE_RUNNER: mockJobDoNamespace('storage-runner-test-id'),
 		PACKAGE_REALTIME_SESSION: mockJobDoNamespace(
 			'package-realtime-session-test-id',
+		),
+		PACKAGE_APP_RATE_LIMIT_BUCKET: mockJobDoNamespace(
+			'package-app-rate-limit-bucket-test-id',
 		),
 		MCP_CLIENT_HUB: mockJobDoNamespace('mcp-client-hub-test-id'),
 	} as unknown as Env
@@ -1038,12 +1045,69 @@ test('worker entrypoint completes Claude-shaped dynamic registration and token e
 	})
 })
 
+test('root protected resource metadata matches the /mcp document headers and leaves MCP discovery on /mcp', async () => {
+	const origin = 'https://app.example'
+	const fetchPrm = (path: string, init?: RequestInit) =>
+		workerFetch(
+			new Request(
+				`https://heykody.dev/.well-known/oauth-protected-resource${path}`,
+				init,
+			),
+		)
+	const corsHeaders = [
+		'access-control-allow-origin',
+		'access-control-allow-methods',
+		'access-control-allow-headers',
+		'access-control-max-age',
+		'cache-control',
+		'content-type',
+	]
+	for (const headers of [undefined, { Origin: origin }]) {
+		const root = await fetchPrm('', { headers })
+		const scoped = await fetchPrm('/mcp', { headers })
+		expect(root.status).toBe(200)
+		for (const name of corsHeaders) {
+			expect([name, root.headers.get(name)]).toEqual([
+				name,
+				scoped.headers.get(name),
+			])
+		}
+	}
+	const preflight = await fetchPrm('', {
+		method: 'OPTIONS',
+		headers: { Origin: origin, 'Access-Control-Request-Method': 'GET' },
+	})
+	expect(preflight.status).toBe(204)
+	expect(preflight.headers.get('access-control-allow-origin')).toBe(origin)
+	const head = await fetchPrm('', { method: 'HEAD' })
+	expect(head.status).toBe(200)
+	expect(await head.text()).toBe('')
+	expect((await fetchPrm('', { method: 'POST' })).status).toBe(405)
+
+	// MCP clients only fall back to the root document when the challenge hint
+	// and the path-aware document are both missing. Both must keep naming /mcp.
+	const challenge = await workerFetch(new Request('https://heykody.dev/mcp'))
+	expect(challenge.status).toBe(401)
+	expect(challenge.headers.get('WWW-Authenticate')).toContain(
+		'resource_metadata="https://heykody.dev/.well-known/oauth-protected-resource/mcp"',
+	)
+	const scoped = (await (await fetchPrm('/mcp')).json()) as { resource: string }
+	expect(scoped.resource).toBe(mcpResource)
+})
+
 test('worker entrypoint advertises OAuth, OIDC, and RFC 9728 resource metadata plus jwks', async () => {
 	const rootPrm = await workerFetch(
 		new Request('https://heykody.dev/.well-known/oauth-protected-resource'),
 	)
-	// v1 serves only the path-aware document for resource `<origin>/mcp`.
-	expect(rootPrm.status).toBe(404)
+	// The root document describes the origin; `/mcp` keeps its own document.
+	expect(rootPrm.status).toBe(200)
+	expect(rootPrm.headers.get('content-type')).toBe('application/json')
+	await expect(rootPrm.json()).resolves.toEqual({
+		resource: 'https://heykody.dev',
+		authorization_servers: ['https://heykody.dev'],
+		scopes_supported: ['openid', 'profile', 'email'],
+		bearer_methods_supported: ['header'],
+	})
 
 	const prm = await workerFetch(
 		new Request('https://heykody.dev/.well-known/oauth-protected-resource/mcp'),
@@ -1061,6 +1125,7 @@ test('worker entrypoint advertises OAuth, OIDC, and RFC 9728 resource metadata p
 	)
 	expect(discovery.status).toBe(200)
 	const metadata = (await discovery.json()) as {
+		scopes_supported?: Array<string>
 		issuer?: string
 		token_endpoint?: string
 		revocation_endpoint?: string
@@ -1070,6 +1135,7 @@ test('worker entrypoint advertises OAuth, OIDC, and RFC 9728 resource metadata p
 		token_endpoint_auth_methods_supported?: Array<string>
 	}
 	expect(metadata.issuer).toBe('https://heykody.dev')
+	expect(metadata.scopes_supported).toEqual(['openid', 'profile', 'email'])
 	expect(metadata.token_endpoint).toBe('https://heykody.dev/oauth/token')
 	expect(metadata.revocation_endpoint).toBe(metadata.token_endpoint)
 	expect(metadata.authorization_response_iss_parameter_supported).toBe(true)
@@ -1785,6 +1851,8 @@ test('worker entrypoint returns OAuth errors for provider-owned route exceptions
 		}),
 	)
 	expect(mcpResponse.status).toBe(500)
+	expect(mcpResponse.headers.get(transientOverloadHeader)).toBeNull()
+	expect(mcpResponse.headers.get('Retry-After')).toBeNull()
 	expect(mcpResponse.headers.get('Content-Type')).toContain('application/json')
 	expect(mcpResponse.headers.get('Access-Control-Allow-Origin')).toBe(
 		'https://gemini.google.com',
@@ -1871,6 +1939,56 @@ test('worker entrypoint returns OAuth errors for provider-owned route exceptions
 	mcpThrow.mockRestore()
 	captureException.mockRestore()
 })
+
+test.each([
+	[
+		{ jsonrpc: '2.0', id: 1, method: 'initialize' },
+		{
+			jsonrpc: '2.0',
+			id: 1,
+			error: { code: -32603, message: 'Internal error' },
+		},
+	],
+	[{ jsonrpc: '2.0', method: 'notifications/initialized' }, null],
+])(
+	'MCP reports D1 overload without changing the JSON-RPC envelope for %j',
+	async (request, expected) => {
+		const provider = vi
+			.spyOn(OAuthProvider.prototype, 'fetch')
+			.mockRejectedValue(
+				new Error(
+					'D1_ERROR: D1 DB is overloaded. Requests queued for too long.',
+				),
+			)
+		const capture = vi
+			.spyOn(Sentry, 'captureException')
+			.mockImplementation(() => '')
+		try {
+			const response = await workerFetch(
+				new Request('https://heykody.dev/mcp', {
+					method: 'POST',
+					headers: {
+						Authorization: 'Bearer test-token',
+						'Content-Type': 'application/json',
+						Accept: 'application/json, text/event-stream',
+					},
+					body: JSON.stringify(request),
+				}),
+			)
+			expect(response.status).toBe(503)
+			expect(response.headers.get('Cache-Control')).toBe('no-store')
+			expect(response.headers.get('Retry-After')).toBe('5')
+			expect(response.headers.get(transientOverloadHeader)).toBe(
+				d1OverloadHeaderValue,
+			)
+			if (expected) await expect(response.json()).resolves.toEqual(expected)
+			else expect(await response.text()).toBe('')
+		} finally {
+			provider.mockRestore()
+			capture.mockRestore()
+		}
+	},
+)
 
 test('worker entrypoint renders OAuth errors for delegated authorize route exceptions', async () => {
 	const response = await workerFetch(
@@ -2266,6 +2384,51 @@ test('malformed max_age returns an OAuth error for silent authorization', async 
 	expect(
 		new URL(silentLocation ?? '').searchParams.get('error_description'),
 	).toMatch(/max_age must be a non-negative integer/i)
+})
+
+test('authorize-info treats only parsed loopback hosts as port-flexible redirects', async () => {
+	async function allowsClientReset(registered: string, requested: string) {
+		const response = await handleAuthorizeInfo(
+			new Request(
+				exampleOAuthUrl('authorize-info', {
+					response_type: 'code',
+					client_id: 'client-123',
+					redirect_uri: requested,
+				}),
+			),
+			createEnv(
+				createHelpers({
+					parseAuthRequest: async () => {
+						throw new Error('Invalid redirect URI')
+					},
+					lookupClient: async () => ({
+						...baseClient,
+						redirectUris: [registered],
+					}),
+				}),
+			),
+		)
+		const body = (await response.json()) as { allowClientReset?: boolean }
+		return body.allowClientReset
+	}
+	expect(
+		await allowsClientReset(
+			'http://[::1]:33418/callback',
+			'http://[::1]:5555/callback',
+		),
+	).toBe(false)
+	expect(
+		await allowsClientReset(
+			'http://127.0.0.1:33418/callback',
+			'http://127.0.0.1:5555/callback',
+		),
+	).toBe(false)
+	expect(
+		await allowsClientReset(
+			'http://127.example.com:33418/callback',
+			'http://127.example.com:5555/callback',
+		),
+	).toBe(true)
 })
 
 test('authorize recovers when a pre-hydration submit clobbers the OAuth query', async () => {

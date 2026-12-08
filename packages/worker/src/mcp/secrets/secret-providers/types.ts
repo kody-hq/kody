@@ -7,6 +7,7 @@ export type SecretProviderBindingRecord = {
 	providerId: string
 	packageId: string
 	doorSecretName: string
+	doorCredentialId: string | null
 	config: Record<string, string>
 	/** Null means anywhere. Distinct from inject. */
 	placement: CredentialFillPlacement | null
@@ -34,7 +35,7 @@ export type SealedProviderResolveResult = {
 	canonicalRef?: string
 }
 
-export type SecretProviderInvokeAction = 'canonicalize' | 'resolve'
+type SecretProviderInvokeAction = 'canonicalize' | 'resolve'
 
 export type SecretProviderInvokeInput = {
 	action: SecretProviderInvokeAction

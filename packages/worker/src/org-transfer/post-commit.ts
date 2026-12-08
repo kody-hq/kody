@@ -6,10 +6,17 @@ import { deleteEntitySourceWithArtifacts } from '#worker/repo/entity-source-clea
 import { mcpClientHubTransferStub } from '#worker/mcp-client/hub-transfer.ts'
 import type { McpHubConnectResult } from '#worker/mcp-client/types.ts'
 import { invalidateInvokeContractFreshness } from '#worker/package-invocations/invoke-contract-cache.ts'
-import { refreshPackageSubscriptionTopicMap } from '#worker/package-invocations/subscription-topic-cache.ts'
+import {
+	bumpPackageSubscriptionTopicGeneration,
+	invalidatePackageSubscriptionTopicMap,
+	refreshPackageSubscriptionTopicMap,
+} from '#worker/package-invocations/subscription-topic-cache.ts'
 import { buildSavedPackageEmbedText } from '#worker/package-registry/embed.ts'
 import { scheduleSavedPackageSearchIndexUpsert } from '#worker/package-registry/search-index-debt.ts'
-import { deleteAllPackageSkillsIndexEntriesForUser } from '#worker/package-registry/skills-index-cache.ts'
+import {
+	deleteAllPackageSkillsIndexEntriesForUser,
+	removePackageSkillsIndexEntries,
+} from '#worker/package-registry/skills-index-cache.ts'
 import { loadPackageManifestBySourceId } from '#worker/package-registry/source.ts'
 import { deleteSavedPackageVector } from '#worker/package-registry/vectorize.ts'
 import { deleteRepoSessionsBySourceForUser } from '#worker/repo/repo-sessions.ts'
@@ -26,6 +33,10 @@ import {
 	type OrgTransferPostCommitResult,
 } from './post-commit-result.ts'
 import { clearOwnerStorage } from './storage-copy.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 /**
  * Cleanup and reindex after the batch commits. The move itself is already
@@ -37,6 +48,12 @@ export async function runOrgTransferPostCommit(input: {
 	baseUrl: string
 	plan: OrgTransferPlan
 	cleanupOrphans: boolean
+	/**
+	 * Package transfers move a few packages out of a possibly large org, so
+	 * every step stays per moved row: whole-owner rescans are left to the
+	 * lazy cache fill instead of running in the apply request.
+	 */
+	scoped?: boolean
 }): Promise<OrgTransferPostCommitResult> {
 	const { env, plan } = input
 	const fromId = plan.from.id
@@ -74,12 +91,24 @@ export async function runOrgTransferPostCommit(input: {
 		const name = String(row['name'])
 		let sourceRemoved = false
 		await step(`remove source MCP server ${name}`, async () => {
-			await sourceHub.removeServerForTransfer({ serverId })
+			await withDeadline(
+				{
+					label: 'source_hub.remove_server_for_transfer',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() => sourceHub.removeServerForTransfer({ serverId }),
+			)
 			sourceRemoved = true
 		})
 		let result: McpHubConnectResult | null = null
 		await step(`connect MCP server ${name}`, async () => {
-			result = await targetHub.connectTransferredServer({ serverId })
+			result = await withDeadline(
+				{
+					label: 'target_hub.connect_transferred_server',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() => targetHub.connectTransferredServer({ serverId }),
+			)
 		})
 		mcpConnections.push(
 			describeOrgTransferMcpConnection({
@@ -94,7 +123,10 @@ export async function runOrgTransferPostCommit(input: {
 	}
 	for (const copy of plan.logoCopies) {
 		await step(`delete source logo ${copy.fromKey}`, () =>
-			env.COMMUNITY_ASSETS.delete(copy.fromKey),
+			withDeadline(
+				{ label: 'community_assets.delete', timeoutMs: outboundTimeoutMs.r2 },
+				() => env.COMMUNITY_ASSETS.delete(copy.fromKey),
+			),
 		)
 	}
 	if (input.cleanupOrphans) {
@@ -147,7 +179,7 @@ export async function runOrgTransferPostCommit(input: {
 		const packageId = String(row['id'])
 		const sourceId = String(row['source_id'])
 		await step(`reindex package ${String(row['kody_id'])}`, async () => {
-			await deleteSavedPackageVector(env, packageId)
+			await deleteSavedPackageVector(env, packageId, fromId)
 			const loaded = await loadPackageManifestBySourceId({
 				env,
 				baseUrl: input.baseUrl,
@@ -175,7 +207,7 @@ export async function runOrgTransferPostCommit(input: {
 	for (const job of plan.jobs) {
 		await step(`reindex job ${job.record.name}`, async () => {
 			const view = toJobView(job.record)
-			await deleteJobVector(env, job.id)
+			await deleteJobVector(env, job.id, fromId)
 			await upsertJobVector(env, {
 				jobId: job.id,
 				userId: toId,
@@ -189,17 +221,35 @@ export async function runOrgTransferPostCommit(input: {
 		})
 	}
 
-	await step('clear source skills index', () =>
-		deleteAllPackageSkillsIndexEntriesForUser({ env, userId: fromId }),
-	)
-	for (const ownerId of [fromId, toId] satisfies Array<OwnerId>) {
-		await step(`refresh subscription topics for ${ownerId}`, () =>
-			refreshPackageSubscriptionTopicMap({
-				env,
-				baseUrl: input.baseUrl,
-				userId: ownerId,
-			}),
+	if (input.scoped) {
+		for (const row of plan.moves.saved_packages) {
+			await step(`clear skills index of ${String(row['kody_id'])}`, () =>
+				removePackageSkillsIndexEntries({
+					env,
+					userId: fromId,
+					packageId: String(row['id']),
+				}),
+			)
+		}
+	} else {
+		await step('clear source skills index', () =>
+			deleteAllPackageSkillsIndexEntriesForUser({ env, userId: fromId }),
 		)
+	}
+	for (const ownerId of [fromId, toId] satisfies Array<OwnerId>) {
+		await step(`refresh subscription topics for ${ownerId}`, async () => {
+			if (!input.scoped) {
+				return await refreshPackageSubscriptionTopicMap({
+					env,
+					baseUrl: input.baseUrl,
+					userId: ownerId,
+				})
+			}
+			// Same invalidation as a refresh; the next wake rescans once.
+			await bumpPackageSubscriptionTopicGeneration({ env, userId: ownerId })
+			await invalidatePackageSubscriptionTopicMap({ env, userId: ownerId })
+			return null
+		})
 		await step(`sync job alarm for ${ownerId}`, () =>
 			syncJobManagerAlarm({ env, userId: ownerId }),
 		)

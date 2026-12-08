@@ -1,8 +1,12 @@
+import { mapWithConcurrency } from '#worker/concurrency.ts'
 import { utcDayKey, utcMonthKey } from '@kody-internal/shared/date-keys.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import { loadOrgUsageWarningsEnabled } from '#worker/orgs/usage-warnings.ts'
-import { sendGatedTransactionalEmail } from '#worker/email/transactional-send-policy.ts'
+import {
+	sendGatedTransactionalEmail,
+	skippedByNotificationPreference,
+} from '#worker/email/transactional-send-policy.ts'
 import {
 	buildUserEntitlementWarningEmail,
 	type UserEntitlementWarningKind,
@@ -72,17 +76,17 @@ const observeOnlyMetricPlaceholders = observeOnlyUsageEventTypes
  * backstops a crossing that send missed.
  */
 
-export const userEntitlementWarningKvKeyPrefix = 'entitlement-warning-user:v3'
-export const userEntitlementWarningSweepLimit = 100
-export const userEntitlementWarningActiveSweepLimit = 80
-export const userEntitlementWarningStockSweepLimit = 40
-export const userEntitlementWarningComputeSweepLimit = 40
+const userEntitlementWarningKvKeyPrefix = 'entitlement-warning-user:v3'
+const userEntitlementWarningSweepLimit = 100
+const userEntitlementWarningActiveSweepLimit = 80
+const userEntitlementWarningStockSweepLimit = 40
+const userEntitlementWarningComputeSweepLimit = 40
 export const userEntitlementApproachingThreshold = 0.8
-export const userEntitlementReachedThreshold = 1
+const userEntitlementReachedThreshold = 1
 const warningSweepConcurrency = 4
 const dailyClaimLookbackDays = 3
-export const userEntitlementWarningDailyClaimTtlSeconds = 36 * 60 * 60
-export const userEntitlementWarningStockClaimTtlSeconds = 30 * 24 * 60 * 60
+const userEntitlementWarningDailyClaimTtlSeconds = 36 * 60 * 60
+const userEntitlementWarningStockClaimTtlSeconds = 30 * 24 * 60 * 60
 
 const stockPackageThreshold = Math.ceil(planLimits.free.maxSavedPackages * 0.8)
 const stockSecretThreshold = Math.ceil(planLimits.free.maxSecrets * 0.8)
@@ -125,11 +129,11 @@ export type UserEntitlementWarningEmailResult =
 			warnedResources: number
 	  }
 
-export function isDailyEntitlementResource(resource: UserWarningResource) {
+function isDailyEntitlementResource(resource: UserWarningResource) {
 	return resource.endsWith('_per_day')
 }
 
-export function isMonthlyComputeWarningResource(
+function isMonthlyComputeWarningResource(
 	resource: UserWarningResource,
 ): resource is ComputeOverageWarningResource {
 	return (
@@ -419,6 +423,7 @@ async function sendThresholdEmailIfNeeded(input: {
 				try {
 					sendResult = await sendGatedTransactionalEmail({
 						db: input.env.APP_DB,
+						notificationEnv: input.env,
 						config: {
 							accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
 							apiBaseUrl: input.env.CLOUDFLARE_API_BASE_URL,
@@ -436,6 +441,11 @@ async function sendThresholdEmailIfNeeded(input: {
 					})
 				} catch (error) {
 					console.warn('user-entitlement-warning-send-failed', error)
+					return
+				}
+				if (skippedByNotificationPreference(sendResult)) {
+					// Email off: the Browser push (if any) still claims this warning.
+					anySent = true
 					return
 				}
 				if (!sendResult.ok) {
@@ -829,25 +839,4 @@ export async function listUsersForEntitlementWarningSweep(
 		if (byUserId.size >= userEntitlementWarningSweepLimit) break
 	}
 	return [...byUserId.values()]
-}
-
-async function mapWithConcurrency<T>(
-	items: ReadonlyArray<T>,
-	concurrency: number,
-	mapper: (item: T) => Promise<void>,
-): Promise<void> {
-	if (items.length === 0) return
-	const limit = Math.max(1, Math.min(concurrency, items.length))
-	let nextIndex = 0
-	await Promise.all(
-		Array.from({ length: limit }, async () => {
-			while (nextIndex < items.length) {
-				const index = nextIndex
-				nextIndex += 1
-				const item = items[index]
-				if (item === undefined) return
-				await mapper(item)
-			}
-		}),
-	)
 }

@@ -3,7 +3,7 @@
  * internet-visible is approved without the owner's click when the resolved
  * capability set is empty (nothing for the owner to approve), nothing in the
  * package's resolved dependency tree declares a credential or any other
- * capability, and a security audit with verdict `pass` is recorded for the
+ * capability, and a security audit whose computed verdict is `pass` is recorded for the
  * package's current published commit and capability fingerprint. It is tried
  * when `packageUpdate` or the settings toggle turns internet-visible on, and
  * again when `packageSecurityAuditRecord` records a pass while a `went_public`
@@ -20,7 +20,7 @@ import {
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { approveWentPublicRequest } from '#app/account-package-approval-requests.ts'
-import { loadPublishedCredentialNeeds } from '#worker/credentials/credential-needs-closure.ts'
+import { computePublishedSourceCredentialNeedsForPublish } from '#worker/credentials/credential-needs-closure.ts'
 import { isPackageCredentialSuppliersEnabled } from '#worker/credentials/credential-suppliers-flag.ts'
 import { logOrgAuditEvent } from '#worker/orgs/org-audit.ts'
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
@@ -51,11 +51,7 @@ import {
 
 export const selfPublishAuditAction = 'package.went_public.self_publish'
 
-export type {
-	SelfPublishBlocker,
-	SelfPublishBlockerDetail,
-	SelfPublishBlockerReason,
-} from './self-publish-blocker-detail.ts'
+export type { SelfPublishBlockerDetail } from './self-publish-blocker-detail.ts'
 
 export type SelfPublishEligibility =
 	| { eligible: true }
@@ -175,11 +171,10 @@ async function evaluateTreePackage(
 			})),
 		}
 	}
-	const needs = await loadPublishedCredentialNeeds({
+	const needs = await computePublishedSourceCredentialNeedsForPublish({
 		env,
 		userId: source.user_id,
 		sourceId,
-		fresh: true,
 		request: flagMemo,
 	})
 	if (needs.length > 0) {
@@ -329,8 +324,8 @@ export async function evaluateSelfPublish(input: {
 	if (audit.verdict !== 'pass') {
 		return {
 			eligible: false,
-			blocker: 'audit_concerns',
-			reasons: [{ kind: 'audit_concerns' }],
+			blocker: 'audit_not_passed',
+			reasons: [{ kind: 'audit_not_passed', verdict: audit.verdict }],
 		}
 	}
 	return { eligible: true }

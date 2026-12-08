@@ -1,11 +1,13 @@
+import { mapWithConcurrency } from '#worker/concurrency.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { listPackageWebhooks } from '#worker/package-registry/manifest.ts'
 import { loadPackageManifestBySourceId } from '#worker/package-registry/source.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
+import { webhookCredentialNeedRefs } from '#worker/credentials/credential-needs.ts'
+import { isWebhookSecretNeedMapped } from './secret-needs.ts'
 import { webhookEndpointNotOffSql } from './repo.ts'
 import {
-	mapWithConcurrency,
 	readWebhookDeliveries,
 	webhookOwnerScanConcurrency,
 } from './delivery-outcomes.ts'
@@ -16,18 +18,20 @@ const endpointPageSize = 1_000
  * `implicit_url_secret`: the manifest declares the webhook without
  * `verification`, so ingress treats it as `url-secret` (supported).
  * `url_secret`: it declares `verification: { type: 'url-secret' }`.
- * `signature`: it declares an HMAC scheme. `undeclared`: the manifest no longer
+ * `signature`: it declares an HMAC scheme. `oidc_jwt`: it declares
+ * `verification: { type: 'oidc-jwt' }` (a signed bearer JWT). `undeclared`: the manifest no longer
  * declares it, so ingress refuses deliveries. `manifest_unavailable`: the
  * package or its manifest could not be read.
  */
-export type WebhookVerificationStatus =
+type WebhookVerificationStatus =
 	| 'implicit_url_secret'
 	| 'url_secret'
 	| 'signature'
+	| 'oidc_jwt'
 	| 'undeclared'
 	| 'manifest_unavailable'
 
-export type WebhookVerificationScanEndpoint = {
+type WebhookVerificationScanEndpoint = {
 	ownerId: OwnerId
 	ownerSlug: string | null
 	endpointId: string
@@ -41,6 +45,12 @@ export type WebhookVerificationScanEndpoint = {
 		header: string | null
 		secretName: string | null
 	} | null
+	secretNeedMapped: boolean | null
+	secretNeeds: Array<{
+		source: 'verification' | 'prove'
+		key: string
+		mapped: boolean
+	}>
 	delivered: number
 	lastDeliveredAt: string | null
 }
@@ -48,6 +58,7 @@ export type WebhookVerificationScanEndpoint = {
 export type WebhookVerificationScan = {
 	since: string
 	endpointsScanned: number
+	secretNeedOwners: number
 	ownersFailed: Array<OwnerId>
 	truncated: boolean
 	totals: Record<WebhookVerificationStatus, number> & {
@@ -99,19 +110,10 @@ async function listWebhookEndpoints(db: D1Database, includeDisabled: boolean) {
 	}
 }
 
-/**
- * Which live webhook URLs rely on URL-secret-only auth, judged from each
- * package's current manifest the same way ingress reads it, with successful
- * deliveries since `since` from each owner's RunLog. Reporting only; nothing
- * here changes how a webhook authenticates.
- */
-export async function scanWebhookVerification(input: {
+async function loadWebhookVerificationInventory(input: {
 	env: Env
-	since: string
-	includeSignature: boolean
 	includeDisabled?: boolean
-}): Promise<WebhookVerificationScan> {
-	const since = new Date(input.since).toISOString()
+}) {
 	const rows = await listWebhookEndpoints(
 		input.env.APP_DB,
 		input.includeDisabled === true,
@@ -154,47 +156,100 @@ export async function scanWebhookVerification(input: {
 		},
 	)
 
-	const endpoints: Array<WebhookVerificationScanEndpoint> = rows.map((row) => {
+	return rows.map((row) => {
 		const webhooks = row.source_id
 			? manifests.get(`${row.user_id}:${row.source_id}`)
 			: null
 		const declared = webhooks?.find(
 			(webhook) => webhook.name === row.webhook_name,
 		)
-		const status: WebhookVerificationStatus = !webhooks
-			? 'manifest_unavailable'
-			: !declared
-				? 'undeclared'
-				: !declared.verification
-					? 'implicit_url_secret'
-					: declared.verification.type === 'url-secret'
-						? 'url_secret'
-						: 'signature'
 		return {
-			ownerId: row.user_id as OwnerId,
-			ownerSlug: row.owner_slug,
-			endpointId: row.id,
-			packageId: row.package_id,
-			packageKodyId: row.kody_id,
-			webhookName: row.webhook_name,
-			enabled: row.enabled === 1,
-			status,
-			verification: !declared?.verification
-				? null
-				: declared.verification.type === 'url-secret'
-					? { type: 'url-secret', header: null, secretName: null }
-					: {
-							type: declared.verification.type,
-							header: declared.verification.header,
-							secretName: declared.verification.secretName ?? null,
-						},
-			delivered: 0,
-			lastDeliveredAt: null,
+			row,
+			declared,
+			manifestAvailable: !!webhooks,
+			endpoint: {
+				id: row.id,
+				userId: row.user_id as OwnerId,
+				packageId: row.package_id,
+			},
 		}
 	})
+}
+
+export async function scanWebhookVerification(input: {
+	env: Env
+	since: string
+	includeSignature: boolean
+	includeDisabled?: boolean
+}): Promise<WebhookVerificationScan> {
+	const since = new Date(input.since).toISOString()
+	const inventory = await loadWebhookVerificationInventory(input)
+	const endpoints = await mapWithConcurrency(
+		inventory,
+		webhookOwnerScanConcurrency,
+		async ({
+			row,
+			declared,
+			endpoint,
+			manifestAvailable,
+		}): Promise<WebhookVerificationScanEndpoint> => {
+			const status: WebhookVerificationStatus = !manifestAvailable
+				? 'manifest_unavailable'
+				: !declared
+					? 'undeclared'
+					: !declared.verification
+						? 'implicit_url_secret'
+						: declared.verification.type === 'url-secret'
+							? 'url_secret'
+							: declared.verification.type === 'oidc-jwt'
+								? 'oidc_jwt'
+								: 'signature'
+			const secretNeeds = await Promise.all(
+				(declared ? webhookCredentialNeedRefs(declared) : []).map(
+					async (ref) => ({
+						...ref,
+						mapped: await isWebhookSecretNeedMapped({
+							env: input.env,
+							endpoint,
+							key: ref.key,
+						}),
+					}),
+				),
+			)
+			return {
+				ownerId: row.user_id as OwnerId,
+				ownerSlug: row.owner_slug,
+				endpointId: row.id,
+				packageId: row.package_id,
+				packageKodyId: row.kody_id,
+				webhookName: row.webhook_name,
+				enabled: row.enabled === 1,
+				status,
+				secretNeedMapped:
+					secretNeeds.find((need) => need.source === 'verification')?.mapped ??
+					null,
+				secretNeeds,
+				verification: !declared?.verification
+					? null
+					: declared.verification.type === 'url-secret'
+						? { type: 'url-secret', header: null, secretName: null }
+						: declared.verification.type === 'oidc-jwt'
+							? { type: 'oidc-jwt', header: 'authorization', secretName: null }
+							: {
+									type: declared.verification.type,
+									header: declared.verification.header,
+									secretName: declared.verification.secretName ?? null,
+								},
+				delivered: 0,
+				lastDeliveredAt: null,
+			}
+		},
+	)
 
 	const reported = endpoints.filter(
-		(endpoint) => input.includeSignature || endpoint.status !== 'signature',
+		(endpoint) =>
+			input.includeSignature ||
+			(endpoint.status !== 'signature' && endpoint.status !== 'oidc_jwt'),
 	)
 	const byOwner = new Map<OwnerId, Array<WebhookVerificationScanEndpoint>>()
 	for (const endpoint of reported) {
@@ -255,6 +310,11 @@ export async function scanWebhookVerification(input: {
 	return {
 		since,
 		endpointsScanned: endpoints.length,
+		secretNeedOwners: new Set(
+			endpoints
+				.filter((endpoint) => endpoint.secretNeeds.length > 0)
+				.map((endpoint) => endpoint.ownerId),
+		).size,
 		ownersFailed: deliveryScans
 			.filter((scan) => scan.failed)
 			.map((scan) => scan.ownerId),
@@ -263,6 +323,7 @@ export async function scanWebhookVerification(input: {
 			implicit_url_secret: implicitUrlSecret.length,
 			url_secret: countStatus('url_secret'),
 			signature: countStatus('signature'),
+			oidc_jwt: countStatus('oidc_jwt'),
 			undeclared: countStatus('undeclared'),
 			manifest_unavailable: countStatus('manifest_unavailable'),
 			implicitUrlSecretOwners: new Set(

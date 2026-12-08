@@ -169,7 +169,10 @@ async function resolveWith<U extends CredentialUse>(
 	}
 	const subject = resolver.auditSubject(credential)
 	const audit = (outcome: CredentialResolutionOutcome) => {
-		const subjects = auditSubjectFor(subject, credential)
+		const subjects = [
+			...auditSubjectFor(subject, credential),
+			...(subject.companions ?? []),
+		]
 		for (const row of subjects) {
 			scheduleCredentialResolutionAudit({
 				env: input.env,
@@ -317,7 +320,7 @@ function fetchAuditCacheKey(input: {
 function fetchCredentialIdentity(credential: CredentialTarget): string | null {
 	switch (credential.use) {
 		case 'secret':
-			return `secret\0${credential.requestHost ?? ''}\0${credential.scope ?? ''}\0${credential.name}`
+			return `secret\0${credential.requestHost ?? ''}\0${credential.scope ?? ''}\0${credential.name}\0${credential.credentialId ?? ''}`
 		case 'integration-token':
 			return `integration-token\0${credential.requestHost ?? ''}\0${credential.name}\0${credential.packageKodyId ?? ''}`
 		case 'provider-secret':
@@ -543,14 +546,14 @@ async function assertActorHasOrgAccess(
 				message:
 					'You no longer have access to this org, so its credentials cannot be used.',
 			})
-		})()
-		orgAccessByRequest.set(request, check)
-		// Only a definite "no access" is cached; a failed lookup is retried.
-		check.catch((error: unknown) => {
+		})().catch((error: unknown) => {
+			// Only a definite "no access" is cached; a failed lookup is retried.
 			if (!(error instanceof AuthorizationError)) {
 				orgAccessByRequest.delete(request)
 			}
+			throw error
 		})
+		orgAccessByRequest.set(request, check)
 	}
 	await check
 }

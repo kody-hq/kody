@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import {
 	personalOrgId,
@@ -41,6 +42,7 @@ import type {
 } from '#universal/loader-data.ts'
 import {
 	loadOnboardingData,
+	loadOnboardingAgentState,
 	loadPublicOnboardingData,
 } from '#app/onboarding-data.ts'
 import { anonymousPersonalizedJsonCacheHeaders } from '#app/anonymous-html-cache.ts'
@@ -90,7 +92,7 @@ export async function loadChecklist(
 	return { username, items: checklist.items, dismissed }
 }
 
-export async function attachOnboardingProgress(
+async function attachOnboardingProgress(
 	env: Env,
 	userId: OwnerId,
 	personId: OwnerId,
@@ -127,7 +129,8 @@ export async function loadPersistedPackageName(
 		const packages = await listSavedPackagesByUserId(env.APP_DB, { userId })
 		const name = packages[0]?.name?.trim()
 		return name ? name : null
-	} catch {
+	} catch (error) {
+		reportHandledError('load-persisted-package-name', error)
 		return null
 	}
 }
@@ -165,7 +168,8 @@ async function loadOnboardingMcpChooserOverlay(
 			}),
 		)
 		return { settings, statusByServerId }
-	} catch {
+	} catch (error) {
+		reportHandledError('load-onboarding-mcp-chooser-overlay', error)
 		return { settings: [], statusByServerId: undefined }
 	}
 }
@@ -181,7 +185,8 @@ export async function loadOnboardingFeaturedMcpServers(
 			return listDisconnectedOnboardingFeaturedMcpServers()
 		}
 		return overlayOnboardingFeaturedMcpServers(overlay)
-	} catch {
+	} catch (error) {
+		reportHandledError('load-onboarding-featured-mcp-servers', error)
 		return listDisconnectedOnboardingFeaturedMcpServers()
 	}
 }
@@ -220,7 +225,7 @@ async function loadOnboardingChooserMcpState(
 	}
 }
 
-export async function loadOnboardingChooserFields(
+async function loadOnboardingChooserFields(
 	env: Env,
 	request: Request,
 	userId?: OwnerId | null,
@@ -251,11 +256,12 @@ export async function loadOnboardingChooserFields(
 	}
 }
 
-async function loadOnboardingResumeProgress(
+export async function loadOnboardingResumeProgress(
 	env: Env,
 	userId: OwnerId,
 	personId: OwnerId,
 ): Promise<OnboardingWizardProgress> {
+	// Agent connections belong to the person; the access win is scoped to the org.
 	const helpers = await resolveOAuthHelpers<OAuthGrantListHelpers>(env)
 	const [inbound, hasAccessWin] = await Promise.all([
 		loadInboundMcpConnectionState(helpers, personId),
@@ -268,48 +274,30 @@ async function loadOnboardingResumeProgress(
 	}
 }
 
-export async function redirectOnboardingIndex(env: Env, request: Request) {
-	const requestUrl = new URL(request.url)
-	const user = await readAuthenticatedAppUser(request, env, {
-		prefetchFeatureFlags: true,
-	})
-	if (!user) {
-		return Response.redirect(
-			new URL(onboardingIndexRedirectHref(requestUrl.search), request.url),
-			302,
-		)
-	}
+export async function readOnboardingIndexDestination(
+	env: Env,
+	request: Request,
+	search: string,
+) {
+	const user = await readAuthenticatedAppUser(request, env)
+	if (!user) return onboardingIndexRedirectHref(search)
 	if (!user.emailVerified) {
-		return redirectUnverifiedToPending(request)
+		const redirectTo = normalizeRedirectTo(
+			new URLSearchParams(search).get('redirectTo'),
+		)
+		return redirectTo
+			? `/pending-verification?redirectTo=${encodeURIComponent(redirectTo)}`
+			: '/pending-verification'
 	}
 	const progress = await loadOnboardingResumeProgress(
 		env,
 		personalOrgIdForPerson(user.mcpUser),
-		// OAuth connections are person-owned; the chooser inventory is org-owned.
 		personalOrgId(user.mcpUser.userId),
 	)
-	return Response.redirect(
-		new URL(
-			onboardingIndexRedirectHref(requestUrl.search, progress),
-			request.url,
-		),
-		302,
-	)
+	return onboardingIndexRedirectHref(search, progress)
 }
 
-export function redirectUnverifiedToPending(request: Request) {
-	const requestUrl = new URL(request.url)
-	const redirectTo = normalizeRedirectTo(
-		requestUrl.searchParams.get('redirectTo'),
-	)
-	const pendingUrl = new URL('/pending-verification', requestUrl)
-	if (redirectTo) {
-		pendingUrl.searchParams.set('redirectTo', redirectTo)
-	}
-	return Response.redirect(pendingUrl, 302)
-}
-
-export async function withOnboardingHighlights(
+async function withOnboardingHighlights(
 	env: Env,
 	data: OnboardingLoaderData,
 	serverTiming?: Array<ServerTimingEntry>,
@@ -351,19 +339,24 @@ export async function readOnboardingPageData(env: Env, request: Request) {
 		}
 	}
 	// Keep unverified callers' setup fields empty until verification succeeds.
-	const chooser = user.emailVerified
-		? await pushServerTiming(serverTiming, 'listings', () =>
-				loadOnboardingChooserFields(
-					env,
-					request,
-					personalOrgIdForPerson(user.mcpUser),
-				),
-			)
-		: null
+	const personId = personalOrgId(user.mcpUser.userId)
+	const [chooser, agentState] = await Promise.all([
+		user.emailVerified
+			? pushServerTiming(serverTiming, 'listings', () =>
+					loadOnboardingChooserFields(
+						env,
+						request,
+						personalOrgIdForPerson(user.mcpUser),
+					),
+				)
+			: null,
+		loadOnboardingAgentState(env, personId),
+	])
 	const onboarding = await loadOnboardingData({
 		env,
 		requestUrl: request.url,
-		personId: personalOrgId(user.mcpUser.userId),
+		personId,
+		agentState,
 		username: user.username,
 		emailVerified: user.emailVerified,
 		...chooser,
@@ -372,7 +365,7 @@ export async function readOnboardingPageData(env: Env, request: Request) {
 		await attachOnboardingProgress(
 			env,
 			personalOrgIdForPerson(user.mcpUser),
-			personalOrgId(user.mcpUser.userId),
+			personId,
 			user.username,
 			onboarding,
 		)

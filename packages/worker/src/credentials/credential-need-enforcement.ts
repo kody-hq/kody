@@ -10,6 +10,7 @@
  * limits a run by anyone but its author, and implicit user-secret read stays.
  * Ad hoc code (no package id) is never limited. Placement stays fill-anywhere;
  * this is about declaration only.
+ * Remove when: issue #3836 phase 3 enforces credential stamps on every package.
  */
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
@@ -23,8 +24,16 @@ import {
 } from '#worker/feature-flags/service.ts'
 import { loadPersonalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import { getSavedPackageByIdInAnyOrg } from '#worker/package-registry/repo.ts'
-import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
-import { loadPublishedCredentialNeeds } from './credential-needs-closure.ts'
+import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
+import { toUnheldSourceView } from '#worker/repo/serving-commit.ts'
+import {
+	credentialSlotPrefixCoversName,
+	type SavedPackageRecord,
+} from '#worker/package-registry/types.ts'
+import {
+	loadPublishedCredentialNeeds,
+	recomputeCredentialNeedsForEnforcementRetry,
+} from './credential-needs-closure.ts'
 import {
 	isSecretProviderNeed,
 	normalizeSecretProviderNeedId,
@@ -32,6 +41,7 @@ import {
 	type CredentialNeed,
 } from './credential-needs.ts'
 import { packageCarriesCredentialStamp } from './credential-stamp-presence.ts'
+import { pendingCredentialApprovalUrl } from './pending-credential-approval-url.ts'
 
 export const credentialNeedUndeclaredCode = 'credential_need_undeclared'
 
@@ -56,13 +66,17 @@ export class CredentialNeedUndeclaredError extends McpCallerError {
 	readonly key: string
 	/** The message without its leading code. */
 	readonly detail: string
-	constructor(input: { key: string; message: string }) {
+	readonly approvalUrl?: string
+	constructor(input: { key: string; message: string; approvalUrl?: string }) {
 		// The code leads the message so a fetch rejection, which carries only
 		// the message, still says which error it is.
-		super(`[${credentialNeedUndeclaredCode}] ${input.message}`)
+		super(
+			`[${credentialNeedUndeclaredCode}] ${input.message}${input.approvalUrl ? ` Review the pending change at ${input.approvalUrl}.` : ''}`,
+		)
 		this.name = 'CredentialNeedUndeclaredError'
 		this.key = input.key
 		this.detail = input.message
+		this.approvalUrl = input.approvalUrl
 	}
 }
 
@@ -76,7 +90,7 @@ type EnforcedPackage =
 			stamped: boolean
 			saved: SavedPackageRecord | null
 			stored: () => Promise<Declarations>
-			fresh: () => Promise<Declarations>
+			dependencyRetry: () => Promise<Declarations>
 	  }
 
 const enforcementByRequest = new WeakMap<
@@ -158,15 +172,26 @@ export function findDeclaredNeed(
 	}
 	const key = referenceKey(reference)
 	const kinds = fillingKinds(reference)
-	return (
-		declarations.find(
-			(need) =>
-				need.key === key &&
-				// Saved-credential uses never resolve through a provider slot.
-				!isSecretProviderNeed(need) &&
-				(kinds === null || need.kind == null || kinds.includes(need.kind)),
-		) ?? null
-	)
+	const fills = (need: CredentialNeed) =>
+		// Saved-credential uses never resolve through a provider slot.
+		!isSecretProviderNeed(need) &&
+		(kinds === null || need.kind == null || kinds.includes(need.kind))
+	const exact = declarations.find((need) => need.key === key && fills(need))
+	if (exact) return exact
+	// A `prefix: true` need also covers `<key>-<purpose>` names. Only uses
+	// that name a credential match it: `credential(key)` resolves the need's
+	// own mapping, so a longer key there would silently read the default
+	// account. The longest matching key wins.
+	if (reference.use !== 'secret' && reference.use !== 'integration') {
+		return null
+	}
+	let covering: CredentialNeed | null = null
+	for (const need of declarations) {
+		if (need.prefix !== true || !fills(need)) continue
+		if (!credentialSlotPrefixCoversName(need.key, key)) continue
+		if (!covering || need.key.length > covering.key.length) covering = need
+	}
+	return covering
 }
 
 export function isCredentialReferenceDeclared(
@@ -217,6 +242,7 @@ function undeclaredError(
 	saved: SavedPackageRecord | null,
 	stamped: boolean,
 	declarations: Declarations,
+	approvalUrl?: string,
 ) {
 	const key = referenceKey(reference)
 	const subject = saved ? `Package ${saved.name}` : 'This package'
@@ -226,10 +252,15 @@ function undeclaredError(
 	const fix =
 		reference.use === 'provider'
 			? providerFix(reference, declarations)
-			: `Add "${key}" to kody.credentials in its package.json (with a description) and publish again.`
+			: `Add "${key}" to kody.credentials in its package.json (with a description) and publish again.${
+					reference.use === 'key'
+						? ''
+						: ' If it names accounts as "<slot>-<purpose>", set prefix: true on that slot instead.'
+				}`
 	return new CredentialNeedUndeclaredError({
 		key,
 		message: `${subject} uses ${describeUse(reference)} without declaring it. ${rule} ${fix}`,
+		approvalUrl,
 	})
 }
 
@@ -276,20 +307,26 @@ async function loadEnforcedPackage(input: {
 			stamped,
 			saved: null,
 			stored: empty,
-			fresh: empty,
+			dependencyRetry: empty,
 		}
 	}
 	// Author exemption is the legacy flag path. A stamp replaces it.
+	// Remove when: no published package declares `ownerCredentialForVisitors`.
 	if (!stamped && (await isAuthorsOwnPackage({ ...input, saved }))) {
 		return { kind: 'exempt' }
 	}
-	const declarations = (fresh: boolean) =>
-		memo(() =>
-			loadPublishedCredentialNeeds({
+	// Declarations of the commit the app runs, not one held for approval.
+	const source = memo(async () => {
+		const row = await getEntitySourceById(input.env.APP_DB, saved.sourceId)
+		return row ? toUnheldSourceView(row) : null
+	})
+	const declarations = (load: typeof loadPublishedCredentialNeeds) =>
+		memo(async () =>
+			load({
 				env: input.env,
 				userId: saved.userId,
 				sourceId: saved.sourceId,
-				fresh,
+				source: await source(),
 				request: input.request,
 			}),
 		)
@@ -297,8 +334,9 @@ async function loadEnforcedPackage(input: {
 		kind: 'enforced',
 		stamped,
 		saved,
-		stored: declarations(false),
-		fresh: declarations(true),
+		stored: declarations(loadPublishedCredentialNeeds),
+		// A dependency can declare a new need after this package published.
+		dependencyRetry: declarations(recomputeCredentialNeedsForEnforcementRetry),
 	}
 }
 
@@ -317,9 +355,11 @@ function enforcedPackageFor(input: {
 	const cacheKey = `${input.orgId}\n${input.packageId}`
 	let loaded = byPackage.get(cacheKey)
 	if (!loaded) {
-		loaded = loadEnforcedPackage(input)
+		loaded = loadEnforcedPackage(input).catch((error: unknown) => {
+			byPackage.delete(cacheKey)
+			throw error
+		})
 		byPackage.set(cacheKey, loaded)
-		loaded.catch(() => byPackage.delete(cacheKey))
 	}
 	return loaded
 }
@@ -338,9 +378,11 @@ function isEnforcementOn(env: Env, request: RequestContext | null) {
 	if (!request) return load()
 	let enabled = flagByRequest.get(request)
 	if (!enabled) {
-		enabled = load()
+		enabled = load().catch((error: unknown) => {
+			flagByRequest.delete(request)
+			throw error
+		})
 		flagByRequest.set(request, enabled)
-		enabled.catch(() => flagByRequest.delete(request))
 	}
 	return enabled
 }
@@ -459,10 +501,20 @@ export async function assertCredentialUsesDeclared(input: {
 	const stored = await enforced.stored()
 	const missing = references.filter((reference) => !record(reference, stored))
 	if (missing.length === 0) return declared
-	const fresh = await enforced.fresh()
+	const fresh = await enforced.dependencyRetry()
 	const undeclared = missing.find((reference) => !record(reference, fresh))
 	if (undeclared) {
-		throw undeclaredError(undeclared, enforced.saved, enforced.stamped, fresh)
+		const approvalUrl = await pendingCredentialApprovalUrl({
+			env: input.env,
+			saved: enforced.saved,
+		})
+		throw undeclaredError(
+			undeclared,
+			enforced.saved,
+			enforced.stamped,
+			fresh,
+			approvalUrl,
+		)
 	}
 	return declared
 }

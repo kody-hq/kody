@@ -1,3 +1,4 @@
+import { isolateState } from '@kody-internal/shared/isolate-state.ts'
 import {
 	base64UrlToBytes,
 	bytesToBase64Url,
@@ -7,7 +8,10 @@ import {
 	ownerIdFromStored,
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
-import type { OrgRole } from '@kody-internal/shared/request-context.ts'
+import {
+	orgRoles,
+	type OrgRole,
+} from '@kody-internal/shared/request-context.ts'
 import type { RuntimePackageAppVisitor } from '@kody-internal/shared/runtime-worker.ts'
 import { sha256Base64Url } from '@kody-internal/shared/sha256.ts'
 import type { PackageAppServeOwner } from '#worker/package-runtime/package-app-serve.ts'
@@ -64,16 +68,16 @@ type StoredTicket = {
 	oe: string
 }
 
-const orgRoles: ReadonlyArray<OrgRole> = ['owner', 'admin', 'member', 'billing']
-
-export function parsePackageAppTicketKeys(raw: string | undefined) {
+function parsePackageAppTicketKeys(raw: string | undefined) {
 	return (raw ?? '')
 		.split(',')
 		.map((key) => key.trim())
 		.filter((key) => key.length > 0)
 }
 
-let cachedKeys: { source: string; keys: Array<CryptoKey> } | null = null
+const cachedKeys = isolateState(
+	(): { source: string; keys: Array<CryptoKey> } | null => null,
+)
 
 async function getTicketKeys(env: Env) {
 	const configured = parsePackageAppTicketKeys(env.PACKAGE_APP_TICKET_KEYS)
@@ -88,7 +92,7 @@ async function getTicketKeys(env: Env) {
 		sources = [cookieSecret]
 	}
 	const source = sources.join('\n')
-	if (cachedKeys?.source === source) return cachedKeys.keys
+	if (cachedKeys.current?.source === source) return cachedKeys.current.keys
 	const keys = await Promise.all(
 		sources.map((secret) =>
 			crypto.subtle.importKey(
@@ -100,13 +104,8 @@ async function getTicketKeys(env: Env) {
 			),
 		),
 	)
-	cachedKeys = { source, keys }
+	cachedKeys.current = { source, keys }
 	return keys
-}
-
-/** Clears the imported key cache so tests can swap secrets. */
-export function resetPackageAppTicketKeysForTests() {
-	cachedKeys = null
 }
 
 async function ticketCookieName(slug: string, secure: boolean) {
@@ -146,7 +145,8 @@ function isStoredTicket(value: unknown): value is StoredTicket {
 		isText(record.app) &&
 		isFiniteNumber(record.exp) &&
 		isFiniteNumber(record.ep) &&
-		(record.role === null || orgRoles.includes(record.role as OrgRole)) &&
+		(record.role === null ||
+			(orgRoles as ReadonlyArray<string>).includes(record.role as OrgRole)) &&
 		isText(record.vu) &&
 		isText(record.ou) &&
 		isText(record.od) &&

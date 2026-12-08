@@ -1,5 +1,26 @@
+import { readFileSync } from 'node:fs'
+import { posix as path } from 'node:path'
 import { defineConfig } from 'knip/config'
+import { defaultProductionEntryPath } from './tools/check-origin-production-exports.ts'
+import { parseJsonc } from './tools/ci/resource-utils.ts'
 import { toolCliEntryFiles } from './tools/knip-tool-entries.ts'
+import {
+	workerBundlerSourceEntries,
+	wranglerAdditionalModuleConfigPaths,
+} from './tools/worker-additional-module-allowlist.ts'
+
+const workerWorkspace = 'packages/worker'
+const siblingWranglerWorkerEntries = wranglerAdditionalModuleConfigPaths
+	.filter((configPath) => path.dirname(configPath) !== workerWorkspace)
+	.map((configPath) => {
+		const { main } = parseJsonc<{ main: string }>(
+			readFileSync(new URL(configPath, import.meta.url), 'utf8'),
+		)
+		return path.relative(
+			workerWorkspace,
+			path.join(path.dirname(configPath), main),
+		)
+	})
 
 export default defineConfig({
 	include: ['files', 'exports', 'types'],
@@ -7,6 +28,12 @@ export default defineConfig({
 		'.': {
 			entry: [
 				...toolCliEntryFiles(process.cwd()),
+				// Husky hooks and Nx targets run these directly.
+				'tools/git-hook-checks.ts',
+				'tools/run-node-tests.ts',
+				'tools/run-tsc.ts',
+				'tools/run-unit-test-shards.ts',
+				'tools/run-workers-tests.ts',
 				'tools/files-spike/browser.ts',
 				'tools/files-spike/worker.ts',
 				'tools/files-spike/vitest.config.ts',
@@ -17,6 +44,7 @@ export default defineConfig({
 				'tools/markdown-perf/sample-entry.mjs',
 				'e2e/**/*.ts',
 				'vitest*.ts',
+				'playwright*.config.ts',
 			],
 			project: ['tools/**/*.{ts,js,mjs,cjs}', '*.ts', 'e2e/**/*.ts'],
 		},
@@ -25,8 +53,6 @@ export default defineConfig({
 				'src/bin.ts',
 				'src/cli.ts',
 				'src/skill-refresh.ts',
-				'scripts/build.mjs',
-				'scripts/bench.mjs',
 				'test/**/*.ts',
 			],
 			project: ['src/**/*.ts', 'scripts/**/*.mjs', 'test/**/*.ts'],
@@ -35,6 +61,7 @@ export default defineConfig({
 			entry: [
 				'cli-host.cjs',
 				'preload.cjs',
+				'package-app-preload.cjs',
 				'electron-builder*.cjs',
 				'test/**/*.cjs',
 			],
@@ -53,8 +80,19 @@ export default defineConfig({
 				'start/routes/**/*.{ts,tsx}',
 				// Vite builds these independent sandbox scripts by filename.
 				'start/pages/file-viewers/hosts/{docx,xlsx,pptx}.ts',
-				'src/mcp/capabilities/**/*.ts',
 				'src/mcp/instructions/**/*.ts',
+				...siblingWranglerWorkerEntries,
+				// The Vite environment and preview workflow load these by path.
+				defaultProductionEntryPath,
+				'src/og/harfbuzz-worker.ts',
+				// Dynamic imports point to the built .mjs output, not the TS entries.
+				...Object.values(workerBundlerSourceEntries),
+				// The CLI publish builder bundles this by path.
+				'src/publish-offload/builder-workerd-entry.ts',
+				// Vitest configs alias Cloudflare modules to these by path.
+				'src/test-support/*-stub.ts',
+				// Vitest substitutes these Node implementations via resolve.alias.
+				'src/og/og-{binary-assets,image-assets,resvg-wasm}.node.ts',
 			],
 			project: [
 				'src/**/*.{ts,tsx}',
@@ -67,6 +105,9 @@ export default defineConfig({
 			project: ['src/**/*.ts'],
 		},
 		'packages/highlight-worker': {
+			project: ['src/**/*.ts'],
+		},
+		'packages/push-queue-worker': {
 			project: ['src/**/*.ts'],
 		},
 		'packages/api-worker': {
@@ -85,8 +126,9 @@ export default defineConfig({
 			entry: ['smoke-probe.ts'],
 			project: ['*.ts'],
 		},
+		// Every file here is an entry through the package's wildcard export,
+		// which the other workspaces need to import by subpath.
 		'packages/shared': {
-			entry: ['src/**/*.ts'],
 			project: ['src/**/*.ts'],
 		},
 		'packages/mock-servers/cloudflare': {

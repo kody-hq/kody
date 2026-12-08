@@ -5,6 +5,7 @@ import { z } from 'zod'
 import { routes } from '#universal/routes.ts'
 import type { AccountCredentialsResponse } from '#universal/credentials-list.ts'
 import { parseRouteInput } from './route-input.ts'
+import { parseCredentialCreateQuery } from '#universal/credential-contracts.ts'
 
 const orgSlug = z.string().regex(/^[a-zA-Z0-9_-]+$/)
 const segment = z
@@ -40,6 +41,7 @@ export const loadCredentialsPage = createServerFn({ method: 'GET' })
 					? `/${encodeURIComponent(data.credentialId)}`
 					: '')
 		const params = new URLSearchParams(data.search)
+		const creation = data.create ? parseCredentialCreateQuery(params) : null
 		const search = params.size ? `?${params}` : ''
 		const { bindings, user } = await loadScopedCollection({
 			orgSlug: data.orgSlug,
@@ -51,6 +53,13 @@ export const loadCredentialsPage = createServerFn({ method: 'GET' })
 				env: bindings,
 				user,
 				selectedId: data.create ? null : (data.credentialId ?? null),
+				listPackageLabelsOnly: !data.create && !data.credentialId,
+				creationPackageLabelIds: creation
+					? [
+							...creation.allowedPackages,
+							...(creation.packageScopedTo ? [creation.packageScopedTo] : []),
+						]
+					: undefined,
 			})
 		return {
 			payload,
@@ -61,6 +70,22 @@ export const loadCredentialsPage = createServerFn({ method: 'GET' })
 				search,
 			),
 		}
+	})
+
+export const loadCredentialsPackageChoices = createServerFn({ method: 'GET' })
+	.validator(z.object({ orgSlug }))
+	.handler(async ({ data }) => {
+		const [{ loadScopedCollection }, { loadCredentialPackageChoices }] =
+			await Promise.all([
+				import('./collection-context.ts'),
+				import('../../src/app/account-credentials-data'),
+			])
+		const { bindings, user } = await loadScopedCollection({
+			orgSlug: data.orgSlug,
+			section: 'credentials',
+			returnTo: routes.orgCredentials.href(data),
+		})
+		return loadCredentialPackageChoices({ env: bindings, user })
 	})
 
 const credentialApprovalPageInput = z.object({
@@ -95,6 +120,7 @@ export const loadCredentialApprovalPage = createServerFn({ method: 'GET' })
 		)
 		const { loadPackagePage } = await import('../../src/app/package-page')
 		const page = await loadPackagePage({
+			view: 'tab',
 			env: bindings,
 			request,
 			username: data.orgSlug,
@@ -166,11 +192,24 @@ export const loadPackageCredentialsPage = createServerFn({ method: 'GET' })
 			pathname + search,
 		)
 		const params = { username: data.orgSlug, kodyId: data.kodyId }
-		const page = await loadPackagePage({ env: bindings, request, ...params })
+		const page = await loadPackagePage({
+			env: bindings,
+			request,
+			...params,
+			view: 'tab',
+			includeOpenMergeRequestCount: true,
+		})
 		if (page.kind === 'no_access') {
 			const { packageNoAccessResult } = await import('./package-no-access.ts')
 			return { ...packageNoAccessResult(page, pathname), payload: null }
 		}
+		if (page.kind === 'redirect')
+			throw redirect({
+				href: `${page.to}/${data.view}${search}`,
+				statusCode: 302,
+			})
+		if (page.kind !== 'page' || !page.ownerPackage || !page.viewerIsOwner)
+			throw notFound()
 		const { loadPackageMappingScopeForViewer } =
 			await import('../../src/app/package-credentials-access.ts')
 		const scope = await loadPackageMappingScopeForViewer({
@@ -179,14 +218,12 @@ export const loadPackageCredentialsPage = createServerFn({ method: 'GET' })
 			user,
 			...params,
 		})
-		if (page.kind === 'redirect')
-			throw redirect({
-				href: `${page.to}/${data.view}${search}`,
-				statusCode: 302,
-			})
-		if (page.kind !== 'page' || !page.ownerPackage || !page.viewerIsOwner)
-			throw notFound()
-		const view = scope ? await buildPackageCredentialsView(scope) : null
+		const view = scope
+			? await buildPackageCredentialsView(scope, {
+					tab: data.view,
+					includePickerChoices: false,
+				})
+			: null
 		const payload: PackageCredentialsLoaderData = {
 			ok: true,
 			shell: {
@@ -203,6 +240,7 @@ export const loadPackageCredentialsPage = createServerFn({ method: 'GET' })
 				viewerCanManage: page.viewerCanManage,
 				viewerCanManageAccess: page.viewerCanManageAccess,
 				viewerCanSeeConnectedPeople: page.viewerCanSeeConnectedPeople,
+				openMergeRequestCount: page.openMergeRequestCount,
 			},
 			view,
 			viewError: view
@@ -219,4 +257,41 @@ export const loadPackageCredentialsPage = createServerFn({ method: 'GET' })
 				search,
 			),
 		}
+	})
+
+export const loadPackageMappingPicker = createServerFn({ method: 'GET' })
+	.validator(z.object({ orgSlug, kodyId: segment, needKey: z.string().min(1) }))
+	.handler(async ({ data }) => {
+		const [
+			{ loadPersonalCollection },
+			{ loadPackagePage },
+			{ loadPackageMappingScopeForViewer },
+			{ buildPackageMappingPickerChoices },
+		] = await Promise.all([
+			import('./collection-context.ts'),
+			import('../../src/app/package-page'),
+			import('../../src/app/package-credentials-access.ts'),
+			import('../../src/credentials/package-credential-mappings'),
+		])
+		const params = { username: data.orgSlug, kodyId: data.kodyId }
+		const { bindings, request, user } = await loadPersonalCollection(
+			routes.communityPackage.href(params) + '/mappings',
+		)
+		const page = await loadPackagePage({
+			env: bindings,
+			request,
+			...params,
+			view: 'tab',
+		})
+		if (page.kind !== 'page' || !page.ownerPackage || !page.viewerIsOwner)
+			throw notFound()
+		const scope = await loadPackageMappingScopeForViewer({
+			env: bindings,
+			request,
+			user,
+			...params,
+		})
+		const need = scope?.needs.find(({ key }) => key === data.needKey)
+		if (!scope || !need) throw notFound()
+		return buildPackageMappingPickerChoices(scope, need)
 	})

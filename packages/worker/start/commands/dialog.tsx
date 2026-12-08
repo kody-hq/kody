@@ -1,6 +1,7 @@
 /** @jsxImportSource @emotion/react */
+import { Inline, stackCss } from '../components/layout.tsx'
 import { orgSlugFromPathname } from '#universal/org-pages.ts'
-import { useEffect, useId, useRef, useState } from 'react'
+import { useCallback, useId, useRef, useState } from 'react'
 import { useHotkeys, formatForDisplay } from '@tanstack/react-hotkeys'
 import { useRouter } from '@tanstack/react-router'
 import { useQueries, useQueryClient } from '@tanstack/react-query'
@@ -8,20 +9,21 @@ import { useJobCommands } from './job-commands.ts'
 import type { SessionInfo } from '#client/session.ts'
 import { searchCommands } from '#start/server/command-search'
 import { toast } from '#client/toast.ts'
-import { colors } from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 import { renderIcon } from '../components/icon.tsx'
-import { ShortcutSettings } from './shortcut-settings.tsx'
-import { commandHotkeys } from './hotkeys.ts'
+import { appHotkeys, menuResultDigits } from './hotkeys.ts'
 import { commandCatalog } from './catalog.ts'
 import { rankCommands, parseCommandQuery, type Command } from './model.ts'
 import { readCommandHistory, saveCommandHistory } from './preferences.ts'
 import {
 	dialogCss,
-	inputCss,
 	rowCss,
 	footerCss,
-	smallButtonCss,
+	pressedCss,
+	compactSelectCss,
 } from './styles.ts'
+import { Button } from '../components/button.tsx'
+import { Input, Select } from '../components/input.tsx'
 
 export function CommandDialog({
 	session,
@@ -29,12 +31,15 @@ export function CommandDialog({
 	pageCommands,
 	scopeLabel,
 	onClose,
+	onShortcuts,
 }: {
 	session: SessionInfo | null
 	pathname: string
-	pageCommands: Command[]
+	pageCommands: Array<Command>
 	scopeLabel?: string
 	onClose: () => void
+	/** Close the menu and open the keyboard shortcuts dialog. */
+	onShortcuts: () => void
 }) {
 	const router = useRouter()
 	const queryClient = useQueryClient()
@@ -42,6 +47,7 @@ export function CommandDialog({
 	const input = useRef<HTMLInputElement>(null)
 	const confirmationHeading = useRef<HTMLHeadingElement>(null)
 	const list = useRef<HTMLDivElement>(null)
+	const debounceTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
 	const id = useId()
 	const [query, setQuery] = useState('')
 	const [debounced, setDebounced] = useState('')
@@ -58,7 +64,6 @@ export function CommandDialog({
 	const [busy, setBusy] = useState(false)
 	const busyRef = useRef(false)
 	const [error, setError] = useState<string | null>(null)
-	const [help, setHelp] = useState(false)
 	const historyKey = `kody:commands:v1:${session?.username ?? 'public'}`
 	const [history, setHistory] = useState(() => readCommandHistory(historyKey))
 	const [favorites, setFavorites] = useState(false)
@@ -181,7 +186,7 @@ export function CommandDialog({
 									cached.state.data !== undefined,
 							)
 							.sort((a, b) => b.state.dataUpdatedAt - a.state.dataUpdatedAt)[0]
-							?.state.data as Command[] | undefined) ??
+							?.state.data as Array<Command> | undefined) ??
 						[],
 				)
 			: [],
@@ -212,7 +217,7 @@ export function CommandDialog({
 	const selected = selectionId
 		? results.find((command) => command.id === selectionId)
 		: results[Math.min(index, Math.max(0, results.length - 1))]
-	const rows: Command[] = actions
+	const rows: Array<Command> = actions
 		? [
 				{
 					...actions,
@@ -252,9 +257,8 @@ export function CommandDialog({
 	const active = selectionId
 		? rows.find((command) => command.id === selectionId)
 		: rows[Math.min(index, Math.max(0, rows.length - 1))]
-	useEffect(() => {
-		if (selectionId === null && active) setSelectionId(active.id)
-	}, [selectionId, active?.id])
+	const activeId = active?.id
+	if (selectionId === null && activeId) setSelectionId(activeId)
 	function selectIndex(next: number) {
 		setIndex(next)
 		setSelectionId(rows[next]?.id ?? null)
@@ -265,6 +269,8 @@ export function CommandDialog({
 	}
 	function updateQuery(value: string) {
 		setQuery(value)
+		clearTimeout(debounceTimer.current)
+		debounceTimer.current = setTimeout(() => setDebounced(value), 180)
 		resetSelection()
 		setActions(null)
 		setError(null)
@@ -327,9 +333,6 @@ export function CommandDialog({
 		if (confirmation) {
 			setConfirmation(null)
 			requestAnimationFrame(() => input.current?.focus())
-		} else if (help) {
-			setHelp(false)
-			requestAnimationFrame(() => input.current?.focus())
 		} else if (actions) {
 			setActions(null)
 			resetSelection()
@@ -338,29 +341,27 @@ export function CommandDialog({
 	useHotkeys(
 		[
 			{
-				hotkey: commandHotkeys['commands.open'],
+				hotkey: appHotkeys['commands.open'],
 				callback: back,
 				options: { requireReset: true, ignoreInputs: 'auto' },
 			},
 			{
-				hotkey: 'Escape',
+				hotkey: appHotkeys['menu.back'],
 				callback: back,
-				options: { meta: { name: 'Back or close' } },
 			},
 			{
-				hotkey: 'ArrowDown',
+				hotkey: appHotkeys['menu.next'],
 				callback: () =>
 					selectIndex(
 						rows.length ? (rows.indexOf(active!) + 1) % rows.length : 0,
 					),
 				options: {
-					meta: { name: 'Next result' },
 					target: input,
-					enabled: !confirmation && !help,
+					enabled: !confirmation,
 				},
 			},
 			{
-				hotkey: 'ArrowUp',
+				hotkey: appHotkeys['menu.previous'],
 				callback: () =>
 					selectIndex(
 						rows.length
@@ -368,38 +369,35 @@ export function CommandDialog({
 							: 0,
 					),
 				options: {
-					meta: { name: 'Previous result' },
 					target: input,
-					enabled: !confirmation && !help,
+					enabled: !confirmation,
 				},
 			},
 			{
-				hotkey: 'Enter',
+				hotkey: appHotkeys['menu.open'],
 				callback: () => void execute(active),
 				options: {
-					meta: { name: 'Open selected' },
 					target: input,
-					enabled: !confirmation && !help && !busy,
+					enabled: !confirmation && !busy,
 				},
 			},
 			{
-				hotkey: 'Mod+Enter',
+				hotkey: appHotkeys['menu.confirm'],
 				callback: () =>
 					void execute(confirmation ?? active, Boolean(confirmation)),
-				options: { meta: { name: 'Confirm action' }, enabled: !help && !busy },
+				options: { enabled: !busy },
 			},
 			{
-				hotkey: 'Mod+P',
+				hotkey: appHotkeys['menu.favorite'],
 				callback: () => {
 					if (selected) togglePin(selected)
 				},
 				options: {
-					meta: { name: 'Favorite selected' },
-					enabled: !confirmation && !help,
+					enabled: !confirmation,
 				},
 			},
 			{
-				hotkey: 'Mod+ArrowRight',
+				hotkey: appHotkeys['menu.actions'],
 				callback: () => {
 					if (selected) {
 						setActions(selected)
@@ -407,66 +405,62 @@ export function CommandDialog({
 					}
 				},
 				options: {
-					meta: { name: 'Result actions' },
-					enabled: !actions && !confirmation && !help,
+					enabled: !actions && !confirmation,
 				},
 			},
 			{
-				hotkey: 'Mod+ArrowLeft',
+				hotkey: appHotkeys['menu.results'],
 				callback: () => {
 					setActions(null)
 					resetSelection()
 				},
 				options: {
-					meta: { name: 'Back to results' },
 					enabled: Boolean(actions),
 				},
 			},
-			...(
-				[
-					'Mod+1',
-					'Mod+2',
-					'Mod+3',
-					'Mod+4',
-					'Mod+5',
-					'Mod+6',
-					'Mod+7',
-					'Mod+8',
-					'Mod+9',
-				] as const
-			).map((hotkey, i) => ({
-				hotkey,
-				callback: () => void execute(rows[i]),
-				options: { enabled: !confirmation && !help && !busy },
+			...menuResultDigits.map((digit) => ({
+				hotkey: appHotkeys[`menu.result${digit}`],
+				callback: () => void execute(rows[digit - 1]),
+				options: { enabled: !confirmation && !busy },
 			})),
 		],
 		{ target: dialog, ignoreInputs: false, preventDefault: true },
 	)
-	useEffect(() => {
-		if (confirmation) confirmationHeading.current?.focus()
-		else if (!help) input.current?.focus()
-	}, [actions, confirmation, help])
-	useEffect(() => {
-		const timeout = setTimeout(() => setDebounced(query), 180)
-		return () => clearTimeout(timeout)
-	}, [query])
-	useEffect(() => {
+	const confirmationHeadingRef = useCallback(
+		(node: HTMLHeadingElement | null) => {
+			confirmationHeading.current = node
+			if (node) node.focus()
+		},
+		// oxlint-disable-next-line react/exhaustive-deps -- refocus when the action list changes
+		[actions],
+	)
+	const inputRef = useCallback(
+		(node: HTMLInputElement | null) => {
+			input.current = node
+			if (node) node.focus()
+		},
+		// oxlint-disable-next-line react/exhaustive-deps -- refocus when the action list changes
+		[actions],
+	)
+	const dialogRef = useCallback((node: HTMLDialogElement | null) => {
+		dialog.current = node
+		if (!node) return
 		const previous = document.activeElement
-		dialog.current?.showModal()
+		node.showModal()
 		input.current?.focus()
 		return () => {
+			dialog.current = null
+			clearTimeout(debounceTimer.current)
+			// Ref cleanup runs before removal, so leave modal mode first.
+			node.close()
 			if (previous instanceof HTMLElement && previous.isConnected)
 				previous.focus()
 		}
 	}, [])
-	useEffect(() => {
-		list.current
-			?.querySelector('[aria-selected="true"]')
-			?.scrollIntoView({ block: 'nearest' })
-	}, [index, selectionId])
 	return (
+		// oxlint-disable-next-line kody-custom/no-raw-dialog -- command palette owns its own combobox focus model.
 		<dialog
-			ref={dialog}
+			ref={dialogRef}
 			aria-label={scopeLabel ?? 'Search and commands'}
 			css={dialogCss}
 			onCancel={(event) => {
@@ -476,52 +470,50 @@ export function CommandDialog({
 			closedby="any"
 		>
 			{confirmation ? (
-				<div css={{ padding: 24 }}>
+				<div css={[{ padding: spacing.lg }, stackCss('md')]}>
 					<h2
-						ref={confirmationHeading}
+						ref={confirmationHeadingRef}
 						tabIndex={-1}
-						css={{ fontSize: 18, marginTop: 0 }}
+						css={{ fontSize: 18, margin: 0 }}
 					>
 						{confirmation.title}
 					</h2>
-					<p>{confirmation.confirm}</p>
-					<div css={{ display: 'flex', gap: 8 }}>
-						<button
-							css={smallButtonCss}
+					<p css={{ margin: 0 }}>{confirmation.confirm}</p>
+					<Inline gap="sm">
+						<Button
+							variant="secondary"
+							size="xs"
+
 							disabled={busy}
 							onClick={() => void execute(confirmation, true)}
 						>
 							{busy ? 'Working…' : 'Confirm'}{' '}
 							<kbd>{formatForDisplay('Mod+Enter')}</kbd>
-						</button>
-						<button css={smallButtonCss} disabled={busy} onClick={back}>
+						</Button>
+						<Button
+							variant="secondary"
+							size="xs"
+							disabled={busy}
+							onClick={back}
+						>
 							Cancel
-						</button>
-					</div>
+						</Button>
+					</Inline>
 				</div>
-			) : help ? (
-				<ShortcutSettings
-					onBack={() => {
-						setHelp(false)
-						requestAnimationFrame(() => input.current?.focus())
-					}}
-				/>
 			) : (
 				<>
 					<div
 						css={{
 							display: 'flex',
 							alignItems: 'center',
-							gap: 12,
-							padding: '16px 20px',
+							gap: spacing.md,
+							padding: `${spacing.md} ${spacing.lg}`,
 							borderBottom: `1px solid ${colors.border}`,
 						}}
 					>
 						{renderIcon('search', { size: '20px' })}
-						<input
-							ref={input}
-							data-field-ring
-							css={inputCss}
+						<Input
+							ref={inputRef}
 							value={query}
 							onChange={(event) => updateQuery(event.target.value)}
 							placeholder={
@@ -540,56 +532,60 @@ export function CommandDialog({
 							autoComplete="off"
 							maxLength={200}
 						/>
-						<button
-							css={smallButtonCss}
+						<Button
+							variant="secondary"
+							size="xs"
+
 							onClick={back}
 							aria-label="Close commands"
 						>
 							Esc
-						</button>
+						</Button>
 					</div>
 					<div
 						css={{
 							display: 'flex',
-							gap: 8,
-							padding: '10px 16px',
+							gap: spacing.sm,
+							padding: `${spacing.sm} ${spacing.md}`,
 							flexWrap: 'wrap',
 							alignItems: 'center',
 							borderBottom: `1px solid ${colors.border}`,
 						}}
 					>
 						{actions ? (
-							<button
-								css={smallButtonCss}
+							<Button
+								variant="secondary"
+								size="xs"
+
 								onClick={() => {
 									setActions(null)
 									resetSelection()
 								}}
 							>
 								Back
-							</button>
+							</Button>
 						) : (
 							<>
-								{!scopeLabel && (
-									<select
-										aria-label="Search workspace"
-										value={slug ?? ''}
-										onChange={(event) => {
-											setSlug(event.target.value)
-											resetSelection()
-										}}
-										css={{ ...smallButtonCss, maxWidth: 230 }}
-									>
-										{session?.organizations?.map((org) => (
-											<option key={org.slug} value={org.slug}>
-												@{org.slug}
-											</option>
-										))}
-										{!session ? <option value="">Kody</option> : null}
-									</select>
-								)}
-								<button
-									css={smallButtonCss}
+								<Select
+									aria-label="Search workspace"
+									value={slug ?? ''}
+									onChange={(event) => {
+										setSlug(event.target.value)
+										resetSelection()
+									}}
+									css={compactSelectCss}
+								>
+									{session?.organizations?.map((org) => (
+										<option key={org.slug} value={org.slug}>
+											@{org.slug}
+										</option>
+									))}
+									{!session ? <option value="">Kody</option> : null}
+								</Select>
+								<Button
+									variant="secondary"
+									size="xs"
+									css={pressedCss}
 									aria-pressed={favorites}
 									onClick={() => {
 										setFavorites((value) => !value)
@@ -597,22 +593,22 @@ export function CommandDialog({
 									}}
 								>
 									Favorites
-								</button>
-								{!scopeLabel && (
-									<button
-										css={smallButtonCss}
-										aria-pressed={parsed.commandsOnly}
-										onClick={() =>
-											updateQuery(
-												parsed.commandsOnly
-													? query.replace(/^\s*>\s*/, '')
-													: `> ${query}`,
-											)
-										}
-									>
-										Commands
-									</button>
-								)}
+								</Button>
+								<Button
+									variant="secondary"
+									size="xs"
+									css={pressedCss}
+									aria-pressed={parsed.commandsOnly}
+									onClick={() =>
+										updateQuery(
+											parsed.commandsOnly
+												? query.replace(/^\s*>\s*/, '')
+												: `> ${query}`,
+										)
+									}
+								>
+									Commands
+								</Button>
 							</>
 						)}
 						<span
@@ -637,7 +633,7 @@ export function CommandDialog({
 							overflowY: 'auto',
 							maxHeight: 'min(440px, 52dvh)',
 							minHeight: 160,
-							padding: 8,
+							padding: spacing.sm,
 						}}
 					>
 						{rows.map((command, i) => (
@@ -647,6 +643,7 @@ export function CommandDialog({
 								role="option"
 								tabIndex={-1}
 								aria-selected={active?.id === command.id}
+								ref={active?.id === command.id ? scrollIntoNearest : undefined}
 								css={rowCss}
 								onMouseMove={() => selectIndex(i)}
 								onClick={() => void execute(command)}
@@ -676,7 +673,7 @@ export function CommandDialog({
 										{history[command.id]?.pinned ? (
 											<span
 												aria-label="Favorite"
-												css={{ marginLeft: 6, color: colors.primary }}
+												css={{ marginLeft: spacing.sm, color: colors.primary }}
 											>
 												★
 											</span>
@@ -712,7 +709,7 @@ export function CommandDialog({
 							</div>
 						))}
 						{rows.length === 0 ? (
-							<p css={{ padding: 24, color: colors.textMuted }}>
+							<p css={{ padding: spacing.lg, color: colors.textMuted }}>
 								{favorites
 									? 'No matching favorites. Select a result and use Favorite to save it.'
 									: loading
@@ -724,20 +721,26 @@ export function CommandDialog({
 						) : null}
 					</div>
 					<div css={footerCss}>
-						<button css={smallButtonCss} onClick={() => setHelp(true)}>
-							Keyboard shortcuts
-						</button>
+						<span css={keyboardOnlyCss}>
+							<Button variant="secondary" size="xs" onClick={onShortcuts}>
+								Keyboard shortcuts
+							</Button>
+						</span>
 						<span css={{ marginLeft: 'auto' }}>↑ ↓</span>
-						<button
-							css={smallButtonCss}
+						<Button
+							variant="secondary"
+							size="xs"
+
 							disabled={!active || busy}
 							onClick={() => void execute(active)}
 						>
 							{busy ? 'Working…' : 'Open'} ↵
-						</button>
+						</Button>
 						{!actions ? (
-							<button
-								css={smallButtonCss}
+							<Button
+								variant="secondary"
+								size="xs"
+
 								disabled={!selected}
 								onClick={() => {
 									if (selected) {
@@ -747,30 +750,48 @@ export function CommandDialog({
 								}}
 							>
 								Actions {formatForDisplay('Mod+ArrowRight')}
-							</button>
+							</Button>
 						) : null}
 					</div>
 				</>
 			)}
 			{error ? (
-				<p role="alert" css={{ padding: '0 20px', color: colors.text }}>
+				<p
+					role="alert"
+					css={{ padding: `0 ${spacing.lg}`, color: colors.text }}
+				>
 					{error}
 				</p>
 			) : null}
 			{failures.length ? (
-				<div role="status" css={{ padding: '8px 20px', fontSize: 12 }}>
+				<div
+					role="status"
+					css={{ padding: `${spacing.sm} ${spacing.lg}`, fontSize: 12 }}
+				>
 					Could not search {failures.join(', ')}.{' '}
-					<button
-						css={smallButtonCss}
+					<Button
+						variant="secondary"
+						size="xs"
+
 						onClick={() => {
 							for (const search of searches)
 								if (search.isError) void search.refetch()
 						}}
 					>
 						Retry
-					</button>
+					</Button>
 				</div>
 			) : null}
 		</dialog>
 	)
 }
+
+function scrollIntoNearest(node: HTMLElement | null) {
+	node?.scrollIntoView({ block: 'nearest' })
+}
+
+/** Hidden on touch-only devices, where there is no keyboard to use. */
+const keyboardOnlyCss = {
+	display: 'contents',
+	'@media (hover: none) and (pointer: coarse)': { display: 'none' },
+} as const

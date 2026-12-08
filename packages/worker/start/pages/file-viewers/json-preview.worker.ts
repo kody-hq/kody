@@ -5,7 +5,7 @@ import {
 	type JsonResponse,
 } from '#universal/json-preview.ts'
 const values = new Map<string, unknown>()
-const keys = new Map<string, string[]>()
+const keys = new Map<string, Array<string>>()
 function send(message: JsonResponse) {
 	self.postMessage(message)
 }

@@ -13,6 +13,7 @@ import {
 	packageOwnerEntitlementEmail,
 	resolvePackageOwnerContext,
 } from '#worker/package-registry/package-owner.ts'
+import { isRepoSessionSourceBranchMismatchMessage } from '#worker/repo/repo-session-caller-error.ts'
 import { repoSessionRpc } from '#worker/repo/repo-session-rpc.ts'
 import {
 	countActiveRepoSessions,
@@ -28,6 +29,10 @@ import {
 	repoOpenSessionInputSchema,
 	repoOpenSessionOutputSchema,
 } from './repo-shared.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 const openSessionTransientRetryDelaysMs = [100, 500] as const
 
@@ -58,6 +63,9 @@ function mapOpenSessionError(error: unknown): never {
 			{ cause: error },
 		)
 	}
+	if (isRepoSessionSourceBranchMismatchMessage(message)) {
+		throw new McpCallerError(message, { cause: error })
+	}
 	throw error
 }
 
@@ -65,6 +73,7 @@ export const repoOpenSessionCapability = defineDomainCapability(
 	capabilityDomainNames.repo,
 	{
 		name: 'repoOpenSession',
+		walletGuard: 'repo_change',
 		contextRuns: 'allow',
 		orgPermission: 'package:write',
 		description:
@@ -85,6 +94,7 @@ export const repoOpenSessionCapability = defineDomainCapability(
 				userId: owner.ownerUserId,
 				ownerScope: owner.ownerScope,
 				args,
+				caller: { env: ctx.env, request: ctx.callerContext.request },
 			})
 			if (requested.resolvedTarget.kind === 'package') {
 				await authorizePackageWrite(
@@ -109,13 +119,17 @@ export const repoOpenSessionCapability = defineDomainCapability(
 						'Active repo session does not match the requested source. Discard the current session before opening a new source.',
 					)
 				}
-				const session = await repoSessionRpc(
-					ctx.env,
-					existingSession.id,
-				).getSessionInfo({
-					sessionId: existingSession.id,
-					userId: owner.ownerUserId,
-				})
+				const session = await withDeadline(
+					{
+						label: 'repo_session.get_session_info',
+						timeoutMs: outboundTimeoutMs.durableObject,
+					},
+					() =>
+						repoSessionRpc(ctx.env, existingSession.id).getSessionInfo({
+							sessionId: existingSession.id,
+							userId: owner.ownerUserId,
+						}),
+				)
 				return {
 					...session,
 					resolved_target: requested.resolvedTarget,
@@ -139,15 +153,22 @@ export const repoOpenSessionCapability = defineDomainCapability(
 			for (;;) {
 				const sessionId = createRepoSessionId()
 				try {
-					session = await repoSessionRpc(ctx.env, sessionId).openSession({
-						sessionId,
-						sourceId: requested.source.id,
-						userId: owner.ownerUserId,
-						baseUrl: ctx.callerContext.baseUrl,
-						conversationId: args.conversation_id ?? null,
-						sourceRoot: args.source_root ?? requested.source.source_root,
-						defaultBranch: args.default_branch ?? null,
-					})
+					session = await withDeadline(
+						{
+							label: 'repo_session.open_session',
+							timeoutMs: outboundTimeoutMs.durableObject,
+						},
+						() =>
+							repoSessionRpc(ctx.env, sessionId).openSession({
+								sessionId,
+								sourceId: requested.source.id,
+								userId: owner.ownerUserId,
+								baseUrl: ctx.callerContext.baseUrl,
+								conversationId: args.conversation_id ?? null,
+								sourceRoot: args.source_root ?? requested.source.source_root,
+								defaultBranch: args.default_branch ?? null,
+							}),
+					)
 					break
 				} catch (error) {
 					const message = getErrorMessage(error)

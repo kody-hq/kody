@@ -2,17 +2,18 @@ import {
 	assertTokenSafeApiUrl,
 	capabilityProxyUrl,
 } from './capability-proxy.js'
-import { cliName, defaultApiUrl, defaultMcpUrl } from './defaults.js'
+import { defaultApiUrl, defaultMcpUrl } from './defaults.js'
 import { summarizeNonJsonErrorBody } from './http-error-body.js'
 import {
 	formatUnreachableApiMessage,
 	requestSentStatus,
 	type RequestSentStatus,
 } from './network-error.js'
-import { readPackageVersion } from './package-info.js'
+import { cliApiHeaders } from './client-telemetry.js'
 import type { StoredApiToken } from './api-token-store.js'
 import { storedCredentialsFromApiToken } from './cli-credential.js'
 import {
+	loadCredentials,
 	saveCredentials,
 	type SecretBackend,
 	type StoreResolution,
@@ -50,7 +51,7 @@ export const cliTokenLifetimeAliases = {
 	},
 } as const
 
-type CliTokenLifetimeAlias = keyof typeof cliTokenLifetimeAliases
+export type CliTokenLifetimeAlias = keyof typeof cliTokenLifetimeAliases
 
 /**
  * Resolved lifetime for redeem. Alias form keeps the label only for the
@@ -82,6 +83,7 @@ export type BootstrapRedeemResponse = {
 	max_expires_at?: string | null
 	created_via?: string
 	login_org?: { slug: string } | null
+	org_binding?: 'org' | 'user'
 }
 
 type BootstrapRedeemRequestBody =
@@ -275,10 +277,11 @@ export async function redeemBootstrapCode(input: {
 	try {
 		response = await fetchFn(url, {
 			method: 'POST',
+			redirect: 'error',
 			headers: {
 				accept: 'application/json',
 				'content-type': 'application/json',
-				'user-agent': `${cliName}/${readPackageVersion()}`,
+				...cliApiHeaders(),
 			},
 			body: JSON.stringify(
 				lifetime ? bootstrapRedeemRequestBody(code, lifetime) : { code },
@@ -331,23 +334,40 @@ function saveRedeemedCredential(input: {
 	stored: StoredApiToken
 	mcpUrl?: string
 	org?: string
+	orgBinding?: 'org' | 'user'
 	backend?: SecretBackend
 	resolution?: StoreResolution
 }): { backend: SecretBackend } {
+	const mcpUrl = input.mcpUrl || defaultMcpUrl
+	const apiUrl = input.stored.apiUrl
+	if (!input.org) {
+		// Without an org the token would sit in `pending` while commands keep
+		// using the active org's older login for this API host.
+		const active = loadCredentials(mcpUrl, input.backend, input.resolution, {
+			apiUrl,
+		})
+		if (active?.org) {
+			throw new Error(
+				`Bootstrap redeem named no org, so the new credential would not replace the saved login for org "${active.org}". Run \`kody logout --org ${active.org}\`, then mint a new code and run \`kody auth bootstrap\` again.`,
+			)
+		}
+	}
 	const expiresAt = input.stored.expiresAt
 		? Date.parse(input.stored.expiresAt)
 		: undefined
 	return saveCredentials(
 		storedCredentialsFromApiToken({
-			mcpUrl: input.mcpUrl || defaultMcpUrl,
+			mcpUrl,
 			token: input.stored.token,
 			expiresAt,
 			scopes: input.stored.scopes ?? [],
 			...(input.org ? { org: input.org } : {}),
-			apiUrl: input.stored.apiUrl,
+			apiUrl,
+			...(input.orgBinding ? { orgBinding: input.orgBinding } : {}),
 		}),
 		input.backend,
 		input.resolution,
+		{ apiUrl },
 	)
 }
 
@@ -385,6 +405,7 @@ export async function authBootstrap(input: {
 		stored,
 		mcpUrl: input.mcpUrl,
 		org: redeemed.login_org?.slug,
+		orgBinding: redeemed.org_binding,
 		backend: input.backend,
 		resolution: input.resolution,
 	})
@@ -482,6 +503,8 @@ export async function authBootstrapWithScopes(input: {
 	scopes: ReadonlyArray<string>
 	lifetime: ResolvedCliTokenLifetime
 	mint: (params: Record<string, unknown>) => Promise<unknown>
+	/** `--org` the mint targeted, if any. */
+	org?: string
 	apiUrl?: string
 	mcpUrl?: string
 	fetchFn?: typeof fetch
@@ -502,10 +525,21 @@ export async function authBootstrapWithScopes(input: {
 		fetchFn: input.fetchFn,
 	})
 	const stored = storedApiTokenFromRedeem({ apiUrl, redeemed })
+	// This user's own credential minted the code, so an org-less redeem
+	// replaces the login for the org it targeted.
 	const saved = saveRedeemedCredential({
 		stored,
 		mcpUrl: input.mcpUrl,
-		org: redeemed.login_org?.slug,
+		org:
+			redeemed.login_org?.slug ??
+			input.org ??
+			loadCredentials(
+				input.mcpUrl || defaultMcpUrl,
+				input.backend,
+				input.resolution,
+				{ apiUrl },
+			)?.org,
+		orgBinding: redeemed.org_binding,
 		backend: input.backend,
 		resolution: input.resolution,
 	})
@@ -567,6 +601,9 @@ function parseRedeemResponse(body: unknown): BootstrapRedeemResponse {
 			isRecord(body.login_org) && typeof body.login_org.slug === 'string'
 				? { slug: body.login_org.slug }
 				: null,
+		...(body.org_binding === 'user' || body.org_binding === 'org'
+			? { org_binding: body.org_binding }
+			: {}),
 	}
 }
 

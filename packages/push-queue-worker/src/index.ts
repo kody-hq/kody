@@ -10,6 +10,10 @@ import {
 	type RepoPushQueueEvent,
 	type RepoPushQueueStore,
 } from './repo-push-queue.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export type PushQueueWorkerEnv = {
 	REPO_PUSH_QUEUE_V1: DurableObjectNamespace
@@ -65,12 +69,14 @@ export class RepoPushQueueV1 extends DurableObject<PushQueueWorkerEnv> {
 		super(ctx, env)
 		this.#queue = new RepoPushQueue({
 			store: createDurableObjectPushQueueStore(ctx.storage),
+			// oxlint-disable-next-line kody-custom/require-outbound-deadline -- RepoPushQueue passes its own per-attempt signal in init
 			fetch: (url, init) => fetch(url, init),
 			log: logQueueEvent,
 			upstreamHostSuffix: env.ARTIFACTS_UPSTREAM_HOST_SUFFIX || undefined,
 		})
 		// A fresh instance has no live waiters or tokens, so anything stored
 		// belongs to a replaced instance whose callers already got a 503.
+		// oxlint-disable-next-line kody-custom/no-floating-promise -- Durable Object runtime blocks concurrent events until this constructor cleanup settles.
 		void ctx.blockConcurrencyWhile(async () => {
 			await ctx.storage.deleteAll()
 		})
@@ -98,7 +104,12 @@ export async function routeToRepoPushQueue(
 	}
 	try {
 		const stub = namespace.get(namespace.idFromName(sourceId))
-		return await stub.fetch(request)
+		// The queue holds the push for its budget plus the upstream response
+		// grace while the client uploads the pack.
+		return await withDeadline(
+			{ label: 'repo_push_queue.enqueue', timeoutMs: outboundTimeoutMs.git },
+			() => stub.fetch(request),
+		)
 	} catch (error) {
 		console.error(
 			JSON.stringify({

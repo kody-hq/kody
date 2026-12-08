@@ -3,6 +3,7 @@
  * acting person's personal org, regardless of which org the connection is bound
  * to. Team-org `mcp_memories` rows are legacy: readable until cleanup, not
  * writable.
+ * Remove when: the ADR 0072 cleanup has deleted every team-org memory.
  */
 import type {
 	OwnerId,
@@ -16,7 +17,7 @@ import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 export const memoryLegacyWriteFrozenMessage =
 	'Memory is personal-only. Write or delete only in your personal org. Shared org knowledge belongs in documented packages and org instructions.'
 
-export const memoryLegacyGrantBlockedMessage =
+const memoryLegacyGrantBlockedMessage =
 	'Memory is personal-only. New memory grants are only allowed on a personal org. Shared org knowledge belongs in documented packages and org instructions.'
 
 /** Provenance URI stamped on every migrated copy (stable, queryable). */

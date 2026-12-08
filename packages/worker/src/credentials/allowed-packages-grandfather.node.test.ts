@@ -1,3 +1,4 @@
+import type * as OrgAuditModule from '#worker/orgs/org-audit.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
@@ -33,7 +34,7 @@ vi.mock('#worker/package-runtime/published-runtime-artifacts.ts', () => ({
 		mocks.readPublishedSourceSnapshot(...args),
 }))
 vi.mock('#worker/orgs/org-audit.ts', async (importOriginal) => ({
-	...(await importOriginal<typeof import('#worker/orgs/org-audit.ts')>()),
+	...(await importOriginal<typeof OrgAuditModule>()),
 	runAppDbBatchWithOrgAudit: async (input: {
 		statements: Array<{ run(): Promise<{ meta?: { changes?: number } }> }>
 		onlyIfChanged?: boolean

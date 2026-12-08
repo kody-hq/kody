@@ -4,12 +4,15 @@
 underlying call for the hosted MCP paths. It is the number to compare with
 per-call MCP gateways: Kody round trip minus the same call made directly.
 
+For a daemon vs. cloud comparison, use the
+[execution-context hop benchmark](./execution-context-performance.md) instead.
+
 ```bash
 npm run latency-bench -- --origin http://localhost:3742 --n 30
 npm run latency-bench -- --origin <preview> --email me@kentcdodds.com --password ilikecode \
   --fetch-url https://example.com/ --secret-name benchToken \
   --mcp-server bench --mcp-tool ping --mcp-direct-url https://bench-mcp.example/mcp \
-  --package-import @user-me/bench-pkg --json --out latency-bench.json
+  --package-import kody:@user-me/bench-pkg --json --out latency-bench.json
 ```
 
 Paths (each records one cold sample, then `--n` warm samples, p50/p95/p99):
@@ -20,12 +23,22 @@ Paths (each records one cold sample, then `--n` warm samples, p50/p95/p99):
 | `mcp-tools-list`         | OAuth token check + stateless lane + tool registration, no tool handler         |
 | `execute-noop`           | `export default async () => 1`: pure platform overhead incl. dynamic worker     |
 | `execute-fetch-plain`    | one `fetch` through the sandbox fetch gateway (needs `--fetch-url`)             |
-| `execute-fetch-secret`   | same fetch with a `{{secret:NAME}}` header (needs `--secret-name`)              |
+| `execute-fetch-secret`   | same fetch with a legacy secret placeholder header (needs `--secret-name`)      |
 | `execute-mcp-tool`       | `kody.mcp[server].tool(args)` through the MCP client hub (needs `--mcp-server`) |
 | `execute-package-export` | import and call a saved package export (needs `--package-import`)               |
 | `search`                 | the `search` tool                                                               |
 | `direct-fetch`           | the `--fetch-url` fetched directly from the bench process                       |
 | `direct-mcp-tool`        | the `--mcp-direct-url` tool called directly over a persistent MCP client        |
+
+`--concurrency <k>` runs the warm samples in batches of `k` concurrent calls,
+which is how an isolate memory limit shows up. Failed samples are counted per
+error message in `failures`, so a report gives an out-of-memory rate directly:
+
+```bash
+npm run latency-bench -- --origin https://kody.codes --token <test-account-token> \
+  --paths execute-package-export --package-import kody:@org-test/big-pkg/drive \
+  --n 12 --concurrency 3 --json --out big-import.json
+```
 
 Execute paths also report the server-side `timing.durationMs` (tool handler
 only) and the `serverTiming` phases execute returns (`bundle`, `hydrate`,
@@ -47,5 +60,7 @@ Rules:
 runs the bench weekly (and on `workflow_dispatch` with an `origin` input)
 against `LATENCY_BENCH_ORIGIN` using `LATENCY_BENCH_TOKEN`, uploads the JSON
 report as an artifact, and writes the markdown table to the job summary so
-regressions are visible run over run. When those secrets are not configured the
-job skips instead of failing.
+regressions are visible run over run. When `LATENCY_BENCH_ORIGIN` or
+`LATENCY_BENCH_TOKEN` is not configured, the scheduled run measures nothing and
+posts a warning annotation naming the missing one; a manual `workflow_dispatch`
+run fails instead, because whoever started it wanted numbers.

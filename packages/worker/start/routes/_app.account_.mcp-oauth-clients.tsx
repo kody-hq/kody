@@ -11,6 +11,7 @@ const pageQuery = createPageQuery(
 
 export const Route = createFileRoute('/_app/account_/mcp-oauth-clients')({
 	staticData: {
+		sessionVerification: 'page-data',
 		navigation: { rail: 'workspace', item: 'agents' },
 	},
 	context: () => ({ pageQueryInput: {} }),

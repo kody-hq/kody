@@ -1,11 +1,13 @@
 /** @jsxImportSource @emotion/react */
+import type { ReactNode } from 'react'
+import { TextLink } from '../components/text-link.tsx'
+import { Button } from '../components/button.tsx'
 import { relocateAccountHref } from '#universal/org-pages.ts'
 import type { AccountIntegrationsLoaderData } from '#universal/loader-data.ts'
 import type { PlatformIntegrationCatalogItem } from '#universal/oauth-connect.ts'
 import { routes } from '#universal/routes.ts'
 import { docHref } from '#universal/docs-nav.ts'
 import type { CSSObject } from '@emotion/react'
-import { SiteLink } from '../components/site-link.tsx'
 import { CopyTextButton } from '../components/copy-text-button.tsx'
 import { ProviderIcon } from '../components/provider-icons.tsx'
 import { renderIcon } from '../components/icon.tsx'
@@ -27,8 +29,6 @@ import {
 	cardCss,
 	cardTitleCss,
 	descriptionCss,
-	getPillButtonCss,
-	primaryLinkCss,
 	sectionTitleCss,
 } from '#universal/styles/style-primitives.ts'
 import { advancedDetailsCss } from './account-integrations-detail.tsx'
@@ -60,7 +60,6 @@ export function renderApprovalCard(props: {
 				borderRadius: radius.lg,
 				border: `1px solid ${colors.primary}`,
 				backgroundColor: colors.primarySoftest,
-				marginBlockEnd: spacing.lg,
 			}}
 		>
 			<div css={{ display: 'grid', gap: spacing.xs }}>
@@ -103,43 +102,37 @@ export function renderApprovalCard(props: {
 				}}
 			>
 				{approval.alreadyGranted ? (
-					<SiteLink
+					<Button
 						href={relocateAccountHref(
 							'/account/integrations',
 							props.currentHref,
 						)}
-						css={{
-							...getPillButtonCss({ size: 'sm' }),
-							display: 'inline-flex',
-							textDecoration: 'none',
-						}}
+						variant="primary"
+						css={{ display: 'inline-flex', textDecoration: 'none' }}
 					>
 						Back to integrations
-					</SiteLink>
+					</Button>
 				) : (
 					<>
-						<button
+						<Button
 							type="button"
 							data-testid="approve-integration-package"
 							disabled={submitting}
 							onClick={onApprove}
-							css={getPillButtonCss({ size: 'sm' })}
+							variant="primary"
 						>
 							{submitting ? 'Approving…' : 'Approve'}
-						</button>
-						<SiteLink
+						</Button>
+						<Button
 							href={relocateAccountHref(
 								'/account/integrations',
 								props.currentHref,
 							)}
-							css={{
-								...getPillButtonCss({ size: 'sm' }),
-								display: 'inline-flex',
-								textDecoration: 'none',
-							}}
+							variant="primary"
+							css={{ display: 'inline-flex', textDecoration: 'none' }}
 						>
 							Cancel
-						</SiteLink>
+						</Button>
 					</>
 				)}
 			</div>
@@ -176,25 +169,11 @@ export function renderRecordNotFound(kind: 'connection' | 'integration') {
 
 export function renderIntegrationsSetupSections(
 	setupIntro: string,
-	platformCatalog: ReadonlyArray<PlatformIntegrationCatalogItem>,
+	platformCatalog: ReactNode,
 ) {
 	return (
 		<>
-			{platformCatalog.length > 0 ? (
-				<section css={{ display: 'grid', gap: spacing.lg }}>
-					<div css={{ display: 'grid', gap: spacing.xs }}>
-						<h2 css={sectionTitleCss}>Connect with Kody</h2>
-						<p css={descriptionCss}>
-							These use Kody's built-in OAuth apps, so there is nothing to set
-							up first.
-						</p>
-					</div>
-					{renderPlatformIntegrationCatalog({
-						items: platformCatalog,
-						testId: 'integrations-platform-catalog',
-					})}
-				</section>
-			) : null}
+			{platformCatalog}
 
 			<details
 				css={advancedDetailsCss}
@@ -234,12 +213,9 @@ export function renderIntegrationsSetupSections(
 												fontSize: typography.fontSize.sm,
 											}}
 										>
-											<SiteLink
-												href={docHref(provider.guideSlug)}
-												css={primaryLinkCss}
-											>
+											<TextLink href={docHref(provider.guideSlug)}>
 												Setup guide
-											</SiteLink>
+											</TextLink>
 										</p>
 									) : null}
 								</div>
@@ -287,4 +263,24 @@ export function renderIntegrationsSetupSections(
 			</section>
 		</>
 	)
+}
+
+export function renderIntegrationsPlatformCatalog(
+	platformCatalog: ReadonlyArray<PlatformIntegrationCatalogItem>,
+) {
+	return platformCatalog.length > 0 ? (
+		<section css={{ display: 'grid', gap: spacing.lg }}>
+			<div css={{ display: 'grid', gap: spacing.xs }}>
+				<h2 css={sectionTitleCss}>Connect with Kody</h2>
+				<p css={descriptionCss}>
+					These use Kody's built-in OAuth apps, so there is nothing to set up
+					first.
+				</p>
+			</div>
+			{renderPlatformIntegrationCatalog({
+				items: platformCatalog,
+				testId: 'integrations-platform-catalog',
+			})}
+		</section>
+	) : null
 }

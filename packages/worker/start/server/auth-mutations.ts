@@ -327,3 +327,31 @@ export const completeOauthPendingSignup = createServerFn({ method: 'POST' })
 			}),
 		)
 	})
+
+export const restoreDeletedAccount = createServerFn({ method: 'POST' })
+	.validator(z.record(z.string(), z.unknown()))
+	.handler(async ({ data }) => {
+		const [
+			{ restoreDeletedAccount: operation },
+			{ publishAuthResult, publicAuthContext },
+		] = await Promise.all([
+			import('../../src/identity/account-recovery-operations.ts'),
+			import('./auth-mutation-context.ts'),
+		])
+		const { env, request } = await publicAuthContext()
+		return publishAuthResult(await operation({ env, request, body: data }))
+	})
+
+export const leaveAccountRecovery = createServerFn({ method: 'POST' })
+	.validator(z.record(z.string(), z.unknown()))
+	.handler(async ({ data }) => {
+		const [
+			{ leaveAccountRecovery: operation },
+			{ publishAuthResult, publicAuthContext },
+		] = await Promise.all([
+			import('../../src/identity/account-recovery-operations.ts'),
+			import('./auth-mutation-context.ts'),
+		])
+		const { env, request } = await publicAuthContext()
+		return publishAuthResult(await operation({ env, request, body: data }))
+	})

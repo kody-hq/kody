@@ -4,10 +4,9 @@ import {
 	isOrgWideManagePermission,
 	isOrgWideReadPermission,
 } from '@kody-internal/shared/grant-presets.ts'
-import {
-	orgPermissions,
-	type OrgGrantResourceType,
-	type OrgPermission,
+import type {
+	OrgGrantResourceType,
+	OrgPermission,
 } from '@kody-internal/shared/org-permissions.ts'
 import {
 	ownerIdFromStored,
@@ -15,6 +14,7 @@ import {
 } from '@kody-internal/shared/owner-person-ids.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
+import { AuthorizationUnavailableError } from './authorization-unavailable.ts'
 import {
 	compiledAccessExpired,
 	compileAccessForRequest,
@@ -158,8 +158,11 @@ async function loadProfileChainAccess(
 ): Promise<{ chain: ProfileChainAccess; validUntil: string | null } | null> {
 	const profileId = request.credential.profileId
 	if (!profileId) return null
+	// The chain is read in the profile's own org; its grants below are read in
+	// the request's org, so a visit to an app shared from another org counts
+	// only the grants written against that app's org.
 	const rows = await loadProfileChain(env.APP_DB, {
-		orgId: request.org.id,
+		orgId: request.credential.profileOrgId ?? request.org.id,
 		profileId,
 	})
 	const tip = rows.at(-1)
@@ -395,13 +398,16 @@ function loadEffectivePermissions(input: {
 		])
 		const effective = toEffective(compiled, input.request, profile, locks)
 		return effective
-	})()
-	effectivePermissionsByRequest.set(input.request, promise)
-	promise.catch(() => {
+	})().catch((error: unknown) => {
 		if (effectivePermissionsByRequest.get(input.request) === promise) {
 			effectivePermissionsByRequest.delete(input.request)
 		}
+		// Preserve caller errors; report other failures to load effective
+		// permissions as unavailable, not as a denial.
+		if (error instanceof McpCallerError) throw error
+		throw new AuthorizationUnavailableError({ cause: error })
 	})
+	effectivePermissionsByRequest.set(input.request, promise)
 	return promise
 }
 
@@ -558,10 +564,12 @@ function profileDenialMessage(
 			? `Profile "${layer.name}" is ${layer.reason ?? 'revoked'}, so it cannot use ${permission}${target}.`
 			: `Parent profile "${layer.name}" is ${layer.reason ?? 'revoked'}, so the profiles below it cannot use ${permission}${target}.`
 	}
-	const grantHint =
-		resource?.type === 'credential'
-			? 'The person it acts for can share the credential with it under Credentials (or accessGrant with resource_type "credential" and subject_type "profile").'
-			: 'The person it acts for can grant it (accessGrant with subject_type "profile").'
+	const resourceType = resource?.type ?? 'org'
+	// The Agent profiles page offers org, package, and credential grants.
+	const onPage = ['org', 'package', 'credential'].includes(resourceType)
+		? 'under Agent profiles (/account/profiles) or '
+		: ''
+	const grantHint = `The person it acts for can grant it ${onPage}with accessGrant (resource_type "${resourceType}", subject_type "profile", subject_id the profile id).`
 	const message = layer.self
 		? `Profile "${layer.name}" was not granted ${permission}${target}. ${grantHint}`
 		: `Parent profile "${layer.name}" does not hold ${permission}${target}, so the profiles below it cannot use it.`
@@ -624,7 +632,7 @@ function denialMessage(
 		case 'missing_permission':
 			return `Missing ${permission}${target}. ${ownerCanGrant(permission, resource)}`
 		case 'credential_scope':
-			return `This credential is not scoped for ${permission}${target}. Mint a token that adds it: from Kody MCP, call cliCredentialBootstrap({ lifetime: "short", scopes: [${mintScopes.map((scope) => JSON.stringify(scope)).join(', ')}] }) and run the returned cli_command; or after \`kody login\`, run \`npx @kodycodes/cli auth bootstrap --lifetime short --scopes ${mintScopes.join(',')}\`. Use those scopes with tokenCreate only for CI/headless.`
+			return `This credential is not scoped for ${permission}${target}. Mint a token that adds it: from Kody MCP, call cliCredentialBootstrap({ lifetime: "long", scopes: [${mintScopes.map((scope) => JSON.stringify(scope)).join(', ')}] }) and run the returned cli_command; or after \`kody login\`, run \`npx @kodycodes/cli auth bootstrap --lifetime long --scopes ${mintScopes.join(',')}\`. Use those scopes with tokenCreate only for CI/headless.`
 		case 'profile_inactive':
 		case 'profile_grant':
 			return `This profile cannot use ${permission}${target}.`
@@ -937,6 +945,18 @@ export function packageResource(input: {
 }
 
 /**
+ * The one read check for a resolved saved package: `package:read`, needed for
+ * its source files, manifest, export contracts, and detail record. Call it
+ * once the package row is known, before loading any of those.
+ */
+export async function authorizePackageRead(
+	ctx: { env: Env; request: RequestContext | null },
+	pkg: { id: string; userId: string; label?: string },
+): Promise<void> {
+	await authorize(ctx, 'package:read', packageResource(pkg))
+}
+
+/**
  * The one write check for a resolved saved package (`package:write`,
  * `package:delete`, or `package:publish`). Call it once the package row is
  * known, before the mutation.
@@ -966,7 +986,13 @@ export async function authorizePackageCreate(ctx: {
 	await authorize(ctx, 'package:create')
 }
 
-const requestPermissionsStorage = new AsyncLocalStorage<EffectivePermissions>()
+const requestPermissionsStorage = new AsyncLocalStorage<
+	| {
+			access: EffectivePermissions
+			request?: RequestContext
+	  }
+	| undefined
+>()
 
 /**
  * Bind the request's permissions for deep call sites that do not carry a
@@ -981,12 +1007,36 @@ export async function runWithRequestPermissions<T>(
 		env: ctx.env,
 		request: ctx.request,
 	})
-	return await requestPermissionsStorage.run(access, run)
+	return await requestPermissionsStorage.run(
+		{ access, request: ctx.request },
+		run,
+	)
+}
+
+/**
+ * Bind permissions that were computed elsewhere, so work handed to another
+ * isolate runs under the binding its caller had. Undefined binds nothing.
+ */
+export async function runWithBoundPermissions<T>(
+	access: EffectivePermissions | undefined,
+	run: () => Promise<T>,
+): Promise<T> {
+	if (!access) return await run()
+	return await requestPermissionsStorage.run({ access }, run)
 }
 
 /** The permissions bound by `runWithRequestPermissions`, if any. */
 export function getRequestPermissions(): EffectivePermissions | undefined {
-	return requestPermissionsStorage.getStore()
+	return requestPermissionsStorage.getStore()?.access
+}
+
+/** Run trusted platform maintenance outside the operator's org permissions. */
+export function runWithoutRequestPermissions<T>(run: () => Promise<T>) {
+	return requestPermissionsStorage.run(undefined, run)
+}
+
+export function getPermissionRequest(): RequestContext | undefined {
+	return requestPermissionsStorage.getStore()?.request
 }
 
 /**
@@ -1202,6 +1252,3 @@ export async function authorizeSurface(
 		throw error
 	}
 }
-
-// Re-export so callers that only need the vocabulary keep one import path.
-export { orgPermissions }

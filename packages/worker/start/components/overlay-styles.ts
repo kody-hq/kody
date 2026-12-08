@@ -21,7 +21,7 @@ export const overlayItemCss = {
 	display: 'flex',
 	alignItems: 'center',
 	gap: spacing.sm,
-	padding: '7px 10px',
+	padding: `${spacing.sm} ${spacing.sm}`,
 	borderRadius: radius.sm,
 	color: colors.text,
 	textDecoration: 'none',

@@ -1,7 +1,5 @@
 import { buildPackageJobId } from '@kody-internal/shared/jobs/package-job-id.ts'
-import type { JobRow } from '@kody-internal/shared/jobs/repo.ts'
-import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
-import { DatabaseSync } from 'node:sqlite'
+import type { DatabaseSync } from 'node:sqlite'
 import { beforeEach, expect, test, vi } from 'vitest'
 import {
 	decryptSecretValue,
@@ -11,31 +9,48 @@ import {
 	decryptWebhookHmacSecret,
 	decryptWebhookUrlSecret,
 	encryptSecretValue,
-	encryptUserOauthAccessToken,
-	encryptUserOauthClientSecret,
-	encryptUserOauthRefreshToken,
-	encryptWebhookHmacSecret,
-	encryptWebhookUrlSecret,
 	userIntegrationCredentialContext,
 	userOauthAppCredentialContext,
 	userSecretContext,
 	userWebhookHmacSecretContext,
 	userWebhookUrlSecretContext,
 } from '#mcp/secrets/crypto.ts'
-import { isPersonalOrg } from '#worker/orgs/is-personal-org.ts'
 import {
-	orgAuditOutboxInsertStatement,
-	planOrgAuditOutbox,
-} from '#worker/orgs/org-audit-outbox.ts'
-import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
-import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
+	readVaultItemConfig,
+	vaultItemRefContext,
+} from '#mcp/secrets/vault-item-config.ts'
+import { isPersonalOrg } from '#worker/orgs/is-personal-org.ts'
+import { loadPackageAppRunsAs } from '#worker/package-runtime/package-app-authority.ts'
+import {
+	loadPackageAppProfileGrantNeeds,
+	recordPackageAppProfileGrantNeeds,
+} from '#worker/package-runtime/package-app-profile.ts'
+import { applyApprovedPackageAppProfileGrants } from '#worker/package-runtime/package-app-profile-publish.ts'
+import { createAuditTestDb } from '#worker/test-support/create-audit-db.ts'
 import { buildLengthSafeVectorId } from '#worker/vectorize/vector-ids.ts'
-import { type OrgTransferEffects, runOrgResourceTransfer } from './apply.ts'
+import { runOrgResourceTransfer } from './apply.ts'
 import { runOrgTransferPostCommit } from './post-commit.ts'
-import { resealOrgTransferSecrets } from './reencrypt.ts'
 import { orgTransferMemoriesStayNote } from './report.ts'
-import { loadOrgTransferSnapshot } from './snapshot.ts'
 import { OrgTransferStorageNotEmptyError } from './storage-copy.ts'
+
+import {
+	type Calls,
+	createEffects,
+	dst,
+	dumpOwnedRows,
+	env,
+	expectNoSecretMaterial,
+	goneOrphanPkg,
+	insertEnablement,
+	now,
+	packageJob,
+	pkgA,
+	pkgB,
+	pkgC,
+	plaintexts,
+	seed,
+	src,
+} from '#worker/test-support/org-transfer.ts'
 
 const jobsMock = vi.hoisted(() => ({ jobs: [] as Array<unknown> }))
 
@@ -66,393 +81,12 @@ vi.mock('#worker/mcp-client/hub-transfer.ts', () => ({
 	}),
 }))
 
-const env = { SECRET_STORE_KEY: 'test-secret-store-key-32-chars-minimum' }
-const src = 'org-src' as OwnerId
-const dst = 'org-dst' as OwnerId
-const pkgA = '11111111-1111-4111-8111-111111111111'
-const pkgB = '22222222-2222-4222-8222-222222222222'
-const pkgC = '33333333-3333-4333-8333-333333333333'
-const goneOrphanPkg = '44444444-4444-4444-8444-444444444444'
-const now = '2026-10-11T00:00:00.000Z'
-
-const plaintexts = {
-	userSecret: 'user-secret-plaintext-value',
-	packageSecret: 'package-secret-plaintext-value',
-	clientSecret: 'oauth-client-secret-plaintext',
-	accessToken: 'integration-access-token-plaintext',
-	refreshToken: 'integration-refresh-token-plaintext',
-	webhookUrl: 'webhook-url-secret-plaintext',
-	webhookHmac: 'webhook-hmac-secret-plaintext',
-	webhookVerification: 'webhook-verification-snapshot-plaintext',
-	webhookPreviousHmac: 'webhook-previous-hmac-plaintext',
-}
-
 beforeEach(() => {
 	jobsMock.jobs = []
 	hubMock.serverIds = { [src]: ['server-1'] }
 	memoryVectorMock.deleteMemoryVector.mockClear()
 	memoryVectorMock.upsertMemoryVector.mockClear()
 })
-
-async function seed() {
-	const sqlite = new DatabaseSync(':memory:')
-	applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
-	const db = createD1FromSqlite(sqlite)
-	const run = (sql: string, ...params: Array<string | number | null>) =>
-		sqlite.prepare(sql).run(...params)
-	for (const [id, slug] of [
-		[src, 'bradhave'],
-		[dst, 'haveman'],
-	]) {
-		run(
-			`INSERT INTO orgs (id, slug, created_at, updated_at) VALUES (?, ?, ?, ?)`,
-			id!,
-			slug!,
-			now,
-			now,
-		)
-	}
-	run(
-		`INSERT INTO org_memberships (org_id, user_id, role, created_at) VALUES (?, 'person-brad', 'owner', ?)`,
-		dst,
-		now,
-	)
-	for (const [id, kodyId] of [
-		[pkgA, 'alpha'],
-		[pkgB, 'beta'],
-		[pkgC, 'gamma'],
-	] as const) {
-		run(
-			`INSERT INTO saved_packages (id, user_id, name, kody_id, description, source_id)
-			 VALUES (?, ?, ?, ?, 'desc', ?)`,
-			id,
-			src,
-			`@bradhave/${kodyId}`,
-			kodyId,
-			`src-${kodyId}`,
-		)
-		run(
-			`INSERT INTO entity_sources (id, user_id, entity_kind, entity_id, repo_id, published_commit, created_at, updated_at)
-			 VALUES (?, ?, 'package', ?, ?, 'commit-1', ?, ?)`,
-			`src-${kodyId}`,
-			src,
-			id,
-			`repo-${kodyId}`,
-			now,
-			now,
-		)
-	}
-	// Orphan source of a package that no longer exists.
-	run(
-		`INSERT INTO entity_sources (id, user_id, entity_kind, entity_id, repo_id, created_at, updated_at)
-		 VALUES ('src-orphan', ?, 'package', 'missing-package', 'repo-orphan', ?, ?)`,
-		src,
-		now,
-		now,
-	)
-
-	run(
-		`INSERT INTO secret_buckets (id, user_id, scope, binding_key) VALUES ('bucket-user', ?, 'user', '')`,
-		src,
-	)
-	run(
-		`INSERT INTO secret_buckets (id, user_id, scope, binding_key) VALUES ('bucket-pkg-a', ?, 'package', ?)`,
-		src,
-		pkgA,
-	)
-	run(
-		`INSERT INTO secret_entries (bucket_id, name, encrypted_value) VALUES ('bucket-user', 'API_KEY', ?)`,
-		await encryptSecretValue(
-			env,
-			plaintexts.userSecret,
-			userSecretContext(src),
-		),
-	)
-	run(
-		`INSERT INTO secret_entries (bucket_id, name, encrypted_value) VALUES ('bucket-pkg-a', 'PKG_TOKEN', ?)`,
-		await encryptSecretValue(
-			env,
-			plaintexts.packageSecret,
-			userSecretContext(src),
-		),
-	)
-
-	run(
-		`INSERT INTO user_oauth_apps (user_id, slug, provider, client_id, token_url, flow, client_secret_encrypted, logo_key)
-		 VALUES (?, 'myapp', 'github', 'client-1', 'https://example.com/token', 'confidential', ?, ?)`,
-		src,
-		await encryptUserOauthClientSecret(
-			env,
-			plaintexts.clientSecret,
-			userOauthAppCredentialContext(src, 'myapp'),
-		),
-		`user-oauth-app-logos/${src}/myapp.png`,
-	)
-	run(
-		`INSERT INTO user_integrations (user_id, name, app_slug, access_token_encrypted, refresh_token_encrypted)
-		 VALUES (?, 'github', 'myapp', ?, ?)`,
-		src,
-		await encryptUserOauthAccessToken(
-			env,
-			plaintexts.accessToken,
-			userIntegrationCredentialContext(src, 'github'),
-		),
-		await encryptUserOauthRefreshToken(
-			env,
-			plaintexts.refreshToken,
-			userIntegrationCredentialContext(src, 'github'),
-		),
-	)
-
-	run(
-		`INSERT INTO webhook_endpoints (
-			id, user_id, package_id, webhook_name, url_secret_hash, created_at, rotated_at,
-			url_secret_encrypted, hmac_secret_encrypted,
-			hmac_verification_secret_encrypted, previous_hmac_secret_encrypted
-		) VALUES ('hook-1', ?, ?, 'ping', 'hash-1', ?, ?, ?, ?, ?, ?)`,
-		src,
-		pkgA,
-		now,
-		now,
-		await encryptWebhookUrlSecret(
-			env,
-			plaintexts.webhookUrl,
-			userWebhookUrlSecretContext(src, 'hook-1'),
-		),
-		await encryptWebhookHmacSecret(
-			env,
-			plaintexts.webhookHmac,
-			userWebhookHmacSecretContext(src, 'hook-1'),
-		),
-		await encryptWebhookHmacSecret(
-			env,
-			plaintexts.webhookVerification,
-			userWebhookHmacSecretContext(src, 'hook-1'),
-		),
-		await encryptWebhookHmacSecret(
-			env,
-			plaintexts.webhookPreviousHmac,
-			userWebhookHmacSecretContext(src, 'hook-1'),
-		),
-	)
-	// Webhook of a deleted package.
-	run(
-		`INSERT INTO webhook_endpoints (id, user_id, package_id, webhook_name, url_secret_hash, created_at, rotated_at)
-		 VALUES ('hook-orphan', ?, ?, 'ping', 'hash-2', ?, ?)`,
-		src,
-		goneOrphanPkg,
-		now,
-		now,
-	)
-
-	run(
-		`INSERT INTO mcp_memories (id, user_id, subject, summary) VALUES ('memory-1', ?, 'Brad', 'Prefers tea')`,
-		src,
-	)
-	run(
-		`INSERT INTO mcp_server_settings (id, user_id, name, url) VALUES ('server-1', ?, 'linear', 'https://mcp.example.com')`,
-		src,
-	)
-	run(
-		`INSERT INTO user_storage_buckets (user_id, storage_id, kind, created_at, last_seen_at)
-		 VALUES (?, ?, 'package', ?, ?)`,
-		src,
-		`package:${pkgA}`,
-		now,
-		now,
-	)
-	run(
-		`INSERT INTO user_storage_buckets (user_id, storage_id, kind, created_at, last_seen_at)
-		 VALUES (?, ?, 'package', ?, ?)`,
-		src,
-		`package:${goneOrphanPkg}`,
-		now,
-		now,
-	)
-	return { sqlite, db }
-}
-
-type Calls = Array<string>
-
-function packageJob(packageId: string, name: string, sourceId: string) {
-	const id = buildPackageJobId(packageId, name)
-	return {
-		id,
-		user_id: src,
-		callerContextJson: '{"original":true}',
-		record: {
-			id,
-			name,
-			sourceId,
-			storageId: `job:${id}`,
-			schedule: { type: 'cron', expression: '0 3 * * *' },
-			timezone: 'UTC',
-		},
-	} as unknown as JobRow
-}
-
-function insertEnablement(
-	sqlite: DatabaseSync,
-	input: { id: string; enabler: string; state?: string },
-) {
-	sqlite
-		.prepare(
-			`INSERT INTO enablements (
-				id, org_id, package_id, trigger_kind, trigger_name, instance_id,
-				enabler_user_id, state, origin, enabled_at, updated_at
-			) VALUES (?, ?, ?, 'webhook', 'ping', 'hook-1', ?, ?, 'enabled', ?, ?)`,
-		)
-		.run(input.id, src, pkgA, input.enabler, input.state ?? 'on', now, now)
-}
-
-function createEffects(input: {
-	db: D1Database
-	calls: Calls
-	backups: Array<string>
-	overrides?: Partial<OrgTransferEffects>
-}): OrgTransferEffects {
-	const { db, calls } = input
-	const writer = {
-		appDb: db,
-		db,
-		actorUserId: 'person-admin',
-		actorUsername: 'admin',
-		credentialKind: null,
-		credentialId: null,
-	}
-	return {
-		withWriteLease: async (ownerId, write) => {
-			calls.push(`lease:${ownerId}`)
-			return await write()
-		},
-		loadSnapshot: ({ from, to }) =>
-			loadOrgTransferSnapshot({
-				env: { APP_DB: db } as Env,
-				from,
-				to,
-			}),
-		reseal: (plan) => resealOrgTransferSecrets({ env, plan }),
-		writeBackup: async ({ key, backup }) => {
-			calls.push(`backup:${key}`)
-			input.backups.push(JSON.stringify(backup))
-		},
-		copyLogo: async (copy) => {
-			calls.push(`copyLogo:${copy.toKey}`)
-		},
-		deleteLogo: async (key) => {
-			calls.push(`deleteLogo:${key}`)
-		},
-		isStorageEmpty: async () => true,
-		copyStorage: async ({ storageId }) => {
-			calls.push(`copyStorage:${storageId}`)
-			return { storageId, kvEntries: 2, sqlRows: { notes: 3 } }
-		},
-		clearStorage: async ({ userId, storageId }) => {
-			calls.push(`clearStorage:${userId}:${storageId}`)
-		},
-		exportMcpServer: async ({ serverId }) => {
-			calls.push(`exportMcp:${serverId}`)
-			return {
-				row: {
-					id: serverId,
-					name: 'linear',
-					server_url: 'https://mcp.example.com',
-					client_id: null,
-					auth_url: null,
-					callback_url: 'https://heykody.dev/callback',
-					server_options: null,
-				},
-				entries: [],
-			}
-		},
-		importMcpServer: async ({ userId, transfer }) => {
-			calls.push(`importMcp:${userId}:${transfer.row.id}`)
-			return { ok: true }
-		},
-		discardMcpServerImport: async ({ userId, serverId }) => {
-			calls.push(`discardMcp:${userId}:${serverId}`)
-		},
-		planPinnedMemberWipes: async () => ({
-			statements: [],
-			afterCommit: async () => [],
-		}),
-		jobCallerContextJson: async ({ userId, packageId }) =>
-			JSON.stringify({ userId, packageId }),
-		transferJobs: async ({ fromUserId, toUserId, jobs }) => {
-			calls.push(`transferJobs:${fromUserId}->${toUserId}:${jobs.length}`)
-			return { transferred: jobs.length }
-		},
-		planAudit: (events) => {
-			const plans = events.map((event) =>
-				planOrgAuditOutbox(writer, {
-					orgId: event.orgId,
-					action: event.action,
-					details: event.details,
-				}),
-			)
-			return {
-				statements: plans.map((plan) =>
-					orgAuditOutboxInsertStatement(db, plan),
-				),
-				deliver: async () => {
-					calls.push('deliverAudit')
-				},
-			}
-		},
-		afterCommit: async ({ plan, cleanupOrphans }) => {
-			calls.push(
-				`afterCommit:${cleanupOrphans}:${plan.orphans
-					.filter(
-						(orphan) =>
-							orphan.cleanup === 'entity-source' ||
-							orphan.cleanup === 'storage-bucket',
-					)
-					.map((orphan) => orphan.key)
-					.join(',')}`,
-			)
-			return { leftovers: {}, warnings: [], mcpConnections: [] }
-		},
-		...input.overrides,
-	}
-}
-
-function dumpOwnedRows(sqlite: DatabaseSync) {
-	return [
-		'saved_packages',
-		'entity_sources',
-		'secret_buckets',
-		'secret_entries',
-		'user_oauth_apps',
-		'user_integrations',
-		'webhook_endpoints',
-		'mcp_memories',
-		'mcp_server_settings',
-		'user_storage_buckets',
-		'orgs',
-		'org_audit_outbox',
-	].map((table) => sqlite.prepare(`SELECT * FROM ${table}`).all())
-}
-
-function expectNoSecretMaterial(text: string, sqlite: DatabaseSync) {
-	for (const value of Object.values(plaintexts)) {
-		expect(text).not.toContain(value)
-	}
-	const ciphertexts = sqlite
-		.prepare(
-			`SELECT encrypted_value AS value FROM secret_entries
-			 UNION ALL SELECT client_secret_encrypted FROM user_oauth_apps
-			 UNION ALL SELECT access_token_encrypted FROM user_integrations
-			 UNION ALL SELECT refresh_token_encrypted FROM user_integrations
-			 UNION ALL SELECT url_secret_encrypted FROM webhook_endpoints
-			 UNION ALL SELECT hmac_secret_encrypted FROM webhook_endpoints
-			 UNION ALL SELECT hmac_verification_secret_encrypted FROM webhook_endpoints
-			 UNION ALL SELECT previous_hmac_secret_encrypted FROM webhook_endpoints`,
-		)
-		.all() as Array<{ value: string | null }>
-	for (const { value } of ciphertexts) {
-		if (value) expect(text).not.toContain(value)
-	}
-}
 
 test('dry-run reports the plan as counts and names and writes nothing', async () => {
 	const { sqlite, db } = await seed()
@@ -635,6 +269,23 @@ test('apply refuses orphans unless skipOrphans', async () => {
 
 test('apply moves everything, re-seals credentials, and cleans up orphans', async () => {
 	const { sqlite, db } = await seed()
+	const vaultRef = 'i/test-item/password'
+	const bindingId = 'test-binding'
+	const encryptedRef = await encryptSecretValue(
+		env,
+		vaultRef,
+		vaultItemRefContext(src, bindingId),
+	)
+	sqlite
+		.prepare("UPDATE secret_entries SET config_json = ? WHERE name = 'API_KEY'")
+		.run(
+			JSON.stringify({
+				kind: 'vault-item',
+				bindingId,
+				providerId: '@test/vault',
+				encryptedRef,
+			}),
+		)
 	sqlite
 		.prepare(
 			`INSERT INTO user_repos (id, user_id, name, created_at, updated_at)
@@ -747,11 +398,32 @@ test('apply moves everything, re-seals credentials, and cleans up orphans', asyn
 
 	const secretRows = sqlite
 		.prepare(
-			`SELECT e.name, e.encrypted_value, b.user_id FROM secret_entries e
+			`SELECT e.name, e.encrypted_value, e.config_json, b.user_id FROM secret_entries e
 			 JOIN secret_buckets b ON b.id = e.bucket_id ORDER BY e.name`,
 		)
-		.all() as Array<{ name: string; encrypted_value: string; user_id: string }>
+		.all() as Array<{
+		name: string
+		encrypted_value: string
+		config_json: string | null
+		user_id: string
+	}>
 	expect(secretRows.map((row) => row.user_id)).toEqual([dst, dst])
+	const vault = readVaultItemConfig(secretRows[0]!.config_json)!
+	expect(vault).toMatchObject({ bindingId, providerId: '@test/vault' })
+	expect(
+		await decryptSecretValue(
+			env,
+			vault.encryptedRef,
+			vaultItemRefContext(dst, bindingId),
+		),
+	).toBe(vaultRef)
+	await expect(
+		decryptSecretValue(
+			env,
+			vault.encryptedRef,
+			vaultItemRefContext(src, bindingId),
+		),
+	).rejects.toThrow('Unable to decrypt secret value.')
 	for (const [row, plaintext] of [
 		[secretRows[0]!, plaintexts.userSecret],
 		[secretRows[1]!, plaintexts.packageSecret],
@@ -1105,6 +777,38 @@ test('a failure before commit undoes side copies and leaves APP_DB unchanged', a
 		`deleteLogo:user-oauth-app-logos/${dst}/myapp.png`,
 	])
 	expectNoSecretMaterial(JSON.stringify(result), sqlite)
+})
+
+test('a pinned-wipe statement failure rolls back the org transfer batch', async () => {
+	const { sqlite, db } = await seed()
+	const before = dumpOwnedRows(sqlite)
+	const result = await runOrgResourceTransfer({
+		db,
+		effects: createEffects({
+			db,
+			calls: [],
+			backups: [],
+			overrides: {
+				planPinnedMemberWipes: async () => ({
+					statements: [db.prepare('INSERT INTO no_such_table VALUES (1)')],
+					afterCommit: async () => [],
+				}),
+			},
+		}),
+		actorUserId: 'person-admin',
+		fromOrgId: src,
+		toOrgId: dst,
+		mode: 'apply',
+		skipOrphans: true,
+	})
+
+	expect(result.outcome).toBe('failed')
+	expect(result.failure).toMatchObject({
+		committed: false,
+		failed_step: 'commit',
+		message: expect.stringContaining('no_such_table'),
+	})
+	expect(dumpOwnedRows(sqlite)).toEqual(before)
 })
 
 test('a failed backup write still names the backup key it tried', async () => {
@@ -1501,6 +1205,47 @@ test('apply refuses with plan_drifted when the plan changed since the reviewed d
 	expect(applied.fingerprint).toBe(drifted.fingerprint)
 })
 
+test('a storage bucket registered after dry-run does not drift and is re-pointed', async () => {
+	const { sqlite, db } = await seed()
+	const storageId = `package:${pkgA}`
+	sqlite
+		.prepare('DELETE FROM user_storage_buckets WHERE storage_id = ?')
+		.run(storageId)
+	const base = {
+		db,
+		effects: createEffects({ db, calls: [], backups: [] }),
+		actorUserId: 'person-admin',
+		fromOrgId: src,
+		toOrgId: dst,
+		skipOrphans: true,
+	}
+	const before = await runOrgResourceTransfer({ ...base, mode: 'dry-run' })
+	sqlite
+		.prepare(
+			`INSERT INTO user_storage_buckets (user_id, storage_id, kind, created_at, last_seen_at)
+		 VALUES (?, ?, 'package', ?, ?)`,
+		)
+		.run(src, storageId, now, now)
+	const after = await runOrgResourceTransfer({ ...base, mode: 'dry-run' })
+	expect(after.summary.counts.user_storage_buckets).toBe(1)
+	expect(after.summary.storages).toEqual(
+		expect.arrayContaining(before.summary.storages),
+	)
+	expect(after.fingerprint).toBe(before.fingerprint)
+	const applied = await runOrgResourceTransfer({
+		...base,
+		mode: 'apply',
+		expectedFingerprint: before.fingerprint,
+	})
+	expect(applied.outcome).toBe('applied')
+	expect(applied.refusals).toEqual([])
+	expect(
+		sqlite
+			.prepare('SELECT user_id FROM user_storage_buckets WHERE storage_id = ?')
+			.get(storageId),
+	).toEqual({ user_id: dst })
+})
+
 test('an enabler outside the target org blocks with a coded finding', async () => {
 	const { sqlite, db } = await seed()
 	insertEnablement(sqlite, { id: 'enablement-1', enabler: 'person-outsider' })
@@ -1523,7 +1268,7 @@ test('an enabler outside the target org blocks with a coded finding', async () =
 		{
 			code: 'enabler_not_target_member',
 			message:
-				'Enablement webhook:ping of alpha is enabled by person-outsider, who is not a member of @haveman.',
+				'Enablement alpha webhook:ping is enabled by person-outsider, who is not a member of @haveman. Before apply, add person-outsider to @haveman or turn the enablement off.',
 			table: 'enablements',
 			subject: 'alpha webhook:ping',
 		},
@@ -1670,6 +1415,12 @@ test('creator grants never block: kept for target members, dropped otherwise', a
 
 test('profile grants are dropped on moved resources and kept on ones that stay', async () => {
 	const { sqlite, db } = await seed()
+	sqlite
+		.prepare(
+			`INSERT INTO profiles (id, org_id, acting_user_id, name, depth, expires_at, created_by_user_id, created_at, updated_at)
+			 VALUES ('prf_agent', ?, 'person-brad', 'Agent profile', 1, '2099-01-01', 'person-brad', ?, ?)`,
+		)
+		.run(src, now, now)
 	insertGrant(sqlite, {
 		id: 'grant-profile-package',
 		resourceId: pkgA,
@@ -1677,6 +1428,11 @@ test('profile grants are dropped on moved resources and kept on ones that stay',
 		subjectType: 'profile',
 		origin: 'manual',
 	})
+	sqlite.exec(`
+		UPDATE grants SET expires_at = '2098-01-01' WHERE id = 'grant-profile-package';
+		INSERT INTO grant_permissions VALUES ('grant-profile-package', 'package:execute');
+		INSERT INTO grant_permissions VALUES ('grant-profile-package', 'package:read');
+	`)
 	insertGrant(sqlite, {
 		id: 'grant-profile-memory',
 		resourceId: 'mem_notes',
@@ -1695,6 +1451,21 @@ test('profile grants are dropped on moved resources and kept on ones that stay',
 		skipOrphans: true,
 	})
 	expect(result.outcome).toBe('applied')
+	expect(result.summary.warnings).toContainEqual(
+		expect.objectContaining({
+			code: 'profile_grant_dropped',
+			subject: 'grant-profile-package',
+			details: {
+				profile_name: 'Agent profile',
+				acting_person: 'person-brad',
+				app_profile: false,
+				permissions: ['package:execute', 'package:read'],
+				expires_at: '2098-01-01',
+				profile_expires_at: '2099-01-01',
+				resource_name: '@bradhave/alpha',
+			},
+		}),
+	)
 	const rows = sqlite
 		.prepare(
 			`SELECT id, org_id, deleted_at IS NOT NULL AS deleted FROM grants ORDER BY id`,
@@ -1703,5 +1474,189 @@ test('profile grants are dropped on moved resources and kept on ones that stay',
 	expect(rows).toEqual([
 		{ id: 'grant-profile-memory', org_id: src, deleted: 0 },
 		{ id: 'grant-profile-package', org_id: src, deleted: 1 },
+	])
+})
+
+test('a moved app still runs as its publisher through its package profile', async () => {
+	const { sqlite, db } = await seed()
+	sqlite
+		.prepare(
+			`INSERT INTO users (username, email, password_hash, stable_user_id, personal_org_id)
+			 VALUES ('publisher', 'publisher@example.com', 'x', 'person-brad', ?)`,
+		)
+		.run(src)
+	sqlite
+		.prepare(
+			`INSERT OR IGNORE INTO org_memberships (org_id, user_id, role, created_at)
+			 VALUES (?, 'person-brad', 'owner', ?)`,
+		)
+		.run(src, now)
+	sqlite.prepare('UPDATE saved_packages SET has_app = 1 WHERE id = ?').run(pkgA)
+	sqlite
+		.prepare(
+			`INSERT INTO profiles (id, org_id, acting_user_id, name, depth, package_app_id, created_by_user_id, created_at, updated_at)
+			 VALUES ('profile-app', ?, 'person-brad', 'App profile', 1, ?, 'person-brad', ?, ?)`,
+		)
+		.run(src, pkgA, now, now)
+	sqlite
+		.prepare(
+			`INSERT INTO package_app_authority (package_id, owner_id, published_by_person_id, profile_id, updated_at)
+			 VALUES (?, ?, 'person-brad', 'profile-app', ?)`,
+		)
+		.run(pkgA, src, now)
+	const commit = 'example-commit'
+	await recordPackageAppProfileGrantNeeds({
+		db,
+		orgId: src,
+		packageId: pkgA,
+		commit,
+		siteRole: null,
+		grants: [
+			{ resourceType: 'org', resourceId: src, permissions: ['org:read'] },
+			{
+				resourceType: 'package',
+				resourceId: pkgB,
+				permissions: ['package:read'],
+			},
+		],
+	})
+	for (const [id, resourceType, resourceId] of [
+		['grant-app-package', 'package', pkgB],
+		['grant-app-org', 'org', src],
+		['grant-app-stays-behind', 'memory', 'memory-1'],
+	]) {
+		insertGrant(sqlite, {
+			id: id!,
+			resourceId: resourceId!,
+			resourceType: resourceType!,
+			subjectId: 'profile-app',
+			subjectType: 'profile',
+			origin: 'manual',
+		})
+	}
+	expect(
+		await loadPackageAppRunsAs({
+			env: { APP_DB: db },
+			scope: { orgId: src, packageId: pkgA },
+		}),
+	).toMatchObject({
+		status: 'ready',
+		request: { credential: { profileId: 'profile-app' } },
+	})
+
+	const result = await runOrgResourceTransfer({
+		db,
+		effects: createEffects({ db, calls: [], backups: [] }),
+		actorUserId: 'person-admin',
+		fromOrgId: src,
+		toOrgId: dst,
+		mode: 'apply',
+		skipOrphans: true,
+	})
+	expect(result.outcome).toBe('applied')
+	expect(
+		result.summary.warnings.filter(
+			(warning) => warning.code === 'profile_grant_dropped',
+		),
+	).toEqual([
+		expect.objectContaining({
+			subject: 'grant-app-org',
+			details: expect.objectContaining({ app_profile: true }),
+		}),
+		expect.objectContaining({
+			subject: 'grant-app-stays-behind',
+			details: expect.objectContaining({
+				profile_name: 'App profile',
+				acting_person: 'publisher',
+				app_profile: true,
+			}),
+		}),
+	])
+	expect(
+		sqlite
+			.prepare(
+				'SELECT id, resource_id, org_id FROM grants WHERE deleted_at IS NULL ORDER BY id',
+			)
+			.all(),
+	).toEqual([{ id: 'grant-app-package', resource_id: pkgB, org_id: dst }])
+	expect(
+		await loadPackageAppRunsAs({
+			env: { APP_DB: db },
+			scope: { orgId: dst, packageId: pkgA },
+		}),
+	).toMatchObject({
+		status: 'ready',
+		request: { credential: { profileId: 'profile-app' } },
+	})
+	const allowedGrants = await loadPackageAppProfileGrantNeeds({
+		db,
+		orgId: dst,
+		packageId: pkgA,
+		commit,
+	})
+	const approved = await applyApprovedPackageAppProfileGrants({
+		env: { ...env, APP_DB: db, AUDIT_DB: createAuditTestDb() } as Env,
+		orgId: dst,
+		packageId: pkgA,
+		commit,
+		approvedByUserId: 'person-brad',
+		allowedGrants: allowedGrants ?? [],
+	})
+	expect(approved.status).toBe('granted')
+	expect(
+		sqlite
+			.prepare(
+				`SELECT resource_type, resource_id FROM grants
+		 WHERE org_id = ? AND subject_id = 'profile-app' AND deleted_at IS NULL
+		 ORDER BY resource_type`,
+			)
+			.all(dst),
+	).toEqual([
+		{ resource_type: 'org', resource_id: dst },
+		{ resource_type: 'package', resource_id: pkgB },
+	])
+})
+
+test('a package app whose host label would exceed 63 characters blocks the transfer', async () => {
+	const { sqlite, db } = await seed()
+	const longLeaf = 'a'.repeat(55)
+	for (const [id, hasApp] of [
+		['pkg-long-app', 1],
+		['pkg-long-library', 0],
+	] as const) {
+		sqlite
+			.prepare(
+				`INSERT INTO saved_packages (id, user_id, name, kody_id, description, source_id, has_app)
+				 VALUES (?, ?, ?, ?, 'desc', ?, ?)`,
+			)
+			.run(
+				id,
+				src,
+				`@bradhave/${longLeaf}${hasApp}`,
+				`${longLeaf}${hasApp}`,
+				`src-${id}`,
+				hasApp,
+			)
+	}
+	const result = await runOrgResourceTransfer({
+		db,
+		effects: createEffects({ db, calls: [], backups: [] }),
+		actorUserId: 'person-admin',
+		fromOrgId: src,
+		toOrgId: dst,
+		mode: 'dry-run',
+		skipOrphans: true,
+	})
+	expect(
+		result.summary.blockers.filter(
+			(blocker) => blocker.code === 'package_app_host_label_too_long',
+		),
+	).toEqual([
+		{
+			code: 'package_app_host_label_too_long',
+			message: `Package app host "${longLeaf}1--haveman" is 65 characters, over the 63 character limit for a hostname label. For @haveman, a package with an app needs a name leaf of at most 54 characters.`,
+			table: 'saved_packages',
+			subject: `${longLeaf}1`,
+		},
 	])
 })

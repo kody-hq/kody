@@ -28,6 +28,7 @@ import {
 	withCallerUser,
 } from '#worker/test-support/jobs-service.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
+import { createD1JobsStore } from '@kody-internal/shared/jobs/store.ts'
 
 vi.mock('#worker/repo/source-service.ts', async () =>
 	(
@@ -78,7 +79,6 @@ vi.mock('#worker/enablements/owner-cron-enablement.ts', () => ({
 	resolveOwnerPersonIdForCronEnablement: vi.fn(),
 }))
 
-// eslint-disable-next-line epic-web/prefer-dispose-in-tests -- this legacy suite restores global spies across many integration-style tests.
 afterEach(() => {
 	resetJobServiceMocks()
 })
@@ -199,7 +199,11 @@ test('package job sync reports scheduler changes for add, update, and remove onl
 		sourceId: 'source-1',
 	}
 	const sync = (jobs: Record<string, unknown>) =>
-		syncPackageJobsForPackage({ ...input, manifest: cloudflareManifest(jobs) })
+		syncPackageJobsForPackage({
+			...input,
+			publishedCommit: 'package-published-commit',
+			manifest: cloudflareManifest(jobs),
+		})
 	const listRows = () => listJobRowsByUserId(env.APP_DB, input.userId)
 	await seedPackageSource({
 		...input,
@@ -279,6 +283,7 @@ test('package job sync preserves runtime enabled and does not re-enable from the
 	const sync = (enabled: boolean) =>
 		syncPackageJobsForPackage({
 			...input,
+			publishedCommit: 'package-published-commit',
 			manifest: cloudflareManifest({
 				sweep: {
 					entry: './src/jobs/sweep.ts',
@@ -325,6 +330,60 @@ test('package job sync preserves runtime enabled and does not re-enable from the
 	expect(await sync(false)).toBe(false)
 	const preserved = await firstRow()
 	expect(preserved?.record.enabled).toBe(true)
+})
+
+test('package job sync resumes after a committed insert loses its reply', async () => {
+	const db = createDatabase()
+	const store = createD1JobsStore(db)
+	const insertJob = vi
+		.fn(store.insertJob)
+		.mockImplementationOnce(async (input) => {
+			await store.insertJob(input)
+			throw new Error('job insert reply lost')
+		})
+	const input = {
+		env: createJobServiceTestEnv({ APP_DB: db, JOBS: { ...store, insertJob } }),
+		userId: ownerIdFromStored('user-1'),
+		baseUrl: 'https://heykody.dev',
+		packageId: 'package-1',
+		sourceId: 'source-1',
+		publishedCommit: 'new-commit',
+	}
+	await seedPackageSource(input)
+	const definition = {
+		entry: './src/jobs/sweep.ts',
+		schedule: { type: 'interval', every: '1h' },
+		enabled: false,
+	}
+	const manifest = cloudflareManifest({
+		sweep: definition,
+		cleanup: definition,
+	})
+	const sync = () => syncPackageJobsForPackage({ ...input, manifest })
+	const rows = () => store.listJobsForUser({ userId: input.userId })
+
+	await expect(sync()).rejects.toThrow('job insert reply lost')
+	expect((await rows()).map((row) => row.name)).toEqual(['sweep'])
+	await expect(sync()).resolves.toBe(true)
+	await expect(sync()).resolves.toBe(false)
+	expect(insertJob.mock.calls.map(([{ job }]) => job.name)).toEqual([
+		'sweep',
+		'cleanup',
+	])
+	expect(await rows()).toEqual(
+		expect.arrayContaining([
+			expect.objectContaining({
+				name: 'sweep',
+				enabled: 0,
+				published_commit: 'new-commit',
+			}),
+			expect.objectContaining({
+				name: 'cleanup',
+				enabled: 0,
+				published_commit: 'new-commit',
+			}),
+		]),
+	)
 })
 
 test('package job sync preflights the full addition set without partial inserts', async () => {
@@ -375,6 +434,7 @@ test('package job sync preflights the full addition set without partial inserts'
 		env,
 		...target,
 		baseUrl: 'https://heykody.dev',
+		publishedCommit: 'new-package-commit',
 		manifest: packageManifest({
 			name: '@owner/new-package',
 			kodyId: 'new-package',
@@ -462,6 +522,7 @@ test('free and public Standard plans reject new or changed schedules faster than
 			env,
 			...mixed,
 			baseUrl: 'https://example.com',
+			publishedCommit: 'mixed-interval-commit',
 			manifest: packageManifest({
 				name: '@owner/mixed-interval-package',
 				kodyId: 'mixed-interval-package',
@@ -580,6 +641,40 @@ test('syncPackageJobsForPackage enforces scheduled job entitlements for plan use
 		),
 		{ plan: 'max', limit: maxLimit, current: maxLimit },
 	)
+})
+
+test('the check refuses a schedule that cannot be placed on a plan with no interval floor, and writes nothing', async () => {
+	const email = 'no-floor-owner@example.com'
+	const userId = testStableUserIdFromEmail(email)
+	const db = createDatabase({
+		users: [{ email, plan: 'max', stable_user_id: userId }],
+	})
+	const env = createJobServiceTestEnv(
+		{ APP_DB: db },
+		createInMemoryUserMeterEnv(),
+	)
+	mockBackgroundEmails({ [userId]: email })
+	expect(planLimits.max.minJobIntervalMs).toBe(0)
+
+	await expect(
+		syncPackageJobsForPackage({
+			env,
+			userId: ownerIdFromStored(userId),
+			baseUrl: 'https://example.com',
+			packageId: 'package-1',
+			sourceId: 'source-1',
+			publishedCommit: 'commit-unplaceable',
+			checkOnly: true,
+			manifest: cloudflareManifest({
+				nightly: {
+					entry: './src/jobs/nightly.ts',
+					schedule: { type: 'cron', expression: '0 3 * * *' },
+					timezone: 'Mars/Olympus_Mons',
+				},
+			}),
+		}),
+	).rejects.toThrow(/timezone/i)
+	expect(await listJobRowsByUserId(db, userId)).toEqual([])
 })
 
 test('blank-email package context uses the max plan for nested job scheduling', async () => {

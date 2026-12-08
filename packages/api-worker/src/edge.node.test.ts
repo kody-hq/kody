@@ -3,6 +3,8 @@ import { consoleError } from '#worker/test-support/console-spies.ts'
 import {
 	handleApiEdgeRequest,
 	maxApiRequestBodyBytes,
+	maxPackageCheckUploadBytes,
+	minimumPackageCheckCliVersion,
 	maxGatewayFetchUploadBytes,
 	type ApiWorkerEnv,
 } from './edge.ts'
@@ -59,6 +61,13 @@ test('forwards API routes with only safe headers and CORS on the response', asyn
 				'X-Kody-Internal': 'spoofed',
 				'CF-Connecting-IP': '203.0.113.9',
 				'If-None-Match': '"abc"',
+				'Kody-Package-Wasm-Grant': 'kwg1.grant',
+				'X-Kody-Client-Capabilities': 'esm-modules, wasm-modules',
+				'X-Kody-Client': 'cli',
+				'X-Kody-Client-Version': '3.68.9',
+				'X-Kody-Client-Built-At': '2026-01-01T00:00:00.000Z',
+				'X-Kody-Client-Platform': 'linux/x64/node26',
+				'X-Kody-Client-Install-Id': '120b3425-b6ec-4466-b4f3-f194d9a1f112',
 			},
 			body: JSON.stringify({ path: ['kody', 'x'], args: [] }),
 		}),
@@ -72,7 +81,22 @@ test('forwards API routes with only safe headers and CORS on the response', asyn
 	expect(request?.headers.get('Authorization')).toBe(`Bearer ${token}`)
 	expect(request?.headers.get('Cookie')).toBeNull()
 	expect(request?.headers.get('X-Kody-Internal')).toBeNull()
+	expect(request?.headers.get('X-Kody-Client')).toBe('cli')
+	expect(request?.headers.get('X-Kody-Client-Version')).toBe('3.68.9')
+	expect(request?.headers.get('X-Kody-Client-Built-At')).toBe(
+		'2026-01-01T00:00:00.000Z',
+	)
+	expect(request?.headers.get('X-Kody-Client-Platform')).toBe(
+		'linux/x64/node26',
+	)
+	expect(request?.headers.get('X-Kody-Client-Install-Id')).toBe(
+		'120b3425-b6ec-4466-b4f3-f194d9a1f112',
+	)
 	expect(request?.headers.get('If-None-Match')).toBe('"abc"')
+	expect(request?.headers.get('Kody-Package-Wasm-Grant')).toBe('kwg1.grant')
+	expect(request?.headers.get('X-Kody-Client-Capabilities')).toBe(
+		'esm-modules, wasm-modules',
+	)
 	expect(response.headers.get('Access-Control-Expose-Headers')).toContain(
 		'ETag',
 	)
@@ -141,6 +165,9 @@ test('answers CORS preflight without forwarding', async () => {
 	expect(response.status).toBe(204)
 	expect(response.headers.get('Access-Control-Allow-Headers')).toContain(
 		'Authorization',
+	)
+	expect(response.headers.get('Access-Control-Allow-Headers')).toContain(
+		'X-Kody-Client-Install-Id',
 	)
 	expect(forwarded).toHaveLength(0)
 })
@@ -233,14 +260,14 @@ test('names an origin memory or CPU limit and echoes the ray id as the request i
 		} as unknown as Fetcher,
 	}
 	const response = await handleApiEdgeRequest(
-		new Request('https://api.kody.test/v1/packages/check', {
+		new Request('https://api.kody.test/v1/memories', {
 			method: 'POST',
 			headers: {
 				Authorization: `Bearer ${token}`,
 				'Content-Type': 'application/json',
 				'CF-Ray': '8f00aa11bb22cc33-SJC',
 			},
-			body: JSON.stringify({ files: { 'package.json': '{}' } }),
+			body: JSON.stringify({ subject: 'x' }),
 		}),
 		env,
 	)
@@ -258,69 +285,264 @@ test('names an origin memory or CPU limit and echoes the ray id as the request i
 	expect(body.error.message).toMatch(/ran out of server memory or CPU time/)
 	expect(body.error.message).toContain('a retry can pass')
 	expect(body.error.message).not.toMatch(/temporarily unavailable/)
+	expect(body.error.message).not.toContain('kody execute --local')
 })
 
-test('names the step and package size origin recorded before it hit a CPU limit', async () => {
-	consoleError.mockImplementation(() => {})
-	const forwarded: Array<Request> = []
-	const progressReads: Array<string> = []
+test.each(['/v1/execute', '/v1/execute/'])(
+	'a resource limit on %s without run progress suggests smaller runs or a different runner',
+	async (path) => {
+		consoleError.mockImplementation(() => {})
+		const env: ApiWorkerEnv = {
+			KODY_API: {
+				async fetch() {
+					throw new Error('Worker exceeded CPU time limit.')
+				},
+			} as unknown as Fetcher,
+		}
+		const response = await handleApiEdgeRequest(
+			new Request(`https://api.kody.test${path}`, {
+				method: 'POST',
+				headers: {
+					Authorization: `Bearer ${token}`,
+					'Content-Type': 'application/json',
+				},
+				body: JSON.stringify({ code: 'export default () => 1' }),
+			}),
+			env,
+		)
+		expect(response.status).toBe(503)
+		expect(response.headers.get('Retry-After')).toBeNull()
+		const body = (await response.json()) as { error: { message: string } }
+		expect(body.error.message).toContain('Batch or paginate reads')
+		expect(body.error.message).toContain('split the work across separate runs')
+		expect(body.error.message).toContain(
+			'https://kody.codes/docs/execution-contexts',
+		)
+		expect(body.error.message).toContain('kody execute --local')
+		expect(body.error.message).toContain(
+			'https://kody.codes/docs/local-execute',
+		)
+		expect(body.error.message).not.toContain('a retry can pass')
+	},
+)
+
+/** An R2 bucket that drains what it is given and records it. */
+function createBucket(options: { fail?: boolean } = {}) {
+	const stored = new Map<string, string>()
+	const bucket = {
+		async put(key: string, body: ReadableStream<Uint8Array>) {
+			const text = await new Response(body).text()
+			if (options.fail) throw new Error('R2 put failed')
+			stored.set(key, text)
+			return {}
+		},
+	} as unknown as R2Bucket
+	return { bucket, stored }
+}
+
+function uploadEnv(
+	reservation: Response,
+	bucketOptions: { fail?: boolean } = {},
+) {
+	const forwarded: Array<{ request: Request; body: string }> = []
+	const { bucket, stored } = createBucket(bucketOptions)
 	const env: ApiWorkerEnv = {
 		KODY_API: {
 			async fetch(request: Request) {
-				forwarded.push(request)
-				throw new Error('Worker exceeded CPU time limit.')
+				forwarded.push({ request, body: await request.clone().text() })
+				return reservation
 			},
-			async readRequestProgress(requestId: string) {
-				progressReads.push(requestId)
-				return {
-					step: 'artifact_reuse_scan',
-					packageName: '@danj/audible',
-					fileCount: 178,
-					totalBytes: 1_960_000,
-					maxFiles: 2_000,
-					maxTotalBytes: 32 * 1024 * 1024,
-				}
-			},
-		} as unknown as ApiWorkerEnv['KODY_API'],
+		} as unknown as Fetcher,
+		REPO_SESSION_BLOBS: bucket,
 	}
+	return { env, forwarded, stored }
+}
+
+function uploadRequest(body: string, headers: Record<string, string> = {}) {
+	return new Request('https://api.kody.test/v1/packages/check-uploads', {
+		method: 'POST',
+		headers: {
+			Authorization: `Bearer ${token}`,
+			'Content-Type': 'application/json',
+			'Content-Length': String(new TextEncoder().encode(body).byteLength),
+			...headers,
+		},
+		body,
+	})
+}
+
+test('a package check upload streams to staging and origin never receives the tree', async () => {
+	const tree = JSON.stringify({
+		files: { 'package.json': '{}', 'src/big.ts': 'x'.repeat(6 * 1024 * 1024) },
+	})
+	expect(tree.length).toBeGreaterThan(maxApiRequestBodyBytes)
+	const { env, forwarded, stored } = uploadEnv(
+		Response.json({
+			upload_id: 'pcu_1',
+			object_key: 'package-runs/uploads/user-1/pcu_1.json',
+			max_bytes: maxPackageCheckUploadBytes,
+		}),
+	)
+	const response = await handleApiEdgeRequest(uploadRequest(tree), env)
+	expect(response.status).toBe(201)
+	expect(await response.json()).toEqual({ upload_id: 'pcu_1' })
+	expect(stored.get('package-runs/uploads/user-1/pcu_1.json')).toBe(tree)
+	// Origin authenticated the caller and reserved the key, with an empty body.
+	expect(forwarded).toHaveLength(1)
+	expect(forwarded[0]?.body).toBe('{}')
+	expect(forwarded[0]?.request.headers.get('Authorization')).toBe(
+		`Bearer ${token}`,
+	)
+})
+
+test('a package check upload is refused before staging when origin refuses the caller or the size is wrong', async () => {
+	const denied = uploadEnv(
+		Response.json({ error: { code: 'unauthorized' } }, { status: 401 }),
+	)
+	const unauthorized = await handleApiEdgeRequest(
+		uploadRequest('{"files":{}}'),
+		denied.env,
+	)
+	expect(unauthorized.status).toBe(401)
+	expect(denied.stored.size).toBe(0)
+
+	const sized = uploadEnv(Response.json({ upload_id: 'x', object_key: 'k' }))
+	const tooLarge = await handleApiEdgeRequest(
+		uploadRequest('{}', {
+			'Content-Length': String(maxPackageCheckUploadBytes + 1),
+		}),
+		sized.env,
+	)
+	expect(tooLarge.status).toBe(413)
+	const noLength = new Request(
+		'https://api.kody.test/v1/packages/check-uploads',
+		{ method: 'POST', headers: { Authorization: `Bearer ${token}` } },
+	)
+	expect((await handleApiEdgeRequest(noLength, sized.env)).status).toBe(411)
+	expect(sized.forwarded).toHaveLength(0)
+	expect(sized.stored.size).toBe(0)
+})
+
+test('a package check upload that does not arrive in full is reported, not acknowledged', async () => {
+	consoleError.mockImplementation(() => {})
+	const { env } = uploadEnv(
+		Response.json({ upload_id: 'pcu_1', object_key: 'k' }),
+		{ fail: true },
+	)
+	const response = await handleApiEdgeRequest(
+		uploadRequest('{"files":{}}'),
+		env,
+	)
+	expect(response.status).toBe(400)
+	expect(await response.json()).toMatchObject({
+		error: { code: 'invalid_request' },
+	})
+})
+
+test('an older CLI sending the tree to packageCheck gets upgrade_required without reaching origin', async () => {
+	const { env, forwarded } = createEnv()
 	const response = await handleApiEdgeRequest(
 		new Request('https://api.kody.test/v1/packages/check', {
 			method: 'POST',
 			headers: {
 				Authorization: `Bearer ${token}`,
 				'Content-Type': 'application/json',
-				'CF-Ray': 'a58d7375e847dfaf',
-				'X-Kody-Request-Id': 'spoofed',
 			},
-			body: JSON.stringify({ files: { 'package.json': '{}' } }),
+			body: JSON.stringify({
+				files: { 'package.json': '{}', 'src/a.ts': 'x'.repeat(200 * 1024) },
+			}),
 		}),
 		env,
 	)
-	expect(response.status).toBe(503)
-	expect(forwarded[0]?.headers.get('X-Kody-Request-Id')).toBe(
-		'a58d7375e847dfaf',
-	)
-	expect(progressReads).toEqual(['a58d7375e847dfaf'])
+	expect(response.status).toBe(426)
 	const body = (await response.json()) as {
-		error: { message: string; details: Record<string, unknown> }
+		error: { code: string; message: string; details: unknown }
 	}
+	expect(body.error.code).toBe('upgrade_required')
 	expect(body.error.details).toEqual({
-		reason: 'origin_resource_limit',
-		request_id: 'a58d7375e847dfaf',
-		step: 'artifact_reuse_scan',
-		package_bytes: 1_960_000,
-		package_files: 178,
+		minimum_cli_version: minimumPackageCheckCliVersion,
 	})
-	expect(body.error.message).toContain(
-		'during package checks: the artifact reuse scan',
-	)
-	expect(body.error.message).toContain('for @danj/audible')
-	expect(body.error.message).toContain(
-		'1.96 MB in 178 files: 6% of the 32 MiB check size limit and 9% of the 2,000 file limit',
-	)
-	expect(body.error.message).toContain('a retry can pass')
-	expect(body.error.message).not.toMatch(/usually fails/)
+	expect(body.error.message).toContain(minimumPackageCheckCliVersion)
 	expect(body.error.message).not.toContain('\u2014')
+	expect(forwarded).toHaveLength(0)
+
+	// The new call shape is small and goes through.
+	const dispatched = await handleApiEdgeRequest(
+		new Request('https://api.kody.test/v1/packages/check', {
+			method: 'POST',
+			headers: {
+				Authorization: `Bearer ${token}`,
+				'Content-Type': 'application/json',
+			},
+			body: JSON.stringify({ upload_id: 'pcu_1' }),
+		}),
+		env,
+	)
+	expect(dispatched.status).toBe(200)
+	expect(forwarded).toHaveLength(1)
+})
+
+test('names the execute run that had started when origin died, instead of inviting a retry', async () => {
+	consoleError.mockImplementation(() => {})
+	const runId = 'd882cc5a-beb8-4682-ba06-7a26ccff8864'
+	const call = async (failure: string, idempotencyKey: string | null) => {
+		const env: ApiWorkerEnv = {
+			KODY_API: {
+				async fetch() {
+					throw new Error(failure)
+				},
+				async readRequestProgress() {
+					return { step: 'execute_run', runId, idempotencyKey }
+				},
+			} as unknown as ApiWorkerEnv['KODY_API'],
+		}
+		const response = await handleApiEdgeRequest(
+			new Request('https://api.kody.test/v1/execute', {
+				method: 'POST',
+				headers: {
+					Authorization: `Bearer ${token}`,
+					'Content-Type': 'application/json',
+					'CF-Ray': 'a59bd2a6b99f24b9',
+				},
+				body: JSON.stringify({ code: 'export default () => 1' }),
+			}),
+			env,
+		)
+		const body = (await response.json()) as {
+			error: { message: string; details: Record<string, unknown> }
+		}
+		return { response, ...body.error }
+	}
+
+	const keyed = await call('Worker exceeded memory limit.', 'daily-run-1')
+	expect(keyed.response.status).toBe(503)
+	expect(keyed.details).toEqual({
+		reason: 'origin_resource_limit',
+		request_id: 'a59bd2a6b99f24b9',
+		step: 'execute_run',
+		run_id: runId,
+		idempotency_key: 'daily-run-1',
+	})
+	expect(keyed.message).toContain(`Execute had already started run ${runId}`)
+	expect(keyed.message).toContain(`GET /v1/runs/${runId}`)
+	expect(keyed.message).toContain('idempotencyKey "daily-run-1"')
+	expect(keyed.message).toContain('For future runs: Batch or paginate reads')
+	expect(keyed.message).toContain('https://kody.codes/docs/local-execute')
+	expect(keyed.message).not.toContain('a retry can pass')
+	expect(keyed.message).not.toContain('\u2014')
+
+	const unkeyed = await call('binding down', null)
+	expect(unkeyed.response.headers.get('Retry-After')).toBeNull()
+	expect(unkeyed.details).toEqual({
+		reason: 'origin_unreachable',
+		request_id: 'a59bd2a6b99f24b9',
+		step: 'execute_run',
+		run_id: runId,
+	})
+	expect(unkeyed.message).toContain(
+		'Do not start it again until runGet shows it ended.',
+	)
+	expect(unkeyed.message).not.toMatch(/Retry in a few seconds/)
 })
 
 test('gateway-fetch streams the body past the JSON cap and forwards hop headers', async () => {

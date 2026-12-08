@@ -29,7 +29,7 @@ function storedStableUserIdSql(email: string) {
  * Deterministic TEXT ids for local metadata-only seed packages (and their
  * unique `source_id` values) so re-seeding upserts the same rows.
  */
-export function seedSavedPackageIds(input: { email: string; index: number }): {
+function seedSavedPackageIds(input: { email: string; index: number }): {
 	packageId: string
 	sourceId: string
 } {
@@ -98,6 +98,8 @@ ON CONFLICT(id) DO UPDATE SET
  * Drop allowlisted preview-seed overrides this seed is not turning on.
  * Preview D1 is reused across deploys, and the upsert only forces flags on.
  */
+const seedFlagOrgOverrideNote = 'Seeded with --enable-flag'
+
 export function buildClearUnrequestedPreviewSeedFlagsSql(input: {
 	email: string
 	enableFlags: ReadonlyArray<string>
@@ -108,10 +110,18 @@ export function buildClearUnrequestedPreviewSeedFlagsSql(input: {
 	)
 	if (clearKeys.length === 0) return ''
 	const keys = clearKeys.map((key) => quoteSqlString(key)).join(', ')
+	const email = quoteSqlString(input.email)
 	return `
 DELETE FROM feature_flag_user_overrides
-WHERE user_id = (SELECT id FROM users WHERE email = ${quoteSqlString(input.email)})
-	AND flag_key IN (${keys});`.trim()
+WHERE user_id = (SELECT id FROM users WHERE email = ${email})
+	AND flag_key IN (${keys});
+DELETE FROM feature_flag_org_overrides
+WHERE org_id IN (
+	SELECT org_id FROM org_memberships
+	WHERE user_id = ${storedStableUserIdSql(input.email)} AND role = 'owner'
+)
+	AND flag_key IN (${keys})
+	AND note = ${quoteSqlString(seedFlagOrgOverrideNote)};`.trim()
 }
 
 export function buildSeedFeatureFlagOverrideSql(input: {
@@ -127,6 +137,33 @@ FROM users u
 WHERE u.email = ${email}
 ON CONFLICT(flag_key, user_id) DO UPDATE SET
 	enabled = excluded.enabled,
+	updated_by = excluded.updated_by,
+	updated_at = CURRENT_TIMESTAMP;`.trim()
+}
+
+/**
+ * Org row that forces a flag on for one seeded org (the owner's personal org,
+ * or `orgId`), so org-scoped checks such as Files sharing links agree with the
+ * per-user override.
+ */
+export function buildSeedFeatureFlagOrgOverrideSql(input: {
+	ownerEmail: string
+	flagKey: FeatureFlagKey
+	/** Omitted targets the owner's personal org. */
+	orgId?: string
+}) {
+	const orgId =
+		input.orgId === undefined
+			? 'u.personal_org_id'
+			: quoteSqlString(input.orgId)
+	return `
+INSERT INTO feature_flag_org_overrides (flag_key, org_id, enabled, note, updated_by, updated_at)
+SELECT ${quoteSqlString(input.flagKey)}, ${orgId}, 1, ${quoteSqlString(seedFlagOrgOverrideNote)}, u.stable_user_id, CURRENT_TIMESTAMP
+FROM users u
+WHERE u.email = ${quoteSqlString(input.ownerEmail)}
+ON CONFLICT(flag_key, org_id) DO UPDATE SET
+	enabled = excluded.enabled,
+	note = excluded.note,
 	updated_by = excluded.updated_by,
 	updated_at = CURRENT_TIMESTAMP;`.trim()
 }

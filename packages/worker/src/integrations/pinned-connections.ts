@@ -19,6 +19,7 @@ import {
 	type OrgAuditWriter,
 } from '#worker/orgs/org-audit.ts'
 import { bumpUsableCredentialsGeneration } from '#worker/credentials/credential-read-generation.ts'
+import { credentialGrantCleanupStatements } from '#worker/credentials/credential-grant-cleanup.ts'
 import { loadPersonalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import {
 	resolveIntegrationAccessToken,
@@ -26,7 +27,6 @@ import {
 	resolveUserOauthAppClientSecret,
 } from './credentials.ts'
 import {
-	deleteIntegrationConnection,
 	getOauthAppBySlug,
 	integrationConnectionDeleteStatements,
 } from './repo.ts'
@@ -34,9 +34,12 @@ import {
 	revokeOauthTokensUpstream,
 	type UpstreamRevokeResult,
 } from './upstream-revoke.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import { parseJsonStringArray } from '@kody-internal/shared/json-parsing.ts'
 
 export type PinnedConnection = {
 	credentialId: string
+	hosts: Array<string>
 	name: string
 	/** The owner's personal org, where the connection and tokens live. */
 	ownerOrgId: OwnerId
@@ -67,6 +70,7 @@ export const pinnedConnectionAuditActions = {
 
 type PinnedRow = {
 	id: string
+	required_hosts_json: string | null
 	name: string
 	user_id: string
 	app_owner_id: string
@@ -83,7 +87,7 @@ type PinnedRow = {
 
 /**
  * Pinned personal connections on `pinnedOrgId`'s apps, newest owner first by
- * name. Metadata only: no token, scope, or host is read.
+ * name. Metadata only: no tokens or secrets are read.
  */
 export async function listPinnedConnectionsForOrg(input: {
 	db: D1Database
@@ -109,7 +113,7 @@ export async function listPinnedConnectionsForOrg(input: {
 	}
 	const result = await input.db
 		.prepare(
-			`SELECT i.id, i.name, i.user_id, i.app_owner_id, i.app_slug, i.provider,
+			`SELECT i.id, i.name, i.user_id, i.app_owner_id, i.app_slug, i.provider, i.required_hosts_json,
 				i.account_label, i.connected_at, i.created_at,
 				u.stable_user_id AS person_id, u.username, u.display_name,
 				a.label AS app_label
@@ -130,6 +134,7 @@ export async function listPinnedConnectionsForOrg(input: {
 		.bind(...binds)
 		.all<PinnedRow>()
 	return (result.results ?? []).map((row) => ({
+		hosts: parseJsonStringArray(row.required_hosts_json),
 		credentialId: row.id,
 		name: row.name,
 		ownerOrgId: ownerIdFromStored(row.user_id),
@@ -188,7 +193,8 @@ async function readTokensForRevoke(
 			accessToken: access?.accessToken ?? null,
 			refreshToken,
 		}
-	} catch {
+	} catch (error) {
+		reportHandledError('read-tokens-for-revoke', error)
 		return { accessToken: null, refreshToken: null }
 	}
 }
@@ -212,7 +218,8 @@ async function readAppForRevoke(
 			slug: connection.appSlug,
 		})
 		return { app, clientSecret }
-	} catch {
+	} catch (error) {
+		reportHandledError('read-app-for-revoke', error)
 		return null
 	}
 }
@@ -315,13 +322,40 @@ export async function wipePinnedConnection(input: {
 	fetchImpl?: typeof fetch
 }): Promise<PinnedConnectionWipeResult> {
 	const prepared = await preparePinnedWipe(input.env, input.connection)
-	const wiped = await deleteIntegrationConnection({
-		db: input.env.APP_DB,
-		userId: input.connection.ownerOrgId,
-		name: input.connection.name,
-	})
+	const db = input.env.APP_DB
+	const results = await db.batch(
+		pinnedConnectionDeleteStatements(db, input.connection),
+	)
+	const wiped = (results.at(-1)?.meta.changes ?? 0) > 0
 	if (wiped) bumpUsableCredentialsGeneration(input.env.APP_DB)
 	return finishPinnedWipe({ ...input, prepared, wiped })
+}
+
+function pinnedConnectionDeleteStatements(
+	db: D1Database,
+	connection: PinnedConnection,
+) {
+	return [
+		...credentialGrantCleanupStatements(db, {
+			ownerId: connection.pinnedOrgId,
+			credentialIdSql: `SELECT id FROM user_integrations
+				WHERE id = ? AND user_id = ? AND app_owner_id = ? AND deleted_at IS NULL`,
+			credentialIdBindings: [
+				connection.credentialId,
+				connection.ownerOrgId,
+				connection.pinnedOrgId,
+			],
+		}),
+		...integrationConnectionDeleteStatements({
+			db,
+			userId: connection.ownerOrgId,
+			name: connection.name,
+			pinned: {
+				id: connection.credentialId,
+				appOwnerId: connection.pinnedOrgId,
+			},
+		}),
+	]
 }
 
 /**
@@ -345,11 +379,7 @@ export async function planPinnedConnectionWipes(input: {
 	}
 	return {
 		statements: prepared.flatMap(({ connection }) =>
-			integrationConnectionDeleteStatements({
-				db: input.env.APP_DB,
-				userId: connection.ownerOrgId,
-				name: connection.name,
-			}),
+			pinnedConnectionDeleteStatements(input.env.APP_DB, connection),
 		),
 		async afterCommit() {
 			if (prepared.length > 0) bumpUsableCredentialsGeneration(input.env.APP_DB)
@@ -360,11 +390,14 @@ export async function planPinnedConnectionWipes(input: {
 						...input,
 						prepared: item,
 						wiped: true,
-					}).catch((): PinnedConnectionWipeResult => ({
-						credentialId: item.connection.credentialId,
-						wiped: true,
-						upstream: { outcome: 'failed', status: null },
-					})),
+					}).catch((error): PinnedConnectionWipeResult => {
+						reportHandledError('finish-pinned-wipe-upstream-revoke', error)
+						return {
+							credentialId: item.connection.credentialId,
+							wiped: true,
+							upstream: { outcome: 'failed', status: null },
+						}
+					}),
 				)
 			}
 			return results

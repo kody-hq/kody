@@ -6,6 +6,12 @@ import type { AccountPackageApproveCapabilitiesLoaderData } from '#universal/loa
 const payload: AccountPackageApproveCapabilitiesLoaderData = {
 	ok: true,
 	pendingApprovals: [],
+	review: {
+		previousCommit: null,
+		isHeld: false,
+		declarationsUnavailable: false,
+		changes: [],
+	},
 	securityAudit: {
 		status: 'not_audited',
 		prompt: 'Audit this published version',
@@ -68,14 +74,14 @@ test('native capability review displays reachable credentials, hosts, dependency
 	expect(detailsIndex).toBeGreaterThan(-1)
 	const details = html.slice(detailsIndex)
 	expect(details.slice(0, details.indexOf('>'))).not.toContain(' open')
-	expect(details).toContain('<summary>Details</summary>')
+	expect(details).toContain('<summary>Details for support and agents</summary>')
 	for (const id of ['reviewed-fingerprint', 'credential-id', 'storage-id']) {
 		expect(html.slice(0, detailsIndex)).not.toContain(id)
 		expect(details).toContain(id)
 	}
 	expect(html).toContain('href="/@owner/example/settings"')
 })
-test('native capability review shows why approval is required when self-publish is blocked', async () => {
+test('native capability review folds why approval is required into the decision bar', async () => {
 	const html = await renderStartPage(
 		jsx(AccountPackageApproveCapabilitiesRoute, {
 			payload: {
@@ -109,7 +115,10 @@ test('native capability review shows why approval is required when self-publish 
 		payload.approveHref,
 	)
 	expect(html).toContain('data-testid="package-self-publish-blocker"')
-	expect(html).toContain('Why approval is required')
+	expect(html).toContain(
+		'Agents cannot make this internet-visible without you.',
+	)
+	expect(html).toContain('1 decision waits')
 	expect(html).toContain('app/assets.generated.ts:12')
 	expect(html).toContain('packageStorage')
 })
@@ -129,7 +138,7 @@ test('unpublished native capability review cannot approve and explains why', asy
 	)
 })
 
-test('pending review offers separate credential and public-serving approvals', async () => {
+test('pending review lists separate credential and public-serving approvals in the decision bar', async () => {
 	const html = await renderStartPage(
 		jsx(AccountPackageApproveCapabilitiesRoute, {
 			payload: {
@@ -162,14 +171,14 @@ test('pending review offers separate credential and public-serving approvals', a
 	)
 	for (const value of [
 		'Approve package changes',
-		'Review the credential and internet-visibility changes below.',
+		'Review the credential and internet-visibility changes, then approve each one.',
 		'Internet-visible serving stays off until you approve.',
 		'Credential access changed',
 		'paused-commit',
 		'Add mail credential for api.example.com',
 		'Package became public',
 		'public-commit',
-		'aria-label="Capability set"',
+		'3 decisions wait',
 	])
 		expect(html).toContain(value)
 	expect(

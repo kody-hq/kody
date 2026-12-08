@@ -28,6 +28,7 @@ const mockCapabilityPaths = [
 	'kody.__mockPackageStorageDelete',
 	'kody.__mockPackageStorageList',
 	'kody.__mockPackageStorageSql',
+	'kody.__mockPackageStorageSqlBatch',
 	// Published package-app-kit / packageStorage helpers may hop these names
 	// directly (same scratch store as the __mock* bridges above).
 	'kody.packageStorageGet',
@@ -35,6 +36,8 @@ const mockCapabilityPaths = [
 	'kody.packageStorageDelete',
 	'kody.packageStorageList',
 	'kody.packageStorageSql',
+	'kody.packageStorageSqlBatch',
+	'kody.packageEventDispatch',
 	// Credential client: fake metadata + handles only (never prod secrets).
 	'kody.credentialClientOpen',
 	'kody.credentialClientOpenAll',

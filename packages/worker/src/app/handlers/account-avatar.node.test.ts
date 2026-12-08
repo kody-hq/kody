@@ -1,3 +1,4 @@
+import type * as AvatarModule from '#worker/community/avatar.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { testAccountAvatarApiPostHandler } from './account-avatar.test-support.ts'
@@ -16,7 +17,7 @@ vi.mock('#app/authenticated-user.ts', () => ({
 }))
 
 vi.mock('#worker/community/avatar.ts', async (importOriginal) => ({
-	...(await importOriginal<typeof import('#worker/community/avatar.ts')>()),
+	...(await importOriginal<typeof AvatarModule>()),
 	processUserAvatar: (...args: Array<unknown>) =>
 		mocks.processUserAvatar(...args),
 	saveUserAvatar: (...args: Array<unknown>) => mocks.saveUserAvatar(...args),

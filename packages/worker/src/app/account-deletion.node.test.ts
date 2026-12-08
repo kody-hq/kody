@@ -12,6 +12,10 @@ import {
 	accountUserDataPendingDropTables,
 } from '#worker/account/data-targets.ts'
 import { jobVectorId } from '#mcp/jobs-vectorize.ts'
+import {
+	putStagedJson,
+	stagingChunkMaxBytes,
+} from '#worker/repo/chunked-kv-staging.ts'
 import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
 import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
 import {
@@ -50,6 +54,19 @@ test('deleteUserAccount enumerates job vectors through JOBS against the real pos
 		.bind(userId, '2026-09-01T00:00:00.000Z', '2026-09-01T00:00:00.000Z')
 		.run()
 	const dbUserId = Number(inserted.meta.last_row_id)
+	sqlite
+		.prepare(`INSERT INTO incident_email_audiences
+		(id, incident_key, mode, window_start, window_end, self_user_id, expires_at)
+		VALUES ('self-fixture', 'self-verify:fixture', 'affected', '2026-09-01', '2026-09-02', ?, '2026-09-03')`)
+		.run(dbUserId)
+	sqlite
+		.prepare(`INSERT INTO incident_email_audience_recipients (audience_id, user_id)
+		VALUES ('self-fixture', ?)`)
+		.run(dbUserId)
+	sqlite
+		.prepare(`INSERT INTO incident_email_deliveries (incident_key, user_id, status, updated_at)
+		VALUES ('self-verify:fixture', ?, 'sent', '2026-09-02')`)
+		.run(dbUserId)
 	await db
 		.prepare(
 			`INSERT INTO mcp_memories (id, user_id, subject, summary)
@@ -92,6 +109,11 @@ test('deleteUserAccount enumerates job vectors through JOBS against the real pos
 		sqlite.prepare(`SELECT COUNT(*) AS count FROM ${table}`).get()
 	expect(count('users')).toEqual({ count: 0 })
 	expect(count('mcp_memories')).toEqual({ count: 0 })
+	expect(result.deletedRowCounts).toMatchObject({
+		incident_email_audiences: 1,
+		incident_email_audience_recipients: 1,
+		incident_email_deliveries: 1,
+	})
 })
 
 test('account deletion preserves operator-owned system email configuration', async () => {
@@ -123,6 +145,39 @@ test('account deletion preserves operator-owned system email configuration', asy
 	expect(rows.email_inbox_addresses).toEqual([
 		{ id: 'system-address', user_id: ownerIdFromStored('system:email') },
 	])
+})
+
+test('account deletion removes a codemod snapshot manifest and every chunk', async () => {
+	const userId = ownerIdFromStored('user-aaa')
+	const key = `package-codemod-revert:${userId}:item-1`
+	const otherKey = 'package-codemod-revert:user-bbb:item-2'
+	const { kv, store } = createMemoryKvNamespace()
+	await putStagedJson({
+		kv,
+		key,
+		value: { files: { 'asset.txt': 'x'.repeat(stagingChunkMaxBytes) } },
+		expirationTtl: 90 * 24 * 60 * 60,
+	})
+	await putStagedJson({
+		kv,
+		key: otherKey,
+		value: { files: {} },
+		expirationTtl: 90 * 24 * 60 * 60,
+	})
+	expect(
+		[...store.keys()].filter((name) => name.startsWith(key)).sort(),
+	).toEqual([key, `${key}:chunk:0`, `${key}:chunk:1`])
+	const { db } = createTestDb({
+		users: [{ id: 1, email: 'user@example.com', stable_user_id: userId }],
+	})
+
+	await deleteUserAccount({
+		env: createSuccessfulDeletionEnv(db, { BUNDLE_ARTIFACTS_KV: kv }),
+		dbUserId: 1,
+		mcpUserId: userId,
+	})
+
+	expect([...store.keys()].sort()).toEqual([otherKey, `${otherKey}:chunk:0`])
 })
 
 test('deleteUserAccount cascades user-scoped rows for the requested user', async () => {
@@ -229,7 +284,12 @@ test('deleteUserAccount cascades user-scoped rows for the requested user', async
 			},
 		],
 		published_bundle_artifacts: [
-			{ id: 'pba-1', user_id: userAaa, kv_key: 'bundle-artifact:v1:src-1' },
+			{
+				id: 'pba-1',
+				user_id: userAaa,
+				source_id: 'deleted-source',
+				kv_key: 'bundle-artifact:v1:deleted-source:commit-1:module:.:index.ts',
+			},
 			{ id: 'pba-2', user_id: userBbb, kv_key: 'bundle-artifact:v1:src-2' },
 		],
 		entity_sources: [
@@ -343,6 +403,8 @@ test('deleteUserAccount cascades user-scoped rows for the requested user', async
 
 	const deletedKvKeys: Array<string> = []
 	const kvStoreKeys = [
+		'bundle-artifact:v1:deleted-source:commit-1:chunk:key-hash:generation:0',
+		'source-snapshot:v1:deleted-source:commit-1:chunk:key-hash:generation:0',
 		'source-snapshot:v1:src-1:abc123',
 		'source-manifest-snapshot:v1:src-1:abc123',
 		'source-snapshot:v1:src-1:old456',
@@ -709,7 +771,8 @@ test('deleteUserAccount cascades user-scoped rows for the requested user', async
 	// Bundle KV keys for the deleted user were removed; the other user's keys
 	// and platform settings remain in storage.
 	expect(deletedKvKeys.sort()).toEqual([
-		'bundle-artifact:v1:src-1',
+		'bundle-artifact:v1:deleted-source:commit-1:chunk:key-hash:generation:0',
+		'bundle-artifact:v1:deleted-source:commit-1:module:.:index.ts',
 		'community-snapshot:v1:listing-1',
 		'credential-needs:v1:src-1:abc123',
 		'credential-needs:v1:src-1:old456',
@@ -730,6 +793,7 @@ test('deleteUserAccount cascades user-scoped rows for the requested user', async
 		`package-codemod-revert:${userAaa}:item-2`,
 		'source-manifest-snapshot:v1:src-1:abc123',
 		'source-manifest-snapshot:v1:src-1:old456',
+		'source-snapshot:v1:deleted-source:commit-1:chunk:key-hash:generation:0',
 		'source-snapshot:v1:src-1:abc123',
 		'source-snapshot:v1:src-1:old456',
 	])
@@ -756,7 +820,7 @@ test('deleteUserAccount cascades user-scoped rows for the requested user', async
 		platform_feedback: 1,
 	})
 	expect(result).toMatchObject({
-		deletedKvKeys: 23,
+		deletedKvKeys: 25,
 		deletedCommunityAssets: 9,
 		deletedEmailBlobs: 2,
 		deletedVectors: 5,

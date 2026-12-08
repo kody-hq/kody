@@ -1,21 +1,29 @@
 /** @jsxImportSource @emotion/react */
 import { lazy, Suspense, useState } from 'react'
 import { LoadingIndicator } from './loading-indicator.tsx'
+import { Button } from './button.tsx'
+import { renderIcon } from './icon.tsx'
+import {
+	Menu,
+	MenuContent,
+	MenuItem,
+	MenuLinkItem,
+	MenuTrigger,
+} from './menu.tsx'
+import { colors } from '#universal/styles/tokens.ts'
 const FileStorageSettings = lazy(
 	() => import('../pages/file-storage-settings.tsx'),
 )
-import { SiteLink } from './site-link.tsx'
-import { Menu } from '@base-ui/react/menu'
-import {
-	overlayItemCss,
-	overlayPopupCss,
-	overlayPositionerCss,
-} from './overlay-styles.ts'
-import { colors } from '#universal/styles/tokens.ts'
+/** The link the Create menu's New page item opens. */
+export function workspaceNewPageHref(orgSlug: string, parentId?: string) {
+	return `/@${orgSlug}/-/files?new=page${parentId ? `&parent=${parentId}` : ''}`
+}
+
 export function WorkspaceCreateMenu({
 	orgSlug,
 	parentId,
-	disabled,
+	triggerId,
+	canCreate,
 	onUpload,
 	onCreatePageFromTemplate,
 	onCreateOfficeFile,
@@ -23,114 +31,60 @@ export function WorkspaceCreateMenu({
 }: {
 	orgSlug: string
 	parentId?: string
-	disabled?: boolean
+	triggerId: string
+	canCreate: boolean
 	onUpload: () => void
 	onCreatePageFromTemplate?: () => void
 	onCreateOfficeFile?: (kind: 'workbook' | 'presentation') => void
 	canManageStorage?: boolean
 }) {
 	const [storageOpen, setStorageOpen] = useState(false)
+	if (!canCreate) return null
 	return (
 		<>
-			<Menu.Root modal={false}>
-				<Menu.Trigger
-					css={{
-						display: 'grid',
-						placeItems: 'center',
-						width: 28,
-						height: 28,
-						padding: 0,
-						border: 0,
-						borderRadius: 4,
-						background: 'transparent',
-						color: colors.textMuted,
-						cursor: 'pointer',
-						'&:hover': { background: colors.borderSubtle },
-					}}
+			<Menu>
+				<MenuTrigger
+					id={triggerId}
 					aria-label="Create"
 					title="Create"
-					disabled={disabled}
+					render={
+						<Button variant="ghost" size="xs" iconOnly css={denseIconCss} />
+					}
 				>
-					<svg
-						width="16"
-						height="16"
-						viewBox="0 0 16 16"
-						fill="none"
-						stroke="currentColor"
-						strokeWidth="1.3"
+					{renderIcon('plus', { size: '16px' })}
+				</MenuTrigger>
+				<MenuContent aria-label="Create item">
+					<MenuLinkItem href={workspaceNewPageHref(orgSlug, parentId)}>
+						New page
+					</MenuLinkItem>
+					<MenuLinkItem
+						href={`/@${orgSlug}/-/files?new=folder${parentId ? `&parent=${parentId}` : ''}`}
 					>
-						<path d="M8 2v12M2 8h12" />
-					</svg>
-				</Menu.Trigger>
-				<Menu.Portal>
-					<Menu.Positioner
-						align="start"
-						sideOffset={4}
-						css={overlayPositionerCss}
-					>
-						<Menu.Popup
-							aria-label="Create item"
-							css={{ ...overlayPopupCss, minWidth: 170 }}
-						>
-							<Menu.LinkItem
-								css={overlayItemCss}
-								render={
-									<SiteLink
-										href={`/@${orgSlug}/-/files?new=page${parentId ? `&parent=${parentId}` : ''}`}
-									/>
-								}
-							>
-								New page
-							</Menu.LinkItem>
-							{onCreatePageFromTemplate && (
-								<Menu.Item
-									css={overlayItemCss}
-									onClick={onCreatePageFromTemplate}
-								>
-									New page from template
-								</Menu.Item>
-							)}
-							<Menu.LinkItem
-								css={overlayItemCss}
-								render={
-									<SiteLink
-										href={`/@${orgSlug}/-/files?new=folder${parentId ? `&parent=${parentId}` : ''}`}
-									/>
-								}
-							>
-								New directory
-							</Menu.LinkItem>
-							{onCreateOfficeFile && (
-								<>
-									<Menu.Item
-										css={overlayItemCss}
-										onClick={() => onCreateOfficeFile('workbook')}
-									>
-										New workbook
-									</Menu.Item>
-									<Menu.Item
-										css={overlayItemCss}
-										onClick={() => onCreateOfficeFile('presentation')}
-									>
-										New presentation
-									</Menu.Item>
-								</>
-							)}
-							<Menu.Item css={overlayItemCss} onClick={onUpload}>
-								Upload files
-							</Menu.Item>
-							{canManageStorage && (
-								<Menu.Item
-									css={overlayItemCss}
-									onClick={() => setStorageOpen(true)}
-								>
-									Storage settings
-								</Menu.Item>
-							)}
-						</Menu.Popup>
-					</Menu.Positioner>
-				</Menu.Portal>
-			</Menu.Root>
+						New directory
+					</MenuLinkItem>
+					{onCreatePageFromTemplate && (
+						<MenuItem onClick={onCreatePageFromTemplate}>
+							New page from template
+						</MenuItem>
+					)}
+					{onCreateOfficeFile && (
+						<>
+							<MenuItem onClick={() => onCreateOfficeFile('workbook')}>
+								New workbook
+							</MenuItem>
+							<MenuItem onClick={() => onCreateOfficeFile('presentation')}>
+								New presentation
+							</MenuItem>
+						</>
+					)}
+					{canManageStorage && (
+						<MenuItem onClick={() => setStorageOpen(true)}>
+							Storage settings
+						</MenuItem>
+					)}
+					<MenuItem onClick={onUpload}>Upload files</MenuItem>
+				</MenuContent>
+			</Menu>
 			{storageOpen && (
 				<Suspense
 					fallback={<LoadingIndicator label="Opening storage settings" />}
@@ -143,4 +97,10 @@ export function WorkspaceCreateMenu({
 			)}
 		</>
 	)
+}
+
+// Sits in 28px explorer rows, so touch keeps the same size.
+const denseIconCss = {
+	color: colors.textMuted,
+	'@media (any-pointer: coarse)': { minHeight: 28, minWidth: 28 },
 }

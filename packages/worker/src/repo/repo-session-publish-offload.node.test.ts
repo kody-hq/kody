@@ -7,6 +7,10 @@ import { expect, test, vi } from 'vitest'
 import type { Workspace } from '@cloudflare/shell'
 import type git from 'isomorphic-git'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
+import {
+	recordPackageAppPublisher,
+	recordPackageAppPublisherUnknown,
+} from '#worker/package-runtime/package-app-authority.ts'
 import type * as CloudflareWorkers from 'cloudflare:workers'
 import type * as Artifacts from './artifacts.ts'
 import type * as Checks from './checks.ts'
@@ -19,6 +23,7 @@ import type * as PublishedBundleArtifactsModule from '#worker/package-runtime/pu
 import type * as SavedPackageRepo from '#worker/package-registry/repo.ts'
 import type * as CredentialNeedsApproval from '#worker/credentials/credential-needs-approval.ts'
 import type * as StorageBuckets from '#worker/storage-buckets/service.ts'
+import { loadStagedPublishWorkFiles } from './publish-work.ts'
 import {
 	repoSessionMockModule as mockModule,
 	publishedBundleArtifactsRepoSessionMocks,
@@ -27,8 +32,15 @@ import {
 	createExternalClone,
 	createFakeRepoSessionBlobs,
 	setCommonSessionFixtures,
+	sessionRow,
 	workspaceTreeHash,
 } from '#worker/test-support/repo-session-do.ts'
+
+vi.mock('./transfer-branch-lag.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof import('./transfer-branch-lag.ts')>()),
+	hasUnreconciledTransfer: async () => false,
+	hasTransferWriteBlock: async () => false,
+}))
 
 vi.mock('cloudflare:workers', async (importOriginal) => {
 	const actual = await importOriginal<typeof CloudflareWorkers>()
@@ -129,8 +141,12 @@ vi.mock('./isomorphic-git-lazy.ts', () => ({
 			commit: (...args: Parameters<typeof git.commit>) =>
 				mockModule.rawCommit(...args),
 			readBlob: mockModule.readBlob,
-			pull: (...args: Parameters<typeof git.pull>) =>
-				mockModule.rawPull(...args),
+			fetch: (...args: Parameters<typeof git.fetch>) =>
+				mockModule.rawFetch(...args),
+			merge: (...args: Parameters<typeof git.merge>) =>
+				mockModule.rawMerge(...args),
+			checkout: (...args: Parameters<typeof git.checkout>) =>
+				mockModule.rawCheckout(...args),
 			resolveRef: (...args: Parameters<typeof git.resolveRef>) =>
 				mockModule.rawResolveRef(...args),
 			writeRef: (...args: Parameters<typeof git.writeRef>) =>
@@ -145,6 +161,34 @@ const publishNotes = vi.hoisted(() => ({
 	attach: vi.fn(async () => undefined),
 	read: vi.fn(),
 }))
+
+const recovery = vi.hoisted(() => ({
+	source: vi.fn(),
+	provenance: vi.fn(async () => []),
+	advance: vi.fn(async () => true),
+	rebuild: vi.fn(),
+}))
+
+vi.mock(
+	'#mcp/capabilities/repo/package-artifact-rebuild.ts',
+	async (importOriginal) => ({
+		...(await importOriginal<object>()),
+		rebuildPublishedPackageArtifactsViaRepoSession: recovery.rebuild,
+	}),
+)
+
+vi.mock('./published-bundle-artifacts-repo.ts', async (importOriginal) => ({
+	...(await importOriginal<object>()),
+	listPublishedBundleArtifactProvenance: recovery.provenance,
+}))
+
+vi.mock(
+	'#worker/package-capabilities/serving-commit-advance.ts',
+	async (importOriginal) => ({
+		...(await importOriginal<object>()),
+		advanceServingCommit: recovery.advance,
+	}),
+)
 
 vi.mock('./publish-git-notes.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof PublishGitNotes>()),
@@ -164,9 +208,21 @@ vi.mock('./repo-sessions.ts', () => ({
 }))
 
 vi.mock('./entity-sources.ts', () => ({
+	getEntitySourceByIdForUser: recovery.source,
 	getEntitySourceById: (
 		...args: Parameters<typeof EntitySources.getEntitySourceById>
 	) => mockModule.getEntitySourceById(...args),
+	claimEntitySourcePublishAttempt: (
+		...args: Parameters<typeof EntitySources.claimEntitySourcePublishAttempt>
+	) => mockModule.claimEntitySourcePublishAttempt(...args),
+	moveEntitySourcePublishedCommit: (
+		...args: Parameters<typeof EntitySources.moveEntitySourcePublishedCommit>
+	) => mockModule.moveEntitySourcePublishedCommit(...args),
+	revertEntitySourcePublishedCommitTo: (
+		...args: Parameters<
+			typeof EntitySources.revertEntitySourcePublishedCommitTo
+		>
+	) => mockModule.revertEntitySourcePublishedCommitTo(...args),
 	updateEntitySource: (
 		...args: Parameters<typeof EntitySources.updateEntitySource>
 	) => mockModule.updateEntitySource(...args),
@@ -200,6 +256,7 @@ vi.mock('./artifacts.ts', async () => {
 })
 
 vi.mock('./checks.ts', () => ({
+	scanPublishedCredentialStampInIsolation: async () => null,
 	runRepoChecks: (...args: Parameters<typeof Checks.runRepoChecks>) =>
 		mockModule.runRepoChecks(...args),
 	validatePackageBundles: (
@@ -548,7 +605,11 @@ function largestStagedChunkBytes(kv: ReturnType<typeof createFakeKv>) {
 		0,
 		...kv.put.mock.calls
 			.filter(([key]) => String(key).includes(':chunk:'))
-			.map(([, value]) => (value as ArrayBuffer).byteLength),
+			.map(([, value]) =>
+				typeof value === 'string'
+					? Buffer.byteLength(value)
+					: (value as ArrayBuffer).byteLength,
+			),
 	)
 }
 
@@ -568,8 +629,8 @@ test('publishSession on a large package runs every heavy step on its own throwaw
 	expect(isolateRuns.map((run) => run.op)).toEqual([
 		'notices',
 		'approval',
-		'write-snapshot',
 		'store-credential-needs',
+		'write-snapshot',
 		'store-credential-stamp',
 		'refresh-projection',
 	])
@@ -609,10 +670,11 @@ test('a publish step over the CPU limit names the compute limit, and the retry s
 		.publishSession(session)
 		.catch((caught: unknown) => caught as Error)
 	expect(error).toBeInstanceOf(Error)
-	// The message also lists the session tree's largest non-runtime files.
 	expect((error as Error).message).toContain('exceeded a Kody compute limit')
 	expect((error as Error).message).toContain('the credential stamp scan')
-	expect((error as Error).message).toContain('`.kodyignore`')
+	expect((error as Error).message).toContain(
+		'Keep the declared app assets in the published tree',
+	)
 	expectStagingCleared(kv)
 
 	// The coordinating Durable Object survived; each step gets a fresh isolate
@@ -648,20 +710,25 @@ test.each([
 		})
 		// The pointer write is durable; the reset kills the revert with it.
 		const liveSource = await mockModule.getEntitySourceById()
-		mockModule.updateEntitySource.mockImplementation(async (_db, update) => {
-			if (update.publishedCommit === 'commit-base') throw new Error('reset')
-			mockModule.getEntitySourceById.mockResolvedValue({
-				...liveSource,
-				published_commit: update.publishedCommit,
-			})
-			return undefined
-		})
+		mockModule.moveEntitySourcePublishedCommit.mockImplementation(
+			async (_db, update) => {
+				mockModule.getEntitySourceById.mockResolvedValue({
+					...liveSource,
+					published_commit: update.publishedCommit,
+					published_attempt: update.attempt,
+				})
+				return true
+			},
+		)
+		mockModule.revertEntitySourcePublishedCommitTo.mockRejectedValueOnce(
+			new Error('reset'),
+		)
 		const sealKeys = () =>
 			[...kv.store.keys()].filter((key) => key.startsWith('publish-checks:'))
 
 		await expect(
 			repoSession(env, state).publishSession(session),
-		).rejects.toThrow()
+		).rejects.toThrow('Durable Object reset because its code was updated.')
 		expect(await mockModule.getEntitySourceById()).toMatchObject({
 			published_commit: 'commit-head',
 		})
@@ -749,12 +816,25 @@ test('repoRunChecks stages only what .kodyignore keeps, while the tree hash stil
 
 	expect(result.ok).toBe(true)
 	expect(result.treeHash).toBe(await workspaceTreeHash(files))
-	const stagedBytes = kv.put.mock.calls
-		.filter(([key]) => String(key).includes(':chunk:'))
-		.reduce((total, [, value]) => total + (value as ArrayBuffer).byteLength, 0)
-	expect(stagedBytes).toBe(
-		new TextEncoder().encode(JSON.stringify(kept)).byteLength,
+	const stagedKv = createFakeKv()
+	const stagingKeys = new Set<string>()
+	for (const [key, value] of kv.put.mock.calls) {
+		if (typeof key !== 'string' || !key.startsWith('repo-checks-staging:'))
+			continue
+		stagedKv.store.set(key, value)
+		if (!key.includes(':chunk:')) stagingKeys.add(key)
+	}
+	const stagedTrees = await Promise.all(
+		[...stagingKeys].map((stagingKey) =>
+			loadStagedPublishWorkFiles({
+				kv: stagedKv as unknown as KVNamespace,
+				stagingKey,
+			}),
+		),
 	)
+	expect(stagedTrees.map((tree) => Object.keys(tree!.files).sort())).toEqual([
+		Object.keys(kept).sort(),
+	])
 	const checksInput = mockModule.runRepoChecks.mock.calls.at(-1)?.[0] as {
 		workspace: { readFile(path: string): Promise<string | null> }
 		kodyIgnoredDeclarationFiles?: Array<string>
@@ -771,6 +851,8 @@ test('repoRunChecks stages only what .kodyignore keeps, while the tree hash stil
 test('packagePublishExternalPush clones, checks, and finalizes a large package on throwaway isolates only', async () => {
 	consoleWarn.mockImplementation(() => {})
 	setCommonSessionFixtures()
+	vi.mocked(recordPackageAppPublisher).mockResolvedValue(true)
+	vi.mocked(recordPackageAppPublisherUnknown).mockResolvedValue(true)
 	recordHeavyMocks()
 	const files = largePackageFiles()
 	const isAncestorCommit = vi.fn(async () => true)
@@ -811,8 +893,8 @@ test('packagePublishExternalPush clones, checks, and finalizes a large package o
 		'checks',
 		'notices',
 		'approval',
-		'write-snapshot',
 		'store-credential-needs',
+		'write-snapshot',
 		'store-credential-stamp',
 		'refresh-projection',
 	])
@@ -899,6 +981,143 @@ test('a publish whose HEAD left the session branch reattaches it before pushing,
 	})
 })
 
+test('a tracked publish persists the finalization alarm before closing the session', async () => {
+	setCommonSessionFixtures()
+	mockModule.updateRepoSession.mockResolvedValue(true)
+	const files = largePackageFiles()
+	seedSessionWorkspace(files)
+	recordHeavyMocks()
+	const state = await checkedPublishState(files)
+	const setAlarm = vi.fn(async () => {})
+	Object.assign(state.storage, {
+		transaction: async (run: (tx: unknown) => Promise<void>) =>
+			await run({ get: state.storage.get, put: state.storage.put, setAlarm }),
+	})
+	const { env } = createIsolateEnv()
+	const repo = repoSession(env, state)
+	await expect(
+		repo.publishSession({ ...session, trackPackageFinalization: true }),
+	).resolves.toMatchObject({
+		status: 'ok',
+		publishedCommit: 'commit-head',
+	})
+	const closeCall = mockModule.updateRepoSession.mock.calls.findIndex(
+		([, payload]) => payload.status === 'published',
+	)
+	expect(closeCall).toBeGreaterThanOrEqual(0)
+	expect(setAlarm.mock.invocationCallOrder[0]).toBeLessThan(
+		mockModule.updateRepoSession.mock.invocationCallOrder[closeCall]!,
+	)
+	expect(
+		(await repoSession(env, state).getSessionInfo(session)).last_publish,
+	).toMatchObject({
+		state: 'finalizing',
+		published_commit: 'commit-head',
+	})
+})
+
+test('after resetting at the handoff, publishing is blocked and the alarm closes the editing session', async () => {
+	setCommonSessionFixtures()
+	const files = largePackageFiles()
+	seedSessionWorkspace(files)
+	recordHeavyMocks()
+	const state = await checkedPublishState(files)
+	const setAlarm = vi.fn(async () => {})
+	Object.assign(state.storage, {
+		setAlarm,
+		deleteAlarm: vi.fn(async () => {}),
+		transaction: async (run: (tx: unknown) => Promise<void>) =>
+			await run(state.storage),
+	})
+	mockModule.updateRepoSession.mockImplementation(async (_env, payload) => {
+		if (payload.status === 'published') throw new Error('reset at handoff')
+		return true
+	})
+	const { env } = createIsolateEnv()
+	await expect(
+		repoSession(env, state).publishSession({
+			...session,
+			trackPackageFinalization: true,
+		}),
+	).rejects.toThrow('reset at handoff')
+	const recovered = repoSession(env, state)
+	const pushes = mockModule.rawPush.mock.calls.length
+	await expect(recovered.publishSession(session)).rejects.toThrow(
+		'already recorded a package publish',
+	)
+	expect(mockModule.rawPush).toHaveBeenCalledTimes(pushes)
+	recovery.source.mockResolvedValue({
+		published_commit: 'commit-head',
+		serving_commit: 'commit-head',
+	})
+	mockModule.updateRepoSession.mockImplementation(async (_env, payload) => {
+		if (payload.status === 'published')
+			mockModule.getRepoSessionById.mockResolvedValue(
+				sessionRow({ status: 'published', base_commit: 'commit-head' }),
+			)
+		return true
+	})
+	await recovered.alarm()
+	await recovered.alarm()
+	expect((await recovered.getSessionInfo(session)).last_publish).toMatchObject({
+		state: 'published',
+		published_commit: 'commit-head',
+	})
+	expect(recovery.advance).toHaveBeenCalledTimes(1)
+})
+
+test('a scratch purge failure does not stop a tracked publish or its artifact rebuild', async () => {
+	consoleWarn.mockImplementation(() => {})
+	setCommonSessionFixtures()
+	const files = largePackageFiles()
+	seedSessionWorkspace(files)
+	recordHeavyMocks()
+	const state = await checkedPublishState(files)
+	Object.assign(state.storage, {
+		setAlarm: vi.fn(async () => {}),
+		deleteAlarm: vi.fn(async () => {}),
+		transaction: async (run: (tx: unknown) => Promise<void>) =>
+			await run(state.storage),
+	})
+	const source = {
+		published_commit: 'commit-head',
+		serving_commit: 'commit-base',
+	}
+	recovery.source.mockResolvedValue(source)
+	recovery.rebuild.mockImplementationOnce(async () => {
+		source.serving_commit = 'commit-head'
+		return { rebuiltTargetCount: 1 }
+	})
+	mockModule.updateRepoSession.mockImplementation(async (_env, payload) => {
+		if (payload.status === 'published')
+			mockModule.getRepoSessionById.mockResolvedValue(
+				sessionRow({ status: 'published', base_commit: 'commit-head' }),
+			)
+		return true
+	})
+	const { env } = createIsolateEnv()
+	const blobs = createFakeRepoSessionBlobs()
+	blobs.list.mockRejectedValue(new Error('scratch unavailable'))
+	const publishEnv = { ...env, REPO_SESSION_BLOBS: blobs.bucket }
+	await expect(
+		repoSession(publishEnv, state).publishSession({
+			...session,
+			trackPackageFinalization: true,
+		}),
+	).resolves.toMatchObject({ status: 'ok', publishedCommit: 'commit-head' })
+	const recovered = repoSession(publishEnv, state)
+	await recovered.alarm()
+	expect(blobs.list).toHaveBeenCalledTimes(2)
+	expect(consoleWarn).toHaveBeenCalledWith(
+		expect.stringContaining('published session scratch release failed'),
+	)
+	expect(recovery.rebuild).toHaveBeenCalledTimes(1)
+	expect((await recovered.getSessionInfo(session)).last_publish).toMatchObject({
+		state: 'published',
+		published_commit: 'commit-head',
+	})
+})
+
 test('a push the remote never confirms publishes nothing, reports failed in last_publish, and a reset mid-publish reads as interrupted', async () => {
 	consoleWarn.mockImplementation(() => {})
 	setCommonSessionFixtures()
@@ -921,7 +1140,7 @@ test('a push the remote never confirms publishes nothing, reports failed in last
 	await expect(repo.publishSession(session)).rejects.toMatchObject({
 		name: 'RemoteRefNotConfirmedError',
 	})
-	expect(mockModule.updateEntitySource).not.toHaveBeenCalledWith(
+	expect(mockModule.moveEntitySourcePublishedCommit).not.toHaveBeenCalledWith(
 		expect.anything(),
 		expect.objectContaining({ publishedCommit: 'commit-head' }),
 	)

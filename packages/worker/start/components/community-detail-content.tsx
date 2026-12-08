@@ -1,5 +1,6 @@
 /** @jsxImportSource @emotion/react */
 /** @jsxRuntime automatic */
+import { Badge } from '../components/badge.tsx'
 import type { CSSProperties, ReactNode } from 'react'
 import { SiteLink } from './site-link.tsx'
 import type { PublicCommunityListing } from '#universal/community-public-types.ts'
@@ -25,7 +26,7 @@ import {
 } from './package-repo-nav.tsx'
 import { packageForksHref } from '#universal/package-forks.ts'
 import { visuallyHiddenCss } from '#universal/styles/style-primitives.ts'
-import { colors } from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 
 /**
  * Server-rendered package head (the `community-detail` frame): GitHub-style
@@ -63,6 +64,7 @@ export type CommunityDetailContentProps = {
 	 */
 	packageShaped?: boolean
 	iconUrl?: string | null
+	openMergeRequestCount?: number
 }
 
 export function CommunityDetailContent(props: CommunityDetailContentProps) {
@@ -82,6 +84,7 @@ export function CommunityDetailContent(props: CommunityDetailContentProps) {
 		hasPackage,
 		packageShaped,
 		iconUrl,
+		openMergeRequestCount,
 		children,
 	} = props
 	const markUrl = listing?.iconUrl ?? iconUrl ?? null
@@ -107,6 +110,7 @@ export function CommunityDetailContent(props: CommunityDetailContentProps) {
 				viewerCanManage,
 				viewerCanManageAccess,
 				viewerCanSeeConnectedPeople,
+				openMergeRequestCount,
 				active: 'repo',
 				filesHref,
 				installOrg: props.installOrg,
@@ -244,22 +248,20 @@ function renderListingHead(input: {
 		>
 			<div css={listingBadgeGroupCss}>
 				{input.showSourceAheadStatus ? (
-					<span
+					<Badge
 						data-testid="community-detail-source-ahead-badge"
 						title="Default-branch HEAD is newer than the last package publish. Source at HEAD is already public; runtime still uses the published commit."
-						css={badgeCss}
 					>
 						HEAD ahead of published
-					</span>
+					</Badge>
 				) : null}
 				{input.listing.featured ? (
-					<span
+					<Badge
 						data-testid="community-detail-featured-badge"
 						title="An admin featured this package as an onboarding starter install."
-						css={badgeCss}
 					>
 						Featured
-					</span>
+					</Badge>
 				) : null}
 			</div>
 		</header>
@@ -269,26 +271,14 @@ function renderListingHead(input: {
 const listingHeadCss = {
 	display: 'flex',
 	alignItems: 'flex-start',
-	gap: '1.1rem',
+	gap: spacing.md,
 }
 
 const listingBadgeGroupCss = {
 	display: 'flex',
 	alignItems: 'center',
 	flexWrap: 'wrap' as const,
-	gap: '0.35rem',
-}
-
-const badgeCss = {
-	display: 'inline-flex',
-	alignItems: 'center',
-	padding: '0.15rem 0.55rem',
-	borderRadius: '999px',
-	fontSize: '0.78rem',
-	fontWeight: 600,
-	backgroundColor: colors.surface,
-	border: `1px solid ${colors.border}`,
-	color: colors.textMuted,
+	gap: spacing.xs,
 }
 
 function buildPromoteToPackagePrompt(kodyId: string) {
@@ -349,13 +339,13 @@ function renderPlainRepoOwnerHints(input: {
 const plainRepoHintsCss = {
 	display: 'flex',
 	flexDirection: 'column' as const,
-	gap: '0.65rem',
+	gap: spacing.sm,
 }
 
 const plainRepoPromoteCss = {
 	border: `1px solid ${colors.border}`,
 	borderRadius: '0.55rem',
-	padding: '0.55rem 0.75rem',
+	padding: `${spacing.sm} ${spacing.md}`,
 	backgroundColor: colors.surface,
 }
 
@@ -369,10 +359,10 @@ const plainRepoPromoteSummaryCss = {
 }
 
 const plainRepoPromptPanelCss = {
-	marginTop: '0.65rem',
+	marginTop: spacing.sm,
 	display: 'flex',
 	flexDirection: 'column' as const,
-	gap: '0.55rem',
+	gap: spacing.sm,
 }
 
 const plainRepoHintTextCss = {
@@ -394,7 +384,7 @@ const plainRepoHintTextCss = {
 
 const plainRepoPromptCss = {
 	margin: 0,
-	padding: '0.65rem 0.75rem',
+	padding: `${spacing.sm} ${spacing.md}`,
 	borderRadius: '0.45rem',
 	backgroundColor: colors.background,
 	border: `1px solid ${colors.border}`,
@@ -411,7 +401,7 @@ const topicsCss = {
 	display: 'flex',
 	flexWrap: 'wrap' as const,
 	alignItems: 'baseline',
-	gap: '0.2rem 0.5rem',
+	gap: `${spacing.xs} ${spacing.sm}`,
 	fontSize: '0.92rem',
 	lineHeight: 1.5,
 	color: colors.textMuted,
@@ -432,16 +422,16 @@ const detailCategoryLinkCss = {
 }
 
 const metaCss = {
-	margin: '1.6rem 0 0',
-	padding: '1rem 0',
+	margin: `${spacing.lg} 0 0`,
+	padding: `${spacing.md} 0`,
 	borderBlock: `1px solid ${colors.border}`,
 	display: 'flex',
 	flexWrap: 'wrap' as const,
-	gap: '0.5rem 2rem',
+	gap: `${spacing.sm} ${spacing.xl}`,
 	fontSize: '0.92rem',
 	'& > div': {
 		display: 'flex',
-		gap: '0.45rem',
+		gap: spacing.sm,
 		alignItems: 'baseline',
 	},
 	'& dt': {

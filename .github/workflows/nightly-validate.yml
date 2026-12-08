@@ -1,0 +1,52 @@
+name: 🌙 Nightly Validate
+
+on:
+  schedule:
+    - cron: '23 9 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+  statuses: write
+
+concurrency:
+  group: nightly-validate
+  cancel-in-progress: false
+
+jobs:
+  suite:
+    if: github.repository == 'kody-hq/kody' && github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/validate.yml
+    with:
+      nightly: true
+      runner: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    secrets: inherit
+
+  windows_arm:
+    if: github.repository == 'kody-hq/kody' && github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/windows-arm-main.yml
+
+  freeze:
+    # The default-branch workflow_run completion is ingested by @kody/ci-cards,
+    # which files or refreshes one factory card per workflow and branch.
+    if: >-
+      always() && !cancelled() && github.repository == 'kody-hq/kody' &&
+      github.ref == 'refs/heads/main' && (needs.suite.outputs.gate_outcome !=
+      'success' || needs.windows_arm.result == 'failure')
+    needs: [suite, windows_arm]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      HUSKY: '0'
+    steps:
+      - uses: actions/checkout@v6.0.2
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 26
+          package-manager-cache: false
+      - name: Freeze merges until a human clears the flag
+        run: node tools/ci/production-merge-freeze.ts set

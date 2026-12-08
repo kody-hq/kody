@@ -2,13 +2,18 @@ import {
 	ownerIdFromStored,
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
-import { expect, test, vi } from 'vitest'
+import { beforeEach, expect, test, vi } from 'vitest'
 import { silenceIncidentalRuntimeWarnings } from '#worker/test-support/incidental-runtime-warnings.ts'
 import * as registryModule from '#mcp/capabilities/registry.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import * as moduleGraph from '#worker/package-runtime/module-graph.ts'
-import { runBundledModuleWithRegistry } from './run-kody-registry.ts'
+import { createComputedDynamicImportGuardSource } from '#worker/package-runtime/runtime-source-modules.ts'
+import {
+	runBundledModuleWithRegistry,
+	type PreparedExecuteTaskModule,
+} from './run-kody-registry.ts'
 import * as mcpExecutor from '#mcp/executor.ts'
+import * as hostnameLookup from '#worker/package-app-custom-hostnames/lookup.ts'
 import { createFakeRunLogNamespace } from '#worker/test-support/run-kody-registry.ts'
 import * as usageModule from '#worker/usage/record-usage.ts'
 import * as runRecords from '#worker/run-records/service.ts'
@@ -18,6 +23,12 @@ import {
 } from '#worker/caller-disconnect.ts'
 import { createStorageEstimateReadError } from '#worker/storage-estimate-error.ts'
 import { d1NetworkConnectionLostMessage } from '#worker/d1-retry.ts'
+
+// Runs resolve each run package's app location; these fixtures have no saved
+// package rows.
+beforeEach(() => {
+	vi.spyOn(hostnameLookup, 'listPackageAppLocationRows').mockResolvedValue([])
+})
 
 vi.mock('#worker/package-runtime/module-graph.ts', async () => {
 	const actual = await vi.importActual<typeof moduleGraph>(
@@ -216,18 +227,15 @@ test('runBundledModuleWithRegistry passes params and injects runtime helpers', a
 		)({ workflowName: 'custom' }),
 	).resolves.toEqual({ ok: true, input: { workflowName: 'custom' } })
 
-	const packageEventResult = await runOk({
-		skipCapabilityRegistry: false,
-		packageEventTools: { dispatch: async (input) => ({ ok: true, input }) },
-	})
-	expect(packageEventResult.result).toBe('ok')
-	// Main provider + computed-import bridge + package-events bridge +
-	// static-call meter bridge (bound whenever the run has a user).
-	const packageEventProviders = executor.calls.at(-1)!.providers
-	expect(packageEventProviders).toHaveLength(4)
+	// events.dispatch reaches the host as a kody tool. Ad hoc code (no run
+	// package, no package-bound dispatcher) is refused with the reason.
+	await runOk({ skipCapabilityRegistry: false })
+	// Main provider + computed-import bridge + static-call meter bridge
+	// (bound whenever the run has a user).
+	expect(executor.calls.at(-1)!.providers).toHaveLength(3)
 	await expect(
-		requireFn(packageEventProviders[2]!.fns, 'dispatch')({ topic: 'x' }),
-	).resolves.toEqual({ ok: true, input: { topic: 'x' } })
+		requireFn(executor.fns(), 'packageEventDispatch')({ topic: 'x' }),
+	).rejects.toThrow('events.dispatch requires package code')
 
 	const { workflowEnv, created } = createWorkflowEnv()
 	await runBundledModuleWithRegistry(
@@ -623,6 +631,70 @@ test('runBundledModuleWithRegistry leaves claimed job transient failures running
 	expect(finishSpy).toHaveBeenCalledWith(
 		expect.objectContaining({ status: 'error' }),
 	)
+})
+
+test('preparing a task does not evaluate it, and a prepared reset is not retried', async () => {
+	const executor = mockExecutor(() => ({
+		result: undefined,
+		error: 'Durable Object reset because its code was updated.',
+		logs: [],
+	}))
+	const artifacts: Array<PreparedExecuteTaskModule> = []
+	const claimWorkerDay = vi.fn(async () => ({ created: true }))
+	await runOk({
+		taskModule: {
+			prepare: (artifact) => {
+				if (!artifact) throw new Error('Expected a task artifact')
+				artifacts.push(artifact)
+			},
+		},
+		claimWorkerDay,
+	})
+	expect(executor.calls).toHaveLength(0)
+	expect(claimWorkerDay).not.toHaveBeenCalled()
+	expect(artifacts).toHaveLength(1)
+	const prepared = artifacts[0]!
+	expect(prepared.billingWorkerId).toBeTruthy()
+	await expect(
+		runOk({ taskModule: { prepared, workerDayCreated: true }, claimWorkerDay }),
+	).rejects.toThrow('Durable Object reset because its code was updated.')
+	expect(executor.calls).toHaveLength(1)
+	expect(executor.calls[0]?.source).toBe(prepared.wrapped)
+	expect(executor.calls[0]?.input.modules).toEqual(prepared.bundle.modules)
+	const verifyClaim = executor.calls[0]?.input.claimWorkerDay
+	expect(await verifyClaim?.(prepared.billingWorkerId, {})).toEqual({
+		created: true,
+	})
+	await expect(verifyClaim?.('different-worker', {})).rejects.toThrow(
+		'does not match its worker-day claim',
+	)
+	expect(claimWorkerDay).not.toHaveBeenCalled()
+})
+
+test('task preparation declines a computed Kody import in a dependency without evaluating it', async () => {
+	const executor = mockExecutor()
+	const prepare = vi.fn()
+	const claimWorkerDay = vi.fn()
+	const bundle = {
+		mainModule: 'entry.js',
+		modules: {
+			'entry.js': 'export { default } from "./dependency.js"',
+			'dependency.js': {
+				js: `${createComputedDynamicImportGuardSource({
+					helperName: 'renamedGuard',
+				})}
+export default async ({ specifier }) => (await renamedGuard(specifier)).default()`,
+			},
+		},
+	}
+	await runBundledModuleWithRegistry(env, callerFor(), bundle, undefined, {
+		skipCapabilityRegistry: true,
+		taskModule: { prepare },
+		claimWorkerDay,
+	})
+	expect(prepare).toHaveBeenCalledExactlyOnceWith(null, {})
+	expect(executor.calls).toHaveLength(0)
+	expect(claimWorkerDay).not.toHaveBeenCalled()
 })
 
 test('runBundledModuleWithRegistry retries transient Durable Object isolate resets', async () => {

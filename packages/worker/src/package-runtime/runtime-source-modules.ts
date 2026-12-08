@@ -1,4 +1,9 @@
 import { createExecuteHelperPrelude } from '#mcp/execute-modules/kody-runtime-utils.ts'
+import {
+	createPackageRealtimeRuntimeSource,
+	packageRunRealtimeToolName,
+	unavailablePackageRealtimeRuntimeSource,
+} from '@kody-internal/shared/package-realtime-runtime-source.ts'
 import { kodyCallDispatcherName } from '#worker/kody-evaluate-bindings.ts'
 import type { WorkerLoaderModules } from '#worker/worker-loader-types.ts'
 import {
@@ -6,8 +11,8 @@ import {
 	packageBoundRuntimeCreatorNames,
 	packageBoundRuntimeExportNames,
 } from './package-bound-runtime-exports.ts'
+import { gatewayRunLogWarningHeaderNames } from '#mcp/secrets/path-segment-encoding-warning.ts'
 import { packageSpecifierPrefix } from './package-import-resolution.ts'
-import { collectLiteralImportNodes } from './import-specifiers.ts'
 import {
 	decodePathKey,
 	dirname,
@@ -42,11 +47,10 @@ export function createRuntimeModuleSource() {
 	// globalThis - the per-request runtime value is held inside the ALS, so
 	// concurrent requests do not stomp on each other's view.
 	//
-	// Hydration used to install another full copy of this module under each
-	// published-artifact prefix. Those copies now re-export this root module
+	// Prefixed published-artifact copies of this module re-export this root
 	// so the stamp ALS is created once in this closure. The ALS instance and
 	// stamp runner stay module-local (never hung off Symbol.for / globalThis);
-	// only a read-only current-stamp getter is published for host wrappers.
+	// host wrappers import `__kodyRunWithPackageBindings` from this module.
 	//
 	// This module is evaluated at most once per isolate path, but dynamic
 	// workers with identical code are cached and reused across executions
@@ -169,7 +173,13 @@ export function __kodyCreatePackageBoundFetch(packageId) {
 			}
 			return __kodyReflectApply(__kodyCapturedGlobalFetch, undefined, [input, init]);
 		}
-		return binding.fetch(input, init);
+		return binding.fetch(input, init).then((response) => {
+			for (const name of ${JSON.stringify(gatewayRunLogWarningHeaderNames)}) {
+				const warning = response.headers.get(name);
+				if (warning) console.warn(warning);
+			}
+			return response;
+		});
 	};
 }
 export function __kodyCreatePackageBoundKody(packageId) {
@@ -581,32 +591,28 @@ function __kodyOptionalRuntimeFunctionExport(exportName) {
 	return __kodyCreateRuntimeFunctionExport(exportName);
 }
 
-function __kodyCreateRuntimeRecordExport(exportName) {
+function __kodyCreateRecordProxy(exportName, read) {
 	return new Proxy({}, {
 		get(_target, property) {
 			if (__kodyIsRuntimeProxyInspectionProperty(property)) {
 				return __kodyRuntimeProxyInspectionValue(exportName, property);
 			}
-			const currentRuntime = __kodyRuntimeStorage.getStore();
-			const value = currentRuntime?.[exportName] ?? null;
+			const value = read();
 			if (value == null) return undefined;
 			return value[property];
 		},
 		has(_target, property) {
 			if (__kodyIsRuntimeProxyInspectionProperty(property)) return false;
-			const currentRuntime = __kodyRuntimeStorage.getStore();
-			const value = currentRuntime?.[exportName] ?? null;
+			const value = read();
 			return value != null && property in value;
 		},
 		ownKeys() {
-			const currentRuntime = __kodyRuntimeStorage.getStore();
-			const value = currentRuntime?.[exportName] ?? null;
+			const value = read();
 			return value == null ? [] : Reflect.ownKeys(value);
 		},
 		getOwnPropertyDescriptor(_target, property) {
 			if (__kodyIsRuntimeProxyInspectionProperty(property)) return undefined;
-			const currentRuntime = __kodyRuntimeStorage.getStore();
-			const value = currentRuntime?.[exportName] ?? null;
+			const value = read();
 			if (value == null) return undefined;
 			const descriptor = Reflect.getOwnPropertyDescriptor(value, property);
 			if (descriptor !== undefined) {
@@ -632,15 +638,49 @@ function __kodyCreateRuntimeRecordExport(exportName) {
 	});
 }
 
-function __kodyResolvePackageStorage(packageId) {
+function __kodyCreateRuntimeRecordExport(exportName) {
+	return __kodyCreateRecordProxy(
+		exportName,
+		() => __kodyRuntimeStorage.getStore()?.[exportName] ?? null,
+	);
+}
+
+// A package's own modules read its own id even when an export runs inside
+// another run (ad hoc execute, another package): the run's context when the
+// run belongs to this package, else \`{ packageId }\` plus the package's own
+// \`hostedUrl\` / \`appBasePath\` from the run's host-set \`packageApps\`.
+export function __kodyCreatePackageBoundPackageContext(packageId) {
+	const own = Object.freeze({ packageId });
+	let ownAppSource = null;
+	let ownApp = own;
+	return __kodyCreateRecordProxy('packageContext', () => {
+		const store = __kodyGetRuntimeStore();
+		const run = store?.packageContext ?? null;
+		if (run != null && run.packageId === packageId) return run;
+		const app = store?.packageApps?.[packageId] ?? null;
+		if (app == null) return own;
+		if (app !== ownAppSource) {
+			ownAppSource = app;
+			ownApp = Object.freeze({
+				packageId,
+				hostedUrl: app.hostedUrl,
+				appBasePath: app.appBasePath,
+			});
+		}
+		return ownApp;
+	});
+}
+
+function __kodyResolvePackageStorage(packageId, readOnly) {
 	const currentRuntime = __kodyRuntimeStorage.getStore();
 	const factory = currentRuntime?.__kodyPackageStorage;
 	if (typeof factory !== 'function') {
 		throw new Error(
-			'packageStorage() is not available in this execution context. It is bound for bundled module runs (execute calls and saved-package invocations) with an authenticated user.',
+			(readOnly ? 'readOnlyPackageStorage()' : 'packageStorage()') +
+				' is not available in this execution context. It is bound for bundled module runs (execute calls and saved-package invocations) with an authenticated user.',
 		);
 	}
-	return factory(packageId);
+	return readOnly ? factory(packageId, { readOnly: true }) : factory(packageId);
 }
 
 // Factory for the bundler's per-package virtual runtime modules: each module
@@ -652,12 +692,32 @@ function __kodyResolvePackageStorage(packageId) {
 // the bound package, so naming another granted id is denied. Without a
 // binding the run store's factory answers, and the host lets unbound calls
 // reach only the run package's own bucket.
-function __kodyCreateBindingPackageStorage(binding, packageId) {
+function __kodyCreateBindingPackageStorage(binding, packageId, readOnly) {
 	const call = async (toolName, args) =>
 		await __kodyReflectApply(binding.packageStorageCall, binding, [
 			toolName,
 			args,
 		]);
+	if (readOnly) {
+		// readOnlyPackageStorage(): no write methods, and the host rejects any
+		// write the readOnly flag rides on.
+		return {
+			id: 'package:' + __kodyEncodeURIComponent(packageId),
+			readOnly: true,
+			get: async (key) =>
+				(await call('packageStorageGet', { packageId, key, readOnly: true })).value,
+			list: async (options = {}) =>
+				await call('packageStorageList', { ...options, packageId, readOnly: true }),
+			sql: async (query, params = []) =>
+				await call('packageStorageSql', {
+					packageId,
+					query,
+					params,
+					writable: false,
+					readOnly: true,
+				}),
+		};
+	}
 	return {
 		id: 'package:' + __kodyEncodeURIComponent(packageId),
 		get: async (key) => (await call('packageStorageGet', { packageId, key })).value,
@@ -665,19 +725,56 @@ function __kodyCreateBindingPackageStorage(binding, packageId) {
 			await call('packageStorageList', { ...options, packageId }),
 		sql: async (query, params = []) =>
 			await call('packageStorageSql', { packageId, query, params, writable: true }),
+		sqlBatch: async (statements) =>
+			await call('packageStorageSqlBatch', { packageId, statements }),
 		set: async (key, value) =>
 			await call('packageStorageSet', { packageId, key, value }),
 		delete: async (key) => await call('packageStorageDelete', { packageId, key }),
 		clear: async () => await call('packageStorageClear', { packageId }),
 	};
 }
-export function __kodyCreatePackageBoundStorage(packageId) {
-	return function packageStorage() {
+// \`options.readOnly\` builds \`readOnlyPackageStorage\` for the same package.
+export function __kodyCreatePackageBoundStorage(packageId, options) {
+	const readOnly = options?.readOnly === true;
+	const resolve = () => {
 		const binding = __kodyPackageBindingFor(packageId);
 		if (binding != null && typeof binding.packageStorageCall === 'function') {
-			return __kodyCreateBindingPackageStorage(binding, packageId);
+			return __kodyCreateBindingPackageStorage(binding, packageId, readOnly);
 		}
-		return __kodyResolvePackageStorage(packageId);
+		return __kodyResolvePackageStorage(packageId, readOnly);
+	};
+	return readOnly
+		? function readOnlyPackageStorage() {
+				return resolve();
+			}
+		: function packageStorage() {
+				return resolve();
+			};
+}
+
+// Factory for the per-package virtual runtime modules: events.dispatch from a
+// package's modules emits as that package wherever the module runs (its own
+// run, ad hoc execute, another package's run). With a trusted binding in
+// scope the host-bound dispatcher stamps the package; without one only the
+// run's own package may use the run's events helper.
+export function __kodyCreatePackageBoundEvents(packageId) {
+	return {
+		dispatch: async (input) => {
+			const binding = __kodyPackageBindingFor(packageId);
+			if (binding != null && typeof binding.packageEventDispatch === 'function') {
+				return await __kodyReflectApply(binding.packageEventDispatch, binding, [
+					input ?? {},
+				]);
+			}
+			__kodyAssertUnboundIsRunPackage(packageId, 'events.dispatch');
+			const runEvents = __kodyGetRuntimeStore()?.events;
+			if (runEvents == null || typeof runEvents.dispatch !== 'function') {
+				throw new __kodyErrorCtor(
+					'events.dispatch is not available in this execution context.',
+				);
+			}
+			return await runEvents.dispatch(input ?? {});
+		},
 	};
 }
 
@@ -916,7 +1013,19 @@ export function packageStorage() {
 				'or import(specifier) when the package name is data.',
 		);
 	}
-	return __kodyResolvePackageStorage(declaringPackageId);
+	return __kodyResolvePackageStorage(declaringPackageId, false);
+}
+
+export function readOnlyPackageStorage() {
+	const currentRuntime = __kodyRuntimeStorage.getStore();
+	const declaringPackageId = currentRuntime?.packageContext?.packageId;
+	if (typeof declaringPackageId !== 'string' || declaringPackageId === '') {
+		throw new Error(
+			'readOnlyPackageStorage() requires package provenance: this module was not bundled from a saved package and the run has no package context. ' +
+				"Read a package's data from that package's own module (statically import kody:@scope/package/export).",
+		);
+	}
+	return __kodyResolvePackageStorage(declaringPackageId, true);
 }
 
 // \`kody\` keeps its preload late-binding (imported before any store exists)
@@ -1040,11 +1149,25 @@ export const workflows = __kodyOptionalRuntimeObjectExport('workflows', null);
 export const packages = __kodyOptionalRuntimeObjectExport('packages', null);
 export const events = __kodyOptionalRuntimeObjectExport('events', null);
 
+const __kodyUnavailableRealtime = ${unavailablePackageRealtimeRuntimeSource};
+export function __kodyCreatePackageBoundRealtime(packageId) {
+	const boundRealtime = ${createPackageRealtimeRuntimeSource(`(args) => __kodyPackageBindingFor(packageId).kodyCall(${JSON.stringify(packageRunRealtimeToolName)}, args)`)};
+	return () => {
+		const runtime = __kodyGetRuntimeStore();
+		if (runtime?.__kodyRealtimePackageId == null) return runtime?.realtime ?? __kodyUnavailableRealtime;
+		if (runtime.__kodyRealtimePackageId !== packageId || __kodyPackageBindingFor(packageId) == null) {
+			return __kodyUnavailableRealtime;
+		}
+		return boundRealtime;
+	};
+}
+
 const __kodyRuntimeNamedExports = {
 	kody,
 	hasScope,
 	hasVisitorCredential,
 	packageStorage,
+	readOnlyPackageStorage,
 	createAuthenticatedFetch,
 	secretHeaders,
 	oauthClientCredentials,
@@ -1056,11 +1179,11 @@ const __kodyRuntimeNamedExports = {
 	workflows,
 	packages,
 	events,
+	get realtime() { return __kodyGetRuntimeStore()?.realtime ?? __kodyUnavailableRealtime; },
 };
 
 // The default export mirrors the named exports and forwards any extra
-// wrapper-specific helpers (for example package-app \`realtime\`) to the
-// current run's store instead of freezing the first run's object.
+// wrapper-specific helpers to the current run's store.
 const __kodyRuntimeDefault = new Proxy(__kodyRuntimeNamedExports, {
 	get(target, property) {
 		if (Reflect.has(target, property)) return Reflect.get(target, property);
@@ -1122,10 +1245,6 @@ export function findKodyRuntimeModulePath(
 	const paths = Object.keys(modules).filter(isKodyRuntimeModulePath)
 	if (paths.length === 0) return null
 	return pickPrimaryRuntimeModulePath(paths)
-}
-
-export function isCanonicalKodyRuntimeModulePath(modulePath: string) {
-	return normalizeWorkspaceModulePath(modulePath) === runtimeModulePath
 }
 
 /**
@@ -1190,7 +1309,8 @@ export function parsePackageRuntimeModulePathPackageId(modulePath: string) {
 
 /**
  * Late-bound `kody:runtime` exports that package code may import verbatim
- * from the shared runtime. `packageStorage`, `packageSecrets`, `default`, and
+ * from the shared runtime. `packageStorage`, `readOnlyPackageStorage`,
+ * `packageSecrets`, `default`, and
  * `KodyRuntime` are added per facade. Everything else the shared runtime
  * exports (stamp, bound-secret, bound-storage, and metering helpers) is
  * bundler-internal: the bound creators act as whatever package id they are
@@ -1222,6 +1342,7 @@ export function createPublicRuntimeModuleSource() {
 	const exportNames = [
 		...kodyRuntimeSharedExportNames,
 		'packageStorage',
+		'readOnlyPackageStorage',
 		'packageSecrets',
 		'KodyRuntime',
 		'default',
@@ -1267,10 +1388,11 @@ export function createPackageRuntimeModuleSource(packageId: string) {
 	)
 	return `
 export { ${sharedExportNames.join(', ')} } from ${JSON.stringify(baseRuntimeSpecifier)};
-import __kodyBaseRuntimeDefault, { ${packageBoundRuntimeCreatorNames().join(', ')} } from ${JSON.stringify(
+import __kodyBaseRuntimeDefault, { __kodyCreatePackageBoundRealtime, ${packageBoundRuntimeCreatorNames().join(', ')} } from ${JSON.stringify(
 		baseRuntimeSpecifier,
 	)};
 ${createPackageBoundRuntimeExportLines(packageId)}
+const __kodyPackageRealtime = __kodyCreatePackageBoundRealtime(${JSON.stringify(packageId)});
 // The default export mirrors the shared runtime default but resolves every
 // package-bound export to this package's bound variant.
 const __kodyPackageBound = Object.fromEntries(
@@ -1280,6 +1402,7 @@ const __kodyPackageBound = Object.fromEntries(
 );
 const __kodyPackageRuntimeDefault = new Proxy(__kodyBaseRuntimeDefault, {
 	get(target, property, receiver) {
+		if (property === 'realtime') return __kodyPackageRealtime();
 		if (Object.hasOwn(__kodyPackageBound, property)) return __kodyPackageBound[property];
 		return Reflect.get(target, property, receiver);
 	},
@@ -1295,8 +1418,95 @@ export const KodyRuntime = Object.freeze({ defaultValue: __kodyPackageRuntimeDef
 `.trim()
 }
 
+/**
+ * Resolved paths of the runtime modules that `modules` import. Only
+ * specifiers naming a runtime module matter, so this checks each quoted path
+ * that mentions `runtime` instead of parsing whole modules: dependency
+ * artifacts are megabytes each, and this runs in the shared API isolate on
+ * every execute. A parser's AST or a lexer's buffer for such a bundle costs
+ * tens of megabytes. A match inside a comment or a nested string only adds an
+ * unused runtime module.
+ */
+function collectResolvedRuntimeImportPaths(modules: WorkerLoaderModules) {
+	const importedPaths: Array<string> = []
+	for (const [modulePath, source] of iterateModuleSourceTexts(modules)) {
+		for (const specifier of findRuntimeImportSpecifiers(source)) {
+			const resolvedPath = resolveRelativeModulePath(modulePath, specifier)
+			if (resolvedPath) importedPaths.push(resolvedPath)
+		}
+	}
+	return importedPaths
+}
+
+const runtimeSpecifierNeedle = 'runtime'
+const specifierCharacterPattern = /[\w./@+~-]/
+const identifierCharacterPattern = /[\w$]/
+const whitespacePattern = /\s/
+
+function findRuntimeImportSpecifiers(source: string): Array<string> {
+	const specifiers: Array<string> = []
+	let index = source.indexOf(runtimeSpecifierNeedle)
+	while (index !== -1) {
+		let start = index - 1
+		while (start >= 0 && specifierCharacterPattern.test(source[start]!)) {
+			start--
+		}
+		let end = index + runtimeSpecifierNeedle.length
+		while (
+			end < source.length &&
+			specifierCharacterPattern.test(source[end]!)
+		) {
+			end++
+		}
+		const quote = source[start]
+		if (
+			(quote === '"' || quote === "'" || quote === '`') &&
+			source[end] === quote &&
+			followsImportKeyword(source, start)
+		) {
+			specifiers.push(source.slice(start + 1, end))
+		}
+		index = source.indexOf(runtimeSpecifierNeedle, end)
+	}
+	return specifiers
+}
+
+/**
+ * True when the string literal opening at `quoteIndex` is an import source:
+ * `from "x"`, `import "x"`, or `import("x")`.
+ */
+function followsImportKeyword(source: string, quoteIndex: number) {
+	let index = skipTriviaBackward(source, quoteIndex - 1)
+	let openParens = 0
+	while (index >= 0 && source[index] === '(') {
+		openParens++
+		index = skipTriviaBackward(source, index - 1)
+	}
+	const keywords = openParens > 0 ? ['import'] : ['from', 'import']
+	return keywords.some((keyword) => {
+		const keywordStart = index + 1 - keyword.length
+		return (
+			keywordStart >= 0 &&
+			source.startsWith(keyword, keywordStart) &&
+			!identifierCharacterPattern.test(source[keywordStart - 1] ?? '')
+		)
+	})
+}
+
+/** Steps back over whitespace and block comments. */
+function skipTriviaBackward(source: string, index: number) {
+	for (;;) {
+		while (index >= 0 && whitespacePattern.test(source[index]!)) index--
+		if (source[index] !== '/' || source[index - 1] !== '*') return index
+		const commentStart = source.lastIndexOf('/*', index - 2)
+		if (commentStart === -1) return index
+		index = commentStart - 1
+	}
+}
+
 function collectReferencedRuntimeModulePaths(
 	modules: WorkerLoaderModules,
+	importedPaths: ReadonlyArray<string>,
 	options?: {
 		includeDefaultRuntimePath?: boolean
 	},
@@ -1309,12 +1519,9 @@ function collectReferencedRuntimeModulePaths(
 			runtimePaths.add(modulePath)
 		}
 	}
-	for (const [modulePath, source] of iterateModuleSourceTexts(modules)) {
-		for (const node of collectLiteralImportNodes(source)) {
-			const resolvedPath = resolveRelativeModulePath(modulePath, node.specifier)
-			if (resolvedPath && isKodyRuntimeModulePath(resolvedPath)) {
-				runtimePaths.add(resolvedPath)
-			}
+	for (const resolvedPath of importedPaths) {
+		if (isKodyRuntimeModulePath(resolvedPath)) {
+			runtimePaths.add(resolvedPath)
 		}
 	}
 	return runtimePaths
@@ -1322,6 +1529,7 @@ function collectReferencedRuntimeModulePaths(
 
 function collectReferencedPackageRuntimeModulePaths(
 	modules: WorkerLoaderModules,
+	importedPaths: ReadonlyArray<string>,
 ) {
 	const packageRuntimePaths = new Map<string, string>()
 	const remember = (modulePath: string) => {
@@ -1336,19 +1544,15 @@ function collectReferencedPackageRuntimeModulePaths(
 	for (const modulePath of Object.keys(modules)) {
 		remember(modulePath)
 	}
-	for (const [modulePath, source] of iterateModuleSourceTexts(modules)) {
-		for (const node of collectLiteralImportNodes(source)) {
-			const resolvedPath = resolveRelativeModulePath(modulePath, node.specifier)
-			if (resolvedPath) {
-				remember(resolvedPath)
-			}
-		}
+	for (const resolvedPath of importedPaths) {
+		remember(resolvedPath)
 	}
 	return packageRuntimePaths
 }
 
 function collectReferencedPublicRuntimeModulePaths(
 	modules: WorkerLoaderModules,
+	importedPaths: ReadonlyArray<string>,
 ) {
 	const publicRuntimePaths = new Set<string>()
 	const remember = (modulePath: string) => {
@@ -1360,33 +1564,29 @@ function collectReferencedPublicRuntimeModulePaths(
 	for (const modulePath of Object.keys(modules)) {
 		remember(modulePath)
 	}
-	for (const [modulePath, source] of iterateModuleSourceTexts(modules)) {
-		for (const node of collectLiteralImportNodes(source)) {
-			const resolvedPath = resolveRelativeModulePath(modulePath, node.specifier)
-			if (resolvedPath) {
-				remember(resolvedPath)
-			}
-		}
+	for (const resolvedPath of importedPaths) {
+		remember(resolvedPath)
 	}
 	return publicRuntimePaths
 }
 
-export function refreshKodyRuntimeModules(
+export async function refreshKodyRuntimeModules(
 	modules: WorkerLoaderModules,
 	options?: {
 		includeDefaultRuntimePath?: boolean
 	},
-): WorkerLoaderModules {
+): Promise<WorkerLoaderModules> {
 	const refreshed: WorkerLoaderModules = { ...modules }
 	const includeCanonicalRoot = options?.includeDefaultRuntimePath !== false
+	const importedPaths = collectResolvedRuntimeImportPaths(modules)
 	const runtimePaths = new Set(
-		collectReferencedRuntimeModulePaths(modules, options),
+		collectReferencedRuntimeModulePaths(modules, importedPaths, options),
 	)
 	if (includeCanonicalRoot) {
 		runtimePaths.add(runtimeModulePath)
 	}
 	const packageRuntimeEntries = [
-		...collectReferencedPackageRuntimeModulePaths(modules),
+		...collectReferencedPackageRuntimeModulePaths(modules, importedPaths),
 	]
 	for (const [modulePath] of packageRuntimeEntries) {
 		runtimePaths.add(
@@ -1395,7 +1595,10 @@ export function refreshKodyRuntimeModules(
 			),
 		)
 	}
-	const publicRuntimePaths = collectReferencedPublicRuntimeModulePaths(modules)
+	const publicRuntimePaths = collectReferencedPublicRuntimeModulePaths(
+		modules,
+		importedPaths,
+	)
 	for (const modulePath of publicRuntimePaths) {
 		runtimePaths.add(
 			normalizeWorkspaceModulePath(joinPath(dirname(modulePath), 'runtime.js')),
@@ -1569,15 +1772,6 @@ import { __kodyMeterStaticPackageExport } from ${JSON.stringify(
 export default __kodyMeterStaticPackageExport(${packageIdJson}, __kodyPackageModule.default);
 ${namedExportLines.join('\n')}
 `.trim()
-}
-
-export function buildRemovedDynamicKodyImportMessage(specifier: string) {
-	return (
-		`Dynamic import(${JSON.stringify(specifier)}) was removed: use a static import ` +
-		`(import fn from ${JSON.stringify(specifier)}) — execute bundles always see the current ` +
-		`published version, and saved packages declare the dependency in package.json#kody.dependencies — ` +
-		`or import(specifier) when the target package is data.`
-	)
 }
 
 export function createDynamicPackageImportProxySource(input: {

@@ -17,7 +17,7 @@ const verificationEmailCapWindowSeconds = 24 * 60 * 60
 
 const capKeyPrefix = 'verify-email:recipient:'
 
-export const malformedAccountEmailSendMessage =
+const malformedAccountEmailSendMessage =
 	"This account's email address is not valid, so we cannot send a verification email. Contact support@kody.codes and we can verify the account another way."
 
 export type VerificationEmailSendBlock = {
@@ -100,7 +100,7 @@ function formatVerificationRetry(retryAfterSeconds: number) {
 	return hours === 1 ? '1 hour' : `${String(hours)} hours`
 }
 
-export function verificationEmailCapMessage(
+function verificationEmailCapMessage(
 	retryAfterSeconds: number,
 	now = new Date(),
 ) {

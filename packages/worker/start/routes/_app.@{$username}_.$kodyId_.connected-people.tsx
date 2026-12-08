@@ -16,6 +16,7 @@ export const Route = createFileRoute(
 	'/_app/@{$username}_/$kodyId_/connected-people',
 )({
 	staticData: {
+		sessionVerification: 'page-data',
 		workspaceLayout: 'resource',
 		shell: { gutters: 'page' },
 	},

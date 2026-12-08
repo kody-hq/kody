@@ -2,6 +2,8 @@ import {
 	listScannableModulePaths,
 	parseModule,
 } from '#worker/credentials/module-placeholder-scan.ts'
+import { isPackageCapabilityDeclarationName } from '#worker/package-registry/types.ts'
+import { collectAppEntryReachableFiles } from '#worker/package-runtime/app-entry-import-graph.ts'
 import type {
 	PackageAppCapabilityHostFacts,
 	PackageCodemod,
@@ -32,6 +34,8 @@ export const declarePackageAppCapabilitiesMessages = {
 	mcp: packageAppVisitorAuthorityPatternMessages['kody.mcp'],
 	unresolvedImport:
 		'unresolved import: a kody package the app imports could not be followed, so the capabilities it calls are unknown.',
+	computedImport:
+		'computed import: an app file has an import that cannot be followed statically (a computed import() or a file that does not parse), so what it loads is unknown.',
 	unknownCapability:
 		'unknown capability: the app calls a kody member that is not a platform capability. Nothing was added for it.',
 	credentialNamed:
@@ -43,6 +47,7 @@ export type DeclarePackageAppCapabilitiesUnresolved = {
 	computedCalls: number
 	mcpCalls: number
 	unresolvedImports: number
+	computedImports: number
 	unknownCapabilityNames: number
 	credentialNamedCalls: number
 }
@@ -56,7 +61,13 @@ export type DeclarePackageAppCapabilitiesOwnerDetail = {
 }
 
 const emptyFacts: PackageAppCapabilityHostFacts = {
-	closure: { names: [], computedCalls: 0, mcpCalls: 0, unresolvedImports: 0 },
+	closure: {
+		names: [],
+		computedCalls: 0,
+		mcpCalls: 0,
+		unresolvedImports: 0,
+		computedImports: 0,
+	},
 	observed: { names: [], credentialNamedCalls: 0 },
 	platformCapabilityNames: [],
 }
@@ -77,10 +88,10 @@ type Plan = {
 	manual: Array<PackageCodemodFinding>
 }
 
-function planDeclarations(
+async function planDeclarations(
 	files: Record<string, string>,
 	context: PackageCodemodContext,
-): Plan | null {
+): Promise<Plan | null> {
 	const source = Object.hasOwn(files, packageManifestPath)
 		? files[packageManifestPath]
 		: undefined
@@ -91,17 +102,25 @@ function planDeclarations(
 	const platform = new Set(facts.platformCapabilityNames)
 
 	const direct = new Set<string>()
+	const reachableMcpNames = new Set<string>()
+	const appReachable = await collectAppEntryReachableFiles({ files })
 	let computedCalls = facts.closure.computedCalls
 	let mcpCalls = facts.closure.mcpCalls
-	let unresolvedImports = facts.closure.unresolvedImports
-	for (const path of listScannableModulePaths(files)) {
-		const parsed = parseModule(files[path]!)
+	const unresolvedImports = facts.closure.unresolvedImports
+	let computedImports = facts.closure.computedImports
+	for (const path of await listScannableModulePaths(files)) {
+		const parsed = await parseModule(files[path]!, path)
 		if (!parsed) {
-			unresolvedImports += 1
+			computedImports += 1
 			continue
 		}
 		const calls = collectModuleKodyCalls(parsed)
-		for (const name of calls.names) direct.add(name)
+		for (const name of calls.names) {
+			direct.add(name)
+			if (name.startsWith('mcp:') && appReachable?.reachablePaths.has(path)) {
+				reachableMcpNames.add(name)
+			}
+		}
 		computedCalls += calls.computedCalls
 		mcpCalls += calls.mcpCalls
 	}
@@ -118,9 +137,23 @@ function planDeclarations(
 			}
 		}
 	}
-	const added = [...wanted].filter((name) => platform.has(name)).sort()
-	const unknownCapabilityNames = wanted.size - added.length
+	const closureNames = sources[1][1]
+	const added = [...wanted]
+		.filter((name) =>
+			name.startsWith('mcp:')
+				? isPackageCapabilityDeclarationName(name) &&
+					(reachableMcpNames.has(name) ||
+						(Boolean(appReachable?.reachablePaths.size) &&
+							closureNames.has(name)))
+				: platform.has(name),
+		)
+		.sort()
 	const addedSet = new Set(added)
+	const undeclaredMcpTools = [...wanted].filter(
+		(name) => name.startsWith('mcp:') && !addedSet.has(name),
+	).length
+	mcpCalls += undeclaredMcpTools
+	const unknownCapabilityNames = wanted.size - added.length - undeclaredMcpTools
 	const countFrom = (names: ReadonlySet<string>) =>
 		[...names].filter((name) => addedSet.has(name)).length
 	const detail: DeclarePackageAppCapabilitiesOwnerDetail = {
@@ -134,6 +167,7 @@ function planDeclarations(
 			computedCalls,
 			mcpCalls,
 			unresolvedImports,
+			computedImports,
 			unknownCapabilityNames,
 			credentialNamedCalls: facts.observed.credentialNamedCalls,
 		},
@@ -146,6 +180,7 @@ function planDeclarations(
 	note(computedCalls, messages.computed)
 	note(mcpCalls, messages.mcp)
 	note(unresolvedImports, messages.unresolvedImport)
+	note(computedImports, messages.computedImport)
 	note(unknownCapabilityNames, messages.unknownCapability)
 	note(facts.observed.credentialNamedCalls, messages.credentialNamed)
 	return { source, manifest, detail, manual }
@@ -155,11 +190,11 @@ function hasUnresolved(detail: DeclarePackageAppCapabilitiesOwnerDetail) {
 	return Object.values(detail.unresolved).some((count) => count > 0)
 }
 
-function detectDeclarePackageAppCapabilities(
+async function detectDeclarePackageAppCapabilities(
 	files: Record<string, string>,
 	context: PackageCodemodContext,
-): Array<PackageCodemodFinding> {
-	const plan = planDeclarations(files, context)
+): Promise<Array<PackageCodemodFinding>> {
+	const plan = await planDeclarations(files, context)
 	if (!plan) return []
 	return [
 		...(plan.detail.addedCapabilities.length > 0
@@ -174,11 +209,11 @@ function detectDeclarePackageAppCapabilities(
 	]
 }
 
-function transformDeclarePackageAppCapabilities(
+async function transformDeclarePackageAppCapabilities(
 	files: Record<string, string>,
 	context: PackageCodemodContext,
-): PackageCodemodTransformResult {
-	const plan = planDeclarations(files, context)
+): Promise<PackageCodemodTransformResult> {
+	const plan = await planDeclarations(files, context)
 	if (!plan) {
 		return { files, changed: false, changedPaths: [], needsManual: [] }
 	}
@@ -230,16 +265,14 @@ export function isDeclarePackageAppCapabilitiesOwnerDetail(
 
 /**
  * One-time Phase 1 migration (ADR 0068, apps run as their publisher): add to
- * a published app's `kody.app.capabilities` every platform capability it
- * calls by a static name, directly or through the packages it imports, plus
- * the names the runtime authority logs saw it call undeclared. Republishes
- * the published tree even when the default branch drifted.
+ * a published app's `kody.app.capabilities` the platform capabilities found
+ * in source and runtime evidence, and exact MCP tools found in the app entry
+ * closure. Republishes the published tree even when the default branch drifted.
  */
 export const declarePackageAppCapabilitiesCodemod: PackageCodemod = {
 	id: declarePackageAppCapabilitiesCodemodId,
 	description:
-		'Add to kody.app.capabilities every platform capability a package app calls by name, directly or through packages it imports, plus the undeclared calls the runtime logged for it, so those calls run as the publisher instead of leaning on the visitor fallback.',
-	applyMode: 'published-only',
+		'Add missing platform capabilities and exact MCP tools proven in the package app entry closure to kody.app.capabilities. Runtime evidence can fill gaps for platform capabilities but cannot add MCP tools.',
 	hostFacts: ['package-app-capabilities'],
 	detect: detectDeclarePackageAppCapabilities,
 	transform: transformDeclarePackageAppCapabilities,

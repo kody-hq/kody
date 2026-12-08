@@ -9,6 +9,12 @@ import {
 import { parseLegacyHosts } from '#worker/app-legacy-redirect.ts'
 import { getUsernameFormatValidationError } from '#worker/identity/username.ts'
 import type { SearchMatch } from '#mcp/tools/search-format.ts'
+import type { RequestContext } from '@kody-internal/shared/request-context.ts'
+import {
+	canSeeResource,
+	computeEffectivePermissions,
+	packageResource,
+} from '#worker/authorization/authorize.ts'
 import { readListingAheadFlag } from '#universal/community-listing-ahead.ts'
 import { applySavedPackageForkListingAncestry } from '#worker/community/fork-listing-relation.ts'
 import {
@@ -87,12 +93,14 @@ function parsePackageUrl(input: {
 	// Canonical and dual-served legacy package-app origins are this deployment's
 	// own origins; anything else is another site's URL and must not resolve to
 	// one of this user's packages.
+	// Remove when: production `PACKAGE_APP_LEGACY_HOSTS` is empty and legacy `/packages` mount and `/_kody/auth` hits stay at zero.
 
 	const parts = url.pathname.split('/').filter(Boolean)
 
 	// Per-user subdomain form: `https://{username}.<package-app host>/{kodyId}`
 	// (legacy `/packages/{kodyId}` still recognized). Deep links with a rest
 	// path are not package identity — same rule as username-path mounts.
+	// Remove when: production `PACKAGE_APP_LEGACY_HOSTS` is empty and legacy `/packages` mount and `/_kody/auth` hits stay at zero.
 	for (const packageAppOrigin of input.packageAppOrigins) {
 		const packageAppBase = new URL(packageAppOrigin)
 		const hostname = url.hostname.toLowerCase()
@@ -261,6 +269,21 @@ function toPackageSearchMatch(
 	}
 }
 
+/** Same visibility rule as ranked package rows in search-loaders. */
+async function callerCanSeePackage(input: {
+	env?: Env
+	request?: RequestContext | null
+	record: { id: string; userId: string }
+}) {
+	if (!input.request) return true
+	if (!input.env) return false
+	const access = await computeEffectivePermissions({
+		env: input.env,
+		request: input.request,
+	})
+	return canSeeResource(access, packageResource(input.record))
+}
+
 export async function resolvePackageIdentitySearch(input: {
 	db: D1Database
 	env?: Env
@@ -271,6 +294,8 @@ export async function resolvePackageIdentitySearch(input: {
 	packageAppLegacyHosts?: string | null
 	username: string | null
 	includeHiddenPackages: boolean
+	/** The search request; a package it cannot see reads as missing. */
+	request?: RequestContext | null
 }): Promise<PackageIdentitySearchResolution> {
 	const identity = parsePackageSearchIdentity(input)
 	if (identity.kind === 'not-package-identity') return { recognized: false }
@@ -296,7 +321,14 @@ export async function resolvePackageIdentitySearch(input: {
 					records: [loaded],
 				})
 			: [loaded]
-	if (!record) {
+	if (
+		!record ||
+		!(await callerCanSeePackage({
+			env: input.env,
+			request: input.request,
+			record,
+		}))
+	) {
 		return identity.authoritative
 			? { recognized: true, match: null }
 			: { recognized: false }

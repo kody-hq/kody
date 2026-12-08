@@ -1,12 +1,27 @@
 import {
+	countHopRecordingFailure,
+	deleteContextHopRecordings,
+	hopRecordingWindowMs,
+} from './hop-recording.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import {
+	base64UrlToBytes,
+	utf8ToBase64Url,
+} from '@kody-internal/shared/base64.ts'
+import {
 	listContextNotices,
 	type ElevationDetail,
 	type MisconfigDetail,
 } from './notices.ts'
-import { refreshContextNotices } from './box-notices.ts'
+import { refreshContextNotices, refreshOpenShellNotice } from './box-notices.ts'
+import {
+	ensureNetworkCapability,
+	listMachineCapabilityGrantOrgIds,
+} from './machine-capabilities.ts'
 import { experimentOffMessage } from '#universal/feature-flags/experiments.ts'
 import { bumpAccessEpochStatement } from '#worker/authorization/access-compile.ts'
 import {
+	ecpDefaultGrant,
 	ecpMaxChainContexts,
 	type EcpCancelReason,
 	type EcpGrant,
@@ -29,8 +44,12 @@ import {
 	chainIsTooLong,
 	getChain,
 	getExecutionContext,
-	getExecutionContexts,
+	listLiveOrgExecutionContexts,
 	listOrgExecutionContexts,
+	listOrgExecutionContextsPage,
+	type ExecutionContextListPosition,
+	type StoredChain,
+	loadChainContexts,
 	loadContextAccess,
 	loadContextsAccess,
 	parseCapabilities,
@@ -50,16 +69,22 @@ import {
 } from './store.ts'
 import { optInTrustNotice, sharingTrustNotice } from './trust-copy.ts'
 import type { ExecutionContextPause, RunHistoryRow } from './session-do.ts'
-import { kodyCloudTarget } from './routing.ts'
+import { grantTimeoutIsExplicit, kodyCloudTarget } from './routing.ts'
 import { latestCliVersion } from './latest-cli-version.ts'
 import {
 	buildAccessRoster,
+	executionContextListDefaultLimit,
+	executionContextListMaxLimit,
 	isOlderCliVersion,
 	type ExecutionContextShareGrant,
 } from '#universal/execution-contexts.ts'
 import { listOrgMembers } from '#worker/orgs/org-members-list.ts'
 import { listTeamMembers } from '#worker/orgs/org-teams-list.ts'
 import type { RunRecord } from '#worker/run-records/types.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 /** Shared logic behind the execution-context MCP capabilities and routes. */
 
@@ -167,6 +192,7 @@ export function grantSummary(grant: EcpGrant) {
 					? ('none' as const)
 					: { mode: 'allowlist' as const, count: grant.runtime.paths.length },
 		timeoutMs: grant.limits.timeoutMs,
+		timeoutMsExplicit: grantTimeoutIsExplicit(grant),
 		commands: grant.commands?.enabled === true,
 	}
 }
@@ -180,7 +206,7 @@ function myPermissions(access: ContextAccess) {
 	return permissions
 }
 
-async function liveStatus(env: Env, row: ExecutionContextRow) {
+export async function liveStatus(env: Env, row: ExecutionContextRow) {
 	if (row.revoked_at)
 		return {
 			status: 'revoked' as const,
@@ -188,7 +214,13 @@ async function liveStatus(env: Env, row: ExecutionContextRow) {
 			lastSeenAt: null,
 		}
 	try {
-		const status = await sessionStub(env, row.id).getStatus()
+		const status = await withDeadline(
+			{
+				label: 'session.get_status',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() => sessionStub(env, row.id).getStatus(),
+		)
 		return {
 			status: status.revoked
 				? ('revoked' as const)
@@ -198,7 +230,8 @@ async function liveStatus(env: Env, row: ExecutionContextRow) {
 			acceptingRuns: status.acceptingRuns,
 			lastSeenAt: status.lastSeenAt ?? null,
 		}
-	} catch {
+	} catch (error) {
+		reportHandledError('read-execution-context-live-status', error)
 		return {
 			status: 'offline' as const,
 			acceptingRuns: false,
@@ -207,10 +240,13 @@ async function liveStatus(env: Env, row: ExecutionContextRow) {
 	}
 }
 
-export async function formatContexts(
+async function formatContexts(
 	caller: ExecutionContextCaller,
 	rows: ReadonlyArray<ExecutionContextRow>,
-	options: { includeSharing?: boolean } = {},
+	options: {
+		includeSharing?: boolean
+		accessById?: ReadonlyMap<string, ContextAccess>
+	} = {},
 ) {
 	const db = caller.env.APP_DB
 	const [handles, slugs, counts, chain, latestCli] = await Promise.all([
@@ -236,7 +272,8 @@ export async function formatContexts(
 			entry.kind === 'context' ? [entry.id] : [],
 		),
 	)
-	const accessById = await loadContextsAccess(db, rows, caller)
+	const accessById =
+		options.accessById ?? (await loadContextsAccess(db, rows, caller))
 	return await Promise.all(
 		rows.map(async (row) => {
 			const access = accessById.get(row.id)!
@@ -257,6 +294,7 @@ export async function formatContexts(
 				lastSeenAt: live.lastSeenAt ?? row.last_seen_at,
 				revokedAt: row.revoked_at,
 				paused: await pauseView(db, row),
+				hopRecording: hopRecordingView(row),
 				canPause:
 					!row.revoked_at &&
 					(access.isOperator || manage || isOrgAdmin(caller)),
@@ -325,15 +363,57 @@ export async function formatContexts(
 	)
 }
 
-export type ContextView = Awaited<ReturnType<typeof formatContexts>>[number]
-
 function isOrgOwner(caller: ExecutionContextCaller) {
 	const role = caller.request.membership?.role
 	return role === 'owner' || role === 'admin'
 }
 
-/** Protocol 7.1: usable contexts that are in none of the caller's chain. */
-export function unutilizedSummary(views: ReadonlyArray<ContextView>):
+function encodeListCursor(row: Pick<ExecutionContextRow, 'name' | 'id'>) {
+	return utf8ToBase64Url(JSON.stringify([row.name, row.id]))
+}
+
+function decodeListCursor(cursor: string): ExecutionContextListPosition {
+	try {
+		const value: unknown = JSON.parse(
+			new TextDecoder().decode(base64UrlToBytes(cursor)),
+		)
+		if (
+			Array.isArray(value) &&
+			value.length === 2 &&
+			typeof value[0] === 'string' &&
+			typeof value[1] === 'string'
+		) {
+			return { name: value[0], id: value[1] }
+		}
+	} catch {
+		// Invalid cursor encoding and invalid JSON share the same refusal.
+	}
+	throw new ExecutionContextError({
+		status: 400,
+		code: 'invalid_request',
+		message:
+			'cursor is not valid. Pass nextCursor from a previous executionContextList response.',
+	})
+}
+
+function canSeeContext(access: ContextAccess, caller: ExecutionContextCaller) {
+	return (
+		isOrgOwner(caller) ||
+		access.isOperator ||
+		access.granted ||
+		myPermissions(access).length > 0
+	)
+}
+
+/**
+ * Summarize live contexts outside the caller's chain that they can use or
+ * opt in to. This reads access, not session status, and names individual
+ * contexts only when the total is at most {@link unutilizedNamedMax}.
+ */
+async function unutilizedSummary(
+	caller: ExecutionContextCaller,
+	chain?: StoredChain,
+): Promise<
 	| {
 			count: number
 			contexts?: Array<{
@@ -344,13 +424,25 @@ export function unutilizedSummary(views: ReadonlyArray<ContextView>):
 			}>
 			note: string
 	  }
-	| undefined {
-	const unused = views.filter(
-		(view) =>
-			view.status !== 'revoked' &&
-			!view.chainUsage.inMyChain &&
-			(view.usable || view.canOptIn),
+	| undefined
+> {
+	const db = caller.env.APP_DB
+	const [rows, stored] = await Promise.all([
+		listLiveOrgExecutionContexts(db, caller.orgId),
+		chain ?? getChain(db, caller),
+	])
+	const inChain = new Set(
+		stored.entries.flatMap((entry) =>
+			entry.kind === 'context' ? [entry.id] : [],
+		),
 	)
+	const candidates = rows.filter((row) => !inChain.has(row.id))
+	const accessById = await loadContextsAccess(db, candidates, caller)
+	const unused = candidates.flatMap((row) => {
+		const access = accessById.get(row.id)!
+		const canOptIn = access.attached && access.granted && !access.optedIn
+		return access.usable || canOptIn ? [{ row, access }] : []
+	})
 	if (unused.length === 0) return undefined
 	if (unused.length > unutilizedNamedMax) {
 		return {
@@ -358,33 +450,70 @@ export function unutilizedSummary(views: ReadonlyArray<ContextView>):
 			note: `There are ${unused.length} unutilized execution context registrations.`,
 		}
 	}
+	const handles = await handlesFor(
+		db,
+		unused.map(({ row }) => row.operator_user_id),
+	)
 	return {
 		count: unused.length,
-		contexts: unused.map((view) => ({
-			id: view.id,
-			name: view.name,
-			operator: view.operator.handle,
-			needsOptIn: !view.optedIn,
+		contexts: unused.map(({ row, access }) => ({
+			id: row.id,
+			name: row.name,
+			operator: handles.get(row.operator_user_id) ?? null,
+			needsOptIn: !access.optedIn,
 		})),
 		note: `Not in your chain: ${unused
-			.map((view) => (view.optedIn ? view.name : `${view.name} (opt in first)`))
+			.map(({ row, access }) =>
+				access.optedIn ? row.name : `${row.name} (opt in first)`,
+			)
 			.join(
 				', ',
 			)}. Add one with executionChainSet or \`kody chain add <name>\`.`,
 	}
 }
 
-export async function listContexts(caller: ExecutionContextCaller) {
-	const rows = await listOrgExecutionContexts(caller.env.APP_DB, caller.orgId)
-	const views = await formatContexts(caller, rows)
-	const visible = views.filter(
-		(view) =>
-			view.isOperator ||
-			view.myPermissions.length > 0 ||
-			view.canOptIn ||
-			isOrgOwner(caller),
+/**
+ * One page of contexts visible to the caller, ordered by name then id. Pass
+ * `nextCursor` back as `cursor` for the next page; it is null on the last.
+ */
+export async function listContexts(
+	caller: ExecutionContextCaller,
+	input: { cursor?: string | null; limit?: number } = {},
+) {
+	const db = caller.env.APP_DB
+	const limit = Math.min(
+		executionContextListMaxLimit,
+		Math.max(1, Math.floor(input.limit ?? executionContextListDefaultLimit)),
 	)
-	return { contexts: visible, unutilized: unutilizedSummary(visible) }
+	let after = input.cursor ? decodeListCursor(input.cursor) : null
+	const visible: Array<ExecutionContextRow> = []
+	const accessById = new Map<string, ContextAccess>()
+	while (visible.length <= limit) {
+		const batch = await listOrgExecutionContextsPage(db, {
+			orgId: caller.orgId,
+			after,
+			limit: limit + 1,
+		})
+		const access = await loadContextsAccess(db, batch, caller)
+		for (const row of batch) {
+			const rowAccess = access.get(row.id)!
+			if (!canSeeContext(rowAccess, caller)) continue
+			visible.push(row)
+			accessById.set(row.id, rowAccess)
+		}
+		if (batch.length <= limit) break
+		after = batch.at(-1)!
+	}
+	const page = visible.slice(0, limit)
+	const [contexts, unutilized] = await Promise.all([
+		formatContexts(caller, page, { accessById }),
+		unutilizedSummary(caller),
+	])
+	return {
+		contexts,
+		unutilized,
+		nextCursor: visible.length > limit ? encodeListCursor(page.at(-1)!) : null,
+	}
 }
 
 export async function getContextDetail(
@@ -393,9 +522,11 @@ export async function getContextDetail(
 ) {
 	const { row, access } = await loadVisibleContext(caller, ref)
 	if (!access.isOperator && !access.granted && !isOrgOwner(caller)) notFound()
-	const [view] = await formatContexts(caller, [row], { includeSharing: true })
-	const all = await listContexts(caller)
-	return { context: view!, unutilized: all.unutilized }
+	const [[view], unutilized] = await Promise.all([
+		formatContexts(caller, [row], { includeSharing: true }),
+		unutilizedSummary(caller),
+	])
+	return { context: view!, unutilized }
 }
 
 export async function recordContextAudit(
@@ -405,16 +536,24 @@ export async function recordContextAudit(
 	detail?: Record<string, unknown>,
 ) {
 	try {
-		await sessionStub(caller.env, ecid).recordAudit({
-			event,
-			actor: {
-				userId: caller.userId,
-				handle: caller.request.actor?.username ?? null,
+		await withDeadline(
+			{
+				label: 'session.record_audit',
+				timeoutMs: outboundTimeoutMs.durableObject,
 			},
-			orgId: caller.orgId,
-			...(detail ? { detail } : {}),
-		})
-	} catch {
+			() =>
+				sessionStub(caller.env, ecid).recordAudit({
+					event,
+					actor: {
+						userId: caller.userId,
+						handle: caller.request.actor?.username ?? null,
+					},
+					orgId: caller.orgId,
+					...(detail ? { detail } : {}),
+				}),
+		)
+	} catch (error) {
+		reportHandledError('record-execution-context-audit', error)
 		// Best effort: audit rows are informational and never block a change.
 	}
 }
@@ -435,16 +574,15 @@ function chainUpdatedBy(caller: ExecutionContextCaller) {
 	}
 }
 
-export async function chainView(caller: ExecutionContextCaller) {
+async function chainView(caller: ExecutionContextCaller) {
 	const db = caller.env.APP_DB
 	const chain = await getChain(db, caller)
 	const contextIds = chain.entries.flatMap((entry) =>
 		entry.kind === 'context' ? [entry.id] : [],
 	)
-	const rowsById = await getExecutionContexts(db, contextIds)
-	const accessById = await loadContextsAccess(
+	const { rowsById, accessById } = await loadChainContexts(
 		db,
-		[...rowsById.values()],
+		contextIds,
 		caller,
 	)
 	const entries = chain.entries.map((entry) => {
@@ -481,12 +619,12 @@ export async function chainView(caller: ExecutionContextCaller) {
 }
 
 export async function chainResponse(caller: ExecutionContextCaller) {
-	const [chain, all] = await Promise.all([
+	const [chain, unutilized] = await Promise.all([
 		chainView(caller),
-		listContexts(caller),
+		unutilizedSummary(caller),
 	])
 	const { version: _version, ...rest } = chain
-	return { chain: rest, unutilized: all.unutilized }
+	return { chain: rest, unutilized }
 }
 
 export async function setChain(
@@ -521,7 +659,7 @@ export async function setChain(
 		throw new ExecutionContextError({
 			status: 422,
 			code: 'chain_too_long',
-			message: `A chain holds at most ${ecpMaxChainContexts} contexts plus Kody cloud.`,
+			message: `A chain holds at most ${ecpMaxChainContexts} contexts plus Kody cloud. Remove one with \`kody chain remove <name>\` or executionChainSet, then add the new one.`,
 			details: { max: ecpMaxChainContexts },
 		})
 	}
@@ -661,9 +799,12 @@ export async function optIn(caller: ExecutionContextCaller, ref: string) {
 	}
 	await refreshContextNotices(caller.env.APP_DB, row, caller.orgId, {
 		userIds: [caller.userId],
+		notify: caller.env,
 	})
-	const handles = await handlesFor(caller.env.APP_DB, [row.operator_user_id])
-	const all = await listContexts(caller)
+	const [handles, unutilized] = await Promise.all([
+		handlesFor(caller.env.APP_DB, [row.operator_user_id]),
+		unutilizedSummary(caller),
+	])
 	return {
 		optedIn: true,
 		usable: true,
@@ -672,7 +813,7 @@ export async function optIn(caller: ExecutionContextCaller, ref: string) {
 			operatorHandle: handles.get(row.operator_user_id) ?? null,
 			localNetwork: parseGrant(row).egress.mode === 'public-and-lan',
 		}),
-		unutilized: all.unutilized,
+		unutilized,
 	}
 }
 
@@ -696,10 +837,21 @@ export async function optOut(caller: ExecutionContextCaller, ref: string) {
 
 // ---------- management ----------
 
+/** A null timeout clears the override; an omitted timeout leaves it unchanged. */
+export type ExecutionContextGrantPatch = Omit<Partial<EcpGrant>, 'limits'> & {
+	limits?: Partial<Omit<EcpGrant['limits'], 'timeoutMs'>> & {
+		timeoutMs?: number | null
+	}
+}
+
 export async function updateContext(
 	caller: ExecutionContextCaller,
 	ref: string,
-	input: { name?: string; grant?: Partial<EcpGrant>; teamId?: string | null },
+	input: {
+		name?: string
+		grant?: ExecutionContextGrantPatch
+		teamId?: string | null
+	},
 ) {
 	const { row, access } = await loadVisibleContext(caller, ref)
 	if (!canWriteContext(access)) {
@@ -723,6 +875,19 @@ export async function updateContext(
 			message: `Host commands can only be turned on from the machine itself: run \`kody context commands on --context ${row.name}\` there, or use the Kody desktop app. Turning them off works from anywhere.`,
 		})
 	}
+	const maxConcurrent = input.grant?.limits?.maxConcurrent
+	if (
+		maxConcurrent !== undefined &&
+		maxConcurrent !== parseGrant(row).limits.maxConcurrent &&
+		!canManageContext(access) &&
+		!isOrgOwner(caller)
+	) {
+		throw new ExecutionContextError({
+			status: 403,
+			code: 'not_granted',
+			message: `Changing how many runs ${row.name} takes at once needs Manage on it.`,
+		})
+	}
 	const db = caller.env.APP_DB
 	if (input.teamId !== undefined) {
 		if (!canManageContext(access) && !isOrgOwner(caller)) {
@@ -740,7 +905,10 @@ export async function updateContext(
 			teamId: input.teamId,
 		})
 		const fresh = await getExecutionContext(db, row.id)
-		if (fresh) await refreshContextNotices(db, fresh, caller.orgId)
+		if (fresh)
+			await refreshContextNotices(db, fresh, caller.orgId, {
+				notify: caller.env,
+			})
 		if (!input.name && !input.grant)
 			return await getContextDetail(caller, row.id)
 	}
@@ -766,17 +934,33 @@ export async function updateContext(
 		})
 	}
 	if (input.grant) {
-		await sessionStub(caller.env, row.id).updateGrant({
-			snapshot: {
-				ecid: row.id,
-				name,
-				orgId: row.org_id,
-				operatorUserId: row.operator_user_id,
-				publicKeyJwk: parsePublicKey(row),
-				grant,
-				grantVersion,
+		if (grant.egress.mode === 'public-and-lan')
+			await ensureNetworkCapability(db, row)
+		await withDeadline(
+			{
+				label: 'session.update_grant',
+				timeoutMs: outboundTimeoutMs.durableObject,
 			},
-		})
+			() =>
+				sessionStub(caller.env, row.id).updateGrant({
+					snapshot: {
+						ecid: row.id,
+						name,
+						orgId: row.org_id,
+						operatorUserId: row.operator_user_id,
+						publicKeyJwk: parsePublicKey(row),
+						grant,
+						grantVersion,
+					},
+				}),
+		)
+		if (input.grant.commands) {
+			await refreshOpenShellNotice(
+				db,
+				{ ...row, grant_json: JSON.stringify(grant) },
+				caller.env,
+			)
+		}
 	}
 	await recordContextAudit(
 		caller,
@@ -794,15 +978,39 @@ export async function updateContext(
 	return await getContextDetail(caller, row.id)
 }
 
-/** Grant edits only narrow or reshape; the daemon intersects with local policy. */
+/** Merge the stored grant patch; the daemon applies its local policy separately. */
 export function mergeGrant(
 	current: EcpGrant,
-	patch: Partial<EcpGrant>,
+	patch: ExecutionContextGrantPatch,
 ): EcpGrant {
+	const clearingTimeout = patch.limits?.timeoutMs === null
+	const timeoutMsExplicit = clearingTimeout
+		? false
+		: patch.limits?.timeoutMs !== undefined
+			? true
+			: current.limits.timeoutMsExplicit
+	const {
+		timeoutMsExplicit: _ignored,
+		timeoutMs: currentTimeoutMs,
+		...currentOtherLimits
+	} = current.limits
+	const {
+		timeoutMsExplicit: _patchIgnored,
+		timeoutMs: patchTimeoutMs,
+		...patchOtherLimits
+	} = patch.limits ?? {}
+	const timeoutMs = clearingTimeout
+		? ecpDefaultGrant.limits.timeoutMs
+		: (patchTimeoutMs ?? currentTimeoutMs)
 	return {
 		...current,
 		...patch,
-		limits: { ...current.limits, ...patch.limits },
+		limits: {
+			...currentOtherLimits,
+			...patchOtherLimits,
+			timeoutMs,
+			...(timeoutMsExplicit ? { timeoutMsExplicit: true } : {}),
+		},
 		payload: { ...current.payload, ...patch.payload },
 		commands: patch.commands
 			? {
@@ -812,6 +1020,56 @@ export function mergeGrant(
 						: null,
 				}
 			: (current.commands ?? { enabled: false }),
+	}
+}
+
+export type ExecutionChainSummary = {
+	hasContexts: boolean
+	names: Array<string>
+	summary: string
+	cloudPinNotice: string | null
+}
+
+/**
+ * Describe a user's stored execution chain in an org for display.
+ * Omit missing or revoked contexts; include a cloud-pin notice when at
+ * least one context name remains.
+ */
+export async function describeUserExecutionChain(
+	db: D1Database,
+	input: { orgId: string; userId: string },
+): Promise<ExecutionChainSummary> {
+	const chain = await getChain(db, input)
+	const contextIds = chain.entries
+		.filter(
+			(entry): entry is { kind: 'context'; id: string } =>
+				entry.kind === 'context',
+		)
+		.map((entry) => entry.id)
+	const namesById = new Map<string, string>()
+	for (const id of contextIds) {
+		const row = await getExecutionContext(db, id)
+		if (row && !row.revoked_at) namesById.set(id, row.name)
+	}
+	const contextNames = contextIds
+		.map((id) => namesById.get(id))
+		.filter((name): name is string => Boolean(name))
+	const hasCloud =
+		chain.entries.some((entry) => entry.kind === 'cloud') || !chain.strict
+	const names = hasCloud ? [...contextNames, 'Kody cloud'] : [...contextNames]
+	const summary =
+		names.length <= 1
+			? names.join('')
+			: `${names.slice(0, -1).join(', ')}, then ${names.at(-1)}`
+	const cloudPinNotice =
+		contextNames.length > 0
+			? `Omit context to run on your chain (${summary}).`
+			: null
+	return {
+		hasContexts: contextNames.length > 0,
+		names,
+		summary,
+		cloudPinNotice,
 	}
 }
 
@@ -838,7 +1096,10 @@ export async function revokeContext(
 		.bind(now, 'revoked_by_user', row.id)
 		.run()
 	await recordContextAudit(caller, row.id, 'revoked')
-	await sessionStub(caller.env, row.id).revoke({ reason: 'revoked_by_user' })
+	await withDeadline(
+		{ label: 'session.revoke', timeoutMs: outboundTimeoutMs.durableObject },
+		() => sessionStub(caller.env, row.id).revoke({ reason: 'revoked_by_user' }),
+	)
 	return { revoked: true, id: row.id, revokedAt: now }
 }
 
@@ -950,9 +1211,11 @@ export async function deleteContext(
 		)
 		.bind(row.id)
 		.all<{ org_id: string }>()
+	const capabilityGrantOrgs = await listMachineCapabilityGrantOrgIds(db, row.id)
 	await removeFromChains(caller, row.id)
 	const now = new Date().toISOString()
 	const epochOrgs = new Set([
+		...capabilityGrantOrgs,
 		...(row.all_members === 1 ? [row.org_id] : []),
 		...attachedOrgs.results.map((entry) => entry.org_id),
 		...grantOrgs.results.map((entry) => entry.org_id),
@@ -963,7 +1226,20 @@ export async function deleteContext(
 				`UPDATE grants SET deleted_at = ?, updated_at = ? WHERE resource_type = 'execution_context' AND resource_id = ? AND deleted_at IS NULL`,
 			)
 			.bind(now, now, row.id),
+		db
+			.prepare(
+				`UPDATE grants SET deleted_at = ?, updated_at = ?
+				 WHERE resource_type = 'machine_capability'
+				   AND deleted_at IS NULL
+				   AND resource_id IN (
+					SELECT id FROM machine_capabilities WHERE context_id = ?
+				   )`,
+			)
+			.bind(now, now, row.id),
 		...[...epochOrgs].map((orgId) => bumpAccessEpochStatement(db, orgId)),
+		db
+			.prepare(`DELETE FROM machine_capabilities WHERE context_id = ?`)
+			.bind(row.id),
 		db
 			.prepare(`DELETE FROM execution_context_opt_ins WHERE context_id = ?`)
 			.bind(row.id),
@@ -984,6 +1260,9 @@ export async function deleteContext(
 			.bind(row.id),
 	])
 	await recordContextAudit(caller, row.id, 'deleted')
+	await deleteContextHopRecordings(caller.env.REPO_SESSION_BLOBS, row.id).catch(
+		() => countHopRecordingFailure('context_delete'),
+	)
 	return { deleted: true, id: row.id, name: row.name }
 }
 
@@ -1001,7 +1280,7 @@ type ShareRow = {
 	command: number
 }
 
-export async function loadSharing(
+async function loadSharing(
 	caller: ExecutionContextCaller,
 	row: ExecutionContextRow,
 ) {
@@ -1238,7 +1517,7 @@ export async function setSharing(
 			await endLeasesWithoutAccess(caller.env, row, caller.orgId)
 	}
 	const fresh = (await getExecutionContext(db, row.id)) ?? row
-	await refreshContextNotices(db, fresh, caller.orgId)
+	await refreshContextNotices(db, fresh, caller.orgId, { notify: caller.env })
 	return {
 		id: row.id,
 		canAddShares: true,
@@ -1364,15 +1643,22 @@ export async function listRuns(
 	const { row, access } = await loadVisibleContext(caller, ref)
 	if (!access.granted && !access.isOperator && !isOrgOwner(caller)) notFound()
 	const manager = canManageContext(access) || isOrgOwner(caller)
-	const page = await sessionStub(caller.env, row.id).listHistory({
-		orgId: caller.orgId,
-		...(manager ? {} : { viewerUserId: caller.userId }),
-		...(manager && input.requester ? { requester: input.requester } : {}),
-		...(input.outcome ? { outcome: input.outcome } : {}),
-		...(input.since ? { since: input.since } : {}),
-		...(input.cursor ? { cursor: input.cursor } : {}),
-		...(input.limit ? { limit: input.limit } : {}),
-	})
+	const page = await withDeadline(
+		{
+			label: 'session.list_history',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			sessionStub(caller.env, row.id).listHistory({
+				orgId: caller.orgId,
+				...(manager ? {} : { viewerUserId: caller.userId }),
+				...(manager && input.requester ? { requester: input.requester } : {}),
+				...(input.outcome ? { outcome: input.outcome } : {}),
+				...(input.since ? { since: input.since } : {}),
+				...(input.cursor ? { cursor: input.cursor } : {}),
+				...(input.limit ? { limit: input.limit } : {}),
+			}),
+	)
 	return {
 		id: row.id,
 		scope: manager ? ('all' as const) : ('own' as const),
@@ -1407,11 +1693,18 @@ export async function cancelContextRun(
 	const { row, access } = await loadVisibleContext(caller, ref)
 	if (!access.granted && !access.isOperator && !isOrgOwner(caller)) notFound()
 	const manager = canManageContext(access) || isOrgOwner(caller)
-	const result = await sessionStub(caller.env, row.id).cancelRunFor({
-		runId,
-		orgId: caller.orgId,
-		...(manager ? {} : { requesterUserId: caller.userId }),
-	})
+	const result = await withDeadline(
+		{
+			label: 'session.cancel_run_for',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			sessionStub(caller.env, row.id).cancelRunFor({
+				runId,
+				orgId: caller.orgId,
+				...(manager ? {} : { requesterUserId: caller.userId }),
+			}),
+	)
 	if (result.status === 'not_found') {
 		throw new ExecutionContextError({
 			status: 404,
@@ -1535,13 +1828,21 @@ export async function findStartedContextRun(
 		if (rows.length === 0) return null
 		const found = await Promise.all(
 			rows.map((row) =>
-				sessionStub(env, row.id)
-					.getStartedRun({
-						runId: input.runId,
-						requesterUserId: input.userId,
-						orgId: input.orgId,
-					})
-					.catch(() => null),
+				withDeadline(
+					{
+						label: 'session.get_started_run',
+						timeoutMs: outboundTimeoutMs.durableObject,
+					},
+					() =>
+						sessionStub(env, row.id).getStartedRun({
+							runId: input.runId,
+							requesterUserId: input.userId,
+							orgId: input.orgId,
+						}),
+				).catch((error: unknown) => {
+					reportHandledError('find-execution-context-started-run', error)
+					return null
+				}),
 			),
 		)
 		const hit = found.find((entry) => entry !== null)
@@ -1565,11 +1866,15 @@ export async function listAudit(
 			message: 'The audit log is for the operator, managers, and org owners.',
 		})
 	}
-	const page = await sessionStub(caller.env, row.id).listAudit({
-		orgId: caller.orgId,
-		...(input.cursor ? { cursor: input.cursor } : {}),
-		...(input.limit ? { limit: input.limit } : {}),
-	})
+	const page = await withDeadline(
+		{ label: 'session.list_audit', timeoutMs: outboundTimeoutMs.durableObject },
+		() =>
+			sessionStub(caller.env, row.id).listAudit({
+				orgId: caller.orgId,
+				...(input.cursor ? { cursor: input.cursor } : {}),
+				...(input.limit ? { limit: input.limit } : {}),
+			}),
+	)
 	return {
 		id: row.id,
 		events: page.rows.map(({ detailJson, ...event }) => ({
@@ -1585,7 +1890,7 @@ export async function listAudit(
 // ---------- access loss ----------
 
 /** Ends leases on the given contexts, in batches (protocol 6.7). */
-export async function endLeasesFor(
+async function endLeasesFor(
 	env: Env,
 	contextIds: ReadonlyArray<string>,
 	input: { userIds?: Array<string>; orgId?: string; reason: EcpCancelReason },
@@ -1596,13 +1901,21 @@ export async function endLeasesFor(
 			contextIds.slice(index, index + batchSize).map(async (ecid) => {
 				for (let attempt = 0; attempt < 2; attempt += 1) {
 					try {
-						await sessionStub(env, ecid).endLeases({
-							...(input.userIds ? { userIds: input.userIds } : {}),
-							...(input.orgId ? { orgId: input.orgId } : {}),
-							reason: input.reason,
-						})
+						await withDeadline(
+							{
+								label: 'session.end_leases',
+								timeoutMs: outboundTimeoutMs.durableObject,
+							},
+							() =>
+								sessionStub(env, ecid).endLeases({
+									...(input.userIds ? { userIds: input.userIds } : {}),
+									...(input.orgId ? { orgId: input.orgId } : {}),
+									reason: input.reason,
+								}),
+						)
 						return
-					} catch {
+					} catch (error) {
+						reportHandledError('end-execution-context-leases-attempt', error)
 						// Retry once; the per-hop check is the backstop.
 					}
 				}
@@ -1612,7 +1925,7 @@ export async function endLeasesFor(
 }
 
 /** After a share narrows, end in-flight leases of requesters who lost access. */
-export async function endLeasesWithoutAccess(
+async function endLeasesWithoutAccess(
 	env: Env,
 	row: ExecutionContextRow,
 	orgId: string,
@@ -1621,8 +1934,15 @@ export async function endLeasesWithoutAccess(
 		ReturnType<ReturnType<typeof sessionStub>['activeLeases']>
 	>
 	try {
-		leases = await sessionStub(env, row.id).activeLeases()
-	} catch {
+		leases = await withDeadline(
+			{
+				label: 'session.active_leases',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() => sessionStub(env, row.id).activeLeases(),
+		)
+	} catch (error) {
+		reportHandledError('read-execution-context-active-leases', error)
 		return
 	}
 	const lost: Array<string> = []
@@ -1643,7 +1963,7 @@ export async function endLeasesWithoutAccess(
 }
 
 /** Contexts a person may hold leases on in an org (for membership hooks). */
-export async function contextIdsVisibleInOrg(db: D1Database, orgId: string) {
+async function contextIdsVisibleInOrg(db: D1Database, orgId: string) {
 	const rows = await listOrgExecutionContexts(db, orgId)
 	return rows.filter((row) => !row.revoked_at).map((row) => row.id)
 }
@@ -1690,6 +2010,12 @@ async function noticesView(
 	const misconfigured = notices.find(
 		(notice) => notice.kind === 'misconfigured',
 	)
+	const openShell = notices.find(
+		(notice) =>
+			notice.kind === 'open_shell' &&
+			notice.subjectUserId === caller.userId &&
+			!notice.dismissed,
+	)
 	const reviewIds = notices
 		.filter((notice) => notice.kind === 'elevation' && notice.subjectUserId)
 		.map((notice) => notice.subjectUserId!)
@@ -1704,6 +2030,7 @@ async function noticesView(
 					},
 				}
 			: {}),
+		...(openShell ? { openShell: { fingerprint: openShell.fingerprint } } : {}),
 		...(canAct && misconfigured
 			? {
 					misconfigurations: (misconfigured.detail as MisconfigDetail).codes,
@@ -1765,7 +2092,7 @@ function requireManage(
 	})
 }
 
-export async function pauseView(
+async function pauseView(
 	db: D1Database,
 	row: ExecutionContextRow,
 ): Promise<ExecutionContextPause | null> {
@@ -1803,15 +2130,28 @@ export async function pauseContext(
 	}
 	const fresh = (await getExecutionContext(db, row.id)) ?? row
 	const paused = await pauseView(db, fresh)
-	await sessionStub(caller.env, row.id).setPaused({ paused, name: row.name })
+	await withDeadline(
+		{ label: 'session.set_paused', timeoutMs: outboundTimeoutMs.durableObject },
+		() => sessionStub(caller.env, row.id).setPaused({ paused, name: row.name }),
+	)
 	let cancelled = 0
 	if (input.cancelRuns) {
 		const stub = sessionStub(caller.env, row.id)
-		for (const lease of await stub.activeLeases()) {
-			const result = await stub.cancel({
-				runId: lease.runId,
-				reason: 'user_cancelled',
-			})
+		for (const lease of await withDeadline(
+			{
+				label: 'stub.active_leases',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() => stub.activeLeases(),
+		)) {
+			const result = await withDeadline(
+				{ label: 'stub.cancel', timeoutMs: outboundTimeoutMs.durableObject },
+				() =>
+					stub.cancel({
+						runId: lease.runId,
+						reason: 'user_cancelled',
+					}),
+			)
 			if (result.cancelled) cancelled += 1
 		}
 	}
@@ -1847,10 +2187,14 @@ export async function resumeContext(
 			.run()
 		await recordContextAudit(caller, row.id, 'resumed')
 	}
-	await sessionStub(caller.env, row.id).setPaused({
-		paused: null,
-		name: row.name,
-	})
+	await withDeadline(
+		{ label: 'session.set_paused', timeoutMs: outboundTimeoutMs.durableObject },
+		() =>
+			sessionStub(caller.env, row.id).setPaused({
+				paused: null,
+				name: row.name,
+			}),
+	)
 	return {
 		id: row.id,
 		name: row.name,
@@ -1880,11 +2224,15 @@ async function daemonControl(
 	args: Record<string, unknown> = {},
 	timeoutMs?: number,
 ) {
-	const result = await sessionStub(caller.env, row.id).control({
-		op,
-		args,
-		...(timeoutMs ? { timeoutMs } : {}),
-	})
+	const result = await withDeadline(
+		{ label: 'session.control', timeoutMs: outboundTimeoutMs.durableObject },
+		() =>
+			sessionStub(caller.env, row.id).control({
+				op,
+				args,
+				...(timeoutMs ? { timeoutMs } : {}),
+			}),
+	)
 	if ('data' in result) return result.data as Record<string, unknown>
 	const failed = result as { code: string; message?: string }
 	const code = failed.code as keyof typeof controlErrorText
@@ -1912,7 +2260,19 @@ export async function daemonStatus(
 		access.isOperator || canManageContext(access) || isOrgAdmin(caller)
 	let daemon: Record<string, unknown> | null = null
 	if (detailed && live.status === 'online') {
-		daemon = await daemonControl(caller, row, 'status').catch(() => null)
+		daemon = await daemonControl(caller, row, 'status').catch(
+			(error: unknown) => {
+				// A daemon that drops or times out between the live check and the control call is a known race.
+				if (!(error instanceof ExecutionContextError)) throw error
+				reportHandledError('daemon-status-control', error)
+				return null
+			},
+		)
+		// Like the daemon log, these name host paths and updater output.
+		if (daemon && !access.isOperator) {
+			const { problems: _problems, updates: _updates, ...shared } = daemon
+			daemon = shared
+		}
 	}
 	return {
 		id: row.id,
@@ -1960,22 +2320,41 @@ export async function daemonUpdate(
 	return { id: row.id, name: row.name, ...data }
 }
 
-/** Remote config: concurrency cap (a grant limit, works offline) and auto-update (live). */
+function hopRecordingView(row: ExecutionContextRow, now = Date.now()) {
+	const expiry = row.hop_recording_expires_at
+	return !row.revoked_at && expiry != null && expiry > now
+		? {
+				enabled: true,
+				expiresAt: new Date(expiry).toISOString(),
+				remainingMs: expiry - now,
+			}
+		: { enabled: false, expiresAt: null, remainingMs: 0 }
+}
+
+/** Remote config: grant concurrency, operator hop recording, and live auto-update. */
 export async function daemonConfig(
 	caller: ExecutionContextCaller,
 	ref: string,
-	input: { maxConcurrent?: number; autoUpdate?: 'on' | 'off' },
+	input: {
+		maxConcurrent?: number
+		autoUpdate?: 'on' | 'off'
+		hopRecording?: 'on' | 'off'
+	},
 ) {
 	const { row, access } = await liveContext(caller, ref)
 	requireManage(caller, access, 'Changing daemon config')
+	if (input.hopRecording !== undefined && !access.isOperator) {
+		throw new ExecutionContextError({
+			status: 403,
+			code: 'not_granted',
+			message: 'Only the context operator can change hop recording.',
+		})
+	}
 	if (input.maxConcurrent !== undefined) {
 		await updateContext(caller, row.id, {
 			grant: {
-				limits: {
-					...parseGrant(row).limits,
-					maxConcurrent: input.maxConcurrent,
-				},
-			},
+				limits: { maxConcurrent: input.maxConcurrent },
+			} as Partial<EcpGrant>,
 		})
 	}
 	let autoUpdate: unknown = undefined
@@ -1988,11 +2367,29 @@ export async function daemonConfig(
 			autoUpdate: input.autoUpdate,
 		})
 	}
+	if (input.hopRecording !== undefined) {
+		const now = Date.now()
+		const expiry =
+			input.hopRecording === 'on' ? now + hopRecordingWindowMs : null
+		await caller.env.APP_DB.prepare(
+			`UPDATE execution_contexts
+			 SET hop_recording_expires_at = CASE
+			   WHEN ? IS NOT NULL AND hop_recording_expires_at > ? THEN hop_recording_expires_at
+			   ELSE ? END
+			 WHERE id = ? AND operator_user_id = ? AND revoked_at IS NULL`,
+		)
+			.bind(expiry, now, expiry, row.id, row.operator_user_id)
+			.run()
+		await recordContextAudit(caller, row.id, 'daemon_config_changed', {
+			hopRecording: input.hopRecording,
+		})
+	}
 	const fresh = (await getExecutionContext(caller.env.APP_DB, row.id)) ?? row
 	return {
 		id: row.id,
 		name: row.name,
 		maxConcurrent: parseGrant(fresh).limits.maxConcurrent,
+		hopRecording: hopRecordingView(fresh),
 		...(autoUpdate !== undefined ? { autoUpdate } : {}),
 	}
 }

@@ -9,12 +9,11 @@ import { profileReadInput } from '../public-read-input.ts'
 import { orgHomeHref, orgHomeView } from '#universal/org-pages.ts'
 import { routes } from '#universal/routes.ts'
 
-const pageQuery = createPageQuery('loadProfile', loadProfile, {
-	freshAuthorization: true,
-})
+const pageQuery = createPageQuery('loadProfile', loadProfile)
 
 export const Route = createFileRoute('/_app/@{$username}')({
 	staticData: {
+		sessionVerification: 'page-data',
 		presentationSearchKeys: [
 			'q',
 			'sort',
@@ -27,6 +26,7 @@ export const Route = createFileRoute('/_app/@{$username}')({
 			'view',
 		],
 		workspaceLayout: 'profile',
+		anonymousDocumentCache: 'visibility',
 		navigation: { rail: 'workspace', item: 'public-profile' },
 		shell: { gutters: 'page' },
 	},

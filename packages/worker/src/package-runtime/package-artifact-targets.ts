@@ -9,14 +9,29 @@ import type {
 	AuthoredPackageJson,
 	PackageExportTarget,
 } from '#worker/package-registry/types.ts'
-import type { BundleArtifactKind } from './published-runtime-artifacts.ts'
+import type { PublishBuildArtifactTarget } from '@kody-internal/shared/execution-context-protocol/frames.ts'
 import { buildPackageSubscriptionArtifactName } from './subscription-artifacts.ts'
 
-export type PublishedPackageArtifactBuildTarget = {
-	kind: BundleArtifactKind
-	artifactName?: string | null
-	entryPoint: string
-	bundleKind: 'app' | 'app-client' | 'module' | 'importable-module'
+export type PublishedPackageArtifactBuildTarget = PublishBuildArtifactTarget
+
+/**
+ * Current artifacts loaded at once when checking which targets a commit still
+ * needs. Each one holds its whole bundle (megabytes for an app), so a package
+ * with many exports loads them in passes instead of all together.
+ */
+export const publishedArtifactPreloadChunkSize = 16
+
+/**
+ * Targets with the same key build the same bundle: an export's `module`
+ * target and every job or subscription handler on that file.
+ */
+export function publishedPackageArtifactBuildKey(
+	target: Pick<
+		PublishedPackageArtifactBuildTarget,
+		'bundleKind' | 'entryPoint'
+	>,
+) {
+	return `${target.bundleKind}\0${target.entryPoint}`
 }
 
 function resolvePackageExportRuntimeEntryPoint(target: PackageExportTarget) {

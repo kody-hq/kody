@@ -4,10 +4,10 @@ import type { WorkbookChart } from '#universal/workspace-workbook.ts'
 type Observation = { x: number; y: number }
 
 function polynomialTrendline(
-	observations: Observation[],
+	observations: Array<Observation>,
 	degree: number,
 	categorical: boolean,
-): Observation[] {
+): Array<Observation> {
 	if (new Set(observations.map(({ x }) => x)).size <= degree) return []
 	let min = Infinity
 	let max = -Infinity
@@ -22,11 +22,12 @@ function polynomialTrendline(
 	const normalize = (x: number) => ((x - min) / span) * 2 - 1
 	const inputs = observations.map(({ x }) => normalize(x))
 	const targets = observations.map(({ y }) => y / (yScale || 1))
-	const dot = (left: number[], right: number[]) =>
+	const dot = (left: Array<number>, right: Array<number>) =>
 		left.reduce((sum, value, index) => sum + value * right[index]!, 0)
 
 	// Orthogonalize the scaled power basis to avoid squaring its condition number.
-	const basis: { values: number[]; coefficients: number[] }[] = []
+	const basis: Array<{ values: Array<number>; coefficients: Array<number> }> =
+		[]
 	const fitted = Array<number>(degree + 1).fill(0)
 	for (let power = 0; power <= degree; power++) {
 		const values = inputs.map((x) => x ** power)
@@ -65,15 +66,15 @@ function polynomialTrendline(
 }
 
 export function chartTrendline(
-	observations: Observation[],
+	observations: Array<Observation>,
 	movingAveragePeriod?: number,
 	model?: WorkbookChart['trendlineModel'],
 	categorical = false,
 	polynomialDegree = 2,
-): Observation[] {
+): Array<Observation> {
 	if (movingAveragePeriod !== undefined) {
 		const points = observations.toSorted((a, b) => a.x - b.x)
-		const fit: Observation[] = []
+		const fit: Array<Observation> = []
 		let average = 0
 		for (const [index, point] of points.entries()) {
 			const previous = points[index - movingAveragePeriod]
@@ -124,7 +125,7 @@ export function chartTrendline(
 }
 
 export function categoryTrendline(
-	values: readonly (number | undefined)[],
+	values: ReadonlyArray<number | undefined>,
 	movingAveragePeriod?: number,
 	model?: WorkbookChart['trendlineModel'],
 	polynomialDegree?: number,

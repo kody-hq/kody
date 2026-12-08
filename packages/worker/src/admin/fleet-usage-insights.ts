@@ -1,3 +1,4 @@
+import { mapWithConcurrency } from '#worker/concurrency.ts'
 import { utcMonthKey } from '@kody-internal/shared/date-keys.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
@@ -44,7 +45,7 @@ import {
 	personalOrgIdSql,
 } from '#worker/orgs/personal-org-sql.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
-export const adminFleetTopConsumersLimit = 10
+const adminFleetTopConsumersLimit = 10
 
 const observeOnlyMetricPlaceholders = observeOnlyUsageEventTypes
 	.map(() => '?')
@@ -54,16 +55,15 @@ const observeOnlyMetricPlaceholders = observeOnlyUsageEventTypes
  * Entitlement-pressure sweep and the usage-entitlement alert lane share this
  * bound so fleet reads stay O(1) regardless of user-table size.
  */
-export const adminFleetEntitlementSweepUserLimit = 15
+const adminFleetEntitlementSweepUserLimit = 15
 
-export const adminFleetRuntimeDurationMetrics = [
+const adminFleetRuntimeDurationMetrics = [
 	'execute',
 	'job_run',
 	'workflow_run',
 ] as const satisfies ReadonlyArray<AdminUsageMetric>
 
-export const adminFleetRuntimeDurationAlertMetrics =
-	adminFleetRuntimeDurationMetrics
+const adminFleetRuntimeDurationAlertMetrics = adminFleetRuntimeDurationMetrics
 
 /**
  * Combined current-month execute + job_run + workflow_run duration above which
@@ -652,25 +652,4 @@ function toAdminPlanName(plan: PlanName): AdminPlanName {
 
 function isAdminUsageMetric(metric: string): metric is AdminUsageMetric {
 	return (adminUsageMetrics as ReadonlyArray<string>).includes(metric)
-}
-
-async function mapWithConcurrency<T>(
-	items: ReadonlyArray<T>,
-	concurrency: number,
-	mapper: (item: T) => Promise<void>,
-): Promise<void> {
-	if (items.length === 0) return
-	const limit = Math.max(1, Math.min(concurrency, items.length))
-	let nextIndex = 0
-	await Promise.all(
-		Array.from({ length: limit }, async () => {
-			while (nextIndex < items.length) {
-				const index = nextIndex
-				nextIndex += 1
-				const item = items[index]
-				if (item === undefined) return
-				await mapper(item)
-			}
-		}),
-	)
 }

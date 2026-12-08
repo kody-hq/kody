@@ -4,8 +4,12 @@ import { getWorkerEntrypointSentryOptions } from '#worker/sentry-options.ts'
 import { recordUsage } from './record-usage.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { PackageAppCpuSample } from '#universal/package-app-cpu-samples.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
-export const dynamicWorkerCpuEventType = 'dynamic_worker_cpu'
+const dynamicWorkerCpuEventType = 'dynamic_worker_cpu'
 
 /**
  * Appended to the stable worker id for the Loader cache key of isolates that
@@ -177,10 +181,17 @@ export async function recordPackageAppCpuSample(input: {
 	if (!sample || !input.props.userId) return
 	try {
 		const { runLogRpc } = await import('#worker/run-records/service.ts')
-		await runLogRpc({
-			env: input.env,
-			userId: input.props.userId as OwnerId,
-		}).recordPackageAppCpuSample(sample)
+		await withDeadline(
+			{
+				label: 'run_log.record_package_app_cpu_sample',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() =>
+				runLogRpc({
+					env: input.env,
+					userId: input.props.userId as OwnerId,
+				}).recordPackageAppCpuSample(sample),
+		)
 	} catch (error) {
 		console.warn('Package app CPU sample write failed:', error)
 	}

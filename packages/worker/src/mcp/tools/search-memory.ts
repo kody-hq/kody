@@ -15,7 +15,7 @@ import { elapsedMs, settleWithBudget } from './search-timing.ts'
 import type { SearchMemoryEnrichmentSettlement } from './search-types.ts'
 import type { memoryContextInputField } from './tool-call-context.ts'
 
-export function resolveSearchMemoryContext(input: {
+function resolveSearchMemoryContext(input: {
 	query?: string
 	memoryContext?: z.infer<typeof memoryContextInputField>
 }) {
@@ -53,6 +53,7 @@ export function launchSearchMemoryEnrichment(input: {
 		acknowledgeSurfaced: false,
 		...(input.embedText ? { embedText: input.embedText } : {}),
 	})
+	// Marks the launch handled; settleSearchMemoryEnrichment awaits it.
 	void promise.catch(() => {})
 	return { promise, launchedAtMs }
 }

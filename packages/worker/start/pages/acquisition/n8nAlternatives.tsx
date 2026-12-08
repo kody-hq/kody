@@ -4,7 +4,7 @@ import { SiteLink } from '../../components/site-link.tsx'
 import { CopyTextButton } from '../../components/copy-text-button.tsx'
 import { n8nAlternatives as page } from '#universal/acquisition/n8nAlternatives.ts'
 import { routes } from '#universal/routes.ts'
-import { colors, typography } from '#universal/styles/tokens.ts'
+import { colors, typography, spacing } from '#universal/styles/tokens.ts'
 const approaches = [
 	{
 		name: 'A visual workflow',
@@ -72,6 +72,7 @@ export function N8nAlternativesPage() {
 					<h2 id="choose-title">What are you building?</h2>
 					<div role="group" aria-label="Choose what you want to maintain">
 						{approaches.map((item, index) => (
+							// oxlint-disable-next-line kody-custom/prefer-shared-button -- selectable decision row
 							<button
 								key={item.name}
 								type="button"
@@ -107,6 +108,7 @@ export function N8nAlternativesPage() {
 			<section className="shortlist" aria-labelledby="shortlist-title">
 				<h2 id="shortlist-title">Compare the tradeoffs.</h2>
 				<div className="comparison">
+					{/* oxlint-disable-next-line kody-custom/no-raw-table -- the landing page styles its comparison table through the page stylesheet. */}
 					<table>
 						<thead>
 							<tr>
@@ -275,7 +277,7 @@ export function N8nAlternativesPage() {
 const styles = {
 	maxWidth: '1200px',
 	marginInline: 'auto',
-	padding: '4.5rem 2rem 5rem',
+	padding: `calc(${spacing['2xl']} + ${spacing.lg}) ${spacing.xl} calc(${spacing['2xl']} + ${spacing.xl})`,
 	color: colors.text,
 	'& *': { boxSizing: 'border-box' },
 	'& h1, & h2, & h3': {
@@ -295,9 +297,9 @@ const styles = {
 	'& .opening': {
 		display: 'grid',
 		gridTemplateColumns: '1.15fr 1fr',
-		gap: '4rem',
+		gap: `calc(${spacing['2xl']} + ${spacing.md})`,
 		alignItems: 'end',
-		paddingBottom: '3.5rem',
+		paddingBottom: `calc(${spacing['2xl']} + ${spacing.sm})`,
 	},
 	'& .opening-copy > p:first-child': {
 		color: colors.text,
@@ -306,26 +308,28 @@ const styles = {
 		marginTop: 0,
 	},
 	'& .opening-copy > p': { fontSize: '1.1rem', maxWidth: '32rem' },
-	'& .opening-copy > a': { display: 'inline-block', marginTop: '0.75rem' },
+	'& .opening-copy > a': { display: 'inline-block', marginTop: spacing.md },
 	'& .decision': {
 		scrollMarginTop: '6rem',
 		display: 'grid',
 		gridTemplateColumns: '0.85fr 1.3fr',
 		borderBlock: `1px solid ${colors.border}`,
 	},
-	'& .decision-controls': { padding: '2.5rem 2.5rem 2.5rem 0' },
-	'& .decision-controls h2': { fontSize: '1.65rem', marginBottom: '2rem' },
+	'& .decision-controls': {
+		padding: `${spacing['2xl']} ${spacing['2xl']} ${spacing['2xl']} 0`,
+	},
+	'& .decision-controls h2': { fontSize: '1.65rem', marginBottom: spacing.xl },
 	'& .decision-controls button': {
 		display: 'flex',
 		justifyContent: 'space-between',
-		gap: '1rem',
+		gap: spacing.md,
 		width: '100%',
 		textAlign: 'left',
 		background: 'transparent',
 		color: colors.textMuted,
 		border: 0,
 		borderBottom: `1px solid ${colors.border}`,
-		padding: '1.2rem 0.9rem',
+		padding: `${spacing.md} ${spacing.md}`,
 		font: 'inherit',
 		cursor: 'pointer',
 	},
@@ -335,7 +339,7 @@ const styles = {
 		fontWeight: 600,
 	},
 	'& .recommendation': {
-		padding: '2.5rem',
+		padding: spacing['2xl'],
 		background: colors.surface,
 		borderLeft: `1px solid ${colors.border}`,
 	},
@@ -343,16 +347,16 @@ const styles = {
 	'& .recommendation .check': {
 		fontSize: '0.9rem',
 		borderTop: `1px solid ${colors.border}`,
-		paddingTop: '1rem',
+		paddingTop: spacing.md,
 	},
 	'& .artifact': {
-		marginBottom: '2rem',
+		marginBottom: spacing.xl,
 		fontFamily: typography.fontFamilyMono,
 		fontSize: '0.8rem',
 	},
 	'& .artifact-name': {
 		display: 'block',
-		paddingBottom: '0.75rem',
+		paddingBottom: spacing.md,
 		color: colors.primaryText,
 	},
 	'& .artifact ol': {
@@ -365,14 +369,14 @@ const styles = {
 		padding: 0,
 		margin: 0,
 	},
-	'& .artifact li': { padding: '0.8rem', background: colors.background },
-	'& .shortlist': { paddingBlock: '4rem' },
-	'& .comparison': { overflowX: 'auto', marginTop: '2rem' },
+	'& .artifact li': { padding: spacing.md, background: colors.background },
+	'& .shortlist': { paddingBlock: `calc(${spacing['2xl']} + ${spacing.md})` },
+	'& .comparison': { overflowX: 'auto', marginTop: spacing.xl },
 	'& table': { width: '100%', borderCollapse: 'collapse', lineHeight: 1.6 },
 	'& th, & td': {
 		textAlign: 'left',
 		verticalAlign: 'top',
-		padding: '1.25rem 1.25rem 1.25rem 0',
+		padding: `${spacing.lg} ${spacing.lg} ${spacing.lg} 0`,
 		borderBottom: `1px solid ${colors.border}`,
 	},
 	'& thead th': {
@@ -384,23 +388,23 @@ const styles = {
 	'& td': { minWidth: '13rem', color: colors.textMuted },
 	'& .notice': {
 		borderLeft: `3px solid ${colors.warningText}`,
-		paddingLeft: '1rem',
+		paddingLeft: spacing.md,
 		fontSize: '0.9rem',
-		marginTop: '1.5rem',
+		marginTop: spacing.lg,
 		maxWidth: '55rem',
 	},
 	'& .trial': {
 		display: 'grid',
 		gridTemplateColumns: '1fr 1fr',
-		gap: '4rem',
-		paddingBlock: '3rem',
+		gap: `calc(${spacing['2xl']} + ${spacing.md})`,
+		paddingBlock: spacing['2xl'],
 		borderBlock: `1px solid ${colors.border}`,
 	},
 	'& .trial-brief h2': { maxWidth: '15ch' },
 	'& .brief-output': {
-		marginTop: '2rem',
+		marginTop: spacing.xl,
 		border: `1px solid ${colors.border}`,
-		padding: '1.5rem',
+		padding: spacing.lg,
 		background: colors.surface,
 	},
 	'& .brief-output > strong': {
@@ -411,17 +415,17 @@ const styles = {
 	'& dl > div': {
 		display: 'grid',
 		gridTemplateColumns: '6rem 1fr',
-		gap: '1rem',
-		paddingBlock: '0.55rem',
+		gap: spacing.md,
+		paddingBlock: spacing.sm,
 	},
 	'& dt': { color: colors.textMuted },
 	'& dd': { margin: 0 },
 	'& .evaluation': {
 		listStyle: 'decimal-leading-zero',
-		paddingLeft: '2.4rem',
+		paddingLeft: spacing.xl,
 		margin: 0,
 	},
-	'& .evaluation li': { padding: '0 0 1.5rem 0.8rem' },
+	'& .evaluation li': { padding: `0 0 ${spacing.lg} ${spacing.md}` },
 	'& .evaluation li::marker': {
 		fontFamily: typography.fontFamilyMono,
 		color: colors.primaryText,
@@ -430,25 +434,25 @@ const styles = {
 	'& .verdict': {
 		display: 'grid',
 		gridTemplateColumns: '1fr 1fr',
-		gap: '4rem',
-		paddingBlock: '4rem',
+		gap: `calc(${spacing['2xl']} + ${spacing.md})`,
+		paddingBlock: `calc(${spacing['2xl']} + ${spacing.md})`,
 	},
 	'& .verdict h2': { fontSize: '1.9rem' },
 	'& .start': {
 		display: 'grid',
 		gridTemplateColumns: '1fr 1.15fr',
-		gap: '3rem',
-		padding: '2.5rem',
+		gap: spacing['2xl'],
+		padding: spacing['2xl'],
 		background: colors.primarySoftest,
 		borderBlock: `1px solid ${colors.border}`,
 	},
 	'& .start h2': { fontSize: '2rem' },
 	'& .primary': {
 		display: 'inline-flex',
-		gap: '1rem',
+		gap: spacing.md,
 		background: colors.primary,
 		color: colors.onPrimary,
-		padding: '0.85rem 1.1rem',
+		padding: `${spacing.md} ${spacing.md}`,
 		borderRadius: '0.4rem',
 		textDecoration: 'none',
 		fontWeight: 600,
@@ -456,53 +460,53 @@ const styles = {
 	'& .pricing': {
 		display: 'block',
 		width: 'fit-content',
-		marginTop: '1rem',
+		marginTop: spacing.md,
 		fontSize: '0.9rem',
 	},
 	'& blockquote': {
-		margin: '0 0 1.5rem',
+		margin: `0 0 ${spacing.lg}`,
 		fontSize: '1.05rem',
 		lineHeight: 1.7,
 	},
-	'& .reading': { paddingTop: '3rem' },
-	'& .reading h2': { fontSize: '1.4rem', marginBottom: '1rem' },
+	'& .reading': { paddingTop: spacing['2xl'] },
+	'& .reading h2': { fontSize: '1.4rem', marginBottom: spacing.md },
 	'& .reading > div, & .reading nav': {
 		display: 'flex',
 		flexWrap: 'wrap',
-		columnGap: '1.5rem',
-		rowGap: '0.8rem',
+		columnGap: spacing.lg,
+		rowGap: spacing.md,
 		fontSize: '0.9rem',
 	},
 	'& .reading nav': {
-		marginTop: '2rem',
+		marginTop: spacing.xl,
 		borderTop: `1px solid ${colors.border}`,
-		paddingTop: '1.5rem',
+		paddingTop: spacing.lg,
 	},
 	'@media (max-width: 760px)': {
-		padding: '2.5rem 1.25rem 3rem',
+		padding: `${spacing['2xl']} ${spacing.lg} ${spacing['2xl']}`,
 		'& h1': { fontSize: '3.1rem' },
 		'& h2': { fontSize: '2rem' },
 		'& .opening': {
 			gridTemplateColumns: '1fr',
-			gap: '1.5rem',
-			paddingBottom: '2rem',
+			gap: spacing.lg,
+			paddingBottom: spacing.xl,
 		},
 		'& .opening-copy > p:first-child': { fontSize: '1.3rem' },
 		'& .decision, & .trial, & .verdict, & .start': {
 			gridTemplateColumns: '1fr',
-			gap: '2rem',
+			gap: spacing.xl,
 		},
 		'& .decision': { gap: 0 },
-		'& .decision-controls': { padding: '1.5rem 0' },
-		'& .decision-controls h2': { marginBottom: '1rem' },
+		'& .decision-controls': { padding: `${spacing.lg} 0` },
+		'& .decision-controls h2': { marginBottom: spacing.md },
 		'& .recommendation': {
-			padding: '1.5rem',
+			padding: spacing.lg,
 			borderLeft: 0,
 			borderTop: `1px solid ${colors.border}`,
 		},
-		'& .shortlist, & .verdict': { paddingBlock: '2.5rem' },
-		'& .start': { padding: '1.5rem' },
-		'& .trial': { paddingBlock: '2.5rem' },
+		'& .shortlist, & .verdict': { paddingBlock: spacing['2xl'] },
+		'& .start': { padding: spacing.lg },
+		'& .trial': { paddingBlock: spacing['2xl'] },
 		'& .trial-brief h2': { maxWidth: 'none' },
 	},
 } as const

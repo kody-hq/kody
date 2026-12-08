@@ -36,7 +36,7 @@ import {
 } from '#worker/entitlements/service.ts'
 import { readMonthlyComputeUsage } from './compute-overage-usage.ts'
 
-export type CreditWalletRow = {
+type CreditWalletRow = {
 	user_id: string
 	balance_micro_usd: number
 	auto_refill_enabled: number
@@ -79,7 +79,7 @@ const walletColumns = `user_id, balance_micro_usd, auto_refill_enabled,
 	auto_refill_failed_at, notify_auto_refilled, notify_monthly_cap,
 	notify_low_balance, created_at, updated_at`
 
-export function toCreditWallet(row: CreditWalletRow): CreditWallet {
+function toCreditWallet(row: CreditWalletRow): CreditWallet {
 	return {
 		userId: row.user_id,
 		balanceMicroUsd: Number(row.balance_micro_usd),
@@ -344,6 +344,7 @@ export async function buildAdminCreditGrantStatements(input: {
 	grantedByUserId: string
 	amountCents: number
 	note: string | null
+	idempotencyKey?: string | null
 	now: Date
 }): Promise<{
 	entryId: string
@@ -371,8 +372,8 @@ export async function buildAdminCreditGrantStatements(input: {
 			input.db
 				.prepare(
 					`INSERT INTO credit_ledger_entries
-						(id, user_id, kind, amount_micro_usd, month, granted_by_user_id, note, created_at)
-					 VALUES (?, ?, 'admin_grant', ?, ?, ?, ?, ?)`,
+						(id, user_id, kind, amount_micro_usd, month, granted_by_user_id, note, created_at, idempotency_key)
+					 VALUES (?, ?, 'admin_grant', ?, ?, ?, ?, ?, ?)`,
 				)
 				.bind(
 					entryId,
@@ -382,6 +383,7 @@ export async function buildAdminCreditGrantStatements(input: {
 					input.grantedByUserId,
 					input.note?.trim() || null,
 					createdAt,
+					input.idempotencyKey ?? null,
 				),
 			input.db
 				.prepare(

@@ -10,7 +10,7 @@ import {
 	ownerIdFromStored,
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import {
 	executionContextAttachCapability,
 	executionContextDetachCapability,
@@ -29,7 +29,9 @@ import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.t
 import {
 	type ExecutionContextCaller,
 	attachContext,
+	daemonConfig,
 	detachContext,
+	getContextDetail,
 	removeShare,
 	setSharing,
 } from './service.ts'
@@ -47,6 +49,47 @@ const mutations = {
 	executionContextShareRemove: executionContextShareRemoveCapability,
 	executionContextNoticeDismiss: executionContextNoticeDismissCapability,
 }
+
+test('only the operator can change recording and reads show when the window expires', async () => {
+	const { callerFor } = setup()
+	const own = callerFor(operator)
+	await setSharing(own, 'ec_box', {
+		add: [{ subject: { type: 'user', id: manager }, preset: 'manage' }],
+	})
+	vi.useFakeTimers({ toFake: ['Date'] })
+	try {
+		const started = Date.now()
+		const expiry = started + 86_400_000
+		await expect(
+			daemonConfig(own, 'ec_box', { hopRecording: 'on' }),
+		).resolves.toMatchObject({
+			hopRecording: {
+				enabled: true,
+				expiresAt: new Date(expiry).toISOString(),
+				remainingMs: 86_400_000,
+			},
+		})
+		for (const hopRecording of ['on', 'off'] as const) {
+			await expect(
+				daemonConfig(callerFor(manager), 'ec_box', { hopRecording }),
+			).rejects.toMatchObject({ code: 'not_granted' })
+		}
+		vi.setSystemTime(expiry - 1)
+		await expect(getContextDetail(own, 'ec_box')).resolves.toMatchObject({
+			context: { hopRecording: { enabled: true, remainingMs: 1 } },
+		})
+		vi.setSystemTime(expiry)
+		await expect(daemonConfig(own, 'ec_box', {})).resolves.toMatchObject({
+			hopRecording: { enabled: false, expiresAt: null, remainingMs: 0 },
+		})
+		await daemonConfig(own, 'ec_box', { hopRecording: 'on' })
+		await expect(
+			daemonConfig(own, 'ec_box', { hopRecording: 'off' }),
+		).resolves.toMatchObject({ hopRecording: { enabled: false } })
+	} finally {
+		vi.useRealTimers()
+	}
+})
 
 function setup() {
 	const sqlite = new DatabaseSync(':memory:', {
@@ -94,6 +137,7 @@ function setup() {
 			| { kind: 'api-token'; scopes: ReadonlyArray<string> } = {
 			kind: 'session',
 		},
+		inOrgId = orgId,
 	) =>
 		deriveRequestContext({
 			user: { userId: personIdFromStored(userId), username: userId },
@@ -102,21 +146,24 @@ function setup() {
 					? { kind: 'session' }
 					: { kind: 'api-token', tokenId: 'tok_test' },
 			orgBinding: {
-				org: { id: ownerIdFromStored(orgId), slug: 'acme' },
+				org: {
+					id: ownerIdFromStored(inOrgId),
+					slug: inOrgId === orgId ? 'acme' : 'other',
+				},
 				role: roles[userId] ?? null,
 			},
 			...(credential.kind === 'api-token'
 				? { scopes: credential.scopes as Array<never> }
 				: {}),
 		})
-	const callerFor = (userId: string) => {
-		const request = requestFor(userId)
+	const callerFor = (userId: string, inOrgId = orgId) => {
+		const request = requestFor(userId, undefined, inOrgId)
 		return {
 			env,
 			callerContext: { baseUrl: 'https://kody.test', request },
 			request,
 			userId,
-			orgId,
+			orgId: inOrgId,
 		} as unknown as ExecutionContextCaller
 	}
 	const surface = (
@@ -243,4 +290,30 @@ test('the role checks still apply behind the surface permission', async () => {
 	await expect(
 		detachContext(callerFor(operator), 'ec_box', otherOrgId),
 	).resolves.toMatchObject({ detached: true })
+})
+
+test('a context attached to a second org is shared with the same person in each org', async () => {
+	const { sqlite, callerFor } = setup()
+	const share = {
+		subject: { type: 'user' as const, id: manager },
+		preset: 'use' as const,
+	}
+	await setSharing(callerFor(operator), 'ec_box', { add: [share] })
+	await attachContext(callerFor(operator), 'ec_box', otherOrgId)
+	await setSharing(callerFor(operator, otherOrgId), 'ec_box', { add: [share] })
+	// Sharing again in one org rewrites that org's grant.
+	await setSharing(callerFor(operator, otherOrgId), 'ec_box', { add: [share] })
+	expect(
+		sqlite
+			.prepare(
+				`SELECT org_id FROM grants
+				 WHERE resource_type = 'execution_context' AND resource_id = 'ec_box'
+				   AND subject_id = ? AND deleted_at IS NULL ORDER BY org_id`,
+			)
+			.all(manager),
+	).toEqual(
+		[{ org_id: orgId }, { org_id: otherOrgId }].sort((a, b) =>
+			a.org_id.localeCompare(b.org_id),
+		),
+	)
 })

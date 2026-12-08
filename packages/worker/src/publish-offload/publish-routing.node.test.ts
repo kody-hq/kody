@@ -1,11 +1,29 @@
+import type * as ContextDispatchModule from './context-dispatch.ts'
+import type * as StoreModule from './store.ts'
 import { expect, test, vi } from 'vitest'
 import {
 	decidePublishRoute,
 	parsePublishBinding,
 	publishBindingUnavailableMessage,
 	publishContextFlagsOffMessage,
+	publishRouteDeps,
 	type PublishRouteDeps,
 } from './publish-routing.ts'
+
+const dispatch = vi.hoisted(() => ({
+	result: { kind: 'cloud' } as { kind: string; contextName?: string },
+	discard: vi.fn(async (_db: unknown, _buildId: string) => {}),
+}))
+
+vi.mock('./context-dispatch.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof ContextDispatchModule>()),
+	dispatchContextPublishBuild: async () => dispatch.result,
+}))
+vi.mock('./store.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof StoreModule>()),
+	createPublishBuild: async () => ({ buildId: 'pb_1', ticket: 'kpb_1' }),
+	discardUnstartedPublishBuild: dispatch.discard,
+}))
 
 function deps(overrides: Partial<PublishRouteDeps> = {}) {
 	const buildOnContext = vi.fn<PublishRouteDeps['buildOnContext']>(
@@ -29,7 +47,13 @@ test('flags off: cloud, no manifest read, and a named context is refused', async
 	const d = deps({ flagsEnabled: async () => false })
 	await expect(
 		decidePublishRoute({ requestedContext: null, packageRef: 'pkg', deps: d }),
-	).resolves.toEqual({ kind: 'cloud', via: 'flags_off' })
+	).resolves.toEqual({
+		kind: 'cloud',
+		via: 'flags_off',
+		fellBackToCloud: false,
+		reason: 'flags_off',
+		attempts: [],
+	})
 	expect(d.readBoundContext).not.toHaveBeenCalled()
 	await expect(
 		decidePublishRoute({ requestedContext: 'nas', packageRef: 'pkg', deps: d }),
@@ -40,7 +64,13 @@ test('flags off: cloud, no manifest read, and a named context is refused', async
 			packageRef: 'pkg',
 			deps: d,
 		}),
-	).resolves.toEqual({ kind: 'cloud', via: 'requested' })
+	).resolves.toEqual({
+		kind: 'cloud',
+		via: 'requested',
+		fellBackToCloud: false,
+		reason: 'requested_cloud',
+		attempts: [],
+	})
 })
 
 test('a named context overrides the binding and never falls back', async () => {
@@ -100,7 +130,13 @@ test('a binding to cloud builds on Kody cloud without touching the chain', async
 	const d = deps({ readBoundContext: vi.fn(async () => 'cloud') })
 	await expect(
 		decidePublishRoute({ requestedContext: null, packageRef: 'pkg', deps: d }),
-	).resolves.toEqual({ kind: 'cloud', via: 'bound' })
+	).resolves.toEqual({
+		kind: 'cloud',
+		via: 'bound',
+		fellBackToCloud: false,
+		reason: 'bound_cloud',
+		attempts: [],
+	})
 	expect(d.buildOnContext).not.toHaveBeenCalled()
 })
 
@@ -123,7 +159,18 @@ test('unbound packages follow the chain, Kody cloud last', async () => {
 	})
 
 	const fellThrough = deps({
-		buildOnContext: vi.fn(async () => ({ kind: 'cloud' as const })),
+		buildOnContext: vi.fn(async () => ({
+			kind: 'cloud' as const,
+			metadata: {
+				id: 'ec_1',
+				name: 'jaguar',
+				yours: true,
+				fellBackToCloud: true,
+				attempts: [
+					{ target: 'ec_1', name: 'jaguar', outcome: 'busy' as const },
+				],
+			},
+		})),
 	})
 	await expect(
 		decidePublishRoute({
@@ -131,7 +178,13 @@ test('unbound packages follow the chain, Kody cloud last', async () => {
 			packageRef: 'pkg',
 			deps: fellThrough,
 		}),
-	).resolves.toEqual({ kind: 'cloud', via: 'chain' })
+	).resolves.toEqual({
+		kind: 'cloud',
+		via: 'chain',
+		fellBackToCloud: true,
+		reason: 'jaguar: busy',
+		attempts: [{ target: 'ec_1', name: 'jaguar', outcome: 'busy' }],
+	})
 
 	const cloudOnly = deps({ chainMayUseContexts: vi.fn(async () => false) })
 	await expect(
@@ -140,7 +193,13 @@ test('unbound packages follow the chain, Kody cloud last', async () => {
 			packageRef: 'pkg',
 			deps: cloudOnly,
 		}),
-	).resolves.toEqual({ kind: 'cloud', via: 'chain' })
+	).resolves.toEqual({
+		kind: 'cloud',
+		via: 'chain',
+		fellBackToCloud: false,
+		reason: 'no_contexts_in_chain',
+		attempts: [],
+	})
 	expect(cloudOnly.buildOnContext).not.toHaveBeenCalled()
 })
 
@@ -173,4 +232,50 @@ test('the binding message trims a trailing period from the reason', () => {
 			reason: 'offline.',
 		}),
 	).toContain('that context is not available: offline. Nothing')
+})
+
+function buildOnContextDeps(db: unknown) {
+	return publishRouteDeps({
+		env: { APP_DB: db } as never,
+		callerContext: {} as never,
+		request: { org: { id: 'org_1' } } as never,
+		personId: 'user_1',
+		packageId: 'pkg_1',
+		packageName: '@kody/pkg',
+		ownerUserId: 'user_1',
+		source: {
+			id: 'src_1',
+			repo_id: 'repo_1',
+			source_root: '/',
+			manifest_path: 'package.json',
+		},
+		commit: 'c'.repeat(40),
+	})
+}
+
+test('a context build that falls back to cloud discards its unstarted build', async () => {
+	const db = {}
+	dispatch.discard.mockClear()
+	await expect(
+		buildOnContextDeps(db).buildOnContext({
+			context: null,
+			fallbackToCloud: true,
+		}),
+	).resolves.toEqual({ kind: 'cloud' })
+	expect(dispatch.discard).toHaveBeenCalledExactlyOnceWith(db, 'pb_1')
+})
+
+test('a cloud fallback still builds on cloud when the discard fails', async () => {
+	dispatch.discard.mockRejectedValueOnce(new Error('d1 down'))
+	const info = vi.spyOn(console, 'info').mockImplementation(() => {})
+	await expect(
+		buildOnContextDeps({}).buildOnContext({
+			context: null,
+			fallbackToCloud: true,
+		}),
+	).resolves.toEqual({ kind: 'cloud' })
+	expect(info).toHaveBeenCalledWith(
+		expect.stringContaining('publish_builds.discard_unstarted'),
+	)
+	info.mockRestore()
 })

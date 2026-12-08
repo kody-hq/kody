@@ -12,37 +12,29 @@ import { callerContextFields, logMcpEvent } from '#mcp/observability.ts'
 import { createApiInvocationContext } from '#worker/open-api/context.ts'
 import { ApiError, toApiError } from '#worker/open-api/errors.ts'
 import type * as OpenApiInvoke from '#worker/open-api/invoke.ts'
-import type { StructuredContentFromFields } from './mcp-tool-output.ts'
 import { buildKodyToolIcons } from './tool-icons.ts'
 import { finishToolTiming, startToolTiming } from './tool-timing.ts'
-
-let openApiInvokeMemo: Promise<typeof OpenApiInvoke> | null = null
+import { isolateMemo } from '#worker/isolate-memo.ts'
 
 // The operation catalog builds zod schemas at module scope; load it on the
 // first api call instead of during platform startup (see startup-budget.md).
-function loadOpenApiInvoke() {
-	openApiInvokeMemo ??= import('#worker/open-api/invoke.ts').catch(
-		(error: unknown) => {
-			openApiInvokeMemo = null
-			throw error
-		},
-	)
-	return openApiInvokeMemo
-}
+const loadOpenApiInvoke: () => Promise<typeof OpenApiInvoke> = isolateMemo(
+	() => import('#worker/open-api/invoke.ts'),
+)
 
-export const apiToolDescription = [
-	'Call one Kody API operation directly: no sandbox, no execute quota. Same operations as the HTTP API at https://api.kody.codes/openapi.json.',
+const apiToolDescription = [
+	'Call one Kody HTTP API operation without a sandbox or execute quota. Catalog: https://api.kody.codes/openapi.json.',
 	'',
-	'- `operationId`: an Open API operation id from https://api.kody.codes/openapi.json (for example `packageList`, `secretSet`, `jobRunNow`, or token ops `tokenCreate` / `tokenList` / `tokenGet` / `tokenRotate` / `tokenRevoke`). Many match `search` capability names, but not every search capability is on the Open API — capability detail says when a capability is execute-only (for example `webhookSyntheticDispatch` and admin capabilities).',
-	'- `params`: the operation input as one flat object (the same fields `search` shows for the capability; HTTP path, query, and body fields together).',
+	'- `operationId`: an ID from the catalog, e.g. `packageList`, `secretSet` or `jobRunNow`. Search detail marks execute-only capabilities such as `webhookSyntheticDispatch`.',
+	'- `params`: one flat object with path, query and body fields together.',
 	'',
 	'Use `execute` instead when you need to compose several calls, transform results, fetch external URLs, or call an execute-only capability.',
 	'',
 	preferLocalCliExecuteGuidance,
-	"Agents already on this MCP session: call `cliCredentialBootstrap` with no params (returns a one-shot `kody_bc_…` code + `cli_command`, never a `kody_at_…`; the CLI then holds the same credential `kody login` gives), run that CLI command, then `npx @kodycodes/cli execute --local --code '…'` — no second interactive OAuth and no `tokenCreate`. Interactive humans: `kody login` then `--local`. Mint `tokenCreate` only for CI/headless without an MCP session (include a required lifetime; set `KODY_API_TOKEN` in the environment, never paste into chat). If `--local` cannot run, use Open API / MCP `api` or fix the environment. See https://kody.codes/docs/local-execute and https://kody.codes/docs/open-api.",
+	"On MCP, call `cliCredentialBootstrap` without params. Run the returned `cli_command` to redeem its one-use `kody_bc_…` (not a `kody_at_…`), then `npx @kodycodes/cli execute --local --code '…'`. No second OAuth or `tokenCreate`. Humans can run `kody login` then `--local`. Use `tokenCreate` only for CI/headless without MCP; set a lifetime and put the token in `KODY_API_TOKEN`, never chat. If local cannot run, fix the environment or use Open API / MCP `api`. See https://kody.codes/docs/local-execute and https://kody.codes/docs/open-api.",
 ].join('\n')
 
-export const apiToolAnnotations = {
+const apiToolAnnotations = {
 	readOnlyHint: false,
 	destructiveHint: true,
 	idempotentHint: false,
@@ -74,10 +66,6 @@ export const apiToolOutputSchema = {
 		.describe('True when the result was truncated to fit the response limit.'),
 	note: z.string().optional().describe('Explains a truncated result.'),
 }
-
-export type ApiToolStructuredContent = StructuredContentFromFields<
-	typeof apiToolOutputSchema
->
 
 /** Register the MCP `api` tool for signed-in callers. */
 export async function registerApiTool(agent: McpRegistrationAgent) {
@@ -181,22 +169,29 @@ export async function registerApiTool(agent: McpRegistrationAgent) {
 					callerError: apiError.status < 500,
 					cause: error,
 				})
-				const body = apiError.toBody()
-				return {
-					isError: true,
-					content: [
-						{
-							type: 'text' as const,
-							text: `Error (${body.error.code}): ${body.error.message}${
-								body.error.details === undefined
-									? ''
-									: `\n\n${JSON.stringify(body.error.details, null, 2)}`
-							}`,
-						},
-					],
-					structuredContent: { operationId, error: body.error },
-				}
+				return apiToolErrorResponse(operationId, apiError)
 			}
 		},
 	)
+}
+
+function apiToolErrorResponse(
+	operationId: string,
+	apiError: ReturnType<typeof toApiError>,
+) {
+	const body = apiError.toBody()
+	return {
+		isError: true,
+		content: [
+			{
+				type: 'text' as const,
+				text: `Error (${body.error.code}): ${body.error.message}${
+					body.error.details === undefined
+						? ''
+						: `\n\n${JSON.stringify(body.error.details, null, 2)}`
+				}`,
+			},
+		],
+		structuredContent: { operationId, error: body.error },
+	}
 }

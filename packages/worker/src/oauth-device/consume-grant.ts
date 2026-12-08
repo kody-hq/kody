@@ -3,7 +3,7 @@ import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	auditDatabaseFromEnv,
 	getRequestIp,
-	logAuditEvent,
+	deferAuditEvent,
 } from '#worker/audit-log.ts'
 import { createDb, usersTable } from '#worker/db.ts'
 import {
@@ -30,7 +30,7 @@ type GrantHelpers = {
 	revokeGrant: (...args: Array<never>) => Promise<unknown>
 }
 
-export class DeviceGrantMintError extends Error {}
+class DeviceGrantMintError extends Error {}
 
 /**
  * Turns a consumed device approval into the same provider grant a browser
@@ -112,7 +112,7 @@ export async function mintDeviceGrantTokens(input: {
 		email,
 		ip: getRequestIp(input.request) ?? undefined,
 	})
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(env),
 		category: 'oauth',
 		action: 'device_token',

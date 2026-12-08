@@ -361,6 +361,8 @@ export type MailboxRunRetentionNowResult = {
 
 export type MailboxListMessagesInput = {
 	inboxId?: string | null
+	/** Only messages in these inboxes. An empty list matches nothing. */
+	inboxIds?: ReadonlyArray<string> | null
 	/** Messages on one thread only. */
 	threadId?: string | null
 	direction?: EmailDirection | null
@@ -379,6 +381,8 @@ export type MailboxListMessagesInput = {
 export type MailboxSearchMessagesInput = {
 	query: string
 	inboxId?: string | null
+	/** Only messages in these inboxes. An empty list matches nothing. */
+	inboxIds?: ReadonlyArray<string> | null
 	direction?: EmailDirection | null
 	processingStatus?: EmailProcessingStatus | null
 	deliveryStatus?: EmailDeliveryStatus | null
@@ -391,6 +395,8 @@ export type MailboxSearchMessagesInput = {
 
 export type MailboxCountMessagesInput = {
 	inboxId?: string | null
+	/** Only messages in these inboxes. An empty list matches nothing. */
+	inboxIds?: ReadonlyArray<string> | null
 	direction?: EmailDirection | null
 	processingStatus?: EmailProcessingStatus | null
 	deliveryStatus?: EmailDeliveryStatus | null
@@ -489,7 +495,7 @@ export type MailboxDeleteResult =
 	| { status: 'stale' }
 
 /** Per-event outcome from {@link MailboxRpc.upsertDeliveryEvents}. */
-export type MailboxUpsertDeliveryEventBatchItemResult = {
+type MailboxUpsertDeliveryEventBatchItemResult = {
 	eventId: string
 	inserted: boolean
 	accepted: boolean
@@ -510,7 +516,7 @@ export const replyAllStoredHeader = 'X-Kody-Reply-All'
  * `max` reply-all sends created at or after `since`; otherwise record this
  * send in the reply-all ledger.
  */
-export type MailboxThreadReplyAllLimit = {
+type MailboxThreadReplyAllLimit = {
 	threadId: string
 	since: string
 	max: number
@@ -640,6 +646,7 @@ type MailboxCoreRpc = {
 	/**
 	 * Fence an already-missing USER message before compatibility R2/D1 cleanup.
 	 * Refuses to tombstone when Mailbox metadata became present concurrently.
+	 * Permanent: stored data or clients from before this change still exist.
 	 */
 	tombstoneMissingMessage: (input: {
 		ownerId: OwnerId
@@ -662,6 +669,8 @@ type MailboxCoreRpc = {
 	}) => Promise<MailboxThreadRecord | null>
 	getMessage: (input: {
 		messageId: string
+		/** Defaults to true. False omits the text body, not the HTML body. */
+		includeTextBody?: boolean
 	}) => Promise<MailboxMessageRecord | null>
 	getMessageByMessageIdHeader: (input: {
 		messageIdHeader: string
@@ -735,7 +744,7 @@ type MailboxCoreRpc = {
 	purge: (input: { ownerId: OwnerId }) => Promise<{ ok: true }>
 }
 
-export type MailboxInboundLedgerRpc = MailboxInboundDeliveryLedgerRpc &
+type MailboxInboundLedgerRpc = MailboxInboundDeliveryLedgerRpc &
 	MailboxInboundEffectLedgerRpc
 
 export type MailboxRpc = MailboxCoreRpc &

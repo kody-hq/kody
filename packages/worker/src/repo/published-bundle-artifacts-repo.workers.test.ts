@@ -3,6 +3,38 @@ import { expect, test } from 'vitest'
 import { getStaticPackageDependentsSummary } from '#worker/package-runtime/static-package-dependents.ts'
 import { ensureSoftDeleteTestColumns } from '#worker/soft-delete/test-schema.ts'
 import { entitySourcesTableSql } from '#worker/repo/entity-sources-test-schema.ts'
+import {
+	readPublishedSourceSnapshot,
+	writePublishedSourceSnapshot,
+} from '#worker/package-runtime/published-runtime-artifacts.ts'
+import type { EntitySourceRow } from './types.ts'
+
+test('large published source snapshots stream to KV and retain exact file contents', async () => {
+	const source = {
+		id: crypto.randomUUID(),
+		published_commit: 'commit-1',
+		manifest_path: 'package.json',
+		source_root: '/',
+		repo_id: 'repo-1',
+		entity_kind: 'package',
+		entity_id: 'package-1',
+	} as unknown as EntitySourceRow
+	const files = {
+		'package.json': '{}',
+		'assets/data.bin': (
+			'a'.repeat(64 * 1024 - 1) + '😀\u0000\ud800ÿ"\\\n'
+		).repeat(5),
+		['__proto__']: 'literal file',
+		['asset"\\.txt']: '',
+	}
+	await writePublishedSourceSnapshot({ env, source, files })
+	const snapshot = await readPublishedSourceSnapshot({
+		env,
+		sourceId: source.id,
+		publishedCommit: 'commit-1',
+	})
+	expect(snapshot?.files).toEqual(files)
+})
 
 async function runSql(sql: string, ...values: Array<unknown>) {
 	await env.APP_DB.prepare(sql)
@@ -51,6 +83,9 @@ async function ensurePublishedBundleArtifactDependencySchema() {
 		entry_point TEXT NOT NULL,
 		kv_key TEXT NOT NULL,
 		dependencies_json TEXT NOT NULL DEFAULT '[]',
+		built_in TEXT,
+		built_context_name TEXT,
+		bundle_sha256 TEXT,
 		created_at TEXT NOT NULL,
 		updated_at TEXT NOT NULL
 	)`)

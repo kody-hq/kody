@@ -12,6 +12,7 @@ import {
 	resolveIntegrationRefreshTokenForLease,
 	resolveUserOauthAppClientSecret,
 } from './credentials.ts'
+import { integrationTokenRefreshCallerMarker } from './token-refresh-caller-error.ts'
 import {
 	claimIntegrationTokenRefreshLease,
 	releaseIntegrationTokenRefreshLease,
@@ -25,9 +26,12 @@ import {
 } from './oauth-token-exchange.ts'
 import { isAccountEmailLabel } from './account-identity.ts'
 import { getPlatformOauthAppClientSecret } from './platform-apps.ts'
+import { isPublicCredentialEndpoint } from './secure-credential-url.ts'
 import { getJoinedIntegration } from './service.ts'
 import type { JoinedIntegration } from './types.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
+import { PromiseLruCache } from '#worker/package-registry/published-package-cache.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 /**
  * `refreshed: false` is the clear skip for `not_applicable` connections
@@ -115,19 +119,6 @@ export class IntegrationTokenRefreshCallerError extends Error {
 	}
 }
 
-/**
- * Trailing marker on every `IntegrationTokenRefreshCallerError` message. MCP
- * observability and Sentry `beforeSend` match this so reconnectable OAuth
- * state stays on structured `mcp-event` logs and out of Sentry — without
- * over-matching unrelated "Integration …" strings elsewhere.
- */
-export const integrationTokenRefreshCallerMarker =
-	'(integrationTokenRefresh caller state)'
-
-export function isIntegrationTokenRefreshCallerMessage(message: string) {
-	return message.includes(integrationTokenRefreshCallerMarker)
-}
-
 function callerRefreshError(
 	message: string,
 	options: ErrorOptions & {
@@ -183,7 +174,10 @@ async function maybePersistGoogleAccountLabel(input: {
 			},
 		)
 		if (!response.ok) return
-		const payload = (await response.json().catch(() => null)) as {
+		const payload = (await response.json().catch((error) => {
+			reportHandledError('persist-google-account-label-parse-userinfo', error)
+			return null
+		})) as {
 			email?: unknown
 		} | null
 		const email = typeof payload?.email === 'string' ? payload.email.trim() : ''
@@ -197,7 +191,8 @@ async function maybePersistGoogleAccountLabel(input: {
 		)
 			.bind(email, now, input.userId, input.name)
 			.run()
-	} catch {
+	} catch (error) {
+		reportHandledError('persist-google-account-label-write', error)
 		// Identity capture is best-effort and must never fail a successful refresh.
 	}
 }
@@ -350,10 +345,15 @@ function scheduleSubscriptionEmit(
  * run while the others return the token it stored, so a 401 stampede cannot
  * rotate the refresh token out from under itself.
  */
-const inFlightIntegrationTokenRefreshes = new Map<
-	string,
-	Promise<IntegrationTokenRefreshResult>
->()
+/**
+ * Attempts settle to an outcome, so concurrent callers share a provider
+ * rejection instead of each retrying the POST; only an attempt whose request
+ * ended (a rejected promise) is rebuilt.
+ */
+const inFlightIntegrationTokenRefreshes = new PromiseLruCache<
+	| { ok: true; result: IntegrationTokenRefreshResult }
+	| { ok: false; error: unknown }
+>({ retainSettled: false })
 
 function integrationTokenRefreshDedupeKey(userId: OwnerId, name: string) {
 	return `${userId}\0${name}`
@@ -367,25 +367,16 @@ export async function refreshIntegrationTokens(input: {
 	waitUntil?: (promise: Promise<unknown>) => void
 }): Promise<IntegrationTokenRefreshResult> {
 	const key = integrationTokenRefreshDedupeKey(input.userId, input.name)
-	const existing = inFlightIntegrationTokenRefreshes.get(key)
-	if (existing) return existing
-	let resolvePending!: (value: IntegrationTokenRefreshResult) => void
-	let rejectPending!: (reason: unknown) => void
-	const pending = new Promise<IntegrationTokenRefreshResult>(
-		(resolve, reject) => {
-			resolvePending = resolve
-			rejectPending = reject
-		},
-	)
-	inFlightIntegrationTokenRefreshes.set(key, pending)
-	void refreshIntegrationTokensAttempt(input)
-		.then(resolvePending, rejectPending)
-		.finally(() => {
-			if (inFlightIntegrationTokenRefreshes.get(key) === pending) {
-				inFlightIntegrationTokenRefreshes.delete(key)
-			}
-		})
-	return pending
+	const outcome = await inFlightIntegrationTokenRefreshes.getOrCreate({
+		cacheKey: key,
+		create: () =>
+			refreshIntegrationTokensAttempt(input).then(
+				(result) => ({ ok: true as const, result }),
+				(error: unknown) => ({ ok: false as const, error }),
+			),
+	})
+	if (!outcome.ok) throw outcome.error
+	return outcome.result
 }
 
 async function refreshIntegrationTokensAttempt(input: {
@@ -486,6 +477,12 @@ async function refreshIntegrationTokensOrThrow(input: {
 		throw fail(
 			`Integration "${connection.name}" is not approved for host "${tokenHost}".`,
 			{ reason: 'host_not_approved' },
+		)
+	}
+	if (!isPublicCredentialEndpoint(app.tokenUrl)) {
+		throw fail(
+			`Integration "${connection.name}" token URL must use https and a public host. Reconnect at ${reconnectPath}.`,
+			{ reason: 'invalid_config' },
 		)
 	}
 
@@ -723,10 +720,10 @@ async function exchangeRefreshTokenWithLease({
 		}
 		throw error
 	}
-	const payload = (await response.json().catch(() => null)) as Record<
-		string,
-		unknown
-	> | null
+	const payload = (await response.json().catch((error) => {
+		reportHandledError('exchange-refresh-token-parse-json', error)
+		return null
+	})) as Record<string, unknown> | null
 	if (!response.ok) {
 		const provider = readProviderTokenError(payload)
 		const providerDetail = formatProviderTokenError(payload)

@@ -1,13 +1,13 @@
 /** @jsxImportSource @emotion/react */
 import type { CSSObject } from '@emotion/react'
-import { useEffect, useId, useRef } from 'react'
+import { useCallback, useId, useRef } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import type { YoutubeWatchLoaderData } from '#universal/loader-data.ts'
 import {
 	parseYoutubeWatchSearch,
 	stripYoutubeWatchSearch,
 } from '#universal/youtube-watch.ts'
-import { hoverMq } from '#universal/styles/style-primitives.ts'
+import { hoverMq, getSquircleCss } from '#universal/styles/style-primitives.ts'
 import {
 	colors,
 	radius,
@@ -29,11 +29,18 @@ export function YouTubeWatchOverlay({
 	const videoId = parseYoutubeWatchSearch(location.searchStr)
 	const allowed =
 		videoId !== null && (snapshot?.allowedVideoIds.includes(videoId) ?? false)
-	useEffect(() => {
-		const node = dialog.current
-		if (allowed && node && !node.open) node.showModal()
-		return () => node?.close()
-	}, [allowed, videoId])
+	const dialogRef = useCallback(
+		(node: HTMLDialogElement | null) => {
+			dialog.current = node
+			if (!node || !videoId) return
+			if (!node.open) node.showModal()
+			return () => {
+				dialog.current = null
+				node.close()
+			}
+		},
+		[videoId],
+	)
 	function closeWatch() {
 		dialog.current?.close()
 		const next = stripYoutubeWatchSearch(location.pathname, location.searchStr)
@@ -42,8 +49,9 @@ export function YouTubeWatchOverlay({
 	}
 	if (!videoId || !allowed) return null
 	return (
+		// oxlint-disable-next-line kody-custom/no-raw-dialog -- full-screen video player owns its own chrome.
 		<dialog
-			ref={dialog}
+			ref={dialogRef}
 			aria-labelledby={titleId}
 			data-testid="youtube-watch-overlay"
 			data-video-id={videoId}
@@ -61,6 +69,7 @@ export function YouTubeWatchOverlay({
 					Watch video
 				</h2>
 				<YouTubeLightPlayer videoId={videoId} playTestId="youtube-watch-play" />
+				{/* oxlint-disable-next-line kody-custom/prefer-shared-button -- close control drawn on the video scrim */}
 				<button
 					type="button"
 					aria-label="Close video"
@@ -102,7 +111,7 @@ const closeCss = {
 	width: '2.25rem',
 	height: '2.25rem',
 	border: 'none',
-	borderRadius: radius.full,
+	...getSquircleCss('sm'),
 	backgroundColor: 'rgba(0, 0, 0, 0.72)',
 	color: colors.onScrim,
 	fontSize: '1.5rem',

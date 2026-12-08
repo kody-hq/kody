@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { operationResult } from '#app/operation-result.ts'
 import {
@@ -6,6 +7,7 @@ import {
 } from '#app/package-app-oauth-consent-copy.ts'
 import {
 	listLivePackageAppOauthGrantsForPerson,
+	findLivePackageAppOauthGrant,
 	findPackageAppGrantCredentialMapping,
 	hasCredentialMappingOutsidePackageAppRevoke,
 	revokePackageAppOauthGrantScope,
@@ -17,18 +19,16 @@ import {
 	visitorNeedKeysOfScopes,
 } from '#app/package-app-oauth-scopes.ts'
 import { resolvePackageAppOrgOwnerByHandle } from '#app/package-app-owner.ts'
+import { listPackageAppRunApprovals } from '#app/package-app-run-consent.ts'
 import { deleteMcpEventSubscriptionsForOauthClient } from '#mcp/events/subscriptions-repo.ts'
 import { getSecretContextForAccountSecret } from '#app/account-secrets-data.ts'
 import { deleteSecret } from '#mcp/secrets/service.ts'
 import { resolvePackageListIconUrl } from '#universal/identity-icon-urls.ts'
-import type {
-	AccountConnectedAppsLoaderData,
-	AccountConnectedAppView,
-} from '#universal/loader-data.ts'
+import type { AccountConnectedAppView } from '#universal/loader-data.ts'
 import {
 	auditDatabaseFromEnv,
 	getRequestIp,
-	logAuditEvent,
+	deferAuditEvent,
 } from '#worker/audit-log.ts'
 import {
 	loadInboundMcpConnectionState,
@@ -46,7 +46,7 @@ import {
 } from '#worker/package-invocations/module-artifacts.ts'
 import { getPackageNameLeaf } from '#worker/package-registry/package-name.ts'
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
-import { mapWithConcurrency } from '#worker/webhooks/delivery-outcomes.ts'
+import { mapWithConcurrency } from '#worker/concurrency.ts'
 import {
 	personalOrgId,
 	type PersonId,
@@ -70,30 +70,30 @@ type MutationContext = {
 	user: ConnectedAppsUser
 }
 
-/**
- * `/account/connected-apps`: every package app the person signed in to with
- * Kody, and every agent (MCP OAuth client) they approved in any org. Both
- * belong to the person, so the page is not scoped to an org.
- */
-export async function loadAccountConnectedAppsData(input: {
-	env: Env
-	user: ConnectedAppsUser
-}): Promise<AccountConnectedAppsLoaderData> {
+type ConnectedAppsRead = { env: Env; user: ConnectedAppsUser }
+
+export async function loadConnectedAppRunApprovals({
+	env,
+	user,
+}: ConnectedAppsRead) {
+	const approvals = await listPackageAppRunApprovals(
+		env.APP_DB,
+		user.mcpUser.userId,
+	)
+	return approvals.map(({ packageId, name, publisher, publisherName }) => ({
+		packageId,
+		appName: getPackageNameLeaf(name),
+		publisher,
+		publisherName,
+	}))
+}
+
+export async function loadConnectedAppSignIns(input: ConnectedAppsRead) {
 	const personId = input.user.mcpUser.userId
-	const [grants, agentState] = await Promise.all([
-		listLivePackageAppOauthGrantsForPerson({ db: input.env.APP_DB, personId }),
-		resolveOAuthHelpers<OAuthGrantListHelpers>(input.env)
-			.then((helpers) =>
-				loadInboundMcpConnectionState(helpers, personalOrgId(personId), {
-					env: input.env,
-				}),
-			)
-			.catch((): InboundMcpConnectionState => ({
-				uniqueClientCount: 0,
-				agents: [],
-				listingFailed: true,
-			})),
-	])
+	const grants = await listLivePackageAppOauthGrantsForPerson({
+		db: input.env.APP_DB,
+		personId,
+	})
 	const orgsByHandle = new Map<
 		string,
 		ReturnType<typeof resolvePackageAppOrgOwnerByHandle>
@@ -106,21 +106,25 @@ export async function loadAccountConnectedAppsData(input: {
 		}
 		return org
 	}
-	const apps = await mapWithConcurrency(
-		grants,
-		connectedAppLookupConcurrency,
-		(grant) =>
-			describeAppGrant(
-				input.env,
-				input.user.request,
-				personId,
-				grant,
-				resolveOrg,
-			),
+	return mapWithConcurrency(grants, connectedAppLookupConcurrency, (grant) =>
+		describeAppGrant(input.env, grant, resolveOrg),
 	)
+}
+
+export async function loadConnectedAppAgents({ env, user }: ConnectedAppsRead) {
+	const agentState = await resolveOAuthHelpers<OAuthGrantListHelpers>(env)
+		.then((helpers) =>
+			loadInboundMcpConnectionState(
+				helpers,
+				personalOrgId(user.mcpUser.userId),
+				{ env },
+			),
+		)
+		.catch((error: unknown): InboundMcpConnectionState => {
+			reportHandledError('load-account-connected-apps-agent-state', error)
+			return { uniqueClientCount: 0, agents: [], listingFailed: true }
+		})
 	return {
-		ok: true,
-		apps,
 		agents: agentState.agents.map((agent) => ({
 			clientId: agent.clientId,
 			label: agent.label,
@@ -141,8 +145,6 @@ function isOptionalPackageAppScope(scope: string) {
 
 async function describeAppGrant(
 	env: Env,
-	request: ConnectedAppsUser['request'],
-	personId: PersonId,
 	grant: PackageAppOauthGrant,
 	resolveOrg: (
 		handle: string,
@@ -152,17 +154,10 @@ async function describeAppGrant(
 	let publisherName = grant.orgUsername
 	let iconUrl: string | null = null
 	const needDescriptions: Record<string, string> = {}
-	let disconnectableCredentials: Array<DisconnectableCredential> = []
-	let suppliersEnabled = false
 	try {
 		const org = await resolveOrg(grant.orgUsername)
 		if (org) {
 			publisherName = org.displayName || grant.orgUsername
-			suppliersEnabled = await isPackageCredentialSuppliersEnabled({
-				db: env.APP_DB,
-				orgId: org.userId,
-				request,
-			})
 			const lookup = await resolveSavedPackageForPackageAppSlug({
 				db: env.APP_DB,
 				userId: org.userId,
@@ -195,18 +190,12 @@ async function describeAppGrant(
 				}
 			}
 		}
-	} catch {
+	} catch (error) {
+		reportHandledError('describe-app-grant-package-read', error)
 		// The grant still lists (and can be revoked) when the app is gone.
 	}
 	const orderedScopes = [...grant.scopes].sort()
 	const optionalScopes = orderedScopes.filter(isOptionalPackageAppScope)
-	if (suppliersEnabled) {
-		disconnectableCredentials = await loadDisconnectableCredentials({
-			env,
-			personId,
-			grantId: grant.id,
-		})
-	}
 	const baseAllows = packageAppOauthClaimLabels(['profile']).map((label) => ({
 		label,
 		scope: null,
@@ -218,23 +207,11 @@ async function describeAppGrant(
 		iconUrl,
 		allows: [
 			...baseAllows,
-			...(await Promise.all(
-				optionalScopes.map(async (scope) => ({
-					label: packageAppOauthClaimLabel(scope, needDescriptions),
-					scope,
-					disconnectableCredentials:
-						suppliersEnabled && scope.startsWith('need:')
-							? await loadDisconnectableCredentials({
-									env,
-									personId,
-									grantId: grant.id,
-									needKey: scope.slice('need:'.length),
-								})
-							: [],
-				})),
-			)),
+			...optionalScopes.map((scope) => ({
+				label: packageAppOauthClaimLabel(scope, needDescriptions),
+				scope,
+			})),
 		],
-		disconnectableCredentials,
 		connectedAt: grant.createdAt,
 		lastUsedAt: grant.lastUsedAt,
 	}
@@ -361,6 +338,51 @@ function parseAppKey(appKey: string) {
 	return { orgUsername, kodyId }
 }
 
+export async function loadConnectedAppDisconnectOptions({
+	env,
+	user,
+	appKey,
+	scope,
+}: ConnectedAppsRead & { appKey: string; scope?: string }) {
+	const parsed = parseAppKey(appKey)
+	if (!parsed || (scope !== undefined && !scope.startsWith('need:'))) return []
+	const personId = user.mcpUser.userId
+	const grant = await findConnectedAppGrant(env, personId, parsed)
+	if (
+		!grant ||
+		(scope !== undefined &&
+			!grant.scopes.some((grantedScope) => grantedScope === scope))
+	)
+		return []
+	const org = await resolvePackageAppOrgOwnerByHandle({
+		env,
+		handle: parsed.orgUsername,
+	})
+	if (
+		!org ||
+		!(await isPackageCredentialSuppliersEnabled({
+			db: env.APP_DB,
+			orgId: org.userId,
+			request: user.request,
+		}))
+	)
+		return []
+	return loadDisconnectableCredentials({
+		env,
+		personId,
+		grantId: grant.id,
+		needKey: scope?.slice('need:'.length),
+	})
+}
+
+async function findConnectedAppGrant(
+	env: Env,
+	personId: PersonId,
+	app: { orgUsername: string; kodyId: string },
+) {
+	return findLivePackageAppOauthGrant({ db: env.APP_DB, personId, ...app })
+}
+
 /** Revoke a person's Sign in with Kody grant for one app. */
 export async function revokeAccountConnectedApp({
 	request,
@@ -379,16 +401,7 @@ export async function revokeAccountConnectedApp({
 			404,
 		)
 	}
-	const grant = await listLivePackageAppOauthGrantsForPerson({
-		db: env.APP_DB,
-		personId: user.mcpUser.userId,
-	}).then((grants) =>
-		grants.find(
-			(item) =>
-				item.orgUsername === parsed.orgUsername &&
-				item.kodyId === parsed.kodyId,
-		),
-	)
+	const grant = await findConnectedAppGrant(env, user.mcpUser.userId, parsed)
 	const mappings = new Set(
 		grant ? await loadDisconnectableMappingIds(env.APP_DB, grant.id) : [],
 	)
@@ -409,7 +422,7 @@ export async function revokeAccountConnectedApp({
 			}),
 		)
 	}
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(env),
 		category: 'oauth',
 		action: 'package_app_grant_revoke',
@@ -441,16 +454,7 @@ export async function revokeAccountConnectedAppScope({
 			404,
 		)
 	}
-	const grant = await listLivePackageAppOauthGrantsForPerson({
-		db: env.APP_DB,
-		personId: user.mcpUser.userId,
-	}).then((grants) =>
-		grants.find(
-			(item) =>
-				item.orgUsername === parsed.orgUsername &&
-				item.kodyId === parsed.kodyId,
-		),
-	)
+	const grant = await findConnectedAppGrant(env, user.mcpUser.userId, parsed)
 	const mappedIds =
 		grant && scope.startsWith('need:')
 			? new Set(
@@ -490,7 +494,7 @@ export async function revokeAccountConnectedAppScope({
 			)
 		}
 	}
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(env),
 		category: 'oauth',
 		action: 'package_app_grant_scope_revoke',
@@ -601,7 +605,7 @@ export async function revokeAccountConnectedAppAgent({
 			404,
 		)
 	}
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(env),
 		category: 'oauth',
 		action: 'mcp_inbound_grant_revoke',

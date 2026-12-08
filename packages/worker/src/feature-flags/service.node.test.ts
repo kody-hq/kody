@@ -4,7 +4,6 @@ import {
 	clearFeatureFlagUserOverride,
 	deleteStaleFeatureFlag,
 	evaluateFeatureFlag,
-	evaluateFeatureFlagBatched,
 	getFeatureFlagEvaluationsForUser,
 	getFeatureFlagsForUser,
 	isFeatureEnabled,
@@ -14,6 +13,7 @@ import {
 	setFeatureFlagUserOverride,
 	setFeatureFlagUserOverrides,
 } from './service.ts'
+import { featureFlagMap } from '#worker/test-support/feature-flag-map.ts'
 
 type GlobalRow = {
 	key: string
@@ -186,7 +186,9 @@ function createFeatureFlagsTestDb(
 						),
 					)
 				}
-				throw new Error(`Unsupported all query: ${query}`)
+				// Single-row reads arrive through `all` when they ride a batch.
+				const row = await this.first<T>()
+				return allResults<T>(row ? [row] : [])
 			},
 			async run() {
 				if (
@@ -311,27 +313,6 @@ function createFeatureFlagsTestDb(
 	} as unknown as TestDb
 }
 
-const registryKeys = [
-	'files-workspace',
-	'demo-indicator',
-	'mcp-skills-extension',
-	'mcp-events-extension',
-	'package-credential-suppliers',
-	'repo-push-queue',
-	'execution-contexts',
-	'publish-offload',
-	'credential-need-enforcement',
-	'credential-allowed-packages-safety-window',
-	'profiles',
-] as const
-
-function everyFlag<T>(value: T, overrides: Partial<Record<FlagKey, T>> = {}) {
-	return {
-		...Object.fromEntries(registryKeys.map((key) => [key, value])),
-		...overrides,
-	}
-}
-
 function setGlobal(
 	db: TestDb,
 	enabled: boolean,
@@ -376,9 +357,7 @@ async function userInBucket(db: TestDb, inRollout: boolean) {
 test('isFeatureEnabled falls back to registry default when no DB state exists', async () => {
 	const db = createFeatureFlagsTestDb()
 	expect(await enabledFor(db, [1, null])).toEqual([false, false])
-	await expect(getFeatureFlagsForUser(db, 1)).resolves.toEqual(
-		everyFlag(false, { 'credential-allowed-packages-safety-window': true }),
-	)
+	await expect(getFeatureFlagsForUser(db, 1)).resolves.toEqual(featureFlagMap())
 })
 
 test('global on/off and percentage rollout evaluation', async () => {
@@ -448,10 +427,7 @@ test('user override wins over global off and global on; clear restores evaluatio
 	await setOverride(db, 7, true)
 	expect(await enabledFor(db, [7, 8])).toEqual([true, false])
 	await expect(getFeatureFlagsForUser(db, 7)).resolves.toEqual(
-		everyFlag(false, {
-			'demo-indicator': true,
-			'credential-allowed-packages-safety-window': true,
-		}),
+		featureFlagMap({ 'demo-indicator': true }),
 	)
 
 	await setGlobal(db, true)
@@ -469,20 +445,20 @@ test('setFeatureFlagUserOverrides writes paired keys atomically', async () => {
 	const db = createFeatureFlagsTestDb()
 	await setFeatureFlagUserOverrides(db, [
 		{
-			key: 'mcp-skills-extension',
+			key: 'mcp-events-extension',
 			userId: 7,
 			enabled: true,
 			updatedBy: 7,
 		},
 		{
-			key: 'profiles',
+			key: 'execution-contexts',
 			userId: 7,
 			enabled: true,
 			updatedBy: 7,
 		},
 	])
-	expect(await enabledFor(db, [7], 'mcp-skills-extension')).toEqual([true])
-	expect(await enabledFor(db, [7], 'profiles')).toEqual([true])
+	expect(await enabledFor(db, [7], 'mcp-events-extension')).toEqual([true])
+	expect(await enabledFor(db, [7], 'execution-contexts')).toEqual([true])
 
 	const originalPrepare = db.prepare.bind(db)
 	let overrideRuns = 0
@@ -515,7 +491,7 @@ test('setFeatureFlagUserOverrides writes paired keys atomically', async () => {
 				updatedBy: 7,
 			},
 			{
-				key: 'mcp-skills-extension',
+				key: 'mcp-events-extension',
 				userId: 7,
 				enabled: true,
 				updatedBy: 7,
@@ -523,9 +499,9 @@ test('setFeatureFlagUserOverrides writes paired keys atomically', async () => {
 		]),
 	).rejects.toThrow('second override write failed')
 	expect(db.overrides.has('demo-indicator:7')).toBe(false)
-	expect(db.overrides.has('mcp-skills-extension:7')).toBe(true)
-	expect(await enabledFor(db, [7], 'mcp-skills-extension')).toEqual([true])
-	expect(await enabledFor(db, [7], 'profiles')).toEqual([true])
+	expect(db.overrides.has('mcp-events-extension:7')).toBe(true)
+	expect(await enabledFor(db, [7], 'mcp-events-extension')).toEqual([true])
+	expect(await enabledFor(db, [7], 'execution-contexts')).toEqual([true])
 })
 
 test('getFeatureFlagEvaluationsForUser reports assignment sources', async () => {
@@ -534,14 +510,11 @@ test('getFeatureFlagEvaluationsForUser reports assignment sources', async () => 
 		(await getFeatureFlagEvaluationsForUser(db, userId))['demo-indicator']
 
 	await expect(getFeatureFlagEvaluationsForUser(db, 7)).resolves.toEqual(
-		everyFlag(
-			{ enabled: false, source: 'default' },
-			{
-				'credential-allowed-packages-safety-window': {
-					enabled: true,
-					source: 'default',
-				},
-			},
+		Object.fromEntries(
+			Object.entries(featureFlagMap()).map(([key, enabled]) => [
+				key,
+				{ enabled, source: 'default' },
+			]),
 		),
 	)
 
@@ -588,7 +561,7 @@ test('listFeatureFlagsForAdmin includes registry flags and stale DB-only keys', 
 			},
 		],
 		repoOverrides: [
-			{ flag_key: 'repo-push-queue', source_id: 'repo-a' },
+			{ flag_key: 'demo-indicator', source_id: 'repo-a' },
 			{ flag_key: 'retired-repo-flag', source_id: 'repo-b' },
 		],
 		overrides: [
@@ -611,15 +584,17 @@ test('listFeatureFlagsForAdmin includes registry flags and stale DB-only keys', 
 
 	const listed = await listFeatureFlagsForAdmin(db)
 	const byKey = (key: string) => listed.find((flag) => flag.key === key)
-	const executeMetric = {
-		eventType: 'execute',
-		measure: 'event_count',
-		goal: 'increase',
-	}
 	const registryExpectations: Array<[string, Record<string, unknown>]> = [
 		[
-			'profiles',
-			{ defaultAudience: 'experiments_opt_in', successMetric: executeMetric },
+			'execution-contexts',
+			{
+				defaultAudience: 'experiments_opt_in',
+				successMetric: {
+					eventType: 'dynamic_worker_day',
+					measure: 'event_count',
+					goal: 'decrease',
+				},
+			},
 		],
 		[
 			'demo-indicator',
@@ -679,7 +654,7 @@ test('listFeatureFlagsForAdmin includes registry flags and stale DB-only keys', 
 		orgOverrides: [],
 		overrides: [],
 	})
-	expect(byKey('repo-push-queue')?.stale).toBe(false)
+	expect(byKey('demo-indicator')?.stale).toBe(false)
 	expect(byKey('orphan-override')).toEqual({
 		key: 'orphan-override',
 		...staleShape,
@@ -729,16 +704,26 @@ test('deleteStaleFeatureFlag refuses registry keys and removes stale rows', asyn
 	)
 	expect(db.globals.has('demo-indicator')).toBe(true)
 
-	await expect(deleteStaleFeatureFlag(db, 'retired-flag')).resolves.toBe(true)
+	await expect(deleteStaleFeatureFlag(db, 'retired-flag')).resolves.toEqual({
+		global: 1,
+		userOverrides: 1,
+		orgOverrides: 0,
+		repoOverrides: 1,
+	})
 	expect(db.globals.has('retired-flag')).toBe(false)
 	expect(db.overrides.size).toBe(0)
 	expect(db.repoOverrides).toEqual([
 		{ flag_key: 'retired-repo-only', source_id: 'repo-b' },
 	])
-	await expect(deleteStaleFeatureFlag(db, 'retired-flag')).resolves.toBe(false)
-	await expect(deleteStaleFeatureFlag(db, 'retired-repo-only')).resolves.toBe(
-		true,
-	)
+	await expect(deleteStaleFeatureFlag(db, 'retired-flag')).resolves.toEqual({
+		global: 0,
+		userOverrides: 0,
+		orgOverrides: 0,
+		repoOverrides: 0,
+	})
+	await expect(
+		deleteStaleFeatureFlag(db, 'retired-repo-only'),
+	).resolves.toMatchObject({ repoOverrides: 1 })
 	expect(db.repoOverrides).toEqual([])
 })
 
@@ -773,7 +758,7 @@ test('experiments_opt_in audience requires users.experiments_opt_in; overrides s
 	).rejects.toThrow(/audience must be one of/)
 })
 
-test('profiles first insert without audience uses registry defaultAudience', async () => {
+test('execution-contexts first insert without audience uses registry defaultAudience', async () => {
 	const db = createFeatureFlagsTestDb({
 		users: [
 			{ id: 7, username: 'opted', experiments_opt_in: 1 },
@@ -781,22 +766,29 @@ test('profiles first insert without audience uses registry defaultAudience', asy
 		],
 	})
 
-	await setGlobal(db, true, { key: 'profiles' })
-	expect(db.globals.get('profiles')?.audience).toBe('experiments_opt_in')
-	expect(await enabledFor(db, [7, 8], 'profiles')).toEqual([true, false])
+	await setGlobal(db, true, { key: 'execution-contexts' })
+	expect(db.globals.get('execution-contexts')?.audience).toBe(
+		'experiments_opt_in',
+	)
+	expect(await enabledFor(db, [7, 8], 'execution-contexts')).toEqual([
+		true,
+		false,
+	])
 })
 
-test('evaluateFeatureFlagBatched matches evaluateFeatureFlag in one batch', async () => {
+test('evaluateFeatureFlag reads every layer of a flag in one batch', async () => {
 	const now = '2026-10-31T00:00:00.000Z'
 	const scenarios: Array<{
 		name: string
+		expected: { enabled: boolean; source: string }
 		globals?: Array<GlobalRow>
 		overrides?: Array<OverrideRow>
 		optIn?: number
 	}> = [
-		{ name: 'default' },
+		{ name: 'default', expected: { enabled: false, source: 'default' } },
 		{
 			name: 'global on',
+			expected: { enabled: true, source: 'global' },
 			globals: [
 				{
 					key: 'package-credential-suppliers',
@@ -811,6 +803,7 @@ test('evaluateFeatureFlagBatched matches evaluateFeatureFlag in one batch', asyn
 		},
 		{
 			name: 'opt-in audience without opt-in',
+			expected: { enabled: false, source: 'global' },
 			globals: [
 				{
 					key: 'package-credential-suppliers',
@@ -825,6 +818,7 @@ test('evaluateFeatureFlagBatched matches evaluateFeatureFlag in one batch', asyn
 		},
 		{
 			name: 'opt-in audience with opt-in',
+			expected: { enabled: true, source: 'global' },
 			optIn: 1,
 			globals: [
 				{
@@ -840,6 +834,7 @@ test('evaluateFeatureFlagBatched matches evaluateFeatureFlag in one batch', asyn
 		},
 		{
 			name: 'user override wins over global',
+			expected: { enabled: true, source: 'override' },
 			globals: [
 				{
 					key: 'package-credential-suppliers',
@@ -889,14 +884,9 @@ test('evaluateFeatureFlagBatched matches evaluateFeatureFlag in one batch', asyn
 				return prepare(query)
 			},
 		}) as D1Database
-		const expected = await evaluateFeatureFlag(
-			db,
-			'package-credential-suppliers',
-			3,
-		)
 		await expect(
-			evaluateFeatureFlagBatched(counted, 'package-credential-suppliers', 3),
-		).resolves.toEqual(expected)
+			evaluateFeatureFlag(counted, 'package-credential-suppliers', 3),
+		).resolves.toEqual(scenario.expected)
 		expect({ scenario: scenario.name, batches, prepares }).toEqual({
 			scenario: scenario.name,
 			batches: 1,

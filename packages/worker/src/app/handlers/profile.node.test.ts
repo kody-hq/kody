@@ -58,8 +58,10 @@ vi.mock('#app/authenticated-user.ts', () => ({
 }))
 
 vi.mock('#worker/community/profile-service.ts', () => ({
-	getCommunityProfileByUsername: (...args: Array<unknown>) =>
-		mockModule.getCommunityProfileByUsername(...args),
+	prepareCommunityProfileByUsername: async (...args: Array<unknown>) => {
+		const profile = await mockModule.getCommunityProfileByUsername(...args)
+		return profile ? { ...profile, loadDetails: async () => profile } : null
+	},
 	getCommunityTeamOrgProfileBySlug: (...args: Array<unknown>) =>
 		mockModule.getCommunityTeamOrgProfileBySlug(...args),
 	getProfileActivity: (...args: Array<unknown>) =>
@@ -103,8 +105,8 @@ vi.mock('@tanstack/react-start/server', () => ({
 vi.mock('#app/env.ts', () => ({ getEnv: () => native.env }))
 
 vi.mock('#app/session-info.ts', () => ({
-	loadSessionInfo: async () => ({
-		session: { organizations: await mockModule.listOrganizationsForPerson() },
+	loadSessionViewer: async () => ({
+		user: { mcpUser: { userId: alicePersonId } },
 		setCookie: undefined,
 	}),
 }))

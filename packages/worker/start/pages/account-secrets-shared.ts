@@ -1,7 +1,6 @@
 import { secretsSearch } from '../filter-search.ts'
 import { readCommaListParams, readTrimmedParam } from '#client/url-params.ts'
 import type {
-	AccountSecretDetail,
 	AccountSecretListItem,
 	AccountSecretsLoaderData,
 } from '#universal/loader-data.ts'
@@ -160,7 +159,7 @@ export function collectRepeatedTextRows(
 }
 
 export function createEditorStateFromSecret(
-	secret: AccountSecretDetail,
+	secret: AccountSecretListItem,
 ): EditorState {
 	const allowedHosts = coerceStringRows(secret.allowedHosts)
 	const allowedPackages = coerceStringRows(secret.allowedPackages)
@@ -171,7 +170,7 @@ export function createEditorStateFromSecret(
 		packageId: secret.packageId ?? '',
 		description: secret.description,
 		expiresAt: secret.expiresAt ?? '',
-		value: secret.value,
+		value: '',
 		allowedHosts: allowedHosts.length > 0 ? allowedHosts : [''],
 		allowedPackages,
 		fillPlacement: fillPlacementDraftFromView(secret.placement),
@@ -195,7 +194,7 @@ function readRequestedHosts(href: string) {
 
 export function getAlreadyAddedNotice(input: {
 	href: string
-	selectedSecret: AccountSecretDetail | null
+	selectedSecret: AccountSecretListItem | null
 	approval: ApprovalView | null
 	formatPackageId: (packageId: string) => string
 }) {
@@ -316,7 +315,13 @@ export function getDataRefreshKey(href: string) {
 		.join(',')
 		.trim()
 	const newSecretQuery = getNewSecretQueryKey(href)
-	return `${url.pathname}?allowed-host=${requestedHost}&package_id=${requestedPackageId}&names=${requestedNames}&new-secret=${newSecretQuery}`
+	const key = new URLSearchParams({
+		'allowed-host': requestedHost,
+		package_id: requestedPackageId,
+		names: requestedNames,
+		'new-secret': newSecretQuery,
+	})
+	return `${url.pathname}?${key}`
 }
 
 export function readFilterState(

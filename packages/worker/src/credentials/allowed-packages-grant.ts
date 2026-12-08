@@ -1,7 +1,7 @@
 /**
  * The one write path that adds a package to a user credential's non-empty
  * `allowed_packages` list on behalf of issue #4129 grandfathering: the admin
- * backfill and the enforcement safety window both use it.
+ * backfill uses it.
  */
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import {
@@ -19,7 +19,7 @@ import {
 } from '#worker/orgs/org-audit.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 
-export const allowedPackagesGrandfatherReason = 'grandfathered for #4129'
+const allowedPackagesGrandfatherReason = 'grandfathered for #4129'
 
 export type AllowedPackagesGrandfatherSource = 'static' | 'log' | 'static+log'
 

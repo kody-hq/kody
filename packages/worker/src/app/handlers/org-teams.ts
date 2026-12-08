@@ -1,3 +1,5 @@
+import type { OrgRole } from '@kody-internal/shared/request-context.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { endMemberExecutionContextLeases } from '#worker/execution-contexts/service.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { operationResult } from '#app/operation-result.ts'
@@ -56,7 +58,7 @@ function toOrgMemberView(member: {
 	username: string | null
 	displayName: string | null
 	avatarKey: string | null
-	role: 'owner' | 'admin' | 'member' | 'billing'
+	role: OrgRole
 }): OrgMemberView {
 	return {
 		userId: member.userId,
@@ -98,6 +100,8 @@ export async function loadOrgTeamsData(input: {
 	env: Env
 	user: Parameters<typeof orgHasPermission>[1]
 	org: ManagedOrg
+	includeMemberOptions?: boolean
+	includeInviteLinks?: boolean
 }): Promise<OrgTeamsLoaderData> {
 	const canManage =
 		!input.org.personal &&
@@ -108,10 +112,10 @@ export async function loadOrgTeamsData(input: {
 		canManage && (await orgHasPermission(input.env, input.user, 'member:write'))
 	const [teams, orgMembers, inviteLinks] = await Promise.all([
 		listTeamsWithMembers(input.env.APP_DB, input.org.id),
-		canManage
+		canManage && input.includeMemberOptions !== false
 			? listOrgMembers(input.env.APP_DB, input.org.id)
 			: Promise.resolve([]),
-		canCreateInviteLinks
+		canCreateInviteLinks && input.includeInviteLinks !== false
 			? listActiveOrgInviteLinks(
 					input.env.APP_DB,
 					input.org.id,
@@ -207,6 +211,7 @@ export async function createOrganizationTeam({
 			audit: orgAuditWriterFromRequest(env, user.request),
 		})
 	} catch (error) {
+		reportHandledError('create-organization-team', error)
 		const message =
 			error instanceof Error ? error.message : 'Unable to create that team.'
 		const conflict =
@@ -266,6 +271,7 @@ export async function addOrganizationTeamMember({
 			audit: orgAuditWriterFromRequest(env, user.request),
 		})
 	} catch (error) {
+		reportHandledError('add-organization-team-member', error)
 		const message =
 			error instanceof Error
 				? error.message
@@ -321,6 +327,7 @@ export async function removeOrganizationTeamMember({
 			userId,
 		})
 	} catch (error) {
+		reportHandledError('remove-organization-team-member', error)
 		const message =
 			error instanceof Error
 				? error.message

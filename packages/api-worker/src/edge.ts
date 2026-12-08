@@ -4,20 +4,29 @@ import {
 } from '@kody-internal/shared/api-token-format.ts'
 import {
 	apiRequestIdHeader,
-	describeApiRequestProgress,
+	describeStartedExecuteRun,
 	parseApiRequestProgress,
 	type ApiRequestProgress,
 } from '@kody-internal/shared/api-request-progress.ts'
+import { apiRoutePathSegments } from '@kody-internal/shared/api-route-path.ts'
+import { executeResourceLimitAdvice } from '@kody-internal/shared/execute-resource-limit.ts'
 import {
 	ecpRunHeader,
 	ecpSignatureHeader,
 } from '@kody-internal/shared/execution-context-protocol/index.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 /**
  * Edge half of `api.kody.codes`. Everything here runs before the request
- * reaches origin: CORS, rate limits, header stripping, and the body cap.
- * Authentication and the operation itself run in origin's `KodyApi`
- * entrypoint (`packages/worker/src/open-api/`), next to D1.
+ * reaches origin: CORS, rate limits, header stripping, the 5 MiB JSON body
+ * cap, gateway-fetch streaming (Cloudflare ~100 MiB upload limit), package
+ * check uploads (streamed to R2 staging, never sent to origin), and the
+ * execution-context WebSocket connect hop. Authentication and the operation
+ * itself run in origin's `KodyApi` entrypoint
+ * (`packages/worker/src/open-api/`), next to D1.
  */
 
 export type ApiWorkerEnv = {
@@ -25,6 +34,8 @@ export type ApiWorkerEnv = {
 	KODY_API: Fetcher & {
 		readRequestProgress?: (requestId: string) => Promise<unknown>
 	}
+	/** Staging for package check uploads (`package-runs/` prefix). */
+	REPO_SESSION_BLOBS?: R2Bucket
 	API_IP_RATE_LIMITER?: RateLimit
 	API_TOKEN_RATE_LIMITER?: RateLimit
 	APP_COMMIT_SHA?: string
@@ -33,14 +44,28 @@ export type ApiWorkerEnv = {
 /** Matches `maxApiRequestBodyBytes` in origin's open-api request parsing. */
 export const maxApiRequestBodyBytes = 5 * 1024 * 1024
 
+/** Matches `maxPackageCheckUploadBytes` in origin's api-body-limits. */
+export const maxPackageCheckUploadBytes = 24 * 1024 * 1024
+const packageCheckPath = '/v1/packages/check'
+const packageCheckUploadPath = '/v1/packages/check-uploads'
+const executePath = 'v1/execute'
+
+/** Matches `minimumPackageCheckCliVersion` in origin's package-check. */
+export const minimumPackageCheckCliVersion = '3.46.0'
+
+/**
+ * `packageCheck` takes `{ upload_id }`. A body past this is an older CLI
+ * sending the whole tree, refused here so origin never reads it.
+ */
+const maxPackageCheckRequestBodyBytes = 64 * 1024
+
 /**
  * Cloudflare Worker request upload limit on Free/Pro. Matches origin's
  * `maxGatewayFetchUploadBytes` for `POST /v1/capability-proxy/gateway-fetch`.
  */
 export const maxGatewayFetchUploadBytes = 100 * 1024 * 1024
 
-export const capabilityProxyGatewayFetchPath =
-	'/v1/capability-proxy/gateway-fetch'
+const capabilityProxyGatewayFetchPath = '/v1/capability-proxy/gateway-fetch'
 
 const forwardedPathPattern = /^\/(?:|openapi\.json|v1(?:\/.*)?)$/
 const allowedMethods = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE']
@@ -51,6 +76,7 @@ const gatewayFetchForwardHeaderNames = [
 	'X-Kody-Gateway-Method',
 	'X-Kody-Gateway-Package-Id',
 	'X-Kody-Gateway-Headers',
+	'X-Kody-Gateway-Credentials',
 	'x-kody-secret-resolution',
 	'Content-Length',
 	'Transfer-Encoding',
@@ -64,11 +90,17 @@ const corsAllowHeaders = [
 	'X-Kody-Gateway-Method',
 	'X-Kody-Gateway-Package-Id',
 	'X-Kody-Gateway-Headers',
+	'X-Kody-Gateway-Credentials',
 	'x-kody-secret-resolution',
+	'X-Kody-Client',
+	'X-Kody-Client-Version',
+	'X-Kody-Client-Built-At',
+	'X-Kody-Client-Platform',
+	'X-Kody-Client-Install-Id',
 ].join(', ')
 
 /** Static policy advertisement (CF RateLimit binding does not expose remaining). */
-export const apiEdgeRateLimitPolicy = 'ip;q=600;w=60, token;q=300;w=60'
+const apiEdgeRateLimitPolicy = 'ip;q=600;w=60, token;q=300;w=60'
 
 const corsHeaders = {
 	'Access-Control-Allow-Origin': '*',
@@ -118,12 +150,12 @@ function isCapabilityProxyGatewayFetchRequest(
 	return method === 'POST' && pathname === capabilityProxyGatewayFetchPath
 }
 
-export function gatewayFetchDeclaredBodyExceedsUploadLimit(headers: Headers) {
+function gatewayFetchDeclaredBodyExceedsUploadLimit(headers: Headers) {
 	const declared = Number(headers.get('Content-Length') ?? '0')
 	return Number.isFinite(declared) && declared > maxGatewayFetchUploadBytes
 }
 
-export function gatewayFetchUploadLimitMessage() {
+function gatewayFetchUploadLimitMessage() {
 	return `Request body exceeds the Worker upload limit of ${maxGatewayFetchUploadBytes} bytes (100 MiB).`
 }
 
@@ -148,6 +180,18 @@ function buildForwardHeaders(
 		'If-None-Match',
 		'User-Agent',
 		'CF-Connecting-IP',
+		// Local package Wasm grant; origin verifies it per hash.
+		'Kody-Package-Wasm-Grant',
+		// Module kinds the CLI can load. Public, unlike other X-Kody-* headers:
+		// it picks which module kinds origin may return, never what the
+		// caller may read.
+		'X-Kody-Client-Capabilities',
+		// Untrusted client-declared telemetry, never authentication.
+		'X-Kody-Client',
+		'X-Kody-Client-Version',
+		'X-Kody-Client-Built-At',
+		'X-Kody-Client-Platform',
+		'X-Kody-Client-Install-Id',
 		...extraNames,
 	]) {
 		const value = headers.get(name)
@@ -156,9 +200,9 @@ function buildForwardHeaders(
 	return forwarded
 }
 
-async function readCappedBody(request: Request) {
+async function readCappedBody(request: Request, maxBytes: number) {
 	const declared = Number(request.headers.get('Content-Length') ?? '0')
-	if (declared > maxApiRequestBodyBytes) return null
+	if (declared > maxBytes) return null
 	if (!request.body) return new Uint8Array(0)
 	const reader = request.body.getReader()
 	const chunks: Array<Uint8Array> = []
@@ -167,7 +211,7 @@ async function readCappedBody(request: Request) {
 		const { done, value } = await reader.read()
 		if (done) break
 		total += value.byteLength
-		if (total > maxApiRequestBodyBytes) {
+		if (total > maxBytes) {
 			await reader.cancel()
 			return null
 		}
@@ -223,9 +267,6 @@ async function rateLimitKeys(request: Request) {
 	}
 }
 
-/** Response header that names one API request, for support and logs. */
-export { apiRequestIdHeader }
-
 /**
  * Cloudflare's ray id when present (it also keys the Workers logs for this
  * request), otherwise a random id.
@@ -234,6 +275,117 @@ function readRequestId(request: Request) {
 	return request.headers.get('CF-Ray')?.trim() || crypto.randomUUID()
 }
 
+function declaredContentLength(headers: Headers) {
+	const declared = Number(headers.get('Content-Length') ?? '0')
+	return Number.isFinite(declared) ? declared : 0
+}
+
+function packageCheckUpgradeRequiredResponse() {
+	return withEdgeHeaders(
+		Response.json(
+			{
+				error: {
+					code: 'upgrade_required',
+					message: `packageCheck no longer takes the package tree in the request and no longer answers synchronously. Upgrade @kodycodes/cli to ${minimumPackageCheckCliVersion} or newer (\`npm install -g @kodycodes/cli@latest\`), or upload the tree with POST ${packageCheckUploadPath} and call packageCheck({ upload_id }).`,
+					details: { minimum_cli_version: minimumPackageCheckCliVersion },
+				},
+			},
+			{ status: 426, headers: { 'Cache-Control': 'no-store' } },
+		),
+	)
+}
+
+/**
+ * `POST /v1/packages/check-uploads`: origin authenticates the caller and
+ * reserves a staging key (it gets no body), then the request body streams
+ * from the client into R2. Nothing here or in origin parses or buffers it.
+ */
+async function stagePackageCheckUpload(input: {
+	request: Request
+	env: ApiWorkerEnv
+	url: URL
+	requestId: string
+}) {
+	const { request, env, url, requestId } = input
+	const bucket = env.REPO_SESSION_BLOBS
+	if (!bucket) {
+		return errorResponse(
+			503,
+			'internal_error',
+			'Package check uploads are not configured on this deployment.',
+		)
+	}
+	const lengthHeader = request.headers.get('Content-Length')
+	const length = lengthHeader === null ? Number.NaN : Number(lengthHeader)
+	if (!request.body || !Number.isInteger(length) || length <= 0) {
+		return errorResponse(
+			411,
+			'invalid_request',
+			'Send the package tree as the request body with a Content-Length header.',
+		)
+	}
+	if (length > maxPackageCheckUploadBytes) {
+		return errorResponse(
+			413,
+			'payload_too_large',
+			`Package check upload exceeds ${maxPackageCheckUploadBytes} bytes.`,
+		)
+	}
+	const headers = buildForwardHeaders(request.headers)
+	headers.set('Content-Type', 'application/json')
+	const reserved = await fetchOrigin(
+		env,
+		new Request(url.toString(), { method: 'POST', headers, body: '{}' }),
+		requestId,
+	)
+	if (!reserved.ok) return reserved
+	const reservation = (await reserved.json()) as {
+		upload_id?: unknown
+		object_key?: unknown
+	}
+	if (
+		typeof reservation.upload_id !== 'string' ||
+		typeof reservation.object_key !== 'string'
+	) {
+		return errorResponse(
+			502,
+			'internal_error',
+			'The Kody API did not reserve a package check upload.',
+		)
+	}
+	// The incoming body has a declared length, which is what R2 needs to
+	// accept a stream. It goes from the client to the bucket as it arrives.
+	try {
+		// The put streams the client's upload, so the ceiling covers a slow
+		// client sending the whole declared body, not only the R2 write.
+		await withDeadline(
+			{ label: 'package_check_upload.put', timeoutMs: 5 * 60_000 },
+			() =>
+				bucket.put(reservation.object_key as string, request.body!, {
+					httpMetadata: { contentType: 'application/json' },
+				}),
+		)
+	} catch (error) {
+		console.error('api-worker-check-upload-failed', error, { requestId })
+		return errorResponse(
+			400,
+			'invalid_request',
+			'The package check upload did not arrive in full. Send it again.',
+		)
+	}
+	return withEdgeHeaders(
+		Response.json(
+			{ upload_id: reservation.upload_id },
+			{ status: 201, headers: { 'Cache-Control': 'no-store' } },
+		),
+	)
+}
+
+/**
+ * Public `fetch` for this worker: health, CORS, rate limits, body caps, then
+ * origin. JSON routes buffer at {@link maxApiRequestBodyBytes}; gateway-fetch
+ * streams and uses {@link maxGatewayFetchUploadBytes}.
+ */
 export async function handleApiEdgeRequest(
 	request: Request,
 	env: ApiWorkerEnv,
@@ -322,14 +474,32 @@ async function routeApiEdgeRequest(
 		return fetchOrigin(env, new Request(url.toString(), requestInit), requestId)
 	}
 
+	if (request.method === 'POST' && url.pathname === packageCheckUploadPath) {
+		return stagePackageCheckUpload({ request, env, url, requestId })
+	}
+	if (
+		request.method === 'POST' &&
+		url.pathname === packageCheckPath &&
+		declaredContentLength(request.headers) > maxPackageCheckRequestBodyBytes
+	) {
+		return packageCheckUpgradeRequiredResponse()
+	}
+
 	let body: Uint8Array<ArrayBuffer> | undefined
 	if (bodyMethods.has(request.method)) {
-		const capped = await readCappedBody(request)
+		const maxBytes =
+			request.method === 'POST' && url.pathname === packageCheckPath
+				? maxPackageCheckRequestBodyBytes
+				: maxApiRequestBodyBytes
+		const capped = await readCappedBody(request, maxBytes)
 		if (!capped) {
+			if (maxBytes === maxPackageCheckRequestBodyBytes) {
+				return packageCheckUpgradeRequiredResponse()
+			}
 			return errorResponse(
 				413,
 				'payload_too_large',
-				`Request body exceeds ${maxApiRequestBodyBytes} bytes.`,
+				`Request body exceeds ${maxBytes} bytes.`,
 			)
 		}
 		body = capped
@@ -351,23 +521,28 @@ async function routeApiEdgeRequest(
 const originResourceLimitPattern =
 	/exceeded (?:its )?(?:memory|cpu)|memory limit|cpu time limit|resource limits?/i
 
-export function describeOriginForwardFailure(
+function describeOriginForwardFailure(
 	error: unknown,
 	requestId: string,
-	progress: ApiRequestProgress | null = null,
+	progress: ApiRequestProgress | null,
+	isExecute: boolean,
 ) {
 	const detail = error instanceof Error ? error.message : String(error)
+	const startedRun = progress
 	if (originResourceLimitPattern.test(detail)) {
-		const described = progress ? describeApiRequestProgress(progress) : null
 		return {
 			reason: 'origin_resource_limit' as const,
 			message: [
-				`The Kody API ran out of server memory or CPU time${described?.where ?? ''} before it answered this request (request id ${requestId}).`,
-				described?.size,
-				'This is a server limit, not a login or network problem. CPU and ' +
-					'memory use vary between runs, so a retry can pass, but a ' +
-					'request this close to the limit can keep failing on some runs. ' +
-					'Quote the request id when you report it.',
+				`The Kody API ran out of server memory or CPU time before it answered this request (request id ${requestId}).`,
+				startedRun
+					? describeStartedExecuteRun(startedRun)
+					: 'This is a server limit, not a login or network problem.',
+				isExecute
+					? `For future runs: ${executeResourceLimitAdvice}`
+					: 'CPU and ' +
+						'memory use vary between runs, so a retry can pass, but a ' +
+						'request this close to the limit can keep failing on some runs.',
+				'Quote the request id when you report it.',
 			]
 				.filter(Boolean)
 				.join(' '),
@@ -375,11 +550,23 @@ export function describeOriginForwardFailure(
 	}
 	return {
 		reason: 'origin_unreachable' as const,
-		message: `The Kody API is temporarily unavailable (request id ${requestId}). Retry in a few seconds; if it keeps failing, quote the request id when you report it.`,
+		message: startedRun
+			? `The Kody API stopped before it answered this request (request id ${requestId}). ${describeStartedExecuteRun(startedRun)}`
+			: `The Kody API is temporarily unavailable (request id ${requestId}). Retry in a few seconds; if it keeps failing, quote the request id when you report it.`,
 	}
 }
 
-export const executionContextConnectPath = '/v1/execution-contexts/connect'
+function progressDetails(progress: ApiRequestProgress) {
+	return {
+		step: progress.step,
+		run_id: progress.runId,
+		...(progress.idempotencyKey
+			? { idempotency_key: progress.idempotencyKey }
+			: {}),
+	}
+}
+
+const executionContextConnectPath = '/v1/execution-contexts/connect'
 
 const executionContextConnectHeaderNames = [
 	'Upgrade',
@@ -430,7 +617,14 @@ async function forwardExecutionContextConnect(input: {
 		),
 	})
 	try {
-		return await env.KODY_API.fetch(forwarded)
+		// No signal: the deadline covers only the wait for the 101.
+		return await withDeadline(
+			{
+				label: 'execution_context.connect_upgrade',
+				timeoutMs: outboundTimeoutMs.http,
+			},
+			() => env.KODY_API.fetch(forwarded),
+		)
 	} catch (error) {
 		console.error('api-worker-ecp-connect-failed', error, {
 			requestId,
@@ -468,7 +662,8 @@ async function readOriginRequestProgress(
 				}),
 			]),
 		)
-	} catch {
+	} catch (error) {
+		console.info('read-origin-request-progress-failed', error)
 		return null
 	} finally {
 		clearTimeout(timer)
@@ -482,18 +677,30 @@ async function fetchOrigin(
 ) {
 	forwarded.headers.set(apiRequestIdHeader, requestId)
 	try {
-		return withEdgeHeaders(await env.KODY_API.fetch(forwarded))
-	} catch (error) {
-		const progress = originResourceLimitPattern.test(
-			error instanceof Error ? error.message : String(error),
+		// The origin enforces each route's own limits (execute, publish); this
+		// ceiling only stops a hung origin from pinning the edge request.
+		const response = await withDeadline(
+			{
+				label: 'origin.forward',
+				timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+			},
+			() => env.KODY_API.fetch(forwarded),
 		)
-			? await readOriginRequestProgress(env, requestId)
-			: null
-		const failure = describeOriginForwardFailure(error, requestId, progress)
+		return withEdgeHeaders(response)
+	} catch (error) {
+		const progress = await readOriginRequestProgress(env, requestId)
+		const path = new URL(forwarded.url).pathname
+		const failure = describeOriginForwardFailure(
+			error,
+			requestId,
+			progress,
+			forwarded.method === 'POST' &&
+				apiRoutePathSegments(path).join('/') === executePath,
+		)
 		console.error('api-worker-forward-failed', error, {
 			requestId,
 			reason: failure.reason,
-			path: new URL(forwarded.url).pathname,
+			path,
 			...(progress ? { step: progress.step } : {}),
 		})
 		return withEdgeHeaders(
@@ -505,13 +712,7 @@ async function fetchOrigin(
 						details: {
 							reason: failure.reason,
 							request_id: requestId,
-							...(progress
-								? {
-										step: progress.step,
-										package_bytes: progress.totalBytes,
-										package_files: progress.fileCount,
-									}
-								: {}),
+							...(progress ? progressDetails(progress) : {}),
 						},
 					},
 				},
@@ -521,7 +722,7 @@ async function fetchOrigin(
 					// automatic retry; callers that know the operation decide.
 					headers: {
 						'Cache-Control': 'no-store',
-						...(failure.reason === 'origin_unreachable'
+						...(failure.reason === 'origin_unreachable' && !progress
 							? { 'Retry-After': '5' }
 							: {}),
 					},

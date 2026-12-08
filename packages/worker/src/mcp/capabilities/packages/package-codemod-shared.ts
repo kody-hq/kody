@@ -8,7 +8,7 @@ import {
 	type PackageCodemodRunMode,
 } from '#worker/package-codemods/engine.ts'
 
-export const packageCodemodItemStatusSchema = z.enum([
+const packageCodemodItemStatusSchema = z.enum([
 	'detected',
 	'clean',
 	'dry_run_ok',
@@ -16,24 +16,27 @@ export const packageCodemodItemStatusSchema = z.enum([
 	'needs_manual',
 	'skipped_drift',
 	'skipped_unpublished',
+	'skipped_opted_out',
 	'applied',
+	'proposed',
+	'declined',
 	'reverted',
 	'failed',
 ])
 
-export const packageCodemodRunModeSchema = z.enum([
+const packageCodemodRunModeSchema = z.enum([
 	'scan',
 	'dry-run',
 	'apply',
 	'revert',
 ])
 
-export const packageCodemodFindingSchema = z.object({
+const packageCodemodFindingSchema = z.object({
 	path: z.string().nullable(),
 	message: z.string(),
 })
 
-export const packageCodemodRunItemSchema = z.object({
+const packageCodemodRunItemSchema = z.object({
 	itemId: z.string(),
 	userId: z.string(),
 	packageId: z.string(),
@@ -43,6 +46,7 @@ export const packageCodemodRunItemSchema = z.object({
 	findings: z.array(packageCodemodFindingSchema),
 	beforeCommit: z.string().nullable(),
 	afterCommit: z.string().nullable(),
+	proposedCommit: z.string().nullable().optional(),
 	checkSummary: z
 		.object({
 			ok: z.boolean(),
@@ -72,7 +76,15 @@ export const packageCodemodStepResultSchema = z.object({
 		.int()
 		.positive()
 		.describe(
-			'Page size this step used. After a step on this run ran out of CPU or memory, the next step halves it, then each finished step doubles it back toward the requested limit.',
+			'Page size this step used. After a step on this run ran out of CPU or memory, the next step halves it, then each finished step doubles it back toward the requested limit. A scan, dry-run, or apply step also stops early at its time or source-size budget and returns nextCursor at the last package it finished.',
+		),
+	runSummary: z
+		.partialRecord(
+			packageCodemodItemStatusSchema,
+			z.number().int().nonnegative(),
+		)
+		.describe(
+			'Item counts by status for the whole run so far. On the page with nextCursor null this is the exact run total, even when some pages were retried.',
 		),
 	nextStep: z
 		.string()
@@ -81,12 +93,14 @@ export const packageCodemodStepResultSchema = z.object({
 		),
 })
 
-export const packageCodemodStepInputSchema = z.object({
+const packageCodemodStepInputSchema = z.object({
 	codemodId: z.string().min(1).describe('Registered package codemod id.'),
 	packageIds: z
 		.array(z.string().min(1))
 		.optional()
-		.describe('Optional saved package ids to limit this step.'),
+		.describe(
+			"Optional saved package ids to limit the run (same as filters.packageIds). A continuation inherits the run's ids; different ids are rejected, so omit runId and cursor to start a new run for other packages.",
+		),
 	runId: z
 		.string()
 		.min(1)
@@ -108,7 +122,7 @@ export const packageCodemodStepInputSchema = z.object({
 		),
 })
 
-export const packageCodemodRevertInputSchema = z.object({
+const packageCodemodRevertInputSchema = z.object({
 	revertOfRunId: z
 		.string()
 		.min(1)
@@ -136,7 +150,7 @@ export const packageCodemodRevertInputSchema = z.object({
 		),
 })
 
-export const packageCodemodFiltersSchema = z
+const packageCodemodFiltersSchema = z
 	.object({
 		userIds: z
 			.array(z.string().min(1))
@@ -177,7 +191,7 @@ export const packageCodemodPagingHint =
 export const packageCodemodHeavyPagingHint =
 	'Paged: one page per execute or workflow sandbox (default limit 5). When nextCursor is set, start a new execute or workflows.create with that runId and cursor — do not loop pages in the same sandbox.'
 
-export function createPackageCodemodNextStep(result: {
+function createPackageCodemodNextStep(result: {
 	runId: string
 	nextCursor: string | null
 	mode: PackageCodemodRunMode

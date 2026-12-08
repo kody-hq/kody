@@ -52,6 +52,14 @@
 :where(.feature-detail) button {
 	color: inherit;
 }
+/* Shared Button picks up each page's accent instead of the brand color. */
+.feature-detail,
+.feature-overview .demo-controls {
+	--color-primary: var(--accent);
+	--color-primary-hover: color-mix(in oklab, var(--accent) 86%, var(--text));
+	--color-primary-active: color-mix(in oklab, var(--accent) 78%, var(--text));
+	--color-on-primary: var(--on-accent, #fff);
+}
 .feature-detail * {
 	box-sizing: border-box;
 }
@@ -133,19 +141,6 @@
 .feature-detail .controls > a:not(.feature-cta) {
 	align-self: center;
 }
-.feature-detail .controls button,
-.feature-detail .run {
-	border: 1px solid currentColor;
-	background: transparent;
-	color: inherit;
-	border-radius: 8px;
-	padding: 9px 14px;
-}
-.feature-detail .controls button[aria-pressed='true'] {
-	background: var(--accent);
-	color: var(--on-accent);
-	border-color: var(--accent);
-}
 .feature-detail .orb {
 	width: 66px;
 	height: 66px;
@@ -176,9 +171,6 @@
 .feature-detail .memory .controls {
 	margin-top: 30px;
 }
-.feature-detail .memory .controls button[aria-pressed='true'] {
-	background: var(--accent);
-}
 .feature-detail .secrets {
 	background: var(--canvas);
 	color: var(--text);
@@ -196,11 +188,6 @@
 .feature-detail .result {
 	font-size: 17px;
 	min-height: 50px;
-}
-.feature-detail .secrets .run {
-	background: var(--accent);
-	color: var(--on-accent);
-	border: 0;
 }
 .feature-detail .packages {
 	background: var(--canvas);
@@ -253,9 +240,6 @@
 .feature-detail .stamp small {
 	color: var(--muted);
 }
-.feature-detail .stamp button {
-	font-size: 14px;
-}
 .feature-detail .triggers {
 	background: var(--canvas);
 }
@@ -265,10 +249,6 @@
 }
 .feature-detail .triggers .lead {
 	max-width: 720px;
-}
-.feature-detail .triggers .run {
-	background: var(--accent);
-	color: var(--on-accent);
 }
 .feature-detail .integrations {
 	background: var(--canvas);
@@ -298,18 +278,6 @@
 	margin-left: auto;
 	font-size: 12px;
 	color: var(--muted);
-}
-.feature-detail .taskrow button {
-	border: 1px solid var(--border);
-	border-radius: 5px;
-	background: transparent;
-	width: 28px;
-	height: 28px;
-	flex-shrink: 0;
-}
-.feature-detail .taskrow button[aria-pressed='true'] {
-	background: var(--accent);
-	color: var(--on-accent);
 }
 .feature-detail .agentview {
 	background: var(--surface);
@@ -449,13 +417,8 @@
 	height: auto;
 	overflow: visible;
 }
-.feature-detail .story-section button,
 .feature-detail .story-section select {
 	min-height: 44px;
-}
-.feature-detail .story-section button:disabled {
-	cursor: default;
-	opacity: 0.6;
 }
 .feature-detail .story-section [role='status'] {
 	min-height: 1.6em;
@@ -712,23 +675,6 @@
 	height: 18px;
 	accent-color: var(--accent);
 }
-.feature-detail .pt-options button,
-.feature-detail #pt-copy-edit {
-	padding: 12px 16px;
-	border: 1px solid var(--border);
-	background: var(--surface);
-	color: var(--text);
-	border-radius: 5px;
-	cursor: pointer;
-}
-.feature-detail .pt-options button:disabled {
-	opacity: 0.4;
-	cursor: default;
-}
-.feature-detail .pt-options button:not(:disabled):hover,
-.feature-detail #pt-copy-edit:hover {
-	background: var(--selected);
-}
 .feature-detail .pt-status {
 	min-height: 54px;
 	color: var(--muted);
@@ -848,9 +794,6 @@
 	}
 	.feature-detail .pt-signal-list strong {
 		font-size: 21px;
-	}
-	.feature-detail .pt-options button {
-		flex-grow: 1;
 	}
 }
 @media (prefers-reduced-motion: reduce) {
@@ -1133,12 +1076,6 @@
 	gap: 5px;
 	background: var(--ui-stage);
 }
-.feature-detail .bench .controls button {
-	padding: 6px 12px;
-	font-size: 12px;
-	border: 0;
-	border-radius: 6px;
-}
 .feature-detail .bench .contents {
 	padding: 25px;
 	min-height: 190px;
@@ -1157,10 +1094,6 @@
 }
 .feature-detail .stamp small {
 	font-size: 11px;
-}
-.feature-detail .stamp button {
-	font-size: 12px;
-	padding: 7px 10px;
 }
 .feature-detail .story-section svg:not(.pw-wires) {
 	max-width: 430px;
@@ -1238,9 +1171,8 @@
 		16px/1.6 var(--font-family),
 		system-ui;
 }
-/* The CTA pair keeps its shared pill typography. */
-.feature-overview
-	:is(button:where(:not(.feature-cta-actions > *)), input, select) {
+/* Zero specificity so shared components keep their own typography. */
+:where(.feature-overview) :is(button, input, select) {
 	font: inherit;
 	color: inherit;
 }
@@ -1533,25 +1465,6 @@
 	font-size: 12px;
 }
 
-.feature-overview .demo-control {
-	min-height: 32px;
-	padding: 4px 12px;
-	border: 1px solid var(--line);
-	border-radius: 99px;
-	background: var(--surface);
-	color: var(--text);
-	font-size: 12px;
-}
-
-.feature-overview .demo-control:hover {
-	border-color: var(--accent);
-}
-
-.feature-overview .demo-control[aria-pressed='true'] {
-	border-color: var(--accent);
-	background: color-mix(in oklab, var(--pw-accent) 16%, var(--surface));
-}
-
 .feature-overview .demo .receipt {
 	margin: 0;
 	min-height: 2.6em;
@@ -1566,4 +1479,312 @@
 .feature-overview .feature {
 	content-visibility: auto;
 	contain-intrinsic-size: auto 640px;
+}
+
+/* Example-led feature pages (skills, agent profiles, execution contexts,
+   email, files): one accent hue each and a shared example window. */
+.feature-detail .skills,
+.feature-detail:has(.skills) {
+	--hue: 205;
+}
+.feature-detail .agent-profiles,
+.feature-detail:has(.agent-profiles) {
+	--hue: 5;
+}
+.feature-detail .context,
+.feature-detail:has(.context) {
+	--hue: 275;
+}
+.feature-detail .email,
+.feature-detail:has(.email) {
+	--hue: 55;
+}
+.feature-detail .files,
+.feature-detail:has(.files) {
+	--hue: 180;
+}
+.feature-detail :is(.skills, .agent-profiles, .context, .email, .files) h1 em {
+	font-style: normal;
+	color: var(--accent);
+}
+.feature-detail .fx-tabs {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 5px;
+	padding: 10px 16px;
+	border-bottom: 1px solid var(--ui-line);
+	background: var(--ui-stage);
+}
+.feature-detail .fx-code {
+	margin: 0;
+	padding: 20px 18px;
+	font:
+		13px/1.75 ui-monospace,
+		monospace;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	tab-size: 2;
+}
+.feature-detail .fx-tabs + .fx-code {
+	min-height: 250px;
+}
+@media (max-width: 800px) {
+	.feature-detail .fx-code {
+		font-size: 12px;
+		padding: 16px 14px;
+	}
+	.feature-detail .fx-tabs + .fx-code {
+		min-height: 0;
+	}
+}
+.feature-detail .story-section .fx-example {
+	margin-top: 18px;
+}
+.feature-detail .story-section p + h3 {
+	margin-top: 36px;
+}
+.feature-detail .fx-availability {
+	font-size: 14px;
+	color: var(--muted);
+	max-width: 550px;
+	margin: 18px 0 0;
+	padding-left: 12px;
+	border-left: 3px solid var(--accent);
+}
+.feature-detail .fx-points {
+	margin: 18px 0;
+	padding-left: 20px;
+	max-width: 55ch;
+	line-height: 1.65;
+}
+.feature-detail .fx-points li + li {
+	margin-top: 8px;
+}
+.feature-detail .fx-points code,
+.feature-detail .story-section p code,
+.feature-detail .fx-availability code {
+	font-size: 0.9em;
+	overflow-wrap: anywhere;
+}
+.feature-detail .fx-prompts {
+	margin-top: 0;
+	border-top: 0;
+	padding-top: 0;
+}
+
+/* `/features` overview: links to the example-led feature pages. */
+.feature-overview .more {
+	margin-top: 4rem;
+}
+.feature-overview .more h2 {
+	font: 700 32px/1.12 var(--font-display);
+	margin: 0 0 1.5rem;
+}
+.feature-overview .more ul {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+	gap: 1rem;
+}
+.feature-overview .more a:not(.feature-cta) {
+	display: flex;
+	gap: 0.85rem;
+	align-items: center;
+	height: 100%;
+	padding: 1rem;
+	border: 1px solid var(--line);
+	border-radius: 1rem;
+	background: var(--surface);
+	color: var(--text);
+	text-decoration: none;
+}
+.feature-overview .more a:hover {
+	border-color: var(--accent);
+}
+.feature-overview .more img {
+	flex-shrink: 0;
+}
+.feature-overview .more span {
+	display: grid;
+	gap: 0.2rem;
+}
+.feature-overview .more small {
+	color: var(--muted);
+	font-size: 0.85rem;
+	line-height: 1.4;
+}
+
+/* `/features/files` hero: a Kody page with labelled live cursors. Mirrors
+   the workspace page editor (`workspace-page-editor.tsx`). */
+.feature-detail .fx-page {
+	margin: 0;
+}
+.feature-detail .fx-page-bar {
+	gap: 12px;
+	padding: 10px 12px 10px 18px;
+}
+.feature-detail .fx-crumbs {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	min-width: 0;
+	margin-right: auto;
+	color: var(--muted);
+	white-space: nowrap;
+	overflow: hidden;
+}
+.feature-detail .fx-crumbs strong {
+	color: var(--text);
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.feature-detail .fx-crumb-sep {
+	opacity: 0.7;
+}
+.feature-detail .fx-presence {
+	display: flex;
+	flex-shrink: 0;
+}
+.feature-detail .fx-avatar {
+	position: relative;
+	display: grid;
+	place-items: center;
+	width: 24px;
+	height: 24px;
+	margin-left: -5px;
+	border: 2px solid var(--who);
+	border-radius: 50%;
+	background: var(--surface);
+	color: var(--text);
+	font-size: 11px;
+	font-weight: 600;
+}
+.feature-detail .fx-avatar .fx-agent-icon {
+	width: 12px;
+	height: 12px;
+}
+.feature-detail .fx-sync {
+	min-width: 7ch;
+	flex-shrink: 0;
+	color: var(--muted);
+	font-size: 12px;
+	text-align: end;
+}
+.feature-detail .fx-play {
+	flex-shrink: 0;
+	min-width: 11ch;
+}
+.feature-detail .fx-doc {
+	padding: 30px 28px 26px 34px;
+	font-size: 15px;
+	line-height: 1.65;
+	transition: opacity 320ms ease;
+}
+.feature-detail .fx-doc[data-fading] {
+	opacity: 0;
+}
+.feature-detail .fx-block {
+	display: flex;
+	align-items: baseline;
+	gap: 8px;
+	margin-bottom: 4px;
+	padding: 2px 0;
+}
+.feature-detail .fx-block[data-kind='heading'] {
+	font-size: 1.45rem;
+	font-weight: 660;
+	line-height: 1.3;
+	letter-spacing: -0.02em;
+	margin-bottom: 10px;
+}
+.feature-detail .fx-block[data-kind='callout'] {
+	margin-top: 10px;
+	padding: 8px 14px;
+	border: 1px solid var(--ui-line);
+	border-radius: 8px;
+	background: var(--ui-stage);
+}
+.feature-detail .fx-block input {
+	flex-shrink: 0;
+	pointer-events: none;
+	align-self: center;
+	opacity: 1;
+}
+.feature-detail .fx-text {
+	position: relative;
+	flex: 1 1 0;
+	min-width: 0;
+	min-height: 1lh;
+	overflow-wrap: anywhere;
+}
+.feature-detail .fx-text-size,
+.feature-detail .fx-untyped {
+	visibility: hidden;
+}
+.feature-detail .fx-text-content {
+	position: absolute;
+	inset: 0;
+}
+.feature-detail .fx-text [data-selected] {
+	background: color-mix(in oklab, var(--who) 25%, transparent);
+	border-radius: 2px;
+}
+.feature-detail .fx-caret {
+	position: relative;
+}
+.feature-detail .fx-caret::before {
+	content: '';
+	position: absolute;
+	inset-block: 0;
+	left: -1px;
+	width: 2px;
+	background: var(--who);
+}
+.feature-detail .fx-caret-label {
+	position: absolute;
+	bottom: 100%;
+	left: -1px;
+	z-index: 1;
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	padding: 1px 5px;
+	border-radius: 3px 3px 3px 0;
+	background: var(--who);
+	color: #fff;
+	font-size: 11px;
+	font-weight: 600;
+	font-style: normal;
+	letter-spacing: 0;
+	line-height: 1.45;
+	white-space: nowrap;
+}
+.feature-detail .fx-caret[data-flip] .fx-caret-label {
+	left: auto;
+	right: -3px;
+	border-radius: 3px 3px 0 3px;
+}
+.feature-detail .fx-agent-icon {
+	display: inline-block;
+	width: 11px;
+	height: 11px;
+	background: currentColor;
+	mask: var(--icon) center / contain no-repeat;
+	-webkit-mask: var(--icon) center / contain no-repeat;
+}
+@media (max-width: 800px) {
+	.feature-detail .fx-doc {
+		padding: 26px 18px 20px 20px;
+		font-size: 14px;
+	}
+	.feature-detail .fx-crumbs > :not(strong) {
+		display: none;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.feature-detail .fx-doc {
+		transition: none;
+	}
 }

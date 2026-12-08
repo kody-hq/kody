@@ -5,11 +5,32 @@
 		"./tools/oxlint/oxlint-rules.json"
 	],
 	"plugins": ["import", "jsx-a11y", "react", "typescript", "vitest"],
+	"ignorePatterns": ["packages/worker/worker-configuration.d.ts"],
+	"options": {
+		"reportUnusedDisableDirectives": "error"
+	},
 	"overrides": [
 		{
 			"files": ["**/*.ts", "**/*.tsx"],
 			"rules": {
 				"import/consistent-type-specifier-style": "off"
+			}
+		},
+		{
+			"files": [
+				"packages/worker/src/codemode-normalize-load.ts",
+				"packages/worker/src/isomorphic-git-load.ts",
+				"packages/worker/src/postal-mime-load.ts",
+				"packages/worker/src/module-source.ts"
+			],
+			"rules": {
+				"typescript/consistent-type-imports": "off"
+			}
+		},
+		{
+			"files": ["packages/dev-runtime/test/**"],
+			"rules": {
+				"vitest/no-import-node-test": "off"
 			}
 		},
 		{

@@ -1,4 +1,6 @@
 /** @jsxImportSource @emotion/react */
+import { Button } from '../components/button.tsx'
+import { spacing } from '#universal/styles/tokens.ts'
 import { useId, useMemo, useState } from 'react'
 import { scaleLinear } from 'd3-scale'
 import { defineChart } from '@tanstack/charts'
@@ -6,7 +8,6 @@ import { treemap } from '@tanstack/charts/hierarchy/treemap'
 import { tooltip } from '@tanstack/charts/tooltip'
 import { chartColor, formatCompactNumber } from '#client/charts/chart-theme.ts'
 import { workbookContrastTextColor } from '#universal/workbook-display.ts'
-import { getGhostButtonCss } from '#universal/styles/style-primitives.ts'
 import { Combobox } from '../components/combobox.tsx'
 import { renderIcon } from '../components/icon.tsx'
 import { Chart } from './chart.tsx'
@@ -19,7 +20,7 @@ type TreemapInput = {
 	color?: number
 }
 
-export function workbookTreemapHierarchy(rows: TreemapInput[]) {
+export function workbookTreemapHierarchy(rows: Array<TreemapInput>) {
 	const byId = new Map<string, TreemapInput>()
 	const parents = new Set<string>()
 	for (const row of rows) {
@@ -75,7 +76,7 @@ export function TreemapChart({
 	const branchPicker = useId()
 	const navigation = useMemo(() => {
 		const byId = new Map(nodes.map((node) => [node.id, node]))
-		const children = new Map<string, string[]>()
+		const children = new Map<string, Array<string>>()
 		for (const { id, parentId } of nodes) {
 			if (parentId === null) continue
 			const siblings = children.get(parentId) ?? []
@@ -104,7 +105,7 @@ export function TreemapChart({
 		}
 		const nextBranch = new Map<string, string>()
 		const visible: typeof nodes = [{ ...current, parentId: null }]
-		const branches: string[] = []
+		const branches: Array<string> = []
 		for (const child of children.get(current.id) ?? []) {
 			const descendants = [child]
 			for (let index = 0; index < descendants.length; index++) {
@@ -191,7 +192,7 @@ export function TreemapChart({
 						display: 'flex',
 						flexWrap: 'wrap',
 						alignItems: 'center',
-						gap: 6,
+						gap: `calc(${spacing.xs} * 6 / 4)`,
 					}}
 				>
 					<nav
@@ -200,26 +201,31 @@ export function TreemapChart({
 							display: 'flex',
 							flexWrap: 'wrap',
 							alignItems: 'center',
-							gap: 4,
+							gap: spacing.xs,
 							fontSize: '0.8125rem',
 						}}
 					>
 						{navigation.path.map((id, index) => (
 							<span
 								key={id}
-								css={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
+								css={{
+									display: 'inline-flex',
+									alignItems: 'center',
+									gap: spacing.xs,
+								}}
 							>
 								{index > 0 && renderIcon('chevron-right', { size: '12px' })}
 								{index === navigation.path.length - 1 ? (
 									<span aria-current="location">{id}</span>
 								) : (
-									<button
+									<Button
 										type="button"
-										css={getGhostButtonCss({ size: 'sm' })}
+										variant="ghost"
+										size="sm"
 										onClick={() => setDrilled(id)}
 									>
 										{id}
-									</button>
+									</Button>
 								)}
 							</span>
 						))}

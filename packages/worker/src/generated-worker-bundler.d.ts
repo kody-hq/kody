@@ -27,7 +27,13 @@ declare module '*/node_modules/.kody-generated/local-execute-runtime-support.mjs
 	export const localExecuteHostRuntimeModuleName: 'kody:runtime'
 	export function createLocalExecuteRuntimeShimSource(
 		modulePath?: string,
-		options?: { packageBindings?: Record<string, string> },
+		options?: {
+			packageBindings?: Record<string, string>
+			packageApps?: Record<
+				string,
+				{ hostedUrl: string | null; appBasePath: string | null }
+			>
+		},
 	): string
 	export function createLocalExecutePackageRuntimeModuleSource(
 		packageId: string,
@@ -35,7 +41,12 @@ declare module '*/node_modules/.kody-generated/local-execute-runtime-support.mjs
 }
 
 declare module '*/node_modules/.kody-generated/isomorphic-git.mjs' {
-	export { git, http, createGit } from './repo/isomorphic-git-module.ts'
+	export {
+		git,
+		http,
+		createGit,
+		Inflate,
+	} from './repo/isomorphic-git-module.ts'
 }
 
 declare module '*/node_modules/.kody-generated/postal-mime.mjs' {
@@ -43,7 +54,17 @@ declare module '*/node_modules/.kody-generated/postal-mime.mjs' {
 }
 
 declare module '*/node_modules/.kody-generated/codemode-normalize.mjs' {
-	export { normalizeCode } from './mcp/codemode-normalize-module.ts'
+	export {
+		normalizeCode,
+		parseJavaScript,
+	} from './mcp/codemode-normalize-module.ts'
+}
+
+declare module '*/node_modules/.kody-generated/module-source-parser.mjs' {
+	export {
+		parse,
+		parseCompactJavaScriptModule,
+	} from './module-source-parser-module.ts'
 }
 
 declare module '*/node_modules/.kody-generated/disposable-email-domains.mjs' {

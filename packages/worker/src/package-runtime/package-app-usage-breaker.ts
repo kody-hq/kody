@@ -1,3 +1,4 @@
+import { isolateCollection } from '@kody-internal/shared/isolate-state.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	BudgetLimitError,
@@ -45,7 +46,7 @@ export const packageAppUsageBreakerCooldownMs = 10_000
 const breakerEntryTtlSeconds = 24 * 60 * 60
 const isolateStateTtlMs = 5_000
 export const asyncCheckIntervalMs = 5_000
-export const defaultPackageAppUsageBreakerLimitPercent = 100
+const defaultPackageAppUsageBreakerLimitPercent = 100
 // Per-isolate maps are keyed by visitor, so cap them; clearing only costs a
 // re-read of the deny entry and one extra async check.
 const maxIsolateScopes = 10_000
@@ -66,23 +67,14 @@ type BreakerEnv = Pick<
 	'BUNDLE_ARTIFACTS_KV' | 'PACKAGE_APP_USAGE_BREAKER_LIMIT_PERCENT'
 >
 
-const isolateState = new Map<
-	string,
-	{ entry: BreakerEntry | null; expiresAt: number }
->()
-const probesInFlight = new Set<string>()
-const lastAsyncCheckAt = new Map<string, number>()
+const isolateState = isolateCollection(
+	new Map<string, { entry: BreakerEntry | null; expiresAt: number }>(),
+)
+const probesInFlight = isolateCollection(new Set<string>())
+const lastAsyncCheckAt = isolateCollection(new Map<string, number>())
 // Bumped on every local open or close, so a KV read that started earlier
 // cannot overwrite the newer state when it resolves.
-const scopeGeneration = new Map<string, number>()
-
-/** Clears per-isolate breaker state between tests. */
-export function resetPackageAppUsageBreakerForTests() {
-	isolateState.clear()
-	probesInFlight.clear()
-	lastAsyncCheckAt.clear()
-	scopeGeneration.clear()
-}
+const scopeGeneration = isolateCollection(new Map<string, number>())
 
 function breakerScope(ownerId: OwnerId, actorId: string | null) {
 	return `${ownerId}:${actorId ?? '-'}`
@@ -187,14 +179,55 @@ function setLocalState(
 	rememberBounded(isolateState, scope, state)
 }
 
-async function readEntry(env: BreakerEnv, scope: string, now: number) {
+/** A started anonymous usage read that a later gate call can await. */
+export type PackageAppUsageRead = {
+	kv: BreakerEnv['BUNDLE_ARTIFACTS_KV']
+	scope: string
+	generation: number
+	startedAt: number
+	pending: Promise<unknown>
+}
+
+/** Start the anonymous usage-denial KV read used by a package-app request. */
+export function prefetchAnonymousPackageAppUsage(
+	env: BreakerEnv,
+	ownerId: OwnerId,
+): PackageAppUsageRead | undefined {
+	if (!env.BUNDLE_ARTIFACTS_KV) return undefined
+	const scope = breakerScope(ownerId, null)
+	const startedAt = Date.now()
 	const cached = isolateState.get(scope)
-	if (cached && cached.expiresAt > now) return cached.entry
+	if (cached && cached.expiresAt > startedAt) return undefined
 	const generation = scopeGeneration.get(scope) ?? 0
-	const stored = await env.BUNDLE_ARTIFACTS_KV.get(
+	const pending = readStoredEntry(env, scope)
+	pending.catch(() => {}) // The gate observes this only after earlier checks pass.
+	return { kv: env.BUNDLE_ARTIFACTS_KV, scope, generation, startedAt, pending }
+}
+
+async function readStoredEntry(env: BreakerEnv, scope: string) {
+	return await env.BUNDLE_ARTIFACTS_KV.get(
 		`${breakerKeyPrefix}:${scope}`,
 		'json',
 	)
+}
+
+async function readEntry(
+	env: BreakerEnv,
+	scope: string,
+	now: number,
+	prefetched?: PackageAppUsageRead,
+) {
+	const cached = isolateState.get(scope)
+	if (cached && cached.expiresAt > now) return cached.entry
+	const generation = scopeGeneration.get(scope) ?? 0
+	const read =
+		prefetched?.scope === scope &&
+		prefetched.kv === env.BUNDLE_ARTIFACTS_KV &&
+		prefetched.generation === generation &&
+		now < prefetched.startedAt + isolateStateTtlMs
+			? prefetched
+			: undefined
+	const stored = await (read?.pending ?? readStoredEntry(env, scope))
 	const entry = isBreakerEntry(stored) ? stored : null
 	if ((scopeGeneration.get(scope) ?? 0) !== generation) {
 		const local = isolateState.get(scope)
@@ -202,7 +235,7 @@ async function readEntry(env: BreakerEnv, scope: string, now: number) {
 	}
 	rememberBounded(isolateState, scope, {
 		entry,
-		expiresAt: now + isolateStateTtlMs,
+		expiresAt: (read?.startedAt ?? now) + isolateStateTtlMs,
 	})
 	return entry
 }
@@ -321,6 +354,7 @@ export async function gatePackageAppUsage(input: {
 	/** The usage check; throws a usage denial when the org is over its limit. */
 	check: () => Promise<void>
 	waitUntil: (promise: Promise<unknown>) => void
+	prefetched?: PackageAppUsageRead
 	now?: number
 }): Promise<void> {
 	const clock = () => input.now ?? Date.now()
@@ -328,7 +362,7 @@ export async function gatePackageAppUsage(input: {
 	const scope = breakerScope(input.ownerId, input.actorId)
 	let entry: BreakerEntry | null
 	try {
-		entry = await readEntry(input.env, scope, now)
+		entry = await readEntry(input.env, scope, now, input.prefetched)
 	} catch (error) {
 		console.warn('package-app-usage-breaker-read-failed', error)
 		const outcome = await runCheck(input.env, input.check)

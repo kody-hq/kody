@@ -1,5 +1,10 @@
-import { toServingSourceView } from '#worker/repo/serving-commit.ts'
+import {
+	toPinnedSourceView,
+	toServingSourceView,
+	toUnheldSourceView,
+} from '#worker/repo/serving-commit.ts'
 import { runD1WithRetry } from '#worker/d1-retry.ts'
+import { deferWork } from '#worker/deferred-work.ts'
 import {
 	getEntitySourceById,
 	listEntitySourcesByIds,
@@ -33,7 +38,7 @@ export type LoadedPackageManifest = {
 const packageSourceCache = new PromiseLruCache<LoadedPackageSource>({
 	byteBudget: packageArtifactCacheBudget,
 })
-const packageManifestCache = new PromiseLruCache<LoadedPackageManifest>()
+const packageManifestCache = new PromiseLruCache<AuthoredPackageJson>()
 
 function deepFreeze<T>(value: T, seen = new WeakSet<object>()): T {
 	if (value && typeof value === 'object') {
@@ -185,7 +190,9 @@ export async function loadPackageSourceRowForUser(input: {
 			},
 		])
 		queueMicrotask(() => {
-			void flushPackageSourceRowBatch(db)
+			deferWork('package-source-row-batch-failed', () =>
+				flushPackageSourceRowBatch(db),
+			)
 		})
 	})
 }
@@ -198,35 +205,35 @@ async function flushPackageSourceRowBatch(db: D1Database) {
 	const uniqueIds = [...new Set(pending.map((request) => request.sourceId))]
 	const uniqueUserIds = [...new Set(pending.map((request) => request.userId))]
 	const [singleUserId] = uniqueUserIds
-	try {
-		const rowsById =
-			uniqueUserIds.length === 1 && singleUserId
-				? await loadPackageSourceRowsForUser({
-						env: { APP_DB: db },
-						userId: singleUserId,
-						sourceIds: uniqueIds,
-					})
-				: new Map(
-						(
-							await runD1WithRetry(() => listEntitySourcesByIds(db, uniqueIds))
-						).map((row) => [row.id, row]),
-					)
-		for (const request of pending) {
-			const source = rowsById.get(request.sourceId)
-			if (!source || source.user_id !== request.userId) {
-				request.reject(
-					new Error(
-						`Saved package source "${request.sourceId}" was not found.`,
-					),
-				)
-				continue
-			}
-			request.resolve(source)
+	const loaded = await (async () =>
+		uniqueUserIds.length === 1 && singleUserId
+			? await loadPackageSourceRowsForUser({
+					env: { APP_DB: db },
+					userId: singleUserId,
+					sourceIds: uniqueIds,
+				})
+			: new Map(
+					(
+						await runD1WithRetry(() => listEntitySourcesByIds(db, uniqueIds))
+					).map((row) => [row.id, row]),
+				))().then(
+		(rowsById) => ({ ok: true as const, rowsById }),
+		(error: unknown) => ({ ok: false as const, error }),
+	)
+	if (!loaded.ok) {
+		for (const request of pending) request.reject(loaded.error)
+		return
+	}
+	const { rowsById } = loaded
+	for (const request of pending) {
+		const source = rowsById.get(request.sourceId)
+		if (!source || source.user_id !== request.userId) {
+			request.reject(
+				new Error(`Saved package source "${request.sourceId}" was not found.`),
+			)
+			continue
 		}
-	} catch (error) {
-		for (const request of pending) {
-			request.reject(error)
-		}
+		request.resolve(source)
 	}
 }
 
@@ -303,14 +310,20 @@ export async function loadPackageSourceBySourceId(input: {
 /**
  * {@link loadPackageSourceBySourceId} at the serving commit: what runtime
  * readers (apps, modules, `kody:@` imports) run while a publish still builds.
+ * `commit` pins an earlier published commit instead.
  */
 export async function loadServingPackageSourceBySourceId(input: {
 	env: Env
 	baseUrl: string
 	userId: string
 	sourceId: string
+	commit?: string | null
 }): Promise<LoadedPackageSource> {
-	return await loadPackageSourceForView(input, toServingSourceView)
+	const { commit } = input
+	return await loadPackageSourceForView(
+		input,
+		commit ? (row) => toPinnedSourceView(row, commit) : toServingSourceView,
+	)
 }
 
 async function loadPackageSourceForView(
@@ -356,11 +369,18 @@ async function loadPackageSourceForView(
 	})
 }
 
+/**
+ * The manifest an app's definitions follow: the published commit, or the
+ * serving commit while the published one is held for approval
+ * (`toUnheldSourceView`). `commit` pins one published commit instead, for
+ * code that inspects that exact commit (such as its capability approval).
+ */
 export async function loadPackageManifestBySourceId(input: {
 	env: Env
 	baseUrl: string
 	userId: string
 	sourceId: string
+	commit?: string | null
 }): Promise<LoadedPackageManifest> {
 	if (!canResolveRepoBackedPackageSource(input.env)) {
 		throw new Error('Saved package source bindings are not available.')
@@ -370,10 +390,13 @@ export async function loadPackageManifestBySourceId(input: {
 		userId: input.userId,
 		sourceId: input.sourceId,
 	})
+	const { commit } = input
 	return await loadPackageManifestForSource({
 		env: input.env,
 		userId: input.userId,
-		source,
+		source: commit
+			? toPinnedSourceView(source, commit)
+			: toUnheldSourceView(source),
 	})
 }
 
@@ -416,41 +439,17 @@ export async function loadPackageManifestForSource(input: {
 		userId: input.userId,
 		source,
 	})
-	if (!cacheKey) {
+	const loadManifest = async () => {
 		const published = await loadPublishedEntityManifest({
 			env: input.env,
 			userId: input.userId,
 			sourceId: source.id,
 			source,
 		})
-		return Object.freeze({
-			source,
-			manifest: parsePackageManifest({
-				source,
-				content: published.content,
-			}),
-		}) as LoadedPackageManifest
+		return parsePackageManifest({ source, content: published.content })
 	}
-	const cachedManifest = packageManifestCache.get(cacheKey)
-	if (cachedManifest) {
-		return await cachedManifest
-	}
-	return await packageManifestCache.getOrCreate({
-		cacheKey,
-		create: async () => {
-			const published = await loadPublishedEntityManifest({
-				env: input.env,
-				userId: input.userId,
-				sourceId: source.id,
-				source,
-			})
-			return Object.freeze({
-				source,
-				manifest: parsePackageManifest({
-					source,
-					content: published.content,
-				}),
-			}) as LoadedPackageManifest
-		},
-	})
+	const manifest = cacheKey
+		? await packageManifestCache.getOrCreate({ cacheKey, create: loadManifest })
+		: await loadManifest()
+	return Object.freeze({ source, manifest })
 }

@@ -1,4 +1,6 @@
 /** @jsxImportSource @emotion/react */
+import { Field } from '../components/field.tsx'
+import { Button } from '../components/button.tsx'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
 import { createUiFeedback, type UiFeedback } from '#client/ui-feedback.ts'
 import {
@@ -6,14 +8,7 @@ import {
 	removeAdminReservedUsernames,
 } from '#start/server/admin-mutations'
 import type { AdminReservedUsernamesLoaderData } from '#universal/loader-data.ts'
-import {
-	cardCss,
-	descriptionCss,
-	fieldCss,
-	fieldLabelCss,
-	getGhostButtonCss,
-	getPillButtonCss,
-} from '#universal/styles/style-primitives.ts'
+import { cardCss, descriptionCss } from '#universal/styles/style-primitives.ts'
 import { colors, mq, spacing, typography } from '#universal/styles/tokens.ts'
 import { useState, type FormEvent } from 'react'
 import { useMutation } from '@tanstack/react-query'
@@ -25,10 +20,11 @@ import {
 	AccountManagementShell,
 	AdminPageHeader,
 	IdValue,
-	accountInputCss,
-	accountTextareaCss,
 } from './account-management-components.tsx'
+import { Input, Textarea } from '../components/input.tsx'
 type ActionState = 'idle' | 'adding' | 'removing'
+const builtInPreviewCount = 60
+
 export function AdminReservedUsernamesPage(props: {
 	payload: AdminReservedUsernamesLoaderData
 	currentHref: string
@@ -109,16 +105,18 @@ export function AdminReservedUsernamesPage(props: {
 		)
 		if (saved) form.reset()
 	}
-	const primaryButtonCss = getPillButtonCss({ size: 'sm' })
-	const secondaryButtonCss = getGhostButtonCss({ size: 'sm' })
 	const currentHref = props.currentHref
 	const pending = false
 	const status: string = 'ready'
 	const isMutating = actionState !== 'idle'
+	const [showAllBuiltIn, setShowAllBuiltIn] = useState(false)
 	const normalizedQuery = builtInQuery.trim().toLowerCase()
-	const visibleBuiltIn = normalizedQuery
+	const matchingBuiltIn = normalizedQuery
 		? builtIn.filter((name) => name.includes(normalizedQuery))
 		: builtIn
+	const visibleBuiltIn = showAllBuiltIn
+		? matchingBuiltIn
+		: matchingBuiltIn.slice(0, builtInPreviewCount)
 	return (
 		<AccountManagementShell
 			layout="list"
@@ -144,24 +142,22 @@ export function AdminReservedUsernamesPage(props: {
 				asForm
 				onSubmit={handleAddSubmit}
 			>
-				<label css={fieldCss}>
-					<span css={fieldLabelCss}>Usernames</span>
-					<textarea
-						data-field-ring
+				<Field label="Usernames">
+					<Textarea
 						name="usernames"
 						rows={4}
 						placeholder="autodiscover, mta-sts"
 						disabled={isMutating}
-						css={accountTextareaCss}
 					/>
-				</label>
-				<button
+				</Field>
+				<Button
 					type="submit"
 					disabled={isMutating}
-					css={{ ...primaryButtonCss, justifySelf: 'start' }}
+					variant="primary"
+					css={{ justifySelf: 'start' }}
 				>
 					{actionState === 'adding' ? 'Adding…' : 'Add'}
-				</button>
+				</Button>
 			</AccountManagementPanel>
 			<section css={cardCss}>
 				<h2
@@ -182,7 +178,13 @@ export function AdminReservedUsernamesPage(props: {
 						No registered usernames collide with the effective reserved set.
 					</p>
 				) : null}
-				<div css={{ display: 'grid', gap: spacing.sm }}>
+				<div
+					css={{
+						display: 'grid',
+						gridTemplateColumns: 'minmax(0, 1fr)',
+						gap: spacing.sm,
+					}}
+				>
 					{conflicts.map((conflict) => (
 						<div
 							key={conflict.stableUserId}
@@ -191,6 +193,8 @@ export function AdminReservedUsernamesPage(props: {
 								justifyContent: 'space-between',
 								gap: spacing.md,
 								flexWrap: 'wrap',
+								minWidth: 0,
+								'& > *': { minWidth: 0, maxWidth: '100%' },
 							}}
 						>
 							<strong>{conflict.username}</strong>
@@ -230,7 +234,7 @@ export function AdminReservedUsernamesPage(props: {
 							}}
 						>
 							<code>{username}</code>
-							<button
+							<Button
 								type="button"
 								disabled={isMutating}
 								onClick={() =>
@@ -244,10 +248,10 @@ export function AdminReservedUsernamesPage(props: {
 										'removing',
 									)
 								}
-								css={secondaryButtonCss}
+								variant="secondary"
 							>
 								{actionState === 'removing' ? 'Removing…' : 'Remove'}
-							</button>
+							</Button>
 						</div>
 					))}
 				</div>
@@ -283,7 +287,7 @@ export function AdminReservedUsernamesPage(props: {
 							}}
 						>
 							<code>{username}</code>
-							<button
+							<Button
 								type="button"
 								disabled={isMutating}
 								onClick={() =>
@@ -297,10 +301,10 @@ export function AdminReservedUsernamesPage(props: {
 										'adding',
 									)
 								}
-								css={primaryButtonCss}
+								variant="primary"
 							>
 								Restore
-							</button>
+							</Button>
 						</div>
 					))}
 				</div>
@@ -319,10 +323,8 @@ export function AdminReservedUsernamesPage(props: {
 					Code-defined denylist. Search to filter. These stay reserved unless
 					moved to Unreserved built-ins.
 				</p>
-				<label css={fieldCss}>
-					<span css={fieldLabelCss}>Search</span>
-					<input
-						data-field-ring
+				<Field label="Search">
+					<Input
 						type="text"
 						role="searchbox"
 						inputMode="search"
@@ -332,11 +334,10 @@ export function AdminReservedUsernamesPage(props: {
 							if (!(event.currentTarget instanceof HTMLInputElement)) return
 							setBuiltInQuery(event.currentTarget.value)
 						}}
-						css={accountInputCss}
 					/>
-				</label>
+				</Field>
 				<p css={{ color: colors.textMuted, margin: 0 }}>
-					{visibleBuiltIn.length} of {builtIn.length} names
+					{matchingBuiltIn.length} of {builtIn.length} names
 				</p>
 				<ul
 					css={{
@@ -360,6 +361,21 @@ export function AdminReservedUsernamesPage(props: {
 						</li>
 					))}
 				</ul>
+				{matchingBuiltIn.length > builtInPreviewCount ? (
+					<div>
+						<Button
+							type="button"
+							variant="secondary"
+							size="sm"
+							aria-expanded={showAllBuiltIn}
+							onClick={() => setShowAllBuiltIn((value) => !value)}
+						>
+							{showAllBuiltIn
+								? 'Show fewer'
+								: `Show all (${matchingBuiltIn.length})`}
+						</Button>
+					</div>
+				) : null}
 			</section>
 		</AccountManagementShell>
 	)

@@ -27,6 +27,7 @@ import {
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
+import type { AppEnv } from '#worker/env-schema.ts'
 import {
 	collaborationLimits,
 	decodeCollaborationBytes,
@@ -35,7 +36,7 @@ import {
 beforeAll(async () => {
 	await applyD1Migrations(
 		env.APP_DB,
-		(env as Env & { TEST_MIGRATIONS: D1Migration[] }).TEST_MIGRATIONS,
+		(env as Env & { TEST_MIGRATIONS: Array<D1Migration> }).TEST_MIGRATIONS,
 	)
 })
 async function fixture(initial?: {
@@ -81,7 +82,7 @@ async function fixture(initial?: {
 		env.FILE_ROOM.idFromName(`${ownerId}:file:${fileId}:v1`),
 	)
 	await runInDurableObject(stub, async (instance: FileRoom) => {
-		const bindings = (instance as unknown as { env: Env }).env
+		const bindings = (instance as unknown as { env: AppEnv }).env
 		bindings.FILES_INCLUDED_BYTES = '1000000'
 		bindings.WRANGLER_IS_LOCAL_DEV = 'true'
 		bindings.FILES_COLLABORATION_ENABLED = 'true'
@@ -174,7 +175,7 @@ test('a revision observer receives changes without joining file presence', async
 		true,
 	)
 	const socket = connection.webSocket!
-	const messages: unknown[] = []
+	const messages: Array<unknown> = []
 	socket.addEventListener('message', (event) => {
 		messages.push(JSON.parse(event.data))
 	})
@@ -597,7 +598,7 @@ test('external revisions retain their provider through default changes, range re
 		env.FILE_STORE.idFromName(fileStoreName(f.ownerId)),
 	)
 	await runInDurableObject(storeStub, async (instance: FileStore) => {
-		;(instance as unknown as { env: Env }).env.SECRET_STORE_KEY = keySecret
+		;(instance as unknown as { env: AppEnv }).env.SECRET_STORE_KEY = keySecret
 	})
 	const objects = new Map<string, Uint8Array>()
 	const original = globalThis.fetch
@@ -798,7 +799,7 @@ test('binary replacements advance discussion revisions and reject CRDT byte repl
 		env.FILE_ROOM.idFromName(`${f.ownerId}:file:${imageId}:v1`),
 	)
 	await runInDurableObject(stub, async (instance: FileRoom) => {
-		Object.assign((instance as unknown as { env: Env }).env, {
+		Object.assign((instance as unknown as { env: AppEnv }).env, {
 			WRANGLER_IS_LOCAL_DEV: 'true',
 			FILES_COLLABORATION_ENABLED: 'true',
 			FILES_INCLUDED_BYTES: '1000000',
@@ -1111,4 +1112,179 @@ test('viewers use an approved snapshot until granted access to the live JSON sou
 	expect(
 		await readPresentationLiveData(env, request, f.fileId, f.revisionId),
 	).toEqual({})
+})
+
+type RoomInternals = {
+	resolveAccess: (...args: Array<unknown>) => Promise<unknown>
+	broadcastPresence: () => Promise<void>
+}
+async function openSockets(
+	f: Awaited<ReturnType<typeof fixture>>,
+	count: number,
+	session = { issuedAt: Date.now(), expiresAt: Date.now() + 10 * 60_000 },
+) {
+	return Promise.all(
+		Array.from({ length: count }, async () => {
+			const sessionId = crypto.randomUUID()
+			const socket = (
+				await f.room.openSession(f.request, f.fileId, sessionId, session)
+			).webSocket!
+			socket.accept()
+			const closed = new Promise<number>((resolve) =>
+				socket.addEventListener('close', (event) => resolve(event.code), {
+					once: true,
+				}),
+			)
+			return { sessionId, socket, closed }
+		}),
+	)
+}
+
+test('a broadcast resolves access once per session and still closes revoked sockets', async () => {
+	const f = await fixture()
+	const sockets = await openSockets(f, 3)
+	try {
+		await runInDurableObject(f.stub, async (instance: FileRoom) => {
+			const room = instance as unknown as RoomInternals
+			const resolveAccess = vi.spyOn(room, 'resolveAccess')
+			try {
+				await room.broadcastPresence()
+				expect(resolveAccess).toHaveBeenCalledTimes(1)
+				await room.broadcastPresence()
+				expect(resolveAccess).toHaveBeenCalledTimes(2)
+			} finally {
+				resolveAccess.mockRestore()
+			}
+		})
+		await env.APP_DB.prepare(
+			'UPDATE users SET suspended_at = CURRENT_TIMESTAMP WHERE stable_user_id = ?',
+		)
+			.bind(f.personId)
+			.run()
+		await runInDurableObject(f.stub, async (instance: FileRoom) => {
+			await (instance as unknown as RoomInternals).broadcastPresence()
+		})
+		expect(await Promise.all(sockets.map((s) => s.closed))).toEqual([
+			4003, 4003, 4003,
+		])
+	} finally {
+		for (const { socket } of sockets) socket.close()
+	}
+})
+
+test('a broadcast looks up each person once instead of once per session', async () => {
+	const f = await fixture()
+	// Distinct issuedAt values give each socket its own session key, so the
+	// per-session cache alone cannot dedupe them.
+	const sockets = (
+		await Promise.all(
+			[0, 1, 2].map((offset) =>
+				openSockets(f, 1, {
+					issuedAt: Date.now() - offset * 1000,
+					expiresAt: Date.now() + 10 * 60_000,
+				}),
+			),
+		)
+	).flat()
+	try {
+		await runInDurableObject(f.stub, async (instance: FileRoom) => {
+			const room = instance as unknown as RoomInternals & { env: Env }
+			const prepare = vi.spyOn(room.env.APP_DB, 'prepare')
+			const bindings = room.env as AppEnv
+			const localDev = bindings.WRANGLER_IS_LOCAL_DEV
+			try {
+				// Exercise the D1-backed flag lookup rather than the local override.
+				bindings.WRANGLER_IS_LOCAL_DEV = 'false'
+				await room.broadcastPresence()
+				const sql = prepare.mock.calls.map(([query]) => String(query))
+				expect(
+					sql.filter((query) =>
+						query.includes('FROM users WHERE stable_user_id IN'),
+					),
+				).toHaveLength(1)
+				expect(
+					sql.filter((query) =>
+						query.includes('SELECT id FROM users WHERE stable_user_id ='),
+					),
+				).toHaveLength(1)
+				expect(
+					sql.filter((query) =>
+						query.includes(
+							'SELECT o.id AS org_id, o.slug AS org_slug, m.role AS role',
+						),
+					),
+				).toHaveLength(1)
+			} finally {
+				bindings.WRANGLER_IS_LOCAL_DEV = localDev
+				prepare.mockRestore()
+			}
+		})
+	} finally {
+		for (const { socket } of sockets) socket.close()
+	}
+})
+
+test('a password change invalidates only room sessions issued before it', async () => {
+	const f = await fixture()
+	const now = Date.now()
+	const expiresAt = now + 10 * 60_000
+	const [old] = await openSockets(f, 1, { issuedAt: now - 2000, expiresAt })
+	const [fresh] = await openSockets(f, 1, { issuedAt: now, expiresAt })
+	try {
+		await env.APP_DB.prepare(
+			'UPDATE users SET password_changed_at = ? WHERE stable_user_id = ?',
+		)
+			.bind(new Date(now - 1000).toISOString(), f.personId)
+			.run()
+		await runInDurableObject(f.stub, async (instance: FileRoom, ctx) => {
+			const target = ctx
+				.getWebSockets()
+				.find(
+					(ws) =>
+						ws.deserializeAttachment().presence.sessionId === fresh!.sessionId,
+				)!
+			await (instance as unknown as RoomInternals).broadcastPresence()
+			expect(target.readyState).toBe(WebSocket.OPEN)
+		})
+		expect(await old!.closed).toBe(4003)
+	} finally {
+		old!.socket.close()
+		fresh!.socket.close()
+	}
+})
+
+test('a shared session lookup still closes an expired socket with 4000', async () => {
+	const f = await fixture()
+	const [expired, live] = await openSockets(f, 2)
+	let liveClosed: number | null = null
+	void live!.closed.then((code) => (liveClosed = code))
+	const presence = new Promise<void>((resolve) =>
+		live!.socket.addEventListener('message', (event) => {
+			if (
+				(JSON.parse(String(event.data)) as { type: string }).type === 'presence'
+			)
+				resolve()
+		}),
+	)
+	try {
+		await runInDurableObject(f.stub, async (instance: FileRoom, ctx) => {
+			const target = ctx
+				.getWebSockets()
+				.find(
+					(ws) =>
+						ws.deserializeAttachment().presence.sessionId ===
+						expired!.sessionId,
+				)!
+			const attachment = target.deserializeAttachment()
+			attachment.session.expiresAt = Date.now() - 1
+			target.serializeAttachment(attachment)
+			await (instance as unknown as RoomInternals).broadcastPresence()
+		})
+		expect(await expired!.closed).toBe(4000)
+		await presence
+		expect(liveClosed).toBeNull()
+	} finally {
+		expired!.socket.close()
+		live!.socket.close()
+	}
 })

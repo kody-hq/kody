@@ -1,6 +1,7 @@
 import { authorizeOrgWide } from '#worker/authorization/authorize.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
+import { workflowRunRetry } from '#worker/package-runtime/workflow-statuses.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import {
@@ -54,7 +55,21 @@ const workflowRunSchema = z.object({
 	created_at: z.string(),
 	updated_at: z.string(),
 	completed_at: z.string().nullable(),
-	last_error: z.string().nullable(),
+	last_error: z
+		.string()
+		.nullable()
+		.describe(
+			'Why the run did not succeed. Always set when status is errored, terminated, or cancelled, except for runs that ended before Kody recorded reasons.',
+		),
+	retryable: z
+		.boolean()
+		.describe(
+			'True when the run failed in a way that starting it again fixes (a Kody infrastructure failure); retry_hint says how.',
+		),
+	retry_hint: z
+		.string()
+		.nullable()
+		.describe('How to retry when retryable is true; null otherwise.'),
 	enqueued_commit: z
 		.string()
 		.nullable()
@@ -66,6 +81,17 @@ const workflowRunSchema = z.object({
 		.nullable()
 		.describe(
 			'Package workflows: latest runs the published revision at each attempt start; pinned refuses to run if the package moved since enqueue. Null for inline workflows and package workflows queued before this was recorded.',
+		),
+	progress: z
+		.object({
+			phase: z.string(),
+			message: z.string(),
+			done: z.number().optional(),
+			total: z.number().optional(),
+		})
+		.nullable()
+		.describe(
+			'Where a running packageCheck run is: its current phase, a one-line message, and done/total when the phase is chunked (artifact builds). Null for runs that report no progress.',
 		),
 })
 
@@ -225,8 +251,10 @@ export const workflowListCapability = defineDomainCapability(
 					updated_at: workflow.updatedAt,
 					completed_at: workflow.completedAt,
 					last_error: workflow.lastError,
+					...workflowRunRetry(workflow),
 					enqueued_commit: workflow.enqueuedCommit,
 					source_revision: workflow.sourceRevision,
+					progress: workflow.progress ?? null,
 				})),
 			}
 		},

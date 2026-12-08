@@ -33,7 +33,7 @@ afterEach(() => {
 type Probe = {
 	name: string
 	machine: AnyStateMachine
-	prefix?: AnyEventObject[]
+	prefix?: Array<AnyEventObject>
 	start: AnyEventObject
 	reply: AnyEventObject
 	target: string
@@ -41,7 +41,7 @@ type Probe = {
 }
 const controller = new AbortController()
 const progress = { runId: null, items: [], summary: {} }
-const probes: Probe[] = [
+const probes: Array<Probe> = [
 	{
 		name: 'login',
 		machine: loginState,

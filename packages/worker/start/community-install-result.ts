@@ -1,3 +1,7 @@
+import {
+	buildInstallAdaptPrompt,
+	buildInstallSuccessPrompt,
+} from '#universal/community-install-prompts.ts'
 import type { CommunityForkState } from '#universal/community-public-types.ts'
 import type {
 	CommunityInstallApiPayload,
@@ -77,20 +81,13 @@ function isExplicitInstallFailure(result: unknown): result is {
 	)
 }
 
-/**
- * Keep in sync with `buildInstallSuccessPrompt` /
- * `buildInstallAdaptPrompt` in `#app/community-public` (server-only module).
- * Used only when Start lost the install body and we reconstruct from live
- * fork state.
- */
 function agentPromptForLiveFork(live: {
 	state: 'installed' | 'adaptation_required'
 	targetName: string
 }): string {
-	if (live.state === 'installed') {
-		return `I just one-click installed the public package "${live.targetName}" into my Kody account. Call packageGet for export and secret metadata (it does not return files). Then open a repo session with repoOpenSession({ target: { kind: "package", kody_id: ${JSON.stringify(live.targetName)} } }) and repoReadFile README.md and AGENTS.md. Walk me through any remaining setup: create required secrets or OAuth connections, approve package secret access if prompted, and run a quick test to confirm it works.`
-	}
-	return `I one-click installed the public package "${live.targetName}" on Kody, but it needs adaptation before it can be published. Open it with repoOpenSession, do a read-only safety review of all files, fix the failing publish checks — re-implement or remove any cross-scope kody:@ imports — rewrite the README Intent section for my goals, then publish with repoPublishSession.`
+	return live.state === 'installed'
+		? buildInstallSuccessPrompt(live)
+		: buildInstallAdaptPrompt(live)
 }
 
 export function communityInstallOutcomeFromLiveFork(

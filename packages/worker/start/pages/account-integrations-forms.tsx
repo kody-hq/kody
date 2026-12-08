@@ -1,4 +1,7 @@
 /** @jsxImportSource @emotion/react */
+import { TextLink } from '../components/text-link.tsx'
+import { Field } from '../components/field.tsx'
+import { Button } from '../components/button.tsx'
 import { useActorRef } from '@xstate/react'
 import { submissionGateState } from '#client/routes/submission-gate-state.ts'
 import { createUiFeedback, type UiFeedback } from '#client/ui-feedback.ts'
@@ -18,29 +21,25 @@ import {
 	descriptionCss,
 	fieldCss,
 	fieldLabelCss,
-	getPillButtonCss,
-	primaryLinkCss,
 } from '#universal/styles/style-primitives.ts'
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import type { CSSObject } from '@emotion/react'
-import { useMutation } from '@tanstack/react-query'
+import { loadIntegrationUsagePackages } from '#start/server/account-collections'
+import { createPageQuery } from '../page-query.ts'
+import { useMutation, useQuery } from '@tanstack/react-query'
 import { useRouter } from '@tanstack/react-router'
 import { useState } from 'react'
-import { SiteLink } from '../components/site-link.tsx'
 import { usePageInvalidation } from '../page-invalidation.ts'
 import { useMatchedPageScope } from '../use-matched-page-scope.ts'
 import { useSubmitterScope } from '../use-submitter-scope.ts'
 import {
 	type IntegrationUsageDraft,
-	dangerButtonCss,
 	integrationListId,
 } from './account-integrations-shared.ts'
-import {
-	AccountManagementMessage,
-	accountInputCss,
-} from './account-management-components.tsx'
+import { AccountManagementMessage } from './account-management-components.tsx'
+import { Input } from '../components/input.tsx'
+import { Checkbox, Radio } from '../components/choice-controls.tsx'
 const addAccountLinkCss: CSSObject = {
-	...primaryLinkCss,
 	justifySelf: 'start',
 	width: 'fit-content',
 }
@@ -77,14 +76,14 @@ export function AddAccountForm(props: {
 	const name = editedName ?? suggested
 	if (!props.open) {
 		return (
-			<SiteLink
+			<TextLink
 				href={props.openHref}
 				data-testid="add-account-open"
 				resetScroll={false}
 				css={addAccountLinkCss}
 			>
 				Add another account
-			</SiteLink>
+			</TextLink>
 		)
 	}
 	return (
@@ -115,10 +114,9 @@ export function AddAccountForm(props: {
 		>
 			<label css={fieldCss}>
 				<span css={fieldLabelCss}>Connection name</span>
-				<input
+				<Input
 					type="text"
 					name="connectionName"
-					data-field-ring
 					required
 					value={name}
 					aria-invalid={nameError ? 'true' : undefined}
@@ -128,7 +126,6 @@ export function AddAccountForm(props: {
 						setEditedName(event.currentTarget.value)
 						setNameError(null)
 					}}
-					css={accountInputCss}
 				/>
 				{nameError ? (
 					<p
@@ -144,29 +141,32 @@ export function AddAccountForm(props: {
 					</p>
 				) : null}
 			</label>
-			<button
-				type="submit"
-				css={{
-					...getPillButtonCss({ size: 'sm' }),
-					display: 'inline-flex',
-				}}
-			>
+			<Button type="submit" variant="primary" css={{ display: 'inline-flex' }}>
 				Connect
-			</button>
+			</Button>
 		</form>
 	)
 }
 
+const usagePackagesQuery = createPageQuery(
+	'loadIntegrationUsagePackages',
+	loadIntegrationUsagePackages,
+)
+
 export function ConnectionUsageForm(props: {
 	connection: AccountIntegrationListItem
-	savedPackages: ReadonlyArray<{ id: string; kodyId: string }>
 	draft: IntegrationUsageDraft
 	saving: boolean
 	onDraftChange: (draft: IntegrationUsageDraft) => void
 	onSave: () => void
 }) {
-	const { connection, savedPackages, draft, saving, onDraftChange, onSave } =
-		props
+	const { connection, draft, saving, onDraftChange, onSave } = props
+	const { actorKey, orgSlug } = useMatchedPageScope()
+	const packages = useQuery({
+		...usagePackagesQuery(actorKey, { orgSlug: orgSlug ?? '' }),
+		enabled: draft.usageMode === 'packages',
+	})
+	const savedPackages = packages.data ?? []
 	return (
 		<section
 			data-testid="integration-usage"
@@ -189,8 +189,7 @@ export function ConnectionUsageForm(props: {
 					fontSize: typography.fontSize.sm,
 				}}
 			>
-				<input
-					type="radio"
+				<Radio
 					name={`usage-mode-${connection.name}`}
 					checked={draft.usageMode === 'any'}
 					disabled={saving}
@@ -212,8 +211,7 @@ export function ConnectionUsageForm(props: {
 					fontSize: typography.fontSize.sm,
 				}}
 			>
-				<input
-					type="radio"
+				<Radio
 					name={`usage-mode-${connection.name}`}
 					checked={draft.usageMode === 'packages'}
 					disabled={saving}
@@ -227,7 +225,18 @@ export function ConnectionUsageForm(props: {
 				<span>Specific packages only</span>
 			</label>
 			{draft.usageMode === 'packages' ? (
-				savedPackages.length === 0 ? (
+				packages.isError ? (
+					<p role="alert" css={{ ...descriptionCss, margin: 0 }}>
+						Couldn’t load packages.{' '}
+						<Button type="button" onClick={() => void packages.refetch()}>
+							Retry
+						</Button>
+					</p>
+				) : packages.isPending ? (
+					<p role="status" css={{ ...descriptionCss, margin: 0 }}>
+						Loading packages…
+					</p>
+				) : savedPackages.length === 0 ? (
 					<p css={{ ...descriptionCss, margin: 0 }}>
 						Save a package first, then approve it here. Execute cannot use this
 						connection while it is limited to specific packages.
@@ -246,8 +255,7 @@ export function ConnectionUsageForm(props: {
 										fontSize: typography.fontSize.sm,
 									}}
 								>
-									<input
-										type="checkbox"
+									<Checkbox
 										checked={checked}
 										disabled={saving}
 										onChange={() =>
@@ -268,15 +276,15 @@ export function ConnectionUsageForm(props: {
 					</div>
 				)
 			) : null}
-			<button
+			<Button
 				type="button"
 				data-testid="save-integration-usage"
 				disabled={saving}
 				onClick={onSave}
-				css={getPillButtonCss({ size: 'sm' })}
+				variant="primary"
 			>
 				{saving ? 'Saving…' : 'Save usage'}
-			</button>
+			</Button>
 		</section>
 	)
 }
@@ -426,37 +434,30 @@ export function RotateCredentialsForm(props: {
 				css={{
 					display: 'grid',
 					gap: spacing.md,
-					marginTop: spacing.sm,
 				}}
 			>
-				<label css={fieldCss}>
-					<span css={fieldLabelCss}>Client ID (optional to keep current)</span>
-					<input
+				<Field label="Client ID (optional to keep current)">
+					<Input
 						type="text"
-						data-field-ring
 						name="oauthAppClientId"
 						value={clientId}
 						{...passwordManagerIgnoreProps}
 						onInput={(event) => {
 							setClientId(event.currentTarget.value)
 						}}
-						css={accountInputCss}
 					/>
-				</label>
-				<label css={fieldCss}>
-					<span css={fieldLabelCss}>New client secret</span>
-					<input
+				</Field>
+				<Field label="New client secret">
+					<Input
 						type="password"
-						data-field-ring
 						name="oauthAppClientSecret"
 						value={clientSecret}
 						{...passwordManagerIgnoreProps}
 						onInput={(event) => {
 							setClientSecret(event.currentTarget.value)
 						}}
-						css={accountInputCss}
 					/>
-				</label>
+				</Field>
 				<label
 					css={{
 						display: 'flex',
@@ -466,8 +467,7 @@ export function RotateCredentialsForm(props: {
 						fontSize: typography.fontSize.sm,
 					}}
 				>
-					<input
-						type="checkbox"
+					<Checkbox
 						checked={confirmed}
 						onChange={(event) => {
 							setConfirmed(event.currentTarget.checked)
@@ -484,13 +484,13 @@ export function RotateCredentialsForm(props: {
 					</span>
 				</label>
 				<div>
-					<button
+					<Button
 						type="submit"
 						disabled={status === 'saving' || !confirmed}
-						css={dangerButtonCss}
+						variant="danger"
 					>
 						{status === 'saving' ? 'Rotating...' : 'Rotate credentials'}
-					</button>
+					</Button>
 				</div>
 			</form>
 		</>

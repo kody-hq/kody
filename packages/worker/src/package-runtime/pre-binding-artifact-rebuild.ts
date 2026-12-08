@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 /**
  * Fleet rebuild for published bundles built before package `fetch` and `kody`
  * became lexically bound (GHSA-5fv3). Load sites repair single-package bundles
@@ -38,7 +39,7 @@ export const preBindingArtifactRebuildApplyLimitMax = 10
 export const preBindingArtifactRebuildScanLimitDefault = 50
 export const preBindingArtifactRebuildScanLimitMax = 200
 
-export type PreBindingArtifactRebuildOutcome = {
+type PreBindingArtifactRebuildOutcome = {
 	packageId: string
 	ownerUserId: OwnerId
 	sourceId: string
@@ -83,7 +84,7 @@ export type PreBindingArtifactRebuildResult = {
 }
 
 /** True when the stored bundle still runs pre-binding package code. */
-export function isStalePreBindingArtifact(artifact: {
+async function isStalePreBindingArtifact(artifact: {
 	kind?: string
 	modules: Parameters<typeof isPreBindingPublishedArtifact>[0]['modules']
 	dependencies: Array<{ packageId?: string }>
@@ -93,7 +94,7 @@ export function isStalePreBindingArtifact(artifact: {
 	if (!isRepairableArtifactKind(artifact.kind)) return false
 	return (
 		isPreBindingPublishedArtifact(artifact) ||
-		isUnrepairablePreBindingArtifact(artifact)
+		(await isUnrepairablePreBindingArtifact(artifact))
 	)
 }
 
@@ -139,7 +140,7 @@ async function findStaleTargets(input: {
 			otherCommit += 1
 			continue
 		}
-		if (!isStalePreBindingArtifact(artifact)) continue
+		if (!(await isStalePreBindingArtifact(artifact))) continue
 		stale.push(target)
 		if (publishedArtifactInlinesOtherPackages(artifact)) multiPackage += 1
 	}
@@ -375,6 +376,7 @@ export async function runPreBindingArtifactRebuild(input: {
 				outcome: 'rebuilt',
 			})
 		} catch (error) {
+			reportHandledError('rebuild-pre-binding-artifacts-package', error)
 			result.failedPackages += 1
 			result.outcomes.push({
 				...base,

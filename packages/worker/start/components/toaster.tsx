@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { Button } from './button.tsx'
 import type { CSSObject } from '@emotion/react'
 import { useSyncExternalStore } from 'react'
 import {
@@ -9,8 +10,8 @@ import {
 	type ToastTone,
 } from '#client/toast.ts'
 import {
-	getGhostButtonCss,
-	getPillButtonCss,
+	getAccentEdgeCss,
+	type AccentEdgeTone,
 } from '#universal/styles/style-primitives.ts'
 import {
 	colors,
@@ -64,38 +65,39 @@ function ToastCard({ item }: { item: ToastRecord }) {
 				) : null}
 			</div>
 			{item.action ? (
-				<button
+				<Button
 					type="button"
 					data-testid="toast-action"
-					css={toastActionButtonCss}
+					variant="primary"
 					onClick={() => item.action?.onClick()}
 				>
 					{item.action.label}
-				</button>
+				</Button>
 			) : null}
 			{item.dismissible ? (
-				<button
+				<Button
 					type="button"
 					aria-label="Dismiss notification"
 					data-testid="toast-dismiss"
+					variant="secondary"
 					css={toastDismissButtonCss}
 					onClick={() => toast.dismiss(item.id)}
 				>
 					×
-				</button>
+				</Button>
 			) : null}
 		</div>
 	)
 }
 
-function toastAccent(tone: ToastTone) {
+function toastAccentTone(tone: ToastTone): AccentEdgeTone {
 	switch (tone) {
 		case 'success':
-			return colors.primary
+			return 'accent'
 		case 'error':
-			return colors.error
+			return 'danger'
 		case 'info':
-			return colors.textMuted
+			return 'muted'
 		default: {
 			const exhaustive: never = tone
 			return exhaustive
@@ -133,15 +135,13 @@ function toastCardCss(tone: ToastTone): CSSObject {
 		boxShadow: shadows.md,
 		borderRadius: radius.lg,
 		border: `1px solid ${colors.border}`,
-		borderLeft: `3px solid ${toastAccent(tone)}`,
-		borderTopLeftRadius: 0,
-		borderBottomLeftRadius: 0,
+		...getAccentEdgeCss({ side: 'left', tone: toastAccentTone(tone) }),
 	}
 }
 
 const toastCopyCss: CSSObject = {
 	display: 'grid',
-	gap: '0.15rem',
+	gap: spacing.xs,
 	minWidth: 0,
 	flex: 1,
 }
@@ -158,10 +158,7 @@ const toastDescriptionCss: CSSObject = {
 	color: colors.textMuted,
 }
 
-const toastActionButtonCss = getPillButtonCss({ size: 'sm' })
-
 const toastDismissButtonCss: CSSObject = {
-	...getGhostButtonCss({ size: 'sm' }),
 	minWidth: '2.25rem',
 	minHeight: '2.25rem',
 	padding: 0,

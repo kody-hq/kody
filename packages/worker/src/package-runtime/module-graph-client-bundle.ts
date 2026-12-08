@@ -3,6 +3,7 @@ import {
 	getPackageAppClientExternals,
 	normalizePackageWorkspacePath,
 } from '#worker/package-registry/manifest.ts'
+import type { AuthoredPackageJson } from '#worker/package-registry/types.ts'
 import type { WorkerLoaderModules } from '#worker/worker-loader-types.ts'
 import { importWorkerBundler } from '#worker/worker-bundler-modules.ts'
 import { throwUnresolvedBarePackageImportsError } from './bare-package-import-declarations.ts'
@@ -27,8 +28,20 @@ import {
 import {
 	assertNoPlatformSuppliedNodeModules,
 	createNodeModulesResolutionPlugin,
+	bundleWithInstalledNpmDependencies,
 } from './package-bundle-node-modules.ts'
 import { createPackageAppJsxBundleOptions } from './package-app-tsconfig.ts'
+import { createUnsupportedImportsPlugin } from './package-bundle-unsupported-imports.ts'
+import { createWasmUrlPlugin } from './package-wasm-bundle-plugin.ts'
+import { snapshotStringToBytes } from '#universal/package-file-media.ts'
+import {
+	loadPackageWasmExternalFiles,
+	readPackageWasmExternals,
+} from './package-wasm-externals.ts'
+import {
+	type BundledWasmModule,
+	bundledWasmModulePath,
+} from '@kody-internal/shared/wasm-bundle-plugin.ts'
 import type { RuntimeBundle } from './runtime-bundle-types.ts'
 import { iterateModuleSourceTexts } from './runtime-source-modules.ts'
 import { isTypeDeclarationFilePath } from './static-kody-imports.ts'
@@ -74,7 +87,7 @@ type ClientGraphProblem = {
 	specifiers: Array<string>
 }
 
-function collectServerOnlyImports(input: {
+async function collectServerOnlyImports(input: {
 	files: Record<string, string>
 	reachable: Set<string>
 }) {
@@ -86,7 +99,7 @@ function collectServerOnlyImports(input: {
 		if (source == null) continue
 		const serverOnlySpecifiers = new Set<string>()
 		const stylesheetSpecifiers = new Set<string>()
-		for (const node of collectLiteralImportNodes(source)) {
+		for (const node of await collectLiteralImportNodes(source)) {
 			if (isServerOnlySpecifier(node.specifier)) {
 				serverOnlySpecifiers.add(node.specifier)
 			} else if (isStylesheetSpecifier(node.specifier)) {
@@ -118,12 +131,12 @@ function formatProblems(problems: Array<ClientGraphProblem>) {
 		.join('; ')
 }
 
-function assertClientGraphIsBrowserSafe(input: {
+async function assertClientGraphIsBrowserSafe(input: {
 	files: Record<string, string>
 	reachable: Set<string>
 	bundleLabel: string
 }) {
-	const { serverOnly, stylesheets } = collectServerOnlyImports(input)
+	const { serverOnly, stylesheets } = await collectServerOnlyImports(input)
 	if (serverOnly.length > 0) {
 		throw new Error(
 			`${input.bundleLabel} imports server-only modules that cannot run in the browser (${formatProblems(
@@ -196,7 +209,7 @@ type EsbuildPluginBuild = {
  * inline it. This plugin applies the same rule as `isDeclaredClientExternal`,
  * so what stays external is exactly what the import map is expected to map.
  */
-export function createClientExternalsPlugin(externals: ReadonlyArray<string>) {
+function createClientExternalsPlugin(externals: ReadonlyArray<string>) {
 	return {
 		name: 'kody-package-app-client-externals',
 		setup(build: EsbuildPluginBuild) {
@@ -210,7 +223,7 @@ export function createClientExternalsPlugin(externals: ReadonlyArray<string>) {
 	}
 }
 
-function assertBrowserBundleHasNoUnresolvedImports(input: {
+async function assertBrowserBundleHasNoUnresolvedImports(input: {
 	modules: WorkerLoaderModules
 	bundleLabel: string
 	externals: ReadonlyArray<string>
@@ -219,7 +232,7 @@ function assertBrowserBundleHasNoUnresolvedImports(input: {
 	const serverOnly = new Set<string>()
 	const unresolved = new Set<string>()
 	for (const [, source] of iterateModuleSourceTexts(input.modules)) {
-		for (const node of collectLiteralImportNodes(source)) {
+		for (const node of await collectLiteralImportNodes(source)) {
 			if (isServerOnlySpecifier(node.specifier)) {
 				serverOnly.add(node.specifier)
 			} else if (
@@ -252,9 +265,48 @@ function assertBrowserBundleHasNoUnresolvedImports(input: {
 	}
 }
 
+/**
+ * Reads a `kody.wasm` external with target `client` or `both` when a `?url`
+ * import reaches it. Publish checks stored its bytes first.
+ */
+function createClientWasmExternalReader(input: {
+	env: Env | undefined
+	rootPackage: ReturnType<typeof readRootPackage>
+	bundleLabel: string
+}) {
+	const externals = input.rootPackage
+		? readPackageWasmExternals(input.rootPackage.manifest).filter(
+				(external) => external.target !== 'server',
+			)
+		: []
+	const scope = {}
+	return async (path: string) => {
+		const external = externals.find(
+			(candidate) => normalizePackageWorkspacePath(candidate.path) === path,
+		)
+		if (!external) return undefined
+		if (!input.env) {
+			throw new Error(
+				`${input.bundleLabel} needs the stored kody.wasm external "${external.path}", which this build cannot read.`,
+			)
+		}
+		const files = await loadPackageWasmExternalFiles({
+			env: input.env,
+			externals: [external],
+			scope,
+			side: 'client',
+		})
+		const content = files[external.path]
+		return content == null ? undefined : snapshotStringToBytes(content, path)
+	}
+}
+
 export async function buildKodyAppClientBundle(input: {
 	sourceFiles: Record<string, string>
 	entryPoint: string
+	rootManifest?: AuthoredPackageJson
+	/** Reads `kody.wasm` externals with a browser target from `PACKAGE_WASM`. */
+	env?: Env
 }): Promise<RuntimeBundle> {
 	const bundleLabel = `Saved package app client "${normalizePackageWorkspacePath(
 		input.entryPoint,
@@ -268,13 +320,13 @@ export async function buildKodyAppClientBundle(input: {
 			`${bundleLabel} entry was not found in the package source. Point package.json#kody.app.client at a .ts, .tsx, .js, or .jsx file in the repo.`,
 		)
 	}
-	const rootPackage = readRootPackage(input.sourceFiles)
-	const reachable = collectReachableSourceFilePaths({
+	const rootPackage = readRootPackage(input.sourceFiles, input.rootManifest)
+	const reachable = await collectReachableSourceFilePaths({
 		files: input.sourceFiles,
 		entryPoint,
 		rootPackage,
 	})
-	assertClientGraphIsBrowserSafe({
+	await assertClientGraphIsBrowserSafe({
 		files: input.sourceFiles,
 		reachable,
 		bundleLabel,
@@ -295,16 +347,33 @@ export async function buildKodyAppClientBundle(input: {
 		: []
 	// Keep the experimental bundler out of the Worker's top-level deploy graph.
 	const { createWorker } = await importWorkerBundler()
-	const bundle = await createWorker({
-		files,
-		entryPoint,
-		bundle: true,
-		target: 'es2022',
-		...createPackageAppJsxBundleOptions(input.sourceFiles),
-		__dangerouslyUseEsBuildPluginsDoNotUseOrYouWillBeFired: [
-			...(externals.length > 0 ? [createClientExternalsPlugin(externals)] : []),
-			createNodeModulesResolutionPlugin(files),
-		],
+	const wasmModules = new Map<string, BundledWasmModule>()
+	const bundle = await bundleWithInstalledNpmDependencies({
+		bundleLabel,
+		build: () =>
+			createWorker({
+				files,
+				entryPoint,
+				bundle: true,
+				target: 'es2022',
+				...createPackageAppJsxBundleOptions(input.sourceFiles),
+				__dangerouslyUseEsBuildPluginsDoNotUseOrYouWillBeFired: [
+					...(externals.length > 0
+						? [createClientExternalsPlugin(externals)]
+						: []),
+					createWasmUrlPlugin({
+						files: input.sourceFiles,
+						collected: wasmModules,
+						readExternal: createClientWasmExternalReader({
+							env: input.env,
+							rootPackage,
+							bundleLabel,
+						}),
+					}),
+					createUnsupportedImportsPlugin({ files, side: 'client' }),
+					createNodeModulesResolutionPlugin(files),
+				],
+			}),
 	})
 	const bundledModule = bundle.modules[bundle.mainModule]
 	const source =
@@ -319,7 +388,7 @@ export async function buildKodyAppClientBundle(input: {
 		)
 	}
 	const modules: WorkerLoaderModules = { [bundle.mainModule]: source }
-	assertBrowserBundleHasNoUnresolvedImports({
+	await assertBrowserBundleHasNoUnresolvedImports({
 		modules,
 		bundleLabel,
 		externals,
@@ -327,9 +396,17 @@ export async function buildKodyAppClientBundle(input: {
 	})
 	const hash = (await sha256Base64Url(source)).slice(0, clientModuleHashLength)
 	const mainModule = buildPackageAppClientModuleName(hash)
+	const clientModules: WorkerLoaderModules = { [mainModule]: source }
+	// Same content-addressed paths as server Wasm, so artifact storage and
+	// the denylist treat both alike; the asset route serves them by hash.
+	for (const module of wasmModules.values()) {
+		clientModules[bundledWasmModulePath(module.sha256)] = {
+			wasm: module.bytes.slice().buffer,
+		}
+	}
 	return {
 		mainModule,
-		modules: { [mainModule]: source },
+		modules: clientModules,
 		dependencies: [],
 	}
 }

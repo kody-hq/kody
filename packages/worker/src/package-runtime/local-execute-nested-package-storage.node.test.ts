@@ -10,7 +10,7 @@ import {
 	createTemporaryModuleGraph,
 } from '#worker/test-support/module-graph.ts'
 import { verifyLocalExecutePackageBinding } from './local-execute-package-binding.ts'
-import { buildLocalExecutePackageGraph } from './local-execute-package-graph.ts'
+import { buildLocalExecutePackageGraph } from '#worker/test-support/local-execute-package-graph.ts'
 import { buildKodyImportableModuleBundle } from './module-graph-bundle-builders.ts'
 import { prepareKodyGraphFiles } from './module-graph-import-rewriting.ts'
 import {
@@ -232,12 +232,12 @@ async function buildLegacyInlinedRuntimeArtifact(pkg: FixturePackage) {
 		rootPackageId: pkg.id,
 	})
 	const entryPath = joinPath(rootSourcePrefix, '.__kody_import_entry__.js')
-	const files = refreshKodyRuntimeModules({
+	const files = (await refreshKodyRuntimeModules({
 		...prepared.files,
 		[entryPath]: createImportableEntrypointSource({
 			modulePath: `./${prepared.entryPoint}`,
 		}),
-	}) as Record<string, string>
+	})) as Record<string, string>
 	return await bundleVirtualFiles({ files, entryPoint: entryPath })
 }
 
@@ -307,6 +307,54 @@ function installRegistry(
 			artifacts.get(input.sourceId) ?? null,
 	)
 }
+
+test('an esbuild-bundled local require records the dependency helper imports', async () => {
+	installRegistry(new Map())
+	const original =
+		mockModule.loadPackageSourceBySourceId.getMockImplementation()!
+	mockModule.loadPackageSourceBySourceId.mockImplementation(
+		async (input: { sourceId: string }) => {
+			const loaded = await original(input)
+			if (input.sourceId !== shadesPackage.sourceId) return loaded
+			return {
+				...loaded,
+				files: {
+					...loaded.files,
+					[shadesPackage.entryPoint]:
+						"export default () => require('./helper.js').value",
+					'src/helper.js':
+						"import forecast from 'kody:@acme/forecast/history'; export const value = forecast",
+				},
+			}
+		},
+	)
+	const bundle = await buildKodyImportableModuleBundle({
+		env,
+		baseUrl,
+		userId,
+		sourceFiles: {
+			'package.json': JSON.stringify({
+				name: '@acme/root',
+				exports: { '.': './index.js' },
+				kody: { description: 'Fixture' },
+			}),
+			'index.js': "export { default } from 'kody:@acme/shades/plan-day'",
+		},
+		entryPoint: 'index.js',
+		recordCredentialImports: true,
+	})
+	expect(bundle.modules['bundle.js']).toContain('helper.js')
+	expect(bundle.credentialImports).toContainEqual(
+		expect.objectContaining({
+			importer: 'kody:@acme/shades/plan-day',
+			specifier: 'kody:@acme/forecast/history',
+			pin: expect.objectContaining({
+				sourceId: forecastPackage.sourceId,
+				publishedCommit: 'commit-1',
+			}),
+		}),
+	)
+})
 
 /**
  * Mirrors the `@kodycodes/cli` workerd host: a `kody:runtime` module whose
@@ -447,7 +495,7 @@ export default async function main(params) { return await planDay(params) }`
 			"'./kody:@acme/shades/plan-day'",
 		),
 	}
-	for (const module of graph.modules) files[module.name] = module.esModule
+	for (const module of graph.modules) files[module.name] = module.esModule!
 
 	const { bridge, buckets, calls } = createFakePackageStorageBridge()
 	const runtimeStorageSymbol = Symbol.for('kody.runtimeStorage')
@@ -509,7 +557,7 @@ export default async function main(params) { return await planDay(params) }`
 			"'./kody:@acme/shades/plan-day'",
 		),
 	}
-	for (const module of graph.modules) files[module.name] = module.esModule
+	for (const module of graph.modules) files[module.name] = module.esModule!
 
 	const { bridge, buckets, calls } = createFakePackageStorageBridge()
 	const runtimeStorageSymbol = Symbol.for('kody.runtimeStorage')
@@ -595,7 +643,7 @@ export default async function main() { return await count() }`
 			"'./kody:@acme/roster/count'",
 		),
 	}
-	for (const module of graph.modules) files[module.name] = module.esModule
+	for (const module of graph.modules) files[module.name] = module.esModule!
 
 	const calls: Array<{ path: string; args: Array<unknown> }> = []
 	const bridge = async (path: Array<string>, args: Array<unknown>) => {
@@ -677,7 +725,7 @@ export default async function main(params) { return await hostCommand(params) }`
 			"'./kody:@acme/roster/count'",
 		),
 	}
-	for (const module of graph.modules) files[module.name] = module.esModule
+	for (const module of graph.modules) files[module.name] = module.esModule!
 	const calls: Array<{ path: string; args: Array<unknown> }> = []
 	const bridge = async (path: Array<string>, args: Array<unknown>) => {
 		calls.push({ path: path.join('.'), args })

@@ -10,6 +10,7 @@ const pageQuery = createPageQuery('loadExperimentsPage', loadExperimentsPage, {
 
 export const Route = createFileRoute('/_app/account_/experiments')({
 	staticData: {
+		sessionVerification: 'page-data',
 		navigation: { rail: 'account', item: 'experiments' },
 	},
 	context: () => ({ pageQueryInput: {} }),

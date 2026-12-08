@@ -26,7 +26,7 @@ function runIsOn(properties: Element | undefined, name: string) {
 }
 
 function applyWordRevisions(body: Element) {
-	const deletedParagraphMarks: Element[] = []
+	const deletedParagraphMarks: Array<Element> = []
 	let trackedChanges = false
 	for (const revision of Array.from(
 		body.getElementsByTagNameNS(body.namespaceURI, '*'),
@@ -72,7 +72,7 @@ function applyWordRevisions(body: Element) {
 
 function paragraphText(element: Element, links: Map<string, string>): PageText {
 	let text = ''
-	const marks: PageTextMark[] = []
+	const marks: Array<PageTextMark> = []
 	for (const run of descendants(element, 'r')) {
 		const from = text.length
 		for (const child of Array.from(run.children)) {
@@ -320,7 +320,7 @@ export async function importWordPage(bytes: ArrayBuffer) {
 				id &&
 				!id.startsWith('#') &&
 				href &&
-				!href.startsWith('#') &&
+				href[0] !== '#' &&
 				isPageLink(href) &&
 				relationship.getAttribute('Type')?.endsWith('/hyperlink') &&
 				relationship.getAttribute('TargetMode') === 'External'
@@ -330,7 +330,7 @@ export async function importWordPage(bytes: ArrayBuffer) {
 	}
 
 	const images = await importPictures(office, body, relationships)
-	function pictureBlocks(element: Element): PageBlock[] {
+	function pictureBlocks(element: Element): Array<PageBlock> {
 		return descendants(element, 'blip').flatMap((blip) => {
 			const id = blip.getAttributeNS(officeRelationships, 'embed')
 			const picture = id ? images.byRelationship.get(id) : undefined
@@ -352,7 +352,7 @@ export async function importWordPage(bytes: ArrayBuffer) {
 		}
 	}
 
-	const blocks: PageBlock[] = []
+	const blocks: Array<PageBlock> = []
 	let title: string | undefined
 	for (const { element: child, id } of elements) {
 		if (child.localName === 'tbl') {

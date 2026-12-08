@@ -17,14 +17,11 @@ import { useRouter } from '@tanstack/react-router'
 import { normalizeProviderKey } from '@kody-internal/shared/url-hosts.ts'
 import { createOAuthCallbackNavigationScope } from '../oauth-callback-navigation.ts'
 import { usePageInvalidation } from '../page-invalidation.ts'
+import { useState, useRef, useCallback, useMemo, type FormEvent } from 'react'
 import {
-	useState,
-	useRef,
-	useEffect,
-	useCallback,
-	useMemo,
-	type FormEvent,
-} from 'react'
+	useExternalInstanceSync,
+	useResourceLifetime,
+} from '../lib/primitives.ts'
 import type {
 	ConnectOauthExistingConnection,
 	ConnectOauthLoaderData,
@@ -34,7 +31,10 @@ import {
 	resolveOauthScopeMenu,
 	uniqueOauthScopes,
 } from '#universal/oauth-scopes.ts'
-import { isConnectOauthCallbackUrl } from '#universal/oauth-connect.ts'
+import {
+	buildConnectOauthHref,
+	isConnectOauthCallbackUrl,
+} from '#universal/oauth-connect.ts'
 import { useHydrated } from '../components/use-hydrated.ts'
 import { readOrgSlugFromUrl } from '#universal/org-binding/url.ts'
 import { useShellData } from '../routes/__root.tsx'
@@ -71,6 +71,7 @@ import {
 	renderStatusCallout,
 	renderPinnedConnectNotice,
 	renderPinnedConnectError,
+	PinnedConnectionActions,
 	renderLiveAppReplaceWarning,
 	type LiveReplaceState,
 	newConnectionNameError,
@@ -88,6 +89,7 @@ import {
 	readConnectOauthOrgSlug,
 	useConnectOauthOperations,
 	connectOauthCallbackHref,
+	connectOauthDataWithChooserOrg,
 	withConnectOauthChooserOrg,
 	buildConnectOauthAuthorizeUrl,
 	connectOauthHeaderCss,
@@ -193,22 +195,18 @@ function initialOauthState(
 		if (url.searchParams.get('code') || url.searchParams.get('error')) {
 			return
 		}
-		// `?org=&app=&mode=personal` may omit `provider`; the loader names it.
-		if (
-			!url.searchParams.get('provider')?.trim() &&
-			routeData.pinnedConnect &&
-			routeData.provider
-		) {
-			url.searchParams.set('provider', routeData.provider)
-		}
+		if (routeData.pinnedConnectError || routeData.chooser?.pinnedOnly) return
+		const pinnedProvider = routeData.pinnedConnect ? routeData.provider : null
 		requestedProvider =
-			url.searchParams.get('provider')?.trim() || routeData.provider
+			pinnedProvider ||
+			url.searchParams.get('provider')?.trim() ||
+			routeData.provider
 		if (!requestedProvider) {
 			statusMessage = 'Choose a service to connect.'
 			statusTone = 'info'
 			return
 		}
-		const parsed = readConnectOauthQueryConfig(url)
+		const parsed = readConnectOauthQueryConfig(url, pinnedProvider)
 		if (!parsed.ok) {
 			hasConfigError = true
 			statusMessage = parsed.error
@@ -233,6 +231,7 @@ function initialOauthState(
 		config = nextConfig
 		hasStoredClientSecret = routeData.hasStoredClientSecret === true
 		applySetupState(nextConfig)
+		if (routeData.pinnedConnect) currentStep = 'connect'
 	}
 
 	apply()
@@ -288,6 +287,14 @@ export function ConnectOauthRoute({
 	const [flowOrg] = useState(() =>
 		readConnectOauthOrgSlug(new URL(currentHref, 'https://kody.local')),
 	)
+	const [reconnecting, setReconnecting] = useState(false)
+	const [disconnectedCredentialId, setDisconnectedCredentialId] = useState<
+		string | null
+	>(null)
+	const existingPinned = initialData.pinnedConnect?.existing
+	const hasExistingPinned =
+		existingPinned != null &&
+		existingPinned.credentialId !== disconnectedCredentialId
 	const { session } = useShellData()
 	const organizations = session
 		? organizationsWithSignupFallback({
@@ -313,17 +320,7 @@ export function ConnectOauthRoute({
 	const [initialFlow] = useState(() =>
 		toConnectOauthUi(
 			initialOauthState(
-				{
-					...initialData,
-					chooser: initialData.chooser
-						? {
-								options: withConnectOauthChooserOrg(
-									initialData.chooser.options,
-									flowOrg,
-								),
-							}
-						: undefined,
-				},
+				connectOauthDataWithChooserOrg(initialData, flowOrg),
 				currentHref,
 			),
 		),
@@ -441,21 +438,25 @@ export function ConnectOauthRoute({
 		hasStoredClientSecret,
 		revealStoredClientSecretField,
 	} = state
-	// `mode=personal` saves to the member's personal org, pinned to `?org=`;
-	// the callback only knows that from the restored config.
 	const pinnedAppSlug = config?.pinnedAppSlug ?? null
 	// The provider callback restores the org and `mode=personal` from
 	// sessionStorage, which SSR cannot read; wait for the restored config.
 	const orgKnown =
 		(hydrated && config !== null) ||
 		!isConnectOauthCallbackUrl(new URL(currentHref, 'https://kody.local'))
-	const targetOrg =
-		initialData.pinnedConnect || pinnedAppSlug
-			? (organizations.find((org) => org.personal) ?? null)
-			: connectOauthTargetOrg({ organizations, flowOrg })
+	const targetOrg = connectOauthTargetOrg({ organizations, flowOrg })
+	const pinnedFlow = Boolean(
+		initialData.pinnedConnect ||
+		pinnedAppSlug ||
+		initialData.chooser?.pinnedOnly,
+	)
 	const orgTarget =
 		targetOrg && !pickOrg && orgKnown ? (
-			<ConnectOauthOrgTarget org={targetOrg} viewer={viewer} />
+			<ConnectOauthOrgTarget
+				org={targetOrg}
+				viewer={viewer}
+				pinned={pinnedFlow}
+			/>
 		) : null
 	const mounted = useRef(false),
 		callbackStarted = useRef(false)
@@ -476,7 +477,7 @@ export function ConnectOauthRoute({
 		update({ statusMessage, statusTone })
 	}
 	const stateRef = useRef(state)
-	useEffect(() => {
+	useExternalInstanceSync(() => {
 		stateRef.current = state
 	}, [state])
 	const [, setDeviceTick] = useState(0)
@@ -515,8 +516,8 @@ export function ConnectOauthRoute({
 		[invalidatePages, isSubmitting, setState],
 	)
 	useSelector(deviceStep.actor, (snapshot) => snapshot)
-	useEffect(() => () => deviceStep.dispose(), [deviceStep])
-	useEffect(() => {
+	useResourceLifetime(() => () => deviceStep.dispose(), [deviceStep])
+	useResourceLifetime(() => {
 		mounted.current = true
 		const unsubscribe = router.subscribe('onBeforeNavigate', ({ toLocation }) =>
 			navigationScope.navigate(toLocation),
@@ -543,7 +544,7 @@ export function ConnectOauthRoute({
 		})
 	}
 	async function submitSetup(choice: { replace?: boolean; newName?: string }) {
-		if (!config || isSubmitting()) return
+		if (!config || config.pinnedAppSlug || isSubmitting()) return
 
 		update({ submitting: true })
 		try {
@@ -689,8 +690,8 @@ export function ConnectOauthRoute({
 			if (isFlowActive()) update({ submitting: false })
 		}
 	}
-	useEffect(() => {
-		if (callbackStarted.current) return
+	useResourceLifetime(() => {
+		if (callbackStarted.current) return () => {}
 		const callback = readConnectOauthCallback(
 			new URL(currentHref, 'https://kody.local').search,
 		)
@@ -698,7 +699,7 @@ export function ConnectOauthRoute({
 			persistConnectOauthOrgSlug(
 				readOrgSlugFromUrl(new URL(currentHref, window.location.origin)),
 			)
-			return
+			return () => {}
 		}
 		callbackStarted.current = true
 		async function complete() {
@@ -792,8 +793,9 @@ export function ConnectOauthRoute({
 						statusMessage: exchange.error,
 						statusTone: 'error',
 						currentStep:
-							exchange.error.includes('client ID') ||
-							exchange.error.includes('client secret')
+							!nextConfig.pinnedAppSlug &&
+							(exchange.error.includes('client ID') ||
+								exchange.error.includes('client secret'))
 								? 'setup'
 								: 'connect',
 					})
@@ -843,6 +845,7 @@ export function ConnectOauthRoute({
 			}
 		}
 		void complete()
+		return () => {}
 	}, [
 		readIntegration,
 		update,
@@ -894,29 +897,33 @@ export function ConnectOauthRoute({
 					{description ? <p css={pageDescriptionCss}>{description}</p> : null}
 				</header>
 				{orgTarget}
-				{initialData.pinnedConnectError
-					? renderPinnedConnectError(initialData.pinnedConnectError)
-					: null}
-				{renderStatusCallout({
-					statusTone,
-					statusMessage,
-					currentStep,
-					provider: requestedProvider,
-					includePrompt: !(requestedProvider && hasConfigError),
-				})}
-				{requestedProvider && hasConfigError
-					? renderIncompleteConfig(requestedProvider)
-					: isConnectOauthCallbackUrl(
-								new URL(currentHref, 'https://kody.local'),
-						  ) && statusTone !== 'error'
-						? renderCallbackPending()
-						: renderChooser({
-								chooserOptions,
-								chooserFilter,
-								onFilterChange: (value) => {
-									update({ chooserFilter: value })
-								},
-							})}
+				{initialData.pinnedConnectError ? (
+					renderPinnedConnectError(initialData.pinnedConnectError)
+				) : (
+					<>
+						{renderStatusCallout({
+							statusTone,
+							statusMessage,
+							currentStep,
+							provider: requestedProvider,
+							includePrompt: !(requestedProvider && hasConfigError),
+						})}
+						{requestedProvider && hasConfigError
+							? renderIncompleteConfig(requestedProvider)
+							: isConnectOauthCallbackUrl(
+										new URL(currentHref, 'https://kody.local'),
+								  ) && statusTone !== 'error'
+								? renderCallbackPending()
+								: renderChooser({
+										chooserOptions,
+										chooserFilter,
+										pinnedOnly: initialData.chooser?.pinnedOnly,
+										onFilterChange: (value) => {
+											update({ chooserFilter: value })
+										},
+									})}
+					</>
+				)}
 			</section>
 		)
 	}
@@ -943,7 +950,7 @@ export function ConnectOauthRoute({
 							orgSlug: flowOrg ?? '',
 							appSlug: currentConfig.pinnedAppSlug,
 							appLabel: null,
-							connectionName: currentConfig.providerKey,
+							existing: null,
 						},
 					})
 				: null}
@@ -954,13 +961,26 @@ export function ConnectOauthRoute({
 				provider: currentConfig.provider,
 				connectionName: currentConfig.providerKey,
 			})}
-			{currentStep === 'setup'
+			{currentStep === 'connect' &&
+			initialData.pinnedConnect &&
+			hasExistingPinned &&
+			!reconnecting ? (
+				<PinnedConnectionActions
+					pinnedConnect={initialData.pinnedConnect}
+					onReconnect={() => setReconnecting(true)}
+					onDisconnect={() => {
+						setDisconnectedCredentialId(existingPinned.credentialId)
+						void invalidatePages()
+					}}
+				/>
+			) : null}
+			{currentStep === 'setup' && !pinnedFlow
 				? renderRedirectUriCard({
 						config: currentConfig,
 						redirectUri: getConnectOauthRedirectUri(ssrRedirectUri),
 					})
 				: null}
-			{currentStep === 'setup' ? (
+			{currentStep === 'setup' && !pinnedFlow ? (
 				<ConnectOauthCredentialsForm
 					config={currentConfig}
 					existingIntegrationConfig={existingIntegrationConfig}
@@ -988,7 +1008,10 @@ export function ConnectOauthRoute({
 					}}
 				/>
 			) : null}
-			{currentStep === 'setup' && liveReplace && existingConnection
+			{currentStep === 'setup' &&
+			!pinnedFlow &&
+			liveReplace &&
+			existingConnection
 				? renderLiveAppReplaceWarning({
 						connectionName: currentConfig.providerKey,
 						existingConnection,
@@ -1033,10 +1056,13 @@ export function ConnectOauthRoute({
 						},
 					})
 				: null}
-			{currentStep === 'connect' ? (
+			{currentStep === 'connect' && (!hasExistingPinned || reconnecting) ? (
 				<ConnectStep
 					{...{
 						config: currentConfig,
+						connectLabel: reconnecting
+							? `Reconnect with ${currentConfig.provider}`
+							: undefined,
 						existingConnection,
 						replaceConfirmed,
 						submitting,
@@ -1053,7 +1079,7 @@ export function ConnectOauthRoute({
 							config: currentConfig,
 							existingConnection,
 						}),
-						...(currentConfig && !currentConfig.platformAppSlug
+						...(!pinnedFlow && !currentConfig.platformAppSlug
 							? {
 									onEditCredentials: () => {
 										update({
@@ -1071,13 +1097,20 @@ export function ConnectOauthRoute({
 			{currentStep === 'success' ? (
 				<SuccessCard
 					connectionHref={
-						destinationOrg && config
-							? orgSectionRestPath(
-									destinationOrg,
-									'integrations',
-									pinnedAppSlug ? `apps/${pinnedAppSlug}` : config.providerKey,
-								)
-							: '/account'
+						pinnedAppSlug && flowOrg
+							? buildConnectOauthHref({
+									name: pinnedAppSlug,
+									appSlug: pinnedAppSlug,
+									orgSlug: flowOrg,
+									mode: 'personal',
+								})
+							: destinationOrg && config
+								? orgSectionRestPath(
+										destinationOrg,
+										'integrations',
+										config.providerKey,
+									)
+								: '/account'
 					}
 					{...{
 						config: currentConfig,
@@ -1085,16 +1118,18 @@ export function ConnectOauthRoute({
 					}}
 				/>
 			) : null}
-			{currentStep === 'success'
-				? renderSuccessAdvancedDetails({
-						config: currentConfig,
-						accessTokenSaved,
-						refreshTokenSaved,
-					})
-				: renderAdvancedDetails({
-						config: currentConfig,
-						existingIntegrationConfig,
-					})}
+			{pinnedFlow
+				? null
+				: currentStep === 'success'
+					? renderSuccessAdvancedDetails({
+							config: currentConfig,
+							accessTokenSaved,
+							refreshTokenSaved,
+						})
+					: renderAdvancedDetails({
+							config: currentConfig,
+							existingIntegrationConfig,
+						})}
 		</section>
 	)
 }

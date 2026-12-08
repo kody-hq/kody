@@ -6,7 +6,6 @@ import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
 import { requireMcpUser } from '#mcp/capabilities/meta/require-user.ts'
 import { packageHasImplicitUserSecretReadAccess } from '#mcp/secrets/package-access.ts'
-import { isAllowedPackagesSafetyWindowActive } from '#worker/credentials/allowed-packages-safety-window.ts'
 import { resolveCallerSecretAuthority } from '#mcp/secrets/secret-authority.ts'
 import { listSecrets } from '#mcp/secrets/service.ts'
 import { secretScopeValues } from '#mcp/secrets/types.ts'
@@ -20,7 +19,7 @@ export const secretListCapability = defineDomainCapability(
 		contextRuns: 'allow',
 		orgPermission: 'secret:use',
 		description:
-			'List available secret references for the signed-in user. Results include metadata such as names, credential ids (for accessGrant), descriptions, allowed hosts, allowed packages, and package_id for package-scoped secrets, never plaintext values. Explicit listing includes caller-owned package-scoped metadata from execute (no package runtime); using a package secret still requires package context. From a package runtime, a package sees the user secrets it can use: every user secret whose allowed-packages list includes it, plus, for self-authored and adopted packages, user secrets with an empty list. A non-empty list that leaves the package out hides that secret, including for packages you authored or adopted. Listing a secret does not approve a host: outbound `fetch` still resolves `{{secret:name}}` (optionally `{{secret:name|scope=user}}`) only for approved hosts. Use `kody.secretList({ scope })` inside execute-time code for the same metadata. `scope` here is the storage scope (user | package | session); `credential(key).scope` and `credentialList` report owner scope instead, where a user- or package-scope Key in the run org reads org. Use `/connect/secret-set` for user-provided API key, token, and credential entry or rotation.',
+			'List secret metadata, never values. Use credential_id for accessGrant. Execute can list owned package-scoped metadata but needs package context to use it. Package code sees secrets allowlisted for it; self-authored/adopted packages also see empty allowlists, never nonempty lists that exclude them. Listing does not approve hosts for credential(key).fetch. Call kody.secretList({ scope }) inside execute. scope means storage (user/package/session), not owner scope as in credentialList or credential(key).scope. For user entry or rotation use `/@<org-slug>/-/credentials/new?kind=secret`.',
 		keywords: ['secret', 'list', 'discovery', 'metadata', 'credentials'],
 		readOnly: true,
 		idempotent: true,
@@ -94,11 +93,5 @@ async function filterSecretsForPackage(input: {
 	if (!implicit) return input.secrets.filter(onList)
 	const locked = (secret: ListedSecret) =>
 		!onList(secret) && secret.allowedPackages.length > 0
-	if (!input.secrets.some(locked)) return input.secrets
-	// Safety window (#4129): nothing is refused while it is open, so locked
-	// secrets stay listed.
-	if (await isAllowedPackagesSafetyWindowActive({ db: input.env.APP_DB })) {
-		return input.secrets
-	}
 	return input.secrets.filter((secret) => !locked(secret))
 }

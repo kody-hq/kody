@@ -1,3 +1,4 @@
+import type * as FillPlacementOptInsModule from '#worker/credentials/fill-placement-opt-ins.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { lookupSecretsThroughResolveSecret } from '#worker/test-support/secret-lookup.ts'
@@ -11,15 +12,14 @@ import {
 } from '#worker/test-support/org-binding-query.ts'
 import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
 import * as usageModule from '#worker/usage/record-usage.ts'
+import * as runRecordsService from '#worker/run-records/service.ts'
 
 // These cases cover fills the owner has opted in to; enforcement of the
 // opt-in itself is covered in fill-placement-enforcement.node.test.ts.
 vi.mock(
 	'#worker/credentials/fill-placement-opt-ins.ts',
 	async (importOriginal) => ({
-		...(await importOriginal<
-			typeof import('#worker/credentials/fill-placement-opt-ins.ts')
-		>()),
+		...(await importOriginal<typeof FillPlacementOptInsModule>()),
 		readFillPlacementOptIn: async () => ({
 			query: true,
 			path: true,
@@ -202,6 +202,46 @@ test('ordinary streamed POST without credentials still follows a 302', async () 
 	)
 })
 
+test('a workflow step POST that redirects counts its write even when the landing page fails', async () => {
+	vi.spyOn(usageModule, 'recordUsage').mockResolvedValue(undefined)
+	const recorded = vi
+		.spyOn(runRecordsService, 'recordRunExternalWrite')
+		.mockResolvedValue(undefined)
+	const fetchStub = vi.fn(async (request: Request) => {
+		if (request.url.endsWith('/receipt')) {
+			return new Response('unavailable', { status: 503 })
+		}
+		return new Response(null, {
+			status: 303,
+			headers: { Location: 'https://api.example.com/receipt' },
+		})
+	})
+	const response = await executeGatewayFetch({
+		env,
+		props: { ...props, workflowStepRunId: 'run-step' },
+		request: new Request('https://api.example.com/orders', {
+			method: 'POST',
+			headers: { 'Content-Type': 'text/plain' },
+			body: new ReadableStream<Uint8Array>({
+				start(controller) {
+					controller.enqueue(new TextEncoder().encode('order'))
+					controller.close()
+				},
+			}),
+			redirect: 'follow',
+			duplex: 'half',
+		} as RequestInit & { duplex: 'half' }),
+		globalFetch: fetchStub as unknown as typeof fetch,
+	})
+	expect(response.status).toBe(503)
+	expect(fetchStub).toHaveBeenCalledTimes(2)
+	expect(recorded).toHaveBeenCalledTimes(1)
+	expect(recorded.mock.calls[0]?.[0]).toMatchObject({
+		runId: 'run-step',
+		write: { method: 'POST', target: 'https://api.example.com', status: 303 },
+	})
+})
+
 test('ordinary redirect follow strips privileged headers across origins', async () => {
 	vi.spyOn(usageModule, 'recordUsage').mockResolvedValue(undefined)
 	const fetchStub = vi.fn(async (request: Request) => {
@@ -262,4 +302,61 @@ test('ordinary redirect follow does not downgrade https to http', async () => {
 	expect(response.headers.get('location')).toBe(
 		'http://api.example.com/insecure',
 	)
+})
+
+test('outbound fetch to loopback, private, or metadata hosts is refused before sending', async () => {
+	vi.spyOn(usageModule, 'recordUsage').mockResolvedValue(undefined)
+	const fetchStub = vi.fn(async () => new Response('internal', { status: 200 }))
+	for (const url of [
+		'http://169.254.169.254/latest/meta-data/',
+		'http://127.0.0.1:8080/',
+		'http://2130706433/',
+		'http://localhost/',
+		'http://10.0.0.1/',
+		'http://[fd00::1]/',
+		'http://[::ffff:127.0.0.1]/',
+	]) {
+		await expect(
+			executeGatewayFetch({
+				env,
+				props,
+				request: new Request(url),
+				globalFetch: fetchStub as unknown as typeof fetch,
+			}),
+		).rejects.toThrow(/only reaches public hosts/)
+	}
+	expect(fetchStub).not.toHaveBeenCalled()
+})
+
+test('a followed redirect to a private host is refused', async () => {
+	vi.spyOn(usageModule, 'recordUsage').mockResolvedValue(undefined)
+	const encoder = new TextEncoder()
+	const body = new ReadableStream<Uint8Array>({
+		start(controller) {
+			controller.enqueue(encoder.encode('hello'))
+			controller.close()
+		},
+	})
+	const fetchStub = vi.fn(async (request: Request) => {
+		await request.text()
+		return new Response(null, {
+			status: 302,
+			headers: { Location: 'https://169.254.169.254/latest/meta-data/' },
+		})
+	})
+	await expect(
+		executeGatewayFetch({
+			env,
+			props,
+			request: new Request('https://api.example.com/start', {
+				method: 'POST',
+				headers: { 'Content-Type': 'text/plain' },
+				body,
+				redirect: 'follow',
+				duplex: 'half',
+			} as RequestInit & { duplex: 'half' }),
+			globalFetch: fetchStub as unknown as typeof fetch,
+		}),
+	).rejects.toThrow(/only reaches public hosts/)
+	expect(fetchStub).toHaveBeenCalledTimes(1)
 })

@@ -32,6 +32,7 @@ import {
 	serializeCredentialFillPlacement,
 } from '#worker/credentials/fill-placement.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
+import { deferWork } from '#worker/deferred-work.ts'
 import {
 	grantedScopesSourceValues,
 	type GrantedScopes,
@@ -383,6 +384,23 @@ export async function listOauthAppsWithConnectionCounts(input: {
 	}))
 }
 
+/** The name of a member's live connection pinned to an org app, if any. */
+export async function getPinnedConnectionName(input: {
+	db: D1Database
+	userId: string
+	appOwnerId: string
+	appSlug: string
+}): Promise<string | null> {
+	const row = await input.db
+		.prepare(
+			`SELECT name FROM user_integrations
+			WHERE user_id = ? AND app_owner_id = ? AND app_slug = ?${andLiveDeletedAtSql()}`,
+		)
+		.bind(input.userId, input.appOwnerId, input.appSlug)
+		.first<{ name: string }>()
+	return row?.name ?? null
+}
+
 export async function countConnectionsForApp(input: {
 	db: D1Database
 	userId: string
@@ -629,16 +647,21 @@ export function integrationConnectionDeleteStatements(input: {
 	db: D1Database
 	userId: string
 	name: string
+	pinned?: { id: string; appOwnerId: string }
 }): Array<D1PreparedStatement> {
 	const liveRowSql = `FROM user_integrations
-			WHERE user_id = ? AND name = ?${andLiveDeletedAtSql()}`
+			WHERE user_id = ?${andLiveDeletedAtSql()}
+			AND ${input.pinned ? 'id = ? AND app_owner_id = ?' : 'name = ?'}`
+	const bindings = input.pinned
+		? [input.userId, input.pinned.id, input.pinned.appOwnerId]
+		: [input.userId, input.name]
 	return [
 		...credentialGrantCleanupStatements(input.db, {
 			ownerId: input.userId,
 			credentialIdSql: `SELECT id ${liveRowSql}`,
-			credentialIdBindings: [input.userId, input.name],
+			credentialIdBindings: bindings,
 		}),
-		input.db.prepare(`DELETE ${liveRowSql}`).bind(input.userId, input.name),
+		input.db.prepare(`DELETE ${liveRowSql}`).bind(...bindings),
 	]
 }
 
@@ -656,8 +679,7 @@ export async function deleteIntegrationConnection(input: {
 type PendingIntegrationCredentialIdRequest = {
 	userId: string
 	name: string
-	resolve: (credentialId: string | null) => void
-	reject: (error: unknown) => void
+	resolve: (credentialId: PromiseLike<string | null>) => void
 }
 
 /**
@@ -679,14 +701,13 @@ export async function getIntegrationCredentialId(input: {
 	name: string
 }): Promise<string | null> {
 	const db = input.db
-	return await new Promise<string | null>((resolve, reject) => {
+	return await new Promise<string | null>((resolve) => {
 		const pending = pendingIntegrationCredentialIdBatches.get(db)
 		if (pending) {
 			pending.push({
 				userId: input.userId,
 				name: input.name,
 				resolve,
-				reject,
 			})
 			return
 		}
@@ -695,11 +716,12 @@ export async function getIntegrationCredentialId(input: {
 				userId: input.userId,
 				name: input.name,
 				resolve,
-				reject,
 			},
 		])
 		queueMicrotask(() => {
-			void flushIntegrationCredentialIdBatch(db)
+			deferWork('integration-credential-id-batch-failed', () =>
+				flushIntegrationCredentialIdBatch(db),
+			)
 		})
 	})
 }
@@ -763,35 +785,30 @@ async function flushIntegrationCredentialIdBatch(db: D1Database) {
 		else byUserId.set(request.userId, [request])
 	}
 
-	await Promise.all(
-		[...byUserId.entries()].map(async ([userId, requests]) => {
-			try {
-				const uniqueNames = [
-					...new Set(requests.map((request) => request.name)),
-				]
-				const [singleName] = uniqueNames
-				if (uniqueNames.length === 1 && singleName) {
-					const credentialId = await loadIntegrationCredentialId({
-						db,
-						userId,
-						name: singleName,
-					})
-					for (const request of requests) request.resolve(credentialId)
-					return
-				}
-				const byName = await loadIntegrationCredentialIdsByNames({
-					db,
-					userId,
-					names: uniqueNames,
-				})
-				for (const request of requests) {
-					request.resolve(byName.get(request.name) ?? null)
-				}
-			} catch (error) {
-				// Isolate failures per owner so one D1 error does not reject
-				// unrelated lookups that share the same microtask flush.
-				for (const request of requests) request.reject(error)
+	// Each waiting lookup adopts its owner's read, so one D1 error rejects
+	// only that owner's callers, not unrelated lookups in the same flush.
+	await Promise.allSettled(
+		[...byUserId.entries()].map(([userId, requests]) => {
+			const uniqueNames = [...new Set(requests.map((request) => request.name))]
+			const [singleName] = uniqueNames
+			const byName: Promise<ReadonlyMap<string, string | null>> =
+				uniqueNames.length === 1 && singleName
+					? loadIntegrationCredentialId({ db, userId, name: singleName }).then(
+							(credentialId) => new Map([[singleName, credentialId]]),
+						)
+					: loadIntegrationCredentialIdsByNames({
+							db,
+							userId,
+							names: uniqueNames,
+						})
+			for (const request of requests) {
+				request.resolve(
+					byName.then(
+						(credentialIds) => credentialIds.get(request.name) ?? null,
+					),
+				)
 			}
+			return byName
 		}),
 	)
 }
@@ -914,6 +931,75 @@ export async function updateIntegrationCredentialCiphertexts(input: {
 	return { written: result.meta.changes > 0 }
 }
 
+/** Live connection names and MCP server names share the by-name namespace. */
+export async function isIntegrationNameTaken(input: {
+	db: D1Database
+	userId: string
+	name: string
+}): Promise<boolean> {
+	// Soft-deleted connection rows keep their primary key, so they block too.
+	const row = await input.db
+		.prepare(
+			`SELECT 1 AS taken FROM user_integrations WHERE user_id = ? AND name = ?
+			UNION ALL
+			SELECT 1 AS taken FROM mcp_server_settings
+			WHERE user_id = ? AND name = ?${andLiveDeletedAtSql()}
+			LIMIT 1`,
+		)
+		.bind(input.userId, input.name, input.userId, input.name)
+		.first<{ taken: number }>()
+	return row != null
+}
+
+/**
+ * Renames a connection row in place with its tokens re-sealed under the new
+ * name. The write lands only while the row still has the name and tokens the
+ * caller read and no refresh lease is held, so a concurrent refresh or
+ * reconnect is never overwritten.
+ */
+export async function renameIntegrationConnectionRow(input: {
+	db: D1Database
+	userId: string
+	credentialId: string
+	fromName: string
+	toName: string
+	before: {
+		accessTokenEncrypted: string | null
+		refreshTokenEncrypted: string | null
+	}
+	after: {
+		accessTokenEncrypted: string | null
+		refreshTokenEncrypted: string | null
+	}
+}): Promise<{ written: boolean }> {
+	const now = new Date().toISOString()
+	const result = await input.db
+		.prepare(
+			`UPDATE user_integrations
+			SET name = ?, access_token_encrypted = ?, refresh_token_encrypted = ?,
+				updated_at = ?
+			WHERE user_id = ? AND id = ? AND name = ?
+				AND access_token_encrypted IS ? AND refresh_token_encrypted IS ?
+				AND (token_refresh_lease_id IS NULL
+					OR token_refresh_lease_expires_at IS NULL
+					OR token_refresh_lease_expires_at <= ?)${andLiveDeletedAtSql()}`,
+		)
+		.bind(
+			input.toName,
+			input.after.accessTokenEncrypted,
+			input.after.refreshTokenEncrypted,
+			now,
+			input.userId,
+			input.credentialId,
+			input.fromName,
+			input.before.accessTokenEncrypted,
+			input.before.refreshTokenEncrypted,
+			now,
+		)
+		.run()
+	return { written: result.meta.changes > 0 }
+}
+
 export async function getOauthAppClientSecretCiphertext(input: {
 	db: D1Database
 	userId: string
@@ -954,6 +1040,7 @@ export async function updateIntegrationUsage(input: {
 	name: string
 	usageMode: IntegrationUsageMode
 	allowedPackageIds: Array<string>
+	pinned?: { id: string; appOwnerId: string }
 }): Promise<boolean> {
 	const now = new Date().toISOString()
 	const result = await input.db
@@ -962,7 +1049,8 @@ export async function updateIntegrationUsage(input: {
 			SET usage_mode = ?,
 				allowed_packages_json = ?,
 				updated_at = ?
-			WHERE user_id = ? AND name = ?${andLiveDeletedAtSql()}`,
+			WHERE user_id = ? AND name = ?${andLiveDeletedAtSql()}
+			${input.pinned ? 'AND id = ? AND app_owner_id = ?' : ''}`,
 		)
 		.bind(
 			input.usageMode,
@@ -970,12 +1058,13 @@ export async function updateIntegrationUsage(input: {
 			now,
 			input.userId,
 			input.name,
+			...(input.pinned ? [input.pinned.id, input.pinned.appOwnerId] : []),
 		)
 		.run()
 	return (result.meta.changes ?? 0) > 0
 }
 
-export function mapOauthAppRow(row: UserOauthAppRow): UserOauthApp {
+function mapOauthAppRow(row: UserOauthAppRow): UserOauthApp {
 	return {
 		userId: row.user_id,
 		slug: row.slug,
@@ -1069,9 +1158,7 @@ export async function updatePlatformIntegrationRequestedScopes(input: {
 	return (result.meta.changes ?? 0) > 0
 }
 
-export function mapIntegrationRow(
-	row: UserIntegrationRow,
-): UserIntegrationConnection {
+function mapIntegrationRow(row: UserIntegrationRow): UserIntegrationConnection {
 	const refreshPolicy = isIntegrationRefreshPolicy(row.refresh_policy)
 		? row.refresh_policy
 		: null

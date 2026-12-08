@@ -1,3 +1,4 @@
+import type * as PackageUnmappableCredentialsModule from '#worker/credentials/package-unmappable-credentials.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -6,14 +7,17 @@ import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
 import type * as sourceSafetyPolicyModule from '#worker/repo/source-safety-policy.ts'
 import type * as packageRegistryRepoModule from '#worker/package-registry/repo.ts'
+import type * as sourceSyncModule from '#worker/repo/source-sync.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
+import { publishComputeLimitMessage } from '#worker/repo/isolated-runner-limit-message.ts'
+import { filterUserCodeErrorSentryEvent } from '#worker/sentry-options.ts'
 import {
 	isEntitlementLimitError,
 	JobIntervalFloorError,
 } from '#worker/entitlements/errors.ts'
 import { planLimits } from '#universal/plans.ts'
 import { maxRepoSourceFileBytes } from '#worker/repo/large-file-policy.ts'
-import { PackagePublishLockedError } from '#worker/package-registry/package-publish-lock.ts'
+import { PackageMergeRequestReadyError } from '#worker/repo/source-sync.ts'
 import {
 	createRepoChecksError,
 	RepoChecksFailedError,
@@ -45,9 +49,13 @@ const mockModule = vi.hoisted(() => ({
 	deleteEntitySource: vi.fn(),
 	loadPriorPackageManifestContent: vi.fn(),
 	insertSavedPackage: vi.fn(),
+	loadHeldForApproval: vi.fn(
+		async (..._args: Array<unknown>): Promise<unknown> => null,
+	),
 	realInsertSavedPackage: null as
 		| null
 		| typeof packageRegistryRepoModule.insertSavedPackage,
+	openPackageMergeRequest: vi.fn(),
 }))
 
 vi.mock('#worker/repo/source-service.ts', () => ({
@@ -55,9 +63,18 @@ vi.mock('#worker/repo/source-service.ts', () => ({
 		mockModule.ensureEntitySource(...args),
 }))
 
-vi.mock('#worker/repo/source-sync.ts', () => ({
-	syncArtifactSourceSnapshot: (...args: Array<unknown>) =>
-		mockModule.syncArtifactSourceSnapshot(...args),
+vi.mock('#worker/repo/source-sync.ts', async (importOriginal) => {
+	const actual = await importOriginal<typeof sourceSyncModule>()
+	return {
+		...actual,
+		syncArtifactSourceSnapshot: (...args: Array<unknown>) =>
+			mockModule.syncArtifactSourceSnapshot(...args),
+	}
+})
+
+vi.mock('#worker/app/package-merge-requests.ts', () => ({
+	openPackageMergeRequest: (...args: Array<unknown>) =>
+		mockModule.openPackageMergeRequest(...args),
 }))
 
 vi.mock('#worker/package-registry/service.ts', () => ({
@@ -102,15 +119,17 @@ vi.mock('#worker/package-registry/repo.ts', async (importOriginal) => {
 vi.mock(
 	'#worker/credentials/package-unmappable-credentials.ts',
 	async (importOriginal) => ({
-		...(await importOriginal<
-			typeof import('#worker/credentials/package-unmappable-credentials.ts')
-		>()),
+		...(await importOriginal<typeof PackageUnmappableCredentialsModule>()),
 		loadPackageUnmappableCredentials: async () => new Map(),
 	}),
 )
 
-const { savePackageCapability } = await import('./save-package.ts')
+vi.mock('#worker/package-capabilities/held-for-approval.ts', () => ({
+	loadHeldForApproval: (...args: Array<unknown>) =>
+		mockModule.loadHeldForApproval(...args),
+}))
 
+const { savePackageCapability } = await import('./save-package.ts')
 type Row = Record<string, unknown>
 const now = '2026-04-18T00:00:00.000Z'
 
@@ -313,9 +332,13 @@ async function setup({
 		mockModule.deleteEntitySource,
 		mockModule.loadPriorPackageManifestContent,
 		mockModule.insertSavedPackage,
+		mockModule.loadHeldForApproval,
+		mockModule.openPackageMergeRequest,
 	]) {
 		mock.mockReset()
 	}
+	mockModule.loadHeldForApproval.mockResolvedValue(null)
+	mockModule.openPackageMergeRequest.mockResolvedValue({ id: 'request-1' })
 	mockModule.ensureEntitySource.mockImplementation(async (input) => ({
 		...sourceRow(input),
 		bootstrapAccess: null,
@@ -815,7 +838,34 @@ test('packageSave maps failed publish checks to McpCallerError (live and DO RPC 
 	)
 })
 
-test('packageSave lock approval keeps the stored kody id during a rename', async () => {
+test('packageSave classifies recognized publish limits but not platform resets', async () => {
+	const { save } = await setup({ plan: 'max' })
+	const reset = new Error(
+		"Durable Object's isolate exceeded its memory limit and was reset.",
+	)
+	const message = publishComputeLimitMessage('source-snapshot')
+	mockModule.syncArtifactSourceSnapshot.mockRejectedValueOnce(
+		new Error(`Error: ${message}`, { cause: reset }),
+	)
+	const error = await rejection(save({ files: buildPackageFiles('example') }))
+	expect(error).toBeInstanceOf(McpCallerError)
+	expect(error).toMatchObject({ message: expect.stringContaining(message) })
+	const event = { type: undefined }
+	expect(
+		filterUserCodeErrorSentryEvent(event, { originalException: error }),
+	).toBeNull()
+
+	mockModule.syncArtifactSourceSnapshot.mockRejectedValueOnce(reset)
+	const platformError = await rejection(
+		save({ files: buildPackageFiles('example') }),
+	)
+	expect(platformError).toBe(reset)
+	expect(
+		filterUserCodeErrorSentryEvent(event, { originalException: platformError }),
+	).toBe(event)
+})
+
+test('packageSave opens a merge request with the stored kody id during a rename', async () => {
 	const { save } = await setup({
 		savedPackages: (userId) => [
 			savedPackageRow(userId, 'package-existing', 'current-package', {
@@ -826,27 +876,36 @@ test('packageSave lock approval keeps the stored kody id during a rename', async
 		],
 	})
 	mockModule.syncArtifactSourceSnapshot.mockRejectedValue(
-		new PackagePublishLockedError({
+		new PackageMergeRequestReadyError({
 			packageId: 'package-existing',
 			packageName: '@planned/current-package',
 			pendingCommit: 'abc1234',
 			currentPublishedCommit: 'def5678',
+			branch: 'changes/session-1',
+			title: 'Changes from repo session',
+			credentialNotice: null,
 		}),
 	)
 
-	const error = await rejection(
-		save({
-			package_id: 'package-existing',
-			confirm_destructive_overwrite: true,
-			files: buildPackageFiles('renamed-package'),
+	const result = (await save({
+		package_id: 'package-existing',
+		confirm_destructive_overwrite: true,
+		files: buildPackageFiles('renamed-package'),
+	})) as Record<string, unknown>
+
+	expect(result).toMatchObject({
+		status: 'merge_request_opened',
+		request_id: 'request-1',
+		merge_request_url: expect.stringContaining('/@planned/current-package/'),
+	})
+	expect(String(result.merge_request_url)).not.toContain('/renamed-package/')
+	expect(mockModule.openPackageMergeRequest).toHaveBeenCalledWith(
+		expect.objectContaining({
+			packageId: 'package-existing',
+			branch: 'changes/session-1',
+			title: 'Changes from repo session',
 		}),
 	)
-
-	expect(error).toBeInstanceOf(Error)
-	expect((error as Error).message).toContain(
-		'https://example.com/@planned/current-package/approve-publish?commit=abc1234',
-	)
-	expect((error as Error).message).not.toContain('/renamed-package/')
 })
 
 test('packageSave rejects a file over the per-file repo size limit with hosting guidance', async () => {
@@ -894,6 +953,40 @@ test('packageSave lists placeholder references from the published files, not onl
 
 	expect(result.next_steps).toContain('Credential stamp publish gate')
 	expect(result.next_steps).toMatch(/missing a description|OLD_KEY/)
+})
+
+test('packageSave reports a held publish as held_for_approval, not published', async () => {
+	const { save } = await setup({ plan: 'max' })
+
+	const plain = await save({ files: buildPackageFiles('plain-package') })
+	expect(plain.status).toBe('published')
+	expect(plain).not.toHaveProperty('held_commit')
+
+	const servingCommit = 'approved0deadbeef'
+	const heldCommit = 'heldnew1cafebabe'
+	mockModule.loadHeldForApproval.mockResolvedValueOnce({
+		servingCommit,
+		heldCommit,
+	})
+	const held = await save({ files: buildPackageFiles('held-package') })
+	expect(held.kody_id).toBe('pkg')
+	expect(held).toMatchObject({
+		status: 'held_for_approval',
+		serving_commit: servingCommit,
+		held_commit: heldCommit,
+	})
+	const notice = {
+		approval_url: held.approval_url ?? '',
+		message: held.message ?? '',
+	}
+	const approval = new URL(notice.approval_url)
+	expect(approval.origin).toBe('https://example.com')
+	expect(approval.pathname).toBe(
+		`/@planned/${held.kody_id}/approve-capabilities`,
+	)
+	expect(notice.message).toContain(servingCommit.slice(0, 7))
+	expect(notice.message).toContain(heldCommit.slice(0, 7))
+	expect(notice.message).toContain(notice.approval_url)
 })
 
 const maintainersOrg = { id: 'd'.repeat(64), slug: 'kody', plan: 'max' }

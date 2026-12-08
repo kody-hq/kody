@@ -1,8 +1,14 @@
-import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
+import {
+	ownerIdFromStored,
+	personIdFromStored,
+} from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
+import { createMcpCallerContext } from '#mcp/context.ts'
 import type * as CapabilityRegistry from '#mcp/capabilities/registry.ts'
 import type * as SecretsService from '#mcp/secrets/service.ts'
 import type * as DeriveWaiting from '#mcp/waiting/derive-waiting.ts'
+import type * as Authorize from '#worker/authorization/authorize.ts'
 import type * as CommunityService from '#worker/community/service.ts'
 import type * as EntitlementsService from '#worker/entitlements/service.ts'
 import type * as IntegrationsService from '#worker/integrations/service.ts'
@@ -13,6 +19,7 @@ import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import type * as MemoryToolContext from './memory-tool-context.ts'
 import type * as OnboardingNotice from './search-onboarding-notice.ts'
 import {
+	maxChars,
 	SEARCH_DEADLINE_MS,
 	SEARCH_ONBOARDING_NOTICE_BUDGET_MS,
 	SEARCH_WAITING_ITEMS_BUDGET_MS,
@@ -61,6 +68,7 @@ const mockModule = vi.hoisted(() => ({
 			},
 		}),
 	),
+	computeEffectivePermissions: vi.fn(),
 	getSavedPackageById: vi.fn(),
 	resolveSavedPackageRef: vi.fn(),
 	listSavedPackagesByUserId: vi.fn<
@@ -100,6 +108,30 @@ vi.mock('#mcp/capabilities/registry.ts', () => ({
 		>
 	) => mockModule.getCapabilityRegistryForContext(...args),
 }))
+
+vi.mock('#worker/authorization/authorize.ts', async (importOriginal) => {
+	const actual = await importOriginal<typeof Authorize>()
+	return {
+		...actual,
+		computeEffectivePermissions: (
+			...args: Parameters<typeof Authorize.computeEffectivePermissions>
+		) => mockModule.computeEffectivePermissions(...args),
+		// Decides on the mocked grants; real grants are covered in
+		// search-detail-package-access.node.test.ts.
+		authorizePackageRead: async (
+			...[ctx, pkg]: Parameters<typeof Authorize.authorizePackageRead>
+		) => {
+			const access = await mockModule.computeEffectivePermissions(ctx)
+			if (!access) return
+			const decision = actual.checkPermission(
+				access,
+				'package:read',
+				actual.packageResource(pkg),
+			)
+			if (!decision.allowed) throw decision.error
+		},
+	}
+})
 
 vi.mock('#worker/community/fork-listing-relation.ts', () => ({
 	applySavedPackageForkListingAncestry: async ({
@@ -266,13 +298,14 @@ const signedInUser = {
 
 async function getSearchHandler(
 	user: typeof signedInUser | null = signedInUser,
+	callerContext: unknown = { baseUrl: 'https://example.com', user },
 ) {
 	const registerTool = vi.fn()
 	const state: Record<string, unknown> = {}
 	await registerSearchTool({
 		server: { registerTool } as never,
 		getEnv: vi.fn(() => ({ APP_DB: {} })),
-		getCallerContext: vi.fn(() => ({ baseUrl: 'https://example.com', user })),
+		getCallerContext: vi.fn(() => callerContext),
 		state,
 		setState: vi.fn((nextState: typeof state) => {
 			Object.assign(state, nextState)
@@ -492,6 +525,16 @@ test('ranked search returns results without waiting the full onboarding notice w
 			query: 'search docs',
 			conversationId: 'conv-onboarding-budget',
 		})
+		// setImmediate is not faked, so loaded CI runners can finish the async
+		// work before the notice starts without moving the fake clock.
+		for (
+			let tick = 0;
+			tick < 2_000 && !mockModule.buildOnboardingSearchNotice.mock.calls.length;
+			tick += 1
+		) {
+			await new Promise((resolve) => setImmediate(resolve))
+		}
+		expect(mockModule.buildOnboardingSearchNotice).toHaveBeenCalled()
 		await vi.advanceTimersByTimeAsync(SEARCH_ONBOARDING_NOTICE_BUDGET_MS)
 		const response = await pending
 		expect(response.isError).toBeUndefined()
@@ -785,6 +828,73 @@ test('search tool batches entity detail with per-ref isolation and preserves sin
 	logMcpEventSpy.mockRestore()
 })
 
+test('entity batch returns package detail only for packages the caller can read', async () => {
+	mockModule.getSavedPackageById.mockImplementation(
+		async (_db: unknown, input: { packageId: string }) =>
+			['pkg-a', 'pkg-b'].includes(input.packageId)
+				? savedPackage(input.packageId)
+				: null,
+	)
+	const manifest = {
+		name: '@user/pkg',
+		exports: { '.': './index.ts' },
+		kody: { id: 'pkg' },
+	}
+	mockModule.loadPackageSourceBySourceId.mockReset()
+	mockModule.loadPackageSourceBySourceId.mockResolvedValue({
+		manifest,
+		files: { 'package.json': JSON.stringify(manifest), 'index.ts': '' },
+	})
+	const callerContext = createMcpCallerContext({
+		source: { kind: 'mcp-oauth' },
+		baseUrl: 'https://example.com',
+		user: { ...signedInUser, userId: personIdFromStored('user-1') },
+	})
+	mockModule.computeEffectivePermissions.mockResolvedValue({
+		orgId: ownerIdFromStored('user-1'),
+		permissions: new Set<OrgPermission>(['search:read']),
+		isOwner: false,
+		resourcePermissions: new Map([
+			['package:pkg-a', new Set<OrgPermission>(['package:read'])],
+		]),
+		credentialScopes: null,
+	})
+	// The fixture env has no D1 for the session analytics write.
+	consoleWarn.mockImplementation(() => {})
+	const handler = await getSearchHandler(signedInUser, callerContext)
+
+	const response = await handler({
+		entity: [
+			'package:pkg-a#index.ts',
+			'package:pkg-b#index.ts',
+			'package:pkg-missing#index.ts',
+		],
+		conversationId: 'conv-batch-package-grants',
+	})
+
+	expect(response.isError).toBeUndefined()
+	expect(response.structuredContent.result).toEqual([
+		expect.objectContaining({ type: 'package', id: 'pkg-a' }),
+		{
+			entityRef: 'package:pkg-b#index.ts',
+			error: 'Saved package not found for this user.',
+		},
+		{
+			entityRef: 'package:pkg-missing#index.ts',
+			error: 'Saved package not found for this user.',
+		},
+	])
+	expect(mockModule.loadPackageSourceBySourceId).toHaveBeenCalledTimes(1)
+	// One request context, so the authorize cache loads grants once per batch.
+	const requests = new Set(
+		mockModule.computeEffectivePermissions.mock.calls.map(
+			([input]) => input.request,
+		),
+	)
+	expect([...requests]).toEqual([callerContext.request])
+	mockModule.computeEffectivePermissions.mockReset()
+})
+
 test('integration entity detail enriches related packages without bloating ranked search', async () => {
 	const now = '2026-01-01T00:00:00.000Z'
 	const githubJoinedIntegration = {
@@ -1049,7 +1159,7 @@ test('search reserves maxResponseSize for memories and still enriches from memor
 	expect(tightResult.telemetry?.trimmedMatchCount).toBeGreaterThan(0)
 	expect(tightResult.matches).toEqual([])
 	expect(tightResult.guidance).toBeUndefined()
-	expect(textOf(tightResponse)).not.toMatch(/inlined export call contract/i)
+	expect(textOf(tightResponse)).not.toMatch(/## Exact match/)
 
 	mockModule.loadRelevantMemoriesForTool.mockClear()
 	mockModule.getCapabilityRegistryForContext.mockResolvedValueOnce({
@@ -1164,9 +1274,21 @@ test('search tool batch sends repeated guide metadata once so requested sections
 	const result = response.structuredContent.result as Array<
 		Record<string, unknown>
 	>
-	expect(result.map((entry) => entry['error'])).toEqual(
-		slugs.map(() => undefined),
-	)
+	const guides = (
+		response.structuredContent as { guides?: Record<string, unknown> }
+	).guides
+	const errors = result.map((entry) => entry['error'])
+	const guideMetadata = guides?.['guide:execution_contexts']
+	if (
+		errors.some((error) => error !== undefined) ||
+		(typeof guideMetadata === 'object' &&
+			guideMetadata !== null &&
+			'sectionsOmitted' in guideMetadata)
+	) {
+		throw new Error(
+			`docs/guides/execution-contexts.md: ${String(slugs.length)} requested sections must fit the ${String(maxChars)}-char search batch budget (structuredContent is ${String(JSON.stringify(response.structuredContent).length)} chars). Over budget, the batch drops the shared section list or whole entries; shorten those sections or move detail out of this guide. Entry errors: ${JSON.stringify(errors)}`,
+		)
+	}
 	expect(result).toEqual(
 		slugs.map((slug) =>
 			expect.objectContaining({
@@ -1183,9 +1305,6 @@ test('search tool batch sends repeated guide metadata once so requested sections
 		expect(entry).not.toHaveProperty('description')
 		expect(entry).not.toHaveProperty('sections')
 	}
-	const guides = (
-		response.structuredContent as { guides?: Record<string, unknown> }
-	).guides
 	expect(Object.keys(guides ?? {})).toEqual(['guide:execution_contexts'])
 	const metadata = guides?.['guide:execution_contexts'] as {
 		description: string
@@ -1215,4 +1334,36 @@ test('search tool batch sends repeated guide metadata once so requested sections
 			sections: expect.any(Array),
 		}),
 	])
+})
+
+test('ranked search starts Waiting beside ranking and the onboarding stamp only after ranking succeeds', async () => {
+	vi.clearAllMocks()
+	consoleWarn.mockImplementation(() => {})
+	mockModule.deriveWaitingItemsForStableUser.mockResolvedValue([])
+	let releaseRegistry = () => {}
+	const registryGate = new Promise<void>((resolve) => {
+		releaseRegistry = resolve
+	})
+	const handler = await getSearchHandler()
+	const realRegistry =
+		mockModule.getCapabilityRegistryForContext.getMockImplementation()
+	mockModule.getCapabilityRegistryForContext.mockImplementationOnce(
+		async (input) => {
+			await registryGate
+			return await realRegistry!(input)
+		},
+	)
+	const pending = handler({
+		query: 'search docs',
+		conversationId: 'conv-nudges-concurrent',
+	})
+	await vi.waitFor(() => {
+		expect(mockModule.deriveWaitingItemsForStableUser).toHaveBeenCalled()
+	})
+	expect(mockModule.buildOnboardingSearchNotice).not.toHaveBeenCalled()
+	releaseRegistry()
+	const response = await pending
+	expect(response.isError).toBeUndefined()
+	expect(mockModule.buildOnboardingSearchNotice).toHaveBeenCalled()
+	expect(resultOf(response).matches.length).toBeGreaterThan(0)
 })

@@ -1,0 +1,17 @@
+[
+	"packages/api-worker/src/edge.ts",
+	"packages/api-worker/src/index.ts",
+	"packages/shared/src/api-request-progress.ts",
+	"packages/shared/src/api-route-path.ts",
+	"packages/shared/src/api-token-format.ts",
+	"packages/shared/src/base64.ts",
+	"packages/shared/src/execute-resource-limit.ts",
+	"packages/shared/src/execution-context-protocol/envelope.ts",
+	"packages/shared/src/execution-context-protocol/frames.ts",
+	"packages/shared/src/execution-context-protocol/http-signature.ts",
+	"packages/shared/src/execution-context-protocol/index.ts",
+	"packages/shared/src/execution-context-protocol/replay.ts",
+	"packages/shared/src/execution-context-protocol/server-keys.ts",
+	"packages/shared/src/is-record.ts",
+	"packages/shared/src/with-deadline.ts"
+]

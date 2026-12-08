@@ -8,7 +8,7 @@ import {
 } from '#app/request-feature-flags-cache.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import {
-	guestClaimUrl,
+	readGuestClaimUrl,
 	guestEmailDomain,
 	guestPhase,
 	readGuestAccountByPerson,
@@ -17,7 +17,7 @@ import type { EmailVerificationDelivery } from '#universal/email-verification-de
 import type { AccountOrganizationSummary } from '#universal/loader-data.ts'
 import type { PermissionString, RoleName } from '#universal/permissions.ts'
 
-export type SessionInfo = {
+type SessionInfo = {
 	email: string
 	emailVerified: boolean
 	emailVerificationDelivery: EmailVerificationDelivery | null
@@ -32,7 +32,7 @@ export type SessionInfo = {
 	guest?: SessionGuestInfo | null
 }
 
-export type SessionGuestInfo = {
+type SessionGuestInfo = {
 	phase: 'active' | 'hold'
 	claimUrl: string
 	fullAccessUntil: string
@@ -44,12 +44,8 @@ export type LoadedSessionResult = {
 	setCookie?: string | undefined
 }
 
-export async function loadSessionInfo(
-	request: Request,
-	env: Env,
-	/** Page path when it differs from `request.url`; supplies flag org context. */
-	pathname?: string,
-): Promise<LoadedSessionResult> {
+/** Resolve website identity without loading workspace presentation data. */
+export async function loadSessionViewer(request: Request, env: Env) {
 	const resolved = await loadResolvedRequestAuth(request, env)
 	// Suspended and deleting accounts are signed out in the SSR shell
 	// (matching readAuthenticatedAppUser). Soft-deleted people never resolve
@@ -61,29 +57,44 @@ export async function loadSessionInfo(
 		resolved.user.accountDeleting
 	) {
 		return {
-			session: null,
+			user: null,
 			setCookie: resolved.user?.accountDeleting
 				? await destroyAuthCookie(isSecureRequest(request))
 				: resolved.setCookie,
 		}
 	}
 
-	const featureFlags = await loadRequestFeatureFlags(
-		request,
-		env,
-		{
-			userId: resolved.user.userId,
-			stableUserId: resolved.user.mcpUser.userId,
-		},
-		pathname,
-	)
-	const organizations = await loadAccountOrganizationSnapshot(
-		env,
-		resolved.user,
-	)
-	const guest = resolved.user.email.endsWith(`@${guestEmailDomain}`)
-		? await loadSessionGuestInfo(env, request, resolved.user.mcpUser.userId)
-		: null
+	return { user: resolved.user, setCookie: resolved.setCookie }
+}
+
+export async function loadSessionInfo(
+	request: Request,
+	env: Env,
+	/** Page path when it differs from `request.url`; supplies flag org context. */
+	pathname?: string,
+	/** Load pending invite counts for `/session`; other callers skip the read. */
+	options?: { includeInvites?: boolean },
+): Promise<LoadedSessionResult> {
+	const resolved = await loadSessionViewer(request, env)
+	if (!resolved.user) return { session: null, setCookie: resolved.setCookie }
+
+	const [featureFlags, organizations, guest] = await Promise.all([
+		loadRequestFeatureFlags(
+			request,
+			env,
+			{
+				userId: resolved.user.userId,
+				stableUserId: resolved.user.mcpUser.userId,
+			},
+			pathname,
+		),
+		loadAccountOrganizationSnapshot(env, resolved.user, {
+			includeInvites: options?.includeInvites === true,
+		}),
+		resolved.user.email.endsWith(`@${guestEmailDomain}`)
+			? loadSessionGuestInfo(env, request, resolved.user.mcpUser.userId)
+			: null,
+	])
 
 	return {
 		session: {
@@ -113,12 +124,15 @@ async function loadSessionGuestInfo(
 ): Promise<SessionGuestInfo | null> {
 	const guest = await readGuestAccountByPerson(env.APP_DB, personId)
 	if (!guest || guest.claimedAt) return null
+	const claimUrl = await readGuestClaimUrl(
+		env,
+		getAppBaseUrl({ env, requestUrl: request.url }),
+		guest,
+	)
+	if (!claimUrl) return null
 	return {
 		phase: guestPhase(guest.expiresAt),
-		claimUrl: guestClaimUrl(
-			getAppBaseUrl({ env, requestUrl: request.url }),
-			guest.claimCode,
-		),
+		claimUrl,
 		fullAccessUntil: guest.expiresAt,
 		deleteAt: guest.deleteAt,
 	}

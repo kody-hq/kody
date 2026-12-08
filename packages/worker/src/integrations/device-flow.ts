@@ -11,6 +11,11 @@ import {
 	pickAuthorizeScopeHost,
 	resolveAuthorizeRequestScopes,
 } from '#universal/oauth-authorize-scopes.ts'
+import {
+	isSealedSecretPayload,
+	openPlatformSecret,
+	sealPlatformSecret,
+} from '#mcp/secrets/crypto.ts'
 import { checkRateLimit } from '#worker/rate-limit.ts'
 import { normalizeAllowedHosts } from '#worker/secrets/allowed-hosts.ts'
 import {
@@ -21,24 +26,25 @@ import {
 	type TokenExchangeStyle,
 } from './oauth-token-exchange.ts'
 import { assertSecureCredentialUrl } from './secure-credential-url.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
-export const DEVICE_CODE_GRANT_TYPE =
+const DEVICE_CODE_GRANT_TYPE =
 	'urn:ietf:params:oauth:grant-type:device_code' as const
 
 /** RFC 8628 §3.5: increase interval by 5 seconds on `slow_down`. */
-export const DEVICE_SLOW_DOWN_INCREMENT_SECONDS = 5
+const DEVICE_SLOW_DOWN_INCREMENT_SECONDS = 5
 
 /** Default poll interval when the provider omits `interval`. */
-export const DEVICE_DEFAULT_INTERVAL_SECONDS = 5
+const DEVICE_DEFAULT_INTERVAL_SECONDS = 5
 
 /** Cap pending session TTL (provider expires_in may be shorter). */
-export const DEVICE_SESSION_MAX_TTL_SECONDS = 60 * 30
+const DEVICE_SESSION_MAX_TTL_SECONDS = 60 * 30
 
 /** How long a post-persist completion receipt stays retryable. */
-export const DEVICE_COMPLETION_RECEIPT_TTL_SECONDS = 5 * 60
+const DEVICE_COMPLETION_RECEIPT_TTL_SECONDS = 5 * 60
 
 /** Starts per user per rolling window. */
-export const deviceStartRateLimitConfig = {
+const deviceStartRateLimitConfig = {
 	maxRequests: 10,
 	windowSeconds: 60,
 } as const
@@ -133,14 +139,14 @@ export type DeviceStartFailure = {
 	retryAfterSeconds?: number
 }
 
-export type DevicePollAuthorizationPending = {
+type DevicePollAuthorizationPending = {
 	ok: true
 	status: 'authorization_pending'
 	interval: number
 	expiresIn: number
 }
 
-export type DevicePollSlowDown = {
+type DevicePollSlowDown = {
 	ok: true
 	status: 'slow_down'
 	interval: number
@@ -198,6 +204,10 @@ function deviceSessionKvKey(userId: string, sessionId: string) {
 	return `integration-device-session:${userId}:${sessionId}`
 }
 
+function deviceSessionSecretContext(userId: string, sessionId: string) {
+	return `integration-device-session:${userId}:${sessionId}`
+}
+
 function randomOpaqueId() {
 	const bytes = crypto.getRandomValues(new Uint8Array(18))
 	return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join(
@@ -247,7 +257,7 @@ export function assertSafeDeviceAuthorizationUrl(url: string): string | null {
 }
 
 export async function storeDevicePendingSession(input: {
-	env: Pick<Env, 'OAUTH_KV'>
+	env: Pick<Env, 'OAUTH_KV' | 'SECRET_STORE_KEY'>
 	sessionId: string
 	session: DevicePendingSession
 }): Promise<void> {
@@ -275,29 +285,52 @@ export async function storeDevicePendingSession(input: {
 		remainingSeconds,
 		input.session.completion ? DEVICE_COMPLETION_RECEIPT_TTL_SECONDS : 0,
 	)
+	const sealed = await sealPlatformSecret(
+		input.env,
+		'integration-device-session',
+		deviceSessionSecretContext(input.session.userId, input.sessionId),
+		JSON.stringify(input.session),
+	)
 	await input.env.OAUTH_KV.put(
 		deviceSessionKvKey(input.session.userId, input.sessionId),
-		JSON.stringify(input.session),
+		sealed,
 		{ expirationTtl: ttlSeconds },
 	)
 }
 
 export async function loadDevicePendingSession(input: {
-	env: Pick<Env, 'OAUTH_KV'>
+	env: Pick<Env, 'OAUTH_KV' | 'SECRET_STORE_KEY'>
 	userId: string
 	sessionId: string
 }): Promise<DevicePendingSession | null> {
 	if (!input.env.OAUTH_KV) return null
-	const raw = await input.env.OAUTH_KV.get(
+	const stored = await input.env.OAUTH_KV.get(
 		deviceSessionKvKey(input.userId, input.sessionId),
-		{ type: 'json' },
 	)
+	if (!stored) return null
+	let raw: unknown
+	try {
+		if (!isSealedSecretPayload(stored)) return null
+		raw = JSON.parse(
+			await openPlatformSecret(
+				input.env,
+				'integration-device-session',
+				deviceSessionSecretContext(input.userId, input.sessionId),
+				stored,
+			),
+		)
+	} catch (error) {
+		reportHandledError('load-device-pending-session-open', error)
+		return null
+	}
 	if (!raw || typeof raw !== 'object') return null
-	return raw as DevicePendingSession
+	const session = raw as DevicePendingSession
+	if (session.userId !== input.userId) return null
+	return session
 }
 
-export async function deleteDevicePendingSession(input: {
-	env: Pick<Env, 'OAUTH_KV'>
+async function deleteDevicePendingSession(input: {
+	env: Pick<Env, 'OAUTH_KV' | 'SECRET_STORE_KEY'>
 	userId: string
 	sessionId: string
 }): Promise<void> {
@@ -309,7 +342,7 @@ export async function deleteDevicePendingSession(input: {
 
 /** Delete the pending session (tests / hard abort). Prefer completion receipt. */
 export async function consumeDevicePendingSession(input: {
-	env: Pick<Env, 'OAUTH_KV'>
+	env: Pick<Env, 'OAUTH_KV' | 'SECRET_STORE_KEY'>
 	userId: string
 	sessionId: string
 }): Promise<void> {
@@ -321,7 +354,7 @@ export async function consumeDevicePendingSession(input: {
  * `approved` response can be retried without becoming `invalid_session`.
  */
 export async function completeDevicePendingSession(input: {
-	env: Pick<Env, 'OAUTH_KV'>
+	env: Pick<Env, 'OAUTH_KV' | 'SECRET_STORE_KEY'>
 	userId: string
 	sessionId: string
 	completion: DeviceCompletionReceipt
@@ -370,7 +403,7 @@ function toApprovedPollResult(
 }
 
 export async function startDeviceAuthorization(input: {
-	env: Pick<Env, 'OAUTH_KV' | 'APP_DB'>
+	env: Pick<Env, 'OAUTH_KV' | 'APP_DB' | 'SECRET_STORE_KEY'>
 	userId: string
 	deviceAuthorizationUrl: string
 	tokenUrl: string
@@ -497,10 +530,10 @@ export async function startDeviceAuthorization(input: {
 		}
 	}
 
-	const payload = (await response.json().catch(() => null)) as Record<
-		string,
-		unknown
-	> | null
+	const payload = (await response.json().catch((error) => {
+		reportHandledError('start-device-authorization-parse-json', error)
+		return null
+	})) as Record<string, unknown> | null
 	if (!response.ok || !payload) {
 		const error =
 			(payload && readOptionalStringField(payload, 'error_description')) ||
@@ -593,7 +626,7 @@ export async function startDeviceAuthorization(input: {
 }
 
 export async function pollDeviceAuthorization(input: {
-	env: Pick<Env, 'OAUTH_KV'>
+	env: Pick<Env, 'OAUTH_KV' | 'SECRET_STORE_KEY'>
 	userId: string
 	sessionId: string
 	fetchImpl?: typeof fetch
@@ -735,10 +768,10 @@ export async function pollDeviceAuthorization(input: {
 		}
 	}
 
-	const payload = (await response.json().catch(() => null)) as Record<
-		string,
-		unknown
-	> | null
+	const payload = (await response.json().catch((error) => {
+		reportHandledError('poll-device-authorization-parse-json', error)
+		return null
+	})) as Record<string, unknown> | null
 	const errorCode = payload ? readOptionalStringField(payload, 'error') : null
 	const errorDescription = payload
 		? readOptionalStringField(payload, 'error_description')

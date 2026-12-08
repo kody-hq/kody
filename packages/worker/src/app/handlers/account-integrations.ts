@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { operationResult } from '#app/operation-result.ts'
 import { toOauthAppPublic } from '#mcp/capabilities/integrations/oauth-app-shared.ts'
@@ -15,6 +16,9 @@ import { listSavedPackagesByUserId } from '#worker/package-registry/repo.ts'
 import { orgAuditWriterFromRequest } from '#worker/orgs/org-audit.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { requireWebsiteIntegrationPermission } from '#app/handlers/website-integration-access.ts'
+import { authorize } from '#worker/authorization/authorize.ts'
+import { credentialResource } from '#worker/credentials/credential-ids.ts'
+import { loadPinnedCredentialEditTarget } from '#worker/credentials/credential-edit-target.ts'
 import type { z } from 'zod'
 import type {
 	rotateOauthAppCredentialsSchema,
@@ -28,22 +32,45 @@ export async function setAccountIntegrationUsage(
 		user: NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
 	} & z.infer<typeof setUsageSchema>,
 ) {
-	await requireWebsiteIntegrationPermission({
-		env: input.env,
-		user: input.user,
-		permission: 'integration:write',
-		action: 'change connection access',
-		connectionName: input.name,
-	})
+	const { env, user } = input
+	const pinned = input.pinnedCredentialId
+		? await loadPinnedCredentialEditTarget({
+				env,
+				request: user.request,
+				credentialId: input.pinnedCredentialId,
+			})
+		: null
+	if (input.pinnedCredentialId && !pinned)
+		return operationResult({ ok: false, error: 'Connection not found.' }, 404)
+	if (pinned) {
+		await authorize(
+			{ env, request: user.request },
+			'integration:write',
+			credentialResource(pinned.pinnedOrgId, pinned.credential),
+		)
+	} else {
+		await requireWebsiteIntegrationPermission({
+			env,
+			user,
+			permission: 'integration:write',
+			action: 'change connection access',
+			connectionName: input.name,
+		})
+	}
 	const allowedPackageIds =
 		input.usageMode === 'packages' ? (input.allowedPackageIds ?? []) : []
 	const updated = await setIntegrationUsage({
 		env: input.env,
-		userId: ownerIdFromCaller({
-			request: input.user.request,
-			user: input.user.mcpUser,
-		}),
-		name: input.name,
+		userId:
+			pinned?.orgId ??
+			ownerIdFromCaller({
+				request: input.user.request,
+				user: input.user.mcpUser,
+			}),
+		name: pinned?.credential.name ?? input.name,
+		pinned: pinned
+			? { id: pinned.credential.id, appOwnerId: pinned.pinnedOrgId }
+			: undefined,
 		usageMode: input.usageMode,
 		allowedPackageIds,
 		audit: orgAuditWriterFromRequest(input.env, input.user.request),
@@ -235,6 +262,7 @@ export async function rotateAccountOauthAppCredentials(
 			),
 		})
 	} catch (error) {
+		reportHandledError('rotate-account-oauth-app-credentials', error)
 		return operationResult(
 			{
 				ok: false,

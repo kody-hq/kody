@@ -5,14 +5,19 @@
  * are ignored.
  */
 
-import { createHash } from 'node:crypto'
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { createHash, randomUUID } from 'node:crypto'
+import { lstat, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { KodyTarget } from '../target.js'
 import { userCacheDir } from '../workerd-binary.js'
 import { isProcessAlive } from './process-reaper.js'
 
 export const devStatusPath = '/__kody/dev/status'
+/** Email the local Kody would have delivered, newest last. */
+export const devOutboxPath = '/__kody/dev/outbox'
+
+/** POST `{operation, input}`: runs a job, webhook or event on local Kody. */
+export const devCallPath = '/__kody/dev/call'
 
 export type DevRegistration = {
 	pid: number
@@ -22,6 +27,9 @@ export type DevRegistration = {
 	basePath: string
 	target: KodyTarget
 	root: string
+	/** Org slug the server was started for; absent for the default org. */
+	org?: string
+	localKody?: { origin: string; apiToken: string }
 }
 
 export type DevServerStatus = {
@@ -54,15 +62,30 @@ export type DevServerStatus = {
 				at: string
 		  }
 		| null
+	/** Recent server-side errors (build, runtime, error logs), oldest first. */
+	serverErrors: Array<DevServerError>
 }
 
+export type DevServerError = { seq: number; message: string; at: string }
+
+/** Overrides the package's local Kody state dir, so a second stack (`kody app check`) never shares it with `kody dev`. */
+export const localKodyStateDirEnvVar = 'KODY_DEV_STATE_DIR'
+
+/**
+ * A mock server is keyed by its local Kody state too: a stack on its own
+ * state dir (`kody app check`'s preview) never stands in for the package's
+ * `kody dev`, and execute only attaches to the server holding its state.
+ */
 export function devRegistryPath(
 	root: string,
 	target: KodyTarget,
 	cacheDir: string = userCacheDir(),
+	env: NodeJS.ProcessEnv = process.env,
 ): string {
+	const stateDir = env[localKodyStateDirEnvVar]
+	const scope = target === 'mock' && stateDir ? `\0${resolve(stateDir)}` : ''
 	const key = createHash('sha256')
-		.update(`${root}\0${target}`)
+		.update(`${root}\0${target}${scope}`)
 		.digest('hex')
 		.slice(0, 16)
 	return join(cacheDir, 'dev-servers', `${key}.json`)
@@ -74,7 +97,24 @@ export async function writeDevRegistration(
 ): Promise<string> {
 	const path = devRegistryPath(registration.root, registration.target, cacheDir)
 	await mkdir(join(path, '..'), { recursive: true })
-	await writeFile(path, `${JSON.stringify(registration, null, 2)}\n`)
+	const temporary = `${path}.${randomUUID()}.tmp`
+	try {
+		const { localKody, ...publicRegistration } = registration
+		await writeFile(
+			temporary,
+			`${JSON.stringify(publicRegistration, null, 2)}\n`,
+			{
+				mode: 0o600,
+				flag: 'wx',
+			},
+		)
+		if (localKody && isPrivateRegistration(await lstat(temporary), temporary)) {
+			await writeFile(temporary, `${JSON.stringify(registration, null, 2)}\n`)
+		}
+		await rename(temporary, path)
+	} finally {
+		await rm(temporary, { force: true })
+	}
 	return path
 }
 
@@ -140,6 +180,8 @@ export async function findRunningDevServer(input: {
 
 async function readRegistration(path: string): Promise<DevRegistration | null> {
 	try {
+		const file = await lstat(path)
+		if (!file.isFile()) return null
 		const parsed = JSON.parse(
 			await readFile(path, 'utf8'),
 		) as Partial<DevRegistration>
@@ -161,8 +203,33 @@ async function readRegistration(path: string): Promise<DevRegistration | null> {
 			basePath: typeof parsed.basePath === 'string' ? parsed.basePath : '',
 			target: parsed.target,
 			root: parsed.root,
+			...(typeof parsed.org === 'string' ? { org: parsed.org } : {}),
+			...(parsed.localKody &&
+			typeof parsed.localKody.origin === 'string' &&
+			typeof parsed.localKody.apiToken === 'string' &&
+			isPrivateRegistration(file, path)
+				? { localKody: parsed.localKody }
+				: {}),
 		}
 	} catch {
 		return null
 	}
+}
+
+function isPrivateRegistration(
+	file: { mode: number; uid: number },
+	path: string,
+): boolean {
+	if (process.platform === 'win32') {
+		// Windows user cache directories inherit per-user ACLs, not POSIX modes.
+		const defaultCache = resolve(
+			userCacheDir({ ...process.env, KODY_CACHE_DIR: undefined }),
+		)
+		if (resolve(userCacheDir()) !== defaultCache) return false
+		const within = relative(defaultCache, resolve(path))
+		return (
+			within !== '..' && !within.startsWith(`..${sep}`) && !isAbsolute(within)
+		)
+	}
+	return (file.mode & 0o777) === 0o600 && file.uid === process.getuid?.()
 }

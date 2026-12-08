@@ -1,3 +1,4 @@
+import { McpCallerError } from '#mcp/caller-error.ts'
 import { fileObjectReader } from '#worker/files/object-storage.ts'
 import { fileStoreRpc } from '#worker/files/client.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
@@ -20,6 +21,10 @@ import type { AccountR2Binding, AccountR2ObjectRef } from './r2-inventory.ts'
 // Mailbox keyset without risking duplicate bytes. Signed v1 cursors fail with
 // an explicit restart instruction instead.
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 const accountR2CursorVersion = 3
 const accountR2ChunkBytes = 256 * 1024
 
@@ -132,12 +137,13 @@ async function decodeCursor(
 	if (!value) {
 		return { v: accountR2CursorVersion, state: { stage: 'avatar' } }
 	}
+	const hmacKey = await cursorHmacKey(env)
 	try {
 		const [payload, signature, extra] = value.split('.')
 		if (!payload || !signature || extra) throw new Error('invalid envelope')
 		const valid = await crypto.subtle.verify(
 			'HMAC',
-			await cursorHmacKey(env),
+			hmacKey,
 			decodeBase64UrlBytes(signature),
 			new TextEncoder().encode(payload),
 		)
@@ -153,8 +159,8 @@ async function decodeCursor(
 		}
 		return parsed
 	} catch {
-		throw new Error(
-			'Invalid or unsupported r2_object cursor; restart without startAfter.',
+		throw new McpCallerError(
+			'Invalid or unsupported r2_object cursor; restart the r2_object section without start_after.',
 		)
 	}
 }
@@ -371,7 +377,14 @@ async function findNextRef(input: {
 			}
 			case 'file_blob': {
 				const keys = input.env.FILE_STORE
-					? await fileStoreRpc(input.env, input.userId).inventory(input.userId)
+					? await withDeadline(
+							{
+								label: 'file_store.inventory',
+								timeoutMs: outboundTimeoutMs.durableObject,
+							},
+							() =>
+								fileStoreRpc(input.env, input.userId).inventory(input.userId),
+						)
 					: []
 				const after = cursor.state.startAfter
 				const key = keys.find((key) => after === null || key > after)
@@ -488,8 +501,12 @@ async function resolveCurrentRef(input: {
 		case 'file_blob': {
 			if (input.ref.binding !== 'FILE_BLOBS' || !input.env.FILE_STORE)
 				return null
-			const keys = await fileStoreRpc(input.env, input.userId).inventory(
-				input.userId,
+			const keys = await withDeadline(
+				{
+					label: 'file_store.inventory',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() => fileStoreRpc(input.env, input.userId).inventory(input.userId),
 			)
 			return keys.includes(input.ref.key) ? input.ref : null
 		}
@@ -576,7 +593,10 @@ export async function readAccountR2ExportPage(input: {
 			: bucketFor(input.env, ref.binding)
 	try {
 		if (current.offset > 0) {
-			const head = await bucket.head(ref.key)
+			const head = await withDeadline(
+				{ label: 'bucket.head', timeoutMs: outboundTimeoutMs.r2 },
+				() => bucket.head(ref.key),
+			)
 			if (
 				!head ||
 				head.httpEtag !== current.etag ||
@@ -600,9 +620,13 @@ export async function readAccountR2ExportPage(input: {
 				}
 			}
 		}
-		const object = await bucket.get(ref.key, {
-			range: { offset: current.offset, length: accountR2ChunkBytes },
-		})
+		const object = await withDeadline(
+			{ label: 'bucket.get', timeoutMs: outboundTimeoutMs.r2 },
+			() =>
+				bucket.get(ref.key, {
+					range: { offset: current.offset, length: accountR2ChunkBytes },
+				}),
+		)
 		if (!object) {
 			return {
 				items: [{ ...ref, missing: true }],
@@ -730,8 +754,15 @@ export async function countAccountR2ObjectRefs(input: {
 	])
 	return (
 		(input.env.FILE_STORE
-			? (await fileStoreRpc(input.env, input.userId).inventory(input.userId))
-					.length
+			? (
+					await withDeadline(
+						{
+							label: 'file_store.inventory',
+							timeoutMs: outboundTimeoutMs.durableObject,
+						},
+						() => fileStoreRpc(input.env, input.userId).inventory(input.userId),
+					)
+				).length
 			: 0) +
 		emailBlobs +
 		Number(icons?.count ?? 0) +

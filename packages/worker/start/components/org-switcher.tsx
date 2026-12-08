@@ -1,6 +1,6 @@
 /** @jsxImportSource @emotion/react */
 import { useDesktopMachine } from './desktop-execution.tsx'
-import { Menu } from '@base-ui/react/menu'
+import { Menu, MenuItem, MenuTrigger, type MenuActions } from './menu.tsx'
 import {
 	SwitcherPopup,
 	renderSwitcherRow,
@@ -14,8 +14,9 @@ import {
 	switcherRowTextCss,
 	type SwitcherRow,
 } from './switcher-menu.tsx'
-import { useEffect, useRef } from 'react'
-import { useLoaderData, useLocation } from '@tanstack/react-router'
+import { useCallback, useRef } from 'react'
+import { useLoaderData } from '@tanstack/react-router'
+import { useCloseOnNavigation } from './close-on-navigation.ts'
 import { workspaceHomeHref } from '#client/routes/account-rail.ts'
 import type { IconName } from './icon.tsx'
 import { UserAvatar } from './user-avatar.tsx'
@@ -33,7 +34,12 @@ import {
 import { routes } from '#universal/routes.ts'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { signOut } from '#start/server/security-mutations'
-import { colors, radius, transitions } from '#universal/styles/tokens.ts'
+import {
+	colors,
+	radius,
+	transitions,
+	spacing,
+} from '#universal/styles/tokens.ts'
 import { hoverMq } from '#universal/styles/style-primitives.ts'
 function LogoutRow({ menu = false }: { menu?: boolean }) {
 	const queryClient = useQueryClient()
@@ -46,6 +52,7 @@ function LogoutRow({ menu = false }: { menu?: boolean }) {
 		},
 	})
 	const button = (
+		// oxlint-disable-next-line kody-custom/prefer-shared-button -- switcher menu row, rendered inside MenuItem like the other rows
 		<button
 			type="submit"
 			disabled={mutation.isPending}
@@ -68,7 +75,7 @@ function LogoutRow({ menu = false }: { menu?: boolean }) {
 			css={{ margin: 0, display: 'grid' }}
 		>
 			{menu ? (
-				<Menu.Item
+				<MenuItem
 					nativeButton
 					disabled={mutation.isPending}
 					closeOnClick={false}
@@ -305,12 +312,13 @@ export function AccountMenu(props: {
 	avatarUrl: string | null
 }) {
 	const desktop = useDesktopMachine()
-	const menuActions = useRef<Menu.Root.Actions>(null)
-	const href = useLocation({ select: (location) => location.href })
+	const menuActions = useRef<MenuActions>(null)
 	const {
 		shellLocation: { pathname },
 	} = useLoaderData({ from: '__root__' })
-	useEffect(() => menuActions.current?.close(), [href])
+	const closeOnNavigation = useCloseOnNavigation(
+		useCallback(() => menuActions.current?.close(), []),
+	)
 	const organizations = organizationsWithSignupFallback({
 		organizations: props.organizations ?? [],
 		username: props.username,
@@ -321,9 +329,9 @@ export function AccountMenu(props: {
 	})
 	const name = props.displayName.trim() || props.username
 	return (
-		<div css={orgSwitcherCss}>
-			<Menu.Root modal={false} actionsRef={menuActions}>
-				<Menu.Trigger
+		<div ref={closeOnNavigation} css={orgSwitcherCss}>
+			<Menu actionsRef={menuActions}>
+				<MenuTrigger
 					id={`account-menu-${props.placement ?? 'header'}`}
 					aria-label={`${name}: your account`}
 					data-testid="account-menu"
@@ -342,7 +350,7 @@ export function AccountMenu(props: {
 						size={props.placement === 'sidebar' ? 28 : 34}
 						variant="well"
 					/>
-				</Menu.Trigger>
+				</MenuTrigger>
 				<SwitcherPopup
 					testId="account-menu-panel"
 					label="Your account"
@@ -385,7 +393,7 @@ export function AccountMenu(props: {
 						menu: true,
 					})}
 				</SwitcherPopup>
-			</Menu.Root>
+			</Menu>
 		</div>
 	)
 }
@@ -411,6 +419,8 @@ const accountMenuButtonCss = {
 	width: '44px',
 	height: '44px',
 	padding: 0,
+	// Avatar trigger: the circle frames a round avatar.
+	// oxlint-disable-next-line kody-custom/no-raw-button-style
 	borderRadius: radius.full,
 	border: `1.5px solid ${colors.border}`,
 	background: 'transparent',
@@ -424,8 +434,8 @@ const accountMenuButtonCss = {
 
 const accountMenuIdentityCss = {
 	display: 'grid',
-	gap: '0.15rem',
-	padding: '0.5rem 0.6rem 0.6rem',
+	gap: spacing.xs,
+	padding: `${spacing.sm} ${spacing.sm} ${spacing.sm}`,
 	borderBottom: `1px solid ${colors.border}`,
 	minWidth: 0,
 }
@@ -433,5 +443,5 @@ const accountMenuIdentityCss = {
 const switcherAccountListCss = {
 	display: 'grid',
 	gap: '0.1rem',
-	paddingTop: '0.35rem',
+	paddingTop: spacing.xs,
 }

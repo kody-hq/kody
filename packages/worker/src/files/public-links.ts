@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	publicWorkspacePresentation,
 	workspacePresentationMediaType,
@@ -26,6 +27,10 @@ import {
 } from '#worker/orgs/org-audit.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { filePublicParentAllows, loadFileAncestors } from './tree-access.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export async function changeFilePublicLink(
 	ctx: CapabilityContext,
@@ -45,7 +50,17 @@ export async function changeFilePublicLink(
 		!filePublicParentAllows(
 			await loadFileAncestors(
 				(id) =>
-					fileStoreRpc(ctx.env, request.org.id).metadata(request.org.id, id),
+					withDeadline(
+						{
+							label: 'file_store.metadata',
+							timeoutMs: outboundTimeoutMs.durableObject,
+						},
+						() =>
+							fileStoreRpc(ctx.env, request.org.id).metadata(
+								request.org.id,
+								id,
+							),
+					),
 				fileId,
 			),
 			fileId,
@@ -55,9 +70,13 @@ export async function changeFilePublicLink(
 			'A restricted parent blocks public links on this item.',
 		)
 	if (enabled) {
-		const file = await fileStoreRpc(ctx.env, request.org.id).metadata(
-			request.org.id,
-			fileId,
+		const file = await withDeadline(
+			{
+				label: 'public-links.metadata',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() =>
+				fileStoreRpc(ctx.env, request.org.id).metadata(request.org.id, fileId),
 		)
 		if (file?.mediaType === workspacePresentationMediaType)
 			await readScopedPublishedFile(ctx.env, request.org.id, file)
@@ -81,11 +100,18 @@ export async function changeFilePublicLink(
 		stableUserId: request.org.id,
 		holder: 'file-public-link',
 		write: async () => {
-			await fileStoreRpc(ctx.env, request.org.id).setPublicLink(
-				request.org.id,
-				fileId,
-				tokenHash,
-				sealed,
+			await withDeadline(
+				{
+					label: 'file_store.set_public_link',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() =>
+					fileStoreRpc(ctx.env, request.org.id).setPublicLink(
+						request.org.id,
+						fileId,
+						tokenHash,
+						sealed,
+					),
 			)
 			await recordCommittedOrgAuditEvent(
 				optionalOrgAuditWriter(ctx.env, request),
@@ -114,16 +140,33 @@ export async function readManagedPublicLink(
 	fileId: string,
 ) {
 	const store = fileStoreRpc(env, ownerId)
-	const sealed = await store.publicLinkSecret(ownerId, fileId)
+	const sealed = await withDeadline(
+		{
+			label: 'store.public_link_secret',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() => store.publicLinkSecret(ownerId, fileId),
+	)
 	if (!sealed) return null
 	const token = await openFileShareValue(
 		env,
 		'public-link',
 		`${ownerId}:${fileId}`,
 		sealed,
-	).catch(() => null)
+	).catch((error: unknown) => {
+		reportHandledError('read-managed-public-link-open-secret', error)
+		return null
+	})
 	if (!token) return null
-	if (!(await store.publicLinkMatches(ownerId, fileId, await sha256(token))))
+	if (
+		!(await withDeadline(
+			{
+				label: 'store.public_link_matches',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			async () => store.publicLinkMatches(ownerId, fileId, await sha256(token)),
+		))
+	)
 		return null
 	return `/shared-files/${encodeURIComponent(orgSlug)}/${fileId}/${token}`
 }
@@ -153,9 +196,20 @@ export async function resolvePublicFileScope(
 		throw new Error('Shared file unavailable.')
 	const ownerId = ownerIdFromStored(org.id),
 		store = fileStoreRpc(env, ownerId)
-	if (!(await store.publicLinkMatches(ownerId, rootId, await sha256(token))))
+	if (
+		!(await withDeadline(
+			{
+				label: 'store.public_link_matches',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			async () => store.publicLinkMatches(ownerId, rootId, await sha256(token)),
+		))
+	)
 		throw new Error('Shared file unavailable.')
-	const files = await store.list(ownerId, false)
+	const files = await withDeadline(
+		{ label: 'store.list', timeoutMs: outboundTimeoutMs.durableObject },
+		() => store.list(ownerId, false),
+	)
 	const byId = new Map(files.map((file) => [file.id, file]))
 	if (!filePublicParentAllows(byId, rootId))
 		throw new Error('Shared file unavailable.')
@@ -182,20 +236,40 @@ export async function readScopedPublishedFile(
 	file: FileMetadata,
 ) {
 	const published = file.collaboration
-		? await fileRoomRpc(env, ownerId, file.id).readPublished(ownerId, file.id)
+		? await withDeadline(
+				{
+					label: 'file_room.read_published',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() =>
+					fileRoomRpc(env, ownerId, file.id).readPublished(ownerId, file.id),
+			)
 		: file.encoding === 'base64'
 			? { ...file, content: '' }
-			: await fileStoreRpc(env, ownerId).read(ownerId, file.id)
+			: await withDeadline(
+					{
+						label: 'file_store.read',
+						timeoutMs: outboundTimeoutMs.durableObject,
+					},
+					() => fileStoreRpc(env, ownerId).read(ownerId, file.id),
+				)
 	return published.mediaType === workspacePresentationMediaType
 		? {
 				...published,
 				content: publicWorkspacePresentation(
 					published.content,
 					file.collaboration
-						? await fileRoomRpc(env, ownerId, file.id).presentationAudienceData(
-								ownerId,
-								file.id,
-								published.headVersion ?? published.revisionId!,
+						? await withDeadline(
+								{
+									label: 'public-links.presentationAudienceData',
+									timeoutMs: outboundTimeoutMs.durableObject,
+								},
+								() =>
+									fileRoomRpc(env, ownerId, file.id).presentationAudienceData(
+										ownerId,
+										file.id,
+										published.headVersion ?? published.revisionId!,
+									),
 							)
 						: undefined,
 				),
@@ -263,7 +337,10 @@ async function managedAsset(ctx: CapabilityContext, fileId: string) {
 	if (!access.manage || !(await fileCollaborationEnabled(ctx.env, request)))
 		throw new McpCallerError('File access management is required.')
 	const store = fileStoreRpc(ctx.env, request.org.id)
-	const file = await store.metadata(request.org.id, fileId)
+	const file = await withDeadline(
+		{ label: 'store.metadata', timeoutMs: outboundTimeoutMs.durableObject },
+		() => store.metadata(request.org.id, fileId),
+	)
 	if (
 		!file?.revisionId ||
 		file.trashedAt ||
@@ -284,15 +361,24 @@ export async function getFileAssetSettings(
 ) {
 	const { store, ownerId, slug } = await managedAsset(ctx, fileId)
 	const chain = await loadFileAncestors(
-		(id) => store.metadata(ownerId, id),
+		(id) =>
+			withDeadline(
+				{ label: 'store.metadata', timeoutMs: outboundTimeoutMs.durableObject },
+				() => store.metadata(ownerId, id),
+			),
 		fileId,
 	)
 	const link = filePublicParentAllows(chain, fileId)
 		? await readManagedPublicLink(ctx.env, ownerId, slug, fileId)
 		: null
 	return {
-		...((await store.assetSettings(ownerId, fileId)) ??
-			defaultFileAssetSettings),
+		...((await withDeadline(
+			{
+				label: 'store.asset_settings',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() => store.assetSettings(ownerId, fileId),
+		)) ?? defaultFileAssetSettings),
 		publicAssetHref: link
 			? `${link.replace('/shared-files/', '/shared-file-assets/')}/${fileId}?asset=1`
 			: null,
@@ -305,7 +391,13 @@ export async function setFileAssetSettings(
 	settings: FileAssetSettings,
 ) {
 	const { store, ownerId } = await managedAsset(ctx, fileId)
-	await store.setAssetSettings(ownerId, fileId, settings)
+	await withDeadline(
+		{
+			label: 'store.set_asset_settings',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() => store.setAssetSettings(ownerId, fileId, settings),
+	)
 	return { ok: true as const }
 }
 
@@ -352,7 +444,14 @@ async function loadPresentationAudienceScope(
 	const ownerId = ownerIdFromStored(org.id)
 	const store = fileStoreRpc(env, ownerId)
 	const chain = await loadFileAncestors(
-		(id) => store.metadata(ownerId, id),
+		(id) =>
+			withDeadline(
+				{
+					label: 'public-links.metadata',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() => store.metadata(ownerId, id),
+			),
 		fileId,
 	)
 	const file = chain.get(fileId)
@@ -394,7 +493,13 @@ export async function resolvePublicPresentationFile(
 	)
 	if (
 		!filePublicParentAllows(chain, rootId) ||
-		!(await store.publicLinkMatches(ownerId, rootId, tokenHash))
+		!(await withDeadline(
+			{
+				label: 'public-links.publicLinkMatches',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() => store.publicLinkMatches(ownerId, rootId, tokenHash),
+		))
 	)
 		throw new Error('Presentation unavailable.')
 	for (const entry of chain.values()) {
@@ -420,16 +525,20 @@ export async function resolveLivePresentationInvitation(
 		fileId,
 	)
 
-	const result = await fileRoomRpc(
-		env,
-		ownerId,
-		fileId,
-	).publicPresentationSession(
-		ownerId,
-		fileId,
-		sessionId,
-		knownRevision,
-		await sha256(token),
+	const invitationHash = await sha256(token)
+	const result = await withDeadline(
+		{
+			label: 'public-links.publicPresentationSession',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			fileRoomRpc(env, ownerId, fileId).publicPresentationSession(
+				ownerId,
+				fileId,
+				sessionId,
+				knownRevision,
+				invitationHash,
+			),
 	)
 	if (!result) throw new Error('Presentation unavailable.')
 	return { ownerId, file, ...result }

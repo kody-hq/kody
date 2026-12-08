@@ -3,7 +3,7 @@ import {
 	personIdFromStored,
 	personalOrgId,
 } from '@kody-internal/shared/owner-person-ids.ts'
-import { expect, test, vi } from 'vitest'
+import { beforeEach, expect, test, vi } from 'vitest'
 import { silenceIncidentalRuntimeWarnings } from '#worker/test-support/incidental-runtime-warnings.ts'
 import * as registryModule from '#mcp/capabilities/registry.ts'
 import { buildCapabilityRegistry } from '#mcp/capabilities/build-capability-registry.ts'
@@ -18,8 +18,19 @@ import {
 	executeBundleTimeoutMs,
 	runModuleWithRegistry,
 } from './run-kody-registry.ts'
+import { McpCallerError, isMcpCallerError } from '#mcp/caller-error.ts'
+import {
+	executeBundleResourceLimitMessage,
+	executeLocallyCommand,
+} from '#mcp/execute-bundle-limit-messages.ts'
+import { addInProcessExecuteBundleIsolates } from '#worker/test-support/execute-bundle-isolates.ts'
+import { durableObjectIsolateMemoryResetMessage } from '#worker/sentry-options.ts'
 import * as runRecords from '#worker/run-records/service.ts'
 import * as mcpExecutor from '#mcp/executor.ts'
+import * as mcpHubClient from '#worker/mcp-client/hub-client.ts'
+import { kodyMcpUnlistedToolDispatchName } from '#mcp/kody-mcp-unlisted-tool.ts'
+import * as hostnameLookup from '#worker/package-app-custom-hostnames/lookup.ts'
+import * as packageAppProfileHost from '#worker/package-app-profile-host.ts'
 import * as executeInterpretable from '#mcp/execute-interpretable.ts'
 import { createStableDynamicWorkerId } from '#mcp/dynamic-worker-id.ts'
 import { createDynamicWorkerCompatibilityOptions } from '#worker/dynamic-worker-compatibility.ts'
@@ -51,6 +62,17 @@ vi.mock('#worker/package-runtime/module-graph.ts', async () => {
 		})),
 	}
 })
+
+/**
+ * `REPO_SESSION` stand-in: every `get` is a separate isolate whose input
+ * crosses a structured-clone boundary like Durable Object RPC.
+ */
+function envWithBundleIsolate(
+	isolate?: Parameters<typeof addInProcessExecuteBundleIsolates>[1],
+) {
+	const env = {} as Env
+	return { env, ...addInProcessExecuteBundleIsolates(env, isolate) }
+}
 
 type ProviderFns = Record<string, (args: unknown) => Promise<unknown>>
 
@@ -126,6 +148,12 @@ const meCaller = () =>
 		},
 		storageContext: null,
 	})
+
+// Runs resolve each run package's app location; these fixtures have no saved
+// package rows unless a test says so.
+beforeEach(() => {
+	vi.spyOn(hostnameLookup, 'listPackageAppLocationRows').mockResolvedValue([])
+})
 
 function mockExecutor(
 	respond: (providers: Providers) => unknown | Promise<unknown> = async () => ({
@@ -250,6 +278,100 @@ test('buildKodyToolContext forwards localExecuteHop to capability handlers only 
 	await expect(requireFn(direct.tools, 'hopProbe')({})).resolves.toEqual({
 		localExecuteHop: null,
 	})
+})
+
+test('a kody.mcp call for a tool the saved list lacks refreshes the server once, then calls the tool or says it is unknown', async () => {
+	silenceIncidentalRuntimeWarnings()
+	const homeTool = (toolName: string) =>
+		defineDomainCapability('meta', {
+			name: `mcp:home:${toolName}`,
+			orgPermission: 'none',
+			contextRuns: 'allow',
+			description: `Home ${toolName}`,
+			source: 'mcp-server',
+			mcpServer: {
+				serverId: 'server-home',
+				serverName: 'Home',
+				kodyName: 'home',
+				mcpToolName: toolName,
+				toolName,
+			},
+			inputSchema: { type: 'object', properties: {} },
+			handler: async (args) => ({ toolName, args }),
+		})
+	const registryWith = (...toolNames: Array<string>) =>
+		buildCapabilityRegistry([
+			{
+				name: 'meta',
+				description: 'Meta capabilities',
+				capabilities: toolNames.map(homeTool),
+			},
+		])
+	const refreshes: Array<string> = []
+	let refreshState = 'ready'
+	vi.spyOn(mcpHubClient, 'createMcpClientHubClient').mockReturnValue({
+		refreshServer: async (input: { serverId: string }) => {
+			refreshes.push(input.serverId)
+			return { state: refreshState, toolCount: 2, error: null }
+		},
+	} as unknown as ReturnType<typeof mcpHubClient.createMcpClientHubClient>)
+	// The registry Kody reads after the refresh has the server's new tool.
+	const reads = vi
+		.spyOn(registryModule, 'getCapabilityRegistryForContext')
+		.mockResolvedValue(registryWith('set_pin', 'new_tool'))
+	const callerContext = createMcpCallerContext({
+		source: { kind: 'mcp-oauth' },
+		baseUrl: 'https://example.com',
+		user: {
+			userId: personIdFromStored('user-1'),
+			email: 'user@example.com',
+			displayName: 'user',
+			roles: ['user'],
+		},
+	})
+	const { tools, mcpServers } = await buildKodyToolContext(
+		{} as Env,
+		callerContext,
+		{ capabilityRegistry: registryWith('set_pin') },
+	)
+	expect(mcpServers[0]?.capabilities.map((entry) => entry.name)).toEqual([
+		'set_pin',
+	])
+	const unlisted = requireFn(tools, kodyMcpUnlistedToolDispatchName)
+
+	await expect(
+		unlisted({ server: 'home', tool: 'new_tool', args: { volume: 3 } }),
+	).resolves.toEqual({ toolName: 'new_tool', args: { volume: 3 } })
+	expect(refreshes).toEqual(['server-home'])
+	expect(reads).toHaveBeenCalledTimes(1)
+
+	// The run's list is still the old one, so the next call lands here too.
+	// It reuses what the refresh found.
+	await expect(
+		unlisted({ server: 'home', tool: 'new_tool', args: {} }),
+	).resolves.toEqual({ toolName: 'new_tool', args: {} })
+	expect(refreshes).toEqual(['server-home'])
+
+	// Still unknown after one refresh: one error naming the fresh list.
+	await expect(
+		unlisted({ server: 'home', tool: 'nope', args: {} }),
+	).rejects.toThrow(
+		'Unknown MCP tool "nope" for MCP server "home". Available capabilities: "new_tool", "set_pin".',
+	)
+	expect(refreshes).toEqual(['server-home', 'server-home'])
+
+	// A server that cannot be refreshed keeps the list Kody had.
+	refreshState = 'error'
+	await expect(
+		unlisted({ server: 'home', tool: 'later_tool', args: {} }),
+	).rejects.toThrow('Available capabilities: "new_tool", "set_pin".')
+	expect(reads).toHaveBeenCalledTimes(2)
+
+	// An unknown server is never refreshed.
+	await expect(
+		unlisted({ server: 'garage', tool: 'open', args: {} }),
+	).rejects.toThrow('Unknown MCP tool "open" for MCP server "garage"')
+	expect(refreshes).toHaveLength(3)
 })
 
 test('buildKodyFns rejects role-gated capabilities even when passed an unfiltered registry', async () => {
@@ -444,6 +566,33 @@ export default async function main() {
 	} finally {
 		vi.useRealTimers()
 	}
+})
+
+test('runModuleWithRegistry returns the host error behind a failure a capability threw unchanged', async () => {
+	silenceIncidentalRuntimeWarnings()
+	const { workflowEnv } = createWorkflowEnv(null)
+	const runFailingCapability = (rethrow: (error: Error) => string) =>
+		mockExecutor(async (providers) => {
+			try {
+				await requireFn(providers[0]!.fns, 'packageWorkflowCreate')({})
+			} catch (error) {
+				thrown = error as Error
+			}
+			return { result: undefined, error: rethrow(thrown!), logs: [] }
+		})
+	let thrown: Error | undefined
+	const code = 'export default async function main() {}'
+
+	runFailingCapability((error) => error.message)
+	const unchanged = await runModuleWithRegistry(workflowEnv, meCaller(), code)
+	expect(thrown).toBeInstanceOf(Error)
+	expect(unchanged.error).toBe(thrown!.message)
+	expect(unchanged.capabilityError).toBe(thrown)
+
+	runFailingCapability(() => 'The module threw its own error.')
+	const replaced = await runModuleWithRegistry(workflowEnv, meCaller(), code)
+	expect(replaced.error).toBe('The module threw its own error.')
+	expect(replaced.capabilityError).toBeUndefined()
 })
 
 test('buildKodyFns updates package jobs through production-shaped bindings', async () => {
@@ -825,8 +974,8 @@ test('runModuleWithRegistry records execute interpretable class only on execute-
 	silenceIncidentalRuntimeWarnings()
 	const recordSpy = vi
 		.spyOn(executeInterpretable, 'recordExecuteInterpretableEvent')
-		.mockImplementation(() => {})
-	const env = {} as Env
+		.mockImplementation(async () => {})
+	const { env } = envWithBundleIsolate()
 	const callerContext = meCaller()
 	vi.spyOn(registryModule, 'getCapabilityRegistryForContext').mockResolvedValue(
 		emptyRegistry,
@@ -875,6 +1024,59 @@ export default async function main() { return await whatShipped({}) }`
 		'subscription',
 		'webhook',
 	])
+})
+
+test('runModuleWithRegistry passes each run package its hosted app URL', async () => {
+	silenceIncidentalRuntimeWarnings()
+	const env = { PACKAGE_APP_BASE_URL: 'https://kody.run' } as unknown as Env
+	vi.spyOn(registryModule, 'getCapabilityRegistryForContext').mockResolvedValue(
+		emptyRegistry,
+	)
+	vi.spyOn(hostnameLookup, 'listPackageAppLocationRows').mockImplementation(
+		async ({ packageIds }) =>
+			packageIds.map((packageId) => ({
+				id: packageId,
+				name: packageId === 'pkg-rooms' ? '@kody/rooms' : '@kody/lib',
+				has_app: packageId === 'pkg-rooms' ? 1 : 0,
+				hostname: null,
+			})),
+	)
+	vi.spyOn(packageAppProfileHost, 'hasProfilePackageApp').mockResolvedValue(
+		false,
+	)
+	const executor = mockExecutor()
+	vi.mocked(moduleGraph.buildKodyModuleBundle).mockImplementation(async () => ({
+		mainModule: 'entry.js',
+		modules: { 'entry.js': 'export default async function main() {}' },
+		dependencies: [
+			{
+				sourceId: 'source-lib',
+				publishedCommit: 'c1',
+				kodyId: 'lib',
+				packageId: 'pkg-lib',
+			},
+		],
+	}))
+	await runModuleWithRegistry(
+		env,
+		meCaller(),
+		`import { kody } from 'kody:runtime'
+export default async function main() { return null }`,
+		undefined,
+		{ packageContext: { packageId: 'pkg-rooms', kodyId: 'rooms' } },
+	)
+	const call = executor.calls.at(-1)!
+	expect(call.invocation).toMatchObject({
+		packageContext: { packageId: 'pkg-rooms', kodyId: 'rooms' },
+		packageApps: {
+			'pkg-rooms': {
+				hostedUrl: 'https://rooms--kody.kody.run/',
+				appBasePath: '',
+			},
+			'pkg-lib': { hostedUrl: null, appBasePath: null },
+		},
+	})
+	expect(call.source).toContain('snapshot.hostedUrl = app.hostedUrl')
 })
 
 test('runModuleWithRegistry keeps WorkerCode stable across params and packageContext', async () => {
@@ -941,9 +1143,15 @@ export default async function main(params) { return { other: true, ...params } }
 		expect(JSON.stringify(wrapped)).not.toContain(leaked)
 	}
 	expect(executor.calls.slice(0, 3).map((call) => call.invocation)).toEqual([
-		{ params: firstParams, packageContext: null },
-		{ params: secondParams, packageContext: null },
-		{ params: firstParams, packageContext },
+		{ params: firstParams, packageContext: null, packageApps: {} },
+		{ params: secondParams, packageContext: null, packageApps: {} },
+		{
+			params: firstParams,
+			packageContext,
+			packageApps: {
+				[packageContext.packageId]: { hostedUrl: null, appBasePath: null },
+			},
+		},
 	])
 
 	const mintFromRun = async (call: (typeof executor.calls)[number]) =>
@@ -1036,6 +1244,13 @@ test('runModuleWithRegistry begins a run before bundling and records a clear tim
 		await vi.advanceTimersByTimeAsync(executeBundleTimeoutMs)
 		const result = await pending
 		expect(result.error).toMatch(/Execute module bundling exceeded/)
+		expect(
+			mcpExecutor.getExecutionErrorDetails(result.error)?.suggestedAction,
+		).toEqual({
+			type: 'run_locally',
+			command: executeLocallyCommand,
+			requires: ['node>=22.19', 'kody_cli_signed_in'],
+		})
 		expect(result.runId).toBe('run-bundle-timeout')
 		expect(finishSpy).toHaveBeenCalledWith(
 			expect.objectContaining({
@@ -1091,4 +1306,136 @@ test('credential needs come from entry closures, never a pinned dependency', () 
 	expect(entries('own')).toEqual(['own', 'dynamic'])
 	expect(entries('own', 'callee')).toEqual(['own', 'callee', 'dynamic'])
 	expect(entries(null, 'callee')).toEqual(['callee', 'dynamic'])
+})
+
+test('runModuleWithRegistry bundles saved package and npm imports in a throwaway isolate', async () => {
+	silenceIncidentalRuntimeWarnings()
+	vi.spyOn(registryModule, 'getCapabilityRegistryForContext').mockResolvedValue(
+		emptyRegistry,
+	)
+	mockExecutor()
+	const { env, isolateNames } = envWithBundleIsolate()
+
+	await runModuleWithRegistry(
+		env,
+		meCaller(),
+		`import { kody } from 'kody:runtime'
+export default async function main() { return await kody.capability_id({}) }`,
+	)
+	expect(isolateNames).toEqual([])
+
+	const saved = await runModuleWithRegistry(
+		env,
+		meCaller(),
+		`import run from 'kody:@you/big/run'
+export default async function main() { return await run({}) }`,
+	)
+	const npm = await runModuleWithRegistry(
+		env,
+		meCaller(),
+		`import { z } from 'zod'
+export default async function main() { return z.string().parse('ok') }`,
+	)
+	const reExport = await runModuleWithRegistry(
+		env,
+		meCaller(),
+		`export { default } from
+'kody:@you/big/run'`,
+	)
+	expect(saved.error).toBeUndefined()
+	expect(npm.error).toBeUndefined()
+	expect(reExport.error).toBeUndefined()
+	expect(isolateNames).toHaveLength(3)
+	expect(new Set(isolateNames).size).toBe(3)
+	expect(vi.mocked(moduleGraph.buildKodyModuleBundle)).toHaveBeenCalledWith(
+		expect.objectContaining({ attachPublishedArtifacts: true }),
+	)
+	for (const name of isolateNames) {
+		expect(name).toMatch(/^isolated-execute-bundle-/)
+	}
+})
+
+test('runModuleWithRegistry refuses a bundle that exceeds the build isolate limits and points at execute --local', async () => {
+	silenceIncidentalRuntimeWarnings()
+	vi.spyOn(registryModule, 'getCapabilityRegistryForContext').mockResolvedValue(
+		emptyRegistry,
+	)
+	const executor = mockExecutor()
+	const handle = {
+		id: 'run-bundle-limit',
+		userId: ownerIdFromStored('user-1'),
+		startedAt: '2026-11-13T00:00:00.000Z',
+		persistence: 'eager' as const,
+		context: { surface: 'execute' as const },
+	}
+	const finishSpy = vi
+		.spyOn(runRecords, 'finishRunRecord')
+		.mockResolvedValue(true)
+	const { env } = envWithBundleIsolate(async () => {
+		throw new Error(durableObjectIsolateMemoryResetMessage)
+	})
+
+	const result = await runModuleWithRegistry(
+		env,
+		meCaller(),
+		`import { z } from 'zod'
+export default async function main() { return z.string().parse('ok') }`,
+		undefined,
+		{ runRecordHandle: handle },
+	)
+
+	expect(result.error).toBe(executeBundleResourceLimitMessage)
+	expect(result.error).toContain('https://kody.codes/docs/local-execute')
+	expect(result.runId).toBe('run-bundle-limit')
+	expect(executor.spy).not.toHaveBeenCalled()
+	const recorded = finishSpy.mock.calls[0]?.[0].error
+	expect(isMcpCallerError(recorded)).toBe(true)
+	expect(mcpExecutor.getExecutionErrorDetails(result.error)).toEqual({
+		kind: 'execute_bundle_too_large',
+		message: executeBundleResourceLimitMessage,
+		nextStep: expect.stringContaining(executeLocallyCommand),
+		suggestedAction: {
+			type: 'run_locally',
+			command: executeLocallyCommand,
+			requires: ['node>=22.19', 'kody_cli_signed_in'],
+		},
+	})
+	finishSpy.mockRestore()
+})
+
+test('runModuleWithRegistry keeps a build failure from the isolate a caller error with its message', async () => {
+	silenceIncidentalRuntimeWarnings()
+	vi.spyOn(registryModule, 'getCapabilityRegistryForContext').mockResolvedValue(
+		emptyRegistry,
+	)
+	mockExecutor()
+	vi.mocked(moduleGraph.buildKodyModuleBundle).mockRejectedValueOnce(
+		new McpCallerError('Saved package "@you/missing" was not found.'),
+	)
+	const finishSpy = vi
+		.spyOn(runRecords, 'finishRunRecord')
+		.mockResolvedValue(true)
+	const { env } = envWithBundleIsolate()
+
+	const result = await runModuleWithRegistry(
+		env,
+		meCaller(),
+		`import run from 'kody:@you/missing/run'
+export default async function main() { return await run({}) }`,
+		undefined,
+		{
+			runRecordHandle: {
+				id: 'run-missing',
+				userId: ownerIdFromStored('user-1'),
+				startedAt: '2026-11-13T00:00:00.000Z',
+				persistence: 'eager',
+				context: { surface: 'execute' },
+			},
+		},
+	)
+
+	expect(result.error).toBe('Saved package "@you/missing" was not found.')
+	expect(isMcpCallerError(finishSpy.mock.calls[0]?.[0].error)).toBe(true)
+	expect(mcpExecutor.getExecutionErrorDetails(result.error)).toBeNull()
+	finishSpy.mockRestore()
 })

@@ -13,7 +13,13 @@ import {
 	parseCliBootstrapCode,
 	redeemCliCredentialBootstrap,
 } from './cli-credential-bootstrap.ts'
-import { apiTokenPolicy, authenticateApiToken } from './service.ts'
+import {
+	apiTokenLifetimeAliases,
+	apiTokenPolicy,
+	authenticateApiToken,
+	listApiTokens,
+	mintApiToken,
+} from './service.ts'
 
 const migrationsDirectory = new URL('../../migrations/', import.meta.url)
 const userId = ownerIdFromStored('stable-user-bootstrap-1')
@@ -39,6 +45,69 @@ function createDb() {
 function at(seconds: number) {
 	return new Date(start.getTime() + seconds * 1000)
 }
+
+test('bootstrap at the personal cap refuses to revoke recent tokens and reuses an expired slot', async () => {
+	const { db, sqlite } = createDb()
+	for (let index = 0; index < apiTokenPolicy.maxActiveTokensPerUser; index++) {
+		await mintApiToken({
+			db,
+			userId,
+			name: `fixture-${index}`,
+			scopes: ['org:read'],
+			...apiTokenLifetimeAliases.long,
+			createdVia: 'api',
+			now: start,
+		})
+	}
+	const initial = (await mintCliCredentialBootstrap({ db, userId, now: start }))
+		.bootstrap_code
+	await expect(
+		redeemCliCredentialBootstrap({ db, code: initial, now: at(1) }),
+	).rejects.toThrow(
+		/500 active API token cap.*Revoke an old token in Account > API tokens or with kody api tokenRevoke --params '\{"token_id":"<id>"\}'/u,
+	)
+	expect(await listApiTokens({ db, userId, now: at(1) })).toHaveLength(500)
+	sqlite
+		.prepare('UPDATE api_tokens SET expires_at = ? WHERE name = ?')
+		.run(start.toISOString(), 'fixture-0')
+	await expect(
+		redeemCliCredentialBootstrap({ db, code: initial, now: at(3) }),
+	).resolves.toMatchObject({ token: { status: 'active' } })
+	await expect(
+		redeemCliCredentialBootstrap({ db, code: initial, now: at(4) }),
+	).rejects.toThrow('CLI bootstrap code was already redeemed.')
+	expect(await listApiTokens({ db, userId, now: at(3) })).toHaveLength(500)
+	expect(
+		sqlite
+			.prepare(
+				'SELECT COUNT(*) AS count FROM api_tokens WHERE revoked_at IS NOT NULL',
+			)
+			.get(),
+	).toEqual({ count: 0 })
+})
+
+test('concurrent redemption of one bootstrap code mints exactly one token', async () => {
+	const { db } = createDb()
+	const { bootstrap_code: code } = await mintCliCredentialBootstrap({
+		db,
+		userId,
+		now: start,
+	})
+	const results = await Promise.allSettled([
+		redeemCliCredentialBootstrap({ db, code, now: at(1) }),
+		redeemCliCredentialBootstrap({ db, code, now: at(1) }),
+	])
+	expect(
+		results.filter((result) => result.status === 'fulfilled'),
+	).toHaveLength(1)
+	expect(results).toContainEqual({
+		status: 'rejected',
+		reason: expect.objectContaining({
+			message: 'CLI bootstrap code was already redeemed.',
+		}),
+	})
+	expect(await listApiTokens({ db, userId, now: at(1) })).toHaveLength(1)
+})
 
 test('bootstrap mint defaults to the kody login scopes and lifetime', async () => {
 	const { db } = createDb()
@@ -89,6 +158,39 @@ test('bootstrap redeem reports the minting session org as login_org', async () =
 	})
 	expect(redeemed.token.org_binding).toBe('user')
 	expect(redeemed.loginOrg).toEqual({ slug: 'bootstrap-team' })
+})
+
+test('bootstrap redeem reports a personal org with no orgs row by username', async () => {
+	const { db } = createDb()
+	const minted = await mintCliCredentialBootstrap({ db, userId, now: start })
+	const redeemed = await redeemCliCredentialBootstrap({
+		db,
+		code: minted.bootstrap_code,
+		now: at(10),
+	})
+	expect(redeemed.loginOrg).toEqual({ slug: 'bootstrap-user' })
+})
+
+test('bootstrap redeems a code carrying migrated credential scopes', async () => {
+	const { db, sqlite } = createDb()
+	const minted = await mintCliCredentialBootstrap({ db, userId, now: start })
+	sqlite
+		.prepare(
+			'UPDATE cli_credential_bootstrap_codes SET scopes_json = ? WHERE id = ?',
+		)
+		.run(
+			JSON.stringify(['integration:view', 'secret:read', 'secret:view']),
+			parseCliBootstrapCode(minted.bootstrap_code)?.codeId ?? '',
+		)
+	const redeemed = await redeemCliCredentialBootstrap({
+		db,
+		code: minted.bootstrap_code,
+		now: at(10),
+	})
+	expect(redeemed.token.scopes).toEqual([
+		'integration:read',
+		'secret:read_local',
+	])
 })
 
 test('bootstrap mint narrows only when scopes or lifetime are explicit', async () => {

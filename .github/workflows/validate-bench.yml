@@ -23,6 +23,8 @@ on:
 permissions:
   contents: read
   actions: read
+  pull-requests: read
+  statuses: write
 
 concurrency:
   group: >-
@@ -88,7 +90,7 @@ jobs:
       - name: 📥 Download timing artifacts
         id: download_timings
         continue-on-error: true
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v6
         with:
           pattern: validate-timings-*
           path: bench-timings
@@ -116,14 +118,11 @@ jobs:
 
           job_keys = [
               "🧹 Static",
-              "🧪 Node (1/2)",
-              "🧪 Node (2/2)",
-              "☁️ Workers (1/2)",
-              "☁️ Workers (2/2)",
+              *(f"🧪 Node ({shard}/3)" for shard in range(1, 4)),
+              *(f"☁️ Workers ({shard}/3)" for shard in range(1, 4)),
               "🔌 MCP",
-              "🎭 E2E (1/2)",
-              "🎭 E2E (2/2)",
-              "🎭 E2E Report",
+              *(f"🎭 E2E ({shard}/6)" for shard in range(1, 7)),
+              *(f"🖼️ UI verify ({shard}/2)" for shard in range(1, 3)),
               "🧰 CLI",
           ]
 
@@ -262,7 +261,7 @@ jobs:
           PY
 
       - name: 📤 Upload bench summary artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: >-
             validate-bench-summary-${{ inputs.runner }}-run-${{ github.run_id }}

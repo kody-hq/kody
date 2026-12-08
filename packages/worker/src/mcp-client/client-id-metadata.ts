@@ -12,7 +12,7 @@ import {
 	type McpOAuthLiveServerIdentity,
 } from './oauth-attempt.ts'
 import { mcpOAuthAttemptIdentityInvalidMessage } from './oauth-identity.ts'
-import { assertEndpointsOnIssuerOrigin } from './oauth-issuer-endpoints.ts'
+import { assertTrustedMcpOAuthDiscovery } from './oauth-issuer-endpoints.ts'
 import {
 	releaseMcpOAuthRefreshCoalesce,
 	wrapFetchForMcpOAuthRefreshCoalesce,
@@ -34,6 +34,7 @@ import {
 	type McpPreRegisteredOAuthClientInformation,
 } from './preregistered-oauth-client.ts'
 import type { McpOAuthClientMode } from '@kody-internal/shared/mcp-servers.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 export const mcpClientIdMetadataPath = '/oauth/client-metadata.json'
 export const mcpServerOAuthCallbackPath = '/account/mcp-servers/oauth/callback'
@@ -89,7 +90,7 @@ export function buildMcpClientIdMetadataDocument(origin: string) {
 	}
 }
 
-export function isMcpClientIdMetadataRequest(pathname: string) {
+function isMcpClientIdMetadataRequest(pathname: string) {
 	return pathname === mcpClientIdMetadataPath
 }
 
@@ -202,10 +203,12 @@ export function createMcpClientOAuthProvider(
 }
 
 /**
- * Refuse AS metadata whose authorize/token endpoints leave the issuer origin
- * (#3284). Discovery save covers authorize start; discovery read re-asserts on
- * refresh against a cached (or pre-check) blob. Throws `McpOAuthFailedError`
- * (`mcp_oauth_failed`) so the existing OAuth failure path surfaces it.
+ * Refuse AS metadata whose issuer does not echo the discovered AS URL (RFC
+ * 8414 §3.3), or whose authorize/token endpoints leave the issuer's origin and
+ * registrable domain (#3284). Discovery save covers authorize start; discovery
+ * read re-asserts on refresh against a cached (or pre-check) blob. Throws
+ * `McpOAuthFailedError` (`mcp_oauth_failed`) so the existing OAuth failure
+ * path surfaces it.
  */
 function installMcpOAuthIssuerEndpointGuard(
 	provider: DurableObjectOAuthClientProvider,
@@ -219,12 +222,12 @@ function installMcpOAuthIssuerEndpointGuard(
 	const writeDiscovery = provider.saveDiscoveryState.bind(provider)
 	const readDiscovery = provider.discoveryState.bind(provider)
 	provider.saveDiscoveryState = async (state) => {
-		assertEndpointsOnIssuerOrigin(state)
+		assertTrustedMcpOAuthDiscovery(state)
 		await writeDiscovery(state)
 	}
 	provider.discoveryState = async () => {
 		const state = await readDiscovery()
-		if (state) assertEndpointsOnIssuerOrigin(state)
+		if (state) assertTrustedMcpOAuthDiscovery(state)
 		return state
 	}
 }
@@ -377,7 +380,9 @@ function installMcpOAuthTokenPreservation(
 		if (!readProviderString(provider, 'clientId') && stored.clientId) {
 			provider.clientId = stored.clientId
 		}
-		const blob = await readTokens(context).catch(() => undefined)
+		const blob = await readTokens(context).catch((error) =>
+			reportHandledError('mcp-oauth-tokens-read-blob', error),
+		)
 		return restoreReadableMcpOAuthTokens({
 			blob,
 			sources: stored.sources,
@@ -405,6 +410,7 @@ function installMcpOAuthTokenPreservation(
 		})
 		saveQueue = run.then(
 			() => {},
+			// The caller awaits run and sees its error; the queue only orders writes.
 			() => {},
 		)
 		return run
@@ -437,6 +443,7 @@ function installMcpOAuthTokenPreservation(
 			})
 			saveQueue = run.then(
 				() => {},
+				// The caller awaits run and sees its error; the queue only orders writes.
 				() => {},
 			)
 			return run
@@ -467,7 +474,14 @@ async function savePreservedMcpOAuthTokens(input: {
 		Boolean(serverId) &&
 		(await isMcpOAuthAttemptVerified(input.provider.storage, serverId!))
 	const [existing, discovery] = await Promise.all([
-		input.readTokens(input.context).catch(() => undefined),
+		input
+			.readTokens(input.context)
+			.catch((error) =>
+				reportHandledError(
+					'save-preserved-mcp-oauth-tokens-read-existing',
+					error,
+				),
+			),
 		input.readDiscovery(),
 	])
 	// Authorization-code completion after checkState re-checks identity

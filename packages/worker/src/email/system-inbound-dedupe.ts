@@ -9,19 +9,6 @@ export function systemInboundDedupePointerId(fingerprint: string) {
 	return `email-inbound-dedupe:${fingerprint}`
 }
 
-/**
- * Pointer ids currently owned by these messages (`detail_json.messageId`).
- * Do not derive ids from historical charged fingerprints: after the 48h window
- * expires, the same fingerprint pointer can be claimed by a newer delivery.
- */
-export async function listSystemInboundDedupePointerIdsForMessages(input: {
-	db: D1Database
-	messageIds: ReadonlyArray<string>
-}): Promise<Array<string>> {
-	const owned = await listSystemInboundDedupePointersOwnedByMessages(input)
-	return [...new Set(owned.map((row) => row.pointerId))]
-}
-
 async function listSystemInboundDedupePointersOwnedByMessages(input: {
 	db: D1Database
 	messageIds: ReadonlyArray<string>
@@ -51,7 +38,7 @@ async function listSystemInboundDedupePointersOwnedByMessages(input: {
 	return owned
 }
 
-export function tombstoneSystemInboundDedupePointerStatement(input: {
+function tombstoneSystemInboundDedupePointerStatement(input: {
 	db: D1Database
 	pointerId: string
 	messageId: string

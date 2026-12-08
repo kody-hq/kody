@@ -35,7 +35,7 @@ const schema = new Schema({
 	},
 })
 test('the editor preserves block identities, kinds, line breaks, tasks, and file references', () => {
-	const blocks: PageBlock[] = [
+	const blocks: Array<PageBlock> = [
 		...(['paragraph', 'heading', 'bullet', 'quote', 'code'] as const).map(
 			(kind) => ({ id: crypto.randomUUID(), kind, text: 'First\n\nLast\n' }),
 		),

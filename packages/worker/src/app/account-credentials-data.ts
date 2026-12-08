@@ -1,3 +1,7 @@
+import {
+	canWritePinnedCredential,
+	loadPinnedCredentialEditTarget,
+} from '#worker/credentials/credential-edit-target.ts'
 import * as Sentry from '@sentry/cloudflare'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
@@ -11,7 +15,10 @@ import { loadCredentialRawSigningView } from '#app/credential-raw-signing.ts'
 import { listCredentialsForViewer } from '#worker/credentials/credential-list.ts'
 import { listCredentialProviderBindings } from '#worker/credentials/credential-provider-bindings.ts'
 import { loadOrgBindingForOrg } from '#worker/orgs/repo.ts'
-import { listSavedPackagesByUserId } from '#worker/package-registry/repo.ts'
+import {
+	listSavedPackagesByIds,
+	listSavedPackagesByUserId,
+} from '#worker/package-registry/repo.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import type { CredentialListFilters } from '#universal/credential-contracts.ts'
 import {
@@ -19,13 +26,31 @@ import {
 	filterCredentialList,
 } from '#universal/credentials-list.ts'
 
-/** The Credentials list for the org this request is bound to. */
+export async function loadCredentialPackageChoices(input: {
+	env: Env
+	user: AuthenticatedAppUser
+}) {
+	const userId = ownerIdFromCaller({
+		request: input.user.request,
+		user: input.user.mcpUser,
+	})
+	const packages = await listSavedPackagesByUserId(input.env.APP_DB, { userId })
+	return packages.map(({ id, kodyId, name }) => ({ id, kodyId, name }))
+}
+
+/**
+ * Load Credentials for the bound org, with detail for a selected credential.
+ * Use {@link loadCredentialPackageChoices} for the on-demand package picker.
+ */
 export async function loadAccountCredentialsData(input: {
 	env: Env
 	user: AuthenticatedAppUser
 	filters?: CredentialListFilters
 	/** A credential id to load the detail pane for. */
 	selectedId?: string | null
+	listPackageLabelsOnly?: boolean
+	/** Labels named in the create link. Other package choices load on demand. */
+	creationPackageLabelIds?: Array<string>
 }): Promise<AccountCredentialsResponse> {
 	const orgId = ownerIdFromCaller({
 		request: input.user.request,
@@ -35,112 +60,167 @@ export async function loadAccountCredentialsData(input: {
 	const personalId = personalOrgIdForPerson(input.user.mcpUser)
 	const teamOrg = orgId !== personalId
 	const orgSlug = input.user.request.org.slug ?? input.user.username
-	const [personalOrgSlug, listed, providers, packages] = await Promise.all([
-		teamOrg
+	const creation = input.creationPackageLabelIds !== undefined
+	const [personalOrgSlug, listed, providers, allPackages] = await Promise.all([
+		teamOrg && !creation
 			? loadOrgBindingForOrg(input.env.APP_DB, viewer, personalId).then(
 					(binding) => binding?.org.slug ?? null,
 				)
 			: orgSlug,
-		listCredentialsForViewer({ env: input.env, request: input.user.request }),
-		listCredentialProviderBindings(input.env.APP_DB, orgId),
-		listSavedPackagesByUserId(input.env.APP_DB, { userId: orgId }),
+		listCredentialsForViewer({
+			env: input.env,
+			request: input.user.request,
+			actorPersonalOrgId: input.user.mcpUser.personalOrgId,
+		}),
+		creation ? [] : listCredentialProviderBindings(input.env.APP_DB, orgId),
+		input.creationPackageLabelIds
+			? listSavedPackagesByIds(input.env.APP_DB, {
+					userId: orgId,
+					packageIds: input.creationPackageLabelIds,
+				})
+			: input.listPackageLabelsOnly
+				? null
+				: listSavedPackagesByUserId(input.env.APP_DB, { userId: orgId }),
 	])
+	const packages =
+		allPackages ??
+		(await listSavedPackagesByIds(input.env.APP_DB, {
+			userId: orgId,
+			packageIds: [
+				...listed.map((item) => item.packageId),
+				...providers.map((binding) => binding.packageId),
+			].filter((id): id is string => Boolean(id)),
+		}))
 	// `selected` does not depend on the filters.
 	const selectedItem = input.selectedId
 		? listed.find((item) => item.id === input.selectedId)
 		: undefined
 	const selected = selectedItem
-		? await loadCredentialDetail({
-				env: input.env,
-				request: input.user.request,
-				orgId,
-				ownedByViewer: !teamOrg || selectedItem.scope === 'personal',
-				credential: selectedItem,
-				packages,
-			}).catch((error: unknown) => {
-				// A null selected with a listed row looks like "Loading…" forever
-				// in the expand pane. Degrade to empty detail sections instead.
-				Sentry.captureException(error, {
-					tags: { scope: 'credentials.detail' },
-					extra: { credentialId: selectedItem.id, orgId, teamOrg },
+		? await (async () => {
+				const pinnedContext = { env: input.env, request: input.user.request }
+				const pinned =
+					selectedItem.kind === 'oauth' && selectedItem.scope === 'personal'
+						? await loadPinnedCredentialEditTarget({
+								...pinnedContext,
+								credentialId: selectedItem.id,
+							})
+						: null
+				return loadCredentialDetail({
+					...pinnedContext,
+					orgId,
+					ownedByViewer: !teamOrg || selectedItem.scope === 'personal',
+					credential: selectedItem,
+					packages,
+					...(pinned
+						? {
+								pinned: {
+									appSlug: pinned.appSlug,
+									ownerOrgId: pinned.orgId,
+									canWrite: await canWritePinnedCredential(
+										pinnedContext,
+										pinned,
+									),
+								},
+							}
+						: {}),
 				})
-				return {
-					id: selectedItem.id,
-					placeholder: credentialPlaceholder(selectedItem),
-					grants: [],
-					usage: [],
-					usageTruncated: false,
-					// Match listUsage soft-fail: show Used by gap copy instead of
-					// claiming a finished scan found no packages.
-					usageUnreadable: packages.length,
-					hostSettings: null,
-					fillPlacementObservation: null,
-				}
-			})
+			})()
+				.then((detail) =>
+					detail &&
+					selectedItem.kind === 'secret' &&
+					selectedItem.scope === 'org' &&
+					input.user.request.membership?.role === 'owner'
+						? { ...detail, canApproveRequestProfile: true }
+						: detail,
+				)
+				.catch((error: unknown) => {
+					// A null selected with a listed row looks like "Loading…" forever
+					// in the expand pane. Degrade to unavailable detail sections instead.
+					Sentry.captureException(error, {
+						tags: { scope: 'credentials.detail' },
+						extra: { credentialId: selectedItem.id, orgId, teamOrg },
+					})
+					return {
+						id: selectedItem.id,
+						placeholder: credentialPlaceholder(selectedItem),
+						grants: [],
+						grantsUnavailable: true,
+						usage: [],
+						usageTruncated: false,
+						// Match listUsage soft-fail: show Used by gap copy instead of
+						// claiming a finished scan found no packages.
+						usageUnreadable: packages.length,
+						hostSettings: null,
+						fillPlacementObservation: null,
+						...(teamOrg &&
+						selectedItem.kind === 'oauth' &&
+						selectedItem.scope === 'personal'
+							? { renameUnavailable: true as const }
+							: {}),
+					}
+				})
 		: null
 	const selectedProvider = selectedItem
 		? undefined
 		: providers.find((binding) => binding.id === input.selectedId)
-	const selectedLocalReads =
+	const viewerPersonalOrgSlug =
+		teamOrg && selectedItem?.scope === 'personal' ? { personalOrgSlug } : {}
+	const localReadsId =
 		selectedItem &&
 		selectedItem.kind === 'secret' &&
 		selectedItem.packageId === null
-			? await loadCredentialLocalReadsView({
-					env: input.env,
-					request: input.user.request,
-					credentialId: selectedItem.id,
-					...(teamOrg && selectedItem.scope === 'personal'
-						? { personalOrgSlug }
-						: {}),
-				}).catch((error: unknown) => {
-					Sentry.captureException(error, {
-						tags: { scope: 'credentials.detail.local_reads' },
-						extra: { credentialId: selectedItem.id },
-					})
-					return null
+			? selectedItem.id
+			: (selectedProvider?.id ?? null)
+	let selectedLocalReadsUnavailableFor: string | null = null
+	const selectedLocalReads = localReadsId
+		? await loadCredentialLocalReadsView({
+				env: input.env,
+				request: input.user.request,
+				credentialId: localReadsId,
+				...viewerPersonalOrgSlug,
+			}).catch((error: unknown) => {
+				Sentry.captureException(error, {
+					tags: { scope: 'credentials.detail.local_reads' },
+					extra: { credentialId: localReadsId },
 				})
-			: selectedProvider
-				? await loadCredentialLocalReadsView({
-						env: input.env,
-						request: input.user.request,
-						credentialId: selectedProvider.id,
-					}).catch((error: unknown) => {
-						Sentry.captureException(error, {
-							tags: { scope: 'credentials.detail.local_reads' },
-							extra: { credentialId: selectedProvider.id },
-						})
-						return null
-					})
-				: null
-	const selectedRawSigning =
+				selectedLocalReadsUnavailableFor = localReadsId
+				return null
+			})
+		: null
+	const rawSigningId =
 		selectedItem &&
 		selectedItem.kind === 'signing' &&
 		selectedItem.packageId === null
-			? await loadCredentialRawSigningView({
-					env: input.env,
-					request: input.user.request,
-					credentialId: selectedItem.id,
-					...(teamOrg && selectedItem.scope === 'personal'
-						? { personalOrgSlug }
-						: {}),
-				}).catch((error: unknown) => {
-					Sentry.captureException(error, {
-						tags: { scope: 'credentials.detail.raw_signing' },
-						extra: { credentialId: selectedItem.id },
-					})
-					return null
-				})
+			? selectedItem.id
 			: null
+	let selectedRawSigningUnavailableFor: string | null = null
+	const selectedRawSigning = rawSigningId
+		? await loadCredentialRawSigningView({
+				env: input.env,
+				request: input.user.request,
+				credentialId: rawSigningId,
+				...viewerPersonalOrgSlug,
+			}).catch((error: unknown) => {
+				Sentry.captureException(error, {
+					tags: { scope: 'credentials.detail.raw_signing' },
+					extra: { credentialId: rawSigningId },
+				})
+				selectedRawSigningUnavailableFor = rawSigningId
+				return null
+			})
+		: null
 	let localReadBadges: AccountCredentialsResponse['localReadBadges'] = {}
 	try {
 		// Soft-fail only here: listLocalReadSettings must still throw for CLI
 		// local reads (missing map entry means off, not "query failed").
-		const settings = await listLocalReadSettings(input.env.APP_DB, [
-			...listed
-				.filter((item) => item.kind === 'secret' && item.packageId === null)
-				.map((item) => item.id),
-			...providers.map((binding) => binding.id),
-		])
+		const settings = creation
+			? []
+			: await listLocalReadSettings(input.env.APP_DB, [
+					...listed
+						.filter((item) => item.kind === 'secret' && item.packageId === null)
+						.map((item) => item.id),
+					...providers.map((binding) => binding.id),
+				])
 		for (const [credentialId, setting] of settings) {
 			if (setting.enabled) {
 				localReadBadges[credentialId] = { lastReadAt: setting.lastReadAt }
@@ -157,7 +237,9 @@ export async function loadAccountCredentialsData(input: {
 		ok: true,
 		selected,
 		selectedLocalReads,
+		selectedLocalReadsUnavailableFor,
 		selectedRawSigning,
+		selectedRawSigningUnavailableFor,
 		localReadBadges,
 		credentials: input.filters
 			? filterCredentialList(listed, input.filters)

@@ -230,6 +230,7 @@ function createHarness() {
 test('admin system email API lists, gets, and deletes operator-owned mail only', async () => {
 	const { sqlite, memoryBlobs, messageId, rawMimeKey, attachmentKey, call } =
 		createHarness()
+	const readBlob = vi.spyOn(memoryBlobs.blobs, 'get')
 
 	const list = await call({})
 	expect(list.status).toBe(200)
@@ -256,6 +257,24 @@ test('admin system email API lists, gets, and deletes operator-owned mail only',
 		id: messageId,
 		subject: 'Gemini Order No.206378105',
 	})
+
+	expect(getBody.selectedMessage).not.toHaveProperty('text_body')
+	expect(getBody.selectedMessage).not.toHaveProperty('raw_mime')
+	expect(getBody.selectedMessage).not.toHaveProperty('attachments')
+	expect(getBody.selectedMessage).toMatchObject({ attachment_count: 1 })
+	expect(readBlob).not.toHaveBeenCalled()
+	const { loadAdminSystemEmailMessageById } =
+		await import('../../admin/system-email-data.ts')
+	const full = await loadAdminSystemEmailMessageById(
+		createD1FromSqlite(sqlite),
+		messageId,
+		memoryBlobs.blobs as unknown as R2Bucket,
+	)
+	expect(full).toMatchObject({
+		text_body: 'Open the rar.',
+		raw_mime: 'Subject: Phish\r\n\r\nOpen the rar.',
+	})
+	expect(readBlob).toHaveBeenCalledWith(rawMimeKey)
 
 	const forbidden = await call({
 		body: { action: 'delete', message_id: messageId },

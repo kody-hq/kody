@@ -404,6 +404,25 @@ test('non-fast-forward and other upstream rejections pass through unchanged', as
 	expect(await deniedResponse.text()).toBe('forbidden')
 })
 
+test('permanent upstream 4xx responses are sent once', async () => {
+	for (const status of [400, 403, 404, 422]) {
+		const { store } = createMemoryStore()
+		let sends = 0
+		const queue = new RepoPushQueue({
+			store,
+			fetch: async () => {
+				sends += 1
+				return new Response('rejected', { status })
+			},
+		})
+
+		const response = await queue.handle(pushRequest('pack'))
+
+		expect(response.status).toBe(status)
+		expect(sends).toBe(1)
+	}
+})
+
 test('the 90s budget returns a clean 503 and is checked before every send', async () => {
 	const { store, chunks } = createMemoryStore()
 	let clock = 0

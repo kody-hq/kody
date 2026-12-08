@@ -7,24 +7,20 @@ export const domainBrowseDefaultLimit = 100
 export const defaultMaxResponseSize = 4_000
 export const topCapabilityInlineCallShapeCount = 3
 /**
- * Max length for an inlined package-export type definition on a high-
- * confidence ranked hit (same budget family as capability call shapes).
+ * `search-confident-match-detail`: an item's own Jev Score (0 to 3) and
+ * confidence must clear these for Jev to mark it an exact match. Score 2.5
+ * sits between "clearly relevant" (2) and "best primary match" (3). Marks also
+ * have to cover the query words, which keeps wrong-package marks out.
  */
-export const inlineExportCallContractTypeMaxLength = 500
+export const confidentMatchMinJevScore = 2.5
+export const confidentMatchMinJevConfidence = 0.5
+
 /**
- * Hybrid `scoreComponents.final` gap (top1 − top2) at or above which a
- * top package-export hit may receive an inlined call contract. Below
- * this (or missing top2 treated as clear) still requires a score floor.
+ * When Jev skips on a small pool or clear winner, the hybrid top hit counts as
+ * an exact match only when it leads the runner-up by at least this `final` gap
+ * (the same floor that lets a mixed-kind view skip Jev).
  */
-export const exportCallContractMinScoreGap = 0.15
-/** Minimum top-1 hybrid final score to inline an export call contract. */
-export const exportCallContractMinTopScore = 0.45
-/**
- * When Jev applied, meanConfidence at or above this may inline the top
- * export call contract (also requires the top hit to be an export).
- */
-export const exportCallContractMinJevMeanConfidence = 0.7
-export const maxRelatedCapabilityOperations = 20
+export const confidentMatchMinHybridGap = 0.25
 export const maxBatchEntityRefs = 10
 export const maxFusedPackageCandidates = 100 /**
  * Max first-class package-export candidates promoted per package into the
@@ -52,6 +48,7 @@ export const packageExportCandidateMinScore = 0.45
  * answer, so a slow probe fan-out skips the block instead of delaying results.
  */
 export const SEARCH_WAITING_ITEMS_BUDGET_MS = 1_500
+export const SEARCH_APP_STARTERS_BUDGET_MS = 1_500
 /**
  * Bound wait for the post-list onboarding courtesy notice. It is a nudge, not
  * the answer, so a slow checklist probe skips the notice instead of delaying
@@ -65,9 +62,5 @@ export const SEARCH_ONBOARDING_NOTICE_BUDGET_MS = 1_500
  */
 export const SEARCH_DEADLINE_MS = 20_000
 export const SEARCH_MEMORY_ENRICHMENT_BUDGET_MS = 1_000
-/** Bound wait for post-retrieval D1 acknowledgement; does not cover retrieval. */
-export const SEARCH_MEMORY_ACKNOWLEDGEMENT_BUDGET_MS = 250
 export const memoryEnrichmentSkippedWarning =
 	'Memory enrichment was skipped; returning core results without memory context.'
-export const memoryAcknowledgementWarning =
-	'Memory acknowledgement did not complete; surfaced memories may repeat in this conversation.'

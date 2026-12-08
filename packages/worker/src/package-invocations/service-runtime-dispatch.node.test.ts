@@ -5,6 +5,7 @@ import {
 	consoleError,
 	consoleWarn,
 } from '#worker/test-support/console-spies.ts'
+import { sessionRequestLineage } from '#worker/test-support/request-context.ts'
 import { deliverPackageEvent } from './service.ts'
 import {
 	packageInvocationsRepoMockModule as repoMockModule,
@@ -310,6 +311,7 @@ test('package event delivery fans out to MCP subscriptions on the same consumer 
 	const message = {
 		userId: ownerIdFromStored('user-123'),
 		topic: messageCreated,
+		lineage: sessionRequestLineage('user-123'),
 		idempotencyKey: 'discord:message-create:mcp-fan-out',
 		payload: { messageId: '123', channelId: '456' },
 		source: { packageId: 'pkg-gateway', kodyId: 'discord-gateway' },
@@ -345,6 +347,45 @@ test('package event delivery fans out to MCP subscriptions on the same consumer 
 	)
 })
 
+test('package subscription deliveries get five minutes on cloud and on an execution context', async () => {
+	const db = createDatabase()
+	const { gateway } = seedRuntimeDispatchPackages()
+	let budgets:
+		| { cloud: number | null | undefined; context: number | null | undefined }
+		| undefined
+	repoMockModule.runBundledModuleWithRegistry.mockImplementation(
+		async (
+			_env,
+			_callerContext,
+			_bundle,
+			_params,
+			options: Parameters<
+				typeof import('#mcp/run-kody-registry.ts').runBundledModuleWithRegistry
+			>[4],
+		) => {
+			const routing = await options?.resolveExecutionRouting?.()
+			budgets = {
+				cloud: options?.executorTimeoutMs,
+				context: routing?.surfaceTimeoutMs,
+			}
+			return { result: { handled: true }, logs: [] }
+		},
+	)
+
+	await expect(
+		deliver(db, {
+			userId: ownerIdFromStored('user-123'),
+			topic: messageCreated,
+			lineage: sessionRequestLineage('user-123'),
+			idempotencyKey: 'subscription:surface-budget',
+			payload: { messageId: '123', channelId: '456' },
+			source: { packageId: gateway.id, kodyId: gateway.kodyId },
+			invokeDepth: 1,
+		}),
+	).resolves.toMatchObject({ delivered: 1, failed: 0 })
+	expect(budgets).toEqual({ cloud: 300_000, context: 300_000 })
+})
+
 test('package events deliver with filters, idempotent replay, and retryable failures', async () => {
 	const db = createDatabase()
 	const seed = seedRuntimeDispatchPackages()
@@ -354,19 +395,15 @@ test('package events deliver with filters, idempotent replay, and retryable fail
 			_callerContext: unknown,
 			_bundle: unknown,
 			params: Record<string, unknown> | undefined,
-			options: { packageEventTools?: { dispatch?: unknown } },
 		) => ({
-			result: {
-				received: params,
-				hasEventDispatch:
-					typeof options.packageEventTools?.dispatch === 'function',
-			},
+			result: { received: params },
 			logs: [],
 		}),
 	)
 	const baseMessage = {
 		userId: ownerIdFromStored('user-123'),
 		topic: messageCreated,
+		lineage: sessionRequestLineage('user-123'),
 		source: { packageId: 'pkg-gateway', kodyId: 'discord-gateway' },
 		invokeDepth: 1,
 	}

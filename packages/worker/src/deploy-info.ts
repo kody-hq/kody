@@ -1,7 +1,12 @@
-export const defaultGithubRepoUrl = 'https://github.com/kody-hq/kody'
-export const maxCommitMessageLength = 500
+import {
+	negotiatedAcceptQuality,
+	parseAcceptHeader,
+} from '@kody-internal/shared/accept-header.ts'
 
-export type DeployCommitInfo = {
+export const defaultGithubRepoUrl = 'https://github.com/kody-hq/kody'
+const maxCommitMessageLength = 500
+
+type DeployCommitInfo = {
 	sha: string
 	message: string
 	committedAt: string | null
@@ -13,7 +18,7 @@ export type DeployPullRequestInfo = {
 	title: string | null
 }
 
-export type DeployRunInfo = {
+type DeployRunInfo = {
 	deployedAt: string
 	environment: string
 	workflow: string | null
@@ -29,7 +34,7 @@ export type DeployInfo = {
 	deploy: DeployRunInfo
 }
 
-export type HealthCommit = {
+type HealthCommit = {
 	sha: string
 	url: string
 	message: string | null
@@ -44,7 +49,7 @@ export type HealthReport = {
 	deploy: DeployRunInfo | null
 }
 
-export function githubCommitUrl(repoUrl: string, sha: string) {
+function githubCommitUrl(repoUrl: string, sha: string) {
 	return `${trimTrailingSlash(repoUrl)}/commit/${sha}`
 }
 
@@ -121,11 +126,14 @@ export function buildHealthReport(env: {
 }
 
 export function prefersHtml(accept: string | null) {
-	if (!accept) return false
-	const html = accept.indexOf('text/html')
-	if (html === -1) return false
-	const json = accept.indexOf('application/json')
-	return json === -1 || html < json
+	const htmlQuality = negotiatedAcceptQuality(accept, 'text/html')
+	const jsonQuality = negotiatedAcceptQuality(accept, 'application/json')
+	if (htmlQuality <= 0 || htmlQuality < jsonQuality) return false
+	if (htmlQuality > jsonQuality) return true
+	const ranges = parseAcceptHeader(accept).map((entry) => entry.range)
+	const html = ranges.indexOf('text/html')
+	const json = ranges.indexOf('application/json')
+	return html !== -1 && (json === -1 || html < json)
 }
 
 function trimTrailingSlash(value: string) {

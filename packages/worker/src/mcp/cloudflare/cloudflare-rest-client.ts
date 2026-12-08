@@ -1,3 +1,9 @@
+import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
+import {
+	isDeadlineExceededError,
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 /**
  * Minimal Cloudflare API v4 HTTP client (Bearer token) for internal Worker-side
  * Cloudflare API calls and tests. User-facing Cloudflare API access is via
@@ -6,6 +12,9 @@
  *
  * @see https://developers.cloudflare.com/fundamentals/api/how-to/make-api-calls/
  */
+
+/** `.` / `..`, including percent-encoded forms that `URL` also resolves. */
+const dotSegmentPattern = /^(?:\.|%2e){1,2}$/i
 
 export function assertSafeCloudflareApiV4Path(path: string) {
 	const trimmed = path.trim()
@@ -19,7 +28,8 @@ export function assertSafeCloudflareApiV4Path(path: string) {
 			'path must start with `/client/v4/` — see https://developers.cloudflare.com/fundamentals/api/how-to/make-api-calls/',
 		)
 	}
-	if (trimmed.includes('..')) {
+	const [pathname = ''] = trimmed.split('?', 1)
+	if (pathname.split('/').some((segment) => dotSegmentPattern.test(segment))) {
 		throw new Error('path must not contain `..` segments.')
 	}
 	if (/[\s#]/.test(trimmed)) {
@@ -44,6 +54,41 @@ export class CloudflareApiError extends Error {
 		this.name = 'CloudflareApiError'
 		this.status = options.status
 	}
+}
+
+/**
+ * A request that got no HTTP response: the `cloudflare_api.request` deadline
+ * expired, or the fetch failed in transport (connection lost, DNS, reset).
+ */
+export class CloudflareApiUnreachableError extends Error {
+	readonly reason: 'deadline_exceeded' | 'transport'
+	constructor(reason: 'deadline_exceeded' | 'transport', cause: unknown) {
+		super(
+			reason === 'deadline_exceeded'
+				? getErrorMessage(cause)
+				: `Cloudflare API request failed without a response: ${getErrorMessage(cause)}`,
+			{ cause },
+		)
+		this.name = 'CloudflareApiUnreachableError'
+		this.reason = reason
+	}
+}
+
+export function isCloudflareApiUnavailableStatus(status: number) {
+	return status === 429 || status >= 500
+}
+
+/**
+ * Cloudflare could not serve the request right now: a 429/5xx, an expired
+ * deadline, or a transport failure. Callers with a tolerant path (warn and
+ * read again next tick) use this one check.
+ */
+export function isCloudflareApiUnavailableError(error: unknown) {
+	if (error instanceof CloudflareApiUnreachableError) return true
+	return (
+		error instanceof CloudflareApiError &&
+		isCloudflareApiUnavailableStatus(error.status)
+	)
 }
 
 const defaultUserAgent = 'kody-cloudflare-rest/1.0'
@@ -123,9 +168,7 @@ export class CloudflareRestClient {
 			init.body = JSON.stringify(input.body)
 		}
 
-		const response = await (this.fetcher?.fetch(url.toString(), init) ??
-			fetch(url.toString(), init))
-		const text = await response.text()
+		const { response, text } = await this.send(url, init)
 		const cfRay = response.headers.get('cf-ray')
 
 		if (response.status === 204 || !text.trim()) {
@@ -142,6 +185,28 @@ export class CloudflareRestClient {
 			throw new CloudflareApiError(
 				`Cloudflare API returned non-JSON (${response.status}).`,
 				{ status: response.status },
+			)
+		}
+	}
+
+	/** Fetch and read the body under one deadline; no response is a typed error. */
+	private async send(url: URL, init: RequestInit) {
+		try {
+			return await withDeadline(
+				{ label: 'cloudflare_api.request', timeoutMs: outboundTimeoutMs.http },
+				async (signal) => {
+					const signaled = { ...init, signal }
+					const response = await (this.fetcher?.fetch(
+						url.toString(),
+						signaled,
+					) ?? fetch(url.toString(), signaled))
+					return { response, text: await response.text() }
+				},
+			)
+		} catch (error) {
+			throw new CloudflareApiUnreachableError(
+				isDeadlineExceededError(error) ? 'deadline_exceeded' : 'transport',
+				error,
 			)
 		}
 	}

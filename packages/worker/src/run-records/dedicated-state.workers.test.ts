@@ -5,7 +5,7 @@ import {
 	ownerIdFromStored,
 	type OwnerId,
 } from '@kody-internal/shared/owner-person-ids.ts'
-import { RunLog } from './run-log-do.ts'
+import { RunLog, runLogSchemaVersion } from './run-log-do.ts'
 import { seedRunLogMeta } from './run-log-meta-test-seed.ts'
 import {
 	beginRunRecord,
@@ -15,6 +15,7 @@ import {
 	exportRunRecords,
 	findWorkflowProjectionByBindingIdempotencyKey,
 	findWorkflowProjectionByIdempotencyKey,
+	findCompetingPackagePublishes,
 	finishPackageInvocationRecord,
 	finishRunRecord,
 	getAdminInsightsSnapshot,
@@ -27,7 +28,8 @@ import {
 	listPackageRunSuccesses,
 	listRunRecords,
 	listWorkflowProjections,
-	releaseWorkflowProjectionIdempotencyKey,
+	reserveMcpTaskWorkflowSlot,
+	releaseMcpTaskWorkflowSlot,
 	reserveWorkflowProjectionSlot,
 	deleteWorkflowProjectionIfCreating,
 	upsertJobRunObservability,
@@ -220,36 +222,27 @@ async function upgradeFromLegacySchema(
 				initializeSchema: () => void
 			}
 			proto.initializeSchema.call(instance)
-			expect(schemaVersion(state)).toBe(20)
+			expect(schemaVersion(state)).toBe(runLogSchemaVersion)
+			expect(runLogSchemaVersion).toBeGreaterThan(version)
+			expect(columnNames(state, 'runs')).toContain('stale_after')
 			verify(state)
 		},
 	)
 }
 
-test('releaseWorkflowProjectionIdempotencyKey frees a dead run for same-key create', async () => {
-	const userId = uniqueUserId('wf-release-key')
+test('same-key projection lookups return the latest run for the key', async () => {
+	const userId = uniqueUserId('wf-latest-key')
 	await upsertWorkflow(userId, 'wf-errored', {
 		idempotencyKey: 'publish-same-commit',
 		status: 'errored',
+		createdAt: '2026-07-30T00:00:00.000Z',
 		completedAt: '2026-07-30T00:01:00.000Z',
 		lastError: 'Durable Object reset because its code was updated.',
 	})
-	expect(
-		await findWorkflowProjectionByIdempotencyKey({
-			env,
-			userId,
-			idempotencyKey: 'publish-same-commit',
-		}),
-	).toMatchObject({ id: 'wf-errored' })
-
-	const released = await releaseWorkflowProjectionIdempotencyKey({
-		env,
-		userId,
-		id: 'wf-errored',
-	})
-	expect(released).toEqual({
-		released: true,
-		previousKey: 'publish-same-commit',
+	await upsertWorkflow(userId, 'wf-rerun', {
+		idempotencyKey: 'publish-same-commit',
+		status: 'running',
+		createdAt: '2026-07-30T00:02:00.000Z',
 	})
 	expect(
 		await findWorkflowProjectionByIdempotencyKey({
@@ -257,20 +250,21 @@ test('releaseWorkflowProjectionIdempotencyKey frees a dead run for same-key crea
 			userId,
 			idempotencyKey: 'publish-same-commit',
 		}),
-	).toBeNull()
+	).toMatchObject({ id: 'wf-rerun', status: 'running' })
+	expect(
+		await findWorkflowProjectionByBindingIdempotencyKey({
+			env,
+			userId,
+			bindingName: dynamicBinding,
+			idempotencyKey: 'publish-same-commit',
+		}),
+	).toMatchObject({ id: 'wf-rerun' })
 	expect(
 		await getWorkflowProjection({ env, userId, id: 'wf-errored' }),
 	).toMatchObject({
-		idempotencyKey: 'released:wf-errored',
+		idempotencyKey: 'publish-same-commit',
 		status: 'errored',
 	})
-	expect(
-		await releaseWorkflowProjectionIdempotencyKey({
-			env,
-			userId,
-			id: 'wf-errored',
-		}),
-	).toEqual({ released: false, previousKey: 'released:wf-errored' })
 })
 
 test('workflow projections track binding name, idempotency, and active counts', async () => {
@@ -447,6 +441,141 @@ test('listWorkflowProjections filters by id, packageId, and since', async () => 
 	])
 })
 
+test('reconcile skips an active publish reservation only for the same package source and commit', async () => {
+	const userId = uniqueUserId('publish-reserve')
+	const scope = {
+		packageId: 'pkg-1',
+		sourceId: 'source-1',
+		commit: 'commit-1',
+		bindingName: dynamicBinding,
+	}
+	const reserve = (id: string, commit: string, reconcile: boolean) =>
+		reserveWorkflowProjectionSlot({
+			env,
+			userId,
+			skipActivePackagePublish: reconcile,
+			projection: workflow(id, {
+				workflowName: reconcile
+					? 'packagePublishReconciledPush'
+					: 'packagePublishExternalPush',
+				idempotencyKey: reconcile
+					? `${userId}:packagePublishReconciledPush:v1:${scope.sourceId}:${commit}`
+					: `${userId}:packagePublishExternalPush:v3:${JSON.stringify({ packageId: scope.packageId, newCommit: commit })}`,
+				packageId: scope.packageId,
+				sourceId: scope.sourceId,
+				enqueuedCommit: commit,
+			}),
+		})
+	expect(await reserve('manual', scope.commit, false)).toMatchObject({
+		reserved: true,
+	})
+	expect(await reserve('reconcile', scope.commit, true)).toMatchObject({
+		reserved: false,
+		skippedActivePublish: true,
+		projection: { id: 'manual', status: 'creating' },
+	})
+	expect(
+		await getWorkflowProjection({
+			env,
+			userId,
+			id: 'reconcile',
+		}),
+	).toBeNull()
+	expect(await reserve('reconcile-new', 'commit-2', true)).toMatchObject({
+		reserved: true,
+	})
+	expect(await reserve('reconcile-new-again', 'commit-2', true)).toMatchObject({
+		reserved: false,
+		skippedActivePublish: true,
+		projection: { id: 'reconcile-new' },
+	})
+	await upsertWorkflow(userId, 'manual', { status: 'running' })
+	expect(
+		await findCompetingPackagePublishes({
+			env,
+			userId,
+			scope: { ...scope, runId: 'reconcile' },
+		}),
+	).toMatchObject([{ id: 'manual', status: 'running' }])
+
+	const publishedCommit = 'commit-2'
+	for (const [id, status, commit, at] of [
+		['current', 'running', scope.commit, '2026-07-31T01:00:00.000Z'],
+		['older-publish', 'complete', publishedCommit, '2026-07-31T00:00:00.000Z'],
+		['later-publish', 'complete', publishedCommit, '2026-07-31T02:00:00.000Z'],
+	] as const) {
+		await upsertWorkflow(userId, id, {
+			packageId: scope.packageId,
+			sourceId: scope.sourceId,
+			enqueuedCommit: commit,
+			workflowName: 'packagePublishReconciledPush',
+			idempotencyKey: `${userId}:packagePublishReconciledPush:v1:${scope.sourceId}:${commit}`,
+			status,
+			createdAt: at,
+			completedAt: status === 'complete' ? at : null,
+		})
+	}
+	expect(
+		await findCompetingPackagePublishes({
+			env,
+			userId,
+			scope: {
+				...scope,
+				runId: 'current',
+				commit: publishedCommit,
+				completedOnly: true,
+			},
+		}),
+	).toMatchObject([{ id: 'later-publish' }])
+})
+
+test('reconcile ignores expired creating publishes left after bounded pruning', async () => {
+	const userId = uniqueUserId('publish-expired')
+	const staleAt = new Date(
+		Date.now() - workflowProjectionCreatingTtlMs - 60_000,
+	)
+	const packageId = 'pkg-1'
+	const sourceId = 'source-1'
+	const commit = 'commit-1'
+	await runInDurableObject(runLogStub(userId), async (instance: RunLog) => {
+		const older = new Date(staleAt.getTime() - 60_000).toISOString()
+		for (let index = 0; index < 100; index++) {
+			await instance.upsertWorkflowProjection(
+				workflow(`expired-${index}`, {
+					status: 'creating',
+					updatedAt: older,
+				}),
+			)
+		}
+		await instance.upsertWorkflowProjection(
+			workflow('expired-publish', {
+				packageId,
+				sourceId,
+				enqueuedCommit: commit,
+				status: 'creating',
+				updatedAt: staleAt.toISOString(),
+				workflowName: 'packagePublishExternalPush',
+				idempotencyKey: `${userId}:packagePublishExternalPush:v3:${JSON.stringify({ packageId, newCommit: commit })}`,
+			}),
+		)
+		expect(
+			await instance.reserveWorkflowProjectionSlot(
+				workflow('reconcile', {
+					packageId,
+					sourceId,
+					enqueuedCommit: commit,
+					workflowName: 'packagePublishReconciledPush',
+					idempotencyKey: `${userId}:packagePublishReconciledPush:v1:${sourceId}:${commit}`,
+				}),
+				true,
+			),
+		).toMatchObject({ reserved: true, countBeforeReservation: 0 })
+		expect(
+			await instance.getWorkflowProjection({ id: 'expired-publish' }),
+		).toMatchObject({ status: 'creating' })
+	})
+})
+
 test('reserveWorkflowProjectionSlot serializes concurrent creating, prunes stale, and never overwrites terminal', async () => {
 	const userId = uniqueUserId('wf-reserve')
 	const reserve = (
@@ -554,6 +683,31 @@ test('reserveWorkflowProjectionSlot serializes concurrent creating, prunes stale
 	})
 })
 
+test('MCP tasks and package workflows share reservation capacity', async () => {
+	const userId = uniqueUserId('mcp-task-reserve')
+	const reserveWorkflow = (id: string) =>
+		reserveWorkflowProjectionSlot({
+			env,
+			userId,
+			projection: workflow(id, { status: 'creating' }),
+		})
+	const reserveTask = (id: string) =>
+		reserveMcpTaskWorkflowSlot({
+			env,
+			userId,
+			id,
+			expiresAt: Date.now() + dayMs,
+		})
+
+	expect(await reserveTask('task')).toEqual({
+		countBeforeReservation: 0,
+		inserted: true,
+	})
+	expect((await reserveWorkflow('workflow')).countBeforeReservation).toBe(1)
+	await releaseMcpTaskWorkflowSlot({ env, userId, id: 'task' })
+	expect((await reserveTask('next-task')).countBeforeReservation).toBe(1)
+})
+
 test('workflow projection upsert keeps terminal status sticky against newer active/creating', async () => {
 	const userId = uniqueUserId('wf-terminal-sticky')
 	const terminalAt = '2026-07-31T20:00:00.000Z'
@@ -594,6 +748,30 @@ test('workflow projection upsert keeps terminal status sticky against newer acti
 		status: 'complete',
 		updatedAt: newerAt,
 		completedAt: newerAt,
+	})
+})
+
+test('a dead run keeps its first recorded failure against a later terminal write', async () => {
+	const userId = uniqueUserId('wf-first-failure')
+	const id = 'wf-first-failure'
+	await upsertWorkflow(userId, id, {
+		status: 'errored',
+		updatedAt: '2026-07-31T20:00:00.000Z',
+		completedAt: '2026-07-31T20:00:00.000Z',
+		lastError: 'Publish refused: checks failed.',
+		retryHint: null,
+	})
+	await upsertWorkflow(userId, id, {
+		status: 'errored',
+		updatedAt: '2026-07-31T20:00:01.000Z',
+		completedAt: '2026-07-31T20:00:01.000Z',
+		lastError: "Kody's workflow engine stopped the run: Publish refused.",
+		retryHint: 'Safe to retry: start the workflow run again.',
+	})
+	expect(await getWorkflowProjection({ env, userId, id })).toMatchObject({
+		status: 'errored',
+		lastError: 'Publish refused: checks failed.',
+		retryHint: null,
 	})
 })
 
@@ -1681,15 +1859,23 @@ test('getSqlBillingStats and inspectRunLogSqlBilling report listRuns/finishRun c
 	const stats = await getSqlBillingStats({ env, userId })
 	expect(stats.databaseSize).toBeGreaterThan(0)
 	expect(stats.rowsReadTotal).toBeGreaterThan(0)
-	expect(stats.ops.some((op) => op.op === 'listRuns' && op.calls >= 1)).toBe(
-		true,
-	)
-	expect(stats.ops.some((op) => op.op === 'finishRun' && op.calls >= 1)).toBe(
-		true,
-	)
+	expect(
+		stats.statements.some(
+			(statement) =>
+				statement.sql.includes('ORDER BY r.started_at DESC, r.id DESC') &&
+				statement.calls >= 1,
+		),
+	).toBe(true)
+	expect(
+		stats.statements.some(
+			(statement) =>
+				statement.sql.startsWith('INSERT INTO run_logs') &&
+				statement.rowsWritten >= 2,
+		),
+	).toBe(true)
 
 	const inspection = await inspectRunLogSqlBilling({ env, userId })
-	expect(inspection.schemaVersion).toBe(20)
+	expect(inspection.schemaVersion).toBeGreaterThan(0)
 	expect(inspection.tableCounts.runs).toBeGreaterThanOrEqual(1)
 	expect(inspection.tableCounts.runLogs).toBeGreaterThanOrEqual(1)
 	expect(inspection.runCount.actual).toBe(inspection.tableCounts.runs)

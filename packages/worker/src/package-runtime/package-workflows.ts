@@ -1,4 +1,5 @@
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
+import { recordServerTiming } from '#worker/request-context.ts'
 import {
 	type AutomationExecution,
 	automationExecutionSchema,
@@ -14,6 +15,7 @@ import {
 import { sha256Base64Url } from '@kody-internal/shared/sha256.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import * as Sentry from '@sentry/cloudflare'
+import { z } from 'zod'
 import {
 	WorkflowEntrypoint,
 	type WorkflowEvent,
@@ -22,7 +24,14 @@ import {
 import { NonRetryableError } from 'cloudflare:workflows'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
-import { backgroundExecutorTimeoutMs } from '#mcp/executor-budgets.ts'
+import {
+	backgroundExecutorTimeoutMs,
+	mcpTaskWorkflowTimeoutSeconds,
+} from '#mcp/executor-budgets.ts'
+import {
+	dispatchMcpTaskWorkflow,
+	type McpTaskWorkflowPayload,
+} from '#mcp/tasks/workflow.ts'
 import type {
 	OrgRole,
 	RequestLineage,
@@ -38,9 +47,24 @@ import {
 } from '#worker/package-invocations/admin-package-subscriptions.ts'
 import { invokePackageExport } from '#worker/package-invocations/service.ts'
 import { sourceRevisionChangedErrorCode } from '#worker/package-invocations/common.ts'
-import { getEntitySourceByIdForUser } from '#worker/repo/entity-sources.ts'
+import {
+	getEntitySourceByIdForUser,
+	markEntitySourcePendingExternalReconcile,
+} from '#worker/repo/entity-sources.ts'
+import {
+	isReconcileLineage,
+	reconciledPushPublishWorkflowCode,
+	reconciledPushPublishWorkflowName,
+} from '#worker/jobs/reconciled-push-publish.constants.ts'
+import { publishBuildContextRunDeadlineMs } from '#worker/publish-offload/policy.ts'
+import { isPublishConcurrencyCallerMessage } from '#worker/repo/publish-concurrency-caller-error.ts'
+import { isMcpCallerError, McpCallerError } from '#mcp/caller-error.ts'
+import { isRetryableD1StorageUnavailabilityError } from '#worker/d1-retry.ts'
 import { packageWorkflowInvocationSource } from './package-invocation-sources.ts'
-import { resolveSavedPackageRef } from '#worker/package-registry/repo.ts'
+import {
+	getSavedPackageById,
+	resolveSavedPackageRef,
+} from '#worker/package-registry/repo.ts'
 import { buildSentryOptions } from '#worker/sentry-options.ts'
 import { assertWithinEntitlement } from '#worker/entitlements/service.ts'
 import { resolveBackgroundMcpUser } from '#worker/identity/background-mcp-user.ts'
@@ -57,10 +81,17 @@ import {
 	runStartedByClientFromCredentialKind,
 	normalizeRunStartedBy,
 } from '#worker/run-records/run-started-by.ts'
-import { publishOutsideCloudAdvice } from '#worker/repo/isolated-runner-limit-message.ts'
+import {
+	isPublishComputeLimitMessage,
+	isPublishUserComputeLimitFailure,
+	publishComputeLimitCauseMessage,
+	publishOutsideCloudAdvice,
+} from '#worker/repo/isolated-runner-limit-message.ts'
 import {
 	beginRunRecord,
 	closeStoppedWorkflowAttemptRuns,
+	ensureRunRecordStarted,
+	readWorkflowStepExternalWrites,
 	deleteWorkflowProjectionIfCreating,
 	findWorkflowProjectionByIdempotencyKey,
 	finishRunRecord,
@@ -70,8 +101,20 @@ import {
 	updateRunErrorTriage,
 	upsertWorkflowProjection,
 	type WorkflowProjectionRecord,
+	setWorkflowProjectionProgress,
 	type WorkflowProjectionUpsertInput,
 } from '#worker/run-records/service.ts'
+import {
+	classifyPublishWorkflowConflict,
+	writePublishWorkflowResult,
+	type PublishDeduplicatedResult,
+} from './publish-workflow-conflict.ts'
+import type { McpProgressUpdate } from '#mcp/progress.ts'
+import {
+	durablePackageCheckWorkflowCode,
+	packageCheckWorkflowName,
+	packageRunWorkflowNames,
+} from './package-check-run.constants.ts'
 import {
 	creatingWorkflowProjectionStatus,
 	decodeWorkflowProjectionCursor,
@@ -81,10 +124,18 @@ import {
 	parseWorkflowProjectionSourceRevision,
 	workflowProjectionReservationStatuses,
 	type WorkflowBindingName,
+	type WorkflowProjectionProgress,
 	type WorkflowSourceRevisionPolicy,
 } from '#worker/run-records/workflow-projection.ts'
-import { runRecordMaxPageSize } from '#worker/run-records/types.ts'
-import { isTransientDurableObjectResetError } from '#worker/durable-object-reset-retry.ts'
+import {
+	runRecordMaxPageSize,
+	type RunRecordHandle,
+} from '#worker/run-records/types.ts'
+import { alertWorkflowFailedAfterSideEffect } from './workflow-effect-alert.ts'
+import {
+	getDurableObjectIsolateResourceLimitResetMessage,
+	isTransientDurableObjectResetError,
+} from '#worker/durable-object-reset-retry.ts'
 import { UserCodeError } from '#worker/user-code-error.ts'
 import { inlineWorkflowNameFallback } from '#universal/workflow-display.ts'
 import {
@@ -93,9 +144,19 @@ import {
 	type WorkflowRunStatus,
 	terminalInlineWorkflowErrorPrefix,
 } from './workflow-statuses.ts'
+import {
+	workflowRunFailureFromEngine,
+	failedAfterSideEffectErrorCode,
+	workflowRunFailureFromError,
+	workflowStatusWriteFromEngine,
+	type WorkflowRunStatusWrite,
+} from './workflow-run-failure.ts'
 import { applyDynamicWorkflowSentryScope } from './package-workflows-sentry.ts'
 import {
 	compactDurablePublishResult,
+	durablePublishFailedOnPlatform,
+	durablePublishRefusalReason,
+	describeDurablePublishState,
 	isDurablePublishWorkflowCode,
 } from './durable-publish-result.ts'
 
@@ -118,6 +179,12 @@ type WorkflowCreateBaseInput = {
 	runAt?: string | Date
 	idempotencyKey?: string
 	params?: PackageWorkflowParams
+	/**
+	 * The step is safe to run again from the start after it made an external
+	 * write. Default false: a step that fails after a recorded write fails the run
+	 * (`failed_after_side_effect`) instead of retrying.
+	 */
+	safeToRepeat?: boolean
 }
 
 export type PackageWorkflowCreateInput = WorkflowCreateBaseInput &
@@ -158,6 +225,8 @@ export type PackageWorkflowCreateResult = {
 	/** Package workflows: `latest` or `pinned` (see `sourceRevision`). */
 	source_revision?: WorkflowSourceRevisionPolicy | null
 	status?: string
+	skippedActivePublish?: true
+	skippedPublishedCommit?: true
 }
 
 export type DynamicCallableWorkflowPayload =
@@ -174,7 +243,7 @@ export type DynamicCallableWorkflowPayload =
 			runAt: string
 			planDate: string | null
 			params?: PackageWorkflowParams
-			lineage?: RequestLineage
+			lineage: RequestLineage
 			/**
 			 * Published commit resolved at enqueue. Absent on instances queued
 			 * before enqueue provenance existed (and when nothing was published).
@@ -184,6 +253,8 @@ export type DynamicCallableWorkflowPayload =
 			sourceRevision?: 'pinned'
 			/** Where each step runs (execution contexts); absent is Kody cloud. */
 			execution?: AutomationExecution
+			/** Absent means a step that fails after an external write does not retry. */
+			safeToRepeat?: true
 	  }
 	| {
 			version: 3
@@ -200,10 +271,20 @@ export type DynamicCallableWorkflowPayload =
 			runAt: string
 			planDate: string | null
 			params?: PackageWorkflowParams
-			lineage?: RequestLineage
+			lineage: RequestLineage
 			/** Package commit the launching operation targets (for example a publish). */
 			enqueuedCommit?: string
+			/** Absent means a step that fails after an external write does not retry. */
+			safeToRepeat?: true
 	  }
+
+/** The payload fields a run projection or instance id reads; no lineage. */
+type WorkflowPayloadFields =
+	DynamicCallableWorkflowPayload extends infer Payload
+		? Payload extends unknown
+			? Omit<Payload, 'lineage'>
+			: never
+		: never
 
 export type WorkflowRunInspection = {
 	id: string
@@ -223,8 +304,10 @@ export type WorkflowRunInspection = {
 	updatedAt: string
 	completedAt: string | null
 	lastError: string | null
+	retryHint: string | null
 	enqueuedCommit: string | null
 	sourceRevision: WorkflowSourceRevisionPolicy | null
+	progress: WorkflowProjectionProgress | null
 }
 
 function resolveWorkflowEngineBinding(
@@ -306,41 +389,89 @@ function attemptWillRetry(
 	return workflowStepWillRetry(stepCtx?.attempt)
 }
 
+/** Name of the one retryable step that runs package or inline workflow code. */
+function workflowInvokeStepName(payload: DynamicCallableWorkflowPayload) {
+	return payload.sourceType === 'package'
+		? 'invoke saved package workflow export'
+		: 'execute inline workflow code'
+}
+
 function isPublishWorkflow(payload: DynamicCallableWorkflowPayload) {
 	return payload.workflowName === 'packagePublishExternalPush'
+}
+
+function isPackageCheckWorkflow(
+	payload: DynamicCallableWorkflowPayload,
+): payload is Extract<
+	DynamicCallableWorkflowPayload,
+	{ sourceType: 'inline' }
+> {
+	return (
+		payload.sourceType === 'inline' &&
+		payload.workflowName === packageCheckWorkflowName &&
+		payload.code === durablePackageCheckWorkflowCode
+	)
+}
+
+function isReconciledPushPublishWorkflow(
+	payload: DynamicCallableWorkflowPayload,
+): payload is Extract<
+	DynamicCallableWorkflowPayload,
+	{ sourceType: 'inline' }
+> {
+	return (
+		payload.sourceType === 'inline' &&
+		payload.workflowName === reconciledPushPublishWorkflowName &&
+		payload.code === reconciledPushPublishWorkflowCode &&
+		isReconcileLineage(payload.lineage)
+	)
+}
+
+function shouldSuggestOffloadingPublish(
+	payload: DynamicCallableWorkflowPayload,
+) {
+	return isPublishWorkflow(payload) && !payload.params?.['publish_build_id']
 }
 
 function isPublishComputeFailure(
 	payload: DynamicCallableWorkflowPayload,
 	error: unknown,
 ) {
-	if (!isPublishWorkflow(payload)) return false
+	if (!shouldSuggestOffloadingPublish(payload)) return false
 	const message = getErrorMessage(error)
 	if (message.includes(publishOutsideCloudAdvice())) return false
 	return /timed out|CPU time|memory limit|compute limit/i.test(message)
 }
 
+/** Sits past the routed context run's own deadline, so that one reports. */
+const publishRouteStepDoConfig: WorkflowStepDoConfig = {
+	retries: { limit: 0, delay: '30 seconds' },
+	timeout: publishBuildContextRunDeadlineMs + 60_000,
+}
+
+const reconciledPushPublishStepDoConfig: WorkflowStepDoConfig = {
+	retries: { limit: 0, delay: '30 seconds' },
+	timeout: '10 minutes',
+}
+
 const packageWorkflowTokenId = 'internal:package-workflows'
 
 /**
- * Instances created before payloads carried lineage have no person behind
- * them, so they hold no permissions. The starter's stored role is a snapshot
- * from enqueue time, so each step re-reads their live membership (like jobs
- * and enablements): a starter who lost access to the org runs nothing, and a
- * demoted one never exceeds their current role.
+ * The starter's stored role is a snapshot from enqueue time, so each step
+ * re-reads their live membership (like jobs and enablements): a starter who
+ * lost access to the org runs nothing, and a demoted one never exceeds their
+ * current role.
  */
 async function workflowRequestSource(
 	db: D1Database,
 	payload: DynamicCallableWorkflowPayload,
 ): Promise<RequestSource> {
 	const lineage = payload.lineage
-	if (!lineage) {
-		return { kind: 'platform-event', sourceId: packageWorkflowTokenId }
-	}
 	const actorId = lineage.actor ? String(lineage.actor.userId) : null
 	const orgId = String(payload.userId)
 	// Legacy equal-id personal orgs are owned by the person themself, and a
 	// lineage from another org carries no role here (inheritedMembership).
+	// Remove when: every secret credential row has a stored placement (null placements backfilled).
 	if (
 		!actorId ||
 		actorId === orgId ||
@@ -350,7 +481,7 @@ async function workflowRequestSource(
 	}
 	const binding = await loadLiveOrgBindingForOrg(db, actorId, orgId)
 	if (!binding) {
-		throw terminalWorkflowStepError(
+		throw ownerOutcomeWorkflowStepError(
 			`Workflow "${payload.workflowName}" cannot run: the person who started it no longer has access to its organization.`,
 		)
 	}
@@ -379,12 +510,11 @@ function liveStarterMembership(
 	return null
 }
 
-/** Person + client from the starter lineage; null for legacy payloads. */
+/** Person + client from the starter lineage. */
 function workflowStartedBy(
 	payload: Pick<DynamicCallableWorkflowPayload, 'lineage'>,
 ) {
 	const lineage = payload.lineage
-	if (!lineage) return null
 	return normalizeRunStartedBy({
 		userId: lineage.actor?.userId ?? null,
 		username: lineage.actor?.username ?? null,
@@ -477,8 +607,44 @@ function isNonRetryableError(error: unknown) {
  * use `instanceof`. Passing a custom `name` to `NonRetryableError` silently
  * makes the step retryable, so this always keeps the default name.
  */
-function terminalWorkflowStepError(message: string) {
-	return new NonRetryableError(message)
+/**
+ * The sandbox reduces a failed publish capability to its message. Recover the
+ * host error so a caller mistake (a missing grant, a suspended account) stays
+ * an owner outcome, while a platform fault such as authorization_unavailable
+ * or a transient D1 failure stays a retryable, reported error.
+ */
+function durablePublishFailure(
+	message: string,
+	result: { error?: unknown; capabilityError?: Error },
+) {
+	const { capabilityError } = result
+	if (!capabilityError) return new Error(message, { cause: result.error })
+	if (isAccountSuspendedError(capabilityError)) return capabilityError
+	if (
+		isMcpCallerError(capabilityError) &&
+		!isRetryableD1StorageUnavailabilityError(capabilityError)
+	) {
+		return ownerOutcomeWorkflowStepError(message, capabilityError)
+	}
+	return new Error(message, { cause: capabilityError })
+}
+
+function terminalWorkflowStepError(message: string, cause?: unknown) {
+	const error = new NonRetryableError(message)
+	if (cause !== undefined) error.cause = cause
+	return error
+}
+
+/**
+ * A terminal step failure that is the owner's outcome, not a platform defect
+ * (a moved pinned revision, a refused publish, a suspended owner). The
+ * caller-error cause keeps it off Sentry; the run record still shows why.
+ */
+function ownerOutcomeWorkflowStepError(message: string, cause?: unknown) {
+	return terminalWorkflowStepError(
+		message,
+		new McpCallerError(message, cause === undefined ? undefined : { cause }),
+	)
 }
 
 function normalizeNonEmptyString(value: string, fieldName: string) {
@@ -597,8 +763,9 @@ function createInlineWorkflowPayload(input: {
 	runAt?: string | Date
 	params?: PackageWorkflowParams | null
 	planDate?: string | null
-	lineage: RequestLineage | null
+	lineage: RequestLineage
 	enqueuedCommit?: string | null
+	safeToRepeat?: boolean
 }): DynamicCallableWorkflowPayload {
 	const runAt = normalizeRunAt(input.runAt)
 	const idempotencyKey = normalizeWorkflowIdempotencyKey(input.idempotencyKey)
@@ -622,7 +789,8 @@ function createInlineWorkflowPayload(input: {
 		runAt,
 		planDate: input.planDate?.trim() || createPackageWorkflowPlanDate(runAt),
 		...(params === undefined ? {} : { params }),
-		...(input.lineage ? { lineage: input.lineage } : {}),
+		lineage: input.lineage,
+		...(input.safeToRepeat ? { safeToRepeat: true as const } : {}),
 	}
 }
 
@@ -637,10 +805,11 @@ function createDynamicPackageWorkflowPayload(input: {
 	runAt?: string | Date
 	params?: PackageWorkflowParams | null
 	planDate?: string | null
-	lineage: RequestLineage | null
+	lineage: RequestLineage
 	enqueuedCommit?: string | null
 	sourceRevision?: WorkflowSourceRevisionPolicy | null
 	execution?: AutomationExecution | null
+	safeToRepeat?: boolean
 }): DynamicCallableWorkflowPayload {
 	const runAt = normalizeRunAt(input.runAt)
 	const idempotencyKey = normalizeWorkflowIdempotencyKey(input.idempotencyKey)
@@ -669,10 +838,11 @@ function createDynamicPackageWorkflowPayload(input: {
 		runAt,
 		planDate: input.planDate?.trim() || createPackageWorkflowPlanDate(runAt),
 		...(params === undefined ? {} : { params }),
-		...(input.lineage ? { lineage: input.lineage } : {}),
+		lineage: input.lineage,
 		...(enqueuedCommit ? { enqueuedCommit } : {}),
 		...(pinned ? { sourceRevision: 'pinned' as const } : {}),
 		...(input.execution ? { execution: input.execution } : {}),
+		...(input.safeToRepeat ? { safeToRepeat: true as const } : {}),
 	}
 }
 
@@ -688,6 +858,9 @@ function validateDynamicCallableWorkflowPayload(
 		record['params'] as PackageWorkflowParams | null | undefined,
 	)
 	const lineage = parseRequestLineage(record['lineage'])
+	if (!lineage) {
+		throw new Error('Dynamic callable workflow payload has no request lineage.')
+	}
 	if (sourceType === 'inline') {
 		if (record['version'] !== 3) {
 			throw new Error('Inline workflow payload version must be 3.')
@@ -742,6 +915,7 @@ function validateDynamicCallableWorkflowPayload(
 			idempotencyKey: String(record['idempotencyKey'] ?? ''),
 			runAt: String(record['runAt'] ?? ''),
 			params,
+			safeToRepeat: record['safeToRepeat'] === true,
 			planDate:
 				typeof record['planDate'] === 'string' ? record['planDate'] : null,
 			lineage,
@@ -761,6 +935,7 @@ function validateDynamicCallableWorkflowPayload(
 			idempotencyKey: String(record['idempotencyKey'] ?? ''),
 			runAt: String(record['runAt'] ?? ''),
 			params,
+			safeToRepeat: record['safeToRepeat'] === true,
 			planDate:
 				typeof record['planDate'] === 'string' ? record['planDate'] : null,
 			lineage,
@@ -779,11 +954,13 @@ function validateDynamicCallableWorkflowPayload(
 
 async function readWorkflowInstanceSummary(
 	instance: WorkflowInstance,
-): Promise<{ id: string; status?: string }> {
+): Promise<{ id: string; status?: string; error: string | null }> {
 	const status = await instance.status()
 	return {
 		id: instance.id,
 		status: typeof status?.status === 'string' ? status.status : undefined,
+		error:
+			typeof status?.error?.message === 'string' ? status.error.message : null,
 	}
 }
 
@@ -848,7 +1025,7 @@ function createWorkflowCreateResult(input: {
 }
 
 function payloadSourceRevision(
-	payload: Extract<DynamicCallableWorkflowPayload, { sourceType: 'package' }>,
+	payload: Extract<WorkflowPayloadFields, { sourceType: 'package' }>,
 ): WorkflowSourceRevisionPolicy {
 	return payload.sourceRevision === 'pinned' ? 'pinned' : 'latest'
 }
@@ -902,8 +1079,10 @@ function mapWorkflowProjectionToInspection(
 		updatedAt: projection.updatedAt,
 		completedAt: projection.completedAt,
 		lastError: projection.lastError,
+		retryHint: projection.retryHint ?? null,
 		enqueuedCommit: projection.enqueuedCommit ?? null,
 		sourceRevision: projection.sourceRevision ?? null,
+		progress: projection.progress ?? null,
 	}
 }
 
@@ -945,15 +1124,84 @@ async function getWorkflowRunForUser(input: {
 		: null
 }
 
-function buildWorkflowProjectionUpsert(input: {
+/**
+ * A packageCheck or packagePublishExternalPush run Kody dispatched, for
+ * whoever follows it (packageRunResult). Null for any other workflow run.
+ */
+export async function getPackageRunForUser(input: {
+	env: Pick<Env, 'APP_DB' | 'DYNAMIC_CALLABLE_WORKFLOWS' | 'RUN_LOG'>
+	userId: OwnerId
 	id: string
-	payload: DynamicCallableWorkflowPayload
-	status: string | null
+}): Promise<{
+	status: WorkflowRunStatus
+	progress: WorkflowProjectionProgress | null
+	lastError: string | null
+	retryHint: string | null
+} | null> {
+	const env = input.env as Env
+	const projection = await getWorkflowProjection({
+		env,
+		userId: input.userId,
+		id: input.id,
+	})
+	if (
+		!projection ||
+		projection.sourceType !== 'inline' ||
+		!packageRunWorkflowNames.has(projection.workflowName ?? '')
+	) {
+		return null
+	}
+	if (projection.workflowName === reconciledPushPublishWorkflowName) {
+		const { packageId, sourceId } = projection
+		if (!packageId || !sourceId) return null
+		const savedPackage = await getSavedPackageById(env.APP_DB, {
+			userId: input.userId,
+			packageId,
+		})
+		if (savedPackage?.sourceId !== sourceId) return null
+	}
+	const run = mapWorkflowProjectionToInspection(projection, input.userId)
+	// The engine can stop a run without the run writing its own end.
+	await refreshListedWorkflowRunStatuses({
+		env,
+		userId: input.userId,
+		rows: [run],
+		forceRefresh: false,
+	})
+	// A run still being created has a reservation and no engine status yet.
+	const status =
+		run.status ?? (projection.status === 'creating' ? 'queued' : null)
+	return status
+		? {
+				status,
+				progress: run.progress,
+				lastError: run.lastError,
+				retryHint: run.retryHint,
+			}
+		: null
+}
+
+type WorkflowProjectionWrite = WorkflowRunStatusWrite & {
+	id: string
+	payload: WorkflowPayloadFields
 	now?: string
-	lastError?: string | null
 	completedAt?: string | null
 	createdAt?: string | null
-}): WorkflowProjectionUpsertInput {
+}
+
+/**
+ * The one shape every workflow projection status write goes through. An
+ * errored, terminated, or cancelled run always stores a non-empty reason.
+ */
+function buildWorkflowProjectionUpsert(
+	input: WorkflowProjectionWrite,
+): WorkflowProjectionUpsertInput {
+	const lastError = input.failure ? input.failure.message.trim() : null
+	if (input.failure && !lastError) {
+		throw new Error(
+			`Workflow run "${input.id}" cannot end ${input.status} without an error message.`,
+		)
+	}
 	const now = input.now ?? new Date().toISOString()
 	const provenance = workflowPayloadProvenance(input.payload)
 	return {
@@ -973,7 +1221,8 @@ function buildWorkflowProjectionUpsert(input: {
 		createdAt: input.createdAt ?? now,
 		updatedAt: now,
 		completedAt: input.completedAt ?? null,
-		lastError: input.lastError ?? null,
+		lastError,
+		retryHint: input.failure?.retryHint ?? null,
 		enqueuedCommit: input.payload.enqueuedCommit ?? null,
 		...(input.payload.sourceType === 'package'
 			? { sourceRevision: payloadSourceRevision(input.payload) }
@@ -984,9 +1233,9 @@ function buildWorkflowProjectionUpsert(input: {
 /**
  * Package a run belongs to: the package export itself, or the package context
  * an inline run was launched under (for example a durable publish), so
- * `package_id` filters find both after the idempotency key is released.
+ * `package_id` filters find both without parsing the idempotency key.
  */
-function workflowPayloadProvenance(payload: DynamicCallableWorkflowPayload) {
+function workflowPayloadProvenance(payload: WorkflowPayloadFields) {
 	if (payload.sourceType === 'package') {
 		return {
 			packageId: payload.packageId,
@@ -1004,7 +1253,7 @@ function workflowPayloadProvenance(payload: DynamicCallableWorkflowPayload) {
 
 function payloadFromWorkflowInspection(
 	row: WorkflowRunInspection,
-): DynamicCallableWorkflowPayload {
+): WorkflowPayloadFields {
 	if (row.sourceType === 'package') {
 		return {
 			version: 2,
@@ -1070,7 +1319,7 @@ async function createInlineWorkflowInstanceId(input: {
 }
 
 async function createDynamicCallableWorkflowInstanceId(
-	payload: DynamicCallableWorkflowPayload,
+	payload: WorkflowPayloadFields,
 	options?: {
 		includeRunAt?: boolean
 	},
@@ -1085,17 +1334,12 @@ function isTerminalWorkflowStatus(status: string | null | undefined): boolean {
 	return status != null && terminalWorkflowStatuses.has(status)
 }
 
-async function projectWorkflowRun(input: {
-	env: Pick<Env, 'RUN_LOG'>
-	userId: OwnerId
-	id: string
-	payload: DynamicCallableWorkflowPayload
-	status: string | null
-	now?: string
-	lastError?: string | null
-	completedAt?: string | null
-	createdAt?: string | null
-}) {
+async function projectWorkflowRun(
+	input: WorkflowProjectionWrite & {
+		env: Pick<Env, 'RUN_LOG'>
+		userId: OwnerId
+	},
+) {
 	const env = input.env as Env
 	const existing = await getWorkflowProjection({
 		env,
@@ -1111,13 +1355,9 @@ async function projectWorkflowRun(input: {
 	) {
 		return
 	}
+	const { env: _env, userId: _userId, ...write } = input
 	const projection = buildWorkflowProjectionUpsert({
-		id: input.id,
-		payload: input.payload,
-		status: input.status,
-		now: input.now,
-		lastError: input.lastError,
-		completedAt: input.completedAt,
+		...write,
 		createdAt: input.createdAt ?? existing?.createdAt ?? null,
 	})
 	await upsertWorkflowProjection({
@@ -1127,23 +1367,10 @@ async function projectWorkflowRun(input: {
 	})
 }
 
-async function updateWorkflowRunStatus(input: {
-	env: Pick<Env, 'RUN_LOG'>
-	id: string
-	payload: DynamicCallableWorkflowPayload
-	status: string
-	lastError?: string | null
-	completedAt?: string | null
-}) {
-	await projectWorkflowRun({
-		env: input.env,
-		userId: input.payload.userId,
-		id: input.id,
-		payload: input.payload,
-		status: input.status,
-		lastError: input.lastError,
-		completedAt: input.completedAt,
-	})
+async function updateWorkflowRunStatus(
+	input: WorkflowProjectionWrite & { env: Pick<Env, 'RUN_LOG'> },
+) {
+	await projectWorkflowRun({ ...input, userId: input.payload.userId })
 }
 
 function assertWorkflowCreateBodyShape(body: PackageWorkflowCreateInput): {
@@ -1161,6 +1388,12 @@ function assertWorkflowCreateBodyShape(body: PackageWorkflowCreateInput): {
 		throw new Error(
 			'workflows.create requires exactly one of exportName or code.',
 		)
+	}
+	if (
+		record.safeToRepeat !== undefined &&
+		typeof record.safeToRepeat !== 'boolean'
+	) {
+		throw new Error('workflows.create safeToRepeat must be a boolean.')
 	}
 	const sourceRevision = record.sourceRevision
 	if (sourceRevision !== undefined) {
@@ -1211,6 +1444,7 @@ async function resolveWorkflowPayload(input: {
 			runAt: input.body.runAt,
 			params: input.body.params,
 			lineage: input.lineage,
+			safeToRepeat: input.body.safeToRepeat === true,
 		})
 	}
 	const packageIdOrKodyId =
@@ -1256,6 +1490,7 @@ async function resolveWorkflowPayload(input: {
 		enqueuedCommit,
 		sourceRevision,
 		execution,
+		safeToRepeat: input.body.safeToRepeat === true,
 	})
 }
 
@@ -1317,6 +1552,13 @@ export async function createDynamicCallableWorkflow(input: {
 	 * their own published commit.
 	 */
 	enqueuedCommit?: string | null
+	/**
+	 * Id of the latest run for `body.idempotencyKey` that this create replaces
+	 * (a dead terminal run, or a complete one the caller must not replay). The
+	 * new run's id derives from it, so concurrent replacements of one run
+	 * converge on a single successor.
+	 */
+	rerunOf?: string | null
 }): Promise<PackageWorkflowCreateResult> {
 	const env = input.env as Env
 	const workflowBinding = resolveWorkflowEngineBinding(
@@ -1328,6 +1570,42 @@ export async function createDynamicCallableWorkflow(input: {
 		typeof input.body.idempotencyKey === 'string'
 			? input.body.idempotencyKey.trim()
 			: ''
+	const rerunOf = input.rerunOf?.trim() || null
+	const reconcile =
+		input.body.workflowName === reconciledPushPublishWorkflowName &&
+		input.body.code === reconciledPushPublishWorkflowCode &&
+		isReconcileLineage(input.lineage)
+	const isPublished = async (row: WorkflowRunInspection) =>
+		row.status === 'complete' &&
+		input.packageContext?.sourceId &&
+		input.enqueuedCommit &&
+		(
+			await getEntitySourceByIdForUser(env.APP_DB, {
+				id: input.packageContext.sourceId,
+				userId: input.userId,
+			})
+		)?.published_commit === input.enqueuedCommit
+	const refreshPublish = (row: WorkflowRunInspection) =>
+		refreshListedWorkflowRunStatuses({
+			env,
+			userId: input.userId,
+			rows: [row],
+			forceRefresh: true,
+		})
+	const existingResult = async (row: WorkflowRunInspection) => {
+		if (reconcile) await refreshPublish(row)
+		const result = createWorkflowCreateResultFromRow(row)
+		if (!reconcile) return result
+		if (!isTerminalWorkflowStatus(row.status)) {
+			return { ...result, skippedActivePublish: true as const }
+		}
+		return (await isPublished(row))
+			? { ...result, skippedPublishedCommit: true as const }
+			: result
+	}
+	if (rerunOf && !idempotencyKeyInput) {
+		throw new Error('rerunOf requires an idempotency key.')
+	}
 	if (idempotencyKeyInput) {
 		const existingRun = await findWorkflowRunByIdempotencyKey({
 			env,
@@ -1335,60 +1613,35 @@ export async function createDynamicCallableWorkflow(input: {
 			idempotencyKey: idempotencyKeyInput,
 			bindingName: dynamicCallableWorkflowsBindingName,
 		})
-		if (existingRun) {
-			return createWorkflowCreateResultFromRow(existingRun)
+		if (existingRun && existingRun.id !== rerunOf) {
+			return existingResult(existingRun)
 		}
 	}
 	const payload = await resolveWorkflowPayload(input)
-	// An explicit idempotency key must single-flight even before the
-	// RunLog projection row is written. After a key release the deterministic
-	// engine id (and any later successors) stay occupied, so walk the
-	// `:after:<occupiedId>` chain until an unused id is free or a projection
-	// still holds the semantic key.
-	const maxSuccessorGenerations = 16
-	let id = await createDynamicCallableWorkflowInstanceId(payload, {
-		includeRunAt: !idempotencyKeyInput,
-	})
-	let existing = await getExistingWorkflowInstance(workflowBinding, id)
-	if (idempotencyKeyInput) {
-		for (
-			let generation = 0;
-			generation < maxSuccessorGenerations;
-			generation += 1
-		) {
-			const projectionForId = await getWorkflowProjection({
-				env,
-				userId: input.userId,
-				id,
-			})
-			if (projectionForId?.idempotencyKey === idempotencyKeyInput) {
-				break
-			}
-			if (!projectionForId && !existing) {
-				break
-			}
-			if (!projectionForId && existing) {
-				// Engine instance without a projection — reclaim below.
-				break
-			}
-			const occupiedId = existing?.id ?? projectionForId!.id
-			id = await createDynamicCallableWorkflowInstanceId(
-				{
+	// An explicit idempotency key must single-flight even before the RunLog
+	// projection row is written, so its engine id is deterministic: the base
+	// id for a first run, or one derived from the run it replaces.
+	const id = await createDynamicCallableWorkflowInstanceId(
+		rerunOf
+			? {
 					...payload,
-					idempotencyKey: `${idempotencyKeyInput}:after:${occupiedId}`,
-				},
-				{ includeRunAt: false },
-			)
-			existing = await getExistingWorkflowInstance(workflowBinding, id)
-		}
-	}
+					idempotencyKey: `${idempotencyKeyInput}:rerun-of:${rerunOf}`,
+				}
+			: payload,
+		{ includeRunAt: !idempotencyKeyInput },
+	)
+	const existing = await getExistingWorkflowInstance(workflowBinding, id)
 	if (existing) {
 		await projectWorkflowRun({
 			env,
 			userId: input.userId,
 			id,
 			payload,
-			status: existing.status ?? null,
+			...workflowStatusWriteFromEngine({
+				status: existing.status,
+				engineError: existing.error,
+				workflowName: payload.workflowName,
+			}),
 		})
 		if (idempotencyKeyInput) {
 			const projectedRun = await findWorkflowRunByIdempotencyKey({
@@ -1397,7 +1650,7 @@ export async function createDynamicCallableWorkflow(input: {
 				idempotencyKey: idempotencyKeyInput,
 				bindingName: dynamicCallableWorkflowsBindingName,
 			})
-			if (projectedRun) return createWorkflowCreateResultFromRow(projectedRun)
+			if (projectedRun) return existingResult(projectedRun)
 		}
 		return createWorkflowCreateResult({ summary: existing, payload })
 	}
@@ -1407,16 +1660,35 @@ export async function createDynamicCallableWorkflow(input: {
 		payload,
 		status: creatingWorkflowProjectionStatus,
 	})
-	const reservation = await reserveWorkflowProjectionSlot({
-		env,
-		userId: input.userId,
-		projection: reservationProjection,
-	})
-	if (!reservation.reserved) {
+	const reserve = () =>
+		reserveWorkflowProjectionSlot({
+			env,
+			userId: input.userId,
+			projection: reservationProjection,
+			...(reconcile ? { skipActivePackagePublish: true } : {}),
+		})
+	let reservation = await reserve()
+	while (!reservation.reserved) {
 		// Insert-only reserve refused to clobber queued/running/terminal.
-		return createWorkflowCreateResultFromRow(
-			mapWorkflowProjectionToInspection(reservation.projection, input.userId),
+		const row = mapWorkflowProjectionToInspection(
+			reservation.projection,
+			input.userId,
 		)
+		if (!reservation.skippedActivePublish) return existingResult(row)
+		await refreshPublish(row)
+		if (!isTerminalWorkflowStatus(row.status)) {
+			return {
+				...createWorkflowCreateResultFromRow(row),
+				skippedActivePublish: true,
+			}
+		}
+		if (await isPublished(row)) {
+			return {
+				...createWorkflowCreateResultFromRow(row),
+				skippedPublishedCommit: true,
+			}
+		}
+		reservation = await reserve()
 	}
 
 	const releaseCreatingReservation = async () => {
@@ -1460,7 +1732,11 @@ export async function createDynamicCallableWorkflow(input: {
 					userId: input.userId,
 					id,
 					payload,
-					status: concurrent.status ?? null,
+					...workflowStatusWriteFromEngine({
+						status: concurrent.status,
+						engineError: concurrent.error,
+						workflowName: payload.workflowName,
+					}),
 				})
 				if (idempotencyKeyInput) {
 					const projectedRun = await findWorkflowRunByIdempotencyKey({
@@ -1497,7 +1773,11 @@ export async function createDynamicCallableWorkflow(input: {
 			userId: input.userId,
 			id,
 			payload,
-			status: summary.status,
+			...workflowStatusWriteFromEngine({
+				status: summary.status,
+				engineError: summary.error,
+				workflowName: payload.workflowName,
+			}),
 			createdAt: reservation.projection.createdAt,
 		})
 	}
@@ -1560,7 +1840,7 @@ export async function cancelWorkflowRunForUser(input: {
 			// Per Cloudflare WorkflowInstance.terminate (worker-configuration.d.ts):
 			// "Terminate the instance. If it is errored, terminated or complete, an
 			// error will be thrown." — that contract makes catch-and-reread correct.
-			let statusResult: { status?: string } | null = null
+			let statusResult: InstanceStatus | null = null
 			try {
 				statusResult = await instance.status()
 			} catch {
@@ -1576,7 +1856,11 @@ export async function cancelWorkflowRunForUser(input: {
 					userId: input.userId,
 					id: row.id,
 					payload,
-					status: engineStatus,
+					...workflowStatusWriteFromEngine({
+						status: engineStatus,
+						engineError: statusResult?.error?.message ?? null,
+						workflowName: payload.workflowName,
+					}),
 					now,
 					completedAt: row.completedAt ?? now,
 					createdAt: row.createdAt,
@@ -1663,6 +1947,11 @@ export async function cancelWorkflowRunForUser(input: {
 		id: row.id,
 		payload,
 		status: 'cancelled',
+		failure: workflowRunFailureFromEngine({
+			status: 'cancelled',
+			engineError: 'The run was cancelled by request before it finished.',
+			workflowName: payload.workflowName,
+		}),
 		now,
 		completedAt: beforeCancelRun.completedAt ?? now,
 		createdAt: beforeCancelRun.createdAt,
@@ -1682,6 +1971,14 @@ export async function cancelWorkflowRunForUser(input: {
 		input.userId,
 	)
 	if (projectedRun.status === 'cancelled') {
+		// A terminated instance never reaches its own finish writes, so its
+		// step run rows would stay `running` forever.
+		await closeStoppedWorkflowAttemptRuns({
+			env,
+			userId: input.userId,
+			workflowId: row.id,
+			outcome: 'cancelled',
+		})
 		return { outcome: 'cancelled', run: projectedRun }
 	}
 	if (
@@ -1751,6 +2048,7 @@ export async function listWorkflowRunsForUser(input: {
 	env: Pick<Env, 'DYNAMIC_CALLABLE_WORKFLOWS' | 'RUN_LOG'>
 	userId: OwnerId
 	limit?: number
+	refreshStatus?: boolean
 	filter?: ListWorkflowRunsForUserFilter | null
 }): Promise<Array<WorkflowRunInspection>> {
 	return (await listWorkflowRunPageForUser(input)).workflows
@@ -1769,6 +2067,7 @@ export async function listWorkflowRunPageForUser(input: {
 	userId: OwnerId
 	limit?: number
 	cursor?: string | null
+	refreshStatus?: boolean
 	filter?: ListWorkflowRunsForUserFilter | null
 }): Promise<{
 	workflows: Array<WorkflowRunInspection>
@@ -1799,12 +2098,16 @@ export async function listWorkflowRunPageForUser(input: {
 		const rows = listed.projections.map((projection) =>
 			mapWorkflowProjectionToInspection(projection, input.userId),
 		)
-		await refreshListedWorkflowRunStatuses({
-			env,
-			userId: input.userId,
-			rows,
-			forceRefresh: false,
-		})
+		if (input.refreshStatus !== false) {
+			await recordServerTiming('workflow-status', () =>
+				refreshListedWorkflowRunStatuses({
+					env,
+					userId: input.userId,
+					rows,
+					forceRefresh: false,
+				}),
+			)
+		}
 		return { workflows: rows, nextCursor: listed.nextCursor }
 	}
 
@@ -1884,6 +2187,18 @@ async function listAllActiveWorkflowProjections(shared: {
 	return projections
 }
 
+export function workflowStatusNeedsRefresh(
+	row: Pick<WorkflowRunInspection, 'status' | 'updatedAt'>,
+	nowMs = Date.now(),
+) {
+	if (!row.status || !activeWorkflowStatuses.has(row.status)) return false
+	const updatedAtMs = new Date(row.updatedAt).getTime()
+	return (
+		!Number.isFinite(updatedAtMs) ||
+		nowMs - updatedAtMs >= workflowStatusRefreshTtlMs
+	)
+}
+
 async function refreshListedWorkflowRunStatuses(input: {
 	env: Env
 	userId: OwnerId
@@ -1894,15 +2209,11 @@ async function refreshListedWorkflowRunStatuses(input: {
 	await Promise.all(
 		input.rows.map(async (row) => {
 			if (!row.status || !activeWorkflowStatuses.has(row.status)) return
-			if (!input.forceRefresh) {
-				const updatedAtMs = new Date(row.updatedAt).getTime()
-				if (
-					Number.isFinite(updatedAtMs) &&
-					now.getTime() - updatedAtMs < workflowStatusRefreshTtlMs
-				) {
-					return
-				}
-			}
+			if (
+				!input.forceRefresh &&
+				!workflowStatusNeedsRefresh(row, now.getTime())
+			)
+				return
 			const workflowBinding = resolveWorkflowEngineBinding(
 				input.env,
 				row.bindingName,
@@ -1917,10 +2228,22 @@ async function refreshListedWorkflowRunStatuses(input: {
 			const summary = await readWorkflowInstanceSummary(instance)
 			if (!summary.status || !knownWorkflowStatuses.has(summary.status)) return
 			if (summary.status === row.status) return
+			// The engine ended a run that never wrote its own end (it threw
+			// before its error handling, or its Worker died): keep the engine's
+			// reason.
+			const write = workflowStatusWriteFromEngine({
+				status: summary.status,
+				engineError: summary.error,
+				workflowName: row.workflowName,
+			})
 			row.status = summary.status as WorkflowRunStatus
 			row.updatedAt = now.toISOString()
 			if (terminalWorkflowStatuses.has(row.status) && !row.completedAt) {
 				row.completedAt = row.updatedAt
+			}
+			if (write.failure) {
+				row.lastError = write.failure.message
+				row.retryHint = write.failure.retryHint
 			}
 			const payload = payloadFromWorkflowInspection(row)
 			await projectWorkflowRun({
@@ -1928,7 +2251,7 @@ async function refreshListedWorkflowRunStatuses(input: {
 				userId: input.userId,
 				id: row.id,
 				payload,
-				status: row.status,
+				...write,
 				now: row.updatedAt,
 				completedAt: row.completedAt,
 				createdAt: row.createdAt,
@@ -1939,12 +2262,53 @@ async function refreshListedWorkflowRunStatuses(input: {
 
 export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 	Env,
-	DynamicCallableWorkflowPayload
+	DynamicCallableWorkflowPayload | McpTaskWorkflowPayload
 > {
 	async run(
-		event: Readonly<WorkflowEvent<DynamicCallableWorkflowPayload>>,
+		event: Readonly<
+			WorkflowEvent<DynamicCallableWorkflowPayload | McpTaskWorkflowPayload>
+		>,
 		step: WorkflowStep,
 	) {
+		if (event.payload.sourceType === 'mcp-task') {
+			const { taskId, runRecord } = event.payload
+			return await step.do(
+				'execute MCP task once',
+				{
+					retries: { limit: 0, delay: '1 second' },
+					timeout: `${mcpTaskWorkflowTimeoutSeconds} seconds`,
+				},
+				async () => {
+					await dispatchMcpTaskWorkflow(
+						this.env,
+						event.instanceId,
+						taskId,
+						async (invocation, prepared) => {
+							const { runExecuteToolCall, executeToolOutputSchema } =
+								await import('#mcp/tools/execute.ts')
+							const output = await runExecuteToolCall({
+								env: this.env,
+								callerContext: invocation.callerContext,
+								loopbackExports: this.ctx.exports,
+								args: invocation.args,
+								taskDispatch: {
+									prepared,
+									runRecord: invocation.runRecord,
+									workerDayCreated: invocation.workerDayCreated,
+								},
+							})
+							if (!output.isError)
+								z.object(executeToolOutputSchema).parse(
+									output.structuredContent,
+								)
+							return output
+						},
+						runRecord,
+					)
+					return { ok: true }
+				},
+			)
+		}
 		const payload = validateDynamicCallableWorkflowPayload(event.payload)
 		applyDynamicWorkflowSentryScope({
 			payload,
@@ -1980,52 +2344,86 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 		)
 		let result: JsonValue
 		try {
-			result = await typedStep.do(
-				payload.sourceType === 'package'
-					? 'invoke saved package workflow export'
-					: 'execute inline workflow code',
-				workflowStepDoConfig,
-				async (stepCtx) => {
-					// An earlier attempt killed before its finish write (CPU or
-					// memory limit) left its run row `running`.
-					if ((stepCtx?.attempt ?? 1) > 1) {
-						await closeStoppedWorkflowAttemptRuns({
-							env: this.env,
-							userId: payload.userId,
-							workflowId: event.instanceId,
-							outcome: 'retried',
-						})
-					}
-					try {
-						if (payload.sourceType === 'package') {
-							return await this.invokePackageWorkflowExport(
-								payload,
+			if (isPackageCheckWorkflow(payload)) {
+				result = (await this.runPackageCheck(
+					payload,
+					event.instanceId,
+					typedStep,
+				)) as unknown as JsonValue
+			} else if (isReconciledPushPublishWorkflow(payload)) {
+				result = await this.runReconciledPushPublish(
+					payload,
+					event.instanceId,
+					typedStep,
+				)
+			} else {
+				const runPayload = await this.withRoutedPublishBuild(payload, typedStep)
+				result = await typedStep.do(
+					workflowInvokeStepName(runPayload),
+					workflowStepDoConfig,
+					async (stepCtx) => {
+						// An earlier attempt killed before its finish write (CPU or
+						// memory limit) left its run row `running`.
+						if ((stepCtx?.attempt ?? 1) > 1) {
+							// An attempt that never reached its own failure handling
+							// (killed or timed out) may still have written out.
+							const stopped = await this.stopRetryAfterSideEffect({
+								payload: runPayload,
+								instanceId: event.instanceId,
+								stepCtx,
+								runHandle: null,
+								error: new Error(
+									'An earlier attempt of this step stopped after an external write.',
+								),
+							})
+							const stop = isNonRetryableError(stopped)
+							await closeStoppedWorkflowAttemptRuns({
+								env: this.env,
+								userId: payload.userId,
+								workflowId: event.instanceId,
+								outcome: stop ? 'failed' : 'retried',
+								...(stop
+									? {
+											failureHint: `It had already made an external write, so Kody did not run the step again (${failedAfterSideEffectErrorCode}).`,
+										}
+									: {}),
+							})
+							if (stop) throw stopped
+						}
+						try {
+							if (runPayload.sourceType === 'package') {
+								return await this.invokePackageWorkflowExport(
+									runPayload,
+									event.instanceId,
+									stepCtx,
+								)
+							}
+							return await this.invokeInlineWorkflowCode(
+								runPayload,
 								event.instanceId,
 								stepCtx,
 							)
+						} catch (error) {
+							// Suspension stays in force across step retries, so fail the
+							// step once instead of waiting out the retry backoff.
+							if (isAccountSuspendedError(error)) {
+								throw ownerOutcomeWorkflowStepError(error.message, error)
+							}
+							throw error
 						}
-						return await this.invokeInlineWorkflowCode(
-							payload,
-							event.instanceId,
-							stepCtx,
-						)
-					} catch (error) {
-						// Suspension stays in force across step retries, so fail the
-						// step once instead of waiting out the retry backoff.
-						if (isAccountSuspendedError(error)) {
-							throw terminalWorkflowStepError(error.message)
-						}
-						throw error
-					}
-				},
-			)
+					},
+				)
+			}
 		} catch (error) {
 			await updateWorkflowRunStatus({
 				env: this.env,
 				id: event.instanceId,
 				payload,
 				status: 'errored',
-				lastError: getErrorMessage(error),
+				failure: workflowRunFailureFromError({
+					error,
+					workflowName: payload.workflowName,
+				}),
 				completedAt: new Date().toISOString(),
 			})
 			await closeStoppedWorkflowAttemptRuns({
@@ -2033,7 +2431,7 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 				userId: payload.userId,
 				workflowId: event.instanceId,
 				outcome: 'failed',
-				...(isPublishWorkflow(payload)
+				...(shouldSuggestOffloadingPublish(payload)
 					? { failureHint: publishOutsideCloudAdvice() }
 					: {}),
 				waitUntil: (promise) => this.ctx.waitUntil(promise),
@@ -2073,6 +2471,235 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 		return result
 	}
 
+	/**
+	 * A publish run picks where it builds here, in its own step, so the call
+	 * that dispatched it returned without waiting on a context build. The step
+	 * outlasts a context build, and is not retried: a second attempt would
+	 * start a second build.
+	 */
+	private async withRoutedPublishBuild(
+		payload: DynamicCallableWorkflowPayload,
+		typedStep: DynamicCallableWorkflowStep,
+	): Promise<DynamicCallableWorkflowPayload> {
+		if (payload.sourceType !== 'inline' || !isPublishWorkflow(payload)) {
+			return payload
+		}
+		const { packageContext, enqueuedCommit, params } = payload
+		const requestedContext =
+			typeof params?.['context'] === 'string' ? params['context'] : null
+		if (params?.['publish_build_id']) {
+			return payload
+		}
+		if (requestedContext === 'cloud') {
+			return {
+				...payload,
+				params: {
+					...params,
+					publish_build_routing: {
+						via: 'requested',
+						fellBackToCloud: false,
+						reason: 'requested_cloud',
+						attempts: [],
+					},
+				},
+			}
+		}
+		if (
+			!payload.lineage.actor ||
+			!packageContext?.sourceId ||
+			!enqueuedCommit
+		) {
+			return payload
+		}
+		const sourceId = packageContext.sourceId
+		const routed = await typedStep.do(
+			'route publish build',
+			publishRouteStepDoConfig,
+			async () => {
+				const { routeDurablePublishBuild } =
+					await import('#worker/publish-offload/durable-publish-route.ts')
+				try {
+					return await routeDurablePublishBuild({
+						env: this.env,
+						callerContext: createMcpCallerContext({
+							baseUrl: getAppBaseUrl({ env: this.env }),
+							executionOrigin: 'background',
+							user: await resolveBackgroundMcpUser(
+								this.env.APP_DB,
+								payload.userId,
+							),
+							source: await workflowRequestSource(this.env.APP_DB, payload),
+						}),
+						ownerUserId: payload.userId,
+						packageId: packageContext.packageId,
+						packageName: packageContext.kodyId,
+						sourceId,
+						commit: enqueuedCommit,
+						requestedContext,
+					})
+				} catch (error) {
+					throw isAccountSuspendedError(error)
+						? ownerOutcomeWorkflowStepError(error.message, error)
+						: terminalWorkflowStepError(getErrorMessage(error), error)
+				}
+			},
+		)
+		if (
+			routed &&
+			typeof routed === 'object' &&
+			'kind' in routed &&
+			routed.kind === 'context' &&
+			typeof routed.buildId === 'string'
+		) {
+			return {
+				...payload,
+				params: { ...params, publish_build_id: routed.buildId },
+			}
+		}
+		if (
+			routed &&
+			typeof routed === 'object' &&
+			'kind' in routed &&
+			routed.kind === 'cloud'
+		) {
+			return {
+				...payload,
+				params: {
+					...params,
+					publish_build_routing: {
+						via: routed.via,
+						fellBackToCloud: routed.fellBackToCloud,
+						reason: routed.reason,
+						attempts: routed.attempts,
+					},
+				},
+			}
+		}
+		return payload
+	}
+
+	/**
+	 * The publish runs once: a retry would repeat a publish that already
+	 * failed its checks or ran out of time. A run that dies backs its HEAD off
+	 * so the reconcile job does not start it again on the next tick.
+	 */
+	private async runReconciledPushPublish(
+		payload: Extract<DynamicCallableWorkflowPayload, { sourceType: 'inline' }>,
+		instanceId: string,
+		typedStep: DynamicCallableWorkflowStep,
+	): Promise<JsonValue> {
+		const {
+			backOffReconciledPush,
+			publishReconciledPush,
+			readReconciledPushPublishParams,
+			reconciledPushRefusal,
+		} = await import('#worker/jobs/reconciled-push-publish.ts')
+		const params = readReconciledPushPublishParams(payload.params)
+		let result:
+			| Awaited<ReturnType<typeof publishReconciledPush>>
+			| PublishDeduplicatedResult
+		try {
+			result = (await typedStep.do(
+				'publish pushed head',
+				reconciledPushPublishStepDoConfig,
+				async () => {
+					const publishResult = await publishReconciledPush({
+						env: this.env,
+						userId: payload.userId,
+						params,
+					})
+					let result: typeof publishResult | PublishDeduplicatedResult =
+						publishResult
+					if (publishResult.status === 'superseded' && publishResult.message) {
+						const conflict = await classifyPublishWorkflowConflict({
+							env: this.env,
+							userId: payload.userId,
+							message: publishResult.message,
+							scope: {
+								bindingName: dynamicCallableWorkflowsBindingName,
+								packageId: params.package_id,
+								sourceId: params.source_id,
+								commit: params.commit,
+								runId: instanceId,
+							},
+						})
+						result =
+							conflict.kind === 'deduped'
+								? conflict.result
+								: { ...publishResult, message: conflict.message }
+					}
+					await writePublishWorkflowResult({
+						env: this.env,
+						userId: payload.userId,
+						runId: instanceId,
+						result,
+						reconciled: true,
+					})
+					return result
+				},
+			)) as typeof result
+		} catch (error) {
+			await typedStep.do(
+				'back off pushed head',
+				workflowStepDoConfig,
+				async () => {
+					await backOffReconciledPush({
+						env: this.env,
+						userId: payload.userId,
+						params,
+					})
+					return { ok: true }
+				},
+			)
+			throw error
+		}
+		const refusal = reconciledPushRefusal(result)
+		if (refusal) {
+			throw refusal.platform
+				? terminalWorkflowStepError(refusal.reason)
+				: ownerOutcomeWorkflowStepError(refusal.reason)
+		}
+		return result
+	}
+
+	/** A built-in `packageCheck` run: each phase is its own durable step. */
+	private async runPackageCheck(
+		payload: Extract<DynamicCallableWorkflowPayload, { sourceType: 'inline' }>,
+		instanceId: string,
+		typedStep: DynamicCallableWorkflowStep,
+	) {
+		const { runPackageCheckWorkflow, readPackageCheckRunParams } =
+			await import('./package-check-run.ts')
+		const callerContext = createMcpCallerContext({
+			baseUrl: getAppBaseUrl({ env: this.env }),
+			executionOrigin: 'background',
+			user: await resolveBackgroundMcpUser(this.env.APP_DB, payload.userId),
+			storageContext: null,
+			source: await workflowRequestSource(this.env.APP_DB, payload),
+		})
+		return await runPackageCheckWorkflow({
+			env: this.env,
+			userId: payload.userId,
+			workflowId: instanceId,
+			params: readPackageCheckRunParams(payload.params),
+			request: callerContext.request ?? null,
+			step: async (name, run) =>
+				(await typedStep.do(
+					name,
+					workflowStepDoConfig,
+					async () => (await run()) as JsonValue,
+				)) as never,
+			reportProgress: async (progress) => {
+				await setWorkflowProjectionProgress({
+					env: this.env,
+					userId: payload.userId,
+					id: instanceId,
+					progress,
+				})
+			},
+		})
+	}
+
 	private async recordWorkflowRunUsage(input: {
 		typedStep: DynamicCallableWorkflowStep
 		payload: DynamicCallableWorkflowPayload
@@ -2106,6 +2733,34 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 		)
 	}
 
+	/**
+	 * Keep the source's reconcile horizon open after a publish, so a newer
+	 * push that is not followed by its own publish is published by the next
+	 * reconcile tick instead of waiting for the daily backstop.
+	 */
+	private async markPublishSourcePendingReconcile(input: {
+		userId: OwnerId
+		sourceId: string | null | undefined
+	}) {
+		const { userId, sourceId } = input
+		if (!sourceId) return
+		try {
+			await markEntitySourcePendingExternalReconcile(this.env.APP_DB, {
+				id: sourceId,
+				userId,
+				tokenExpiresAt: new Date().toISOString(),
+			})
+		} catch (error) {
+			console.warn(
+				'durable publish reconcile mark failed; newest HEAD may wait for the daily reconcile backstop',
+				{
+					sourceId,
+					error: getErrorMessage(error),
+				},
+			)
+		}
+	}
+
 	private async markRetryableWorkflowRunIgnored(input: {
 		userId: OwnerId
 		runId: string | undefined
@@ -2123,6 +2778,76 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 		} catch (error) {
 			console.warn('workflow-run-retry-triage-failed', error)
 		}
+	}
+
+	/**
+	 * The step attempt's run, where its external writes are counted. The row
+	 * must exist before a write can land on it. `safeToRepeat` skips counting.
+	 */
+	private async workflowStepRunId(
+		payload: DynamicCallableWorkflowPayload,
+		runHandle: RunRecordHandle | null,
+	) {
+		if (payload.safeToRepeat || !runHandle) return null
+		await ensureRunRecordStarted({ env: this.env, handle: runHandle })
+		return runHandle.id
+	}
+
+	/**
+	 * Recorded external writes turn the step error terminal
+	 * (`failed_after_side_effect`) and trigger an `ops.alert` attempt.
+	 * `safeToRepeat` keeps normal retries for steps safe to run again.
+	 */
+	private async stopRetryAfterSideEffect(input: {
+		payload: DynamicCallableWorkflowPayload
+		instanceId: string
+		stepCtx: WorkflowStepAttemptContext | undefined
+		runHandle: RunRecordHandle | null
+		error: unknown
+	}): Promise<unknown> {
+		if (input.payload.safeToRepeat || isAccountSuspendedError(input.error)) {
+			return input.error
+		}
+		const { count: effectCount, writes } = await readWorkflowStepExternalWrites(
+			{
+				env: this.env,
+				userId: input.payload.userId,
+				workflowId: input.instanceId,
+				runId: input.runHandle?.id ?? null,
+			},
+		)
+		if (effectCount === 0) return input.error
+		const message = `${failedAfterSideEffectErrorCode}: this workflow step failed after ${effectCount} external write(s), so Kody did not retry it from the start. ${getErrorMessage(input.error)}`
+		if (input.runHandle) {
+			input.runHandle.context = {
+				...input.runHandle.context,
+				metadata: {
+					...input.runHandle.context.metadata,
+					failed_after_side_effect: true,
+					side_effect_count: effectCount,
+					side_effect_writes: writes,
+				},
+			}
+		}
+		this.ctx.waitUntil(
+			alertWorkflowFailedAfterSideEffect({
+				env: this.env,
+				userId: input.payload.userId,
+				workflowId: input.instanceId,
+				workflowName: input.payload.workflowName,
+				step: workflowInvokeStepName(input.payload),
+				attempt: input.stepCtx?.attempt ?? 1,
+				effectCount,
+				writes,
+				errorMessage: getErrorMessage(input.error),
+			}).catch((error: unknown) => {
+				console.warn(
+					'workflow-effect-alert-failed: no ops alert was filed for this failed-after-side-effect run',
+					error,
+				)
+			}),
+		)
+		return terminalWorkflowStepError(message, input.error)
 	}
 
 	private async invokePackageWorkflowExport(
@@ -2188,16 +2913,13 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 				},
 				ephemeral: true,
 				executorTimeoutMs: backgroundExecutorTimeoutMs,
-				...(payload.execution
-					? {
-							executionTarget: {
-								kind: 'workflow' as const,
-								exportName: payload.exportName,
-								execution: payload.execution,
-							},
-							parentRunHandle: runHandle,
-						}
-					: {}),
+				executionTarget: {
+					kind: 'workflow' as const,
+					exportName: payload.exportName,
+					execution: payload.execution ?? null,
+				},
+				parentRunHandle: runHandle,
+				workflowStepRunId: await this.workflowStepRunId(payload, runHandle),
 				sourceRevision: {
 					pinnedCommit,
 					// Per-attempt provenance, captured before any sandbox work.
@@ -2231,7 +2953,7 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 			}
 			if (errorCode === sourceRevisionChangedErrorCode) {
 				// A retry would hit the same moved revision; fail the step once.
-				throw terminalWorkflowStepError(
+				throw ownerOutcomeWorkflowStepError(
 					getWorkflowInvocationErrorMessage(response),
 				)
 			}
@@ -2250,10 +2972,17 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 				result: response.body['result'],
 			})
 			return result
-		} catch (error) {
+		} catch (caught) {
 			// Suspension becomes NonRetryableError in the step wrapper — leave
 			// that run open, like a moved pinned revision. Other failures still
-			// retry up to the step limit.
+			// retry up to the step limit, unless the step already wrote out.
+			const error = await this.stopRetryAfterSideEffect({
+				payload,
+				instanceId,
+				stepCtx,
+				runHandle,
+				error: caught,
+			})
 			const willRetry = attemptWillRetry(error, stepCtx)
 			await finishRunRecord({
 				env: this.env,
@@ -2312,6 +3041,15 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 			context: {
 				surface: 'workflow',
 				name: payload.workflowName,
+				// A failed run must name its package and commit on its own: the
+				// workflow projection that also holds them is pruned separately.
+				...(payload.packageContext
+					? {
+							packageId: payload.packageContext.packageId,
+							kodyId: payload.packageContext.kodyId,
+							sourceId: payload.packageContext.sourceId ?? null,
+						}
+					: {}),
 				workflowId: instanceId,
 				storageId: null,
 				idempotencyKey: payload.idempotencyKey,
@@ -2321,44 +3059,81 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 					...(stepCtx?.attempt != null
 						? { workflow_step_attempt: stepCtx.attempt }
 						: {}),
+					...(payload.enqueuedCommit
+						? { enqueued_commit: payload.enqueuedCommit }
+						: {}),
 				},
 			},
 			waitUntil,
 		})
 		let logs: Array<string> | undefined
+		const durablePublish =
+			isPublishWorkflow(payload) && isDurablePublishWorkflowCode(payload.code)
 		try {
 			const result = await runModuleWithRegistry(
 				this.env,
 				callerContext,
 				payload.code,
-				payload.params,
+				durablePublish && payload.enqueuedCommit
+					? { ...payload.params, expected_head: payload.enqueuedCommit }
+					: payload.params,
 				{
 					packageContext: payload.packageContext,
 					executorTimeoutMs: backgroundExecutorTimeoutMs,
 					runSurface: 'workflow',
+					workflowStepRunId: await this.workflowStepRunId(payload, runHandle),
+					// A durable publish reports its phases on the run, where
+					// packageRunResult shows them to whoever is polling.
+					...(durablePublish
+						? {
+								reportProgress: async (update: McpProgressUpdate) => {
+									if (!update.message) return
+									await setWorkflowProjectionProgress({
+										env: this.env,
+										userId: payload.userId,
+										id: instanceId,
+										progress: { phase: 'publish', message: update.message },
+									})
+								},
+							}
+						: {}),
 				},
 			)
 			logs = result.logs
 			if (result.error) {
-				if (isTransientDurableObjectResetError(result.error)) {
-					throw new Error(getErrorMessage(result.error))
-				}
 				const message = getErrorMessage(result.error)
 				const terminalIndex = message.indexOf(terminalInlineWorkflowErrorPrefix)
+				if (isTransientDurableObjectResetError(result.error)) {
+					throw new Error(message)
+				}
 				if (terminalIndex !== -1) {
-					throw terminalWorkflowStepError(
+					throw ownerOutcomeWorkflowStepError(
 						message.slice(
 							terminalIndex + terminalInlineWorkflowErrorPrefix.length,
 						),
 					)
 				}
+				// This is Kody's own publish wrapper, not user-authored code.
+				if (durablePublish) throw durablePublishFailure(message, result)
 				throw new UserCodeError(message)
 			}
 			let value = toJsonSafeValue(result.result) as JsonValue
-			if (
-				isPublishWorkflow(payload) &&
-				isDurablePublishWorkflowCode(payload.code)
-			) {
+			if (durablePublish) {
+				// The full answer, refusals included, is read with
+				// packageRunResult: the compact result below drops the manifest,
+				// dependents, and hints, and a refusal fails the run.
+				await writePublishWorkflowResult({
+					env: this.env,
+					userId: payload.userId,
+					runId: instanceId,
+					result: value,
+				})
+				const refusal = durablePublishRefusalReason(value)
+				if (refusal) {
+					throw durablePublishFailedOnPlatform(value)
+						? terminalWorkflowStepError(refusal)
+						: ownerOutcomeWorkflowStepError(refusal)
+				}
 				const publish = compactDurablePublishResult(
 					value,
 					payload.enqueuedCommit ?? null,
@@ -2379,8 +3154,91 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 				result: value,
 			})
 			return value
-		} catch (error) {
-			const willRetry = attemptWillRetry(error, stepCtx)
+		} catch (caught) {
+			let error = caught
+			if (durablePublish && !isAccountSuspendedError(error)) {
+				const errorMessage = getErrorMessage(error)
+				const conflict = isPublishConcurrencyCallerMessage(errorMessage)
+					? await classifyPublishWorkflowConflict({
+							env: this.env,
+							userId: payload.userId,
+							message: errorMessage,
+							scope:
+								payload.packageContext?.sourceId && payload.enqueuedCommit
+									? {
+											bindingName: dynamicCallableWorkflowsBindingName,
+											packageId: payload.packageContext.packageId,
+											sourceId: payload.packageContext.sourceId,
+											commit: payload.enqueuedCommit,
+											runId: instanceId,
+										}
+									: null,
+						})
+					: null
+				if (conflict?.kind === 'deduped') {
+					await writePublishWorkflowResult({
+						env: this.env,
+						userId: payload.userId,
+						runId: instanceId,
+						result: conflict.result,
+					})
+					await finishRunRecord({
+						env: this.env,
+						handle: runHandle,
+						status: 'success',
+						logs,
+						result: conflict.result,
+					})
+					return conflict.result
+				}
+				const state = await describeDurablePublishState({
+					env: this.env,
+					userId: payload.userId,
+					sourceId: payload.packageContext?.sourceId,
+					commit: payload.enqueuedCommit,
+				})
+				const resetMessage =
+					getDurableObjectIsolateResourceLimitResetMessage(error)
+				const causeMessage =
+					publishComputeLimitCauseMessage(error) ?? resetMessage
+				const reason =
+					conflict?.message ??
+					(causeMessage && !errorMessage.includes(causeMessage)
+						? `${errorMessage} Caused by: ${causeMessage}`
+						: errorMessage)
+				const message = `Publish workflow: ${reason} ${state}`
+				if (conflict) {
+					// Without a verified same-commit winner, report the pinned
+					// conflict and let reconcile check the current HEAD.
+					await this.markPublishSourcePendingReconcile({
+						userId: payload.userId,
+						sourceId: payload.packageContext?.sourceId,
+					})
+					error = ownerOutcomeWorkflowStepError(message, error)
+				} else if (
+					(isNonRetryableError(error) && isMcpCallerError(error)) ||
+					isPublishUserComputeLimitFailure(error)
+				) {
+					// The package's own work ran out of compute: retrying the same
+					// tree hits the limit again, and it is the owner's outcome.
+					error = ownerOutcomeWorkflowStepError(message, error)
+				} else {
+					error =
+						isNonRetryableError(error) ||
+						resetMessage ||
+						isPublishComputeLimitMessage(message)
+							? terminalWorkflowStepError(message)
+							: new Error(message, { cause: error })
+				}
+			}
+			const failure = await this.stopRetryAfterSideEffect({
+				payload,
+				instanceId,
+				stepCtx,
+				runHandle,
+				error,
+			})
+			const willRetry = attemptWillRetry(failure, stepCtx)
 			await finishRunRecord({
 				env: this.env,
 				handle: runHandle,
@@ -2389,11 +3247,11 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 				// The owner's alert for a publish that ran out of time or compute
 				// names the build-outside-cloud path.
 				error:
-					!willRetry && isPublishComputeFailure(payload, error)
+					!willRetry && isPublishComputeFailure(payload, failure)
 						? new Error(
-								`${getErrorMessage(error)} ${publishOutsideCloudAdvice()}`,
+								`${getErrorMessage(failure)} ${publishOutsideCloudAdvice()}`,
 							)
-						: error,
+						: failure,
 				skipErrorSubscriptions: willRetry,
 			})
 			await this.markRetryableWorkflowRunIgnored({
@@ -2401,7 +3259,7 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 				runId: runHandle?.id,
 				willRetry,
 			})
-			throw error
+			throw failure
 		}
 	}
 }

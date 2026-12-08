@@ -6,7 +6,7 @@ import {
 	emptyCapabilityInputSchema,
 	type CapabilityContext,
 } from '#mcp/capabilities/types.ts'
-import { auditDatabaseFromEnv, logAuditEvent } from '#worker/audit-log.ts'
+import { auditDatabaseFromEnv, deferAuditEvent } from '#worker/audit-log.ts'
 import {
 	listSelfServeExperimentsForUser,
 	readUserIdForPerson,
@@ -131,7 +131,7 @@ export const experimentSetCapability = defineDomainCapability(
 				id: args.experiment,
 				enabled: args.enabled,
 			})
-			void logAuditEvent({
+			deferAuditEvent({
 				db: auditDatabaseFromEnv(ctx.env),
 				category: 'account',
 				action: args.enabled

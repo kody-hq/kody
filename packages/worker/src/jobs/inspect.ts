@@ -1,4 +1,5 @@
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
+import type { JobRowsForUserOptions } from '@kody-internal/shared/jobs/repo.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import {
 	hydrateJobViewFromRunLog,
@@ -19,9 +20,13 @@ import type { JobSourceInspection, JobView } from './types.ts'
  * job execution graph (`run-kody-registry`, bundler, entitlements, …) on the
  * first cold-isolate capability dispatch.
  */
-export async function listJobs(input: { env: Env; userId: OwnerId }) {
+export async function listJobs(
+	input: { env: Env; userId: OwnerId } & JobRowsForUserOptions,
+) {
+	const { env: _env, userId, ...options } = input
 	const rows = await jobsData(input.env).listJobsForUser({
-		userId: input.userId,
+		userId,
+		...options,
 	})
 	return hydrateJobViewsFromRunLog({
 		env: input.env,
@@ -35,40 +40,57 @@ export async function getJob(input: {
 	userId: OwnerId
 	jobId: string
 }) {
+	const job = await findJob(input)
+	if (!job) {
+		// Caller-supplied ids can be stale or belong to a different organization.
+		throw new McpCallerError(`Job "${input.jobId}" was not found.`)
+	}
+	return job
+}
+
+export async function inspectJobsForUser(
+	input: {
+		env: Env
+		userId: OwnerId
+		/** Also look up this job independently of the requested page. */
+		includeJobId?: string | null
+	} & JobRowsForUserOptions,
+): Promise<{
+	jobs: Array<JobView>
+	alarm: JobManagerDebugState
+	includedJob?: JobView | null
+}> {
+	const { includeJobId, ...listInput } = input
+	const [jobs, alarm, includedJob] = await Promise.all([
+		listJobs(listInput),
+		getJobManagerDebugState({
+			env: input.env,
+			userId: input.userId,
+		}),
+		includeJobId ? findJob({ ...input, jobId: includeJobId }) : null,
+	])
+	return {
+		jobs,
+		alarm,
+		includedJob,
+	}
+}
+
+export async function findJob(input: {
+	env: Env
+	userId: OwnerId
+	jobId: string
+}) {
 	const row = await jobsData(input.env).getJobById({
 		userId: input.userId,
 		jobId: input.jobId,
 	})
-	if (!row) {
-		// Caller-supplied job id that does not resolve for this user — keep it
-		// off Sentry via McpCallerError (agent typos / stale ids are routine).
-		throw new McpCallerError(`Job "${input.jobId}" was not found.`)
-	}
+	if (!row) return null
 	return hydrateJobViewFromRunLog({
 		env: input.env,
 		userId: input.userId,
 		job: toJobView(row.record),
 	})
-}
-
-export async function inspectJobsForUser(input: {
-	env: Env
-	userId: OwnerId
-}): Promise<{
-	jobs: Array<JobView>
-	alarm: JobManagerDebugState
-}> {
-	const [jobs, alarm] = await Promise.all([
-		listJobs(input),
-		getJobManagerDebugState({
-			env: input.env,
-			userId: input.userId,
-		}),
-	])
-	return {
-		jobs,
-		alarm,
-	}
 }
 
 export async function getJobInspection(input: {

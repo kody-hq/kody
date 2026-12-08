@@ -35,17 +35,14 @@ import type { EntitySourceRow } from '#worker/repo/types.ts'
 import { createArtifactsMswHandlers } from '#worker/test-support/artifacts-msw-handlers.ts'
 import { silenceIncidentalRuntimeWarnings } from '#worker/test-support/incidental-runtime-warnings.ts'
 import type { CommunityActivityDispatchQueueMessage } from './activity-dispatch-queue-producer.ts'
-import type {
-	CommunityForkUpstreamUpdatedDispatchQueueMessage,
-	CommunityListingPublishedDispatchQueueMessage,
-} from './listing-published-dispatch-queue-producer.ts'
+import type { CommunityListingPublishedDispatchQueueMessage } from './listing-published-dispatch-queue-producer.ts'
 import { createMswWorkerServer } from '#worker/test-support/msw-worker-server.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import { ensureCommunityFlowSchema } from './community-flow-test-schema.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 
 const mockAccountId = 'cf_account_mock_123'
-const artifactsApiBaseUrl = 'https://artifacts-mock.test'
+const artifactsApiBaseUrl = 'http://127.0.0.1:1'
 const baseUrl = 'https://test.kody.dev'
 
 type TestUser = {
@@ -114,7 +111,7 @@ function createFlowHarness() {
 	// warns that it is experimental.
 	silenceIncidentalRuntimeWarnings()
 	// Default `onUnhandledFrame: 'error'` keeps workerd off the network.
-	// `bypass` attempted real DNS for artifacts-mock.test and flooded the
+	// `bypass` attempted real network calls for the mock Artifacts API and flooded the
 	// Workers suite.
 	const artifactsMock = createMswWorkerServer(
 		createArtifactsMswHandlers({
@@ -123,10 +120,8 @@ function createFlowHarness() {
 		}),
 	)
 	const queuedActivity: Array<CommunityActivityDispatchQueueMessage> = []
-	const queuedListingPublished: Array<
-		| CommunityListingPublishedDispatchQueueMessage
-		| CommunityForkUpstreamUpdatedDispatchQueueMessage
-	> = []
+	const queuedListingPublished: Array<CommunityListingPublishedDispatchQueueMessage> =
+		[]
 	const testEnv: Env = {
 		...env,
 		CLOUDFLARE_ACCOUNT_ID: mockAccountId,
@@ -138,11 +133,7 @@ function createFlowHarness() {
 			},
 		} as unknown as Env['COMMUNITY_ACTIVITY_DISPATCH_QUEUE'],
 		COMMUNITY_LISTING_PUBLISHED_DISPATCH_QUEUE: {
-			async send(
-				message:
-					| CommunityListingPublishedDispatchQueueMessage
-					| CommunityForkUpstreamUpdatedDispatchQueueMessage,
-			) {
+			async send(message: CommunityListingPublishedDispatchQueueMessage) {
 				queuedListingPublished.push(message)
 			},
 		} as unknown as Env['COMMUNITY_LISTING_PUBLISHED_DISPATCH_QUEUE'],
@@ -273,6 +264,19 @@ test('public package flow works end-to-end through capability handlers', async (
 		sourceId,
 		kodyId,
 		publishedCommit,
+		// Line 3 is an escaped self-reference the fork rewrite follows. Line 4
+		// is a spelling it does not follow, so the fork reports it.
+		indexTs: [
+			`import { value } from 'kody:@usera/shared-utils/index'`,
+			'',
+			String.raw`const ownTopicPrefix = /^@usera\/${kodyId}\./`,
+			String.raw`const unicodeAt = '\u0040usera/${kodyId}'`,
+			'',
+			'export default async function main() {',
+			'\treturn { ok: true, value, ownTopicPrefix, unicodeAt }',
+			'}',
+			'',
+		].join('\n'),
 	})
 	const ownerCtx = createCapabilityContext(testEnv, owner)
 	const forkerCtx = createCapabilityContext(testEnv, forker)
@@ -293,7 +297,7 @@ test('public package flow works end-to-end through capability handlers', async (
 	expect(publishResult).toMatchObject({
 		name: `@usera/${kodyId}`,
 		kody_id: kodyId,
-		license: '',
+		license: 'MIT',
 		version: '1.0.4',
 		status: 'active',
 		pinned_commit: publishedCommit,
@@ -360,6 +364,14 @@ test('public package flow works end-to-end through capability handlers', async (
 			{ file: 'src/index.ts', specifier: 'kody:@usera/' },
 		]),
 	)
+	// The escaped regex followed the fork; only the unfollowed spelling is left.
+	expect(forkResult.leftover_origin_references).toEqual([
+		{
+			file: 'src/index.ts',
+			line: 4,
+			snippet: String.raw`const unicodeAt = '\u0040usera/${kodyId}'`,
+		},
+	])
 	// Forks are inert sources until adopted: no saved package row yet.
 	expect(await countSavedPackagesForUser(forker.userId)).toBe(0)
 	const forkActivity = {

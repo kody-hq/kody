@@ -93,6 +93,9 @@ import {
 	pageDocumentToBlocks,
 	pageDocumentInStorageOrder,
 	pageTableNodes,
+	workspaceContentsNode,
+	workspaceTableNodes,
+	workspaceTextAttributes,
 	mapPageBlockPosition,
 	projectPageBlockOrder,
 } from './workspace-page-document.ts'
@@ -115,18 +118,10 @@ const schema = new Schema({
 		workspaceText: {
 			group: 'block',
 			content: 'inline*',
-			attrs: {
-				id: { default: null },
-				kind: { default: 'paragraph' },
-				checked: { default: null },
-				listDepth: { default: null },
-			},
+			attrs: workspaceTextAttributes,
 		},
-		workspaceContents: {
-			group: 'block',
-			atom: true,
-			attrs: { id: { default: null } },
-		},
+		...workspaceTableNodes,
+		workspaceContents: workspaceContentsNode,
 		workspaceFile: {
 			group: 'block',
 			atom: true,
@@ -582,19 +577,19 @@ export function createWorkbookUndoManager(doc: Y.Doc) {
 export function updateCollaborativeWorkbookCells(
 	doc: Y.Doc,
 	sheetId: string,
-	updates: WorkbookCellUpdate[],
+	updates: Array<WorkbookCellUpdate>,
 ) {
 	updateCollaborativeWorkbookCellBatches(doc, [{ sheetId, updates }])
 }
 
 export type WorkbookCellBatch = {
 	sheetId: string
-	updates: WorkbookCellUpdate[]
+	updates: Array<WorkbookCellUpdate>
 }
 
 export function updateCollaborativeWorkbookCellBatches(
 	doc: Y.Doc,
-	batches: WorkbookCellBatch[],
+	batches: Array<WorkbookCellBatch>,
 ) {
 	const hasDropdowns = doc.getMap('workbook-dropdowns').size > 0
 	const hasMerges = doc.getMap('workbook-merges').size > 0
@@ -675,8 +670,8 @@ function updateCollaborativeWorkbookCell(
 
 export function addCollaborativeWorkbookSheets(
 	doc: Y.Doc,
-	sheets: WorkbookSheet[],
-	namedRanges: WorkbookNamedRange[] = [],
+	sheets: Array<WorkbookSheet>,
+	namedRanges: Array<WorkbookNamedRange> = [],
 	afterSheetId?: string,
 ) {
 	const workbook = readCollaborativeWorkbook(doc)
@@ -804,7 +799,7 @@ export function setCollaborativeWorkbookGridlines(
 
 export function resizeCollaborativeWorkbookColumn(
 	doc: Y.Doc,
-	change: WorkbookColumnResize | WorkbookColumnResize[],
+	change: WorkbookColumnResize | Array<WorkbookColumnResize>,
 ) {
 	const workbook = readCollaborativeWorkbook(doc)
 	const changes = (Array.isArray(change) ? change : [change]).filter((change) =>
@@ -823,7 +818,7 @@ export function resizeCollaborativeWorkbookColumn(
 
 export function resizeCollaborativeWorkbookRow(
 	doc: Y.Doc,
-	change: WorkbookRowResize | WorkbookRowResize[],
+	change: WorkbookRowResize | Array<WorkbookRowResize>,
 ) {
 	const workbook = readCollaborativeWorkbook(doc)
 	const changes = (Array.isArray(change) ? change : [change]).filter((change) =>
@@ -874,14 +869,14 @@ export function importCollaborativeWorkbookData(
 
 export type WorkbookRangePaste = {
 	sheetId: string
-	expectedRows: readonly string[]
-	expectedColumns: readonly string[]
-	rows: string[]
-	columns: string[]
-	updates: WorkbookCellUpdate[]
-	dropdowns?: WorkbookDropdown[]
-	conditionalFormats?: WorkbookConditionalFormat[]
-	merges?: WorkbookMerge[]
+	expectedRows: ReadonlyArray<string>
+	expectedColumns: ReadonlyArray<string>
+	rows: Array<string>
+	columns: Array<string>
+	updates: Array<WorkbookCellUpdate>
+	dropdowns?: Array<WorkbookDropdown>
+	conditionalFormats?: Array<WorkbookConditionalFormat>
+	merges?: Array<WorkbookMerge>
 }
 
 export function pasteCollaborativeWorkbookCells(
@@ -963,8 +958,8 @@ export function pasteCollaborativeWorkbookCells(
 function writeWorkbookCellsAndGrowth(
 	doc: Y.Doc,
 	sheetId: string,
-	rows: string[],
-	columns: string[],
+	rows: Array<string>,
+	columns: Array<string>,
 	results: ReadonlyMap<string, WorkbookSheet['cells'][string] | undefined>,
 	rules?: Pick<WorkbookSheet, 'dropdowns' | 'conditionalFormats' | 'merges'>,
 ) {
@@ -993,7 +988,11 @@ function writeWorkbookCellsAndGrowth(
 }
 
 export type WorkbookCellRangeMove = {
-	from: { sheetId: string; rows: readonly string[]; columns: readonly string[] }
+	from: {
+		sheetId: string
+		rows: ReadonlyArray<string>
+		columns: ReadonlyArray<string>
+	}
 	expectedCells?: Readonly<Record<string, WorkbookSheet['cells'][string]>>
 	to: { sheetId: string; row: string; column: string }
 }
@@ -1216,12 +1215,12 @@ export async function moveCollaborativeWorkbookRange(
 	}
 
 	function moveRules<T extends Rule>(
-		rules: T[],
+		rules: Array<T>,
 		source: WorkbookSheet,
 		destination: WorkbookSheet,
 	) {
-		const retained: T[] = []
-		const moved: T[] = []
+		const retained: Array<T> = []
+		const moved: Array<T> = []
 		for (const rule of rules) {
 			const split = splitRule(rule, source, sourceBounds)
 			if (!split) {
@@ -1457,7 +1456,7 @@ function addPastedConditionalFormat(
 export function pasteCollaborativeWorkbookConditionalFormats(
 	doc: Y.Doc,
 	sheetId: string,
-	rules: WorkbookConditionalFormat[],
+	rules: Array<WorkbookConditionalFormat>,
 ) {
 	const workbook = readCollaborativeWorkbook(doc)
 	const sheet = workbook.sheets.find((item) => item.id === sheetId)
@@ -1496,7 +1495,7 @@ export function setWorkbookDropdown(
 export function pasteCollaborativeWorkbookDropdowns(
 	doc: Y.Doc,
 	sheetId: string,
-	rules: WorkbookDropdown[],
+	rules: Array<WorkbookDropdown>,
 ) {
 	const workbook = readCollaborativeWorkbook(doc)
 	const sheet = workbook.sheets.find((item) => item.id === sheetId)
@@ -1633,14 +1632,14 @@ function readCollaborativeWorkbook(doc: Y.Doc): WorkspaceWorkbook {
 		? order[0]
 		: undefined
 	const frozen = doc.getMap<true | number>('workbook-frozen')
-	const charts = new Map<string, WorkbookChart[]>()
+	const charts = new Map<string, Array<WorkbookChart>>()
 	for (const [key, chart] of doc.getMap<WorkbookChart>('workbook-charts')) {
 		const sheetId = key.slice(0, key.indexOf(':'))
 		const sheetCharts = charts.get(sheetId) ?? []
 		sheetCharts.push(chart)
 		charts.set(sheetId, sheetCharts)
 	}
-	const conditionalFormats = new Map<string, WorkbookConditionalFormat[]>()
+	const conditionalFormats = new Map<string, Array<WorkbookConditionalFormat>>()
 	for (const [key, rule] of doc.getMap<WorkbookConditionalFormat>(
 		'workbook-conditional-formats',
 	)) {
@@ -1649,7 +1648,7 @@ function readCollaborativeWorkbook(doc: Y.Doc): WorkspaceWorkbook {
 		rules.push(rule)
 		conditionalFormats.set(sheetId, rules)
 	}
-	const dropdowns = new Map<string, WorkbookDropdown[]>()
+	const dropdowns = new Map<string, Array<WorkbookDropdown>>()
 	for (const [key, rule] of doc.getMap<WorkbookDropdown>(
 		'workbook-dropdowns',
 	)) {
@@ -1658,14 +1657,14 @@ function readCollaborativeWorkbook(doc: Y.Doc): WorkspaceWorkbook {
 		rules.push(rule)
 		dropdowns.set(sheetId, rules)
 	}
-	const pivots = new Map<string, WorkbookPivot[]>()
+	const pivots = new Map<string, Array<WorkbookPivot>>()
 	for (const [key, pivot] of doc.getMap<WorkbookPivot>('workbook-pivots')) {
 		const sheetId = key.slice(0, key.indexOf(':'))
 		const items = pivots.get(sheetId) ?? []
 		items.push(pivot)
 		pivots.set(sheetId, items)
 	}
-	const filterViews = new Map<string, WorkbookFilterView[]>()
+	const filterViews = new Map<string, Array<WorkbookFilterView>>()
 	for (const [key, view] of doc.getMap<WorkbookFilterView>(
 		'workbook-filter-views',
 	)) {
@@ -1687,14 +1686,14 @@ function readCollaborativeWorkbook(doc: Y.Doc): WorkspaceWorkbook {
 	const namedRanges = [
 		...doc.getMap<WorkbookNamedRange>('workbook-named-ranges').values(),
 	].sort((a, b) => a.name.localeCompare(b.name))
-	const merges = new Map<string, WorkbookMerge[]>()
+	const merges = new Map<string, Array<WorkbookMerge>>()
 	for (const [key, merge] of doc.getMap<WorkbookMerge>('workbook-merges')) {
 		const sheetId = key.slice(0, key.indexOf(':'))
 		const ranges = merges.get(sheetId) ?? []
 		ranges.push(merge)
 		merges.set(sheetId, ranges)
 	}
-	const lineGroups = new Map<string, WorkbookLineGroup[]>()
+	const lineGroups = new Map<string, Array<WorkbookLineGroup>>()
 	for (const [key, group] of doc.getMap<WorkbookLineGroup>(
 		'workbook-line-groups',
 	)) {
@@ -1704,7 +1703,11 @@ function readCollaborativeWorkbook(doc: Y.Doc): WorkspaceWorkbook {
 		lineGroups.set(sheetId, groups)
 	}
 	const hiddenLines = doc.getMap<true>('workbook-hidden-lines')
-	function hiddenAxis(sheetId: string, axis: 'row' | 'column', ids: string[]) {
+	function hiddenAxis(
+		sheetId: string,
+		axis: 'row' | 'column',
+		ids: Array<string>,
+	) {
 		const hidden = ids.filter((id) =>
 			hiddenLines.has(sheetId + ':' + axis + ':' + id),
 		)
@@ -2117,7 +2120,7 @@ export function initializePageBlockRanks(doc: Y.Doc) {
 
 function assignPageBlockRanks(
 	ranks: Y.Map<number>,
-	ids: readonly string[],
+	ids: ReadonlyArray<string>,
 	keep: { get(id: string): number | undefined },
 ) {
 	const assignments = new Map<string, number>()
@@ -2147,7 +2150,7 @@ function assignPageBlockRanks(
 }
 
 function retainIncreasingPageRanks(
-	ids: readonly string[],
+	ids: ReadonlyArray<string>,
 	ranks: Y.Map<number>,
 ) {
 	// Pages are capped at 250 blocks. Keep the longest increasing sequence
@@ -2176,7 +2179,7 @@ function retainIncreasingPageRanks(
 /** Move a group in a Page whose current blocks have an established rank. */
 export function moveRankedPageBlocks(
 	doc: Y.Doc,
-	blockIds: readonly string[],
+	blockIds: ReadonlyArray<string>,
 	beforeId: string | null,
 	origin?: unknown,
 ) {

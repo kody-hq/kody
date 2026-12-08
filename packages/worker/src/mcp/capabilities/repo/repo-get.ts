@@ -9,6 +9,10 @@ import {
 	buildPlainRepoPackageShapedFields,
 	isPlainRepoPackageShapedAtCommit,
 } from './plain-repo-package-shaped.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 const repoIdentitySchema = z
 	.object({
@@ -63,7 +67,13 @@ export const repoGetCapability = defineDomainCapability(
 				userId: ownerId,
 				args,
 			})
-			const head = await resolveArtifactSourceHead(ctx.env, source.repo_id)
+			const head = await withDeadline(
+				{
+					label: 'artifacts.source_head',
+					timeoutMs: outboundTimeoutMs.artifacts,
+				},
+				() => resolveArtifactSourceHead(ctx.env, source.repo_id),
+			)
 			const packageShaped = await isPlainRepoPackageShapedAtCommit({
 				env: ctx.env,
 				repoId: source.repo_id,

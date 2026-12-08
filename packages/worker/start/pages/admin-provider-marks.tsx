@@ -1,4 +1,6 @@
 /** @jsxImportSource @emotion/react */
+import { Field } from '../components/field.tsx'
+import { Button } from '../components/button.tsx'
 import { createUiFeedback, type UiFeedback } from '#client/ui-feedback.ts'
 import { publicAsset } from '../public-assets.ts'
 import type { ProviderMarkSaveInput } from '#universal/admin-provider-mutations.ts'
@@ -8,7 +10,7 @@ import {
 } from '#start/server/admin-mutations'
 import type { CSSObject } from '@emotion/react'
 import {
-	useEffect,
+	useCallback,
 	useRef,
 	useState,
 	type ChangeEvent,
@@ -34,12 +36,10 @@ import type {
 import {
 	fieldCss,
 	fieldLabelCss,
-	getDangerPillCss,
-	getGhostButtonCss,
 	getLogoWellCss,
-	getPillButtonCss,
 	hoverMq,
 	nativeDisclosureCss,
+	getFieldControlCss,
 } from '#universal/styles/style-primitives.ts'
 import {
 	colors,
@@ -48,12 +48,13 @@ import {
 	typography,
 } from '#universal/styles/tokens.ts'
 import {
-	accountInputCss,
 	AccountManagementMessage,
 	AccountManagementShell,
 	AdminPageHeader,
 } from './account-management-components.tsx'
 import { RecordTableSearch } from './record-table.tsx'
+import { Input } from '../components/input.tsx'
+import { Checkbox } from '../components/choice-controls.tsx'
 
 type ActionState = 'idle' | 'saving' | 'deleting'
 
@@ -77,14 +78,14 @@ const markGroupCss = {
 const markGridCss = {
 	display: 'grid',
 	gridTemplateColumns: 'repeat(auto-fill, minmax(2.25rem, 1fr))',
-	gap: '0.25rem',
+	gap: spacing.xs,
 } satisfies CSSObject
 
 const markTileCss = {
 	display: 'grid',
 	placeItems: 'center',
 	aspectRatio: '1 / 1',
-	padding: '0.2rem',
+	padding: spacing.xs,
 	border: `1px solid ${colors.border}`,
 	borderRadius: radius.sm,
 	background: 'transparent',
@@ -126,15 +127,6 @@ export function AdminProviderMarksRoute({
 	const [deleteConfirmed, setDeleteConfirmed] = useState(false)
 	const busy = useRef(false)
 	const mounted = useRef(true)
-	const editorRef = useRef<HTMLFormElement>(null)
-	useEffect(() => {
-		editorRef.current?.scrollIntoView({
-			block: 'nearest',
-			behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches
-				? 'auto'
-				: 'smooth',
-		})
-	}, [formRevision])
 	const captureSubmitter = useSubmitterScope()
 	const invalidate = usePageInvalidation(mutationResources)
 	const saveMutation = useMutation({
@@ -156,7 +148,8 @@ export function AdminProviderMarksRoute({
 			: 'idle'
 
 	const currentHref = useMatchedPageScope().pageLocation.href
-	useEffect(() => {
+	const trackMounted = useCallback((node: HTMLElement | null) => {
+		if (!node) return
 		mounted.current = true
 		return () => {
 			mounted.current = false
@@ -172,10 +165,6 @@ export function AdminProviderMarksRoute({
 			return next
 		})
 	}
-
-	const primaryButtonCss = getPillButtonCss({ size: 'sm' })
-	const ghostButtonCss = getGhostButtonCss({ size: 'sm' })
-	const dangerButtonCss = getDangerPillCss({ size: 'sm' })
 
 	function resetFormState() {
 		setPendingLogoBase64(undefined)
@@ -329,7 +318,7 @@ export function AdminProviderMarksRoute({
 				method="post"
 				key={formRevision}
 				data-testid="provider-mark-editor"
-				ref={editorRef}
+				ref={scrollIntoNearest}
 				css={{
 					display: 'grid',
 					gap: spacing.md,
@@ -341,40 +330,32 @@ export function AdminProviderMarksRoute({
 				<h2 css={{ margin: 0, fontSize: typography.fontSize.lg }}>
 					{editingMark ? `Edit ${editingMark.slug}` : 'New provider mark'}
 				</h2>
-				<label css={fieldCss}>
-					<span css={fieldLabelCss}>Slug</span>
-					<input
-						data-field-ring
+				<Field label="Slug">
+					<Input
 						name="slug"
 						required
 						disabled={isMutating || editingMark != null}
 						defaultValue={editingMark?.slug ?? ''}
 						placeholder="google"
-						css={accountInputCss}
 					/>
-				</label>
-				<label css={fieldCss}>
-					<span css={fieldLabelCss}>Label</span>
-					<input
-						data-field-ring
+				</Field>
+				<Field label="Label">
+					<Input
 						name="label"
 						disabled={isMutating}
 						defaultValue={editingMark?.label ?? ''}
 						placeholder="Google"
-						css={accountInputCss}
 					/>
-				</label>
+				</Field>
 				<label css={fieldCss}>
 					<span css={fieldLabelCss}>
 						Aliases (provider keys and authorize hosts)
 					</span>
-					<input
-						data-field-ring
+					<Input
 						name="aliases"
 						disabled={isMutating}
 						defaultValue={editingMark?.aliases.join(', ') ?? ''}
 						placeholder="accounts.google.com, googleapis.com"
-						css={accountInputCss}
 					/>
 					<span
 						css={{
@@ -395,7 +376,7 @@ export function AdminProviderMarksRoute({
 						type="file"
 						accept="image/svg+xml,image/png,image/jpeg,image/webp"
 						disabled={isMutating}
-						css={accountInputCss}
+						css={getFieldControlCss()}
 						onChange={handleLogoFileChange}
 					/>
 				</label>
@@ -415,9 +396,8 @@ export function AdminProviderMarksRoute({
 							width={32}
 							height={32}
 						/>
-						<input
+						<Checkbox
 							name="removeLogo"
-							type="checkbox"
 							checked={removeLogoChecked}
 							disabled={isMutating}
 							onChange={(event) => {
@@ -436,13 +416,13 @@ export function AdminProviderMarksRoute({
 						flexWrap: 'wrap',
 					}}
 				>
-					<button type="submit" disabled={isMutating} css={primaryButtonCss}>
+					<Button type="submit" disabled={isMutating} variant="primary">
 						{actionState === 'saving' ? 'Saving…' : 'Save mark'}
-					</button>
-					<button
+					</Button>
+					<Button
 						type="button"
 						disabled={isMutating}
-						css={ghostButtonCss}
+						variant="secondary"
 						onClick={() => {
 							setCreating(false)
 							setSelectedSlug(null)
@@ -450,12 +430,12 @@ export function AdminProviderMarksRoute({
 						}}
 					>
 						Cancel
-					</button>
+					</Button>
 					{editingMark ? (
-						<button
+						<Button
 							type="button"
 							disabled={isMutating}
-							css={dangerButtonCss}
+							variant="danger"
 							onBlur={() => setDeleteConfirmed(false)}
 							onClick={() => {
 								if (deleteConfirmed) handleDelete(editingMark)
@@ -467,7 +447,7 @@ export function AdminProviderMarksRoute({
 								: actionState === 'deleting'
 									? 'Deleting…'
 									: 'Delete'}
-						</button>
+						</Button>
 					) : null}
 				</div>
 			</form>
@@ -483,6 +463,7 @@ export function AdminProviderMarksRoute({
 	const isMutating = actionState !== 'idle'
 	return (
 		<AccountManagementShell
+			ref={trackMounted}
 			layout="list"
 			currentHref={currentHref}
 			busy={actionState !== 'idle'}
@@ -595,6 +576,7 @@ export function AdminProviderMarksRoute({
 											: null}
 										<div css={markGridCss}>
 											{group.marks.map((item) => (
+												// oxlint-disable-next-line kody-custom/prefer-shared-button -- selectable icon tile in a grid, not an action button
 												<button
 													key={item.slug}
 													type="button"
@@ -643,3 +625,13 @@ const mutationResources = [
 	'loadMcpServersPage',
 	'loadOnboarding',
 ] as const
+
+// The form remounts on each revision, so this runs once per revision.
+function scrollIntoNearest(node: HTMLFormElement | null) {
+	node?.scrollIntoView({
+		block: 'nearest',
+		behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches
+			? 'auto'
+			: 'smooth',
+	})
+}

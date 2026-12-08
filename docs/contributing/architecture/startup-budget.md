@@ -82,16 +82,21 @@ non-library caller to find which of our modules imported it.
 1. **Capability domains load lazily.**
    `packages/worker/src/mcp/capabilities/builtin-domains.ts` loads each
    `{domain}/domain.ts` through dynamic `import()` and `getStaticRegistry()` is
-   async. Direct Wrangler/esbuild worker builds keep that code in the same
-   bundle and wrap those modules so they evaluate on the first request that
-   needs the registry. Origin Vite builds emit those `import()` targets as
-   hashed SSR chunks under `dist/ssr`. Never import a `*/domain.ts` or a
-   capability definition module statically from anything on the startup path;
-   one static edge makes the Wrangler/esbuild path evaluate the module eagerly
-   again. That lazy wrap is for these in-repo domain modules. An npm package
-   follows the additional-module rule in [What counts](#what-counts). Shared
-   helpers (`{domain}/shared.ts`) are the supported static entry points, so keep
-   them light: helpers, not schema catalogs.
+   async. The registry itself comes from `capability-manifest.generated.mjs`, an
+   allowlisted additional module, so search and listings evaluate no domain
+   module and dispatch loads the called domain on demand. Both loads use
+   [isolate memoization](../../../packages/worker/src/isolate-memo.ts), which
+   retries rejected loads and pending loads whose owning request has ended.
+   Direct Wrangler/esbuild worker builds keep domain code in the same bundle and
+   wrap those modules so each evaluates on its first dispatch, not on registry
+   load. Origin Vite builds emit those `import()` targets as hashed SSR chunks
+   under `dist/ssr`. Never import a `*/domain.ts` or a capability definition
+   module statically from anything on the startup path; one static edge makes
+   the Wrangler/esbuild path evaluate the module eagerly again. That lazy wrap
+   is for these in-repo domain modules. An npm package follows the
+   additional-module rule in [What counts](#what-counts). Shared helpers
+   (`{domain}/shared.ts`) are the supported static entry points, so keep them
+   light: helpers, not schema catalogs.
 2. **Heavy libraries load on first use.** `isomorphic-git` goes through
    `packages/worker/src/isomorphic-git-load.ts` (re-exported as
    `repo/isomorphic-git-lazy.ts`), including platform `RepoSession`. That helper
@@ -129,9 +134,12 @@ non-library caller to find which of our modules imported it.
    path from `repo/` inlines the module). Same pattern as oauth-provider and
    local-execute-runtime-support. postal-mime (`postal-mime-load.ts`) and
    codemode's acorn-backed `normalizeCode` (`codemode-normalize-load.ts`) use
-   the same lane. `patches/acorn+8.17.0.patch` marks acorn side-effect free so
-   esbuild drops it once `normalizeCode` is off the graph; refresh that patch
-   when codemode bumps acorn.
+   the same lane, and so does `@babel/parser`: `module-source.ts` loads
+   `module-source-parser.mjs` through `loadModuleSourceParser()`, and callers
+   await the parse helpers or pass the loaded parser down.
+   `patches/acorn+8.17.0.patch` marks acorn side-effect free so esbuild drops it
+   once `normalizeCode` is off the graph; refresh that patch when codemode bumps
+   acorn.
 8. **Type deferred packages with `typeof import(...)` queries.** With
    `verbatimModuleSyntax`, `import { type X }` compiles to a bare
    `import 'pkg'`, so the target module and its side effects stay in Wrangler
@@ -142,6 +150,11 @@ non-library caller to find which of our modules imported it.
    loader is the only place that names the package. A value import of a module
    whose top level builds something heavy (for example a validator instance)
    still evaluates it at startup, so keep such modules free of top-level work.
+
+9. **Resolve ESM builds for packages whose `import` condition wraps CommonJS.**
+   esbuild cannot tree-shake a CommonJS build, so the whole package lands in
+   Wrangler main. `xstate` is aliased to its ESM build in the platform and
+   runtime Wrangler configs for this reason.
 
 ## CI tripwire
 
@@ -167,15 +180,31 @@ runner before any sampled CPU is measured. The budget still compares active CPU,
 so the longer boot allowance does not loosen it. Refresh the patch when bumping
 Wrangler.
 
-Byte overages against the reviewed ceiling **warn and open/update a GitHub
-issue** on main CI (`Startup budget overage: <worker>`, marker
-`<!-- kody-startup-bundle-overage:<worker> -->`, `friction` label). They do
-**not** fail 🧹 Static / ✅ Validate or block 🚀 Deploy. Deferred-source and
-additional-module regressions still fail hard. Shrink the graph when you can;
-raise the committed budget (with a notes ledger entry) when the growth is
-intentional.
+[`reportStartupBundleOverages`](../../../tools/startup-bundle-overage-report.ts)
+logs byte overages as warnings locally and as `Startup budget overage: <worker>`
+annotations in GitHub Actions. It appends a table when `GITHUB_STEP_SUMMARY` is
+set and does not file issues. Byte overages do **not** fail 🧹 Static / ✅
+Validate or block 🚀 Deploy. Deferred-source and additional-module regressions
+still fail hard. Shrink the graph when you can; raise the committed budget (with
+a notes ledger entry) when the growth is intentional.
 
 When a change buys headroom, lower the budget in the same PR.
+
+## Script size versus Cloudflare's limit
+
+Cloudflare caps Worker size at 64 MiB uncompressed on every plan and has no
+compressed limit (see
+[Worker size](https://developers.cloudflare.com/workers/platform/limits/#worker-size)).
+The limit applies to the `Total Upload` figure from
+`wrangler deploy --dry-run --outdir <dir>`; the `gzip:` figure on that line is
+for reference only. Older guidance cites a 10 MiB compressed limit, which
+Cloudflare removed. That is why origin deploys although its `gzip:` figure reads
+about 13.0 MB.
+
+Origin's `Total Upload` is about 48 MiB, 75% of the limit. Platform is about 32
+MiB and runtime about 30 MiB. Origin is the Worker to watch. The committed byte
+ceilings in `tools/worker-startup-bundle-budget.json` stay the deterministic CI
+tripwire.
 
 ## Reference readings
 

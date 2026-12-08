@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { invalidatePackageAppOwnerCache } from '#app/package-app-owner.ts'
 import { isNonProductionRuntime } from '#app/deployment-env.ts'
 import { getUniqueConstraintField } from '#worker/database-errors.ts'
@@ -77,7 +78,12 @@ export async function createEmailChangeVerification(input: {
 		)
 			.bind(tokenHash)
 			.run()
-			.catch(() => undefined)
+			.catch((error: unknown) => {
+				reportHandledError(
+					'create-email-change-verification-discard-token',
+					error,
+				)
+			})
 	}
 
 	const emailConfig = getEmailChangeConfig({

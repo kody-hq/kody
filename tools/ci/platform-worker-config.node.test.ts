@@ -15,6 +15,7 @@ type EnvConfig = {
 	workers_dev?: boolean
 	durable_objects?: { bindings?: Array<Entry> }
 	d1_databases?: Array<Entry>
+	kv_namespaces?: Array<Entry>
 	analytics_engine_datasets?: Array<Entry>
 	queues?: { producers?: Array<Entry> }
 	services?: Array<Entry>
@@ -123,11 +124,13 @@ function buildMainGeneratedConfig(envName: string) {
 		kv_namespaces: [
 			{ binding: 'OAUTH_KV', id: 'kv-oauth-id' },
 			{ binding: 'BUNDLE_ARTIFACTS_KV', id: 'kv-bundle-id' },
+			{ binding: 'CREDENTIAL_USE_CACHE_KV', id: 'kv-credential-use-id' },
 		],
 		r2_buckets: [
 			'COMMUNITY_ASSETS',
 			'EMAIL_BLOBS',
 			'REPO_SESSION_BLOBS',
+			'PACKAGE_WASM',
 			'FILE_BLOBS',
 			'OPERATOR_BACKUPS',
 		].map((binding) => ({
@@ -161,6 +164,7 @@ function buildMainGeneratedConfig(envName: string) {
 			'MCP_PROTOCOL_EVENTS',
 			'EXECUTE_INTERPRETABLE_EVENTS',
 			'MCP_SEARCH_EVENTS',
+			'RECAP_EVENTS',
 			'ONBOARDING_FUNNEL_EVENTS',
 		].map((binding) => ({
 			binding,
@@ -219,6 +223,23 @@ async function generatePlatform(input: {
 	}
 }
 
+test('platform worker binds the KV namespaces the org transfer workflow scans with', async () => {
+	const config = parseJsonc<WorkerConfig>(
+		await readFile(platformBaseConfigPath, 'utf8'),
+	)
+	for (const envName of ['production', 'preview']) {
+		const bindings = (config.env?.[envName]?.kv_namespaces ?? []).map(
+			(entry) => entry.binding,
+		)
+		expect(bindings).toEqual(
+			expect.arrayContaining([
+				'BUNDLE_ARTIFACTS_KV',
+				'CREDENTIAL_USE_CACHE_KV',
+			]),
+		)
+	}
+})
+
 test('generate rewrites worker names, copies resource ids, and writes a bootstrap config', async () => {
 	const { platform, patchedMain, bootstrap } = await generatePlatform({
 		envName: 'preview',
@@ -274,6 +295,14 @@ test('generate rewrites worker names, copies resource ids, and writes a bootstra
 	expect(previewEnv?.workflows?.[0]?.name).toBe(
 		'kody-pr-7-runtime-dynamic-callable-workflows',
 	)
+	expect(
+		previewEnv?.workflows?.find(
+			(entry) => entry.binding === 'ORG_TRANSFER_WORKFLOWS',
+		),
+	).toMatchObject({
+		name: 'kody-pr-7-platform-org-transfer',
+		class_name: 'OrgTransferApplyWorkflow',
+	})
 	expect(previewEnv?.vars?.APP_BASE_URL).toBe(
 		'https://kody-pr-7.example.workers.dev',
 	)
@@ -297,7 +326,10 @@ test('generate rewrites worker names, copies resource ids, and writes a bootstra
 	expect(bootstrapBindings).not.toContainEqual(
 		expect.objectContaining({ name: 'STORAGE_RUNNER' }),
 	)
-	expect(bootstrapEnv?.workflows).toEqual([])
+	// The org transfer workflow is a platform class, so it stays.
+	expect(bootstrapEnv?.workflows?.map((entry) => entry.binding)).toEqual([
+		'ORG_TRANSFER_WORKFLOWS',
+	])
 	expect(bootstrapEnv?.services).toEqual(previewEnv?.services)
 })
 

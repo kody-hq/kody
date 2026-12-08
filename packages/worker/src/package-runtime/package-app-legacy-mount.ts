@@ -1,3 +1,4 @@
+import { acceptQuality } from '@kody-internal/shared/accept-header.ts'
 import { buildPackageAppSubdomainPath } from '@kody-internal/shared/public-urls.ts'
 import {
 	isPackageAppHostNonLeafFirstSegment,
@@ -20,26 +21,17 @@ export type PackageAppLegacyMountEnv = {
  * subdomain `/packages/{leaf}` mount permanently redirect to `/{leaf}`.
  * Other methods (assets, API, WebSocket upgrade probes, etc.) stay on a quiet
  * rewrite so dual-serve can soak without breaking clients.
+ * Remove when: production `PACKAGE_APP_LEGACY_HOSTS` is empty and legacy `/packages` mount and `/_kody/auth` hits stay at zero.
  */
 export function shouldRedirectLegacyPackageAppSubdomainMount(
 	request: Request,
 ): boolean {
 	if (request.method !== 'GET' && request.method !== 'HEAD') return false
 	const accept = request.headers.get('Accept') ?? ''
-	return accept.split(',').some((entry) => {
-		const [rawMediaType, ...parameters] = entry.split(';')
-		const mediaType = rawMediaType?.trim().toLowerCase()
-		if (mediaType !== 'text/html') return false
-		const quality = parameters
-			.map((parameter) => parameter.trim().split('='))
-			.find(([name]) => name?.toLowerCase() === 'q')?.[1]
-		if (quality === undefined) return true
-		const parsed = Number(quality)
-		return Number.isFinite(parsed) && parsed > 0
-	})
+	return acceptQuality(accept, 'text/html') > 0
 }
 
-export function buildLegacyPackageAppSubdomainMountLocation(input: {
+function buildLegacyPackageAppSubdomainMountLocation(input: {
 	url: URL
 	packagePath: Pick<PackageAppPath, 'kodyId' | 'restPath'>
 }) {
@@ -55,6 +47,12 @@ export function buildLegacyPackageAppSubdomainMountLocation(input: {
  * Record one Analytics Engine point for a legacy `/packages/{leaf}` hit on a
  * user subdomain. Never throws. Skipped in local wrangler and when the binding
  * is absent.
+ *
+ * The `kody_package_app_legacy_events` dataset is bound on `kody-runtime`, the
+ * Worker that serves package-app hosts. The removal window in #4119 counts
+ * from the first recorded hit, not from a deploy: the dataset only exists once
+ * a point is written.
+ * Remove when: production `PACKAGE_APP_LEGACY_HOSTS` is empty and legacy `/packages` mount and `/_kody/auth` hits stay at zero.
  */
 export function recordPackageAppLegacyMountHit(input: {
 	env: PackageAppLegacyMountEnv
@@ -86,6 +84,7 @@ export function recordPackageAppLegacyMountHit(input: {
  * When the request path is a legacy subdomain mount, instrument the hit and
  * either permanently redirect HTML GET/HEAD to the short path or return null
  * so the caller continues with a quiet rewrite.
+ * Remove when: production `PACKAGE_APP_LEGACY_HOSTS` is empty and legacy `/packages` mount and `/_kody/auth` hits stay at zero.
  */
 export function maybeHandleLegacyPackageAppSubdomainMount(input: {
 	request: Request
@@ -98,6 +97,7 @@ export function maybeHandleLegacyPackageAppSubdomainMount(input: {
 	// Reserved / non-leaf names only route on the legacy mount (the short path
 	// is a host root or prefix). Keep a quiet rewrite so HTML does not 308 to
 	// a URL the serving side cannot mount.
+	// Remove when: production `PACKAGE_APP_LEGACY_HOSTS` is empty and legacy `/packages` mount and `/_kody/auth` hits stay at zero.
 	const canUseShortPath = !isPackageAppHostNonLeafFirstSegment(
 		input.packagePath.kodyId,
 	)

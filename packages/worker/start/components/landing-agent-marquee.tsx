@@ -1,5 +1,5 @@
 import { publicAsset } from '../public-assets.ts'
-import { useEffect, useRef, useState, type CSSProperties } from 'react'
+import { useState, type CSSProperties } from 'react'
 import { SiteLink } from './site-link.tsx'
 import {
 	resolveWithAgentOrder,
@@ -29,17 +29,9 @@ export function LandingAgentMarquee({
 	order?: ReadonlyArray<string> | null
 }) {
 	const [initialOrder] = useState(() => resolveWithAgentOrder(order))
-	const stage = useRef<HTMLElement>(null)
-	useEffect(() => {
-		const node = stage.current
-		if (!node) return
-		const controller = new AbortController()
-		attachAgentMarqueeMotion(node, controller.signal)
-		return () => controller.abort()
-	}, [])
 	return (
 		<nav
-			ref={stage}
+			ref={attachMarqueeMotion}
 			className="landing-agents fade-x fade-always-x"
 			style={{ '--agent-count': String(initialOrder.length) } as CSSProperties}
 			aria-label="Agents that work with Kody"
@@ -321,11 +313,13 @@ function attachAgentMarqueeMotion(node: HTMLElement, signal: AbortSignal) {
 		(event) => {
 			if (!(event instanceof PointerEvent)) return
 			if (event.pointerType !== 'mouse' || event.button !== 0) return
-			takeOver()
+			// Take over only once this becomes a drag: taking over moves the
+			// view into the real list, so a plain click would press one copy
+			// and release on another, and the click would miss both links.
 			drag = {
 				id: event.pointerId,
 				startX: event.clientX,
-				startPos: pos,
+				startPos: 0,
 				moved: false,
 			}
 			pressed = true
@@ -363,6 +357,9 @@ function attachAgentMarqueeMotion(node: HTMLElement, signal: AbortSignal) {
 			if (!drag.moved) {
 				if (Math.abs(dx) < dragThreshold) return
 				drag.moved = true
+				takeOver()
+				drag.startX = event.clientX
+				drag.startPos = pos
 				try {
 					node.setPointerCapture(drag.id)
 				} catch {
@@ -370,7 +367,7 @@ function attachAgentMarqueeMotion(node: HTMLElement, signal: AbortSignal) {
 				}
 				node.classList.add('is-dragging')
 			}
-			pos = drag.startPos - dx
+			pos = drag.startPos - (event.clientX - drag.startX)
 			drag.startPos += wrap()
 			apply()
 			markUsed()
@@ -511,4 +508,11 @@ function attachAgentMarqueeMotion(node: HTMLElement, signal: AbortSignal) {
 			item.classList.remove('is-nearest')
 		}
 	})
+}
+
+function attachMarqueeMotion(node: HTMLElement | null) {
+	if (!node) return
+	const controller = new AbortController()
+	attachAgentMarqueeMotion(node, controller.signal)
+	return () => controller.abort()
 }

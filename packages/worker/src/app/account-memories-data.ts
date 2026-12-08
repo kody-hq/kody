@@ -18,7 +18,7 @@ type AuthenticatedUser = NonNullable<
 	Awaited<ReturnType<typeof readAuthenticatedAppUser>>
 >
 
-export type AccountMemoryListItem = {
+type AccountMemoryListItem = {
 	id: string
 	subject: string
 	category: string | null
@@ -28,7 +28,7 @@ export type AccountMemoryListItem = {
 	updatedAt: string
 }
 
-export type AccountMemoryDetail = AccountMemoryListItem & {
+type AccountMemoryDetail = AccountMemoryListItem & {
 	details: string
 	sourceUris: Array<string>
 	dedupeKey: string | null
@@ -45,7 +45,10 @@ export type AccountMemoriesLoaderData = {
 	selectedMemory: AccountMemoryDetail | null
 	query: string
 	includeDeleted: boolean
-	/** Team-org legacy list: read-only until cleanup (ADR 0072). */
+	/**
+	 * Team-org legacy list: read-only until cleanup (ADR 0072).
+	 * Remove when: the ADR 0072 cleanup has deleted every team-org memory.
+	 */
 	legacyReadOnly: boolean
 }
 
@@ -147,10 +150,7 @@ function memoryStatusesForExport(includeDeleted: boolean): Array<MemoryStatus> {
 		: ['active', 'archived']
 }
 
-export function memoryMatchesQuery(
-	memory: AccountMemoryListItem,
-	query: string,
-) {
+function memoryMatchesQuery(memory: AccountMemoryListItem, query: string) {
 	const tokens = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean)
 	if (tokens.length === 0) return true
 	const haystack = [

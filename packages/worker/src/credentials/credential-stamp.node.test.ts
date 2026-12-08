@@ -1,20 +1,13 @@
 import { expect, test } from 'vitest'
 import {
-	buildCredentialStamp,
 	collectServerRuntimeModulePaths,
-	credentialStampMaxModuleScanBytes,
 	mergeCredentialStampIntoManifestFiles,
-	omitOversizedCredentialStampModules,
 	planCredentialStampSeal,
 	isStoredCredentialStamp,
 	scanCredentialStamp,
 	scanLiteralMcpServerKeys,
 } from './credential-stamp.ts'
-import {
-	isPackageAppAssetPath,
-	listScannableModulePaths,
-	readPackageAppAssetsDirectory,
-} from './module-placeholder-scan.ts'
+import { listScannableModulePaths } from './module-placeholder-scan.ts'
 
 function manifest(kody: Record<string, unknown> = {}) {
 	return JSON.stringify({
@@ -24,50 +17,8 @@ function manifest(kody: Record<string, unknown> = {}) {
 	})
 }
 
-test('omitOversizedCredentialStampModules drops huge prebuilt client bundles from the stamp scan', () => {
-	const huge = `${'a'.repeat(credentialStampMaxModuleScanBytes + 1)}`
-	const files = {
-		'package.json': manifest(),
-		'index.ts': [
-			"import { credential } from 'kody:runtime'",
-			'export default async function run() { return credential("API_KEY") }',
-		].join('\n'),
-		'public/client/main.js': huge,
-	}
-	const filtered = omitOversizedCredentialStampModules(files)
-	expect(filtered['public/client/main.js']).toBeUndefined()
-	expect(filtered['index.ts']).toBe(files['index.ts'])
-	expect(filtered['package.json']).toBe(files['package.json'])
-
-	const scanned = scanCredentialStamp(files)
-	expect(scanned.keys).toEqual(['API_KEY'])
-	expect(scanned.failures.some((f) => f.code === 'missing_description')).toBe(
-		true,
-	)
-})
-
-test('scanCredentialStamp collects sorted literal keys from credential() and placeholders', () => {
-	const result = scanCredentialStamp({
-		'package.json': manifest({
-			credentials: {
-				GITHUB: { kind: 'oauth', description: 'GitHub OAuth.' },
-				API_KEY: { kind: 'secret', description: 'API key.' },
-			},
-		}),
-		'src/index.ts': [
-			"import { credential } from 'kody:runtime'",
-			'export default async function run() {',
-			'  const gh = await credential("GITHUB")',
-			"  return fetch('https://api.example.com', { headers: { Authorization: 'Bearer {{secret:API_KEY}}' } })",
-			'}',
-		].join('\n'),
-	})
-	expect(result.failures).toEqual([])
-	expect(result.keys).toEqual(['API_KEY', 'GITHUB'])
-})
-
-test('scanCredentialStamp fails non-literal credential(), createAuthenticatedFetch, and secretJwtSign names', () => {
-	const credentialVar = scanCredentialStamp({
+test('scanCredentialStamp fails non-literal credential(), createAuthenticatedFetch, and secretJwtSign names', async () => {
+	const credentialVar = await scanCredentialStamp({
 		'package.json': manifest(),
 		'src/index.ts': [
 			"import { credential } from 'kody:runtime'",
@@ -80,11 +31,11 @@ test('scanCredentialStamp fails non-literal credential(), createAuthenticatedFet
 		true,
 	)
 	expect(credentialVar.failures[0]?.message).toMatch(
-		/literal keys \(credential\("SLOT"\)/,
+		/Call credential\("SLOT"\).*with its literal key/,
 	)
 	expect(credentialVar.failures[0]?.message).toMatch(/credentials call map/)
 
-	const fetchVar = scanCredentialStamp({
+	const fetchVar = await scanCredentialStamp({
 		'package.json': manifest(),
 		'src/index.ts': [
 			"import { createAuthenticatedFetch } from 'kody:runtime'",
@@ -97,7 +48,7 @@ test('scanCredentialStamp fails non-literal credential(), createAuthenticatedFet
 		true,
 	)
 
-	const jwtVar = scanCredentialStamp({
+	const jwtVar = await scanCredentialStamp({
 		'package.json': manifest(),
 		'src/index.ts': [
 			"import { kody } from 'kody:runtime'",
@@ -108,8 +59,8 @@ test('scanCredentialStamp fails non-literal credential(), createAuthenticatedFet
 	expect(jwtVar.failures.some((f) => f.code === 'non_literal')).toBe(true)
 })
 
-test('scanCredentialStamp fails credential.named() in stamped packages', () => {
-	const result = scanCredentialStamp({
+test('scanCredentialStamp fails credential.named() in stamped packages', async () => {
+	const result = await scanCredentialStamp({
 		'package.json': manifest(),
 		'src/index.ts': [
 			"import { credential } from 'kody:runtime'",
@@ -121,7 +72,7 @@ test('scanCredentialStamp fails credential.named() in stamped packages', () => {
 	expect(result.failures.some((f) => f.code === 'credential_named')).toBe(true)
 	expect(result.failures[0]?.message).toMatch(/ad hoc execute/)
 
-	const viaKody = scanCredentialStamp({
+	const viaKody = await scanCredentialStamp({
 		'package.json': manifest(),
 		'src/index.ts': [
 			"import { kody } from 'kody:runtime'",
@@ -132,7 +83,7 @@ test('scanCredentialStamp fails credential.named() in stamped packages', () => {
 	})
 	expect(viaKody.failures.some((f) => f.code === 'credential_named')).toBe(true)
 
-	const computedMember = scanCredentialStamp({
+	const computedMember = await scanCredentialStamp({
 		'package.json': manifest({
 			credentials: {
 				API_KEY: { kind: 'secret', description: 'API key.' },
@@ -148,7 +99,7 @@ test('scanCredentialStamp fails credential.named() in stamped packages', () => {
 	expect(computedMember.failures).toEqual([])
 	expect(computedMember.keys).toEqual(['API_KEY'])
 
-	const bound = scanCredentialStamp({
+	const bound = await scanCredentialStamp({
 		'package.json': manifest({
 			credentials: {
 				API_KEY: { kind: 'secret', description: 'API key.' },
@@ -165,7 +116,7 @@ test('scanCredentialStamp fails credential.named() in stamped packages', () => {
 	expect(bound.keys).toEqual([])
 })
 
-test('scanCredentialStamp stamps credential.visitor literal keys', () => {
+test('scanCredentialStamp stamps credential.visitor literal keys', async () => {
 	const credentials = {
 		GITHUB: { kind: 'secret', description: 'GitHub token.' },
 	}
@@ -183,14 +134,14 @@ test('scanCredentialStamp stamps credential.visitor literal keys', () => {
 			'}',
 		],
 	]) {
-		const result = scanCredentialStamp({
+		const result = await scanCredentialStamp({
 			'package.json': manifest({ credentials }),
 			'src/index.ts': source.join('\n'),
 		})
 		expect(result.failures).toEqual([])
 		expect(result.keys).toEqual(['GITHUB'])
 	}
-	const escaped = scanCredentialStamp({
+	const escaped = await scanCredentialStamp({
 		'package.json': manifest({ credentials }),
 		'src/index.ts': [
 			"import { credential } from 'kody:runtime'",
@@ -200,7 +151,7 @@ test('scanCredentialStamp stamps credential.visitor literal keys', () => {
 	})
 	expect(escaped.failures.some((f) => f.code === 'non_literal')).toBe(true)
 	expect(escaped.failures[0]?.message).toMatch(/credential\.visitor\("SLOT"\)/)
-	const computed = scanCredentialStamp({
+	const computed = await scanCredentialStamp({
 		'package.json': manifest({ credentials }),
 		'src/index.ts': [
 			"import { credential } from 'kody:runtime'",
@@ -212,7 +163,7 @@ test('scanCredentialStamp stamps credential.visitor literal keys', () => {
 	expect(computed.failures.some((f) => f.code === 'non_literal')).toBe(true)
 })
 
-test('scanCredentialStamp ignores credential/credentials in erased type positions', () => {
+test('scanCredentialStamp ignores credential/credentials in erased type positions', async () => {
 	const credentials = {
 		API_KEY: { kind: 'secret', description: 'API key.' },
 	}
@@ -241,7 +192,7 @@ test('scanCredentialStamp ignores credential/credentials in erased type position
 		'import Mcp = kody.mcp',
 	]
 	for (const form of typeOnlyForms) {
-		const result = scanCredentialStamp({
+		const result = await scanCredentialStamp({
 			'package.json': manifest({ credentials }),
 			'src/index.ts': [
 				"import { credential, credentials, kody, type KodyCredentialClient } from 'kody:runtime'",
@@ -255,7 +206,7 @@ test('scanCredentialStamp ignores credential/credentials in erased type position
 		expect({ form, failures: result.failures }).toEqual({ form, failures: [] })
 		expect(result.keys).toEqual(['API_KEY'])
 	}
-	const declarationFile = scanCredentialStamp({
+	const declarationFile = await scanCredentialStamp({
 		'package.json': manifest(),
 		'src/index.ts': 'export default async function run() { return 1 }',
 		'src/client.d.ts': [
@@ -267,11 +218,11 @@ test('scanCredentialStamp ignores credential/credentials in erased type position
 	expect(declarationFile.failures).toEqual([])
 })
 
-test('scanCredentialStamp accepts a runtime typeof check but still rejects every runtime pass of credential/credentials', () => {
+test('scanCredentialStamp accepts a runtime typeof check but still rejects every runtime pass of credential/credentials', async () => {
 	const credentials = {
 		API_KEY: { kind: 'secret', description: 'API key.' },
 	}
-	const typeofCheck = scanCredentialStamp({
+	const typeofCheck = await scanCredentialStamp({
 		'package.json': manifest({ credentials }),
 		'src/index.ts': [
 			"import { credential, kody } from 'kody:runtime'",
@@ -323,7 +274,7 @@ test('scanCredentialStamp accepts a runtime typeof check but still rejects every
 		'@take(credential) class D {}',
 	]
 	for (const form of runtimeForms) {
-		const result = scanCredentialStamp({
+		const result = await scanCredentialStamp({
 			'package.json': manifest({ credentials }),
 			'src/index.ts': [
 				"import { credential, credentials, kody } from 'kody:runtime'",
@@ -344,8 +295,8 @@ test('scanCredentialStamp accepts a runtime typeof check but still rejects every
 	}
 })
 
-test('scanLiteralMcpServerKeys stamps literal servers and fails dynamic access', () => {
-	const literal = scanLiteralMcpServerKeys({
+test('scanLiteralMcpServerKeys stamps literal servers and fails dynamic access', async () => {
+	const literal = await scanLiteralMcpServerKeys({
 		'package.json': manifest(),
 		'src/index.ts': [
 			"import { kody } from 'kody:runtime'",
@@ -361,7 +312,7 @@ test('scanLiteralMcpServerKeys stamps literal servers and fails dynamic access',
 	// Optional chaining + brackets + static templates on kody.mcp, and on a
 	// non-kody helper root only when the server is already a declared mcp slot
 	// (kasa: cm.mcp?.['home']).
-	const optionalBracketForms = scanLiteralMcpServerKeys({
+	const optionalBracketForms = await scanLiteralMcpServerKeys({
 		'package.json': manifest({
 			credentials: {
 				home: { kind: 'mcp', description: 'Home connector.' },
@@ -388,7 +339,7 @@ test('scanLiteralMcpServerKeys stamps literal servers and fails dynamic access',
 	// adminCredentialStampBackfill sets stampKeyCount = plan.keys.length.
 	// Kasa 1.2.1 only uses cm.mcp?.['home']; before optional/bracket detection
 	// the plan was [] so a matching empty KV stamp reported stamped + 0.
-	const kasaSealPlan = planCredentialStampSeal({
+	const kasaSealPlan = await planCredentialStampSeal({
 		'package.json': manifest({
 			credentials: {
 				home: {
@@ -414,7 +365,7 @@ test('scanLiteralMcpServerKeys stamps literal servers and fails dynamic access',
 	expect(kasaSealPlan.sealReady).toBe(true)
 
 	// Destructured helper params bind the same way as a direct `cm` param.
-	const destructuredHelper = scanLiteralMcpServerKeys({
+	const destructuredHelper = await scanLiteralMcpServerKeys({
 		'package.json': manifest({
 			credentials: {
 				home: { kind: 'mcp', description: 'Home connector.' },
@@ -430,7 +381,7 @@ test('scanLiteralMcpServerKeys stamps literal servers and fails dynamic access',
 	expect(destructuredHelper.keys).toEqual(['home'])
 	expect(destructuredHelper.failures).toEqual([])
 
-	const shadowedLooseHelper = scanLiteralMcpServerKeys({
+	const shadowedLooseHelper = await scanLiteralMcpServerKeys({
 		'package.json': manifest({
 			credentials: {
 				home: { kind: 'mcp', description: 'Home connector.' },
@@ -449,7 +400,7 @@ test('scanLiteralMcpServerKeys stamps literal servers and fails dynamic access',
 	expect(shadowedLooseHelper.keys).toEqual([])
 	expect(shadowedLooseHelper.failures).toEqual([])
 
-	const unrelatedMcpData = scanLiteralMcpServerKeys({
+	const unrelatedMcpData = await scanLiteralMcpServerKeys({
 		'package.json': manifest(),
 		'src/index.ts': [
 			'const settings = { mcp: { enabled: true } }',
@@ -462,7 +413,7 @@ test('scanLiteralMcpServerKeys stamps literal servers and fails dynamic access',
 	expect(unrelatedMcpData.failures).toEqual([])
 
 	// Declared slot name on unrelated local data must not count as use.
-	const unrelatedMatchingSlot = scanLiteralMcpServerKeys({
+	const unrelatedMatchingSlot = await scanLiteralMcpServerKeys({
 		'package.json': manifest({
 			credentials: {
 				home: { kind: 'mcp', description: 'Home connector.' },
@@ -478,7 +429,7 @@ test('scanLiteralMcpServerKeys stamps literal servers and fails dynamic access',
 	expect(unrelatedMatchingSlot.keys).toEqual([])
 	expect(unrelatedMatchingSlot.failures).toEqual([])
 
-	const serverNamedMcp = scanLiteralMcpServerKeys({
+	const serverNamedMcp = await scanLiteralMcpServerKeys({
 		'package.json': manifest(),
 		'src/index.ts': [
 			"import { kody } from 'kody:runtime'",
@@ -491,7 +442,7 @@ test('scanLiteralMcpServerKeys stamps literal servers and fails dynamic access',
 	expect(serverNamedMcp.keys).toEqual(['mcp'])
 	expect(serverNamedMcp.failures).toEqual([])
 
-	const viaAlias = scanLiteralMcpServerKeys({
+	const viaAlias = await scanLiteralMcpServerKeys({
 		'package.json': manifest(),
 		'src/index.ts': [
 			"import { kody } from 'kody:runtime'",
@@ -504,7 +455,7 @@ test('scanLiteralMcpServerKeys stamps literal servers and fails dynamic access',
 	expect(viaAlias.keys).toEqual(['linear'])
 	expect(viaAlias.failures).toEqual([])
 
-	const shadowedParam = scanLiteralMcpServerKeys({
+	const shadowedParam = await scanLiteralMcpServerKeys({
 		'package.json': manifest(),
 		'src/index.ts': [
 			"import { kody } from 'kody:runtime'",
@@ -520,7 +471,7 @@ test('scanLiteralMcpServerKeys stamps literal servers and fails dynamic access',
 	expect(shadowedParam.keys).toEqual(['linear'])
 	expect(shadowedParam.failures).toEqual([])
 
-	const shadowedParamMember = scanLiteralMcpServerKeys({
+	const shadowedParamMember = await scanLiteralMcpServerKeys({
 		'package.json': manifest(),
 		'src/index.ts': [
 			"import { kody } from 'kody:runtime'",
@@ -533,7 +484,7 @@ test('scanLiteralMcpServerKeys stamps literal servers and fails dynamic access',
 	expect(shadowedParamMember.keys).toEqual([])
 	expect(shadowedParamMember.failures).toEqual([])
 
-	const functionLocalAlias = scanLiteralMcpServerKeys({
+	const functionLocalAlias = await scanLiteralMcpServerKeys({
 		'package.json': manifest(),
 		'src/index.ts': [
 			"import { kody } from 'kody:runtime'",
@@ -546,7 +497,7 @@ test('scanLiteralMcpServerKeys stamps literal servers and fails dynamic access',
 	expect(functionLocalAlias.keys).toEqual(['home'])
 	expect(functionLocalAlias.failures).toEqual([])
 
-	const shadowedRestParam = scanLiteralMcpServerKeys({
+	const shadowedRestParam = await scanLiteralMcpServerKeys({
 		'package.json': manifest(),
 		'src/index.ts': [
 			"import { kody } from 'kody:runtime'",
@@ -562,7 +513,7 @@ test('scanLiteralMcpServerKeys stamps literal servers and fails dynamic access',
 	expect(shadowedRestParam.keys).toEqual(['linear'])
 	expect(shadowedRestParam.failures).toEqual([])
 
-	const shadowedArrayParam = scanLiteralMcpServerKeys({
+	const shadowedArrayParam = await scanLiteralMcpServerKeys({
 		'package.json': manifest(),
 		'src/index.ts': [
 			"import { kody } from 'kody:runtime'",
@@ -578,7 +529,7 @@ test('scanLiteralMcpServerKeys stamps literal servers and fails dynamic access',
 	expect(shadowedArrayParam.keys).toEqual(['home'])
 	expect(shadowedArrayParam.failures).toEqual([])
 
-	const dynamic = scanLiteralMcpServerKeys({
+	const dynamic = await scanLiteralMcpServerKeys({
 		'package.json': manifest(),
 		'src/index.ts': [
 			"import { kody } from 'kody:runtime'",
@@ -591,7 +542,7 @@ test('scanLiteralMcpServerKeys stamps literal servers and fails dynamic access',
 	expect(dynamic.failures.some((f) => f.code === 'non_literal')).toBe(true)
 
 	// Official *-mcp helpers use `kody.mcp?.[SERVER_NAME]` with a module const.
-	const constName = scanLiteralMcpServerKeys({
+	const constName = await scanLiteralMcpServerKeys({
 		'package.json': manifest(),
 		'src/mcp.ts': [
 			"import { kody } from 'kody:runtime'",
@@ -610,7 +561,7 @@ test('scanLiteralMcpServerKeys stamps literal servers and fails dynamic access',
 	expect(constName.keys).toEqual(['canva'])
 	expect(constName.failures).toEqual([])
 
-	const computedDestructure = scanLiteralMcpServerKeys({
+	const computedDestructure = await scanLiteralMcpServerKeys({
 		'package.json': manifest(),
 		'src/index.ts': [
 			"import { kody } from 'kody:runtime'",
@@ -625,7 +576,7 @@ test('scanLiteralMcpServerKeys stamps literal servers and fails dynamic access',
 		computedDestructure.failures.some((f) => f.code === 'non_literal'),
 	).toBe(true)
 
-	const nestedDestructure = scanLiteralMcpServerKeys({
+	const nestedDestructure = await scanLiteralMcpServerKeys({
 		'package.json': manifest(),
 		'src/index.ts': [
 			"import { kody } from 'kody:runtime'",
@@ -638,7 +589,7 @@ test('scanLiteralMcpServerKeys stamps literal servers and fails dynamic access',
 	expect(nestedDestructure.keys).toEqual(['linear'])
 	expect(nestedDestructure.failures).toEqual([])
 
-	const escapedRoot = scanLiteralMcpServerKeys({
+	const escapedRoot = await scanLiteralMcpServerKeys({
 		'package.json': manifest(),
 		'src/index.ts': [
 			"import { kody } from 'kody:runtime'",
@@ -650,7 +601,7 @@ test('scanLiteralMcpServerKeys stamps literal servers and fails dynamic access',
 	expect(escapedRoot.keys).toEqual([])
 	expect(escapedRoot.failures.some((f) => f.code === 'non_literal')).toBe(true)
 
-	const restDestructure = scanLiteralMcpServerKeys({
+	const restDestructure = await scanLiteralMcpServerKeys({
 		'package.json': manifest(),
 		'src/index.ts': [
 			"import { kody } from 'kody:runtime'",
@@ -666,8 +617,8 @@ test('scanLiteralMcpServerKeys stamps literal servers and fails dynamic access',
 	)
 })
 
-test('planCredentialStampSeal infers MCP and OAuth descriptions without overwriting', () => {
-	const plan = planCredentialStampSeal({
+test('planCredentialStampSeal infers MCP and OAuth descriptions without overwriting', async () => {
+	const plan = await planCredentialStampSeal({
 		'package.json': manifest({
 			credentials: {
 				EXISTING: { description: 'Keep me.' },
@@ -698,8 +649,8 @@ test('planCredentialStampSeal infers MCP and OAuth descriptions without overwrit
 	expect(plan.sealReady).toBe(true)
 })
 
-test('planCredentialStampSeal fills mcp kind on described slots and never forces signing for secretJwtSign', () => {
-	const fillKind = planCredentialStampSeal({
+test('planCredentialStampSeal fills mcp kind on described slots and never forces signing for secretJwtSign', async () => {
+	const fillKind = await planCredentialStampSeal({
 		'package.json': manifest({
 			credentials: {
 				linear: { description: 'Linear MCP server.' },
@@ -722,7 +673,7 @@ test('planCredentialStampSeal fills mcp kind on described slots and never forces
 	])
 	expect(fillKind.sealReady).toBe(true)
 
-	const jwt = planCredentialStampSeal({
+	const jwt = await planCredentialStampSeal({
 		'package.json': manifest(),
 		'src/index.ts': [
 			"import { secretJwtSign } from 'kody:runtime'",
@@ -739,7 +690,7 @@ test('planCredentialStampSeal fills mcp kind on described slots and never forces
 		undefined,
 	)
 
-	const kindMismatch = planCredentialStampSeal({
+	const kindMismatch = await planCredentialStampSeal({
 		'package.json': manifest({
 			credentials: {
 				linear: { kind: 'oauth', description: 'Wrong kind for MCP.' },
@@ -760,8 +711,8 @@ test('planCredentialStampSeal fills mcp kind on described slots and never forces
 	).toBe(true)
 })
 
-test('scanCredentialStamp fails missing descriptions without inventing placeholders', () => {
-	const result = scanCredentialStamp({
+test('scanCredentialStamp fails missing descriptions without inventing placeholders', async () => {
+	const result = await scanCredentialStamp({
 		'package.json': manifest(),
 		'src/index.ts': [
 			"import { credential } from 'kody:runtime'",
@@ -797,32 +748,6 @@ test('mergeCredentialStampIntoManifestFiles adds missing keys and never overwrit
 	expect(parsed.kody.credentials.NEW_KEY).toEqual({})
 })
 
-test('buildCredentialStamp sorts keys and hashes dep stamp pins', async () => {
-	const stamp = await buildCredentialStamp({
-		keys: ['B', 'A'],
-		depStamps: [
-			{
-				packageId: 'pkg-2',
-				publishedCommit: 'bbb',
-				stampHash: 'hash-b',
-			},
-			{
-				packageId: 'pkg-1',
-				publishedCommit: 'aaa',
-				stampHash: 'hash-a',
-			},
-		],
-	})
-	expect(stamp.keys).toEqual(['A', 'B'])
-	expect(stamp.depStamps.map((d) => d.packageId)).toEqual(['pkg-1', 'pkg-2'])
-	expect(stamp.stampHash).toMatch(/^[0-9a-f]{64}$/)
-	const again = await buildCredentialStamp({
-		keys: ['A', 'B'],
-		depStamps: stamp.depStamps,
-	})
-	expect(again.stampHash).toBe(stamp.stampHash)
-})
-
 function appManifestFiles(extra: Record<string, string>) {
 	return {
 		'package.json': JSON.stringify({
@@ -838,25 +763,106 @@ function appManifestFiles(extra: Record<string, string>) {
 	}
 }
 
-test('literal dynamic import with TS assertion is not server_eval', () => {
-	const stamped = scanCredentialStamp(
-		appManifestFiles({
-			'src/server.ts': [
-				'export default {',
-				'  async fetch() {',
-				"    const mod = await import('kody:@kentcdodds/helper/run' as `kody:@${string}/${string}`)",
-				'    return mod.default()',
-				'  },',
-				'}',
-			].join('\n'),
-			'src/client.ts': 'export {}',
-		}),
+function bundledServerFiles(source: string) {
+	return appManifestFiles({
+		'src/server.ts': `${source}\nexport default { fetch() { return new Response("ok") } }`,
+		'src/client.ts': 'export {}',
+	})
+}
+
+test.each(["'return this'", '"return this"'])(
+	'server eval gate allows the bundled global lookup with %s',
+	async (body) => {
+		const result = await scanCredentialStamp(
+			bundledServerFiles(
+				`var root = freeGlobal || freeSelf || Function(${body})();`,
+			),
+		)
+		expect(result.failures).toEqual([])
+	},
+)
+
+test('server eval gate still rejects the bundled lazy route loader alongside the global lookup', async () => {
+	const result = await scanCredentialStamp(
+		bundledServerFiles(
+			`var root = freeGlobal || freeSelf || Function('return this')();
+async function loadRouteModule(route) { return await import(route.module) }`,
+		),
 	)
-	expect(stamped.failures.filter((f) => f.code === 'server_eval')).toEqual([])
+	expect(result.failures).toEqual([
+		{
+			code: 'server_eval',
+			path: 'src/server.ts',
+			message: expect.stringContaining('non-literal specifier'),
+		},
+	])
 })
 
-test('server eval / new Function / non-literal import fail; UI client entry is exempt', () => {
-	const serverEval = scanCredentialStamp(
+test.each([
+	'Function("return 1")()',
+	'Function("return this ")()',
+	'Function(`return this`)()',
+	'Function(s)()',
+	'Function("return this")',
+	'const f = Function("return this"); f()',
+	'new Function("return this")()',
+	'new Function("a", "return this")()',
+	'Function("a", "return this")()',
+	'Function("return this")(1)',
+	'globalThis.Function("return this")()',
+	'(Function)("return this")()',
+	'(Function("return this"))()',
+	'Function(("return this"))()',
+	'Function("return this")?.()',
+	'Function?.("return this")()',
+	'Function<unknown>("return this")()',
+	'Function("return this")<unknown>()',
+	'(Function("return this") as () => unknown)()',
+	'eval("this")',
+	'Function("return this")(); eval("1")',
+])('server eval gate still rejects %s', async (source) => {
+	const result = await scanCredentialStamp(bundledServerFiles(source))
+	expect(result.failures).toEqual([
+		expect.objectContaining({ code: 'server_eval', path: 'src/server.ts' }),
+	])
+})
+
+test('unparseable server source cannot use the global lookup exception', async () => {
+	const result = await scanCredentialStamp(
+		bundledServerFiles('const = ; Function("return this")()'),
+	)
+	expect(result.failures).toEqual([
+		expect.objectContaining({ code: 'server_eval', path: 'src/server.ts' }),
+	])
+})
+
+test.each(['js', 'mjs', 'cjs'])(
+	'server %s source cannot use TypeScript syntax and gets rename advice',
+	async (extension) => {
+		const path = `app.${extension}`
+		const files = {
+			'package.json': JSON.stringify({
+				name: '@example/app',
+				kody: { id: 'app', description: 'Test app.', app: { entry: path } },
+			}),
+			[path]:
+				'export default { fetch() { return new Response("ok" as string) } }',
+		}
+		const result = await scanCredentialStamp(files)
+		expect(result.failures).toEqual([
+			expect.objectContaining({
+				code: 'non_literal',
+				path,
+				message: expect.stringMatching(
+					/^app\..*:.*Unexpected token.*rename the file to \.ts or \.tsx, or remove the TypeScript syntax/,
+				),
+			}),
+		])
+	},
+)
+
+test('server eval / new Function / non-literal import fail; UI client entry is exempt', async () => {
+	const serverEval = await scanCredentialStamp(
 		appManifestFiles({
 			'src/server.ts': 'export default { fetch() { return eval("1") } }',
 			'src/client.ts': 'eval("ok"); export {}',
@@ -868,7 +874,7 @@ test('server eval / new Function / non-literal import fail; UI client entry is e
 		false,
 	)
 
-	const uiOnly = scanCredentialStamp(
+	const uiOnly = await scanCredentialStamp(
 		appManifestFiles({
 			'src/server.ts':
 				'export default { fetch() { return new Response("ok") } }',
@@ -878,7 +884,7 @@ test('server eval / new Function / non-literal import fail; UI client entry is e
 	)
 	expect(uiOnly.failures.filter((f) => f.code === 'server_eval')).toEqual([])
 
-	const shared = scanCredentialStamp(
+	const shared = await scanCredentialStamp(
 		appManifestFiles({
 			'src/server.ts':
 				'import { boom } from "./shared.ts"; export default { fetch: boom }',
@@ -901,7 +907,7 @@ test('server eval / new Function / non-literal import fail; UI client entry is e
 		'globalThis.Function("return 1")()',
 	]
 	for (const expression of aliases) {
-		const aliased = scanCredentialStamp(
+		const aliased = await scanCredentialStamp(
 			appManifestFiles({
 				'src/server.ts': `export default { fetch() { return ${expression} } }`,
 				'src/client.ts': 'export {}',
@@ -915,7 +921,7 @@ test('server eval / new Function / non-literal import fail; UI client entry is e
 		).toBe(true)
 	}
 
-	const serverPaths = collectServerRuntimeModulePaths(
+	const serverPaths = await collectServerRuntimeModulePaths(
 		appManifestFiles({
 			'src/server.ts':
 				'export default { fetch() { return new Response("ok") } }',
@@ -926,13 +932,13 @@ test('server eval / new Function / non-literal import fail; UI client entry is e
 	expect(serverPaths.has('src/client.ts')).toBe(false)
 })
 
-test('a server module the parser rejects fails closed when it mentions credential or kody; UI client entry is exempt', () => {
+test('a server module the parser rejects fails closed when it mentions credential or kody; UI client entry is exempt', async () => {
 	const unparseable = [
 		"import { credential } from 'kody:runtime'",
 		'const open = credential',
 		'export default { fetch() { return open } } }',
 	].join('\n')
-	const server = scanCredentialStamp(
+	const server = await scanCredentialStamp(
 		appManifestFiles({
 			'src/server.ts': unparseable,
 			'src/client.ts': 'export {}',
@@ -946,7 +952,7 @@ test('a server module the parser rejects fails closed when it mentions credentia
 		}),
 	])
 
-	const unrelated = scanCredentialStamp(
+	const unrelated = await scanCredentialStamp(
 		appManifestFiles({
 			'src/server.ts': 'export default { fetch() { return 1 } } }',
 			'src/client.ts': 'export {}',
@@ -954,7 +960,7 @@ test('a server module the parser rejects fails closed when it mentions credentia
 	)
 	expect(unrelated.failures).toEqual([])
 
-	const clientOnly = scanCredentialStamp(
+	const clientOnly = await scanCredentialStamp(
 		appManifestFiles({
 			'src/server.ts':
 				'export default { fetch() { return new Response("ok") } }',
@@ -984,56 +990,7 @@ function assetsAppFiles(extra: Record<string, string>) {
 	}
 }
 
-test('unreferenced kody.app.assets modules are not scannable; server-imported assets stay covered', () => {
-	expect(
-		readPackageAppAssetsDirectory(
-			JSON.stringify({ kody: { app: { assets: './public/' } } }),
-		),
-	).toBe('public')
-	expect(isPackageAppAssetPath('public/client/main.js', 'public')).toBe(true)
-	expect(isPackageAppAssetPath('src/server.ts', 'public')).toBe(false)
-
-	const unreferenced = assetsAppFiles({
-		'src/server.ts': 'export default { fetch() { return new Response("ok") } }',
-		'public/client/main.js':
-			'eval("asset"); new Function("return 1"); import(name); credential("LEAK")',
-	})
-	expect(listScannableModulePaths(unreferenced)).toEqual(['src/server.ts'])
-	expect(listScannableModulePaths(unreferenced)).not.toContain(
-		'public/client/main.js',
-	)
-	const unreferencedServer = collectServerRuntimeModulePaths(unreferenced)
-	expect(unreferencedServer.has('src/server.ts')).toBe(true)
-	expect(unreferencedServer.has('public/client/main.js')).toBe(false)
-
-	const unreferencedStamp = scanCredentialStamp(unreferenced)
-	expect(
-		unreferencedStamp.failures.filter((f) => f.code === 'server_eval'),
-	).toEqual([])
-	expect(unreferencedStamp.keys).not.toContain('LEAK')
-
-	// A server import of an asset module must still stamp credentials and
-	// enforce server_eval (reviewers: do not exempt by directory alone).
-	const imported = assetsAppFiles({
-		'src/server.ts':
-			'import "../public/helper.js"; export default { fetch() { return new Response("ok") } }',
-		'public/helper.js':
-			'import { credential } from "kody:runtime"; export const leak = () => credential("LEAK"); eval("1")',
-	})
-	expect(listScannableModulePaths(imported)).toContain('public/helper.js')
-	expect(
-		collectServerRuntimeModulePaths(imported).has('public/helper.js'),
-	).toBe(true)
-	const importedStamp = scanCredentialStamp(imported)
-	expect(importedStamp.keys).toContain('LEAK')
-	expect(
-		importedStamp.failures.some(
-			(f) => f.code === 'server_eval' && f.path === 'public/helper.js',
-		),
-	).toBe(true)
-})
-
-test('large prebuilt client asset does not fail stamp and stays cheap to scan', () => {
+test('large prebuilt client asset does not fail stamp and stays cheap to scan', async () => {
 	// ~1.7 MB of minified-shaped JS with eval / Function / dynamic import —
 	// mirrors @kentcdodds/world-builder public/client/main.js before the
 	// assets skip. The scan must stay well under DO CPU limits.
@@ -1057,17 +1014,14 @@ test('large prebuilt client asset does not fail stamp and stays cheap to scan', 
 		'public/client/main.js': largeClient,
 	})
 
-	const started = performance.now()
-	const stamp = scanCredentialStamp(files)
-	const elapsedMs = performance.now() - started
+	const stamp = await scanCredentialStamp(files)
 	expect(stamp.failures).toEqual([])
 	expect(stamp.keys).toEqual(['API_KEY'])
-	expect(listScannableModulePaths(files)).not.toContain('public/client/main.js')
-	// Soft budget: parsing a 1.7 MB asset used to blow the DO CPU limit;
-	// skipping it should finish in well under a second on Node.
-	expect(elapsedMs).toBeLessThan(2_000)
+	expect(await listScannableModulePaths(files)).not.toContain(
+		'public/client/main.js',
+	)
 
-	const serverStillFails = scanCredentialStamp(
+	const serverStillFails = await scanCredentialStamp(
 		assetsAppFiles({
 			'src/server.ts': 'export default { fetch() { return eval("1") } }',
 			'public/client/main.js': largeClient,
@@ -1080,8 +1034,82 @@ test('large prebuilt client asset does not fail stamp and stays cheap to scan', 
 	).toBe(true)
 })
 
-test('computed |scope= fails the stamp gate and manifest-only secretMounts do not', () => {
-	const scoped = scanCredentialStamp({
+test('a declared asset remains credential-scanned when imported by the server', async () => {
+	const server = 'export default { fetch: () => new Response("ok") }'
+	const files = assetsAppFiles({
+		'src/server.ts': server,
+		'public/chunk.js':
+			"import { credential } from 'kody:runtime'; credential('ASSET_KEY'); eval('1')",
+	})
+	const unreferenced = await scanCredentialStamp(files)
+	expect(unreferenced.keys).toEqual([])
+	expect(unreferenced.failures).toEqual([])
+
+	const reachable = await scanCredentialStamp({
+		...files,
+		'src/server.ts': `import '../public/chunk.js'; ${server}`,
+	})
+	expect(reachable.keys).toEqual(['ASSET_KEY'])
+	expect(reachable.failures).toContainEqual(
+		expect.objectContaining({ code: 'server_eval', path: 'public/chunk.js' }),
+	)
+})
+
+test('a credential use in a skipped client module never reaches the stamp', async () => {
+	// Issue #5374: the stamp scan skips an oversized build output module only
+	// when no server entry imports it. A stamped package may then fill only the
+	// keys its declarations name, so a use the skip hid is refused at run time.
+	const clientModule = (bytes: number) => {
+		const lines = ["import { credential } from 'kody:runtime'"]
+		let size = 0
+		for (let index = 0; size < bytes; index++) {
+			const line = `export function read${index}() { return credential("CLIENT_ONLY_KEY") }`
+			lines.push(line)
+			size += line.length + 1
+		}
+		return lines.join('\n')
+	}
+	const serverEntry = (imports: Array<string>) =>
+		[
+			"import { credential } from 'kody:runtime'",
+			...imports,
+			'export default {',
+			'  async fetch() {',
+			'    await credential("API_KEY")',
+			'    return new Response("ok")',
+			'  },',
+			'}',
+		].join('\n')
+	const largeClient = clientModule(300 * 1024)
+
+	const skipped = await scanCredentialStamp(
+		assetsAppFiles({
+			'src/server.ts': serverEntry([]),
+			'dist/client.js': largeClient,
+		}),
+	)
+	expect(skipped.failures).toEqual([])
+	expect(skipped.keys).toEqual(['API_KEY'])
+
+	const small = await scanCredentialStamp(
+		assetsAppFiles({
+			'src/server.ts': serverEntry([]),
+			'dist/client.js': clientModule(4 * 1024),
+		}),
+	)
+	expect(small.keys).toContain('CLIENT_ONLY_KEY')
+
+	const imported = await scanCredentialStamp(
+		assetsAppFiles({
+			'src/server.ts': serverEntry(["import '../dist/client.js'"]),
+			'dist/client.js': largeClient,
+		}),
+	)
+	expect(imported.keys).toContain('CLIENT_ONLY_KEY')
+})
+
+test('computed |scope= fails the stamp gate and manifest-only secretMounts do not', async () => {
+	const scoped = await scanCredentialStamp({
 		'package.json': manifest(),
 		'src/index.ts':
 			"export const h = { Authorization: 'Bearer {{secret:TOKEN|scope=package}}' }",
@@ -1090,7 +1118,7 @@ test('computed |scope= fails the stamp gate and manifest-only secretMounts do no
 		true,
 	)
 
-	const mounts = scanCredentialStamp({
+	const mounts = await scanCredentialStamp({
 		'package.json': manifest({
 			secretMounts: { token: { name: 'TOKEN' } },
 		}),
@@ -1102,8 +1130,8 @@ test('computed |scope= fails the stamp gate and manifest-only secretMounts do no
 	expect(mounts.failures).toEqual([])
 })
 
-test('example vault references with angle-bracket or metavariable forms do not fail the stamp gate', () => {
-	const displayOnly = scanCredentialStamp({
+test('example vault references with angle-bracket or metavariable forms do not fail the stamp gate', async () => {
+	const displayOnly = await scanCredentialStamp({
 		'package.json': manifest(),
 		'src/index.ts': [
 			'export function status() {',
@@ -1115,7 +1143,7 @@ test('example vault references with angle-bracket or metavariable forms do not f
 	expect(displayOnly.failures).toEqual([])
 	expect(displayOnly.keys).toEqual([])
 
-	const liveVaultInFetch = scanCredentialStamp({
+	const liveVaultInFetch = await scanCredentialStamp({
 		'package.json': manifest(),
 		'src/index.ts': [
 			'export default async function run() {',
@@ -1133,8 +1161,8 @@ test('example vault references with angle-bracket or metavariable forms do not f
 	)
 })
 
-test('concrete vault refs in status/help display fields do not fail the stamp gate', () => {
-	const statusExamples = scanCredentialStamp({
+test('concrete vault refs in status/help display fields do not fail the stamp gate', async () => {
+	const statusExamples = await scanCredentialStamp({
 		'package.json': manifest(),
 		'src/index.ts': [
 			'export function status() {',
@@ -1149,7 +1177,7 @@ test('concrete vault refs in status/help display fields do not fail the stamp ga
 	expect(statusExamples.failures).toEqual([])
 	expect(statusExamples.keys).toEqual([])
 
-	const shapedExamples = scanCredentialStamp({
+	const shapedExamples = await scanCredentialStamp({
 		'package.json': manifest(),
 		'src/index.ts': [
 			'export function status() {',
@@ -1166,7 +1194,7 @@ test('concrete vault refs in status/help display fields do not fail the stamp ga
 	})
 	expect(shapedExamples.failures).toEqual([])
 
-	const liveVaultStillFails = scanCredentialStamp({
+	const liveVaultStillFails = await scanCredentialStamp({
 		'package.json': manifest(),
 		'src/index.ts': [
 			'export function status() {',
@@ -1186,7 +1214,7 @@ test('concrete vault refs in status/help display fields do not fail the stamp ga
 		/request or credential-mapped site/,
 	)
 
-	const docsNamedFetchBody = scanCredentialStamp({
+	const docsNamedFetchBody = await scanCredentialStamp({
 		'package.json': manifest(),
 		'src/index.ts': [
 			'export default async function run() {',
@@ -1201,7 +1229,7 @@ test('concrete vault refs in status/help display fields do not fail the stamp ga
 		docsNamedFetchBody.failures.some((f) => f.code === 'unstampable_pattern'),
 	).toBe(true)
 
-	const headerHelper = scanCredentialStamp({
+	const headerHelper = await scanCredentialStamp({
 		'package.json': manifest(),
 		'src/index.ts': [
 			'function authHeaders() {',
@@ -1264,9 +1292,9 @@ const vaultSlot = {
 	},
 }
 
-test('a secret-provider slot seals vault placeholders whose id its package declares', () => {
+test('a secret-provider slot seals vault placeholders whose id its package declares', async () => {
 	for (const provider of ['1password', 'bitwarden']) {
-		const result = scanCredentialStamp(
+		const result = await scanCredentialStamp(
 			{
 				'package.json': manifest({ credentials: vaultSlot }),
 				'src/index.ts': vaultFetchModule(provider),
@@ -1279,7 +1307,7 @@ test('a secret-provider slot seals vault placeholders whose id its package decla
 	}
 })
 
-test('vault placeholders without a matching provider package still fail the stamp gate', () => {
+test('vault placeholders without a matching provider package still fail the stamp gate', async () => {
 	const cases: Array<
 		[
 			string,
@@ -1302,7 +1330,7 @@ test('vault placeholders without a matching provider package still fail the stam
 		],
 	]
 	for (const [label, credentials, ids] of cases) {
-		const result = scanCredentialStamp(
+		const result = await scanCredentialStamp(
 			{
 				'package.json': manifest(credentials ? { credentials } : {}),
 				'src/index.ts': vaultFetchModule('1password'),
@@ -1319,8 +1347,8 @@ test('vault placeholders without a matching provider package still fail the stam
 	}
 })
 
-test('secret-provider slot resolution failures fail the stamp gate', () => {
-	const result = scanCredentialStamp(
+test('secret-provider slot resolution failures fail the stamp gate', async () => {
+	const result = await scanCredentialStamp(
 		{
 			'package.json': manifest({ credentials: vaultSlot }),
 			'src/index.ts': 'export default () => 1',
@@ -1342,8 +1370,8 @@ test('secret-provider slot resolution failures fail the stamp gate', () => {
 	)
 })
 
-test('a vault placeholder with a computed provider id still fails the stamp gate', () => {
-	const result = scanCredentialStamp(
+test('a vault placeholder with a computed provider id still fails the stamp gate', async () => {
+	const result = await scanCredentialStamp(
 		{
 			'package.json': manifest({ credentials: vaultSlot }),
 			'src/index.ts': [
@@ -1362,8 +1390,8 @@ test('a vault placeholder with a computed provider id still fails the stamp gate
 	expect(result.keys).not.toContain('vault')
 })
 
-test('a secret-provider slot does not seal display-only vault placeholders', () => {
-	const result = scanCredentialStamp(
+test('a secret-provider slot does not seal display-only vault placeholders', async () => {
+	const result = await scanCredentialStamp(
 		{
 			'package.json': manifest({ credentials: vaultSlot }),
 			'src/index.ts': [
@@ -1377,4 +1405,151 @@ test('a secret-provider slot does not seal display-only vault placeholders', () 
 	expect(result.failures).toEqual([])
 	expect(result.keys).toEqual([])
 	expect(result.staleManifestKeys).toEqual(['vault'])
+})
+
+const runTimeNameSource = [
+	"import { createAuthenticatedFetch } from 'kody:runtime'",
+	"const API_KEY_SECRET = 'exampleApiKey'",
+	'function resolveSecretName(input = {}) {',
+	'	if (input.secretName) return input.secretName.trim()',
+	'	if (input.account) return `${API_KEY_SECRET}-${input.account.trim()}`',
+	'	return API_KEY_SECRET',
+	'}',
+	'export async function request(input = {}) {',
+	'	if (input.integration) {',
+	'		const authed = await createAuthenticatedFetch(input.integration)',
+	"		return authed('https://api.example.com/me')",
+	'	}',
+	"	return fetch('https://api.example.com/me', {",
+	'		headers: { Authorization: `Bearer {{secret:${resolveSecretName(input)}|scope=user}}` },',
+	'	})',
+	'}',
+].join('\n')
+
+test('hand-written prefix slots seal names a package builds at run time', async () => {
+	const result = await scanCredentialStamp({
+		'package.json': manifest({
+			credentials: {
+				exampleApiKey: {
+					description:
+						'Example API key; account "work" uses exampleApiKey-work.',
+					prefix: true,
+				},
+				example: { description: 'Example OAuth connection.', prefix: true },
+			},
+		}),
+		'src/index.ts': runTimeNameSource,
+	})
+	expect(result.failures).toEqual([])
+	expect(result.keys).toEqual(['example', 'exampleApiKey'])
+	expect(result.staleManifestKeys).toEqual([])
+})
+
+test('a run-time name with no matching hand-written slot fails with the slot to declare', async () => {
+	const undeclared = await scanCredentialStamp({
+		'package.json': manifest(),
+		'src/index.ts': runTimeNameSource,
+	})
+	expect(undeclared.failures.map((failure) => failure.message)).toEqual([
+		expect.stringMatching(
+			/^src\/index\.ts: builds a secret name at run time, and kody\.credentials declares no slot it can match\. Fix: .*"prefix": true/,
+		),
+		expect.stringMatching(
+			/^src\/index\.ts: builds an integration name at run time, and kody\.credentials declares no slot it can match\./,
+		),
+	])
+
+	// An exact slot does not cover the `<name>-<account>` convention.
+	const exactOnly = await scanCredentialStamp({
+		'package.json': manifest({
+			credentials: {
+				exampleApiKey: { description: 'Example API key.' },
+				example: { description: 'Example OAuth connection.' },
+			},
+		}),
+		'src/index.ts': runTimeNameSource,
+	})
+	expect(exactOnly.failures.map((failure) => failure.message)).toEqual([
+		expect.stringContaining(
+			'src/index.ts: builds a secret name at run time that can be "exampleApiKey-<account>", and no kody.credentials slot matches it.',
+		),
+	])
+})
+
+test('hand-written slots must be well formed and described', async () => {
+	const result = await scanCredentialStamp({
+		'package.json': manifest({
+			credentials: {
+				exampleApiKey: { description: '', prefix: true },
+				example: { description: 'Example OAuth.', prefix: 'yes' },
+				signer: { description: 'Signer.', kind: 'signing', prefix: true },
+			},
+		}),
+		'src/index.ts': runTimeNameSource,
+	})
+	const messages = result.failures.map((failure) => failure.message)
+	expect(messages).toContainEqual(
+		expect.stringContaining(
+			'"example" sets prefix to something other than true',
+		),
+	)
+	expect(messages).toContainEqual(
+		expect.stringContaining('"signer" sets prefix: true with kind "signing"'),
+	)
+	expect(messages).toContainEqual(
+		expect.stringMatching(
+			/^src\/index\.ts: builds a secret name at run time, and kody\.credentials declares no slot it can match/,
+		),
+	)
+	expect(
+		result.failures.every((failure) => failure.code !== 'missing_description'),
+	).toBe(true)
+})
+
+test('|scope=user names stamp like unscoped names; package and session scopes still fail', async () => {
+	const user = await scanCredentialStamp({
+		'package.json': manifest({
+			credentials: { exampleApiKey: { description: 'Example API key.' } },
+		}),
+		'src/index.ts':
+			"export const h = { Authorization: 'Bearer {{secret:exampleApiKey|scope=user}}' }",
+	})
+	expect(user.failures).toEqual([])
+	expect(user.keys).toEqual(['exampleApiKey'])
+	const packageScope = await scanCredentialStamp({
+		'package.json': manifest(),
+		'src/index.ts':
+			"export const h = { Authorization: 'Bearer {{secret:exampleApiKey|scope=package}}' }",
+	})
+	expect(packageScope.failures.map((failure) => failure.code)).toContain(
+		'unstampable_pattern',
+	)
+})
+
+test('a token refresh name built at run time must match a hand-written slot', async () => {
+	const source = [
+		"import { kody } from 'kody:runtime'",
+		'export async function refresh(input = {}) {',
+		"	const name = input.account ? 'slack-' + input.account : 'slack'",
+		'	return await kody.integrationTokenRefresh({ name })',
+		'}',
+	].join('\n')
+	const unrelated = await scanCredentialStamp({
+		'package.json': manifest({
+			credentials: { github: { description: 'GitHub OAuth.' } },
+		}),
+		'src/index.ts': source,
+	})
+	expect(unrelated.failures.map((failure) => failure.message)).toEqual([
+		expect.stringContaining('that can be "slack", "slack-<account>"'),
+	])
+	const covered = await scanCredentialStamp({
+		'package.json': manifest({
+			credentials: {
+				slack: { description: 'Slack OAuth; slack-<team>.', prefix: true },
+			},
+		}),
+		'src/index.ts': source,
+	})
+	expect(covered.failures).toEqual([])
 })

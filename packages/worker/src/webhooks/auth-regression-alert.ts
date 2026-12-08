@@ -1,8 +1,8 @@
+import { mapWithConcurrency } from '#worker/concurrency.ts'
 import * as Sentry from '@sentry/cloudflare'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	listWebhookOwners,
-	mapWithConcurrency,
 	readWebhookDeliveries,
 	webhookOwnerScanConcurrency,
 	type WebhookDelivery,
@@ -15,10 +15,10 @@ import {
  * requirement its sender cannot meet). Each regression is its own Sentry
  * issue, fingerprinted by endpoint, with a per-endpoint cooldown.
  */
-export const webhookAuthRegressionRecentWindowMinutes = 60
-export const webhookAuthRegressionLookbackDays = 7
-export const webhookAuthRegressionMinStreak = 3
-export const webhookAuthRegressionCooldownMinutes = 24 * 60
+const webhookAuthRegressionRecentWindowMinutes = 60
+const webhookAuthRegressionLookbackDays = 7
+const webhookAuthRegressionMinStreak = 3
+const webhookAuthRegressionCooldownMinutes = 24 * 60
 export const webhookAuthRegressionKvKeyPrefix =
 	'ops-alert:webhook-auth-regression:v1:'
 
@@ -223,7 +223,7 @@ async function isOnCooldown(input: {
 			input.now.getTime() - lastSentMs < input.cooldownMinutes * 60_000
 		)
 	} catch (error) {
-		console.debug('webhook-auth-regression-cooldown-read-failed', error)
+		console.info('webhook-auth-regression-cooldown-read-failed', error)
 		return false
 	}
 }

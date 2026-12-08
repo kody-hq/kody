@@ -17,7 +17,7 @@ export async function openOffice(bytes: ArrayBuffer) {
 		const file = zip.file(path)
 		if (!file) return
 		return new Promise<Uint8Array>((resolve, reject) => {
-			const chunks: Uint8Array[] = []
+			const chunks: Array<Uint8Array> = []
 			let length = 0
 			// JSZip exposes this browser stream API but omits it from JSZipObject's types.
 			const stream = (

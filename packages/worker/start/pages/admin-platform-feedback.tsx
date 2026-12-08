@@ -1,14 +1,12 @@
 /** @jsxImportSource @emotion/react */
+import { Button } from '../components/button.tsx'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
-import { SiteLink } from '../components/site-link.tsx'
 import { css } from '@emotion/react'
+import { renderEmailMarkdown } from '@kody-internal/shared/email/markdown.ts'
 import { useRouter } from '@tanstack/react-router'
 import { formatTimestamp } from '../components/local-timestamp.tsx'
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
-import {
-	cardCss,
-	getGhostButtonCss,
-} from '#universal/styles/style-primitives.ts'
+import { cardCss } from '#universal/styles/style-primitives.ts'
 import type {
 	AdminPlatformFeedbackLoaderData,
 	AdminPlatformFeedbackListItem,
@@ -56,6 +54,13 @@ const untrustedTextCss = css({
 	overflowWrap: 'anywhere',
 	fontFamily: 'inherit',
 })
+const feedbackMarkdownCss = css({
+	minWidth: 0,
+	overflowWrap: 'anywhere',
+	'& .kody-text': { color: `${colors.text} !important` },
+	'& .kody-link': { color: `${colors.primaryText} !important` },
+	'& > :last-child': { marginBottom: '0 !important' },
+})
 function readFilterState(href: string): FeedbackFilterState {
 	const url = new URL(href, 'http://localhost')
 	return {
@@ -102,6 +107,14 @@ function buildHrefWithUpdatedFilters(
 function feedbackTitle(feedback: AdminPlatformFeedbackListItem) {
 	return `${feedback.category}: ${feedback.summary_untrusted}`
 }
+function renderFeedbackDetailsMarkdown(details: string) {
+	try {
+		return renderEmailMarkdown(details).html
+	} catch {
+		return ''
+	}
+}
+
 export function AdminPlatformFeedbackPage({
 	payload: data,
 	currentHref,
@@ -109,7 +122,6 @@ export function AdminPlatformFeedbackPage({
 	payload: AdminPlatformFeedbackLoaderData
 	currentHref: string
 }) {
-	const secondaryButtonCss = getGhostButtonCss({ size: 'sm' })
 	const pending = false
 	const message = null
 	const status: string = 'ready'
@@ -117,6 +129,9 @@ export function AdminPlatformFeedbackPage({
 	const replaceLocation = (href: string) =>
 		void router.navigate({ href, replace: true, resetScroll: false })
 	const selectedFeedback = data.selectedFeedback
+	const detailsHtml = selectedFeedback
+		? renderFeedbackDetailsMarkdown(selectedFeedback.details_untrusted)
+		: ''
 	const selectedFeedbackId = readSelectedFeedbackId(currentHref)
 	const filters = readFilterState(currentHref)
 	const totalPages = data
@@ -190,7 +205,7 @@ export function AdminPlatformFeedbackPage({
 								))}
 							</RecordTableSelect>
 							{hasActiveFilters ? (
-								<button
+								<Button
 									type="button"
 									onClick={() => {
 										replaceLocation(
@@ -200,18 +215,18 @@ export function AdminPlatformFeedbackPage({
 											}),
 										)
 									}}
-									css={secondaryButtonCss}
+									variant="secondary"
 								>
 									Clear filters
-								</button>
+								</Button>
 							) : null}
 						</>
 					}
 					columns={[
 						{ key: 'category', label: 'Category', primary: true },
-						{ key: 'summary', label: 'Summary', drop: 1 },
+						{ key: 'summary', label: 'Summary' },
 						{ key: 'status', label: 'Status' },
-						{ key: 'id', label: 'Feedback id', drop: 3 },
+						{ key: 'id', label: 'Feedback id' },
 						{ key: 'created', label: 'Created' },
 					]}
 					rows={data.feedback.map((feedback) => ({
@@ -256,15 +271,13 @@ export function AdminPlatformFeedbackPage({
 								}}
 							>
 								{data.page > 1 ? (
-									<SiteLink
+									<Button
 										href={buildPageHref(currentHref, data.page - 1)}
-										css={{
-											...secondaryButtonCss,
-											textDecoration: 'none',
-										}}
+										variant="secondary"
+										css={{ textDecoration: 'none' }}
 									>
 										Previous
-									</SiteLink>
+									</Button>
 								) : null}
 								<span
 									css={{
@@ -275,15 +288,13 @@ export function AdminPlatformFeedbackPage({
 									Page {data.page} of {totalPages}
 								</span>
 								{data.page < totalPages ? (
-									<SiteLink
+									<Button
 										href={buildPageHref(currentHref, data.page + 1)}
-										css={{
-											...secondaryButtonCss,
-											textDecoration: 'none',
-										}}
+										variant="secondary"
+										css={{ textDecoration: 'none' }}
 									>
 										Next
-									</SiteLink>
+									</Button>
 								) : null}
 							</nav>
 						) : null
@@ -384,9 +395,16 @@ export function AdminPlatformFeedbackPage({
 								</section>
 								<section css={cardCss}>
 									<strong>Details (untrusted)</strong>
-									<pre css={untrustedTextCss}>
-										{selectedFeedback.details_untrusted}
-									</pre>
+									{detailsHtml ? (
+										<div
+											css={feedbackMarkdownCss}
+											dangerouslySetInnerHTML={{ __html: detailsHtml }}
+										/>
+									) : (
+										<pre css={untrustedTextCss}>
+											{selectedFeedback.details_untrusted}
+										</pre>
+									)}
 								</section>
 								<section css={cardCss}>
 									<strong>Admin note</strong>
@@ -404,7 +422,7 @@ export function AdminPlatformFeedbackPage({
 									<strong>Resolution note</strong>
 									<p
 										css={{
-											margin: '0 0 0.5rem',
+											margin: 0,
 											color: colors.textMuted,
 											fontSize: typography.fontSize.sm,
 										}}
@@ -428,7 +446,7 @@ export function AdminPlatformFeedbackPage({
 										<ul
 											css={{
 												margin: 0,
-												paddingLeft: '1.25rem',
+												paddingLeft: spacing.lg,
 												display: 'grid',
 												gap: spacing.xs,
 											}}

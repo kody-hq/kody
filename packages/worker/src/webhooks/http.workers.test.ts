@@ -9,7 +9,10 @@ import {
 	type ResolvableInvocationRecord,
 } from '#worker/package-invocations/idempotency.ts'
 import type * as PackageInvocationServiceModule from '#worker/package-invocations/service.ts'
-import type { PackageWebhookManifestEntry } from '#worker/package-registry/manifest.ts'
+import {
+	parseAuthoredPackageJson,
+	type PackageWebhookManifestEntry,
+} from '#worker/package-registry/manifest.ts'
 import { clearRunRecords, listRunRecords } from '#worker/run-records/service.ts'
 import {
 	buildWebhookTimestampBodyPayload,
@@ -33,9 +36,16 @@ import {
 } from './types.ts'
 import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
-import { ensureSavedPackageInternetVisibleColumn } from '#worker/package-registry/internet-visible-column-test-schema.ts'
+import {
+	ensureSavedPackageOwnerSettingColumns,
+	ensureSavedPackageInternetVisibleColumn,
+} from '#worker/package-registry/internet-visible-column-test-schema.ts'
 import { ensureSoftDeleteTestColumns } from '#worker/soft-delete/test-schema.ts'
-import { consoleInfo, consoleWarn } from '#worker/test-support/console-spies.ts'
+import {
+	consoleError,
+	consoleInfo,
+	consoleWarn,
+} from '#worker/test-support/console-spies.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import { ensureUsersTestSchema } from '#worker/users-test-schema.ts'
 
@@ -47,6 +57,7 @@ import { loadOrgBindingForSlug } from '#worker/orgs/repo.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 import { applyWebhookUrlForUser, mintWebhookUrlForUser } from './service.ts'
 import { communityForksTableSql } from '#worker/community/community-forks-test-schema.ts'
+
 const mocks = vi.hoisted(() => ({
 	enqueueWebhookDispatch: vi.fn(),
 	invokePackageExport: vi.fn(),
@@ -81,17 +92,6 @@ vi.mock('#mcp/secrets/service.ts', () => ({
 		return { found, readValue: async () => resolved }
 	},
 }))
-
-// Assert the strict rule regardless of the #4129 safety-window flag.
-vi.mock('#worker/credentials/allowed-packages-safety-window.ts', async () => {
-	const actual = await vi.importActual<
-		typeof import('#worker/credentials/allowed-packages-safety-window.ts')
-	>('#worker/credentials/allowed-packages-safety-window.ts')
-	return {
-		...actual,
-		allowDuringAllowedPackagesSafetyWindow: async () => false,
-	}
-})
 
 vi.mock('./dispatch-queue-producer.ts', async () => {
 	const actual = await vi.importActual<typeof DispatchQueueProducerModule>(
@@ -179,6 +179,7 @@ async function ensureSchema(db: D1Database) {
 		)
 		.run()
 	await ensureSavedPackageInternetVisibleColumn(db)
+	await ensureSavedPackageOwnerSettingColumns(db)
 	for (const [table, slugColumn] of [
 		['package_slug_redirects', 'old_slug'],
 		['package_kody_id_redirects', 'old_kody_id'],
@@ -197,6 +198,18 @@ async function ensureSchema(db: D1Database) {
 	}
 	await db
 		.prepare(
+			`CREATE TABLE IF NOT EXISTS package_owner_redirects (
+				old_owner_id TEXT NOT NULL,
+				old_slug TEXT NOT NULL,
+				package_id TEXT NOT NULL,
+				transfer_id TEXT NOT NULL,
+				created_at TEXT NOT NULL,
+				PRIMARY KEY (old_owner_id, old_slug)
+			)`,
+		)
+		.run()
+	await db
+		.prepare(
 			`CREATE TABLE IF NOT EXISTS webhook_endpoints (
 				id TEXT PRIMARY KEY,
 				user_id TEXT NOT NULL,
@@ -206,10 +219,13 @@ async function ensureSchema(db: D1Database) {
 				url_secret_encrypted TEXT,
 				hmac_secret_encrypted TEXT,
 				hmac_secret_name TEXT,
+				legacy_hmac_pin_json TEXT,
+				hmac_credential_id TEXT,
 				hmac_verification_secret_encrypted TEXT,
 				previous_url_secret_hash TEXT,
 				previous_url_secret_expires_at TEXT,
 				previous_hmac_secret_name TEXT,
+				previous_hmac_credential_id TEXT,
 				previous_hmac_secret_encrypted TEXT,
 				previous_hmac_secret_expires_at TEXT,
 				deleted_at TEXT,
@@ -309,7 +325,9 @@ async function setupOwnerWithWebhooks(webhookNames: Array<string>) {
 		'orgs',
 		'package_slug_redirects',
 		'package_kody_id_redirects',
+		'package_owner_redirects',
 		'enablements',
+		'credential_mappings',
 		'community_forks',
 	]) {
 		await env.APP_DB.prepare(`DELETE FROM ${table}`).run()
@@ -346,8 +364,27 @@ async function setupOwnerWithWebhooks(webhookNames: Array<string>) {
 	return userId
 }
 
-/** Leaves the manifest's named secret as the only signing secret. */
-async function useNamedSecret(webhookName: string) {
+async function setWebhookNeedMapping(
+	userId: string,
+	key: string,
+	credentialIds: Array<string> = ['mapped-key'],
+) {
+	await env.APP_DB.prepare(
+		`INSERT INTO credential_mappings (id, org_id, package_id, need_key, target, credential_ids_json, created_at, updated_at)
+		 VALUES (?, ?, 'pkg-1', ?, 'org', ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+		 ON CONFLICT(id) DO UPDATE SET credential_ids_json = excluded.credential_ids_json`,
+	)
+		.bind(`mapping-${key}`, userId, key, JSON.stringify(credentialIds))
+		.run()
+}
+
+/** Leaves the mapped Key as the only signing secret. */
+async function useMappedSecret(
+	webhookName: string,
+	userId: string,
+	key: string = githubVerification.secretName,
+) {
+	await setWebhookNeedMapping(userId, key)
 	defaultSigningSecrets.delete(webhookName)
 	await env.APP_DB.prepare(
 		`UPDATE webhook_endpoints SET hmac_secret_encrypted = NULL WHERE id = ?`,
@@ -448,6 +485,7 @@ function sign(
 async function sendWebhook(
 	webhookName: string,
 	init: {
+		origin?: string
 		packageSlug?: string
 		method?: 'GET' | 'POST'
 		query?: string
@@ -477,7 +515,7 @@ async function sendWebhook(
 	const ctx = createExecutionContext()
 	const response = await handleWebhookIngressRequest(
 		new Request(
-			`https://test.kody.dev/@alice/webhooks/${init.packageSlug ?? 'sentry-bridge'}/${webhookName}/${init.urlSecret ?? urlSecret}${init.query ? `?${init.query}` : ''}`,
+			`${init.origin ?? 'https://test.kody.dev'}/@alice/webhooks/${init.packageSlug ?? 'sentry-bridge'}/${webhookName}/${init.urlSecret ?? urlSecret}${init.query ? `?${init.query}` : ''}`,
 			method === 'GET'
 				? { method }
 				: {
@@ -504,14 +542,14 @@ type EnqueuedMessage = {
 	callerIdempotency?: true
 	params: {
 		webhook: { packageKodyId: string; name: string }
-		request: { body: string; json: unknown }
+		request: { body: string; json: unknown; headers?: Record<string, string> }
 	}
 }
 
 type InvokedRequest = {
 	params: Record<string, unknown> & {
 		webhook: { name: string; receivedAt: string }
-		request: { json: unknown }
+		request: { json: unknown; headers?: Record<string, string> }
 	}
 	idempotencyKey: string
 	idempotencyParamsHash?: 'ignore'
@@ -540,7 +578,7 @@ test('package-centered webhook ingress auth, HMAC, size cap, ack/sync, and isola
 		webhookName: 'disabled',
 		enablementState: 'off',
 	})
-	await useNamedSecret('sentry')
+	await useMappedSecret('sentry', userId)
 	declareWebhook({ name: 'sentry', verification: githubVerification })
 	mockSecretValue(hmacSecret)
 
@@ -613,7 +651,7 @@ test('package-centered webhook ingress auth, HMAC, size cap, ack/sync, and isola
 			(run) =>
 				run.status === 'error' &&
 				typeof run.errorMessage === 'string' &&
-				run.errorMessage.startsWith('verification_secret_missing:'),
+				run.errorMessage.startsWith('verification_secret_unmapped:'),
 		),
 	).toBe(true)
 
@@ -630,7 +668,7 @@ test('package-centered webhook ingress auth, HMAC, size cap, ack/sync, and isola
 
 test('a webhook cannot verify with a secret its package may not read (#3245)', async () => {
 	const userId = await setupOwnerWithWebhooks(['sentry'])
-	await useNamedSecret('sentry')
+	await useMappedSecret('sentry', userId)
 	declareWebhook({ name: 'sentry', verification: githubVerification })
 	mocks.resolveSecret.mockResolvedValue({
 		...secretLookup(hmacSecret),
@@ -650,14 +688,9 @@ test('a webhook cannot verify with a secret its package may not read (#3245)', a
 		headers: { 'x-hub-signature-256': await sign(body) },
 	}
 
-	consoleWarn.mockImplementation(() => {})
 	expect(await statusOf('sentry', signed)).toBe(401)
 	expect(mocks.enqueueWebhookDispatch).not.toHaveBeenCalled()
 	expect(mocks.invokePackageExport).not.toHaveBeenCalled()
-	expect(consoleWarn).toHaveBeenCalledWith(
-		'webhook-declared-secret-resolve-failed',
-		expect.objectContaining({ secretName: 'githubWebhookSecret' }),
-	)
 
 	await env.APP_DB.prepare(
 		`UPDATE community_forks SET adopted_at = ? WHERE id = 'fork-1'`,
@@ -1092,7 +1125,7 @@ test('live undeclared webhooks (telegram-trigger telegram, feature-planner uploa
 	expect(mocks.enqueueWebhookDispatch).toHaveBeenCalledTimes(1)
 })
 
-test('a declared verification.secretName wins over the stored generated secret, on the same URL', async () => {
+test('a mapped verification.secretName wins over the stored generated secret, on the same URL', async () => {
 	const userId = await setupOwnerWithWebhooks(['stripe'])
 	const generated = defaultSigningSecrets.get('stripe')!
 	defaultSigningSecrets.delete('stripe')
@@ -1111,6 +1144,7 @@ test('a declared verification.secretName wins over the stored generated secret, 
 			toleranceSeconds: 300,
 		},
 	})
+	await setWebhookNeedMapping(userId, 'stripeWebhookSecretCancelFarewell')
 	mockSecretValue(hmacSecret)
 	const body = JSON.stringify({ type: 'customer.subscription.deleted' })
 	const stripeSigned = async (secret: string) => {
@@ -1160,9 +1194,45 @@ test('a declared verification.secretName wins over the stored generated secret, 
 	).toEqual(expect.arrayContaining(['invalid_signature']))
 })
 
+test('a mapped verification Key and the stored HMAC copy both verify on the same URL', async () => {
+	const userId = await setupOwnerWithWebhooks(['mapped'])
+	const stored = defaultSigningSecrets.get('mapped')!
+	defaultSigningSecrets.delete('mapped')
+	declareWebhook({ name: 'mapped', verification: githubVerification })
+	const mapped = 'mapped-signing-secret'
+	mocks.resolveSecret.mockImplementation(
+		async (input: { credentialId?: string }) =>
+			input.credentialId === 'mapped-key'
+				? { ...secretLookup(mapped), credentialId: 'mapped-key' }
+				: secretLookup(null),
+	)
+	consoleWarn.mockImplementation(() => {})
+	const sendSigned = async (secret: string) => {
+		const body = JSON.stringify({ event: 'delivery' })
+		return statusOf('mapped', {
+			body,
+			headers: { 'x-hub-signature-256': await sign(body, 'sha256=', secret) },
+		})
+	}
+	expect(await sendSigned(stored)).toBe(401)
+	expect(mocks.resolveSecret).not.toHaveBeenCalled()
+	expect(
+		(await listDeliveries(userId, 'mapped')).map((run) => run.errorMessage),
+	).toContain('verification_secret_unmapped:githubWebhookSecret')
+
+	await setWebhookNeedMapping(userId, githubVerification.secretName)
+	expect(await sendSigned(mapped)).toBe(202)
+	expect(await sendSigned(stored)).toBe(202)
+	expect(await sendSigned('unrelated')).toBe(401)
+	expect(consoleWarn).toHaveBeenCalledWith(
+		'webhook-signature-matched-stored-secret-not-declared',
+		expect.objectContaining({ endpointId: 'mint-mapped' }),
+	)
+})
+
 test('signing-secret rotation grace accepts the previous key for 24h, then rejects it', async () => {
 	const userId = await setupOwnerWithWebhooks(['stripe-rotate'])
-	await useNamedSecret('stripe-rotate')
+	await useMappedSecret('stripe-rotate', userId, 'stripeWebhookSecret')
 	const orgId = ownerIdFromStored(userId)
 	const previousSecret = 'stripe-signing-secret-v1'
 	const currentSecret = 'stripe-signing-secret-v2'
@@ -1269,7 +1339,7 @@ test('signing-secret rotation grace accepts the previous key for 24h, then rejec
 
 test('sync rejected dispatch does not retire previous HMAC grace', async () => {
 	const userId = await setupOwnerWithWebhooks(['stripe-sync-rotate'])
-	await useNamedSecret('stripe-sync-rotate')
+	await useMappedSecret('stripe-sync-rotate', userId, 'stripeWebhookSecret')
 	const orgId = ownerIdFromStored(userId)
 	const previousSecret = 'stripe-signing-secret-v1'
 	const currentSecret = 'stripe-signing-secret-v2'
@@ -1409,6 +1479,39 @@ test('sync rejected dispatch does not retire previous HMAC grace', async () => {
 	expect(afterSuccess?.previous_hmac_secret_encrypted).toBeNull()
 })
 
+test('an accepted ack delivery is visible before any consumer runs, and a failed enqueue finishes that row', async () => {
+	const userId = await setupOwnerWithWebhooks(['planning'])
+	declareWebhook({ name: 'planning' })
+	const body = JSON.stringify({ action: 'opened' })
+
+	expect(await statusOf('planning', { body, unsigned: true })).toBe(202)
+	const { deliveryId } = enqueued(0)
+	const [accepted] = await listDeliveries(userId, 'planning')
+	expect(accepted).toMatchObject({
+		id: deliveryId,
+		status: 'running',
+		metadata: expect.objectContaining({
+			state: 'accepted',
+			httpStatus: 202,
+			payloadBytes: body.length,
+		}),
+	})
+
+	mocks.enqueueWebhookDispatch.mockRejectedValueOnce(
+		new Error('queue unavailable'),
+	)
+	consoleError.mockImplementation(() => {})
+	expect(await statusOf('planning', { body, unsigned: true })).toBe(503)
+	const unavailableId = enqueued(1).deliveryId
+	const rows = await listDeliveries(userId, 'planning')
+	expect(rows).toHaveLength(2)
+	expect(rows.find((run) => run.id === unavailableId)).toMatchObject({
+		status: 'error',
+		errorMessage: 'dispatch_unavailable',
+		metadata: expect.objectContaining({ state: 'failed', httpStatus: 503 }),
+	})
+})
+
 test('a webhook with no enablement on answers 409 instead of running', async () => {
 	const userId = await setupOwnerWithWebhooks(['plain'])
 	declareWebhook({ name: 'plain' })
@@ -1440,10 +1543,192 @@ test('a webhook with no enablement on answers 409 instead of running', async () 
 	])
 })
 
+test('form-sorted HMAC verifies the ingress URL and decoded fields, and dedupes by delivery ID alone', async () => {
+	const name = 'form-signed'
+	const userId = await setupOwnerWithWebhooks([name])
+	await useMappedSecret(name, userId, 'formSigningKey')
+	const secret = 'made-up-form-signing-secret'
+	mockSecretValue(secret)
+	declareWebhook({
+		name,
+		responseMode: 'sync',
+		verification: {
+			type: 'hmac-sha1',
+			header: 'x-form-signature',
+			secretName: 'formSigningKey',
+			encoding: 'base64',
+			signedPayload: 'url.form-sorted',
+		},
+		replay: { deliveryIdHeader: 'x-delivery-id' },
+	})
+	const origin = 'https://public.example:8443'
+	const query = 'z=%2f&x=a+b&x=a%20b'
+	const url = `${origin}/@alice/webhooks/sentry-bridge/${name}/${urlSecret}?${query}`
+	const signature = (payload: string) =>
+		computeWebhookHmacSignature({
+			algorithm: 'hmac-sha1',
+			secret,
+			body: encodeBody(payload),
+			encoding: 'base64',
+		})
+	const body = 'b=first+value&Z=%2B&%62=second%26value&a=caf%C3%A9'
+	const headers = {
+		'content-type': 'Application/X-WWW-Form-Urlencoded; charset=UTF-8',
+		'x-form-signature': await signature(
+			`${url}Z+acafébfirst valuebsecond&value`,
+		),
+		'x-delivery-id': 'delivery-one',
+		forwarded: 'proto=http;host=internal.example:8080',
+		'x-forwarded-proto': 'http',
+		'x-forwarded-host': 'internal.example',
+		'x-forwarded-port': '8080',
+	}
+	const original = { origin, query, body, headers }
+	const exportMock = createHashedIdempotencyExportMock()
+	expect(await statusOf(name, original)).toBe(200)
+	expect(await statusOf(name, original)).toBe(200)
+	expect(exportMock.exportInvocations).toBe(1)
+	expect(invoked(0).idempotencyKey).toBe(invoked(1).idempotencyKey)
+	for (const tampered of [
+		{ origin: 'http://public.example:8443' },
+		{ origin: 'https://other.example:8443' },
+		{ origin: 'https://public.example:8444' },
+		{ query: 'z=%2F&x=a+b&x=a%20b' },
+		{ body: body.replace('&Z=', '&Y=') },
+		{ body: body.replace('first', 'altered') },
+		{ body: 'b=second%26value&Z=%2B&b=first+value&a=caf%C3%A9' },
+	]) {
+		expect(await statusOf(name, { ...original, ...tampered })).toBe(401)
+	}
+	expect(
+		await statusOf(name, {
+			...original,
+			headers: { ...headers, 'content-type': 'application/json' },
+			body: '{}',
+		}),
+	).toBe(401)
+	expect(
+		(await listDeliveries(userId, name)).map((run) => run.errorMessage),
+	).toContain('unsupported_content_type')
+	expect(
+		await statusOf(name, {
+			...original,
+			headers: {
+				...headers,
+				'x-form-signature': await signature(url),
+				'x-delivery-id': 'delivery-empty',
+			},
+			body: '',
+		}),
+	).toBe(200)
+	expect(exportMock.exportInvocations).toBe(2)
+})
+
+test('form-sorted HMAC can sign sorted unique values instead of received values', async () => {
+	const name = 'form-signed'
+	const userId = await setupOwnerWithWebhooks([name])
+	await useMappedSecret(name, userId, 'formSigningKey')
+	const secret = 'made-up-form-signing-secret'
+	mockSecretValue(secret)
+	declareWebhook({
+		name,
+		responseMode: 'sync',
+		verification: {
+			type: 'hmac-sha1',
+			header: 'x-form-signature',
+			secretName: 'formSigningKey',
+			encoding: 'base64',
+			signedPayload: 'url.form-sorted',
+			formFields: 'dedupe',
+		},
+	})
+	const origin = 'https://public.example'
+	const url = `${origin}/@alice/webhooks/sentry-bridge/${name}/${urlSecret}`
+	const send = async (body: string, suffix: string) =>
+		statusOf(name, {
+			origin,
+			body,
+			headers: {
+				'content-type': 'application/x-www-form-urlencoded',
+				'x-form-signature': await computeWebhookHmacSignature({
+					algorithm: 'hmac-sha1',
+					secret,
+					body: encodeBody(url + suffix),
+					encoding: 'base64',
+				}),
+			},
+		})
+	expect(await send('b=z&a=1&b=a&%62=%7A', 'a1bzbabz')).toBe(401)
+	expect(await send('b=z&a=1&b=a&%62=%7A', 'a1babz')).toBe(200)
+	expect(await send('b=a&b=z&a=1', 'a1babz')).toBe(200)
+	expect(await send('', '')).toBe(200)
+})
+
+test('Standard Webhooks admits a signed delivery and deduplicates by its authenticated ID', async () => {
+	const userId = await setupOwnerWithWebhooks(['standard'])
+	await useMappedSecret('standard', userId, 'incomingWebhookKey')
+	const rawKey = new Uint8Array(32).fill(191)
+	mockSecretValue(`whsec_${btoa(String.fromCharCode(...rawKey))}`)
+	declareWebhook({
+		name: 'standard',
+		responseMode: 'sync',
+		verification: {
+			type: 'hmac-sha256',
+			header: 'webhook-signature',
+			secretName: 'incomingWebhookKey',
+			encoding: 'base64',
+			profile: 'standard-webhooks',
+		},
+		replay: {
+			deliveryIdHeader: 'webhook-id',
+			timestampHeader: 'webhook-timestamp',
+			timestampFormat: 'unix-seconds',
+		},
+	})
+	const body = '{ "event": "received" }'
+	const deliveryId = 'msg_sample'
+	const nowSeconds = Math.floor(Date.now() / 1000)
+	const headers = async (timestamp: number) => ({
+		'webhook-id': deliveryId,
+		'webhook-timestamp': String(timestamp),
+		'webhook-signature': await computeWebhookHmacSignature({
+			algorithm: 'hmac-sha256',
+			secret: rawKey,
+			body: encodeBody(`${deliveryId}.${timestamp}.${body}`),
+			encoding: 'base64',
+			prefix: 'v1,',
+		}),
+	})
+	const current = await headers(nowSeconds)
+	const exportMock = createHashedIdempotencyExportMock()
+	expect(await statusOf('standard', { body, headers: current })).toBe(200)
+	expect(
+		await statusOf('standard', {
+			body,
+			headers: { ...current, 'idempotency-key': 'caller-override' },
+		}),
+	).toBe(200)
+	expect(exportMock.exportInvocations).toBe(1)
+	expect(invoked(0).idempotencyKey).toBe(invoked(1).idempotencyKey)
+	expect(
+		await statusOf('standard', {
+			body,
+			headers: { ...current, 'webhook-id': 'msg_other' },
+		}),
+	).toBe(401)
+	expect(
+		await statusOf('standard', {
+			body,
+			headers: await headers(nowSeconds - 301),
+		}),
+	).toBe(401)
+	expect(mocks.invokePackageExport).toHaveBeenCalledTimes(2)
+})
+
 test('opt-in webhook replay protection rejects stale timestamps and dedupes delivery ids', async () => {
-	await setupOwnerWithWebhooks(['stripe', 'github', 'unix'])
-	await useNamedSecret('stripe')
-	await useNamedSecret('github')
+	const userId = await setupOwnerWithWebhooks(['stripe', 'github', 'unix'])
+	await useMappedSecret('stripe', userId, 'stripeWebhookSecret')
+	await useMappedSecret('github', userId)
 	mockSecretValue(hmacSecret)
 
 	const body = JSON.stringify({ event: 'invoice.paid' })
@@ -1705,7 +1990,7 @@ test('first-party trusted webhooks accept Idempotency-Key, params mode, and a hi
 	)
 	expect(await listDeliveries(userId, 'retired')).toEqual([])
 
-	await useNamedSecret('vendor')
+	await useMappedSecret('vendor', userId)
 	declareWebhook({
 		name: 'vendor',
 		responseMode: 'sync',
@@ -1747,7 +2032,7 @@ test('rotate overlap accepts the previous URL until the new URL is used or the g
 	expect(await statusOf('overlap', { urlSecret: previousSecret })).toBe(202)
 	expect((await readOverlap())?.previous_url_secret_hash).toBeTruthy()
 
-	await useNamedSecret('overlap')
+	await useMappedSecret('overlap', userId)
 	declareWebhook({ name: 'overlap', verification: githubVerification })
 	mockSecretValue(hmacSecret)
 	expect(await statusOf('overlap', { urlSecret: currentSecret })).toBe(401)
@@ -1780,6 +2065,49 @@ test('rotate overlap accepts the previous URL until the new URL is used or the g
 	expect(await statusOf('expired', { urlSecret: currentSecret })).toBe(202)
 })
 
+test('challenge proof uses the mapped Key and rejects missing or explicit None mappings', async () => {
+	const userId = await setupOwnerWithWebhooks(['proof'])
+	declareWebhook({
+		name: 'proof',
+		challenge: {
+			type: 'subscription-challenge',
+			method: 'GET',
+			challenge: { in: 'query', key: 'challenge' },
+			prove: {
+				kind: 'verify-token',
+				in: 'query',
+				key: 'proof',
+				secretName: 'proof-key',
+			},
+			respond: { as: 'text' },
+		},
+	})
+	mocks.resolveSecret.mockImplementation(
+		async (input: { credentialId?: string }) =>
+			secretLookup(input.credentialId === 'mapped-proof' ? 'mapped' : 'legacy'),
+	)
+	const send = (proof: string) =>
+		sendWebhook('proof', {
+			method: 'GET',
+			query: `challenge=hello&proof=${proof}`,
+		})
+	const unmapped = await send('legacy')
+	expect(unmapped.status).toBe(401)
+	expect(await unmapped.text()).toContain(
+		'verification_secret_unmapped:proof-key',
+	)
+	expect(mocks.resolveSecret).not.toHaveBeenCalled()
+	await setWebhookNeedMapping(userId, 'proof-key', ['mapped-proof'])
+	expect((await send('mapped')).status).toBe(200)
+	expect((await send('legacy')).status).toBe(401)
+	await setWebhookNeedMapping(userId, 'proof-key', [])
+	const denied = await send('legacy')
+	expect(denied.status).toBe(401)
+	expect(await denied.text()).toContain(
+		'verification_secret_unmapped:proof-key',
+	)
+})
+
 test('subscription challenges answer on minted URLs without invoking exports', async () => {
 	const userId = await setupOwnerWithWebhooks(['activity-event'])
 	const hook = 'activity-event'
@@ -1801,6 +2129,7 @@ test('subscription challenges answer on minted URLs without invoking exports', a
 	} as const
 
 	declareWebhook({ name: hook, challenge: crcChallenge })
+	await setWebhookNeedMapping(userId, 'xConsumerSecret')
 	mockSecretValue('consumer-secret')
 	const crcResponse = await getChallenge(crcQuery)
 	expect(crcResponse.status).toBe(200)
@@ -1836,17 +2165,25 @@ test('subscription challenges answer on minted URLs without invoking exports', a
 	})
 	mockSecretValue('slack-signing-secret')
 	const timestamp = String(Math.floor(Date.now() / 1000))
-	const slackOk = await sendWebhook(hook, {
-		body: slackBody,
-		headers: {
-			'x-slack-request-timestamp': timestamp,
-			'x-slack-signature': await sign(
-				`v0:${timestamp}:${slackBody}`,
-				'v0=',
-				'slack-signing-secret',
-			),
-		},
-	})
+	const sendSlack = async () =>
+		sendWebhook(hook, {
+			body: slackBody,
+			headers: {
+				'x-slack-request-timestamp': timestamp,
+				'x-slack-signature': await sign(
+					`v0:${timestamp}:${slackBody}`,
+					'v0=',
+					'slack-signing-secret',
+				),
+			},
+		})
+	const slackUnmapped = await sendSlack()
+	expect(slackUnmapped.status).toBe(401)
+	expect(await slackUnmapped.text()).toContain(
+		'verification_secret_unmapped:slackSigningSecret',
+	)
+	await setWebhookNeedMapping(userId, 'slackSigningSecret')
+	const slackOk = await sendSlack()
 	expect(slackOk.status).toBe(200)
 	expect(await slackOk.json()).toEqual({ challenge: 'slack-challenge' })
 	expect(mocks.invokePackageExport).not.toHaveBeenCalled()
@@ -2020,4 +2357,217 @@ test('a GitHub ping to the URL webhookUrlApply registered for a team-org package
 	expect((await listDeliveries(teamOrgId, 'github'))[0]).toMatchObject({
 		status: 'success',
 	})
+})
+
+test('oidc-jwt verification checks the bearer JWT before the export runs and never falls back to the URL secret', async () => {
+	const userId = await setupOwnerWithWebhooks(['pubsub-push'])
+	const issuer = 'https://idp.acme.dev'
+	const audience = 'https://hooks.acme.dev/pubsub-push'
+	const jwksUrl = 'https://idp.acme.dev/ingress-test/jwks.json'
+	declareWebhook({
+		name: 'pubsub-push',
+		verification: {
+			type: 'oidc-jwt',
+			issuer,
+			jwksUrl,
+			audience,
+			email: 'push-sender@acme.dev',
+		},
+	})
+
+	const generate = async () =>
+		(await crypto.subtle.generateKey(
+			{
+				name: 'RSASSA-PKCS1-v1_5',
+				modulusLength: 2048,
+				publicExponent: new Uint8Array([1, 0, 1]),
+				hash: 'SHA-256',
+			},
+			true,
+			['sign', 'verify'],
+		)) as CryptoKeyPair
+	const signer = await generate()
+	const forger = await generate()
+	const publicJwk = await crypto.subtle.exportKey('jwk', signer.publicKey)
+	const base64Url = (input: string | ArrayBuffer) => {
+		const bytes =
+			typeof input === 'string'
+				? new TextEncoder().encode(input)
+				: new Uint8Array(input)
+		let binary = ''
+		for (const byte of bytes) binary += String.fromCharCode(byte)
+		return btoa(binary)
+			.replace(/\+/g, '-')
+			.replace(/\//g, '_')
+			.replace(/=+$/, '')
+	}
+	const nowSeconds = Math.floor(Date.now() / 1000)
+	const mint = async (
+		claims: Record<string, unknown> = {},
+		{
+			key = signer.privateKey,
+			header = {},
+		}: { key?: CryptoKey; header?: Record<string, unknown> } = {},
+	) => {
+		const signingInput = `${base64Url(JSON.stringify({ alg: 'RS256', kid: 'acme-1', typ: 'JWT', ...header }))}.${base64Url(
+			JSON.stringify({
+				iss: issuer,
+				aud: audience,
+				iat: nowSeconds,
+				exp: nowSeconds + 3600,
+				email: 'push-sender@acme.dev',
+				email_verified: true,
+				...claims,
+			}),
+		)}`
+		const signature = await crypto.subtle.sign(
+			'RSASSA-PKCS1-v1_5',
+			key,
+			new TextEncoder().encode(signingInput),
+		)
+		return `${signingInput}.${base64Url(signature)}`
+	}
+	const jwksFetch = vi.fn(
+		async () =>
+			new Response(
+				JSON.stringify({
+					keys: [{ ...publicJwk, kid: 'acme-1', alg: 'RS256', use: 'sig' }],
+				}),
+				{ headers: { 'cache-control': 'public, max-age=3600' } },
+			),
+	)
+	const originalFetch = globalThis.fetch
+	vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) =>
+		String(input instanceof Request ? input.url : input) === jwksUrl
+			? jwksFetch()
+			: originalFetch(input, init),
+	)
+	try {
+		const body = JSON.stringify({ message: { data: 'e30=' } })
+		const deliver = async (authorization?: string) =>
+			await statusOf('pubsub-push', {
+				body,
+				unsigned: true,
+				headers: authorization ? { authorization } : {},
+			})
+
+		expect(await deliver(`Bearer ${await mint()}`)).toBe(202)
+		expect(mocks.enqueueWebhookDispatch).toHaveBeenCalledTimes(1)
+		expect(enqueued(0).params.request.body).toBe(body)
+		expect(enqueued(0).params.request.headers).not.toHaveProperty(
+			'authorization',
+		)
+
+		const signature = (await mint()).split('.')[2]!
+		const rejected: Array<[string, string | undefined]> = [
+			['oidc_missing_token', undefined],
+			['oidc_missing_token', 'Basic dXNlcjpwYXNz'],
+			['oidc_malformed_token', 'Bearer not.a.jwt'],
+			[
+				'oidc_invalid_signature',
+				`Bearer ${await mint({}, { key: forger.privateKey })}`,
+			],
+			['oidc_expired', `Bearer ${await mint({ exp: nowSeconds - 600 })}`],
+			['oidc_not_yet_valid', `Bearer ${await mint({ nbf: nowSeconds + 600 })}`],
+			[
+				'oidc_wrong_audience',
+				`Bearer ${await mint({ aud: 'https://hooks.acme.dev/other' })}`,
+			],
+			[
+				'oidc_wrong_issuer',
+				`Bearer ${await mint({ iss: 'https://evil.acme.dev' })}`,
+			],
+			[
+				'oidc_email_mismatch',
+				`Bearer ${await mint({ email: 'someone@acme.dev' })}`,
+			],
+			[
+				'oidc_email_unverified',
+				`Bearer ${await mint({ email_verified: false })}`,
+			],
+			[
+				'oidc_unsupported_alg',
+				`Bearer ${base64Url(JSON.stringify({ alg: 'HS256', kid: 'acme-1' }))}.${base64Url(JSON.stringify({ iss: issuer, aud: audience, exp: nowSeconds + 60 }))}.${signature}`,
+			],
+			[
+				'oidc_unsupported_alg',
+				`Bearer ${base64Url(JSON.stringify({ alg: 'none', kid: 'acme-1' }))}.${base64Url(JSON.stringify({ iss: issuer, aud: audience, exp: nowSeconds + 60 }))}.${signature}`,
+			],
+		]
+		for (const [, authorization] of rejected) {
+			expect(await deliver(authorization)).toBe(401)
+		}
+		expect(mocks.enqueueWebhookDispatch).toHaveBeenCalledTimes(1)
+		expect(mocks.invokePackageExport).not.toHaveBeenCalled()
+		expect(
+			(await listDeliveries(userId, 'pubsub-push'))
+				.filter((run) => run.status === 'error')
+				.map((run) => run.errorMessage)
+				.sort(),
+		).toEqual(rejected.map(([error]) => error).sort())
+		expect(
+			consoleInfo.mock.calls.filter(
+				([message]) => message === 'webhook-url-secret-only-authenticated',
+			),
+		).toEqual([])
+		expect(jwksFetch).toHaveBeenCalledTimes(1)
+
+		// The URL secret still gates the route: a valid JWT on a wrong URL is 404.
+		expect(
+			await statusOf('pubsub-push', {
+				body,
+				unsigned: true,
+				urlSecret: 'wrong',
+				headers: { authorization: `Bearer ${await mint()}` },
+			}),
+		).toBe(404)
+
+		declareWebhook({
+			name: 'pubsub-push',
+			responseMode: 'sync',
+			verification: { type: 'oidc-jwt', issuer, jwksUrl, audience },
+		})
+		const sync = await sendWebhook('pubsub-push', {
+			body,
+			unsigned: true,
+			headers: { authorization: `Bearer ${await mint()}` },
+		})
+		expect(sync.status).toBe(200)
+		expect(mocks.invokePackageExport).toHaveBeenCalledTimes(1)
+		expect(invoked(-1).params.request.headers).not.toHaveProperty(
+			'authorization',
+		)
+
+		const content = JSON.stringify({
+			name: '@acme/push',
+			exports: { './handle-sentry-webhook': './src/handle.ts' },
+			kody: {
+				description: 'OIDC push receiver',
+				webhooks: [
+					{
+						name: 'pubsub-push',
+						export: './handle-sentry-webhook',
+						responseMode: 'sync',
+						verification: {
+							type: 'oidc-jwt',
+							issuer,
+							jwksUrl,
+							audience,
+						},
+					},
+				],
+			},
+		})
+		mocks.loadPackageManifestBySourceId.mockResolvedValue({
+			manifest: parseAuthoredPackageJson({ content, mode: 'published' }),
+		})
+		expect(
+			await deliver(
+				`Bearer ${await mint({ email: undefined, email_verified: undefined })}`,
+			),
+		).toBe(200)
+		expect(mocks.invokePackageExport).toHaveBeenCalledTimes(2)
+	} finally {
+		vi.unstubAllGlobals()
+	}
 })

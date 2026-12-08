@@ -1,11 +1,14 @@
 /** @jsxImportSource @emotion/react */
+import { Table } from '../components/table.tsx'
+import { Checkbox } from '../components/choice-controls.tsx'
+import { Input } from '../components/input.tsx'
+import { Button } from '../components/button.tsx'
 import { useId, useState } from 'react'
 import {
-	getGhostButtonCss,
-	getPrimaryButtonCss,
-	inputCss,
+	getButtonCss,
+	getFieldControlCss,
 } from '#universal/styles/style-primitives.ts'
-import { colors } from '#universal/styles/tokens.ts'
+import { spacing, colors } from '#universal/styles/tokens.ts'
 import {
 	summarizeWorkbookPivot,
 	resolveWorkbookAddress,
@@ -91,7 +94,7 @@ export function WorkbookPivotDialog(props: {
 	const [detailError, setDetailError] = useState('')
 	const [copyStatus, setCopyStatus] = useState('')
 	const openDetails = props.onDetails
-		? (rowLabels?: string[], columnLabels?: string[]) => {
+		? (rowLabels?: Array<string>, columnLabels?: Array<string>) => {
 				try {
 					props.onDetails?.(
 						workbookPivotDetailRows(
@@ -197,7 +200,7 @@ export function WorkbookPivotDialog(props: {
 			rowHeadings: Object.keys(rowHeadings).length ? rowHeadings : undefined,
 		})
 	}
-	function updateGroups([groupColumn, ...additional]: string[]) {
+	function updateGroups([groupColumn, ...additional]: Array<string>) {
 		if (groupColumn)
 			setPivot({
 				...pivot,
@@ -231,10 +234,10 @@ export function WorkbookPivotDialog(props: {
 	}
 	function groupLimit(field: 'rowLimit' | 'columnLimit', label: string) {
 		return (
-			<label css={{ display: 'grid', gap: 4 }}>
+			<label css={{ display: 'grid', gap: spacing.xs }}>
 				{label}
-				<input
-					css={{ ...inputCss, width: 112 }}
+				<Input
+					css={{ ...getFieldControlCss(), width: 112 }}
 					type="number"
 					min={1}
 					max={1000}
@@ -277,7 +280,7 @@ export function WorkbookPivotDialog(props: {
 		})
 	}
 	function updateValues(
-		[first, ...additional]: WorkbookPivotValue[],
+		[first, ...additional]: Array<WorkbookPivotValue>,
 		sortValues?: Pick<WorkbookPivot, 'rowSortValue' | 'columnSortValue'>,
 	) {
 		if (first)
@@ -315,10 +318,10 @@ export function WorkbookPivotDialog(props: {
 	)
 	const top = sheet.rows.indexOf(pivot.firstRow)
 	const bottom = sheet.rows.indexOf(pivot.lastRow)
-	function setFilters(filters: WorkbookPivotFilter[]) {
+	function setFilters(filters: Array<WorkbookPivotFilter>) {
 		setPivot({ ...pivot, filters: filters.length ? filters : undefined })
 	}
-	function setFilterValues(column: string, values: string[] | undefined) {
+	function setFilterValues(column: string, values: Array<string> | undefined) {
 		setFilters(
 			filters.map((filter) =>
 				filter.column === column ? { ...filter, values } : filter,
@@ -389,19 +392,19 @@ export function WorkbookPivotDialog(props: {
 	}
 	return (
 		<ModalDialog label={props.title} onClose={props.onClose} width={600}>
-			<div css={{ display: 'grid', gap: 16 }}>
+			<div css={{ display: 'grid', gap: spacing.md }}>
 				<h2 css={{ fontSize: '1rem', margin: 0 }}>{props.title}</h2>
-				<label css={{ display: 'grid', gap: 4 }}>
+				<label css={{ display: 'grid', gap: spacing.xs }}>
 					Source range
-					<input
-						css={inputCss}
+					<Input
+						css={getFieldControlCss()}
 						value={address}
 						readOnly={!props.onSave}
 						aria-invalid={!validSource}
 						onChange={(event) => setAddress(event.currentTarget.value)}
 					/>
 				</label>
-				<div css={{ display: 'grid', gap: 8 }}>
+				<div css={{ display: 'grid', gap: spacing.sm }}>
 					<PivotGroupFields
 						id={id + '-rows'}
 						axis="row"
@@ -446,9 +449,10 @@ export function WorkbookPivotDialog(props: {
 						sortValuePicker('Row')}
 					{groupLimit('rowLimit', 'Row group limit')}
 					{(groups.length > 1 || pivot.compactRows) && (
-						<label css={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-							<input
-								type="checkbox"
+						<label
+							css={{ display: 'flex', gap: spacing.sm, alignItems: 'center' }}
+						>
+							<Checkbox
 								css={{ accentColor: colors.primary }}
 								checked={Boolean(pivot.compactRows)}
 								disabled={!props.onSave}
@@ -463,9 +467,10 @@ export function WorkbookPivotDialog(props: {
 						</label>
 					)}
 					{(groups.length > 1 || pivot.hideRepeatedRowLabels) && (
-						<label css={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-							<input
-								type="checkbox"
+						<label
+							css={{ display: 'flex', gap: spacing.sm, alignItems: 'center' }}
+						>
+							<Checkbox
 								css={{ accentColor: colors.primary }}
 								checked={Boolean(pivot.hideRepeatedRowLabels)}
 								disabled={!props.onSave}
@@ -482,9 +487,10 @@ export function WorkbookPivotDialog(props: {
 						</label>
 					)}
 					{groups.length > 1 && (
-						<label css={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-							<input
-								type="checkbox"
+						<label
+							css={{ display: 'flex', gap: spacing.sm, alignItems: 'center' }}
+						>
+							<Checkbox
 								css={{ accentColor: colors.primary }}
 								checked={Boolean(pivot.showSubtotals)}
 								disabled={!props.onSave}
@@ -560,7 +566,13 @@ export function WorkbookPivotDialog(props: {
 						Totals include all matching source rows.
 					</small>
 				)}
-				<div css={{ display: 'flex', flexWrap: 'wrap', gap: '8px 16px' }}>
+				<div
+					css={{
+						display: 'flex',
+						flexWrap: 'wrap',
+						gap: `${spacing.sm} ${spacing.md}`,
+					}}
+				>
 					{(
 						[
 							{ field: 'hideTotalsRow', label: 'Show totals row' },
@@ -576,10 +588,9 @@ export function WorkbookPivotDialog(props: {
 					).map(({ field, label }) => (
 						<label
 							key={field}
-							css={{ display: 'flex', alignItems: 'center', gap: 8 }}
+							css={{ display: 'flex', alignItems: 'center', gap: spacing.sm }}
 						>
-							<input
-								type="checkbox"
+							<Checkbox
 								css={{ accentColor: colors.primary }}
 								checked={!pivot[field]}
 								disabled={!props.onSave}
@@ -595,7 +606,7 @@ export function WorkbookPivotDialog(props: {
 					))}
 				</div>
 
-				<div css={{ display: 'grid', gap: 8 }}>
+				<div css={{ display: 'grid', gap: spacing.sm }}>
 					{values.map(
 						({ valueColumn, operation, showAs, valueHeading }, index) => (
 							<div
@@ -604,7 +615,7 @@ export function WorkbookPivotDialog(props: {
 									display: 'grid',
 									gridTemplateColumns: 'repeat(3, minmax(0, 1fr)) auto',
 									alignItems: 'end',
-									gap: 8,
+									gap: spacing.sm,
 								}}
 							>
 								<Combobox
@@ -664,14 +675,14 @@ export function WorkbookPivotDialog(props: {
 										display: 'grid',
 										gridColumn: '1 / 3',
 										gridRow: 2,
-										gap: 4,
+										gap: spacing.xs,
 									}}
 								>
 									{index === 0
 										? 'Value heading'
 										: 'Value ' + (index + 1) + ' heading'}
-									<input
-										css={inputCss}
+									<Input
+										css={getFieldControlCss()}
 										value={valueHeading ?? ''}
 										placeholder={workbookPivotValueHeading(
 											{ valueColumn, operation },
@@ -697,24 +708,26 @@ export function WorkbookPivotDialog(props: {
 											count={values.length}
 											onMove={(next) => moveValue(index, next)}
 										/>
-										<button
+										<Button
 											type="button"
 											aria-label={'Remove value ' + (index + 1)}
-											css={getGhostButtonCss({ size: 'sm' })}
+											variant="ghost"
+											size="sm"
 											onClick={() => removeValue(index)}
 										>
 											Remove
-										</button>
+										</Button>
 									</div>
 								)}
 							</div>
 						),
 					)}
 					{props.onSave && values.length < 100 && (
-						<button
+						<Button
+							variant="ghost"
 							type="button"
 							css={{
-								...getGhostButtonCss({ size: 'sm' }),
+								...getButtonCss({ variant: 'ghost', size: 'sm' }),
 								justifySelf: 'start',
 							}}
 							onClick={() =>
@@ -725,11 +738,11 @@ export function WorkbookPivotDialog(props: {
 							}
 						>
 							Add value
-						</button>
+						</Button>
 					)}
 				</div>
 				{(filters.length > 0 || (props.onSave && nextFilter)) && (
-					<div css={{ display: 'grid', gap: 8 }}>
+					<div css={{ display: 'grid', gap: spacing.sm }}>
 						{filters.map(({ column, values: included, condition }, index) => {
 							const open = openFilter === column
 							const choices = open
@@ -743,12 +756,12 @@ export function WorkbookPivotDialog(props: {
 									).sort((a, b) => a.localeCompare(b, 'en-US'))
 								: []
 							return (
-								<div key={column} css={{ display: 'grid', gap: 4 }}>
+								<div key={column} css={{ display: 'grid', gap: spacing.xs }}>
 									<div
 										css={{
 											display: 'grid',
 											gridTemplateColumns: 'minmax(0, 1fr) auto auto',
-											gap: 8,
+											gap: spacing.sm,
 											alignItems: 'end',
 										}}
 									>
@@ -779,9 +792,10 @@ export function WorkbookPivotDialog(props: {
 												setOpenFilter(next)
 											}}
 										/>
-										<button
+										<Button
 											type="button"
-											css={getGhostButtonCss({ size: 'sm' })}
+											variant="ghost"
+											size="sm"
 											aria-expanded={open}
 											aria-label={'Values for ' + label(column)}
 											onClick={() => setOpenFilter(open ? undefined : column)}
@@ -791,12 +805,13 @@ export function WorkbookPivotDialog(props: {
 												: included
 													? included.length + ' selected'
 													: 'All values'}
-										</button>
+										</Button>
 										{props.onSave && (
-											<button
+											<Button
 												type="button"
 												aria-label={'Remove filter ' + label(column)}
-												css={getGhostButtonCss({ size: 'sm' })}
+												variant="ghost"
+												size="sm"
 												onClick={() => {
 													if (open) setOpenFilter(undefined)
 													setFilters(
@@ -807,7 +822,7 @@ export function WorkbookPivotDialog(props: {
 												}}
 											>
 												Remove
-											</button>
+											</Button>
 										)}
 									</div>
 									{open && (
@@ -815,7 +830,7 @@ export function WorkbookPivotDialog(props: {
 											css={{
 												border: `1px solid ${colors.borderSubtle}`,
 												borderRadius: 6,
-												padding: 8,
+												padding: spacing.sm,
 											}}
 										>
 											<PivotFilterCondition
@@ -868,10 +883,11 @@ export function WorkbookPivotDialog(props: {
 							)
 						})}
 						{props.onSave && nextFilter && (
-							<button
+							<Button
+								variant="ghost"
 								type="button"
 								css={{
-									...getGhostButtonCss({ size: 'sm' }),
+									...getButtonCss({ variant: 'ghost', size: 'sm' }),
 									justifySelf: 'start',
 								}}
 								onClick={() => {
@@ -880,7 +896,7 @@ export function WorkbookPivotDialog(props: {
 								}}
 							>
 								Add filter
-							</button>
+							</Button>
 						)}
 					</div>
 				)}
@@ -900,13 +916,13 @@ export function WorkbookPivotDialog(props: {
 						/>
 					) : (
 						<div css={{ overflow: 'auto', maxHeight: 'min(45vh, 440px)' }}>
-							<table
+							<Table
 								aria-label="Pivot results"
 								css={{
 									width: '100%',
 									borderCollapse: 'collapse',
 									'& th, & td': {
-										padding: '6px 8px',
+										padding: `calc(${spacing.xs} * 6 / 4) ${spacing.sm}`,
 										textAlign: 'start',
 										borderBottom: `1px solid ${colors.borderSubtle}`,
 									},
@@ -1017,7 +1033,7 @@ export function WorkbookPivotDialog(props: {
 										</tr>
 									</tfoot>
 								)}
-							</table>
+							</Table>
 						</div>
 					)
 				) : (
@@ -1036,20 +1052,21 @@ export function WorkbookPivotDialog(props: {
 						display: 'flex',
 						flexWrap: 'wrap',
 						justifyContent: 'flex-end',
-						gap: 4,
+						gap: spacing.xs,
 					}}
 				>
 					{result && (
-						<button
+						<Button
+							variant="ghost"
 							type="button"
 							css={{
-								...getGhostButtonCss({ size: 'sm' }),
+								...getButtonCss({ variant: 'ghost', size: 'sm' }),
 								marginInlineEnd: 'auto',
 							}}
 							onClick={() => void copyResults()}
 						>
 							Copy results
-						</button>
+						</Button>
 					)}
 					<span
 						role="status"
@@ -1062,39 +1079,43 @@ export function WorkbookPivotDialog(props: {
 						{copyStatus}
 					</span>
 					{result && props.onResults && (
-						<button
+						<Button
 							type="button"
-							css={getGhostButtonCss({ size: 'sm' })}
+							variant="ghost"
+							size="sm"
 							onClick={createResultsSheet}
 						>
 							Create results sheet
-						</button>
+						</Button>
 					)}
 					{props.editing && props.onRemove && (
-						<button
+						<Button
 							type="button"
-							css={getGhostButtonCss({ size: 'sm' })}
+							variant="ghost"
+							size="sm"
 							onClick={props.onRemove}
 						>
 							Remove pivot
-						</button>
+						</Button>
 					)}
-					<button
+					<Button
 						type="button"
-						css={getGhostButtonCss({ size: 'sm' })}
+						variant="ghost"
+						size="sm"
 						onClick={props.onClose}
 					>
 						Close
-					</button>
+					</Button>
 					{props.onSave && (
-						<button
+						<Button
 							type="button"
-							css={getPrimaryButtonCss()}
+							variant="primary"
+							size="sm"
 							disabled={!result}
 							onClick={() => props.onSave?.(pivot)}
 						>
 							Save pivot
-						</button>
+						</Button>
 					)}
 				</div>
 			</div>
@@ -1119,7 +1140,7 @@ function PivotFilterCondition({
 }: {
 	id: string
 	sheet: WorkspaceWorkbook['sheets'][number]
-	columns: { id: string; label: string }[]
+	columns: Array<{ id: string; label: string }>
 	value: WorkbookPivotFilter['condition']
 	disabled: boolean
 	onChange: (value: WorkbookPivotFilter['condition']) => void
@@ -1131,7 +1152,13 @@ function PivotFilterCondition({
 		mode === 'dateBetween' ||
 		mode === 'dateNotBetween'
 	return (
-		<div css={{ display: 'grid', gap: 6, marginBottom: 8 }}>
+		<div
+			css={{
+				display: 'grid',
+				gap: `calc(${spacing.xs} * 6 / 4)`,
+				marginBottom: spacing.sm,
+			}}
+		>
 			<Combobox
 				id={id}
 				label="Filter by condition"
@@ -1191,14 +1218,14 @@ function PivotFilterCondition({
 									: '=' + workbookColumnLabel(column) + (row + 1)
 								: (value[field] ?? '')
 						return (
-							<label key={field} css={{ display: 'grid', gap: 4 }}>
+							<label key={field} css={{ display: 'grid', gap: spacing.xs }}>
 								{range
 									? field === 'query'
 										? 'From'
 										: 'To'
 									: 'Condition value'}
-								<input
-									css={inputCss}
+								<Input
+									css={getFieldControlCss()}
 									placeholder={
 										mode?.startsWith('date')
 											? 'YYYY-MM-DD, =A1, or =Column'
@@ -1247,7 +1274,7 @@ function PivotFilterCondition({
 	)
 }
 
-function swapPivotFields<T>(fields: T[], from: number, to: number) {
+function swapPivotFields<T>(fields: Array<T>, from: number, to: number) {
 	return fields.map((field, index) =>
 		index === from ? fields[to]! : index === to ? fields[from]! : field,
 	)
@@ -1271,13 +1298,14 @@ function PivotMoveButtons({
 		const unavailable = next < 0 || next >= count
 		const direction = step < 0 ? 'up' : 'down'
 		return (
-			<button
+			<Button
+				variant="ghost"
 				key={direction}
 				id={id && id + '-' + direction}
 				type="button"
 				css={{
-					...getGhostButtonCss({ size: 'sm' }),
-					paddingInline: 5,
+					...getButtonCss({ variant: 'ghost', size: 'sm' }),
+					paddingInline: `calc(${spacing.xs} * 5 / 4)`,
 					opacity: unavailable ? 0.4 : 1,
 				}}
 				aria-label={'Move ' + label + ' ' + direction}
@@ -1287,7 +1315,7 @@ function PivotMoveButtons({
 				}}
 			>
 				{renderIcon(step < 0 ? 'chevron-up' : 'chevron-down')}
-			</button>
+			</Button>
 		)
 	})
 }
@@ -1297,8 +1325,8 @@ function PivotGroupFields(props: {
 	axis: 'row' | 'column'
 	rowHeadings?: WorkbookPivot['rowHeadings']
 	onRowHeadingChange?: (column: string, heading: string) => void
-	groups: string[]
-	options: { id: string; label: string }[]
+	groups: Array<string>
+	options: Array<{ id: string; label: string }>
 	dateColumns: Set<string>
 	timeColumns: Set<string>
 	dateGroups: WorkbookPivot['rowDateGroups']
@@ -1309,13 +1337,13 @@ function PivotGroupFields(props: {
 		group?: WorkbookPivotNumberGroup,
 	) => void
 	onDateGroupChange: (column: string, group: string) => void
-	onChange?: (groups: string[]) => void
+	onChange?: (groups: Array<string>) => void
 }) {
 	const { id, axis, groups, options, onChange } = props
 	const next = options.find(({ id }) => !groups.includes(id))
 	if (!groups.length && !onChange) return null
 	return (
-		<div css={{ display: 'grid', gap: 8 }}>
+		<div css={{ display: 'grid', gap: spacing.sm }}>
 			{groups.map((group, index) => (
 				<div
 					key={group}
@@ -1323,7 +1351,7 @@ function PivotGroupFields(props: {
 						display: 'grid',
 						gridTemplateColumns: 'minmax(0, 1fr) auto',
 						alignItems: 'end',
-						gap: 8,
+						gap: spacing.sm,
 					}}
 				>
 					<Combobox
@@ -1365,7 +1393,7 @@ function PivotGroupFields(props: {
 									}
 								/>
 							)}
-							<button
+							<Button
 								type="button"
 								aria-label={
 									'Remove ' +
@@ -1373,18 +1401,21 @@ function PivotGroupFields(props: {
 									' group ' +
 									options.find(({ id }) => id === group)?.label
 								}
-								css={getGhostButtonCss({ size: 'sm' })}
+								variant="ghost"
+								size="sm"
 								onClick={() => onChange(groups.filter((_, i) => i !== index))}
 							>
 								Remove
-							</button>
+							</Button>
 						</div>
 					)}
 					{props.onRowHeadingChange && (
-						<label css={{ display: 'grid', gridColumn: '1 / -1', gap: 4 }}>
+						<label
+							css={{ display: 'grid', gridColumn: '1 / -1', gap: spacing.xs }}
+						>
 							{index === 0 ? 'Row heading' : 'Row ' + (index + 1) + ' heading'}
-							<input
-								css={inputCss}
+							<Input
+								css={getFieldControlCss()}
 								value={props.rowHeadings?.[group] ?? ''}
 								placeholder={options.find(({ id }) => id === group)?.label}
 								maxLength={100}
@@ -1436,13 +1467,17 @@ function PivotGroupFields(props: {
 				</div>
 			))}
 			{next && onChange && (
-				<button
+				<Button
+					variant="ghost"
 					type="button"
-					css={{ ...getGhostButtonCss({ size: 'sm' }), justifySelf: 'start' }}
+					css={{
+						...getButtonCss({ variant: 'ghost', size: 'sm' }),
+						justifySelf: 'start',
+					}}
 					onClick={() => onChange([...groups, next.id])}
 				>
 					Add {axis} group
-				</button>
+				</Button>
 			)}
 		</div>
 	)
@@ -1460,10 +1495,15 @@ function PivotNumberGrouping({
 	onChange: (group?: WorkbookPivotNumberGroup) => void
 }) {
 	return (
-		<div css={{ gridColumn: '1 / -1', display: 'grid', gap: 6 }}>
-			<label css={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-				<input
-					type="checkbox"
+		<div
+			css={{
+				gridColumn: '1 / -1',
+				display: 'grid',
+				gap: `calc(${spacing.xs} * 6 / 4)`,
+			}}
+		>
+			<label css={{ display: 'flex', gap: spacing.sm, alignItems: 'center' }}>
+				<Checkbox
 					css={{ accentColor: colors.primary }}
 					checked={Boolean(group)}
 					disabled={disabled}
@@ -1478,7 +1518,7 @@ function PivotNumberGrouping({
 					css={{
 						display: 'grid',
 						gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
-						gap: 8,
+						gap: spacing.sm,
 					}}
 				>
 					{(
@@ -1488,10 +1528,10 @@ function PivotNumberGrouping({
 							['end', 'End (optional)'],
 						] as const
 					).map(([field, title]) => (
-						<label key={field} css={{ display: 'grid', gap: 4 }}>
+						<label key={field} css={{ display: 'grid', gap: spacing.xs }}>
 							{title}
-							<input
-								css={inputCss}
+							<Input
+								css={getFieldControlCss()}
 								type="number"
 								step="any"
 								defaultValue={group[field]}

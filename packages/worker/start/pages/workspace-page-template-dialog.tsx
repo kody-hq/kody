@@ -1,12 +1,11 @@
 /** @jsxImportSource @emotion/react */
+import { Button } from '../components/button.tsx'
+import { Input } from '../components/input.tsx'
+import { spacing } from '#universal/styles/tokens.ts'
 import { useId, useState } from 'react'
 import type { FileMetadata } from '#universal/files.ts'
 import { workspacePageMediaType } from '#universal/workspace-page.ts'
-import {
-	getGhostButtonCss,
-	getPrimaryButtonCss,
-	inputCss,
-} from '#universal/styles/style-primitives.ts'
+import { getFieldControlCss } from '#universal/styles/style-primitives.ts'
 import { Combobox } from '../components/combobox.tsx'
 import { ModalDialog } from '../components/modal-dialog.tsx'
 import { workspaceFileAncestors } from './workspace-breadcrumbs.tsx'
@@ -18,7 +17,7 @@ export function WorkspacePageTemplateDialog({
 	onClose,
 	onCreate,
 }: {
-	files: FileMetadata[]
+	files: Array<FileMetadata>
 	busy: boolean
 	error: string
 	onClose: () => void
@@ -55,7 +54,7 @@ export function WorkspacePageTemplateDialog({
 			width={420}
 		>
 			<form
-				css={{ display: 'grid', gap: 12 }}
+				css={{ display: 'grid', gap: `calc(${spacing.xs} * 12 / 4)` }}
 				onSubmit={(event) => {
 					event.preventDefault()
 					if (!busy && source && name.trim()) onCreate(source, name.trim())
@@ -79,10 +78,10 @@ export function WorkspacePageTemplateDialog({
 						}
 					}}
 				/>
-				<label css={{ display: 'grid', gap: 4 }}>
+				<label css={{ display: 'grid', gap: spacing.xs }}>
 					Page name
-					<input
-						css={inputCss}
+					<Input
+						css={getFieldControlCss()}
 						required
 						disabled={busy}
 						maxLength={200}
@@ -91,22 +90,24 @@ export function WorkspacePageTemplateDialog({
 					/>
 				</label>
 				{error && <div role="alert">{error}</div>}
-				<div css={{ display: 'flex', justifyContent: 'end', gap: 8 }}>
-					<button
-						css={getGhostButtonCss({ size: 'sm' })}
+				<div css={{ display: 'flex', justifyContent: 'end', gap: spacing.sm }}>
+					<Button
+						variant="ghost"
+						size="sm"
 						type="button"
 						disabled={busy}
 						onClick={onClose}
 					>
 						Cancel
-					</button>
-					<button
-						css={getPrimaryButtonCss()}
+					</Button>
+					<Button
+						variant="primary"
+						size="sm"
 						type="submit"
 						disabled={busy || !source || !name.trim()}
 					>
 						{busy ? 'Creating…' : 'Create page'}
-					</button>
+					</Button>
 				</div>
 			</form>
 		</ModalDialog>

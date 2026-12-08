@@ -13,6 +13,10 @@ import {
 	type ServedFittedLogo,
 } from './platform-app-logo.ts'
 import type { UserOauthApp } from './types.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export const userOauthAppLogoR2KeyPrefix = 'user-oauth-app-logos/'
 const userOauthAppLogoCacheControl = 'private, no-store'
@@ -24,7 +28,7 @@ export type UserOauthAppLogoSource = 'upload' | 'favicon'
  * public route as platform logos; the handler resolves the signed-in
  * user's app after a platform miss. `v` is the content hash.
  */
-export function buildUserOauthAppLogoPath(app: {
+function buildUserOauthAppLogoPath(app: {
 	slug: string
 	logoKey: string | null
 }): string | null {
@@ -124,18 +128,22 @@ export async function setUserOauthAppLogo(input: {
 		nextSource = input.source
 		nextFaviconHost =
 			input.source === 'favicon' ? (input.faviconSourceHost ?? null) : null
-		await input.env.COMMUNITY_ASSETS.put(nextKey, processed.bytes, {
-			httpMetadata: {
-				contentType: processed.contentType,
-				cacheControl: userOauthAppLogoCacheControl,
-			},
-			customMetadata: iconFitCustomMetadata({
-				userId: input.userId,
-				userAppSlug: app.slug,
-				logoSource: input.source,
-				contentHash,
-			}),
-		})
+		await withDeadline(
+			{ label: 'community_assets.put', timeoutMs: outboundTimeoutMs.r2 },
+			() =>
+				input.env.COMMUNITY_ASSETS.put(nextKey!, processed.bytes, {
+					httpMetadata: {
+						contentType: processed.contentType,
+						cacheControl: userOauthAppLogoCacheControl,
+					},
+					customMetadata: iconFitCustomMetadata({
+						userId: input.userId,
+						userAppSlug: app.slug,
+						logoSource: input.source,
+						contentHash,
+					}),
+				}),
+		)
 	}
 
 	const casLogoKey = input.replaceLogoKey !== undefined
@@ -179,7 +187,10 @@ export async function setUserOauthAppLogo(input: {
 
 	if (previousKey && previousKey !== nextKey) {
 		try {
-			await input.env.COMMUNITY_ASSETS.delete(previousKey)
+			await withDeadline(
+				{ label: 'community_assets.delete', timeoutMs: outboundTimeoutMs.r2 },
+				() => input.env.COMMUNITY_ASSETS.delete(previousKey),
+			)
 		} catch (error) {
 			console.error(
 				'user-oauth-app-logo-previous-delete-failed',
@@ -207,18 +218,24 @@ export async function deleteUserOauthAppLogoAsset(input: {
 	if (!input.logoKey) return
 	if (!input.logoKey.startsWith(userOauthAppLogoR2KeyPrefix)) return
 	try {
-		await input.env.COMMUNITY_ASSETS.delete(input.logoKey)
+		await withDeadline(
+			{ label: 'community_assets.delete', timeoutMs: outboundTimeoutMs.r2 },
+			() => input.env.COMMUNITY_ASSETS.delete(input.logoKey!),
+		)
 	} catch (error) {
 		console.error('user-oauth-app-logo-delete-failed', input.logoKey, error)
 	}
 }
 
-export async function getUserOauthAppLogoObject(input: {
+async function getUserOauthAppLogoObject(input: {
 	env: Pick<Env, 'COMMUNITY_ASSETS'>
 	logoKey: string
 }): Promise<R2ObjectBody | null> {
 	if (!input.logoKey.startsWith(userOauthAppLogoR2KeyPrefix)) return null
-	return await input.env.COMMUNITY_ASSETS.get(input.logoKey)
+	return await withDeadline(
+		{ label: 'community_assets.get', timeoutMs: outboundTimeoutMs.r2 },
+		() => input.env.COMMUNITY_ASSETS.get(input.logoKey),
+	)
 }
 
 export async function loadFittedUserOauthAppLogo(input: {

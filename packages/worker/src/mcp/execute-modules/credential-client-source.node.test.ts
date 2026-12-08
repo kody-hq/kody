@@ -29,16 +29,23 @@ type CredentialError = Error & {
 	options?: Array<unknown>
 }
 
-function createRuntime(call: (name: string, args: unknown) => unknown) {
+function createRuntime(
+	call: (name: string, args: unknown) => unknown,
+	options?: { reuseClients?: boolean },
+) {
 	const factory = new Function(
 		`${createCredentialClientRuntimeSource()}\nreturn __kodyCreateCredentialRuntime;`,
-	)() as (call: (name: string, args: unknown) => unknown) => {
+	)() as (
+		call: (name: string, args: unknown) => unknown,
+		fetch: undefined,
+		options?: { reuseClients?: boolean },
+	) => {
 		credential: ((key: string) => Promise<Client>) & {
 			named: (name: string, options?: { scope?: string }) => Promise<Client>
 		}
 		credentials: (key: string) => Promise<Array<Client>>
 	}
-	return factory(call)
+	return factory(call, undefined, options)
 }
 
 function openedAs(kind: string, hosts = ['api.example.com']): Opened {
@@ -103,6 +110,35 @@ test('a Key client keeps fetch and exposes HMAC sign()', async () => {
 			},
 		},
 	])
+})
+
+test('a structured HMAC payload preserves binary body bytes across the JSON bridge', async () => {
+	const runtime = createRuntime(async (name, args) => {
+		if (name === 'credentialClientOpen') {
+			return { ok: true, value: openedAs('secret', ['api.example.com']) }
+		}
+		expect(name).toBe('credentialClientSign')
+		expect(JSON.parse(JSON.stringify(args))).toMatchObject({
+			operation: {
+				payload: {
+					type: 'timestamp.body',
+					timestamp: '1700000000',
+					body: { base64: '/wo=' },
+				},
+			},
+		})
+		return { ok: true, value: { signature: 'signed' } }
+	})
+	const client = await runtime.credential('webhook')
+	const body = Uint8Array.of(0xff, 0x0a).buffer
+	await expect(
+		client.sign!({
+			type: 'hmac',
+			algorithm: 'hmac-sha256',
+			encoding: 'hex',
+			payload: { type: 'timestamp.body', timestamp: '1700000000', body },
+		}),
+	).resolves.toBe('signed')
 })
 
 test('a client carries the handle on its hosts, follows redirects itself, and drops it off-host', async () => {
@@ -313,6 +349,54 @@ test('named opens through the open tool, credentials through open-all, and signi
 	])
 })
 
+test('a run-scoped runtime opens each credential once, retries a failed open, and keeps other keys separate', async () => {
+	const opens: Array<unknown> = []
+	let failNext = true
+	const runtime = createRuntime(
+		async (name, args) => {
+			if (name !== 'credentialClientOpen') throw new Error(name)
+			opens.push(args)
+			if (failNext) {
+				failNext = false
+				return {
+					ok: false,
+					error: { code: 'credential_denied', message: 'no' },
+				}
+			}
+			return { ok: true, value: openedAs('key') }
+		},
+		{ reuseClients: true },
+	)
+	await expect(runtime.credential('github')).rejects.toMatchObject({
+		code: 'credential_denied',
+	})
+	const [first, second] = await Promise.all([
+		runtime.credential('github'),
+		runtime.credential('github'),
+	])
+	await runtime.credential('github')
+	await runtime.credential('slack')
+	await runtime.credential.named('cred')
+	expect(first!.hosts).toEqual(second!.hosts)
+	expect(opens).toEqual([
+		{ key: 'github' },
+		{ key: 'github' },
+		{ key: 'slack' },
+		{ name: 'cred', scope: null },
+	])
+})
+
+test('without reuseClients every credential() call opens a new client', async () => {
+	const opens: Array<unknown> = []
+	const runtime = createRuntime(async (_name, args) => {
+		opens.push(args)
+		return { ok: true, value: openedAs('key') }
+	})
+	await runtime.credential('github')
+	await runtime.credential('github')
+	expect(opens).toEqual([{ key: 'github' }, { key: 'github' }])
+})
+
 test('http-signature sign() names the url host and resolves to the headers to add', async () => {
 	const calls: Array<[string, unknown]> = []
 	const runtime = createRuntime(async (name, args) => {
@@ -516,13 +600,8 @@ test('the CLI credential client copy matches this source', () => {
 		cliSource.indexOf(marker) + marker.length,
 		cliSource.lastIndexOf('"') + 1,
 	)
-	const cli = JSON.parse(literal) as string
-	const fetchBlock = (source: string) =>
-		source.slice(
-			source.indexOf('  const isReplayableBody'),
-			source.indexOf('  const toClient'),
-		)
-	const worker = createCredentialClientRuntimeSource()
-	expect(fetchBlock(worker).length).toBeGreaterThan(1000)
-	expect(fetchBlock(cli)).toBe(fetchBlock(worker))
+	// The whole runtime, so a context run gets the same clients as cloud.
+	// Regenerate the CLI copy with
+	// JSON.stringify(createCredentialClientRuntimeSource().trim()).
+	expect(JSON.parse(literal)).toBe(createCredentialClientRuntimeSource().trim())
 })

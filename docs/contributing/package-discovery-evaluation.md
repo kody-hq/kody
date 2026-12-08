@@ -179,7 +179,7 @@ The process exits nonzero for invalid schemas or failed cases.
 CI runs only the offline schema and scorer fixtures:
 
 ```sh
-npx vitest run --project node-unit \
+npx vitest run --project 'node-unit*' \
   tools/evals/package-discovery-routing.node.test.ts
 ```
 

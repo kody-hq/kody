@@ -1,4 +1,5 @@
 import type { JobRow } from '@kody-internal/shared/jobs/repo.ts'
+import { getPackageAppHostLabelLengthError } from '@kody-internal/shared/package-app-host-label.ts'
 import { createJobStorageId } from '@kody-internal/shared/jobs/storage-id.ts'
 import {
 	buildPackageStorageId,
@@ -17,9 +18,14 @@ import type {
 } from './snapshot.ts'
 
 /** Grantable resources a transfer leaves in the source org. */
-const resourceTypesThatStay = new Set(['memory', 'email', 'execution_context'])
+const resourceTypesThatStay = new Set([
+	'memory',
+	'email',
+	'execution_context',
+	'machine_capability',
+])
 
-export type OrgTransferOrphanCleanup =
+type OrgTransferOrphanCleanup =
 	/** Normal per-row soft delete (sets deleted_at). */
 	| 'soft-delete'
 	/** Hard delete of a row with no soft-delete column and no side storage. */
@@ -43,7 +49,7 @@ export type OrgTransferOrphan = {
 
 export type OrgTransferMovedTable = OrgTransferOwnerTable | 'secret_entries'
 
-export type OrgTransferStorageCopy = {
+type OrgTransferStorageCopy = {
 	storageId: string
 	kind: 'package' | 'job'
 }
@@ -55,11 +61,16 @@ export type OrgTransferLogoCopy = {
 	toKey: string
 }
 
+export type EnablementTransferMode = 'move' | 'leave'
+
 export type OrgTransferPlan = {
 	from: OrgTransferOrg
 	to: OrgTransferOrg
 	/** Rows re-pointed to the target owner, by table. */
 	moves: Record<OrgTransferMovedTable, Array<OrgTransferRow>>
+	enablementMode: EnablementTransferMode
+	/** Source enablements retained in leave mode, including rows that block apply. */
+	retainedEnablements: Array<OrgTransferRow>
 	/** Source bucket id → existing target bucket id (same scope and binding). */
 	bucketMerges: {
 		secret_buckets: Map<string, string>
@@ -104,6 +115,9 @@ const movedTables: ReadonlyArray<OrgTransferMovedTable> = [
 	'package_app_cookie_warnings',
 	// Kept empty: requests for moved packages are orphan-deleted.
 	'package_approval_requests',
+	'package_merge_requests',
+	'package_app_authority',
+	'profiles',
 	'user_repos',
 	'entity_sources',
 	'published_bundle_artifacts',
@@ -162,6 +176,7 @@ function rewriteOwnerLogoKey(input: {
  */
 export function planOrgTransfer(
 	snapshot: OrgTransferSnapshot,
+	enablementMode: EnablementTransferMode = 'move',
 ): OrgTransferPlan {
 	const { source, target, from, to } = snapshot
 	const moves = Object.fromEntries(
@@ -220,6 +235,31 @@ export function planOrgTransfer(
 		packageById.get(packageId)
 			? text(packageById.get(packageId)!, 'kody_id')
 			: packageId
+	moves.package_app_authority = source.package_app_authority.filter((row) =>
+		packageIds.has(text(row, 'package_id')),
+	)
+	const authorityByPackage = new Map(
+		moves.package_app_authority.map((row) => [text(row, 'package_id'), row]),
+	)
+	moves.profiles = source.profiles.filter((row) => {
+		const authority = authorityByPackage.get(text(row, 'package_app_id'))
+		return (
+			authority &&
+			row['revoked_at'] == null &&
+			row['parent_profile_id'] == null &&
+			row['id'] === authority['profile_id'] &&
+			row['acting_user_id'] === authority['published_by_person_id']
+		)
+	})
+	clashIf(
+		'profiles',
+		moves.profiles,
+		['acting_user_id', 'name'],
+		(row) => text(row, 'name'),
+		{
+			targetFilter: (row) => row['parent_profile_id'] == null,
+		},
+	)
 	clashIf(
 		'saved_packages',
 		moves.saved_packages,
@@ -233,6 +273,22 @@ export function planOrgTransfer(
 	clashIf('saved_packages', moves.saved_packages, ['kody_id'], (row) =>
 		text(row, 'kody_id'),
 	)
+
+	for (const row of moves.saved_packages) {
+		if (!Number(row['has_app'])) continue
+		const message = getPackageAppHostLabelLengthError({
+			leaf: text(row, 'kody_id'),
+			handle: to.slug,
+		})
+		if (message) {
+			blockers.push({
+				code: 'package_app_host_label_too_long',
+				message,
+				table: 'saved_packages',
+				subject: text(row, 'kody_id'),
+			})
+		}
+	}
 
 	moves.user_repos = source.user_repos.filter(isLiveRow)
 	const repoIds = new Set(moves.user_repos.map((row) => text(row, 'id')))
@@ -685,37 +741,114 @@ export function planOrgTransfer(
 		)
 	}
 
+	for (const row of source.package_merge_requests) {
+		orphan(
+			'package_merge_requests',
+			row,
+			text(row, 'id'),
+			packageIds.has(text(row, 'package_id'))
+				? 'merge request is addressed to the source owner'
+				: 'package no longer exists',
+			'delete',
+		)
+	}
+
 	// Enablements and grants (org-keyed).
+	const retainedEnablements: Array<OrgTransferRow> = []
 	for (const row of source.enablements) {
-		if (!packageIds.has(text(row, 'package_id'))) continue
+		const packageId = text(row, 'package_id')
+		if (!packageIds.has(packageId)) continue
+		const triggerKind = text(row, 'trigger_kind')
+		const trigger = `${triggerKind}:${text(row, 'trigger_name')}`
+		const subject = `${packageLabel(packageId)} ${trigger}`
+		const live = text(row, 'state') !== 'off'
+		if (enablementMode === 'leave') {
+			retainedEnablements.push(row)
+			if (triggerKind === 'webhook') {
+				blockers.push({
+					code: 'webhook_enablement_left_in_source',
+					message: `The webhook endpoint for ${subject} moves with the package, so its enablement must move too. Use enablements: 'move'.`,
+					table: 'enablements',
+					subject,
+				})
+			} else if (live) {
+				blockers.push({
+					code: 'enablements_left_live_in_source',
+					message: `Enablement ${subject} is ${text(row, 'state')} in the source org. Turn it off or use enablements: 'move' before applying.`,
+					table: 'enablements',
+					subject,
+				})
+			}
+			continue
+		}
 		moves.enablements.push(row)
 		const enabler = text(row, 'enabler_user_id')
-		if (text(row, 'state') !== 'off' && !snapshot.targetMembers.has(enabler)) {
-			const subject = `${packageLabel(text(row, 'package_id'))} ${text(row, 'trigger_kind')}:${text(row, 'trigger_name')}`
+		if (live && !snapshot.targetMembers.has(enabler)) {
 			blockers.push({
 				code: 'enabler_not_target_member',
-				message: `Enablement ${text(row, 'trigger_kind')}:${text(row, 'trigger_name')} of ${packageLabel(text(row, 'package_id'))} is enabled by ${enabler}, who is not a member of @${to.slug}.`,
+				message: `Enablement ${subject} is enabled by ${enabler}, who is not a member of @${to.slug}. Before apply, add ${enabler} to @${to.slug} or turn the enablement off.`,
 				table: 'enablements',
 				subject,
 			})
 		}
 	}
+	const movedProfileIds = new Set(moves.profiles.map((row) => text(row, 'id')))
+	const jobNames = new Map(jobs.map((job) => [job.id, job.record.name]))
+	const movedCredentialIds = new Set(
+		[
+			...moves.secret_entries,
+			...moves.user_integrations,
+			...moves.mcp_server_settings,
+		].map((row) => text(row, 'id')),
+	)
 	for (const row of source.grants.filter(isLiveRow)) {
-		if (text(row, 'resource_type') === 'org') continue
-		// Profiles stay in the source org (ADR 0092), so their grants on moved
-		// resources are dropped and kept in the transfer backup. Grants on
-		// resources that stay keep pointing at them.
+		const resourceType = text(row, 'resource_type')
+		const resourceId = text(row, 'resource_id')
 		if (text(row, 'subject_type') === 'profile') {
-			if (resourceTypesThatStay.has(text(row, 'resource_type'))) continue
+			const appMoves = movedProfileIds.has(text(row, 'subject_id'))
+			const resourceMoves =
+				resourceType === 'package' || resourceType === 'app'
+					? packageIds.has(resourceId)
+					: resourceType === 'job'
+						? jobNames.has(resourceId)
+						: resourceType === 'credential'
+							? movedCredentialIds.has(resourceId)
+							: false
+			if (appMoves && resourceMoves) {
+				moves.grants.push(row)
+				continue
+			}
+			if (
+				!appMoves &&
+				(resourceType === 'org' || resourceTypesThatStay.has(resourceType))
+			)
+				continue
 			droppedCreatorGrants.push(row)
 			warnings.push({
 				code: 'profile_grant_dropped',
-				message: `Profile grant ${text(row, 'id')} on ${text(row, 'resource_type')} ${text(row, 'resource_id')} is dropped: profiles stay in @${from.slug}.`,
+				message: `Profile grant ${text(row, 'id')} on ${resourceType} ${resourceId} is dropped: the profile and resource do not move together.`,
 				table: 'grants',
 				subject: text(row, 'id'),
+				details: {
+					profile_name: (row['profile_name'] as string | null) ?? null,
+					acting_person:
+						(row['profile_acting_person'] as string | null) ?? null,
+					app_profile: row['profile_package_app_id'] != null,
+					permissions: JSON.parse(
+						text(row, 'permissions_json') || '[]',
+					) as Array<string>,
+					expires_at: (row['expires_at'] as string | null) ?? null,
+					profile_expires_at:
+						(row['profile_expires_at'] as string | null) ?? null,
+					resource_name:
+						text(row, 'resource_name') ||
+						jobNames.get(resourceId) ||
+						resourceId,
+				},
 			})
 			continue
 		}
+		if (resourceType === 'org') continue
 		// A creator's own grant follows them into the target when they are a
 		// member there; otherwise the target's grants decide who reaches it.
 		if (row['origin'] === 'created' && text(row, 'subject_type') === 'user') {
@@ -784,6 +917,8 @@ export function planOrgTransfer(
 		from,
 		to,
 		moves,
+		enablementMode,
+		retainedEnablements,
 		bucketMerges,
 		bucketBindings,
 		derivedDeletes: {

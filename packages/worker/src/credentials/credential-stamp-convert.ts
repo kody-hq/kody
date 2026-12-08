@@ -7,8 +7,8 @@
  * - Declare missing bare npm dependencies that block republish (allowlisted).
  * - Seal missing `kody.credentials` descriptions via the existing seal plan.
  *
- * Unconvertible patterns (computed names, `|scope=` including package/user/
- * session, packageSecrets.get, server_eval, vault placeholders,
+ * Unconvertible patterns (computed names, `|scope=package` and
+ * `|scope=session`, packageSecrets.get, server_eval, vault placeholders,
  * credential.named) stay skipped. Manifest-only `kody.secretMounts` may stay
  * for stale static dependents and does not block sealing. Do not strip
  * `|scope=package`: unsuffixed lookup prefers
@@ -43,7 +43,7 @@ export const credentialStampConvertMessages = {
 	holdout:
 		'Kent holdout: left untouched for the long-term publish-gate migration (issue #3836).',
 	unconvertible:
-		'Still has credential patterns the stamp gate cannot seal without an API or behavior change (computed names, |scope= including package/user/session, packageSecrets.get, credential.named, server eval, vault placeholders, or dynamic kody.mcp). Manifest-only kody.secretMounts may stay for stale static dependents. Skip and leave on the publish gate.',
+		'Still has credential patterns the stamp gate cannot seal without an API or behavior change (computed names, |scope=package or |scope=session, packageSecrets.get, credential.named, server eval, vault placeholders, or dynamic kody.mcp). Manifest-only kody.secretMounts may stay for stale static dependents. Skip and leave on the publish gate.',
 	uninferable:
 		'Has stamped credential keys whose purpose cannot be inferred from source. Write a real description in kody.credentials, then republish.',
 	invalidManifest:
@@ -54,13 +54,12 @@ export const credentialStampConvertMessages = {
  * Bare package names the migration may auto-declare. Versions match the
  * platform packages workers already install for package apps.
  */
-export const credentialStampConvertAllowedBareDeps: Readonly<
-	Record<string, string>
-> = {
-	remix: '3.0.0',
-}
+const credentialStampConvertAllowedBareDeps: Readonly<Record<string, string>> =
+	{
+		remix: '3.0.0',
+	}
 
-export type CredentialStampConvertFinding = {
+type CredentialStampConvertFinding = {
 	path: string | null
 	message: string
 }
@@ -101,15 +100,15 @@ function readDeclaredDependencyNames(
  * including side-effect imports (`import 'remix/setup'`). Only allowlisted
  * names are considered for auto-declaration.
  */
-export function collectAllowlistedUndeclaredBareDeps(
+export async function collectAllowlistedUndeclaredBareDeps(
 	files: Record<string, string>,
-): Array<string> {
+): Promise<Array<string>> {
 	const declared = readDeclaredDependencyNames(files[packageManifestPath])
 	const found = new Set<string>()
-	for (const path of listScannableModulePaths(files)) {
+	for (const path of await listScannableModulePaths(files)) {
 		const source = files[path]
 		if (source == null) continue
-		const specifiers = collectBundlerResolvedSpecifiers(source)
+		const specifiers = await collectBundlerResolvedSpecifiers(source)
 		if (specifiers == null) continue
 		for (const specifier of specifiers) {
 			if (!isBarePackageImportSpecifier(specifier)) continue
@@ -168,10 +167,10 @@ function addAllowlistedDependencies(
  * plan. Never creates or changes credential values. Never strips `|scope=`
  * (that would widen secret resolution). Writes only when stamp-sealable.
  */
-export function convertCredentialStampFiles(input: {
+export async function convertCredentialStampFiles(input: {
 	files: Record<string, string>
 	packageName: string
-}): CredentialStampConvertResult {
+}): Promise<CredentialStampConvertResult> {
 	if (isCredentialStampMigrateHoldout(input.packageName)) {
 		return {
 			files: { ...input.files },
@@ -189,7 +188,7 @@ export function convertCredentialStampFiles(input: {
 	let files = { ...input.files }
 	const changedPaths = new Set<string>()
 
-	const missingDeps = collectAllowlistedUndeclaredBareDeps(files)
+	const missingDeps = await collectAllowlistedUndeclaredBareDeps(files)
 	if (missingDeps.length > 0) {
 		const withDeps = addAllowlistedDependencies(files, missingDeps)
 		if (withDeps.changed) {
@@ -222,7 +221,7 @@ export function convertCredentialStampFiles(input: {
 		}
 	}
 
-	const plan = planCredentialStampSeal(files)
+	const plan = await planCredentialStampSeal(files)
 	const sealReady =
 		plan.blockingFailures.length === 0 && plan.uninferableKeys.length === 0
 

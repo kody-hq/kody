@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import type { JobDetailForPage } from '../jobs-query.ts'
 import { createUiFeedback, type UiFeedback } from '#client/ui-feedback.ts'
 import type { Command } from '../commands/model.ts'
 import {
@@ -41,6 +42,8 @@ import {
 	type AccountJobsMessageTone,
 } from './account-jobs-shared.ts'
 import { WorkspaceScopeNotice } from '../components/workspace-scope-notice.tsx'
+import { SiteLink } from '../components/site-link.tsx'
+import { inlineCss } from '../components/layout.tsx'
 import {
 	AccountManagementMessage,
 	AccountManagementShell,
@@ -54,6 +57,10 @@ import {
 	recordCellClamp,
 } from './record-table.tsx'
 
+type JobsPagePayload = Omit<AccountJobsLoaderData, 'alarm' | 'selectedJob'> & {
+	selectedJob: JobDetailForPage | null
+}
+
 const clampedCellCss = recordCellClamp(28)
 
 export function AccountJobsPage({
@@ -61,7 +68,7 @@ export function AccountJobsPage({
 	currentHref,
 	selectedId,
 }: {
-	payload: AccountJobsLoaderData
+	payload: JobsPagePayload
 	currentHref: string
 	selectedId: string | null
 }) {
@@ -195,7 +202,7 @@ export function AccountJobsPage({
 										await runMutation.mutateAsync({ id: job.id, orgSlug })
 									},
 								},
-							] as Command[])),
+							] as Array<Command>)),
 					{
 						id: `toggle-job:${orgSlug}:${job.id}`,
 						title: `${job.killSwitchEnabled ? 'Resume' : 'Pause'} ${job.name}`,
@@ -252,6 +259,7 @@ export function AccountJobsPage({
 		filteredCount: filteredJobs.length,
 		view,
 		search,
+		page: payload.page,
 	})
 	const detail =
 		selectedJob && selectedJob.id === selectedId ? selectedJob : null
@@ -331,9 +339,9 @@ export function AccountJobsPage({
 				columns={[
 					{ key: 'name', label: 'Job', primary: true },
 					{ key: 'status', label: 'Status' },
-					{ key: 'schedule', label: 'Schedule', drop: 1 },
-					{ key: 'package', label: 'Package', drop: 2 },
-					{ key: 'flags', label: 'Flags', drop: 3 },
+					{ key: 'schedule', label: 'Schedule' },
+					{ key: 'package', label: 'Package' },
+					{ key: 'flags', label: 'Flags' },
 					{ key: 'runs', label: 'Runs', align: 'end' },
 				]}
 				rows={filteredJobs.map((item) => ({
@@ -370,6 +378,7 @@ export function AccountJobsPage({
 				record={
 					detail
 						? renderAccountJobDetail({
+								actorKey,
 								username,
 								orgSlug,
 								currentHref,
@@ -405,14 +414,28 @@ export function AccountJobsPage({
 							: null
 				}
 			/>
+			{payload.page > 1 || payload.hasNextPage ? (
+				<nav aria-label="Jobs pages" css={inlineCss('md')}>
+					{payload.page > 1 ? (
+						<SiteLink href={jobsPageHref(currentHref, payload.page - 1)}>
+							Previous {payload.pageSize} jobs
+						</SiteLink>
+					) : null}
+					{payload.hasNextPage ? (
+						<SiteLink href={jobsPageHref(currentHref, payload.page + 1)}>
+							Next {payload.pageSize} jobs
+						</SiteLink>
+					) : null}
+				</nav>
+			) : null}
 		</AccountManagementShell>
 	)
 }
 
 function optimisticJobs(
-	data: AccountJobsLoaderData,
+	data: JobsPagePayload,
 	body: { id: string; killSwitchEnabled: boolean },
-): AccountJobsLoaderData {
+): JobsPagePayload {
 	const update = <T extends AccountJobListItem>(job: T): T => {
 		if (job.id !== body.id) return job
 		return { ...job, killSwitchEnabled: body.killSwitchEnabled }
@@ -422,4 +445,12 @@ function optimisticJobs(
 		jobs: data.jobs.map(update),
 		selectedJob: data.selectedJob && update(data.selectedJob),
 	}
+}
+
+function jobsPageHref(currentHref: string, page: number) {
+	const url = new URL(currentHref, 'http://localhost')
+	url.searchParams.delete('selected')
+	if (page > 1) url.searchParams.set('page', String(page))
+	else url.searchParams.delete('page')
+	return `${url.pathname}${url.search}`
 }

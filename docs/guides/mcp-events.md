@@ -11,52 +11,30 @@ audience: agents
 
 # MCP Events from packages
 
-MCP Events let a connected host subscribe to things your packages emit: a
-Discord message, a checkout, a job finishing. They wake the agent when they
-happen. Kody implements the **webhook-only** profile of the draft MCP Events
-extension (design sketch 2026-02-19; OpenAI ChatGPT profile on protocol
-`2026-07-28`). Poll and push delivery are out of scope.
-
-This surface is behind the `mcp-events-extension` feature flag. Turn it on at
-`/account/experiments` or with
-`experimentSet({ experiment: "mcp-events", enabled: true })`. Signed-in users
-can also turn it on from this page.
-
-Package subscriptions between your own packages stay on
-[Package subscriptions and events](./package-subscriptions.md). MCP Events is
-the same bus exposed to an external MCP client.
+To wake a connected MCP client when a package emits an event, turn on
+`mcp-events-extension` at `/account/experiments` or call
+`experimentSet({ experiment: "mcp-events", enabled: true })`. MCP Events uses
+signed webhook delivery only, not poll or push. For internal handlers see
+[package subscriptions](./package-subscriptions.md).
 
 ## What you get
 
-When the flag is on and the client signed in with OAuth (clients declare
-nothing; the server advertises, as the OpenAI profile specifies):
-
-1. `/mcp` advertises an `events` capability on `server/discover`.
-2. The client can call `events/list`, `events/subscribe`, and
-   `events/unsubscribe`.
-3. Matching package `events.dispatch` calls POST a Standard Webhooks-signed
-   payload to the client's callback URL.
-
-The tool surface stays `search` / `execute` / `api`. Nothing is exposed by
-default: each topic opts in with `"mcp": true` on its `kody.emits` entry.
+With the flag and OAuth, `server/discover` advertises `events`; clients call
+`events/list`, `events/subscribe`, and `events/unsubscribe`. Matching
+`events.dispatch` posts signed webhooks. Only opt-in topics are exposed; tools
+remain `search` / `execute` / `api`.
 
 ## Clients that consume it
 
-| Client                                                  | Support                                           |
-| ------------------------------------------------------- | ------------------------------------------------- |
-| ChatGPT (Work chats on web; desktop Work + Cloud; dots) | Webhook MCP Events on protocol `2026-07-28`       |
-| Other MCP hosts                                         | Only if they implement webhook subscribe/delivery |
-
-Hosts that do not implement events (Cursor and Claude today) still see the
-`events` capability when the flag is on and ignore it. Non-OAuth callers and
-callers with the flag off get no `events` capability, and `events/*` methods are
-not registered.
+ChatGPT Work (web or desktop Work + Cloud) supports webhook MCP Events on
+`2026-07-28`. Other clients must implement webhook delivery; unsupported clients
+ignore it. No `events/*` handlers without OAuth and the flag.
 
 ## Opt a topic into MCP
 
 Declare the topic in `package.json#kody.emits` as usual, and set `mcp: true`.
-This example also declares a package app (`kody.app.entry`) because
-`events.dispatch` runs only inside a package runtime:
+This example declares a package app (`kody.app.entry`) that emits it;
+`events.dispatch` works from any of the package's code:
 
 ```json
 {
@@ -96,10 +74,10 @@ Rules:
 
 ## Emit
 
-`events` is bound only in package apps, package jobs, and subscription handlers.
-Ad hoc `execute` leaves it unbound, and statically importing a package export
-from `execute` does not bind it, so do not dispatch from `execute`. Emit from
-one of those runtimes instead. Here the app answers `POST /ping`:
+Emit from any code in the package that declares the topic. An ad hoc `execute`
+snippet has no package identity and cannot emit, but an `execute` call that
+imports one of the package's exports can, and the event carries that package.
+Here the app answers `POST /ping`:
 
 ```ts
 import { events } from 'kody:runtime'
@@ -126,12 +104,27 @@ export default {
 ```
 
 The same `events.dispatch` call works from a `kody.jobs` entry (run it once with
-`jobRunNow`) or from a `kody.subscriptions` handler that re-emits another topic.
-See [Package subscriptions and events](./package-subscriptions.md).
+`jobRunNow`), a package export, or a `kody.subscriptions` handler that re-emits
+another topic. See
+[Package subscriptions and events](./package-subscriptions.md).
 
 Dispatch stays asynchronous: validate → enqueue on
 `kody-package-events-dispatch` → deliver to package subscribers **and** any
-matching MCP subscriptions for the same user. There is no second dispatch path.
+eligible MCP subscriptions. There is no second dispatch path.
+
+In a personal org, events go to the owner's matching subscriptions. In a team
+org, connect the MCP client to that org and subscribe there. The event goes only
+to subscriptions in that org, and only while the subscriber is still a member,
+the experiment is enabled for them in that org, and their connection can read
+the emitting package. Private packages are not sent to members without read
+access. Existing subscriptions without a team org are not used for team
+delivery; subscribe again in the team org.
+
+A team event considers up to 50 active, verified subscriptions for its topic,
+including those that fail the flag or read check. It checks and delivers up to
+five at a time. If more candidates remain, Kody logs a warning and skips the
+rest for that event. The per-client subscription limit is 100 per person in each
+org.
 
 ## Subscribe and delivery
 
@@ -161,11 +154,9 @@ X-MCP-Subscription-Id: sub_…
 }
 ```
 
-Subscriptions stop delivering when the OAuth client is revoked, the password
-changes, or the TTL expires without refresh. Revoke and password-change paths
-delete the rows immediately; an expired TTL only stops delivery until a later
-`events/subscribe` from that principal prunes the stale row. Events never cross
-accounts.
+Revoking OAuth or changing the password deletes subscriptions. Expired TTL stops
+delivery; a later `events/subscribe` prunes stale rows for that principal.
+Events never cross accounts.
 
 ## Try it
 
@@ -178,8 +169,7 @@ accounts.
    OAuth. Its `server/discover` includes `events: {}`, and `events/list` returns
    `@you/ping.ready`.
 4. Ask the host to monitor `@you/ping.ready` and say what to do when it fires.
-5. Trigger the app route. From `execute`, call `packageAppFetch` with the
-   package id:
+5. Trigger the app route. From `execute`, call `appFetch` with the package id:
 
    ```json
    {

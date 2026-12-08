@@ -6,16 +6,18 @@ import { deletePackageCapability } from './delete-package.ts'
 import { enablementDisableCapability } from './enablement-disable.ts'
 import { enablementEnableCapability } from './enablement-enable.ts'
 import { enablementListCapability } from './enablement-list.ts'
-import {
-	packageAppRunsAsGetCapability,
-	packageAppRunsAsSetCapability,
-} from './package-app-runs-as.ts'
 import { getGitRemoteCapability } from './get-git-remote.ts'
 import { getPackageCapability } from './get-package.ts'
 import { listPackagesCapability } from './list-packages.ts'
 import { listPackageSubscriptionsCapability } from './list-package-subscriptions.ts'
-import { packageAppFetchCapability } from './package-app-fetch.ts'
-import { packageCheckCapability } from './package-check.ts'
+import { appFetchCapability } from './app-fetch.ts'
+import { appListCapability } from './app-list.ts'
+import { appOpenLinkCapability } from './app-open-link.ts'
+import {
+	packageCheckCapability,
+	packageCheckUploadCreateCapability,
+} from './package-check.ts'
+import { packageRunResultCapability } from './package-run-result.ts'
 import { packageForkCapability } from './package-fork.ts'
 import { packageSubscriptionDispatchCapability } from './package-subscription-dispatch.ts'
 import { packageUpdateCapability } from './package-update.ts'
@@ -23,6 +25,16 @@ import { publishBuildCreateCapability } from './publish-build-create.ts'
 import { publishExternalPushCapability } from './publish-external-push.ts'
 import { savePackageCapability } from './save-package.ts'
 import { packageSecurityAuditRecordCapability } from './security-audit-record.ts'
+import {
+	packageBranchListCapability,
+	packageMergeRequestCloseCapability,
+	packageMergeRequestGetCapability,
+	packageMergeRequestListCapability,
+	packageMergeRequestMergeCapability,
+	packageMergeRequestOpenCapability,
+	packageMergeRequestRejectCapability,
+	packageMergeRequestUpdateCapability,
+} from './package-merge-requests.ts'
 
 export const packagesDomain = defineDomain({
 	name: capabilityDomainNames.packages,
@@ -55,20 +67,30 @@ export const packagesDomain = defineDomain({
 		packageForkCapability,
 		listPackagesCapability,
 		listPackageSubscriptionsCapability,
-		packageAppFetchCapability,
+		appFetchCapability,
+		appListCapability,
+		appOpenLinkCapability,
 		packageSubscriptionDispatchCapability,
 		packageUpdateCapability,
 		publishExternalPushCapability,
 		publishBuildCreateCapability,
 		packageCheckCapability,
+		packageCheckUploadCreateCapability,
+		packageRunResultCapability,
 		deletePackageCapability,
 		packageSecurityAuditRecordCapability,
+		packageBranchListCapability,
+		packageMergeRequestOpenCapability,
+		packageMergeRequestListCapability,
+		packageMergeRequestGetCapability,
+		packageMergeRequestUpdateCapability,
+		packageMergeRequestMergeCapability,
+		packageMergeRequestRejectCapability,
+		packageMergeRequestCloseCapability,
 		enablementListCapability,
 		enablementEnableCapability,
 		enablementDisableCapability,
 		approvalPendingListCapability,
 		approvalBundleCreateCapability,
-		packageAppRunsAsGetCapability,
-		packageAppRunsAsSetCapability,
 	],
 })

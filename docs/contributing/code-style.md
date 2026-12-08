@@ -1,23 +1,13 @@
 # Code style
 
 Apply these rules to all new or edited code. When in doubt, match the existing
-file style first, then run the formatter.
+file style first, then run the formatter. `npm run lint` enforces function
+forms, array types, named exports, `type` over `interface`, layout tokens, exit
+conditions, and test hooks; its messages say what to do.
 
 ## Function forms
 
-- Prefer function declarations for named, reusable functions.
-- Use arrow functions for callbacks and inline handlers.
 - Use object method shorthand for multi-line object methods.
-
-## Array types
-
-- Prefer `Array<T>` and `ReadonlyArray<T>` over `T[]`.
-- This avoids precedence pitfalls in union types and keeps type reads clearer.
-
-## Exports
-
-- Prefer named exports.
-- Use default exports only when a framework contract requires them.
 
 ## Imports
 
@@ -30,9 +20,6 @@ file style first, then run the formatter.
 
 ## Type conventions
 
-- Prefer `type` aliases for object shapes and unions.
-- Use `interface` only when you need declaration merging or public extension
-  points.
 - Prefer inline type definitions in parameters over named types unless sharing
   is necessary. When a one-off named type is useful, consider `Parameters<>` (or
   similar utility types) instead.
@@ -60,9 +47,6 @@ file style first, then run the formatter.
   smaller one — so the page's content renders _wider_ than the nav above it and
   the left edges no longer line up. This is the most common layout mistake in
   this repo.
-- Do not hand-copy the values either (`'72rem'`,
-  `'clamp(1.25rem, 4vw, 2.5rem)'`). Import the tokens so a change to the measure
-  moves every container at once.
 - Nested panels and cards inside the container keep using the spacing tokens for
   their own padding; the gutter rule is about the outermost box only.
 
@@ -94,6 +78,19 @@ file style first, then run the formatter.
   app shell already mounts `<Toaster />`. `toast.success` and `toast.info`
   auto-dismiss; `toast.error` stays until dismissed. Pass `duration: null` (or
   `Infinity`) to persist any tone, or `action: { label, onClick }` for a button.
+
+## Comments
+
+- Write a comment when the code cannot say why: a platform limit, an invariant,
+  a security boundary, or a link to an ADR, issue, or Sentry id.
+- Describe the code as it is now. Git and the PR hold the history, so skip "no
+  longer", "used to", and "previously".
+- Skip comments that repeat the name or the next line.
+
+## Swallowed errors
+
+- A `catch` that keeps going ("best effort", "non-blocking") logs the failure
+  with a stable event name and states what the user loses when it fails.
 
 ## Absence values
 

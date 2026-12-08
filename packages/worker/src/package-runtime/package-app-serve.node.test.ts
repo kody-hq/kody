@@ -1,9 +1,16 @@
+import type * as PackageAppCookieHttponlyModule from '#worker/package-runtime/package-app-cookie-httponly.ts'
+import type * as PackageAppOauthGrantsModule from '#app/package-app-oauth-grants.ts'
+import type * as CredentialClientModule from '#worker/credentials/credential-client.ts'
+import type * as CredentialNeedsClosureModule from '#worker/credentials/credential-needs-closure.ts'
+import type * as PackageAppAuthorityModule from '#worker/package-runtime/package-app-authority.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
+import { kodyDevErrorHeader } from '@kody-internal/shared/kody-dev-error.ts'
 import { expect, test, vi } from 'vitest'
 import type * as PackageSourceModule from '#worker/package-registry/source.ts'
+import { PublishedCredentialNeedsMissingError } from '#worker/credentials/credential-needs-closure.ts'
 import type * as CredentialSuppliersFlag from '#worker/credentials/credential-suppliers-flag.ts'
 import {
 	consoleError,
@@ -11,13 +18,14 @@ import {
 } from '#worker/test-support/console-spies.ts'
 import { ComputeOverageLimitError } from '#worker/entitlements/errors.ts'
 import { CredentialClientError } from '#worker/credentials/credential-client.ts'
+import { PackageSourceNotPublishedError } from '#worker/repo/source-not-published-error.ts'
+import { sandboxCpuLimitExecutionMessage } from '#mcp/sandbox-cpu-limit.ts'
 import {
+	packageAppDispatchTimingHeader,
 	packageAppRuntimeErrorHeader,
 	packageAppRuntimeRunIdHeader,
 } from './package-app-diagnostics.ts'
 import {
-	parsePackageAppCustomHostnamePath,
-	parsePackageAppSubdomainPath,
 	servePackageAppRequest,
 	createPackageCodeRequest,
 } from './package-app-serve.ts'
@@ -25,60 +33,11 @@ import {
 	filterPackageAppRequestCookies,
 	packageAppCookiePrefix,
 } from './package-app-cookie-prefix.ts'
-
-test('subdomain paths parse the short /{name} form and the legacy /packages/{name} mount', () => {
-	expect(
-		parsePackageAppSubdomainPath({ pathname: '/demo', username: 'alice' }),
-	).toEqual({
-		username: 'alice',
-		kodyId: 'demo',
-		restPath: '/',
-		mount: 'user-subdomain',
-	})
-	expect(
-		parsePackageAppSubdomainPath({
-			pathname: '/demo/report/1',
-			username: 'alice',
-		}),
-	).toMatchObject({ kodyId: 'demo', restPath: '/report/1' })
-	expect(
-		parsePackageAppSubdomainPath({
-			pathname: '/packages/demo/report',
-			username: 'alice',
-		}),
-	).toEqual({
-		username: 'alice',
-		kodyId: 'demo',
-		restPath: '/report',
-		mount: 'user-subdomain',
-	})
-})
-
-test('subdomain paths never parse reserved first segments or a bare /packages', () => {
-	for (const pathname of [
-		'/',
-		'/packages',
-		'/packages/',
-		'/-',
-		'/-/health',
-		'/-/auth/login',
-		'/%2D/health',
-		'/.well-known/security.txt',
-		'/_kody/auth/login',
-		'/@alice/webhooks/demo',
-		'/robots.txt',
-		'/favicon.ico',
-		'/sitemap.xml',
-		'/.git/config',
-		'/.svn/wc.db',
-		'/.hg/requires',
-		'/%E0%A4%A',
-	]) {
-		expect(
-			parsePackageAppSubdomainPath({ pathname, username: 'alice' }),
-		).toBeNull()
-	}
-})
+import { parseServerTimingHeader } from '#worker/server-timing.ts'
+import {
+	createFixture,
+	type FixtureOptions,
+} from './package-app-serve.test.support.ts'
 
 // Existing serve tests exercise the local construction path (index/platform/
 // runtime scripts that export PackageAppRuntimeBridge). Slim-origin forward
@@ -121,9 +80,25 @@ const mockModule = vi.hoisted(() => ({
 	findLivePackageAppOauthGrant: vi.fn(
 		async (..._args: Array<unknown>): Promise<unknown> => null,
 	),
+	createPackageAppVisitorPersonalRequest: vi.fn(
+		async (_input: { visitor: unknown }) => null,
+	),
 	openCredentialClient: vi.fn(async (..._args: Array<unknown>) => ({
 		token: 'credential-handle',
 	})),
+	resolveCachedArtifactSourceHead: vi.fn(
+		async (
+			..._args: Array<unknown>
+		): Promise<{
+			branch: string
+			commit: string | null
+		}> => ({ branch: 'main', commit: 'commit-1' }),
+	),
+}))
+
+vi.mock('#worker/repo/artifact-head-cache.ts', () => ({
+	resolveCachedArtifactSourceHead: (...args: Array<unknown>) =>
+		mockModule.resolveCachedArtifactSourceHead(...args),
 }))
 
 const cookieWarningMock = vi.hoisted(() => ({
@@ -133,10 +108,7 @@ const cookieWarningMock = vi.hoisted(() => ({
 vi.mock(
 	'#worker/package-runtime/package-app-cookie-httponly.ts',
 	async (importOriginal) => {
-		const actual =
-			await importOriginal<
-				typeof import('#worker/package-runtime/package-app-cookie-httponly.ts')
-			>()
+		const actual = await importOriginal<typeof PackageAppCookieHttponlyModule>()
 		return {
 			...actual,
 			recordPackageAppCookieFindings: (...args: Array<unknown>) =>
@@ -173,10 +145,14 @@ vi.mock('#worker/package-runtime/realtime-session.ts', () => ({
 	}),
 }))
 
-vi.mock('#worker/credentials/credential-needs-closure.ts', () => ({
-	loadPublishedCredentialNeeds: (...args: Array<unknown>) =>
-		mockModule.loadPublishedCredentialNeeds(...args),
-}))
+vi.mock(
+	'#worker/credentials/credential-needs-closure.ts',
+	async (importOriginal) => ({
+		...(await importOriginal<typeof CredentialNeedsClosureModule>()),
+		loadPublishedCredentialNeeds: (...args: Array<unknown>) =>
+			mockModule.loadPublishedCredentialNeeds(...args),
+	}),
+)
 
 vi.mock('#worker/credentials/credential-suppliers-flag.ts', () => ({
 	isPackageCredentialSuppliersEnabled: (
@@ -187,18 +163,13 @@ vi.mock('#worker/credentials/credential-suppliers-flag.ts', () => ({
 }))
 
 vi.mock('#app/package-app-oauth-grants.ts', async (importOriginal) => ({
-	...(await importOriginal<
-		typeof import('#app/package-app-oauth-grants.ts')
-	>()),
+	...(await importOriginal<typeof PackageAppOauthGrantsModule>()),
 	findLivePackageAppOauthGrant: (...args: Array<unknown>) =>
 		mockModule.findLivePackageAppOauthGrant(...args),
 }))
 
 vi.mock('#worker/credentials/credential-client.ts', async (importOriginal) => {
-	const actual =
-		await importOriginal<
-			typeof import('#worker/credentials/credential-client.ts')
-		>()
+	const actual = await importOriginal<typeof CredentialClientModule>()
 	return {
 		...actual,
 		openCredentialClient: (...args: Array<unknown>) =>
@@ -209,13 +180,14 @@ vi.mock('#worker/credentials/credential-client.ts', async (importOriginal) => {
 vi.mock(
 	'#worker/package-runtime/package-app-authority.ts',
 	async (importOriginal) => {
-		const actual =
-			await importOriginal<
-				typeof import('#worker/package-runtime/package-app-authority.ts')
-			>()
+		const actual = await importOriginal<typeof PackageAppAuthorityModule>()
 		return {
 			...actual,
-			createPackageAppVisitorPersonalRequest: vi.fn(async () => null),
+			createPackageAppVisitorPersonalRequest: (
+				...args: Parameters<
+					typeof actual.createPackageAppVisitorPersonalRequest
+				>
+			) => mockModule.createPackageAppVisitorPersonalRequest(...args),
 		}
 	},
 )
@@ -258,6 +230,7 @@ vi.mock('#worker/repo/published-source.ts', () => ({
 }))
 
 vi.mock('#worker/package-runtime/package-app.ts', () => ({
+	prefetchPackageAppBuild: () => undefined,
 	createPackageAppCallerContext: async (input: {
 		user: { userId: string; email: string; displayName: string }
 	}) => ({
@@ -266,59 +239,6 @@ vi.mock('#worker/package-runtime/package-app.ts', () => ({
 	buildPackageAppWorker: (...args: Array<unknown>) =>
 		mockModule.buildPackageAppWorker(...args),
 }))
-
-type FixtureOptions = {
-	kodyId?: string
-	app?: Record<string, unknown>
-}
-
-function createFixture(options: FixtureOptions = {}) {
-	const kodyId = options.kodyId ?? 'perf-app'
-	const app = options.app ?? { entry: './src/app.ts' }
-	const sourceId = `source-${kodyId}`
-	const savedPackage = {
-		id: `pkg-${kodyId}`,
-		userId: ownerIdFromStored('user-1'),
-		name: `@demo-user/${kodyId}`,
-		kodyId,
-		description: 'Minimal hello-world app',
-		tags: [],
-		searchText: null,
-		sourceId,
-		hasApp: true,
-		hidden: true,
-		isPrivate: true,
-		isInternetVisible: false,
-		createdAt: '2026-08-12T00:00:00.000Z',
-		updatedAt: '2026-08-12T00:00:00.000Z',
-	}
-	const source = {
-		id: sourceId,
-		user_id: ownerIdFromStored('user-1'),
-		entity_kind: 'package' as const,
-		entity_id: savedPackage.id,
-		repo_id: `repo-${kodyId}`,
-		published_commit: 'commit-1',
-		indexed_commit: 'commit-1',
-		manifest_path: 'package.json',
-		source_root: '/',
-		last_external_check_at: null,
-		external_check_until: null,
-		created_at: '2026-08-12T00:00:00.000Z',
-		updated_at: '2026-08-12T00:00:00.000Z',
-	}
-	const manifestContent = JSON.stringify({
-		name: `@demo-user/${kodyId}`,
-		private: true,
-		exports: { '.': './src/index.ts' },
-		kody: {
-			id: kodyId,
-			description: 'Minimal hello-world app',
-			app,
-		},
-	})
-	return { savedPackage, source, manifestContent }
-}
 
 function seedFixture(options?: FixtureOptions) {
 	const fixture = createFixture(options)
@@ -362,12 +282,21 @@ function seedFixture(options?: FixtureOptions) {
 	return fixture
 }
 
+/** Accepts the deferred last-opened write a signed-in page visit makes. */
+const lastOpenedOnlyDb = {
+	prepare: () => ({ bind: () => ({ run: async () => ({}) }) }),
+}
+
 async function serveHelloWorld(input?: {
 	kodyId?: string
 	restPath?: string
 	init?: RequestInit
-	dispatch?: { synthetic: true }
+	dispatch?: { synthetic: true } | { agent: true }
+	/** Serve an agent's visit acting as one of the owner's profiles. */
+	profileId?: string
 	mount?: 'username-path' | 'user-subdomain'
+	externalVisitor?: { db: D1Database }
+	env?: Partial<Env>
 	/** Serve as an internet-visible outsider instead of the owner. */
 	outsider?: {
 		identity?: {
@@ -394,8 +323,9 @@ async function serveHelloWorld(input?: {
 	return await servePackageAppRequest({
 		request: new Request(`${requestOrigin}${requestPath}`, input?.init),
 		env: {
-			APP_DB: {},
+			APP_DB: input?.externalVisitor?.db ?? lastOpenedOnlyDb,
 			BUNDLE_ARTIFACTS_KV: {},
+			...input?.env,
 		} as Env,
 		owner: {
 			userId: ownerIdFromStored('user-1'),
@@ -403,13 +333,38 @@ async function serveHelloWorld(input?: {
 			email: 'demo-user@example.com',
 			displayName: 'Demo User',
 		},
-		visitor: input?.outsider
+		visitSession: input?.outsider
 			? null
 			: {
-					userId: personIdFromStored('user-1'),
-					username: 'demo-user',
-					role: 'owner',
+					stableUserId: 'user-1',
+					issuedAt: Date.now(),
+					expiresAt: Date.now() + 60_000,
+					handle: 'demo-user',
+					kodyId,
 				},
+		visitor: input?.outsider
+			? null
+			: input?.externalVisitor
+				? {
+						userId: personIdFromStored('outside-visitor'),
+						username: 'visitor',
+						role: null,
+					}
+				: {
+						userId: personIdFromStored('user-1'),
+						username: 'demo-user',
+						role: 'owner',
+						...(input?.profileId
+							? {
+									credential: {
+										scopes: null,
+										profileId: input.profileId,
+										profileChain: [input.profileId],
+										profileOrgId: ownerIdFromStored('user-1'),
+									},
+								}
+							: {}),
+					},
 		...(input?.outsider
 			? {
 					identity: input.outsider.identity ?? null,
@@ -426,6 +381,55 @@ async function serveHelloWorld(input?: {
 		dispatch: input?.dispatch,
 	})
 }
+
+test('an unconfirmed outside visitor cannot start an app request or realtime session', async () => {
+	const fixture = seedFixture()
+	const prepare = vi.fn(() => ({
+		bind: vi.fn(() => ({ first: async () => null })),
+	}))
+	const db = { prepare } as unknown as D1Database
+	const externalVisitor = { db }
+	mockModule.buildPackageAppWorker.mockClear()
+	mockModule.beginRunRecord.mockClear()
+	mockModule.packageRealtimeConnect.mockClear()
+
+	const browser = await serveHelloWorld({
+		externalVisitor,
+		init: { headers: { 'Sec-Fetch-Mode': 'navigate', Accept: 'text/html' } },
+	})
+	expect(browser.status).toBe(302)
+	expect(browser.headers.get('Set-Cookie')).toBeNull()
+	const consent = new URL(browser.headers.get('Location') ?? '')
+	expect(consent.pathname).toBe('/oauth/package-app/run-as-me')
+	expect(consent.searchParams.get('returnTo')).toBe(
+		`/@demo-user/packages/${fixture.savedPackage.kodyId}/open`,
+	)
+
+	const post = await serveHelloWorld({
+		externalVisitor,
+		init: { method: 'POST', body: 'payload' },
+	})
+	expect(post.status).toBe(403)
+	await expect(post.json()).resolves.toMatchObject({
+		error: 'app_run_confirmation_required',
+	})
+	const realtime = await serveHelloWorld({
+		externalVisitor,
+		restPath: '/-/realtime',
+		init: { headers: { Upgrade: 'websocket' } },
+	})
+	expect(realtime.status).toBe(403)
+
+	prepare.mockImplementationOnce(() => {
+		throw new Error('consent database unavailable')
+	})
+	await expect(serveHelloWorld({ externalVisitor })).rejects.toThrow(
+		'consent database unavailable',
+	)
+	expect(mockModule.buildPackageAppWorker).not.toHaveBeenCalled()
+	expect(mockModule.beginRunRecord).not.toHaveBeenCalled()
+	expect(mockModule.packageRealtimeConnect).not.toHaveBeenCalled()
+})
 
 function optionalOnlyExecutorNeeds() {
 	seedFixture()
@@ -619,6 +623,62 @@ test('a signed-out visitor with optional-only executor needs is served without c
 	const response = await serveHelloWorld({ outsider: {} })
 	expect(response.status).toBe(200)
 	expect(appRequests).toHaveLength(1)
+})
+
+test('an agent visit gets the consent link, or a profile grant error when the need opens for the person alone', async () => {
+	seedFixture()
+	mockModule.isPackageCredentialSuppliersEnabled.mockResolvedValue(true)
+	mockModule.loadPublishedCredentialNeeds.mockResolvedValue([
+		{
+			key: 'calendar',
+			kind: 'oauth',
+			provider: 'google',
+			description: 'Read the calendar',
+			supplier: 'executor',
+			required: true,
+			multiple: false,
+		},
+	])
+	const unbound = new CredentialClientError({
+		code: 'credential_unbound',
+		message: 'No credential is mapped.',
+		retryWith: [],
+	})
+	const serve = async () =>
+		await serveHelloWorld({ dispatch: { agent: true }, profileId: 'profile-1' })
+
+	// Nothing usable is mapped even for the person: they must consent again.
+	mockModule.openCredentialClient.mockRejectedValue(unbound)
+	const consent = await serve()
+	expect(consent.status).toBe(403)
+	expect(consent.headers.get('X-Kody-Visitor-Consent')).toBe('required')
+	expect(await consent.json()).toMatchObject({
+		error: 'app_visitor_consent_required',
+		need: 'calendar',
+		consent_url: expect.stringContaining('/-/auth/login'),
+	})
+
+	// The need opens for the person, so only the profile lacks the credential.
+	mockModule.openCredentialClient.mockReset()
+	mockModule.openCredentialClient.mockRejectedValueOnce(unbound)
+	mockModule.openCredentialClient.mockResolvedValue({} as never)
+	mockModule.createPackageAppVisitorPersonalRequest.mockClear()
+	const denied = await serve()
+	expect(denied.status).toBe(403)
+	// The first try is the profile's; the retry drops it and asks as the person.
+	expect(
+		mockModule.createPackageAppVisitorPersonalRequest.mock.calls.map(
+			([input]) =>
+				(input.visitor as { credential?: { profileId?: string } | null })
+					.credential?.profileId ?? null,
+		),
+	).toEqual(['profile-1', null])
+	expect(denied.headers.get('X-Kody-Visitor-Consent')).toBeNull()
+	expect(await denied.json()).toMatchObject({
+		error: 'app_profile_credential_required',
+		need: 'calendar',
+	})
+	expect(mockModule.buildPackageAppWorker).not.toHaveBeenCalled()
 })
 
 test('required executor credential failures do not redirect non-GET requests', async () => {
@@ -1283,6 +1343,64 @@ test('/_assets/ is a 404 for apps without client or assets and author fetch stil
 	expect(mockModule.buildPackageAppWorker).toHaveBeenCalledTimes(1)
 })
 
+test.each([
+	{
+		marker: '1,1012,30,40',
+		entries: [
+			{ name: 'appIsolate', durationMs: 12, desc: 'cold' },
+			{ name: 'appUserModule', durationMs: 30 },
+			{ name: 'appHandler', durationMs: 40 },
+		],
+	},
+	{
+		marker: '0,1000,0,',
+		entries: [
+			{ name: 'appIsolate', durationMs: 0, desc: 'warm' },
+			{ name: 'appUserModule', durationMs: 0 },
+		],
+	},
+	{ marker: 'invalid', entries: [] },
+	{ marker: null, entries: [] },
+])(
+	'app dispatch timing is merged and the internal header is stripped ($marker)',
+	async ({ marker, entries }) => {
+		seedFixture()
+		vi.useFakeTimers({ toFake: ['Date'] })
+		vi.setSystemTime(1000)
+		try {
+			mockModule.buildPackageAppWorker.mockResolvedValue({
+				entrypointName: 'PackageAppWorker',
+				visit: { ticket: null, nonce: null },
+				stub: {
+					getEntrypoint: () => ({
+						async fetch() {
+							vi.setSystemTime(1100)
+							const headers = new Headers({ 'Server-Timing': 'author;dur=2' })
+							if (marker) headers.set(packageAppDispatchTimingHeader, marker)
+							return new Response('body', { headers })
+						},
+					}),
+				},
+			})
+			const response = await serveHelloWorld()
+			expect(response.headers.get(packageAppDispatchTimingHeader)).toBeNull()
+			const timings = parseServerTimingHeader(
+				response.headers.get('Server-Timing') ?? '',
+			)
+			expect(timings).toContainEqual({ name: 'author', durationMs: 2 })
+			expect(timings).toContainEqual({ name: 'entrypoint', durationMs: 100 })
+			expect(
+				timings.filter(({ name }) =>
+					['appIsolate', 'appUserModule', 'appHandler'].includes(name),
+				),
+			).toEqual(entries)
+			await expect(response.text()).resolves.toBe('body')
+		} finally {
+			vi.useRealTimers()
+		}
+	},
+)
+
 test('OPTIONS that the app answers is forwarded unchanged', async () => {
 	seedFixture({ kodyId: 'options-handled-app' })
 	mockModule.buildPackageAppWorker.mockResolvedValue({
@@ -1322,6 +1440,7 @@ test('an OPTIONS handler throw becomes a 204, not the package-entrypoint page', 
 					return new Response(null, {
 						status: 500,
 						headers: {
+							[packageAppDispatchTimingHeader]: '1,1,,',
 							[packageAppRuntimeErrorHeader]: '1',
 							[packageAppRuntimeRunIdHeader]: 'run-options-1',
 						},
@@ -1341,12 +1460,22 @@ test('an OPTIONS handler throw becomes a 204, not the package-entrypoint page', 
 	expect(response.status).toBe(204)
 	expect(response.headers.get('Allow')).toContain('OPTIONS')
 	expect(response.headers.get(packageAppRuntimeErrorHeader)).toBeNull()
+	expect(response.headers.get(packageAppDispatchTimingHeader)).toBeNull()
+	expect(response.headers.get('Server-Timing')).toContain(
+		'appIsolate;dur=0;desc="cold"',
+	)
 	await expect(response.text()).resolves.toBe('')
 	expect(consoleError).not.toHaveBeenCalledWith(
 		'package-app-http-error',
 		expect.anything(),
 	)
 })
+
+const thrownError = {
+	name: 'Error',
+	message: 'boom from /throw',
+	stack: 'Error: boom from /throw\n    at explode (bundle.js:13:9)',
+}
 
 test('a tagged runtime throw becomes the package-entrypoint page with the run id', async () => {
 	consoleError.mockImplementation(() => {})
@@ -1357,7 +1486,7 @@ test('a tagged runtime throw becomes the package-entrypoint page with the run id
 		stub: {
 			getEntrypoint: () => ({
 				async fetch() {
-					return new Response(null, {
+					return Response.json(thrownError, {
 						status: 500,
 						headers: {
 							[packageAppRuntimeErrorHeader]: '1',
@@ -1376,10 +1505,14 @@ test('a tagged runtime throw becomes the package-entrypoint page with the run id
 	expect(response.status).toBe(500)
 	expect(response.headers.get(packageAppRuntimeErrorHeader)).toBeNull()
 	expect(response.headers.get(packageAppRuntimeRunIdHeader)).toBeNull()
-	await expect(response.json()).resolves.toMatchObject({
+	expect(response.headers.get(kodyDevErrorHeader)).toBeNull()
+	const body = await response.text()
+	expect(JSON.parse(body)).toMatchObject({
 		error: 'Package app crashed',
 		package: { kody_id: 'runtime-throw-app' },
 	})
+	expect(body).not.toContain('boom from /throw')
+	expect(body).not.toContain('at explode')
 	const logged = consoleError.mock.calls.find(
 		(call) => call[0] === 'package-app-http-error',
 	)
@@ -1390,10 +1523,42 @@ test('a tagged runtime throw becomes the package-entrypoint page with the run id
 	})
 })
 
+test('on the local kody dev stack a tagged runtime throw hands its message and stack to the dev proxy', async () => {
+	consoleError.mockImplementation(() => {})
+	seedFixture({ kodyId: 'runtime-throw-app' })
+	mockModule.buildPackageAppWorker.mockResolvedValue({
+		entrypointName: 'PackageAppWorker',
+		visit: { ticket: null, nonce: null },
+		stub: {
+			getEntrypoint: () => ({
+				async fetch() {
+					return Response.json(thrownError, {
+						status: 500,
+						headers: {
+							[packageAppRuntimeErrorHeader]: '1',
+							[packageAppRuntimeRunIdHeader]: 'run-thrown-1',
+						},
+					})
+				},
+			}),
+		},
+	})
+
+	const response = await serveHelloWorld({
+		kodyId: 'runtime-throw-app',
+		env: { KODY_DEV_MOCK_SECRETS: 'true' },
+	})
+	expect(response.status).toBe(500)
+	expect(response.headers.get(kodyDevErrorHeader)).toBe('1')
+	expect(response.headers.get(packageAppRuntimeErrorHeader)).toBeNull()
+	await expect(response.json()).resolves.toEqual(thrownError)
+})
+
 test('an entrypoint rejection records an owner-visible error run and shows its id and ray on the crash page', async () => {
 	// The app worker can fail before its wrapper starts a run (no runList
 	// entry, app try/catch never runs). The host records the run instead.
 	consoleError.mockImplementation(() => {})
+	let entrypointError = new Error('internal platform detail')
 	seedFixture({ kodyId: 'entrypoint-reject-app' })
 	mockModule.buildPackageAppWorker.mockResolvedValue({
 		entrypointName: 'PackageAppWorker',
@@ -1401,7 +1566,7 @@ test('an entrypoint rejection records an owner-visible error run and shows its i
 		stub: {
 			getEntrypoint: () => ({
 				async fetch() {
-					throw new Error('internal platform detail')
+					throw entrypointError
 				},
 			}),
 		},
@@ -1461,6 +1626,15 @@ test('an entrypoint rejection records an owner-visible error run and shows its i
 	)
 	expect(pageWithRun).not.toContain('internal platform detail')
 
+	// The app's own code over its CPU limit is the owner's to fix.
+	entrypointError = new Error('Worker exceeded CPU time limit.')
+	mockModule.finishRunRecord.mockClear()
+	await serveHelloWorld({ kodyId: 'entrypoint-reject-app' })
+	const cpu = mockModule.finishRunRecord.mock.calls[0]?.[0] as unknown as {
+		error: Error
+	}
+	expect(cpu.error.message).toBe(sandboxCpuLimitExecutionMessage)
+
 	// No run recorded and no well-formed ray: neither row is shown.
 	mockModule.beginRunRecord.mockReset()
 	const html = await serveHelloWorld({
@@ -1497,6 +1671,34 @@ test('author 200 responses that set the runtime-error header stay successful', a
 	expect(consoleError).not.toHaveBeenCalledWith(
 		'package-app-http-error',
 		expect.anything(),
+	)
+})
+
+test('missing stored credential needs block the app with a republish message', async () => {
+	consoleError.mockImplementation(() => {})
+	seedFixture({ kodyId: 'needs-republish-app' })
+	mockModule.isPackageCredentialSuppliersEnabled.mockResolvedValue(true)
+	mockModule.loadPublishedCredentialNeeds.mockRejectedValue(
+		new PublishedCredentialNeedsMissingError(),
+	)
+	const html = await serveHelloWorld({ kodyId: 'needs-republish-app' })
+	expect(html.status).toBe(503)
+	expect(await html.text()).toContain(
+		'Ask the package owner to republish the package, then reload.',
+	)
+	const json = await serveHelloWorld({
+		kodyId: 'needs-republish-app',
+		dispatch: { synthetic: true },
+	})
+	expect(json.status).toBe(503)
+	await expect(json.json()).resolves.toMatchObject({
+		error: 'Package app credential needs are missing',
+		next_step: 'Ask the package owner to republish the package, then reload.',
+	})
+	expect(mockModule.buildPackageAppWorker).not.toHaveBeenCalled()
+	expect(consoleError).toHaveBeenCalledWith(
+		'package-app-http-error',
+		expect.objectContaining({ phase: 'credential-needs-missing', status: 503 }),
 	)
 })
 
@@ -1611,35 +1813,6 @@ test('missing published runtime bundle returns 503 without reporting a host-setu
 	})
 })
 
-test('custom hostnames mount the bound app at the host root', () => {
-	expect(
-		parsePackageAppCustomHostnamePath({
-			pathname: '/',
-			username: 'pkg-owner',
-			kodyId: 'demo',
-		}),
-	).toEqual({
-		username: 'pkg-owner',
-		kodyId: 'demo',
-		restPath: '/',
-		mount: 'custom-hostname',
-	})
-	expect(
-		parsePackageAppCustomHostnamePath({
-			pathname: '',
-			username: 'pkg-owner',
-			kodyId: 'demo',
-		}).restPath,
-	).toBe('/')
-	expect(
-		parsePackageAppCustomHostnamePath({
-			pathname: '/report/today',
-			username: 'pkg-owner',
-			kodyId: 'demo',
-		}).restPath,
-	).toBe('/report/today')
-})
-
 test('VCS probe paths 404 before building the package-app worker', async () => {
 	seedFixture({ kodyId: 'probe-app' })
 	mockModule.buildPackageAppWorker.mockClear()
@@ -1665,4 +1838,140 @@ test('VCS probe paths 404 before building the package-app worker', async () => {
 	})
 	expect(response.status).toBe(404)
 	expect(mockModule.buildPackageAppWorker).not.toHaveBeenCalled()
+})
+
+function seedAppResponse(response: () => Response) {
+	mockModule.buildPackageAppWorker.mockResolvedValueOnce({
+		entrypointName: 'PackageAppWorker',
+		visit: { ticket: null, nonce: null },
+		stub: { getEntrypoint: () => ({ fetch: async () => response() }) },
+	})
+}
+
+const htmlPage = { headers: { accept: 'text/html' } }
+const headCommit = 'f'.repeat(40)
+
+test('a never-published package returns 503 "not published yet" without a host-setup report', async () => {
+	consoleError.mockImplementation(() => {})
+	seedFixture({ kodyId: 'never-published-app' })
+	mockModule.loadPublishedEntityManifest.mockRejectedValueOnce(
+		new PackageSourceNotPublishedError('source-never-published-app'),
+	)
+
+	const page = await serveHelloWorld({
+		kodyId: 'never-published-app',
+		init: htmlPage,
+	})
+	expect(page.status).toBe(503)
+	const text = await page.text()
+	expect(text).toContain('Package app not published yet')
+	expect(text).toContain('kody package publish @demo-user/never-published-app')
+	expect(consoleError).not.toHaveBeenCalledWith(
+		'Package app handler failed:',
+		expect.anything(),
+	)
+
+	mockModule.loadPublishedEntityManifest.mockRejectedValueOnce(
+		new PackageSourceNotPublishedError('source-never-published-app'),
+	)
+	const json = await serveHelloWorld({
+		kodyId: 'never-published-app',
+		dispatch: { synthetic: true },
+	})
+	expect(json.status).toBe(503)
+	await expect(json.json()).resolves.toMatchObject({
+		error: 'Package app not published yet',
+	})
+})
+
+test('an app 5xx page tells the owner when newer pushes are unpublished', async () => {
+	consoleError.mockImplementation(() => {})
+	seedFixture({ kodyId: 'stale-app' })
+	mockModule.resolveCachedArtifactSourceHead.mockResolvedValueOnce({
+		branch: 'main',
+		commit: headCommit,
+	})
+	seedAppResponse(
+		() => new Response('<h1>Something went wrong</h1>', { status: 500 }),
+	)
+
+	const page = await serveHelloWorld({ kodyId: 'stale-app', init: htmlPage })
+	expect(page.status).toBe(500)
+	const text = await page.text()
+	expect(text).toContain('Package app has unpublished changes')
+	expect(text).toContain(
+		`/@demo-user/stale-app/approve-publish?commit=${headCommit}`,
+	)
+	expect(text).toContain('commit-')
+	expect(text).not.toContain('Something went wrong')
+	expect(mockModule.resolveCachedArtifactSourceHead).toHaveBeenCalledWith(
+		expect.anything(),
+		'repo-stale-app',
+		expect.anything(),
+	)
+})
+
+test('an app 5xx passes through when HEAD is published, for JSON callers, and for non-owners', async () => {
+	consoleError.mockImplementation(() => {})
+	seedFixture({ kodyId: 'stale-app' })
+	seedAppResponse(() => new Response('app error', { status: 502 }))
+	const published = await serveHelloWorld({
+		kodyId: 'stale-app',
+		init: htmlPage,
+	})
+	expect(published.status).toBe(502)
+	await expect(published.text()).resolves.toBe('app error')
+
+	mockModule.resolveCachedArtifactSourceHead.mockClear()
+	seedAppResponse(() => Response.json({ error: 'nope' }, { status: 500 }))
+	const api = await serveHelloWorld({
+		kodyId: 'stale-app',
+		init: { headers: { accept: 'application/json' } },
+	})
+	expect(api.status).toBe(500)
+	await expect(api.json()).resolves.toEqual({ error: 'nope' })
+	expect(mockModule.resolveCachedArtifactSourceHead).not.toHaveBeenCalled()
+
+	seedAppResponse(() => new Response('ok'))
+	const ok = await serveHelloWorld({ kodyId: 'stale-app', init: htmlPage })
+	expect(ok.status).toBe(200)
+	expect(mockModule.resolveCachedArtifactSourceHead).not.toHaveBeenCalled()
+})
+
+function seedPublishedAppAheadOfServing(kodyId: string) {
+	const fixture = seedFixture({ kodyId })
+	const servedManifest = JSON.parse(fixture.manifestContent)
+	delete servedManifest.kody.app
+	mockModule.loadPublishedEntityManifest.mockResolvedValue({
+		source: fixture.source,
+		content: JSON.stringify(servedManifest),
+	})
+	return fixture
+}
+
+const servedCommitWithoutAppNotFoundBody =
+	'Saved package app not found. Declare package.json#kody.app and publish, then call the fetch handler with appFetch.'
+
+test('a served commit without kody.app is the normal 404 while hasApp already projects the next publish', async () => {
+	const kodyId = 'app-pending-serve'
+	seedPublishedAppAheadOfServing(kodyId)
+	mockModule.buildPackageAppWorker.mockClear()
+
+	const response = await serveHelloWorld({ kodyId, restPath: '/opt-in' })
+
+	expect(response.status).toBe(404)
+	expect(await response.text()).toBe(servedCommitWithoutAppNotFoundBody)
+	expect(mockModule.buildPackageAppWorker).not.toHaveBeenCalled()
+})
+
+test('/_assets/ is the normal 404 when the served commit has no kody.app', async () => {
+	const kodyId = 'asset-pending-serve'
+	seedPublishedAppAheadOfServing(kodyId)
+	mockModule.loadPackageSourceBySourceId.mockClear()
+
+	const response = await asset('app.css', undefined, kodyId)
+
+	expect(response.status).toBe(404)
+	expect(await response.text()).toBe(servedCommitWithoutAppNotFoundBody)
+	expect(mockModule.loadPackageSourceBySourceId).not.toHaveBeenCalled()
 })

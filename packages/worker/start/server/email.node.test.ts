@@ -2,7 +2,11 @@ import { beforeEach, expect, test, vi } from 'vitest'
 
 const state = vi.hoisted(() => ({
 	readList: vi.fn(),
+	readUsage: vi.fn(),
 	readDetail: vi.fn(),
+	readText: vi.fn(),
+	readEvents: vi.fn(),
+	readSenderOptions: vi.fn(),
 }))
 vi.mock('@tanstack/react-start', () => ({
 	createServerFn: () => {
@@ -31,11 +35,22 @@ vi.mock('./collection-context.ts', () => ({
 }))
 vi.mock('../../src/app/account-email-data.ts', () => ({
 	readAccountEmailData: state.readList,
+	readAccountEmailUsage: state.readUsage,
 	loadAccountEmailDetail: state.readDetail,
+	loadAccountEmailText: state.readText,
+	loadAccountEmailDeliveryEvents: state.readEvents,
+	loadAccountEmailSenderOptions: state.readSenderOptions,
 }))
 const { AuthorizationError } =
 	await import('#worker/authorization/authorize.ts')
-const { loadEmailList, loadEmailDetail } = await import('./email.ts')
+const {
+	loadEmailList,
+	loadEmailDetail,
+	loadEmailText,
+	loadEmailUsage,
+	loadEmailDeliveryEvents,
+	loadEmailSenderOptions,
+} = await import('./email.ts')
 
 const list = {
 	org: 'team',
@@ -103,4 +118,73 @@ test('other authorization failures and real errors still throw', async () => {
 	await expect(
 		loadEmailDetail({ data: { org: 'team', messageId: 'm1' } }),
 	).rejects.toThrow('D1 down')
+})
+
+test('the list skips mailbox summary data and the separate usage read has the same denial', async () => {
+	await loadEmailList({ data: list })
+	expect(state.readList).toHaveBeenCalledWith(
+		expect.objectContaining({ includeMailboxSummary: false }),
+	)
+	expect(state.readUsage).not.toHaveBeenCalled()
+	state.readUsage.mockRejectedValue(denial('missing_permission'))
+	await expect(loadEmailUsage({ data: { org: 'team' } })).resolves.toEqual({
+		missingGrant: 'email:read',
+	})
+})
+
+test('delivery history is separate from message detail and follows mailbox access', async () => {
+	const data = { org: 'team', messageId: 'm1' }
+	await loadEmailDetail({ data })
+	expect(state.readDetail).toHaveBeenCalledWith(
+		expect.objectContaining({ includeDeliveryEvents: false }),
+	)
+	expect(state.readEvents).not.toHaveBeenCalled()
+	state.readEvents.mockRejectedValueOnce(denial('missing_permission'))
+	await expect(loadEmailDeliveryEvents({ data })).resolves.toEqual([])
+	state.readEvents.mockRejectedValueOnce(denial('wrong_org'))
+	await expect(loadEmailDeliveryEvents({ data })).rejects.toBeInstanceOf(
+		AuthorizationError,
+	)
+})
+
+test('sender package options are not part of the message read and require mailbox access', async () => {
+	const data = { org: 'team', messageId: 'm1' }
+	await loadEmailDetail({ data })
+	expect(state.readDetail).toHaveBeenCalledWith(
+		expect.objectContaining({ includeSenderOptions: false }),
+	)
+	expect(state.readSenderOptions).not.toHaveBeenCalled()
+	state.readSenderOptions.mockRejectedValueOnce(denial('missing_permission'))
+	await expect(loadEmailSenderOptions({ data })).resolves.toBeNull()
+	state.readSenderOptions.mockRejectedValueOnce(denial('wrong_org'))
+	await expect(loadEmailSenderOptions({ data })).rejects.toBeInstanceOf(
+		AuthorizationError,
+	)
+})
+
+test('the detail response leaves text for the protected text read', async () => {
+	const data = { org: 'team', messageId: 'm1' }
+	state.readDetail.mockResolvedValue({
+		id: 'm1',
+		headers: null,
+		text_body: 'plain text',
+		html_body: '<p>HTML</p>',
+	})
+	await expect(loadEmailDetail({ data })).resolves.toEqual({
+		id: 'm1',
+		headers: null,
+		html_body: '<p>HTML</p>',
+	})
+	expect(state.readDetail).toHaveBeenCalledWith(
+		expect.objectContaining({ includeTextBody: false }),
+	)
+	expect(state.readText).not.toHaveBeenCalled()
+	state.readText.mockResolvedValueOnce('plain text')
+	await expect(loadEmailText({ data })).resolves.toBe('plain text')
+	state.readText.mockRejectedValueOnce(denial('missing_permission'))
+	await expect(loadEmailText({ data })).resolves.toBeNull()
+	state.readText.mockRejectedValueOnce(denial('wrong_org'))
+	await expect(loadEmailText({ data })).rejects.toBeInstanceOf(
+		AuthorizationError,
+	)
 })

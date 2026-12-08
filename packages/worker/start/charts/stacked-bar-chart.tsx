@@ -202,8 +202,8 @@ export function StackedBarChart(props: StackedBarChartProps) {
 		const bars = horizontal
 			? barX(rows, { ...barOptions, x: 'value', y: 'index' })
 			: barY(rows, { ...barOptions, x: 'index', y: 'value' })
-		function labelNodes(nodes: readonly SceneNode[]): SceneNode[] {
-			return nodes.flatMap((node): SceneNode[] => {
+		function labelNodes(nodes: ReadonlyArray<SceneNode>): Array<SceneNode> {
+			return nodes.flatMap((node): Array<SceneNode> => {
 				if (node.kind === 'group')
 					return [{ ...node, children: labelNodes(node.children) }]
 				if (node.kind !== 'rect' || !node.interaction?.point) return [node]

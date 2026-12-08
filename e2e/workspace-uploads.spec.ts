@@ -32,7 +32,7 @@ test.beforeAll(async () => {
 					builder.onLoad({ filter: /.*/, namespace: 'stub' }, (args) => ({
 						loader: 'js',
 						contents: args.path.includes('react-router')
-							? `export function useRouter(){return{invalidate:async()=>{}}}`
+							? `export function useRouter(){return{invalidate:async()=>{}}}export function useRouterState(){}export function createLink(component){return component}`
 							: args.path.includes('react-query')
 								? `export function useQueryClient(){return{invalidateQueries:async()=>{}}}`
 								: `export async function saveFile({data,signal,fetch}){return (await fetch('/api/upload',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(data),signal})).json()}`,
@@ -122,7 +122,7 @@ test('batch queue survives navigation, minimizes, retries with stable IDs, and r
 test('queue limits concurrency and canceling a queued file avoids sending it', async ({
 	page,
 }) => {
-	const sent: string[] = []
+	const sent: Array<string> = []
 	let release: () => void = () => {}
 	const hold = new Promise<void>((resolve) => (release = resolve))
 	await page.route('https://uploads.test/api/upload', async (route) => {

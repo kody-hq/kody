@@ -1,7 +1,17 @@
 # Privacy
 
-How Kody stores your data, how connected accounts work, and what a deployment
-admin can see. The hosted legal policy is `/privacy`.
+Kody handles account data, content you save, and requests to services you
+connect. Use **Account settings** to export your data or delete your account.
+For the hosted legal policy, see `/privacy`.
+
+- [Account data and cookies](#what-kody-stores-per-account)
+- [Connected services and Google data](#connected-accounts)
+- [Session analytics](#session-analytics-opt-in)
+- [Admin access](#what-a-deployment-admin-can-see) and
+  [deployment operator access](#deployment-operator-access)
+- [Retention](#how-long-kody-keeps-data),
+  [service providers](#service-providers), and
+  [your rights](#your-choices-and-rights)
 
 ## Who is responsible for your data
 
@@ -17,27 +27,44 @@ consent to that transfer.
 
 ## What Kody stores per account
 
-Each signed-in account holds isolated data for that person or team org. Kody
-stores account profile information (email, username, optional display name and
-bio, profile visibility, the experiments opt-in preference at
-`/account/experiments`, and extra email destinations, including pending
-unverified extras until you confirm or remove them), first-touch marketing
-attribution captured on public-site visits when UTM or landing context is
-present and associated with the account at signup (`utm_source` / `utm_medium` /
-`utm_campaign` / `utm_content` / `utm_term`, landing path, and referrer),
-referral attribution when a signup used a `kody_ref` cookie from
-`?ref=<username>` (the referred and referring stable user ids, reward status,
-and the Stripe invoice id after a paid reward), first-seen activation timestamps
-(email verified, first MCP connection, first execute, first saved package, first
-secret, first integration, first job), MCP client name when known, last-active
-day stamps used for return metrics, credentials, memories, packages and their
-source, jobs, email inboxes and messages, durable storage, MCP server
-configuration, OAuth grants, short-lived execution history (see
-[Activity](./activity.md)), stored community activity events, and any platform
-feedback you approve for submission. All of this remains scoped to your account
-except for content you deliberately make public (public packages published to
-Community and a public profile), the narrow admin review of approved platform
-feedback, and the community activity metadata described below.
+Kody stores the following kinds of account data:
+
+- **Profile:** email, username, optional display name and bio, profile
+  visibility, the experiments opt-in at `/account/experiments`, and extra email
+  destinations (including pending addresses until you confirm or remove them).
+- **Attribution:** when present, first-touch UTM fields (`utm_source`,
+  `utm_medium`, `utm_campaign`, `utm_content`, `utm_term`), landing path, and
+  referrer. If you sign up with a referral or add one from personal billing, the
+  referral record holds your stable user ID, the credited personal or team org
+  ID, reward status, and the Stripe invoice ID for a held or granted reward.
+- **Usage:** first-seen activation timestamps (email verification, MCP
+  connection, execute, saved package, secret, integration, and job), MCP client
+  name when known, and last-active day stamps for return metrics.
+- **Client version telemetry:** The Kody CLI and desktop app send their version,
+  build date (when available), platform (OS and CPU architecture, plus Node
+  major version for the CLI), and an optional random install ID on existing
+  requests. We record first and last seen and may associate these records with
+  your signed-in user ID. No IP addresses or hardware identifiers are stored in
+  this telemetry. Records expire after 180 days of inactivity; admins see only
+  aggregates. Set `KODY_TELEMETRY=0` or `DO_NOT_TRACK=1` in the app's
+  environment to omit the install ID. The version and platform are still sent,
+  and signed-in activity can still count toward distinct-user totals.
+- **Content and configuration:** credentials, memories, packages and their
+  source, jobs, email inboxes and messages, durable storage, MCP server
+  configuration, and OAuth grants.
+- **Activity and submissions:** short-lived [execution history](./activity.md),
+  stored community activity events, and platform feedback you approve for
+  submission.
+
+For visibility details, see
+[public profiles](./community-packages.md#public-profiles),
+[deployment admin access](#what-a-deployment-admin-can-see), and
+[platform feedback](#platform-feedback).
+
+If an org refers you, its
+[billing summary](../../packages/worker/start/pages/account-billing.tsx) can
+show your username, whether the referral is pending or rewarded, and the reward
+date when recorded.
 
 When you sign in to someone's package app with Sign in with Kody, people who
 manage that app can see your username, display name, avatar, when you first
@@ -50,14 +77,20 @@ metadata, and public activity are visible on `/@username`. When visibility is
 **private**, the public profile is not found. See
 [Public packages](./community-packages.md#public-profiles).
 
-The only cookies are the session cookie (`kody_session`), the one-week last-wins
-referral cookie (`kody_ref`) set by share links that add `?ref=` to any page
-(for example `/?ref=<username>`), and the package-app session cookie on
-`kody.run` (`__Host-kody_pkg_session_<hash>` on HTTPS, `kody_pkg_session_<hash>`
-on HTTP; one cookie per package app on shared hosts). Short-lived cookies
-support two-factor verification, passkey challenges, and OAuth login. Analytics
-(Fathom and Scarf) are cookieless. The browser uses sessionStorage for
-first-touch signup attribution and scroll restoration, not tracking cookies.
+### Browser cookies
+
+Kody uses the session cookie (`kody_session`), the one-week last-wins referral
+cookie (`kody_ref`) set by share links with `?ref=<username>` or
+`?ref=<org slug>`, the one-week first-party first-touch cookie
+(`kody_first_touch`) that keeps the UTMs, landing path, and referrer of your
+first visit until signup reads and clears it, and the package-app session cookie
+on `kody.run` (`__Host-kody_pkg_session_<hash>` on HTTPS,
+`kody_pkg_session_<hash>` on HTTP; one cookie per package app on shared hosts).
+Short-lived cookies support two-factor verification, passkey challenges, and
+OAuth login. Analytics (Fathom and Scarf) are cookieless. The browser uses
+sessionStorage for scroll restoration, not tracking cookies.
+
+### Export and deletion
 
 Account export includes your profile columns and activity you authored. The
 browser download is a bounded metadata manifest; use its `accountExportSection`
@@ -75,10 +108,9 @@ yourself — Kody stores that connection in your account only: tokens, the scope
 you granted, and host allowlists. OAuth access and refresh tokens, and a
 user-lane app client secret, are stored encrypted on that connection or app.
 Standalone credentials (PATs and API keys) stay in the encrypted secret store.
-Your agent and package code refer to them by name (or by opaque `{{secret:…}}`
-refs from `packageSecrets.get`); Kody substitutes them at the network boundary
-and never returns the raw value to chat, search, package JS, or capability
-output.
+Your agent and package code use declared needs mapped to stable credential IDs.
+Kody supplies the credential at the network boundary and never returns the raw
+value to chat, search, package JS, or capability output.
 
 Kody fetches data from a connected service only to fulfill a request you, or a
 job you saved, just made. Content a package or job persists (for example a saved
@@ -190,6 +222,89 @@ repeated-execute events include the counts that tripped the threshold and admin
 dashboard URLs. These event kinds omit emails, plans, secrets, package source,
 and unrelated account content.
 
+## Session analytics (opt-in)
+
+Session analytics summarizes how agent sessions go: what kind of work they do,
+how they end, and where they get stuck. It
+[records calls only after your organization opts in](../../packages/worker/src/session-analytics/session-analytics.node.test.ts).
+Manage the choice in **Organization settings** with
+[`org:write` permission](../../packages/worker/src/app/handlers/org-settings.ts).
+
+- [What Kody records](#what-kody-records-for-session-analytics)
+- [How to view and delete counts](#view-and-delete-session-counts)
+- [What staff and package publishers see](#cross-organization-session-insights)
+
+### What Kody records for session analytics
+
+Kody
+[observes search and execute calls](../../packages/worker/src/session-analytics/record.ts)
+and records the agent client, call and error counts, outcome, and the error kind
+and tool where a session got stuck. A repeated failure can get one fixed hint.
+The [open-session record](../../packages/worker/src/session-analytics/store.ts)
+holds session links, counters, and public package IDs rather than package names
+or source code.
+
+Cloudflare Workers AI picks a work category such as “connect service” from the
+memory context's task, query, entities, and constraints when provided, or from a
+task label derived from search. The
+[recorder](../../packages/worker/src/session-analytics/record.ts) sends those
+memory context fields to the category model but does not store them in session
+analytics; the derived search label can be retained in the open-session record.
+The [category labeler](../../packages/worker/src/session-analytics/labeler.ts)
+checks the format of a new category name, then asks a second model that sees
+only the proposed name to judge whether it contains user data. If neither an
+existing category nor a new name passes selection, the session can remain
+uncategorized.
+
+### View and delete session counts
+
+The [session store](../../packages/worker/src/session-analytics/store.ts) rolls
+open sessions into daily counts after 30 minutes of inactivity or four hours
+total, on the next matching call or the hourly sweep. The sweep prunes daily
+counts past 400 days (about 13 months).
+
+On the organization's **Session insights** page, view or delete one entry or all
+entries. The
+[insights handler](../../packages/worker/src/app/handlers/session-insights.ts)
+scopes your personal view and deletes to your own counts in that organization
+and requires `org:write` for the organization-wide scope.
+[Turning analytics off](../../packages/worker/src/session-analytics/consent.ts)
+deletes the organization's open sessions, session links, and daily counts in the
+same batch as the settings change. Deleting an
+[account](../../packages/worker/src/account/data-targets.ts) or
+[organization](../../packages/worker/src/orgs/data-targets.ts) also removes its
+counts.
+
+In MCP, use `sessionInsightsGet` to view the last 30 days and
+`sessionInsightsDelete` to delete counts. Both tools default to `scope: "mine"`;
+use `scope: "org"` for the organization-wide scope. To delete one entry, pass
+its `category_id`, `outcome`, `stuck_kind`, and `stuck_tool` as `entry`; to
+delete all entries in that scope, pass `all: true`.
+
+### Cross-organization session insights
+
+[Publisher totals and stuck-kind counts](../../packages/worker/src/session-analytics/session-analytics.node.test.ts)
+appear when they cover at least 10 sessions from at least 5 organizations and
+include no organization, person, or session IDs. Publishers use
+`packageSessionInsights({ package_id })` for 30-day totals; it returns
+`available: false` below the minimum. The totals count only sessions from other
+opted-in organizations that use the public package.
+
+The [staff dashboard](https://kody.codes/admin/insights/sessions) shows 30-day
+cross-organization insights. Its
+[loader](../../packages/worker/src/session-analytics/insights.ts) applies the
+same minimum to session totals, per-client and per-category counts, and stuck
+patterns. It also shows the opt-in organization count, category names and
+statuses, and combined label-check statistics outside that minimum.
+
+Staff can mark a stuck pattern fixed to compare 14-day windows on each side of
+the mark, or
+[retire a category](../../packages/worker/src/session-analytics/session-analytics.node.test.ts)
+to replace its name and remove its daily counts, including counts from
+categories merged into it. See
+[admin session analytics events](../guides/admin-events.md#sessionstuck_patterncrossed-sessioncategorymerged-admins)
+for the separate notification payloads and delivery schedule.
+
 ## Platform feedback
 
 When an agent encounters meaningful Kody friction, a Kody bug, a poor
@@ -276,9 +391,11 @@ A codemod apply rewrites only what the reviewed transform matches, runs the same
 checks as a normal publish, records a `codemod(<id>): ...` commit in the
 package's own git history, keeps a revert snapshot, and dispatches a
 `package.codemod.applied` (or `.reverted`) event your packages can subscribe to.
-Unlocked packages also advance `published_commit`. Locked packages still get
-that commit on HEAD so the owner can review and promote it later; fleet apply
-does not skip them. Fleet runs are audit-logged.
+Unlocked packages also advance `published_commit`. On a protected (locked)
+package the commit goes to a `kody/codemod-<id>` branch with a merge request the
+owner merges or rejects; a rejected or closed one declines that codemod for the
+package. Packages opted out of codemods are skipped. Fleet runs are
+audit-logged.
 
 Running a codemod never shows an admin your source. Scan and run results expose
 only package identity (ids), affected file paths, and the codemod's own fixed
@@ -303,6 +420,12 @@ cleanup periods:
 - Feature-flag exposure records: 90 days
 - Daily entitlement counters: 400 days
 - Monthly usage rollups: 24 months
+- Monthly recap summaries (per person and per org: activity counts, active days,
+  and names of your own packages and connected integrations, never content):
+  until account deletion
+- Hourly activity counts behind the recap summaries: the current calendar year,
+  removed once that year's recap is built, and eligible for removal from March 1
+  of the next year at the latest
 - Durable Object duration attribution: until account deletion
 - Stripe webhook event records: 30 days
 - Non-current published bundle artifacts: at least 30 days, then eligible for
@@ -320,8 +443,9 @@ Kody uses these subprocessors to run the hosted service. They process only the
 data needed for their role:
 
 - Cloudflare — application hosting, database, object storage, email delivery,
-  security, network infrastructure, and Workers AI embeddings and ranked-search
-  scoring
+  security, network infrastructure, and Workers AI embeddings, ranked-search
+  scoring, and session analytics categories for organizations that turned
+  session analytics on
 - Stripe — paid subscriptions, billing, and payment records
 - Kit — product email subscriptions when you submit your email for those
   purposes

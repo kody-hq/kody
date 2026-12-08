@@ -221,14 +221,17 @@ export const EnvSchema = object({
 	// Highlight worker service binding. Optional: tests and single-worker
 	// local fallback to plaintext tokens when the binding is absent.
 	HIGHLIGHT: optionalFetcherSchema,
-	// Repo push queue worker (`kody-push-queue`). Optional: tests and local
-	// single-worker dev keep the isolate-local receive-pack wait path.
+	// Repo push queue worker (`kody-push-queue`). Every plain-repo push goes
+	// through it; without the binding (local dev) pushes get a retryable 503.
 	REPO_PUSH_QUEUE: optionalFetcherSchema,
 	STORAGE_RUNNER: requiredDurableObjectNamespaceSchema(
 		'Missing STORAGE_RUNNER binding for durable execute and job storage.',
 	),
 	PACKAGE_REALTIME_SESSION: requiredDurableObjectNamespaceSchema(
 		'Missing PACKAGE_REALTIME_SESSION binding for package realtime websocket sessions.',
+	),
+	PACKAGE_APP_RATE_LIMIT_BUCKET: requiredDurableObjectNamespaceSchema(
+		'Missing PACKAGE_APP_RATE_LIMIT_BUCKET binding for kody.appRateLimit counters.',
 	),
 	MCP_CLIENT_HUB: requiredDurableObjectNamespaceSchema(
 		'Missing MCP_CLIENT_HUB binding for user-added MCP server connections.',
@@ -239,11 +242,13 @@ export const EnvSchema = object({
 	// the canonical `APP_BASE_URL` host during a domain migration. The deploy
 	// attaches these as custom domains so flipping APP_BASE_URL never detaches
 	// the old origin or deletes its DNS.
+	// Permanent: saved MCP client configs keep pointing at legacy app hosts, so those hosts keep serving.
 	APP_LEGACY_HOSTS: optionalNonEmptyStringSchema,
 	// Exact string 'true' enables 308 redirects from legacy hosts to the
 	// canonical origin for safe browser GET/HEAD requests. Protocol surfaces
 	// (/mcp, OAuth, well-known, webhooks, email) are never redirected. Leave
 	// unset to dual-serve legacy hosts without redirecting browser navigation.
+	// Permanent: saved MCP client configs keep pointing at legacy app hosts, so those hosts keep serving.
 	APP_LEGACY_REDIRECT: optionalNonEmptyStringSchema,
 	// Optional in env schema so local/preview/test can omit them. Production
 	// boot (getEnv) and request-time public-form-protection refuse when either
@@ -272,6 +277,13 @@ export const EnvSchema = object({
 	// signs; every key verifies (rotation: docs/contributing/secret-rotation.md).
 	// Unset derives one key from COOKIE_SECRET.
 	PACKAGE_APP_TICKET_KEYS: optionalPackageAppTicketKeysSchema,
+	// Web push VAPID signing key: base64url of a 32-byte P-256 private scalar.
+	// The public key is derived from it. Unset turns browser push off.
+	// Rotating it drops existing browser subscriptions:
+	// docs/contributing/secret-rotation.md.
+	VAPID_PRIVATE_KEY: optionalNonEmptyStringSchema,
+	// VAPID `sub` contact (mailto: or https: URL). Defaults to support mail.
+	VAPID_SUBJECT: optionalNonEmptyStringSchema,
 	// Execution context frame-signing keys (platform Worker only). JSON list
 	// `[{ kid, privateKeyJwk, notAfter }]`: `notAfter` is Unix epoch ms and
 	// each JWK carries only `kty`, `crv`, `x`, `d` (Ed25519, no `alg`). The
@@ -295,6 +307,7 @@ export const EnvSchema = object({
 	// canonical SYSTEM_EMAIL_DOMAIN.
 	LEGACY_SYSTEM_EMAIL_DOMAINS: optionalNonEmptyStringSchema,
 	APP_COMMIT_SHA: optionalCommitShaSchema,
+	APP_BUILD_SHA: optionalCommitShaSchema,
 	FILES_INCLUDED_BYTES: optionalNonEmptyStringSchema,
 	FILES_COLLABORATION_ENABLED: optionalNonEmptyStringSchema,
 	// Opaque deploy metadata (JSON or base64url JSON) for GET /health. Set
@@ -308,6 +321,9 @@ export const EnvSchema = object({
 	MCP_PROTOCOL_EVENTS: optionalAnalyticsEngineDatasetSchema,
 	EXECUTE_INTERPRETABLE_EVENTS: optionalAnalyticsEngineDatasetSchema,
 	MCP_SEARCH_EVENTS: optionalAnalyticsEngineDatasetSchema,
+	RECAP_EVENTS: optionalAnalyticsEngineDatasetSchema,
+	CLIENT_VERSION_EVENTS: optionalAnalyticsEngineDatasetSchema,
+	D1_REPLICA_READ_EVENTS: optionalAnalyticsEngineDatasetSchema,
 	ONBOARDING_FUNNEL_EVENTS: optionalAnalyticsEngineDatasetSchema,
 	PACKAGE_APP_LEGACY_EVENTS: optionalAnalyticsEngineDatasetSchema,
 	JWT_SIGN_ANY_HOST_EVENTS: optionalAnalyticsEngineDatasetSchema,
@@ -318,6 +334,11 @@ export const EnvSchema = object({
 	// the Fathom tracker script; when unset (local dev, preview, tests) no
 	// analytics script is rendered.
 	FATHOM_SITE_ID: optionalNonEmptyStringSchema,
+	// Comma-separated org ids whose packages receive first-party admin events
+	// (`marketing.consent.changed`, `d1.replica_reads.alert`, `ops.alert`) in addition to
+	// site admins' own packages. Payloads can carry subscriber emails, so only
+	// first-party orgs belong here.
+	FIRST_PARTY_ORG_IDS: optionalNonEmptyStringSchema,
 	// Comma-separated YouTube playlist ids whose latest Atom-feed videos
 	// (typically ~15 each) may open in the site-wide `/?youtubeId=` overlay.
 	// `none` disables playlists. Unset means no playlist fetch (tests).
@@ -353,6 +374,10 @@ export const EnvSchema = object({
 	// Does not exist yet (#3612). Not CLOUDFLARE_API_TOKEN. Optional so deploys
 	// succeed before the token is minted.
 	CLOUDFLARE_CUSTOM_HOSTNAMES_API_TOKEN: optionalNonEmptyStringSchema,
+	// Account Workers Observability Read only, for adminPreviewWorkerLogsQuery.
+	// Never falls back to CLOUDFLARE_API_TOKEN. Optional so deploys succeed
+	// before the token is minted.
+	CLOUDFLARE_OBSERVABILITY_READ_TOKEN: optionalNonEmptyStringSchema,
 	// Cloudflare for SaaS zone that owns package-app custom hostnames. Use a
 	// staging copy for proof. Never assume the production kody.run zone.
 	PACKAGE_APP_ZONE_ID: optionalNonEmptyStringSchema,
@@ -361,6 +386,17 @@ export const EnvSchema = object({
 	// stand-in that serves whole repo trees by commit. The dev CLI sets it; the
 	// real API has no such endpoint, so production leaves it unset.
 	CLOUDFLARE_API_SOURCE_SNAPSHOTS: optionalNonEmptyStringSchema,
+	// `true` only in the `kody dev` local stack: package secrets resolve to
+	// placeholders and the secret store is never read. Production leaves it unset.
+	KODY_DEV_MOCK_SECRETS: optionalNonEmptyStringSchema,
+	KODY_DEV_WAIT_FOR_JOB_COMPLETION: optionalNonEmptyStringSchema,
+	// `kody dev` opt-in simulations (only read when KODY_DEV_MOCK_SECRETS is
+	// `true`): added storage latency, a fresh isolate per request, and a clock
+	// offset. Production leaves them unset.
+	KODY_DEV_STORAGE_LATENCY_MS: optionalNonEmptyStringSchema,
+	KODY_DEV_COLD_ISOLATES: optionalNonEmptyStringSchema,
+	KODY_DEV_CLOCK_OFFSET_MS: optionalNonEmptyStringSchema,
+	KODY_DEV_OUTBOUND_URL: optionalNonEmptyStringSchema,
 	// Optional Artifacts REST token when CLOUDFLARE_API_TOKEN is a mock
 	// credential for CLOUDFLARE_API_BASE_URL (PR previews). Mint/fork against
 	// the real Artifacts API with this token while email still uses the mock.
@@ -407,17 +443,14 @@ export const EnvSchema = object({
 	// unless DR_EXPORT_ENABLED is the literal string "true" and credentials
 	// are present. Secrets are set out-of-band via the Cloudflare API.
 	DR_EXPORT_ENABLED: optionalNonEmptyStringSchema,
-	// Shadow paced D1 backup lane (alongside REST export). Literal "true"
-	// plus DR S3 credentials; sources are DR_D1_PACED_SOURCES JSON.
-	DR_D1_PACED_BACKUP_ENABLED: optionalNonEmptyStringSchema,
 	// Weekly paced restore drill. Separate from the backup lane so OOMing
 	// drills can be paused without stopping shadow seals. Literal "true".
 	DR_D1_PACED_RESTORE_DRILL_ENABLED: optionalNonEmptyStringSchema,
 	// JSON array of { binding: "APP_DB"|"AUDIT_DB"|"JOBS_DB", name, id:uuid }.
 	// Production commits APP + AUDIT + JOBS (deploy may still expand UUIDs).
 	DR_D1_PACED_SOURCES: optionalNonEmptyStringSchema,
-	// Soft-delete purge lane (Teams P7). Default false: first production
-	// enable is dry-run via adminSoftDeletePurgeRun, then flip to "true".
+	// Soft-delete purge lane (Teams P7). "true" in production; preview and
+	// test keep "false", so the lane only lists candidates there.
 	SOFT_DELETE_PURGE_ENABLED: optionalNonEmptyStringSchema,
 	DR_BACKUP_ACCOUNT_ID: optionalNonEmptyStringSchema,
 	DR_BACKUP_BUCKET_NAME: optionalNonEmptyStringSchema,
@@ -430,6 +463,7 @@ export const EnvSchema = object({
 	// /__maintenance/status-incidents returns not-configured and the status
 	// worker skips emit (sweep polling remains the backstop).
 	STATUS_INCIDENT_EVENT_SECRET: optionalNonEmptyStringSchema,
+	STATUS_MANUAL_INCIDENT_ORIGIN: optionalNonEmptyStringSchema,
 	// Dedicated canary OAuth access token for the hourly authenticated MCP
 	// execute fallback. Timestamp-only fleet heartbeat never stores this.
 	MCP_EXECUTE_HEALTH_CANARY_ACCESS_TOKEN: optionalNonEmptyStringSchema,

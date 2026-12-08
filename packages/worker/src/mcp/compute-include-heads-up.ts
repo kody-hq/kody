@@ -8,8 +8,7 @@ import { userEntitlementApproachingThreshold } from '#worker/entitlements/user-e
  * crosses 80% of its included monthly Worker compute. Complements the
  * hourly 80% / 100% warning emails: agents see it where they spend units.
  */
-export const computeIncludeHeadsUpKvKeyPrefix =
-	'execute-compute-include-heads-up:v1'
+const computeIncludeHeadsUpKvKeyPrefix = 'execute-compute-include-heads-up:v1'
 
 /** Outlives the month so a late claim cannot repeat inside it. */
 export const computeIncludeHeadsUpClaimTtlSeconds = 40 * 24 * 60 * 60
@@ -37,7 +36,7 @@ export function formatComputeIncludeHeadsUp(input: {
 	}
 	const past =
 		input.creditWallet === 'funded'
-			? 'Units past the include spend credits.'
+			? 'Units beyond your included amount spend credits.'
 			: 'Past the include, new hosted workers stop until credits are added.'
 	return [
 		`Usage heads-up: this org has used ${formatCount(input.used)} of ${formatCount(input.include)} included Worker compute units this month (${Math.floor(percent * 100)}%).`,

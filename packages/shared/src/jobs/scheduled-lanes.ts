@@ -12,6 +12,7 @@ export const scheduledLaneNames = [
 	'system_email_retention',
 	'storage_bucket_estimate_backfill',
 	'community_listing_behind_backfill',
+	'data_backfills',
 	'd1_storage_reconciliation',
 	'second_agent_gift_reconciliation',
 	'oauth_purge_expired',
@@ -19,6 +20,7 @@ export const scheduledLaneNames = [
 	'unverified_account_purge',
 	'soft_delete_purge',
 	'usage_aggregation',
+	'recap_rollups',
 	'durable_object_duration_attribution',
 	'auth_denial_alert',
 	'dlq_depth_alert',
@@ -34,9 +36,13 @@ export const scheduledLaneNames = [
 	'dr_d1_paced_restore_drill',
 	'job_schedule_watchdog',
 	'fleet_users_affected_alert',
+	'd1_replica_read_alert',
+	'app_db_storage_alert',
+	'vectorize_account_alert',
 	'org_audit_outbox',
 	'package_app_custom_hostnames_reconcile',
 	'follow_maintenance',
+	'package_app_host_migration_reminder',
 ] as const
 
 export type ScheduledLaneName = (typeof scheduledLaneNames)[number]
@@ -189,6 +195,11 @@ export function shouldRunUsageAggregationCron(now: Date) {
  * Hourly at minute 20: Cloudflare's per-object Durable Object analytics lag
  * a few minutes, and minute 0 already carries the heavier usage lanes.
  */
+/** Hourly at :40, clear of usage aggregation (:00) and DO attribution (:20). */
+export function shouldRunRecapRollupsCron(now: Date) {
+	return now.getUTCMinutes() === 40
+}
+
 export function shouldRunDurableObjectDurationAttributionCron(now: Date) {
 	return now.getUTCMinutes() === 20
 }
@@ -305,6 +316,34 @@ export function shouldRunFleetUsersAffectedAlertCron(now: Date) {
 	return now.getUTCMinutes() % jobScheduleWatchdogIntervalMinutes === 0
 }
 
+/** Every 5 minutes over a 15-minute window, see `d1-replica-read-alert.ts`. */
+export function shouldRunD1ReplicaReadAlertCron(now: Date) {
+	return now.getUTCMinutes() % 5 === 0
+}
+
+/** Hourly at minute 30, see `app-db-storage-alert.ts`. */
+export function shouldRunAppDbStorageAlertCron(now: Date) {
+	return now.getUTCMinutes() >= 30 && now.getUTCMinutes() < 35
+}
+
+/** Hourly at :35, see `vectorize/vectorize-account-alert.ts`. */
+export function shouldRunVectorizeAccountAlertCron(now: Date) {
+	return now.getUTCMinutes() === 35
+}
+
+/**
+ * One-time reminder for the package app host migration: the lane only runs
+ * from 2026-12-03 00:00 UTC (fresh fleet scan, then the mail) for one week.
+ * Matches `packageAppHostMigrationReminder` in the main worker.
+ */
+export function shouldRunPackageAppHostMigrationReminderCron(now: Date) {
+	const time = now.getTime()
+	return (
+		time >= Date.parse('2026-12-03T00:00:00Z') &&
+		time < Date.parse('2026-12-10T00:00:00Z')
+	)
+}
+
 /**
  * Which lanes a cron tick at `scheduledAt` should dispatch. DR export lanes
  * are dispatched on cadence regardless of configuration; the main worker
@@ -321,6 +360,7 @@ export function getScheduledLaneCadence(
 		'system_email_retention',
 		'storage_bucket_estimate_backfill',
 		'community_listing_behind_backfill',
+		'data_backfills',
 		'd1_storage_reconciliation',
 		'second_agent_gift_reconciliation',
 		'oauth_purge_expired',
@@ -329,11 +369,17 @@ export function getScheduledLaneCadence(
 		'follow_maintenance',
 		'dlq_depth_alert',
 	]
+	if (shouldRunPackageAppHostMigrationReminderCron(scheduledAt)) {
+		lanes.push('package_app_host_migration_reminder')
+	}
 	if (shouldRunRetentionCron(scheduledAt)) {
 		lanes.push('retention', 'unverified_account_purge', 'soft_delete_purge')
 	}
 	if (shouldRunUsageAggregationCron(scheduledAt)) {
 		lanes.push('usage_aggregation')
+	}
+	if (shouldRunRecapRollupsCron(scheduledAt)) {
+		lanes.push('recap_rollups')
 	}
 	if (shouldRunDurableObjectDurationAttributionCron(scheduledAt)) {
 		lanes.push('durable_object_duration_attribution')
@@ -382,6 +428,15 @@ export function getScheduledLaneCadence(
 	}
 	if (shouldRunFleetUsersAffectedAlertCron(scheduledAt)) {
 		lanes.push('fleet_users_affected_alert')
+	}
+	if (shouldRunD1ReplicaReadAlertCron(scheduledAt)) {
+		lanes.push('d1_replica_read_alert')
+	}
+	if (shouldRunAppDbStorageAlertCron(scheduledAt)) {
+		lanes.push('app_db_storage_alert')
+	}
+	if (shouldRunVectorizeAccountAlertCron(scheduledAt)) {
+		lanes.push('vectorize_account_alert')
 	}
 	return lanes
 }

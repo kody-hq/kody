@@ -1,19 +1,43 @@
 /** @jsxImportSource @emotion/react */
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
-import { SiteLink } from '../components/site-link.tsx'
 
 import { css } from '@emotion/react'
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
+import { Button } from '../components/button.tsx'
+import { Field } from '../components/field.tsx'
+import { Textarea } from '../components/input.tsx'
+import { useCredentialMutation } from '../credential-mutation.ts'
+import { saveCredentialRequestProfile } from '#start/server/credential-placement'
 import {
 	IdValue,
 	MetadataGrid,
 	TimestampValue,
 } from './account-management-components.tsx'
 import { CredentialHostsEditor } from './account-credential-hosts-editor.tsx'
+import {
+	CredentialAccessPanel,
+	type CredentialAccessPackageOption,
+} from './account-credential-access-panel.tsx'
+import { CredentialEditAction } from './account-credential-edit.tsx'
+import { CredentialRenameEditor } from './account-credential-rename.tsx'
 import { CredentialFillPlacementEditor } from './account-credential-fill-placement-editor.tsx'
 import { RecordChips, recordBodyCss } from './record-table.tsx'
-import { CredentialLocalReadsSection } from './account-credential-local-reads.tsx'
-import { CredentialRawSigningSection } from './account-credential-raw-signing.tsx'
+import {
+	CredentialLocalReadsIneligible,
+	CredentialLocalReadsSection,
+	CredentialLocalReadsUnavailable,
+	LocalReadsStateLink,
+} from './account-credential-local-reads.tsx'
+import {
+	connectionLocalReads,
+	credentialKindLocalReads,
+	packageSecretLocalReads,
+	type LocalReadsIneligibility,
+} from '#universal/credential-local-reads-eligibility.ts'
+import {
+	CredentialRawSigningSection,
+	CredentialRawSigningUnavailable,
+} from './account-credential-raw-signing.tsx'
 import { formatFillPlacementSummary } from '#universal/credential-fill-placement.ts'
 import { fillPlacementAnchor } from '#universal/credential-placement-approval.ts'
 import type {
@@ -35,7 +59,6 @@ import {
 	descriptionCss,
 	fieldCss,
 	fieldLabelCss,
-	getGhostButtonCss,
 } from '#universal/styles/style-primitives.ts'
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 const codeCss = css({
@@ -45,12 +68,95 @@ const codeCss = css({
 })
 const listCss = css({
 	margin: 0,
-	paddingLeft: '1.1rem',
+	paddingLeft: spacing.md,
 	display: 'grid',
 	gap: spacing.xs,
 	color: colors.text,
 })
 const mutedCss = css({ margin: 0, color: colors.textMuted })
+
+function CredentialRequestProfileEditor(props: {
+	credentialId: string
+	orgSlug: string
+	approved: boolean
+}) {
+	const [error, setError] = useState<string | null>(null)
+	const [saved, setSaved] = useState(false)
+	const mutation = useCredentialMutation(
+		{ orgSlug: props.orgSlug },
+		(profile: string | null) =>
+			saveCredentialRequestProfile({
+				data: {
+					credentialId: props.credentialId,
+					orgSlug: props.orgSlug,
+					profile,
+				},
+			}),
+	)
+	return (
+		<details>
+			<summary>Approve an exact request</summary>
+			<form
+				css={{ display: 'grid', gap: spacing.sm }}
+				onSubmit={async (event) => {
+					event.preventDefault()
+					const form = event.currentTarget
+					setError(null)
+					setSaved(false)
+					try {
+						await mutation.mutateAsync(
+							String(new FormData(form).get('profile')),
+						)
+						form.reset()
+						setSaved(true)
+					} catch (error) {
+						setError(
+							error instanceof Error
+								? error.message
+								: 'Unable to approve this profile.',
+						)
+					}
+				}}
+			>
+				<Field label="Request profile (JSON)">
+					<Textarea name="profile" rows={8} maxLength={65000} required />
+				</Field>
+				<p css={mutedCss}>
+					Use the package ID, destination, method, and approved locations. For
+					composed Keys, save the same profile on each Key. Do not include
+					secret values. Review Fill placement below to allow each request part.
+				</p>
+				<Button type="submit" disabled={mutation.isPending}>
+					Approve profile
+				</Button>
+				{props.approved ? (
+					<Button
+						type="button"
+						variant="secondary"
+						disabled={mutation.isPending}
+						onClick={async () => {
+							setError(null)
+							setSaved(false)
+							try {
+								await mutation.mutateAsync(null)
+							} catch (error) {
+								setError(
+									error instanceof Error
+										? error.message
+										: 'Unable to remove this profile.',
+								)
+							}
+						}}
+					>
+						Remove profile and restore Bearer injection
+					</Button>
+				) : null}
+				{error ? <p role="alert">{error}</p> : null}
+				{saved ? <p role="status">Profile approved.</p> : null}
+			</form>
+		</details>
+	)
+}
 /** What a credential of each kind is, in one sentence. */
 function kindLede(kind: CredentialListItem['kind']) {
 	switch (kind) {
@@ -80,6 +186,12 @@ function injectLabel(inject: CredentialInjectView) {
 			return `Basic auth, value as the ${inject.valueAs}`
 		case 'query':
 			return `Query parameter ${inject.param}={value}`
+		case 'body':
+			return 'Approved JSON body fields'
+		case 'path':
+			return 'Approved URL path'
+		case 'composition':
+			return 'Approved credential composition'
 		default: {
 			const exhaustive: never = inject
 			return exhaustive
@@ -255,6 +367,36 @@ function packageName(
 ) {
 	return packagesById.get(id)?.kodyId ?? id
 }
+/** Same answer the local-reads page and the CLI give, from list facts. */
+function localReadsIneligibility(
+	credential: CredentialListItem,
+	orgSlug: string,
+	packagesById: ReadonlyMap<string, { kodyId: string }>,
+): LocalReadsIneligibility | null {
+	switch (credential.kind) {
+		case 'oauth':
+		case 'mcp':
+			return connectionLocalReads(credential.name)
+		case 'url':
+		case 'login':
+		case 'signing':
+			return credentialKindLocalReads(credential.name, credential.kind)
+		case 'secret':
+			return credential.packageId
+				? packageSecretLocalReads({
+						orgSlug,
+						name: credential.name,
+						packageId: credential.packageId,
+						packageLabel: packageName(credential.packageId, packagesById),
+					})
+				: null
+		default: {
+			const exhaustive: never = credential.kind
+			return exhaustive
+		}
+	}
+}
+
 function renderField(label: string, body: ReactNode, id?: string) {
 	return (
 		<div css={fieldCss} id={id}>
@@ -267,19 +409,46 @@ export function renderCredentialDetail(input: {
 	credential: CredentialListItem
 	detail: AccountCredentialDetail | null
 	manageHref: string
+	/** The org that owns the credential, where Edit saves it. */
+	editOrgSlug: string
+	/** The list without this record, for after a delete. */
+	listHref: string
 	teamOrg: boolean
 	packagesById: ReadonlyMap<string, { kodyId: string }>
+	packages?: ReadonlyArray<CredentialAccessPackageOption>
 	/** The organization whose credential is being edited. */
 	orgSlug: string
 	localReads?: CredentialLocalReadsView | null
+	/** The credential id whose local reads failed to load, if any. */
+	localReadsUnavailableFor?: string | null
 	rawSigning?: CredentialRawSigningView | null
+	/** The credential id whose raw signing failed to load, if any. */
+	rawSigningUnavailableFor?: string | null
 }) {
 	const { credential, detail, packagesById } = input
-	const lockedTo = credential.lockedToPackageIds.map((id) =>
-		packageName(id, packagesById),
-	)
+	const accessPackages: ReadonlyArray<CredentialAccessPackageOption> =
+		input.packages ??
+		Array.from(packagesById, ([id, pkg]) => ({ id, kodyId: pkg.kodyId }))
 	const hint = hostsHint(credential)
 	const hasExpiry = credential.kind !== 'oauth' && credential.kind !== 'mcp'
+	const localReads =
+		input.localReads && input.localReads.credentialId === credential.id
+			? input.localReads
+			: null
+	const localReadsUnavailable = input.localReadsUnavailableFor === credential.id
+	const localReadsIneligible =
+		localReads || localReadsUnavailable
+			? null
+			: localReadsIneligibility(credential, input.orgSlug, packagesById)
+	const localReadsState = localReads
+		? localReads.enabled
+			? 'On'
+			: 'Off'
+		: localReadsUnavailable
+			? 'Could not load'
+			: localReadsIneligible
+				? 'Not available'
+				: null
 	return (
 		<section aria-label={`${credential.name} details`} css={recordBodyCss}>
 			<div css={{ display: 'grid', gap: spacing.xs }}>
@@ -320,6 +489,14 @@ export function renderCredentialDetail(input: {
 									) : (
 										'Never'
 									),
+								},
+							]
+						: []),
+					...(localReadsState
+						? [
+								{
+									label: 'Local reads',
+									value: <LocalReadsStateLink state={localReadsState} />,
 								},
 							]
 						: []),
@@ -371,8 +548,20 @@ export function renderCredentialDetail(input: {
 					<code css={codeCss}>{injectSummary(credential)}</code>
 					<p css={mutedCss}>
 						How a scoped <code css={codeCss}>credential()</code> client puts
-						this value on a request. Placeholders ignore inject.
+						this value on a request.
 					</p>
+					{credential.kind === 'secret' && detail?.canApproveRequestProfile ? (
+						<CredentialRequestProfileEditor
+							key={credential.id}
+							credentialId={credential.id}
+							orgSlug={input.orgSlug}
+							approved={
+								credential.inject?.kind === 'body' ||
+								credential.inject?.kind === 'path' ||
+								credential.inject?.kind === 'composition'
+							}
+						/>
+					) : null}
 				</div>,
 			)}
 
@@ -380,7 +569,7 @@ export function renderCredentialDetail(input: {
 				? renderField(
 						'Fill placement',
 						<div css={{ display: 'grid', gap: spacing.xs }}>
-							{credential.scope === 'org' ? (
+							{credential.scope === 'org' || detail?.pinned?.canWrite ? (
 								<>
 									<CredentialFillPlacementEditor
 										key={`${credential.id}:placement`}
@@ -433,22 +622,25 @@ export function renderCredentialDetail(input: {
 					)
 				: null}
 
-			{renderField(
-				'Packages',
-				<p css={{ margin: 0, color: colors.text }}>
-					{credential.packageId
-						? `Belongs to ${packageName(credential.packageId, packagesById)}. Only that package’s runs can use it.`
-						: lockedTo.length > 0
-							? `Locked to ${lockedTo.join(', ')}. Other packages cannot use it.`
-							: 'Not locked to specific packages.'}
-				</p>,
-			)}
+			<CredentialAccessPanel
+				key={`${credential.id}:access`}
+				credential={credential}
+				editOrgSlug={input.editOrgSlug}
+				packages={accessPackages}
+				packagesById={packagesById}
+				editPinnedOAuth={detail?.pinned?.canWrite}
+			/>
 
 			{credential.scope === 'personal' || !input.teamOrg
 				? renderField(
 						'Shared with',
 						detail === null ? (
 							<LoadingIndicator label="Loading…" />
+						) : detail.grantsUnavailable ? (
+							<p css={mutedCss} data-testid="shared-with-unavailable">
+								Kody could not load which team orgs this is shared with right
+								now. Reload to try again.
+							</p>
 						) : detail.grants.length === 0 ? (
 							<p css={mutedCss}>Not granted to any team org.</p>
 						) : (
@@ -525,13 +717,17 @@ export function renderCredentialDetail(input: {
 				),
 			)}
 
-			{input.localReads && input.localReads.credentialId === credential.id ? (
+			{localReads ? (
 				<CredentialLocalReadsSection
 					key={`${credential.id}:local-reads`}
-					view={input.localReads}
+					view={localReads}
 					orgSlug={input.orgSlug}
 					vault={false}
 				/>
+			) : localReadsUnavailable ? (
+				<CredentialLocalReadsUnavailable />
+			) : localReadsIneligible ? (
+				<CredentialLocalReadsIneligible ineligibility={localReadsIneligible} />
 			) : null}
 
 			{input.rawSigning && input.rawSigning.credentialId === credential.id ? (
@@ -540,18 +736,32 @@ export function renderCredentialDetail(input: {
 					view={input.rawSigning}
 					orgSlug={input.orgSlug}
 				/>
+			) : input.rawSigningUnavailableFor === credential.id ? (
+				<CredentialRawSigningUnavailable />
 			) : null}
 
 			<p css={mutedCss}>Values never appear here.</p>
 
-			<div>
-				<SiteLink
-					href={input.manageHref}
-					css={getGhostButtonCss({ size: 'sm' })}
-				>
-					{editLabel(credential.kind)}
-				</SiteLink>
-			</div>
+			{(credential.kind === 'oauth' || credential.kind === 'mcp') &&
+			(!detail?.pinned || detail.pinned.canWrite) &&
+			!detail?.renameUnavailable ? (
+				<CredentialRenameEditor
+					key={`rename-${credential.id}`}
+					credentialId={credential.id}
+					orgSlug={input.editOrgSlug}
+					name={credential.name}
+					kind={credential.kind}
+				/>
+			) : null}
+
+			<CredentialEditAction
+				key={credential.id}
+				credential={credential}
+				editOrgSlug={input.editOrgSlug}
+				manageHref={input.manageHref}
+				listHref={input.listHref}
+				label={detail?.pinned ? 'View OAuth app' : editLabel(credential.kind)}
+			/>
 		</section>
 	)
 }

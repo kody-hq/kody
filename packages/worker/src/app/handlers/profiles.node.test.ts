@@ -3,7 +3,6 @@ import { beforeEach, expect, test, vi } from 'vitest'
 const mocks = vi.hoisted(() => ({
 	binding: vi.fn(),
 	personal: vi.fn(),
-	enabled: vi.fn(),
 	capability: vi.fn(),
 	operation: vi.fn(),
 }))
@@ -13,9 +12,6 @@ vi.mock('#worker/orgs/repo.ts', () => ({
 }))
 vi.mock('#worker/orgs/is-personal-org.ts', () => ({
 	isPersonalOrg: mocks.personal,
-}))
-vi.mock('#worker/profiles/flag.ts', () => ({
-	isProfilesEnabledFor: mocks.enabled,
 }))
 vi.mock('#app/website-capability.ts', () => ({
 	websiteCapabilityContext: () => ({
@@ -46,6 +42,7 @@ vi.mock('#worker/open-api/invoke.ts', () => ({
 const {
 	createProfileTokenForUser,
 	loadProfilesPageData,
+	loadProfileTokens,
 	revokeProfileTokenForUser,
 	shortenProfileExpiryForUser,
 } = await import('./profiles.ts')
@@ -91,7 +88,6 @@ beforeEach(() => {
 		role: 'owner',
 	})
 	mocks.personal.mockResolvedValue(false)
-	mocks.enabled.mockResolvedValue(true)
 	mocks.capability.mockResolvedValue({
 		profiles: [
 			profileRow('root', null, 'revoked'),
@@ -128,17 +124,6 @@ beforeEach(() => {
 	})
 })
 
-test('flag off returns the opt-in state without calling capabilities', async () => {
-	mocks.enabled.mockResolvedValue(false)
-	await expect(
-		loadProfilesPageData({ ...base, allMembers: false }),
-	).resolves.toEqual({
-		enabled: false,
-		orgSlug: 'acme',
-	})
-	expect(mocks.capability).not.toHaveBeenCalled()
-})
-
 test('an unknown org is not found', async () => {
 	mocks.binding.mockResolvedValue(null)
 	await expect(
@@ -154,16 +139,17 @@ test('Owners asking for every member pass all_members; members cannot', async ()
 		all_members: true,
 	})
 	expect(data).toMatchObject({
-		enabled: true,
 		allMembers: true,
 		viewer: { isOwner: true },
 	})
-	if (!('enabled' in data) || !data.enabled) throw new Error('expected enabled')
+	if ('notFound' in data) throw new Error('expected the page')
 	expect(data.profiles.map((profile) => profile.status)).toEqual([
 		'revoked',
 		'parent_inactive',
 	])
-	expect(data.tokens.map((token) => token.id)).toEqual(['tok_1'])
+	expect(mocks.operation).not.toHaveBeenCalled()
+	const tokens = await loadProfileTokens(base)
+	expect(tokens).toMatchObject([{ id: 'tok_1' }])
 
 	mocks.binding.mockResolvedValue({
 		org: { id: 'org_acme', slug: 'acme' },
@@ -183,7 +169,6 @@ test('a refused list becomes a page message instead of a crash', async () => {
 	)
 	const data = await loadProfilesPageData({ ...base, allMembers: false })
 	expect(data).toMatchObject({
-		enabled: true,
 		profiles: [],
 		listError: 'You need profile:manage.',
 	})

@@ -12,6 +12,10 @@ import {
 	type MailboxBlobReference,
 } from './mailbox-types.ts'
 import type { MailboxStore } from './mailbox-store.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 const messageRetentionMs = mailboxMessageRetentionDays * 24 * 60 * 60 * 1000
 const deliveryEventRetentionMs =
@@ -40,7 +44,7 @@ export type MailboxRetentionMessageDeleteResult =
 	| 'skipped'
 	| 'blob-delete-failed'
 
-export type MailboxRetentionRescheduleKind =
+type MailboxRetentionRescheduleKind =
 	| 'idle'
 	| 'backoff'
 	| 'continue'
@@ -176,7 +180,10 @@ export async function deleteMailboxBlobKeys(
 	if (keys.length === 0) return
 	for (let index = 0; index < keys.length; index += mailboxBlobDeleteMaxKeys) {
 		const chunk = keys.slice(index, index + mailboxBlobDeleteMaxKeys)
-		await blobs.delete(chunk)
+		await withDeadline(
+			{ label: 'blobs.delete', timeoutMs: outboundTimeoutMs.r2 },
+			() => blobs.delete(chunk),
+		)
 	}
 }
 
@@ -219,7 +226,7 @@ export function canonicalMailboxMessageBlobReferences(input: {
 	return references
 }
 
-export function canonicalRetentionBlobKeys(
+function canonicalRetentionBlobKeys(
 	input: Parameters<typeof canonicalMailboxMessageBlobReferences>[0],
 ): Array<string> {
 	return canonicalMailboxMessageBlobReferences(input).map(

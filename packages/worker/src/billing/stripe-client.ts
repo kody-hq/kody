@@ -86,6 +86,8 @@ const checkoutSessionSchema = object({
 	client_reference_id: nullable(string()),
 	metadata: optional(nullable(record(string(), string()))),
 	status: optional(nullable(string())),
+	payment_status: optional(nullable(string())),
+	subscription: optional(nullable(string())),
 })
 
 const createdCheckoutSessionSchema = object({
@@ -98,6 +100,15 @@ const subscriptionItemSchema = object({
 	quantity: optional(number()),
 	price: object({
 		id: string(),
+		unit_amount: optional(nullable(number())),
+		recurring: optional(
+			nullable(
+				object({
+					interval: string(),
+					interval_count: optional(number()),
+				}),
+			),
+		),
 	}),
 	current_period_end: optional(nullable(number())),
 })
@@ -116,7 +127,10 @@ const subscriptionSchema = object({
 
 const subscriptionListSchema = object({
 	data: array(subscriptionSchema),
+	has_more: optional(boolean()),
 })
+
+const subscriptionListMaxPages = 20
 
 const billingPortalSessionSchema = object({
 	url: string(),
@@ -396,6 +410,26 @@ export async function getCheckoutSession(
 	return parsed.value
 }
 
+export async function expireCheckoutSession(
+	env: StripeEnv,
+	sessionId: string,
+): Promise<void> {
+	const body = await stripeRequest(env, {
+		method: 'POST',
+		path: `/v1/checkout/sessions/${encodeURIComponent(sessionId)}/expire`,
+	})
+	const parsed = parseSafe(object({ id: string(), status: string() }), body)
+	if (
+		!parsed.success ||
+		parsed.value.id !== sessionId ||
+		parsed.value.status !== 'expired'
+	) {
+		throw new StripeApiError('Stripe did not confirm checkout expiration.', {
+			status: 502,
+		})
+	}
+}
+
 /**
  * Creates a Stripe Checkout Session (mode=subscription) for an authenticated
  * subscribe flow. `success_url` must include the literal placeholder text
@@ -420,6 +454,7 @@ export async function createCheckoutSession(
 		quantity?: number
 		/** A promotion code Kody already validated (`promo_...`). */
 		promotionCodeId?: string
+		trialEndUnix?: number
 		/** Unix seconds; Stripe accepts 30 minutes to 24 hours from now. */
 		expiresAtUnix?: number
 	},
@@ -464,6 +499,9 @@ export async function createCheckoutSession(
 		// reverse charge.
 		'automatic_tax[enabled]': 'true',
 		'tax_id_collection[enabled]': 'true',
+	}
+	if (input.trialEndUnix !== undefined) {
+		form['subscription_data[trial_end]'] = String(input.trialEndUnix)
 	}
 	// No `allow_promotion_codes`: coupons can only be limited by product, and
 	// monthly and annual are one product, so Stripe's own code box would let a
@@ -529,9 +567,11 @@ const promotionCodeSchema = object({
 	id: string(),
 	code: string(),
 	active: boolean(),
+	coupon: optional(nullable(object({ duration: optional(string()) }))),
 	expires_at: optional(nullable(number())),
 	max_redemptions: optional(nullable(number())),
 	times_redeemed: optional(number()),
+	metadata: optional(nullable(record(string(), string()))),
 })
 
 const promotionCodeListSchema = object({
@@ -578,22 +618,36 @@ export async function listSubscriptions(
 	if (!trimmed) {
 		throw new StripeApiError('Customer id is required.', { status: 400 })
 	}
-	const body = await stripeRequest(env, {
-		method: 'GET',
-		path: '/v1/subscriptions',
-		query: {
+	const collected: Array<StripeSubscription> = []
+	let startingAfter: string | undefined
+	for (let page = 0; page < subscriptionListMaxPages; page += 1) {
+		const query: Record<string, string> = {
 			customer: trimmed,
 			status: 'all',
 			limit: '100',
-		},
-	})
-	const parsed = parseSafe(subscriptionListSchema, body)
-	if (!parsed.success) {
-		throw new StripeApiError('Unexpected Stripe subscriptions list shape.', {
-			status: 502,
+		}
+		if (startingAfter) query.starting_after = startingAfter
+		const body = await stripeRequest(env, {
+			method: 'GET',
+			path: '/v1/subscriptions',
+			query,
 		})
+		const parsed = parseSafe(subscriptionListSchema, body)
+		if (!parsed.success) {
+			throw new StripeApiError('Unexpected Stripe subscriptions list shape.', {
+				status: 502,
+			})
+		}
+		const pageData = parsed.value.data
+		collected.push(...pageData)
+		startingAfter = pageData[pageData.length - 1]?.id
+		if (!parsed.value.has_more || !startingAfter) return collected
 	}
-	return parsed.value.data
+	// Callers cancel what this returns before deleting billing rows, so a
+	// partial listing must fail rather than look complete.
+	throw new StripeApiError('Stripe subscriptions listing did not finish.', {
+		status: 502,
+	})
 }
 
 /**
@@ -978,7 +1032,7 @@ async function fitCreditNoteUnderCap(
  * balance, so the note settles out of band: no money returns to the card.
  */
 export const planTransferMetadataKey = 'kody_plan_transfer_id'
-export const planTransferCreditNoteMemo =
+const planTransferCreditNoteMemo =
 	'Unused Pro time moved to another Kody organization'
 
 export function isPlanTransferCreditNote(
@@ -1263,6 +1317,7 @@ export async function createProratedRefundCreditNote(
  * the supplied keys; other metadata on the object is left alone. Used when
  * Checkout created the object without org keys (legacy sessions) or when an
  * operator backfills attribution.
+ * Permanent: stored data or clients from before this change still exist.
  */
 export async function mergeStripeObjectMetadata(
 	env: StripeEnv,

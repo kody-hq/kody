@@ -3,11 +3,16 @@ import {
 	type GrantPreset,
 	permissionsForGrantPreset,
 } from '@kody-internal/shared/grant-presets.ts'
-import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
+import {
+	readStoredOrgPermissions,
+	type OrgPermission,
+} from '@kody-internal/shared/org-permissions.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
-import { experimentOffMessage } from '#universal/feature-flags/experiments.ts'
-import { isProfilesEnabledFor } from './flag.ts'
-import { maxGrantsPerProfile, profileStatus } from './rules.ts'
+import {
+	maxGrantsPerProfile,
+	profileStatus,
+	type ProfileGrantResourceType,
+} from './rules.ts'
 import { loadProfileChain, loadProfileGrants } from './store.ts'
 
 /**
@@ -34,21 +39,55 @@ export async function grantPackageToProfile(input: {
 	profileId: string
 	preset: GrantPreset
 }): Promise<{ grantId: string }> {
-	const { env, request } = input
+	return await grantResourceToProfile({
+		env: input.env,
+		request: input.request,
+		profileId: input.profileId,
+		resource: { type: 'package', id: input.packageId, label: 'this package' },
+		preset: input.preset,
+		permissions: [...permissionsForGrantPreset('package', input.preset)],
+		ifParentLacks: 'Give the parent access first, or pick a smaller preset.',
+	})
+}
+
+/**
+ * Gives one of the caller's own active profiles a grant on one resource,
+ * replacing the profile's live grant there. Every parent profile must already
+ * hold each permission, and a caller acting as a profile reaches only its
+ * sub-profiles. Whether the person holds them is the caller's check.
+ */
+export async function grantResourceToProfile(input: {
+	env: Pick<Env, 'APP_DB'>
+	request: RequestContext
+	profileId: string
+	resource: {
+		type: ProfileGrantResourceType
+		id: string
+		label: string
+		/**
+		 * The org that owns the resource when it is not the request's org: an
+		 * app another org shared with the person. The grant is stored there.
+		 */
+		orgId?: string
+	}
+	preset: GrantPreset | null
+	permissions: ReadonlyArray<OrgPermission>
+	ifParentLacks: string
+}): Promise<{ grantId: string; profileName: string }> {
+	const { env, request, resource } = input
+	const permissions = [...new Set(input.permissions)]
 	const db = env.APP_DB
 	const orgId = request.org.id
-	if (
-		!request.actor ||
-		!(await isProfilesEnabledFor(db, request.actor.userId, orgId))
-	) {
-		throw new McpCallerError(experimentOffMessage('profiles'))
+	if (!request.actor) {
+		throw new McpCallerError('Sharing with a profile needs a signed-in person.')
 	}
 	const chain = await loadProfileChain(db, {
 		orgId,
 		profileId: input.profileId,
 	})
 	const self = chain.at(-1)
-	if (!self || self.id !== input.profileId) {
+	// A package app's hidden profile gets access only from publish.
+	if (!self || self.id !== input.profileId || self.package_app_id) {
 		throw new McpCallerError('No profile with that id in this organization.')
 	}
 	if (self.acting_user_id !== request.actor.userId) {
@@ -62,13 +101,21 @@ export async function grantPackageToProfile(input: {
 			`Profile "${self.name}" is no longer active, so it cannot be given access.`,
 		)
 	}
-	const permissions = [...permissionsForGrantPreset('package', input.preset)]
-	const key = `package:${input.packageId}`
+	const key = `${resource.type}:${resource.id}`
 	const ancestors = chain.slice(0, -1)
+	// A caller acting as a profile only passes access down: its own grant, or
+	// a profile outside its sub-profiles, would get what its creator withheld.
+	const actingAs = request.credential.profileId
+	if (actingAs && !ancestors.some((ancestor) => ancestor.id === actingAs)) {
+		throw new McpCallerError(
+			`A profile can only give access to its own sub-profiles, and "${self.name}" is not one of them. The person this profile acts for can do it signed in as themselves.`,
+		)
+	}
 	const grants = await loadProfileGrants(db, {
-		orgId,
+		orgId: null,
 		profileIds: chain.map((row) => row.id),
 	})
+	const resourceOrgId = resource.orgId ?? orgId
 	for (const ancestor of ancestors.toReversed()) {
 		const held = new Set(
 			(grants.get(ancestor.id) ?? [])
@@ -78,7 +125,7 @@ export async function grantPackageToProfile(input: {
 		const missing = permissions.find((permission) => !held.has(permission))
 		if (missing) {
 			throw new McpCallerError(
-				`Parent profile "${ancestor.name}" does not hold ${missing} on this package, so "${self.name}" cannot get it. Give the parent access first, or pick a smaller preset.`,
+				`Parent profile "${ancestor.name}" does not hold ${missing} on ${resource.label}, so "${self.name}" cannot get it. ${input.ifParentLacks}`,
 			)
 		}
 	}
@@ -96,21 +143,22 @@ export async function grantPackageToProfile(input: {
 			.prepare(
 				`UPDATE grants SET deleted_at = ?, updated_at = ?
 				 WHERE org_id = ? AND subject_type = 'profile' AND subject_id = ?
-				   AND resource_type = 'package' AND resource_id = ?
+				   AND resource_type = ? AND resource_id = ?
 				   AND deleted_at IS NULL`,
 			)
-			.bind(now, now, orgId, self.id, input.packageId),
+			.bind(now, now, resourceOrgId, self.id, resource.type, resource.id),
 		db
 			.prepare(
 				`INSERT INTO grants (
 					id, org_id, resource_type, resource_id, subject_type, subject_id,
 					preset, created_by_user_id, created_at, updated_at, origin, expires_at
-				) VALUES (?, ?, 'package', ?, 'profile', ?, ?, ?, ?, ?, 'manual', NULL)`,
+				) VALUES (?, ?, ?, ?, 'profile', ?, ?, ?, ?, ?, 'manual', NULL)`,
 			)
 			.bind(
 				grantId,
-				orgId,
-				input.packageId,
+				resourceOrgId,
+				resource.type,
+				resource.id,
 				self.id,
 				input.preset,
 				request.actor.userId,
@@ -126,7 +174,25 @@ export async function grantPackageToProfile(input: {
 		),
 	]
 	await db.batch(statements)
-	return { grantId }
+	return { grantId, profileName: self.name }
+}
+
+/** Soft-deletes one live profile grant by id; false when none matched. */
+export async function removeProfileGrant(input: {
+	db: D1Database
+	orgId: string
+	grantId: string
+}): Promise<boolean> {
+	const now = new Date().toISOString()
+	const result = await input.db
+		.prepare(
+			`UPDATE grants SET deleted_at = ?, updated_at = ?
+			 WHERE id = ? AND org_id = ? AND subject_type = 'profile'
+			   AND deleted_at IS NULL`,
+		)
+		.bind(now, now, input.grantId, input.orgId)
+		.run()
+	return (result.meta.changes ?? 0) > 0
 }
 
 /** Soft-deletes one profile grant on the package; false when none matched. */
@@ -163,6 +229,7 @@ export async function listPackageProfileGrants(input: {
 			 JOIN profiles p ON p.id = g.subject_id AND p.org_id = g.org_id
 			 JOIN grant_permissions gp ON gp.grant_id = g.id
 			 WHERE g.org_id = ? AND g.subject_type = 'profile'
+			   AND p.package_app_id IS NULL
 			   AND g.resource_type = 'package' AND g.resource_id = ?
 			   AND g.deleted_at IS NULL
 			 ORDER BY p.name ASC, g.id ASC, gp.permission ASC`,
@@ -197,7 +264,10 @@ export async function listPackageProfileGrants(input: {
 			}
 			byGrant.set(row.grant_id, grant)
 		}
-		grant.permissions.push(row.permission)
+		for (const permission of readStoredOrgPermissions([row.permission])) {
+			if (!grant.permissions.includes(permission))
+				grant.permissions.push(permission)
+		}
 	}
 	const grants = [...byGrant.values()]
 	const inactive = await inactiveProfileChains(input.db, {
@@ -250,6 +320,7 @@ export async function listGrantableProfiles(input: {
 		.prepare(
 			`SELECT id, name, depth FROM profiles
 			 WHERE org_id = ? AND acting_user_id = ? AND revoked_at IS NULL
+			   AND package_app_id IS NULL
 			   AND (expires_at IS NULL OR expires_at > ?)
 			 ORDER BY depth ASC, name ASC`,
 		)

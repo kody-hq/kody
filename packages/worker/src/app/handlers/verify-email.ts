@@ -1,8 +1,9 @@
+import { recordMarketingVerifiedAccount } from '#worker/newsletter/consent-outbox.ts'
 import type { EmailVerificationResult } from '#universal/token-outcomes.ts'
 import {
 	auditDatabaseFromEnv,
 	getRequestIp,
-	logAuditEvent,
+	deferAuditEvent,
 } from '#worker/audit-log.ts'
 import { verifyEmailToken } from '#app/email-verification.ts'
 import { scheduleKitSubscriberSync } from '#worker/kit/subscriber-sync.ts'
@@ -10,8 +11,7 @@ import { sendFounderWelcomeEmail } from '#app/founder-welcome-email.ts'
 import { openVerifiedNoMcpCampaignEvent } from '#app/user-usage-campaign-emails.ts'
 import { resolveVerifyEmailSuccessCta } from '#universal/safe-redirect.ts'
 import { waitUntil } from 'cloudflare:workers'
-import { maybeRewardHeldReferralAfterEmailVerified } from '#worker/entitlements/referral-program.ts'
-import { latestReferrerPaidPeriodEnd } from '#worker/billing/stripe-webhooks.ts'
+import { onEmailVerified } from '#worker/identity/email-verified.ts'
 import { recordOnboardingFunnelEvent } from '#worker/identity/onboarding-funnel.ts'
 
 function getVerifyEmailError(
@@ -49,7 +49,7 @@ export async function executeVerifyEmail({
 	const requestIp = getRequestIp(request) ?? undefined
 
 	if (!result.ok) {
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'auth',
 			action: 'email_verify',
@@ -62,11 +62,12 @@ export async function executeVerifyEmail({
 			title: 'Verify email',
 			status: 400,
 			ok: false,
+			kind: 'email_verify',
 			error: getVerifyEmailError(result.reason),
 		}
 	}
 
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(env),
 		category: 'auth',
 		action: 'email_verify',
@@ -82,6 +83,13 @@ export async function executeVerifyEmail({
 		})
 	}
 	if (result.newlyVerified) {
+		// The sign-up checkbox only makes a recipient once the address is verified.
+		waitUntil(
+			recordMarketingVerifiedAccount({
+				env,
+				stableUserId: result.stableUserId,
+			}),
+		)
 		// Kent's welcome goes out now; the connect-agent tip waits for the
 		// usage campaign sweep's first-send dwell (about a day) so the two
 		// do not land seconds apart.
@@ -106,19 +114,7 @@ export async function executeVerifyEmail({
 			email: result.email,
 			stableUserId: result.stableUserId,
 		})
-		waitUntil(
-			maybeRewardHeldReferralAfterEmailVerified({
-				db: env.APP_DB,
-				stableUserId: result.stableUserId,
-				resolveReferrerPaidPeriodEnd: (referrerStableUserId) =>
-					latestReferrerPaidPeriodEnd({
-						env,
-						referrerStableUserId,
-					}),
-			}).catch((error) => {
-				console.warn('referral-held-reward-failed', error)
-			}),
-		)
+		await onEmailVerified({ env, stableUserId: result.stableUserId })
 	}
 	const cta = resolveVerifyEmailSuccessCta(redirectTo ?? null)
 	return {

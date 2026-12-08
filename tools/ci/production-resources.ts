@@ -1,5 +1,6 @@
 import { readFile, writeFile } from 'node:fs/promises'
 import {
+	countResourceMutations,
 	defaultDmarcReportForwardTo,
 	deleteEmailSendingEventSubscriptionIfPresent,
 	ensureArtifactsAccountEventSubscription,
@@ -10,6 +11,9 @@ import {
 	ensureEmailSendingEventSubscription,
 	ensurePackageAppDnsRecords,
 	ensureR2Bucket,
+	ensureR2BucketLifecycle,
+	packageRunStagingLifecyclePolicy,
+	packageWasmStagingLifecyclePolicy,
 	fail,
 	isValidBareHostname,
 	listCloudflareQueues,
@@ -21,7 +25,11 @@ import {
 	writeGeneratedWranglerConfig,
 } from './resource-utils.ts'
 import { parseProductionQueueResources } from './production-queue-resources.ts'
-import { ensureExistingVectorizeMetadataIndexes } from './vectorize-resources.ts'
+import {
+	ensureExistingVectorizeMetadataIndexes,
+	ensureVectorizeIndex,
+} from './vectorize-resources.ts'
+import { applyVectorIndexLayout } from './vectorize-split-config.ts'
 import { defaultProductionEntryPath } from '../check-origin-production-exports.ts'
 import { isExecutedDirectly } from '../node-runtime.ts'
 import {
@@ -56,11 +64,15 @@ type ResolvedProductionBindings = {
 	oauthKvConfiguredId: string
 	bundleArtifactsKvTitle: string
 	bundleArtifactsKvConfiguredId: string
+	credentialUseCacheKvTitle: string
+	credentialUseCacheKvConfiguredId: string
 	communityAssetsBucketName: string
 	emailBlobsBucketName: string
 	repoSessionBlobsBucketName: string
 	fileBlobsBucketName: string
+	packageWasmBucketName: string
 	operatorBackupsBucketName: string
+	recapArchiveBucketName: string
 	capabilityVectorIndexName: string
 	emailDeliveryQueueName: string
 	emailDeliveryDeadLetterQueueName: string
@@ -154,6 +166,10 @@ export function defaultOauthKvTitle(workerName: string) {
 
 function defaultBundleArtifactsKvTitle(workerName: string) {
 	return truncateWithSuffix(workerName, '-bundle-artifacts', 63)
+}
+
+function defaultCredentialUseCacheKvTitle(workerName: string) {
+	return truncateWithSuffix(workerName, '-credential-use-cache', 63)
 }
 
 function resolveEmailSendingDomain(input: {
@@ -471,6 +487,26 @@ async function resolveProductionBindings({
 		bundleArtifactsKvTitleFromConfig ||
 		defaultBundleArtifactsKvTitle(workerName)
 
+	const credentialUseCacheKvEntry = kvNamespaces.find((entry) => {
+		if (!entry || typeof entry !== 'object') return false
+		return (
+			(entry as Record<string, unknown>).binding === 'CREDENTIAL_USE_CACHE_KV'
+		)
+	}) as Record<string, unknown> | undefined
+	if (!credentialUseCacheKvEntry) {
+		fail(
+			`wrangler config "${wranglerConfigPath}" has no production KV binding for "CREDENTIAL_USE_CACHE_KV".`,
+		)
+	}
+	const credentialUseCacheKvConfiguredId =
+		typeof credentialUseCacheKvEntry.id === 'string'
+			? credentialUseCacheKvEntry.id
+			: ''
+	const credentialUseCacheKvTitle =
+		(typeof credentialUseCacheKvEntry.title === 'string' &&
+			credentialUseCacheKvEntry.title) ||
+		defaultCredentialUseCacheKvTitle(workerName)
+
 	const r2Buckets = (productionEnv as Record<string, unknown>).r2_buckets
 	if (!Array.isArray(r2Buckets)) {
 		fail(
@@ -498,9 +534,19 @@ async function resolveProductionBindings({
 		binding: 'FILE_BLOBS',
 		wranglerConfigPath,
 	})
+	const packageWasmBucketName = readProductionR2BucketName({
+		r2Buckets,
+		binding: 'PACKAGE_WASM',
+		wranglerConfigPath,
+	})
 	const operatorBackupsBucketName = readProductionR2BucketName({
 		r2Buckets,
 		binding: 'OPERATOR_BACKUPS',
+		wranglerConfigPath,
+	})
+	const recapArchiveBucketName = readProductionR2BucketName({
+		r2Buckets,
+		binding: 'RECAP_ARCHIVE',
 		wranglerConfigPath,
 	})
 
@@ -621,11 +667,15 @@ async function resolveProductionBindings({
 		oauthKvConfiguredId,
 		bundleArtifactsKvTitle,
 		bundleArtifactsKvConfiguredId,
+		credentialUseCacheKvTitle,
+		credentialUseCacheKvConfiguredId,
 		communityAssetsBucketName,
 		emailBlobsBucketName,
 		repoSessionBlobsBucketName,
 		fileBlobsBucketName,
+		packageWasmBucketName,
 		operatorBackupsBucketName,
+		recapArchiveBucketName,
 		committedUserEmailDomain,
 		committedSystemEmailDomain,
 		packageAppHostname,
@@ -675,6 +725,11 @@ async function ensureProductionResources(options: CliOptions) {
 		configuredId: bindings.bundleArtifactsKvConfiguredId,
 		dryRun: options.dryRun,
 	})
+	const credentialUseCacheKv = ensureKvNamespace({
+		title: bindings.credentialUseCacheKvTitle,
+		configuredId: bindings.credentialUseCacheKvConfiguredId,
+		dryRun: options.dryRun,
+	})
 	const emailBlobs = await ensureR2Bucket({
 		name: bindings.emailBlobsBucketName,
 		dryRun: options.dryRun,
@@ -683,12 +738,30 @@ async function ensureProductionResources(options: CliOptions) {
 		name: bindings.repoSessionBlobsBucketName,
 		dryRun: options.dryRun,
 	})
+	await ensureR2BucketLifecycle({
+		name: repoSessionBlobs.name,
+		policy: packageRunStagingLifecyclePolicy,
+		dryRun: options.dryRun,
+	})
 	const fileBlobs = await ensureR2Bucket({
 		name: bindings.fileBlobsBucketName,
 		dryRun: options.dryRun,
 	})
+	const packageWasm = await ensureR2Bucket({
+		name: bindings.packageWasmBucketName,
+		dryRun: options.dryRun,
+	})
+	await ensureR2BucketLifecycle({
+		name: packageWasm.name,
+		policy: packageWasmStagingLifecyclePolicy,
+		dryRun: options.dryRun,
+	})
 	const operatorBackups = await ensureR2Bucket({
 		name: bindings.operatorBackupsBucketName,
+		dryRun: options.dryRun,
+	})
+	const recapArchive = await ensureR2Bucket({
+		name: bindings.recapArchiveBucketName,
 		dryRun: options.dryRun,
 	})
 	const communityAssets = await ensureR2Bucket({
@@ -927,11 +1000,14 @@ async function ensureProductionResources(options: CliOptions) {
 			: {}),
 		oauthKvId: oauthKv.id,
 		bundleArtifactsKvId: bundleArtifactsKv.id,
+		credentialUseCacheKvId: credentialUseCacheKv.id,
 		communityAssetsBucketName: communityAssets.name,
 		emailBlobsBucketName: emailBlobs.name,
 		repoSessionBlobsBucketName: repoSessionBlobs.name,
 		fileBlobsBucketName: fileBlobs.name,
+		packageWasmBucketName: packageWasm.name,
 		operatorBackupsBucketName: operatorBackups.name,
+		recapArchiveBucketName: recapArchive.name,
 		workerVars: {
 			APP_BASE_URL: process.env.APP_BASE_URL,
 			APP_LEGACY_HOSTS: process.env.APP_LEGACY_HOSTS,
@@ -946,6 +1022,30 @@ async function ensureProductionResources(options: CliOptions) {
 			PACKAGE_APP_ZONE_ID: process.env.PACKAGE_APP_ZONE_ID,
 		},
 	})
+
+	// Decision 0047 split: keep and ensure CAPABILITY_VECTOR_INDEX_<n> only
+	// once the committed layout leaves `single`. A newly created split index
+	// is empty, so it asks for the same forced reindex as a new metadata index.
+	const splitVectorIndexesCreated: Array<string> = []
+	{
+		const generatedConfig = parseJsonc<Record<string, unknown>>(
+			await readFile(generatedConfigPath, 'utf8'),
+		)
+		const vectorLayout = applyVectorIndexLayout({
+			config: generatedConfig,
+			envName: 'production',
+		})
+		for (const name of vectorLayout.splitIndexNames) {
+			const ensured = await ensureVectorizeIndex({ ...queueClient, name })
+			if (ensured.created) splitVectorIndexesCreated.push(name)
+		}
+		await writeFile(
+			generatedConfigPath,
+			`${JSON.stringify(generatedConfig, null, '\t')}\n`,
+			'utf8',
+		)
+		console.error(`Capability vector index layout: ${vectorLayout.layout}`)
+	}
 
 	let bootstrapConfigPath = ''
 	if (deployPlan.runOriginBootstrap) {
@@ -991,6 +1091,7 @@ async function ensureProductionResources(options: CliOptions) {
 
 	// Emit GitHub Actions-friendly outputs (stdout only).
 	console.log(`wrangler_config=${generatedConfigPath}`)
+	console.log(`resource_mutations=${countResourceMutations()}`)
 	console.log(`origin_deploy_mode=${deployPlan.mode}`)
 	console.log(`origin_entry=${deployPlan.originEntry}`)
 	console.log(
@@ -1006,7 +1107,7 @@ async function ensureProductionResources(options: CliOptions) {
 		`capability_vector_index_name=${bindings.capabilityVectorIndexName}`,
 	)
 	console.log(
-		`capability_vector_reindex_required=${capabilityVectorMetadata.created.length > 0 ? 'true' : 'false'}`,
+		`capability_vector_reindex_required=${capabilityVectorMetadata.created.length > 0 || splitVectorIndexesCreated.length > 0 ? 'true' : 'false'}`,
 	)
 	console.log(`d1_database_name=${d1.name}`)
 	console.log(`d1_database_id=${d1.id}`)
@@ -1020,10 +1121,13 @@ async function ensureProductionResources(options: CliOptions) {
 	console.log(`oauth_kv_id=${oauthKv.id}`)
 	console.log(`bundle_artifacts_kv_title=${bundleArtifactsKv.title}`)
 	console.log(`bundle_artifacts_kv_id=${bundleArtifactsKv.id}`)
+	console.log(`credential_use_cache_kv_title=${credentialUseCacheKv.title}`)
+	console.log(`credential_use_cache_kv_id=${credentialUseCacheKv.id}`)
 	console.log(`community_assets_bucket_name=${communityAssets.name}`)
 	console.log(`email_blobs_bucket_name=${emailBlobs.name}`)
 	console.log(`repo_session_blobs_bucket_name=${repoSessionBlobs.name}`)
 	console.log(`operator_backups_bucket_name=${operatorBackups.name}`)
+	console.log(`recap_archive_bucket_name=${recapArchive.name}`)
 	console.log(`email_delivery_queue_name=${emailDeliveryQueue.name}`)
 	console.log(
 		`email_delivery_dead_letter_queue_name=${emailDeliveryDeadLetterQueue.name}`,

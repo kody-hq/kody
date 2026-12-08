@@ -5,7 +5,9 @@
  * is never mistaken for a team org OwnerId (personal orgs reuse stable_user_id).
  */
 
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { AsyncLocalStorage } from 'node:async_hooks'
+import * as Sentry from '@sentry/cloudflare'
 import { utcSqliteTimestamp } from '@kody-internal/shared/date-keys.ts'
 import {
 	ownerIdFromStored,
@@ -18,8 +20,18 @@ import {
 	type UserMeterRpc,
 } from '#worker/entitlements/user-meter-client.ts'
 import { invalidatePackageAppOwnerCache } from '#app/package-app-owner.ts'
+import { McpCallerError } from '#mcp/caller-error.ts'
+import {
+	accountWriteLeaseHeartbeatMs,
+	staleBlockingAccountWriteLeaseMs,
+	writeLeaseTtlMs,
+} from './write-lease-timing.ts'
 import { runWithTransientDurableObjectResetRetry } from '#worker/durable-object-reset-retry.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
+import {
+	pushServerTiming,
+	type ServerTimingEntry,
+} from '#worker/server-timing.ts'
 
 export class AccountDeletionInProgressError extends Error {
 	constructor() {
@@ -28,16 +40,93 @@ export class AccountDeletionInProgressError extends Error {
 	}
 }
 
-export class AccountDeletionWritersActiveError extends Error {
-	readonly activeWriteCount: number
+export type BlockingAccountWriteLease = { holder: string; acquiredAt: string }
 
-	constructor(activeWriteCount: number) {
+function blockingAccountWriteLeaseAgeMs(
+	lease: BlockingAccountWriteLease,
+	nowMs: number,
+) {
+	const acquiredAt = lease.acquiredAt.includes('T')
+		? lease.acquiredAt
+		: `${lease.acquiredAt.replace(' ', 'T')}Z`
+	const acquiredMs = Date.parse(acquiredAt)
+	return Number.isFinite(acquiredMs) ? Math.max(0, nowMs - acquiredMs) : null
+}
+
+function describeBlockingAccountWriteLease(
+	lease: BlockingAccountWriteLease,
+	nowMs: number,
+) {
+	const ageMs = blockingAccountWriteLeaseAgeMs(lease, nowMs)
+	return ageMs == null
+		? lease.holder
+		: `${lease.holder} (started ${Math.round(ageMs / 1000)}s ago)`
+}
+
+/**
+ * Deletion refused because writes are still running. This is a conflict the
+ * caller resolves by retrying, so it is a caller error, not a server fault.
+ */
+export class AccountDeletionWritersActiveError extends McpCallerError {
+	readonly activeWriteCount: number
+	readonly blockingLeases: ReadonlyArray<BlockingAccountWriteLease>
+
+	constructor(
+		activeWriteCount: number,
+		blockingLeases: ReadonlyArray<BlockingAccountWriteLease> = [],
+		nowMs = Date.now(),
+	) {
+		const named = blockingLeases
+			.map((lease) => describeBlockingAccountWriteLease(lease, nowMs))
+			.join(', ')
+		const unnamed = activeWriteCount - blockingLeases.length
+		const holders =
+			named.length === 0
+				? ''
+				: ` Held by: ${named}${unnamed > 0 ? `, and ${unnamed} more` : ''}.`
 		super(
-			`Account deletion is waiting for ${activeWriteCount} active user write(s) to finish.`,
+			`Deletion is waiting for ${activeWriteCount} write(s) on this account to finish.${holders} The delete did not finish. Retry in a few seconds; a write that stopped without finishing stops blocking within ${Math.round(writeLeaseTtlMs / 60_000)} minutes.`,
 		)
 		this.name = 'AccountDeletionWritersActiveError'
 		this.activeWriteCount = activeWriteCount
+		this.blockingLeases = blockingLeases
 	}
+}
+
+/**
+ * The refusal to throw for a fenced deletion with active writers. A short
+ * wait is routine; a lease that is still renewing after minutes is a writer
+ * that will not finish, which operators need to hear about.
+ */
+export function accountDeletionWritersActive(
+	marked: {
+		leaseCount: number
+		blockingLeases?: ReadonlyArray<BlockingAccountWriteLease>
+	},
+	nowMs = Date.now(),
+) {
+	const error = new AccountDeletionWritersActiveError(
+		marked.leaseCount,
+		marked.blockingLeases ?? [],
+		nowMs,
+	)
+	const stale = error.blockingLeases.flatMap((lease) => {
+		const ageMs = blockingAccountWriteLeaseAgeMs(lease, nowMs)
+		return ageMs != null && ageMs >= staleBlockingAccountWriteLeaseMs
+			? [{ holder: lease.holder, ageSeconds: Math.round(ageMs / 1000) }]
+			: []
+	})
+	if (stale.length > 0) {
+		Sentry.withScope((scope) => {
+			scope.setLevel('warning')
+			scope.setFingerprint(['account-write-lease-stuck'])
+			scope.setContext('account_write_leases', { stale })
+			Sentry.captureMessage(
+				`Account write lease still held after ${Math.round(staleBlockingAccountWriteLeaseMs / 60_000)} minutes: ${stale.map((lease) => lease.holder).join(', ')}.`,
+			)
+		})
+	}
+	return error
 }
 
 export class AccountWriteLeaseLostError extends Error {
@@ -175,6 +264,7 @@ async function findMatchingRepairAudit(input: {
 
 export type MarkAccountDeletingResult = {
 	leaseCount: number
+	blockingLeases: Array<BlockingAccountWriteLease>
 	/** True when this invocation wrote `users.deleting_at`. */
 	created: boolean
 	deletingAt: string
@@ -226,6 +316,7 @@ export async function markAccountDeleting(input: {
 		})
 		return {
 			leaseCount: marked.leaseCount,
+			blockingLeases: marked.blockingLeases ?? [],
 			created,
 			deletingAt,
 		}
@@ -361,6 +452,7 @@ export async function abortAccountDeletingByStableUserId(input: {
 
 export type MarkOrgDeletingResult = {
 	leaseCount: number
+	blockingLeases: Array<BlockingAccountWriteLease>
 	/** True when this invocation wrote `orgs.deleting_at`. */
 	created: boolean
 	deletingAt: string
@@ -412,6 +504,7 @@ export async function markOrgDeleting(input: {
 		})
 		return {
 			leaseCount: marked.leaseCount,
+			blockingLeases: marked.blockingLeases ?? [],
 			created,
 			deletingAt,
 		}
@@ -493,6 +586,7 @@ export async function assertAccountWritableDb(
 	// equal-id shape) a person id. Resolve the person by stable_user_id or
 	// personal_org_id, and the org by id (or the person's personal_org_id).
 	// Pre-Teams test DBs may lack `orgs`; treat that as no org row.
+	// Remove when: no org still has the legacy equal-id shape (`orgs.id` equals the person's stable user id, #3053).
 	const userStatement = db
 		.prepare(
 			`SELECT deleting_at, stable_user_id, personal_org_id
@@ -614,36 +708,90 @@ export async function assertAccountWritable(env: Env, stableUserId: OwnerId) {
 }
 
 /**
- * Live lease frames keyed by stable user id, propagated down the current
- * async call chain. Nested {@link withAccountWriteLease} calls for the same
- * user reuse the outer lease while its frame is still active instead of
- * paying another acquire/release round trip: the outer lease spans the nested
- * write, so deletion stays blocked for exactly as long as it does today. MCP
- * requests, app requests, job runs, and package invocations all take a lease
- * at their boundary, so before this reuse a single execute call that invoked
- * one package export paid for two full leases.
- *
- * Frames deactivate when the outer lease releases. Detached work (for
- * example callbacks spawned inside `write`) inherits this AsyncLocalStorage
- * context, and without the active flag it would keep skipping acquisition
- * after the lease row was already released.
+ * Nested writes for the same account reuse the active lease. Detached work
+ * can inherit the frame but must acquire a lease once it is inactive.
  */
 type AccountWriteLeaseFrame = { active: boolean }
 const heldAccountWriteLeaseStorage = new AsyncLocalStorage<
 	ReadonlyMap<string, AccountWriteLeaseFrame>
 >()
 
-export async function withAccountWriteLease<T>(input: {
+const hostedAccountTiming = new AsyncLocalStorage<Array<ServerTimingEntry>>()
+
+export function runWithHostedAccountTiming<T>(
+	timing: Array<ServerTimingEntry>,
+	run: () => Promise<T>,
+) {
+	return hostedAccountTiming.run(timing, run)
+}
+
+export async function measureAccountWriteLease<T>(
+	timing: Array<ServerTimingEntry> | undefined,
+	write: () => Promise<T>,
+	run: (
+		write: () => Promise<T>,
+		timing?: Array<ServerTimingEntry>,
+	) => Promise<T>,
+): Promise<T> {
+	if (!timing) return run(write)
+	const accountTiming: Array<ServerTimingEntry> = []
+	const startedAt = Date.now()
+	let writeMs = 0
+	try {
+		return await run(async () => {
+			const startedAt = Date.now()
+			try {
+				return await write()
+			} finally {
+				writeMs += Date.now() - startedAt
+			}
+		}, accountTiming)
+	} finally {
+		const accountMs = accountTiming.reduce(
+			(sum, entry) => sum + entry.durationMs,
+			0,
+		)
+		if (accountTiming.length)
+			timing.push({ name: 'accountState', durationMs: accountMs })
+		timing.push({
+			name: 'write_lease',
+			durationMs: Math.max(0, Date.now() - startedAt - writeMs - accountMs),
+		})
+	}
+}
+
+type AccountWriteLeaseInput<T> = {
 	db: D1Database
 	stableUserId: OwnerId
 	holder?: string
 	env: UserMeterEnv
+	serverTiming?: Array<ServerTimingEntry>
 	write: () => Promise<T>
-}) {
+}
+
+export async function withAccountWriteLease<T>(
+	input: AccountWriteLeaseInput<T>,
+) {
 	const heldLeases = heldAccountWriteLeaseStorage.getStore()
 	if (heldLeases?.get(input.stableUserId)?.active) {
 		return await input.write()
 	}
+	const timing = input.serverTiming ? undefined : hostedAccountTiming.getStore()
+	if (timing) {
+		return measureAccountWriteLease(
+			timing,
+			input.write,
+			(write, serverTiming) =>
+				holdAccountWriteLease({ ...input, write, serverTiming }, heldLeases),
+		)
+	}
+	return holdAccountWriteLease(input, heldLeases)
+}
+
+async function holdAccountWriteLease<T>(
+	input: AccountWriteLeaseInput<T>,
+	heldLeases: ReadonlyMap<string, AccountWriteLeaseFrame> | undefined,
+) {
 	const frame: AccountWriteLeaseFrame = { active: true }
 	const nextHeldLeases = new Map(heldLeases)
 	nextHeldLeases.set(input.stableUserId, frame)
@@ -662,15 +810,125 @@ export async function withAccountWriteLease<T>(input: {
 	}
 }
 
+/**
+ * Reuse one account write lease across an execution-context run's write hops.
+ * Each hop extends the lease with one UserMeter call rather than acquiring
+ * and releasing its own; run access checks the D1 deletion gate separately.
+ * If the meter refuses it, use the normal {@link withAccountWriteLease} gate.
+ * See {@link endRunAccountWriteLease} for how the shared lease drains.
+ */
+export async function withRunAccountWriteLease<T>(input: {
+	db: D1Database
+	stableUserId: OwnerId
+	/** Stable per run, for example `${ecid}:${runId}`. */
+	runKey: string
+	env: UserMeterEnv
+	serverTiming?: Array<ServerTimingEntry>
+	write: () => Promise<T>
+}) {
+	const heldLeases = heldAccountWriteLeaseStorage.getStore()
+	if (heldLeases?.get(input.stableUserId)?.active) {
+		return await input.write()
+	}
+	const env = requireUserMeterEnv(input.env)
+	const token = await runWriteLeaseToken(input.runKey)
+	const holder = 'execution-context run'
+	const held = await runUserMeterRpc({
+		env,
+		stableUserId: input.stableUserId,
+		operation: async (meter) =>
+			await meter.holdRunWriteLease({
+				token,
+				holder,
+				acquiredAt: utcSqliteTimestamp(),
+			}),
+	})
+	if (!held.held) {
+		return await withAccountWriteLease({
+			db: input.db,
+			stableUserId: input.stableUserId,
+			holder,
+			env: input.env,
+			serverTiming: input.serverTiming,
+			write: input.write,
+		})
+	}
+	const frame: AccountWriteLeaseFrame = { active: true }
+	const nextHeldLeases = new Map(heldLeases)
+	nextHeldLeases.set(input.stableUserId, frame)
+	let lost = false
+	const heartbeat = setInterval(() => {
+		void runUserMeterRpc({
+			env,
+			stableUserId: input.stableUserId,
+			operation: async (meter) => await meter.renewWriteLease({ token }),
+		}).then(
+			(renewed) => {
+				if (renewed.renewed) return
+				lost = true
+				frame.active = false
+				clearInterval(heartbeat)
+			},
+			(error: unknown) =>
+				reportHandledError('renew-run-account-write-lease-heartbeat', error),
+		)
+	}, accountWriteLeaseHeartbeatMs)
+	try {
+		const result = await heldAccountWriteLeaseStorage.run(
+			nextHeldLeases,
+			input.write,
+		)
+		if (lost) throw new AccountWriteLeaseLostError()
+		return result
+	} finally {
+		clearInterval(heartbeat)
+		frame.active = false
+	}
+}
+
+/**
+ * Ends a run's shared write lease, so deletion waits only a short grace
+ * instead of a full TTL. A hop still writing (for example on a cancelled run)
+ * renews it on its heartbeat and keeps deletion waiting until it finishes.
+ */
+export async function endRunAccountWriteLease(input: {
+	env: UserMeterEnv
+	stableUserId: OwnerId
+	runKey: string
+}) {
+	const token = await runWriteLeaseToken(input.runKey)
+	await runUserMeterRpc({
+		env: requireUserMeterEnv(input.env),
+		stableUserId: input.stableUserId,
+		operation: async (meter) => await meter.endRunWriteLease({ token }),
+	})
+}
+
+async function runWriteLeaseToken(runKey: string) {
+	const digest = await crypto.subtle.digest(
+		'SHA-256',
+		new TextEncoder().encode(runKey),
+	)
+	const hex = [...new Uint8Array(digest)]
+		.map((byte) => byte.toString(16).padStart(2, '0'))
+		.join('')
+	return `run-${hex.slice(0, 48)}`
+}
+
 async function acquireDoAccountWriteLeaseAndWrite<T>(input: {
 	db: D1Database
 	stableUserId: OwnerId
 	holder?: string
 	env: UserMeterEnv
 	frame: AccountWriteLeaseFrame
+	serverTiming?: Array<ServerTimingEntry>
 	write: () => Promise<T>
 }) {
-	await assertAccountWritableDb(input.db, input.stableUserId)
+	const checkAccount = () =>
+		pushServerTiming(input.serverTiming, 'accountState', () =>
+			assertAccountWritableDb(input.db, input.stableUserId),
+		)
+	await checkAccount()
 	const lease: AccountWriteLease = {
 		token: crypto.randomUUID(),
 		stableUserId: input.stableUserId,
@@ -696,16 +954,18 @@ async function acquireDoAccountWriteLeaseAndWrite<T>(input: {
 		// before clearing so a deletion that started after the first acquire
 		// keeps its tombstone, then re-check after the clear so a deletion that
 		// landed in that window cannot acquire a write lease.
-		await assertAccountWritableDb(input.db, input.stableUserId)
+		await checkAccount()
 		await clearUserMeterDeletionTombstone({
 			env: input.env,
 			stableUserId: lease.stableUserId,
 		})
-		await assertAccountWritableAfterLeftoverTombstoneClear({
-			db: input.db,
-			env: input.env,
-			stableUserId: lease.stableUserId,
-		})
+		await pushServerTiming(input.serverTiming, 'accountState', () =>
+			assertAccountWritableAfterLeftoverTombstoneClear({
+				db: input.db,
+				env: input.env,
+				stableUserId: lease.stableUserId,
+			}),
+		)
 		acquired = await acquire()
 	}
 	if (!acquired.acquired) {
@@ -720,14 +980,36 @@ async function acquireDoAccountWriteLeaseAndWrite<T>(input: {
 			operation: async (meter) =>
 				await meter.releaseWriteLease({ token: lease.token }),
 		})
+	// Without renewal the lease lapses, which is how a killed writer stops
+	// blocking deletion. A failed renewal is retried on the next beat.
+	const heartbeat = setInterval(() => {
+		void runUserMeterRpc({
+			env: input.env,
+			stableUserId: lease.stableUserId,
+			operation: async (meter) =>
+				await meter.renewWriteLease({ token: lease.token }),
+		}).then(
+			(renewed) => {
+				if (renewed.renewed) return
+				// A deletion dropped the lease. The write in flight fails at
+				// release; nested writes must not ride on a lease that is gone.
+				clearInterval(heartbeat)
+				input.frame.active = false
+			},
+			(error: unknown) =>
+				reportHandledError('renew-account-write-lease-heartbeat', error),
+		)
+	}, accountWriteLeaseHeartbeatMs)
 	let result: T
 	try {
 		result = await input.write()
 	} catch (error) {
+		clearInterval(heartbeat)
 		input.frame.active = false
 		await release()
 		throw error
 	}
+	clearInterval(heartbeat)
 	input.frame.active = false
 	const released = await release()
 	if (!released.released) throw new AccountWriteLeaseLostError()

@@ -1,3 +1,5 @@
+import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { loadAccountPackageDetail } from '#app/account-packages-data.ts'
 import { loadCommunityDetailData } from '#app/community-data.ts'
 import { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
@@ -27,7 +29,10 @@ import {
 } from '#worker/community/package-url.ts'
 import { isPlainRepoPackageShapedAtCommit } from '#mcp/capabilities/repo/plain-repo-package-shaped.ts'
 import { resolveCachedArtifactSourceHead } from '#worker/repo/artifact-head-cache.ts'
-import { getEntitySourceByEntity } from '#worker/repo/entity-sources.ts'
+import {
+	getEntitySourceByEntity,
+	getEntitySourceByIdForUser,
+} from '#worker/repo/entity-sources.ts'
 import { getUserRepoByName } from '#worker/repo/user-repos.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import { viewerOrgsFollowTarget } from '#worker/follow/repo.ts'
@@ -37,11 +42,34 @@ import type {
 	CommunityDetailLoaderData,
 } from '#universal/loader-data.ts'
 import type { McpUserContext } from '@kody-internal/shared/chat.ts'
+import { loadPublicPackageSecurityAudit } from '#worker/package-capabilities/security-audit-state.ts'
+import { countOpenPackageMergeRequests } from '#worker/package-capabilities/merge-requests-repo.ts'
+import type { PackageSecurityAuditView } from '#universal/package-security-audit-rubric.ts'
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
 
-export type PackagePageAccess =
+type PackageTabOwner = { repoId?: string | null } & Pick<
+	AccountPackageDetail,
+	| 'id'
+	| 'name'
+	| 'description'
+	| 'isPrivate'
+	| 'hasApp'
+	| 'sourceId'
+	| 'lockedAt'
+	| 'hasCommunityListing'
+	| 'publishedCommit'
+>
+
+export type PackagePageAccess<OwnerPackage = AccountPackageDetail> =
 	| { kind: 'redirect'; to: string; shared: boolean }
-	| { kind: 'not_found' }
+	| {
+			kind: 'not_found'
+			/**
+			 * Set for a signed-out visitor when the owner sends package page
+			 * visitors to an internet-visible app. Only the app URL leaks.
+			 */
+			appRedirectHref?: string
+	  }
 	| { kind: 'unauthorized' }
 	/**
 	 * Signed-in viewer reached a real saved package they cannot read. Distinct
@@ -60,27 +88,30 @@ export type PackagePageAccess =
 			 * package page is closed, but the app itself is not.
 			 */
 			packageAppHref?: string | null
+			redirectsToApp?: boolean
+			/** Public graded audit, only when the package is internet-visible. */
+			securityAudit?: PackageSecurityAuditView
 	  }
 	| {
 			kind: 'page'
 			username: string
 			kodyId: string
 			listing: CommunityDetailLoaderData | null
-			ownerPackage: AccountPackageDetail | null
+			ownerPackage: OwnerPackage | null
 			/**
 			 * True when this URL resolves to a saved package (or its listing).
 			 * False for plain `user_repos` pages that share the same chrome.
 			 */
 			hasPackage: boolean
 			/**
-			 * Plain repos only: root `package.json` at the indexed/published
-			 * commit. Computed for org members so the detail chrome can offer
-			 * promote guidance; guests skip the Artifacts read.
+			 * Plain repos only: promote guidance for org members outside the Files
+			 * view, based on root `package.json` at HEAD or the indexed/published
+			 * commit if HEAD cannot be resolved.
 			 */
 			packageShaped?: boolean
 			/** The viewer may open the private view (details, source files). */
 			viewerIsOwner: boolean
-			/** The viewer may change the package (settings, publish). */
+			/** The viewer may change package settings. */
 			viewerCanManage: boolean
 			viewerCanPublish: boolean
 			viewerCanDelete: boolean
@@ -88,13 +119,16 @@ export type PackagePageAccess =
 			viewerCanManageAccess: boolean
 			/** Sees the Connected people tab (Manage on a package with an app). */
 			viewerCanSeeConnectedPeople: boolean
-			/** May adopt a community fork (org owner only; widens secret access). */
+			openMergeRequestCount?: number
+			/** May adopt a community fork (Owner or Admin of the owning org). */
 			viewerCanAdoptCommunityFork: boolean
 			/**
 			 * The viewer may run this package's hosted app (`app:execute`).
 			 * Distinct from `viewerIsOwner`, which is `package:read`.
 			 */
 			viewerMayRun?: boolean
+			/** The owner sends browser visitors of this page to the app. */
+			redirectsToApp?: boolean
 			loggedIn: boolean
 			/** Saved package or plain repo a Follow control acts on. */
 			followTarget: { kind: FollowTargetKind; id: string } | null
@@ -158,14 +192,28 @@ function sameKodyId(left: string, right: string) {
  * blips to the public storage-unavailable message so the client never sees
  * the platform sentence.
  */
-async function loadPackagePageWithD1Retry(input: {
+type PackagePageInput = {
 	env: Env
 	request: Request
 	username: string
 	kodyId: string
+	/**
+	 * Viewer already authenticated another way (a `kody_at_` bearer on raw
+	 * file reads). Omit to read the session cookie. Null is anonymous.
+	 */
 	viewer?: McpUserContext | null
+	/** Org whose community installs badge the page (`?org=`). */
 	installOrg?: string | null
-}): Promise<PackagePageAccess> {
+	view?: 'tab' | 'files'
+	/** Include owner controls used by the Settings page. */
+	includeManagementDetails?: boolean
+	/** Include the badge count when rendering the repository tab row. */
+	includeOpenMergeRequestCount?: boolean
+}
+
+async function loadPackagePageWithD1Retry(
+	input: PackagePageInput,
+): Promise<PackagePageAccess<PackageTabOwner>> {
 	try {
 		return await runD1WithRetry(() => loadPackagePageUncached(input))
 	} catch (error) {
@@ -175,31 +223,25 @@ async function loadPackagePageWithD1Retry(input: {
 }
 
 /**
- * One SSR request resolves the same package several times: the page handler,
- * the `community-detail` frame rendered while the response streams, and the
- * files loader that gates on the same access decision. Memoize per request so
- * the URL resolution, auth, and detail loads run once.
+ * Resolve package access and memoize per request and view. Tab and Files views
+ * load only the owner fields they need instead of the full package detail.
  */
-export function loadPackagePage(input: {
-	env: Env
-	request: Request
-	username: string
-	kodyId: string
-	/**
-	 * Viewer already authenticated another way (a `kody_at_` bearer on raw
-	 * file reads). Omit to read the session cookie; `null` is anonymous.
-	 */
-	viewer?: McpUserContext | null
-	/** Org whose community installs badge the page (`?org=`). */
-	installOrg?: string | null
-}): Promise<PackagePageAccess> {
+export function loadPackagePage(
+	input: PackagePageInput & { view: 'tab' | 'files' },
+): Promise<PackagePageAccess<PackageTabOwner>>
+export function loadPackagePage(
+	input: PackagePageInput & { view?: undefined },
+): Promise<PackagePageAccess>
+export function loadPackagePage(
+	input: PackagePageInput,
+): Promise<PackagePageAccess<PackageTabOwner>> {
 	const viewerKey =
 		input.viewer === undefined
 			? 'session'
 			: `viewer:${input.viewer?.userId ?? 'anonymous'}`
 	return memoizePerRequest({
 		request: input.request,
-		key: `package-page:${input.username}:${input.kodyId}:${viewerKey}:${input.installOrg ?? ''}`,
+		key: `package-page:${input.username}:${input.kodyId}:${viewerKey}:${input.installOrg ?? ''}:${input.view ?? 'detail'}:${input.includeManagementDetails !== false}:${input.includeOpenMergeRequestCount === true}`,
 		load: () =>
 			recordServerTiming(
 				'package-page',
@@ -209,13 +251,11 @@ export function loadPackagePage(input: {
 	})
 }
 
-async function viewerCanAccessPlainRepo(input: {
+async function viewerIsPlainRepoOrgMember(input: {
 	env: Env
 	viewer: McpUserContext | null
 	ownerUserId: string
-	isPrivate: boolean
 }) {
-	if (!input.isPrivate) return true
 	if (!input.viewer) return false
 	const membership = await input.env.APP_DB.prepare(
 		`SELECT 1 AS ok FROM org_memberships
@@ -248,11 +288,13 @@ function toPlainRepoOwnerPackage(input: {
 		hasApp: false,
 		sourceId: input.sourceId,
 		lockedAt: null,
+		codemodsOptedOutAt: null,
 		createdAt: input.repo.createdAt,
 		updatedAt: input.repo.updatedAt,
 		hidden: false,
 		isPrivate: input.repo.isPrivate,
 		isInternetVisible: false,
+		redirectPageToApp: false,
 		hasCommunityListing: false,
 		listingNeedsRepublish: false,
 		listingAhead: null,
@@ -275,6 +317,7 @@ async function loadPlainRepoPage(input: {
 	username: string
 	kodyId: string
 	viewer: McpUserContext | null
+	view?: PackagePageInput['view']
 }): Promise<PackagePageAccess> {
 	const username = normalizeUsername(input.username.trim())
 	const slug = input.kodyId.trim().toLowerCase()
@@ -291,15 +334,12 @@ async function loadPlainRepoPage(input: {
 	if (!repo) return { kind: 'not_found' }
 
 	const viewer = input.viewer
-	const canAccess = await viewerCanAccessPlainRepo({
+	const viewerIsMember = await viewerIsPlainRepoOrgMember({
 		env: input.env,
 		viewer,
 		ownerUserId: identity.ownerId,
-		isPrivate: repo.isPrivate,
 	})
-	if (!canAccess) {
-		return repo.isPrivate ? { kind: 'not_found' } : { kind: 'unauthorized' }
-	}
+	if (repo.isPrivate && !viewerIsMember) return { kind: 'not_found' }
 
 	const source = await getEntitySourceByEntity(input.env.APP_DB, {
 		userId: identity.ownerId,
@@ -307,18 +347,10 @@ async function loadPlainRepoPage(input: {
 		entityId: repo.id,
 	})
 	const iconCommit = source?.indexed_commit ?? source?.published_commit ?? null
-	const viewerIsMember = viewer
-		? await viewerCanAccessPlainRepo({
-				env: input.env,
-				viewer,
-				ownerUserId: identity.ownerId,
-				isPrivate: true,
-			})
-		: false
 	// Match repoGet: probe package.json at live HEAD (not a possibly stale
 	// indexed icon commit). Fall back to iconCommit when HEAD resolve fails.
 	let headCommit = iconCommit
-	if (source?.repo_id) {
+	if (input.view !== 'files' && source?.repo_id) {
 		try {
 			const head = await resolveCachedArtifactSourceHead(
 				input.env,
@@ -326,19 +358,21 @@ async function loadPlainRepoPage(input: {
 				{ request: input.request },
 			)
 			headCommit = head.commit
-		} catch {
+		} catch (error) {
+			reportHandledError('load-plain-repo-page-head-read', error)
 			headCommit = iconCommit
 		}
 	}
 	let packageShaped = false
-	if (viewerIsMember && source?.repo_id) {
+	if (input.view !== 'files' && viewerIsMember && source?.repo_id) {
 		try {
 			packageShaped = await isPlainRepoPackageShapedAtCommit({
 				env: input.env,
 				repoId: source.repo_id,
 				commit: headCommit,
 			})
-		} catch {
+		} catch (error) {
+			reportHandledError('load-plain-repo-page-package-shape-read', error)
 			packageShaped = false
 		}
 	}
@@ -382,14 +416,9 @@ async function loadPlainRepoPage(input: {
 	}
 }
 
-async function loadPackagePageUncached(input: {
-	env: Env
-	request: Request
-	username: string
-	kodyId: string
-	viewer?: McpUserContext | null
-	installOrg?: string | null
-}): Promise<PackagePageAccess> {
+async function loadPackagePageUncached(
+	input: PackagePageInput,
+): Promise<PackagePageAccess<PackageTabOwner>> {
 	// The URL lookup only needs the pair; the viewer lookup only needs the
 	// cookie. Neither waits on the other.
 	const [target, viewer] = await Promise.all([
@@ -414,7 +443,7 @@ async function loadPackagePageUncached(input: {
 			: input.viewer,
 	])
 	const page = await resolvePackagePageForViewer(input, target, viewer)
-	if (page.kind !== 'page' || !viewer) return page
+	if (page.kind !== 'page' || !viewer || input.view) return page
 	const followTarget = page.followTarget
 	if (!followTarget) return page
 	return {
@@ -432,17 +461,19 @@ async function loadPackagePageUncached(input: {
 	}
 }
 
+function savedPackageRedirectsToApp(
+	savedPackage: Pick<SavedPackageRecord, 'hasApp' | 'redirectPageToApp'> | null,
+) {
+	return (
+		savedPackage?.hasApp === true && savedPackage.redirectPageToApp === true
+	)
+}
+
 async function resolvePackagePageForViewer(
-	input: {
-		env: Env
-		request: Request
-		username: string
-		kodyId: string
-		installOrg?: string | null
-	},
+	input: PackagePageInput,
 	target: Awaited<ReturnType<typeof resolvePackagePageUrl>>,
 	viewer: McpUserContext | null,
-): Promise<PackagePageAccess> {
+): Promise<PackagePageAccess<PackageTabOwner>> {
 	if (!target) {
 		return await loadPlainRepoPage({
 			env: input.env,
@@ -450,6 +481,7 @@ async function resolvePackagePageForViewer(
 			username: input.username,
 			kodyId: input.kodyId,
 			viewer,
+			view: input.view,
 		})
 	}
 
@@ -530,10 +562,14 @@ async function resolvePackagePageForViewer(
 	})
 
 	if (viewerIsOwner && target.savedPackage) {
-		const packageId = target.savedPackage.id
+		const pkg = target.savedPackage
+		const packageId = pkg.id
 		const ownerId = target.userId
 		const allows = (permission: OrgPermission) =>
-			savedPackageViewerAllows(viewerAccess, permission, { ownerId, packageId })
+			savedPackageViewerAllows(viewerAccess, permission, {
+				ownerId,
+				packageId,
+			})
 		const viewerCanManage = allows('package:write')
 		const viewerCanPublish = allows('package:publish')
 		const viewerCanDelete = allows('package:delete')
@@ -545,7 +581,18 @@ async function resolvePackagePageForViewer(
 			ownerId,
 			appId: packageId,
 		})
-		const [listing, ownerPackage] = await Promise.all([
+		const ownerProfilePublicPromise = target.listingId
+			? null
+			: resolvePackagePageOwnerProfilePublic({
+					env: input.env,
+					username: target.username,
+					listing: null,
+				})
+		// Handle rejection now while preserving it for the await below.
+		void ownerProfilePublicPromise?.catch((error) => {
+			reportHandledError('package-page-owner-profile', error)
+		})
+		const [listing, ownerPackage, openMergeRequestCount] = await Promise.all([
 			target.listingId
 				? loadCommunityDetailData(
 						input.env,
@@ -554,21 +601,55 @@ async function resolvePackagePageForViewer(
 						input.installOrg ?? null,
 					)
 				: Promise.resolve(null),
-			loadAccountPackageDetail({
-				env: input.env,
-				requestUrl: input.request.url,
-				userId: target.userId,
-				...(viewerCanManage
-					? { creditAttributionUsername: target.username }
-					: {}),
-				packageId: target.savedPackage.id,
-			}),
+			input.view
+				? recordServerTiming(
+						'owner-package',
+						async () => {
+							const source = await getEntitySourceByIdForUser(
+								input.env.APP_DB,
+								{
+									id: pkg.sourceId,
+									userId: target.userId,
+								},
+							)
+							return {
+								id: pkg.id,
+								name: pkg.name,
+								description: pkg.description,
+								isPrivate: pkg.isPrivate,
+								hasApp: pkg.hasApp,
+								lockedAt: pkg.lockedAt,
+								sourceId: pkg.sourceId,
+								hasCommunityListing: target.listingId !== null,
+								publishedCommit: source?.published_commit ?? null,
+								repoId: source?.repo_id ?? null,
+							} satisfies PackageTabOwner
+						},
+						input.request,
+					)
+				: loadAccountPackageDetail({
+						env: input.env,
+						requestUrl: input.request.url,
+						userId: target.userId,
+						...(viewerCanManage && input.includeManagementDetails !== false
+							? { ownerUsername: target.username }
+							: {}),
+						packageId,
+					}),
+			input.includeOpenMergeRequestCount
+				? countOpenPackageMergeRequests(input.env.APP_DB, {
+						ownerUserId: ownerId,
+						packageId,
+					})
+				: undefined,
 		])
-		const ownerProfilePublic = await resolvePackagePageOwnerProfilePublic({
-			env: input.env,
-			username: target.username,
-			listing,
-		})
+		const ownerProfilePublic =
+			(await ownerProfilePublicPromise) ??
+			(await resolvePackagePageOwnerProfilePublic({
+				env: input.env,
+				username: target.username,
+				listing,
+			}))
 		return {
 			kind: 'page',
 			username: target.username,
@@ -583,8 +664,10 @@ async function resolvePackagePageForViewer(
 			viewerCanManageAccess,
 			viewerCanSeeConnectedPeople:
 				viewerCanManage && ownerPackage?.hasApp === true,
+			openMergeRequestCount,
 			viewerCanAdoptCommunityFork,
 			viewerMayRun,
+			redirectsToApp: savedPackageRedirectsToApp(target.savedPackage),
 			loggedIn: true,
 			followTarget: { kind: 'package', id: packageId },
 			invocationUrlOrigin,
@@ -622,6 +705,7 @@ async function resolvePackagePageForViewer(
 			viewerCanSeeConnectedPeople: false,
 			viewerCanAdoptCommunityFork: false,
 			viewerMayRun,
+			redirectsToApp: savedPackageRedirectsToApp(target.savedPackage),
 			loggedIn: Boolean(viewer),
 			followTarget: target.savedPackage
 				? { kind: 'package', id: target.savedPackage.id }
@@ -650,7 +734,6 @@ async function resolvePackagePageForViewer(
 			const links = target.savedPackage.hasApp
 				? await resolvePackageAppLinks({
 						env: input.env,
-						requestUrl: input.request.url,
 						username: target.username,
 						kodyId: target.kodyId,
 						viewerMayRun: mayRun,
@@ -660,6 +743,10 @@ async function resolvePackagePageForViewer(
 					})
 				: null
 			const packageAppHref = links?.packageAppHref ?? null
+			const securityAudit = await loadPublicPackageSecurityAudit(
+				input.env.APP_DB,
+				target.savedPackage,
+			)
 			return {
 				kind: 'no_access',
 				username: target.username,
@@ -667,6 +754,24 @@ async function resolvePackagePageForViewer(
 				packageName: target.savedPackage.name,
 				viewerUsername: viewer.username ?? 'unknown',
 				...(packageAppHref ? { packageAppHref } : {}),
+				...(savedPackageRedirectsToApp(target.savedPackage)
+					? { redirectsToApp: true }
+					: {}),
+				...(securityAudit ? { securityAudit } : {}),
+			}
+		}
+		if (savedPackageRedirectsToApp(target.savedPackage)) {
+			const links = await resolvePackageAppLinks({
+				env: input.env,
+				username: target.username,
+				kodyId: target.kodyId,
+				viewerMayRun: false,
+				hasPackage: true,
+				ownerUserId: target.userId,
+				hasApp: true,
+			})
+			if (links?.packageAppHref) {
+				return { kind: 'not_found', appRedirectHref: links.packageAppHref }
 			}
 		}
 		return { kind: 'not_found' }

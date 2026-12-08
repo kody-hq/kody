@@ -29,7 +29,7 @@ vi.mock('../../src/app/auth-session.ts', () => ({
 	setAuthSessionSecret: vi.fn(),
 }))
 vi.mock('../../src/app/session-info.ts', () => ({
-	loadSessionInfo: state.session,
+	loadSessionViewer: state.session,
 }))
 vi.mock('../../src/app/oauth-providers.ts', () => ({
 	getEnabledOauthProviders: () => [],
@@ -50,7 +50,7 @@ import { loadAuthPage } from './auth-page.ts'
 beforeEach(() => {
 	vi.clearAllMocks()
 	state.session.mockResolvedValue({
-		session: { username: 'member' },
+		user: { username: 'member' },
 		setCookie: 'session=renewed',
 	})
 })
@@ -72,7 +72,7 @@ test.each([
 	},
 )
 test('auth returns configuration without redirecting unauthenticated requests', async () => {
-	state.session.mockResolvedValue({ session: null })
+	state.session.mockResolvedValue({ user: null })
 	await expect(
 		loadAuthPage({ data: { redirectTo: '/account' } }),
 	).resolves.toMatchObject({

@@ -7,6 +7,7 @@ import { documentHead } from '../components/document-head.ts'
 
 export const Route = createFileRoute('/_app/@{$orgSlug}_/-/billing_/success')({
 	staticData: {
+		sessionVerification: 'page-data',
 		workspaceSwitch: { section: 'billing' },
 		navigation: { rail: 'workspace', item: 'billing' },
 		orgScope: {},

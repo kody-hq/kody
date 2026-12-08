@@ -1,4 +1,26 @@
+import {
+	executionContextListDefaultLimit,
+	executionContextListMaxLimit,
+} from '#universal/execution-contexts.ts'
+import { ecpMaxChainContexts } from '@kody-internal/shared/execution-context-protocol/index.ts'
+import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
 import { z } from 'zod'
+import { ExecutionContextError } from '#worker/execution-contexts/errors.ts'
+import {
+	authorize,
+	AuthorizationError,
+} from '#worker/authorization/authorize.ts'
+import {
+	grantMachineAccess,
+	listMachineAccess,
+	type MachineAccessScope,
+	maxMachineAccessPackages,
+	packageLimitedMachineCapabilityKinds,
+	revokeMachineAccess,
+	setMachineAccessPackages,
+	suggestShellNarrowing,
+	shareableMachineCapabilityKinds,
+} from '#worker/execution-contexts/machine-access.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
@@ -48,6 +70,28 @@ function caller(ctx: CapabilityContext) {
 	return requireExecutionContextsCaller(ctx)
 }
 
+// Someone a machine is only shared with still gives their own profiles what
+// they can use. Everything else on these tools needs manage_access.
+const machineAccessSurface = [
+	'execution_context:manage_access',
+	'execution_context:execute',
+] as const satisfies ReadonlyArray<OrgPermission>
+
+async function machineAccessScope(
+	ctx: CapabilityContext,
+): Promise<MachineAccessScope> {
+	try {
+		await authorize(
+			{ env: ctx.env, request: ctx.callerContext.request ?? null },
+			'execution_context:manage_access',
+		)
+		return {}
+	} catch (error) {
+		if (!(error instanceof AuthorizationError)) throw error
+		return { withoutManageAccess: true }
+	}
+}
+
 const chainEntrySchema = z.discriminatedUnion('kind', [
 	z.object({ kind: z.literal('context'), id: z.string().min(1) }),
 	z.object({ kind: z.literal('cloud') }),
@@ -58,7 +102,7 @@ export const executionContextListCapability = defineDomainCapability(domain, {
 	contextRuns: 'allow',
 	orgPermission: 'execution_context:read',
 	description:
-		'List execution contexts (machines running `kody daemon`) visible in this org: yours, ones shared with you, and ones attached to this org. Each item says whether you can use it, why not (unusableReason), whether it is in your chain, and its grant summary. The response also lists usable contexts that are in none of your chain (unutilized).',
+		'List execution contexts (machines running `kody daemon`) visible in this org: yours, ones shared with you, and ones attached to this org. Each item says whether you can use it, why not (unusableReason), whether it is in your chain, and its grant summary. The response also lists usable contexts that are in none of your chain (unutilized). Results are ordered by name and paged: pass nextCursor back as cursor until it is null.',
 	keywords: [
 		'execution context',
 		'machine',
@@ -70,9 +114,25 @@ export const executionContextListCapability = defineDomainCapability(domain, {
 	readOnly: true,
 	idempotent: true,
 	destructive: false,
-	inputSchema: z.object({}),
-	async handler(_args, ctx) {
-		return await listContexts(await caller(ctx))
+	inputSchema: z.object({
+		cursor: z
+			.string()
+			.min(1)
+			.max(1024)
+			.optional()
+			.describe('nextCursor from a previous page. Omit for the first page.'),
+		limit: z
+			.number()
+			.int()
+			.min(1)
+			.max(executionContextListMaxLimit)
+			.optional()
+			.describe(
+				`Contexts per page, ${executionContextListDefaultLimit} by default and at most ${executionContextListMaxLimit}.`,
+			),
+	}),
+	async handler(args, ctx) {
+		return await listContexts(await caller(ctx), args)
 	},
 })
 
@@ -121,7 +181,11 @@ export const grantPatchSchema = z
 					.int()
 					.min(1000)
 					.max(15 * 60_000)
-					.optional(),
+					.nullable()
+					.optional()
+					.describe(
+						'Explicit per-run time limit in ms (1000 to 900000), overriding every surface budget including 5-minute workflows and jobs. Pass null to clear the override and follow each surface budget on Kody cloud (90s interactive, 5 min background).',
+					),
 				memoryMb: z.number().int().min(64).max(8192).optional(),
 				maxConcurrent: z.number().int().min(1).max(16).optional(),
 			})
@@ -147,7 +211,7 @@ export const executionContextUpdateCapability = defineDomainCapability(domain, {
 	contextRuns: 'deny',
 	orgPermission: 'execution_context:write',
 	description:
-		"Rename an execution context or change its grant (files, egress, Kody API runtime allowlist, limits), or turn host commands off (`grant.commands.enabled: false`; turning them on happens only on the machine). Every run on a context uses its requester's credentials exactly as in Kody cloud (requests leave from Kody cloud, so values never reach the machine). Needs Contribute or Manage on it.",
+		"Rename an execution context or change its grant (files, egress, Kody API runtime allowlist, limits), or turn host commands off (`grant.commands.enabled: false`; turning them on happens only on the machine). Every run on a context uses its requester's credentials exactly as in Kody cloud (requests leave from Kody cloud, so values never reach the machine). Needs Contribute or Manage on it; changing `limits.maxConcurrent` needs Manage.",
 	keywords: ['execution context', 'grant', 'rename'],
 	readOnly: false,
 	idempotent: true,
@@ -364,6 +428,167 @@ export const executionContextShareRemoveCapability = defineDomainCapability(
 	},
 )
 
+export const executionContextMachineAccessListCapability =
+	defineDomainCapability(domain, {
+		name: 'executionContextMachineAccessList',
+		contextRuns: 'deny',
+		orgPermission: machineAccessSurface,
+		description:
+			'List the machine access an execution context offers (named commands, local network destinations, host folders) and who each is shared with. The machine defines them; host folders are never shared. The operator, Manage holders and org owners see every grant; anyone else sees only the grants on their own profiles.',
+		keywords: ['execution context', 'machine access', 'named command', 'lan'],
+		readOnly: true,
+		idempotent: true,
+		destructive: false,
+		inputSchema: z.object({ id: idSchema }),
+		async handler(args, ctx) {
+			return await listMachineAccess(
+				await caller(ctx),
+				args.id,
+				await machineAccessScope(ctx),
+			)
+		},
+	})
+
+export const executionContextMachineAccessGrantCapability =
+	defineDomainCapability(domain, {
+		name: 'executionContextMachineAccessGrant',
+		contextRuns: 'deny',
+		orgPermission: machineAccessSurface,
+		description:
+			'Share one named command or local network destination of your execution context with a person (username or user_id), a team, or everyone in the org (everyone: true). Their runs on the machine can then use it; they also need the context shared with them. Operator only. The unrestricted shell and host folders are never shared. A run acting as a profile also needs the profile granted: pass profile_id to give one of your own profiles a command or destination you can use yourself (every parent profile must hold it first).',
+		keywords: ['execution context', 'machine access', 'grant', 'share'],
+		readOnly: false,
+		idempotent: true,
+		destructive: false,
+		inputSchema: z.object({
+			id: idSchema,
+			kind: z.enum(shareableMachineCapabilityKinds),
+			name: z.string().min(1).describe('The name the machine gave it.'),
+			username: z.string().min(1).optional(),
+			user_id: z.string().min(1).optional(),
+			team_slug: z.string().min(1).optional(),
+			team_id: z.string().min(1).optional(),
+			everyone: z.literal(true).optional(),
+			profile_id: z
+				.string()
+				.min(1)
+				.optional()
+				.describe('One of your own profiles (profileList).'),
+		}),
+		async handler(args, ctx) {
+			const resolved = await caller(ctx)
+			const chosen = [
+				args.everyone,
+				args.team_slug ?? args.team_id,
+				args.username ?? args.user_id,
+				args.profile_id,
+			].filter((value) => value !== undefined)
+			if (chosen.length !== 1) {
+				throw new ExecutionContextError({
+					status: 400,
+					code: 'invalid_request',
+					message:
+						'Name exactly one of a person (username or user_id), a team (team_slug or team_id), everyone: true, or one of your profiles (profile_id).',
+				})
+			}
+			const subject = args.profile_id
+				? ({ type: 'profile', id: args.profile_id } as const)
+				: args.everyone
+					? ({ type: 'org', id: resolved.orgId } as const)
+					: args.team_slug || args.team_id
+						? ({
+								type: 'team',
+								id: await resolveTeamId(ctx.env.APP_DB, resolved.orgId, {
+									teamId: args.team_id ?? null,
+									teamSlug: args.team_slug ?? null,
+								}),
+							} as const)
+						: ({
+								type: 'user',
+								id: await resolvePersonId(ctx.env.APP_DB, {
+									userId: args.user_id ?? null,
+									username: args.username ?? null,
+								}),
+							} as const)
+			return await grantMachineAccess(
+				resolved,
+				args.id,
+				{ kind: args.kind, name: args.name, subject },
+				await machineAccessScope(ctx),
+			)
+		},
+	})
+
+export const executionContextMachineAccessRevokeCapability =
+	defineDomainCapability(domain, {
+		name: 'executionContextMachineAccessRevoke',
+		contextRuns: 'deny',
+		orgPermission: machineAccessSurface,
+		description:
+			'Take back one machine access grant (grant_id from executionContextMachineAccessList). The next use is refused. Operator, Manage holders and org owners; anyone can take back a grant on their own profile.',
+		keywords: ['execution context', 'machine access', 'revoke'],
+		readOnly: false,
+		idempotent: true,
+		destructive: true,
+		inputSchema: z.object({ id: idSchema, grant_id: z.string().min(1) }),
+		async handler(args, ctx) {
+			return await revokeMachineAccess(
+				await caller(ctx),
+				args.id,
+				args.grant_id,
+				await machineAccessScope(ctx),
+			)
+		},
+	})
+
+export const executionContextMachineAccessPackagesSetCapability =
+	defineDomainCapability(domain, {
+		name: 'executionContextMachineAccessPackagesSet',
+		contextRuns: 'deny',
+		orgPermission: 'execution_context:manage_access',
+		description:
+			'Operator only: replace the full package-ID allowlist for a named command, LAN destination or host folder. Shell: kind "shell", name "shell"; entire LAN: kind "lan", name "*", CLI 3.44.0+. Every directly loaded package must be on a nonempty list; ad hoc code cannot use it. Empty permits ad hoc code and packages owned by the context\'s org. For the shell, entire LAN and host folders, the default also checks transitive dependencies. The list never shares access.',
+		keywords: ['execution context', 'machine access', 'packages', 'allow'],
+		readOnly: false,
+		idempotent: true,
+		destructive: false,
+		inputSchema: z.object({
+			id: idSchema,
+			kind: z.enum(packageLimitedMachineCapabilityKinds),
+			name: z.string().min(1).describe('The name the machine gave it.'),
+			package_ids: z
+				.array(z.string().min(1))
+				.max(maxMachineAccessPackages)
+				.describe(
+					'Saved package ids (packageGet package_id). [] restores the default rule.',
+				),
+		}),
+		async handler(args, ctx) {
+			return await setMachineAccessPackages(await caller(ctx), args.id, {
+				kind: args.kind,
+				name: args.name,
+				packageIds: args.package_ids,
+			})
+		},
+	})
+
+export const executionContextShellSuggestionsCapability =
+	defineDomainCapability(domain, {
+		name: 'executionContextShellSuggestions',
+		contextRuns: 'deny',
+		orgPermission: 'execution_context:manage_access',
+		description:
+			'Operator-only, read-only shell audit (newest 1000 commands in 30 days for this org). Pass IDs from packages to executionContextMachineAccessPackagesSet (kind "shell", name "shell") to restrict shell access; package lists refuse ad hoc commands. Use ranked programs and examples to define named commands with `kody context capability add command`. needShell counts commands using pipes, chaining, redirects, substitution or globs that cannot run as written.',
+		keywords: ['execution context', 'shell', 'suggest', 'machine access'],
+		readOnly: true,
+		idempotent: true,
+		destructive: false,
+		inputSchema: z.object({ id: idSchema }),
+		async handler(args, ctx) {
+			return await suggestShellNarrowing(await caller(ctx), args.id)
+		},
+	})
+
 export const executionContextAttachCapability = defineDomainCapability(domain, {
 	name: 'executionContextAttach',
 	contextRuns: 'deny',
@@ -485,8 +710,7 @@ export const executionChainGetCapability = defineDomainCapability(domain, {
 	name: 'executionChainGet',
 	contextRuns: 'allow',
 	orgPermission: 'execution_context:read',
-	description:
-		'Your execution chain in this org: the order Kody tries execution contexts for execute runs that do not name one, up to 3 contexts followed by Kody cloud (always last when present). Unusable entries stay listed with unusableReason and are skipped.',
+	description: `Your execution chain in this org: the order Kody tries execution contexts for execute runs that do not name one, up to ${ecpMaxChainContexts} contexts followed by Kody cloud (always last when present). Unusable entries stay listed with unusableReason and are skipped.`,
 	keywords: ['execution chain', 'fallback', 'order'],
 	readOnly: true,
 	idempotent: true,
@@ -532,7 +756,7 @@ export const executionContextNoticeDismissCapability = defineDomainCapability(
 		contextRuns: 'deny',
 		orgPermission: 'execution_context:execute',
 		description:
-			'Dismiss your own excess-access notice on an execution context (the machine can do more than you can personally). Pass the fingerprint you saw; it comes back when the machine gains access you lack or its login changes. Misconfiguration notices cannot be dismissed. Only the person the notice is about can dismiss it, signed in as themselves.',
+			'Dismiss your own excess-access notice on an execution context (the machine can do more than you can personally). Pass the fingerprint you saw; it comes back when the machine gains access you lack or its login changes. As the operator, pass the fingerprint `open-shell` to keep the unrestricted shell of a machine as it is; that notice comes back if the shell is turned off and on again or a package list is set and lifted. Misconfiguration notices cannot be dismissed. Only the person the notice is about can dismiss it, signed in as themselves.',
 		keywords: ['execution context', 'notice', 'dismiss', 'warning'],
 		readOnly: false,
 		idempotent: true,
@@ -666,7 +890,7 @@ export const executionContextDaemonStatusCapability = defineDomainCapability(
 		contextRuns: daemonContextRuns,
 		orgPermission: 'execution_context:read',
 		description:
-			'Daemon status for an execution context: online / paused / offline / revoked, who paused it and why, and (for its operator, Manage holders and org owners/admins, when online) a live snapshot from the daemon: version, service manager, auto-update, concurrency, runs in flight and problems.',
+			'Daemon status for an execution context: online / paused / offline / revoked, who paused it and why, and (for its operator, Manage holders and org owners/admins, when online) a live snapshot from the daemon: version, service manager, auto-update, concurrency and runs in flight, plus (operator only, since they name host paths) its problems with their fix and the last auto-update check and attempt.',
 		keywords: ['execution context', 'daemon', 'status', 'health', 'version'],
 		readOnly: true,
 		idempotent: true,
@@ -723,13 +947,14 @@ export const executionContextDaemonConfigCapability = defineDomainCapability(
 		contextRuns: daemonContextRuns,
 		orgPermission: 'execution_context:write',
 		description:
-			'Change daemon config remotely: max_concurrent caps runs at once (a server limit, works while offline; the daemon uses the lower of it and its local setting) and auto_update turns automatic CLI updates on or off (needs the daemon online). Host folders and turning host commands on stay machine-side. Omit both to read the current values. Needs the operator or Manage on it.',
+			'Change daemon config remotely. max_concurrent sets concurrency, and auto_update controls automatic CLI updates (needs the daemon online). hop_recording turns full hop recording on or off for up to 24 hours. Only the context operator can change hop recording. Other settings need the operator or Manage. Omit all settings to read the current values.',
 		keywords: [
 			'execution context',
 			'daemon',
 			'config',
 			'concurrency',
 			'auto-update',
+			'hop-recording',
 		],
 		readOnly: false,
 		idempotent: true,
@@ -738,6 +963,7 @@ export const executionContextDaemonConfigCapability = defineDomainCapability(
 			id: idSchema,
 			max_concurrent: z.number().int().min(1).max(8).optional(),
 			auto_update: z.enum(['on', 'off']).optional(),
+			hop_recording: z.enum(['on', 'off']).optional(),
 		}),
 		async handler(args, ctx) {
 			return await daemonConfig(await caller(ctx), args.id, {
@@ -745,6 +971,7 @@ export const executionContextDaemonConfigCapability = defineDomainCapability(
 					? { maxConcurrent: args.max_concurrent }
 					: {}),
 				...(args.auto_update ? { autoUpdate: args.auto_update } : {}),
+				...(args.hop_recording ? { hopRecording: args.hop_recording } : {}),
 			})
 		},
 	},

@@ -13,6 +13,7 @@
  * can Use.
  */
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
+import { base64ToBytes } from '@kody-internal/shared/base64.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { isPersonalOrg } from '#worker/orgs/is-personal-org.ts'
 import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
@@ -47,18 +48,21 @@ import {
 	findCredentialById,
 	listUsableCredentials,
 	liveUsableCredentials,
-	resolveNeedCandidates,
 	type UsableCredential,
 } from './credential-candidates.ts'
 import type {
 	CredentialCallMap,
 	CredentialPick,
+	NamedCredentialPick,
 } from './credential-call-map.ts'
 import {
 	type CredentialMappingRowTarget,
 	loadCredentialMappings,
-	resolveStoredMapping,
 } from './credential-mappings.ts'
+import {
+	resolveDeclaredCredentialNeed,
+	type CredentialNeedMappingLayers,
+} from './resolve-declared-credential-need.ts'
 import {
 	loadPackageNeeds,
 	mappedCredentialFits,
@@ -78,10 +82,12 @@ import {
 } from './credential-request.ts'
 import type {
 	CredentialTarget,
+	ClientPlacement as CredentialResolverPlacement,
 	ResolvedClientPlacement,
 	ResolveCredentialInput,
 } from './credential-resolver.ts'
 import { resolveCredential } from './resolve-credential.ts'
+import { findNeedNearMisses, type NeedNearMiss } from './need-near-misses.ts'
 import {
 	signingOperationTypes,
 	type SigningOperation,
@@ -113,10 +119,7 @@ export type CredentialClientOption = {
 
 /** One ready-to-retry pick: a call-map entry, or `credential.named`. */
 export type CredentialClientRetry = {
-	credentials?: Record<
-		string,
-		{ name: string; scope: UsableCredential['scope'] }
-	>
+	credentials?: Record<string, { id: string }>
 	named?: { name: string; scope: UsableCredential['scope'] }
 }
 
@@ -128,8 +131,15 @@ export type CredentialClientErrorBody = {
 	possibleMatches?: Array<CredentialClientOption>
 	/** Absolute creation link; always set for unbound, ambiguous, and not-found errors. */
 	createUrl?: string
+	/** Absolute review link when a change is already waiting on the owner. */
+	approvalUrl?: string
 	/** Seconds until a login's exchange may run again after it failed. */
 	retryAfterSeconds?: number
+	/**
+	 * Set when the profile this runs as was not granted the credential (ADR
+	 * 0092, 0104), so who it acts for can fix it with a grant or approval.
+	 */
+	profileDenied?: true
 }
 
 export class CredentialClientError extends McpCallerError {
@@ -151,7 +161,9 @@ function refusal(
 	// The link rides in the message too: a fetch rejection carries only that.
 	const text = extra.createUrl
 		? `${message} Create one at ${extra.createUrl}`
-		: message
+		: extra.approvalUrl
+			? `${message} Review the pending change at ${extra.approvalUrl}.`
+			: message
 	return new CredentialClientError({
 		code,
 		message: text,
@@ -171,7 +183,11 @@ export function toCredentialClientError(
 ) {
 	if (error instanceof CredentialClientError) return error
 	if (error instanceof CredentialNeedUndeclaredError) {
-		return refusal(error.code, error.detail)
+		return refusal(
+			error.code,
+			error.detail,
+			error.approvalUrl ? { approvalUrl: error.approvalUrl } : {},
+		)
 	}
 	if (error instanceof CredentialRequestRefusedError) {
 		return refusal(error.code, error.message)
@@ -210,7 +226,13 @@ export function toCredentialClientError(
 		return refusal('invalid_request', error.message)
 	}
 	if (error instanceof AuthorizationError) {
-		return refusal('credential_denied', error.message)
+		return refusal(
+			'credential_denied',
+			error.message,
+			error.code === 'profile_grant' || error.code === 'profile_inactive'
+				? { profileDenied: true }
+				: {},
+		)
 	}
 	return null
 }
@@ -308,7 +330,7 @@ function readText(value: unknown, field: string) {
 	return text
 }
 
-function readScope(value: unknown): CredentialPick['scope'] {
+function readScope(value: unknown): NamedCredentialPick['scope'] {
 	if (value == null) return null
 	if (value === 'org' || value === 'personal') return value
 	throw refusal('invalid_request', 'scope must be "org" or "personal".')
@@ -333,7 +355,7 @@ function describeOptions(credentials: ReadonlyArray<UsableCredential>) {
 function retryFor(key: string | null, credential: UsableCredential) {
 	const pick = { name: credential.name, scope: credential.scope }
 	return {
-		...(key ? { credentials: { [key]: pick } } : {}),
+		...(key ? { credentials: { [key]: { id: credential.id } } } : {}),
 		named: pick,
 	}
 }
@@ -382,7 +404,7 @@ async function createUrlForNeed(
 		? await getSavedPackageById(ctx.env.APP_DB, {
 				userId: requireActorRequest(ctx).org.id,
 				packageId,
-			}).catch(() => null)
+			})
 		: null
 	return buildNeedCreateUrl({
 		db: ctx.env.APP_DB,
@@ -439,6 +461,8 @@ function pickOne(input: {
 	key: string | null
 	candidates: Array<UsableCredential>
 	possibleMatches: Array<UsableCredential>
+	/** Credentials named like the need that did not match it, with fixes. */
+	nearMisses?: Array<NeedNearMiss>
 	describe: string
 	/** Set unless exactly one candidate matches: the error's creation link. */
 	createUrl?: string
@@ -446,12 +470,15 @@ function pickOne(input: {
 	const [only, second] = input.candidates
 	if (only && !second) return only
 	if (!only) {
+		const nearMisses = input.nearMisses ?? []
 		throw refusal(
 			'credential_unbound',
 			`No credential you can use matches ${input.describe}.${
-				input.possibleMatches.length > 0
-					? ' Some matching credentials have no provider; pick one by name, or set its provider with credentialUpdate so it resolves on its own.'
-					: ''
+				nearMisses.length > 0
+					? nearMisses.map((miss) => ` ${miss.hint}`).join('')
+					: input.possibleMatches.length > 0
+						? ' Some matching credentials have no provider; pick one by id, or set its provider with credentialUpdate so it resolves on its own.'
+						: ''
 			}`,
 			{
 				retryWith: input.possibleMatches.map((match) =>
@@ -464,7 +491,7 @@ function pickOne(input: {
 	}
 	throw refusal(
 		'credential_ambiguous',
-		`More than one credential you can use matches ${input.describe}: ${describeOptions(input.candidates)}. Pick one by name and scope.`,
+		`More than one credential you can use matches ${input.describe}: ${describeOptions(input.candidates)}. Pick a credential id.`,
 		{
 			retryWith: input.candidates.map((candidate) =>
 				retryFor(input.key, candidate),
@@ -476,27 +503,19 @@ function pickOne(input: {
 }
 
 /**
- * A package need's stored mapping (trigger override, then the actor's own
- * default, then the org default), or null to auto-resolve. Interactive runs
- * have no trigger override; a trigger run acts as its enabler.
+ * A package need's stored layers. Interactive runs have no trigger override;
+ * a trigger run acts as its enabler.
  *
  * Concurrent opens share one mappings read via the microtask batcher
  * (KODY-AZ). Sequential opens on the same request reuse a request-scoped
  * unfiltered scope load (KODY-BF / queue consumers).
  */
-async function resolveMappedNeed(
+async function loadNeedMappingLayers(
 	ctx: CredentialClientContext,
-	input: {
-		request: RequestContext
-		key: string
-		target: NeedTarget
-		usable: ReadonlyArray<UsableCredential>
-		createUrl: () => Promise<string>
-		supplier?: SavedCredentialNeed['supplier']
-	},
-): Promise<Array<UsableCredential> | null> {
+	input: { request: RequestContext; key: string },
+): Promise<CredentialNeedMappingLayers> {
 	const packageId = await mappingPackageIdFor(ctx, input.key)
-	if (!packageId) return null
+	if (!packageId) return {}
 	const enablementId = enablementIdOf(input.request)
 	const rows = await loadCredentialMappings({
 		db: ctx.env.APP_DB,
@@ -509,14 +528,19 @@ async function resolveMappedNeed(
 	})
 	const layer = (target: CredentialMappingRowTarget['target']) =>
 		rows.find((row) => row.target.target === target)?.credentialIds ?? null
-	const resolved = resolveStoredMapping({
+	return {
 		trigger: layer('enablement'),
 		mine: layer('mine'),
-		org: input.supplier === 'executor' ? null : layer('org'),
-		usable: input.usable,
-		accepts: (credential) => mappedCredentialFits(credential, input.target),
-	})
-	if (!resolved) return null
+		org: layer('org'),
+	}
+}
+
+async function readMappedNeed(
+	resolved: NonNullable<
+		ReturnType<typeof resolveDeclaredCredentialNeed>['mapping']
+	>,
+	input: { key: string; createUrl: () => Promise<string> },
+): Promise<Array<UsableCredential>> {
 	const where =
 		resolved.source === 'trigger'
 			? 'this trigger'
@@ -548,7 +572,7 @@ async function resolveMappedNeed(
 /** With a `link`, a name with no match carries a creation link. */
 function findByName(
 	usable: ReadonlyArray<UsableCredential>,
-	pick: CredentialPick,
+	pick: NamedCredentialPick,
 	key: string | null,
 	link?: { baseUrl: string } & CredentialCreateLinkInput,
 ) {
@@ -597,13 +621,23 @@ function pickExplicit(input: {
 	orgSlug: string | null
 }): Picked {
 	const { kind, provider, match } = input.target
-	const credential = findByName(input.usable, input.pick, input.key, {
-		baseUrl: input.baseUrl,
-		orgSlug: input.orgSlug,
-		...(match === 'exact' && kind
-			? { kind, kindMode: 'required' as const }
-			: {}),
-	})
+	const pick = input.pick
+	const credential =
+		'id' in pick
+			? input.usable.find((candidate) => candidate.id === pick.id)
+			: findByName(input.usable, pick, input.key, {
+					baseUrl: input.baseUrl,
+					orgSlug: input.orgSlug,
+					...(match === 'exact' && kind
+						? { kind, kindMode: 'required' as const }
+						: {}),
+				})
+	if (!credential) {
+		throw refusal(
+			'credential_not_found',
+			`No credential with the selected id that you can use for "${input.key}".`,
+		)
+	}
 	if (match === 'exact' && kind && credential.kind !== kind) {
 		throw refusal(
 			'invalid_request',
@@ -745,18 +779,22 @@ async function resolveKey(
 	const picks = ctx.callMap?.get(key)
 	if (!picks) {
 		// Mappings belong to declared needs; a row left by a removed need is ignored.
-		const mapped = need
-			? await resolveMappedNeed(ctx, {
-					request: requireActorRequest(ctx),
-					key,
-					target,
+		const resolution = need
+			? resolveDeclaredCredentialNeed(
+					need,
 					usable,
-					createUrl: () =>
-						createUrlForNeed(ctx, { key, provider: target.provider, need }),
-					supplier: need?.supplier,
-				})
+					await loadNeedMappingLayers(ctx, {
+						request: requireActorRequest(ctx),
+						key,
+					}),
+				)
 			: null
-		if (mapped) {
+		if (resolution?.mapping) {
+			const mapped = await readMappedNeed(resolution.mapping, {
+				key,
+				createUrl: () =>
+					createUrlForNeed(ctx, { key, provider: target.provider, need }),
+			})
 			return withPackageAppIssue(
 				(mode === 'one' ? mapped.slice(0, 1) : mapped).map((credential) => ({
 					credential,
@@ -764,24 +802,15 @@ async function resolveKey(
 				})),
 			)
 		}
-		const resolution = need
-			? resolveNeedCandidates(
-					need,
-					need.supplier === 'publisher'
-						? usable.filter((credential) => credential.scope === 'org')
-						: usable,
-				)
-			: {
-					autoPick: null as UsableCredential | null,
-					candidates: usable.filter(
-						(candidate) => candidate.provider === target.provider,
-					),
-					possibleMatches: [] as Array<UsableCredential>,
-				}
-		if (resolution.autoPick) {
-			return withPackageAppIssue([
-				{ credential: resolution.autoPick, hint: null },
-			])
+		const auto = resolution?.auto ?? {
+			autoPick: null as UsableCredential | null,
+			candidates: usable.filter(
+				(candidate) => candidate.provider === target.provider,
+			),
+			possibleMatches: [] as Array<UsableCredential>,
+		}
+		if (auto.autoPick) {
+			return withPackageAppIssue([{ credential: auto.autoPick, hint: null }])
 		}
 		const createUrl = await createUrlForNeed(ctx, {
 			key,
@@ -790,8 +819,11 @@ async function resolveKey(
 		})
 		const credential = pickOne({
 			key,
-			candidates: resolution.candidates,
-			possibleMatches: resolution.possibleMatches,
+			candidates: auto.candidates,
+			possibleMatches: auto.possibleMatches,
+			nearMisses: need
+				? findNeedNearMisses(need, resolution?.usable ?? usable)
+				: [],
 			describe: target.describe,
 			createUrl,
 		})
@@ -834,6 +866,76 @@ async function resolveKey(
 		)
 	}
 	return withPackageAppIssue([...picked.values()])
+}
+
+/**
+ * `resolveKey` over what the request can use. Through a profile (ADR 0092),
+ * a credential the profile was not granted is left out of that, which would
+ * read as unbound; when the person it acts for could fill the need, the
+ * refusal says the profile's access lacks it instead. An app's profile
+ * (ADR 0104) gets its owner's fix: approve the app's access.
+ */
+async function resolveKeyThroughProfile(
+	ctx: CredentialClientContext,
+	key: string,
+	mode: 'one' | 'many',
+) {
+	const request = requireActorRequest(ctx)
+	const usable = liveUsableCredentials(
+		await listUsableCredentials({
+			env: ctx.env,
+			request,
+			packageId: ctx.packageId,
+		}),
+	)
+	try {
+		return await resolveKey(ctx, key, usable, mode)
+	} catch (error) {
+		if (
+			!request.credential.profileId ||
+			!(error instanceof CredentialClientError) ||
+			(error.body.code !== 'credential_unbound' &&
+				error.body.code !== 'credential_not_found')
+		) {
+			throw error
+		}
+		const person: RequestContext = {
+			...request,
+			credential: {
+				...request.credential,
+				profileId: null,
+				profileChain: null,
+				profileOrgId: null,
+			},
+		}
+		const personUsable = liveUsableCredentials(
+			await listUsableCredentials({
+				env: ctx.env,
+				request: person,
+				packageId: ctx.packageId,
+			}),
+		)
+		const withheld = personUsable.some(
+			(credential) => !usable.some((held) => held.id === credential.id),
+		)
+		if (!withheld) throw error
+		// Only to learn whether the person could fill it; nothing is issued.
+		const asPerson = await resolveKey(ctx, key, personUsable, mode).then(
+			() => ({ ok: true }) as const,
+			(failure: unknown) => ({ ok: false, failure }) as const,
+		)
+		if (!asPerson.ok) throw error
+		const app =
+			ctx.packageAppAuthority?.issue &&
+			'runsAs' in ctx.packageAppAuthority.issue
+		throw refusal(
+			'credential_denied',
+			app
+				? `Credential need "${key}" resolves to a credential this app's access does not include. The app acts for its publisher through its own profile, and an owner approves the access it asks for on the package approval page. Until an owner approves it, or after an owner denies it, this call fails.`
+				: `Credential need "${key}" resolves to a credential the profile this runs as was not granted. The person it acts for can grant it under Agent profiles (/account/profiles).`,
+			{ profileDenied: true },
+		)
+	}
 }
 
 async function issueClient(
@@ -938,14 +1040,7 @@ export async function openCredentialClient(
 			})
 		}
 	}
-	const usable = liveUsableCredentials(
-		await listUsableCredentials({
-			env: ctx.env,
-			request: requireActorRequest(ctx),
-			packageId: ctx.packageId,
-		}),
-	)
-	const picked = await resolveKey(ctx, key, usable, 'one')
+	const picked = await resolveKeyThroughProfile(ctx, key, 'one')
 	return await issueClient(
 		ctx,
 		key,
@@ -965,14 +1060,7 @@ export async function openCredentialClients(
 	input: { key?: unknown },
 ): Promise<Array<OpenedCredentialClient>> {
 	const key = readText(input.key, 'A credential key')
-	const usable = liveUsableCredentials(
-		await listUsableCredentials({
-			env: ctx.env,
-			request: requireActorRequest(ctx),
-			packageId: ctx.packageId,
-		}),
-	)
-	const picked = await resolveKey(ctx, key, usable, 'many')
+	const picked = await resolveKeyThroughProfile(ctx, key, 'many')
 	return await Promise.all(
 		picked.map((one) =>
 			issueClient(
@@ -1052,7 +1140,10 @@ export async function validateCredentialCallMap(input: {
 	strict: boolean
 	/** Origin for creation links on a pick with no match. */
 	baseUrl: string
-}): Promise<{ warnings: Array<string> }> {
+}): Promise<{
+	warnings: Array<string>
+	map: ReadonlyMap<string, ReadonlyArray<{ id: string }>>
+}> {
 	return await withClientErrors(input, async () => {
 		const request = input.request
 		if (!request?.actor) {
@@ -1106,6 +1197,7 @@ export async function validateCredentialCallMap(input: {
 			boundLists.map(({ packageId, bound }) => [packageId, bound]),
 		)
 		const warnings: Array<string> = []
+		const map = new Map<string, Array<{ id: string }>>()
 		for (const [key, picks] of input.map) {
 			const need = needs.get(key) ?? null
 			if (need?.supplier === 'publisher') {
@@ -1139,12 +1231,13 @@ export async function validateCredentialCallMap(input: {
 							...(boundByPackage.get(packageId) ?? []),
 						])
 					: [baseUsable]
+			const resolved: Array<{ id: string }> = []
 			for (const pick of picks) {
 				let lastError: unknown
-				let ok = false
+				const candidateIds = new Set<string>()
 				for (const usable of pools) {
 					try {
-						pickExplicit({
+						const { credential } = pickExplicit({
 							key,
 							pick,
 							usable,
@@ -1152,16 +1245,23 @@ export async function validateCredentialCallMap(input: {
 							baseUrl: input.baseUrl,
 							orgSlug: request.org.slug,
 						})
-						ok = true
-						break
+						candidateIds.add(credential.id)
 					} catch (error) {
 						lastError = error
 					}
 				}
-				if (!ok) throw lastError
+				if (candidateIds.size === 0) throw lastError
+				if (candidateIds.size !== 1) {
+					throw refusal(
+						'credential_ambiguous',
+						`More than one credential matches credentials.${key} across this run's packages. Select a credential id.`,
+					)
+				}
+				resolved.push({ id: [...candidateIds][0]! })
 			}
+			map.set(key, resolved)
 		}
-		return { warnings }
+		return { warnings, map }
 	})
 }
 
@@ -1283,6 +1383,112 @@ async function withClientErrors<T>(
 	}
 }
 
+function readHmacSigningOperation(
+	operation: Extract<SigningOperation, { type: 'hmac' }>,
+): Extract<SigningOperation, { type: 'hmac' }> {
+	if ((operation.message === undefined) === (operation.payload === undefined)) {
+		throw refusal(
+			'invalid_request',
+			'HMAC sign() requires exactly one of message or payload.',
+		)
+	}
+	if (
+		operation.algorithm !== 'hmac-sha256' &&
+		operation.algorithm !== 'hmac-sha1'
+	) {
+		throw refusal(
+			'invalid_request',
+			'HMAC sign() algorithm must be "hmac-sha256" or "hmac-sha1".',
+		)
+	}
+	if (operation.encoding !== 'hex' && operation.encoding !== 'base64') {
+		throw refusal(
+			'invalid_request',
+			'HMAC sign() encoding must be "hex" or "base64".',
+		)
+	}
+	if (operation.prefix !== undefined && typeof operation.prefix !== 'string') {
+		throw refusal('invalid_request', 'HMAC sign() prefix must be a string.')
+	}
+	if (operation.payload === undefined) {
+		if (
+			typeof operation.message !== 'string' &&
+			!(operation.message instanceof ArrayBuffer)
+		) {
+			throw refusal(
+				'invalid_request',
+				'HMAC sign() message must be a string or ArrayBuffer.',
+			)
+		}
+		return operation
+	}
+	const payload = operation.payload
+	if (
+		!payload ||
+		typeof payload !== 'object' ||
+		(payload.type !== 'timestamp.body' && payload.type !== 'url.form-sorted')
+	) {
+		throw refusal(
+			'invalid_request',
+			'HMAC sign() payload type must be "timestamp.body" or "url.form-sorted".',
+		)
+	}
+	const body = readHmacPayloadBody(payload.body)
+	if (payload.type === 'timestamp.body') {
+		if (typeof payload.timestamp !== 'string' || !payload.timestamp.trim()) {
+			throw refusal(
+				'invalid_request',
+				'HMAC sign() payload timestamp must be a non-empty string.',
+			)
+		}
+	} else {
+		if (
+			typeof payload.url !== 'string' ||
+			!/^https?:\/\//i.test(payload.url) ||
+			!URL.canParse(payload.url)
+		) {
+			throw refusal(
+				'invalid_request',
+				'HMAC sign() payload url must be an absolute HTTP(S) URL.',
+			)
+		}
+		if (
+			payload.formFields !== undefined &&
+			payload.formFields !== 'received' &&
+			payload.formFields !== 'dedupe'
+		) {
+			throw refusal(
+				'invalid_request',
+				'HMAC sign() payload formFields must be "received" or "dedupe".',
+			)
+		}
+	}
+	return { ...operation, payload: { ...payload, body } }
+}
+
+function readHmacPayloadBody(body: unknown) {
+	if (typeof body === 'string' || body instanceof ArrayBuffer) return body
+	if (
+		body &&
+		typeof body === 'object' &&
+		'base64' in body &&
+		typeof body.base64 === 'string'
+	) {
+		try {
+			return base64ToBytes(body.base64).buffer
+		} catch {
+			throw refusal(
+				'invalid_request',
+				'HMAC sign() payload body has invalid base64.',
+			)
+		}
+	}
+	throw refusal(
+		'invalid_request',
+		'HMAC sign() payload body must be a string or ArrayBuffer.',
+	)
+}
+
 export async function signWithCredentialClient(
 	ctx: CredentialClientContext,
 	input: { handle?: unknown; host?: unknown; operation?: unknown },
@@ -1302,6 +1508,10 @@ export async function signWithCredentialClient(
 		}
 		// HMAC may use a Key (`secret`) or a signing credential. JWT signing
 		// still requires kind "signing" (key material that never leaves).
+		const validatedOperation =
+			operation.type === 'hmac'
+				? readHmacSigningOperation(operation)
+				: operation
 		const allowedKinds =
 			operation.type === 'hmac'
 				? (['signing', 'secret'] as const)
@@ -1312,7 +1522,7 @@ export async function signWithCredentialClient(
 				use: 'signing',
 				credentialId: use.handle.id,
 				requestHost: host,
-				operation,
+				operation: validatedOperation,
 			}),
 		)
 	})
@@ -1367,9 +1577,9 @@ export async function refreshCredentialClient(
 
 /** Where a client fetch's credential goes: a header, a query param, or a whole URL. */
 export type CredentialClientPlacement =
-	| { kind: 'header'; name: string; value: string }
-	| { kind: 'query'; param: string; value: string }
+	| CredentialResolverPlacement
 	| { kind: 'url'; url: URL }
+	| { kind: 'single-request-login'; headers: Headers }
 
 export type AppliedCredentialClient = {
 	placement: CredentialClientPlacement
@@ -1425,8 +1635,11 @@ export async function applyCredentialClient(input: {
 	packageAppAuthority?: PackageAppCredentialAuthority | null
 	token: string
 	requestUrl: URL
+	outboundRequest?: Request
+	attestedPackageId?: string
 	/** A login session a host answered 401 to; the door drops it and re-mints. */
 	rejectedLoginSessionId?: string | null
+	registerLogout?: (logout: () => Promise<void>) => void
 }): Promise<AppliedCredentialClient> {
 	return await withClientErrors(input, async () => {
 		const ctx = {
@@ -1456,6 +1669,12 @@ export async function applyCredentialClient(input: {
 							use: 'client-key',
 							credentialId: handle.id,
 							requestUrl,
+							...(input.outboundRequest
+								? { outboundRequest: input.outboundRequest }
+								: {}),
+							...(input.attestedPackageId
+								? { attestedPackageId: input.attestedPackageId }
+								: {}),
 						}),
 					),
 					providerLabel,
@@ -1493,9 +1712,21 @@ export async function applyCredentialClient(input: {
 						credentialId: handle.id,
 						requestUrl,
 						rejectedSessionId: input.rejectedLoginSessionId ?? null,
+						registerLogout: input.registerLogout,
 					}),
 				)
 				const { placement } = session
+				if (session.singleRequestHeaders) {
+					return {
+						placement: {
+							kind: 'single-request-login',
+							headers: session.singleRequestHeaders,
+						},
+						substitutedValues: session.substitutedValues,
+						shape: 'single-request login session',
+						providerLabel,
+					}
+				}
 				return {
 					placement,
 					substitutedValues: session.substitutedValues,

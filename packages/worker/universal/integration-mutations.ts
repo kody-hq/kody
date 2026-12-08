@@ -26,6 +26,7 @@ export const deleteOauthAppSchema = z
 export const setUsageSchema = z
 	.object({
 		name: z.string().min(1),
+		pinnedCredentialId: z.string().min(1).optional(),
 		usageMode: z.enum(['any', 'packages']),
 		allowedPackageIds: z.array(z.string()).optional(),
 	})

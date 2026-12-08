@@ -1,14 +1,29 @@
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { request as httpRequest } from 'node:http'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
+import { cliApiHeaders } from './client-telemetry.js'
+import {
+	extractPublishBuilder,
+	resolvePublishBuilderArtifact,
+} from './publish-builder-artifact.js'
+import {
+	publishBuilderVersion,
+	type EcpPublishBuildSource,
+	type PublishBuildPlan,
+} from '@kody-internal/shared/execution-context-protocol/frames.ts'
 
 const execFileAsync = promisify(execFile)
 
+export const gitMissingMessage =
+	'Publish builds need git, and this machine has none on PATH. Install git, or publish on Kody cloud with `--context cloud`.'
+
 /** Matches the worker's `publishOffloadLimits.uploadChunkBytes`. */
 const publishBuildChunkBytes = 4 * 1024 * 1024
+const publishBuildUploadConcurrency = 4
 
 type PublishBuiltTarget = {
 	target: {
@@ -39,6 +54,7 @@ export type PublishBuilder = {
 		files: Array<{ path: string; base64: string }>
 		sourceRoot: string
 		manifestPath: string
+		plan?: PublishBuildPlan
 		rootPackageId: string
 		userId: string
 		baseUrl: string
@@ -48,9 +64,6 @@ export type PublishBuilder = {
 	}>
 	close(): Promise<void>
 }
-
-/** Matches the worker's `publishBuilderVersion`. */
-const cliPublishBuilderVersion = 2
 
 function sha256Hex(bytes: Uint8Array) {
 	return createHash('sha256').update(bytes).digest('hex')
@@ -82,44 +95,250 @@ ${wasm}
 }
 
 /**
- * The worker's bundler only runs inside workerd, so serve the builder
- * (`dist/publish-builder.js`, built from the worker's own source) from a
- * local workerd with no network and no bindings, and POST the tree to it.
+ * Run the publish builder in a local workerd with no network or bindings.
  */
-async function loadPublishBuilder(): Promise<PublishBuilder> {
+export async function loadPublishBuilder(
+	input?: Parameters<typeof resolvePublishBuilderArtifact>[0] & {
+		log?: (line: string) => void
+	},
+): Promise<PublishBuilder> {
 	const { fileURLToPath } = await import('node:url')
-	const distDir =
-		process.env.KODY_PUBLISH_BUILDER_DIR ??
-		path.dirname(fileURLToPath(import.meta.url))
+	const artifact = input
+		? await resolvePublishBuilderArtifact(input)
+		: undefined
+	const override =
+		input === undefined ? process.env.KODY_PUBLISH_BUILDER_DIR : undefined
+	if (artifact && 'fallback' in artifact) {
+		const reason =
+			artifact.fallback === 'offline'
+				? 'offline with no cached builder'
+				: 'the server does not advertise a publish builder'
+		;(input?.log ?? console.error)(
+			`Using the embedded v3 publish builder because ${reason}.`,
+		)
+	}
 	const workDir = await mkdtemp(path.join(tmpdir(), 'kody-publish-builder-'))
 	try {
-		return await startPublishBuilder({ distDir, workDir })
+		let wasmModules: Array<string>
+		if (override) {
+			const { copyFile, readdir } = await import('node:fs/promises')
+			const wasmDir = path.join(override, 'publish-builder-wasm')
+			wasmModules = await readdir(wasmDir).catch(() => [])
+			await copyFile(
+				path.join(override, 'publish-builder.js'),
+				path.join(workDir, 'publish-builder.js'),
+			)
+			await Promise.all(
+				wasmModules.map((name) =>
+					copyFile(path.join(wasmDir, name), path.join(workDir, name)),
+				),
+			)
+		} else {
+			const bytes =
+				artifact && 'bytes' in artifact
+					? artifact.bytes
+					: await readFile(
+							path.join(
+								path.dirname(fileURLToPath(import.meta.url)),
+								'publish-builder-v3.bin',
+							),
+						).catch((error: NodeJS.ErrnoException) => {
+							if (error.code !== 'ENOENT') throw error
+							return readFile(
+								new URL('../publish-builder-fallback/v3.bin', import.meta.url),
+							)
+						})
+			wasmModules = await extractPublishBuilder(bytes, workDir)
+		}
+		return await startPublishBuilder({
+			wasmModules,
+			workDir,
+			offline: input?.mode === 'offline-check',
+		})
 	} catch (error) {
 		await rm(workDir, { recursive: true, force: true })
 		throw error
 	}
 }
 
+type BuilderTargetPayload = Omit<PublishBuiltTarget, 'modules'> & {
+	modules: Record<string, string>
+}
+
+type BuilderStreamEvent =
+	| {
+			type: 'files'
+			files: Array<PublishBuildFileManifestEntry>
+	  }
+	| ({ type: 'target' } & BuilderTargetPayload)
+	| { type: 'done' }
+	| { type: 'error'; message: string }
+
+function decodeBuilderTarget(entry: BuilderTargetPayload): PublishBuiltTarget {
+	return {
+		target: entry.target,
+		mainModule: entry.mainModule,
+		modules: Object.fromEntries(
+			Object.entries(entry.modules).map(([modulePath, base64]) => [
+				modulePath,
+				new Uint8Array(Buffer.from(base64, 'base64')),
+			]),
+		),
+	}
+}
+
+function formatBuilderTransportError(error: unknown, stderr: string) {
+	const parts: Array<string> = []
+	if (error instanceof Error) {
+		parts.push(error.message)
+		const cause = error.cause
+		if (
+			cause instanceof Error &&
+			cause.message &&
+			cause.message !== error.message
+		) {
+			parts.push(cause.message)
+		} else if (typeof cause === 'string' && cause) {
+			parts.push(cause)
+		}
+	} else {
+		parts.push(String(error))
+	}
+	const detail = parts.join(': ')
+	const trimmedStderr = stderr.trim()
+	return trimmedStderr
+		? `The local publish builder stopped: ${detail}\n${trimmedStderr}`
+		: `The local publish builder stopped: ${detail}`
+}
+
+/**
+ * POST to the local workerd publish builder over `node:http` with no client
+ * header/body timeout (unlike Node's global undici `fetch`, which aborts at
+ * 300 s) and read the NDJSON stream target by target.
+ */
+export function postPublishBuilderRequest(input: {
+	port: number
+	payload: string
+	getStderr: () => string
+}): Promise<{
+	files: Array<PublishBuildFileManifestEntry>
+	targets: Array<PublishBuiltTarget>
+}> {
+	return new Promise((resolvePromise, rejectPromise) => {
+		const payloadBuffer = Buffer.from(input.payload, 'utf8')
+		const req = httpRequest(
+			{
+				hostname: '127.0.0.1',
+				port: input.port,
+				path: '/',
+				method: 'POST',
+				headers: {
+					'content-type': 'application/json',
+					'content-length': String(payloadBuffer.byteLength),
+				},
+			},
+			(res) => {
+				res.setTimeout(0)
+				res.setEncoding('utf8')
+				let buffer = ''
+				let files: Array<PublishBuildFileManifestEntry> | null = null
+				const targets: Array<PublishBuiltTarget> = []
+				let done = false
+				let settled = false
+				const finishError = (err: Error) => {
+					if (settled) return
+					settled = true
+					rejectPromise(err)
+				}
+				const handleLine = (line: string) => {
+					const trimmed = line.trim()
+					if (!trimmed) return
+					const event = JSON.parse(trimmed) as BuilderStreamEvent
+					if (event.type === 'files') {
+						files = event.files
+					} else if (event.type === 'target') {
+						targets.push(decodeBuilderTarget(event))
+					} else if (event.type === 'error') {
+						finishError(new Error(event.message))
+					} else if (event.type === 'done') {
+						done = true
+					}
+				}
+				res.on('data', (chunk: string) => {
+					if (settled) return
+					buffer += chunk
+					for (;;) {
+						const newline = buffer.indexOf('\n')
+						if (newline === -1) break
+						const line = buffer.slice(0, newline)
+						buffer = buffer.slice(newline + 1)
+						try {
+							handleLine(line)
+						} catch (error) {
+							finishError(
+								new Error(
+									formatBuilderTransportError(error, input.getStderr()),
+								),
+							)
+							res.destroy()
+							return
+						}
+					}
+				})
+				res.on('end', () => {
+					if (settled) return
+					try {
+						if (buffer.trim()) handleLine(buffer)
+					} catch (error) {
+						finishError(
+							new Error(formatBuilderTransportError(error, input.getStderr())),
+						)
+						return
+					}
+					if (settled) return
+					if (!done || files === null) {
+						finishError(
+							new Error(
+								formatBuilderTransportError(
+									new Error('builder stream ended before completion'),
+									input.getStderr(),
+								),
+							),
+						)
+						return
+					}
+					settled = true
+					resolvePromise({ files, targets })
+				})
+				res.on('error', (error) => {
+					finishError(
+						new Error(formatBuilderTransportError(error, input.getStderr())),
+					)
+				})
+			},
+		)
+		req.setTimeout(0)
+		req.on('error', (error) => {
+			rejectPromise(
+				new Error(formatBuilderTransportError(error, input.getStderr())),
+			)
+		})
+		req.end(payloadBuffer)
+	})
+}
+
 async function startPublishBuilder(input: {
-	distDir: string
+	wasmModules: Array<string>
 	workDir: string
+	offline: boolean
 }): Promise<PublishBuilder> {
-	const { copyFile, readdir, writeFile } = await import('node:fs/promises')
+	const { writeFile } = await import('node:fs/promises')
 	const { ensureWorkerdBinary } = await import('./workerd-binary.js')
 	const { startWorkerd } = await import('./dev/workerd-process.js')
-	const { distDir, workDir } = input
-	const wasmDir = path.join(distDir, 'publish-builder-wasm')
-	const wasmModules = await readdir(wasmDir).catch(() => [] as Array<string>)
-	await copyFile(
-		path.join(distDir, 'publish-builder.js'),
-		path.join(workDir, 'publish-builder.js'),
-	)
-	for (const name of wasmModules) {
-		await copyFile(path.join(wasmDir, name), path.join(workDir, name))
-	}
+	const { wasmModules, workDir } = input
 	const configPath = path.join(workDir, 'config.capnp')
 	await writeFile(configPath, builderWorkerdConfig({ wasmModules }))
-	const workerdPath = await ensureWorkerdBinary()
+	const workerdPath = await ensureWorkerdBinary({ offline: input.offline })
 	let stderr = ''
 	const workerd = await startWorkerd({
 		workerdPath,
@@ -136,40 +355,14 @@ async function startPublishBuilder(input: {
 		await rm(workDir, { recursive: true, force: true })
 	}
 	return {
-		publishBuilderVersion: cliPublishBuilderVersion,
+		publishBuilderVersion,
 		close,
 		async buildPublishTargets(input) {
-			const response = await fetch(`http://127.0.0.1:${workerd.port}/`, {
-				method: 'POST',
-				headers: { 'content-type': 'application/json' },
-				body: JSON.stringify(input),
-			}).catch((error: unknown) => {
-				throw new Error(
-					`The local publish builder stopped: ${error instanceof Error ? error.message : String(error)}\n${stderr.trim()}`,
-				)
+			return await postPublishBuilderRequest({
+				port: workerd.port,
+				payload: JSON.stringify(input),
+				getStderr: () => stderr,
 			})
-			const body = (await response.json()) as
-				| {
-						ok: true
-						files: Array<PublishBuildFileManifestEntry>
-						targets: Array<
-							Omit<PublishBuiltTarget, 'modules'> & {
-								modules: Record<string, string>
-							}
-						>
-				  }
-				| { ok: false; message: string }
-			if (!body.ok) throw new Error(body.message)
-			const targets = body.targets.map((entry) => ({
-				...entry,
-				modules: Object.fromEntries(
-					Object.entries(entry.modules).map(([modulePath, base64]) => [
-						modulePath,
-						new Uint8Array(Buffer.from(base64, 'base64')),
-					]),
-				),
-			}))
-			return { files: body.files, targets }
 		},
 	}
 }
@@ -178,6 +371,7 @@ export type PublishBuildTicket = {
 	buildId: string
 	packageId: string
 	commit: string
+	builderDigest?: string
 	/** Entity source root and manifest path; default `/` and `package.json`. */
 	sourceRoot?: string
 	manifestPath?: string
@@ -201,18 +395,26 @@ async function git(
 	args: Array<string>,
 	env?: Record<string, string>,
 ) {
-	const { stdout } = await execFileAsync('git', args, {
-		cwd,
-		...(env ? { env: { ...process.env, ...env } } : {}),
-		maxBuffer: 256 * 1024 * 1024,
-		encoding: 'buffer',
-	})
-	return stdout as Buffer
+	try {
+		const { stdout } = await execFileAsync('git', args, {
+			cwd,
+			...(env ? { env: { ...process.env, ...env } } : {}),
+			maxBuffer: 256 * 1024 * 1024,
+			encoding: 'buffer',
+		})
+		return stdout as Buffer
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+			throw new Error(gitMissingMessage, { cause: error })
+		}
+		throw error
+	}
 }
 
 /**
- * Refuses unless `dir` is a clean checkout whose HEAD is `commit`, so the
- * bytes built here are exactly the pushed tree the server re-checks.
+ * Refuses tracked or untracked working-tree changes in `dir`: the publish
+ * pushes and builds committed bytes only, so uncommitted edits would silently
+ * be left out.
  */
 async function assertCleanWorkingTree(dir: string) {
 	const status = (await git(dir, ['status', '--porcelain'])).toString('utf8')
@@ -228,12 +430,15 @@ async function gitText(dir: string, args: Array<string>) {
 }
 
 /**
- * 8B: refuse uncommitted changes, then push HEAD to its upstream branch (the
- * package's Kody remote) unless that branch is already at HEAD. Never
- * commits. The caller still has Kody confirm the commit before building.
+ * `--build local`: push HEAD to its upstream branch on the package's Kody
+ * repo (no new commit) before the CLI builds the confirmed commit. Git talks to a
+ * write remote Kody mints for this publish with the CLI's own login, never
+ * the checkout's remote URL or a stored git credential, which may have
+ * expired since the clone.
  */
 export async function pushHeadForPublish(
 	dir: string,
+	mintRemote: () => Promise<PublishPushRemote>,
 	log: (line: string) => void = () => {},
 ) {
 	await assertCleanWorkingTree(dir)
@@ -244,24 +449,52 @@ export async function pushHeadForPublish(
 		'--short',
 		'HEAD',
 	]).catch(() => '')
-	const remote = branch
-		? await gitText(dir, ['config', `branch.${branch}.remote`]).catch(() => '')
-		: ''
 	const mergeRef = branch
 		? await gitText(dir, ['config', `branch.${branch}.merge`]).catch(() => '')
 		: ''
-	if (!remote || !mergeRef) {
+	if (!mergeRef) {
 		throw new Error(
 			"Local publish builds push HEAD to its upstream branch on the package's Kody remote, and this checkout has none. Check out the branch and set its upstream (git push -u <kody remote> HEAD), then try again.",
 		)
 	}
+	const minted = await mintRemote()
+	const env = gitExtraHeaderEnv(minted.git_extra_header)
+	const noStoredCredential = ['-c', 'credential.helper=']
 	const remoteHead = (
-		await gitText(dir, ['ls-remote', remote, mergeRef])
-	).split(/\s/)[0]
+		await git(
+			dir,
+			[...noStoredCredential, 'ls-remote', minted.remote, mergeRef],
+			env,
+		)
+	)
+		.toString('utf8')
+		.split(/\s/)[0]
 	if (remoteHead === head) return { head, pushed: false }
-	log(`Pushing ${head.slice(0, 12)} to ${remote} ${mergeRef}…`)
-	await git(dir, ['push', '--quiet', remote, `HEAD:${mergeRef}`])
+	log(`Pushing ${head.slice(0, 12)} to ${mergeRef}…`)
+	await git(
+		dir,
+		[
+			...noStoredCredential,
+			'push',
+			'--quiet',
+			minted.remote,
+			`HEAD:${mergeRef}`,
+		],
+		env,
+	)
 	return { head, pushed: true }
+}
+
+/** The parts of `packageGetGitRemote` a publish push uses. */
+export type PublishPushRemote = { remote: string; git_extra_header: string }
+
+function gitExtraHeaderEnv(header: string) {
+	return {
+		GIT_TERMINAL_PROMPT: '0',
+		GIT_CONFIG_COUNT: '1',
+		GIT_CONFIG_KEY_0: 'http.extraHeader',
+		GIT_CONFIG_VALUE_0: header,
+	}
 }
 
 async function assertCleanCheckoutAt(dir: string, commit: string) {
@@ -319,16 +552,18 @@ async function ticketFetch(
 ) {
 	const response = await fetchFn(`${ticket.uploadUrl}${suffix}`, {
 		...init,
+		redirect: 'error',
 		headers: {
 			...(init.headers as Record<string, string> | undefined),
 			authorization: `Bearer ${ticket.ticket}`,
+			...cliApiHeaders(),
 		},
 	})
 	const body = (await response.json().catch(() => null)) as Record<
 		string,
 		unknown
 	> | null
-	if (!response.ok && response.status !== 409) {
+	if (!response.ok && !(suffix === '/seal' && response.status === 409)) {
 		const message =
 			(body?.error as { message?: string } | undefined)?.message ??
 			(typeof body?.message === 'string' ? body.message : null) ??
@@ -336,6 +571,40 @@ async function ticketFetch(
 		throw new Error(`Publish build upload failed: ${message}`)
 	}
 	return { status: response.status, body: body ?? {} }
+}
+
+async function uploadPublishBuildChunks(
+	fetchFn: typeof fetch,
+	ticket: PublishBuildTicket,
+	pending: Map<string, Uint8Array>,
+) {
+	const chunks = pending.entries()
+	let failed = false
+	const upload = async () => {
+		while (!failed) {
+			const next = chunks.next()
+			if (next.done) return
+			const [sha, chunk] = next.value
+			try {
+				await ticketFetch(fetchFn, ticket, `/blobs/${sha}`, {
+					method: 'PUT',
+					headers: { 'content-type': 'application/octet-stream' },
+					body: chunk,
+				})
+			} catch (error) {
+				failed = true
+				throw error
+			}
+		}
+	}
+	const results = await Promise.allSettled(
+		Array.from(
+			{ length: Math.min(pending.size, publishBuildUploadConcurrency) },
+			upload,
+		),
+	)
+	const failure = results.find((result) => result.status === 'rejected')
+	if (failure) throw failure.reason
 }
 
 /**
@@ -351,6 +620,7 @@ export async function runLocalPublishBuild(input: {
 	fetchFn?: typeof fetch
 	/** Skip the clean-tree check (context builds use a fresh clone). */
 	freshClone?: boolean
+	plan?: PublishBuildPlan
 	loadBuilder?: () => Promise<PublishBuilder>
 	log?: (line: string) => void
 }): Promise<LocalPublishBuildResult> {
@@ -362,7 +632,16 @@ export async function runLocalPublishBuild(input: {
 	const started = Date.now()
 	const tree = await readCommitTree(input.dir, input.ticket.commit)
 	log(`Building ${tree.length} files at ${input.ticket.commit.slice(0, 12)}…`)
-	const builder = await (input.loadBuilder ?? loadPublishBuilder)()
+	const builder = await (input.loadBuilder?.() ??
+		loadPublishBuilder({
+			mode: 'publish',
+			apiUrl: input.apiUrl,
+			...(input.ticket.builderDigest === undefined
+				? {}
+				: { digest: input.ticket.builderDigest }),
+			...(input.fetchFn ? { fetchFn: input.fetchFn } : {}),
+			...(input.log ? { log: input.log } : {}),
+		}))
 	const { files, targets: built } = await builder
 		.buildPublishTargets({
 			files: tree.map((file) => ({
@@ -371,6 +650,7 @@ export async function runLocalPublishBuild(input: {
 			})),
 			sourceRoot: input.ticket.sourceRoot ?? '/',
 			manifestPath: input.ticket.manifestPath ?? 'package.json',
+			...(input.plan ? { plan: input.plan } : {}),
 			rootPackageId: input.ticket.packageId,
 			userId: input.ticket.userId,
 			baseUrl: input.apiUrl,
@@ -383,7 +663,7 @@ export async function runLocalPublishBuild(input: {
 			? (status.body.uploaded_chunks as Array<string>)
 			: [],
 	)
-	let uploadedChunks = 0
+	const pending = new Map<string, Uint8Array>()
 	let reusedChunks = 0
 	const targets = []
 	for (const entry of built) {
@@ -396,17 +676,11 @@ export async function runLocalPublishBuild(input: {
 			for (const chunk of splitChunks(bytes)) {
 				const sha = sha256Hex(chunk)
 				chunks.push(sha)
-				if (uploaded.has(sha)) {
+				if (uploaded.has(sha) || pending.has(sha)) {
 					reusedChunks += 1
 					continue
 				}
-				await ticketFetch(fetchFn, input.ticket, `/blobs/${sha}`, {
-					method: 'PUT',
-					headers: { 'content-type': 'application/octet-stream' },
-					body: chunk,
-				})
-				uploaded.add(sha)
-				uploadedChunks += 1
+				pending.set(sha, chunk)
 			}
 			modules[modulePath] = {
 				sha256: sha256Hex(bytes),
@@ -423,6 +697,7 @@ export async function runLocalPublishBuild(input: {
 			modules,
 		})
 	}
+	await uploadPublishBuildChunks(fetchFn, input.ticket, pending)
 	const sealed = await ticketFetch(fetchFn, input.ticket, '/seal', {
 		method: 'POST',
 		headers: { 'content-type': 'application/json' },
@@ -435,15 +710,21 @@ export async function runLocalPublishBuild(input: {
 		}),
 	})
 	if (sealed.status === 409) {
+		if (Array.isArray(sealed.body.missing_chunks)) {
+			throw new Error(
+				'Kody is missing some uploaded chunks (they may have expired). Run the build again; it resumes from what is already uploaded.',
+			)
+		}
+		const error = sealed.body.error as { message?: string } | undefined
 		throw new Error(
-			'Kody is missing some uploaded chunks (they may have expired). Run the build again; it resumes from what is already uploaded.',
+			`Publish build seal failed: ${error?.message ?? 'HTTP 409'}`,
 		)
 	}
 	return {
 		buildId: input.ticket.buildId,
 		commit: input.ticket.commit,
 		targets: targets.length,
-		uploadedChunks,
+		uploadedChunks: pending.size,
 		reusedChunks,
 		buildMs,
 	}
@@ -456,12 +737,9 @@ export async function runLocalPublishBuild(input: {
  */
 export function contextCloneGitEnv(token: string) {
 	const password = token.split('?expires=')[0] ?? ''
-	return {
-		GIT_TERMINAL_PROMPT: '0',
-		GIT_CONFIG_COUNT: '1',
-		GIT_CONFIG_KEY_0: 'http.extraHeader',
-		GIT_CONFIG_VALUE_0: `Authorization: Basic ${Buffer.from(`x:${password}`).toString('base64')}`,
-	}
+	return gitExtraHeaderEnv(
+		`Authorization: Basic ${Buffer.from(`x:${password}`).toString('base64')}`,
+	)
 }
 
 /**
@@ -469,20 +747,20 @@ export function contextCloneGitEnv(token: string) {
  * from the run request (never the operator's CLI login), build, upload.
  */
 export async function runContextPublishBuild(input: {
-	source: {
-		buildId: string
-		packageId: string
-		commit: string
-		sourceRoot?: string
-		manifestPath?: string
-		clone: { remote: string; token: string }
-		upload: { path: string; ticket: string }
-	}
+	source: EcpPublishBuildSource
 	userId: string
 	apiUrl: string
 	fetchFn?: typeof fetch
 	loadBuilder?: () => Promise<PublishBuilder>
 }) {
+	if (
+		input.source.builderVersion !== publishBuilderVersion ||
+		!input.source.plan
+	) {
+		throw new Error(
+			'Kody did not supply a supported server publish build plan. Update the Kody CLI on this context to the server-supported version.',
+		)
+	}
 	const dir = await mkdtemp(path.join(tmpdir(), 'kody-publish-build-'))
 	try {
 		await git(dir, ['init', '--quiet'])
@@ -502,6 +780,7 @@ export async function runContextPublishBuild(input: {
 		return await runLocalPublishBuild({
 			dir,
 			freshClone: true,
+			plan: input.source.plan,
 			apiUrl: input.apiUrl,
 			...(input.fetchFn ? { fetchFn: input.fetchFn } : {}),
 			...(input.loadBuilder ? { loadBuilder: input.loadBuilder } : {}),
@@ -509,6 +788,9 @@ export async function runContextPublishBuild(input: {
 				buildId: input.source.buildId,
 				packageId: input.source.packageId,
 				commit: input.source.commit,
+				...(input.source.builderDigest === undefined
+					? {}
+					: { builderDigest: input.source.builderDigest }),
 				...(input.source.sourceRoot
 					? { sourceRoot: input.source.sourceRoot }
 					: {}),
@@ -537,9 +819,9 @@ export async function buildWorkingTreeLocally(input: {
 	dir: string
 	packageId: string
 	apiUrl: string
+	offline?: boolean
 	loadBuilder?: () => Promise<PublishBuilder>
 }) {
-	const { readFile } = await import('node:fs/promises')
 	const paths = (
 		await git(input.dir, [
 			'ls-files',
@@ -562,7 +844,11 @@ export async function buildWorkingTreeLocally(input: {
 		}
 	}
 	const started = Date.now()
-	const builder = await (input.loadBuilder ?? loadPublishBuilder)()
+	const builder = await (input.loadBuilder?.() ??
+		loadPublishBuilder({
+			mode: input.offline ? 'offline-check' : 'check',
+			apiUrl: input.apiUrl,
+		}))
 	const built = await builder
 		.buildPublishTargets({
 			files,

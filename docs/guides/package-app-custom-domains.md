@@ -10,46 +10,33 @@ category: platform
 
 # Custom domains
 
-A package app normally lives on `*.kody.run`. A paid organization can also serve
-its apps on a hostname it owns, such as `apps.example.com`. Every paid
-organization can add custom domains; free organizations cannot. Kody uses
-Cloudflare for SaaS to route the hostname and issue its certificate.
+Paid organizations (not free) can serve package apps on a hostname they own,
+such as `apps.example.com`, through Cloudflare for SaaS.
 
-There are two kinds of binding:
+| `binding_kind` | Serves                                                                                                                                                                   |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `app`          | One app at the root (`https://apps.example.com/`). Private apps keep `kody.run` sign-in and access rules; turning internet visibility off keeps the domain, sign-in only |
+| `org`          | The org's private apps at `/{package-name}` (also `/packages/{package-name}`)                                                                                            |
 
-- **App** (`binding_kind: "app"`): one internet-visible (public) app, served at
-  the root of the hostname, for example `https://apps.example.com/`.
-- **Org** (`binding_kind: "org"`): the organization's private apps, served at
-  `https://apps.example.com/{package-name}` (`/packages/{package-name}` serves
-  the same app).
+Several verified app bindings: the canonical URL is
+[the first hostname lexically](../../packages/worker/src/package-app-custom-hostnames/lookup.ts).
+Verified means hostname and certificate both active.
 
 ## Which hostnames are allowed
 
-Use a hostname on a domain you control. Kody refuses these up front:
-
-- Anything under Kody's own domains: `kody.codes`, `kody.run`, and any other
-  domain Kody serves its app or package apps from. Package apps are never served
-  there, so app code stays separate from Kody sign-in cookies.
-- Anything under `workers.dev`.
-
-The same rule decides both registration and serving, so a hostname that Kody
-accepts is one it can serve.
-
-A subdomain such as `apps.example.com` is the easiest choice. A root domain such
-as `example.com` only works with a DNS provider that supports CNAME flattening
-or ALIAS records.
+Refused: anything under `kody.codes`, `kody.run` or other Kody-serving domains
+(keeping app code away from sign-in cookies), and `workers.dev`. Registration
+and serving share the rule. Prefer a subdomain; a root domain needs CNAME
+flattening or ALIAS.
 
 ## Set it up
 
-1. **Add the hostname.** Call `packageAppCustomHostnameAdd` with `hostname`,
-   `binding_kind`, and (for app bindings) `package_id`. Anyone with `org:write`
-   can also use **Settings > Custom domains** on a paid personal or team org.
-   TXT certificate validation (`ssl_method: "txt"`) lets the certificate issue
-   before traffic moves.
-2. **Publish the DNS records.** The result includes `setup.records`, the exact
-   records to add. Each one has a `type`, a full `name`, a `relative_name` (the
-   name without your domain, which most provider forms want), and a `value`.
-   Typically:
+1. **Add.** `packageAppCustomHostnameAdd` with `hostname`, `binding_kind`, and
+   `package_id` for app bindings (or **Settings > Custom domains** with
+   `org:write`). `ssl_method: "txt"` issues the certificate before traffic
+   moves.
+2. **Publish DNS** from `setup.records` (`type`, full `name`, `relative_name`,
+   `value`). Copy from the result, not this table:
 
    | Type  | Name                                   | Value              | Purpose     |
    | ----- | -------------------------------------- | ------------------ | ----------- |
@@ -57,58 +44,37 @@ or ALIAS records.
    | TXT   | `_cf-custom-hostname.apps.example.com` | value from `setup` | ownership   |
    | TXT   | `_acme-challenge.apps.example.com`     | value from `setup` | certificate |
 
-   Copy names and values from `setup.records`, not from this table.
-
-3. **Turn the proxy off.** Every record must be **DNS only**. In Cloudflare DNS
-   that is the grey cloud, not the orange one. A proxied record never validates,
-   and the hostname stays pending.
-4. **Wait.** Kody re-checks pending hostnames on its own: every few minutes for
-   the first hour, then less often, for up to 48 hours. You do not need to call
-   `packageAppCustomHostnameSync` in a loop. Most hostnames go active a few
-   minutes after DNS is published. Call sync once if you want an immediate
-   check; it returns the same `setup` block.
-5. **Done.** When the hostname goes active, Kody emails the owners and the
-   package's **Settings** page shows it as **Active**. The app serves on the
-   hostname.
+3. **DNS only.** Proxied (orange cloud) records never validate.
+4. **Wait.** Kody re-checks every few minutes for the first hour, then less
+   often, up to 48 hours; most go active within minutes. One
+   `packageAppCustomHostnameSync` forces a check (same `setup`); do not loop.
+5. **Active.** Owners get email and package **Settings** shows **Active**.
 
 ## Provider notes
 
-- **Cloudflare:** set Proxy status to DNS only (grey cloud).
-- **GoDaddy, Namecheap, Squarespace, Porkbun, and most registrars:** the Name
-  field adds your domain for you. Enter `relative_name` (for example `apps` or
-  `_cf-custom-hostname.apps`).
-- **Route 53, Google Cloud DNS, and zone-file editors:** enter the full `name`.
-- **CAA records:** if your domain has any, they must allow the certificate
-  authorities Cloudflare uses.
+- **Cloudflare:** DNS only (grey cloud).
+- **GoDaddy, Namecheap, Squarespace, Porkbun, most registrars:** enter
+  `relative_name` (for example `apps`).
+- **Route 53, Google Cloud DNS, zone files:** the full `name`.
+- **CAA records** must allow Cloudflare's certificate authorities.
 
 ## Status
 
-`packageAppCustomHostnameList` (and add, sync, org settings, and the package's
-Settings page) show a single `status` for each hostname:
+`packageAppCustomHostnameList` (and add, sync, settings) shows `status`:
 
-- **Pending** (`pending`): Cloudflare has not found the records yet, or the
-  certificate is still issuing. Kody keeps checking. The reason says what
-  Cloudflare is waiting on.
-- **Active** (`active`): the hostname and its certificate are both active, and
-  the app is serving.
-- **Needs attention** (`needs_attention`): a hostname that was never active did
-  not go active in 48 hours, or Cloudflare reported a terminal problem first, so
-  Kody stopped checking and emailed the owners. The reason says what to fix.
-  After fixing DNS, sync once and Kody starts checking again. Some Cloudflare
-  failures need the hostname removed and added again; the reason says when.
+- `pending`: records or certificate not ready; the reason says what is awaited.
+- `active`: serving.
+- `needs_attention`: never active within 48 hours, or a terminal Cloudflare
+  error; checks stop and owners get email. Fix DNS and sync once to resume; some
+  failures need remove and re-add (the reason says).
 
-The raw Cloudflare fields (`hostname_status`, `ssl_status`) are still there for
-debugging. When an active hostname's CNAME disappears, Kody keeps the hostname
-for a grace period before removing it.
-
-Remove a hostname with `packageAppCustomHostnameDelete`.
+Raw `hostname_status` and `ssl_status` remain for debugging. An active hostname
+whose CNAME disappears is kept for a grace period, then removed. Remove with
+`packageAppCustomHostnameDelete`.
 
 ## Abuse takedown (Kody admins)
 
-A Kody admin can take down any org's custom hostname (for example after a
-phishing or abuse report) with `adminPackageAppCustomHostnameRemove`. Pass the
-`hostname` and a `reason` of at least 10 characters. Kody deletes the hostname
-from Cloudflare for SaaS and from the database, so it stops serving right away.
-The audit log records the admin, hostname, owning org or package, and the
-reason. The org can add the hostname again within its normal limits, so pair a
-takedown with account action when the abuse is ongoing.
+`adminPackageAppCustomHostnameRemove` with `hostname` and a `reason` (10+
+characters) deletes it from Cloudflare and the database immediately and audits
+admin, hostname, owner and reason. The org can re-add within limits, so pair it
+with account action for ongoing abuse.

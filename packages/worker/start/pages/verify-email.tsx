@@ -1,11 +1,10 @@
 /** @jsxImportSource @emotion/react */
+import { TextLink } from '../components/text-link.tsx'
+import { Button } from '../components/button.tsx'
 import { ErrorAgentPromptButton } from '../components/error-agent-prompt-button.tsx'
 import { buildErrorAgentPrompt } from '#universal/error-agent-prompt.ts'
-import { SiteLink } from '../components/site-link.tsx'
 import {
 	cardCss,
-	getPrimaryButtonCss,
-	mutedLinkCss,
 	pageDescriptionCss,
 	pageHeaderCss,
 	pageTitleCss,
@@ -13,11 +12,26 @@ import {
 } from '#universal/styles/style-primitives.ts'
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import type { EmailVerificationOutcome } from '#universal/token-outcomes.ts'
+import { useShellData } from '../routes/__root.tsx'
+import { buildPendingVerificationPath } from '#client/routes/pending-verification-path.ts'
 
-export function VerifyEmailRoute({ data }: { data: EmailVerificationOutcome }) {
+export function VerifyEmailRoute({
+	data,
+	redirectTo = null,
+}: {
+	data: EmailVerificationOutcome
+	/** Post-verify destination to carry into the resend page. */
+	redirectTo?: string | null
+}) {
 	const isEmailChange = data.ok && data.kind === 'email_change'
 	const isEmailClaimRelease = data.ok && data.kind === 'email_claim_release'
 	const isEmailDestination = data.kind === 'email_destination'
+	const { session } = useShellData()
+	const offersResend =
+		!data.ok &&
+		data.kind === 'email_verify' &&
+		session !== null &&
+		!session.emailVerified
 	const title = data.ok
 		? isEmailChange
 			? 'Email changed'
@@ -105,16 +119,28 @@ export function VerifyEmailRoute({ data }: { data: EmailVerificationOutcome }) {
 						flexWrap: 'wrap',
 					}}
 				>
-					<SiteLink
-						href={ctaHref}
-						css={data.ok || isEmailDestination ? ctaButtonCss : mutedLinkCss}
-					>
-						{ctaLabel}
-					</SiteLink>
+					{offersResend ? (
+						<Button
+							href={buildPendingVerificationPath(redirectTo)}
+							variant="primary"
+							size="md"
+						>
+							Resend verification email
+						</Button>
+					) : null}
+					{data.ok || isEmailDestination ? (
+						<Button href={ctaHref} variant="primary" size="md">
+							{ctaLabel}
+						</Button>
+					) : (
+						<TextLink tone="muted" href={ctaHref}>
+							{ctaLabel}
+						</TextLink>
+					)}
 					{ctaHref === '/account' ? null : (
-						<SiteLink href="/account" css={mutedLinkCss}>
+						<TextLink tone="muted" href="/account">
 							Account
-						</SiteLink>
+						</TextLink>
 					)}
 				</div>
 			</div>
@@ -127,10 +153,4 @@ const pageCss = {
 	maxWidth: '36rem',
 	margin: '0 auto',
 	gap: spacing.lg,
-}
-
-const ctaButtonCss = {
-	...getPrimaryButtonCss({ size: 'lg', weight: 'semibold' }),
-	display: 'inline-flex',
-	textDecoration: 'none',
 }

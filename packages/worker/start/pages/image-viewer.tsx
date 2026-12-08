@@ -1,28 +1,16 @@
 /** @jsxImportSource @emotion/react */
+import { useHotkeys } from '@tanstack/react-hotkeys'
+import { appHotkeys } from '../commands/hotkeys.ts'
+import { ShortcutContext } from '../commands/shortcut-context.tsx'
 import { ContextMenuSurface } from '../components/context-menu-surface.tsx'
 import { createPortal } from 'react-dom'
-import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useContext, useRef, useState } from 'react'
+import { useLayoutMeasure } from '../lib/primitives.ts'
 import { FileAnchorContext } from './file-anchor-context.ts'
 import { FileAnchorMarker } from './file-anchor-markers.tsx'
-import { colors, typography } from '#universal/styles/tokens.ts'
+import { Button } from '../components/button.tsx'
+import { colors, typography, spacing } from '#universal/styles/tokens.ts'
 
-const control = {
-	display: 'inline-grid',
-	placeItems: 'center',
-	minWidth: 28,
-	height: 28,
-	border: 0,
-	borderRadius: 5,
-	background: 'transparent',
-	color: colors.text,
-	font: 'inherit',
-	cursor: 'pointer',
-	padding: '0 7px',
-	'&:hover': {
-		background: `color-mix(in srgb, ${colors.text} 8%, transparent)`,
-	},
-	'&:disabled': { opacity: 0.4, cursor: 'default' },
-}
 const clamp = (value: number) => Math.min(16, Math.max(0.02, value))
 
 export function ImageViewer({ src, name }: { src: string; name: string }) {
@@ -36,6 +24,7 @@ export function ImageViewer({ src, name }: { src: string; name: string }) {
 
 	const dialog = useRef<HTMLDialogElement>(null)
 	const viewport = useRef<HTMLDivElement>(null)
+	const surface = useRef<HTMLDivElement>(null)
 	const image = useRef<HTMLImageElement>(null)
 	const [size, setSize] = useState({ width: 0, height: 0 })
 	const [bounds, setBounds] = useState({ width: 0, height: 0 })
@@ -62,15 +51,19 @@ export function ImageViewer({ src, name }: { src: string; name: string }) {
 	const scaleRef = useRef(scale)
 	scaleRef.current = scale
 
-	useEffect(() => {
-		const img = image.current
-		if (img?.complete && img.naturalWidth) {
-			setSize({ width: img.naturalWidth, height: img.naturalHeight })
-		}
-	}, [src, fullscreen])
+	const imageRef = useCallback(
+		(img: HTMLImageElement | null) => {
+			image.current = img
+			if (img?.complete && img.naturalWidth) {
+				setSize({ width: img.naturalWidth, height: img.naturalHeight })
+			}
+		},
+		// oxlint-disable-next-line react/exhaustive-deps -- re-read a cached image after a source or fullscreen change
+		[src, fullscreen],
+	)
 
-	useEffect(() => {
-		const element = viewport.current
+	const viewportRef = useCallback((element: HTMLDivElement | null) => {
+		viewport.current = element
 		if (!element) return
 		const observer = new ResizeObserver(([entry]) => {
 			if (entry)
@@ -80,8 +73,22 @@ export function ImageViewer({ src, name }: { src: string; name: string }) {
 				})
 		})
 		observer.observe(element)
-		return () => observer.disconnect()
-	}, [fullscreen])
+		function wheel(event: WheelEvent) {
+			if (!event.ctrlKey && !event.metaKey) return
+			event.preventDefault()
+			latestZoom.current(
+				scaleRef.current * Math.exp(-event.deltaY * 0.01),
+				event.clientX,
+				event.clientY,
+			)
+		}
+		element.addEventListener('wheel', wheel, { passive: false })
+		return () => {
+			viewport.current = null
+			observer.disconnect()
+			element.removeEventListener('wheel', wheel)
+		}
+	}, [])
 
 	function zoom(value: number, clientX?: number, clientY?: number) {
 		const element = viewport.current
@@ -103,7 +110,10 @@ export function ImageViewer({ src, name }: { src: string; name: string }) {
 		setMode('manual')
 	}
 
-	useLayoutEffect(() => {
+	const latestZoom = useRef(zoom)
+	latestZoom.current = zoom
+
+	useLayoutMeasure(() => {
 		const element = viewport.current
 		const img = image.current
 		const point = anchor.current
@@ -116,33 +126,44 @@ export function ImageViewer({ src, name }: { src: string; name: string }) {
 		element.scrollTop += imageBox.top - box.top + point.imageY * scale - point.y
 	}, [scale, mode])
 
-	useEffect(() => {
-		const element = viewport.current
-		if (!element) return
-		function wheel(event: WheelEvent) {
-			if (!event.ctrlKey && !event.metaKey) return
-			event.preventDefault()
-			zoom(
-				scaleRef.current * Math.exp(-event.deltaY * 0.01),
-				event.clientX,
-				event.clientY,
-			)
-		}
-		element.addEventListener('wheel', wheel, { passive: false })
-		return () => element.removeEventListener('wheel', wheel)
-	})
-
-	useLayoutEffect(() => {
-		const element = dialog.current
-		if (fullscreen && element && !element.open) element.showModal()
-		if (!fullscreen && element?.open) element.close()
-	}, [fullscreen])
+	const dialogRef = useCallback(
+		(element: HTMLDialogElement | null) => {
+			dialog.current = element
+			if (fullscreen && element && !element.open) element.showModal()
+			if (!fullscreen && element?.open) element.close()
+		},
+		[fullscreen],
+	)
 
 	function toggleFullscreen() {
 		anchor.current = null
 		points.current.clear()
 		setFullscreen((value) => !value)
 	}
+
+	useHotkeys(
+		[
+			{
+				hotkey: appHotkeys['image.zoomIn'],
+				callback: () => zoom(scale * 1.25),
+			},
+			{
+				hotkey: appHotkeys['image.zoomInEquals'],
+				callback: () => zoom(scale * 1.25),
+			},
+			{
+				hotkey: appHotkeys['image.zoomOut'],
+				callback: () => zoom(scale / 1.25),
+			},
+			{ hotkey: appHotkeys['image.fit'], callback: () => resetFit() },
+			{ hotkey: appHotkeys['image.actual'], callback: () => zoom(1) },
+			{
+				hotkey: appHotkeys['image.fullscreen'],
+				callback: () => toggleFullscreen(),
+			},
+		],
+		{ target: surface },
+	)
 
 	function resetFit() {
 		anchor.current = null
@@ -183,16 +204,7 @@ export function ImageViewer({ src, name }: { src: string; name: string }) {
 			}}
 		>
 			<div
-				onKeyDown={(event) => {
-					if (event.ctrlKey || event.metaKey || event.altKey) return
-					if (event.key === '+' || event.key === '=') zoom(scale * 1.25)
-					else if (event.key === '-') zoom(scale / 1.25)
-					else if (event.key === '0') resetFit()
-					else if (event.key === '1') zoom(1)
-					else if (event.key.toLowerCase() === 'f') void toggleFullscreen()
-					else return
-					event.preventDefault()
-				}}
+				ref={surface}
 				css={{
 					flex: 1,
 					minHeight: 0,
@@ -208,31 +220,34 @@ export function ImageViewer({ src, name }: { src: string; name: string }) {
 						alignItems: 'center',
 						justifyContent: 'center',
 						flexWrap: 'wrap',
-						gap: 3,
-						padding: '5px 10px',
+						gap: spacing.xs,
+						padding: `${spacing.xs} ${spacing.sm}`,
 						fontSize: typography.fontSize.xs,
 						borderBottom: `1px solid ${colors.borderSubtle}`,
 						flexShrink: 0,
 					}}
 				>
 					{pins.size > 0 && (
-						<button
+						<Button
 							type="button"
-							css={control}
+							variant="ghost"
+							size="xs"
 							onClick={() => setShowMarkers((value) => !value)}
 						>
 							{showMarkers ? 'Hide markers' : 'Show markers'}
-						</button>
+						</Button>
 					)}
-					<button
-						css={control}
+					<Button
+						variant="ghost"
+						size="xs"
+						iconOnly
 						aria-label="Zoom out"
 						title="Zoom out (−)"
 						disabled={!size.width || scale <= 0.02}
 						onClick={() => zoom(scale / 1.25)}
 					>
 						−
-					</button>
+					</Button>
 					<output
 						aria-label="Zoom level"
 						css={{
@@ -244,33 +259,39 @@ export function ImageViewer({ src, name }: { src: string; name: string }) {
 					>
 						{Math.round(scale * 100)}%
 					</output>
-					<button
-						css={control}
+					<Button
+						variant="ghost"
+						size="xs"
+						iconOnly
 						aria-label="Zoom in"
 						title="Zoom in (+)"
 						disabled={!size.width || scale >= 16}
 						onClick={() => zoom(scale * 1.25)}
 					>
 						+
-					</button>
-					<button
-						css={control}
+					</Button>
+					<Button
+						variant="ghost"
+						size="xs"
 						aria-pressed={mode === 'fit'}
 						onClick={resetFit}
 						title="Fit to panel (0)"
 					>
 						Fit
-					</button>
-					<button
-						css={control}
+					</Button>
+					<Button
+						variant="ghost"
+						size="xs"
 						aria-label="Actual size"
 						title="Actual size (1)"
 						onClick={() => zoom(1)}
 					>
 						1:1
-					</button>
-					<button
-						css={control}
+					</Button>
+					<Button
+						variant="ghost"
+						size="xs"
+						iconOnly
 						aria-label={fullscreen ? 'Exit fullscreen' : 'Fullscreen'}
 						title={fullscreen ? 'Exit fullscreen' : 'Fullscreen (F)'}
 						onClick={() => void toggleFullscreen()}
@@ -292,15 +313,15 @@ export function ImageViewer({ src, name }: { src: string; name: string }) {
 								}
 							/>
 						</svg>
-					</button>
+					</Button>
 				</div>
 				{error && (
-					<p role="status" css={{ margin: 8 }}>
+					<p role="status" css={{ margin: spacing.sm }}>
 						{error}
 					</p>
 				)}
 				<div
-					ref={viewport}
+					ref={viewportRef}
 					role="region"
 					aria-label="Image viewer"
 					tabIndex={-1}
@@ -378,7 +399,7 @@ export function ImageViewer({ src, name }: { src: string; name: string }) {
 					>
 						<div css={{ position: 'relative' }}>
 							<img
-								ref={image}
+								ref={imageRef}
 								src={src}
 								alt={name}
 								draggable={false}
@@ -437,8 +458,10 @@ export function ImageViewer({ src, name }: { src: string; name: string }) {
 	)
 	return (
 		<>
+			<ShortcutContext id="image" />
+			{/* oxlint-disable-next-line kody-custom/no-raw-dialog -- full-screen image viewer owns its own chrome and keyboard paging. */}
 			<dialog
-				ref={dialog}
+				ref={dialogRef}
 				aria-label={`Image viewer: ${name}`}
 				onCancel={() => setFullscreen(false)}
 				onClose={() => setFullscreen(false)}

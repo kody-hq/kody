@@ -1,5 +1,5 @@
 import type { JSONContent } from '@tiptap/core'
-import { Fragment, type Node } from '@tiptap/pm/model'
+import { Fragment, type Node, type NodeSpec } from '@tiptap/pm/model'
 import { tableNodes } from '@tiptap/pm/tables'
 import {
 	isPageListKind,
@@ -28,7 +28,7 @@ export const pageTableNodes = {
 	},
 }
 
-function textToDocument(block: PageText): JSONContent[] {
+function textToDocument(block: PageText): Array<JSONContent> {
 	return pageTextRuns(block).flatMap(({ text, styles, href }) =>
 		text.split('\n').flatMap((line, index) => [
 			...(index ? [{ type: 'hardBreak' }] : []),
@@ -60,6 +60,60 @@ function textToDocument(block: PageText): JSONContent[] {
 	)
 }
 
+export const workspaceContentsNode = {
+	group: 'block',
+	atom: true,
+	attrs: { id: { default: null }, kind: { default: null } },
+} satisfies NodeSpec
+
+export const workspaceTextAttributes = {
+	id: { default: null },
+	kind: { default: 'paragraph' },
+	checked: { default: null },
+	title: { default: null },
+	listDepth: { default: null },
+}
+
+const tableCellAttributes = {
+	colspan: { default: 1 },
+	rowspan: { default: 1 },
+	colwidth: { default: null },
+}
+
+export const workspaceTableNodes = {
+	workspaceTable: {
+		group: 'block',
+		content: 'workspaceTableRow+',
+		tableRole: 'table',
+		attrs: { id: { default: null } },
+	},
+	workspaceTableRow: {
+		content: '(workspaceTableCell | workspaceTableHeader)+',
+		tableRole: 'row',
+	},
+	workspaceTableCell: {
+		content: 'inline*',
+		tableRole: 'cell',
+		isolating: true,
+		attrs: tableCellAttributes,
+	},
+	workspaceTableHeader: {
+		content: 'inline*',
+		tableRole: 'header_cell',
+		isolating: true,
+		attrs: tableCellAttributes,
+	},
+} satisfies Record<string, NodeSpec>
+
+export function inlineContent(value: string): Array<JSONContent> {
+	return value
+		.split('\n')
+		.flatMap((text, index) => [
+			...(index ? [{ type: 'hardBreak' }] : []),
+			...(text ? [{ type: 'text', text }] : []),
+		])
+}
+
 function blockToDocument(block: PageBlock): JSONContent {
 	switch (block.kind) {
 		case 'file':
@@ -74,7 +128,11 @@ function blockToDocument(block: PageBlock): JSONContent {
 				},
 			}
 		case 'toc':
-			return { type: 'workspaceContents', attrs: { id: block.id } }
+		case 'contents':
+			return {
+				type: 'workspaceContents',
+				attrs: { id: block.id, kind: block.kind },
+			}
 		case 'table':
 			return {
 				type: 'table',
@@ -97,20 +155,21 @@ function blockToDocument(block: PageBlock): JSONContent {
 				attrs: {
 					id: block.id,
 					kind: block.kind,
-					checked: block.checked ?? null,
-					listDepth: block.listDepth ?? null,
+					checked: 'checked' in block ? (block.checked ?? null) : null,
+					title: 'title' in block ? block.title : null,
+					listDepth: 'listDepth' in block ? (block.listDepth ?? null) : null,
 				},
 				content: textToDocument(block),
 			}
 	}
 }
 
-export function pageBlocksToDocument(blocks: PageBlock[]): JSONContent {
+export function pageBlocksToDocument(blocks: Array<PageBlock>): JSONContent {
 	return { type: 'doc', content: blocks.map(blockToDocument) }
 }
 
-function readTextMarks(node: Node): PageTextMark[] {
-	const byStyle = new Map<PageTextMark['style'], PageTextMark[]>()
+function readTextMarks(node: Node): Array<PageTextMark> {
+	const byStyle = new Map<PageTextMark['style'], Array<PageTextMark>>()
 	const links: Array<PageTextMark & { style: 'link' }> = []
 	node.forEach((child, offset) => {
 		if (!child.isText) return
@@ -156,7 +215,7 @@ function readTable(node: Node): Extract<PageBlock, { kind: 'table' }> {
 	node.forEach((row) => {
 		const cells: (typeof rows)[number] = []
 		row.forEach((cell) => {
-			const paragraphs: PageText[] = []
+			const paragraphs: Array<PageText> = []
 			cell.forEach((paragraph) => paragraphs.push(readBlockText(paragraph)))
 			cells.push({
 				paragraphs,
@@ -174,9 +233,9 @@ export function projectPageBlockOrder(
 	doc: Node,
 	ranks: { get(id: string): number | undefined },
 ): Node {
-	const children: Node[] = []
-	const ranked: { node: Node; id: string; rank: number }[] = []
-	const slots: number[] = []
+	const children: Array<Node> = []
+	const ranked: Array<{ node: Node; id: string; rank: number }> = []
+	const slots: Array<number> = []
 	doc.forEach((node, _offset, index) => {
 		children.push(node)
 		const id = node.attrs.id
@@ -228,7 +287,7 @@ export function mapPageBlockPosition(
 export function pageDocumentInStorageOrder(stored: Node, edited: Node): Node {
 	const incoming = new Map<string, Node>()
 	edited.forEach((node) => incoming.set(node.attrs.id, node))
-	const retained: Node[] = []
+	const retained: Array<Node> = []
 	const retainedIds = new Set<string>()
 	stored.forEach((node) => {
 		const replacement = incoming.get(node.attrs.id)
@@ -237,15 +296,15 @@ export function pageDocumentInStorageOrder(stored: Node, edited: Node): Node {
 		retainedIds.add(node.attrs.id)
 	})
 	let index = 0
-	const children: Node[] = []
+	const children: Array<Node> = []
 	edited.forEach((node) => {
 		children.push(retainedIds.has(node.attrs.id) ? retained[index++]! : node)
 	})
 	return edited.copy(Fragment.fromArray(children))
 }
 
-export function pageDocumentToBlocks(doc: Node): PageBlock[] {
-	const blocks: PageBlock[] = []
+export function pageDocumentToBlocks(doc: Node): Array<PageBlock> {
+	const blocks: Array<PageBlock> = []
 	doc.forEach((node) => {
 		if (node.type.name === 'workspaceFile') {
 			blocks.push({
@@ -265,7 +324,24 @@ export function pageDocumentToBlocks(doc: Node): PageBlock[] {
 			return
 		}
 		if (node.type.name === 'workspaceContents') {
-			blocks.push({ id: node.attrs.id, kind: 'toc' })
+			blocks.push({ id: node.attrs.id, kind: node.attrs.kind ?? 'contents' })
+			return
+		}
+		if (node.type.name === 'workspaceTable') {
+			const rows: Extract<PageBlock, { kind: 'table' }>['rows'] = []
+			node.forEach((row) => {
+				const cells: (typeof rows)[number] = []
+				row.forEach((cell) =>
+					cells.push({
+						paragraphs: [readBlockText(cell)],
+						...(cell.type.name === 'workspaceTableHeader' && { header: true }),
+						...(cell.attrs.colspan > 1 && { colspan: cell.attrs.colspan }),
+						...(cell.attrs.rowspan > 1 && { rowspan: cell.attrs.rowspan }),
+					}),
+				)
+				rows.push(cells)
+			})
+			blocks.push({ id: node.attrs.id, kind: 'table', rows })
 			return
 		}
 		if (node.type.name === 'table') {
@@ -276,6 +352,9 @@ export function pageDocumentToBlocks(doc: Node): PageBlock[] {
 			id: node.attrs.id,
 			kind: node.attrs.kind,
 			...readBlockText(node),
+			...((node.attrs.kind === 'collapse' || node.attrs.kind === 'link') && {
+				title: node.attrs.title ?? '',
+			}),
 			...(node.attrs.checked !== null && { checked: node.attrs.checked }),
 			...(isPageListKind(node.attrs.kind) &&
 				node.attrs.listDepth && { listDepth: node.attrs.listDepth }),

@@ -50,7 +50,7 @@ test('repository search preserves visibility decisions and the authenticated wor
 		data: { orgSlug: 'team', kind: 'repository', query: '' },
 	})
 	expect(state.repositories).toHaveBeenLastCalledWith({
-		data: { slug: 'team', query: '' },
+		data: { slug: 'team', query: '', includeSignifierCounts: false },
 	})
 	expect(results.map((item) => item.title)).toEqual(['Visible'])
 	expect(results[0]?.href).toBe('/@team/visible')

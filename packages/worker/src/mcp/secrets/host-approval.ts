@@ -1,12 +1,13 @@
 import type { StorageContext } from '#mcp/storage.ts'
+import { routes } from '#universal/routes.ts'
 import {
 	classifyApprovalHosts,
 	type ClassifiedApprovalHosts,
-} from './approval-host-shape.ts'
+} from '#universal/approval-host-shape.ts'
 import { normalizeBulkPackageSecretApprovalNames } from './package-approval-url.ts'
 import type { SecretScope } from './types.ts'
 
-const connectSecretsPath = '/connect/secrets'
+const legacyConnectSecretsPath = '/connect/secrets'
 const maxBulkHostApprovalHosts = 20
 
 export function classifyBulkApprovalHosts(
@@ -15,12 +16,31 @@ export function classifyBulkApprovalHosts(
 	return classifyApprovalHosts(hosts, { limit: maxBulkHostApprovalHosts })
 }
 
-export function normalizeBulkHostApprovalHosts(hosts: Array<string>) {
+function normalizeBulkHostApprovalHosts(hosts: Array<string>) {
 	return classifyBulkApprovalHosts(hosts).valid
+}
+
+/**
+ * Every host or placement approval link starts here so its path names the org
+ * that owns the credential: `/@{slug}/-/connect/secrets`. Without an org it
+ * falls back to `/connect/secrets`, which finds the owning org or asks.
+ */
+export function buildConnectSecretsUrl(input: {
+	baseUrl: string
+	orgSlug: string | null
+}) {
+	const orgSlug = input.orgSlug?.trim()
+	return new URL(
+		orgSlug
+			? routes.orgConnectSecrets.href({ orgSlug })
+			: legacyConnectSecretsPath,
+		input.baseUrl,
+	)
 }
 
 export function buildSecretHostApprovalUrl(input: {
 	baseUrl: string
+	orgSlug: string | null
 	name: string
 	scope: SecretScope
 	requestedHost: string
@@ -28,6 +48,7 @@ export function buildSecretHostApprovalUrl(input: {
 }) {
 	return buildSecretHostBulkApprovalUrl({
 		baseUrl: input.baseUrl,
+		orgSlug: input.orgSlug,
 		names: [input.name],
 		hosts: [input.requestedHost],
 		scope: input.scope,
@@ -37,6 +58,7 @@ export function buildSecretHostApprovalUrl(input: {
 
 export function buildSecretHostBulkApprovalUrl(input: {
 	baseUrl: string
+	orgSlug: string | null
 	names: Array<string>
 	hosts: Array<string>
 	scope?: SecretScope
@@ -50,7 +72,7 @@ export function buildSecretHostBulkApprovalUrl(input: {
 	if (hosts.length === 0) {
 		throw new Error('At least one host is required for host approval.')
 	}
-	const url = new URL(connectSecretsPath, input.baseUrl)
+	const url = buildConnectSecretsUrl(input)
 	if (names.length === 1) {
 		url.searchParams.set('name', names[0] ?? '')
 	} else {
@@ -63,6 +85,7 @@ export function buildSecretHostBulkApprovalUrl(input: {
 
 export function buildSecretHostBulkApprovalUrlIfNeeded(input: {
 	baseUrl: string
+	orgSlug: string | null
 	names: Array<string>
 	hosts: Array<string>
 	scope?: SecretScope
@@ -73,6 +96,7 @@ export function buildSecretHostBulkApprovalUrlIfNeeded(input: {
 	if (names.length < 2 && hosts.length < 2) return null
 	return buildSecretHostBulkApprovalUrl({
 		baseUrl: input.baseUrl,
+		orgSlug: input.orgSlug,
 		names,
 		hosts,
 		scope: input.scope,
@@ -80,7 +104,8 @@ export function buildSecretHostBulkApprovalUrlIfNeeded(input: {
 	})
 }
 
-function applyHostApprovalScopeParams(
+/** Adds `scope` plus the package or session id an approval link names. */
+export function applyHostApprovalScopeParams(
 	url: URL,
 	scope: SecretScope,
 	storageContext: StorageContext | null | undefined,

@@ -5,22 +5,12 @@ import {
 	assertSameOriginMutation,
 	verifyAccessJwt,
 } from './access-auth.ts'
-import {
-	BackupError,
-	backupPayload,
-	restExportSourceDatabases,
-	errorCode,
-	isBackupEnabled,
-	safeLog,
-	utcDay,
-	workflowInstanceId,
-} from './backup-policy.ts'
+import { BackupError, errorCode, safeLog } from './backup-policy.ts'
 import type { BackupEnvironment } from './backup-types.ts'
 import {
 	htmlResponse,
 	renderDashboard,
-	renderDrillReport,
-	renderEnqueueResult,
+	renderPacedDrillStatusPage,
 	renderMessagePage,
 	renderRestoreAlreadyStartedPage,
 	renderRestorePreparePage,
@@ -35,7 +25,13 @@ import {
 	issueRestoreConfirmToken,
 	verifyRestoreConfirmToken,
 } from './restore-confirm-token.ts'
-import { runRestoreDrill } from './restore-drill.ts'
+import {
+	dayFromPacedDrillRunId,
+	latestPacedSealedDay,
+	requirePacedSealedDay,
+	pacedDrillRunId,
+	readPacedDrillProgress,
+} from './paced-restore-drill.ts'
 import {
 	dayFromSealWorkflowInstanceId,
 	describeSealStatus,
@@ -43,14 +39,15 @@ import {
 	sealStatusResponseStatus,
 } from './seal-day-run.ts'
 import { handleDrOpsMaintenanceRequest } from './dr-ops-maintenance.ts'
-import { enqueueBackup, enqueueWorkflow } from './workflow-trigger.ts'
+import { enqueueWorkflow } from './workflow-trigger.ts'
+import { mediaType } from '@kody-internal/shared/media-type.ts'
 
 async function readForm(request: Request): Promise<URLSearchParams> {
-	const contentType = request.headers.get('content-type') ?? ''
-	if (contentType.includes('application/x-www-form-urlencoded')) {
+	const contentType = mediaType(request.headers.get('content-type'))
+	if (contentType === 'application/x-www-form-urlencoded') {
 		return new URLSearchParams(await request.text())
 	}
-	if (contentType.includes('multipart/form-data')) {
+	if (contentType === 'multipart/form-data') {
 		const form = await request.formData()
 		const params = new URLSearchParams()
 		for (const [key, value] of form.entries()) {
@@ -76,7 +73,11 @@ function requireDay(value: string | null): string {
 		throw new BackupError('invalid-day', 'day is required')
 	}
 	const day = value.trim()
-	assertBackupDay(day)
+	try {
+		assertBackupDay(day)
+	} catch {
+		throw new BackupError('invalid-day', 'day must be YYYY-MM-DD')
+	}
 	return day
 }
 
@@ -134,6 +135,23 @@ async function handleAuthenticated(
 		}
 	}
 
+	if (request.method === 'GET' && path === '/paced-drill-status') {
+		const runId = url.searchParams.get('id') ?? ''
+		const progress = await readPacedDrillProgress(env, runId)
+		if (progress === null) {
+			return htmlResponse(
+				renderPacedDrillStatusPage({
+					runId,
+					day: dayFromPacedDrillRunId(runId) ?? '',
+					status: 'running',
+					updatedAt: 'not yet, the run is queued',
+					sources: [],
+				}),
+			)
+		}
+		return htmlResponse(renderPacedDrillStatusPage(progress))
+	}
+
 	if (request.method === 'GET' && path === '/restore-status') {
 		const id = url.searchParams.get('id')
 		if (!id) {
@@ -180,37 +198,6 @@ async function handleAuthenticated(
 	const form = await readForm(request)
 
 	switch (path) {
-		case '/actions/run-backup': {
-			if (!isBackupEnabled(env)) {
-				throw new BackupError(
-					'backup-disabled',
-					'backups are disabled by enable gate',
-				)
-			}
-			const scheduledAt = new Date()
-			const sources = restExportSourceDatabases(env)
-			const results: Array<string> = []
-			for (const source of sources) {
-				const payload = backupPayload(env, scheduledAt, source)
-				const result = await enqueueBackup(
-					env.BACKUP_WORKFLOW,
-					source.id,
-					payload,
-				)
-				safeLog({
-					event: 'ui-run-backup',
-					status: 'success',
-					day: payload.day,
-					instanceId: workflowInstanceId(source.id, payload.day),
-					databaseId: source.id,
-					databaseName: source.name,
-				})
-				results.push(`${source.name}: ${result}`)
-			}
-			return htmlResponse(
-				renderEnqueueResult(utcDay(scheduledAt), results.join('; ')),
-			)
-		}
 		case '/actions/seal-day': {
 			const day = requireDay(form.get('day'))
 			const instanceId = sealDayWorkflowInstanceId(day)
@@ -225,21 +212,23 @@ async function handleAuthenticated(
 			location.searchParams.set('id', instanceId)
 			return seeOther(location.toString())
 		}
-		case '/actions/run-drill': {
-			const day = requireDay(form.get('day'))
-			const report = await runRestoreDrill(env, day, {
-				database: form.get('database') ?? undefined,
-			})
+		case '/actions/run-paced-drill': {
+			const now = new Date()
+			const requestedDay = form.get('day')?.trim() ?? ''
+			const day = requestedDay
+				? await requirePacedSealedDay(env, requireDay(requestedDay))
+				: await latestPacedSealedDay(env, now)
+			const runId = pacedDrillRunId(day, now)
+			await enqueueWorkflow(env.PACED_DRILL_WORKFLOW, runId, { runId, day })
 			safeLog({
-				event: 'ui-run-drill',
-				status: report.errorCode === null ? 'success' : 'failure',
+				event: 'ui-run-paced-drill',
+				status: 'success',
 				day,
-				errorCode: report.errorCode ?? undefined,
+				instanceId: runId,
 			})
-			return htmlResponse(
-				renderDrillReport(report),
-				report.errorCode === null ? 200 : 500,
-			)
+			const location = new URL('/paced-drill-status', request.url)
+			location.searchParams.set('id', runId)
+			return seeOther(location.toString())
 		}
 		case '/actions/restore/prepare': {
 			const day = requireDay(form.get('day'))
@@ -255,9 +244,7 @@ async function handleAuthenticated(
 				renderRestorePreparePage({
 					day,
 					sourceDatabaseName: env.SOURCE_DATABASE_NAME,
-					sqlObjectKey: validated.sqlObjectKey,
-					sqlBytes: validated.sqlBytes,
-					sqlSha256: validated.sqlSha256,
+					pacedSourceNames: validated.pacedSources.map((source) => source.name),
 					token,
 				}),
 			)

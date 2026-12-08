@@ -1,9 +1,10 @@
 import { deepEqual } from '@tanstack/react-router'
 
 declare module '@tanstack/router-core' {
+	// oxlint-disable-next-line typescript/consistent-type-definitions -- declaration merging
 	interface StaticDataRouteOption {
-		presentationSearchKeys?: readonly string[]
-		filterSearchKeys?: readonly string[]
+		presentationSearchKeys?: ReadonlyArray<string>
+		filterSearchKeys?: ReadonlyArray<string>
 	}
 }
 type Location = { pathname: string; searchStr: string; hash: string }
@@ -16,11 +17,14 @@ type Match = {
 	error: unknown
 	context: unknown
 	staticData: {
-		presentationSearchKeys?: readonly string[]
-		filterSearchKeys?: readonly string[]
+		presentationSearchKeys?: ReadonlyArray<string>
+		filterSearchKeys?: ReadonlyArray<string>
 	}
 }
-export type CommittedPage = { location: Location; matches: readonly Match[] }
+export type CommittedPage = {
+	location: Location
+	matches: ReadonlyArray<Match>
+}
 
 /** Tracking and return-path keys stay in the URL; they do not authorize a new read. */
 function isAttributionSearchKey(key: string) {
@@ -36,7 +40,7 @@ function isAttributionSearchKey(key: string) {
 export function isPresentationNavigation(input: {
 	committed: CommittedPage | null
 	location: Location
-	matches: readonly Match[]
+	matches: ReadonlyArray<Match>
 	actorKey: string | null
 }) {
 	const { committed, location, matches, actorKey } = input

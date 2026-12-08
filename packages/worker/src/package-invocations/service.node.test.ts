@@ -1,3 +1,4 @@
+import { DeadlineExceededError } from '@kody-internal/shared/with-deadline.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 import * as credentialClientModule from '#worker/credentials/credential-client.ts'
@@ -904,6 +905,20 @@ test('invokePackageExport stores terminal failures for execution errors and miss
 		})
 	}
 
+	const storageMoving = new Error(
+		'storage_moving: this package storage is moving to another org; retry shortly.',
+	)
+	runMock.mockResolvedValue({ error: storageMoving, logs: [] })
+	expect(
+		await invoke(db, dispatchRequest('evt-storage-moving', fromGateway)),
+	).toMatchObject({
+		status: 503,
+		body: {
+			ok: false,
+			error: { code: 'storage_moving', message: storageMoving.message },
+		},
+	})
+
 	runMock.mockClear()
 	const missingExport = () =>
 		invoke(
@@ -925,6 +940,71 @@ test('invokePackageExport stores terminal failures for execution errors and miss
 		})
 	}
 	expect(runMock).not.toHaveBeenCalled()
+})
+
+test('a platform authorization fault frees its key so an explicit replay runs again; a real denial stays saved', async () => {
+	const db = createDatabase()
+	seedPackageResolution()
+	const fromGateway = { source: 'discord-gateway' }
+	runMock.mockResolvedValue({
+		error:
+			'Export error: Kody could not verify permissions for this request (authorization_unavailable). Retry after 30 seconds.',
+		logs: [],
+	})
+	expect(
+		await invoke(db, dispatchRequest('evt-authz-unavailable', fromGateway)),
+	).toMatchObject({
+		status: 503,
+		body: { ok: false, error: { code: 'authorization_unavailable' } },
+	})
+	runMock.mockClear()
+	runMock.mockResolvedValue({ result: { ok: true }, logs: [] })
+	expect(
+		await invoke(db, dispatchRequest('evt-authz-unavailable', fromGateway)),
+	).toMatchObject({ status: 200, body: { ok: true } })
+	expect(runMock).toHaveBeenCalledTimes(1)
+
+	runMock.mockClear()
+	runMock.mockResolvedValue({
+		error:
+			'Kody returned insufficient_scope: your org role does not grant "package:execute".',
+		logs: [],
+	})
+	for (const replayed of [false, true]) {
+		expect(
+			await invoke(db, dispatchRequest('evt-authz-denied', fromGateway)),
+		).toMatchObject({
+			status: 500,
+			body: {
+				ok: false,
+				error: { code: 'execution_failed' },
+				idempotency: { key: 'evt-authz-denied', replayed },
+			},
+		})
+	}
+	expect(runMock).toHaveBeenCalledTimes(1)
+})
+
+test('a run its caller deadline cancelled frees its key so an explicit replay runs again', async () => {
+	const db = createDatabase()
+	seedPackageResolution()
+	const request = dispatchRequest('evt-deadline', { source: 'discord-gateway' })
+	const deadline = new AbortController()
+	runMock.mockImplementation(async () => {
+		deadline.abort(new DeadlineExceededError('test.invoke', 360_000))
+		return { error: new Error('Run was cancelled by its caller.'), logs: [] }
+	})
+	expect(
+		(await invoke(db, request, createToken(), deadline.signal)).status,
+	).toBe(500)
+
+	runMock.mockReset()
+	runMock.mockResolvedValue({ result: { ok: true }, logs: [] })
+	expect(await invoke(db, request)).toMatchObject({
+		status: 200,
+		body: { ok: true, idempotency: { replayed: false } },
+	})
+	expect(runMock).toHaveBeenCalledTimes(1)
 })
 
 test('invokePackageExport treats a missing npm-backed runtime bundle as retryable artifact prep', async () => {
@@ -1240,14 +1320,15 @@ test('disconnect finish failure still allows a terminal ledger finish', async ()
 				(row) => row['status'] === 'error' || row['status'] === 'success',
 			),
 		).toBe(true)
+		// The aborted run ends as a platform fault, so its key is freed rather
+		// than saved; either way the claim is not left in progress.
 		expect(
 			db.runLog.ledgerRows.some(
 				(row) =>
 					row.idempotencyKey === 'disconnect-finish-fail' &&
-					row.status !== 'in_progress',
+					row.status === 'in_progress',
 			),
-		).toBe(true)
-		expect(finishSpy.mock.calls.length).toBeGreaterThanOrEqual(2)
+		).toBe(false)
 		expect(consoleWarn).toHaveBeenCalledWith(
 			'package invocation disconnect finish failed',
 			'transient disconnect finish failure',

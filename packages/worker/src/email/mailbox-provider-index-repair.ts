@@ -1,10 +1,11 @@
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { upsertOutboundProviderIndexRow } from './outbound-provider-index.ts'
+import { reportConsumerWarning } from '#worker/outbound/consumer-errors.ts'
 
-export const mailboxProviderIndexRepairInitialDelayMs = 60_000
-export const mailboxProviderIndexRepairMaxDelayMs = 60 * 60 * 1000
-export const mailboxProviderIndexRepairBatchSize = 10
+const mailboxProviderIndexRepairInitialDelayMs = 60_000
+const mailboxProviderIndexRepairMaxDelayMs = 60 * 60 * 1000
+const mailboxProviderIndexRepairBatchSize = 10
 
 export type MailboxProviderIndexRepairInput = {
 	provider: string
@@ -150,6 +151,10 @@ export async function repairPendingMailboxProviderIndexes(input: {
 			})
 			repaired += 1
 		} catch (error) {
+			reportConsumerWarning('mailbox-provider-index-repair-failed', {
+				messageId: row.message_id,
+				error: error,
+			})
 			const attemptCount = row.attempt_count + 1
 			input.sql.exec(
 				`UPDATE email_outbound_provider_index_repairs

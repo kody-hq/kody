@@ -117,11 +117,18 @@ function createAuthTestContext(
 			: {}),
 	} as unknown as Parameters<typeof createAuthHandler>[0])
 
-	function request(body: unknown, url = 'http://example.com/auth') {
+	function request(
+		body: unknown,
+		url = 'http://example.com/auth',
+		cookie?: string,
+	) {
 		return handler({
 			request: new Request(url, {
 				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
+				headers: {
+					'Content-Type': 'application/json',
+					...(cookie ? { Cookie: cookie } : {}),
+				},
 				body: typeof body === 'string' ? body : JSON.stringify(body),
 			}),
 		})
@@ -134,14 +141,19 @@ function createAuthTestContext(
 			email: string,
 			username: string | undefined,
 			extra: Record<string, unknown> = {},
+			cookie?: string,
 		) {
-			return request({
-				email,
-				username,
-				password: 'password123',
-				mode: 'signup',
-				...extra,
-			})
+			return request(
+				{
+					email,
+					username,
+					password: 'password123',
+					mode: 'signup',
+					...extra,
+				},
+				'http://example.com/auth',
+				cookie,
+			)
 		},
 	}
 }
@@ -176,6 +188,14 @@ function createTestDb(
 ) {
 	let nextId = 1
 	const users = new Map<string, TestUser>()
+	const notificationPreferences: Array<{
+		userId: string
+		kind: string
+		channel: string
+		enabled: number
+		source: string
+		updatedAt: string
+	}> = []
 	const db = {
 		async batch(statements: Array<{ run: () => Promise<unknown> }>) {
 			const results = []
@@ -299,6 +319,21 @@ function createTestDb(
 							return result.results[0] ?? null
 						},
 						async run() {
+							if (
+								normalizedQuery.includes('insert into notification_preferences')
+							) {
+								const [userId, kind, channel, enabled, source, updatedAt] =
+									params.map(String)
+								notificationPreferences.push({
+									userId: userId!,
+									kind: kind!,
+									channel: channel!,
+									enabled: Number(enabled),
+									source: source!,
+									updatedAt: updatedAt!,
+								})
+								return { meta: { changes: 1, last_row_id: 0 } }
+							}
 							if (normalizedQuery.includes('insert into _rate_limits')) {
 								return { meta: { changes: 1, last_row_id: 1 } }
 							}
@@ -367,7 +402,7 @@ function createTestDb(
 		return user
 	}
 
-	return { db, users, addUser }
+	return { db, users, addUser, notificationPreferences }
 }
 
 beforeAll(() => {
@@ -494,7 +529,7 @@ test('auth handler login and signup workflow', async () => {
 		[
 			'no spaces',
 			400,
-			'Username must be 3 to 32 characters, use only letters, numbers, and hyphens, and start and end with a letter or number.',
+			'Username must be 3 to 32 characters, use only letters, numbers, and single hyphens (no two in a row), and start and end with a letter or number.',
 		],
 		['kody', 400, 'This username is reserved.'],
 		['postmaster', 400, 'This username is reserved.'],
@@ -580,11 +615,47 @@ test('auth handler login and signup workflow', async () => {
 	])
 })
 
-test('password signup schedules user.created with first-touch attribution and persists UTMs once', async () => {
+test.each([true, false, undefined, 'true'])(
+	'password signup records only explicit newsletter consent: %s',
+	async (choice) => {
+		const context = createAuthTestContext()
+		const response = await context.signup(
+			'reader@example.com',
+			'reader-choice',
+			{ marketingEmailOptIn: choice },
+		)
+		expect(response.status).toBe(200)
+		const user = context.testDb.users.get('reader@example.com')
+		expect(context.testDb.notificationPreferences).toEqual(
+			choice === true
+				? [
+						{
+							userId: user?.stable_user_id,
+							kind: 'newsletter',
+							channel: 'email',
+							enabled: 1,
+							source: 'signup',
+							updatedAt: expect.any(String),
+						},
+					]
+				: [],
+		)
+	},
+)
+
+test('password signup reads first-touch attribution from the kody_first_touch cookie and persists UTMs once', async () => {
 	const context = createAuthTestContext()
 
+	// Attribution relayed in the body is ignored; the cookie is the only path.
 	const plainEmail = 'newbie@example.com'
-	expect((await context.signup(plainEmail, 'newbie')).status).toBe(200)
+	expect(
+		(
+			await context.signup(plainEmail, 'newbie', {
+				utmSource: 'body-relay',
+				landingPath: '/body-relay',
+			})
+		).status,
+	).toBe(200)
 	const plainStableUserId = context.testDb.users.get(plainEmail)?.stable_user_id
 	expect(plainStableUserId).toMatch(/^[a-f0-9]{64}$/)
 	expect(plainStableUserId).not.toBe(testStableUserIdFromEmail(plainEmail))
@@ -596,15 +667,7 @@ test('password signup schedules user.created with first-touch attribution and pe
 			username: 'newbie',
 			email: plainEmail,
 		},
-		attribution: {
-			utmSource: null,
-			utmMedium: null,
-			utmCampaign: null,
-			utmContent: null,
-			utmTerm: null,
-			landingPath: null,
-			referrer: null,
-		},
+		attribution: null,
 	})
 	expect(
 		welcomeCreditMocks.maybeGrantSignupWelcomeCredits,
@@ -618,14 +681,22 @@ test('password signup schedules user.created with first-touch attribution and pe
 	).not.toBe(plainStableUserId)
 
 	const email = 'attributed@example.com'
-	const response = await context.signup(email, 'attributed', {
-		utmSource: 'youtube',
-		utmMedium: 'video',
-		utmCampaign: 'bwk-2026-08-27',
-		landingPath: '/signup',
-		referrer: 'https://youtube.com/watch?v=abc',
-	})
+	const response = await context.signup(
+		email,
+		'attributed',
+		{},
+		`kody_ref=; kody_first_touch=${new URLSearchParams({
+			utm_source: 'youtube',
+			utm_medium: 'video',
+			utm_campaign: 'bwk-2026-08-27',
+			landing_path: '/signup',
+			referrer: 'https://youtube.com/watch?v=abc',
+		})}`,
+	)
 	expect(response.status).toBe(200)
+	expect(response.headers.getSetCookie()).toContain(
+		'kody_first_touch=; Path=/; Max-Age=0; SameSite=Lax',
+	)
 	const user = context.testDb.users.get(email)
 	expect(user).toMatchObject({
 		utm_source: 'youtube',

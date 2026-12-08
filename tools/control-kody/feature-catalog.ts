@@ -100,6 +100,7 @@ export const featureCatalog: ReadonlyArray<Feature> = [
 		prefixes: [
 			'/account',
 			'/account/security',
+			'/account/notifications',
 			'/account/data',
 			'/account/organizations',
 			'/account/export.json',
@@ -151,6 +152,7 @@ export const featureCatalog: ReadonlyArray<Feature> = [
 			'/connect/secrets',
 			'/connect/secret-set',
 			'/connect/credential',
+			'/@{$orgSlug}/-/connect/secrets',
 			'/@{$orgSlug}/-/secrets',
 			'/@{$orgSlug}/-/credentials',
 			'/@{$orgSlug}/-/secret-providers',
@@ -367,6 +369,10 @@ const exemptRoutePrefixes: ReadonlyArray<{
 	{ prefix: '/profiles/', reason: 'avatar / OG asset' },
 	{ prefix: '/404', reason: 'error page' },
 	{ prefix: '/500', reason: 'error page' },
+	{
+		prefix: '/@{$orgSlug}/-/dev-mockups',
+		reason: 'dev-only mockup renderer; 404 in production',
+	},
 ]
 
 // Read the generated native route inventory without importing UI or server modules.

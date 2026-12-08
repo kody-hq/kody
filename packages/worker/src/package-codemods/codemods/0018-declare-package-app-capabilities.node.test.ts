@@ -19,7 +19,10 @@ import {
 
 const platformCapabilityNames = ['jobList', 'packageList', 'secretList']
 
-function appFiles(source: string, capabilities: Array<string> = []) {
+function appFiles(
+	source: string,
+	capabilities: Array<string> = [],
+): Record<string, string> {
 	return {
 		'package.json': `${JSON.stringify(
 			{
@@ -80,6 +83,7 @@ function context(
 				computedCalls: 0,
 				mcpCalls: 0,
 				unresolvedImports: 0,
+				computedImports: 0,
 			},
 			observed: { names: [], credentialNamedCalls: 0 },
 			platformCapabilityNames,
@@ -98,17 +102,19 @@ test('the closure scan follows an imported export, not the whole helper', async 
 		computedCalls: 0,
 		mcpCalls: 0,
 		unresolvedImports: 0,
+		computedImports: 0,
 	})
 	expect(await closureFor(appFiles(importsHelper), {})).toMatchObject({
 		names: [],
 		unresolvedImports: 1,
+		computedImports: 0,
 	})
 })
 
 test('0018 adds capabilities called through an imported helper', async () => {
 	const files = appFiles(importsHelper)
 	const closure = await closureFor(files)
-	const result = declarePackageAppCapabilitiesCodemod.transform(
+	const result = await declarePackageAppCapabilitiesCodemod.transform(
 		files,
 		context({ closure }),
 	)
@@ -122,56 +128,160 @@ test('0018 adds capabilities called through an imported helper', async () => {
 			computedCalls: 0,
 			mcpCalls: 0,
 			unresolvedImports: 0,
+			computedImports: 0,
 			unknownCapabilityNames: 0,
 			credentialNamedCalls: 0,
 		},
 	} satisfies DeclarePackageAppCapabilitiesOwnerDetail)
-	expect(
-		declarePackageAppCapabilitiesCodemod.detect(files, context({ closure })),
-	).toEqual([
-		{
-			path: 'package.json',
-			message: declarePackageAppCapabilitiesMessages.declare,
+	const findings = await declarePackageAppCapabilitiesCodemod.detect(
+		files,
+		context({ closure }),
+	)
+	expect(findings).toHaveLength(1)
+	expect(findings[0]?.path).toBe('package.json')
+	expect(findings[0]?.message).toMatch(/^declare capabilities:/)
+})
+
+test('0018 adds reachable exact MCP tools and leaves computed, observed-only and invalid names for review', async () => {
+	const files = appFiles(
+		"import { kody } from 'kody:runtime'\nexport default async (tool) => [await kody.mcp.notes.list_notes({}), await kody.mcp.notes[tool]({}), await kody.mcp.notes['*']({})]\n",
+	)
+	files['unreached.ts'] =
+		"import { kody } from 'kody:runtime'\nexport const unused = () => kody.mcp.notes.unused({})"
+	const result = await declarePackageAppCapabilitiesCodemod.transform(
+		files,
+		context({
+			observed: {
+				names: ['mcp:notes:observed_only', 'mcp:notes:unused'],
+				credentialNamedCalls: 0,
+			},
+		}),
+	)
+	expect(result.changed).toBe(true)
+	expect(declared(result.files)).toEqual(['mcp:notes:list_notes'])
+	expect(result.ownerDetail).toMatchObject({
+		addedCapabilities: ['mcp:notes:list_notes'],
+		unresolved: { mcpCalls: 4, unknownCapabilityNames: 0 },
+	})
+})
+
+test('0018 adds only the exact tool in a reached imported export', async () => {
+	const files = appFiles(importsHelper)
+	const closure = await closureFor(files, {
+		'@example/helper': {
+			...helper,
+			files: {
+				...helper.files,
+				'lib.ts':
+					"import { kody } from 'kody:runtime'\nexport const listSecrets = () => kody.mcp.notes.list_notes({})",
+				'unreached.ts':
+					"import { kody } from 'kody:runtime'\nexport default () => kody.mcp.notes.unused({})",
+			},
 		},
+	})
+	const result = await declarePackageAppCapabilitiesCodemod.transform(
+		files,
+		context({ closure }),
+	)
+	expect(declared(result.files)).toEqual(['mcp:notes:list_notes'])
+})
+
+test('0018 leaves unsupported flat MCP calls in the app and its dependencies for manual review', async () => {
+	const flatCall =
+		"import { kody } from 'kody:runtime'; export const listSecrets = () => kody['mcp:notes:list_notes']({})"
+	const files = appFiles(
+		"import { listSecrets } from 'kody:@example/helper'; import { kody } from 'kody:runtime'; export default () => [listSecrets(), kody['mcp:notes:list_notes']({})]",
+	)
+	const closure = await closureFor(files, {
+		'@example/helper': {
+			...helper,
+			files: { 'index.ts': flatCall },
+		},
+	})
+	expect(closure).toMatchObject({ names: [], mcpCalls: 1 })
+	const result = await declarePackageAppCapabilitiesCodemod.transform(
+		files,
+		context({ closure }),
+	)
+	expect(result.files).toEqual(files)
+	expect(result.needsManual).toContainEqual({
+		path: null,
+		message: declarePackageAppCapabilitiesMessages.mcp,
+	})
+	expect(result.ownerDetail).toMatchObject({ unresolved: { mcpCalls: 2 } })
+})
+
+test('0018 leaves a log-only exact MCP declaration manual without changing the manifest', async () => {
+	const files = appFiles('export default () => null')
+	const result = await declarePackageAppCapabilitiesCodemod.transform(
+		files,
+		context({
+			observed: { names: ['mcp:notes:list_notes'], credentialNamedCalls: 0 },
+		}),
+	)
+	expect(result.changed).toBe(false)
+	expect(result.needsManual).toEqual([
+		{ path: null, message: declarePackageAppCapabilitiesMessages.mcp },
 	])
 })
 
-test('0018 is idempotent and keeps existing declarations first', () => {
+test('0018 is idempotent and keeps existing declarations first', async () => {
 	const files = appFiles(
 		"import { kody } from 'kody:runtime'\nexport default async () => [await kody.jobList({}), await kody.secretList({})]\n",
 		['secretList'],
 	)
-	const first = declarePackageAppCapabilitiesCodemod.transform(files, context())
+	const first = await declarePackageAppCapabilitiesCodemod.transform(
+		files,
+		context(),
+	)
 	expect(declared(first.files)).toEqual(['secretList', 'jobList'])
-	const second = declarePackageAppCapabilitiesCodemod.transform(
+	const second = await declarePackageAppCapabilitiesCodemod.transform(
 		first.files,
 		context(),
 	)
 	expect(second.changed).toBe(false)
 	expect(second.ownerDetail).toBeUndefined()
 	expect(
-		declarePackageAppCapabilitiesCodemod.detect(first.files, context()),
+		await declarePackageAppCapabilitiesCodemod.detect(first.files, context()),
 	).toEqual([])
 })
 
-test('0018 gap-fills computed names from the runtime log and still reports them', () => {
+test('0018 reports an app computed import apart from imports of other packages', async () => {
+	const files = appFiles(
+		'export default async (path: string) => (await import(path)).default\n',
+	)
+	const closure = await closureFor(files)
+	expect(closure).toMatchObject({ unresolvedImports: 0, computedImports: 1 })
+	const result = await declarePackageAppCapabilitiesCodemod.transform(
+		files,
+		context({ closure }),
+	)
+	expect(result.needsManual.map((finding) => finding.message)).toEqual([
+		declarePackageAppCapabilitiesMessages.computedImport,
+	])
+	expect(result.ownerDetail).toMatchObject({
+		unresolved: { unresolvedImports: 0, computedImports: 1 },
+	})
+})
+
+test('0018 gap-fills computed names from the runtime log and still reports them', async () => {
 	const files = appFiles(
 		"import { kody } from 'kody:runtime'\nexport default async (name: string) => kody[name]({})\n",
 	)
-	const unfilled = declarePackageAppCapabilitiesCodemod.transform(
+	const unfilled = await declarePackageAppCapabilitiesCodemod.transform(
 		files,
 		context(),
 	)
 	expect(unfilled.changed).toBe(false)
-	expect(unfilled.needsManual).toEqual([
-		{ path: null, message: declarePackageAppCapabilitiesMessages.computed },
-	])
+	expect(unfilled.needsManual).toHaveLength(1)
+	expect(unfilled.needsManual[0]?.path).toBeNull()
+	expect(unfilled.needsManual[0]?.message).toMatch(/^computed capability:/)
 	expect(
 		(unfilled.ownerDetail as DeclarePackageAppCapabilitiesOwnerDetail)
 			.unresolved.computedCalls,
 	).toBe(1)
 
-	const filled = declarePackageAppCapabilitiesCodemod.transform(
+	const filled = await declarePackageAppCapabilitiesCodemod.transform(
 		files,
 		context({ observed: { names: ['jobList'], credentialNamedCalls: 0 } }),
 	)
@@ -183,11 +293,11 @@ test('0018 gap-fills computed names from the runtime log and still reports them'
 	})
 })
 
-test('0018 never adds names that are not platform capabilities, and findings never name them', () => {
+test('0018 never adds names that are not platform capabilities, and findings never name them', async () => {
 	const files = appFiles(
 		"import { kody } from 'kody:runtime'\nexport default async () => kody.notAPlatformCall({})\n",
 	)
-	const result = declarePackageAppCapabilitiesCodemod.transform(
+	const result = await declarePackageAppCapabilitiesCodemod.transform(
 		files,
 		context({ observed: { names: ['secretList'], credentialNamedCalls: 2 } }),
 	)
@@ -197,17 +307,17 @@ test('0018 never adds names that are not platform capabilities, and findings nev
 	})
 	const findings = [
 		...result.needsManual,
-		...declarePackageAppCapabilitiesCodemod.detect(files, context()),
+		...(await declarePackageAppCapabilitiesCodemod.detect(files, context())),
 	]
 	for (const finding of findings) {
-		expect(Object.values(declarePackageAppCapabilitiesMessages)).toContain(
-			finding.message,
+		expect(finding.message).toMatch(
+			/^(declare capabilities|computed capability|kody\.mcp|unresolved import|unknown capability|credential\.named):/,
 		)
 		expect(finding.message).not.toMatch(/notAPlatformCall|secretList/)
 	}
 })
 
-test('0018 leaves packages that are not apps alone', () => {
+test('0018 leaves packages that are not apps alone', async () => {
 	const files = {
 		'package.json': JSON.stringify({
 			name: '@example/helper',
@@ -217,7 +327,7 @@ test('0018 leaves packages that are not apps alone', () => {
 		'index.ts':
 			"import { kody } from 'kody:runtime'\nexport default () => kody.secretList({})\n",
 	}
-	const result = declarePackageAppCapabilitiesCodemod.transform(
+	const result = await declarePackageAppCapabilitiesCodemod.transform(
 		files,
 		context(),
 	)

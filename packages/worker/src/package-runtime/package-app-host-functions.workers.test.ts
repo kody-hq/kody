@@ -1,6 +1,7 @@
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test } from 'vitest'
 import { setupServedPackageApp } from '#worker/test-support/served-package-app.ts'
+import { packageAppDispatchTimingHeader } from './package-app-diagnostics.ts'
 
 /**
  * `kody.appRateLimit`, `kody.appSpendGet` and `kody.appPublisherGet` are
@@ -21,6 +22,47 @@ export default {
 	},
 }`
 
+test('a served app cannot invoke an unknown capability even if it declares the name', async () => {
+	const t = await setupServedPackageApp({
+		capabilities: ['notAnExampleCapability'],
+		appSource: `import { kody } from 'kody:runtime'
+			export default {
+				async fetch() {
+					try {
+						await kody.notAnExampleCapability({})
+						return Response.json({ called: true })
+					} catch (error) {
+						return Response.json({ error: error.message })
+					}
+				},
+			}`,
+	})
+	const result = await t.serve({ visitor: null })
+	expect(result).toMatchObject({
+		error: 'Package app capability "notAnExampleCapability" is not available.',
+	})
+})
+
+test('the Dynamic Worker reports its first fetch as cold and later fetches as warm', async () => {
+	const t = await setupServedPackageApp({
+		appSource: `export default {
+			fetch() {
+				return new Response('streamed body', {
+					headers: { '${packageAppDispatchTimingHeader}': 'authored' },
+				});
+			}
+		}`,
+	})
+	for (const cold of [1, 0]) {
+		const response = await t.fetchApp({ visitor: null })
+		expect(response.status).toBe(200)
+		expect(response.headers.get(packageAppDispatchTimingHeader)).toMatch(
+			new RegExp(`^${cold},\\d+,\\d+,\\d+$`),
+		)
+		await expect(response.text()).resolves.toBe('streamed body')
+	}
+})
+
 test(
 	'a signed-out visitor reaches the app rate limit, spend and publisher without declaring them',
 	{ timeout: 120_000 },
@@ -40,7 +82,7 @@ test(
 			email: `${t.username}@example.com`,
 			display_name: expect.any(String),
 			org: { slug: t.username },
-			source: 'personal-org',
+			source: 'publisher',
 		})
 		expect(first.spendError).toBeUndefined()
 		expect(first.spend).toMatchObject({

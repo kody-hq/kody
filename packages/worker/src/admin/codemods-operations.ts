@@ -13,7 +13,7 @@ import {
 import {
 	auditDatabaseFromEnv,
 	getRequestIp,
-	logAuditEvent,
+	deferAuditEvent,
 } from '#worker/audit-log.ts'
 import { adminOperationResult } from './operation-result.ts'
 import {
@@ -26,7 +26,7 @@ import {
 	getPackageCodemodRunById,
 	listPackageCodemodRunItems,
 	listPackageCodemodRuns,
-	markAbandonedPackageCodemodRuns,
+	recoverStalePackageCodemodRuns,
 	updatePackageCodemodRunStatus,
 } from '#worker/package-codemods/ledger.ts'
 import {
@@ -34,17 +34,13 @@ import {
 	listPackageCodemods,
 } from '#worker/package-codemods/registry.ts'
 import { readPositiveInt } from '#worker/query-params.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 const recentRunsLimit = 50
 
 const defaultRunItemsLimit = 50
 
 const maxRunItemsLimit = 200
-
-// Every engine step re-asserts `running` (heartbeat), and a step is a single
-// Workers request, so a `running` run untouched for this long has no caller
-// paging it anymore.
-const staleRunningRunThresholdMs = 60 * 60 * 1000
 
 const packageCodemodRunModes = [
 	'scan',
@@ -53,17 +49,30 @@ const packageCodemodRunModes = [
 	'revert',
 ] as const satisfies ReadonlyArray<PackageCodemodRunMode>
 
+export async function reconcileAdminCodemodHistory(
+	env: Env,
+	input: { email: string; request: Request; path: string },
+) {
+	const runs = await recoverStalePackageCodemodRuns(env.APP_DB, {
+		action: 'abandon',
+	})
+	for (const run of runs) {
+		deferAuditEvent({
+			db: auditDatabaseFromEnv(env),
+			category: 'admin',
+			action: 'package_codemod_stale_run_abandon',
+			result: 'success',
+			email: input.email,
+			ip: getRequestIp(input.request) ?? undefined,
+			path: input.path,
+			reason: `run_id=${run.runId};codemod_id=${run.codemodId}`,
+		})
+	}
+}
+
 export async function loadAdminCodemodsData(
 	env: Env,
 ): Promise<AdminCodemodsLoaderData> {
-	// Lazy reconciliation instead of a scheduled sweeper: viewing the admin
-	// history is the moment stale `running` rows would mislead, so mark them
-	// `abandoned` right before listing.
-	await markAbandonedPackageCodemodRuns(env.APP_DB, {
-		updatedBefore: new Date(
-			Date.now() - staleRunningRunThresholdMs,
-		).toISOString(),
-	})
 	const [codemods, runs] = await Promise.all([
 		Promise.resolve(listPackageCodemods()),
 		listPackageCodemodRuns(env.APP_DB, { limit: recentRunsLimit }),
@@ -349,7 +358,7 @@ export async function adminCodemodsRun({
 		})
 
 		const requestIp = getRequestIp(request) ?? undefined
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'admin',
 			action: 'package_codemod_run_step',
@@ -369,6 +378,7 @@ export async function adminCodemodsRun({
 
 		return adminOperationResult({ ok: true, ...result })
 	} catch (error) {
+		reportHandledError('admin-codemods-run-request', error)
 		return adminOperationResult(
 			{ ok: false, error: getErrorMessage(error) },
 			400,
@@ -427,7 +437,7 @@ export async function adminCodemodsRunStop({
 		})
 	}
 	const requestIp = getRequestIp(request) ?? undefined
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(env),
 		category: 'admin',
 		action: 'package_codemod_run_stop',

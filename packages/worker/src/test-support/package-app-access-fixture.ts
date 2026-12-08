@@ -1,6 +1,10 @@
+import { applyD1Migrations, type D1Migration } from 'cloudflare:test'
+import { ensurePackageAppLastOpenedTestSchema } from '#worker/test-support/package-app-last-opened-test-schema.ts'
 import { env } from 'cloudflare:workers'
 import { createPackageAppSessionCookie } from '#app/package-app-session.ts'
+import { ensureOpenLinkTestSchema } from '#worker/app-visit/open-link-test-schema.ts'
 import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
+import { entitySourcesTableSql } from '#worker/repo/entity-sources-test-schema.ts'
 import { ensureAuditEventsTestSchema } from '#worker/test-support/audit-events-test-schema.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import {
@@ -51,8 +55,19 @@ async function run(sql: string, ...values: Array<unknown>) {
 
 export async function seedPackageAppAccessFixture() {
 	await ensureRbacTestSchema(env.APP_DB)
+	await ensureOpenLinkTestSchema(env.APP_DB)
 	await ensurePackageSubscriptionTestSchema(env.APP_DB)
 	await ensureOrgsTestSchema(env.APP_DB)
+	const { TEST_MIGRATIONS } = env as Env & {
+		TEST_MIGRATIONS: Array<D1Migration>
+	}
+	await applyD1Migrations(
+		env.APP_DB,
+		TEST_MIGRATIONS.filter(({ name }) =>
+			name.endsWith('-package-app-run-consents.sql'),
+		),
+	)
+	await ensurePackageAppLastOpenedTestSchema()
 	try {
 		await env.APP_DB.prepare(
 			`ALTER TABLE users ADD COLUMN password_changed_at TEXT`,
@@ -157,21 +172,24 @@ export async function seedPackageAppAccessFixture() {
 			now,
 		)
 	}
-	// Workers-unit D1 starts empty; production applies migration 0124.
-	await run(
-		`CREATE TABLE IF NOT EXISTS package_capability_approvals (
-			id TEXT PRIMARY KEY NOT NULL,
-			package_id TEXT NOT NULL,
-			owner_user_id TEXT NOT NULL,
-			published_commit TEXT NOT NULL,
-			fingerprint TEXT NOT NULL,
-			capability_set_json TEXT NOT NULL,
-			dependency_snapshot_json TEXT NOT NULL DEFAULT '{}',
-			approved_by_user_id TEXT NOT NULL,
-			approved_at TEXT NOT NULL,
-			created_at TEXT NOT NULL
-		)`,
-	)
+	// Anonymous visitors run an approval only against the app's live source.
+	await run(entitySourcesTableSql)
+	for (const app of [publicApp, unapprovedPublicApp]) {
+		await run(
+			`INSERT OR IGNORE INTO entity_sources (
+				id, user_id, entity_kind, entity_id, repo_id, published_commit,
+				serving_commit, manifest_path, source_root, created_at, updated_at
+			) VALUES (?, ?, 'package', ?, ?, ?, ?, 'package.json', '/', ?, ?)`,
+			`src-${app.id}`,
+			orgId,
+			app.id,
+			`repo-${app.id}`,
+			publicApp.approvedCommit,
+			publicApp.approvedCommit,
+			now,
+			now,
+		)
+	}
 	await run(
 		`INSERT OR IGNORE INTO package_capability_approvals (
 			id, package_id, owner_user_id, published_commit, fingerprint,

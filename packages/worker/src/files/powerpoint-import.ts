@@ -192,7 +192,7 @@ function archivePart(file: JSZip.JSZipObject, limit: number) {
 				}
 			}
 		).internalStream('uint8array')
-		const chunks: Uint8Array[] = []
+		const chunks: Array<Uint8Array> = []
 		let length = 0
 		stream.on('data', (chunk: Uint8Array) => {
 			length += chunk.byteLength
@@ -311,7 +311,7 @@ export async function importPowerPointPresentation(
 		width: Math.max(1, Math.round(size.width * scale)),
 		height: Math.max(1, Math.round(size.height * scale)),
 	}
-	const slides: Slide[] = []
+	const slides: Array<Slide> = []
 	const warnings = new Set<string>()
 	let htmlBytes = 0
 	for (const [index, entry] of slideList.entries()) {
@@ -331,7 +331,7 @@ export async function importPowerPointPresentation(
 		const layoutTree = layout && elements(layout, 'spTree')[0]
 		const layoutShapes = children(layoutTree)
 		const shapes = children(elements(source, 'spTree')[0])
-		const contents: string[] = []
+		const contents: Array<string> = []
 		let title = ''
 		let fallbackTitle = ''
 		let position = 12

@@ -1,10 +1,14 @@
 /** @jsxImportSource @emotion/react */
+import { Inline } from '../components/layout.tsx'
+import { Field } from '../components/field.tsx'
+import { Button } from '../components/button.tsx'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
 import { useRouter } from '@tanstack/react-router'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { useState, type FormEvent } from 'react'
 import {
 	grantAdminCreditsToOrg,
+	setAdminOrgCompedSeats,
 	setAdminOrgCreditEligibility,
 	setAdminOrgPlan,
 } from '#start/server/admin-controls'
@@ -16,14 +20,7 @@ import {
 } from '#universal/credits.ts'
 import { planNames, type PlanName } from '#universal/plans.ts'
 import { colors, mq, spacing } from '#universal/styles/tokens.ts'
-import {
-	fieldCss,
-	fieldLabelCss,
-	getAuthInputCss,
-	getGhostButtonCss,
-	getPillButtonCss,
-	getSelectCss,
-} from '#universal/styles/style-primitives.ts'
+import { fieldCss } from '#universal/styles/style-primitives.ts'
 import { isWithinSoftDeleteRestoreWindow } from '#worker/soft-delete/window.ts'
 import type {
 	AdminOrgDetail,
@@ -39,6 +36,7 @@ import {
 	MetadataGrid,
 	TimestampValue,
 } from './account-management-components.tsx'
+import { AdminFileStorageQuota } from './admin-file-storage-quota.tsx'
 import { AdminOrgLimitsPanel } from './admin-users-limits.tsx'
 import {
 	formatAdminCreditLedgerKind,
@@ -51,12 +49,10 @@ import {
 	RecordTableSearch,
 	RecordTableSelect,
 } from './record-table.tsx'
+import { Input, Select } from '../components/input.tsx'
+import { Checkbox } from '../components/choice-controls.tsx'
 
-const billingInputCss = getAuthInputCss()
-const billingSelectCss = getSelectCss()
-const billingButtonCss = getPillButtonCss({ size: 'sm' })
 const secondaryButtonCss = {
-	...getGhostButtonCss({ size: 'sm' }),
 	justifySelf: 'start',
 }
 
@@ -123,14 +119,15 @@ function AdminOrgSeatSyncPanel(props: { currentHref: string }) {
 			) : (
 				<LoadingIndicator label="Loading seat changes…" />
 			)}
-			<button
+			<Button
 				type="button"
+				variant="secondary"
 				css={secondaryButtonCss}
 				disabled={stripe.isPending}
 				onClick={() => stripe.mutate(0)}
 			>
 				{stripe.isPending ? 'Comparing…' : 'Compare with Stripe'}
-			</button>
+			</Button>
 			{stripe.isError ? (
 				<AccountManagementMessage tone="error">
 					{stripe.error.message}
@@ -165,14 +162,14 @@ function AdminOrgSeatSyncPanel(props: { currentHref: string }) {
 						}))}
 					/>
 					{stripeReport.nextOffset !== null ? (
-						<button
+						<Button
 							type="button"
-							css={billingButtonCss}
+							variant="primary"
 							disabled={stripe.isPending}
 							onClick={() => stripe.mutate(stripeReport.nextOffset!)}
 						>
 							Next page
-						</button>
+						</Button>
 					) : null}
 				</>
 			) : null}
@@ -221,10 +218,8 @@ function AdminOrgPlanForm(props: { orgId: string; manualPlan: PlanName }) {
 				[mq.mobile]: { gridTemplateColumns: '1fr' },
 			}}
 		>
-			<label css={fieldCss}>
-				<span css={fieldLabelCss}>Manual grant</span>
-				<select
-					css={billingSelectCss}
+			<Field label="Manual grant">
+				<Select
 					value={plan}
 					onChange={(event) => setPlan(event.currentTarget.value as PlanName)}
 					disabled={mutation.isPending}
@@ -234,25 +229,108 @@ function AdminOrgPlanForm(props: { orgId: string; manualPlan: PlanName }) {
 							{formatAdminPlanLabel(name)}
 						</option>
 					))}
-				</select>
-			</label>
-			<label css={fieldCss}>
-				<span css={fieldLabelCss}>Reason</span>
-				<input
-					css={billingInputCss}
+				</Select>
+			</Field>
+			<Field label="Reason">
+				<Input
 					required
 					value={reason}
 					onChange={(event) => setReason(event.currentTarget.value)}
 					disabled={mutation.isPending}
 				/>
-			</label>
-			<button
-				type="submit"
-				css={billingButtonCss}
-				disabled={mutation.isPending}
-			>
+			</Field>
+			<Button type="submit" variant="primary" disabled={mutation.isPending}>
 				{mutation.isPending ? 'Saving…' : 'Save'}
-			</button>
+			</Button>
+			{message ? (
+				<div css={{ gridColumn: '1 / -1' }}>
+					<AccountManagementMessage tone={mutation.isError ? 'error' : 'info'}>
+						{message}
+					</AccountManagementMessage>
+				</div>
+			) : null}
+		</form>
+	)
+}
+
+function compedSeatsDormantNote(plan: AdminOrgDetail['plan']): string {
+	if (plan.manualPlan === 'free') return ' (not binding: free manual plan)'
+	if (plan.stripePlan != null && plan.stripePlan !== 'free') {
+		return ' (not binding: paid Stripe plan)'
+	}
+	return ''
+}
+
+function AdminOrgCompedSeatsForm(props: {
+	orgId: string
+	compedSeats: number | null
+}) {
+	const router = useRouter()
+	const [seats, setSeats] = useState(
+		props.compedSeats === null ? '' : String(props.compedSeats),
+	)
+	const [reason, setReason] = useState('')
+	const [message, setMessage] = useState<string | null>(null)
+	const mutation = useMutation({
+		mutationFn: () => {
+			const trimmed = seats.trim()
+			return setAdminOrgCompedSeats({
+				data: {
+					orgId: props.orgId,
+					compedSeats: trimmed === '' ? null : Number(trimmed),
+					reason,
+				},
+			})
+		},
+		onSuccess: async (result) => {
+			setMessage(
+				result.changed
+					? 'Comped seats updated.'
+					: 'Organization already has that seat comp.',
+			)
+			setReason('')
+			await router.invalidate()
+		},
+		onError: (error) => setMessage(error.message),
+	})
+	return (
+		<form
+			aria-label="Set organization comped seats"
+			onSubmit={(event) => {
+				event.preventDefault()
+				setMessage(null)
+				mutation.mutate()
+			}}
+			css={{
+				display: 'grid',
+				gap: spacing.md,
+				gridTemplateColumns: 'minmax(0, 12rem) minmax(0, 1fr) auto',
+				alignItems: 'end',
+				[mq.mobile]: { gridTemplateColumns: '1fr' },
+			}}
+		>
+			<Field label="Comped seats" description="Leave empty for no cap.">
+				<Input
+					type="number"
+					inputMode="numeric"
+					min={1}
+					step={1}
+					value={seats}
+					onChange={(event) => setSeats(event.currentTarget.value)}
+					disabled={mutation.isPending}
+				/>
+			</Field>
+			<Field label="Reason">
+				<Input
+					required
+					value={reason}
+					onChange={(event) => setReason(event.currentTarget.value)}
+					disabled={mutation.isPending}
+				/>
+			</Field>
+			<Button type="submit" variant="primary" disabled={mutation.isPending}>
+				{mutation.isPending ? 'Saving…' : 'Save'}
+			</Button>
 			{message ? (
 				<div css={{ gridColumn: '1 / -1' }}>
 					<AccountManagementMessage tone={mutation.isError ? 'error' : 'info'}>
@@ -333,30 +411,26 @@ function AdminOrgCreditsForms(props: {
 					[mq.mobile]: { gridTemplateColumns: '1fr' },
 				}}
 			>
-				<label css={fieldCss}>
-					<span css={fieldLabelCss}>Amount ($)</span>
-					<input
-						css={billingInputCss}
+				<Field label="Amount ($)">
+					<Input
 						inputMode="decimal"
 						required
 						value={amountText}
 						onChange={(event) => setAmountText(event.currentTarget.value)}
 						disabled={grant.isPending}
 					/>
-				</label>
-				<label css={fieldCss}>
-					<span css={fieldLabelCss}>Reason</span>
-					<input
-						css={billingInputCss}
+				</Field>
+				<Field label="Reason">
+					<Input
 						required
 						value={grantReason}
 						onChange={(event) => setGrantReason(event.currentTarget.value)}
 						disabled={grant.isPending}
 					/>
-				</label>
-				<button type="submit" css={billingButtonCss} disabled={grant.isPending}>
+				</Field>
+				<Button type="submit" variant="primary" disabled={grant.isPending}>
 					{grant.isPending ? 'Granting…' : 'Grant'}
-				</button>
+				</Button>
 				{grantMessage ? (
 					<div css={{ gridColumn: '1 / -1' }}>
 						<AccountManagementMessage
@@ -394,18 +468,15 @@ function AdminOrgCreditsForms(props: {
 				}}
 			>
 				<label css={{ ...fieldCss, display: 'flex', alignItems: 'center' }}>
-					<input
-						type="checkbox"
+					<Checkbox
 						checked={eligible}
 						onChange={(event) => setEligible(event.currentTarget.checked)}
 						disabled={eligibility.isPending}
 					/>
 					<span>Admin credits eligible</span>
 				</label>
-				<label css={fieldCss}>
-					<span css={fieldLabelCss}>Reason</span>
-					<input
-						css={billingInputCss}
+				<Field label="Reason">
+					<Input
 						required
 						value={eligibilityReason}
 						onChange={(event) =>
@@ -413,14 +484,14 @@ function AdminOrgCreditsForms(props: {
 						}
 						disabled={eligibility.isPending}
 					/>
-				</label>
-				<button
+				</Field>
+				<Button
 					type="submit"
-					css={billingButtonCss}
+					variant="primary"
 					disabled={eligibility.isPending}
 				>
 					{eligibility.isPending ? 'Saving…' : 'Save eligibility'}
-				</button>
+				</Button>
 				{eligibilityMessage ? (
 					<div css={{ gridColumn: '1 / -1' }}>
 						<AccountManagementMessage
@@ -468,6 +539,14 @@ export function AdminOrgsPage(props: {
 			replace: true,
 		})
 	}
+	function goToPage(page: number) {
+		const url = new URL(props.currentHref, 'http://localhost')
+		url.searchParams.set('page', String(page))
+		void router.navigate({
+			href: `${url.pathname}${url.search}`,
+			replace: true,
+		})
+	}
 	return (
 		<AccountManagementShell layout="list" currentHref={props.currentHref}>
 			<AdminPageHeader
@@ -475,6 +554,7 @@ export function AdminOrgsPage(props: {
 				description="Review organization plans, seats, credits, budgets, and lifecycle state."
 				currentHref={props.currentHref}
 			/>
+			<AdminFileStorageQuota />
 			<RecordTable
 				mode="none"
 				ariaLabel="Organizations"
@@ -544,49 +624,38 @@ export function AdminOrgsPage(props: {
 				}))}
 			/>
 			{props.payload.total > props.payload.pageSize ? (
-				<div
-					css={{
-						display: 'flex',
-						justifyContent: 'space-between',
-						color: colors.textMuted,
-						padding: spacing.sm,
-					}}
+				<Inline
+					justify="between"
+					css={{ color: colors.textMuted, padding: spacing.sm }}
 				>
-					<span>Page {props.payload.page}</span>
-					<div css={{ display: 'flex', gap: spacing.sm }}>
-						<button
+					<span>
+						Page {props.payload.page} of{' '}
+						{Math.ceil(props.payload.total / props.payload.pageSize)}
+					</span>
+					<Inline gap="sm">
+						<Button
 							type="button"
+							variant="secondary"
+							size="sm"
 							disabled={props.payload.page <= 1}
-							onClick={() => {
-								const url = new URL(props.currentHref, 'http://localhost')
-								url.searchParams.set('page', String(props.payload.page - 1))
-								void router.navigate({
-									href: `${url.pathname}${url.search}`,
-									replace: true,
-								})
-							}}
+							onClick={() => goToPage(props.payload.page - 1)}
 						>
 							Previous
-						</button>
-						<button
+						</Button>
+						<Button
 							type="button"
+							variant="secondary"
+							size="sm"
 							disabled={
 								props.payload.page * props.payload.pageSize >=
 								props.payload.total
 							}
-							onClick={() => {
-								const url = new URL(props.currentHref, 'http://localhost')
-								url.searchParams.set('page', String(props.payload.page + 1))
-								void router.navigate({
-									href: `${url.pathname}${url.search}`,
-									replace: true,
-								})
-							}}
+							onClick={() => goToPage(props.payload.page + 1)}
 						>
 							Next
-						</button>
-					</div>
-				</div>
+						</Button>
+					</Inline>
+				</Inline>
 			) : null}
 			<AdminOrgSeatSyncPanel currentHref={props.currentHref} />
 		</AccountManagementShell>
@@ -703,53 +772,39 @@ export function AdminOrgDetailPage(props: {
 							label: 'Credits eligible',
 							value: data.plan.creditsEligible ? 'Yes' : 'No',
 						},
+						{
+							label: 'Comped seats',
+							value:
+								data.seats.comped === null
+									? 'No cap'
+									: `${data.seats.live} of ${data.seats.comped} used${compedSeatsDormantNote(data.plan)}`,
+						},
 					]}
 				/>
 				{isDeleted ? (
 					<p>Billing changes are unavailable for a deleted organization.</p>
 				) : (
-					<AdminOrgPlanForm
-						key={org.id}
-						orgId={org.id}
-						manualPlan={data.plan.manualPlan}
-					/>
+					<>
+						<AdminOrgPlanForm
+							key={org.id}
+							orgId={org.id}
+							manualPlan={data.plan.manualPlan}
+						/>
+						<AdminOrgCompedSeatsForm
+							key={`${org.id}-seats`}
+							orgId={org.id}
+							compedSeats={data.seats.comped}
+						/>
+					</>
 				)}
 			</AccountManagementPanel>
 			<AccountManagementPanel title="Seats & members">
-				<p>
+				<p css={{ margin: 0 }}>
 					{data.seats.live} {data.seats.live === 1 ? 'seat' : 'seats'} (owners
 					and members) · {data.seats.billingOnly} billing-only{' '}
 					{data.seats.billingOnly === 1 ? 'member' : 'members'}
 				</p>
-				<RecordTable
-					mode="none"
-					ariaLabel="Organization members"
-					columns={[
-						{ key: 'username', label: 'Username', primary: true },
-						{ key: 'role', label: 'Role' },
-						{ key: 'joined', label: 'Joined' },
-						{ key: 'budget', label: 'Effective budget', align: 'end' },
-						{ key: 'state', label: 'State' },
-					]}
-					rows={data.members.map((member) => ({
-						id: member.stableUserId,
-						href: adminMemberUserHref(member),
-						cells: {
-							username: member.username,
-							role: formatAdminOrganizationRole(member.role),
-							joined: <TimestampValue value={member.joinedAt} />,
-							budget:
-								member.effectiveBudgetMicroUsd == null
-									? '—'
-									: formatMicroUsd(member.effectiveBudgetMicroUsd),
-							state: member.userDeletedAt
-								? 'Deleted user'
-								: member.membershipDeletedAt
-									? 'Membership removed'
-									: 'Live',
-						},
-					}))}
-				/>
+				<AdminOrgMembersTable members={data.members} />
 			</AccountManagementPanel>
 			<AccountManagementPanel title="Budgets">
 				<MetadataGrid
@@ -799,7 +854,7 @@ export function AdminOrgDetailPage(props: {
 				/>
 			</AccountManagementPanel>
 			<AccountManagementPanel title="Credits">
-				<p>
+				<p css={{ margin: 0 }}>
 					Balance: {formatMicroUsd(data.wallet.balanceMicroUsd)} ·{' '}
 					{data.wallet.unlocked ? 'Unlocked' : 'Locked'}
 				</p>
@@ -837,13 +892,92 @@ export function AdminOrgDetailPage(props: {
 					<p>Limit overrides are not available for a deleted organization.</p>
 				</AccountManagementPanel>
 			) : (
-				<AdminOrgLimitsPanel orgId={org.id} />
+				<>
+					<AdminOrgLimitsPanel orgId={org.id} />
+					<AdminFileStorageQuota key={org.id} orgId={org.id} />
+				</>
 			)}
 		</AccountManagementShell>
 	)
 }
 
 /** Deleted users only resolve on the users page with `status=deleted`. */
+const adminOrgMembersPageSize = 25
+
+function AdminOrgMembersTable(props: { members: AdminOrgDetail['members'] }) {
+	const [query, setQuery] = useState('')
+	const [page, setPage] = useState(0)
+	const large = props.members.length > adminOrgMembersPageSize
+	return (
+		<RecordTable
+			mode="none"
+			ariaLabel="Organization members"
+			emptyLabel={props.members.length ? 'No members match.' : 'No members.'}
+			columns={[
+				{ key: 'username', label: 'Username', primary: true },
+				{ key: 'role', label: 'Role' },
+				{ key: 'joined', label: 'Joined', searchable: false },
+				{
+					key: 'budget',
+					label: 'Effective budget',
+					align: 'end',
+					searchable: false,
+				},
+				{ key: 'state', label: 'State' },
+			]}
+			dataControls={
+				large
+					? {
+							state: {
+								globalFilter: query.trim(),
+								columnFilters: [],
+								sorting: [],
+								pagination: {
+									pageIndex: page,
+									pageSize: adminOrgMembersPageSize,
+								},
+							},
+							onStateChange: (patch) => {
+								if (patch.pagination) setPage(patch.pagination.pageIndex)
+							},
+						}
+					: undefined
+			}
+			toolbar={
+				large ? (
+					<RecordTableSearch
+						label="Search members"
+						placeholder="Search username, role, or state"
+						value={query}
+						onInput={(value) => {
+							setQuery(value)
+							setPage(0)
+						}}
+					/>
+				) : undefined
+			}
+			rows={props.members.map((member) => ({
+				id: member.stableUserId,
+				href: adminMemberUserHref(member),
+				cells: {
+					username: member.username,
+					role: formatAdminOrganizationRole(member.role),
+					joined: <TimestampValue value={member.joinedAt} />,
+					budget:
+						member.effectiveBudgetMicroUsd == null
+							? 'None'
+							: formatMicroUsd(member.effectiveBudgetMicroUsd),
+					state: member.userDeletedAt
+						? 'Deleted user'
+						: member.membershipDeletedAt
+							? 'Membership removed'
+							: 'Live',
+				},
+			}))}
+		/>
+	)
+}
+
 function adminMemberUserHref(member: {
 	stableUserId: string
 	userDeletedAt: string | null

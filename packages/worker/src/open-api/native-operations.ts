@@ -14,7 +14,9 @@ import {
 	runCapabilityProxyCall,
 } from './capability-proxy.ts'
 import { invalidRequest } from './errors.ts'
+import { oidcTokenExchangeDefinition } from './oidc-token-exchange-operation.ts'
 import { localExecutePackageGraphOperationDefinitions } from './local-execute-package-graph.ts'
+import { localExecuteRunRecordOperationDefinitions } from './local-execute-run-record.ts'
 import {
 	parseNativeInput,
 	requireLocalExecuteHttpPrincipal,
@@ -199,9 +201,11 @@ export const nativeApiOperationDefinitions: Record<
 > = {
 	...tokenOperationDefinitions,
 	cliCredentialBootstrapRedeem: cliCredentialBootstrapRedeemDefinition,
+	oidcTokenExchange: oidcTokenExchangeDefinition,
 	cliLoginDeviceToken: cliLoginDeviceTokenDefinition,
 	...capabilityProxyOperationDefinitions,
 	...localExecutePackageGraphOperationDefinitions,
+	...localExecuteRunRecordOperationDefinitions,
 	execute: executeOperationDefinition,
 	searchTool: searchToolOperationDefinition,
 	secretLocalRead: secretLocalReadDefinition,

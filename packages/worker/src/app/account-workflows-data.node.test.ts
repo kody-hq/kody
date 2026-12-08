@@ -50,6 +50,7 @@ function makeWorkflow(
 ): WorkflowRunInspection {
 	return {
 		id: 'dynwf-1',
+		progress: null,
 		userId: ownerIdFromStored('stable-user-1'),
 		bindingName: 'DYNAMIC_CALLABLE_WORKFLOWS',
 		sourceType: 'inline',
@@ -66,6 +67,7 @@ function makeWorkflow(
 		updatedAt: '2026-07-27T12:00:00.000Z',
 		completedAt: null,
 		lastError: null,
+		retryHint: null,
 		enqueuedCommit: null,
 		sourceRevision: null,
 		...overrides,

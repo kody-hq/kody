@@ -27,8 +27,12 @@ export function RadarChart({
 	reverseDomain,
 	showDataLabels,
 }: {
-	series: { label: string; color: string; values: (number | undefined)[] }[]
-	categories: string[]
+	series: Array<{
+		label: string
+		color: string
+		values: Array<number | undefined>
+	}>
+	categories: Array<string>
 	ariaLabel: string
 	height: number
 	valueAxisRange?: [number, number]

@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 /**
  * Upstream revocation for an OAuth connection being wiped (ADR 0068
  * amendment 2026-10-29). GitHub OAuth Apps revoke through
@@ -7,7 +8,7 @@
  * never throws and never logs a token.
  */
 
-export type UpstreamRevokeOutcome =
+type UpstreamRevokeOutcome =
 	| 'revoked'
 	| 'already_invalid'
 	| 'unsupported'
@@ -47,12 +48,6 @@ export function isGithubOauthApp(app: UpstreamRevokeApp): boolean {
 		app.provider?.toLowerCase() === 'github' ||
 		tokenHost(app.tokenUrl) === 'github.com'
 	)
-}
-
-export function upstreamRevocationSupported(app: UpstreamRevokeApp): boolean {
-	if (isGithubOauthApp(app)) return true
-	const host = tokenHost(app.tokenUrl)
-	return host != null && Object.hasOwn(rfc7009RevocationUrls, host)
 }
 
 function basicAuth(clientId: string, clientSecret: string) {
@@ -124,7 +119,10 @@ async function revokeRfc7009(input: {
 			.then((body) =>
 				body && typeof body === 'object' ? Reflect.get(body, 'error') : null,
 			)
-			.catch(() => null)
+			.catch((error) => {
+				reportHandledError('revoke-rfc7009-parse-error-body', error)
+				return null
+			})
 		return error === 'invalid_token'
 			? { outcome: 'already_invalid', status: 400 }
 			: { outcome: 'failed', status: 400 }
@@ -170,7 +168,8 @@ export async function revokeOauthTokensUpstream(input: {
 			tokenTypeHint: input.refreshToken ? 'refresh_token' : 'access_token',
 			fetchImpl,
 		})
-	} catch {
+	} catch (error) {
+		reportHandledError('revoke-oauth-tokens-upstream-request', error)
 		return { outcome: 'failed', status: null }
 	}
 }

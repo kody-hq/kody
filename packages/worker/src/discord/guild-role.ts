@@ -13,21 +13,20 @@
  * manual+Stripe plan. Max is manual-only and has no Discord role.
  */
 
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { parseStripePlanName, type PlanName } from '#universal/plans.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 
 export {
 	readOfficialDiscordGuildMembership,
 	readOfficialDiscordMembershipForUser,
-	type DiscordGuildMembershipResult,
-	type DiscordGuildMembershipSkipReason,
 } from './guild-membership.ts'
 
-export const DISCORD_MEMBER_ROLE_REQUEST_TIMEOUT_MS = 8_000
+const DISCORD_MEMBER_ROLE_REQUEST_TIMEOUT_MS = 8_000
 
-export const discordPlanRoles = ['standard', 'pro'] as const
+const discordPlanRoles = ['standard', 'pro'] as const
 
-export type DiscordPlanRole = (typeof discordPlanRoles)[number]
+type DiscordPlanRole = (typeof discordPlanRoles)[number]
 
 export type DiscordGuildRoleEnv = {
 	DISCORD_BOT_TOKEN?: string | undefined
@@ -39,9 +38,9 @@ export type DiscordGuildRoleEnv = {
 
 export type DiscordMemberRoleEnv = DiscordGuildRoleEnv
 
-export type DiscordMemberRoleSkipReason = 'not-configured' | 'invalid-user-id'
+type DiscordMemberRoleSkipReason = 'not-configured' | 'invalid-user-id'
 
-export type DiscordGuildJoinSkipReason =
+type DiscordGuildJoinSkipReason =
 	| 'not-configured'
 	| 'invalid-user-id'
 	| 'missing-access-token'
@@ -87,7 +86,7 @@ export function isDiscordSnowflake(value: string) {
 	return discordSnowflakePattern.test(value)
 }
 
-export function getDiscordGuildBotConfig(env: DiscordGuildRoleEnv) {
+function getDiscordGuildBotConfig(env: DiscordGuildRoleEnv) {
 	const botToken = readTrimmedEnv(env, 'DISCORD_BOT_TOKEN')
 	const guildId = readTrimmedEnv(env, 'DISCORD_GUILD_ID')
 	if (!botToken || !guildId || !isDiscordSnowflake(guildId)) return null
@@ -211,7 +210,7 @@ export async function maybeJoinOfficialDiscordGuild(input: {
 		return { status: 'error', message }
 	} catch (error) {
 		const message = error instanceof Error ? error.message : String(error)
-		console.warn('Failed to join official Kody Discord:', message)
+		console.warn('Failed to join official Kody Discord:', error)
 		return { status: 'error', message }
 	}
 }
@@ -285,6 +284,7 @@ async function callDiscordMemberRoleApi(input: {
 			message: `Discord member-role ${input.method} failed (${response.status}).`,
 		}
 	} catch (error) {
+		reportHandledError('request-discord-member-roles', error)
 		const message = error instanceof Error ? error.message : String(error)
 		return { status: 'error', message }
 	}
@@ -404,7 +404,7 @@ export async function maybeSyncDiscordPlanRoles(input: {
 	return result
 }
 
-export async function maybeSyncDiscordGuildRoles(input: {
+async function maybeSyncDiscordGuildRoles(input: {
 	env: DiscordGuildRoleEnv
 	discordUserId: string
 	stripePlan: PlanName | null | undefined
@@ -501,7 +501,7 @@ export async function maybeSyncDiscordGuildRolesForUser(input: {
 		})
 	} catch (error) {
 		const message = error instanceof Error ? error.message : String(error)
-		console.warn('Failed to sync Kody Discord guild roles:', message)
+		console.warn('Failed to sync Kody Discord guild roles:', error)
 		const result = { status: 'error' as const, message }
 		return { member: result, plan: result }
 	}

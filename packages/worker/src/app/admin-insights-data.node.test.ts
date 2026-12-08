@@ -292,6 +292,19 @@ function normalizeQuery(query: string) {
 
 /** Ordered `[query substring, row]` pairs: the first match wins. */
 const firstRows: Array<[string, object]> = [
+	[
+		'with user_totals as',
+		{
+			users: 8,
+			verifiedUsers: 5,
+			savedPackages: 11,
+			activeMemories: 13,
+			secrets: 7,
+			activeCommunityListings: 2,
+			passkeys: 3,
+			oauthConnections: 4,
+		},
+	],
 	['sum(enabled) as enabled', { total: 4, enabled: 3 }],
 	['from users where created_at < ?', { n: 6 }],
 	['count(*) as n from users where email_verified_at', { n: 5 }],

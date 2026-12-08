@@ -1,10 +1,11 @@
 /** @jsxImportSource @emotion/react */
+import { Button } from '../components/button.tsx'
 import { useInviteHandoff } from '../use-invite-handoff.ts'
-import {
-	useMutation,
-	useQueryClient,
-	type QueryKey,
-} from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { loadOrgTeamInviteLinks } from '#start/server/org-management'
+import { createPageQuery } from '../page-query.ts'
+import { usePageSectionVisibility } from '../components/page-section.tsx'
+import { useMatchedPageScope } from '../use-matched-page-scope.ts'
 import {
 	createTeamInviteLink,
 	revokeTeamInviteLink,
@@ -19,10 +20,6 @@ import type {
 	OrgTeamView,
 	ScopedInviteLinkView,
 } from '#universal/loader-data.ts'
-import {
-	getDangerPillCss,
-	getPillButtonCss,
-} from '#universal/styles/style-primitives.ts'
 import {
 	colors,
 	radius,
@@ -39,11 +36,21 @@ async function copyText(text: string) {
 	}
 }
 
-function creatorLabel(link: ScopedInviteLinkView) {
+function creatorLabel(
+	link: Pick<
+		ScopedInviteLinkView,
+		'createdByDisplayName' | 'createdByUsername'
+	>,
+) {
 	if (link.createdByDisplayName?.trim()) return link.createdByDisplayName.trim()
 	if (link.createdByUsername) return `@${link.createdByUsername}`
 	return 'Someone'
 }
+
+const teamInviteLinksQuery = createPageQuery(
+	'loadOrgTeamInviteLinks',
+	loadOrgTeamInviteLinks,
+)
 
 /**
  * Per-team invite links on the Teams page. Accepting one adds the person to
@@ -51,18 +58,20 @@ function creatorLabel(link: ScopedInviteLinkView) {
  */
 export function OrgTeamInviteLinks({
 	team,
-	links,
 	orgSlug,
-	queryKey,
 	onMessage,
 }: {
 	team: OrgTeamView
-	links: ReadonlyArray<ScopedInviteLinkView>
 	orgSlug: string
-	queryKey: QueryKey
 	onMessage: (message: string, tone: 'info' | 'error') => void
 }) {
 	const client = useQueryClient()
+	const { actorKey } = useMatchedPageScope()
+	const { observeSection, shouldLoad } = usePageSectionVisibility()
+	const query = teamInviteLinksQuery(actorKey, { slug: orgSlug })
+	const inviteLinks = useQuery({ ...query, enabled: shouldLoad })
+	const links = inviteLinks.data
+	const queryKey = query.queryKey
 	const capture = useSubmitterScope()
 	const [created, setCreated] = useInviteHandoff<{ id: string; url: string }>(
 		links,
@@ -142,26 +151,33 @@ export function OrgTeamInviteLinks({
 				)
 		}
 	}
-	const teamLinks = links.filter((link) => link.teamId === team.id)
+	const teamLinks = links?.filter((link) => link.teamId === team.id) ?? []
 	const createdUrl = created?.url
 	return (
-		<div css={sectionCss} data-testid="org-team-invite-links">
+		<div
+			ref={observeSection}
+			css={sectionCss}
+			data-testid="org-team-invite-links"
+		>
 			<div css={headerCss}>
 				<span css={detailCss}>
 					Invite link: whoever accepts joins this team, and the organization as
 					Member if they are not in it yet.
 				</span>
-				<button
+				<Button
 					type="button"
 					disabled={busy !== null}
 					data-testid="org-team-invite-link-create"
-					css={getPillButtonCss({ size: 'sm' })}
+					variant="primary"
 					onClick={() => void createLink()}
 				>
 					{renderIcon('link', { size: '1.05rem' })}
 					{busy === `create:${team.id}` ? 'Creating…' : 'Copy invite link'}
-				</button>
+				</Button>
 			</div>
+			{inviteLinks.isError ? (
+				<p role="status">Existing invite links could not load.</p>
+			) : null}
 			{createdUrl ? (
 				<div css={createdCss} data-testid="org-team-invite-link-url">
 					<code css={codeCss}>{createdUrl}</code>
@@ -180,14 +196,14 @@ export function OrgTeamInviteLinks({
 									]}
 								/>
 							</span>
-							<button
+							<Button
 								type="button"
 								disabled={busy !== null}
-								css={getDangerPillCss({ size: 'sm' })}
+								variant="danger"
 								onClick={() => void revokeLink(link.id)}
 							>
 								{busy === `revoke:${link.id}` ? 'Revoking…' : 'Revoke'}
-							</button>
+							</Button>
 						</li>
 					))}
 				</ul>
@@ -199,7 +215,6 @@ export function OrgTeamInviteLinks({
 const sectionCss = {
 	display: 'grid',
 	gap: spacing.sm,
-	marginTop: spacing.sm,
 	paddingTop: spacing.sm,
 	borderTop: `1px solid ${colors.border}`,
 }

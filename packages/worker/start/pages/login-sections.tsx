@@ -1,10 +1,12 @@
 /** @jsxImportSource @emotion/react */
+import { Button } from '../components/button.tsx'
 import { minPasswordLength } from '@kody-internal/shared/password-policy.ts'
 import { PasswordRevealInput } from '../components/password-reveal-input.tsx'
 import type { CSSObject } from '@emotion/react'
 import type { CSSProperties, FormEvent } from 'react'
 import { KodyMark } from '../components/kody-mark.tsx'
 import { SiteLink } from '../components/site-link.tsx'
+import { TextLink } from '../components/text-link.tsx'
 import {
 	fieldErrorProps,
 	invalidFieldsForMessage,
@@ -14,24 +16,26 @@ import { honeypotFieldName } from '#universal/public-form-protection.ts'
 import { passwordManagerIgnoreProps } from '#client/password-manager-ignore.ts'
 import { renderIcon } from '../components/icon.tsx'
 import { turnstileWidgetClassName } from '#client/public-form-protection.ts'
-import { colors, transitions, typography } from '#universal/styles/tokens.ts'
 import {
-	authFieldCss,
-	authFieldLabelCss,
-	authFieldLabelRowCss,
-	getAuthInputCss,
-	getGhostButtonCss,
+	colors,
+	transitions,
+	typography,
+	spacing,
+} from '#universal/styles/tokens.ts'
+import {
+	fieldCss,
+	fieldLabelCss,
+	fieldLabelRowCss,
+	getFieldControlCss,
 	getLanternGlowCss,
-	getPillButtonCss,
 	getSwapLabelCss,
 	hoverMq,
 	visuallyHiddenCss,
 } from '#universal/styles/style-primitives.ts'
-import {
-	UsernameChoiceField,
-	type UsernameAvailabilityView,
-} from '../components/username-choice-field.tsx'
+import { UsernameChoiceField } from '../components/username-choice-field.tsx'
 import type { AuthStatus } from './login.tsx'
+import { Input } from '../components/input.tsx'
+import { Checkbox } from '../components/choice-controls.tsx'
 
 const motionOk = '@media (prefers-reduced-motion: no-preference)'
 const mobileMq = '@media (max-width: 900px)'
@@ -59,7 +63,21 @@ export function renderMobileBrand() {
 	return renderBrand(authBrandMobileCss)
 }
 
-export function renderLoginVisualPanel() {
+export type AuthVisitor = 'returning' | 'new'
+
+const authGreetings: Record<AuthVisitor, { title: string; body: string }> = {
+	returning: {
+		title: 'Good to see you.',
+		body: 'Your packages, jobs, and memory: right where you left them.',
+	},
+	new: {
+		title: 'Make yourself at home.',
+		body: 'Memory, secrets, and packages your agents can carry everywhere.',
+	},
+}
+
+export function renderLoginVisualPanel(visitor: AuthVisitor = 'returning') {
+	const greeting = authGreetings[visitor]
 	return (
 		<aside data-parallax-scope aria-hidden="true" css={authVisualCss}>
 			{renderBrand(authBrandCss, { decorative: true })}
@@ -67,10 +85,8 @@ export function renderLoginVisualPanel() {
 				<div css={authStageWrapCss}>
 					<HeroStage size="auth" alt="" />
 				</div>
-				<p css={authGreetingCss}>Good to see you.</p>
-				<p css={authGreetingSubCss}>
-					Your packages, jobs, and memory: right where you left them.
-				</p>
+				<p css={authGreetingCss}>{greeting.title}</p>
+				<p css={authGreetingSubCss}>{greeting.body}</p>
 			</div>
 			<p css={authFactCss}>
 				Fully isolated per user. Your capabilities are yours alone.
@@ -143,7 +159,6 @@ export function AuthForm(
 		usernameConfirming: boolean
 		onSignupUsernameInput: (value: string) => void
 		onSignupEmailInput: (value: string) => void
-		onUsernameAvailabilityChange: (view: UsernameAvailabilityView) => void
 		submitLabel: string
 		submitBusyLabel: string
 		onSubmit: (event: FormEvent<HTMLFormElement>) => void
@@ -171,7 +186,7 @@ export function AuthForm(
 				if (isTextEntryTarget(event.target)) props.onFieldEdit()
 			}}
 		>
-			<input
+			<Input
 				type="text"
 				name={honeypotFieldName}
 				tabIndex={-1}
@@ -190,8 +205,6 @@ export function AuthForm(
 				<UsernameChoiceField
 					value={props.signupUsername}
 					onChange={props.onSignupUsernameInput}
-					onAvailabilityChange={props.onUsernameAvailabilityChange}
-					seeds={{ email: props.signupEmail }}
 					autoFocus
 					inputId={`${props.handleId}-username`}
 					confirming={props.usernameConfirming}
@@ -200,28 +213,27 @@ export function AuthForm(
 					statusId={statusId}
 				/>
 			) : null}
-			<div css={authFieldCss}>
-				<label htmlFor={`${props.handleId}-email`} css={authFieldLabelCss}>
+			<div css={fieldCss}>
+				<label htmlFor={`${props.handleId}-email`} css={fieldLabelCss}>
 					Email
 				</label>
 				{props.isSignup ? (
-					<input
+					<Input
 						id={`${props.handleId}-email`}
 						type="email"
 						name="email"
 						required
 						autoComplete="email"
 						placeholder="you@yourdomain.dev"
-						data-field-ring
 						value={props.signupEmail}
 						onChange={(event) =>
 							props.onSignupEmailInput(event.currentTarget.value)
 						}
 						{...fieldErrorProps('email', invalidFields, statusId)}
-						css={authInputCss}
+						background="canvas"
 					/>
 				) : (
-					<input
+					<Input
 						id={`${props.handleId}-email`}
 						type="email"
 						name="email"
@@ -231,28 +243,24 @@ export function AuthForm(
 						// in the username field (1Password's default) can autofill.
 						autoComplete="username"
 						placeholder="you@yourdomain.dev"
-						data-field-ring
 						{...fieldErrorProps('email', invalidFields, statusId)}
-						css={authInputCss}
+						background="canvas"
 					/>
 				)}
 			</div>
-			<div css={authFieldCss}>
+			<div css={fieldCss}>
 				{props.isSignup ? (
-					<label htmlFor={`${props.handleId}-password`} css={authFieldLabelCss}>
+					<label htmlFor={`${props.handleId}-password`} css={fieldLabelCss}>
 						Password
 					</label>
 				) : (
-					<div css={authFieldLabelRowCss}>
-						<label
-							htmlFor={`${props.handleId}-password`}
-							css={authFieldLabelCss}
-						>
+					<div css={fieldLabelRowCss}>
+						<label htmlFor={`${props.handleId}-password`} css={fieldLabelCss}>
 							Password
 						</label>
-						<SiteLink href="/reset-password" css={fieldAsideCss}>
+						<TextLink tone="prose" href="/reset-password" css={fieldAsideCss}>
 							Forgot password?
-						</SiteLink>
+						</TextLink>
 					</div>
 				)}
 				<PasswordRevealInput
@@ -277,28 +285,30 @@ export function AuthForm(
 					data-sitekey={props.turnstileSiteKey}
 				></div>
 			) : null}
-			{!props.isSignup ? (
+			{props.isSignup ? (
 				<label css={rememberCss}>
-					<input
-						type="checkbox"
-						name="rememberMe"
-						defaultChecked
-						css={rememberInputCss}
-					/>
+					<Checkbox name="marketingEmailOptIn" css={rememberInputCss} />
+					<span>Send me Kody marketing emails, like What's New in Kody</span>
+				</label>
+			) : (
+				<label css={rememberCss}>
+					<Checkbox name="rememberMe" defaultChecked css={rememberInputCss} />
 					<span>Remember me on this device</span>
 				</label>
-			) : null}
+			)}
 			{renderStatusMessage(props.handleId, props.status, props.message)}
 			{/*
 			 * Sign-in submit works before (or without) hydration: the form posts
 			 * to `/login` as plain HTML (ADR 0094). Sign-up has no plain HTML
 			 * handler, so it waits for the page JavaScript.
 			 */}
-			<button
+			<Button
 				type="submit"
 				disabled={
 					props.isSubmitting || (props.isSignup && !props.isInteractive)
 				}
+				variant="primary"
+				size="lg"
 				css={authSubmitCss}
 			>
 				<span
@@ -315,7 +325,7 @@ export function AuthForm(
 				>
 					{props.submitBusyLabel}
 				</span>
-			</button>
+			</Button>
 			{props.isSignup ? (
 				<p css={signupConsentCss}>
 					By creating an account you agree to the{' '}
@@ -324,15 +334,16 @@ export function AuthForm(
 				</p>
 			) : null}
 			{!props.isSignup ? (
-				<button
+				<Button
 					type="button"
 					disabled={!props.isInteractive || props.isSubmitting}
-					css={ghostButtonCss}
+					variant="secondary"
+					size="lg"
 					onClick={props.onPasskeySignIn}
 				>
 					{renderIcon('key', { size: '17' })}
 					Sign in with a passkey
-				</button>
+				</Button>
 			) : null}
 		</form>
 	)
@@ -345,10 +356,8 @@ const authVisualCss: CSSObject = {
 	display: 'flex',
 	flexDirection: 'column' as const,
 	justifyContent: 'space-between',
-	gap: '2rem',
-	padding: 'clamp(1.5rem, 3vw, 2.5rem)',
-	paddingTop:
-		'calc(clamp(1.5rem, 3vw, 2.5rem) + var(--desktop-corner-height, 0px))',
+	gap: spacing.xl,
+	padding: `clamp(${spacing.lg}, 3vw, ${spacing['2xl']})`,
 	borderRight: `1px solid ${colors.border}`,
 	backgroundColor: colors.background,
 	overflow: 'hidden',
@@ -379,7 +388,7 @@ const authVisualCss: CSSObject = {
 const brandBaseCss: CSSObject = {
 	display: 'inline-flex',
 	alignItems: 'center',
-	gap: '0.6rem',
+	gap: spacing.sm,
 	font: `700 1.25rem/1 ${typography.fontFamilyDisplay}`,
 	color: colors.text,
 	textDecoration: 'none',
@@ -400,7 +409,6 @@ const authBrandMobileCss: CSSObject = {
 	[mobileMq]: {
 		display: 'inline-flex',
 		marginInline: 'auto',
-		marginTop: 'var(--desktop-corner-height, 0px)',
 	},
 }
 
@@ -424,14 +432,14 @@ const authStageWrapCss: CSSObject = {
 }
 
 const authGreetingCss: CSSObject = {
-	margin: '1.6rem auto 0',
+	margin: `${spacing.lg} auto 0`,
 	font: `800 clamp(1.7rem, 2.4vw, 2.1rem)/1.1 ${typography.fontFamilyDisplay}`,
 	letterSpacing: '-0.02em',
 	color: colors.text,
 }
 
 const authGreetingSubCss: CSSObject = {
-	margin: '0.7rem auto 0',
+	margin: `${spacing.sm} auto 0`,
 	color: colors.textMuted,
 	maxWidth: '34ch',
 }
@@ -447,22 +455,14 @@ const authFactCss: CSSObject = {
 const authFormCss: CSSObject = {
 	display: 'flex',
 	flexDirection: 'column' as const,
-	gap: '1.1rem',
+	gap: spacing.md,
 }
 
 /* Fields sit on the lighter surface, so they take the canvas tone and read
    as wells in both themes. */
-const authInputCss = getAuthInputCss({ background: 'canvas' })
-
-const inlineLinkCss: CSSObject = {
-	color: colors.primaryText,
-	textDecorationThickness: '1.5px',
-	textUnderlineOffset: '3px',
-	'&:hover': { color: colors.text },
-}
+const authInputCss = getFieldControlCss({ background: 'canvas' })
 
 const fieldAsideCss: CSSObject = {
-	...inlineLinkCss,
 	fontSize: '0.88rem',
 }
 
@@ -483,7 +483,7 @@ const signupConsentCss: CSSObject = {
 const rememberCss: CSSObject = {
 	display: 'inline-flex',
 	alignItems: 'center',
-	gap: '0.6rem',
+	gap: spacing.sm,
 	fontSize: '0.95rem',
 	color: colors.text,
 	cursor: 'pointer',
@@ -524,10 +524,9 @@ export const formMessageCss: CSSObject = {
 }
 
 const authSubmitCss = [
-	getPillButtonCss(),
 	getSwapLabelCss(),
 	{
-		marginTop: '0.3rem',
+		marginTop: spacing.xs,
 		'&:disabled, &[aria-disabled="true"]': {
 			opacity: 0.7,
 			cursor: 'progress',
@@ -541,5 +540,3 @@ const authSubmitCss = [
 		},
 	},
 ]
-
-const ghostButtonCss = getGhostButtonCss()

@@ -6,6 +6,7 @@
  * soft-delete-read-filter: opt-out — grant sweep and vector retry read
  * soft-deleted mcp_memories rows to decide revoke vs keep and to repair
  * stranded Vectorize entries after a successful D1 soft-delete.
+ * Remove when: the ADR 0072 cleanup has deleted every team-org memory.
  */
 import {
 	chunkArray,
@@ -13,6 +14,7 @@ import {
 } from '@kody-internal/shared/chunk.ts'
 import {
 	parseOwnerId,
+	type OwnerId,
 	type PersonId,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { withAccountWriteLease } from '#worker/account/deletion-state.ts'
@@ -28,11 +30,12 @@ import {
 import { deleteMemoryVector } from './memory-vectorize.ts'
 import { listMemoriesByUserIdPage, updateMemory } from './repo.ts'
 import type { McpMemoryRow } from './types.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 const defaultOrgPageSize = 20
 const defaultMemoryPageSize = 50
 
-export type MemoryPersonalizePurgeOutcome =
+type MemoryPersonalizePurgeOutcome =
 	| 'would_purge'
 	| 'purged'
 	| 'blocked_missing_copy'
@@ -41,7 +44,7 @@ export type MemoryPersonalizePurgeOutcome =
 	| 'already_gone'
 	| 'soft_delete_failed'
 
-export type MemoryPersonalizePurgeRow = {
+type MemoryPersonalizePurgeRow = {
 	sourceMemoryId: string
 	fromOrgId: string
 	fromOrgSlug: string | null
@@ -53,7 +56,7 @@ export type MemoryPersonalizePurgeRow = {
 	outcome: MemoryPersonalizePurgeOutcome
 }
 
-export type MemoryPersonalizePurgeGrantRow = {
+type MemoryPersonalizePurgeGrantRow = {
 	grantId: string
 	orgId: string
 	orgSlug: string | null
@@ -94,13 +97,15 @@ type SoftDeleteTeamMemoryResult =
 async function tryDeleteMemoryVector(
 	env: Env,
 	memoryId: string,
+	ownerId: OwnerId,
 	retries: number,
 ): Promise<boolean> {
 	for (let attempt = 0; attempt <= retries; attempt++) {
 		try {
-			await deleteMemoryVector(env, memoryId)
+			await deleteMemoryVector(env, memoryId, ownerId)
 			return true
-		} catch {
+		} catch (error) {
+			reportHandledError('try-delete-memory-vector', error)
 			// Retry below; caller surfaces a warning if all attempts fail.
 		}
 	}
@@ -185,6 +190,7 @@ async function softDeleteTeamMemory(input: {
 			const vectorDeleted = await tryDeleteMemoryVector(
 				input.env,
 				input.memory.id,
+				ownerId,
 				1,
 			)
 			if (vectorDeleted) {
@@ -289,6 +295,10 @@ async function reconcileOrgVectorCleanup(input: {
 	/** When false, only retry this invocation's pending ids (mid-org pages). */
 	includeStrandedPage?: boolean
 }): Promise<number> {
+	const ownerId = parseOwnerId(input.orgId)
+	if (!ownerId) {
+		throw new Error(`Team org id is not a valid OwnerId: ${input.orgId}`)
+	}
 	const retryIds = new Set(input.pendingVectorMemoryIds)
 	if (input.includeStrandedPage !== false) {
 		for (const id of await listSoftDeletedMemoriesPendingVectorPage({
@@ -302,7 +312,7 @@ async function reconcileOrgVectorCleanup(input: {
 	let vectorCleanupFailed = 0
 	const cleanedAt = new Date().toISOString()
 	for (const memoryId of retryIds) {
-		const ok = await tryDeleteMemoryVector(input.env, memoryId, 0)
+		const ok = await tryDeleteMemoryVector(input.env, memoryId, ownerId, 0)
 		if (ok) {
 			await markMemoryVectorDeleted({
 				db: input.env.APP_DB,

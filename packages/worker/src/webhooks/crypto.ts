@@ -1,10 +1,12 @@
 import {
+	base64ToBytes,
 	bytesToBase64,
 	bytesToBase64Url,
 } from '@kody-internal/shared/base64.ts'
 import { toHex } from '@kody-internal/shared/hex.ts'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import { timingSafeEqualString } from '@kody-internal/shared/timing-safe.ts'
+import type { WebhookFormFields } from '#worker/package-registry/types.ts'
 import type {
 	WebhookHmacAlgorithm,
 	WebhookSignatureEncoding,
@@ -88,14 +90,16 @@ function encodeSignature(
 
 export async function computeWebhookHmacSignature(input: {
 	algorithm: WebhookHmacAlgorithm
-	secret: string
+	secret: string | Uint8Array<ArrayBuffer>
 	body: ArrayBuffer
 	encoding: WebhookSignatureEncoding
 	prefix?: string
 }) {
 	const key = await crypto.subtle.importKey(
 		'raw',
-		new TextEncoder().encode(input.secret),
+		typeof input.secret === 'string'
+			? new TextEncoder().encode(input.secret)
+			: input.secret,
 		{ name: 'HMAC', hash: hmacHashName(input.algorithm) },
 		false,
 		['sign'],
@@ -123,7 +127,52 @@ export async function verifyWebhookHmacSignature(input: {
 	return timingSafeEqualString(expected, input.provided.trim())
 }
 
-export function extractStripeSignatureParts(header: string): {
+export async function verifyStandardWebhookSignature(input: {
+	secret: string
+	deliveryId: string
+	timestampToken: string
+	body: ArrayBuffer
+	provided: string
+}) {
+	if (
+		!input.secret.startsWith('whsec_') ||
+		!/^[A-Za-z0-9_-]{1,256}$/.test(input.deliveryId) ||
+		!unixIntegerPattern.test(input.timestampToken) ||
+		input.provided.length > 2048
+	) {
+		return false
+	}
+	let key: Uint8Array<ArrayBuffer>
+	try {
+		const encoded = input.secret.slice('whsec_'.length)
+		key = base64ToBytes(encoded)
+		if (key.length < 24 || key.length > 64 || bytesToBase64(key) !== encoded)
+			return false
+	} catch {
+		return false
+	}
+	const body = buildWebhookTimestampBodyPayload({
+		timestampToken: `${input.deliveryId}.${input.timestampToken}`,
+		body: input.body,
+	})
+	const expected = await computeWebhookHmacSignature({
+		algorithm: 'hmac-sha256',
+		secret: key,
+		body,
+		encoding: 'base64',
+		prefix: 'v1,',
+	})
+	const signatures = input.provided
+		.trim()
+		.split(/\s+/)
+		.filter((signature) => /^v1,[A-Za-z0-9+/]{43}=$/.test(signature))
+	const matches = await Promise.all(
+		signatures.map((signature) => timingSafeEqualString(expected, signature)),
+	)
+	return matches.includes(true)
+}
+
+function extractStripeSignatureParts(header: string): {
 	timestampToken: string
 	v1Signatures: Array<string>
 } | null {
@@ -157,6 +206,47 @@ export function buildWebhookTimestampBodyPayload(input: {
 	combined.set(prefix, 0)
 	combined.set(bodyBytes, prefix.byteLength)
 	return combined.buffer
+}
+
+export function buildWebhookUrlFormSortedPayload(input: {
+	url: string
+	body: Uint8Array
+	formFields?: WebhookFormFields
+}): ArrayBuffer {
+	// Escape non-ASCII bytes so percent decoding and UTF-8 decoding happen together.
+	const hex = '0123456789abcdef'
+	const form = new Uint8Array(input.body.length * 3 + 1)
+	// An empty first pair keeps a literal leading '?' in the first field name.
+	form[0] = 0x26
+	let length = 1
+	for (const byte of input.body) {
+		if (byte < 0x80) {
+			form[length++] = byte
+		} else {
+			form[length++] = 0x25
+			form[length++] = hex.charCodeAt(byte >> 4)
+			form[length++] = hex.charCodeAt(byte & 0xf)
+		}
+	}
+	const params = new URLSearchParams(
+		new TextDecoder().decode(form.subarray(0, length)),
+	)
+	params.sort()
+	const parts = [input.url]
+	if (input.formFields === 'dedupe') {
+		const fields = new Map<string, Set<string>>()
+		for (const [name, value] of params) {
+			const values = fields.get(name) ?? new Set<string>()
+			values.add(value)
+			fields.set(name, values)
+		}
+		for (const [name, values] of fields) {
+			for (const value of [...values].sort()) parts.push(name, value)
+		}
+	} else {
+		for (const [name, value] of params) parts.push(name, value)
+	}
+	return new TextEncoder().encode(parts.join('')).buffer
 }
 
 export async function buildWebhookDeliveryIdempotencyKey(input: {

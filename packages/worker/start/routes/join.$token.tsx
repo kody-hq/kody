@@ -3,6 +3,7 @@ import { resolveDocumentHead } from '#universal/document-head.ts'
 import { loadOrgInvite } from '#start/server/org-management'
 import { OrgInviteJoinPage } from '../pages/org-invite-join.tsx'
 export const Route = createFileRoute('/join/$token')({
+	staticData: { sessionVerification: 'page-data' },
 	preload: false,
 	staleTime: 0,
 	loader: ({ params }) => loadOrgInvite({ data: { token: params.token } }),

@@ -3,6 +3,7 @@ import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { boundOrgSlugForUrls } from '#universal/community-links.ts'
 import {
 	listWorkflowRunsForUser,
+	workflowStatusNeedsRefresh,
 	type WorkflowRunInspection,
 } from '#worker/package-runtime/package-workflows.ts'
 import {
@@ -17,11 +18,11 @@ type AuthenticatedUser = NonNullable<
 	Awaited<ReturnType<typeof readAuthenticatedAppUser>>
 >
 
-export type AccountWorkflowSourceType = 'package' | 'inline'
+type AccountWorkflowSourceType = 'package' | 'inline'
 
 export type AccountWorkflowRunStatus = WorkflowRunStatus
 
-export type AccountWorkflowListItem = {
+type AccountWorkflowListItem = {
 	id: string
 	sourceType: AccountWorkflowSourceType
 	packageId: string | null
@@ -47,6 +48,7 @@ export type AccountWorkflowsLoaderData = {
 	workflows: Array<AccountWorkflowListItem>
 	selectedWorkflow: AccountWorkflowDetail | null
 	selectedWorkflowId: string | null
+	refreshStatusInBackground?: boolean
 }
 
 const accountWorkflowsBasePath = '/account/workflows'
@@ -127,6 +129,7 @@ export async function loadAccountWorkflowsData(input: {
 	env: Env
 	user: AuthenticatedUser
 	selectedWorkflowId: string | null
+	refreshStatus?: boolean
 }): Promise<AccountWorkflowsLoaderData> {
 	const userId = ownerIdFromCaller({
 		request: input.user.request,
@@ -134,43 +137,21 @@ export async function loadAccountWorkflowsData(input: {
 	})
 	const selectedWorkflowId = input.selectedWorkflowId
 
-	const workflows = (
-		await listWorkflowRunsForUser({
-			env: input.env,
-			userId,
-			limit: defaultListLimit,
-		})
-	).map(toListItem)
+	const runs = await listWorkflowRunsForUser({
+		env: input.env,
+		userId,
+		limit: defaultListLimit,
+		...(input.refreshStatus === false ? { refreshStatus: false } : {}),
+	})
+	const workflows = runs.map(toListItem)
 
-	let selectedWorkflow =
-		workflows.find((workflow) => workflow.id === selectedWorkflowId) ?? null
-
-	if (selectedWorkflowId && !selectedWorkflow) {
-		const projection = await getWorkflowProjection({
-			env: input.env,
-			userId,
-			id: selectedWorkflowId,
-		})
-		if (projection) {
-			selectedWorkflow = {
-				id: projection.id,
-				sourceType: projection.sourceType,
-				packageId: projection.packageId,
-				kodyId: projection.kodyId,
-				sourceId: projection.sourceId,
-				workflowName: projection.workflowName,
-				exportName: projection.exportName,
-				idempotencyKey: projection.idempotencyKey,
-				runAt: projection.runAt,
-				planDate: projection.planDate,
-				status: projectionStatus(projection.status),
-				createdAt: projection.createdAt,
-				updatedAt: projection.updatedAt,
-				completedAt: projection.completedAt,
-				lastError: projection.lastError,
-			}
-		}
-	}
+	const selectedWorkflow = selectedWorkflowId
+		? (workflows.find((workflow) => workflow.id === selectedWorkflowId) ??
+			(await loadAccountWorkflowDetail({
+				...input,
+				workflowId: selectedWorkflowId,
+			})))
+		: null
 
 	return {
 		ok: true,
@@ -178,5 +159,44 @@ export async function loadAccountWorkflowsData(input: {
 		workflows,
 		selectedWorkflow,
 		selectedWorkflowId,
+		...(input.refreshStatus === false &&
+		runs.some((run) => workflowStatusNeedsRefresh(run))
+			? { refreshStatusInBackground: true }
+			: {}),
+	}
+}
+
+export async function loadAccountWorkflowDetail(input: {
+	env: Env
+	user: AuthenticatedUser
+	workflowId: string
+}): Promise<AccountWorkflowDetail | null> {
+	const userId = ownerIdFromCaller({
+		request: input.user.request,
+		user: input.user.mcpUser,
+	})
+
+	const projection = await getWorkflowProjection({
+		env: input.env,
+		userId,
+		id: input.workflowId,
+	})
+	if (!projection) return null
+	return {
+		id: projection.id,
+		sourceType: projection.sourceType,
+		packageId: projection.packageId,
+		kodyId: projection.kodyId,
+		sourceId: projection.sourceId,
+		workflowName: projection.workflowName,
+		exportName: projection.exportName,
+		idempotencyKey: projection.idempotencyKey,
+		runAt: projection.runAt,
+		planDate: projection.planDate,
+		status: projectionStatus(projection.status),
+		createdAt: projection.createdAt,
+		updatedAt: projection.updatedAt,
+		completedAt: projection.completedAt,
+		lastError: projection.lastError,
 	}
 }

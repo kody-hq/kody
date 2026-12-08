@@ -7,7 +7,7 @@ import { operationResult } from '#app/operation-result.ts'
 import {
 	auditDatabaseFromEnv,
 	getRequestIp,
-	logAuditEvent,
+	deferAuditEvent,
 } from '#worker/audit-log.ts'
 import {
 	maybeRemoveDiscordGuildRoles,
@@ -43,7 +43,7 @@ export async function syncAccountDiscordRole({
 	})
 	const result =
 		'status' in summary ? summary : summarizeDiscordGuildRoleSync(summary)
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(env),
 		category: 'auth',
 		action: 'discord_member_role_sync',
@@ -116,7 +116,7 @@ export async function disconnectAccountProvider({
 		})
 	}
 
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(env),
 		category: 'auth',
 		action: 'oauth_connection_removed',

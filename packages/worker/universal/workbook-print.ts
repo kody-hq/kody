@@ -170,7 +170,7 @@ type WorkbookPrintPage = {
 	sheet: Sheet
 	range?: WorkbookPrintRange
 	filteredRows?: ReadonlySet<number>
-	breaks?: { rows: readonly number[]; columns: readonly number[] }
+	breaks?: { rows: ReadonlyArray<number>; columns: ReadonlyArray<number> }
 }
 
 function workbookPrintLayout(
@@ -208,7 +208,7 @@ function workbookPrintLayout(
 function workbookPrintBands(
 	start: number,
 	end: number,
-	breaks: readonly number[],
+	breaks: ReadonlyArray<number>,
 	skipped: ReadonlySet<number>,
 ) {
 	const starts = [
@@ -228,7 +228,7 @@ function workbookPrintBands(
 }
 
 export function workbookPrintDocument(
-	pages: WorkbookPrintPage[],
+	pages: Array<WorkbookPrintPage>,
 	settings: WorkbookPrintSettings,
 	display: (sheet: Sheet, key: string) => string,
 	title = 'Workbook print preview',
@@ -319,7 +319,7 @@ export function workbookPrintDocument(
 						for (let column = merge.left + 1; column <= merge.right; column++)
 							blockedCuts.add(column)
 					}
-					const cuts: number[] = []
+					const cuts: Array<number> = []
 					let usedWidth = headingWidth + repeatedWidth(first)
 					let hasColumns = false
 					for (let column = first; column <= last;) {
@@ -443,8 +443,8 @@ export function workbookPrintDocument(
 							.join('') +
 						'</tr>'
 					: ''
-				const repeated: string[] = []
-				const body: string[] = []
+				const repeated: Array<string> = []
+				const body: Array<string> = []
 				sheet.rows.slice(repeatFrom, lastRow + 1).forEach((row, offset) => {
 					const index = offset + repeatFrom
 					if (index < printTop && index >= frozenRows) return

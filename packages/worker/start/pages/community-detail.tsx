@@ -1,5 +1,8 @@
 /** @jsxImportSource @emotion/react */
 import { useActorRef } from '@xstate/react'
+import { Alert } from '../components/alert.tsx'
+import { TextLink } from '../components/text-link.tsx'
+import { routes } from '#universal/routes.ts'
 import { submissionGateState } from '#client/routes/submission-gate-state.ts'
 import type { FormFlowState } from '#client/ui-actor.ts'
 import {
@@ -24,6 +27,7 @@ import {
 } from '../components/package-follow-panel.tsx'
 import { PackageInstallContext } from '../components/package-title-actions.tsx'
 import { renderMarkdownNodes } from '../components/markdown-view.tsx'
+import { PublicPackageSecurityAuditSection } from '../components/package-security-audit-report.tsx'
 import {
 	detailArticleCss,
 	renderInstallStrip,
@@ -197,6 +201,21 @@ export function CommunityDetailRoute({
 								: null
 						}
 					>
+						{data.viewerCanManage && data.redirectsToApp ? (
+							<Alert tone="info" data-testid="package-redirects-to-app-banner">
+								Visitors to this page go straight to the app. You see it because
+								you can manage this package.{' '}
+								<TextLink
+									tone="prose"
+									href={routes.communityPackageSettings.href({
+										username: data.username,
+										kodyId: data.kodyId,
+									})}
+								>
+									Change in settings
+								</TextLink>
+							</Alert>
+						) : null}
 						<PackageFollowPanel />
 						{listingId
 							? renderInstallStrip({ installMessage, installOutcome })
@@ -204,6 +223,9 @@ export function CommunityDetailRoute({
 						{data.readmeContent
 							? renderReadmeSection(readme, agentsDocsHref)
 							: renderEmptyReadme(agentsDocsHref)}
+						{data.securityAudit ? (
+							<PublicPackageSecurityAuditSection audit={data.securityAudit} />
+						) : null}
 						{listingId && data.viewerIsAdmin ? (
 							<AdminFeatureSection
 								{...{

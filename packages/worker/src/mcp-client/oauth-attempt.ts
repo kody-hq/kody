@@ -9,9 +9,8 @@ import {
 	sameMcpOAuthServerUrl,
 } from './oauth-identity.ts'
 
-export const mcpOAuthAttemptStoragePrefix = 'mcp-oauth-attempt/'
-export const mcpOAuthAttemptVerifiedStoragePrefix =
-	'mcp-oauth-attempt-verified/'
+const mcpOAuthAttemptStoragePrefix = 'mcp-oauth-attempt/'
+const mcpOAuthAttemptVerifiedStoragePrefix = 'mcp-oauth-attempt-verified/'
 
 export function mcpOAuthAttemptStorageKey(serverId: string) {
 	return `${mcpOAuthAttemptStoragePrefix}${serverId}`
@@ -149,6 +148,7 @@ export function buildMcpOAuthAttemptIdentity(input: {
 /**
  * Full fence used at callback and again immediately before persisting tokens.
  * Requires a complete pending record (legacy attempts without ids fail closed).
+ * Permanent: stored data or clients from before this change still exist.
  */
 export function oauthAttemptMatchesLiveServer(input: {
 	pending: McpOAuthAttemptIdentity | null | undefined

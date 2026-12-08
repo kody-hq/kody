@@ -1,4 +1,5 @@
 import type { ClientInfo } from '@cloudflare/workers-oauth-provider'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	destroyAuthCookie,
 	isSecureRequest,
@@ -8,6 +9,7 @@ import { getEnv } from '#app/env.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { verifyOidcJwtSignature } from '#worker/oidc/keys.ts'
 import { resolveOAuthHelpers } from '#worker/oauth-helpers.ts'
+import { mediaType } from '@kody-internal/shared/media-type.ts'
 
 type LogoutOAuthHelpers = {
 	lookupClient: (clientId: string) => Promise<ClientInfo | null>
@@ -54,9 +56,12 @@ function readAudienceClientIds(payload: Record<string, unknown>) {
 
 async function readLogoutParams(request: Request): Promise<LogoutParams> {
 	if (request.method === 'POST') {
-		const contentType = request.headers.get('Content-Type') ?? ''
-		if (contentType.includes('application/x-www-form-urlencoded')) {
-			const formData = await request.formData().catch(() => null)
+		const contentType = mediaType(request.headers.get('Content-Type'))
+		if (contentType === 'application/x-www-form-urlencoded') {
+			const formData = await request.formData().catch((error: unknown) => {
+				reportHandledError('read-logout-params-form', error)
+				return null
+			})
 			return {
 				postLogoutRedirectUri:
 					String(formData?.get('post_logout_redirect_uri') ?? '').trim() ||
@@ -132,7 +137,8 @@ export async function handleOidcLogoutRequest(request: Request, env: Env) {
 						readRegisteredRedirectUris(client),
 					)
 				}
-			} catch {
+			} catch (error) {
+				reportHandledError('handle-oidc-logout-lookup-client', error)
 				allowed = false
 			}
 		}

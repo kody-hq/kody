@@ -21,9 +21,10 @@ import {
 	deadLetterQueueNameSchema,
 	requireDeadLetterQueue,
 } from './dead-letter-queue-shared.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 /** A replay that crashed between send and delete can be retried after this. */
-export const deadLetterReplayStaleClaimMs = 5 * 60 * 1000
+const deadLetterReplayStaleClaimMs = 5 * 60 * 1000
 
 const inputSchema = z.object({
 	queue: deadLetterQueueNameSchema,
@@ -106,7 +107,12 @@ export const adminDeadLetterQueueReplayCapability = defineDomainCapability(
 							deadLetterQueue: queue.name,
 							messageId: message.messageId,
 							claimedAtMs,
-						}).catch(() => {})
+						}).catch((releaseError: unknown) =>
+							reportHandledError(
+								'admin-dead-letter-queue-replay-claim-release',
+								releaseError,
+							),
+						)
 						throw new Error(
 							`Replay send failed for ${ids}: ${error instanceof Error ? error.message : String(error)}`,
 							{ cause: error },

@@ -56,6 +56,28 @@ test('creation links lock the kind only when required and round-trip prefill', (
 	).toBe('https://kody.codes/connect/credential?name=x')
 })
 
+test('a generated Key setup link carries both Sentry hosts into the form', () => {
+	const url = new URL(
+		buildCredentialCreateUrl('https://kody.codes/mcp', {
+			orgSlug: 'kody',
+			kind: 'secret',
+			kindMode: 'required',
+			name: 'sentryApiToken',
+			provider: 'sentry',
+			allowedHosts: ['sentry.io', 'kent-c-dodds-tech-llc.sentry.io'],
+		}),
+	)
+	expect(url.pathname).toBe('/@kody/-/credentials/new')
+	expect(url.searchParams.get('allowedHosts')).toBe(
+		'sentry.io,kent-c-dodds-tech-llc.sentry.io',
+	)
+	expect(parseCredentialCreateQuery(url.searchParams)).toMatchObject({
+		kind: 'secret',
+		kindLocked: true,
+		allowedHosts: ['sentry.io', 'kent-c-dodds-tech-llc.sentry.io'],
+	})
+})
+
 test('links that know their org open that org, and carry package scope, expiry, and locks', () => {
 	expect(orgCredentialCreatePath('acme clients')).toBe(
 		'/@acme%20clients/-/credentials/new',
@@ -527,6 +549,16 @@ test('approval links round-trip a sender and reject a sender that cannot be stor
 	expect(missingValue.sender).toBeNull()
 	expect(missingValue.errors).toEqual([
 		'"sender_kind=address" needs a sender_value that is an email address.',
+	])
+
+	const memberWithUsername = parseCredentialApprovalQuery(
+		new URLSearchParams(
+			'enable=subscription:email.message.received&sender_kind=member&sender_value=kody-dev',
+		),
+	)
+	expect(memberWithUsername.sender).toBeNull()
+	expect(memberWithUsername.errors).toEqual([
+		"\"sender_kind=member\" needs a sender_value that is an org member's person id. Turning a package on from a message on your org's Email page fills it in, and agents can read it as user_id from orgMemberList. Or use sender_kind=address with the member's email address.",
 	])
 
 	const missingKind = parseCredentialApprovalQuery(

@@ -19,6 +19,7 @@ import {
 	abortOrgDeleting,
 	clearUserMeterDeletionTombstone,
 	markOrgDeleting,
+	accountDeletionWritersActive,
 } from '#worker/account/deletion-state.ts'
 import { bumpAccessEpochStatement } from '#worker/authorization/access-compile.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
@@ -53,6 +54,7 @@ import { resolveOAuthHelpers } from '#worker/oauth-helpers.ts'
 import type { OAuthGrantHelpers } from '#worker/oauth-grants.ts'
 import { revokeOAuthGrantsForOrg } from '#worker/orgs/offboarding.ts'
 import { wipePinnedConnectionsForOrg } from '#worker/integrations/pinned-connections.ts'
+import { revokeApiTokensForOrgLifecycle } from '#worker/api-tokens/revoke-for-org-lifecycle.ts'
 
 export { AccountDeletionWritersActiveError }
 
@@ -63,10 +65,22 @@ export class OrgRestoreWindowExpiredError extends Error {
 	}
 }
 
+/** Memberships a restore would revive: same generation (or live) and a live account. */
+const survivingMembershipSql = `SELECT 1 FROM org_memberships m
+	INNER JOIN users u ON u.stable_user_id = m.user_id AND u.deleted_at IS NULL
+	WHERE m.org_id = ? AND (m.deleted_at = ? OR m.deleted_at IS NULL)`
+
+/** Restore would revive members with no Owner, and only an Owner can grant ownership. */
+export class OrgRestoreNoOwnerError extends Error {
+	constructor() {
+		super('org_restore_no_owner')
+		this.name = 'OrgRestoreNoOwnerError'
+	}
+}
+
 /**
- * Personal orgs are the account identity. Delete them only via account
- * deletion ({@link softDeleteUserAccount}), which tombstones the person first
- * so hard purge can defer owner inventory to the following user purge.
+ * Delete a personal org through {@link softDeleteUserAccount}. It tombstones
+ * the person first so hard purge can defer owner inventory to the user purge.
  */
 export class PersonalOrgDeleteRequiresAccountDeletionError extends Error {
 	constructor() {
@@ -74,6 +88,9 @@ export class PersonalOrgDeleteRequiresAccountDeletionError extends Error {
 		this.name = 'PersonalOrgDeleteRequiresAccountDeletionError'
 	}
 }
+
+/** Audit reason when a purge or guest merge skips a blocked person. */
+export const soleOwnerWithOtherMembersReason = 'sole_owner_with_other_members'
 
 export class UserDeleteBlockedSoleOwnerError extends Error {
 	readonly blockers: Array<{ orgId: OwnerId; orgSlug: string }>
@@ -313,7 +330,7 @@ export async function softDeleteOrg(input: {
 			} finally {
 				// Prefer the lease-busy signal even when abort's UserMeter RPC fails;
 				// leftover heal clears meter tombstones once D1 is live again.
-				throw new AccountDeletionWritersActiveError(marked.leaseCount)
+				throw accountDeletionWritersActive(marked)
 			}
 		}
 	}
@@ -355,15 +372,16 @@ export async function softDeleteOrg(input: {
 	// member offboarding). Soft-delete also tombstones api_tokens; restore never
 	// clears those tombstones. After deleted_at is set, leave write fences in
 	// place even if a later step fails — fail closed for OwnerId writes.
-	await appDb
-		.prepare(
-			`UPDATE api_tokens
-			 SET revoked_at = ?, updated_at = ?, deleted_at = ?
-			 WHERE COALESCE(org_id, user_id) = ?
-			   AND deleted_at IS NULL`,
-		)
-		.bind(deletedAt, deletedAt, deletedAt, input.orgId)
-		.run()
+	await revokeApiTokensForOrgLifecycle({
+		appDb,
+		audit: optionalOrgAuditWriter(input.env, {
+			userId: input.actorUserId ?? null,
+			username: input.actorUsername,
+		}),
+		orgId: input.orgId,
+		at: deletedAt,
+		reason: 'org_deleted',
+	})
 	await appDb
 		.prepare(
 			`DELETE FROM cli_credential_bootstrap_codes
@@ -388,6 +406,7 @@ export async function softDeleteOrg(input: {
 				helpers: oauthHelpers,
 				memberUserId: member.user_id,
 				orgId: input.orgId,
+				appDb,
 			})
 		}
 		// Personal org: owner id equals org id; also revoke grants listed under
@@ -397,6 +416,7 @@ export async function softDeleteOrg(input: {
 				helpers: oauthHelpers,
 				memberUserId: input.orgId,
 				orgId: input.orgId,
+				appDb,
 			})
 		}
 	}
@@ -707,6 +727,25 @@ export async function restoreOrg(input: {
 			deletedAt,
 		})
 	if (freeOrg) await assertUnderCap()
+	const assertSurvivingOwner = async () => {
+		const survivors = await appDb
+			.prepare(
+				`SELECT COUNT(*) AS members,
+			        COALESCE(SUM(CASE WHEN m.role = 'owner' THEN 1 ELSE 0 END), 0) AS owners
+			 FROM org_memberships m
+			 INNER JOIN users u ON u.stable_user_id = m.user_id AND u.deleted_at IS NULL
+			 WHERE m.org_id = ? AND (m.deleted_at = ? OR m.deleted_at IS NULL)`,
+			)
+			.bind(input.orgId, deletedAt)
+			.first<{ members: number; owners: number }>()
+		if (
+			Number(survivors?.members ?? 0) > 0 &&
+			Number(survivors?.owners ?? 0) === 0
+		) {
+			throw new OrgRestoreNoOwnerError()
+		}
+	}
+	await assertSurvivingOwner()
 	const restoredAt = now.toISOString()
 
 	// The org row and its Owner memberships go live in one atomic batch so the
@@ -722,10 +761,18 @@ export async function restoreOrg(input: {
 				 SET deleted_at = NULL, deleting_at = NULL, updated_at = ?,
 				     access_epoch = access_epoch + 1
 				 WHERE id = ? AND deleted_at = ?
-				   AND slug NOT LIKE '~released-%'${freeOrg ? freeOrgCapRestoreGuardSql : ''}`,
+				   AND slug NOT LIKE '~released-%'
+				   AND (
+				     NOT EXISTS (${survivingMembershipSql})
+				     OR EXISTS (${survivingMembershipSql} AND m.role = 'owner')
+				   )${freeOrg ? freeOrgCapRestoreGuardSql : ''}`,
 			)
 			.bind(
 				restoredAt,
+				input.orgId,
+				deletedAt,
+				input.orgId,
+				deletedAt,
 				input.orgId,
 				deletedAt,
 				...(freeOrg ? [MAX_FREE_ORGS_PER_USER] : []),
@@ -744,9 +791,11 @@ export async function restoreOrg(input: {
 			.bind(input.orgId, deletedAt, input.orgId),
 	])
 	if ((orgUpdate?.meta.changes ?? 0) === 0) {
-		// Either another restore won, or a concurrent restore for one of the
-		// Owners went live first and the guard refused this one.
+		// Either another restore won, a concurrent restore for one of the
+		// Owners went live first and the guard refused this one, or the last
+		// Owner account went away after the early check.
 		if (freeOrg) await assertUnderCap()
+		await assertSurvivingOwner()
 		throw new Error('org_restore_race')
 	}
 
@@ -857,6 +906,60 @@ export async function assertUserDeleteNotBlockedAsSoleOwner(input: {
 	}
 	if (blockers.length > 0) {
 		throw new UserDeleteBlockedSoleOwnerError(blockers)
+	}
+}
+
+/**
+ * Live orgs, other than the personal org, whose only live member is this
+ * person. Account deletion deletes them with the person.
+ */
+export async function listLiveSoleMemberTeamOrgIds(input: {
+	db: D1Database
+	userId: OwnerId
+	personalOrgId: OwnerId
+}): Promise<Array<OwnerId>> {
+	const rows = await input.db
+		.prepare(
+			`SELECT m.org_id AS org_id
+			 FROM org_memberships m
+			 INNER JOIN orgs o ON o.id = m.org_id
+			 WHERE m.user_id = ?
+			   AND m.org_id != ?
+			   AND m.deleted_at IS NULL
+			   AND o.deleted_at IS NULL
+			   AND NOT EXISTS (
+			     SELECT 1 FROM org_memberships other
+			     WHERE other.org_id = m.org_id
+			       AND other.user_id != ?
+			       AND other.deleted_at IS NULL
+			   )`,
+		)
+		.bind(input.userId, input.personalOrgId, input.userId)
+		.all<{ org_id: OwnerId }>()
+	return (rows.results ?? []).map((row) => row.org_id)
+}
+
+export class PersonHardDeleteWouldOrphanTeamOrgError extends Error {
+	constructor(orgIds: ReadonlyArray<string>) {
+		super(`person_hard_delete_would_orphan_team_org:${orgIds.join(',')}`)
+		this.name = 'PersonHardDeleteWouldOrphanTeamOrgError'
+	}
+}
+
+/**
+ * Fail closed before a hard delete removes a live person's memberships: no
+ * team org may be left without members or without an Owner. Callers settle
+ * team orgs first with `purgeSoleMemberTeamOrgsForPersonHardDelete`.
+ */
+export async function assertPersonHardDeleteLeavesNoTeamOrgBehind(input: {
+	db: D1Database
+	userId: OwnerId
+	personalOrgId: OwnerId
+}) {
+	await assertUserDeleteNotBlockedAsSoleOwner(input)
+	const orgIds = await listLiveSoleMemberTeamOrgIds(input)
+	if (orgIds.length > 0) {
+		throw new PersonHardDeleteWouldOrphanTeamOrgError(orgIds)
 	}
 }
 

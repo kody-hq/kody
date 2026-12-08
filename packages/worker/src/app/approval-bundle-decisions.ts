@@ -1,9 +1,7 @@
 /**
- * Decisions on approval bundle items. Each approve runs the item's own
- * approval code (the same calls its per-package page makes), so approving
- * from a bundle is the same as approving the item where it lives. A denial
- * changes nothing except superseding a paused publish. Every decision is
- * recorded once per bundle item and audited.
+ * Applies approval bundle decisions through the per-item approval paths.
+ * A denial also supersedes the request when the item is a paused publish.
+ * Successful actions enqueue an audit entry and finalize any matching claim.
  */
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
@@ -21,6 +19,7 @@ import {
 	finalizeApprovalBundleDecisionStatement,
 	getApprovalBundleForPerson,
 	listApprovalBundleDecisions,
+	listPackageDependencyEdges,
 	releaseApprovalBundleDecision,
 	type ApprovalBundleRecord,
 } from '#worker/approval-bundles/repo.ts'
@@ -43,13 +42,20 @@ import {
 	approvePackageCapabilitySet,
 	CapabilityApprovalError,
 } from '#worker/package-capabilities/capability-approval-service.ts'
+import {
+	denyPackageAppProfileReview,
+	loadPackageAppProfileReview,
+} from '#worker/package-runtime/package-app-profile.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 import {
+	approvalBundleApproveConcurrency,
 	approvalItemKey,
 	parseApprovalItemKey,
+	type ApprovalBundleApproveAllEvent,
 	type ApprovalBundleDecisionRequest,
 	type ApprovalBundleDecisionResponse,
 	type ApprovalItemRef,
+	type ApprovalItemType,
 	type ApprovalItemView,
 } from '#universal/approval-bundles.ts'
 
@@ -168,6 +174,8 @@ async function approveItem(input: {
 					requestUrl: input.request.url,
 					expectedFingerprint: input.fingerprint,
 					recordPin: true,
+					// Approving an item here is never a request to go public.
+					enqueueWentPublic: false,
 				})
 				return { ok: true }
 			} catch (error) {
@@ -229,7 +237,10 @@ async function approveItem(input: {
 	}
 }
 
-/** Denying a paused publish drops it; other denials leave everything as is. */
+/**
+ * Denying a paused publish drops it, and denying a private app's access
+ * records that; other denials leave everything as is.
+ */
 async function denyItem(input: {
 	viewer: ApprovalViewer
 	user: AuthenticatedAppUser
@@ -272,7 +283,42 @@ async function denyItem(input: {
 							'This publish was already approved or replaced, so there is nothing to deny.',
 					}
 		}
-		case 'capabilities':
+		case 'capabilities': {
+			const writable = await loadWritableAccountSavedPackage({
+				env: viewer.env,
+				user: input.user,
+				packageId: ref.packageId,
+				permission: 'package:publish',
+			})
+			if (
+				!writable.ok ||
+				writable.package.ownerUserId !== viewer.request.org.id
+			) {
+				return notFound
+			}
+			// A private app's pending access stays ungranted, and its calls that
+			// need it fail with an error saying so (ADR 0104). Other denials
+			// leave everything as is.
+			const review = await loadPackageAppProfileReview({
+				db: viewer.env.APP_DB,
+				orgId: writable.package.ownerUserId,
+				packageId: ref.packageId,
+			})
+			if (review?.status !== 'pending') return { ok: true }
+			const denied = await denyPackageAppProfileReview({
+				db: viewer.env.APP_DB,
+				orgId: writable.package.ownerUserId,
+				packageId: ref.packageId,
+				commit: review.commit,
+			})
+			return denied
+				? { ok: true }
+				: {
+						ok: false,
+						error:
+							'This app access was already decided or replaced by a newer publish. Review it again.',
+					}
+		}
 		case 'credential-picks':
 			return { ok: true }
 		default: {
@@ -500,4 +546,193 @@ async function loadCurrentItemView(
 		ref,
 		decisions.get(approvalItemKey(ref)) ?? null,
 	)
+}
+
+type ApproveAllEntry = { item: string; fingerprint: string }
+
+/**
+ * A paused publish moves the published version, which changes what the
+ * package's other items pin (its capability set, its credential picks), so
+ * those go first and the publish last.
+ */
+const samePackageOrder: Record<ApprovalItemType, number> = {
+	'credential-picks': 0,
+	capabilities: 1,
+	publish: 2,
+}
+
+/**
+ * Approves items in bounded groups and reports each item's progress.
+ *
+ * Each group runs its items in order through `decideApprovalBundleItem`.
+ * See `approveAllLanes` for package and dependency ordering.
+ */
+export async function approveApprovalBundleItems(input: {
+	viewer: ApprovalViewer
+	request: Request
+	user: AuthenticatedAppUser
+	bundleId: string
+	items: ReadonlyArray<ApproveAllEntry>
+	concurrency?: number
+	onEvent?: (event: ApprovalBundleApproveAllEvent) => void
+}): Promise<Array<{ item: string; result: ApprovalBundleDecisionResponse }>> {
+	const { viewer } = input
+	const personId = viewer.request.actor?.userId
+	const bundle = personId
+		? await getApprovalBundleForPerson(viewer.env.APP_DB, {
+				id: input.bundleId,
+				orgId: viewer.request.org.id,
+				personUserId: personId,
+			})
+		: null
+	const position = new Map(
+		(bundle?.items ?? []).map((ref, index) => [approvalItemKey(ref), index]),
+	)
+	const unique = [
+		...new Map(input.items.map((entry) => [entry.item, entry])).values(),
+	].sort(
+		(a, b) =>
+			(position.get(a.item) ?? Number.MAX_SAFE_INTEGER) -
+			(position.get(b.item) ?? Number.MAX_SAFE_INTEGER),
+	)
+	const packageKeys = await Promise.all(
+		unique.map((entry) => approvalItemPackageKey(viewer, entry.item)),
+	)
+	const lanes = await approveAllLanes(
+		viewer,
+		unique.map((entry, index) => ({ entry, key: packageKeys[index]! })),
+	)
+	const results: Array<{
+		item: string
+		result: ApprovalBundleDecisionResponse
+	}> = []
+	const approveOne = async (entry: ApproveAllEntry) => {
+		input.onEvent?.({ item: entry.item, phase: 'approving' })
+		let result: ApprovalBundleDecisionResponse
+		try {
+			const decided = await decideApprovalBundleItem({
+				viewer,
+				request: input.request,
+				user: input.user,
+				bundleId: input.bundleId,
+				decision: { action: 'approve', ...entry },
+			})
+			result = decided.body
+		} catch (error) {
+			console.error('Approve all could not finish an item:', {
+				bundleId: input.bundleId,
+				item: entry.item,
+				error: getErrorMessage(error),
+			})
+			result = {
+				ok: false,
+				error: 'Kody could not finish this approval. Try again.',
+				item: null,
+			}
+		}
+		results.push({ item: entry.item, result })
+		input.onEvent?.({ item: entry.item, phase: 'done', result })
+	}
+	const queue = [...lanes]
+	const lane = async () => {
+		for (let group = queue.shift(); group; group = queue.shift()) {
+			for (const entry of group) await approveOne(entry)
+		}
+	}
+	const laneCount = Math.min(
+		Math.max(1, input.concurrency ?? approvalBundleApproveConcurrency),
+		queue.length,
+	)
+	await Promise.all(Array.from({ length: laneCount }, lane))
+	return results
+}
+
+/**
+ * Splits Approve all into lanes that may run at the same time. Each lane holds
+ * one package's items (credential picks, capabilities, publish). Packages
+ * where one imports the other share a lane, dependency first, so the
+ * dependent builds against the newly published dependency. When an item's
+ * package cannot be read, everything runs in one lane, publishes last.
+ */
+async function approveAllLanes(
+	viewer: ApprovalViewer,
+	entries: ReadonlyArray<{ entry: ApproveAllEntry; key: string | null }>,
+): Promise<Array<Array<ApproveAllEntry>>> {
+	const rank = (entry: ApproveAllEntry) => {
+		const ref = parseApprovalItemKey(entry.item)
+		return ref ? samePackageOrder[ref.type] : 0
+	}
+	if (entries.some(({ key }) => key === null)) {
+		return [entries.map(({ entry }) => entry).sort((a, b) => rank(a) - rank(b))]
+	}
+	const byPackage = new Map<string, Array<ApproveAllEntry>>()
+	for (const { entry, key } of entries) {
+		byPackage.set(key!, [...(byPackage.get(key!) ?? []), entry])
+	}
+	for (const group of byPackage.values())
+		group.sort((a, b) => rank(a) - rank(b))
+	const packageIds = [...byPackage.keys()]
+		.filter((key) => key.startsWith('package:'))
+		.map((key) => key.slice('package:'.length))
+	const edges = await listPackageDependencyEdges(viewer.env.APP_DB, {
+		ownerUserId: viewer.request.org.id,
+		packageIds,
+	})
+	const lane = new Map<string, string>(
+		[...byPackage.keys()].map((key) => [key, key]),
+	)
+	const root = (key: string): string => {
+		const parent = lane.get(key)!
+		return parent === key ? key : root(parent)
+	}
+	for (const { dependent, dependency } of edges) {
+		lane.set(root(`package:${dependent}`), root(`package:${dependency}`))
+	}
+	const dependsOn = new Map<string, Set<string>>()
+	for (const { dependent, dependency } of edges) {
+		const key = `package:${dependent}`
+		dependsOn.set(
+			key,
+			(dependsOn.get(key) ?? new Set()).add(`package:${dependency}`),
+		)
+	}
+	const lanes = new Map<string, Array<string>>()
+	for (const key of byPackage.keys()) {
+		const id = root(key)
+		lanes.set(id, [...(lanes.get(id) ?? []), key])
+	}
+	return [...lanes.values()].map((keys) => {
+		const ordered: Array<string> = []
+		const visit = (key: string, path: Set<string>) => {
+			if (ordered.includes(key) || path.has(key)) return
+			path.add(key)
+			for (const dependency of dependsOn.get(key) ?? []) {
+				if (keys.includes(dependency)) visit(dependency, path)
+			}
+			path.delete(key)
+			ordered.push(key)
+		}
+		for (const key of keys) visit(key, new Set())
+		return ordered.flatMap((key) => byPackage.get(key)!)
+	})
+}
+
+/** The package an item acts on; null when it could not be read. */
+async function approvalItemPackageKey(
+	viewer: ApprovalViewer,
+	key: string,
+): Promise<string | null> {
+	const ref = parseApprovalItemKey(key)
+	if (!ref) return `item:${key}`
+	if (ref.type === 'capabilities') return `package:${ref.packageId}`
+	try {
+		const view = await loadApprovalItemView(viewer, ref, null)
+		return view.package ? `package:${view.package.id}` : `item:${key}`
+	} catch (error) {
+		console.error('Approve all could not read an item package:', {
+			item: key,
+			error: getErrorMessage(error),
+		})
+		return null
+	}
 }

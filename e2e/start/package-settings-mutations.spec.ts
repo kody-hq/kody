@@ -66,10 +66,36 @@ test('package settings persist locks and visibility, deny another account, and d
 		})
 		const path = created.packagePagePath
 		cleanupPackage = { path, name: created.name }
+		const isUsageRead = (url: string) => {
+			const pathname = new URL(url).pathname
+			const prefix = '/_serverFn/'
+			return (
+				pathname.startsWith(prefix) &&
+				Buffer.from(pathname.slice(prefix.length), 'base64url')
+					.toString()
+					.includes('loadPackageCreditAttribution')
+			)
+		}
+		let usageReads = 0
+		page.on('request', (request) => {
+			if (isUsageRead(request.url())) usageReads += 1
+		})
+		const originalViewport = page.viewportSize()
+		await page.setViewportSize({ width: 1280, height: 400 })
 		await page.goto(`${path}/settings`)
 		await waitForClientHydration(page)
 		const lock = page.getByTestId('account-package-lock-toggle')
 		await expect(lock).toHaveAttribute('data-locked', 'false')
+		expect(usageReads).toBe(0)
+		const usageResponse = page.waitForResponse((response) =>
+			isUsageRead(response.url()),
+		)
+		await page.getByText('Package usage', { exact: true }).click()
+		expect((await usageResponse).ok()).toBe(true)
+		await expect(
+			page.getByRole('heading', { name: 'Credits this period' }),
+		).toBeVisible()
+		if (originalViewport) await page.setViewportSize(originalViewport)
 		const locking = page.waitForRequest((request) =>
 			requestHasMutationDataFields(request, { packageId: created.packageId }),
 		)

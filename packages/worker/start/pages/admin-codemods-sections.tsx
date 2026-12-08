@@ -1,4 +1,6 @@
 /** @jsxImportSource @emotion/react */
+import { stackCss } from '../components/layout.tsx'
+import { Button } from '../components/button.tsx'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
 import { formatFindings } from '#client/routes/admin-codemods-shared.ts'
 import type {
@@ -6,11 +8,7 @@ import type {
 	AdminCodemodRunItemListItem,
 	AdminCodemodRunListItem,
 } from '#universal/loader-data.ts'
-import {
-	descriptionCss,
-	getDangerPillCss,
-	getGhostButtonCss,
-} from '#universal/styles/style-primitives.ts'
+import { descriptionCss } from '#universal/styles/style-primitives.ts'
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import { css } from '@emotion/react'
 import type { ButtonHTMLAttributes } from 'react'
@@ -29,15 +27,13 @@ import {
  */
 const codemodItemColumns: Array<RecordTableColumn> = [
 	{ key: 'kodyId', label: 'kodyId', primary: true },
-	{ key: 'userId', label: 'userId', drop: 2 },
+	{ key: 'userId', label: 'userId' },
 	{ key: 'status', label: 'status' },
-	{ key: 'changedPaths', label: 'changedPaths', drop: 1 },
-	{ key: 'findings', label: 'findings', drop: 3 },
+	{ key: 'changedPaths', label: 'changedPaths' },
+	{ key: 'findings', label: 'findings' },
 	{ key: 'error', label: 'error' },
 ]
 const clampedCellCss = css(recordCellClamp(24))
-const secondaryButtonCss = getGhostButtonCss({ size: 'sm' })
-const dangerButtonCss = getDangerPillCss({ size: 'sm' })
 type CodemodItemDisplay = {
 	id: string
 	kodyId: string
@@ -55,6 +51,12 @@ type DestructiveButtonProps = (
 	id: string,
 	onConfirm: () => void,
 ) => Pick<ButtonHTMLAttributes<HTMLButtonElement>, 'onBlur' | 'onClick'>
+function formatChangedPaths(paths: Array<string>) {
+	if (paths.length === 0) return 'None'
+	const shown = paths.slice(0, 3).join(', ')
+	return paths.length > 3 ? `${shown} +${paths.length - 3} more` : shown
+}
+
 export function renderCodemodItemsTable(input: {
 	ariaLabel: string
 	emptyLabel?: string
@@ -74,8 +76,11 @@ export function renderCodemodItemsTable(input: {
 					userId: <span css={clampedCellCss}>{item.userId}</span>,
 					status: item.status,
 					changedPaths: (
-						<span css={clampedCellCss}>
-							{item.changedPaths.join(', ') || '—'}
+						<span
+							css={clampedCellCss}
+							title={item.changedPaths.join('\n') || undefined}
+						>
+							{formatChangedPaths(item.changedPaths)}
 						</span>
 					),
 					findings: formatFindings(item.findings),
@@ -107,13 +112,13 @@ export function renderRegisteredCodemodsPanel(
 					}}
 				>
 					{codemods.map((codemod) => (
-						<li key={codemod.id}>
+						<li key={codemod.id} css={stackCss('xs')}>
 							<code css={{ fontSize: typography.fontSize.sm }}>
 								{codemod.id}
 							</code>
 							<p
 								css={{
-									margin: `${spacing.xs} 0 0`,
+									margin: 0,
 									color: colors.textMuted,
 								}}
 							>
@@ -166,11 +171,11 @@ export function RunHistoryPanel(input: {
 					columns={[
 						{ key: 'run', label: 'Run', primary: true },
 						{ key: 'created', label: 'Created' },
-						{ key: 'codemod', label: 'Codemod', drop: 1 },
+						{ key: 'codemod', label: 'Codemod' },
 						{ key: 'mode', label: 'Mode' },
 						{ key: 'status', label: 'Status' },
-						{ key: 'scope', label: 'Scope', drop: 2 },
-						{ key: 'initiatedBy', label: 'Initiated by', drop: 3 },
+						{ key: 'scope', label: 'Scope' },
+						{ key: 'initiatedBy', label: 'Initiated by' },
 						{ key: 'actions', label: 'Actions' },
 					]}
 					rows={runs.map((run) => {
@@ -215,22 +220,22 @@ export function RunHistoryPanel(input: {
 											flexWrap: 'wrap',
 										}}
 									>
-										<button
+										<Button
 											type="button"
 											disabled={historyLoading}
 											onClick={() => {
 												input.onShowDetails(run.id)
 											}}
-											css={secondaryButtonCss}
+											variant="secondary"
 										>
 											{selectedHistoryRunId === run.id && historyLoading ? (
 												<LoadingIndicator inline label="Loading details" />
 											) : (
 												'Details'
 											)}
-										</button>
+										</Button>
 										{canRevert ? (
-											<button
+											<Button
 												type="button"
 												disabled={!canMutate}
 												{...input.getDestructiveButtonProps(
@@ -240,10 +245,10 @@ export function RunHistoryPanel(input: {
 														input.onRevert(run)
 													},
 												)}
-												css={dangerButtonCss}
+												variant="danger"
 											>
 												{revertConfirmActive ? 'Confirm revert' : 'Revert'}
-											</button>
+											</Button>
 										) : null}
 									</span>
 								),
@@ -278,20 +283,20 @@ export function RunHistoryPanel(input: {
 									</p>
 								) : null}
 								{historyNextAfterId ? (
-									<button
+									<Button
 										type="button"
 										disabled={historyLoading}
 										onClick={() => {
 											input.onLoadMore()
 										}}
-										css={secondaryButtonCss}
+										variant="secondary"
 									>
 										{historyLoading ? (
 											<LoadingIndicator inline label="Loading…" />
 										) : (
 											'Load more'
 										)}
-									</button>
+									</Button>
 								) : null}
 							</div>
 						) : null

@@ -72,10 +72,9 @@ has no keys in it:
 }
 ```
 
-The agent signs in to Kody through the browser the first time. After that, it
-can use any service connected to the account by name. The keys themselves live
-in Kody, and Kody fills them into outgoing requests at the network boundary,
-only for the hosts each key is approved for.
+The agent signs in to Kody through the browser the first time. See
+[how the scoped client works](/blog/engineers-are-handing-private-keys-to-ai-agents#how-the-key-stays-out-of-the-model)
+for an example of using a connected service by name.
 
 Connected MCP servers work the same way. Instead of each engineer running their
 own copy of a Sentry MCP server with a token in its `env` block, you add the
@@ -103,10 +102,9 @@ Credentials page.
 
 Plenty of teams already keep secrets in 1Password, Bitwarden, or Doppler and
 don't want a second source of truth. Kody supports **secret provider** packages:
-a package that knows how to look up values in your vault. Code then uses a
-placeholder like `{{secret/1password:<item ref>}}`, and Kody fetches the value
-from the vault at the network boundary. Same rule: the value never shows up in
-the agent's context or the code.
+a package that knows how to look up values in your vault. Follow the
+[Custom secret providers guide](/docs/secret-providers#use-a-vault-backed-key)
+to map a vault item to a Key.
 
 There are community examples of this in the public Kody Discord, including
 `@kody/doppler` and Bitwarden vault packages shared by community members, if you

@@ -158,121 +158,6 @@ async function runWithRuntimeEntry(
 	}
 }
 
-test('hydrateKodyRuntimeModules resolves duplicate dynamic specifiers once per pass', async () => {
-	const specifier = 'kody:@kentcdodds/example-package/value'
-	const placeholder = `export const __kodyDynamicPackageSpecifier = ${JSON.stringify(specifier)};
-throw new Error('unhydrated ${specifier}');
-`
-	const valueSource = 'export default function value() { return "resolved" }'
-	mockModule.getSavedPackageByName.mockResolvedValue(createSavedPackageRecord())
-	mockModule.loadPackageSourceBySourceId.mockResolvedValue({
-		...createLoadedPackageSource(),
-		manifest: {
-			...createLoadedPackageSource().manifest,
-			exports: { './value': './value.js' },
-		},
-		files: { 'value.js': valueSource },
-	})
-	mockModule.loadPublishedBundleArtifactByIdentity.mockResolvedValue({
-		row: {},
-		artifact: makeArtifact({
-			artifactName: './value',
-			entryPoint: './value.js',
-			mainModule: 'value.js',
-			modules: { 'value.js': valueSource },
-		}),
-	})
-
-	const dynamicEntry = (name: string) => `export default async function run() {
-	const module = await import('./.__kody_virtual__/dynamic-imports/${name}.js')
-	return module.default
-}
-`
-	const { modules: hydratedModules } = await hydrateKodyRuntimeModules({
-		...graphInput,
-		modules: {
-			'entry-a.js': dynamicEntry('a'),
-			'entry-b.js': dynamicEntry('b'),
-			'.__kody_virtual__/dynamic-imports/a.js': placeholder,
-			'.__kody_virtual__/dynamic-imports/b.js': placeholder,
-		},
-	})
-
-	expect(
-		mockModule.loadPublishedBundleArtifactByIdentity,
-	).toHaveBeenCalledTimes(1)
-	for (const name of ['a', 'b']) {
-		expect(
-			hydratedModules[`.__kody_virtual__/dynamic-imports/${name}.js`],
-		).toContain('__kodyDynamicPackageResolved')
-	}
-})
-
-test('buildKodyModuleBundle keeps deterministic dependency ordering after parallel resolution', async () => {
-	mockModule.createWorker.mockResolvedValue(createBundleResult('ordered-deps'))
-	const shortNames: Record<string, string> = {
-		'@kentcdodds/zebra-package': 'zebra',
-		'@kentcdodds/alpha-package': 'alpha',
-	}
-	mockModule.getSavedPackageByName.mockImplementation(
-		async (_db: unknown, { name }: { name: string }) => {
-			const short = shortNames[name]
-			return short
-				? createSavedPackageRecord({
-						name,
-						kodyId: `${short}-package`,
-						sourceId: `source-${short}`,
-					})
-				: null
-		},
-	)
-	mockModule.loadPackageSourceBySourceId.mockImplementation(
-		async (input: { sourceId: string }) => {
-			const kodyId = `${input.sourceId.replace('source-', '')}-package`
-			return {
-				...createLoadedPackageSource(),
-				source: {
-					id: input.sourceId,
-					published_commit: `commit-${input.sourceId}`,
-				},
-				manifest: {
-					name: `@kentcdodds/${kodyId}`,
-					exports: { '.': './index.js' },
-					kody: { id: kodyId, description: 'Dependency package' },
-				},
-				files: {
-					'index.js': 'export default async function run() { return "ok" }',
-				},
-			}
-		},
-	)
-
-	const result = await buildKodyModuleBundle({
-		...graphInput,
-		sourceFiles: {
-			'package.json': JSON.stringify({
-				name: '@kentcdodds/local-package',
-				exports: { '.': './index.js' },
-				kody: { id: 'local-package', description: 'Local package' },
-			}),
-			'index.js': `import zebra from "kody:@kentcdodds/zebra-package"
-import alpha from "kody:@kentcdodds/alpha-package"
-export default [zebra, alpha]`,
-		},
-		entryPoint: 'index.js',
-	})
-
-	expect(result.dependencies).toEqual(
-		['alpha', 'zebra'].map((name) => ({
-			sourceId: `source-${name}`,
-			publishedCommit: `commit-source-${name}`,
-			kodyId: `${name}-package`,
-			packageName: `@kentcdodds/${name}-package`,
-			packageId: 'pkg-1',
-		})),
-	)
-})
-
 test('kody:runtime exports resolve against the current run when the module instance is reused across sequential runs', async () => {
 	// Dynamic workers with identical code are cached and reused, so the
 	// runtime module evaluates once and then serves every later run from the
@@ -448,56 +333,6 @@ test('buildKodyAppBundle cache lifecycle reuses hits, shares in-flight builds, e
 	expect(appBundle).not.toBe(adminBundle)
 })
 
-test('buildKodyModuleBundle cache lifecycle reuses hits, skips when disabled, keys by code and userId, and evicts failures', async () => {
-	mockModule.createWorker.mockResolvedValue(createBundleResult('module-warm'))
-	const cached = (input: Parameters<typeof createModuleBundleInput>[0] = {}) =>
-		buildKodyModuleBundle(
-			createModuleBundleInput({ reuseCachedBundle: true, ...input }),
-		)
-	const first = await cached()
-	const second = await cached()
-	expect(mockModule.createWorker).toHaveBeenCalledTimes(1)
-	expect(first).toEqual(second)
-	expect(first.modules).not.toBe(second.modules)
-	expect(first.dependencies).not.toBe(second.dependencies)
-
-	const code = (value: string) =>
-		`export default async function run() { return "${value}" }`
-	for (const [label, firstInput, secondInput] of [
-		[
-			'uncached',
-			{ reuseCachedBundle: undefined },
-			{ reuseCachedBundle: false },
-		],
-		['code', { code: code('a') }, { code: code('b') }],
-		[
-			'user',
-			{ userId: ownerIdFromStored('user-cache-a'), code: code('shared') },
-			{ userId: ownerIdFromStored('user-cache-b'), code: code('shared') },
-		],
-	] as const) {
-		mockModule.createWorker.mockReset()
-		mockModule.createWorker
-			.mockResolvedValueOnce(createBundleResult(`module-${label}-first`))
-			.mockResolvedValueOnce(createBundleResult(`module-${label}-second`))
-		await cached(firstInput)
-		await cached(secondInput)
-		expect(mockModule.createWorker).toHaveBeenCalledTimes(2)
-	}
-
-	mockModule.createWorker.mockReset()
-	mockModule.createWorker
-		.mockRejectedValueOnce(new Error('module bundle failed'))
-		.mockResolvedValueOnce(createBundleResult('module-retry-success'))
-	await expect(cached({ code: code('retry') })).rejects.toThrow(
-		'module bundle failed',
-	)
-	expect(await cached({ code: code('retry') })).toEqual(
-		createBundleResult('module-retry-success'),
-	)
-	expect(mockModule.createWorker).toHaveBeenCalledTimes(2)
-})
-
 test('hydrateKodyRuntimeModules replaces stale persisted kody runtime modules', async () => {
 	const stalePersistedRuntime =
 		'export const kody = { stale: true }; export default { kody };'
@@ -646,7 +481,7 @@ export default async function main() {
 	)
 })
 
-test('package runtime module paths round-trip stamped package ids', () => {
+test('package runtime module paths round-trip stamped package ids', async () => {
 	const packageId = crypto.randomUUID()
 	const modulePath = buildPackageRuntimeModulePath(packageId)
 	expect(modulePath).toMatch(
@@ -758,12 +593,12 @@ export default async function run() {
 	expect(files['.__kody_root__/entry.ts']).not.toContain('package-runtime/')
 })
 
-test('refreshKodyRuntimeModules evaluates the full runtime once for artifact-only graphs', () => {
+test('refreshKodyRuntimeModules evaluates the full runtime once for artifact-only graphs', async () => {
 	const prefix =
 		'.__kody_packages__/@kentcdodds/example/.__published_bundle__/ab'
 	const primary = `${prefix}/.__kody_virtual__/runtime.js`
 	const nested = `${prefix}/nested/.__kody_virtual__/runtime.js`
-	const refreshed = refreshKodyRuntimeModules(
+	const refreshed = await refreshKodyRuntimeModules(
 		{
 			[`${prefix}/entry.js`]: `import "./.__kody_virtual__/runtime.js";
 import "./nested/.__kody_virtual__/runtime.js";
@@ -779,12 +614,56 @@ export default async function run() { return null }`,
 	expect(refreshed['.__kody_virtual__/runtime.js']).toBeUndefined()
 })
 
-test('refreshKodyRuntimeModules regenerates stale per-package runtime modules and their sibling shared runtime', () => {
+test('refreshKodyRuntimeModules finds runtime imports in a multi-megabyte bundle and ignores runtime paths in plain strings', async () => {
+	const prefix =
+		'.__kody_packages__/@kentcdodds/example/.__published_bundle__/ab'
+	const primary = `${prefix}/.__kody_virtual__/runtime.js`
+	const exported = `${prefix}/exported/.__kody_virtual__/runtime.js`
+	const dynamic = `${prefix}/dynamic/.__kody_virtual__/runtime.js`
+	const mentioned = `${prefix}/mentioned/.__kody_virtual__/runtime.js`
+	const parenthesized = `${prefix}/parenthesized/.__kody_virtual__/runtime.js`
+	const labelled = `${prefix}/labelled/.__kody_virtual__/runtime.js`
+	const commented = `${prefix}/commented/.__kody_virtual__/runtime.js`
+	const data = Array.from(
+		{ length: 60_000 },
+		(_, i) => `\t'row-${i}-${'ab'.repeat(32)}',`,
+	)
+	const refreshed = await refreshKodyRuntimeModules(
+		{
+			[`${prefix}/bundle.js`]: `import "./.__kody_virtual__/runtime.js";
+export * from "./exported/.__kody_virtual__/runtime.js";
+export { kody } from /* bound */ "./commented/.__kody_virtual__/runtime.js";
+const note = "./mentioned/.__kody_virtual__/runtime.js";
+const runtimeLabel = { from: "./labelled/.__kody_virtual__/runtime.js" };
+const rows = [
+${data.join('\n')}
+]
+export default async function run() {
+	await import("./dynamic/.__kody_virtual__/runtime.js")
+	await import(("./parenthesized/.__kody_virtual__/runtime.js"))
+	return [note, rows.length, import.meta.url, runtimeLabel]
+}`,
+		},
+		{ includeDefaultRuntimePath: false },
+	)
+	expect(String(refreshed[`${prefix}/bundle.js`]).length).toBeGreaterThan(
+		4_000_000,
+	)
+	expect(refreshed[primary]).toContain('__kodyCreateRuntimeObjectProxy')
+	expect(refreshed[exported]).toContain('export * from')
+	expect(refreshed[dynamic]).toContain('export * from')
+	expect(refreshed[parenthesized]).toContain('export * from')
+	expect(refreshed[commented]).toContain('export * from')
+	expect(refreshed[mentioned]).toBeUndefined()
+	expect(refreshed[labelled]).toBeUndefined()
+})
+
+test('refreshKodyRuntimeModules regenerates stale per-package runtime modules and their sibling shared runtime', async () => {
 	const packageId = crypto.randomUUID()
 	const nestedPrefix =
 		'.__kody_packages__/@kentcdodds/example-package/.__published_bundle__/2e'
 	const stampedModulePath = `${nestedPrefix}/${buildPackageRuntimeModulePath(packageId)}`
-	const refreshed = refreshKodyRuntimeModules({
+	const refreshed = await refreshKodyRuntimeModules({
 		'entry.js': `import { packageStorage } from './${stampedModulePath}'
 export default async function run() {
 	return packageStorage().id

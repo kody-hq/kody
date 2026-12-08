@@ -1,4 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import {
 	existsSync,
 	mkdirSync,
@@ -22,6 +23,7 @@ import {
 	recordProvenanceCheck,
 	treeShaForCommit,
 	treeShaForWorktree,
+	type GitHookProvenanceCheck,
 	type ProvenanceStore,
 } from './git-hook-provenance.ts'
 
@@ -31,7 +33,9 @@ import {
  * format checks, typechecks, runs Knip, and selects related unit tests unless
  * global inputs require the full suites. Paths whose pushed content matches
  * origin/main (merged-in main) are left to main's CI when picking unit tests.
- * Only full successful suites can record test:push provenance.
+ * Only full successful suites can record test:push provenance; a passing
+ * related-tests run records its own provenance so a retried push of the same
+ * tree (say, after the remote dropped the connection) does not rerun it.
  */
 
 export type GitHookName = 'pre-commit' | 'pre-push'
@@ -49,6 +53,11 @@ export type GitHookCheckPlan = {
 	runLint: boolean
 	runTypecheck: boolean
 	runMigrationsCheck: boolean
+	/**
+	 * Pre-commit: false when no staged path touches migrations, so the open-PR
+	 * prefix scan cannot block commits that add none.
+	 */
+	scanOpenPullRequestMigrations?: boolean
 	runKnip: boolean
 	runUnitTests: boolean
 	runSkillsLockCheck: boolean
@@ -88,7 +97,7 @@ function normalizeHookPath(filePath: string) {
 
 export function isDocsOnlyHookPath(filePath: string) {
 	const path = normalizeHookPath(filePath)
-	if (path.length === 0 || path.startsWith('../') || path.includes('/../')) {
+	if (path.length === 0 || path.split('/').includes('..')) {
 		return false
 	}
 	if (path.startsWith('docs/')) return true
@@ -118,7 +127,13 @@ export function hookScripts(plan: GitHookCheckPlan) {
 	if (plan.runInstallCheck) scripts.push('install:check')
 	if (plan.runLint) scripts.push('lint', 'format:check')
 	if (plan.runTypecheck) scripts.push('typecheck')
-	if (plan.runMigrationsCheck) scripts.push('migrations:check')
+	if (plan.runMigrationsCheck) {
+		scripts.push(
+			plan.scanOpenPullRequestMigrations === false
+				? 'node tools/check-migrations.ts --skip-open-pull-requests'
+				: 'migrations:check',
+		)
+	}
 	if (plan.runSkillsLockCheck) scripts.push('node tools/check-skills-lock.ts')
 	if (plan.runDecisionNumbersCheck) {
 		scripts.push('node tools/check-decision-record-numbers.ts')
@@ -131,14 +146,26 @@ export function hookScripts(plan: GitHookCheckPlan) {
 	return scripts
 }
 
+export type HookPathListing =
+	| { paths: ReadonlyArray<string>; unlistedReason: null }
+	| { paths: null; unlistedReason: string }
+
 export function listHookPaths(input: {
 	hook: GitHookName
 	git: GitRunner
 	stdin?: string | null
 }): ReadonlyArray<string> | null {
+	return listHookPathListing(input).paths
+}
+
+export function listHookPathListing(input: {
+	hook: GitHookName
+	git: GitRunner
+	stdin?: string | null
+}): HookPathListing {
 	switch (input.hook) {
 		case 'pre-commit':
-			return listDiffPaths(input.git, [
+			return listDiffPathListing(input.git, [
 				'diff',
 				'--cached',
 				'--name-only',
@@ -182,7 +209,7 @@ export function shouldSkipProvenanceCheck(input: {
 	git: GitRunner
 	stdin?: string | null
 	store: ProvenanceStore
-	check: 'knip' | 'test:push'
+	check: GitHookProvenanceCheck
 }): { skip: boolean; treeSha: string | null; reason: string | null } {
 	const treeSha = uniquePushedTreeSha(input)
 	if (!treeSha) {
@@ -343,8 +370,8 @@ export async function withStagedTreeForTypecheck<T>(input: {
 	}
 }
 
-export function listInstalledNodeModulesDirs(repoRoot: string): string[] {
-	const dirs: string[] = []
+export function listInstalledNodeModulesDirs(repoRoot: string): Array<string> {
+	const dirs: Array<string> = []
 	if (existsSync(join(repoRoot, 'node_modules'))) dirs.push('node_modules')
 	let workspaces: unknown = []
 	try {
@@ -369,7 +396,7 @@ export function listInstalledNodeModulesDirs(repoRoot: string): string[] {
 	return dirs
 }
 
-function listChildDirs(repoRoot: string, parent: string): string[] {
+function listChildDirs(repoRoot: string, parent: string): Array<string> {
 	try {
 		return readdirSync(join(repoRoot, parent), { withFileTypes: true })
 			.filter((entry) => entry.isDirectory())
@@ -443,7 +470,6 @@ export function isGlobalHookTestPath(filePath: string) {
 			basename,
 		) ||
 		path.startsWith('tools/vitest-global-setup') ||
-		path.startsWith('packages/worker/src/test-support/') ||
 		path.startsWith('patches/') ||
 		/(?:^|\/)migrations(?:\/|$)/.test(path)
 	)
@@ -518,13 +544,17 @@ export async function runGitHookChecks(input: {
 	const now = input.now ?? Date.now
 	const progressIntervalMs =
 		input.progressIntervalMs ?? gitHookProgressIntervalMs
-	const paths = listHookPaths({
+	const listing = listHookPathListing({
 		hook: input.hook,
 		git,
 		stdin: input.stdin,
 	})
+	const paths = listing.paths
 	const plan = planGitHookChecks({ hook: input.hook, paths })
 	log(plan.summary)
+	if (listing.unlistedReason !== null) {
+		log(`${input.hook}: could not list paths: ${listing.unlistedReason}`)
+	}
 
 	let scripts = hookScripts(plan)
 	let relatedPaths: ReadonlyArray<string> | null = null
@@ -573,9 +603,9 @@ export async function runGitHookChecks(input: {
 		) {
 			const listed = listPushedPaths(git, input.stdin ?? null, true)
 			const nonDeleted =
-				listed === null
+				listed.paths === null
 					? null
-					: listed.filter((path) => testPaths.includes(path))
+					: listed.paths.filter((path) => testPaths.includes(path))
 			if (nonDeleted !== null) {
 				relatedPaths = relatedHookTestPaths(nonDeleted)
 				if (
@@ -594,15 +624,26 @@ export async function runGitHookChecks(input: {
 					)
 					log(
 						relatedPaths.length > 0
-							? `pre-push: related tests for ${relatedPaths.length} non-deleted source paths (no test:push provenance recorded)`
+							? `pre-push: related tests for ${relatedPaths.length} source path${relatedPaths.length === 1 ? '' : 's'} changed since ${pushBaseSummary(git, input.stdin ?? null)} (${formatPathList(relatedPaths)}); a pass skips them on the next push of this tree, not test:push`
 							: 'pre-push: skipping unit tests (no pushed source paths differ from main)',
 					)
 				}
 			}
+			scripts = scripts.filter((script) => {
+				if (!isRelatedTestScript(script)) return true
+				const skipRelated = shouldSkipProvenanceCheck({
+					git,
+					stdin: input.stdin,
+					store: provenance,
+					check: relatedTestProvenanceCheck(script, relatedPaths ?? []),
+				})
+				if (skipRelated.skip && skipRelated.reason) log(skipRelated.reason)
+				return !skipRelated.skip
+			})
 			if (scripts.includes('test:push')) {
 				log(
-					nonDeleted === null
-						? 'pre-push: full test:push because pushed paths could not be listed'
+					listed.unlistedReason !== null
+						? `pre-push: full test:push because pushed paths could not be listed (${listed.unlistedReason})`
 						: 'pre-push: full test:push because no pushed path is JS/TS source with related tests',
 				)
 			}
@@ -623,7 +664,8 @@ export async function runGitHookChecks(input: {
 		// Provenance must bind to the tree that was actually tested, not
 		// whatever commit tips appear on stdin (#3745 review). Skip the
 		// fingerprint when stdin has no pushable SHAs (blank / delete-only).
-		const recordsProvenance = script === 'test:push' || script === 'knip'
+		const recordsProvenance =
+			script === 'test:push' || script === 'knip' || isRelatedTestScript(script)
 		const pushShas = recordsProvenance
 			? pushedCommitShas(input.stdin ?? null)
 			: []
@@ -640,9 +682,7 @@ export async function runGitHookChecks(input: {
 				status = await runScript(
 					script,
 					undefined,
-					script.startsWith('vitest related ')
-						? (relatedPaths ?? [])
-						: undefined,
+					isRelatedTestScript(script) ? (relatedPaths ?? []) : undefined,
 				)
 			}
 		} finally {
@@ -680,7 +720,11 @@ export async function runGitHookChecks(input: {
 				const commitTree = treeShaForCommit(git, sha)
 				if (!commitTree || commitTree !== testedTreeAfter) continue
 				recordProvenanceCheck(provenance, {
-					check: script === 'knip' ? 'knip' : 'test:push',
+					check: isRelatedTestScript(script)
+						? relatedTestProvenanceCheck(script, relatedPaths ?? [])
+						: script === 'knip'
+							? 'knip'
+							: 'test:push',
 					treeSha: commitTree,
 					source: 'pre-push',
 				})
@@ -688,6 +732,23 @@ export async function runGitHookChecks(input: {
 		}
 	}
 	return 0
+}
+
+function isRelatedTestScript(
+	script: string,
+): script is `vitest related --project ${string}` {
+	return script.startsWith('vitest related --project ')
+}
+
+/** A related run only vouches for the same tree and the same selected paths. */
+function relatedTestProvenanceCheck(
+	script: `vitest related --project ${string}`,
+	paths: ReadonlyArray<string>,
+): GitHookProvenanceCheck {
+	const selection = createHash('sha256')
+		.update(JSON.stringify([...new Set(paths)].sort()))
+		.digest('hex')
+	return `${script} paths:${selection}`
 }
 
 function planPreCommit(paths: ReadonlyArray<string> | null): GitHookCheckPlan {
@@ -725,6 +786,7 @@ function planPreCommit(paths: ReadonlyArray<string> | null): GitHookCheckPlan {
 		runLint: false,
 		runTypecheck: false,
 		runMigrationsCheck: true,
+		scanOpenPullRequestMigrations: paths.some(isMigrationHookPath),
 		runKnip: false,
 		runUnitTests: false,
 		runSkillsLockCheck: false,
@@ -756,6 +818,18 @@ export function isSoftDeleteReadFilterHookPath(filePath: string) {
 		path === 'tools/soft-delete-read-filter.ts' ||
 		(/^packages\/(?:worker|jobs-worker)\/src\//.test(path) &&
 			/\.[cm]?[jt]sx?$/.test(path))
+	)
+}
+
+/** Migration files, their ledger, and the checker's own sources. */
+export function isMigrationHookPath(filePath: string) {
+	const path = normalizeHookPath(filePath)
+	return (
+		/(?:^|\/)migrations\//.test(path) ||
+		path.startsWith('tools/migration-ledger/') ||
+		path === 'tools/migration-repairs.json' ||
+		path === 'tools/check-migrations.ts' ||
+		path === 'tools/open-pull-request-migration-prefixes.ts'
 	)
 }
 
@@ -862,13 +936,42 @@ function codePathSummary(paths: ReadonlyArray<string>) {
 	return codePaths[0] ?? 'a non-docs path'
 }
 
+/** Where the pushed diff starts: the remote tip, or a new branch's base. */
+function pushBaseSummary(git: GitRunner, stdin: string | null) {
+	const bases = new Set<string>()
+	for (const update of parsePrePushUpdates(stdin) ?? []) {
+		if (isZeroSha(update.localSha)) continue
+		if (!isZeroSha(update.remoteSha)) {
+			bases.add(`the pushed ${update.remoteSha.slice(0, 12)}`)
+			continue
+		}
+		const base = resolveNewRefBase(git, update.localRef, update.localSha)
+		bases.add(
+			base === null
+				? 'an unknown base'
+				: /^[0-9a-f]{40}$/i.test(base)
+					? `the merge base ${base.slice(0, 12)}`
+					: `the tip of ${base} (no merge base in this shallow clone)`,
+		)
+	}
+	return [...bases].join(', ') || 'the remote'
+}
+
 function listPushedPaths(
 	git: GitRunner,
 	stdin: string | null,
 	nonDeleted = false,
-): ReadonlyArray<string> | null {
+): HookPathListing {
 	const updates = parsePrePushUpdates(stdin)
-	if (updates === null) return null
+	if (updates === null) {
+		return {
+			paths: null,
+			unlistedReason:
+				stdin === null
+					? 'git sent no pre-push stdin'
+					: 'pre-push stdin has a line that is not `<local ref> <sha> <remote ref> <sha>`',
+		}
+	}
 
 	const paths = new Set<string>()
 	for (const update of updates) {
@@ -876,8 +979,13 @@ function listPushedPaths(
 		const from = isZeroSha(update.remoteSha)
 			? resolveNewRefBase(git, update.localRef, update.localSha)
 			: update.remoteSha
-		if (from === null) return null
-		const diff = listDiffPaths(git, [
+		if (from === null) {
+			return {
+				paths: null,
+				unlistedReason: `new branch ${update.localRef} has no ${newRefBaseCandidates.join(', ')} ref to diff against`,
+			}
+		}
+		const diff = listDiffPathListing(git, [
 			'diff',
 			'--name-only',
 			'--no-renames',
@@ -886,10 +994,10 @@ function listPushedPaths(
 			from,
 			update.localSha,
 		])
-		if (diff === null) return null
-		for (const path of diff) paths.add(path)
+		if (diff.paths === null) return diff
+		for (const path of diff.paths) paths.add(path)
 	}
-	return [...paths].sort()
+	return { paths: [...paths].sort(), unlistedReason: null }
 }
 
 export function parsePrePushUpdates(
@@ -911,6 +1019,12 @@ export function parsePrePushUpdates(
 	return updates
 }
 
+/**
+ * A new branch diffs from its merge-base with mainline. A shallow clone
+ * (Cloud Agent VMs) that later fetched main shares no commit with it, so
+ * `git merge-base` finds nothing; diff against the mainline tip then (#4775).
+ * That can over-list main drift, which only widens the related tests.
+ */
 function resolveNewRefBase(
 	git: GitRunner,
 	localRef: string,
@@ -929,9 +1043,8 @@ function resolveNewRefBase(
 		])
 		if (resolved.status !== 0) continue
 		const base = git(['merge-base', candidate, localSha])
-		if (base.status !== 0) continue
-		const sha = base.stdout.trim()
-		if (/^[0-9a-f]{40}$/i.test(sha)) return sha
+		const sha = base.status === 0 ? base.stdout.trim() : ''
+		return /^[0-9a-f]{40}$/i.test(sha) ? sha : candidate
 	}
 	return null
 }
@@ -940,13 +1053,27 @@ function listDiffPaths(
 	git: GitRunner,
 	args: ReadonlyArray<string>,
 ): ReadonlyArray<string> | null {
+	return listDiffPathListing(git, args).paths
+}
+
+function listDiffPathListing(
+	git: GitRunner,
+	args: ReadonlyArray<string>,
+): HookPathListing {
 	const result = git(args)
-	if (result.status !== 0) return null
+	if (result.status !== 0) {
+		const detail =
+			result.stderr.trim().split('\n')[0] || `exit ${result.status}`
+		return {
+			paths: null,
+			unlistedReason: `git ${args.join(' ')} failed (${detail})`,
+		}
+	}
 	const paths = result.stdout
 		.split('\0')
 		.map((path) => normalizeHookPath(path))
 		.filter((path) => path.length > 0)
-	return [...new Set(paths)].sort()
+	return { paths: [...new Set(paths)].sort(), unlistedReason: null }
 }
 
 function isZeroSha(sha: string) {
@@ -1080,7 +1207,7 @@ function runVitestRelatedOnce(
 		const child = spawn(
 			process.execPath,
 			[
-				fileURLToPath(new URL('./vitest-related-capped.ts', import.meta.url)),
+				fileURLToPath(new URL('./vitest-related-observed.ts', import.meta.url)),
 				'--project',
 				project,
 				...paths.map((path) => resolvePath(path)),

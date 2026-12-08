@@ -3,6 +3,7 @@
  * phase 3). Presence is the per-package switch for fail-closed credential
  * checks. No stamp, a missing KV binding, or a missing publish keeps the
  * legacy credential path. A stored blob that is not a valid stamp fail-closes.
+ * Remove when: issue #3836 phase 3 enforces credential stamps on every package.
  */
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { getSavedPackageByIdInAnyOrg } from '#worker/package-registry/repo.ts'
@@ -11,10 +12,12 @@ import {
 	readPublishedCredentialStamp,
 } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
+import { toUnheldSourceView } from '#worker/repo/serving-commit.ts'
 /**
  * Missing stamp stays on the legacy path. Any stored blob, including one
  * `isStoredCredentialStamp` rejects, fail-closes so a malformed publish cannot
  * restore undeclared credential access.
+ * Remove when: issue #3836 phase 3 enforces credential stamps on every package.
  */
 export function storedCredentialStampEnforces(stored: unknown): boolean {
 	return stored != null
@@ -38,7 +41,9 @@ async function readPackageCarriesCredentialStamp(input: {
 		input.packageId,
 	)
 	if (!saved) return false
-	const source = await getEntitySourceById(input.env.APP_DB, saved.sourceId)
+	const row = await getEntitySourceById(input.env.APP_DB, saved.sourceId)
+	// The stamp of the commit the app runs, not one held for approval.
+	const source = row ? toUnheldSourceView(row) : null
 	const publishedCommit = source?.published_commit
 	if (!publishedCommit || source.user_id !== saved.userId) return false
 	const stored = await readPublishedCredentialStamp({
@@ -52,6 +57,7 @@ async function readPackageCarriesCredentialStamp(input: {
 /**
  * True when this package's published commit has a sealed credential stamp.
  * Cached for the request. Unstamped packages stay on the legacy path.
+ * Permanent: stored data or clients from before this change still exist.
  */
 export async function packageCarriesCredentialStamp(input: {
 	env: Env
@@ -69,9 +75,11 @@ export async function packageCarriesCredentialStamp(input: {
 	const cacheKey = `${input.orgId}\n${input.packageId}`
 	let pending = byPackage.get(cacheKey)
 	if (!pending) {
-		pending = load()
+		pending = load().catch((error: unknown) => {
+			byPackage.delete(cacheKey)
+			throw error
+		})
 		byPackage.set(cacheKey, pending)
-		pending.catch(() => byPackage.delete(cacheKey))
 	}
 	return pending
 }

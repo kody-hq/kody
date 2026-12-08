@@ -19,6 +19,7 @@ import {
 	devErrorHeader,
 	devRequestIdHeader,
 } from './dev/dev-protocol.js'
+import { packageAppOwnCookieNameSource } from '@kody-internal/shared/package-app-cookie-name.ts'
 import { devPublicUrlHeader } from './dev/dev-proxy-origin.js'
 
 export type PackageLocalContext = {
@@ -35,10 +36,25 @@ export type PackageLocalContext = {
 
 export { localWorkerModuleNames, runSecretEnvVar, runSecretHeader }
 
+/** Docs for the working-tree bridge's intentionally unsupported prod exports. */
+const prodTargetWontDoDocsUrl =
+	'https://kody.codes/docs/package-apps#won-t-do-storage-secrets-email-events-and-packages-on-target-prod'
+
+const prodPackageStorageUnsupportedMessage =
+	'packageStorage() is intentionally unsupported on --target prod: the working tree is unpublished, so hosted storage cannot trust it. ' +
+	'Use `--target mock` for scratch storage, or publish and use appFetch. ' +
+	`See ${prodTargetWontDoDocsUrl}`
+
+const prodPackageSecretsUnsupportedMessage =
+	'packageSecrets is intentionally unsupported on --target prod: the working tree is unpublished, so hosted secrets cannot trust it. ' +
+	'Use `kody dev --target mock` for placeholder secrets, or publish and use appFetch. ' +
+	`See ${prodTargetWontDoDocsUrl}`
+
 /**
  * Runtime module for package-local workerd. `packageStorage()` hops through the
- * bridge to mock `__mockPackageStorage*` (or refuses clearly on prod until the
- * package is published).
+ * bridge to mock `__mockPackageStorage*`. On prod, `packageStorage()` and
+ * `packageSecrets` refuse on purpose: unpublished code cannot reach hosted
+ * storage or secrets (see `prodTargetWontDoDocsUrl`).
  *
  * `packageBinding` must be a signed `kpb1.…` token from package-graph. Bare
  * package UUIDs are never accepted here — CapabilityProxy only trusts bindings
@@ -93,15 +109,41 @@ export function packageStorage() {
 			);
 			return result;
 		},
+		async sqlBatch(statements) {
+			return await __kodyCall(['kody', '__mockPackageStorageSqlBatch'], [{ statements }]);
+		},
+	};
+}
+
+/** Read-only handle: get, list, and read-only SQL. The mock rejects writes. */
+export function readOnlyPackageStorage() {
+	return {
+		id: 'package:' + encodeURIComponent(packageContext.packageId),
+		readOnly: true,
+		async get(key) {
+			const result = await __kodyCall(['kody', '__mockPackageStorageGet'], [{ key: String(key), readOnly: true }]);
+			return result?.value ?? null;
+		},
+		async list() {
+			const result = await __kodyCall(['kody', '__mockPackageStorageList'], [{ readOnly: true }]);
+			return result?.entries ?? [];
+		},
+		async sql(query, bindings = []) {
+			return await __kodyCall(
+				['kody', '__mockPackageStorageSql'],
+				[{ query: String(query), bindings: Array.isArray(bindings) ? bindings : [], readOnly: true }],
+			);
+		},
 	};
 }
 `
 		: `
 export function packageStorage() {
-	throw new Error(
-		'packageStorage() against --target prod requires a published package with real storage. ' +
-			'Use \`--target mock\` for scratch storage while iterating on an unpublished package.',
-	);
+	throw new Error(${JSON.stringify(prodPackageStorageUnsupportedMessage)});
+}
+
+export function readOnlyPackageStorage() {
+	throw new Error(${JSON.stringify(prodPackageStorageUnsupportedMessage)});
 }
 `
 
@@ -150,9 +192,11 @@ export const packages = null;
 ${storageBlock}
 
 function __kodyPackageSecretsUnavailable() {
-	throw new Error(
-		'packageSecrets is not available in this local package context on the CLI mock/prod bridge yet.',
-	);
+	throw new Error(${JSON.stringify(
+		input.mockStorage
+			? 'packageSecrets is not available in this local package context on the CLI mock bridge.'
+			: prodPackageSecretsUnsupportedMessage,
+	)});
 }
 
 export const packageSecrets = {
@@ -161,11 +205,25 @@ export const packageSecrets = {
 };
 export const packageContext = Object.freeze(${ctxLiteral});
 export const email = null;
-export const events = null;
 
 // Signed binding from package-graph only (never a bare package UUID). Origin
 // verifies via authorizeLocalExecutePackageBinding.
 const __kodyPackageBinding = ${packageBindingLiteral};
+
+export const events = {
+	dispatch: async (payload) => {
+		${
+			input.mockStorage
+				? `return await __kodyCall(['kody', 'packageEventDispatch'], [payload ?? {}]);`
+				: `if (!__kodyPackageBinding) {
+			throw new Error(
+				'events.dispatch requires a published package binding. Publish the package first or call an export from the saved package.',
+			);
+		}
+		return await __kodyCall(['kody', 'packageEventDispatch'], [{ ...(payload ?? {}), packageId: __kodyPackageBinding }]);`
+		}
+	},
+};
 
 const __kodyNullBodyStatuses = new Set([204, 205, 304]);
 
@@ -306,8 +364,10 @@ export async function oauthClientCredentials(input) {
 }
 
 ${credentialClientRuntimeSource}
-const __kodyCredentialRuntime = __kodyCreateCredentialRuntime((name, args) =>
-	__kodyCall(['kody', name], [args ?? {}]),
+const __kodyCredentialRuntime = __kodyCreateCredentialRuntime(
+	(name, args) => __kodyCall(['kody', name], [args ?? {}]),
+	undefined,
+	{ reuseClients: true },
 );
 export const credential = __kodyCredentialRuntime.credential;
 export const credentials = __kodyCredentialRuntime.credentials;
@@ -343,6 +403,7 @@ const __kodyRuntimeDefault = Object.freeze({
 	hasScope,
 	hasVisitorCredential,
 	packageStorage,
+	readOnlyPackageStorage,
 	createAuthenticatedFetch,
 	secretHeaders,
 	oauthClientCredentials,
@@ -479,6 +540,7 @@ import { formatWithOptions } from 'node:util';
 import {
 	__kodyInstallLocalBridge,
 	__kodyRunInLocalRuntime,
+	packageContext as __kodyPackageContext,
 } from ${JSON.stringify(localWorkerModuleNames.runtime)};
 
 const __kodyRunSecretHeader = ${JSON.stringify(runSecretHeader)};
@@ -532,6 +594,55 @@ function __kodyErrorResponse(error) {
 	);
 }
 
+${packageAppOwnCookieNameSource}
+
+// Like the hosted app host: the app only sees and sets cookies named with its
+// packageContext.cookiePrefix. Dropped Set-Cookie names are reported to the CLI.
+function __kodyOwnRequestCookies(cookieHeader) {
+	if (!cookieHeader) return null;
+	const own = cookieHeader
+		.split(';')
+		.map((cookie) => cookie.trim())
+		.filter((cookie) =>
+			__kodyIsPackageAppOwnCookieName(
+				(cookie.split('=', 1)[0] ?? '').trim(),
+				__kodyPackageContext.cookiePrefix,
+			),
+		);
+	return own.length > 0 ? own.join('; ') : null;
+}
+
+function __kodyDropForeignSetCookies(response, tag) {
+	if (!response || (response.status === 101 && !response.webSocket)) return response;
+	const dropped = [];
+	const kept = [];
+	for (const cookie of response.headers.getSetCookie()) {
+		const name = (cookie.split(';', 1)[0].split('=', 1)[0] ?? '').trim() || '(unknown)';
+		if (__kodyIsPackageAppOwnCookieName(name, __kodyPackageContext.cookiePrefix)) {
+			kept.push(cookie);
+		} else {
+			dropped.push(name);
+		}
+	}
+	if (dropped.length === 0) return response;
+	__kodyNativeConsole.log(
+		__kodyLogMarker + JSON.stringify({ kind: 'cookie_dropped', cookies: dropped, request: tag }),
+	);
+	const headers = new Headers(response.headers);
+	headers.delete('Set-Cookie');
+	for (const cookie of kept) headers.append('Set-Cookie', cookie);
+	const nullBody = [204, 205, 304].includes(response.status) || response.webSocket;
+	const init = {
+		status: response.webSocket ? 200 : response.status,
+		statusText: response.statusText,
+		headers,
+	};
+	if (response.webSocket) init.webSocket = response.webSocket;
+	return new Response(nullBody ? null : response.body, init);
+}
+
+let __kodyDevBridgeInstalled = false;
+
 export default {
 	async fetch(request, env) {
 		const secret = env.${runSecretEnvVar};
@@ -541,7 +652,10 @@ export default {
 				{ status: 403, headers: { 'content-type': 'text/plain; charset=utf-8' } },
 			);
 		}
-		__kodyInstallLocalBridge({
+		// Installed once per workerd; a second install is refused.
+		if (!__kodyDevBridgeInstalled) {
+			__kodyDevBridgeInstalled = true;
+			__kodyInstallLocalBridge({
 			call: async (path, args) => {
 				const response = await env.KODY_BRIDGE.fetch('http://kody-bridge/call', {
 					method: 'POST',
@@ -562,6 +676,7 @@ export default {
 				});
 			},
 		});
+		}
 		// Public URL is set only by the Node proxy from the trusted listen
 		// origin (never from client Host). Rebuild request.url so CSRF checks
 		// comparing Origin to new URL(request.url).origin see the dev origin.
@@ -578,13 +693,17 @@ export default {
 		appRequest.headers.delete(__kodyRequestIdHeader);
 		appRequest.headers.delete(__kodyPublicUrlHeader);
 		appRequest.headers.set('host', url.host);
+		const ownCookies = __kodyOwnRequestCookies(appRequest.headers.get('cookie'));
+		if (ownCookies) appRequest.headers.set('cookie', ownCookies);
+		else appRequest.headers.delete('cookie');
 		return await __kodyDevRequest.run(tag, async () => {
 			try {
-				return await __kodyRunInLocalRuntime(async () => {
+				const response = await __kodyRunInLocalRuntime(async () => {
 					const module = await import(${JSON.stringify(`./${localWorkerModuleNames.user}`)});
 					const fetchHandler = __kodyResolveFetch(module);
 					return await fetchHandler(appRequest, env);
 				});
+				return __kodyDropForeignSetCookies(response, tag);
 			} catch (error) {
 				return __kodyErrorResponse(error);
 			}

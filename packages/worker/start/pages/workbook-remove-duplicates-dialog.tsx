@@ -1,20 +1,18 @@
 /** @jsxImportSource @emotion/react */
+import { Button } from '../components/button.tsx'
+import { Checkbox } from '../components/choice-controls.tsx'
 import { useState } from 'react'
-import {
-	getGhostButtonCss,
-	getPrimaryButtonCss,
-} from '#universal/styles/style-primitives.ts'
-import { colors } from '#universal/styles/tokens.ts'
+import { spacing, colors } from '#universal/styles/tokens.ts'
 import { ModalDialog } from '../components/modal-dialog.tsx'
 
 export function WorkbookRemoveDuplicatesDialog(props: {
 	address: string
 	error: string
 	initialColumn?: string
-	columns: { id: string; label: string; header: string }[]
+	columns: Array<{ id: string; label: string; header: string }>
 	onClose: () => void
 	onRemove: (options: {
-		columns: string[]
+		columns: Array<string>
 		header: boolean
 	}) => Promise<number | undefined>
 }) {
@@ -36,7 +34,7 @@ export function WorkbookRemoveDuplicatesDialog(props: {
 			width={440}
 		>
 			<form
-				css={{ display: 'grid', gap: 12 }}
+				css={{ display: 'grid', gap: `calc(${spacing.xs} * 12 / 4)` }}
 				onSubmit={async (event) => {
 					event.preventDefault()
 					if (!columns.length || pending) return
@@ -52,9 +50,10 @@ export function WorkbookRemoveDuplicatesDialog(props: {
 				<h2 css={{ margin: 0, fontSize: '1rem' }}>{title}</h2>
 				{removed === undefined ? (
 					<>
-						<label css={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-							<input
-								type="checkbox"
+						<label
+							css={{ display: 'flex', gap: spacing.sm, alignItems: 'center' }}
+						>
+							<Checkbox
 								checked={header}
 								onChange={(event) => setHeader(event.currentTarget.checked)}
 								css={{ accentColor: colors.primary }}
@@ -64,7 +63,7 @@ export function WorkbookRemoveDuplicatesDialog(props: {
 						<fieldset
 							css={{
 								display: 'grid',
-								gap: 6,
+								gap: `calc(${spacing.xs} * 6 / 4)`,
 								margin: 0,
 								maxHeight: 240,
 								overflow: 'auto',
@@ -76,10 +75,13 @@ export function WorkbookRemoveDuplicatesDialog(props: {
 							{props.columns.map(({ id, label, header: heading }) => (
 								<label
 									key={id}
-									css={{ display: 'flex', gap: 8, alignItems: 'center' }}
+									css={{
+										display: 'flex',
+										gap: spacing.sm,
+										alignItems: 'center',
+									}}
 								>
-									<input
-										type="checkbox"
+									<Checkbox
 										checked={columns.includes(id)}
 										onChange={(event) => {
 											const checked = event.currentTarget.checked
@@ -110,23 +112,25 @@ export function WorkbookRemoveDuplicatesDialog(props: {
 						{props.error}
 					</p>
 				)}
-				<div css={{ display: 'flex', justifyContent: 'end', gap: 8 }}>
-					<button
+				<div css={{ display: 'flex', justifyContent: 'end', gap: spacing.sm }}>
+					<Button
 						type="button"
-						css={getGhostButtonCss({ size: 'sm' })}
+						variant="ghost"
+						size="sm"
 						disabled={pending}
 						onClick={props.onClose}
 					>
 						{removed === undefined ? 'Cancel' : 'Done'}
-					</button>
+					</Button>
 					{removed === undefined && (
-						<button
+						<Button
 							type="submit"
-							css={getPrimaryButtonCss()}
+							variant="primary"
+							size="sm"
 							disabled={pending || !columns.length}
 						>
 							Remove duplicates
-						</button>
+						</Button>
 					)}
 				</div>
 			</form>

@@ -2,8 +2,9 @@ import type { BackupR2BucketLabel } from './backup-staging.ts'
 import { canonicalJsonStringify } from './canonical-json.ts'
 import { isRecord } from './is-record.ts'
 
-export const backupFullManifestSchemaVersion = 2 as const
-export const backupFullManifestLegacySchemaVersion = 1 as const
+export const backupFullManifestSchemaVersion = 3 as const
+/** Full-manifest schema versions refused as REST-era; never restorable. */
+const restEraSchemaVersions: ReadonlySet<unknown> = new Set([1, 2])
 export const backupFullManifestSignatureAlgorithm = 'Ed25519' as const
 
 export type BackupFullFileRef = {
@@ -19,11 +20,19 @@ export type BackupFullD1Source = {
 	manifestSha256: string
 }
 
-type BackupFullManifestPayloadBase = {
-	day: string
-	d1ManifestKey: string
-	d1ManifestSha256: string
+/**
+ * Optional REST D1 fields some schema-v3 payloads carry. They are kept so the
+ * signed payload round-trips byte-for-byte, and are never read.
+ */
+type BackupFullManifestRestD1Evidence = {
+	d1ManifestKey?: string
+	d1ManifestSha256?: string
 	d1Sources?: Array<BackupFullD1Source>
+}
+
+export type BackupFullManifestPayload = BackupFullManifestRestD1Evidence & {
+	schemaVersion: typeof backupFullManifestSchemaVersion
+	day: string
 	storageIndex: BackupFullFileRef
 	r2Indexes: Partial<Record<BackupR2BucketLabel, BackupFullFileRef>>
 	artifactsIndex: BackupFullFileRef
@@ -33,23 +42,15 @@ type BackupFullManifestPayloadBase = {
 		algorithm: typeof backupFullManifestSignatureAlgorithm
 		keyId: string
 	}
-}
-
-export type BackupFullManifestPayloadV1 = BackupFullManifestPayloadBase & {
-	schemaVersion: typeof backupFullManifestLegacySchemaVersion
-}
-
-export type BackupFullManifestPayload = BackupFullManifestPayloadBase & {
-	schemaVersion: typeof backupFullManifestSchemaVersion
 	mailboxIndex: BackupFullFileRef
 	runLogIndex: BackupFullFileRef
+	/** Each source's sealed paced night manifest: the only D1 restore source. */
+	d1Paced: Array<BackupFullD1Source>
 }
 
-type BackupFullManifestEnvelope<
-	TPayload extends BackupFullManifestPayloadBase & { schemaVersion: 1 | 2 },
-> = {
-	schemaVersion: TPayload['schemaVersion']
-	payload: TPayload
+export type BackupFullManifest = {
+	schemaVersion: typeof backupFullManifestSchemaVersion
+	payload: BackupFullManifestPayload
 	signature: {
 		algorithm: typeof backupFullManifestSignatureAlgorithm
 		keyId: string
@@ -57,9 +58,17 @@ type BackupFullManifestEnvelope<
 	}
 }
 
-export type BackupFullManifest =
-	| BackupFullManifestEnvelope<BackupFullManifestPayloadV1>
-	| BackupFullManifestEnvelope<BackupFullManifestPayload>
+/** Thrown for a REST-era (schema v1/v2) full manifest, which is not restorable. */
+export class RestEraBackupFullManifestError extends Error {
+	readonly schemaVersion: number
+	constructor(schemaVersion: number) {
+		super(
+			`full backup manifest is a REST-era backup (schema v${String(schemaVersion)}); REST-era backups are no longer restorable`,
+		)
+		this.name = 'RestEraBackupFullManifestError'
+		this.schemaVersion = schemaVersion
+	}
+}
 
 const dayPattern = /^\d{4}-\d{2}-\d{2}$/
 const sha256Pattern = /^[0-9a-f]{64}$/
@@ -67,7 +76,7 @@ const keyIdPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 const databaseIdPattern =
 	/^(?:[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/i
 const knownR2Labels = new Set<string>(['email-blobs', 'community-assets'])
-const optionalPayloadKeys = ['d1Sources'] as const
+const restD1PayloadKeys = ['d1ManifestKey', 'd1ManifestSha256'] as const
 const d1SourceKeys = [
 	'databaseId',
 	'databaseName',
@@ -125,9 +134,8 @@ function isR2Indexes(
 	return true
 }
 
-function parseBackupFullD1Sources(
+function parseBackupFullD1SourceList(
 	value: unknown,
-	d1ManifestKey: string,
 ): Array<BackupFullD1Source> {
 	if (!Array.isArray(value) || value.length === 0) {
 		throw new Error('full backup manifest has an invalid versioned shape')
@@ -167,49 +175,56 @@ function parseBackupFullD1Sources(
 			manifestSha256: entry.manifestSha256,
 		})
 	}
+	return sources
+}
+
+function parseBackupFullD1Sources(
+	value: unknown,
+	d1ManifestKey: string,
+): Array<BackupFullD1Source> {
+	const sources = parseBackupFullD1SourceList(value)
 	if (!sources.some((source) => source.manifestKey === d1ManifestKey)) {
 		throw new Error('full backup manifest contains invalid signed values')
 	}
 	return sources
 }
 
+const payloadRequiredKeys = [
+	'artifactsIndex',
+	'buildCommit',
+	'd1Paced',
+	'day',
+	'mailboxIndex',
+	'r2Indexes',
+	'runLogIndex',
+	'schemaVersion',
+	'sealedAt',
+	'signing',
+	'storageIndex',
+] as const
+const payloadOptionalKeys = [...restD1PayloadKeys, 'd1Sources'] as const
+
+function hasValidRestD1Fields(payload: Record<string, unknown>): boolean {
+	const present = restD1PayloadKeys.filter((key) => Object.hasOwn(payload, key))
+	if (present.length === 0) return !Object.hasOwn(payload, 'd1Sources')
+	return (
+		present.length === restD1PayloadKeys.length &&
+		isNonemptyString(payload.d1ManifestKey) &&
+		typeof payload.d1ManifestSha256 === 'string' &&
+		sha256Pattern.test(payload.d1ManifestSha256)
+	)
+}
+
 export function parseBackupFullManifest(value: unknown): BackupFullManifest {
-	const schemaVersion = isRecord(value) ? value.schemaVersion : null
-	const payloadKeys =
-		schemaVersion === backupFullManifestLegacySchemaVersion
-			? [
-					'artifactsIndex',
-					'buildCommit',
-					'd1ManifestKey',
-					'd1ManifestSha256',
-					'day',
-					'r2Indexes',
-					'schemaVersion',
-					'sealedAt',
-					'signing',
-					'storageIndex',
-				]
-			: [
-					'artifactsIndex',
-					'buildCommit',
-					'd1ManifestKey',
-					'd1ManifestSha256',
-					'day',
-					'mailboxIndex',
-					'r2Indexes',
-					'runLogIndex',
-					'schemaVersion',
-					'sealedAt',
-					'signing',
-					'storageIndex',
-				]
+	if (isRecord(value) && restEraSchemaVersions.has(value.schemaVersion)) {
+		throw new RestEraBackupFullManifestError(Number(value.schemaVersion))
+	}
 	if (
 		!isRecord(value) ||
+		value.schemaVersion !== backupFullManifestSchemaVersion ||
 		!hasExactKeys(value, ['payload', 'schemaVersion', 'signature']) ||
-		(value.schemaVersion !== backupFullManifestLegacySchemaVersion &&
-			value.schemaVersion !== backupFullManifestSchemaVersion) ||
 		!isRecord(value.payload) ||
-		!hasRequiredKeys(value.payload, payloadKeys, optionalPayloadKeys) ||
+		!hasRequiredKeys(value.payload, payloadRequiredKeys, payloadOptionalKeys) ||
 		value.payload.schemaVersion !== value.schemaVersion ||
 		!isRecord(value.payload.signing) ||
 		!hasExactKeys(value.payload.signing, ['algorithm', 'keyId']) ||
@@ -221,15 +236,12 @@ export function parseBackupFullManifest(value: unknown): BackupFullManifest {
 	if (
 		typeof value.payload.day !== 'string' ||
 		!dayPattern.test(value.payload.day) ||
-		!isNonemptyString(value.payload.d1ManifestKey) ||
-		typeof value.payload.d1ManifestSha256 !== 'string' ||
-		!sha256Pattern.test(value.payload.d1ManifestSha256) ||
+		!hasValidRestD1Fields(value.payload) ||
 		!isFileRef(value.payload.storageIndex) ||
 		!isR2Indexes(value.payload.r2Indexes) ||
 		!isFileRef(value.payload.artifactsIndex) ||
-		(value.schemaVersion === backupFullManifestSchemaVersion &&
-			(!isFileRef(value.payload.mailboxIndex) ||
-				!isFileRef(value.payload.runLogIndex))) ||
+		!isFileRef(value.payload.mailboxIndex) ||
+		!isFileRef(value.payload.runLogIndex) ||
 		typeof value.payload.sealedAt !== 'string' ||
 		!Number.isFinite(Date.parse(value.payload.sealedAt)) ||
 		!isNonemptyString(value.payload.buildCommit) ||
@@ -246,14 +258,15 @@ export function parseBackupFullManifest(value: unknown): BackupFullManifest {
 	if (Object.hasOwn(value.payload, 'd1Sources')) {
 		parseBackupFullD1Sources(
 			value.payload.d1Sources,
-			value.payload.d1ManifestKey,
+			String(value.payload.d1ManifestKey),
 		)
 	}
+	parseBackupFullD1SourceList(value.payload.d1Paced)
 	return value as BackupFullManifest
 }
 
 export function canonicalBackupFullManifestPayload(
-	payload: BackupFullManifestPayload | BackupFullManifestPayloadV1,
+	payload: BackupFullManifest['payload'],
 ): string {
 	return canonicalJsonStringify(payload)
 }

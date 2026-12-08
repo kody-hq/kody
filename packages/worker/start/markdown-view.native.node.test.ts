@@ -8,6 +8,23 @@ async function renderMarkdown(markdown: string) {
 	return renderToString(jsx('div', { children: renderMarkdownNodes(markdown) }))
 }
 
+test('first-party standalone section anchors render without allowing arbitrary HTML', async () => {
+	const markdown =
+		'<a id="old-heading"></a>\n\n## New heading\n\n<a id="unsafe" href="https://example.com"></a>'
+	const html = await renderToString(
+		jsx('div', {
+			children: renderMarkdownNodes(markdown, {
+				linkPolicy: 'first-party',
+				headingIds: true,
+			}),
+		}),
+	)
+	expect(html).toContain('<span id="old-heading" aria-hidden="true"></span>')
+	expect(html).toContain('id="new-heading"')
+	expect(html).not.toContain('<a id="unsafe"')
+	expect(await renderMarkdown(markdown)).not.toContain('<span id="old-heading"')
+})
+
 test('markdown safety escapes raw HTML, never emits images, and drops unsafe links', async () => {
 	const html = await renderMarkdown(
 		[
@@ -224,6 +241,19 @@ test('rendered markdown links allowlist protocols and block user-scope paths', a
 	}
 })
 
+test('same-page fragment links render as plain anchors under any link policy', async () => {
+	const untrusted = await renderMarkdown(
+		'[Who it runs as](#who-the-app-runs-as)',
+	)
+	expect(untrusted).toContain(
+		'<a href="#who-the-app-runs-as">Who it runs as</a>',
+	)
+	for (const href of ['#', '#a b', '#a#b']) {
+		const html = await renderMarkdown(`[bad](<${href}>)`)
+		expect(html).not.toContain('<a ')
+	}
+})
+
 test('first-party guides render tip callouts and details; untrusted markdown stays escaped', async () => {
 	const markdown = [
 		'> [!TIP]',
@@ -313,6 +343,28 @@ test('first-party watch blocks render a lite youtube player; untrusted markdown 
 	expect(untrusted).toContain('<blockquote>')
 })
 
+test('first-party vertical watch blocks render a 9:16 lite player', async () => {
+	const html = await renderToString(
+		jsx('div', {
+			children: renderMarkdownNodes(
+				[
+					'> [!WATCH-VERTICAL] https://www.youtube.com/watch?v=_EJTrJFLa3g',
+					'> Watch: A phone-shot video',
+				].join('\n'),
+				{
+					linkPolicy: 'first-party',
+					headingOffset: 0,
+					linkRel: 'noopener noreferrer',
+				},
+			),
+		}),
+	)
+	expect(html).toContain('data-doc-youtube-vertical')
+	expect(html).toContain('/youtube-thumb/_EJTrJFLa3g')
+	expect(html).toContain('Play A phone-shot video')
+	expect(html).not.toContain('[!WATCH-VERTICAL]')
+})
+
 test('first-party diagram blocks render a registered figure with the quote as its caption', async () => {
 	const markdown = [
 		'> [!DIAGRAM] placeholder-fill',
@@ -363,7 +415,7 @@ test('markdown preserves tables, tight task lists, entities, and reference links
 	expect(html).toContain('<strong>Key</strong>')
 	expect(html).toContain('<code>42</code>')
 	expect(html).toContain('text-align:right')
-	expect(html).toContain('type="checkbox" disabled="" checked=""')
+	expect(html).toMatch(/<input type="checkbox" disabled=""[^>]*checked=""/)
 	expect(html).not.toContain('<li><p>')
 	expect(html).toContain('Fish &amp; chips')
 	expect(html).not.toContain('&amp;amp;')

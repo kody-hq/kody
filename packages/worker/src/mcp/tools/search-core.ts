@@ -20,7 +20,7 @@ import { searchEntityPlugins } from './search-entity-registry.ts'
 import { toCapabilitySearchMatch } from './search-entity-plugins/capability.ts'
 import { hydrateTopPackageMatches } from './search-entity-plugins/package.ts'
 import type { SearchMatch } from './search-format.ts'
-import { attachHighConfidenceExportCallContract } from './search-export-call-contract.ts'
+import { selectExactMatchEntities } from './search-exact-match.ts'
 import { attachTopCapabilityCallShapes } from './search-related-capabilities.ts'
 import {
 	buildCandidateBaseScore,
@@ -31,7 +31,6 @@ import { collapseSynthesizedProviderMatches } from './search-provider-overview.t
 import { elapsedMs } from './search-timing.ts'
 import type {
 	OptionalSearchRowsResult,
-	PackageSearchRow,
 	SearchCandidate,
 	SearchPhaseTimings,
 	SearchUnifiedResult,
@@ -185,6 +184,8 @@ export async function searchUnified(input: {
 	 * when necessity allows. Free / anonymous must pass false.
 	 */
 	jevRerankPlanEligible?: boolean
+	/** `search-confident-match-detail` for this caller. */
+	confidentMatchDetail?: boolean
 	/** Search deadline; stops before Jev and aborts in-flight Score calls. */
 	signal?: AbortSignal
 }): Promise<SearchUnifiedResult> {
@@ -403,18 +404,23 @@ export async function searchUnified(input: {
 		matches,
 		rows: optionalRows.packageRows,
 	})
-	attachHighConfidenceExportCallContract({
-		matches,
-		rankedCandidates: reranked,
-		jevOutcome: jevRerank.outcome,
-		jevMeanConfidence: jevRerank.meanConfidence,
-	})
+	const exactMatchEntities = input.confidentMatchDetail
+		? selectExactMatchEntities({
+				query: intent.normalizedQuery,
+				matches,
+				rankedCandidates: reranked,
+				hybridCandidates: hybridReranked,
+				jevOutcome: jevRerank.outcome,
+				...(jevRerank.scored ? { jevScored: jevRerank.scored } : {}),
+			})
+		: []
 	const rerankingMs = elapsedMs(rerankingStart)
 
 	return {
 		matches,
 		offline,
 		intent,
+		...(exactMatchEntities.length > 0 ? { exactMatchEntities } : {}),
 		telemetry: {
 			...buildCandidateTelemetry({
 				intent,
@@ -430,6 +436,22 @@ export async function searchUnified(input: {
 				meanConfidence: jevRerank.meanConfidence,
 				top1Type: jevRerank.top1Type,
 				...(jevRerank.keepPath ? { keepPath: jevRerank.keepPath } : {}),
+				...(jevRerank.hybridTopGap != null
+					? { hybridTopGap: roundJevTelemetry(jevRerank.hybridTopGap) }
+					: {}),
+				...(jevRerank.necessityReason
+					? { necessityReason: jevRerank.necessityReason }
+					: {}),
+				...(jevRerank.scored
+					? {
+							items: jevRerank.scored.map((entry) => ({
+								type: entry.candidate.type,
+								score: roundJevTelemetry(entry.score),
+								confidence: roundJevTelemetry(entry.confidence),
+								exactMatch: entry.exactMatch === true,
+							})),
+						}
+					: {}),
 				...(jevRerank.errorReason
 					? { errorReason: jevRerank.errorReason }
 					: {}),
@@ -461,30 +483,7 @@ export async function searchUnified(input: {
 	}
 }
 
-export async function searchPackages(input: {
-	env: Env
-	baseUrl: string
-	query: string
-	limit: number
-	userId?: OwnerId
-	rows: Array<PackageSearchRow>
-}): Promise<{ matches: Array<SearchMatch>; offline: boolean }> {
-	const result = await searchUnified({
-		env: input.env,
-		query: input.query,
-		limit: input.limit,
-		userId: input.userId,
-		registry: {
-			capabilitySpecs: {},
-		} as Awaited<ReturnType<typeof getCapabilityRegistryForContext>>,
-		optionalRows: {
-			packageRows: input.rows,
-			userSecretRows: [],
-			userIntegrationRows: [],
-		},
-	})
-	return {
-		matches: result.matches,
-		offline: result.offline,
-	}
+/** Telemetry numbers: three decimals keep them readable and comparable. */
+function roundJevTelemetry(value: number): number {
+	return Math.round(value * 1000) / 1000
 }

@@ -1,3 +1,5 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+
 /**
  * Dual-lane progress reporting for MCP tool handlers.
  *
@@ -18,7 +20,7 @@ export type McpProgressUpdate = {
 
 export type McpReportProgress = (update: McpProgressUpdate) => Promise<void>
 
-export type McpProgressToken = string | number
+type McpProgressToken = string | number
 
 type McpProgressNotification = {
 	method: 'notifications/progress'
@@ -73,7 +75,7 @@ function resolveProgressSender(
 /**
  * Build a best-effort progress reporter. Returns `null` when the client did
  * not send a progress token or the transport cannot notify. Failed notifies
- * are swallowed so a disconnected SSE stream never fails the tool call.
+ * are reported once so a disconnected SSE stream never fails the tool call.
  */
 export function createProgressReporter(
 	extra: McpToolCallExtra | null | undefined,
@@ -82,6 +84,8 @@ export function createProgressReporter(
 	const send = resolveProgressSender(extra)
 	if (progressToken === null || send === null) return null
 
+	// Hot: a dropped stream fails every later notify, so report only the first.
+	let reportedSendFailure = false
 	return async (update) => {
 		try {
 			await send({
@@ -93,8 +97,11 @@ export function createProgressReporter(
 					...(update.message === undefined ? {} : { message: update.message }),
 				},
 			})
-		} catch {
+		} catch (error) {
 			// Client may have dropped the stream; keep the tool running.
+			if (reportedSendFailure) return
+			reportedSendFailure = true
+			reportHandledError('progress-reporter-notify', error)
 		}
 	}
 }

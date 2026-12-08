@@ -1,9 +1,21 @@
 /** @jsxImportSource @emotion/react */
+import { Button } from '../components/button.tsx'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
 import { surfaceCardCss } from '#universal/styles/surface.ts'
 import { formatTimestamp } from '../components/local-timestamp.tsx'
-import { useInfiniteQuery, hashKey } from '@tanstack/react-query'
-import { activityQuery } from '../activity-query.ts'
+import { useInfiniteQuery, useQuery, hashKey } from '@tanstack/react-query'
+import { useState } from 'react'
+import {
+	loadActivityRanOnChoices,
+	loadActivitySupplement,
+} from '#start/server/account-collections'
+import { createPageQuery } from '../page-query.ts'
+import { PageSection } from '../components/page-section.tsx'
+import {
+	activityQuery,
+	activityRunQuery,
+	activitySummaryQuery,
+} from '../activity-query.ts'
 import { useRouter } from '@tanstack/react-router'
 import { CopyTextButton } from '../components/copy-text-button.tsx'
 import { RunHistoryAccessNotice } from '../components/run-history-access-notice.tsx'
@@ -13,9 +25,11 @@ import { AccountActivityAppPerformance } from './account-activity-app-performanc
 import {
 	activityEmptyLabel,
 	activityErrorReviewPrompt,
+	activityRanOnOptions,
 	activityRoute,
 	buildActivitySearch,
 	formatDurationMs,
+	readRanOnFilter,
 	readStatusFilter,
 	readSurfaceFilter,
 	readTriageFilter,
@@ -51,9 +65,63 @@ import {
 	type AccountActivityViewFilter,
 } from '#universal/account-activity-filters.ts'
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
-import { getGhostButtonCss } from '#universal/styles/style-primitives.ts'
 
 const clampedCellCss = recordCellClamp(30)
+
+const activitySupplementQuery = createPageQuery(
+	'loadActivitySupplement',
+	loadActivitySupplement,
+)
+
+const ranOnChoicesQuery = createPageQuery(
+	'loadActivityRanOnChoices',
+	loadActivityRanOnChoices,
+)
+
+function ActivityRanOnFilter({
+	actorKey,
+	orgSlug,
+	value,
+	currentContexts,
+	onChange,
+}: {
+	actorKey: string | null
+	orgSlug: string
+	value: string
+	currentContexts: Array<{ id: string; name: string }>
+	onChange: (value: string) => void
+}) {
+	const [open, setOpen] = useState(false)
+	const query = useQuery({
+		...ranOnChoicesQuery(actorKey, { orgSlug }),
+		enabled: open,
+	})
+	const options = activityRanOnOptions(
+		query.isError ? currentContexts : (query.data ?? currentContexts),
+		value,
+	)
+	return (
+		<RecordTableSelect
+			label="Ran on filter"
+			value={value}
+			onChange={onChange}
+			onOpenChange={setOpen}
+			optionsStatus={
+				query.isError
+					? 'Execution contexts could not load.'
+					: query.isFetching && !query.data
+						? 'Loading execution contexts…'
+						: undefined
+			}
+		>
+			{options.map((option) => (
+				<option key={option.value} value={option.value}>
+					{option.label}
+				</option>
+			))}
+		</RecordTableSelect>
+	)
+}
 
 export function AccountActivityPage({
 	actorKey,
@@ -64,11 +132,7 @@ export function AccountActivityPage({
 	pageQueryInput: Parameters<typeof activityQuery>[1]
 	currentHref: string
 }) {
-	const filterScope = hashKey([
-		actorKey,
-		pageQueryInput.orgSlug,
-		pageQueryInput.selectedRunId,
-	])
+	const filterScope = hashKey([actorKey, pageQueryInput.orgSlug])
 	const query = useInfiniteQuery({
 		...activityQuery(actorKey, pageQueryInput),
 		meta: { actorKey, filterScope },
@@ -76,30 +140,38 @@ export function AccountActivityPage({
 			previous?.meta?.filterScope === filterScope ? data : undefined,
 		throwOnError: true,
 	})
+	const selectedId = pageQueryInput.selectedRunId
+	const { data: selectedRun } = useQuery({
+		...activityRunQuery(actorKey, pageQueryInput.orgSlug, selectedId),
+		enabled: selectedId !== null,
+		throwOnError: true,
+	})
+	const { data: summary } = useQuery(
+		activitySummaryQuery(actorKey, pageQueryInput.orgSlug),
+	)
 	const router = useRouter()
 	if (!query.data) return null
 	const first = query.data.pages[0]!.payload
 	// Access can be revoked between pages; any denied page means no history.
-	if (!first || query.data.pages.some((page) => !page.payload)) {
+	if (
+		summary === null ||
+		!first ||
+		query.data.pages.some((page) => !page.payload)
+	) {
 		return (
 			<AccountManagementShell layout="list" currentHref={currentHref}>
 				<AccountPageHeader
 					entity="activity"
 					title="Activity"
-					description="Open failures first, plus a Recent runs week of jobs, executes, package apps, webhooks, and workflows — with the logs you need to diagnose them."
+					description="Open failures and recent runs from the last 7 days: jobs, executes, package apps, webhooks, and workflows, with the logs you need to diagnose them."
 					currentHref={currentHref}
 				/>
 				<RunHistoryAccessNotice orgSlug={pageQueryInput.orgSlug} />
 			</AccountManagementShell>
 		)
 	}
-	const {
-		selectedRun,
-		summary,
-		retentionDays,
-		toggleChanges,
-		packageAppPerformance,
-	} = first
+	if (!('retentionDays' in first)) return null
+	const { retentionDays } = first
 	const seen = new Set<string>()
 	const runs = query.data.pages
 		.flatMap((page) => page.payload?.runs ?? [])
@@ -116,8 +188,6 @@ export function AccountActivityPage({
 	const replaceLocation = (href: string) =>
 		void router.navigate({ to: href, replace: true, resetScroll: false })
 
-	const secondaryButtonCss = getGhostButtonCss({ size: 'sm' })
-
 	function getCurrentHref() {
 		return currentHref
 	}
@@ -131,6 +201,7 @@ export function AccountActivityPage({
 		status?: AccountActivityStatusFilter
 		surface?: AccountActivitySurfaceFilter
 		triage?: AccountActivityTriageFilter
+		ranOn?: string
 	}) {
 		const href = getCurrentHref()
 		const currentView = readViewFilter(href)
@@ -149,6 +220,7 @@ export function AccountActivityPage({
 				(viewChanged
 					? defaultAccountActivityTriageFilter(view)
 					: readTriageFilter(href)),
+			ranOn: input.ranOn ?? readRanOnFilter(href),
 		})
 		if (selectedId) {
 			navigate(activityRoute.buildDetailHref(selectedId, search, currentHref))
@@ -157,17 +229,17 @@ export function AccountActivityPage({
 		replaceLocation(activityRoute.buildListHref(search, currentHref))
 	}
 
-	const selectedId = pageQueryInput.selectedRunId
-
 	const viewFilter = readViewFilter(currentHref)
 	const statusFilter = readStatusFilter(currentHref)
 	const surfaceFilter = readSurfaceFilter(currentHref)
 	const triageFilter = readTriageFilter(currentHref)
+	const ranOnFilter = readRanOnFilter(currentHref)
 	const filterSearch = buildActivitySearch({
 		view: viewFilter,
 		status: statusFilter,
 		surface: surfaceFilter,
 		triage: triageFilter,
+		ranOn: ranOnFilter,
 	})
 	const detail =
 		selectedRun && selectedRun.id === selectedId ? selectedRun : null
@@ -177,6 +249,7 @@ export function AccountActivityPage({
 		status: statusFilter,
 		surface: surfaceFilter,
 		triage: triageFilter,
+		ranOn: ranOnFilter,
 		summaryTotal: summary?.total ?? 0,
 	})
 
@@ -189,7 +262,7 @@ export function AccountActivityPage({
 			<AccountPageHeader
 				entity="activity"
 				title="Activity"
-				description="Open failures first, plus a Recent runs week of jobs, executes, package apps, webhooks, and workflows — with the logs you need to diagnose them."
+				description="Open failures and recent runs from the last 7 days: jobs, executes, package apps, webhooks, and workflows, with the logs you need to diagnose them."
 				currentHref={currentHref}
 			/>
 			<figure
@@ -369,6 +442,13 @@ export function AccountActivityPage({
 										</option>
 									))}
 								</RecordTableSelect>
+								<ActivityRanOnFilter
+									actorKey={actorKey}
+									orgSlug={pageQueryInput.orgSlug}
+									value={ranOnFilter}
+									currentContexts={first.ranOnContexts}
+									onChange={(value) => updateFilters({ ranOn: value })}
+								/>
 								<RecordTableSelect
 									label="Triage filter"
 									value={triageFilter}
@@ -394,10 +474,11 @@ export function AccountActivityPage({
 						}
 						columns={[
 							{ key: 'name', label: 'Run', primary: true },
-							{ key: 'surface', label: 'Surface', drop: 3 },
+							{ key: 'surface', label: 'Surface' },
 							{ key: 'status', label: 'Status' },
-							{ key: 'error', label: 'Error', drop: 1 },
-							{ key: 'started', label: 'Started', drop: 2 },
+							{ key: 'ranOn', label: 'Ran on' },
+							{ key: 'error', label: 'Error' },
+							{ key: 'started', label: 'Started' },
 							{ key: 'duration', label: 'Duration', align: 'end' },
 						]}
 						rows={runs.map((item) => {
@@ -433,6 +514,7 @@ export function AccountActivityPage({
 											{statusLabel(item.status)}
 										</span>
 									),
+									ranOn: item.ranOn.name,
 									error: item.errorMessage ? (
 										<span css={[clampedCellCss, { color: colors.error }]}>
 											{item.errorMessage}
@@ -453,30 +535,45 @@ export function AccountActivityPage({
 						})}
 						footer={
 							nextCursor ? (
-								<button
+								<Button
 									type="button"
 									disabled={loadingMore}
 									onClick={() => void loadMoreRuns()}
-									css={{ ...secondaryButtonCss, width: '100%' }}
+									variant="secondary"
+									css={{ width: '100%' }}
 								>
 									{loadingMore ? (
 										<LoadingIndicator inline label="Loading more…" />
 									) : (
 										'Load more'
 									)}
-								</button>
+								</Button>
 							) : null
 						}
 						record={detail ? renderActivityRunDetail(detail) : null}
 					/>
-					{packageAppPerformance ? (
-						<AccountActivityAppPerformance
-							performance={packageAppPerformance}
-						/>
-					) : null}
-					{toggleChanges ? (
-						<AccountActivityToggleChanges changes={toggleChanges} />
-					) : null}
+					<PageSection
+						query={activitySupplementQuery(actorKey, {
+							orgSlug: pageQueryInput.orgSlug,
+						})}
+						label="Activity reports"
+						minBlockSize={1}
+						placeholder={null}
+						loadWhenVisible
+					>
+						{({ packageAppPerformance, toggleChanges }) => (
+							<div css={{ display: 'grid', gap: spacing.md, minWidth: 0 }}>
+								{packageAppPerformance ? (
+									<AccountActivityAppPerformance
+										performance={packageAppPerformance}
+									/>
+								) : null}
+								{toggleChanges ? (
+									<AccountActivityToggleChanges changes={toggleChanges} />
+								) : null}
+							</div>
+						)}
+					</PageSection>
 				</>
 			) : null}
 		</AccountManagementShell>

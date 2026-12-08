@@ -109,8 +109,9 @@ export async function startStripeMock() {
 							.replace('%7BCHECKOUT_SESSION_ID%7D', id),
 					)
 				}
+				const promotionCode = session.form.get('discounts[0][promotion_code]')
 				return html(
-					'<h1>Test checkout</h1><form method="post"><button>Complete test payment</button></form>',
+					`<h1>Test checkout</h1>${promotionCode ? `<p>Discount: ${promotionCode}</p>` : '<p>No discount</p>'}<form method="post"><button>Complete test payment</button></form>`,
 				)
 			}
 			if (url.pathname.startsWith('/portal/')) {
@@ -123,7 +124,7 @@ export async function startStripeMock() {
 			}
 			if (request.headers.authorization !== `Bearer ${token}`)
 				return json({ error: { message: 'Unauthorized' } }, 401)
-			const chunks: Buffer[] = []
+			const chunks: Array<Buffer> = []
 			for await (const chunk of request) chunks.push(Buffer.from(chunk))
 			const form = new URLSearchParams(Buffer.concat(chunks).toString())
 			const idempotencyKey = request.headers['idempotency-key']
@@ -203,6 +204,25 @@ export async function startStripeMock() {
 							.filter(([key]) => /^metadata\[.+\]$/.test(key))
 							.map(([key, value]) => [key.slice(9, -1), value]),
 					),
+				})
+			}
+			if (request.method === 'GET' && url.pathname === '/v1/promotion_codes') {
+				const code = (url.searchParams.get('code') ?? '').toUpperCase()
+				return json({
+					data:
+						code === 'SAVE20'
+							? [
+									{
+										id: 'promo_e2e_save20',
+										code,
+										active: true,
+										expires_at: null,
+										max_redemptions: null,
+										times_redeemed: 0,
+										metadata: { kody_interval: 'month' },
+									},
+								]
+							: [],
 				})
 			}
 			if (request.method === 'GET' && url.pathname === '/v1/subscriptions') {

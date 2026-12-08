@@ -11,6 +11,10 @@ import {
 } from './artifacts-git-retry.ts'
 import type { EntityKind } from './types.ts'
 import { loadIsomorphicGit } from './isomorphic-git-lazy.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export type ArtifactToken = {
 	id: string
@@ -19,7 +23,7 @@ export type ArtifactToken = {
 	expiresAt: string
 }
 
-export type ArtifactStoredToken = {
+type ArtifactStoredToken = {
 	id: string
 	scope: string
 	expiresAt: string
@@ -61,7 +65,7 @@ export type ArtifactRepoHandle = {
 	revokeToken?(idOrPlaintext: string): Promise<void>
 }
 
-export type ArtifactGetRepoResult =
+type ArtifactGetRepoResult =
 	| { status: 'ready'; repo: ArtifactRepoHandle }
 	| { status: 'not_found' }
 	| { status: 'importing'; retryAfter: number }
@@ -81,7 +85,7 @@ export type ArtifactCreateRepoResult = {
 	expiresAt: string
 }
 
-export type ArtifactForkRepoOpts = {
+type ArtifactForkRepoOpts = {
 	description?: string
 	readOnly?: boolean
 	defaultBranchOnly?: boolean
@@ -117,7 +121,7 @@ export type ArtifactNamespaceBinding = {
 	repo(name: string): ArtifactRepoHandle
 }
 
-export function resolveArtifactsNamespace(env: Env, namespace?: string | null) {
+function resolveArtifactsNamespace(env: Env, namespace?: string | null) {
 	const trimmed = namespace?.trim()
 	return trimmed && trimmed.length > 0 ? trimmed : getArtifactsNamespace(env)
 }
@@ -148,7 +152,7 @@ export function getArtifactsBinding(
 
 export function hasArtifactsAccess(env: Env) {
 	try {
-		void getArtifactsBinding(env)
+		getArtifactsBinding(env)
 		return true
 	} catch {
 		return false
@@ -289,7 +293,10 @@ function adaptNativeRepoHandle(
 			}
 			// workerd exposes repo metadata from info(), not as properties on
 			// the capability stub.
-			return await repo.info()
+			return await withDeadline(
+				{ label: 'artifacts.info', timeoutMs: outboundTimeoutMs.artifacts },
+				() => repo.info(),
+			)
 		},
 		createToken: async (scope = 'write', ttl = 3600) => {
 			// Native createToken still throws `undefined.split` across JSRPC
@@ -299,7 +306,13 @@ function adaptNativeRepoHandle(
 				return restRepo.createToken(scope, ttl)
 			}
 			try {
-				const token = await repo.createToken(scope, ttl)
+				const token = await withDeadline(
+					{
+						label: 'artifacts.create_token',
+						timeoutMs: outboundTimeoutMs.artifacts,
+					},
+					() => repo.createToken(scope, ttl),
+				)
 				const plaintext = readArtifactTokenPlaintext(token)
 				return {
 					id: token.id,
@@ -319,7 +332,13 @@ function adaptNativeRepoHandle(
 			}
 		},
 		listTokens: async () => {
-			const listed = await repo.listTokens()
+			const listed = await withDeadline(
+				{
+					label: 'artifacts.list_tokens',
+					timeoutMs: outboundTimeoutMs.artifacts,
+				},
+				() => repo.listTokens(),
+			)
 			return listed.tokens.map((token) => ({
 				id: token.id,
 				scope: token.scope,
@@ -328,7 +347,13 @@ function adaptNativeRepoHandle(
 			}))
 		},
 		revokeToken: async (idOrPlaintext) => {
-			await repo.revokeToken(idOrPlaintext)
+			await withDeadline(
+				{
+					label: 'artifacts.revoke_token',
+					timeoutMs: outboundTimeoutMs.artifacts,
+				},
+				() => repo.revokeToken(idOrPlaintext),
+			)
 		},
 	}
 }
@@ -499,14 +524,11 @@ function createArtifactsRestBinding(env: Env, namespace: string) {
 		configuredBaseUrl && !isCloudflareProductionApiBase(configuredBaseUrl),
 	)
 	const client =
-		native && usingNonDefaultApiBase
-			? artifactsApiToken
-				? new CloudflareRestClient({
-						apiToken: artifactsApiToken,
-						baseUrl: 'https://api.cloudflare.com',
-					})
-				: null
-			: createCloudflareRestClient(env)
+		native && artifactsApiToken
+			? new CloudflareRestClient({ apiToken: artifactsApiToken })
+			: native && usingNonDefaultApiBase
+				? null
+				: createCloudflareRestClient(env)
 	if (!client) {
 		return null
 	}
@@ -732,14 +754,6 @@ export async function requestArtifactsEnvelope<T>(
 			query: input.query,
 			body: input.body,
 		})
-		if (response.cfRay) {
-			console.info('artifacts-rest', {
-				method: input.method,
-				path: redactArtifactsRestPath(input.path),
-				status: response.status,
-				cfRay: response.cfRay,
-			})
-		}
 		const envelope = response.body as ArtifactApiEnvelope<T> | null
 		if (!envelope?.success) {
 			const primaryError = envelope?.errors?.[0]
@@ -754,6 +768,13 @@ export async function requestArtifactsEnvelope<T>(
 					messages: [],
 				} satisfies ArtifactApiEnvelope<T>
 			}
+			// CF-Ray lets Cloudflare support trace a failed Artifacts call.
+			console.warn('artifacts-rest', {
+				method: input.method,
+				path: redactArtifactsRestPath(input.path),
+				status: response.status,
+				cfRay: response.cfRay,
+			})
 			throw new Error(
 				message,
 				primaryError ? { cause: primaryError } : undefined,
@@ -866,18 +887,6 @@ export function buildEntityRepoId(input: {
 	)
 }
 
-export function buildSessionRepoId(input: {
-	entityKind: EntityKind
-	entityId: string
-	sessionId: string
-}) {
-	return trimRepoName(
-		normalizeRepoNamePart(
-			`${input.entityKind}-${input.entityId}-session-${input.sessionId}`,
-		),
-	)
-}
-
 export function parseArtifactTokenSecret(token: string) {
 	if (typeof token !== 'string' || token.length === 0) {
 		throw new Error('Artifacts token plaintext is missing.')
@@ -945,10 +954,21 @@ export async function resolveArtifactDefaultBranchHead(input: {
 	info?: ArtifactRepoInfo | null
 }) {
 	const [info, tokenPlaintext] = await Promise.all([
-		input.info === undefined ? input.repo.info() : Promise.resolve(input.info),
+		input.info === undefined
+			? withDeadline(
+					{ label: 'artifacts.info', timeoutMs: outboundTimeoutMs.artifacts },
+					() => input.repo.info(),
+				)
+			: Promise.resolve(input.info),
 		input.token !== undefined
 			? Promise.resolve(input.token)
-			: input.repo.createToken('read', 300).then((token) => token.plaintext),
+			: withDeadline(
+					{
+						label: 'artifacts.create_token',
+						timeoutMs: outboundTimeoutMs.artifacts,
+					},
+					() => input.repo.createToken('read', 300),
+				).then((token) => token.plaintext),
 	])
 	if (!info?.remote) {
 		throw new Error('Artifact repo remote URL is unavailable.')
@@ -991,10 +1011,25 @@ export function isLoopbackHostname(hostname: string) {
 	)
 }
 
-export function isLoopbackArtifactsRemote(remote: string) {
+/**
+ * Local dev without a git backend: the Cloudflare API stand-in hands out
+ * remotes on its own origin, which serves no git, so these repos only hold
+ * mock source snapshots. A loopback remote on any other origin is real git
+ * (`tools/mock-artifacts-git-server.ts`) and takes the production lanes.
+ */
+export function isSnapshotOnlyArtifactsRemote(
+	env: Pick<Env, 'CLOUDFLARE_API_BASE_URL'>,
+	remote: string,
+) {
+	const apiBaseUrl = env.CLOUDFLARE_API_BASE_URL?.trim()
+	if (!apiBaseUrl) return false
 	try {
 		const url = new URL(remote)
-		return url.protocol === 'http:' && isLoopbackHostname(url.hostname)
+		return (
+			url.protocol === 'http:' &&
+			isLoopbackHostname(url.hostname) &&
+			url.origin === new URL(apiBaseUrl).origin
+		)
 	} catch {
 		return false
 	}
@@ -1155,6 +1190,7 @@ export async function resolveExistingArtifactSourceRepo(
 	)
 }
 
+/** Read the repository's advertised default branch and tip, not its published snapshot. */
 export async function resolveArtifactSourceHead(env: Env, repoId: string) {
 	const repo = await resolveExistingArtifactSourceRepo(env, repoId)
 	if (!repo) {
@@ -1168,4 +1204,35 @@ export async function resolveArtifactSourceHead(env: Env, repoId: string) {
 		branch: ref?.defaultBranch ?? 'main',
 		commit: ref?.commit ?? null,
 	}
+}
+
+/** Read the exact advertised branch ref; prefix matches for other refs do not count. */
+export async function resolveArtifactSourceBranchTip(
+	env: Env,
+	repoId: string,
+	branch: string,
+): Promise<string | null> {
+	const repo = await resolveExistingArtifactSourceRepo(env, repoId)
+	if (!repo) return null
+	const [info, token] = await Promise.all([
+		withDeadline(
+			{ label: 'artifacts.info', timeoutMs: outboundTimeoutMs.artifacts },
+			() => repo.info(),
+		),
+		withDeadline(
+			{
+				label: 'artifacts.create_token',
+				timeoutMs: outboundTimeoutMs.artifacts,
+			},
+			() => repo.createToken('read', 300),
+		),
+	])
+	if (!info?.remote) return null
+	const fullRef = `refs/heads/${branch.replace(/^refs\/heads\//u, '')}`
+	const refs = await listArtifactServerRefs({
+		remote: info.remote,
+		token: token.plaintext,
+		prefix: fullRef,
+	})
+	return refs.find((ref) => ref.ref === fullRef)?.oid ?? null
 }

@@ -1,6 +1,7 @@
 /** @jsxImportSource @emotion/react */
+import { Button } from './button.tsx'
 import { uiState, uiContext, sendUiEvent } from '#client/ui-actor.ts'
-import { useCallback, useRef, useEffect } from 'react'
+import { useCallback, useRef } from 'react'
 import { useActor } from '@xstate/react'
 import {
 	clipboardFeedbackState,
@@ -15,11 +16,8 @@ import {
 	type HighlightedCode,
 } from '#universal/highlighted-code.ts'
 import { renderIcon, type IconName } from './icon.tsx'
-import {
-	hoverMq,
-	visuallyHiddenCss,
-} from '#universal/styles/style-primitives.ts'
-import { colors, radius, spacing } from '#universal/styles/tokens.ts'
+import { visuallyHiddenCss } from '#universal/styles/style-primitives.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 export type CopyCodeBlockProps = {
 	code: string
 	lang?: string | null
@@ -45,7 +43,8 @@ export function CopyCodeBlock(props: CopyCodeBlockProps) {
 	const copyState = copyFlow.status === 'copying' ? 'idle' : copyFlow.status
 	const resetTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 	const mounted = useRef(true)
-	useEffect(() => {
+	const trackMounted = useCallback((node: HTMLButtonElement | null) => {
+		if (!node) return
 		mounted.current = true
 		return () => {
 			mounted.current = false
@@ -90,7 +89,11 @@ export function CopyCodeBlock(props: CopyCodeBlockProps) {
 				props.highlighted ?? plainHighlightedCode(props.code, props.lang),
 			)}
 			{showCopy ? (
-				<button
+				<Button
+					size="sm"
+					variant="secondary"
+					iconOnly
+					ref={trackMounted}
 					aria-busy={copyFlow.status === 'copying'}
 					disabled={copyFlow.status === 'copying'}
 					type="button"
@@ -100,7 +103,7 @@ export function CopyCodeBlock(props: CopyCodeBlockProps) {
 					onClick={() => void copy()}
 				>
 					{renderIcon(copyButtonIcon(copyState), { size: '1rem' })}
-				</button>
+				</Button>
 			) : null}
 			{showCopy ? (
 				<span role="status" css={visuallyHiddenCss}>
@@ -154,14 +157,14 @@ const wrapperCss = {
 	// The icon sits in the corner of the card. Scroll the snippet in a box
 	// that stops before that column so a long line never runs underneath it.
 	'&[data-copy-code] pre': {
-		paddingInlineEnd: '0.45rem',
+		paddingInlineEnd: spacing.sm,
 		overflowX: 'hidden' as const,
 	},
 	'&[data-copy-code] pre code': {
 		display: 'block',
 		minWidth: 0,
 		overflowX: 'auto' as const,
-		marginInlineEnd: '2.35rem',
+		marginInlineEnd: spacing.xl,
 	},
 } satisfies CSSObject
 
@@ -172,39 +175,6 @@ const copyButtonCss = {
 	zIndex: 1,
 	top: '0.45rem',
 	right: '0.45rem',
-	display: 'inline-flex',
-	alignItems: 'center',
-	justifyContent: 'center',
-	width: '2rem',
-	height: '2rem',
-	padding: 0,
-	flex: 'none',
-	appearance: 'none' as const,
-	borderRadius: radius.md,
-	border: `1px solid ${colors.border}`,
-	backgroundColor: colors.surface,
-	color: colors.textMuted,
-	lineHeight: 0,
-	cursor: 'pointer',
-	opacity: 0.92,
-	transition: 'opacity 120ms ease, color 120ms ease',
-	[hoverMq]: {
-		'&:hover': {
-			opacity: 1,
-			color: colors.text,
-		},
-	},
-	'&:focus-visible': {
-		opacity: 1,
-		outline: `2px solid ${colors.primary}`,
-		outlineOffset: '2px',
-	},
-	'&[data-copy-state="copied"]': {
-		opacity: 1,
-		color: colors.primaryText,
-	},
-	'&[data-copy-state="error"]': {
-		opacity: 1,
-		color: colors.danger,
-	},
+	'&[data-copy-state="copied"]': { color: colors.primaryText },
+	'&[data-copy-state="error"]': { color: colors.danger },
 } satisfies CSSObject

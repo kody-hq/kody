@@ -97,6 +97,7 @@ export function uptimeWindowLabel(
 ): string {
 	const measured = days.filter((day) => day.total > 0).length
 	if (measured === 0) return 'no data yet'
+	if (measured === 1) return '1 day'
 	if (measured >= 90) return '90 days'
 	return `${measured} days`
 }

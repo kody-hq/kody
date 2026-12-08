@@ -4,7 +4,7 @@ import type { ProviderMarkSaveInput } from '#universal/admin-provider-mutations.
 import {
 	auditDatabaseFromEnv,
 	getRequestIp,
-	logAuditEvent,
+	deferAuditEvent,
 } from '#worker/audit-log.ts'
 import {
 	deletePlatformProviderMark,
@@ -70,7 +70,7 @@ export async function saveAdminProviderMark(input: {
 				sourceBytes: logoBytes,
 			})
 		}
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(input.env),
 			category: 'admin',
 			action: 'platform_provider_mark_admin_save',
@@ -119,7 +119,7 @@ export async function deleteAdminProviderMark(input: {
 			logoKey: existing?.logoKey ?? null,
 		})
 	}
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(input.env),
 		category: 'admin',
 		action: 'platform_provider_mark_admin_delete',

@@ -11,10 +11,9 @@ import {
 } from './submitter-mail.ts'
 import type { PlatformFeedbackRecord } from './types.ts'
 
-export const platformFeedbackAcknowledgementEmailKvKeyPrefix =
+const platformFeedbackAcknowledgementEmailKvKeyPrefix =
 	'platform-feedback-acknowledgement-email:v1'
-export const platformFeedbackAcknowledgementEmailClaimTtlSeconds =
-	30 * 24 * 60 * 60
+const platformFeedbackAcknowledgementEmailClaimTtlSeconds = 30 * 24 * 60 * 60
 
 export function platformFeedbackAcknowledgementEmailKvKey(feedbackId: string) {
 	return `${platformFeedbackAcknowledgementEmailKvKeyPrefix}:${feedbackId}`
@@ -89,6 +88,7 @@ export async function sendPlatformFeedbackAcknowledgementEmail(input: {
 	try {
 		sendResult = await sendGatedTransactionalEmail({
 			db: input.env.APP_DB,
+			notificationEnv: input.env,
 			config: {
 				accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
 				apiBaseUrl: input.env.CLOUDFLARE_API_BASE_URL,

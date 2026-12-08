@@ -1,7 +1,6 @@
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	embedTextForVectorize,
-	getCapabilityVectorIndex,
 	isCapabilitySearchOffline,
 } from '#worker/vectorize/embedding.ts'
 import {
@@ -9,6 +8,11 @@ import {
 	shouldSkipVectorEmbed,
 	tryDeleteVectorEmbedFingerprint,
 } from '#worker/vectorize/embed-fingerprints.ts'
+import {
+	deleteVectorsByIds,
+	hasVectorIndex,
+	upsertVectors,
+} from '#worker/vectorize/vector-index-resolver.ts'
 import { userVectorNamespace } from '#worker/vectorize/vector-namespaces.ts'
 import { buildLengthSafeVectorId } from '#worker/vectorize/vector-ids.ts'
 
@@ -24,8 +28,7 @@ export async function upsertJobVector(
 		embedText: string
 	},
 ): Promise<void> {
-	const index = getCapabilityVectorIndex(env)
-	if (!index || isCapabilitySearchOffline(env)) return
+	if (!hasVectorIndex(env) || isCapabilitySearchOffline(env)) return
 	const vectorId = jobVectorId(input.jobId)
 	const namespace = userVectorNamespace(input.userId)
 	const metadata = { kind: 'job', userId: input.userId }
@@ -41,7 +44,7 @@ export async function upsertJobVector(
 		return
 	}
 	const values = await embedTextForVectorize(env, input.embedText)
-	await index.upsert([
+	await upsertVectors(env, [
 		{
 			id: vectorId,
 			values,
@@ -58,10 +61,16 @@ export async function upsertJobVector(
 	})
 }
 
-export async function deleteJobVector(env: Env, jobId: string): Promise<void> {
+export async function deleteJobVector(
+	env: Env,
+	jobId: string,
+	ownerId: OwnerId,
+): Promise<void> {
 	const vectorId = jobVectorId(jobId)
 	await tryDeleteVectorEmbedFingerprint({ env, vectorId })
-	const index = getCapabilityVectorIndex(env)
-	if (!index || isCapabilitySearchOffline(env)) return
-	await index.deleteByIds([vectorId])
+	if (!hasVectorIndex(env) || isCapabilitySearchOffline(env)) return
+	await deleteVectorsByIds(env, {
+		ids: [vectorId],
+		namespace: userVectorNamespace(ownerId),
+	})
 }

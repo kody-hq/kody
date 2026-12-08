@@ -1,4 +1,12 @@
+import type {
+	SessionAnalyticsSettingsView,
+	SessionAnalyticsState,
+	SessionInsightsView,
+} from './session-analytics.ts'
+import type { WebhookSignedPayload } from '@kody-internal/shared/webhook-signed-payload.ts'
 import type { PackageAppCpuSummary } from './package-app-cpu-samples.ts'
+import type { RunLocation } from './run-locations.ts'
+import type { OwnerPackageSecurityAuditView } from './package-security-audit-rubric.ts'
 import type {
 	BlogCategorySlug,
 	BlogSeriesSlug,
@@ -81,10 +89,7 @@ import type {
 	CreditsAlarm,
 	IncludedComputeMeter,
 } from '#universal/usage-presentation.ts'
-import type {
-	CreditAttributionBreakdown,
-	CreditAttributionRow,
-} from '#universal/credit-attribution.ts'
+import type { CreditAttributionBreakdown } from '#universal/credit-attribution.ts'
 import type {
 	AccountActivityStatusFilter,
 	AccountActivitySurfaceFilter,
@@ -305,6 +310,7 @@ export type PackageFilesLoaderData = {
 	viewerCanManageAccess?: boolean
 	/** Manage on a package with an app: shows the Connected people tab. */
 	viewerCanSeeConnectedPeople?: boolean
+	openMergeRequestCount?: number
 	isPrivate?: boolean
 	isListed?: boolean
 	/** False for plain repos that share package chrome. Defaults to true. */
@@ -348,6 +354,7 @@ type CommunityDetailShellLoaderData = {
 	viewerCanManageAccess?: boolean
 	/** Manage on a package with an app: shows the Connected people tab. */
 	viewerCanSeeConnectedPeople?: boolean
+	openMergeRequestCount?: number
 	viewerCanPublish?: boolean
 	viewerCanDelete?: boolean
 	viewerCanAdoptCommunityFork?: boolean
@@ -528,7 +535,7 @@ export type AdminUserOrgMembership = {
 	slug: string
 	displayName: string | null
 	kind: 'personal' | 'team'
-	role: 'owner' | 'admin' | 'member' | 'billing'
+	role: OrgRole
 	effectivePlan: AdminPlanName
 	seats: number
 	membershipDeletedAt: string | null
@@ -643,6 +650,42 @@ export type AdminReservedUsernamesLoaderData = {
 	conflicts: Array<AdminReservedUsernameConflict>
 	updatedAt: string | null
 	updatedBy: string | null
+}
+
+export type AdminStarterTemplateCheck = {
+	id: string
+	label: string
+	ok: boolean
+	detail: string
+}
+
+export type AdminStarterTemplate = {
+	packageId: string
+	packageName: string
+	rank: number
+	enabled: boolean
+	note: string | null
+	updatedAt: string
+	name: string
+	description: string
+	tags: Array<string>
+	previewUrl: string | null
+	status: 'ready' | 'failed'
+}
+
+export type AdminStarterTemplateCandidate = {
+	packageName: string
+	checks: Array<AdminStarterTemplateCheck>
+	previewPath: string | null
+	previewUrl: string | null
+	canAdd: boolean
+}
+
+export type AdminStarterTemplatesLoaderData = {
+	ok: true
+	starters: Array<AdminStarterTemplate>
+	candidate: AdminStarterTemplateCandidate | null
+	candidateError: string | null
 }
 
 export type AdminFeatureFlagsLoaderData = {
@@ -1213,22 +1256,9 @@ type AdminSystemEmailListItem = {
 }
 
 type AdminSystemEmailDetail = AdminSystemEmailListItem & {
-	cc_addresses: Array<string>
 	reply_to_addresses: Array<string>
-	headers: Record<string, Array<string>>
-	text_body: string | null
 	html_body: string | null
-	raw_mime: string | null
-	attachments: Array<{
-		id: string
-		filename: string | null
-		content_type: string | null
-		content_id: string | null
-		disposition: string | null
-		size: number
-		storage_kind: string
-		created_at: string
-	}>
+	attachment_count: number
 }
 
 export type AdminSystemEmailLoaderData = {
@@ -1307,7 +1337,7 @@ export type AccountFormerEmail = {
 export type AccountOrganizationSummary = {
 	slug: string
 	displayName: string | null
-	role: 'owner' | 'admin' | 'member' | 'billing' | null
+	role: OrgRole | null
 	personal: boolean
 	avatarUrl?: string | null
 }
@@ -1378,7 +1408,7 @@ type OrgManagementOrg = {
 	displayName: string | null
 	avatarUrl: string | null
 	personal: boolean
-	role: 'owner' | 'admin' | 'member' | 'billing'
+	role: OrgRole
 }
 
 type OrgSettingsCustomHostnameDnsRecord = {
@@ -1404,7 +1434,7 @@ type OrgSettingsCustomHostnameView = {
 	updatedAt: string
 }
 
-type OrgSettingsCustomDomainsView = {
+export type OrgSettingsCustomDomainsView = {
 	/** False on free plans: custom domains need a paid org (ADR 0071). */
 	canAdd: boolean
 	hostnames: Array<OrgSettingsCustomHostnameView>
@@ -1421,11 +1451,11 @@ export type OrgSettingsLoaderData = {
 	/** Who sees `/@slug`; null for personal orgs (they follow the account profile). */
 	profileVisibility: 'public' | 'private' | null
 	/** Null for viewers who cannot manage the org's domains. */
-	customDomains: OrgSettingsCustomDomainsView | null
 	/** What every Member may create without a grant; null for personal orgs. */
 	memberCreation: { packages: boolean; credentials: boolean } | null
 	/** Usage emails and the execute heads-up; personal and team orgs alike. */
 	usageWarnings: boolean
+	sessionAnalytics: SessionAnalyticsSettingsView
 }
 
 export type OrgMemberView = {
@@ -1433,14 +1463,14 @@ export type OrgMemberView = {
 	username: string | null
 	displayName: string | null
 	avatarUrl: string | null
-	role: 'owner' | 'admin' | 'member' | 'billing'
+	role: OrgRole
 	roleLabel: string
 }
 
 export type OrgInviteView = {
 	id: string
 	kind: string
-	role: 'owner' | 'admin' | 'member' | 'billing' | null
+	role: OrgRole | null
 	roleLabel: string | null
 	inviteeEmail: string | null
 	inviteeUsername: string | null
@@ -1464,7 +1494,7 @@ export type OrgInviteLinkView = {
 	createdByDisplayName: string | null
 }
 
-export type OrgMembersTeamOption = {
+type OrgMembersTeamOption = {
 	id: string
 	slug: string
 	name: string
@@ -1676,7 +1706,7 @@ type OrgSubjectAccessSubject =
 			displayName: string | null
 			avatarUrl: string | null
 			/** Null for an outside collaborator. */
-			role: 'owner' | 'admin' | 'member' | 'billing' | null
+			role: OrgRole | null
 	  }
 	| {
 			kind: 'team'
@@ -1892,9 +1922,19 @@ type PackageWebhookVerification =
 			secretName?: string
 			encoding: 'hex' | 'base64'
 			prefix?: string
-			signedPayload?: 'body' | 'timestamp.body'
+			signedPayload?: WebhookSignedPayload
+			formFields?: 'received' | 'dedupe'
+			profile?: 'standard-webhooks'
 	  }
 	| { type: 'url-secret' }
+	| {
+			type: 'oidc-jwt'
+			issuer: string
+			jwksUrl: string
+			audience: string
+			sub?: string
+			email?: string
+	  }
 	| null
 
 type PackageWebhookReplay = {
@@ -2034,13 +2074,30 @@ export type AccountWebhooksLoaderData = {
 	webhooks: Array<PackageWebhookListItem>
 }
 
+/**
+ * A minted URL whose webhook name is not in the package's current manifest.
+ * It cannot run; the owner can only remove it.
+ */
+type OrphanedPackageWebhookEndpoint = {
+	endpointId: string
+	name: string
+	instanceLabel: string | null
+	handle: string
+	approved: boolean
+	createdAt: string
+}
+
 /** `/profiles/:username/packages/:kodyId/webhooks.json`: one package's webhooks. */
 export type PackageWebhooksLoaderData = {
 	ok: true
 	username: string
 	kodyId: string
 	webhooks: Array<PackageWebhookListItem>
+	orphanedEndpoints: Array<OrphanedPackageWebhookEndpoint>
 }
+
+/** A webhooks read the viewer may not see, with the reason to show them. */
+export type PackageWebhooksDenied = { ok: false; error: string }
 
 /** Owner-only reveal result attached to mint / rotate / reveal responses. */
 export type PackageWebhookRevealedUrl = {
@@ -2180,6 +2237,7 @@ export type AccountIntegrationsLoaderData = {
 	ok: true
 	email: string
 	username: string
+	canWriteShared?: boolean
 	integrations: Array<AccountIntegrationListItem>
 	apps: Array<AccountOauthAppListItem>
 	savedPackages?: Array<{ id: string; kodyId: string }>
@@ -2232,14 +2290,13 @@ export type ConnectOauthLoaderData = {
 	provider: string | null
 	integration: AccountIntegrationListItem | null
 	/**
-	 * `mode=personal`: the member connects their own account through this
-	 * org app (ADR 0068). Never carries a client secret.
+	 * The member's own credential through this org app.
 	 */
 	pinnedConnect?: {
 		orgSlug: string
 		appSlug: string
 		appLabel: string | null
-		connectionName: string
+		existing: { credentialId: string; accountLabel: string | null } | null
 	}
 	/** Why `mode=personal` cannot connect here (not a member, no app, ...). */
 	pinnedConnectError?: string
@@ -2264,6 +2321,7 @@ export type ConnectOauthLoaderData = {
 	 */
 	chooser?: {
 		options: Array<ConnectOauthChooserOption>
+		pinnedOnly?: boolean
 	}
 }
 
@@ -2367,6 +2425,7 @@ export type AccountPackageListItem = {
 	hasApp: boolean
 	sourceId: string
 	lockedAt: string | null
+	codemodsOptedOutAt: string | null
 	createdAt: string
 	updatedAt: string
 	hidden: boolean
@@ -2377,6 +2436,8 @@ export type AccountPackageListItem = {
 	 * after capability approval. Independent of forkable/`isPrivate`.
 	 */
 	isInternetVisible: boolean
+	/** Browser visitors to the package page are sent to the hosted app. */
+	redirectPageToApp: boolean
 	hasCommunityListing: boolean
 	/**
 	 * True when an active community listing pin lags `publishedCommit`.
@@ -2449,11 +2510,6 @@ export type AccountPackageDetail = AccountPackageListItem & {
 	/** Null for self-authored packages (no `community_forks` row). */
 	communityFork: AccountPackageCommunityFork | null
 	/**
-	 * This UTC month's past-include credits for this package only (owner
-	 * view). Always a row for owners (zero credits when nothing past include).
-	 */
-	creditAttribution?: CreditAttributionRow | null
-	/**
 	 * App-level custom hostnames bound to this package (owner view). Absent
 	 * or empty when the package has none.
 	 */
@@ -2476,6 +2532,12 @@ export type AccountPackageDetail = AccountPackageListItem & {
 	 */
 	anonymousVisitorExposure?: AccountPackageAnonymousVisitorExposure
 	/**
+	 * The latest publish asks for more capabilities than the approved version,
+	 * so everyone still runs `servingCommit` until the owner approves
+	 * `heldCommit` (owner view, internet-visible apps only). Absent otherwise.
+	 */
+	heldForApproval?: { servingCommit: string; heldCommit: string }
+	/**
 	 * Capabilities the published version may call without declaring them,
 	 * which the next publish must add to `kody.app.capabilities` (owner view
 	 * only).
@@ -2489,10 +2551,64 @@ export type AccountPackageDetail = AccountPackageListItem & {
 	}>
 }
 
-type AccountPackagePublishDiffFile = {
+/** One side of a binary file change; the hash is the review surface. */
+export type AccountPackagePublishDiffBinary = {
+	sha256: string
+	byteSize: number
+	/** Import and export labels when the bytes are a readable Wasm module. */
+	wasm: { imports: Array<string>; exports: Array<string> } | null
+}
+
+export type AccountPackagePublishDiffFile = {
 	path: string
 	status: 'added' | 'removed' | 'modified'
 	patch: string | null
+	/** Present when either side is binary: old and new hash, null if absent. */
+	binary?: {
+		before: AccountPackagePublishDiffBinary | null
+		after: AccountPackagePublishDiffBinary | null
+	}
+}
+
+export type PackageMergeRequestReviewData = {
+	id: string
+	packageId: string
+	ownerUserId: string
+	branch: string
+	baseCommit: string
+	headCommit: string
+	title: string
+	description: string
+	requestedByUserId: string
+	requestedByLabel: string
+	codemodId: string | null
+	kody_migration: { codemod_id: string } | null
+	status: 'open' | 'merged' | 'rejected' | 'closed'
+	rejectReason: string | null
+	resolvedByUserId: string | null
+	mergedCommit: string | null
+	createdAt: string
+	resolvedAt: string | null
+	canEditDescription?: boolean
+}
+
+export type PackageMergeRequestsLoaderData = {
+	package: { id: string; name: string }
+	requests: Array<PackageMergeRequestReviewData>
+	branchesWithoutRequests: Array<{ branch: string; commit: string }>
+}
+
+export type PackageMergeRequestDetailLoaderData = {
+	package: {
+		id: string
+		name: string
+		lockedAt: string | null
+		publishedCommit: string | null
+	}
+	request: PackageMergeRequestReviewData
+	currentBaseCommit: string
+	viewerCanPublish: boolean
+	viewerCanReject: boolean
 }
 
 /** Catalog listing pin lags the package runtime published commit. */
@@ -2546,11 +2662,6 @@ export type AccountPackageApprovePublishLoaderData = {
 	 */
 	listing: AccountPackageListingBehindHint | null
 	/**
-	 * Always false after listing auto-follow: promote advances the catalog
-	 * pin with the runtime. Kept for loader shape compatibility.
-	 */
-	listingWillLagAfterPromote: boolean
-	/**
 	 * Names stale static dependents that still read a kept `kody.secretMounts`
 	 * alias, or that will break if this publish removes one. Null when there
 	 * is nothing to warn about.
@@ -2562,6 +2673,7 @@ export type AccountPackageApprovePublishLoaderData = {
 	 * about.
 	 */
 	allowedPackagesPublishNotice: string | null
+	oidcWebhookPublishNotice?: string | null
 	diff: {
 		files: Array<AccountPackagePublishDiffFile>
 		omittedCount: number
@@ -2577,8 +2689,35 @@ export type AccountPackagePendingApproval = {
 	createdAt: string
 	/** One line per credential need the paused publish adds or reshapes. */
 	changes: Array<string>
+	credentialChanges?: Array<{
+		key: string
+		change: 'added' | 'changed'
+		before?: string
+		after: string
+		beforeProviderPackage?: string
+		afterProviderPackage?: string
+		from?: string
+	}>
 	/** The POST action that approves it. */
 	approveAction: 'approve-credential-needs' | 'approve-went-public'
+}
+
+export type AccountPackageCapabilityChange = {
+	group:
+		| 'credential'
+		| 'credential need'
+		| 'host'
+		| 'app access grant'
+		| 'capability'
+	label: string
+	change: 'added' | 'removed' | 'changed'
+	before?: string
+	after?: string
+	beforeProviderPackage?: string
+	afterProviderPackage?: string
+	from?: string
+	grantTarget?: { resourceType: string; resourceId: string; name?: string }
+	row?: string
 }
 
 export type AccountPackageApproveCapabilitiesLoaderData = {
@@ -2602,8 +2741,17 @@ export type AccountPackageApproveCapabilitiesLoaderData = {
 	}
 	publishedCommit: string | null
 	fingerprint: string
+	approvalFingerprint?: string
+	/**
+	 * A private app whose publish scan was uncertain: the access it asks for
+	 * beyond what it holds waits for an owner (ADR 0104). Null otherwise.
+	 */
+	appAccessReview?: {
+		status: 'pending' | 'denied'
+		reasons: Array<string>
+	} | null
 	entries: Array<{
-		kind: 'credential' | 'storage' | 'realtime'
+		kind: 'credential' | 'storage' | 'realtime' | 'profile-grant'
 		credentialId?: string
 		name?: string
 		/** How the package reaches the credential: need, mount, grant, or package. */
@@ -2617,9 +2765,25 @@ export type AccountPackageApproveCapabilitiesLoaderData = {
 		placement?: string | null
 		via: Array<string>
 		storageId?: string
+		/** `read` when the app only uses `readOnlyPackageStorage()`. */
+		storageAccess?: 'read'
 		/** `kody.app.realtime.anonymous` when kind is realtime. */
 		anonymousRealtime?: 'receive' | 'two-way'
+		/** A grant the app's profile needs, when kind is profile-grant. */
+		profileGrant?: {
+			resourceType: string
+			resourceId: string
+			permissions: Array<string>
+		}
 	}>
+	review: {
+		previousCommit: string | null
+		isHeld: boolean
+		declarationsUnavailable: boolean
+		heldCredentialChangesUnavailable?: boolean
+		separatePausedChanges?: boolean
+		changes: Array<AccountPackageCapabilityChange>
+	}
 	/**
 	 * Declared `kody.credentials` needs no credential fills yet. Not part of the
 	 * fingerprint, but declaring them still needs the owner's approval.
@@ -2654,6 +2818,7 @@ export type AccountPackageApproveCapabilitiesLoaderData = {
 			field?: string
 			needCount?: number
 			executorNeedCount?: number
+			verdict?: string
 			needs?: Array<{ key: string; description: string }>
 			credentialId?: string
 			name?: string
@@ -2683,16 +2848,14 @@ export type AccountPackageApproveCapabilitiesLoaderData = {
 export type AccountPackageSecurityAudit =
 	| { status: 'unpublished' }
 	| { status: 'not_audited'; prompt: string }
-	| {
+	| ({
 			status: 'audited'
-			verdict: 'pass' | 'concerns'
-			summary: string
-			/** Agent or person named by the recorder, else the recorder. */
-			auditor: string
-			/** `@username` that recorded it, when different from `auditor`. */
-			recordedBy: string | null
-			recordedAt: string
-	  }
+			/**
+			 * Copyable prompt inviting a re-audit, only for an audit that
+			 * predates the rubric (`criteria` null).
+			 */
+			reauditPrompt: string | null
+	  } & OwnerPackageSecurityAuditView)
 
 export type AccountPackagesSort = 'updated' | 'created' | 'name'
 
@@ -2732,11 +2895,8 @@ export type AccountSecretListItem = {
 	disconnected: boolean
 }
 
-export type AccountSecretDetail = AccountSecretListItem & {
-	value: string
-}
-
 type AccountSecretProviderBindingItem = {
+	id: string
 	provider: string
 	packageId: string
 	kodyId: string
@@ -2772,7 +2932,7 @@ export type AccountSecretProvidersLoaderData = {
 		kodyId: string
 		name: string
 	}>
-	doorSecrets: Array<string>
+	doorSecrets: Array<{ id: string; name: string }>
 	approval: AccountSecretProviderApproval | null
 }
 
@@ -2790,7 +2950,7 @@ export type AccountSecretsLoaderData = {
 		name: string
 	}>
 	secrets: Array<AccountSecretListItem>
-	selectedSecret: AccountSecretDetail | null
+	selectedSecret: AccountSecretListItem | null
 	approval: {
 		name: string
 		names: Array<string>
@@ -2807,6 +2967,17 @@ export type AccountSecretsLoaderData = {
 		currentAllowedPackages: Array<string>
 	} | null
 	approvalError: string | null
+	/**
+	 * `/connect/secrets`: the org this approval reads and writes. `fromLink`
+	 * means the link named it with `org`, so the page does not offer a switch.
+	 */
+	approvalOrg?: { slug: string; fromLink: boolean } | null
+	/** Other orgs of the viewer that hold the named secrets when this org has none. */
+	approvalOtherOrgs?: Array<{
+		slug: string
+		displayName: string | null
+		names: Array<string>
+	}>
 	/** `/connect/secrets?placement=`: the fill placement the owner is asked to allow. */
 	placementApproval?: CredentialPlacementApprovalView | null
 	placementApprovalError?: string | null
@@ -2904,6 +3075,10 @@ export type AccountJobsLoaderData = {
 	/** True when the bound org is a team workspace (not the viewer's personal org). */
 	teamOrg: boolean
 	jobs: Array<AccountJobListItem>
+	/** 1-based page of `pageSize` jobs, soonest first. */
+	page: number
+	pageSize: number
+	hasNextPage: boolean
 	selectedJob: AccountJobDetail | null
 	selectedJobId: string | null
 	alarm?: AccountJobsAlarm
@@ -2970,9 +3145,12 @@ export type AccountActivityRunListItem = {
 	entry: 'invoke' | 'code' | null
 	/** Stable LOADER worker id (UWD graph identity) from run metadata. */
 	workerId: string | null
+	/** Where the run finished: Kody cloud, an execution context, or CLI --local. */
+	ranOn: RunLocation
 	/**
 	 * Who started the run. Null for legacy rows (UI shows Unknown) or when
 	 * begin had no request context.
+	 * Permanent: rows written before this field existed keep null; there is no backfill.
 	 */
 	startedBy: {
 		userId: string | null
@@ -3031,6 +3209,9 @@ type AccountActivityLoaderData = {
 	statusFilter: AccountActivityStatusFilter
 	surfaceFilter: AccountActivitySurfaceFilter
 	triageFilter: AccountActivityTriageFilter
+	ranOnFilter: string
+	/** Registered execution contexts for the Ran on filter. */
+	ranOnContexts: Array<{ id: string; name: string }>
 	summary: AccountActivitySummary
 	runs: Array<AccountActivityRunListItem>
 	nextCursor: string | null
@@ -3091,6 +3272,7 @@ export type AccountMemoriesLoaderData = {
 	/**
 	 * Team-org legacy list: read-only until cleanup. Personal org is writable.
 	 * Memory is personal-only (ADR 0072).
+	 * Remove when: the ADR 0072 cleanup has deleted every team-org memory.
 	 */
 	legacyReadOnly: boolean
 }
@@ -3195,12 +3377,12 @@ export type AccountEmailMessageDetail = AccountEmailMessageListItem & {
 	references: Array<string>
 	headers: { [key: string]: AccountLoaderJsonValue } | null
 	auth_results: string | null
-	text_body: string | null
 	html_body: string | null
 	raw_size: number | null
 	attachments: Array<AccountEmailAttachment>
 	delivery_events: Array<AccountEmailDeliveryEvent>
 	enable_sender: AccountEmailEnableSender | null
+	narrow_catch_alls: Array<{ kody_id: string; enablement_id: string }>
 }
 
 export type AccountEmailLoaderData = {
@@ -3345,6 +3527,7 @@ export type AppLoaderData = {
 	adminRoles?: AdminRolesLoaderData
 	adminCommunityReports?: AdminCommunityReportsLoaderData
 	adminReservedUsernames?: AdminReservedUsernamesLoaderData
+	adminStarterTemplates?: AdminStarterTemplatesLoaderData
 	adminFeatureFlags?: AdminFeatureFlagsLoaderData
 	youtubeWatch?: YoutubeWatchLoaderData
 	landingHeroVideos?: Array<LandingHeroVideo>
@@ -3402,6 +3585,7 @@ export type AppLoaderData = {
 	accountBilling?: AccountBillingLoaderData
 	accountBillingSuccess?: AccountBillingSuccessLoaderData
 	accountBillingMovePlan?: AccountBillingMovePlanLoaderData
+	orgBillingCheckout?: OrgBillingCheckoutLoaderData
 	accountUsage?: AccountUsageLoaderData
 	orgCredits?: OrgCreditsLoaderData
 	accountWaiting?: AccountWaitingLoaderData
@@ -3424,6 +3608,11 @@ type AccountBillingOrg = {
 	seats: number
 }
 
+export type GiftTrialCheckout = {
+	trialEndsAt: string
+	trialEndUnix: number | null
+}
+
 export type AccountBillingLoaderData = {
 	ok: true
 	configured: boolean
@@ -3435,6 +3624,13 @@ export type AccountBillingLoaderData = {
 	 */
 	stripeInterval: 'month' | 'year' | null
 	effectivePlan: AdminPlanName
+	/**
+	 * When a temporary Pro overlay (second-agent trial, referral month) is
+	 * what makes the plan Pro: the organization has not paid, so it is
+	 * offered checkout and promo codes. Null otherwise.
+	 */
+	temporaryProEndsAt: string | null
+	giftTrialCheckout?: GiftTrialCheckout
 	hasStripeCustomer: boolean
 	cancelAt: string | null
 	/** Stripe subscription status from on-page refresh; null if unknown/unavailable. */
@@ -3636,6 +3832,8 @@ export type AccountUsageCreditsWallet = {
 }
 
 export type AccountBillingSuccessLoaderData = {
+	giftTrialFirstChargeAt?: string
+	giftTrialSingleInvoicePromo?: true
 	ok: true
 	needsOnboarding: boolean
 	/** Set when this checkout paid for the target of a plan move. */
@@ -3690,6 +3888,18 @@ export type PlanTransferSummary = {
 	errorMessage: string | null
 	completedAt: string | null
 }
+
+/** The checkout link page: what the person is about to buy, or why not. */
+export type OrgBillingCheckoutLoaderData =
+	| {
+			ok: true
+			org: { slug: string; displayName: string | null }
+			interval: 'month' | 'year'
+			/** Why the link's `?code=` was left out, when it was. */
+			codeNote: string | null
+			giftTrialCheckout?: GiftTrialCheckout
+	  }
+	| { ok: false; orgSlug: string; reason: string }
 
 export type AccountBillingMovePlanLoaderData = {
 	ok: true
@@ -3762,6 +3972,7 @@ export type AccountUsageLoaderData = AccountUsageStoryData & {
 	plan: AdminPlanName
 	manualPlan: AdminPlanName
 	stripePlan: AdminPlanName | null
+	giftTrialCheckout?: GiftTrialCheckout
 	today: string
 	weekStart: string
 	entitlementConsumption: Array<AccountUsageEntitlementConsumption>
@@ -3773,7 +3984,7 @@ export type AccountUsageLoaderData = AccountUsageStoryData & {
 	 * Past-include credits by package (and Ad hoc). Directly under the period
 	 * credit total on `/account/usage`.
 	 */
-	whereItWent: CreditAttributionBreakdown
+	whereItWent?: CreditAttributionBreakdown
 	/** Null for operator plans, which have no credits story. */
 	credits: AccountUsageCredits | null
 	/** Credits outcome (top-up added, settings saved) shown in that section. */
@@ -3806,9 +4017,7 @@ export type AccountConnectedAppView = {
 	allows: Array<{
 		label: string
 		scope: string | null
-		disconnectableCredentials?: Array<{ id: string; name: string }>
 	}>
-	disconnectableCredentials: Array<{ id: string; name: string }>
 	connectedAt: string
 	lastUsedAt: string | null
 }
@@ -3816,6 +4025,12 @@ export type AccountConnectedAppView = {
 export type AccountConnectedAppsLoaderData = {
 	ok: true
 	apps: Array<AccountConnectedAppView>
+	runApprovals: Array<{
+		packageId: string
+		appName: string
+		publisher: string
+		publisherName: string
+	}>
 	agents: Array<ConnectedMcpAgent>
 	/** True when the agent list could not load; apps still show. */
 	agentsUnavailable: boolean
@@ -3824,6 +4039,8 @@ export type AccountConnectedAppsLoaderData = {
 /** A member's own connection through an org OAuth app (ADR 0068). */
 export type OrgAppMemberConnection = {
 	credentialId: string
+	hosts: Array<string>
+	name: string
 	memberUsername: string | null
 	memberDisplayName: string | null
 	accountLabel: string | null
@@ -3838,4 +4055,12 @@ export type OrgAppMemberConnectionsData = {
 	own: OrgAppMemberConnection | null
 	/** Every member's connection; empty unless `canManage`. */
 	connections: Array<OrgAppMemberConnection>
+}
+
+export type OrgSessionInsightsLoaderData = {
+	org: { slug: string; displayName: string; personal: boolean }
+	state: SessionAnalyticsState
+	mine: SessionInsightsView
+	/** Whether to offer the organization tab. */
+	canSeeOrg: boolean
 }

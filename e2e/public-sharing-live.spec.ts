@@ -54,6 +54,7 @@ test('a shared file stays viewable without an account and can be copied into a d
 		return page.getByRole('dialog', { name: /Details and permissions/ })
 	}
 	let panel = await sharePanel()
+	await panel.getByText('Advanced: asset URLs', { exact: true }).click()
 	await panel.getByRole('button', { name: 'Create signed URL' }).click()
 	const signedUrl = panel.getByLabel('Signed asset URL', { exact: true })
 	await expect(signedUrl).toHaveValue(/signature=/)
@@ -73,9 +74,11 @@ test('a shared file stays viewable without an account and can be copied into a d
 		.selectOption('public, max-age=60')
 	await panel.getByLabel('Content disposition').selectOption('attachment')
 	await panel.getByRole('button', { name: 'Save asset settings' }).click()
-	await panel
-		.getByRole('button', { name: 'Create public link', exact: true })
-		.click()
+	const publicLink = panel.getByRole('switch', {
+		name: 'Public link',
+		exact: true,
+	})
+	await publicLink.click()
 	const urlInput = panel.getByLabel('Public link URL', { exact: true })
 	await expect(urlInput).toHaveValue(/\/shared-files\//)
 	const shared = await urlInput.inputValue()
@@ -83,6 +86,7 @@ test('a shared file stays viewable without an account and can be copied into a d
 	await waitForClientHydration(page)
 	panel = await sharePanel()
 	await expect(panel.getByLabel('Public link URL')).toHaveValue(shared)
+	await panel.getByText('Advanced: asset URLs', { exact: true }).click()
 	await expect(panel.getByLabel('Public cache lifetime')).toHaveValue(
 		'public, max-age=60',
 	)
@@ -155,8 +159,12 @@ test('a shared file stays viewable without an account and can be copied into a d
 			}),
 		).toBeVisible()
 		expect(sharedPage.url()).not.toBe(fileUrl)
-		await panel.getByRole('button', { name: 'Revoke', exact: true }).click()
-		await expect(panel.getByText('Not public', { exact: true })).toBeVisible()
+		const publicSwitch = panel.getByRole('switch', {
+			name: 'Public link',
+			exact: true,
+		})
+		await publicSwitch.click()
+		await expect(publicSwitch).toHaveAttribute('aria-checked', 'false')
 		expect((await request.get(asset)).status()).toBe(404)
 		await sharedPage.goto(shared)
 		await expect(

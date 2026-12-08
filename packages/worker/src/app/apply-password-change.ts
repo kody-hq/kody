@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	type AppDatabase,
@@ -19,7 +20,6 @@ import {
 } from '#app/clear-account-factors.ts'
 
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
-export type { ClearedAccountFactors }
 
 export type ApplyPasswordChangeResult =
 	| { ok: true; changedAtMs: number; cleared: ClearedAccountFactors | null }
@@ -75,6 +75,7 @@ export async function applyPasswordChange(
 			await revokeAllOAuthGrantsForUser({
 				helpers,
 				userId: input.stableUserId,
+				db: input.d1,
 			})
 			await deleteMcpEventSubscriptionsForUser({
 				db: input.d1,
@@ -82,6 +83,7 @@ export async function applyPasswordChange(
 			})
 			return null
 		} catch (error) {
+			reportHandledError('apply-password-change-oauth-grant-revoke', error)
 			return error instanceof Error
 				? error.message
 				: 'oauth_grant_revoke_failed'

@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { createCookie } from 'remix/cookie'
 import { sha256Base64Url } from '@kody-internal/shared/sha256.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
@@ -10,7 +11,7 @@ import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import {
 	auditDatabaseFromEnv,
 	getRequestIp,
-	logAuditEvent,
+	deferAuditEvent,
 } from '#worker/audit-log.ts'
 import { createDb, usersTable } from '#worker/db.ts'
 import { getSystemEmailDomain } from '#worker/email/platform-address.ts'
@@ -29,6 +30,7 @@ import {
 	insertDeviceAuthorization,
 	nowSeconds,
 	purgeExpiredDeviceAuthorizations,
+	updateAccountDeviceRequestJson,
 	type DeviceAuthorizationRow,
 } from '#worker/oauth-device/store.ts'
 import { checkRateLimit, type RateLimitConfig } from '#worker/rate-limit.ts'
@@ -42,6 +44,7 @@ import {
 	normalizeRedirectTo,
 	resolvePostAuthLandingPath,
 } from '#universal/safe-redirect.ts'
+import { mediaType } from '@kody-internal/shared/media-type.ts'
 
 /**
  * "Sign in on another device" for Kody's own full-account sign-in (ADR 0094).
@@ -58,16 +61,16 @@ import {
  */
 
 /** `client_id` stored on account rows; it is never an OAuth client. */
-export const accountDeviceClientId = 'kody-account'
+const accountDeviceClientId = 'kody-account'
 
 /** Full-account codes live half as long as CLI and app codes. */
-export const accountDeviceCodeTtlSeconds = 5 * 60
+const accountDeviceCodeTtlSeconds = 5 * 60
 
 /** Seconds between the asking browser's automatic checks. */
-export const accountDeviceRefreshSeconds = devicePollIntervalSeconds
+const accountDeviceRefreshSeconds = devicePollIntervalSeconds
 
 /** Seconds between checks once a network has checked too often. */
-export const accountDeviceSlowRefreshSeconds = 30
+const accountDeviceSlowRefreshSeconds = 30
 
 /** Full-account sign-in requests per IP. */
 export const accountDeviceStartRateLimit: RateLimitConfig = {
@@ -114,9 +117,7 @@ function cleanLocationPart(value: unknown) {
 }
 
 /** Approximate location of a request from Cloudflare's `request.cf`. */
-export function readRequestLocation(
-	request: Request,
-): AccountDeviceLocation | null {
+function readRequestLocation(request: Request): AccountDeviceLocation | null {
 	const cf = (request as Request & { cf?: Record<string, unknown> }).cf
 	const location = {
 		city: cleanLocationPart(cf?.city),
@@ -135,7 +136,7 @@ export function formatDeviceLocation(location: AccountDeviceLocation | null) {
 	return parts.length > 0 ? [...new Set(parts)].join(', ') : null
 }
 
-export function parseAccountDeviceRequest(
+function parseAccountDeviceRequest(
 	row: Pick<DeviceAuthorizationRow, 'request_json'>,
 ): AccountDeviceRequest | null {
 	try {
@@ -254,7 +255,7 @@ function seeOther(location: string, setCookies: Array<string> = []) {
 	return new Response(null, { status: 303, headers })
 }
 
-export type AccountDeviceSignInError = 'rate_limited' | 'invalid_request'
+type AccountDeviceSignInError = 'rate_limited' | 'invalid_request'
 
 function devicePagePath(error?: AccountDeviceSignInError) {
 	return error
@@ -262,7 +263,11 @@ function devicePagePath(error?: AccountDeviceSignInError) {
 		: accountDeviceSignInPath
 }
 
-/** `POST /login/device` from `/login`: ask for a full-account sign-in code. */
+/**
+ * `POST /login/device`. From `/login` it asks for a full-account sign-in
+ * code; from the code screen (`intent=remember`) it saves "Keep this browser
+ * signed in" on the request in progress.
+ */
 export async function startAccountDeviceSignIn(input: {
 	request: Request
 	env: Env
@@ -274,11 +279,23 @@ export async function startAccountDeviceSignIn(input: {
 			headers: { 'Cache-Control': 'no-store' },
 		})
 	}
-	const contentType = request.headers.get('Content-Type') ?? ''
-	const form = contentType.includes('application/x-www-form-urlencoded')
-		? await request.formData().catch(() => null)
-		: null
+	const contentType = mediaType(request.headers.get('Content-Type'))
+	const form =
+		contentType === 'application/x-www-form-urlencoded'
+			? await request.formData().catch((error: unknown) => {
+					reportHandledError('start-account-device-sign-in-form-read', error)
+					return null
+				})
+			: null
 	if (!form) return seeOther(devicePagePath('invalid_request'))
+	if (form.get('intent') === 'remember') {
+		await saveAccountDeviceRememberMe({
+			request,
+			env,
+			rememberMe: form.get('rememberMe') === 'on',
+		})
+		return seeOther(devicePagePath())
+	}
 	const redirectToValue = form.get('redirectTo')
 	const redirectTo = normalizeRedirectTo(
 		typeof redirectToValue === 'string' ? redirectToValue : null,
@@ -326,7 +343,7 @@ export async function startAccountDeviceSignIn(input: {
 			headers: { 'Cache-Control': 'no-store' },
 		})
 	}
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(env),
 		category: 'auth',
 		action: 'account_device_authorization',
@@ -340,6 +357,20 @@ export async function startAccountDeviceSignIn(input: {
 			deviceCode,
 		}),
 	])
+}
+
+async function saveAccountDeviceRememberMe(input: {
+	request: Request
+	env: Env
+	rememberMe: boolean
+}) {
+	const row = await readDeviceRow(input.request, input.env)
+	const details = row ? parseAccountDeviceRequest(row) : null
+	if (!row || !details) return false
+	return updateAccountDeviceRequestJson(input.env.APP_DB, {
+		id: row.id,
+		requestJson: JSON.stringify({ ...details, rememberMe: input.rememberMe }),
+	})
 }
 
 function startAgainUrl(details: AccountDeviceRequest | null) {
@@ -360,6 +391,8 @@ export type AccountDeviceSignInView =
 			/** Whole minutes left, rounded up, computed on the server. */
 			minutesLeft: number
 			refreshSeconds: number
+			/** "Keep this browser signed in", saved on the request. */
+			rememberMe: boolean
 	  }
 	| { kind: 'denied' | 'expired'; startAgainUrl: string }
 
@@ -398,6 +431,7 @@ export async function loadAccountDeviceSignInView(input: {
 		qr: buildQrCodePath(verificationUriComplete.href),
 		minutesLeft: Math.max(1, Math.ceil((row.expires_at - now) / 60)),
 		refreshSeconds: accountDeviceRefreshSeconds,
+		rememberMe: parseAccountDeviceRequest(row)?.rememberMe ?? false,
 	}
 }
 
@@ -435,7 +469,7 @@ export async function handleAccountDeviceSignInDocument(input: {
 		return { refreshSeconds: null }
 	}
 	const fail = (reason: string) => {
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'auth',
 			action: 'account_device_login',
@@ -458,7 +492,7 @@ export async function handleAccountDeviceSignInDocument(input: {
 		secure,
 	)
 	await touchLastActiveAt(env.APP_DB, { stableUserId })
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(env),
 		category: 'auth',
 		action: 'account_device_login',
@@ -550,6 +584,7 @@ export async function notifyAccountDeviceSignInApproved(input: {
 	try {
 		const result = await sendGatedTransactionalEmail({
 			db: input.env.APP_DB,
+			notificationEnv: input.env,
 			config: {
 				accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
 				apiBaseUrl: input.env.CLOUDFLARE_API_BASE_URL,

@@ -15,7 +15,7 @@ export const defaultOrgMemberCreation: OrgMemberCreation = {
 	credentials: true,
 }
 
-export const memberCreationPermissions = {
+const memberCreationPermissions = {
 	packages: ['package:create'],
 	credentials: ['secret:create', 'integration:create'],
 } as const satisfies Record<

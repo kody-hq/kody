@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import {
 	packageMutationResult,
@@ -16,6 +17,7 @@ import {
 import { routes } from '#universal/routes.ts'
 import {
 	approvePackageCapabilitySet,
+	capabilityReviewFingerprint,
 	CapabilityApprovalError,
 	clearInternetVisible,
 	loadCapabilityApprovalSummary,
@@ -38,11 +40,42 @@ import type { AccountPackageApproveCapabilitiesLoaderData } from '#universal/loa
 import { logOrgAuditEvent } from '#worker/orgs/org-audit.ts'
 import { loadOrgBindingForOrg } from '#worker/orgs/repo.ts'
 import { getSavedPackageByIdInAnyOrg } from '#worker/package-registry/repo.ts'
+import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
+import { loadPackageAppProfileReview } from '#worker/package-runtime/package-app-profile.ts'
+import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
 import { viewerCanManageSavedPackage } from '#app/package-viewer-access.ts'
+import { getServedPackageCapabilityApproval } from '#worker/package-capabilities/capability-approvals-repo.ts'
+import { parseDependencySnapshotJson } from '#worker/package-capabilities/dependency-snapshot.ts'
+import {
+	diffCapabilityReview,
+	readCapabilityReviewEntries,
+} from '#worker/package-capabilities/capability-review-diff.ts'
+import { describeCredentialNeedForReview } from '#worker/credentials/credential-needs-approval.ts'
 
 type AuthenticatedUser = NonNullable<
 	Awaited<ReturnType<typeof readAuthenticatedAppUser>>
 >
+
+/** A private app's access review for the published commit, if any. */
+async function loadCurrentAppAccessReview(input: {
+	env: Env
+	savedPackage: SavedPackageRecord
+	publishedCommit: string | null
+}) {
+	if (
+		input.savedPackage.isInternetVisible ||
+		!input.savedPackage.hasApp ||
+		!input.publishedCommit
+	) {
+		return null
+	}
+	const review = await loadPackageAppProfileReview({
+		db: input.env.APP_DB,
+		orgId: input.savedPackage.userId,
+		packageId: input.savedPackage.id,
+	})
+	return review?.commit === input.publishedCommit ? review : null
+}
 
 export async function loadAccountPackageApproveCapabilitiesData(input: {
 	env: Env
@@ -100,7 +133,7 @@ export async function loadAccountPackageApproveCapabilitiesData(input: {
 		kodyId: savedPackage.kodyId,
 	})
 
-	const [pendingApprovals, securityAudit] = await Promise.all([
+	const [pendingApprovals, securityAudit, appAccessReview] = await Promise.all([
 		loadPendingPackageApprovals({
 			env: input.env,
 			ownerUserId: savedPackage.userId,
@@ -116,7 +149,106 @@ export async function loadAccountPackageApproveCapabilitiesData(input: {
 			fingerprint: summary.capabilitySet.fingerprint,
 			approvalUrl,
 		}),
+		loadCurrentAppAccessReview({
+			env: input.env,
+			savedPackage,
+			publishedCommit: summary.publishedCommit,
+		}),
 	])
+	const previous = summary.heldForApproval
+		? ((await getServedPackageCapabilityApproval(input.env.APP_DB, {
+				packageId: savedPackage.id,
+				ownerUserId: savedPackage.userId,
+				sourceId: savedPackage.sourceId,
+			})) ?? summary.latestApproval)
+		: summary.latestApproval
+	const changes: AccountPackageApproveCapabilitiesLoaderData['review']['changes'] =
+		[]
+	const separatePausedChanges =
+		summary.heldForApproval != null ||
+		pendingApprovals.some((approval) => approval.reason === 'went_public')
+	const pausedOnly =
+		!separatePausedChanges &&
+		pendingApprovals.some(
+			(approval) =>
+				approval.reason === 'credential_needs_changed' &&
+				approval.pendingCommit !== summary.publishedCommit,
+		)
+	let declarationsUnavailable = false
+	if (previous && summary.publishedCommit && !pausedOnly) {
+		const beforeSnapshot = parseDependencySnapshotJson(
+			previous.dependencySnapshotJson,
+		)
+		const beforeDeclarations = beforeSnapshot?.reviewDeclarations
+		declarationsUnavailable =
+			!beforeDeclarations?.credentialNeeds ||
+			!summary.declarations?.credentialNeeds
+		try {
+			changes.push(
+				...diffCapabilityReview({
+					before: readCapabilityReviewEntries(previous.capabilitySetJson),
+					after: summary.capabilitySet.entries,
+					beforeDeclarations,
+					afterDeclarations: summary.declarations,
+					beforeDependencies: beforeSnapshot?.dependencies,
+					afterDependencies: summary.dependencySnapshot?.dependencies,
+				}),
+			)
+		} catch (error) {
+			reportHandledError('load-prior-capability-review', error)
+		}
+	}
+	for (const change of summary.heldCredentialChanges ?? []) {
+		const delta = {
+			group: 'credential need' as const,
+			label: change.key,
+			change: change.change,
+			from: change.from,
+			after: describeCredentialNeedForReview(change.after, change.key),
+			afterProviderPackage: change.after.package,
+			...(change.change === 'changed'
+				? {
+						before: describeCredentialNeedForReview(change.before, change.key),
+						beforeProviderPackage: change.before.package,
+					}
+				: {}),
+		}
+		const declaration = changes.find(
+			(row) => row.group === delta.group && row.label === delta.label,
+		)
+		if (declaration) Object.assign(declaration, delta)
+		else changes.push(delta)
+	}
+	for (const approval of pendingApprovals) {
+		if (
+			separatePausedChanges &&
+			approval.pendingCommit !== summary.publishedCommit
+		)
+			continue
+		for (const change of approval.credentialChanges ?? []) {
+			const storedChange = {
+				group: 'credential need' as const,
+				label: change.key,
+				change: change.change,
+				from: change.from,
+				before: change.before,
+				after: change.after,
+				beforeProviderPackage: change.beforeProviderPackage,
+				afterProviderPackage: change.afterProviderPackage,
+			}
+			const computedChange =
+				approval.pendingCommit === summary.publishedCommit
+					? changes.find(
+							(row) =>
+								row.group === 'credential need' &&
+								row.label === change.key &&
+								row.change === change.change,
+						)
+					: undefined
+			if (computedChange) Object.assign(computedChange, storedChange)
+			else changes.push(storedChange)
+		}
+	}
 
 	// A pending went_public request means the owner asked to go public. One
 	// Approve always covers that request: when the capability set still needs
@@ -146,7 +278,12 @@ export async function loadAccountPackageApproveCapabilitiesData(input: {
 				savedPackage,
 				summary,
 			})
-		} catch {
+		} catch (error) {
+			reportHandledError(
+				'load-account-package-approve-capabilities-self-publish-blocker',
+				error,
+			)
+
 			selfPublishBlockerDetail = null
 		}
 	}
@@ -166,7 +303,19 @@ export async function loadAccountPackageApproveCapabilitiesData(input: {
 		},
 		publishedCommit: summary.publishedCommit,
 		fingerprint: summary.capabilitySet.fingerprint,
+		approvalFingerprint: capabilityReviewFingerprint(summary),
+		appAccessReview: appAccessReview
+			? { status: appAccessReview.status, reasons: appAccessReview.reasons }
+			: null,
 		entries: summary.capabilitySet.entries,
+		review: {
+			previousCommit: previous?.publishedCommit ?? null,
+			isHeld: summary.heldForApproval != null,
+			declarationsUnavailable,
+			heldCredentialChangesUnavailable: summary.heldCredentialChanges === null,
+			separatePausedChanges,
+			changes,
+		},
 		unboundNeeds: summary.declarations?.unboundNeeds ?? [],
 		declaredFields: summary.declarations?.manifestFields ?? [],
 		fingerprintMatchesApproval: summary.fingerprintMatchesApproval,
@@ -476,8 +625,18 @@ async function changePackageCapabilityApproval(
 	}
 
 	if (action === 'approve-capabilities') {
+		// Approving a private app's pending access is not a request to go
+		// public; going public stays its own decision.
+		const appAccessReview = await loadCurrentAppAccessReview({
+			env: input.env,
+			savedPackage,
+			publishedCommit:
+				(await getEntitySourceById(input.env.APP_DB, savedPackage.sourceId))
+					?.published_commit ?? null,
+		})
 		const capabilities = await approveCapabilities(
 			'fingerprint' in input ? input.fingerprint.trim() : '',
+			appAccessReview ? { enqueueWentPublic: false } : {},
 		)
 		if (!capabilities.ok) return capabilities.response
 		return accepted()

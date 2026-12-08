@@ -1,13 +1,13 @@
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { operationResult } from '#app/operation-result.ts'
+import { isMcpCallerError } from '#mcp/caller-error.ts'
 import {
 	auditDatabaseFromEnv,
 	getRequestIp,
-	logAuditEvent,
+	deferAuditEvent,
 } from '#worker/audit-log.ts'
 import {
 	createEmailDestinationVerification,
-	emailDestinationRateLimitConfig,
 	resendEmailDestinationVerification,
 } from '#worker/email/destination-verification.ts'
 import {
@@ -16,8 +16,6 @@ import {
 	changeDefaultEmailNotificationDestination,
 	type EmailDestinationErrorCode,
 } from '#worker/email/destinations.ts'
-
-export { emailDestinationRateLimitConfig }
 
 function destinationVerificationHttpStatus(
 	code: EmailDestinationErrorCode,
@@ -60,7 +58,7 @@ async function runDestinationOperation(
 	const requestIp = getRequestIp(request) ?? undefined
 
 	if (!user.emailVerified) {
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'account',
 			action: 'email_destination',
@@ -90,7 +88,7 @@ async function runDestinationOperation(
 				error.code === 'recipient_daily_cap' ||
 				error.code === 'account_too_new'
 			) {
-				void logAuditEvent({
+				deferAuditEvent({
 					db: auditDatabaseFromEnv(env),
 					category: 'account',
 					action: 'email_destination',
@@ -113,13 +111,14 @@ async function runDestinationOperation(
 		}
 		if (
 			error instanceof Error &&
-			(error.message === 'Email destination was not found.' ||
+			(isMcpCallerError(error) ||
+				error.message === 'Email destination was not found.' ||
 				error.message === 'That address is already verified.')
 		) {
 			return operationResult({ ok: false, error: error.message }, 400)
 		}
 		console.error('Failed to update email destinations:', error)
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'account',
 			action: 'email_destination',
@@ -152,7 +151,7 @@ export async function addAccountEmailDestination(
 			email,
 			requestUrl: new URL(request.url),
 		})
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'account',
 			action: 'email_destination',
@@ -184,7 +183,7 @@ export async function resendAccountEmailDestination(
 			destinationId,
 			requestUrl: new URL(request.url),
 		})
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'account',
 			action: 'email_destination',
@@ -213,7 +212,7 @@ export async function setDefaultAccountEmailDestination(
 			dbUserId: user.userId,
 			destinationId,
 		})
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'account',
 			action: 'email_destination',
@@ -242,7 +241,7 @@ export async function removeAccountEmailDestination(
 			dbUserId: user.userId,
 			destinationId,
 		})
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'account',
 			action: 'email_destination',

@@ -33,6 +33,8 @@ function fixture(platform = 'darwin', background = false) {
 				ready = resolve
 			}),
 		getPath: () => '/unused',
+		getVersion: () => '1.2.3',
+		getLoginItemSettings: () => ({ wasOpenedAtLogin: false }),
 		dock: { setIcon() {} },
 		quit: () => {
 			quitting++
@@ -115,6 +117,8 @@ function fixture(platform = 'darwin', background = false) {
 			}
 		}
 	}
+	let installFlag = false
+	let signedIn = true
 	const mocks = {
 		electron: {
 			app,
@@ -125,6 +129,23 @@ function fixture(platform = 'darwin', background = false) {
 				},
 				buildFromTemplate: (value) => value,
 			},
+			session: {
+				fromPartition: () => ({
+					setPermissionRequestHandler() {},
+					setPermissionCheckHandler() {},
+					fetch: async () => ({
+						ok: true,
+						json: async () => ({
+							ok: signedIn,
+							session: {
+								featureFlags: {
+									'desktop-install-package-apps': installFlag,
+								},
+							},
+						}),
+					}),
+				}),
+			},
 			clipboard: {
 				writeText(value) {
 					mocks.copiedAddress = value
@@ -133,12 +154,16 @@ function fixture(platform = 'darwin', background = false) {
 			shell: { openExternal: async () => {} },
 			dialog: { showErrorBox: (...args) => errors.push(args) },
 			ipcMain: {
+				on(name, handler) {
+					ipc.set(name, handler)
+				},
 				handle(name, handler) {
 					ipc.set(name, handler)
 				},
 			},
 			net: { fetch: async () => windowProbe ?? { ok: false } },
 		},
+		'./architecture.cjs': require('../architecture.cjs'),
 		'./updates.cjs': { startUpdates() {}, finishQuit: async () => app.quit() },
 		'./browser-login.cjs': {
 			browserLogin() {
@@ -163,6 +188,12 @@ function fixture(platform = 'darwin', background = false) {
 		'./site-capabilities.cjs': { supportsIntegratedTitlebar: () => capability },
 		'./window-navigation.cjs': require('../window-navigation.cjs'),
 		'./app-links.cjs': require('../app-links.cjs'),
+		'./package-app-links.cjs': require('../package-app-links.cjs'),
+		'./package-apps.cjs': require('../package-apps.cjs'),
+		'./package-app-windows.cjs': require('../package-app-windows.cjs'),
+		'./package-app-permissions.cjs': require('../package-app-permissions.cjs'),
+		'./package-app-background.cjs': require('../package-app-background.cjs'),
+		'./tray-icon.cjs': { createTrayIcon: () => ({}) },
 		'./runner.cjs': {
 			Runner: class extends EventEmitter {
 				constructor() {
@@ -182,6 +213,10 @@ function fixture(platform = 'darwin', background = false) {
 				async onboard() {}
 			},
 		},
+		'./client-telemetry.cjs': {
+			attachDesktopClientHeaders() {},
+			desktopClientHeaders: () => ({}),
+		},
 		'./execution.cjs': {
 			DesktopExecution: class {
 				async request(command, input) {
@@ -198,7 +233,7 @@ function fixture(platform = 'darwin', background = false) {
 	}
 	const context = {
 		require: (name) => (name in mocks ? mocks[name] : require(name)),
-		process: { platform, argv: [] },
+		process: { platform, argv: [], env: {}, execPath: '/kody' },
 		__dirname: require('node:path').join(__dirname, '..'),
 		URL,
 		AbortSignal,
@@ -208,6 +243,15 @@ function fixture(platform = 'darwin', background = false) {
 		app,
 		windows,
 		errors,
+		setInstallFlag: (on) => {
+			installFlag = on
+		},
+		signOut: () => {
+			signedIn = false
+		},
+		signIn: () => {
+			signedIn = true
+		},
 		start: async () => {
 			ready()
 			await Promise.resolve()
@@ -258,7 +302,7 @@ test('startup, Dock activation, and second launch share one initial page load', 
 	const f = fixture()
 	await f.start()
 	f.app.emit('activate')
-	f.app.emit('second-instance')
+	f.app.emit('second-instance', {}, [])
 	await f.finish()
 	assert.equal(f.windows.length, 1)
 	assert.deepEqual(f.windows[0].loads, ['https://kody.codes/account'])
@@ -276,7 +320,7 @@ test('macOS close hides the live window and activation restores it without navig
 		assert.equal(window.visible, false)
 		assert.equal(window.destroyed, false)
 		window.minimized = true
-		f.app.emit(event)
+		f.app.emit(event, {}, [])
 		assert.equal(window.visible, true)
 		assert.equal(window.minimized, false)
 	}
@@ -339,7 +383,7 @@ test('reopening retries the failed page once and preserves it after success', as
 	assert.equal(f.errors.length, 1)
 	f.failLoad()
 	f.app.emit('activate')
-	f.app.emit('second-instance')
+	f.app.emit('second-instance', {}, [])
 	assert.deepEqual(window.loads, [
 		'https://kody.codes/account',
 		'https://kody.codes/account',
@@ -591,9 +635,54 @@ test('Windows background mode preserves the last window until explicit Quit', as
 	assert.equal(window.visible, false)
 	f.app.emit('window-all-closed')
 	assert.equal(f.quitCount(), 0)
-	f.app.emit('second-instance')
+	f.app.emit('second-instance', {}, [])
 	assert.equal(window.visible, true)
 	f.app.emit('before-quit', { preventDefault() {} })
 	window.close()
 	assert.equal(window.destroyed, true)
+})
+
+test('a kody://app link for an app that is not installed offers to install it', async () => {
+	const f = fixture()
+	await f.start()
+	await f.finish()
+	f.setInstallFlag(true)
+	f.app.emit('second-instance', {}, ['kody', 'kody://app/kent/weather/today'])
+	await new Promise((resolve) => setTimeout(resolve, 0))
+	await new Promise(setImmediate)
+	assert.deepEqual(f.windows[0].loads, ['https://kody.codes/account'])
+	assert.deepEqual(f.windows[1].loads, [
+		'https://kody.codes/@kent/weather?install=desktop',
+	])
+})
+
+test('a signed-out shell offers a kody://app install link after desktop sign-in', async () => {
+	const f = fixture()
+	await f.start()
+	await f.finish()
+	f.setInstallFlag(true)
+	f.signOut()
+	f.app.emit('second-instance', {}, ['kody', 'kody://app/kent/weather'])
+	await new Promise((resolve) => setTimeout(resolve, 0))
+	await new Promise(setImmediate)
+	assert.equal(f.windows.length, 1)
+	assert.deepEqual(f.windows[0].loads, ['https://kody.codes/account'])
+	const pending = f.ipc('authentication', f.windows[0], 'login')
+	f.signIn()
+	f.finishLogin()
+	await pending
+	assert.equal(
+		f.windows[0].loads.at(-1),
+		'https://kody.codes/@kent/weather?install=desktop',
+	)
+})
+
+test('with the flag off a kody://app install link only shows Kody', async () => {
+	const f = fixture()
+	await f.start()
+	await f.finish()
+	f.app.emit('second-instance', {}, ['kody', 'kody://app/kent/weather'])
+	await new Promise((resolve) => setTimeout(resolve, 0))
+	await new Promise(setImmediate)
+	assert.deepEqual(f.windows[0].loads, ['https://kody.codes/account'])
 })

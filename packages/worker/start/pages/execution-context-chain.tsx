@@ -1,7 +1,16 @@
 /** @jsxImportSource @emotion/react */
+import { useHotkeys } from '@tanstack/react-hotkeys'
+import { appHotkeys } from '../commands/hotkeys.ts'
+import { ShortcutContext } from '../commands/shortcut-context.tsx'
+import { Button } from '../components/button.tsx'
 import { css } from '@emotion/react'
 import { useRefreshExecutionContextsPage } from '../execution-contexts-query.ts'
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { useRef, useState } from 'react'
+import {
+	useExternalInstanceSync,
+	useLayoutMeasure,
+	useResourceLifetime,
+} from '../lib/primitives.ts'
 import { setExecutionChain } from '#start/server/execution-contexts'
 import {
 	type ExecutionChain,
@@ -21,14 +30,11 @@ import {
 	skippedLabel,
 	unusableReasonCopy,
 } from '#universal/execution-contexts.ts'
-import {
-	getGhostButtonCss,
-	getPillButtonCss,
-} from '#universal/styles/style-primitives.ts'
 import { colors, radius, spacing } from '#universal/styles/tokens.ts'
 import { formatTimestamp } from '../components/local-timestamp.tsx'
 import { AccountManagementMessage } from './account-management-components.tsx'
 import { selectCss } from './package-collaborators-parts.tsx'
+import { Select } from '../components/input.tsx'
 
 const saveDelayMs = 600
 
@@ -109,7 +115,7 @@ export function ExecutionChainPanel(props: {
 	const listRef = useRef<HTMLOListElement | null>(null)
 	const focusAfterMove = useRef<string | null>(null)
 
-	useEffect(() => {
+	useLayoutMeasure(() => {
 		const target = focusAfterMove.current
 		if (!target || !listRef.current) return
 		focusAfterMove.current = null
@@ -120,14 +126,17 @@ export function ExecutionChainPanel(props: {
 			)
 		const other = control === 'up' ? 'down' : 'up'
 		;(find(control ?? 'handle') ?? find(other) ?? find('handle'))?.focus()
-	})
+	}, [chain])
 
-	useEffect(() => {
-		if (timer.current) return
-		committed.current = props.chain
-		setChain(props.chain)
+	const [syncedChain, setSyncedChain] = useState(props.chain)
+	if (props.chain !== syncedChain) {
+		setSyncedChain(props.chain)
+		if (!timer.current) setChain(props.chain)
+	}
+	useExternalInstanceSync(() => {
+		if (!timer.current) committed.current = props.chain
 	}, [props.chain])
-	useEffect(
+	useResourceLifetime(
 		() => () => {
 			if (timer.current) clearTimeout(timer.current)
 		},
@@ -242,32 +251,63 @@ export function ExecutionChainPanel(props: {
 		setDragId(null)
 	}
 
-	function onHandleKey(event: KeyboardEvent<HTMLButtonElement>, id: string) {
-		if (event.key === ' ' || event.key === 'Enter') {
-			event.preventDefault()
-			if (grabbed?.id === id) {
-				setGrabbed(null)
-				persist(chain, `${nameFor(id)} dropped.`)
-			} else {
-				setGrabbed({ id, snapshot: chain })
-				setAnnouncement(
-					`${nameFor(id)} grabbed. Use the arrow keys to move it, Space to drop, Escape to cancel.`,
-				)
-			}
-		} else if (
-			grabbed?.id === id &&
-			(event.key === 'ArrowUp' || event.key === 'ArrowDown')
-		) {
-			event.preventDefault()
-			move(id, event.key === 'ArrowUp' ? -1 : 1, false)
-		} else if (grabbed?.id === id && event.key === 'Escape') {
-			event.preventDefault()
-			focusAfterMove.current = `${id}|handle`
-			setChain(grabbed.snapshot)
+	function handleId(event: globalThis.KeyboardEvent) {
+		const handle =
+			event.target instanceof Element
+				? event.target.closest<HTMLElement>('[data-chain-focus$="|handle"]')
+				: null
+		return handle?.dataset.chainFocus?.split('|')[0]
+	}
+	function toggleGrab(event: globalThis.KeyboardEvent) {
+		const id = handleId(event)
+		if (!id) return
+		event.preventDefault()
+		if (grabbed?.id === id) {
 			setGrabbed(null)
-			setAnnouncement(`Move cancelled. ${nameFor(id)} is back where it was.`)
+			persist(chain, `${nameFor(id)} dropped.`)
+		} else {
+			setGrabbed({ id, snapshot: chain })
+			setAnnouncement(
+				`${nameFor(id)} grabbed. Use the arrow keys to move it, Space to drop, Escape to cancel.`,
+			)
 		}
 	}
+	function moveGrabbed(event: globalThis.KeyboardEvent, direction: -1 | 1) {
+		const id = handleId(event)
+		if (!id || grabbed?.id !== id) return
+		event.preventDefault()
+		move(id, direction, false)
+	}
+	// The reorder handles are buttons, so these read their own activation keys.
+	useHotkeys(
+		[
+			{ hotkey: appHotkeys['chain.grab'], callback: toggleGrab },
+			{ hotkey: appHotkeys['chain.grabEnter'], callback: toggleGrab },
+			{
+				hotkey: appHotkeys['chain.moveUp'],
+				callback: (event) => moveGrabbed(event, -1),
+			},
+			{
+				hotkey: appHotkeys['chain.moveDown'],
+				callback: (event) => moveGrabbed(event, 1),
+			},
+			{
+				hotkey: appHotkeys['chain.cancel'],
+				callback: (event) => {
+					const id = handleId(event)
+					if (!id || !grabbed || grabbed.id !== id) return
+					event.preventDefault()
+					focusAfterMove.current = `${id}|handle`
+					setChain(grabbed.snapshot)
+					setGrabbed(null)
+					setAnnouncement(
+						`Move cancelled. ${nameFor(id)} is back where it was.`,
+					)
+				},
+			},
+		],
+		{ target: listRef, ignoreInputs: false, preventDefault: false },
+	)
 
 	return (
 		<section
@@ -328,17 +368,18 @@ export function ExecutionChainPanel(props: {
 						{notice.text}
 					</AccountManagementMessage>
 					{notice.retry ? (
-						<button
+						<Button
 							type="button"
-							css={getGhostButtonCss({ size: 'sm' })}
+							variant="secondary"
 							onClick={() => notice.retry && persist(notice.retry)}
 						>
 							Apply my change again
-						</button>
+						</Button>
 					) : null}
 				</div>
 			) : null}
 			<ol ref={listRef} css={listCss} aria-label="Fallback chain">
+				<ShortcutContext id="chain" />
 				{contextEntries.map((entry, index) => {
 					const context = byId.get(entry.id)
 					const status = context ? contextDisplayStatus(context) : 'offline'
@@ -357,6 +398,7 @@ export function ExecutionChainPanel(props: {
 								dropOn(entry.id)
 							}}
 						>
+							{/* oxlint-disable-next-line kody-custom/prefer-shared-button -- drag handle with a grab affordance, not an action */}
 							<button
 								type="button"
 								css={handleCss}
@@ -370,7 +412,6 @@ export function ExecutionChainPanel(props: {
 									event.dataTransfer.setData('text/plain', entry.id)
 								}}
 								onDragEnd={() => setDragId(null)}
-								onKeyDown={(event) => onHandleKey(event, entry.id)}
 							>
 								⠿
 							</button>
@@ -398,29 +439,29 @@ export function ExecutionChainPanel(props: {
 								)}
 							</div>
 							<div css={actionsCss}>
-								<button
+								<Button
 									type="button"
-									css={getGhostButtonCss({ size: 'sm' })}
+									variant="secondary"
 									disabled={index === 0}
 									data-chain-focus={`${entry.id}|up`}
 									aria-label={`Move ${nameFor(entry.id)} up`}
 									onClick={() => move(entry.id, -1)}
 								>
 									Up
-								</button>
-								<button
+								</Button>
+								<Button
 									type="button"
-									css={getGhostButtonCss({ size: 'sm' })}
+									variant="secondary"
 									disabled={index === contextEntries.length - 1}
 									data-chain-focus={`${entry.id}|down`}
 									aria-label={`Move ${nameFor(entry.id)} down`}
 									onClick={() => move(entry.id, 1)}
 								>
 									Down
-								</button>
-								<button
+								</Button>
+								<Button
 									type="button"
-									css={getGhostButtonCss({ size: 'sm' })}
+									variant="secondary"
 									aria-label={`Remove ${nameFor(entry.id)} from your chain`}
 									onClick={() =>
 										persist(
@@ -433,7 +474,7 @@ export function ExecutionChainPanel(props: {
 									}
 								>
 									Remove
-								</button>
+								</Button>
 							</div>
 						</li>
 					)
@@ -476,9 +517,9 @@ export function ExecutionChainPanel(props: {
 										Without Kody cloud, runs fail when no context in your chain
 										can take them.
 									</span>
-									<button
+									<Button
 										type="button"
-										css={getGhostButtonCss({ size: 'sm' })}
+										variant="secondary"
 										onClick={() => {
 											setConfirmStrict(false)
 											persist(
@@ -493,23 +534,23 @@ export function ExecutionChainPanel(props: {
 										}}
 									>
 										Remove Kody cloud
-									</button>
-									<button
+									</Button>
+									<Button
 										type="button"
-										css={getGhostButtonCss({ size: 'sm' })}
+										variant="secondary"
 										onClick={() => setConfirmStrict(false)}
 									>
 										Keep it
-									</button>
+									</Button>
 								</>
 							) : (
-								<button
+								<Button
 									type="button"
-									css={getGhostButtonCss({ size: 'sm' })}
+									variant="secondary"
 									onClick={() => setConfirmStrict(true)}
 								>
 									Remove Kody cloud
-								</button>
+								</Button>
 							)}
 						</div>
 					</li>
@@ -524,9 +565,9 @@ export function ExecutionChainPanel(props: {
 				}}
 			>
 				{hasCloud ? null : (
-					<button
+					<Button
 						type="button"
-						css={getPillButtonCss({ size: 'sm' })}
+						variant="primary"
 						onClick={() =>
 							persist(
 								{ ...chain, entries: [...entries, { kind: 'cloud' }] },
@@ -535,7 +576,7 @@ export function ExecutionChainPanel(props: {
 						}
 					>
 						Add Kody cloud back
-					</button>
+					</Button>
 				)}
 				{addable.length > 0 ? (
 					<>
@@ -547,7 +588,7 @@ export function ExecutionChainPanel(props: {
 							}}
 						>
 							<span>Add a context</span>
-							<select
+							<Select
 								value={addId}
 								disabled={full}
 								onChange={(event) => setAddId(event.target.value)}
@@ -559,11 +600,11 @@ export function ExecutionChainPanel(props: {
 										{context.name}
 									</option>
 								))}
-							</select>
+							</Select>
 						</label>
-						<button
+						<Button
 							type="button"
-							css={getGhostButtonCss({ size: 'sm' })}
+							variant="secondary"
 							disabled={full || !addId}
 							onClick={() => {
 								const context = byId.get(addId)
@@ -581,7 +622,7 @@ export function ExecutionChainPanel(props: {
 							}}
 						>
 							Add to chain
-						</button>
+						</Button>
 						{full ? (
 							<span css={mutedCss}>
 								Your chain is full. Remove a context to add another.

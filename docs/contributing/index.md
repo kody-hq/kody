@@ -1,110 +1,89 @@
 # Contributing to Kody
 
-Documentation for people and agents **developing this repository**: setup, code
-style, tests, MCP capabilities, and runtime architecture.
+Docs for people and agents changing this repository. Served product docs live in
+[`docs/guides/`](../guides/README.md) (`guide:{id}`,
+[kody.codes/docs](https://kody.codes/docs)); the MCP field reference is
+[`docs/use/`](../use/README.md).
+
+## Start here
+
+- Run it and verify: [getting started](./getting-started.md) (`npm run validate`
+  is the gate), [setup](./setup/index.md),
+  [Cloud Agent notes](./cloud-agents.md).
+- What and why: [project intent](./project-intent.md),
+  [principles](../principles/index.md), [decision records](./decisions/index.md)
+  (product-shaped nos and durable constraints, not an ADR per PR).
+- How it runs: [architecture](./architecture/index.md),
+  [security](./security.md).
+- Reuse before adding: [primitives map](./architecture/primitives.yaml).
 
 ## Setup and workflow
 
-- [Explicit state machines](./state-machines.md) (lifecycle graphs and SQL
-  guards)
-
-- [Engineering principles](../principles/index.md) (including
-  [error prompt for agents](../principles/error-prompt-for-agents.md))
-- [Getting started](./getting-started.md), [project intent](./project-intent.md)
-- [Decision records](./decisions/index.md) (steering veto list: product-shaped
-  nos and durable constraints — not an ADR-per-PR log)
-- [Inbound contributions](./inbound-contributions.md) (CLA for patches to this
-  repository)
-- [Setup](./setup/index.md),
-  [environment variables](./environment-variables.md),
-  [setup manifest](./setup-manifest.md)
-- [Manual PR preview testing](./preview-manual-testing.md)
-- [Execution context e2e on previews](./execution-context-e2e.md) (Linux, macOS,
-  Windows daemon check)
-- [Preview migration rehearsal](./preview-migration-rehearsal.md) (seed,
-  snapshot, migrate, verify, restore on a branch preview; operator/CI only)
-- [control-kody](./control-kody.md) (Feature Map + CLI; daily
-  `@kentcdodds/verification-skill-maintain`)
-- [Optional Cloudflare offerings](./cloudflare-offerings.md)
-- [Cursor Cloud Agent notes](./cloud-agents.md)
-- [Nx remote cache](../../packages/nx-cache/readme.md) (self-hosted HTTP cache
-  shared by agents and CI)
-- [Harness engineering](./harness-engineering.md) (agent-first loop, promoting
-  lessons into checkers before should-lists)
-- [Cleanup after migrations](./cleanup-after-migrations.md) (drop leftovers in
-  the same change, or open a GitHub issue)
-- [Planned breaking changes](./planned-breaking-changes.md) (leftovers that
-  still work and will be removed later, including `kody_id` / `kody.id`)
-- [Release notes](./release-notes.md) (PR bodies / Discord; **May break
-  packages** heading)
-- [Writing blog posts](./blog.md) (category, series, frontmatter schema)
-- [Friction log](./friction-log.md) (when/where/how-to-fix policy; package owns
-  create/file/daily at
-  [@kentcdodds/friction-log](https://kody.codes/@kentcdodds/friction-log))
-- [Repo health](./repo-health.md) (CI + in-repo budgets: AGENTS.md ratchet,
-  Validate unit-job timing, ship-pr review-bot sort)
-- Local CLI execute (when, command, failure):
-  [guide:local_execute](../guides/local-execute.md) and
-  [prefer-local-cli-execute](../../.agents/skills/prefer-local-cli-execute/SKILL.md).
-  Changing `@kodycodes/cli` (it lives in `packages/cli`; merges to `main`
-  publish through `.github/workflows/publish-cli.yml`):
-  [Changing the CLI](./cloud-agents.md#changing-the-cli)
-- PR system recaps (visual plan/recap blocks in PR descriptions):
-  [visual-recap skill](../../.agents/skills/visual-recap/SKILL.md)
-
-- [Desktop Electron shell](../../packages/desktop/README.md) — production
-  downloads:
-  [kody-hq/kody-desktop releases](https://github.com/kody-hq/kody-desktop/releases/latest)
-  (canonical) or [https://kody.codes/download](https://kody.codes/download)
+- [Environment variables](./environment-variables.md),
+  [setup manifest](./setup-manifest.md),
+  [optional Cloudflare offerings](./cloudflare-offerings.md),
+  [Nx remote cache](../../packages/nx-cache/readme.md)
+- Previews: [manual PR preview testing](./preview-manual-testing.md),
+  [execution context e2e](./execution-context-e2e.md),
+  [preview migration rehearsal](./preview-migration-rehearsal.md)
+- UI: [control-kody](./control-kody.md), [UI verify](./ui-verify.md)
+  (`npm run ui:verify`), [UI audit](./ui-audit.md),
+  [UI components](./ui-components.md),
+  [UI mockups](../../packages/worker/start/mockups/README.md)
+- Process: [harness engineering](./harness-engineering.md),
+  [cleanup after migrations](./cleanup-after-migrations.md),
+  [planned breaking changes](./planned-breaking-changes.md),
+  [release notes](./release-notes.md), [friction log](./friction-log.md),
+  [repo health](./repo-health.md),
+  [inbound contributions](./inbound-contributions.md) (CLA)
+- Writing: [documentation](./documentation.md), [blog posts](./blog.md)
+- CLI: [guide:local_execute](../guides/local-execute.md),
+  [prefer-local-cli-execute](../../.agents/skills/prefer-local-cli-execute/SKILL.md),
+  [changing the CLI](./cloud-agents.md#changing-the-cli) (`packages/cli`,
+  published by `.github/workflows/publish-cli.yml`)
+- PR recaps: [visual-recap skill](../../.agents/skills/visual-recap/SKILL.md)
+- [Desktop Electron shell](../../packages/desktop/README.md)
+  ([releases](https://github.com/kody-hq/kody-desktop/releases/latest),
+  [kody.codes/download](https://kody.codes/download))
 
 ## Code and tooling
 
-- [Code style](./code-style.md), [TypeScript setup](./typescript-setup.md)
-- [Import boundaries](./import-boundaries.md) (enforced app / MCP / worker /
-  universal layering)
-- [Oxlint JS plugins](./oxlint-js-plugins.md),
-  [dependency overrides](./dependency-overrides.md)
-  (`typescript/no-explicit-any`, `TODO`/`FIXME`/`HACK`, file-size ratchet,
-  vanished-copy `kody-custom/no-tautological-absence`, knip)
-- [Web app rendering and server state](./tanstack-start.md)
+- [Code style](./code-style.md), [TypeScript setup](./typescript-setup.md),
+  [import boundaries](./import-boundaries.md),
+  [oxlint JS plugins](./oxlint-js-plugins.md)
+- [Request handlers](./request-handlers.md),
+  [explicit state machines](./state-machines.md)
+- Web app: [rendering and server state](./tanstack-start.md)
   ([flows](./tanstack-start-flows.md),
-  [HTTP contracts](./tanstack-start-http-contracts.md))
-- [Remix utilities and package apps](./remix.md) (cookies, schemas, optional
-  package-app framework; origin HTTP is Start)
-- [No-flash navigation](./no-flash-navigation.md) (load-before-commit router;
-  `loadPageQuery` / `usePageQuery` keep the previous page until the next one is
-  ready)
-- [Cloudflare Agents SDK usage](./cloudflare-agents-sdk.md)
+  [HTTP contracts](./tanstack-start-http-contracts.md)),
+  [no-flash navigation](./no-flash-navigation.md), [Remix utilities](./remix.md)
+- [Dependency overrides](./dependency-overrides.md),
+  [Cloudflare Agents SDK](./cloudflare-agents-sdk.md)
 
-- [Files collaboration spike](./architecture/file-collaboration-spike.md)
+## Testing and performance
 
-## Testing
-
-- [Testing principles](./testing-principles.md)
-- [End-to-end testing](./end-to-end-testing.md)
-- [Weekly site performance](./weekly-site-perf.md)
-- [Markdown and highlighting migration measurements](./performance/markdown-migration-2026-10-28.md)
-- [MCP latency bench](./latency-bench.md)
-- [Mock API servers](./mock-api-servers.md)
-- [Package discovery routing evaluation](./package-discovery-evaluation.md)
+- [Writing tests](./writing-tests.md), [test runners](./test-runners.md),
+  [end-to-end testing](./end-to-end-testing.md),
+  [mock API servers](./mock-api-servers.md)
+- [Web app performance](./app-performance.md),
+  [weekly site performance](./weekly-site-perf.md),
+  [MCP latency bench](./latency-bench.md),
+  [performance snapshots](./performance/)
+- [Package discovery evaluation](./package-discovery-evaluation.md)
 
 ## Packages and MCP
 
-- [Packages and manifests](./packages-and-manifests.md)
-- [Package sharing](../guides/package-sharing.md) (org access grants and
-  invites;
-  [0067](./decisions/0067-cross-org-grants-replace-shares-and-platform-accounts.md))
-- [`packageStorage()` grants and stamp-aligned secrets](./package-storage-static-imports.md)
-  (stamp/grant model when imports resolve only in the caller's org)
-- [Package codemods](./package-codemods.md)
-- [Public packages](./community-packages.md)
-- [Internet-visible packages](./internet-visible-packages.md) (forkable vs
-  internet-visible; capability approval; ADR 0069)
-- [Inbound webhooks](../use/webhooks.md) (external HTTP knock)
-- [Adding capabilities](./adding-capabilities.md)
-- [Search entity plugins](./search-entity-plugins.md) (plugin module + registry,
-  result/detail unions, list markdown, detail routing, public type lists)
-- Execute patterns: [Cloudflare API v4](./execute-patterns/cloudflare-api-v4.md)
+- [Packages and manifests](./packages-and-manifests.md),
+  [`packageStorage()` grants](./package-storage-static-imports.md),
+  [package codemods](./package-codemods.md)
+  ([catalog](./package-codemod-catalog.md))
+- [Public packages](./community-packages.md),
+  [internet-visible packages](./internet-visible-packages.md),
+  [package sharing](../guides/package-sharing.md),
+  [inbound webhooks](../use/webhooks.md)
+- [Adding capabilities](./adding-capabilities.md),
+  [search entity plugins](./search-entity-plugins.md),
+  [execute pattern: Cloudflare API v4](./execute-patterns/cloudflare-api-v4.md)
 
 ## Security and operations
 
@@ -113,32 +92,23 @@ style, tests, MCP capabilities, and runtime architecture.
   [secret host approval](./secret-host-approval.md),
   [secret providers](./secret-providers.md),
   [secret rotation](./secret-rotation.md), [social login](./social-login.md)
-- [Use-case measurement](./acquisition-measurement.md) (page analytics, signup
-  attribution, and launch checks).
-- [Operator accounts](./operator-accounts.md) (third-party services, secret
-  names, recovery)
-- [Production backup and disaster recovery](./disaster-recovery.md)
-- [Dead-letter queues](./dead-letter-queues.md) (admin list, peek, replay, ack,
-  and purge; safety rules)
-- [Production rollback](./rollback.md)
-- Ops runbook: [account write-lease repair](./account-write-lease-repair.md)
-- Ops runbook: [org resource transfer](./org-resource-transfer.md)
+- [Operator accounts](./operator-accounts.md),
+  [use-case measurement](./acquisition-measurement.md)
+- Runbooks: [rollback](./rollback.md),
+  [backup and disaster recovery](./disaster-recovery.md),
+  [dead-letter queues](./dead-letter-queues.md),
+  [account write-lease repair](./account-write-lease-repair.md),
+  [org resource transfer](./org-resource-transfer.md),
+  [package transfer](./package-transfer.md)
 
-## Architecture
+## Architecture and contracts
 
-- [Architecture](./architecture/index.md) — production worker fleet, request
-  lifecycle, [authorization](./architecture/authorization.md) (RBAC)
-- [CLI streaming gateway-fetch contract](./contracts/cli-streaming-gateway-fetch.md)
-  — native Open API hop for local `kody.gatewayFetchStream`
-- [CLI local credential runtime](./contracts/cli-local-credential-runtime.md) —
-  ad hoc `credential()` / `credentials()` on CLI host `kody:runtime`
-- [Credential mappings API contract](./contracts/credential-mappings-api.md) —
-  creation links, credentials list, package mappings, approval, runtime links
-- [Follow CLI contract](./contracts/follow-cli.md) — `kody follow add` /
-  `kody follow list` mapped to `followAdd` / `followList`
-
-Served usage docs are [`docs/guides/`](../guides/README.md) (`guide:{id}`,
-[kody.codes/docs](https://kody.codes/docs)). MCP field reference is
-[`docs/use/`](../use/README.md). How we write and maintain those pages (and
-contributing docs) is covered in [Documentation principles](./documentation.md)
-(prefer a checker over a should-list).
+- [Architecture index](./architecture/index.md) (fleet, request lifecycle,
+  [authorization](./architecture/authorization.md))
+- [Files collaboration spike](./architecture/file-collaboration-spike.md) (not
+  wired to production)
+- Contracts:
+  [CLI streaming gateway-fetch](./contracts/cli-streaming-gateway-fetch.md),
+  [CLI local credential runtime](./contracts/cli-local-credential-runtime.md),
+  [credential mappings API](./contracts/credential-mappings-api.md),
+  [follow CLI](./contracts/follow-cli.md)

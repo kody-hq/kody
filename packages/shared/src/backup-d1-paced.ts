@@ -133,6 +133,18 @@ export type PacedD1ProgressCursor = {
 	 * Mid-table resumes append a new part instead of rewriting the whole TSV.
 	 */
 	partCount: number
+	/**
+	 * Previous-night index part holding the first entry the delta merge-join
+	 * has not consumed for `currentTable`. A mid-table resume opens the
+	 * previous index here instead of re-reading every part from 0. Cursors
+	 * written before this field parse as 0 (reread from the start, still
+	 * correct).
+	 *
+	 * Remove when: the 0 fallback in `parsePacedD1ProgressCursor` can go once
+	 * no staging `progress.json` older than this field remains inside the
+	 * 14-day catch-up lookback.
+	 */
+	prevIndexPart: number
 }
 
 export function assertBackupDay(day: string): void {
@@ -168,6 +180,13 @@ export function pacedD1StagingManifestKey(
 	databaseName: string,
 ): string {
 	return `${pacedD1StagingPrefix(day, databaseName)}manifest.json`
+}
+
+export function pacedD1StagingNightMetaKey(
+	day: string,
+	databaseName: string,
+): string {
+	return `${pacedD1StagingPrefix(day, databaseName)}night-meta.json`
 }
 
 export function pacedD1StagingDataKey(
@@ -306,6 +325,15 @@ export function pacedD1RetentionTierForDay(day: string): PacedD1RetentionTier {
 
 export function pacedD1ForcesFullBase(day: string): boolean {
 	return pacedD1RetentionTierForDay(day) === 'weekly'
+}
+
+/**
+ * Operator request to cut a full base on a weekday night. Read once when the
+ * night starts, so it only applies to a night that has not started yet.
+ */
+export function pacedD1ForceFullBaseRequestKey(day: string): string {
+	assertBackupDay(day)
+	return `staging/${day}/d1-paced-requests/force-full-base.json`
 }
 
 export function adaptPacedPageSize(input: {
@@ -456,6 +484,11 @@ export function parsePacedD1ProgressCursor(
 			value.partCount === undefined ||
 			(Number.isSafeInteger(value.partCount) &&
 				(value.partCount as number) >= 0)
+		) ||
+		!(
+			value.prevIndexPart === undefined ||
+			(Number.isSafeInteger(value.prevIndexPart) &&
+				(value.prevIndexPart as number) >= 0)
 		)
 	) {
 		throw new Error('paced D1 progress cursor has an invalid versioned shape')
@@ -463,5 +496,7 @@ export function parsePacedD1ProgressCursor(
 	return {
 		...(value as PacedD1ProgressCursor),
 		partCount: typeof value.partCount === 'number' ? value.partCount : 0,
+		prevIndexPart:
+			typeof value.prevIndexPart === 'number' ? value.prevIndexPart : 0,
 	}
 }

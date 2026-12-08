@@ -52,6 +52,8 @@ export function isRetryableCloudflareFailure(message: string) {
 		/An unknown error has occurred[\s\S]*\[code:\s*10013\]/i.test(message) ||
 		/internal error[\s\S]*\[code:\s*7500\]/i.test(message) ||
 		/Cloudflare API[\s\S]*\[code:\s*10001\]/i.test(message) ||
+		// R2 internal error (seen on `wrangler r2 bucket lifecycle set`).
+		/\[code:\s*10500\]/.test(message) ||
 		// Cloudflare platform blip (also appears in wrangler stderr without an
 		// HTTP status envelope). Distinct from permanent "Authentication error".
 		/internal authentication error/i.test(message) ||
@@ -100,6 +102,15 @@ const retryableDeployFailurePatterns = [
 export function isRetryableDeployFailure(logText: string) {
 	const text = stripLogAnsi(logText)
 	return retryableDeployFailurePatterns.some((pattern) => pattern.test(text))
+}
+
+export function isRetryableSecretSyncFailure(output: string) {
+	const text = stripLogAnsi(output)
+	return (
+		isRetryableDeployFailure(text) ||
+		(!isPermanentCloudflareAuthFailure(text) &&
+			/An unknown error has occurred\.[^\r\n]*\[code:\s*10002\]/i.test(text))
+	)
 }
 
 /**
@@ -173,7 +184,9 @@ export function isRetryableNpmInstallFailure(logText: string) {
 }
 
 const wranglerDeployRetryMaxAttempts = 4
-const wranglerDeployRetryBaseDelayMs = 1_000
+// Cloudflare edge 503s ("no healthy upstream") last seconds; the backoff has
+// to outlast one.
+const wranglerDeployRetryBaseDelayMs = 2_000
 export const wranglerD1MigrationsRetryMaxAttempts = 3
 export const wranglerD1MigrationsRetryBaseDelayMs = 10_000
 
@@ -227,6 +240,15 @@ export function isRetryableWranglerDeployFailure(output: string) {
 		isRetryableVersionNotFoundRace(output) ||
 		isRetryableEmptyMigrationTagPrecondition(output) ||
 		isRetryableCloudflareFailure(output)
+	)
+}
+
+export function isRetryableD1MigrationFailure(output: string) {
+	const text = stripLogAnsi(output)
+	return (
+		isRetryableWranglerDeployFailure(text) ||
+		(!isPermanentCloudflareAuthFailure(text) &&
+			/D1 DB is overloaded\b|\[code:\s*7429\]/i.test(text))
 	)
 }
 
@@ -309,12 +331,14 @@ export async function runWranglerDeployWithRetry(input: {
 	env?: NodeJS.ProcessEnv
 	maxAttempts?: number
 	baseDelayMs?: number
+	isRetryable?: (output: string) => boolean
 	sleep?: (ms: number) => Promise<void>
 	run?: WranglerDeployRun
 	log?: (line: string) => void
 }) {
 	const maxAttempts = input.maxAttempts ?? wranglerDeployRetryMaxAttempts
 	const baseDelayMs = input.baseDelayMs ?? wranglerDeployRetryBaseDelayMs
+	const isRetryable = input.isRetryable ?? isRetryableWranglerDeployFailure
 	const wait =
 		input.sleep ??
 		((ms: number) =>
@@ -337,7 +361,7 @@ export async function runWranglerDeployWithRetry(input: {
 		const crashAfterRace =
 			sawSubdomainRace && isWranglerCrashAfterSubdomainRace(combined)
 		sawSubdomainRace ||= subdomainRace
-		if (!crashAfterRace && !isRetryableWranglerDeployFailure(combined)) {
+		if (!crashAfterRace && !isRetryable(combined)) {
 			return last
 		}
 		// The 10007 race heals over tens of seconds, not the 1-4s base backoff.

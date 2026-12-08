@@ -14,9 +14,13 @@ import {
 import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
 import { delimiter, dirname, isAbsolute, join, normalize, sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { gunzipSync } from 'node:zlib'
+import semver from 'semver'
 import { killProcessTree } from '../process-tree.js'
+import type { ServiceProblem } from './service.js'
 import { cliConfigDir } from '../store.js'
+import { nodeUpgradeHint, nodeVersionOf, workingNodePath } from './node-path.js'
 
 /**
  * Daemon auto-update: every few hours (and on start) the daemon asks npm for
@@ -50,56 +54,16 @@ const healthyAfterMs = 60_000
 
 // --- versions -----------------------------------------------------------
 
-const versionPattern = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+.*)?$/
-
-function parseVersion(value: string) {
-	const match = versionPattern.exec(value.trim())
-	if (!match) return null
-	return {
-		parts: [Number(match[1]), Number(match[2]), Number(match[3])] as const,
-		prerelease: match[4] ?? null,
-	}
-}
-
 /** Negative when a < b, positive when a > b, 0 when equal or unparseable. */
 export function compareVersions(a: string, b: string) {
-	const left = parseVersion(a)
-	const right = parseVersion(b)
-	if (!left || !right) return 0
-	for (let index = 0; index < 3; index++) {
-		const diff = left.parts[index]! - right.parts[index]!
-		if (diff !== 0) return diff
-	}
-	if (left.prerelease === right.prerelease) return 0
-	if (left.prerelease === null) return 1
-	if (right.prerelease === null) return -1
-	return left.prerelease < right.prerelease ? -1 : 1
+	return semver.valid(a) && semver.valid(b) ? semver.compare(a, b) : 0
 }
 
 export const isNewer = (candidate: string, than: string) =>
 	compareVersions(candidate, than) > 0
 
-/** The npm ranges @kodycodes/cli uses for its dependencies: ^, ~, exact, >=, *. */
 export function satisfies(version: string, range: string) {
-	const parsed = parseVersion(version)
-	const trimmed = range.trim()
-	if (!parsed) return false
-	if (trimmed === '*' || trimmed === '') return true
-	const op = /^(\^|~|>=)?\s*v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/.exec(
-		trimmed,
-	)
-	if (!op) return false
-	const base = op[2]!
-	const [major, minor] = parseVersion(base)!.parts
-	if (compareVersions(version, base) < 0) return false
-	if (parsed.prerelease && !base.includes('-')) return false
-	if (!op[1]) return compareVersions(version, base) === 0
-	if (op[1] === '>=') return true
-	if (op[1] === '~')
-		return parsed.parts[0] === major && parsed.parts[1] === minor
-	if (major !== 0) return parsed.parts[0] === major
-	if (minor !== 0) return parsed.parts[0] === 0 && parsed.parts[1] === minor
-	return compareVersions(version, base) === 0
+	return semver.valid(version) !== null && semver.satisfies(version, range)
 }
 
 // --- paths and state ----------------------------------------------------
@@ -170,7 +134,7 @@ export function readCurrent(store = cliStoreDir()): CurrentVersion | null {
 		!current ||
 		typeof current.version !== 'string' ||
 		typeof current.entry !== 'string' ||
-		!parseVersion(current.version) ||
+		!semver.valid(current.version) ||
 		!isAbsolute(current.entry) ||
 		!isWithinDir(current.entry, join(store, 'versions'))
 	) {
@@ -190,6 +154,46 @@ function updateState(
 	const next = change(readUpdateState(store))
 	writeJsonAtomic(join(store, 'update-state.json'), next)
 	return next
+}
+
+/**
+ * The update this daemon could not make, as a problem for `kody daemon status`
+ * and the context page: the failing install or start of the newest release,
+ * else a failed check.
+ */
+export function autoUpdateProblem(
+	state: UpdateState,
+	selfVersion: string,
+): ServiceProblem | null {
+	const latest = state.lastLatest
+	const failure =
+		latest && isNewer(latest, selfVersion) ? state.failures?.[latest] : null
+	if (failure) {
+		const next = state.bad?.includes(latest!)
+			? 'it is skipped until a newer release'
+			: `next try after ${failure.nextAttemptAt}`
+		return {
+			code: 'auto-update-failed',
+			message: `Auto-update could not move to kody ${latest} (${failure.count} attempt(s), ${next}): ${failure.error}`,
+			fix: 'kody update',
+		}
+	}
+	if (!state.lastError) return null
+	return {
+		code: 'auto-update-failed',
+		message: `The last auto-update check${state.lastCheckAt ? ` (${state.lastCheckAt})` : ''} failed: ${state.lastError}`,
+		fix: 'kody update',
+	}
+}
+
+/** The last check and attempt, for the daemon's status reply. */
+export function autoUpdateSnapshot(state: UpdateState) {
+	return {
+		lastCheckAt: state.lastCheckAt ?? null,
+		latestVersion: state.lastLatest ?? null,
+		lastError: state.lastError ?? null,
+		lastAttempt: state.history?.at(-1) ?? null,
+	}
 }
 
 function recordEvent(store: string, event: UpdateEvent) {
@@ -274,15 +278,52 @@ export function newerInstalledVersion(input: {
 
 export type AutoUpdateSetting = {
 	enabled: boolean
-	source: 'default' | 'policy' | 'env'
+	source: 'default' | 'policy' | 'env' | 'source-build'
 	changedAt?: string
 }
 
-/** On by default; the local policy file or KODY_DAEMON_AUTO_UPDATE turns it off. */
-export function autoUpdateSetting(
-	policy: { autoUpdate?: { enabled: boolean; changedAt?: string } } | null,
-	env: NodeJS.ProcessEnv = process.env,
-): AutoUpdateSetting {
+const cliDir = dirname(fileURLToPath(import.meta.url))
+
+function inGitCheckout(dir: string) {
+	for (let current = dir; ; current = dirname(current)) {
+		if (existsSync(join(current, '.git'))) return true
+		if (dirname(current) === current) return false
+	}
+}
+
+/**
+ * A CLI run from a source or branch checkout: the unreleased `0.0.0-...`
+ * placeholder version inside a git work tree. (The desktop app bundles the
+ * same placeholder version, but outside a checkout.) Such a daemon runs its
+ * own code: it never hands off to an installed release and never
+ * auto-updates.
+ */
+export function isSourceBuild(version: string, dir: string = cliDir) {
+	const parsed = semver.parse(version)
+	const placeholder =
+		parsed === null ||
+		(parsed.major === 0 && parsed.minor === 0 && parsed.patch === 0)
+	return placeholder && inGitCheckout(dir)
+}
+
+/** One line a source-built daemon prints at start. */
+export function sourceBuildLine(version: string) {
+	return `Source build of kody (${version}): this daemon keeps running its own code, with no handoff to an installed release and no auto-update.`
+}
+
+/**
+ * On by default for released CLIs; the local policy file or
+ * KODY_DAEMON_AUTO_UPDATE turns it off. Always off for a source build.
+ */
+export function autoUpdateSetting(input: {
+	policy: { autoUpdate?: { enabled: boolean; changedAt?: string } } | null
+	sourceBuild: boolean
+	env?: NodeJS.ProcessEnv
+}): AutoUpdateSetting {
+	const { policy, env = process.env } = input
+	if (input.sourceBuild) {
+		return { enabled: false, source: 'source-build' }
+	}
 	const forced = env[autoUpdateEnvVar]?.trim().toLowerCase()
 	if (forced && ['0', 'off', 'false', 'no'].includes(forced)) {
 		return { enabled: false, source: 'env' }
@@ -328,7 +369,7 @@ async function fetchLatestVersion(input: {
 		dist?: { tarball?: unknown; integrity?: unknown }
 	}
 	if (body.name !== packageName) throw new Error('npm returned another package')
-	if (typeof body.version !== 'string' || !parseVersion(body.version)) {
+	if (typeof body.version !== 'string' || !semver.valid(body.version)) {
 		throw new Error('npm returned no valid version')
 	}
 	const integrity = body.dist?.integrity
@@ -430,6 +471,7 @@ export function extractPackage(gzipped: Buffer, dest: string) {
 type PackageJson = {
 	name?: string
 	version?: string
+	engines?: { node?: string }
 	dependencies?: Record<string, string>
 	optionalDependencies?: Record<string, string>
 }
@@ -510,8 +552,9 @@ function linkDependenciesFrom(input: {
 /** npm next to node, on PATH, or in the usual install folders. */
 function findNpm(env: NodeJS.ProcessEnv = process.env) {
 	const bin = process.platform === 'win32' ? 'npm.cmd' : 'npm'
+	const node = process.versions.electron ? null : workingNodePath()
 	const dirs = [
-		...(process.versions.electron ? [] : [dirname(process.execPath)]),
+		...(node ? [dirname(node)] : []),
 		...(env.PATH ?? '').split(delimiter),
 		'/opt/homebrew/bin',
 		'/usr/local/bin',
@@ -526,9 +569,13 @@ function findNpm(env: NodeJS.ProcessEnv = process.env) {
 
 type StepResult = { ok: boolean; output: string }
 
+type NodeBinary = { path: string; version: string | null }
+
 export type InstallDeps = {
-	/** Runs `<cli entry> version` and returns stdout; overridable in tests. */
-	smokeTest?: (entry: string) => StepResult | Promise<StepResult>
+	/** Runs `<node> <cli entry> version` and returns stdout; overridable in tests. */
+	smokeTest?: (entry: string, node: string) => StepResult | Promise<StepResult>
+	/** The Node.js a new version runs on; null when there is none. */
+	node?: () => NodeBinary | null | Promise<NodeBinary | null>
 	/** Installs a tarball's dependencies with npm into `prefix`. */
 	npmInstall?: (input: {
 		prefix: string
@@ -572,8 +619,22 @@ function runStep(
 	})
 }
 
-async function defaultSmokeTest(entry: string) {
-	const result = await runStep(process.execPath, [entry, 'version'], {
+/**
+ * The Node.js this daemon relaunches with: its own binary, or, once an upgrade
+ * deleted that, the stable alias or the node on PATH.
+ */
+async function findWorkingNode(): Promise<NodeBinary | null> {
+	const path = workingNodePath()
+	return path ? { path, version: await nodeVersionOf(path) } : null
+}
+
+/** Why no Node.js can run `version`, with the fix. */
+function noWorkingNodeMessage(version: string) {
+	return `no Node.js to run kody ${version} with: ${process.execPath} no longer exists (${nodeUpgradeHint}) and no node was found on PATH or in the usual install folders. Install Node.js, then run: kody daemon install`
+}
+
+async function defaultSmokeTest(entry: string, node: string) {
+	const result = await runStep(node, [entry, 'version'], {
 		timeoutMs: 60_000,
 		env: {
 			...process.env,
@@ -631,7 +692,17 @@ export async function installVersion(input: {
 		join(root, 'node_modules', ...packageName.split('/'), 'dist', 'bin.js')
 	const smoke = input.deps?.smokeTest ?? defaultSmokeTest
 	const proven = async (root: string) => {
-		const result = await smoke(entryIn(root))
+		const node = await (input.deps?.node ?? findWorkingNode)()
+		if (!node) throw new Error(noWorkingNodeMessage(published.version))
+		const range = readJsonFile<PackageJson>(
+			join(root, 'node_modules', ...packageName.split('/'), 'package.json'),
+		)?.engines?.node
+		if (node.version && range && !satisfies(node.version, range)) {
+			throw new Error(
+				`kody ${published.version} needs Node.js ${range}, but ${node.path} is v${node.version}. Install a supported Node.js, then run: kody daemon install`,
+			)
+		}
+		const result = await smoke(entryIn(root), node.path)
 		if (
 			!result.ok ||
 			result.output.trim().split('\n').pop()?.trim() !== published.version
@@ -729,7 +800,7 @@ function pruneVersions(store: string, keep: Array<string>) {
 		return
 	}
 	const versions = names
-		.filter((name) => parseVersion(name))
+		.filter((name) => semver.valid(name))
 		.sort((a, b) => compareVersions(b, a))
 	for (const name of versions.slice(3)) {
 		if (keep.includes(name)) continue
@@ -775,7 +846,7 @@ export function backoffMs(failures: number) {
 
 export type CheckResult =
 	| { kind: 'disabled' }
-	| { kind: 'up-to-date'; latest: string }
+	| { kind: 'up-to-date'; latest: string; skippedBad?: true }
 	| { kind: 'busy' }
 	| { kind: 'backoff'; version: string; until: string }
 	| { kind: 'ready'; current: CurrentVersion }
@@ -828,7 +899,7 @@ export async function checkForUpdate(input: {
 	}
 	const state = readUpdateState(store)
 	if (state.bad?.includes(published.version)) {
-		return { kind: 'up-to-date', latest: published.version }
+		return { kind: 'up-to-date', latest: published.version, skippedBad: true }
 	}
 	const failure = state.failures?.[published.version]
 	if (failure && Date.parse(failure.nextAttemptAt) > now()) {
@@ -909,7 +980,8 @@ export async function superviseNewerVersion(input: {
 	args: Array<string>
 	log: (line: string) => void
 	store?: string
-	execPath?: string
+	/** Finds the node for each launch; the daemon's own may be gone by then. */
+	node?: () => string | null
 	env?: NodeJS.ProcessEnv
 	spawnFn?: typeof spawn
 }): Promise<{ kind: 'exit'; code: number } | { kind: 'fallback' }> {
@@ -918,10 +990,19 @@ export async function superviseNewerVersion(input: {
 	let previous = input.selfVersion
 	const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const
 	for (;;) {
-		input.log(`Auto-update: running kody ${target.version} (from ${previous}).`)
+		const node = (input.node ?? workingNodePath)()
+		if (!node) {
+			input.log(
+				`Auto-update: could not start kody ${target.version}: ${noWorkingNodeMessage(target.version)}`,
+			)
+			return { kind: 'fallback' }
+		}
+		input.log(
+			`Auto-update: running kody ${target.version} (from ${previous})${node === process.execPath ? '' : ` with ${node}, since ${process.execPath} no longer exists`}.`,
+		)
 		const startedAt = Date.now()
 		const child = (input.spawnFn ?? spawn)(
-			input.execPath ?? process.execPath,
+			node,
 			[target.entry, ...input.args],
 			{
 				stdio: 'inherit',
@@ -992,8 +1073,10 @@ export type DaemonUpdater = {
 
 /**
  * Checks on start and every ~4h. When a newer version is installed, waits
- * until no runs or background host commands are in flight (at most
- * `maxIdleWaitMs`), then calls `onReady` so the daemon drains and relaunches.
+ * until no background host commands are running (at most `maxIdleWaitMs`),
+ * then calls `onReady` so the daemon drains and relaunches. Runs do not hold
+ * the update: the drain lets runs in flight finish and sends new ones to the
+ * next context, so a context that always has a run going still updates.
  */
 export function startDaemonUpdater(input: {
 	selfVersion: string
@@ -1026,7 +1109,7 @@ export function startDaemonUpdater(input: {
 		let forced = false
 		while (!stopped) {
 			const busy = input.busy()
-			if (busy.runs === 0 && busy.background === 0) break
+			if (busy.background === 0) break
 			if (Date.now() >= deadline) {
 				input.log(
 					`Auto-update: still busy after ${Math.round((input.maxIdleWaitMs ?? maxIdleWaitMs) / 3_600_000)}h; updating now. Runs in flight finish first; background commands stop.`,
@@ -1037,7 +1120,7 @@ export function startDaemonUpdater(input: {
 			if (!said) {
 				said = true
 				input.log(
-					`Auto-update: kody ${current.version} is ready. Waiting for ${busy.runs} run(s) and ${busy.background} background command(s) to finish first.`,
+					`Auto-update: kody ${current.version} is ready. Waiting for ${busy.background} background command(s) to finish first.`,
 				)
 			}
 			await new Promise((resolve) => {
@@ -1058,11 +1141,13 @@ export function startDaemonUpdater(input: {
 			.catch((): AutoUpdateSetting => ({ enabled: true, source: 'default' }))
 		if (setting.enabled !== lastEnabled) {
 			lastEnabled = setting.enabled
-			input.log(
-				setting.enabled
-					? `Auto-update is on (kody ${input.selfVersion}; checks every ~4h). Turn it off with: kody daemon auto-update off`
-					: `Auto-update is off${setting.source === 'env' ? ` (${autoUpdateEnvVar})` : ''}. Turn it on with: kody daemon auto-update on`,
-			)
+			// The daemon already said so at start (sourceBuildLine).
+			if (setting.source !== 'source-build')
+				input.log(
+					setting.enabled
+						? `Auto-update is on (kody ${input.selfVersion}; checks every ~4h). Turn it off with: kody daemon auto-update off`
+						: `Auto-update is off${setting.source === 'env' ? ` (${autoUpdateEnvVar})` : ''}. Turn it on with: kody daemon auto-update on`,
+				)
 		}
 		const result = await checkForUpdate({
 			selfVersion: input.selfVersion,
@@ -1076,7 +1161,13 @@ export function startDaemonUpdater(input: {
 				? `Auto-update: could not update to ${result.version}: ${result.error}. Staying on ${input.selfVersion}; retrying later.`
 				: result.kind === 'backoff'
 					? `Auto-update: ${result.version} failed before; next try after ${result.until}.`
-					: ''
+					: result.kind === 'busy'
+						? `Auto-update: another kody process is installing an update. Checking again later.`
+						: result.kind === 'up-to-date' && result.skippedBad
+							? `Auto-update: kody ${result.latest} failed to start on this machine before, so it is skipped. Staying on ${input.selfVersion} until a newer release.`
+							: result.kind === 'up-to-date'
+								? `Auto-update: checked npm; kody ${input.selfVersion} is current (latest is ${result.latest}).`
+								: ''
 		if (line && line !== reported) input.log(line)
 		reported = line
 		return result

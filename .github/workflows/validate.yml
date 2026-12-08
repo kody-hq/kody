@@ -36,7 +36,15 @@ on:
         type: boolean
         default: true
   workflow_call:
+    outputs:
+      gate_outcome:
+        description: Outcome of the final Validate verdict, including retries.
+        value: ${{ jobs.validate.outputs.gate_outcome }}
     inputs:
+      nightly:
+        description: Run the scheduled full suite instead of the main handoff.
+        type: boolean
+        default: false
       runner:
         description: Runner label (e.g. ubuntu-latest)
         type: string
@@ -120,28 +128,48 @@ concurrency:
 jobs:
   # Main pushes skip every verification job below when the pushed tree, its
   # base tree, and the CI inputs outside the tree already passed a same-repo PR
-  # Validate run (tools/ci/tested-tree.ts). A miss or any lookup error runs the
-  # full suite. Deploy never depends on this: it runs on any green Validate.
+  # Validate run (or, during queue retirement, a passing merge_group run). A
+  # miss or any lookup error runs the full suite. Deploy runs on any green
+  # Validate on main.
   tested_tree:
     runs-on: ubuntu-latest
     name: 🌳 Tested tree lookup
     timeout-minutes: 3
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: >-
+      github.event_name == 'merge_group' || github.event_name == 'pull_request'
+      || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     permissions:
       actions: read
       contents: read
       pull-requests: read
       statuses: read
     outputs:
-      skip: ${{ steps.lookup.outputs.skip }}
-      pr_url: ${{ steps.lookup.outputs.pr_url }}
-      stamp_run_url: ${{ steps.lookup.outputs.stamp_run_url }}
+      skip:
+        ${{ steps.lookup.outputs.skip == 'true' ||
+        steps.main_lookup.outputs.skip == 'true' }}
+      pr_url:
+        ${{ steps.main_lookup.outputs.pr_url || steps.lookup.outputs.pr_url }}
+      stamp_run_url:
+        ${{ steps.main_lookup.outputs.stamp_run_url ||
+        steps.lookup.outputs.stamp_run_url }}
+      windows: ${{ steps.paths.outputs.windows }}
+      dev_runtime: ${{ steps.paths.outputs.dev_runtime }}
     steps:
       - name: 📦 Checkout
         uses: actions/checkout@v6.0.2
         with:
           fetch-depth: 2
           persist-credentials: false
+
+      - name: Fetch queue base
+        if: github.event_name == 'merge_group'
+        continue-on-error: true
+        env:
+          QUEUE_BASE: ${{ github.event.merge_group.base_sha }}
+        run: |
+          if [ -n "$QUEUE_BASE" ]; then
+            git fetch --no-tags --depth=1 origin "$QUEUE_BASE"
+          fi
 
       - name: 🟢 Setup Node
         uses: actions/setup-node@v6
@@ -151,16 +179,34 @@ jobs:
 
       - name: 🌳 Look up PR stamp for this tree
         id: lookup
+        if: github.event_name == 'merge_group'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_BASE: ${{ github.event.merge_group.base_sha }}
+        run: node tools/ci/tested-tree.ts lookup-pr
+
+      - name: 🌳 Look up tested tree stamp
+        id: main_lookup
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT_BEFORE: ${{ github.event.before }}
         run: node tools/ci/tested-tree.ts lookup
 
+      - name: Choose PR-only platform lanes
+        id: paths
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        run: node tools/ci/validate-paths.ts
+
       # The advisory database changes without the tree changing, so a reused
       # run still reports main's production audit like the 🧹 Static job does.
       - name: 🔐 Production dependency audit
-        if: steps.lookup.outputs.skip == 'true'
+        if:
+          github.event_name == 'push' && steps.main_lookup.outputs.skip ==
+          'true'
         env:
           AUDIT_MODE: report
         run: npm run audit:prod
@@ -173,13 +219,19 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
-      issues: write
       pull-requests: read
     needs: tested_tree
+    outputs:
+      deploy_rehearsal_required:
+        ${{ steps.deploy_rehearsal_filter.outputs.required }}
+      deploy_rehearsal_reason:
+        ${{ steps.deploy_rehearsal_filter.outputs.reason }}
+      release_tree: ${{ steps.worker_bundles.outputs.tree }}
     if: >-
       !cancelled() && needs.tested_tree.outputs.skip != 'true' &&
-      (github.event_name != 'pull_request' || github.event.pull_request.draft ==
-      false)
+      (needs.tested_tree.result == 'success' || needs.tested_tree.result ==
+      'skipped') && (github.event_name != 'pull_request' ||
+      github.event.pull_request.draft == false)
     steps:
       - name: ⏱️ Mark job start
         run: echo "VALIDATE_JOB_START_EPOCH=$(date +%s)" >> "$GITHUB_ENV"
@@ -197,6 +249,35 @@ jobs:
         with:
           no_cache: ${{ env.VALIDATE_NO_CACHE }}
 
+      - &resolve-validation-base
+        name: Resolve validation base
+        env:
+          EVENT_BASE:
+            ${{ github.event.merge_group.base_sha || github.event.before || ''
+            }}
+        run: |
+          set -euo pipefail
+          base="$EVENT_BASE"
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            # Use the base of the checked-out merge tree, not the event payload.
+            base="$(git rev-parse 'HEAD^1')"
+          fi
+          echo "MIGRATION_VALIDATION_BASE=$base" >> "$GITHUB_ENV"
+
+      - name: 🧪 Check deploy rehearsal trigger paths
+        id: deploy_rehearsal_filter
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" != pull_request ]]; then
+            echo "required=false" >> "$GITHUB_OUTPUT"
+            echo "reason=non-PR event ($GITHUB_EVENT_NAME)" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git diff --no-renames --name-only -z "$MIGRATION_VALIDATION_BASE" HEAD \
+            | node tools/ci/pr-deploy-rehearsal-filter.ts \
+            | tee -a "$GITHUB_OUTPUT"
+
       # Keep running sibling static checks after a failure (same as local
       # `npm run validate`), unless the job was cancelled.
       - name: ✨ Format
@@ -206,6 +287,13 @@ jobs:
       - name: 🔍 Lint
         if: ${{ !cancelled() }}
         run: npm run lint
+
+      # GitHub caps warning annotations at 10 per step; list every finding.
+      - name: 🧾 Lint summary
+        if: ${{ !cancelled() }}
+        run: |
+          npx oxlint . --format=unix \
+            | node tools/ci/lint-warning-summary.ts >> "$GITHUB_STEP_SUMMARY"
 
       - name: 🧠 Typecheck
         if: ${{ !cancelled() }}
@@ -260,12 +348,47 @@ jobs:
         run: npm run api-docs:build
 
       - name: 📦 Worker startup bundles
+        id: worker_bundles
         if: ${{ !cancelled() }}
-        env:
-          # Main pushes may open/update a tracking issue when a reviewed
-          # startup byte budget is exceeded. Overage never fails this step.
-          GH_TOKEN: ${{ github.token }}
-        run: npm run worker-startup-bundles:check
+        run: |
+          set -euo pipefail
+          tree="$(git rev-parse 'HEAD^{tree}')"
+          echo "tree=$tree" >> "$GITHUB_OUTPUT"
+          export KODY_APP_COMMIT_SHA="$tree"
+          node tools/check-worker-startup-bundles.ts --keep-outdir .tmp/worker-release
+          node tools/ci/verify-redact-build.mjs .tmp/worker-release/origin
+          node tools/ci/worker-release-bundles.ts record .tmp/worker-release
+          tar -C .tmp/worker-release -czf .tmp/worker-release.tar.gz .
+
+      - name: Check both Worker bundle skew directions
+        if: steps.worker_bundles.outcome == 'success'
+        run: |
+          set -euo pipefail
+          base="${MIGRATION_VALIDATION_BASE:-}"
+          if [[ -z "$base" || "$base" == 0000000000000000000000000000000000000000 ]]; then
+            base="$(git rev-parse HEAD^)"
+          fi
+          [[ "$base" =~ ^[0-9a-f]{40}$ ]]
+          old="$RUNNER_TEMP/worker-skew-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          git worktree add --detach "$old" "$base"
+          trap 'git worktree remove --force "$old"' EXIT
+          (
+            cd "$old"
+            npm ci --prefer-offline
+            export KODY_APP_COMMIT_SHA="$(git rev-parse 'HEAD^{tree}')"
+            node tools/check-worker-startup-bundles.ts --keep-outdir .tmp/worker-release
+          )
+          node tools/ci/worker-skew.ts .tmp/worker-release "$old" "$old/.tmp/worker-release"
+
+      - name: Upload tested worker bundles
+        if: steps.worker_bundles.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: worker-release-${{ steps.worker_bundles.outputs.tree }}
+          path: .tmp/worker-release.tar.gz
+          include-hidden-files: true
+          if-no-files-found: error
+          overwrite: true
 
       - name: ⏱️ Worker startup time
         if: ${{ !cancelled() }}
@@ -295,14 +418,13 @@ jobs:
         if: ${{ !cancelled() }}
         run: npm run migrations:check
         env:
-          # PRs and merge groups trust the fetched base SHA; main pushes trust the pre-push SHA.
-          # The validator rejects this value if it resolves to HEAD.
-          MIGRATION_VALIDATION_BASE: >-
-            ${{ github.event.pull_request.base.sha ||
-            github.event.merge_group.base_sha || github.event.before || '' }}
           # Advisory open-PR migration prefix scan. Missing auth skips it and
           # does not fail this step.
           GH_TOKEN: ${{ github.token }}
+
+      - name: Check migration expand and contract
+        if: ${{ !cancelled() }}
+        run: node tools/ci/migration-contract.ts
 
       - name: 📚 Docs
         if: ${{ !cancelled() }}
@@ -367,19 +489,20 @@ jobs:
     runs-on:
       ${{ (inputs.runner != '' && inputs.runner != '(repo default)' &&
       inputs.runner) || vars.CI_RUNNER || 'ubuntu-latest' }}
-    name: 🧪 Node (${{ matrix.shard }}/2)
+    name: 🧪 Node (${{ matrix.shard }}/3)
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3]
     env:
-      NODE_TEST_SHARD: ${{ matrix.shard }}/2
+      NODE_TEST_SHARD: ${{ matrix.shard }}/3
     timeout-minutes: 15
     needs: tested_tree
     if: >-
       !cancelled() && needs.tested_tree.outputs.skip != 'true' &&
-      (github.event_name != 'pull_request' || github.event.pull_request.draft ==
-      false)
+      (needs.tested_tree.result == 'success' || needs.tested_tree.result ==
+      'skipped') && (github.event_name != 'pull_request' ||
+      github.event.pull_request.draft == false)
     steps:
       # Self-driving test-time budget (tools/ci/enforce-unit-job-budget.ts):
       # warn at watch 700s (~Node p95 + headroom); hard-fail at 840s on PRs
@@ -406,12 +529,24 @@ jobs:
           worker-env: 'true'
           no_cache: ${{ env.VALIDATE_NO_CACHE }}
 
+      - *resolve-validation-base
+
       - name: 🧪 Node unit tests
         run: npm run test:node
         env:
-          MIGRATION_VALIDATION_BASE: >-
-            ${{ github.event.pull_request.base.sha ||
-            github.event.merge_group.base_sha || github.event.before || '' }}
+          KODY_TEST_MODULE_MAP_OUT:
+            ${{ github.workspace }}/.tmp/test-module-map/node-unit.json
+
+      # Pre-push picks related tests from which modules each test loaded here
+      # (tools/test-module-map.ts).
+      - name: 🗺️ Upload test module map
+        if: success()
+        uses: actions/upload-artifact@v6
+        with:
+          name: test-module-map-node-unit-${{ matrix.shard }}
+          path: ${{ github.workspace }}/.tmp/test-module-map/node-unit.json
+          retention-days: 7
+          if-no-files-found: ignore
 
       - name: ⏱️ Unit shard budget (watch 700s / hard 840s)
         if: success()
@@ -431,7 +566,7 @@ jobs:
           dur=$((end - start))
           {
             echo "### Job wall-clock"
-            echo "- job: node-${{ matrix.shard }}/2"
+            echo "- job: node-${{ matrix.shard }}/3"
             echo "- runner: \`${RUNNER_NAME:-unknown}\`"
             echo "- no_cache: \`${VALIDATE_NO_CACHE}\`"
             echo "- duration_seconds: **${dur}**"
@@ -441,26 +576,28 @@ jobs:
     runs-on:
       ${{ (inputs.runner != '' && inputs.runner != '(repo default)' &&
       inputs.runner) || vars.CI_RUNNER || 'ubuntu-latest' }}
-    name: ☁️ Workers (${{ matrix.shard }}/2)
+    name: ☁️ Workers (${{ matrix.shard }}/3)
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3]
     env:
-      WORKERS_TEST_SHARD: ${{ matrix.shard }}/2
+      WORKERS_TEST_SHARD: ${{ matrix.shard }}/3
     # Room for one ≤780s attempt + setup. A budget timeout retries on a fresh
     # runner in workers_retry, with its own budget (#3763).
     timeout-minutes: 20
     # One output per shard: matrix legs merge distinct output names. The gate
-    # reads both and fails closed when one is missing.
+    # reads all three and fails closed when one is missing.
     outputs:
       outcome_1: ${{ steps.attempt.outputs.outcome_1 }}
       outcome_2: ${{ steps.attempt.outputs.outcome_2 }}
+      outcome_3: ${{ steps.attempt.outputs.outcome_3 }}
     needs: tested_tree
     if: >-
       !cancelled() && needs.tested_tree.outputs.skip != 'true' &&
-      (github.event_name != 'pull_request' || github.event.pull_request.draft ==
-      false)
+      (needs.tested_tree.result == 'success' || needs.tested_tree.result ==
+      'skipped') && (github.event_name != 'pull_request' ||
+      github.event.pull_request.draft == false)
     steps:
       # Self-driving attempt budget (tools/ci/enforce-unit-job-budget.ts):
       # each Workers suite attempt soft-caps at the hard ceiling (780s);
@@ -488,6 +625,18 @@ jobs:
       - name: ☁️ Workers unit tests
         id: attempt
         run: bash tools/ci/workers-unit-attempt.sh
+        env:
+          KODY_TEST_MODULE_MAP_OUT:
+            ${{ github.workspace }}/.tmp/test-module-map/workers-unit.json
+
+      - name: 🗺️ Upload test module map
+        if: success()
+        uses: actions/upload-artifact@v6
+        with:
+          name: test-module-map-workers-unit-${{ matrix.shard }}
+          path: ${{ github.workspace }}/.tmp/test-module-map/workers-unit.json
+          retention-days: 7
+          if-no-files-found: ignore
 
       - name: ⏱️ Unit shard budget (watch 620s / hard 780s)
         if: success()
@@ -507,7 +656,7 @@ jobs:
           dur=$((end - start))
           {
             echo "### Job wall-clock"
-            echo "- job: workers-${{ matrix.shard }}/2"
+            echo "- job: workers-${{ matrix.shard }}/3"
             echo "- runner: \`${RUNNER_NAME:-unknown}\`"
             echo "- no_cache: \`${VALIDATE_NO_CACHE}\`"
             echo "- duration_seconds: **${dur}**"
@@ -520,13 +669,13 @@ jobs:
     runs-on:
       ${{ (inputs.runner != '' && inputs.runner != '(repo default)' &&
       inputs.runner) || vars.CI_RUNNER || 'ubuntu-latest' }}
-    name: ☁️ Workers retry (${{ matrix.shard }}/2)
+    name: ☁️ Workers retry (${{ matrix.shard }}/3)
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3]
     env:
-      WORKERS_TEST_SHARD: ${{ matrix.shard }}/2
+      WORKERS_TEST_SHARD: ${{ matrix.shard }}/3
       WORKERS_ATTEMPT: '2'
       RETRY:
         ${{ needs.workers.outputs[format('outcome_{0}', matrix.shard)] ==
@@ -535,12 +684,16 @@ jobs:
     outputs:
       outcome_1: ${{ steps.attempt.outputs.outcome_1 }}
       outcome_2: ${{ steps.attempt.outputs.outcome_2 }}
+      outcome_3: ${{ steps.attempt.outputs.outcome_3 }}
     needs: [tested_tree, workers]
     if: >-
       !cancelled() && needs.tested_tree.outputs.skip != 'true' &&
-      (github.event_name != 'pull_request' || github.event.pull_request.draft ==
-      false) && (needs.workers.outputs.outcome_1 == 'timeout' ||
-      needs.workers.outputs.outcome_2 == 'timeout')
+      (needs.tested_tree.result == 'success' || needs.tested_tree.result ==
+      'skipped') && (github.event_name != 'pull_request' ||
+      github.event.pull_request.draft == false) &&
+      (needs.workers.outputs.outcome_1 == 'timeout' ||
+      needs.workers.outputs.outcome_2 == 'timeout' ||
+      needs.workers.outputs.outcome_3 == 'timeout')
     steps:
       # Self-driving attempt budget (tools/ci/enforce-unit-job-budget.ts):
       # each Workers suite attempt soft-caps at the hard ceiling (780s);
@@ -572,6 +725,19 @@ jobs:
         if: env.RETRY == 'true'
         id: attempt
         run: bash tools/ci/workers-unit-attempt.sh
+        env:
+          KODY_TEST_MODULE_MAP_OUT:
+            ${{ github.workspace }}/.tmp/test-module-map/workers-unit.json
+
+      - name: 🗺️ Upload test module map
+        if: success() && env.RETRY == 'true'
+        uses: actions/upload-artifact@v6
+        with:
+          name: test-module-map-workers-unit-${{ matrix.shard }}
+          path: ${{ github.workspace }}/.tmp/test-module-map/workers-unit.json
+          retention-days: 7
+          if-no-files-found: ignore
+          overwrite: true
 
       - name: ⏱️ Unit shard budget (watch 620s / hard 780s)
         if: success() && env.RETRY == 'true'
@@ -591,7 +757,7 @@ jobs:
           dur=$((end - start))
           {
             echo "### Job wall-clock"
-            echo "- job: workers-retry-${{ matrix.shard }}/2"
+            echo "- job: workers-retry-${{ matrix.shard }}/3"
             echo "- runner: \`${RUNNER_NAME:-unknown}\`"
             echo "- no_cache: \`${VALIDATE_NO_CACHE}\`"
             echo "- duration_seconds: **${dur}**"
@@ -606,8 +772,9 @@ jobs:
     needs: tested_tree
     if: >-
       !cancelled() && needs.tested_tree.outputs.skip != 'true' &&
-      (github.event_name != 'pull_request' || github.event.pull_request.draft ==
-      false)
+      (needs.tested_tree.result == 'success' || needs.tested_tree.result ==
+      'skipped') && (github.event_name != 'pull_request' ||
+      github.event.pull_request.draft == false)
     steps:
       - name: ⏱️ Mark job start
         run: echo "VALIDATE_JOB_START_EPOCH=$(date +%s)" >> "$GITHUB_ENV"
@@ -644,24 +811,25 @@ jobs:
     runs-on:
       ${{ (inputs.runner != '' && inputs.runner != '(repo default)' &&
       inputs.runner) || vars.CI_RUNNER || 'ubuntu-latest' }}
-    name: 🎭 E2E (${{ matrix.shard }}/2)
+    name: 🎭 E2E (${{ matrix.shard }}/4)
     # Each shard owns its own runner (and D1 file), so shards never share
     # SQLITE_BUSY. Keep workers: 1 inside a shard (playwright.config.ts).
-    # Two shards split ~420s of pruned tests with ~35s setup per runner.
+    # The Playwright reporter assigns whole specs using measured runtimes.
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3, 4]
     env:
-      E2E_SHARD: ${{ matrix.shard }}/2
+      E2E_SHARD: ${{ matrix.shard }}/4
     # Room for one shard plus one permitted workerd-crash
     # retry.
     timeout-minutes: 25
     needs: tested_tree
     if: >-
       !cancelled() && needs.tested_tree.outputs.skip != 'true' &&
-      (github.event_name != 'pull_request' || github.event.pull_request.draft ==
-      false)
+      (needs.tested_tree.result == 'success' || needs.tested_tree.result ==
+      'skipped') && (github.event_name != 'pull_request' ||
+      github.event.pull_request.draft == false)
     steps:
       - name: ⏱️ Mark job start
         run: echo "VALIDATE_JOB_START_EPOCH=$(date +%s)" >> "$GITHUB_ENV"
@@ -678,6 +846,11 @@ jobs:
           worker-env: 'true'
           no_cache: ${{ env.VALIDATE_NO_CACHE }}
 
+      - name: 🗄️ E2E D1 state
+        uses: ./.github/actions/e2e-d1-state
+        with:
+          no_cache: ${{ env.VALIDATE_NO_CACHE }}
+
       # Wrangler's local workerd occasionally crashes mid-suite ("Broken
       # pipe" → "Network connection lost"), which kills the Playwright
       # webServer and fails every remaining test with ECONNREFUSED /
@@ -691,6 +864,8 @@ jobs:
       # crash signature — genuine test failures never retry.
       # E2E_SHARD is an Nx env input; cached shards restore blob-report.
       - name: 🎭 Playwright E2E
+        env:
+          VITE_KODY_PERF_PROBE: '1'
         run: |
           # No pipefail: the runner's implicit `bash -e` would abort on the
           # failing pipeline before the flake check; PIPESTATUS captures the
@@ -722,7 +897,7 @@ jobs:
         if: ${{ !cancelled() }}
         continue-on-error: true
         timeout-minutes: 2
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: playwright-blob-report-${{ matrix.shard }}
           path: blob-report
@@ -734,7 +909,7 @@ jobs:
       # in the job log are diagnosable (see e2e/web-server-liveness.ts).
       - name: 📤 Upload Wrangler e2e logs
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: e2e-wrangler-logs-${{ matrix.shard }}
           path: logs.local/
@@ -749,15 +924,90 @@ jobs:
           dur=$((end - start))
           {
             echo "### Job wall-clock"
-            echo "- job: e2e-${{ matrix.shard }}/2"
+            echo "- job: e2e-${{ matrix.shard }}/4"
             echo "- runner: \`${RUNNER_NAME:-unknown}\`"
             echo "- no_cache: \`${VALIDATE_NO_CACHE}\`"
             echo "- duration_seconds: **${dur}**"
           } >> "$GITHUB_STEP_SUMMARY"
 
+  # `npm run ui:verify`: component gallery and key pages in light and dark,
+  # desktop and mobile; axe, keyboard focus sweep, and visual diffs against
+  # e2e/ui-verify/baselines. The report and screenshots upload on every run
+  # so reviewers can see the rendering (docs/contributing/ui-verify.md).
+  ui_verify:
+    runs-on:
+      ${{ (inputs.runner != '' && inputs.runner != '(repo default)' &&
+      inputs.runner) || vars.CI_RUNNER || 'ubuntu-latest' }}
+    name: 🖼️ UI verify (${{ matrix.shard }}/2)
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    timeout-minutes: 25
+    needs: tested_tree
+    if: >-
+      !cancelled() && needs.tested_tree.outputs.skip != 'true' &&
+      (needs.tested_tree.result == 'success' || needs.tested_tree.result ==
+      'skipped') && (github.event_name != 'pull_request' ||
+      github.event.pull_request.draft == false)
+    steps:
+      - name: 📦 Checkout
+        uses: actions/checkout@v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: 🧰 Setup
+        uses: ./.github/actions/setup-validate
+        with:
+          playwright: 'true'
+          worker-env: 'true'
+          no_cache: ${{ env.VALIDATE_NO_CACHE }}
+
+      - name: 🗄️ E2E D1 state
+        uses: ./.github/actions/e2e-d1-state
+        with:
+          no_cache: ${{ env.VALIDATE_NO_CACHE }}
+
+      # Same workerd / Vite webServer crash retry as the E2E shards; real
+      # check failures never retry.
+      - name: 🖼️ npm run ui:verify
+        env:
+          UI_VERIFY_SHARD: ${{ matrix.shard }}/2
+        run: |
+          set -u
+          npm run ui:verify -- --fully-parallel --shard="$UI_VERIFY_SHARD" 2>&1 | tee ui-verify-attempt-1.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" -eq 0 ]; then
+            exit 0
+          fi
+          if ! node tools/ci/retry-classifiers.ts e2e ui-verify-attempt-1.log; then
+            exit "$status"
+          fi
+          echo "::warning::Playwright webServer died on start or mid-run; retrying ui:verify once with a fresh server."
+          npm run ui:verify -- --fully-parallel --shard="$UI_VERIFY_SHARD"
+
+      - name: 📝 Report summary
+        if: ${{ !cancelled() }}
+        run: |
+          if [ -f .tmp/ui-verify/report.md ]; then
+            cat .tmp/ui-verify/report.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: 📤 Upload UI verify report and screenshots
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: actions/upload-artifact@v6
+        with:
+          name: ui-verify-${{ matrix.shard }}
+          path: .tmp/ui-verify
+          if-no-files-found: ignore
+          retention-days: 14
+
   e2e_report:
     runs-on: ubuntu-latest
     name: 🎭 E2E Report
+    continue-on-error: true
     timeout-minutes: 10
     needs:
       - e2e
@@ -781,10 +1031,13 @@ jobs:
         uses: actions/setup-node@v6
         with:
           node-version: 26
-          cache: npm
+          package-manager-cache: false
 
       - name: 📥 Install Dependencies
-        run: npm ci
+        uses: ./.github/actions/npm-ci
+        with:
+          cache-node-modules: 'true'
+          npm-cache: 'true'
 
       # actions/download-artifact stream-unzips with unzip-stream, which
       # rejects some valid archives ("unexpected end of file"); gh reads the
@@ -825,7 +1078,7 @@ jobs:
         if: ${{ !cancelled() }}
         continue-on-error: true
         timeout-minutes: 2
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: playwright-report-merged
           path: playwright-report
@@ -837,7 +1090,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-latest, windows-11-arm]
+        os:
+          ${{ fromJSON(needs.tested_tree.outputs.windows == 'false' &&
+          '["ubuntu-24.04"]' || '["ubuntu-24.04","windows-latest"]') }}
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -847,8 +1102,9 @@ jobs:
     needs: tested_tree
     if: >-
       !cancelled() && needs.tested_tree.outputs.skip != 'true' &&
-      (github.event_name != 'pull_request' || github.event.pull_request.draft ==
-      false)
+      (needs.tested_tree.result == 'success' || needs.tested_tree.result ==
+      'skipped') && (github.event_name != 'pull_request' ||
+      github.event.pull_request.draft == false)
     env:
       KODY_SKIP_SKILL_REFRESH: '1'
       KODY_SKIP_GIT_HELPER_REFRESH: '1'
@@ -864,9 +1120,6 @@ jobs:
   host_commands_macos:
     # Own job (not a host_commands leg) so a macos-15 job GitHub never assigns
     # a runner to (result `abandoned`) is visible on its own and can fall back.
-    # Skipped on main (pushes and the watchdog's dispatches): macos-main.yml
-    # runs it there, outside the deploy gate, so a macOS runner shortage
-    # cannot hold production (#4932).
     runs-on: macos-15
     defaults:
       run:
@@ -875,9 +1128,11 @@ jobs:
     timeout-minutes: 20
     needs: tested_tree
     if: >-
-      !cancelled() && needs.tested_tree.outputs.skip != 'true' && github.ref !=
-      'refs/heads/main' && (github.event_name != 'pull_request' ||
-      github.event.pull_request.draft == false)
+      !cancelled() && needs.tested_tree.outputs.skip != 'true' &&
+      (needs.tested_tree.result == 'success' || needs.tested_tree.result ==
+      'skipped') && (github.ref != 'refs/heads/main' || inputs.nightly) &&
+      (github.event_name != 'pull_request' || github.event.pull_request.draft ==
+      false)
     env:
       KODY_SKIP_SKILL_REFRESH: '1'
       KODY_SKIP_GIT_HELPER_REFRESH: '1'
@@ -902,10 +1157,11 @@ jobs:
     timeout-minutes: 20
     needs: [tested_tree, host_commands_macos]
     if: >-
-      !cancelled() && needs.tested_tree.outputs.skip != 'true' && github.ref !=
-      'refs/heads/main' && (github.event_name != 'pull_request' ||
-      github.event.pull_request.draft == false) &&
-      needs.host_commands_macos.result == 'abandoned'
+      !cancelled() && needs.tested_tree.outputs.skip != 'true' &&
+      (needs.tested_tree.result == 'success' || needs.tested_tree.result ==
+      'skipped') && (github.ref != 'refs/heads/main' || inputs.nightly) &&
+      (github.event_name != 'pull_request' || github.event.pull_request.draft ==
+      false) && needs.host_commands_macos.result == 'abandoned'
     env:
       KODY_SKIP_SKILL_REFRESH: '1'
       KODY_SKIP_GIT_HELPER_REFRESH: '1'
@@ -927,8 +1183,9 @@ jobs:
     needs: tested_tree
     if: >-
       !cancelled() && needs.tested_tree.outputs.skip != 'true' &&
-      (github.event_name != 'pull_request' || github.event.pull_request.draft ==
-      false)
+      (needs.tested_tree.result == 'success' || needs.tested_tree.result ==
+      'skipped') && (github.event_name != 'pull_request' ||
+      github.event.pull_request.draft == false)
     steps:
       - name: ⏱️ Mark job start
         run: echo "VALIDATE_JOB_START_EPOCH=$(date +%s)" >> "$GITHUB_ENV"
@@ -942,9 +1199,8 @@ jobs:
         uses: ./.github/actions/setup-validate
         with:
           no_cache: ${{ env.VALIDATE_NO_CACHE }}
-
-      - name: 🔌 OpenAPI client check
-        run: npm run cli:openapi:check
+          # test/app-check-run.test.ts runs axe in Chromium.
+          playwright: 'true'
 
       - name: State machine reference check
         run: npm run state-machines:check
@@ -969,21 +1225,64 @@ jobs:
             echo "- duration_seconds: **${dur}**"
           } >> "$GITHUB_STEP_SUMMARY"
 
+  dev_runtime:
+    runs-on:
+      ${{ (inputs.runner != '' && inputs.runner != '(repo default)' &&
+      inputs.runner) || vars.CI_RUNNER || 'ubuntu-latest' }}
+    name: 🧪 kody dev runtime
+    timeout-minutes: 25
+    needs: tested_tree
+    if: >-
+      !cancelled() && needs.tested_tree.outputs.skip != 'true' &&
+      (needs.tested_tree.result == 'success' || needs.tested_tree.result ==
+      'skipped') && (github.event_name != 'pull_request' ||
+      (github.event.pull_request.draft == false &&
+      needs.tested_tree.outputs.dev_runtime != 'false'))
+    steps:
+      - name: 📦 Checkout
+        uses: actions/checkout@v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: 🧰 Setup
+        uses: ./.github/actions/setup-validate
+        with:
+          no_cache: ${{ env.VALIDATE_NO_CACHE }}
+
+      # The local half of the packageStorage() contract runs on the built
+      # local Kody (real workers, local Durable Objects).
+      - name: 🏗️ Build @kodycodes/dev-runtime
+        run: npm run build -w @kodycodes/dev-runtime
+
+      - name: 🧪 Local contract suite
+        run: npm test -w @kodycodes/dev-runtime
+
+      # The CLI suite skips this test when the runtime is not built.
+      - name: 🧪 kody dev on local Kody (mapped deps, client)
+        working-directory: packages/cli
+        env:
+          KODY_REQUIRE_DEV_RUNTIME: '1'
+          KODY_CLI_CREDENTIAL_STORE: file
+          KODY_SKIP_SKILL_REFRESH: '1'
+          KODY_SKIP_GIT_HELPER_REFRESH: '1'
+        run:
+          npx tsx --test --test-force-exit
+          test/dev-local-kody-mapped-deps.test.ts
+          test/dev-local-kody-client.test.ts
+
   cli_windows:
-    # Windows execution contexts (kody daemon, host folders, Task Scheduler):
-    # x64 natively and Windows on Arm running the x64 workerd under emulation.
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: [windows-latest, windows-11-arm]
-    runs-on: ${{ matrix.runner }}
-    name: 🪟 CLI (${{ matrix.runner }})
+    # Windows paths, shells, keyring, and installers (kody daemon, host
+    # folders, Task Scheduler, workerd binary) on x64.
+    runs-on: windows-latest
+    name: 🪟 CLI (windows-latest)
     timeout-minutes: 30
     needs: tested_tree
     if: >-
       !cancelled() && needs.tested_tree.outputs.skip != 'true' &&
-      (github.event_name != 'pull_request' || github.event.pull_request.draft ==
-      false)
+      (needs.tested_tree.result == 'success' || needs.tested_tree.result ==
+      'skipped') && (github.event_name != 'pull_request' ||
+      (github.event.pull_request.draft == false &&
+      needs.tested_tree.outputs.windows != 'false'))
     defaults:
       run:
         shell: bash
@@ -1001,20 +1300,97 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: ⎔ Setup node
-        uses: actions/setup-node@v6
+      - name: 🪟 CLI Windows tests
+        uses: ./.github/actions/cli-windows
+
+  deploy_rehearsal:
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    name: 🚀 Deploy rehearsal
+    timeout-minutes: 30
+    needs:
+      - tested_tree
+      - static
+    permissions:
+      actions: read
+      contents: write
+    concurrency:
+      group: worker-release-rehearsal
+      cancel-in-progress: false
+      queue: max
+    if: >-
+      !cancelled() && needs.tested_tree.outputs.skip != 'true' &&
+      (needs.tested_tree.result == 'success' || needs.tested_tree.result ==
+      'skipped') && needs.static.result == 'success' &&
+      needs.static.outputs.deploy_rehearsal_required == 'true' &&
+      github.repository == 'kody-hq/kody' && github.event_name == 'pull_request'
+      && github.event.pull_request.draft == false &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.repo.fork == false &&
+      github.event.pull_request.head.ref != 'main'
+    env:
+      HUSKY: '0'
+    steps:
+      - name: 📦 Checkout
+        uses: actions/checkout@v6.0.2
         with:
-          node-version: 26
-          cache: npm
+          fetch-depth: 2
 
-      - name: 📥 Install deps
-        run: npm ci
+      - name: 🧰 Setup
+        uses: ./.github/actions/setup-validate
+        with:
+          no_cache: ${{ env.VALIDATE_NO_CACHE }}
 
-      - name: 🧪 CLI validate
-        run: npm run cli:validate
+      - name: Resolve PR rehearsal tree
+        id: tree
+        env:
+          STATIC_RELEASE_TREE: ${{ needs.static.outputs.release_tree }}
+        run: |
+          set -euo pipefail
+          tree="$(git rev-parse 'HEAD^{tree}')"
+          if [[ -n "$STATIC_RELEASE_TREE" && "$STATIC_RELEASE_TREE" != "$tree" ]]; then
+            echo "::error::Checked-out tree ($tree) does not match static worker bundle tree ($STATIC_RELEASE_TREE)."
+            exit 1
+          fi
+          echo "hash=$tree" >> "$GITHUB_OUTPUT"
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
-      - name: Desktop validate
-        run: npm run desktop:validate
+      - name: Download tested Worker bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: worker-release-${{ steps.tree.outputs.hash }}
+          path: .tmp/release-download
+
+      - name: Verify tested Worker bundles
+        env:
+          RELEASE_TREE: ${{ steps.tree.outputs.hash }}
+        run: |
+          set -euo pipefail
+          mkdir -p .tmp/worker-release
+          tar -xzf .tmp/release-download/worker-release.tar.gz -C .tmp/worker-release
+          node tools/ci/worker-release-bundles.ts verify .tmp/worker-release "$RELEASE_TREE"
+
+      - name: Run isolated rehearsal deploy and probes
+        id: rehearse
+        env:
+          CLOUDFLARE_ENV: preview
+          CI_CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_PREVIEW_ARTIFACTS_API_TOKEN:
+            ${{ secrets.CLOUDFLARE_PREVIEW_ARTIFACTS_API_TOKEN }}
+          RELEASE_TREE: ${{ steps.tree.outputs.hash }}
+          DEPLOY_COMMIT_SHA: ${{ steps.tree.outputs.commit }}
+        run: node tools/ci/worker-release-rehearsal.ts pr .tmp/worker-release
+
+      - name: Clean up temporary PR rehearsal fleets
+        if: always() && steps.rehearse.outputs.isolated == 'true'
+        env:
+          CLOUDFLARE_ENV: preview
+          CI_CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: node tools/ci/worker-release-rehearsal.ts cleanup-pr "$PR_NUMBER"
 
   validate:
     # Final merge gate stays on GitHub-hosted ubuntu-latest even when
@@ -1023,6 +1399,8 @@ jobs:
     name: ✅ Validate
     # Checkout + Node setup for the verdict script.
     timeout-minutes: 5
+    outputs:
+      gate_outcome: ${{ steps.passed.outcome }}
     needs:
       - tested_tree
       - static
@@ -1030,13 +1408,15 @@ jobs:
       - workers
       - mcp
       - e2e
-      - e2e_report
+      - ui_verify
       - cli
       - cli_windows
+      - dev_runtime
       - host_commands
       - workers_retry
       - host_commands_macos
       - host_commands_macos_fallback
+      - deploy_rehearsal
     permissions:
       contents: read
       actions: read
@@ -1097,7 +1477,7 @@ jobs:
           def main():
               payload = json.loads(os.environ["JOBS_JSON"])
               jobs = payload.get("jobs", [])
-              # Sharded E2E jobs are named "🎭 E2E (1/2)" … "🎭 E2E (2/2)" (or
+              # Sharded E2E jobs are named "🎭 E2E (1/6)" … "🎭 E2E (6/6)" (or
               # nested under validate-bench). Match any job whose leaf starts
               # with "🎭 E2E (" so timings stay accurate after the split.
               e2e_prefix = "🎭 E2E ("
@@ -1220,8 +1600,12 @@ jobs:
                       append_job_row(leaf, job)
               else:
                   append_job_row("🎭 E2E", None)
-              for name in ("🎭 E2E Report", "🧰 CLI"):
-                  append_job_row(name, find_job(name))
+              for job in find_sharded_jobs("🖼️ UI verify ("):
+                  append_job_row((job.get("name") or "").split(" / ")[-1], job)
+              append_job_row("🧰 CLI", find_job("🧰 CLI"))
+              rehearsal_job = find_job("🚀 Deploy rehearsal")
+              if rehearsal_job:
+                  append_job_row("🚀 Deploy rehearsal", rehearsal_job)
               wall = (
                   int((latest - earliest).total_seconds())
                   if earliest and latest
@@ -1286,7 +1670,7 @@ jobs:
       - name: 📤 Upload timing artifact
         # Bench / no_cache dispatches only — keep normal push/PR runs quiet.
         if: always() && !cancelled() && env.VALIDATE_NO_CACHE == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: >-
             validate-timings-${{ env.VALIDATE_RUNNER }}-nocache-${{
@@ -1297,7 +1681,7 @@ jobs:
           overwrite: true
           retention-days: 30
 
-      - name: 🌳 Reused PR verification
+      - name: 🌳 Reused exact-tree verification
         if: needs.tested_tree.outputs.skip == 'true'
         env:
           NEEDS: ${{ toJSON(needs) }}
@@ -1305,8 +1689,8 @@ jobs:
           STAMP_RUN_URL: ${{ needs.tested_tree.outputs.stamp_run_url }}
         run: |
           set -euo pipefail
-          if [ "${{ needs.tested_tree.result }}" != success ]; then
-            echo "🌳 Tested tree lookup did not succeed." >&2
+          if [ "${{ needs.tested_tree.result }}" != success ] || [ -z "$STAMP_RUN_URL" ]; then
+            echo "🌳 No passing tested tree was found. Deployment is blocked." >&2
             exit 1
           fi
           ran=$(jq -r 'to_entries[] | select(.key != "tested_tree" and .value.result != "skipped") | .key' <<<"$NEEDS" | paste -sd, -)
@@ -1315,13 +1699,54 @@ jobs:
             exit 1
           fi
           skipped=$(jq -r 'keys - ["tested_tree"] | join(", ")' <<<"$NEEDS")
-          echo "::notice title=Reused PR verification::Skipped ${skipped}. Same tree passed ${STAMP_RUN_URL} (${PR_URL})."
+          echo "::notice title=Reused exact-tree verification::Skipped ${skipped}. Same tree passed ${STAMP_RUN_URL} ${PR_URL}."
           {
-            echo "### 🌳 Reused PR verification"
+            echo "### 🌳 Reused exact-tree verification"
             echo "- skipped: ${skipped}"
             echo "- PR: ${PR_URL}"
             echo "- passing Validate run with the same tree: ${STAMP_RUN_URL}"
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Identify the tested release artifact
+        id: reused_release
+        if: needs.tested_tree.outputs.skip == 'true'
+        env:
+          STAMP_RUN_URL: ${{ needs.tested_tree.outputs.stamp_run_url }}
+        run: |
+          set -euo pipefail
+          run_id="${STAMP_RUN_URL##*/}"
+          [[ "$run_id" =~ ^[0-9]+$ ]]
+          echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+
+      - name: Check out the reused tree
+        if: needs.tested_tree.outputs.skip == 'true'
+        uses: actions/checkout@v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Resolve tree hash
+        id: reused_tree
+        if: needs.tested_tree.outputs.skip == 'true'
+        run: echo "hash=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
+
+      - name: Download exact bundles from the trusted Validate run
+        if: needs.tested_tree.outputs.skip == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.reused_release.outputs.run_id }}
+          name: worker-release-${{ steps.reused_tree.outputs.hash }}
+          path: .tmp/reused-worker-release
+
+      - name: Retain exact bundles on the main Validate run
+        if: needs.tested_tree.outputs.skip == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: worker-release-${{ steps.reused_tree.outputs.hash }}
+          path: .tmp/reused-worker-release/worker-release.tar.gz
+          include-hidden-files: true
+          if-no-files-found: error
+          overwrite: true
 
       - name: 📦 Checkout
         if: needs.tested_tree.outputs.skip != 'true'
@@ -1332,7 +1757,9 @@ jobs:
           persist-credentials: false
 
       - name: 🟢 Setup Node
-        if: needs.tested_tree.outputs.skip != 'true'
+        if:
+          needs.tested_tree.outputs.skip != 'true' || github.event_name ==
+          'merge_group'
         uses: actions/setup-node@v6
         with:
           node-version: 26
@@ -1342,13 +1769,18 @@ jobs:
       # Workers shard may pass on its fresh-runner retry, macOS on its Intel
       # fallback). A job GitHub never assigned a runner is reported as CI
       # infrastructure, not a code failure, and still fails the gate so an
-      # unverified tree is never stamped or deployed. On main pushes the macOS
-      # jobs are skipped (macos-main.yml runs them outside the deploy gate).
+      # unverified tree is never stamped or deployed.
       - name: ✅ All checks passed
         id: passed
         if: needs.tested_tree.outputs.skip != 'true'
         env:
           NEEDS: ${{ toJSON(needs) }}
+          GITHUB_PR_IS_FORK:
+            ${{ github.event_name == 'pull_request' &&
+            (github.event.pull_request.head.repo.fork == true ||
+            github.event.pull_request.head.repo.full_name != github.repository)
+            }}
+          VALIDATE_NIGHTLY: ${{ inputs.nightly }}
         run: node tools/ci/validate-gate-verdict.ts
 
       # Same-repo PRs only: fork PR tokens cannot write statuses, and the main
@@ -1366,3 +1798,17 @@ jobs:
             ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{
             github.run_id }}
         run: node tools/ci/tested-tree.ts stamp
+
+      - name: 🌳 Stamp merge queue tree
+        if: github.event_name == 'merge_group'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          QUEUE_HEAD_SHA: ${{ github.event.merge_group.head_sha }}
+          RUN_URL:
+            ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{
+            github.run_id }}
+        run: node tools/ci/tested-tree.ts stamp-queue
+
+      - name: Check the repository merge freeze
+        if: github.event_name == 'merge_group'
+        run: node tools/ci/production-merge-freeze.ts check

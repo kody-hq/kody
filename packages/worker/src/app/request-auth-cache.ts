@@ -12,8 +12,10 @@
  */
 
 import * as Sentry from '@sentry/cloudflare'
+import { recordServerTiming } from '#worker/request-context.ts'
 import {
 	destroyAuthCookie,
+	getAuthSessionExpiresAtMs,
 	isAuthSessionExpired,
 	isSecureRequest,
 	readParsedAuthSession,
@@ -77,6 +79,8 @@ export type ResolvedRequestAuth = {
 	sessionUserId: string | null
 	setCookie?: string | undefined
 	user: ResolvedAuthUser | null
+	/** Absolute expiry (ms) of the accepted `kody_session`; set with `user`. */
+	sessionExpiresAt?: number
 }
 
 const requestAuthStore = new WeakMap<Request, Promise<ResolvedRequestAuth>>()
@@ -217,6 +221,10 @@ async function resolveRequestAuth(
 	return {
 		sessionUserId: session.stableUserId,
 		setCookie: setCookie ?? undefined,
+		sessionExpiresAt: getAuthSessionExpiresAtMs({
+			rememberMe: session.rememberMe,
+			issuedAt,
+		}),
 		user: {
 			userId: userRecord.id,
 			email: userRecord.email,
@@ -290,7 +298,11 @@ export function loadResolvedRequestAuth(
 ): Promise<ResolvedRequestAuth> {
 	let promise = requestAuthStore.get(request)
 	if (!promise) {
-		promise = resolveRequestAuth(request, env)
+		promise = recordServerTiming(
+			'auth',
+			() => resolveRequestAuth(request, env),
+			request,
+		)
 		requestAuthStore.set(request, promise)
 	}
 	return promise

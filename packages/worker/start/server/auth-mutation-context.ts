@@ -54,6 +54,7 @@ export function publishAuthResult<
 		code?: string
 		message?: string
 		requiresTwoFactor?: boolean
+		accountRestoreRequired?: boolean
 		emailVerificationRequired?: boolean
 	}
 }

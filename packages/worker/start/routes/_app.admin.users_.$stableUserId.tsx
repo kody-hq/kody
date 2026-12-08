@@ -19,6 +19,7 @@ const pageQuery = createPageQuery('loadAdminUsers', loadAdminUsers, {
 
 export const Route = createFileRoute('/_app/admin/users_/$stableUserId')({
 	staticData: {
+		sessionVerification: 'page-data',
 		filterSearchKeys: ['q', 'role', 'verification', 'status', 'pageSize'],
 		navigation: { rail: 'admin', item: 'users' },
 	},

@@ -5,9 +5,11 @@ const state = vi.hoisted(() => ({
 	write: vi.fn(),
 	disable: vi.fn(),
 	enable: vi.fn(),
+	hasApprovedOff: vi.fn(),
 	plan: vi.fn(),
 	apply: vi.fn(),
 	arm: vi.fn(),
+	narrow: vi.fn(),
 }))
 vi.mock('#worker/enablements/repo.ts', () => ({
 	getEnablementById: state.row,
@@ -16,15 +18,12 @@ vi.mock('#worker/enablements/service.ts', () => ({
 	armCronJobsForCallerEnablementIds: state.arm,
 	disableEnablementForCaller: state.disable,
 	enableTriggerForCaller: state.enable,
+	hasApprovedOffWebhookEnablement: state.hasApprovedOff,
+	isNarrowableEmailCatchAll: (row: { origin?: string }) =>
+		row.origin === 'migrated',
+	narrowEmailCatchAllForCaller: state.narrow,
 	planTriggerEnablementForCaller: state.plan,
 	runNewEnablementPlans: state.apply,
-	TriggerEnablementError: class extends Error {
-		code: string
-		constructor(code: string, message: string) {
-			super(message)
-			this.code = code
-		}
-	},
 }))
 vi.mock('#worker/credentials/package-credential-mapping-changes.ts', () => ({
 	resolveMappingChanges: state.resolve,
@@ -61,6 +60,7 @@ const scope = {
 beforeEach(() => {
 	vi.clearAllMocks()
 	state.resolve.mockResolvedValue([])
+	state.hasApprovedOff.mockResolvedValue(false)
 	state.row.mockResolvedValue({
 		packageId: 'package-a',
 		enablerUserId: 'actor-a',
@@ -287,4 +287,50 @@ test('a named webhook enablement is validated against its endpoint sibling, not 
 	expect(result.status).toBe(200)
 	expect(state.enable).not.toHaveBeenCalled()
 	expect(state.write).not.toHaveBeenCalled()
+})
+
+test('limiting a carried-over email catch-all needs the viewer’s own migrated rule', async () => {
+	const emailTrigger = { kind: 'subscription', name: 'email.message.received' }
+	const narrowTo = { kind: 'address', value: 'ada@shop.example' }
+	const emailRow = {
+		packageId: 'package-a',
+		enablerUserId: 'actor-a',
+		triggerKind: 'subscription',
+		triggerName: 'email.message.received',
+		state: 'on',
+	}
+	state.row.mockResolvedValue({ ...emailRow, origin: 'enabled' })
+	for (const action of [
+		{ trigger: emailTrigger, state: 'on', narrowTo },
+		{ trigger: emailTrigger, state: 'off', enablementId: 'rule-a', narrowTo },
+		{ trigger: emailTrigger, state: 'on', enablementId: 'rule-a', narrowTo },
+	]) {
+		const result = await mutatePackageCredentialMappings({
+			scope,
+			body: { enablements: [action] },
+		})
+		expect([400, 409]).toContain(result.status)
+	}
+	expect(state.narrow).not.toHaveBeenCalled()
+	expect(state.disable).not.toHaveBeenCalled()
+
+	state.row.mockResolvedValue({ ...emailRow, origin: 'migrated' })
+	const result = await mutatePackageCredentialMappings({
+		scope,
+		body: {
+			enablements: [
+				{
+					trigger: emailTrigger,
+					state: 'on',
+					enablementId: 'rule-a',
+					narrowTo,
+				},
+			],
+		},
+	})
+	expect(result.status).toBe(200)
+	expect(state.narrow).toHaveBeenCalledWith(
+		expect.objectContaining({ enablementId: 'rule-a', sender: narrowTo }),
+	)
+	expect(state.enable).not.toHaveBeenCalled()
 })

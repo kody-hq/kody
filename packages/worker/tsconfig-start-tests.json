@@ -6,6 +6,7 @@
 	},
 	"include": [
 		"start/**/*.node.test.ts",
+		"start/**/*.node.test.tsx",
 		"start/test-support/**/*.ts",
 		"client/types/**/*.d.ts"
 	],

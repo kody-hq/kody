@@ -20,7 +20,7 @@ import { colors, radius, typography } from '#universal/styles/tokens.ts'
  * one over. The same `videoId` still starts when `autoplay` becomes true so
  * the hero chooser can play the already-selected clip.
  */
-export function nextLightPlayerPlaying(input: {
+function nextLightPlayerPlaying(input: {
 	playing: boolean
 	renderedVideoId: string
 	videoId: string
@@ -78,6 +78,7 @@ export function YouTubeLightPlayer(props: {
 	}
 
 	return (
+		// oxlint-disable-next-line kody-custom/prefer-shared-button -- video poster overlay hit area
 		<button
 			type="button"
 			data-testid={props.playTestId}

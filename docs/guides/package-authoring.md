@@ -10,99 +10,63 @@ category: platform
 
 # Package authoring
 
-Use this guide when creating a new Kody package or materially changing an
-existing one.
+A package is done when:
 
-A package is not done until root `README.md` and `AGENTS.md` are both present
-and non-empty, README `## Intent` is current, every public export has JSDoc as
-specified in [Export JSDoc](#export-jsdoc), and the smoke tests in
-[Verify your publish](#verify-your-publish) pass (or the user explicitly skips a
-surface). Publish checks fail when either file is missing or empty.
-Already-published packages keep running as published; the next author-driven
-publish requires both files.
+1. Root `README.md` (with `## Intent`) and `AGENTS.md` exist and are non-empty.
+   Publish checks fail otherwise.
+2. Every public export has [JSDoc](#export-jsdoc).
+3. Exposed exports that change external state
+   [check input at runtime](#runtime-input-checking).
+4. [Verify your publish](#verify-your-publish) passes for each declared surface
+   (or the user skips one).
+
+Which lane, validation gates and local testing:
+[Package lifecycle](./package-lifecycle.md). Apps:
+[Package apps](./package-apps.md). Cost model:
+[Platform efficiency](./platform-efficiency.md) (not repeated in package docs).
 
 > [!WATCH] https://www.youtube.com/watch?v=6t1a5cdgzY4 Watch: Kody package
 > publishing: push to save, publish to ship
 
-The Dynamic Worker cost model is in
-[Platform efficiency](./platform-efficiency.md) (`guide:platform_efficiency`);
-package README and AGENTS.md files do not repeat it.
-
 ## Choose an authoring lane
 
-There are two lanes for writing package source. Pick based on whether you have
-local filesystem and git access:
+- **Git lane (preferred).**
+  `packageGetGitRemote({ create: true, name: '@owner/leaf', description })`
+  registers a stub and returns an authenticated remote and `setup_commands`.
+  Push, then `packagePublishExternalPush`, or open a merge request for a
+  protected package
+  (`kody package mr open <package-id> --branch <branch> --title "<title>"`);
+  `published_commit` confirms publication.
+- **Tool-only lane.** `packageSave`, then `repoOpenSession`, `repoEditFiles`,
+  `repoCommit`, `repoRunChecks`, `repoPublishSession`. A `publish:bundle`
+  failure usually means
+  [out-of-package imports or missing snapshot files](../contributing/packages-and-manifests.md#relative-imports).
 
-- **Git lane (coding agents — preferred).** Call
-  `packageGetGitRemote({ create: true, name: '@owner/leaf', description })` (or
-  the name leaf as `name`) to register a stub saved package and mint a
-  short-lived authenticated remote in one call (for existing packages, omit
-  `create` and pass the scoped name, or `package_id` when the name is not
-  known). Run the returned `setup_commands` to clone into a temporary directory
-  — they set local `git config user.email` / `user.name` from `git_author` (the
-  signed-in Kody account). Do not invent or guess a git identity. Edit normally
-  — binary assets, multi-file refactors, and local build/test loops all work —
-  commit, push, then publish with `packagePublishExternalPush`. If that tool
-  returns `locked`, open the returned `approval_url` so the owner can promote
-  the named commit. Do not treat HEAD as live until `published_commit` moves.
-  Isolate-limit bundling: `guide:publish_large_packages`. When the OAuth token
-  is coarser than the export (Gmail drafts without send), lock after the first
-  publish — see [locked-gmail-drafts.md](./locked-gmail-drafts.md).
-- **Tool-only lane.** Without local filesystem/git access (MCP-only agents such
-  as ChatGPT / Claude / Grok mobile apps), create with `packageSave` (complete
-  UTF-8 text file set; no binary files) and edit through repo sessions
-  (`repoOpenSession`, `repoEditFiles`, `repoCommit`, then **`repoRunChecks`**
-  before `repoPublishSession`). `repoRunChecks` is the pre-publish validate for
-  hosts that cannot run the CLI. When a coding agent _can_ run `@kodycodes/cli`,
-  also use `kody dev` / `.kody/mocks.ts` / `--local` as optional local surface
-  tests — see `guide:package_lifecycle`.
-
-If a request needs binary assets, many-file changes, or local build/test loops
-and you are tool-only, tell the user the task fits a coding-capable agent better
-and confirm before proceeding.
+Steps for both:
+[Choose an authoring lane](./package-lifecycle.md#choose-an-authoring-lane).
 
 ## Package docs (`README.md` + `AGENTS.md`)
 
-Publish requires two non-empty root files. They are not interchangeable. Package
-docs and export JSDoc are two layers of progressive disclosure for agent
-guidance; see [Where agent guidance lives](./agent-guidance.md) before stuffing
-package specifics into memories or MCP server instructions.
+Two layers of agent guidance (see
+[Where agent guidance lives](./agent-guidance.md)):
 
-- **`README.md`** — human-focused. What the package does, who it is for,
-  prerequisites, setup, and how a person knows it is working. Include a concise
-  `## Intent` section. Do not treat this file as the agent runbook.
-- **`AGENTS.md`** — agent-focused. Imports, smoke-test calls, edge cases, and
-  other notes an agent needs to use or change the package. Do not dump that
-  runbook into `README.md`.
+- **`README.md`**: for people. What it does, who it is for, prerequisites,
+  setup, how to tell it works, and a short `## Intent`.
+- **`AGENTS.md`**: for agents. Imports, smoke-test calls, edge cases.
 
-Repo checks (`repoRunChecks`, `repoPublishSession`,
-`packagePublishExternalPush`) fail with a `docs` check when either file is
-missing or empty. Community install and platform codemods do not apply this
-gate, so existing listings stay forkable. The next author-driven publish of a
-package must add both files.
-
-New stubs from `packageGetGitRemote` (`create: true`) include placeholders for
-both files. Replace those placeholders before the first real publish.
+The `docs` check in `repoRunChecks`, `repoPublishSession` and
+`packagePublishExternalPush` rejects a missing or empty file. Community installs
+and codemods skip the gate, so old listings stay forkable; the next author
+publish must add both. `packageGetGitRemote` stubs ship placeholders: replace
+them before the first real publish.
 
 ## README Intent section
 
-Package intent is human-authored guidance, not a Kody primitive. Keep it in the
-root `README.md` so people (and search detail) see why the package exists.
-
-When you create or materially change a package:
-
-1. Include or maintain a `## Intent` section in `README.md`.
-2. Capture the user's goal in a few concrete sentences.
-3. Ask the user when the intent is unclear or underspecified.
-4. Update the intent only when you are confident the goal changed.
-5. If the user expands the package scope, update the section with the new scope.
-
-Do not add a package manifest field, runtime object, saved value, or other Kody
-primitive solely to track intent.
-
-README Intent is package-level. It does not replace per-export JSDoc. Search
-shows Intent and an Exports Purpose column side by side; Purpose comes from each
-export's JSDoc, not from this section.
+`## Intent` says in a few sentences why the package exists and what success
+means. Ask the user when the goal is unclear; update it only when the goal or
+scope changed. Do not add a manifest field or other primitive to track intent.
+Search shows Intent next to an Exports Purpose column that comes from JSDoc, not
+from Intent.
 
 ## Minimal shape
 
@@ -114,10 +78,7 @@ export's JSDoc, not from this section.
 This package exists to ...
 ```
 
-Keep the section concise. It should explain why the package exists and what
-success means for the user, not duplicate every implementation detail.
-
-`AGENTS.md` is a separate root file. A typical stub:
+`AGENTS.md` stub:
 
 ````md
 # Package Name
@@ -130,97 +91,34 @@ import main from 'kody:@scope/id'
 
 ## Smoke tests
 
-Before publish (`guide:package_lifecycle`): session lane — `repoRunChecks` then
-`repoPublishSession`; git lane — local checks, commit, push, then
-`packagePublishExternalPush` (sessions refuse unpublished HEAD). After publish,
-when Node ≥22 and the CLI are available, prefer local CLI execute
-(`guide:local_execute`). MCP-only hosts smoke with the matching post-publish
-surface (`packageAppFetch`, `packageSubscriptionDispatch`, webhook synthetic
-dispatch) or a static `kody:@…` import from `execute` when that tool is on the
-session.
+Before publish: `guide:package_lifecycle#validate-and-test-before-publish`.
+After publish: `guide:package_authoring#verify-your-publish`.
 
 ## Edge cases
 
-On exposed exports that publish or send, reject unknown input keys; see
-`guide:package_authoring#runtime-input-checking`.
+Exposed exports that publish or send reject unknown keys
+(`guide:package_authoring#runtime-input-checking`).
 ````
 
 ## Export JSDoc
 
-Search detail (`entity: "package:…"`) shows an Exports table whose **Purpose**
-column comes from each export's JSDoc. When JSDoc is missing, Purpose falls back
-to the generic string `Package export.` Agents skim that column first when
-choosing among sibling exports. Export-specific limits and call gotchas belong
-here, not in MCP server instructions or account memories
-([Where agent guidance lives](./agent-guidance.md)).
-
-TypeScript types and the export name give call shape when present. They do not
-say **when** or **why** to pick one export over another, and on exposed exports
-they do not protect callers who pass plain objects through `execute` (see
-[Runtime input checking](#runtime-input-checking)). README `## Intent` is
-package-scoped and often does not name every export. Neither replaces per-export
-JSDoc.
-
-Do not add a package manifest field, runtime object, saved value, or other Kody
-primitive solely to track export purpose. Put it in JSDoc on the exported
-function.
-
-When you create or materially change a public export:
-
-1. Write JSDoc immediately above the exported function (or above
-   `export default` for a local binding in the same file).
-2. Start with one line that states **what** the export does and **when** to call
-   it.
-3. Add `@param` for each input.
-4. Add `@returns`.
-5. Add `@example` that **imports** `kody:@scope/id/export` and **calls** it.
-
-If the export's `package.json` `exports` entry has a `types` condition, put the
-JSDoc on that types file — search reads the types module when it exists. JSDoc
-on an imported re-export (`export default foo` where `foo` is imported) is not
-attributed; implement the function in the export file (or a local binding in
-that file) so the comment sits on the exported symbol.
-
-```ts
-/**
- * Format a Discord moderation report for a channel.
- * Use when a human or job needs a readable summary of recent flags.
- *
- * @param input - Channel id and optional lookback window
- * @returns Markdown report body
- *
- * @example
- * import formatReport from 'kody:@scope/discord/format-report'
- *
- * const report = await formatReport({ channelId: '123' })
- */
-export default async function formatReport(input: {
-	channelId: string
-	lookbackHours?: number
-}): Promise<{ markdown: string }> {
-	return { markdown: '' }
-}
-```
-
-Treat missing or generic Purpose (`Package export.`) as unfinished work, the
-same as a missing README `## Intent` section.
+Each public export needs one line saying **what** it does and **when** to call
+it, then `@param`, `@returns`, and an `@example` that imports
+`kody:@scope/id/export` and calls it. Search's Exports **Purpose** column reads
+it; without JSDoc Purpose is `Package export.`, which is unfinished work.
+Placement rules (types files, re-exports):
+[Write export JSDoc](./package-export-jsdoc.md).
 
 ## Runtime input checking
 
-This rule applies to **exposed exports** — the surface agents call through
-`execute` with plain objects. Internal code can rely on TypeScript alone.
+Applies to **exposed exports** that agents call with plain objects through
+`execute`. TypeScript does not run at call time. For exports that publish, send,
+write remote records or otherwise act:
 
-On those export boundaries, TypeScript types do not run at call time, so a
-guessed or mistyped key is easy to ship. For exports that publish, send, write
-remote records, or otherwise change external intent, validate inputs at runtime
-and prefer one clear contract.
-
-1. **Fail on unknown keys (strict).** At the export entrypoint, parse the call
-   object with a schema that rejects unrecognized fields. Prefer
+1. **Reject unknown keys.** Parse the input with a strict schema. Prefer
    [`remix/data-schema`](https://www.npmjs.com/package/@remix-run/data-schema)
-   over Zod (smaller and faster in Worker isolates). Remix Schema's `object()`
-   strips unknown keys by default — pass `{ unknownKeys: 'error' }` for
-   agent-facing export inputs:
+   (smaller than Zod in Worker isolates); its `object()` strips unknown keys
+   unless you pass `{ unknownKeys: 'error' }`.
 
    ```ts
    import { object, optional, parse, string } from 'remix/data-schema'
@@ -244,46 +142,24 @@ and prefer one clear contract.
    }
    ```
 
-2. **Do not silently strip unknown params when a wrong key could change
-   intent.** Examples: reply vs new post, send vs draft, update vs create. If
-   the caller meant something the schema does not accept, reject with an error
-   that names the unknown key and the accepted shape. Silent drop turns a wrong
-   call into a successful action with the wrong meaning.
+2. **Never silently drop a key that could change intent** (reply vs new post,
+   send vs draft, update vs create). Name the unknown key and the accepted shape
+   in the error.
+3. **One contract, no alias sprawl.** If you accept a synonym, map it in code
+   and document it in JSDoc.
+4. **Show intent-critical mode in `dryRun` and confirmation results** so the
+   human confirms what will happen
+   ([dryRun](./package-lifecycle.md#test-the-scheduled-wrapper-before-enabling-its-schedule)).
 
-3. **One documented contract — no alias sprawl.** Prefer a single canonical
-   field name. If a package intentionally accepts a synonym, map it explicitly
-   in code and document that mapping in export JSDoc (and `AGENTS.md` when it is
-   an agent gotcha). Do not invent broad alias or compat layers for guessed
-   keys.
-
-4. **Surface intent-critical mode in dry-run and confirm results.** When the
-   export supports `dryRun` (or similar preview) or returns a confirmation
-   payload, include the fields that show what will happen — for example that
-   this is a reply to a specific id, or a new standalone post. Agents and humans
-   confirm mode from that result, not from the raw input alone. See
-   [Package lifecycle](./package-lifecycle.md) for when to use `dryRun` before
-   live mutations.
-
-Document the accepted input shape in export JSDoc `@param` / `@example`. Put
-agent-facing gotchas (strict keys, dry-run mode fields) in `AGENTS.md`.
+Document the shape in JSDoc `@param` / `@example`; put gotchas in `AGENTS.md`.
 
 ## Package app routing
 
-The rest of hosted apps is the [Package apps](./package-apps.md) playbook
-(`guide:package_apps`); this is the mount-prefix recipe they share.
-
-Production-hosted package apps live at
-`https://{username}.kody.run/<package-name>/<path>` (mount `/<package-name>`).
-Non-production runtimes may serve inline on the app origin at
-`/@{username}/packages/<package-name>/<path>` instead.
-
-Every package app receives only `/<path>` after the host strips the mount.
-Root-relative links such as `/audio/123` therefore escape the mount. Import
-`packageContext` from `kody:runtime` and build every in-app link, redirect,
-share/email URL, and OAuth callback against its public base. Remix apps prefix
-their route contract with `packageContext.appBasePath`; see
-[Package apps](./package-apps.md#remix-recipe). A fetch handler builds those
-URLs itself:
+Hosted apps live at `https://<package-name>--{username}.kody.run/<path>`
+(non-production may serve at `/@{username}/packages/<package-name>/<path>`). The
+handler sees `/<path>` with the mount stripped, so root-relative links escape
+it. Build links, redirects, share URLs and OAuth callbacks from
+`packageContext`:
 
 ```ts
 import { packageContext } from 'kody:runtime'
@@ -298,214 +174,176 @@ const audioUrl = new URL(
 )
 ```
 
-`hostedUrl` is the full public mount URL and `appBasePath` its origin-relative
-path (empty on a custom hostname). Kody derives both from the current username
-and package name, including after a rename or fork; never hard-code either
-segment.
+`hostedUrl` is the full mount URL; `appBasePath` is its path (empty when the app
+owns `/`). Both follow renames and forks; never hard-code them. Remix:
+[Remix recipe](./package-apps.md#remix-recipe). Everything else about apps:
+[Package apps](./package-apps.md).
 
 ## `kody.description` (short public tagline)
 
-`package.json#kody.description` is a **short public tagline**, not a feature
-dump. Aim for about **80–120 characters** (hard max **200**). Prefer outcome
-phrasing such as “Send transactional email via Resend” over inventory lists of
-exports, auth, or APIs.
-
-Put feature lists, API surface, auth notes, and longer human guidance in
-`README.md` (including `## Intent`), agent runbooks in `AGENTS.md`,
-`kody.searchText`, and [export JSDoc](#export-jsdoc) — not in
-`kody.description`. Catalog cards and Open Graph share cards reuse this field,
-so keep it concise.
+80 to 120 characters (max 200), outcome phrasing ("Send transactional email via
+Resend"). Catalog and Open Graph cards reuse it. Feature lists go in
+`README.md`, `AGENTS.md`, `kody.searchText` and JSDoc.
 
 ## `kody.category` (community browse)
 
-The Community catalog browses public packages by a closed category. Set
-`package.json#kody.category` to one of `integrations`, `examples`,
-`productivity`, `apps`, or `utilities` before making the package public. When
-the field is omitted, Kody infers a category from well-known tags such as
-`github` or `zero-auth`, or files the package under Other. Tags stay freeform
-search keywords; do not use `kody.tags` as a second category vocabulary.
+One of `integrations`, `examples`, `productivity`, `apps`, `utilities`. When
+omitted, Kody infers one from tags such as `github` or `zero-auth`, or uses
+Other. `kody.tags` stay freeform keywords.
 
 ## Package visibility
 
-New packages are always **private**. Visibility is a repo setting
-(`packageUpdate` `changes.visibility` or `repoUpdate`), not
-`package.json#private`. Ignore leftover `"private"` in manifests.
+New packages are **private**. Visibility is a repo setting (`packageUpdate`
+`changes.visibility` or `repoUpdate`), not `package.json#private` (ignored).
 
-- Public means default-branch HEAD is world-readable and forkable and the
-  package appears on `/community`.
-- Private is owner-only. Going private 404s public URLs; existing forks keep
-  their copies. Type the package slug to confirm (`confirm_name` for agents).
-- There are no MIT, logo, or README Intent **platform** gates to become public.
-  Agents run a personal-details hygiene pass before flipping public (below). The
-  Worker does not scan or block on that review. Publishing a version requires
-  non-empty root `README.md` and `AGENTS.md` (see
-  [Package docs](#package-docs-readmemd--agentsmd)).
+- Public: default-branch HEAD is world-readable, forkable and listed on
+  `/community`.
+- Private: owner-only; public URLs 404; existing forks keep their copies.
+  Confirm with the slug (`confirm_name` for agents).
+- No platform license, logo or Intent gate for public. Run the hygiene pass
+  below; the Worker does not scan for it.
 
 ### Personal-details hygiene before going public
 
-Before calling `packageUpdate` with `changes.visibility: "public"` or
-`communityPublish`, review source, README, Intent, description, tags, examples,
-and hardcoded identifiers for overly personal material.
-
-Treat as personal or too household-specific:
+Before `changes.visibility: "public"` or `communityPublish`, review source,
+README, Intent, description, tags, examples and hardcoded IDs for:
 
 - home addresses, private emails, phone numbers, family names
-- personal Discord or channel IDs
-- private calendar habits
-- one-off personal automation that only makes sense for one household
-- secrets, tokens, and internal-only URLs
+- personal Discord or channel IDs, private calendar habits
+- automation that only makes sense for one household
+- secrets, tokens, internal-only URLs
 
-If the package is clean, proceed.
+If you find any, do not publish. Tell the user, suggest how to generalize
+(parameterize IDs, use secrets or integrations, rename examples, keep a private
+fork for personal wiring), and wait for explicit go-ahead.
 
-If anything looks personal or hyper-specific to one person or household, **do
-not publish yet**. Tell the user what you found. Suggest how to generalize:
-parameterize identifiers, use secrets or integrations instead of hardcoded
-credentials, rename examples, strip PII, and keep a private fork for personal
-wiring. Wait for explicit go-ahead before flipping public.
+## `kody.wasm` (external WebAssembly)
+
+Where server `.wasm` imports are enabled, pin a binary that is too big for the
+repo (or built by someone else) to an https URL:
+
+```json
+{
+	"kody": {
+		"wasm": {
+			"./vendor/engine.wasm": {
+				"url": "https://cdn.example.com/engine-1.2.3.wasm",
+				"sha256": "<64 lowercase hex characters>"
+			}
+		}
+	}
+}
+```
+
+Import it like a repo file: `import engine from './vendor/engine.wasm'`. The
+[publish fetcher](../../packages/worker/src/package-runtime/package-wasm-externals.ts)
+fetches without credentials, checks the URL and every redirect, verifies
+`sha256` (15-second timeout, 16 MiB cap) and reuses the stored copy for the same
+pin. The path must not also exist in the repo. `target`: `"server"` (default),
+`"client"` (import with `?url`) or `"both"`.
+
+Declare provenance with `source` (repo and commit, or URL) and `build` (one-line
+recipe). An entry with only those two describes a committed `.wasm`. Checks show
+`no provenance declared` when both are missing.
 
 ## Work that does not fit a Worker isolate
 
-Package checks and publish rebuilds bundle every declared npm dependency inside
-a short-lived isolate. A large graph (PDF.js / `unpdf`, native addons, browsers,
-big WASM) can fail with an isolate memory or CPU reset even when the same import
-works in ad hoc `execute`.
-
-Do not vendor the library, switch to a dynamic import, or skip checks. Keep the
-Kody package as a thin orchestrator and run the heavy work in a process the
-owner operates. Open `search({ entity: "guide:heavy_work_offload" })` or, when
-only publish bundling is too big, `guide:publish_large_packages`.
+Checks and publish bundle every npm dependency in a short-lived isolate. Large
+graphs (PDF.js / `unpdf`, native addons, browsers, big WASM) can hit memory or
+CPU resets even when the import works in ad hoc `execute`. Do not vendor, switch
+to dynamic import, or skip checks. Keep the package as a thin orchestrator:
+`guide:heavy_work_offload`, or `guide:publish_large_packages` when only bundling
+is too big.
 
 ## Secret-using packages
 
-Password-manager items use [custom secret providers](./secret-providers.md)
-(`{{secret/<provider>:<ref>}}` and `kody.secretProvider`); that path is separate
-from user-secret grants.
+Declare each credential need in the manifest; the owner picks the credential by
+ID and approves hosts and placement. Call
+`(await credential('service')).fetch(url, init)`. Vault items map the same way
+([Credentials](./credentials.md)). Smoke-test with a read-only authenticated
+export before calling it ready.
 
-When a package will use user-scoped secrets (`{{secret:name}}` placeholders or
-`kody.secretMounts`):
+Packages still on legacy placeholders or `kody.secretMounts`:
 
-1. Ensure each secret exists (open `search({ entity: "guide:connect_secret" })`
-   / `search({ entity: "guide:secret_backed_integration" })`). New secrets
-   default to headers-only fill placement
-   ([Credentials](./credentials.md#keys-and-placeholders)).
-2. Self-authored packages and community forks the owner adopted on the website
-   after a real source review get automatic read/use access to user secrets
-   (host approval still applies; `secretSet` / `secretDisconnect` /
-   `secretDelete` still need an `allowed_packages` grant). After save/publish,
-   read `pending_secret_package_approvals` from the tool result — it is non-null
-   only for unadopted community forks.
-3. When pending approvals are present, either review the fork source and send
-   the user the `approval_url` from `communityForkAdopt` (only the owner can
-   adopt, on the website), or send the user `bulk_approval_url` / each
-   `approval_url`.
-4. Wait for approval or adoption (when required), then smoke-test from `execute`
-   with a static `kody:@scope/package/export` import. Use a read-only export or
-   a package-supported dry-run input that actually reads the approved secret
-   (for example an authenticated read-only API call), so the smoke test proves
-   secret access without external side effects. Dependents compose the same way:
-   they statically import the export; the stamp uses the owning package's grants
-   and `kody.secretMounts` without adding the dependent to `allowed_packages`.
-5. Only then treat the package as ready to run.
+1. Make sure each secret exists (`guide:connect_secret`,
+   `guide:secret_backed_integration`). New secrets default to headers-only
+   placement ([Credentials](./credentials.md#keys-and-placeholders)).
+2. Read `pending_secret_package_approvals` after save or publish. It is set for
+   unadopted forks, and for any package a non-empty `allowed_packages` list
+   excludes
+   ([tests](../../packages/worker/src/mcp/secrets/package-access.node.test.ts)).
+   `secretSet`, `secretDisconnect` and `secretDelete` from a package need
+   explicit grants.
+3. Send `bulk_approval_url` or each `approval_url`. For an unadopted fork you
+   can also send the `communityForkAdopt` link
+   ([adoption requires an Owner or Admin of the package's org](../../packages/worker/src/app/account-package-adopt.ts)).
+4. After approval, smoke-test a read-only or dry-run export that reads the
+   secret. Dependents that statically import it use the owner package's grants.
 
-Host approval (from an earlier ad hoc `execute` smoke test) is separate from
-package approval. Unadopted community-forked packages may need both;
-self-authored and adopted packages still need host approval when outbound calls
-require it.
+Host approval (from an ad hoc `execute`) is separate from package approval;
+unadopted forks may need both.
 
 ## Cross-package composition
 
-Import another package export, then call it, as search entity detail shows.
-
-- **Name known when you write the code** → static import, declared in
-  `package.json#kody.dependencies` in package source:
+- **Name known when writing code**: static import, declared in
+  `package.json#kody.dependencies`:
 
   ```ts
   import sendMail from 'kody:@scope/mailer/send'
   await sendMail({ to, subject, text })
   ```
 
-- **Name is data** (route table, config string, runtime choice) → computed
-  dynamic import,
-  [`execute` only](./package-lifecycle.md#saved-package-composition):
+- **Name is data**: `await import(specifier)`,
+  [`execute` only](./package-lifecycle.md#saved-package-composition).
+- **Exactly-once**: [workflows](../use/workflows.md).
+- **External HTTP clients**: [inbound webhooks](../use/webhooks.md).
 
-  ```ts
-  const mod = await import(specifier) // "kody:@scope/package/export"
-  await mod.default(params)
-  ```
-
-- **Exactly-once** → [workflows](../use/workflows.md), not a keyed invoke.
-- **External HTTP clients** → [inbound webhooks](../use/webhooks.md).
-
-**Declare the capabilities you call** in `kody.capabilities` (apps:
-`kody.app.capabilities`, covering imports too); publish and `kody dev check`
-warn on gaps
+Declare the capabilities you call in `kody.capabilities` (apps:
+`kody.app.capabilities`); publish and `kody dev check` warn on gaps
 ([ADR 0089](../contributing/decisions/0089-packages-declare-capabilities.md),
-[details](./package-apps.md#who-the-app-runs-as)).
-
-README, `AGENTS.md`, and export `@example` blocks follow the same rules: import
-and call; never demo a `packages` helper. Codemod
-`0008-packages-invoke-to-static-import` rewrites literal call sites and
-parseable Markdown examples; fix ambiguous or keyed sites by hand.
+[details](./package-apps.md#who-the-app-runs-as)). Docs and `@example` blocks
+import and call; never demo a `packages` helper. Codemod
+`0008-packages-invoke-to-static-import` rewrites literal call sites; fix keyed
+ones by hand.
 
 ## Ship Agent Skills
 
 Put `skills/<name>/SKILL.md` (with `name` and `description` frontmatter) in the
-package. Publish validates it and a malformed skill fails the publish. See
-[Ship Agent Skills in a package](./package-skills.md) (`guide:package_skills`).
+package; a malformed skill fails publish. See
+[Ship Agent Skills in a package](./package-skills.md).
 
 ## Verify your publish
 
-After publish succeeds — and after any required secret approvals — confirm every
-export's search Purpose is real JSDoc (not `Package export.`; see
-[Export JSDoc](#export-jsdoc)), then run synthetic smoke tests for every
-declared surface before calling the package complete. Synthetic invocations are
-real-surface runs with real side effects; use a deliberately visible
-irreversible-side-effect guard when a smoke test should stay safe.
+After publish (and any approvals), confirm each export's Purpose is real JSDoc,
+then smoke every declared surface. Synthetic runs are real runs with real side
+effects; guard irreversible effects.
 
-1. Read `test_hints` on the `packagePublishExternalPush` result when present. It
-   lists copy-pasteable calls for declared apps and subscription topics.
-2. **Exports and secret mounts** — statically import
-   `kody:@scope/package/export` from `execute` against a read-only export or
-   package-supported dry-run input that exercises approved secrets (see
-   [Secret-using packages](#secret-using-packages) above).
-3. **Package apps** — `packageAppFetch` with the scoped name or `package_id`
-   when the name is not known, plus the path, method, and body your handler
-   needs. Confirm `{ status, headers, body, truncated }` and any
-   `packageStorage()` side effects. See
-   [Package app fetch](../use/package-app-fetch.md) and the
-   [Package apps](./package-apps.md) playbook (`guide:package_apps`).
-4. **Subscriptions** — from interactive MCP, `packageSubscriptionDispatch` with
-   the scoped name (or `package_id` when the name is not known), `topic`, and
-   exactly one of `params` (fixture) or `email_message_id` (stored-mail replay)
-   for each declared topic. This verifies the handler you just published. Reuse
-   another package with a static `kody:@scope/package/export` import. See
-   [Synthetic event dispatch](../use/synthetic-event-dispatch.md) and the
-   [package subscriptions guide](./package-subscriptions.md#synthetic-dispatch).
-5. Optional UI checks — open `hosted_app_url` when the publish response includes
-   one; synthetic app fetches do not replace browser verification for layout,
-   OAuth redirects, or websocket facets.
-
-Only after `README.md` + `AGENTS.md`, README `## Intent`, per-export JSDoc, and
-these checks pass (or the user explicitly skips a surface) treat the package as
-ready to run.
+1. Use `test_hints` on the publish result when present (copy-paste calls for
+   apps and topics).
+2. **Exports**: statically import `kody:@scope/package/export` from `execute`;
+   use a read-only or dry-run export that exercises approved secrets.
+3. **Apps**: `appFetch` with `app: "@org/app"` (or `package_id`),
+   `synthetic: true`, path, method, body. Check
+   `{ status, headers, body, truncated }` and storage effects
+   ([App fetch](../use/app-fetch.md)).
+4. **Subscriptions**: `packageSubscriptionDispatch` with the package, `topic`,
+   and exactly one of `params` or `email_message_id`
+   ([Synthetic dispatch](./package-subscriptions.md#synthetic-dispatch)).
+5. **Webhooks**: `webhookSyntheticDispatch`
+   ([Synthetic smoke test](../use/webhooks.md#synthetic-smoke-test)).
+6. **UI** (optional): open `hosted_app_url`; synthetic fetches do not cover
+   layout, OAuth redirects or websockets.
 
 ## Package icon
 
-Put the list/identity mark at `.kody/icon.png` (or `.kody/icon.svg`,
-`.kody/icon.webp`, `.kody/icon.jpg`, `.kody/icon.jpeg`). Prefer a square visual
-with a simple silhouette that remains legible at 56 pixels. Keep it under 2 MiB
-and 16 megapixels. For a package that represents a product or service, use that
-product's official logo. Kody stores a 256-pixel WebP derivative of that source
-(or a generated package-name swirl when the repository has no icon).
+Put the list mark at `.kody/icon.png` (or `.svg`, `.webp`, `.jpg`, `.jpeg`):
+square, legible at 56 pixels, under 2 MiB and 16 megapixels. For a product or
+service package, use its official logo. Kody stores a 256-pixel WebP (or a
+generated swirl when there is no icon). App PWA icons (`icons/icon-192.png`,
+`public/`) stay in the product tree.
 
-`.kody/` is platform metadata, like `.github/`. Keep app PWA icons
-(`icons/icon-192.png`, `public/`) in the product tree — they are not the list
-mark.
-
-Publishing or pushing the package indexes the mark from the published commit.
-The first existing file wins in this order: `.kody/icon.*`, root `icon.*`, root
-`community-icon.*` (svg, png, webp, jpg, jpeg in each group), then
-`icons/icon-192.png` for package apps. When replacing an icon with a different
-format (for example svg → png), delete the superseded file in the same commit or
-the earlier path in that list keeps winning. `packageSave` is text-only; binary
-icons arrive through the Artifacts git / publish path.
+Publish or push indexes the mark from the published commit. First match wins:
+`.kody/icon.*`, root `icon.*`, root `community-icon.*` (svg, png, webp, jpg,
+jpeg each), then `icons/icon-192.png` for apps. When changing format, delete the
+old file in the same commit. `packageSave` is text-only; binary icons go through
+git.

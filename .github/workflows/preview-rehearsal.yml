@@ -87,9 +87,8 @@ jobs:
           CONFIRM: ${{ inputs.confirm }}
         run: |
           set -euo pipefail
-          # Keep in sync with resolveRehearsalWorkerName in
-          # tools/preview-rehearsal/d1-rehearsal.ts. This step runs before
-          # checkout so a bad name fails in seconds, not after npm ci.
+          # This step runs before checkout so a bad name fails in seconds,
+          # not after npm ci.
           resolve_rehearsal_preview_name() {
             local raw="$1"
             local name
@@ -148,10 +147,17 @@ jobs:
         uses: actions/setup-node@v6
         with:
           node-version: 26
-          cache: npm
+          package-manager-cache: false
 
       - name: 📥 Install Dependencies
-        run: npm ci
+        uses: ./.github/actions/npm-ci
+        with:
+          cache-node-modules: 'true'
+          npm-cache: 'true'
+
+      - name: 🌐 Install Chromium for password setup
+        if: inputs.action == 'seed'
+        run: npm run test:e2e:ensure
 
       - name: 📸 Snapshot (Kody JSON APIs, then D1 counts + bookmarks)
         if: inputs.action == 'snapshot'
@@ -189,7 +195,7 @@ jobs:
 
       - name: 📥 Download the snapshot to restore
         if: inputs.action == 'restore'
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v6
         with:
           run-id: ${{ inputs.snapshot_run_id }}
           github-token: ${{ github.token }}
@@ -272,7 +278,7 @@ jobs:
 
       - name: 📤 Upload artifact
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: preview-rehearsal-${{ inputs.action }}
           path: rehearsal-out

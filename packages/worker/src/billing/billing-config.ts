@@ -57,16 +57,13 @@ export function subscriptionHasPrice(
 }
 
 /** Stripe metadata that marks a subscription as Kody-owned. */
-export const kodySubscriptionMetadataKeys = [
-	'kody_org_id',
-	'kody_plan',
-] as const
+const kodySubscriptionMetadataKeys = ['kody_org_id', 'kody_plan'] as const
 
 /**
  * Every configured or retired Kody price id. Unmapped prices on the shared
  * Stripe account (other products) are never in this set.
  */
-export function getAllKodyPriceIds(env: BillingEnv): Array<string> {
+function getAllKodyPriceIds(env: BillingEnv): Array<string> {
 	return collectPriceIds([
 		getProPriceId(env),
 		getProYearlyPriceId(env),
@@ -75,7 +72,7 @@ export function getAllKodyPriceIds(env: BillingEnv): Array<string> {
 	])
 }
 
-export function subscriptionHasKodyPrice(
+function subscriptionHasKodyPrice(
 	env: BillingEnv,
 	subscription: StripeSubscription,
 ): boolean {
@@ -83,7 +80,7 @@ export function subscriptionHasKodyPrice(
 	return subscription.items.data.some((item) => kodyPrices.has(item.price.id))
 }
 
-export function subscriptionHasKodyMetadata(
+function subscriptionHasKodyMetadata(
 	subscription: StripeSubscription,
 ): boolean {
 	const metadata = subscription.metadata
@@ -171,6 +168,8 @@ const subscriptionStatusSignalRank: Record<string, number> = {
 }
 
 export type ResolvedSubscriptionPlan = {
+	giftTrialFirstChargeAt?: string
+	giftTrialSingleInvoicePromo?: true
 	stripePlan: PlanName | null
 	/**
 	 * True when the subscription that granted `stripePlan` uses the
@@ -305,6 +304,7 @@ export function getMatchingPriceIdsForPlan(
  * keeps the same reference. The raw id alone is NOT sufficient (legacy
  * accounts may be a plain SHA-256 of the email), so this is HMAC'd with the
  * deployment cookie secret.
+ * Remove when: no org still has the legacy equal-id shape (`orgs.id` equals the person's stable user id, #3053).
  */
 export async function createBillingLinkReference(
 	env: Pick<Env, 'COOKIE_SECRET'>,

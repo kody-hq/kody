@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { Button } from '../components/button.tsx'
 import type { CSSObject } from '@emotion/react'
 import { useMutation } from '@tanstack/react-query'
 import { useState } from 'react'
@@ -15,10 +16,6 @@ import {
 	fallbackDefaultBranchName,
 	getPackageTreeHref,
 } from '#universal/package-files.ts'
-import {
-	getDangerPillCss,
-	getGhostButtonCss,
-} from '#universal/styles/style-primitives.ts'
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import { detailArticleCss } from '../components/community-detail-sections.tsx'
 import { renderIcon } from '../components/icon.tsx'
@@ -26,7 +23,7 @@ import {
 	PackageRepoTabPanel,
 	renderPackageRepoChrome,
 } from '../components/package-repo-nav.tsx'
-import { SiteLink } from '../components/site-link.tsx'
+import { TextLink } from '../components/text-link.tsx'
 import { UserAvatar } from '../components/user-avatar.tsx'
 import { usePageInvalidation } from '../page-invalidation.ts'
 import { useSubmitterScope } from '../use-submitter-scope.ts'
@@ -120,7 +117,7 @@ export function PackageAppConnectedPeopleRoute({
 				<span css={personTextCss}>
 					<span css={rowNameCss}>
 						{person.profileHref ? (
-							<SiteLink href={person.profileHref}>{name}</SiteLink>
+							<TextLink href={person.profileHref}>{name}</TextLink>
 						) : (
 							name
 						)}
@@ -139,10 +136,10 @@ export function PackageAppConnectedPeopleRoute({
 					</ul>
 				</span>
 				<span css={rowActionsCss}>
-					<button
+					<Button
 						type="button"
 						disabled={busy != null}
-						css={getDangerPillCss({ size: 'sm' })}
+						variant="danger"
 						aria-label={
 							isArmed
 								? `Confirm sign out ${name}`
@@ -164,7 +161,7 @@ export function PackageAppConnectedPeopleRoute({
 							: isArmed
 								? 'Confirm sign out'
 								: 'Sign out'}
-					</button>
+					</Button>
 				</span>
 			</li>
 		)
@@ -182,12 +179,12 @@ export function PackageAppConnectedPeopleRoute({
 				css={pagerCss}
 			>
 				{view.page > 1 ? (
-					<SiteLink
+					<Button
 						href={pageHref(Math.min(view.page - 1, pageCount))}
-						css={getGhostButtonCss({ size: 'sm' })}
+						variant="secondary"
 					>
 						Newer
-					</SiteLink>
+					</Button>
 				) : null}
 				{outOfRange ? null : (
 					<span css={mutedCopyCss}>
@@ -195,12 +192,9 @@ export function PackageAppConnectedPeopleRoute({
 					</span>
 				)}
 				{view.page < pageCount ? (
-					<SiteLink
-						href={pageHref(view.page + 1)}
-						css={getGhostButtonCss({ size: 'sm' })}
-					>
+					<Button href={pageHref(view.page + 1)} variant="secondary">
 						Older
-					</SiteLink>
+					</Button>
 				) : null}
 			</nav>
 		)
@@ -221,6 +215,7 @@ export function PackageAppConnectedPeopleRoute({
 				viewerCanManage: shell.viewerCanManage,
 				viewerCanManageAccess: shell.viewerCanManageAccess,
 				viewerCanSeeConnectedPeople: true,
+				openMergeRequestCount: shell.openMergeRequestCount,
 				active: 'connected-people',
 				filesHref: getPackageTreeHref({
 					username,
@@ -277,7 +272,7 @@ const personTextCss: CSSObject = {
 
 const allowsCss: CSSObject = {
 	margin: 0,
-	paddingLeft: '1.1rem',
+	paddingLeft: spacing.md,
 	display: 'grid',
 	gap: '0.1rem',
 	fontSize: typography.fontSize.sm,
@@ -289,5 +284,4 @@ const pagerCss: CSSObject = {
 	alignItems: 'center',
 	justifyContent: 'space-between',
 	gap: spacing.md,
-	marginTop: spacing.md,
 }

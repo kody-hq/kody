@@ -15,24 +15,22 @@ import { repoCheckKinds } from '#worker/repo/checks.ts'
 import { canonicalJsonStringify } from '@kody-internal/shared/canonical-json.ts'
 import { resolveHostedPackageAppUrl } from '@kody-internal/shared/public-urls.ts'
 import { resolvePublicPackageAppLocation } from '#worker/package-app-public-url.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError, isMcpCallerError } from '#mcp/caller-error.ts'
 import { readLastCheckStep } from '#worker/repo/isolated-check-phases.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
-import {
-	defaultDurableEscalationBudgetMs,
-	runWithDurableEscalation,
-} from '#mcp/capabilities/durable-escalation.ts'
+import { dispatchDurableRun } from '#mcp/capabilities/durable-escalation.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import * as Sentry from '@sentry/cloudflare'
 import {
+	durableObjectResetRetriesExhaustedMessage,
 	isDurableObjectIsolateResourceLimitResetError,
 	isTransientDurableObjectResetError,
 } from '#worker/durable-object-reset-retry.ts'
-import { isExternalPublishSnapshotTooLargeMessage } from '#worker/repo/external-publish-clone.ts'
+import { notePackageAppPublishRequester } from '#worker/package-runtime/package-app-authority.ts'
 import {
 	externalPublishResourceLimitMessage,
-	isPublishComputeLimitMessage,
+	isPublishUserComputeLimitFailure,
 	type RepoCheckStep,
 } from '#worker/repo/isolated-runner-limit-message.ts'
 import { getPackageAppBaseUrl } from '#worker/app-base-url.ts'
@@ -74,6 +72,9 @@ import {
 } from '#worker/package-registry/package-test-hints.ts'
 import { repoSessionRpc } from '#worker/repo/repo-session-rpc.ts'
 import { resolveArtifactSourceHead } from '#worker/repo/artifacts.ts'
+import { routes } from '#universal/routes.ts'
+import { buildArtifactsHeadChangedBeforePublishMessage } from '#worker/repo/publish-concurrency-caller-error.ts'
+import { assertPackagePublishCurrent } from '#mcp/capabilities/repo/assert-package-publish-current.ts'
 import { rebuildPublishedPackageArtifactsViaRepoSession } from '#mcp/capabilities/repo/package-artifact-rebuild.ts'
 import { settleFailedPublishRebuild } from '#mcp/capabilities/repo/settle-failed-publish-rebuild.ts'
 import {
@@ -90,10 +91,6 @@ import {
 } from '#mcp/secrets/pending-package-secret-approvals.ts'
 import { buildCredentialAllowedPackagesPublishWarningNotice } from '#worker/credentials/credential-allowed-packages-publish-warning.ts'
 import { loadPublishedEntitySource } from '#worker/repo/published-source.ts'
-import {
-	buildPackagePublishApprovalUrl,
-	createPackagePublishLockedMessage,
-} from '#worker/package-registry/package-publish-lock.ts'
 import { buildPackageCapabilityApprovalUrl } from '#worker/package-capabilities/capability-approval-url.ts'
 import { createCredentialNeedsApprovalMessage } from '#worker/credentials/credential-needs-approval.ts'
 import type { ApprovalViewer } from '#worker/approval-bundles/item-views.ts'
@@ -103,23 +100,50 @@ import {
 } from '#worker/approval-bundles/paused-publishes.ts'
 import { optionalApprovalViewerForCaller } from './approval-bundle-shared.ts'
 import {
+	heldForApprovalStatusDescription,
+	heldForApprovalStatusShape,
+	appAccessApprovalNoticeSchema,
+	loadAppAccessApprovalNotice,
+	loadHeldForApprovalPublishStatus,
+	type HeldForApprovalPublishStatus,
+} from './held-for-approval-publish-status.ts'
+import {
 	credentialNeedChangeSchema,
 	pendingPackageSecretApprovalsSchema,
 } from './shared.ts'
 import { resolveOwnedPackageSource } from './resolve-package-source.ts'
+import { getSavedPackageById } from '#worker/package-registry/repo.ts'
 import {
 	reportCapabilityProgress,
 	type McpReportProgress,
 } from '#mcp/progress.ts'
+import { isUserCodeError } from '#worker/user-code-error.ts'
 import {
 	readPromotedVersionFromManifest,
 	resolveListingBehindPublishHint,
 } from '#worker/community/resolve-listing-behind-publish-hint.ts'
 import { buildUpdatePublicListingHref } from '#universal/update-public-listing.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
-	decidePublishRoute,
-	publishRouteDeps,
-} from '#worker/publish-offload/publish-routing.ts'
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
+
+const publishBuildRoutingAttemptSchema = z.object({
+	target: z.string(),
+	name: z.string().optional(),
+	outcome: z.string(),
+	reason: z.string().optional(),
+})
+
+const publishBuildRoutingInputSchema = z.object({
+	via: z.string(),
+	fellBackToCloud: z.boolean(),
+	reason: z.string().nullable(),
+	attempts: z.array(publishBuildRoutingAttemptSchema),
+})
+
+type PublishBuildCloudRouting = z.infer<typeof publishBuildRoutingInputSchema>
 
 const inputSchema = z.object({
 	package_id: z.string().min(1).optional().describe(packageIdLookupDescription),
@@ -139,6 +163,8 @@ const inputSchema = z.object({
 	 * capability stamps this into durableParams; agents must not set it.
 	 */
 	baseline_published_commit: z.string().nullable().optional(),
+	/** The Artifacts HEAD this durable run was enqueued for. */
+	expected_head: z.string().min(1).optional(),
 	publish_build_id: z
 		.string()
 		.min(1)
@@ -154,6 +180,11 @@ const inputSchema = z.object({
 		.describe(
 			'Execution context name or id to build this publish on, or "cloud" (execution-contexts and publish-offload flags). Overrides the package\'s kody.publish.execution.context binding and your chain, and never falls back. Without it, a bound package builds only on its bound context, and any other package follows your execution context chain like execute (contexts in order, Kody cloud last unless the chain is strict).',
 		),
+	/**
+	 * Internal durable handoff: routing decision when the durable publish built
+	 * on Kody cloud. Stamped by the publish workflow; agents must not set it.
+	 */
+	publish_build_routing: publishBuildRoutingInputSchema.optional(),
 })
 
 const externalPublishRetryDelaysMs = [100, 500] as const
@@ -162,9 +193,12 @@ const publishBuildOriginSchema = z
 	.object({
 		origin: z.enum(['cloud', 'cli', 'context']),
 		context_name: z.string().nullable(),
+		fell_back_to_cloud: z.boolean().optional(),
+		fallback_reason: z.string().nullable().optional(),
+		attempts: z.array(publishBuildRoutingAttemptSchema).optional(),
 	})
 	.describe(
-		"Where this version was built: Kody cloud, the publisher's CLI (--build local), or one of their execution contexts (--build context).",
+		"Where this version was built: Kody cloud, the publisher's CLI (--build local), or one of their execution contexts (--build context or chain). Includes fell_back_to_cloud, fallback_reason, and attempts when chain routing fell back to cloud.",
 	)
 
 /**
@@ -182,33 +216,30 @@ export function publishRequesterPersonId(
 
 /** Memory/CPU limit errors {@link throwIfExternalPublishResourceLimit} turns terminal. */
 function isExternalPublishResourceLimitError(error: unknown) {
-	if (error instanceof McpCallerError) return false
+	if (isMcpCallerError(error)) return false
 	if (isDurableObjectIsolateResourceLimitResetError(error)) return true
-	const message = getErrorMessage(error)
-	return (
-		isExternalPublishSnapshotTooLargeMessage(message) ||
-		isPublishComputeLimitMessage(message)
-	)
+	return isPublishUserComputeLimitFailure(error)
 }
 
 function throwIfExternalPublishResourceLimit(
 	error: unknown,
 	step: RepoCheckStep | null = null,
+	offloadedBuild = false,
 ): never | void {
-	if (error instanceof McpCallerError) throw error
+	if (isMcpCallerError(error)) throw error
 	if (isDurableObjectIsolateResourceLimitResetError(error)) {
-		throw new McpCallerError(externalPublishResourceLimitMessage(step), {
-			cause: error,
-		})
+		throw new McpCallerError(
+			isPublishUserComputeLimitFailure(error)
+				? getErrorMessage(error)
+				: externalPublishResourceLimitMessage(step, offloadedBuild),
+			{ cause: error },
+		)
 	}
 	const message = getErrorMessage(error)
 	// A publish step that hit the limit in its own throwaway isolate: the
 	// message already names the step and what to do, and a retry of the
 	// same tree would hit it again.
-	if (
-		isExternalPublishSnapshotTooLargeMessage(message) ||
-		isPublishComputeLimitMessage(message)
-	) {
+	if (isPublishUserComputeLimitFailure(error)) {
 		throw new McpCallerError(message, { cause: error })
 	}
 }
@@ -219,6 +250,13 @@ function bundleCheckFailedFromRebuildError(error: unknown) {
 		ok: false as const,
 		message: getErrorMessage(error),
 	}
+}
+
+function failureDuringPublishPhase(error: unknown, phase: string) {
+	const ErrorType = isMcpCallerError(error) ? McpCallerError : Error
+	return new ErrorType(`Failed while ${phase}: ${getErrorMessage(error)}`, {
+		cause: error,
+	})
 }
 
 function logExternalPublishRetry(input: {
@@ -258,35 +296,20 @@ function logExternalPublishRetry(input: {
 	}
 }
 
-function assertNotAborted(signal: AbortSignal | undefined) {
-	if (signal?.aborted) {
-		throw new DOMException('The publish attempt was aborted.', 'AbortError')
-	}
-}
-
-async function delay(ms: number, signal?: AbortSignal) {
-	assertNotAborted(signal)
-	if (!signal) {
-		await new Promise((resolve) => setTimeout(resolve, ms))
-		return
-	}
-	await new Promise<void>((resolve, reject) => {
-		const timer = setTimeout(() => {
-			signal.removeEventListener('abort', onAbort)
-			resolve()
-		}, ms)
-		const onAbort = () => {
-			clearTimeout(timer)
-			reject(new DOMException('The publish attempt was aborted.', 'AbortError'))
-		}
-		signal.addEventListener('abort', onAbort, { once: true })
-	})
+async function delay(ms: number) {
+	await new Promise((resolve) => setTimeout(resolve, ms))
 }
 
 const checkSchema = z.object({
 	kind: z.enum(repoCheckKinds),
 	ok: z.boolean(),
 	message: z.string(),
+	failureOrigin: z
+		.enum(['platform', 'author'])
+		.optional()
+		.describe(
+			'platform when Kody infrastructure failed the check, not the package; retry instead of editing it.',
+		),
 })
 
 const staticDependentItemSchema = z
@@ -485,6 +508,13 @@ const allowedPackagesPublishNoticeSchema = z
 		'Warning when this package fills a user credential whose allowed-packages list excludes it. Kody denies those uses at runtime for every package, including self-authored and adopted ones. Null/omitted when there is nothing to warn about. Does not block publish.',
 	)
 
+const oidcWebhookPublishNoticeSchema = z
+	.string()
+	.optional()
+	.describe(
+		'Warning for existing oidc-jwt webhooks without a sender pin. Does not block publish.',
+	)
+
 const artifactsRebuiltSchema = z
 	.boolean()
 	.describe(
@@ -509,12 +539,12 @@ const externalPushRestoreSentryScope =
 	'packagePublishExternalPush.restore-after-rebuild-failure'
 
 /**
- * Tip moved relative to the publish request start (or the interactive call
- * that dispatched this durable run). The overlapping inline attempt may have
- * advanced D1 before durable re-entry, so RepoSession tip==HEAD alone is not
- * enough to call the result a no-op.
+ * Tip moved relative to the call that dispatched this durable run. An
+ * earlier attempt of the durable step may have advanced D1 before this
+ * re-entry, so RepoSession tip==HEAD alone is not enough to call the result a
+ * no-op.
  */
-export function publishTipMovedRelativeToBaseline(input: {
+function publishTipMovedRelativeToBaseline(input: {
 	baselinePublishedCommit: string | null | undefined
 	publishedCommit: string
 }) {
@@ -540,6 +570,8 @@ const outputSchema = z.discriminatedUnion('status', [
 		static_dependents: staticDependentsSchema,
 		pending_secret_package_approvals: pendingPackageSecretApprovalsSchema,
 		allowed_packages_publish_notice: allowedPackagesPublishNoticeSchema,
+		oidc_webhook_publish_notice: oidcWebhookPublishNoticeSchema,
+		app_access_approval_notice: appAccessApprovalNoticeSchema,
 		listing: communityListingBehindHintSchema.optional(),
 		phase_timings: publishPhaseTimingsSchema,
 		build_origin: publishBuildOriginSchema.optional(),
@@ -551,18 +583,10 @@ const outputSchema = z.discriminatedUnion('status', [
 		message: z.string(),
 	}),
 	z.object({
-		status: z.literal('locked'),
+		status: z.literal('protected'),
 		previous_commit: z.string().nullable(),
-		pending_commit: z
-			.string()
-			.describe(
-				'Full 40-character SHA-1 of the HEAD commit that passed checks. Promote it on the website approval page. Do not abbreviate it.',
-			),
-		approval_url: z
-			.string()
-			.describe(
-				'Owner page for pending_commit. The commit query is that full 40-character SHA-1.',
-			),
+		pending_commit: z.string(),
+		merge_request_url: z.string(),
 		message: z.string(),
 	}),
 	z.object({
@@ -596,7 +620,7 @@ const outputSchema = z.discriminatedUnion('status', [
 			.string()
 			.optional()
 			.describe(
-				'Deprecated and no longer returned: it was an internal check-attempt id that runGet cannot load. Use workflowRunList for a dispatched publish.',
+				'Deprecated and no longer returned: it was an internal check-attempt id that runGet cannot load. Use packageRunResult for a dispatched publish.',
 			),
 	}),
 	z.object({
@@ -617,10 +641,33 @@ const outputSchema = z.discriminatedUnion('status', [
 		static_dependents: staticDependentsSchema,
 		pending_secret_package_approvals: pendingPackageSecretApprovalsSchema,
 		allowed_packages_publish_notice: allowedPackagesPublishNoticeSchema,
+		oidc_webhook_publish_notice: oidcWebhookPublishNoticeSchema,
+		app_access_approval_notice: appAccessApprovalNoticeSchema,
 		listing: communityListingBehindHintSchema.optional(),
 		phase_timings: publishPhaseTimingsSchema,
 		build_origin: publishBuildOriginSchema.optional(),
 	}),
+	z
+		.object({
+			status: z.literal('held_for_approval'),
+			unmappable_credentials_notice: z.string().nullable().optional(),
+			previous_commit: z
+				.string()
+				.nullable()
+				.describe('The package tip before this publish request.'),
+			...heldForApprovalStatusShape,
+			hosted_app_url: z.string().nullable(),
+			test_hints: packageTestHintsSchema.optional(),
+			static_dependents: staticDependentsSchema,
+			pending_secret_package_approvals: pendingPackageSecretApprovalsSchema,
+			allowed_packages_publish_notice: allowedPackagesPublishNoticeSchema,
+			oidc_webhook_publish_notice: oidcWebhookPublishNoticeSchema,
+			app_access_approval_notice: appAccessApprovalNoticeSchema,
+			listing: communityListingBehindHintSchema.optional(),
+			phase_timings: publishPhaseTimingsSchema,
+			build_origin: publishBuildOriginSchema.optional(),
+		})
+		.describe(heldForApprovalStatusDescription),
 	z.object({
 		status: z.literal('dispatched'),
 		workflow_id: z.string(),
@@ -635,15 +682,33 @@ const outputSchema = z.discriminatedUnion('status', [
 
 type PublishExternalPushResult = z.infer<typeof outputSchema>
 
-/** Only builds made outside the cloud (publish-offload) say where they ran. */
+/** Builds report where they ran and any chain fallback reason. */
 function buildOriginField(
 	uploadedBuild: UploadedPublishBuildRef | null | undefined,
+	cloudRouting?: PublishBuildCloudRouting | null,
 ) {
-	if (!showBuildOrigin || !uploadedBuild) return {}
+	if (!showBuildOrigin) return {}
+	if (uploadedBuild) {
+		return {
+			build_origin: {
+				origin: uploadedBuild.origin,
+				context_name: uploadedBuild.contextName ?? null,
+				fell_back_to_cloud: false,
+			},
+		}
+	}
+	if (!cloudRouting) return {}
 	return {
 		build_origin: {
-			origin: uploadedBuild.origin,
-			context_name: uploadedBuild.contextName ?? null,
+			origin: 'cloud' as const,
+			context_name: null,
+			fell_back_to_cloud: cloudRouting.fellBackToCloud,
+			...(cloudRouting.fellBackToCloud && cloudRouting.reason
+				? { fallback_reason: cloudRouting.reason }
+				: {}),
+			...(cloudRouting.attempts.length > 0
+				? { attempts: cloudRouting.attempts }
+				: {}),
 		},
 	}
 }
@@ -654,20 +719,25 @@ type PublishedResult = Extract<
 >
 
 /**
- * Fields every success status (published, already_published) returns, so a
- * new optional field cannot land on only one path.
+ * Fields every status whose commit was recorded (published,
+ * already_published, held_for_approval) returns, so a new optional field
+ * cannot land on only one path.
  */
-function publishSuccessFields(input: {
+function publishRecordedFields(input: {
 	extras: {
 		hosted_app_url: PublishedResult['hosted_app_url']
 		testHints?: PublishedResult['test_hints'] | null
 		static_dependents: PublishedResult['static_dependents']
 		pending_secret_package_approvals: PublishedResult['pending_secret_package_approvals']
 		allowed_packages_publish_notice: PublishedResult['allowed_packages_publish_notice']
+		oidc_webhook_publish_notice?: string | null
+		app_access_approval_notice: string | null
+		held: HeldForApprovalPublishStatus | null
 		listing?: PublishedResult['listing'] | null
 	}
 	phaseTimings: PublishPhaseTimings
 	uploadedBuild: UploadedPublishBuildRef | null | undefined
+	cloudRouting?: PublishBuildCloudRouting | null
 }) {
 	const { extras } = input
 	return {
@@ -676,9 +746,15 @@ function publishSuccessFields(input: {
 		static_dependents: extras.static_dependents,
 		pending_secret_package_approvals: extras.pending_secret_package_approvals,
 		allowed_packages_publish_notice: extras.allowed_packages_publish_notice,
+		...(extras.oidc_webhook_publish_notice
+			? { oidc_webhook_publish_notice: extras.oidc_webhook_publish_notice }
+			: {}),
+		...(extras.app_access_approval_notice
+			? { app_access_approval_notice: extras.app_access_approval_notice }
+			: {}),
 		...(extras.listing ? { listing: extras.listing } : {}),
 		phase_timings: input.phaseTimings,
-		...buildOriginField(input.uploadedBuild),
+		...buildOriginField(input.uploadedBuild, input.cloudRouting),
 	}
 }
 
@@ -775,9 +851,30 @@ async function getPublishedPackageTestHints(input: {
 			kodyId: input.kodyId,
 			enablementTriggers,
 		})
-	} catch {
+	} catch (error) {
+		reportHandledError('get-published-package-test-hints', error)
 		return undefined
 	}
+}
+
+/**
+ * The publish renames the saved package to the published manifest name, so
+ * links in the result read the row again instead of the pre-publish name.
+ */
+async function readPublishedPackageIdentity(input: {
+	env: Env
+	ownerUserId: OwnerId
+	packageId: string
+	kodyId: string
+	name: string
+}) {
+	const saved = await getSavedPackageById(input.env.APP_DB, {
+		userId: input.ownerUserId,
+		packageId: input.packageId,
+	})
+	return saved
+		? { kodyId: saved.kodyId, name: saved.name }
+		: { kodyId: input.kodyId, name: input.name }
 }
 
 async function resolvePublishedHostedAppUrl(input: {
@@ -863,7 +960,11 @@ async function getPendingSecretApprovalsForPublishedPackage(input: {
 				storageId: null,
 			},
 		})
-	} catch {
+	} catch (error) {
+		reportHandledError(
+			'get-pending-secret-approvals-for-published-package',
+			error,
+		)
 		return null
 	}
 }
@@ -897,7 +998,11 @@ async function getAllowedPackagesPublishNoticeForPublishedPackage(input: {
 			kodyId: input.kodyId,
 			files: published.files,
 		})
-	} catch {
+	} catch (error) {
+		reportHandledError(
+			'get-allowed-packages-publish-notice-for-published-package',
+			error,
+		)
 		return null
 	}
 }
@@ -984,12 +1089,13 @@ export type ExternalPublishSemanticInput = {
 	allowForce: boolean
 	destructiveOverwriteConfirmed: boolean
 	publishBuildId?: string
+	context?: string
 }
 
 export function buildExternalPublishIdempotencyParts(
 	input: ExternalPublishSemanticInput,
 ) {
-	// Caller identity is applied by runWithDurableEscalation (RunLog workflow
+	// Caller identity is applied by dispatchDurableRun (RunLog workflow
 	// projections are user-scoped). Distinct delegates may each dispatch for
 	// the same publish; that is safe because re-invoking publish when
 	// published_commit already matches HEAD is idempotent (no D1 tip write).
@@ -999,23 +1105,13 @@ export function buildExternalPublishIdempotencyParts(
 	// runs still dedupe on this key; a terminal failure (including a durable
 	// run whose publish did not publish) releases it so the same commit can
 	// publish again.
-	// `v2`: runs from before non-published outcomes failed the workflow were
-	// recorded complete even when checks failed, so they must not keep
-	// deduping a retry of the same commit.
+	// Older workflow runs could publish a different HEAD from the one they
+	// were enqueued for. Only dedupe against runs with the commit check.
 	return [
 		'packagePublishExternalPush',
-		'v2',
+		'v3',
 		canonicalJsonStringify(input),
 	] as const
-}
-
-function shouldEscalateExternalPublish(executionOrigin: string | undefined) {
-	// Fail closed: only interactive MCP calls escalate. Missing origin and
-	// background (durable workflow re-entry) must not create another workflow.
-	// package-workflows invokeInlineWorkflowCode always sets background today;
-	// requiring an explicit interactive origin still prevents a self-replicating
-	// chain if any future path forgets to set it.
-	return executionOrigin === 'interactive'
 }
 
 async function runExternalPublishAttempt(input: {
@@ -1036,9 +1132,9 @@ async function runExternalPublishAttempt(input: {
 		repo_id: string
 	}
 	/**
-	 * Tip before this publish request (and before any overlapping inline
-	 * attempt that may have advanced D1). Durable re-entry must pass the
-	 * interactive request's baseline, not a fresh D1 read.
+	 * Tip before this publish request (and before any earlier attempt of the
+	 * durable step that may have advanced D1). Durable re-entry must pass the
+	 * dispatching request's baseline, not a fresh D1 read.
 	 */
 	baselinePublishedCommit: string | null
 	newCommit: string
@@ -1047,15 +1143,28 @@ async function runExternalPublishAttempt(input: {
 	requestedByUserId: string | null
 	publisherRequest?: RequestContext | null
 	approvalViewer: ApprovalViewer | null
-	signal?: AbortSignal
 	reportProgress?: McpReportProgress
+	durableReentry?: boolean
 	/** Publish offload: persist this verified upload instead of rebuilding. */
 	uploadedBuild?: UploadedPublishBuildRef | null
+	/** Durable publish cloud routing metadata (when built on Kody cloud). */
+	cloudRouting?: PublishBuildCloudRouting | null
 }): Promise<Exclude<PublishExternalPushResult, { status: 'dispatched' }>> {
+	const assertCurrent = (commit: string) =>
+		assertPackagePublishCurrent({
+			env: input.env,
+			sourceId: input.source.id,
+			userId: input.ownerUserId,
+			commit,
+		})
 	const maxAttempts = externalPublishRetryDelaysMs.length + 1
 	let lastTransientError: unknown = null
+	let phase = ''
+	const rebuildPhase = input.uploadedBuild
+		? 'finalizing the uploaded build'
+		: 'rebuilding published artifacts'
 	for (let attemptIndex = 0; attemptIndex < maxAttempts; attemptIndex += 1) {
-		assertNotAborted(input.signal)
+		phase = 'checking and recording the source commit'
 		const attempt = attemptIndex + 1
 		const sessionId =
 			attemptIndex === 0
@@ -1071,28 +1180,33 @@ async function runExternalPublishAttempt(input: {
 						: `Publish attempt ${attempt}/${maxAttempts} — giving the repo another nudge…`,
 			})
 			const publishStartedAt = Date.now()
-			const result = await repoSessionRpc(
-				input.env,
-				sessionId,
-			).publishFromExternalRef({
-				sessionId,
-				sourceId: input.source.id,
-				userId: input.ownerUserId,
-				newCommit: input.newCommit,
-				expectedHead: input.newCommit,
-				allowForce: input.allowForce,
-				destructiveOverwriteConfirmed: input.destructiveOverwriteConfirmed,
-				baseUrl: input.baseUrl,
-				rebuildPackageArtifacts: false,
-				expectedPackageScope: input.expectedPackageScope,
-				requestedByUserId: input.requestedByUserId,
-				publisherRequest: input.publisherRequest ?? null,
-				deferBundleCheckToRebuild: true,
-				// The publish builder typechecked this exact tree (verified by hash).
-				...(input.uploadedBuild ? { typecheckRanOffWorker: true } : {}),
-			})
+			const result = await withDeadline(
+				{
+					label: 'repo_session.publish_from_external_ref',
+					timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+				},
+				() =>
+					repoSessionRpc(input.env, sessionId).publishFromExternalRef({
+						sessionId,
+						sourceId: input.source.id,
+						userId: input.ownerUserId,
+						newCommit: input.newCommit,
+						expectedHead: input.newCommit,
+						allowForce: input.allowForce,
+						destructiveOverwriteConfirmed: input.destructiveOverwriteConfirmed,
+						baseUrl: input.baseUrl,
+						rebuildPackageArtifacts: false,
+						expectedPackageScope: input.expectedPackageScope,
+						requestedByUserId: input.requestedByUserId,
+						publisherRequest: input.publisherRequest ?? null,
+						deferBundleCheckToRebuild: true,
+						// The publish builder typechecked this exact tree (verified by hash).
+						...(input.uploadedBuild
+							? { uploadedBuildId: input.uploadedBuild.buildId }
+							: {}),
+					}),
+			)
 			const publishMs = Date.now() - publishStartedAt
-			assertNotAborted(input.signal)
 			if (result.status === 'already_published') {
 				const publishedCommit = result.published_commit
 				if (!publishedCommit) {
@@ -1100,8 +1214,8 @@ async function runExternalPublishAttempt(input: {
 						`Package "${input.packageId}" is already published, but no published commit is available to rebuild artifacts.`,
 					)
 				}
-				// RepoSession tip==HEAD is idempotent, but the overlapping inline
-				// attempt (or a prior retry) may have advanced the tip after this
+				// RepoSession tip==HEAD is idempotent, but an earlier attempt of
+				// the durable step may have advanced the tip after this
 				// request's baseline. Agents use already_published to skip
 				// dependent republishes — only a true pre-request no-op qualifies.
 				const tipMoved = publishTipMovedRelativeToBaseline({
@@ -1120,6 +1234,7 @@ async function runExternalPublishAttempt(input: {
 							? `Already published after ${publishMs}ms — snapshot changed, rebuilding artifacts…`
 							: `Already published after ${publishMs}ms — confirming artifacts match this commit…`,
 				})
+				phase = rebuildPhase
 				const { durationMs: rebuildMs, value: rebuildOutcome } =
 					await timePublishExternalPushPhase(
 						{
@@ -1157,14 +1272,18 @@ async function runExternalPublishAttempt(input: {
 										packageId: input.packageId,
 										sourceId: input.source.id,
 										failedCommit: publishedCommit,
-										restoreCommit: tipMoved
-											? input.baselinePublishedCommit
-											: null,
 										sentryScope: externalPushRestoreSentryScope,
 									})
 								}
-								throwIfExternalPublishResourceLimit(error, 'rebuild')
+								throwIfExternalPublishResourceLimit(
+									error,
+									'rebuild',
+									input.uploadedBuild != null,
+								)
 								if (isTransientDurableObjectResetError(error)) {
+									throw error
+								}
+								if (input.uploadedBuild && !isUserCodeError(error)) {
 									throw error
 								}
 								return {
@@ -1175,6 +1294,7 @@ async function runExternalPublishAttempt(input: {
 						},
 					)
 				if (!rebuildOutcome.ok) {
+					phase = 'restoring the previous publish after a failed rebuild'
 					await settleFailedPublishRebuild({
 						env: input.env,
 						baseUrl: input.baseUrl,
@@ -1182,8 +1302,6 @@ async function runExternalPublishAttempt(input: {
 						packageId: input.packageId,
 						sourceId: input.source.id,
 						failedCommit: publishedCommit,
-						// Only a tip this request advanced is rolled back.
-						restoreCommit: tipMoved ? input.baselinePublishedCommit : null,
 						sentryScope: externalPushRestoreSentryScope,
 					})
 					return {
@@ -1194,6 +1312,7 @@ async function runExternalPublishAttempt(input: {
 				}
 				const artifactsRebuilt =
 					forceRebuild || rebuildOutcome.rebuiltTargetCount > 0
+				phase = 'checking dependents and preparing publish details'
 				const { durationMs: dependentsMs, value: alreadyPublishedExtras } =
 					await timePublishExternalPushPhase(
 						{
@@ -1202,6 +1321,7 @@ async function runExternalPublishAttempt(input: {
 							publishedCommit,
 						},
 						async () => {
+							const published = await readPublishedPackageIdentity(input)
 							const [testHints, listing] = await Promise.all([
 								getPublishedPackageTestHints({
 									env: input.env,
@@ -1209,7 +1329,7 @@ async function runExternalPublishAttempt(input: {
 									userId: input.ownerUserId,
 									sourceId: input.source.id,
 									packageId: input.packageId,
-									kodyId: input.kodyId,
+									kodyId: published.kodyId,
 									publisherUserId: input.requestedByUserId ?? input.ownerUserId,
 								}),
 								getListingBehindPublishHint({
@@ -1218,7 +1338,7 @@ async function runExternalPublishAttempt(input: {
 									ownerUserId: input.ownerUserId,
 									ownerScope: input.ownerScope,
 									packageId: input.packageId,
-									kodyId: input.kodyId,
+									kodyId: published.kodyId,
 									promotedCommit: publishedCommit,
 								}),
 							])
@@ -1230,7 +1350,7 @@ async function runExternalPublishAttempt(input: {
 									baseUrl: input.baseUrl,
 									ownerScope: input.ownerScope,
 									ownerEmail: input.ownerEmail,
-									name: input.name,
+									name: published.name,
 									hasApp: input.hasApp,
 								}),
 								static_dependents: await getPublishStaticDependents({
@@ -1246,9 +1366,25 @@ async function runExternalPublishAttempt(input: {
 										userId: input.ownerUserId,
 										orgSlug: input.orgSlug,
 										packageId: input.packageId,
-										kodyId: input.kodyId,
+										kodyId: published.kodyId,
 										sourceId: input.source.id,
 									}),
+								held: await loadHeldForApprovalPublishStatus({
+									env: input.env,
+									baseUrl: input.baseUrl,
+									ownerUserId: input.ownerUserId,
+									ownerScope: input.ownerScope,
+									packageId: input.packageId,
+									kodyId: published.kodyId,
+								}),
+								app_access_approval_notice: await loadAppAccessApprovalNotice({
+									env: input.env,
+									baseUrl: input.baseUrl,
+									ownerUserId: input.ownerUserId,
+									ownerScope: input.ownerScope,
+									packageId: input.packageId,
+									kodyId: published.kodyId,
+								}),
 								allowed_packages_publish_notice:
 									await getAllowedPackagesPublishNoticeForPublishedPackage({
 										env: input.env,
@@ -1256,10 +1392,11 @@ async function runExternalPublishAttempt(input: {
 										userId: input.ownerUserId,
 										orgSlug: input.orgSlug,
 										packageId: input.packageId,
-										packageDisplayName: input.packageDisplayName,
-										kodyId: input.kodyId,
+										packageDisplayName: published.name,
+										kodyId: published.kodyId,
 										sourceId: input.source.id,
 									}),
+								oidc_webhook_publish_notice: result.oidc_webhook_publish_notice,
 							}
 						},
 					)
@@ -1270,37 +1407,42 @@ async function runExternalPublishAttempt(input: {
 					dependentsMs,
 				})
 				const sharedSuccessFields = {
-					published_commit: publishedCommit,
-					...publishSuccessFields({
+					...publishRecordedFields({
 						extras: alreadyPublishedExtras,
 						phaseTimings,
 						uploadedBuild: input.uploadedBuild,
+						cloudRouting: artifactsRebuilt ? input.cloudRouting : null,
 					}),
 				}
+				await reportCapabilityProgress(input.reportProgress, {
+					progress: maxAttempts + 1,
+					total: maxAttempts + 1,
+					message: `Confirming the published commit after artifact rebuild (${rebuildMs}ms) and dependent checks (${dependentsMs}ms).`,
+				})
+				phase = 'confirming the serving commit'
+				await assertCurrent(publishedCommit)
+				if (alreadyPublishedExtras.held) {
+					return {
+						status: 'held_for_approval' as const,
+						previous_commit: input.baselinePublishedCommit ?? null,
+						...alreadyPublishedExtras.held,
+						...sharedSuccessFields,
+					}
+				}
 				if (tipMoved) {
-					await reportCapabilityProgress(input.reportProgress, {
-						progress: maxAttempts + 1,
-						total: maxAttempts + 1,
-						message: `Published wrap-up — rebuild ${rebuildMs}ms, dependents ${dependentsMs}ms.`,
-					})
 					return {
 						status: 'published' as const,
 						previous_commit: input.baselinePublishedCommit,
+						published_commit: publishedCommit,
 						manifest: null,
 						checks: [],
 						...sharedSuccessFields,
 					}
 				}
 				const checksRerun = result.checks_rerun === true
-				await reportCapabilityProgress(input.reportProgress, {
-					progress: maxAttempts + 1,
-					total: maxAttempts + 1,
-					message: checksRerun
-						? `Already published (checks re-run for current checker) — rebuild ${rebuildMs}ms, dependents ${dependentsMs}ms.`
-						: `Already published wrap-up — rebuild ${rebuildMs}ms, dependents ${dependentsMs}ms.`,
-				})
 				return {
 					status: 'already_published' as const,
+					published_commit: publishedCommit,
 					artifacts_rebuilt: artifactsRebuilt,
 					...(checksRerun
 						? {
@@ -1313,27 +1455,22 @@ async function runExternalPublishAttempt(input: {
 					...sharedSuccessFields,
 				}
 			}
-			if (result.status === 'locked') {
-				const approvalUrl = buildPackagePublishApprovalUrl({
-					baseUrl: input.baseUrl,
-					username: input.ownerScope,
-					kodyId: input.kodyId,
-					commit: result.pending_commit,
-				})
+			if (result.status === 'protected') {
+				const mergeRequestUrl = new URL(
+					routes.communityPackageMergeRequests.href({
+						username: input.ownerScope,
+						kodyId: input.kodyId,
+					}),
+					input.baseUrl,
+				).toString()
 				return {
-					status: 'locked' as const,
+					status: 'protected' as const,
 					previous_commit: result.previous_commit,
 					pending_commit: result.pending_commit,
-					approval_url: approvalUrl,
+					merge_request_url: mergeRequestUrl,
 					message: appendSecretMountCompatNotice(
-						appendSecretMountCompatNotice(
-							createPackagePublishLockedMessage({
-								packageName: result.packageName,
-								approvalUrl,
-							}),
-							result.secret_mount_compat,
-						),
-						result.allowed_packages_publish_notice,
+						`This package is protected. Push a branch, then open a merge request: ${mergeRequestUrl}.`,
+						result.oidc_webhook_publish_notice,
 					),
 				}
 			}
@@ -1364,7 +1501,10 @@ async function runExternalPublishAttempt(input: {
 					credential_need_changes: result.approval.changes,
 					message: appendSecretMountCompatNotice(
 						appendSecretMountCompatNotice(
-							approvalMessage,
+							appendSecretMountCompatNotice(
+								approvalMessage,
+								result.oidc_webhook_publish_notice,
+							),
 							result.secret_mount_compat,
 						),
 						result.allowed_packages_publish_notice,
@@ -1383,6 +1523,7 @@ async function runExternalPublishAttempt(input: {
 				total: maxAttempts + 1,
 				message: `Checks passed in ${publishMs}ms — rebuilding published artifacts and indexing dependents…`,
 			})
+			phase = rebuildPhase
 			const { durationMs: rebuildMs, value: rebuildOutcome } =
 				await timePublishExternalPushPhase(
 					{
@@ -1415,12 +1556,18 @@ async function runExternalPublishAttempt(input: {
 									packageId: input.packageId,
 									sourceId: input.source.id,
 									failedCommit: result.published_commit,
-									restoreCommit: input.baselinePublishedCommit,
 									sentryScope: externalPushRestoreSentryScope,
 								})
 							}
-							throwIfExternalPublishResourceLimit(error, 'rebuild')
+							throwIfExternalPublishResourceLimit(
+								error,
+								'rebuild',
+								input.uploadedBuild != null,
+							)
 							if (isTransientDurableObjectResetError(error)) {
+								throw error
+							}
+							if (input.uploadedBuild && !isUserCodeError(error)) {
 								throw error
 							}
 							return {
@@ -1431,6 +1578,7 @@ async function runExternalPublishAttempt(input: {
 					},
 				)
 			if (!rebuildOutcome.ok) {
+				phase = 'restoring the previous publish after a failed rebuild'
 				await settleFailedPublishRebuild({
 					env: input.env,
 					baseUrl: input.baseUrl,
@@ -1438,7 +1586,6 @@ async function runExternalPublishAttempt(input: {
 					packageId: input.packageId,
 					sourceId: input.source.id,
 					failedCommit: result.published_commit,
-					restoreCommit: input.baselinePublishedCommit,
 					sentryScope: externalPushRestoreSentryScope,
 				})
 				return {
@@ -1447,6 +1594,7 @@ async function runExternalPublishAttempt(input: {
 					manifest: result.manifest ?? null,
 				}
 			}
+			phase = 'checking dependents and preparing publish details'
 			const { durationMs: dependentsMs, value: publishedExtras } =
 				await timePublishExternalPushPhase(
 					{
@@ -1455,6 +1603,7 @@ async function runExternalPublishAttempt(input: {
 						publishedCommit: result.published_commit,
 					},
 					async () => {
+						const published = await readPublishedPackageIdentity(input)
 						const enablementTriggers = await resolvePublishEnablementTriggers({
 							env: input.env,
 							baseUrl: input.baseUrl,
@@ -1465,7 +1614,7 @@ async function runExternalPublishAttempt(input: {
 						const testHints = readPackageTestHintsFromManifest({
 							manifest: result.manifest,
 							packageId: input.packageId,
-							kodyId: input.kodyId,
+							kodyId: published.kodyId,
 							enablementTriggers,
 						})
 						const listing = await getListingBehindPublishHint({
@@ -1474,7 +1623,7 @@ async function runExternalPublishAttempt(input: {
 							ownerUserId: input.ownerUserId,
 							ownerScope: input.ownerScope,
 							packageId: input.packageId,
-							kodyId: input.kodyId,
+							kodyId: published.kodyId,
 							promotedCommit: result.published_commit,
 							promotedVersion: readPromotedVersionFromManifest(result.manifest),
 						})
@@ -1486,7 +1635,7 @@ async function runExternalPublishAttempt(input: {
 								baseUrl: input.baseUrl,
 								ownerScope: input.ownerScope,
 								ownerEmail: input.ownerEmail,
-								name: input.name,
+								name: published.name,
 								hasApp: Boolean(testHints?.app),
 							}),
 							static_dependents: await getPublishStaticDependents({
@@ -1503,9 +1652,25 @@ async function runExternalPublishAttempt(input: {
 									userId: input.ownerUserId,
 									orgSlug: input.orgSlug,
 									packageId: input.packageId,
-									kodyId: input.kodyId,
+									kodyId: published.kodyId,
 									sourceId: input.source.id,
 								}),
+							held: await loadHeldForApprovalPublishStatus({
+								env: input.env,
+								baseUrl: input.baseUrl,
+								ownerUserId: input.ownerUserId,
+								ownerScope: input.ownerScope,
+								packageId: input.packageId,
+								kodyId: published.kodyId,
+							}),
+							app_access_approval_notice: await loadAppAccessApprovalNotice({
+								env: input.env,
+								baseUrl: input.baseUrl,
+								ownerUserId: input.ownerUserId,
+								ownerScope: input.ownerScope,
+								packageId: input.packageId,
+								kodyId: published.kodyId,
+							}),
 							allowed_packages_publish_notice:
 								result.allowed_packages_publish_notice ??
 								(await getAllowedPackagesPublishNoticeForPublishedPackage({
@@ -1514,46 +1679,66 @@ async function runExternalPublishAttempt(input: {
 									userId: input.ownerUserId,
 									orgSlug: input.orgSlug,
 									packageId: input.packageId,
-									packageDisplayName: input.packageDisplayName,
-									kodyId: input.kodyId,
+									packageDisplayName: published.name,
+									kodyId: published.kodyId,
 									sourceId: input.source.id,
 								})),
+							oidc_webhook_publish_notice: result.oidc_webhook_publish_notice,
 						}
 					},
 				)
 			await reportCapabilityProgress(input.reportProgress, {
 				progress: maxAttempts + 1,
 				total: maxAttempts + 1,
-				message: `Published wrap-up — rebuild ${rebuildMs}ms, dependents ${dependentsMs}ms.`,
+				message: `Confirming the published commit after artifact rebuild (${rebuildMs}ms) and dependent checks (${dependentsMs}ms).`,
 			})
-			return {
-				...result,
-				...publishSuccessFields({
-					extras: publishedExtras,
-					phaseTimings: buildPublishPhaseTimings({
-						startedAt: publishStartedAt,
-						fromPublish: result.phase_timings,
-						rebuildMs,
-						dependentsMs,
-					}),
-					uploadedBuild: input.uploadedBuild,
+			phase = 'confirming the serving commit'
+			await assertCurrent(result.published_commit)
+			const recordedFields = publishRecordedFields({
+				extras: publishedExtras,
+				phaseTimings: buildPublishPhaseTimings({
+					startedAt: publishStartedAt,
+					fromPublish: result.phase_timings,
+					rebuildMs,
+					dependentsMs,
 				}),
-			} as const
-		} catch (error) {
-			assertNotAborted(input.signal)
-			if (
-				!(error instanceof McpCallerError) &&
-				isDurableObjectIsolateResourceLimitResetError(error)
-			) {
-				// The reset instance left its current step in storage; this call
-				// reaches a fresh isolate for the same session id.
-				const step = await readLastCheckStep(
-					repoSessionRpc(input.env, sessionId),
-				)
-				throwIfExternalPublishResourceLimit(error, step)
+				uploadedBuild: input.uploadedBuild,
+				cloudRouting: input.cloudRouting,
+			})
+			if (publishedExtras.held) {
+				return {
+					status: 'held_for_approval' as const,
+					previous_commit: result.previous_commit,
+					...publishedExtras.held,
+					...recordedFields,
+				}
 			}
-			throwIfExternalPublishResourceLimit(error)
+			return { ...result, ...recordedFields } as const
+		} catch (error) {
+			try {
+				if (
+					!isMcpCallerError(error) &&
+					isDurableObjectIsolateResourceLimitResetError(error)
+				) {
+					// The reset instance left its current step in storage.
+					const step = await readLastCheckStep(
+						repoSessionRpc(input.env, sessionId),
+					)
+					throwIfExternalPublishResourceLimit(
+						error,
+						step,
+						input.uploadedBuild != null,
+					)
+				}
+				throwIfExternalPublishResourceLimit(error)
+			} catch (limitOrCallerError) {
+				if (!input.durableReentry) throw limitOrCallerError
+				throw failureDuringPublishPhase(limitOrCallerError, phase)
+			}
 			if (!isTransientDurableObjectResetError(error)) {
+				if (input.durableReentry) {
+					throw failureDuringPublishPhase(error, phase)
+				}
 				throw error
 			}
 			lastTransientError = error
@@ -1574,13 +1759,16 @@ async function runExternalPublishAttempt(input: {
 			if (!willRetry) {
 				break
 			}
-			await delay(nextDelayMs, input.signal)
+			await delay(nextDelayMs)
 		}
 	}
 	throw new Error(
-		`packagePublishExternalPush could not recover after ${maxAttempts} transient Durable Object reset attempts: ${getErrorMessage(
-			lastTransientError,
-		)}`,
+		durableObjectResetRetriesExhaustedMessage({
+			operation: 'packagePublishExternalPush',
+			attempts: maxAttempts,
+			context: `while ${phase}`,
+			error: lastTransientError,
+		}),
 	)
 }
 
@@ -1588,10 +1776,11 @@ export const publishExternalPushCapability = defineDomainCapability(
 	capabilityDomainNames.packages,
 	{
 		name: 'packagePublishExternalPush',
+		walletGuard: 'publish',
 		contextRuns: 'deny',
 		orgPermission: 'package:write',
 		description:
-			'Publish the current Artifacts git HEAD for a saved package after a packageGetGitRemote clone/edit/push workflow and server-side checks pass. Non-fast-forward publishes require explicit destructive overwrite confirmation and a verified restorable backup snapshot. Full check-time esbuild is deferred to the published artifact rebuild so callable and importable targets are bundled once; unchanged targets are copied from the previous published commit when their reachable inputs match, and a rebuild failure returns checks_failed with a bundle check. Published and already_published responses include hosted_app_url when the package declares an app, plus bounded static dependent metadata so agents can decide whether stale kody:@ bundled snapshots need inspection or dependent republish; Kody does not republish dependents automatically. already_published means the package tip already matched HEAD before this request began; a true no-op (same checker version, prior success) skips checks, while a missing or older stored checker version re-runs checks, refreshes the stamp, and sets checks_rerun true with a message. It still runs the artifact rebuild and sets artifacts_rebuilt true when any target needed rebuild or a forced snapshot repair ran. If published_commit moved relative to that pre-request tip — including durable re-entry after an overlapping inline attempt advanced the tip — the status is published with previous_commit set to the baseline tip, even when RepoSession reported tip==HEAD. Those success results also include phase_timings with optional millisecond fields clone_ms, checks_typecheck_ms, checks_bundle_ms, rebuild_ms, dependents_ms, and total_ms — omitted keys did not run; checks_bundle_ms is omitted when bundle validation is deferred to rebuild; checks_bundle_ms and rebuild_ms stay separate. Common cases return the full synchronous result. If the publish exceeds the inline budget (~35s), the work is dispatched once to a durable workflow (idempotent per acting caller plus the full semantic publish input, including force/overwrite flags) and this capability returns status dispatched with a workflow_id to poll via workflowRunList instead of hanging until an opaque execute timeout. Active and published durable runs still dedupe. A durable run whose publish did not publish (checks_failed, not_fast_forward, locked, approval_required) ends errored with the reason in workflowRunList last_error, and like any terminal failure (for example a Durable Object reset because its code was updated) it releases the idempotency key so retrying the same commit starts a fresh attempt. dispatched includes phase_timings.total_ms as time-to-dispatch.',
+			'Publish pushed Artifacts HEAD after packageGetGitRemote clone/edit/push. Non-fast-forward requires explicit destructive overwrite confirmation and a verified restorable backup. Bundle validation runs during artifact rebuild; failure returns checks_failed. The durable call returns dispatched with workflow_id; poll packageRunResult({ workflow_id }) to terminal status for the full result. Calls dedupe by caller and complete semantic input (including force/overwrite); active and published runs dedupe, but retrying a terminal failure starts a new workflow. checks_failed, not_fast_forward, locked, approval_required and held_for_approval end errored with last_error. locked and approval_required block before publish; held_for_approval builds but keeps serving_commit live until the owner approves held_commit at approval_url (ADR 0069). already_published means HEAD matched the pre-request tip; missing or stale checker stamps still rerun checks and set checks_rerun. If the tip moved, even on durable retry, status is published and previous_commit is the original tip. Success or hold reports any hosted_app_url and bounded dependent metadata; inspect stale kody:@ snapshots or republish dependents yourself. See packageRunResult and the result schema for artifacts_rebuilt and phase_timings.',
 		keywords: ['package', 'publish', 'git', 'artifacts', 'external', 'push'],
 		readOnly: false,
 		idempotent: true,
@@ -1621,6 +1810,7 @@ export const publishExternalPushCapability = defineDomainCapability(
 						package_id: args.package_id,
 						kody_id: nameInput ?? leftoverKodyIdInput,
 					},
+					caller: { env: ctx.env, request: ctx.callerContext.request },
 				})
 			await authorizePackageWrite(
 				{ env: ctx.env, request: ctx.callerContext.request },
@@ -1645,10 +1835,18 @@ export const publishExternalPushCapability = defineDomainCapability(
 				result: T,
 			): T =>
 				unmappableNotice &&
-				(result.status === 'published' || result.status === 'already_published')
+				(result.status === 'published' ||
+					result.status === 'already_published' ||
+					result.status === 'held_for_approval')
 					? { ...result, unmappable_credentials_notice: unmappableNotice }
 					: result
-			const head = await resolveArtifactSourceHead(ctx.env, source.repo_id)
+			const head = await withDeadline(
+				{
+					label: 'artifacts.source_head',
+					timeoutMs: outboundTimeoutMs.artifacts,
+				},
+				() => resolveArtifactSourceHead(ctx.env, source.repo_id),
+			)
 			const newCommit = head.commit
 			if (!newCommit) {
 				throw new Error(
@@ -1656,43 +1854,38 @@ export const publishExternalPushCapability = defineDomainCapability(
 				)
 			}
 
-			// Prefer the interactive-request baseline stamped into durableParams,
+			// Prefer the dispatching request's baseline stamped into durableParams,
 			// but only on durable (background) re-entry. Interactive callers
 			// often send null for unused optionals; trusting that would turn a
 			// true no-op tip into published with previous_commit: null.
-			// Re-reading D1 on durable re-entry would see a tip the overlapping
-			// inline attempt already advanced and wrongly yield already_published.
+			// Re-reading D1 on durable re-entry would see a tip an earlier
+			// attempt of the step already advanced and wrongly yield
+			// already_published.
 			const baselinePublishedCommit =
 				ctx.callerContext.executionOrigin === 'background' &&
 				args.baseline_published_commit !== undefined
 					? args.baseline_published_commit
 					: (source.published_commit ?? null)
 
-			// Durable re-entry already routed (its build id rides in durableParams).
+			// Durable re-entry: the run already routed its build (publish_build_id).
 			const durableReentry =
 				ctx.callerContext.executionOrigin === 'background' &&
 				args.baseline_published_commit !== undefined
-			const route =
-				args.publish_build_id || durableReentry
-					? null
-					: await decidePublishRoute({
-							requestedContext: args.context,
-							packageRef: name,
-							deps: publishRouteDeps({
-								env: ctx.env,
-								callerContext: ctx.callerContext,
-								request: requireMcpRequest(ctx.callerContext),
-								personId: user.userId,
-								packageId,
-								packageName: name,
-								ownerUserId: userId,
-								source,
-								commit: newCommit,
-							}),
-						})
-			const publishBuildId =
-				args.publish_build_id ??
-				(route?.kind === 'context' ? route.buildId : undefined)
+			if (
+				durableReentry &&
+				args.expected_head &&
+				args.expected_head !== newCommit
+			) {
+				throw new McpCallerError(
+					buildArtifactsHeadChangedBeforePublishMessage(
+						args.expected_head,
+						newCommit,
+					),
+				)
+			}
+			// A dispatch never builds: the durable run routes its own build, so
+			// this call returns its workflow id without waiting on a context.
+			const publishBuildId = args.publish_build_id
 
 			const publishInput = {
 				env: ctx.env,
@@ -1716,21 +1909,32 @@ export const publishExternalPushCapability = defineDomainCapability(
 				publisherRequest: ctx.callerContext.request ?? null,
 				approvalViewer: optionalApprovalViewerForCaller(ctx),
 				reportProgress: ctx.reportProgress,
+				durableReentry,
+				cloudRouting: durableReentry
+					? (args.publish_build_routing ?? null)
+					: null,
 				uploadedBuild: publishBuildId
 					? await resolveUploadedPublishBuildForPublish({
-							env: ctx.env,
-							request: ctx.callerContext.request,
+							db: ctx.env.APP_DB,
 							buildId: publishBuildId,
 							packageId,
 							sourceId: source.id,
 							commit: newCommit,
 							requesterUserId: publishRequesterPersonId(ctx.callerContext),
 							orgId: requireMcpRequest(ctx.callerContext).org.id,
+						}).catch((error: unknown) => {
+							if (!durableReentry) throw error
+							throw failureDuringPublishPhase(
+								error,
+								'validating the uploaded build',
+							)
 						})
 					: null,
 			}
 
-			if (!shouldEscalateExternalPublish(ctx.callerContext.executionOrigin)) {
+			// The durable run is the only place a publish executes: its step
+			// re-enters this capability with the baseline stamped at dispatch.
+			if (durableReentry) {
 				return withUnmappableNotice(
 					await runExternalPublishAttempt(publishInput),
 				)
@@ -1743,6 +1947,7 @@ export const publishExternalPushCapability = defineDomainCapability(
 				allowForce: args.allow_force,
 				destructiveOverwriteConfirmed: args.confirm_destructive_overwrite,
 				...(publishBuildId ? { publishBuildId } : {}),
+				...(args.context ? { context: args.context } : {}),
 			} satisfies ExternalPublishSemanticInput
 			const durableParams = {
 				...(args.package_id ? { package_id: args.package_id } : {}),
@@ -1755,17 +1960,17 @@ export const publishExternalPushCapability = defineDomainCapability(
 				confirm_destructive_overwrite: args.confirm_destructive_overwrite,
 				baseline_published_commit: baselinePublishedCommit,
 				...(publishBuildId ? { publish_build_id: publishBuildId } : {}),
+				...(args.context ? { context: args.context } : {}),
 			}
-			const escalateStartedAt = Date.now()
+			const dispatchStartedAt = Date.now()
 			// Key the durable re-entry to the package-owning org, not the actor's
 			// personal org. Team publishes (`@kody`, …) otherwise re-bind to the
 			// actor personal org and fail mid-rebuild after git accepted the push.
-			const outcome = await runWithDurableEscalation({
+			const outcome = await dispatchDurableRun({
 				env: ctx.env,
 				userId: owner.ownerUserId,
 				userEmail: packageOwnerEntitlementEmail(owner),
 				lineage: requestLineage(requireMcpRequest(ctx.callerContext)),
-				budgetMs: defaultDurableEscalationBudgetMs,
 				idempotencyParts: buildExternalPublishIdempotencyParts(semanticInput),
 				workflowName: 'packagePublishExternalPush',
 				packageContext: {
@@ -1776,20 +1981,25 @@ export const publishExternalPushCapability = defineDomainCapability(
 				enqueuedCommit: newCommit,
 				durableCode: durablePublishWorkflowCode,
 				durableParams,
-				run: async (signal) =>
-					await runExternalPublishAttempt({
-						...publishInput,
-						signal,
-					}),
+				// Publishing a commit again is how its artifacts are repaired,
+				// and a finished run's stored result expires: run it again.
+				rerunComplete: true,
 			})
 
 			switch (outcome.kind) {
-				case 'completed':
-					return withUnmappableNotice(outcome.value)
 				case 'dispatched':
+					// The durable run finishes as the owning org, which is not a
+					// person. Note who asked, so the finish step can record them
+					// as publisher once this commit is published.
+					await notePackageAppPublishRequester({
+						db: ctx.env.APP_DB,
+						scope: { orgId: owner.ownerUserId, packageId },
+						personId: user.userId,
+						commit: newCommit,
+					})
 					return {
 						...outcome.handle,
-						phase_timings: withPublishAttemptTotalMs({}, escalateStartedAt),
+						phase_timings: withPublishAttemptTotalMs({}, dispatchStartedAt),
 					}
 				case 'failed':
 					// Preserve typed errors (EntitlementLimitError, …) for toApiError.

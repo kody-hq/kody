@@ -19,6 +19,7 @@ import {
 	hashMigrationContent,
 	isPlaceholderMigrationFilename,
 	parseMigrationFilename,
+	readMainlineMigrationFilenames,
 	readMigrationLedger,
 	mustYieldMigrationPrefix,
 	shouldEnforceOpenPullRequestOverlaps,
@@ -358,6 +359,32 @@ test('trusted migration base resolves the PR base, push before, merge base, or f
 	expect(resolved).toEqual(
 		cases.map(({ name, expected }) => ({ name, expected })),
 	)
+})
+
+test('mainline migration filenames come from the base ref, not the trusted base', async () => {
+	const listings: Record<string, string> = {
+		'ls-tree --name-only origin/release:packages/worker/migrations':
+			'0001-a.sql\n0002-b.sql',
+		'ls-tree --name-only origin/main:packages/worker/migrations':
+			'0001-a.sql\n0002-b.sql\n0003-c.sql\nREADME.md',
+	}
+	const git = async (args: ReadonlyArray<string>) =>
+		listings[args.join(' ')] ?? null
+	expect({
+		pullRequestBase: await readMainlineMigrationFilenames({
+			env: { GITHUB_BASE_REF: 'release' },
+			git,
+		}),
+		local: await readMainlineMigrationFilenames({ env: {}, git }),
+		noMainline: await readMainlineMigrationFilenames({
+			env: {},
+			git: async () => null,
+		}),
+	}).toEqual({
+		pullRequestBase: ['0001-a.sql', '0002-b.sql'],
+		local: ['0001-a.sql', '0002-b.sql', '0003-c.sql'],
+		noMainline: [],
+	})
 })
 
 // Bootstraps a real temp git repo and spawns the checker script, which can

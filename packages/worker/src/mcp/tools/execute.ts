@@ -1,7 +1,24 @@
-import { attachGuestResultBlock } from '#worker/guest/guest-result-block.ts'
+import {
+	type PreparedExecuteTaskModule,
+	runModuleWithRegistry,
+} from '#mcp/run-kody-registry.ts'
+import {
+	backgroundExecutorTimeoutMs,
+	mcpTaskWorkflowTimeoutSeconds,
+} from '#mcp/executor-budgets.ts'
+import { callerOrgSessionAnalyticsEnabled } from '#worker/session-analytics/consent.ts'
+import {
+	importedPackageNames,
+	observeSessionToolCall,
+} from '#worker/session-analytics/record.ts'
+import { walletGuardActorUserId } from '#worker/wallet-guard/enforce.ts'
+import {
+	attachGuestResultBlock,
+	guestResultOutputSchemaFields,
+} from '#worker/guest/guest-result-block.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import { ExecutionContextError } from '#worker/execution-contexts/errors.ts'
-import { loadOrgUsageWarningsEnabled } from '#worker/orgs/usage-warnings.ts'
+import { planLimitAgentHeadsUpEnabled } from '#worker/notifications/plan-limit-heads-up.ts'
 import {
 	computeIncludeHeadsUpClaimTtlSeconds,
 	computeIncludeHeadsUpKvKey,
@@ -14,6 +31,7 @@ import {
 	executeRoutingInputFields,
 	routeExecuteForCaller,
 } from '#worker/execution-contexts/execute-routing.ts'
+import { describeUserExecutionChain } from '#worker/execution-contexts/service.ts'
 import {
 	describeRanOn,
 	describeRanOnWithWorkerUnits,
@@ -23,6 +41,7 @@ import {
 } from '#worker/execution-contexts/routing.ts'
 import * as Sentry from '@sentry/cloudflare'
 import type {
+	CallToolResult,
 	ContentBlock,
 	ToolAnnotations,
 } from '@modelcontextprotocol/sdk/types.js'
@@ -30,16 +49,14 @@ import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import {
-	callerFeatureFlagEvaluationFailed,
+	callerFeatureFlagEvaluationError,
+	callerFeatureFlagEvaluationFailure,
 	resolveCallerFeatureFlags,
 } from '#mcp/capabilities/access-control.ts'
 import { runWithRequestPermissions } from '#worker/authorization/authorize.ts'
-import {
-	executeInvokeRemovedMessage,
-	hasRemovedExecuteInvoke,
-} from '#mcp/execute-invoke-removed.ts'
 import { buildExecuteAttributionMetadata } from '#worker/run-records/execute-attribution.ts'
 import { executeToolDescription } from '#mcp/instructions/execute-tool-description.ts'
+import { limitExecutionContextRunResult } from '@kody-internal/shared/execution-result-limit.ts'
 import {
 	defaultExecutionResponseLimitBytes,
 	formatLimitedExecutionOutput,
@@ -47,6 +64,7 @@ import {
 	formatExecutionOutput,
 	getExecutionErrorDetails,
 	createExecutorSandboxTimeoutMessage,
+	type ClaimWorkerDay,
 } from '#mcp/executor.ts'
 import { entitlementStructuredContent } from '#mcp/entitlement-metadata.ts'
 import {
@@ -57,7 +75,6 @@ import {
 } from '#mcp/downstream-mcp-result.ts'
 import { getCapabilityRegistryForContext } from '#mcp/capabilities/registry.ts'
 import { getInboundRequestSignal } from '#mcp/inbound-request-signal.ts'
-import { runModuleWithRegistry } from '#mcp/run-kody-registry.ts'
 import {
 	credentialCallMapSchema,
 	normalizeCredentialCallMap,
@@ -72,7 +89,8 @@ import {
 } from '#mcp/observability.ts'
 import {
 	conversationIdInputField,
-	memoryContextInputField,
+	type memoryContextInputField,
+	memoryContextInputFieldFor,
 	resolveConversationId,
 } from './tool-call-context.ts'
 import {
@@ -137,13 +155,19 @@ import {
 	type RunRecordHandle,
 } from '#worker/run-records/types.ts'
 import { scheduleFleetExecuteLastSuccess } from '#worker/execute-health-heartbeat.ts'
+import { recordApiRequestProgress } from '#worker/open-api/request-progress.ts'
+import { executeRunProgressStep } from '@kody-internal/shared/api-request-progress.ts'
 import {
 	entitlementEmailForOwner,
 	ownerIdFromCaller,
 } from '#worker/request-context/owner-id.ts'
-import type { StructuredContentFromFields } from './mcp-tool-output.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
-export const executeTool = {
+const executeTool = {
 	name: 'execute',
 	title: 'Execute code',
 	description: executeToolDescription,
@@ -227,6 +251,18 @@ export const executeToolOutputSchema = {
 		.unknown()
 		.optional()
 		.describe('Structured details for sandbox errors.'),
+	errorCode: z
+		.string()
+		.optional()
+		.describe(
+			'Machine-readable error code for execution-context routing errors.',
+		),
+	attempts: z
+		.array(z.unknown())
+		.optional()
+		.describe(
+			'Execution-context routing attempts when no execution context was available.',
+		),
 	entitlement: z
 		.unknown()
 		.optional()
@@ -237,13 +273,19 @@ export const executeToolOutputSchema = {
 		.array(z.unknown())
 		.optional()
 		.describe(
-			'Execution-context notices that are new or changed since you last saw them: `context-elevation` (the machine this ran on can do more than you can personally) and `context-misconfigured`. Each has contextId, contextName, fingerprint, summary, entries or codes, href, and dismissible.',
+			'Execution-context notices that are new or changed since you last saw them: `context-elevation` (the machine this ran on can do more than you can personally) `context-misconfigured`, and `context-open-shell` (a machine you operate gives your runs an unrestricted shell with no package list). Each has contextId, contextName, fingerprint, summary, href, dismissible, and entries or codes where they apply.',
 		),
 	usage: z
 		.unknown()
 		.optional()
 		.describe(
 			'Hosted execute allowance after this call: unit, and per window (day, plus week when the plan has one) used, limit, remaining, resetsAt. Repeats of code already run today do not count.',
+		),
+	rateLimit: z
+		.unknown()
+		.optional()
+		.describe(
+			'Set when a safety ceiling (denial-of-wallet guard) refused the call before it ran: the limit key, scope (user or org), window, limit, retryAfterSeconds, and the support address.',
 		),
 	admission: z
 		.object({
@@ -272,7 +314,7 @@ export const executeToolOutputSchema = {
 		.unknown()
 		.optional()
 		.describe(
-			'Where the run happened, on every routed response (input errors before routing may omit it): { kind: "cloud" | "context", id: "cloud" | context id, name: "Kody cloud" | context name, yours?, timing?, attempts, fellBackToCloud, workerUnits? }. workerUnits is the Worker compute units charged by the worker of this call: 0 on an execution context or when that worker already ran today, 1 when Kody cloud started it today; omitted while a cloud run is still in progress. attempts lists contexts that passed on it (offline, busy, skipped) with reasons. timing (ms, context runs that reported it): queueMs, setupMs (packageGraphMs, packageGraphCached), executeMs and daemonMs on the machine, serverMs on Kody, transitMs = serverMs - daemonMs for dispatch plus return.',
+			'Where the run happened, on every routed response (input errors before routing may omit it): { kind: "cloud" | "context", id: "cloud" | context id, name: "Kody cloud" | context name, yours?, timing?, attempts, fellBackToCloud, workerUnits? }. workerUnits is the Worker compute units charged by the worker of this call: 0 on an execution context or when that worker already ran today, 1 when Kody cloud started it today; omitted while a cloud run is still in progress. attempts lists contexts that passed on it (offline, busy, skipped, or lost: it dropped before it started the run, so the run moved to the next target) with reasons. timing (ms, context runs that reported it): queueMs, setupMs (packageGraphMs, packageGraphCached), executeMs, hopCount, hopMs (hopP50Ms, hopMaxMs, hopNewConnections, hopConnectMs, and Kody per-hop medians hopServerP50Ms, hopWireP50Ms, hopLeaseP50Ms, hopLeaseSessionP50Ms, hopAccessP50Ms, hopAccountP50Ms, hopDispatchP50Ms), and daemonMs on the machine, serverMs on Kody, transitMs = serverMs - daemonMs for dispatch plus return.',
 		),
 	executionContext: z
 		.unknown()
@@ -280,11 +322,8 @@ export const executeToolOutputSchema = {
 		.describe(
 			'Legacy detail for runs that involved an execution context (same attempts and fellBackToCloud as ranOn). Prefer ranOn.',
 		),
+	...guestResultOutputSchemaFields,
 }
-
-export type ExecuteToolStructuredContent = StructuredContentFromFields<
-	typeof executeToolOutputSchema
->
 
 /** Longest a detached context run waits for its main run record to start. */
 const runRecordStartWaitMs = 2_000
@@ -307,6 +346,10 @@ export async function registerExecuteTool(agent: McpRegistrationAgent) {
 	)
 	const executionContextsEnabled =
 		featureFlags[executionContextsFlagKey] === true
+	const sessionAnalyticsEnabled = await callerOrgSessionAnalyticsEnabled(
+		agent.getEnv(),
+		agent.getCallerContext(),
+	)
 	agent.server.registerTool(
 		executeTool.name,
 		{
@@ -314,49 +357,37 @@ export async function registerExecuteTool(agent: McpRegistrationAgent) {
 			description: executeTool.description,
 			outputSchema: executeToolOutputSchema,
 			...(icons ? { icons } : {}),
-			inputSchema: z
-				.object({
-					code: z
-						.string({ error: executeCodeMissingError })
-						.describe(executeCodeFieldDescription),
-					params: z
-						.record(z.string(), z.unknown())
-						.optional()
-						.describe(
-							'JSON object passed as the first argument to the default export. Put varying capability args here so the same `code` graph is reused.',
-						),
-					responseLimit: z
-						.number()
-						.int()
-						.min(1)
-						.optional()
-						.describe(
-							"Soft cap on the default export's JSON/text result. Oversized results are truncated. Project large API payloads before returning. Protocol __mcpContent media uses a separate limit and fails explicitly when oversized; oversized text-only protocol content is truncated.",
-						),
-					conversationId: conversationIdInputField,
-					memoryContext: memoryContextInputField,
-					idempotencyKey: z
-						.string()
-						.min(1)
-						.max(runRecordMaxIdempotencyKeyLength)
-						.optional()
-						.describe(
-							'Optional idempotency key. Omit it for ordinary calls. If the call is still running at the transport budget, Kody assigns one and returns it with runId. Reuse that key to read the in-progress or retained run instead of starting the mutation again.',
-						),
-					credentials: credentialCallMapSchema.optional(),
-					...(executionContextsEnabled ? executeRoutingInputFields : {}),
-				})
-				// Unknown keys pass through so a removed `invoke` reaches the
-				// check below instead of being silently stripped.
-				.loose()
-				.refine((args) => !hasRemovedExecuteInvoke(args), {
-					error: (issue) =>
-						executeInvokeRemovedMessage(
-							(issue.input as Record<string, unknown>)['invoke'],
-						),
-					path: ['invoke'],
-					when: () => true,
-				}),
+			inputSchema: z.object({
+				code: z
+					.string({ error: executeCodeMissingError })
+					.describe(executeCodeFieldDescription),
+				params: z
+					.record(z.string(), z.unknown())
+					.optional()
+					.describe(
+						'JSON object passed as the first argument to the default export. Put varying capability args here so the same `code` graph is reused.',
+					),
+				responseLimit: z
+					.number()
+					.int()
+					.min(1)
+					.optional()
+					.describe(
+						"Soft cap on the default export's JSON/text result. Oversized results are truncated. Project large API payloads before returning. Protocol __mcpContent media uses a separate limit and fails explicitly when oversized; oversized text-only protocol content is truncated.",
+					),
+				conversationId: conversationIdInputField,
+				memoryContext: memoryContextInputFieldFor(sessionAnalyticsEnabled),
+				idempotencyKey: z
+					.string()
+					.min(1)
+					.max(runRecordMaxIdempotencyKeyLength)
+					.optional()
+					.describe(
+						'Optional idempotency key. Omit it for ordinary calls. If the call is still running at the transport budget, Kody assigns one and returns it with runId. Reuse that key to read the in-progress or retained run instead of starting the mutation again.',
+					),
+				credentials: credentialCallMapSchema.optional(),
+				...(executionContextsEnabled ? executeRoutingInputFields : {}),
+			}),
 			annotations: executeTool.annotations,
 		},
 		async (args, toolExtra) =>
@@ -383,7 +414,25 @@ export type ExecuteToolCallArgs = {
 	credentials?: CredentialCallMapInput
 } & ExecuteRoutingArgs
 
-export async function runExecuteToolCall(input: {
+export async function runExecuteToolCall(
+	input: Parameters<typeof runExecuteToolCallUnobserved>[0],
+) {
+	return await observeSessionToolCall({
+		env: input.env,
+		callerContext: input.callerContext,
+		tool: 'execute',
+		conversationId: input.args.conversationId,
+		memoryContext: input.args.memoryContext,
+		waitUntil: input.waitUntil,
+		packageNames:
+			typeof input.args.code === 'string'
+				? importedPackageNames(input.args.code)
+				: [],
+		run: () => runExecuteToolCallUnobserved(input),
+	})
+}
+
+async function runExecuteToolCallUnobserved(input: {
 	env: Env
 	callerContext: ReturnType<McpRegistrationAgent['getCallerContext']>
 	loopbackExports: Cloudflare.Exports
@@ -401,6 +450,11 @@ export async function runExecuteToolCall(input: {
 	 * recorded timeout instead of being cut off with no outcome.
 	 */
 	detachedWorkLimitMs?: number
+	taskDispatch?: {
+		prepared: PreparedExecuteTaskModule
+		workerDayCreated: boolean
+		runRecord: RunRecordHandle
+	}
 }) {
 	const {
 		code,
@@ -432,23 +486,25 @@ export async function runExecuteToolCall(input: {
 		hasUser,
 		userId,
 		conversationId: resolvedConversationId,
+		hasMemoryContext: memoryContext != null,
 		...(activeStorageId ? { storageId: activeStorageId } : {}),
 	}
-	let claimedRunHandle: RunRecordHandle | null = null
-	let runRowOwned = false
+	const taskDispatch = input.taskDispatch
+	let claimedRunHandle: RunRecordHandle | null = taskDispatch?.runRecord ?? null
+	let runRowOwned = Boolean(taskDispatch?.runRecord.context.idempotencyKey)
 	let transportDetached = false
 	let detachTransportAfterResponse = false
 	let transportSignal: ReturnType<typeof createDetachableAbortSignal> | null =
 		null
 	let claimedExecuteUsage: ClaimedExecuteUsage | null = null
-	let chargedWorkerUnits = 0
+	let chargedWorkerUnits = Number(taskDispatch?.workerDayCreated ?? false)
 	let detachedWork: Promise<unknown> | null = null
 	const transportBudgetMs = input.transportBudgetMs
 	const response = await attachGuestResultBlock(
 		await attachExecuteUsage(
 			attachWorkerUnits(await runExecuteToolWithErrorBoundary()),
 		),
-		{ db: env.APP_DB, callerContext },
+		{ env, callerContext },
 	)
 	// Detach only after the follow response is built, including the
 	// usage read. A caller cancel before that still stops the sandbox.
@@ -486,6 +542,7 @@ export async function runExecuteToolCall(input: {
 			error.name = 'TimeoutError'
 			detachable.abort(error)
 		}, limitMs)
+		// oxlint-disable-next-line kody-custom/no-floating-promise -- The detached work is awaited by its owner; this settlement observer only clears the deadline timer.
 		void work.finally(() => clearTimeout(timer))
 	}
 
@@ -578,14 +635,25 @@ export async function runExecuteToolCall(input: {
 			// a later retry is not poisoned by a non-sandbox error. A
 			// transport-budget detach already handed the caller this run,
 			// so abandoning it would delete the handle they are polling.
-			if (claimedHandle && !transportDetached) {
+			if (claimedHandle && !transportDetached && !taskDispatch) {
 				await abandonRunRecord({ env, handle: claimedHandle })
+			}
+			if (claimedHandle && taskDispatch) {
+				await finishRunRecord({
+					env,
+					handle: claimedHandle,
+					status: 'error',
+					error: cause,
+					onlyIfRunning: true,
+				})
+				throw cause
 			}
 			const timing = finishToolTiming(timingStart)
 			const error = cause instanceof Error ? cause : new Error(String(cause))
 			const { errorName, errorMessage } = errorFields(error)
 			const errorDetails = getExecutionErrorDetails(error, {
 				orgSlug: callerContext.request?.org.slug,
+				adHocExecute: true,
 			})
 			logMcpEvent({
 				category: 'mcp',
@@ -608,7 +676,7 @@ export async function runExecuteToolCall(input: {
 					timing,
 					error: error.message,
 					...(errorDetails ? { errorDetails } : {}),
-					...entitlementStructuredContent(error),
+					...entitlementStructuredContent(cause),
 					...executeAdmissionStructuredContent(error),
 					...(error instanceof ExecutionContextError
 						? { errorCode: error.code, ...error.details }
@@ -630,7 +698,7 @@ export async function runExecuteToolCall(input: {
 			callerContext,
 			storageOwnerId,
 		)
-		if (normalizedIdempotencyKey && storageOwnerId) {
+		if (!taskDispatch && normalizedIdempotencyKey && storageOwnerId) {
 			const existing = await getRunRecordByIdempotencyKey({
 				env,
 				userId: storageOwnerId,
@@ -641,6 +709,7 @@ export async function runExecuteToolCall(input: {
 				const timing = finishToolTiming(timingStart)
 				return buildKeyedExecuteLookupResponse({
 					run: existing,
+					orgSlug: callerContext.request?.org.slug,
 					conversationId: resolvedConversationId,
 					timing,
 				})
@@ -658,12 +727,17 @@ export async function runExecuteToolCall(input: {
 					email: entitlementEmail,
 				}).then(
 					() => undefined,
-					() => undefined,
+					// Warm-up only: the entitlement reads after admission surface their own error.
+					() => {},
 				)
 			: null
 		const liveFlags = await liveFlagsPromise
-		if (await callerFeatureFlagEvaluationFailed(env, callerContext)) {
-			throw new Error('Feature flag evaluation failed')
+		const flagFailure = await callerFeatureFlagEvaluationFailure(
+			env,
+			callerContext,
+		)
+		if (flagFailure) {
+			throw callerFeatureFlagEvaluationError(flagFailure.cause)
 		}
 		void entitlementPrefetch
 		// Registry assembly starts before quota to overlap the quota check.
@@ -673,14 +747,12 @@ export async function runExecuteToolCall(input: {
 			env,
 			callerContext,
 		})
+		// Marks the early start handled; registryPromise is awaited after quota.
 		void registryPromise.catch(() => {})
-		if (hasRemovedExecuteInvoke(input.args)) {
-			throw new McpCallerError(executeInvokeRemovedMessage(input.args.invoke))
-		}
-		const moduleCode = code?.trim() ? code : undefined
-		if (!moduleCode) {
+		if (!code?.trim()) {
 			throw new McpCallerError(executeCodeRequiredMessage)
 		}
+		const moduleCode = code
 		const executeRunMetadata = {
 			conversationId: resolvedConversationId,
 			...buildExecuteAttributionMetadata(),
@@ -691,7 +763,7 @@ export async function runExecuteToolCall(input: {
 		// unique workers and is spent inside the executor, once the
 		// worker id is known and before that worker loads.
 		const claimWorkerDay =
-			callerContext.user?.userId && storageOwnerId
+			!taskDispatch && callerContext.user?.userId && storageOwnerId
 				? createExecuteWorkerDayClaim({
 						env,
 						ownerId: storageOwnerId,
@@ -725,6 +797,7 @@ export async function runExecuteToolCall(input: {
 						env,
 						ownerId: storageOwnerId,
 						email: entitlementEmail,
+						actorUserId: walletGuardActorUserId(callerContext.request),
 						repeatKey: await executeRepeatKey({
 							credential: callerContext.request?.credential ?? null,
 							actorUserId:
@@ -739,6 +812,7 @@ export async function runExecuteToolCall(input: {
 					})
 				: null
 		let admissionPromise = deferAdmission ? null : startAdmission()
+		// Marks the early start handled; admissionPromise is awaited before the run.
 		void admissionPromise?.catch(() => {})
 
 		if (storageOwnerId) {
@@ -750,7 +824,9 @@ export async function runExecuteToolCall(input: {
 			await admissionPromise
 		}
 		const executeStartedByLabel = input.startedByLabel?.trim() || null
-		if (normalizedIdempotencyKey && storageOwnerId) {
+		if (taskDispatch) {
+			// The workflow owns the run claimed by tools/call.
+		} else if (normalizedIdempotencyKey && storageOwnerId) {
 			const claim = await claimRunRecord({
 				env,
 				userId: storageOwnerId,
@@ -773,6 +849,7 @@ export async function runExecuteToolCall(input: {
 				const timing = finishToolTiming(timingStart)
 				return buildKeyedExecuteLookupResponse({
 					run: claim.run,
+					orgSlug: callerContext.request?.org.slug,
 					conversationId: resolvedConversationId,
 					timing,
 				})
@@ -796,6 +873,19 @@ export async function runExecuteToolCall(input: {
 				},
 			})
 		}
+		if (claimedRunHandle) {
+			// Over the Open API, if this isolate dies while the run goes on
+			// (a run on an execution context keeps going), the edge's 503 can
+			// still name the run. A generated key is not named: its running
+			// row may not be written yet, so a retry with it could run twice.
+			const recorded = recordApiRequestProgress({
+				step: executeRunProgressStep,
+				runId: claimedRunHandle.id,
+				idempotencyKey: runRowOwned ? normalizedIdempotencyKey : null,
+			})
+			if (waitUntil) waitUntil(recorded)
+			else void recorded
+		}
 
 		// Registry assembly and memory retrieval can run package code.
 		// The transport deadline covers that setup plus the sandbox, so a
@@ -812,11 +902,24 @@ export async function runExecuteToolCall(input: {
 		const recordDetachedExecuteFailure = async (cause: unknown) => {
 			if (!claimedRunHandle) return
 			try {
-				const current = await getRunRecord({
-					env,
-					userId: claimedRunHandle.userId,
-					runId: claimedRunHandle.id,
-				}).catch(() => null)
+				const current = await withDeadline(
+					{
+						label: 'run_log.get_run',
+						timeoutMs: outboundTimeoutMs.durableObject,
+					},
+					() =>
+						getRunRecord({
+							env,
+							userId: claimedRunHandle!.userId,
+							runId: claimedRunHandle!.id,
+						}),
+				).catch((readError: unknown) => {
+					reportHandledError(
+						'record-detached-execute-failure-run-read',
+						readError,
+					)
+					return null
+				})
 				if (current && current.run.status !== 'running') return
 				// The caller already left with this run id. Persist the
 				// failure for runGet even if the running row is not
@@ -836,11 +939,18 @@ export async function runExecuteToolCall(input: {
 			let current: { run: RunRecord } | null = null
 			try {
 				started = await ensureRunRecordStarted({ env, handle })
-				current = await getRunRecord({
-					env,
-					userId: handle.userId,
-					runId: handle.id,
-				})
+				current = await withDeadline(
+					{
+						label: 'run_log.get_run',
+						timeoutMs: outboundTimeoutMs.durableObject,
+					},
+					() =>
+						getRunRecord({
+							env,
+							userId: handle.userId,
+							runId: handle.id,
+						}),
+				)
 			} catch (error) {
 				console.warn('execute-transport-budget-read-failed', error)
 			}
@@ -870,22 +980,25 @@ export async function runExecuteToolCall(input: {
 				idempotencyKey,
 			}
 		}
-		const routed = await routeExecuteForCaller({
-			env,
-			callerContext,
-			args: input.args,
-			enabled: liveFlags[executionContextsFlagKey] === true,
-			runRecord: claimedRunHandle,
-			code: moduleCode,
-			params,
-			conversationId: resolvedConversationId,
-			credentials: normalizedCallMap,
-			waitMs: remainingTransportBudgetMs({
-				startedAtMs: timingStart.startedAtMs,
-				budgetMs: transportBudgetMs,
-			}),
-			signal: activeTransportSignal.signal,
-		})
+		const routed = taskDispatch
+			? null
+			: await routeExecuteForCaller({
+					env,
+					callerContext,
+					args: input.args,
+					enabled: liveFlags[executionContextsFlagKey] === true,
+					runRecord: claimedRunHandle,
+					code: moduleCode,
+					params,
+					conversationId: resolvedConversationId,
+					...(responseLimit !== undefined ? { responseLimit } : {}),
+					credentials: normalizedCallMap,
+					waitMs: remainingTransportBudgetMs({
+						startedAtMs: timingStart.startedAtMs,
+						budgetMs: transportBudgetMs,
+					}),
+					signal: activeTransportSignal.signal,
+				})
 		if (routed?.kind === 'cloud' && routed.metadata) {
 			Object.assign(executeRunMetadata, {
 				executionContext: routed.metadata,
@@ -947,25 +1060,117 @@ export async function runExecuteToolCall(input: {
 				callerContext,
 				ranOnContext.ranOnFields.ranOn,
 			)
+			const boundedResult = limitExecutionContextRunResult(
+				routed.result,
+				responseLimit ?? defaultExecutionResponseLimitBytes,
+			)
 			return {
 				content: prependToolMetadataContent(resolvedConversationId, [
-					...(routed.result.content as Array<ContentBlock>),
+					...(boundedResult.content as Array<ContentBlock>),
 					...ranOnContext.ranOnContent,
 				]),
 				structuredContent: {
-					...routed.result.structuredContent,
+					...boundedResult.structuredContent,
 					conversationId: resolvedConversationId,
 					timing,
 					...(claimedRunHandle ? { runId: claimedRunHandle.id } : {}),
 					...ranOnContext.ranOnFields,
 					...(notices.length > 0 ? { notices } : {}),
 				},
-				isError: routed.result.isError,
+				isError: boundedResult.isError,
 			}
 		}
 		if (deferAdmission) {
 			admissionPromise = startAdmission()
 			await admissionPromise
+		}
+		const startExecuteTask = input.mcpAgent?.startExecuteTask
+		if (
+			startExecuteTask &&
+			!taskDispatch &&
+			claimWorkerDay &&
+			claimedRunHandle &&
+			callerContext.request?.membership?.role &&
+			(!routed || (routed.kind === 'cloud' && !routed.metadata))
+		) {
+			const prepared: {
+				artifact?: PreparedExecuteTaskModule | null
+				attribution?: Parameters<ClaimWorkerDay>[1]
+			} = {}
+			const preparation = (async () => {
+				const registry = await registryPromise
+				return await runWithRequestPermissions(
+					{ env, request: callerContext.request },
+					() =>
+						runModuleWithRegistry(env, callerContext, moduleCode, params, {
+							executorExports: input.loopbackExports,
+							capabilityRegistry: registry,
+							credentialCallMap: normalizedCallMap
+								? { map: normalizedCallMap, strict: false }
+								: null,
+							signal: activeTransportSignal.signal,
+							taskModule: {
+								prepare(artifact, attribution) {
+									prepared.artifact = artifact
+									prepared.attribution = attribution
+								},
+							},
+						}),
+				)
+			})()
+			const watched = watchExecuteTransport(
+				preparation,
+				remainingTransportBudgetMs({
+					startedAtMs: timingStart.startedAtMs,
+					budgetMs: transportBudgetMs,
+				}),
+			)
+			const settled = await watched.raced
+			if (settled.kind === 'budget') {
+				const error = new Error(
+					'The execute module could not be prepared before the response deadline.',
+				)
+				activeTransportSignal.abort(error)
+				throw error
+			}
+			if (settled.kind === 'rejected') throw settled.error
+			if (settled.value.error) throw new Error(settled.value.error)
+			if (prepared.artifact && prepared.attribution) {
+				const staleAfter = new Date(
+					Date.now() + (mcpTaskWorkflowTimeoutSeconds + 60) * 1000,
+				).toISOString()
+				if (
+					!(await ensureRunRecordStarted({
+						env,
+						handle: claimedRunHandle,
+						staleAfter,
+					}))
+				) {
+					throw new Error('Unable to persist the execute run before dispatch.')
+				}
+				await startExecuteTask({
+					invocation: {
+						callerContext,
+						args: { ...input.args, conversationId: resolvedConversationId },
+						runRecord: claimedRunHandle,
+					},
+					ownerEmail: entitlementEmail,
+					module: prepared.artifact,
+					attribution: prepared.attribution,
+					claimWorkerDay,
+					signal: activeTransportSignal.signal,
+				})
+				return buildTransportBudgetFollowResponse({
+					conversationId: resolvedConversationId,
+					timing: finishToolTiming(timingStart),
+					runId: claimedRunHandle.id,
+					idempotencyKey: claimedRunHandle.context.idempotencyKey ?? '',
+					memories: null,
+					executionContext: null,
+				})
+			}
+			if (prepared.artifact !== null)
+				throw new Error('The execute module could not be prepared.')
 		}
 		const admittedWork = (async () => {
 			const [registry] = await Promise.all([registryPromise, admissionPromise])
@@ -1007,6 +1212,10 @@ export async function runExecuteToolCall(input: {
 									conversationId: resolvedConversationId,
 									runRecordHandle: claimedRunHandle,
 									claimWorkerDay,
+									...(taskDispatch && {
+										executorTimeoutMs: backgroundExecutorTimeoutMs,
+										taskModule: taskDispatch,
+									}),
 									credentialCallMap,
 									waitUntil,
 									reportProgress: reportProgress ?? undefined,
@@ -1024,7 +1233,7 @@ export async function runExecuteToolCall(input: {
 						)
 						const settled = execution.then(
 							async (value) => {
-								if (transportDetached && !value.error) {
+								if (input.mcpAgent && transportDetached && !value.error) {
 									const passthrough = extractMcpPassthrough(value.result)
 									if (!passthrough?.isError) {
 										await scheduleFleetExecuteLastSuccess({
@@ -1058,6 +1267,7 @@ export async function runExecuteToolCall(input: {
 						// outer boundary releases the key, as for any other
 						// pre-sandbox refusal.
 						if (isPreRunUsageDenial(cause)) throw cause
+						if (taskDispatch) throw cause
 						// Bundling the caller-provided module (syntax errors,
 						// unresolved imports) throws before the sandbox runs;
 						// route it through the sandbox-error result path so it
@@ -1065,11 +1275,21 @@ export async function runExecuteToolCall(input: {
 						// running claimed row only — if the registry already
 						// wrote a terminal row, do not double-finish.
 						if (claimedRunHandle) {
-							const current = await getRunRecord({
-								env,
-								userId: claimedRunHandle.userId,
-								runId: claimedRunHandle.id,
-							}).catch(() => null)
+							const current = await withDeadline(
+								{
+									label: 'run_log.get_run',
+									timeoutMs: outboundTimeoutMs.durableObject,
+								},
+								() =>
+									getRunRecord({
+										env,
+										userId: claimedRunHandle!.userId,
+										runId: claimedRunHandle!.id,
+									}),
+							).catch((readError: unknown) => {
+								reportHandledError('execute-bundle-failure-run-read', readError)
+								return null
+							})
 							if (!current || current.run.status === 'running') {
 								await finishRunRecord({
 									env,
@@ -1106,7 +1326,7 @@ export async function runExecuteToolCall(input: {
 		let spanned:
 			| Awaited<typeof admittedWork>
 			| Awaited<ReturnType<typeof readTransportBudgetFollow>>
-		if (!claimedRunHandle) {
+		if (taskDispatch || !claimedRunHandle) {
 			spanned = await admittedWork
 		} else {
 			const watched = watchExecuteTransport(
@@ -1168,6 +1388,7 @@ export async function runExecuteToolCall(input: {
 			})
 			return buildKeyedExecuteLookupResponse({
 				run: spanned.run,
+				orgSlug: callerContext.request?.org.slug,
 				conversationId: resolvedConversationId,
 				timing,
 			})
@@ -1198,146 +1419,125 @@ export async function runExecuteToolCall(input: {
 				detachedWorkLimitMs: input.detachedWorkLimitMs,
 			})
 		}
-		const result = spanned
-		const timing = {
-			...finishToolTiming(timingStart),
-			...(result.serverTiming && result.serverTiming.length > 0
-				? { serverTiming: result.serverTiming }
-				: {}),
-		}
-		const durationMs = timing.durationMs
-		const rawFetchHostNudges = [
-			...credentialCallMapWarnings,
-			...(await resolveRawFetchHostNudges({
-				agent: input.mcpAgent ?? agentlessNudgeState(),
-				env,
-				callerContext,
-				conversationId: resolvedConversationId,
-				hostCounts: rawFetchHosts.hostCounts(),
-				usedIntegrationAuthHelpers: codeUsesIntegrationAuthHelpers(moduleCode),
-			})),
-			...(await resolvePreferLocalExecuteNudges({
-				agent: input.mcpAgent ?? agentlessNudgeState(),
-				env,
-				callerContext,
-				conversationId: resolvedConversationId,
-				claimed: claimedExecuteUsage,
-			})),
-			...(await resolveComputeIncludeHeadsUp({
-				env,
-				callerContext,
-				claimed: claimedExecuteUsage,
-			})),
-		]
-		const runId =
-			typeof result.runId === 'string'
-				? result.runId
-				: (claimedRunHandle?.id ?? undefined)
-		// A generated key is not durable until the running row is confirmed.
-		// In-budget responses already carry the module result, so they
-		// include only a caller-supplied key. The transport-budget
-		// follow response adds a generated key after that confirmation.
-		const idempotencyKeyForResponse = runRowOwned
-			? claimedRunHandle?.context.idempotencyKey?.trim() ||
-				normalizedIdempotencyKey ||
-				undefined
-			: undefined
-		const follow = {
-			...(runId ? { runId } : {}),
-			...(idempotencyKeyForResponse
-				? { idempotencyKey: idempotencyKeyForResponse }
-				: {}),
-		}
+		return await finalizeHostedResult(spanned)
 
-		if (result.error) {
-			const errorDetails = getExecutionErrorDetails(result.error, {
-				orgSlug: callerContext.request?.org.slug,
-			})
-			const { errorName, errorMessage } = errorFields(result.error)
-			logMcpEvent({
-				category: 'mcp',
-				tool: 'execute',
-				toolName: 'execute',
-				outcome: 'failure',
-				durationMs,
-				...mcpCallerFields,
-				registeredCapabilityCount,
-				sandboxError: true,
-				errorName,
-				errorMessage,
-				cause: result.error,
-			})
-			return {
-				content: prependToolMetadataContent(resolvedConversationId, [
-					{
-						type: 'text',
-						text: formatExecutionOutput(result),
-					},
-					...ranOnContent,
-					...formatRawFetchHostNudgeContent(rawFetchHostNudges),
-					...formatSurfacedMemoriesMarkdown(surfacedMemories),
-				]),
-				structuredContent: {
-					conversationId: resolvedConversationId,
-					timing,
-					...follow,
-					returnedBytes: 0,
-					error: errorMessage,
-					errorDetails,
-					...entitlementStructuredContent(result.error),
-					logs: result.logs ?? [],
-					...(rawFetchHostNudges.length > 0
-						? { warnings: rawFetchHostNudges }
-						: {}),
-					...buildMemoryStructuredContent(surfacedMemories),
-					...ranOnFields,
-				},
-				isError: true,
+		async function finalizeHostedResult(
+			result: Exclude<
+				Awaited<typeof admittedWork>,
+				{ transportFollow: string }
+			>,
+		): Promise<
+			CallToolResult & { structuredContent: Record<string, unknown> }
+		> {
+			const timing = {
+				...finishToolTiming(timingStart),
+				...(result.serverTiming && result.serverTiming.length > 0
+					? { serverTiming: result.serverTiming }
+					: {}),
 			}
-		}
-
-		logMcpEvent({
-			category: 'mcp',
-			tool: 'execute',
-			toolName: 'execute',
-			outcome: 'success',
-			durationMs,
-			...mcpCallerFields,
-			registeredCapabilityCount,
-			sandboxError: false,
-			context: activeStorageId ? { storageId: activeStorageId } : undefined,
-		})
-		const responseLimitBytes =
-			responseLimit ?? defaultExecutionResponseLimitBytes
-		const passthrough = extractMcpPassthrough(result.result)
-		const rawContent = passthrough?.content ?? null
-
-		if (rawContent) {
-			let validatedContent: Array<ContentBlock>
-			try {
-				validatedContent = validateDownstreamMcpContentBlocks(rawContent, {
-					kind: 'execute',
-					label: 'default export (__mcpContent)',
+			const durationMs = timing.durationMs
+			const cloudPinNotices: Array<string> = []
+			if (
+				liveFlags[executionContextsFlagKey] === true &&
+				input.args.context?.trim() === 'cloud' &&
+				!input.args.requires?.length &&
+				callerContext.request?.actor &&
+				callerContext.request?.org.id
+			) {
+				const chainSummary = await describeUserExecutionChain(env.APP_DB, {
+					orgId: callerContext.request.org.id,
+					userId: callerContext.request.actor.userId,
 				})
-			} catch (error) {
-				const message = getErrorMessage(error)
+				if (chainSummary.cloudPinNotice) {
+					cloudPinNotices.push(chainSummary.cloudPinNotice)
+				}
+			}
+			const rawFetchHostNudges = [
+				...cloudPinNotices,
+				...credentialCallMapWarnings,
+				...(await resolveRawFetchHostNudges({
+					agent: input.mcpAgent ?? agentlessNudgeState(),
+					env,
+					callerContext,
+					conversationId: resolvedConversationId,
+					hostCounts: rawFetchHosts.hostCounts(),
+					usedIntegrationAuthHelpers:
+						codeUsesIntegrationAuthHelpers(moduleCode),
+				})),
+				...(await resolvePreferLocalExecuteNudges({
+					agent: input.mcpAgent ?? agentlessNudgeState(),
+					env,
+					callerContext,
+					conversationId: resolvedConversationId,
+					claimed: claimedExecuteUsage,
+				})),
+				...(await resolveComputeIncludeHeadsUp({
+					env,
+					callerContext,
+					claimed: claimedExecuteUsage,
+				})),
+			]
+			const runId =
+				typeof result.runId === 'string'
+					? result.runId
+					: (claimedRunHandle?.id ?? undefined)
+			// A generated key is not durable until the running row is confirmed.
+			// In-budget responses already carry the module result, so they
+			// include only a caller-supplied key. The transport-budget
+			// follow response adds a generated key after that confirmation.
+			const idempotencyKeyForResponse = runRowOwned
+				? claimedRunHandle?.context.idempotencyKey?.trim() ||
+					normalizedIdempotencyKey ||
+					undefined
+				: undefined
+			const follow = {
+				...(runId ? { runId } : {}),
+				...(idempotencyKeyForResponse
+					? { idempotencyKey: idempotencyKeyForResponse }
+					: {}),
+			}
+
+			if (result.error) {
+				const errorDetails = getExecutionErrorDetails(result.error, {
+					orgSlug: callerContext.request?.org.slug,
+					adHocExecute: true,
+				})
+				const { errorName, errorMessage } = errorFields(result.error)
+				logMcpEvent({
+					category: 'mcp',
+					tool: 'execute',
+					toolName: 'execute',
+					outcome: 'failure',
+					durationMs,
+					...mcpCallerFields,
+					registeredCapabilityCount,
+					sandboxError: true,
+					errorName,
+					errorMessage,
+					cause: result.error,
+				})
 				return {
 					content: prependToolMetadataContent(resolvedConversationId, [
 						{
 							type: 'text',
-							text: `Error: ${message}`,
+							text: formatExecutionOutput(result),
 						},
-						...formatSurfacedMemoriesMarkdown(surfacedMemories),
 						...ranOnContent,
+						...formatRawFetchHostNudgeContent(rawFetchHostNudges),
+						...formatSurfacedMemoriesMarkdown(surfacedMemories),
 					]),
 					structuredContent: {
 						conversationId: resolvedConversationId,
 						timing,
 						...follow,
 						returnedBytes: 0,
-						error: message,
-						result: passthrough?.structuredResult ?? null,
+						error: errorMessage,
+						errorDetails,
+						...entitlementStructuredContent(result.error),
 						logs: result.logs ?? [],
+						...(rawFetchHostNudges.length > 0
+							? { warnings: rawFetchHostNudges }
+							: {}),
 						...buildMemoryStructuredContent(surfacedMemories),
 						...ranOnFields,
 					},
@@ -1345,17 +1545,113 @@ export async function runExecuteToolCall(input: {
 				}
 			}
 
-			const contentLimited = limitMcpContentBlocks(
-				validatedContent,
-				defaultMcpContentLimitBytes,
-			)
-			if (!contentLimited.ok) {
+			logMcpEvent({
+				category: 'mcp',
+				tool: 'execute',
+				toolName: 'execute',
+				outcome: 'success',
+				durationMs,
+				...mcpCallerFields,
+				registeredCapabilityCount,
+				sandboxError: false,
+				context: activeStorageId ? { storageId: activeStorageId } : undefined,
+			})
+			const responseLimitBytes =
+				responseLimit ?? defaultExecutionResponseLimitBytes
+			const passthrough = extractMcpPassthrough(result.result)
+			const rawContent = passthrough?.content ?? null
+
+			if (rawContent) {
+				let validatedContent: Array<ContentBlock>
+				try {
+					validatedContent = validateDownstreamMcpContentBlocks(rawContent, {
+						kind: 'execute',
+						label: 'default export (__mcpContent)',
+					})
+				} catch (error) {
+					const message = getErrorMessage(error)
+					return {
+						content: prependToolMetadataContent(resolvedConversationId, [
+							{
+								type: 'text',
+								text: `Error: ${message}`,
+							},
+							...formatSurfacedMemoriesMarkdown(surfacedMemories),
+							...ranOnContent,
+						]),
+						structuredContent: {
+							conversationId: resolvedConversationId,
+							timing,
+							...follow,
+							returnedBytes: 0,
+							error: message,
+							result: passthrough?.structuredResult ?? null,
+							logs: result.logs ?? [],
+							...buildMemoryStructuredContent(surfacedMemories),
+							...ranOnFields,
+						},
+						isError: true,
+					}
+				}
+
+				const contentLimited = limitMcpContentBlocks(
+					validatedContent,
+					defaultMcpContentLimitBytes,
+				)
+				if (!contentLimited.ok) {
+					return {
+						content: prependToolMetadataContent(resolvedConversationId, [
+							{
+								type: 'text',
+								text: `Error: ${contentLimited.note}`,
+							},
+							...formatSurfacedMemoriesMarkdown(surfacedMemories),
+							...ranOnContent,
+						]),
+						structuredContent: {
+							conversationId: resolvedConversationId,
+							timing,
+							...follow,
+							returnedBytes: contentLimited.returnedBytes,
+							truncated: true,
+							note: contentLimited.note,
+							result: passthrough?.structuredResult ?? null,
+							logs: result.logs ?? [],
+							...buildMemoryStructuredContent(surfacedMemories),
+							...ranOnFields,
+						},
+						isError: true,
+					}
+				}
+
+				const companionLimited =
+					passthrough?.structuredResult === undefined ||
+					passthrough.structuredResult === null
+						? null
+						: limitExecutionResultValue(
+								passthrough.structuredResult,
+								responseLimitBytes,
+							)
+				const isError = passthrough?.isError ?? false
+				const truncationNote =
+					contentLimited.truncated && companionLimited?.truncated
+						? `${contentLimited.note} ${companionLimited.note}`
+						: contentLimited.truncated
+							? contentLimited.note
+							: companionLimited?.truncated
+								? companionLimited.note
+								: undefined
+				if (input.mcpAgent && !isError) {
+					await scheduleFleetExecuteLastSuccess({
+						waitUntil,
+						kv: env.BUNDLE_ARTIFACTS_KV,
+					})
+				}
+
 				return {
 					content: prependToolMetadataContent(resolvedConversationId, [
-						{
-							type: 'text',
-							text: `Error: ${contentLimited.note}`,
-						},
+						...contentLimited.blocks,
+						...formatRawFetchHostNudgeContent(rawFetchHostNudges),
 						...formatSurfacedMemoriesMarkdown(surfacedMemories),
 						...ranOnContent,
 					]),
@@ -1363,36 +1659,46 @@ export async function runExecuteToolCall(input: {
 						conversationId: resolvedConversationId,
 						timing,
 						...follow,
-						returnedBytes: contentLimited.returnedBytes,
-						truncated: true,
-						note: contentLimited.note,
-						result: passthrough?.structuredResult ?? null,
+						returnedBytes:
+							contentLimited.returnedBytes +
+							(companionLimited?.returnedBytes ?? 0),
+						...(truncationNote
+							? {
+									truncated: true,
+									note: truncationNote,
+								}
+							: {}),
+						result: companionLimited
+							? companionLimited.value
+							: (passthrough?.structuredResult ?? null),
 						logs: result.logs ?? [],
+						...(rawFetchHostNudges.length > 0
+							? { warnings: rawFetchHostNudges }
+							: {}),
 						...buildMemoryStructuredContent(surfacedMemories),
 						...ranOnFields,
 					},
-					isError: true,
+					isError,
 				}
 			}
 
-			const companionLimited =
-				passthrough?.structuredResult === undefined ||
-				passthrough.structuredResult === null
-					? null
-					: limitExecutionResultValue(
-							passthrough.structuredResult,
-							responseLimitBytes,
-						)
-			const isError = passthrough?.isError ?? false
-			const truncationNote =
-				contentLimited.truncated && companionLimited?.truncated
-					? `${contentLimited.note} ${companionLimited.note}`
-					: contentLimited.truncated
-						? contentLimited.note
-						: companionLimited?.truncated
-							? companionLimited.note
-							: undefined
-			if (!isError) {
+			const limitedResult = limitExecutionResultValue(
+				result.result,
+				responseLimitBytes,
+			)
+			const markerOnlyPassthrough =
+				passthrough &&
+				(passthrough.isError || passthrough.structuredResult !== null)
+					? passthrough
+					: null
+			const structuredResultValue = markerOnlyPassthrough
+				? limitExecutionResultValue(
+						markerOnlyPassthrough.structuredResult ?? {},
+						responseLimitBytes,
+					)
+				: limitedResult
+			const isError = markerOnlyPassthrough?.isError ?? false
+			if (input.mcpAgent && !isError) {
 				await scheduleFleetExecuteLastSuccess({
 					waitUntil,
 					kv: env.BUNDLE_ARTIFACTS_KV,
@@ -1401,96 +1707,40 @@ export async function runExecuteToolCall(input: {
 
 			return {
 				content: prependToolMetadataContent(resolvedConversationId, [
-					...contentLimited.blocks,
+					{
+						type: 'text',
+						text: formatLimitedExecutionOutput({
+							value: structuredResultValue.value,
+							truncated: structuredResultValue.truncated,
+							note: structuredResultValue.note,
+							displayText: structuredResultValue.displayText,
+						}),
+					},
+					...ranOnContent,
 					...formatRawFetchHostNudgeContent(rawFetchHostNudges),
 					...formatSurfacedMemoriesMarkdown(surfacedMemories),
-					...ranOnContent,
 				]),
 				structuredContent: {
 					conversationId: resolvedConversationId,
 					timing,
 					...follow,
-					returnedBytes:
-						contentLimited.returnedBytes +
-						(companionLimited?.returnedBytes ?? 0),
-					...(truncationNote
+					returnedBytes: structuredResultValue.returnedBytes,
+					...(structuredResultValue.truncated
 						? {
 								truncated: true,
-								note: truncationNote,
+								note: structuredResultValue.note,
 							}
 						: {}),
-					result: companionLimited
-						? companionLimited.value
-						: (passthrough?.structuredResult ?? null),
+					result: structuredResultValue.value,
 					logs: result.logs ?? [],
+					...ranOnFields,
 					...(rawFetchHostNudges.length > 0
 						? { warnings: rawFetchHostNudges }
 						: {}),
 					...buildMemoryStructuredContent(surfacedMemories),
-					...ranOnFields,
 				},
 				isError,
 			}
-		}
-
-		const limitedResult = limitExecutionResultValue(
-			result.result,
-			responseLimitBytes,
-		)
-		const markerOnlyPassthrough =
-			passthrough &&
-			(passthrough.isError || passthrough.structuredResult !== null)
-				? passthrough
-				: null
-		const structuredResultValue = markerOnlyPassthrough
-			? limitExecutionResultValue(
-					markerOnlyPassthrough.structuredResult ?? {},
-					responseLimitBytes,
-				)
-			: limitedResult
-		const isError = markerOnlyPassthrough?.isError ?? false
-		if (!isError) {
-			await scheduleFleetExecuteLastSuccess({
-				waitUntil,
-				kv: env.BUNDLE_ARTIFACTS_KV,
-			})
-		}
-
-		return {
-			content: prependToolMetadataContent(resolvedConversationId, [
-				{
-					type: 'text',
-					text: formatLimitedExecutionOutput({
-						value: structuredResultValue.value,
-						truncated: structuredResultValue.truncated,
-						note: structuredResultValue.note,
-						displayText: structuredResultValue.displayText,
-					}),
-				},
-				...ranOnContent,
-				...formatRawFetchHostNudgeContent(rawFetchHostNudges),
-				...formatSurfacedMemoriesMarkdown(surfacedMemories),
-			]),
-			structuredContent: {
-				conversationId: resolvedConversationId,
-				timing,
-				...follow,
-				returnedBytes: structuredResultValue.returnedBytes,
-				...(structuredResultValue.truncated
-					? {
-							truncated: true,
-							note: structuredResultValue.note,
-						}
-					: {}),
-				result: structuredResultValue.value,
-				logs: result.logs ?? [],
-				...ranOnFields,
-				...(rawFetchHostNudges.length > 0
-					? { warnings: rawFetchHostNudges }
-					: {}),
-				...buildMemoryStructuredContent(surfacedMemories),
-			},
-			isError,
 		}
 	}
 }
@@ -1562,6 +1812,7 @@ function buildTransportBudgetFollowResponse(input: {
 
 function buildKeyedExecuteLookupResponse(input: {
 	run: RunRecord
+	orgSlug?: string | null
 	conversationId: string
 	timing: {
 		startedAt: string
@@ -1605,6 +1856,10 @@ function buildKeyedExecuteLookupResponse(input: {
 			input.run.errorMessage ?? 'Execute failed (replayed from run record).'
 		const replayedError = new Error(errorMessage)
 		if (input.run.errorName) replayedError.name = input.run.errorName
+		const errorDetails = getExecutionErrorDetails(replayedError, {
+			orgSlug: input.orgSlug,
+			adHocExecute: true,
+		})
 		return {
 			content: prependToolMetadataContent(input.conversationId, [
 				{
@@ -1624,6 +1879,7 @@ function buildKeyedExecuteLookupResponse(input: {
 				returnedBytes: 0,
 				error: errorMessage,
 				...(input.run.errorName ? { errorName: input.run.errorName } : {}),
+				...(errorDetails ? { errorDetails } : {}),
 				...entitlementStructuredContent(replayedError),
 				...(retainedResult !== undefined ? { result: retainedResult } : {}),
 				logs: [] as Array<unknown>,
@@ -1668,7 +1924,10 @@ function isRunMetadata(value: unknown): value is ExecutionContextRunMetadata {
 	return Array.isArray((value as Partial<ExecutionContextRunMetadata>).attempts)
 }
 
-/** `ranOn` (and the legacy `executionContext`) plus its human line. */
+/**
+ * `ranOn` (and the legacy `executionContext`) plus its human line.
+ * Permanent: stored data or clients from before this change still exist.
+ */
 function ranOnParts(metadata: unknown, options: { running?: boolean } = {}) {
 	const ranOn = ranOnFromMetadata(metadata)
 	return {
@@ -1734,8 +1993,9 @@ async function resolveRawFetchHostNudges(input: {
 }
 
 /**
- * Once a month per org, the hosted execute call that mints a new worker
- * while the org is at or past 80% of its included Worker compute says so.
+ * Monthly compute heads-up on a hosted execute that starts a new worker,
+ * for an org with usage warnings enabled, a credit wallet, and at least
+ * 80% of its included monthly Worker compute used.
  */
 async function resolveComputeIncludeHeadsUp(input: {
 	env: Env
@@ -1750,7 +2010,12 @@ async function resolveComputeIncludeHeadsUp(input: {
 		const now = input.claimed?.claimedAt ?? new Date()
 		const key = computeIncludeHeadsUpKvKey(ownerId, now)
 		if (await kv.get(key)) return []
-		if (!(await loadOrgUsageWarningsEnabled(input.env.APP_DB, ownerId))) {
+		if (
+			!(await planLimitAgentHeadsUpEnabled(input.env.APP_DB, {
+				orgId: ownerId,
+				userId: input.callerContext.user?.userId,
+			}))
+		) {
 			return []
 		}
 		const [entitlement, usage] = await Promise.all([
@@ -1891,7 +2156,8 @@ async function executeContextNotices(
 				`${callerContext.baseUrl}${orgResourcePath(slug, 'execution-contexts', notice.contextId)}`,
 			),
 		)
-	} catch {
+	} catch (error) {
+		reportHandledError('execute-context-notices', error)
 		return []
 	}
 }

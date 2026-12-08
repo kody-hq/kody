@@ -4,6 +4,10 @@
 	"main": "./worker.ts",
 	"compatibility_date": "2026-07-22",
 	"compatibility_flags": ["nodejs_compat"],
+	// The hourly seal scan budgets 20,000 R2 calls (seal-full-backup.ts);
+	// the 10,000 default leaves it no headroom.
+	// https://developers.cloudflare.com/workers/platform/limits/#subrequests
+	"limits": { "cpu_ms": 300000, "subrequests": 100000 },
 	"observability": {
 		"enabled": true,
 		"logs": {
@@ -13,14 +17,9 @@
 		},
 	},
 	"triggers": {
-		"crons": ["15 2 * * *", "45 * * * *"],
+		"crons": ["45 * * * *"],
 	},
 	"workflows": [
-		{
-			"binding": "BACKUP_WORKFLOW",
-			"name": "kody-production-d1-backup",
-			"class_name": "ProductionD1BackupWorkflow",
-		},
 		{
 			"binding": "RESTORE_WORKFLOW",
 			"name": "kody-production-dr-restore",
@@ -31,6 +30,11 @@
 			"name": "kody-production-seal-day",
 			"class_name": "ProductionSealDayWorkflow",
 		},
+		{
+			"binding": "PACED_DRILL_WORKFLOW",
+			"name": "kody-production-paced-restore-drill",
+			"class_name": "PacedRestoreDrillWorkflow",
+		},
 	],
 	"r2_buckets": [
 		{
@@ -39,33 +43,27 @@
 		},
 	],
 	"vars": {
-		// Both must be exactly "true" for any schedule to run. The blocking
-		// export benchmark passed 2026-07-23: a clean production export
-		// completed in ~6s and produced a ~101 MB SQL object.
+		// Both must be exactly "true" for the seal schedule to run.
 		"ENABLE_PRODUCTION_D1_BACKUPS": "true",
 		"BACKUP_BENCHMARK_APPROVED": "true",
 		// Production Kody Cloudflare account and D1 database.
 		"SOURCE_ACCOUNT_ID": "a99ee2e72728dd52902ef288b7b1447d",
 		"SOURCE_DATABASE_ID": "8c1014d1-6b41-4695-a0a2-159071f0f919",
 		"SOURCE_DATABASE_NAME": "kody",
-		// Nightly export list. `kody-jobs` UUID is the production D1 named
-		// `kody-jobs` (JOBS_DB); deploy resolves it by name in
+		// D1 databases restore can target (graduated restore, legacy REST-era
+		// days). `kody-jobs` UUID is the production D1 named `kody-jobs`
+		// (JOBS_DB); deploy resolves it by name in
 		// tools/ci/jobs-worker-resources.ts (`jobs_d1_database_id`).
 		"SOURCE_DATABASES": "[{\"id\":\"8c1014d1-6b41-4695-a0a2-159071f0f919\",\"name\":\"kody\"},{\"id\":\"5410331e-4d25-47e4-a1e5-a248f7cc764c\",\"name\":\"kody-jobs\"}]",
+		// Paced D1 sources (same ids as the worker's DR_D1_PACED_SOURCES). Their
+		// sealed paced nights are the full seal's D1 source of truth.
+		"D1_PACED_SOURCES": "[{\"id\":\"8c1014d1-6b41-4695-a0a2-159071f0f919\",\"name\":\"kody\"},{\"id\":\"c48f9d10-e4fc-4749-9188-82d68025284e\",\"name\":\"kody-audit\"},{\"id\":\"5410331e-4d25-47e4-a1e5-a248f7cc764c\",\"name\":\"kody-jobs\"}]",
 		"ALLOWED_SOURCE_ACCOUNT_IDS": "a99ee2e72728dd52902ef288b7b1447d",
 		"ALLOWED_SOURCE_DATABASE_IDS": "8c1014d1-6b41-4695-a0a2-159071f0f919,5410331e-4d25-47e4-a1e5-a248f7cc764c",
 		"BUILD_COMMIT": "REPLACE_AT_DEPLOY_TIME",
 		// Non-secret provenance. The matching PKCS#8 private key is a Worker secret.
 		"BACKUP_MANIFEST_SIGNING_KEY_ID": "kody-dr-2026-07",
 		"BACKUP_MANIFEST_VERIFYING_PUBLIC_KEY_SPKI_BASE64": "MCowBQYDK2VwAyEA3jqjPcGTzWefE5PGyRBdUQKAEj7FFGtFIz+223sbt9A=",
-		// SHA-256 of the JSON array of sorted migration filenames at the
-		// deployment commit; recompute when adding a migration (recipe in
-		// docs/contributing/disaster-recovery.md).
-		"TRUSTED_RESTORE_BASELINE_ID": "kody-migration-set-2026-07",
-		"TRUSTED_RESTORE_BASELINE_SHA256": "63d10bfc5a672b33a610287ebd3ee5036ee5e719ee8271c1a32f4a44a524a2d7",
-		"BACKUP_MAX_AGE_HOURS": "26",
-		// D1 GET file_size must remain strictly below this single-object ceiling.
-		"BACKUP_MAX_SOURCE_BYTES": "4500000000",
 		"ACCESS_TEAM_DOMAIN": "kentcdodds.cloudflareaccess.com",
 		"ACCESS_APP_AUD": "769c70e393e2652f5878af99333322184a35cc3aef53376344f8753805e42a76",
 		"ACCESS_ALLOWED_EMAIL": "me@kentcdodds.com",

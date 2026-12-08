@@ -21,6 +21,7 @@ import {
 } from '#worker/credentials/credential-candidates.ts'
 import { resolveCredentialApproval } from '#worker/credentials/credential-approval.ts'
 import {
+	describeCredentialNeedForReview,
 	readCredentialNeedChanges,
 	type CredentialNeedChange,
 } from '#worker/credentials/credential-needs-approval.ts'
@@ -29,11 +30,20 @@ import {
 	getPackageApprovalRequestForOwner,
 	type PackageApprovalRequest,
 } from '#worker/package-capabilities/approval-requests-repo.ts'
-import { loadCapabilityApprovalSummary } from '#worker/package-capabilities/capability-approval-service.ts'
+import {
+	capabilityReviewFingerprint,
+	heldCredentialChangesUnavailableMessage,
+	loadCapabilityApprovalSummary,
+} from '#worker/package-capabilities/capability-approval-service.ts'
+import { getServedPackageCapabilityApproval } from '#worker/package-capabilities/capability-approvals-repo.ts'
 import { loadCurrentPackageSecurityAudit } from '#worker/package-capabilities/security-audit-state.ts'
 import type { CapabilitySetEntry } from '#worker/package-capabilities/capability-set.ts'
 import { readWentPublicSummary } from '#worker/package-capabilities/went-public-approval.ts'
 import { getSavedPackageById } from '#worker/package-registry/repo.ts'
+import {
+	loadPackageAppProfileReview,
+	type PackageAppProfileReview,
+} from '#worker/package-runtime/package-app-profile.ts'
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
 import { loadPublishedCredentialNeeds } from '#worker/credentials/credential-needs-closure.ts'
@@ -303,24 +313,12 @@ async function credentialNeedGrant(
 		kind: kindLabel(after.kind),
 		provider: after.provider,
 		hosts: candidateHosts(matched),
-		before: describeNeedBefore(change),
-		after: describeNeedShape(after),
+		before:
+			change.change === 'changed'
+				? describeCredentialNeedForReview(change.before, change.key)
+				: null,
+		after: describeCredentialNeedForReview(after, change.key),
 		match: describeMatch(resolution),
-	}
-}
-
-function describeNeedBefore(change: CredentialNeedChange) {
-	switch (change.change) {
-		case 'added':
-			return null
-		case 'changed':
-			return describeNeedShape(change.before)
-		default: {
-			const exhaustive: never = change
-			throw new Error(
-				`Unknown credential need change: ${JSON.stringify(exhaustive)}`,
-			)
-		}
 	}
 }
 
@@ -545,6 +543,9 @@ function publishItemState(
 
 function capabilityKey(entry: CapabilitySetEntry) {
 	if (entry.kind === 'realtime') return 'realtime:anonymous'
+	if (entry.kind === 'profile-grant') {
+		return `profile-grant:${entry.profileGrant?.resourceType ?? ''}:${entry.profileGrant?.resourceId ?? ''}`
+	}
 	return entry.kind === 'credential'
 		? `credential:${entry.credentialId ?? entry.name ?? ''}`
 		: `storage:${entry.storageId ?? ''}`
@@ -567,7 +568,14 @@ function readApprovedEntries(json: string | null): Array<CapabilitySetEntry> {
 }
 
 function describeCapabilityEntry(entry: CapabilitySetEntry) {
-	if (entry.kind === 'storage') return 'Package storage'
+	if (entry.kind === 'storage') {
+		return entry.storageAccess === 'read'
+			? 'Package storage, read only'
+			: 'Package storage'
+	}
+	if (entry.kind === 'profile-grant') {
+		return `The app may use ${(entry.profileGrant?.permissions ?? []).join(', ')} on ${entry.profileGrant?.resourceType ?? 'resource'} ${entry.profileGrant?.resourceId ?? ''}`
+	}
 	if (entry.kind === 'realtime') return describeAnonymousRealtime(entry)
 	const hosts =
 		entry.hosts.length > 0 ? entry.hosts.join(', ') : 'no hosts listed'
@@ -582,7 +590,9 @@ function capabilityEntrySignature(entry: CapabilitySetEntry) {
 		entry.hosts.map((host) => host.toLowerCase()).sort(),
 		entry.placement ?? null,
 		entry.storageId ?? null,
+		entry.storageAccess ?? null,
 		entry.anonymousRealtime ?? null,
+		entry.profileGrant ?? null,
 		entry.via,
 	])
 }
@@ -617,7 +627,9 @@ export function capabilityGrantLines(
 				? 'Storage'
 				: entry.kind === 'realtime'
 					? 'Anonymous realtime'
-					: (entry.name ?? entry.credentialId ?? 'Credential'),
+					: entry.kind === 'profile-grant'
+						? 'App access'
+						: (entry.name ?? entry.credentialId ?? 'Credential'),
 		where: entry.via.length > 1 ? `Reached via ${entry.via.join(' → ')}` : null,
 		kind: entry.kind === 'credential' ? kindLabel(entry.credentialKind) : null,
 		provider: null,
@@ -670,6 +682,18 @@ async function capabilitiesSecurityAudit(
 		: { status: 'not_audited' }
 }
 
+/**
+ * A private app whose publish scan was uncertain: the access it asks for
+ * beyond what its profile holds waits for an owner (ADR 0104).
+ */
+function appAccessCopy(review: PackageAppProfileReview) {
+	const why = review.reasons.length > 0 ? `: ${review.reasons.join(' ')}` : '.'
+	return {
+		title: 'Approve app access',
+		summary: `Kody could not check statically what this app's latest version calls${why} The access it asks for beyond what it already has waits for you. Approving lets the app act for its publisher with this access. Denying keeps its current access, and calls that need more fail with an error.`,
+	}
+}
+
 async function capabilitiesItemView(
 	viewer: ApprovalViewer,
 	ref: Extract<ApprovalItemRef, { type: 'capabilities' }>,
@@ -683,10 +707,24 @@ async function capabilitiesItemView(
 		savedPackage,
 		requestUrl: viewer.baseUrl,
 	})
-	const grants = capabilityGrantLines(
-		readApprovedEntries(summary.latestApproval?.capabilitySetJson ?? null),
-		summary.capabilitySet.entries,
-	)
+	const previous = summary.heldForApproval
+		? ((await getServedPackageCapabilityApproval(viewer.env.APP_DB, {
+				packageId: savedPackage.id,
+				ownerUserId: savedPackage.userId,
+				sourceId: savedPackage.sourceId,
+			})) ?? summary.latestApproval)
+		: summary.latestApproval
+	const grants = [
+		...capabilityGrantLines(
+			readApprovedEntries(previous?.capabilitySetJson ?? null),
+			summary.capabilitySet.entries,
+		),
+		...(await Promise.all(
+			(summary.heldCredentialChanges ?? []).map((change) =>
+				credentialNeedGrant(viewer, change, savedPackage.id),
+			),
+		)),
+	]
 	const securityAudit = await capabilitiesSecurityAudit(viewer, {
 		packageId: savedPackage.id,
 		publishedCommit: summary.publishedCommit,
@@ -699,7 +737,7 @@ async function capabilitiesItemView(
 		summary:
 			'This internet-visible package now reaches different credentials or storage than you approved. Approving pins the current set for public serving. Denying leaves it unapproved.',
 		package: packageView(viewer, savedPackage),
-		fingerprint: summary.capabilitySet.fingerprint,
+		fingerprint: capabilityReviewFingerprint(summary),
 		detailLabel: 'Capability fingerprint',
 		grants,
 		reviewHref: routes.communityPackageApproveCapabilities.href({
@@ -710,9 +748,53 @@ async function capabilitiesItemView(
 		decision: decisionView(decision),
 	}
 	const decided = decidedState(decision)
+	if (!summary.isInternetVisible && summary.publishedCommit) {
+		const review = await loadPackageAppProfileReview({
+			db: viewer.env.APP_DB,
+			orgId: viewer.request.org.id,
+			packageId: savedPackage.id,
+		})
+		if (review?.commit === summary.publishedCommit) {
+			const item = { ...base, ...appAccessCopy(review) }
+			if (decided) return { ...item, ...decided }
+			return review.status === 'denied'
+				? {
+						...item,
+						status: 'resolved',
+						canApprove: false,
+						canDeny: false,
+						statusMessage:
+							'This access was denied. Calls that need it fail until an owner approves it on the package approval page.',
+					}
+				: (await viewerCanApprovePublish(viewer, savedPackage))
+					? {
+							...item,
+							status: 'pending',
+							statusMessage: null,
+							canApprove: true,
+							canDeny: true,
+						}
+					: {
+							...item,
+							status: 'pending',
+							canApprove: false,
+							canDeny: false,
+							statusMessage:
+								'Someone with publish access to this package approves or denies its app access.',
+						}
+		}
+	}
 	if (decided) return { ...base, ...decided }
 	const closed = { canApprove: false, canDeny: false }
-	if (summary.fingerprintMatchesApproval) {
+	if (summary.selfPublishedStaged && !summary.heldForApproval) {
+		return {
+			...base,
+			...closed,
+			status: 'resolved',
+			statusMessage: 'The newer version is still being prepared.',
+		}
+	}
+	if (summary.fingerprintMatchesApproval && !summary.heldForApproval) {
 		return {
 			...base,
 			...closed,
@@ -751,8 +833,11 @@ async function capabilitiesItemView(
 						},
 					],
 		status: 'pending',
-		statusMessage: null,
-		canApprove: true,
+		statusMessage:
+			summary.heldCredentialChanges === null
+				? heldCredentialChangesUnavailableMessage
+				: null,
+		canApprove: summary.heldCredentialChanges !== null,
 		canDeny: true,
 	}
 }

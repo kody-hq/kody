@@ -5,6 +5,7 @@ import { fileStoreRpc } from '#worker/files/client.ts'
  * Account deletion and soft-delete purge both read and remove user-owned rows
  * including tombstones. Live product paths keep deleted_at filters elsewhere.
  */
+import { linkedArtifactSourceKvPrefix } from '#worker/package-runtime/linked-artifact-store.ts'
 import { invalidatePackageAppOwnerCache } from '#app/package-app-owner.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
@@ -42,12 +43,17 @@ import { jobsService } from '#worker/jobs/jobs-data.ts'
 import { jobVectorId } from '#mcp/jobs-vectorize.ts'
 import { memoryVectorId } from '#mcp/memory/memory-vectorize.ts'
 import { savedPackageVectorId } from '#worker/package-registry/repo.ts'
-import { getCapabilityVectorIndex } from '#worker/vectorize/embedding.ts'
+import {
+	deleteVectorsByIds as deleteVectorsFromIndexes,
+	hasVectorIndex,
+} from '#worker/vectorize/vector-index-resolver.ts'
+import { userVectorNamespace } from '#worker/vectorize/vector-namespaces.ts'
 import { cleanupAllUserArtifactRepos } from '#worker/repo/artifact-repo-cleanup.ts'
 import { repoSessionRpc } from '#worker/repo/repo-session-rpc.ts'
 import { mcpClientHubDurableObjectName } from '#worker/user-scoped-durable-object-name.ts'
 import { packageRealtimeSessionRpc } from '#worker/package-runtime/realtime-session.ts'
 import { clearRunRecords } from '#worker/run-records/service.ts'
+import { cancelMcpTaskWorkflowsForAccountDeletion } from '#mcp/tasks/workflow.ts'
 import { cancelActiveWorkflowRunsForUser } from '#worker/package-runtime/package-workflows.ts'
 import { mcpOAuthRefreshFamilyUserKvPrefixes } from '#worker/oauth-refresh-family.ts'
 import {
@@ -68,6 +74,7 @@ import {
 	getAccountD1UserColumnCoverage,
 } from '#worker/account/data-targets.ts'
 import { hardPurgeDataTargets } from '#worker/orgs/data-targets.ts'
+import { assertPersonHardDeleteLeavesNoTeamOrgBehind } from '#worker/orgs/soft-delete.ts'
 import {
 	accountUserOwnedVectorizeSurfaces,
 	getAccountDeletionDurableObjectResultKeys,
@@ -83,15 +90,17 @@ import {
 	deleteAccountEmailBlobPrefixes,
 } from '#app/account-r2-prefix-cleanup.ts'
 import { deleteOrgTransferBackupsForOwner } from '#worker/org-transfer/backup.ts'
+import { deleteRecapArchiveForSubject } from '#worker/usage/recap-archive.ts'
 import {
 	listMcpAgentSessionsForUser,
 	type McpAgentSession,
 } from '#mcp/session-registry.ts'
 import {
-	AccountDeletionWritersActiveError,
 	abortAccountDeleting,
 	clearUserMeterDeletionTombstone,
 	markAccountDeleting,
+	accountDeletionWritersActive,
+	type BlockingAccountWriteLease,
 } from '#worker/account/deletion-state.ts'
 import {
 	buildPublishedSourceManifestSnapshotKvKey,
@@ -115,6 +124,10 @@ import {
 // The subset of the provider's OAuthHelpers that deletion consumes, kept
 // structural so node tests can pass small stubs as `OAUTH_PROVIDER`.
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 type OAuthHelpersShape = OAuthGrantHelpers & {
 	deleteClient?(clientId: string): Promise<unknown>
 }
@@ -183,6 +196,7 @@ type UserDeletionInventory = {
 	vectorIds: Array<string>
 	storageIds: Array<string>
 	bundleKvKeys: Array<string>
+	artifactSourceIds: Array<string>
 	r2Objects: Array<AccountR2ObjectRef>
 	sourceSnapshots: Array<UserSourceSnapshot>
 	savedPackages: Array<UserSavedPackageSnapshot>
@@ -401,18 +415,18 @@ async function listUserMcpServers(env: Env, userId: OwnerId) {
 	return (rows.results ?? []).map((row) => ({ id: row.id }))
 }
 
-async function listUserBundleKvKeys(input: {
+async function listUserBundleKvInventory(input: {
 	env: Env
 	userId: OwnerId
 	sourceSnapshots: ReadonlyArray<UserSourceSnapshot>
 	communityListings: ReadonlyArray<AccountCommunityListingSnapshot>
 }) {
 	const published = await input.env.APP_DB.prepare(
-		`SELECT kv_key FROM published_bundle_artifacts WHERE user_id = ?`,
+		`SELECT kv_key, source_id FROM published_bundle_artifacts WHERE user_id = ?`,
 	)
 		.bind(input.userId)
-		.all<{ kv_key: string }>()
-	return uniqueStrings([
+		.all<{ kv_key: string; source_id: string }>()
+	const bundleKvKeys = uniqueStrings([
 		...(published.results ?? []).map((row) => row.kv_key),
 		...input.sourceSnapshots.flatMap((source) =>
 			source.publishedCommit
@@ -445,6 +459,26 @@ async function listUserBundleKvKeys(input: {
 					commit: listing.iconCommit,
 				}),
 		]),
+	])
+	return {
+		bundleKvKeys,
+		artifactSourceIds: uniqueStrings(
+			(published.results ?? []).map((row) => row.source_id),
+		),
+	}
+}
+
+function publishedPayloadPrefixes(inventory: UserDeletionInventory) {
+	return uniqueStrings([
+		...inventory.sourceSnapshots.map((source) => source.sourceId),
+		...inventory.artifactSourceIds,
+	]).flatMap((sourceId) => [
+		`source-snapshot:v1:${sourceId}:`,
+		`source-manifest-snapshot:v1:${sourceId}:`,
+		`bundle-artifact:v1:${sourceId}:`,
+		linkedArtifactSourceKvPrefix(sourceId),
+		`credential-needs:v1:${sourceId}:`,
+		`credential-stamp:v1:${sourceId}:`,
 	])
 }
 
@@ -517,14 +551,14 @@ async function collectUserDeletionInventory(input: {
 			},
 		),
 	])
-	const bundleKvKeys = await listUserBundleKvKeys({
+	const bundleInventory = await listUserBundleKvInventory({
 		env: input.env,
 		userId: input.userId,
 		sourceSnapshots,
 		communityListings: r2Inventory.communityListings,
 	}).catch((error) => {
 		recordInventoryError('bundle KV keys', error)
-		return [] as Array<string>
+		return { bundleKvKeys: [], artifactSourceIds: [] }
 	})
 	if (inventoryErrors.length > 0) {
 		throw new AccountDeletionInventoryError(inventoryErrors)
@@ -534,7 +568,7 @@ async function collectUserDeletionInventory(input: {
 		email: billingIdentity.email,
 		vectorIds,
 		storageIds,
-		bundleKvKeys,
+		...bundleInventory,
 		r2Objects: r2Inventory.objects,
 		sourceSnapshots,
 		savedPackages,
@@ -925,7 +959,13 @@ async function clearStorageRunners(input: {
 				userId: input.userId,
 				storageId,
 			})
-			await stub.clearStorage()
+			await withDeadline(
+				{
+					label: 'stub.clear_storage',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() => stub.clearStorage(),
+			)
 			cleared += 1
 		} catch (error) {
 			const message = getErrorMessage(error)
@@ -947,6 +987,7 @@ async function cancelActiveWorkflowRuns(input: {
 			env: input.env,
 			userId: input.userId,
 		})
+		await cancelMcpTaskWorkflowsForAccountDeletion(input.env, input.userId)
 		return true
 	} catch (error) {
 		input.warnings.push(
@@ -989,7 +1030,10 @@ async function purgeUserMeter(input: {
 			)
 			return 0
 		}
-		await userMeterRpc({ env: input.env, userId: input.userId }).purge()
+		await withDeadline(
+			{ label: 'user_meter.purge', timeoutMs: outboundTimeoutMs.durableObject },
+			() => userMeterRpc({ env: input.env, userId: input.userId }).purge(),
+		)
 		return 1
 	} catch (error) {
 		const message = getErrorMessage(error)
@@ -1027,9 +1071,13 @@ async function purgeMailbox(input: {
 	warnings: Array<string>
 }): Promise<number> {
 	try {
-		await mailboxRpc({ env: input.env, userId: input.userId }).purge({
-			ownerId: input.userId,
-		})
+		await withDeadline(
+			{ label: 'mailbox.purge', timeoutMs: outboundTimeoutMs.durableObject },
+			() =>
+				mailboxRpc({ env: input.env, userId: input.userId }).purge({
+					ownerId: input.userId,
+				}),
+		)
 		return 1
 	} catch (error) {
 		const message = getErrorMessage(error)
@@ -1070,10 +1118,17 @@ async function purgeRepoSessions(input: {
 	let purged = 0
 	for (const session of input.sessions) {
 		try {
-			await repoSessionRpc(input.env, session.id).purgeSession({
-				sessionId: session.id,
-				userId: input.userId,
-			})
+			await withDeadline(
+				{
+					label: 'repo_session.purge_session',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() =>
+					repoSessionRpc(input.env, session.id).purgeSession({
+						sessionId: session.id,
+						userId: input.userId,
+					}),
+			)
 			purged += 1
 		} catch (error) {
 			const message = getErrorMessage(error)
@@ -1091,10 +1146,17 @@ async function purgeRepoSessionIndex(input: {
 	warnings: Array<string>
 }): Promise<number> {
 	try {
-		await repoSessionIndexRpc({
-			env: input.env,
-			userId: input.userId,
-		}).purge({ ownerId: input.userId })
+		await withDeadline(
+			{
+				label: 'repo_session_index.purge',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() =>
+				repoSessionIndexRpc({
+					env: input.env,
+					userId: input.userId,
+				}).purge({ ownerId: input.userId }),
+		)
 		return 1
 	} catch (error) {
 		const message = getErrorMessage(error)
@@ -1124,7 +1186,13 @@ async function purgeMcpClientHub(input: {
 		) as unknown as {
 			purgeForAccountDeletion: () => Promise<void>
 		}
-		await stub.purgeForAccountDeletion()
+		await withDeadline(
+			{
+				label: 'stub.purge_for_account_deletion',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() => stub.purgeForAccountDeletion(),
+		)
 		return 1
 	} catch (error) {
 		const message = getErrorMessage(error)
@@ -1156,7 +1224,13 @@ async function purgeMcpAgentSessions(input: {
 			) as unknown as {
 				purgeForAccountDeletion: (payload: { userId: OwnerId }) => Promise<void>
 			}
-			await stub.purgeForAccountDeletion({ userId: input.userId })
+			await withDeadline(
+				{
+					label: 'stub.purge_for_account_deletion',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() => stub.purgeForAccountDeletion({ userId: input.userId }),
+			)
 			purged += 1
 		} catch (error) {
 			input.warnings.push(
@@ -1176,14 +1250,21 @@ async function purgePackageRealtimeSessions(input: {
 	let purged = 0
 	for (const savedPackage of input.packages.filter((pkg) => pkg.hasApp)) {
 		try {
-			await packageRealtimeSessionRpc({
-				env: input.env,
-				userId: input.userId,
-				packageId: savedPackage.id,
-				kodyId: savedPackage.kodyId,
-				sourceId: savedPackage.sourceId,
-				baseUrl: 'https://account-deletion.invalid',
-			}).purge()
+			await withDeadline(
+				{
+					label: 'package_realtime_session.purge',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() =>
+					packageRealtimeSessionRpc({
+						env: input.env,
+						userId: input.userId,
+						packageId: savedPackage.id,
+						kodyId: savedPackage.kodyId,
+						sourceId: savedPackage.sourceId,
+						baseUrl: 'https://account-deletion.invalid',
+					}).purge(),
+			)
 			purged += 1
 		} catch (error) {
 			const message = getErrorMessage(error)
@@ -1197,14 +1278,14 @@ async function purgePackageRealtimeSessions(input: {
 
 async function deleteVectorsByIds(input: {
 	env: Env
+	ownerId: OwnerId
 	ids: ReadonlyArray<string>
 	warnings: Array<string>
 }): Promise<number> {
 	if (input.ids.length === 0) return 0
-	const index = getCapabilityVectorIndex(input.env)
-	if (!index) {
+	if (!hasVectorIndex(input.env)) {
 		input.warnings.push(
-			`CAPABILITY_VECTOR_INDEX binding was unavailable; ${input.ids.length} user vector(s) were not removed.`,
+			`Capability vector index binding was unavailable; ${input.ids.length} user vector(s) were not removed.`,
 		)
 		return 0
 	}
@@ -1213,7 +1294,10 @@ async function deleteVectorsByIds(input: {
 	for (let offset = 0; offset < input.ids.length; offset += batchSize) {
 		const batch = input.ids.slice(offset, offset + batchSize)
 		try {
-			await index.deleteByIds(batch)
+			await deleteVectorsFromIndexes(input.env, {
+				ids: batch,
+				namespace: userVectorNamespace(input.ownerId),
+			})
 			deleted += batch.length
 		} catch (error) {
 			const message = getErrorMessage(error)
@@ -1251,7 +1335,10 @@ async function deleteR2Objects(input: {
 	let complete = true
 	for (const key of input.keys) {
 		try {
-			await input.blobs.delete(key)
+			await withDeadline(
+				{ label: 'blobs.delete', timeoutMs: outboundTimeoutMs.r2 },
+				() => input.blobs.delete(key),
+			)
 			deleted += 1
 		} catch (error) {
 			const message = error instanceof Error ? error.message : String(error)
@@ -1488,6 +1575,7 @@ export async function purgeOwnerOutOfBandSurfaces(input: {
 
 	result.deletedVectors = await deleteVectorsByIds({
 		env: input.env,
+		ownerId: input.ownerId,
 		ids: inventory.vectorIds,
 		warnings,
 	})
@@ -1504,7 +1592,13 @@ export async function purgeOwnerOutOfBandSurfaces(input: {
 
 	if (input.env.FILE_STORE) {
 		try {
-			await fileStoreRpc(input.env, input.ownerId).purge(input.ownerId)
+			await withDeadline(
+				{
+					label: 'file_store.purge',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() => fileStoreRpc(input.env, input.ownerId).purge(input.ownerId),
+			)
 			result.clearedDurableObjects.fileStores = 1
 		} catch (error) {
 			warnings.push(`File store purge failed: ${getErrorMessage(error)}`)
@@ -1570,12 +1664,7 @@ export async function purgeOwnerOutOfBandSurfaces(input: {
 		const sourceSnapshotKeys = await listKvKeysByPrefix({
 			kv: input.env.BUNDLE_ARTIFACTS_KV,
 			prefixes: [
-				...inventory.sourceSnapshots.flatMap((source) => [
-					`source-snapshot:v1:${source.sourceId}:`,
-					`source-manifest-snapshot:v1:${source.sourceId}:`,
-					`credential-needs:v1:${source.sourceId}:`,
-					`credential-stamp:v1:${source.sourceId}:`,
-				]),
+				...publishedPayloadPrefixes(inventory),
 				...inventory.communityListings.flatMap((listing) =>
 					communityIconKvListingPrefixes(listing.id),
 				),
@@ -1636,6 +1725,16 @@ export async function purgeOwnerOutOfBandSurfaces(input: {
 			warnings.push(
 				`Org transfer backup cleanup failed: ${getErrorMessage(error)}`,
 			)
+		}
+	}
+	if (input.env.RECAP_ARCHIVE) {
+		try {
+			await deleteRecapArchiveForSubject({
+				bucket: input.env.RECAP_ARCHIVE,
+				subjectId: input.ownerId,
+			})
+		} catch (error) {
+			warnings.push(`Recap archive cleanup failed: ${getErrorMessage(error)}`)
 		}
 	}
 
@@ -1709,6 +1808,7 @@ export async function deleteUserAccount(input: {
 	const purgeSoftDeleted = input.purgeSoftDeleted === true
 	let marked: {
 		leaseCount: number
+		blockingLeases?: ReadonlyArray<BlockingAccountWriteLease>
 		created: boolean
 		deletingAt: string
 	}
@@ -1731,6 +1831,14 @@ export async function deleteUserAccount(input: {
 			deletingAt: tombstone.deleting_at ?? new Date().toISOString(),
 		}
 	} else {
+		// A soft-deleted person's team orgs were settled by the soft delete.
+		// Every other caller must settle them first; see
+		// docs/contributing/architecture/data-storage/account-lifecycle.md.
+		await assertPersonHardDeleteLeavesNoTeamOrgBehind({
+			db: input.env.APP_DB,
+			userId: personUserId as OwnerId,
+			personalOrgId: input.mcpUserId,
+		})
 		marked = await markAccountDeleting({
 			db: input.env.APP_DB,
 			dbUserId: input.dbUserId,
@@ -1745,7 +1853,7 @@ export async function deleteUserAccount(input: {
 					expectedDeletingAt: marked.deletingAt,
 				})
 			}
-			throw new AccountDeletionWritersActiveError(marked.leaseCount)
+			throw accountDeletionWritersActive(marked)
 		}
 	}
 	const warnings: Array<string> = []
@@ -1833,6 +1941,7 @@ export async function deleteUserAccount(input: {
 
 	result.deletedVectors = await deleteVectorsByIds({
 		env: input.env,
+		ownerId: input.mcpUserId,
 		ids: inventory.vectorIds,
 		warnings,
 	})
@@ -1849,7 +1958,13 @@ export async function deleteUserAccount(input: {
 
 	if (input.env.FILE_STORE) {
 		try {
-			await fileStoreRpc(input.env, input.mcpUserId).purge(input.mcpUserId)
+			await withDeadline(
+				{
+					label: 'file_store.purge',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() => fileStoreRpc(input.env, input.mcpUserId).purge(input.mcpUserId),
+			)
 			result.clearedDurableObjects.fileStores = 1
 		} catch (error) {
 			warnings.push(`File store purge failed: ${getErrorMessage(error)}`)
@@ -1914,12 +2029,7 @@ export async function deleteUserAccount(input: {
 		const sourceSnapshotKeys = await listKvKeysByPrefix({
 			kv: input.env.BUNDLE_ARTIFACTS_KV,
 			prefixes: [
-				...inventory.sourceSnapshots.flatMap((source) => [
-					`source-snapshot:v1:${source.sourceId}:`,
-					`source-manifest-snapshot:v1:${source.sourceId}:`,
-					`credential-needs:v1:${source.sourceId}:`,
-					`credential-stamp:v1:${source.sourceId}:`,
-				]),
+				...publishedPayloadPrefixes(inventory),
 				...inventory.communityListings.flatMap((listing) =>
 					communityIconKvListingPrefixes(listing.id),
 				),
@@ -1985,6 +2095,18 @@ export async function deleteUserAccount(input: {
 			warnings.push(
 				`Org transfer backup cleanup failed: ${getErrorMessage(error)}`,
 			)
+		}
+	}
+	if (input.env.RECAP_ARCHIVE) {
+		for (const subjectId of new Set([input.mcpUserId, personUserId])) {
+			try {
+				await deleteRecapArchiveForSubject({
+					bucket: input.env.RECAP_ARCHIVE,
+					subjectId,
+				})
+			} catch (error) {
+				warnings.push(`Recap archive cleanup failed: ${getErrorMessage(error)}`)
+			}
 		}
 	}
 
@@ -2055,6 +2177,7 @@ export async function deleteUserAccount(input: {
 				result.revokedOAuthGrants = await revokeAllOAuthGrantsBestEffort({
 					helpers,
 					userId: input.mcpUserId,
+					db: input.env.APP_DB,
 					warnings,
 				})
 			} catch (error) {

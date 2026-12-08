@@ -14,7 +14,6 @@ import {
 	parseStoredPlanName,
 	parseStripePlanName,
 	resolveEntitlementLadderAfterPaidAccessChange,
-	type PlanName,
 } from '#universal/plans.ts'
 import {
 	userEntitlementColumnsSql,
@@ -22,6 +21,10 @@ import {
 } from '#worker/entitlements/service.ts'
 import { forgiveCreditUsageBeforeUnlock } from '#worker/billing/credit-wallet.ts'
 import { recordPromoClaimFromCheckoutSession } from '#worker/billing/checkout-promo.ts'
+import {
+	giftTrialCheckoutMetadataKey,
+	giftTrialSingleInvoicePromoMetadataKey,
+} from '#worker/billing/gift-trial-checkout.ts'
 import {
 	createBillingLinkReference,
 	isBillingConfigured,
@@ -247,129 +250,7 @@ async function loadBillingUserById(
 	}
 }
 
-/**
- * Resolve the Kody user that owns a Checkout Session by verifying
- * `client_reference_id` against `createBillingLinkReference`. Candidate users
- * are found via stable-user-id hint (session metadata), Stripe customer id, or
- * customer email — never by reversing the HMAC.
- */
-export async function resolveBillingUserForCheckoutLink(input: {
-	env: SyncEnv
-	clientReferenceId: string | null | undefined
-	stableUserIdHint?: string | null
-	metadata?: Record<string, string> | null
-	customerId?: string | null
-	customerEmail?: string | null
-}): Promise<BillingUser | null> {
-	const clientReferenceId = input.clientReferenceId?.trim()
-	if (!clientReferenceId) return null
-
-	const candidates: Array<BillingUser> = []
-	const seenIds = new Set<number>()
-
-	async function pushCandidate(user: BillingUser | null) {
-		if (!user || seenIds.has(user.id)) return
-		seenIds.add(user.id)
-		candidates.push(user)
-	}
-
-	const stableUserIdHint =
-		resolveOrgIdFromStripeMetadata(input.metadata) ??
-		input.stableUserIdHint?.trim() ??
-		null
-	if (stableUserIdHint) {
-		const row = await input.env.APP_DB.prepare(
-			`SELECT id, email, stable_user_id, personal_org_id FROM users
-			 WHERE (stable_user_id = ? OR personal_org_id = ?)${andLiveDeletedAtSql()}`,
-		)
-			.bind(stableUserIdHint, stableUserIdHint)
-			.first<{
-				id: number
-				email: string
-				stable_user_id: OwnerId
-				personal_org_id: string | null
-			}>()
-		await pushCandidate(
-			row
-				? {
-						id: row.id,
-						email: row.email,
-						stableUserId: row.stable_user_id,
-						personalOrgId: (row.personal_org_id?.trim() ||
-							row.stable_user_id) as OwnerId,
-					}
-				: null,
-		)
-	}
-
-	const customerId = input.customerId?.trim()
-	if (customerId) {
-		const orgRow = await input.env.APP_DB.prepare(
-			`SELECT o.id AS org_id, u.id, u.email, u.stable_user_id
-			 FROM orgs o
-			 INNER JOIN users u ON o.id = COALESCE(NULLIF(TRIM(u.personal_org_id), ''), u.stable_user_id)
-			 WHERE o.stripe_customer_id = ?
-			   AND o.deleted_at IS NULL${andLiveDeletedAtSql('u')}`,
-		)
-			.bind(customerId)
-			.first<{
-				org_id: string
-				id: number
-				email: string
-				stable_user_id: OwnerId
-			}>()
-		await pushCandidate(
-			orgRow
-				? {
-						id: orgRow.id,
-						email: orgRow.email,
-						stableUserId: orgRow.stable_user_id,
-						personalOrgId: orgRow.org_id as OwnerId,
-					}
-				: null,
-		)
-	}
-
-	const customerEmail = input.customerEmail?.trim()
-	if (customerEmail) {
-		const normalized = normalizeEmail(customerEmail)
-		const row = await input.env.APP_DB.prepare(
-			`SELECT id, email, stable_user_id, personal_org_id
-			 FROM users WHERE lower(email) = ?${andLiveDeletedAtSql()}`,
-		)
-			.bind(normalized)
-			.first<{
-				id: number
-				email: string
-				stable_user_id: OwnerId
-				personal_org_id: string | null
-			}>()
-		await pushCandidate(
-			row
-				? {
-						id: row.id,
-						email: row.email,
-						stableUserId: row.stable_user_id,
-						personalOrgId: (row.personal_org_id?.trim() ||
-							row.stable_user_id) as OwnerId,
-					}
-				: null,
-		)
-	}
-
-	for (const candidate of candidates) {
-		const expected = await createBillingLinkReference(
-			input.env,
-			candidate.personalOrgId,
-		)
-		if (expected === clientReferenceId) {
-			return candidate
-		}
-	}
-	return null
-}
-
-export async function findUserIdByStripeCustomerId(input: {
+async function findUserIdByStripeCustomerId(input: {
 	env: SyncEnv
 	customerId: string
 }): Promise<number | null> {
@@ -394,7 +275,7 @@ function trimmedOwnerId(ownerId: OwnerId): OwnerId | null {
 	return trimmed === ownerId ? ownerId : (trimmed as OwnerId)
 }
 
-export async function findOrgIdByStripeCustomerId(input: {
+async function findOrgIdByStripeCustomerId(input: {
 	env: SyncEnv
 	customerId: string
 }): Promise<OwnerId | null> {
@@ -414,7 +295,7 @@ export async function findOrgIdByStripeCustomerId(input: {
  * Stripe metadata (`kody_org_id`); never reverse the HMAC. Customer email is
  * a personal-org-only fallback (never used to resolve a team org).
  */
-export async function resolveOrgIdForCheckoutLink(input: {
+async function resolveOrgIdForCheckoutLink(input: {
 	env: SyncEnv
 	clientReferenceId: string | null | undefined
 	stableUserIdHint?: string | null
@@ -427,7 +308,7 @@ export async function resolveOrgIdForCheckoutLink(input: {
 
 	const candidates: Array<OwnerId> = []
 	const seen = new Set<string>()
-	function pushCandidate(orgId: OwnerId | null | undefined) {
+	function addCandidate(orgId: OwnerId | null | undefined) {
 		const trimmed = orgId ? trimmedOwnerId(orgId) : null
 		if (!trimmed || seen.has(trimmed)) return
 		seen.add(trimmed)
@@ -435,14 +316,14 @@ export async function resolveOrgIdForCheckoutLink(input: {
 	}
 
 	const stableUserIdHint = input.stableUserIdHint?.trim()
-	pushCandidate(
+	addCandidate(
 		resolveOrgIdFromStripeMetadata(input.metadata) ??
 			(stableUserIdHint ? (stableUserIdHint as OwnerId) : null),
 	)
 
 	const customerId = input.customerId?.trim()
 	if (customerId) {
-		pushCandidate(
+		addCandidate(
 			await findOrgIdByStripeCustomerId({ env: input.env, customerId }),
 		)
 	}
@@ -457,7 +338,7 @@ export async function resolveOrgIdForCheckoutLink(input: {
 			.first<{ org_id: OwnerId }>()
 		// Personal org id from the account email. Never treat email as a
 		// team-org resolver.
-		pushCandidate(row?.org_id)
+		addCandidate(row?.org_id)
 	}
 
 	for (const orgId of candidates) {
@@ -645,6 +526,16 @@ export async function linkStripeCustomerFromCheckoutSessionForOrg(input: {
 		session,
 		now,
 	})
+	const trialEnd = session.metadata?.[giftTrialCheckoutMetadataKey]
+	const giftTrial =
+		session.status === 'complete' &&
+		session.metadata?.[giftTrialSingleInvoicePromoMetadataKey] === 'true'
+			? { giftTrialSingleInvoicePromo: true as const }
+			: session.status === 'complete' &&
+				  trialEnd &&
+				  Date.parse(trialEnd) > now.getTime()
+				? { giftTrialFirstChargeAt: trialEnd }
+				: {}
 
 	try {
 		await updateOrgBillingColumns({
@@ -712,6 +603,7 @@ export async function linkStripeCustomerFromCheckoutSessionForOrg(input: {
 			now.getTime() - refreshedAtMs <= checkoutLinkReplayFreshMs
 		if (linked?.stripe_plan && freshlyRefreshed) {
 			return {
+				...giftTrial,
 				stripePlan: parseStripePlanName(linked.stripe_plan),
 				creditsEligible: linked.stripe_credits_eligible === 1,
 				stripeInterval: null,
@@ -722,12 +614,15 @@ export async function linkStripeCustomerFromCheckoutSessionForOrg(input: {
 		}
 	}
 
-	return await refreshAfterCheckoutLink({
-		env: input.env,
-		orgId,
-		customerId,
-		now,
-	})
+	return {
+		...(await refreshAfterCheckoutLink({
+			env: input.env,
+			orgId,
+			customerId,
+			now,
+		})),
+		...giftTrial,
+	}
 }
 
 /**
@@ -765,6 +660,7 @@ export async function linkStripeCustomerFromCheckoutSessionAttribution(input: {
 	/**
 	 * Legacy personal success path: treated as org id = stable user id.
 	 * Prefer `orgId`.
+	 * Permanent: a platform compatibility setting, not a legacy path.
 	 */
 	user?: BillingUser
 	now?: Date
@@ -1032,8 +928,4 @@ export async function refreshStripePlanForStripeCustomer(input: {
 	return { userId: null, orgId, resolved }
 }
 
-export function parseStoredStripePlan(value: string | null | undefined) {
-	return parseStripePlanName(value)
-}
-
-export type { PlanName, ResolvedSubscriptionPlan }
+export type { ResolvedSubscriptionPlan }

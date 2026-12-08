@@ -311,7 +311,8 @@ function prefixExcelLambdaParameters(formula: string) {
 	const significant = tokens.flatMap((text, index) =>
 		/\S/.test(text) ? [{ text, index }] : [],
 	)
-	const calls: Array<{ name: string; start: number; commas: number[] }> = []
+	const calls: Array<{ name: string; start: number; commas: Array<number> }> =
+		[]
 	const bindings: Array<{
 		name: string
 		declaration: number
@@ -395,10 +396,10 @@ const maxXlsxOutlineLevel = 7
 
 function readXlsxOutline(
 	axis: WorkbookLineGroup['axis'],
-	ids: string[],
+	ids: Array<string>,
 	properties: Array<{ level?: number; hidden?: boolean }> | undefined,
 ) {
-	const groups: WorkbookLineGroup[] = []
+	const groups: Array<WorkbookLineGroup> = []
 	const collapsed = new Set<number>()
 	const intervals = new Set<string>()
 	const levels = ids.map((_, index) => properties?.[index]?.level ?? 0)
@@ -541,7 +542,7 @@ export async function workbookFromXlsx(
 		const { name, s, e } = range
 		const source = workbook.Sheets[name]!
 		if ((e.r - s.r + 1) * (e.c - s.c + 1) > 1000) return []
-		const options: string[] = []
+		const options: Array<string> = []
 		for (let row = s.r; row <= e.r; row++)
 			for (let column = s.c; column <= e.c; column++) {
 				const cell: CellObject | undefined =
@@ -568,7 +569,7 @@ export async function workbookFromXlsx(
 	}
 	function cellFormat(code: CellObject['z']): WorkbookCellFormat | undefined {
 		const exact = (
-			Object.keys(workbookFormatCodes) as WorkbookCellFormat[]
+			Object.keys(workbookFormatCodes) as Array<WorkbookCellFormat>
 		).find((format) => workbookFormatCodes[format] === code)
 		if (exact || typeof code !== 'string' || !code) return exact
 		if (/\[[hms]+\]/i.test(code)) return 'duration'
@@ -653,7 +654,7 @@ export async function workbookFromXlsx(
 				)
 			}),
 		)
-	const namedRanges: WorkbookNamedRange[] = []
+	const namedRanges: Array<WorkbookNamedRange> = []
 	const importedAt = Date.now()
 	const inputSheetNames = new Set(
 		workbook.SheetNames.map((name) => name.toLowerCase()),
@@ -1137,13 +1138,13 @@ export async function workbookToXlsx(
 		hasFormulas ? loadWorkbookExcelFormulaRewriter() : undefined,
 	])
 	const layouts = new Map<string, Map<string, XlsxCellLayout>>()
-	const sparklineLayouts = new Map<string, XlsxSparkline[]>()
+	const sparklineLayouts = new Map<string, Array<XlsxSparkline>>()
 	for (const sheet of workbook.sheets) {
 		const worksheet: WorkSheet = {}
 		const cellLayouts = new Map<string, XlsxCellLayout>()
 		const bandFill = workbookRowBandFills(sheet)
 		layouts.set(sheet.id, cellLayouts)
-		const nativeSparklines: XlsxSparkline[] = []
+		const nativeSparklines: Array<XlsxSparkline> = []
 		sparklineLayouts.set(sheet.id, nativeSparklines)
 		const spillRanges: Array<{
 			address: string
@@ -1450,7 +1451,7 @@ export async function workbookToXlsx(
 	const definitionNames = new Set(
 		definitions.map(({ Name }) => Name.toLowerCase()),
 	)
-	const optionRows: string[][] = []
+	const optionRows: Array<Array<string>> = []
 	let listSheetName = 'Kody Dropdown Options'
 	for (let suffix = 2; names.has(listSheetName.toLowerCase()); suffix++)
 		listSheetName = 'Kody Dropdown Options ' + suffix
@@ -1567,7 +1568,7 @@ export async function workbookToXlsx(
 		)
 		const conditions = [...(sheet.conditionalFormats ?? [])]
 			.sort(compareWorkbookConditionalRules)
-			.flatMap((rule, index): XlsxCondition[] => {
+			.flatMap((rule, index): Array<XlsxCondition> => {
 				if (!isXlsxCondition(rule.kind)) return []
 				const operand = workbookConditionalKinds[rule.kind].operand
 				const numeric = operand === 'number' || operand === 'range'

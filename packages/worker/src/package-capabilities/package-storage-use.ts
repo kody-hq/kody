@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { packageSourceFiles } from '#worker/credentials/credential-needs-closure.ts'
 import { parseModuleSource } from '#worker/module-source.ts'
 import { readPublishedSourceSnapshot } from '#worker/package-runtime/published-runtime-artifacts.ts'
@@ -11,7 +12,7 @@ const typeDeclarationFilePattern = /\.d\.[cm]?ts$/
  * appear as code (not merely as text inside a string or template).
  */
 const storageIdentifierPattern =
-	/\b(packageStorage|storageQuery|storageExport)\b/g
+	/\b(packageStorage|readOnlyPackageStorage|storageQuery|storageExport)\b/g
 
 /**
  * Dynamic property access that names storage even when the key is a string
@@ -19,7 +20,7 @@ const storageIdentifierPattern =
  * name sits in quotes, because that is real access, not slide-deck prose.
  */
 const storageBracketKeyPattern =
-	/\[\s*(['"`])(packageStorage|storageQuery|storageExport)\1\s*\]/g
+	/\[\s*(['"`])(packageStorage|readOnlyPackageStorage|storageQuery|storageExport)\1\s*\]/g
 
 /**
  * Computed `kody[...]` / `kody?.[...]` access cannot be resolved statically,
@@ -29,6 +30,7 @@ const kodyBracketPattern = /\bkody\s*(?:\?\.)?\s*\[/g
 
 export type PackageStorageDetectionPattern =
 	| 'packageStorage'
+	| 'readOnlyPackageStorage'
 	| 'storageQuery'
 	| 'storageExport'
 	| 'kodyBracket'
@@ -39,9 +41,18 @@ export type PackageStorageMatch = {
 	line: number
 	column: number
 	pattern: PackageStorageDetectionPattern
+	/**
+	 * `read` only for a proven `readOnlyPackageStorage()` use in a file that
+	 * parsed. Everything else (including any match in a file that did not
+	 * parse) is `write`.
+	 */
+	access: PackageStorageAccess
 	/** Short source excerpt around the match for agents and the approval page. */
 	snippet: string
 }
+
+/** What a storage use reaches: read-only, or read and write. */
+export type PackageStorageAccess = 'read' | 'write'
 
 type AstNode = {
 	type: string
@@ -56,13 +67,14 @@ type AstNode = {
  * that swallows later code. Returns null when the file does not parse:
  * callers must fail closed (do not skip any matches).
  */
-function collectStringTextRanges(
+async function collectStringTextRanges(
 	source: string,
-): Array<{ start: number; end: number }> | null {
+): Promise<Array<{ start: number; end: number }> | null> {
 	let parsed: AstNode
 	try {
-		parsed = parseModuleSource(source) as unknown as AstNode
-	} catch {
+		parsed = (await parseModuleSource(source)) as unknown as AstNode
+	} catch (error) {
+		reportHandledError('parse-package-storage-use-source', error)
 		return null
 	}
 	const ranges: Array<{ start: number; end: number }> = []
@@ -131,6 +143,17 @@ function isProseMatch(
 	return isInsideRanges(index, end, ranges)
 }
 
+/**
+ * Only `readOnlyPackageStorage` in a file that parsed reads as read-only.
+ * Fail closed: any other name, or a parse failure, is read and write.
+ */
+function readOnlyMatchAccess(
+	name: string,
+	ranges: Array<{ start: number; end: number }> | null,
+): PackageStorageAccess {
+	return name === 'readOnlyPackageStorage' && ranges !== null ? 'read' : 'write'
+}
+
 function lineAndColumn(source: string, index: number) {
 	let line = 1
 	let lineStart = 0
@@ -156,6 +179,7 @@ function pushMatch(
 	index: number,
 	length: number,
 	pattern: PackageStorageDetectionPattern,
+	access: PackageStorageAccess,
 ) {
 	const { line, column } = lineAndColumn(source, index)
 	matches.push({
@@ -163,6 +187,7 @@ function pushMatch(
 		line,
 		column,
 		pattern,
+		access,
 		snippet: snippetAround(source, index, length),
 	})
 }
@@ -171,7 +196,8 @@ function pushMatch(
  * Find package-storage use sites in module source. Occurrences that sit
  * entirely inside string, template, or JSX text are ignored (slide decks and
  * docs in `.generated.ts` blobs). Dynamic forms still count:
- * - `packageStorage` / `storageQuery` / `storageExport` as code identifiers
+ * - `packageStorage` / `readOnlyPackageStorage` / `storageQuery` /
+ *   `storageExport` as code identifiers
  * - `kody[` / `kody?.[` in code
  * - `["packageStorage"]`-style bracket keys when the `[` is in code
  *
@@ -180,12 +206,19 @@ function pushMatch(
  * eval-of-string forms are not counted. Prefer missing those over treating
  * demo prose as a capability. Comments still count (false positive OK).
  */
-export function findPackageStorageMatchesInSource(
+export async function findPackageStorageMatchesInSource(
 	path: string,
 	source: string,
-): Array<PackageStorageMatch> {
+): Promise<Array<PackageStorageMatch>> {
+	if (
+		source.search(storageIdentifierPattern) === -1 &&
+		source.search(kodyBracketPattern) === -1 &&
+		source.search(storageBracketKeyPattern) === -1
+	) {
+		return []
+	}
 	const matches: Array<PackageStorageMatch> = []
-	const stringRanges = collectStringTextRanges(source)
+	const stringRanges = await collectStringTextRanges(source)
 
 	storageIdentifierPattern.lastIndex = 0
 	for (const match of source.matchAll(storageIdentifierPattern)) {
@@ -199,6 +232,7 @@ export function findPackageStorageMatchesInSource(
 			index,
 			text.length,
 			text as PackageStorageDetectionPattern,
+			readOnlyMatchAccess(text, stringRanges),
 		)
 	}
 
@@ -207,7 +241,7 @@ export function findPackageStorageMatchesInSource(
 		const index = match.index ?? 0
 		const text = match[0]!
 		if (isProseMatch(index, index + text.length, stringRanges)) continue
-		pushMatch(matches, path, source, index, text.length, 'kodyBracket')
+		pushMatch(matches, path, source, index, text.length, 'kodyBracket', 'write')
 	}
 
 	// Bracket keys: the name is inside quotes by design. Skip only when the
@@ -218,28 +252,55 @@ export function findPackageStorageMatchesInSource(
 		const index = match.index ?? 0
 		const text = match[0]!
 		if (isProseMatch(index, index + text.length, stringRanges)) continue
-		pushMatch(matches, path, source, index, text.length, 'bracketKey')
+		pushMatch(
+			matches,
+			path,
+			source,
+			index,
+			text.length,
+			'bracketKey',
+			readOnlyMatchAccess(match[2] ?? '', stringRanges),
+		)
 	}
 
 	return matches
 }
 
-export function findPackageStorageMatchesInFiles(
+async function findPackageStorageMatchesInFiles(
 	files: Record<string, string>,
-): Array<PackageStorageMatch> {
+): Promise<Array<PackageStorageMatch>> {
 	const matches: Array<PackageStorageMatch> = []
 	for (const [path, content] of Object.entries(files)) {
 		if (!scannableModuleFilePattern.test(path)) continue
 		if (typeDeclarationFilePattern.test(path)) continue
-		matches.push(...findPackageStorageMatchesInSource(path, content))
+		matches.push(...(await findPackageStorageMatchesInSource(path, content)))
 	}
 	return matches
 }
 
-export function sourceFilesUsePackageStorage(
+/**
+ * The storage access a set of matches proves: null when nothing uses
+ * storage, `read` only when every match is a proven read-only use, else
+ * `write`.
+ */
+function packageStorageAccessOf(
+	matches: ReadonlyArray<PackageStorageMatch>,
+): PackageStorageAccess | null {
+	if (matches.length === 0) return null
+	return matches.every((match) => match.access === 'read') ? 'read' : 'write'
+}
+
+export async function sourceFilesUsePackageStorage(
 	files: Record<string, string>,
-): boolean {
-	return findPackageStorageMatchesInFiles(files).length > 0
+): Promise<boolean> {
+	return (await findPackageStorageMatchesInFiles(files)).length > 0
+}
+
+/** Storage access of scoped source files (for example the app entry graph). */
+export async function sourceFilesPackageStorageAccess(
+	files: Record<string, string>,
+): Promise<PackageStorageAccess | null> {
+	return packageStorageAccessOf(await findPackageStorageMatchesInFiles(files))
 }
 
 /**
@@ -274,7 +335,7 @@ export async function findPublishedPackageStorageMatches(input: {
 		}),
 	])
 	if (!source || !snapshot) return 'assumed'
-	return findPackageStorageMatchesInFiles(
+	return await findPackageStorageMatchesInFiles(
 		packageSourceFiles({ source, files: snapshot.files }).files,
 	)
 }

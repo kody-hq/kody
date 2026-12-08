@@ -3,16 +3,22 @@
  * D1-first identity upsert, and building + persisting package artifact
  * targets. Loading, reuse, and rebuild live in `published-bundle-artifacts.ts`.
  */
+import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
 import {
 	publishedBundleArtifactIdentityKey,
+	type PublishedBundleArtifactBuiltIn,
 	type PublishedBundleArtifactUpsertInput,
 	upsertPublishedBundleArtifactRow,
 	upsertPublishedBundleArtifactRows,
 } from '#worker/repo/published-bundle-artifacts-repo.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
 import type { WorkerLoaderModules } from '#worker/worker-loader-types.ts'
-import type { PublishedPackageArtifactBuildTarget } from './package-artifact-targets.ts'
+import type { RuntimeBundle } from './runtime-bundle-types.ts'
+import {
+	publishedPackageArtifactBuildKey,
+	type PublishedPackageArtifactBuildTarget,
+} from './package-artifact-targets.ts'
 import { packageBindingRewriteVersion } from './pre-binding-artifact-repair.ts'
 import {
 	type BundleArtifactDependency,
@@ -36,34 +42,52 @@ export type PersistPublishedBundleArtifactInput = {
 	modules: WorkerLoaderModules
 	dependencies: Array<BundleArtifactDependency>
 	dynamicDependencies?: Array<BundleArtifactDynamicDependency>
+	credentialImports?: RuntimeBundle['credentialImports']
 	packageContext?: PublishedBundleArtifact['packageContext']
+	/** Where these modules were built. Omitted means Kody cloud. */
+	builtIn?: BundleArtifactBuiltIn
 }
 
+/** Recorded on the artifact row for information; nothing is decided by it. */
+export type BundleArtifactBuiltIn = {
+	origin: PublishedBundleArtifactBuiltIn
+	contextName?: string | null
+}
+
+/**
+ * SHA-256 of an artifact's stored modules: each module is hashed on its own
+ * (binary data by its bytes, the rest as JSON), then the main module name and
+ * the `[path, hash]` pairs in path order are hashed together. Two artifacts
+ * with the same hash run the same code.
+ */
+export async function bundleArtifactSha256(input: {
+	mainModule: string
+	modules: WorkerLoaderModules
+}) {
+	const moduleHashes = await Promise.all(
+		Object.keys(input.modules)
+			.sort()
+			.map(async (modulePath) => {
+				const module = input.modules[modulePath]!
+				const hashed =
+					typeof module === 'string' || module.data === undefined
+						? module
+						: { ...module, data: await sha256Hex(module.data) }
+				return [modulePath, await sha256Hex(JSON.stringify(hashed))]
+			}),
+	)
+	return await sha256Hex(JSON.stringify([input.mainModule, moduleHashes]))
+}
+
+type PublishedArtifactBuilder = (args: {
+	entryPoint: string
+}) => Promise<RuntimeBundle>
+
 export type PublishedPackageArtifactBuilders = {
-	buildAppBundle: (args: { entryPoint: string }) => Promise<{
-		mainModule: string
-		modules: WorkerLoaderModules
-		dependencies: Array<BundleArtifactDependency>
-		dynamicDependencies?: Array<BundleArtifactDynamicDependency>
-	}>
-	buildAppClientBundle: (args: { entryPoint: string }) => Promise<{
-		mainModule: string
-		modules: WorkerLoaderModules
-		dependencies: Array<BundleArtifactDependency>
-		dynamicDependencies?: Array<BundleArtifactDynamicDependency>
-	}>
-	buildModuleBundle: (args: { entryPoint: string }) => Promise<{
-		mainModule: string
-		modules: WorkerLoaderModules
-		dependencies: Array<BundleArtifactDependency>
-		dynamicDependencies?: Array<BundleArtifactDynamicDependency>
-	}>
-	buildImportableModuleBundle: (args: { entryPoint: string }) => Promise<{
-		mainModule: string
-		modules: WorkerLoaderModules
-		dependencies: Array<BundleArtifactDependency>
-		dynamicDependencies?: Array<BundleArtifactDynamicDependency>
-	}>
+	buildAppBundle: PublishedArtifactBuilder
+	buildAppClientBundle: PublishedArtifactBuilder
+	buildModuleBundle: PublishedArtifactBuilder
+	buildImportableModuleBundle: PublishedArtifactBuilder
 }
 
 export function normalizeArtifactName(artifactName: string | null | undefined) {
@@ -88,6 +112,9 @@ export function toDbRowInput(input: {
 	entryPoint: string
 	kvKey: string
 	dependencies: Array<BundleArtifactDependency>
+	/** Omitted means Kody cloud; null means not recorded. */
+	builtIn?: BundleArtifactBuiltIn | null
+	bundleSha256: string
 }): PublishedBundleArtifactUpsertInput {
 	return {
 		userId: input.userId,
@@ -98,6 +125,12 @@ export function toDbRowInput(input: {
 		entryPoint: input.entryPoint,
 		kvKey: input.kvKey,
 		dependenciesJson: JSON.stringify(input.dependencies),
+		builtIn: input.builtIn === null ? null : (input.builtIn?.origin ?? 'cloud'),
+		builtContextName:
+			input.builtIn?.origin === 'context'
+				? (input.builtIn.contextName ?? null)
+				: null,
+		bundleSha256: input.bundleSha256,
 	}
 }
 
@@ -132,9 +165,9 @@ export type PreparedPublishedBundleArtifactPersist = {
 	rowInput: PublishedBundleArtifactUpsertInput
 }
 
-export function preparePublishedBundleArtifactPersist(
+export async function preparePublishedBundleArtifactPersist(
 	input: PersistPublishedBundleArtifactInput,
-): PreparedPublishedBundleArtifactPersist | null {
+): Promise<PreparedPublishedBundleArtifactPersist | null> {
 	if (
 		!input.source.published_commit ||
 		!hasPublishedRuntimeArtifacts(input.env)
@@ -161,6 +194,9 @@ export function preparePublishedBundleArtifactPersist(
 		modules: input.modules,
 		dependencies: input.dependencies,
 		dynamicDependencies: input.dynamicDependencies ?? [],
+		...(input.credentialImports !== undefined && {
+			credentialImports: input.credentialImports,
+		}),
 		packageContext: input.packageContext ?? null,
 		createdAt: new Date().toISOString(),
 		// Persisted modules come from the current builder, which binds package
@@ -180,6 +216,8 @@ export function preparePublishedBundleArtifactPersist(
 			entryPoint,
 			kvKey,
 			dependencies: input.dependencies,
+			builtIn: input.builtIn,
+			bundleSha256: await bundleArtifactSha256(artifact),
 		}),
 	}
 }
@@ -215,12 +253,14 @@ function dedupePreparedPublishedBundleArtifacts(
  * written only for accepted rows. That avoids same-commit KV overwrites that
  * can skip rebuild or strand committed rows when a later step fails.
  */
-export async function persistPublishedBundleArtifacts(
+async function persistPublishedBundleArtifacts(
 	inputs: ReadonlyArray<PersistPublishedBundleArtifactInput>,
 ): Promise<Array<string | null>> {
 	if (inputs.length === 0) return []
 	const preparedByIndex: Array<PreparedPublishedBundleArtifactPersist | null> =
-		inputs.map((input) => preparePublishedBundleArtifactPersist(input))
+		await Promise.all(
+			inputs.map((input) => preparePublishedBundleArtifactPersist(input)),
+		)
 	const prepared = dedupePreparedPublishedBundleArtifacts(
 		preparedByIndex.filter(
 			(entry): entry is PreparedPublishedBundleArtifactPersist => entry != null,
@@ -361,18 +401,52 @@ export async function buildPublishedPackageArtifactTargetBundle(
 	}
 }
 
+/**
+ * Builds each distinct bundle once. Five jobs and an export on one entry
+ * file are six targets but one `module` bundle, and every build composes the
+ * entry's `kody:@` imports, so rebuilding it per target multiplied that cost.
+ */
+export function memoizePublishedPackageArtifactBuilders(
+	builders: PublishedPackageArtifactBuilders,
+): PublishedPackageArtifactBuilders {
+	type Build = PublishedPackageArtifactBuilders['buildModuleBundle']
+	const built = new Map<string, ReturnType<Build>>()
+	const once =
+		(
+			bundleKind: PublishedPackageArtifactBuildTarget['bundleKind'],
+			build: Build,
+		): Build =>
+		(args) => {
+			const key = publishedPackageArtifactBuildKey({
+				bundleKind,
+				entryPoint: args.entryPoint,
+			})
+			let pending = built.get(key)
+			if (!pending) {
+				pending = build(args)
+				built.set(key, pending)
+			}
+			return pending
+		}
+	return {
+		buildAppBundle: once('app', builders.buildAppBundle),
+		buildAppClientBundle: once('app-client', builders.buildAppClientBundle),
+		buildModuleBundle: once('module', builders.buildModuleBundle),
+		buildImportableModuleBundle: once(
+			'importable-module',
+			builders.buildImportableModuleBundle,
+		),
+	}
+}
+
 export function toPersistPublishedPackageArtifactInput(input: {
 	env: Env
 	userId: string
 	source: EntitySourceRow
 	savedPackage: SavedPackageRecord
 	target: PublishedPackageArtifactBuildTarget
-	bundle: {
-		mainModule: string
-		modules: WorkerLoaderModules
-		dependencies: Array<BundleArtifactDependency>
-		dynamicDependencies?: Array<BundleArtifactDynamicDependency>
-	}
+	bundle: RuntimeBundle
+	builtIn?: BundleArtifactBuiltIn
 }): PersistPublishedBundleArtifactInput {
 	return {
 		env: input.env,
@@ -385,11 +459,13 @@ export function toPersistPublishedPackageArtifactInput(input: {
 		modules: input.bundle.modules,
 		dependencies: input.bundle.dependencies,
 		dynamicDependencies: input.bundle.dynamicDependencies,
+		credentialImports: input.bundle.credentialImports,
 		packageContext: {
 			packageId: input.savedPackage.id,
 			kodyId: input.savedPackage.kodyId,
 			sourceId: input.savedPackage.sourceId,
 		},
+		...(input.builtIn ? { builtIn: input.builtIn } : {}),
 	}
 }
 
@@ -421,12 +497,16 @@ export type PersistPublishedPackageArtifactTargetResult =
 	  }
 
 /**
- * Build then persist many package artifact targets with one batched D1 upsert.
- * Each successful build writes KV immediately (so heap stays one bundle) and
- * only the identity row writes are batched. Per-target build failures are
- * isolated; a batch upsert failure marks built targets failed but leaves their
- * KV keys (orphan KV is safe; deleting keys identity rows may point at is not).
+ * Build then persist many package artifact targets with one batched D1 upsert,
+ * then one KV write per accepted target. Every prepared artifact is held until
+ * the D1 batch, so callers bound heap by passing a bounded batch of targets
+ * (one rebuild chunk or one uploaded-build batch). Readers follow these rows
+ * only after `serving_commit` advances. Per-target build failures are
+ * isolated; a batch upsert failure marks built targets failed.
  */
+/** Prepared artifacts written per identity upsert (D1 batch). */
+const publishedArtifactPersistFlushSize = 16
+
 export async function persistPublishedPackageArtifactTargets(
 	input: {
 		env: Env
@@ -434,49 +514,32 @@ export async function persistPublishedPackageArtifactTargets(
 		source: EntitySourceRow
 		savedPackage: SavedPackageRecord
 		targets: ReadonlyArray<PublishedPackageArtifactBuildTarget>
+		/** Where the builders' modules were built. Omitted means Kody cloud. */
+		builtIn?: BundleArtifactBuiltIn
 	} & PublishedPackageArtifactBuilders,
 ): Promise<Array<PersistPublishedPackageArtifactTargetResult>> {
 	if (input.targets.length === 0) return []
 	const results: Array<PersistPublishedPackageArtifactTargetResult | null> =
 		input.targets.map(() => null)
-	const pending: Array<{
+	let pending: Array<{
 		index: number
 		prepared: PreparedPublishedBundleArtifactPersist
 	}> = []
-	for (const [index, target] of input.targets.entries()) {
+	// Write as targets are built so at most one flush of prepared artifacts
+	// (each with its modules) is held in memory, not the whole publish.
+	const flush = async () => {
+		const entries = pending
+		pending = []
+		if (entries.length === 0) return
 		try {
-			const bundle = await buildPublishedPackageArtifactTargetBundle({
-				...input,
-				target,
-			})
-			const prepared = preparePublishedBundleArtifactPersist(
-				toPersistPublishedPackageArtifactInput({
-					env: input.env,
-					userId: input.userId,
-					source: input.source,
-					savedPackage: input.savedPackage,
-					target,
-					bundle,
-				}),
+			const rowIds = await upsertPreparedPublishedBundleArtifactRows(
+				entries.map(({ prepared }) => ({
+					env: prepared.env,
+					kvKey: prepared.kvKey,
+					rowInput: prepared.rowInput,
+				})),
 			)
-			if (!prepared) {
-				results[index] = { ok: true, target, kvKey: null }
-				continue
-			}
-			pending.push({ index, prepared })
-		} catch (error) {
-			results[index] = { ok: false, target, error }
-		}
-	}
-	if (pending.length > 0) {
-		try {
-			const written = pending.map(({ prepared }) => ({
-				env: prepared.env,
-				kvKey: prepared.kvKey,
-				rowInput: prepared.rowInput,
-			}))
-			const rowIds = await upsertPreparedPublishedBundleArtifactRows(written)
-			for (const [persistOffset, entry] of pending.entries()) {
+			for (const [persistOffset, entry] of entries.entries()) {
 				const target = input.targets[entry.index]
 				if (!target) continue
 				if (rowIds[persistOffset] == null) {
@@ -497,14 +560,42 @@ export async function persistPublishedPackageArtifactTargets(
 				}
 			}
 		} catch (error) {
-			for (const entry of pending) {
+			for (const entry of entries) {
 				const target = input.targets[entry.index]
 				if (!target) continue
 				if (results[entry.index]) continue
-				results[entry.index] = { ok: false, target, error }
+				results[entry.index] = persistTargetFailure(target, error)
 			}
 		}
 	}
+	for (const [index, target] of input.targets.entries()) {
+		try {
+			const bundle = await buildPublishedPackageArtifactTargetBundle({
+				...input,
+				target,
+			})
+			const prepared = await preparePublishedBundleArtifactPersist(
+				toPersistPublishedPackageArtifactInput({
+					env: input.env,
+					userId: input.userId,
+					source: input.source,
+					savedPackage: input.savedPackage,
+					target,
+					bundle,
+					builtIn: input.builtIn,
+				}),
+			)
+			if (!prepared) {
+				results[index] = { ok: true, target, kvKey: null }
+				continue
+			}
+			pending.push({ index, prepared })
+		} catch (error) {
+			results[index] = persistTargetFailure(target, error)
+		}
+		if (pending.length >= publishedArtifactPersistFlushSize) await flush()
+	}
+	await flush()
 	return results.map((result, index) => {
 		if (result) return result
 		const target = input.targets[index]
@@ -517,4 +608,11 @@ export async function persistPublishedPackageArtifactTargets(
 			error: new Error('Published package artifact target was not built.'),
 		}
 	})
+}
+
+export function persistTargetFailure(
+	target: PublishedPackageArtifactBuildTarget,
+	error: unknown,
+): PersistPublishedPackageArtifactTargetResult {
+	return { ok: false, target, error }
 }

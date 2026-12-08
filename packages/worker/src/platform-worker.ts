@@ -1,5 +1,6 @@
 import { FileRoom } from '#worker/files/room.ts'
 import { FileStore } from '#worker/files/store.ts'
+import { PackageAppRateLimitBucket } from '#worker/package-runtime/package-app-rate-limit.ts'
 import * as Sentry from '@sentry/cloudflare'
 import {
 	buildPlatformWorkerHealth,
@@ -19,6 +20,7 @@ import { RepoSessionIndex } from './repo/repo-session-index-do.ts'
 import { OAuthPurgeCoordinator } from './oauth-purge.ts'
 import { ExecutionContextSessionV1 } from './execution-contexts/session-do.ts'
 import { getWorkerSentryOptions } from './sentry-options.ts'
+import { OrgTransferApplyWorkflow } from './package-transfer/apply-workflow.ts'
 
 /**
  * Platform Worker entrypoint (script `kody-platform`, deployed from
@@ -39,6 +41,7 @@ import { getWorkerSentryOptions } from './sentry-options.ts'
 export {
 	FileStore,
 	FileRoom,
+	PackageAppRateLimitBucket,
 	MCP,
 	McpClientHub,
 	OAuthPurgeCoordinator,
@@ -51,6 +54,7 @@ export {
 	KodyFetchGateway,
 	DynamicWorkerUsageTail,
 	PackageAppRuntimeBridge,
+	OrgTransferApplyWorkflow,
 }
 
 const platformWorkerHandler = {

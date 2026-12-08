@@ -17,13 +17,3 @@ export function andLiveDeletedAtSql(alias?: string): string {
 export function andActiveOrgSql(alias: string): string {
 	return `${andLiveDeletedAtSql(alias)} AND ${alias}.suspended_at IS NULL`
 }
-
-export function withLiveDeletedAt(
-	sqlWhereFragment: string,
-	alias?: string,
-): string {
-	const trimmed = sqlWhereFragment.trim()
-	const filter = liveDeletedAtSql(alias)
-	if (trimmed === '') return filter
-	return `${trimmed} AND ${filter}`
-}

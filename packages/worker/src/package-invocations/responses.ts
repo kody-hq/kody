@@ -3,8 +3,16 @@ import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { toJsonSafeValue } from '@kody-internal/shared/json-safe-value.ts'
 import { getExecutionErrorDetails } from '#mcp/executor.ts'
 import { isTransientDurableObjectResetError } from '#worker/durable-object-reset-retry.ts'
+import {
+	authorizationUnavailableErrorCode,
+	isAuthorizationUnavailableError,
+} from '#worker/authorization/authorization-unavailable.ts'
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
-import { durableObjectResetInvocationErrorCode } from './infrastructure-codes.ts'
+import {
+	durableObjectResetInvocationErrorCode,
+	isStorageMovingError,
+	storageMovingInvocationErrorCode,
+} from './infrastructure-codes.ts'
 import type { PackageInvocationStoredResponse } from './repo.ts'
 
 export function buildExecutionSuccessResponse(input: {
@@ -65,9 +73,18 @@ export function buildExecutionErrorResponse(input: {
 	logs: Array<string>
 }): PackageInvocationStoredResponse {
 	const message = getErrorMessage(input.error)
-	const durableObjectReset = isTransientDurableObjectResetError(input.error)
+	const authorizationUnavailable = isAuthorizationUnavailableError(input.error)
+	const durableObjectReset =
+		!authorizationUnavailable && isTransientDurableObjectResetError(input.error)
+	const storageMoving =
+		!authorizationUnavailable &&
+		!durableObjectReset &&
+		isStorageMovingError(input.error)
 	return {
-		status: durableObjectReset ? 503 : 500,
+		status:
+			authorizationUnavailable || durableObjectReset || storageMoving
+				? 503
+				: 500,
 		body: {
 			ok: false,
 			package: {
@@ -86,9 +103,13 @@ export function buildExecutionErrorResponse(input: {
 					}
 				: {}),
 			error: {
-				code: durableObjectReset
-					? durableObjectResetInvocationErrorCode
-					: 'execution_failed',
+				code: authorizationUnavailable
+					? authorizationUnavailableErrorCode
+					: durableObjectReset
+						? durableObjectResetInvocationErrorCode
+						: storageMoving
+							? storageMovingInvocationErrorCode
+							: 'execution_failed',
 				message,
 				details: toJsonSafeValue(getExecutionErrorDetails(input.error)),
 			},

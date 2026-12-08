@@ -15,26 +15,6 @@ export type EntitlementResourceGroup =
 
 export type EntitlementResourceVisibilityKind = 'counter' | 'per_unit_max'
 
-export const entitlementResourceGroupLabels: Record<
-	EntitlementResourceGroup,
-	string
-> = {
-	monthly: 'Monthly compute',
-	daily: 'Daily rates',
-	counts: 'Resource counts',
-	storage: 'Storage',
-	limits: 'Per-item limits',
-}
-
-export const entitlementResourceGroupNotes: Partial<
-	Record<EntitlementResourceGroup, string>
-> = {
-	monthly:
-		'Included Worker compute and Rows read this UTC month. On Pro, usage past the include is charged from prepaid credits and stops when they run out; Free is asked to upgrade.',
-	daily:
-		'Daily counters reset at UTC midnight. Unique execute workers and outbound fetches also have a this-week cap (UTC Monday–Sunday). High daily headroom for bursts; weekly total keeps it sustainable.',
-}
-
 export type EntitlementResourceVisibility = {
 	group: EntitlementResourceGroup
 	kind: EntitlementResourceVisibilityKind
@@ -85,7 +65,7 @@ export const entitlementResourceVisibility: Record<
 		kind: 'counter',
 		whatCounts: 'Active editing sessions opened by agents against your repos.',
 		howToReduce:
-			'Discard finished sessions with repoDiscardSession. Unused (never-checkpointed) sessions are swept after 30 minutes idle; checkpointed sessions are swept after 7 days idle. Successful publish releases session scratch from storage counts; the catalog row is retained for 14 days.',
+			'Discard finished sessions with repoDiscardSession. Unused (never-checkpointed) sessions, and package-save sessions that never reached publish, are swept after 30 minutes idle; checkpointed sessions are swept after 7 days idle. Successful publish releases session scratch from storage counts; the catalog row is retained for 14 days.',
 	},
 	email_sends_per_day: {
 		group: 'daily',
@@ -143,7 +123,7 @@ export const entitlementResourceVisibility: Record<
 		whatCounts:
 			'Distinct code your MCP execute calls ran today (UTC). Each new module graph loads one sandbox worker and counts once per day; running the same code again (any params, success or failure) is free. Calls that never load a worker (refused before running) do not count. Does not include webhooks, package-export HTTP invocations, subscriptions, or jobs. Public plans also cap the UTC week.',
 		howToReduce:
-			'Reuse the same code and vary params instead of writing new code for each call. Shell-capable hosts can run `npx -y @kodycodes/cli@latest execute --local` (Node 22+); if it is not signed in, call `api` with `cliCredentialBootstrap` and run its `cli_command`.',
+			'Reuse the same code and vary params instead of writing new code for each call. Shell-capable hosts can run `npx -y @kodycodes/cli@latest execute --local` (Node 22.19+); if it is not signed in, call `api` with `cliCredentialBootstrap` and run its `cli_command`.',
 		upgradeOffer: ', or upgrade your plan.',
 	},
 	outbound_fetches_per_day: {
@@ -225,11 +205,3 @@ export const accountUsageEntitlementResources = [
 	'storage_bytes',
 	'email_message_bytes',
 ] as const satisfies ReadonlyArray<EntitlementResource>
-
-export const entitlementResourceGroupOrder: Array<EntitlementResourceGroup> = [
-	'monthly',
-	'daily',
-	'counts',
-	'storage',
-	'limits',
-]

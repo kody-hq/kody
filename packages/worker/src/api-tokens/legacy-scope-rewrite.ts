@@ -17,6 +17,7 @@
  */
 import {
 	isOrgPermission,
+	rollbackReadableOrgPermission,
 	type OrgPermission,
 	withoutRetiredOrgPermissions,
 } from '@kody-internal/shared/org-permissions.ts'
@@ -135,8 +136,9 @@ const tokensRead = [
 /**
  * Fixed §5.3 map. Values are the expanded org-permission set for one legacy
  * scope. Write scopes include the matching read set.
+ * Permanent: org-bound and legacy-scoped tokens stay valid until they expire or are revoked.
  */
-export const legacyApiTokenScopeMap = {
+const legacyApiTokenScopeMap = {
 	'account:read': [...accountRead],
 	'account:write': [...accountRead, 'org:write', 'billing:write'],
 	'memories:read': [...memoriesRead],
@@ -199,28 +201,29 @@ export const legacyApiTokenScopeMap = {
 	'local-execute': [...localExecuteOrgPermissions],
 } as const satisfies Record<string, ReadonlyArray<OrgPermission>>
 
-export type LegacyApiTokenScope = keyof typeof legacyApiTokenScopeMap
+type LegacyApiTokenScope = keyof typeof legacyApiTokenScopeMap
 
 const legacyApiTokenScopeSet: ReadonlySet<string> = new Set(
 	Object.keys(legacyApiTokenScopeMap),
 )
 
-export function isLegacyApiTokenScope(
-	value: unknown,
-): value is LegacyApiTokenScope {
+function isLegacyApiTokenScope(value: unknown): value is LegacyApiTokenScope {
 	return typeof value === 'string' && legacyApiTokenScopeSet.has(value)
 }
 
 /**
  * Expand, de-duplicate, and sort. Throws when a value is neither a known
  * legacy scope nor an org permission.
+ * Permanent: org-bound and legacy-scoped tokens stay valid until they expire or are revoked.
  */
 export function rewriteLegacyApiTokenScopes(
 	scopes: ReadonlyArray<string>,
 ): Array<OrgPermission> {
 	const rewritten = new Set<OrgPermission>()
 	const unknown: Array<string> = []
-	for (const scope of withoutRetiredOrgPermissions(scopes)) {
+	for (const scope of withoutRetiredOrgPermissions(scopes).map(
+		rollbackReadableOrgPermission,
+	)) {
 		if (isLegacyApiTokenScope(scope)) {
 			for (const permission of legacyApiTokenScopeMap[scope]) {
 				rewritten.add(permission)

@@ -1,24 +1,29 @@
 /** @jsxImportSource @emotion/react */
-import type { ReactNode, CSSProperties } from 'react'
+import type { ReactNode, CSSProperties, Ref } from 'react'
 import type { CSSObject } from '@emotion/react'
-import { colors } from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 import {
 	renderLoginVisualPanel,
 	renderMobileBrand,
+	type AuthVisitor,
 } from '../pages/login-sections.tsx'
 import { SiteLink } from './site-link.tsx'
 export function AuthLayout({
 	title,
 	description,
 	children,
+	ref,
+	visitor,
 }: {
 	title: string
 	description?: string
 	children: ReactNode
+	ref?: Ref<HTMLDivElement>
+	visitor?: AuthVisitor
 }) {
 	return (
-		<div css={authLayoutCss}>
-			{renderLoginVisualPanel()}
+		<div ref={ref} css={authLayoutCss}>
+			{renderLoginVisualPanel(visitor)}
 			<div css={authPanelCss}>
 				{renderMobileBrand()}
 				<div css={authCardCss}>
@@ -53,8 +58,8 @@ const authPanelCss: CSSObject = {
 	display: 'flex',
 	flexDirection: 'column' as const,
 	justifyContent: 'center',
-	gap: '2rem',
-	padding: 'clamp(1.5rem, 4vw, 3rem)',
+	gap: spacing.xl,
+	padding: `clamp(${spacing.lg}, 4vw, ${spacing['2xl']})`,
 	position: 'relative' as const,
 	backgroundColor: colors.surface,
 	[mobileMq]: {
@@ -62,7 +67,7 @@ const authPanelCss: CSSObject = {
 		/* Was clamp(4.5rem, 12vw, 6rem) to clear the absolutely positioned
 		   corner. The corner is hidden at this breakpoint now, so the panel only
 		   needs its own breathing room. */
-		paddingTop: 'clamp(1.75rem, 6vw, 2.75rem)',
+		paddingTop: `clamp(${spacing.xl}, 6vw, ${spacing['2xl']})`,
 	},
 }
 
@@ -71,7 +76,7 @@ const authCardCss: CSSObject = {
 	marginInline: 'auto',
 	display: 'flex',
 	flexDirection: 'column' as const,
-	gap: '1.7rem',
+	gap: spacing.lg,
 }
 
 const authHeadCss: CSSObject = {
@@ -83,7 +88,7 @@ const authHeadCss: CSSObject = {
 		lineHeight: 1.05,
 	},
 	'& p': {
-		margin: '0.5rem 0 0',
+		margin: `${spacing.sm} 0 0`,
 		color: colors.textMuted,
 	},
 	/* Centred on phones to sit under the centred brand mark; the two-panel
@@ -99,7 +104,7 @@ const authCornerCss: CSSObject = {
 	right: 'clamp(1rem, 2.5vw, 1.8rem)',
 	display: 'flex',
 	alignItems: 'center',
-	gap: '1.1rem',
+	gap: spacing.md,
 	fontSize: '0.92rem',
 	'& > a': {
 		color: colors.textMuted,

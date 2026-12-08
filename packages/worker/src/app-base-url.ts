@@ -1,7 +1,10 @@
 import { getDomain } from 'tldts'
 import {
+	buildPackageAppHostOrigin,
+	buildPackageAppRootOrigin,
 	buildPackageAppSubdomainOrigin,
 	isDnsSafeUsername,
+	parsePackageAppHostLabel,
 } from '@kody-internal/shared/public-urls.ts'
 import { isNonProductionRuntime } from '#app/deployment-env.ts'
 import { parseLegacyHosts } from '#worker/app-legacy-redirect.ts'
@@ -71,7 +74,7 @@ export function getPackageAppBaseUrl(input: { env: PackageAppBaseUrlEnv }) {
 	}
 }
 
-export function getRegistrableDomain(url: URL) {
+function getRegistrableDomain(url: URL) {
 	return getDomain(url.hostname) ?? url.hostname.toLowerCase()
 }
 
@@ -80,6 +83,7 @@ export function getRegistrableDomain(url: URL) {
  * including legacy dual-serve hosts. This is the single list both the
  * custom-hostname runtime guard and custom-hostname registration read, so the
  * two can never disagree about which parent domains belong to Kody.
+ * Remove when: production `PACKAGE_APP_LEGACY_HOSTS` is empty and legacy `/packages` mount and `/_kody/auth` hits stay at zero.
  */
 export function listKodyRegistrableDomains(env: AppBaseUrlEnv): Array<string> {
 	const domains: Array<string> = []
@@ -106,6 +110,7 @@ export function listKodyRegistrableDomains(env: AppBaseUrlEnv): Array<string> {
  * app or package-app origin (including legacy dual-serve hosts). Custom
  * hostnames must stay cross-site from those origins so author code cannot
  * ride `SameSite=Lax` first-party cookies.
+ * Remove when: production `PACKAGE_APP_LEGACY_HOSTS` is empty and legacy `/packages` mount and `/_kody/auth` hits stay at zero.
  */
 export function hostnameSharesKodyRegistrableDomain(input: {
 	env: AppBaseUrlEnv
@@ -139,13 +144,20 @@ export function isKodyReservedCustomHostname(input: {
 	return hostnameSharesKodyRegistrableDomain(input)
 }
 
-export type PackageAppHostRole = 'canonical' | 'legacy'
+type PackageAppHostRole = 'canonical' | 'legacy'
 
 export type PackageAppRequestHost =
 	/** The bare package-app origin: serves only redirects, never package code. */
 	| { kind: 'apex'; role: PackageAppHostRole }
 	/** One user's package-app subdomain: `{username}.<package-app host>`. */
 	| { kind: 'user-subdomain'; username: string; role: PackageAppHostRole }
+	/** One package app's own host: `{leaf}--{handle}.<package-app host>`. */
+	| {
+			kind: 'app-subdomain'
+			username: string
+			kodyId: string
+			role: PackageAppHostRole
+	  }
 	/**
 	 * A hostname under the package-app domain that is not a valid single
 	 * username label (nested labels, invalid characters, wrong scheme/port).
@@ -153,7 +165,7 @@ export type PackageAppRequestHost =
 	 */
 	| { kind: 'unrecognized-subdomain'; role: PackageAppHostRole }
 
-export type PackageAppOrigin = {
+type PackageAppOrigin = {
 	origin: string
 	hostname: string
 	role: PackageAppHostRole
@@ -164,6 +176,7 @@ export type PackageAppOrigin = {
  * Legacy hosts are assumed `https` (production package-app traffic is always
  * TLS); they classify dual-served package-app zones the same way as the
  * canonical origin.
+ * Remove when: production `PACKAGE_APP_LEGACY_HOSTS` is empty and legacy `/packages` mount and `/_kody/auth` hits stay at zero.
  */
 export function listPackageAppOrigins(input: { env: PackageAppBaseUrlEnv }) {
 	const origins: Array<PackageAppOrigin> = []
@@ -211,8 +224,26 @@ function classifyAgainstPackageAppOrigin(input: {
 		return { kind: 'unrecognized-subdomain', role: input.role }
 
 	const label = hostname.slice(0, -(base.hostname.length + 1))
+	const appLabel = label.includes('.') ? null : parsePackageAppHostLabel(label)
+	if (appLabel) {
+		const expectedAppOrigin = buildPackageAppHostOrigin({
+			packageAppOrigin: input.packageAppOrigin,
+			username: appLabel.handle,
+			kodyId: appLabel.leaf,
+		})
+		if (input.url.origin !== expectedAppOrigin) {
+			return { kind: 'unrecognized-subdomain', role: input.role }
+		}
+		return {
+			kind: 'app-subdomain',
+			username: appLabel.handle,
+			kodyId: appLabel.leaf,
+			role: input.role,
+		}
+	}
 	// Strict DNS-label check: legacy underscore usernames cannot own a
 	// subdomain, and nested labels never match.
+	// Permanent: usernames created before the DNS-label rule keep working.
 	if (label.includes('.') || !isDnsSafeUsername(label)) {
 		return { kind: 'unrecognized-subdomain', role: input.role }
 	}
@@ -400,6 +431,7 @@ export function joinAppUrl(input: {
  * origin.
  *
  * Returns `null` when the request should be served normally.
+ * Remove when: production `PACKAGE_APP_LEGACY_HOSTS` is empty and legacy `/packages` mount and `/_kody/auth` hits stay at zero.
  */
 export function getPackageAppLegacySubdomainRedirect(input: {
 	request: Request
@@ -409,7 +441,12 @@ export function getPackageAppLegacySubdomainRedirect(input: {
 	if (input.env.PACKAGE_APP_LEGACY_REDIRECT !== 'true') return null
 	const method = input.request.method
 	if (method !== 'GET' && method !== 'HEAD') return null
-	if (input.requestHost.kind !== 'user-subdomain') return null
+	if (
+		input.requestHost.kind !== 'user-subdomain' &&
+		input.requestHost.kind !== 'app-subdomain'
+	) {
+		return null
+	}
 	if (input.requestHost.role !== 'legacy') return null
 
 	const packageAppOrigin = getPackageAppBaseUrl({ env: input.env })
@@ -422,11 +459,18 @@ export function getPackageAppLegacySubdomainRedirect(input: {
 		return null
 	}
 
-	const canonical = buildPackageAppSubdomainOrigin({
-		packageAppOrigin,
-		username: input.requestHost.username,
-	})
-	if (canonical === url.origin) return null
+	const canonical =
+		input.requestHost.kind === 'app-subdomain'
+			? buildPackageAppRootOrigin({
+					packageAppOrigin,
+					username: input.requestHost.username,
+					kodyId: input.requestHost.kodyId,
+				})
+			: buildPackageAppSubdomainOrigin({
+					packageAppOrigin,
+					username: input.requestHost.username,
+				})
+	if (!canonical || canonical === url.origin) return null
 
 	return Response.redirect(`${canonical}${url.pathname}${url.search}`, 308)
 }

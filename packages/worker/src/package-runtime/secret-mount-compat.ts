@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	type CredentialReferenceVia,
 	scanModuleCredentialReferences,
@@ -54,7 +55,7 @@ export function readSecretMountAliases(
 	return Object.keys(mounts).sort()
 }
 
-export function scopePackageSourceFiles(
+function scopePackageSourceFiles(
 	files: Record<string, string>,
 	sourceRoot = '',
 ) {
@@ -99,12 +100,12 @@ export function secretMountsKeptCompatNote(aliases: ReadonlyArray<string>) {
  * bundled source snapshot. Computed aliases set `computed` so callers warn
  * without inventing a name.
  */
-export function bundledPackageSecretMountReads(
+export async function bundledPackageSecretMountReads(
 	files: Record<string, string>,
-): MountRead {
+): Promise<MountRead> {
 	const aliases = new Set<string>()
 	let computed = false
-	scanModuleCredentialReferences(files, () => ({
+	await scanModuleCredentialReferences(files, () => ({
 		add: () => undefined,
 		named: (name, _kind, via) => {
 			if (mountReadVias.has(via)) aliases.add(name)
@@ -304,7 +305,7 @@ async function readsAtCommit(input: {
 	})
 	const read: SnapshotMountRead = snapshot?.files
 		? {
-				...bundledPackageSecretMountReads(snapshot.files),
+				...(await bundledPackageSecretMountReads(snapshot.files)),
 				declaredMounts: declaredMountsFromFiles(
 					snapshot.files,
 					snapshot.manifestPath,
@@ -475,7 +476,8 @@ export async function loadSecretMountCompatNotice(input: {
 			dependents,
 			truncated: summary.truncated,
 		}).notice
-	} catch {
+	} catch (error) {
+		reportHandledError('load-secret-mount-compat-notice-read', error)
 		// Best-effort. A missing artifacts binding or a dependents query
 		// failure omits the warning and does not fail the publish.
 		return null
@@ -532,7 +534,11 @@ export async function annotateStaticDependentsWithSecretMounts(input: {
 			truncated: input.summary.truncated,
 		})
 		return applySecretMountCompatToSummary(input.summary, report)
-	} catch {
+	} catch (error) {
+		reportHandledError(
+			'annotate-static-dependents-with-secret-mounts-read',
+			error,
+		)
 		return input.summary
 	}
 }

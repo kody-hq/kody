@@ -42,12 +42,16 @@ async function ensureSavedPackageArtifactSchema() {
 		is_private INTEGER NOT NULL DEFAULT 1 CHECK (is_private IN (0, 1)),
 		is_internet_visible INTEGER NOT NULL DEFAULT 0,
 		locked_at TEXT,
+		codemods_opted_out_at TEXT,
+		redirect_page_to_app INTEGER NOT NULL DEFAULT 0,
 		created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP),
 		updated_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP)
 	)`)
 	for (const column of [
 		'is_internet_visible INTEGER NOT NULL DEFAULT 0',
 		'locked_at TEXT',
+		'codemods_opted_out_at TEXT',
+		'redirect_page_to_app INTEGER NOT NULL DEFAULT 0',
 	]) {
 		try {
 			await runSql(`ALTER TABLE saved_packages ADD COLUMN ${column}`)
@@ -65,6 +69,9 @@ async function ensureSavedPackageArtifactSchema() {
 		entry_point TEXT NOT NULL,
 		kv_key TEXT NOT NULL,
 		dependencies_json TEXT NOT NULL DEFAULT '[]',
+		built_in TEXT,
+		built_context_name TEXT,
+		bundle_sha256 TEXT,
 		created_at TEXT NOT NULL,
 		updated_at TEXT NOT NULL
 	)`)

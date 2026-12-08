@@ -11,7 +11,7 @@ export function rankedPageCarets(awareness: Awareness) {
 			decorations(state) {
 				const positions = pageEditorPositions(state)
 				if (!positions) return null
-				const decorations: Decoration[] = []
+				const decorations: Array<Decoration> = []
 				for (const [id, { user, cursor }] of awareness.getStates()) {
 					if (id === awareness.clientID || !user || !cursor) continue
 					let head: number | null
@@ -78,9 +78,9 @@ export function rankedPageCarets(awareness: Awareness) {
 				updated,
 				removed,
 			}: {
-				added: number[]
-				updated: number[]
-				removed: number[]
+				added: Array<number>
+				updated: Array<number>
+				removed: Array<number>
 			}) {
 				if (
 					![...added, ...updated, ...removed].some(

@@ -18,7 +18,10 @@ import type {
 } from '#universal/plans.ts'
 import type { AccountUsageComputeOverage } from '#universal/loader-data.ts'
 import { computeIncludeWarningPutsAccessAtRisk } from '#universal/usage-presentation.ts'
-import { readMonthlyComputeUsage } from './compute-overage-usage.ts'
+import {
+	readMonthlyComputeUsage,
+	type MonthlyComputeUsage,
+} from './compute-overage-usage.ts'
 
 export type ComputeOverageUsageRow = {
 	resource: ComputeOverageWarningResource
@@ -42,12 +45,23 @@ export async function readAccountComputeOverage(input: {
 	limitOverrides?: ReadonlyArray<LimitOverride>
 	now: Date
 }): Promise<AccountUsageComputeOverage> {
-	const month = utcMonthKey(input.now)
 	const usage = await readMonthlyComputeUsage({
 		db: input.db,
 		stableUserId: input.stableUserId,
-		month,
+		month: utcMonthKey(input.now),
 	})
+	return toAccountComputeOverage({ ...input, usage })
+}
+
+/** Account usage meters, wallet status, and overage cost for one month's usage. */
+export function toAccountComputeOverage(input: {
+	usage: MonthlyComputeUsage
+	plan: PlanName
+	ladder: EntitlementLadder
+	creditWallet: CreditWalletState
+	limitOverrides?: ReadonlyArray<LimitOverride>
+}): AccountUsageComputeOverage {
+	const { usage } = input
 	const overage = computeMonthlyOverage({
 		plan: input.plan,
 		ladder: input.ladder,

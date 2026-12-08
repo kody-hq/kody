@@ -1,5 +1,10 @@
+import type {
+	PackageCheckPrepareRequest,
+	PackageCheckPrepareResult,
+} from './package-check-upload.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
-import type { PersistUploadedPublishBuildResult } from '#worker/publish-offload/types.ts'
+import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
+import type { StageUploadedPublishBuildResult } from '#worker/publish-offload/types.ts'
 import type { ArtifactBootstrapAccess } from './artifacts.ts'
 import type { PublishedPackageArtifactBuildTarget } from '#worker/package-runtime/published-bundle-artifacts.ts'
 import { repoSessionDurableObjectName } from '#worker/user-scoped-durable-object-name.ts'
@@ -8,8 +13,6 @@ import type {
 	IsolatedArtifactRebuildRequest,
 } from './isolated-artifact-rebuild.ts'
 import type {
-	IsolatedAuthoringChecksOutcome,
-	IsolatedAuthoringChecksRequest,
 	IsolatedCheckPhaseOutcome,
 	IsolatedCheckPhaseRequest,
 } from './isolated-check-phases.ts'
@@ -25,15 +28,21 @@ import type {
 	RepoExternalPublishResult,
 	RepoExternalRefCheckResult,
 	RepoSessionInfoResult,
+	RepoSessionLastPublish,
 	RepoSessionPublishResult,
 	RepoSessionRebaseResult,
 	RepoSessionSearchResult,
 	RepoSessionTreeResult,
 } from './types.ts'
 import type { RepoCheckStep } from './isolated-runner-limit-message.ts'
+import type { PackageServingUpdate } from './package-serving-update.ts'
+import type { PackageMergeRequestResult } from './package-merge-result.ts'
+import type {
+	AdoptPackageFinalizationInput,
+	SessionPublishFinalization,
+} from './session-publish-finalization.ts'
 // Type-only: an inline `type` specifier keeps a runtime import of
 // publish-work.ts and creates an import cycle through checks.ts.
-// oxlint-disable-next-line import/consistent-type-specifier-style
 import type {
 	ExternalRefCloneRequest,
 	ExternalRefCloneResult,
@@ -41,6 +50,11 @@ import type {
 } from './publish-work.ts'
 
 export type RepoSessionRpc = {
+	updatePackageServing: (update: PackageServingUpdate) => Promise<{
+		advanced: boolean
+		packageId?: string
+		heldPackageId?: string
+	}>
 	restorePublishedSkill: (payload: {
 		sessionId: string
 		userId: string
@@ -166,9 +180,10 @@ export type RepoSessionRpc = {
 	runIsolatedCheckPhase: (
 		payload: IsolatedCheckPhaseRequest,
 	) => Promise<IsolatedCheckPhaseOutcome>
-	runIsolatedAuthoringChecks: (
-		payload: IsolatedAuthoringChecksRequest,
-	) => Promise<IsolatedAuthoringChecksOutcome>
+	/** Read and stage a `packageCheck` upload on a throwaway isolate. */
+	runIsolatedPackageCheckPrepare: (
+		payload: PackageCheckPrepareRequest,
+	) => Promise<PackageCheckPrepareResult>
 	/** One heavy publish step on a throwaway isolate (`publish-work.ts`). */
 	runIsolatedPublishWork: (payload: PublishWorkRequest) => Promise<unknown>
 	/** Clone + stage one external ref on a throwaway isolate. */
@@ -205,15 +220,13 @@ export type RepoSessionRpc = {
 	runIsolatedArtifactRebuild: (
 		payload: IsolatedArtifactRebuildRequest,
 	) => Promise<IsolatedArtifactRebuildOutcome>
-	persistUploadedPublishBuild: (payload: {
+	stageUploadedPublishBuild: (payload: {
 		sessionId?: string
 		sourceId: string
 		userId: string
 		publishedCommit: string
 		buildId: string
-		communityListed: boolean
-		baseUrl?: string
-	}) => Promise<PersistUploadedPublishBuildResult>
+	}) => Promise<StageUploadedPublishBuildResult>
 	rebuildPublishedPackageArtifact: (payload: {
 		sessionId?: string
 		sourceId?: string
@@ -237,34 +250,72 @@ export type RepoSessionRpc = {
 		destructiveOverwriteConfirmed?: boolean
 		privateVisibilityChangeConfirmed?: boolean
 		rebuildPackageArtifacts?: boolean
+		trackPackageFinalization?: boolean
+		absorbedUpstreamCommit?: string
 		expectedPackageScope?: string
 		commitMessage?: string
-		allowLockedPublish?: boolean
 		credentialNeedsApproved?: boolean
 		requestedByUserId?: string | null
 		promotePublished?: boolean
 		publisherRequest?: RequestContext | null
 		expectedHeadCommit?: string
 	}) => Promise<RepoSessionPublishResult>
+	adoptPackageFinalization: (
+		input: AdoptPackageFinalizationInput,
+	) => ReturnType<SessionPublishFinalization['adopt']>
+	finishPackagePublish: (payload: {
+		sessionId: string
+		userId: OwnerId
+		publishedCommit: string
+	}) => Promise<RepoSessionLastPublish & { notice?: string }>
 	publishFromExternalRef: (payload: {
 		sessionId: string
 		sourceId: string
 		userId: string
 		newCommit: string
+		branch?: string
 		expectedHead?: string | null
 		allowForce?: boolean
 		destructiveOverwriteConfirmed?: boolean
 		baseUrl?: string
 		rebuildPackageArtifacts?: boolean
 		expectedPackageScope?: string
-		allowLockedPublish?: boolean
+		protectedMainMerge?: boolean
 		credentialNeedsApproved?: boolean
+		requirePackageDocs?: boolean
+		enforceCredentialStamp?: boolean
+		enforceAppCapabilities?: boolean
 		requestedByUserId?: string | null
 		deferBundleCheckToRebuild?: boolean
-		typecheckRanOffWorker?: boolean
+		uploadedBuildId?: string
 		resumeFinalize?: boolean
 		publisherRequest?: RequestContext | null
 	}) => Promise<RepoExternalPublishResult>
+	mergePackageRequest: (payload: {
+		sessionId: string
+		requestId: string
+		packageId: string
+		ownerUserId: string
+		sourceId: string
+		branch: string
+		title: string
+		defaultBranch: string
+		expectedHeadCommit: string
+		expectedBaseCommit: string
+		mergerUserId: string
+		mergerName: string
+		mergerEmail: string
+		via: 'website' | 'agent'
+		protectedMainMerge: boolean
+		credentialNeedsApproved: boolean
+		enforceAppCapabilities?: false
+		requestUrl: string
+	}) => Promise<PackageMergeRequestResult>
+	deleteMergeRequestBranch: (payload: {
+		sourceId: string
+		ownerUserId: string
+		branch: string
+	}) => Promise<void>
 	checkExternalRef: (payload: {
 		sourceId: string
 		userId: string

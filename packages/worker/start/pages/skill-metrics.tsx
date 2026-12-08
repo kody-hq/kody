@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { Table } from '../components/table.tsx'
 import type {
 	SkillReadChannel,
 	SkillMetrics,
@@ -9,7 +10,7 @@ import {
 	dashboardHeadingCss,
 	dashboardLinkCss,
 } from './workspace-dashboard-styles.ts'
-import { colors } from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 import { chartColor } from '#client/charts/chart-theme.ts'
 import { DonutChart } from '../charts/donut-chart.tsx'
 import { StackedBarChart } from '../charts/stacked-bar-chart.tsx'
@@ -25,6 +26,63 @@ const skillColors = [
 	chartColor.amber,
 	chartColor.teal,
 ]
+
+export function SkillMetricsPlaceholder() {
+	return (
+		<section
+			css={{ ...dashboardPanelCss, height: '100%' }}
+			aria-label="Skills overview"
+		>
+			<div css={dashboardHeaderCss}>
+				<h2 css={dashboardHeadingCss}>{renderIcon('chart')} Skills</h2>
+				<span css={dashboardLinkCss}>View all</span>
+			</div>
+			<div
+				css={{ padding: `0 ${spacing.lg} ${spacing.md}` }}
+				aria-hidden="true"
+			>
+				<div
+					css={{
+						display: 'flex',
+						gap: spacing.lg,
+						marginBottom: spacing.md,
+					}}
+				>
+					{Array.from({ length: 3 }, (_, index) => (
+						<div key={index}>
+							<span
+								css={{
+									display: 'block',
+									width: '4.5rem',
+									height: '0.75rem',
+									marginBottom: spacing.xs,
+									borderRadius: '999px',
+									background: colors.borderSubtle,
+								}}
+							/>
+							<span
+								css={{
+									display: 'block',
+									width: '2.5rem',
+									height: '1.75rem',
+									borderRadius: '0.25rem',
+									background: colors.borderSubtle,
+								}}
+							/>
+						</div>
+					))}
+				</div>
+				<div
+					css={{
+						height: 100,
+						borderRadius: '0.5rem',
+						background: colors.borderSubtle,
+					}}
+				/>
+			</div>
+		</section>
+	)
+}
 
 const channelLabels: Record<SkillReadChannel, string> = {
 	'skills-page': 'Skills viewer',
@@ -89,12 +147,12 @@ export function SkillMetricsPanel({
 						View all
 					</SiteLink>
 				</div>
-				<div css={{ padding: '0 1.25rem 1rem' }}>
+				<div css={{ padding: `0 ${spacing.lg} ${spacing.md}` }}>
 					<dl
 						css={{
 							display: 'flex',
-							gap: '1.25rem',
-							margin: '0 0 0.75rem',
+							gap: spacing.lg,
+							margin: `0 0 ${spacing.md}`,
 							fontVariantNumeric: 'tabular-nums',
 						}}
 					>
@@ -109,7 +167,7 @@ export function SkillMetricsPanel({
 								</dt>
 								<dd
 									css={{
-										margin: '0.2rem 0 0',
+										margin: `${spacing.xs} 0 0`,
 										fontSize: '1.4rem',
 										fontWeight: 650,
 										lineHeight: 1.2,
@@ -140,15 +198,15 @@ export function SkillMetricsPanel({
 			css={{
 				border: `1px solid ${colors.border}`,
 				borderRadius: '0.5rem',
-				padding: '1rem',
-				marginBottom: '1rem',
+				padding: spacing.md,
+				marginBottom: spacing.md,
 			}}
 		>
 			<div
 				css={{
 					display: 'flex',
 					justifyContent: 'space-between',
-					gap: '1rem',
+					gap: spacing.md,
 					alignItems: 'baseline',
 				}}
 			>
@@ -161,7 +219,7 @@ export function SkillMetricsPanel({
 				css={{
 					display: 'grid',
 					gridTemplateColumns: 'repeat(auto-fit, minmax(8rem, 1fr))',
-					gap: '1rem',
+					gap: spacing.md,
 				}}
 			>
 				{[
@@ -184,7 +242,7 @@ export function SkillMetricsPanel({
 							</dt>
 							<dd
 								css={{
-									margin: '0.25rem 0 0',
+									margin: `${spacing.xs} 0 0`,
 									fontSize: '1.4rem',
 									fontWeight: 600,
 								}}
@@ -200,12 +258,17 @@ export function SkillMetricsPanel({
 					gridTemplateColumns: compact
 						? '1fr'
 						: 'repeat(auto-fit, minmax(min(100%, 20rem), 1fr))',
-					gap: '1.5rem',
+					gap: spacing.lg,
 				}}
 			>
 				{!compact ? (
 					<div css={{ minWidth: 0 }}>
-						<h3 css={{ fontSize: '0.9rem', margin: '1rem 0 0.5rem' }}>
+						<h3
+							css={{
+								fontSize: '0.9rem',
+								margin: `${spacing.md} 0 ${spacing.sm}`,
+							}}
+						>
 							Daily skill reads (UTC)
 						</h3>
 						<StackedBarChart
@@ -222,10 +285,17 @@ export function SkillMetricsPanel({
 				) : null}
 				{metrics.topSkills.length > 0 ? (
 					<div>
-						<h3 css={{ fontSize: '0.9rem', margin: '1rem 0 0.5rem' }}>
+						<h3
+							css={{
+								fontSize: '0.9rem',
+								margin: `${spacing.md} 0 ${spacing.sm}`,
+							}}
+						>
 							Most read
 						</h3>
-						<div css={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
+						<div
+							css={{ display: 'flex', alignItems: 'center', gap: spacing.md }}
+						>
 							{!compact ? (
 								<DonutChart
 									showLegend={false}
@@ -255,9 +325,9 @@ export function SkillMetricsPanel({
 											key={skill.uri}
 											css={{
 												display: 'flex',
-												gap: '0.5rem',
+												gap: spacing.sm,
 												justifyContent: 'space-between',
-												padding: '0.3rem 0',
+												padding: `${spacing.xs} 0`,
 												position: 'relative',
 												flexWrap: 'wrap',
 											}}
@@ -270,7 +340,7 @@ export function SkillMetricsPanel({
 														height: '0.5rem',
 														borderRadius: '50%',
 														flexShrink: 0,
-														marginTop: '0.45rem',
+														marginTop: spacing.sm,
 														background: skillColors[index],
 													}}
 												/>
@@ -309,16 +379,10 @@ export function SkillMetricsPanel({
 						<details>
 							<summary css={{ cursor: 'pointer' }}>Recent reads</summary>
 							<div css={{ overflowX: 'auto' }}>
-								<table
+								<Table
 									css={{
-										width: '100%',
-										borderCollapse: 'collapse',
 										fontSize: '0.85rem',
-										'& th, & td': {
-											padding: '0.5rem',
-											textAlign: 'left',
-											borderBottom: `1px solid ${colors.border}`,
-										},
+										'& th, & td': { padding: spacing.sm },
 									}}
 								>
 									<thead>
@@ -353,7 +417,7 @@ export function SkillMetricsPanel({
 											</tr>
 										))}
 									</tbody>
-								</table>
+								</Table>
 							</div>
 						</details>
 					) : null}

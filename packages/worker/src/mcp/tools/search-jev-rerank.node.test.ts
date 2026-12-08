@@ -8,6 +8,9 @@ import {
 	jevSearchNecessityMediumPoolMax,
 	jevSearchNecessitySmallPoolMax,
 	jevSearchNecessityTightScoreGap,
+	jevSearchNecessityWideScoreGap,
+	jevSearchNecessityViewSize,
+	jevSearchWideRecallLimit,
 	jevSearchScoreBudgetMs,
 	jevSearchScoreQuestionBatchSize,
 	rerankSearchCandidatesWithJev,
@@ -746,6 +749,176 @@ test('rerankSearchCandidatesWithJev skips free plan and clear small pools', asyn
 			final: 1 - index * (jevSearchNecessityTightScoreGap / 2),
 		},
 	}))
-	expect(evaluateJevSearchNecessity(tightMedium)).toEqual({ run: true })
-	expect(evaluateJevSearchNecessity(makeCandidates(21))).toEqual({ run: true })
+	expect(evaluateJevSearchNecessity(tightMedium)).toEqual({
+		run: true,
+		reason: 'tight-gap',
+	})
+	expect(evaluateJevSearchNecessity(makeCandidates(21))).toEqual({
+		run: true,
+		reason: 'large-pool',
+	})
+})
+
+function withFinalScores(
+	candidates: Array<SearchCandidate>,
+	finalAt: (index: number) => number,
+): Array<SearchCandidate> {
+	return candidates.map((candidate, index) => ({
+		...candidate,
+		scoreComponents: { ...candidate.scoreComponents, final: finalAt(index) },
+	}))
+}
+
+test('necessity judges the 15-wide view, so a clear winner skips Jev even with a 50-wide recall pool', async () => {
+	const run = vi.fn()
+	const widePool = withFinalScores(
+		makeCandidates(jevSearchWideRecallLimit),
+		(index) => (index === 0 ? 0.68 : 0.5 - index * 0.001),
+	)
+	expect(jevSearchNecessityViewSize).toBe(15)
+	const result = await rerank(run, { candidates: widePool, limit: 15 })
+	expect(result.outcome).toBe('skipped-clear-winner')
+	expect(result.candidatesBefore).toBe(jevSearchWideRecallLimit)
+	expect(result.candidates).toHaveLength(15)
+	expect(result.candidates[0]?.id).toBe('card-0')
+	expect(run).not.toHaveBeenCalled()
+})
+
+test('necessity runs Jev on a tight or mixed 15-wide view and scores the wider recall pool', async () => {
+	const answerAll = (
+		_model: string,
+		input: { questions: Record<string, unknown> },
+	) =>
+		Promise.resolve({
+			answers: scoreAnswersForQuestions(input.questions, (key) => ({
+				score: key === 'c20' ? 3 : 1,
+				confidence: 0.9,
+			})),
+		})
+
+	const tightRun = vi.fn(answerAll)
+	const tight = withFinalScores(
+		makeCandidates(jevSearchWideRecallLimit),
+		(index) => 1 - index * (jevSearchNecessityTightScoreGap / 4),
+	)
+	const tightResult = await rerank(tightRun, { candidates: tight, limit: 15 })
+	expect(tightResult.outcome).toBe('applied')
+	expect(tightRun).toHaveBeenCalled()
+	// Card 20 sits outside the 15-wide view; wide recall lets Jev promote it.
+	expect(tightResult.candidates[0]?.id).toBe('card-20')
+	expect(tightResult.scored?.[0]).toMatchObject({
+		score: 3,
+		confidence: 0.9,
+		exactMatch: true,
+	})
+
+	const mixedRun = vi.fn(answerAll)
+	const mixed = withFinalScores(
+		makeCandidates(jevSearchWideRecallLimit),
+		(index) => (index === 0 ? 0.68 : 0.5 - index * 0.001),
+	).map((candidate, index) =>
+		index === 1 ? { ...candidate, type: 'guide' as const } : candidate,
+	)
+	const mixedResult = await rerank(mixedRun, { candidates: mixed, limit: 15 })
+	expect(mixedResult.outcome).toBe('applied')
+	expect(mixedRun).toHaveBeenCalled()
+})
+
+test('a Jev Score of 2.5 or more marks an exact match from confidence 0.5 up, and a lower Score never does', async () => {
+	const answers: Record<string, { score: number; confidence: number }> = {
+		c0: { score: 2.6, confidence: 0.58 },
+		c1: { score: 2.4, confidence: 0.9 },
+		c2: { score: 2.6, confidence: 0.5 },
+		c3: { score: 2.6, confidence: 0.49 },
+		c4: { score: 2.5, confidence: 0.9 },
+	}
+	const run = vi.fn(
+		(_model: string, input: { questions: Record<string, unknown> }) =>
+			Promise.resolve({
+				answers: scoreAnswersForQuestions(
+					input.questions,
+					(key) => answers[key] ?? { score: 1, confidence: 0.9 },
+				),
+			}),
+	)
+	const tight = withFinalScores(
+		makeCandidates(jevSearchWideRecallLimit),
+		(index) => 1 - index * (jevSearchNecessityTightScoreGap / 4),
+	)
+	const result = await rerank(run, { candidates: tight, limit: 15 })
+	expect(result.outcome).toBe('applied')
+	expect(result.scored?.slice(0, 5)).toMatchObject([
+		{ score: 2.6, confidence: 0.58, exactMatch: true },
+		{ score: 2.6, confidence: 0.5, exactMatch: true },
+		{ score: 2.6, confidence: 0.49, exactMatch: false },
+		{ score: 2.5, confidence: 0.9, exactMatch: true },
+		{ score: 2.4, confidence: 0.9, exactMatch: false },
+	])
+})
+
+test('evaluateJevSearchNecessity: mixed kinds run Jev only when the top gap is not wide', () => {
+	const mixedWithGap = (gap: number) =>
+		makeCandidates(12).map((candidate, index) => ({
+			...candidate,
+			type: index === 1 ? ('package' as const) : candidate.type,
+			scoreComponents: {
+				...candidate.scoreComponents,
+				final: index === 0 ? 0.5 + gap : 0.5 - (index - 1) * 0.01,
+			},
+		}))
+	expect(
+		evaluateJevSearchNecessity(mixedWithGap(jevSearchNecessityWideScoreGap)),
+	).toEqual({ run: false, outcome: 'skipped-clear-winner' })
+	expect(
+		evaluateJevSearchNecessity(
+			mixedWithGap(
+				(jevSearchNecessityTightScoreGap + jevSearchNecessityWideScoreGap) / 2,
+			),
+		),
+	).toEqual({ run: true, reason: 'mixed-kinds' })
+	expect(
+		evaluateJevSearchNecessity(
+			mixedWithGap(jevSearchNecessityTightScoreGap / 2),
+		),
+	).toEqual({ run: true, reason: 'tight-gap' })
+})
+
+test('rerankSearchCandidatesWithJev sends candidate.rerankSummary in the skinny card when present', async () => {
+	const seenCards: Array<unknown> = []
+	const run = vi.fn(
+		(
+			_model: string,
+			input: {
+				state?: { candidates?: Array<{ id: string; summary: string }> }
+				questions: Record<string, unknown>
+			},
+		) => {
+			seenCards.push(...(input.state?.candidates ?? []))
+			return Promise.resolve({
+				answers: scoreAnswersForQuestions(input.questions, (key) =>
+					key === 'c0'
+						? { score: 3, confidence: 0.9 }
+						: { score: 1, confidence: 0.9 },
+				),
+			})
+		},
+	)
+	const pool = makeNecessityRunPool()
+	pool[0] = {
+		...pool[0]!,
+		type: 'guide',
+		id: 'execution_contexts',
+		title: 'Execution contexts',
+		rerankSummary:
+			'Time limits on a machine: 90 s for execute, 5 minutes for jobs and workflows.',
+	}
+	const result = await rerank(run, { candidates: pool, limit: 5 })
+	expect(result.outcome).toBe('applied')
+	expect(seenCards).toContainEqual(
+		expect.objectContaining({
+			id: 'execution_contexts',
+			summary:
+				'Time limits on a machine: 90 s for execute, 5 minutes for jobs and workflows.',
+		}),
+	)
 })

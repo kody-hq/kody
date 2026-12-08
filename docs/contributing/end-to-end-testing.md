@@ -107,14 +107,18 @@ Avoid `page.locator('css')` unless no accessible alternative exists.
   `dev:ensure` origin on 3742–3751 is listening but `/health` fails (a
   crash-looping Vite after `npm ci` collides on the inspector port and fails
   `fetchWorkerExportTypes`). A **healthy** origin can stay up: e2e uses port
-  3847, `.wrangler/state/e2e`, and `KODY_E2E_WEB_SERVER=1` (disables the Vite
-  Cloudflare inspector) so validate does not require killing `dev:ensure`
-  (#3731). Set `PLAYWRIGHT_BASE_URL` to reuse an existing server instead. It
-  also restarts Vite once if the first process exits before Playwright reaches
-  `/health`, and retries `migrate:e2e` once after resetting disposable
-  `.wrangler/state/e2e` persist when local D1 returns `SQLITE_BUSY`. On CI,
-  Validate runs Playwright as two `E2E_SHARD=i/2` matrix jobs (each on its own
-  runner / D1 file; `workers: 1` stays). Each shard retries once when
+  3847, `.wrangler/state/e2e` (another `PLAYWRIGHT_PORT` gets its own
+  `.wrangler/state/e2e-<port>`, so concurrent local runs do not share D1; when
+  reusing such a server with `PLAYWRIGHT_BASE_URL`, set the same
+  `PLAYWRIGHT_PORT` so spec helpers open its D1), and `KODY_E2E_WEB_SERVER=1`
+  (disables the Vite Cloudflare inspector) so validate does not require killing
+  `dev:ensure` (#3731). Set `PLAYWRIGHT_BASE_URL` to reuse an existing server
+  instead. It also restarts Vite once if the first process exits before
+  Playwright reaches `/health`, and retries `migrate:e2e` once after resetting
+  the disposable persist for the active port (`.wrangler/state/e2e` on 3847,
+  `.wrangler/state/e2e-<port>` otherwise) when local D1 returns `SQLITE_BUSY`.
+  On CI, Validate runs Playwright as two `E2E_SHARD=i/2` matrix jobs (each on
+  its own runner / D1 file; `workers: 1` stays). Each shard retries once when
   `tools/ci/retry-classifiers.ts e2e` matches a webServer start crash
   (`Process from config.webServer was not able to start`, including Vite
   `__LOAD__ is not defined` during Cloudflare export-type inspection), a
@@ -175,7 +179,7 @@ Common commands:
 
 For MCP capability work, prefer `*.node.test.ts` or `*.workers.test.ts` beside
 the implementation (see the
-[test flavor decision matrix](./testing-principles.md#test-flavor-decision-matrix))
+[test flavor decision matrix](./test-runners.md#test-flavor-decision-matrix))
 and keep `npm run test:mcp` limited to a couple of high-signal smoke journeys.
 
 If `packages/worker/.env` is missing, the E2E server startup path copies

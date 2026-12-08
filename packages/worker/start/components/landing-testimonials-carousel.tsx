@@ -1,4 +1,6 @@
 /** @jsxImportSource @emotion/react */
+import type { CSSProperties } from 'react'
+import { Button } from './button.tsx'
 import { uiState, uiContext, sendUiEvent } from '#client/ui-actor.ts'
 import { createActor } from 'xstate'
 import {
@@ -6,7 +8,6 @@ import {
 	type LandingPointerState,
 } from '#client/routes/landing-pointer-state.ts'
 import { publicAsset } from '../public-assets.ts'
-import { useEffect, useRef } from 'react'
 import { SiteLink } from './site-link.tsx'
 import { isElementNearViewport } from '#client/deferred-turnstile.ts'
 import { revealRef } from './reveal.ts'
@@ -45,13 +46,6 @@ const USER_NUDGE_RESUME_MS = 500
  * pager (one card, no rAF). No-JS keeps a stacked static list.
  */
 export function LandingTestimonialsCarousel() {
-	const fade = useRef<HTMLDivElement>(null)
-	useEffect(() => {
-		if (!fade.current) return
-		const controller = new AbortController()
-		armTestimonialsEnhance(fade.current, controller.signal)
-		return () => controller.abort()
-	}, [])
 	const items: Array<LandingTestimonial> = [...landingTestimonials]
 
 	return (
@@ -61,26 +55,32 @@ export function LandingTestimonialsCarousel() {
 			ref={revealRef()}
 		>
 			<div className="landing-testimonials-nav">
-				<button
+				<Button
+					size="sm"
+					variant="secondary"
+					iconOnly
 					type="button"
 					className="landing-testimonials-nav-button"
 					data-direction="prev"
 					aria-label="Previous testimonial"
 				>
 					{renderChevron('prev')}
-				</button>
-				<button
+				</Button>
+				<Button
+					size="sm"
+					variant="secondary"
+					iconOnly
 					type="button"
 					className="landing-testimonials-nav-button"
 					data-direction="next"
 					aria-label="Next testimonial"
 				>
 					{renderChevron('next')}
-				</button>
+				</Button>
 			</div>
-			<div className="landing-testimonials-fade" ref={fade}>
-				<div className="landing-testimonials-track">
-					{items.map((item) => renderTestimonialCard(item))}
+			<div className="landing-testimonials-fade" ref={armFade}>
+				<div className="landing-testimonials-track is-virtual">
+					{items.map((item, index) => renderTestimonialCard(item, index))}
 				</div>
 			</div>
 		</div>
@@ -91,11 +91,12 @@ function armTestimonialsEnhance(fade: HTMLElement, signal: AbortSignal) {
 	const marquee = fade.closest('.landing-testimonials-marquee')
 	const root = marquee instanceof HTMLElement ? marquee : fade
 
-	if (typeof matchMedia === 'function') {
-		if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
-			armTestimonialsPager(root, signal)
-			return
-		}
+	if (
+		typeof matchMedia === 'function' &&
+		matchMedia('(prefers-reduced-motion: reduce)').matches
+	) {
+		armTestimonialsPager(root, signal)
+		return
 	}
 
 	armTestimonialsMotion(fade, signal)
@@ -202,23 +203,18 @@ function armTestimonialsMotion(scroller: HTMLElement, signal: AbortSignal) {
 
 	function measure() {
 		const sources = realCards()
-		const first = sources[0]
+		const first = sources.find((card) => !card.hidden) ?? sources[0]
 		if (!first) return
-		if (!track.classList.contains('is-virtual')) {
-			gap = Number.parseFloat(getComputedStyle(track).gap) || 0
-			cardWidth = first.offsetWidth
-			stride = cardWidth + gap
-			let tallest = 0
-			for (const card of sources) {
-				tallest = Math.max(tallest, card.offsetHeight)
-			}
-			track.style.minHeight = tallest > 0 ? `${tallest}px` : ''
-			track.classList.add('is-virtual')
-		} else {
-			const sample = sources.find((card) => !card.hidden) ?? first
-			cardWidth = sample.getBoundingClientRect().width
-			stride = cardWidth + gap
-		}
+		cardWidth = first.getBoundingClientRect().width
+		const laneGap = getComputedStyle(track)
+			.getPropertyValue('--lane-gap')
+			.trim()
+		const gapValue = Number.parseFloat(laneGap) || 0
+		const rootFontSize =
+			Number.parseFloat(getComputedStyle(document.documentElement).fontSize) ||
+			16
+		gap = laneGap.endsWith('rem') ? gapValue * rootFontSize : gapValue
+		stride = cardWidth + gap
 		viewportWidth = scroller.clientWidth
 	}
 
@@ -256,7 +252,7 @@ function armTestimonialsMotion(scroller: HTMLElement, signal: AbortSignal) {
 	}
 
 	function apply() {
-		if (stride <= 0) measure()
+		if (stride <= 0 || viewportWidth <= 0) return
 		const sources = realCards()
 		const count = sources.length
 		const totalWidth = count * stride
@@ -307,7 +303,6 @@ function armTestimonialsMotion(scroller: HTMLElement, signal: AbortSignal) {
 	function frame(now: number) {
 		if (signal.aborted) return
 		raf = requestAnimationFrame(frame)
-		if (stride <= 0) measure()
 		if (uiState<LandingPointerState>(gesture.getSnapshot()).status !== 'idle') {
 			lastTs = 0
 			return
@@ -557,8 +552,6 @@ function armTestimonialsMotion(scroller: HTMLElement, signal: AbortSignal) {
 			card.hidden = false
 			card.style.transform = ''
 		}
-		track.classList.remove('is-virtual')
-		track.style.minHeight = ''
 	}
 
 	scroller.addEventListener('wheel', onWheel, { passive: false, signal })
@@ -613,6 +606,7 @@ function armTestimonialsMotion(scroller: HTMLElement, signal: AbortSignal) {
 	else inView = true
 
 	measure()
+	apply()
 	raf = requestAnimationFrame(frame)
 	signal.addEventListener(
 		'abort',
@@ -663,11 +657,15 @@ function renderTestimonialIdentity(item: LandingTestimonial) {
 	)
 }
 
-function renderTestimonialCard(item: LandingTestimonial) {
+function renderTestimonialCard(item: LandingTestimonial, index: number) {
 	const storyHref = testimonialStoryHref(item)
 	const identity = renderTestimonialIdentity(item)
 	return (
-		<article key={item.name} className="landing-testimonial-card">
+		<article
+			key={item.name}
+			className="landing-testimonial-card"
+			style={{ '--lane-index': String(index) } as CSSProperties}
+		>
 			<blockquote className="landing-testimonial-quote">
 				<p>{item.quote}</p>
 			</blockquote>
@@ -693,4 +691,11 @@ function renderTestimonialCard(item: LandingTestimonial) {
 			</footer>
 		</article>
 	)
+}
+
+function armFade(node: HTMLDivElement | null) {
+	if (!node) return
+	const controller = new AbortController()
+	armTestimonialsEnhance(node, controller.signal)
+	return () => controller.abort()
 }

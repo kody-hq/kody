@@ -1,3 +1,4 @@
+import { isolateMemo } from '#worker/isolate-memo.ts'
 /**
  * Load local-execute rewrite + shim builders from the deferred additional
  * module. Specifier must stay `./node_modules/.kody-generated/…` relative to
@@ -12,19 +13,26 @@ export type LocalExecuteRuntimeSupport = {
 		modulePath: string
 		source: string
 		primaryRuntimePath: string
-	}) => { source: string; rewritten: boolean; packageId: string | null }
+	}) => Promise<{
+		source: string
+		rewritten: boolean
+		packageId: string | null
+	}>
 	createLocalExecuteRuntimeShimSource: (
 		modulePath?: string,
-		options?: { packageBindings?: Record<string, string> },
+		options?: {
+			packageBindings?: Record<string, string>
+			packageApps?: Record<
+				string,
+				{ hostedUrl: string | null; appBasePath: string | null }
+			>
+		},
 	) => string
 	createLocalExecutePackageRuntimeModuleSource: (packageId: string) => string
 }
 
-let localExecuteRuntimeSupportPromise: Promise<LocalExecuteRuntimeSupport> | null =
-	null
-
-export function loadLocalExecuteRuntimeSupport() {
-	localExecuteRuntimeSupportPromise ??=
-		import('./node_modules/.kody-generated/local-execute-runtime-support.mjs') as Promise<LocalExecuteRuntimeSupport>
-	return localExecuteRuntimeSupportPromise
-}
+export const loadLocalExecuteRuntimeSupport: () => Promise<LocalExecuteRuntimeSupport> =
+	isolateMemo(
+		() =>
+			import('./node_modules/.kody-generated/local-execute-runtime-support.mjs') as Promise<LocalExecuteRuntimeSupport>,
+	)

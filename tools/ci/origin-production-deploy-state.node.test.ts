@@ -55,12 +55,18 @@ const multipartScript = () =>
 	})
 const namespacesResponse = (result: Array<{ script: string; class: string }>) =>
 	Response.json({ success: true, result, result_info: { total_pages: 1 } })
-const inspect = (fetcher: typeof fetch) =>
+const inspect = (
+	fetcher: typeof fetch,
+	onTopology?: Parameters<
+		typeof inspectOriginProductionScriptState
+	>[0]['onTopology'],
+) =>
 	inspectOriginProductionScriptState({
 		accountId: 'acct',
 		apiToken: 'token',
 		apiBaseUrl: 'https://cf.test',
 		fetcher,
+		...(onTopology ? { onTopology } : {}),
 	})
 const scriptNameOf = (binding: unknown) =>
 	(binding as { script_name?: string }).script_name
@@ -350,6 +356,61 @@ test('inspectOriginProductionScriptState probes scripts and ownership, failing c
 	)
 })
 
+test('topology diagnostics report missing expected classes without unrelated namespaces', async () => {
+	const reported: Array<unknown> = []
+	const state = await inspect(
+		async (input) =>
+			String(input).includes('/workers/durable_objects/namespaces')
+				? namespacesResponse([
+						{
+							script: productionOriginScriptName,
+							class: platformOwnedClassNames[0],
+						},
+						{ script: 'another-stack', class: 'Unrelated' },
+					])
+				: multipartScript(),
+		(topology) => reported.push(topology),
+	)
+	expect(state.mode).toBe('fresh')
+	expect(reported).toEqual([
+		{
+			scripts: { origin: true, platform: true, runtime: true },
+			missingPlatform: platformOwnedClassNames,
+			missingRuntime: runtimeOwnedClassNames,
+			originOwned: [platformOwnedClassNames[0]],
+			namespacePages: [{ page: 1, count: 2, totalPages: 1 }],
+		},
+	])
+})
+
+test('inspects ownership on later namespace pages when total_pages is absent', async () => {
+	const state = await inspect(async (input) => {
+		const url = new URL(String(input))
+		if (!url.pathname.endsWith('/workers/durable_objects/namespaces'))
+			return multipartScript()
+		return Response.json({
+			success: true,
+			result:
+				url.searchParams.get('page') === '1'
+					? Array.from({ length: 100 }, (_, index) => ({
+							script: 'another-stack',
+							class: `Unrelated${index}`,
+						}))
+					: [
+							...platformOwnedClassNames.map((className) => ({
+								script: productionPlatformScriptName,
+								class: className,
+							})),
+							...runtimeOwnedClassNames.map((className) => ({
+								script: productionRuntimeScriptName,
+								class: className,
+							})),
+						],
+		})
+	})
+	expect(state.mode).toBe('steady')
+})
+
 test('bootstrap config keeps the full entry and locally owns transferred classes', async () => {
 	const tempDir = await mkdtemp(
 		path.join(os.tmpdir(), 'kody-origin-bootstrap-'),
@@ -359,6 +420,7 @@ test('bootstrap config keeps the full entry and locally owns transferred classes
 			main: './src/production-worker.ts',
 			env: {
 				production: {
+					services: [{ binding: 'JOBS', service: 'kody-jobs' }],
 					durable_objects: {
 						bindings: [
 							{
@@ -397,6 +459,7 @@ test('bootstrap config keeps the full entry and locally owns transferred classes
 			main: string
 			env: {
 				production: {
+					services?: unknown
 					durable_objects: {
 						bindings: Array<{ class_name: string; script_name?: string }>
 					}
@@ -405,6 +468,7 @@ test('bootstrap config keeps the full entry and locally owns transferred classes
 			}
 		}
 		expect(written.main).toBe('./src/index.ts')
+		expect(written.env.production.services).toBeUndefined()
 		expect(
 			written.env.production.durable_objects.bindings.map((binding) => [
 				binding.class_name,
@@ -516,5 +580,36 @@ test('origin bootstrap omits native platform classes instead of creating stray o
 	stripOriginCrossScriptClassBindings(config)
 	expect(config.env.production.durable_objects.bindings).toEqual([
 		{ name: 'MCP_OBJECT', class_name: 'MCP' },
+	])
+})
+
+test('stripOriginCrossScriptClassBindings drops the platform-hosted transfer workflow', () => {
+	const config = {
+		env: {
+			production: {
+				workflows: [
+					{
+						binding: 'DYNAMIC_CALLABLE_WORKFLOWS',
+						name: 'kody-runtime-dynamic-callable-workflows',
+						class_name: 'DynamicCallableWorkflow',
+						script_name: productionRuntimeScriptName,
+					},
+					{
+						binding: 'ORG_TRANSFER_WORKFLOWS',
+						name: 'kody-platform-org-transfer',
+						class_name: 'OrgTransferApplyWorkflow',
+						script_name: productionPlatformScriptName,
+					},
+				],
+			},
+		},
+	}
+	stripOriginCrossScriptClassBindings(config)
+	expect(config.env.production.workflows).toEqual([
+		{
+			binding: 'DYNAMIC_CALLABLE_WORKFLOWS',
+			name: productionOriginBootstrapWorkflowName,
+			class_name: 'DynamicCallableWorkflow',
+		},
 	])
 })

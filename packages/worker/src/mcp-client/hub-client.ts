@@ -16,9 +16,13 @@ import type {
 	McpServerPendingAuthorization,
 	McpServerSnapshot,
 } from './types.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
-export const mcpClientHubSnapshotCacheTtlMs = 30_000
-export const mcpClientHubSnapshotCacheLimit = 100
+const mcpClientHubSnapshotCacheTtlMs = 30_000
+const mcpClientHubSnapshotCacheLimit = 100
 
 type McpClientHubClientInput = {
 	env: Env
@@ -70,6 +74,7 @@ export type McpClientHubClient = {
 	}): Promise<McpServerConnectResult>
 	refreshServer(input: { serverId: string }): Promise<McpServerConnectResult>
 	removeServer(input: { serverId: string }): Promise<void>
+	renameServer(input: { serverId: string; name: string }): Promise<void>
 	setPreRegisteredOAuthClient(input: {
 		serverId: string
 		callbackUrl: string
@@ -106,11 +111,18 @@ export async function callMcpServerTool(
 ): Promise<CallToolResult> {
 	const stub = getMcpClientHubStub(input)
 	try {
-		const result = (await stub.callTool({
-			serverId: input.serverId,
-			toolName: input.toolName,
-			args: input.args,
-		})) as CallToolResult
+		const result = (await withDeadline(
+			{
+				label: 'stub.call_tool',
+				timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+			},
+			() =>
+				stub.callTool({
+					serverId: input.serverId,
+					toolName: input.toolName,
+					args: input.args,
+				}),
+		)) as CallToolResult
 		await saveReadSnapshot(input, stub)
 		await emitPendingConnectionEvents(input, stub)
 		return result
@@ -127,7 +139,13 @@ async function saveReadSnapshot(
 	stub: ReturnType<typeof getMcpClientHubStub>,
 ) {
 	try {
-		await stub.saveReadSnapshot()
+		await withDeadline(
+			{
+				label: 'stub.save_read_snapshot',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() => stub.saveReadSnapshot(),
+		)
 	} catch (error) {
 		console.warn('mcp-read-snapshot-save-failed', error)
 	} finally {
@@ -150,26 +168,75 @@ export function createMcpClientHubClient(
 	}
 	return {
 		async addServer(addInput) {
-			const result = await operation(() => stub.addServer(addInput))
+			const result = await operation(() =>
+				withDeadline(
+					{
+						label: 'stub.add_server',
+						timeoutMs: outboundTimeoutMs.durableObject,
+					},
+					() => stub.addServer(addInput),
+				),
+			)
 			await emitPendingConnectionEvents(input, stub)
 			return toMcpServerConnectResult(result)
 		},
 		async reconnectServer(reconnectInput) {
-			const result = await operation(() => stub.reconnectServer(reconnectInput))
+			const result = await operation(() =>
+				withDeadline(
+					{
+						label: 'stub.reconnect_server',
+						timeoutMs: outboundTimeoutMs.durableObject,
+					},
+					() => stub.reconnectServer(reconnectInput),
+				),
+			)
 			await emitPendingConnectionEvents(input, stub)
 			return toMcpServerConnectResult(result)
 		},
 		async refreshServer(refreshInput) {
-			const result = await operation(() => stub.refreshServer(refreshInput))
+			const result = await operation(() =>
+				withDeadline(
+					{
+						label: 'stub.refresh_server',
+						timeoutMs: outboundTimeoutMs.durableObject,
+					},
+					() => stub.refreshServer(refreshInput),
+				),
+			)
 			await emitPendingConnectionEvents(input, stub)
 			return toMcpServerConnectResult(result)
 		},
 		async removeServer(removeInput) {
-			await operation(() => stub.removeServer(removeInput))
+			await operation(() =>
+				withDeadline(
+					{
+						label: 'stub.remove_server',
+						timeoutMs: outboundTimeoutMs.durableObject,
+					},
+					() => stub.removeServer(removeInput),
+				),
+			)
+		},
+		async renameServer(renameInput) {
+			await operation(() =>
+				withDeadline(
+					{
+						label: 'stub.rename_server',
+						timeoutMs: outboundTimeoutMs.durableObject,
+					},
+					() => stub.renameServer(renameInput),
+				),
+			)
 		},
 		async setPreRegisteredOAuthClient(clientInput) {
 			const change = await operation(() =>
-				stub.setPreRegisteredOAuthClient(clientInput),
+				withDeadline(
+					{
+						label: 'stub.set_pre_registered_oauth_client',
+						timeoutMs: outboundTimeoutMs.durableObject,
+					},
+					() => stub.setPreRegisteredOAuthClient(clientInput),
+				),
 			)
 			await emitPendingConnectionEvents(input, stub)
 			return {
@@ -179,19 +246,37 @@ export function createMcpClientHubClient(
 		},
 		async handleOAuthCallback(callbackInput) {
 			const result = await operation(() =>
-				stub.handleOAuthCallback(callbackInput),
+				withDeadline(
+					{
+						label: 'stub.handle_oauth_callback',
+						timeoutMs: outboundTimeoutMs.durableObject,
+					},
+					() => stub.handleOAuthCallback(callbackInput),
+				),
 			)
 			await emitPendingConnectionEvents(input, stub)
 			return result
 		},
 		async bindOAuthAttemptActor(bindInput) {
-			return await stub.bindOAuthAttemptActor(bindInput)
+			return await withDeadline(
+				{
+					label: 'stub.bind_oauth_attempt_actor',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() => stub.bindOAuthAttemptActor(bindInput),
+			)
 		},
 		async getSnapshot() {
 			return getCachedMcpClientHubSnapshot(input)
 		},
 		async readPendingAuthorization(readInput) {
-			return await stub.readPendingAuthorization(readInput)
+			return await withDeadline(
+				{
+					label: 'stub.read_pending_authorization',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() => stub.readPendingAuthorization(readInput),
+			)
 		},
 	}
 }
@@ -226,7 +311,13 @@ async function emitPendingConnectionEvents(
 ) {
 	const pending =
 		events ??
-		((await stub.peekConnectionEvents()) as Array<McpServerConnectionEvent>)
+		((await withDeadline(
+			{
+				label: 'stub.peek_connection_events',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() => stub.peekConnectionEvents(),
+		)) as Array<McpServerConnectionEvent>)
 	if (pending.length === 0) return
 	const work = (async () => {
 		const emitted = await emitMcpServerConnectionEvents({
@@ -235,7 +326,13 @@ async function emitPendingConnectionEvents(
 			events: pending,
 		})
 		if (emitted) {
-			await stub.ackConnectionEvents(pending.map((event) => event.eventId))
+			await withDeadline(
+				{
+					label: 'stub.ack_connection_events',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() => stub.ackConnectionEvents(pending.map((event) => event.eventId)),
+			)
 		}
 	})()
 	if (input.waitUntil) {
@@ -262,7 +359,13 @@ export function getCachedMcpClientHubSnapshot(
 		cacheKey,
 		create: async () => {
 			const stub = getMcpClientHubStub(input)
-			const snapshot = await stub.getSnapshot()
+			const snapshot = await withDeadline(
+				{
+					label: 'stub.get_snapshot',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() => stub.getSnapshot(),
+			)
 			mcpReadSnapshotCache.delete(mcpClientHubKey(input.userId))
 			await emitPendingConnectionEvents(
 				input,
@@ -292,7 +395,13 @@ export function getCachedMcpClientHubServers(
 		cacheKey,
 		create: async () => {
 			const stub = getMcpClientHubStub(input)
-			const peeked = await stub.peekServers()
+			const peeked = await withDeadline(
+				{
+					label: 'stub.peek_servers',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() => stub.peekServers(),
+			)
 			await saveReadSnapshot(input, stub)
 			await emitPendingConnectionEvents(input, stub)
 			return { servers: peeked.servers.map(toMcpServerSnapshot) }
@@ -310,7 +419,14 @@ export function getCachedMcpClientHubReadSnapshot(
 ): Promise<McpClientHubReadSnapshot> {
 	return mcpReadSnapshotCache.getOrCreate({
 		cacheKey: mcpClientHubKey(input.userId),
-		create: () => getMcpClientHubStub(input).readSnapshot(),
+		create: () =>
+			withDeadline(
+				{
+					label: 'mcp_client_hub.read_snapshot',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() => getMcpClientHubStub(input).readSnapshot(),
+			),
 	})
 }
 

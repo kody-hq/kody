@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import { operationResult } from '../operation-result.ts'
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
@@ -10,7 +11,7 @@ import {
 import {
 	auditDatabaseFromEnv,
 	getRequestIp,
-	logAuditEvent,
+	deferAuditEvent,
 } from '#worker/audit-log.ts'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { userHasMcpOAuthGrants } from '#app/onboarding-data.ts'
@@ -37,18 +38,30 @@ import {
 	subscriptionHasPrice,
 } from '#worker/billing/billing-config.ts'
 import {
-	attachPromoReservationSession,
+	checkoutLinkReasons,
+	orgBillingPageUrl,
+} from '#worker/billing/checkout-link.ts'
+import {
 	existingSubscriptionPromoRejection,
-	hasPersonClaimedPromo,
 	parsePromoCodeInput,
-	promoAlreadyClaimedRejection,
+	prepareAttachPromoReservationSession,
 	promoClaimMetadata,
-	promoIntervalRejection,
+	promoClaimedRejection,
 	promoRejectedByStripe,
 	releasePromoReservation,
 	reservePromoClaim,
 	resolveCheckoutPromotionCode,
 } from '#worker/billing/checkout-promo.ts'
+import {
+	compareAndSetOrgCheckoutSession,
+	expireOrgCheckoutSession,
+	readOrgCheckoutState,
+} from '#worker/billing/org-checkout-session.ts'
+import {
+	giftTrialCheckoutMetadataKey,
+	giftTrialSingleInvoicePromoMetadataKey,
+	resolveGiftTrialCheckout,
+} from '#worker/billing/gift-trial-checkout.ts'
 import {
 	BillingLinkError,
 	linkStripeCustomerFromCheckoutSessionAttribution,
@@ -171,6 +184,7 @@ export async function loadOrgBillingPageData(input: {
 			userId: input.user.userId,
 			org: input.org,
 			seats: Math.max(1, await countLiveSeats(input.env.APP_DB, input.org.id)),
+			includeReferrals: false,
 			errorCode: input.errorCode,
 			noticeCode: input.noticeCode,
 		})
@@ -259,12 +273,12 @@ export async function completeOrgBillingCheckout({
 	try {
 		// Link the Stripe customer onto the request-bound org. The member
 		// is the authorizing actor only (audit email below).
-		await linkStripeCustomerFromCheckoutSessionAttribution({
+		const linked = await linkStripeCustomerFromCheckoutSessionAttribution({
 			env,
 			sessionId,
 			orgId: org.id,
 		})
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'account',
 			action: 'billing_checkout_linked',
@@ -289,10 +303,22 @@ export async function completeOrgBillingCheckout({
 			personalOrgIdForPerson(user.mcpUser),
 		)
 		const needsOnboarding = !user.emailVerified || !hasMcpClient
-		return { ok: true as const, needsOnboarding }
+		return {
+			ok: true as const,
+			needsOnboarding,
+			...(linked?.giftTrialFirstChargeAt
+				? {
+						giftTrialFirstChargeAt: linked.giftTrialFirstChargeAt,
+					}
+				: {}),
+			...(linked?.giftTrialSingleInvoicePromo
+				? { giftTrialSingleInvoicePromo: true as const }
+				: {}),
+		}
 	} catch (error) {
+		reportHandledError('complete-org-billing-checkout-link', error)
 		const code = error instanceof BillingLinkError ? error.code : 'link_failed'
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'account',
 			action: 'billing_checkout_linked',
@@ -313,14 +339,17 @@ const lateReferralRejections: Record<
 	invalid_code: {
 		status: 400,
 		error:
-			'Enter a Kody username or referral link, like @alice or kody.codes/?ref=alice.',
+			'Enter a Kody username, organization handle, or referral link, like @alice or kody.codes/?ref=alice.',
 	},
 	unknown_referrer: {
 		status: 404,
 		error:
-			'No Kody account uses that username. Check the spelling or their link.',
+			'No Kody account or organization uses that handle. Check the spelling or their link.',
 	},
-	self: { status: 400, error: 'You can’t refer yourself.' },
+	self: {
+		status: 400,
+		error: 'You can’t refer yourself or an organization you belong to.',
+	},
 	already_attributed: {
 		status: 409,
 		error: 'A referrer is already recorded for your account.',
@@ -380,7 +409,7 @@ export async function attachWebsiteReferral(input: {
 	}
 	return operationResult({
 		ok: true,
-		referrerUsername: result.referrerUsername,
+		referrerHandle: result.referrerHandle,
 	})
 }
 
@@ -390,6 +419,11 @@ export async function startWebsiteCheckout(input: {
 	user: AuthenticatedAppUser
 	orgSlug?: string
 	body: unknown
+	/**
+	 * Refuse an organization that already has a Kody subscription instead of
+	 * sending it to the Stripe portal to change plans.
+	 */
+	newSubscriptionOnly?: boolean
 }) {
 	const { env, request, user } = input
 	const access = await resolveOrgBillingAccess({
@@ -423,18 +457,6 @@ export async function startWebsiteCheckout(input: {
 	if (!promo.ok) {
 		return operationResult({ ok: false, error: promo.error }, 400)
 	}
-	if (promo.code) {
-		const intervalRejection = promoIntervalRejection(interval)
-		if (intervalRejection) {
-			return operationResult({ ok: false, error: intervalRejection }, 400)
-		}
-		if (await hasPersonClaimedPromo(env.APP_DB, user.mcpUser.userId)) {
-			return operationResult(
-				{ ok: false, error: promoAlreadyClaimedRejection },
-				409,
-			)
-		}
-	}
 	const priceId = getPriceIdForPlan(env, plan, interval)
 	if (!isBillingConfigured(env) || !priceId) {
 		return operationResult(
@@ -447,14 +469,15 @@ export async function startWebsiteCheckout(input: {
 	}
 
 	const { org } = access
-	const customerId =
-		(await readOrgStripeCustomerId(env.APP_DB, org.id)) || undefined
+	const { customerId, currentId, sessionIds, giftTrialExpiresAt } =
+		await readOrgCheckoutState(env.APP_DB, org.id)
 	const seatQuantity = Math.max(1, await countLiveSeats(env.APP_DB, org.id))
 	const billingUrl = orgBillingUrl(request, org.slug).toString()
 	const requestIp = getRequestIp(request) ?? undefined
 	const requestPath = new URL(request.url).pathname
 
 	try {
+		const terminalSubscriptionIds = new Set<string>()
 		if (customerId) {
 			// An existing subscriber must change plans on their current
 			// subscription. A second Checkout Session would create a second
@@ -464,10 +487,31 @@ export async function startWebsiteCheckout(input: {
 			// the Pro price so a retired price is never offered.
 			// Only Kody subscriptions. Never portal-update a shared-account
 			// product (for example GratiText Premium) onto a Kody price.
+			const subscriptions = await listSubscriptions(env, customerId)
 			const planRetaining = selectKodyPlanRetainingSubscriptions(
 				env,
-				await listSubscriptions(env, customerId),
+				subscriptions,
 			)
+			for (const subscription of subscriptions) {
+				if (
+					subscription.status === 'canceled' ||
+					subscription.status === 'incomplete_expired'
+				) {
+					terminalSubscriptionIds.add(subscription.id)
+				}
+			}
+			if (planRetaining.length > 0 && input.newSubscriptionOnly) {
+				return operationResult(
+					{
+						ok: false,
+						error: checkoutLinkReasons.alreadySubscribed(
+							org.slug,
+							orgBillingPageUrl(org.slug, input.request.url),
+						),
+					},
+					409,
+				)
+			}
 			if (planRetaining.length > 0 && promo.code) {
 				return operationResult(
 					{ ok: false, error: existingSubscriptionPromoRejection },
@@ -512,7 +556,7 @@ export async function startWebsiteCheckout(input: {
 						quantity: seatQuantity,
 					},
 				})
-				void logAuditEvent({
+				deferAuditEvent({
 					db: auditDatabaseFromEnv(env),
 					category: 'account',
 					action: 'billing_plan_change_started',
@@ -530,6 +574,7 @@ export async function startWebsiteCheckout(input: {
 			if (planRetaining.length > 1) {
 				// Legacy double subscriptions: the portal update flow targets
 				// one subscription, so let the customer sort out which to keep.
+				// Permanent: stored data or clients from before this change still exist.
 				const portal = await createBillingPortalSession(env, {
 					customerId,
 					returnUrl: billingUrl,
@@ -543,26 +588,69 @@ export async function startWebsiteCheckout(input: {
 			}
 		}
 
-		let promotionCodeId: string | undefined
+		let promoClaim:
+			| { promotionCodeId: string; claimKey: string; singleInvoice: boolean }
+			| undefined
 		if (promo.code) {
 			const resolved = await resolveCheckoutPromotionCode(env, {
 				code: promo.code,
+				interval,
 				now: new Date(),
 			})
 			if (!resolved.ok) {
 				return operationResult({ ok: false, error: resolved.error }, 400)
 			}
-			promotionCodeId = resolved.id
+			promoClaim = {
+				promotionCodeId: resolved.id,
+				claimKey: resolved.claimKey,
+				singleInvoice: resolved.singleInvoice ?? false,
+			}
+		}
+		const retryCheckout = (status: 409 | 502) =>
+			operationResult(
+				{ ok: false, error: 'Unable to start checkout. Try again shortly.' },
+				status,
+			)
+		try {
+			for (const sessionId of sessionIds) {
+				if (
+					(await expireOrgCheckoutSession({
+						env,
+						sessionId,
+						...(sessionId === currentId ? { terminalSubscriptionIds } : {}),
+					})) === 'complete'
+				) {
+					return operationResult(
+						{
+							ok: false,
+							error: checkoutLinkReasons.alreadySubscribed(
+								org.slug,
+								billingUrl,
+							),
+						},
+						409,
+					)
+				}
+			}
+		} catch (error) {
+			console.error('billing_checkout_expiration_failed', {
+				orgId: org.id,
+				error: error instanceof Error ? error.message : String(error),
+			})
+			return retryCheckout(502)
+		}
+
+		if (promoClaim) {
 			const reserved = await reservePromoClaim({
 				db: env.APP_DB,
 				userId: user.mcpUser.userId,
-				promotionCodeId,
+				...promoClaim,
 				orgId: org.id,
 				now: new Date(),
 			})
 			if (!reserved) {
 				return operationResult(
-					{ ok: false, error: promoAlreadyClaimedRejection },
+					{ ok: false, error: promoClaimedRejection(promoClaim.claimKey) },
 					409,
 				)
 			}
@@ -571,40 +659,54 @@ export async function startWebsiteCheckout(input: {
 		// Org is the billing subject; the signed-in member only authorizes.
 		const clientReferenceId = await createBillingLinkReference(env, org.id)
 		const successUrl = `${orgBillingUrl(request, org.slug, 'success').toString()}?session_id={CHECKOUT_SESSION_ID}`
-		let session: { id: string; url: string }
-		try {
-			session = await createCheckoutSession(env, {
+		const giftTrial = resolveGiftTrialCheckout(giftTrialExpiresAt, new Date())
+		const createSession = () => {
+			const singleInvoicePromo = giftTrial !== null && promoClaim?.singleInvoice
+			const trialEndUnix = singleInvoicePromo ? null : giftTrial?.trialEndUnix
+			return createCheckoutSession(env, {
 				priceId,
 				clientReferenceId,
 				successUrl,
 				cancelUrl: billingUrl,
 				quantity: seatQuantity,
 				...(customerId ? { customerId } : { customerEmail: user.email }),
-				...(promotionCodeId ? { promotionCodeId } : {}),
+				...(promoClaim ? { promotionCodeId: promoClaim.promotionCodeId } : {}),
+				...(trialEndUnix ? { trialEndUnix } : {}),
 				// Org identity on Stripe objects (ADR 0065). HMAC client_reference_id
 				// is also org-backed and verified on link.
 				metadata: {
 					...buildOrgBillingMetadata(org.id),
 					kody_plan: plan,
-					...(promotionCodeId
+					...(trialEndUnix && giftTrial
+						? { [giftTrialCheckoutMetadataKey]: giftTrial.trialEndsAt }
+						: {}),
+					...(singleInvoicePromo
+						? { [giftTrialSingleInvoicePromoMetadataKey]: 'true' }
+						: {}),
+					...(promoClaim
 						? promoClaimMetadata({
 								userId: user.mcpUser.userId,
-								promotionCodeId,
+								...promoClaim,
 							})
 						: {}),
 				},
 			})
+		}
+		let session: { id: string; url: string }
+		try {
+			session = await createSession()
 		} catch (error) {
-			if (promotionCodeId) {
+			if (promoClaim) {
 				await releasePromoReservation({
 					db: env.APP_DB,
 					userId: user.mcpUser.userId,
+					claimKey: promoClaim.claimKey,
 				})
 			}
 			// The code passed Kody's checks, so a 400 here is Stripe's own
 			// coupon rule (product restriction, first-time-only).
 			if (
-				promotionCodeId &&
+				promoClaim &&
 				error instanceof StripeApiError &&
 				error.status === 400
 			) {
@@ -616,19 +718,45 @@ export async function startWebsiteCheckout(input: {
 			}
 			throw error
 		}
-		if (promotionCodeId) {
-			await attachPromoReservationSession({
-				db: env.APP_DB,
-				userId: user.mcpUser.userId,
-				checkoutSessionId: session.id,
-			})
+		const userId = user.mcpUser.userId
+		const published = await compareAndSetOrgCheckoutSession({
+			db: env.APP_DB,
+			orgId: org.id,
+			previousId: currentId,
+			sessionId: session.id,
+			promoClaim: promoClaim && { userId, claimKey: promoClaim.claimKey },
+		})
+		if (!published) {
+			if (promoClaim) {
+				await prepareAttachPromoReservationSession({
+					db: env.APP_DB,
+					userId,
+					claimKey: promoClaim.claimKey,
+					checkoutSessionId: session.id,
+				}).run()
+			}
+			try {
+				if (
+					(await expireOrgCheckoutSession({ env, sessionId: session.id })) !==
+					'expired'
+				) {
+					throw new Error('An unpublished checkout session completed.')
+				}
+			} catch (error) {
+				console.error('billing_checkout_expiration_failed', {
+					orgId: org.id,
+					error: error instanceof Error ? error.message : String(error),
+				})
+				return retryCheckout(502)
+			}
+			return retryCheckout(409)
 		}
 		recordCheckoutFunnelEvent(env, {
 			stage: 'checkout_started',
 			userId: org.id,
 			plan,
 		})
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'account',
 			action: 'billing_checkout_started',
@@ -707,7 +835,7 @@ export async function submitWebsiteCancellationFeedback(input: {
 		} catch (error) {
 			console.error('platform-feedback-dispatch-enqueue-failed', error)
 		}
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'account',
 			action: 'billing_cancellation_feedback',

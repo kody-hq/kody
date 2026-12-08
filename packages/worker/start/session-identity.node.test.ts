@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { expect, it } from 'vitest'
 import { isRedirect } from '@tanstack/react-router'
 import {
 	documentActorHeader,
@@ -23,42 +23,40 @@ function verify(
 	})
 }
 
-describe('document-bound RPC identity', () => {
-	it('allows the same actor and anonymous browser, plus unbound SSR/API requests', () => {
-		expect(() => verify('"actor-a"', 'actor-a')).not.toThrow()
-		expect(() => verify('null', null)).not.toThrow()
-		expect(() => verify(undefined, 'actor-a')).not.toThrow()
-	})
-	it('redirects any mismatched actor before returning another account payload', () => {
-		for (const [expected, actor] of [
-			['"actor-a"', 'actor-b'],
-			['"actor-a"', null],
-			['null', 'actor-a'],
-		] as const) {
-			try {
-				verify(expected, actor)
-				throw new Error('Expected redirect')
-			} catch (error) {
-				expect(isRedirect(error)).toBe(true)
-				if (!isRedirect(error)) throw error
-				expect(error.options).toMatchObject({
-					href: '/account?tab=profile#name',
-					reloadDocument: true,
-					replace: true,
-				})
-			}
+it('document-bound RPC identity: allows the same actor and anonymous browser, plus unbound SSR/API requests', () => {
+	expect(() => verify('"actor-a"', 'actor-a')).not.toThrow()
+	expect(() => verify('null', null)).not.toThrow()
+	expect(() => verify(undefined, 'actor-a')).not.toThrow()
+})
+it('document-bound RPC identity: redirects any mismatched actor before returning another account payload', () => {
+	for (const [expected, actor] of [
+		['"actor-a"', 'actor-b'],
+		['"actor-a"', null],
+		['null', 'actor-a'],
+	] as const) {
+		try {
+			verify(expected, actor)
+			throw new Error('Expected redirect')
+		} catch (error) {
+			expect(isRedirect(error)).toBe(true)
+			if (!isRedirect(error)) throw error
+			expect(error.options).toMatchObject({
+				href: '/account?tab=profile#name',
+				reloadDocument: true,
+				replace: true,
+			})
 		}
-	})
-	it('rejects malformed actor bindings and unsafe destinations', () => {
-		for (const actor of ['undefined', '{}', '42', '""'])
-			expect(() => verify(actor, null)).toThrow()
-		for (const destination of [
-			'',
-			'//external.example',
-			'/\\external.example',
-			'https://external.example',
-			'/bad\tpath',
-		])
-			expect(() => verify('"actor-a"', 'actor-b', destination)).toThrow()
-	})
+	}
+})
+it('document-bound RPC identity: rejects malformed actor bindings and unsafe destinations', () => {
+	for (const actor of ['undefined', '{}', '42', '""'])
+		expect(() => verify(actor, null)).toThrow()
+	for (const destination of [
+		'',
+		'//external.example',
+		'/\\external.example',
+		'https://external.example',
+		'/bad\tpath',
+	])
+		expect(() => verify('"actor-a"', 'actor-b', destination)).toThrow()
 })

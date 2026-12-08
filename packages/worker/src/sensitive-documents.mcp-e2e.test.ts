@@ -97,10 +97,14 @@ test('native secret connection redirects preserve prefill and destination authen
 	const bare = await readDocument(`/@${user.username}/-/secrets/new`, cookie)
 	expect(bare.response.status).toBe(200)
 	expect(bare.html).toContain('Secrets')
-	const approval = await readDocument(
+	const approvalPath = `/@${user.username}/-/connect/secrets?name=exampleApiKey&hosts=api.example.com`
+	const legacyApproval = await readDocument(
 		'/connect/secrets?name=exampleApiKey&hosts=api.example.com',
 		cookie,
 	)
+	expect(legacyApproval.response.status).toBe(302)
+	expect(legacyApproval.response.headers.get('Location')).toBe(approvalPath)
+	const approval = await readDocument(approvalPath, cookie)
 	expect(approval.response.status).toBe(200)
 	expect(approval.html).toContain('Allow secret hosts')
 })

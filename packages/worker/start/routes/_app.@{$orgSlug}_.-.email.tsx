@@ -12,6 +12,7 @@ import {
 
 export const Route = createFileRoute('/_app/@{$orgSlug}_/-/email')({
 	staticData: {
+		sessionVerification: 'page-data',
 		filterSearchKeys: ['q', 'view', 'classification', 'page', 'pageSize'],
 		workspaceSwitch: { section: 'email' },
 		navigation: { rail: 'workspace', item: 'email' },
@@ -43,13 +44,12 @@ function Page() {
 		return (
 			<AccountEmailMissingGrant orgSlug={orgSlug} currentHref={emailHref} />
 		)
-	const { payload, destinations } = resources
+	const { payload } = resources
 	if (!payload) return null
 	return (
 		<AccountEmailPage
 			selectedId={emailInput.messageId}
 			payload={payload}
-			destinations={destinations}
 			currentHref={emailHref}
 		/>
 	)

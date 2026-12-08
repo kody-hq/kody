@@ -1,4 +1,4 @@
-export type UserOwnedDurableObjectSurface = {
+type UserOwnedDurableObjectSurface = {
 	id:
 		| 'job_manager'
 		| 'storage_runner'
@@ -39,29 +39,6 @@ export type UserOwnedVectorizeSurface = {
 	export: 'rebuild_from_d1'
 }
 
-export type UserOwnedKvKeyScheme = {
-	id:
-		| 'published_bundle_artifact_kv_key'
-		| 'source_snapshot'
-		| 'source_manifest_snapshot'
-		| 'community_snapshot'
-		| 'community_icon_derived_cache'
-		| 'identity_icon_derived_cache'
-		| 'usage_rollup_derived_cache'
-		| 'artifact_head_derived_cache'
-		| 'package_skills_index'
-		| 'webhook_dispatch_payload'
-		| 'package_codemod_revert'
-		| 'mcp_oauth_refresh_family_snapshot'
-		| 'mcp_oauth_refresh_family_replay'
-	binding: 'BUNDLE_ARTIFACTS_KV'
-	sourceTable?: string
-	sourceColumn?: string
-	prefixTemplate?: string
-	retention?: string
-	notes?: string
-}
-
 export type UserOwnedR2Surface = {
 	id:
 		| 'file_revision'
@@ -71,6 +48,7 @@ export type UserOwnedR2Surface = {
 		| 'identity_icon'
 		| 'user_avatar'
 		| 'org_transfer_backup'
+		| 'recap_raw_archive'
 	sourceTable: string
 	sourceColumn?: string
 	keyTemplate?: string
@@ -80,24 +58,14 @@ export type UserOwnedR2Surface = {
 			binding: 'EMAIL_BLOBS' | 'COMMUNITY_ASSETS' | 'FILE_BLOBS'
 			export: 'chunked_bytes'
 	  }
-	| { binding: 'OPERATOR_BACKUPS'; export: 'exclude'; excludeReason: string }
+	| {
+			binding: 'OPERATOR_BACKUPS' | 'RECAP_ARCHIVE'
+			export: 'exclude'
+			excludeReason: string
+	  }
 )
 
-export type UserOwnedWorkflowSurface = {
-	id: 'dynamic_callable_workflow'
-	binding: 'DYNAMIC_CALLABLE_WORKFLOWS'
-	retention: string
-	notes: string
-}
-
-export type UserOwnedArtifactSurface = {
-	id: 'entity_sources'
-	sourceTable: string
-	repoColumn: string
-	notes: string
-}
-
-export const accountUserOwnedDurableObjectSurfaces: ReadonlyArray<UserOwnedDurableObjectSurface> =
+const accountUserOwnedDurableObjectSurfaces: ReadonlyArray<UserOwnedDurableObjectSurface> =
 	[
 		{
 			id: 'job_manager',
@@ -177,7 +145,7 @@ export const accountUserOwnedDurableObjectSurfaces: ReadonlyArray<UserOwnedDurab
 			deletionResultKey: 'fileStores',
 			export: 'include',
 			notes:
-				'Org file catalog, immutable revision manifest and quota coordinator. File bytes live in FILE_BLOBS. Purge deletes bytes before catalog state.',
+				'Org file catalog, immutable revision manifest and quota coordinator. File bytes live in FILE_BLOBS by default or a configured provider. Purge deletes bytes before catalog state.',
 		},
 		{
 			id: 'repo_session_index',
@@ -221,104 +189,6 @@ export const accountUserOwnedVectorizeSurfaces: ReadonlyArray<UserOwnedVectorize
 			id: 'saved_package',
 			source: { kind: 'app_db', table: 'saved_packages' },
 			export: 'rebuild_from_d1',
-		},
-	] as const
-
-export const accountUserOwnedKvKeySchemes: ReadonlyArray<UserOwnedKvKeyScheme> =
-	[
-		{
-			id: 'published_bundle_artifact_kv_key',
-			binding: 'BUNDLE_ARTIFACTS_KV',
-			sourceTable: 'published_bundle_artifacts',
-			sourceColumn: 'kv_key',
-			prefixTemplate: 'bundle-artifact:v1:',
-		},
-		{
-			id: 'source_snapshot',
-			binding: 'BUNDLE_ARTIFACTS_KV',
-			prefixTemplate: 'source-snapshot:v1:{sourceId}:',
-		},
-		{
-			id: 'source_manifest_snapshot',
-			binding: 'BUNDLE_ARTIFACTS_KV',
-			prefixTemplate: 'source-manifest-snapshot:v1:{sourceId}:',
-		},
-		{
-			id: 'community_snapshot',
-			binding: 'BUNDLE_ARTIFACTS_KV',
-			prefixTemplate: 'community-snapshot:v1:',
-		},
-		{
-			id: 'community_icon_derived_cache',
-			binding: 'BUNDLE_ARTIFACTS_KV',
-			prefixTemplate: 'derived-cache:v1:community-icon:v3:{listingId}:',
-			notes:
-				'Derived cache key from derivedCacheKeyPrefix + buildCommunityIconCacheKey. Account deletion also prefixes historical community-icon:v1 and community-icon:v2 keys.',
-		},
-		{
-			id: 'identity_icon_derived_cache',
-			binding: 'BUNDLE_ARTIFACTS_KV',
-			prefixTemplate: 'derived-cache:v1:identity-icon:v1:{repoId}:',
-			notes:
-				'Derived cache key from derivedCacheKeyPrefix + buildIdentityIconCacheKey. Account deletion prefixes every entity_sources.repo_id.',
-		},
-		{
-			id: 'usage_rollup_derived_cache',
-			binding: 'BUNDLE_ARTIFACTS_KV',
-			prefixTemplate: 'derived-cache:v1:usage-rollups:user:{userId}:',
-			retention:
-				'Expires through the KV expirationTtl written by the cachified adapter; the configured retention is five minutes.',
-			notes:
-				'Short-lived derived admin read model. Immediate account-deletion cleanup is optional because KV enforces the TTL.',
-		},
-		{
-			id: 'artifact_head_derived_cache',
-			binding: 'BUNDLE_ARTIFACTS_KV',
-			prefixTemplate: 'derived-cache:v1:artifact-head:v1:{namespace}:{repoId}',
-			retention:
-				'Expires through the KV expirationTtl written by the cachified adapter; retention is at most 65 minutes (5 minute TTL plus 1 hour stale-while-revalidate).',
-			notes:
-				'Default-branch HEAD of an Artifacts repo for package pages (buildArtifactSourceHeadCacheKey). Holds a branch name and commit hash only. Immediate account-deletion cleanup is optional because KV enforces the TTL and the repo id stops resolving once entity_sources is gone.',
-		},
-		{
-			id: 'package_skills_index',
-			binding: 'BUNDLE_ARTIFACTS_KV',
-			prefixTemplate: 'package-skills-index:v1:{userId}:{packageId}:',
-			notes: 'Deleted by deleteAllPackageSkillsIndexEntriesForUser.',
-		},
-		{
-			id: 'webhook_dispatch_payload',
-			binding: 'BUNDLE_ARTIFACTS_KV',
-			prefixTemplate: 'webhook-dispatch-payload:v1:{userId}:',
-			retention:
-				'Expires through the KV expirationTtl written at store time; retention is 24 hours.',
-			notes:
-				'Short-lived ack-mode webhook body spill so Cloudflare Queue messages stay under 128 KB. Immediate account-deletion cleanup is optional because KV enforces the TTL. The consumer deletes the key after a terminal delivery.',
-		},
-		{
-			id: 'package_codemod_revert',
-			binding: 'BUNDLE_ARTIFACTS_KV',
-			prefixTemplate: 'package-codemod-revert:{userId}:',
-			retention: 'Expires through the KV expirationTtl written at apply time.',
-			notes: 'Account deletion prefix-deletes the user namespace.',
-		},
-		{
-			id: 'mcp_oauth_refresh_family_snapshot',
-			binding: 'BUNDLE_ARTIFACTS_KV',
-			prefixTemplate: 'derived-cache:v1:mcp-oauth-refresh-family:{userId}:',
-			retention:
-				'Expires through the KV expirationTtl written at refresh time (two hours).',
-			notes:
-				'Encrypted MCP OAuth token snapshot. Account deletion prefix-deletes the user namespace; the TTL backstops a refresh racing deletion.',
-		},
-		{
-			id: 'mcp_oauth_refresh_family_replay',
-			binding: 'BUNDLE_ARTIFACTS_KV',
-			prefixTemplate: 'derived-cache:v1:mcp-oauth-refresh-replay:{userId}:',
-			retention:
-				'Expires through the KV expirationTtl written at refresh time (one hour).',
-			notes:
-				'Encrypted MCP OAuth token replay copy. Account deletion prefix-deletes the user namespace; the TTL backstops a refresh racing deletion.',
 		},
 	] as const
 
@@ -388,30 +258,18 @@ export const accountUserOwnedR2Surfaces: ReadonlyArray<UserOwnedR2Surface> = [
 		notes:
 			'Written by adminOrgResourceTransfer apply. Account deletion and org hard purge delete every backup naming the owner as source or target (deleteOrgTransferBackupsForOwner).',
 	},
+	{
+		id: 'recap_raw_archive',
+		binding: 'RECAP_ARCHIVE',
+		sourceTable: 'recap_monthly_rollups',
+		keyTemplate: 'recap-raw/v1/{year}/{user|org}/{subjectId}/{day}.ndjson',
+		export: 'exclude',
+		excludeReason:
+			'Short-lived correction buffer of hourly activity counts (ids, event types, counts; no content) kept only for the current calendar year and eligible for pruning from March 1 of the next year at the latest; the export includes the recap_monthly_rollups rows built from it.',
+		notes:
+			'Written by the recap_rollups lane. Account deletion and org hard purge delete every year prefix for the id (deleteRecapArchiveForSubject); the lane prunes a year once its recap is built, or once it becomes eligible on March 1 of the next year.',
+	},
 ] as const
-
-export const accountUserOwnedArtifactSurfaces: ReadonlyArray<UserOwnedArtifactSurface> =
-	[
-		{
-			id: 'entity_sources',
-			sourceTable: 'entity_sources',
-			repoColumn: 'repo_id',
-			notes:
-				'Cloudflare Artifacts repos cleaned by cleanupAllUserArtifactRepos.',
-		},
-	] as const
-
-export const accountUserOwnedWorkflowSurfaces: ReadonlyArray<UserOwnedWorkflowSurface> =
-	[
-		{
-			id: 'dynamic_callable_workflow',
-			binding: 'DYNAMIC_CALLABLE_WORKFLOWS',
-			retention:
-				'Cloudflare retains finished instance params and step output for the 30-day successRetention/errorRetention set at create; there is no API to delete a finished instance early.',
-			notes:
-				'RunLog workflow_projections is the only per-user index. Account deletion terminates every active instance through cancelActiveWorkflowRunsForUser before clearing RunLog. Instance ids hash the owner stable id, so a later account never reattaches to a retained instance.',
-		},
-	] as const
 
 const accountExportExcludedDurableObjectDisplayNames: Readonly<
 	Record<
@@ -456,34 +314,4 @@ export function getAccountDeletionDurableObjectResultKeys(): ReadonlyArray<strin
 	return accountUserOwnedDurableObjectSurfaces
 		.map((surface) => surface.deletionResultKey)
 		.filter((key): key is string => key !== null)
-}
-
-export function getAccountUserOwnedSurfaceCoverage(): {
-	durableObjectIds: ReadonlySet<string>
-	vectorizeIds: ReadonlySet<string>
-	kvSchemeIds: ReadonlySet<string>
-	r2SurfaceIds: ReadonlySet<string>
-	artifactSurfaceIds: ReadonlySet<string>
-	workflowSurfaceIds: ReadonlySet<string>
-} {
-	return {
-		durableObjectIds: new Set(
-			accountUserOwnedDurableObjectSurfaces.map((surface) => surface.id),
-		),
-		vectorizeIds: new Set(
-			accountUserOwnedVectorizeSurfaces.map((surface) => surface.id),
-		),
-		kvSchemeIds: new Set(
-			accountUserOwnedKvKeySchemes.map((scheme) => scheme.id),
-		),
-		r2SurfaceIds: new Set(
-			accountUserOwnedR2Surfaces.map((surface) => surface.id),
-		),
-		artifactSurfaceIds: new Set(
-			accountUserOwnedArtifactSurfaces.map((surface) => surface.id),
-		),
-		workflowSurfaceIds: new Set(
-			accountUserOwnedWorkflowSurfaces.map((surface) => surface.id),
-		),
-	}
 }

@@ -3,19 +3,48 @@ import {
 	readCredentialPlacementRefusalFromInvocationBody,
 } from '#worker/credentials/placement-refusal.ts'
 import { backgroundExecutorTimeoutMs } from '#mcp/executor-budgets.ts'
-import { readPreExecutionPackageInvocationInfrastructureCode } from '#worker/package-invocations/infrastructure-codes.ts'
 import {
+	isRetryablePackageInvocationInfrastructureCode,
+	readPreExecutionPackageInvocationInfrastructureCode,
+} from '#worker/package-invocations/infrastructure-codes.ts'
+import { describeDeadLetterBody } from '#worker/dead-letter/metadata.ts'
+import { parkDeadLetterMessage } from '#worker/dead-letter/store.ts'
+import { getRunRecord } from '#worker/run-records/service.ts'
+import { reportConsumerError } from '#worker/outbound/consumer-errors.ts'
+import {
+	type QueueDisposition,
+	settleQueueBatch,
+} from '#worker/outbound/queue-settlement.ts'
+import {
+	isDeadlineExceededError,
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
+import {
+	type AckWebhookDelivery,
 	buildWebhookDispatchFailureLogs,
 	dispatchWebhookInvocation,
+	markAckWebhookDelivery,
+	startAckWebhookDeliveryAttempt,
+	webhookAckQueuedHoldMs,
 	readWebhookInvocationError,
 	readWebhookInvocationResult,
 	recordWebhookDelivery,
+	withCurrentEndpointOwner,
 } from './delivery.ts'
 import {
 	deleteWebhookDispatchPayload,
 	hydrateWebhookDispatchQueueMessage,
+	clearWebhookDispatchParkPending,
+	markWebhookDispatchParkPending,
+	readWebhookDispatchParkPending,
+	retainParkedWebhookDispatchPayload,
 } from './dispatch-payload-store.ts'
-import { webhookDispatchQueueName } from './dispatch-queue-names.ts'
+import { ownerCapDeferralDelaySeconds } from '#worker/owner-cap-deferral.ts'
+import {
+	webhookDispatchDeadLetterQueueName,
+	webhookDispatchQueueName,
+} from './dispatch-queue-names.ts'
 import {
 	parseWebhookDispatchQueueMessage,
 	type WebhookDispatchQueueMessage,
@@ -63,6 +92,18 @@ function resolveWebhookDispatchInvocation(
 	}
 }
 
+function ackDeliveryFromMessage(
+	message: WebhookDispatchQueueMessage,
+): AckWebhookDelivery {
+	return {
+		endpoint: message.endpoint,
+		kodyId: message.packageKodyId,
+		deliveryId: message.deliveryId,
+		payloadBytes: message.payloadBytes,
+		receivedAt: message.receivedAt,
+	}
+}
+
 function asInvocationResponseBody(body: unknown): Record<string, unknown> {
 	if (body && typeof body === 'object' && !Array.isArray(body)) {
 		return body as Record<string, unknown>
@@ -74,48 +115,52 @@ export async function processWebhookDispatch(
 	message: WebhookDispatchQueueMessage,
 	env: Env,
 	options?: { attempts?: number },
-): Promise<'terminal' | 'retry'> {
+): Promise<'terminal' | 'retry' | 'park'> {
 	const dispatchStartedAt = new Date().toISOString()
 	const attempts = options?.attempts ?? 0
 	const resolved = resolveWebhookDispatchInvocation(message)
 	if (!resolved.ok) {
-		await recordWebhookDelivery({
-			env,
-			endpoint: message.endpoint,
-			kodyId: message.packageKodyId,
-			outcome: 'rejected',
-			httpStatus: 400,
-			error: resolved.code,
-			payloadBytes: message.payloadBytes,
-			invocationId: message.deliveryId,
-			startedAt: dispatchStartedAt,
-			receivedAt: message.receivedAt,
-			logs: [
-				{
-					level: 'error',
-					message: `Webhook dispatch rejected before invoke: ${resolved.code}`,
-				},
-			],
-			requirePersistence: true,
-		})
+		await withDeadline(runLogDeadline('record outcome'), () =>
+			recordWebhookDelivery({
+				env,
+				endpoint: message.endpoint,
+				kodyId: message.packageKodyId,
+				outcome: 'rejected',
+				httpStatus: 400,
+				error: resolved.code,
+				payloadBytes: message.payloadBytes,
+				invocationId: message.deliveryId,
+				attempts,
+				startedAt: dispatchStartedAt,
+				receivedAt: message.receivedAt,
+				logs: [
+					{
+						level: 'error',
+						message: `Webhook dispatch rejected before invoke: ${resolved.code}`,
+					},
+				],
+				requirePersistence: true,
+			}),
+		)
 		return 'terminal'
 	}
-	const response = await dispatchWebhookInvocation({
-		env,
-		endpoint: message.endpoint,
-		packageKodyId: message.packageKodyId,
-		exportName: message.exportName,
-		params: resolved.params,
-		idempotencyKey: message.idempotencyKey,
-		claimOwner: message.deliveryId,
-		...(message.idempotencyParamsHash === 'ignore'
-			? { idempotencyParamsHash: 'ignore' as const }
-			: {}),
-		...(resolved.idempotencyHashParams
-			? { idempotencyHashParams: resolved.idempotencyHashParams }
-			: {}),
-		executorTimeoutMs: backgroundExecutorTimeoutMs,
-	})
+	let response: Awaited<ReturnType<typeof dispatchWebhookInvocation>>
+	try {
+		response = await invokeWithDeadline(message, resolved, env)
+	} catch (error) {
+		// A shorter inner deadline (a ledger write, say) keeps its normal retry.
+		const invokeDeadline =
+			isDeadlineExceededError(error) &&
+			error.label === webhookInvokeDeadlineLabel
+		if (!invokeDeadline) throw error
+		return await parkInvokeDeadline({
+			message,
+			env,
+			error,
+			attempts,
+			startedAt: dispatchStartedAt,
+		})
+	}
 	const retryableCode = readPreExecutionPackageInvocationInfrastructureCode({
 		status: response.status,
 		body: asInvocationResponseBody(response.body),
@@ -126,30 +171,44 @@ export async function processWebhookDispatch(
 			// Exhausted ack deliveries must land as a visible Activity failure
 			// (not only a consumer log). requirePersistence throws into the
 			// queue handler retry path when the write does not stick.
-			await recordWebhookDelivery({
-				env,
-				endpoint: message.endpoint,
-				kodyId: message.packageKodyId,
-				outcome: 'failed',
-				httpStatus: 502,
-				error: 'invocation_retry_exhausted',
-				payloadBytes: message.payloadBytes,
-				invocationId: message.deliveryId,
-				startedAt: dispatchStartedAt,
-				receivedAt: message.receivedAt,
-				invocationErrorCode: invocationError.code ?? retryableCode,
-				invocationBody: response.body,
-				logs: buildWebhookDispatchFailureLogs({
-					httpStatus: response.status,
-					body: response.body,
-					exhausted: true,
+			await withDeadline(runLogDeadline('record outcome'), () =>
+				recordWebhookDelivery({
+					env,
+					endpoint: message.endpoint,
+					kodyId: message.packageKodyId,
+					outcome: 'failed',
+					httpStatus: 502,
+					error: 'invocation_retry_exhausted',
+					payloadBytes: message.payloadBytes,
+					invocationId: message.deliveryId,
 					attempts,
+					startedAt: dispatchStartedAt,
+					receivedAt: message.receivedAt,
+					invocationErrorCode: invocationError.code ?? retryableCode,
+					invocationBody: response.body,
+					logs: buildWebhookDispatchFailureLogs({
+						httpStatus: response.status,
+						body: response.body,
+						exhausted: true,
+						attempts,
+					}),
+					requirePersistence: true,
+					request: response.request,
 				}),
-				requirePersistence: true,
-				request: response.request,
-			})
-			return 'terminal'
+			)
+			return 'park'
 		}
+		await withDeadline(runLogDeadline('mark retry'), () =>
+			markAckWebhookDelivery({
+				env,
+				delivery: ackDeliveryFromMessage(message),
+				state: 'queued',
+				holdMs: webhookAckQueuedHoldMs,
+				attempts,
+				lastError:
+					readWebhookInvocationError(response.body).code ?? retryableCode,
+			}),
+		)
 		return 'retry'
 	}
 
@@ -158,129 +217,608 @@ export async function processWebhookDispatch(
 	const placementRefused =
 		!ok &&
 		Boolean(readCredentialPlacementRefusalFromInvocationBody(response.body))
-	await recordWebhookDelivery({
-		env,
-		endpoint: message.endpoint,
-		kodyId: message.packageKodyId,
-		outcome: ok ? 'delivered' : 'failed',
-		httpStatus: ok ? 202 : 502,
-		error: ok
-			? null
-			: placementRefused
-				? credentialPlacementRefusedCode
-				: `invocation_status_${response.status}`,
-		payloadBytes: message.payloadBytes,
-		invocationId: message.deliveryId,
-		result: readWebhookInvocationResult(response.body),
-		startedAt: dispatchStartedAt,
-		receivedAt: message.receivedAt,
-		...(ok
-			? {}
-			: {
-					invocationErrorCode: placementRefused
-						? credentialPlacementRefusedCode
-						: invocationError.code,
-					invocationBody: response.body,
-					logs: buildWebhookDispatchFailureLogs({
-						httpStatus: response.status,
-						body: response.body,
+	await withDeadline(runLogDeadline('record outcome'), () =>
+		recordWebhookDelivery({
+			env,
+			endpoint: message.endpoint,
+			kodyId: message.packageKodyId,
+			outcome: ok ? 'delivered' : 'failed',
+			httpStatus: ok ? 202 : 502,
+			error: ok
+				? null
+				: placementRefused
+					? credentialPlacementRefusedCode
+					: `invocation_status_${response.status}`,
+			payloadBytes: message.payloadBytes,
+			invocationId: message.deliveryId,
+			attempts,
+			result: readWebhookInvocationResult(response.body),
+			startedAt: dispatchStartedAt,
+			receivedAt: message.receivedAt,
+			...(ok
+				? {}
+				: {
+						invocationErrorCode: placementRefused
+							? credentialPlacementRefusedCode
+							: invocationError.code,
+						invocationBody: response.body,
+						logs: buildWebhookDispatchFailureLogs({
+							httpStatus: response.status,
+							body: response.body,
+						}),
 					}),
-				}),
-		requirePersistence: true,
-		request: response.request,
+			requirePersistence: true,
+			request: response.request,
+		}),
+	)
+	return !ok &&
+		isRetryablePackageInvocationInfrastructureCode(invocationError.code)
+		? 'park'
+		: 'terminal'
+}
+
+const runLogDeadline = (label: string) => ({
+	label: `webhook dispatch: ${label}`,
+	timeoutMs: outboundTimeoutMs.durableObject,
+})
+const kvDeadline = (label: string) => ({
+	label: `webhook dispatch: ${label}`,
+	timeoutMs: outboundTimeoutMs.kv,
+})
+const queueSendTimeoutMs = 30_000
+/** The executor has its own timeout; this only catches a call that never settles. */
+const webhookInvokeTimeoutMs = backgroundExecutorTimeoutMs + 60_000
+/** Room for the aborted invoke to cancel its run and finish its ledger row. */
+const webhookInvokeDeadlineLabel = 'webhook dispatch: invoke export'
+const webhookInvokeDrainMs = outboundTimeoutMs.durableObject
+const webhookInvokeDeadlineErrorCode = 'invocation_deadline_exceeded'
+
+function invokeWithDeadline(
+	message: WebhookDispatchQueueMessage,
+	resolved: {
+		params: Record<string, unknown>
+		idempotencyHashParams?: Record<string, unknown> | null
+	},
+	env: Env,
+) {
+	return withDeadline(
+		{
+			label: webhookInvokeDeadlineLabel,
+			timeoutMs: webhookInvokeTimeoutMs,
+			drainMs: webhookInvokeDrainMs,
+		},
+		(signal) =>
+			dispatchWebhookInvocation({
+				env,
+				endpoint: message.endpoint,
+				packageKodyId: message.packageKodyId,
+				exportName: message.exportName,
+				params: resolved.params,
+				idempotencyKey: message.idempotencyKey,
+				claimOwner: message.deliveryId,
+				...(message.idempotencyParamsHash === 'ignore'
+					? { idempotencyParamsHash: 'ignore' as const }
+					: {}),
+				...(resolved.idempotencyHashParams
+					? { idempotencyHashParams: resolved.idempotencyHashParams }
+					: {}),
+				executorTimeoutMs: backgroundExecutorTimeoutMs,
+				signal,
+			}),
+	)
+}
+
+/**
+ * The export's own limit ends a slow export first, so an invoke that outlives
+ * it is a platform fault: report it, record it, and park it. Retrying would
+ * run the export again, so it waits in the DLQ for an explicit replay.
+ */
+async function parkInvokeDeadline(input: {
+	message: WebhookDispatchQueueMessage
+	env: Env
+	error: Error
+	attempts: number
+	startedAt: string
+}): Promise<'park'> {
+	const { message, env } = input
+	reportConsumerError('webhook-dispatch-invoke-deadline-exceeded', {
+		endpointId: message.endpoint.id,
+		error: input.error,
 	})
-	return 'terminal'
+	const minutes = (ms: number) => Math.round(ms / 60_000)
+	try {
+		await withDeadline(runLogDeadline('record deadline'), () =>
+			recordWebhookDelivery({
+				env,
+				endpoint: message.endpoint,
+				kodyId: message.packageKodyId,
+				outcome: 'failed',
+				httpStatus: 504,
+				error: webhookInvokeDeadlineErrorCode,
+				payloadBytes: message.payloadBytes,
+				invocationId: message.deliveryId,
+				attempts: input.attempts,
+				startedAt: input.startedAt,
+				receivedAt: message.receivedAt,
+				invocationErrorCode: webhookInvokeDeadlineErrorCode,
+				logs: [
+					{
+						level: 'error',
+						message: `Kody stopped waiting on this export after the ${minutes(webhookInvokeTimeoutMs)} minute webhook dispatch deadline and asked it to stop. Exports get ${minutes(backgroundExecutorTimeoutMs)} minutes, so this was a Kody fault, not your code. The delivery is parked and does not rerun on its own; replay it to run it again. If the export does slow work, return within ${minutes(backgroundExecutorTimeoutMs)} minutes and hand the slow part to a job or workflow.`,
+					},
+				],
+				requirePersistence: true,
+			}),
+		)
+	} catch (error) {
+		// The DLQ row still shows the delivery; a retry would rerun the export.
+		reportConsumerError('webhook-dispatch-deadline-record-failed', {
+			endpointId: message.endpoint.id,
+			error,
+		})
+	}
+	return 'park'
+}
+
+type DispatchAttempt = {
+	queueMessage: Message<unknown>
+	message: WebhookDispatchQueueMessage
+	/** Owner the delivery was queued under; its KV payload and park marker keys use it. */
+	queuedMessage: WebhookDispatchQueueMessage
+	delivery: AckWebhookDelivery
+	attempts: number
+	attemptStartedAt: string
+}
+
+/** A retry names its reason so the last attempt can record it on the row. */
+type DispatchDecision =
+	| Extract<QueueDisposition, { kind: 'ack' }>
+	| { kind: 'retry'; reason: string }
+	| { kind: 'park' }
+
+const retryDispatch: QueueDisposition = {
+	kind: 'retry',
+	delaySeconds: webhookDispatchRetryDelaySeconds,
 }
 
 export async function handleWebhookDispatchQueue(
 	batch: MessageBatch<unknown>,
 	env: Env,
 ) {
-	for (const queueMessage of batch.messages) {
-		const message = parseWebhookDispatchQueueMessage(queueMessage.body)
-		if (!message) {
-			console.error('webhook-dispatch-message-invalid', {
+	await settleQueueBatch({
+		consumer: 'webhook-dispatch',
+		messages: batch.messages,
+		failureRetryDelaySeconds: webhookDispatchRetryDelaySeconds,
+		decide: (queueMessage) => decideWebhookDispatch(queueMessage, env),
+		onDecideFailure: async (queueMessage, error) => {
+			reportConsumerError('webhook-dispatch-decide-failed', {
 				queueMessageId: queueMessage.id,
-			})
-			queueMessage.ack()
-			continue
-		}
-		try {
-			const hydrated = await hydrateWebhookDispatchQueueMessage({
-				message,
-				kv: env.BUNDLE_ARTIFACTS_KV,
-			})
-			if (!hydrated) {
-				console.error('webhook-dispatch-payload-missing', {
-					queueMessageId: queueMessage.id,
-					endpointId: message.endpoint.id,
-					deliveryId: message.deliveryId,
-				})
-				const missingStartedAt = new Date().toISOString()
-				try {
-					await recordWebhookDelivery({
-						env,
-						endpoint: message.endpoint,
-						kodyId: message.packageKodyId,
-						outcome: 'failed',
-						httpStatus: 502,
-						error: 'ack_queue_payload_missing',
-						payloadBytes: message.payloadBytes,
-						invocationId: message.deliveryId,
-						startedAt: missingStartedAt,
-						receivedAt: message.receivedAt,
-						logs: [
-							{
-								level: 'error',
-								message:
-									'Ack-queue spilled webhook body was missing from ephemeral storage.',
-							},
-						],
-						requirePersistence: true,
-					})
-				} catch (error) {
-					console.error('webhook-dispatch-payload-missing-record-failed', {
-						queueMessageId: queueMessage.id,
-						endpointId: message.endpoint.id,
-						error,
-					})
-					queueMessage.retry({
-						delaySeconds: webhookDispatchRetryDelaySeconds,
-					})
-					continue
-				}
-				queueMessage.ack()
-				continue
-			}
-			const outcome = await processWebhookDispatch(hydrated, env, {
-				attempts: queueMessage.attempts,
-			})
-			if (outcome === 'retry') {
-				queueMessage.retry({ delaySeconds: webhookDispatchRetryDelaySeconds })
-			} else {
-				queueMessage.ack()
-				if (message.payloadKvKey) {
-					await deleteWebhookDispatchPayload({
-						kv: env.BUNDLE_ARTIFACTS_KV,
-						key: message.payloadKvKey,
-					}).catch((error) => {
-						console.error('webhook-dispatch-payload-delete-failed', {
-							queueMessageId: queueMessage.id,
-							endpointId: message.endpoint.id,
-							error,
-						})
-					})
-				}
-			}
-		} catch (error) {
-			console.error('webhook-dispatch-queue-processing-failed', {
-				queueMessageId: queueMessage.id,
-				endpointId: message.endpoint.id,
 				error,
 			})
-			queueMessage.retry({ delaySeconds: webhookDispatchRetryDelaySeconds })
-		}
+			return retryDispatch
+		},
+	})
+}
+
+async function decideWebhookDispatch(
+	queueMessage: Message<unknown>,
+	env: Env,
+): Promise<QueueDisposition> {
+	const parsed = parseWebhookDispatchQueueMessage(queueMessage.body)
+	if (!parsed) {
+		reportConsumerError('webhook-dispatch-message-invalid', {
+			queueMessageId: queueMessage.id,
+		})
+		return { kind: 'ack' }
 	}
+	const message = await withCurrentEndpointOwner(parsed, env)
+	const attempt: DispatchAttempt = {
+		queueMessage,
+		message,
+		queuedMessage: parsed,
+		delivery: ackDeliveryFromMessage(message),
+		attemptStartedAt: new Date().toISOString(),
+		attempts: (message.priorAttempts ?? 0) + queueMessage.attempts,
+	}
+	let decision: DispatchDecision
+	try {
+		decision = await runAttempt(attempt, env)
+	} catch (error) {
+		decision = await processingFailure(attempt, env, error)
+	}
+	if (decision.kind === 'ack') return decision
+	if (decision.kind === 'park') return parkDelivery(attempt, env)
+	if (attempt.attempts < webhookDispatchMaxRetries) return retryDispatch
+	return recordExhausted(attempt, env, decision.reason)
+}
+
+async function runAttempt(
+	attempt: DispatchAttempt,
+	env: Env,
+): Promise<DispatchDecision> {
+	const started = await withDeadline(runLogDeadline('start attempt'), () =>
+		startAckWebhookDeliveryAttempt({
+			env,
+			delivery: attempt.delivery,
+			attempts: attempt.attempts,
+		}),
+	)
+	if (!started) return deferForOwnerCap(attempt, env)
+	if (attempt.queueMessage.attempts > 1) {
+		const pending = await parkPending(attempt, env)
+		if (pending) return pending
+	}
+	if (attempt.attempts > webhookDispatchMaxRetries) {
+		return pastBudget(attempt, env)
+	}
+	return dispatchAttempt(attempt, env)
+}
+
+/**
+ * Only a failed park or exhausted-row write retries past the budget, so this
+ * attempt never runs the export. A finished row keeps its outcome; an
+ * unfinished one is recorded as exhausted before parking.
+ */
+async function pastBudget(
+	{ queueMessage, message }: DispatchAttempt,
+	env: Env,
+): Promise<DispatchDecision> {
+	let existing: Awaited<ReturnType<typeof getRunRecord>>
+	try {
+		existing = await withDeadline(runLogDeadline('read run record'), () =>
+			getRunRecord({
+				env,
+				userId: message.endpoint.userId,
+				runId: message.deliveryId,
+			}),
+		)
+	} catch (error) {
+		reportConsumerError('webhook-dispatch-run-record-read-failed', {
+			queueMessageId: queueMessage.id,
+			endpointId: message.endpoint.id,
+			error,
+		})
+		return { kind: 'park' }
+	}
+	const status = existing?.run.status
+	if (status === 'success') return { kind: 'ack' }
+	if (status != null && status !== 'running') return { kind: 'park' }
+	return { kind: 'retry', reason: 'retry_budget_exhausted' }
+}
+
+/**
+ * A park that failed left a marker and retried the message, so this attempt
+ * only parks: the ledger freed the key, and running the export again would be
+ * an automatic rerun. A first attempt (including a DLQ replay) never checks.
+ */
+async function parkPending(
+	{ queueMessage, message, queuedMessage }: DispatchAttempt,
+	env: Env,
+): Promise<DispatchDecision | null> {
+	try {
+		const pending = await withDeadline(kvDeadline('read park marker'), () =>
+			readWebhookDispatchParkPending({
+				kv: env.BUNDLE_ARTIFACTS_KV,
+				userId: queuedMessage.endpoint.userId,
+				deliveryId: message.deliveryId,
+			}),
+		)
+		return pending ? { kind: 'park' } : null
+	} catch (error) {
+		reportConsumerError('webhook-dispatch-park-marker-read-failed', {
+			queueMessageId: queueMessage.id,
+			endpointId: message.endpoint.id,
+			error,
+		})
+		return { kind: 'retry', reason: 'park_marker_read_failed' }
+	}
+}
+
+async function deferForOwnerCap(
+	{ queueMessage, message, delivery, attempts }: DispatchAttempt,
+	env: Env,
+): Promise<DispatchDecision> {
+	// Re-send instead of retry(): a retry counts toward max_retries, so a
+	// long wait behind the owner's own backlog would dead-letter it.
+	const deferrals = message.deferrals ?? 0
+	try {
+		await withDeadline(
+			{
+				label: 'webhook dispatch: re-send deferred message',
+				timeoutMs: queueSendTimeoutMs,
+			},
+			() =>
+				env.WEBHOOK_DISPATCH_QUEUE.send(
+					{
+						...message,
+						deferrals: deferrals + 1,
+						priorAttempts: attempts - 1,
+					} satisfies WebhookDispatchQueueMessage,
+					{ delaySeconds: ownerCapDeferralDelaySeconds(deferrals) },
+				),
+		)
+	} catch (error) {
+		reportConsumerError('webhook-dispatch-deferral-send-failed', {
+			queueMessageId: queueMessage.id,
+			endpointId: message.endpoint.id,
+			error,
+		})
+		return { kind: 'retry', reason: 'deferral_send_failed' }
+	}
+	// The re-sent copy now carries the delivery. Settling the original any
+	// other way than ack would leave two live copies of it.
+	try {
+		await withDeadline(runLogDeadline('mark deferred'), () =>
+			markAckWebhookDelivery({
+				env,
+				delivery,
+				state: 'queued',
+				holdMs: webhookAckQueuedHoldMs,
+				attempts: attempts - 1,
+			}),
+		)
+	} catch (error) {
+		reportConsumerError('webhook-dispatch-deferral-mark-failed', {
+			queueMessageId: queueMessage.id,
+			endpointId: message.endpoint.id,
+			error,
+		})
+	}
+	return { kind: 'ack' }
+}
+
+async function dispatchAttempt(
+	attempt: DispatchAttempt,
+	env: Env,
+): Promise<DispatchDecision> {
+	const { queueMessage, message, queuedMessage, attempts } = attempt
+	const hydrated = await withDeadline(kvDeadline('load payload'), () =>
+		hydrateWebhookDispatchQueueMessage({
+			message: queuedMessage,
+			kv: env.BUNDLE_ARTIFACTS_KV,
+		}),
+	)
+	if (!hydrated) return payloadMissing(attempt, env)
+	const outcome = await processWebhookDispatch(
+		{ ...hydrated, endpoint: message.endpoint },
+		env,
+		{ attempts },
+	)
+	if (outcome === 'retry') return { kind: 'retry', reason: 'invocation_retry' }
+	if (outcome === 'park') return { kind: 'park' }
+	const payloadKvKey = message.payloadKvKey
+	if (!payloadKvKey) return { kind: 'ack' }
+	return {
+		kind: 'ack',
+		afterAck: () =>
+			withDeadline(kvDeadline('delete payload'), () =>
+				deleteWebhookDispatchPayload({
+					kv: env.BUNDLE_ARTIFACTS_KV,
+					key: payloadKvKey,
+				}),
+			).catch((error: unknown) => {
+				reportConsumerError('webhook-dispatch-payload-delete-failed', {
+					queueMessageId: queueMessage.id,
+					endpointId: message.endpoint.id,
+					error,
+				})
+			}),
+	}
+}
+
+async function payloadMissing(
+	{ queueMessage, message, attempts }: DispatchAttempt,
+	env: Env,
+): Promise<DispatchDecision> {
+	// A redelivery after success finds its spill already deleted; the
+	// finished row is the answer, not a missing payload.
+	let existing: Awaited<ReturnType<typeof getRunRecord>>
+	try {
+		existing = await withDeadline(runLogDeadline('read run record'), () =>
+			getRunRecord({
+				env,
+				userId: message.endpoint.userId,
+				runId: message.deliveryId,
+			}),
+		)
+	} catch (error) {
+		// Without the row we cannot tell a finished delivery from a lost
+		// payload; recording a failure here would overwrite a delivered row.
+		reportConsumerError('webhook-dispatch-run-record-read-failed', {
+			queueMessageId: queueMessage.id,
+			endpointId: message.endpoint.id,
+			error,
+		})
+		return { kind: 'retry', reason: 'run_record_read_failed' }
+	}
+	if (existing && existing.run.status !== 'running') return { kind: 'ack' }
+	reportConsumerError('webhook-dispatch-payload-missing', {
+		queueMessageId: queueMessage.id,
+		endpointId: message.endpoint.id,
+		deliveryId: message.deliveryId,
+	})
+	const missingStartedAt = new Date().toISOString()
+	try {
+		await withDeadline(runLogDeadline('record missing payload'), () =>
+			recordWebhookDelivery({
+				env,
+				endpoint: message.endpoint,
+				kodyId: message.packageKodyId,
+				outcome: 'failed',
+				httpStatus: 502,
+				error: 'ack_queue_payload_missing',
+				payloadBytes: message.payloadBytes,
+				invocationId: message.deliveryId,
+				attempts,
+				startedAt: missingStartedAt,
+				receivedAt: message.receivedAt,
+				logs: [
+					{
+						level: 'error',
+						message:
+							'Ack-queue spilled webhook body was missing from ephemeral storage.',
+					},
+				],
+				requirePersistence: true,
+			}),
+		)
+	} catch (error) {
+		reportConsumerError('webhook-dispatch-payload-missing-record-failed', {
+			queueMessageId: queueMessage.id,
+			endpointId: message.endpoint.id,
+			error,
+		})
+		return { kind: 'retry', reason: 'payload_missing_record_failed' }
+	}
+	return { kind: 'ack' }
+}
+
+async function processingFailure(
+	{ queueMessage, message, delivery, attempts }: DispatchAttempt,
+	env: Env,
+	error: unknown,
+): Promise<DispatchDecision> {
+	reportConsumerError('webhook-dispatch-queue-processing-failed', {
+		queueMessageId: queueMessage.id,
+		endpointId: message.endpoint.id,
+		error,
+	})
+	const reason = `dispatch_processing_failed: ${
+		error instanceof Error ? error.message : String(error)
+	}`.slice(0, 500)
+	// The last attempt records a terminal row instead (recordExhausted).
+	if (attempts >= webhookDispatchMaxRetries) return { kind: 'retry', reason }
+	try {
+		await withDeadline(runLogDeadline('mark retry'), () =>
+			markAckWebhookDelivery({
+				env,
+				delivery,
+				state: 'queued',
+				holdMs: webhookAckQueuedHoldMs,
+				attempts,
+				lastError: reason,
+			}),
+		)
+	} catch (markError) {
+		reportConsumerError('webhook-dispatch-mark-retry-failed', {
+			queueMessageId: queueMessage.id,
+			endpointId: message.endpoint.id,
+			error: markError,
+		})
+	}
+	return { kind: 'retry', reason }
+}
+
+/**
+ * Every retry on the last attempt ends here: the delivery gets a terminal
+ * Activity row and is parked, so nothing reaches the dead-letter queue
+ * without a visible failure. Retries only when the row cannot be written.
+ */
+async function recordExhausted(
+	attempt: DispatchAttempt,
+	env: Env,
+	reason: string,
+): Promise<QueueDisposition> {
+	const { queueMessage, message, attempts, attemptStartedAt } = attempt
+	try {
+		await withDeadline(runLogDeadline('record exhausted'), () =>
+			recordWebhookDelivery({
+				env,
+				endpoint: message.endpoint,
+				kodyId: message.packageKodyId,
+				outcome: 'failed',
+				httpStatus: 502,
+				error: 'invocation_retry_exhausted',
+				payloadBytes: message.payloadBytes,
+				invocationId: message.deliveryId,
+				attempts,
+				startedAt: attemptStartedAt,
+				receivedAt: message.receivedAt,
+				invocationErrorCode: reason.split(':')[0] ?? reason,
+				logs: [{ level: 'error', message: reason }],
+				requirePersistence: true,
+			}),
+		)
+	} catch (error) {
+		reportConsumerError('webhook-dispatch-exhausted-record-failed', {
+			queueMessageId: queueMessage.id,
+			endpointId: message.endpoint.id,
+			error,
+		})
+		return retryDispatch
+	}
+	return parkDelivery(attempt, env)
+}
+
+/**
+ * A delivery that ended in a platform fault parks in the webhook DLQ (the
+ * same row its consumer writes) instead of being acked away, and keeps its
+ * spilled body, so adminDeadLetterQueueReplay runs it again under its
+ * delivery id. The invocation ledger freed the key (a deadline cancel frees
+ * it too), so the replay executes.
+ */
+async function parkDelivery(
+	{ queueMessage, message, queuedMessage, attempts }: DispatchAttempt,
+	env: Env,
+): Promise<QueueDisposition> {
+	const kv = env.BUNDLE_ARTIFACTS_KV
+	const userId = queuedMessage.endpoint.userId
+	const deliveryId = message.deliveryId
+	try {
+		const payloadKvKey = message.payloadKvKey
+		if (payloadKvKey) {
+			await withDeadline(kvDeadline('retain parked payload'), () =>
+				retainParkedWebhookDispatchPayload({
+					kv: env.BUNDLE_ARTIFACTS_KV,
+					key: payloadKvKey,
+				}),
+			)
+		}
+		const { bodyJson, metadata } = describeDeadLetterBody(queueMessage.body)
+		await withDeadline(
+			{ label: 'webhook dispatch: park', timeoutMs: outboundTimeoutMs.d1 },
+			() =>
+				parkDeadLetterMessage(env.APP_DB, {
+					deadLetterQueue: webhookDispatchDeadLetterQueueName,
+					messageId: queueMessage.id,
+					sourceQueue: webhookDispatchQueueName,
+					bodyJson,
+					metadata,
+					attempts,
+					enqueuedAtMs: queueMessage.timestamp.getTime(),
+					parkedAtMs: Date.now(),
+				}),
+		)
+	} catch (error) {
+		reportConsumerError('webhook-dispatch-park-failed', {
+			queueMessageId: queueMessage.id,
+			endpointId: message.endpoint.id,
+			error,
+		})
+		// The marker makes the retried message park instead of rerunning.
+		// Without it a retry may rerun, but only inside the queue budget: an
+		// exhausted message still lands in the DLQ, so it is never lost.
+		await withDeadline(kvDeadline('mark park pending'), () =>
+			markWebhookDispatchParkPending({ kv, userId, deliveryId }),
+		).catch((markError: unknown) =>
+			reportConsumerError('webhook-dispatch-park-marker-write-failed', {
+				queueMessageId: queueMessage.id,
+				endpointId: message.endpoint.id,
+				error: markError,
+			}),
+		)
+		return retryDispatch
+	}
+	await withDeadline(kvDeadline('clear park marker'), () =>
+		clearWebhookDispatchParkPending({ kv, userId, deliveryId }),
+	).catch((error: unknown) =>
+		reportConsumerError('webhook-dispatch-park-marker-clear-failed', {
+			queueMessageId: queueMessage.id,
+			endpointId: message.endpoint.id,
+			error,
+		}),
+	)
+	return { kind: 'ack' }
 }
 
 export { webhookDispatchQueueName }

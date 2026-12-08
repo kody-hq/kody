@@ -1,10 +1,15 @@
 /** @jsxImportSource @emotion/react */
+import { TextLink } from '../components/text-link.tsx'
+import { stackCss } from '../components/layout.tsx'
 import { createUiFeedback, type UiFeedback } from '#client/ui-feedback.ts'
 import { updateExperiments } from '#start/server/account-mutations'
 import { setExperiment } from '#start/server/experiment-opt-in'
 import type { SelfServeExperimentState } from '#universal/feature-flags/experiments.ts'
-import { primaryLinkCss } from '#universal/styles/style-primitives.ts'
-import { SiteLink } from '../components/site-link.tsx'
+import {
+	fieldCss,
+	fieldLabelCss,
+	fieldDescriptionCss,
+} from '#universal/styles/style-primitives.ts'
 import type { AccountExperimentsLoaderData } from '#universal/loader-data.ts'
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import { useMutation } from '@tanstack/react-query'
@@ -16,10 +21,8 @@ import {
 	AccountManagementPanel,
 	AccountManagementShell,
 	AccountPageHeader,
-	accountFieldCss,
-	accountFieldLabelCss,
-	accountFieldNoteCss,
 } from './account-management-components.tsx'
+import { Checkbox } from '../components/choice-controls.tsx'
 
 export function AccountExperimentsPage({
 	payload,
@@ -113,15 +116,14 @@ export function AccountExperimentsPage({
 				>
 					<label
 						css={{
-							...accountFieldCss,
+							...fieldCss,
 							display: 'grid',
 							gridTemplateColumns: 'auto 1fr',
 							gap: spacing.md,
 							alignItems: 'start',
 						}}
 					>
-						<input
-							type="checkbox"
+						<Checkbox
 							checked={optedIn}
 							disabled={saving}
 							onChange={(event) => {
@@ -133,22 +135,20 @@ export function AccountExperimentsPage({
 							css={{
 								width: '1.25rem',
 								height: '1.25rem',
-								marginTop: '0.2rem',
+								marginTop: spacing.xs,
 								accentColor: colors.primary,
 							}}
 						/>
-						<span>
+						<span css={stackCss('xs')}>
 							<span
 								css={{
-									...accountFieldLabelCss,
-									display: 'block',
-									marginBottom: spacing.xs,
+									...fieldLabelCss,
 									fontSize: typography.fontSize.base,
 								}}
 							>
 								Opt into experiments
 							</span>
-							<span css={accountFieldNoteCss}>
+							<span css={fieldDescriptionCss}>
 								Expect unfinished UI, changing behavior, and occasional rough
 								edges. Opt out here whenever you want to leave the audience.
 							</span>
@@ -158,7 +158,6 @@ export function AccountExperimentsPage({
 						<p
 							css={{
 								margin: 0,
-								marginTop: spacing.lg,
 								color: colors.textMuted,
 								fontSize: typography.fontSize.sm,
 								maxWidth: '60ch',
@@ -172,22 +171,20 @@ export function AccountExperimentsPage({
 						<p
 							css={{
 								margin: 0,
-								marginTop: spacing.lg,
 								color: colors.textMuted,
 								fontSize: typography.fontSize.sm,
 								maxWidth: '60ch',
 							}}
 						>
 							No experiments are targeted at you while this is off. When
-							something is ready for a wider dogfood, it can use this audience —
-							you will only see it after you opt in and the flag is on for you.
+							something is ready for a wider dogfood, it can use this audience.
+							You will only see it after you opt in and the flag is on for you.
 						</p>
 					)}
 					{saving ? (
 						<p
 							css={{
 								margin: 0,
-								marginTop: spacing.md,
 								color: colors.textMuted,
 								fontSize: typography.fontSize.sm,
 							}}
@@ -260,18 +257,14 @@ function ExperimentCatalog({
 						data-experiment={experiment.id}
 						data-enabled={enabled ? 'true' : 'false'}
 					>
-						<input
+						<Checkbox
 							id={inputId}
-							type="checkbox"
-							role="switch"
 							checked={enabled}
-							aria-checked={enabled}
 							disabled={mutation.isPending}
 							aria-describedby={`${inputId}-summary`}
-							onChange={(event) => {
-								if (!(event.currentTarget instanceof HTMLInputElement)) return
+							onChange={(event) =>
 								void toggle(experiment, event.currentTarget.checked)
-							}}
+							}
 							css={checkboxCss}
 						/>
 						<div css={{ display: 'grid', gap: spacing.xs, minWidth: 0 }}>
@@ -294,9 +287,7 @@ function ExperimentCatalog({
 								{experiment.choice === 'kody' && enabled
 									? 'Kody turned this on for you. '
 									: null}
-								<SiteLink href={experiment.docsPath} css={primaryLinkCss}>
-									Read the guide
-								</SiteLink>
+								<TextLink href={experiment.docsPath}>Read the guide</TextLink>
 							</p>
 						</div>
 					</li>
@@ -325,10 +316,7 @@ const catalogItemCss = {
 }
 
 const checkboxCss = {
-	width: '1.25rem',
-	height: '1.25rem',
-	marginTop: '0.2rem',
-	accentColor: colors.primary,
+	marginTop: spacing.xs,
 }
 
 const catalogHeadingCss = {
@@ -339,13 +327,13 @@ const catalogHeadingCss = {
 }
 
 const catalogTitleCss = {
-	...accountFieldLabelCss,
+	...fieldLabelCss,
 	fontSize: typography.fontSize.base,
 	cursor: 'pointer',
 }
 
 const statusBaseCss = {
-	padding: '0.05rem 0.5rem',
+	padding: `0.05rem ${spacing.sm}`,
 	borderRadius: '999px',
 	fontSize: typography.fontSize.xs,
 	fontWeight: 600,

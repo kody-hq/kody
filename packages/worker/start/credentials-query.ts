@@ -1,5 +1,8 @@
 import { createPageQuery } from './page-query.ts'
-import { loadCredentialsPage } from '#start/server/credentials'
+import {
+	loadCredentialsPackageChoices,
+	loadCredentialsPage,
+} from '#start/server/credentials'
 import { isCredentialKind } from '#universal/credential-contracts.ts'
 import { searchText } from './filter-search.ts'
 
@@ -38,12 +41,14 @@ export function validateCredentialSearch(search: Record<string, unknown>) {
 	}
 }
 
-// Detail visibility depends on the current authorized list. Keep that aggregate
-// in one request until list access can be refreshed independently. Splitting it
-// now would repeat the list read in a second RPC, without safe cache reuse.
 const pageQuery = createPageQuery('loadCredentialsPage', loadCredentialsPage, {
 	freshAuthorization: true,
 })
+
+export const credentialPackageChoicesQuery = createPageQuery(
+	'loadCredentialsPackageChoices',
+	loadCredentialsPackageChoices,
+)
 
 /** Filters do not identify server data. Organization and selection still do. */
 export function credentialsPageQuery(

@@ -3,6 +3,7 @@ import {
 	maxD1BoundParameters,
 } from '@kody-internal/shared/chunk.ts'
 import { earliestSecretExpiresAt } from '@kody-internal/shared/secret-expires-at.ts'
+import { allInChunks } from '#worker/d1-chunked-reads.ts'
 import { credentialGrantCleanupStatements } from '#worker/credentials/credential-grant-cleanup.ts'
 import { deleteLoginSessionsStatement } from '#worker/credentials/login-session-store.ts'
 import {
@@ -19,6 +20,8 @@ import {
 	isDisconnectedSecretEncryptedValue,
 } from '#mcp/secrets/disconnected.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
+import { deferWork } from '#worker/deferred-work.ts'
+import { createPromiseLruCacheByBinding } from '#worker/package-registry/published-package-cache.ts'
 import {
 	type SecretBucketRow,
 	type SecretEntryRow,
@@ -35,7 +38,7 @@ const newCredentialPlacementJson = serializeCredentialFillPlacement(
 const listPackageScopeSecretFixedBindings = 2
 
 const secretEntryColumns =
-	'id, bucket_id, name, description, encrypted_value, allowed_hosts, allowed_packages, expires_at, created_at, updated_at, placement_json, placement_origin'
+	'id, bucket_id, name, description, encrypted_value, allowed_hosts, allowed_packages, expires_at, created_at, updated_at, placement_json, placement_origin, inject_json'
 
 type SecretMetadataRow = {
 	id: string
@@ -56,7 +59,9 @@ type SecretMetadataRow = {
 }
 
 type SecretEntryLookup = SecretEntryRow & {
+	config_json: string | null
 	kind: StoredCredentialKind
+	inject_json: string
 	/** Null means anywhere. */
 	placement_json: string | null
 	placement_origin: CredentialPlacementOrigin | null
@@ -67,10 +72,10 @@ type SecretEntryLookup = SecretEntryRow & {
  * Promise.allSettled) share one D1 round-trip (KODY-9K). Cleared when the
  * promise settles so a later write in the same isolate still re-reads.
  */
-const inflightSecretBuckets = new WeakMap<
-	D1Database,
-	Map<string, Promise<SecretBucketRow | null>>
->()
+const inflightSecretBuckets =
+	createPromiseLruCacheByBinding<SecretBucketRow | null>({
+		retainSettled: false,
+	})
 
 type PendingSecretEntryRequest = {
 	bucketId: string
@@ -102,19 +107,10 @@ export async function getSecretBucket(input: {
 	// pre-expiry row from the first coalesced request (KODY-9K follow-up).
 	const now = input.now ?? new Date().toISOString()
 	const cacheKey = `${input.userId}\0${input.scope}\0${input.bindingKey}`
-	let inflight = inflightSecretBuckets.get(input.db)
-	if (!inflight) {
-		inflight = new Map()
-		inflightSecretBuckets.set(input.db, inflight)
-	}
-	const existing = inflight.get(cacheKey)
-	const pending =
-		existing ??
-		loadSecretBucket({ ...input, now }).finally(() => {
-			if (inflight.get(cacheKey) === pending) inflight.delete(cacheKey)
-		})
-	if (!existing) inflight.set(cacheKey, pending)
-	const bucket = await pending
+	const bucket = await inflightSecretBuckets.for(input.db).getOrCreate({
+		cacheKey,
+		create: () => loadSecretBucket({ ...input, now }),
+	})
 	if (bucket && bucket.expires_at != null && bucket.expires_at <= now) {
 		return null
 	}
@@ -198,7 +194,7 @@ export async function getSecretEntry(input: {
 			},
 		])
 		queueMicrotask(() => {
-			void flushSecretEntryBatch(db)
+			deferWork('secret-entry-batch-failed', () => flushSecretEntryBatch(db))
 		})
 	})
 }
@@ -210,11 +206,27 @@ async function loadSecretEntry(input: {
 }): Promise<SecretEntryLookup | null> {
 	const row = await input.db
 		.prepare(
-			`SELECT ${secretEntryColumns}, kind FROM secret_entries
+			`SELECT ${secretEntryColumns}, kind, config_json FROM secret_entries
 			WHERE bucket_id = ? AND name = ?
 			${andLiveDeletedAtSql()} LIMIT 1`,
 		)
 		.bind(input.bucketId, input.name)
+		.first<Record<string, unknown>>()
+	return mapSecretEntryLookup(row)
+}
+
+export async function getSecretEntryById(input: {
+	db: D1Database
+	bucketId: string
+	credentialId: string
+}): Promise<SecretEntryLookup | null> {
+	const row = await input.db
+		.prepare(
+			`SELECT ${secretEntryColumns}, kind, config_json FROM secret_entries
+			WHERE bucket_id = ? AND id = ?
+			${andLiveDeletedAtSql()} LIMIT 1`,
+		)
+		.bind(input.bucketId, input.credentialId)
 		.first<Record<string, unknown>>()
 	return mapSecretEntryLookup(row)
 }
@@ -226,6 +238,9 @@ function mapSecretEntryLookup(
 	return {
 		...mapSecretEntryRow(row),
 		kind: readStoredCredentialKind(row['kind']),
+		config_json:
+			typeof row['config_json'] === 'string' ? row['config_json'] : null,
+		inject_json: String(row['inject_json'] ?? ''),
 		placement_json:
 			row['placement_json'] == null ? null : String(row['placement_json']),
 		placement_origin: readPlacementOrigin(row['placement_origin']),
@@ -237,44 +252,57 @@ async function flushSecretEntryBatch(db: D1Database) {
 	pendingSecretEntryBatches.delete(db)
 	if (!pending || pending.length === 0) return
 
-	const byBucket = new Map<string, Array<PendingSecretEntryRequest>>()
+	const requestsByBucketId = new Map<string, Array<PendingSecretEntryRequest>>()
 	for (const request of pending) {
-		const group = byBucket.get(request.bucketId)
+		const group = requestsByBucketId.get(request.bucketId)
 		if (group) group.push(request)
-		else byBucket.set(request.bucketId, [request])
+		else requestsByBucketId.set(request.bucketId, [request])
 	}
 
 	await Promise.all(
-		[...byBucket.entries()].map(async ([bucketId, requests]) => {
-			try {
-				const uniqueNames = [
-					...new Set(requests.map((request) => request.name)),
-				]
-				const [singleName] = uniqueNames
-				if (uniqueNames.length === 1 && singleName) {
-					const entry = await loadSecretEntry({
-						db,
-						bucketId,
-						name: singleName,
-					})
-					for (const request of requests) request.resolve(entry)
-					return
-				}
-				const byName = await loadSecretEntriesByNames({
-					db,
-					bucketId,
-					names: uniqueNames,
-				})
-				for (const request of requests) {
-					request.resolve(byName.get(request.name) ?? null)
-				}
-			} catch (error) {
-				// Isolate failures per bucket so one D1 error does not reject
-				// unrelated secrets that share the same microtask flush.
-				for (const request of requests) request.reject(error)
+		[...requestsByBucketId.entries()].map(async ([bucketId, requests]) => {
+			const loaded = await loadSecretEntryBucket({
+				db,
+				bucketId,
+				names: [...new Set(requests.map((request) => request.name))],
+			})
+			// Isolate failures per bucket so one D1 error does not reject
+			// unrelated secrets that share the same microtask flush.
+			for (const request of requests) {
+				if (loaded.ok) request.resolve(loaded.byName.get(request.name) ?? null)
+				else request.reject(loaded.error)
 			}
 		}),
 	)
+}
+
+async function loadSecretEntryBucket(input: {
+	db: D1Database
+	bucketId: string
+	names: Array<string>
+}): Promise<
+	| { ok: true; byName: Map<string, SecretEntryLookup | null> }
+	| { ok: false; error: unknown }
+> {
+	try {
+		const [singleName] = input.names
+		if (input.names.length === 1 && singleName) {
+			const entry = await loadSecretEntry({
+				db: input.db,
+				bucketId: input.bucketId,
+				name: singleName,
+			})
+			return { ok: true, byName: new Map([[singleName, entry]]) }
+		}
+		const byName = await loadSecretEntriesByNames({
+			db: input.db,
+			bucketId: input.bucketId,
+			names: input.names,
+		})
+		return { ok: true, byName }
+	} catch (error) {
+		return { ok: false, error }
+	}
 }
 
 /**
@@ -293,7 +321,7 @@ async function loadSecretEntriesByNames(input: {
 		const placeholders = names.map(() => '?').join(', ')
 		const { results } = await input.db
 			.prepare(
-				`SELECT ${secretEntryColumns}, kind FROM secret_entries
+				`SELECT ${secretEntryColumns}, kind, config_json FROM secret_entries
 				WHERE bucket_id = ? AND name IN (${placeholders})
 				${andLiveDeletedAtSql()}`,
 			)
@@ -315,6 +343,7 @@ export function readStoredCredentialKind(value: unknown): StoredCredentialKind {
 
 export type StoredCredentialRow = {
 	id: string
+	package_id: string | null
 	name: string
 	kind: StoredCredentialKind
 	encrypted_value: string
@@ -341,6 +370,7 @@ export async function getStoredCredentialEntry(input: {
 	const row = await input.db
 		.prepare(
 			`SELECT e.id AS id, e.name AS name, e.kind AS kind,
+				CASE WHEN b.scope = 'package' THEN b.binding_key END AS package_id,
 				e.encrypted_value AS encrypted_value, e.allowed_hosts AS allowed_hosts,
 				e.inject_json AS inject_json, e.config_json AS config_json,
 				e.placement_json AS placement_json
@@ -361,6 +391,7 @@ export async function getStoredCredentialEntry(input: {
 	if (!row) return null
 	return {
 		id: String(row['id']),
+		package_id: row['package_id'] == null ? null : String(row['package_id']),
 		name: String(row['name']),
 		kind: readStoredCredentialKind(row['kind']),
 		encrypted_value: String(row['encrypted_value']),
@@ -440,6 +471,7 @@ export function prepareUpsertCredentialSecretEntryStatement(input: {
 		updated_at: string
 	}
 	credential: SecretEntryCredentialColumns
+	createOnly?: boolean
 }): D1PreparedStatement {
 	return input.db
 		.prepare(
@@ -448,7 +480,10 @@ export function prepareUpsertCredentialSecretEntryStatement(input: {
 				expires_at, created_at, updated_at, kind, config_json, provider, inject_json,
 				placement_json, placement_origin
 			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT(bucket_id, name)
+			${
+				input.createOnly
+					? ''
+					: `ON CONFLICT(bucket_id, name)
 			DO UPDATE SET
 				description = excluded.description,
 				encrypted_value = excluded.encrypted_value,
@@ -461,7 +496,8 @@ export function prepareUpsertCredentialSecretEntryStatement(input: {
 				provider = excluded.provider,
 				inject_json = excluded.inject_json,
 				placement_json = excluded.placement_json,
-				placement_origin = excluded.placement_origin`,
+				placement_origin = excluded.placement_origin`
+			}`,
 		)
 		.bind(
 			input.credential.id,
@@ -880,32 +916,29 @@ export async function listPackageScopeSecretMetadata(input: {
 	if (input.packageIds.length === 0) return []
 	const now = input.now ?? new Date().toISOString()
 	const uniquePackageIds = [...new Set(input.packageIds)]
-	const rows: Array<SecretMetadataRow> = []
-	// `/account/secrets` lists every saved package, then binds those ids in one
-	// IN (...). userId + now are two extra params; 99+ packages exceeds D1's
-	// 100-binding cap (`too many SQL variables`) and 500s the page.
-	for (const idChunk of chunkArray(
+	// Leave room for userId and now in each statement's D1 binding limit.
+	const rows = await allInChunks<Record<string, unknown>, string>(
+		input.db,
 		uniquePackageIds,
 		maxD1BoundParameters - listPackageScopeSecretFixedBindings,
-	)) {
-		const placeholders = idChunk.map(() => '?').join(', ')
-		const { results } = await input.db
-			.prepare(
-				`SELECT e.id, b.scope, b.binding_key, e.name, e.description, e.allowed_hosts, e.allowed_packages, e.created_at, e.updated_at, e.expires_at AS entry_expires_at, b.expires_at AS bucket_expires_at, e.placement_json AS placement_json, e.placement_origin AS placement_origin, e.encrypted_value AS encrypted_value
+		(idChunk) => {
+			const placeholders = idChunk.map(() => '?').join(', ')
+			return input.db
+				.prepare(
+					`SELECT e.id, b.scope, b.binding_key, e.name, e.description, e.allowed_hosts, e.allowed_packages, e.created_at, e.updated_at, e.expires_at AS entry_expires_at, b.expires_at AS bucket_expires_at, e.placement_json AS placement_json, e.placement_origin AS placement_origin, e.encrypted_value AS encrypted_value
 				FROM secret_buckets b
 				JOIN secret_entries e ON e.bucket_id = b.id
 				WHERE b.user_id = ? AND b.scope = 'package'
 					AND b.binding_key IN (${placeholders})
 					AND (b.expires_at IS NULL OR b.expires_at > ?)${andLiveDeletedAtSql('b')}${andLiveDeletedAtSql('e')}
 				ORDER BY e.name ASC`,
-			)
-			.bind(input.userId, ...idChunk, now)
-			.all<Record<string, unknown>>()
-		for (const row of results ?? []) {
-			rows.push(mapSecretMetadataRow(row))
-		}
-	}
-	return rows.sort((left, right) => left.name.localeCompare(right.name))
+				)
+				.bind(input.userId, ...idChunk, now)
+		},
+	)
+	return rows
+		.map(mapSecretMetadataRow)
+		.sort((left, right) => left.name.localeCompare(right.name))
 }
 
 function mapSecretBucketRow(row: Record<string, unknown>): SecretBucketRow {

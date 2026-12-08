@@ -1,5 +1,6 @@
 /** @jsxImportSource @emotion/react */
 import type { ReactNode } from 'react'
+import { Button } from '../components/button.tsx'
 import { createPortal } from 'react-dom'
 import { formatForDisplay } from '@tanstack/react-hotkeys'
 import { colors } from '#universal/styles/tokens.ts'
@@ -43,26 +44,13 @@ export function CommentSelectionToolbar({
 		>
 			{children}
 			{onComment && (
-				<button
+				<Button
 					type="button"
+					variant="ghost"
+					size="sm"
 					aria-label="Comment on selection"
 					onMouseDown={(event) => event.preventDefault()}
 					onClick={onComment}
-					css={{
-						display: 'flex',
-						alignItems: 'center',
-						gap: 9,
-						padding: '7px 10px',
-						border: 0,
-						borderRadius: 6,
-						color: colors.text,
-						background: 'transparent',
-						fontSize: 12,
-						fontWeight: 500,
-						cursor: 'pointer',
-						'&:hover': { background: colors.borderSubtle },
-						'&:focus-visible': { outline: `2px solid ${colors.primary}` },
-					}}
 				>
 					<svg
 						width="14"
@@ -79,7 +67,7 @@ export function CommentSelectionToolbar({
 					<kbd css={{ color: colors.textMuted, fontSize: 10, fontWeight: 400 }}>
 						{formatForDisplay('Mod+Alt+M')}
 					</kbd>
-				</button>
+				</Button>
 			)}
 		</div>,
 		document.body,

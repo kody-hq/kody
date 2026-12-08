@@ -19,7 +19,7 @@ import {
 	creditAdminGrantNoteMaxLength,
 	validateCreditAdminGrantCents,
 } from '#universal/credits.ts'
-import { auditDatabaseFromEnv, logAuditEvent } from '#worker/audit-log.ts'
+import { auditDatabaseFromEnv, deferAuditEvent } from '#worker/audit-log.ts'
 import {
 	ensureCreditWallet,
 	grantAdminCredits,
@@ -178,7 +178,7 @@ export async function loadAdminCreditWalletByOrgId(
 	return readAdminCreditWallet(db, row, row.org_id, row.username)
 }
 
-export function parseAdminCreditGrantNote(value: unknown): string | null {
+function parseAdminCreditGrantNote(value: unknown): string | null {
 	if (value === undefined || value === null) return null
 	if (typeof value !== 'string') {
 		throw new AdminCreditGrantError(400, 'Note must be text.')
@@ -238,7 +238,7 @@ export async function grantAdminCreditsToUser(input: {
 	})
 	invalidateCachedUserEntitlement(db, orgId)
 	if (input.audit !== false) {
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(input.env),
 			category: 'admin',
 			action: 'grant_credits',

@@ -6,6 +6,8 @@
  * Production assigns credential ids with an insert trigger (migration 0110); a
  * column default gives inserts and upserts the same ids here.
  */
+import { isDuplicateColumnError } from '#worker/users-test-schema.ts'
+
 export async function ensureSecretBucketsTestSchema(db: D1Database) {
 	await db
 		.prepare(
@@ -51,8 +53,9 @@ export async function ensureSecretBucketsTestSchema(db: D1Database) {
 		await db
 			.prepare(`ALTER TABLE secret_entries ADD COLUMN placement_origin TEXT`)
 			.run()
-	} catch {
-		// Column already present.
+	} catch (error) {
+		// Column already present; anything else is a real schema failure.
+		if (!isDuplicateColumnError(error)) throw error
 	}
 	await db
 		.prepare(
@@ -112,12 +115,62 @@ export async function ensureSecretBucketsTestSchema(db: D1Database) {
 		.run()
 	await db
 		.prepare(
+			`CREATE TABLE IF NOT EXISTS credential_attribution_log (
+				day TEXT NOT NULL,
+				owner_id TEXT NOT NULL,
+				credential_id TEXT NOT NULL,
+				kind TEXT NOT NULL,
+				surface TEXT NOT NULL,
+				pattern TEXT NOT NULL,
+				run_package_id TEXT NOT NULL DEFAULT '',
+				bound_package_id TEXT NOT NULL DEFAULT '',
+				changed_intrinsics TEXT NOT NULL DEFAULT '',
+				credential_name TEXT NOT NULL,
+				first_seen_at TEXT NOT NULL,
+				last_seen_at TEXT NOT NULL,
+				observations INTEGER NOT NULL DEFAULT 0,
+				PRIMARY KEY (day, owner_id, credential_id, kind, surface, pattern,
+					run_package_id, bound_package_id, changed_intrinsics)
+			)`,
+		)
+		.run()
+	await db
+		.prepare(
+			`CREATE TABLE IF NOT EXISTS credential_attribution_callers (
+				day TEXT NOT NULL,
+				owner_id TEXT NOT NULL,
+				credential_id TEXT NOT NULL,
+				kind TEXT NOT NULL,
+				surface TEXT NOT NULL,
+				pattern TEXT NOT NULL,
+				run_package_id TEXT NOT NULL,
+				bound_package_id TEXT NOT NULL,
+				changed_intrinsics TEXT NOT NULL,
+				reported_caller_module TEXT NOT NULL,
+				reported_caller_revision TEXT NOT NULL,
+				reported_caller_declared_key_match INTEGER NOT NULL CHECK (reported_caller_declared_key_match IN (-1, 0, 1)),
+				first_seen_at TEXT NOT NULL,
+				last_seen_at TEXT NOT NULL,
+				observations INTEGER NOT NULL CHECK (observations >= 0),
+				PRIMARY KEY (day, owner_id, credential_id, kind, surface, pattern,
+					run_package_id, bound_package_id, changed_intrinsics, reported_caller_module,
+					reported_caller_revision, reported_caller_declared_key_match),
+				FOREIGN KEY (day, owner_id, credential_id, kind, surface, pattern,
+					run_package_id, bound_package_id, changed_intrinsics) REFERENCES credential_attribution_log (
+					day, owner_id, credential_id, kind, surface, pattern, run_package_id,
+					bound_package_id, changed_intrinsics) ON DELETE CASCADE
+			)`,
+		)
+		.run()
+	await db
+		.prepare(
 			`CREATE TABLE IF NOT EXISTS secret_provider_bindings (
 				id TEXT UNIQUE DEFAULT (lower(hex(randomblob(16)))),
 				user_id TEXT NOT NULL,
 				provider_id TEXT NOT NULL,
 				package_id TEXT NOT NULL,
 				door_secret_name TEXT NOT NULL,
+				door_credential_id TEXT,
 				config_json TEXT NOT NULL DEFAULT '{}',
 				deleted_at TEXT,
 				created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP),
@@ -139,16 +192,32 @@ export async function ensureSecretBucketsTestSchema(db: D1Database) {
 			)`,
 		)
 		.run()
-	// Package app bridge calls resolve the runs-as person (migration 0178).
+	// Package app bridge calls resolve the runs-as person and profile (0178, 0308-0311).
 	await db
 		.prepare(
 			`CREATE TABLE IF NOT EXISTS package_app_authority (
 				package_id TEXT PRIMARY KEY NOT NULL,
 				owner_id TEXT NOT NULL,
-				runs_as_person_id TEXT,
 				published_by_person_id TEXT,
 				publisher_unknown INTEGER NOT NULL DEFAULT 0,
-				updated_at TEXT NOT NULL
+				updated_at TEXT NOT NULL,
+				profile_id TEXT,
+				profile_grants_commit TEXT,
+				profile_grants_json TEXT,
+				profile_site_role TEXT,
+				profile_grants_applied_at TEXT
+			)`,
+		)
+		.run()
+	await db
+		.prepare(
+			`CREATE TABLE IF NOT EXISTS package_app_publish_requests (
+				package_id TEXT NOT NULL,
+				commit_sha TEXT NOT NULL,
+				owner_id TEXT NOT NULL,
+				person_id TEXT NOT NULL,
+				created_at TEXT NOT NULL,
+				PRIMARY KEY (package_id, commit_sha)
 			)`,
 		)
 		.run()

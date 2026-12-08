@@ -74,10 +74,9 @@ test('waterfall calculated subtotals preserve the balance and explicit subtotals
 	])
 })
 
-const usageCharts: ComponentType<ComponentProps<typeof StackedBarChart>>[] = [
-	AreaChart,
-	StackedBarChart,
-]
+const usageCharts: Array<
+	ComponentType<ComponentProps<typeof StackedBarChart>>
+> = [AreaChart, StackedBarChart]
 for (const Component of usageCharts) {
 	test(`${Component.name} renders empty, single, and multiple values without invalid geometry`, () => {
 		for (const values of [[], [0], [4], [0, 4, 2]]) {

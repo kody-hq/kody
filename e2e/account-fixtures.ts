@@ -1,3 +1,4 @@
+import { buildCredentialCreateHref } from '../packages/worker/universal/credential-contracts.ts'
 import {
 	expect,
 	waitForClientHydration,
@@ -10,22 +11,20 @@ export async function saveKeyThroughUi(
 		name: string
 		value: string
 		description?: string
-		allowedHosts?: string[]
+		allowedHosts?: Array<string>
 	},
 ) {
-	const search = new URLSearchParams({
-		kind: 'key',
-		kindMode: 'required',
-		name: input.name,
-	})
-	if (input.description) search.set('description', input.description)
-	if (input.allowedHosts?.length)
-		search.set('allowedHosts', input.allowedHosts.join(','))
-	await page.goto(`/connect/credential?${search}`)
+	await page.goto(
+		buildCredentialCreateHref({
+			kind: 'secret',
+			kindMode: 'required',
+			name: input.name,
+			description: input.description,
+			allowedHosts: input.allowedHosts,
+		}),
+	)
 	await waitForClientHydration(page)
-	await page
-		.getByRole('textbox', { name: 'Value', exact: true })
-		.fill(input.value)
+	await page.getByLabel('Value', { exact: true }).fill(input.value)
 	await page.getByTestId('connect-credential-save').click()
 	await expect(page.getByTestId('connect-credential-saved')).toContainText(
 		`${input.name} is saved`,
@@ -35,11 +34,12 @@ export async function addMcpServerThroughUi(
 	page: Page,
 	orgSlug: string,
 	name: string,
+	url = 'http://127.0.0.1:9/mcp',
 ) {
 	await page.goto(`/@${orgSlug}/-/mcp-servers/new`)
 	await waitForClientHydration(page)
 	await page.locator('input[name="name"]').fill(name)
-	await page.getByLabel('Server URL').fill('http://127.0.0.1:9/mcp')
+	await page.getByLabel('Server URL').fill(url)
 	await page
 		.locator('button[type="submit"]')
 		.filter({ hasText: /^Add server$/ })

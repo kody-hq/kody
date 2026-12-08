@@ -23,7 +23,7 @@ export const packageAppCustomHostnameAddCapability = defineDomainCapability(
 		contextRuns: 'deny',
 		orgPermission: 'org:write',
 		description:
-			'Register a custom hostname for this organization’s package apps (Cloudflare for SaaS). App-level hostnames apply to one internet-visible public app and serve it at the host root. Org-level hostnames apply to private apps and serve them at /packages/{kodyId} on the custom host. Only org admins on a paid plan may add domains. Hostnames under Kody’s own domains (for example kody.codes, kody.run) and workers.dev are rejected. The result includes setup: the exact DNS records (all DNS only, proxy off) and plain steps. Kody re-checks pending hostnames automatically every few minutes, so there is no need to loop on packageAppCustomHostnameSync. Optional ssl_method=txt pre-validates the certificate via TXT before traffic switches. Guide: guide:package_app_custom_domains.',
+			'Paid-org admins only. App hostnames serve one app at root: public if internet-visible, otherwise same sign-in/access as kody.run. Org hostnames serve private apps at /packages/{kodyId}. kody.codes, kody.run and workers.dev subdomains are rejected. Follow setup DNS records (DNS only, proxy off). Pending hosts retry automatically; do not poll packageAppCustomHostnameSync. ssl_method=txt pre-validates before switching traffic. Guide: guide:package_app_custom_domains.',
 		keywords: [
 			'custom domain',
 			'hostname',
@@ -41,7 +41,9 @@ export const packageAppCustomHostnameAddCapability = defineDomainCapability(
 			hostname: z.string().min(1).describe('Customer hostname to register.'),
 			binding_kind: z
 				.enum(packageAppCustomHostnameBindingKinds)
-				.describe('app = one public internet-visible app; org = private apps.'),
+				.describe(
+					'app = one app at the host root (public or private); org = private apps.',
+				),
 			package_id: z
 				.string()
 				.min(1)

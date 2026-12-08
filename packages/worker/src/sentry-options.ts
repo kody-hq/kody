@@ -1,7 +1,10 @@
 import type { CloudflareOptions } from '@sentry/cloudflare'
 import type { ErrorEvent, EventHint } from '@sentry/core'
 import { redactKodyCredentials } from '@kody-internal/shared/api-token-format.ts'
-import { getErrorCauseChain } from '@kody-internal/shared/error-message.ts'
+import {
+	errorCauseChainIncludes,
+	getErrorCauseChain,
+} from '@kody-internal/shared/error-message.ts'
 import { isRetryableD1LockSentryEvent } from './d1-retry.ts'
 import { isCloudflareKvTransientHttpErrorMessage } from './cloudflare-kv-platform-error.ts'
 import { isCloudflareOpaqueInternalErrorMessage } from './cloudflare-opaque-internal-error.ts'
@@ -10,7 +13,7 @@ import {
 	isComputeOverageLimitError,
 	isEntitlementLimitError,
 } from './entitlements/errors.ts'
-import { isIntegrationTokenRefreshCallerMessage } from './integrations/token-refresh.ts'
+import { isIntegrationTokenRefreshCallerMessage } from './integrations/token-refresh-caller-error.ts'
 import { isMcpCallerError } from './mcp/caller-error.ts'
 import {
 	isArtifactsGitTransientErrorMessage,
@@ -24,11 +27,7 @@ import {
 } from './repo/source-safety-policy.ts'
 import { isUserCodeError } from './user-code-error.ts'
 
-export {
-	cloudflareArtifactsOpaqueInternalErrorMessage,
-	cloudflareOpaqueInternalErrorMessage,
-	isCloudflareOpaqueInternalErrorMessage,
-} from './cloudflare-opaque-internal-error.ts'
+export { cloudflareOpaqueInternalErrorMessage } from './cloudflare-opaque-internal-error.ts'
 
 function sentryEventMessages(event: ErrorEvent) {
 	return [
@@ -37,35 +36,293 @@ function sentryEventMessages(event: ErrorEvent) {
 	]
 }
 
-export function redactKodyCredentialsInSentryEvent(
-	event: ErrorEvent,
-): ErrorEvent {
-	if (typeof event.message === 'string') {
-		event.message = redactKodyCredentials(event.message)
-	}
+const redactedValue = '[redacted]'
 
-	const logentry = event.logentry
-	if (typeof logentry?.message === 'string') {
-		logentry.message = redactKodyCredentials(logentry.message)
-	}
+const sensitiveFieldNames = new Set([
+	'authorization',
+	'proxy-authorization',
+	'cookie',
+	'set-cookie',
+	'x-api-key',
+	'api-key',
+	'api_key',
+	'apikey',
+	'access_token',
+	'refresh_token',
+	'id_token',
+	'client_secret',
+	'code_verifier',
+	'password',
+	'secret',
+	'token',
+	'ticket',
+])
 
-	for (const exception of event.exception?.values ?? []) {
-		if (typeof exception.value === 'string') {
-			exception.value = redactKodyCredentials(exception.value)
+/** Query-param names only; do not merge into `sensitiveFieldNames` (would over-redact status/error `code`). */
+const sensitiveQueryParamNames = new Set([
+	'ticket',
+	'token',
+	'access_token',
+	'refresh_token',
+	'id_token',
+	'client_secret',
+	'secret',
+	'code',
+	'code_verifier',
+	'password',
+	'api_key',
+	'apikey',
+	'key',
+	'sig',
+	'signature',
+])
+
+const credentialSchemePattern =
+	/\b(Bearer|Basic|Token|Digest)\s+[A-Za-z0-9._~+/=:-]{6,}/gi
+
+const maxRedactionDepth = 16
+
+function decodeQueryParamName(name: string) {
+	try {
+		return decodeURIComponent(name.replace(/\+/g, ' '))
+	} catch {
+		return name
+	}
+}
+
+function isSensitiveQueryParamName(name: string) {
+	return sensitiveQueryParamNames.has(decodeQueryParamName(name).toLowerCase())
+}
+
+/** Redact sensitive query params, including percent-encoded names (`%63ode=`). */
+function redactSensitiveQueryParams(value: string, depth = 0): string {
+	// Exclude `?` and `;` from names so those delimiters still split pairs
+	// (`?a;code=` must not become a single name). Sensitive values keep the
+	// full `[^&#\s]*` span (including `?` / `;` inside the secret).
+	// Non-sensitive values are rescanned for nested params.
+	if (depth >= maxRedactionDepth) return redactedValue
+	return value.replace(
+		/([?&#;]|^)([^=&#?;\s]+)=([^&#\s]*)/g,
+		(match, separator: string, name: string, rawValue: string) => {
+			if (isSensitiveQueryParamName(name)) {
+				return `${separator}${name}=${redactedValue}`
+			}
+			if (!/[?;]/.test(rawValue)) return match
+			return `${separator}${name}=${redactSensitiveQueryParams(rawValue, depth + 1)}`
+		},
+	)
+}
+
+/** Redact Kody credentials, auth schemes, and secret query params in text. */
+function redactSentryString(value: string) {
+	return redactSensitiveQueryParams(
+		redactKodyCredentials(value).replace(
+			credentialSchemePattern,
+			`$1 ${redactedValue}`,
+		),
+	)
+}
+
+/**
+ * True when `target[key]` can be assigned without throwing. Avoids writing
+ * getter-only / non-writable / frozen properties (strict-mode ESM throws
+ * `Cannot set property … which has only a getter`, which aborted Sentry
+ * `beforeSendTransaction` and dropped the event — Sentry 7848336526).
+ */
+function isAssignableProperty(target: object, key: PropertyKey) {
+	const descriptor = Object.getOwnPropertyDescriptor(target, key)
+	if (!descriptor) return Reflect.isExtensible(target)
+	// Accessors (even with setters) must be snapshotted onto plain data props;
+	// later serialization re-invokes getters and can return a fresh secret.
+	if ('get' in descriptor || 'set' in descriptor) return false
+	return descriptor.writable === true
+}
+
+/**
+ * True when in-place mutation is unsafe: frozen / non-extensible hosts, or any
+ * own enumerable getter-only / non-writable key. Those need a plain clone shell
+ * registered in `seen` *before* descending so cycle back-edges resolve to the
+ * sanitized replacement instead of the original.
+ */
+function needsRedactionCloneShell(value: object) {
+	if (Object.isFrozen(value) || !Object.isExtensible(value)) return true
+	if (Array.isArray(value)) {
+		for (let index = 0; index < value.length; index++) {
+			if (!isAssignableProperty(value, index)) return true
 		}
+		return false
 	}
-
-	const request = event.request
-	if (request) {
-		if (typeof request.url === 'string') {
-			request.url = redactConnectTicket(request.url)
-		}
-		if (typeof request.query_string === 'string') {
-			request.query_string = redactConnectTicket(request.query_string)
-		}
+	for (const key of Object.keys(value as Record<string, unknown>)) {
+		if (!isAssignableProperty(value, key)) return true
 	}
+	return false
+}
 
-	return event
+/**
+ * Assign `next` onto a mutable host; never throws. When `inPlace`, skip writes
+ * that did not change the value. Clone shells start empty, so they must always
+ * receive the field even when the child was redacted in place (`next === child`).
+ */
+function assignRedacted(
+	target: Record<string, unknown> | Array<unknown>,
+	key: PropertyKey,
+	next: unknown,
+	previous: unknown,
+	inPlace: boolean,
+): void {
+	if (inPlace && next === previous) return
+	try {
+		Reflect.set(target, key, next)
+	} catch {
+		// Mutable hosts from clone shells / plain objects should not throw;
+		// ignore rather than abort beforeSend.
+	}
+}
+
+/**
+ * Separate caches for generic vs query_string walks. `code` is sensitive only
+ * as a query param; reusing a generic replacement under `query_string` would
+ * leave OAuth codes intact.
+ */
+type RedactionSeen = {
+	generic: WeakMap<object, unknown>
+	query: WeakMap<object, unknown>
+}
+
+function redactRecordFields(
+	source: Record<string, unknown>,
+	host: Record<string, unknown>,
+	depth: number,
+	seen: RedactionSeen,
+	queryStringMode: boolean,
+	inPlace: boolean,
+): void {
+	for (const key of Object.keys(source)) {
+		const decodedKey = queryStringMode
+			? decodeQueryParamName(key).toLowerCase()
+			: key.toLowerCase()
+		const sensitive = queryStringMode
+			? sensitiveQueryParamNames.has(decodedKey) ||
+				sensitiveFieldNames.has(decodedKey)
+			: sensitiveFieldNames.has(decodedKey)
+		if (sensitive) {
+			const previous = source[key]
+			if (previous !== undefined && previous !== null) {
+				assignRedacted(host, key, redactedValue, previous, inPlace)
+			}
+			continue
+		}
+		const child = source[key]
+		if (
+			!queryStringMode &&
+			key === 'query_string' &&
+			child !== null &&
+			typeof child === 'object' &&
+			!Array.isArray(child)
+		) {
+			const redactedQuery = redactQueryStringObject(
+				child as Record<string, unknown>,
+				depth,
+				seen,
+			)
+			assignRedacted(host, key, redactedQuery, child, inPlace)
+			continue
+		}
+		// Query-mode cycles must resolve to the query clone (not a generic
+		// walk that would keep query-only secrets like `code`).
+		const next =
+			queryStringMode &&
+			child !== null &&
+			typeof child === 'object' &&
+			seen.query.has(child)
+				? seen.query.get(child)
+				: redactSentryValue(child, depth + 1, seen)
+		assignRedacted(host, key, next, child, inPlace)
+	}
+}
+
+function redactQueryStringObject(
+	query: Record<string, unknown>,
+	depth: number,
+	seen: RedactionSeen,
+): Record<string, unknown> {
+	if (seen.query.has(query)) {
+		return seen.query.get(query) as Record<string, unknown>
+	}
+	// Do not reuse `seen.generic`: query-param names (e.g. `code`) are stricter
+	// than generic field names. Clone whenever the object was already visited
+	// generically (including in-place identity) so mutating query redaction
+	// cannot change `extra`'s status `code`.
+	if (needsRedactionCloneShell(query) || seen.generic.has(query)) {
+		const host: Record<string, unknown> = {}
+		seen.query.set(query, host)
+		seen.query.set(host, host)
+		redactRecordFields(query, host, depth, seen, true, false)
+		return host
+	}
+	seen.query.set(query, query)
+	redactRecordFields(query, query, depth, seen, true, true)
+	return query
+}
+
+function redactSentryValue(
+	value: unknown,
+	depth: number,
+	seen: RedactionSeen,
+): unknown {
+	if (typeof value === 'string') return redactSentryString(value)
+	if (value === null || typeof value !== 'object') return value
+	if (seen.generic.has(value)) return seen.generic.get(value)
+	if (depth >= maxRedactionDepth) return redactedValue
+	if (Array.isArray(value)) {
+		if (needsRedactionCloneShell(value)) {
+			const copy: Array<unknown> = []
+			seen.generic.set(value, copy)
+			seen.generic.set(copy, copy)
+			for (let index = 0; index < value.length; index++) {
+				copy[index] = redactSentryValue(value[index], depth + 1, seen)
+			}
+			return copy
+		}
+		seen.generic.set(value, value)
+		for (let index = 0; index < value.length; index++) {
+			const previous = value[index]
+			const next = redactSentryValue(previous, depth + 1, seen)
+			assignRedacted(value, index, next, previous, true)
+		}
+		return value
+	}
+	const original = value as Record<string, unknown>
+	if (needsRedactionCloneShell(original)) {
+		// Register the empty shell before children so cycle back-edges and
+		// shared aliases resolve to this sanitized object, not the original.
+		const host: Record<string, unknown> = {}
+		seen.generic.set(original, host)
+		seen.generic.set(host, host)
+		redactRecordFields(original, host, depth, seen, false, false)
+		return host
+	}
+	seen.generic.set(original, original)
+	redactRecordFields(original, original, depth, seen, false, true)
+	return original
+}
+
+/**
+ * Deep-redact a Sentry payload: strings, sensitive field names, auth schemes,
+ * and secret query params (events, transactions, and breadcrumbs). Mutates in
+ * place when every own property is writable; otherwise builds a plain clone
+ * shell first (registered in a WeakMap before descending) so getter-only /
+ * frozen properties and cycle back-edges cannot throw or leave secrets on the
+ * original identity. Query-string walks use a separate seen map so `code` and
+ * other query-only secrets are still redacted after a generic visit.
+ */
+export function redactKodyCredentialsInSentryEvent<T extends object>(
+	event: T,
+): T {
+	return redactSentryValue(event, 0, {
+		generic: new WeakMap(),
+		query: new WeakMap(),
+	}) as T
 }
 
 /** Execution context connect tickets are bearer secrets in a query param. */
@@ -77,10 +334,7 @@ export function redactConnectTicket(value: string) {
  * Shared Sentry options for the Cloudflare Worker and Durable Objects.
  * `dsn` may be undefined when Sentry is not configured (local dev / opt-out).
  */
-export function filterRetryableD1LockSentryEvent(
-	event: ErrorEvent,
-	hint?: EventHint,
-) {
+function filterRetryableD1LockSentryEvent(event: ErrorEvent, hint?: EventHint) {
 	if (!isRetryableD1LockSentryEvent(event, hint)) return event
 	return null
 }
@@ -104,7 +358,7 @@ export function filterUserCodeErrorSentryEvent(
  * `isCallerFailure`; this `beforeSend` gate is the backstop for any other
  * capture path that still forwards the typed error.
  */
-export function isEntitlementLimitErrorSentryEvent(
+function isEntitlementLimitErrorSentryEvent(
 	event: ErrorEvent,
 	hint?: EventHint,
 ) {
@@ -125,7 +379,7 @@ export function isEntitlementLimitErrorSentryEvent(
 	)
 }
 
-export function filterEntitlementLimitErrorSentryEvent(
+function filterEntitlementLimitErrorSentryEvent(
 	event: ErrorEvent,
 	hint?: EventHint,
 ) {
@@ -140,10 +394,7 @@ export function filterEntitlementLimitErrorSentryEvent(
  * `withSentry` WorkerEntrypoints (e.g. `JobsHost.runJobNow` on a missing job)
  * from capturing them as unhandled.
  */
-export function isMcpCallerErrorSentryEvent(
-	event: ErrorEvent,
-	hint?: EventHint,
-) {
+function isMcpCallerErrorSentryEvent(event: ErrorEvent, hint?: EventHint) {
 	if (getErrorCauseChain(hint?.originalException).some(isMcpCallerError)) {
 		return true
 	}
@@ -153,10 +404,7 @@ export function isMcpCallerErrorSentryEvent(
 	)
 }
 
-export function filterMcpCallerErrorSentryEvent(
-	event: ErrorEvent,
-	hint?: EventHint,
-) {
+function filterMcpCallerErrorSentryEvent(event: ErrorEvent, hint?: EventHint) {
 	if (!isMcpCallerErrorSentryEvent(event, hint)) return event
 	return null
 }
@@ -171,7 +419,7 @@ export function filterMcpCallerErrorSentryEvent(
  * Backstop for paths that cannot throw `UserCodeError` (e.g. bundler failures
  * that escape before a marked wrap). Prefer marking at the boundary.
  */
-export function isUserModuleBundlerFailureSentryEvent(event: ErrorEvent) {
+function isUserModuleBundlerFailureSentryEvent(event: ErrorEvent) {
 	return sentryEventMessages(event).some(
 		(message) =>
 			typeof message === 'string' &&
@@ -180,7 +428,7 @@ export function isUserModuleBundlerFailureSentryEvent(event: ErrorEvent) {
 	)
 }
 
-export function filterUserModuleBundlerFailureSentryEvent(event: ErrorEvent) {
+function filterUserModuleBundlerFailureSentryEvent(event: ErrorEvent) {
 	if (!isUserModuleBundlerFailureSentryEvent(event)) return event
 	return null
 }
@@ -211,8 +459,7 @@ export const executorSandboxTimeoutMessageExplanation =
  * Other platform timeouts use different wording (Kit, webhook, snapshot, …).
  *
  * Backstop for unmarked timeout rethrows. Prefer `UserCodeError` at the
- * boundary; keep this in sync with `createExecutorSandboxTimeoutMessage` in
- * `mcp/executor.ts`.
+ * boundary.
  */
 export const executorSandboxTimeoutMessage = `${executorSandboxTimeoutMessagePrefix}${executorSandboxTimeoutMessageExplanation}`
 
@@ -236,11 +483,11 @@ export function isExecutorSandboxTimeoutMessage(message: string | undefined) {
 	)
 }
 
-export function isExecutorSandboxTimeoutSentryEvent(event: ErrorEvent) {
+function isExecutorSandboxTimeoutSentryEvent(event: ErrorEvent) {
 	return sentryEventMessages(event).some(isExecutorSandboxTimeoutMessage)
 }
 
-export function filterExecutorSandboxTimeoutSentryEvent(event: ErrorEvent) {
+function filterExecutorSandboxTimeoutSentryEvent(event: ErrorEvent) {
 	if (!isExecutorSandboxTimeoutSentryEvent(event)) return event
 	return null
 }
@@ -251,7 +498,7 @@ export function filterExecutorSandboxTimeoutSentryEvent(event: ErrorEvent) {
  * already skips them via `isCallerFailure`; this `beforeSend` gate is the
  * backstop for any other capture path that still forwards the plain Error.
  */
-export function isIntegrationTokenRefreshCallerSentryEvent(event: ErrorEvent) {
+function isIntegrationTokenRefreshCallerSentryEvent(event: ErrorEvent) {
 	return sentryEventMessages(event).some(
 		(message) =>
 			typeof message === 'string' &&
@@ -259,9 +506,7 @@ export function isIntegrationTokenRefreshCallerSentryEvent(event: ErrorEvent) {
 	)
 }
 
-export function filterIntegrationTokenRefreshCallerSentryEvent(
-	event: ErrorEvent,
-) {
+function filterIntegrationTokenRefreshCallerSentryEvent(event: ErrorEvent) {
 	if (!isIntegrationTokenRefreshCallerSentryEvent(event)) return event
 	return null
 }
@@ -319,7 +564,7 @@ export const agentsSdkSqlErrorMessagePrefix = 'SQL query failed:'
 export const durableObjectCodeUpdatedResetMessage =
 	'Durable Object reset because its code was updated.'
 
-export const durableObjectBlockConcurrencyWhileTimeoutResetMessage =
+const durableObjectBlockConcurrencyWhileTimeoutResetMessage =
 	'A call to blockConcurrencyWhile() in a Durable Object waited for too long. The call was canceled and the Durable Object was reset.'
 
 /**
@@ -327,7 +572,7 @@ export const durableObjectBlockConcurrencyWhileTimeoutResetMessage =
  * object (KODY-CLOUDFLARE-3M). Same platform-reset class as memory/CPU /
  * blockConcurrencyWhile timeouts — not an application defect.
  */
-export const durableObjectStorageOperationTimeoutResetMessage =
+const durableObjectStorageOperationTimeoutResetMessage =
 	'Durable Object storage operation exceeded timeout which caused object to be reset.'
 
 /**
@@ -393,7 +638,7 @@ function normalizeDurableObjectStorageObjectResetMessage(message: string) {
 		.replace(/^D1_ERROR:\s*/i, '')
 }
 
-export function isDurableObjectStorageObjectResetMessage(message: string) {
+function isDurableObjectStorageObjectResetMessage(message: string) {
 	return durableObjectStorageObjectResetPattern.test(
 		normalizeDurableObjectStorageObjectResetMessage(message),
 	)
@@ -416,6 +661,18 @@ export function isDurableObjectIsolateResourceLimitResetMessage(
 	)
 }
 
+/** Use at throwaway isolate RPC boundaries, not to filter host-side errors. */
+export function isThrowawayIsolateResourceLimitError(error: unknown) {
+	return errorCauseChainIncludes(
+		error,
+		(message) =>
+			isDurableObjectIsolateResourceLimitResetMessage(message) ||
+			/^(?:Error:\s*)?Worker has exceeded memory limit\.?$/.test(
+				message.trim(),
+			),
+	)
+}
+
 export function isDurableObjectIsolateResetMessage(message: string) {
 	const normalized = normalizeDurableObjectIsolateResetMessage(message)
 	return (
@@ -428,7 +685,7 @@ export function isDurableObjectIsolateResetMessage(message: string) {
 	)
 }
 
-export function isDurableObjectIsolateResetSentryEvent(event: ErrorEvent) {
+function isDurableObjectIsolateResetSentryEvent(event: ErrorEvent) {
 	const messages = sentryEventMessages(event).filter(
 		(message): message is string =>
 			typeof message === 'string' && message.trim().length > 0,
@@ -441,7 +698,7 @@ export function isDurableObjectIsolateResetSentryEvent(event: ErrorEvent) {
 	)
 }
 
-export function filterDurableObjectIsolateResetSentryEvent(event: ErrorEvent) {
+function filterDurableObjectIsolateResetSentryEvent(event: ErrorEvent) {
 	if (!isDurableObjectIsolateResetSentryEvent(event)) return event
 	return null
 }
@@ -458,13 +715,13 @@ export function filterDurableObjectIsolateResetSentryEvent(event: ErrorEvent) {
 export const durableObjectOverloadedRequestsQueuedTooLongMessage =
 	'Durable Object is overloaded. Requests queued for too long.'
 
-export const durableObjectOverloadedTooManyRequestsQueuedMessage =
+const durableObjectOverloadedTooManyRequestsQueuedMessage =
 	'Durable Object is overloaded. Too many requests queued.'
 
-export const durableObjectOverloadedTooMuchDataQueuedMessage =
+const durableObjectOverloadedTooMuchDataQueuedMessage =
 	'Durable Object is overloaded. Too much data queued.'
 
-export const durableObjectOverloadedTooManyRequestsTenSecondWindowMessage =
+const durableObjectOverloadedTooManyRequestsTenSecondWindowMessage =
 	'Durable Object is overloaded. Too many requests for the same object within a 10 second window.'
 
 const durableObjectOverloadedMessages = [
@@ -488,7 +745,7 @@ export function isDurableObjectOverloadedMessage(message: string) {
 	)
 }
 
-export function isDurableObjectOverloadedSentryEvent(event: ErrorEvent) {
+function isDurableObjectOverloadedSentryEvent(event: ErrorEvent) {
 	const messages = sentryEventMessages(event).filter(
 		(message): message is string =>
 			typeof message === 'string' && message.trim().length > 0,
@@ -499,7 +756,7 @@ export function isDurableObjectOverloadedSentryEvent(event: ErrorEvent) {
 	)
 }
 
-export function filterDurableObjectOverloadedSentryEvent(event: ErrorEvent) {
+function filterDurableObjectOverloadedSentryEvent(event: ErrorEvent) {
 	if (!isDurableObjectOverloadedSentryEvent(event)) return event
 	return null
 }
@@ -520,9 +777,7 @@ export function filterDurableObjectOverloadedSentryEvent(event: ErrorEvent) {
  * Real recovery wraps (missing snapshot, HEAD mismatch, repo not found, …)
  * stay Sentry-visible.
  */
-export function isDroppableCloudflareOpaqueInternalErrorMessage(
-	message: string,
-) {
+function isDroppableCloudflareOpaqueInternalErrorMessage(message: string) {
 	return (
 		isCloudflareOpaqueInternalErrorMessage(message) ||
 		isArtifactsOpaqueInternalRetryMessage(message) ||
@@ -530,7 +785,7 @@ export function isDroppableCloudflareOpaqueInternalErrorMessage(
 	)
 }
 
-export function isCloudflareOpaqueInternalErrorSentryEvent(event: ErrorEvent) {
+function isCloudflareOpaqueInternalErrorSentryEvent(event: ErrorEvent) {
 	const messages = sentryEventMessages(event).filter(
 		(message): message is string =>
 			typeof message === 'string' && message.trim().length > 0,
@@ -543,9 +798,7 @@ export function isCloudflareOpaqueInternalErrorSentryEvent(event: ErrorEvent) {
 	)
 }
 
-export function filterCloudflareOpaqueInternalErrorSentryEvent(
-	event: ErrorEvent,
-) {
+function filterCloudflareOpaqueInternalErrorSentryEvent(event: ErrorEvent) {
 	if (!isCloudflareOpaqueInternalErrorSentryEvent(event)) return event
 	return null
 }
@@ -570,7 +823,7 @@ export function filterCloudflareOpaqueInternalErrorSentryEvent(
  * (KODY-8P). Match `hint.originalException` through the cause chain so those
  * remapped events stay filtered the same way as the raw wrapper.
  */
-export function isArtifactsGitTransientHttpErrorSentryEvent(
+function isArtifactsGitTransientHttpErrorSentryEvent(
 	event: ErrorEvent,
 	hint?: EventHint,
 ) {
@@ -584,7 +837,7 @@ export function isArtifactsGitTransientHttpErrorSentryEvent(
 	)
 }
 
-export function filterArtifactsGitTransientHttpErrorSentryEvent(
+function filterArtifactsGitTransientHttpErrorSentryEvent(
 	event: ErrorEvent,
 	hint?: EventHint,
 ) {
@@ -602,7 +855,7 @@ export function filterArtifactsGitTransientHttpErrorSentryEvent(
  * prefix / trailing period) so wrapped forms such as "stream was destroyed"
  * or "Cannot call write after a stream was destroyed" stay Sentry-visible.
  */
-export const mcpAgentSessionDestroyedAbortMessage = 'destroyed'
+const mcpAgentSessionDestroyedAbortMessage = 'destroyed'
 
 function normalizeMcpAgentSessionDestroyedAbortMessage(message: string) {
 	const withoutErrorPrefix = message.trim().replace(/^Error:\s*/i, '')
@@ -611,14 +864,14 @@ function normalizeMcpAgentSessionDestroyedAbortMessage(message: string) {
 		: withoutErrorPrefix
 }
 
-export function isMcpAgentSessionDestroyedAbortMessage(message: string) {
+function isMcpAgentSessionDestroyedAbortMessage(message: string) {
 	return (
 		normalizeMcpAgentSessionDestroyedAbortMessage(message) ===
 		mcpAgentSessionDestroyedAbortMessage
 	)
 }
 
-export function isMcpAgentSessionDestroyedAbortSentryEvent(event: ErrorEvent) {
+function isMcpAgentSessionDestroyedAbortSentryEvent(event: ErrorEvent) {
 	const messages = sentryEventMessages(event).filter(
 		(message): message is string =>
 			typeof message === 'string' && message.trim().length > 0,
@@ -629,9 +882,7 @@ export function isMcpAgentSessionDestroyedAbortSentryEvent(event: ErrorEvent) {
 	)
 }
 
-export function filterMcpAgentSessionDestroyedAbortSentryEvent(
-	event: ErrorEvent,
-) {
+function filterMcpAgentSessionDestroyedAbortSentryEvent(event: ErrorEvent) {
 	if (!isMcpAgentSessionDestroyedAbortSentryEvent(event)) return event
 	return null
 }
@@ -643,7 +894,7 @@ export function filterMcpAgentSessionDestroyedAbortSentryEvent(
  * defects. Match only the bare prefixes emitted by `onError` and
  * `CimdFetchError` so wrapped recovery messages stay visible.
  */
-export function isCimdUnknownClientSentryEvent(event: ErrorEvent) {
+function isCimdUnknownClientSentryEvent(event: ErrorEvent) {
 	const messages = sentryEventMessages(event).filter(
 		(message): message is string =>
 			typeof message === 'string' && message.trim().length > 0,
@@ -654,7 +905,7 @@ export function isCimdUnknownClientSentryEvent(event: ErrorEvent) {
 	)
 }
 
-export function filterCimdUnknownClientSentryEvent(event: ErrorEvent) {
+function filterCimdUnknownClientSentryEvent(event: ErrorEvent) {
 	if (!isCimdUnknownClientSentryEvent(event)) return event
 	return null
 }
@@ -671,7 +922,7 @@ export function filterCimdUnknownClientSentryEvent(event: ErrorEvent) {
  * a 500 after the grant write would rotate again). Match only the bare
  * binding sentence so wrapped recovery stays visible.
  */
-export function isCloudflareKvTransientHttpErrorSentryEvent(event: ErrorEvent) {
+function isCloudflareKvTransientHttpErrorSentryEvent(event: ErrorEvent) {
 	const messages = sentryEventMessages(event).filter(
 		(message): message is string =>
 			typeof message === 'string' && message.trim().length > 0,
@@ -684,9 +935,7 @@ export function isCloudflareKvTransientHttpErrorSentryEvent(event: ErrorEvent) {
 	)
 }
 
-export function filterCloudflareKvTransientHttpErrorSentryEvent(
-	event: ErrorEvent,
-) {
+function filterCloudflareKvTransientHttpErrorSentryEvent(event: ErrorEvent) {
 	if (!isCloudflareKvTransientHttpErrorSentryEvent(event)) return event
 	return null
 }
@@ -806,6 +1055,9 @@ export function buildSentryOptions(env: Env): CloudflareOptions {
 		// 5xx / 429 (`KV PUT|GET|DELETE|LIST failed: …`) are dropped the same
 		// way — see filterCloudflareKvTransientHttpErrorSentryEvent.
 		beforeSend: filterSentryEvent,
+		beforeSendTransaction: (event) => redactKodyCredentialsInSentryEvent(event),
+		beforeBreadcrumb: (breadcrumb) =>
+			redactKodyCredentialsInSentryEvent(breadcrumb),
 	}
 }
 

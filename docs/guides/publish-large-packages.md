@@ -2,21 +2,21 @@
 id: publish_large_packages
 title: Publish packages too big for Kody cloud
 summary:
-  When a publish hits the worker's memory, CPU, or payload limits, build the
+  When a cloud build hits the worker's memory, CPU, or payload limits, build the
   package on your own machine (`kody package publish --build local`) or on an
-  execution context you operate (`--build context`). The CLI pushes HEAD first;
-  Kody checks the upload against that commit, links any `kody:@` packages it
-  imports, and writes the registry itself.
+  execution context you operate (`--build context`). Local builds push HEAD
+  first. Context builds use the pushed commit. Kody checks the upload, links its
+  `kody:@` imports, and writes the registry.
 category: platform
 ---
 
 # Publish packages too big for Kody cloud
 
-Kody publishes run in Cloudflare Worker isolates (about 128 MB of memory). A
-package with a large npm graph can run out of memory or CPU while Kody bundles
-it, and the publish fails with a resource-limit error that links here.
-
-You can move the heavy part, bundling, off Kody cloud:
+Cloud publishes bundle in a Worker isolate (about 128 MB). A large npm graph can
+exhaust memory or CPU, failing with a resource-limit error that links here.
+Before bundling, Kody also stops publishes whose reachable runtime source
+(package code only, not npm deps) is over 8 MiB, naming the largest files. Move
+bundling off Kody cloud:
 
 ```sh
 # Build on this machine (commit first; the CLI pushes HEAD for you)
@@ -27,22 +27,25 @@ git push
 kody package publish @you/big-package --build context
 ```
 
-In a terminal, `kody package publish` asks whether to build locally when Kody
-cloud runs out of room. Agents and CI get these commands instead of a prompt.
-
-> Building outside Kody cloud is part of the Execution contexts experiment. Turn
-> it on at [Experiments](https://kody.codes/account/experiments); the same
-> switch covers `--build local`, `--context`, and package bindings. See
-> [try publishing from a context](./execution-contexts.md#try-publishing-from-a-context).
+- A terminal publish offers `--build local` when cloud runs out; agents and CI
+  get the commands instead.
+- Needs the Execution contexts experiment
+  ([Experiments](https://kody.codes/account/experiments); same switch as
+  `--context` and package bindings;
+  [try it](./execution-contexts.md#try-publishing-from-a-context)).
+- Try first with `kody dev check --build local`: same build on the working tree,
+  no upload, no experiment needed.
 
 ## Where a publish builds
 
-With the experiment on, Kody picks where each publish builds, in this order:
+With the experiment on, a standard publish picks, in order
+([tests](../../packages/worker/src/publish-offload/publish-routing.node.test.ts)):
 
-1. **The context you name.** `kody package publish @you/pkg --context build-box`
-   (or `context` on `packagePublishExternalPush`) builds there and never falls
-   back. `--context cloud` builds on Kody cloud.
-2. **The package's bound context.** A package can set one in `package.json`:
+1. **The named context**: `--context build-box` (or `context` on
+   `packagePublishExternalPush`); fails if it cannot build. `--context cloud`
+   forces cloud.
+2. **The package binding**, failing if offline, busy or broken (override per
+   publish with `--context`; edit and push to change; `"cloud"` binds cloud):
 
    ```json
    {
@@ -52,62 +55,52 @@ With the experiment on, Kody picks where each publish builds, in this order:
    }
    ```
 
-   This is a binding, not a default. When a publish does not name a context and
-   the bound one is offline, busy, or its build fails, the publish fails. It
-   does not fall back to your chain or to Kody cloud, and the previous version
-   keeps serving. The error names the context and the two ways out: name a
-   context for this publish (`--context <name>` or `--context cloud`), or change
-   or remove `kody.publish.execution.context`, push, and publish again.
-   `"context": "cloud"` binds the package to Kody cloud.
+3. **Your execution chain**, in order, possibly Kody cloud.
 
-3. **Your execution context chain,** the same as `execute`: the contexts you
-   operate, in order, then Kody cloud, unless your chain is strict. Contexts
-   that are offline, busy, or that someone else operates are skipped.
-
-Auto-publish on push works the same way. A package that subscribes to the repo
-pushed event and calls publish from its handler gets these same rules.
-
-With the experiment off, every publish builds on Kody cloud, a bound package
-included, and naming a context other than `cloud` is refused.
+Auto-publish from a `repo.pushed` handler follows the same rules. With the
+experiment off, everything builds on cloud and naming another context is
+refused.
 
 ## What runs where
 
-| Step                                                                    | Where                                           |
-| ----------------------------------------------------------------------- | ----------------------------------------------- |
-| Typecheck, and bundling every export, job, handler, and app target      | Your machine or context (same code as Kody)     |
-| File manifest check, cheap publish checks, credential stamp             | Kody                                            |
-| Hash, size, and package-identity checks for each target, sample rebuild | Kody                                            |
-| Writing the registry and switching the serving version                  | Kody, only after every check and write succeeds |
+| Step                                                        | Where                                           |
+| ----------------------------------------------------------- | ----------------------------------------------- |
+| Typecheck and bundle export, job, handler, and app targets  | Your machine or context (same bundler as Kody)  |
+| File manifest check, cheap publish checks, credential stamp | Kody                                            |
+| Verify the upload and link the published exports it imports | Kody                                            |
+| Writing the registry and switching the serving version      | Kody, only after every check and write succeeds |
 
-Kody never publishes a commit it cannot see. `--build local` refuses uncommitted
-changes, pushes HEAD to its upstream branch on the package's Kody remote if it
-is not there yet (it never makes a commit), and builds only after Kody confirms
-that exact commit is the head of the package repo. If Kody reports a different
-commit, nothing is built or uploaded. `--build context` builds the commit Kody
-sees, so push first.
+`--build local` refuses uncommitted changes, pushes HEAD to its upstream on the
+Kody remote if needed (never commits), and builds only once Kody confirms that
+commit is the repo head. `--build context` builds the commit Kody sees.
 
-Kody trusts nothing it did not compute itself:
+[Upload verification](../../packages/worker/src/publish-offload/verify.ts):
 
-- The build's per-file SHA-256 manifest must match the pushed commit's tree
-  exactly.
-- Every target must be one the commit's `package.json` declares, with the right
-  hashes and sizes and no platform-reserved module names.
-- Kody rebuilds a sample of targets itself and compares hashes (more for
-  community-listed packages).
-- A build never contains another Kody package. Each `kody:@` import stays a
-  linked placeholder, and Kody fills it in when it commits the upload: the
-  dependency's own published artifact, resolved for you the same way a cloud
-  build resolves it, behind the same metered proxy. The dependency's package id,
-  storage, secrets, and capabilities come from Kody, so you can import packages
-  you can use but not write.
-- Uploaded modules may bind only your own package. A build that inlines another
-  package's code, binds another package's id, or ships its own module at a
-  linked placeholder path is refused.
+- The per-file SHA-256 manifest must match the pushed tree exactly; targets must
+  be declared in `package.json` with matching hashes and sizes and no reserved
+  module names.
+- Kody does not rebuild or prove bundles came from the source; it checks the
+  build describes the commit. Package info and results show where each version
+  was built. Package-bound calls for another package id and modules at reserved
+  placeholder paths are rejected.
+- `kody:@` imports stay placeholders and Kody links them to published artifacts
+  under cloud access rules, once per imported export per batch (sizes include
+  transitive modules).
+- ES-module npm packages (such as `xstate`) are bundled once as shared modules
+  under `.__kody_shared__/`, stored once per commit by content hash. CommonJS,
+  or one reached through several entry files, stays inlined.
+- Targets are stored in batches, each in its own isolate, smaller for big
+  uploads, split and retried on budget or compute limits; the commit serves
+  after all are stored, and retries skip stored targets.
+- Server Wasm is rechecked (paths, sizes, no shared memory;
+  [WebAssembly](./package-apps.md#webassembly)).
+- A raw `kody:` import left in a bundle is refused, naming module and import:
+  the builder is stale. `kody update` (then `kody daemon restart` on a context),
+  rebuild, or `--context cloud`.
 
 ## When a build is refused
 
-The publish result says exactly why. The version that was serving keeps serving.
-Usually the fix is a clean, pushed checkout:
+The result says why; the serving version keeps serving.
 
 ```sh
 git status        # must be clean
@@ -115,24 +108,37 @@ git push          # if the CLI could not push for you
 kody package publish @you/big-package --build local
 ```
 
-The CLI pushes to the branch's upstream. A detached HEAD or a branch without an
-upstream is refused; set one with `git push -u <kody remote> HEAD`.
-
-Uploads resume: rerunning the same command skips chunks Kody already has.
+Detached HEAD or no upstream is refused; set one with
+`git push -u <kody remote> HEAD`. The push uses a write remote minted from your
+CLI login, so an expired remote token in the clone still works. Retries reuse
+uploaded chunks; rerunning the command makes a new build.
 
 ## Limits
 
-Building off the worker lifts Kody's compute limits but not its storage limits:
-source stays capped at 32 MiB and each built target at about 20 MiB. Local and
-context build time is free; only Kody's verification is metered.
+- Source stays capped at 32 MiB and each uploaded target at about 20 MiB. A
+  single oversized target gets its own isolate but can still exceed CPU or
+  memory during finalization; the error lists what was stored and pre-link
+  sizes. Off-cloud build time is not metered.
+- The credential stamp uses the chunked scan; its
+  [input](../../packages/worker/src/credentials/credential-stamp.ts) skips
+  static-only assets and is bound to the commit. One huge module can still hit a
+  limit.
+- `kody dev --target mock` syncs over loopback Git, so the 5 MiB
+  `POST /v1/packages` limit does not apply locally.
 
 ## Execution contexts
 
-A context build (named, bound, or from your chain, or `--build context`) runs on
-a context you operate (not one shared with you). The context clones only this
-package's repo with a read-only token that expires in about five minutes, builds
-with no access to your credentials, and uploads with a ticket that only works
-for that one build. See [execution contexts](./execution-contexts.md).
+`--build context` needs an available context you operate whose daemon reports
+`git` (`kody daemon update` if too old;
+[routing](../../packages/worker/src/execution-contexts/routing.ts)).
 
-Related: [heavy work offload](./heavy-work-offload.md) for runtime work that
-never fits a Worker.
+### What the daemon receives
+
+The pushed commit, a read-only repo token (about five minutes), an upload ticket
+and empty credential picks. Success reports the builder once Kody confirms the
+upload is sealed
+([dispatch](../../packages/worker/src/publish-offload/context-dispatch.ts),
+[ticket](../../packages/worker/src/publish-offload/store.ts)).
+
+Runtime work that never fits a Worker:
+[heavy work offload](./heavy-work-offload.md).

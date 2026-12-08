@@ -15,21 +15,40 @@ export const maxPageListDepth = 8
 
 export function isPageListKind(
 	kind: unknown,
-): kind is 'bullet' | 'ordered' | 'task' {
-	return kind === 'bullet' || kind === 'ordered' || kind === 'task'
+): kind is 'bullet' | 'ordered' | 'numbered' | 'task' {
+	return (
+		kind === 'bullet' ||
+		kind === 'ordered' ||
+		kind === 'numbered' ||
+		kind === 'task'
+	)
 }
 const pageTextKinds = [
 	'paragraph',
 	'heading',
 	'bullet',
 	'ordered',
+	'numbered',
 	'task',
 	'quote',
 	'callout',
 	'code',
+	'mermaid',
 ] as const
-const blockId = z.string().uuid()
+/**
+ * Editor limit for new or expanded page table rows. Existing oversized tables
+ * may remain; the page schema accepts larger dimensions.
+ */
+export const workspaceTableMaxRows = 100
+/**
+ * Editor limit for new or expanded page table columns. Existing oversized
+ * tables may remain; the page schema accepts larger dimensions.
+ */
+export const workspaceTableMaxColumns = 30
 
+const uuidError = (issue: z.core.$ZodRawIssue) =>
+	issue.input === undefined ? 'Required: a UUID.' : 'Use a UUID string.'
+const blockId = z.string({ error: uuidError }).uuid({ error: uuidError })
 const pageFileReferenceSchema = z.object({
 	workbookRange: workbookRangeLinkSchema.optional(),
 	sourceBlockId: blockId.optional(),
@@ -39,14 +58,19 @@ export type PageFileReference = z.infer<typeof pageFileReferenceSchema>
 export type RenderPageFile<T> = (id: string, reference?: PageFileReference) => T
 
 export function pageFileLink(href: string, reference?: PageFileReference) {
-	if (reference?.sourceBlockId)
-		return href + '#block-' + reference.sourceBlockId
-	const query = new URLSearchParams()
-	if (reference?.workbookRange)
-		query.set('workbookRange', reference.workbookRange)
-	if (reference?.workbookFilterView)
-		query.set('filterView', reference.workbookFilterView)
-	return query.size ? href + (href.includes('?') ? '&' : '?') + query : href
+	if (
+		!reference?.sourceBlockId &&
+		!reference?.workbookRange &&
+		!reference?.workbookFilterView
+	)
+		return href
+	const url = new URL(href, 'https://workspace.invalid')
+	if (reference.sourceBlockId) url.hash = 'block-' + reference.sourceBlockId
+	if (reference.workbookRange)
+		url.searchParams.set('workbookRange', reference.workbookRange)
+	if (reference.workbookFilterView)
+		url.searchParams.set('filterView', reference.workbookFilterView)
+	return URL.canParse(href) ? url.href : url.pathname + url.search + url.hash
 }
 export const pageTextStyles = [
 	'bold',
@@ -56,7 +80,9 @@ export const pageTextStyles = [
 	'code',
 ] as const
 export function pageLinkBlockId(href: string) {
-	return href.startsWith('#block-') && blockId.safeParse(href.slice(7)).success
+	return href[0] === '#' &&
+		href.slice(1, 7) === 'block-' &&
+		blockId.safeParse(href.slice(7)).success
 		? href.slice(7)
 		: undefined
 }
@@ -71,7 +97,11 @@ export function isPageLink(href: string) {
 		return false
 	try {
 		const url = new URL(href)
-		return url.protocol === 'https:' || url.protocol === 'http:'
+		return (
+			(url.protocol === 'https:' || url.protocol === 'http:') &&
+			!url.username &&
+			!url.password
+		)
 	} catch {
 		return false
 	}
@@ -100,32 +130,84 @@ const tableCell = z.object({
 	colspan: z.int().min(1).max(250).optional(),
 	rowspan: z.int().min(1).max(250).optional(),
 })
-const pageBlockSchema = z.union([
-	pageText
-		.extend({
-			id: blockId,
-			kind: z.enum(pageTextKinds),
-			checked: z.boolean().optional(),
-			listDepth: z.int().min(0).max(maxPageListDepth).optional(),
-		})
-		.refine(marksFitText)
-		.refine((block) => !block.listDepth || isPageListKind(block.kind)),
-	pageFileReferenceSchema.extend({
+const tableRows = z
+	.array(z.array(z.union([tableCell, z.string()])).min(1))
+	.min(1)
+	.refine(
+		(rows) =>
+			!rows.every((row) => row.every((cell) => typeof cell === 'string')) ||
+			rows.every((row) => row.length === rows[0]?.length),
+		'Every table row needs the same number of cells.',
+	)
+const richTableRows = tableRows.transform((rows) =>
+	rows.map((row, index) =>
+		row.map((cell) =>
+			typeof cell === 'string'
+				? {
+						paragraphs: [{ text: cell }],
+						...(index === 0 && { header: true }),
+					}
+				: cell,
+		),
+	),
+)
+const pageBlockShapes = [
+	{
+		id: blockId,
+		kind: z.enum(pageTextKinds),
+		...pageText.shape,
+		checked: z.boolean().optional(),
+		listDepth: z.int().min(0).max(maxPageListDepth).optional(),
+	},
+	{
+		...pageFileReferenceSchema.shape,
 		id: blockId,
 		kind: z.literal('file'),
 		fileId: blockId,
-	}),
-	z.object({ id: blockId, kind: z.literal('toc') }),
-	z.object({
+	},
+	{
 		id: blockId,
-		kind: z.literal('table'),
-		rows: z.array(z.array(tableCell).max(250)).min(1).max(250),
-	}),
-])
+		kind: z.literal('collapse'),
+		title: z.string(),
+		...pageText.shape,
+	},
+	{
+		id: blockId,
+		kind: z.literal('link'),
+		title: z.string(),
+		...pageText.shape,
+	},
+	{ id: blockId, kind: z.literal('toc') },
+	{ id: blockId, kind: z.literal('contents') },
+	{ id: blockId, kind: z.literal('table'), rows: richTableRows },
+] as const
+type ObjectsFor<
+	Shapes extends ReadonlyArray<z.ZodRawShape>,
+	Config extends z.core.$ZodObjectConfig,
+> = {
+	-readonly [Index in keyof Shapes]: Shapes[Index] extends z.ZodRawShape
+		? z.ZodObject<Shapes[Index], Config>
+		: never
+}
+/** One object schema per shape, keeping each tuple member's type. */
+function objectsFor<const Shapes extends ReadonlyArray<z.ZodRawShape>>(
+	shapes: Shapes,
+) {
+	return shapes.map((shape) => z.object(shape)) as ObjectsFor<
+		Shapes,
+		z.core.$strip
+	>
+}
+const pageBlockSchema = z.discriminatedUnion(
+	'kind',
+	objectsFor(pageBlockShapes),
+)
 const pageSchema = z
 	.object({
 		version: z.literal(1),
-		blocks: z.array(pageBlockSchema).max(250),
+		blocks: z
+			.array(pageBlockSchema)
+			.max(250, { error: () => 'A page holds at most 250 blocks.' }),
 	})
 	.refine(
 		({ blocks }) => new Set(blocks.map(({ id }) => id)).size === blocks.length,
@@ -173,7 +255,7 @@ export function pageTextRuns({ text, marks = [] }: PageText) {
 	})
 }
 
-export function workspacePageHeadings(blocks: PageBlock[]) {
+export function workspacePageHeadings(blocks: Array<PageBlock>) {
 	return blocks.flatMap((block) =>
 		block.kind === 'heading' && block.text.trim()
 			? [{ id: block.id, text: block.text }]
@@ -190,80 +272,268 @@ export function readWorkspacePage(content: string) {
 	}
 }
 
-export function writeWorkspacePage(blocks: PageBlock[]) {
+export function writeWorkspacePage(
+	blocks: Array<z.input<typeof pageBlockSchema>>,
+) {
 	return JSON.stringify({ version: 1, blocks })
 }
 
-const pageEditSchema = z.discriminatedUnion('kind', [
-	z.object({
+/** Field names of a shape; optional fields end with `?`. */
+function shapeFields(shape: z.ZodRawShape) {
+	return Object.entries(shape).map(([name, field]) =>
+		z.safeParse(field, undefined).success ? name + '?' : name,
+	)
+}
+
+function shapeKinds(shape: { kind: z.ZodType }) {
+	const { kind } = shape
+	if (kind instanceof z.ZodEnum) return kind.options.join('|')
+	if (kind instanceof z.ZodLiteral) return String(kind.value)
+	throw new Error('Page shapes use an enum or literal kind.')
+}
+
+/** `kind {field, optional?}` per shape, read from the schema. */
+function describeShapes(shapes: ReadonlyArray<{ kind: z.ZodType }>) {
+	return shapes
+		.map(
+			(shape) =>
+				`${shapeKinds(shape)} {${shapeFields(shape as z.ZodRawShape).join(', ')}}`,
+		)
+		.join('; ')
+}
+
+/** Common wrong names, keyed by lowercase letters and digits only. */
+const fieldAliases: Record<string, string> = {
+	op: 'kind',
+	type: 'kind',
+	action: 'kind',
+	after: 'after_id',
+	insertafter: 'after_id',
+	afterblockid: 'after_id',
+	id: 'block_id',
+	content: 'text',
+	body: 'text',
+	cells: 'rows',
+}
+const comparableName = (name: string) =>
+	name.replace(/[^a-z0-9]/gi, '').toLowerCase()
+
+/** Names each unknown field, its right name when known, and the valid fields. */
+function unknownFieldsError(noun: string, shape: z.ZodRawShape) {
+	const fields = shapeFields(shape)
+	const names = Object.keys(shape)
+	return (issue: z.core.$ZodRawIssue) => {
+		if (issue.code !== 'unrecognized_keys') return undefined
+		const input = issue.input as Record<string, unknown>
+		const problems = issue.keys.map((key) => {
+			const wanted = comparableName(key)
+			const suggestion =
+				names.find((name) => comparableName(name) === wanted) ??
+				names.find((name) => name === fieldAliases[wanted])
+			return suggestion && input[suggestion] === undefined
+				? `Use "${suggestion}" instead of "${key}".`
+				: `Remove "${key}".`
+		})
+		return `${problems.join(' ')} Fields for the "${String(input.kind)}" ${noun}: ${fields.join(', ')}.`
+	}
+}
+
+/** Lists every valid kind with its fields when `kind` is missing or wrong. */
+function kindError(label: string, shapes: ReadonlyArray<{ kind: z.ZodType }>) {
+	return (issue: z.core.$ZodRawIssue) => {
+		if (issue.code !== 'invalid_union') return undefined
+		const misnamed =
+			issue.input && typeof issue.input === 'object'
+				? Object.keys(issue.input).find(
+						(key) => fieldAliases[comparableName(key)] === 'kind',
+					)
+				: undefined
+		return `${misnamed ? `Use "kind" instead of "${misnamed}".` : `Set "kind" to a valid ${label} kind.`} Valid ${label} kinds and fields: ${describeShapes(shapes)}.`
+	}
+}
+
+/** Strict object schemas whose unknown-field errors name the right fields. */
+function strictObjectsFor<const Shapes extends ReadonlyArray<z.ZodRawShape>>(
+	noun: string,
+	shapes: Shapes,
+) {
+	return shapes.map((shape) =>
+		z.strictObject(shape, { error: unknownFieldsError(noun, shape) }),
+	) as ObjectsFor<Shapes, z.core.$strict>
+}
+
+const pagePatchBlockShapes = [
+	pageBlockShapes[0],
+	pageBlockShapes[1],
+	pageBlockShapes[2],
+	pageBlockShapes[3],
+	pageBlockShapes[4],
+	pageBlockShapes[5],
+	{ id: blockId, kind: z.literal('table'), rows: tableRows },
+] as const
+const pagePatchBlockSchema = z
+	.discriminatedUnion('kind', strictObjectsFor('block', pagePatchBlockShapes), {
+		error: kindError('block', pagePatchBlockShapes),
+	})
+	.describe('A page block: its id, its kind, and the fields of that kind.')
+
+const afterIdSchema = z
+	.union([blockId, z.null()], {
+		error: (issue) =>
+			issue.input === undefined
+				? 'Required: a block UUID, or null to place the block first.'
+				: 'Use a block UUID, or null to place the block first.',
+	})
+	.describe('ID of the block to place this block after; null places it first.')
+const pageEditShapes = [
+	{
 		kind: z.literal('insert'),
-		after_id: blockId.nullable(),
-		block: pageBlockSchema,
-	}),
-	z.object({ kind: z.literal('replace'), block: pageBlockSchema }),
-	z.object({ kind: z.literal('remove'), block_id: blockId }),
-	z.object({
+		after_id: afterIdSchema,
+		block: pagePatchBlockSchema,
+	},
+	{
+		kind: z.literal('replace'),
+		block: pagePatchBlockSchema.describe(
+			'The whole new block. Its id names the block to replace.',
+		),
+	},
+	{
+		kind: z.literal('remove'),
+		block_id: blockId.describe('ID of the block to remove.'),
+	},
+	{
 		kind: z.literal('move'),
-		block_id: blockId,
-		after_id: blockId.nullable(),
-	}),
-])
+		block_id: blockId.describe('ID of the block to move.'),
+		after_id: afterIdSchema,
+	},
+] as const
+const exampleIds = {
+	first: '6f1c2a40-0000-4000-8000-000000000001',
+	second: '6f1c2a40-0000-4000-8000-000000000002',
+	created: '6f1c2a40-0000-4000-8000-000000000003',
+}
+const pagePatchExamples = [
+	[
+		{
+			kind: 'insert',
+			after_id: exampleIds.first,
+			block: { id: exampleIds.created, kind: 'paragraph', text: 'New idea' },
+		},
+	],
+	[
+		{
+			kind: 'replace',
+			block: {
+				id: exampleIds.second,
+				kind: 'table',
+				rows: [
+					['Scene', 'Owner'],
+					['Opening', 'Writer A'],
+				],
+			},
+		},
+	],
+	[{ kind: 'move', block_id: exampleIds.second, after_id: null }],
+	[{ kind: 'remove', block_id: exampleIds.first }],
+]
+const pageEditSchema = z.discriminatedUnion(
+	'kind',
+	strictObjectsFor('operation', pageEditShapes),
+	{ error: kindError('operation', pageEditShapes) },
+)
 export const pagePatchSchema = z.object({
 	file_id: blockId,
-	write_id: blockId,
-	base_revision_id: blockId,
-	operations: z.array(pageEditSchema).min(1).max(100),
+	write_id: blockId.describe(
+		'New UUID per batch. Reuse it only to retry the identical request.',
+	),
+	base_revision_id: blockId.describe(
+		'fileGet headVersion, or revisionId when headVersion is absent.',
+	),
+	operations: z
+		.array(pageEditSchema)
+		.min(1)
+		.max(100)
+		.describe('1 to 100 edits, applied in order as one atomic batch.')
+		.meta({ examples: pagePatchExamples }),
 })
 
-/** Apply a batch to a copy. Missing anchors and duplicate IDs fail the entire batch. */
+/** Operation and block kinds with their required and optional fields. */
+export const pagePatchShapeSummary = `Operations: ${describeShapes(pageEditShapes)}. Blocks: ${describeShapes(pagePatchBlockShapes)}.`
+
+/** Patch failure with a zero-based operation index, or null for a page-level error. */
+export class PagePatchError extends Error {
+	readonly operationIndex: number | null
+	constructor(operationIndex: number | null, message: string) {
+		super(
+			operationIndex === null
+				? message
+				: `operations[${operationIndex}]: ${message}`,
+		)
+		this.name = 'PagePatchError'
+		this.operationIndex = operationIndex
+	}
+}
+
+/** Apply parsed operations in order and return validated page JSON, or throw PagePatchError. */
 export function patchWorkspacePage(
 	content: string,
 	operations: z.infer<typeof pagePatchSchema>['operations'],
 ) {
 	const page = readWorkspacePage(content)
-	if (!page) throw new Error('Invalid workspace page contents.')
+	if (!page) throw new PagePatchError(null, 'Invalid workspace page contents.')
 	const blocks = [...page.blocks]
-	for (const operation of operations) {
-		if (
-			operation.kind === 'remove' ||
-			operation.kind === 'replace' ||
-			operation.kind === 'move'
-		) {
-			const id =
-				operation.kind === 'replace' ? operation.block.id : operation.block_id
-			const index = blocks.findIndex((block) => block.id === id)
-			if (index < 0) throw new Error('Page block not found: ' + id)
-			if (operation.kind === 'replace') {
-				blocks[index] = operation.block
-				continue
-			}
-			if (operation.kind === 'remove') {
-				blocks.splice(index, 1)
-				continue
-			}
-			if (operation.after_id === id)
-				throw new Error('A page block cannot move after itself.')
-			const [moving] = blocks.splice(index, 1)
-			const destination =
-				operation.after_id === null
-					? -1
-					: blocks.findIndex((block) => block.id === operation.after_id)
-			if (operation.after_id !== null && destination < 0)
-				throw new Error('Page block destination not found.')
-			blocks.splice(destination + 1, 0, moving!)
-		} else {
-			if (blocks.some((block) => block.id === operation.block.id))
-				throw new Error('Page block ID already exists.')
-			const destination =
-				operation.after_id === null
-					? -1
-					: blocks.findIndex((block) => block.id === operation.after_id)
-			if (operation.after_id !== null && destination < 0)
-				throw new Error('Page block destination not found.')
-			blocks.splice(destination + 1, 0, operation.block)
-		}
+	const destinationAfter = (index: number, afterId: string | null) => {
+		if (afterId === null) return 0
+		const after = blocks.findIndex((block) => block.id === afterId)
+		if (after < 0)
+			throw new PagePatchError(
+				index,
+				`No block has after_id ${afterId}. Use an id from the current page, or null to place the block first.`,
+			)
+		return after + 1
 	}
-	return JSON.stringify(pageSchema.parse({ version: 1, blocks }))
+	for (const [index, operation] of operations.entries()) {
+		if (operation.kind === 'insert') {
+			if (blocks.some((block) => block.id === operation.block.id))
+				throw new PagePatchError(
+					index,
+					`A block with id ${operation.block.id} already exists. Use a new UUID for an inserted block, or replace to change it.`,
+				)
+			blocks.splice(
+				destinationAfter(index, operation.after_id),
+				0,
+				pageBlockSchema.parse(operation.block),
+			)
+			continue
+		}
+		const id =
+			operation.kind === 'replace' ? operation.block.id : operation.block_id
+		const current = blocks.findIndex((block) => block.id === id)
+		if (current < 0)
+			throw new PagePatchError(
+				index,
+				`No block has id ${id}. Use an id from the current page.`,
+			)
+		if (operation.kind === 'replace') {
+			blocks[current] = pageBlockSchema.parse(operation.block)
+			continue
+		}
+		const [moving] = blocks.splice(current, 1)
+		if (operation.kind === 'remove') continue
+		if (operation.after_id === id)
+			throw new PagePatchError(
+				index,
+				'Set after_id to a different block, or null to move the block first.',
+			)
+		blocks.splice(destinationAfter(index, operation.after_id), 0, moving!)
+	}
+	const result = pageSchema.safeParse({ version: 1, blocks })
+	if (!result.success)
+		throw new PagePatchError(
+			null,
+			`The edited page is invalid. ${z.prettifyError(result.error)}`,
+		)
+	return JSON.stringify(result.data)
 }
 
 function markdownText(text: string) {
@@ -451,7 +721,7 @@ function tableHtml(block: Extract<PageBlock, { kind: 'table' }>) {
 	)
 }
 
-export function workspacePageFileReferences(blocks: PageBlock[]) {
+export function workspacePageFileReferences(blocks: Array<PageBlock>) {
 	const references = new Map<string, { fileId: string; path: string }>()
 	for (const block of blocks) {
 		if (block.kind === 'file') {
@@ -482,7 +752,7 @@ export function workspacePageFileReferences(blocks: PageBlock[]) {
 }
 
 /** A readable export. Asset links keep their original IDs and access checks. */
-export function workspacePageLinkTargets(blocks: PageBlock[]) {
+export function workspacePageLinkTargets(blocks: Array<PageBlock>) {
 	const targets = new Set<string>()
 	for (const block of blocks) {
 		const text =
@@ -501,6 +771,32 @@ export function workspacePageLinkTargets(blocks: PageBlock[]) {
 	return targets
 }
 
+/** `http`/`https` URLs without userinfo. Drafts and other strings return null. */
+export function workspaceLinkUrl(value: string) {
+	try {
+		const url = new URL(value.trim())
+		if (
+			['http:', 'https:'].includes(url.protocol) &&
+			!url.username &&
+			!url.password
+		)
+			return url
+	} catch {
+		// A draft may contain an incomplete URL.
+	}
+	return null
+}
+
+/** 1-based numbers for consecutive numbered blocks; 0 elsewhere. */
+function workspaceListNumbers(blocks: Array<PageBlock>) {
+	let number = 0
+	return blocks.map(
+		(block) =>
+			(number =
+				block.kind === 'numbered' || block.kind === 'ordered' ? number + 1 : 0),
+	)
+}
+
 export function workspacePageMarkdown(
 	title: string,
 	content: string,
@@ -509,10 +805,13 @@ export function workspacePageMarkdown(
 	const page = readWorkspacePage(content)
 	if (!page) throw new Error('Invalid workspace page contents.')
 	const assets = new Map(files.map((file) => [file.id, file]))
-	const hasContents = page.blocks.some((block) => block.kind === 'toc')
+	const hasContents = page.blocks.some(
+		(block) => block.kind === 'toc' || block.kind === 'contents',
+	)
 	const linkedBlocks = workspacePageLinkTargets(page.blocks)
-	const rendered = page.blocks.map((block) => {
-		if (block.kind === 'toc')
+	const listNumbers = workspaceListNumbers(page.blocks)
+	const rendered = page.blocks.map((block, index) => {
+		if (block.kind === 'toc' || block.kind === 'contents')
 			return workspacePageHeadings(page.blocks)
 				.map(
 					({ id, text }) =>
@@ -524,19 +823,34 @@ export function workspacePageMarkdown(
 				)
 				.join('\n')
 		if (block.kind === 'table') return tableMarkdown(block)
+		if (block.kind === 'link') {
+			const url = workspaceLinkUrl(block.text)
+			return url
+				? `[${markdownText(block.title.trim() || url.hostname).replaceAll('\n', ' ')}](<${url.href.replaceAll('>', '%3E')}>)`
+				: markdownText(block.text)
+		}
 		if (block.kind === 'file') {
 			const asset = assets.get(block.fileId)
 			return asset
 				? `[${markdownText(asset.name).replaceAll('\n', ' ')}](<${pageFileLink(asset.href, block).replaceAll('>', '%3E')}>)`
 				: 'Attachment unavailable'
 		}
-		if (block.kind === 'code') {
+		if (block.kind === 'collapse') {
+			const title =
+				block.title
+					.replaceAll('&', '&amp;')
+					.replaceAll('<', '&lt;')
+					.replaceAll('>', '&gt;')
+					.replaceAll('\n', ' ') || 'Section'
+			return `<details>\n<summary>${title}</summary>\n\n${markdownText(block.text)}\n\n</details>`
+		}
+		if (block.kind === 'code' || block.kind === 'mermaid') {
 			const longest = Math.max(
 				0,
 				...(block.text.match(/`+/g) ?? []).map((run) => run.length),
 			)
 			const fence = '`'.repeat(Math.max(3, longest + 1))
-			return `${fence}\n${block.text}\n${fence}`
+			return `${fence}${block.kind === 'mermaid' ? 'mermaid' : ''}\n${block.text}\n${fence}`
 		}
 		const text = formattedMarkdown(block)
 		if (block.kind === 'heading') return '## ' + text.replaceAll('\n', ' ')
@@ -550,8 +864,8 @@ export function workspacePageMarkdown(
 			)
 		if (isPageListKind(block.kind)) {
 			const prefix =
-				block.kind === 'ordered'
-					? '1. '
+				block.kind === 'ordered' || block.kind === 'numbered'
+					? (listNumbers[index] || 1) + '. '
 					: block.kind === 'bullet'
 						? '- '
 						: block.checked
@@ -584,7 +898,10 @@ export function workspacePageMarkdown(
 							text
 					: text
 			})
-			.join('\n\n') +
+			.map((block, index) =>
+				index === 0 ? block : (listNumbers[index]! > 1 ? '\n' : '\n\n') + block,
+			)
+			.join('') +
 		'\n'
 	)
 }
@@ -600,26 +917,36 @@ function printUrl(value: string | undefined) {
 	if (!value) return undefined
 	try {
 		const url = new URL(value)
-		if (url.protocol === 'https:' || url.protocol === 'http:')
+		if (
+			(url.protocol === 'https:' || url.protocol === 'http:') &&
+			!url.username &&
+			!url.password
+		)
 			return escapeHtmlText(url.href).replaceAll('"', '&quot;')
 	} catch {}
 }
 
 function printableListItem(
 	block: PageBlock | undefined,
-): block is Extract<PageBlock, { text: string }> {
+): block is Exclude<
+	Extract<PageBlock, { text: string }>,
+	{ kind: 'collapse' | 'link' }
+> {
 	return Boolean(block && isPageListKind(block.kind))
 }
 
 function printList(
-	blocks: PageBlock[],
+	blocks: Array<PageBlock>,
 	start: number,
-	first: Extract<PageBlock, { text: string }>,
+	first: Exclude<
+		Extract<PageBlock, { text: string }>,
+		{ kind: 'collapse' | 'link' }
+	>,
 ): { html: string; next: number } {
 	const depth = first.listDepth ?? 0
 	const kind = first.kind
-	const tag = kind === 'ordered' ? 'ol' : 'ul'
-	const entries: string[] = []
+	const tag = kind === 'ordered' || kind === 'numbered' ? 'ol' : 'ul'
+	const entries: Array<string> = []
 	let index = start
 	let item = blocks[index]
 	while (
@@ -660,14 +987,14 @@ function printList(
 export function workspacePagePrintDocument(
 	title: string,
 	content: string,
-	files: PagePrintFile[],
+	files: Array<PagePrintFile>,
 ) {
 	const page = readWorkspacePage(content)
 	if (!page) throw new Error('Invalid workspace page contents.')
 	const assets = new Map(files.map((file) => [file.id, file]))
 	const headings = workspacePageHeadings(page.blocks)
 	const id = (block: PageBlock) => ' id="block-' + block.id + '"'
-	const body: string[] = []
+	const body: Array<string> = []
 	for (let index = 0; index < page.blocks.length; index++) {
 		const block = page.blocks[index]!
 		switch (block.kind) {
@@ -699,6 +1026,7 @@ export function workspacePagePrintDocument(
 				body.push('<div' + id(block) + '>' + tableHtml(block) + '</div>')
 				break
 			case 'toc':
+			case 'contents':
 				if (headings.length)
 					body.push(
 						'<nav aria-label="Table of contents"' +

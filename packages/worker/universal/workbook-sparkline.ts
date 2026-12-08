@@ -1,6 +1,6 @@
 export type WorkbookSparkline = {
 	kind: 'line' | 'bar' | 'column' | 'winloss'
-	values: (number | null)[]
+	values: Array<number | null>
 	options: Record<string, string | number | boolean>
 }
 
@@ -16,7 +16,7 @@ type SparklineMark = {
 export function workbookSparklineMarks(
 	chart: WorkbookSparkline,
 	secondBarColor: string,
-): SparklineMark[] {
+): Array<SparklineMark> {
 	const { values, options, kind } = chart
 	const color = (key: string, fallback = 'currentColor') => {
 		const value = options[key]
@@ -81,7 +81,7 @@ export function workbookSparklineMarks(
 						: value < 0 && options.negcolor
 							? 'negcolor'
 							: undefined
-	const marks: SparklineMark[] = enabled('axis')
+	const marks: Array<SparklineMark> = enabled('axis')
 		? [
 				{
 					tag: 'line',
@@ -97,7 +97,7 @@ export function workbookSparklineMarks(
 			]
 		: []
 	if (kind === 'line') {
-		const runs: (typeof points)[] = []
+		const runs: Array<typeof points> = []
 		for (const point of points) {
 			const run = runs.at(-1)
 			if (

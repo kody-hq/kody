@@ -23,11 +23,12 @@
     "build": "node scripts/build.mjs && tsc -p tsconfig.build.json",
     "bench": "node scripts/bench.mjs",
     "typecheck": "tsc --noEmit",
-    "test": "KODY_CLI_CREDENTIAL_STORE=file KODY_SKIP_SKILL_REFRESH=1 KODY_SKIP_GIT_HELPER_REFRESH=1 tsx --test --test-timeout=300000 --test-force-exit test/*.test.ts",
+    "test": "KODY_CLI_CREDENTIAL_STORE=file KODY_DEV_STUB_RUNTIME=1 KODY_SKIP_SKILL_REFRESH=1 KODY_SKIP_GIT_HELPER_REFRESH=1 tsx --test --test-timeout=300000 --test-force-exit test/*.test.ts",
+    "test:windows": "KODY_CLI_CREDENTIAL_STORE=file KODY_DEV_STUB_RUNTIME=1 KODY_SKIP_SKILL_REFRESH=1 KODY_SKIP_GIT_HELPER_REFRESH=1 tsx --test --test-timeout=300000 --test-force-exit test/windows-paths.test.ts test/windows-command.test.ts test/credential-dir.test.ts test/keyring-entry.test.ts test/store.test.ts test/cli-credential.test.ts test/host-commands.test.ts test/host-access.test.ts test/fs-access.test.ts test/daemon-service.test.ts test/daemon-service-env.test.ts test/workerd-binary.test.ts test/install.test.ts",
     "validate": "npm run typecheck && npm run test && npm run build"
   },
   "engines": {
-    "node": ">=22"
+    "node": ">=22.19"
   },
   "keywords": [
     "kody",
@@ -60,11 +61,13 @@
     "@inquirer/checkbox": "^5.2.2",
     "@jridgewell/trace-mapping": "^0.3.31",
     "@types/node": "^24.5.2",
+    "@types/semver": "^7.8.0",
     "add-mcp": "^2.4.0",
     "chokidar": "^4.0.3",
     "es-module-lexer": "^3.0.3",
     "msw": "3.0.3",
     "oauth4webapi": "^3.8.6",
+    "semver": "^7.8.6",
     "tsx": "^4.20.5",
     "typescript": "^5.9.2"
   }

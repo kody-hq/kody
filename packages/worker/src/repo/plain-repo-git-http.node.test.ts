@@ -1,7 +1,15 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import { repoPushQueueUpstreamHeader } from '@kody-internal/shared/repo-push-queue-protocol.ts'
 import { expect, test, vi } from 'vitest'
 import { http, HttpResponse } from 'msw'
+import { userMeterRpc } from '#worker/entitlements/user-meter-client.ts'
+import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import { createMswNodeServer } from '#worker/test-support/msw-node-server.ts'
+import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
+import {
+	walletGuardPlanLimits,
+	walletGuardWindowMs,
+} from '#universal/wallet-guards.ts'
 
 const getEntitySourceById = vi.fn()
 const resolveExistingArtifactSourceRepo = vi.fn()
@@ -18,10 +26,26 @@ function fakeAnalyticsDataset() {
 	}
 }
 
+/** Push queue stand-in that sends each handed-off push straight upstream. */
+const passThroughPushQueue = {
+	fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
+		const handed = new Request(input, init)
+		return fetch(handed.headers.get(repoPushQueueUpstreamHeader)!, {
+			method: 'POST',
+			headers: {
+				Authorization: handed.headers.get('Authorization')!,
+				'Content-Type': 'application/x-git-receive-pack-request',
+			},
+			body: await handed.arrayBuffer(),
+		})
+	},
+} as Fetcher
+
 function testEnv() {
 	return {
 		APP_DB: {},
 		USAGE_EVENTS: fakeAnalyticsDataset().binding,
+		REPO_PUSH_QUEUE: passThroughPushQueue,
 	} as unknown as Env
 }
 
@@ -51,7 +75,6 @@ vi.mock('#worker/repo/artifacts.ts', () => ({
 
 const {
 	artifactsGitReceivePackBusyCode,
-	artifactsReceivePackWaitBudgetMs,
 	extractArtifactsTokenFromRequest,
 	handlePlainRepoGitHttpRequest,
 	isArtifactsGitReceivePackBusyResponse,
@@ -185,126 +208,6 @@ test('extractArtifactsTokenFromRequest accepts Bearer and Basic', () => {
 	expect(
 		extractArtifactsTokenFromRequest(new Request('https://kody.codes/')),
 	).toBeNull()
-})
-
-test('proxy waits through Artifacts receive-pack busy then succeeds', async () => {
-	resetMocks()
-	seedPlainRepo()
-	let attempts = 0
-	const packResult = '000eunpack ok\n0000'
-	using _server = createMswNodeServer([
-		http.post(`${artifactsRemote}/git-receive-pack`, async ({ request }) => {
-			attempts += 1
-			expect(await request.text()).toBe('PACK-RETRY')
-			if (attempts === 1) {
-				return HttpResponse.text(
-					`remote: ${artifactsGitReceivePackBusyCode}\n`,
-					{ status: 500 },
-				)
-			}
-			return HttpResponse.text(packResult, {
-				status: 200,
-				headers: {
-					'Content-Type': 'application/x-git-receive-pack-result',
-				},
-			})
-		}),
-	])
-	const response = await handlePlainRepoGitHttpRequest(
-		new Request(
-			`https://kody.codes/git/sources/${sourceId}.git/git-receive-pack`,
-			{
-				method: 'POST',
-				headers: {
-					Authorization: `Bearer ${artifactToken}`,
-					'Content-Type': 'application/x-git-receive-pack-request',
-				},
-				body: 'PACK-RETRY',
-			},
-		),
-		testEnv(),
-	)
-	expect(response).not.toBeNull()
-	expect(response!.status).toBe(200)
-	expect(await response!.text()).toBe(packResult)
-	expect(attempts).toBe(2)
-})
-
-test('proxy waits through in-band HTTP 200 busy (sideband fatal) then succeeds', async () => {
-	resetMocks()
-	seedPlainRepo()
-	let attempts = 0
-	const packResult = '000eunpack ok\n0000'
-	using _server = createMswNodeServer([
-		http.post(`${artifactsRemote}/git-receive-pack`, async () => {
-			attempts += 1
-			const body =
-				attempts < 3
-					? `0025\x03${artifactsGitReceivePackBusyCode}\n`
-					: packResult
-			return HttpResponse.text(body, {
-				status: 200,
-				headers: {
-					'Content-Type': 'application/x-git-receive-pack-result',
-				},
-			})
-		}),
-	])
-	const response = await handlePlainRepoGitHttpRequest(
-		new Request(
-			`https://kody.codes/git/sources/${sourceId}.git/git-receive-pack`,
-			{
-				method: 'POST',
-				headers: {
-					Authorization: `Bearer ${artifactToken}`,
-					'Content-Type': 'application/x-git-receive-pack-request',
-				},
-				body: 'PACK-IN-BAND',
-			},
-		),
-		testEnv(),
-	)
-	expect(response).not.toBeNull()
-	expect(response!.status).toBe(200)
-	expect(await response!.text()).toBe(packResult)
-	expect(attempts).toBe(3)
-})
-
-test('proxy returns 503 Retry-After after the receive-pack wait budget', async () => {
-	resetMocks()
-	seedPlainRepo()
-	vi.useFakeTimers()
-	using _server = createMswNodeServer([
-		http.post(`${artifactsRemote}/git-receive-pack`, () =>
-			HttpResponse.text(`remote: ${artifactsGitReceivePackBusyCode}\n`, {
-				status: 500,
-			}),
-		),
-	])
-	try {
-		const responsePromise = handlePlainRepoGitHttpRequest(
-			new Request(
-				`https://kody.codes/git/sources/${sourceId}.git/git-receive-pack`,
-				{
-					method: 'POST',
-					headers: {
-						Authorization: `Bearer ${artifactToken}`,
-						'Content-Type': 'application/x-git-receive-pack-request',
-					},
-					body: 'PACK',
-				},
-			),
-			testEnv(),
-		)
-		await vi.advanceTimersByTimeAsync(artifactsReceivePackWaitBudgetMs + 1_000)
-		const response = await responsePromise
-		expect(response).not.toBeNull()
-		expect(response!.status).toBe(503)
-		expect(response!.headers.get('Retry-After')).toBe('5')
-		expect(await response!.text()).toBe('repository busy, retry')
-	} finally {
-		vi.useRealTimers()
-	}
 })
 
 test('proxy streams successful receive-pack unchanged', async () => {
@@ -487,6 +390,9 @@ test('proxy requires auth and 404s unknown repos', async () => {
 		testEnv(),
 	)
 	expect(missingAuth!.status).toBe(401)
+	expect(missingAuth!.headers.get('WWW-Authenticate')).toBe(
+		'Basic realm="kody-git", Bearer realm="kody-git"',
+	)
 
 	getEntitySourceById.mockResolvedValue(null)
 	const missingRepo = await handlePlainRepoGitHttpRequest(
@@ -552,4 +458,60 @@ test('proxy keeps working after promote flips entity_kind to package', async () 
 	expect(response).not.toBeNull()
 	expect(response!.status).toBe(200)
 	expect(await response!.text()).toBe(packResult)
+})
+
+test('a full git ceiling answers 429, and a forged token never spends the org allowance', async () => {
+	resetMocks()
+	seedPlainRepo()
+	consoleWarn.mockImplementation(() => {})
+	const env = {
+		...testEnv(),
+		...createInMemoryUserMeterEnv().env,
+	} as unknown as Env
+	const orgLimit = walletGuardPlanLimits.maxGitOperationsPer5Minutes
+	// One slot left in the org's 5-minute window.
+	const meter = userMeterRpc({ env, userId: ownerIdFromStored('owner-1') })
+	for (let used = 0; used < orgLimit - 1; used += 1) {
+		await meter.admitWalletGuard({
+			nowMs: Date.now(),
+			checks: [
+				{
+					bucket: 'org:git_operations_per_5_minutes',
+					windowMs: walletGuardWindowMs.five_minutes,
+					limit: orgLimit,
+				},
+			],
+			mode: 'record',
+		})
+	}
+	using _server = createMswNodeServer([
+		http.get(`${artifactsRemote}/info/refs`, ({ request }) =>
+			request.headers.get('Authorization')?.includes('forged')
+				? HttpResponse.text('Unauthorized', { status: 401 })
+				: HttpResponse.text('001e# service=git-upload-pack\n0000', {
+						status: 200,
+					}),
+		),
+	])
+	const infoRefs = (token: string) =>
+		handlePlainRepoGitHttpRequest(
+			new Request(
+				`https://kody.codes/git/sources/${sourceId}.git/info/refs?service=git-upload-pack`,
+				{ headers: { Authorization: `Bearer ${token}` } },
+			),
+			env,
+		)
+
+	for (let attempt = 0; attempt < 3; attempt += 1) {
+		expect((await infoRefs('forged'))!.status).toBe(401)
+	}
+	// The forged requests were not counted, so the last slot is still free.
+	expect((await infoRefs(artifactToken))!.status).toBe(200)
+
+	const refused = await infoRefs(artifactToken)
+	expect(refused!.status).toBe(429)
+	expect(Number(refused!.headers.get('Retry-After'))).toBeGreaterThan(0)
+	expect(await refused!.text()).toContain(
+		`Rate limit reached (git_operations_per_5_minutes, per organization): ${orgLimit.toLocaleString('en-US')} git operations per 5 minutes per organization.`,
+	)
 })

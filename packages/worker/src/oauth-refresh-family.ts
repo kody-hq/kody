@@ -1,3 +1,5 @@
+import { timingSafeEqualBytes } from '@kody-internal/shared/timing-safe.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import * as Sentry from '@sentry/cloudflare'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import {
@@ -7,6 +9,7 @@ import {
 import { isCloudflareKvTransientHttpErrorMessage } from './cloudflare-kv-platform-error.ts'
 import { rememberCimdLastKnownGood } from './oauth-cimd-last-known-good.ts'
 import { runWithTokenRequestClientId } from './oauth-provider-error-log.ts'
+import { runInKeyedLockChain } from './keyed-lock-chain.ts'
 
 /**
  * MCP hosts on one machine often share a stored OAuth client but keep their
@@ -36,7 +39,7 @@ const refreshFamilySnapshotKeyPrefix =
 const refreshFamilyReplayKeyPrefix =
 	'derived-cache:v1:mcp-oauth-refresh-replay:'
 
-export type RefreshFamilyActionKind =
+type RefreshFamilyActionKind =
 	| 'return-snapshot'
 	| 'return-replay'
 	| 'pass-through'
@@ -122,6 +125,19 @@ export async function hashOAuthToken(token: string) {
 		.join('')
 }
 
+const hashTextEncoder = new TextEncoder()
+
+function hashesMatch(
+	left: string | null | undefined,
+	right: string | null | undefined,
+) {
+	if (typeof left !== 'string' || typeof right !== 'string') return false
+	return timingSafeEqualBytes(
+		hashTextEncoder.encode(left),
+		hashTextEncoder.encode(right),
+	)
+}
+
 export function decideRefreshFamilyAction(input: {
 	presentedHash: string
 	grant: RefreshFamilyGrantIds | null
@@ -144,13 +160,16 @@ export function decideRefreshFamilyAction(input: {
 	if (!snapshotMatchesCurrent) {
 		return { kind: 'pass-through' }
 	}
-	if (input.presentedHash === input.grant.previousRefreshTokenHash) {
+	if (hashesMatch(input.presentedHash, input.grant.previousRefreshTokenHash)) {
 		return { kind: 'return-snapshot' }
 	}
 	return { kind: 'pass-through' }
 }
 
-const refreshFamilyGrantLocks = new Map<string, Promise<void>>()
+// A lock chain, not a memo: an entrant whose request ended rejects for later
+// waiters, which `runInKeyedLockChain` treats as released.
+// oxlint-disable-next-line kody-custom/no-isolate-promise-memo
+const refreshFamilyGrantLocks = new Map<string, Set<Promise<void>>>()
 
 type RefreshFamilyMemoryRecord = {
 	snapshot: RefreshFamilySnapshot
@@ -246,7 +265,7 @@ function resolveRefreshFamilyViews(input: {
 	if (
 		input.kvGrant.currentRefreshTokenHash ===
 			memory.grant.previousRefreshTokenHash ||
-		input.kvGrant.currentRefreshTokenHash === input.presentedHash
+		hashesMatch(input.kvGrant.currentRefreshTokenHash, input.presentedHash)
 	) {
 		return {
 			grant: memory.grant,
@@ -261,31 +280,16 @@ function resolveRefreshFamilyViews(input: {
 	}
 }
 
-async function withRefreshFamilyGrantLock<T>(
+function withRefreshFamilyGrantLock<T>(
 	userId: string,
 	grantId: string,
 	work: () => Promise<T>,
 ): Promise<T> {
-	const key = refreshFamilyGrantLockKey(userId, grantId)
-	let release = () => {}
-	const held = new Promise<void>((resolve) => {
-		release = resolve
+	return runInKeyedLockChain({
+		locks: refreshFamilyGrantLocks,
+		key: refreshFamilyGrantLockKey(userId, grantId),
+		work,
 	})
-	const previous = refreshFamilyGrantLocks.get(key) ?? Promise.resolve()
-	const tail = previous.then(
-		() => held,
-		() => held,
-	)
-	refreshFamilyGrantLocks.set(key, tail)
-	try {
-		await previous.catch(() => undefined)
-		return await work()
-	} finally {
-		release()
-		if (refreshFamilyGrantLocks.get(key) === tail) {
-			refreshFamilyGrantLocks.delete(key)
-		}
-	}
 }
 
 export async function handleMcpOAuthTokenRequest(input: {
@@ -296,7 +300,10 @@ export async function handleMcpOAuthTokenRequest(input: {
 	const formData = await input.request
 		.clone()
 		.formData()
-		.catch(() => null)
+		.catch((error: unknown) => {
+			reportHandledError('handle-mcp-oauth-token-request-form', error)
+			return null
+		})
 	// Token error reports get the public client_id from here (the provider
 	// does not pass them the request, and its body is consumed by then).
 	return runWithTokenRequestClientId(
@@ -464,7 +471,10 @@ async function persistRefreshFamilyFromTokenResponse(input: {
 	const body = (await input.response
 		.clone()
 		.json()
-		.catch(() => null)) as TokenResponseBody | null
+		.catch((error: unknown) => {
+			reportHandledError('persist-refresh-family-token-response-json', error)
+			return null
+		})) as TokenResponseBody | null
 	if (!body || typeof body.refresh_token !== 'string') return
 	if (typeof body.access_token !== 'string') return
 	const parsed = parseOAuthRefreshToken(body.refresh_token)
@@ -576,7 +586,8 @@ async function readRefreshFamilySnapshotAtKey(
 			resource:
 				typeof parsed.resource === 'string' ? parsed.resource : undefined,
 		} satisfies RefreshFamilySnapshot
-	} catch {
+	} catch (error) {
+		reportHandledError('read-refresh-family-snapshot', error)
 		return null
 	}
 }

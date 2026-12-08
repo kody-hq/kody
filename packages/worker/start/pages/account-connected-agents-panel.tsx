@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { Button } from '../components/button.tsx'
 import { publicAsset } from '../public-assets.ts'
 import { toast } from '#client/toast.ts'
 import { useSubmitterScope } from '../use-submitter-scope.ts'
@@ -37,7 +38,6 @@ import {
 	typography,
 } from '#universal/styles/tokens.ts'
 import {
-	getDangerPillCss,
 	getLogoWellCss,
 	getSwapLabelCss,
 } from '#universal/styles/style-primitives.ts'
@@ -93,7 +93,7 @@ export function useAccountConnectedAgents(
 			return (
 				<AccountManagementPanel
 					title="Connected agents"
-					description="AI hosts you approved for this organization. Same-named hosts are grouped. Labels are best-effort from the host name or redirect. Already connected does not block reconnect — use View connect steps for a second login, new machine, or reinstall."
+					description="AI hosts you approved for this organization. Same-named hosts are grouped. Labels are best-effort from the host name or redirect. Already connected does not block reconnect: use View connect steps for a second login, new machine, or reinstall."
 					ariaLabel="Connected agents"
 				>
 					{groups.length > 0 ? (
@@ -220,13 +220,14 @@ export function useAccountConnectedAgents(
 																/>
 															</span>
 														</span>
-														<button
+														<Button
 															type="button"
 															aria-label={
 																revokeIsArmed
 																	? `Confirm revoke ${revokeName}`
 																	: `Revoke ${revokeName}`
 															}
+															variant="danger"
 															css={dangerButtonCss}
 															onBlur={() => setRevokeArmed(null)}
 															onClick={() => {
@@ -250,7 +251,7 @@ export function useAccountConnectedAgents(
 															>
 																Confirm revoke
 															</span>
-														</button>
+														</Button>
 													</li>
 												)
 											})}
@@ -352,7 +353,7 @@ const viewStepsLinkCss: CSSObject = {
 	fontWeight: typography.fontWeight.medium,
 	textDecoration: 'none',
 	whiteSpace: 'nowrap' as const,
-	paddingBlock: '0.2rem',
+	paddingBlock: spacing.xs,
 	'&:hover': {
 		color: colors.text,
 	},
@@ -366,4 +367,4 @@ const connectionRowCss: CSSObject = {
 	paddingInlineStart: spacing.lg,
 }
 
-const dangerButtonCss = [getDangerPillCss({ size: 'sm' }), getSwapLabelCss()]
+const dangerButtonCss = getSwapLabelCss()

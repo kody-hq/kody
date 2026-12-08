@@ -1,5 +1,11 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import { parsePacedD1PartsPointer } from '@kody-internal/shared/backup-d1-paced-read.ts'
 import {
 	pacedD1BackupSchemaVersion,
+	pacedD1ForceFullBaseRequestKey,
+	pacedD1ForcesFullBase,
+	type PacedD1NightManifest,
+	type PacedD1ProgressCursor,
 	pacedD1RetentionTierForDay,
 	pacedD1SealedIndexKey,
 	pacedD1SealedIndexPartKey,
@@ -9,13 +15,12 @@ import {
 	pacedD1StagingIndexKey,
 	pacedD1StagingIndexPartKey,
 	pacedD1StagingManifestKey,
+	pacedD1StagingNightMetaKey,
 	pacedD1StagingPrefix,
 	pacedD1StagingProgressKey,
+	type PacedD1TableManifest,
 	parsePacedD1NightManifest,
 	parsePacedD1ProgressCursor,
-	type PacedD1NightManifest,
-	type PacedD1ProgressCursor,
-	type PacedD1TableManifest,
 } from '@kody-internal/shared/backup-d1-paced.ts'
 import {
 	parsePacedD1IndexLine,
@@ -32,6 +37,7 @@ import {
 	walkPacedD1Table,
 	type PacedD1Database,
 	type PacedD1DiscoveredTable,
+	type PacedD1IndexReader,
 	type PacedD1SchemaSnapshot,
 	type PacedD1TableArtifactWriter,
 	type PacedD1WalkerOptions,
@@ -43,23 +49,22 @@ import {
 } from '#worker/dr/backup-s3.ts'
 import {
 	d1PacedBackupCatchUpLookbackDays,
-	isD1PacedBackupConfigured,
+	d1PacedTodaySealGraceUtcHour,
 	shouldRunD1PacedBackupCatchUpCron,
 	shouldRunD1PacedBackupCron,
 } from '#worker/dr/d1-paced-backup-schedule.ts'
+import {
+	claimD1PacedBackupLease,
+	guardDrBackupS3Writes,
+} from '#worker/dr/d1-paced-backup-lease.ts'
 import {
 	parseD1PacedSources,
 	resolvePacedD1Binding,
 	type PacedD1SourceConfig,
 } from '#worker/dr/d1-paced-backup-sources.ts'
-import {
-	parsePacedD1PartsPointer,
-	sealPacedD1SourceNight,
-} from '#worker/dr/d1-paced-backup-seal.ts'
+import { sealPacedD1SourceNight } from '#worker/dr/d1-paced-backup-seal.ts'
 
 export {
-	d1PacedBackupCatchUpLookbackDays,
-	isD1PacedBackupConfigured,
 	shouldRunD1PacedBackupCatchUpCron,
 	shouldRunD1PacedBackupCron,
 	shouldRunD1PacedBackupWatchdogCron,
@@ -69,15 +74,9 @@ export {
 export {
 	parseD1PacedSources,
 	resolvePacedD1Binding,
-	type PacedD1SourceBinding,
-	type PacedD1SourceConfig,
 } from '#worker/dr/d1-paced-backup-sources.ts'
-export {
-	sealPacedD1SourceNight,
-	type SealPacedD1SourceNightResult,
-} from '#worker/dr/d1-paced-backup-seal.ts'
 
-/** Wall budget for one paced D1 cron tick (same order as DR exporter). */
+/** Default wall budget for a paced D1 tick. Full-base nights use a larger budget. */
 export const d1PacedBackupRunTimeBudgetMs = 45_000
 
 /**
@@ -94,6 +93,21 @@ export const d1PacedBackupPartMaxBytes = 4 * 1024 * 1024
  * `d1PacedBackupPartMaxBytes` on page boundaries.
  */
 export const d1PacedBackupTickByteBudget = 32 * 1024 * 1024
+
+/**
+ * Sunday UTC and operator-requested full-base nights use a larger wall
+ * budget and per-table byte budget because the walk copies every row.
+ * See docs/contributing/disaster-recovery/architecture.md for the measured budget.
+ */
+const d1PacedBackupFullBaseRunTimeBudgetMs = 4 * d1PacedBackupRunTimeBudgetMs
+const d1PacedBackupFullBaseTickByteBudget = 4 * d1PacedBackupTickByteBudget
+
+async function pacedD1NightIsFullBase(s3: DrBackupS3Client, day: string) {
+	return (
+		pacedD1ForcesFullBase(day) ||
+		(await s3.head(pacedD1ForceFullBaseRequestKey(day))).exists
+	)
+}
 
 const utf8Encoder = new TextEncoder()
 
@@ -119,12 +133,18 @@ type NightMeta = {
 	bytesOut: number
 	queryMs: Array<number>
 	wallStartedAtMs: number
+	forceFullBase: boolean
 }
 
 type LaneProgress = {
 	schemaVersion: typeof pacedD1BackupSchemaVersion
 	day: string
 	nextSourceIndex: number
+}
+
+type PrevIndexReader = PacedD1IndexReader & {
+	/** Part to reopen at when resuming after the entries consumed so far. */
+	resumePart: () => number
 }
 
 type PrevNight = {
@@ -134,7 +154,7 @@ type PrevNight = {
 	indexLocation: 'sealed' | 'staging'
 }
 
-export type D1PacedBackupTickMode = 'nightly' | 'catch-up' | 'operator'
+type D1PacedBackupTickMode = 'nightly' | 'catch-up' | 'operator'
 
 export type D1PacedBackupTickResult = {
 	day: string
@@ -155,6 +175,8 @@ export type D1PacedBackupWatchdogResult = {
 	reason?: string
 	incompleteSources: number
 	missingSealedSources: number
+	/** Staged tonight but still sealing; catch-up and freshness own these. */
+	sealPendingSources?: number
 	configuredSources: number
 	expectedSealedDay: string
 }
@@ -167,10 +189,6 @@ function utcDayMinus(day: string, daysBack: number) {
 	const date = new Date(`${day}T00:00:00.000Z`)
 	date.setUTCDate(date.getUTCDate() - daysBack)
 	return date.toISOString().slice(0, 10)
-}
-
-function pacedD1StagingNightMetaKey(day: string, databaseName: string) {
-	return `${pacedD1StagingPrefix(day, databaseName)}night-meta.json`
 }
 
 function pacedD1StagingTableManifestKey(
@@ -249,7 +267,8 @@ async function readTimeTravelBookmark(db: D1Database): Promise<string | null> {
 		return typeof bookmark === 'string' && bookmark.trim().length > 0
 			? bookmark
 			: null
-	} catch {
+	} catch (error) {
+		reportHandledError('read-d1-time-travel-bookmark', error)
 		return null
 	}
 }
@@ -396,7 +415,8 @@ async function loadPreviousNight(input: {
 				manifestSha256: await sha256HexOfText(sealed.text),
 				indexLocation: 'sealed',
 			}
-		} catch {
+		} catch (error) {
+			reportHandledError('read-paced-d1-sealed-manifest', error)
 			// Fall through to staging.
 		}
 	}
@@ -412,26 +432,29 @@ async function loadPreviousNight(input: {
 			manifestSha256: await sha256HexOfText(staging.text),
 			indexLocation: 'staging',
 		}
-	} catch {
+	} catch (error) {
+		reportHandledError('read-paced-d1-staging-manifest', error)
 		return null
 	}
 }
 
 /**
- * Stream previous-night index parts one file at a time so AUDIT-sized indexes
- * never load into the worker heap for a delta merge-join.
+ * Reads the previous night's multipart index one part at a time, starting
+ * at the saved part on resume.
  */
 function createPartsIndexReader(input: {
 	s3: DrBackupS3Client
 	partCount: number
+	startPart: number
 	partKey: (partIndex: number) => string
 	label: string
-}) {
-	let partIndex = 0
+}): PrevIndexReader {
+	let partIndex = Math.min(input.startPart, input.partCount)
+	let partLoaded = false
 	let lines: Array<string> = []
 	let lineIndex = 0
 	let cur: PacedD1IndexEntry | null = null
-	let done = input.partCount === 0
+	let done = partIndex >= input.partCount
 
 	const refill = async () => {
 		while (lineIndex >= lines.length && partIndex < input.partCount) {
@@ -442,6 +465,7 @@ function createPartsIndexReader(input: {
 				)
 			}
 			partIndex += 1
+			partLoaded = true
 			const text = new TextDecoder().decode(bytes)
 			lines = text.length === 0 ? [] : text.replace(/\n$/, '').split('\n')
 			lineIndex = 0
@@ -468,6 +492,11 @@ function createPartsIndexReader(input: {
 			cur = null
 			return value
 		},
+		// Every entry before the loaded part was consumed, so a resume after
+		// the current cursor can start reading at that part.
+		resumePart() {
+			return partLoaded ? partIndex - 1 : partIndex
+		},
 	}
 }
 
@@ -476,7 +505,8 @@ async function openPrevIndex(input: {
 	source: PacedD1SourceConfig
 	prev: PrevNight
 	table: string
-}) {
+	startPart: number
+}): Promise<PrevIndexReader> {
 	const tier = pacedD1RetentionTierForDay(input.prev.day)
 	const key =
 		input.prev.indexLocation === 'sealed'
@@ -496,6 +526,7 @@ async function openPrevIndex(input: {
 			return createPartsIndexReader({
 				s3: input.s3,
 				partCount: pointer.partCount,
+				startPart: input.startPart,
 				label,
 				partKey: (partIndex) =>
 					pacedD1SealedIndexPartKey(
@@ -510,6 +541,7 @@ async function openPrevIndex(input: {
 		return createPartsIndexReader({
 			s3: input.s3,
 			partCount: pointer.partCount,
+			startPart: input.startPart,
 			label,
 			partKey: (partIndex) =>
 				pacedD1StagingIndexPartKey(
@@ -520,7 +552,7 @@ async function openPrevIndex(input: {
 				),
 		})
 	}
-	return createMemoryPacedD1IndexReader(body)
+	return { ...createMemoryPacedD1IndexReader(body), resumePart: () => 0 }
 }
 
 async function loadOrCreateNightMeta(input: {
@@ -544,6 +576,7 @@ async function loadOrCreateNightMeta(input: {
 			if (parsed.schemaHash !== input.schema.schemaHash) {
 				parsed.schemaStableDuringWalk = false
 			}
+			parsed.forceFullBase = parsed.forceFullBase === true
 			return parsed
 		}
 	}
@@ -566,6 +599,9 @@ async function loadOrCreateNightMeta(input: {
 		bytesOut: 0,
 		queryMs: [],
 		wallStartedAtMs: Date.now(),
+		forceFullBase:
+			(await input.s3.getText(pacedD1ForceFullBaseRequestKey(input.day))) !==
+			null,
 	}
 	await input.s3.put(key, `${JSON.stringify(meta)}\n`, {
 		contentType: 'application/json',
@@ -755,6 +791,7 @@ function createInitialProgress(input: {
 		partialChecksum: '0000000000000000',
 		revision: 0,
 		partCount: 0,
+		prevIndexPart: 0,
 	}
 }
 
@@ -867,7 +904,7 @@ async function workSourceTick(input: {
 	timeBudgetMs: number
 	walkerOpts?: Partial<PacedD1WalkerOptions>
 	partMaxBytes?: number
-	tickByteBudget?: number
+	tickByteBudget: number
 }): Promise<{
 	timeBudgetExhausted: boolean
 	tablesCompleted: number
@@ -983,6 +1020,7 @@ async function workSourceTick(input: {
 				partialCount: 0,
 				partialChecksum: '0000000000000000',
 				partCount: 0,
+				prevIndexPart: 0,
 				revision: progress.revision + 1,
 			}
 			const idx = remainingTables.findIndex(
@@ -1000,6 +1038,7 @@ async function workSourceTick(input: {
 			day: input.day,
 			tableSchemaHash: table.schemaHash,
 			prevSchemaHash: prevTable?.schemaHash,
+			forceFullBase: meta.forceFullBase,
 		})
 
 		// Mid-table resume: lastRowid set. Walk-complete-pending-finalize:
@@ -1011,10 +1050,13 @@ async function workSourceTick(input: {
 		const resuming = sameTable && progress.lastRowid !== null
 		let partCount = sameTable ? progress.partCount : 0
 		const writer = createTickTableWriter()
+		const resumePrevIndexPart = resuming ? progress.prevIndexPart : 0
+		let prevIndex: PrevIndexReader | null = null
+		const prevIndexPart = () => prevIndex?.resumePart() ?? resumePrevIndexPart
 		let tickBytesFlushed = 0
 		let stopForByteBudget = false
 		const partMaxBytes = input.partMaxBytes ?? d1PacedBackupPartMaxBytes
-		const tickByteBudget = input.tickByteBudget ?? d1PacedBackupTickByteBudget
+		const tickByteBudget = input.tickByteBudget
 
 		const flushBufferedPart = async (
 			cursor: {
@@ -1055,6 +1097,7 @@ async function workSourceTick(input: {
 				partialUpserts: cursor.upserts,
 				partialDeletes: cursor.deletes,
 				partCount,
+				prevIndexPart: persistMode === 'walk-complete' ? 0 : prevIndexPart(),
 				revision: progress.revision + 1,
 			}
 			await persistProgress(input.s3, progress)
@@ -1106,6 +1149,7 @@ async function workSourceTick(input: {
 				partialCount: 0,
 				partialChecksum: '0000000000000000',
 				partCount: 0,
+				prevIndexPart: 0,
 				revision: progress.revision + 1,
 			}
 			const idx = remainingTables.findIndex(
@@ -1127,13 +1171,16 @@ async function workSourceTick(input: {
 				mode === 'delta' && prevTable
 					? {
 							schemaHash: prevTable.schemaHash,
-							openIndex: () =>
-								openPrevIndex({
+							async openIndex() {
+								prevIndex = await openPrevIndex({
 									s3: input.s3,
 									source: input.source,
 									prev: prev!,
 									table: table.name,
-								}),
+									startPart: resumePrevIndexPart,
+								})
+								return prevIndex
+							},
 						}
 					: null,
 			writer,
@@ -1216,6 +1263,7 @@ async function workSourceTick(input: {
 				partialUpserts: result.upserts,
 				partialDeletes: result.deletes,
 				partCount,
+				prevIndexPart: prevIndexPart(),
 				revision: progress.revision + 1,
 			}
 			await persistProgress(input.s3, progress)
@@ -1255,6 +1303,7 @@ async function workSourceTick(input: {
 			partialCount: 0,
 			partialChecksum: '0000000000000000',
 			partCount: 0,
+			prevIndexPart: 0,
 			revision: progress.revision + 1,
 		}
 		// Drop finished table from the local remaining list.
@@ -1303,9 +1352,6 @@ export async function runD1PacedBackupTick(input: {
 	if (mode === 'catch-up' && !shouldRunD1PacedBackupCatchUpCron(now)) {
 		return empty('outside-nightly-window')
 	}
-	if (!isD1PacedBackupConfigured(input.env)) {
-		return empty('not-configured')
-	}
 	const config = readDrBackupS3Config(input.env)
 	if (!config) return empty('not-configured')
 
@@ -1321,139 +1367,160 @@ export async function runD1PacedBackupTick(input: {
 		return empty('sources-unset')
 	}
 
-	const s3 = input.s3 ?? createDrBackupS3Client(config)
-	if (mode === 'nightly' || mode === 'catch-up') {
-		const stranded = await findStrandedPacedDay({
-			s3,
-			today,
-			lookbackDays: d1PacedBackupCatchUpLookbackDays,
-			sources,
-			env: input.env,
-		})
-		if (stranded) {
-			day = stranded
-		} else if (mode === 'catch-up') {
-			return empty('no-stranded-day')
+	const lease = await claimD1PacedBackupLease(input.env.APP_DB)
+	if (!lease) return empty('lease-held')
+	const s3 = guardDrBackupS3Writes(
+		input.s3 ?? createDrBackupS3Client(config),
+		lease,
+	)
+	try {
+		if (mode === 'nightly' || mode === 'catch-up') {
+			const stranded = await findStrandedPacedDay({
+				s3,
+				today,
+				lookbackDays: d1PacedBackupCatchUpLookbackDays,
+				sources,
+				env: input.env,
+			})
+			if (stranded) {
+				day = stranded
+			} else if (mode === 'catch-up') {
+				return empty('no-stranded-day')
+			}
 		}
-	}
 
-	const timeBudgetMs = input.timeBudgetMs ?? d1PacedBackupRunTimeBudgetMs
-	const startedAtMs = Date.now()
+		const fullBaseNight = await pacedD1NightIsFullBase(s3, day)
+		const timeBudgetMs =
+			input.timeBudgetMs ??
+			(fullBaseNight
+				? d1PacedBackupFullBaseRunTimeBudgetMs
+				: d1PacedBackupRunTimeBudgetMs)
+		const tickByteBudget =
+			input.tickByteBudget ??
+			(fullBaseNight
+				? d1PacedBackupFullBaseTickByteBudget
+				: d1PacedBackupTickByteBudget)
+		const startedAtMs = Date.now()
 
-	// Cheap exit when every bound source already finished and sealed tonight.
-	// Seal may span ticks under the time budget (large APP/AUDIT nights).
-	let allDone = true
-	let bindingsMissing = 0
-	let nightsSealed = 0
-	for (const source of sources) {
-		if (!resolvePacedD1Binding(input.env, source.binding)) {
-			bindingsMissing += 1
-			continue
-		}
-		if (!(await sourceHasManifest(s3, day, source.name))) {
+		// Cheap exit when every bound source already finished and sealed tonight.
+		// Seal may span ticks under the time budget (large APP/AUDIT nights).
+		let allDone = true
+		let bindingsMissing = 0
+		let nightsSealed = 0
+		for (const source of sources) {
+			if (!resolvePacedD1Binding(input.env, source.binding)) {
+				bindingsMissing += 1
+				continue
+			}
+			if (!(await sourceHasManifest(s3, day, source.name))) {
+				allDone = false
+				continue
+			}
+			if (await sourceHasSealedManifest(s3, source, day)) {
+				continue
+			}
 			allDone = false
-			continue
+			if (
+				await ensureSourceSealed({
+					s3,
+					source,
+					day,
+					startedAtMs,
+					timeBudgetMs,
+				})
+			) {
+				nightsSealed += 1
+			}
 		}
-		if (await sourceHasSealedManifest(s3, source, day)) {
-			continue
+		if (allDone) {
+			return {
+				day,
+				mode,
+				skipped: nightsSealed === 0,
+				reason: nightsSealed === 0 ? 'already-complete' : undefined,
+				timeBudgetExhausted: false,
+				sourcesWorked: 0,
+				tablesCompleted: 0,
+				manifestsWritten: 0,
+				nightsSealed,
+				bindingsMissing,
+			}
 		}
-		allDone = false
-		if (
-			await ensureSourceSealed({
+
+		const lane = await loadLaneProgress(s3, day)
+		let sourcesWorked = 0
+		let tablesCompleted = 0
+		let manifestsWritten = 0
+		let timeBudgetExhausted = false
+
+		for (let offset = 0; offset < sources.length; offset += 1) {
+			const index = (lane.nextSourceIndex + offset) % sources.length
+			const source = sources[index]!
+			const db = resolvePacedD1Binding(input.env, source.binding)
+			if (!db) {
+				continue
+			}
+			const alreadyManifest = await sourceHasManifest(s3, day, source.name)
+			const alreadySealed = alreadyManifest
+				? await sourceHasSealedManifest(s3, source, day)
+				: false
+			if (alreadyManifest && alreadySealed) continue
+
+			const result = await workSourceTick({
+				env: input.env,
 				s3,
 				source,
+				db,
 				day,
+				now,
 				startedAtMs,
 				timeBudgetMs,
+				walkerOpts: input.walkerOpts,
+				partMaxBytes: input.partMaxBytes,
+				tickByteBudget,
 			})
-		) {
-			nightsSealed += 1
+			sourcesWorked += 1
+			tablesCompleted += result.tablesCompleted
+			if (result.manifestWritten) manifestsWritten += 1
+			if (result.nightSealed) nightsSealed += 1
+			lane.nextSourceIndex = (index + 1) % sources.length
+			await persistLaneProgress(s3, lane)
+			if (result.timeBudgetExhausted) {
+				timeBudgetExhausted = true
+				break
+			}
+			if (Date.now() - startedAtMs >= timeBudgetMs) {
+				timeBudgetExhausted = true
+				break
+			}
 		}
-	}
-	if (allDone) {
-		return {
+
+		const tickResult: D1PacedBackupTickResult = {
 			day,
 			mode,
-			skipped: nightsSealed === 0,
-			reason: nightsSealed === 0 ? 'already-complete' : undefined,
-			timeBudgetExhausted: false,
-			sourcesWorked: 0,
-			tablesCompleted: 0,
-			manifestsWritten: 0,
+			skipped: false,
+			timeBudgetExhausted,
+			sourcesWorked,
+			tablesCompleted,
+			manifestsWritten,
 			nightsSealed,
 			bindingsMissing,
 		}
+		console.info(
+			'dr_d1_paced_backup_tick',
+			JSON.stringify({ ...tickResult, elapsedMs: Date.now() - startedAtMs }),
+		)
+		return tickResult
+	} finally {
+		await lease.release()
 	}
-
-	const lane = await loadLaneProgress(s3, day)
-	let sourcesWorked = 0
-	let tablesCompleted = 0
-	let manifestsWritten = 0
-	let timeBudgetExhausted = false
-
-	for (let offset = 0; offset < sources.length; offset += 1) {
-		const index = (lane.nextSourceIndex + offset) % sources.length
-		const source = sources[index]!
-		const db = resolvePacedD1Binding(input.env, source.binding)
-		if (!db) {
-			continue
-		}
-		const alreadyManifest = await sourceHasManifest(s3, day, source.name)
-		const alreadySealed = alreadyManifest
-			? await sourceHasSealedManifest(s3, source, day)
-			: false
-		if (alreadyManifest && alreadySealed) continue
-
-		const result = await workSourceTick({
-			env: input.env,
-			s3,
-			source,
-			db,
-			day,
-			now,
-			startedAtMs,
-			timeBudgetMs,
-			walkerOpts: input.walkerOpts,
-			partMaxBytes: input.partMaxBytes,
-			tickByteBudget: input.tickByteBudget,
-		})
-		sourcesWorked += 1
-		tablesCompleted += result.tablesCompleted
-		if (result.manifestWritten) manifestsWritten += 1
-		if (result.nightSealed) nightsSealed += 1
-		lane.nextSourceIndex = (index + 1) % sources.length
-		await persistLaneProgress(s3, lane)
-		if (result.timeBudgetExhausted) {
-			timeBudgetExhausted = true
-			break
-		}
-		if (Date.now() - startedAtMs >= timeBudgetMs) {
-			timeBudgetExhausted = true
-			break
-		}
-	}
-
-	const tickResult: D1PacedBackupTickResult = {
-		day,
-		mode,
-		skipped: false,
-		timeBudgetExhausted,
-		sourcesWorked,
-		tablesCompleted,
-		manifestsWritten,
-		nightsSealed,
-		bindingsMissing,
-	}
-	console.info(
-		'dr_d1_paced_backup_tick',
-		JSON.stringify({ ...tickResult, elapsedMs: Date.now() - startedAtMs }),
-	)
-	return tickResult
 }
 
 /**
- * After the nightly window: require staging + sealed manifests for today.
- * Also require yesterday's sealed night so a missed seal cannot rot quietly.
+ * After the nightly window: require staging for today and yesterday's sealed
+ * night so a missed seal cannot rot quietly. A source staged tonight but not
+ * yet sealed is seal lag: daytime catch-up keeps sealing it, and hourly
+ * freshness pages if it is still unsealed after the grace hour.
  */
 export async function runD1PacedBackupWatchdogTick(input: {
 	env: Env
@@ -1463,17 +1530,6 @@ export async function runD1PacedBackupWatchdogTick(input: {
 	const day = formatUtcDay(input.now)
 	const expectedSealedDay = day
 	const yesterday = utcDayMinus(day, 1)
-	if (!isD1PacedBackupConfigured(input.env)) {
-		return {
-			day,
-			skipped: true,
-			reason: 'not-configured',
-			incompleteSources: 0,
-			missingSealedSources: 0,
-			configuredSources: 0,
-			expectedSealedDay,
-		}
-	}
 	const config = readDrBackupS3Config(input.env)
 	if (!config) {
 		return {
@@ -1490,6 +1546,7 @@ export async function runD1PacedBackupWatchdogTick(input: {
 	const s3 = input.s3 ?? createDrBackupS3Client(config)
 	let incomplete = 0
 	let missingSealed = 0
+	let sealPending = 0
 	let configured = 0
 	const missing: Array<string> = []
 	for (const source of sources) {
@@ -1504,11 +1561,13 @@ export async function runD1PacedBackupWatchdogTick(input: {
 		)
 		if (!hasStaging) {
 			incomplete += 1
-			missing.push(`${source.name}:staging:${day}`)
-		}
-		if (!hasSealedToday) {
 			missingSealed += 1
-			missing.push(`${source.name}:sealed:${day}`)
+			missing.push(
+				`${source.name}:staging:${day}`,
+				`${source.name}:sealed:${day}`,
+			)
+		} else if (!hasSealedToday) {
+			sealPending += 1
 		}
 		// Yesterday seal is required only when yesterday staging existed (seal
 		// lag). The first successful paced night must not page for a missing
@@ -1529,9 +1588,10 @@ export async function runD1PacedBackupWatchdogTick(input: {
 	const result: D1PacedBackupWatchdogResult = {
 		day,
 		skipped: ok,
-		reason: ok ? 'complete' : undefined,
+		reason: ok ? (sealPending > 0 ? 'seal-pending' : 'complete') : undefined,
 		incompleteSources: incomplete,
 		missingSealedSources: missingSealed,
+		sealPendingSources: sealPending,
 		configuredSources: configured,
 		expectedSealedDay,
 	}
@@ -1544,28 +1604,21 @@ export async function runD1PacedBackupWatchdogTick(input: {
 	return result
 }
 
-/** Mid-day freshness: sealed paced night for yesterday must exist. */
+/**
+ * Hourly check for staged sources that are still waiting to seal: yesterday's
+ * always, and today's once catch-up has had until the grace hour to seal them.
+ */
 export async function runD1PacedFreshnessTick(input: {
 	env: Env
 	now: Date
 	s3?: DrBackupS3Client
 }): Promise<D1PacedBackupWatchdogResult> {
 	const today = formatUtcDay(input.now)
-	// Hourly freshness always floors on yesterday so enabling the lane mid-day
-	// (after 06:15) does not page until a paced night has had a chance to run.
-	// The 06:15 watchdog is what asserts today's seal after the nightly window.
-	const expectedSealedDay = utcDayMinus(today, 1)
-	if (!isD1PacedBackupConfigured(input.env)) {
-		return {
-			day: today,
-			skipped: true,
-			reason: 'not-configured',
-			incompleteSources: 0,
-			missingSealedSources: 0,
-			configuredSources: 0,
-			expectedSealedDay,
-		}
+	const requiredDays = [utcDayMinus(today, 1)]
+	if (input.now.getUTCHours() >= d1PacedTodaySealGraceUtcHour) {
+		requiredDays.push(today)
 	}
+	const expectedSealedDay = requiredDays.at(-1)!
 	const config = readDrBackupS3Config(input.env)
 	if (!config) {
 		return {
@@ -1586,16 +1639,14 @@ export async function runD1PacedFreshnessTick(input: {
 	for (const source of sources) {
 		if (!resolvePacedD1Binding(input.env, source.binding)) continue
 		configured += 1
-		if (await sourceHasSealedManifest(s3, source, expectedSealedDay)) {
-			continue
+		for (const sealedDay of requiredDays) {
+			if (await sourceHasSealedManifest(s3, source, sealedDay)) continue
+			// No staging for that day means the lane never ran it (e.g. just
+			// enabled) — do not page. Staging without seal is seal lag.
+			if (!(await sourceHasManifest(s3, sealedDay, source.name))) continue
+			missingSealed += 1
+			missing.push(`${source.name}:${sealedDay}`)
 		}
-		// No staging for that day means the lane never ran it (e.g. just
-		// enabled) — do not page. Staging without seal is seal lag.
-		if (!(await sourceHasManifest(s3, expectedSealedDay, source.name))) {
-			continue
-		}
-		missingSealed += 1
-		missing.push(source.name)
 	}
 	const result: D1PacedBackupWatchdogResult = {
 		day: today,
@@ -1609,7 +1660,7 @@ export async function runD1PacedFreshnessTick(input: {
 	console.info('dr_d1_paced_freshness', JSON.stringify(result))
 	if (missingSealed > 0) {
 		throw new Error(
-			`paced D1 sealed night missing for ${expectedSealedDay}: ${missing.join(', ')} (${missingSealed}/${configured})`,
+			`paced D1 sealed night missing: ${missing.join(', ')} (${missingSealed} across ${configured} sources)`,
 		)
 	}
 	return result

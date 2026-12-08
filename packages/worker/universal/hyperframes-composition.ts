@@ -55,7 +55,7 @@ export function prepareHyperframesComposition(
 		(key, value: unknown) => (key === 'notes' ? undefined : value),
 	).replaceAll('<', '\\u003c')
 	const authored = JSON.parse(island) as {
-		slides: Array<{ sceneId: string; fragments: number[] }>
+		slides: Array<{ sceneId: string; fragments: Array<number> }>
 	}
 	const manifest = slides
 		? {

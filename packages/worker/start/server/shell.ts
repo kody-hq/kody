@@ -86,7 +86,6 @@ export const loadShell = createServerFn({ method: 'GET' })
 			{ setAuthSessionSecret },
 			{ getEnv },
 			{ getCanonicalAppBaseUrl },
-			{ loadYoutubeWatchLoaderData },
 			{ parseYoutubeWatchSearch },
 			{ recordServerTiming },
 		] = await Promise.all([
@@ -97,14 +96,13 @@ export const loadShell = createServerFn({ method: 'GET' })
 			import('../../src/app/auth-session.ts'),
 			import('../../src/app/env.ts'),
 			import('../../src/app-base-url.ts'),
-			import('../../src/app/youtube-watch-ssr.ts'),
 			import('../../universal/youtube-watch.ts'),
 			import('../../src/request-context.ts'),
 		])
 		const appEnv = getEnv(env)
 		setAuthSessionSecret(appEnv.COOKIE_SECRET)
 		const request = getRequest()
-		const [{ session, setCookie }, resolvedAuth] = await Promise.all([
+		const sessionRead = Promise.all([
 			recordServerTiming(
 				'session',
 				() => loadSessionInfo(request, env, data.pathname),
@@ -112,16 +110,24 @@ export const loadShell = createServerFn({ method: 'GET' })
 			),
 			loadResolvedRequestAuth(request, env),
 		])
+		const [[{ session, setCookie }, resolvedAuth], youtubeWatch] =
+			await Promise.all([
+				sessionRead,
+				parseYoutubeWatchSearch(data.search)
+					? import('../../src/app/youtube-watch-ssr.ts').then(
+							({ loadYoutubeWatchLoaderData }) =>
+								loadYoutubeWatchLoaderData({ env }),
+						)
+					: undefined,
+			])
 		if (setCookie) setResponseHeader('Set-Cookie', setCookie)
-		const youtubeWatch = await loadYoutubeWatchLoaderData({
-			env,
-			loadPlaylists: parseYoutubeWatchSearch(data.search) !== null,
-		})
 		return {
 			actorKey:
 				session && resolvedAuth.user ? resolvedAuth.user.mcpUser.userId : null,
 			session,
-			buildId: normalizeDeploySkewBuildId(appEnv.APP_COMMIT_SHA),
+			buildId: normalizeDeploySkewBuildId(
+				appEnv.APP_BUILD_SHA ?? appEnv.APP_COMMIT_SHA,
+			),
 			sentryConfig: buildSsrSentryClientConfig({
 				dsn: appEnv.SENTRY_DSN,
 				environment: appEnv.SENTRY_ENVIRONMENT,
@@ -136,3 +142,17 @@ export const loadShell = createServerFn({ method: 'GET' })
 			}),
 		}
 	})
+
+export const loadWorkspaceInviteCount = createServerFn({
+	method: 'GET',
+}).handler(async () => {
+	const [{ loadPersonalCollection }, { listPendingInvitesForViewer }] =
+		await Promise.all([
+			import('./collection-context.ts'),
+			import('../../src/app/account-organizations-data.ts'),
+		])
+	const { bindings, user } = await loadPersonalCollection(
+		'/account/organizations',
+	)
+	return (await listPendingInvitesForViewer(bindings, user)).length
+})

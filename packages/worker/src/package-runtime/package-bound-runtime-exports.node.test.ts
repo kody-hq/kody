@@ -39,6 +39,7 @@ test('every kody:runtime export is either package-bound or shared for a stated r
 	const publicExports = [
 		...kodyRuntimeSharedExportNames,
 		'packageStorage',
+		'readOnlyPackageStorage',
 		'packageSecrets',
 	]
 	expect(
@@ -72,7 +73,9 @@ test('hosted and local facades bind the same exports with the same creators', ()
 			expect(line![1]).toMatch(
 				entry.creator === '__kodyCreatePackageBoundCredentialRuntime'
 					? new RegExp(`^__kodyPackageCredentialRuntime\\.${entry.name}$`)
-					: new RegExp(`^${entry.creator}\\("pkg-a"\\)$`),
+					: new RegExp(
+							`^${entry.creator}\\("pkg-a"${'options' in entry ? `, ${entry.options.replace(/[{}]/g, '\\$&')}` : ''}\\)$`,
+						),
 			)
 		}
 	}
@@ -126,6 +129,39 @@ async function loadHostedPackageRuntime(
 		run: <T>(callback: () => Promise<T>) => storage.run(runtime, callback),
 	}))
 }
+
+test("an imported package's packageContext names that package, not the run", async () => {
+	type Context = Record<string, unknown>
+	const read = async (runContext: Context | null) => {
+		const { module, run } = await loadHostedPackageRuntime('pkg-own', {
+			packageContext: runContext,
+		})
+		const context = module.packageContext as Context
+		return await run(async () => ({
+			packageId: context.packageId,
+			appBasePath: context.appBasePath,
+			viaDefault: (module.default.packageContext as Context).packageId,
+		}))
+	}
+	// Ad hoc execute has no run package; another package's run has its own.
+	expect(await read(null)).toEqual({
+		packageId: 'pkg-own',
+		appBasePath: undefined,
+		viaDefault: 'pkg-own',
+	})
+	expect(
+		await read({ packageId: 'pkg-caller', appBasePath: '/caller' }),
+	).toEqual({
+		packageId: 'pkg-own',
+		appBasePath: undefined,
+		viaDefault: 'pkg-own',
+	})
+	expect(await read({ packageId: 'pkg-own', appBasePath: '/own' })).toEqual({
+		packageId: 'pkg-own',
+		appBasePath: '/own',
+		viaDefault: 'pkg-own',
+	})
+})
 
 test("an imported package's createAuthenticatedFetch and oauthClientCredentials act through its binding", async () => {
 	const runLevel: Array<string> = []

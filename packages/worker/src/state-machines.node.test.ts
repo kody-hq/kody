@@ -79,9 +79,16 @@ test('every production lifecycle or status enum is registered for documentation'
 				/\.[cm]?[jt]sx?$/.test(path) &&
 				!/\.(test|spec)\./.test(path)
 			) {
+				const text = readFileSync(resolve(root, path), 'utf8')
+				// Parsing every file is slow under a contended full suite.
+				if (
+					!text.includes('defineStatusEnum') &&
+					!text.includes('createMachine')
+				)
+					continue
 				const source = ts.createSourceFile(
 					path,
-					readFileSync(resolve(root, path), 'utf8'),
+					text,
 					ts.ScriptTarget.Latest,
 					true,
 				)

@@ -1,13 +1,10 @@
 /**
- * Who a package app runs as (ADR 0068 amendment 2026-10-24).
+ * Who a package app acts as (ADRs 0068 and 0104).
  *
- * Every package app runs as one person in the org that owns it: the runs-as
- * person an owner chose, or else the publisher. That person pays and their
- * credentials are used; visitors only bring their identity. The person is
- * checked live (not deleted or suspended, still a member of the owning org)
- * on every use, with their role there right now, the way triggers act as
- * their enabler. When nobody qualifies, the app fails with an owner-facing
- * message instead of running as nobody.
+ * The app acts as its last publisher, through their derived profile. Nobody
+ * picks someone else, and an app with no known publisher fails closed. The
+ * cached resolver checks for a live account, an org role, and a ready
+ * profile. Missing authority returns an owner-facing error.
  */
 import {
 	personIdFromStored,
@@ -27,11 +24,13 @@ import { packageAppVisitorNeedScope } from '#app/package-app-oauth-scopes.ts'
 import type { PackageAppCredentialAuthority } from '#worker/credentials/credential-client.ts'
 import { isPackageCredentialSuppliersEnabled } from '#worker/credentials/credential-suppliers-flag.ts'
 import { PromiseLruCache } from '#worker/package-registry/published-package-cache.ts'
+import { getSavedPackageById } from '#worker/package-registry/repo.ts'
 import {
 	loadOrgBindingForOrg,
 	loadOrgBindingForPerson,
 } from '#worker/orgs/repo.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
+import { loadPackageAppProfile } from './package-app-profile.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 
 export class PackageAppCapabilityNotDeclaredError extends Error {
@@ -61,7 +60,7 @@ export type PackageAppAuthorityScope = {
 }
 
 /** Where the runs-as person came from. */
-export type PackageAppRunsAsSource = 'explicit' | 'publisher' | 'personal-org'
+export type PackageAppRunsAsSource = 'publisher'
 
 export type PackageAppRunsAs =
 	| {
@@ -77,15 +76,17 @@ export type PackageAppRunsAs =
 	  }
 	| {
 			status: 'unavailable'
-			reason: 'not-set' | 'person-unavailable'
+			reason: 'not-set' | 'person-unavailable' | 'profile-unavailable'
 			message: string
 	  }
 
 export const packageAppRunsAsUnavailableMessages = {
 	'not-set':
-		'This app has no one to run as. An owner of its org must publish it again or choose who it runs as.',
+		'This app has no one to run as. An owner of its org must publish it again, as the person the app should act as.',
 	'person-unavailable':
-		'This app runs as a person who can no longer act for its org. An owner of its org must choose who it runs as.',
+		"This app's publisher can no longer act for its org. An owner of its org must publish it again, as the person the app should act as.",
+	'profile-unavailable':
+		"This app's access was revoked or has not been set up. Its publisher must publish it again, as the person the app should act as.",
 	'lookup-failed': 'Kody could not check who this app runs as. Try again.',
 } as const
 
@@ -123,10 +124,7 @@ export class PackageAppVisitorConsentError extends Error {
 	}
 }
 
-/**
- * Seconds, not minutes: a removed or suspended runs-as person stops acting
- * for the app within this window.
- */
+/** How long an isolate reuses its runs-as lookup result. */
 export const packageAppRunsAsCacheTtlMs = 5_000
 
 const runsAsCache = new PromiseLruCache<PackageAppRunsAs>({
@@ -148,132 +146,151 @@ export async function loadPackageAppRunsAs(input: {
 }): Promise<PackageAppRunsAs> {
 	return await runsAsCache.getOrCreate({
 		cacheKey: cacheKey(input.scope),
-		create: () => resolveRunsAs(input.env.APP_DB, input.scope),
+		create: () => readPackageAppRunsAs(input.env.APP_DB, input.scope),
 	})
 }
 
-type Candidate = { personId: string; source: PackageAppRunsAsSource }
-
-async function resolveCandidate(
-	db: D1Database,
-	scope: PackageAppAuthorityScope,
-): Promise<Candidate | null> {
-	const row = await db
-		.prepare(
-			`SELECT runs_as_person_id, published_by_person_id, publisher_unknown
-			 FROM package_app_authority
-			 WHERE package_id = ? AND owner_id = ?`,
+export function prewarmPackageAppRunsAs(input: {
+	env: Pick<Env, 'APP_DB'>
+	scope: PackageAppAuthorityScope
+}) {
+	if (!input.env.APP_DB) return
+	void loadPackageAppRunsAs({
+		env: input.env,
+		scope: input.scope,
+	}).catch((error) => {
+		console.warn(
+			JSON.stringify({
+				event: 'package_app_runs_as_prewarm_failed',
+				packageId: input.scope.packageId,
+				error: error instanceof Error ? error.name : 'unknown',
+			}),
 		)
-		.bind(scope.packageId, scope.orgId)
-		.first<{
-			runs_as_person_id: string | null
-			published_by_person_id: string | null
-			publisher_unknown: number | null
-		}>()
-	const explicit = row?.runs_as_person_id?.trim()
-	if (explicit) return { personId: explicit, source: 'explicit' }
-	if (row?.publisher_unknown === 1) return null
-	const publisher = row?.published_by_person_id?.trim()
-	if (publisher) return { personId: publisher, source: 'publisher' }
-	const personal = await db
-		.prepare(
-			`SELECT stable_user_id FROM users
-			 WHERE (personal_org_id = ? OR stable_user_id = ?)${andLiveDeletedAtSql()}
-			 LIMIT 1`,
-		)
-		.bind(scope.orgId, scope.orgId)
-		.first<{ stable_user_id: string }>()
-	if (personal?.stable_user_id) {
-		return { personId: personal.stable_user_id, source: 'personal-org' }
-	}
-	return null
+	})
 }
 
-async function resolveRunsAs(
+export async function readPackageAppRunsAs(
 	db: D1Database,
 	scope: PackageAppAuthorityScope,
 ): Promise<PackageAppRunsAs> {
-	const candidate = await resolveCandidate(db, scope)
-	if (!candidate) {
+	const row = await db
+		.prepare(
+			`SELECT a.published_by_person_id,
+			        u.stable_user_id,
+			        u.username,
+			        u.email,
+			        u.display_name
+			 FROM package_app_authority a
+			 LEFT JOIN users u
+			   ON u.stable_user_id = a.published_by_person_id
+			  AND u.suspended_at IS NULL
+			  AND u.deleting_at IS NULL${andLiveDeletedAtSql('u')}
+			 WHERE a.package_id = ? AND a.owner_id = ?
+			 LIMIT 1`,
+		)
+		.bind(scope.packageId, scope.orgId)
+		.first<{
+			published_by_person_id: string | null
+			stable_user_id: string | null
+			username: string | null
+			email: string | null
+			display_name: string | null
+		}>()
+	const publisher = row?.published_by_person_id?.trim() || null
+	if (!publisher) {
 		return {
 			status: 'unavailable',
 			reason: 'not-set',
 			message: packageAppRunsAsUnavailableMessages['not-set'],
 		}
 	}
-	const person = await db
-		.prepare(
-			`SELECT stable_user_id, username, email, display_name FROM users
-			 WHERE stable_user_id = ?
-			   AND suspended_at IS NULL
-			   AND deleting_at IS NULL${andLiveDeletedAtSql()}
-			 LIMIT 1`,
-		)
-		.bind(candidate.personId)
-		.first<{
-			stable_user_id: string
-			username: string | null
-			email: string | null
-			display_name: string | null
-		}>()
-	const binding = person
-		? await loadOrgBindingForOrg(db, person.stable_user_id, scope.orgId)
-		: null
-	if (!person || !binding?.role) {
+	if (!row?.stable_user_id) {
 		return {
 			status: 'unavailable',
 			reason: 'person-unavailable',
 			message: packageAppRunsAsUnavailableMessages['person-unavailable'],
 		}
 	}
-	const personId = personIdFromStored(person.stable_user_id)
-	const username = person.username ?? ''
+	const [bindingResult, profileResult] = await Promise.allSettled([
+		loadOrgBindingForOrg(db, row.stable_user_id, scope.orgId),
+		loadPackageAppProfile({
+			db,
+			orgId: scope.orgId,
+			packageId: scope.packageId,
+			publisherId: row.stable_user_id,
+		}),
+	])
+	if (bindingResult.status === 'rejected') {
+		throw bindingResult.reason
+	}
+	const binding = bindingResult.value
+	if (!binding?.role) {
+		return {
+			status: 'unavailable',
+			reason: 'person-unavailable',
+			message: packageAppRunsAsUnavailableMessages['person-unavailable'],
+		}
+	}
+	if (profileResult.status === 'rejected') {
+		throw profileResult.reason
+	}
+	const profile = profileResult.value
+	const personId = personIdFromStored(row.stable_user_id)
+	const username = row.username ?? ''
+	if (profile.status !== 'ready') {
+		return {
+			status: 'unavailable',
+			reason: 'profile-unavailable',
+			message: packageAppRunsAsUnavailableMessages['profile-unavailable'],
+		}
+	}
 	return {
 		status: 'ready',
 		personId,
-		source: candidate.source,
+		source: 'publisher',
 		role: binding.role,
-		email: person.email ?? '',
+		email: row.email ?? '',
 		username,
-		displayName: person.display_name?.trim() || username,
+		displayName: row.display_name?.trim() || username,
 		request: deriveRequestContext({
 			user: { userId: personId, username: username || undefined },
 			source: { kind: 'package-app' },
 			orgBinding: binding,
+			profileId: profile.profileId,
+			profileChain: profile.chain,
+			profileOrgId: scope.orgId,
 		}),
 	}
 }
 
-/**
- * Record who published an app package, so it runs as them by default. A
- * publisher who is not an owner clears an explicit runs-as person other than
- * themselves: otherwise their new code would act with that person's
- * authority.
- */
+/** Record who published the app. Publishing as someone else moves the app to them. */
 export async function recordPackageAppPublisher(input: {
 	db: D1Database
 	scope: PackageAppAuthorityScope
 	personId: string
-	publisherIsOwner: boolean
+	attempt?: { sourceId: string; attempt: number }
 	now?: Date
-}) {
+}): Promise<boolean> {
 	const personId = input.personId.trim()
-	if (!personId) return
-	await input.db
-		.prepare(
-			`INSERT INTO package_app_authority
+	if (!personId) return false
+	const insert = input.attempt
+		? `INSERT INTO package_app_authority
 			 (package_id, owner_id, published_by_person_id, updated_at)
-			 VALUES (?, ?, ?, ?)
+			 SELECT ?, ?, ?, ?
+			 WHERE EXISTS (
+				SELECT 1 FROM entity_sources
+				WHERE id = ? AND publish_attempt_seq = ?
+			 )`
+		: `INSERT INTO package_app_authority
+			 (package_id, owner_id, published_by_person_id, updated_at)
+			 VALUES (?, ?, ?, ?)`
+	const result = await input.db
+		.prepare(
+			`${insert}
 			 ON CONFLICT(package_id) DO UPDATE SET
 				owner_id = excluded.owner_id,
 				published_by_person_id = excluded.published_by_person_id,
 				publisher_unknown = 0,
-				runs_as_person_id = CASE
-					WHEN ? = 1 THEN package_app_authority.runs_as_person_id
-					WHEN package_app_authority.runs_as_person_id = excluded.published_by_person_id
-						THEN package_app_authority.runs_as_person_id
-					ELSE NULL
-				END,
 				updated_at = excluded.updated_at`,
 		)
 		.bind(
@@ -281,31 +298,41 @@ export async function recordPackageAppPublisher(input: {
 			input.scope.orgId,
 			personId,
 			(input.now ?? new Date()).toISOString(),
-			input.publisherIsOwner ? 1 : 0,
+			...(input.attempt ? [input.attempt.sourceId, input.attempt.attempt] : []),
 		)
 		.run()
-	forgetPackageAppRunsAs(input.scope)
+	const changed = (result.meta.changes ?? 0) > 0
+	if (changed) forgetPackageAppRunsAs(input.scope)
+	return changed
 }
 
 /**
- * Someone published without a known person: forget the publisher and any
- * explicit runs-as person so the new code never runs as them. The app fails
- * closed until a known person publishes or an owner picks someone.
+ * Clear stale publisher attribution. The app then fails closed until a publish
+ * by a known person records a publisher again.
  */
 export async function recordPackageAppPublisherUnknown(input: {
 	db: D1Database
 	scope: PackageAppAuthorityScope
+	attempt?: { sourceId: string; attempt: number }
 	now?: Date
-}) {
-	await input.db
-		.prepare(
-			`INSERT INTO package_app_authority
+}): Promise<boolean> {
+	const insert = input.attempt
+		? `INSERT INTO package_app_authority
 			 (package_id, owner_id, publisher_unknown, updated_at)
-			 VALUES (?, ?, 1, ?)
+			 SELECT ?, ?, 1, ?
+			 WHERE EXISTS (
+				SELECT 1 FROM entity_sources
+				WHERE id = ? AND publish_attempt_seq = ?
+			 )`
+		: `INSERT INTO package_app_authority
+			 (package_id, owner_id, publisher_unknown, updated_at)
+			 VALUES (?, ?, 1, ?)`
+	const result = await input.db
+		.prepare(
+			`${insert}
 			 ON CONFLICT(package_id) DO UPDATE SET
 				owner_id = excluded.owner_id,
 				published_by_person_id = NULL,
-				runs_as_person_id = NULL,
 				publisher_unknown = 1,
 				updated_at = excluded.updated_at`,
 		)
@@ -313,62 +340,268 @@ export async function recordPackageAppPublisherUnknown(input: {
 			input.scope.packageId,
 			input.scope.orgId,
 			(input.now ?? new Date()).toISOString(),
+			...(input.attempt ? [input.attempt.sourceId, input.attempt.attempt] : []),
 		)
 		.run()
-	forgetPackageAppRunsAs(input.scope)
+	const changed = (result.meta.changes ?? 0) > 0
+	if (changed) forgetPackageAppRunsAs(input.scope)
+	return changed
+}
+
+/**
+ * Note who asked to publish a commit that will finish in the durable
+ * workflow, or who pushed it over git (the five-minute reconcile publishes it
+ * later). Nothing about the live app changes: the person becomes the
+ * publisher only when that commit is published (`recordPackageAppPublish`).
+ * The latest person to ask for a commit, or push it, replaces an earlier one,
+ * so publishing the same commit again as someone else moves the app to them
+ * (ADR 0104). Notes are kept
+ * for a week, so a finish step that is retried still finds its requester.
+ */
+export async function notePackageAppPublishRequester(input: {
+	db: D1Database
+	scope: PackageAppAuthorityScope
+	personId: string
+	commit: string
+	now?: Date
+}) {
+	const now = input.now ?? new Date()
+	await input.db.batch([
+		input.db
+			.prepare(
+				`DELETE FROM package_app_publish_requests
+				 WHERE package_id = ? AND created_at < ?`,
+			)
+			.bind(
+				input.scope.packageId,
+				new Date(now.getTime() - publishRequestRetentionMs).toISOString(),
+			),
+		input.db
+			.prepare(
+				`INSERT INTO package_app_publish_requests
+				 (package_id, commit_sha, owner_id, person_id, created_at)
+				 VALUES (?, ?, ?, ?, ?)
+				 ON CONFLICT(package_id, commit_sha) DO UPDATE SET
+				   person_id = excluded.person_id, created_at = excluded.created_at`,
+			)
+			.bind(
+				input.scope.packageId,
+				input.commit,
+				input.scope.orgId,
+				input.personId,
+				now.toISOString(),
+			),
+	])
+}
+
+const publishRequestRetentionMs = 7 * 24 * 60 * 60 * 1000
+
+async function loadPublishRequester(
+	db: D1Database,
+	scope: PackageAppAuthorityScope,
+	commit: string,
+) {
+	const row = await db
+		.prepare(
+			`SELECT person_id FROM package_app_publish_requests
+			 WHERE package_id = ? AND commit_sha = ? AND owner_id = ?`,
+		)
+		.bind(scope.packageId, commit, scope.orgId)
+		.first<{ person_id: string | null }>()
+	return row?.person_id?.trim() || null
 }
 
 /**
  * Record the person behind a publish (null: no known person). Call before the
- * new code serves, so it never runs as someone the publisher could not act as.
+ * new code serves.
+ *
+ * A publish that finishes in the durable workflow acts as the owning org,
+ * which is not a person. The publisher is then whoever asked for that commit
+ * (`notePackageAppPublishRequester`). Any other actor who is not a live member
+ * of the owning org counts as no known person, so new code never keeps
+ * running as the previous publisher.
  */
 export async function recordPackageAppPublish(input: {
 	db: D1Database
 	scope: PackageAppAuthorityScope
 	personId: string | null
+	commit?: string | null
 }) {
-	if (input.personId === null) {
-		await recordPackageAppPublisherUnknown({ db: input.db, scope: input.scope })
+	const personId = await resolvePackageAppPublishingPerson(input)
+	if (personId === null) {
+		await recordPackageAppPublisherUnknown({
+			db: input.db,
+			scope: input.scope,
+		})
 		return
 	}
-	const binding = await loadOrgBindingForOrg(
-		input.db,
-		input.personId,
-		input.scope.orgId,
-	)
 	await recordPackageAppPublisher({
 		db: input.db,
 		scope: input.scope,
-		personId: input.personId,
-		publisherIsOwner: binding?.role === 'owner' || binding?.role === 'admin',
+		personId,
 	})
 }
 
-/** Choose who an app runs as; null goes back to the publisher. */
-export async function setPackageAppRunsAsPerson(input: {
+/**
+ * The person with a live binding to the owning org who asked for, or pushed,
+ * this commit (`notePackageAppPublishRequester`), or null. A grant-only
+ * collaborator counts, so their code is recorded as theirs and fails closed
+ * instead of running as the org owner.
+ */
+export async function findPackageAppPublishRequester(input: {
 	db: D1Database
 	scope: PackageAppAuthorityScope
-	personId: string | null
-	now?: Date
+	commit: string
+}) {
+	const requester = await loadPublishRequester(
+		input.db,
+		input.scope,
+		input.commit,
+	)
+	if (!requester) return null
+	const binding = await loadOrgBindingForOrg(
+		input.db,
+		requester,
+		input.scope.orgId,
+	)
+	return binding ? requester : null
+}
+
+/**
+ * Note who minted a write token for a package's git remote. Rows stay until a
+ * reconcile publish settles, so a push held by a lock keeps its pusher.
+ */
+export async function notePackageGitWriteMinter(input: {
+	db: D1Database
+	scope: PackageAppAuthorityScope
+	personId: string
+	expiresAt: string
 }) {
 	await input.db
 		.prepare(
-			`INSERT INTO package_app_authority
-			 (package_id, owner_id, runs_as_person_id, updated_at)
+			`INSERT INTO package_git_write_minters
+			 (package_id, owner_id, person_id, expires_at)
 			 VALUES (?, ?, ?, ?)
-			 ON CONFLICT(package_id) DO UPDATE SET
+			 ON CONFLICT(package_id, person_id) DO UPDATE SET
 				owner_id = excluded.owner_id,
-				runs_as_person_id = excluded.runs_as_person_id,
-				updated_at = excluded.updated_at`,
+				expires_at = MAX(expires_at, excluded.expires_at)`,
 		)
 		.bind(
 			input.scope.packageId,
 			input.scope.orgId,
-			input.personId?.trim() || null,
-			(input.now ?? new Date()).toISOString(),
+			input.personId,
+			input.expiresAt,
 		)
 		.run()
-	forgetPackageAppRunsAs(input.scope)
+}
+
+/** After a reconcile publish settles: expired tokens cannot push anything newer. */
+export async function clearExpiredPackageGitWriteMinters(input: {
+	db: D1Database
+	scope: PackageAppAuthorityScope
+	now?: Date
+}) {
+	await input.db
+		.prepare(
+			`DELETE FROM package_git_write_minters
+			 WHERE package_id = ? AND expires_at < ?`,
+		)
+		.bind(input.scope.packageId, (input.now ?? new Date()).toISOString())
+		.run()
+}
+
+/**
+ * Who to publish a pushed HEAD as: whoever pushed that commit through the Kody
+ * git remote, else the one person holding a write token minted since the last
+ * settled publish (tokens push straight to Artifacts). With several holders, a
+ * collaborator without an org role wins so their code fails closed; several
+ * members are unknown.
+ */
+export async function findPackageAppPusher(input: {
+	db: D1Database
+	scope: PackageAppAuthorityScope
+	commit: string
+}) {
+	const pusher = await findPackageAppPublishRequester(input)
+	if (pusher) return pusher
+	const { results } = await input.db
+		.prepare(
+			`SELECT person_id FROM package_git_write_minters
+			 WHERE package_id = ? AND owner_id = ?`,
+		)
+		.bind(input.scope.packageId, input.scope.orgId)
+		.all<{ person_id: string }>()
+	const bound = []
+	for (const { person_id } of results) {
+		const binding = await loadOrgBindingForOrg(
+			input.db,
+			person_id,
+			input.scope.orgId,
+		)
+		if (binding) bound.push({ personId: person_id, role: binding.role })
+	}
+	if (bound.length === 1) return bound[0]!.personId
+	return bound.find((minter) => !minter.role)?.personId ?? null
+}
+
+export async function resolvePackageAppPublishingPerson(input: {
+	db: D1Database
+	scope: PackageAppAuthorityScope
+	personId: string | null
+	commit?: string | null
+}) {
+	if (input.personId === null) return null
+	const isMember = async (personId: string) =>
+		(await loadOrgBindingForOrg(input.db, personId, input.scope.orgId)) !== null
+	if (await isMember(input.personId)) return input.personId
+	if (!input.commit) return null
+	return await findPackageAppPublishRequester({
+		db: input.db,
+		scope: input.scope,
+		commit: input.commit,
+	})
+}
+
+/**
+ * False when publishing `commit` again must record a new publisher or
+ * reconcile the app's profile: the person behind the publish is not the
+ * recorded publisher, the app has no ready profile for them, or the grants
+ * `commit` needs were never recorded.
+ */
+export async function packageAppProfileIsCurrent(input: {
+	db: D1Database
+	scope: PackageAppAuthorityScope
+	personId: string | null
+	commit: string
+}) {
+	const publisherId = await resolvePackageAppPublishingPerson(input)
+	if (!publisherId) return true
+	const saved = await getSavedPackageById(input.db, {
+		userId: input.scope.orgId,
+		packageId: input.scope.packageId,
+	})
+	if (!saved?.hasApp) return true
+	// An unattributed publish forgets the publisher but leaves its profile.
+	const recorded = await input.db
+		.prepare(
+			`SELECT published_by_person_id, profile_grants_commit
+			 FROM package_app_authority WHERE package_id = ? AND owner_id = ?`,
+		)
+		.bind(input.scope.packageId, input.scope.orgId)
+		.first<{
+			published_by_person_id: string | null
+			profile_grants_commit: string | null
+		}>()
+	if (recorded?.published_by_person_id !== publisherId) return false
+	// Grants this commit needs were never reconciled, such as a site role.
+	if (recorded.profile_grants_commit !== input.commit) return false
+	const profile = await loadPackageAppProfile({
+		db: input.db,
+		orgId: input.scope.orgId,
+		packageId: input.scope.packageId,
+		publisherId,
+	})
+	return profile.status === 'ready'
 }
 
 /** The Sign in with Kody grant a visitor gave this app, read live. */
@@ -472,17 +705,32 @@ export function createPackageAppCredentialAuthority(input: {
 	}
 }
 
+/**
+ * The visitor's request in their own personal org, where the credentials they
+ * supply live. It keeps what the visiting credential narrows them to: an agent
+ * profile's chain and token scopes ride along from the visit, so a profile
+ * reaches only the personal credentials every layer of its chain was granted
+ * use on, whatever the person consented to in a browser.
+ */
 export async function createPackageAppVisitorPersonalRequest(input: {
 	db: D1Database
-	visitor: Pick<RuntimePackageAppVisitor, 'userId' | 'username'> | null
+	visitor: Pick<
+		RuntimePackageAppVisitor,
+		'userId' | 'username' | 'credential'
+	> | null
 }) {
 	const visitor = input.visitor
 	if (!visitor) return null
 	const orgBinding = await loadOrgBindingForPerson(input.db, visitor.userId)
+	const narrowing = visitor.credential ?? null
 	return deriveRequestContext({
 		user: { userId: visitor.userId, username: visitor.username },
 		source: { kind: 'package-app' },
 		orgBinding,
+		scopes: narrowing?.scopes ?? null,
+		profileId: narrowing?.profileId ?? null,
+		profileChain: narrowing?.profileChain ?? null,
+		profileOrgId: narrowing?.profileOrgId ?? null,
 	})
 }
 
@@ -490,7 +738,10 @@ export async function createPackageAppVisitorCredentialRequest(input: {
 	db: D1Database
 	orgId: OwnerId
 	callerRequest: RequestContext | null
-	visitor: Pick<RuntimePackageAppVisitor, 'userId' | 'username'> | null
+	visitor: Pick<
+		RuntimePackageAppVisitor,
+		'userId' | 'username' | 'credential'
+	> | null
 }) {
 	const suppliersEnabled = await isPackageCredentialSuppliersEnabled({
 		db: input.db,

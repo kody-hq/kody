@@ -1,3 +1,4 @@
+import type { ReadableStream } from 'node:stream/web'
 import type {
 	Agent as HttpAgent,
 	IncomingMessage,
@@ -5,6 +6,7 @@ import type {
 } from 'node:http'
 import type { Socket } from 'node:net'
 import { Readable } from 'node:stream'
+import { capabilityProxyGatewayFetchPath } from '@kody-internal/shared/execution-context-protocol/index.ts'
 import {
 	capabilityProxyForbiddenMessage,
 	currentStoredTokenLifetimeAlias,
@@ -20,13 +22,12 @@ import {
 	formatCredentialClientError,
 	type CredentialCallMapInput,
 } from './credential-call-map.js'
-import { cliName } from './defaults.js'
 import {
 	formatUnreachableApiMessage,
 	requestSentStatus,
 	type RequestSentStatus,
 } from './network-error.js'
-import { readPackageVersion } from './package-info.js'
+import { cliApiHeaders } from './client-telemetry.js'
 
 /**
  * HTTP contract for Kody's CapabilityProxy (Open API `/v1`). Local execute
@@ -53,14 +54,13 @@ import { readPackageVersion } from './package-info.js'
  */
 const capabilityProxySessionPath = 'v1/capability-proxy/session'
 const capabilityProxyCallPath = 'v1/capability-proxy/call'
-/** Streaming ambient/secret fetch hop (raw body; not JSON `/call`). */
-const capabilityProxyGatewayFetchPath = 'v1/capability-proxy/gateway-fetch'
 
 /** Allowlisted metadata headers for {@link capabilityProxyGatewayFetchPath}. */
 export const gatewayFetchUrlHeaderName = 'X-Kody-Gateway-Url'
 export const gatewayFetchMethodHeaderName = 'X-Kody-Gateway-Method'
 export const gatewayFetchPackageIdHeaderName = 'X-Kody-Gateway-Package-Id'
 export const gatewayFetchHeadersHeaderName = 'X-Kody-Gateway-Headers'
+const gatewayFetchCredentialsHeaderName = 'X-Kody-Gateway-Credentials'
 /** Marks Kody's (or the bridge's) own gateway-fetch error; value is the code. */
 export const gatewayFetchErrorHeaderName = 'X-Kody-Gateway-Error'
 export const secretResolutionHeaderName = 'x-kody-secret-resolution'
@@ -166,7 +166,7 @@ export type CapabilityProxyFetchOptions = {
  * fetch-shaped sender for CapabilityProxy built on `node:http(s)`: keep-alive
  * across the session, package-graph and proxied calls, `timeoutMs` as the
  * only idle limit, and `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` when Node's
- * env-proxy opt-in is set. Bodies are strings; responses are buffered.
+ * env-proxy opt-in is set. Bodies are strings or bytes; responses are buffered.
  */
 export function createCapabilityProxyFetch(
 	options: CapabilityProxyFetchOptions = {},
@@ -195,8 +195,21 @@ export function createCapabilityProxyFetch(
 			)
 		}
 		const body = init.body
-		if (body !== undefined && body !== null && typeof body !== 'string') {
-			throw new TypeError('CapabilityProxy requests send string bodies.')
+		if (
+			body !== undefined &&
+			body !== null &&
+			typeof body !== 'string' &&
+			!(body instanceof Uint8Array)
+		) {
+			throw new TypeError(
+				'CapabilityProxy requests send string or byte bodies.',
+			)
+		}
+		const sentAt = performance.now()
+		const transportTiming: HopTransportTiming = {
+			newConnection: false,
+			connectMs: 0,
+			ttfbMs: 0,
 		}
 		return new Promise<Response>((resolve, reject) => {
 			const request = transport.request(
@@ -208,12 +221,15 @@ export function createCapabilityProxyFetch(
 				},
 				(response) => {
 					clearTimeout(connectTimer)
+					transportTiming.ttfbMs = performance.now() - sentAt
 					const chunks: Array<Buffer> = []
 					response.on('data', (chunk: Buffer) => chunks.push(chunk))
 					response.on('error', reject)
-					response.on('end', () =>
-						resolve(toResponse(response, Buffer.concat(chunks))),
-					)
+					response.on('end', () => {
+						const built = toResponse(response, Buffer.concat(chunks))
+						hopTransportTimings.set(built, transportTiming)
+						resolve(built)
+					})
 				},
 			)
 			// request.setTimeout only arms after the socket is connected; bound DNS/TCP/TLS separately.
@@ -225,6 +241,10 @@ export function createCapabilityProxyFetch(
 				)
 			}, connectTimeoutMs)
 			request.on('socket', (socket) => {
+				const connected = () => {
+					clearTimeout(connectTimer)
+					transportTiming.connectMs = performance.now() - sentAt
+				}
 				const clearConnectTimer = () => clearTimeout(connectTimer)
 				if (url.protocol === 'https:') {
 					// `encrypted` is always true on TLSSocket; secureConnecting is the
@@ -234,14 +254,16 @@ export function createCapabilityProxyFetch(
 						clearConnectTimer()
 						return
 					}
-					socket.once('secureConnect', clearConnectTimer)
+					transportTiming.newConnection = true
+					socket.once('secureConnect', connected)
 					return
 				}
 				if (!socket.connecting) {
 					clearConnectTimer()
 					return
 				}
-				socket.once('connect', clearConnectTimer)
+				transportTiming.newConnection = true
+				socket.once('connect', connected)
 			})
 			request.setTimeout(timeoutMs, () =>
 				request.destroy(
@@ -270,6 +292,26 @@ export function createCapabilityProxyFetch(
 			request.end(body ?? undefined)
 		})
 	}
+}
+
+/**
+ * How one CapabilityProxy request used the connection pool: whether it opened
+ * a new connection, how long DNS / TCP / TLS took (0 on a reused one), and the
+ * time from sending until response headers arrived.
+ */
+export type HopTransportTiming = {
+	newConnection: boolean
+	connectMs: number
+	ttfbMs: number
+}
+
+const hopTransportTimings = new WeakMap<Response, HopTransportTiming>()
+
+/** Transport timing for a response from {@link createCapabilityProxyFetch}. */
+export function readHopTransportTiming(
+	response: Response,
+): HopTransportTiming | undefined {
+	return hopTransportTimings.get(response)
 }
 
 type Transport = { agent: HttpAgent; request: typeof httpRequest }
@@ -338,7 +380,13 @@ function toResponse(response: IncomingMessage, body: Buffer): Response {
 
 let defaultCapabilityProxyFetch: typeof fetch | null = null
 
-function capabilityProxyFetch(): typeof fetch {
+/**
+ * The shared `node:http(s)` keep-alive sender. Every request gets its own
+ * socket when the pool has none free, so parallel POSTs never queue behind
+ * one another (Node 26.5 global fetch sent them one at a time on one HTTP/2
+ * session).
+ */
+export function capabilityProxyFetch(): typeof fetch {
 	defaultCapabilityProxyFetch ??= createCapabilityProxyFetch()
 	return defaultCapabilityProxyFetch
 }
@@ -356,6 +404,13 @@ export type CapabilityProxyCall = {
 	conversationId?: string
 	/** ADR 0068 call map; top-level only (never nested under `args`). */
 	credentials?: CredentialCallMapInput
+}
+
+export const capabilityProxyOperationPath = Symbol(
+	'capabilityProxyOperationPath',
+)
+export type CapabilityProxyRequestInit = RequestInit & {
+	[capabilityProxyOperationPath]?: ReadonlyArray<string>
 }
 
 export type CapabilityProxyClientInput = {
@@ -467,6 +522,7 @@ export async function callCapabilityProxy(
 		method: 'POST',
 		headers: { 'content-type': 'application/json' },
 		body: JSON.stringify(payload),
+		[capabilityProxyOperationPath]: input.path,
 	})
 	const body = await readJson(response)
 	if (!response.ok) {
@@ -488,6 +544,7 @@ export type CapabilityProxyGatewayFetchStreamHeaders = {
 	packageId?: string
 	/** Outbound header name → string (may include secret placeholders). */
 	headers?: Record<string, string>
+	credentials?: CredentialCallMapInput
 	/** Outbound `Content-Type` (set on the Open API request). */
 	contentType?: string | null
 	/** `on` | `headers-only` | `off`. */
@@ -512,7 +569,7 @@ export async function callCapabilityProxyGatewayFetchStream(
 ): Promise<Response> {
 	assertTokenSafeApiUrl(input.apiUrl)
 	const url = withOrgQuery(
-		capabilityProxyUrl(input.apiUrl, capabilityProxyGatewayFetchPath),
+		capabilityProxyUrl(input.apiUrl, capabilityProxyGatewayFetchPath.slice(1)),
 		input.org,
 	)
 	if (input.fetchFn) {
@@ -619,7 +676,7 @@ function gatewayFetchRequestHeaders(
 	const headers: Record<string, string> = {
 		accept: '*/*',
 		authorization: `Bearer ${input.token}`,
-		'user-agent': `${cliName}/${readPackageVersion()}`,
+		...cliApiHeaders(),
 		[gatewayFetchUrlHeaderName]: input.gateway.url,
 	}
 	if (input.gateway.method) {
@@ -631,6 +688,11 @@ function gatewayFetchRequestHeaders(
 	if (input.gateway.headers && Object.keys(input.gateway.headers).length > 0) {
 		headers[gatewayFetchHeadersHeaderName] = JSON.stringify(
 			input.gateway.headers,
+		)
+	}
+	if (input.gateway.credentials) {
+		headers[gatewayFetchCredentialsHeaderName] = JSON.stringify(
+			input.gateway.credentials,
 		)
 	}
 	if (input.gateway.secretResolution) {
@@ -699,14 +761,11 @@ function nodeIncomingToWebResponse(response: IncomingMessage): Response {
 			headers,
 		})
 	}
-	return new Response(
-		Readable.toWeb(response) as import('node:stream/web').ReadableStream,
-		{
-			status,
-			statusText: response.statusMessage ?? '',
-			headers,
-		},
-	)
+	return new Response(Readable.toWeb(response) as ReadableStream, {
+		status,
+		statusText: response.statusMessage ?? '',
+		headers,
+	})
 }
 
 /**
@@ -722,7 +781,7 @@ export async function checkCredentialCallMap(
 		strict?: boolean
 		packageId?: string
 	},
-): Promise<{ warnings: Array<string> }> {
+): Promise<{ warnings: Array<string>; credentials?: CredentialCallMapInput }> {
 	const args: Record<string, unknown> = {}
 	if (input.strict === true) args.strict = true
 	if (input.packageId !== undefined) args.packageId = input.packageId
@@ -731,6 +790,7 @@ export async function checkCredentialCallMap(
 		token: input.token,
 		fetchFn: input.fetchFn,
 		signal: input.signal,
+		org: input.org,
 		path: ['kody', 'credentialClientCheck'],
 		args: [args],
 		conversationId: input.conversationId,
@@ -755,24 +815,36 @@ export async function checkCredentialCallMap(
 				(warning): warning is string => typeof warning === 'string',
 			)
 		: []
+	const pinned = value?.credentials
+	if (
+		isRecord(pinned) &&
+		Object.values(pinned).every(
+			(picks) =>
+				Array.isArray(picks) &&
+				picks.every((pick) => isRecord(pick) && typeof pick.id === 'string'),
+		)
+	) {
+		return { warnings, credentials: pinned as CredentialCallMapInput }
+	}
 	return { warnings }
 }
 
 async function send(
 	input: CapabilityProxyClientInput,
 	url: URL,
-	init: RequestInit,
+	init: CapabilityProxyRequestInit,
 ): Promise<Response> {
 	const fetchFn = input.fetchFn ?? capabilityProxyFetch()
 	try {
 		return await fetchFn(url, {
 			...init,
+			redirect: 'error',
 			signal: input.signal,
 			headers: {
 				...(init.headers as Record<string, string> | undefined),
 				accept: 'application/json',
 				authorization: `Bearer ${input.token}`,
-				'user-agent': `${cliName}/${readPackageVersion()}`,
+				...cliApiHeaders(),
 			},
 		})
 	} catch (error) {
@@ -817,6 +889,13 @@ function describeFailure(
 	const failure = readErrorBody(body)
 	const code = failure?.code ?? null
 	const detail = failure?.message ? ` Server said: ${failure.message}` : ''
+	if (code === 'execution_context_lease_invalid') {
+		return new CapabilityProxyError(
+			failure?.message ??
+				`Execution context hop lease was rejected with HTTP ${status} (${url.pathname}).`,
+			{ status, code },
+		)
+	}
 	if (status === 401) {
 		const message = isScopedApiToken(token)
 			? rejectedApiTokenMessage(detail)

@@ -19,6 +19,7 @@ import { buildSecretEditorUrl } from './package-approval-url.ts'
 import { listSecretLocationsByNameForUser } from './repo.ts'
 import { getSecretBindingKey } from './secret-bindings.ts'
 import type { SecretScope } from './types.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 const inaccessibleScopeRank: Record<SecretScope, number> = {
 	package: 0,
@@ -48,7 +49,8 @@ export async function createUnresolvedSecretMessage(input: {
 		})
 		if (matches.length === 0) return createMissingSecretMessage(secretName)
 		return createSecretScopeUnavailableMessage(matches)
-	} catch {
+	} catch (error) {
+		reportHandledError('create-unresolved-secret-message', error)
 		return createMissingSecretMessage(secretName)
 	}
 }
@@ -91,7 +93,10 @@ async function listInaccessibleSecretMatches(input: {
 		ownerIdFromStored(input.userId),
 	).then(
 		(org) => org?.slug.trim() || null,
-		() => null,
+		(orgError: unknown) => {
+			reportHandledError('list-inaccessible-secret-matches-org-read', orgError)
+			return null
+		},
 	)
 	const packageNames = new Map<string, string>()
 	const packageUpdatedAt = new Map<string, string>()
@@ -108,7 +113,11 @@ async function listInaccessibleSecretMatches(input: {
 				if (savedPackage?.updatedAt) {
 					packageUpdatedAt.set(packageId, savedPackage.updatedAt)
 				}
-			} catch {
+			} catch (error) {
+				reportHandledError(
+					'list-inaccessible-secret-matches-package-read',
+					error,
+				)
 				// Keep the package id in the error when the title lookup fails.
 			}
 		}),

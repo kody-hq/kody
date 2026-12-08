@@ -1,8 +1,12 @@
-import { readFile } from 'node:fs/promises'
+import { execFile } from 'node:child_process'
+import { readdir, readFile } from 'node:fs/promises'
 import path from 'node:path'
+import { promisify } from 'node:util'
 import { isExecutedDirectly } from './node-runtime.ts'
 
 const defaultPackageLockPath = 'package-lock.json'
+const defaultPatchesDir = 'patches'
+const execFileAsync = promisify(execFile)
 
 type LockPackage = {
 	version?: string
@@ -108,6 +112,44 @@ export function inspectInstalledLockfile(input: {
 	return { ok: false, detail: formatInstalledLockfileError(mismatches) }
 }
 
+/**
+ * `patch-package` runs only on install, so a tree installed before a patch
+ * landed keeps the unpatched files at the locked version.
+ */
+export async function findUnappliedPatches(
+	patchesDir = defaultPatchesDir,
+	isPatchApplied: (
+		patchPath: string,
+	) => Promise<boolean> = isPatchAppliedInTree,
+) {
+	let names: Array<string>
+	try {
+		names = await readdir(patchesDir)
+	} catch {
+		return []
+	}
+	const unapplied: Array<string> = []
+	for (const name of names.filter((entry) => entry.endsWith('.patch')).sort()) {
+		if (!(await isPatchApplied(path.join(patchesDir, name)))) {
+			unapplied.push(name)
+		}
+	}
+	return unapplied
+}
+
+async function isPatchAppliedInTree(patchPath: string) {
+	try {
+		await execFileAsync('git', ['apply', '--reverse', '--check', patchPath])
+		return true
+	} catch {
+		return false
+	}
+}
+
+export function formatUnappliedPatchesError(unapplied: ReadonlyArray<string>) {
+	return `Installed dependencies are missing patch-package patches: ${unapplied.join(', ')}. Run \`npx patch-package\` (or \`npm ci\`).`
+}
+
 export async function checkInstalledLockfile(
 	packageLockPath = defaultPackageLockPath,
 	readInstalledVersion: (
@@ -155,5 +197,11 @@ if (isExecutedDirectly(import.meta.url)) {
 	if (!result.ok) {
 		console.error(result.detail)
 		process.exitCode = 1
+	} else {
+		const unapplied = await findUnappliedPatches()
+		if (unapplied.length > 0) {
+			console.error(formatUnappliedPatchesError(unapplied))
+			process.exitCode = 1
+		}
 	}
 }

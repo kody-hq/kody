@@ -25,7 +25,7 @@
   [Amendment 2026-10-15](#amendment-2026-10-15-credential-need-enforcement));
   2026-10-16 (Kent: multiple minted URLs per declared webhook name with instance
   labels and separate Approve each — see
-  [Amendment 2026-10-16](#amendment-2026-10-16-webhook-multi-instance));
+  [Amendment 2026-10-16](#amendment-2026-10-16-webhook-multi-instance-per-declared-name));
   2026-10-16 (Kent: packages that stored a credential stamp may use only
   declared slots; unstamped packages keep the legacy path — see
   [Amendment 2026-10-16](#amendment-2026-10-16-stamped-packages-fail-closed));
@@ -43,7 +43,9 @@
   [Amendment 2026-10-27](#amendment-2026-10-27-secret-provider-slots));
   2026-10-29 (Kent: placeholders and `createAuthenticatedFetch` resolve the
   actor's own granted personal credentials, the set scoped clients resolve; see
-  [Amendment 2026-10-29](#amendment-2026-10-29-placeholders-and-createauthenticatedfetch-resolve-granted-personal-credentials))
+  [Amendment 2026-10-29](#amendment-2026-10-29-placeholders-and-createauthenticatedfetch-resolve-granted-personal-credentials));
+  2026-11-19 (Kent: stable credential IDs and a gated placeholder sunset; see
+  [Amendment 2026-11-19](#amendment-2026-11-19-credential-reference-sunset))
 - **Supersedes in part:** [0021](./0021-publish-gated-package-composition.md)
   (credential authority for the opt-in types used through scoped clients), and
   credentials plan v4 section 3.3 (assignments) and section 3.4 (placeholder
@@ -54,8 +56,35 @@ v4 still holds for personal credentials (3.2), enablements, the one
 `resolveCredential` door, audit, and leak tests, except where this record
 changes them. The rule is: do not break people while improving things for the
 future. Key credentials (today's secrets and their placeholders) keep working
-exactly as they do, with the authority rules of the records this one supersedes
-in part.
+through the compatibility period, with the authority rules of the records this
+one supersedes in part.
+
+## Amendment 2026-11-19: Credential reference sunset
+
+This amendment supersedes the permanent placeholder and fill-anywhere
+commitments in the original decision. Existing Key credentials remain
+credentials. The compatibility syntax stays available during migration.
+
+Packages declare needs in `kody.credentials` and use `credential(key)`. Owners
+map each need to a stable credential ID. Credential names are labels; the picker
+resolves a legacy name at the boundary and carries the ID into the run. Stored
+settings also reference IDs. The runtime keeps the existing package, actor, Use,
+host, and placement checks.
+
+For a legacy placeholder, prefer the declared need and its credential mapping.
+Use the legacy name only where no eligible mapping exists; a denied, invalid,
+ambiguous, or intentionally cleared mapping must stay closed. Publish and
+runtime diagnostics warn about legacy use.
+[Aggregate counts](../credential-request-profiles.md#tracking-legacy-fills)
+guide the removal.
+
+[Approved request profiles](../credential-request-profiles.md) describe typed
+body, path, or composed placement at egress.
+
+The deletion gate requires zero measured legacy usage, a fresh scan of every
+published package with zero placeholder occurrences, and a credential path or an
+explicit product exclusion for every valid use. Package migrations and deletion
+are separate from this compatibility change.
 
 ## Context
 
@@ -572,7 +601,8 @@ Kent: manifest credential need `kind` becomes **optional**.
   and any an earlier mint created, stay untouched; remint and rotate never
   change them. **Webhook URLs are identities;** the declared webhook name is
   display metadata only. (Amended 2026-10-16: several URLs may share one name —
-  see [Amendment 2026-10-16](#amendment-2026-10-16-webhook-multi-instance).)
+  see
+  [Amendment 2026-10-16](#amendment-2026-10-16-webhook-multi-instance-per-declared-name).)
 
 ## Amendment 2026-10-16: webhook multi-instance per declared name
 
@@ -886,8 +916,10 @@ credentials fill its needs. Visitors bring only verified identity.
 
 - **Who.** An explicit runs-as person an Owner picks, else the person who last
   published the app, else the owner of a personal org. A publish with no known
-  person clears the recorded publisher. The person is checked live (member of
-  the owning org, account usable) on every call and fails clearly when not.
+  person clears the recorded publisher. No publish clears the explicit pick
+  (2026-11-16, #5315): it stays until an Owner changes it. The person is checked
+  live (member of the owning org, account usable) on every call and fails
+  clearly when not.
 - **Cap.** Only Kody capabilities the app lists in `kody.app.capabilities` run
   as that person, within the role they hold now. Credential needs stay capped by
   credential-need enforcement.
@@ -1041,6 +1073,11 @@ JWT, and a manual token request returned whatever the token endpoint sent.
   an any-host handle stops filling, and a call without `send_to_host` is bound
   to the pair's only destination domain when it has exactly one, and refused
   otherwise (kody-hq/kody#4456).
+
+  The expired wildcard mint and fill paths have since been removed. Historical
+  destinations still support single-domain inference, and Analytics Engine still
+  records inferred and refused calls.
+
 - **Refresh tokens.** A sealed `refresh_token` shares the one-run, one-hour cap.
   Kody holding refresh tokens server side is tracked in kody-hq/kody#4457.
 - **Server-side.** `oauthClientCredentials` runs its token request through the
@@ -1131,6 +1168,32 @@ sanctioned path:
   "save it from execute" advice that sent package authors in a circle. Persisted
   package-held tokens remain open
   ([kody-hq/kody#4457](https://github.com/kody-hq/kody/issues/4457)).
+
+### 2026-11-14: a derived token fills on its minting secrets' exact hosts
+
+Platform feedback: a Google service-account package signed a JWT with
+`secretJwtSign` (`aud` `https://oauth2.googleapis.com/token`), exchanged it at
+`oauth2.googleapis.com/token`, and every Google API refused the returned
+`access_token`, though the key approved `run.googleapis.com` and
+`sqladmin.googleapis.com`. Two causes: `googleapis.com` is on the Public Suffix
+List, so the token URL's registrable domain is `oauth2.googleapis.com` itself;
+and the only stored secret behind the token request was the signing key, which
+reached it through a sealed JWT, so no approved host joined the token. The
+refusal then told the caller to approve the host on "the credential that minted
+it", which named no credential and could not help.
+
+- **Minters.** A sealed token records the stored secrets it was minted with,
+  each with its scope and approved hosts. A `secretJwtSign` JWT records its
+  signing key. A token response records every secret the request filled,
+  directly or through a sealed token, so the signing key's hosts carry to the
+  exchanged token.
+- **Exact hosts.** A sealed token fills on the token URL's registrable domain,
+  its `aud` hosts, and the hosts its minters approve, matched exactly as Keys
+  match (`*.example.com` is one label). This replaces the registrable domains of
+  approved hosts in the Bound rule above, which could reach hosts no minter
+  approved; a token is never wider than the secrets that minted it.
+- **Refusal.** A refused host names the secrets that minted the token, the hosts
+  they approve, and the approval link that adds the refused host to each.
 
 ## Amendment 2026-10-28: owner placement approval links
 
@@ -1233,3 +1296,41 @@ refresh token as a login credential) is
 refresh token saved that way goes only to the sealed token's save hosts, like a
 sealed token saved as a Key (2026-10-28), and package code still cannot save
 one.
+
+## Amendment 2026-11-27: prefix needs for the enforcement rollout
+
+A `prefix: true` credential need covers account names such as `google-work`
+without listing each one. Codemod `0013` adds prefixes it can trace to literals
+and reports names it cannot bound.
+
+Kent decided on 2026-11-27 to get `credential-need-enforcement` ready without
+breaking packages, migrating them for their owners where possible. A scan found
+249 packages the flag would break, most of them wrappers that take an account
+name at run time under the `<provider>` / `<provider>-<purpose>` convention
+(`google`, `google-work`). An exact key list cannot cover those.
+
+A need may set `prefix: true`. It then also covers a name that is its key, one
+hyphen, then a non-empty purpose, where the whole name is a valid slot name. It
+applies to uses that name a credential: fetch-gateway placeholders,
+`createAuthenticatedFetch`, `integrationTokenRefresh`, and the resolved name of
+a secret mount, for stamped packages and under the flag alike. Among slots whose
+`kind` can fill the use,
+[an exact key wins, then the longest matching prefix](../../../packages/worker/src/credentials/credential-need-enforcement.node.test.ts).
+`prefix: true` is valid with no `kind`, or with `secret` or `oauth`. The
+[credential-needs approval gate](../../../packages/worker/src/credentials/credential-needs-approval.ts)
+treats adding the prefix to an existing need like any other widening on a new
+publish of an internet-visible package; removing the prefix alone does not
+trigger that gate.
+
+[`credential(key)` and vault providers do not match by prefix](../../../packages/worker/src/credentials/credential-need-enforcement.node.test.ts):
+`credential(key)` uses the need's own mapping, and vault providers use the
+provider's exact ID or bound package. The
+[stamp check](../../../packages/worker/src/credentials/credential-stamp.node.test.ts)
+still rejects non-literal names in stamp-checked calls such as
+`createAuthenticatedFetch`.
+
+Codemod `0013` declares prefix slots and literal defaults it can trace in a
+package's source, and no longer reports `typeof credential` in a type. It still
+reports a package when some value the name can take is not bounded by those
+slots, such as an override nothing checks. The flag stays off; it is turned on
+only after a scoped rescan comes back clean.

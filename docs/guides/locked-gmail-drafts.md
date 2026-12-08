@@ -15,47 +15,6 @@ ogImage: /images/kody-gmail-drafts-lock-og.jpg
 
 # Gmail drafts without send
 
-<!--
-Agent notes — for AI agents explaining or recreating this loop:
-
-- Load this guide when the user wants Gmail drafts the agent must not send,
-  or when any OAuth token is coarser than the intended published surface.
-- Do not invent a Gmail drafts-only scope. Google's scope list has
-  gmail.send (send email on your behalf) and gmail.compose (manage drafts
-  and send emails). Creating a draft requires compose or a wider write
-  scope. compose is restricted; send is sensitive.
-- Do not put locked_at or a lock flag in package.json. Lock is
-  saved_packages.locked_at via packageUpdate { locked: true } or the
-  website lock icon.
-- Agents can lock. Agents cannot unlock. Unlock is website-only at
-  /@{username}/{package-name}. packageUpdate { locked: false } is
-  rejected and returns that URL.
-- Publish lock does not shrink the OAuth token. It holds the published
-  tree of this package. That is the grant for jobs and named exports.
-- After publish lock, call `resourceLock({ kind: 'integration', name, package_id })` so
-  execute and other packages cannot use createAuthenticatedFetch on that
-  connection. Agents can lock; unlocking or removing a grant is
-  website-only at /@<slug>/-/integrations/:name. integrationSave cannot
-  change usageMode. The one-click /@<slug>/-/integrations/approve grant is
-  a no-op while usage is still any context.
-- Do not lock a full @kody/google fork if it exports send. Author a thin
-  drafts-only package (own package name leaf). The fork can stay for Calendar/Drive
-  or raw helpers; this package is the Gmail write surface.
-- Connect with the narrowest token that can create drafts: gmail.compose.
-  Add gmail.readonly only when the agent must read the inbox to propose
-  replies. Never request mail.google.com or gmail.modify for this job.
-- Follow integration_bootstrap, oauth, and provider_google for the
-  console and /connect/oauth steps. Follow package_authoring and
-  package_lifecycle for the package lane, Intent, JSDoc, and publish.
-- Smoke-test users.drafts.create only. Do not call messages.send or
-  drafts.send in the smoke test, the export, or a job wrapper.
-- After the first successful publish, packageUpdate { locked: true },
-  then `resourceLock({ kind: 'integration', name, package_id })` with the connection name and saved package_id.
-  Later publishes return locked with approval_url
-  /@username/:name/approve-publish?commit=<full 40-character SHA>. The owner
-  clicks Promote this commit. Promoting does not unlock.
--->
-
 Google's Gmail API has a send-only scope and no drafts-only scope. Creating a
 draft requires
 [`gmail.compose`](https://developers.google.com/workspace/gmail/api/auth/scopes)
@@ -64,72 +23,46 @@ locked Kody package is the grant that cannot.
 
 This is the usual complaint: an assistant should prepare the reply to an invoice
 or a support thread and leave it in Drafts. The human opens Gmail, edits, and
-sends. OAuth cannot say that. The published export can — and the publish lock
-keeps a later agent from widening it.
+sends. OAuth cannot say that. The published export can. The publish lock keeps a
+later agent from changing what this package runs, and the integration usage lock
+keeps a later agent from handing the token to another package without the
+owner's approval
+([test](../../packages/worker/src/mcp/capabilities/secrets/resource-lock.node.test.ts)).
 
 > [!WATCH] https://www.youtube.com/watch?v=_EJTrJFLa3g Watch: Make your agent
 > safe and autonomous
 
 ## What lock does
 
-A **package** is the declared-authority unit: named exports, jobs, and other
-package-owned surfaces run the published tree. An **integration** is auth only.
-The Google token stays as wide as Google issued it.
+**Publish lock** protects the default branch and freezes `published_commit`,
+including against the five-minute reconcile job. Set `changes: { locked: true }`
+with `packageUpdate` and `package:publish`. Owners merge requests or unlock on
+the website. This does not narrow Google's token.
 
-**Publish lock** (`locked_at` on the saved package) keeps serving that published
-tree. Agents and the five-minute reconcile job cannot advance
-`published_commit`. `packageUpdate` accepts `changes: { locked: true }`. Agents
-cannot unlock; send the owner to `/@{username}/{package-name}`.
-
-Publish lock does **not** revoke send on the token. It stops _this_ package's
-jobs and exports from silently becoming a sender.
-
-**Integration usage lock** (`usage_mode` on the connection) is the token grant.
-`resourceLock({ kind: 'integration', name, package_id })` switches Usage to
-specific packages and adds that package id. Ad hoc execute cannot call
-`createAuthenticatedFetch`. Other packages are denied. Additional grants
-accumulate. Unlocking or removing a grant is website-only at
-`/@<slug>/-/integrations/:name`.
-
-A connected MCP server uses the same tighten-only shape: lock the **server** to
-a package so execute and other packages cannot call `kody.mcp["name"]`. See
-[Lock an MCP server to a package](./locked-mcp-server.md). User secrets require
-a website grant on `allowed_packages`.
-`resourceLock({ kind: 'secret', name, package_id })` returns the approval URL
-and does not apply the grant. Removing a grant is website-only at
-`/@<slug>/-/secrets/user/:name`.
-
-Usage detail: [Packages → Publish lock](../use/packages.md#publish-lock).
+**Integration usage lock:**
+`resourceLock({ kind: 'integration', name, package_id })` returns `locked` for
+the first allowlist; ad hoc and other packages lose use. Additional packages
+return `approval_required` and `approval_url` under
+`/@<slug>/-/integrations/approve`; wait for the owner. Revoke or unlock at
+`/@<slug>/-/integrations/:name`. See
+[enforcement](../../packages/worker/src/mcp/capabilities/secrets/resource-lock.node.test.ts),
+[MCP locks](./locked-mcp-server.md), and
+[Key approval](./credentials.md#package-approval).
 
 ## The loop
 
-1. **Name the grant.** "Create a draft reply. Never send." Write that in README
-   `## Intent` and in the export JSDoc Purpose. If the user later asks to send,
-   that is a new grant — unlock on the website, change Intent, and publish with
-   a send export only after they confirm.
-2. **Connect Google with the narrowest token that can draft.** Load
-   `integration_bootstrap`, `oauth`, and `provider_google`. Request
-   `https://www.googleapis.com/auth/gmail.compose` and add
-   `gmail.googleapis.com` to `allowedHosts`. Add
-   `https://www.googleapis.com/auth/gmail.readonly` only when the agent must
-   read the inbox to propose the reply. Do not request
-   `https://mail.google.com/` or `gmail.modify`.
-3. **Smoke-test draft create, not send.** After authorize, call
-   `users.drafts.create` from `execute` (example below). Confirm a draft appears
-   in Gmail. Do not call `users.messages.send` or `users.drafts.send`.
-4. **Save a thin drafts-only package.** Follow `package_authoring` and
-   `package_lifecycle`. Give it its own package name leaf (for example
-   `gmail-drafts`). Do not lock a full `@kody/google` fork if that fork exports
-   send — keep send off this package's published surface. Search Purpose must
-   say the export creates a draft and does not send.
-5. **Publish, then lock.** After checks pass and `published_commit` moves, call
-   `packageUpdate` with `changes: { locked: true }` (or the lock icon on
-   `/@{username}/{package-name}`). Then call
-   `resourceLock({ kind: 'integration', name, package_id })` with the connection
-   name and this package's saved `package_id` so execute cannot use the token.
-   Say so in chat so the owner knows later publishes need their **Promote this
-   commit** click, and that unlocking usage is a website click on
-   `/@<slug>/-/integrations/:name`.
+1. State "Create a draft reply. Never send." in README `## Intent` and the
+   export Purpose.
+2. [Connect Google](./providers/google.md) with
+   `https://www.googleapis.com/auth/gmail.compose` and
+   `allowedHosts=gmail.googleapis.com`. Add
+   `https://www.googleapis.com/auth/gmail.readonly` only to read the inbox;
+   avoid `https://mail.google.com/` and `gmail.modify`.
+3. Smoke-test `users.drafts.create` and confirm the draft in Gmail. Do not call
+   `users.messages.send` or `users.drafts.send`.
+4. Publish a drafts-only package; do not lock a helper fork with send exports.
+   After `published_commit` advances, apply both [locks](#what-lock-does) and
+   tell the owner how to approve changes.
 
 ## Draft-create export
 
@@ -182,7 +115,7 @@ function rfc2822Raw(input: {
  * const draft = await createDraft({
  *   to: 'billing@acme.example',
  *   subject: 'Re: Invoice 1842',
- *   body: 'Thanks — I will review and reply today.',
+ *   body: 'Thanks - I will review and reply today.',
  * })
  */
 export default async function createDraft(input: {
@@ -219,10 +152,9 @@ this export only. It does not grow a send path "for convenience."
 
 ## Later publishes
 
-Pushes still land on Artifacts HEAD. Publish tools return `locked` with
-`approval_url` `/@username/:name/approve-publish?commit=<sha>`, where `<sha>` is
-the full 40-character SHA-1. The owner opens that URL and clicks **Promote this
-commit**. Promoting one commit does not unlock the package.
+Push changes to a topic branch, then open a merge request. The owner reviews and
+merges it on the website. Protected changes do not advance the default branch
+until the merge completes.
 
 If an agent needs the lock off, it sends the owner to
 `/@{username}/{package-name}/settings`. It does not pass `locked: false`.
@@ -236,10 +168,6 @@ lock so the creature cannot quietly grow.
 
 ## When to load this guide
 
-Load `locked_gmail_drafts` when someone wants Gmail drafts the agent must not
-send, when they ask why Gmail has no drafts-only scope, or when any OAuth token
-is coarser than the intended package. For the Google console and Testing-status
-refresh-token trap, load `provider_google`. For inbox reading as a teaching
-transcript, load `google_oauth`. For package shape and the lock field, load
-`package_authoring` and the [publish lock](../use/packages.md#publish-lock)
-usage page.
+Use this pattern for a token broader than the package needs. For Google's
+Testing-status refresh expiry, see [Google setup](./providers/google.md); for
+package releases see [publish lock](../use/packages.md#publish-lock).

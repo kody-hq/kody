@@ -1,7 +1,23 @@
 import * as Sentry from '@sentry/cloudflare'
+import {
+	classifyRetryableD1Error,
+	d1OverloadHeaderValue,
+	transientOverloadHeader,
+} from '@kody-internal/shared/d1-retry.ts'
+import {
+	beginD1ReplicaReads,
+	installD1ReplicaReads,
+	renderWithReplicaReads,
+} from '#worker/d1-replica-reads.ts'
+import { runWithDeferredWork } from '#worker/deferred-work.ts'
+import { runWithRequestContext } from '#worker/request-context.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { OAuthProvider } from '@cloudflare/workers-oauth-provider'
 import { getWorkerSentryOptions } from './sentry-options.ts'
 import { handleRequest } from '../start/http-entry.ts'
+import { setAuthSessionSecret } from '#app/auth-session.ts'
+import { loadResolvedRequestAuth } from '#app/request-auth-cache.ts'
+import { recordClientVersion } from '#worker/usage/client-version-telemetry.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import {
 	handleAuthorizeRouteException,
@@ -22,6 +38,7 @@ import {
 	createMcpBrowserLandingResponse,
 	createMcpMissingCredentialResponse,
 	handleMcpRequest,
+	handleOriginProtectedResourceMetadataRequest,
 	hasMcpBearerCredential,
 	isBrowserMcpNavigation,
 	mcpCorsHeadersForRequest,
@@ -68,9 +85,11 @@ import {
 	isPackageAppRequestPath,
 } from '#app/handlers/package-app.ts'
 import {
+	createVerifiedCustomHostnameResolver,
 	handlePackageAppOriginRequest,
-	resolveVerifiedCustomHostnameIfEnabled,
+	type ResolveVerifiedCustomHostname,
 } from '#app/package-app-origin.ts'
+import { withPackageHostHttps } from '#app/package-host-https.ts'
 import { refuseNonCanonicalProductionHost } from '#app/canonical-host.ts'
 import { deliverAnonymousDocument } from '#app/anonymous-html-edge-cache.ts'
 import { handleMeHandleRedirect } from '#app/me-handle-redirect.ts'
@@ -79,7 +98,9 @@ import { handleQueueBatch } from '#worker/queue-handler.ts'
 import { handleDrRestoreRequest } from '#worker/dr/dr-restore.ts'
 import { handleDrExportRequest } from '#worker/dr/dr-export-maintenance.ts'
 import {
+	d1PacedForceFullBasePath,
 	d1PacedStatusPath,
+	handleD1PacedForceFullBaseRequest,
 	handleD1PacedStatusRequest,
 } from '#worker/dr/d1-paced-status.ts'
 import { handleDoPitrRequest } from '#worker/dr/do-pitr-maintenance.ts'
@@ -106,32 +127,28 @@ import { handleOidcLogoutRequest } from '#worker/oidc/logout.ts'
 import { enrichOAuthTokenResponse } from '#worker/oidc/token-enrichment.ts'
 import { handleMcpOAuthTokenRequest } from '#worker/oauth-refresh-family.ts'
 import { runWithDynamicWorkerEvaluationBudget } from '#worker/dynamic-worker-evaluation-budget.ts'
+import { mediaType } from '@kody-internal/shared/media-type.ts'
+import { isolateMemo } from '#worker/isolate-memo.ts'
 
 // Immutable caching is only safe when asset URLs are versioned by a real
 // commit sha. In local dev the build id falls back to a constant ('dev'), so
 // an immutable header would pin browsers to a stale bundle across rebuilds.
 type LegacyMcpFetch = Parameters<typeof handleMcpRequest>[0]['fetchMcp']
-let legacyMcpFetchMemo: Promise<LegacyMcpFetch> | null = null
 
 /**
  * The legacy MCP lane routes through the `MCP` Durable Object stub via the
  * agents SDK. Loading `./mcp/index.ts` statically would evaluate the agents
  * and MCP server SDKs during Worker startup; the first legacy request pays
  * for it instead and the served fetch is cached for the isolate.
+ * Remove when: MCP protocol metrics show no 2025-era lane traffic.
  */
-function loadLegacyMcpFetch(): Promise<LegacyMcpFetch> {
-	legacyMcpFetchMemo ??= import('./mcp/index.ts')
-		.then(
-			({ MCP }) =>
-				MCP.serve(mcpResourcePath, { binding: 'MCP_OBJECT' })
-					.fetch as LegacyMcpFetch,
-		)
-		.catch((error: unknown) => {
-			legacyMcpFetchMemo = null
-			throw error
-		})
-	return legacyMcpFetchMemo
-}
+const loadLegacyMcpFetch: () => Promise<LegacyMcpFetch> = isolateMemo(() =>
+	import('./mcp/index.ts').then(
+		({ MCP }) =>
+			MCP.serve(mcpResourcePath, { binding: 'MCP_OBJECT' })
+				.fetch as LegacyMcpFetch,
+	),
+)
 
 function shouldApplyLongLivedAssetCaching(pathname: string, env: Env) {
 	if (
@@ -142,11 +159,7 @@ function shouldApplyLongLivedAssetCaching(pathname: string, env: Env) {
 		return true
 	const commitSha = (env as { APP_COMMIT_SHA?: string }).APP_COMMIT_SHA?.trim()
 	if (!commitSha) return false
-	return (
-		pathname === '/client-entry.js' ||
-		pathname === '/styles.css' ||
-		pathname.startsWith('/assets/')
-	)
+	return pathname === '/client-entry.js' || pathname === '/styles.css'
 }
 
 // Credential-accepting POST endpoints share one per-IP auth rate-limit bucket
@@ -166,6 +179,7 @@ const authDocumentFormPaths = new Set(['/login', '/verify'])
 // Sign-in documents a limited browser is sent to without the app bundle.
 const plainDocumentPaths = new Set([
 	...authDocumentFormPaths,
+	'/restore-account',
 	packageAppOauthPaths.authorize,
 ])
 
@@ -209,7 +223,6 @@ const appHandler = withCors({
 	},
 	async handler(request, env, ctx) {
 		const url = new URL(request.url)
-
 		// Limited browsers (ADR 0094) get sign-in pages without the app bundle.
 		// The flag lives in the URL so cached documents never mix the two.
 		if (
@@ -229,11 +242,25 @@ const appHandler = withCors({
 			})
 		}
 
-		if (request.method === 'POST' && rateLimitedAuthPaths.has(url.pathname)) {
+		if (
+			request.method === 'POST' &&
+			(rateLimitedAuthPaths.has(url.pathname) ||
+				url.pathname.startsWith('/claim/'))
+		) {
 			const ip = getRequestIp(request) ?? 'unknown'
 			const rateLimitKey = `auth:ip:${ip}`
 			const result = await checkAuthRateLimit(env, rateLimitKey)
 			if (!result.allowed) {
+				if (url.pathname.startsWith('/claim/')) {
+					await discardUnreadRequestBody(request)
+					return new Response(null, {
+						status: 303,
+						headers: {
+							Location: `${url.pathname}?error=rate_limited`,
+							'Retry-After': String(result.retryAfterSeconds ?? 60),
+						},
+					})
+				}
 				// A non-JSON social-login start is a document navigation, so a
 				// JSON 429 body would render as raw text; bounce back to the
 				// login page instead. 303 forces a GET. (The first-party UI
@@ -297,7 +324,10 @@ const appHandler = withCors({
 			const body = (await request
 				.clone()
 				.json()
-				.catch(() => ({}))) as Record<string, unknown>
+				.catch((error: unknown) => {
+					reportHandledError('verify-public-form-protection-body-json', error)
+					return {}
+				})) as Record<string, unknown>
 			const protection = await verifyPublicFormProtection({
 				env,
 				request,
@@ -354,6 +384,10 @@ const appHandler = withCors({
 			return handleD1PacedStatusRequest(request, env)
 		}
 
+		if (url.pathname === d1PacedForceFullBasePath) {
+			return handleD1PacedForceFullBaseRequest(request, env)
+		}
+
 		if (url.pathname === '/__maintenance/do-pitr') {
 			return handleDoPitrRequest(request, env)
 		}
@@ -405,7 +439,10 @@ const appHandler = withCors({
 		// who may run the app). This handler returns 500 in production rather
 		// than executing package code if that routing invariant is broken.
 		if (isPackageAppRequestPath(url.pathname)) {
-			const response = await handlePackageAppRequest(request, env)
+			const response = await runWithDeferredWork(
+				(promise) => ctx.waitUntil(promise),
+				() => handlePackageAppRequest(request, env),
+			)
 			return stripPackageAppRuntimeRunId(response).response
 		}
 
@@ -443,6 +480,22 @@ const appHandler = withCors({
 			}
 		}
 
+		if (request.headers.get('x-kody-client') === 'desktop') {
+			ctx.waitUntil(
+				recordClientVersion({
+					env,
+					headers: request.headers,
+					surface: 'website',
+					userId: async () => {
+						setAuthSessionSecret(env.COOKIE_SECRET)
+						const { user } = await loadResolvedRequestAuth(request, env)
+						return user && !user.accountSuspended && !user.accountDeleting
+							? user.mcpUser.userId
+							: null
+					},
+				}),
+			)
+		}
 		return handleRequest(request, env, ctx)
 	},
 })
@@ -456,15 +509,25 @@ const oauthProvidersByResource = new Map<string, OAuthProvider>()
 
 const mcpApiHandler = {
 	async fetch(request: Request, env: Env, ctx: ExecutionContext) {
-		return handleMcpRequest({
-			request,
-			env,
-			ctx,
-			fetchMcp: (mcpRequest, mcpEnv, mcpContext) =>
-				loadLegacyMcpFetch().then((fetchLegacy) =>
-					fetchLegacy(mcpRequest, mcpEnv, mcpContext),
-				),
-		})
+		installD1ReplicaReads(env)
+		return runWithDeferredWork(
+			(promise) => ctx.waitUntil(promise),
+			() =>
+				runWithRequestContext(request, () => {
+					beginD1ReplicaReads(request, env, 'mcp')
+					return renderWithReplicaReads(request, (attempt) =>
+						handleMcpRequest({
+							request: attempt,
+							env,
+							ctx,
+							fetchMcp: (mcpRequest, mcpEnv, mcpContext) =>
+								loadLegacyMcpFetch().then((fetchLegacy) =>
+									fetchLegacy(mcpRequest, mcpEnv, mcpContext),
+								),
+						}),
+					)
+				}),
+		)
 	},
 } satisfies ExportedHandler<Env>
 
@@ -554,12 +617,15 @@ const internalTokenGrantTypes = new Set([
  * RFC 8628 device grant or the auth.md claim grant (ADR 0091).
  */
 async function readInternalTokenGrantForm(request: Request) {
-	const contentType = request.headers.get('Content-Type') ?? ''
-	if (!contentType.includes('application/x-www-form-urlencoded')) return null
+	const contentType = mediaType(request.headers.get('Content-Type'))
+	if (contentType !== 'application/x-www-form-urlencoded') return null
 	const form = await request
 		.clone()
 		.formData()
-		.catch(() => null)
+		.catch((error: unknown) => {
+			reportHandledError('read-internal-token-grant-form', error)
+			return null
+		})
 	const grantType = form?.get('grant_type')
 	return form &&
 		typeof grantType === 'string' &&
@@ -632,7 +698,7 @@ function isValidJsonRpcMessage(message: Record<string, unknown>) {
 /**
  * Read at most `maxBytes` from a request body within `deadlineMs`. Returns
  * `null` when the body exceeds the cap, the deadline expires, or the stream
- * cannot be read — callers then skip JSON-RPC id peeking.
+ * cannot be read. Callers then skip JSON-RPC id peeking.
  */
 async function readRequestTextUpTo(
 	request: {
@@ -659,6 +725,7 @@ async function readRequestTextUpTo(
 	let timedOut = false
 	const timeoutId = setTimeout(() => {
 		timedOut = true
+		// oxlint-disable-next-line kody-custom/no-floating-promise -- Timeout cleanup must not wait for cancellation of the original request body.
 		void reader.cancel()
 	}, deadlineMs)
 	try {
@@ -672,6 +739,7 @@ async function readRequestTextUpTo(
 				// Do not await cancel: tee-branch cancellation can stay pending
 				// until the sibling branch is consumed, which would stall
 				// oauthProvider.fetch on the original request.
+				// oxlint-disable-next-line kody-custom/no-floating-promise -- Tee-branch cancellation can wait for the sibling request body.
 				void reader.cancel()
 				return null
 			}
@@ -747,7 +815,8 @@ async function peekMcpJsonRpcRequestIds(
 			peek: classifyParsedMcpJsonRpcBody(JSON.parse(text)),
 			cloned: true,
 		}
-	} catch {
+	} catch (error) {
+		reportHandledError('peek-mcp-json-rpc-request-ids', error)
 		return { peek: { kind: 'unknown' }, cloned: true }
 	}
 }
@@ -764,11 +833,20 @@ function createMcpJsonRpcInternalError(id: string | number | null) {
 }
 
 function createMcpProviderExceptionResponse(
+	error: unknown,
 	request: Request,
 	peek: McpJsonRpcPeek,
 ) {
+	const overloaded = classifyRetryableD1Error(error) === 'overloaded'
+	const status = overloaded ? 503 : 500
 	const headers = {
 		'Cache-Control': 'no-store',
+		...(overloaded
+			? { 'Retry-After': '5', [transientOverloadHeader]: d1OverloadHeaderValue }
+			: {}),
+	}
+	const jsonHeaders = {
+		...headers,
 		'Content-Type': 'application/json',
 	}
 	switch (peek.kind) {
@@ -776,17 +854,17 @@ function createMcpProviderExceptionResponse(
 			return withMcpCors(
 				request,
 				new Response(JSON.stringify(createMcpJsonRpcInternalError(null)), {
-					status: 500,
-					headers,
+					status,
+					headers: jsonHeaders,
 				}),
 			)
 		case 'notifications':
-			// Notifications have a method but no id — JSON-RPC forbids a response body.
+			// Notifications have a method but no id. JSON-RPC forbids a response body.
 			return withMcpCors(
 				request,
 				new Response(null, {
-					status: 500,
-					headers: { 'Cache-Control': 'no-store' },
+					status,
+					headers,
 				}),
 			)
 		case 'requests': {
@@ -796,8 +874,8 @@ function createMcpProviderExceptionResponse(
 			return withMcpCors(
 				request,
 				new Response(JSON.stringify(body), {
-					status: 500,
-					headers,
+					status,
+					headers: jsonHeaders,
 				}),
 			)
 		}
@@ -849,16 +927,29 @@ function createProviderOwnedPathExceptionResponse(
 	mcpPeek: McpJsonRpcPeek,
 ) {
 	if (isMcpResourceOwnedPath(pathname)) {
-		return createMcpProviderExceptionResponse(request, mcpPeek)
+		return createMcpProviderExceptionResponse(error, request, mcpPeek)
 	}
 	return createOAuthProviderExceptionResponse(error, pathname)
 }
 
 const workerHandler = {
 	async fetch(request: Request, env: Env, ctx: ExecutionContext) {
-		return runWithDynamicWorkerEvaluationBudget(
-			async () => await fetchWithDynamicWorkerBudget(request, env, ctx),
-		)
+		return runWithDynamicWorkerEvaluationBudget(() => {
+			const resolveCustomHostname = createVerifiedCustomHostnameResolver(
+				request,
+				env,
+			)
+			const serve = () =>
+				fetchWithDynamicWorkerBudget(request, env, ctx, resolveCustomHostname)
+			if (env.RUNTIME_WORKER) return serve()
+			return withPackageHostHttps({
+				request,
+				env,
+				isVerifiedCustomHostname: async () =>
+					Boolean(await resolveCustomHostname()),
+				serve,
+			})
+		})
 	},
 	async email(
 		message: ForwardableEmailMessage,
@@ -883,6 +974,7 @@ async function fetchWithDynamicWorkerBudget(
 	request: Request,
 	env: Env,
 	ctx: ExecutionContext,
+	resolveCustomHostname: ResolveVerifiedCustomHostname,
 ) {
 	const url = new URL(request.url)
 
@@ -908,10 +1000,7 @@ async function fetchWithDynamicWorkerBudget(
 	if (nonCanonicalHost) {
 		// Workers tests and any custom hostname that reaches this script
 		// (instead of the runtime Worker) still need the verified mapping.
-		const customHostname = await resolveVerifiedCustomHostnameIfEnabled(
-			request,
-			env,
-		)
+		const customHostname = await resolveCustomHostname()
 		if (!customHostname) return nonCanonicalHost
 		// Custom hosts are not in the sync runtime-ownership predicate (D1).
 		// When the binding exists, forward wholesale so handoff HMAC and
@@ -939,6 +1028,7 @@ async function fetchWithDynamicWorkerBudget(
 		request,
 		env,
 		ctx,
+		{ resolveCustomHostname },
 	)
 	if (packageAppOriginResponse) return packageAppOriginResponse
 
@@ -963,7 +1053,7 @@ async function fetchWithDynamicWorkerBudget(
 
 	return deliverAnonymousDocument(
 		request,
-		await handleOriginAppFetch(request, env, ctx, url),
+		await handleOriginAppFetch(request, env, ctx, url, resolveCustomHostname),
 	)
 }
 
@@ -972,6 +1062,7 @@ async function handleOriginAppFetch(
 	env: Env,
 	ctx: ExecutionContext,
 	url: URL,
+	resolveCustomHostname: ResolveVerifiedCustomHostname,
 ) {
 	// Host isolation for hosted package apps runs before every other route:
 	// nothing first-party may be reachable on the package-app origin, and the
@@ -980,6 +1071,7 @@ async function handleOriginAppFetch(
 		request,
 		env,
 		ctx,
+		{ resolveCustomHostname },
 	)
 	if (packageAppOriginResponse) return packageAppOriginResponse
 
@@ -991,13 +1083,10 @@ async function handleOriginAppFetch(
 	// hosts. Runs after the API-shaped surfaces (package apps, webhooks) so
 	// those keep serving on every attached host, and skips MCP/OAuth/auth/
 	// health paths itself. No-op unless APP_LEGACY_REDIRECT is enabled.
+	// Permanent: saved MCP client configs keep pointing at legacy app hosts, so those hosts keep serving.
 	const legacyHostRedirect = getLegacyHostRedirectResponse({ request, env })
 	if (legacyHostRedirect) return legacyHostRedirect
 
-	// OAuthProvider serves this URL first and defaults `resource` to the origin only.
-	// MCP clients must use `<origin>/mcp` as the resource (RFC 8707) to match our
-	// token audience; otherwise authorize stores origin but the token request sends
-	// `/mcp` → invalid_target. Serve the same document as the `/mcp` metadata path.
 	const clientIdMetadataResponse =
 		handleMcpClientIdMetadataRequest(request) ??
 		handleCliClientIdMetadataRequest(request)
@@ -1046,9 +1135,9 @@ async function handleOriginAppFetch(
 	}
 
 	// RFC 9728 PRM for `/mcp` is served by OAuthProvider once
-	// `resourceMetadata.resource` is set (path-aware URL only:
+	// `resourceMetadata.resource` is set (path-aware URL:
 	// `/.well-known/oauth-protected-resource/mcp`). Do not serve a second
-	// custom document here — it would diverge from the library's audience.
+	// `/mcp` document here: it would diverge from the library's audience.
 
 	// OAuthProvider v1 rejects a non-loopback `http:` resource URI, and the
 	// resource is derived from the request origin. Upgrade plain-HTTP requests
@@ -1056,6 +1145,15 @@ async function handleOriginAppFetch(
 	const appOrigin = getAppBaseUrl({ env, requestUrl: request.url })
 	const insecureRedirect = getInsecureOriginRedirect(appOrigin, url)
 	if (insecureRedirect) return insecureRedirect
+
+	// The provider only knows the `/mcp` resource, so the origin's own PRM (a
+	// different resource identifier, not an alias) is answered here.
+	if (url.pathname === protectedResourceMetadataPath) {
+		return addOAuthDiscoveryCorsHeaders(
+			handleOriginProtectedResourceMetadataRequest(request, appOrigin),
+			request,
+		)
+	}
 
 	const meHandleRedirect = await handleMeHandleRedirect(request, env, url)
 	if (meHandleRedirect) return meHandleRedirect

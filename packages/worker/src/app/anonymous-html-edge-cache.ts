@@ -1,3 +1,5 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import { workerDefaultCache } from './worker-default-cache.ts'
 import { prepareNonceHtmlForDelivery } from './anonymous-html-nonce.ts'
 import { getCanonicalAppBaseUrl } from '#worker/app-base-url.ts'
 import {
@@ -14,7 +16,7 @@ import { prefersMarkdown } from '#app/markdown-negotiation.ts'
 export const anonymousHtmlEdgeCacheHeader = 'X-Kody-Cache'
 export const anonymousHtmlCacheAcceptParam = '__accept'
 export const anonymousHtmlCacheAcceptHtml = 'html'
-export const anonymousHtmlCacheVersionParam = '__worker_version'
+const anonymousHtmlCacheVersionParam = '__worker_version'
 
 const browserVaryStorageHeader = 'X-Kody-Browser-Vary'
 
@@ -63,6 +65,7 @@ export function isAnonymousHtmlCacheRequest(
 	// Legacy app hosts and package-app hosts have their own handlers (308
 	// redirects, package apps) that must run on every request; only the
 	// canonical first-party origin is safe to answer from the shared cache.
+	// Permanent: saved MCP client configs keep pointing at legacy app hosts, so those hosts keep serving.
 	if (url.origin !== getCanonicalAppBaseUrl({ env, requestUrl: url })) {
 		return false
 	}
@@ -122,7 +125,7 @@ function stripCookieVary(headers: Headers) {
  * until the entry expires. Plain-text companions (llms.txt) only need a
  * non-empty body.
  */
-export function isCompleteHtmlDocument(html: string) {
+function isCompleteHtmlDocument(html: string) {
 	return /<\/html\s*>/i.test(html)
 }
 
@@ -133,7 +136,7 @@ function isStoreableAnonymousCacheBody(contentType: string, body: string) {
 	return false
 }
 
-export function buildAnonymousHtmlCacheEntry(response: Response, html: string) {
+function buildAnonymousHtmlCacheEntry(response: Response, html: string) {
 	const headers = new Headers(response.headers)
 	headers.delete(anonymousHtmlEdgeCacheHeader)
 	const originalVary = headers.get('Vary')
@@ -198,12 +201,6 @@ function withAnonymousHtmlCacheLookup(
 	})
 }
 
-export function workerDefaultCache(): Cache | null {
-	if (typeof caches === 'undefined') return null
-	const store = caches as CacheStorage & { default?: Cache }
-	return store.default ?? null
-}
-
 export async function serveAnonymousHtmlFromCache(
 	request: Request,
 	env: AnonymousHtmlCacheEnv,
@@ -219,7 +216,11 @@ export async function serveAnonymousHtmlFromCache(
 	const cacheKey = buildAnonymousHtmlCacheKey(request, env)
 	const cache = workerDefaultCache()
 	if (cache) {
-		const cached = await cache.match(cacheKey).catch(() => undefined)
+		const cached = await cache.match(cacheKey).catch((error: unknown) => {
+			// Hot path: one log per failed read, then the uncached fallback.
+			reportHandledError('serve-anonymous-html-from-cache-match', error)
+			return undefined
+		})
 		if (cached) {
 			return prepareNonceHtmlForDelivery(
 				withAnonymousHtmlCacheLookup(cached, 'HIT', request.method),
@@ -237,7 +238,7 @@ export async function serveAnonymousHtmlFromCache(
 		ctx.waitUntil(
 			storeCompleteAnonymousHtml(cache, cacheKey, response.clone()).catch(
 				(error: unknown) => {
-					console.debug('anonymous-html-cache-put-failed', error)
+					reportHandledError('serve-anonymous-html-from-cache-put', error)
 				},
 			),
 		)

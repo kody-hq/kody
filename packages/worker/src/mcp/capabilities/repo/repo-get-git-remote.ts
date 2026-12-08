@@ -31,6 +31,10 @@ import {
 } from '#worker/repo/git-remote-scope.ts'
 import { buildPlainRepoGitHttpRemote } from '#worker/repo/plain-repo-git-http.ts'
 import { resolveOwnedUserRepo } from './resolve-user-repo.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 const getGitRemoteInputSchema = z.object({
 	repo_id: z
@@ -76,10 +80,11 @@ export const repoGetGitRemoteCapability = defineDomainCapability(
 	capabilityDomainNames.repo,
 	{
 		name: 'repoGetGitRemote',
+		walletGuard: 'git',
 		contextRuns: 'deny',
 		orgPermission: 'package:read',
 		description:
-			"Mint a short-lived git remote for a plain repo (Kody smart-HTTP proxy in front of Cloudflare Artifacts). When scope is omitted, defaults to write if you have org-wide write access, otherwise read. Pass scope explicitly to force read or write; requesting write without write access is denied with guidance (use scope: 'read', or ask an Owner for a grant). Write pushes are live at HEAD — no package publish reconcile step runs afterward. Concurrent push lock contention is held and retried on the proxy (bounded wait) before HTTP 503 with Retry-After and \"repository busy, retry\". A read remote rejects push with: this remote is read-only; request scope: 'write'. The result includes `git_author` (signed-in Kody account email and display name) and `setup_commands` that set local `user.email` / `user.name` to that identity — never invent a git email. The Artifacts backing store fails pushes above ~32 MiB of decompressed pack content with a raw HTTP 413.",
+			"Mint a short-lived plain-repo git remote. Pushes go live at HEAD; no package publish. Scope defaults to write with org-wide write access, else read. If denied write, use scope: 'read' or ask an Owner. Read push fails: this remote is read-only; request scope: 'write'. Run setup_commands for git_author; never invent an email. Lock contention retries then returns HTTP 503, Retry-After, \"repository busy, retry\". Artifacts rejects packs above ~32 MiB decompressed with HTTP 413.",
 		keywords: ['repo', 'git', 'remote', 'artifacts', 'clone', 'push', 'plain'],
 		readOnly: false,
 		idempotent: false,
@@ -145,7 +150,13 @@ export const repoGetGitRemoteCapability = defineDomainCapability(
 				}
 				throw error
 			}
-			const head = await resolveArtifactSourceHead(ctx.env, source.repo_id)
+			const head = await withDeadline(
+				{
+					label: 'artifacts.source_head',
+					timeoutMs: outboundTimeoutMs.artifacts,
+				},
+				() => resolveArtifactSourceHead(ctx.env, source.repo_id),
+			)
 			const repo = await resolveExistingArtifactSourceRepo(
 				ctx.env,
 				source.repo_id,
@@ -153,11 +164,20 @@ export const repoGetGitRemoteCapability = defineDomainCapability(
 			if (!repo) {
 				throw new Error('Plain repo Artifacts backing store was not found.')
 			}
-			const info = await repo.info()
+			const info = await withDeadline(
+				{ label: 'artifacts.info', timeoutMs: outboundTimeoutMs.artifacts },
+				() => repo.info(),
+			)
 			if (!info?.remote) {
 				throw new Error('Artifact repo remote URL is unavailable.')
 			}
-			const token = await repo.createToken(scope, args.ttl_seconds)
+			const token = await withDeadline(
+				{
+					label: 'artifacts.create_token',
+					timeoutMs: outboundTimeoutMs.artifacts,
+				},
+				() => repo.createToken(scope, args.ttl_seconds),
+			)
 			const gitExtraHeader = `Authorization: Bearer ${parseArtifactTokenSecret(token.plaintext)}`
 			const cloneDirectory = userRepo.name
 			// Proxy through Kody so receive-pack lock contention waits/retries

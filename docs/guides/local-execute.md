@@ -2,7 +2,7 @@
 id: local_execute
 title: Local CLI execute
 summary:
-  Prefer @kodycodes/cli execute --local when Node ≥22 and the CLI are available.
+  Prefer @kodycodes/cli execute --local when Node ≥22.19 and the CLI are available.
   Orthogonal to Open API: use this guide for CLI setup and --local usage; see
   guide:open_api for HTTPS / MCP api fallback.
 category: platform
@@ -10,128 +10,59 @@ category: platform
 
 # Local CLI execute
 
-When **Node ≥22** and `@kodycodes/cli` are available, prefer
-`npx @kodycodes/cli execute --local` for one-off modules, smoke tests, and
-composition. Local execute is **orthogonal** to Open API: the CLI runs your
-module in a local workerd and forwards each `kody:runtime` call through the
-CapabilityProxy. Do **not** use hosted MCP `execute` for agent work when a local
-or Open API path exists.
+Use `npx @kodycodes/cli execute --local` for one-off modules and smoke tests
+with Node ≥22.19. It runs pinned workerd locally and forwards Kody calls through
+CapabilityProxy. Use [Open API](./open-api.md) for direct HTTPS or MCP `api`
+calls instead of hosted MCP execute when either path works.
 
-`--local` runs a pinned workerd on Linux, macOS, and Windows (x64 or arm64;
-Windows on Arm uses the x64 workerd build). No Docker required.
+Linux, macOS, and Windows are supported (x64 and arm64; Windows on Arm uses x64
+workerd). Docker is not required. Local clocks advance during CPU work, unlike
+[hosted timing](../use/execute.md#server-timing-phases).
 
-Local workerd uses a real clock: `Date.now()` and `performance.now()` advance
-during CPU-only code, while hosted runs only advance them across I/O (see
-[Server-Timing phases](../use/execute.md#server-timing-phases)), so local
-timings of synchronous work do not match hosted ones.
-
-Watch:
-[Where Kody code runs: the cloud, your laptop, or your own machine](https://www.youtube.com/watch?v=i5qCOaIiYc8).
-
-Auth: `--token` / `KODY_API_TOKEN` (`kody_at_…` with `org:execute`; add
-`package:execute` when the module imports `kody:@…`), then the one saved CLI
-credential from `kody login` or `kody auth bootstrap` (a `kody_at_…` device
-token, not host MCP OAuth). `kody whoami` reports the same pick.
+Runs except `--target mock` appear in Activity and Overview as CLI --local.
+Reporting is best effort; a warning does not stop the run.
 
 ## Setup
 
-**Agents already on MCP (do this yourself; never ask a human for a token):**
-call `cliCredentialBootstrap` with no params (single-task agents may pass
-`lifetime: "short"`). Prefer MCP `api` with
-`operationId: "cliCredentialBootstrap"` (or the capability via search when you
-need the schema). It returns a one-shot `kody_bc_…` code and a `cli_command`
-that includes lifetime flags for older CLIs (**not** a `kody_at_…`). Bootstrap
-tokens are person-owned (`org_binding: user`); pass `?org=<slug>` on API calls
-to act in a team org (default: personal). Run the returned `cli_command` (no
-second OAuth, no `tokenCreate`):
+**Agents already on MCP:** Call MCP `api` with:
 
 ```json
-{
-	"operationId": "cliCredentialBootstrap",
-	"params": {}
-}
+{ "operationId": "cliCredentialBootstrap", "params": {} }
 ```
 
-```bash
-# Or run the cli_command returned by cliCredentialBootstrap:
-npx @kodycodes/cli auth bootstrap --code 'kody_bc_…'
-```
+Run the returned `cli_command` to redeem its single-use code. Do not ask for a
+token or repeat OAuth. Use `lifetime: "short"` only for a single task that will
+not need refresh (1 hour idle, 24 hours max); the default matches login (14 days
+idle, 3 months max, capped by the parent). Explicit idle and maximum TTL flags
+must be paired. CLI credentials are user-owned unless constrained by the parent;
+pass `?org=<slug>` for team Open API calls.
 
-Omit `lifetime` for the same lifetime as `kody login` (`long` = 14 days idle / 3
-months max, clamped to a parent API token). `short` is 1 hour idle / 24 hours
-max. Or pass both `--idle-ttl-seconds` and `--max-lifetime-seconds`.
-`tokenCreate` still requires a lifetime.
+Default scopes match login, bounded by the authorizing request and org role. Set
+scopes at minting only for a deliberately narrower credential; `--code` cannot
+be combined with `--scopes`.
 
-Omit `scopes` for the same scopes as `kody login`: every org permission, capped
-by your org role on each request and by a parent token or a session that narrows
-scopes. Pass `scopes` only for a deliberately narrower token; the list replaces
-the default, so include every scope you need. Prefer MCP `search` for discovery
-(`search:read` is not required).
+**Interactive humans:** Run `npx @kodycodes/cli login` once per machine. Use
+`login --device` on a remote host and approve the printed code in your browser.
 
-```bash
-# Agents on MCP, with the api tool (execute is refused): cliCredentialBootstrap({})
-npx @kodycodes/cli auth bootstrap --code 'kody_bc_…'
+**CI/headless:** Mint a scoped API token with [`tokenCreate`](./open-api.md) and
+an explicit lifetime. Set `KODY_API_TOKEN` in the environment, not in chat.
+Local execute needs `org:execute` and, for saved imports, `package:execute`.
 
-# Optional: save a deliberately narrower credential (replaces the default):
-npx @kodycodes/cli auth bootstrap --lifetime short \
-  --scopes org:execute,org:read,package:execute,package:read,package:write
-```
-
-Redeeming a code saves the same credential `kody login` saves: every scope your
-org role grants (never more than the authorizing MCP session holds), 14d idle /
-3mo max, in the same slot. `--scopes` is only for a narrower credential; it
-mints with `--token` when given, else `KODY_API_TOKEN`, else the saved
-credential, and a child never exceeds its parent. `--code` with `--scopes` is an
-error because a code's scopes are fixed when it is minted.
-
-**Interactive humans:** `kody login` once per machine (beside the agent
-`cliCredentialBootstrap` path above), then run `--local` without
-`KODY_API_TOKEN`.
-
-```bash
-npx @kodycodes/cli login   # once
-```
-
-On a remote VM, NAS, or SSH session, use `npx @kodycodes/cli login --device` and
-approve the printed code from any browser. See
-[Remote or headless machines](../../packages/cli/README.md#remote-or-headless-machines).
-
-**CI / headless only:** scoped `KODY_API_TOKEN` (`kody_at_…` with `org:execute`,
-plus `package:execute` for saved-package imports), usually from MCP `api`
-`tokenCreate` with a required lifetime. Put the value in the environment; never
-paste it into chat (agents on MCP must use `cliCredentialBootstrap` instead).
-Prefer the env var over `--token`. When set, `KODY_API_TOKEN` wins over
-`kody login` / bootstrap store. Minting details: [Open API](./open-api.md)
-(`guide:open_api`).
-
-```json
-{
-	"operationId": "tokenCreate",
-	"params": {
-		"name": "kody-cli-local",
-		"scopes": [
-			"org:execute",
-			"org:read",
-			"package:execute",
-			"package:read",
-			"integration:read",
-			"integration:use",
-			"secret:use"
-		],
-		"lifetime": "short"
-	}
-}
-```
-
-```bash
-export KODY_API_TOKEN='kody_at_…'
-```
+Credential order is `--token`, `KODY_API_TOKEN`, then the saved CLI credential.
+Use `kody whoami` to check the resulting identity and workspace.
 
 ## Usage
 
 ```bash
 npx @kodycodes/cli execute --local --code 'import { kody } from "kody:runtime"; export default async function main() { return await kody.metaGetCurrentUser({}) }'
 ```
+
+`--code` accepts TypeScript, like `execute` on Kody cloud; so do runs routed to
+an execution context.
+
+Pass params as one JSON object with `--params '<json>'`. For large params, read
+them from a file with `--params-file params.json`, or pipe them in:
+`cat patch.json | kody execute --local --file mod.ts --params -`.
 
 Use `--file path.ts` the same way when the module lives on disk. Keep `--local`;
 static `kody:@owner/name` imports still run locally (package-graph download +
@@ -141,14 +72,14 @@ synthetic entry), never the whole module. Inline `code` on that route may be up
 to just under the Open API JSON body limit (~5 MiB); larger callers pass
 `imports` alone so origin synthesizes a tiny entry. If inline `code` still
 exceeds that ceiling, the API (and CLI) name the actual UTF-8 byte length and
-the maximum — not a bare `Invalid parameters.` Package-graph always returns the
+the maximum; not a bare `Invalid parameters.` Package-graph always returns the
 gateway-fetch shim, so ad-hoc scripts with no `kody:@` imports still expand
-`{{secret:…}}` placeholders on origin (or fail closed naming the secret) instead
-of sending them raw. `import { credential } from 'kody:runtime'` for ad hoc and
-unpublished package source needs a CLI whose host `kody:runtime` exports
+legacy placeholder references on origin (or fail closed naming the secret)
+instead of sending them raw. `import { credential } from 'kody:runtime'` for ad
+hoc and unpublished package source needs a CLI whose host `kody:runtime` exports
 `credential` / `credentials` per the
 [CLI local credential runtime](../contributing/contracts/cli-local-credential-runtime.md)
-contract (CapabilityProxy opens a handle; gateway placement only — same as
+contract (CapabilityProxy opens a handle; gateway placement only; same as
 hosted). Older CLIs fail at import time; upgrade `@kodycodes/cli`.
 
 A `fetch` that carries a placeholder runs on origin with the same 5-minute
@@ -187,7 +118,7 @@ Their remaining `kody:@` dependencies come from published package-graph. When a
 **successful** package-graph response omits required modules, the module never
 ran: that error (`incomplete_package_graph` in `--json` output) is a package
 resolution problem, not an auth problem. HTTP 401 or 403 from package-graph is
-still auth or permission — use the Failure section below. Two workarounds for
+still auth or permission; use the Failure section below. Two workarounds for
 `incomplete_package_graph`:
 
 - Inside the checkout, import your own package's files with relative imports
@@ -195,9 +126,18 @@ still auth or permission — use the Failure section below. Two workarounds for
 - To test the **published** exports, run the entry from a directory outside the
   checkout so every `kody:@` import resolves from package-graph.
 
+Published packages that import `.wasm` run locally: the package graph carries
+small binaries inline. For larger binaries it issues a
+[download grant for the specific SHA-256](../../packages/worker/src/open-api/local-execute-package-wasm-route.node.test.ts)
+that
+[expires after 24 hours](../../packages/worker/src/package-runtime/local-execute-package-wasm-grant.ts).
+The CLI caches downloads by SHA-256. To use Wasm from a standalone `--file`
+entry, import a package that contains it rather than importing the binary
+directly.
+
 ## Failure
 
-- Node is below 22, the CLI is missing, or the host cannot run workerd. Use
+- Node is below 22.19, the CLI is missing, or the host cannot run workerd. Use
   [Open API](./open-api.md) / MCP `api`, or fix the environment. Hosted MCP
   `execute` stays banned for that failure case.
 - Not authenticated (missing or invalid credentials). Agents on MCP: call
@@ -220,12 +160,20 @@ still auth or permission — use the Failure section below. Two workarounds for
   `subject_type: "profile"`). If the message says the token also lacks the
   scope, mint one with it after the grant. `profile_inactive` means the profile
   or a parent was revoked or expired; use a token for an active profile.
-- **Package-scoped `secretSet` / `secretSetMany` / `secretDelete` are not
-  available under `--local`.** Local CapabilityProxy does not attach package
-  secret authority (a client-supplied package id is not trusted as a hosted
-  run). Use hosted package execute, or set the secret from the account UI
-  (`/connect/secret-set`) or Open API `secretSet` with a user scope / outside
-  local execute. See [Secrets](./secrets.md#scopes).
+- **Package-scoped `secretSet` under `--local` needs `package_id`.** Local
+  CapabilityProxy does not attach package secret authority, so name the saved
+  package: `secretSet({ name, value, scope: 'package', package_id })`. See
+  [target and permission checks](../use/secrets-and-values.md#secrets). For bulk
+  changes, deletion, or disconnecting a package secret, use the package's hosted
+  runtime or the account UI.
+- Package-graph prep that exceeds the throwaway isolate's memory or CPU returns
+  `400 package_graph_resource_limit` (the error names the packages). A graph
+  over 32 MiB of module text (or 30 MiB gzipped) returns
+  `400 package_graph_too_large` with its size, the limit, and its largest
+  modules; each imported export carries its own published bundle, so import only
+  the exports the run needs. A served graph missing a reachable static relative
+  import is `500 internal_error`. See
+  [Open API architecture](../contributing/architecture/open-api.md).
 - The module imports `kody:@…`. Keep `--local`.
 - Auth priority for `--local` (and every other command): `--token` /
   `KODY_API_TOKEN`, then the one saved CLI credential from `kody login` or

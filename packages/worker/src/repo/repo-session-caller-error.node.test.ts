@@ -3,16 +3,23 @@ import {
 	buildRepoApplyPatchParseCallerMessage,
 	buildRepoSearchEmptyPatternCallerMessage,
 	buildRepoSessionDirectoryTargetMessage,
+	buildRepoSessionEmptyBaseMovedMessage,
+	buildRepoSessionEmptyPublishMessage,
+	buildRepoSessionInactiveMessage,
 	externalPathFromRawWorkspaceEisdirMessage,
 	isGitPushNotFastForwardError,
 	isGitPushNotFastForwardMessage,
 	isRawWorkspaceEisdirMessage,
+	isRepoRestorePathNotFoundMessage,
 	isRepoSearchEmptyPatternMessage,
 	isRepoSessionApplyPatchCallerMessage,
 	isRepoSessionDirectoryTargetCallerMessage,
-	isRepoSessionInactiveMessage,
-	isRepoSessionNotFoundMessage,
+	isRepoSessionEmptyBaseMovedMessage,
+	isRepoSessionEmptyPublishMessage,
+	isRepoSessionRebaseStoppedMessage,
+	isRepoSessionSourceBranchMismatchMessage,
 	isRepoSessionStructuralEditCallerMessage,
+	toRepoSessionRebaseCallerError,
 } from './repo-session-caller-error.ts'
 
 test('isGitPushNotFastForwardError matches isomorphic-git PushRejected non-FF only', () => {
@@ -62,33 +69,14 @@ test('isRepoSearchEmptyPatternMessage matches blank-pattern phrases only', () =>
 	).toBe(false)
 })
 
-test('isRepoSessionNotFoundMessage matches missing and wrong-user phrases only', () => {
-	expect(
-		isRepoSessionNotFoundMessage('Repo session "none" was not found.'),
-	).toBe(true)
-	expect(
-		isRepoSessionNotFoundMessage(
-			'Repo session "none" was not found. Use repoListSessions or repoOpenSession to obtain a valid session_id.',
-		),
-	).toBe(true)
-	expect(
-		isRepoSessionNotFoundMessage(
-			'Repo session "de72ddd6-e277-4f69-a5db-3d6ece06ca6b" was not found for this user.',
-		),
-	).toBe(true)
-	expect(
-		isRepoSessionNotFoundMessage(
-			'Repo session "de72ddd6-e277-4f69-a5db-3d6ece06ca6b" is published; open a new session before continuing.',
-		),
-	).toBe(false)
-	expect(isRepoSessionNotFoundMessage('Source "abc" was not found.')).toBe(
-		false,
+test('buildRepoSessionInactiveMessage tells the caller the session is closed and what to call next', () => {
+	const published = buildRepoSessionInactiveMessage('session-1', 'published')
+	expect(published).toContain('Repo session "session-1" is published')
+	expect(published).toContain('its publish already ran')
+	expect(published).toContain('Call repoOpenSession')
+	expect(buildRepoSessionInactiveMessage('session-1', 'discarded')).toBe(
+		'Repo session "session-1" is discarded, so it is closed. Call repoOpenSession to start a new session for further edits or checks.',
 	)
-	expect(
-		isRepoSessionInactiveMessage(
-			'Repo session "de72ddd6-e277-4f69-a5db-3d6ece06ca6b" is published; open a new session before continuing.',
-		),
-	).toBe(true)
 })
 
 test('isRepoSessionStructuralEditCallerMessage matches delete and move validation only', () => {
@@ -248,4 +236,58 @@ test('isRepoSessionApplyPatchCallerMessage matches apply-patch caller phrases on
 			isRepoSessionApplyPatchCallerMessage(message),
 		),
 	).toEqual([])
+})
+
+test('toRepoSessionRebaseCallerError maps only conflict errors', () => {
+	const conflict = toRepoSessionRebaseCallerError(
+		Object.assign(new Error('raw'), {
+			code: 'CheckoutConflictError',
+			data: { filepaths: ['src/client/index.ts'] },
+		}),
+	)
+	expect(isRepoSessionRebaseStoppedMessage(conflict!.message)).toBe(true)
+	expect(conflict!.message).toContain('src/client/index.ts')
+	expect(
+		toRepoSessionRebaseCallerError(
+			Object.assign(new Error('raw'), { code: 'NotFoundError' }),
+		),
+	).toBeNull()
+})
+
+test('empty-publish and restore-path matchers match their caller phrases only', () => {
+	expect(
+		isRepoSessionEmptyPublishMessage(
+			buildRepoSessionEmptyPublishMessage('session-1'),
+		),
+	).toBe(true)
+	expect(isRepoSessionEmptyPublishMessage('Publish failed: no files.')).toBe(
+		false,
+	)
+	expect(
+		isRepoRestorePathNotFoundMessage(
+			'Path "src/index.ts" was not found at commit abc123.',
+		),
+	).toBe(true)
+	expect(isRepoRestorePathNotFoundMessage('Source "abc" was not found.')).toBe(
+		false,
+	)
+})
+
+test('empty-base moved and source branch mismatch messages are caller errors', () => {
+	expect(
+		isRepoSessionEmptyBaseMovedMessage(
+			buildRepoSessionEmptyBaseMovedMessage('session-1'),
+		),
+	).toBe(true)
+	expect(isRepoSessionEmptyBaseMovedMessage('Repo session "s" failed.')).toBe(
+		false,
+	)
+	expect(
+		isRepoSessionSourceBranchMismatchMessage(
+			'Source "source-1" is published from "main", not "trunk".',
+		),
+	).toBe(true)
+	expect(
+		isRepoSessionSourceBranchMismatchMessage('Source "source-1" failed.'),
+	).toBe(false)
 })

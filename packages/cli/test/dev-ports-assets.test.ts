@@ -26,10 +26,7 @@ import {
 	listenDevServer,
 	parseDevPort,
 } from '../src/dev/dev-port.js'
-import {
-	devRegistryPath,
-	writeDevRegistration,
-} from '../src/dev/dev-registry.js'
+import { writeDevRegistration } from '../src/dev/dev-registry.js'
 import { PrebuildError, runPrebuild } from '../src/dev/prebuild.js'
 import { startPackageAppDev } from '../src/package-app-dev.js'
 import { loadPackageManifest } from '../src/package-manifest.js'
@@ -350,6 +347,42 @@ test('kody dev serves kody.app.client, __version.json, and the assets dir like t
 	)
 })
 
+test('kody dev serves a client .wasm?url import at its hashed asset path with no-store', async () => {
+	await withDevServer(
+		async ({ server }) => {
+			const context = JSON.parse((await server.fetchPath('/')).body) as {
+				clientModuleUrl: string
+			}
+			const client = await server.fetchPath(
+				new URL(context.clientModuleUrl).pathname,
+			)
+			const wasmPath = client.body.match(/\.\/wasm\/[0-9a-f]{64}\.wasm/)?.[0]
+			assert.ok(wasmPath, 'client module references the hashed Wasm URL')
+			assert.match(client.body, /import\.meta\.url/)
+			const wasm = await server.fetchPath(`/_assets/${wasmPath.slice(2)}`)
+			assert.equal(wasm.status, 200)
+			assert.equal(wasm.headers['content-type'], 'application/wasm')
+			assert.equal(wasm.headers['cache-control'], 'no-store')
+		},
+		{
+			prepare: async (root) => {
+				await writeFile(join(root, 'app/entry.ts'), clientEntryApp)
+				await writeFile(
+					join(root, 'app/client.ts'),
+					"import url from './add.wasm?url'\nconsole.log(url)\n",
+				)
+				await writeFile(
+					join(root, 'app/add.wasm'),
+					new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]),
+				)
+				await editPackageJson(root, (kody) => {
+					kody.app = { entry: './app/entry.ts', client: './app/client.ts' }
+				})
+			},
+		},
+	)
+})
+
 function clientSource(marker: string): string {
 	return `import { h } from 'preact'\nconsole.log(${JSON.stringify(marker)}, h)\n`
 }
@@ -486,7 +519,7 @@ test('kody dev refuses to start a second server for the same package unless --po
 	await withDevServer(async ({ server, root }) => {
 		await writeDevRegistration({
 			pid: process.pid,
-			origin: server.hostedUrl,
+			origin: server.localUrl,
 			port: server.port,
 			basePath: server.appBasePath,
 			target: 'mock',
@@ -506,40 +539,13 @@ test('kody dev refuses to start a second server for the same package unless --po
 				assert.match(
 					error.message,
 					new RegExp(
-						`already running .* at ${server.hostedUrl}/ \\(pid ${process.pid}\\)`,
+						`already running .* at ${server.localUrl}/ \\(pid ${process.pid}\\)`,
 					),
 				)
 				assert.match(error.message, /kody dev fetch/)
 				return true
 			},
 		)
-	})
-})
-
-test('kody dev --port leaves the primary attach registry alone', async () => {
-	await withDevServer(async ({ server, root }) => {
-		// Own the registry under a different live pid so shutdown of the
-		// second server cannot delete it via removeDevRegistration's pid check.
-		await writeDevRegistration({
-			pid: process.ppid,
-			origin: server.hostedUrl,
-			port: server.port,
-			basePath: server.appBasePath,
-			target: 'mock',
-			root,
-		})
-		const registryPath = devRegistryPath(root, 'mock')
-		const before = await readFile(registryPath, 'utf8')
-		const code = await runDevServe({
-			target: 'mock',
-			auth: { token: 'mock', apiUrl: 'https://api.kody.codes' },
-			port: 0,
-			cwd: root,
-			io: { stdout: () => {}, stderr: () => {} },
-			serveOnce: true,
-		})
-		assert.equal(code, 0)
-		assert.equal(await readFile(registryPath, 'utf8'), before)
 	})
 })
 

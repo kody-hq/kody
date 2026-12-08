@@ -1,124 +1,54 @@
 # Kody desktop
 
-A thin Electron shell that loads https://kody.codes/account and supervises the
-existing CLI execution context daemon. Website releases update the UI without a
-desktop release. Published desktop releases automatically update the shell and
-its bundled CLI.
+Kody Desktop loads the Kody website in Electron and runs the CLI execution
+context daemon. Website releases update the UI; desktop releases update the
+shell and bundled CLI. [Download Kody](https://kody.codes/download), or run
+`npm install && npm run desktop:dev` from this checkout.
 
-```sh
-npm install
-npm run desktop:dev
-```
+- **Set up this machine** after onboarding. Approve the personal CLI login,
+  register or adopt the device, then optionally add it to the team chain.
+- **Manage setup** under **This machine**. The app and CLI share one runner;
+  Pause, Resume, and Restart also control an adopted CLI service.
+- **Build or verify** with [packaging checks](#packaging-and-checks). See
+  [production releases](#production-releases-and-updates) for installers.
 
-After normal onboarding, the desktop app offers to set up this machine. Setup is
-personal-first, then optional team access, with clear stages you can resume:
+The CLI owns credentials, grants, and host folders. Signing out or forgetting
+setup stops the runner but does not revoke the context or delete CLI
+credentials. Revoke it on the website to remove access. **Accept new executes**
+pauses server routing without disconnecting; a sleeping machine cannot run.
+Disable automatic runner updates with `kody daemon auto-update off`.
 
-1. **Sign in as this person** (**Continue to approve**) starts the CLI login for
-   your personal workspace. The authorize page opens in an app window that
-   reuses this app's Kody session, so you only approve. A fresh password or
-   passkey sign-in (no usable session, an unverified email, or a link to sign-in
-   or signup) goes to the system browser instead. The window loads only the
-   authorize page and the CLI's loopback callback, has no desktop bridge, and
-   closing it cancels the login. When login already named an organization, the
-   authorize page locks that choice and explains why; otherwise it preselects
-   the default. The desktop verifies that the CLI matches the account signed
-   into the website.
-2. **Register this device personally** (name the machine, or adopt an existing
-   CLI registration). This starts the runner. On a personal workspace it also
-   puts the machine first in your personal execution chain.
-3. **Make available to @team** when you start setup from a team workspace (or
-   use **Manage setup** there later). That attaches the same personal
-   registration to the team chain without registering again.
-4. Success only after the intended workspace lists the machine and the runner is
-   connected. **Not now** skips the wizard for this account on this
-   installation; **This machine** always offers **Set up this machine** /
-   **Resume setup** / **Manage setup**, and explains when the wizard is
-   unavailable.
+Use File > New Window (Cmd+N or Ctrl+N) for independent navigation with the same
+login and runner. Closing the last window on macOS hides it and preserves its
+page; Windows and Linux quit unless background mode is supported and enabled.
 
-One runner per machine: the app and the kody CLI share this machine’s
-registration and runner. When the CLI already registered the machine, setup
-offers **Use this machine’s existing registration** (after the same ownership
-check) instead of registering a second context. When `kody daemon install` set
-up a background service, or another `kody daemon` holds the runner lock, the app
-adopts it: **This machine** shows that runner and its version, and Pause,
-Resume, and Restart control the service rather than starting a second daemon. On
-macOS an adopted runner does not get the app's Automation entitlement; see
-[macOS app automation](#macos-app-automation). Otherwise the app runs the daemon
-itself, under the same lock. Every runner auto-updates; **Turn off automatic
-updates** sets the shared CLI policy (`kody daemon auto-update off`).
+## Installed package apps
 
-Use File > New Window or Cmd+N (Ctrl+N on Windows and Linux) to open another
-window. Windows share your login and runner, and each keeps its own navigation.
-On macOS, closing the last window hides it and keeps the page and runner alive.
-Clicking the Dock icon brings back the same page without reloading, preserving
-navigation history, scroll position, and unfinished input. Quit stops the CLI
-and its workerd processes. On Windows, closing all windows quits unless
-background mode is on. On Linux, closing all windows quits. Pausing persists
-across launches. **Pause routing** in **This machine** is the server-side pause
-(`kody daemon pause`): chains skip this machine from anywhere until **Resume
-routing**, while the runner stays connected. Sleep and network reconnects use
-the CLI's reconnect behavior, a sleeping machine cannot run compute. A running
-process is not necessarily connected, the website shows the context's status.
-
-Keys, credentials, grants, and host-folder policy stay owned by the CLI. The
-shell saves the context ID, name, account, enabled state, and onboarding
-choices. Desktop explicitly selects the browser login with
-`KODY_CREDENTIAL_SOURCE=login`, without changing API tokens used by terminal
-commands. Signing out or switching accounts stops the previous account’s runner.
-It does not delete CLI credentials or revoke the device. Forgetting desktop
-setup stops the runner and clears only this app’s selection. Revoke the context
-on the website to remove its access. Older registrations require browser login
-and an ownership check before reuse.
-
-The website has no Node access. A sandboxed preload exposes a versioned
-navigation and fixed machine-action bridge only to the main Kody document. The
-website renders Back, Forward, Home, and a page-address menu only when this
-bridge is present. These controls overlay the upper-left corner. The sidebar and
-sign-in branding reserve space for them, while the main panel keeps the full
-window height. The bridge exposes no CLI, filesystem, or arbitrary IPC access.
-Off-site links open in the system browser, except the website’s social sign-in
-providers, which stay in the sandboxed window so callbacks keep its session.
-Providers may impose their own embedded-browser restrictions. Device
-registration and runner controls are rendered by the website through fixed,
-authenticated shell actions. Browser permissions are denied by default. The
-shell bundles the workspace CLI and runs it in a separate process using
-Electron's Node runtime, without needing Node or a global CLI on PATH. Native
-Node-API dependencies keep their normal Node build, not an Electron rebuild.
+Choose **Install** on a package page for its window and launcher. See
+[installed package apps](./installed-package-apps.md) for deep links,
+notifications, and menu-bar items.
 
 ## Background mode
 
-On macOS and Windows, new installs and existing installs upgrading to this
-version see the choice once, even if machine setup is already complete. Choose
-**Run in background** to keep local execution available after closing the window
-and hide the Dock or taskbar icon. Kody stays in the macOS menu bar or Windows
-system tray. The tray mark follows the OS theme: outlined black with a white
-face on light chrome, solid white on dark, and updates when the theme changes.
-Its menu has **Open Kody**, **Run in background**, and **Quit Kody**. The same
-background setting is in the File menu and is saved for this installation.
-
-Turning background mode off restores the Dock or taskbar icon and opens the
-window. Quit still stops the app's runner. This does not start Kody at login or
-keep a sleeping computer awake.
+On macOS and Windows, choose **Run in background** from the File menu or menu
+bar/system tray to keep the runner available after closing the window and hide
+the Dock/taskbar icon. Quit stops the app's runner. This setting does not start
+Kody at login or keep a sleeping machine awake.
 
 ## Platform support
 
-The shell and local execution support macOS, Windows, and Linux on x64 or arm64,
-matching the CLI's pinned workerd downloads (Windows on Arm runs the x64 workerd
-under emulation). On Windows, pausing and quitting end the CLI in-process so it
-drains runs, then `taskkill /T` removes any `workerd.exe` left behind.
-`kody daemon install` (a per-user logon task) is the CLI-only alternative.
-Native Apple app access is not part of this wrapper, it needs specific
-permissioned capabilities.
+macOS, Windows, and Linux ship for x64 and arm64. Windows on Arm uses x64
+workerd under emulation. The app bundles its own CLI and Node runtime; no system
+Node is required. For a CLI-only login service, use `kody daemon install`. For
+app permissions, see [macOS app automation](#macos-app-automation).
 
 ## Host commands
 
-**This machine > Allow host commands** opens a native confirmation explaining
-that granted runs can execute any shell command as your user, without approval
-per command. It uses the CLI's `context commands on|off --context <ecid>`.
-Turning it off stops background commands too. The website and CLI can also turn
-it off, and the controls refresh while the machine panel is open. Commands are
-disabled before setup. See
-[Host commands](../../docs/use/execution-contexts.md#host-commands).
+**This machine > Host commands** requires native confirmation. When enabled,
+granted runs can invoke shell commands as your user without per-command
+approval. Turning it off stops background commands too. The CLI equivalent is
+`kody context commands on|off --context <ecid>`. See
+[host commands](../../docs/use/execution-contexts.md#host-commands).
 
 ## Packaging and checks
 
@@ -126,120 +56,38 @@ disabled before setup. See
 npm run desktop:validate
 npm run desktop:pack
 npm run test:smoke --workspace @kodycodes/desktop
-npm run validate
 ```
 
-Packaging produces an unpacked app under `artifacts/desktop/` for the current
-platform. Build each platform on its own CI host. The Desktop binaries workflow
-builds installers for macOS, Windows, and Linux on native x64 and arm64 runners.
-The separate Desktop release workflow signs, notarizes, verifies, and publishes
-production installers once release credentials are configured. Application files
-are unpacked so CLI chunks, Node-API modules, and native executables have normal
-filesystem paths.
+`desktop:pack` writes an unpacked app under `artifacts/desktop/`. The smoke test
+needs a graphical desktop and the live sign-in page but does not sign in or
+enroll a device. Pass a packaged executable after `--` to check it.
 
-On macOS, `node packages/desktop/test/window-lifetime-smoke.cjs` uses an
-isolated profile and a local fixture page to verify that closing and reopening
-preserves the document, URL, history, scroll position, and unfinished input.
-After local control-kody login,
-`node packages/desktop/test/multiple-windows-smoke.cjs <local-origin>` verifies
-that windows share sign-in, keep independent navigation, and preserve the last
-window when closed.
-
-The smoke check needs a graphical desktop and the live website. To check a
-packaged build, pass its executable after `--`, for example:
+For local UI, start the website with control-kody and use its printed origin:
 
 ```sh
-npm run test:smoke --workspace @kodycodes/desktop -- ../../artifacts/desktop/mac-arm64/Kody.app/Contents/MacOS/Kody
+npm start --workspace @kodycodes/desktop -- --app-url=http://localhost:3743
+control-kody login --origin http://localhost:3743
 ```
 
-It opens the live sign-in page, checks renderer isolation and the machine
-bridge, and runs the bundled CLI with Electron’s Node runtime. It does not sign
-in, register a real device, or change an execution chain.
-
-For local UI development, start the website with control-kody, then run
-`npm start --workspace @kodycodes/desktop -- --app-url=http://localhost:3743`
-using the origin printed by control-kody. The override accepts only loopback
-origins in unpackaged builds. Production builds always load the live site.
-Integrated chrome appears when the origin advertises
-`X-Kody-Desktop-Navigation: 1` on HTML responses. On macOS the shell checks that
-capability before hiding the native titlebar, so older website releases and
-offline launches retain usable window controls. The web UI and shell can ship
-independently.
-
-After `control-kody login --origin <local-origin>`, run
-`npm run test:explorer --workspace @kodycodes/desktop -- <local-origin>`. It
-verifies sign-in navigation, same-document history, Home, address copying, macOS
-window close/reopen without stopping the runner, and the absence of desktop
-controls in a regular browser.
-
-Browser sign-in is the default when the website advertises
-`X-Kody-Desktop-Authentication: 1`. Continue in your browser opens the system
-default browser, reuses its normal login/signup flow, and asks for approval. A
-random loopback listener accepts the one-time code, and the main process redeems
-it with an S256 verifier before installing the HttpOnly app session. The
-verifier and session never enter renderer JavaScript. Codes expire after 90
-seconds, attempts after five minutes. Cancel and Quit close the listener. The
-listener answers with a self-contained branded page (`callback-page.cjs`: inline
-CSS and Kody mark, a hash-pinned CSP, light and dark themes) that confirms
-sign-in or explains the failure with a retry hint. It never echoes the code,
-state, or session. A callback with the matching state and an OAuth-style `error`
-ends the attempt right away (`access_denied` shows a canceled page). Older
-websites and shells keep the existing embedded sign-in form.
-
-Browser sign-in uses migration `0215-desktop-browser-login.sql`. The shell
-enables it when the origin advertises `X-Kody-Desktop-Authentication: 1`. CLI
-sign-in still grants the CLI its own scoped credentials through its own OAuth
-consent (approved in the app window when the session allows). A website session
-does not become a CLI API token.
-
-Run
-`npm run test:browser-login --workspace @kodycodes/desktop -- <local-origin>`
-after local control-kody login. It uses isolated profiles, approves the
-disposable local browser session, verifies the native workspace signs in, and
-checks wrong-verifier and replay rejection without opening your real browser.
-
-The machine setup checks are separate from live enrollment:
-
-```sh
-npm run test:execution-ui --workspace @kodycodes/desktop
-npm run test:execution-shell --workspace @kodycodes/desktop -- <local-origin>
-```
-
-`npm run test:in-app-approval --workspace @kodycodes/desktop -- <local-origin> [cookie-file]`
-runs the real CLI login against the local origin with an isolated CLI config,
-approves it in the app window, and fails if the system browser opens. The seed
-account must have finished onboarding (one MCP connection).
-
-The first uses fixture native actions and server functions to exercise the real
-wizard, including onboarding order, skipping, full-chain replacement, and retry.
-The second verifies the real Electron bridge, signed-in local account,
-native-only controls, and saved dismissal. Neither enrolls a real production
-machine.
+Only unpackaged builds accept loopback overrides. The site advertises integrated
+navigation and browser login with `X-Kody-Desktop-Navigation: 1` and
+`X-Kody-Desktop-Authentication: 1`. Browser login uses a one-time code and
+loopback callback; the CLI has its own consent flow. See
+[desktop checks](./package.json) for `test:explorer`, `test:browser-login`,
+`test:execution-ui`, `test:execution-shell`, and `test:in-app-approval`. Pass
+the local origin to the integrated checks. In-app approval needs a local account
+that finished onboarding. See
+[window lifetime](./test/window-lifetime-smoke.cjs) and
+[multiple windows](./test/multiple-windows-smoke.cjs) for window regressions.
 
 ## CI binaries
 
-The **Desktop binaries** workflow runs on main and pull requests when desktop,
-CLI, shared code, or dependency manifests change. It can also be run manually
-from GitHub Actions. Each OS and architecture builds on a matching runner.
-
-Each job builds the workspace CLI, runs desktop tests, builds the installer, and
-runs that packaged Electron executable in Node mode to check its CLI and native
-keyring binding. The check does not read or write stored credentials.
-
-Download the artifacts from the workflow run. They contain macOS DMG and ZIP
-files, Windows NSIS installers, or Linux AppImages, with architecture-specific
-filenames, SHA-256 checksums, and build metadata identifying the source commit.
-On Linux, install your distribution's FUSE 2 compatibility library
-(`libfuse2t64` on Ubuntu 24.04), then make the downloaded AppImage executable
-before opening it. Artifacts expire after 30 days. This workflow uploads test
-artifacts only. The Desktop release workflow publishes production downloads and
-the update feed.
-
-CI builds are unsigned, and macOS builds are not notarized. Production signing
-credentials belong in the release environment described below. Windows
-installers work on x64 and arm64, including the local execution runner.
-
-To build the same native installers locally:
+Download test artifacts from
+[Desktop binaries](../../.github/workflows/desktop-binaries.yml): DMG/ZIP,
+MSIX/App Installer, or AppImage/deb with checksums and source metadata. They
+expire after 30 days. macOS builds are unsigned; Windows uses a disposable
+signer. The workflow checks the packaged CLI and keyring binding without reading
+or writing stored credentials.
 
 ```sh
 npm run build --workspace @kodycodes/cli
@@ -247,199 +95,104 @@ npm run dist --workspace @kodycodes/desktop
 npm run test:packaged-cli --workspace @kodycodes/desktop
 ```
 
-The packaged CLI check also accepts an absolute output directory after `--` when
-using a separate local packaging directory.
+Build on the target OS. The packaged CLI check accepts an absolute output
+directory after `--`.
 
 ## Production releases and updates
 
-Desktop downloads and updates live in the public
-[`kody-hq/kody-desktop` releases](https://github.com/kody-hq/kody-desktop/releases/latest)
-page. That releases page is the canonical install source. Share the unlisted
-shortcut [https://kody.codes/download](https://kody.codes/download) when you
-need one link: it redirects to the latest installer only when the visitor's
-platform and architecture can be detected and that installer is present on the
-latest release; otherwise it redirects to the latest release page. Do not
-publish demo builds from `kody-hq/kody` releases for installs. This keeps the
-update feed separate from the website's daily releases. Users do not need a
-GitHub token. Every architecture has its own update manifest so parallel jobs
-cannot overwrite another architecture's feed.
+Install from the
+[latest production release](https://github.com/kody-hq/kody-desktop/releases/latest)
+or <https://kody.codes/download>. Use `?platform=win&arch=x64` to pick an
+installer or `?page=1` for the release page. Users do not need a GitHub token.
 
-Production apps check on launch and every five minutes, download automatically,
-and install on Quit. **Updates > Restart to update** quits and relaunches with
-the downloaded version. Both paths stop the local runner before installing.
-Closing a Mac window continues to keep the app and runner open. Update failures
-retry without interrupting the app. Development builds never check for updates.
-Updates do not downgrade or install prereleases.
+macOS and Linux AppImage check on launch and every five minutes, then install on
+Quit or **Updates > Restart to update**. Either path stops the runner.
+Development builds do not update. Installs without a signed update feed need one
+manual install from a published release.
 
-**Desktop release** runs automatically when desktop, bundled CLI, shared code,
-dependency manifests, or the release workflow change on main. CI chooses the
-next patch version above the latest published release, or uses the desktop
-package version when it is higher. It updates the package and lockfile inside
-each build, without committing version bumps back to main. Every build uses the
-same version and source commit. Re-running an already published source skips
-publication. Obsolete queued runs also skip publication so older source cannot
-replace a newer build. Missing source history fails before signing. Matching
-drafts resume after a failed upload, while conflicting drafts reserve their
-version so the next run advances past them automatically.
+Maintainers: [Desktop release](../../.github/workflows/desktop-release.yml)
+defines triggers, signing inputs, and the all-target publication checks. Set up
+its `desktop-release` environment with main-only deployment and a Contents-write
+token scoped to the
+[release repository](https://github.com/kody-hq/kody-desktop). Configure the
+Apple Developer ID and notarization credentials and either a Windows PFX or
+Azure Artifact Signing Public Trust profile. Keep `DESKTOP_WINDOWS_PUBLISHER`
+equal to the signer subject. Use environment secrets, not source or release
+notes. Local Mac builds may use `CSC_NAME` and `APPLE_API_KEY` (a local .p8
+path), `APPLE_API_KEY_ID`, and `APPLE_API_ISSUER`.
 
-On macOS, electron-builder signs the app, notarizes it, staples the ticket, then
-packages the DMG and zip from that stapled app. Transient Apple network failures
-retry; a timed-out notarization poll resumes the same submission instead of
-starting over. Classifier and backoff live in
-`packages/desktop/scripts/release-retry.cjs`.
+Desktop feature releases require an unreleased commit that changes a desktop
+ship path, such as shell code, assets, or `packages/desktop/package.json`, and
+has a `feat(desktop): ...` subject or squash body line. Scope lists such as
+`feat(cli,desktop): ...` also work. Fixes and bundled CLI changes ride along
+with the next desktop release. For an urgent desktop fix, add a
+`Client-Release: desktop` commit trailer. A trailer does not require a desktop
+shell change, but the ship-input fingerprint still applies. The workflow's
+`force` input bypasses the fingerprint, not the intent requirement. Re-run
+failed jobs or dispatch the same source to resume a matching draft. If the
+listed feed hash is wrong for a complete target, fix the mismatch, remove the
+draft, then dispatch again. Runner starvation retries are handled by
+[Desktop release watch](../../.github/workflows/desktop-release-watch.yml) and
+[Desktop binaries watch](../../.github/workflows/desktop-binaries-watch.yml).
+Verify a signed-to-signed update on each supported installer path before relying
+on automatic updates.
 
-The publish job still runs when a build fails. It uploads only assets the
-matching draft does not already have, then publishes as latest only when the
-matching draft has every expected installer and update feed, and those feeds
-match the uploaded files. Otherwise it leaves the draft. Re-run failed jobs, or
-dispatch the same source again, and complete targets are skipped. If a complete
-target's feed hash is wrong, fix that mismatch, remove the draft, and dispatch
-the source again so the assets rebuild.
+### Linux install and updates
 
-The default `auto` scope preserves the platforms in the published feed, starting
-with Apple silicon and Intel Mac installers. Run the workflow manually on main
-with `all` to add Windows and Linux after configuring their signing credentials.
-Subsequent automatic releases keep those platforms in the update feed. macOS
-builds require Developer ID signing, Apple's notarization service, and a valid
-stapled ticket. Windows builds require valid signatures on the application and
-installer. The final job uploads all installers, blockmaps, manifests, and
-checksums to a draft, then publishes it. Published versions cannot be replaced.
-The normal Desktop binaries workflow still produces unsigned CI artifacts.
+- **AppImage:** install FUSE 2 (on Ubuntu 24.04, `libfuse2t64`), make the file
+  executable, then launch it. This format auto-updates.
+- **Debian/Ubuntu:** run `sudo apt install ./Kody-*.deb`. Updates opens the
+  download page; install the newer deb the same way. Its executable is
+  `kody-desktop`, not `kody`.
 
-A repository admin must create the `desktop-release` GitHub environment in
-`kody-hq/kody` and restrict its deployment branches to main. The first Mac
-release needs the five Apple secrets and publishing token below. Windows
-certificate secrets and the Windows publisher variable are only required for
-`all` releases.
+Choose x64 or arm64. Linux builds are not code signed; checksums are on the
+[release page](https://github.com/kody-hq/kody-desktop/releases/latest).
 
-| Secret                                 | Value                                                                        |
-| -------------------------------------- | ---------------------------------------------------------------------------- |
-| `DESKTOP_MAC_CERTIFICATE_BASE64`       | Base64 Developer ID Application `.p12`, including its private key            |
-| `DESKTOP_MAC_CERTIFICATE_PASSWORD`     | Password protecting that export                                              |
-| `DESKTOP_APPLE_API_KEY_BASE64`         | Base64 App Store Connect `.p8` key authorized for notarization               |
-| `DESKTOP_APPLE_API_KEY_ID`             | Apple API key ID                                                             |
-| `DESKTOP_APPLE_API_ISSUER`             | Apple API issuer ID                                                          |
-| `DESKTOP_WINDOWS_CERTIFICATE_BASE64`   | Base64 Windows signing `.pfx`, including its private key                     |
-| `DESKTOP_WINDOWS_CERTIFICATE_PASSWORD` | Password protecting that export                                              |
-| `DESKTOP_RELEASE_TOKEN`                | Fine-grained token with Contents write access only to `kody-hq/kody-desktop` |
+### Windows install and updates
 
-Set the environment variable `DESKTOP_WINDOWS_PUBLISHER` to the exact Windows
-certificate publisher name. Keep signing identities stable, existing installs
-verify replacement signatures.
+Use App Installer for
+[x64](https://github.com/kody-hq/kody-desktop/releases/latest/download/Kody-win-x64.appinstaller)
+or
+[arm64](https://github.com/kody-hq/kody-desktop/releases/latest/download/Kody-win-arm64.appinstaller).
+For a sideload-signed release, download `Kody-win-signer.cer` from that same
+release and trust it once in administrator PowerShell:
 
-For Azure Artifact Signing (formerly Trusted Signing), set
-`DESKTOP_WINDOWS_SIGNING_PROVIDER=azure` instead of supplying the Windows
-certificate secrets. Set environment variables `DESKTOP_AZURE_ENDPOINT`,
-`DESKTOP_AZURE_ACCOUNT`, and `DESKTOP_AZURE_PROFILE`, plus secrets
-`DESKTOP_AZURE_TENANT_ID`, `DESKTOP_AZURE_CLIENT_ID`, and
-`DESKTOP_AZURE_CLIENT_SECRET`. The service principal needs the
-[Artifact Signing Certificate Profile Signer role](https://learn.microsoft.com/azure/artifact-signing/tutorial-assign-roles)
-on a Public Trust certificate profile. Publisher name must match the profile
-certificate. The default `certificate` provider uses the `.pfx` secrets above.
-
-Upload credentials through GitHub's environment secrets UI or use the CLI's
-interactive prompt, for example:
-
-```sh
-gh secret set DESKTOP_MAC_CERTIFICATE_PASSWORD --env desktop-release --repo kody-hq/kody
+```powershell
+Import-Certificate -FilePath .\Kody-win-signer.cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople
 ```
 
-Enter the value at the prompt. Do not put keys or passwords in chat, source
-files, or release notes. The local Mac's Developer ID identity is not available
-on GitHub runners until a protected export is configured there.
-
-For a local Mac production build, `CSC_NAME` can select the existing Developer
-ID identity in Keychain without exporting its private key. Provide
-`APPLE_API_KEY` as the local `.p8` path, plus `APPLE_API_KEY_ID` and
-`APPLE_API_ISSUER`. CI still requires the protected certificate export above.
-
-Installs that never received a signed auto-update build need one manual install
-from a published production release; after that, the updater handles subsequent
-releases. A real signed-version-to-signed-version update remains part of
-first-release acceptance.
+Open the App Installer link and choose **Install**. App Installer updates the
+MSIX on launch. Changing the publisher identity (for example, switching to a
+publicly trusted signer) requires uninstalling and reinstalling.
 
 ### macOS app automation
 
-The signed app includes the Apple Events entitlement and a purpose string so
-macOS can ask before the app's runner controls other apps such as Messages.
-macOS asks once per target app; after you allow it, runs on this machine with
-host commands on can control that app (for example, send messages) without
-asking again. Full Disk Access is separate and is required for reading the local
-Messages database. Release verification checks these values on the signed app,
-alongside its signature and notarization ticket.
-
-These app permissions apply only to the runner launched by Kody Desktop. That
-daemon is Kody.app's own binary (`fork` of `cli-host.cjs` with
-`ELECTRON_RUN_AS_NODE`), so macOS attributes host commands such as `osascript`
-to Kody.app. When the app adopts an existing runner instead (a
-`kody daemon install` LaunchAgent or a terminal `kody daemon`), that process
-keeps its own macOS permissions: launchd starts the service as
-`<node> <cli entry>`, and a terminal daemon belongs to the terminal app. Kody
-Desktop's permissions do not transfer to it. Grant Full Disk Access to that
-responsible launcher and approve its separate Automation prompt; if macOS denies
-automation without prompting, check that launcher's signing entitlements. To
-have Kody.app send Apple Events instead, remove a CLI service with
-`kody daemon uninstall --no-unregister` (keeps the registration). If a terminal
-`kody daemon` owns the runner, stop it with `kody daemon stop`. Then leave
-**This machine** resumed; the app runs the runner itself. See
+The signed app asks per target app before its own runner can send Apple Events.
+Reading the Messages database also needs Full Disk Access. Adopted CLI runners
+keep their launcher's permissions. To use Kody.app's runner instead, use
+`kody daemon uninstall --no-unregister` for a CLI service or `kody daemon stop`
+for a terminal runner, then resume **This machine**. See
 [macOS app control](../../docs/use/execution-contexts.md#macos-app-control).
 
 ### Universal links
 
-On macOS, clicking a `https://kody.codes` link opens Kody Desktop when it is
-installed and the browser otherwise. The site serves the path allowlist at
-[`/.well-known/apple-app-site-association`](https://kody.codes/.well-known/apple-app-site-association)
-(`packages/worker/src/app/desktop-app-links.ts`). Account, org workspace,
-profile and package, onboarding, admin, and community listing pages open in the
-app. The homepage, docs, blog, pricing, legal pages, every sign-in or token
-flow, and raw files, assets, and images stay in the browser. A link that arrives
-on launch opens the first window at that page; a link that arrives while the app
-is running opens a new window so the current page keeps its input. Signed-out
-users get the normal sign-in flow. **Open in browser** in the address menu
-launches the default browser directly so the link does not return to the app.
+macOS opens allowed `kody.codes` links from other apps or other Safari sites in
+Kody Desktop. The
+[served allowlist](https://kody.codes/.well-known/apple-app-site-association)
+excludes docs, sign-in, and static assets. Other browsers and same-site Safari
+links stay in the browser. Use **Open in browser** to bypass the app.
 
-macOS only delivers links when the app was opened from another app (Mail,
-Messages, Notes, Slack) or from Safari on another site. Links clicked inside
-Chrome, Arc, Firefox, or a kody.codes page in Safari stay in the browser.
-Windows and Linux are not supported: Windows App Links need an MSIX or sparse
-package identity, and the NSIS installer has none.
-
-Associated Domains is a restricted entitlement, so a Developer ID build needs a
-matching provisioning profile or macOS kills it at launch. Release builds add
-the `applinks:kody.codes` entitlement
-(`assets/entitlements.mac.app-links.plist`) and embed the profile only when
-`KODY_MAC_PROVISIONING_PROFILE` points at one; without it builds are unchanged.
-To turn universal links on, the Apple Developer account holder for team
-`7A84LHNSXV` must:
-
-1. In Certificates, Identifiers & Profiles, register an App ID with the explicit
-   bundle ID `codes.kody.desktop` and enable **Associated Domains**.
-2. Create a **Developer ID** provisioning profile for that App ID using the same
-   Developer ID Application certificate as `DESKTOP_MAC_CERTIFICATE_BASE64`, and
-   download the `.provisionprofile`.
-3. Store it as the `desktop-release` environment secret
-   `DESKTOP_MAC_PROVISIONING_PROFILE_BASE64`:
-   `base64 -i Kody.provisionprofile | gh secret set DESKTOP_MAC_PROVISIONING_PROFILE_BASE64 --env desktop-release --repo kody-hq/kody`.
-
-The next release then embeds the profile, and release verification checks the
-entitlement. To verify on a Mac after installing that release:
-
-```sh
-codesign -d --entitlements - /Applications/Kody.app | grep -A2 associated-domains
-swcutil dl -d kody.codes   # Apple's CDN copy of the association file
-```
-
-Then click a `https://kody.codes/account` link in Notes or Messages; it should
-open Kody Desktop. `https://kody.codes/docs` should still open the browser.
-Apple's CDN caches the association file, so allowlist changes can take a day to
-reach devices.
+Enable Associated Domains for bundle ID `codes.kody.desktop`, create a Developer
+ID provisioning profile matching the release certificate, and store the base64
+profile as `DESKTOP_MAC_PROVISIONING_PROFILE_BASE64` in the release environment.
+Without the profile the build does not opt in. After installing, verify the
+associated-domains entitlement with
+`codesign -d --entitlements - /Applications/Kody.app` and the CDN copy with
+`swcutil dl -d kody.codes`. Click an account link from Notes; a docs link should
+still open the browser. Apple's CDN may take a day to refresh.
 
 ### Contacts access
 
-Signed production builds include the Contacts entitlement and purpose string
-(desktop 0.1.5 or later). Packages can use the built-in Contacts framework to
-resolve names, phone numbers, and email addresses. macOS still requires the
-user's Contacts consent, separately from Full Disk Access and Messages
-Automation. These permissions belong to the app's own runner, not an adopted CLI
-service or terminal daemon. Release verification checks the Contacts entitlement
-and purpose string on the signed app.
+The app's own signed runner can use macOS Contacts after the user grants
+Contacts consent. This is separate from Full Disk Access and Automation. Adopted
+runners need permission under their own launcher.

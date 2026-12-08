@@ -1,8 +1,8 @@
 /** @jsxImportSource @emotion/react */
+import { Button } from '../components/button.tsx'
 import { uiState, sendUiEvent } from '#client/ui-actor.ts'
 import {
 	useCallback,
-	useEffect,
 	useId,
 	useRef,
 	useState,
@@ -13,17 +13,10 @@ import { useActor } from '@xstate/react'
 import { loginState, type AuthFormState } from '#client/routes/login-state.ts'
 import type { LifecycleStateOf } from '@kody-internal/shared/state-machine.ts'
 import { useServerFn } from '@tanstack/react-start'
-import {
-	getHandleFormatError,
-	suggestHandle,
-} from '@kody-internal/shared/handle-rules.ts'
+import { getHandleFormatError } from '@kody-internal/shared/handle-rules.ts'
 import { validateAuthFormFields } from '#client/auth-form-validation.ts'
 import { buildAuthLink } from '#client/auth-links.ts'
 import { fathomEventNames, trackFathomEvent } from '#client/fathom-events.ts'
-import {
-	clearStoredFirstTouchAttribution,
-	readSignupFirstTouchAttribution,
-} from '#client/first-touch-attribution.ts'
 import {
 	emptyPublicFormProtection,
 	readPublicFormProtection,
@@ -38,15 +31,13 @@ import {
 } from '#start/server/auth-mutations'
 import { buildOauthLoginErrorAgentPrompt } from '#universal/error-agent-prompt-presets.ts'
 import { withAccountCreatedQuery } from '#universal/fathom-events.ts'
-import { serializeFirstTouchAttributionForTransport } from '#universal/first-touch-attribution.ts'
 import { getOauthLoginErrorMessage } from '#universal/oauth-login-errors.ts'
 import { authFormErrorMessage } from '#universal/auth-form-errors.ts'
 import { packageAppDeviceSignInTarget } from '#universal/package-app-oauth-paths.ts'
 import { normalizeRedirectTo } from '#universal/safe-redirect.ts'
-import { getGhostButtonCss } from '#universal/styles/style-primitives.ts'
-import { colors } from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 import type { CSSObject } from '@emotion/react'
-import { handlePermanenceConfirmMessage } from '@kody-internal/shared/handle-permanence.ts'
+import { signupConfirmSubmitAgainMessage } from '@kody-internal/shared/handle-permanence.ts'
 import {
 	startAuthentication,
 	WebAuthnAbortService,
@@ -63,7 +54,7 @@ import { ProviderIcon } from '../components/provider-icons.tsx'
 import { SiteLink } from '../components/site-link.tsx'
 import { useHydrated } from '../components/use-hydrated.ts'
 import { useSocialSignIn, type PublicAuthConfig } from '../social-sign-in.ts'
-import type { UsernameAvailabilityView } from '../components/username-choice-field.tsx'
+import { useUsernameAvailability } from '../components/username-choice-field.tsx'
 import { AuthForm, formMessageCss } from './login-sections.tsx'
 /**
  * Display status for `/login` and `/signup`. `confirming` (username
@@ -113,9 +104,9 @@ export function LoginPage({
 	const [formErrorDismissed, setFormErrorDismissed] = useState(false)
 	const [signupUsername, setSignupUsername] = useState('')
 	const [signupEmail, setSignupEmail] = useState('')
-	const [usernameAvailability, setUsernameAvailability] =
-		useState<UsernameAvailabilityView>({ status: 'idle' })
-	const usernameTouched = useRef(false)
+	const usernameAvailability = useUsernameAvailability(
+		mode === 'signup' ? signupUsername : '',
+	)
 	const [confirmedUsername, setConfirmedUsername] = useState<string | null>(
 		null,
 	)
@@ -125,21 +116,25 @@ export function LoginPage({
 	const { providers: authProviders, turnstileSiteKey } = authConfig
 	const searchParams = new URL(currentHref, 'https://kody.local').searchParams
 	const redirectTo = normalizeRedirectTo(searchParams.get('redirectTo'))
-	useEffect(() => {
-		const controller = new AbortController()
-		lifecycle.current = controller
-		if (turnstileSiteKey) renderTurnstileWidgets(turnstileSiteKey)
-		if (mode === 'signup' && !signupStartedTracked.current) {
-			readSignupFirstTouchAttribution()
-			signupStartedTracked.current = trackFathomEvent(
-				fathomEventNames.signupStarted,
-			)
-		}
-		return () => {
-			controller.abort()
-			WebAuthnAbortService.cancelCeremony()
-		}
-	}, [mode, currentHref, turnstileSiteKey])
+	const trackLifecycle = useCallback(
+		(node: HTMLDivElement | null) => {
+			if (!node) return
+			const controller = new AbortController()
+			lifecycle.current = controller
+			if (turnstileSiteKey) renderTurnstileWidgets(turnstileSiteKey)
+			if (mode === 'signup' && !signupStartedTracked.current) {
+				signupStartedTracked.current = trackFathomEvent(
+					fathomEventNames.signupStarted,
+				)
+			}
+			return () => {
+				controller.abort()
+				WebAuthnAbortService.cancelCeremony()
+			}
+		},
+		// oxlint-disable-next-line react/exhaustive-deps -- restart the lifecycle on each auth navigation
+		[mode, currentHref, turnstileSiteKey],
+	)
 	function sendFormEvent(event: Parameters<typeof flowActor.send>[0]) {
 		if (lifecycle.current?.signal.aborted) return false
 		const accepted = transition(event)
@@ -176,6 +171,7 @@ export function LoginPage({
 		const username =
 			mode === 'signup' ? String(formData.get('username') ?? '').trim() : ''
 		const rememberMe = mode === 'login' && formData.get('rememberMe') === 'on'
+		const marketingEmailOptIn = formData.get('marketingEmailOptIn') === 'on'
 		const protection = readPublicFormProtection(formData, form)
 
 		const clientValidation = validateAuthFormFields({
@@ -185,7 +181,6 @@ export function LoginPage({
 			username,
 		})
 		if (clientValidation) {
-			if (clientValidation.field === 'username') usernameTouched.current = true
 			sendFormEvent({
 				type: 'VALIDATION_ERROR',
 				data: { message: clientValidation.message },
@@ -214,7 +209,7 @@ export function LoginPage({
 				sendFormEvent({
 					type: 'CONFIRM_USERNAME',
 					data: {
-						message: handlePermanenceConfirmMessage(username.toLowerCase()),
+						message: signupConfirmSubmitAgainMessage,
 					},
 				})
 				return
@@ -231,8 +226,6 @@ export function LoginPage({
 		if (!sendFormEvent({ type: 'SUBMIT', data: {} })) return
 
 		try {
-			const attribution =
-				mode === 'signup' ? readSignupFirstTouchAttribution() : null
 			const payload = await authenticateWebsite({
 				signal: lifecycle.current?.signal,
 				data: {
@@ -244,8 +237,8 @@ export function LoginPage({
 					...(mode === 'signup'
 						? {
 								username,
+								marketingEmailOptIn,
 								redirectTo: redirectTo,
-								...serializeFirstTouchAttributionForTransport(attribution),
 							}
 						: {}),
 				},
@@ -264,11 +257,11 @@ export function LoginPage({
 
 			if (mode === 'signup') {
 				const tracked = trackFathomEvent(fathomEventNames.accountCreated)
-				clearStoredFirstTouchAttribution()
 				if (typeof window !== 'undefined') {
 					const destination = resolvePasswordAuthRedirect({
 						mode,
 						requiresTwoFactor: payload?.requiresTwoFactor === true,
+						accountRestoreRequired: payload?.accountRestoreRequired === true,
 						emailVerificationRequired:
 							payload?.emailVerificationRequired === true,
 						redirectTo: redirectTo,
@@ -285,6 +278,7 @@ export function LoginPage({
 					resolvePasswordAuthRedirect({
 						mode,
 						requiresTwoFactor: payload?.requiresTwoFactor === true,
+						accountRestoreRequired: payload?.accountRestoreRequired === true,
 						emailVerificationRequired:
 							payload?.emailVerificationRequired === true,
 						redirectTo: redirectTo,
@@ -309,7 +303,6 @@ export function LoginPage({
 				providerId,
 				redirectTo,
 				protection,
-				mode === 'signup' ? readSignupFirstTouchAttribution() : null,
 				lifecycle.current?.signal,
 			)
 			if (errorMessage) {
@@ -383,6 +376,8 @@ export function LoginPage({
 				resolvePasswordAuthRedirect({
 					mode: 'login',
 					requiresTwoFactor: verificationPayload.requiresTwoFactor === true,
+					accountRestoreRequired:
+						verificationPayload.accountRestoreRequired === true,
 					redirectTo: redirectTo,
 				}),
 			)
@@ -426,7 +421,12 @@ export function LoginPage({
 	const showSocial = authProviders.length > 0
 
 	return (
-		<AuthLayout title={title} description={description}>
+		<AuthLayout
+			ref={trackLifecycle}
+			title={title}
+			description={description}
+			visitor={isSignup ? 'new' : 'returning'}
+		>
 			{oauthErrorMessage ? (
 				<>
 					<p aria-live="polite" data-tone="error" css={formMessageCss}>
@@ -455,24 +455,14 @@ export function LoginPage({
 					confirmedUsername !== null &&
 					confirmedUsername === signupUsername.trim().toLowerCase()
 				}
-				onSignupEmailInput={(value) => {
-					setSignupEmail(value)
-					if (!usernameTouched.current) {
-						const local = value.split('@')[0] ?? ''
-						const suggestion = suggestHandle(local) ?? ''
-						setSignupUsername(suggestion)
-						setConfirmedUsername(null)
-					}
-				}}
+				onSignupEmailInput={setSignupEmail}
 				onSignupUsernameInput={(value) => {
-					usernameTouched.current = true
 					setSignupUsername(value)
 					setConfirmedUsername(null)
 					// Format errors stay in UsernameChoiceField; keep the form
 					// message for submit / confirm copy only.
 					sendFormEvent({ type: 'CANCEL', data: {} })
 				}}
-				onUsernameAvailabilityChange={setUsernameAvailability}
 				submitLabel={submitLabel}
 				submitBusyLabel={submitBusyLabel}
 				onSubmit={handleSubmit}
@@ -485,12 +475,6 @@ export function LoginPage({
 			/>
 
 			{turnstileSiteKey ? <HumanCheckHelp deviceSignIn={deviceSignIn} /> : null}
-
-			{deviceSignInTarget ? (
-				<DeviceSignInOption target={deviceSignInTarget} rise={2} />
-			) : accountDeviceSignIn ? (
-				<AccountDeviceSignInOption redirectTo={redirectTo} rise={2} />
-			) : null}
 
 			{showSocial ? (
 				<>
@@ -509,20 +493,28 @@ export function LoginPage({
 						css={authOauthCss}
 					>
 						{authProviders.map((provider) => (
-							<button
+							<Button
 								key={provider.id}
 								type="button"
 								disabled={!hydrated || isSubmitting}
 								aria-label={`Continue with ${provider.label}`}
 								data-testid={`social-sign-in-${provider.id}`}
+								variant="secondary"
+								size="lg"
 								css={oauthButtonCss}
 								onClick={() => handleProviderSignIn(provider.id)}
 							>
 								<ProviderIcon providerId={provider.id} size="1.4rem" />
-							</button>
+							</Button>
 						))}
 					</div>
 				</>
+			) : null}
+
+			{deviceSignInTarget ? (
+				<DeviceSignInOption target={deviceSignInTarget} rise={4} />
+			) : accountDeviceSignIn ? (
+				<AccountDeviceSignInOption redirectTo={redirectTo} rise={4} />
 			) : null}
 
 			<AuthFormFallback
@@ -532,10 +524,10 @@ export function LoginPage({
 						? 'JavaScript is off. Creating an account needs JavaScript. If you already have an account, sign in instead.'
 						: turnstileSiteKey
 							? deviceSignIn
-								? 'JavaScript is off. Email and password sign-in needs a quick human check that uses JavaScript, so use Sign in on another device, or turn JavaScript on.'
+								? 'JavaScript is off. Email and password sign-in needs a quick human check that uses JavaScript, so use Sign in with another device, or turn JavaScript on.'
 								: 'JavaScript is off. Email and password sign-in needs a quick human check that uses JavaScript, so turn JavaScript on to sign in.'
 							: deviceSignIn
-								? 'JavaScript is off. Sign in with your email and password, or use Sign in on another device. Passkeys and social sign-in need JavaScript.'
+								? 'JavaScript is off. Sign in with your email and password, or use Sign in with another device. Passkeys and social sign-in need JavaScript.'
 								: 'JavaScript is off. Sign in with your email and password. Passkeys and social sign-in need JavaScript.'
 				}
 			/>
@@ -578,7 +570,7 @@ function isSignupMode(mode: 'login' | 'signup') {
 const authDividerCss: CSSObject = {
 	display: 'flex',
 	alignItems: 'center',
-	gap: '0.9rem',
+	gap: spacing.md,
 	color: colors.textMuted,
 	fontSize: '0.88rem',
 	'&::before': {
@@ -599,11 +591,10 @@ const authOauthCss: CSSObject = {
 	display: 'flex',
 	justifyContent: 'center',
 	flexWrap: 'wrap' as const,
-	gap: '0.7rem',
+	gap: spacing.sm,
 }
 
 const oauthButtonCss: CSSObject = {
-	...getGhostButtonCss(),
 	flex: '0 0 auto',
 	width: '3rem',
 	height: '3rem',
@@ -617,9 +608,9 @@ const oauthButtonCss: CSSObject = {
 
 const authFootCss: CSSObject = {
 	borderTop: `1px solid ${colors.border}`,
-	paddingTop: '1.3rem',
+	paddingTop: spacing.lg,
 	display: 'grid',
-	gap: '0.6rem',
+	gap: spacing.sm,
 	'& p': {
 		margin: 0,
 		fontSize: '0.95rem',
@@ -638,7 +629,7 @@ const authFootCss: CSSObject = {
 const authLegalCss: CSSObject = {
 	display: 'flex',
 	justifyContent: 'center',
-	gap: '1.1rem',
+	gap: spacing.md,
 	fontSize: '0.85rem',
 	'& a': {
 		color: colors.textMuted,

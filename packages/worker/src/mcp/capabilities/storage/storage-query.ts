@@ -10,9 +10,9 @@ import type { CapabilityContext } from '#mcp/capabilities/types.ts'
 import { requireMcpUser } from '#mcp/capabilities/meta/require-user.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import {
-	assertStorageRunnerWriteWithinEntitlement,
 	isReadOnlyStorageSqlQuery,
 	storageRunnerRpc,
+	writeStorageWithinEntitlement,
 } from '#worker/storage-runner.ts'
 import { estimateEntitlementStorageSqlWriteBytes } from '#worker/entitlements/service.ts'
 import { isUserStorageSqlCallerMessage } from '#worker/storage-sql-caller-error.ts'
@@ -25,6 +25,10 @@ import {
 	authorizePackageBucketAccess,
 } from '#mcp/capabilities/storage-access.ts'
 import { storageIdSchema } from './shared.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 const outputSchema = z.object({
 	ok: z.literal(true),
@@ -54,7 +58,7 @@ export const storageQueryCapability = defineDomainCapability(
 		contextRuns: 'allow',
 		orgPermission: 'package:write',
 		description:
-			'Run SQL against one durable storage bucket. Requires package:write whenever storage_id resolves to a package bucket — including writable:false SELECT/EXPLAIN/PRAGMA inspection. Defaults to read-only SQL and only allows SELECT, EXPLAIN, and schema PRAGMA queries unless writable is explicitly true. A large read is allowed and metered; warning is set once the scan crosses the oversized-read line, and the call stops only after the documented row ceiling.',
+			'Run SQL against one durable storage bucket. Requires package:write whenever storage_id resolves to a package bucket — including writable:false SELECT/EXPLAIN/PRAGMA inspection. Defaults to read-only SQL and only allows one SELECT (including WITH ... SELECT), EXPLAIN, or schema PRAGMA statement unless writable is explicitly true. A large read is allowed and metered; warning is set once the scan crosses the oversized-read line, and the call stops only after the documented row ceiling.',
 		keywords: ['storage', 'sql', 'query', 'inspect', 'database'],
 		readOnly: false,
 		idempotent: false,
@@ -88,28 +92,64 @@ export const storageQueryCapability = defineDomainCapability(
 			})
 			const ownerId = ownerIdFromCaller(ctx.callerContext)
 			const writable = args.writable ?? false
-			if (writable && !isReadOnlyStorageSqlQuery(args.query)) {
-				await assertStorageRunnerWriteWithinEntitlement({
-					env: ctx.env,
-					userId: ownerId,
-					email: entitlementEmailForOwner(ctx.callerContext, ownerId),
-					storageId,
-					requested: estimateEntitlementStorageSqlWriteBytes({
-						query: args.query,
-						params: args.params,
-					}),
-				})
-			}
+			const runner = storageRunnerRpc({
+				env: ctx.env,
+				userId: ownerId,
+				storageId,
+			})
 			try {
-				const result = await storageRunnerRpc({
-					env: ctx.env,
-					userId: ownerId,
-					storageId,
-				}).sqlQuery({
-					query: args.query,
-					params: args.params,
-					writable,
-				})
+				const result =
+					writable && !isReadOnlyStorageSqlQuery(args.query)
+						? await writeStorageWithinEntitlement({
+								env: ctx.env,
+								userId: ownerId,
+								email: entitlementEmailForOwner(ctx.callerContext, ownerId),
+								storageId,
+								method: 'sqlQueryWithinLimit',
+								write: (maxDatabaseBytes) =>
+									withDeadline(
+										{
+											label: 'runner.sql_query_within_limit',
+											timeoutMs: outboundTimeoutMs.durableObject,
+										},
+										() =>
+											runner.sqlQueryWithinLimit({
+												query: args.query,
+												params: args.params,
+												maxDatabaseBytes,
+											}),
+									),
+								legacyRequested: () =>
+									estimateEntitlementStorageSqlWriteBytes({
+										query: args.query,
+										params: args.params,
+									}),
+								legacyWrite: () =>
+									withDeadline(
+										{
+											label: 'runner.sql_query',
+											timeoutMs: outboundTimeoutMs.durableObject,
+										},
+										() =>
+											runner.sqlQuery({
+												query: args.query,
+												params: args.params,
+												writable,
+											}),
+									),
+							})
+						: await withDeadline(
+								{
+									label: 'runner.sql_query',
+									timeoutMs: outboundTimeoutMs.durableObject,
+								},
+								() =>
+									runner.sqlQuery({
+										query: args.query,
+										params: args.params,
+										writable,
+									}),
+							)
 				return {
 					ok: true as const,
 					storage_id: storageId,

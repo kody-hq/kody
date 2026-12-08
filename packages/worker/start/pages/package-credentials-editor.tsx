@@ -1,9 +1,15 @@
 /** @jsxImportSource @emotion/react */
+import { Button } from '../components/button.tsx'
+import { useQueryClient } from '@tanstack/react-query'
+import { useServerFn } from '@tanstack/react-start'
+import { loadPackageMappingPicker } from '#start/server/credentials'
+import { packageMappingPickerKey } from '../package-credentials-cache.ts'
 import { isRedirect } from '@tanstack/react-router'
 import { postPackageCredentialChanges } from '../package-credential-changes.ts'
-import { SiteLink } from '../components/site-link.tsx'
+import { TextLink } from '../components/text-link.tsx'
 
-import { type ReactNode, useState, useRef, useEffect } from 'react'
+import { type ReactNode, useState, useRef } from 'react'
+import { useResourceLifetime } from '../lib/primitives.ts'
 import { useCredentialMutation } from '../credential-mutation.ts'
 import { CopyTextButton } from '../components/copy-text-button.tsx'
 import type {
@@ -12,10 +18,6 @@ import type {
 	PackageCredentialsWriteError,
 } from '#universal/credential-contracts.ts'
 import { credentialRefLabel } from '#universal/package-credentials-page.ts'
-import {
-	getPillButtonCss,
-	getGhostButtonCss,
-} from '#universal/styles/style-primitives.ts'
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import {
 	type MappingDraft,
@@ -34,18 +36,7 @@ import {
 	type MappingCellInput,
 	renderStored,
 } from './package-credentials-tabs.tsx'
-const primaryButtonCss = getPillButtonCss({ size: 'sm' })
-const secondaryButtonCss = getGhostButtonCss({ size: 'sm' })
-const linkButtonCss = {
-	padding: 0,
-	border: 'none',
-	background: 'none',
-	color: colors.primaryText,
-	fontSize: typography.fontSize.sm,
-	fontWeight: typography.fontWeight.semibold,
-	textDecoration: 'underline',
-	cursor: 'pointer',
-}
+import { Checkbox, Radio } from '../components/choice-controls.tsx'
 const optionCss = {
 	display: 'flex',
 	gap: spacing.xs,
@@ -56,7 +47,12 @@ type EditorMessage = {
 	text: string
 	createUrl?: string
 }
+type PickerChoices = Awaited<ReturnType<typeof loadPackageMappingPicker>>
+
 type OpenEditor = {
+	picker?:
+		| { status: 'loading' | 'error' }
+		| { status: 'ready'; choices: PickerChoices }
 	key: string
 	target: CredentialMappingTarget
 	needKey: string
@@ -79,6 +75,7 @@ function writeErrorMessages(
 export function usePackageMappingEditor(
 	orgSlug: string,
 	options: {
+		actorKey: string | null
 		readPage: () => {
 			username: string
 			kodyId: string
@@ -95,7 +92,9 @@ export function usePackageMappingEditor(
 ) {
 	const [open, setOpen] = useState<OpenEditor | null>(null)
 	const session = useRef(0)
-	useEffect(
+	const client = useQueryClient()
+	const loadChoices = useServerFn(loadPackageMappingPicker)
+	useResourceLifetime(
 		() => () => {
 			session.current += 1
 		},
@@ -112,6 +111,52 @@ export function usePackageMappingEditor(
 	function openEditor(next: OpenEditor | null) {
 		session.current += 1
 		setOpen(next)
+	}
+	async function openMapping(input: MappingCellInput) {
+		const initial: OpenEditor = {
+			key: mappingEditorKey(input.target, input.need.key),
+			target: input.target,
+			needKey: input.need.key,
+			draft: { mode: 'inherit' },
+			saving: false,
+			messages: [],
+		}
+		if (input.clearable) {
+			openEditor(initial)
+			return
+		}
+		openEditor({ ...initial, picker: { status: 'loading' } })
+		const started = session.current
+		const { username, kodyId } = options.readPage()
+		const { actorKey } = options
+		try {
+			const choices = await client.ensureQueryData({
+				queryKey: [
+					...packageMappingPickerKey({ actorKey, username, kodyId }),
+					input.need.key,
+				],
+				queryFn: () =>
+					loadChoices({
+						data: { orgSlug: username, kodyId, needKey: input.need.key },
+					}),
+				meta: { actorKey },
+				staleTime: 30_000,
+				revalidateIfStale: true,
+			})
+			if (session.current !== started) return
+			setOpen({
+				...initial,
+				picker: { status: 'ready', choices },
+				draft: draftForMappingEditor(
+					{ ...input.need, ...choices },
+					input.target,
+					input.stored,
+				),
+			})
+		} catch (error) {
+			if (session.current !== started || isRedirect(error)) return
+			setOpen({ ...initial, picker: { status: 'error' } })
+		}
 	}
 	async function save(input: MappingCellInput) {
 		if (!open || open.saving) return
@@ -188,7 +233,7 @@ export function usePackageMappingEditor(
 						{message.createUrl ? (
 							<>
 								{' '}
-								<SiteLink href={message.createUrl}>Add a credential</SiteLink>
+								<TextLink href={message.createUrl}>Add a credential</TextLink>
 							</>
 						) : null}
 					</p>
@@ -208,14 +253,20 @@ export function usePackageMappingEditor(
 		)
 	}
 	function renderForm(input: MappingCellInput, state: OpenEditor): ReactNode {
-		const choices = mappingOptions(input.need, input.target)
+		const choices = mappingOptions(
+			{
+				...input.need,
+				...(state.picker?.status === 'ready' ? state.picker.choices : {}),
+			},
+			input.target,
+		)
 		const group = `mapping-${state.key}`
 		const multiple = input.need.multiple
+		const Choice = multiple ? Checkbox : Radio
 		const draft = state.draft
 		const radio = (mode: 'inherit' | 'none', label: string) => (
 			<label css={optionCss}>
-				<input
-					type="radio"
+				<Radio
 					name={group}
 					value={mode}
 					checked={draft.mode === mode}
@@ -250,8 +301,7 @@ export function usePackageMappingEditor(
 					</legend>
 					{choices.map((choice) => (
 						<label key={choice.id} css={optionCss}>
-							<input
-								type={multiple ? 'checkbox' : 'radio'}
+							<Choice
 								name={group}
 								value={choice.id}
 								checked={draft.mode === 'pick' && draft.ids.includes(choice.id)}
@@ -272,7 +322,7 @@ export function usePackageMappingEditor(
 					{choices.length === 0 ? (
 						<p css={{ margin: 0, color: colors.textMuted }}>
 							No credential you can map matches this need.{' '}
-							<SiteLink href={input.need.createUrl}>Add a credential</SiteLink>
+							<TextLink href={input.need.createUrl}>Add a credential</TextLink>
 						</p>
 					) : (
 						<p
@@ -309,24 +359,24 @@ export function usePackageMappingEditor(
 				) : null}
 				{renderMessages(input, state)}
 				<div css={{ display: 'flex', gap: spacing.sm, flexWrap: 'wrap' }}>
-					<button
+					<Button
 						type="submit"
 						disabled={state.saving}
 						data-testid="package-mapping-save"
-						css={primaryButtonCss}
+						variant="primary"
 					>
 						{state.saving ? 'Saving…' : 'Save mapping'}
-					</button>
-					<button
+					</Button>
+					<Button
 						type="button"
 						disabled={state.saving}
-						css={secondaryButtonCss}
+						variant="secondary"
 						onClick={() => {
 							openEditor(null)
 						}}
 					>
 						Cancel
-					</button>
+					</Button>
 				</div>
 			</form>
 		)
@@ -348,27 +398,46 @@ export function usePackageMappingEditor(
 					</p>
 					{renderMessages(input, open)}
 					<div css={{ display: 'flex', gap: spacing.sm }}>
-						<button
+						<Button
 							type="submit"
 							disabled={open.saving}
 							data-testid="package-mapping-clear"
-							css={primaryButtonCss}
+							variant="primary"
 						>
 							{open.saving ? 'Clearing…' : 'Clear mapping'}
-						</button>
-						<button
+						</Button>
+						<Button
 							type="button"
 							disabled={open.saving}
-							css={secondaryButtonCss}
+							variant="secondary"
 							onClick={() => openEditor(null)}
 						>
 							Cancel
-						</button>
+						</Button>
 					</div>
 				</form>
 			)
 		}
-		if (open?.key === key && input.editable) return renderForm(input, open)
+		if (open?.key === key && input.editable) {
+			if (open.picker?.status === 'ready') return renderForm(input, open)
+			return (
+				<div>
+					{open.picker?.status === 'error' ? (
+						<>
+							<span role="alert">Could not load credentials.</span>{' '}
+							<Button type="button" onClick={() => void openMapping(input)}>
+								Retry
+							</Button>
+						</>
+					) : (
+						<span role="status">Loading credentials…</span>
+					)}{' '}
+					<Button type="button" onClick={() => openEditor(null)}>
+						Cancel
+					</Button>
+				</div>
+			)
+		}
 		const page = options.readPage()
 		return (
 			<span
@@ -381,30 +450,16 @@ export function usePackageMappingEditor(
 			>
 				{renderStored(page.orgSlug, input.stored, input.inheritLabel)}
 				{input.editable || input.clearable ? (
-					<button
+					<Button
 						type="button"
+						variant="ghost"
+						size="xs"
 						aria-label={`${input.clearable ? 'Clear' : 'Change'} ${describeMappingTarget(input.target)} for ${input.need.key}`}
 						disabled={open?.saving === true}
-						css={linkButtonCss}
-						onClick={() => {
-							openEditor({
-								key,
-								target: input.target,
-								needKey: input.need.key,
-								draft: input.clearable
-									? { mode: 'inherit' }
-									: draftForMappingEditor(
-											input.need,
-											input.target,
-											input.stored,
-										),
-								saving: false,
-								messages: [],
-							})
-						}}
+						onClick={() => void openMapping(input)}
 					>
 						{input.clearable ? 'Clear' : 'Change'}
-					</button>
+					</Button>
 				) : null}
 			</span>
 		)

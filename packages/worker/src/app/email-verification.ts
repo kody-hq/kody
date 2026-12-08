@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { isNonProductionRuntime } from '#app/deployment-env.ts'
 import { buildVerificationEmail } from '#app/email/messages.ts'
@@ -37,7 +38,6 @@ import {
  */
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 export {
-	assertAccountEmailVerified,
 	emailVerificationRequiredMessage,
 	isAccountEmailVerified,
 } from '#worker/identity/email-verification-state.ts'
@@ -272,7 +272,9 @@ export async function verifyEmailToken(input: {
 		return { ok: false, reason: 'invalid_token' }
 	}
 	await clearUserEmailVerificationDelivery(input.db, record.user_id).catch(
-		() => undefined,
+		(error: unknown) => {
+			reportHandledError('verify-email-token-clear-delivery', error)
+		},
 	)
 	await input.db
 		.prepare(`DELETE FROM email_verifications WHERE user_id = ?`)

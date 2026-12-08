@@ -10,7 +10,7 @@ import { expect } from 'vitest'
 
 export const testCookieSecret = 'test-cookie-secret-0123456789abcdef0123456789'
 
-export function applyMigrations(db: DatabaseSync) {
+function applyMigrations(db: DatabaseSync) {
 	applyAllMigrations(db, new URL('../../migrations/', import.meta.url))
 }
 
@@ -58,6 +58,7 @@ export function createAppEnv(
 	return {
 		APP_DB: db,
 		COOKIE_SECRET: testCookieSecret,
+		SECRET_STORE_KEY: 'auth-provider-test-secret-store-key-32-chars',
 		SENTRY_ENVIRONMENT: 'test',
 		GITHUB_CLIENT_ID: 'github-client-id-test',
 		GITHUB_CLIENT_SECRET: 'github-client-secret-test',

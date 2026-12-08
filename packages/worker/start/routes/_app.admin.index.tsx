@@ -5,6 +5,7 @@ import { loadAdminIndex } from '#start/server/admin-index'
 
 export const Route = createFileRoute('/_app/admin/')({
 	staticData: {
+		sessionVerification: 'page-data',
 		navigation: { rail: 'admin', item: 'users' },
 	},
 	head: staticDocumentHead('admin'),

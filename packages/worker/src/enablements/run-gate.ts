@@ -4,9 +4,9 @@
  * enabler, and only while the enabler still has access. A trigger nobody
  * turned on runs nothing: there is no run without a person.
  *
- * Lost access pauses the enablement and its events are dropped. The next
- * event checks again and resumes it once access is back. There is never a
- * fallback to another person, another credential, or Owner.
+ * Lost access pauses the enablement. The next matching event rechecks access,
+ * but an inactive-profile pause requires turning the enablement on again.
+ * Permission-read errors propagate instead of being recorded as access loss.
  */
 import {
 	isOrgPermission,
@@ -65,10 +65,13 @@ export type EnablementTrigger = {
 	triggerName?: string
 }
 
-export type EnablementSkipReason =
+type EnablementSkipReason =
 	/** Paused before this event, or paused by this event's access check. */
 	| 'paused'
-	/** Not the enabler this event may reach (run-raised and emailed events). */
+	/**
+	 * Not an enabler this event may reach (run-raised, emailed, and admin
+	 * events).
+	 */
 	| 'other_enabler'
 	/** The inbound sender does not match this enablement's sender rule. */
 	| 'sender'
@@ -227,19 +230,17 @@ type AccessCheck =
 	| { ok: true; run: EnablementRun; access: EffectivePermissions }
 	| { ok: false; pause: EnablementPauseInput | null }
 
-async function checkEnablerAccess(input: {
-	env: Env
-	enablement: EnablementRecord
-	packageResource: OrgResource
-}): Promise<AccessCheck> {
-	const { enablement } = input
-	const db = input.env.APP_DB
+/** Reconstruct the enabler's request context; permission checks are separate. */
+export async function loadEnablementRunIdentity(
+	db: D1Database,
+	enablement: EnablementRecord,
+) {
 	const enabler = await loadLiveEnabler(db, enablement.enablerUserId)
 	const binding = enabler
 		? await loadOrgBindingForOrg(db, enablement.enablerUserId, enablement.orgId)
 		: null
 	if (!enabler || !binding) {
-		return { ok: false, pause: { reason: 'org_access' } }
+		return null
 	}
 	const run: EnablementRun = {
 		id: enablement.id,
@@ -260,6 +261,19 @@ async function checkEnablerAccess(input: {
 		},
 		orgBinding: binding,
 	})
+	return { request, run }
+}
+
+async function checkEnablerAccess(input: {
+	env: Env
+	enablement: EnablementRecord
+	packageResource: OrgResource
+}): Promise<AccessCheck> {
+	const { enablement } = input
+	const db = input.env.APP_DB
+	const identity = await loadEnablementRunIdentity(db, enablement)
+	if (!identity) return { ok: false, pause: { reason: 'org_access' } }
+	const { request, run } = identity
 	// A profile chain never comes back once revoked or expired, so a
 	// profile pause never lifts here: an active credential must turn it on.
 	if (enablement.pause?.reason === 'profile_inactive') {
@@ -341,6 +355,8 @@ function samePause(
  *
  * - `onlyEnablerId`: events raised by a run reach only that person's
  *   enablements.
+ * - `enablerIds`: only enablements turned on by one of these people run
+ *   (admin events: current site admins).
  * - `inboundSender`: inbound email skips enablements whose sender rule does
  *   not match. A null sender kind never matches. Checked before access, so
  *   a non-matching row is not paused.
@@ -353,6 +369,7 @@ export async function planEnablementRuns(input: {
 	packageId: string
 	trigger: EnablementTrigger
 	onlyEnablerId?: string | null
+	enablerIds?: ReadonlyArray<string>
 	inboundSender?: InboundSenderMatch
 	audience?: EnablementAudience | null
 }): Promise<EnablementRunPlan> {
@@ -367,6 +384,7 @@ export async function planEnablementRuns(input: {
 	const runs: Array<EnablementRun> = []
 	const skipped: Array<EnablementSkip> = []
 	const access = new Map<string, EffectivePermissions>()
+	const enablerIds = input.enablerIds ? new Set(input.enablerIds) : null
 	for (const enablement of enablements) {
 		const skip = (reason: EnablementSkipReason) =>
 			skipped.push({
@@ -375,8 +393,9 @@ export async function planEnablementRuns(input: {
 				reason,
 			})
 		if (
-			input.onlyEnablerId &&
-			String(enablement.enablerUserId) !== String(input.onlyEnablerId)
+			(input.onlyEnablerId &&
+				String(enablement.enablerUserId) !== String(input.onlyEnablerId)) ||
+			(enablerIds && !enablerIds.has(String(enablement.enablerUserId)))
 		) {
 			skip('other_enabler')
 			continue

@@ -46,6 +46,53 @@ export const loadProfilesPage = createServerFn({ method: 'GET' })
 		}
 	})
 
+export const loadProfileTokens = createServerFn({ method: 'GET' })
+	.validator(z.object({ orgSlug }))
+	.handler(async ({ data }) => {
+		const [{ loadScopedCollection }, { loadProfileTokens }] = await Promise.all(
+			[
+				import('./collection-context.ts'),
+				import('../../src/app/handlers/profiles.ts'),
+			],
+		)
+		const { bindings, request, user } = await loadScopedCollection({
+			orgSlug: data.orgSlug,
+			section: 'profiles',
+			returnTo: routes.orgProfiles.href(data),
+		})
+		const tokens = await loadProfileTokens({
+			env: bindings,
+			request,
+			user,
+			orgSlug: data.orgSlug,
+		})
+		if ('notFound' in tokens) throw notFound()
+		return tokens
+	})
+
+export const loadProfileGrantOptions = createServerFn({ method: 'GET' })
+	.validator(z.object({ orgSlug }))
+	.handler(async ({ data }) => {
+		const [{ loadScopedCollection }, { loadProfileGrantOptions }] =
+			await Promise.all([
+				import('./collection-context.ts'),
+				import('../../src/app/handlers/profiles.ts'),
+			])
+		const { bindings, request, user } = await loadScopedCollection({
+			orgSlug: data.orgSlug,
+			section: 'profiles',
+			returnTo: routes.orgProfiles.href({ orgSlug: data.orgSlug }),
+		})
+		const options = await loadProfileGrantOptions({
+			env: bindings,
+			request,
+			user,
+			orgSlug: data.orgSlug,
+		})
+		if ('notFound' in options) throw notFound()
+		return options
+	})
+
 async function mutate<T>(
 	orgSlugValue: string,
 	write: (input: {
@@ -108,6 +155,30 @@ export const revokeProfile = createServerFn({ method: 'POST' })
 			await import('../../src/app/handlers/profiles.ts')
 		return mutate(data.orgSlug, (input) =>
 			revokeProfileForUser({ ...input, profileId: data.profileId }),
+		)
+	})
+
+export const grantProfileAccess = createServerFn({ method: 'POST' })
+	.validator(z.object({ orgSlug, profileId: id, grant }))
+	.handler(async ({ data }) => {
+		const { grantProfileAccessForUser } =
+			await import('../../src/app/handlers/profiles.ts')
+		return mutate(data.orgSlug, (input) =>
+			grantProfileAccessForUser({
+				...input,
+				profileId: data.profileId,
+				grant: data.grant,
+			}),
+		)
+	})
+
+export const revokeProfileGrant = createServerFn({ method: 'POST' })
+	.validator(z.object({ orgSlug, grantId: id }))
+	.handler(async ({ data }) => {
+		const { revokeProfileGrantForUser } =
+			await import('../../src/app/handlers/profiles.ts')
+		return mutate(data.orgSlug, (input) =>
+			revokeProfileGrantForUser({ ...input, grantId: data.grantId }),
 		)
 	})
 

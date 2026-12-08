@@ -1,9 +1,12 @@
+import { withDeadline } from '@kody-internal/shared/with-deadline.ts'
 import {
 	ecpRunHeader,
 	ecpSignatureHeader,
 } from '@kody-internal/shared/execution-context-protocol/index.ts'
 import { buildCliClientIdMetadataDocument } from '#worker/cli-client-metadata.ts'
 import { isLoopbackHostname } from '#worker/repo/artifacts.ts'
+import { PromiseLruCache } from '#worker/package-registry/published-package-cache.ts'
+import { clientVersionHeaderNames } from '#worker/usage/client-version-telemetry.ts'
 
 /**
  * Local `npm run dev` / `control-kody dev` has no `kody-api` edge worker, so
@@ -34,10 +37,12 @@ const forwardedHeaderNames = [
 	'Accept',
 	'If-None-Match',
 	'User-Agent',
+	...clientVersionHeaderNames,
 	'X-Kody-Gateway-Url',
 	'X-Kody-Gateway-Method',
 	'X-Kody-Gateway-Package-Id',
 	'X-Kody-Gateway-Headers',
+	'X-Kody-Gateway-Credentials',
 	'x-kody-secret-resolution',
 	'Upgrade',
 	'Connection',
@@ -80,7 +85,11 @@ export async function handleLocalDevApiRequest(input: {
 	})
 }
 
-const seededCliClientOrigins = new Map<string, Promise<void>>()
+const seededCliClientOrigins = new PromiseLruCache<void>({
+	ttlMs: Number.POSITIVE_INFINITY,
+})
+
+const localCliClientKvDeadlineMs = 5_000
 
 /**
  * The OAuth provider only fetches HTTPS Client ID Metadata Documents, so on
@@ -89,15 +98,20 @@ const seededCliClientOrigins = new Map<string, Promise<void>>()
  * same document the origin serves, so `kody login` works locally.
  */
 export function ensureLocalCliClientRegistration(env: Env, origin: string) {
-	const existing = seededCliClientOrigins.get(origin)
-	if (existing) return existing
-	const pending = (async () => {
-		const document = buildCliClientIdMetadataDocument(origin)
-		const key = `client:${document.client_id}`
-		if (await env.OAUTH_KV.get(key)) return
-		await env.OAUTH_KV.put(
-			key,
-			JSON.stringify({
+	return seededCliClientOrigins.getOrCreate({
+		cacheKey: origin,
+		create: async () => {
+			const document = buildCliClientIdMetadataDocument(origin)
+			const key = `client:${document.client_id}`
+			const existing = await withDeadline(
+				{
+					label: 'oauth_kv.get_cli_client',
+					timeoutMs: localCliClientKvDeadlineMs,
+				},
+				() => env.OAUTH_KV.get(key),
+			)
+			if (existing) return
+			const registration = JSON.stringify({
 				clientId: document.client_id,
 				redirectUris: document.redirect_uris,
 				clientName: document.client_name,
@@ -106,12 +120,14 @@ export function ensureLocalCliClientRegistration(env: Env, origin: string) {
 				grantTypes: document.grant_types,
 				responseTypes: document.response_types,
 				registrationDate: Math.floor(Date.now() / 1000),
-			}),
-		)
-	})().catch((error: unknown) => {
-		seededCliClientOrigins.delete(origin)
-		throw error
+			})
+			await withDeadline(
+				{
+					label: 'oauth_kv.put_cli_client',
+					timeoutMs: localCliClientKvDeadlineMs,
+				},
+				() => env.OAUTH_KV.put(key, registration),
+			)
+		},
 	})
-	seededCliClientOrigins.set(origin, pending)
-	return pending
 }

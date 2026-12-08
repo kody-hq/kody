@@ -2,13 +2,19 @@
 import type { CSSObject } from '@emotion/react'
 import { publicAsset } from '../public-assets.ts'
 import { kodyBrandAssets } from '../brand/kody-mark-path.ts'
-import { colors, radius, transitions } from '#universal/styles/tokens.ts'
+import {
+	colors,
+	radius,
+	transitions,
+	spacing,
+} from '#universal/styles/tokens.ts'
 import {
 	hoverMq,
 	layoutMaxWidths,
 	pageEyebrowCss,
 	pageGutter,
 	pageHeadCss,
+	getSquircleCss,
 } from '#universal/styles/style-primitives.ts'
 
 type PlateTone = 'light' | 'dark'
@@ -273,27 +279,29 @@ export function BrandGuideRoute() {
 const pageCss: CSSObject = {
 	maxWidth: layoutMaxWidths.extended,
 	marginInline: 'auto',
-	padding: `clamp(3rem, 7vw, 5.5rem) ${pageGutter} clamp(4rem, 8vw, 6.5rem)`,
+	padding: `clamp(${spacing['2xl']}, 7vw, calc(${spacing['2xl']} + ${spacing.xl} + ${spacing.sm})) ${pageGutter} clamp(calc(${spacing['2xl']} + ${spacing.md}), 8vw, calc(${spacing['2xl']} + ${spacing['2xl']} + ${spacing.sm}))`,
 	display: 'grid',
-	gap: 'clamp(3rem, 7vw, 5rem)',
+	gap: `clamp(${spacing['2xl']}, 7vw, calc(${spacing['2xl']} + ${spacing.xl}))`,
 }
 
 const headCss: CSSObject = {
+	display: 'grid',
+	gap: spacing.md,
 	...pageHeadCss,
 	'& > p': {
 		...pageHeadCss['& > p'],
+		margin: '0 auto',
 		maxWidth: '44ch',
 	},
 }
 
 const eyebrowCss: CSSObject = {
 	...pageEyebrowCss,
-	marginBottom: '1rem',
 }
 
 const sectionCss: CSSObject = {
 	display: 'grid',
-	gap: '1.25rem',
+	gap: spacing.lg,
 }
 
 const sectionHeadCss: CSSObject = {
@@ -301,7 +309,7 @@ const sectionHeadCss: CSSObject = {
 	flexWrap: 'wrap',
 	alignItems: 'baseline',
 	justifyContent: 'space-between',
-	gap: '0.35rem 2rem',
+	gap: `${spacing.xs} ${spacing.xl}`,
 	'& h2': {
 		margin: 0,
 		fontSize: 'clamp(1.4rem, 2.6vw, 1.8rem)',
@@ -336,7 +344,7 @@ const splitShapeCss: Record<BrandSection['shape'], CSSObject> = {
 	mark: {},
 	tile: {
 		gridTemplateColumns: 'repeat(2, minmax(0, 15rem))',
-		gap: 'clamp(1rem, 2.5vw, 1.5rem)',
+		gap: `clamp(${spacing.md}, 2.5vw, ${spacing.lg})`,
 		border: 0,
 		borderRadius: 0,
 		overflow: 'visible',
@@ -351,7 +359,7 @@ const downloadsCss: CSSObject = {
 	right: '0.9rem',
 	bottom: '0.85rem',
 	display: 'flex',
-	gap: '0.4rem',
+	gap: spacing.sm,
 	/* Hidden until the preview is hovered or a link inside it has focus.
 	   Touch screens can't hover, so they always show. */
 	opacity: 0,
@@ -383,12 +391,12 @@ const plateCss: CSSObject = {
 const plateShapeCss: Record<BrandSection['shape'], CSSObject> = {
 	logo: {
 		minHeight: 'clamp(10rem, 22vw, 15rem)',
-		padding: '2.5rem 1.5rem 3.5rem',
+		padding: `${spacing['2xl']} ${spacing.lg} calc(${spacing['2xl']} + ${spacing.sm})`,
 		'& > img': { width: 'clamp(10rem, 24vw, 16rem)' },
 	},
 	mark: {
 		minHeight: 'clamp(12rem, 26vw, 18rem)',
-		padding: '2.5rem 1.5rem 3.5rem',
+		padding: `${spacing['2xl']} ${spacing.lg} calc(${spacing['2xl']} + ${spacing.sm})`,
 		'& > img': { width: 'clamp(7rem, 16vw, 10rem)' },
 	},
 	tile: {
@@ -403,9 +411,9 @@ const plateShapeCss: Record<BrandSection['shape'], CSSObject> = {
 const downloadCss: CSSObject = {
 	display: 'inline-flex',
 	alignItems: 'center',
-	gap: '0.3rem',
-	padding: '0.4rem 0.65rem',
-	borderRadius: radius.full,
+	gap: spacing.xs,
+	padding: `${spacing.sm} ${spacing.sm}`,
+	...getSquircleCss('xs'),
 	font: '600 0.72rem/1 ui-monospace, "SF Mono", Menlo, monospace',
 	letterSpacing: '0.04em',
 	textDecoration: 'none',
@@ -438,7 +446,7 @@ const usageListCss: CSSObject = {
 	padding: 0,
 	display: 'grid',
 	gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
-	gap: '0.9rem clamp(1.5rem, 5vw, 4rem)',
+	gap: `${spacing.md} clamp(${spacing.lg}, 5vw, calc(${spacing['2xl']} + ${spacing.md}))`,
 	color: colors.textMuted,
 	lineHeight: 1.55,
 	'& strong': { color: colors.text, fontWeight: 650 },

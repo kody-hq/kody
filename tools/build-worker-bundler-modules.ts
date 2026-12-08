@@ -14,6 +14,11 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build, type Plugin } from 'esbuild'
 import { isExecutedDirectly } from './node-runtime.ts'
+import {
+	kodyGeneratedEsModuleNames,
+	kodyGeneratedWasmNames,
+	workerBundlerSourceEntries,
+} from './worker-additional-module-allowlist.ts'
 
 /**
  * Pre-bundles `@cloudflare/worker-bundler` (and its `/typescript` entry),
@@ -82,46 +87,46 @@ export const leftoverSrcGeneratedBundlerNames = [
 	'worker-bundler.stamp.json',
 ] as const
 const leftoverPackageAppRemixModuleName = 'package-app-remix.mjs'
+function workerBundlerSourceEntry(
+	name: keyof typeof workerBundlerSourceEntries,
+) {
+	return path.join(
+		repoRoot,
+		'packages/worker',
+		workerBundlerSourceEntries[name],
+	)
+}
+
 export const localExecuteRuntimeSupportModuleName =
 	'local-execute-runtime-support.mjs'
-const localExecuteRuntimeSupportEntry = path.join(
-	repoRoot,
-	'packages/worker/src/package-runtime/local-execute-runtime-support.ts',
+const localExecuteRuntimeSupportEntry = workerBundlerSourceEntry(
+	localExecuteRuntimeSupportModuleName,
 )
 export const isomorphicGitModuleName = 'isomorphic-git.mjs'
-const isomorphicGitModuleEntry = path.join(
-	repoRoot,
-	'packages/worker/src/repo/isomorphic-git-module.ts',
+const isomorphicGitModuleEntry = workerBundlerSourceEntry(
+	isomorphicGitModuleName,
 )
 export const postalMimeModuleName = 'postal-mime.mjs'
-const postalMimeModuleEntry = path.join(
-	repoRoot,
-	'packages/worker/src/email/postal-mime-module.ts',
-)
+const postalMimeModuleEntry = workerBundlerSourceEntry(postalMimeModuleName)
 export const disposableEmailDomainsModuleName = 'disposable-email-domains.mjs'
-const disposableEmailDomainsModuleEntry = path.join(
-	repoRoot,
-	'packages/worker/src/identity/disposable-email-domains-module.ts',
+const disposableEmailDomainsModuleEntry = workerBundlerSourceEntry(
+	disposableEmailDomainsModuleName,
 )
 const disposableEmailDomainsListPath = path.join(
 	repoRoot,
 	'packages/worker/src/identity/disposable-email-domains.ts',
 )
 export const codemodeNormalizeModuleName = 'codemode-normalize.mjs'
-const codemodeNormalizeModuleEntry = path.join(
-	repoRoot,
-	'packages/worker/src/mcp/codemode-normalize-module.ts',
+const codemodeNormalizeModuleEntry = workerBundlerSourceEntry(
+	codemodeNormalizeModuleName,
+)
+export const moduleSourceParserModuleName = 'module-source-parser.mjs'
+const moduleSourceParserModuleEntry = workerBundlerSourceEntry(
+	moduleSourceParserModuleName,
 )
 const generatedArtifactNames = [
-	'worker-bundler.mjs',
-	'worker-bundler-typescript.mjs',
-	'oauth-provider.mjs',
-	localExecuteRuntimeSupportModuleName,
-	isomorphicGitModuleName,
-	postalMimeModuleName,
-	codemodeNormalizeModuleName,
-	disposableEmailDomainsModuleName,
-	'esbuild.wasm',
+	...kodyGeneratedEsModuleNames,
+	...kodyGeneratedWasmNames,
 ] as const
 const leftoverWranglerVisibleNames = [
 	...generatedArtifactNames,
@@ -284,6 +289,10 @@ async function buildStampContent(
 		codemodeNormalizeModuleEntry,
 		'utf8',
 	)
+	const moduleSourceParserModuleSource = await readFile(
+		moduleSourceParserModuleEntry,
+		'utf8',
+	)
 	const disposableEmailDomainsSource = await readFile(
 		disposableEmailDomainsListPath,
 		'utf8',
@@ -315,10 +324,26 @@ async function buildStampContent(
 		.update(localExecuteModuleSource)
 		.update(isomorphicGitModuleSource)
 		.update(isomorphicGitPackageJson)
+		.update(
+			await readFile(
+				path.join(repoRoot, 'node_modules/isomorphic-git/index.js'),
+			),
+		)
+		.update(
+			await readFile(
+				path.join(repoRoot, 'node_modules/@cloudflare/shell/dist/git/index.js'),
+			),
+		)
 		.update(postalMimeModuleSource)
 		.update(disposableEmailDomainsSource)
 		.update(disposableEmailDomainsModuleSource)
 		.update(codemodeNormalizeModuleSource)
+		.update(moduleSourceParserModuleSource)
+		.update(
+			await readFile(
+				path.join(repoRoot, 'packages/worker/src/compact-javascript-module.ts'),
+			),
+		)
 		.update(shellPackageJson)
 		.update(
 			await readFile(
@@ -455,6 +480,7 @@ export async function ensureWorkerBundlerModules() {
 		entryPoints: {
 			'postal-mime': postalMimeModuleEntry,
 			'codemode-normalize': codemodeNormalizeModuleEntry,
+			'module-source-parser': moduleSourceParserModuleEntry,
 			'disposable-email-domains': disposableEmailDomainsModuleEntry,
 		},
 		bundle: true,
@@ -479,6 +505,24 @@ export async function ensureWorkerBundlerModules() {
 	await fsyncGeneratedDir()
 }
 
+/**
+ * `module-source.ts` loads the parser through
+ * `./node_modules/.kody-generated/module-source-parser.mjs`, relative to
+ * `packages/worker/src`. This bundle is itself emitted into that directory, so
+ * point the import at the sibling deferred module instead of inlining Babel.
+ */
+const moduleSourceParserSiblingPlugin: Plugin = {
+	name: 'module-source-parser-sibling',
+	setup(pluginBuild) {
+		pluginBuild.onResolve(
+			{
+				filter: /\/node_modules\/\.kody-generated\/module-source-parser\.mjs$/,
+			},
+			() => ({ path: `./${moduleSourceParserModuleName}`, external: true }),
+		)
+	},
+}
+
 async function buildLocalExecuteRuntimeSupportModule() {
 	await build({
 		entryPoints: [localExecuteRuntimeSupportEntry],
@@ -491,7 +535,11 @@ async function buildLocalExecuteRuntimeSupportModule() {
 			workerBundlerGeneratedDir,
 			localExecuteRuntimeSupportModuleName,
 		),
-		plugins: [externalsPlugin, kodyPackageImportsPlugin],
+		plugins: [
+			moduleSourceParserSiblingPlugin,
+			externalsPlugin,
+			kodyPackageImportsPlugin,
+		],
 		logLevel: 'silent',
 	})
 }

@@ -17,6 +17,11 @@ import {
 	executionContextShareListCapability,
 	executionContextShareRemoveCapability,
 	executionContextShareSetCapability,
+	executionContextMachineAccessListCapability,
+	executionContextMachineAccessGrantCapability,
+	executionContextMachineAccessRevokeCapability,
+	executionContextMachineAccessPackagesSetCapability,
+	executionContextShellSuggestionsCapability,
 	executionContextUpdateCapability,
 	executionContextNoticeDismissCapability,
 	executionContextSharePreviewCapability,
@@ -36,7 +41,7 @@ import {
 export const executionContextsDomain = defineDomain({
 	name: capabilityDomainNames.executionContexts,
 	description:
-		'Execution contexts (an experiment: turn it on with experimentSet or at /account/experiments): run code on your own laptop, home server, or build box running `kody daemon` instead of Kody cloud, with the folders and LAN access you allow. `kody connect` registers a machine and installs the daemon as a background service (`kody daemon install`: systemd on Linux, launchd on macOS, a per-user Task Scheduler logon task on Windows) so it survives reboots. Windows runs use native host paths like C:\\Users\\you\\project. Also sharing and your per-org fallback chain. Guide: guide:execution_contexts.',
+		'Run on your machine with approved folders and LAN access. Enable via experimentSet or /account/experiments. `kody connect` registers and installs the daemon; `kody daemon install` uses systemd, launchd or a per-user Windows logon task. Run with `kody daemon`; use native Windows paths. Manage sharing and per-org fallback. Guide: guide:execution_contexts.',
 	keywords: [
 		'execution context',
 		'machine',
@@ -69,6 +74,11 @@ export const executionContextsDomain = defineDomain({
 		executionContextShareListCapability,
 		executionContextShareSetCapability,
 		executionContextShareRemoveCapability,
+		executionContextMachineAccessListCapability,
+		executionContextMachineAccessGrantCapability,
+		executionContextMachineAccessRevokeCapability,
+		executionContextMachineAccessPackagesSetCapability,
+		executionContextShellSuggestionsCapability,
 		executionContextAttachCapability,
 		executionContextDetachCapability,
 		executionContextRunListCapability,

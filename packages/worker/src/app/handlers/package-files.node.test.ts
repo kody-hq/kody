@@ -26,12 +26,6 @@ const mockModule = vi.hoisted(() => ({
 				...args: Parameters<typeof PackageFilesData.loadListingFilesData>
 			) => Promise<unknown>
 		>(),
-	loadAccountPackageFilesData:
-		vi.fn<
-			(
-				...args: Parameters<typeof PackageFilesData.loadAccountPackageFilesData>
-			) => Promise<unknown>
-		>(),
 	loadAccessiblePackageFilesData:
 		vi.fn<
 			(
@@ -118,9 +112,6 @@ vi.mock('#app/package-files-data.ts', () => ({
 	loadListingFilesData: (
 		...args: Parameters<typeof PackageFilesData.loadListingFilesData>
 	) => mockModule.loadListingFilesData(...args),
-	loadAccountPackageFilesData: (
-		...args: Parameters<typeof PackageFilesData.loadAccountPackageFilesData>
-	) => mockModule.loadAccountPackageFilesData(...args),
 	loadAccessiblePackageFilesData: (
 		...args: Parameters<typeof PackageFilesData.loadAccessiblePackageFilesData>
 	) => mockModule.loadAccessiblePackageFilesData(...args),

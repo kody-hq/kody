@@ -1,36 +1,47 @@
 import { spawn, spawnSync } from 'node:child_process'
 import http from 'node:http'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { gunzipSync } from 'node:zlib'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { http as mswHttp, HttpResponse } from 'msw'
 import { createMswNodeServer } from '#worker/test-support/msw-node-server.ts'
+import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
+import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import {
 	encodeGitFlushPkt,
 	encodeGitPktLine,
+	readReceivePackCommands,
 	splitGitPktLines,
 	summarizeUploadPackRequest,
 } from './git-pkt-line.ts'
+import { mintPackageGitRemoteCredential } from './package-git-remote-credential.ts'
 
 const gitProbe = spawnSync('git', ['--version'], { stdio: 'ignore' })
 const gitAvailable = gitProbe.status === 0
 
 const authenticateApiToken = vi.fn()
+const recordApiTokenUse = vi.fn(
+	async ({ record }: { record: unknown }) => record,
+)
 const resolveGitHttpTargetAccess = vi.fn()
 const resolveCommunityPackageUrl = vi.fn()
 const getCommunityListingById = vi.fn()
 const getEntitySourceById = vi.fn()
+const getSavedPackageById = vi.fn()
 const resolveExistingArtifactSourceRepo = vi.fn()
 const checkRateLimit = vi.fn()
+const notePackageAppPublishRequester = vi.fn()
+let packageLockedAt: string | null = null
 
 vi.mock('#worker/api-tokens/service.ts', () => ({
 	authenticateApiToken: (...args: Array<unknown>) =>
 		authenticateApiToken(...args),
 	getApiTokenIssuedAtMs: () => 0,
-	slideApiTokenExpiry: () => null,
-	touchApiToken: async () => false,
+	recordApiTokenUse: (input: { record: unknown }) => recordApiTokenUse(input),
 }))
 
 vi.mock('#worker/mcp-auth-user-context.ts', () => ({
@@ -40,6 +51,11 @@ vi.mock('#worker/mcp-auth-user-context.ts', () => ({
 		suspended: false,
 		passwordChangedAt: null,
 	}),
+}))
+
+vi.mock('#worker/package-runtime/package-app-authority.ts', () => ({
+	notePackageAppPublishRequester: (...args: Array<unknown>) =>
+		notePackageAppPublishRequester(...args),
 }))
 
 vi.mock('#worker/password-change-lockout.ts', () => ({
@@ -64,6 +80,11 @@ vi.mock('#worker/community/repo.ts', () => ({
 vi.mock('#worker/repo/entity-sources.ts', () => ({
 	getEntitySourceById: (...args: Array<unknown>) =>
 		getEntitySourceById(...args),
+}))
+
+vi.mock('#worker/package-registry/repo.ts', () => ({
+	getSavedPackageById: (...args: Array<unknown>) =>
+		getSavedPackageById(...args),
 }))
 
 vi.mock('#worker/repo/artifacts.ts', () => ({
@@ -204,6 +225,12 @@ function clientArgs(protocol: '0' | '2', args: Array<string>) {
 
 function installHandlerMocks() {
 	checkRateLimit.mockResolvedValue({ allowed: true, retryAfterSeconds: null })
+	packageLockedAt = null
+	getSavedPackageById.mockImplementation(async () => ({
+		id: 'pkg-1',
+		userId: ownerIdFromStored('org-1'),
+		lockedAt: packageLockedAt,
+	}))
 	authenticateApiToken.mockResolvedValue({
 		ok: true,
 		record: {
@@ -291,7 +318,10 @@ function installHandlerMocks() {
 }
 
 function envStub() {
-	return { APP_DB: {} } as Env
+	return {
+		APP_DB: {},
+		COOKIE_SECRET: 'cookie-secret-for-real-git-remote-tests',
+	} as Env
 }
 
 function packetLines(body: Uint8Array) {
@@ -545,6 +575,473 @@ test('authenticated smart-HTTP failures are git ERR packets', async () => {
 	expect(pushBody).not.toContain('artifacts.example.test')
 	expect(pushBody).not.toContain(apiToken)
 })
+
+test.each([true, false])(
+	'credentialed public snapshot fetch checks token activity (still active: %s)',
+	async (stillActive) => {
+		installHandlerMocks()
+		resolveGitHttpTargetAccess.mockResolvedValue(null)
+		publishedCommit = 'a'.repeat(40)
+		const { record } = await authenticateApiToken()
+		recordApiTokenUse.mockResolvedValueOnce(stillActive ? record : null)
+		const requestUpstream = vi.fn()
+		using _server = createMswNodeServer([
+			mswHttp.get(`${artifactsRemote}/info/refs`, async () => {
+				requestUpstream()
+				return new HttpResponse(
+					Uint8Array.from(await gittyAdvertisement(publishedCommit)),
+					{
+						headers: {
+							'Content-Type': 'application/x-git-upload-pack-advertisement',
+						},
+					},
+				)
+			}),
+		])
+		const env = envStub()
+		const waitUntil = vi.fn()
+		const response = await handlePublicPackageGitHttpRequest(
+			new Request(
+				'https://kody.codes/@kody/cloudflare.git/info/refs?service=git-upload-pack',
+				{
+					headers: {
+						Authorization: `Basic ${Buffer.from(`git:${apiToken}`).toString('base64')}`,
+					},
+				},
+			),
+			env,
+			waitUntil,
+		)
+		expect(recordApiTokenUse).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({ db: env.APP_DB, record, waitUntil }),
+		)
+		expect(response!.status).toBe(stillActive ? 200 : 401)
+		if (stillActive) {
+			expect(recordApiTokenUse.mock.invocationCallOrder[0]).toBeLessThan(
+				resolveExistingArtifactSourceRepo.mock.invocationCallOrder[0]!,
+			)
+			expect(await response!.text()).toContain(
+				`${publishedCommit} refs/heads/main`,
+			)
+			expect(requestUpstream).toHaveBeenCalledOnce()
+		} else {
+			expect(await response!.text()).toContain('API token is no longer active.')
+			expect(resolveExistingArtifactSourceRepo).not.toHaveBeenCalled()
+			expect(requestUpstream).not.toHaveBeenCalled()
+		}
+	},
+)
+
+test('an authorized private Git request records token activity before looking up artifacts', async () => {
+	installHandlerMocks()
+	access.canRead = true
+	access.canWrite = false
+	const response = await handlePublicPackageGitHttpRequest(
+		new Request(
+			'https://kody.codes/@kody/cloudflare.git/info/refs?service=git-upload-pack',
+			{
+				method: 'HEAD',
+				headers: {
+					Authorization: `Basic ${Buffer.from(`git:${apiToken}`).toString('base64')}`,
+				},
+			},
+		),
+		envStub(),
+	)
+	expect(response!.status).toBe(200)
+	expect(recordApiTokenUse).toHaveBeenCalledOnce()
+	expect(recordApiTokenUse.mock.invocationCallOrder[0]).toBeLessThan(
+		resolveExistingArtifactSourceRepo.mock.invocationCallOrder[0]!,
+	)
+})
+
+test.each(['git-upload-pack', 'git-receive-pack'])(
+	'a denied %s request does not record Git token activity',
+	async (service) => {
+		installHandlerMocks()
+		const needWrite = service === 'git-receive-pack'
+		access.canRead = needWrite
+		access.canWrite = false
+		resolveCommunityPackageUrl.mockResolvedValue(null)
+		const response = await handlePublicPackageGitHttpRequest(
+			new Request(
+				`https://kody.codes/@kody/cloudflare.git/info/refs?service=${service}`,
+				{
+					headers: {
+						Authorization: `Basic ${Buffer.from(`git:${apiToken}`).toString('base64')}`,
+					},
+				},
+			),
+			envStub(),
+		)
+		if (needWrite) {
+			expect(await response!.text()).toContain(
+				'ERR You can clone this package but not push.',
+			)
+		} else {
+			expect(response!.status).toBe(404)
+		}
+		expect(recordApiTokenUse).not.toHaveBeenCalled()
+		expect(resolveExistingArtifactSourceRepo).not.toHaveBeenCalled()
+	},
+)
+
+test.each(['private', 'public fallback'])(
+	'a revoked ancestor prevents Git API token access to the %s target',
+	async (target) => {
+		installHandlerMocks()
+		access.canRead = true
+		access.canWrite = false
+		if (target === 'public fallback') {
+			resolveGitHttpTargetAccess.mockResolvedValue(null)
+		}
+		publishedCommit = 'b'.repeat(40)
+		const { record } = await authenticateApiToken()
+		authenticateApiToken.mockResolvedValue({
+			ok: true,
+			record: { ...record, org_id: 'org-1', profile_id: 'child' },
+		})
+		using sqlite = new DatabaseSync(':memory:')
+		applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
+		sqlite.exec(`
+			INSERT INTO profiles
+				(id, org_id, acting_user_id, parent_profile_id, name, depth,
+				 created_by_user_id, created_at, updated_at)
+			VALUES
+				('root', 'org-1', 'user-1', NULL, 'Root', 1,
+				 'user-1', '2026-01-01', '2026-01-01'),
+				('child', 'org-1', 'user-1', 'root', 'Child', 2,
+				 'user-1', '2026-01-01', '2026-01-01')
+		`)
+		const env = { ...envStub(), APP_DB: createD1FromSqlite(sqlite) }
+		const probe = () =>
+			handlePublicPackageGitHttpRequest(
+				new Request(
+					'https://kody.codes/@kody/cloudflare.git/info/refs?service=git-upload-pack',
+					{
+						method: 'HEAD',
+						headers: {
+							Authorization: `Basic ${Buffer.from(`git:${apiToken}`).toString('base64')}`,
+						},
+					},
+				),
+				env,
+			)
+		expect((await probe())!.status).toBe(200)
+		sqlite.exec(
+			`UPDATE profiles SET revoked_at = '2026-01-02' WHERE id = 'root'`,
+		)
+		resolveGitHttpTargetAccess.mockClear()
+		resolveCommunityPackageUrl.mockClear()
+		recordApiTokenUse.mockClear()
+
+		expect((await probe())!.status).toBe(401)
+		expect(resolveGitHttpTargetAccess).not.toHaveBeenCalled()
+		expect(resolveCommunityPackageUrl).not.toHaveBeenCalled()
+		expect(recordApiTokenUse).not.toHaveBeenCalled()
+	},
+)
+
+test('authenticated clone advertises the D1-published commit while the branch lags', async () => {
+	installHandlerMocks()
+	access.canRead = true
+	access.canWrite = true
+	const oldCommit = 'a'.repeat(40)
+	const published = 'b'.repeat(40)
+	using sqlite = new DatabaseSync(':memory:')
+	applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
+	sqlite
+		.prepare(`INSERT INTO package_transfer_staged_releases
+		(repo_id, ref, source_id, branch, old_commit, staged_commit, expires_at, state)
+		VALUES ('repo', 'refs/kody/staged/test', 'source-1', 'main', ?, ?, ?, 'parked')`)
+		.run(oldCommit, published, Date.now() + 60_000)
+	const target = await resolveGitHttpTargetAccess()
+	resolveGitHttpTargetAccess.mockResolvedValue({
+		...target,
+		publishedCommit: published,
+	})
+	using _server = createMswNodeServer([
+		mswHttp.get(
+			`${artifactsRemote}/info/refs`,
+			async () =>
+				new HttpResponse(Uint8Array.from(await gittyAdvertisement(oldCommit)), {
+					headers: {
+						'Content-Type': 'application/x-git-upload-pack-advertisement',
+					},
+				}),
+		),
+	])
+	const response = await handlePublicPackageGitHttpRequest(
+		new Request(
+			'https://kody.codes/@example/app.git/info/refs?service=git-upload-pack',
+			{
+				headers: {
+					Authorization: `Basic ${Buffer.from(`git:${apiToken}`).toString('base64')}`,
+				},
+			},
+		),
+		{ ...envStub(), APP_DB: createD1FromSqlite(sqlite) },
+	)
+	const advertisement = await response!.text()
+	expect(advertisement).toContain(`${published} refs/heads/main`)
+	expect(advertisement).not.toContain(oldCommit)
+})
+
+test.skipIf(!gitAvailable)(
+	'real git pushes use package credentials, reject reserved refs, and forward accepted packs',
+	async () => {
+		installHandlerMocks()
+		access.canRead = true
+		access.canWrite = true
+		publishedCommit = '0123456789abcdef0123456789abcdef01234567'
+		const credential = await mintPackageGitRemoteCredential({
+			env: envStub(),
+			packageId: 'pkg-1',
+			ownerId: 'org-1',
+			personId: 'user-1',
+			scope: 'write',
+			ttlSeconds: 600,
+		})
+		const home = await mkdtemp(path.join(tmpdir(), 'kody-git-push-'))
+		const repo = path.join(home, 'repo')
+		const env = gitEnv(home)
+		const acceptedBodies: Array<Uint8Array> = []
+		const clientPushes: Array<{
+			body: Uint8Array
+			contentEncoding: string | null
+		}> = []
+		const advertisement =
+			encodeGitPktLine('# service=git-receive-pack\n') +
+			encodeGitFlushPkt() +
+			encodeGitPktLine(
+				`${publishedCommit} refs/heads/main\0report-status side-band-64k atomic delete-refs\n`,
+			) +
+			encodeGitFlushPkt()
+		const successReport =
+			encodeGitPktLine('unpack ok\n') +
+			encodeGitPktLine('ok refs/heads/feature\n') +
+			encodeGitFlushPkt()
+		const server = http.createServer(async (request, response) => {
+			try {
+				const chunks: Array<Buffer> = []
+				for await (const chunk of request) chunks.push(chunk as Buffer)
+				const body = Buffer.concat(chunks)
+				if (
+					request.method === 'POST' &&
+					(request.url ?? '').includes('/git-receive-pack')
+				) {
+					const encoding = request.headers['content-encoding']
+					clientPushes.push({
+						body: new Uint8Array(body),
+						contentEncoding: Array.isArray(encoding)
+							? encoding.join(',')
+							: (encoding ?? null),
+					})
+				}
+				const headers = new Headers()
+				for (const [key, value] of Object.entries(request.headers)) {
+					if (value === undefined) continue
+					if (
+						key === 'host' ||
+						key === 'connection' ||
+						key === 'content-length' ||
+						key === 'transfer-encoding'
+					) {
+						continue
+					}
+					if (Array.isArray(value)) {
+						for (const entry of value) headers.append(key, entry)
+					} else {
+						headers.set(key, value)
+					}
+				}
+				const proxyRequest = new Request(
+					`https://kody.codes${request.url ?? '/'}`,
+					{
+						method: request.method,
+						headers,
+						body:
+							request.method === 'GET' || request.method === 'HEAD'
+								? undefined
+								: new Uint8Array(body),
+					},
+				)
+				const proxyResponse = await handlePublicPackageGitHttpRequest(
+					proxyRequest,
+					envStub(),
+				)
+				if (!proxyResponse) {
+					response.writeHead(404)
+					response.end('Not Found')
+					return
+				}
+				const payload = Buffer.from(await proxyResponse.arrayBuffer())
+				const responseHeaders: Record<string, string> = {}
+				proxyResponse.headers.forEach((value, key) => {
+					responseHeaders[key] = value
+				})
+				response.writeHead(proxyResponse.status, responseHeaders)
+				response.end(payload)
+			} catch (error) {
+				response.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' })
+				response.end(
+					error instanceof Error ? error.message : 'git proxy failed',
+				)
+			}
+		})
+		using _msw = createMswNodeServer([
+			mswHttp.get(
+				`${artifactsRemote}/info/refs`,
+				() =>
+					new HttpResponse(advertisement, {
+						status: 200,
+						headers: {
+							'Content-Type': 'application/x-git-receive-pack-advertisement',
+						},
+					}),
+			),
+			mswHttp.post(
+				`${artifactsRemote}/git-receive-pack`,
+				async ({ request: upstreamRequest }) => {
+					const accepted = new Uint8Array(await upstreamRequest.arrayBuffer())
+					acceptedBodies.push(accepted)
+					const commands = readReceivePackCommands(accepted)
+					const report =
+						commands.kind === 'ok'
+							? encodeGitPktLine('unpack ok\n') +
+								commands.commands
+									.map((command) => encodeGitPktLine(`ok ${command.ref}\n`))
+									.join('') +
+								encodeGitFlushPkt()
+							: successReport
+					const sideband = encodeGitPktLine(`\x01${report}`)
+					return new HttpResponse(
+						new TextEncoder().encode(`${sideband}${encodeGitFlushPkt()}`),
+						{
+							status: 200,
+							headers: {
+								'Content-Type': 'application/x-git-receive-pack-result',
+							},
+						},
+					)
+				},
+			),
+		])
+		try {
+			await runGit(['init', '-b', 'main', repo], { env })
+			await writeFile(path.join(repo, 'file.txt'), 'initial\n')
+			await runGit(['-C', repo, 'add', 'file.txt'], { env })
+			await runGit(['-C', repo, 'commit', '-m', 'initial'], { env })
+			const localCommit = await headOf(repo, 'HEAD', env)
+			const port = await listen(server)
+			const remote = `http://x-access-token:${credential.token}@127.0.0.1:${port}/@kody/cloudflare.git`
+			await runGit(['-C', repo, 'remote', 'add', 'origin', remote], { env })
+
+			const reservedPush = await runGit(
+				['-C', repo, 'push', 'origin', 'HEAD:refs/heads/kody/x'],
+				{ env, allowFailure: true },
+			)
+			expect(reservedPush.code).not.toBe(0)
+			expect(reservedPush.stderr).toContain(
+				'! [remote rejected] HEAD -> kody/x (kody/ is reserved for Kody)',
+			)
+			expect(acceptedBodies).toHaveLength(0)
+
+			packageLockedAt = '2026-01-01T00:00:00.000Z'
+			const protectedMainPush = await runGit(
+				['-C', repo, 'push', '--force', 'origin', 'HEAD:refs/heads/main'],
+				{ env, allowFailure: true },
+			)
+			expect(protectedMainPush.code).not.toBe(0)
+			expect(protectedMainPush.stderr).toContain(
+				'! [remote rejected] HEAD -> main (default branch is protected; push a branch and open a merge request)',
+			)
+			expect(protectedMainPush.stderr).toContain(
+				'kody package mr open <package-id> --branch <branch> --title "<title>"',
+			)
+			expect(acceptedBodies).toHaveLength(0)
+
+			const acceptedPush = await runGit(
+				['-C', repo, 'push', 'origin', 'HEAD:refs/heads/feature'],
+				{ env, allowFailure: true },
+			)
+			expect(acceptedPush.code).toBe(0)
+			expect(acceptedPush.stderr).toContain(
+				'remote: Open a merge request: kody package mr open <package-id> --branch <branch> --title "<title>", or https://kody.codes/@kody/cloudflare/merge-requests',
+			)
+			expect(acceptedBodies).toHaveLength(1)
+			expect(clientPushes).toHaveLength(3)
+			const receivedPush = clientPushes[2]!
+			const decodedClientBody =
+				receivedPush.contentEncoding === 'gzip'
+					? new Uint8Array(gunzipSync(receivedPush.body))
+					: receivedPush.body
+			expect(acceptedBodies[0]).toEqual(decodedClientBody)
+			const parsedPush = readReceivePackCommands(acceptedBodies[0]!)
+			expect(parsedPush.kind).toBe('ok')
+			if (parsedPush.kind === 'ok') {
+				expect(parsedPush.commands).toEqual([
+					expect.objectContaining({
+						newOid: localCommit,
+						ref: 'refs/heads/feature',
+					}),
+				])
+				expect(
+					new TextDecoder().decode(
+						acceptedBodies[0]!.subarray(
+							parsedPush.commandBytes,
+							parsedPush.commandBytes + 4,
+						),
+					),
+				).toBe('PACK')
+			}
+
+			packageLockedAt = null
+			const mainPush = await runGit(
+				['-C', repo, 'push', '--force', 'origin', 'HEAD:refs/heads/main'],
+				{ env, allowFailure: true },
+			)
+			expect(mainPush.code).toBe(0)
+			expect(mainPush.stderr).toContain(
+				'remote: Kody publishes main within about five minutes if its publish checks pass. A failed check leaves the live version unchanged: run kody package publish <package-id> to publish now and see the check results.',
+			)
+			expect(mainPush.stderr).not.toContain('Open a merge request')
+			expect(acceptedBodies).toHaveLength(2)
+
+			const mismatched = await mintPackageGitRemoteCredential({
+				env: envStub(),
+				packageId: 'another-package',
+				ownerId: 'org-1',
+				personId: 'user-1',
+				scope: 'write',
+				ttlSeconds: 600,
+			})
+			resolveExistingArtifactSourceRepo.mockClear()
+			const refused = await handlePublicPackageGitHttpRequest(
+				new Request(
+					'https://kody.codes/@kody/cloudflare.git/git-receive-pack',
+					{
+						method: 'POST',
+						headers: {
+							Authorization: `Bearer ${mismatched.token}`,
+							'Content-Type': 'application/x-git-receive-pack-request',
+						},
+						body: '0000',
+					},
+				),
+				envStub(),
+			)
+			expect(refused!.status).toBe(404)
+			expect(resolveExistingArtifactSourceRepo).not.toHaveBeenCalled()
+		} finally {
+			await new Promise<void>((resolve) => {
+				server.close(() => resolve())
+			})
+			await rm(home, { recursive: true, force: true })
+		}
+	},
+	60_000,
+)
 
 test.skipIf(!gitAvailable)(
 	'gitty negotiation without a common have is a NAK, matching git upload-pack',

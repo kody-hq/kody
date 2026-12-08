@@ -1,10 +1,11 @@
 /** @jsxImportSource @emotion/react */
+import { useResourceLifetime } from '../lib/primitives.ts'
 import {
 	presentationMemberAudienceToken,
 	type PresentationMediaState,
 } from '#universal/presentation-session.ts'
 import { createFileRoute } from '@tanstack/react-router'
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useState, useRef } from 'react'
 import { z } from 'zod'
 import {
 	loadPublicFile,
@@ -29,7 +30,10 @@ import { HtmlPreview } from '../pages/file-viewers/html-file-viewer.tsx'
 import { CsvPreview } from '../pages/file-viewers/csv-file-viewer.tsx'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
 import { SiteLink } from '../components/site-link.tsx'
+import { PageSection } from '../components/page-section.tsx'
+import { createPageQuery } from '../page-query.ts'
 import { workspaceProse } from '../pages/workspace-prose.ts'
+import { spacing } from '#universal/styles/tokens.ts'
 const PageEditor = lazy(() =>
 	import('../pages/workspace-page-editor.tsx').then((module) => ({
 		default: module.WorkspacePageEditor,
@@ -39,7 +43,10 @@ const Markdown = lazy(
 	() => import('../pages/file-viewers/markdown-file-viewer.tsx'),
 )
 export const Route = createFileRoute('/shared-files/$orgSlug/$rootId/$token')({
-	staticData: { shell: { mode: 'standalone', gutters: 'page' } },
+	staticData: {
+		sessionVerification: 'page-data',
+		shell: { mode: 'standalone', gutters: 'page' },
+	},
 	preload: false,
 	staleTime: 0,
 	validateSearch: z.object({
@@ -72,6 +79,22 @@ export const Route = createFileRoute('/shared-files/$orgSlug/$rootId/$token')({
 	component: SharedFile,
 })
 type Result = Awaited<ReturnType<typeof loadPublicFile>>
+const publicFileEmbedQuery = createPageQuery(
+	'loadPublicFileEmbed',
+	async ({
+		data,
+		signal,
+	}: {
+		data: { orgSlug: string; rootId: string; token: string; itemId: string }
+		signal: AbortSignal
+	}): Promise<Result> => {
+		try {
+			return await loadPublicFile({ data, signal })
+		} catch {
+			return { ok: false }
+		}
+	},
+)
 function SharedFile() {
 	const result = Route.useLoaderData(),
 		params = Route.useParams()
@@ -94,8 +117,8 @@ function SharedFile() {
 						maxWidth: workspaceProse.width,
 						width: '100%',
 						boxSizing: 'border-box',
-						padding: '28px 28px 0',
-						margin: '0 auto 18px',
+						padding: `${spacing.xl} ${spacing.xl} 0`,
+						margin: `0 auto ${spacing.md}`,
 					}}
 				>
 					{result.file.name}
@@ -115,38 +138,54 @@ function PublicEmbed({
 	depth: number
 	reference?: PageFileReference
 }) {
-	const params = Route.useParams(),
-		[result, setResult] = useState<Result | null>(null)
-	useEffect(() => {
-		let active = true
-		void loadPublicFile({ data: { ...params, itemId: id } }).then(
-			(value) => {
-				if (active) setResult(value)
-			},
-			() => {
-				if (active) setResult({ ok: false })
-			},
-		)
-		return () => {
-			active = false
-		}
-	}, [params.orgSlug, params.rootId, params.token, id])
-	if (!result) return <LoadingIndicator label="Loading file" />
-	if (!result.ok) return <span>File unavailable</span>
-	if (reference?.sourceBlockId)
-		return result.file.mediaType === workspacePageMediaType ? (
-			<SyncedPageBlock
-				content={result.file.content}
-				blockId={reference.sourceBlockId}
-			/>
-		) : (
-			<span>Source block unavailable</span>
-		)
-
+	const { orgSlug, rootId, token } = Route.useParams()
 	return (
-		<div css={{ minHeight: 240, display: 'flex', flexDirection: 'column' }}>
-			<PublicPreview result={result} depth={depth} reference={reference} />
-		</div>
+		<PageSection
+			query={{
+				...publicFileEmbedQuery(null, { orgSlug, rootId, token, itemId: id }),
+				refetchOnWindowFocus: false,
+			}}
+			label="Embedded file"
+			minBlockSize={240}
+			placeholder={
+				<div
+					css={{
+						minHeight: 240,
+						display: 'flex',
+						alignItems: 'center',
+						justifyContent: 'center',
+					}}
+					aria-busy="true"
+				>
+					<LoadingIndicator label="Loading file" />
+				</div>
+			}
+		>
+			{(result) => (
+				<div css={{ minHeight: 240, display: 'flex', flexDirection: 'column' }}>
+					{result.ok ? (
+						reference?.sourceBlockId ? (
+							result.file.mediaType === workspacePageMediaType ? (
+								<SyncedPageBlock
+									content={result.file.content}
+									blockId={reference.sourceBlockId}
+								/>
+							) : (
+								<span>Source block unavailable</span>
+							)
+						) : (
+							<PublicPreview
+								result={result}
+								depth={depth}
+								reference={reference}
+							/>
+						)
+					) : (
+						<span>File unavailable</span>
+					)}
+				</div>
+			)}
+		</PageSection>
 	)
 }
 function PublicPresentation({
@@ -168,8 +207,8 @@ function PublicPresentation({
 		mediaElapsedMs?: number
 	} | null>(null)
 	const [unavailable, setUnavailable] = useState(false)
-	useEffect(() => {
-		if (!sessionId) return
+	useResourceLifetime(() => {
+		if (!sessionId) return () => {}
 		let active = true
 		let finished = false
 		let socket: WebSocket | undefined
@@ -402,7 +441,7 @@ function PublicPreview({
 					maxWidth: workspaceProse.width,
 					width: '100%',
 					marginInline: 'auto',
-					padding: 24,
+					padding: spacing.lg,
 					boxSizing: 'border-box',
 				}}
 			>
@@ -413,7 +452,9 @@ function PublicPreview({
 		)
 	if (file.encoding !== 'base64' && file.mediaType.startsWith('text/'))
 		return (
-			<pre css={{ whiteSpace: 'pre-wrap', padding: 20 }}>{file.content}</pre>
+			<pre css={{ whiteSpace: 'pre-wrap', padding: spacing.lg }}>
+				{file.content}
+			</pre>
 		)
 	return (
 		<div

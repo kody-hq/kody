@@ -146,7 +146,7 @@ export function parseWorkbookAddress(value: string) {
 }
 
 export function resolveWorkbookAddress(
-	sheet: { rows: readonly string[]; columns: readonly string[] },
+	sheet: { rows: ReadonlyArray<string>; columns: ReadonlyArray<string> },
 	value: string,
 ) {
 	const range = parseWorkbookAddress(value)
@@ -354,7 +354,7 @@ export function workbookChartCanAggregate(
 }
 
 export function summarizeWorkbookChartValues(
-	values: number[],
+	values: Array<number>,
 	aggregation: NonNullable<WorkbookChart['aggregation']>,
 ) {
 	if (aggregation === 'count') return values.length
@@ -369,10 +369,17 @@ export function summarizeWorkbookChartValues(
 }
 
 export function aggregateWorkbookChartRecords(
-	records: { id: string; label: string; values: (number | undefined)[] }[],
+	records: Array<{
+		id: string
+		label: string
+		values: Array<number | undefined>
+	}>,
 	aggregation: NonNullable<WorkbookChart['aggregation']>,
 ) {
-	const groups = new Map<string, { id: string; buckets: number[][] }>()
+	const groups = new Map<
+		string,
+		{ id: string; buckets: Array<Array<number>> }
+	>()
 	for (const { id, label, values } of records) {
 		let group = groups.get(label)
 		if (!group) {
@@ -443,7 +450,7 @@ export function validateWorkbookChartShape(
 		)
 }
 
-export function workbookStockValues(values: (number | undefined)[]) {
+export function workbookStockValues(values: Array<number | undefined>) {
 	if (values.length !== 3 && values.length !== 4) return
 	const [high, low, close] = values.slice(-3)
 	const open = values.length === 4 ? values[0] : undefined
@@ -584,7 +591,7 @@ export function setWorkbookChart(
 }
 
 export function workbookHistogram(
-	series: (number | undefined)[][],
+	series: Array<Array<number | undefined>>,
 	bucketSize?: number,
 ) {
 	const values = series
@@ -678,7 +685,7 @@ export const conditionalFormatSchema = z
 		firstColumn: lineId,
 		lastColumn: lineId,
 		kind: z.enum(
-			Object.keys(workbookConditionalKinds) as WorkbookConditionalKind[],
+			Object.keys(workbookConditionalKinds) as Array<WorkbookConditionalKind>,
 		),
 		value: z.string().trim().max(250),
 		upper: z.string().trim().max(250).optional(),
@@ -819,7 +826,7 @@ export function compareWorkbookConditionalRules(
 
 export function placeWorkbookConditionalRule(
 	rule: WorkbookConditionalFormat,
-	rules: readonly WorkbookConditionalFormat[],
+	rules: ReadonlyArray<WorkbookConditionalFormat>,
 	placement: Exclude<WorkbookConditionalRulePlacement, 'up' | 'down'>,
 ): WorkbookConditionalFormat {
 	if (placement === 'current') return rule
@@ -869,7 +876,10 @@ export function validWorkbookScaleBounds(
 	)
 }
 
-function workbookSortedPercentile(sorted: readonly number[], fraction: number) {
+function workbookSortedPercentile(
+	sorted: ReadonlyArray<number>,
+	fraction: number,
+) {
 	const index = (sorted.length - 1) * fraction
 	const lower = Math.floor(index)
 	const weight = index - lower
@@ -877,7 +887,7 @@ function workbookSortedPercentile(sorted: readonly number[], fraction: number) {
 }
 
 export function workbookOutlierIndexes(
-	samples: readonly (number | undefined)[],
+	samples: ReadonlyArray<number | undefined>,
 ) {
 	const sorted = samples
 		.filter(
@@ -898,7 +908,7 @@ export function workbookOutlierIndexes(
 }
 
 export function resolveWorkbookScaleBounds(
-	values: number[],
+	values: Array<number>,
 	rule: Pick<
 		WorkbookConditionalFormat,
 		'value' | 'upper' | 'midpoint' | 'midpointColor' | 'scaleTypes'
@@ -960,7 +970,7 @@ export function workbookScalePosition(
 }
 
 function workbookWildcardContains(text: string, pattern: string) {
-	const segments: string[] = []
+	const segments: Array<string> = []
 	let segment = ''
 	for (let index = 0; index < pattern.length; index++) {
 		let character = pattern[index]!
@@ -1119,7 +1129,7 @@ export const workbookValidationRangeSchema = z
 			.enum(
 				Object.keys(
 					workbookValidationOperators,
-				) as WorkbookValidationOperator[],
+				) as Array<WorkbookValidationOperator>,
 			)
 			.optional(),
 		wholeNumbers: z.literal(true).optional(),
@@ -1176,7 +1186,7 @@ const workbookTextValidationSchema = z
 		operator: z.enum(
 			Object.keys(
 				workbookTextValidationOperators,
-			) as WorkbookTextValidationOperator[],
+			) as Array<WorkbookTextValidationOperator>,
 		),
 		value: z.string().trim().min(1).max(250).optional(),
 	})
@@ -1271,9 +1281,9 @@ export const workbookPivotOperations = {
 	standardDeviationPopulation: 'Standard deviation (population)',
 } as const
 const workbookPivotOperation = z.enum(
-	Object.keys(
-		workbookPivotOperations,
-	) as (keyof typeof workbookPivotOperations)[],
+	Object.keys(workbookPivotOperations) as Array<
+		keyof typeof workbookPivotOperations
+	>,
 )
 export const workbookPivotDisplayModes = {
 	raw: 'Number',
@@ -1343,9 +1353,9 @@ export const workbookPivotDateGroups = {
 } as const
 
 const workbookPivotDateGroup = z.enum(
-	Object.keys(
-		workbookPivotDateGroups,
-	) as (keyof typeof workbookPivotDateGroups)[],
+	Object.keys(workbookPivotDateGroups) as Array<
+		keyof typeof workbookPivotDateGroups
+	>,
 )
 export type WorkbookPivotDateGroup = z.infer<typeof workbookPivotDateGroup>
 
@@ -1464,7 +1474,7 @@ export function workbookPivotRowHeadings(
 	)
 }
 
-type PivotRowLabels = { labels: string[]; subtotal?: true }
+type PivotRowLabels = { labels: Array<string>; subtotal?: true }
 
 export function workbookPivotRowDisplayLabels(
 	row: PivotRowLabels,
@@ -1505,7 +1515,7 @@ export function workbookPivotValueHeading(
 
 export function workbookPivotValues(
 	pivot: WorkbookPivot,
-): WorkbookPivotValue[] {
+): Array<WorkbookPivotValue> {
 	return [
 		{
 			valueColumn: pivot.valueColumn,
@@ -1642,7 +1652,7 @@ function workbookDatePeriodBounds(
 
 const workbookFilterConditionSchema = z.object({
 	mode: z.enum(
-		Object.keys(workbookFilterModes) as (keyof typeof workbookFilterModes)[],
+		Object.keys(workbookFilterModes) as Array<keyof typeof workbookFilterModes>,
 	),
 	query: z.string().max(65536),
 	upperQuery: z.string().max(65536).optional(),
@@ -1924,7 +1934,7 @@ export type WorkbookCellUpdate = {
 	rotation?: WorkbookTextRotation | null
 	textColor?: string | null
 	fillColor?: string | null
-	borders?: WorkbookBorderSide[] | null
+	borders?: Array<WorkbookBorderSide> | null
 	note?: string | null
 	link?: string | null
 	bold?: boolean
@@ -2226,7 +2236,7 @@ export function duplicateWorkbookSheet(
 			firstColumn: string
 			lastColumn: string
 		},
-	>(items: T[] | undefined) {
+	>(items: Array<T> | undefined) {
 		return items?.flatMap((item) => {
 			const firstRow = rows.get(item.firstRow)
 			const lastRow = rows.get(item.lastRow)
@@ -2600,7 +2610,7 @@ export async function repeatWorkbookInput(
 	input: string,
 ) {
 	const sources: Parameters<typeof offsetWorkbookFormulas>[0] = []
-	const updates: WorkbookCellUpdate[] = []
+	const updates: Array<WorkbookCellUpdate> = []
 	for (let row = range.top; row <= range.bottom; row++) {
 		for (let column = range.left; column <= range.right; column++) {
 			const key = sheet.rows[row] + ':' + sheet.columns[column]
@@ -2708,7 +2718,7 @@ export async function pasteWorkbookRange(
 		throw new Error('The pasted cells do not fit on this sheet.')
 	}
 	const sources: Parameters<typeof offsetWorkbookFormulas>[0] = []
-	const updates: WorkbookCellUpdate[] = []
+	const updates: Array<WorkbookCellUpdate> = []
 	for (let tileY = 0; tileY < repeats.rows; tileY++) {
 		for (let tileX = 0; tileX < repeats.columns; tileX++) {
 			const top = row + tileY * height
@@ -2776,8 +2786,8 @@ export function workbookRangeBorders(
 	sheet: WorkspaceWorkbook['sheets'][number],
 	range: { top: number; bottom: number; left: number; right: number },
 	preset: WorkbookBorderPreset,
-): WorkbookCellUpdate[] {
-	const updates: WorkbookCellUpdate[] = []
+): Array<WorkbookCellUpdate> {
+	const updates: Array<WorkbookCellUpdate> = []
 	for (let row = range.top; row <= range.bottom; row++) {
 		for (let column = range.left; column <= range.right; column++) {
 			const key = sheet.rows[row] + ':' + sheet.columns[column]
@@ -2835,7 +2845,7 @@ export async function fillWorkbookRange(
 	const columnEdge =
 		direction === 'right' ? left : direction === 'left' ? right : undefined
 	const sources: Parameters<typeof offsetWorkbookFormulas>[0] = []
-	const cells: WorkbookCellUpdate[] = []
+	const cells: Array<WorkbookCellUpdate> = []
 	for (let row = top; row <= bottom; row++) {
 		for (let column = left; column <= right; column++) {
 			const sourceRow = rowEdge ?? row
@@ -2886,7 +2896,7 @@ const workbookFillTextLists = [
 	[...'abcdefghijklmnopqrstuvwxyz'],
 ]
 
-function workbookTextFillSeries(inputs: string[]) {
+function workbookTextFillSeries(inputs: Array<string>) {
 	if (inputs.length < 2) return
 	const normalized = inputs.map((input) => input.toLowerCase())
 	for (const list of workbookFillTextLists) {
@@ -2946,8 +2956,8 @@ function workbookTextFillSeries(inputs: string[]) {
 }
 
 function workbookCalendarFillSeries(
-	seeds: (z.infer<typeof cell> | undefined)[],
-	numbers: (number | undefined)[],
+	seeds: Array<z.infer<typeof cell> | undefined>,
+	numbers: Array<number | undefined>,
 ) {
 	if (
 		seeds.length < 2 ||
@@ -3033,7 +3043,7 @@ export async function extendWorkbookFill(
 		sheet.rows[vertical ? along : across] +
 		':' +
 		sheet.columns[vertical ? across : along]
-	const updates: WorkbookCellUpdate[] = []
+	const updates: Array<WorkbookCellUpdate> = []
 	const formulas: Parameters<typeof offsetWorkbookFormulas>[0] = []
 	for (let across = otherStart; across <= otherEnd; across++) {
 		const seeds = Array.from(
@@ -3118,8 +3128,8 @@ export function compareWorkbookValues(
 
 function assertWorkbookRangeCanRearrange(
 	sheet: WorkspaceWorkbook['sheets'][number],
-	rows: readonly string[],
-	columns: readonly string[],
+	rows: ReadonlyArray<string>,
+	columns: ReadonlyArray<string>,
 	isSpill?: (key: string) => boolean,
 ) {
 	if (!sheet.merges?.length && !isSpill) return
@@ -3138,7 +3148,7 @@ function assertWorkbookRangeCanRearrange(
 export async function sortWorkbookRange(
 	sheet: WorkspaceWorkbook['sheets'][number],
 	range: { top: number; bottom: number; left: number; right: number },
-	options: { rules: WorkbookSortRule[]; header?: boolean },
+	options: { rules: Array<WorkbookSortRule>; header?: boolean },
 	readValue: (key: string) => number | string,
 	isSpill?: (key: string) => boolean,
 ) {
@@ -3169,8 +3179,8 @@ export async function sortWorkbookRange(
 
 export function clearWorkbookFormatting(
 	sheet: WorkspaceWorkbook['sheets'][number],
-	keys: readonly string[],
-): WorkbookCellUpdate[] {
+	keys: ReadonlyArray<string>,
+): Array<WorkbookCellUpdate> {
 	return keys
 		.filter((key) => sheet.cells[key])
 		.map((key) => {
@@ -3200,8 +3210,8 @@ export function clearWorkbookFormatting(
 
 export function trimWorkbookWhitespace(
 	sheet: WorkspaceWorkbook['sheets'][number],
-	keys: readonly string[],
-): WorkbookCellUpdate[] {
+	keys: ReadonlyArray<string>,
+): Array<WorkbookCellUpdate> {
 	return keys.flatMap((key) => {
 		const cell = sheet.cells[key]
 		if (!cell?.input || (cell.format !== 'text' && cell.input.startsWith('=')))
@@ -3220,8 +3230,8 @@ export function trimWorkbookWhitespace(
 
 export function convertWorkbookNumericText(
 	sheet: WorkspaceWorkbook['sheets'][number],
-	keys: readonly string[],
-): WorkbookCellUpdate[] {
+	keys: ReadonlyArray<string>,
+): Array<WorkbookCellUpdate> {
 	return keys.flatMap((key) => {
 		const cell = sheet.cells[key]
 		if (!cell || cell.checkbox || (cell.format && cell.format !== 'text'))
@@ -3249,14 +3259,14 @@ export function convertWorkbookNumericText(
 
 export function workbookCapitalizationSuggestions(
 	sheet: WorkspaceWorkbook['sheets'][number],
-	keys: readonly string[],
+	keys: ReadonlyArray<string>,
 ) {
-	const groups = new Map<string, Map<string, string[]>>()
+	const groups = new Map<string, Map<string, Array<string>>>()
 	for (const key of keys) {
 		const input = sheet.cells[key]?.input
 		if (!input || input.startsWith('=') || !/\p{L}/u.test(input)) continue
 		const normalized = input.toLowerCase()
-		const variants = groups.get(normalized) ?? new Map<string, string[]>()
+		const variants = groups.get(normalized) ?? new Map<string, Array<string>>()
 		const matches = variants.get(input) ?? []
 		matches.push(key)
 		variants.set(input, matches)
@@ -3340,7 +3350,7 @@ export function workbookDuplicateValue(value: string | number | boolean) {
 export async function removeWorkbookDuplicates(
 	sheet: WorkspaceWorkbook['sheets'][number],
 	range: { top: number; bottom: number; left: number; right: number },
-	options: { columns: string[]; header: boolean },
+	options: { columns: Array<string>; header: boolean },
 	readValue: (key: string) => number | string | boolean,
 	isSpill?: (key: string) => boolean,
 ) {
@@ -3382,9 +3392,9 @@ export async function removeWorkbookDuplicates(
 
 async function replaceWorkbookRows(
 	sheet: WorkspaceWorkbook['sheets'][number],
-	columns: string[],
+	columns: Array<string>,
 	top: number,
-	rows: { id: string; index: number }[],
+	rows: Array<{ id: string; index: number }>,
 	clearCount = 0,
 ) {
 	const sources: Parameters<typeof offsetWorkbookFormulas>[0] = []
@@ -3921,7 +3931,7 @@ function pivotFilterMatches(
 
 function* pivotSourceRows(
 	sheet: WorkspaceWorkbook['sheets'][number],
-	rows: string[],
+	rows: Array<string>,
 	pivot: WorkbookPivot,
 	display: (key: string) => string,
 	numberValue: (key: string) => number | undefined,
@@ -4063,8 +4073,8 @@ export function workbookPivotDetailRows(
 	pivot: WorkbookPivot,
 	display: (key: string) => string,
 	numberValue: (key: string) => number | undefined,
-	rowLabels?: string[],
-	columnLabels?: string[],
+	rowLabels?: Array<string>,
+	columnLabels?: Array<string>,
 	dateValue = (key: string, includeTime?: boolean) =>
 		workbookCellDate(
 			sheet.cells[key],
@@ -4201,18 +4211,21 @@ export function summarizeWorkbookPivot(
 		product: 1,
 		mean: 0,
 		squaredDeviation: 0,
-		samples: operation === 'median' ? ([] as number[]) : undefined,
+		samples: operation === 'median' ? ([] as Array<number>) : undefined,
 		unique:
 			operation === 'countUnique' ? new Set<string | number>() : undefined,
 	})
 	type Bucket = ReturnType<typeof newBucket>
-	type Aggregate = { buckets: Bucket[]; splits?: Map<string, Bucket[]> }
+	type Aggregate = {
+		buckets: Array<Bucket>
+		splits?: Map<string, Array<Bucket>>
+	}
 	type Group = { children: Map<string, Group>; aggregate?: Aggregate }
 	const newAggregate = (): Aggregate => ({
 		buckets: values.map(newBucket),
 		splits: hasColumnGroups ? new Map() : undefined,
 	})
-	const columnLabels = new Map<string, string[]>()
+	const columnLabels = new Map<string, Array<string>>()
 	const groups = new Map<string, Group>()
 	const total = newAggregate()
 	function add(bucket: Bucket, value: string, number: number | undefined) {
@@ -4274,7 +4287,7 @@ export function summarizeWorkbookPivot(
 			}
 		}
 	}
-	function metrics(buckets: Bucket[]) {
+	function metrics(buckets: Array<Bucket>) {
 		return buckets.map((bucket, index) => {
 			switch (values[index]!.operation) {
 				case 'count':
@@ -4331,16 +4344,16 @@ export function summarizeWorkbookPivot(
 	}
 	const rows: Array<{
 		key: string
-		labels: string[]
-		values: (number | undefined)[]
-		columns?: Map<string, (number | undefined)[]>
+		labels: Array<string>
+		values: Array<number | undefined>
+		columns?: Map<string, Array<number | undefined>>
 		subtotal?: true
 	}> = []
 	const rowGroupColumns = [
 		pivot.groupColumn,
 		...(pivot.additionalGroupColumns ?? []),
 	]
-	function appendGroups(groups: Map<string, Group>, prefix: string[]) {
+	function appendGroups(groups: Map<string, Group>, prefix: Array<string>) {
 		const column = rowGroupColumns[prefix.length]!
 		const numeric = Boolean(pivot.rowNumberGroups?.[column])
 		const dateGroup = pivot.rowDateGroups?.[column]
@@ -4437,7 +4450,7 @@ export function uniqueWorkbookSheetName(
 }
 
 function rewriteConditionalFormulas(
-	rules: WorkbookConditionalFormat[] | undefined,
+	rules: Array<WorkbookConditionalFormat> | undefined,
 	rewrite: (input: string) => string,
 ) {
 	return rules?.map((rule) => {
@@ -4448,7 +4461,7 @@ function rewriteConditionalFormulas(
 }
 
 function rewriteFilterViewFormulas(
-	views: WorkbookFilterView[] | undefined,
+	views: Array<WorkbookFilterView> | undefined,
 	rewrite: (input: string) => string,
 ) {
 	return views?.map((view) => ({
@@ -4553,7 +4566,7 @@ const workbookSheetMoveSchema = z.object({
 export type WorkbookSheetMove = z.infer<typeof workbookSheetMoveSchema>
 
 export function workbookSheetMoveIndexes(
-	order: readonly string[],
+	order: ReadonlyArray<string>,
 	move: WorkbookSheetMove,
 ) {
 	const from = order.indexOf(move.sheet_id)
@@ -4920,7 +4933,7 @@ export function resolveWorkbookMerges(
 			(top === bottom && left === right)
 		)
 			continue
-		const keys: string[] = []
+		const keys: Array<string> = []
 		let valid = true
 		for (let row = top; row <= bottom && valid; row++)
 			for (let column = left; column <= right; column++) {
@@ -5173,7 +5186,7 @@ export function deleteWorkbookLines(
 			'firstRow' | 'lastRow' | 'firstColumn' | 'lastColumn',
 			string
 		>,
-	>(items: T[] | undefined) {
+	>(items: Array<T> | undefined) {
 		return items?.flatMap((item) => shrink(item) ?? [])
 	}
 	function filterRecord<T>(record: Record<string, T> | undefined) {

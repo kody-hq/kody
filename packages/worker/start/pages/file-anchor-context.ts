@@ -5,7 +5,7 @@ import type {
 } from '#universal/file-collaboration.ts'
 
 export const FileAnchorContext = createContext<{
-	threads: FileThread[]
+	threads: Array<FileThread>
 	activeId: string | null
 	revisionId: string
 	onSelect: (thread: FileThread) => void

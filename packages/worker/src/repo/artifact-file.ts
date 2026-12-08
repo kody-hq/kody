@@ -1,7 +1,7 @@
 import {
 	buildArtifactsGitAuth,
 	buildAuthenticatedArtifactsRemote,
-	isLoopbackArtifactsRemote,
+	isSnapshotOnlyArtifactsRemote,
 	resolveExistingArtifactSourceRepo,
 } from './artifacts.ts'
 import { readArtifactSourceSnapshot } from './artifact-source-snapshot.ts'
@@ -16,6 +16,10 @@ import {
 	snapshotStringToBytes,
 } from '#universal/package-file-media.ts'
 import { loadIsomorphicGit } from './isomorphic-git-lazy.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export async function readArtifactFileAtCommit(input: {
 	env: Env
@@ -47,12 +51,15 @@ export async function readFirstArtifactFileAtCommit(input: {
 	if (!repo) {
 		throw new Error(`Artifact repo "${input.repoId}" was not found.`)
 	}
-	const info = await repo.info()
+	const info = await withDeadline(
+		{ label: 'artifacts.info', timeoutMs: outboundTimeoutMs.artifacts },
+		() => repo.info(),
+	)
 	if (!info?.remote) {
 		throw new Error('Artifact repo remote URL is unavailable.')
 	}
 
-	if (isLoopbackArtifactsRemote(info.remote)) {
+	if (isSnapshotOnlyArtifactsRemote(input.env, info.remote)) {
 		const snapshot = await readArtifactSourceSnapshot({
 			env: input.env,
 			repoId: input.repoId,
@@ -70,7 +77,10 @@ export async function readFirstArtifactFileAtCommit(input: {
 		return null
 	}
 
-	const token = await repo.createToken('read', 300)
+	const token = await withDeadline(
+		{ label: 'artifacts.create_token', timeoutMs: outboundTimeoutMs.artifacts },
+		() => repo.createToken('read', 300),
+	)
 	const remote = buildAuthenticatedArtifactsRemote({
 		remote: info.remote,
 		token: token.plaintext,
@@ -95,19 +105,23 @@ export async function readFirstArtifactFileAtCommit(input: {
 				remote: 'origin',
 				url: remote,
 			})
-			await git.fetch({
-				fs: workspace.fs,
-				http,
-				dir: workspace.dir,
-				remote: 'origin',
-				ref: input.commit,
-				depth: 1,
-				singleBranch: true,
-				tags: false,
-				onAuth() {
-					return auth
-				},
-			})
+			await withDeadline(
+				{ label: 'git.fetch', timeoutMs: outboundTimeoutMs.git },
+				() =>
+					git.fetch({
+						fs: workspace.fs,
+						http,
+						dir: workspace.dir,
+						remote: 'origin',
+						ref: input.commit,
+						depth: 1,
+						singleBranch: true,
+						tags: false,
+						onAuth() {
+							return auth
+						},
+					}),
+			)
 
 			for (const filePath of input.filePaths) {
 				try {
@@ -146,14 +160,19 @@ export async function readArtifactTreeAtCommit(input: {
 }): Promise<Record<string, string> | null> {
 	const repo = await resolveExistingArtifactSourceRepo(input.env, input.repoId)
 	if (!repo) {
-		throw new Error(`Artifact repo "${input.repoId}" was not found.`)
+		throw new ArtifactTreeRepoNotFoundError(
+			`Artifact repo "${input.repoId}" was not found.`,
+		)
 	}
-	const info = await repo.info()
+	const info = await withDeadline(
+		{ label: 'artifacts.info', timeoutMs: outboundTimeoutMs.artifacts },
+		() => repo.info(),
+	)
 	if (!info?.remote) {
 		throw new Error('Artifact repo remote URL is unavailable.')
 	}
 
-	if (isLoopbackArtifactsRemote(info.remote)) {
+	if (isSnapshotOnlyArtifactsRemote(input.env, info.remote)) {
 		const snapshot = await readArtifactSourceSnapshot({
 			env: input.env,
 			repoId: input.repoId,
@@ -162,7 +181,10 @@ export async function readArtifactTreeAtCommit(input: {
 		return snapshot?.files ?? null
 	}
 
-	const token = await repo.createToken('read', 300)
+	const token = await withDeadline(
+		{ label: 'artifacts.create_token', timeoutMs: outboundTimeoutMs.artifacts },
+		() => repo.createToken('read', 300),
+	)
 	const remote = buildAuthenticatedArtifactsRemote({
 		remote: info.remote,
 		token: token.plaintext,
@@ -182,19 +204,23 @@ export async function readArtifactTreeAtCommit(input: {
 				remote: 'origin',
 				url: remote,
 			})
-			await git.fetch({
-				fs: workspace.fs,
-				http,
-				dir: workspace.dir,
-				remote: 'origin',
-				ref: input.commit,
-				depth: 1,
-				singleBranch: true,
-				tags: false,
-				onAuth() {
-					return auth
-				},
-			})
+			await withDeadline(
+				{ label: 'git.fetch', timeoutMs: outboundTimeoutMs.git },
+				() =>
+					git.fetch({
+						fs: workspace.fs,
+						http,
+						dir: workspace.dir,
+						remote: 'origin',
+						ref: input.commit,
+						depth: 1,
+						singleBranch: true,
+						tags: false,
+						onAuth() {
+							return auth
+						},
+					}),
+			)
 			const files = Object.create(null) as Record<string, string>
 			await git.walk({
 				fs: workspace.fs,
@@ -218,6 +244,8 @@ export async function readArtifactTreeAtCommit(input: {
 		})
 	}
 }
+
+export class ArtifactTreeRepoNotFoundError extends Error {}
 
 function decodeArtifactBlob(content: Uint8Array | string, filePath: string) {
 	if (typeof content === 'string') return content

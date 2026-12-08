@@ -12,14 +12,19 @@ import {
 	type PlacementApprovalPart,
 } from '#universal/credential-placement-approval.ts'
 import { routes } from '#universal/routes.ts'
-import { classifyBulkApprovalHosts } from '#mcp/secrets/host-approval.ts'
+import {
+	applyHostApprovalScopeParams,
+	buildConnectSecretsUrl,
+	classifyBulkApprovalHosts,
+} from '#mcp/secrets/host-approval.ts'
+import type { SecretScope } from '#mcp/secrets/types.ts'
+import type { StorageContext } from '#mcp/storage.ts'
 import { normalizeBulkPackageSecretApprovalNames } from '#mcp/secrets/package-approval-url.ts'
 
-const connectSecretsPath = '/connect/secrets'
-
 /**
- * `/connect/secrets?name=…&placement=body[&hosts=…][&org=…][&credential=…]`. Hosts already
+ * `/@{org}/-/connect/secrets?name=…&placement=body[&hosts=…][&credential=…]`. Hosts already
  * allowed are shown as allowed; any others are approved in the same click.
+ * A package-scope secret adds `scope=package&packageId=…`, as host approvals do.
  */
 export function buildCredentialPlacementApprovalUrl(input: {
 	baseUrl: string
@@ -29,6 +34,9 @@ export function buildCredentialPlacementApprovalUrl(input: {
 	orgSlug?: string | null
 	/** Pins a single-name request to this credential. */
 	credentialId?: string | null
+	/** Where the named secret lives; omitted means the org's own (`user`) scope. */
+	scope?: SecretScope
+	storageContext?: StorageContext | null
 }) {
 	const names = normalizeBulkPackageSecretApprovalNames([...input.names])
 	const parts = normalizePlacementApprovalParts(input.parts)
@@ -40,7 +48,10 @@ export function buildCredentialPlacementApprovalUrl(input: {
 			'At least one placement part (query, path, or body) is required.',
 		)
 	}
-	const url = new URL(connectSecretsPath, input.baseUrl)
+	const url = buildConnectSecretsUrl({
+		baseUrl: input.baseUrl,
+		orgSlug: input.orgSlug ?? null,
+	})
 	if (names.length === 1) url.searchParams.set('name', names[0] ?? '')
 	else url.searchParams.set('names', names.join(','))
 	// Keep invalid hosts so the owner's page lists them instead of hiding them.
@@ -50,9 +61,8 @@ export function buildCredentialPlacementApprovalUrl(input: {
 		...classified.rejected.map(({ host }) => host),
 	]
 	if (hosts.length > 0) url.searchParams.set('hosts', hosts.join(','))
+	applyHostApprovalScopeParams(url, input.scope ?? 'user', input.storageContext)
 	url.searchParams.set(placementApprovalParam, parts.join(','))
-	const orgSlug = input.orgSlug?.trim()
-	if (orgSlug) url.searchParams.set('org', orgSlug)
 	const credentialId = input.credentialId?.trim()
 	if (credentialId) {
 		if (names.length !== 1) {

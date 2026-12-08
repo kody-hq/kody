@@ -44,10 +44,11 @@ ON CONFLICT (user_id, day, package_id, meter) DO UPDATE SET
 const visitorAttributionUpsertStatement = `
 INSERT INTO package_app_visitor_attribution_daily (
 	user_id, day, package_id, visitor_user_id, meter, units, updated_at,
-	billed_org_id
-) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+	billed_org_id, visitor_profile_id
+) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
 ON CONFLICT (
-	user_id, day, package_id, visitor_user_id, billed_org_id, meter
+	user_id, day, package_id, visitor_user_id, visitor_profile_id,
+	billed_org_id, meter
 ) DO UPDATE SET
 	units = excluded.units,
 	updated_at = excluded.updated_at
@@ -92,6 +93,8 @@ FORMAT JSON
  * Visitor attribution stays under the app's owning org. `blob16` is that org
  * when a visiting org was billed (`blob1`, ADR 0095); then `billed_org_id`
  * names the visiting org. Empty `billed_org_id` means the owner paid.
+ * `blob17` is the agent profile that visited for the person; empty means the
+ * person visited themselves.
  */
 export function buildPackageAppVisitorAttributionDailyQuery(
 	dataset: string,
@@ -107,6 +110,7 @@ SELECT
 	toDate(timestamp) AS day,
 	blob9 AS package_id,
 	blob14 AS visitor_user_id,
+	blob17 AS visitor_profile_id,
 	blob2 AS event_type,
 	sum(
 		if(blob2 = 'durable_object_rows_read' AND double3 > 0, double3, 1.0) * _sample_interval
@@ -117,7 +121,7 @@ WHERE timestamp >= toDateTime('${bounds.monthStart}')
 	AND blob15 = 'package-app'
 	AND blob2 IN (${billable})
 	AND blob9 != ''
-GROUP BY user_id, billed_org_id, day, package_id, visitor_user_id, event_type
+GROUP BY user_id, billed_org_id, day, package_id, visitor_user_id, visitor_profile_id, event_type
 FORMAT JSON
 `.trim()
 }
@@ -147,6 +151,7 @@ type AttributionAnalyticsRow = {
 
 type VisitorAttributionAnalyticsRow = AttributionAnalyticsRow & {
 	visitor_user_id?: string | null
+	visitor_profile_id?: string | null
 	billed_org_id?: string | null
 }
 
@@ -256,11 +261,12 @@ export async function aggregateCreditAttributionDaily(
 		if (!day.startsWith(month)) continue
 		const packageId = (row.package_id ?? '').trim()
 		const visitorUserId = row.visitor_user_id ?? ''
+		const visitorProfileId = (row.visitor_profile_id ?? '').trim()
 		const billedOrgId = (row.billed_org_id ?? '').trim()
 		const units = Number(row.units)
 		if (!packageId || !Number.isFinite(units) || units <= 0) continue
 		presentVisitorKeys.add(
-			`${row.user_id}\0${day}\0${packageId}\0${visitorUserId}\0${billedOrgId}\0${meter}`,
+			`${row.user_id}\0${day}\0${packageId}\0${visitorUserId}\0${visitorProfileId}\0${billedOrgId}\0${meter}`,
 		)
 		visitorUpsertStatements.push(
 			env.APP_DB.prepare(visitorAttributionUpsertStatement).bind(
@@ -272,6 +278,7 @@ export async function aggregateCreditAttributionDaily(
 				units,
 				updatedAt,
 				billedOrgId,
+				visitorProfileId,
 			),
 		)
 	}
@@ -349,7 +356,8 @@ export async function aggregateCreditAttributionDaily(
 	let visitorDeleteStatements: Array<D1PreparedStatement> = []
 	if (visitorAnalyticsRows.length > 0) {
 		const existingVisitorRows = await env.APP_DB.prepare(
-			`SELECT user_id, day, package_id, visitor_user_id, billed_org_id, meter
+			`SELECT user_id, day, package_id, visitor_user_id, visitor_profile_id,
+				billed_org_id, meter
 			 FROM package_app_visitor_attribution_daily
 			 WHERE day >= ? AND day < ?`,
 		)
@@ -362,23 +370,26 @@ export async function aggregateCreditAttributionDaily(
 				day: string
 				package_id: string
 				visitor_user_id: string
+				visitor_profile_id: string
 				billed_org_id: string
 				meter: string
 			}>()
 		visitorDeleteStatements = []
 		for (const row of existingVisitorRows.results ?? []) {
-			const key = `${row.user_id}\0${row.day}\0${row.package_id}\0${row.visitor_user_id}\0${row.billed_org_id}\0${row.meter}`
+			const key = `${row.user_id}\0${row.day}\0${row.package_id}\0${row.visitor_user_id}\0${row.visitor_profile_id}\0${row.billed_org_id}\0${row.meter}`
 			if (presentVisitorKeys.has(key)) continue
 			visitorDeleteStatements.push(
 				env.APP_DB.prepare(
 					`DELETE FROM package_app_visitor_attribution_daily
 					 WHERE user_id = ? AND day = ? AND package_id = ?
-						AND visitor_user_id = ? AND billed_org_id = ? AND meter = ?`,
+						AND visitor_user_id = ? AND visitor_profile_id = ?
+						AND billed_org_id = ? AND meter = ?`,
 				).bind(
 					row.user_id,
 					row.day,
 					row.package_id,
 					row.visitor_user_id,
+					row.visitor_profile_id,
 					row.billed_org_id,
 					row.meter,
 				),
@@ -405,7 +416,7 @@ export async function aggregateCreditAttributionDaily(
 	}
 }
 
-export async function readCreditAttributionDailyUnits(input: {
+async function readCreditAttributionDailyUnits(input: {
 	db: D1Database
 	stableUserId: string
 	month: string
@@ -457,20 +468,17 @@ function nextUtcMonthKey(month: string) {
 	return utcMonthKey(next)
 }
 
-export async function loadCreditAttributionBreakdown(input: {
+/**
+ * The month's attributed daily units with package labels: everything the
+ * where-it-went spend rows need besides the compute includes.
+ */
+export async function loadCreditAttributionSources(input: {
 	db: D1Database
 	stableUserId: string
 	username: string
-	computeOverage: AccountUsageComputeOverage | null
-	now?: Date
-}): Promise<CreditAttributionBreakdown> {
-	const now = input.now ?? new Date()
-	const month = utcMonthKey(now)
-	const dailyUnits = await readCreditAttributionDailyUnits({
-		db: input.db,
-		stableUserId: input.stableUserId,
-		month,
-	})
+	month: string
+}): Promise<CreditAttributionSources> {
+	const dailyUnits = await readCreditAttributionDailyUnits(input)
 	const packageIds = [
 		...new Set(
 			dailyUnits
@@ -484,17 +492,72 @@ export async function loadCreditAttributionBreakdown(input: {
 		username: input.username,
 		packageIds,
 	})
-	const includes =
-		input.computeOverage?.meters.map((meter) => ({
+	return { month: input.month, dailyUnits, names, hrefs }
+}
+
+export type CreditAttributionSources = {
+	month: string
+	dailyUnits: Array<CreditAttributionDailyUnit>
+	names: Map<string, string>
+	hrefs: Map<string, string>
+}
+
+function creditAttributionIncludes(
+	computeOverage: AccountUsageComputeOverage | null,
+) {
+	return (
+		computeOverage?.meters.map((meter) => ({
 			meter: creditAttributionMeterFromComputeResource(meter.resource),
 			include: meter.include,
 		})) ?? creditAttributionMeters.map((meter) => ({ meter, include: 0 }))
-	const breakdown = buildCreditAttributionBreakdown({
-		month,
-		dailyUnits,
-		includes,
-		packageNames: names,
-		packageHrefs: hrefs,
+	)
+}
+
+/** Where-it-went spend rows per package, without visitor or connection detail. */
+export function buildCreditAttributionSpend(input: {
+	sources: CreditAttributionSources
+	computeOverage: AccountUsageComputeOverage | null
+}): CreditAttributionBreakdown {
+	return buildCreditAttributionBreakdown({
+		month: input.sources.month,
+		dailyUnits: input.sources.dailyUnits,
+		includes: creditAttributionIncludes(input.computeOverage),
+		packageNames: input.sources.names,
+		packageHrefs: input.sources.hrefs,
+	})
+}
+
+/** Full where-it-went for `/usage`: spend rows plus visitors and ad hoc connections. */
+export async function loadCreditAttributionBreakdown(input: {
+	db: D1Database
+	stableUserId: string
+	username: string
+	computeOverage: AccountUsageComputeOverage | null
+	now?: Date
+}): Promise<CreditAttributionBreakdown> {
+	const now = input.now ?? new Date()
+	const month = utcMonthKey(now)
+	const [sources, adHocConnections] = await Promise.all([
+		loadCreditAttributionSources({
+			db: input.db,
+			stableUserId: input.stableUserId,
+			username: input.username,
+			month,
+		}),
+		loadAdHocConnectionUsage({
+			db: input.db,
+			stableUserId: input.stableUserId,
+			now,
+		}).catch((error: unknown) => {
+			console.warn('credit-attribution-adhoc-connections-failed', error)
+			return null
+		}),
+	])
+	const includes = creditAttributionIncludes(input.computeOverage)
+	const dailyUnits = sources.dailyUnits
+	const breakdown = buildCreditAttributionSpend({
+		sources,
+		computeOverage: input.computeOverage,
 	})
 	const visitors = await loadPackageAppVisitorAttribution({
 		db: input.db,
@@ -511,15 +574,7 @@ export async function loadCreditAttributionBreakdown(input: {
 		row.visitorCount = visitorData.total
 		row.visitorsTruncated = visitorData.truncated
 	}
-	try {
-		breakdown.adHocConnections = await loadAdHocConnectionUsage({
-			db: input.db,
-			stableUserId: input.stableUserId,
-			now,
-		})
-	} catch (error) {
-		console.warn('credit-attribution-adhoc-connections-failed', error)
-	}
+	if (adHocConnections) breakdown.adHocConnections = adHocConnections
 	return breakdown
 }
 
@@ -611,7 +666,8 @@ export async function loadPackageAppVisitorAttribution(input: {
 	const nextMonth = nextUtcMonthKey(input.month)
 	const result = await input.db
 		.prepare(
-			`SELECT day, package_id, visitor_user_id, billed_org_id, meter, units
+			`SELECT day, package_id, visitor_user_id, visitor_profile_id,
+				billed_org_id, meter, units
 			 FROM package_app_visitor_attribution_daily
 			 WHERE user_id = ? AND day >= ? AND day < ?`,
 		)
@@ -620,6 +676,7 @@ export async function loadPackageAppVisitorAttribution(input: {
 			day: string
 			package_id: string
 			visitor_user_id: string
+			visitor_profile_id?: string | null
 			billed_org_id?: string | null
 			meter: string
 			units: number
@@ -681,6 +738,8 @@ export async function loadPackageAppVisitorAttribution(input: {
 				units: Map<CreditAttributionMeter, number>
 				credits: Map<CreditAttributionMeter, number>
 				visitorOrgUnits: Map<CreditAttributionMeter, number>
+				/** Agent profiles that visited for this person. */
+				profileIds: Set<string>
 			}
 		>
 	>()
@@ -693,8 +752,11 @@ export async function loadPackageAppVisitorAttribution(input: {
 			units: new Map<CreditAttributionMeter, number>(),
 			credits: new Map<CreditAttributionMeter, number>(),
 			visitorOrgUnits: new Map<CreditAttributionMeter, number>(),
+			profileIds: new Set<string>(),
 		}
 		if (row.day > visitor.lastDay) visitor.lastDay = row.day
+		const profileId = row.visitor_profile_id?.trim()
+		if (profileId) visitor.profileIds.add(profileId)
 		const units = Number(row.units)
 		if (row.billed_org_id?.trim()) {
 			// The visitor's own org paid (ADR 0095): show the units, but none of
@@ -731,11 +793,14 @@ export async function loadPackageAppVisitorAttribution(input: {
 				units: Map<CreditAttributionMeter, number>
 				credits: Map<CreditAttributionMeter, number>
 				visitorOrgUnits: Map<CreditAttributionMeter, number>
+				/** Agent profiles that visited for this person. */
+				profileIds: Set<string>
 			}
 			creditsMicroUsd: number
 		}>
 	>()
 	const retainedIds = new Set<string>()
+	const retainedProfileIds = new Set<string>()
 	for (const [packageId, visitors] of visitorsByPackage) {
 		const ranked = [...visitors.entries()].map(([visitorId, visitor]) => ({
 			visitorId,
@@ -749,8 +814,11 @@ export async function loadPackageAppVisitorAttribution(input: {
 			selectPackageAppVisitorIds(ranked, maxPackageAppVisitorRows),
 		)
 		const selected = ranked.filter(({ visitorId }) => retained.has(visitorId))
-		for (const { visitorId } of selected) {
+		for (const { visitorId, visitor } of selected) {
 			if (visitorId) retainedIds.add(visitorId)
+			for (const profileId of visitor.profileIds) {
+				retainedProfileIds.add(profileId)
+			}
 		}
 		rankedByPackage.set(packageId, selected)
 	}
@@ -787,6 +855,27 @@ export async function loadPackageAppVisitorAttribution(input: {
 			},
 		),
 	)
+
+	// A profile's name is the label the app already sees on each visit.
+	const profileNames = new Map<string, string>()
+	const profileIds = [...retainedProfileIds]
+	for (
+		let index = 0;
+		index < profileIds.length;
+		index += visitorUsernameChunkSize
+	) {
+		const chunk = profileIds.slice(index, index + visitorUsernameChunkSize)
+		const profiles = await input.db
+			.prepare(
+				`SELECT id, name FROM profiles
+				 WHERE id IN (${chunk.map(() => '?').join(', ')})`,
+			)
+			.bind(...chunk)
+			.all<{ id: string; name: string }>()
+		for (const profile of profiles.results ?? []) {
+			profileNames.set(profile.id, profile.name)
+		}
+	}
 
 	const byPackage = new Map<
 		string,
@@ -828,6 +917,16 @@ export async function loadPackageAppVisitorAttribution(input: {
 						0,
 					),
 					lastDay: visitor.lastDay,
+					...(visitor.profileIds.size > 0
+						? {
+								agentProfiles: [...visitor.profileIds]
+									.map(
+										(profileId: string) =>
+											profileNames.get(profileId) ?? 'Deleted profile',
+									)
+									.sort((left, right) => left.localeCompare(right)),
+							}
+						: {}),
 					...(billedToVisitorOrg ? { billedToVisitorOrg } : {}),
 					meters,
 				},
@@ -853,13 +952,15 @@ export async function loadPackageAppVisitorAttribution(input: {
 }
 
 /** Where-it-went label for another org's app this org paid to use. */
-export function sharedPackageAppLabel(input: {
-	name: string
-	ownerSlug: string
-}) {
+function sharedPackageAppLabel(input: { name: string; ownerSlug: string }) {
 	return `${input.name} (app shared by @${input.ownerSlug})`
 }
 
+/**
+ * Names and links for attributed package ids in one round trip: this org's
+ * own packages, plus another org's internal apps this org's people visited
+ * (this org paid for that metered work, ADR 0095).
+ */
 export async function loadPackageAttributionLabels(input: {
 	db: D1Database
 	stableUserId: string
@@ -872,27 +973,39 @@ export async function loadPackageAttributionLabels(input: {
 	const names = new Map<string, string>()
 	const hrefs = new Map<string, string>()
 	if (input.packageIds.length === 0) return { names, hrefs }
+	const chunks: Array<Array<string>> = []
 	for (
 		let index = 0;
 		index < input.packageIds.length;
 		index += attributionPackageLabelChunkSize
 	) {
-		const chunk = input.packageIds.slice(
-			index,
-			index + attributionPackageLabelChunkSize,
+		chunks.push(
+			input.packageIds.slice(index, index + attributionPackageLabelChunkSize),
 		)
-		const placeholders = chunk.map(() => '?').join(', ')
-		const rows = await input.db
-			.prepare(
-				`SELECT id, kody_id, name
-				 FROM saved_packages
-				 WHERE user_id = ?
-				 AND id IN (${placeholders})${andLiveDeletedAtSql()}`,
-			)
-			.bind(input.stableUserId, ...chunk)
-			.all<{ id: string; kody_id: string; name: string }>()
-		for (const row of rows.results ?? []) {
-			names.set(row.id, row.name?.trim() || row.kody_id)
+	}
+	const results = await Promise.all(
+		chunks.map((chunk) =>
+			input.db
+				.prepare(
+					`SELECT sp.id, sp.kody_id, sp.name, sp.user_id, o.slug AS owner_slug
+					 FROM saved_packages sp
+					 LEFT JOIN orgs o ON o.id = sp.user_id${andLiveDeletedAtSql('o')}
+					 WHERE sp.id IN (${chunk.map(() => '?').join(', ')})${andLiveDeletedAtSql('sp')}`,
+				)
+				.bind(...chunk)
+				.all<{
+					id: string
+					kody_id: string
+					name: string
+					user_id: string
+					owner_slug: string | null
+				}>(),
+		),
+	)
+	for (const row of results.flatMap((result) => result.results ?? [])) {
+		const name = row.name?.trim() || row.kody_id
+		if (row.user_id === input.stableUserId) {
+			names.set(row.id, name)
 			hrefs.set(
 				row.id,
 				routes.communityPackage.href({
@@ -900,43 +1013,20 @@ export async function loadPackageAttributionLabels(input: {
 					kodyId: row.kody_id,
 				}),
 			)
+			continue
 		}
-	}
-	// A package this org does not own is another org's internal app that this
-	// org's people visited; this org paid for that metered work (ADR 0095).
-	const shared = input.packageIds.filter((packageId) => !names.has(packageId))
-	for (
-		let index = 0;
-		index < shared.length;
-		index += attributionPackageLabelChunkSize
-	) {
-		const chunk = shared.slice(index, index + attributionPackageLabelChunkSize)
-		const placeholders = chunk.map(() => '?').join(', ')
-		const rows = await input.db
-			.prepare(
-				`SELECT sp.id, sp.kody_id, sp.name, o.slug AS owner_slug
-				 FROM saved_packages sp
-				 INNER JOIN orgs o ON o.id = sp.user_id
-				 WHERE sp.id IN (${placeholders})${andLiveDeletedAtSql('sp')}${andLiveDeletedAtSql('o')}`,
-			)
-			.bind(...chunk)
-			.all<{ id: string; kody_id: string; name: string; owner_slug: string }>()
-		for (const row of rows.results ?? []) {
-			names.set(
-				row.id,
-				sharedPackageAppLabel({
-					name: row.name?.trim() || row.kody_id,
-					ownerSlug: row.owner_slug,
-				}),
-			)
-			hrefs.set(
-				row.id,
-				routes.communityPackage.href({
-					username: row.owner_slug,
-					kodyId: row.kody_id,
-				}),
-			)
-		}
+		if (!row.owner_slug) continue
+		names.set(
+			row.id,
+			sharedPackageAppLabel({ name, ownerSlug: row.owner_slug }),
+		)
+		hrefs.set(
+			row.id,
+			routes.communityPackage.href({
+				username: row.owner_slug,
+				kodyId: row.kody_id,
+			}),
+		)
 	}
 	return { names, hrefs }
 }

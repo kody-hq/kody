@@ -1,11 +1,12 @@
 import { McpCallerError } from '#mcp/caller-error.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { cliCredentialBootstrapNarrowScopes } from '#worker/api-tokens/cli-credential-bootstrap.ts'
 import { resolveApiTokenLifetime } from '#worker/api-tokens/service.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import {
 	auditDatabaseFromEnv,
 	getRequestIp,
-	logAuditEvent,
+	deferAuditEvent,
 } from '#worker/audit-log.ts'
 import { normalizeEmailAddress } from '#worker/email/address.ts'
 import { jsonResponse } from '#worker/json-response.ts'
@@ -25,27 +26,28 @@ import {
 	replaceClaimAttempt,
 	type AgentClaimAttempt,
 } from './store.ts'
+import { mediaType } from '@kody-internal/shared/media-type.ts'
 
 /** Registrations per IP. A person connecting one agent needs one or two. */
-export const agentIdentityIpRateLimit: RateLimitConfig = {
+const agentIdentityIpRateLimit: RateLimitConfig = {
 	maxRequests: 20,
 	windowSeconds: 60 * 60,
 }
 
 /** Registrations per `login_hint`, so one address cannot be flooded. */
-export const agentIdentityEmailRateLimit: RateLimitConfig = {
+const agentIdentityEmailRateLimit: RateLimitConfig = {
 	maxRequests: 5,
 	windowSeconds: 60 * 60,
 }
 
 /** Fresh claim attempts per IP on `/agent/identity/claim`. */
-export const agentClaimRestartRateLimit: RateLimitConfig = {
+const agentClaimRestartRateLimit: RateLimitConfig = {
 	maxRequests: 20,
 	windowSeconds: 60 * 60,
 }
 
 /** Default lifetime when the agent sends none (ADR 0091 amends 0056). */
-export const agentRegistrationDefaultLifetime = 'long'
+const agentRegistrationDefaultLifetime = 'long'
 
 function agentError(error: string, description: string, status = 400) {
 	return jsonResponse(
@@ -65,16 +67,19 @@ function methodNotAllowed() {
 }
 
 async function readJsonObject(request: Request) {
-	const contentType = request.headers.get('Content-Type') ?? ''
-	if (!contentType.includes('application/json')) return null
-	const body = (await request.json().catch(() => null)) as unknown
+	const contentType = mediaType(request.headers.get('Content-Type'))
+	if (contentType !== 'application/json') return null
+	const body = (await request.json().catch((error: unknown) => {
+		reportHandledError('read-agent-identity-json-body', error)
+		return null
+	})) as unknown
 	return body && typeof body === 'object' && !Array.isArray(body)
 		? (body as Record<string, unknown>)
 		: null
 }
 
 /** The bare address, lowercased, or null for anything else. */
-export function readLoginHintEmail(value: unknown) {
+function readLoginHintEmail(value: unknown) {
 	if (typeof value !== 'string') return null
 	const normalized = normalizeEmailAddress(value)
 	return normalized && normalized === value.trim().toLowerCase()
@@ -196,7 +201,7 @@ export async function handleAgentIdentityRequest(
 		maxLifetimeSeconds: lifetime.maxLifetimeSeconds,
 		now,
 	})
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(env),
 		category: 'oauth',
 		action: 'agent_registration',

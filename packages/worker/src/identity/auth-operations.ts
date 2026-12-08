@@ -1,14 +1,21 @@
+import { setNotificationPreferences } from '#worker/notifications/preferences.ts'
 import { personalOrgIdFromUserRow } from '#worker/orgs/personal-org-id.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { findSoftDeletedAccountsHoldingEmail } from '#worker/identity/deleted-account-identity-release.ts'
 import { createDeletedAccountReleaseVerification } from '#app/email-claim-release.ts'
 import { authOperationResult } from './auth-operation-result.ts'
+import { isUsablePasswordHash } from '#worker/identity/usable-password.ts'
+import {
+	findRestorableDeletedAccountByEmail,
+	startAccountRecovery,
+} from './account-recovery-operations.ts'
 import { enum_, object, parseSafe, string } from 'remix/data-schema'
 import {
 	createAuthCookie,
 	destroyAuthCookie,
 	isSecureRequest,
 } from '#app/auth-session.ts'
-import { isTwoFactorEnabled } from '#app/two-factor.ts'
+import { isTwoFactorEnabled } from '#worker/identity/two-factor.ts'
 import {
 	createVerifySessionCookie,
 	setVerifySessionSecret,
@@ -16,7 +23,7 @@ import {
 import {
 	auditDatabaseFromEnv,
 	getRequestIp,
-	logAuditEvent,
+	deferAuditEvent,
 } from '#worker/audit-log.ts'
 import { getUniqueConstraintField } from '#worker/database-errors.ts'
 import { createEmailVerification } from '#app/email-verification.ts'
@@ -60,7 +67,8 @@ import { scheduleKitSubscriberSync } from '#worker/kit/subscriber-sync.ts'
 import { checkPublicFormProtection } from '#app/public-form-protection.ts'
 import {
 	firstTouchAttributionCreateFields,
-	parseFirstTouchAttribution,
+	readFirstTouchAttributionFromCookie,
+	serializeFirstTouchAttributionCookie,
 } from '#universal/first-touch-attribution.ts'
 import {
 	resolveReferralCodeForSignup,
@@ -170,9 +178,7 @@ export async function authenticateWebsite({
 	)
 	const signupAttribution =
 		normalizedMode === 'signup'
-			? parseFirstTouchAttribution({
-					body: typeof body === 'object' && body !== null ? body : undefined,
-				})
+			? readFirstTouchAttributionFromCookie(request.headers.get('Cookie'))
 			: null
 	const rememberMeValue =
 		typeof body === 'object' && body !== null
@@ -197,7 +203,7 @@ export async function authenticateWebsite({
 	const rememberMe = normalizedMode === 'login' && rememberMeValue === true
 
 	if (!normalizedEmail || !normalizedPassword) {
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'auth',
 			action: 'authenticate',
@@ -218,7 +224,7 @@ export async function authenticateWebsite({
 			env,
 		)
 		if (usernameError) {
-			void logAuditEvent({
+			deferAuditEvent({
 				db: auditDatabaseFromEnv(env),
 				category: 'auth',
 				action: 'signup',
@@ -232,7 +238,7 @@ export async function authenticateWebsite({
 		}
 		const passwordError = getPasswordPolicyError(normalizedPassword)
 		if (passwordError) {
-			void logAuditEvent({
+			deferAuditEvent({
 				db: auditDatabaseFromEnv(env),
 				category: 'auth',
 				action: 'signup',
@@ -265,7 +271,7 @@ export async function authenticateWebsite({
 			} catch (error) {
 				console.warn('deleted-account-release-email-failed', error)
 			}
-			void logAuditEvent({
+			deferAuditEvent({
 				db: auditDatabaseFromEnv(env),
 				category: 'auth',
 				action: 'signup',
@@ -279,7 +285,7 @@ export async function authenticateWebsite({
 		}
 
 		if (await isUsernameClaimedInIdentity(env.APP_DB, normalizedUsername)) {
-			void logAuditEvent({
+			deferAuditEvent({
 				db: auditDatabaseFromEnv(env),
 				category: 'auth',
 				action: 'signup',
@@ -299,7 +305,7 @@ export async function authenticateWebsite({
 			allowExampleDomain: isNonProductionRuntime(env),
 		})
 		if (!emailDecision.ok) {
-			void logAuditEvent({
+			deferAuditEvent({
 				db: auditDatabaseFromEnv(env),
 				category: 'auth',
 				action: 'signup',
@@ -326,7 +332,7 @@ export async function authenticateWebsite({
 			email: emailDecision.email,
 		})
 		if (!verificationSend.ok) {
-			void logAuditEvent({
+			deferAuditEvent({
 				db: auditDatabaseFromEnv(env),
 				category: 'auth',
 				action: 'signup',
@@ -365,7 +371,7 @@ export async function authenticateWebsite({
 			where: { email: normalizedEmail },
 		})
 		if (existingUser && !existingUser.deleted_at) {
-			void logAuditEvent({
+			deferAuditEvent({
 				db: auditDatabaseFromEnv(env),
 				category: 'auth',
 				action: 'signup',
@@ -387,7 +393,7 @@ export async function authenticateWebsite({
 		}
 		if (!allocated.ok) {
 			if (allocated.reason === 'current_email') {
-				void logAuditEvent({
+				deferAuditEvent({
 					db: auditDatabaseFromEnv(env),
 					category: 'auth',
 					action: 'signup',
@@ -399,7 +405,7 @@ export async function authenticateWebsite({
 				})
 				return authOperationResult(signupAcceptedBody(normalizedMode))
 			}
-			void logAuditEvent({
+			deferAuditEvent({
 				db: auditDatabaseFromEnv(env),
 				category: 'auth',
 				action: 'signup',
@@ -444,6 +450,23 @@ export async function authenticateWebsite({
 				},
 			)
 			record = { id: createdUser.id, stableUserId, personalOrgId }
+			if (
+				typeof body === 'object' &&
+				body !== null &&
+				(body as Record<string, unknown>).marketingEmailOptIn === true
+			) {
+				try {
+					await setNotificationPreferences(env.APP_DB, {
+						userId: stableUserId,
+						changes: [{ kind: 'newsletter', channel: 'email', enabled: true }],
+						source: 'signup',
+						now: new Date(createdAt),
+					})
+				} catch (error) {
+					// The account is usable without the newsletter choice; it stays off.
+					console.warn('signup-newsletter-preference-failed', error)
+				}
+			}
 		} catch (error) {
 			const uniqueField = getUniqueConstraintField(error)
 			if (
@@ -453,7 +476,7 @@ export async function authenticateWebsite({
 				uniqueField === 'personal_org_id'
 			) {
 				const conflict = signupUniqueConflict(uniqueField)
-				void logAuditEvent({
+				deferAuditEvent({
 					db: auditDatabaseFromEnv(env),
 					category: 'auth',
 					action: 'signup',
@@ -481,7 +504,7 @@ export async function authenticateWebsite({
 			throw error
 		}
 		if (!record) {
-			void logAuditEvent({
+			deferAuditEvent({
 				db: auditDatabaseFromEnv(env),
 				category: 'auth',
 				action: 'signup',
@@ -529,7 +552,7 @@ export async function authenticateWebsite({
 					deleteError,
 				)
 			}
-			void logAuditEvent({
+			deferAuditEvent({
 				db: auditDatabaseFromEnv(env),
 				category: 'auth',
 				action: 'signup',
@@ -586,7 +609,7 @@ export async function authenticateWebsite({
 					error,
 				)
 			}
-			void logAuditEvent({
+			deferAuditEvent({
 				db: auditDatabaseFromEnv(env),
 				category: 'auth',
 				action: 'signup',
@@ -617,7 +640,7 @@ export async function authenticateWebsite({
 					deleteError,
 				)
 			}
-			void logAuditEvent({
+			deferAuditEvent({
 				db: auditDatabaseFromEnv(env),
 				category: 'auth',
 				action: 'signup',
@@ -652,7 +675,7 @@ export async function authenticateWebsite({
 				)
 			}
 			if (error instanceof VerificationEmailRefusedError) {
-				void logAuditEvent({
+				deferAuditEvent({
 					db: auditDatabaseFromEnv(env),
 					category: 'auth',
 					action: 'signup',
@@ -676,7 +699,7 @@ export async function authenticateWebsite({
 					},
 				)
 			}
-			void logAuditEvent({
+			deferAuditEvent({
 				db: auditDatabaseFromEnv(env),
 				category: 'auth',
 				action: 'signup',
@@ -764,7 +787,7 @@ export async function authenticateWebsite({
 			},
 			secure,
 		)
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'auth',
 			action: 'signup',
@@ -783,6 +806,10 @@ export async function authenticateWebsite({
 			'Set-Cookie',
 			serializeReferralCookie({ code: null, secure }),
 		)
+		headers.append(
+			'Set-Cookie',
+			serializeFirstTouchAttributionCookie({ attribution: null, secure }),
+		)
 		return authOperationResult(signupAcceptedBody(normalizedMode), { headers })
 	}
 
@@ -790,17 +817,44 @@ export async function authenticateWebsite({
 		where: { email: normalizedEmail },
 	})
 	const liveUserRecord = userRecord?.deleted_at ? null : userRecord
-	let passwordValid = false
-	if (liveUserRecord) {
-		passwordValid = await verifyPassword(
+	// One derivation for every address, so timing does not tell a deleted
+	// account from an unknown one.
+	const storedHash =
+		userRecord && isUsablePasswordHash(userRecord.password_hash)
+			? userRecord.password_hash
+			: null
+	const passwordMatches =
+		(await verifyPassword(
 			normalizedPassword,
-			liveUserRecord.password_hash,
+			storedHash ?? dummyPasswordHash,
+		)) && storedHash !== null
+	const passwordValid = Boolean(liveUserRecord) && passwordMatches
+	if (userRecord?.deleted_at && passwordMatches) {
+		// A correct password for a deleted account opens the restore page,
+		// never a session. A wrong one reads as any other failed sign-in.
+		const restorable = await findRestorableDeletedAccountByEmail(
+			env.APP_DB,
+			normalizedEmail,
 		)
-	} else {
-		await verifyPassword(normalizedPassword, dummyPasswordHash)
+		if (restorable && restorable.id === userRecord.id) {
+			const headers = new Headers()
+			for (const cookie of await startAccountRecovery({
+				env,
+				request,
+				account: restorable,
+				proof: 'password',
+				rememberMe,
+			})) {
+				headers.append('Set-Cookie', cookie)
+			}
+			return authOperationResult(
+				{ ok: true, mode: normalizedMode, accountRestoreRequired: true },
+				{ headers },
+			)
+		}
 	}
 	if (!liveUserRecord || !passwordValid) {
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'auth',
 			action: 'login',
@@ -823,7 +877,8 @@ export async function authenticateWebsite({
 			normalizedPassword,
 			liveUserRecord.password_hash,
 		)
-	} catch {
+	} catch (error) {
+		reportHandledError('authenticate-website-password-hash-upgrade', error)
 		// A failed hash upgrade must never block an otherwise valid login.
 	}
 
@@ -841,7 +896,7 @@ export async function authenticateWebsite({
 			},
 			secure,
 		)
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'auth',
 			action: 'login_2fa_challenge',
@@ -877,7 +932,7 @@ export async function authenticateWebsite({
 		db: env.APP_DB,
 		userId: personalOrgIdFromUserRow(liveUserRecord),
 	})
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(env),
 		category: 'auth',
 		action: 'login',

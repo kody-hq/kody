@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { Button } from '../components/button.tsx'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
 import { useParams } from '@tanstack/react-router'
 import {
@@ -36,24 +37,22 @@ import { routes } from '#universal/routes.ts'
 import {
 	cardCss,
 	cardTitleCss,
-	getPrimaryButtonCss,
-	getSecondaryButtonCss,
-	insetCardCss,
+	getCardCss,
+	getInsetCardCss,
 	pageDescriptionCss,
 	pageEyebrowCss,
 	pageHeaderCss,
 	pageTitleCss,
 	stackedPageCss,
+	type AccentEdge,
 } from '#universal/styles/style-primitives.ts'
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
-const primaryButtonCss = getPrimaryButtonCss({
-	size: 'lg',
-	weight: 'semibold',
-})
-const secondaryButtonCss = getSecondaryButtonCss({
-	size: 'lg',
-	weight: 'semibold',
-})
+
+const dangerAccentEdge: AccentEdge = {
+	side: 'left',
+	tone: 'danger',
+	width: 'lg',
+}
 const mutedCss = { margin: 0, color: colors.textMuted }
 const listCss = {
 	margin: 0,
@@ -87,10 +86,11 @@ function renderChange(
 			key={index}
 			data-testid={`approval-change-${index}`}
 			css={{
-				...insetCardCss,
+				...getInsetCardCss({
+					accentEdge: change.error ? dangerAccentEdge : null,
+				}),
 				display: 'grid',
 				gap: spacing.xs,
-				borderLeft: change.error ? `4px solid ${colors.danger}` : undefined,
 			}}
 		>
 			<div
@@ -168,7 +168,7 @@ function renderChange(
 function describeProposalSender(sender: CredentialProposalSender) {
 	switch (sender.kind) {
 		case 'member':
-			return `member ${sender.value}`
+			return 'one org member'
 		case 'address':
 			return sender.value ?? 'an address'
 		case 'domain':
@@ -195,10 +195,11 @@ function renderEnable(
 			key={`${entry.trigger.kind}:${entry.trigger.name}`}
 			data-testid={`approval-enable-${index}`}
 			css={{
-				...insetCardCss,
+				...getInsetCardCss({
+					accentEdge: entry.error ? dangerAccentEdge : null,
+				}),
 				display: 'grid',
 				gap: spacing.xs,
-				borderLeft: entry.error ? `4px solid ${colors.danger}` : undefined,
 			}}
 		>
 			<strong>{label}</strong>
@@ -360,8 +361,7 @@ export function PackageCredentialApprovalRoute({
 				<section
 					role="alert"
 					css={{
-						...cardCss,
-						borderLeft: `4px solid ${colors.danger}`,
+						...getCardCss({ accentEdge: dangerAccentEdge }),
 						justifyItems: 'start',
 					}}
 				>
@@ -387,7 +387,9 @@ export function PackageCredentialApprovalRoute({
 				<section
 					aria-label="Note from your agent"
 					data-testid="credential-approval-reason"
-					css={{ ...cardCss, borderLeft: `4px solid ${colors.border}` }}
+					css={getCardCss({
+						accentEdge: { side: 'left', tone: 'neutral', width: 'lg' },
+					})}
 				>
 					<p css={{ ...mutedCss, fontSize: typography.fontSize.sm }}>
 						Note from the agent that made this link (Kody did not write this):
@@ -400,7 +402,9 @@ export function PackageCredentialApprovalRoute({
 				<section
 					role="status"
 					data-testid="credential-approval-done"
-					css={{ ...cardCss, borderLeft: `4px solid ${colors.primary}` }}
+					css={getCardCss({
+						accentEdge: { side: 'left', tone: 'accent', width: 'lg' },
+					})}
 				>
 					<h2 css={cardTitleCss}>Approved</h2>
 					<p css={{ margin: 0 }}>
@@ -422,7 +426,7 @@ export function PackageCredentialApprovalRoute({
 				<section
 					role="alert"
 					data-testid="credential-approval-errors"
-					css={{ ...cardCss, borderLeft: `4px solid ${colors.danger}` }}
+					css={getCardCss({ accentEdge: dangerAccentEdge })}
 				>
 					<h2 css={cardTitleCss}>This link has problems</h2>
 					<ul css={{ margin: 0, paddingLeft: spacing.lg }}>
@@ -467,6 +471,14 @@ export function PackageCredentialApprovalRoute({
 								? ` Inbound email runs for ${describeProposalSender(view.sender)}.`
 								: ''}
 						</p>
+						{view.sender?.kind === 'member' ? (
+							<details data-testid="credential-approval-sender-details">
+								<summary css={mutedCss}>Details</summary>
+								<p css={mutedCss}>
+									Member person id: <code>{view.sender.value}</code>
+								</p>
+							</details>
+						) : null}
 					</div>
 					<ul css={listCss}>
 						{view.enable.map((entry, index) =>
@@ -525,25 +537,24 @@ export function PackageCredentialApprovalRoute({
 						/>
 					) : null}
 					<div css={{ display: 'flex', flexWrap: 'wrap', gap: spacing.sm }}>
-						<button
+						<Button
 							type="button"
 							data-testid="credential-approval-approve"
 							disabled={!view.canApprove || approving}
-							css={primaryButtonCss}
+							variant="primary"
+							size="md"
 							onClick={() => void approve(path, view)}
 						>
 							{approving ? 'Approving…' : approvalSummary(view)}
-						</button>
-						<SiteLink
+						</Button>
+						<Button
 							href={credentialsHref}
-							css={{
-								...secondaryButtonCss,
-								display: 'inline-flex',
-								textDecoration: 'none',
-							}}
+							variant="secondary"
+							size="md"
+							css={{ display: 'inline-flex', textDecoration: 'none' }}
 						>
 							Cancel
-						</SiteLink>
+						</Button>
 					</div>
 				</section>
 			) : null}

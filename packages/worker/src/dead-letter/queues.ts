@@ -31,7 +31,7 @@ import {
 	webhookDispatchQueueName,
 } from '#worker/webhooks/dispatch-queue-names.ts'
 
-export type DeadLetterProducerBinding =
+type DeadLetterProducerBinding =
 	| 'PLATFORM_FEEDBACK_DISPATCH_QUEUE'
 	| 'COMMUNITY_ACTIVITY_DISPATCH_QUEUE'
 	| 'COMMUNITY_LISTING_PUBLISHED_DISPATCH_QUEUE'
@@ -44,7 +44,7 @@ export type DeadLetterProducerBinding =
  * scheduled-dispatch producer), or not at all when the origin worker has no
  * producer binding for the source queue.
  */
-export type DeadLetterReplayTarget =
+type DeadLetterReplayTarget =
 	| { kind: 'producer'; binding: DeadLetterProducerBinding }
 	| { kind: 'scheduled-dispatch' }
 	| { kind: 'unsupported'; reason: string }

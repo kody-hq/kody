@@ -20,7 +20,7 @@ import {
 	type PackageCredentialSlotKind,
 } from '#worker/package-registry/types.ts'
 
-export const credentialNeedSchema = z.object({
+const credentialNeedSchema = z.object({
 	key: z.string(),
 	kind: z.enum(packageCredentialSlotKindValues).optional(),
 	provider: z.string(),
@@ -29,8 +29,14 @@ export const credentialNeedSchema = z.object({
 	description: z.string(),
 	multiple: z.boolean(),
 	/**
+	 * The need also covers names that are its key, a hyphen, then a purpose,
+	 * for uses that name a credential (not `credential(key)`).
+	 */
+	prefix: z.literal(true).optional(),
+	/**
 	 * Deprecated legacy alias for `supplier: 'publisher'`, set only by the
 	 * package that declares the need.
+	 * Remove when: no published package declares `ownerCredentialForVisitors`.
 	 */
 	ownerCredentialForVisitors: z.literal(true).optional(),
 	supplier: z.enum(['publisher', 'executor']).optional(),
@@ -41,7 +47,7 @@ export const credentialNeedSchema = z.object({
 
 export type CredentialNeed = z.infer<typeof credentialNeedSchema>
 
-export const credentialNeedsClosureSchema = z.array(credentialNeedSchema)
+const credentialNeedsClosureSchema = z.array(credentialNeedSchema)
 
 /** A need a saved credential fills: every kind but `secret-provider`. */
 export type SavedCredentialNeed = Omit<CredentialNeed, 'kind'> & {
@@ -99,6 +105,7 @@ export function ownCredentialNeeds(
 				...(slot.package ? { package: slot.package } : {}),
 				description: slot.description,
 				multiple: slot.multiple === true,
+				...(slot.prefix === true ? { prefix: true as const } : {}),
 				...(slot.ownerCredentialForVisitors
 					? { ownerCredentialForVisitors: true as const }
 					: {}),
@@ -111,6 +118,55 @@ export function ownCredentialNeeds(
 		.sort((left, right) => left.key.localeCompare(right.key))
 }
 
+export function webhookCredentialNeedRefs(webhook: {
+	verification?: { type: string; secretName?: string } | null
+	challenge?: { prove?: { kind: string; secretName?: string } } | null
+}) {
+	const verification = webhook.verification
+	const prove = webhook.challenge?.prove
+	const refs: Array<{ source: 'verification' | 'prove'; key: string }> = []
+	if (
+		verification?.type === 'hmac-sha256' ||
+		verification?.type === 'hmac-sha1'
+	) {
+		const key = verification.secretName?.trim()
+		if (key) refs.push({ source: 'verification', key })
+	}
+	const key = prove?.secretName?.trim()
+	if (key) refs.push({ source: 'prove', key })
+	return refs
+}
+
+export function implicitWebhookCredentialNeeds(
+	manifest: AuthoredPackageJson,
+): Array<CredentialNeed> {
+	const needs = new Map<string, CredentialNeed>()
+	for (const webhook of manifest.kody.webhooks ?? []) {
+		for (const { key } of webhookCredentialNeedRefs(webhook)) {
+			if (Object.hasOwn(manifest.kody.credentials ?? {}, key) || needs.has(key))
+				continue
+			needs.set(key, {
+				key,
+				kind: 'secret',
+				provider: key,
+				description: 'Key for webhook verification or subscription challenges.',
+				multiple: false,
+			})
+		}
+	}
+	return [...needs.values()]
+}
+
+export function ownManifestCredentialNeeds(
+	manifest: AuthoredPackageJson,
+	options: { supplierSemanticsEnabled?: boolean } = {},
+) {
+	return [
+		...ownCredentialNeeds(manifest.kody.credentials, options),
+		...implicitWebhookCredentialNeeds(manifest),
+	].sort((left, right) => left.key.localeCompare(right.key))
+}
+
 function describeNeedKind(kind: PackageCredentialSlotKind | undefined): string {
 	return kind ?? 'any fetch-capable kind'
 }
@@ -120,7 +176,7 @@ function describeNeedKind(kind: PackageCredentialSlotKind | undefined): string {
  * compatible: equal kinds, both omitted, or one omitted and the other a
  * fetch-capable kind (the declared kind is kept).
  */
-export function credentialNeedKindsCompatible(
+function credentialNeedKindsCompatible(
 	left: PackageCredentialSlotKind | undefined,
 	right: PackageCredentialSlotKind | undefined,
 ): boolean {
@@ -130,7 +186,7 @@ export function credentialNeedKindsCompatible(
 	return false
 }
 
-export function mergeCredentialNeedKinds(
+function mergeCredentialNeedKinds(
 	left: PackageCredentialSlotKind | undefined,
 	right: PackageCredentialSlotKind | undefined,
 ): PackageCredentialSlotKind | undefined {
@@ -248,6 +304,7 @@ export function mergeCredentialNeeds(input: {
 			...(existing.package ? { package: existing.package } : {}),
 			description: existing.description,
 			multiple,
+			...(existing.prefix || need.prefix ? { prefix: true as const } : {}),
 			...(kind ? { kind } : {}),
 			...(existing.ownerCredentialForVisitors
 				? { ownerCredentialForVisitors: true as const }

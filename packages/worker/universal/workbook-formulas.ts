@@ -165,7 +165,7 @@ class BoundedArrayGenerator extends BaseFunction {
 		this.maxParams = native.maxParams
 	}
 
-	override calculate(...args: BaseValueObject[]) {
+	override calculate(...args: Array<BaseValueObject>) {
 		// A SUM or INDEX can consume an array even when it would not fit at the output cell.
 		// Keep allocations bounded by the sheet and let the engine check the final spill.
 		this.native.setSheetRowColumnCount(
@@ -574,7 +574,7 @@ class RegexFormula extends BaseFunction {
 		return pattern
 	}
 
-	override calculate(...args: BaseValueObject[]) {
+	override calculate(...args: Array<BaseValueObject>) {
 		const values = args.map(operatorScalar)
 		const error = values.find((value) => value.isError())
 		if (error) return error
@@ -613,7 +613,7 @@ class RegexFormula extends BaseFunction {
 }
 
 class CountUnique extends BaseFunction {
-	override calculate(...values: BaseValueObject[]) {
+	override calculate(...values: Array<BaseValueObject>) {
 		if (values.length === 0) return ErrorValueObject.create(ErrorType.NA)
 
 		const unique = new Set<string | number | boolean>()
@@ -671,7 +671,7 @@ class CountUniqueIfs extends BaseFunction {
 
 	override calculate(
 		source: BaseValueObject | BaseReferenceObject,
-		...pairs: (BaseValueObject | BaseReferenceObject)[]
+		...pairs: Array<BaseValueObject | BaseReferenceObject>
 	) {
 		if (pairs.length % 2 || !(source instanceof BaseReferenceObject))
 			return ErrorValueObject.create(ErrorType.VALUE)
@@ -712,7 +712,7 @@ class CountUniqueIfs extends BaseFunction {
 				])
 				// Univer's BaseFunction type omits references even though COUNTIFS requires them.
 				const calculate = this.countIfs.calculate as (
-					...values: (BaseValueObject | BaseReferenceObject)[]
+					...values: Array<BaseValueObject | BaseReferenceObject>
 				) => BaseValueObject
 				const matches = calculate.call(this.countIfs, ...args)
 				if (matches.isError()) return matches
@@ -739,7 +739,7 @@ class Filter extends BaseFunction {
 	override calculate(
 		source: BaseValueObject,
 		first: BaseValueObject,
-		...remaining: BaseValueObject[]
+		...remaining: Array<BaseValueObject>
 	) {
 		if (source.isError()) return source
 		if (first.isError()) return first
@@ -799,7 +799,7 @@ class Filter extends BaseFunction {
 class SortRows extends BaseFunction {
 	protected sortRows(
 		source: BaseValueObject,
-		sortBy: BaseValueObject[],
+		sortBy: Array<BaseValueObject>,
 		count = Infinity,
 		mode = 0,
 	) {
@@ -810,7 +810,8 @@ class SortRows extends BaseFunction {
 		const width = rows[0]?.length ?? 0
 		if (!width) return ErrorValueObject.create(ErrorType.NA)
 
-		const rules: Array<{ values: (string | number)[]; ascending: boolean }> = []
+		const rules: Array<{ values: Array<string | number>; ascending: boolean }> =
+			[]
 		const sortValue = (value?: BaseValueObject | null | void) => {
 			if (!value || value.isNull()) return ''
 			const raw = value.getValue()
@@ -896,7 +897,7 @@ class SortN extends SortRows {
 		source: BaseValueObject,
 		limit?: BaseValueObject,
 		ties?: BaseValueObject,
-		...sortBy: BaseValueObject[]
+		...sortBy: Array<BaseValueObject>
 	) {
 		if (source.isError()) return source
 		const count =
@@ -921,7 +922,10 @@ class Sort extends SortRows {
 		this.excelSort = excelSort
 	}
 
-	override calculate(source: BaseValueObject, ...sortBy: BaseValueObject[]) {
+	override calculate(
+		source: BaseValueObject,
+		...sortBy: Array<BaseValueObject>
+	) {
 		const order = sortBy[1]
 		if (sortBy.length <= 3 && (!order || !operatorScalar(order).isBoolean()))
 			return this.excelSort.calculate(source, ...sortBy)
@@ -961,7 +965,7 @@ class Hyperlink extends BaseFunction {
 class Join extends BaseFunction {
 	override calculate(
 		delimiter?: BaseValueObject,
-		...values: BaseValueObject[]
+		...values: Array<BaseValueObject>
 	) {
 		if (!delimiter || values.length === 0)
 			return ErrorValueObject.create(ErrorType.NA)
@@ -977,7 +981,7 @@ class Join extends BaseFunction {
 		}
 		if (delimiter.isError()) return delimiter
 
-		const parts: string[] = []
+		const parts: Array<string> = []
 		for (const argument of values) {
 			let entries
 			if (argument instanceof ArrayValueObject) {

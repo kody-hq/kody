@@ -59,7 +59,7 @@ for (const delayOldShell of [false, true]) {
 		seedE2eUser,
 		login,
 	}) => {
-		const browserErrors: string[] = []
+		const browserErrors: Array<string> = []
 		page.on('pageerror', (error) => browserErrors.push(error.message))
 		page.on('console', (message) => {
 			if (message.type() === 'error') browserErrors.push(message.text())

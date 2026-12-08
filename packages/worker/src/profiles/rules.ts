@@ -57,6 +57,7 @@ export const profileGrantResourceTypes = [
 	'memory',
 	'email',
 	'execution_context',
+	'machine_capability',
 ] as const satisfies ReadonlyArray<OrgGrantResourceType | 'org'>
 
 export type ProfileGrantResourceType =
@@ -65,6 +66,8 @@ export type ProfileGrantResourceType =
 export type ProfileRow = {
 	/** The team this profile is for (ADR 0096); grants nothing. */
 	assigned_team_id?: string | null
+	/** Set on the hidden profile a package app acts as (its package id). */
+	package_app_id?: string | null
 	id: string
 	org_id: string
 	owner_kind: 'person'

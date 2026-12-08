@@ -7,7 +7,7 @@ export const mcpLightweightReconnectAttempts = 2
 export const mcpLightweightReconnectBackoffMs = [250] as const
 export const mcpLightweightReconnectDiscoverTimeoutMs = 5_000
 
-export const mcpConnectionEpisodeStoragePrefix = 'mcp-connection-episode/'
+const mcpConnectionEpisodeStoragePrefix = 'mcp-connection-episode/'
 export const mcpConnectionEventsPendingStorageKey =
 	'mcp-connection-events-pending'
 
@@ -75,17 +75,7 @@ export function episodeAsPreviouslyReady(
 	}
 }
 
-export function isMcpServerUnavailableState(
-	state: McpServerConnectionState,
-): boolean {
-	return (
-		state === 'disconnected' || state === 'failed' || state === 'authenticating'
-	)
-}
-
-export function isMcpServerInFlightState(
-	state: McpServerConnectionState,
-): boolean {
+function isMcpServerInFlightState(state: McpServerConnectionState): boolean {
 	return (
 		state === 'connecting' || state === 'connected' || state === 'discovering'
 	)

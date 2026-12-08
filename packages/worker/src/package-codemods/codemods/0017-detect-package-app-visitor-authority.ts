@@ -4,6 +4,7 @@ import {
 	getNodeName,
 	listScannableModulePaths,
 	parseModule,
+	shadowedConstantNames,
 	walkAst,
 } from '#worker/credentials/module-placeholder-scan.ts'
 import type {
@@ -13,7 +14,7 @@ import type {
 } from '../types.ts'
 import { scanModuleCredentialReferences } from './0010-detect-legacy-credential-patterns.ts'
 
-export const detectPackageAppVisitorAuthorityCodemodId =
+const detectPackageAppVisitorAuthorityCodemodId =
 	'0017-detect-package-app-visitor-authority'
 
 export const packageAppVisitorAuthorityPatterns = [
@@ -40,28 +41,24 @@ export const packageAppVisitorAuthorityPatternMessages: Record<
 	'computed capability':
 		'computed capability: the app picks a kody capability name at run time. List every capability it can call in kody.app.capabilities.',
 	'kody.mcp':
-		'kody.mcp: the app calls an MCP server tool. That call now fails unless kody.mcp is listed in kody.app.capabilities.',
+		'kody.mcp: the app calls an undeclared MCP server tool, picks one at run time, or uses an unsupported flat MCP call. Call kody.mcp.<server>.<tool>() with literal names and declare each mcp:<server>:<tool>.',
 	'visitor credential':
 		'visitor credential: the app uses credentials and declares no kody.app.visitorNeeds. Signed-in visitors get the publisher’s credentials; declare a kody.app.visitorNeeds entry and open it with credential.visitor(need) to keep using their own.',
 	'identity email':
 		'identity email: the app reads the visitor’s email from metaGetCurrentUser. Email needs the visitor’s email consent in Sign in with Kody.',
 }
 
-export function packageAppVisitorAuthorityPatternFromMessage(
-	message: string,
-): PackageAppVisitorAuthorityPattern | null {
-	for (const pattern of packageAppVisitorAuthorityPatterns) {
-		if (packageAppVisitorAuthorityPatternMessages[pattern] === message) {
-			return pattern
-		}
-	}
-	return null
-}
-
 const packageManifestPath = 'package.json'
 const identityCapabilityName = 'metaGetCurrentUser'
 /** Bridge calls that never need a kody.app.capabilities entry. */
-const alwaysAvailableCalls = new Set([identityCapabilityName, 'visitorNeed'])
+const alwaysAvailableCalls = new Set([
+	identityCapabilityName,
+	'visitorNeed',
+	// Runtime host functions an app calls without declaring.
+	'appPublisherGet',
+	'appRateLimit',
+	'appSpendGet',
+])
 
 export type AppManifest = {
 	capabilities: Set<string>
@@ -163,8 +160,22 @@ function isMemberExpression(node: AstNode | undefined) {
 	)
 }
 
-function isKodyObject(node: AstNode | undefined, aliases: Set<string>) {
-	return node?.type === 'Identifier' && aliases.has(getNodeName(node) ?? '')
+/**
+ * True when `node` reads the runtime bridge. A bundler renames the import
+ * (`import { kody as a }`) and reuses that short name for locals, so a name
+ * an enclosing scope rebinds is not the bridge.
+ */
+function isKodyObject(
+	node: AstNode | undefined,
+	aliases: Set<string>,
+	ancestors: ReadonlyArray<AstNode>,
+	usedIn: AstNode,
+) {
+	if (node?.type !== 'Identifier') return false
+	const name = getNodeName(node) ?? ''
+	return (
+		aliases.has(name) && !shadowedConstantNames(ancestors, usedIn).has(name)
+	)
 }
 
 export type ModuleKodyCalls = {
@@ -172,9 +183,21 @@ export type ModuleKodyCalls = {
 	names: Set<string>
 	/** Calls whose capability name is picked at run time. */
 	computedCalls: number
-	/** `kody.mcp` member reads. */
+	/** `kody.mcp` reads other than a literal `kody.mcp.<server>.<tool>()` call. */
 	mcpCalls: number
 	readsEmail: boolean
+}
+
+function staticPropertyName(member: AstNode | undefined) {
+	if (!isMemberExpression(member)) return null
+	if (member?.computed !== true) {
+		return member?.property?.type === 'Identifier'
+			? getNodeName(member.property)
+			: null
+	}
+	return member.property?.type === 'StringLiteral'
+		? getNodeName(member.property)
+		: null
 }
 
 /**
@@ -189,15 +212,32 @@ export function collectModuleKodyCalls(parsed: AstNode): ModuleKodyCalls {
 		mcpCalls: 0,
 		readsEmail: false,
 	}
-	walkAst(parsed, (node) => {
+	const literalMcpRoots = new Set<AstNode>()
+	walkAst(parsed, (node, ancestors) => {
 		if (
 			node.type === 'CallExpression' ||
 			node.type === 'OptionalCallExpression'
 		) {
 			const callee = node.callee
+			// `kody.mcp.<server>.<tool>()` names `mcp:<server>:<tool>`, the
+			// capability the runtime calls.
+			const tool = staticPropertyName(callee)
+			const server = staticPropertyName(callee?.object)
+			const root = callee?.object?.object
+			if (
+				tool != null &&
+				server != null &&
+				root?.object != null &&
+				staticPropertyName(root) === 'mcp' &&
+				isKodyObject(root.object, aliases, ancestors, node)
+			) {
+				calls.names.add(`mcp:${server}:${tool}`)
+				literalMcpRoots.add(root)
+				return
+			}
 			if (
 				!isMemberExpression(callee) ||
-				!isKodyObject(callee?.object, aliases)
+				!isKodyObject(callee?.object, aliases, ancestors, node)
 			) {
 				return
 			}
@@ -207,6 +247,7 @@ export function collectModuleKodyCalls(parsed: AstNode): ModuleKodyCalls {
 						? getNodeName(callee.property)
 						: null
 				if (literal == null) calls.computedCalls += 1
+				else if (literal.startsWith('mcp:')) calls.mcpCalls += 1
 				else calls.names.add(literal)
 				return
 			}
@@ -216,7 +257,8 @@ export function collectModuleKodyCalls(parsed: AstNode): ModuleKodyCalls {
 		}
 		if (isMemberExpression(node)) {
 			if (
-				isKodyObject(node.object, aliases) &&
+				!literalMcpRoots.has(node) &&
+				isKodyObject(node.object, aliases, ancestors, node) &&
 				getNodeName(node.property) === 'mcp'
 			) {
 				calls.mcpCalls += 1
@@ -289,9 +331,9 @@ function usesCredentialHelper(parsed: AstNode) {
 	return uses
 }
 
-function detectPackageAppVisitorAuthority(
+async function detectPackageAppVisitorAuthority(
 	files: Record<string, string>,
-): Array<PackageCodemodFinding> {
+): Promise<Array<PackageCodemodFinding>> {
 	const app = readPackageAppManifest(
 		Object.hasOwn(files, packageManifestPath)
 			? files[packageManifestPath]
@@ -311,13 +353,13 @@ function detectPackageAppVisitorAuthority(
 		return patterns
 	}
 	const credentialPaths = new Set<string>()
-	for (const path of listScannableModulePaths(files)) {
-		const parsed = parseModule(files[path]!)
+	for (const path of await listScannableModulePaths(files)) {
+		const parsed = await parseModule(files[path]!, path)
 		if (!parsed) continue
 		detectInModule(parsed, app, (pattern) => patternsFor(path).add(pattern))
 		if (usesCredentialHelper(parsed)) credentialPaths.add(path)
 	}
-	scanModuleCredentialReferences(files, (path) => {
+	await scanModuleCredentialReferences(files, (path) => {
 		const note = () => credentialPaths.add(path)
 		return { add: () => {}, named: note, computed: note, unnamed: note }
 	})
@@ -341,14 +383,14 @@ function detectPackageAppVisitorAuthority(
 	)
 }
 
-function transformPackageAppVisitorAuthority(
+async function transformPackageAppVisitorAuthority(
 	files: Record<string, string>,
-): PackageCodemodTransformResult {
+): Promise<PackageCodemodTransformResult> {
 	return {
 		files,
 		changed: false,
 		changedPaths: [],
-		needsManual: detectPackageAppVisitorAuthority(files),
+		needsManual: await detectPackageAppVisitorAuthority(files),
 	}
 }
 

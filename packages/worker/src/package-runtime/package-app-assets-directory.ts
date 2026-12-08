@@ -1,4 +1,5 @@
 import { normalizePackageWorkspacePath } from '#worker/package-registry/manifest.ts'
+import { normalizeRepoWorkspacePath } from '#worker/repo/manifest.ts'
 import {
 	packageAppClientModuleNamePattern,
 	packageAppVersionAssetName,
@@ -89,7 +90,7 @@ export function validatePackageAppAssetsDirectory(input: {
 }
 
 /** Workspace paths of every file under the assets directory. */
-export function listPackageAppAssetFiles(input: {
+function listPackageAppAssetFiles(input: {
 	assetsDirectory: string | null
 	sourceFiles: Record<string, string>
 }) {
@@ -102,13 +103,16 @@ export function listPackageAppAssetFiles(input: {
 }
 
 /**
- * Map a request path under `/_assets/` back to a workspace file inside the
+ * Map a request path under `/_assets/` back to a repo-relative file inside the
  * assets directory. Rejects traversal, empty segments, and backslashes so a
- * request can never escape the declared directory.
+ * request can never escape the declared directory, and dot-files and
+ * dot-folders (`.env`, `.dev.vars`, `.git/`) so a secret file committed under
+ * the assets directory is never served. `.well-known/` stays servable.
  */
 export function resolvePackageAppAssetSourcePath(input: {
 	assetsDirectory: string
 	relativePath: string
+	sourceRoot?: string
 }) {
 	const relativePath = input.relativePath
 	if (
@@ -121,12 +125,22 @@ export function resolvePackageAppAssetSourcePath(input: {
 	const segments = relativePath.split('/')
 	if (
 		segments.some(
-			(segment) => segment.length === 0 || segment === '.' || segment === '..',
+			(segment) =>
+				segment.length === 0 ||
+				(segment.startsWith('.') && segment !== '.well-known'),
 		)
 	) {
 		return null
 	}
-	return `${input.assetsDirectory}/${segments.join('/')}`
+	const root = normalizeRepoWorkspacePath(input.sourceRoot ?? '').replace(
+		/\/+$/,
+		'',
+	)
+	const directory =
+		root && root !== '.'
+			? `${root}/${input.assetsDirectory}`
+			: input.assetsDirectory
+	return `${directory}/${segments.join('/')}`
 }
 
 const assetContentTypesByExtension: Record<string, string> = {

@@ -32,7 +32,7 @@ export const listPackageSubscriptionsCapability = defineDomainCapability(
 		contextRuns: 'allow',
 		orgPermission: 'package:read',
 		description:
-			'List package.json#kody.subscriptions entries for the packages you can read in the org this connection is bound to, optionally filtered by exact event topic. Use this to discover package event handlers such as email receipt, delivery-update, repo.pushed / repo.created / repo.deleted Artifacts lifecycle notifiers, run.error.recorded activity notifiers, integration.auth.failed / integration.auth.succeeded reconnect notifiers, mcp.server.disconnected / mcp.server.reconnected connection episodes, community.fork.upstream_updated fork notifiers, follow.published / follow.pushed follow notifiers, resource change events (credential.*, package.*, job.*, trigger.updated, membership.*, memory.*), admin platform-feedback, admin community-activity, admin community-listing-published, admin status-incident, admin fleet.package_owner_error_spike, admin fleet.users_affected.elevated, admin fleet.users_affected.resolved, admin fleet.entitlement.crossed, admin auth.denial.burst, admin email.delivery.burst, admin user.created / user.deleted / user.guest_claimed, admin user.email_verification.failed, admin user.email_verification.stalled, admin user.email_outbound.paused, or admin email.system-message.sent notification subscribers before debugging dispatch or building fan-out. Admin-only topics carry only their documented payload, and declaring one does not grant delivery; dispatch checks the package owner role fresh at delivery time.',
+			"List package.json#kody.subscriptions for readable packages in the bound org; filter by exact topic. Find email, repo lifecycle, run failure, reconnect, fork, follow, merge request, resource change and admin handlers before debugging dispatch or fan-out. See guide:package_subscriptions for event families and payloads. Admin declarations do not grant delivery: dispatch checks the package owner's current role; d1.replica_reads.alert and ops.alert also reach trusted first-party owners.",
 		keywords: [
 			'package',
 			'package.json#kody.subscriptions',
@@ -59,6 +59,9 @@ export const listPackageSubscriptionsCapability = defineDomainCapability(
 			'artifacts push',
 			'platform.feedback.submitted',
 			'platform feedback submitted',
+			'marketing.consent.changed',
+			'newsletter consent changed',
+			'marketing consent changed',
 			'community.activity.recorded',
 			'community activity recorded',
 			'community.listing.published',
@@ -90,6 +93,8 @@ export const listPackageSubscriptionsCapability = defineDomainCapability(
 			'fleet.users_affected.resolved',
 			'fleet users affected resolved',
 			'fleet.entitlement.crossed',
+			'session.stuck_pattern.crossed',
+			'session.category.merged',
 			'fleet entitlement crossed',
 			'entitlement crossing',
 			'user.created',
@@ -108,6 +113,10 @@ export const listPackageSubscriptionsCapability = defineDomainCapability(
 			'auth denial burst',
 			'email.delivery.burst',
 			'email delivery burst',
+			'd1.replica_reads.alert',
+			'd1 replica alert',
+			'ops.alert',
+			'ops alert',
 			'account created',
 			'account deleted',
 			'integration.auth.failed',
@@ -129,7 +138,7 @@ export const listPackageSubscriptionsCapability = defineDomainCapability(
 				.min(1)
 				.optional()
 				.describe(
-					'Optional exact event topic filter such as "email.message.received", "repo.pushed", "run.error.recorded", "integration.auth.failed", "integration.auth.succeeded", "mcp.server.disconnected", "community.fork.upstream_updated", "follow.published", "follow.pushed", "credential.rotated", "package.updated", "membership.created", "platform.feedback.submitted", "community.activity.recorded", "community.listing.published", "status.incident.opened", "fleet.package_owner_error_spike", "fleet.users_affected.elevated", "fleet.users_affected.resolved", "fleet.entitlement.crossed", "auth.denial.burst", "email.delivery.burst", "user.created", "user.deleted", "user.guest_claimed", "user.email_verification.failed", "user.email_verification.stalled", "user.email_outbound.paused", or "email.system-message.sent".',
+					'Optional exact event topic filter such as "email.message.received", "repo.pushed", "run.error.recorded", "integration.auth.failed", "integration.auth.succeeded", "mcp.server.disconnected", "community.fork.upstream_updated", "follow.published", "follow.pushed", "credential.rotated", "package.updated", "membership.created", "platform.feedback.submitted", "community.activity.recorded", "community.listing.published", "status.incident.opened", "fleet.package_owner_error_spike", "fleet.users_affected.elevated", "fleet.users_affected.resolved", "fleet.entitlement.crossed", "session.stuck_pattern.crossed", "session.category.merged", "auth.denial.burst", "email.delivery.burst", "d1.replica_reads.alert", "ops.alert", "user.created", "user.deleted", "user.guest_claimed", "user.email_verification.failed", "user.email_verification.stalled", "user.email_outbound.paused", or "email.system-message.sent".',
 				),
 		}),
 		outputSchema: z.object({

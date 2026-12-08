@@ -1,16 +1,12 @@
 /** @jsxImportSource @emotion/react */
-import { ModalDialog } from '../components/modal-dialog.tsx'
-import { useEffect, useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { Button } from '../components/button.tsx'
+import { Dialog } from '../components/dialog.tsx'
+import { useState } from 'react'
 import type { FileMetadata } from '#universal/files.ts'
-import { colors } from '#universal/styles/tokens.ts'
-import { accountInputCss } from './account-management-components.tsx'
-import {
-	getGhostButtonCss,
-	getDangerPillCss,
-	getSelectCss,
-	getPillButtonCss,
-} from '#universal/styles/style-primitives.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 import { readFileMovePreview } from '#start/server/file-collaboration'
+import { Input, Select } from '../components/input.tsx'
 
 export function FileActionDialog({
 	item,
@@ -39,31 +35,30 @@ export function FileActionDialog({
 }) {
 	const [name, setName] = useState(item.name)
 	const [parent, setParent] = useState(item.parentId ?? '')
-	const [movePreview, setMovePreview] = useState<{
-		changed: boolean
-		token: string
-	} | null>(null)
-	const [previewError, setPreviewError] = useState('')
 	const [previewAttempt, setPreviewAttempt] = useState(0)
-	useEffect(() => {
-		if (action !== 'move' || !collaborationEnabled) return
-		let active = true
-		setMovePreview(null)
-		setPreviewError('')
-		void readFileMovePreview({
-			data: { orgSlug, fileId: item.id, parentId: parent || null },
-		}).then(
-			(result) => {
-				if (active) setMovePreview(result)
-			},
-			() => {
-				if (active) setPreviewError('Could not check destination access.')
-			},
-		)
-		return () => {
-			active = false
-		}
-	}, [action, collaborationEnabled, orgSlug, item.id, parent, previewAttempt])
+	const preview = useQuery({
+		queryKey: [
+			'file-move-preview',
+			orgSlug,
+			item.id,
+			parent || null,
+			previewAttempt,
+		],
+		queryFn: () =>
+			readFileMovePreview({
+				data: { orgSlug, fileId: item.id, parentId: parent || null },
+			}),
+		enabled: action === 'move' && collaborationEnabled,
+		staleTime: Infinity,
+		gcTime: 0,
+		retry: false,
+		refetchOnWindowFocus: false,
+	})
+	const movePreview: { changed: boolean; token: string } | null =
+		preview.data ?? null
+	const previewError = preview.isError
+		? 'Could not check destination access.'
+		: ''
 	const [message, setMessage] = useState('')
 	const title =
 		action === 'rename'
@@ -72,7 +67,12 @@ export function FileActionDialog({
 				? 'Move to'
 				: 'Move to trash'
 	return (
-		<ModalDialog label={`${title} ${item.name}`} onClose={onClose} width={420}>
+		<Dialog
+			open
+			aria-label={`${title} ${item.name}`}
+			onClose={onClose}
+			size="sm"
+		>
 			<form
 				onSubmit={async (event) => {
 					event.preventDefault()
@@ -97,7 +97,7 @@ export function FileActionDialog({
 				css={{
 					display: 'grid',
 					gridTemplateColumns: 'minmax(0, 1fr)',
-					gap: 14,
+					gap: spacing.md,
 				}}
 			>
 				<div>
@@ -105,7 +105,7 @@ export function FileActionDialog({
 					{action === 'move' && (
 						<p
 							css={{
-								margin: '4px 0 0',
+								margin: `${spacing.xs} 0 0`,
 								color: colors.textMuted,
 								fontSize: 13,
 								overflowWrap: 'anywhere',
@@ -116,24 +116,20 @@ export function FileActionDialog({
 					)}
 				</div>
 				{action === 'rename' ? (
-					<input
+					<Input
 						autoFocus
 						aria-label="New name"
-						css={accountInputCss}
 						value={name}
 						maxLength={200}
 						onChange={(event) => setName(event.target.value)}
 					/>
 				) : action === 'move' ? (
-					<select
+					<Select
 						autoFocus
 						aria-label="Destination"
-						data-field-ring
-						css={{ ...getSelectCss(), minWidth: 0, textOverflow: 'ellipsis' }}
+						css={{ minWidth: 0, textOverflow: 'ellipsis' }}
 						value={parent}
 						onChange={(event) => {
-							setMovePreview(null)
-							setPreviewError('')
 							setParent(event.target.value)
 						}}
 					>
@@ -143,7 +139,7 @@ export function FileActionDialog({
 								{option.name}
 							</option>
 						))}
-					</select>
+					</Select>
 				) : (
 					<p css={{ margin: 0, overflowWrap: 'anywhere' }}>
 						Move “{item.name}” and its contents to trash? You can restore them
@@ -157,16 +153,16 @@ export function FileActionDialog({
 								<p role="status" css={{ margin: 0, color: colors.danger }}>
 									{previewError}
 								</p>
-								<button
+								<Button
 									type="button"
-									css={getGhostButtonCss()}
+									variant="secondary"
+									size="lg"
 									onClick={() => {
-										setPreviewError('')
 										setPreviewAttempt((attempt) => attempt + 1)
 									}}
 								>
 									Try again
-								</button>
+								</Button>
 							</>
 						) : !movePreview ? (
 							<p role="status" css={{ margin: 0 }}>
@@ -177,7 +173,7 @@ export function FileActionDialog({
 								role="status"
 								css={{
 									margin: 0,
-									padding: '8px 10px',
+									padding: `${spacing.sm} ${spacing.sm}`,
 									border: `1px solid ${colors.border}`,
 									borderRadius: 6,
 								}}
@@ -196,11 +192,13 @@ export function FileActionDialog({
 						{message}
 					</p>
 				)}
-				<div css={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
-					<button type="button" css={getGhostButtonCss()} onClick={onClose}>
+				<div
+					css={{ display: 'flex', gap: spacing.sm, justifyContent: 'flex-end' }}
+				>
+					<Button type="button" variant="secondary" size="lg" onClick={onClose}>
 						Cancel
-					</button>
-					<button
+					</Button>
+					<Button
 						disabled={
 							busy ||
 							(action === 'move' &&
@@ -208,12 +206,13 @@ export function FileActionDialog({
 									(collaborationEnabled && !movePreview))) ||
 							(action === 'rename' && !name.trim())
 						}
-						css={action === 'trash' ? getDangerPillCss() : getPillButtonCss()}
+						variant={action === 'trash' ? 'danger' : 'primary'}
+						size="lg"
 					>
 						{action === 'move' ? 'Move' : title}
-					</button>
+					</Button>
 				</div>
 			</form>
-		</ModalDialog>
+		</Dialog>
 	)
 }

@@ -2,7 +2,6 @@
  * Profiles (ADR 0092): scoped identities a person creates for agents. This
  * module is the only writer; capabilities and routes call it.
  */
-import { experimentOffMessage } from '#universal/feature-flags/experiments.ts'
 import {
 	checkPermission,
 	computeEffectivePermissions,
@@ -11,8 +10,11 @@ import {
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
+import type { GrantPreset } from '@kody-internal/shared/grant-presets.ts'
 import { ProfileError } from './errors.ts'
-import { isProfilesEnabledFor } from './flag.ts'
+import { checkAppVisitAccess } from '#worker/app-visit/authorize.ts'
+import { getSavedPackageByIdInAnyOrg } from '#worker/package-registry/repo.ts'
+import { grantResourceToProfile, removeProfileGrant } from './package-grants.ts'
 import {
 	canActOnProfile,
 	chainExpiry,
@@ -25,6 +27,7 @@ import {
 	profileStatus,
 	type ProfileAction,
 	type ProfileActor,
+	type ProfileGrantRefusal,
 	type ProfileRow,
 	type ProfileStatus,
 	type RequestedProfileGrant,
@@ -64,19 +67,6 @@ export async function requireProfilesCaller(input: {
 			status: 401,
 			code: 'insufficient_scope',
 			message: 'Profiles need a signed-in person.',
-		})
-	}
-	if (
-		!(await isProfilesEnabledFor(
-			input.env.APP_DB,
-			request.actor.userId,
-			request.org.id,
-		))
-	) {
-		throw new ProfileError({
-			status: 403,
-			code: 'feature_disabled',
-			message: experimentOffMessage('profiles'),
 		})
 	}
 	if (!request.membership) {
@@ -186,7 +176,8 @@ async function loadAuthorizedChain(
 		orgId: caller.orgId,
 		profileId,
 	})
-	if (chain.length === 0) notFound()
+	// A package app's profile is hidden (ADR 0104): no profile surface reaches it.
+	if (chain.length === 0 || chain.some((row) => row.package_app_id)) notFound()
 	if (!canActOnProfile({ actor: caller.actor, targetChain: chain, action })) {
 		// Reading someone else's profile is indistinguishable from a miss.
 		if (action === 'read') notFound()
@@ -256,6 +247,73 @@ function chainGrantCap(
 		cap = next
 	}
 	return cap ?? new Map<string, Set<OrgPermission>>()
+}
+
+/**
+ * Apps another org shared with the person, among `grants`, keyed like a
+ * grant cap (`app:<id>`). A profile may be given Use on one when the caller
+ * can run it right now: the same check a visit makes, in the org that owns
+ * the app, so a caller acting as a profile needs its own chain to hold it.
+ * The grant is stored against that org. Any other resource stays in the
+ * profile's org.
+ */
+async function loadSharedAppGrantTargets(
+	caller: ProfilesCaller,
+	grants: ReadonlyArray<RequestedProfileGrant>,
+) {
+	const targets = new Map<
+		string,
+		{ orgId: string; holds: (permission: OrgPermission) => boolean }
+	>()
+	for (const grant of grants) {
+		const key = `app:${grant.resourceId}`
+		if (grant.resourceType !== 'app' || targets.has(key)) continue
+		const app = await getSavedPackageByIdInAnyOrg(
+			caller.env.APP_DB,
+			grant.resourceId,
+		)
+		if (!app || app.userId === caller.orgId) continue
+		const access = await checkAppVisitAccess({
+			env: caller.env,
+			callerRequest: caller.request,
+			ownerId: app.userId,
+			appId: app.id,
+		})
+		targets.set(key, {
+			orgId: app.userId,
+			holds: (permission) => access.allowed && access.holds(permission),
+		})
+	}
+	return targets
+}
+
+function callerHoldsWithSharedApps(
+	caller: ProfilesCaller,
+	sharedApps: ReadonlyMap<
+		string,
+		{ holds: (permission: OrgPermission) => boolean }
+	>,
+): ProfilesCaller['holds'] {
+	return (resourceType, resourceId, permission) => {
+		const shared = sharedApps.get(`${resourceType}:${resourceId}`)
+		if (!shared) return caller.holds(resourceType, resourceId, permission)
+		return shared.holds(permission)
+	}
+}
+
+function profileGrantRefusalError(refusal: ProfileGrantRefusal) {
+	const target = `${refusal.grant.resourceType} ${refusal.grant.resourceId}`
+	return new ProfileError({
+		status: refusal.code === 'profile_grant_not_allowed' ? 400 : 403,
+		code: refusal.code,
+		message:
+			refusal.code === 'profile_grant_exceeds_parent'
+				? `The parent profile chain does not hold ${refusal.permission} on ${target}, so a sub-profile cannot get it.`
+				: refusal.code === 'profile_grant_exceeds_caller'
+					? `You do not hold ${refusal.permission} on ${target}, so you cannot give it to a profile.`
+					: `A profile cannot be granted ${refusal.permission ?? 'that'} on ${target}. Profile grants name one resource (never the whole org) with permissions of its kind.`,
+		details: { grant: refusal.grant },
+	})
 }
 
 export async function createProfile(
@@ -350,34 +408,24 @@ export async function createProfile(
 			message: `You already have a profile named "${name}" here. Names are unique under the same parent.`,
 		})
 	}
-	const grantsByProfile = parentChain.length
-		? await loadProfileGrants(db, {
-				orgId: caller.orgId,
-				profileIds: parentChain.map((row) => row.id),
-			})
-		: new Map<string, Array<ProfileGrantRow>>()
+	const [grantsByProfile, sharedApps] = await Promise.all([
+		parentChain.length
+			? loadProfileGrants(db, {
+					orgId: null,
+					profileIds: parentChain.map((row) => row.id),
+				})
+			: new Map<string, Array<ProfileGrantRow>>(),
+		loadSharedAppGrantTargets(caller, grants),
+	])
 	const refusal = checkProfileGrants({
 		grants,
 		parentGrants: parentChain.length
 			? chainGrantCap(parentChain, grantsByProfile)
 			: null,
-		callerHolds: caller.holds,
+		callerHolds: callerHoldsWithSharedApps(caller, sharedApps),
 		orgId: caller.orgId,
 	})
-	if (refusal) {
-		const target = `${refusal.grant.resourceType} ${refusal.grant.resourceId}`
-		throw new ProfileError({
-			status: refusal.code === 'profile_grant_not_allowed' ? 400 : 403,
-			code: refusal.code,
-			message:
-				refusal.code === 'profile_grant_exceeds_parent'
-					? `The parent profile chain does not hold ${refusal.permission} on ${target}, so a sub-profile cannot get it.`
-					: refusal.code === 'profile_grant_exceeds_caller'
-						? `You do not hold ${refusal.permission} on ${target}, so a profile you create cannot get it.`
-						: `A profile cannot be granted ${refusal.permission ?? 'that'} on ${target}. Profile grants name one resource (never the whole org) with permissions of its kind.`,
-			details: { grant: refusal.grant },
-		})
-	}
+	if (refusal) throw profileGrantRefusalError(refusal)
 	const row: ProfileRow = {
 		id: `prf_${crypto.randomUUID().replaceAll('-', '')}`,
 		org_id: caller.orgId,
@@ -395,7 +443,14 @@ export async function createProfile(
 		updated_at: now,
 	}
 	try {
-		await insertProfile(db, { row, grants })
+		await insertProfile(db, {
+			row,
+			grants: grants.map((grant) => ({
+				...grant,
+				orgId: sharedApps.get(`${grant.resourceType}:${grant.resourceId}`)
+					?.orgId,
+			})),
+		})
 	} catch (error) {
 		if (String(error).includes('UNIQUE constraint failed')) {
 			throw new ProfileError({
@@ -415,7 +470,7 @@ export async function getProfile(
 ): Promise<ProfileView> {
 	const chain = await loadAuthorizedChain(caller, profileId, 'read')
 	const grants = await loadProfileGrants(caller.env.APP_DB, {
-		orgId: caller.orgId,
+		orgId: null,
 		profileIds: [profileId],
 	})
 	return view(chain, grants.get(profileId) ?? [], new Date().toISOString())
@@ -464,7 +519,7 @@ export async function listProfiles(
 					}),
 		)
 	const grants = await loadProfileGrants(caller.env.APP_DB, {
-		orgId: caller.orgId,
+		orgId: null,
 		profileIds: visible.map((chain) => chain.at(-1)!.id),
 	})
 	const now = new Date().toISOString()
@@ -559,7 +614,7 @@ export async function revokeProfile(
 		profileId: input.profileId,
 	})
 	const grants = await loadProfileGrants(caller.env.APP_DB, {
-		orgId: caller.orgId,
+		orgId: null,
 		profileIds: [input.profileId],
 	})
 	return view(
@@ -567,4 +622,71 @@ export async function revokeProfile(
 		grants.get(input.profileId) ?? [],
 		new Date().toISOString(),
 	)
+}
+
+/**
+ * Gives an existing profile a grant on one resource, replacing its live grant
+ * there. The grant passes the same checks `createProfile` runs on its grants:
+ * you hold each permission now and every parent profile holds it too.
+ */
+export async function grantToProfile(
+	caller: ProfilesCaller,
+	input: {
+		profileId: string
+		grant: RequestedProfileGrant
+		preset: GrantPreset | null
+		label: string
+	},
+): Promise<{ grantId: string; profile: ProfileView }> {
+	const chain = await loadAuthorizedChain(caller, input.profileId, 'edit')
+	const ancestors = chain.slice(0, -1)
+	const [grantsByProfile, sharedApps] = await Promise.all([
+		loadProfileGrants(caller.env.APP_DB, {
+			orgId: null,
+			profileIds: ancestors.map((row) => row.id),
+		}),
+		loadSharedAppGrantTargets(caller, [input.grant]),
+	])
+	const refusal = checkProfileGrants({
+		grants: [input.grant],
+		parentGrants: ancestors.length
+			? chainGrantCap(ancestors, grantsByProfile)
+			: null,
+		callerHolds: callerHoldsWithSharedApps(caller, sharedApps),
+		orgId: caller.orgId,
+	})
+	if (refusal) throw profileGrantRefusalError(refusal)
+	const { grantId } = await grantResourceToProfile({
+		env: caller.env,
+		request: caller.request,
+		profileId: input.profileId,
+		resource: {
+			type: input.grant.resourceType,
+			id: input.grant.resourceId,
+			label: input.label,
+			orgId: sharedApps.get(
+				`${input.grant.resourceType}:${input.grant.resourceId}`,
+			)?.orgId,
+		},
+		preset: input.preset,
+		permissions: input.grant.permissions,
+		ifParentLacks: 'Give the parent profile access first.',
+	})
+	return { grantId, profile: await getProfile(caller, input.profileId) }
+}
+
+/**
+ * Revokes one live profile grant (from `findLiveProfileGrant`). Only the
+ * person the profile acts for, or a profile above it, can.
+ */
+export async function revokeProfileGrant(
+	caller: ProfilesCaller,
+	grant: { grantId: string; profileId: string; orgId: string },
+) {
+	await loadAuthorizedChain(caller, grant.profileId, 'edit')
+	await removeProfileGrant({
+		db: caller.env.APP_DB,
+		orgId: grant.orgId,
+		grantId: grant.grantId,
+	})
 }

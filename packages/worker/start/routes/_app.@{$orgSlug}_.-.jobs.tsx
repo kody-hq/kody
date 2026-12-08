@@ -1,56 +1,56 @@
 /** @jsxImportSource @emotion/react */
-import { loadPageQuery, createPageQuery, usePageQuery } from '../page-query.ts'
-import { collectionSearch } from '../filter-search.ts'
 import { createFileRoute, stripSearchParams } from '@tanstack/react-router'
 import { AccountJobsPage } from '../pages/account-jobs.tsx'
-import { loadJobsPage } from '#start/server/account-collections'
 import { documentHead } from '../components/document-head.ts'
-const pageQuery = createPageQuery('loadJobsPage', loadJobsPage, {
-	staleTime: 10_000,
-})
+import {
+	jobsSearch,
+	loadJobsQuery,
+	useJobsList,
+	useJobDetail,
+} from '../jobs-query.ts'
 
 export const Route = createFileRoute('/_app/@{$orgSlug}_/-/jobs')({
 	staticData: {
+		sessionVerification: 'page-data',
 		workspaceSwitch: { section: 'jobs' },
 		navigation: { rail: 'workspace', item: 'jobs' },
 		orgScope: { section: 'jobs' },
 		presentationSearchKeys: ['q', 'view'],
 	},
-	validateSearch: collectionSearch,
+	validateSearch: jobsSearch,
 	search: { middlewares: [stripSearchParams({ view: 'active' })] },
 	loaderDeps: ({ search }) => ({
 		selected: search.selected,
+		page: search.page,
 	}),
 	beforeLoad: ({ params, search }) => ({
 		pageQueryInput: {
 			orgSlug: params.orgSlug,
-			jobId: undefined,
-			selected: search.selected,
+			jobId: search.selected?.trim() || null,
+			page: search.page,
 		},
 	}),
 	shouldReload: ({ context }) => !context.inPlaceNavigation,
 	loader: ({ context, preload }) =>
-		loadPageQuery(
+		loadJobsQuery(
 			context.queryClient,
-			pageQuery(context.actorKey, context.pageQueryInput),
+			context.actorKey,
+			context.pageQueryInput,
 			preload,
 		),
 	head: ({ loaderData }) => documentHead(loaderData?.head),
 	component: Page,
 })
 function Page() {
-	const { payload } = usePageData()
-	const { pageLocation: location, pageQueryInput } = Route.useRouteContext()
+	const { actorKey, pageLocation, pageQueryInput } = Route.useRouteContext()
+	const { orgSlug, jobId } = pageQueryInput
+	const payload = useJobsList(actorKey, pageQueryInput)
+	const selectedJob = useJobDetail(actorKey, orgSlug, jobId)
 	return (
 		<AccountJobsPage
-			selectedId={pageQueryInput.selected?.trim() || null}
-			payload={payload}
-			currentHref={location.href}
+			selectedId={jobId}
+			payload={{ ...payload, selectedJob, selectedJobId: jobId }}
+			currentHref={pageLocation.href}
 		/>
 	)
-}
-
-function usePageData() {
-	const { actorKey, pageQueryInput } = Route.useRouteContext()
-	return usePageQuery(pageQuery(actorKey, pageQueryInput)).data
 }

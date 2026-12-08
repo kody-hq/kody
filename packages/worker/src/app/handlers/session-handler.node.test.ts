@@ -7,6 +7,7 @@ import {
 import { createSessionHandler } from '#app/handlers/session.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import { executePreparedD1Batch } from '#worker/test-support/d1-prepared-batch.ts'
+import { featureFlagMap } from '#worker/test-support/feature-flag-map.ts'
 
 const testCookieSecret = 'test-cookie-secret-0123456789abcdef0123456789'
 const rememberedSession: AuthSession = {
@@ -92,19 +93,7 @@ test('session handler only renews remembered sessions after the renewal window',
 				avatarUrl: null,
 				roles: [],
 				permissions: [],
-				featureFlags: {
-					'files-workspace': false,
-					'demo-indicator': false,
-					profiles: false,
-					'mcp-skills-extension': false,
-					'mcp-events-extension': false,
-					'package-credential-suppliers': false,
-					'repo-push-queue': false,
-					'execution-contexts': false,
-					'publish-offload': false,
-					'credential-need-enforcement': false,
-					'credential-allowed-packages-safety-window': true,
-				},
+				featureFlags: featureFlagMap(),
 				organizations: [],
 				inviteCount: 0,
 			},

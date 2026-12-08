@@ -14,14 +14,16 @@ import {
 	type GrantPreset,
 } from '@kody-internal/shared/grant-presets.ts'
 import {
-	isOrgPermission,
-	withoutRetiredOrgPermissions,
+	readStoredOrgPermissions,
 	type OrgGrantResourceType,
 	type OrgPermission,
 	type OrgResourceType,
 } from '@kody-internal/shared/org-permissions.ts'
 import { mintPersonId } from '@kody-internal/shared/owner-person-ids.ts'
-import type { OrgRole } from '@kody-internal/shared/request-context.ts'
+import {
+	orgRoles,
+	type OrgRole,
+} from '@kody-internal/shared/request-context.ts'
 import { bumpAccessEpochStatement } from '#worker/authorization/access-compile.ts'
 import { normalizeUsername } from '#worker/identity/username.ts'
 import {
@@ -29,8 +31,13 @@ import {
 	FreeOrgLimitError,
 	MAX_FREE_ORGS_PER_USER,
 	liveFreeOwnedOrgCountSql,
+	compedSeatCapFullSql,
+	CompedSeatLimitError,
+	readFullCompedSeatCap,
 } from '#worker/orgs/billing.ts'
-import { getOrgHandleClaimError } from '#worker/orgs/org-handle-claim.ts'
+import { isSeatRole } from '#worker/orgs/admin-role-rules.ts'
+import { isActiveSiteAdmin } from '#worker/identity/permissions-db.ts'
+import { getOrgHandleClaim } from '#worker/orgs/org-handle-claim.ts'
 import type { OrgProfileVisibility } from '#worker/orgs/org-public-profile.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import {
@@ -77,7 +84,7 @@ export const grantSubjectTypes = [
 	'org',
 ] as const satisfies ReadonlyArray<GrantSubjectType>
 
-export function isGrantSubjectType(value: string): value is GrantSubjectType {
+function isGrantSubjectType(value: string): value is GrantSubjectType {
 	return (grantSubjectTypes as ReadonlyArray<string>).includes(value)
 }
 
@@ -88,7 +95,7 @@ export function isGrantSubjectType(value: string): value is GrantSubjectType {
  */
 export class GrantSubjectScopeError extends Error {}
 
-export function assertGrantSubjectInOrg(input: {
+function assertGrantSubjectInOrg(input: {
 	orgId: string
 	resourceType: string
 	subject: GrantSubject
@@ -145,7 +152,7 @@ function changesOf(result: unknown) {
  * Where a grant came from. `created` is the creator's own grant on a
  * resource they made; org transfer re-points or drops it.
  */
-export const grantOrigins = ['manual', 'created'] as const
+const grantOrigins = ['manual', 'created'] as const
 
 export type GrantOrigin = (typeof grantOrigins)[number]
 
@@ -158,6 +165,7 @@ export const grantResourceTypes = [
 	'memory',
 	'email',
 	'execution_context',
+	'machine_capability',
 	'org',
 ] as const
 
@@ -176,10 +184,8 @@ export function isGrantResourceType(value: string): value is GrantResourceType {
 	return (grantResourceTypes as ReadonlyArray<string>).includes(value)
 }
 
-const orgRoleValues = ['owner', 'admin', 'member', 'billing'] as const
-
 function isOrgRole(value: string): value is OrgRole {
-	return (orgRoleValues as ReadonlyArray<string>).includes(value)
+	return (orgRoles as ReadonlyArray<string>).includes(value)
 }
 
 function isGrantPreset(value: string): value is GrantPreset {
@@ -658,6 +664,7 @@ export async function updateOrgMemberRole(input: {
 		)
 		.bind(input.orgId, input.userId)
 		.first<{ role: OrgRole }>()
+	const guardSeat = isSeatRole(input.role)
 	const statement = input.protectLastOwner
 		? input.db
 				.prepare(
@@ -675,14 +682,31 @@ export async function updateOrgMemberRole(input: {
 				.prepare(
 					`UPDATE org_memberships
 					 SET role = ?
-					 WHERE org_id = ? AND user_id = ? AND deleted_at IS NULL`,
+					 WHERE org_id = ? AND user_id = ? AND deleted_at IS NULL${guardSeat ? seatRoleOrCompedSeatAvailableSql : ''}`,
 				)
-				.bind(input.role, input.orgId, input.userId)
+				.bind(
+					input.role,
+					input.orgId,
+					input.userId,
+					...(guardSeat ? [input.orgId] : []),
+				)
 	const results = await runBatch(input.db, [
 		statement,
 		bumpAccessEpochStatement(input.db, input.orgId),
 	])
 	if (!changesOf(results[0])) {
+		if (guardSeat && !input.protectLastOwner) {
+			const current = await input.db
+				.prepare(
+					`SELECT role FROM org_memberships
+					 WHERE org_id = ? AND user_id = ? AND deleted_at IS NULL`,
+				)
+				.bind(input.orgId, input.userId)
+				.first<{ role: OrgRole }>()
+			if (current && !isSeatRole(current.role)) {
+				await throwIfCompedSeatCapFull(input.db, input.orgId)
+			}
+		}
 		throw new Error(
 			input.protectLastOwner
 				? 'The last Owner cannot be demoted.'
@@ -716,8 +740,10 @@ export async function createOrg(input: {
 }) {
 	const slug = normalizeUsername(input.slug)
 	const profileVisibility = input.profileVisibility ?? 'public'
-	const slugError = await getOrgHandleClaimError(slug, input.db, input.env)
-	if (slugError) throw new OrgSlugValidationError(slugError)
+	const claim = await getOrgHandleClaim(slug, input.db, input.env, {
+		isSiteAdmin: () => isActiveSiteAdmin(input.db, input.createdByUserId),
+	})
+	if (claim.error) throw new OrgSlugValidationError(claim.error)
 	const orgId = mintPersonId()
 	const now = new Date().toISOString()
 	// New orgs start free. The two-free-org cap is checked inside the insert
@@ -769,6 +795,19 @@ export async function createOrg(input: {
 		action: 'org.created',
 		details: { slug, profile_visibility: profileVisibility },
 	})
+	if (claim.bypassedChecks.length > 0) {
+		await recordOrgAuditEvent(input.audit, {
+			orgId,
+			action: 'org.name_policy_bypassed',
+			targetUserId: input.createdByUserId,
+			details: {
+				slug,
+				surface: 'org_create',
+				site_admin_user_id: input.createdByUserId,
+				bypassed_checks: claim.bypassedChecks,
+			},
+		})
+	}
 	return { id: orgId, slug, profileVisibility }
 }
 
@@ -793,6 +832,9 @@ export async function createInvite(input: {
 }) {
 	if (!input.inviteeEmail && !input.inviteeUsername) {
 		throw new Error('An invite needs an invitee email or username.')
+	}
+	if (input.kind === 'membership' && isSeatRole(input.role ?? 'member')) {
+		await throwIfCompedSeatCapFull(input.db, input.orgId)
 	}
 	const id = crypto.randomUUID()
 	const now = new Date().toISOString()
@@ -915,7 +957,7 @@ function groupGrantRows(rows: ReadonlyArray<GrantJoinRow>): Array<GrantView> {
 		if (row.permission) grant.permissions.push(row.permission)
 	}
 	for (const grant of byId.values()) {
-		grant.permissions.sort()
+		grant.permissions = readStoredOrgPermissions(grant.permissions).sort()
 	}
 	return [...byId.values()]
 }
@@ -1009,12 +1051,15 @@ export async function addOrgMember(input: {
 		.bind(input.orgId, input.userId)
 		.first<{ ok: number }>()
 	const now = new Date().toISOString()
+	const guardSeat = !alreadyLive && isSeatRole(input.role)
 	const membershipStatements = [
+		bumpAccessEpochStatement(input.db, input.orgId),
 		input.db
 			.prepare(
 				`INSERT INTO org_memberships (
 					org_id, user_id, role, invited_by_user_id, created_at
-				) VALUES (?, ?, ?, ?, ?)
+				) SELECT ?, ?, ?, ?, ?
+				WHERE 1${guardSeat ? compedSeatAvailableSql : ''}
 				ON CONFLICT(org_id, user_id) DO UPDATE SET
 					deleted_at = NULL,
 					invited_by_user_id = excluded.invited_by_user_id,
@@ -1023,17 +1068,24 @@ export async function addOrgMember(input: {
 						ELSE excluded.role
 					END`,
 			)
-			.bind(input.orgId, input.userId, input.role, input.invitedByUserId, now),
-		bumpAccessEpochStatement(input.db, input.orgId),
+			.bind(
+				input.orgId,
+				input.userId,
+				input.role,
+				input.invitedByUserId,
+				now,
+				...(guardSeat ? [input.orgId] : []),
+			),
 	]
 	if (alreadyLive) {
 		await runBatch(input.db, membershipStatements)
 		return
 	}
-	await runAccessBatchWithAudit({
-		db: input.db,
+	const result = await runAppDbBatchWithOrgAudit({
+		appDb: input.db,
 		audit: input.audit,
 		statements: membershipStatements,
+		onlyIfChanged: true,
 		event: {
 			orgId: input.orgId,
 			action: 'member.added',
@@ -1041,6 +1093,28 @@ export async function addOrgMember(input: {
 			details: { role: input.role },
 		},
 	})
+	if (!result.changed) {
+		await throwIfCompedSeatCapFull(input.db, input.orgId)
+		throw new Error('That person could not be added to this organization.')
+	}
+}
+
+/** `AND NOT` the comped seat cap is full; binds the org id once. */
+const compedSeatCapNotFullSql = `NOT EXISTS (
+		SELECT 1 FROM orgs seat_o
+		WHERE seat_o.id = ? AND ${compedSeatCapFullSql('seat_o')}
+	)`
+
+const compedSeatAvailableSql = `
+	AND ${compedSeatCapNotFullSql}`
+
+/** Role changes into a seat pass when the row already holds a seat. */
+const seatRoleOrCompedSeatAvailableSql = `
+	AND (role IN ('owner', 'admin', 'member') OR ${compedSeatCapNotFullSql})`
+
+async function throwIfCompedSeatCapFull(db: D1Database, orgId: string) {
+	const cap = await readFullCompedSeatCap(db, orgId)
+	if (cap !== null) throw new CompedSeatLimitError(cap)
 }
 
 export type StoredInvite = {
@@ -1119,12 +1193,7 @@ function parseStoredInvite(row: InviteRow): StoredInvite {
 		? parseJsonStringList(row.permissions_json, `Invite ${row.id} permissions`)
 		: null
 	const permissions = permissionValues
-		? withoutRetiredOrgPermissions(permissionValues).map((permission) => {
-				if (!isOrgPermission(permission)) {
-					throw new Error(`Invite ${row.id} has permission ${permission}.`)
-				}
-				return permission
-			})
+		? readStoredOrgPermissions(permissionValues)
 		: null
 	return {
 		id: row.id,

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -13,6 +14,12 @@ import {
 	runDevJob,
 	runDevWebhook,
 } from '../src/dev-command.js'
+import {
+	devCallPath,
+	devStatusPath,
+	removeDevRegistration,
+	writeDevRegistration,
+} from '../src/dev/dev-registry.js'
 import { loadPackageManifest } from '../src/package-manifest.js'
 
 const fixtureRoot = join(
@@ -39,6 +46,98 @@ test('resolveCommand recognizes kody dev and --target', () => {
 		resolveCommand(['dev', '--reset-storage']).values['reset-storage'],
 		true,
 	)
+})
+
+test('kody dev job forwards its wait preference to the attached server', async () => {
+	const calls: Array<unknown> = []
+	const server = createServer(async (request, response) => {
+		response.setHeader('content-type', 'application/json')
+		if (request.url === devStatusPath) {
+			response.end(
+				JSON.stringify({ target: 'mock', package: { root: fixtureRoot } }),
+			)
+			return
+		}
+		if (request.url !== devCallPath) {
+			response.writeHead(404).end()
+			return
+		}
+		let body = ''
+		for await (const chunk of request) body += String(chunk)
+		const call = JSON.parse(body)
+		calls.push(call)
+		const result =
+			call.operation === 'jobList'
+				? { jobs: [{ id: 'fixture-job', name: 'heartbeat' }] }
+				: call.input.wait
+					? {
+							run_id: 'fixture-run',
+							status: 'completed',
+							execution: { ok: true },
+						}
+					: { run_id: 'fixture-run', status: 'in_progress' }
+		response.end(JSON.stringify({ result }))
+	})
+	await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+	const address = server.address()
+	assert.ok(address && typeof address !== 'string')
+	const cwd = process.cwd()
+	const previousCache = process.env.KODY_CACHE_DIR
+	const cache = await mkdtemp(join(tmpdir(), 'kody-dev-wait-'))
+	process.env.KODY_CACHE_DIR = cache
+	try {
+		await writeDevRegistration({
+			pid: process.pid,
+			origin: `http://127.0.0.1:${address.port}`,
+			port: address.port,
+			basePath: '',
+			target: 'mock',
+			root: fixtureRoot,
+		})
+		process.chdir(fixtureRoot)
+		let waitedOutput = ''
+		assert.equal(
+			await runCli(['dev', 'job', 'heartbeat', '--json'], {
+				stdout: (text) => {
+					waitedOutput += text
+				},
+				stderr: () => {},
+			}),
+			0,
+		)
+		assert.deepEqual(JSON.parse(waitedOutput), {
+			run_id: 'fixture-run',
+			status: 'completed',
+			execution: { ok: true },
+		})
+		let output = ''
+		assert.equal(
+			await runCli(['dev', 'job', 'heartbeat', '--no-wait', '--json'], {
+				stdout: (text) => {
+					output += text
+				},
+				stderr: () => {},
+			}),
+			0,
+		)
+		assert.deepEqual(calls, [
+			{ operation: 'jobList', input: {} },
+			{ operation: 'jobRunNow', input: { id: 'fixture-job', wait: true } },
+			{ operation: 'jobList', input: {} },
+			{ operation: 'jobRunNow', input: { id: 'fixture-job', wait: false } },
+		])
+		assert.deepEqual(JSON.parse(output), {
+			run_id: 'fixture-run',
+			status: 'in_progress',
+		})
+	} finally {
+		process.chdir(cwd)
+		await removeDevRegistration(fixtureRoot, process.pid, 'mock', cache)
+		if (previousCache === undefined) delete process.env.KODY_CACHE_DIR
+		else process.env.KODY_CACHE_DIR = previousCache
+		await new Promise<void>((resolve) => server.close(() => resolve()))
+		await rm(cache, { recursive: true, force: true })
+	}
 })
 
 test('loadPackageManifest reads four surfaces from the fixture', async () => {
@@ -70,6 +169,7 @@ test('kody dev check passes on the fixture', async () => {
 	})
 	assert.equal(code, 0)
 	assert.match(stdout, /passed/)
+	assert.match(stdout, /^Tip: Run `kody app check` while you develop/m)
 	assert.ok(sentFiles.includes('package.json'))
 })
 
@@ -89,6 +189,10 @@ test('kody dev check via CLI exits without leaving the mock server open', async 
 		)
 		assert.equal(code, 0)
 		assert.match(stdout, /"ok": true/)
+		assert.match(
+			JSON.parse(stdout).hints[0],
+			/^Run `kody app check` while you develop/,
+		)
 	} finally {
 		process.chdir(previous)
 	}
@@ -349,40 +453,54 @@ export default async function main() {
 	}
 })
 
-test('execute --invoke local export against mock', async () => {
-	const cache = await mkdtemp(join(tmpdir(), 'kody-invoke-mock-'))
-	const previous = process.env.KODY_CACHE_DIR
-	const cwd = process.cwd()
-	process.env.KODY_CACHE_DIR = cache
-	try {
-		process.chdir(fixtureRoot)
-		let stdout = ''
-		const code = await runCli(
-			[
-				'execute',
-				'--target',
-				'mock',
-				'--invoke',
-				'./greet',
-				'--params',
-				JSON.stringify({ name: 'kent' }),
-			],
-			{
-				stdout: (text) => {
-					stdout += text
+test(
+	'mock package exports do not fall back to scratch when local Kody is unavailable',
+	{
+		skip:
+			process.env.KODY_DEV_STUB_RUNTIME !== '1' &&
+			'Requires the offline stub runtime',
+	},
+	async () => {
+		const cache = await mkdtemp(join(tmpdir(), 'kody-invoke-mock-'))
+		const previous = process.env.KODY_CACHE_DIR
+		const cwd = process.cwd()
+		process.env.KODY_CACHE_DIR = cache
+		try {
+			process.chdir(fixtureRoot)
+			let stdout = ''
+			let stderr = ''
+			const code = await runCli(
+				[
+					'execute',
+					'--target',
+					'mock',
+					'--invoke',
+					'./greet',
+					'--params',
+					JSON.stringify({ name: 'kent' }),
+				],
+				{
+					stdout: (text) => {
+						stdout += text
+					},
+					stderr: (text) => {
+						stderr += text
+					},
 				},
-				stderr: () => {},
-			},
-		)
-		assert.equal(code, 0)
-		assert.match(stdout, /kent/)
-	} finally {
-		process.chdir(cwd)
-		if (previous === undefined) delete process.env.KODY_CACHE_DIR
-		else process.env.KODY_CACHE_DIR = previous
-		await rm(cache, { recursive: true, force: true, maxRetries: 10 })
-	}
-})
+			)
+			assert.equal(code, 1)
+			assert.match(
+				stdout + stderr,
+				/Local Kody is unavailable for package export execution/,
+			)
+		} finally {
+			process.chdir(cwd)
+			if (previous === undefined) delete process.env.KODY_CACHE_DIR
+			else process.env.KODY_CACHE_DIR = previous
+			await rm(cache, { recursive: true, force: true, maxRetries: 10 })
+		}
+	},
+)
 
 test('kody dev job --dry-run prints the plan without invoking', async () => {
 	const auth = await resolveDevAuth({

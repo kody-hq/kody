@@ -116,15 +116,12 @@ function createDeleteForkDb() {
 			is_private INTEGER NOT NULL DEFAULT 1,
 			is_internet_visible INTEGER NOT NULL DEFAULT 0,
 			locked_at TEXT,
+			codemods_opted_out_at TEXT,
+			redirect_page_to_app INTEGER NOT NULL DEFAULT 0,
 			deleted_at TEXT,
 
 			created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP),
 			updated_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP)
-		);
-		CREATE TABLE package_app_rate_limits (
-			bucket_key TEXT PRIMARY KEY,
-			window_start INTEGER NOT NULL,
-			count INTEGER NOT NULL
 		);
 		CREATE TABLE entity_sources (
 			id TEXT PRIMARY KEY NOT NULL,
@@ -147,6 +144,14 @@ function createDeleteForkDb() {
 			package_id TEXT NOT NULL,
 			created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP),
 			PRIMARY KEY (user_id, old_slug)
+		);
+		CREATE TABLE package_owner_redirects (
+			old_owner_id TEXT NOT NULL,
+			old_slug TEXT NOT NULL,
+			package_id TEXT NOT NULL,
+			transfer_id TEXT NOT NULL,
+			created_at TEXT NOT NULL,
+			PRIMARY KEY (old_owner_id, old_slug)
 		);
 		CREATE TABLE credential_mappings (
 			org_id TEXT NOT NULL,

@@ -1,11 +1,11 @@
 /** @jsxImportSource @emotion/react */
-import { connectSecretsInput } from '../connect-input.ts'
+import { Button } from '../components/button.tsx'
+import { connectSecretsHrefInput } from '../connect-input.ts'
 import {
 	approveSecretAccess,
 	rejectSecretAccess,
 } from '#start/server/account-mutations'
 import { useMatchedPageScope } from '../use-matched-page-scope.ts'
-import { routes } from '#universal/routes.ts'
 import { ErrorAgentPromptButton } from '../components/error-agent-prompt-button.tsx'
 import { buildHumanApprovalErrorAgentPrompt } from '#universal/error-agent-prompt-presets.ts'
 import { usePageInvalidation } from '../page-invalidation.ts'
@@ -15,9 +15,12 @@ import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useRouteContext } from '@tanstack/react-router'
 import { connectSecretsQuery } from '../connect-approval-queries.ts'
-import { SiteLink } from '../components/site-link.tsx'
 import type { AccountSecretsLoaderData } from '#universal/loader-data.ts'
 import { ConnectSecretsPlacementApproval } from './connect-secrets-placement.tsx'
+import {
+	ConnectSecretsOrg,
+	connectSecretsCredentialsHref,
+} from './connect-secrets-org.tsx'
 
 import {
 	type ApprovalAction,
@@ -31,8 +34,6 @@ import { colors, spacing } from '#universal/styles/tokens.ts'
 import {
 	cardCss,
 	getAccentCalloutCss,
-	getPrimaryButtonCss,
-	getSecondaryButtonCss,
 	pageDescriptionCss,
 	pageEyebrowCss,
 	pageHeaderCss,
@@ -52,16 +53,6 @@ const connectSecretsHeaderCss: CSSObject = {
 	textAlign: 'center' as const,
 }
 
-const connectSecretsPrimaryButtonCss = getPrimaryButtonCss({
-	size: 'lg',
-	weight: 'semibold',
-})
-
-const connectSecretsSecondaryButtonCss = getSecondaryButtonCss({
-	size: 'lg',
-	weight: 'semibold',
-})
-
 export function ConnectSecretsRoute({
 	initialData,
 }: {
@@ -77,10 +68,8 @@ export function ConnectSecretsRoute({
 	const [completed, setCompleted] = useState<ApprovalAction | null>(null)
 	const capture = useSubmitterScope()
 	const captureScope = () => ({
-		queryKey: connectSecretsQuery(
-			actorKey,
-			connectSecretsInput(new URL(href, 'https://kody.local').search),
-		).queryKey,
+		queryKey: connectSecretsQuery(actorKey, connectSecretsHrefInput(href))
+			.queryKey,
 		invalidate: invalidatePages,
 	})
 	const reconcile = async (
@@ -120,13 +109,8 @@ export function ConnectSecretsRoute({
 		const isCurrent = capture()
 		setMessage(null)
 		try {
-			const url = new URL(href, 'https://kody.local')
-			const input = {
-				data: {
-					orgSlug: url.searchParams.get('org') ?? undefined,
-					refresh: connectSecretsInput(url.search),
-				},
-			}
+			const refresh = connectSecretsHrefInput(href)
+			const input = { data: { orgSlug: refresh.orgSlug, refresh } }
 			if (action === 'approve') await approve.mutateAsync(input)
 			else await reject.mutateAsync(input)
 			if (isCurrent()) setCompleted(action)
@@ -182,7 +166,7 @@ export function ConnectSecretsRoute({
 					{fullyAllowed
 						? 'Kody can send this saved secret to the hosts below.'
 						: leftoverInvalid
-							? 'Valid hosts were allowed. Invalid hosts from this link were not written to the allowlist — copy the approval link again if it was truncated.'
+							? 'Valid hosts were allowed. Invalid hosts from this link were not written to the allowlist. Copy the approval link again if it was truncated.'
 							: onlyInvalid
 								? 'Kody did not treat these values as hosts you can allow. Copy the approval link again if it was truncated.'
 								: completed === 'reject'
@@ -193,7 +177,9 @@ export function ConnectSecretsRoute({
 				</p>
 			</header>
 
-			{data?.approvalError ? (
+			{completed ? null : <ConnectSecretsOrg data={data} href={href} />}
+
+			{data?.approvalError && !data.approvalOtherOrgs?.length ? (
 				<section
 					css={{
 						...cardCss,
@@ -294,8 +280,7 @@ export function ConnectSecretsRoute({
 										<li key={entry.host}>
 											<strong css={{ color: colors.text }}>{entry.host}</strong>
 											<span css={{ color: colors.textMuted }}>
-												{' '}
-												— {entry.message}
+												: {entry.message}
 											</span>
 										</li>
 									))}
@@ -304,12 +289,13 @@ export function ConnectSecretsRoute({
 						) : null}
 					</div>
 					{showBackToSecrets ? (
-						<SiteLink
-							href={routes.accountCredentials.href()}
-							css={connectSecretsSecondaryButtonCss}
+						<Button
+							href={connectSecretsCredentialsHref(data)}
+							variant="secondary"
+							size="md"
 						>
 							Back to credentials
-						</SiteLink>
+						</Button>
 					) : (
 						<div
 							css={{
@@ -319,29 +305,31 @@ export function ConnectSecretsRoute({
 							}}
 						>
 							{hosts.length > 0 && completed !== 'approve' ? (
-								<button
+								<Button
 									type="button"
 									disabled={submittingAction != null}
 									onClick={() => {
 										void submitApproval('approve')
 									}}
-									css={connectSecretsPrimaryButtonCss}
+									variant="primary"
+									size="md"
 								>
 									{submittingAction === 'approve'
 										? 'Allowing access…'
 										: allowHostsButtonLabel(hosts.length, rejectedHosts.length)}
-								</button>
+								</Button>
 							) : null}
-							<button
+							<Button
 								type="button"
 								disabled={submittingAction != null}
 								onClick={() => {
 									void submitApproval('reject')
 								}}
-								css={connectSecretsSecondaryButtonCss}
+								variant="secondary"
+								size="md"
 							>
 								Reject
-							</button>
+							</Button>
 						</div>
 					)}
 				</section>

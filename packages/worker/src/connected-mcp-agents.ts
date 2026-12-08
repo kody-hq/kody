@@ -1,4 +1,5 @@
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	type ConnectedMcpAgent,
 	labelInboundMcpClient,
@@ -19,8 +20,9 @@ import {
 	type OAuthGrantListItem,
 } from '#worker/oauth-grants.ts'
 import { grantMatchesConsentOrg } from '#worker/orgs/oauth-grant.ts'
+import { mapWithConcurrency } from '#worker/concurrency.ts'
 
-export type ConnectedMcpAgentListItem = ConnectedMcpAgent & {
+type ConnectedMcpAgentListItem = ConnectedMcpAgent & {
 	grantIds: Array<string>
 }
 
@@ -28,6 +30,23 @@ export type InboundMcpConnectionState = {
 	uniqueClientCount: number
 	agents: Array<ConnectedMcpAgentListItem>
 	listingFailed?: boolean
+}
+
+/** Check for a grant with a client ID across orgs, without classifying it. */
+export async function hasInboundMcpConnection(
+	helpers: OAuthGrantListHelpers | undefined,
+	userId: OwnerId,
+): Promise<boolean> {
+	if (!helpers) return false
+	let cursor: string | undefined
+	do {
+		const page = await helpers.listUserGrants(userId, { cursor })
+		if (page.items.some((grant) => grant.id && grant.clientId?.trim())) {
+			return true
+		}
+		cursor = page.cursor
+	} while (cursor)
+	return false
 }
 
 /**
@@ -67,20 +86,24 @@ export async function loadInboundMcpConnectionState(
 				? listInboundMcpConnectionLastUsed({
 						env: options.env,
 						userId,
-					}).catch(() => new Map<string, string>())
+					}).catch((error: unknown) => {
+						reportHandledError('load-inbound-mcp-connection-last-used', error)
+						return new Map<string, string>()
+					})
 				: Promise.resolve(new Map<string, string>()),
 		])
 		return await labelInboundMcpGrants(helpers, grants, lastUsedByClientId)
-	} catch {
+	} catch (error) {
+		reportHandledError('load-inbound-mcp-connection-state', error)
 		return { uniqueClientCount: 0, agents: [], listingFailed: true }
 	}
 }
 
 /**
  * Kinds of the person's connected agents across all orgs, for counting
- * ecosystems. Pages grants keeping only each client's first redirect URI, so
- * a person with many grants never holds every grant (and its metadata) at
- * once. Throws when listing fails.
+ * ecosystems. Keeps the first nonempty grant redirect URI for each client,
+ * then classifies it with best-effort client metadata. Throws when listing
+ * grants fails.
  */
 export async function loadInboundMcpAgentKinds(
 	helpers: OAuthGrantListHelpers,
@@ -103,10 +126,9 @@ export async function loadInboundMcpAgentKinds(
 		}
 		cursor = page.cursor
 	} while (cursor)
-	const clientCache = new Map<string, OAuthClientInfo | null>()
 	const kinds = new Array<Pick<ConnectedMcpAgent, 'kind'>>()
 	for (const [clientId, grantRedirectUri] of redirectUriByClient) {
-		const client = await lookupClientBestEffort(helpers, clientCache, clientId)
+		const client = await lookupClientBestEffort(helpers, clientId)
 		const labeled = labelInboundMcpClient({
 			clientId,
 			clientName: client?.clientName,
@@ -129,7 +151,7 @@ export async function revokeConnectedMcpAgent(input: {
 	userId: OwnerId
 	clientId: string
 	orgId?: OwnerId
-	env?: UserMeterEnv
+	env?: UserMeterEnv & { APP_DB?: D1Database }
 }): Promise<
 	| { revoked: number; clientRemains: boolean }
 	| { error: 'not_found'; clientRemains: boolean }
@@ -144,7 +166,12 @@ export async function revokeConnectedMcpAgent(input: {
 		return { error: 'not_found', clientRemains: clientGrants.length > 0 }
 	}
 	for (const grant of grants) {
-		await revokeOAuthGrant(input.helpers, grant.id, input.userId)
+		await revokeOAuthGrant(
+			input.helpers,
+			grant.id,
+			input.userId,
+			input.env?.APP_DB,
+		)
 	}
 	const clientRemains = clientGrants.length > grants.length
 	if (clientRemains) return { revoked: grants.length, clientRemains }
@@ -153,7 +180,9 @@ export async function revokeConnectedMcpAgent(input: {
 			env: input.env,
 			userId: input.userId,
 			clientId: input.clientId,
-		}).catch(() => undefined)
+		}).catch((error: unknown) =>
+			reportHandledError('revoke-connected-mcp-agent-forget-last-used', error),
+		)
 	}
 	return { revoked: grants.length, clientRemains }
 }
@@ -171,26 +200,28 @@ async function labelInboundMcpGrants(
 		else byClient.set(grant.clientId, [grant])
 	}
 
-	const clientCache = new Map<string, OAuthClientInfo | null>()
-	const agents = new Array<ConnectedMcpAgentListItem>()
-	for (const [clientId, clientGrants] of byClient) {
-		const client = await lookupClientBestEffort(helpers, clientCache, clientId)
-		const labeled = labelInboundMcpClient({
-			clientId,
-			clientName: client?.clientName,
-			redirectUris: client?.redirectUris,
-			clientUri: client?.clientUri,
-			grantRedirectUri: firstGrantRedirectUri(clientGrants),
-		})
-		agents.push({
-			clientId,
-			grantIds: clientGrants.map((grant) => grant.id),
-			label: labeled.label,
-			kind: labeled.kind,
-			connectedAt: earliestGrantCreatedAt(clientGrants),
-			lastUsedAt: lastUsedByClientId.get(clientId) ?? null,
-		})
-	}
+	const agents = await mapWithConcurrency(
+		[...byClient],
+		6,
+		async ([clientId, clientGrants]) => {
+			const client = await lookupClientBestEffort(helpers, clientId)
+			const labeled = labelInboundMcpClient({
+				clientId,
+				clientName: client?.clientName,
+				redirectUris: client?.redirectUris,
+				clientUri: client?.clientUri,
+				grantRedirectUri: firstGrantRedirectUri(clientGrants),
+			})
+			return {
+				clientId,
+				grantIds: clientGrants.map((grant) => grant.id),
+				label: labeled.label,
+				kind: labeled.kind,
+				connectedAt: earliestGrantCreatedAt(clientGrants),
+				lastUsedAt: lastUsedByClientId.get(clientId) ?? null,
+			}
+		},
+	)
 
 	agents.sort(compareConnectedAgents)
 	return {
@@ -201,20 +232,13 @@ async function labelInboundMcpGrants(
 
 async function lookupClientBestEffort(
 	helpers: OAuthGrantListHelpers,
-	cache: Map<string, OAuthClientInfo | null>,
 	clientId: string,
 ): Promise<OAuthClientInfo | null> {
-	if (cache.has(clientId)) return cache.get(clientId) ?? null
-	if (!helpers.lookupClient) {
-		cache.set(clientId, null)
-		return null
-	}
+	if (!helpers.lookupClient) return null
 	try {
-		const client = await helpers.lookupClient(clientId)
-		cache.set(clientId, client)
-		return client
-	} catch {
-		cache.set(clientId, null)
+		return await helpers.lookupClient(clientId)
+	} catch (error) {
+		reportHandledError('lookup-client-best-effort', error)
 		return null
 	}
 }

@@ -91,7 +91,7 @@ const workbookFormulaArguments: Readonly<Record<string, string>> = {
 }
 
 export function getWorkbookFormulaArguments(
-	functions: readonly IFunctionInfo[],
+	functions: ReadonlyArray<IFunctionInfo>,
 ) {
 	const hints: Record<string, string> = Object.create(null)
 	for (const { functionName, functionParameter } of functions) {
@@ -111,7 +111,7 @@ export function getWorkbookFormulaArguments(
 
 export function workbookFormulaAtCaret(beforeCaret: string) {
 	if (!beforeCaret.startsWith('=')) return undefined
-	const frames: { name?: string; argument: number }[] = []
+	const frames: Array<{ name?: string; argument: number }> = []
 	const tokens =
 		/"(?:[^"]|"")*(?:"|$)|'(?:[^']|'')*(?:'|$)|(?<![a-z0-9_.])([a-z][a-z0-9_.]*)\s*\(|[()[\]{},]/gi
 	for (const [token, name] of beforeCaret.matchAll(tokens)) {

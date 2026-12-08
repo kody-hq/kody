@@ -1,6 +1,7 @@
 import { defineDomain } from '#mcp/capabilities/define-domain.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import { webhookDeliveryListCapability } from './webhook-delivery-list.ts'
+import { webhookEndpointDeleteCapability } from './webhook-endpoint-delete.ts'
 import { webhookListCapability } from './webhook-list.ts'
 import { webhookUrlApplyCapability } from './webhook-url-apply.ts'
 import { webhookUrlMintCapability } from './webhook-url-mint.ts'
@@ -34,6 +35,7 @@ export const webhooksDomain = defineDomain({
 		webhookUrlRotateCapability,
 		webhookUrlApplyCapability,
 		webhookDeliveryListCapability,
+		webhookEndpointDeleteCapability,
 		webhookSyntheticDispatchCapability,
 	],
 })

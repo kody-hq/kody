@@ -1,5 +1,10 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { requirePackageIdFromJobId } from '#worker/jobs/package-job-id.ts'
+import type { TransferReleaseReview } from '#worker/package-transfer/release-plan.ts'
+import type { PackageTransferTimings } from '#worker/package-transfer/timings.ts'
+import type { prepareTransferReleaseCutover } from '#worker/package-transfer/release-cutover.ts'
+import { StagedTransferCredentialNeedsUnavailable } from '#worker/package-transfer/staged-credential-needs.ts'
 import type {
 	McpHubServerImportResult,
 	McpHubServerTransfer,
@@ -8,6 +13,7 @@ import { buildOrgTransferBackup, orgTransferBackupKey } from './backup.ts'
 import { buildOrgTransferStatements } from './batch.ts'
 import type { OrgTransferFinding } from './findings.ts'
 import {
+	type EnablementTransferMode,
 	type OrgTransferLogoCopy,
 	type OrgTransferPlan,
 	planOrgTransfer,
@@ -34,6 +40,8 @@ export type OrgTransferAuditEvent = {
 	orgId: string
 	action: string
 	details: Record<string, unknown>
+	credentialId?: string
+	packageId?: string
 }
 
 /**
@@ -42,6 +50,22 @@ export type OrgTransferAuditEvent = {
  * failures at each step.
  */
 export type OrgTransferEffects = {
+	prepareReleaseCutover?(input: {
+		from: OwnerId
+		to: OwnerId
+		actorUserId: string
+		now: string
+		review: TransferReleaseReview
+		transferId: string
+	}): ReturnType<typeof prepareTransferReleaseCutover>
+	reviewReleases?(input: {
+		plan: OrgTransferPlan
+		snapshot: OrgTransferSnapshot
+		actorUserId: string
+		expectedFingerprint?: string
+		canStage: boolean
+		details: Record<string, unknown>
+	}): Promise<TransferReleaseReview>
 	withWriteLease<T>(ownerId: OwnerId, write: () => Promise<T>): Promise<T>
 	loadSnapshot(input: {
 		from: OrgTransferOrg
@@ -109,10 +133,69 @@ export type OrgTransferEffects = {
 	afterCommit(input: {
 		plan: OrgTransferPlan
 		cleanupOrphans: boolean
+		scoped: boolean
 	}): Promise<OrgTransferPostCommitResult>
 }
 
-export type OrgTransferOutcome = 'planned' | 'refused' | 'failed' | 'applied'
+/**
+ * Narrows a transfer to part of the source org (adminPackageTransfer). The
+ * planner, backup, storage copy, job hand-off, batch, and post-commit stay
+ * shared; the scope picks rows, adds findings, and adds batch statements.
+ */
+export type OrgTransferScope = {
+	/**
+	 * Reads only the rows the scope can move or clash with, instead of
+	 * `effects.loadSnapshot`'s whole source and target orgs. Dry run and apply
+	 * both plan from it, so the fingerprint covers the same rows.
+	 */
+	loadSnapshot?(input: {
+		from: OrgTransferOrg
+		to: OrgTransferOrg
+		actorUserId: string
+	}): Promise<OrgTransferSnapshot>
+	narrow(snapshot: OrgTransferSnapshot): OrgTransferSnapshot
+	enablementMode?: EnablementTransferMode
+	/** Extra findings plus details folded into the fingerprinted summary. */
+	review(input: {
+		plan: OrgTransferPlan
+		snapshot: OrgTransferSnapshot
+	}): Promise<{
+		clashes: Array<OrgTransferFinding>
+		blockers: Array<OrgTransferFinding>
+		warnings: Array<OrgTransferFinding>
+		details: Record<string, unknown>
+	}>
+	/** Rows the narrowed plan orphans are the moved packages' own; delete them. */
+	cleanupOrphans: boolean
+	/** Keep `saved_packages.is_internet_visible` instead of clearing it. */
+	keepInternetVisibility: boolean
+	statements(input: {
+		db: D1Database
+		plan: OrgTransferPlan
+		details: Record<string, unknown>
+		backupKey: string | null
+		actorUserId: string
+		fingerprint: string
+		now: string
+	}): Array<D1PreparedStatement>
+	auditActions: { out: string; in: string }
+	fenceIntegrationRefresh?: boolean
+	/**
+	 * Apply-only checks outside the fingerprint (budget-bound scans). Any
+	 * finding refuses the apply under the write lease.
+	 */
+	gate?(input: {
+		plan: OrgTransferPlan
+		details: Record<string, unknown>
+	}): Promise<Array<OrgTransferFinding>>
+	/** Freeze each copied StorageRunner for the copy and commit. */
+	freezeStorage?: {
+		freeze(input: { userId: OwnerId; storageId: string }): Promise<void>
+		unfreeze(input: { userId: OwnerId; storageId: string }): Promise<void>
+	}
+}
+
+type OrgTransferOutcome = 'planned' | 'refused' | 'failed' | 'applied'
 
 /** Apply's pre-commit steps, in order. */
 export const orgTransferSteps = [
@@ -125,7 +208,7 @@ export const orgTransferSteps = [
 	'commit',
 ] as const
 
-export type OrgTransferStep = (typeof orgTransferSteps)[number]
+type OrgTransferStep = (typeof orgTransferSteps)[number]
 
 /**
  * A failure before the batch committed: nothing moved. `failed_undo` lists
@@ -134,7 +217,7 @@ export type OrgTransferStep = (typeof orgTransferSteps)[number]
  * came before the backup step; when the backup step itself failed, the
  * object may or may not exist.
  */
-export type OrgTransferFailure = {
+type OrgTransferFailure = {
 	committed: false
 	failed_step: OrgTransferStep
 	failed_undo?: Array<string>
@@ -159,7 +242,7 @@ export type OrgTransferResult = {
 	mcpConnections: Array<OrgTransferMcpConnection>
 }
 
-export class OrgTransferRefusedError extends Error {
+class OrgTransferRefusedError extends Error {
 	override readonly name = 'OrgTransferRefusedError'
 }
 
@@ -216,22 +299,130 @@ async function planWithFingerprint(input: {
 	effects: OrgTransferEffects
 	from: OrgTransferOrg
 	to: OrgTransferOrg
+	actorUserId: string
 	skipOrphans: boolean
 	expectedFingerprint: string | undefined
+	mode: OrgTransferMode
+	scope?: OrgTransferScope
+	planningSignal?: AbortSignal
+	finishGraph?: () => void
 }) {
+	const { from, to, actorUserId } = input
+	const snapshot = await (input.scope?.loadSnapshot
+		? input.scope.loadSnapshot({ from, to, actorUserId })
+		: input.effects.loadSnapshot({ from, to }))
+	input.planningSignal?.throwIfAborted()
 	const plan = await addStorageClashes(
 		input.effects,
 		planOrgTransfer(
-			await input.effects.loadSnapshot({ from: input.from, to: input.to }),
+			input.scope ? input.scope.narrow(snapshot) : snapshot,
+			input.scope?.enablementMode,
 		),
 	)
+	input.planningSignal?.throwIfAborted()
+	let details: Record<string, unknown> = {}
+	if (input.scope) {
+		const reviewed = await input.scope.review({ plan, snapshot })
+		input.planningSignal?.throwIfAborted()
+		plan.clashes.push(...reviewed.clashes)
+		plan.blockers.push(...reviewed.blockers)
+		plan.warnings.push(...reviewed.warnings)
+		details = reviewed.details
+	}
 	const summary = summarizeOrgTransferPlan(plan)
+	if (input.scope) summary.scope = details
+	input.finishGraph?.()
+	const review =
+		plan.moves.saved_packages.length > 0
+			? await input.effects.reviewReleases?.({
+					plan,
+					snapshot,
+					actorUserId: input.actorUserId,
+					expectedFingerprint: input.expectedFingerprint,
+					canStage:
+						input.mode === 'dry-run' && input.expectedFingerprint === undefined,
+					details,
+				})
+			: undefined
+	input.planningSignal?.throwIfAborted()
+	if (review) {
+		summary.package_releases = review.reports
+		const carriedApprovalIds = new Set(
+			review.reviewed.flatMap((pkg) =>
+				pkg.approvals.carried.map((approval) => String(approval['id'])),
+			),
+		)
+		for (const orphan of summary.orphans) {
+			if (
+				orphan.table === 'package_capability_approvals' &&
+				carriedApprovalIds.has(orphan.key)
+			) {
+				orphan.reason =
+					'Source approval is replaced by a carried approval in the target organization.'
+			}
+		}
+		const staged = new Set(
+			review.reviewed.flatMap((pkg) =>
+				'stage' in pkg.release ? [pkg.id] : [],
+			),
+		)
+		const carried = new Set(
+			review.reviewed
+				.filter((pkg) => pkg.approvals.keepInternetVisible)
+				.map((pkg) => pkg.id),
+		)
+		const packageIdByName = new Map(
+			plan.moves.saved_packages.map((row) => [
+				String(row['name']),
+				String(row['id']),
+			]),
+		)
+		summary.warnings = summary.warnings.filter((warning) => {
+			const id = warning.subject
+				? packageIdByName.get(warning.subject)
+				: undefined
+			return (
+				id === undefined ||
+				!(
+					(warning.code === 'package_manifest_scope_stale' && staged.has(id)) ||
+					(warning.code === 'internet_visibility_cleared' && carried.has(id))
+				)
+			)
+		})
+	}
 	const fingerprint = await fingerprintOrgTransferSummary(summary)
+	input.planningSignal?.throwIfAborted()
 	const refusals: Array<OrgTransferFinding> = [
 		...plan.clashes,
 		...plan.blockers,
 	]
-	if (plan.orphans.length > 0 && !input.skipOrphans) {
+	for (const pkg of review?.reviewed ?? []) {
+		if ('failure' in pkg.release && pkg.release.message) {
+			refusals.push({
+				code:
+					pkg.release.failure === 'pinned_dependency_stays_in_source'
+						? pkg.release.failure
+						: 'plan_drifted',
+				message: pkg.release.message,
+			})
+		}
+	}
+	if (
+		review &&
+		!(input.mode === 'dry-run' && input.expectedFingerprint === undefined) &&
+		!review.hasReviewedPlan
+	) {
+		refusals.push({
+			code: 'plan_drifted',
+			message:
+				'The staged transfer plan is missing or expired. Run a fresh dry run.',
+		})
+	}
+	if (
+		plan.orphans.length > 0 &&
+		!input.skipOrphans &&
+		!input.scope?.cleanupOrphans
+	) {
 		refusals.push({
 			code: 'orphans_present',
 			message: `${plan.orphans.length} orphaned row(s) found; pass skipOrphans to leave them out and clean them up.`,
@@ -243,10 +434,18 @@ async function planWithFingerprint(input: {
 	) {
 		refusals.push({
 			code: 'plan_drifted',
-			message: `The plan changed since expectedFingerprint ${input.expectedFingerprint} (now ${fingerprint}); dry-run again and review it.`,
+			message: `The plan changed since expectedFingerprint ${input.expectedFingerprint} (now ${fingerprint}). Run a fresh dry run and review it.`,
 		})
 	}
-	return { plan, summary, fingerprint, refusals }
+	if (
+		review &&
+		input.mode === 'dry-run' &&
+		input.expectedFingerprint === undefined &&
+		refusals.length === 0
+	) {
+		await review.remember(fingerprint)
+	}
+	return { plan, summary, fingerprint, refusals, details, review }
 }
 
 function notApplied(input: {
@@ -303,24 +502,45 @@ export async function runOrgResourceTransfer(input: {
 	/** Apply refuses unless the plan still hashes to this. */
 	expectedFingerprint?: string
 	now?: () => Date
+	scope?: OrgTransferScope
+	transferId?: string
+	applyGate?: () => Promise<Array<OrgTransferFinding>>
+	planningSignal?: AbortSignal
+	timings?: PackageTransferTimings
 }): Promise<OrgTransferResult> {
 	const { db, effects } = input
 	const now = input.now ?? (() => new Date())
 	if (input.fromOrgId === input.toOrgId) {
 		throw new OrgTransferRefusedError('Source and target org are the same.')
 	}
+	const finishGraph = input.timings?.start('graph')
 	const from = await resolveOrg(db, input.fromOrgId, 'source')
+	input.planningSignal?.throwIfAborted()
 	const to = await resolveOrg(db, input.toOrgId, 'target')
+	input.planningSignal?.throwIfAborted()
 
 	if (input.mode === 'dry-run') {
 		const planned = await planWithFingerprint({
 			effects,
 			from,
 			to,
+			actorUserId: input.actorUserId,
 			skipOrphans: input.skipOrphans,
 			expectedFingerprint: input.expectedFingerprint,
+			mode: 'dry-run',
+			scope: input.scope,
+			planningSignal: input.planningSignal,
+			finishGraph,
 		})
-		return notApplied({ mode: 'dry-run', outcome: 'planned', ...planned })
+		return notApplied({
+			mode: 'dry-run',
+			outcome: planned.refusals.some(
+				(refusal) => refusal.code === 'pinned_dependency_stays_in_source',
+			)
+				? 'refused'
+				: 'planned',
+			...planned,
+		})
 	}
 
 	// A fixed lock order keeps two opposite transfers from deadlocking.
@@ -347,15 +567,64 @@ async function applyUnderLease(input: {
 	skipOrphans: boolean
 	expectedFingerprint: string | undefined
 	now: () => Date
+	scope?: OrgTransferScope
+	transferId?: string
+	applyGate?: () => Promise<Array<OrgTransferFinding>>
 }): Promise<OrgTransferResult> {
-	const { db, effects, from, to } = input
-	const { plan, summary, fingerprint, refusals } = await planWithFingerprint({
+	const { db, effects, from, to, scope } = input
+	const cleanupOrphans = input.skipOrphans || scope?.cleanupOrphans === true
+	const {
+		plan,
+		summary,
+		fingerprint,
+		refusals,
+		details: scopeDetails,
+		review,
+	} = await planWithFingerprint({
 		effects,
 		from,
 		to,
+		actorUserId: input.actorUserId,
 		skipOrphans: input.skipOrphans,
 		expectedFingerprint: input.expectedFingerprint,
+		mode: 'apply',
+		scope,
 	})
+	if (refusals.length === 0 && scope?.gate) {
+		refusals.push(...(await scope.gate({ plan, details: scopeDetails })))
+	}
+	if (refusals.length === 0 && input.applyGate) {
+		refusals.push(...(await input.applyGate()))
+	}
+	let cutover:
+		| Awaited<ReturnType<typeof prepareTransferReleaseCutover>>
+		| undefined
+	if (
+		refusals.length === 0 &&
+		review?.reviewed.some((pkg) => 'stage' in pkg.release)
+	) {
+		try {
+			if (!effects.prepareReleaseCutover)
+				throw new Error('Staged release cutover is unavailable.')
+			cutover = await effects.prepareReleaseCutover({
+				from: from.id,
+				to: to.id,
+				actorUserId: input.actorUserId,
+				now: input.now().toISOString(),
+				review,
+				transferId: input.transferId ?? fingerprint,
+			})
+		} catch (error) {
+			reportHandledError('verify-staged-transfer-release', error)
+			refusals.push({
+				code: 'plan_drifted',
+				message:
+					error instanceof StagedTransferCredentialNeedsUnavailable
+						? error.message
+						: 'The staged release expired or no longer matches the reviewed plan. Run a fresh dry run.',
+			})
+		}
+	}
 	if (refusals.length > 0) {
 		return notApplied({
 			mode: 'apply',
@@ -400,6 +669,17 @@ async function applyUnderLease(input: {
 		}
 		step = 'storage_copy'
 		for (const copy of plan.storageCopies) {
+			if (scope?.freezeStorage) {
+				const target = { userId: from.id, storageId: copy.storageId }
+				await scope.freezeStorage.freeze(target)
+				// On success the source copy stays frozen until post-commit clears
+				// it and the freeze ttl ends, so a late writer retries against the
+				// new owner instead of landing in the old copy.
+				compensations.push({
+					label: `unfreeze ${copy.storageId}`,
+					run: () => scope.freezeStorage!.unfreeze(target),
+				})
+			}
 			const clearTarget: Compensation = {
 				label: `storage ${copy.storageId}`,
 				run: () =>
@@ -497,24 +777,90 @@ async function applyUnderLease(input: {
 			counts: summary.counts,
 			orphans_cleaned: plan.orphans.length,
 		}
+		const auditActions = scope?.auditActions ?? {
+			out: 'org.resources_transferred_out',
+			in: 'org.resources_transferred_in',
+		}
+		const auditDetails = scope ? { ...details, ...scopeDetails } : details
 		const audit = effects.planAudit([
-			{ orgId: from.id, action: 'org.resources_transferred_out', details },
-			{ orgId: to.id, action: 'org.resources_transferred_in', details },
+			{ orgId: from.id, action: auditActions.out, details: auditDetails },
+			{ orgId: to.id, action: auditActions.in, details: auditDetails },
+			...(cutover?.audit ?? []),
+			...(scope?.fenceIntegrationRefresh
+				? plan.moves.user_integrations.flatMap((row) => {
+						const credentialId = String(row['id'])
+						const connection = { from_org_id: from.id, to_org_id: to.id }
+						return [
+							{
+								orgId: from.id,
+								action: 'credential.transferred_out',
+								credentialId,
+								details: connection,
+							},
+							{
+								orgId: to.id,
+								action: 'credential.transferred_in',
+								credentialId,
+								details: connection,
+							},
+						]
+					})
+				: []),
 		])
 		await db.batch(
 			buildOrgTransferStatements({
 				db,
 				plan,
 				sealed,
-				cleanupOrphans: input.skipOrphans,
+				cleanupOrphans,
 				now: input.now().toISOString(),
+				keepInternetVisibility: scope?.keepInternetVisibility === true,
+				fenceIntegrationRefresh: scope?.fenceIntegrationRefresh === true,
 				auditStatements: audit.statements,
 				pinnedWipeStatements: pinnedWipes.statements,
+				releaseStatements: cutover?.statements,
+				scopeStatements:
+					!scope && input.transferId
+						? [
+								db
+									.prepare(`INSERT INTO package_transfers (
+						id, from_org_id, to_org_id, actor_user_id, package_ids_json, redirects_json,
+						fingerprint, backup_key, created_at
+					) VALUES (?, ?, ?, ?, ?, '[]', ?, ?, ?)`)
+									.bind(
+										input.transferId,
+										from.id,
+										to.id,
+										input.actorUserId,
+										JSON.stringify(summary.packages.map(({ id }) => id)),
+										fingerprint,
+										backupKey,
+										input.now().toISOString(),
+									),
+							]
+						: scope?.statements({
+								db,
+								plan,
+								details: scopeDetails,
+								backupKey,
+								actorUserId: input.actorUserId,
+								fingerprint,
+								now: input.now().toISOString(),
+							}),
 			}),
 		)
-		await audit.deliver().catch(() => {})
-		await pinnedWipes.afterCommit().catch(() => {})
+		await audit
+			.deliver()
+			.catch((error: unknown) =>
+				reportHandledError('deliver-org-transfer-audit', error),
+			)
+		await pinnedWipes
+			.afterCommit()
+			.catch((error: unknown) =>
+				reportHandledError('wipe-org-transfer-pinned-connections', error),
+			)
 	} catch (error) {
+		reportHandledError('apply-org-transfer-step', error)
 		const failedUndo = await runCompensations(compensations)
 		return notApplied({
 			mode: 'apply',
@@ -535,7 +881,7 @@ async function applyUnderLease(input: {
 	// The move is durable now: an unexpected failure here must still return
 	// the committed result and backup key.
 	const after = await effects
-		.afterCommit({ plan, cleanupOrphans: input.skipOrphans })
+		.afterCommit({ plan, cleanupOrphans, scoped: input.scope !== undefined })
 		.catch((error: unknown): OrgTransferPostCommitResult => ({
 			leftovers: {},
 			warnings: [

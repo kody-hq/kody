@@ -52,7 +52,7 @@ function color(value: string) {
 function editableRuns(
 	paragraph: Element,
 	width: number,
-): PptxGenJS.TextProps[] {
+): Array<PptxGenJS.TextProps> {
 	const align = (paragraph as HTMLElement).style.textAlign
 	const alignment =
 		align === 'center' || align === 'right' || align === 'justify'

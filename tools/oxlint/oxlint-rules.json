@@ -39,21 +39,93 @@
 			}
 		],
 		"kody-custom/enforce-import-boundaries": "error",
+		"kody-custom/page-reads-start-in-loader": "error",
 		"kody-custom/user-meter-budget-check-via-helper": "error",
 		"kody-custom/no-example-identifier": "error",
 		"kody-custom/no-inline-type-only-import": "error",
+		"kody-custom/no-isolate-promise-memo": "error",
 		"kody-custom/no-literal-frame-src": "error",
 		"kody-custom/no-nonretryable-error-name": "error",
 		"kody-custom/no-oversized-guide-section": "error",
+		"kody-custom/no-raw-button-style": "error",
+		"kody-custom/prefer-shared-button": "error",
+		"kody-custom/prefer-spacing-tokens": "error",
+		"kody-custom/no-bare-effect": "error",
+		"kody-custom/no-raw-dialog": "error",
+		"kody-custom/no-raw-overlay": "error",
+		"kody-custom/no-raw-table": "error",
+		"kody-custom/no-rounded-accent-edge": "error",
+		"kody-custom/no-raw-form-control": "error",
+		"kody-custom/no-string-url-parsing": "error",
 		"kody-custom/no-tautological-absence": "error",
+		"kody-custom/no-test-hooks-in-production": "error",
+		"kody-custom/require-exit-condition-comment": "error",
 		"kody-custom/prefer-loader-data-types": "error",
 		"typescript/no-explicit-any": "error",
+		"react/exhaustive-deps": [
+			"error",
+			{
+				"additionalHooks": "^(useExternalInstanceSync|useResourceLifetime)$"
+			}
+		],
 		"vitest/require-mock-type-parameters": "off",
 		"vitest/no-conditional-expect": "off",
 		"epic-web/prefer-dispose-in-tests": "off",
-		"epic-web/no-manual-dispose": "off"
+		"epic-web/no-manual-dispose": "off",
+		"typescript/array-type": [
+			"error",
+			{
+				"default": "generic",
+				"readonly": "generic"
+			}
+		],
+		"typescript/consistent-type-definitions": ["error", "type"],
+		"import/no-default-export": "error",
+		"func-style": [
+			"error",
+			"declaration",
+			{
+				"allowArrowFunctions": true
+			}
+		]
 	},
 	"overrides": [
+		{
+			"files": [
+				"**/packages/worker/src/open-api/**",
+				"**/packages/worker/src/publish-offload/**",
+				"**/packages/worker/src/mcp/capabilities/packages/publish-build-create.ts",
+				"**/packages/worker/src/execution-contexts/route-publish-build.ts"
+			],
+			"rules": {
+				"kody-custom/no-floating-promise": "error"
+			}
+		},
+		{
+			"files": [
+				"**/packages/worker/src/webhooks/dispatch-queue.ts",
+				"**/packages/jobs-worker/src/watchdog.ts"
+			],
+			"rules": {
+				"kody-custom/no-floating-promise": "error",
+				"kody-custom/no-direct-queue-settlement": "error"
+			}
+		},
+		{
+			"files": ["**/packages/worker/src/outbound/queue-settlement.ts"],
+			"rules": {
+				"kody-custom/no-floating-promise": "error"
+			}
+		},
+		{
+			"files": [
+				"**/packages/worker/src/open-api/**/*.test.ts",
+				"**/packages/worker/src/publish-offload/**/*.test.ts"
+			],
+			"rules": {
+				"kody-custom/no-floating-promise": "off"
+			}
+		},
 		{
 			"files": ["**/packages/worker/client/event-mixin.ts"],
 			"rules": {
@@ -70,6 +142,88 @@
 			],
 			"rules": {
 				"epic-web/prefer-dispose-in-tests": "off"
+			}
+		},
+		{
+			"files": [
+				"**/packages/worker/src/**",
+				"**/packages/shared/src/**",
+				"**/packages/*-worker/src/**"
+			],
+			"rules": {
+				"kody-custom/no-floating-promise": "error",
+				"kody-custom/require-outbound-deadline": "error",
+				"kody-custom/no-swallowed-error": "error"
+			}
+		},
+		{
+			"files": [
+				"**/packages/worker/src/**/*.test.ts",
+				"**/packages/worker/src/**/*.test-support.ts",
+				"**/packages/worker/src/test-support/**",
+				"**/packages/worker/src/tests/**",
+				"**/packages/shared/src/**/*.test.ts",
+				"**/packages/shared/src/**/*.test-support.ts",
+				"**/packages/shared/src/test-support/**",
+				"**/packages/shared/src/tests/**",
+				"**/packages/*-worker/src/**/*.test.ts",
+				"**/packages/*-worker/src/**/*.test-support.ts",
+				"**/packages/*-worker/src/test-support/**",
+				"**/packages/*-worker/src/tests/**"
+			],
+			"rules": {
+				"kody-custom/no-floating-promise": "off",
+				"kody-custom/require-outbound-deadline": "off",
+				"kody-custom/no-swallowed-error": "off"
+			}
+		},
+		{
+			"files": [
+				"*.config.ts",
+				"**/*.config.ts",
+				"knip.ts",
+				"**/vitest-global-setup-*.ts",
+				"**/vitest-module-map-reporter.ts",
+				"e2e/ui-verify/reporter.ts",
+				"tools/oxlint/local-plugin.js",
+				"tools/*.entry.ts",
+				"tools/files-spike/worker.ts",
+				"packages/*/worker.ts",
+				"packages/*/src/index.ts",
+				"packages/mock-servers/*/src/worker.ts",
+				"packages/worker/src/index.ts",
+				"packages/worker/src/*-worker.ts",
+				"packages/worker/src/og/harfbuzz-worker.ts",
+				"packages/worker/src/publish-offload/builder-entry.ts",
+				"packages/worker/src/publish-offload/builder-workerd-entry.ts",
+				"packages/worker/start/server.ts",
+				"packages/worker/start/mockups/**/*.mockup.tsx",
+				"packages/cli/test/fixtures/**",
+				"packages/status/fixtures/**",
+				"packages/worker/start/pages/file-viewers/*-file-viewer.tsx",
+				"packages/worker/start/pages/collaborative-file-view.tsx",
+				"packages/worker/start/pages/file-permissions-panel.tsx",
+				"packages/worker/start/pages/file-storage-settings.tsx",
+				"packages/worker/start/pages/workspace-mermaid.tsx"
+			],
+			"rules": {
+				"import/no-default-export": "off"
+			}
+		},
+		{
+			"files": ["**/*.test.ts", "**/*.test.tsx"],
+			"rules": {
+				"kody-custom/no-describe": "error"
+			}
+		},
+		{
+			"files": [
+				"packages/worker/start/**",
+				"packages/worker/client/**",
+				"packages/worker/universal/**"
+			],
+			"rules": {
+				"kody-custom/no-hand-copied-layout-token": "error"
 			}
 		}
 	]

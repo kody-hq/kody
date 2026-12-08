@@ -86,6 +86,7 @@ export function createFakeRunLogNamespace() {
 				if (!prior) {
 					projections.set(input.id, {
 						id: input.id,
+						progress: null,
 						bindingName: input.bindingName,
 						sourceType: input.sourceType,
 						packageId: input.packageId ?? null,
@@ -101,6 +102,8 @@ export function createFakeRunLogNamespace() {
 						updatedAt: nextUpdatedAt,
 						completedAt: input.completedAt ?? null,
 						lastError: input.lastError ?? null,
+						retryHint:
+							input.lastError == null ? null : (input.retryHint ?? null),
 						enqueuedCommit: input.enqueuedCommit ?? null,
 						sourceRevision: input.sourceRevision ?? null,
 					})
@@ -116,6 +119,10 @@ export function createFakeRunLogNamespace() {
 					updatedAt: nextUpdatedAt,
 					completedAt: input.completedAt ?? prior.completedAt,
 					lastError: input.lastError ?? prior.lastError,
+					retryHint:
+						input.lastError == null
+							? prior.retryHint
+							: (input.retryHint ?? null),
 				})
 				return { ok: true as const }
 			},
@@ -137,7 +144,7 @@ export function createFakeRunLogNamespace() {
 								? row.bindingName === input.bindingName
 								: true),
 					)
-					.sort((left, right) => left.createdAt.localeCompare(right.createdAt))
+					.sort((left, right) => right.createdAt.localeCompare(left.createdAt))
 				return matches[0] ?? null
 			},
 			async listWorkflowProjections(input: {
@@ -207,6 +214,7 @@ export function createFakeRunLogNamespace() {
 				const updatedAt = input.updatedAt ?? now
 				projections.set(input.id, {
 					id: input.id,
+					progress: existing?.progress ?? null,
 					bindingName: input.bindingName,
 					sourceType: input.sourceType,
 					packageId: input.packageId ?? null,
@@ -222,6 +230,7 @@ export function createFakeRunLogNamespace() {
 					updatedAt,
 					completedAt: null,
 					lastError: null,
+					retryHint: null,
 					enqueuedCommit: input.enqueuedCommit ?? null,
 					sourceRevision: input.sourceRevision ?? null,
 				})
@@ -359,7 +368,7 @@ export function createJobMutationDatabase(input: {
 										(row) =>
 											row['user_id'] === params[0] &&
 											row['source_id'] === params[1],
-									) as T[],
+									) as Array<T>,
 								}
 							}
 							throw new Error(`Unsupported all query: ${query}`)

@@ -1,3 +1,4 @@
+import { McpCallerError } from '#mcp/caller-error.ts'
 import * as Sentry from '@sentry/cloudflare'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import { isNonProductionRuntime } from '#app/deployment-env.ts'
@@ -38,6 +39,8 @@ import {
 	registerTransactionalEmailDelivery,
 	transactionalEmailDestinationVerificationKind,
 } from './verification-delivery.ts'
+import { isNotificationEnabled } from '#worker/notifications/preferences.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 /**
  * Destination-verification abuse caps. `docs/use/email-primitives.md`,
@@ -294,7 +297,9 @@ async function refundDestinationVerificationAllowance(
 		await releaseRateLimit(
 			db,
 			emailDestinationUserDailyRateLimitKey(userId),
-		).catch(() => undefined)
+		).catch((error) =>
+			reportHandledError('refund-destination-verification-user-daily', error),
+		)
 	}
 	if (allowance.recipient) {
 		await releaseRateLimit(
@@ -302,13 +307,17 @@ async function refundDestinationVerificationAllowance(
 			await destinationVerificationRecipientRateLimitKey(
 				allowance.recipientEmail,
 			),
-		).catch(() => undefined)
+		).catch((error) =>
+			reportHandledError('refund-destination-verification-recipient', error),
+		)
 	}
 	if (allowance.burst) {
 		await releaseRateLimit(
 			db,
 			emailDestinationUserBurstRateLimitKey(userId),
-		).catch(() => undefined)
+		).catch((error) =>
+			reportHandledError('refund-destination-verification-burst', error),
+		)
 	}
 }
 
@@ -350,7 +359,7 @@ function getDestinationLinkConfig(input: {
 	)
 }
 
-export function buildEmailDestinationVerificationUrl(input: {
+function buildEmailDestinationVerificationUrl(input: {
 	appBaseUrl: string
 	token: string
 }) {
@@ -391,7 +400,14 @@ async function discardDestinationVerificationToken(
 		)
 		.bind(tokenHash)
 		.run()
-		.catch(() => undefined)
+		.catch((error: unknown) => {
+			// Runs inside the send-failure path, which rethrows the send error.
+			// Rethrowing here would mask it and skip destination cleanup, so the
+			// orphaned token write goes to Sentry instead.
+			Sentry.captureException(error, {
+				tags: { 'email.destination_verification': 'token_discard_failed' },
+			})
+		})
 }
 
 function captureDestinationVerificationSendFailure(input: {
@@ -437,13 +453,13 @@ async function sendDestinationVerificationEmail(input: {
 			stableUserId: account.stableUserId,
 		})
 		if (restrictions?.suspendedAt) {
-			throw new Error(accountSuspendedMessage)
+			throw new McpCallerError(accountSuspendedMessage)
 		}
 		if (restrictions?.emailOutboundPausedAt) {
-			throw new Error(emailOutboundPausedMessage)
+			throw new McpCallerError(emailOutboundPausedMessage)
 		}
 		if (restrictions?.emailOutboundDeliveryPausedAt) {
-			throw new Error(emailOutboundDeliveryPausedMessage)
+			throw new McpCallerError(emailOutboundDeliveryPausedMessage)
 		}
 
 		const linkConfig = getDestinationLinkConfig({
@@ -474,6 +490,15 @@ async function sendDestinationVerificationEmail(input: {
 		})
 		if (!gate.allowed) {
 			throw new Error(gate.message)
+		}
+		if (
+			!(await isNotificationEnabled(input.env.APP_DB, {
+				userId: account.stableUserId,
+				kind: 'email_destination',
+				channel: 'email',
+			}))
+		) {
+			throw new Error('Send-from address verification email is turned off.')
 		}
 
 		const sendResult = await sendViaCloudflareEmailProvider({

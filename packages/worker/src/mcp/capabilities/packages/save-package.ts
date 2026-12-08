@@ -27,16 +27,18 @@ import {
 	requireMcpUser,
 } from '#mcp/capabilities/meta/require-user.ts'
 import { ensureEntitySource } from '#worker/repo/source-service.ts'
-import {
-	buildPackagePublishApprovalUrl,
-	createPackagePublishLockedMessage,
-	isPackagePublishLockedError,
-} from '#worker/package-registry/package-publish-lock.ts'
+import { publishUserComputeLimitMessage } from '#worker/repo/isolated-runner-limit-message.ts'
+import { UserCodeError } from '#worker/user-code-error.ts'
 import {
 	isRepoChecksFailedError,
 	repoChecksFailedCallerMessage,
 } from '#worker/repo/repo-checks-failed-error.ts'
-import { syncArtifactSourceSnapshot } from '#worker/repo/source-sync.ts'
+import {
+	PackageMergeRequestReadyError,
+	syncArtifactSourceSnapshot,
+} from '#worker/repo/source-sync.ts'
+import { openPackageMergeRequest } from '#worker/app/package-merge-requests.ts'
+import { routes } from '#universal/routes.ts'
 import {
 	deleteEntitySource,
 	getEntitySourceByEntity,
@@ -87,7 +89,32 @@ import {
 	pendingPackageSecretApprovalsSchema,
 } from './shared.ts'
 import { credentialPatternNoticeForFiles } from '#worker/repo/credential-pattern-check.ts'
+import {
+	packageOwnerRedirectEndedNotice,
+	type StoredPackageOwnerRedirect,
+	readPackageOwnerRedirect,
+	restorePackageOwnerRedirect,
+} from '#worker/community/package-url.ts'
 import { buildCredentialAllowedPackagesPublishWarningNotice } from '#worker/credentials/credential-allowed-packages-publish-warning.ts'
+import { buildOidcWebhookPublishNotice } from '#worker/package-registry/oidc-webhook-publish.ts'
+import { getPackageNameLeaf } from '#worker/package-registry/package-name.ts'
+import {
+	heldForApprovalStatusDescription,
+	heldForApprovalStatusShape,
+	appAccessApprovalNoticeSchema,
+	loadAppAccessApprovalNotice,
+	loadHeldForApprovalPublishStatus,
+} from './held-for-approval-publish-status.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+
+function toPackageSavePublishError(error: unknown) {
+	const message = publishUserComputeLimitMessage(error)
+	return message === null
+		? error
+		: new McpCallerError(message, {
+				cause: new UserCodeError(message, { cause: error }),
+			})
+}
 
 function parseSavedPackageManifest(input: {
 	content: string
@@ -161,9 +188,15 @@ async function rollBackNewPackageSave(input: {
 	userId: Parameters<typeof deleteSavedPackageProjection>[0]['userId']
 	actorUserId: string
 	packageId: string
+	/** The owner redirect the new package's insert ended. */
+	endedRedirect: StoredPackageOwnerRedirect | null
 }) {
+	const { endedRedirect, ...target } = input
 	try {
-		await deleteSavedPackageProjection({ ...input, audit: null })
+		await deleteSavedPackageProjection({ ...target, audit: null })
+		if (endedRedirect) {
+			await restorePackageOwnerRedirect(input.env.APP_DB, endedRedirect)
+		}
 	} catch (error) {
 		console.warn(
 			JSON.stringify({
@@ -175,11 +208,15 @@ async function rollBackNewPackageSave(input: {
 	}
 }
 
-export function buildPackageSaveNextSteps(input: {
+function buildPackageSaveNextSteps(input: {
 	packageId: string
+	mergeRequestUrl?: string | null
 	pendingSecretApprovalsGuidance?: string | null
 	credentialPatternsNotice?: string | null
 	allowedPackagesPublishNotice?: string | null
+	oidcWebhookPublishNotice?: string | null
+	redirectEndedNotice?: string | null
+	appAccessApprovalNotice?: string | null
 }) {
 	const steps = [
 		'Coding agents with local filesystem/git access should use the git lane for further edits instead of re-sending full file sets:',
@@ -194,9 +231,17 @@ export function buildPackageSaveNextSteps(input: {
 	const notices = [
 		input.credentialPatternsNotice,
 		input.allowedPackagesPublishNotice,
+		input.oidcWebhookPublishNotice,
+		input.redirectEndedNotice,
+		input.appAccessApprovalNotice,
 	].filter((notice): notice is string => Boolean(notice?.trim()))
 	const next = steps.join(' ')
-	return notices.length > 0 ? `${next}\n\n${notices.join('\n\n')}` : next
+	const mergeRequestStep = input.mergeRequestUrl
+		? `Review and merge the proposed changes: ${input.mergeRequestUrl}.`
+		: null
+	return [mergeRequestStep, next, ...(notices.length > 0 ? notices : [])]
+		.filter((step): step is string => Boolean(step))
+		.join('\n\n')
 }
 
 /**
@@ -206,7 +251,7 @@ export function buildPackageSaveNextSteps(input: {
  * kody_id check and fall into INSERT — that surfaces as a raw D1 UNIQUE on
  * name (KODY-CLOUDFLARE-5J).
  */
-export function buildSavedPackageNameCollisionMessage(input: {
+function buildSavedPackageNameCollisionMessage(input: {
 	name: string
 	existingKodyId: string
 	existingPackageId: string
@@ -214,7 +259,7 @@ export function buildSavedPackageNameCollisionMessage(input: {
 	return `A saved package named "${input.name}" already exists (name leaf "${input.existingKodyId}", package_id "${input.existingPackageId}"). Change package.json#name, or call packageSave with package_id "${input.existingPackageId}" to update that package (set confirm_destructive_overwrite: true only after the user explicitly approves overwriting).`
 }
 
-export function buildSavedPackageIdMismatchMessage(input: {
+function buildSavedPackageIdMismatchMessage(input: {
 	requestedPackageId: string
 	existingKodyId: string
 	existingPackageId: string
@@ -244,9 +289,10 @@ export const savePackageCapability = defineDomainCapability(
 	capabilityDomainNames.packages,
 	{
 		name: 'packageSave',
+		walletGuard: 'repo_change',
 		contextRuns: 'allow',
 		orgPermission: ['package:write', 'package:create'],
-		description: `Create or replace a saved package by writing a complete UTF-8 text file set (no binary assets). Coding agents with local filesystem/git access should prefer packageGetGitRemote (pass create: true for new packages) to clone, edit, push, and publish with packagePublishExternalPush; tool-only agents use packageSave or repo sessions. The package repo is rooted at package.json and package.json#kody is the Kody-specific metadata block. Publish requires non-empty root README.md (human-focused: what it does, prerequisites, setup, done-when, plus a concise Intent section) and AGENTS.md (agent-focused: imports, smoke tests, edge cases). Ask the user if intent is unclear. ${defaultPackagePrivateGuidance} ${productionPackageSourceSafetyPolicy}`,
+		description: `Create or replace a package with a complete UTF-8 tree, no binary assets. With local git, prefer packageGetGitRemote (create: true for new packages), clone/edit/push, then packagePublishExternalPush. Tool-only agents can use packageSave or repo sessions. Root package.json#kody holds Kody metadata. Publish needs nonempty root README.md (purpose, prerequisites, setup, done-when, Intent) and AGENTS.md (imports, smoke tests, edge cases). Ask if intent is unclear. ${defaultPackagePrivateGuidance} Use packageUpdate / repoUpdate, not package.json "private". ${productionPackageSourceSafetyPolicy}`,
 		keywords: [
 			'package',
 			'save',
@@ -268,6 +314,23 @@ export const savePackageCapability = defineDomainCapability(
 					'Follow-up guidance for continuing package work, including the git clone-edit-push lane for coding agents and any pending package secret approvals.',
 				),
 			pending_secret_package_approvals: pendingPackageSecretApprovalsSchema,
+			app_access_approval_notice: appAccessApprovalNoticeSchema,
+			status: z
+				.enum(['published', 'held_for_approval', 'merge_request_opened'])
+				.describe(
+					`published: the saved files are live. held_for_approval: ${heldForApprovalStatusDescription}. merge_request_opened: the protected package changes are ready for owner review.`,
+				),
+			request_id: z.string().optional(),
+			merge_request_url: z.string().optional(),
+			serving_commit: heldForApprovalStatusShape.serving_commit.optional(),
+			held_commit: heldForApprovalStatusShape.held_commit.optional(),
+			approval_url: heldForApprovalStatusShape.approval_url.optional(),
+			message: z
+				.string()
+				.optional()
+				.describe(
+					'Set with held_for_approval: what is held and how to approve.',
+				),
 		}),
 		async handler(args, ctx) {
 			const user = requireMcpUser(ctx.callerContext)
@@ -440,6 +503,11 @@ export const savePackageCapability = defineDomainCapability(
 				total: 4,
 				message: 'Syncing your package source — filing bits into the vault…',
 			})
+			let mergeRequestOpened: {
+				requestId: string
+				url: string
+				credentialNotice: string | null
+			} | null = null
 			try {
 				await syncArtifactSourceSnapshot({
 					env: ctx.env,
@@ -475,31 +543,55 @@ export const savePackageCapability = defineDomainCapability(
 						{ cause: error },
 					)
 				}
-				if (isPackagePublishLockedError(error)) {
-					throw new McpCallerError(
-						createPackagePublishLockedMessage({
-							packageName: error.packageName,
-							approvalUrl: buildPackagePublishApprovalUrl({
-								baseUrl: ctx.callerContext.baseUrl,
+				if (error instanceof PackageMergeRequestReadyError) {
+					const request = await openPackageMergeRequest({
+						env: ctx.env,
+						ownerUserId: owner.ownerUserId,
+						packageId: error.packageId,
+						actorUserId: user.userId,
+						branch: error.branch,
+						title: error.title,
+					})
+					mergeRequestOpened = {
+						requestId: request.id,
+						url: new URL(
+							routes.communityPackageMergeRequest.href({
 								username: owner.ownerScope,
 								kodyId: existing?.kodyId ?? manifest.kody.id,
-								commit: error.pendingCommit,
+								requestId: request.id,
 							}),
-						}),
-						{ cause: error },
-					)
+							ctx.callerContext.baseUrl,
+						).toString(),
+						credentialNotice: error.credentialNotice,
+					}
+				} else {
+					// Failed publish/repo checks (typecheck, docs, …) are caller
+					// package bugs. Subclass identity may not survive RepoSession
+					// DO RPC on the bootstrap path — match name / JSRPC prefix.
+					// KODY-96.
+					if (isRepoChecksFailedError(error)) {
+						throw new McpCallerError(repoChecksFailedCallerMessage(error), {
+							cause: error,
+						})
+					}
+					throw toPackageSavePublishError(error)
 				}
-				// Failed publish/repo checks (typecheck, docs, …) are caller
-				// package bugs. Subclass identity may not survive RepoSession
-				// DO RPC on the bootstrap path — match name / JSRPC prefix.
-				// KODY-96.
-				if (isRepoChecksFailedError(error)) {
-					throw new McpCallerError(repoChecksFailedCallerMessage(error), {
-						cause: error,
-					})
-				}
-				throw error
 			}
+			// Read before the insert below, which ends the redirect it counts.
+			const [redirectEndedNotice, endedRedirect] = existing
+				? [null, null]
+				: await Promise.all([
+						packageOwnerRedirectEndedNotice({
+							db: ctx.env.APP_DB,
+							userId: owner.ownerUserId,
+							packageName: lookupManifest.name,
+						}),
+						readPackageOwnerRedirect({
+							db: ctx.env.APP_DB,
+							userId: owner.ownerUserId,
+							slug: getPackageNameLeaf(lookupManifest.name),
+						}),
+					])
 			if (!existing) {
 				const now = new Date().toISOString()
 				try {
@@ -590,9 +682,10 @@ export const savePackageCapability = defineDomainCapability(
 						userId: owner.ownerUserId,
 						actorUserId: owner.actorUserId,
 						packageId,
+						endedRedirect,
 					})
 				}
-				throw error
+				throw toPackageSavePublishError(error)
 			})
 			const saved = refreshed.record
 			await reportCapabilityProgress(ctx.reportProgress, {
@@ -634,10 +727,30 @@ export const savePackageCapability = defineDomainCapability(
 						files: publishedFiles,
 						slots: manifest.kody.credentials,
 					})
-			} catch {
+			} catch (error) {
+				reportHandledError('package-save-allowed-packages-notice', error)
 				// Warning is best-effort: never fail save after persistence.
 				allowedPackagesPublishNotice = null
 			}
+			const held = await loadHeldForApprovalPublishStatus({
+				env: ctx.env,
+				baseUrl: ctx.callerContext.baseUrl,
+				ownerUserId: owner.ownerUserId,
+				ownerScope: owner.ownerScope,
+				packageId: saved.id,
+				kodyId: saved.kodyId,
+			})
+			// A merge request publishes nothing, so there is no new access to wait on.
+			const appAccessApprovalNotice = mergeRequestOpened
+				? null
+				: await loadAppAccessApprovalNotice({
+						env: ctx.env,
+						baseUrl: ctx.callerContext.baseUrl,
+						ownerUserId: owner.ownerUserId,
+						ownerScope: owner.ownerScope,
+						packageId: saved.id,
+						kodyId: saved.kodyId,
+					})
 			await reportCapabilityProgress(ctx.reportProgress, {
 				progress: 4,
 				total: 4,
@@ -656,21 +769,38 @@ export const savePackageCapability = defineDomainCapability(
 					? ('private' as const)
 					: ('public' as const),
 				internet_visible: saved.isInternetVisible,
+				redirect_page_to_app: saved.redirectPageToApp === true,
 				locked_at: saved.lockedAt ?? null,
 				source_id: saved.sourceId,
 				created_at: saved.createdAt,
 				updated_at: saved.updatedAt,
 				pending_secret_package_approvals: pendingSecretApprovals,
+				app_access_approval_notice: appAccessApprovalNotice,
+				...(mergeRequestOpened
+					? {
+							status: 'merge_request_opened' as const,
+							request_id: mergeRequestOpened.requestId,
+							merge_request_url: mergeRequestOpened.url,
+							message:
+								'Changes are ready in a merge request. The protected package remains unchanged until you merge it.',
+						}
+					: held
+						? { status: 'held_for_approval' as const, ...held }
+						: { status: 'published' as const }),
 				next_steps: buildPackageSaveNextSteps({
 					packageId: saved.id,
+					mergeRequestUrl: mergeRequestOpened?.url,
 					pendingSecretApprovalsGuidance: pendingSecretApprovals
 						? formatPendingPackageSecretApprovalsGuidance(
 								pendingSecretApprovals,
 							)
 						: null,
 					credentialPatternsNotice:
-						credentialPatternNoticeForFiles(publishedFiles),
+						await credentialPatternNoticeForFiles(publishedFiles),
 					allowedPackagesPublishNotice,
+					oidcWebhookPublishNotice: buildOidcWebhookPublishNotice(manifest),
+					redirectEndedNotice,
+					appAccessApprovalNotice,
 				}),
 			}
 		},

@@ -1,21 +1,38 @@
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
+import { z } from 'zod'
 import {
 	guestClaimCapabilityName,
-	guestClaimUrl,
+	readGuestClaimUrl,
+	type GuestSecretEnv,
 	guestPhase,
 	guestReminderWindowMs,
 	readGuestAccountByPerson,
 } from '#worker/guest/guest-accounts.ts'
 
-export type GuestResultBlock = {
-	status: 'active' | 'read_only'
-	full_access_until: string
-	time_left: string
-	delete_at: string
-	claim_url: string
-	claim_capability: string
-	remind_now: boolean
-	guidance: string
+const guestResultBlockSchema = z.object({
+	status: z.enum(['active', 'read_only']),
+	full_access_until: z.string(),
+	time_left: z.string(),
+	delete_at: z.string(),
+	claim_url: z.string(),
+	claim_capability: z.string(),
+	remind_now: z.boolean(),
+	guidance: z.string(),
+})
+
+export type GuestResultBlock = z.infer<typeof guestResultBlockSchema>
+
+/**
+ * Shared MCP `outputSchema` field for tools wrapped with
+ * {@link attachGuestResultBlock}. Derived from {@link guestResultBlockSchema}
+ * so the advertised schema and emitted payload share one source of truth.
+ */
+export const guestResultOutputSchemaFields = {
+	guest: guestResultBlockSchema
+		.optional()
+		.describe(
+			'Guest account status, expiry timestamps, and claim instructions. Present only on guest sessions.',
+		),
 }
 
 export function formatGuestTimeLeft(ms: number) {
@@ -28,19 +45,25 @@ export function formatGuestTimeLeft(ms: number) {
 	return `${hours} hour${hours === 1 ? '' : 's'} ${minutes} minute${minutes === 1 ? '' : 's'}`
 }
 
-export const guestAgentGuidance =
+const guestAgentGuidance =
 	'This person is using a guest account. Show them the claim link once at the start, and again when 2 hours of full access are left (remind_now is true). ' +
 	`When they want to keep the account, offer to claim it for them with the ${guestClaimCapabilityName} capability.`
 
 export async function buildGuestResultBlock(input: {
-	db: D1Database
+	env: GuestSecretEnv
 	callerContext: McpCallerContext
 	now?: Date
 }): Promise<GuestResultBlock | null> {
 	const user = input.callerContext.user
 	if (!user?.guestExpiresAt) return null
-	const guest = await readGuestAccountByPerson(input.db, user.userId)
+	const guest = await readGuestAccountByPerson(input.env.APP_DB, user.userId)
 	if (!guest) return null
+	const claimUrl = await readGuestClaimUrl(
+		input.env,
+		input.callerContext.baseUrl,
+		guest,
+	)
+	if (!claimUrl) return null
 	const now = input.now ?? new Date()
 	const msLeft = Date.parse(guest.expiresAt) - now.getTime()
 	const phase = guestPhase(guest.expiresAt, now)
@@ -49,7 +72,7 @@ export async function buildGuestResultBlock(input: {
 		full_access_until: guest.expiresAt,
 		time_left: formatGuestTimeLeft(msLeft),
 		delete_at: guest.deleteAt,
-		claim_url: guestClaimUrl(input.callerContext.baseUrl, guest.claimCode),
+		claim_url: claimUrl,
 		claim_capability: guestClaimCapabilityName,
 		remind_now: phase === 'hold' || msLeft <= guestReminderWindowMs,
 		guidance: guestAgentGuidance,
@@ -64,7 +87,7 @@ export async function attachGuestResultBlock<
 	},
 >(
 	response: Response,
-	input: { db: D1Database; callerContext: McpCallerContext },
+	input: { env: GuestSecretEnv; callerContext: McpCallerContext },
 ): Promise<Response> {
 	if (!input.callerContext.user?.guestExpiresAt) return response
 	const guest = await buildGuestResultBlock(input).catch((error: unknown) => {

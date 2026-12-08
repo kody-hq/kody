@@ -23,18 +23,230 @@ import {
 	selfPublishBlockerSchema,
 } from '#worker/package-capabilities/self-publish-blocker-schema.ts'
 import { getPendingWentPublicApproval } from '#worker/package-capabilities/went-public-approval.ts'
-import {
-	insertPackageSecurityAudit,
-	packageSecurityAuditVerdicts,
-} from '#worker/package-capabilities/security-audits-repo.ts'
+import { insertPackageSecurityAudit } from '#worker/package-capabilities/security-audits-repo.ts'
+import { getCommunityListingByOwnerAndPackage } from '#worker/community/repo.ts'
 import { resolvePackageOwnerContext } from '#worker/package-registry/package-owner.ts'
 import { getSavedPackageById } from '#worker/package-registry/repo.ts'
 import { redactErrorAgentPromptText } from '#universal/error-agent-prompt.ts'
 import {
 	packageSecurityAuditAnchor,
-	packageSecurityAuditAuditorMaxLength,
+	packageSecurityAuditEvidenceMaxLength,
+	packageSecurityAuditFixMaxLength,
+	packageSecurityAuditMetadataMaxLength,
+	packageSecurityAuditNoteMaxLength,
 	packageSecurityAuditSummaryMaxLength,
 } from '#universal/package-security-audit-prompt.ts'
+import {
+	computePackageSecurityAuditVerdict,
+	gradePackageSecurityAuditCriteria,
+	packageSecurityAuditCriteria,
+	packageSecurityAuditCriterionIds,
+	packageSecurityAuditGrades,
+	packageSecurityAuditRequestSources,
+	packageSecurityAuditReviewerActors,
+	packageSecurityAuditRubricVersion,
+	packageSecurityAuditSeverities,
+	packageSecurityAuditSourceCoverages,
+	packageSecurityAuditUnknown,
+	packageSecurityAuditVerdicts,
+	type PackageSecurityAuditGrade,
+	type PackageSecurityAuditRequestSource,
+	type PackageSecurityAuditReviewerActor,
+} from '#universal/package-security-audit-rubric.ts'
+import type { RequestCredentialKind } from '@kody-internal/shared/request-context.ts'
+
+const criterionIdSchema = z.enum(
+	packageSecurityAuditCriterionIds as [string, ...Array<string>],
+)
+
+const criterionGradeSchema = z
+	.object({
+		id: criterionIdSchema.describe('Rubric criterion id.'),
+		grade: z
+			.enum(packageSecurityAuditGrades)
+			.describe(
+				'`pass`, `fail`, `not_applicable`, or `not_checked` (could not review it; never guess a pass).',
+			),
+		evidence: z
+			.string()
+			.trim()
+			.max(packageSecurityAuditEvidenceMaxLength)
+			.optional()
+			.describe(
+				'Where: `file:line` or a short equivalent. Required for `fail`.',
+			),
+		fix: z
+			.string()
+			.trim()
+			.max(packageSecurityAuditFixMaxLength)
+			.optional()
+			.describe('One concrete fix step. Required for `fail`.'),
+		note: z
+			.string()
+			.trim()
+			.max(packageSecurityAuditNoteMaxLength)
+			.optional()
+			.describe('Optional short note.'),
+	})
+	.superRefine((value, ctx) => {
+		if (value.grade !== 'fail') return
+		for (const field of ['evidence', 'fix'] as const) {
+			if (!value[field]) {
+				ctx.addIssue({
+					code: 'custom',
+					path: [field],
+					message: `A failed criterion (${value.id}) needs ${field}.`,
+				})
+			}
+		}
+	})
+
+const metadataText = (description: string) =>
+	z
+		.string()
+		.trim()
+		.max(packageSecurityAuditMetadataMaxLength)
+		.optional()
+		.describe(`${description} Omit or send "unknown" when you cannot say.`)
+
+const metadataInputSchema = z
+	.object({
+		model: metadataText('Model that performed the review.'),
+		harness_name: metadataText('Agent harness (for example a CLI or IDE).'),
+		harness_version: metadataText('Harness version.'),
+		started_at: z
+			.string()
+			.trim()
+			.max(packageSecurityAuditMetadataMaxLength)
+			.refine(
+				(value) =>
+					value === packageSecurityAuditUnknown ||
+					!Number.isNaN(Date.parse(value)),
+				'started_at must be an ISO time or "unknown".',
+			)
+			.optional()
+			.describe(
+				'ISO time the review started (the server records the end time). Omit or send "unknown" when you cannot say.',
+			),
+		source_coverage: z
+			.enum(packageSecurityAuditSourceCoverages)
+			.optional()
+			.describe(
+				'How much source was reviewed: `full_source`, `partial`, `minified`, or `unknown` (default).',
+			),
+	})
+	.describe('Optional self-reported audit metadata. Never guess.')
+
+const gradedCriterionOutputSchema = z.object({
+	id: z.string(),
+	title: z.string(),
+	severity: z.enum(packageSecurityAuditSeverities),
+	grade: z.enum(packageSecurityAuditGrades),
+	evidence: z.string().nullable(),
+	fix: z.string().nullable(),
+	note: z.string().nullable(),
+})
+
+const metadataOutputSchema = z.object({
+	rubric_version: z.string(),
+	published_commit: z.string(),
+	fingerprint: z.string(),
+	package_version: z.string(),
+	model: z.string(),
+	harness_name: z.string(),
+	harness_version: z.string(),
+	source_coverage: z.enum(packageSecurityAuditSourceCoverages),
+	reviewer_actor: z.enum(packageSecurityAuditReviewerActors),
+	request_source: z.enum(packageSecurityAuditRequestSources),
+	started_at: z.string(),
+	recorded_at: z.string(),
+})
+
+/**
+ * Who reviewed, only when the credential says so: an MCP OAuth client is an
+ * agent and a browser session is a person. Tokens and the CLI can be either.
+ */
+function reviewerFromCredential(kind: RequestCredentialKind | undefined): {
+	reviewerActor: PackageSecurityAuditReviewerActor
+	requestSource: PackageSecurityAuditRequestSource
+} {
+	switch (kind) {
+		case 'mcp-oauth':
+			return { reviewerActor: 'agent', requestSource: 'mcp' }
+		case 'session':
+			return { reviewerActor: 'user', requestSource: 'web' }
+		case 'api-token':
+		case 'cli':
+			return { reviewerActor: 'unknown', requestSource: 'api' }
+		default:
+			return { reviewerActor: 'unknown', requestSource: 'unknown' }
+	}
+}
+
+function redactedOrUnknown(value: string | undefined) {
+	const trimmed = value?.trim()
+	return trimmed
+		? redactErrorAgentPromptText(trimmed)
+		: packageSecurityAuditUnknown
+}
+
+function redactedOrUndefined(value: string | undefined) {
+	const trimmed = value?.trim()
+	return trimmed ? redactErrorAgentPromptText(trimmed) : undefined
+}
+
+export const packageSecurityAuditRecordInputSchema = z.object({
+	package_id: z.string().min(1).describe('Saved package id that was audited.'),
+	published_commit: z
+		.string()
+		.trim()
+		.min(1)
+		.describe(
+			'Published commit SHA that was reviewed. Must match the package current published commit.',
+		),
+	fingerprint: z
+		.string()
+		.trim()
+		.min(1)
+		.describe(
+			'Capability-set fingerprint that was reviewed. Must match the package current capability fingerprint.',
+		),
+	summary: z
+		.string()
+		.trim()
+		.min(1)
+		.max(packageSecurityAuditSummaryMaxLength)
+		.describe(
+			'Plain-language summary for the package owner: what was checked, what was found, and anything they should look at before approving. No secret values.',
+		),
+	criteria: z
+		.array(criterionGradeSchema)
+		.superRefine((criteria, ctx) => {
+			const seen = new Set<string>()
+			for (const criterion of criteria) {
+				if (seen.has(criterion.id)) {
+					ctx.addIssue({
+						code: 'custom',
+						message: `Criterion ${criterion.id} is graded more than once.`,
+					})
+				}
+				seen.add(criterion.id)
+			}
+			const missing = packageSecurityAuditCriterionIds.filter(
+				(id) => !seen.has(id),
+			)
+			if (missing.length) {
+				ctx.addIssue({
+					code: 'custom',
+					message: `Grade every rubric criterion. Missing: ${missing.join(', ')}.`,
+				})
+			}
+		})
+		.describe(
+			`One grade for every rubric criterion id (${packageSecurityAuditRubricVersion}): ${packageSecurityAuditCriterionIds.join(', ')}.`,
+		),
+	metadata: metadataInputSchema.optional(),
+})
 
 export const packageSecurityAuditRecordCapability = defineDomainCapability(
 	capabilityDomainNames.packages,
@@ -42,8 +254,7 @@ export const packageSecurityAuditRecordCapability = defineDomainCapability(
 		name: 'packageSecurityAuditRecord',
 		contextRuns: 'allow',
 		orgPermission: 'package:write',
-		description:
-			'Record an informational security audit for the exact published version of a saved package: its published commit plus capability-set fingerprint (both shown in the security audit prompt on the package capability approval page, and in the security_audit next step packageUpdate returns when a package moves toward internet-visible). Review that version first: declared vs used credentials, leaked credentials, unintended public exposure, risky network hosts, and package storage use. Then record verdict pass or concerns with a plain-language summary. The audit is tied to that commit and fingerprint; a new publish or changed capability set reads as not audited again. Recording an audit approves nothing by itself. One exception: when a request to make the package internet-visible is already pending (packageUpdate internet_visible: true), recording verdict pass re-evaluates self-publish, which makes the package internet-visible without the owner click (self_published: true) when the resolved capability set is empty and nothing in its dependency tree declares a credential or another capability. Otherwise hand the owner approval_url next. Requires package:read (to review the source) as well as package:write. Token-shaped strings in the summary are redacted.',
+		description: `Record an informational audit for the exact published commit and capability fingerprint from the approval page or packageUpdate's security_audit next step. Requires package:read and package:write. Grade all ${packageSecurityAuditCriteria.length} criteria from the prompt (${packageSecurityAuditCriterionIds.join(', ')}) (pass, fail, not_applicable, not_checked); failures need evidence and one fix. Use unknown for unavailable reviewer metadata. The server computes the verdict and attribution: any critical fail is do_not_approve; any high fail or unchecked critical/high item is fix_first; otherwise pass. A new commit or capability set requires a new audit. Audits do not approve changes. Exception: a pass re-evaluates an already pending internet_visible request; it self-publishes only when the resolved capability set is empty and no dependency declares credentials or capabilities. Otherwise hand the owner approval_url. Check self_published in the result. Token-shaped text is redacted; public pages for internet-visible packages show grades and metadata, not the summary.`,
 		keywords: [
 			'package',
 			'security',
@@ -57,54 +268,21 @@ export const packageSecurityAuditRecordCapability = defineDomainCapability(
 		readOnly: false,
 		idempotent: false,
 		destructive: false,
-		inputSchema: z.object({
-			package_id: z
-				.string()
-				.min(1)
-				.describe('Saved package id that was audited.'),
-			published_commit: z
-				.string()
-				.trim()
-				.min(1)
-				.describe(
-					'Published commit SHA that was reviewed. Must match the package current published commit.',
-				),
-			fingerprint: z
-				.string()
-				.trim()
-				.min(1)
-				.describe(
-					'Capability-set fingerprint that was reviewed. Must match the package current capability fingerprint.',
-				),
-			verdict: z
-				.enum(packageSecurityAuditVerdicts)
-				.describe(
-					'`pass` when nothing concerning was found; `concerns` when the owner should look closer before approving.',
-				),
-			summary: z
-				.string()
-				.trim()
-				.min(1)
-				.max(packageSecurityAuditSummaryMaxLength)
-				.describe(
-					'Plain-language summary for the package owner: what was checked, what was found, and anything they should look at before approving. No secret values.',
-				),
-			auditor: z
-				.string()
-				.trim()
-				.max(packageSecurityAuditAuditorMaxLength)
-				.optional()
-				.describe(
-					'Optional name of the agent or person who performed the review, shown as "Audited by …". Defaults to the signed-in user.',
-				),
-		}),
+		inputSchema: packageSecurityAuditRecordInputSchema,
 		outputSchema: z.object({
 			ok: z.literal(true),
 			audit_id: z.string(),
 			package_id: z.string(),
 			published_commit: z.string(),
 			fingerprint: z.string(),
-			verdict: z.enum(packageSecurityAuditVerdicts),
+			verdict: z
+				.enum(packageSecurityAuditVerdicts)
+				.describe('Computed by the server from the grades.'),
+			rubric_version: z.string(),
+			criteria: z
+				.array(gradedCriterionOutputSchema)
+				.describe('Every rubric criterion in order, with its fixed severity.'),
+			metadata: metadataOutputSchema,
 			recorded_at: z.string(),
 			audit_url: z.string(),
 			approval_url: z
@@ -177,17 +355,62 @@ export const packageSecurityAuditRecordCapability = defineDomainCapability(
 				)
 			}
 
-			const auditor = args.auditor?.trim()
-			const auditorLabel = auditor ? redactErrorAgentPromptText(auditor) : null
+			const sourceCoverage = args.metadata?.source_coverage ?? 'unknown'
+			const reviewability = args.criteria.find(
+				(criterion) => criterion.id === 'reviewability',
+			)
+			if (
+				sourceCoverage === 'minified' &&
+				(reviewability?.grade === 'pass' ||
+					reviewability?.grade === 'not_applicable')
+			) {
+				throw new McpCallerError(
+					`source_coverage is minified, so reviewability cannot be ${reviewability.grade}. Grade reviewability not_checked (or fail with evidence and a fix) and record again.`,
+				)
+			}
+			const grades: Array<PackageSecurityAuditGrade> = args.criteria.map(
+				(criterion) => {
+					const evidence = redactedOrUndefined(criterion.evidence)
+					const fix = redactedOrUndefined(criterion.fix)
+					const note = redactedOrUndefined(criterion.note)
+					return {
+						id: criterion.id,
+						grade: criterion.grade,
+						...(evidence ? { evidence } : {}),
+						...(fix ? { fix } : {}),
+						...(note ? { note } : {}),
+					}
+				},
+			)
+			const listing = await getCommunityListingByOwnerAndPackage(
+				ctx.env.APP_DB,
+				{ ownerUserId: owner.ownerUserId, packageId: savedPackage.id },
+			)
+			const packageVersion =
+				listing?.pinnedCommit === summary.publishedCommit && listing.version
+					? redactErrorAgentPromptText(listing.version)
+					: packageSecurityAuditUnknown
+			const reviewer = reviewerFromCredential(
+				ctx.callerContext.request?.credential.kind,
+			)
 			const record = await insertPackageSecurityAudit(ctx.env.APP_DB, {
 				id: crypto.randomUUID(),
 				packageId: savedPackage.id,
 				ownerUserId: owner.ownerUserId,
 				publishedCommit: summary.publishedCommit,
 				fingerprint: summary.capabilitySet.fingerprint,
-				verdict: args.verdict,
+				verdict: computePackageSecurityAuditVerdict(grades),
 				summary: redactErrorAgentPromptText(args.summary),
-				auditorLabel,
+				auditorLabel: null,
+				rubricVersion: packageSecurityAuditRubricVersion,
+				grades,
+				packageVersion,
+				model: redactedOrUnknown(args.metadata?.model),
+				harnessName: redactedOrUnknown(args.metadata?.harness_name),
+				harnessVersion: redactedOrUnknown(args.metadata?.harness_version),
+				sourceCoverage,
+				...reviewer,
+				startedAt: redactedOrUnknown(args.metadata?.started_at),
 				recordedByUserId: owner.actorUserId,
 				recordedAt: new Date().toISOString(),
 			})
@@ -233,6 +456,22 @@ export const packageSecurityAuditRecordCapability = defineDomainCapability(
 				published_commit: record.publishedCommit,
 				fingerprint: record.fingerprint,
 				verdict: record.verdict,
+				rubric_version: packageSecurityAuditRubricVersion,
+				criteria: gradePackageSecurityAuditCriteria(grades),
+				metadata: {
+					rubric_version: packageSecurityAuditRubricVersion,
+					published_commit: record.publishedCommit,
+					fingerprint: record.fingerprint,
+					package_version: record.packageVersion,
+					model: record.model,
+					harness_name: record.harnessName,
+					harness_version: record.harnessVersion,
+					source_coverage: record.sourceCoverage,
+					reviewer_actor: record.reviewerActor,
+					request_source: record.requestSource,
+					started_at: record.startedAt,
+					recorded_at: record.recordedAt,
+				},
 				recorded_at: record.recordedAt,
 				audit_url: `${approvalUrl}#${packageSecurityAuditAnchor}`,
 				approval_url: approvalUrl,
@@ -241,7 +480,7 @@ export const packageSecurityAuditRecordCapability = defineDomainCapability(
 						? `Audit recorded for published commit ${record.publishedCommit}, and the pending internet-visible request was self-published: the package is internet-visible now. The owner can review it at ${approvalUrl}.`
 						: blockedMessage
 							? `Audit recorded for published commit ${record.publishedCommit}. ${blockedMessage}`
-							: `Audit recorded for published commit ${record.publishedCommit}. Send the owner ${approvalUrl} to read it and decide; recording an audit approves nothing.`,
+							: `Audit recorded for published commit ${record.publishedCommit} with computed verdict ${record.verdict}. Send the owner ${approvalUrl} to read it and decide; recording an audit approves nothing.`,
 				...(selfPublish?.status === 'self_published'
 					? { self_published: true as const }
 					: {}),
@@ -258,7 +497,7 @@ export const packageSecurityAuditRecordCapability = defineDomainCapability(
 )
 
 /**
- * A pass recorded while an internet-visible request is pending gets the same
+ * A computed pass recorded while an internet-visible request is pending gets the same
  * self-publish evaluation as toggling it again. A failed attempt leaves the
  * request pending for the owner; the audit stays recorded either way.
  */

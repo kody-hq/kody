@@ -1,17 +1,16 @@
 /** @jsxImportSource @emotion/react */
+import { Field } from '../components/field.tsx'
+import { Button } from '../components/button.tsx'
 import { isConnectOauthCallbackUrl } from '#universal/oauth-connect.ts'
 import { orgIdentity, type OrganizationSummary } from '#universal/org-pages.ts'
 import {
 	cardCss,
 	cardTitleCss,
 	descriptionCss,
-	fieldCss,
-	fieldLabelCss,
-	getPrimaryButtonCss,
-	getSelectCss,
 } from '#universal/styles/style-primitives.ts'
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import { UserAvatar } from '../components/user-avatar.tsx'
+import { Select } from '../components/input.tsx'
 
 /** Personal org first, so it is the picker default. */
 export function orderConnectOauthOrgs(
@@ -49,9 +48,15 @@ export function connectOauthTargetOrg(input: {
 	)
 }
 
-type ConnectOauthViewer = { displayName: string; avatarUrl: string | null }
+export type ConnectOauthViewer = {
+	displayName: string
+	avatarUrl: string | null
+}
 
-function orgOptionLabel(org: OrganizationSummary, viewer: ConnectOauthViewer) {
+export function orgOptionLabel(
+	org: OrganizationSummary,
+	viewer: ConnectOauthViewer,
+) {
 	const identity = orgIdentity(org, viewer)
 	return org.personal
 		? `${identity.name} (personal)`
@@ -64,6 +69,7 @@ function orgOptionLabel(org: OrganizationSummary, viewer: ConnectOauthViewer) {
 export function ConnectOauthOrgTarget(props: {
 	org: OrganizationSummary
 	viewer: ConnectOauthViewer
+	pinned?: boolean
 }) {
 	const identity = orgIdentity(props.org, props.viewer)
 	return (
@@ -75,7 +81,7 @@ export function ConnectOauthOrgTarget(props: {
 				variant="well"
 			/>
 			<p css={targetTextCss}>
-				<span css={mutedCss}>Saving to</span>{' '}
+				<span css={mutedCss}>{props.pinned ? 'Use in' : 'Saving to'}</span>{' '}
 				<strong css={targetNameCss}>{identity.name}</strong>{' '}
 				<span css={mutedCss}>
 					{props.org.personal
@@ -116,11 +122,9 @@ export function ConnectOauthOrgPicker(props: {
 			{hidden.map(([key, value], index) => (
 				<input key={`${key}-${index}`} type="hidden" name={key} value={value} />
 			))}
-			<label css={fieldCss}>
-				<span css={fieldLabelCss}>Organization</span>
-				<select
+			<Field label="Organization">
+				<Select
 					name="org"
-					css={getSelectCss()}
 					defaultValue={ordered[0]?.slug}
 					data-testid="connect-oauth-org-select"
 				>
@@ -129,12 +133,12 @@ export function ConnectOauthOrgPicker(props: {
 							{orgOptionLabel(org, props.viewer)}
 						</option>
 					))}
-				</select>
-			</label>
+				</Select>
+			</Field>
 			<div>
-				<button type="submit" css={getPrimaryButtonCss()}>
+				<Button type="submit" variant="primary" size="md">
 					Continue
-				</button>
+				</Button>
 			</div>
 		</form>
 	)

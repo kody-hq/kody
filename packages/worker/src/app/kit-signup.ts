@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 /**
  * Kit (kit.com) signup tagging helpers.
  *
@@ -11,10 +12,10 @@
 export const KIT_API_BASE_URL = 'https://api.kit.com/v4'
 
 /** Kit tag `signed_up::kody` — override with `KIT_SIGNED_UP_TAG_ID` if needed. */
-export const DEFAULT_KIT_SIGNED_UP_TAG_ID = 21252175
+const DEFAULT_KIT_SIGNED_UP_TAG_ID = 21252175
 
 /** Bound Kit round-trips so a hung upstream cannot pin a Worker request. */
-export const KIT_SIGNUP_REQUEST_TIMEOUT_MS = 8_000
+const KIT_SIGNUP_REQUEST_TIMEOUT_MS = 8_000
 
 export type TagExistingKitSubscriberOnSignupInput = {
 	apiKey: string
@@ -66,7 +67,8 @@ async function readKitJson(
 ): Promise<KitSubscriberPayload | null> {
 	try {
 		return (await response.json()) as KitSubscriberPayload
-	} catch {
+	} catch (error) {
+		reportHandledError('read-kit-json', error)
 		return null
 	}
 }
@@ -193,9 +195,7 @@ function resolvePositiveIntId(
 	return parsed
 }
 
-export function resolveKitSignedUpTagId(
-	raw: string | undefined,
-): number | null {
+function resolveKitSignedUpTagId(raw: string | undefined): number | null {
 	return resolvePositiveIntId(raw, DEFAULT_KIT_SIGNED_UP_TAG_ID)
 }
 

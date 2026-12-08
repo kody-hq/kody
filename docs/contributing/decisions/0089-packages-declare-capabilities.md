@@ -7,14 +7,9 @@
 
 Since the
 [0068 amendment of 2026-10-24](./0068-credentials-own-placement-scoped-clients.md#amendment-2026-10-24-package-apps-run-as-their-publisher),
-a package app runs as its publisher, and only Kody capabilities listed in
-`kody.app.capabilities` run that way. That list has to cover the capabilities of
-every package the app imports, but only apps can declare anything, and nothing
-checks the list at publish. Undeclared calls are caught only at runtime, as hard
-rejections (counted in `package_app_authority_rejections`), so a mistake reaches
-users before the author hears about it. Codemod
-`0018-declare-package-app-capabilities` is the one-time cleanup of saved
-manifests (Phase 1). This record covers how the gap stays closed afterwards.
+app authors had to anticipate the capability needs of every package they
+imported. Missing declarations surfaced as runtime failures rather than publish
+feedback.
 
 ## Decision
 
@@ -33,39 +28,26 @@ discover them.
   closure (`kody:@scope/name` imports, followed through each export the app
   reaches). The runtime caps the app's calls as the publisher to that set, so
   importing a package brings that package's declared needs with it.
-- **Statically verified calls.** Publish and `kody dev check` run the same
-  `runRepoChecks`. They check every `kody.<name>(...)` call in a package's
-  modules against that package's declaration. A call whose name can't be
-  verified statically (a computed member, or `kody.mcp`) fails the check unless
-  a capability already declared covers it. An undeclared literal name fails the
-  check.
-- **Runtime is a backstop.** `callCapabilityAs` keeps refusing undeclared calls.
-  A hard rejection (counter above zero) is a bug in the check or the closure
-  computation, not an author mistake, and is fixed in the platform.
-- **Rollout.** The check ships warn-only: publish and `kody dev check` report
-  findings but don't block. It switches to fail only after Kent has applied
-  Phase 1 in production. The switch is a separate follow-up.
-- **Phase 3 cleanup.** The #4278 visitor fallback path in `runWithAuthority`,
-  `ownerCredentialForVisitors`, the fallback table, and its report are deleted.
-  After Phase 1 is applied and the hard-rejection count stays at zero for about
-  14 days, delete the rejection table and log, and the Phase 1 migration code
-  (codemod 0018, its migration report, the codemod host-facts lane, and its
-  rejection/allowance gap filling). The import-closure scanner stays: the
-  publish check uses it, so it moves next to the publish checks instead of being
-  deleted.
+- **Publish check.** Publish and `kody dev check` share a
+  [declaration check](../../../packages/worker/src/repo/capability-declaration-check.node.test.ts).
+  A complete scan fails on proven gaps for reachable app calls, including exact
+  MCP tools. Computed names, incomplete scans, and standalone library findings
+  warn.
+- **Runtime backstop.** For calls under publisher authority, the runtime
+  [checks declarations and applicable allowances](../../../packages/worker/src/package-runtime/package-app-fallback-retirement.node.test.ts).
+  Authors still need to declare capabilities the static check cannot verify.
+- **Rollout and cleanup.**
+  [Codemod 0018](../package-codemod-catalog.md#0018-declare-package-app-capabilities)
+  fills existing manifests. Retire the rejection telemetry and migration code
+  after Phase 1 is applied and hard rejections stay at zero for about 14 days;
+  keep the import-closure scanner for publish.
 
 ## Consequences
 
 - Authors of library packages declare what their code calls. Apps that import
   them stop guessing their dependencies' needs.
-- The closure walk at publish costs one saved-package read per imported package.
-  It reuses the 0018 closure scanner and 0017's call extraction, so there is one
-  scanner.
-- Dynamic call names need a declaration an author can see. The check never
-  passes a name it can't prove.
-- Revisit if the warn-only findings show a large class of legitimate dynamic
-  calls that no declaration can cover, or if the closure walk makes publish
-  measurably slower.
+- Revisit if warnings show a large class of legitimate dynamic calls that no
+  declaration can cover, or if the closure walk makes publish measurably slower.
 
 ## Amendment 2026-10-31: per-version allowances
 

@@ -1,9 +1,10 @@
 import { authOperationResult } from './auth-operation-result.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { object, parseSafe, string } from 'remix/data-schema'
 import {
 	auditDatabaseFromEnv,
 	getRequestIp,
-	logAuditEvent,
+	deferAuditEvent,
 } from '#worker/audit-log.ts'
 import { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { getUniqueConstraintField } from '#worker/database-errors.ts'
@@ -16,7 +17,7 @@ import { checkRateLimit, releaseRateLimit } from '#app/rate-limit.ts'
 import { createDb, usersTable } from '#worker/db.ts'
 import { verifyPassword } from '@kody-internal/shared/password-hash.ts'
 
-export const emailChangeRateLimitConfig = {
+const emailChangeRateLimitConfig = {
 	maxRequests: 3,
 	windowSeconds: 15 * 60,
 }
@@ -47,7 +48,7 @@ export async function requestWebsiteEmailChange({
 	const requestIp = getRequestIp(request) ?? undefined
 	const password = parsed.success ? parsed.value.password : ''
 	if (!parsed.success) {
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'account',
 			action: 'email_change_request',
@@ -78,7 +79,7 @@ export async function requestWebsiteEmailChange({
 	}
 
 	if (!userRecord.email_verified_at) {
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'account',
 			action: 'email_change_request',
@@ -104,7 +105,7 @@ export async function requestWebsiteEmailChange({
 		emailChangeRateLimitConfig,
 	)
 	if (!rateLimit.allowed) {
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'account',
 			action: 'email_change_request',
@@ -131,8 +132,13 @@ export async function requestWebsiteEmailChange({
 		allowExampleDomain: isNonProductionRuntime(env),
 	})
 	if (!emailDecision.ok) {
-		await releaseRateLimit(env.APP_DB, rateLimitKey).catch(() => undefined)
-		void logAuditEvent({
+		await releaseRateLimit(env.APP_DB, rateLimitKey).catch((error: unknown) =>
+			reportHandledError(
+				'request-website-email-change-rejected-release-rate-limit',
+				error,
+			),
+		)
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'account',
 			action: 'email_change_request',
@@ -158,7 +164,7 @@ export async function requestWebsiteEmailChange({
 
 	const passwordValid = await verifyPassword(password, userRecord.password_hash)
 	if (!passwordValid) {
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'account',
 			action: 'email_change_request',
@@ -185,7 +191,7 @@ export async function requestWebsiteEmailChange({
 		? existingUser.id !== user.userId
 		: await isEmailReservedForOtherAccount(env.APP_DB, newEmail, user.userId)
 	if (reservedByOther) {
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'account',
 			action: 'email_change_request',
@@ -210,7 +216,13 @@ export async function requestWebsiteEmailChange({
 			requestUrl: url,
 		})
 	} catch (error) {
-		await releaseRateLimit(env.APP_DB, rateLimitKey).catch(() => undefined)
+		await releaseRateLimit(env.APP_DB, rateLimitKey).catch(
+			(releaseError: unknown) =>
+				reportHandledError(
+					'request-website-email-change-failed-release-rate-limit',
+					releaseError,
+				),
+		)
 		const uniqueField = getUniqueConstraintField(error)
 		if (uniqueField === 'new_email') {
 			return authOperationResult(
@@ -219,7 +231,7 @@ export async function requestWebsiteEmailChange({
 			)
 		}
 		console.error('Failed to request email change:', error)
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'account',
 			action: 'email_change_request',
@@ -239,7 +251,7 @@ export async function requestWebsiteEmailChange({
 		)
 	}
 
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(env),
 		category: 'account',
 		action: 'email_change_request',

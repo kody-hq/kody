@@ -23,7 +23,7 @@ export function StockChart({
 	hideGridlines,
 	reverseDomain,
 }: {
-	points: StockPoint[]
+	points: Array<StockPoint>
 	height: number
 	ariaLabel: string
 	xAxisTitle?: string

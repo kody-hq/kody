@@ -1,12 +1,11 @@
 import { z } from 'zod'
 import { memoryStatusValues } from '#mcp/memory/types.ts'
 
-/** Keep these in sync with `.max(...)` on the shared memory field schemas. */
 export const memorySubjectMaxLength = 200
 export const memorySummaryMaxLength = 500
 export const memoryDetailsMaxLength = 2_000
 
-export const memoryCategoryField = z
+const memoryCategoryField = z
 	.string()
 	.min(1)
 	.max(80)
@@ -18,7 +17,7 @@ export const memoryCategoryField = z
 const maxSourceUriLength = 2_048
 const maxSourceUriCount = 12
 
-export const memoryTagInputSchema = z.string().min(1).max(80)
+const memoryTagInputSchema = z.string().min(1).max(80)
 export const memorySourceUriSchema = z.string().url().max(maxSourceUriLength)
 
 export const memoryTagsField = z
@@ -81,7 +80,7 @@ export const memoryDetailsField = z
 		`Optional supporting details for the durable memory record (max ${String(memoryDetailsMaxLength)} characters).`,
 	)
 
-export const memoryBaseInputSchema = {
+const memoryBaseInputSchema = {
 	subject: memorySubjectField,
 	summary: memorySummaryField,
 	details: memoryDetailsField,
@@ -98,7 +97,7 @@ export const memoryBaseInputSchema = {
 		),
 } as const
 
-export const verifyCandidateInputSchema = z.object(memoryBaseInputSchema)
+const verifyCandidateInputSchema = z.object(memoryBaseInputSchema)
 
 export const memoryVerifyInputSchema = verifyCandidateInputSchema.extend({
 	limit: z

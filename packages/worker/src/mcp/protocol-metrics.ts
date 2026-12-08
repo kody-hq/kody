@@ -7,6 +7,7 @@
  * real traffic stops using it, so every authenticated `/mcp` request records
  * one data point describing which lane served it, the protocol revision, the
  * JSON-RPC method, and the connecting client.
+ * Remove when: MCP protocol metrics show no 2025-era lane traffic (legacy lane).
  *
  * Data points go to the `MCP_PROTOCOL_EVENTS` Analytics Engine dataset —
  * deliberately not the primary D1 database: the retirement readout is a pure
@@ -21,6 +22,7 @@
  * SELECT blob1 AS lane, blob4 AS client_name, SUM(_sample_interval) AS requests
  * FROM kody_mcp_protocol_events
  * WHERE timestamp > NOW() - INTERVAL '30' DAY
+ *   AND blob1 IN ('legacy', 'modern')
  * GROUP BY lane, client_name
  * ORDER BY requests DESC
  * ```
@@ -54,25 +56,36 @@
  * GROUP BY week_start
  * ORDER BY week_start DESC
  * ```
+ *
+ * blob9 records `declared` when this request advertises MCP Events, else
+ * empty. The client-support readout combines this signal with Events RPC
+ * activity and subscriptions; an empty blob is not proof of no support.
  */
 
 import type * as McpServerModule from '@modelcontextprotocol/server'
 import { isRecord } from '@kody-internal/shared/is-record.ts'
+import { isolateMemo } from '#worker/isolate-memo.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
-export type McpProtocolLane = 'legacy' | 'modern'
+type McpProtocolLane = 'legacy' | 'modern'
 
 /**
  * How a `tools/call` identified a package (top-level or nested `target`).
  * Empty string for non-`tools/call` requests. Used as AE blob8 evidence for
  * retiring the public MCP `kody_id` input alias (#1909).
  */
-export type McpPackageIdentityParam =
+type McpPackageIdentityParam =
 	| ''
 	| 'kody_id'
 	| 'package_id'
 	| 'name'
 	| 'both'
 	| 'none'
+
+/** AE blob9: whether the request's client capabilities declare MCP Events. */
+type McpEventsClientSupport = '' | 'declared'
+
+const mcpEventsExtensionId = 'io.modelcontextprotocol/events'
 
 export type McpProtocolEventEnv = {
 	MCP_PROTOCOL_EVENTS?: AnalyticsEngineDataset
@@ -91,6 +104,8 @@ export type McpProtocolClassification = {
 	 * See {@link McpPackageIdentityParam}.
 	 */
 	packageIdentityParam: McpPackageIdentityParam
+	/** See {@link McpEventsClientSupport}. */
+	eventsSupport: McpEventsClientSupport
 	/**
 	 * Parsed JSON body for POST requests, when parseable. Callers forward it
 	 * to the stateless handler so the body is parsed at most once per request.
@@ -117,7 +132,7 @@ function hasNonEmptyString(value: unknown, key: string): boolean {
  * (`@scope/leaf`); bare names are usually plain repos or person names and are
  * not package-identity evidence.
  */
-export function classifyMcpPackageIdentityParam(
+function classifyMcpPackageIdentityParam(
 	toolArguments: unknown,
 	options?: { toolName?: string },
 ): McpPackageIdentityParam {
@@ -158,6 +173,23 @@ export function classifyMcpPackageIdentityParam(
 	return 'none'
 }
 
+/**
+ * Whether a capability object declares MCP Events as an object under
+ * `events`, `experimental.events`, or the Events extension ID.
+ */
+function classifyMcpEventsClientSupport(
+	capabilities: unknown,
+): McpEventsClientSupport {
+	if (!isRecord(capabilities)) return ''
+	const experimental = capabilities['experimental']
+	const extensions = capabilities['extensions']
+	const declared =
+		isRecord(capabilities['events']) ||
+		(isRecord(experimental) && isRecord(experimental['events'])) ||
+		(isRecord(extensions) && isRecord(extensions[mcpEventsExtensionId]))
+	return declared ? 'declared' : ''
+}
+
 /** First JSON-RPC message of a body (batch arrays classify by their first entry). */
 function firstJsonRpcMessage(body: unknown): Record<string, unknown> | null {
 	if (Array.isArray(body)) {
@@ -168,45 +200,37 @@ function firstJsonRpcMessage(body: unknown): Record<string, unknown> | null {
 }
 
 /**
- * Classify one authenticated `/mcp` request into its serving lane and extract
- * the metric fields. Uses the SDK's own {@link isLegacyRequest} predicate —
- * the exact classifier `createMcpHandler` runs — so routing and metrics can
- * never disagree. The request body is read from a clone; the request stays
- * fully readable for whichever lane serves it.
- */
-let mcpServerModuleMemo: Promise<typeof McpServerModule> | null = null
-
-/**
  * `@modelcontextprotocol/server` builds the wire schemas for every protocol
  * revision when it evaluates, which is a large share of Worker startup CPU.
  * Every consumer on origin runs inside a request, so the module is loaded on
  * first use and cached for the isolate. Keep static imports of that package
  * off the startup path (see `docs/contributing/architecture/startup-budget.md`).
  */
-export function loadMcpServerModule(): Promise<typeof McpServerModule> {
-	mcpServerModuleMemo ??= import('@modelcontextprotocol/server').catch(
-		(error: unknown) => {
-			mcpServerModuleMemo = null
-			throw error
-		},
-	)
-	return mcpServerModuleMemo
-}
+const loadMcpServerModule: () => Promise<typeof McpServerModule> = isolateMemo(
+	() => import('@modelcontextprotocol/server'),
+)
 
+/** Use the SDK lane predicate and extract metrics from a clone of the request. */
 export async function classifyMcpProtocolRequest(
 	request: Request,
 ): Promise<McpProtocolClassification> {
-	const { CLIENT_INFO_META_KEY, PROTOCOL_VERSION_META_KEY, isLegacyRequest } =
-		await loadMcpServerModule()
+	const {
+		CLIENT_CAPABILITIES_META_KEY,
+		CLIENT_INFO_META_KEY,
+		PROTOCOL_VERSION_META_KEY,
+		isLegacyRequest,
+	} = await loadMcpServerModule()
 	let parsedBody: unknown
 	let hasParsedBody = false
 	if (request.method === 'POST') {
 		try {
 			parsedBody = await request.clone().json()
 			hasParsedBody = true
-		} catch {
+		} catch (error) {
+			reportHandledError('classify-mcp-protocol-request-body-parse', error)
 			// Empty or invalid JSON classifies legacy; the lane handler owns
 			// the error response.
+			// Remove when: MCP protocol metrics show no 2025-era lane traffic.
 		}
 	}
 	const legacy = hasParsedBody
@@ -222,6 +246,7 @@ export async function classifyMcpProtocolRequest(
 			clientName: '',
 			clientVersion: '',
 			packageIdentityParam: '',
+			eventsSupport: '',
 		}
 	}
 
@@ -235,6 +260,7 @@ export async function classifyMcpProtocolRequest(
 	// Modern requests carry the revision in the `_meta` envelope; legacy
 	// requests send the negotiated `mcp-protocol-version` header (or name the
 	// offered revision in the `initialize` params).
+	// Remove when: MCP protocol metrics show no 2025-era lane traffic.
 	const protocolVersion =
 		(isRecord(meta) ? readString(meta[PROTOCOL_VERSION_META_KEY]) : '') ||
 		readString(request.headers.get('mcp-protocol-version')) ||
@@ -245,6 +271,14 @@ export async function classifyMcpProtocolRequest(
 		: method === 'initialize'
 			? params?.['clientInfo']
 			: undefined
+
+	const eventsSupport =
+		classifyMcpEventsClientSupport(
+			isRecord(meta) ? meta[CLIENT_CAPABILITIES_META_KEY] : undefined,
+		) ||
+		(method === 'initialize'
+			? classifyMcpEventsClientSupport(params?.['capabilities'])
+			: '')
 
 	const toolName =
 		method === 'tools/call' && isRecord(params)
@@ -268,6 +302,7 @@ export async function classifyMcpProtocolRequest(
 			? readString(clientInfo['version'])
 			: '',
 		packageIdentityParam,
+		eventsSupport,
 		...(hasParsedBody ? { parsedBody } : {}),
 	}
 }
@@ -297,10 +332,12 @@ export function recordMcpProtocolEvent(
 				input.userId ?? '',
 				// blob7: request host, so domain migrations can measure which
 				// users still connect through a legacy hostname.
+				// Permanent: saved MCP client configs keep pointing at legacy app hosts, so those hosts keep serving.
 				input.requestHost ?? '',
 				// blob8: package identity param on tools/call (kody_id vs
 				// package_id vs scoped name) for the public MCP param gate.
 				input.packageIdentityParam,
+				input.eventsSupport,
 			],
 			doubles: [1],
 		})

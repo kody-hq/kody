@@ -1,8 +1,6 @@
 /** @jsxImportSource @emotion/react */
-import {
-	buildAdminEmailHtmlPreviewDocument,
-	emailHtmlPreviewSandbox,
-} from '#client/email-html-preview.ts'
+import { Button } from '../components/button.tsx'
+import { EmailMessageBody } from '../components/email-message-body.tsx'
 import {
 	blockAdminSystemEmailSender,
 	classifyAdminSystemEmail,
@@ -15,11 +13,7 @@ import {
 	type EmailMessageView,
 } from '#universal/email-message-view.ts'
 import type { AdminSystemEmailLoaderData } from '#universal/loader-data.ts'
-import {
-	cardCss,
-	getDangerPillCss,
-	getGhostButtonCss,
-} from '#universal/styles/style-primitives.ts'
+import { cardCss } from '#universal/styles/style-primitives.ts'
 import {
 	colors,
 	radius,
@@ -31,7 +25,8 @@ import { useMutation } from '@tanstack/react-query'
 import { useRouter } from '@tanstack/react-router'
 import { useState } from 'react'
 import { formatNullableTimestamp } from '../components/local-timestamp.tsx'
-import { Tab, TabList, TabPanel, Tabs } from '../components/tabs.tsx'
+import { loadAdminSystemEmailText } from '#start/server/admin-system-email'
+import { useMatchedPageScope } from '../use-matched-page-scope.ts'
 import { usePageInvalidation } from '../page-invalidation.ts'
 import { useSubmitterScope } from '../use-submitter-scope.ts'
 import {
@@ -76,23 +71,6 @@ const blockOfferCss = css({
 	borderRadius: radius.md,
 	background: colors.primarySoftest,
 })
-const emailBodyPreCss = css({
-	margin: 0,
-	whiteSpace: 'pre-wrap',
-	overflowX: 'auto',
-})
-const emailBodyEmptyCss = css({
-	margin: 0,
-	color: colors.textMuted,
-})
-const emailHtmlPreviewIframeCss = css({
-	display: 'block',
-	width: '100%',
-	minHeight: '24rem',
-	border: `1px solid ${colors.border}`,
-	borderRadius: radius.md,
-	background: colors.surface,
-})
 function formatByteCount(value: number) {
 	return new Intl.NumberFormat().format(value)
 }
@@ -125,6 +103,7 @@ export function AdminSystemEmailPage({
 	currentHref: string
 }) {
 	const router = useRouter()
+	const { actorKey } = useMatchedPageScope()
 	const captureSubmitter = useSubmitterScope()
 	const invalidate = usePageInvalidation(['loadAdminSystemEmail'])
 	const mutation = useMutation({
@@ -295,9 +274,9 @@ export function AdminSystemEmailPage({
 							columns={[
 								{ key: 'subject', label: 'Subject', primary: true },
 								{ key: 'inbox', label: 'Inbox' },
-								{ key: 'to', label: 'To', drop: 1 },
-								{ key: 'from', label: 'From', drop: 1 },
-								{ key: 'bytes', label: 'Bytes', align: 'end', drop: 2 },
+								{ key: 'to', label: 'To' },
+								{ key: 'from', label: 'From' },
+								{ key: 'bytes', label: 'Bytes', align: 'end' },
 								{ key: 'received', label: 'Received' },
 							]}
 							rows={data.messages.map((systemMessage) => ({
@@ -388,9 +367,9 @@ export function AdminSystemEmailPage({
 														archivedAt={selectedMessage.archived_at}
 													/>
 													{selectedMessage.classification === 'accepted' ? (
-														<button
+														<Button
 															type="button"
-															css={getGhostButtonCss({ size: 'sm' })}
+															variant="secondary"
 															disabled={pending}
 															onClick={() =>
 																void triageMessage({
@@ -400,11 +379,11 @@ export function AdminSystemEmailPage({
 															}
 														>
 															Mark as spam
-														</button>
+														</Button>
 													) : (
-														<button
+														<Button
 															type="button"
-															css={getGhostButtonCss({ size: 'sm' })}
+															variant="secondary"
 															disabled={pending}
 															onClick={() =>
 																void triageMessage({
@@ -414,11 +393,11 @@ export function AdminSystemEmailPage({
 															}
 														>
 															Not spam
-														</button>
+														</Button>
 													)}
-													<button
+													<Button
 														type="button"
-														css={getGhostButtonCss({ size: 'sm' })}
+														variant="secondary"
 														disabled={pending}
 														onClick={() =>
 															void triageMessage({
@@ -430,10 +409,10 @@ export function AdminSystemEmailPage({
 														{selectedMessage.archived_at
 															? 'Unarchive'
 															: 'Archive'}
-													</button>
-													<button
+													</Button>
+													<Button
 														type="button"
-														css={getDangerPillCss({ size: 'sm' })}
+														variant="danger"
 														disabled={pending}
 														aria-label={`${armedId === selectedMessage.id ? 'Confirm delete' : 'Delete'} message "${selectedMessage.subject || '(no subject)'}"`}
 														title={
@@ -451,7 +430,7 @@ export function AdminSystemEmailPage({
 															: armedId === selectedMessage.id
 																? 'Confirm delete'
 																: 'Delete'}
-													</button>
+													</Button>
 												</div>
 											</div>
 											<p
@@ -472,24 +451,24 @@ export function AdminSystemEmailPage({
 														Also block future mail from{' '}
 														<code>{selectedMessage.from_address}</code>?
 													</span>
-													<button
+													<Button
 														type="button"
-														css={getGhostButtonCss({ size: 'sm' })}
+														variant="secondary"
 														disabled={pending}
 														onClick={() => void blockSender(selectedMessage.id)}
 													>
 														{blockMutation.isPending
 															? 'Blocking…'
 															: 'Block sender'}
-													</button>
-													<button
+													</Button>
+													<Button
 														type="button"
-														css={getGhostButtonCss({ size: 'sm' })}
+														variant="secondary"
 														disabled={pending}
 														onClick={() => setBlockOfferId(null)}
 													>
 														No thanks
-													</button>
+													</Button>
 												</div>
 											) : null}
 										</div>
@@ -531,7 +510,7 @@ export function AdminSystemEmailPage({
 												},
 												{
 													label: 'Attachments',
-													value: String(selectedMessage.attachments.length),
+													value: String(selectedMessage.attachment_count),
 												},
 												{
 													label: 'Classification',
@@ -561,52 +540,26 @@ export function AdminSystemEmailPage({
 											>
 												Message body
 											</h3>
-											<Tabs defaultActiveTab="html">
-												<TabList aria-label="Email body">
-													<Tab name="html">HTML</Tab>
-													<Tab name="text">Text</Tab>
-													<Tab name="source">HTML Source</Tab>
-												</TabList>
-												<TabPanel name="html">
-													{selectedMessage.html_body ? (
-														<iframe
-															title="Email HTML preview"
-															sandbox={emailHtmlPreviewSandbox}
-															referrerPolicy="no-referrer"
-															srcDoc={buildAdminEmailHtmlPreviewDocument(
-																selectedMessage.html_body,
-															)}
-															css={emailHtmlPreviewIframeCss}
-														/>
-													) : (
-														<p css={emailBodyEmptyCss}>
-															No HTML body exists for this message.
-														</p>
-													)}
-												</TabPanel>
-												<TabPanel name="text">
-													{selectedMessage.text_body ? (
-														<pre css={emailBodyPreCss}>
-															{selectedMessage.text_body}
-														</pre>
-													) : (
-														<p css={emailBodyEmptyCss}>
-															No text exists in this tab content.
-														</p>
-													)}
-												</TabPanel>
-												<TabPanel name="source">
-													{selectedMessage.html_body ? (
-														<pre css={emailBodyPreCss}>
-															{selectedMessage.html_body}
-														</pre>
-													) : (
-														<p css={emailBodyEmptyCss}>
-															No HTML body exists for this message.
-														</p>
-													)}
-												</TabPanel>
-											</Tabs>
+											<EmailMessageBody
+												key={selectedMessage.id}
+												html={selectedMessage.html_body}
+												textQuery={{
+													queryKey: [
+														'page',
+														actorKey,
+														'loadAdminSystemEmail',
+														'text',
+														selectedMessage.id,
+													],
+													queryFn: ({ signal }) =>
+														loadAdminSystemEmailText({
+															data: { messageId: selectedMessage.id },
+															signal,
+														}),
+													meta: { actorKey },
+													gcTime: 0,
+												}}
+											/>
 										</section>
 									</div>
 								) : null

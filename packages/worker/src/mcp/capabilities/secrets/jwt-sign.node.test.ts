@@ -5,12 +5,13 @@ import {
 import {
 	constants,
 	createHmac,
+	createPrivateKey,
 	createVerify,
 	generateKeyPairSync,
 	timingSafeEqual,
 	verify,
 } from 'node:crypto'
-import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { afterEach, expect, test, vi } from 'vitest'
 import { lookupSecretsThroughResolveSecret } from '#worker/test-support/secret-lookup.ts'
 import { isMcpCallerError, McpCallerError } from '#mcp/caller-error.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
@@ -43,17 +44,6 @@ const ctx = {
 }
 type SignInput = Parameters<typeof jwtSignCapability.handler>[0]
 
-// Most cases sign without an https aud; pin the clock before enforcement
-// and grandfather the caller so they keep running. The enforcement tests
-// change both.
-beforeEach(() => {
-	vi.useFakeTimers({ toFake: ['Date'] })
-	vi.setSystemTime(sealedToken.jwtSignSendToHostRequiredAt - 1)
-	vi.spyOn(
-		anyHostCallers,
-		'isJwtSignAnyHostCallerGrandfathered',
-	).mockResolvedValue(true)
-})
 afterEach(() => {
 	vi.useRealTimers()
 	vi.restoreAllMocks()
@@ -103,7 +93,25 @@ async function signWith(
 	expect(result.jwt).toMatch(
 		/^\{\{integration-token:kody-sealed\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\}\}$/,
 	)
-	return { ...result, jwt: sealedInput.value, sealedTo: sealedInput.to }
+	return {
+		...result,
+		handle: result.jwt,
+		jwt: sealedInput.value,
+		sealedTo: sealedInput.to,
+	}
+}
+
+function openJwt(handle: string, requestHost: string) {
+	const name = sealedToken.sealedTokenNameFromInput(handle)
+	if (!name) throw new Error('expected a sealed JWT handle')
+	return sealedToken.openSealedToken({
+		env: ctx.env,
+		name,
+		org: ownerIdFromStored('user-123'),
+		binding: null,
+		requestHost,
+		parts: ['header'],
+	})
 }
 
 function decodeJwtPart(value: string | undefined) {
@@ -183,6 +191,7 @@ test('secretJwtSign resolves keys and never leaks key material', async () => {
 	const edSigned = await signWith(ed25519.privateKey, {
 		private_key_secret_name: 'originAppPrivateKey',
 		algorithm: 'EdDSA',
+		send_to_host: 'api.example.com',
 		header: { kid: 'app_01example' },
 		claims: { iss: 'app_01example', aud: 'origin-apps', iat: 1, exp: 301 },
 	})
@@ -213,6 +222,7 @@ test('secretJwtSign resolves keys and never leaks key material', async () => {
 			private_key_secret_name: 'serviceAccountJson',
 			private_key_json_field: 'private_key',
 			algorithm: 'RS256',
+			send_to_host: 'api.example.com',
 			claims: { iss: 'service@example.com' },
 		},
 	)
@@ -290,6 +300,7 @@ test('secretJwtSign signs HMAC JWTs from encoded secrets', async () => {
 	const hs256 = {
 		private_key_secret_name: 'doorDashSigningSecret',
 		algorithm: 'HS256',
+		send_to_host: 'api.example.com',
 		claims: { aud: 'doordash' },
 	} as const
 
@@ -317,6 +328,7 @@ test('secretJwtSign signs HMAC JWTs from encoded secrets', async () => {
 		private_key_secret_name: 'utf8HmacSecret',
 		algorithm: 'HS384',
 		key_encoding: 'utf8',
+		send_to_host: 'api.example.com',
 		claims: { aud: 'example' },
 	})
 	expect(utf8Signed.algorithm).toBe('HS384')
@@ -330,6 +342,7 @@ test('secretJwtSign signs HMAC JWTs from encoded secrets', async () => {
 		private_key_secret_name: 'base64urlHmacSecret',
 		algorithm: 'HS512',
 		key_encoding: 'base64url',
+		send_to_host: 'api.example.com',
 		claims: { aud: 'example' },
 	})
 	expect(base64urlSigned.algorithm).toBe('HS512')
@@ -379,6 +392,7 @@ test('secretJwtSign signs HMAC JWTs from encoded secrets', async () => {
 			private_key_secret_name: 'rsaKey',
 			algorithm: 'RS256',
 			key_encoding: 'base64',
+			send_to_host: 'api.example.com',
 			claims: { iss: 'service@example.com' },
 		}),
 	).rejects.toThrow(
@@ -406,6 +420,7 @@ test('secretJwtSign signs RS, PS, and ES JWTs from PKCS#8 PEM secrets', async ()
 		signWith(privateKey, {
 			private_key_secret_name: 'signingKey',
 			algorithm,
+			send_to_host: 'api.example.com',
 			claims,
 		})
 	const verifyEc = (jwt: string, hash: string, publicKey: string): boolean => {
@@ -455,11 +470,130 @@ test('secretJwtSign signs RS, PS, and ES JWTs from PKCS#8 PEM secrets', async ()
 			private_key_secret_name: 'signingKey',
 			algorithm: 'ES256',
 			key_encoding: 'utf8',
+			send_to_host: 'api.example.com',
 			claims,
 		}),
 	).rejects.toThrow(
 		'key_encoding is only valid when algorithm is HS256, HS384, or HS512.',
 	)
+})
+
+test('secretJwtSign signs with PKCS#1 RSA and SEC1 EC PEM secrets', async () => {
+	lookupSecretsThroughResolveSecret()
+	const claims = { iss: 'app-123', aud: 'example' }
+	const rsa = createKeyPair()
+	const rsaPkcs1 = createPrivateKey(rsa.privateKey).export({
+		type: 'pkcs1',
+		format: 'pem',
+	}) as string
+	expect(rsaPkcs1).toContain('BEGIN RSA PRIVATE KEY')
+	const rs256 = await signWith(rsaPkcs1, {
+		private_key_secret_name: 'githubAppKey',
+		algorithm: 'RS256',
+		send_to_host: 'api.example.com',
+		claims,
+	})
+	expect(verifyRsaJwt(rs256.jwt, rsa.publicKey, 'SHA256')).toBe(true)
+	const escaped = await signWith(rsaPkcs1.replace(/\n/g, '\\n'), {
+		private_key_secret_name: 'githubAppKey',
+		algorithm: 'RS256',
+		send_to_host: 'api.example.com',
+		claims,
+	})
+	expect(verifyRsaJwt(escaped.jwt, rsa.publicKey, 'SHA256')).toBe(true)
+
+	const curves = [
+		['prime256v1', 'ES256', 'sha256'],
+		['secp384r1', 'ES384', 'sha384'],
+		['secp521r1', 'ES512', 'sha512'],
+	] as const
+	for (const [curve, algorithm, hash] of curves) {
+		const ec = createEcKeyPair(curve)
+		const sec1 = createPrivateKey(ec.privateKey).export({
+			type: 'sec1',
+			format: 'pem',
+		}) as string
+		expect(sec1).toContain('BEGIN EC PRIVATE KEY')
+		const signed = await signWith(sec1, {
+			private_key_secret_name: 'ecKey',
+			algorithm,
+			send_to_host: 'api.example.com',
+			claims,
+		})
+		const { data, signature } = jwtParts(signed.jwt)
+		expect(
+			verify(
+				hash,
+				Buffer.from(data),
+				{ key: ec.publicKey, dsaEncoding: 'ieee-p1363' },
+				signature,
+			),
+		).toBe(true)
+	}
+})
+
+test('secretJwtSign refuses unusable key material as a caller error without leaking it', async () => {
+	lookupSecretsThroughResolveSecret()
+	const rsa = createKeyPair()
+	const body = rsa.privateKey.split('\n')[1]!
+	const sign = (
+		value: string,
+		algorithm: SignInput['algorithm'] = 'RS256',
+		extra: Partial<SignInput> = {},
+	) =>
+		signWith(value, {
+			private_key_secret_name: 'signingKey',
+			algorithm,
+			send_to_host: 'api.example.com',
+			claims: { aud: 'example' },
+			...extra,
+		}).then(
+			() => {
+				throw new Error('expected secretJwtSign to refuse')
+			},
+			(error: unknown) => error as Error,
+		)
+	const cases: Array<[() => Promise<Error>, string]> = [
+		[
+			() =>
+				sign(
+					'-----BEGIN PRIVATE KEY-----\ngarbage!!\n-----END PRIVATE KEY-----',
+				),
+			'is not valid base64',
+		],
+		[
+			() =>
+				sign(
+					`-----BEGIN OPENSSH PRIVATE KEY-----\n${body}\n-----END OPENSSH PRIVATE KEY-----`,
+				),
+			'BEGIN OPENSSH PRIVATE KEY',
+		],
+		[
+			() => sign(rsa.privateKey, 'ES256'),
+			'could not be imported for ES256, which needs an EC P-256 key',
+		],
+		[
+			() =>
+				sign(rsa.privateKey, 'RS256', {
+					private_key_json_field: 'private_key',
+				}),
+			'not valid JSON',
+		],
+		[
+			() => sign(rsa.privateKey, 'RS256', { header: { alg: 'none' } }),
+			'header alg must match',
+		],
+		[
+			() => sign('short', 'HS256', { key_encoding: 'utf8' }),
+			'at least 32 bytes',
+		],
+	]
+	for (const [run, expected] of cases) {
+		const error = await run()
+		expect(isMcpCallerError(error)).toBe(true)
+		expect(error.message).toContain(expected)
+		expect(error.message).not.toContain(body)
+	}
 })
 
 test('decodeHmacKeyMaterial accepts encodings and rejects invalid input without leaking the key', () => {
@@ -525,6 +659,7 @@ test('secretJwtSign accepts opaque {{secret:…}} refs and remaps share-grant gu
 	const refInput = {
 		private_key_secret_name: '{{secret:serviceAccountKey|scope=user}}',
 		algorithm: 'RS256',
+		send_to_host: 'api.example.com',
 		claims: { iss: 'service@example.com', iat: 1, exp: 3601 },
 	} as const
 	const signed = await signWith(privateKey, refInput)
@@ -542,7 +677,7 @@ test('secretJwtSign accepts opaque {{secret:…}} refs and remaps share-grant gu
 test('secretJwtSign seals the JWT to the aud URL or send_to_host domain', async () => {
 	lookupSecretsThroughResolveSecret()
 	const { privateKey } = createKeyPair()
-	const claims = { iss: 'app', iat: 1, exp: 3601 }
+	const claims = { iss: 'app' }
 	const byAudience = await signWith(privateKey, {
 		private_key_secret_name: 'serviceAccountKey',
 		algorithm: 'RS256',
@@ -561,12 +696,67 @@ test('secretJwtSign seals the JWT to the aud URL or send_to_host domain', async 
 	expect(byHost.sealedTo.domains).toEqual(['example.org'])
 	expect(byAudience.warning).toBeUndefined()
 	expect(byHost.warning).toBeUndefined()
+	await expect(
+		openJwt(byAudience.handle, 'oauth2.example.com'),
+	).resolves.toMatchObject({
+		value: byAudience.jwt,
+	})
+	await expect(
+		openJwt(byHost.handle, 'api.example.org'),
+	).resolves.toMatchObject({
+		value: byHost.jwt,
+	})
+	await expect(openJwt(byAudience.handle, 'api.example.org')).rejects.toThrow(
+		/not api\.example\.org/,
+	)
+	await expect(openJwt(byHost.handle, 'oauth2.example.com')).rejects.toThrow(
+		/not oauth2\.example\.com/,
+	)
+})
+
+test('secretJwtSign records the signing secret and its approved hosts on the sealed JWT', async () => {
+	lookupSecretsThroughResolveSecret()
+	const { privateKey } = createKeyPair()
+	vi.spyOn(secretService, 'resolveSecret').mockResolvedValue({
+		credentialId: 'cred-signing-key',
+		found: true,
+		value: privateKey,
+		scope: 'user',
+		allowedHosts: ['run.googleapis.com', 'sqladmin.googleapis.com'],
+		allowedPackages: [],
+		placement: null,
+	})
+	const seal = vi.spyOn(sealedToken, 'sealToken')
+	await jwtSignCapability.handler(
+		{
+			private_key_secret_name: 'gcpReadonlyServiceAccount',
+			algorithm: 'RS256',
+			claims: {
+				iss: 'sa@project.iam.gserviceaccount.com',
+				aud: 'https://oauth2.googleapis.com/token',
+				iat: 1,
+				exp: 3601,
+			},
+		},
+		ctx,
+	)
+	expect(seal.mock.calls.at(-1)?.[0].to).toMatchObject({
+		domains: ['oauth2.googleapis.com'],
+		source: 'jwt-sign',
+		mintedWith: [
+			{
+				secret: 'gcpReadonlyServiceAccount',
+				scope: 'user',
+				hosts: ['run.googleapis.com', 'sqladmin.googleapis.com'],
+			},
+		],
+	})
 })
 
 const anyHostInput = {
 	private_key_secret_name: 'serviceAccountKey',
 	algorithm: 'RS256',
-	claims: { iss: 'app', aud: 'not-a-url', iat: 1, exp: 3601 },
+	claims: { iss: 'app', aud: 'not-a-url' },
 } as const
 
 function countedContext() {
@@ -579,7 +769,7 @@ function countedContext() {
 		writeDataPoint.mock.calls.map(
 			(call: Array<unknown>) => (call[0] as { blobs: Array<string> }).blobs[0],
 		)
-	return { context, writeDataPoint, kinds }
+	return { context, kinds }
 }
 
 function refusal(pattern: RegExp) {
@@ -587,48 +777,47 @@ function refusal(pattern: RegExp) {
 		error instanceof McpCallerError && pattern.test(error.message)
 }
 
-test('secretJwtSign gives a grandfathered caller an any-host JWT with a dated warning before 2026-12-02', async () => {
-	lookupSecretsThroughResolveSecret()
-	const { privateKey } = createKeyPair()
-	const { context, writeDataPoint } = countedContext()
-	const anyHost = await signWith(privateKey, anyHostInput, context)
-	expect(anyHost.sealedTo).toMatchObject({
-		domains: [sealedToken.anySealedTokenDomain],
-		anyHostPackageId: '',
-	})
-	expect(anyHost.warning).toMatch(
-		/Deprecated: .*Pass send_to_host.*Starting 2026-12-02 \(America\/Denver\), secretJwtSign refuses this call\./,
-	)
-	expect(
-		anyHostCallers.isJwtSignAnyHostCallerGrandfathered,
-	).toHaveBeenCalledWith(
-		expect.objectContaining({
-			caller: { ownerId: ownerIdFromStored('user-123'), packageId: '' },
-		}),
-	)
-	expect(writeDataPoint).toHaveBeenCalledWith({
-		indexes: [ownerIdFromStored('user-123')],
-		blobs: ['jwt_sign_any_host', ownerIdFromStored('user-123'), ''],
-		doubles: [1],
-	})
-})
-
-test('secretJwtSign refuses an any-host caller first seen after the cutoff and still signs with send_to_host', async () => {
+test('secretJwtSign infers a single historical domain even before the old cutoff', async () => {
+	vi.useFakeTimers({ toFake: ['Date'] })
+	vi.setSystemTime(new Date('2026-12-02T06:59:59Z'))
 	lookupSecretsThroughResolveSecret()
 	const { privateKey } = createKeyPair()
 	const { context, kinds } = countedContext()
-	vi.mocked(
-		anyHostCallers.isJwtSignAnyHostCallerGrandfathered,
-	).mockResolvedValue(false)
+	const infer = vi
+		.spyOn(anyHostCallers, 'inferJwtSignSendToHost')
+		.mockResolvedValue('api.example.net')
+	const inferred = await signWith(privateKey, anyHostInput, context)
+	expect(inferred.sealedTo.domains).toEqual(['example.net'])
+	expect(inferred.warning).toMatch(
+		/bound this sealed JWT to the domain of api\.example\.net.*send_to_host: "api\.example\.net"/,
+	)
+	await expect(
+		openJwt(inferred.handle, 'api.example.net'),
+	).resolves.toMatchObject({
+		value: inferred.jwt,
+	})
+	await expect(openJwt(inferred.handle, 'api.example.org')).rejects.toThrow(
+		/not api\.example\.org/,
+	)
+	expect(infer).toHaveBeenCalledWith({
+		env: context.env,
+		caller: { ownerId: ownerIdFromStored('user-123'), packageId: '' },
+	})
+	expect(kinds()).toEqual(['jwt_sign_any_host_inferred'])
+})
+
+test('secretJwtSign refuses a caller without an inferred destination and still signs with send_to_host', async () => {
+	lookupSecretsThroughResolveSecret()
+	const { privateKey } = createKeyPair()
+	const { context, kinds } = countedContext()
+	const infer = vi
+		.spyOn(anyHostCallers, 'inferJwtSignSendToHost')
+		.mockResolvedValue(null)
 	const seal = vi.spyOn(sealedToken, 'sealToken')
 	stubSecret(privateKey)
 	await expect(
 		jwtSignCapability.handler(anyHostInput, context),
-	).rejects.toSatisfy(
-		refusal(
-			/^secretJwtSign needs send_to_host .*only callers that used it before 2026-11-10 keep it, until 2026-12-02/,
-		),
-	)
+	).rejects.toSatisfy(refusal(/^secretJwtSign needs send_to_host /))
 	expect(seal).not.toHaveBeenCalled()
 	expect(kinds()).toEqual(['jwt_sign_any_host_refused'])
 	seal.mockRestore()
@@ -638,40 +827,9 @@ test('secretJwtSign refuses an any-host caller first seen after the cutoff and s
 		context,
 	)
 	expect(bound.sealedTo.domains).toEqual(['example.org'])
-	expect(bound.sealedTo.anyHostPackageId).toBeUndefined()
 	expect(bound.warning).toBeUndefined()
-})
-
-test('from 2026-12-02 secretJwtSign fills in the only host a caller sent any-host JWTs to and refuses the rest', async () => {
-	lookupSecretsThroughResolveSecret()
-	const { privateKey } = createKeyPair()
-	const { context, kinds } = countedContext()
-	vi.setSystemTime(sealedToken.jwtSignSendToHostRequiredAt)
-	const infer = vi
-		.spyOn(anyHostCallers, 'inferJwtSignSendToHost')
-		.mockResolvedValueOnce('api.example.net')
-		.mockResolvedValueOnce(null)
-	const inferred = await signWith(privateKey, anyHostInput, context)
-	expect(inferred.sealedTo.domains).toEqual(['example.net'])
-	expect(inferred.sealedTo.anyHostPackageId).toBeUndefined()
-	expect(inferred.warning).toMatch(
-		/bound this sealed JWT to the domain of api\.example\.net.*send_to_host: "api\.example\.net"/,
-	)
-
-	stubSecret(privateKey)
-	await expect(
-		jwtSignCapability.handler(anyHostInput, context),
-	).rejects.toSatisfy(
-		refusal(/^secretJwtSign needs send_to_host .*Since 2026-12-02/),
-	)
-	expect(infer).toHaveBeenCalledTimes(2)
-	expect(
-		anyHostCallers.isJwtSignAnyHostCallerGrandfathered,
-	).not.toHaveBeenCalled()
-	expect(kinds()).toEqual([
-		'jwt_sign_any_host_inferred',
-		'jwt_sign_any_host_refused',
-	])
+	expect(infer).toHaveBeenCalledTimes(1)
+	expect(kinds()).toEqual(['jwt_sign_any_host_refused'])
 })
 
 test('secretJwtSign rejects a send_to_host that is not a bare host', async () => {

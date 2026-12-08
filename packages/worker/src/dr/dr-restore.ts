@@ -6,7 +6,6 @@ import {
 	stagingArtifactsIndexKey,
 	stagingPrefix,
 	stagingR2IndexKey,
-	stagingStorageDumpKey,
 	stagingStorageIndexKey,
 	type ArtifactsIndex,
 	type BackupR2BucketLabel,
@@ -20,6 +19,7 @@ import {
 	MaintenanceFailureError,
 } from '#worker/maintenance-handler.ts'
 import { buildPublishedSourceSnapshotKvKey } from '#worker/package-runtime/published-runtime-artifacts.ts'
+import { putPublishedPayload } from '#worker/package-runtime/published-payload-kv.ts'
 import { storageRunnerRpc } from '#worker/storage-runner.ts'
 import {
 	createDrBackupS3Client,
@@ -28,13 +28,17 @@ import {
 } from '#worker/dr/backup-s3.ts'
 import { sha256Hex } from '#worker/dr/sha256.ts'
 import { decodeStorageIdentity } from '#worker/dr/storage-identity.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
-export const drRestoreRunTimeBudgetMs = 20_000
+const drRestoreRunTimeBudgetMs = 20_000
 const storageImportPageSize = 100
 
-export type DrRestorePhase = 'storage' | 'r2' | 'artifacts' | 'done'
+type DrRestorePhase = 'storage' | 'r2' | 'artifacts' | 'done'
 
-export type DrRestoreCursor = {
+type DrRestoreCursor = {
 	phase: DrRestorePhase
 	storageIndex: number
 	/** Byte/line offset into the current storage NDJSON dump. */
@@ -51,7 +55,7 @@ export type DrRestoreCursor = {
 	artifactsIndex: number
 }
 
-export type DrRestoreProgress = {
+type DrRestoreProgress = {
 	day: string
 	phase: DrRestorePhase
 	storageRestored: number
@@ -254,10 +258,22 @@ async function restoreStoragePhase(input: {
 	while (input.cursor.storageIndex < storageIndex.entries.length) {
 		if (Date.now() - input.startedAtMs >= input.timeBudgetMs) return true
 		const entry = storageIndex.entries[input.cursor.storageIndex]!
-		const dumpKey = sealedObjectKey(
-			input.day,
-			stagingStorageDumpKey(input.day, entry.storageId),
-		)
+		const part = entry.part ?? 0
+		const previous = storageIndex.entries[input.cursor.storageIndex - 1]
+		if (
+			part > 0 &&
+			(previous?.storageId !== entry.storageId ||
+				(previous.part ?? 0) !== part - 1)
+		) {
+			throw new MaintenanceFailureError(
+				`storage dump part ${String(part)} of ${entry.storageId} does not follow part ${String(part - 1)}`,
+				{
+					progress: input.progress,
+					warnings: input.warnings,
+				},
+			)
+		}
+		const dumpKey = sealedObjectKey(input.day, entry.objectKey)
 		const loaded = await input.s3.getText(dumpKey)
 		if (!loaded) {
 			throw new MaintenanceFailureError(
@@ -269,7 +285,7 @@ async function restoreStoragePhase(input: {
 			)
 		}
 		// Verify the full dump against the sealed index before any destructive
-		// importStorage page. Dumps are ≤16 MiB by exporter construction.
+		// importStorage page. Each part is bounded by the exporter's dump buffer.
 		if (!input.cursor.storageDumpVerified) {
 			const actual = await sha256Hex(loaded.text)
 			if (actual !== entry.sha256) {
@@ -313,24 +329,37 @@ async function restoreStoragePhase(input: {
 				}
 				return parsed
 			})
-			const replacePage = input.cursor.storageReplaceStarted
-				? 'continue'
-				: 'first'
-			await runner.importStorage({
-				mode: 'replace',
-				replacePage,
-				entries,
-			})
+			const replacePage =
+				input.cursor.storageReplaceStarted || part > 0 ? 'continue' : 'first'
+			await withDeadline(
+				{
+					label: 'runner.import_storage',
+					timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+				},
+				() =>
+					runner.importStorage({
+						mode: 'replace',
+						replacePage,
+						entries,
+					}),
+			)
 			input.cursor.storageReplaceStarted = true
 			input.cursor.storageLineOffset += slice.length
 		}
 		// Empty dump: still clear via a first page with no entries.
-		if (!input.cursor.storageReplaceStarted) {
-			await runner.importStorage({
-				mode: 'replace',
-				replacePage: 'first',
-				entries: [],
-			})
+		if (!input.cursor.storageReplaceStarted && part === 0) {
+			await withDeadline(
+				{
+					label: 'runner.import_storage',
+					timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+				},
+				() =>
+					runner.importStorage({
+						mode: 'replace',
+						replacePage: 'first',
+						entries: [],
+					}),
+			)
 		}
 		input.cursor.storageIndex += 1
 		input.cursor.storageLineOffset = 0
@@ -387,7 +416,10 @@ async function restoreR2Phase(input: {
 				)
 			}
 			const bytes = await verifyAndFetchBlob(input.s3, entry.sha256)
-			await bucket.put(entry.key, bytes)
+			await withDeadline(
+				{ label: 'bucket.put', timeoutMs: outboundTimeoutMs.r2 },
+				() => bucket.put(entry.key, bytes),
+			)
 			input.progress.r2ObjectsRestored += 1
 			input.cursor.r2LineOffset += 1
 		}
@@ -418,7 +450,8 @@ async function restoreArtifactsPhase(input: {
 			sourceId: entry.sourceId,
 			publishedCommit: entry.publishedCommit,
 		})
-		await input.env.BUNDLE_ARTIFACTS_KV.put(
+		await putPublishedPayload(
+			input.env.BUNDLE_ARTIFACTS_KV,
 			kvKey,
 			new TextDecoder().decode(bytes),
 		)
@@ -541,14 +574,6 @@ export async function handleDrRestoreRequest(
 			})
 		},
 	})
-}
-
-export function __testOnlyEncodeCursor(cursor: DrRestoreCursor) {
-	return encodeCursor(cursor)
-}
-
-export function __testOnlyDecodeCursor(raw: string | undefined) {
-	return decodeCursor(raw)
 }
 
 export function __testOnlySealedObjectKey(day: string, stagingKey: string) {

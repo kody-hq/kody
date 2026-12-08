@@ -41,8 +41,10 @@ import {
 	getOauthAppBySlug,
 	upsertIntegrationConnection,
 	listOauthAppsWithConnectionCounts,
+	getPinnedConnectionName,
 } from './repo.ts'
 import type { UserOauthApp } from './types.ts'
+import { grantPinnedConnectionOwnerWrite } from './pinned-connection-grants.ts'
 
 /**
  * `/connect/oauth?org=&app=&mode=personal` for the caller's own connection
@@ -257,7 +259,14 @@ export async function savePinnedConnection(input: {
 		}
 	}
 	const db = input.env.APP_DB
-	const name = target.connectionName
+	// A renamed pinned connection keeps its name on reconnect.
+	const name =
+		(await getPinnedConnectionName({
+			db,
+			userId: target.personalOrgId,
+			appOwnerId: target.orgId,
+			appSlug: target.app.slug,
+		})) ?? target.connectionName
 	const existing = await getJoinedIntegrationByName({
 		db,
 		userId: target.personalOrgId,
@@ -278,7 +287,7 @@ export async function savePinnedConnection(input: {
 		}
 	}
 	const allowedHosts = normalizeAllowedHosts([
-		...input.allowedHosts,
+		...(existing?.connection.requiredHosts ?? input.allowedHosts),
 		...[target.app.tokenUrl, target.app.apiBaseUrl]
 			.map((url) => (url ? safeParseHost(url) : null))
 			.filter((host): host is string => Boolean(host)),
@@ -341,6 +350,16 @@ export async function savePinnedConnection(input: {
 			orgId: target.orgId,
 			audit,
 		})
+		if (!existing) {
+			await grantPinnedConnectionOwnerWrite({
+				db,
+				orgId: target.orgId,
+				personId: target.personId,
+				ownerOrgId: target.personalOrgId,
+				credentialId,
+				audit,
+			})
+		}
 	} catch (error) {
 		// The binding ended mid-connect: nothing pinned outlives it.
 		const orphaned = await listPinnedConnectionsForOrg({
@@ -390,7 +409,7 @@ export async function listPinnedConnectableApps(input: {
 	env: Env
 	request: RequestContext
 	mcpUser: McpUserContext
-}): Promise<{ orgSlug: string; apps: Array<UserOauthApp> } | null> {
+}) {
 	const gate = await resolvePinnedConnectOrg(input)
 	if (!gate.ok) return null
 	const [apps, org] = await Promise.all([
@@ -402,9 +421,36 @@ export async function listPinnedConnectableApps(input: {
 	])
 	if (!org) return null
 	return {
+		orgId: gate.orgId,
+		personalOrgId: gate.personalOrgId,
 		orgSlug: org.slug,
 		apps: apps.filter(
 			(app) => app.flow !== 'device' && Boolean(app.authorizeUrl?.trim()),
 		),
 	}
+}
+
+export async function loadOwnPinnedConnection(input: {
+	env: Pick<Env, 'APP_DB'>
+	org: Pick<PinnedConnectTarget, 'orgId' | 'personalOrgId'>
+	appSlug: string
+}) {
+	const { env, org, appSlug } = input
+	const name = await getPinnedConnectionName({
+		db: env.APP_DB,
+		userId: org.personalOrgId,
+		appOwnerId: org.orgId,
+		appSlug,
+	})
+	if (!name) return null
+	const joined = await getJoinedIntegrationByName({
+		db: env.APP_DB,
+		userId: org.personalOrgId,
+		name,
+	})
+	return joined?.lane === 'user' &&
+		joined.app.userId === org.orgId &&
+		joined.app.slug === appSlug
+		? joined
+		: null
 }

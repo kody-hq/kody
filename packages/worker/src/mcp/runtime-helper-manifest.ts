@@ -27,7 +27,10 @@ import type {
 	PackageStaticCallMeterTools,
 } from '#worker/usage/package-static-call-usage.ts'
 import { staticCallMeterRuntimeBridgeProviderName } from '#mcp/evaluation-side-effects.ts'
-import { takeSecretAuthorityFromCapabilityArgs } from '#mcp/secrets/secret-authority.ts'
+import {
+	getSecretAuthorityScope,
+	takeSecretAuthorityFromCapabilityArgs,
+} from '#mcp/secrets/secret-authority.ts'
 import { kodyCallDispatcherName } from '#worker/kody-evaluate-bindings.ts'
 import type { CredentialCallMap } from '#worker/credentials/credential-call-map.ts'
 import type { SavedCredentialNeed } from '#worker/credentials/credential-needs.ts'
@@ -60,7 +63,7 @@ export type PackageStorageToolOptions = {
 
 export type PackageSecretToolOptions = {
 	/**
-	 * Opaque `{{secret:…}}` placeholder after mount + grant checks. Never
+	 * Opaque secret ref after mount + grant checks. Never
 	 * decrypted plaintext — only platform use sites resolve it.
 	 */
 	get: (alias: string, packageId?: string | null) => Promise<string>
@@ -102,19 +105,19 @@ export type EmailToolOptions = {
 	getAttachment: (attachmentId: string) => Promise<unknown>
 }
 
-export type PackageInvokeOptions = {
+type PackageInvokeOptions = {
 	exportName?: string
 	params?: Record<string, unknown>
 	idempotencyKey?: string
 	topic?: string
 }
 
-export type KodyPrefixedPackageInvokeSpecifier = `kody:@${string}/${string}`
+type KodyPrefixedPackageInvokeSpecifier = `kody:@${string}/${string}`
 /**
  * @deprecated Add the `kody:` prefix. Use
  * `kody:@owner/package[/export]` for new and migrated calls.
  */
-export type PrefixlessPackageInvokeSpecifier = `@${string}/${string}`
+type PrefixlessPackageInvokeSpecifier = `@${string}/${string}`
 
 export type PackageInvokeInput = {
 	specifier:
@@ -122,8 +125,6 @@ export type PackageInvokeInput = {
 		| PrefixlessPackageInvokeSpecifier
 	options?: PackageInvokeOptions
 }
-
-export type { ComputedPackageImportTools }
 
 export type PackageInvokeNormalizedInput = {
 	specifier: string
@@ -169,6 +170,17 @@ export type PackageEventTools = {
 	dispatch: (input: PackageEventDispatchInput) => Promise<unknown>
 }
 
+export type RunPackageEventTools = {
+	/**
+	 * Emit as `emittingPackageId` (the package whose bound runtime made the
+	 * call), or as the run's own package when it is null.
+	 */
+	dispatch: (
+		input: PackageEventDispatchInput,
+		emittingPackageId: string | null,
+	) => Promise<unknown>
+}
+
 export type PackageWorkflowTools = {
 	create: (input: PackageWorkflowCreateInput) => Promise<unknown>
 }
@@ -191,7 +203,7 @@ export type RuntimeHelperManifestContext = {
 	credentialClientTools?: CredentialClientToolOptions | undefined
 	emailTools?: EmailToolOptions | undefined
 	workflowTools?: PackageWorkflowTools | undefined
-	packageEventTools?: PackageEventTools | undefined
+	packageEventTools?: RunPackageEventTools | undefined
 	computedPackageImportTools?: ComputedPackageImportTools | undefined
 	staticCallMeterTools?: PackageStaticCallMeterTools | undefined
 }
@@ -264,15 +276,29 @@ function createCredentialClientPrelude() {
 ${createCredentialClientRuntimeSource()}
 const { credential, credentials } = __kodyCreateCredentialRuntime(
   (name, args) => ${kodyCallDispatcherName}(name, args),
+  undefined,
+  { reuseClients: true },
 );
 // \`call\` is the package's trusted binding call (GHSA-5fv3). Without one
 // the run dispatcher answers as the run package, so no package id is sent.
-const __kodyCredentialRuntimeFor = (_packageId, call) =>
-  __kodyCreateCredentialRuntime((name, args) =>
-    typeof call === 'function'
-      ? call(name, args ?? {})
-      : ${kodyCallDispatcherName}(name, args ?? {}),
+// One runtime per package (and per bound or unbound call) for the run, so a
+// package's opened clients are reused across its credential() calls.
+const __kodyPackageCredentialRuntimes = new Map();
+const __kodyCredentialRuntimeFor = (packageId, call) => {
+  const key = (typeof call === 'function' ? 'bound:' : 'run:') + String(packageId);
+  const existing = __kodyPackageCredentialRuntimes.get(key);
+  if (existing) return existing;
+  const runtime = __kodyCreateCredentialRuntime(
+    (name, args) =>
+      typeof call === 'function'
+        ? call(name, args ?? {})
+        : ${kodyCallDispatcherName}(name, args ?? {}),
+    undefined,
+    { reuseClients: true },
   );
+  __kodyPackageCredentialRuntimes.set(key, runtime);
+  return runtime;
+};
 	`.trim()
 }
 
@@ -321,7 +347,6 @@ const workflows = {
 	`.trim()
 }
 
-const packageEventRuntimeBridgeProviderName = '__kodyPackageEventRuntimeBridge'
 const computedPackageImportRuntimeBridgeProviderName =
 	'__kodyComputedPackageImportRuntimeBridge'
 
@@ -342,7 +367,7 @@ const __kodyComputedPackageImport = {
 function createEventsHelperPrelude() {
 	return `
 const events = {
-  dispatch: async (input) => await ${packageEventRuntimeBridgeProviderName}.dispatch(input ?? {}),
+  dispatch: async (input) => await ${kodyCallDispatcherName}('packageEventDispatch', input ?? {}),
 };
 	`.trim()
 }
@@ -459,21 +484,19 @@ function createWorkflowKodyTools(
 	}
 }
 
-function createPackageEventRuntimeBridgeProvider(
-	packageEventTools: PackageEventTools,
-): ResolvedProvider {
-	const provider: ToolProvider = {
-		name: packageEventRuntimeBridgeProviderName,
-		tools: {
-			dispatch: {
-				execute: async (args: unknown) =>
-					await packageEventTools.dispatch(
-						(args ?? {}) as PackageEventDispatchInput,
-					),
-			},
-		},
+// One host tool for every events.dispatch caller in a run. A package-bound
+// dispatcher (GHSA-5fv3) emits as its package; the run's shared dispatcher
+// emits as the run's package.
+function createPackageEventKodyTools(
+	packageEventTools: RunPackageEventTools,
+): AdditionalKodyTools {
+	return {
+		packageEventDispatch: async (args: unknown) =>
+			await packageEventTools.dispatch(
+				(args ?? {}) as PackageEventDispatchInput,
+				getSecretAuthorityScope()?.currentPackageId?.trim() || null,
+			),
 	}
-	return resolveProvider(provider)
 }
 
 function createStaticCallMeterRuntimeBridgeProvider(
@@ -672,10 +695,10 @@ const runtimeHelperManifest: Array<RuntimeHelperManifestEntry> = [
 		unboundNames: ['events'],
 		isBound: (context) => Boolean(context.packageEventTools),
 		createPrelude: () => createEventsHelperPrelude(),
-		extraProviders: (context) =>
+		createKodyTools: (context) =>
 			context.packageEventTools
-				? [createPackageEventRuntimeBridgeProvider(context.packageEventTools)]
-				: [],
+				? createPackageEventKodyTools(context.packageEventTools)
+				: {},
 	},
 	{
 		runtimeName: 'staticCallMeter',

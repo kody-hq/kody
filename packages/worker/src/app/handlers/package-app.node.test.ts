@@ -1,6 +1,8 @@
+import type * as RepoModule from '#worker/orgs/repo.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import type * as AuthRedirect from '#app/auth-redirect.ts'
+import type * as AuthSession from '#app/auth-session.ts'
 import type * as AuthenticatedUser from '#app/authenticated-user.ts'
 import type * as AppBaseUrl from '#worker/app-base-url.ts'
 import type * as ModuleArtifacts from '#worker/package-invocations/module-artifacts.ts'
@@ -142,6 +144,15 @@ vi.mock('#app/authenticated-user.ts', () => ({
 	) => mockModule.readAuthenticatedAppUser(...args),
 }))
 
+vi.mock('#app/auth-session.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof AuthSession>()),
+	readParsedAuthSession: async () => ({
+		session: { rememberMe: false },
+		issuedAt: Date.now(),
+		setCookie: null,
+	}),
+}))
+
 vi.mock('#app/package-app-owner.ts', () => ({
 	resolvePackageAppOrgOwnerByHandle: (
 		...args: Parameters<typeof mockModule.resolvePackageAppOrgOwnerByHandle>
@@ -155,7 +166,7 @@ vi.mock('#app/package-viewer-access.ts', () => ({
 }))
 
 vi.mock('#worker/orgs/repo.ts', async (importOriginal) => {
-	const actual = await importOriginal<typeof import('#worker/orgs/repo.ts')>()
+	const actual = await importOriginal<typeof RepoModule>()
 	return {
 		...actual,
 		loadOrgBindingForOrg: (
@@ -173,8 +184,7 @@ vi.mock('#app/auth-redirect.ts', () => ({
 }))
 
 vi.mock('#worker/app-base-url.ts', async (importOriginal) => {
-	const actual =
-		await importOriginal<typeof import('#worker/app-base-url.ts')>()
+	const actual = await importOriginal<typeof AppBaseUrl>()
 	return {
 		...actual,
 		getAppBaseUrl: (...args: Parameters<typeof AppBaseUrl.getAppBaseUrl>) =>
@@ -200,6 +210,7 @@ vi.mock('#worker/package-invocations/module-artifacts.ts', () => ({
 }))
 
 vi.mock('#worker/package-runtime/package-app.ts', () => ({
+	prefetchPackageAppBuild: () => undefined,
 	createPackageAppCallerContext: (...args: Array<unknown>) =>
 		mockModule.createPackageAppCallerContext(...args),
 	buildPackageAppWorker: (...args: Array<unknown>) =>

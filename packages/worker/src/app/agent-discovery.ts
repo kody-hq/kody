@@ -13,23 +13,20 @@ import { docHref, docsIntroSlug } from '#universal/docs-nav.ts'
 import { agentClaimGrantType } from '#worker/agent-registration/grant-type.ts'
 import { oauthPaths } from '#universal/oauth-paths.ts'
 
-export const mcpResourcePath = '/mcp'
-export const mcpServerCardPath = '/.well-known/mcp/server-card.json'
-export const apiCatalogPath = '/.well-known/api-catalog'
-export const agentSkillsIndexPath = '/.well-known/agent-skills/index.json'
-export const securityTxtPath = '/.well-known/security.txt'
-export const openaiAppsChallengePath = '/.well-known/openai-apps-challenge'
-export const authMdPath = '/auth.md'
-export const robotsTxtPath = '/robots.txt'
-export const sitemapPath = '/sitemap.xml'
+const mcpResourcePath = '/mcp'
+const mcpServerCardPath = '/.well-known/mcp/server-card.json'
+const apiCatalogPath = '/.well-known/api-catalog'
+const agentSkillsIndexPath = '/.well-known/agent-skills/index.json'
+const securityTxtPath = '/.well-known/security.txt'
+const authMdPath = '/auth.md'
+const sitemapPath = '/sitemap.xml'
 
 /** Production Open API host (separate Worker from the marketing origin). */
-export const kodyOpenApiOrigin = 'https://api.kody.codes'
+const kodyOpenApiOrigin = 'https://api.kody.codes'
 /** Scalar interactive docs for {@link kodyOpenApiOrigin}. */
-export const kodyApiDocsOrigin = 'https://api-docs.kody.codes'
-export const kodyOpenApiSpecUrl = `${kodyOpenApiOrigin}/openapi.json`
-export const kodyOpenApiV1Anchor = `${kodyOpenApiOrigin}/v1`
-export const kodyGithubUrl = 'https://github.com/kody-hq/kody'
+const kodyApiDocsOrigin = 'https://api-docs.kody.codes'
+const kodyOpenApiSpecUrl = `${kodyOpenApiOrigin}/openapi.json`
+const kodyOpenApiV1Anchor = `${kodyOpenApiOrigin}/v1`
 
 /**
  * Public OpenAI Apps domain-verification token for `openaiAppsChallengePath`.
@@ -39,7 +36,7 @@ export const openaiAppsChallengeToken =
 	'cgisbN1peOFC_FcpE83Zn5gihUckKsjEVj-tItKRkxU'
 
 /** Matches the MCP server `version` advertised on both protocol lanes. */
-export const kodyMcpServerCardVersion = kodyMcpServerVersion
+const kodyMcpServerCardVersion = kodyMcpServerVersion
 
 const aiCrawlerUserAgents = [
 	'GPTBot',
@@ -104,7 +101,7 @@ land on kody.codes and need to add the MCP server.
    approves access. Their email must be verified before authorize can finish.
 4. After the connection works, call \`search\` first. If you can run shell
    commands, prefer local execute:
-   \`npx -y @kodycodes/cli@latest execute --local\` (Node 22+). If the CLI is
+   \`npx -y @kodycodes/cli@latest execute --local\` (Node 22.19+). If the CLI is
    not signed in, call \`api\` with \`cliCredentialBootstrap\` and run its
    \`cli_command\`. Without a shell, use \`execute\`. Start with
    \`search({ query: "what can you do" })\` or fetch \`/docs.md\` for the
@@ -118,60 +115,44 @@ or passwords into chat.
 
 const kodyCliSkillBody = `# Kody CLI
 
-Prefer \`npx -y @kodycodes/cli@latest execute --local\` (Node 22+) for one-off
-modules, smoke tests, and composition. Local execute uses zero Worker compute
-days. Use MCP \`search\` and \`api\` from any host; use hosted \`execute\` only
-when you cannot run shell commands.
+Run one-off modules and smoke tests with the CLI and Node 22.19+. Local CPU
+does not spend Worker compute days. Use MCP \`search\` and \`api\` from any host;
+use hosted \`execute\` only if you have no shell.
 
 ## When to use
 
-Use this skill when the person says to use Kody, when you need to install or
-sign in the Kody CLI, or when choosing local CLI execute versus hosted execute.
+Use this skill to install Kody CLI, sign in, or choose how to run a module.
 
 ## Install and bootstrap
 
-\`\`\`bash
-npx -y @kodycodes/cli@latest --help
+\`\`\`sh
 npx -y @kodycodes/cli@latest skill install
 \`\`\`
 
-Agents already on MCP (do this yourself; never ask a human for a token): call
-\`api\` with \`cliCredentialBootstrap\`. It returns a one-shot bootstrap code
-and a \`cli_command\`. Running that command signs the CLI in with the same
-credential \`kody login\` gives (same scopes and lifetime, same saved slot).
-Then \`execute --local\`:
+On MCP, call \`api\` with:
 
 \`\`\`json
-{
-  "operationId": "cliCredentialBootstrap",
-  "params": {}
-}
+{"operationId": "cliCredentialBootstrap", "params": {}}
 \`\`\`
 
-\`\`\`bash
-npx -y @kodycodes/cli@latest auth bootstrap --code 'kody_bc_…' --lifetime long
-npx -y @kodycodes/cli@latest execute --local --code 'import { kody } from "kody:runtime"; export default async function main() { return await kody.metaGetCurrentUser({}) }'
+Run its returned \`cli_command\` yourself. Omit \`scopes\` for the
+login-equivalent grant; specify them only to narrow it. Then run:
+
+\`\`\`sh
+npx -y @kodycodes/cli@latest execute --local --code 'import { kody } from "kody:runtime"; export default async () => kody.metaGetCurrentUser({})'
 \`\`\`
 
-Interactive humans: \`npx -y @kodycodes/cli@latest login\` once. CI / headless
-without an MCP session: set \`KODY_API_TOKEN\` in the environment (never paste
-credentials into chat).
-
-No Kody account yet: the person can pick Try it out on the \`kody login\` sign-in screen and claim the account later by telling their agent (\`guestClaimStart\`).
-
-Omit \`scopes\` to get the same scopes as \`kody login\` (every org permission,
-capped by your session and org role). Pass \`scopes\` only to narrow. Prefer MCP
-\`search\` for discovery.
+Interactive users can run \`npx -y @kodycodes/cli@latest login\`. **Try it out**
+creates a guest account an agent can help claim with \`guestClaimStart\`.
+Unattended CI can set \`KODY_API_TOKEN\`. Never paste credentials into chat.
 
 ## Stay current
 
-\`kody skill install\` writes this skill into Claude Code, Cursor, Codex, and
-\`.agents\` folders. Later CLI runs refresh local copies when the hosted digest
-changes. Always-current source:
-\`https://kody.codes/.well-known/agent-skills/kody-cli/SKILL.md\`.
-
-Details: \`https://kody.codes/docs/local-execute\`
-(\`search({ entity: "guide:local_execute" })\`).
+The CLI installs this skill into Claude Code, Cursor, Codex, or \`.agents\`
+and refreshes it when the digest changes. Read the
+[hosted skill](https://kody.codes/.well-known/agent-skills/kody-cli/SKILL.md)
+or [local execute](https://kody.codes/docs/local-execute)
+(\`search({ entity: "guide:local_execute" })\`) for details.
 `
 
 const whatIsKodySkillBody = `# What is Kody
@@ -227,7 +208,7 @@ export function getAgentSkill(name: string): AgentSkillDefinition | null {
 	return agentSkillsByName.get(name) ?? null
 }
 
-export function agentSkillMarkdownPath(name: string) {
+function agentSkillMarkdownPath(name: string) {
 	return `/.well-known/agent-skills/${name}/SKILL.md`
 }
 
@@ -260,7 +241,7 @@ type SitemapEntry = {
 	lastmod?: string
 }
 
-export function listPublicSitemapEntries(): ReadonlyArray<SitemapEntry> {
+function listPublicSitemapEntries(): ReadonlyArray<SitemapEntry> {
 	// The introduction is canonical at `/docs` (already in the static list).
 	const guides = listGuides()
 		.filter((guide) => guide.slug !== docsIntroSlug)
@@ -512,19 +493,6 @@ export function buildNotFoundMarkdown(origin: string): string {
 	].join('\n')
 }
 
-export {
-	buildHomeSoftwareApplicationJsonLd,
-	homeSoftwareApplicationJsonLdScriptText,
-	kodyCanonicalMarketingOrigin,
-} from '#universal/home-json-ld.ts'
-
-/**
- * CSP `script-src` hash for {@link homeSoftwareApplicationJsonLdScriptText}
- * at {@link kodyCanonicalMarketingOrigin}. Recompute if that JSON changes.
- */
-export const homeSoftwareApplicationJsonLdCspHash =
-	"'sha256-M+uP/HENbGxRZOWd2/4MlETEUXL/WxQUaUi79Pg3bMw='"
-
 /**
  * Shared Open API discovery links for `/docs.md` and `/llms.txt`.
  * The REST surface lives on fixed production hosts, not the request origin.
@@ -582,13 +550,13 @@ export async function buildAgentSkillsIndex(origin: string) {
 	}
 }
 
-export type AgentDiscoveryLink = {
+type AgentDiscoveryLink = {
 	href: string
 	rel: string
 	type?: string
 }
 
-export function listAgentDiscoveryLinks(
+function listAgentDiscoveryLinks(
 	origin: string,
 ): ReadonlyArray<AgentDiscoveryLink> {
 	return [
@@ -620,9 +588,7 @@ export function listAgentDiscoveryLinks(
 	]
 }
 
-export function formatLinkHeader(
-	links: ReadonlyArray<AgentDiscoveryLink>,
-): string {
+function formatLinkHeader(links: ReadonlyArray<AgentDiscoveryLink>): string {
 	return links
 		.map((link) => {
 			const type = link.type ? `; type="${link.type}"` : ''

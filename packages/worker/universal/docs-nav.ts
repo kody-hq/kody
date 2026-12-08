@@ -45,6 +45,13 @@ export const docsIntroSlug = 'what-is-kody'
  */
 const reservedDocsIndexSlugs = ['connect', 'llms.txt'] as const
 
+export const docsCompanionPaths = [
+	'/docs/connect',
+	'/docs/connect.md',
+	'/docs/llms.txt',
+	'/llms.txt',
+] as const
+
 export const docsNav: ReadonlyArray<DocsNavSection> = [
 	{
 		id: 'introduction',
@@ -95,6 +102,8 @@ export const docsNav: ReadonlyArray<DocsNavSection> = [
 			{ slug: 'local-execute', label: 'Local CLI execute' },
 			{ slug: 'execution-contexts', label: 'Execution contexts' },
 			{ slug: 'profiles', label: 'Profiles' },
+			{ slug: 'ci-oidc', label: 'CI OIDC token exchange' },
+			{ slug: 'agent-apps', label: 'Using apps as an agent' },
 			{ slug: 'auth-setup-git', label: 'Git credential helper' },
 			{ slug: 'open-api', label: 'Kody Open API' },
 			{ slug: 'api-tokens', label: 'API tokens (API keys)' },
@@ -123,9 +132,11 @@ export const docsNav: ReadonlyArray<DocsNavSection> = [
 				label: 'Lifecycle: reuse, execute, fork, create',
 			},
 			{ slug: 'package-authoring', label: 'Authoring' },
+			{ slug: 'package-export-jsdoc', label: 'Export JSDoc' },
 			{ slug: 'package-sharing', label: 'Sharing a package' },
 			{ slug: 'shared-packages', label: 'Shared packages for many accounts' },
 			{ slug: 'package-skills', label: 'Package skills' },
+			{ slug: 'making-great-apps', label: 'Making a great app' },
 			{ slug: 'package-apps', label: 'Package apps' },
 			{
 				slug: 'package-app-custom-domains',
@@ -142,7 +153,7 @@ export const docsNav: ReadonlyArray<DocsNavSection> = [
 		id: 'integrations',
 		label: 'Integrations',
 		description:
-			'Bring your own keys, OAuth apps, OpenAPI documents, and MCP servers — and lock them to the code that should use them.',
+			'Bring your own keys, OAuth apps, OpenAPI documents, and MCP servers, and lock them to the code that should use them.',
 		items: [
 			{ slug: 'integration-bootstrap', label: 'Integration bootstrap' },
 			{ slug: 'oauth', label: 'OAuth (bring your own app)' },
@@ -151,7 +162,10 @@ export const docsNav: ReadonlyArray<DocsNavSection> = [
 				slug: 'secret-backed-integration',
 				label: 'Secret-backed integrations',
 			},
-			{ slug: 'account-secret-setup', label: 'Secret setup URL reference' },
+			{
+				slug: 'account-secret-setup',
+				label: 'Ask the user to save a secret',
+			},
 			{ slug: 'openapi-integrations', label: 'OpenAPI integrations' },
 			{ slug: 'local-mcp-tunnels', label: 'Connect a home MCP server' },
 			{ slug: 'locked-mcp-server', label: 'Lock an MCP server to a package' },
@@ -210,6 +224,7 @@ export const unadvertisedDocSlugs: ReadonlyArray<string> = []
  * Old slugs that no longer exist as their own page. The legacy `/guides/*`
  * redirect and the `/docs/:slug` handler send them to the doc (and heading)
  * that absorbed the content.
+ * Permanent: old public links and addresses keep resolving.
  */
 export const legacyDocSlugAliases: Readonly<
 	Record<string, { slug: string; fragment?: string }>

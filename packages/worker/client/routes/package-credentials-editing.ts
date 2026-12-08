@@ -28,6 +28,7 @@ export function mappingEditorKey(
 				'trigger',
 				target.trigger.kind,
 				target.trigger.name,
+				target.trigger.endpointId ?? '',
 				target.enablementId ?? '',
 				target.createInstance ? 'new' : '',
 				needKey,
@@ -81,12 +82,22 @@ export function draftForMappingEditor(
 export const packageBoundKeysPickerNote =
 	'Keys bound to other packages are hidden. A Key bound to this package can fill its needs.'
 
-/** The org default can only point at org credentials; other targets take any option. */
 export function mappingOptions(
 	need: PackageCredentialNeedView,
 	target: CredentialMappingTarget,
 ): Array<CredentialRef> {
-	return target.type === 'default' && target.layer === 'org'
+	const org = target.type === 'default' && target.layer === 'org'
+	const webhook = need.webhookSecretOptions
+	if (
+		webhook &&
+		(org ||
+			(target.type === 'trigger' &&
+				target.trigger.kind === 'webhook' &&
+				webhook.triggerNames.includes(target.trigger.name)))
+	) {
+		return webhook.credentials
+	}
+	return org
 		? need.options.filter((option) => option.scope === 'org')
 		: need.options
 }
@@ -154,6 +165,7 @@ export function triggerWillEnable(
 ) {
 	if (!trigger.canEdit || draft.mode === 'inherit') return false
 	if (target?.type === 'trigger' && target.createInstance) return true
+	if (target?.type === 'trigger' && target.trigger.endpointId) return false
 	return trigger.enablement === null
 }
 
@@ -167,6 +179,7 @@ export function triggerDraftProblem(
 	if (target?.type === 'trigger' && target.createInstance) {
 		return 'Inheriting writes nothing, so it would not create another instance. Pick a credential (or none on purpose), or use Add another instance for defaults.'
 	}
+	if (target?.type === 'trigger' && target.trigger.endpointId) return null
 	if (trigger.enablement !== null) return null
 	return 'This trigger is off, and inheriting writes nothing, so it would stay off. Pick a credential (or none on purpose) to turn it on with this mapping.'
 }

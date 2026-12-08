@@ -94,11 +94,23 @@ export type CredentialFillPlacementObservationView = {
 
 /** What the detail pane adds to a list row. Never a value. */
 export type AccountCredentialDetail = {
+	pinned?: { appSlug: string; canWrite: boolean }
+	/**
+	 * True when the pane degraded before it learned whether this connection is
+	 * pinned to a team OAuth app, so Rename stays hidden.
+	 */
+	renameUnavailable?: true
 	id: string
-	/** The legacy placeholder that fills this value on its hosts, if any. */
+	canApproveRequestProfile?: boolean
+	/**
+	 * The legacy placeholder that fills this value on its hosts, if any.
+	 * Permanent: stored data or clients from before this change still exist.
+	 */
 	placeholder: string | null
 	/** Team orgs a personal credential is granted to. */
 	grants: Array<{ orgSlug: string; orgName: string; grantedAt: string }>
+	/** True when `grants` could not be read, so an empty list is not "none". */
+	grantsUnavailable: boolean
 	/** Needs of this org's packages this credential can fill. */
 	usage: Array<{
 		packageId: string
@@ -199,8 +211,15 @@ export type AccountCredentialsResponse = CredentialListResponse & {
 	selected: AccountCredentialDetail | null
 	/** Local reads for the selected secret or vault, when it supports them. */
 	selectedLocalReads: CredentialLocalReadsView | null
+	/**
+	 * The selected credential's id when its local reads failed to load, so a
+	 * null `selectedLocalReads` is not mistaken for "not supported".
+	 */
+	selectedLocalReadsUnavailableFor: string | null
 	/** Raw RSA signing for the selected signing credential. */
 	selectedRawSigning: CredentialRawSigningView | null
+	/** The selected credential's id when its raw signing failed to load. */
+	selectedRawSigningUnavailableFor: string | null
 	/** Secrets and vaults with local reads on, by credential. */
 	localReadBadges: Record<string, CredentialLocalReadBadge>
 	orgSlug: string

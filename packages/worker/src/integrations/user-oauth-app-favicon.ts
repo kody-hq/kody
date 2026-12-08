@@ -9,6 +9,7 @@ import { sniffPlatformOauthAppLogoFormat } from './platform-app-logo.ts'
 import { getOauthAppBySlug } from './repo.ts'
 import { setUserOauthAppLogo } from './user-oauth-app-logo.ts'
 import type { UserOauthApp } from './types.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 const maxFaviconSourceBytes = 1_000_000
 const maxHtmlBytes = 512_000
@@ -194,16 +195,19 @@ async function fetchHttpsPublic(input: {
 				signal: AbortSignal.timeout(fetchTimeoutMs),
 			})
 			if (!isRedirectStatus(response.status)) break
+			// The redirect body is discarded; a failed cancel leaves nothing to recover.
 			void response.body?.cancel().catch(() => {})
 			if (hop >= maxRedirectHops) return null
 			const location = response.headers.get('location')
 			if (!location?.trim()) return null
 			url = assertHttpsPublicUrl(new URL(location, url).toString())
 		}
-	} catch {
+	} catch (error) {
+		reportHandledError('fetch-https-public-request', error)
 		return null
 	}
 	if (!response.ok) {
+		// The error body is discarded; a failed cancel leaves nothing to recover.
 		void response.body?.cancel().catch(() => {})
 		return null
 	}
@@ -217,6 +221,7 @@ async function fetchHttpsPublic(input: {
 		}
 	} catch (error) {
 		if (error instanceof BoundedBodyTooLargeError) return null
+		reportHandledError('fetch-https-public-read-body', error)
 		return null
 	}
 }
@@ -275,7 +280,7 @@ export function shouldFetchUserOauthAppFavicon(app: UserOauthApp): boolean {
 	return true
 }
 
-export async function fillUserOauthAppFavicon(input: {
+async function fillUserOauthAppFavicon(input: {
 	db: D1Database
 	env: Pick<Env, 'COMMUNITY_ASSETS' | 'IMAGES'>
 	userId: string

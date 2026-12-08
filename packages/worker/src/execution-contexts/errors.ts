@@ -21,6 +21,10 @@ export const executionContextErrorCodes = [
 	'execution_context_commands_off',
 	'execution_context_command_not_granted',
 	'execution_context_command_requires_context',
+	'machine_capability_off',
+	'machine_capability_not_granted',
+	'machine_capability_package_not_allowed',
+	'machine_need_undeclared',
 	'context_paused',
 	'context_offline',
 	'not_service_managed',
@@ -62,7 +66,7 @@ export function isExecutionContextError(
 	return error instanceof ExecutionContextError
 }
 
-export const registrationLoginCommand = 'kody login'
+const registrationLoginCommand = 'kody login'
 
 /**
  * Decision 15: an existing login never gains new scopes silently. A token

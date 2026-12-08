@@ -1,20 +1,16 @@
 /** @jsxImportSource @emotion/react */
+import { appHotkeys } from '../commands/hotkeys.ts'
+import { ShortcutContext } from '../commands/shortcut-context.tsx'
 import { commentAnchorLabel } from '#universal/comment-anchor-label.ts'
-import {
-	useEffect,
-	useId,
-	useLayoutEffect,
-	useRef,
-	useState,
-	type RefObject,
-} from 'react'
+import { useCallback, useId, useRef, useState, type RefObject } from 'react'
+import { useExternalInstanceSync, useLayoutMeasure } from '../lib/primitives.ts'
 import {
 	useHotkey,
 	useHotkeys,
 	formatForDisplay,
 } from '@tanstack/react-hotkeys'
-import { colors } from '#universal/styles/tokens.ts'
-import { Combobox } from '../components/combobox.tsx'
+import { colors, spacing } from '#universal/styles/tokens.ts'
+import { SelectCombobox } from '../components/select-combobox.tsx'
 import {
 	type CollaborationActor,
 	videoTime,
@@ -26,6 +22,9 @@ import {
 } from '#universal/file-collaboration.ts'
 import { UserAvatar } from '../components/user-avatar.tsx'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
+import { Button } from '../components/button.tsx'
+import { Stack } from '../components/layout.tsx'
+import { getButtonCss } from '#universal/styles/style-primitives.ts'
 import {
 	ContextMenuSurface,
 	ContextMenuButton,
@@ -36,9 +35,9 @@ const commentButtonCss = {
 	display: 'inline-flex',
 	alignItems: 'center',
 	justifyContent: 'center',
-	gap: 6,
+	gap: spacing.sm,
 	minHeight: 28,
-	padding: '4px 7px',
+	padding: `${spacing.xs} ${spacing.sm}`,
 	border: 0,
 	borderRadius: 5,
 	background: 'transparent',
@@ -175,7 +174,7 @@ function CommentComposer({
 	focus = false,
 }: {
 	actor: CollaborationActor
-	actors: CollaborationActor[]
+	actors: Array<CollaborationActor>
 	draftKey: string
 	label: string
 	submitLabel: string
@@ -260,7 +259,7 @@ function CommentComposer({
 			setSending(false)
 		}
 	}
-	useLayoutEffect(() => {
+	useLayoutMeasure(() => {
 		const element = input.current
 		if (element) {
 			element.style.height = '0'
@@ -271,14 +270,17 @@ function CommentComposer({
 			}
 		}
 	}, [value])
-	useEffect(() => {
-		if (focus) input.current?.focus({ preventScroll: true })
-	}, [focus])
-	useHotkey('Mod+Enter', () => void submit(), {
+	const inputRef = useCallback(
+		(node: HTMLTextAreaElement | null) => {
+			input.current = node
+			if (node && focus) node.focus({ preventScroll: true })
+		},
+		[focus],
+	)
+	useHotkey(appHotkeys['comments.send'], () => void submit(), {
 		target: input,
 		ignoreInputs: false,
 		enabled: !sending && !!value.trim(),
-		meta: { name: 'Send comment' },
 	})
 	useHotkeys(
 		[
@@ -325,7 +327,7 @@ function CommentComposer({
 			}}
 			css={{
 				position: 'relative',
-				padding: 10,
+				padding: spacing.sm,
 				border: `1px solid ${colors.border}`,
 				borderRadius: 8,
 				background: colors.surface,
@@ -335,10 +337,11 @@ function CommentComposer({
 				},
 			}}
 		>
-			<div css={{ display: 'flex', gap: 9, alignItems: 'start' }}>
+			<div css={{ display: 'flex', gap: spacing.sm, alignItems: 'start' }}>
 				<Avatar actor={actor} />
+				{/* oxlint-disable-next-line kody-custom/no-raw-form-control -- borderless composer inside its own frame */}
 				<textarea
-					ref={input}
+					ref={inputRef}
 					role="combobox"
 					aria-autocomplete="list"
 					aria-haspopup="listbox"
@@ -379,7 +382,7 @@ function CommentComposer({
 						boxSizing: 'border-box',
 						resize: 'none',
 						border: 0,
-						padding: '3px 0',
+						padding: `${spacing.xs} 0`,
 						background: 'transparent',
 						color: colors.text,
 						font: 'inherit',
@@ -400,8 +403,8 @@ function CommentComposer({
 						bottom: '100%',
 						left: 0,
 						right: 0,
-						marginBottom: 5,
-						padding: 4,
+						marginBottom: spacing.xs,
+						padding: spacing.xs,
 						borderRadius: 8,
 						border: `1px solid ${colors.border}`,
 						background: colors.surface,
@@ -410,6 +413,7 @@ function CommentComposer({
 					}}
 				>
 					{candidates.map((name, index) => (
+						// oxlint-disable-next-line kody-custom/prefer-shared-button -- listbox option row
 						<button
 							key={name}
 							id={`${mentionId}-${index}`}
@@ -433,13 +437,21 @@ function CommentComposer({
 				</div>
 			)}
 			<div
-				css={{ display: 'flex', alignItems: 'center', gap: 6, paddingTop: 5 }}
+				css={{
+					display: 'flex',
+					alignItems: 'center',
+					gap: spacing.sm,
+					paddingTop: spacing.xs,
+				}}
 			>
-				<button
+				<Button
+					variant="ghost"
+					size="xs"
+					iconOnly
 					type="button"
 					aria-label="Mention someone"
 					title="Mention someone"
-					css={commentButtonCss}
+
 					disabled={sending}
 					onClick={() => {
 						const start = input.current?.selectionStart ?? value.length
@@ -449,15 +461,17 @@ function CommentComposer({
 					}}
 				>
 					@
-				</button>
+				</Button>
 				<span css={{ fontSize: 10, color: colors.textMuted }}>
 					{formatForDisplay('Mod+Enter')}
 				</span>
 				<span css={{ flex: 1 }} />
 				{onCancel && (
-					<button
+					<Button
+						variant="ghost"
+						size="xs"
 						type="button"
-						css={commentButtonCss}
+
 						onClick={() => {
 							try {
 								localStorage.removeItem(draftKey)
@@ -466,27 +480,23 @@ function CommentComposer({
 						}}
 					>
 						Cancel
-					</button>
+					</Button>
 				)}
-				<button
+				<Button
 					type="submit"
+					variant={value.trim() ? 'primary' : 'ghost'}
+					size="xs"
+					iconOnly
 					aria-label={submitLabel}
 					title={submitLabel}
 					disabled={!value.trim() || sending}
-					css={{
-						...commentButtonCss,
-						padding: 5,
-						minHeight: 25,
-						color: value.trim() ? colors.text : colors.textMuted,
-						background: value.trim() ? colors.primarySoft : 'transparent',
-					}}
 				>
 					{sending ? (
 						<LoadingIndicator inline label="Sending comment" />
 					) : (
 						<CommentIcon kind="send" />
 					)}
-				</button>
+				</Button>
 			</div>
 		</form>
 	)
@@ -520,7 +530,7 @@ function SuggestionComparison({
 	return (
 		<dl
 			aria-label="Suggested change"
-			css={{ display: 'grid', gap: 8, margin: 0 }}
+			css={{ display: 'grid', gap: spacing.sm, margin: 0 }}
 		>
 			<div>
 				<dt css={{ color: colors.textMuted, fontSize: 11 }}>Original</dt>
@@ -586,15 +596,15 @@ export function FileComments({
 	commandError,
 	status,
 }: {
-	threads: FileThread[]
-	comments: FileComment[]
+	threads: Array<FileThread>
+	comments: Array<FileComment>
 	actor: CollaborationActor
-	actors: CollaborationActor[]
+	actors: Array<CollaborationActor>
 	canComment: boolean
 	canDecideSuggestions?: boolean
 	showSuggestionFilter?: boolean
 	manage: boolean
-	notifications: FileNotification[]
+	notifications: Array<FileNotification>
 	activeId: string | null
 	composing: boolean
 	anchor: CommentAnchor
@@ -631,8 +641,20 @@ export function FileComments({
 	const pending = useRef(false)
 	const focusCreated = useRef<string | null>(null)
 	const selected = threads.find((thread) => thread.id === activeId)
-	useEffect(() => {
-		if (selected && focusCreated.current === selected.id) {
+	const hasSelected = !!selected
+	useExternalInstanceSync(() => {
+		// A dialog opened over the page (keyboard shortcuts, confirmations) keeps
+		// focus. Posting settles after it opens, and pulling focus back here would
+		// leave the dialog open with its keys landing in the rail.
+		const active = document.activeElement
+		if (
+			active?.closest('[role="dialog"], [role="alertdialog"], dialog') &&
+			!root.current?.contains(active)
+		) {
+			focusCreated.current = null
+			return
+		}
+		if (hasSelected && focusCreated.current === activeId) {
 			root.current
 				?.querySelector<HTMLElement>('[aria-label="Reply to discussion"]')
 				?.focus({ preventScroll: true })
@@ -642,13 +664,14 @@ export function FileComments({
 			!documentRoot.current?.contains(document.activeElement)
 		)
 			root.current?.focus({ preventScroll: true })
-	}, [activeId, composing, !!selected, documentRoot])
+		// oxlint-disable-next-line react/exhaustive-deps -- closing the composer hands focus back
+	}, [activeId, composing, hasSelected, documentRoot])
 	const unread = new Set(
 		notifications
 			.filter((notification) => !notification.read)
 			.map((notification) => notification.threadId),
 	)
-	const byThread = new Map<string, FileComment[]>()
+	const byThread = new Map<string, Array<FileComment>>()
 	for (const comment of comments) {
 		const group = byThread.get(comment.threadId) ?? []
 		group.push(comment)
@@ -679,7 +702,7 @@ export function FileComments({
 		return !thread.resolvedAt
 	})
 	useHotkey(
-		'Escape',
+		appHotkeys['comments.close'],
 		(event) => {
 			if (
 				event.target instanceof Element &&
@@ -697,7 +720,6 @@ export function FileComments({
 			ignoreInputs: false,
 			preventDefault: false,
 			ignoreDefaultPrevented: true,
-			meta: { name: 'Close comments' },
 		},
 	)
 	const index = visible.findIndex((thread) => thread.id === activeId)
@@ -706,7 +728,7 @@ export function FileComments({
 		if (thread) onSelect(thread)
 	}
 	const [reviewedId, setReviewedId] = useState<string>()
-	useEffect(() => {
+	useExternalInstanceSync(() => {
 		if (!reviewedId) return
 		setReviewedId(undefined)
 		if (filter !== 'suggestions' || activeId !== reviewedId) return
@@ -717,13 +739,13 @@ export function FileComments({
 
 	useHotkeys(
 		[
-			{ hotkey: 'Alt+ArrowDown', callback: () => step(1) },
-			{ hotkey: 'Alt+ArrowUp', callback: () => step(-1) },
+			{ hotkey: appHotkeys['comments.next'], callback: () => step(1) },
+			{ hotkey: appHotkeys['comments.previous'], callback: () => step(-1) },
 		],
 		{ target: root, ignoreInputs: true, enabled: !!selected },
 	)
-	useLayoutEffect(() => {
-		if (!selected && !composing) {
+	useLayoutMeasure(() => {
+		if (!hasSelected && !composing) {
 			setOffset(0)
 			return
 		}
@@ -767,7 +789,7 @@ export function FileComments({
 			window.removeEventListener('scroll', update, true)
 			window.removeEventListener('resize', update)
 		}
-	}, [activeId, anchor, composing, documentRoot, !!selected])
+	}, [activeId, anchor, composing, documentRoot, hasSelected])
 	async function execute(command: CommentCommand) {
 		setError('')
 		const ok = await run(command)
@@ -885,7 +907,7 @@ export function FileComments({
 			css={{
 				minWidth: 0,
 				position: 'relative',
-				paddingInlineStart: 14,
+				paddingInlineStart: spacing.md,
 				borderInlineStart: `1px solid ${colors.border}`,
 				fontSize: 13,
 				outline: 'none',
@@ -898,7 +920,7 @@ export function FileComments({
 					inset: 'auto 0 0',
 					maxHeight: 'min(75dvh, 640px)',
 					overflowY: 'auto',
-					padding: '0 16px max(16px, env(safe-area-inset-bottom))',
+					padding: `0 ${spacing.md} max(${spacing.md}, env(safe-area-inset-bottom))`,
 					border: `1px solid ${colors.border}`,
 					borderRadius: '14px 14px 0 0',
 					background: colors.surface,
@@ -906,10 +928,11 @@ export function FileComments({
 				},
 			}}
 		>
+			<ShortcutContext id="comments" />
 			<div
 				css={{
 					display: 'flex',
-					gap: 6,
+					gap: spacing.sm,
 					alignItems: 'center',
 					minHeight: 42,
 					position: 'sticky',
@@ -918,32 +941,39 @@ export function FileComments({
 				}}
 			>
 				{(selected || composing) && (
-					<button
-						css={commentButtonCss}
+					<Button
+						variant="ghost"
+						size="xs"
+						iconOnly
+
 						aria-label="All discussions"
 						onClick={onBack}
 					>
 						<CommentIcon kind="back" />
-					</button>
+					</Button>
 				)}
 				<strong css={{ fontSize: 12, flex: 1 }}>
 					Comments
 					{unread.size > 0 && (
 						<span
 							aria-label={`${unread.size} unread discussions`}
-							css={{ marginLeft: 6, color: colors.primary, fontSize: 10 }}
+							css={{
+								marginLeft: spacing.sm,
+								color: colors.primary,
+								fontSize: 10,
+							}}
 						>
 							{unread.size}
 						</span>
 					)}
 				</strong>
 				{!selected && !composing ? (
-					<Combobox
+					<SelectCombobox
 						id={filterId}
 						compact
 						label="Filter discussions"
 						hideLabel
-						selectOnly
+
 						value={filter}
 						onChange={setFilter}
 						options={[
@@ -958,31 +988,40 @@ export function FileComments({
 					/>
 				) : selected && visible.length > 1 ? (
 					<>
-						<button
-							css={commentButtonCss}
+						<Button
+							variant="ghost"
+							size="xs"
+							iconOnly
+
 							aria-label="Previous discussion"
 							disabled={index <= 0}
 							onClick={() => step(-1)}
 						>
 							<CommentIcon kind="up" />
-						</button>
-						<button
-							css={commentButtonCss}
+						</Button>
+						<Button
+							variant="ghost"
+							size="xs"
+							iconOnly
+
 							aria-label="Next discussion"
 							disabled={index < 0 || index >= visible.length - 1}
 							onClick={() => step(1)}
 						>
 							<CommentIcon kind="down" />
-						</button>
+						</Button>
 					</>
 				) : null}
-				<button
-					css={commentButtonCss}
+				<Button
+					variant="ghost"
+					size="xs"
+					iconOnly
+
 					aria-label="Close comments"
 					onClick={onClose}
 				>
 					<CommentIcon kind="close" />
-				</button>
+				</Button>
 			</div>
 			{notice && (
 				<div
@@ -991,14 +1030,16 @@ export function FileComments({
 						display: 'flex',
 						alignItems: 'center',
 						justifyContent: 'space-between',
-						padding: '8px 0',
+						padding: `${spacing.sm} 0`,
 						fontSize: 12,
 						color: colors.textMuted,
 					}}
 				>
 					{notice.name}
-					<button
-						css={commentButtonCss}
+					<Button
+						variant="ghost"
+						size="xs"
+
 						onClick={() => {
 							const thread = threads.find((thread) => thread.id === notice.id)
 							if (thread)
@@ -1017,7 +1058,7 @@ export function FileComments({
 						}}
 					>
 						Undo
-					</button>
+					</Button>
 				</div>
 			)}
 			<div
@@ -1039,13 +1080,14 @@ export function FileComments({
 						}}
 					>
 						{context.kind !== 'file' && (
+							// oxlint-disable-next-line kody-custom/prefer-shared-button -- quoted context block is the hit target
 							<button
 								css={{
 									...commentButtonCss,
 									display: 'block',
 									textAlign: 'left',
 									width: '100%',
-									padding: '10px 12px',
+									padding: `${spacing.sm} ${spacing.md}`,
 									borderBottom: `1px solid ${colors.border}`,
 									borderRadius: '8px 8px 0 0',
 									color: colors.textMuted,
@@ -1078,7 +1120,7 @@ export function FileComments({
 								<span
 									css={{
 										display: 'block',
-										paddingLeft: 8,
+										paddingLeft: spacing.sm,
 										borderLeft: '2px solid #d3a64a',
 										maxHeight: '3lh',
 										overflow: 'hidden',
@@ -1099,7 +1141,7 @@ export function FileComments({
 									selected.suggestion) && (
 									<div
 										css={{
-											padding: '8px 12px 0',
+											padding: `${spacing.sm} ${spacing.md} 0`,
 											color: colors.textMuted,
 											fontSize: 11,
 										}}
@@ -1118,7 +1160,13 @@ export function FileComments({
 									</div>
 								)}
 								{selected.suggestion && (
-									<div css={{ display: 'grid', gap: 6, padding: '8px 12px' }}>
+									<div
+										css={{
+											display: 'grid',
+											gap: `calc(${spacing.xs} * 6 / 4)`,
+											padding: `${spacing.sm} calc(${spacing.xs} * 12 / 4)`,
+										}}
+									>
 										{selected.anchor.kind === 'text' && (
 											<SuggestionComparison
 												original={selected.anchor.quote}
@@ -1127,9 +1175,10 @@ export function FileComments({
 										)}
 										{canDecideSuggestions &&
 											selected.suggestion.status === 'pending' && (
-												<div css={{ display: 'flex', gap: 8 }}>
+												<div css={{ display: 'flex', gap: spacing.sm }}>
 													{[true, false].map((accept) => (
-														<button
+														<Button
+															variant="ghost"
 															key={String(accept)}
 															type="button"
 															css={commentButtonCss}
@@ -1155,7 +1204,7 @@ export function FileComments({
 															}}
 														>
 															{accept ? 'Accept' : 'Reject'}
-														</button>
+														</Button>
 													))}
 												</div>
 											)}
@@ -1174,8 +1223,10 @@ export function FileComments({
 									resolved={!!selected.resolvedAt}
 								/>
 								{moreComments && (
-									<button
-										css={commentButtonCss}
+									<Button
+										variant="ghost"
+										size="xs"
+
 										disabled={loading}
 										onClick={() => void more(loadComments)}
 									>
@@ -1184,14 +1235,18 @@ export function FileComments({
 										) : (
 											'More replies'
 										)}
-									</button>
+									</Button>
 								)}
 							</>
 						)}
 						{activeId && !selected && (
 							<div
 								role="status"
-								css={{ padding: 12, fontSize: 12, color: colors.textMuted }}
+								css={{
+									padding: spacing.md,
+									fontSize: 12,
+									color: colors.textMuted,
+								}}
 							>
 								{status === 'offline' ? (
 									'Comment saved on this device. Waiting for connection.'
@@ -1218,14 +1273,23 @@ export function FileComments({
 							)}
 					</div>
 				) : (
-					<>
+					<Stack gap="md">
 						{filter === 'suggestions' &&
 							canDecideSuggestions &&
 							(visible.length > 1 || reviewBatch) && (
-								<div css={{ display: 'grid', gap: 6 }}>
+								<div
+									css={{ display: 'grid', gap: `calc(${spacing.xs} * 6 / 4)` }}
+								>
 									{visible.length > 1 && (
-										<div css={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-											<button
+										<div
+											css={{
+												display: 'flex',
+												gap: `calc(${spacing.xs} * 6 / 4)`,
+												flexWrap: 'wrap',
+											}}
+										>
+											<Button
+												variant="ghost"
 												type="button"
 												css={commentButtonCss}
 												disabled={
@@ -1236,15 +1300,16 @@ export function FileComments({
 											>
 												Accept{' '}
 												{visible.filter((thread) => !thread.outdated).length}
-											</button>
-											<button
+											</Button>
+											<Button
+												variant="ghost"
 												type="button"
 												css={commentButtonCss}
 												disabled={resolving}
 												onClick={() => void decideVisibleSuggestions(false)}
 											>
 												Reject {visible.length}
-											</button>
+											</Button>
 										</div>
 									)}
 									{reviewBatch && (
@@ -1270,12 +1335,13 @@ export function FileComments({
 									)}
 								</div>
 							)}
-						<div css={{ display: 'grid', gap: 3 }}>
+						<div css={{ display: 'grid', gap: `calc(${spacing.xs} * 3 / 4)` }}>
 							{visible.map((thread) => {
 								const replies = byThread.get(thread.id) ?? [],
 									first = replies[0],
 									last = replies.at(-1)
 								return (
+									// oxlint-disable-next-line kody-custom/prefer-shared-button -- discussion list row hit target
 									<button
 										key={thread.id}
 										aria-label={`Open discussion by ${thread.createdBy.name}${thread.anchor.kind === 'video' || thread.anchor.kind === 'audio' ? ` at ${videoTime(thread.anchor.timeMs, true)}` : ''}${unread.has(thread.id) ? ', unread' : ''}`}
@@ -1285,14 +1351,18 @@ export function FileComments({
 											display: 'block',
 											textAlign: 'left',
 											width: '100%',
-											padding: '11px 8px',
+											padding: `${spacing.sm} ${spacing.sm}`,
 											borderBottom: `1px solid ${colors.border}`,
 											borderRadius: 5,
 											color: colors.text,
 										}}
 									>
 										<div
-											css={{ display: 'flex', alignItems: 'center', gap: 8 }}
+											css={{
+												display: 'flex',
+												alignItems: 'center',
+												gap: spacing.sm,
+											}}
 										>
 											<Avatar actor={thread.createdBy} />
 											<strong
@@ -1331,8 +1401,8 @@ export function FileComments({
 										{thread.anchor.kind !== 'file' && (
 											<div
 												css={{
-													margin: '7px 0 5px 34px',
-													paddingLeft: 6,
+													margin: `${spacing.sm} 0 ${spacing.xs} ${spacing.xl}`,
+													paddingLeft: spacing.sm,
 													borderLeft: '2px solid #d3a64a',
 													color: colors.textMuted,
 													fontSize: 11,
@@ -1349,8 +1419,8 @@ export function FileComments({
 										)}
 										<div
 											css={{
-												paddingLeft: 34,
-												marginTop: 5,
+												paddingLeft: spacing.xl,
+												marginTop: spacing.xs,
 												lineHeight: 1.5,
 												overflow: 'hidden',
 												display: '-webkit-box',
@@ -1368,8 +1438,8 @@ export function FileComments({
 											thread.outdated) && (
 											<div
 												css={{
-													paddingLeft: 34,
-													paddingTop: 5,
+													paddingLeft: spacing.xl,
+													paddingTop: spacing.xs,
 													fontSize: 10,
 													color: colors.textMuted,
 												}}
@@ -1390,8 +1460,8 @@ export function FileComments({
 								css={{
 									display: 'grid',
 									justifyItems: 'center',
-									gap: 8,
-									padding: '28px 12px',
+									gap: spacing.sm,
+									padding: `${spacing.xl} ${spacing.md}`,
 									textAlign: 'center',
 									color: colors.textMuted,
 								}}
@@ -1411,8 +1481,10 @@ export function FileComments({
 							</div>
 						)}
 						{moreThreads && (
-							<button
-								css={commentButtonCss}
+							<Button
+								variant="ghost"
+								size="xs"
+
 								disabled={loading}
 								onClick={() => void more(loadThreads)}
 							>
@@ -1421,23 +1493,19 @@ export function FileComments({
 								) : (
 									'Load more discussions'
 								)}
-							</button>
+							</Button>
 						)}
 						{canComment && (
-							<button
-								css={{
-									...commentButtonCss,
-									margin: '12px 0',
-									width: '100%',
-									background: colors.primarySoft,
-									fontWeight: 600,
-								}}
+							<Button
+								variant="secondary"
+								size="sm"
+								css={{ width: '100%' }}
 								onClick={onNew}
 							>
 								<CommentIcon /> Add a comment
-							</button>
+							</Button>
 						)}
-					</>
+					</Stack>
 				)}
 			</div>
 			{(error || commandError) && (
@@ -1464,9 +1532,9 @@ function ThreadComments({
 	resolving,
 	resolved,
 }: {
-	comments: FileComment[]
+	comments: Array<FileComment>
 	actor: CollaborationActor
-	actors: CollaborationActor[]
+	actors: Array<CollaborationActor>
 	canComment: boolean
 	manage: boolean
 	run: (command: CommentCommand) => Promise<boolean>
@@ -1490,12 +1558,12 @@ function ThreadComments({
 			setBusy(false)
 		}
 	}
-	function actions(target: Element): ContextAction[] | undefined {
+	function actions(target: Element): Array<ContextAction> | undefined {
 		const id =
 			target.closest<HTMLElement>('[data-comment-id]')?.dataset.commentId
 		const comment = comments.find((comment) => comment.id === id)
 		if (!comment || comment.deletedAt || busy || resolving) return
-		const result: ContextAction[] = [
+		const result: Array<ContextAction> = [
 			{
 				id: 'copy',
 				label: 'Copy text',
@@ -1549,7 +1617,7 @@ function ThreadComments({
 							aria-label={`Comment by ${comment.author.name}`}
 							css={{
 								position: 'relative',
-								padding: '10px 12px',
+								padding: `${spacing.sm} ${spacing.md}`,
 								'& .comment-actions': {
 									opacity: 0,
 									transition: 'opacity 120ms ease-out',
@@ -1561,15 +1629,17 @@ function ThreadComments({
 								'@media(hover:none)': { '& .comment-actions': { opacity: 1 } },
 							}}
 						>
-							<div css={{ display: 'flex', gap: 8, alignItems: 'start' }}>
+							<div
+								css={{ display: 'flex', gap: spacing.sm, alignItems: 'start' }}
+							>
 								<Avatar actor={comment.author} />
 								<div css={{ flex: 1, minWidth: 0 }}>
 									<div
 										css={{
 											display: 'flex',
-											gap: 5,
+											gap: spacing.xs,
 											alignItems: 'center',
-											margin: '2px 0 6px',
+											margin: `2px 0 ${spacing.sm}`,
 											fontSize: 11,
 										}}
 									>
@@ -1581,7 +1651,7 @@ function ThreadComments({
 													fontSize: 9,
 													border: `1px solid ${colors.border}`,
 													borderRadius: 3,
-													padding: '0 3px',
+													padding: `0 ${spacing.xs}`,
 												}}
 											>
 												Agent
@@ -1604,8 +1674,11 @@ function ThreadComments({
 										)}
 										<span css={{ flex: 1 }} />
 										{index === 0 && canComment && onResolve && (
-											<button
-												css={commentButtonCss}
+											<Button
+												variant="ghost"
+												size="xs"
+												iconOnly
+
 												className="comment-actions"
 												disabled={busy || resolving}
 												aria-label={
@@ -1621,18 +1694,18 @@ function ThreadComments({
 												) : (
 													<CommentIcon kind="check" />
 												)}
-											</button>
+											</Button>
 										)}
 										{!comment.deletedAt && (
 											<ContextMenuButton
 												className="comment-actions"
 												label={`Actions for comment by ${comment.author.name}`}
 												disabled={busy || resolving}
-												css={{
-													...commentButtonCss,
-													minHeight: 22,
-													padding: '0 3px',
-												}}
+												css={getButtonCss({
+													variant: 'ghost',
+													size: 'xs',
+													iconOnly: true,
+												})}
 											>
 												<CommentIcon kind="more" />
 											</ContextMenuButton>

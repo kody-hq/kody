@@ -7,7 +7,7 @@ const state = vi.hoisted(() => ({
 	},
 	headers: new Headers(),
 	policy: 'marketing' as 'marketing' | 'visibility' | undefined,
-	pending: [] as Promise<unknown>[],
+	pending: [] as Array<Promise<unknown>>,
 }))
 vi.mock('@tanstack/react-start', () => ({
 	getGlobalStartContext: () => state.context,

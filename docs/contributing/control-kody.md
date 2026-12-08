@@ -35,13 +35,12 @@ npm run control-kody -- search --origin <preview> --query "packageSave" [--domai
 
 Same entry: `node tools/control-kody.ts`.
 
-`doctor` checks Node 26, the Playwright browser revision in
-`node_modules/playwright-core/browsers.json`, git `core.hooksPath`, installed
-root and workspace dependencies vs `package-lock.json` (`run npm ci` when they
-drift), origin `/health`, and local APP_DB. Playwright passes only when
-`chromium-<rev>` and `chromium_headless_shell-<rev>` each contain
-`INSTALLATION_COMPLETE`. A missing revision fails with the unzip steps in
-[Cursor Cloud Agent notes](./cloud-agents.md).
+`doctor` checks Node 26,
+[Playwright browsers](./cloud-agents.md#playwright-browsers), git hooks,
+installed dependencies, and origin `/health`. For local D1, it probes seed login
+when a local origin is running; otherwise it looks for a readable `users` table
+in the configured Wrangler persist directory. A non-local origin skips the local
+D1 check. Use the remediation printed for a failing check.
 
 `health --sha` succeeds when `/health` `commitSha` equals the argument, uniquely
 starts with it (git short SHA, 7+ characters), or is a descendant that contains
@@ -87,8 +86,11 @@ need a session. Mutating methods log in first when no cookie exists.
 login/refresh, even when a cookie file exists for the origin.
 
 `preview` forwards its flags to `preview:manual-test`. `--pr`, `--request`, and
-`--check` work without a `--` separator. A `--request` spec accepts the same
-trailing `--dump` / `--contains <text>` flags as `request`, for example
+`--check` work without a `--` separator. `--check` reuses the seed user's
+session, so signed-in redirects such as `/login` and `/signup` answer 302; check
+public pages with `--public-check <path>`, an anonymous GET that expects 200. A
+`--request` spec accepts the same trailing `--dump` / `--contains <text>` flags
+as `request`, for example
 `preview --pr 42 --request 'GET /pricing --dump --contains Worker compute'`.
 
 Repeat `--form name=value` to send `application/x-www-form-urlencoded`. Add
@@ -153,6 +155,11 @@ Override with `--email` / `--password`. Site-admin capabilities (for example
 as the admin seed (`node tools/seed-test-data.ts --local` makes
 `kody@example.com` an admin by default):
 `npm run control-kody -- execute --email kody@example.com --code-file f.ts`.
+Capabilities behind a feature flag the seed user lacks report the same error,
+for example `fileCreate` and the other Files capabilities behind
+`files-workspace`. `FILES_COLLABORATION_ENABLED` overrides that flag, so unset
+it first: `false` keeps Files off even after a reseed. Reseed with the flag on:
+`node tools/seed-test-data.ts --local --enable-flag files-workspace`.
 `--cookie-file` defaults to `.tmp/control-kody-cookie` and stores the origin and
 email that created the session, so a leftover local cookie is not sent to a
 preview and `--email` does not reuse another user's cookie for the same origin.
@@ -183,11 +190,16 @@ plus an optional JSON `--params-file`. Use it for api-only operations that
 refuse `execute`, such as `cliCredentialBootstrap`. `execute` reads an ESM
 module from `--code-file` (default export) and optional JSON `--params-file`.
 `--execute-args-file` merges a JSON object into the execute call, such as a
-`credentials` call map. `search` takes `--query`, and optionally `--domain`,
-`--entity`, and `--limit`. Both refuse `https://kody.codes`. Do not hand-write a
-throwaway MCP client script for preview fixtures. Modules that call
-`packageSave`, publish, or `packageGetGitRemote` can run against the local
-origin (mock Artifacts) or a PR preview (real Artifacts namespace).
+`credentials` call map. When execute returns `inProgress` with an
+`idempotencyKey` (the run outlived the transport budget), the CLI re-reads that
+key every 5 seconds for up to 15 minutes and prints the finished result. Change
+the window with `--follow-minutes <n>` (`0` prints the in-progress handle), and
+resume a run later with `--idempotency-key <key>`. `search` takes `--query`, and
+optionally `--domain`, `--entity`, and `--limit`. Both refuse
+`https://kody.codes`. Do not hand-write a throwaway MCP client script for
+preview fixtures. Modules that call `packageSave`, publish, or
+`packageGetGitRemote` can run against the local origin (mock Artifacts) or a PR
+preview (real Artifacts namespace).
 
 After the seed user belongs to more than one organization, OAuth authorize
 refuses to approve until an org is chosen. Pass `--org <slug>` on `execute`,

@@ -2,6 +2,8 @@
  * Personal-org credential detail soft-fails: list stays up when selected-only
  * work (usage, grants, local reads) rejects. Metadata only; no secret values.
  */
+import type * as CredentialDetailModule from '#worker/credentials/credential-detail.ts'
+import type * as CredentialLocalReadsModule from '#app/credential-local-reads.ts'
 import { DatabaseSync } from 'node:sqlite'
 import {
 	ownerIdFromStored,
@@ -24,10 +26,7 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('#worker/credentials/credential-detail.ts', async (importOriginal) => {
-	const actual =
-		await importOriginal<
-			typeof import('#worker/credentials/credential-detail.ts')
-		>()
+	const actual = await importOriginal<typeof CredentialDetailModule>()
 	return {
 		...actual,
 		loadCredentialDetail: async (
@@ -40,8 +39,7 @@ vi.mock('#worker/credentials/credential-detail.ts', async (importOriginal) => {
 })
 
 vi.mock('#app/credential-local-reads.ts', async (importOriginal) => {
-	const actual =
-		await importOriginal<typeof import('#app/credential-local-reads.ts')>()
+	const actual = await importOriginal<typeof CredentialLocalReadsModule>()
 	return {
 		...actual,
 		loadCredentialLocalReadsView: async (
@@ -139,6 +137,25 @@ async function setup() {
 	return { env, user, credentialId, personalOrgId }
 }
 
+test('credential setup reads existing credentials and only the package labels named by the link', async () => {
+	const { env, user, credentialId } = await setup()
+	const plain = await loadAccountCredentialsData({
+		env,
+		user,
+		creationPackageLabelIds: [],
+	})
+	const scoped = await loadAccountCredentialsData({
+		env,
+		user,
+		creationPackageLabelIds: ['pkg-a', 'pkg-missing'],
+	})
+	expect(plain.credentials.map((item) => item.id)).toContain(credentialId)
+	expect(plain.packages).toEqual([])
+	expect(scoped.packages).toEqual([
+		{ id: 'pkg-a', kodyId: 'alpha', name: 'alpha' },
+	])
+})
+
 test('personal org credential detail keeps the list and local-reads pane', async () => {
 	mocks.detailError = null
 	mocks.localReadsError = null
@@ -153,9 +170,12 @@ test('personal org credential detail keeps the list and local-reads pane', async
 	expect(page.credentials.some((item) => item.id === t.credentialId)).toBe(true)
 	expect(page.packages).toHaveLength(2)
 	expect(page.selected?.id).toBe(t.credentialId)
+	expect(page.selected?.canApproveRequestProfile).toBe(true)
 	expect(page.selected?.placeholder).toBe('{{secret:annToken}}')
 	expect(page.selected?.grants).toEqual([])
+	expect(page.selected?.grantsUnavailable).toBe(false)
 	expect(page.selected?.usageUnreadable).toBe(0)
+	expect(page.selectedLocalReadsUnavailableFor).toBeNull()
 	expect(page.selectedLocalReads).toEqual(
 		expect.objectContaining({
 			credentialId: t.credentialId,
@@ -181,6 +201,7 @@ test('personal org detail degrades selected sections when detail load rejects', 
 		id: t.credentialId,
 		placeholder: '{{secret:annToken}}',
 		grants: [],
+		grantsUnavailable: true,
 		usage: [],
 		usageTruncated: false,
 		usageUnreadable: 2,
@@ -205,4 +226,5 @@ test('personal org detail keeps selected metadata when local reads reject', asyn
 	expect(page.selected?.id).toBe(t.credentialId)
 	expect(page.selected?.usageUnreadable).toBe(0)
 	expect(page.selectedLocalReads).toBeNull()
+	expect(page.selectedLocalReadsUnavailableFor).toBe(t.credentialId)
 })

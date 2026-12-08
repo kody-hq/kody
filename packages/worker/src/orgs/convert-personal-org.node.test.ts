@@ -101,6 +101,13 @@ const hubMock = vi.hoisted(() => {
 	}
 })
 
+const auditMock = vi.hoisted(() => ({ deferAuditEvent: vi.fn() }))
+
+vi.mock('#worker/audit-log.ts', async (importOriginal) => ({
+	...(await importOriginal<Record<string, unknown>>()),
+	deferAuditEvent: auditMock.deferAuditEvent,
+}))
+
 vi.mock('#worker/mcp-client/hub-transfer.ts', () => ({
 	mcpClientHubTransferStub: hubMock.stub,
 }))
@@ -114,7 +121,9 @@ vi.mock('#mcp/memory/memory-vectorize.ts', () => ({
 	upsertMemoryVector: async () => {},
 }))
 
-const cryptoEnv = { SECRET_STORE_KEY: 'test-secret-store-key-32-chars-minimum' }
+const cryptoEnv = {
+	SECRET_STORE_KEY: 'test-secret-store-key-32-chars-minimum',
+}
 const now = '2026-10-17T00:00:00.000Z'
 const pkgId = '11111111-1111-4111-8111-111111111111'
 
@@ -523,6 +532,66 @@ test('convertPersonalOrg surfaces the same reserved error as username signup', a
 			)
 			.first<{ count: number }>(),
 	).toEqual({ count: 0 })
+})
+
+test('convertPersonalOrg lets a site admin take a reserved handle and audits the bypass', async () => {
+	const { db, env } = await createHarness()
+	auditMock.deferAuditEvent.mockClear()
+	const personId = await seedEqualIdPerson(db, {
+		email: 'site-admin@example.com',
+		username: 'site-admin-one',
+	})
+	await db
+		.prepare(
+			`INSERT INTO user_roles (user_id, role_id)
+			 SELECT u.id, r.id FROM users u, roles r
+			 WHERE u.stable_user_id = ? AND r.name = 'admin'`,
+		)
+		.bind(personId)
+		.run()
+	await expect(
+		convertPersonalOrg({
+			env,
+			personId,
+			newHandle: '-kody-',
+			now: new Date(now),
+		}),
+	).rejects.toMatchObject({ code: 'invalid_handle' })
+	const result = await convertPersonalOrg({
+		env,
+		personId,
+		newHandle: 'kody-ops',
+		now: new Date(now),
+	})
+	expect(result.newUsername).toBe('kody-ops')
+	expect(auditMock.deferAuditEvent).toHaveBeenCalledWith(
+		expect.objectContaining({
+			category: 'admin',
+			action: 'username_policy_bypassed',
+			result: 'success',
+			reason: `surface=username_change;site_admin_user_id=${personId};username=kody-ops;bypassed_checks=built_in_reserved`,
+		}),
+	)
+})
+
+test('convertPersonalOrg keeps reserved handles closed to non-admins without auditing a bypass', async () => {
+	const { db, env } = await createHarness()
+	auditMock.deferAuditEvent.mockClear()
+	const personId = await seedEqualIdPerson(db, {
+		email: 'plain@example.com',
+		username: 'plain-person',
+	})
+	await expect(
+		convertPersonalOrg({
+			env,
+			personId,
+			newHandle: 'kody-ops',
+			now: new Date(now),
+		}),
+	).rejects.toMatchObject({ message: 'This username is reserved.' })
+	expect(auditMock.deferAuditEvent).not.toHaveBeenCalledWith(
+		expect.objectContaining({ action: 'username_policy_bypassed' }),
+	)
 })
 
 test('convertPersonalOrg stages MCP hub transfers before identity rewrite and discards on import failure', async () => {

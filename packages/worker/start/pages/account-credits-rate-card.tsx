@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { Table } from '../components/table.tsx'
 import type { CSSObject } from '@emotion/react'
 import { chartColor, formatIntegerNumber } from '#client/charts/chart-theme.ts'
 import { accountDisclosureCss } from './account-management-components.tsx'
@@ -25,7 +26,7 @@ export function renderCreditsDebitRateCard(
 			css={{
 				...accountDisclosureCss,
 				borderTop: `1px solid ${colors.border}`,
-				paddingTop: 'clamp(2rem, 4vw, 2.75rem)',
+				paddingTop: `clamp(${spacing.xl}, 4vw, ${spacing['2xl']})`,
 				minWidth: 0,
 				maxWidth: '100%',
 			}}
@@ -43,7 +44,7 @@ export function renderCreditsDebitRateCard(
 				}}
 			>
 				Usage within the monthly include is free. Past it, credits pay these
-				rates until they run out; then usage past the include stops.
+				rates until they run out; then usage beyond your included amount stops.
 			</p>
 			{/* Narrow viewports: one stacked card per meter (no page blow-out). */}
 			<ul
@@ -80,9 +81,9 @@ export function renderCreditsDebitRateCard(
 			</ul>
 			{/* Wider viewports: readable multi-column table. */}
 			<div css={debitRateTableScrollCss}>
-				<table
+				<Table
 					aria-label="Credit debit rates and usage this period"
-					css={debitRateTableCss}
+					css={{ '& th, & td': { verticalAlign: 'middle' } }}
 				>
 					<thead>
 						<tr>
@@ -132,7 +133,7 @@ export function renderCreditsDebitRateCard(
 							)
 						})}
 					</tbody>
-				</table>
+				</Table>
 			</div>
 		</details>
 	)
@@ -237,24 +238,6 @@ const debitRateTableScrollCss: CSSObject = {
 	},
 }
 
-const debitRateTableCss: CSSObject = {
-	width: '100%',
-	borderCollapse: 'collapse' as const,
-	fontSize: typography.fontSize.sm,
-	color: colors.text,
-	'& th, & td': {
-		padding: `${spacing.xs} ${spacing.sm}`,
-		borderBottom: `1px solid ${colors.border}`,
-		textAlign: 'start' as const,
-		verticalAlign: 'middle' as const,
-	},
-	'& thead th': {
-		color: colors.textMuted,
-		fontWeight: typography.fontWeight.semibold,
-		whiteSpace: 'nowrap' as const,
-	},
-}
-
 const debitRateNumericCss: CSSObject = {
 	textAlign: 'end' as const,
 	fontVariantNumeric: 'tabular-nums' as const,
@@ -263,7 +246,7 @@ const debitRateNumericCss: CSSObject = {
 
 const debitRateMeterCellCss: CSSObject = {
 	display: 'grid',
-	gap: '0.35rem',
+	gap: spacing.xs,
 	minWidth: 0,
 	fontWeight: typography.fontWeight.semibold,
 	color: colors.text,

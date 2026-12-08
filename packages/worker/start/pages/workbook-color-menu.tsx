@@ -1,21 +1,27 @@
 /** @jsxImportSource @emotion/react */
-import { Menu } from '@base-ui/react/menu'
-import { ScopedMenuPopup } from '../components/scoped-menu-popup.tsx'
+import { Button } from '../components/button.tsx'
+import { Input } from '../components/input.tsx'
+import {
+	Menu,
+	MenuContent,
+	MenuItem,
+	MenuRadioGroup,
+	MenuRadioItem,
+	MenuRadioItemIndicator,
+	MenuSeparator,
+	MenuTrigger,
+} from '../components/menu.tsx'
 import type { CSSObject } from '@emotion/react'
 import { useState } from 'react'
 import { workbookColorSchema } from '#universal/workspace-workbook.ts'
-import {
-	getGhostButtonCss,
-	inputCss,
-} from '#universal/styles/style-primitives.ts'
+import { getFieldControlCss } from '#universal/styles/style-primitives.ts'
 import { ModalDialog } from '../components/modal-dialog.tsx'
-import { colors } from '#universal/styles/tokens.ts'
+import { spacing, colors } from '#universal/styles/tokens.ts'
 import { ControlTooltip } from '../components/control-tooltip.tsx'
 import { renderIcon } from '../components/icon.tsx'
 import {
 	overlayItemCss,
 	overlayPopupCss,
-	overlayPositionerCss,
 } from '../components/overlay-styles.ts'
 
 const palette = [
@@ -64,90 +70,89 @@ export function WorkbookColorMenu(props: {
 	const preview = parsed.success ? parsed.data : fallback
 	return (
 		<>
-			<Menu.Root modal={false}>
+			<Menu modal={false}>
 				<ControlTooltip
 					trigger={
-						<Menu.Trigger aria-label={label} css={props.buttonCss}>
+						<MenuTrigger aria-label={label} css={props.buttonCss}>
 							{renderIcon(props.kind === 'text' ? 'text-color' : 'fill-color', {
 								size: '16px',
 							})}
-						</Menu.Trigger>
+						</MenuTrigger>
 					}
 				>
 					{label}
 				</ControlTooltip>
-				<Menu.Portal>
-					<Menu.Positioner
-						align="start"
-						sideOffset={4}
-						side={props.kind === 'tab' ? 'top' : undefined}
-						css={overlayPositionerCss}
+				<MenuContent
+					scopeHotkeys
+					align="start"
+					sideOffset={4}
+					side={props.kind === 'tab' ? 'top' : undefined}
+
+					aria-label={label}
+					css={{ ...overlayPopupCss, maxHeight: 340, overflowY: 'auto' }}
+				>
+					<MenuRadioGroup
+						value={props.value ?? 'default'}
+						onValueChange={(value) =>
+							props.onChange(value === 'default' ? null : value)
+						}
 					>
-						<ScopedMenuPopup
-							aria-label={label}
-							css={{ ...overlayPopupCss, maxHeight: 340, overflowY: 'auto' }}
-						>
-							<Menu.RadioGroup
-								value={props.value ?? 'default'}
-								onValueChange={(value) =>
-									props.onChange(value === 'default' ? null : value)
-								}
-							>
-								<Menu.RadioItem
-									closeOnClick
-									value="default"
-									css={overlayItemCss}
-								>
-									Default
-									<Menu.RadioItemIndicator>
-										{renderIcon('check', { size: '14px' })}
-									</Menu.RadioItemIndicator>
-								</Menu.RadioItem>
-								{palette.map(([name, value]) => (
-									<Menu.RadioItem
-										key={value}
-										closeOnClick
-										value={value}
-										css={overlayItemCss}
-									>
-										<span
-											aria-hidden="true"
-											css={{
-												width: 14,
-												height: 14,
-												borderRadius: 3,
-												border: `1px solid ${colors.border}`,
-												background: value,
-											}}
-										/>
-										{name}
-										<Menu.RadioItemIndicator>
-											{renderIcon('check', { size: '14px' })}
-										</Menu.RadioItemIndicator>
-									</Menu.RadioItem>
-								))}
-							</Menu.RadioGroup>
-							<Menu.Separator />
-							<Menu.Item
+						<MenuRadioItem closeOnClick value="default" css={overlayItemCss}>
+							Default
+							<MenuRadioItemIndicator>
+								{renderIcon('check', { size: '14px' })}
+							</MenuRadioItemIndicator>
+						</MenuRadioItem>
+						{palette.map(([name, value]) => (
+							<MenuRadioItem
+								key={value}
+								closeOnClick
+								value={value}
 								css={overlayItemCss}
-								onClick={() => {
-									setInvalid(false)
-									setCustom(props.value || fallback)
-								}}
 							>
-								Custom color
-							</Menu.Item>
-						</ScopedMenuPopup>
-					</Menu.Positioner>
-				</Menu.Portal>
-			</Menu.Root>
+								<span
+									aria-hidden="true"
+									css={{
+										width: 14,
+										height: 14,
+										borderRadius: 3,
+										border: `1px solid ${colors.border}`,
+										background: value,
+									}}
+								/>
+								{name}
+								<MenuRadioItemIndicator>
+									{renderIcon('check', { size: '14px' })}
+								</MenuRadioItemIndicator>
+							</MenuRadioItem>
+						))}
+					</MenuRadioGroup>
+					<MenuSeparator />
+					<MenuItem
+						css={overlayItemCss}
+						onClick={() => {
+							setInvalid(false)
+							setCustom(props.value || fallback)
+						}}
+					>
+						Custom color
+					</MenuItem>
+				</MenuContent>
+			</Menu>
 			{custom !== undefined && (
 				<ModalDialog
 					label={dialogLabel}
 					width={360}
 					onClose={() => setCustom(undefined)}
 				>
-					<h2 css={{ margin: '0 0 12px', fontSize: '1rem' }}>{dialogLabel}</h2>
+					<h2
+						css={{
+							margin: `0 0 calc(${spacing.xs} * 12 / 4)`,
+							fontSize: '1rem',
+						}}
+					>
+						{dialogLabel}
+					</h2>
 					<form
 						onSubmit={(event) => {
 							event.preventDefault()
@@ -159,7 +164,9 @@ export function WorkbookColorMenu(props: {
 							setCustom(undefined)
 						}}
 					>
-						<div css={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+						<div
+							css={{ display: 'flex', alignItems: 'center', gap: spacing.sm }}
+						>
 							<input
 								type="color"
 								aria-label="Choose color"
@@ -178,14 +185,14 @@ export function WorkbookColorMenu(props: {
 									setInvalid(false)
 								}}
 							/>
-							<input
+							<Input
 								type="text"
 								aria-label="Hex color"
 								aria-invalid={invalid || undefined}
 								value={custom}
 								placeholder="#336699"
 								spellCheck={false}
-								css={{ ...inputCss, flex: 1, minWidth: 0 }}
+								css={{ ...getFieldControlCss(), flex: 1, minWidth: 0 }}
 								onChange={(event) => {
 									setCustom(event.currentTarget.value)
 									setInvalid(false)
@@ -199,20 +206,21 @@ export function WorkbookColorMenu(props: {
 							css={{
 								display: 'flex',
 								justifyContent: 'end',
-								gap: 8,
-								marginTop: 12,
+								gap: spacing.sm,
+								marginTop: `calc(${spacing.xs} * 12 / 4)`,
 							}}
 						>
-							<button
+							<Button
 								type="button"
-								css={getGhostButtonCss({ size: 'sm' })}
+								variant="ghost"
+								size="sm"
 								onClick={() => setCustom(undefined)}
 							>
 								Cancel
-							</button>
-							<button type="submit" css={getGhostButtonCss({ size: 'sm' })}>
+							</Button>
+							<Button type="submit" variant="ghost" size="sm">
 								Apply color
-							</button>
+							</Button>
 						</div>
 					</form>
 				</ModalDialog>

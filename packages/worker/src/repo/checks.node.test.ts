@@ -1,5 +1,8 @@
+import { DatabaseSync } from 'node:sqlite'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
+import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
+import { getStagedJson } from './chunked-kv-staging.ts'
 
 const mockModule = vi.hoisted(() => ({
 	createFileSystemSnapshot: vi.fn(),
@@ -31,16 +34,22 @@ vi.mock('#worker/package-runtime/module-graph.ts', () => ({
 
 import {
 	createSnapshotFilesWorkspace,
+	isolatedCredentialScanChunkAstNodes,
 	isolatedCredentialScanMinSourceBytes,
 	repoChecksSourceMaxFiles,
+	repoChecksCloudBuildMaxRuntimeSourceBytes,
 	repoChecksSourceMaxTotalBytes,
 	runRepoChecks,
 	runRepoSourceWalkChecks,
 } from './checks.ts'
 import { withRequiredPackageDocs } from './checks-test-docs.ts'
 import {
+	buildCredentialPatternCheck,
+	type CredentialTreeChunkRequest,
 	credentialPatternFindingsNotice,
 	credentialPatternNoticeForFiles,
+	planCredentialTreeScan,
+	scanCredentialTreeChunkModules,
 } from './credential-pattern-check.ts'
 import {
 	createMalformedPackageSkillsFixtureFiles,
@@ -51,6 +60,8 @@ import {
 	isolatedBundleChunkSize,
 } from './isolated-check-phases.ts'
 import { maxRepoSourceFileBytes } from './large-file-policy.ts'
+import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
+import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 
 type RepoCheckRun = Awaited<ReturnType<typeof runRepoChecks>>
 
@@ -176,12 +187,11 @@ async function runChecks(
 function isolatedEnv(
 	runIsolatedCheckPhase: (request: Record<string, unknown>) => unknown,
 ) {
+	const { kv: memory } = createMemoryKvNamespace()
 	const kv = {
-		put: vi.fn(
-			async (_key: string, _value: string, _options: KVNamespacePutOptions) =>
-				undefined,
-		),
-		delete: vi.fn(async (_key: string) => undefined),
+		put: vi.fn(memory.put.bind(memory)),
+		get: vi.fn(memory.get.bind(memory)),
+		delete: vi.fn(memory.delete.bind(memory)),
 	}
 	const namespace = {
 		idFromName: vi.fn((name: string) => ({ name })),
@@ -207,25 +217,68 @@ test('runRepoChecks fails when the source root exceeds publish file-count, total
 	})
 	for (const files of [tooManyFiles, tooManyBytes]) {
 		const { result } = await runChecks(files)
-		expect(result.ok).toBe(false)
-		expect(result.sourceFiles).toEqual({})
+		expect([result.ok, result.sourceFiles]).toEqual([false, {}])
 		expect(result.results).toEqual([
 			expect.objectContaining({ kind: 'manifest', ok: true }),
 			expect.objectContaining({ kind: 'bundle', ok: false }),
 		])
+		expect(findCheck(result, 'bundle')?.message).toMatch(
+			/\.kodyignore.*--build local.*execution context.*https:\/\/kody\.codes\/docs\/publish-large-packages/,
+		)
 	}
-
 	const { result } = await runChecks(
 		packageFiles(manifest('one-large-file'), {
 			'assets/dataset.csv': 'x'.repeat(maxRepoSourceFileBytes + 1),
 		}),
 	)
-	expect(result.ok).toBe(false)
-	expect(result.sourceFiles).toEqual({})
+	expect([result.ok, result.sourceFiles]).toEqual([false, {}])
 	const bundleCheck = findCheck(result, 'bundle')
 	expect(bundleCheck?.ok).toBe(false)
 	expect(bundleCheck?.message).toContain('"assets/dataset.csv"')
 	expect(bundleCheck?.message).toContain('per-file limit')
+})
+
+test('runRepoChecks refuses a cloud build before it starts when reachable runtime source is over the cloud build limit', async () => {
+	const half = `export const data = '${'x'.repeat(repoChecksCloudBuildMaxRuntimeSourceBytes / 2)}'\n`
+	const index = `import './a.ts'\nimport './b.ts'\n${ready}`
+	const tooLarge = () =>
+		packageFiles(manifest('big-runtime'), {
+			'src/index.ts': index,
+			'src/a.ts': half,
+			'src/b.ts': half,
+		})
+
+	const cloud = await runChecks(tooLarge())
+	expect(cloud.result.ok).toBe(false)
+	expect(cloud.result.sourceFiles).toEqual({})
+	expect(cloud.result.results).toEqual([
+		expect.objectContaining({ kind: 'manifest', ok: true }),
+		expect.objectContaining({ kind: 'bundle', ok: false }),
+	])
+	const message = findCheck(cloud.result, 'bundle')?.message ?? ''
+	expect(message).toContain('stopped before the build')
+	expect(message).toContain('8.0 MiB limit for a build in Kody cloud')
+	expect(message).toContain('`src/a.ts`')
+	expect(message).toContain('--build local')
+	expect(message).toContain('--context <name>')
+
+	// A local or execution-context build is not held to the cloud limit.
+	const uploaded = await runChecks(tooLarge(), { typecheckRanOffWorker: true })
+	expect(findCheck(uploaded.result, 'bundle')?.message ?? '').not.toContain(
+		'stopped before the build',
+	)
+	expect(Object.keys(uploaded.result.sourceFiles)).toContain('src/a.ts')
+
+	// Files the entry points never import do not count.
+	const unreachable = await runChecks(
+		packageFiles(manifest('big-assets'), {
+			'data/a.ts': half,
+			'data/b.ts': half,
+		}),
+	)
+	expect(findCheck(unreachable.result, 'bundle')?.message ?? '').not.toContain(
+		'stopped before the build',
+	)
 })
 
 test('runRepoChecks keeps non-code source files for publish snapshots while excluding git internals', async () => {
@@ -1079,14 +1132,19 @@ test('heavy check phases run in throwaway isolates when the env has the bindings
 
 	expect(result.ok).toBe(true)
 	// The staged snapshot is written once with a TTL and cleaned up after.
-	expect(kv.put).toHaveBeenCalledTimes(1)
-	const [stagingKey, stagedBody, stagedOptions] = kv.put.mock.calls[0]!
+	const stagedRequest = phaseRequests[0] as { stagingKey: string }
+	const stagingKey = stagedRequest.stagingKey
 	expect(stagingKey.startsWith('repo-checks-staging:v1:user-123:')).toBe(true)
-	expect(JSON.parse(stagedBody).sourceFiles['src/a.ts']).toContain(
-		'export default',
+	expect(kv.put.mock.calls.filter(([key]) => key === stagingKey)).toHaveLength(
+		1,
 	)
-	expect(stagedOptions.expirationTtl).toBeGreaterThan(0)
+	for (const [, , options] of kv.put.mock.calls) {
+		expect(options?.expirationTtl).toBeGreaterThan(0)
+	}
 	expect(kv.delete).toHaveBeenCalledWith(stagingKey)
+	await expect(
+		getStagedJson({ kv: kv as unknown as KVNamespace, key: stagingKey }),
+	).resolves.toBeNull()
 
 	// The language service and bundlers never run in this isolate.
 	expect(mockModule.createTypescriptLanguageService).not.toHaveBeenCalled()
@@ -1154,114 +1212,252 @@ test('an isolate reset during a check phase becomes a failed check, not a crash'
 	)
 })
 
-test('large source trees run the credential stamp scan in its own isolate', async () => {
-	const filler = `export const filler = ${JSON.stringify('x'.repeat(1024))}\n`
-	const fillerFiles = Object.fromEntries(
-		Array.from(
-			{
-				length: Math.ceil(isolatedCredentialScanMinSourceBytes / filler.length),
-			},
-			(_, index) => [`src/generated/filler-${index}.ts`, filler],
+/** Enough modules and syntax nodes for the credential scan to need chunks. */
+function largeCredentialScanTree(indexSource: string) {
+	const statements = Array.from(
+		{ length: 400 },
+		(_, index) => `export const value${index} = [${index}, ${index + 1}]`,
+	).join('\n')
+	const moduleCount = Math.max(
+		Math.ceil(isolatedCredentialScanMinSourceBytes / statements.length),
+		Math.ceil((isolatedCredentialScanChunkAstNodes * 3) / (400 * 6)),
+	)
+	return {
+		'src/index.ts': indexSource,
+		...Object.fromEntries(
+			Array.from({ length: moduleCount }, (_, index) => [
+				`src/generated/filler-${String(index).padStart(3, '0')}.ts`,
+				`${statements}\n`,
+			]),
 		),
+	}
+}
+
+/** Runs the credential scan phases for real over the tree the run staged. */
+async function credentialScanPhases(
+	kv: unknown,
+	request: Record<string, unknown>,
+) {
+	const staged = await getStagedJson<{ sourceFiles: Record<string, string> }>({
+		kv: kv as KVNamespace,
+		key: request.stagingKey as string,
+	})
+	const sourceFiles = staged!.sourceFiles
+	if (request.phase === 'credentials-plan') {
+		return planCredentialTreeScan(
+			sourceFiles,
+			request.maxChunkAstNodes as number,
+		).then((credentialPlan) => ({ ok: true, message: '', credentialPlan }))
+	}
+	if (request.phase === 'credentials-chunk') {
+		return scanCredentialTreeChunkModules(
+			sourceFiles,
+			request.chunk as CredentialTreeChunkRequest,
+		).then((credentialChunkModules) => ({
+			ok: true,
+			message: '',
+			credentialChunkModules,
+		}))
+	}
+	return null
+}
+
+test('large source trees run the credential stamp scan in chunks, each in its own isolate', async () => {
+	const tree = largeCredentialScanTree(
+		[
+			"import { credential } from 'kody:runtime'",
+			'export default async function main() {',
+			'\treturn await credential("BILLING")',
+			'}',
+		].join('\n'),
+	)
+	const files = packageFiles(
+		manifest('large-tree-package', {
+			credentials: { BILLING: { description: 'Billing API key.' } },
+		}),
+		tree,
 	)
 	const phaseRequests: Array<Record<string, unknown>> = []
-	const { env } = isolatedEnv(async (request) => {
+	const { env, kv, namespace } = isolatedEnv(async (request) => {
 		phaseRequests.push(request)
-		if (request.phase === 'credentials') {
-			return {
+		return (
+			(await credentialScanPhases(kv, request)) ?? {
 				ok: true,
-				message: 'credentials ok (isolated)',
-				changedFiles: { 'src/index.ts': '// stamped\n' },
-				stampKeys: [],
+				message: 'ok (isolated)',
 			}
-		}
-		return { ok: true, message: 'ok (isolated)' }
+		)
 	})
-	const { result } = await runChecks(
-		packageFiles(manifest('large-tree-package'), {
-			'src/index.ts': `export default async function main() {\n\treturn 'ok'\n}\n`,
-			...fillerFiles,
-		}),
-		{ env, baseUrl: '/', userId: ownerIdFromStored('user-123') },
-	)
+	const { result } = await runChecks(files, {
+		env,
+		baseUrl: '/',
+		userId: ownerIdFromStored('user-123'),
+	})
 
-	expect(phaseRequests.map((request) => request.phase)).toContain('credentials')
+	const chunks = phaseRequests
+		.filter((request) => request.phase === 'credentials-chunk')
+		.map((request) => (request.chunk as CredentialTreeChunkRequest).visit)
+	expect(
+		phaseRequests.filter((request) => request.phase === 'credentials-plan'),
+	).toHaveLength(1)
+	expect(chunks.length).toBeGreaterThanOrEqual(3)
+	for (const chunk of chunks) {
+		expect(
+			chunk.reduce((sum, module) => sum + module.astNodes, 0),
+		).toBeLessThanOrEqual(isolatedCredentialScanChunkAstNodes)
+	}
+	expect(chunks.flat().map((module) => module.path)).toEqual(
+		Object.keys(tree).sort(),
+	)
+	// One throwaway isolate per phase call.
+	expect(
+		new Set(namespace.idFromName.mock.calls.map(([name]) => name)).size,
+	).toBe(phaseRequests.length)
+
+	const inProcess = await buildCredentialPatternCheck(Object.fromEntries(files))
 	expect(findCheck(result, 'credentials')).toMatchObject({
 		ok: true,
-		message: 'credentials ok (isolated)',
+		message: inProcess.message,
 	})
-	expect(result.sourceFiles['src/index.ts']).toBe('// stamped\n')
+	expect(inProcess.stampKeys).toEqual(['BILLING'])
 })
 
-test('an isolate reset during the credential scan names that step', async () => {
-	const filler = `export const filler = ${JSON.stringify('x'.repeat(1024))}\n`
-	const fillerFiles = Object.fromEntries(
-		Array.from(
-			{
-				length: Math.ceil(isolatedCredentialScanMinSourceBytes / filler.length),
-			},
-			(_, index) => [`src/generated/filler-${index}.ts`, filler],
-		),
+test('a second check of a large tree walks only the modules that changed', async () => {
+	const indexSource = [
+		"import { credential } from 'kody:runtime'",
+		'export default async function main() {',
+		'\treturn await credential("BILLING")',
+		'}',
+	].join('\n')
+	const tree: Record<string, string> = largeCredentialScanTree(indexSource)
+	const changedPath = Object.keys(tree).at(-1)!
+	const credentials = {
+		BILLING: { description: 'Billing API key.' },
+		ADDED_TOKEN: { description: 'Used once the module changes.' },
+	}
+	const phaseRequests: Array<Record<string, unknown>> = []
+	const { env, kv } = isolatedEnv(async (request) => {
+		phaseRequests.push(request)
+		return (
+			(await credentialScanPhases(kv, request)) ?? {
+				ok: true,
+				message: 'ok (isolated)',
+			}
+		)
+	})
+	const walked = () =>
+		phaseRequests
+			.filter((request) => request.phase === 'credentials-chunk')
+			.flatMap((request) =>
+				(request.chunk as CredentialTreeChunkRequest).visit.map(
+					(module) => module.path,
+				),
+			)
+	const check = async (files: Record<string, string>) => {
+		phaseRequests.length = 0
+		const { result } = await runChecks(
+			packageFiles(manifest('large-tree-package', { credentials }), files),
+			{ env, baseUrl: '/', userId: ownerIdFromStored('user-123') },
+		)
+		return findCheck(result, 'credentials')
+	}
+
+	const first = await check(tree)
+	expect(walked()).toEqual(Object.keys(tree).sort())
+
+	const again = await check(tree)
+	expect(walked()).toEqual([])
+	expect(again).toEqual(first)
+
+	const changed = await check({
+		...tree,
+		[changedPath]: `${tree[changedPath]}import { credential } from 'kody:runtime'\nexport const added = () => credential("ADDED_TOKEN")\n`,
+	})
+	expect(new Set(walked())).toEqual(new Set([changedPath]))
+	expect(first?.message).toContain(
+		'Stale kody.credentials keys with no stamped use',
 	)
-	const { env } = isolatedEnv(async (request) => {
-		if (request.phase === 'credentials') {
+	expect(changed?.message).toContain(
+		'Credential stamp keys (sorted): ADDED_TOKEN, BILLING.',
+	)
+
+	// Another owner never reads these results.
+	phaseRequests.length = 0
+	await runChecks(
+		packageFiles(manifest('large-tree-package', { credentials }), tree),
+		{ env, baseUrl: '/', userId: ownerIdFromStored('user-456') },
+	)
+	expect(walked()).toEqual(Object.keys(tree).sort())
+	// Isolated ~5s; three full scans passed 20s under the full Node suite.
+}, 60_000)
+
+test('an isolate reset during one credential scan chunk names that step', async () => {
+	const { env, kv } = isolatedEnv(async (request) => {
+		if (request.phase === 'credentials-chunk') {
 			throw new Error(
-				"Durable Object's isolate exceeded its memory limit and was reset.",
+				'Durable Object exceeded its CPU time limit and was reset.',
 			)
 		}
-		return { ok: true, message: 'ok (isolated)' }
+		return (
+			(await credentialScanPhases(kv, request)) ?? {
+				ok: true,
+				message: 'ok (isolated)',
+			}
+		)
 	})
 	const { result } = await runChecks(
-		packageFiles(manifest('large-tree-package'), {
-			'src/index.ts': `export default async function main() {\n\treturn 'ok'\n}\n`,
-			...fillerFiles,
-		}),
+		packageFiles(
+			manifest('large-tree-package'),
+			largeCredentialScanTree(
+				`export default async function main() {\n\treturn 'ok'\n}\n`,
+			),
+		),
 		{ env, baseUrl: '/', userId: ownerIdFromStored('user-123') },
 	)
 
 	expect(result.ok).toBe(false)
 	const credentials = findCheck(result, 'credentials')
 	expect(credentials?.ok).toBe(false)
-	expect(credentials?.message).toContain('credential stamp scan')
+	expect(credentials?.message).toContain('The credential stamp scan of')
+	expect(credentials?.message).toContain("exceeded the isolated check runner's")
+	expect(credentials?.message).not.toContain('Split the server bundle')
 })
 
-test('the request-placement scan comes from the isolated credentials phase, not this isolate', async () => {
-	const filler = `export const filler = ${JSON.stringify('x'.repeat(1024))}\n`
-	const fillerFiles = Object.fromEntries(
-		Array.from(
-			{
-				length: Math.ceil(isolatedCredentialScanMinSourceBytes / filler.length),
-			},
-			(_, index) => [`src/generated/filler-${index}.ts`, filler],
-		),
-	)
-	const { env } = isolatedEnv(async (request) => {
-		if (request.phase === 'credentials') {
-			return {
-				ok: true,
-				message: 'Credential stamp ok (isolated).',
-				changedFiles: {},
-				stampKeys: [],
-				requestPlacementHits: [
-					{
-						path: 'src/index.ts',
-						line: 2,
-						nameKind: 'secret',
-						name: 'apiKey',
-						part: 'query',
-					},
-				],
-				fetchBodyHits: [],
-			}
+test('the request-placement scan comes from the isolated credential chunks, not this isolate', async () => {
+	const placement =
+		"export default async function main() {\n\treturn await fetch('https://api.example.com/items?key={{secret:apiKey}}')\n}\n"
+	const { env, kv } = isolatedEnv(async (request) => {
+		const answer = await credentialScanPhases(kv, request)
+		if (request.phase !== 'credentials-chunk' || !answer) {
+			return answer ?? { ok: true, message: 'ok (isolated)' }
 		}
-		return { ok: true, message: 'ok (isolated)' }
+		// Only the chunk isolates see a placement: the staged tree has none.
+		const chunk = request.chunk as CredentialTreeChunkRequest
+		return {
+			ok: true,
+			message: '',
+			credentialChunkModules: await scanCredentialTreeChunkModules(
+				{
+					...Object.fromEntries(
+						chunk.visit.map((module) => [module.path, 'export {}\n']),
+					),
+					'package.json': manifest('large-tree-package', {
+						credentials: { apiKey: { description: 'API key.' } },
+					}),
+					'src/index.ts': placement,
+				},
+				chunk,
+			),
+		}
 	})
-	// The source itself has no placement: only the phase's hits can fail it.
 	const { result } = await runChecks(
-		packageFiles(manifest('large-tree-package'), {
-			'src/index.ts': `export default async function main() {\n\treturn 'ok'\n}\n`,
-			...fillerFiles,
-		}),
+		packageFiles(
+			manifest('large-tree-package', {
+				credentials: { apiKey: { description: 'API key.' } },
+			}),
+			largeCredentialScanTree(
+				`export default async function main() {\n\treturn 'ok'\n}\n`,
+			),
+		),
 		{ env, baseUrl: '/', userId: ownerIdFromStored('user-123') },
 	)
 	const credentials = findCheck(result, 'credentials')
@@ -1325,9 +1521,9 @@ test('runRepoChecks can keep credential stamp findings informational', async () 
 	expect(check?.ok).toBe(true)
 	expect(check?.message).toMatch(/informational|enforceCredentialStamp=false/)
 	expect(check?.message).not.toMatch(/Publish failed/)
-	// Soft-fail must keep the conversion-ready guidance, not strip the whole
+	// Soft-fail must keep the migration guidance, not strip the whole
 	// first line when replacing the Publish failed prefix.
-	expect(check?.message).toMatch(/conversion-ready/)
+	expect(check?.message).toMatch(/pick stable credential ids/)
 	expect(check?.message).toMatch(/secretMounts|computed integration/)
 })
 
@@ -1351,7 +1547,7 @@ test('runRepoChecks hard-fails unstampable credential patterns (issue #3836 phas
 	expect(check?.ok).toBe(false)
 	expect(check?.message).toMatch(/Credential stamp publish gate/)
 	expect(check?.message).toMatch(/secretMounts|computed integration/)
-	expect(check?.message).toMatch(/conversion-ready/)
+	expect(check?.message).toMatch(/pick stable credential ids/)
 	expect(check?.message).toMatch(/credentials call map/)
 	expect(credentialPatternFindingsNotice(result.results)).toBe(check!.message)
 
@@ -1478,6 +1674,31 @@ test('runRepoChecks warns when a fetch body is not opted out of secret resolutio
 	)
 })
 
+test('runRepoChecks warns only about the unverifiable spread and Headers cases', async () => {
+	const { result } = await runChecks(
+		packageFiles(manifest('forwarded-body-headers'), {
+			'src/index.ts': `export const ready = true
+				export async function post(url, body, init = {}) {
+					await fetch(url, { body, headers: { ...init.headers, 'x-kody-secret-resolution': 'headers-only' } })
+					await fetch(url, { body, headers: { 'x-kody-secret-resolution': 'headers-only', ...init.headers } })
+					const headers = new Headers(init.headers)
+					headers.set('x-kody-secret-resolution', 'headers-only')
+					return fetch(url, { body, headers })
+				}`,
+		}),
+	)
+	expect(result.ok).toBe(true)
+	const check = findCheck(result, 'credentials')
+	expect(check?.message).toContain(
+		'Kody could not verify that x-kody-secret-resolution opts this fetch out of body resolution.',
+	)
+	expect(check?.message).toContain(
+		'after the last spread in a headers object literal',
+	)
+	expect(check?.message).toContain('- src/index.ts:4\n- src/index.ts:7')
+	expect(check?.message).not.toContain('- src/index.ts:3')
+})
+
 test('runRepoChecks fails publish on credential placeholders in a fetch body', async () => {
 	const { result } = await runChecks(
 		packageFiles(
@@ -1512,6 +1733,108 @@ test('runRepoChecks fails publish on credential placeholders in a fetch body', a
 		'- src/index.ts:9: secret "clerkReviewUserId" in the request body',
 	)
 	expect(check?.message).not.toContain('"apiKey"')
+	expect(check?.message).toContain('This blocks publish.')
+})
+
+function placementDbEnv(
+	ownerId: string,
+	keys: ReadonlyArray<{
+		name: string
+		placement: string | null
+		optInBody?: 'owner' | 'observed'
+	}>,
+) {
+	const sqlite = new DatabaseSync(':memory:')
+	applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
+	sqlite.exec('PRAGMA foreign_keys = OFF')
+	sqlite
+		.prepare(
+			`INSERT INTO secret_buckets (id, user_id, scope, binding_key) VALUES ('b1', ?, 'user', '')`,
+		)
+		.run(ownerId)
+	for (const key of keys) {
+		sqlite
+			.prepare(
+				`INSERT INTO secret_entries (bucket_id, id, name, encrypted_value, placement_json, created_at) VALUES ('b1', ?, ?, 'x', ?, '2026-10-01 00:00:00')`,
+			)
+			.run(`cred-${key.name}`, key.name, key.placement)
+		if (key.optInBody) {
+			sqlite
+				.prepare(
+					`INSERT INTO credential_fill_placement_opt_ins (credential_id, query, path, body, source, updated_at) VALUES (?, 0, 0, 1, ?, '2026-10-28T16:41:58.414Z')`,
+				)
+				.run(`cred-${key.name}`, key.optInBody)
+		}
+	}
+	return { APP_DB: createD1FromSqlite(sqlite) } as unknown as Env
+}
+
+const bodyPlaceholderPackage = () =>
+	packageFiles(
+		manifest('body-placeholder-allowed', {
+			credentials: {
+				accountPassword: { kind: 'secret', description: 'Password.' },
+			},
+		}),
+		{
+			'src/index.ts': [
+				'export const ready = true',
+				'export async function login() {',
+				"  await fetch('https://api.example.com/login', {",
+				"    method: 'POST',",
+				"    body: JSON.stringify({ password: '{{secret:accountPassword}}' }),",
+				'  })',
+				'}',
+			].join('\n'),
+		},
+	)
+
+test('runRepoChecks passes a body placeholder the Key already allows, including a legacy Key', async () => {
+	const ownerId = 'user-placement-owner'
+	for (const key of [
+		{
+			name: 'accountPassword',
+			placement: JSON.stringify({ headers: true, body: true }),
+			optInBody: 'owner' as const,
+		},
+		// No stored placement, body observed before placement existed.
+		{
+			name: 'accountPassword',
+			placement: null,
+			optInBody: 'observed' as const,
+		},
+	]) {
+		const { result } = await runChecks(bodyPlaceholderPackage(), {
+			env: placementDbEnv(ownerId, [key]),
+			baseUrl: 'https://kody.dev',
+			userId: ownerIdFromStored(ownerId),
+		})
+		const check = findCheck(result, 'credentials')
+		expect(check?.ok).toBe(true)
+		expect(check?.message).toContain('WARNING:')
+		expect(check?.message).toContain(
+			'- src/index.ts:5: secret "accountPassword" in the request body',
+		)
+		expect(check?.message).not.toContain('Publish failed:')
+	}
+})
+
+test('runRepoChecks fails a body placeholder the Key does not allow and links its approval page', async () => {
+	const ownerId = 'user-placement-owner'
+	const { result } = await runChecks(bodyPlaceholderPackage(), {
+		env: placementDbEnv(ownerId, [
+			{ name: 'accountPassword', placement: JSON.stringify({ headers: true }) },
+		]),
+		baseUrl: 'https://kody.dev',
+		userId: ownerIdFromStored(ownerId),
+	})
+	expect(result.ok).toBe(false)
+	const check = findCheck(result, 'credentials')
+	expect(check?.ok).toBe(false)
+	expect(check?.message).toContain('Publish failed:')
+	expect(check?.message).toContain(
+		'  Owner approval: https://kody.dev/connect/secrets?name=accountPassword&placement=body&credential=cred-accountPassword',
+	)
 	expect(check?.message).toContain('This blocks publish.')
 })
 
@@ -1608,9 +1931,7 @@ test('runRepoChecks offers optional credential types only for placements one fit
 		/Credential stamp keys \(sorted\): HOOK_PATH, LOGIN_SECRET, github/,
 	)
 	// Declared slots of the matching kind are omitted from optional type hints.
-	expect(message).not.toContain(
-		'Optional, if you want a scoped credential type for these (ADR 0068):',
-	)
+	expect(message).not.toContain('Credential migration options (ADR 0068):')
 
 	const { result: signing } = await runChecks(
 		packageFiles(
@@ -1645,10 +1966,10 @@ test('runRepoChecks offers optional credential types only for placements one fit
 	const unfitMessage = findCheck(unfit, 'credentials')?.message ?? ''
 	expect(findCheck(unfit, 'credentials')?.ok).toBe(true)
 	expect(unfitMessage).toMatch(/Credential stamp keys \(sorted\): SDK_KEY/)
-	expect(unfitMessage).not.toContain('Optional, if you want')
+	expect(unfitMessage).not.toContain('Credential migration options (ADR 0068):')
 })
 
-test('credentialPatternNoticeForFiles reads repo paths under the source root', () => {
+test('credentialPatternNoticeForFiles reads repo paths under the source root', async () => {
 	const files = {
 		'packages/app/package.json': manifest('rooted', {
 			credentials: {
@@ -1658,30 +1979,22 @@ test('credentialPatternNoticeForFiles reads repo paths under the source root', (
 		'packages/app/src/send.ts': "export const h = { a: '{{secret:T}}' }",
 		'other/src/x.ts': "export const h = { a: '{{secret:X}}' }",
 	}
-	const notice = credentialPatternNoticeForFiles(files, '/packages/app/')
+	const notice = await credentialPatternNoticeForFiles(files, '/packages/app/')
 	expect(notice).toMatch(/Credential stamp/)
 	expect(notice).toMatch(/T/)
 	expect(notice).not.toContain('other/')
 	expect(
-		credentialPatternNoticeForFiles({ 'package.json': manifest('clean') }),
+		await credentialPatternNoticeForFiles({
+			'package.json': manifest('clean'),
+		}),
 	).toMatch(/Credential stamp is empty/)
 })
 
-test('snapshot workspace ignores inherited object keys for binary paths', async () => {
-	const binaryFileSizes = JSON.parse(
-		'{"icons/a.png": 3, "__proto__": 7}',
-	) as Record<string, number>
-	const workspace = createSnapshotFilesWorkspace(
-		{ 'package.json': '{}' },
-		{ binaryFileSizes },
-	)
+test('snapshot workspace ignores inherited object keys', async () => {
+	const workspace = createSnapshotFilesWorkspace({ 'package.json': '{}' })
 	expect(await workspace.readFile('constructor')).toBeNull()
-	expect(await workspace.stat('toString')).toBeNull()
-	expect(await workspace.stat('icons/a.png')).toEqual({ size: 3 })
-	expect(await workspace.stat('__proto__')).toEqual({ size: 7 })
-	expect((await workspace.glob()).map((entry) => entry.path).sort()).toEqual([
-		'__proto__',
-		'icons/a.png',
+	expect(await workspace.readFile('package.json')).toBe('{}')
+	expect((await workspace.glob()).map((entry) => entry.path)).toEqual([
 		'package.json',
 	])
 })

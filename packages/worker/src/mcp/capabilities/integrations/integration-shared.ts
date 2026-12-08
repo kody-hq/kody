@@ -6,7 +6,10 @@ import {
 	integrationAuthFailureReasons,
 } from '#universal/connection-trouble.ts'
 import { normalizeAllowedHosts } from '#mcp/secrets/allowed-hosts.ts'
-import { isSecureCredentialUrl } from '#worker/integrations/secure-credential-url.ts'
+import {
+	isPublicCredentialEndpoint,
+	isSecureCredentialUrl,
+} from '#worker/integrations/secure-credential-url.ts'
 
 export const integrationFlowValues = ['pkce', 'confidential', 'device'] as const
 
@@ -35,7 +38,7 @@ export const tokenExchangeStyleValues = [
 	'basic-form',
 ] as const
 
-export const integrationAuthorizationSchema = z
+const integrationAuthorizationSchema = z
 	.object({
 		authorizeUrl: z.string().url().refine(isHttpUrl, {
 			message: 'Authorize URL must use http or https.',
@@ -144,6 +147,10 @@ export const integrationSaveSchema = z
 				message:
 					'Token URL must use https (http is only allowed for localhost).',
 			})
+			.refine(isPublicCredentialEndpoint, {
+				message:
+					'Token URL must not target a private, link-local, or reserved address.',
+			})
 			.optional(),
 		apiBaseUrl: z.string().url().nullable().optional(),
 		flow: z.enum(integrationFlowValues).optional(),
@@ -157,6 +164,10 @@ export const integrationSaveSchema = z
 			.refine(isSecureCredentialUrl, {
 				message:
 					'Device authorization URL must use https (http is only allowed for localhost).',
+			})
+			.refine(isPublicCredentialEndpoint, {
+				message:
+					'Device authorization URL must not target a private, link-local, or reserved address.',
 			})
 			.nullable()
 			.optional(),

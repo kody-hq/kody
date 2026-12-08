@@ -1,7 +1,10 @@
 import { expect, test } from 'vitest'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
+import { executeCapability } from '#mcp/capabilities/meta/execute.ts'
 import { getStaticRegistry } from '#mcp/capabilities/registry.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
+import { hostedExecuteTransportBudgetMs } from '#mcp/execute-transport-budget.ts'
+import { defaultExecutorTimeoutMs } from '#mcp/executor-budgets.ts'
 import { importGuideCatalog } from '#worker/guide-catalog-modules.ts'
 
 import { guideSearchBodyBudget } from '../guide-search-budget.ts'
@@ -246,6 +249,26 @@ test('guide entity detail returns full bodies, a TOC for oversized guides, and f
 	}
 })
 
+test('admin events search offers a topic map with working section links', () => {
+	const detail = guideDetail('admin_events')
+	expect(detail.structured).toMatchObject({ bodyMode: 'toc' })
+	expect(detail.markdown).toContain('guide:admin_events#find-a-topic')
+
+	const map = guideDetail('admin_events', 'find-a-topic')
+	expect(map.structured).toMatchObject({ bodyMode: 'section' })
+	const topicLinks = [
+		...map.markdown.matchAll(/\/docs\/admin-events#([\w.-]+)\)/g),
+	]
+	expect(topicLinks.map(([, slug]) => slug)).toContain(
+		'd1.replica_reads.alert-admins',
+	)
+	for (const [, slug] of topicLinks) {
+		expect(guideDetail('admin_events', slug).structured).toMatchObject({
+			bodyMode: 'section',
+		})
+	}
+})
+
 test('guide entity detail focuses line anchors and rejects lines past the end', () => {
 	const body = Array.from(
 		{ length: 200 },
@@ -309,4 +332,145 @@ test('API token queries rank guide:api_tokens above similarly named capabilities
 			top: expect.objectContaining({ type: 'guide', id: 'api_tokens' }),
 		})
 	}
+})
+
+test('queries where the user must supply a secret rank guide:connect_secret first', async () => {
+	const fullRegistry = await getStaticRegistry()
+	for (const query of [
+		'user needs to enter an API key',
+		'ask the user to enter an api key',
+		'ask user for token',
+		'save a secret',
+		'connect secret',
+		'secret setup url',
+		'ask the user to enter an API key secret',
+		'/connect/secret-set link parameters name hosts description for user to enter an API key',
+		'/connect/secret-set expiresAt',
+		'/connect/secret-set expiry',
+	]) {
+		const { matches } = await searchUnified({
+			env: {} as Env,
+			query,
+			limit: 5,
+			registry: fullRegistry,
+			optionalRows: emptyOptionalRows,
+		})
+		expect({ query, top: matches[0] }).toEqual({
+			query,
+			top: expect.objectContaining({ type: 'guide', id: 'connect_secret' }),
+		})
+	}
+})
+
+test('a title match outranks another guide whose summary matches', async () => {
+	const fullRegistry = await getStaticRegistry()
+	const { matches } = await searchUnified({
+		env: {} as Env,
+		query: 'connect your agent to Kody',
+		limit: 5,
+		registry: fullRegistry,
+		optionalRows: emptyOptionalRows,
+	})
+	expect(matches[0]).toEqual(
+		expect.objectContaining({ type: 'guide', id: 'connect_your_agent' }),
+	)
+})
+
+test('questions about teams and package permissions surface the organizations guide', async () => {
+	const { matches } = await searchUnified({
+		env: {} as Env,
+		query: 'How do organizations, teams, and package permissions work?',
+		limit: 8,
+		registry: await getStaticRegistry(),
+		optionalRows: emptyOptionalRows,
+	})
+	expect(matches.slice(0, 5)).toContainEqual(
+		expect.objectContaining({ type: 'guide', id: 'organizations' }),
+	)
+})
+
+test('heading, body, and "<topic> guide" time-limit queries surface guide:execution_contexts without regressing title guide queries', async () => {
+	const fullRegistry = await getStaticRegistry()
+
+	const exactHeading = await searchUnified({
+		env: {} as Env,
+		query: 'time limits on a machine',
+		limit: 5,
+		registry: fullRegistry,
+		optionalRows: emptyOptionalRows,
+	})
+	expect(exactHeading.matches[0]).toEqual(
+		expect.objectContaining({ type: 'guide', id: 'execution_contexts' }),
+	)
+
+	const topicGuide = await searchUnified({
+		env: {} as Env,
+		query: 'execute time limit guide',
+		limit: 5,
+		registry: fullRegistry,
+		optionalRows: emptyOptionalRows,
+	})
+	expect(topicGuide.matches.slice(0, 3)).toContainEqual(
+		expect.objectContaining({ type: 'guide', id: 'execution_contexts' }),
+	)
+
+	const bodyQuestion = await searchUnified({
+		env: {} as Env,
+		query:
+			'how long can a hosted execute run before it times out or returns inProgress',
+		limit: 5,
+		registry: fullRegistry,
+		optionalRows: emptyOptionalRows,
+	})
+	expect(bodyQuestion.matches.slice(0, 3)).toContainEqual(
+		expect.objectContaining({ type: 'guide', id: 'execution_contexts' }),
+	)
+
+	const reportFriction = await searchUnified({
+		env: {} as Env,
+		query: 'report friction guide',
+		limit: 5,
+		registry: fullRegistry,
+		optionalRows: emptyOptionalRows,
+	})
+	expect(reportFriction.matches[0]).toEqual(
+		expect.objectContaining({ type: 'guide', id: 'platform_friction' }),
+	)
+
+	for (const query of [
+		'time limits on a machine',
+		'execute time limit guide',
+		'how long can a hosted execute run before it times out or returns inProgress',
+	]) {
+		const candidates = await guideSearchEntityPlugin.buildCandidates!({
+			env: {} as Env,
+			query,
+			limit: 15,
+			offline: true,
+			registry: fullRegistry,
+			optionalRows: emptyOptionalRows,
+			queryEmbedding: [],
+		})
+		const match = candidates.find((c) => c.id === 'execution_contexts')
+		expect(match?.rerankSummary).toContain('Time limits on a machine')
+		expect(match?.rerankSummary).toMatch(/90 s|time budget|execute/i)
+	}
+})
+
+test('execute capability description states the configured run budget and points to time-limit docs', () => {
+	const expectedRunSeconds = Math.round(defaultExecutorTimeoutMs / 1000)
+	const expectedTransportSeconds = Math.round(
+		hostedExecuteTransportBudgetMs / 1000,
+	)
+	expect(executeCapability.description).toContain(`${expectedRunSeconds}s`)
+	expect(executeCapability.description).toContain(
+		`${expectedTransportSeconds}s`,
+	)
+	expect(executeCapability.description).toContain('inProgress')
+	expect(executeCapability.description).toContain(
+		'guide:execution_contexts#time-limits-on-a-machine',
+	)
+	expect(executeCapability.description).toContain(
+		'docs/use/execute.md#time-limits',
+	)
 })

@@ -1,9 +1,10 @@
 /** @jsxImportSource @emotion/react */
 import { Global } from '@emotion/react'
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
+import { useLayoutMeasure } from '../lib/primitives.ts'
 import { SiteLink } from '../components/site-link.tsx'
 import type { FileMetadata } from '#universal/files.ts'
-import { colors } from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 
 type BreadcrumbEntry = Pick<FileMetadata, 'id' | 'name' | 'parentId'>
 
@@ -35,7 +36,7 @@ export function workspaceFileAncestors(
 	entry: BreadcrumbEntry | undefined,
 	filesById: ReadonlyMap<string, BreadcrumbEntry>,
 ) {
-	const ancestors: BreadcrumbEntry[] = []
+	const ancestors: Array<BreadcrumbEntry> = []
 	const seen = new Set<string>()
 	let current = entry
 	while (current && !seen.has(current.id)) {
@@ -54,7 +55,7 @@ export function WorkspaceBreadcrumbs({
 	collection,
 	rootHref = `/@${orgSlug}/-/files`,
 }: {
-	files: BreadcrumbEntry[]
+	files: Array<BreadcrumbEntry>
 	directory?: BreadcrumbEntry
 	orgSlug: string
 	rootHref?: string
@@ -78,7 +79,7 @@ export function WorkspaceBreadcrumbs({
 	const measure = useRef<HTMLSpanElement>(null)
 	const [start, setStart] = useState(1)
 	const key = crumbs.map((crumb) => `${crumb.id}:${crumb.name}`).join('|')
-	useLayoutEffect(() => {
+	useLayoutMeasure(() => {
 		const element = host.current
 		const sizing = measure.current
 		if (!element?.parentElement || !sizing) return
@@ -152,7 +153,7 @@ export function WorkspaceBreadcrumbs({
 					display: 'flex',
 					alignItems: 'baseline',
 					minWidth: 0,
-					gap: 8,
+					gap: spacing.sm,
 				}}
 			>
 				{visible.map((crumb, index) => (
@@ -161,7 +162,7 @@ export function WorkspaceBreadcrumbs({
 						css={{
 							display: 'flex',
 							alignItems: 'baseline',
-							gap: 8,
+							gap: spacing.sm,
 							minWidth: 0,
 							flexShrink: index === visible.length - 1 ? 1 : 0,
 						}}

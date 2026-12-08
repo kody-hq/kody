@@ -1,15 +1,19 @@
 /** @jsxImportSource @emotion/react */
+import { useResourceLifetime } from '../lib/primitives.ts'
+import { Checkbox } from '../components/choice-controls.tsx'
+import { Button } from '../components/button.tsx'
+import { Input } from '../components/input.tsx'
 import { Extension, type Editor } from '@tiptap/core'
 import type { Node } from '@tiptap/pm/model'
 import { Plugin, PluginKey } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { useEditorState } from '@tiptap/react'
-import { useEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import {
-	getGhostButtonCss,
-	inputCss,
+	getButtonCss,
+	getFieldControlCss,
 } from '#universal/styles/style-primitives.ts'
-import { colors } from '#universal/styles/tokens.ts'
+import { spacing, colors } from '#universal/styles/tokens.ts'
 
 type Match = { from: number; to: number }
 type Search = {
@@ -18,9 +22,9 @@ type Search = {
 	wholeWords: boolean
 	index: number
 }
-type SearchResult = Search & { matches: Match[] }
+type SearchResult = Search & { matches: Array<Match> }
 
-const buttonCss = getGhostButtonCss({ size: 'sm' })
+const buttonCss = getButtonCss({ variant: 'ghost', size: 'sm' })
 
 const searchKey = new PluginKey<SearchResult>('workspacePageFind')
 const emptySearch: Search = {
@@ -31,7 +35,7 @@ const emptySearch: Search = {
 }
 
 function findMatches(doc: Node, { query, matchCase, wholeWords }: Search) {
-	const matches: Match[] = []
+	const matches: Array<Match> = []
 	if (!query) return matches
 	const literal = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 	const wordCharacter = '[\\p{L}\\p{M}\\p{N}\\p{Pc}]'
@@ -121,15 +125,15 @@ export function WorkspacePageFind({
 		selector: ({ editor }) => searchKey.getState(editor.state)!,
 	})
 	const active = result.matches[result.index]
-	useEffect(() => {
+	useResourceLifetime(() => {
 		input.current?.focus()
 		return () => {
 			if (!editor.isDestroyed)
 				editor.view.dispatch(editor.state.tr.setMeta(searchKey, emptySearch))
 		}
 	}, [editor])
-	useEffect(() => {
-		if (!active) return
+	useResourceLifetime(() => {
+		if (!active) return () => {}
 		const position = editor.state.doc.resolve(active.from)
 		const id = position.depth ? position.node(1).attrs.id : undefined
 		if (typeof id === 'string') onRevealBlock(id)
@@ -190,9 +194,9 @@ export function WorkspacePageFind({
 				display: 'flex',
 				flexWrap: 'wrap',
 				alignItems: 'center',
-				gap: 8,
-				marginBlockEnd: 12,
-				paddingBlockEnd: 8,
+				gap: spacing.sm,
+				marginBlockEnd: `calc(${spacing.xs} * 12 / 4)`,
+				paddingBlockEnd: spacing.sm,
 				borderBottom: `1px solid ${colors.borderSubtle}`,
 			}}
 			onKeyDown={(event) => {
@@ -202,13 +206,13 @@ export function WorkspacePageFind({
 				onClose()
 			}}
 		>
-			<input
+			<Input
 				ref={input}
 				type="search"
 				aria-label="Find text"
 				placeholder="Find in page"
 				value={result.query}
-				css={{ ...inputCss, width: 'min(12rem, 100%)' }}
+				css={{ ...getFieldControlCss(), width: 'min(12rem, 100%)' }}
 				onChange={(event) =>
 					changeSearch({ query: event.target.value, index: 0 })
 				}
@@ -224,25 +228,26 @@ export function WorkspacePageFind({
 						? `${result.index + 1} of ${result.matches.length}`
 						: 'No matches')}
 			</span>
-			<button
+			<Button
+				variant="ghost"
 				type="button"
 				css={buttonCss}
 				disabled={!active}
 				onClick={() => changeSearch({ index: result.index - 1 })}
 			>
 				Previous
-			</button>
-			<button
+			</Button>
+			<Button
+				variant="ghost"
 				type="button"
 				css={buttonCss}
 				disabled={!active}
 				onClick={() => changeSearch({ index: result.index + 1 })}
 			>
 				Next
-			</button>
+			</Button>
 			<label>
-				<input
-					type="checkbox"
+				<Checkbox
 					checked={result.matchCase}
 					onChange={(event) =>
 						changeSearch({ matchCase: event.target.checked, index: 0 })
@@ -251,8 +256,7 @@ export function WorkspacePageFind({
 				Match case
 			</label>
 			<label>
-				<input
-					type="checkbox"
+				<Checkbox
 					checked={result.wholeWords}
 					onChange={(event) =>
 						changeSearch({ wholeWords: event.target.checked, index: 0 })
@@ -262,35 +266,37 @@ export function WorkspacePageFind({
 			</label>
 			{editable && (
 				<>
-					<input
+					<Input
 						type="text"
 						aria-label="Replace with"
 						placeholder="Replace with"
 						value={replacement}
-						css={{ ...inputCss, width: 'min(12rem, 100%)' }}
+						css={{ ...getFieldControlCss(), width: 'min(12rem, 100%)' }}
 						onChange={(event) => setReplacement(event.target.value)}
 					/>
-					<button
+					<Button
+						variant="ghost"
 						type="button"
 						css={buttonCss}
 						disabled={!active}
 						onClick={() => replace(false)}
 					>
 						Replace
-					</button>
-					<button
+					</Button>
+					<Button
+						variant="ghost"
 						type="button"
 						css={buttonCss}
 						disabled={!active}
 						onClick={() => replace(true)}
 					>
 						Replace all
-					</button>
+					</Button>
 				</>
 			)}
-			<button type="button" css={buttonCss} onClick={onClose}>
+			<Button variant="ghost" type="button" css={buttonCss} onClick={onClose}>
 				Done
-			</button>
+			</Button>
 		</section>
 	)
 }

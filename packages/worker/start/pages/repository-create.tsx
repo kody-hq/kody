@@ -1,21 +1,27 @@
 /** @jsxImportSource @emotion/react */
+import { SelectCombobox } from '../components/select-combobox.tsx'
+import {
+	fieldCss,
+	fieldLabelCss,
+	fieldDescriptionCss,
+} from '#universal/styles/style-primitives.ts'
+import { Button } from '../components/button.tsx'
 import type { CSSObject } from '@emotion/react'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRouteContext } from '@tanstack/react-router'
 import { useId, useState } from 'react'
-import { createRepository } from '#start/server/repositories'
+import {
+	createRepository,
+	loadRepositoryOwners,
+} from '#start/server/repositories'
+import { createPageQuery } from '../page-query.ts'
 import { routes } from '#universal/routes.ts'
 import {
 	repositoryNameError,
 	repositoryNameHint,
 	type RepositoryCreated,
-	type RepositoryCreateOptions,
 	type RepositoryOwnerOption,
 } from '#universal/repository-create.ts'
-import {
-	getGhostButtonCss,
-	getPillButtonCss,
-} from '#universal/styles/style-primitives.ts'
 import {
 	colors,
 	radius,
@@ -23,7 +29,6 @@ import {
 	typography,
 } from '#universal/styles/tokens.ts'
 import { CopyTextButton } from '../components/copy-text-button.tsx'
-import { SiteLink } from '../components/site-link.tsx'
 import { useSubmitterScope } from '../use-submitter-scope.ts'
 import {
 	AccountManagementMessage,
@@ -31,14 +36,17 @@ import {
 	AccountManagementShell,
 	AccountPageHeader,
 	accountActionsCss,
-	accountFieldCss,
-	accountFieldLabelCss,
-	accountFieldNoteCss,
-	accountInputCss,
 } from './account-management-components.tsx'
+import { Input, InputAddon, InputGroup } from '../components/input.tsx'
+
+const repositoryOwnersQuery = createPageQuery(
+	'loadRepositoryOwners',
+	loadRepositoryOwners,
+	{ staleTime: 60_000 },
+)
 
 type Props = {
-	payload: RepositoryCreateOptions
+	defaultOwner: RepositoryOwnerOption | null
 	orgSlug: string
 	currentHref: string
 }
@@ -71,7 +79,8 @@ export function RepositoryCreatePage(props: Props) {
 				/>
 			) : (
 				<RepositoryCreateForm
-					owners={props.payload.owners}
+					defaultOwner={props.defaultOwner}
+					orgSlug={props.orgSlug}
 					repositoriesHref={repositoriesHref}
 					onCreated={setCreated}
 				/>
@@ -88,7 +97,8 @@ function ownerLabel(owner: RepositoryOwnerOption) {
 }
 
 function RepositoryCreateForm(props: {
-	owners: Array<RepositoryOwnerOption>
+	defaultOwner: RepositoryOwnerOption | null
+	orgSlug: string
 	repositoriesHref: string
 	onCreated: (created: RepositoryCreated) => void
 }) {
@@ -98,12 +108,18 @@ function RepositoryCreateForm(props: {
 	const ids = useId()
 	const nameNoteId = `${ids}-name-note`
 	const nameErrorId = `${ids}-name-error`
-	const [owner, setOwner] = useState(
-		() =>
-			props.owners.find((option) => option.personal)?.slug ??
-			props.owners[0]?.slug ??
-			'',
-	)
+	const [ownerPickerOpen, setOwnerPickerOpen] = useState(false)
+	const [selectedOwner, setSelectedOwner] = useState<string | null>(null)
+	const ownerChoices = useQuery({
+		...repositoryOwnersQuery(actorKey, { orgSlug: props.orgSlug }),
+		enabled: ownerPickerOpen,
+	})
+	const owners =
+		ownerChoices.data?.owners ??
+		(props.defaultOwner ? [props.defaultOwner] : [])
+	const requestedOwner = selectedOwner ?? props.defaultOwner?.slug
+	const owner =
+		owners.find((option) => option.slug === requestedOwner)?.slug ?? ''
 	const [name, setName] = useState('')
 	const [showNameError, setShowNameError] = useState(false)
 	const [serverError, setServerError] = useState<{
@@ -129,14 +145,6 @@ function RepositoryCreateForm(props: {
 			? serverError.message
 			: (mutation.error?.message ?? null)
 
-	if (props.owners.length === 0) {
-		return (
-			<AccountManagementMessage tone="error">
-				You don&apos;t have permission to create repositories in any account.
-			</AccountManagementMessage>
-		)
-	}
-
 	return (
 		<AccountManagementPanel title="Details">
 			<form
@@ -145,7 +153,7 @@ function RepositoryCreateForm(props: {
 				css={formCss}
 				onSubmit={(event) => {
 					event.preventDefault()
-					if (mutation.isPending) return
+					if (mutation.isPending || !owner) return
 					setShowNameError(true)
 					if (liveError) return
 					setServerError(null)
@@ -170,37 +178,40 @@ function RepositoryCreateForm(props: {
 						{formError}
 					</AccountManagementMessage>
 				) : null}
-				<label css={accountFieldCss}>
-					<span css={accountFieldLabelCss}>Owner</span>
-					<select
-						name="owner"
-						data-field-ring
-						css={accountInputCss}
-						value={owner}
-						disabled={mutation.isPending}
-						aria-invalid={serverError?.field === 'owner' || undefined}
-						onChange={(event) => {
-							setOwner(event.currentTarget.value)
-							setServerError(null)
-						}}
-					>
-						{props.owners.map((option) => (
-							<option key={option.slug} value={option.slug}>
-								{ownerLabel(option)}
-							</option>
-						))}
-					</select>
-				</label>
-				<label css={accountFieldCss}>
-					<span css={accountFieldLabelCss}>Repository name</span>
-					<span css={nameFieldCss}>
-						<span css={namePrefixCss} aria-hidden="true">
-							@{owner}/
-						</span>
-						<input
+				<SelectCombobox
+					id={`${ids}-owner`}
+					label="Owner"
+					placeholder="Choose an owner"
+
+					value={owner}
+					disabled={mutation.isPending}
+					options={owners.map((option) => ({
+						id: option.slug,
+						label: ownerLabel(option),
+					}))}
+					onOpenChange={setOwnerPickerOpen}
+					optionsStatus={
+						ownerChoices.isError
+							? 'Owners could not load.'
+							: ownerChoices.isFetching && !ownerChoices.data
+								? 'Loading owners…'
+								: ownerChoices.data && owners.length === 0
+									? 'You don’t have permission to create repositories in any account.'
+									: undefined
+					}
+					onChange={(value) => {
+						setSelectedOwner(value)
+						setServerError(null)
+					}}
+				/>
+				<label css={fieldCss}>
+					<span css={fieldLabelCss}>Repository name</span>
+					<InputGroup>
+						<InputAddon css={namePrefixCss} aria-hidden="true">
+							{owner ? `@${owner}/` : null}
+						</InputAddon>
+						<Input
 							name="name"
-							data-field-ring
-							css={nameInputCss}
 							value={name}
 							required
 							autoComplete="off"
@@ -221,7 +232,7 @@ function RepositoryCreateForm(props: {
 							}}
 							onBlur={() => setShowNameError(name.length > 0)}
 						/>
-					</span>
+					</InputGroup>
 					{nameError ? (
 						<span
 							id={nameErrorId}
@@ -231,24 +242,21 @@ function RepositoryCreateForm(props: {
 							{nameError}
 						</span>
 					) : null}
-					<span id={nameNoteId} css={accountFieldNoteCss}>
+					<span id={nameNoteId} css={fieldDescriptionCss}>
 						{repositoryNameHint} New repositories are private.
 					</span>
 				</label>
 				<div css={accountActionsCss}>
-					<button
+					<Button
 						type="submit"
-						disabled={mutation.isPending}
-						css={getPillButtonCss({ size: 'sm' })}
+						disabled={mutation.isPending || !owner}
+						variant="primary"
 					>
 						{mutation.isPending ? 'Creating…' : 'Create repository'}
-					</button>
-					<SiteLink
-						href={props.repositoriesHref}
-						css={getGhostButtonCss({ size: 'sm' })}
-					>
+					</Button>
+					<Button href={props.repositoriesHref} variant="secondary">
 						Cancel
-					</SiteLink>
+					</Button>
 				</div>
 			</form>
 		</AccountManagementPanel>
@@ -282,19 +290,16 @@ function RepositoryCreatedView(props: {
 						copiedLabel="Copied"
 						ariaLabel="Copy prompt"
 					/>
-					<SiteLink
-						href={created.repositoryHref}
-						css={getGhostButtonCss({ size: 'sm' })}
-					>
+					<Button href={created.repositoryHref} variant="secondary">
 						Open repository
-					</SiteLink>
-					<button
+					</Button>
+					<Button
 						type="button"
-						css={getGhostButtonCss({ size: 'sm' })}
+						variant="secondary"
 						onClick={props.onCreateAnother}
 					>
 						Create another
-					</button>
+					</Button>
 				</div>
 			</AccountManagementPanel>
 		</>
@@ -306,34 +311,8 @@ const formCss: CSSObject = {
 	gap: spacing.lg,
 }
 
-const nameFieldCss: CSSObject = {
-	display: 'flex',
-	alignItems: 'stretch',
-	minWidth: 0,
-}
-
 const namePrefixCss: CSSObject = {
-	display: 'inline-flex',
-	alignItems: 'center',
-	paddingInline: '0.85rem',
-	borderRadius: '12px 0 0 12px',
-	border: `1.5px solid ${colors.fieldBorder}`,
-	borderRight: 'none',
-	backgroundColor: colors.background,
-	color: colors.textMuted,
-	fontSize: typography.fontSize.sm,
 	maxWidth: '50%',
-	overflow: 'hidden',
-	textOverflow: 'ellipsis',
-	whiteSpace: 'nowrap',
-}
-
-const nameInputCss: CSSObject = {
-	...accountInputCss,
-	flex: '1 1 auto',
-	minWidth: 0,
-	borderTopLeftRadius: 0,
-	borderBottomLeftRadius: 0,
 }
 
 const nameErrorCss: CSSObject = {

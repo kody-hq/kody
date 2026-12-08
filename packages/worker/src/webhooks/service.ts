@@ -51,9 +51,8 @@ import {
 } from './handle.ts'
 import { buildWebhookApprovalUrl } from './approval.ts'
 import { buildWebhookEndpointUrl } from './public-url.ts'
-import { attestedPackageStamp } from '#worker/credentials/package-stamp.ts'
-import { resolveCredential } from '#worker/credentials/resolve-credential.ts'
 import {
+	deleteWebhookEndpoint,
 	getWebhookEndpointByIdForUser,
 	getWebhookEndpointByKey,
 	listWebhookEndpointsForUser,
@@ -90,6 +89,14 @@ import {
 	buildWebhookNotMintedMessage,
 	stripUntrustedWebhookSyntheticFields,
 } from './synthetic.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
+import { backgroundExecutorTimeoutMs } from '#mcp/executor-budgets.ts'
+
+/** Past the background executor timeout so the run's own timeout result wins. */
+const webhookInvokeTimeoutMs = backgroundExecutorTimeoutMs + 60_000
 
 export type ListedWebhook = {
 	packageId: string
@@ -129,6 +136,22 @@ export type ListedWebhook = {
 	previousUrlActiveUntil: string | null
 }
 
+/**
+ * A minted URL whose webhook name is not in the package's current manifest.
+ * It cannot run, and only webhookEndpointDelete removes it.
+ */
+export type OrphanedWebhookEndpoint = {
+	packageId: string
+	packageKodyId: string
+	packageName: string
+	name: string
+	endpointId: string
+	instanceLabel: string | null
+	handle: string
+	approved: boolean
+	createdAt: string
+}
+
 export type MintedWebhookHandle = {
 	packageId: string
 	packageKodyId: string
@@ -149,7 +172,6 @@ export type MintedWebhookHandle = {
 
 export type {
 	WebhookUrlApplyDestination,
-	WebhookUrlApplyHttpDestination,
 	WebhookUrlApplyResult,
 } from './apply.ts'
 
@@ -251,7 +273,10 @@ export async function listWebhooksForUser(input: {
 	userId: OwnerId
 	packageId?: string
 	kodyId?: string
-}): Promise<Array<ListedWebhook>> {
+}): Promise<{
+	webhooks: Array<ListedWebhook>
+	orphanedEndpoints: Array<OrphanedWebhookEndpoint>
+}> {
 	const access = await computeEffectivePermissions({
 		env: input.env,
 		request: input.request,
@@ -322,11 +347,30 @@ export async function listWebhooksForUser(input: {
 	)
 
 	const listed: Array<ListedWebhook> = []
+	const orphanedEndpoints: Array<OrphanedWebhookEndpoint> = []
 	const urlHost = webhookUrlHostFromOrigin(input.baseUrl)
 	for (const [index, savedPackage] of filteredPackages.entries()) {
 		const loaded = manifests[index]
+		// A manifest that failed to load says nothing about what is declared.
 		if (!loaded) continue
-		for (const webhook of listPackageWebhooks(loaded.manifest)) {
+		const declared = listPackageWebhooks(loaded.manifest)
+		const declaredNames = new Set(declared.map((webhook) => webhook.name))
+		for (const mint of allMints) {
+			if (mint.packageId !== savedPackage.id) continue
+			if (declaredNames.has(mint.webhookName)) continue
+			orphanedEndpoints.push({
+				packageId: savedPackage.id,
+				packageKodyId: savedPackage.kodyId,
+				packageName: savedPackage.name,
+				name: mint.webhookName,
+				endpointId: mint.id,
+				instanceLabel: mint.instanceLabel,
+				handle: formatWebhookUrlHandle(mint.id),
+				approved: approvedEndpointIds.has(mint.id),
+				createdAt: mint.createdAt,
+			})
+		}
+		for (const webhook of declared) {
 			const mints =
 				mintedByPackageName.get(`${savedPackage.id}:${webhook.name}`) ?? []
 			const base = {
@@ -390,13 +434,86 @@ export async function listWebhooksForUser(input: {
 		}
 	}
 
-	return listed.sort(
-		(left, right) =>
-			left.packageKodyId.localeCompare(right.packageKodyId) ||
-			left.name.localeCompare(right.name) ||
-			(left.createdAt ?? '').localeCompare(right.createdAt ?? '') ||
-			(left.endpointId ?? '').localeCompare(right.endpointId ?? ''),
-	)
+	const byPackageNameAge = (
+		left: Pick<
+			ListedWebhook,
+			'packageKodyId' | 'name' | 'createdAt' | 'endpointId'
+		>,
+		right: Pick<
+			ListedWebhook,
+			'packageKodyId' | 'name' | 'createdAt' | 'endpointId'
+		>,
+	) =>
+		left.packageKodyId.localeCompare(right.packageKodyId) ||
+		left.name.localeCompare(right.name) ||
+		(left.createdAt ?? '').localeCompare(right.createdAt ?? '') ||
+		(left.endpointId ?? '').localeCompare(right.endpointId ?? '')
+	return {
+		webhooks: listed.sort(byPackageNameAge),
+		orphanedEndpoints: orphanedEndpoints.sort(byPackageNameAge),
+	}
+}
+
+/**
+ * A declared webhook's URL is refused: a provider may be calling it, and
+ * turning it off (enablementDisable) or rotating it keeps the endpoint.
+ */
+export async function deleteOrphanedWebhookEndpointForUser(input: {
+	env: Env
+	request: RequestContext
+	baseUrl: string
+	userId: OwnerId
+	packageId?: string
+	kodyId?: string
+	endpointId: string
+}): Promise<{ packageKodyId: string; name: string; endpointId: string }> {
+	const savedPackage = await resolveOwnedPackage({
+		db: input.env.APP_DB,
+		userId: input.userId,
+		packageId: input.packageId,
+		kodyId: input.kodyId,
+	})
+	await authorizeWebhookPackageWrite({
+		env: input.env,
+		request: input.request,
+		savedPackage,
+	})
+	const endpoint = await getWebhookEndpointByIdForUser({
+		db: input.env.APP_DB,
+		userId: input.userId,
+		endpointId: input.endpointId,
+	})
+	if (!endpoint || endpoint.packageId !== savedPackage.id) {
+		throw new McpCallerError(
+			`Package "${savedPackage.kodyId}" has no webhook endpoint "${input.endpointId}".`,
+		)
+	}
+	// A manifest that cannot be read throws here, so nothing is removed on a guess.
+	const loaded = await loadPackageManifestBySourceId({
+		env: input.env,
+		baseUrl: input.baseUrl,
+		userId: input.userId,
+		sourceId: savedPackage.sourceId,
+	})
+	if (
+		listPackageWebhooks(loaded.manifest).some(
+			(webhook) => webhook.name === endpoint.webhookName,
+		)
+	) {
+		throw new McpCallerError(
+			`Package "${savedPackage.kodyId}" still declares webhook "${endpoint.webhookName}", so its URL is not orphaned. Turn it off with enablementDisable, or rotate it with webhookUrlRotate.`,
+		)
+	}
+	await deleteWebhookEndpoint({
+		db: input.env.APP_DB,
+		userId: input.userId,
+		endpointId: endpoint.id,
+	})
+	return {
+		packageKodyId: savedPackage.kodyId,
+		name: endpoint.webhookName,
+		endpointId: endpoint.id,
+	}
 }
 
 export async function mintWebhookUrlForUser(input: {
@@ -479,22 +596,29 @@ export async function mintWebhookUrlForUser(input: {
 				})
 	let endpointId = existing?.id ?? crypto.randomUUID()
 	let stored: WebhookEndpointRecord | null = null
+	let declaredSecret: Awaited<
+		ReturnType<typeof resolveHmacCiphertextForMint>
+	>['declared']
 	for (let attempt = 0; attempt < 2; attempt++) {
 		const encrypted = await encryptWebhookUrlSecret(
 			input.env,
 			urlSecret,
 			userWebhookUrlSecretContext(input.userId, endpointId),
 		)
-		const hmacSecretEncrypted = await resolveHmacCiphertextForMint({
+		const hmac = await resolveHmacCiphertextForMint({
 			env: input.env,
 			request: input.request,
-			baseUrl,
-			userId: input.userId,
-			endpointId,
-			packageId: savedPackage.id,
+			endpoint: {
+				...(existing?.id === endpointId ? existing : {}),
+				id: endpointId,
+				userId: input.userId,
+				packageId: savedPackage.id,
+			},
 			verification,
 			existingHmacEncrypted: existing?.hmacSecretEncrypted,
 		})
+		const hmacSecretEncrypted = hmac.encrypted
+		declaredSecret = hmac.declared
 		try {
 			stored = await upsertWebhookEndpointSecret({
 				db: input.env.APP_DB,
@@ -530,40 +654,25 @@ export async function mintWebhookUrlForUser(input: {
 	if (!stored) {
 		throw new Error('Unable to persist webhook URL secret.')
 	}
-	const declaredSecretName =
-		('secretName' in verification
-			? verification.secretName
-			: undefined
-		)?.trim() ?? ''
-	if (declaredSecretName && !stored.hmacSecretName) {
+	if (declaredSecret && !stored.hmacSecretName) {
 		try {
-			const resolved = await resolveCredential({
+			const snapshot = await encryptWebhookVerificationSnapshot({
 				env: input.env,
-				orgId: input.userId,
-				actor: input.request,
-				packageStamp: attestedPackageStamp(savedPackage.id),
-				baseUrl,
-				credential: { use: 'webhook-secret', name: declaredSecretName },
+				userId: input.userId,
+				endpointId: stored.id,
+				plaintext: declaredSecret.value,
 			})
-			if (resolved.found && resolved.value) {
-				const snapshot = await encryptWebhookVerificationSnapshot({
-					env: input.env,
-					userId: input.userId,
-					endpointId: stored.id,
-					plaintext: resolved.value,
-				})
-				await setWebhookEndpointHmacVerificationState({
-					db: input.env.APP_DB,
-					userId: input.userId,
-					endpointId: stored.id,
-					hmacSecretName: declaredSecretName,
-					hmacVerificationSecretEncrypted: snapshot,
-				})
-			}
+			await setWebhookEndpointHmacVerificationState({
+				db: input.env.APP_DB,
+				userId: input.userId,
+				endpointId: stored.id,
+				hmacSecretName: declaredSecret.key,
+				hmacCredentialId: declaredSecret.credentialId,
+				hmacVerificationSecretEncrypted: snapshot,
+			})
 		} catch (error) {
 			console.warn('webhook-mint-verification-seed-failed', {
 				endpointId: stored.id,
-				secretName: declaredSecretName,
 				error,
 			})
 		}
@@ -1125,15 +1234,24 @@ export async function dispatchSyntheticWebhookForUser(input: {
 
 	let response: Awaited<ReturnType<typeof dispatchWebhookInvocation>>
 	try {
-		response = await dispatchWebhookInvocation({
-			env: input.env,
-			baseUrl: input.baseUrl,
-			endpoint,
-			packageKodyId: savedPackage.kodyId,
-			exportName: declared.exportName,
-			params: exportParams,
-			idempotencyKey,
-		})
+		response = await withDeadline(
+			{
+				label: 'webhook.synthetic_invocation',
+				timeoutMs: webhookInvokeTimeoutMs,
+				drainMs: outboundTimeoutMs.durableObject,
+			},
+			(signal) =>
+				dispatchWebhookInvocation({
+					env: input.env,
+					baseUrl: input.baseUrl,
+					endpoint,
+					packageKodyId: savedPackage.kodyId,
+					exportName: declared.exportName,
+					params: exportParams,
+					idempotencyKey,
+					signal,
+				}),
+		)
 		const retryableCode =
 			readPreExecutionPackageInvocationInfrastructureCode(response)
 		if (retryableCode) {

@@ -192,6 +192,42 @@ export const setAdminOrgCreditEligibility = createServerFn({ method: 'POST' })
 		})
 	})
 
+export const setAdminOrgCompedSeats = createServerFn({ method: 'POST' })
+	.validator(
+		z.object({
+			orgId: z.string().min(1),
+			compedSeats: z.number().int().positive().nullable(),
+			reason: z.string(),
+		}),
+	)
+	.handler(async ({ data }) => {
+		const { withWebsiteMutation } = await import('./mutation-context.ts')
+		return withWebsiteMutation({}, async () => {
+			const { env, actor, request } = await adminContext()
+			const [
+				{ setAdminOrgCompedSeats },
+				{ orgAuditWriterFromRequest },
+				{ getRequestIp },
+			] = await Promise.all([
+				import('../../src/admin/org-billing-mutations.ts'),
+				import('../../src/orgs/org-audit.ts'),
+				import('../../src/audit-log.ts'),
+			])
+			return setAdminOrgCompedSeats({
+				env,
+				audit: orgAuditWriterFromRequest(env, actor.request),
+				target: { orgId: data.orgId },
+				compedSeats: data.compedSeats,
+				reason: data.reason,
+				platformAudit: {
+					email: actor.email,
+					ip: getRequestIp(request) ?? undefined,
+					path: '/admin/orgs',
+				},
+			})
+		})
+	})
+
 export const readAdminUsersPage = createServerFn({ method: 'GET' })
 	.validator(adminUsersReadInput.extend({ page: z.number().int().positive() }))
 	.handler(async ({ data }) => {
@@ -227,4 +263,32 @@ export const readAdminCodemodItems = createServerFn({ method: 'GET' })
 		const { readAdminCodemodRunItems } =
 			await import('../../src/admin/codemods-operations.ts')
 		return readAdminCodemodRunItems(env, data)
+	})
+
+const fileQuotaTarget = z.object({ orgId: z.string().min(1).optional() })
+
+export const readAdminFileStorageQuota = createServerFn({ method: 'GET' })
+	.validator(fileQuotaTarget)
+	.handler(async ({ data }) => {
+		const { env } = await adminContext()
+		const { readAdminFileQuota } =
+			await import('../../src/admin/file-storage-quotas.ts')
+		return readAdminFileQuota(env, data.orgId)
+	})
+
+export const updateAdminFileStorageQuota = createServerFn({ method: 'POST' })
+	.validator(
+		fileQuotaTarget.extend({
+			bytes: z.number().int().nonnegative().nullable(),
+			reason: z.string(),
+		}),
+	)
+	.handler(async ({ data }) => {
+		const { withWebsiteMutation } = await import('./mutation-context.ts')
+		return withWebsiteMutation({}, async () => {
+			const { env, actor } = await adminContext()
+			const { updateAdminFileQuota } =
+				await import('../../src/admin/file-storage-quotas.ts')
+			return updateAdminFileQuota({ env, actor, ...data })
+		})
 	})

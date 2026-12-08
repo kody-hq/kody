@@ -1,4 +1,4 @@
-export const emailAuthMethodResults = [
+const emailAuthMethodResults = [
 	'pass',
 	'fail',
 	'softfail',
@@ -9,7 +9,7 @@ export const emailAuthMethodResults = [
 	'permerror',
 	'unknown',
 ] as const
-export type EmailAuthMethodResult = (typeof emailAuthMethodResults)[number]
+type EmailAuthMethodResult = (typeof emailAuthMethodResults)[number]
 
 export type EmailAuthVerdict = {
 	spf: EmailAuthMethodResult
@@ -42,13 +42,9 @@ function parseMethodResultToken(token: string): EmailAuthMethodResult {
 	return 'unknown'
 }
 
-function mergeMethodResult(
-	current: EmailAuthMethodResult,
-	next: EmailAuthMethodResult,
-): EmailAuthMethodResult {
-	if (current === 'pass' || next === 'pass') return 'pass'
-	if (current !== 'unknown') return current
-	return next
+/** Fetch joins duplicate headers with commas; stop at the first raw comma. */
+function firstAuthResultsStamp(value: string): string | null {
+	return value.split(',', 1)[0]?.trim() || null
 }
 
 function parseAuthMethodResults(authResults: string | null): {
@@ -61,6 +57,7 @@ function parseAuthMethodResults(authResults: string | null): {
 	let dkim: EmailAuthMethodResult = 'unknown'
 	let dmarc: EmailAuthMethodResult = 'unknown'
 	let dmarcHeaderFrom: string | null = null
+	const seen = new Set<string>()
 	if (!authResults?.trim()) {
 		return { spf, dkim, dmarc, dmarcHeaderFrom }
 	}
@@ -70,16 +67,18 @@ function parseAuthMethodResults(authResults: string | null): {
 		if (!match) continue
 		const method = match[1]!.toLowerCase()
 		const result = parseMethodResultToken(match[2]!)
+		const first = !seen.has(method)
+		seen.add(method)
 		if (method === 'spf') {
-			spf = mergeMethodResult(spf, result)
+			if (first) spf = result
 		} else if (method === 'dkim') {
-			dkim = mergeMethodResult(dkim, result)
-		} else if (method === 'dmarc') {
-			if (result === 'pass' && dmarc !== 'pass') {
+			if (first || result === 'pass') dkim = result
+		} else if (method === 'dmarc' && first) {
+			if (result === 'pass') {
 				dmarcHeaderFrom =
 					clause.match(headerFromPropertyPattern)?.[2]?.toLowerCase() ?? null
 			}
-			dmarc = mergeMethodResult(dmarc, result)
+			dmarc = result
 		}
 	}
 
@@ -115,33 +114,10 @@ export function isCloudflareEmailAuthservId(authservId: string): boolean {
 	return id === 'cloudflare.net' || id.endsWith('.cloudflare.net')
 }
 
-/**
- * The Fetch `Headers` API joins duplicate header names with `", "`. Authentication-Results
- * must not be parsed as one clause list across stamps, so split before the next
- * authserv-id-looking segment.
- */
-export function splitCombinedAuthResultsHeader(value: string): Array<string> {
-	// ARC stamps may start with `i=<n>;` before the authserv-id. Allow that
-	// optional prefix so comma-joined ARC values still split.
-	return value
-		.split(/,(?=\s*(?:i=\d+;\s*)?[^,;=/\s]+;)/i)
-		.map((part) => part.trim())
-		.filter(Boolean)
-}
-
-/**
- * Leftmost stamp only. `Headers` joins duplicates with `", "`; later stamps are
- * attacker-controllable and must never be scanned for a forged Cloudflare
- * authserv-id. Cloudflare prepends its stamp, so the leftmost is the edge MTA.
- */
-export function leftmostAuthResultsStamp(value: string): string | null {
-	return splitCombinedAuthResultsHeader(value)[0] ?? null
-}
-
 function trustedLeftmostStamp(headers: Headers, name: string): string | null {
 	const raw = headers.get(name)?.trim()
 	if (!raw) return null
-	const leftmost = leftmostAuthResultsStamp(raw)
+	const leftmost = firstAuthResultsStamp(raw)
 	if (!leftmost) return null
 	const authservId = extractAuthservId(leftmost)
 	if (!authservId || !isCloudflareEmailAuthservId(authservId)) return null
@@ -149,10 +125,8 @@ function trustedLeftmostStamp(headers: Headers, name: string): string | null {
 }
 
 /**
- * Prefer Cloudflare-stamped Authentication-Results on the Worker message
- * headers. Never trust sender-forged AR/ARC rows (wrong authserv-id), never
- * scan later comma-joined stamps for a Cloudflare id, and do not fall back to
- * third-party ARC seals when Cloudflare did not stamp first.
+ * Use the first Authentication-Results stamp if its authserv-id matches
+ * Cloudflare. Otherwise check the first ARC-Authentication-Results stamp.
  *
  * Reads `message.headers` only (Email Worker), not postal-mime body headers.
  */
@@ -170,12 +144,14 @@ export function selectTrustedCloudflareAuthResults(
  * (or Cloudflare ARC-Authentication-Results) header into a quarantine verdict.
  *
  * Policy:
+ * - SPF and DMARC use the first clause; DKIM passes if any signature passes.
  * - Quarantine (suspect) when DMARC is `fail`, or when there is no DMARC
- *   policy result (`none`) and both SPF and DKIM failed (`fail`/`softfail`).
+ *   policy result (`none` or `unknown`) and both SPF and DKIM failed
+ *   (`fail`/`softfail`).
  * - `authenticated` when DMARC is `pass`, or when (SPF or DKIM is `pass`) and
  *   DMARC is not `fail`.
  * - Missing / untrusted header (all three methods `unknown`) fails open:
- *   authenticated false, suspect false — so locally-injected/dev mail and
+ *   authenticated false, suspect false, so locally-injected/dev mail and
  *   unexpected upstream changes do not quarantine everything.
  * - `reason` is set only when suspect.
  */
@@ -183,9 +159,7 @@ export function resolveInboundEmailAuthVerdict(
 	authResults: string | null,
 ): EmailAuthVerdict {
 	// Defense in depth: never merge method results across a second stamp.
-	const singleStamp = authResults
-		? (leftmostAuthResultsStamp(authResults) ?? authResults)
-		: null
+	const singleStamp = authResults ? firstAuthResultsStamp(authResults) : null
 	const { spf, dkim, dmarc, dmarcHeaderFrom } =
 		parseAuthMethodResults(singleStamp)
 

@@ -1,10 +1,15 @@
-import { toServingSourceView } from '#worker/repo/serving-commit.ts'
+import {
+	toPinnedSourceView,
+	toServingSourceView,
+} from '#worker/repo/serving-commit.ts'
 
 import {
 	isUnrepairablePreBindingArtifact,
 	publishedArtifactNeedsPackageBindingRebuild,
 } from '#worker/package-runtime/pre-binding-artifact-repair.ts'
 import { resolveSavedPackageRef } from '#worker/package-registry/repo.ts'
+import { memoizeReadPerRequest } from '#worker/request-context.ts'
+import type { EntitySourceRow } from '#worker/repo/types.ts'
 import { getPackageNameLeaf } from '#worker/package-registry/package-name.ts'
 import {
 	loadPackageManifestForSource,
@@ -51,7 +56,25 @@ import {
 	type CachedInvokeModuleArtifact,
 	type PackageAppSlugLookup,
 } from './invoke-contract-cache.ts'
+import type { PublishedBundleArtifact } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import { isRetryableD1LockError } from '#worker/d1-retry.ts'
+import {
+	errorCauseChainIncludes,
+	getErrorCauseChain,
+	getErrorMessage,
+} from '@kody-internal/shared/error-message.ts'
+import {
+	getRequestPermissions,
+	runWithBoundPermissions,
+	type EffectivePermissions,
+} from '#worker/authorization/authorize.ts'
+import { isMcpCallerError, McpCallerError } from '#mcp/caller-error.ts'
+import { isDurableObjectIsolateResourceLimitResetMessage } from '#worker/sentry-options.ts'
+import { publishOutsideCloudAdvice } from '#worker/repo/isolated-runner-limit-message.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export async function resolveSavedPackage(input: {
 	db: D1Database
@@ -78,23 +101,40 @@ export async function resolveSavedPackageForPackageAppSlug(input: {
 	db: D1Database
 	userId: string
 	slug: string
+	boundPackageId?: string
+	load?: () => Promise<PackageAppSlugLookup | null>
 }): Promise<PackageAppSlugLookup | null> {
-	return await resolvePackageAppSlugWithFreshnessCache({
-		userId: input.userId,
-		slug: input.slug,
-		load: async () => {
-			const savedPackage = await resolveSavedPackageRef(input.db, {
+	// Routing, visit authorization, and serving each resolve the slug; the
+	// request memo shares one lookup, miss included, which the freshness cache
+	// deliberately does not retain.
+	return await memoizeReadPerRequest({
+		key: JSON.stringify([
+			'package-app-slug',
+			input.userId,
+			input.slug,
+			input.boundPackageId,
+		]),
+		load: () =>
+			resolvePackageAppSlugWithFreshnessCache({
 				userId: input.userId,
-				ref: input.slug,
-				match: 'slug',
-				followRedirects: true,
-			})
-			if (!savedPackage) return null
-			return {
-				savedPackage,
-				retired: getPackageNameLeaf(savedPackage.name) !== input.slug,
-			}
-		},
+				slug: input.slug,
+				...(input.boundPackageId && { boundPackageId: input.boundPackageId }),
+				load:
+					input.load ??
+					(async () => {
+						const savedPackage = await resolveSavedPackageRef(input.db, {
+							userId: input.userId,
+							ref: input.slug,
+							match: 'slug',
+							followRedirects: true,
+						})
+						if (!savedPackage) return null
+						return {
+							savedPackage,
+							retired: getPackageNameLeaf(savedPackage.name) !== input.slug,
+						}
+					}),
+			}),
 	})
 }
 
@@ -132,21 +172,28 @@ export async function loadInvokeManifestBySourceId(input: {
 	env: Env
 	userId: string
 	sourceId: string
+	/** Load this published commit instead of the serving one. */
+	commit?: string | null
+	resolvedSource?: EntitySourceRow
 }): Promise<LoadedPackageManifest> {
-	const source = await loadSourceRowWithFreshnessCache({
-		userId: input.userId,
-		sourceId: input.sourceId,
-		load: () =>
-			loadPackageSourceRowForUser({
-				env: input.env,
-				userId: input.userId,
-				sourceId: input.sourceId,
-			}),
-	})
+	const source =
+		input.resolvedSource ??
+		(await loadSourceRowWithFreshnessCache({
+			userId: input.userId,
+			sourceId: input.sourceId,
+			load: () =>
+				loadPackageSourceRowForUser({
+					env: input.env,
+					userId: input.userId,
+					sourceId: input.sourceId,
+				}),
+		}))
 	return await loadPackageManifestForSource({
 		env: input.env,
 		userId: input.userId,
-		source: toServingSourceView(source),
+		source: input.commit
+			? toPinnedSourceView(source, input.commit)
+			: toServingSourceView(source),
 	})
 }
 
@@ -172,7 +219,7 @@ export async function ensureModuleArtifact(input: {
 			manifest: packageManifest.manifest,
 			selector: input.selector,
 		})
-	return await loadModuleArtifactWithCommitCache({
+	const moduleArtifact = await loadModuleArtifactWithCommitCache({
 		userId: input.userId,
 		sourceId: input.savedPackage.sourceId,
 		publishedCommit: packageManifest.source.published_commit,
@@ -189,6 +236,7 @@ export async function ensureModuleArtifact(input: {
 				userId: input.userId,
 			}),
 	})
+	return moduleArtifact
 }
 
 async function ensureModuleArtifactUncached(input: {
@@ -220,7 +268,8 @@ async function ensureModuleArtifactUncached(input: {
 	// A pre-fix bundle that inlines other packages may need one rebuild so
 	// each package's fetch acts as that package (GHSA-5fv3-qv7j-rqf5).
 	const mayNeedBindingRebuild =
-		currentArtifact != null && isUnrepairablePreBindingArtifact(currentArtifact)
+		currentArtifact != null &&
+		(await isUnrepairablePreBindingArtifact(currentArtifact))
 	if (currentArtifact && !mayNeedBindingRebuild) {
 		return {
 			artifact: currentArtifact,
@@ -228,6 +277,211 @@ async function ensureModuleArtifactUncached(input: {
 			entryPoint: resolution.entryPoint,
 		}
 	}
+	const rebuild = await rebuildModuleArtifactInIsolate(input.env, {
+		baseUrl: input.baseUrl,
+		userId: input.userId,
+		savedPackage: {
+			id: input.savedPackage.id,
+			kodyId: input.savedPackage.kodyId,
+			sourceId: input.savedPackage.sourceId,
+		},
+		selector: input.selector,
+		publishedCommit: currentPublishedCommit,
+		artifactName: resolution.artifactName,
+		entryPoint: resolution.entryPoint,
+		hasCurrentArtifact: currentArtifact != null,
+		hasStoredArtifact: loaded?.artifact != null,
+		permissions: getRequestPermissions(),
+	})
+	const moduleLabel =
+		input.selector.kind === 'export'
+			? `export "${input.selector.exportName}"`
+			: `subscription "${input.selector.topic}"`
+	if (rebuild.serve === 'previous') {
+		if (!loaded?.artifact) {
+			throw new Error(
+				`Published bundle artifact for ${moduleLabel} could not be loaded after rebuild.`,
+			)
+		}
+		return {
+			artifact: loaded.artifact,
+			source: rebuild.source,
+			entryPoint: loaded.artifact.entryPoint,
+		}
+	}
+	// Serve the artifact the isolate checked or stored, not this isolate's
+	// earlier read of the same commit-keyed entry: that read may be a
+	// pre-binding bundle another run has since repaired, or a miss this
+	// location still caches.
+	return {
+		artifact: rebuild.artifact,
+		source:
+			rebuild.serve === 'current' ? packageManifest.source : rebuild.source,
+		entryPoint:
+			rebuild.serve === 'current' ? resolution.entryPoint : rebuild.entryPoint,
+	}
+}
+
+type ModuleArtifactSource = CachedInvokeModuleArtifact['source']
+
+export type IsolatedModuleArtifactRebuildRequest = {
+	baseUrl: string
+	userId: string
+	savedPackage: Pick<SavedPackageRecord, 'id' | 'kodyId' | 'sourceId'>
+	selector: PackageModuleSelector
+	/** The commit, artifact name, and entry point the caller resolved. */
+	publishedCommit: string | null
+	artifactName: string
+	entryPoint: string
+	/** The caller holds a same-commit artifact that may predate bindings. */
+	hasCurrentArtifact: boolean
+	/** The caller holds an artifact of any commit it can keep serving. */
+	hasStoredArtifact: boolean
+	/** The caller's permission binding, rebound around the rebuild. */
+	permissions: EffectivePermissions | undefined
+}
+
+/**
+ * What the caller serves: the same-commit artifact the isolate found to need
+ * no rebuild, the caller's own previous-commit artifact, or the one this
+ * rebuild just stored.
+ */
+type ModuleArtifactRebuildResult =
+	| { serve: 'current'; artifact: PublishedBundleArtifact }
+	| { serve: 'previous'; source: ModuleArtifactSource }
+	| {
+			serve: 'rebuilt'
+			artifact: PublishedBundleArtifact
+			source: ModuleArtifactSource
+			entryPoint: string
+	  }
+
+export type IsolatedModuleArtifactRebuildOutcome =
+	| { ok: true; result: ModuleArtifactRebuildResult }
+	| {
+			ok: false
+			name: string
+			/** The error's message, then each cause's, outermost first. */
+			messages: Array<string>
+			callerError: boolean
+	  }
+
+type IsolatedModuleArtifactRebuildStub = {
+	rebuildIsolatedModuleArtifact(
+		input: IsolatedModuleArtifactRebuildRequest,
+	): Promise<IsolatedModuleArtifactRebuildOutcome>
+}
+
+/**
+ * The rebuild isolate was reset for memory or CPU. Never transient: a retry
+ * would rebuild the same package into the same limit. It carries no `cause`
+ * because the reset text reads as a retryable storage error.
+ */
+class ModuleArtifactRebuildResourceLimitError extends Error {
+	constructor(artifactName: string) {
+		super(
+			`Rebuilding the stored bundle for "${artifactName}" exceeded ` +
+				"the isolated rebuild runner's memory or CPU limits, so only this " +
+				'run failed and it will fail the same way until the package is ' +
+				`published again. ${publishOutsideCloudAdvice()}`,
+		)
+		this.name = 'ModuleArtifactRebuildResourceLimitError'
+	}
+}
+
+/**
+ * Rebuild a missing or outdated module artifact in a throwaway isolate. The
+ * rebuild loads the package's whole source and bundles it, which can exceed
+ * an isolate's limits; in the calling isolate that would also kill every
+ * other job, webhook, and request sharing it.
+ */
+async function rebuildModuleArtifactInIsolate(
+	env: Env,
+	request: IsolatedModuleArtifactRebuildRequest,
+): Promise<ModuleArtifactRebuildResult> {
+	// A fresh, org-namespaced id per rebuild puts it in its own isolate. The
+	// instance never touches its storage.
+	const stub = env.REPO_SESSION.get(
+		env.REPO_SESSION.idFromName(
+			`isolated-module-artifact-rebuild-${request.userId}-${crypto.randomUUID()}`,
+		),
+	) as unknown as IsolatedModuleArtifactRebuildStub
+	let outcome: IsolatedModuleArtifactRebuildOutcome
+	try {
+		outcome = await withDeadline(
+			{
+				label: 'stub.rebuild_isolated_module_artifact',
+				timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+			},
+			() => stub.rebuildIsolatedModuleArtifact(request),
+		)
+	} catch (error) {
+		if (
+			errorCauseChainIncludes(
+				error,
+				isDurableObjectIsolateResourceLimitResetMessage,
+			)
+		) {
+			throw new ModuleArtifactRebuildResourceLimitError(request.artifactName)
+		}
+		throw error
+	}
+	if (outcome.ok) return outcome.result
+	// Rebuild the cause chain so retry classification reads it as before.
+	const [message = 'Module artifact rebuild failed.', ...causeMessages] =
+		outcome.messages
+	const cause = causeMessages.reduceRight<Error | undefined>(
+		(inner, causeMessage) => new Error(causeMessage, { cause: inner }),
+		undefined,
+	)
+	const error = outcome.callerError
+		? new McpCallerError(message, { cause })
+		: new Error(message, { cause })
+	error.name = outcome.name
+	throw error
+}
+
+/** The isolate side of {@link rebuildModuleArtifactInIsolate}. Runs in `RepoSession`. */
+export async function runIsolatedModuleArtifactRebuild(
+	env: Env,
+	request: IsolatedModuleArtifactRebuildRequest,
+): Promise<IsolatedModuleArtifactRebuildOutcome> {
+	try {
+		const result = await runWithBoundPermissions(request.permissions, () =>
+			rebuildModuleArtifact({ env, ...request }),
+		)
+		return { ok: true, result }
+	} catch (error) {
+		// Error classes do not survive the RPC boundary; carry what callers read.
+		return {
+			ok: false,
+			name: error instanceof Error ? error.name : 'Error',
+			messages: getErrorCauseChain(error).map(getErrorMessage),
+			callerError: isMcpCallerError(error),
+		}
+	}
+}
+
+async function rebuildModuleArtifact(
+	input: { env: Env } & IsolatedModuleArtifactRebuildRequest,
+): Promise<ModuleArtifactRebuildResult> {
+	const loaded = input.hasCurrentArtifact
+		? await loadPublishedBundleArtifactByIdentity({
+				env: input.env,
+				userId: input.userId,
+				sourceId: input.savedPackage.sourceId,
+				kind: 'module',
+				artifactName: input.artifactName,
+				entryPoint: input.entryPoint,
+				commit: input.publishedCommit,
+			})
+		: null
+	const currentArtifact =
+		loaded?.artifact &&
+		loaded.artifact.publishedCommit === input.publishedCommit &&
+		loaded.row.publishedCommit === input.publishedCommit
+			? loaded.artifact
+			: null
 	const packageSource = await loadServingPackageSourceBySourceId({
 		env: input.env,
 		baseUrl: input.baseUrl,
@@ -236,16 +490,12 @@ async function ensureModuleArtifactUncached(input: {
 	})
 	if (
 		currentArtifact &&
-		!publishedArtifactNeedsPackageBindingRebuild({
+		!(await publishedArtifactNeedsPackageBindingRebuild({
 			artifact: currentArtifact,
 			sourceFiles: packageSource.files,
-		})
+		}))
 	) {
-		return {
-			artifact: currentArtifact,
-			source: packageManifest.source,
-			entryPoint: resolution.entryPoint,
-		}
+		return { serve: 'current', artifact: currentArtifact }
 	}
 	// The caller's manifest may come from the freshness-cached source row and
 	// trail a republish by up to the freshness TTL, while the source load
@@ -272,16 +522,12 @@ async function ensureModuleArtifactUncached(input: {
 			.length > 0
 	) {
 		if (
-			loaded?.artifact &&
+			input.hasStoredArtifact &&
 			canKeepPreviousNpmBundleDuringRebuild({
 				publishedAt: packageSource.snapshotCreatedAt,
 			})
 		) {
-			return {
-				artifact: loaded.artifact,
-				source: packageSource.source,
-				entryPoint: loaded.artifact.entryPoint,
-			}
+			return { serve: 'previous', source: packageSource.source }
 		}
 		assertPublishedSourceCanRebuildWithoutInstallingDeps({
 			sourceFiles: packageSource.files,
@@ -290,7 +536,7 @@ async function ensureModuleArtifactUncached(input: {
 	}
 	// Invocation trusts what publish accepted: no typecheck here, only the
 	// structural preconditions execution needs anyway.
-	const entrypointCheck = checkPublishedEntrypointsForRebuild({
+	const entrypointCheck = await checkPublishedEntrypointsForRebuild({
 		sourceFiles: packageSource.files,
 		entryPoints: [{ path: freshResolution.entryPoint }],
 	})
@@ -306,6 +552,7 @@ async function ensureModuleArtifactUncached(input: {
 		sourceFiles: packageSource.files,
 		entryPoint: freshResolution.entryPoint,
 		rootPackageId: input.savedPackage.id,
+		recordCredentialImports: true,
 	})
 	await persistPublishedBundleArtifact({
 		env: input.env,
@@ -318,6 +565,7 @@ async function ensureModuleArtifactUncached(input: {
 		modules: bundle.modules,
 		dependencies: bundle.dependencies,
 		dynamicDependencies: bundle.dynamicDependencies,
+		credentialImports: bundle.credentialImports,
 		packageContext: {
 			packageId: input.savedPackage.id,
 			kodyId: input.savedPackage.kodyId,
@@ -343,6 +591,7 @@ async function ensureModuleArtifactUncached(input: {
 		)
 	}
 	return {
+		serve: 'rebuilt',
 		artifact: rebuilt.artifact,
 		source: packageSource.source,
 		entryPoint: freshResolution.entryPoint,
@@ -399,6 +648,7 @@ export function isMissingPackageModuleError(error: unknown) {
 }
 
 export function isTransientModuleArtifactError(error: unknown) {
+	if (error instanceof ModuleArtifactRebuildResourceLimitError) return false
 	if (isRetryableD1LockError(error)) return true
 	if (isPublishedRuntimeBundleMissingError(error)) return true
 	if (!(error instanceof Error)) return false

@@ -6,6 +6,7 @@
  */
 import {
 	type CredentialMappingSource,
+	type CredentialProposalSender,
 	type CredentialRef,
 	type CredentialTriggerKind,
 	type CredentialTriggerRef,
@@ -99,6 +100,7 @@ type PackageCredentialsPageShell = {
 	viewerCanManage: boolean
 	viewerCanManageAccess: boolean
 	viewerCanSeeConnectedPeople: boolean
+	openMergeRequestCount?: number
 }
 
 type PackageCredentialsPageData = {
@@ -298,6 +300,24 @@ export function withheldTriggerMappingsNote(trigger: PackageTriggerView) {
 	}
 }
 
+/** Who an inbound-email rule runs for, as a short sentence. */
+export function emailSenderRuleLabel(sender: CredentialProposalSender) {
+	switch (sender.kind) {
+		case 'member':
+			return 'Runs for mail from one org member.'
+		case 'address':
+			return `Runs for mail from ${sender.value ?? 'one address'}.`
+		case 'domain':
+			return `Runs for mail from anyone at ${sender.value ?? 'one domain'}.`
+		case 'any_authenticated':
+			return 'Runs for mail from any authenticated sender.'
+		default: {
+			const exhaustive: never = sender.kind
+			return exhaustive
+		}
+	}
+}
+
 export function triggerEnablementStateLabel(input: {
 	state: 'on' | 'paused' | 'off'
 	enabledByYou: boolean
@@ -339,9 +359,14 @@ export function canToggleTriggerEnablement(trigger: PackageTriggerView) {
 	if (trigger.trigger.kind === 'webhook' && trigger.instanceId === null) {
 		return false
 	}
-	// A webhook's first turn-on needs Approve; the switch only toggles an
-	// enablement that already exists (or a cron / subscription).
-	if (trigger.trigger.kind === 'webhook' && trigger.enablement === null) {
+	// A webhook's first turn-on needs Approve; the switch toggles a live
+	// enablement or an off one with an approval on record (the server still
+	// refuses if anything changed since approval).
+	if (
+		trigger.trigger.kind === 'webhook' &&
+		trigger.enablement === null &&
+		!trigger.hasApprovedOffEnablement
+	) {
 		return false
 	}
 	return true

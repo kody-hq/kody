@@ -1,15 +1,14 @@
 /** @jsxImportSource @emotion/react */
+import { Button } from '../../components/button.tsx'
 import { FileAnchorContext } from '../file-anchor-context.ts'
 import { FileAnchorMarker } from '../file-anchor-markers.tsx'
 import { WorkspaceFileStatus } from '../workspace-file-status.tsx'
+import { useContext, useEffectEvent, useMemo, useRef, useState } from 'react'
 import {
-	useContext,
-	useEffect,
-	useLayoutEffect,
-	useMemo,
-	useRef,
-	useState,
-} from 'react'
+	useExternalInstanceSync,
+	useLayoutMeasure,
+	useResourceLifetime,
+} from '../../lib/primitives.ts'
 import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual'
 import type {
 	JsonLine,
@@ -17,22 +16,10 @@ import type {
 	JsonRequest,
 	JsonResponse,
 } from '#universal/json-preview.ts'
-import { colors } from '#universal/styles/tokens.ts'
-import { getGhostButtonCss } from '#universal/styles/style-primitives.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 import { LoadingIndicator } from '../../components/loading-indicator.tsx'
-const control = {
-	...getGhostButtonCss(),
-	padding: '4px 8px',
-	minHeight: 28,
-	fontSize: 12,
-	borderRadius: 4,
-	boxShadow: 'none',
-	'&[aria-pressed=true]': {
-		background: colors.primarySoft,
-		color: colors.text,
-		fontWeight: 600,
-	},
-	'@media (pointer: coarse)': { minHeight: 36 },
+const pressedCss = {
+	'&[aria-pressed=true]': { background: colors.primarySoft, fontWeight: 600 },
 } as const
 const syntax = {
 	key: 'light-dark(#7b2480, #d9a5e8)',
@@ -62,11 +49,11 @@ export default function JsonFileViewer({
 	const revealed = useRef<string | undefined>(undefined)
 
 	const [mode, setMode] = useState<'raw' | 'tree'>('tree')
-	const [lines, setLines] = useState<JsonLine[] | null>(null),
+	const [lines, setLines] = useState<Array<JsonLine> | null>(null),
 		[root, setRoot] = useState<JsonNode>()
 	const [error, setError] = useState(''),
 		[invalid, setInvalid] = useState('')
-	const [children, setChildren] = useState(new Map<string, JsonNode[]>())
+	const [children, setChildren] = useState(new Map<string, Array<JsonNode>>())
 	const [expanded, setExpanded] = useState(new Set<string>(['']))
 	const [pending, setPending] = useState(new Set<string>())
 	const worker = useRef<Worker>(null),
@@ -83,7 +70,7 @@ export default function JsonFileViewer({
 		setPending((current) => new Set(current).add(id))
 		request({ type: 'children', id, offset })
 	}
-	useEffect(() => {
+	useResourceLifetime(() => {
 		const instance = new Worker(
 			new URL('./json-preview.worker.ts', import.meta.url),
 			{ type: 'module' },
@@ -151,7 +138,7 @@ export default function JsonFileViewer({
 		}
 	}, [src, content])
 	const rows = useMemo(() => {
-		const result: Row[] = []
+		const result: Array<Row> = []
 		function visit(node: JsonNode, depth: number, parent?: string) {
 			result.push({ node, depth, parent })
 			if (!expanded.has(node.id)) return
@@ -183,7 +170,9 @@ export default function JsonFileViewer({
 				]),
 			].sort((a, b) => a - b),
 	})
-	useLayoutEffect(() => {
+	const virtualItems = virtual.getVirtualItems()
+	const renderedRange = `${virtualItems[0]?.index}:${virtualItems.at(-1)?.index}`
+	useLayoutMeasure(() => {
 		if (!focusAfter.current) return
 		if (focusedIndex >= 0)
 			virtual.scrollToIndex(focusedIndex, { align: 'auto' })
@@ -194,8 +183,8 @@ export default function JsonFileViewer({
 			focusAfter.current = false
 			target.focus({ preventScroll: true })
 		}
-	})
-	useLayoutEffect(() => {
+	}, [focused, focusedIndex, renderedRange])
+	useLayoutMeasure(() => {
 		if (revealAfter.current === undefined) return
 		const index = rows.findIndex(
 			(row) => !row.more && row.node.id === revealAfter.current,
@@ -203,7 +192,7 @@ export default function JsonFileViewer({
 		if (index < 0) return
 		revealAfter.current = undefined
 		virtual.scrollToIndex(index, { align: 'center' })
-	})
+	}, [rows])
 
 	function toggle(node: JsonNode) {
 		if (!node.count) return
@@ -222,7 +211,7 @@ export default function JsonFileViewer({
 		setFocused(row.node.id)
 		virtual.scrollToIndex(index, { align: 'auto' })
 	}
-	useEffect(() => {
+	const revealPointer = useEffectEvent(() => {
 		if (pointer === undefined || !selected) {
 			revealed.current = undefined
 			return
@@ -231,7 +220,7 @@ export default function JsonFileViewer({
 		setMode('tree')
 		const segments = pointer.split('/').slice(1)
 		let parent = root
-		const ancestors: string[] = []
+		const ancestors: Array<string> = []
 		for (const segment of segments) {
 			ancestors.push(parent.id)
 			const loaded = children.get(parent.id) ?? []
@@ -249,6 +238,10 @@ export default function JsonFileViewer({
 		if (index >= 0) virtual.scrollToIndex(index, { align: 'center' })
 		else revealAfter.current = pointer
 		revealed.current = selected.id
+	})
+	useExternalInstanceSync(() => {
+		revealPointer()
+		// oxlint-disable-next-line react/exhaustive-deps -- a new pointer or rendered range reveals the target
 	}, [pointer, selected?.id, root, children, pending])
 
 	if (error)
@@ -277,17 +270,19 @@ export default function JsonFileViewer({
 				css={{
 					display: 'flex',
 					alignItems: 'center',
-					gap: 4,
+					gap: spacing.xs,
 					flexWrap: 'wrap',
 					flexShrink: 0,
-					padding: '5px 12px',
+					padding: `${spacing.xs} ${spacing.md}`,
 					borderBottom: `1px solid ${colors.borderSubtle}`,
 				}}
 			>
 				{(['tree', 'raw'] as const).map((value) => (
-					<button
+					<Button
 						key={value}
-						css={control}
+						variant="secondary"
+						size="xs"
+						css={pressedCss}
 						aria-pressed={mode === value}
 						disabled={value === 'tree' && !!invalid}
 						onClick={() => {
@@ -296,24 +291,20 @@ export default function JsonFileViewer({
 						}}
 					>
 						{value === 'tree' ? 'Tree' : 'Raw'}
-					</button>
+					</Button>
 				))}
 				<span css={{ flex: 1 }} />
-				<a
-					css={{ ...control, textDecoration: 'none' }}
-					href={download}
-					download
-				>
+				<Button variant="secondary" size="xs" href={download} download>
 					Download
-				</a>
+				</Button>
 			</div>
 			{invalid && (
 				<p
 					role="alert"
 					css={{
 						fontSize: 12,
-						margin: '8px 12px',
-						padding: '8px 10px',
+						margin: `${spacing.sm} ${spacing.md}`,
+						padding: `${spacing.sm} ${spacing.sm}`,
 						border: `1px solid ${colors.border}`,
 						borderRadius: 6,
 						color: colors.danger,
@@ -358,7 +349,7 @@ export default function JsonFileViewer({
 										transform: `translateY(${item.start}px)`,
 										height: 26,
 										whiteSpace: 'pre',
-										paddingRight: 16,
+										paddingRight: spacing.md,
 									}}
 								>
 									<span
@@ -367,7 +358,7 @@ export default function JsonFileViewer({
 											display: 'inline-block',
 											width: 56,
 											textAlign: 'right',
-											paddingRight: 16,
+											paddingRight: spacing.md,
 											color: colors.textMuted,
 											userSelect: 'none',
 										}}
@@ -387,10 +378,11 @@ export default function JsonFileViewer({
 						const { node, depth, parent, more } = rows[item.index]!
 						if (more)
 							return (
-								<button
+								<Button
 									key={item.key}
+									variant="secondary"
+									size="xs"
 									css={{
-										...control,
 										position: 'absolute',
 										top: item.start,
 										left: depth * 18 + 12,
@@ -404,7 +396,7 @@ export default function JsonFileViewer({
 										500,
 										node.count - (children.get(node.id)?.length ?? 0),
 									)}
-								</button>
+								</Button>
 							)
 						const open = expanded.has(node.id)
 						return (
@@ -476,7 +468,7 @@ export default function JsonFileViewer({
 									transform: `translateY(${item.start}px)`,
 									height: 26,
 									paddingLeft: 12 + depth * 18,
-									paddingRight: 16,
+									paddingRight: spacing.md,
 									minWidth: '100%',
 									boxSizing: 'border-box',
 									whiteSpace: 'pre',

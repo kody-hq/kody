@@ -28,8 +28,11 @@ function createMigratedDb() {
 }
 
 test('vector embed fingerprints skip unchanged text and force rebuilds Vectorize', async () => {
-	const env = { APP_DB: createMigratedDb() } as Env
 	const upsert = vi.fn(async () => {})
+	const env = {
+		APP_DB: createMigratedDb(),
+		CAPABILITY_VECTOR_INDEX: { upsert },
+	} as unknown as Env
 	const embedSpy = vi
 		.spyOn(embedding, 'embedTextsForVectorize')
 		.mockImplementation(async (_env, texts) =>
@@ -47,12 +50,14 @@ test('vector embed fingerprints skip unchanged text and force rebuilds Vectorize
 		namespace: 'user-me',
 		metadata: { kind: 'memory' },
 	}
-	const reindex = (candidates: VectorReindexCandidate[], force?: boolean) => {
+	const reindex = (
+		candidates: Array<VectorReindexCandidate>,
+		force?: boolean,
+	) => {
 		embedSpy.mockClear()
 		upsert.mockClear()
 		return reindexVectorCandidates({
 			env,
-			index: { upsert } as unknown as VectorizeIndex,
 			kind: 'test',
 			candidates,
 			force,

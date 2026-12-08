@@ -3,7 +3,7 @@ import type {
 	PersonId,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { d1ContainsLikePattern } from '#worker/d1-like-pattern.ts'
-import { chunkArray } from '@kody-internal/shared/chunk.ts'
+import { allInChunks } from '#worker/d1-chunked-reads.ts'
 import { parseTagsJson } from '@kody-internal/shared/tags-json.ts'
 import { classifyForkListingRelation } from '#universal/community-listing-ahead.ts'
 import { buildLengthSafeVectorId } from '#worker/vectorize/vector-ids.ts'
@@ -44,6 +44,8 @@ const savedPackageSelectColumns = `saved_packages.id, saved_packages.user_id, sa
 				saved_packages.has_skills,
 				saved_packages.hidden, saved_packages.is_private,
 				saved_packages.is_internet_visible, saved_packages.locked_at,
+				saved_packages.codemods_opted_out_at,
+				saved_packages.redirect_page_to_app,
 				saved_packages.created_at, saved_packages.updated_at`
 
 const savedPackageCommunityProvenanceSelectColumns = `${savedPackageSelectColumns},
@@ -66,7 +68,10 @@ const savedPackageCommunityProvenanceJoins = `LEFT JOIN community_forks
 				ON community_listings.id = community_forks.listing_id
 				AND community_listings.status = 'active'${andLiveDeletedAtSql('community_listings')}`
 
-function mapSavedPackageRow(row: Record<string, unknown>): SavedPackageRecord {
+/** Convert a D1 saved-package row into the domain record used by callers. */
+export function mapSavedPackageRow(
+	row: Record<string, unknown>,
+): SavedPackageRecord {
 	return {
 		id: String(row['id']),
 		userId: String(row['user_id']) as OwnerId,
@@ -93,10 +98,19 @@ function mapSavedPackageRow(row: Record<string, unknown>): SavedPackageRecord {
 			row['is_internet_visible'] === 1 ||
 			row['is_internet_visible'] === '1' ||
 			row['is_internet_visible'] === true,
+		redirectPageToApp:
+			row['redirect_page_to_app'] === 1 ||
+			row['redirect_page_to_app'] === '1' ||
+			row['redirect_page_to_app'] === true,
 		lockedAt:
 			row['locked_at'] == null || String(row['locked_at']).trim() === ''
 				? null
 				: String(row['locked_at']),
+		codemodsOptedOutAt:
+			row['codemods_opted_out_at'] == null ||
+			String(row['codemods_opted_out_at']).trim() === ''
+				? null
+				: String(row['codemods_opted_out_at']),
 		createdAt: String(row['created_at']),
 		updatedAt: String(row['updated_at']),
 	}
@@ -160,8 +174,8 @@ const emptyCommunityProvenance: SavedPackageCommunityProvenance = {
 /**
  * Inserts a saved-package row. Returns whether this insert newly claimed
  * `users.first_saved_package_at` for the actor (or the owning user when no
- * actor is passed). Callers that stamp before a projection refresh must Kit
- * sync when this returns true — refresh sees an existing row and will not.
+ * actor is passed). Callers that stamp before a projection refresh sync Kit
+ * when this returns true — refresh sees an existing row and will not.
  *
  * `kody_id` is always the leaf of `name` (#1909 phase 2). Callers must not
  * invent a second id; an optional leftover `kody_id` field is ignored.
@@ -184,36 +198,49 @@ export async function insertSavedPackage(
 		kody_id?: string
 	},
 	telemetry?: OnboardingFunnelEnv | null,
-	options?: { stamp?: boolean; actorUserId?: PersonId },
+	options?: {
+		stamp?: boolean
+		actorUserId?: PersonId
+		auditStatements?: ReadonlyArray<D1PreparedStatement>
+	},
 ): Promise<boolean> {
 	const now = new Date().toISOString()
 	const kodyId = getPackageNameLeaf(row.name)
-	await db
-		.prepare(
-			`INSERT INTO saved_packages (
+	// A new package takes back a name a transferred package left in this org,
+	// so the cross-org redirect ends in the same write (like GitHub).
+	await db.batch([
+		db
+			.prepare(
+				`INSERT INTO saved_packages (
 				id, user_id, name, kody_id, description, tags_json, search_text,
 				source_id, has_app, has_skills, hidden, is_private,
 				is_internet_visible, created_at, updated_at
 			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		)
-		.bind(
-			row.id,
-			row.user_id,
-			row.name,
-			kodyId,
-			row.description,
-			row.tags_json,
-			row.search_text ?? null,
-			row.source_id,
-			row.has_app,
-			row.has_skills,
-			row.hidden ?? 0,
-			row.is_private ?? 1,
-			row.is_internet_visible ?? 0,
-			row.created_at ?? now,
-			row.updated_at ?? now,
-		)
-		.run()
+			)
+			.bind(
+				row.id,
+				row.user_id,
+				row.name,
+				kodyId,
+				row.description,
+				row.tags_json,
+				row.search_text ?? null,
+				row.source_id,
+				row.has_app,
+				row.has_skills,
+				row.hidden ?? 0,
+				row.is_private ?? 1,
+				row.is_internet_visible ?? 0,
+				row.created_at ?? now,
+				row.updated_at ?? now,
+			),
+		db
+			.prepare(
+				`DELETE FROM package_owner_redirects WHERE old_owner_id = ? AND old_slug = ?`,
+			)
+			.bind(row.user_id, kodyId),
+		...(options?.auditStatements ?? []),
+	])
 	if (options?.stamp === false) return false
 	return await stampFirstSavedPackage(
 		db,
@@ -254,6 +281,7 @@ export async function updateSavedPackage(
 		hidden?: boolean
 		isPrivate?: boolean
 		isInternetVisible?: boolean
+		redirectPageToApp?: boolean
 		/** Override the stamp written to `updated_at` (defaults to now). */
 		updatedAt?: string
 		/**
@@ -261,12 +289,20 @@ export async function updateSavedPackage(
 		 * Used so a concurrent clearer cannot be overwritten by a stale writer.
 		 */
 		expectedUpdatedAt?: string
+		/** Match the live source's published and serving commit and attempt, with no held commit. */
+		expectedServingRevision?: {
+			sourceId: string
+			commit: string
+			attempt: number
+		}
 		/**
 		 * Audits visibility, internet visible, and listing changes. Required so
 		 * a new settings write path cannot skip the audit; metadata refreshes
 		 * pass null.
 		 */
 		audit: OrgAuditWriter | null
+		/** Called after a changed row is committed. */
+		onCommitted?: () => void
 	},
 ) {
 	const assignments: Array<string> = []
@@ -309,21 +345,38 @@ export async function updateSavedPackage(
 	if (input.isInternetVisible !== undefined) {
 		addAssignment('is_internet_visible', input.isInternetVisible ? 1 : 0)
 	}
+	if (input.redirectPageToApp !== undefined) {
+		addAssignment('redirect_page_to_app', input.redirectPageToApp ? 1 : 0)
+	}
 
 	addAssignment('updated_at', input.updatedAt ?? new Date().toISOString())
 
 	const expectedUpdatedAtClause =
 		input.expectedUpdatedAt === undefined ? '' : ' AND updated_at = ?'
-	const bindValues =
-		input.expectedUpdatedAt === undefined
-			? [...values, input.packageId, input.userId]
-			: [...values, input.packageId, input.userId, input.expectedUpdatedAt]
+	const revision = input.expectedServingRevision
+	const expectedRevisionClause = revision
+		? ` AND EXISTS (
+			SELECT 1 FROM entity_sources s WHERE s.id = saved_packages.source_id
+				AND s.id = ? AND s.user_id = saved_packages.user_id
+				AND s.published_commit = ? AND s.serving_commit = ?
+				AND s.published_attempt = ? AND s.held_commit IS NULL${andLiveDeletedAtSql('s')}
+		)`
+		: ''
+	const bindValues = [
+		...values,
+		input.packageId,
+		input.userId,
+		...(input.expectedUpdatedAt === undefined ? [] : [input.expectedUpdatedAt]),
+		...(revision
+			? [revision.sourceId, revision.commit, revision.commit, revision.attempt]
+			: []),
+	]
 
 	const update = db
 		.prepare(
 			`UPDATE saved_packages
 			SET ${assignments.join(', ')}
-			WHERE id = ? AND user_id = ?${andLiveDeletedAtSql()}${expectedUpdatedAtClause}`,
+			WHERE id = ? AND user_id = ?${andLiveDeletedAtSql()}${expectedUpdatedAtClause}${expectedRevisionClause}`,
 		)
 		.bind(...bindValues)
 	// Visibility decides who may open the app, so it moves the org access
@@ -333,7 +386,7 @@ export async function updateSavedPackage(
 		input.isPrivate !== undefined ||
 		input.isInternetVisible !== undefined
 	const settingsBefore =
-		input.audit && changesVisibility
+		input.audit && (changesVisibility || input.redirectPageToApp !== undefined)
 			? await readPackageSettingsForAudit(db, input)
 			: null
 	const [result] = changesVisibility
@@ -346,6 +399,7 @@ export async function updateSavedPackage(
 		: [await update.run()]
 
 	const changed = (result?.meta.changes ?? 0) > 0
+	if (changed) input.onCommitted?.()
 	// App-level custom hostname cache embeds the package name leaf (kodyId).
 	// A rename must drop cached Host mappings in this isolate or handoff
 	// rejects the new slug for up to the cache TTL.
@@ -368,27 +422,6 @@ export async function updateSavedPackage(
 	return changed
 }
 
-export async function getSavedPackageLockedAt(
-	db: D1Database,
-	input: {
-		userId: string
-		packageId: string
-	},
-): Promise<string | null> {
-	const row = await db
-		.prepare(
-			`SELECT locked_at
-			FROM saved_packages
-			WHERE id = ? AND user_id = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(input.packageId, input.userId)
-		.first<{ locked_at: string | null }>()
-	if (!row || row.locked_at == null || String(row.locked_at).trim() === '') {
-		return null
-	}
-	return String(row.locked_at)
-}
-
 export async function setSavedPackageLockedAt(
 	db: D1Database,
 	input: {
@@ -405,6 +438,30 @@ export async function setSavedPackageLockedAt(
 		)
 		.bind(
 			input.lockedAt,
+			new Date().toISOString(),
+			input.packageId,
+			input.userId,
+		)
+		.run()
+	return (result.meta.changes ?? 0) > 0
+}
+
+export async function setSavedPackageCodemodsOptedOutAt(
+	db: D1Database,
+	input: {
+		userId: string
+		packageId: string
+		optedOutAt: string | null
+	},
+): Promise<boolean> {
+	const result = await db
+		.prepare(
+			`UPDATE saved_packages
+			SET codemods_opted_out_at = ?, updated_at = ?
+			WHERE id = ? AND user_id = ?${andLiveDeletedAtSql()}`,
+		)
+		.bind(
+			input.optedOutAt,
 			new Date().toISOString(),
 			input.packageId,
 			input.userId,
@@ -495,13 +552,29 @@ export type SavedPackageRefLookup = {
 	match?: 'any' | 'slug'
 	/**
 	 * When no live package owns the slug, follow `package_slug_redirects` to
-	 * the package that retired it. Only for URLs third parties hold on to
-	 * (webhook ingress, invocation, public pages); collision checks must not.
+	 * the package that retired it, then `package_owner_redirects` to a package
+	 * moved to another org (the row then has the new owner). Only for URLs
+	 * third parties hold on to (webhook ingress, invocation, public pages);
+	 * collision checks must not.
 	 */
 	followRedirects?: boolean
 }
 
-const savedPackageSlugSql = `substr(saved_packages.name, instr(saved_packages.name, '/') + 1)`
+/** SQL expression selecting the leaf slug from a saved package name. */
+export const savedPackageSlugSql = `substr(saved_packages.name, instr(saved_packages.name, '/') + 1)`
+
+/** Prefer a retired slug match over a retired Kody ID match in the same org. */
+export function packageAppSlugRedirectTargetSql(owner: string, slug: string) {
+	return `SELECT package_id FROM (
+				SELECT package_id, 0 AS priority FROM package_slug_redirects
+				WHERE user_id = ${owner} AND old_slug = ${slug}
+				UNION ALL
+				SELECT package_id, 1 AS priority FROM package_kody_id_redirects
+				WHERE user_id = ${owner} AND old_kody_id = ${slug}
+			)
+			ORDER BY priority
+			LIMIT 1`
+}
 
 type SavedPackageRefQuery = {
 	where: string
@@ -551,18 +624,32 @@ async function findSavedPackageIdBySlugRedirect(
 	).toLowerCase()
 	if (!kodyPackageIdPattern.test(slug)) return null
 	const row = await db
+		.prepare(packageAppSlugRedirectTargetSql('?1', '?2'))
+		.bind(input.userId, slug)
+		.first<{ package_id: string }>()
+	return row?.package_id ?? null
+}
+
+/**
+ * Package a selected-package transfer moved out of `userId` under this slug
+ * (`package_owner_redirects`). The row lives until the old org creates or
+ * receives a package with the slug, like a GitHub repo transfer.
+ */
+export async function findSavedPackageIdByOwnerRedirect(
+	db: D1Database,
+	input: { userId: string; ref: string },
+): Promise<string | null> {
+	const ref = input.ref.trim()
+	const slug = (
+		ref.startsWith('@') ? getPackageNameLeaf(ref) : ref
+	).toLowerCase()
+	if (!kodyPackageIdPattern.test(slug)) return null
+	const row = await db
 		.prepare(
-			`SELECT package_id FROM (
-				SELECT package_id, 0 AS priority FROM package_slug_redirects
-				WHERE user_id = ? AND old_slug = ?
-				UNION ALL
-				SELECT package_id, 1 AS priority FROM package_kody_id_redirects
-				WHERE user_id = ? AND old_kody_id = ?
-			)
-			ORDER BY priority
-			LIMIT 1`,
+			`SELECT package_id FROM package_owner_redirects
+			 WHERE old_owner_id = ? AND old_slug = ?`,
 		)
-		.bind(input.userId, slug, input.userId, slug)
+		.bind(input.userId, slug)
 		.first<{ package_id: string }>()
 	return row?.package_id ?? null
 }
@@ -586,7 +673,14 @@ async function resolveSavedPackageRefRow(
 		.first<Record<string, unknown>>()
 	if (live || !input.followRedirects) return live ?? null
 	const packageId = await findSavedPackageIdBySlugRedirect(db, input)
-	if (!packageId) return null
+	if (!packageId) {
+		const movedId = await findSavedPackageIdByOwnerRedirect(db, input)
+		if (!movedId) return null
+		return await db
+			.prepare(select('saved_packages.id = ?', 'saved_packages.id'))
+			.bind(movedId)
+			.first<Record<string, unknown>>()
+	}
 	const redirected = await db
 		.prepare(
 			select(
@@ -719,22 +813,20 @@ export async function listSavedPackagesBySlugs(
 ): Promise<Array<SavedPackageRecord>> {
 	if (input.slugs.length === 0) return []
 	const uniqueSlugs = [...new Set(input.slugs)]
-	const packages: Array<SavedPackageRecord> = []
-	for (const slugChunk of chunkArray(uniqueSlugs, maxSqlBindingsPerChunk - 1)) {
-		const placeholders = slugChunk.map(() => '?').join(', ')
-		const rows = await db
-			.prepare(
-				`SELECT ${savedPackageSelectColumns}
-				FROM saved_packages
-				WHERE user_id = ? AND ${savedPackageSlugSql} IN (${placeholders})${andLiveDeletedAtSql()}`,
-			)
-			.bind(input.userId, ...slugChunk)
-			.all<Record<string, unknown>>()
-		for (const row of rows.results ?? []) {
-			packages.push(mapSavedPackageRow(row))
-		}
-	}
-	return packages
+	const rows = await allInChunks<Record<string, unknown>, string>(
+		db,
+		uniqueSlugs,
+		maxSqlBindingsPerChunk - 1,
+		(slugChunk) =>
+			db
+				.prepare(
+					`SELECT ${savedPackageSelectColumns}
+					FROM saved_packages
+					WHERE user_id = ? AND ${savedPackageSlugSql} IN (${slugChunk.map(() => '?').join(', ')})${andLiveDeletedAtSql()}`,
+				)
+				.bind(input.userId, ...slugChunk),
+	)
+	return rows.map(mapSavedPackageRow)
 }
 
 export async function listSavedPackagesByIds(
@@ -744,27 +836,45 @@ export async function listSavedPackagesByIds(
 		packageIds: Array<string>
 	},
 ): Promise<Array<SavedPackageRecord>> {
-	if (input.packageIds.length === 0) return []
+	return await listLiveSavedPackagesByIds(db, {
+		ownerId: input.userId,
+		packageIds: input.packageIds,
+	})
+}
+
+/**
+ * Live saved packages by id in whichever orgs own them, one query per chunk.
+ * Same rule as {@link getSavedPackageByIdInAnyOrg}: only for facts that belong
+ * to the package itself, never for access decisions.
+ */
+export async function listSavedPackagesByIdsInAnyOrg(
+	db: D1Database,
+	packageIds: Iterable<string>,
+): Promise<Array<SavedPackageRecord>> {
+	return await listLiveSavedPackagesByIds(db, { ownerId: null, packageIds })
+}
+
+async function listLiveSavedPackagesByIds(
+	db: D1Database,
+	input: { ownerId: string | null; packageIds: Iterable<string> },
+): Promise<Array<SavedPackageRecord>> {
 	const uniquePackageIds = [...new Set(input.packageIds)]
-	const packages: Array<SavedPackageRecord> = []
-	for (const idChunk of chunkArray(
+	if (uniquePackageIds.length === 0) return []
+	const ownerBindings = input.ownerId === null ? [] : [input.ownerId]
+	const rows = await allInChunks<Record<string, unknown>, string>(
+		db,
 		uniquePackageIds,
-		maxSqlBindingsPerChunk - 1,
-	)) {
-		const placeholders = idChunk.map(() => '?').join(', ')
-		const rows = await db
-			.prepare(
-				`SELECT ${savedPackageSelectColumns}
-				FROM saved_packages
-				WHERE user_id = ? AND id IN (${placeholders})${andLiveDeletedAtSql()}`,
-			)
-			.bind(input.userId, ...idChunk)
-			.all<Record<string, unknown>>()
-		for (const row of rows.results ?? []) {
-			packages.push(mapSavedPackageRow(row))
-		}
-	}
-	return packages
+		maxSqlBindingsPerChunk - ownerBindings.length,
+		(idChunk) =>
+			db
+				.prepare(
+					`SELECT ${savedPackageSelectColumns}
+					FROM saved_packages
+					WHERE ${ownerBindings.length > 0 ? 'user_id = ? AND ' : ''}id IN (${idChunk.map(() => '?').join(', ')})${andLiveDeletedAtSql()}`,
+				)
+				.bind(...ownerBindings, ...idChunk),
+	)
+	return rows.map(mapSavedPackageRow)
 }
 
 export async function listSavedPackageCommunityProvenanceByIds(
@@ -776,31 +886,25 @@ export async function listSavedPackageCommunityProvenanceByIds(
 ): Promise<Array<SavedPackageWithCommunityProvenanceRecord>> {
 	if (input.packageIds.length === 0) return []
 	const uniquePackageIds = [...new Set(input.packageIds)]
-	const packages: Array<SavedPackageWithCommunityProvenanceRecord> = []
-	for (const idChunk of chunkArray(
+	const rows = await allInChunks<Record<string, unknown>, string>(
+		db,
 		uniquePackageIds,
 		maxSqlBindingsPerChunk - 1,
-	)) {
-		const placeholders = idChunk.map(() => '?').join(', ')
-		const rows = await db
-			.prepare(
-				`SELECT ${savedPackageCommunityProvenanceSelectColumns}
-				FROM saved_packages
-				${savedPackageCommunityProvenanceJoins}
-				WHERE saved_packages.user_id = ? AND saved_packages.id IN (${placeholders})${andLiveDeletedAtSql('saved_packages')}`,
-			)
-			.bind(input.userId, ...idChunk)
-			.all<Record<string, unknown>>()
-		for (const row of rows.results ?? []) {
-			packages.push(mapSavedPackageWithCommunityProvenanceRow(row))
-		}
-	}
-	return packages
+		(idChunk) =>
+			db
+				.prepare(
+					`SELECT ${savedPackageCommunityProvenanceSelectColumns}
+					FROM saved_packages
+					${savedPackageCommunityProvenanceJoins}
+					WHERE saved_packages.user_id = ? AND saved_packages.id IN (${idChunk.map(() => '?').join(', ')})${andLiveDeletedAtSql('saved_packages')}`,
+				)
+				.bind(input.userId, ...idChunk),
+	)
+	return rows.map(mapSavedPackageWithCommunityProvenanceRow)
 }
 
 export type SavedPackageSearchSort = 'updated' | 'created' | 'name'
 
-/** Escape LIKE wildcards so user queries match literally. */
 function savedPackageSearchOrderBy(sort: SavedPackageSearchSort) {
 	switch (sort) {
 		case 'updated':

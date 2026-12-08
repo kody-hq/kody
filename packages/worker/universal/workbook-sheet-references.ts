@@ -370,7 +370,7 @@ export async function loadWorkbookExcelFormulaRewriter() {
 		const [data, mask, third] = ['data', 'mask', 'third'].map(
 			(name) => prefix + '_' + name,
 		)
-		function rewriteSort(args: string[]) {
+		function rewriteSort(args: Array<string>) {
 			const excelSort = '_xlfn._xlws.SORT'
 			const directives = args.slice(1)
 			const native = excelSort + '(' + args.join(',') + ')'
@@ -406,7 +406,7 @@ export async function loadWorkbookExcelFormulaRewriter() {
 			return '_xlfn.LET(' + [...bindings, result].join(',') + ')'
 		}
 
-		function excelLet(bindings: string[], expression: string) {
+		function excelLet(bindings: Array<string>, expression: string) {
 			// LET accepts at most 126 name/value bindings.
 			for (let end = bindings.length; end > 0; end -= 252)
 				expression =
@@ -418,7 +418,7 @@ export async function loadWorkbookExcelFormulaRewriter() {
 			return expression
 		}
 
-		function rewriteArrayConstrain(args: string[]) {
+		function rewriteArrayConstrain(args: Array<string>) {
 			if (args.length !== 3 || args.some((arg) => !arg.trim())) return 'NA()'
 			const [array, rows, columns, height, width] = [
 				'array',
@@ -438,7 +438,7 @@ export async function loadWorkbookExcelFormulaRewriter() {
 			)
 		}
 
-		function rewriteEpochToDate(args: string[]) {
+		function rewriteEpochToDate(args: Array<string>) {
 			if (!args[0]?.trim() || args.length > 2) return 'NA()'
 			const timestamp = prefix + '_timestamp'
 			const unit = prefix + '_timestamp_unit'
@@ -460,7 +460,7 @@ export async function loadWorkbookExcelFormulaRewriter() {
 			)
 		}
 
-		function rewriteIsBetween(args: string[]) {
+		function rewriteIsBetween(args: Array<string>) {
 			if (args.length < 3 || args.length > 5) return 'NA()'
 			const names = [
 				'value',
@@ -482,7 +482,7 @@ export async function loadWorkbookExcelFormulaRewriter() {
 			)
 		}
 
-		function rewriteJoin(args: string[]) {
+		function rewriteJoin(args: Array<string>) {
 			if (args.length < 2) return 'NA()'
 			const names = args.map((_, index) => prefix + '_join_' + index)
 			const [delimiter, ...values] = names
@@ -495,7 +495,7 @@ export async function loadWorkbookExcelFormulaRewriter() {
 				...values.map((name) => `AND(ROWS(${name})>1,COLUMNS(${name})>1)`),
 			]
 			// Combine batches without dropping the delimiter between them.
-			const groups: string[] = []
+			const groups: Array<string> = []
 			for (let index = 0; index < values.length; index += 252)
 				groups.push(
 					`_xlfn.TEXTJOIN(${delimiter},FALSE,${values.slice(index, index + 252).join(',')})`,
@@ -511,13 +511,13 @@ export async function loadWorkbookExcelFormulaRewriter() {
 			return excelLet(bindings, `IF(${validShape},#VALUE!,${joined})`)
 		}
 
-		function rewriteWeightedAverage(args: string[]) {
+		function rewriteWeightedAverage(args: Array<string>) {
 			if (args.length < 2 || args.length % 2 || args.some((arg) => !arg.trim()))
 				return 'AVERAGE.WEIGHTED(' + args.join(',') + ')'
-			const bindings: string[] = []
-			const products: string[] = []
-			const weights: string[] = []
-			const invalid: string[] = []
+			const bindings: Array<string> = []
+			const products: Array<string> = []
+			const weights: Array<string> = []
+			const invalid: Array<string> = []
 			for (let index = 0; index < args.length; index += 2) {
 				const value = prefix + '_value_' + index
 				const weight = prefix + '_weight_' + index
@@ -534,7 +534,9 @@ export async function loadWorkbookExcelFormulaRewriter() {
 			)
 		}
 
-		const stack: { name: string; args: string[] }[] = [{ name: '', args: [''] }]
+		const stack: Array<{ name: string; args: Array<string> }> = [
+			{ name: '', args: [''] },
+		]
 		function append(value: string) {
 			const args = stack.at(-1)!.args
 			args[args.length - 1] += value

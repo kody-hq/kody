@@ -88,6 +88,8 @@
 				"generated/guide-metadata.mjs",
 				"./generated/guide-catalog.mjs",
 				"./generated/guide-metadata.mjs",
+				"mcp/capabilities/capability-manifest.generated.mjs",
+				"./mcp/capabilities/capability-manifest.generated.mjs",
 				"node_modules/.kody-generated/worker-bundler.mjs",
 				"node_modules/.kody-generated/worker-bundler-typescript.mjs",
 				"node_modules/.kody-generated/oauth-provider.mjs",
@@ -95,6 +97,7 @@
 				"node_modules/.kody-generated/isomorphic-git.mjs",
 				"node_modules/.kody-generated/postal-mime.mjs",
 				"node_modules/.kody-generated/codemode-normalize.mjs",
+				"node_modules/.kody-generated/module-source-parser.mjs",
 				"node_modules/.kody-generated/disposable-email-domains.mjs",
 				"./node_modules/.kody-generated/worker-bundler.mjs",
 				"./node_modules/.kody-generated/worker-bundler-typescript.mjs",
@@ -103,6 +106,7 @@
 				"./node_modules/.kody-generated/isomorphic-git.mjs",
 				"./node_modules/.kody-generated/postal-mime.mjs",
 				"./node_modules/.kody-generated/codemode-normalize.mjs",
+				"./node_modules/.kody-generated/module-source-parser.mjs",
 				"./node_modules/.kody-generated/disposable-email-domains.mjs",
 			],
 			"fallthrough": true,
@@ -219,9 +223,9 @@
 		"enabled": true,
 		// Workers automatic tracing (beta): OTel-standard spans for handler
 		// invocations, outbound fetches, and binding calls (D1, KV, R2, DO,
-		// queues). Spans share the Workers Logs event quota, so traces are head
-		// sampled at 10% (this Worker emits ~15 spans per request) while logs
-		// stay at 100%. Local dev and tests ignore it. The production env adds
+		// queues). Spans are billed with Workers Logs events, so traces are head
+		// sampled at 2% (about 18 spans per request, still ~7k traces a day)
+		// while logs stay at 100%. Local dev and tests ignore it. The production env adds
 		// the Sentry OTLP export destination; the preview env turns traces off.
 		"logs": {
 			"enabled": true,
@@ -230,7 +234,7 @@
 		},
 		"traces": {
 			"enabled": true,
-			"head_sampling_rate": 0.1,
+			"head_sampling_rate": 0.02,
 		},
 	},
 	// Cron scheduling moved to the jobs worker (packages/jobs-worker, ADR
@@ -262,6 +266,8 @@
 					},
 				},
 			],
+			// No Smart Placement: with it on, production SSR for an anonymous
+			// profile page went from about 400 ms to about 800 ms (#5571).
 			// Replaces the top-level observability block (wrangler env keys
 			// override wholesale, so "enabled" is restated): same tracing,
 			// plus the account-level Sentry OTLP export destination
@@ -279,7 +285,7 @@
 				},
 				"traces": {
 					"enabled": true,
-					"head_sampling_rate": 0.1,
+					"head_sampling_rate": 0.02,
 					"destinations": ["sentry-otlp-traces"],
 				},
 			},
@@ -300,6 +306,14 @@
 					"name": "kody-runtime-dynamic-callable-workflows",
 					"class_name": "DynamicCallableWorkflow",
 					"script_name": "kody-runtime",
+				},
+				// Hosted on kody-platform; origin binds it so CLI (api.kody.codes)
+				// calls of adminCredentialTransfer can start and poll it too.
+				{
+					"binding": "ORG_TRANSFER_WORKFLOWS",
+					"name": "kody-platform-org-transfer",
+					"class_name": "OrgTransferApplyWorkflow",
+					"script_name": "kody-platform",
 				},
 			],
 			// Package runtime Worker (ADR 0016): runtime-owned requests are
@@ -322,7 +336,7 @@
 					"binding": "HIGHLIGHT",
 					"service": "kody-highlight",
 				},
-				// Per-repo receive-pack write queue (repo-push-queue flag).
+				// Per-repo receive-pack write queue; every plain-repo push goes through it.
 				{
 					"binding": "REPO_PUSH_QUEUE",
 					"service": "kody-push-queue",
@@ -349,7 +363,8 @@
 					"/.well-known/apple-app-site-association",
 					"/styles.css",
 					"/client-entry.js",
-					"/assets/*",
+					// Weekly blog screenshots live in R2 (COMMUNITY_ASSETS, blog-images/).
+					"/images/blog/*",
 				],
 			},
 			"durable_objects": {
@@ -429,6 +444,11 @@
 						"class_name": "PackageRealtimeSession",
 						"name": "PACKAGE_REALTIME_SESSION",
 						"script_name": "kody-runtime",
+					},
+					{
+						"class_name": "PackageAppRateLimitBucket",
+						"name": "PACKAGE_APP_RATE_LIMIT_BUCKET",
+						"script_name": "kody-platform",
 					},
 				],
 			},
@@ -601,6 +621,9 @@
 				{
 					"binding": "BUNDLE_ARTIFACTS_KV",
 				},
+				{
+					"binding": "CREDENTIAL_USE_CACHE_KV",
+				},
 			],
 			"r2_buckets": [
 				{
@@ -615,6 +638,11 @@
 					"binding": "REPO_SESSION_BLOBS",
 					"bucket_name": "kody-repo-session-blobs",
 				},
+				// Published package Wasm bytes, read when hydrating artifacts.
+				{
+					"binding": "PACKAGE_WASM",
+					"bucket_name": "kody-package-wasm",
+				},
 				{
 					"binding": "FILE_BLOBS",
 					"bucket_name": "kody-file-blobs",
@@ -623,11 +651,79 @@
 					"binding": "OPERATOR_BACKUPS",
 					"bucket_name": "kody-operator-backups",
 				},
+				{
+					"binding": "RECAP_ARCHIVE",
+					"bucket_name": "kody-recap-archive",
+				},
 			],
 			"vectorize": [
 				{
 					"binding": "CAPABILITY_VECTOR_INDEX",
 					"index_name": "kody-capabilities-prod",
+				},
+				{
+					"binding": "CAPABILITY_VECTOR_INDEX_0",
+					"index_name": "kody-capabilities-prod-0",
+				},
+				{
+					"binding": "CAPABILITY_VECTOR_INDEX_1",
+					"index_name": "kody-capabilities-prod-1",
+				},
+				{
+					"binding": "CAPABILITY_VECTOR_INDEX_2",
+					"index_name": "kody-capabilities-prod-2",
+				},
+				{
+					"binding": "CAPABILITY_VECTOR_INDEX_3",
+					"index_name": "kody-capabilities-prod-3",
+				},
+				{
+					"binding": "CAPABILITY_VECTOR_INDEX_4",
+					"index_name": "kody-capabilities-prod-4",
+				},
+				{
+					"binding": "CAPABILITY_VECTOR_INDEX_5",
+					"index_name": "kody-capabilities-prod-5",
+				},
+				{
+					"binding": "CAPABILITY_VECTOR_INDEX_6",
+					"index_name": "kody-capabilities-prod-6",
+				},
+				{
+					"binding": "CAPABILITY_VECTOR_INDEX_7",
+					"index_name": "kody-capabilities-prod-7",
+				},
+				{
+					"binding": "CAPABILITY_VECTOR_INDEX_8",
+					"index_name": "kody-capabilities-prod-8",
+				},
+				{
+					"binding": "CAPABILITY_VECTOR_INDEX_9",
+					"index_name": "kody-capabilities-prod-9",
+				},
+				{
+					"binding": "CAPABILITY_VECTOR_INDEX_10",
+					"index_name": "kody-capabilities-prod-10",
+				},
+				{
+					"binding": "CAPABILITY_VECTOR_INDEX_11",
+					"index_name": "kody-capabilities-prod-11",
+				},
+				{
+					"binding": "CAPABILITY_VECTOR_INDEX_12",
+					"index_name": "kody-capabilities-prod-12",
+				},
+				{
+					"binding": "CAPABILITY_VECTOR_INDEX_13",
+					"index_name": "kody-capabilities-prod-13",
+				},
+				{
+					"binding": "CAPABILITY_VECTOR_INDEX_14",
+					"index_name": "kody-capabilities-prod-14",
+				},
+				{
+					"binding": "CAPABILITY_VECTOR_INDEX_15",
+					"index_name": "kody-capabilities-prod-15",
 				},
 			],
 			"analytics_engine_datasets": [
@@ -656,12 +752,20 @@
 					"dataset": "kody_mcp_search_events",
 				},
 				{
-					"binding": "ONBOARDING_FUNNEL_EVENTS",
-					"dataset": "kody_onboarding_funnel_events",
+					"binding": "RECAP_EVENTS",
+					"dataset": "kody_recap_events",
 				},
 				{
-					"binding": "PACKAGE_APP_LEGACY_EVENTS",
-					"dataset": "kody_package_app_legacy_events",
+					"binding": "CLIENT_VERSION_EVENTS",
+					"dataset": "kody_client_version_events",
+				},
+				{
+					"binding": "D1_REPLICA_READ_EVENTS",
+					"dataset": "kody_d1_replica_read_events",
+				},
+				{
+					"binding": "ONBOARDING_FUNNEL_EVENTS",
+					"dataset": "kody_onboarding_funnel_events",
 				},
 				{
 					"binding": "JWT_SIGN_ANY_HOST_EVENTS",
@@ -682,6 +786,9 @@
 			],
 			"vars": {
 				"SENTRY_ENVIRONMENT": "production",
+				"STATUS_MANUAL_INCIDENT_ORIGIN": "https://status.kody.build",
+				"CAPABILITY_VECTOR_INDEX_LAYOUT": "single",
+				"FILES_INCLUDED_BYTES": "67108864",
 				// JSON number on purpose: buildSentryOptions reads the raw
 				// runtime env and only honors a number here (string secrets
 				// are ignored). 0 disables Sentry SDK trace sampling because
@@ -690,6 +797,14 @@
 				// capture is unaffected.
 				"SENTRY_TRACES_SAMPLE_RATE": 0,
 				"ARTIFACTS_NAMESPACE": "production",
+				// Lets the one-time package app host migration reminder (Dec 3,
+				// 2026) send. Only production sets it; see
+				// package-codemods/host-migration-reminder.ts.
+				"PACKAGE_APP_HOST_MIGRATION_REMINDER_ENABLED": "true",
+				// When https://{handle}.kody.run/{app}/ stops serving apps and
+				// only redirects to https://{app}--{handle}.kody.run/. Matches
+				// packageAppPathMountCutoverAt; unset elsewhere on purpose.
+				"PACKAGE_APP_PATH_MOUNT_CUTOVER_AT": "2026-12-17T20:45:00Z",
 				// Origin hosted package apps are served from. Must stay a
 				// separate registrable domain from APP_BASE_URL — that is what
 				// makes package code cross-site from the app origin, so
@@ -718,6 +833,10 @@
 				"FATHOM_SITE_ID": "WKKSDJGN",
 				// Public playlist whose latest Atom-feed videos may open in
 				// the site-wide `/?youtubeId=` overlay. Tests leave this unset.
+				// The kody and kody-ops orgs: their packages (newsletter consent
+				// ledger, factory cards for platform alerts) receive first-party
+				// admin events.
+				"FIRST_PARTY_ORG_IDS": "aa90d35a58288ab2f2335d601c7c171737ce161cc7ecb1676bd010e3b5a3c499,54cd0f1a2d423cf4db441b630fa8c82506d1a9ae372ec7979f29d2e25381ceb3",
 				"YOUTUBE_ALLOWED_PLAYLIST_IDS": "PLV5CVI1eNcJhP4nrJt85L7PxHjebFpDfY",
 				// Public (non-secret) Stripe Price ids for production
 				// subscriptions. Coupled to the live Stripe account: if a
@@ -747,15 +866,13 @@
 				// (DR) account. The companion S3 credentials are Worker
 				// secrets set out-of-band via the Cloudflare API.
 				"DR_EXPORT_ENABLED": "true",
-				// Shadow paced D1 backup (alongside REST export). Match live
-				// production: APP + AUDIT + JOBS (deploy still expands UUIDs
-				// from resource bindings; committed list must not omit AUDIT).
-				"DR_D1_PACED_BACKUP_ENABLED": "true",
 				// Streaming one-table drill + durable S3 report (re-enabled
 				// after KODY-AQ pause). Keep false only for emergency stop.
 				"DR_D1_PACED_RESTORE_DRILL_ENABLED": "true",
+				// Paced D1 backup sources: APP + AUDIT + JOBS (deploy expands
+				// UUIDs from resource bindings; the list must not omit AUDIT).
 				"DR_D1_PACED_SOURCES": "[{\"binding\":\"APP_DB\",\"name\":\"kody\",\"id\":\"8c1014d1-6b41-4695-a0a2-159071f0f919\"},{\"binding\":\"AUDIT_DB\",\"name\":\"kody-audit\",\"id\":\"c48f9d10-e4fc-4749-9188-82d68025284e\"},{\"binding\":\"JOBS_DB\",\"name\":\"kody-jobs\",\"id\":\"5410331e-4d25-47e4-a1e5-a248f7cc764c\"}]",
-				"SOFT_DELETE_PURGE_ENABLED": "false",
+				"SOFT_DELETE_PURGE_ENABLED": "true",
 				"DR_BACKUP_ACCOUNT_ID": "a41d50ecaf0ae0f86dd1824ef6729cb2",
 				"DR_BACKUP_BUCKET_NAME": "kody-production-backups",
 				// Public verification material shared with the DR control plane.
@@ -920,6 +1037,14 @@
 					"class_name": "DynamicCallableWorkflow",
 					"script_name": "kody-runtime",
 				},
+				// Hosted on kody-platform; origin binds it so CLI (api.kody.codes)
+				// calls of adminCredentialTransfer can start and poll it too.
+				{
+					"binding": "ORG_TRANSFER_WORKFLOWS",
+					"name": "kody-platform-preview-org-transfer",
+					"class_name": "OrgTransferApplyWorkflow",
+					"script_name": "kody-platform",
+				},
 			],
 			// Preview deploys generate per-PR worker names; the deploy config
 			// generator rewrites "kody-runtime" service/script references to the
@@ -940,7 +1065,7 @@
 					"binding": "HIGHLIGHT",
 					"service": "kody-highlight",
 				},
-				// Per-repo receive-pack write queue (repo-push-queue flag).
+				// Per-repo receive-pack write queue; every plain-repo push goes through it.
 				{
 					"binding": "REPO_PUSH_QUEUE",
 					"service": "kody-push-queue",
@@ -967,7 +1092,8 @@
 					"/.well-known/apple-app-site-association",
 					"/styles.css",
 					"/client-entry.js",
-					"/assets/*",
+					// Weekly blog screenshots live in R2 (COMMUNITY_ASSETS, blog-images/).
+					"/images/blog/*",
 				],
 			},
 			"durable_objects": {
@@ -1041,6 +1167,11 @@
 						"class_name": "PackageRealtimeSession",
 						"name": "PACKAGE_REALTIME_SESSION",
 						"script_name": "kody-runtime",
+					},
+					{
+						"class_name": "PackageAppRateLimitBucket",
+						"name": "PACKAGE_APP_RATE_LIMIT_BUCKET",
+						"script_name": "kody-platform",
 					},
 				],
 			},
@@ -1123,6 +1254,9 @@
 				{
 					"binding": "BUNDLE_ARTIFACTS_KV",
 				},
+				{
+					"binding": "CREDENTIAL_USE_CACHE_KV",
+				},
 			],
 			"r2_buckets": [
 				{
@@ -1137,6 +1271,11 @@
 					"binding": "REPO_SESSION_BLOBS",
 					"bucket_name": "kody-preview-repo-session-blobs",
 				},
+				// Published package Wasm bytes, read when hydrating artifacts.
+				{
+					"binding": "PACKAGE_WASM",
+					"bucket_name": "kody-preview-package-wasm",
+				},
 				{
 					"binding": "FILE_BLOBS",
 					"bucket_name": "kody-preview-file-blobs",
@@ -1145,11 +1284,79 @@
 					"binding": "OPERATOR_BACKUPS",
 					"bucket_name": "kody-preview-operator-backups",
 				},
+				{
+					"binding": "RECAP_ARCHIVE",
+					"bucket_name": "kody-preview-recap-archive",
+				},
 			],
 			"vectorize": [
 				{
 					"binding": "CAPABILITY_VECTOR_INDEX",
 					"index_name": "kody-capabilities-preview",
+				},
+				{
+					"binding": "CAPABILITY_VECTOR_INDEX_0",
+					"index_name": "kody-capabilities-preview-0",
+				},
+				{
+					"binding": "CAPABILITY_VECTOR_INDEX_1",
+					"index_name": "kody-capabilities-preview-1",
+				},
+				{
+					"binding": "CAPABILITY_VECTOR_INDEX_2",
+					"index_name": "kody-capabilities-preview-2",
+				},
+				{
+					"binding": "CAPABILITY_VECTOR_INDEX_3",
+					"index_name": "kody-capabilities-preview-3",
+				},
+				{
+					"binding": "CAPABILITY_VECTOR_INDEX_4",
+					"index_name": "kody-capabilities-preview-4",
+				},
+				{
+					"binding": "CAPABILITY_VECTOR_INDEX_5",
+					"index_name": "kody-capabilities-preview-5",
+				},
+				{
+					"binding": "CAPABILITY_VECTOR_INDEX_6",
+					"index_name": "kody-capabilities-preview-6",
+				},
+				{
+					"binding": "CAPABILITY_VECTOR_INDEX_7",
+					"index_name": "kody-capabilities-preview-7",
+				},
+				{
+					"binding": "CAPABILITY_VECTOR_INDEX_8",
+					"index_name": "kody-capabilities-preview-8",
+				},
+				{
+					"binding": "CAPABILITY_VECTOR_INDEX_9",
+					"index_name": "kody-capabilities-preview-9",
+				},
+				{
+					"binding": "CAPABILITY_VECTOR_INDEX_10",
+					"index_name": "kody-capabilities-preview-10",
+				},
+				{
+					"binding": "CAPABILITY_VECTOR_INDEX_11",
+					"index_name": "kody-capabilities-preview-11",
+				},
+				{
+					"binding": "CAPABILITY_VECTOR_INDEX_12",
+					"index_name": "kody-capabilities-preview-12",
+				},
+				{
+					"binding": "CAPABILITY_VECTOR_INDEX_13",
+					"index_name": "kody-capabilities-preview-13",
+				},
+				{
+					"binding": "CAPABILITY_VECTOR_INDEX_14",
+					"index_name": "kody-capabilities-preview-14",
+				},
+				{
+					"binding": "CAPABILITY_VECTOR_INDEX_15",
+					"index_name": "kody-capabilities-preview-15",
 				},
 			],
 			"analytics_engine_datasets": [
@@ -1178,12 +1385,20 @@
 					"dataset": "kody_mcp_search_events_preview",
 				},
 				{
-					"binding": "ONBOARDING_FUNNEL_EVENTS",
-					"dataset": "kody_onboarding_funnel_events_preview",
+					"binding": "RECAP_EVENTS",
+					"dataset": "kody_recap_events_preview",
 				},
 				{
-					"binding": "PACKAGE_APP_LEGACY_EVENTS",
-					"dataset": "kody_package_app_legacy_events_preview",
+					"binding": "CLIENT_VERSION_EVENTS",
+					"dataset": "kody_client_version_events_preview",
+				},
+				{
+					"binding": "D1_REPLICA_READ_EVENTS",
+					"dataset": "kody_d1_replica_read_events_preview",
+				},
+				{
+					"binding": "ONBOARDING_FUNNEL_EVENTS",
+					"dataset": "kody_onboarding_funnel_events_preview",
 				},
 				{
 					"binding": "JWT_SIGN_ANY_HOST_EVENTS",
@@ -1204,10 +1419,11 @@
 			],
 			"vars": {
 				"SENTRY_ENVIRONMENT": "preview",
+				"CAPABILITY_VECTOR_INDEX_LAYOUT": "single",
+				"FILES_INCLUDED_BYTES": "67108864",
 				"ARTIFACTS_NAMESPACE": "preview",
 				"YOUTUBE_ALLOWED_PLAYLIST_IDS": "PLV5CVI1eNcJhP4nrJt85L7PxHjebFpDfY",
 				"DR_EXPORT_ENABLED": "",
-				"DR_D1_PACED_BACKUP_ENABLED": "",
 				"DR_D1_PACED_RESTORE_DRILL_ENABLED": "",
 				"DR_D1_PACED_SOURCES": "",
 				"SOFT_DELETE_PURGE_ENABLED": "false",
@@ -1325,6 +1541,10 @@
 				},
 				{ "tag": "files-v1", "new_sqlite_classes": ["FileStore"] },
 				{ "tag": "file-rooms-v1", "new_sqlite_classes": ["FileRoom"] },
+				{
+					"tag": "app-rate-limits-v1",
+					"new_sqlite_classes": ["PackageAppRateLimitBucket"],
+				},
 			],
 			"worker_loaders": [
 				{
@@ -1339,6 +1559,11 @@
 					"binding": "DYNAMIC_CALLABLE_WORKFLOWS",
 					"name": "kody-test-dynamic-callable-workflows",
 					"class_name": "DynamicCallableWorkflow",
+				},
+				{
+					"binding": "ORG_TRANSFER_WORKFLOWS",
+					"name": "kody-test-org-transfer",
+					"class_name": "OrgTransferApplyWorkflow",
 				},
 			],
 			"assets": {
@@ -1361,7 +1586,8 @@
 					"/.well-known/apple-app-site-association",
 					"/styles.css",
 					"/client-entry.js",
-					"/assets/*",
+					// Weekly blog screenshots live in R2 (COMMUNITY_ASSETS, blog-images/).
+					"/images/blog/*",
 				],
 			},
 			"durable_objects": {
@@ -1418,6 +1644,10 @@
 					{
 						"class_name": "PackageRealtimeSession",
 						"name": "PACKAGE_REALTIME_SESSION",
+					},
+					{
+						"class_name": "PackageAppRateLimitBucket",
+						"name": "PACKAGE_APP_RATE_LIMIT_BUCKET",
 					},
 				],
 			},
@@ -1476,6 +1706,9 @@
 				{
 					"binding": "BUNDLE_ARTIFACTS_KV",
 				},
+				{
+					"binding": "CREDENTIAL_USE_CACHE_KV",
+				},
 			],
 			// Like the D1 database above, the test env reuses the preview
 			// bucket name; local runs and vitest-plugin simulate it.
@@ -1492,6 +1725,11 @@
 					"binding": "REPO_SESSION_BLOBS",
 					"bucket_name": "kody-preview-repo-session-blobs",
 				},
+				// Published package Wasm bytes, read when hydrating artifacts.
+				{
+					"binding": "PACKAGE_WASM",
+					"bucket_name": "kody-preview-package-wasm",
+				},
 				{
 					"binding": "FILE_BLOBS",
 					"bucket_name": "kody-preview-file-blobs",
@@ -1499,6 +1737,10 @@
 				{
 					"binding": "OPERATOR_BACKUPS",
 					"bucket_name": "kody-preview-operator-backups",
+				},
+				{
+					"binding": "RECAP_ARCHIVE",
+					"bucket_name": "kody-preview-recap-archive",
 				},
 			],
 			"images": {
@@ -1529,7 +1771,6 @@
 				"STRIPE_PRO_YEARLY_PRICE_ID": "price_pro_yearly",
 				"STRIPE_API_BASE_URL": "https://stripe.mock",
 				"DR_EXPORT_ENABLED": "",
-				"DR_D1_PACED_BACKUP_ENABLED": "",
 				"DR_D1_PACED_RESTORE_DRILL_ENABLED": "",
 				"DR_D1_PACED_SOURCES": "",
 				"SOFT_DELETE_PURGE_ENABLED": "false",

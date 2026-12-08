@@ -7,6 +7,7 @@ import {
 import { hostname } from 'node:os'
 import { dirname } from 'node:path'
 import { isScopedApiToken, notAuthenticatedMessage } from './api-token.js'
+import { SavedCredentialExpiredError } from './cli-credential.js'
 import {
 	accessTokenSkewMs,
 	cliRedirectUrl,
@@ -156,8 +157,10 @@ function deviceCredentials(input: {
 	scopes: Array<string>
 	previous?: StoredCredentials
 	org?: string
+	orgBinding?: 'org' | 'user'
 }): StoredCredentials {
 	const org = input.org ?? input.previous?.org
+	const orgBinding = input.orgBinding ?? input.previous?.orgBinding
 	return {
 		version: 1,
 		mcpUrl: input.mcpUrl,
@@ -172,6 +175,8 @@ function deviceCredentials(input: {
 		tokenType: 'bearer',
 		expiresAt: input.expiresAt,
 		scope: input.scopes.join(' '),
+		apiUrl: new URL(input.apiUrl).origin,
+		...(orgBinding ? { orgBinding } : {}),
 	}
 }
 
@@ -185,6 +190,7 @@ async function mintDeviceToken(input: {
 	expiresAt?: number
 	scopes: Array<string>
 	loginOrg?: string
+	orgBinding?: 'org' | 'user'
 }> {
 	const minted = await openApiRequest({
 		token: input.oauthAccessToken,
@@ -202,6 +208,7 @@ async function mintDeviceToken(input: {
 		expires_at?: unknown
 		scopes?: unknown
 		login_org?: { slug?: unknown } | null
+		org_binding?: unknown
 	}
 	if (
 		typeof record.token !== 'string' ||
@@ -222,16 +229,22 @@ async function mintDeviceToken(input: {
 		typeof record.login_org?.slug === 'string' && record.login_org.slug.trim()
 			? record.login_org.slug.trim()
 			: undefined
+	const orgBinding =
+		record.org_binding === 'user' || record.org_binding === 'org'
+			? record.org_binding
+			: undefined
 	return {
 		token: record.token,
 		...(Number.isFinite(expiresAt) ? { expiresAt } : {}),
 		scopes,
 		...(loginOrg ? { loginOrg } : {}),
+		...(orgBinding ? { orgBinding } : {}),
 	}
 }
 
 export async function refreshStoredCredentials(input: {
 	credentials: StoredCredentials
+	org?: string
 	backend?: SecretBackend
 	resolution?: StoreResolution
 	now?: number
@@ -241,9 +254,25 @@ export async function refreshStoredCredentials(input: {
 	const { credentials } = input
 	if (isScopedApiToken(credentials.accessToken)) {
 		if (!isAccessTokenExpired(credentials, input.now)) return credentials
+		if (credentials.oidc) {
+			const { reexchangeOidcCredentials } = await import('./oidc-exchange.js')
+			const exchanged = await reexchangeOidcCredentials({
+				credentials,
+				...(input.fetchFn ? { fetchFn: input.fetchFn } : {}),
+				...(input.backend ? { backend: input.backend } : {}),
+				...(input.resolution ? { resolution: input.resolution } : {}),
+			})
+			if (exchanged) return exchanged
+			// A manual exchange cannot renew, so use it until it actually expires.
+			const now = input.now ?? Date.now()
+			if (credentials.expiresAt && now < credentials.expiresAt) {
+				return credentials
+			}
+			throw new SavedCredentialExpiredError(credentials)
+		}
 		const slid = await adoptSlidingDeviceExpiry(input)
 		if (slid) return slid
-		throw new Error('Stored API token expired. Run `kody login`.')
+		throw new SavedCredentialExpiredError(credentials)
 	}
 	if (!credentials.refreshToken) {
 		throw new Error('No refresh token is stored. Run `kody login`.')
@@ -254,7 +283,7 @@ export async function refreshStoredCredentials(input: {
 		refreshToken: credentials.refreshToken,
 		fetchFn: input.fetchFn,
 	})
-	const apiUrl = input.apiUrl ?? defaultApiUrl
+	const apiUrl = input.apiUrl ?? credentials.apiUrl ?? defaultApiUrl
 	const device = await mintDeviceToken({
 		apiUrl,
 		oauthAccessToken: refreshed.accessToken,
@@ -270,8 +299,12 @@ export async function refreshStoredCredentials(input: {
 		scopes: device.scopes,
 		previous: credentials,
 		org: credentials.org ?? device.loginOrg,
+		orgBinding: device.orgBinding,
 	})
-	saveCredentials(next, input.backend, input.resolution, { activate: false })
+	saveCredentials(next, input.backend, input.resolution, {
+		activate: false,
+		apiUrl,
+	})
 	return next
 }
 
@@ -293,9 +326,20 @@ export async function resolvePendingOrgSlug(input: {
 	}) => Promise<string>
 }): Promise<string | null> {
 	const mcpUrl = input.mcpUrl ?? defaultMcpUrl
-	const snapshot = loadCredentialStore(mcpUrl, input.backend, input.resolution)
+	const storeOptions = input.apiUrl ? { apiUrl: input.apiUrl } : undefined
+	const snapshot = loadCredentialStore(
+		mcpUrl,
+		input.backend,
+		input.resolution,
+		storeOptions,
+	)
 	if (!snapshot?.pending) return snapshot?.activeOrg ?? null
-	let pending = loadPendingCredentials(mcpUrl, input.backend, input.resolution)
+	let pending = loadPendingCredentials(
+		mcpUrl,
+		input.backend,
+		input.resolution,
+		storeOptions,
+	)
 	if (!pending) return snapshot.activeOrg ?? null
 	if (isAccessTokenExpired(pending, input.now)) {
 		if (!pending.refreshToken) return null
@@ -319,7 +363,13 @@ export async function resolvePendingOrgSlug(input: {
 			accessToken: pending.accessToken,
 			fetchFn: input.fetchFn,
 		})
-		promotePendingOrg(mcpUrl, slug, input.backend, input.resolution)
+		promotePendingOrg(
+			mcpUrl,
+			slug,
+			input.backend,
+			input.resolution,
+			storeOptions,
+		)
 		return slug
 	} catch {
 		return null
@@ -330,6 +380,7 @@ export async function ensureFreshCredentials(input: {
 	mcpUrl?: string
 	apiUrl?: string
 	org?: string
+	allowUserOwnedFallback?: boolean
 	backend?: SecretBackend
 	resolution?: StoreResolution
 	now?: number
@@ -352,11 +403,15 @@ export async function ensureFreshCredentials(input: {
 	})
 	const credentials = loadCredentials(mcpUrl, input.backend, input.resolution, {
 		org: input.org,
+		allowUserOwnedFallback:
+			input.allowUserOwnedFallback ??
+			process.env.KODY_CREDENTIAL_SOURCE !== 'login',
+		...(input.apiUrl ? { apiUrl: input.apiUrl } : {}),
 	})
 	if (!credentials) {
 		if (input.org) {
 			throw new Error(
-				`No login stored for org "${input.org}". Run \`kody login --org ${input.org}\` (or \`kody org use ${input.org}\` after logging in).`,
+				`No login stored for org "${input.org}". Run \`kody login --org ${input.org}\` (or \`kody auth bootstrap --code …\` / \`kody org use ${input.org}\` after logging in).`,
 			)
 		}
 		throw new Error(notAuthenticatedMessage())
@@ -366,6 +421,7 @@ export async function ensureFreshCredentials(input: {
 	}
 	return await refreshStoredCredentials({
 		credentials,
+		org: input.org,
 		backend: input.backend,
 		resolution: input.resolution,
 		now: input.now,
@@ -397,6 +453,7 @@ export async function ensureOpenApiCredentials(
 
 async function adoptSlidingDeviceExpiry(input: {
 	credentials: StoredCredentials
+	org?: string
 	backend?: SecretBackend
 	resolution?: StoreResolution
 	now?: number
@@ -404,36 +461,51 @@ async function adoptSlidingDeviceExpiry(input: {
 	apiUrl?: string
 }): Promise<StoredCredentials | null> {
 	const { credentials } = input
-	try {
-		const current = await openApiGet({
-			token: credentials.accessToken,
-			apiUrl: input.apiUrl ?? defaultApiUrl,
-			path: 'v1/tokens/current',
-			fetchFn: input.fetchFn,
-			...(credentials.org ? { org: credentials.org } : {}),
-		})
-		if (!current || typeof current !== 'object' || Array.isArray(current)) {
-			return null
-		}
-		const expiresAt = Date.parse(
-			typeof (current as { expires_at?: unknown }).expires_at === 'string'
-				? (current as { expires_at: string }).expires_at
-				: '',
-		)
-		const now = input.now ?? Date.now()
-		if (!Number.isFinite(expiresAt) || expiresAt <= now) return null
-		const next = { ...credentials, expiresAt }
-		saveCredentials(next, input.backend, input.resolution, { activate: false })
-		return next
-	} catch (error) {
-		if (
-			error instanceof OpenApiError &&
-			(error.status === 401 || error.status === 403)
-		) {
-			return null
-		}
-		throw error
+	const probeOrgs: Array<string | undefined> = []
+	if (input.org) probeOrgs.push(input.org)
+	if (credentials.org && credentials.org !== input.org) {
+		probeOrgs.push(credentials.org)
 	}
+	if (probeOrgs.length === 0) probeOrgs.push(undefined)
+	const apiUrl = input.apiUrl ?? credentials.apiUrl ?? defaultApiUrl
+	for (let i = 0; i < probeOrgs.length; i += 1) {
+		const probeOrg = probeOrgs[i]
+		try {
+			const current = await openApiGet({
+				token: credentials.accessToken,
+				apiUrl,
+				path: 'v1/tokens/current',
+				fetchFn: input.fetchFn,
+				...(probeOrg ? { org: probeOrg } : {}),
+			})
+			if (!current || typeof current !== 'object' || Array.isArray(current)) {
+				return null
+			}
+			const expiresAt = Date.parse(
+				typeof (current as { expires_at?: unknown }).expires_at === 'string'
+					? (current as { expires_at: string }).expires_at
+					: '',
+			)
+			const now = input.now ?? Date.now()
+			if (!Number.isFinite(expiresAt) || expiresAt <= now) return null
+			const next = { ...credentials, apiUrl: new URL(apiUrl).origin, expiresAt }
+			saveCredentials(next, input.backend, input.resolution, {
+				activate: false,
+				apiUrl,
+			})
+			return next
+		} catch (error) {
+			if (
+				error instanceof OpenApiError &&
+				(error.status === 401 || error.status === 403)
+			) {
+				if (i + 1 < probeOrgs.length) continue
+				return null
+			}
+			throw error
+		}
+	}
+	return null
 }
 
 function startCallbackServer(redirectUri: URL): Promise<Server> {
@@ -628,6 +700,7 @@ async function finishLoginWithOAuthTokens(input: FinishLoginInput) {
 				mcpUrl,
 				options.backend,
 				options.resolution,
+				{ apiUrl },
 			)
 			if (existing && Object.keys(existing.orgs).length > 0) {
 				input.fail('failed')
@@ -646,15 +719,19 @@ async function finishLoginWithOAuthTokens(input: FinishLoginInput) {
 		expiresAt: device.expiresAt,
 		scopes: device.scopes,
 		org,
+		orgBinding: device.orgBinding,
 	})
 	let saved: ReturnType<typeof saveCredentials>
 	try {
-		saved = saveCredentials(credentials, options.backend, options.resolution)
+		saved = saveCredentials(credentials, options.backend, options.resolution, {
+			apiUrl,
+		})
 	} catch (error) {
 		input.fail('save_failed')
 		if (isCredentialFolderError(error)) {
 			throw new CredentialDirError({
-				dir: credentialDir ?? credentialDirFor(mcpUrl, options.resolution),
+				dir:
+					credentialDir ?? credentialDirFor(mcpUrl, options.resolution, apiUrl),
 				cause: redactError(error),
 				phase: 'save',
 				...(options.platform ? { platform: options.platform } : {}),

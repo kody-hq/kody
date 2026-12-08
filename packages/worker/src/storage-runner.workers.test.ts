@@ -1,3 +1,7 @@
+import {
+	resetIsolateState,
+	settleIsolateState,
+} from '@kody-internal/shared/isolate-state-test-support.ts'
 import { env } from 'cloudflare:workers'
 import { runInDurableObject } from 'cloudflare:test'
 import { expect, test } from 'vitest'
@@ -7,8 +11,6 @@ import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import { ensureEntitlementTestSchema } from '#worker/entitlements/test-schema.ts'
 import { userMeterRpc } from '#worker/entitlements/user-meter-client.ts'
 import {
-	clearStorageBucketRegistrationDedupeForTests,
-	flushStorageBucketRegistrationsForTests,
 	listUserStorageBucketEstimates,
 	listUserStorageBucketIds,
 	registerStorageBucket,
@@ -23,21 +25,27 @@ import {
 	createStorageKodyTools,
 	createExecuteStorageId,
 	emptyStorageRunnerEstimatedBytes,
+	isMissingStorageRunnerMethodError,
 	readOnlyStorageSqlDeniedMessage,
 	StorageRunner,
 	storageRunnerRpc,
+	storageRunnerTransferStub,
 	storageValueNotCloneableMessage,
 } from './storage-runner.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import { ensureUsageRollupsTestSchema } from '#worker/usage/test-schema.ts'
 
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
-import { storageSqlParitySteps } from '@kody-internal/shared/storage-sql-parity.fixture.ts'
+import {
+	storageSqlBatchParitySteps,
+	storageSqlParitySteps,
+} from '@kody-internal/shared/storage-sql-parity.fixture.ts'
+import { runStorageKvContract } from '@kody-internal/shared/storage-kv-contract.fixture.ts'
 
 async function ensureStorageRunnerTestSchema() {
 	await ensureUserStorageBucketsTestSchema(env.APP_DB)
 	await ensureUsageRollupsTestSchema(env.APP_DB)
-	clearStorageBucketRegistrationDedupeForTests()
+	resetIsolateState()
 }
 
 function proStorageLimit() {
@@ -53,7 +61,7 @@ async function seedPlannedStorageUser(
 ) {
 	await ensureEntitlementTestSchema(env.APP_DB)
 	await ensureUsageRollupsTestSchema(env.APP_DB)
-	clearStorageBucketRegistrationDedupeForTests()
+	resetIsolateState()
 	const email = `${prefix}-${crypto.randomUUID()}@example.com`
 	const userId = testStableUserIdFromEmail(email)
 	const username = `storage-${crypto.randomUUID().slice(0, 8)}`
@@ -136,7 +144,7 @@ async function entitlementRejection(promise: Promise<unknown>) {
 }
 
 async function bucketIds(userId: string) {
-	await flushStorageBucketRegistrationsForTests()
+	await settleIsolateState()
 	return listUserStorageBucketIds({ env, userId: ownerIdFromStored(userId) })
 }
 
@@ -190,6 +198,35 @@ test('storage runner exportStorage with maxBytes pages large values in bounded c
 	expect(unbounded.truncated).toBe(false)
 })
 
+test('a frozen storage runner still exports and clears for the transfer but refuses package reads and clears', async () => {
+	await ensureStorageRunnerTestSchema()
+	const storageId = createExecuteStorageId()
+	const runner = runnerFor('user-frozen-transfer', storageId)
+	const transfer = storageRunnerTransferStub({
+		env,
+		userId: ownerIdFromStored('user-frozen-transfer'),
+		storageId,
+	})
+	await runner.setValue({ key: 'kept', value: 1 })
+	await transfer.freezeForTransfer({ ttlMs: 60_000 })
+	await expect(transfer.exportStorage({ pageSize: 10 })).resolves.toMatchObject(
+		{
+			entries: [{ key: 'kept', value: 1 }],
+		},
+	)
+	await expect(runner.listValues({ pageSize: 10 })).rejects.toThrow(
+		/storage_moving/,
+	)
+	await expect(runner.clearStorage()).rejects.toThrow(/storage_moving/)
+	await expect(transfer.clearStorageForTransfer()).resolves.toEqual({
+		ok: true,
+	})
+	await transfer.unfreezeForTransfer()
+	await expect(runner.listValues({ pageSize: 10 })).resolves.toMatchObject({
+		entries: [],
+	})
+})
+
 test('storage runner write tools enforce storage byte entitlements for planned users', async () => {
 	const limit = proStorageLimit()
 	const pro = await seedPlannedStorageUser('storage-planned', 'pro', limit)
@@ -224,6 +261,186 @@ test('storage runner write tools enforce storage byte entitlements for planned u
 	await expect(
 		maxTools.storageSet({ key: 'new-key', value: 'new-value' }),
 	).resolves.toEqual({ ok: true, key: 'new-key' })
+})
+
+async function seedBucketNearLimit(prefix: string, roomBytes: number) {
+	const limit = proStorageLimit()
+	const user = await seedPlannedStorageUser(prefix, 'pro', 0)
+	const storageId = createExecuteStorageId()
+	const runner = runnerFor(user.userId, storageId)
+	await runner.setValue({ key: 'seed', value: 'seed' })
+	const seededBytes = (await runner.getEstimatedBytes()).estimatedBytes
+	// Leave exactly `roomBytes` of growth for this bucket.
+	await setMeterBytes(user.userId, limit - seededBytes - roomBytes)
+	const tools = writableStorageTools({
+		env,
+		...user,
+		storageId,
+		writable: true,
+	})
+	return { ...user, limit, storageId, runner, tools, seededBytes }
+}
+
+test('in-write storage check rolls back key/value writes that exceed the limit', async () => {
+	const { runner, tools, limit, seededBytes } = await seedBucketNearLimit(
+		'storage-inwrite-kv',
+		64_000,
+	)
+	await expect(
+		tools.storageSet({ key: 'small', value: 'fits' }),
+	).resolves.toEqual({ ok: true, key: 'small' })
+
+	const sizeBefore = (await runner.getEstimatedBytes()).estimatedBytes
+	const denied = await entitlementRejection(
+		tools.storageSet({ key: 'big', value: 'x'.repeat(200_000) }),
+	)
+	expect(denied.details).toMatchObject({
+		resource: 'storage_bytes',
+		plan: 'pro',
+		limit,
+	})
+	expect(denied.details.current).toBe(limit - seededBytes - 64_000 + sizeBefore)
+	await expect(runner.getValue({ key: 'big' })).resolves.toEqual({
+		key: 'big',
+		value: null,
+	})
+	await expect(runner.getEstimatedBytes()).resolves.toEqual({
+		estimatedBytes: sizeBefore,
+	})
+
+	// Shrinking writes stay allowed.
+	await expect(tools.storageSet({ key: 'small', value: '' })).resolves.toEqual({
+		ok: true,
+		key: 'small',
+	})
+	await expect(tools.storageDelete({ key: 'small' })).resolves.toMatchObject({
+		ok: true,
+		deleted: true,
+	})
+})
+
+test('limited set times the real StorageRunner RPC without changing the write result', async () => {
+	await ensureStorageRunnerTestSchema()
+	const runner = runnerFor('user-timed-limited-set')
+	const timing: Array<{ name: string; durationMs: number }> = []
+	const payload = { key: 'key', value: 'value', maxDatabaseBytes: 1_000_000 }
+	const timed = await runner.setValueWithinLimit(payload, timing)
+	expect(timed).toMatchObject({
+		withinLimit: true,
+		result: { ok: true, key: 'key' },
+	})
+	expect(timing).toEqual([
+		{ name: 'storage_set_setup', durationMs: expect.any(Number) },
+		{ name: 'storage_set_post_write', durationMs: expect.any(Number) },
+		{ name: 'storage_set_to_do_entry', durationMs: expect.any(Number) },
+		{ name: 'storage_set_sqlite', durationMs: expect.any(Number) },
+	])
+	const untimed = await runner.setValueWithinLimit(payload)
+	expect(untimed).not.toHaveProperty('writeTiming')
+	expect(untimed).toMatchObject({
+		withinLimit: true,
+		result: { ok: true, key: 'key' },
+	})
+})
+
+test('in-write storage check rolls back SQL writes and keeps RETURNING rows', async () => {
+	const { runner, tools } = await seedBucketNearLimit(
+		'storage-inwrite-sql',
+		64_000,
+	)
+	await tools.storageSql({
+		query:
+			'CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY, body TEXT)',
+	})
+	await expect(
+		tools.storageSql({
+			query: 'INSERT INTO notes (body) VALUES (?), (?) RETURNING id, body',
+			params: ['a', 'b'],
+		}),
+	).resolves.toMatchObject({
+		columns: ['id', 'body'],
+		rows: [
+			{ id: 1, body: 'a' },
+			{ id: 2, body: 'b' },
+		],
+		rowCount: 2,
+	})
+
+	const sizeBefore = (await runner.getEstimatedBytes()).estimatedBytes
+	await entitlementRejection(
+		tools.storageSql({
+			query: 'INSERT INTO notes (body) VALUES (?) RETURNING id',
+			params: ['y'.repeat(200_000)],
+		}),
+	)
+	await expect(
+		tools.storageSql({ query: 'SELECT COUNT(*) AS count FROM notes' }),
+	).resolves.toMatchObject({ rows: [{ count: 2 }] })
+	await expect(runner.getEstimatedBytes()).resolves.toEqual({
+		estimatedBytes: sizeBefore,
+	})
+
+	await expect(
+		tools.storageSql({
+			query: 'DELETE FROM notes WHERE id = ? RETURNING id',
+			params: [1],
+		}),
+	).resolves.toMatchObject({ rows: [{ id: 1 }] })
+	await expect(
+		tools.storageSql({ query: 'DELETE FROM notes' }),
+	).resolves.toMatchObject({ rowsWritten: 1 })
+})
+
+test('in-write storage check bounds concurrent writes to one bucket', async () => {
+	const room = 250_000
+	const { userId, email, storageId, runner, limit, seededBytes } =
+		await seedBucketNearLimit('storage-inwrite-concurrent', room)
+	// Separate tool instances (no shared run cache), like parallel runs.
+	const writes = Array.from({ length: 6 }, (_, index) =>
+		writableStorageTools({
+			env,
+			userId,
+			email,
+			storageId,
+			writable: true,
+		}).storageSet({ key: `chunk-${index}`, value: 'z'.repeat(100_000) }),
+	)
+	const results = await Promise.allSettled(writes)
+	const accepted = results.filter((result) => result.status === 'fulfilled')
+	const rejected = results.filter((result) => result.status === 'rejected')
+	expect(accepted.length).toBeGreaterThan(0)
+	expect(rejected.length).toBeGreaterThan(0)
+	for (const result of rejected) {
+		expect(result.reason).toBeInstanceOf(EntitlementLimitError)
+	}
+	const { estimatedBytes } = await runner.getEstimatedBytes()
+	expect(estimatedBytes).toBeLessThanOrEqual(seededBytes + room)
+	expect(limit - seededBytes - room + estimatedBytes).toBeLessThanOrEqual(limit)
+})
+
+test('a StorageRunner without an RPC method is detected before it runs', async () => {
+	// Exercise workerd's real missing-RPC-method TypeError via a dynamic
+	// WorkerEntrypoint stub instead of the Vitest Durable Object wrapper, which
+	// logs every rejected DO RPC property lookup as an uncaught exception.
+	const worker = env.LOADER.get('missing-rpc-method-test', () => ({
+		compatibilityDate: '2026-01-28',
+		mainModule: 'index.js',
+		modules: {
+			'index.js':
+				'import { WorkerEntrypoint } from "cloudflare:workers"; export class Entry extends WorkerEntrypoint {}',
+		},
+	}))
+	const entrypoint = worker.getEntrypoint('Entry') as unknown as {
+		notARealStorageMethod: () => Promise<unknown>
+	}
+	const error = await entrypoint.notARealStorageMethod().then(
+		() => null,
+		(thrown: unknown) => thrown,
+	)
+	expect(
+		isMissingStorageRunnerMethodError(error, 'notARealStorageMethod'),
+	).toBe(true)
+	expect(isMissingStorageRunnerMethodError(error, 'otherMethod')).toBe(false)
 })
 
 test('storage runner storage byte entitlement aggregates only inventoried user buckets', async () => {
@@ -309,7 +526,7 @@ test('storage byte entitlement composes repo-session workspace estimates', async
 		waitUntil: (promise) => pending.push(promise),
 	})
 	await Promise.all(pending)
-	await flushStorageBucketRegistrationsForTests()
+	await settleIsolateState()
 
 	const runnerBytes = (await runner.getEstimatedBytes()).estimatedBytes
 	const sessionBytes = (
@@ -380,19 +597,24 @@ test('storage runner supports raw SQL with explicit writable access', async () =
 
 test('sqlQuery matches the shared mock parity steps', async () => {
 	await ensureStorageRunnerTestSchema()
-	const runner = runnerFor('user-123', createExecuteStorageId())
+	const storageId = createExecuteStorageId()
+	const runner = runnerFor('user-123', storageId)
+	// A rejection that crosses the test RPC stub is also logged by workerd as
+	// an `uncaught exception`, so the failing steps run inside the Durable
+	// Object, against the same database as the passing steps.
+	const failingStub = storageRunnerStub('user-123', storageId)
 	for (const step of storageSqlParitySteps) {
-		const run = runner.sqlQuery({
-			query: step.query,
-			params: step.params,
-			writable: true,
-		})
+		const input = { query: step.query, params: step.params, writable: true }
 		if ('error' in step) {
-			await expect(run, step.query).rejects.toThrow(step.error)
+			await runInDurableObject(failingStub, async (instance: StorageRunner) => {
+				await expect(instance.sqlQuery(input), step.query).rejects.toThrow(
+					step.error,
+				)
+			})
 			continue
 		}
 		const { rows, firstRow, ...expected } = step.result
-		const actual = await run
+		const actual = await runner.sqlQuery(input)
 		const { rows: actualRows, ...actualRest } = actual
 		expect(Object.keys(actual).sort(), step.query).toEqual(
 			[...Object.keys(expected), 'rows'].sort(),
@@ -402,6 +624,85 @@ test('sqlQuery matches the shared mock parity steps', async () => {
 		if (firstRow) expect(actualRows[0], step.query).toEqual(firstRow)
 		expect(actualRows, step.query).toHaveLength(expected.rowCount)
 	}
+})
+
+test('sqlBatch matches mock parity including indexed rollback and validation', async () => {
+	const { tools } = await seedBucketNearLimit('storage-batch-parity', 2_000_000)
+	const batch = tools.storageSqlBatch!
+	for (const step of storageSqlBatchParitySteps) {
+		const result = batch({ statements: step.statements })
+		if ('error' in step) {
+			await expect(result).rejects.toThrow(step.error)
+		} else {
+			const results = await result
+			expect(results.map((item) => item.rows)).toEqual(step.rows)
+			for (const [index, item] of results.entries()) {
+				expect(item).toEqual({
+					columns: expect.any(Array),
+					rows: step.rows[index],
+					rowCount: step.rows[index]?.length,
+					rowsRead: expect.any(Number),
+					rowsWritten: expect.any(Number),
+					truncated: false,
+					warning: null,
+				})
+			}
+		}
+	}
+})
+
+test.each([0, 1])(
+	'sqlBatch rolls back on a storage byte limit at index %i',
+	async (index) => {
+		const { tools, runner } = await seedBucketNearLimit(
+			`storage-batch-size-${index}`,
+			64_000,
+		)
+		await tools.storageSql({
+			query: 'create table if not exists batch_notes (body text)',
+		})
+		const sizeBefore = await runner.getEstimatedBytes()
+		const small = {
+			query: 'insert into batch_notes values (?)',
+			params: ['small'],
+		}
+		const large = {
+			query: 'insert into batch_notes values (?)',
+			params: ['x'.repeat(200_000)],
+		}
+		const error = await entitlementRejection(
+			tools.storageSqlBatch!({
+				statements: index === 0 ? [large, small] : [small, large],
+			}),
+		)
+		expect(error.message).toContain(`statement index ${index}`)
+		await expect(
+			tools.storageSql({ query: 'select * from batch_notes' }),
+		).resolves.toMatchObject({ rows: [] })
+		await expect(runner.getEstimatedBytes()).resolves.toEqual(sizeBefore)
+	},
+)
+
+test('select-only sqlBatch still works when the account exceeds its byte entitlement', async () => {
+	const { tools } = await seedBucketNearLimit(
+		'storage-batch-over-limit',
+		-64_000,
+	)
+	const read = { query: 'SELECT ? AS note', params: ['alpha'] }
+	await expect(
+		tools.storageSqlBatch!({
+			statements: [read, { ...read, params: ['beta'] }],
+		}),
+	).resolves.toMatchObject([
+		{ rows: [{ note: 'alpha' }] },
+		{ rows: [{ note: 'beta' }] },
+	])
+	const denied = await entitlementRejection(
+		tools.storageSqlBatch!({
+			statements: [read, { query: 'CREATE TABLE batch_denied (id INTEGER)' }],
+		}),
+	)
+	expect(denied.message).toContain('statement index 1')
 })
 
 test('sqlQuery caps large result sets and still finishes RETURNING writes', async () => {
@@ -477,7 +778,7 @@ test('sqlQuery caps large result sets and still finishes RETURNING writes', asyn
 	expect(count.rows[0]).toEqual({ n: returningOverCap })
 })
 
-test('storage runner enforces read-only SQL policy for mutations, multi-statement queries, and literal semicolons', async () => {
+test('storage runner enforces read-only SQL policy for mutations, CTE writes, multi-statement queries, and literal semicolons', async () => {
 	await ensureStorageRunnerTestSchema()
 	const storageId = createExecuteStorageId()
 	const runner = runnerFor('user-123', storageId)
@@ -499,6 +800,24 @@ test('storage runner enforces read-only SQL policy for mutations, multi-statemen
 		key: 'counter',
 		value: 1,
 	})
+
+	await expectReadOnlyDenied(
+		'with x as (select 2 as value) insert into counters (value) select value from x',
+	)
+	await expectReadOnlyDenied(
+		'WITH x AS (SELECT 1 AS n) SELECT n FROM x; DELETE FROM sqlite_schema',
+	)
+	await expectReadOnlyDenied(
+		'select $a(") as ok; delete from counters; select $b(")',
+	)
+	for (const query of [
+		'WITH t AS (SELECT 1 AS n) SELECT n FROM t',
+		'with t as (select 1 as n) select n from t',
+	]) {
+		await expect(
+			runner.sqlQuery({ query, writable: false }),
+		).resolves.toMatchObject({ rows: [{ n: 1 }], rowsWritten: 0 })
+	}
 
 	await expect(
 		runner.sqlQuery({ query: "select 'a;b' as val", writable: false }),
@@ -714,7 +1033,7 @@ test('clearStorage during account-deletion purge must not recreate ownership row
 
 	// Account deletion often runs in a fresh isolate, so in-memory dedupe
 	// cannot paper over a clearStorage registration race.
-	clearStorageBucketRegistrationDedupeForTests()
+	resetIsolateState()
 
 	// Hold any ownership upsert until after the D1 delete so a fire-and-forget
 	// clearStorage registration cannot win the race before the assertion.
@@ -753,4 +1072,39 @@ test('clearStorage during account-deletion purge must not recreate ownership row
 	} finally {
 		releaseInsert()
 	}
+})
+
+test('StorageRunner key-value methods match the shared kody dev contract', async () => {
+	await ensureStorageRunnerTestSchema()
+	const userId = ownerIdFromStored(`storage-kv-contract-${crypto.randomUUID()}`)
+	const runner = createMeteredDurableObjectStub({
+		env: { USAGE_EVENTS: { writeDataPoint() {} } },
+		userId,
+		doClass: 'StorageRunner',
+		stub: storageRunnerNamespace.get(
+			storageRunnerNamespace.idFromName(
+				storageRunnerDurableObjectName(userId, createExecuteStorageId()),
+			),
+		),
+	})
+	const results = await runStorageKvContract({
+		get: async (key) => (await runner.getValue({ key })).value,
+		set: async (key, value) => {
+			await runner.setValue({ key, value })
+		},
+		delete: async (key) => (await runner.deleteValue({ key })).deleted,
+		// Stored values are `unknown`, which the RPC stub types as never.
+		list: async (input) =>
+			(
+				(await runner.listValues({
+					prefix: input?.prefix ?? null,
+				})) as unknown as { entries: Array<{ key: string; value: unknown }> }
+			).entries,
+		clear: async () => {
+			await runner.clearStorage()
+		},
+	})
+	expect(results.map(({ step, actual }) => ({ step, value: actual }))).toEqual(
+		results.map(({ step, expected }) => ({ step, value: expected })),
+	)
 })

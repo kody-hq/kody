@@ -18,10 +18,13 @@ import {
 	PackageRepoTabPanel,
 	renderPackageRepoChrome,
 } from '../components/package-repo-nav.tsx'
-import { cardCss, cardTitleCss } from '#universal/styles/style-primitives.ts'
-import { colors, spacing } from '#universal/styles/tokens.ts'
+import { cardTitleCss, getCardCss } from '#universal/styles/style-primitives.ts'
+import { spacing } from '#universal/styles/tokens.ts'
 import { detailArticleCss } from '../components/community-detail-sections.tsx'
-import { packageCredentialsQueryFilter } from '../package-credentials-cache.ts'
+import {
+	packageCredentialsQueryFilter,
+	packageMappingPickerKey,
+} from '../package-credentials-cache.ts'
 import { postPackageCredentialChanges } from '../package-credential-changes.ts'
 import type {
 	PackageCredentialsEnablementAction,
@@ -64,8 +67,9 @@ function renderViewError(input: { pageUrl: string; error: string }) {
 			role="alert"
 			data-testid="package-credentials-error"
 			css={{
-				...cardCss,
-				borderLeft: `4px solid ${colors.danger}`,
+				...getCardCss({
+					accentEdge: { side: 'left', tone: 'danger', width: 'lg' },
+				}),
 				justifyItems: 'start',
 				gap: spacing.sm,
 			}}
@@ -101,6 +105,9 @@ export function PackageCredentialsRoute({
 	) => {
 		const filter = packageCredentialsQueryFilter(postedTo)
 		await client.cancelQueries(filter)
+		await client.resetQueries({
+			queryKey: packageMappingPickerKey(postedTo),
+		})
 		client.setQueriesData<{
 			payload: PackageCredentialsLoaderData
 		}>(filter, (cached) =>
@@ -150,6 +157,7 @@ export function PackageCredentialsRoute({
 				`${enablementMutation.variables?.action.trigger.kind}:${enablementMutation.variables?.action.trigger.name}`)
 			: null
 	const editor = usePackageMappingEditor(username, {
+		actorKey,
 		readPage: () => ({ username, kodyId, orgSlug: username }),
 		onSaved: (view, postedTo) => replaceView(view, { ...postedTo, actorKey }),
 	})
@@ -168,6 +176,7 @@ export function PackageCredentialsRoute({
 				viewerCanManageAccess: shell?.viewerCanManageAccess ?? false,
 				viewerCanSeeConnectedPeople:
 					shell?.viewerCanSeeConnectedPeople ?? false,
+				openMergeRequestCount: shell?.openMergeRequestCount,
 				active: path.tab,
 				filesHref: getPackageTreeHref({
 					username,

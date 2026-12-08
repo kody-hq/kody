@@ -7,6 +7,8 @@ import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { logAuditEventSpy } from '#worker/test-support/audit-log-spy.ts'
+import { packageSecurityAuditCriterionIds } from '#universal/package-security-audit-rubric.ts'
+import { packageSecurityAuditGrades } from '#worker/package-capabilities/security-audit.test-support.ts'
 
 const mockModule = vi.hoisted(() => ({
 	getSavedPackageById: vi.fn(),
@@ -16,6 +18,12 @@ const mockModule = vi.hoisted(() => ({
 	insertPackageSecurityAudit: vi.fn(),
 	getPendingWentPublicApproval: vi.fn(),
 	attemptSelfPublish: vi.fn(),
+	getCommunityListingByOwnerAndPackage: vi.fn(),
+}))
+
+vi.mock('#worker/community/repo.ts', () => ({
+	getCommunityListingByOwnerAndPackage: (...args: Array<unknown>) =>
+		mockModule.getCommunityListingByOwnerAndPackage(...args),
 }))
 
 vi.mock('#worker/package-capabilities/went-public-approval.ts', () => ({
@@ -54,8 +62,10 @@ vi.mock(
 	}),
 )
 
-const { packageSecurityAuditRecordCapability } =
-	await import('./security-audit-record.ts')
+const {
+	packageSecurityAuditRecordCapability,
+	packageSecurityAuditRecordInputSchema,
+} = await import('./security-audit-record.ts')
 
 const publishedCommit = '34f338c19f91c698c3a28edd2992e0ab87dcb4e0'
 const fingerprint = 'fp-current'
@@ -108,6 +118,7 @@ function mockCurrentVersion(commit: string | null = publishedCommit) {
 		publishedCommit: commit,
 		capabilitySet: { entries: [], fingerprint },
 	})
+	mockModule.getCommunityListingByOwnerAndPackage.mockResolvedValue(null)
 	mockModule.insertPackageSecurityAudit.mockImplementation(
 		async (_db: unknown, record: Record<string, unknown>) => ({
 			...record,
@@ -120,9 +131,19 @@ const validArgs = {
 	package_id: 'pkg-1',
 	published_commit: publishedCommit,
 	fingerprint,
-	verdict: 'pass' as const,
 	summary: 'Only FATHOM_API_KEY, only sent to api.usefathom.com.',
-	auditor: 'Audit Agent',
+	criteria: packageSecurityAuditGrades(),
+}
+
+const fixFirstArgs = {
+	...validArgs,
+	criteria: packageSecurityAuditGrades({
+		hosts: {
+			grade: 'fail',
+			evidence: 'src/index.ts:12',
+			fix: 'Allowlist api.usefathom.com before fetching.',
+		},
+	}),
 }
 
 test('packageSecurityAuditRecord stores the audit for the current version, audit-logs it, and approves nothing', async () => {
@@ -203,10 +224,7 @@ test('packageSecurityAuditRecord re-evaluates a pending internet-visible request
 	expect(blocked).not.toHaveProperty('self_published')
 
 	mockModule.attemptSelfPublish.mockClear()
-	await packageSecurityAuditRecordCapability.handler(
-		{ ...validArgs, verdict: 'concerns' },
-		createCtx(),
-	)
+	await packageSecurityAuditRecordCapability.handler(fixFirstArgs, createCtx())
 	mockModule.getPendingWentPublicApproval.mockResolvedValue(null)
 	await packageSecurityAuditRecordCapability.handler(validArgs, createCtx())
 	expect(mockModule.attemptSelfPublish).not.toHaveBeenCalled()
@@ -259,18 +277,197 @@ test('packageSecurityAuditRecord keeps a recorded audit when the self-publish re
 	}
 })
 
-test('packageSecurityAuditRecord leaves the auditor blank so the page credits the recorder', async () => {
+test('packageSecurityAuditRecord computes the verdict from the grades, never from the caller', async () => {
 	mockCurrentVersion()
 
-	await packageSecurityAuditRecordCapability.handler(
-		{ ...validArgs, auditor: '  ' },
+	const fixFirst = await packageSecurityAuditRecordCapability.handler(
+		{ ...fixFirstArgs, verdict: 'pass' } as typeof fixFirstArgs,
 		createCtx(),
 	)
+	expect(fixFirst.verdict).toBe('fix_first')
 
-	expect(mockModule.insertPackageSecurityAudit).toHaveBeenCalledWith(
-		{},
-		expect.objectContaining({ auditorLabel: null }),
+	const doNotApprove = await packageSecurityAuditRecordCapability.handler(
+		{
+			...validArgs,
+			criteria: packageSecurityAuditGrades({
+				secrets: {
+					grade: 'fail',
+					evidence: 'src/config.ts:3',
+					fix: 'Move the key into a declared secret.',
+				},
+			}),
+		},
+		createCtx(),
 	)
+	expect(doNotApprove.verdict).toBe('do_not_approve')
+	expect(doNotApprove.criteria).toContainEqual({
+		id: 'secrets',
+		title: expect.any(String),
+		severity: 'critical',
+		grade: 'fail',
+		evidence: 'src/config.ts:3',
+		fix: 'Move the key into a declared secret.',
+		note: null,
+	})
+
+	const notChecked = await packageSecurityAuditRecordCapability.handler(
+		{
+			...validArgs,
+			criteria: packageSecurityAuditGrades({
+				'supply-chain': { grade: 'not_checked' },
+				'resource-abuse': {
+					grade: 'fail',
+					evidence: 'src/sync.ts:40',
+					fix: 'Cap the page loop at 50.',
+				},
+			}),
+		},
+		createCtx(),
+	)
+	expect(notChecked.verdict).toBe('fix_first')
+	expect(mockModule.insertPackageSecurityAudit).toHaveBeenLastCalledWith(
+		expect.anything(),
+		expect.objectContaining({ verdict: 'fix_first' }),
+	)
+})
+
+test('packageSecurityAuditRecord requires a grade for every criterion, and evidence plus a fix for a fail', () => {
+	const schema = packageSecurityAuditRecordInputSchema
+	expect(schema.safeParse(validArgs).success).toBe(true)
+	expect(schema.safeParse({ ...validArgs, verdict: 'concerns' })).toMatchObject(
+		{
+			success: true,
+			data: expect.not.objectContaining({ verdict: 'concerns' }),
+		},
+	)
+
+	const missing = schema.safeParse({
+		...validArgs,
+		criteria: validArgs.criteria.filter((c) => c.id !== 'prior-diff'),
+	})
+	expect(missing.success).toBe(false)
+	expect(JSON.stringify(missing.error?.issues)).toContain('Missing: prior-diff')
+
+	const duplicated = schema.safeParse({
+		...validArgs,
+		criteria: [...validArgs.criteria, { id: 'hosts', grade: 'pass' }],
+	})
+	expect(JSON.stringify(duplicated.error?.issues)).toContain(
+		'hosts is graded more than once',
+	)
+
+	const bareFail = schema.safeParse({
+		...validArgs,
+		criteria: packageSecurityAuditGrades({ hosts: { grade: 'fail' } }),
+	})
+	expect(bareFail.error?.issues.map((issue) => issue.message)).toEqual([
+		'A failed criterion (hosts) needs evidence.',
+		'A failed criterion (hosts) needs fix.',
+	])
+
+	expect(
+		schema.safeParse({
+			...validArgs,
+			criteria: [...validArgs.criteria, { id: 'vibes', grade: 'pass' }],
+		}).success,
+	).toBe(false)
+	expect(packageSecurityAuditCriterionIds).toHaveLength(13)
+})
+
+test('packageSecurityAuditRecord will not pass reviewability on minified source', async () => {
+	mockCurrentVersion()
+	await expect(
+		packageSecurityAuditRecordCapability.handler(
+			{ ...validArgs, metadata: { source_coverage: 'minified' } },
+			createCtx(),
+		),
+	).rejects.toThrow(/reviewability cannot be pass/)
+	await expect(
+		packageSecurityAuditRecordCapability.handler(
+			{
+				...validArgs,
+				criteria: packageSecurityAuditGrades({
+					reviewability: { grade: 'not_applicable' },
+				}),
+				metadata: { source_coverage: 'minified' },
+			},
+			createCtx(),
+		),
+	).rejects.toThrow(/reviewability cannot be not_applicable/)
+	expect(mockModule.insertPackageSecurityAudit).not.toHaveBeenCalled()
+
+	const result = await packageSecurityAuditRecordCapability.handler(
+		{
+			...validArgs,
+			criteria: packageSecurityAuditGrades({
+				reviewability: { grade: 'not_checked', note: 'dist/ is minified.' },
+			}),
+			metadata: { source_coverage: 'minified' },
+		},
+		createCtx(),
+	)
+	expect(result).toMatchObject({
+		verdict: 'fix_first',
+		metadata: { source_coverage: 'minified' },
+	})
+})
+
+test('packageSecurityAuditRecord stores unknown for metadata the agent cannot say and fills the rest itself', async () => {
+	mockCurrentVersion()
+
+	const bare = await packageSecurityAuditRecordCapability.handler(
+		validArgs,
+		createCtx(),
+	)
+	expect(bare.metadata).toEqual({
+		rubric_version: bare.rubric_version,
+		published_commit: publishedCommit,
+		fingerprint,
+		package_version: 'unknown',
+		model: 'unknown',
+		harness_name: 'unknown',
+		harness_version: 'unknown',
+		source_coverage: 'unknown',
+		reviewer_actor: 'agent',
+		request_source: 'mcp',
+		started_at: 'unknown',
+		recorded_at: bare.recorded_at,
+	})
+	expect(bare.rubric_version).toMatch(/^kody-package-audit-/)
+	expect(mockModule.insertPackageSecurityAudit).toHaveBeenLastCalledWith(
+		expect.anything(),
+		expect.objectContaining({
+			auditorLabel: null,
+			recordedByUserId: 'user-1',
+			rubricVersion: bare.rubric_version,
+		}),
+	)
+
+	mockModule.getCommunityListingByOwnerAndPackage.mockResolvedValue({
+		pinnedCommit: publishedCommit,
+		version: '1.4.0',
+	})
+	const reported = await packageSecurityAuditRecordCapability.handler(
+		{
+			...validArgs,
+			metadata: {
+				model: 'claude-opus-4',
+				harness_name: 'Cursor',
+				harness_version: '2.1.0',
+				started_at: '2026-11-29T20:00:00.000Z',
+				source_coverage: 'full_source',
+			},
+		},
+		createCtx(),
+	)
+	expect(reported.metadata).toMatchObject({
+		package_version: '1.4.0',
+		model: 'claude-opus-4',
+		harness_name: 'Cursor',
+		harness_version: '2.1.0',
+		started_at: '2026-11-29T20:00:00.000Z',
+		source_coverage: 'full_source',
+	})
 })
 
 test('packageSecurityAuditRecord rejects an audit of a stale commit or capability set', async () => {
@@ -336,18 +533,36 @@ test('packageSecurityAuditRecord needs package:read to vouch for source it canno
 	expect(mockModule.insertPackageSecurityAudit).not.toHaveBeenCalled()
 })
 
-test('packageSecurityAuditRecord redacts token-shaped strings from the summary', async () => {
+test('packageSecurityAuditRecord redacts token-shaped strings from the summary, grades, and metadata', async () => {
 	mockCurrentVersion()
+	const token = 'sk_live_abcdefghijklmnop1234'
 
 	await packageSecurityAuditRecordCapability.handler(
 		{
 			...validArgs,
-			summary:
-				'Found a hardcoded key sk_live_abcdefghijklmnop1234 in config.ts.',
+			summary: `Found a hardcoded key ${token} in config.ts.`,
+			criteria: packageSecurityAuditGrades({
+				secrets: {
+					grade: 'fail',
+					evidence: `config.ts:3 has ${token}`,
+					fix: `Remove ${token} and rotate it.`,
+					note: `Key ${token}`,
+				},
+			}),
+			metadata: { model: `model ${token}` },
 		},
 		createCtx(),
 	)
 
 	const [, record] = mockModule.insertPackageSecurityAudit.mock.calls[0]!
 	expect(record.summary).toBe('Found a hardcoded key [REDACTED] in config.ts.')
+	expect(JSON.stringify(record)).not.toContain(token)
+	expect(record.grades).toContainEqual({
+		id: 'secrets',
+		grade: 'fail',
+		evidence: 'config.ts:3 has [REDACTED]',
+		fix: 'Remove [REDACTED] and rotate it.',
+		note: 'Key [REDACTED]',
+	})
+	expect(record.model).toBe('model [REDACTED]')
 })

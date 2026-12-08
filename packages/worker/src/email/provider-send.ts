@@ -7,14 +7,14 @@ import { sendCloudflareEmail } from '#app/email/cloudflare-email.ts'
  * `{username}@inbox…`), then fall back to Email Sending REST.
  */
 
-export type ProviderSendAttachment = {
+type ProviderSendAttachment = {
 	filename: string
 	contentType: string
 	bytes: Uint8Array
 	contentBase64: string
 }
 
-export type ProviderSendEnv = {
+type ProviderSendEnv = {
 	EMAIL?: SendEmail
 	CLOUDFLARE_ACCOUNT_ID?: string
 	CLOUDFLARE_API_BASE_URL?: string

@@ -1,4 +1,12 @@
 /** @jsxImportSource @emotion/react */
+import { Badge } from '../components/badge.tsx'
+import { Field } from '../components/field.tsx'
+import {
+	fieldCss,
+	fieldLabelCss,
+	fieldDescriptionCss,
+} from '#universal/styles/style-primitives.ts'
+import { Button } from '../components/button.tsx'
 import {
 	inviteOrganizationMember,
 	setOrganizationMemberRole,
@@ -16,32 +24,29 @@ import {
 } from '#universal/org-pages.ts'
 import { routes } from '#universal/routes.ts'
 import {
-	getDangerPillCss,
-	getPillButtonCss,
-	getSelectCss,
-	getGhostButtonCss,
-} from '#universal/styles/style-primitives.ts'
-import {
 	colors,
 	mq,
 	radius,
 	spacing,
 	typography,
 } from '#universal/styles/tokens.ts'
+import {
+	orgRoles,
+	type OrgRole,
+} from '@kody-internal/shared/request-context.ts'
 import type { CSSObject } from '@emotion/react'
-import type { QueryKey } from '@tanstack/react-query'
+import { useQuery, type QueryKey } from '@tanstack/react-query'
+import { loadOrgPendingMemberInvites } from '#start/server/org-management'
+import { createPageQuery } from '../page-query.ts'
+import { usePageSectionVisibility } from '../components/page-section.tsx'
+import { useMatchedPageScope } from '../use-matched-page-scope.ts'
 import { useState } from 'react'
 import { renderIcon } from '../components/icon.tsx'
-import { SiteLink } from '../components/site-link.tsx'
 import { formatTimestampDate } from '../components/local-timestamp.tsx'
 import { UserAvatar } from '../components/user-avatar.tsx'
 import { useSubmitterScope } from '../use-submitter-scope.ts'
 import {
 	accountActionsCss,
-	accountFieldCss,
-	accountFieldLabelCss,
-	accountFieldNoteCss,
-	accountInputCss,
 	AccountManagementMessage,
 	AccountManagementPanel,
 	AccountManagementShell,
@@ -49,7 +54,12 @@ import {
 } from './account-management-components.tsx'
 import { OrgMembersInviteLinks } from './org-members-invite-links.tsx'
 import { useOrgPeopleMutation } from './org-people-mutation.ts'
-const memberRoles = ['owner', 'admin', 'member', 'billing'] as const
+import {
+	ListWindowMore,
+	ListWindowToolbar,
+	useListWindow,
+} from './org-list-window.tsx'
+import { Input, Select } from '../components/input.tsx'
 const adminLimitsCopy =
 	'Admins can do everything an Owner can, except remove, demote, or change an Owner, make anyone an Owner, or delete the organization.'
 function memberName(member: OrgMemberView) {
@@ -58,6 +68,11 @@ function memberName(member: OrgMemberView) {
 		(member.username ? `@${member.username}` : member.userId)
 	)
 }
+const pendingMemberInvitesQuery = createPageQuery(
+	'loadOrgPendingMemberInvites',
+	loadOrgPendingMemberInvites,
+)
+
 export function OrgMembersPage(props: {
 	data: OrgMembersLoaderData
 	queryKey: QueryKey
@@ -95,19 +110,30 @@ function OrgMembersContent({
 		tone: 'info' | 'error'
 	} | null>(null)
 	const [invitee, setInvitee] = useState(''),
-		[inviteRole, setInviteRole] = useState<
-			'owner' | 'admin' | 'member' | 'billing'
-		>('member'),
+		[inviteRole, setInviteRole] = useState<OrgRole>('member'),
 		[invitePrompt, setInvitePrompt] = useState<string | null>(null),
-		[confirmed, setConfirmed] = useState<string | null>(null),
-		[inviteRevision, setInviteRevision] = useState(0)
+		[confirmed, setConfirmed] = useState<string | null>(null)
 	const args = { orgSlug: data.org.slug }
+	const members = useListWindow(data.members, (member) =>
+		[member.displayName, member.username, member.roleLabel].join(' '),
+	)
+	const { actorKey } = useMatchedPageScope()
+	const { observeSection, shouldLoad } = usePageSectionVisibility()
+	const [requestedInvites, setRequestedInvites] = useState(false)
+	const pendingInvites = useQuery({
+		...pendingMemberInvitesQuery(actorKey, { slug: data.org.slug }),
+		enabled: data.canManage && (shouldLoad || requestedInvites),
+	})
+	const inviteRows = pendingInvites.data ?? data.invites
+	const invites = useListWindow(inviteRows, (invite) =>
+		[invite.inviteeEmail, invite.inviteeUsername, invite.roleLabel].join(' '),
+	)
 	const ownerCount = data.members.filter(
 		(member) => member.role === 'owner',
 	).length
 	const viewerIsOwner = data.org.role === 'owner'
 	const viewerHasOwnerAuthority = viewerIsOwner || data.org.role === 'admin'
-	function roleLocked(role: (typeof memberRoles)[number]) {
+	function roleLocked(role: OrgRole) {
 		if (role === 'owner') return !viewerIsOwner
 		if (role === 'admin') return !viewerHasOwnerAuthority
 		return false
@@ -157,14 +183,19 @@ function OrgMembersContent({
 			) : null}
 			<AccountManagementPanel title="People" ariaLabel="Organization members">
 				{data.canManage && !viewerIsOwner ? (
-					<p css={accountFieldNoteCss} data-testid="org-members-role-limits">
+					<p css={fieldDescriptionCss} data-testid="org-members-role-limits">
 						{viewerHasOwnerAuthority
 							? 'As an Admin, you cannot change or remove an Owner, or make anyone an Owner.'
 							: 'Only an Owner or Admin can change or remove an Owner or Admin.'}
 					</p>
 				) : null}
+				<ListWindowToolbar
+					window={members}
+					label="Search members"
+					noun="members"
+				/>
 				<ul css={listCss} data-testid="org-members">
-					{data.members.map((member) => {
+					{members.shown.map((member) => {
 						const lastOwner = member.role === 'owner' && ownerCount <= 1
 						const targetLocked = roleLocked(member.role)
 						const lockedTitle = targetLocked
@@ -194,7 +225,9 @@ function OrgMembersContent({
 										variant="well"
 									/>
 									<span css={rowTextCss}>
-										<span css={rowNameCss}>{memberName(member)}</span>
+										<span css={rowNameCss} title={memberName(member)}>
+											{memberName(member)}
+										</span>
 										<span css={rowDetailCss}>
 											{member.username
 												? `@${member.username} · ${member.roleLabel}`
@@ -202,19 +235,19 @@ function OrgMembersContent({
 										</span>
 									</span>
 									{member.role === 'owner' || member.role === 'admin' ? null : (
-										<SiteLink
+										<Button
 											href={orgGrantAccessPath(data.org.slug, member.userId)}
 											data-testid="org-member-access"
 											aria-label={`Access for ${memberName(member)}`}
-											css={getGhostButtonCss({ size: 'sm' })}
+											variant="secondary"
 										>
 											{renderIcon('key', { size: '1.05rem' })}
 											Access
-										</SiteLink>
+										</Button>
 									)}
 									{data.canManage ? (
 										<span css={rowActionsCss}>
-											<select
+											<Select
 												aria-label={`Role for ${memberName(member)}`}
 												value={
 													updatingRole
@@ -237,7 +270,7 @@ function OrgMembersContent({
 													)
 												}
 											>
-												{memberRoles.map((role) => (
+												{orgRoles.map((role) => (
 													<option
 														key={role}
 														value={role}
@@ -246,12 +279,12 @@ function OrgMembersContent({
 														{orgRoleLabel(role)}
 													</option>
 												))}
-											</select>
-											<button
+											</Select>
+											<Button
 												type="button"
 												disabled={lastOwner || targetLocked || pending}
 												title={lockedTitle}
-												css={getDangerPillCss({ size: 'sm' })}
+												variant="danger"
 												onBlur={() => setConfirmed(null)}
 												onClick={() => {
 													if (confirmed !== member.userId) {
@@ -273,11 +306,11 @@ function OrgMembersContent({
 												{confirmed === member.userId
 													? 'Confirm remove'
 													: 'Remove'}
-											</button>
+											</Button>
 										</span>
 									) : (
 										<span css={rowActionsCss}>
-											<span css={quietPillCss}>{member.roleLabel}</span>
+											<Badge>{member.roleLabel}</Badge>
 										</span>
 									)}
 								</div>
@@ -285,25 +318,20 @@ function OrgMembersContent({
 						)
 					})}
 				</ul>
+				<ListWindowMore window={members} />
 			</AccountManagementPanel>
 			{data.canManage ? (
-				<>
-					<OrgMembersInviteLinks
-						clearRevision={inviteRevision}
-						links={data.inviteLinks}
-						teams={data.teams}
-						slug={data.org.slug}
-						queryKey={queryKey}
-						onMessage={(text, tone) => setMessage({ text, tone })}
-					/>
-					<AccountManagementPanel title="Invite by email or username">
+				<OrgMembersInviteLinks
+					slug={data.org.slug}
+					queryKey={queryKey}
+					onMessage={(text, tone) => setMessage({ text, tone })}
+					emailTabContent={
 						<form
 							data-testid="org-invite-form"
 							css={formCss}
 							onSubmit={(event) => {
 								event.preventDefault()
 								setInvitePrompt(null)
-								setInviteRevision((value) => value + 1)
 								post(
 									() =>
 										inviteMutation.mutateAsync({
@@ -313,30 +341,30 @@ function OrgMembersContent({
 										}),
 									'Invite created. Send this prompt to them.',
 									(result) => {
-										setInvitee('')
+										// The list refetch settles first; keep anything typed meanwhile.
+										setInvitee((current) =>
+											current === invitee ? '' : current,
+										)
 										setInvitePrompt(result.invite?.prompt ?? null)
+										setRequestedInvites(true)
 									},
 								)
 							}}
 						>
-							<label css={accountFieldCss}>
-								<span css={accountFieldLabelCss}>Email or username</span>
-								<input
+							<Field
+								label="Email or username"
+								description="It waits on their Waiting page, or they can paste the invite prompt into their agent."
+							>
+								<Input
 									value={invitee}
 									required
-									data-field-ring
 									autoComplete="off"
-									css={accountInputCss}
 									onChange={(event) => setInvitee(event.currentTarget.value)}
 								/>
-								<p css={accountFieldNoteCss}>
-									It waits on their Waiting page, or they can paste the invite
-									prompt into their agent.
-								</p>
-							</label>
-							<label css={accountFieldCss}>
-								<span css={accountFieldLabelCss}>Role</span>
-								<select
+							</Field>
+							<label css={fieldCss}>
+								<span css={fieldLabelCss}>Role</span>
+								<Select
 									value={inviteRole}
 									css={selectCss}
 									onChange={(event) =>
@@ -345,14 +373,14 @@ function OrgMembersContent({
 										)
 									}
 								>
-									{memberRoles.map((role) => (
+									{orgRoles.map((role) => (
 										<option key={role} value={role} disabled={roleLocked(role)}>
 											{orgRoleLabel(role)}
 										</option>
 									))}
-								</select>
+								</Select>
 								<p
-									css={accountFieldNoteCss}
+									css={fieldDescriptionCss}
 									data-testid="org-invite-admin-note"
 								>
 									{adminLimitsCopy}
@@ -360,71 +388,84 @@ function OrgMembersContent({
 								</p>
 							</label>
 							<div css={accountActionsCss}>
-								<button
+								<Button
 									type="submit"
 									disabled={pending || invitee.trim().length === 0}
-									css={getPillButtonCss({ size: 'sm' })}
+									variant="primary"
 								>
 									{renderIcon('plus', { size: '1.05rem' })}
 									{inviteMutation.isPending ? 'Inviting…' : 'Send invite'}
-								</button>
+								</Button>
 							</div>
 						</form>
-					</AccountManagementPanel>
-				</>
+					}
+				/>
 			) : null}
-			{data.canManage && data.invites.length > 0 ? (
-				<AccountManagementPanel title="Pending invites">
-					<ul css={listCss} data-testid="org-invites">
-						{data.invites.map((invite) => (
-							<li key={invite.id} css={rowItemCss} data-testid="org-invite">
-								<div css={rowCss}>
-									<span aria-hidden="true" css={inviteIconCss}>
-										{renderIcon('mail', { size: '1.25rem' })}
-									</span>
-									<span css={rowTextCss}>
-										<span css={rowNameCss}>
-											{invite.inviteeEmail ??
-												(invite.inviteeUsername
-													? `@${invite.inviteeUsername}`
-													: 'Invite')}
-										</span>
-										<span css={rowDetailCss}>
-											{invite.kind === 'membership'
-												? invite.roleLabel
-												: 'Access grant'}{' '}
-											· Pending · Expires{' '}
-											{formatTimestampDate(invite.expiresAt)}
-										</span>
-									</span>
-									{invite.kind === 'membership' ? (
-										<button
-											type="button"
-											disabled={pending}
-											data-testid="org-invite-revoke"
-											css={getDangerPillCss({ size: 'sm' })}
-											onClick={() =>
-												post(
-													() =>
-														revokeMutation.mutateAsync({
-															...args,
-															inviteId: invite.id,
-														}),
-													'Invite revoked.',
-												)
-											}
-										>
-											{revokeMutation.isPending &&
-											revokeMutation.variables?.inviteId === invite.id
-												? 'Revoking…'
-												: 'Revoke'}
-										</button>
-									) : null}
-								</div>
-							</li>
-						))}
-					</ul>
-				</AccountManagementPanel>
+			{data.canManage ? (
+				<div ref={observeSection} css={{ minBlockSize: 1 }}>
+					{pendingInvites.isError ? (
+						<p role="status">Pending invites could not load.</p>
+					) : null}
+					{inviteRows.length > 0 ? (
+						<AccountManagementPanel title="Pending invites">
+							<ListWindowToolbar
+								window={invites}
+								label="Search invites"
+								noun="invites"
+							/>
+							<ul css={listCss} data-testid="org-invites">
+								{invites.shown.map((invite) => (
+									<li key={invite.id} css={rowItemCss} data-testid="org-invite">
+										<div css={rowCss}>
+											<span aria-hidden="true" css={inviteIconCss}>
+												{renderIcon('mail', { size: '1.25rem' })}
+											</span>
+											<span css={rowTextCss}>
+												<span css={rowNameCss}>
+													{invite.inviteeEmail ??
+														(invite.inviteeUsername
+															? `@${invite.inviteeUsername}`
+															: 'Invite')}
+												</span>
+												<span css={rowDetailCss}>
+													{invite.kind === 'membership'
+														? invite.roleLabel
+														: 'Access grant'}{' '}
+													· Pending · Expires{' '}
+													{formatTimestampDate(invite.expiresAt)}
+												</span>
+											</span>
+											{invite.kind === 'membership' ? (
+												<Button
+													type="button"
+													disabled={pending}
+													data-testid="org-invite-revoke"
+													variant="danger"
+													onClick={() =>
+														post(
+															() =>
+																revokeMutation.mutateAsync({
+																	...args,
+																	inviteId: invite.id,
+																}),
+															'Invite revoked.',
+														)
+													}
+												>
+													{revokeMutation.isPending &&
+													revokeMutation.variables?.inviteId === invite.id
+														? 'Revoking…'
+														: 'Revoke'}
+												</Button>
+											) : null}
+										</div>
+									</li>
+								))}
+							</ul>
+							<ListWindowMore window={invites} />
+						</AccountManagementPanel>
+					) : null}
+				</div>
 			) : null}
 		</AccountManagementShell>
 	)
@@ -446,7 +487,7 @@ const rowCss: CSSObject = {
 	alignItems: 'center',
 	gap: spacing.md,
 	minWidth: 0,
-	padding: '0.85rem 1rem',
+	padding: `${spacing.md} ${spacing.md}`,
 	borderRadius: radius.card,
 	border: `1.5px solid ${colors.border}`,
 	backgroundColor: colors.surface,
@@ -460,7 +501,7 @@ const rowCss: CSSObject = {
 
 const rowTextCss: CSSObject = {
 	display: 'grid',
-	gap: '0.15rem',
+	gap: spacing.xs,
 	minWidth: 0,
 	flex: '1 1 auto',
 	// Zero basis keeps a long detail beside the avatar on a phone row.
@@ -504,24 +545,12 @@ const rowActionsCss: CSSObject = {
 }
 
 const selectCss: CSSObject = {
-	...getSelectCss(),
 	width: 'auto',
 	minWidth: '8rem',
 	[mq.mobile]: {
 		minWidth: 'min(100%, 8rem)',
 		maxWidth: '100%',
 	},
-}
-
-const quietPillCss: CSSObject = {
-	display: 'inline-flex',
-	alignItems: 'center',
-	fontSize: '0.8rem',
-	fontWeight: 600,
-	borderRadius: radius.full,
-	padding: '0.1rem 0.6rem',
-	color: colors.textMuted,
-	boxShadow: `inset 0 0 0 1px ${colors.border}`,
 }
 
 const formCss: CSSObject = {

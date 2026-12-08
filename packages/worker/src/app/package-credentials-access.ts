@@ -36,5 +36,6 @@ export async function loadPackageMappingScopeForViewer(input: {
 			orgBinding: binding,
 		}),
 		packageIdOrKodyId: input.kodyId,
+		actorPersonalOrgId: user.mcpUser.personalOrgId,
 	})
 }

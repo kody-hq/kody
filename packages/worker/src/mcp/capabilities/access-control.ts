@@ -32,6 +32,15 @@ import {
 } from './triggered-site-access.ts'
 import type { Capability, CapabilitySpec } from './types.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
+import {
+	classifyRetryableD1Error,
+	isRetryableD1StorageUnavailabilityError,
+	readD1RetryAttempts,
+	runD1WithRetry,
+	transientDatabaseUnavailableMessage,
+} from '#worker/d1-retry.ts'
+import { reportInfraHiccup } from '#worker/infra-hiccup-sentry.ts'
+import { deferWork } from '#worker/deferred-work.ts'
 
 type CapabilityAccessRequirement = Pick<
 	Capability | CapabilitySpec,
@@ -96,7 +105,7 @@ type CallerFeatureFlagResolution =
 			evaluations: Record<FeatureFlagKey, FeatureFlagEvaluation>
 	  }
 	| { status: 'anonymous' | 'unresolved' }
-	| { status: 'failed' }
+	| { status: 'failed'; cause: unknown }
 
 /**
  * Cross-request evaluation cache for stateless `/mcp` (a new caller context
@@ -140,18 +149,35 @@ class UnresolvedFeatureFlagUser extends Error {
 	}
 }
 
+/**
+ * A couple of jittered attempts for the caller flag reads. One overloaded D1
+ * read would otherwise refuse the whole execute call (KODY-FV, KODY-FW).
+ */
+const callerFeatureFlagReadRetry = {
+	maxAttempts: 3,
+	baseDelayMs: 100,
+	jitter: true,
+} as const
+
 async function loadFreshCallerFeatureFlagResolution(
 	env: Env,
 	stableUserId: string,
 	orgId: string | null,
 ): Promise<CallerFeatureFlagResolution> {
-	const userId = await resolveFeatureFlagUserId(env.APP_DB, stableUserId)
+	const userId = await runD1WithRetry(
+		() => resolveFeatureFlagUserId(env.APP_DB, stableUserId),
+		callerFeatureFlagReadRetry,
+	)
 	// Do not cache this. A users row can appear in the same TTL window.
 	if (userId === null) throw new UnresolvedFeatureFlagUser()
-	const evaluations = await getFeatureFlagEvaluationsForUser(
-		env.APP_DB,
-		userId,
-		orgId ? { orgId } : null,
+	const evaluations = await runD1WithRetry(
+		() =>
+			getFeatureFlagEvaluationsForUser(
+				env.APP_DB,
+				userId,
+				orgId ? { orgId } : null,
+			),
+		callerFeatureFlagReadRetry,
 	)
 	await recordFeatureFlagExposures(env, {
 		stableUserId,
@@ -184,7 +210,7 @@ async function loadCallerFeatureFlagResolution(
 				if (error instanceof UnresolvedFeatureFlagUser) {
 					return { status: 'unresolved' }
 				}
-				return { status: 'failed' }
+				return { status: 'failed', cause: error }
 			}
 		})()
 		callerFeatureFlagResolutions.set(callerContext, promise)
@@ -215,16 +241,38 @@ export async function resolveCallerFeatureFlagEvaluations(
 }
 
 /**
- * True when this request's flag read threw (D1 or evaluation). Anonymous
- * callers and unknown stable ids are fail-closed, not failures. A failure
- * must refuse execute before any worker loads.
+ * The error when this request's flag read threw (D1 or evaluation), else
+ * null. Anonymous callers and unknown stable ids are fail-closed, not
+ * failures. A failure must refuse execute before any worker loads.
  */
-export async function callerFeatureFlagEvaluationFailed(
+export async function callerFeatureFlagEvaluationFailure(
 	env: Env,
 	callerContext: McpCallerContext,
-): Promise<boolean> {
+): Promise<{ cause: unknown } | null> {
 	const resolution = await loadCallerFeatureFlagResolution(env, callerContext)
-	return resolution.status === 'failed'
+	return resolution.status === 'failed' ? { cause: resolution.cause } : null
+}
+
+/**
+ * The error execute refuses with when the flag read failed. A D1 storage
+ * unavailability cause (lock, export, network, overload, internal) reports
+ * as a `d1_transient` infra hiccup and uses the shared "briefly unavailable"
+ * message, which Sentry drops as a retryable D1 remap. Anything else,
+ * including Durable Object resets, stays a generic, Sentry-visible failure.
+ */
+export function callerFeatureFlagEvaluationError(cause: unknown): Error {
+	if (!isRetryableD1StorageUnavailabilityError(cause)) {
+		return new Error('Feature flag evaluation failed', { cause })
+	}
+	deferWork('mcp-execute-feature-flag-hiccup-report-failed', () =>
+		reportInfraHiccup({
+			kind: 'd1_transient',
+			operation: 'mcp_execute_feature_flags',
+			attempts: readD1RetryAttempts(cause),
+			errorClass: classifyRetryableD1Error(cause) ?? 'unknown',
+		}),
+	)
+	return new Error(transientDatabaseUnavailableMessage, { cause })
 }
 
 /**
@@ -266,8 +314,9 @@ export async function resolveCallerFeatureFlags(
  *
  * Enablement-backed runs (job, webhook, subscription, email) always defer:
  * the MCP user is the org's identity (`roles: ['user']`) and is not trusted
- * for site-admin. Package-app and unattended runs still fail closed on
- * caller roles.
+ * for site-admin. A package app acting as its profile defers too: the
+ * publisher's live role plus the profile's site-role grant gate it. Other
+ * package-app and unattended runs still fail closed on caller roles.
  *
  * Background `jobRunNow` inherits a live-person credential, so it is not a
  * non-interactive trigger, but the MCP user is still the org when the job
@@ -287,7 +336,10 @@ export function shouldDeferSiteAccessToActor(
 			case 'subscription':
 			case 'email':
 				return true
+			// An app acting as its profile defers to its publisher's live role,
+			// gated by the profile's site-role grant.
 			case 'package-app':
+				return Boolean(callerContext.profileId)
 			case 'unattended':
 				return false
 			default: {

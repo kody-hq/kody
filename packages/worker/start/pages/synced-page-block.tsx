@@ -1,14 +1,12 @@
 /** @jsxImportSource @emotion/react */
+import { Button } from '../components/button.tsx'
+import { spacing } from '#universal/styles/tokens.ts'
 import { lazy, Suspense, useRef, useState } from 'react'
 import { patchWorkspacePageBlocks } from '#start/server/files'
 import {
 	readWorkspacePage,
 	writeWorkspacePage,
 } from '#universal/workspace-page.ts'
-import {
-	getGhostButtonCss,
-	getPrimaryButtonCss,
-} from '#universal/styles/style-primitives.ts'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
 import { ModalDialog } from '../components/modal-dialog.tsx'
 import { WorkspaceFileStatus } from './workspace-file-status.tsx'
@@ -95,13 +93,14 @@ export function SyncedPageBlock({
 	}
 
 	return (
-		<div css={{ padding: '8px 12px' }}>
+		<div css={{ padding: `${spacing.sm} calc(${spacing.xs} * 12 / 4)` }}>
 			{source?.revisionId && preview && (
 				<div css={{ display: 'flex', justifyContent: 'end' }}>
-					<button
+					<Button
 						type="button"
 						ref={trigger}
-						css={getGhostButtonCss()}
+						variant="ghost"
+						size="sm"
 						onClick={() => {
 							if (!source.revisionId) return
 							setConflict(false)
@@ -114,7 +113,7 @@ export function SyncedPageBlock({
 						}}
 					>
 						Edit synced block
-					</button>
+					</Button>
 				</div>
 			)}
 			{preview ? (
@@ -152,26 +151,28 @@ export function SyncedPageBlock({
 						css={{
 							display: 'flex',
 							justifyContent: 'end',
-							gap: 8,
-							marginTop: 12,
+							gap: spacing.sm,
+							marginTop: `calc(${spacing.xs} * 12 / 4)`,
 						}}
 					>
-						<button
+						<Button
 							type="button"
-							css={getGhostButtonCss()}
+							variant="ghost"
+							size="sm"
 							disabled={saving}
 							onClick={() => setDraft(undefined)}
 						>
 							Cancel
-						</button>
-						<button
+						</Button>
+						<Button
 							type="button"
-							css={getPrimaryButtonCss()}
+							variant="primary"
+							size="sm"
 							disabled={saving || conflict || draft.content === draft.original}
 							onClick={() => void save()}
 						>
 							{saving ? 'Saving…' : 'Save to source'}
-						</button>
+						</Button>
 					</div>
 				</ModalDialog>
 			)}

@@ -5,12 +5,12 @@
  */
 
 export const localReadEventRetentionDays = 90
-export const localReadListLimit = 100
+const localReadListLimit = 100
 
 export const localReadCommands = ['run', 'get'] as const
 export type LocalReadCommand = (typeof localReadCommands)[number]
 
-export const localReadRefusalReasons = [
+const localReadRefusalReasons = [
 	'not_found',
 	'no_access',
 	'local_reads_off',

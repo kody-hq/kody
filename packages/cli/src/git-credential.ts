@@ -90,10 +90,12 @@ export async function ensureGitApiToken(input: {
 	const envToken = (input.env ?? process.env)[apiTokenEnvVar]?.trim()
 	if (envToken) return { token: envToken, refreshed: false }
 	const mcpUrl = input.mcpUrl || defaultMcpUrl
+	const apiUrl = input.apiUrl || defaultApiUrl
 	const saved = (input.loadLogin ?? loadCredentials)(
 		mcpUrl,
 		input.backend,
 		input.resolution,
+		{ apiUrl },
 	)
 	if (!saved) return null
 	const nowMs = input.nowMs ?? Date.now()

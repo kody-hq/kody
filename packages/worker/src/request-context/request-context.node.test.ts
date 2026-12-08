@@ -1,17 +1,27 @@
-import { expect, test } from 'vitest'
-import type { McpUserContext } from '@kody-internal/shared/chat.ts'
+import { parseSafe, type InferOutput } from 'remix/data-schema'
+import { expect, expectTypeOf, test } from 'vitest'
+import {
+	mcpOrgBindingSchema,
+	type McpUserContext,
+} from '@kody-internal/shared/chat.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import {
+	orgRoles,
+	type OrgRole,
+} from '@kody-internal/shared/request-context.ts'
+import {
 	createMcpCallerContext,
+	createMcpCallerContextWire,
 	parseMcpCallerContext,
 	parseMcpCallerContextWire,
 	toMcpCallerContextWire,
 } from '#mcp/context.ts'
 import {
 	deriveRequestContext,
+	enablementIdOf,
 	inheritRequest,
 	parseRequestLineage,
 	requestLineage,
@@ -417,6 +427,54 @@ test('context-run lineage keeps the operator marker across a durable boundary', 
 	expect(malformed?.credential.contextRunByOperator).toBeUndefined()
 })
 
+test('a context run reads its routed enablement only from the lease source', () => {
+	const routed = deriveRequestContext({
+		user,
+		source: {
+			kind: 'execution-context-run',
+			ecid: 'ec_1',
+			runId: 'run_1',
+			enablementId: 'enablement-1',
+		},
+	})
+	expect(enablementIdOf(routed)).toBe('enablement-1')
+	expect(routed.credential).toMatchObject({
+		kind: 'execution-context-run',
+		id: 'run_1',
+	})
+	// Lineage keeps it, so a run nested in the context run reads it too.
+	const parsed = parseRequestLineage(
+		JSON.parse(JSON.stringify(requestLineage(routed))),
+	)
+	expect(parsed?.credential.contextRunEnablementId).toBe('enablement-1')
+	expect(
+		enablementIdOf(
+			deriveRequestContext({
+				user,
+				source: { kind: 'inherited', lineage: parsed! },
+			}),
+		),
+	).toBe('enablement-1')
+
+	const interactive = deriveRequestContext({
+		user,
+		source: { kind: 'execution-context-run', ecid: 'ec_1', runId: 'run_2' },
+	})
+	expect(enablementIdOf(interactive)).toBeNull()
+	expect(interactive.credential.contextRunEnablementId).toBeUndefined()
+	// Another credential kind cannot claim one.
+	expect(
+		parseRequestLineage({
+			...JSON.parse(JSON.stringify(requestLineage(interactive))),
+			credential: {
+				...interactive.credential,
+				kind: 'api-token',
+				contextRunEnablementId: 'enablement-1',
+			},
+		})?.credential.contextRunEnablementId,
+	).toBeUndefined()
+})
+
 test('profile binding and its frozen chain survive a lineage round trip', () => {
 	const lineage = requestLineage(
 		deriveRequestContext({
@@ -510,4 +568,64 @@ test('a persisted lineage drops retired scopes instead of failing closed', () =>
 	])
 	lineage.credential.scopes = ['job:launch']
 	expect(parseRequestLineage(lineage)).toBeNull()
+})
+
+test('pending workflows keep rollback-readable scopes without granting secret:view', () => {
+	const lineage = requestLineage(
+		deriveRequestContext({ user, source: { kind: 'schedule', jobId: 'j' } }),
+	)
+	for (const [scopes, expected] of [
+		[
+			['secret:view', 'integration:view', 'secret:read', 'package:read'],
+			['integration:read', 'secret:read_local', 'package:read'],
+		],
+		[['secret:view'], []],
+	]) {
+		expect(
+			parseRequestLineage({
+				...lineage,
+				credential: { ...lineage.credential, scopes },
+			})?.credential.scopes,
+		).toEqual(expected)
+	}
+})
+
+test('an Admin org binding round-trips on the wire and derives Admin membership', () => {
+	const wire = createMcpCallerContextWire({
+		baseUrl: 'https://kody.example',
+		user,
+		orgBinding: {
+			org: { id: ownerIdFromStored(stableId), slug: 'team' },
+			role: 'admin',
+		},
+	})
+	const serialized = JSON.parse(JSON.stringify(wire))
+	expect(parseMcpCallerContextWire(serialized).orgBinding).toEqual({
+		org: { id: stableId, slug: 'team' },
+		role: 'admin',
+	})
+	const parsed = parseMcpCallerContext(serialized, { kind: 'mcp-oauth' })
+	expect(parsed.request?.org).toEqual({ id: stableId, slug: 'team' })
+	expect(parsed.request?.membership).toEqual({ role: 'admin' })
+})
+
+test('the wire org binding accepts every OrgRole and nothing else', () => {
+	expectTypeOf<
+		InferOutput<typeof mcpOrgBindingSchema>['role']
+	>().toEqualTypeOf<OrgRole | null>()
+	for (const role of [...orgRoles, null]) {
+		expect(
+			parseSafe(mcpOrgBindingSchema, {
+				org: { id: stableId, slug: 'team' },
+				role,
+			}).success,
+		).toBe(true)
+	}
+	expect(() =>
+		parseMcpCallerContextWire({
+			baseUrl: 'https://kody.example',
+			user,
+			orgBinding: { org: { id: stableId, slug: 'team' }, role: 'superuser' },
+		}),
+	).toThrow('Invalid MCP caller context')
 })

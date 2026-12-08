@@ -32,6 +32,7 @@ import {
 	type DeviceStartSuccess,
 } from '#worker/integrations/device-flow.ts'
 import { resolveTokenExchangeStyle } from '#worker/integrations/oauth-token-exchange.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 export type DeviceConnectStartInput = {
 	env: Env
@@ -69,7 +70,7 @@ export type DeviceConnectPollInput = {
 	authorizePersist?: (session: DevicePollSuccess['session']) => Promise<void>
 }
 
-export type DeviceConnectPollApproved = {
+type DeviceConnectPollApproved = {
 	ok: true
 	status: 'approved'
 	accessTokenSaved: true
@@ -189,6 +190,7 @@ export async function startIntegrationDeviceConnect(
 			clientId,
 			tokenUrl,
 			clientSecret: input.clientSecret,
+			deviceAuthorizationUrl,
 		})
 	}
 
@@ -380,8 +382,12 @@ export async function pollIntegrationDeviceConnect(
 				nextSteps: approved.nextSteps,
 			},
 		})
-	} catch {
-		// Ignore — caller already has the approved result.
+	} catch (error) {
+		reportHandledError(
+			'poll-integration-device-connect-store-completion',
+			error,
+		)
+		// The caller already has the approved result.
 	}
 	return approved
 }

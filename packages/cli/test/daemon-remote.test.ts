@@ -127,10 +127,21 @@ test('status shows the pause and how to resume it', async () => {
 				autoUpdate: 'on',
 				runs: 0,
 				maxConcurrent: 2,
+				problems: [
+					{
+						code: 'program-missing',
+						message: 'The service starts a program that no longer exists.',
+						fix: 'kody daemon install',
+					},
+				],
 			},
 		},
 	})
 	assert.match(out, /^build-box: paused$/m)
+	assert.match(
+		out,
+		/\[program-missing\] The service starts a program that no longer exists\.\n\s+Fix: kody daemon install/,
+	)
 	assert.match(
 		out,
 		/by @kent: disk full\. Resume with: kody daemon resume --context build-box/,

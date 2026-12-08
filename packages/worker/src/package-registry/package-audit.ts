@@ -20,9 +20,9 @@ export const packageAuditActions = {
 export type PackageAuditAction =
 	(typeof packageAuditActions)[keyof typeof packageAuditActions]
 
-export type PackageVisibility = 'public' | 'private'
+type PackageVisibility = 'public' | 'private'
 
-export function packageVisibility(isPrivate: boolean): PackageVisibility {
+function packageVisibility(isPrivate: boolean): PackageVisibility {
 	return isPrivate ? 'private' : 'public'
 }
 
@@ -50,6 +50,7 @@ type PackageSettingsRow = {
 	is_private: number
 	is_internet_visible: number
 	hidden: number
+	redirect_page_to_app: number
 }
 
 /** The settings a package audit compares, read before an update. */
@@ -59,7 +60,7 @@ export async function readPackageSettingsForAudit(
 ) {
 	return await db
 		.prepare(
-			`SELECT name, is_private, is_internet_visible, hidden
+			`SELECT name, is_private, is_internet_visible, hidden, redirect_page_to_app
 			 FROM saved_packages WHERE id = ? AND user_id = ?${andLiveDeletedAtSql()}`,
 		)
 		.bind(input.packageId, input.userId)
@@ -72,7 +73,12 @@ export async function readPackageSettingsForAudit(
  */
 export function packageSettingsAuditDetails(
 	before: PackageSettingsRow,
-	after: { isPrivate?: boolean; isInternetVisible?: boolean; hidden?: boolean },
+	after: {
+		isPrivate?: boolean
+		isInternetVisible?: boolean
+		hidden?: boolean
+		redirectPageToApp?: boolean
+	},
 ): Record<string, unknown> | null {
 	const fields: Array<string> = []
 	const details: Record<string, unknown> = {}
@@ -96,6 +102,16 @@ export function packageSettingsAuditDetails(
 	}
 	if (after.hidden !== undefined && after.hidden !== Boolean(before.hidden)) {
 		fields.push('hidden')
+	}
+	if (
+		after.redirectPageToApp !== undefined &&
+		after.redirectPageToApp !== Boolean(before.redirect_page_to_app)
+	) {
+		fields.push('redirect_page_to_app')
+		details.redirectPageToApp = {
+			before: Boolean(before.redirect_page_to_app),
+			after: after.redirectPageToApp,
+		}
 	}
 	if (fields.length === 0) return null
 	return { ...details, fields }

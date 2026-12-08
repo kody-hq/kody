@@ -29,23 +29,35 @@
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { getPackageNameLeaf } from '#worker/package-registry/package-name.ts'
 
+import {
+	confidentMatchMinJevConfidence,
+	confidentMatchMinJevScore,
+	defaultSearchLimit,
+	confidentMatchMinHybridGap,
+} from './search-constants.ts'
 import type { JevSearchRerankOutcome, SearchCandidate } from './search-types.ts'
 import {
 	extractMeaningfulSearchTokens,
 	type SearchIntent,
 } from './understand-search-query.ts'
 
-export type { JevSearchRerankOutcome }
-
 /** Cap skinny cards sent to Jev even when recall is wider. */
-export const jevSearchCandidateCap = 40
+const jevSearchCandidateCap = 40
 
 /**
- * When flag + paid plan are eligible, plugins fetch at least this many
- * hybrid candidates (still Vectorize-capped at 100) before heuristic
- * rerank + optional Jev.
+ * On paid plans, plugins fetch at least this many hybrid candidates (still
+ * Vectorize-capped at 100) so Jev has a wide pool when necessity says it
+ * should run. Necessity itself judges only the normal page view
+ * ({@link jevSearchNecessityViewSize}).
  */
 export const jevSearchWideRecallLimit = 50
+
+/**
+ * Necessity judges the top of the hybrid order at the normal page size
+ * (`defaultSearchLimit`), never the widened recall pool. Otherwise every
+ * paid search would look like a large pool and always pay for Jev.
+ */
+export const jevSearchNecessityViewSize = defaultSearchLimit
 
 /**
  * Necessity: pools this size or smaller skip Jev (`skipped-small-pool`).
@@ -54,10 +66,10 @@ export const jevSearchWideRecallLimit = 50
 export const jevSearchNecessitySmallPoolMax = 8
 
 /**
- * Necessity: pools from smallMax+1 through this size run Jev only when
- * top scores are tight or the top slice mixes entity kinds / parent
- * package + export clash; otherwise `skipped-clear-winner`. Larger pools
- * always run.
+ * Necessity: pools from smallMax+1 through this size run Jev when top scores
+ * are tight, or when the top slice mixes entity kinds or clashes a parent
+ * package with its export under {@link jevSearchNecessityWideScoreGap};
+ * otherwise `skipped-clear-winner`. Larger pools always run.
  */
 export const jevSearchNecessityMediumPoolMax = 20
 
@@ -68,8 +80,16 @@ export const jevSearchNecessityMediumPoolMax = 20
  */
 export const jevSearchNecessityTightScoreGap = 0.12
 
+/**
+ * Hybrid top-1/top-2 gap at or above which the top hit is a clear winner even
+ * when the view mixes entity kinds or a parent package sits beside its own
+ * export, so Jev is skipped (`skipped-clear-winner`). Gaps between the tight
+ * and wide floors still run Jev for those two triggers.
+ */
+export const jevSearchNecessityWideScoreGap = confidentMatchMinHybridGap
+
 /** Mean Jev confidence below this falls back to hybrid order. */
-export const jevSearchMinMeanConfidence = 0.45
+const jevSearchMinMeanConfidence = 0.45
 
 /**
  * Score rubric: 0 unrelated … 3 best primary match. Drop below "clearly
@@ -83,13 +103,13 @@ export const jevSearchMinKeepScore = 1.5
  * Mid-tier Jev scores stay in Jev order; weaker still yields a true empty
  * list except identity-term package hits ({@link keepIdentityTermHybridCandidates}).
  */
-export const jevSearchSecondaryKeepScore = 0.75
+const jevSearchSecondaryKeepScore = 0.75
 
 /**
  * When using the secondary floor, also require scores within this gap of
  * the top Jev score so one mediocre hit does not drag a long weak tail.
  */
-export const jevSearchLoweredKeepClusterGap = 0.5
+const jevSearchLoweredKeepClusterGap = 0.5
 
 export const jevSearchKeepPaths = [
 	'kept-high',
@@ -134,7 +154,7 @@ type JevSearchSkinnyCard = {
 	exportSubpath?: string
 }
 
-export type JevSearchTokenUsage = {
+type JevSearchTokenUsage = {
 	inputTokens: number | null
 	outputTokens: number | null
 }
@@ -148,6 +168,15 @@ export type JevSearchRerankResult = {
 	droppedCount: number
 	meanConfidence: number | null
 	top1Type: SearchCandidate['type'] | null
+	/** Hybrid top-1/top-2 gap on the necessity view (null under two items). */
+	hybridTopGap?: number | null
+	/** Present when necessity sent the pool to Jev. */
+	necessityReason?: JevSearchNecessityReason
+	/**
+	 * Per-item Jev Score answers for the returned candidates, in order.
+	 * Present only when `outcome` is `applied` from Score order.
+	 */
+	scored?: Array<JevScoredCandidate>
 	/**
 	 * Adaptive keep path after Jev Score sort. Present when Score ran and
 	 * mean confidence cleared the floor (`applied` or
@@ -168,6 +197,8 @@ export type JevScoredCandidate = {
 	candidate: SearchCandidate
 	score: number
 	confidence: number
+	/** Jev judged this item very likely exactly what was searched for. */
+	exactMatch?: boolean
 }
 
 /**
@@ -231,7 +262,7 @@ function identityTokensMatchQuery(
  * Package name, kody id, or name leaf equals one query term or a contiguous
  * run of query terms of any length. Description and tag overlap does not count.
  * Export rows inherit the parent identity and stay dropped, so a weak export
- * cannot crowd out the package or receive an inlined call contract.
+ * cannot crowd out the package.
  */
 export function hybridCandidateMatchesIdentityTerm(
 	candidate: SearchCandidate,
@@ -249,7 +280,7 @@ export function hybridCandidateMatchesIdentityTerm(
 }
 
 /** Hybrid order, identity-term package hits only. */
-export function keepIdentityTermHybridCandidates(input: {
+function keepIdentityTermHybridCandidates(input: {
 	candidates: ReadonlyArray<SearchCandidate>
 	intent: SearchIntent
 	limit: number
@@ -285,10 +316,10 @@ type JevRunResponse = {
 	usage?: JevRunUsage
 }
 
-export type JevResultAnswersPresence = 'object' | 'missing' | 'other'
+type JevResultAnswersPresence = 'object' | 'missing' | 'other'
 
 /** Binding/Gateway payload after known-envelope unwrap. */
-export type JevNormalizedRunResponse = {
+type JevNormalizedRunResponse = {
 	payload: JevRunResponse
 	rawTopLevelKeys: Array<string>
 	resultAnswers: JevResultAnswersPresence
@@ -311,7 +342,9 @@ function buildJevSearchSkinnyCard(
 ): JevSearchSkinnyCard {
 	const match = candidate.match
 	let summary = ''
-	if ('description' in match && typeof match.description === 'string') {
+	if (candidate.rerankSummary) {
+		summary = candidate.rerankSummary
+	} else if ('description' in match && typeof match.description === 'string') {
 		summary = match.description
 	} else if ('summary' in match && typeof match.summary === 'string') {
 		summary = match.summary
@@ -336,7 +369,7 @@ function buildJevSearchSkinnyCard(
 		type: candidate.type,
 		id: candidate.id,
 		title: oneLine(candidate.title, 80),
-		summary: oneLine(summaryWithExport, 160),
+		summary: oneLine(summaryWithExport, candidate.rerankSummary ? 280 : 160),
 		...(domain ? { domain: oneLine(domain, 64) } : {}),
 		...(exportSubpath ? { exportSubpath: oneLine(exportSubpath, 64) } : {}),
 	}
@@ -367,7 +400,7 @@ function isPackageExportHit(candidate: SearchCandidate): boolean {
  * True when the top slice mixes a package index hit with an export hit for
  * the same package — hybrid order alone may pick the wrong surface.
  */
-export function hasParentPackageExportClash(
+function hasParentPackageExportClash(
 	candidates: ReadonlyArray<SearchCandidate>,
 	topN = 5,
 ): boolean {
@@ -388,7 +421,7 @@ export function hasParentPackageExportClash(
 /**
  * True when the top slice spans more than one search match type.
  */
-export function hasMixedEntityKinds(
+function hasMixedEntityKinds(
 	candidates: ReadonlyArray<SearchCandidate>,
 	topN = 5,
 ): boolean {
@@ -398,8 +431,15 @@ export function hasMixedEntityKinds(
 	return kinds.size > 1
 }
 
+/** Why necessity sent the pool to Jev (search telemetry). */
+type JevSearchNecessityReason =
+	| 'large-pool'
+	| 'tight-gap'
+	| 'mixed-kinds'
+	| 'parent-export-clash'
+
 export type JevSearchNecessityDecision =
-	| { run: true }
+	| { run: true; reason: JevSearchNecessityReason }
 	| {
 			run: false
 			outcome: 'skipped-small-pool' | 'skipped-clear-winner'
@@ -409,9 +449,10 @@ export type JevSearchNecessityDecision =
  * Decide whether the post-hybrid pool needs Jev. Pure; no AI.
  *
  * - `≤ {@link jevSearchNecessitySmallPoolMax}` → skip (`skipped-small-pool`)
- * - `smallMax+1 … {@link jevSearchNecessityMediumPoolMax}` → run only when
- *   top scores are tight, entity kinds mix, or parent package + export
- *   clash; else `skipped-clear-winner`
+ * - `smallMax+1 … {@link jevSearchNecessityMediumPoolMax}` → run when top
+ *   scores are tight, or when entity kinds mix or a parent package and its
+ *   export clash and the gap is under {@link jevSearchNecessityWideScoreGap};
+ *   else `skipped-clear-winner`
  * - `> mediumMax` → run
  */
 export function evaluateJevSearchNecessity(
@@ -422,23 +463,31 @@ export function evaluateJevSearchNecessity(
 		return { run: false, outcome: 'skipped-small-pool' }
 	}
 	if (count > jevSearchNecessityMediumPoolMax) {
-		return { run: true }
+		return { run: true, reason: 'large-pool' }
 	}
-	const top1 = candidates[0]
-	const top2 = candidates[1]
-	const scoreGap =
-		top1 && top2
-			? top1.scoreComponents.final - top2.scoreComponents.final
-			: Number.POSITIVE_INFINITY
-	const tightScores = scoreGap < jevSearchNecessityTightScoreGap
-	if (
-		tightScores ||
-		hasMixedEntityKinds(candidates) ||
-		hasParentPackageExportClash(candidates)
-	) {
-		return { run: true }
+	const scoreGap = hybridTopScoreGap(candidates) ?? Number.POSITIVE_INFINITY
+	if (scoreGap < jevSearchNecessityTightScoreGap) {
+		return { run: true, reason: 'tight-gap' }
+	}
+	if (scoreGap < jevSearchNecessityWideScoreGap) {
+		if (hasMixedEntityKinds(candidates)) {
+			return { run: true, reason: 'mixed-kinds' }
+		}
+		if (hasParentPackageExportClash(candidates)) {
+			return { run: true, reason: 'parent-export-clash' }
+		}
 	}
 	return { run: false, outcome: 'skipped-clear-winner' }
+}
+
+/** Hybrid `final` score gap between the top two candidates, if two exist. */
+function hybridTopScoreGap(
+	candidates: ReadonlyArray<SearchCandidate>,
+): number | null {
+	const top1 = candidates[0]
+	const top2 = candidates[1]
+	if (!top1 || !top2) return null
+	return top1.scoreComponents.final - top2.scoreComponents.final
 }
 
 function questionKey(index: number): string {
@@ -507,9 +556,7 @@ function unwrapJevPayload(
 	return raw
 }
 
-export function normalizeJevRunResponse(
-	raw: unknown,
-): JevNormalizedRunResponse {
+function normalizeJevRunResponse(raw: unknown): JevNormalizedRunResponse {
 	const parsedRaw =
 		typeof raw === 'string' ? parseJsonRecord(raw) : asPlainRecord(raw)
 	const rawTopLevelKeys = parsedRaw ? Object.keys(parsedRaw) : []
@@ -595,10 +642,10 @@ async function runJevScoreRequest(
 }
 
 function toJevErrorReason(error: unknown): string {
-	return (
-		oneLine(getErrorMessage(error), jevSearchErrorReasonMaxChars) ||
-		'unknown-jev-error'
-	)
+	if (error instanceof Error && !error.message.trim()) {
+		return 'unknown-jev-error'
+	}
+	return oneLine(getErrorMessage(error), jevSearchErrorReasonMaxChars)
 }
 
 async function runJevViaGateway(
@@ -778,7 +825,26 @@ function mean(values: ReadonlyArray<number>): number {
  *
  * Gate order: paid plan → empty/offline/AI → necessity → Score.
  */
-export async function rerankSearchCandidatesWithJev(input: {
+export async function rerankSearchCandidatesWithJev(
+	input: Parameters<typeof rerankWithJev>[0],
+): Promise<JevSearchRerankResult> {
+	const view = input.candidates.slice(0, jevSearchNecessityViewSize)
+	const result = await rerankWithJev(input)
+	const necessity = evaluateJevSearchNecessity(view)
+	return {
+		...result,
+		hybridTopGap: hybridTopScoreGap(view),
+		...(jevWasCalled(result.outcome) && necessity.run
+			? { necessityReason: necessity.reason }
+			: {}),
+	}
+}
+
+function jevWasCalled(outcome: JevSearchRerankOutcome): boolean {
+	return outcome === 'applied' || outcome.startsWith('fallback-')
+}
+
+async function rerankWithJev(input: {
 	env: Env
 	query: string
 	intent: SearchIntent
@@ -839,7 +905,9 @@ export async function rerankSearchCandidatesWithJev(input: {
 	if (candidatesBefore === 0) return emptyResult('skipped-empty', attempted)
 	if (input.offline) return emptyResult('skipped-offline', attempted)
 
-	const necessity = evaluateJevSearchNecessity(hybridCandidates)
+	const necessity = evaluateJevSearchNecessity(
+		hybridCandidates.slice(0, jevSearchNecessityViewSize),
+	)
 	if (!necessity.run) return emptyResult(necessity.outcome)
 
 	const runtime = input.env as unknown as JevRuntimeEnv
@@ -944,6 +1012,9 @@ export async function rerankSearchCandidatesWithJev(input: {
 				candidate,
 				score: parsed.scores[index]!,
 				confidence: parsed.confidences[index]!,
+				exactMatch:
+					parsed.scores[index]! >= confidentMatchMinJevScore &&
+					parsed.confidences[index]! >= confidentMatchMinJevConfidence,
 			}))
 			.sort((left, right) => {
 				const scoreDiff = right.score - left.score
@@ -991,11 +1062,11 @@ export async function rerankSearchCandidatesWithJev(input: {
 				usage,
 			}
 		}
-		const candidates = kept
-			.slice(0, Math.max(1, input.limit))
-			.map((entry) => entry.candidate)
+		const keptPage = kept.slice(0, Math.max(1, input.limit))
+		const candidates = keptPage.map((entry) => entry.candidate)
 		return {
 			candidates,
+			scored: keptPage,
 			outcome: 'applied',
 			durationMs: performance.now() - startedAt,
 			candidatesBefore,

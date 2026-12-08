@@ -4,9 +4,10 @@ The legacy user-targeted billing capabilities still work as deprecated
 forwarders for personal organizations, preserving their existing inputs and
 outputs. New integrations should use `adminOrgPlanSet`, `adminOrgCreditGrant`,
 `adminOrgCreditEligibilitySet`, and `adminOrgGet` with an organization handle.
-This change introduced the deprecation and forwarder behavior. Removal is ready
-when there are no invocations of the four tools in the platform audit log for 4
-consecutive weeks.
+Preview rehearsal uses the organization capabilities. Restart the four-week
+no-use window on the date the caller migration deploys to production. Remove all
+four legacy capabilities together only when the platform audit log shows no
+invocations of any of them for four consecutive weeks after that deploy.
 
 # Planned breaking changes
 
@@ -58,6 +59,28 @@ drop the param and columns without a fleet codemod.
 **Introduced as leftover by:** the change that documents identity as scoped
 `name` or `package_id` while leaving the leftover param in the runtime contract.
 
+## `community.fork.upstream_updated`
+
+The `community.fork.upstream_updated` subscription topic still fires from the
+follow pipeline, once per fork that is behind a republished listing pin. It is a
+leftover of the fork-only notifier. `follow.published` is the supported topic:
+it fires once per active follow and its payload names the upstream package in
+`target.name`, with no `fork`, `listing`, `previous`, or `current` fields.
+Owners move by declaring `follow.published` in `package.json#kody.subscriptions`
+and updating the handler to the new payload.
+
+**Ready when:** a full `adminPackageCodemodScan` of
+`0021-detect-fork-upstream-updated-subscription`, with no package filter and
+paged with the same `runId` until `nextCursor` is null, reports zero `detected`
+and zero `failed` packages across every page (counts only). A failed or
+interrupted page is not a zero. Then one removal PR drops the topic, its
+emission, and the codemod. See the factory card for
+[#3810](https://github.com/kody-hq/kody/issues/3810).
+
+**Introduced as leftover by:** Follow any repo phase 1, which moved fork
+notifications onto the follow pipeline and kept this topic for existing
+subscribers.
+
 ## `ownerCredentialForVisitors`
 
 Package apps run as their publisher. `kody.credentials` slots may still declare
@@ -71,3 +94,15 @@ codemod.
 
 **Introduced as leftover by:** the change that removed the visitor-authority
 path and retired the opt-in.
+
+## `packageCheck` synchronous request shape
+
+`packageCheck` takes `{ upload_id }` and answers with a dispatched durable run.
+The old shape (the package tree in `files` / `binary_contents`, answered in the
+request) no longer runs. What is left is the refusal: the API edge answers
+`426 upgrade_required` to an oversized `POST /v1/packages/check` body, and the
+capability rejects `files` with the same error, both naming the minimum
+`@kodycodes/cli` version (3.46.0). There was no compatibility window. Removal of
+the two refusals is ready when no `upgrade_required` responses appear in API
+logs for 4 consecutive weeks; after that an old client gets the ordinary
+validation error.

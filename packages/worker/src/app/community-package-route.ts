@@ -1,3 +1,5 @@
+import type { PackagePageAccess } from './package-page.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { loadPackagePage } from '#app/package-page.ts'
 import {
 	getCommunityPackageHref,
@@ -37,10 +39,7 @@ export async function resolveCanonicalListingPath(input: {
 }
 
 export type CommunityFilesRouteTarget =
-	| Extract<
-			import('./package-page.ts').PackagePageAccess,
-			{ kind: 'no_access' }
-	  >
+	| Extract<PackagePageAccess, { kind: 'no_access' }>
 	| {
 			kind: 'listing'
 			listingId: string
@@ -89,7 +88,8 @@ async function resolveSourceDefaultTreeRef(
 		})
 		const branch = head.branch?.trim()
 		return branch || fallbackDefaultBranchName
-	} catch {
+	} catch (error) {
+		reportHandledError('resolve-source-default-tree-ref-head-read', error)
 		return fallbackDefaultBranchName
 	}
 }
@@ -105,12 +105,13 @@ async function resolveListingDefaultTreeRef(
 			includeDelisted: false,
 		})
 		return resolveSourceDefaultTreeRef(env, listing?.sourceId ?? null, request)
-	} catch {
+	} catch (error) {
+		reportHandledError('resolve-listing-default-tree-ref-listing-read', error)
 		return fallbackDefaultBranchName
 	}
 }
 
-export function treeHrefFromPackageHome(
+function treeHrefFromPackageHome(
 	packageHref: string,
 	input: { ref?: string; relativePath?: string },
 ) {
@@ -147,12 +148,15 @@ async function resolveOwnerPackageFilesTarget(input: {
 	selectedPath: string
 	ref: string | undefined
 	pathname: string
+	installOrg?: string | null
 }): Promise<CommunityFilesRouteTarget | null> {
 	const page = await loadPackagePage({
 		env: input.env,
 		request: input.request,
 		username: input.username,
 		kodyId: input.kodyId,
+		installOrg: input.installOrg,
+		includeManagementDetails: false,
 	})
 	if (page.kind === 'not_found') return null
 	// Files stay closed for no-access the same as unauthorized; the package
@@ -245,6 +249,7 @@ export async function resolveCommunityFilesRoute(input: {
 	pathname: string
 	queryRef?: string
 	request?: Request
+	installOrg?: string | null
 }): Promise<CommunityFilesRouteTarget | null> {
 	const parsed = input.resource
 	const detailMatch = parsed?.kind === 'listing-files' ? parsed : null
@@ -304,6 +309,7 @@ export async function resolveCommunityFilesRoute(input: {
 			selectedPath,
 			ref: input.queryRef ?? '',
 			pathname: input.pathname,
+			installOrg: input.installOrg,
 		})
 	}
 
@@ -353,28 +359,6 @@ export async function resolveCommunityFilesRoute(input: {
 		selectedPath,
 		ref: treeMatch.ref,
 		pathname: input.pathname,
-	})
-}
-
-export async function resolveCanonicalFilesPath(input: {
-	env: Env
-	listingId: string
-	ownerUsername: string
-	kodyId: string
-	selectedPath: string
-	ref?: string
-}): Promise<string | null> {
-	const target = await resolveCommunityPackageUrl({
-		db: input.env.APP_DB,
-		username: input.ownerUsername,
-		kodyId: input.kodyId,
-	})
-	if (target?.listingId !== input.listingId) return null
-	return getCommunityPackageFilesHref({
-		listingId: input.listingId,
-		ownerUsername: target.username,
-		kodyId: target.kodyId,
-		relativePath: input.selectedPath,
-		ref: input.ref,
+		installOrg: input.installOrg,
 	})
 }

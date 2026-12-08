@@ -1,6 +1,9 @@
 /** @jsxImportSource @emotion/react */
+import { PageSection } from '../components/page-section.tsx'
+import { Button } from '../components/button.tsx'
 import { useQuery } from '@tanstack/react-query'
 import { useRouteContext } from '@tanstack/react-router'
+import { connectionsPageQuery } from '../connections-page-query.ts'
 import { connectionUsageQuery } from '../connection-usage-query.ts'
 import {
 	ConnectionUsageSummaryPanel,
@@ -35,13 +38,15 @@ import {
 	onboardingAgentLabel,
 } from '#universal/onboarding-mcp-clients.ts'
 import { routes } from '#universal/routes.ts'
-import {
-	getGhostButtonCss,
-	getPillButtonCss,
-} from '#universal/styles/style-primitives.ts'
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 
 const connectYourAgentDocHref = docHref('connect-your-agent')
+
+const emptyConnections: AccountConnectedAgentsLoaderData = {
+	ok: true,
+	agents: [],
+	mcpServerUrl: '',
+}
 
 /**
  * `/@slug/-/agents` — the durable home for inbound MCP hosts. The
@@ -55,20 +60,41 @@ const connectYourAgentDocHref = docHref('connect-your-agent')
 export function AccountConnectionsPage({
 	orgSlug,
 	view,
-	payload,
+	payload = emptyConnections,
 	currentHref,
 }: {
-	payload: AccountConnectedAgentsLoaderData
+	payload?: AccountConnectedAgentsLoaderData
 	view: AccountConnectionsView | null
 	orgSlug: string
 	currentHref: string
 }) {
-	const connectedAgents = useAccountConnectedAgents(payload)
 	const { actorKey } = useRouteContext({ from: '__root__' })
-	const usage = useQuery({
-		...connectionUsageQuery(actorKey, orgSlug),
-		enabled: view?.kind === 'list' || view?.kind === 'usage',
+	const usageQuery = connectionUsageQuery(actorKey, orgSlug)
+	const usage = useQuery({ ...usageQuery, enabled: view?.kind === 'usage' })
+	const usageFocus =
+		view?.kind === 'usage'
+			? new URL(currentHref, 'https://kody.local').searchParams.get(
+					'connection',
+				)
+			: null
+	const needsConnectionNames =
+		view?.kind === 'usage' &&
+		usage.data?.connections.some(
+			(entry) =>
+				(!usageFocus || entry.id === usageFocus) &&
+				entry.credentialKind === 'mcp-oauth' &&
+				entry.credentialId,
+		)
+	const agentList = useQuery({
+		...connectionsPageQuery(actorKey, { orgSlug, view: 'list' }),
+		enabled: Boolean(
+			needsConnectionNames ||
+			(view?.kind === 'new' && view.agent === null && payload.mcpServerUrl),
+		),
 	})
+	const connectedAgents = useAccountConnectedAgents(
+		view?.kind === 'list' ? payload : (agentList.data?.payload ?? payload),
+	)
 	const usageState: ConnectionUsageState = usage.data
 		? { kind: 'ready', usage: usage.data }
 		: usage.isError
@@ -85,8 +111,9 @@ export function AccountConnectionsPage({
 			{renderReadyView({
 				view,
 				currentHref,
-				payload,
+				usageFocus,
 				usageState,
+				usageQuery,
 				connectedAgents,
 				mcpServerUrl: payload.mcpServerUrl,
 			})}
@@ -108,7 +135,8 @@ function renderBackToConnections(currentHref: string) {
 
 function renderReadyView(input: {
 	currentHref: string
-	payload: AccountConnectedAgentsLoaderData
+	usageFocus: string | null
+	usageQuery: ReturnType<typeof connectionUsageQuery>
 	usageState: ConnectionUsageState
 	view: AccountConnectionsView | null
 	connectedAgents: ReturnType<typeof useAccountConnectedAgents>
@@ -128,20 +156,31 @@ function renderReadyView(input: {
 				<>
 					{input.connectedAgents.render({
 						actions: (
-							<SiteLink
+							<Button
 								href={accountConnectionsNewHref(null, input.currentHref)}
 								data-testid="account-connections-add"
+								variant="primary"
 								css={primaryButtonCss}
 							>
 								Connect an agent
-							</SiteLink>
+							</Button>
 						),
 					})}
-					<ConnectionUsageSummaryPanel
-						state={input.usageState}
-						agents={input.connectedAgents.listAgents()}
-						pathname={input.currentHref}
-					/>
+					<PageSection
+						query={input.usageQuery}
+						label="Agent usage"
+						loadWhenVisible
+						minBlockSize="8rem"
+						placeholder={null}
+					>
+						{(usage) => (
+							<ConnectionUsageSummaryPanel
+								state={{ kind: 'ready', usage }}
+								agents={input.connectedAgents.listAgents()}
+								pathname={input.currentHref}
+							/>
+						)}
+					</PageSection>
 					{renderMcpUrlPanel({ mcpServerUrl: input.mcpServerUrl })}
 					{renderAdvancedPanel()}
 				</>
@@ -152,10 +191,7 @@ function renderReadyView(input: {
 					state={input.usageState}
 					agents={input.connectedAgents.listAgents()}
 					pathname={input.currentHref}
-					focus={new URL(
-						input.currentHref,
-						'https://kody.local',
-					).searchParams.get('connection')}
+					focus={input.usageFocus}
 				/>
 			)
 		case 'new':
@@ -189,12 +225,9 @@ function renderAdvancedPanel() {
 			description="Optional tools for hosts that cannot finish dynamic OAuth on their own. This is not the list of agents already connected to your account."
 		>
 			<div css={accountActionsCss}>
-				<SiteLink
-					href={routes.accountMcpOauthClients.href()}
-					css={compactGhostButtonCss}
-				>
+				<Button href={routes.accountMcpOauthClients.href()} variant="secondary">
 					MCP OAuth clients
-				</SiteLink>
+				</Button>
 			</div>
 		</AccountManagementPanel>
 	)
@@ -233,9 +266,9 @@ function renderMcpUrlPanel(input: { mcpServerUrl: string }) {
 				renderVerifyNote()
 			)}
 			<div css={accountActionsCss}>
-				<SiteLink href={connectYourAgentDocHref} css={compactGhostButtonCss}>
+				<Button href={connectYourAgentDocHref} variant="secondary">
 					Connect your agent docs
-				</SiteLink>
+				</Button>
 			</div>
 		</AccountManagementPanel>
 	)
@@ -252,7 +285,7 @@ function renderAgentGrid(input: {
 	return (
 		<AccountManagementPanel
 			title="Connect an agent"
-			description="Pick the agent you want to connect — including ones already connected, when you need the steps again for a second login, new machine, or reinstall. Every agent Kody knows how to connect is listed here, on every device; the next step shows that host's install path."
+			description="Pick the agent you want to connect, including ones already connected, when you need the steps again for a second login, new machine, or reinstall. Every agent Kody knows how to connect is listed here, on every device; the next step shows that host's install path."
 			ariaLabel="Connect an agent"
 		>
 			{input.mcpServerUrl ? (
@@ -308,13 +341,13 @@ function renderAgentInstructions(input: {
 			ariaLabel={`Connect ${label}`}
 		>
 			<div css={accountActionsCss}>
-				<SiteLink
+				<Button
 					href={accountConnectionsNewHref(null, input.currentHref)}
 					data-testid="account-connections-change-agent"
-					css={compactGhostButtonCss}
+					variant="secondary"
 				>
 					Change agent
-				</SiteLink>
+				</Button>
 			</div>
 			{input.mcpServerUrl ? (
 				<div
@@ -341,21 +374,18 @@ function renderUnknownAgent(currentHref: string) {
 			description="That agent is not one Kody knows how to connect. Pick one from the list, or use the MCP URL with any host that speaks MCP."
 		>
 			<div css={accountActionsCss}>
-				<SiteLink
+				<Button
 					href={accountConnectionsNewHref(null, currentHref)}
-					css={compactGhostButtonCss}
+					variant="secondary"
 				>
 					Choose an agent
-				</SiteLink>
+				</Button>
 			</div>
 		</AccountManagementPanel>
 	)
 }
 
-const compactGhostButtonCss = getGhostButtonCss({ size: 'sm' })
-
 const primaryButtonCss: CSSObject = {
-	...getPillButtonCss({ size: 'sm' }),
 	textDecoration: 'none',
 	width: 'fit-content',
 }

@@ -11,9 +11,8 @@ import {
 	deviceAuthorizationState,
 	type DeviceAuthorizationStatus,
 } from './device-authorization-state.ts'
-export type { DeviceAuthorizationStatus } from './device-authorization-state.ts'
 
-export type DeviceAuthorizationKind = 'cli' | 'package_app' | 'account'
+type DeviceAuthorizationKind = 'cli' | 'package_app' | 'account'
 
 export type DeviceAuthorizationRow = {
 	id: string
@@ -269,6 +268,23 @@ export async function decideAccountDeviceAuthorization(
 				AND kind = 'account'`,
 		)
 		.bind(input.decision, input.userId, now, input.id, now)
+		.run()
+	return (result.meta.changes ?? 0) > 0
+}
+
+/** Rewrites an unfinished account row's `request_json` (its remember-me). */
+export async function updateAccountDeviceRequestJson(
+	db: D1Database,
+	input: { id: string; requestJson: string },
+	now = nowSeconds(),
+) {
+	const result = await db
+		.prepare(
+			`UPDATE ${table} SET request_json = ?
+			WHERE id = ? AND kind = 'account' AND status IN ('pending', 'approved')
+				AND expires_at > ?`,
+		)
+		.bind(input.requestJson, input.id, now)
 		.run()
 	return (result.meta.changes ?? 0) > 0
 }

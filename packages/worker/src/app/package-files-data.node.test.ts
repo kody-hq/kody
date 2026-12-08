@@ -311,11 +311,13 @@ function plainRepoOwnerPackage(
 		hasApp: false,
 		sourceId: 'src-plain-1',
 		lockedAt: null,
+		codemodsOptedOutAt: null,
 		createdAt: '2026-01-01T00:00:00.000Z',
 		updatedAt: '2026-01-01T00:00:00.000Z',
 		hidden: false,
 		isPrivate: false,
 		isInternetVisible: false,
+		redirectPageToApp: false,
 		hasCommunityListing: false,
 		listingNeedsRepublish: false,
 		listingAhead: null,
@@ -547,6 +549,9 @@ test('plain repo tree loads live HEAD via entity_sources.repo_id for guests', as
 		iconUrl: '/@kentcdodds/notes/icon/idxabc1',
 		imageBaseHref: null,
 	})
+	expect(mockModule.loadPackagePage).toHaveBeenLastCalledWith(
+		expect.objectContaining({ includeManagementDetails: false }),
+	)
 	expect(data?.paths).toEqual(
 		expect.arrayContaining(['README.md', 'docs/guide.md']),
 	)
@@ -866,6 +871,24 @@ test('an org-bound token reads another org like a signed-out visitor', async () 
 	).toEqual({ kind: 'not-found' })
 	expect(mockModule.loadPackagePage).toHaveBeenLastCalledWith(
 		expect.objectContaining({ viewer: null }),
+	)
+})
+
+test('workspace files use the lightweight package view without repository actions', async () => {
+	publishPlainRepo()
+	const data = await loadAccessiblePackageFilesData({
+		env,
+		request: new Request('https://example.com/@kentcdodds/notes/tree/main'),
+		username: 'kentcdodds',
+		kodyId: 'notes',
+		selectedPath: '',
+		ref: 'main',
+		includeRepoActions: false,
+	})
+	expect(data?.paths).toContain('README.md')
+	expect(data?.repoActions).toBeUndefined()
+	expect(mockModule.loadPackagePage).toHaveBeenLastCalledWith(
+		expect.objectContaining({ view: 'files' }),
 	)
 })
 

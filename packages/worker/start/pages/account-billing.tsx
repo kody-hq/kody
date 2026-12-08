@@ -1,10 +1,14 @@
 /** @jsxImportSource @emotion/react */
+import { Badge, type BadgeTone } from '../components/badge.tsx'
+import { TextLink } from '../components/text-link.tsx'
+import { Button } from '../components/button.tsx'
 import { createUiFeedback, type UiFeedback } from '#client/ui-feedback.ts'
 import { sendCancellationFeedback } from '#start/server/billing-mutations'
 import { ErrorAgentPromptButton } from '../components/error-agent-prompt-button.tsx'
 import { buildBillingFailureAgentPrompt } from '#universal/error-agent-prompt-presets.ts'
 import { useSubmitterScope } from '../use-submitter-scope.ts'
 import { formatTimestampDate as formatCancelDate } from '../components/local-timestamp.tsx'
+import { giftTrialCheckoutCopy } from './gift-trial-checkout-copy.tsx'
 import { useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import {
@@ -12,7 +16,6 @@ import {
 	orgIdentity,
 	orgOverviewPath,
 } from '#universal/org-pages.ts'
-import { SiteLink } from '../components/site-link.tsx'
 import { adminGrantDiffersFromSubscription } from '#universal/account-plan-display.ts'
 import { CopyTextButton } from '../components/copy-text-button.tsx'
 import type {
@@ -20,9 +23,6 @@ import type {
 	AdminPlanName,
 } from '#universal/loader-data.ts'
 import {
-	accountFieldCss,
-	accountFieldLabelCss,
-	accountInputCss,
 	AccountManagementMessage,
 	AccountManagementPanel,
 	AccountManagementShell,
@@ -42,6 +42,10 @@ import {
 	billingPortalMutationOptions,
 } from '../billing-checkout.ts'
 import { ReferredByPanel } from './account-billing-referred-by.tsx'
+import { loadBillingReferrals } from '#start/server/account-collections'
+import { PageSection } from '../components/page-section.tsx'
+import { createPageQuery } from '../page-query.ts'
+import { useMatchedPageScope } from '../use-matched-page-scope.ts'
 
 import {
 	colors,
@@ -51,20 +55,22 @@ import {
 } from '#universal/styles/tokens.ts'
 import {
 	descriptionCss,
-	getGhostButtonCss,
-	getPillButtonCss,
 	layoutMaxWidths,
-	mutedLinkCss,
-	primaryLinkCss,
 	visuallyHiddenCss,
+	fieldCss,
+	fieldLabelCss,
 } from '#universal/styles/style-primitives.ts'
+import { Input, Textarea } from '../components/input.tsx'
 
 type SubscriptionStatusTone = 'ok' | 'warn' | 'action' | 'muted'
 
 const multipleSubscriptionsMessage =
 	'You have more than one active Stripe subscription, so plan changes are handled in the Stripe portal. Opening Stripe…'
 
-/** Stripe missing → "None"; manual/effective compatibility missing → "Free". */
+/**
+ * Stripe missing → "None"; manual/effective compatibility missing → "Free".
+ * Remove when: issue #3836 phase 3 enforces credential stamps on every package.
+ */
 function formatPlanLabel(
 	plan: AdminPlanName | null,
 	missingLabel: 'None' | 'Free',
@@ -140,31 +146,17 @@ function describeSubscriptionStatus(status: string): {
 	}
 }
 
-function subscriptionStatusBadgeCss(tone: SubscriptionStatusTone) {
-	const accent =
-		tone === 'action'
-			? colors.error
-			: tone === 'warn'
-				? colors.primaryText
-				: tone === 'ok'
-					? colors.primary
-					: colors.textMuted
-	return {
-		display: 'inline-flex',
-		alignItems: 'center',
-		padding: `0.2rem ${spacing.sm}`,
-		borderRadius: radius.md,
-		border: `1px solid ${accent}`,
-		backgroundColor:
-			tone === 'action'
-				? 'color-mix(in srgb, var(--color-danger) 10%, var(--color-surface))'
-				: colors.surface,
-		color: accent,
-		fontSize: typography.fontSize.xs,
-		fontWeight: typography.fontWeight.semibold,
-		textTransform: 'capitalize' as const,
-	}
-}
+const subscriptionStatusBadgeTone = {
+	action: 'danger',
+	warn: 'warning',
+	ok: 'accent',
+	muted: 'neutral',
+} satisfies Record<SubscriptionStatusTone, BadgeTone>
+
+const billingReferralsQuery = createPageQuery(
+	'loadBillingReferrals',
+	loadBillingReferrals,
+)
 
 export function AccountBillingPage({
 	payload,
@@ -174,6 +166,7 @@ export function AccountBillingPage({
 	currentHref: string
 }) {
 	const capture = useSubmitterScope()
+	const { actorKey } = useMatchedPageScope()
 	const [promoCode, setPromoCode] = useState('')
 	const [feedback, setFeedback] = useState<UiFeedback | null>(() =>
 		createUiFeedback(
@@ -191,6 +184,7 @@ export function AccountBillingPage({
 		displayName: '',
 		avatarUrl: null,
 	}).name
+	const rewardRecipient = payload.org.personal ? 'you' : orgName
 	const portalMutation = useMutation(billingPortalMutationOptions)
 	const portalPending = portalMutation.isPending
 	const checkoutMutation = useMutation(billingCheckoutMutationOptions)
@@ -330,7 +324,7 @@ export function AccountBillingPage({
 				description={
 					payload.org.personal
 						? 'Your plan, Stripe subscription, and referral link.'
-						: `${orgName}'s Kody plan. Pro is billed per seat: every owner and member is one.`
+						: `${orgName}'s Kody plan and referral link. Pro is billed per seat: every owner and member is one.`
 				}
 				currentHref={currentHref}
 			/>
@@ -401,16 +395,19 @@ export function AccountBillingPage({
 								{formatPlanLabel(billing.effectivePlan, 'Free')}
 							</p>
 							{statusInfo ? (
-								<span css={subscriptionStatusBadgeCss(statusInfo.tone)}>
+								<Badge
+									tone={subscriptionStatusBadgeTone[statusInfo.tone]}
+									css={{ textTransform: 'capitalize' }}
+								>
 									{statusInfo.label}
-								</span>
+								</Badge>
 							) : null}
-							<SiteLink
+							<TextLink
+								tone="muted"
 								href={billing.usageHref ?? orgOverviewPath(billing.org.slug)}
-								css={mutedLinkCss}
 							>
-								view usage
-							</SiteLink>
+								View usage
+							</TextLink>
 						</div>
 						{statusInfo && statusInfo.tone !== 'action' ? (
 							<p css={descriptionCss}>{statusInfo.detail}</p>
@@ -430,11 +427,24 @@ export function AccountBillingPage({
 								{formatCancelDate(billing.cancelAt)}.
 							</p>
 						) : null}
+						{billing.giftTrialCheckout ? (
+							<p css={descriptionCss}>
+								{giftTrialCheckoutCopy(
+									billing.giftTrialCheckout,
+									selectedIntervalByPlan.pro === 'year' ||
+										Boolean(promoCode.trim()),
+								)}
+							</p>
+						) : billing.temporaryProEndsAt ? (
+							<p css={descriptionCss}>
+								Your temporary Pro access ends on{' '}
+								{formatCancelDate(billing.temporaryProEndsAt)}. Subscribe below
+								to keep Pro.
+							</p>
+						) : null}
 						{billing.creditsEligible && billing.creditsHref ? (
 							<p css={{ margin: 0 }}>
-								<SiteLink href={billing.creditsHref} css={primaryLinkCss}>
-									Manage credits
-								</SiteLink>
+								<TextLink href={billing.creditsHref}>Manage credits</TextLink>
 							</p>
 						) : null}
 						{retiredPlan ? (
@@ -442,7 +452,7 @@ export function AccountBillingPage({
 								<p css={descriptionCss}>Credits are available on Pro.</p>
 								{canSwitchToPro ? (
 									<div>
-										<button
+										<Button
 											type="button"
 											disabled={checkoutPending !== null}
 											onClick={() =>
@@ -452,128 +462,144 @@ export function AccountBillingPage({
 													'page',
 												)
 											}
-											css={primaryButtonCss}
+											variant="primary"
 										>
 											{checkoutPending ? 'Opening Stripe…' : 'Switch to Pro'}
-										</button>
+										</Button>
 									</div>
 								) : null}
 							</>
 						) : null}
 					</AccountManagementPanel>
 
-					{billing.referralProgram ? (
-						<AccountManagementPanel
-							title="Refer a friend"
-							description="Share your link. When someone signs up with it, or an existing Free user adds you under Referred by within 72 hours of signing up and before their first payment, you both get one month of Pro once they verify their email and pay their first invoice. There is no cap."
-						>
-							<div
-								css={{
-									display: 'grid',
-									gap: spacing.sm,
-								}}
-							>
-								<div css={accountFieldCss}>
-									<label
-										htmlFor="referral-share-url"
-										css={accountFieldLabelCss}
+					<PageSection
+						query={billingReferralsQuery(actorKey, {
+							orgSlug: payload.org.slug,
+						})}
+						label="Referrals"
+						loadWhenVisible
+						minBlockSize="8rem"
+						placeholder={<AccountManagementPanel title="Refer a friend" />}
+					>
+						{(referralProgram) =>
+							referralProgram ? (
+								<div css={{ display: 'grid', gap: spacing.md }}>
+									<AccountManagementPanel
+										title="Refer a friend"
+										description={
+											payload.org.personal
+												? 'Share your link. When someone signs up with it, or an existing Free user adds you under Referred by within 72 hours of signing up and before their first payment, you both get one month of Pro once they verify their email and pay their first invoice. There is no cap. This link credits your personal account; each organization has its own link on its billing page.'
+												: `Share ${orgName}'s link. When someone signs up with it, or an existing Free user adds @${payload.org.slug} under Referred by within 72 hours of signing up and before their first payment, ${orgName} gets one month of Pro and so do they, once they verify their email and pay their first invoice (an owner of ${orgName} also needs a verified email). There is no cap. Rewards from this link go to ${orgName}, not your personal account; your personal link is on your personal billing page.`
+										}
 									>
-										Your referral link
-									</label>
-									<div
-										css={{
-											display: 'flex',
-											flexWrap: 'wrap',
-											gap: spacing.sm,
-											alignItems: 'center',
-										}}
-									>
-										<input
-											id="referral-share-url"
-											type="url"
-											readOnly
-											value={billing.referralProgram.shareUrl}
-											data-field-ring
+										<div
 											css={{
-												...accountInputCss,
-												flex: '1 1 16rem',
+												display: 'grid',
+												gap: spacing.sm,
 											}}
-										/>
-										<CopyTextButton
-											value={billing.referralProgram.shareUrl}
-											idleLabel="Copy link"
-											variant="ghost"
-											size="sm"
-											ariaLabel="Copy referral link"
-										/>
-									</div>
-								</div>
-								<MetadataGrid
-									items={[
-										{
-											label: 'Rewarded',
-											value: String(billing.referralProgram.rewardedCount),
-										},
-										{
-											label: 'Pending first payment',
-											value: String(billing.referralProgram.pendingCount),
-										},
-										{
-											label: 'Pro credit through',
-											value: billing.referralProgram.creditExpiresAt
-												? formatCancelDate(
-														billing.referralProgram.creditExpiresAt,
-													)
-												: 'None yet',
-										},
-									]}
-								/>
-								{billing.referralProgram.referrals.length > 0 ? (
-									<ul
-										css={{
-											margin: 0,
-											padding: 0,
-											listStyle: 'none',
-											display: 'grid',
-											gap: spacing.xs,
-										}}
-									>
-										{billing.referralProgram.referrals.map((item) => (
-											<li
-												key={`${item.createdAt}:${item.refereeUsername ?? 'unknown'}`}
-												css={descriptionCss}
-											>
-												{item.refereeUsername
-													? `@${item.refereeUsername}`
-													: 'A referred account'}{' '}
-												{item.status === 'rewarded' ? (
-													item.rewardedAt ? (
-														<>
-															earned you a month on{' '}
-															{formatCancelDate(item.rewardedAt)}
-														</>
-													) : (
-														'earned you a month'
-													)
-												) : (
-													'is referred and has not paid yet'
-												)}
-											</li>
-										))}
-									</ul>
-								) : (
-									<p css={descriptionCss}>No one has used your link yet.</p>
-								)}
-							</div>
-						</AccountManagementPanel>
-					) : null}
+										>
+											<div css={fieldCss}>
+												<label htmlFor="referral-share-url" css={fieldLabelCss}>
+													{payload.org.personal
+														? 'Your referral link'
+														: `${orgName}'s referral link`}
+												</label>
+												<div
+													css={{
+														display: 'flex',
+														flexWrap: 'wrap',
+														gap: spacing.sm,
+														alignItems: 'center',
+													}}
+												>
+													<Input
+														id="referral-share-url"
+														type="url"
+														readOnly
+														value={referralProgram.shareUrl}
+														css={{
+															flex: '1 1 16rem',
+														}}
+													/>
+													<CopyTextButton
+														value={referralProgram.shareUrl}
+														idleLabel="Copy link"
+														variant="ghost"
+														size="sm"
+														ariaLabel="Copy referral link"
+													/>
+												</div>
+											</div>
+											<MetadataGrid
+												items={[
+													{
+														label: 'Rewarded',
+														value: String(referralProgram.rewardedCount),
+													},
+													{
+														label: 'Pending first payment',
+														value: String(referralProgram.pendingCount),
+													},
+													{
+														label: 'Pro credit through',
+														value: referralProgram.creditExpiresAt
+															? formatCancelDate(
+																	referralProgram.creditExpiresAt,
+																)
+															: 'None yet',
+													},
+												]}
+											/>
+											{referralProgram.referrals.length > 0 ? (
+												<ul
+													css={{
+														margin: 0,
+														padding: 0,
+														listStyle: 'none',
+														display: 'grid',
+														gap: spacing.xs,
+													}}
+												>
+													{referralProgram.referrals.map((item) => (
+														<li
+															key={`${item.createdAt}:${item.refereeUsername ?? 'unknown'}`}
+															css={descriptionCss}
+														>
+															{item.refereeUsername
+																? `@${item.refereeUsername}`
+																: 'A referred account'}{' '}
+															{item.status === 'rewarded' ? (
+																item.rewardedAt ? (
+																	<>
+																		earned {rewardRecipient} a month on{' '}
+																		{formatCancelDate(item.rewardedAt)}
+																	</>
+																) : (
+																	`earned ${rewardRecipient} a month`
+																)
+															) : (
+																'is referred and has not paid yet'
+															)}
+														</li>
+													))}
+												</ul>
+											) : (
+												<p css={descriptionCss}>
+													No one has used this link yet.
+												</p>
+											)}
+										</div>
+									</AccountManagementPanel>
 
-					{billing.referralProgram ? (
-						<ReferredByPanel
-							orgSlug={payload.org.slug}
-							referredBy={billing.referralProgram.referredBy}
-						/>
-					) : null}
+									<ReferredByPanel
+										key={payload.org.slug}
+										orgSlug={payload.org.slug}
+										referredBy={referralProgram.referredBy}
+									/>
+								</div>
+							) : null
+						}
+					</PageSection>
 
 					{billing.cancelAt ? (
 						<AccountManagementPanel
@@ -582,13 +608,13 @@ export function AccountBillingPage({
 						>
 							{cancellationFeedbackSent ? (
 								<p css={descriptionCss}>
-									Thank you — your feedback is on its way.
+									Thank you. Your feedback is on its way.
 								</p>
 							) : (
 								<div css={{ display: 'grid', gap: spacing.sm }}>
 									<label css={{ display: 'grid', gap: spacing.xs }}>
 										<span css={visuallyHiddenCss}>Cancellation feedback</span>
-										<textarea
+										<Textarea
 											rows={3}
 											maxLength={8000}
 											placeholder="Too expensive, missing a feature, not useful enough…"
@@ -616,16 +642,16 @@ export function AccountBillingPage({
 										</AccountManagementMessage>
 									) : null}
 									<div>
-										<button
+										<Button
 											type="button"
 											disabled={cancellationFeedbackPending}
 											onClick={() => void submitCancellationFeedback()}
-											css={secondaryButtonCss}
+											variant="secondary"
 										>
 											{cancellationFeedbackPending
 												? 'Sending…'
 												: 'Send feedback'}
-										</button>
+										</Button>
 									</div>
 								</div>
 							)}
@@ -645,7 +671,7 @@ export function AccountBillingPage({
 									alignItems: 'center',
 								}}
 							>
-								<button
+								<Button
 									type="button"
 									disabled={portalPending}
 									onClick={async () => {
@@ -668,27 +694,27 @@ export function AccountBillingPage({
 											)
 										}
 									}}
+									variant={
+										statusInfo?.tone === 'action' ? 'primary' : 'secondary'
+									}
 									css={{
-										...(statusInfo?.tone === 'action'
-											? primaryButtonCss
-											: secondaryButtonCss),
 										display: 'inline-block',
 										textDecoration: 'none',
 										textAlign: 'center',
 									}}
 								>
 									Manage subscription
-								</button>
+								</Button>
 								{billing.creditsEligible &&
 								billing.manualPlan === 'free' &&
 								billing.stripePlan === 'pro' &&
 								!billing.cancelAt ? (
-									<SiteLink
+									<TextLink
+										tone="muted"
 										href={`${orgBillingPath(payload.org.slug)}/move-plan`}
-										css={mutedLinkCss}
 									>
 										Move this plan to another organization
-									</SiteLink>
+									</TextLink>
 								) : null}
 							</div>
 						</AccountManagementPanel>
@@ -719,20 +745,16 @@ export function AccountBillingPage({
 			) : null}
 
 			<p css={{ margin: 0 }}>
-				<SiteLink
+				<TextLink
 					href={
 						payload.org.personal
 							? '/account'
 							: orgOverviewPath(payload.org.slug)
 					}
-					css={primaryLinkCss}
 				>
 					{payload.org.personal ? 'Back to account' : `Back to ${orgName}`}
-				</SiteLink>
+				</TextLink>
 			</p>
 		</AccountManagementShell>
 	)
 }
-
-const primaryButtonCss = getPillButtonCss({ size: 'sm' })
-const secondaryButtonCss = getGhostButtonCss({ size: 'sm' })

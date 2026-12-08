@@ -1,10 +1,14 @@
 /** @jsxImportSource @emotion/react */
-import { useMatchedPageScope } from '../use-matched-page-scope.ts'
+import {
+	closeDetails,
+	useCloseOnNavigation,
+} from '../components/close-on-navigation.ts'
 import type { CSSObject } from '@emotion/react'
-import { useEffect, useRef, type ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import { SiteLink } from '../components/site-link.tsx'
+import { ExperimentBadge } from '../components/experiment-badge.tsx'
 import { renderIcon, type IconName } from '../components/icon.tsx'
-import { colors, transitions } from '#universal/styles/tokens.ts'
+import { colors, transitions, spacing } from '#universal/styles/tokens.ts'
 import {
 	accountRailGapBelowHeader,
 	hoverMq,
@@ -23,8 +27,8 @@ type AccountManagementLinkNavItem = {
 	label: string
 	active: boolean
 	icon?: IconName
-	/** Short marker after the label, e.g. `Experiment`. */
-	badge?: string
+	/** Marks a feature that is still an experiment. */
+	experiment?: boolean
 }
 
 type AccountManagementLinkNavGroup = {
@@ -56,7 +60,7 @@ type AccountManagementInlineLinkNavProps = {
 const railHeadingCss = {
 	display: 'grid',
 	gap: '0.1rem',
-	padding: '0 0.7rem 0.6rem',
+	padding: `0 ${spacing.sm} ${spacing.sm}`,
 	margin: 0,
 	minWidth: 0,
 }
@@ -80,7 +84,7 @@ const railNameCss = {
 
 const railGroupLabelCss = {
 	margin: 0,
-	padding: '1rem 0.7rem 0.2rem',
+	padding: `${spacing.md} ${spacing.sm} ${spacing.xs}`,
 	fontSize: '0.72rem',
 	fontWeight: 650,
 	letterSpacing: '0.06em',
@@ -124,7 +128,7 @@ function renderRailGroups(
 				<p
 					css={{
 						margin: 0,
-						padding: '0.35rem 0.7rem 0.55rem',
+						padding: `${spacing.xs} ${spacing.sm} ${spacing.sm}`,
 						fontSize: '0.8rem',
 						lineHeight: 1.4,
 						color: colors.textMuted,
@@ -143,12 +147,10 @@ function renderRailGroups(
 /** `.account-nav a` — quiet link pills; only the current one goes green. */
 const accountNavLinkCss: CSSObject = {
 	position: 'relative',
-	'&:has([data-nav-badge])': { paddingTop: '0.7rem' },
-	'& > [data-rail-badge]': { position: 'absolute', top: -3, right: 9 },
 	display: 'flex',
 	alignItems: 'center',
-	gap: '0.5rem',
-	padding: '0.35rem 0.7rem',
+	gap: spacing.sm,
+	padding: `${spacing.xs} ${spacing.sm}`,
 	borderRadius: '10px',
 	color: colors.textMuted,
 	fontWeight: 400,
@@ -177,7 +179,7 @@ const accountMobileNavLinkCss: CSSObject = {
 	display: 'flex',
 	alignItems: 'center',
 	minHeight: '44px',
-	padding: '0.55rem 0.75rem',
+	padding: `${spacing.sm} ${spacing.md}`,
 	borderRadius: '0.45rem',
 }
 
@@ -189,9 +191,9 @@ const accountMobileMenuCss: CSSObject = {
 	'& > summary': {
 		display: 'flex',
 		alignItems: 'center',
-		gap: '0.6rem',
+		gap: spacing.sm,
 		minHeight: '44px',
-		padding: '0.7rem 1rem',
+		padding: `${spacing.sm} ${spacing.md}`,
 		cursor: 'pointer',
 		fontWeight: 650,
 		color: colors.text,
@@ -206,7 +208,7 @@ const accountMobileMenuCss: CSSObject = {
 	'& > nav': {
 		display: 'grid',
 		gap: '0.1rem',
-		padding: '0.4rem 0.6rem 0.7rem',
+		padding: `${spacing.sm} ${spacing.sm} ${spacing.sm}`,
 		borderTop: `1px solid ${colors.border}`,
 	},
 	[accountManagementNarrowMq]: {
@@ -233,9 +235,9 @@ function renderAccountNavLinks(
 		>
 			{item.icon ? renderIcon(item.icon, { size: '1.05em' }) : null}
 			<span data-rail-label>{item.label}</span>
-			{item.badge ? (
+			{item.experiment ? (
 				<span data-rail-label data-rail-badge>
-					<NavItemBadge label={item.badge} />
+					<ExperimentBadge id={`experiment-rail-${item.href}`} />
 				</span>
 			) : null}
 		</SiteLink>
@@ -243,12 +245,7 @@ function renderAccountNavLinks(
 }
 
 export function AccountManagementLinkNav(props: AccountManagementLinkNavProps) {
-	const mobileMenu = useRef<HTMLDetailsElement>(null)
-
-	const href = useMatchedPageScope().pageLocation.href
-	useEffect(() => {
-		if (mobileMenu.current) mobileMenu.current.open = false
-	}, [href])
+	const closeOnNavigation = useCloseOnNavigation(closeDetails)
 	{
 		const current = props.groups
 			.flatMap((group) => group.items)
@@ -299,7 +296,7 @@ export function AccountManagementLinkNav(props: AccountManagementLinkNavProps) {
 						{renderRailGroups(props.groups, accountNavLinkCss)}
 					</div>
 				</nav>
-				<details css={accountMobileMenuCss} ref={mobileMenu}>
+				<details css={accountMobileMenuCss} ref={closeOnNavigation}>
 					<summary>
 						{renderIcon('menu', { size: '1.05em' })}
 						<span>
@@ -340,7 +337,7 @@ export function AccountManagementInlineLinkNav(
 				display: 'flex',
 				flexWrap: 'wrap',
 				alignItems: 'center',
-				gap: '0.3rem',
+				gap: spacing.xs,
 			}}
 		>
 			{props.items.map((item) => (
@@ -351,28 +348,11 @@ export function AccountManagementInlineLinkNav(
 					css={accountMobileNavLinkCss}
 				>
 					{item.label}
-					{item.badge ? <NavItemBadge label={item.badge} /> : null}
+					{item.experiment ? (
+						<ExperimentBadge id={`experiment-menu-${item.href}`} />
+					) : null}
 				</SiteLink>
 			))}
 		</nav>
 	)
-}
-
-function NavItemBadge({ label }: { label: string }) {
-	return (
-		<span data-nav-badge css={navItemBadgeCss}>
-			{label}
-		</span>
-	)
-}
-
-const navItemBadgeCss: CSSObject = {
-	color: colors.primaryText,
-	opacity: 0.7,
-	textTransform: 'uppercase',
-	fontSize: '0.5rem',
-	fontWeight: 750,
-	lineHeight: 1.5,
-	letterSpacing: '0.06em',
-	whiteSpace: 'nowrap',
 }

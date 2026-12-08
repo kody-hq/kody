@@ -1,5 +1,16 @@
 /** @jsxImportSource @emotion/react */
+import { SelectCombobox } from '../components/select-combobox.tsx'
+import { createPageQuery } from '../page-query.ts'
+import { loadOrgTeamMemberOptions } from '#start/server/org-management'
+import { useMatchedPageScope } from '../use-matched-page-scope.ts'
+import { Field } from '../components/field.tsx'
+import { Button } from '../components/button.tsx'
 import { OrgTeamInviteLinks } from './org-teams-invite-links.tsx'
+import {
+	ListWindowMore,
+	ListWindowToolbar,
+	useListWindow,
+} from './org-list-window.tsx'
 import {
 	createOrganizationTeam,
 	addOrganizationTeamMember,
@@ -9,17 +20,13 @@ import type { OrgTeamsLoaderData } from '#universal/loader-data.ts'
 import { orgIdentity } from '#universal/org-pages.ts'
 import { routes } from '#universal/routes.ts'
 import {
-	getDangerPillCss,
-	getPillButtonCss,
-} from '#universal/styles/style-primitives.ts'
-import {
 	colors,
 	radius,
 	spacing,
 	typography,
 } from '#universal/styles/tokens.ts'
 import type { CSSObject } from '@emotion/react'
-import type { QueryKey } from '@tanstack/react-query'
+import { useQuery, type QueryKey } from '@tanstack/react-query'
 import { useState } from 'react'
 import { renderIcon } from '../components/icon.tsx'
 import { UserAvatar } from '../components/user-avatar.tsx'
@@ -30,12 +37,9 @@ import {
 	AccountManagementShell,
 	AccountPageHeader,
 	accountActionsCss,
-	accountFieldCss,
-	accountFieldLabelCss,
-	accountFieldNoteCss,
-	accountInputCss,
 } from './account-management-components.tsx'
 import { useOrgPeopleMutation } from './org-people-mutation.ts'
+import { Input } from '../components/input.tsx'
 
 function memberLabel(member: {
 	displayName: string | null
@@ -47,6 +51,11 @@ function memberLabel(member: {
 		(member.username ? `@${member.username}` : member.userId)
 	)
 }
+const memberOptionsQuery = createPageQuery(
+	'loadOrgTeamMemberOptions',
+	loadOrgTeamMemberOptions,
+)
+
 export function OrgTeamsPage(props: {
 	data: OrgTeamsLoaderData
 	queryKey: QueryKey
@@ -60,6 +69,9 @@ function OrgTeamsContent({
 	data: OrgTeamsLoaderData
 	queryKey: QueryKey
 }) {
+	const teams = useListWindow(data.teams, (team) =>
+		[team.name, team.slug, team.description].join(' '),
+	)
 	const createMutation = useOrgPeopleMutation(queryKey, createOrganizationTeam)
 	const addMutation = useOrgPeopleMutation(queryKey, addOrganizationTeamMember)
 	const removeMutation = useOrgPeopleMutation(
@@ -78,6 +90,12 @@ function OrgTeamsContent({
 	const [createSlug, setCreateSlug] = useState(''),
 		[createName, setCreateName] = useState(''),
 		[createDescription, setCreateDescription] = useState('')
+	const { actorKey } = useMatchedPageScope()
+	const [openMemberPicker, setOpenMemberPicker] = useState<string | null>(null)
+	const memberOptions = useQuery({
+		...memberOptionsQuery(actorKey, { slug: data.org.slug }),
+		enabled: data.canManage && openMemberPicker !== null,
+	})
 	const [addByTeam, setAddByTeam] = useState<Record<string, string>>({})
 	const [confirmed, setConfirmed] = useState<string | null>(null)
 	const args = { orgSlug: data.org.slug }
@@ -125,154 +143,180 @@ function OrgTeamsContent({
 						No teams yet.
 					</p>
 				) : (
-					<ul css={listCss} data-testid="org-teams">
-						{data.teams.map((team) => (
-							<li key={team.id} data-testid="org-team" css={teamCardCss}>
-								<div css={teamHeaderCss}>
-									<span css={rowTextCss}>
-										<span css={rowNameCss}>{team.name}</span>
-										<span css={rowDetailCss}>
-											@{team.slug}
-											{team.description?.trim()
-												? ` · ${team.description.trim()}`
-												: ''}
-											{` · ${team.memberCount} member${team.memberCount === 1 ? '' : 's'}`}
+					<>
+						<ListWindowToolbar
+							window={teams}
+							label="Search teams"
+							noun="teams"
+						/>
+						<ul css={listCss} data-testid="org-teams">
+							{teams.shown.map((team) => (
+								<li key={team.id} data-testid="org-team" css={teamCardCss}>
+									<div css={teamHeaderCss}>
+										<span css={rowTextCss}>
+											<span css={rowNameCss} title={team.name}>
+												{team.name}
+											</span>
+											<span css={rowDetailCss}>
+												@{team.slug}
+												{team.description?.trim()
+													? ` · ${team.description.trim()}`
+													: ''}
+												{` · ${team.memberCount} member${team.memberCount === 1 ? '' : 's'}`}
+											</span>
 										</span>
-									</span>
-								</div>
-								{team.members.length > 0 ? (
-									<ul css={memberListCss}>
-										{team.members.map((member) => {
-											const key = `${team.id}:${member.userId}`
-											const identity = orgIdentity(
-												{
-													slug: member.username ?? member.userId,
-													displayName: member.displayName,
-													personal: false,
-													avatarUrl: member.avatarUrl,
-												},
-												{ displayName: '', avatarUrl: null },
-											)
-											return (
-												<li key={member.userId} css={rowItemCss}>
-													<div css={rowCss}>
-														<UserAvatar
-															displayName={identity.avatarName}
-															avatarUrl={member.avatarUrl}
-															size={36}
-															variant="well"
-														/>
-														<span css={rowTextCss}>
-															<span css={rowNameCss}>
-																{memberLabel(member)}
-															</span>
-															{member.username ? (
-																<span css={rowDetailCss}>
-																	@{member.username}
-																</span>
-															) : null}
-														</span>
-														{data.canRemoveMembers ? (
-															<button
-																type="button"
-																disabled={pending}
-																css={getDangerPillCss({ size: 'sm' })}
-																onBlur={() => setConfirmed(null)}
-																onClick={() => {
-																	if (confirmed !== key) {
-																		setConfirmed(key)
-																		return
-																	}
-																	setConfirmed(null)
-																	post(
-																		() =>
-																			removeMutation.mutateAsync({
-																				...args,
-																				teamId: team.id,
-																				userId: member.userId,
-																			}),
-																		'Member removed from the team.',
-																	)
-																}}
-															>
-																{renderIcon('user-cross', { size: '1.05rem' })}
-																{confirmed === key
-																	? 'Confirm remove'
-																	: 'Remove'}
-															</button>
-														) : null}
-													</div>
-												</li>
-											)
-										})}
-									</ul>
-								) : (
-									<p css={mutedCopyCss}>No members on this team.</p>
-								)}
-								{data.canManage ? (
-									<div css={addRowCss}>
-										<select
-											aria-label={`Add member to ${team.name}`}
-											value={addByTeam[team.id] ?? ''}
-											css={selectCss}
-											onChange={(event) =>
-												setAddByTeam({
-													...addByTeam,
-													[team.id]: event.currentTarget.value,
-												})
-											}
-										>
-											<option value="">Add a member…</option>
-											{data.orgMembers
-												.filter(
-													(member) =>
-														!team.members.some(
-															(item) => item.userId === member.userId,
-														),
-												)
-												.map((member) => (
-													<option key={member.userId} value={member.userId}>
-														{memberLabel(member)}
-													</option>
-												))}
-										</select>
-										<button
-											type="button"
-											disabled={!addByTeam[team.id] || pending}
-											css={getPillButtonCss({ size: 'sm' })}
-											onClick={() =>
-												post(
-													() =>
-														addMutation.mutateAsync({
-															...args,
-															teamId: team.id,
-															userId: addByTeam[team.id] ?? '',
-														}),
-													'Member added to the team.',
-													() =>
-														setAddByTeam((current) => ({
-															...current,
-															[team.id]: '',
-														})),
-												)
-											}
-										>
-											{renderIcon('plus', { size: '1.05rem' })}Add
-										</button>
 									</div>
-								) : null}
-								{data.canCreateInviteLinks ? (
-									<OrgTeamInviteLinks
-										team={team}
-										links={data.inviteLinks}
-										orgSlug={data.org.slug}
-										queryKey={queryKey}
-										onMessage={(text, tone) => setMessage({ text, tone })}
-									/>
-								) : null}
-							</li>
-						))}
-					</ul>
+									{team.members.length > 0 ? (
+										<ul css={memberListCss}>
+											{team.members.map((member) => {
+												const key = `${team.id}:${member.userId}`
+												const identity = orgIdentity(
+													{
+														slug: member.username ?? member.userId,
+														displayName: member.displayName,
+														personal: false,
+														avatarUrl: member.avatarUrl,
+													},
+													{ displayName: '', avatarUrl: null },
+												)
+												return (
+													<li key={member.userId} css={rowItemCss}>
+														<div css={rowCss}>
+															<UserAvatar
+																displayName={identity.avatarName}
+																avatarUrl={member.avatarUrl}
+																size={36}
+																variant="well"
+															/>
+															<span css={rowTextCss}>
+																<span css={rowNameCss}>
+																	{memberLabel(member)}
+																</span>
+																{member.username ? (
+																	<span css={rowDetailCss}>
+																		@{member.username}
+																	</span>
+																) : null}
+															</span>
+															{data.canRemoveMembers ? (
+																<Button
+																	type="button"
+																	disabled={pending}
+																	variant="danger"
+																	onBlur={() => setConfirmed(null)}
+																	onClick={() => {
+																		if (confirmed !== key) {
+																			setConfirmed(key)
+																			return
+																		}
+																		setConfirmed(null)
+																		post(
+																			() =>
+																				removeMutation.mutateAsync({
+																					...args,
+																					teamId: team.id,
+																					userId: member.userId,
+																				}),
+																			'Member removed from the team.',
+																		)
+																	}}
+																>
+																	{renderIcon('user-cross', {
+																		size: '1.05rem',
+																	})}
+																	{confirmed === key
+																		? 'Confirm remove'
+																		: 'Remove'}
+																</Button>
+															) : null}
+														</div>
+													</li>
+												)
+											})}
+										</ul>
+									) : (
+										<p css={mutedCopyCss}>No members on this team.</p>
+									)}
+									{data.canManage ? (
+										<div css={addRowCss}>
+											<SelectCombobox
+												id={`team-member-${team.id}`}
+												label={`Add member to ${team.name}`}
+												hideLabel
+												placeholder="Add a member…"
+
+												value={addByTeam[team.id] ?? ''}
+												onOpenChange={(open) =>
+													setOpenMemberPicker((current) =>
+														open
+															? team.id
+															: current === team.id
+																? null
+																: current,
+													)
+												}
+												onChange={(value) =>
+													setAddByTeam((current) => ({
+														...current,
+														[team.id]: value,
+													}))
+												}
+												optionsStatus={
+													memberOptions.isError
+														? 'Members could not load.'
+														: memberOptions.isFetching && !memberOptions.data
+															? 'Loading members…'
+															: undefined
+												}
+												options={(memberOptions.data ?? [])
+													.filter(
+														(member) =>
+															!team.members.some(
+																(item) => item.userId === member.userId,
+															),
+													)
+													.map((member) => ({
+														id: member.userId,
+														label: memberLabel(member),
+													}))}
+											/>
+											<Button
+												type="button"
+												disabled={!addByTeam[team.id] || pending}
+												variant="primary"
+												onClick={() =>
+													post(
+														() =>
+															addMutation.mutateAsync({
+																...args,
+																teamId: team.id,
+																userId: addByTeam[team.id] ?? '',
+															}),
+														'Member added to the team.',
+														() =>
+															setAddByTeam((current) => ({
+																...current,
+																[team.id]: '',
+															})),
+													)
+												}
+											>
+												{renderIcon('plus', { size: '1.05rem' })}Add
+											</Button>
+										</div>
+									) : null}
+									{data.canCreateInviteLinks ? (
+										<OrgTeamInviteLinks
+											team={team}
+											orgSlug={data.org.slug}
+											onMessage={(text, tone) => setMessage({ text, tone })}
+										/>
+									) : null}
+								</li>
+							))}
+						</ul>
+						<ListWindowMore window={teams} />
+					</>
 				)}
 			</AccountManagementPanel>
 			{data.canManage ? (
@@ -299,52 +343,42 @@ function OrgTeamsContent({
 							)
 						}}
 					>
-						<label css={accountFieldCss}>
-							<span css={accountFieldLabelCss}>Handle</span>
-							<input
+						<Field
+							label="Handle"
+							description="Unique inside this organization. Lowercase letters, numbers, and hyphens."
+						>
+							<Input
 								value={createSlug}
 								required
-								data-field-ring
 								autoComplete="off"
-								css={accountInputCss}
 								onChange={(event) => setCreateSlug(event.currentTarget.value)}
 							/>
-							<p css={accountFieldNoteCss}>
-								Unique inside this organization. Lowercase letters, numbers, and
-								hyphens.
-							</p>
-						</label>
-						<label css={accountFieldCss}>
-							<span css={accountFieldLabelCss}>Name</span>
-							<input
+						</Field>
+						<Field label="Name">
+							<Input
 								value={createName}
-								data-field-ring
 								autoComplete="off"
-								css={accountInputCss}
 								onChange={(event) => setCreateName(event.currentTarget.value)}
 							/>
-						</label>
-						<label css={accountFieldCss}>
-							<span css={accountFieldLabelCss}>Description</span>
-							<input
+						</Field>
+						<Field label="Description">
+							<Input
 								value={createDescription}
-								data-field-ring
 								autoComplete="off"
-								css={accountInputCss}
 								onChange={(event) =>
 									setCreateDescription(event.currentTarget.value)
 								}
 							/>
-						</label>
+						</Field>
 						<div css={accountActionsCss}>
-							<button
+							<Button
 								type="submit"
 								disabled={pending || createSlug.trim().length === 0}
-								css={getPillButtonCss({ size: 'sm' })}
+								variant="primary"
 							>
 								{renderIcon('plus', { size: '1.05rem' })}
 								{createMutation.isPending ? 'Creating…' : 'Create team'}
-							</button>
+							</Button>
 						</div>
 					</form>
 				</AccountManagementPanel>
@@ -367,7 +401,7 @@ const listCss: CSSObject = {
 
 const memberListCss: CSSObject = {
 	listStyle: 'none',
-	margin: `${spacing.sm} 0 0`,
+	margin: 0,
 	padding: 0,
 	display: 'grid',
 	gap: spacing.sm,
@@ -375,7 +409,7 @@ const memberListCss: CSSObject = {
 
 const teamCardCss: CSSObject = {
 	minWidth: 0,
-	padding: '1rem',
+	padding: spacing.md,
 	borderRadius: radius.card,
 	border: `1.5px solid ${colors.border}`,
 	backgroundColor: colors.surface,
@@ -403,7 +437,7 @@ const rowCss: CSSObject = {
 
 const rowTextCss: CSSObject = {
 	display: 'grid',
-	gap: '0.15rem',
+	gap: spacing.xs,
 	minWidth: 0,
 	flex: '1 1 auto',
 }
@@ -418,6 +452,7 @@ const rowNameCss: CSSObject = {
 const rowDetailCss: CSSObject = {
 	fontSize: typography.fontSize.sm,
 	color: colors.textMuted,
+	overflowWrap: 'anywhere',
 }
 
 const addRowCss: CSSObject = {
@@ -425,15 +460,6 @@ const addRowCss: CSSObject = {
 	flexWrap: 'wrap' as const,
 	gap: spacing.sm,
 	alignItems: 'center',
-	marginTop: spacing.sm,
-}
-
-const selectCss: CSSObject = {
-	...accountInputCss,
-	width: 'auto',
-	minWidth: '12rem',
-	flex: '1 1 auto',
-	padding: '0.45rem 0.7rem',
 }
 
 const formCss: CSSObject = {

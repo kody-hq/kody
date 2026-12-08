@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { stackCss } from '../components/layout.tsx'
 import { formatTimestampDate } from '../components/local-timestamp.tsx'
 import type { AccountPackageDetail } from '#universal/loader-data.ts'
 import { getAccentCalloutCss } from '#universal/styles/style-primitives.ts'
@@ -22,12 +23,15 @@ export function PackageCookieWarningsCallout(props: {
 			</p>
 			<ul css={warningsCss}>
 				{props.warnings.map((warning) => (
-					<li key={`${warning.cookieName}:${warning.reason}`}>
+					<li
+						key={`${warning.cookieName}:${warning.reason}`}
+						css={stackCss('xs')}
+					>
 						<div css={cookieDetailsCss}>
 							<code>{warning.cookieName}</code>
 							<span>Last seen {formatTimestampDate(warning.lastSeenAt)}</span>
 						</div>
-						<p css={statusCss}>
+						<p>
 							{warning.reason === 'added_httponly'
 								? 'Kody added HttpOnly because this looks like a sign-in or session cookie. Set it yourself so your app matches what browsers receive. If your page scripts must read it, list it in kody.app.cookies.clientReadable.'
 								: 'Not changed. Add HttpOnly unless your page scripts need to read this cookie.'}
@@ -80,10 +84,6 @@ const cookieDetailsCss = {
 	gap: spacing.sm,
 	'& span': { color: colors.textMuted },
 } as const
-
-const statusCss = {
-	marginTop: spacing.xs,
-}
 
 const exampleCss = {
 	overflowWrap: 'anywhere',

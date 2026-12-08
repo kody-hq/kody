@@ -1,10 +1,10 @@
 /** @jsxImportSource @emotion/react */
+import { Checkbox } from '../components/choice-controls.tsx'
+import { Button } from '../components/button.tsx'
+import { Input } from '../components/input.tsx'
 import { useState } from 'react'
-import {
-	getGhostButtonCss,
-	inputCss,
-} from '#universal/styles/style-primitives.ts'
-import { colors } from '#universal/styles/tokens.ts'
+import { getFieldControlCss } from '#universal/styles/style-primitives.ts'
+import { spacing, colors } from '#universal/styles/tokens.ts'
 
 export function WorkbookFilterValues({
 	label,
@@ -15,9 +15,9 @@ export function WorkbookFilterValues({
 	clearAllLabel = 'Clear all',
 }: {
 	label: string
-	choices: string[]
+	choices: Array<string>
 	isChecked: (value: string) => boolean
-	onToggle?: (values: string[] | undefined, checked: boolean) => void
+	onToggle?: (values: Array<string> | undefined, checked: boolean) => void
 	selectAllLabel?: string
 	clearAllLabel?: string
 }) {
@@ -31,46 +31,58 @@ export function WorkbookFilterValues({
 
 	return (
 		<>
-			<input
+			<Input
 				aria-label={'Search ' + label + ' values'}
 				type="search"
-				css={{ ...inputCss, width: '100%', marginBottom: 4 }}
+				css={{
+					...getFieldControlCss(),
+					width: '100%',
+					marginBottom: spacing.xs,
+				}}
 				placeholder="Search values"
 				value={search}
 				onChange={(event) => setSearch(event.currentTarget.value)}
 			/>
 			{onToggle && (
-				<div css={{ display: 'flex', gap: 4, marginBottom: 4 }}>
-					<button
+				<div
+					css={{ display: 'flex', gap: spacing.xs, marginBottom: spacing.xs }}
+				>
+					<Button
 						type="button"
-						css={getGhostButtonCss({ size: 'sm' })}
+						variant="ghost"
+						size="sm"
 						disabled={Boolean(query) && !visible.length}
 						onClick={() => onToggle(query ? visible : undefined, true)}
 					>
 						{query ? 'Select matching' : selectAllLabel}
-					</button>
-					<button
+					</Button>
+					<Button
 						type="button"
-						css={getGhostButtonCss({ size: 'sm' })}
+						variant="ghost"
+						size="sm"
 						disabled={Boolean(query) && !visible.length}
 						onClick={() => onToggle(query ? visible : undefined, false)}
 					>
 						{query ? 'Clear matching' : clearAllLabel}
-					</button>
+					</Button>
 				</div>
 			)}
 			<div
 				role="group"
 				aria-label={label + ' values'}
-				css={{ display: 'grid', gap: 4, maxHeight: 144, overflow: 'auto' }}
+				css={{
+					display: 'grid',
+					gap: spacing.xs,
+					maxHeight: 144,
+					overflow: 'auto',
+				}}
 			>
 				{visible.map((choice) => (
 					<label
 						key={choice}
-						css={{ display: 'flex', alignItems: 'center', gap: 8 }}
+						css={{ display: 'flex', alignItems: 'center', gap: spacing.sm }}
 					>
-						<input
-							type="checkbox"
+						<Checkbox
 							css={{ accentColor: colors.primary }}
 							checked={isChecked(choice)}
 							disabled={!onToggle}

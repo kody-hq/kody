@@ -17,7 +17,7 @@ test('blocking root loader sharing does not imply a fresh authority check per na
 	const started = new Promise<void>((resolve) => {
 		captured = resolve
 	})
-	const reads: string[] = []
+	const reads: Array<string> = []
 	const root = createRootRoute({
 		shouldReload: true,
 		loader: {
@@ -58,7 +58,7 @@ test('blocking root loader sharing does not imply a fresh authority check per na
 })
 
 test('root beforeLoad verifies once per foreground navigation and skips intent preloads', async () => {
-	const checks: string[] = []
+	const checks: Array<string> = []
 	const root = createRootRoute({
 		preload: false,
 		shouldReload: true,

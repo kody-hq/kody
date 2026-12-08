@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { Button } from './button.tsx'
 import { CommandTrigger } from '../commands/provider.tsx'
 import { DemoIndicator } from './demo-indicator.tsx'
 import { workspaceHomeHref } from '#client/routes/account-rail.ts'
@@ -8,7 +9,8 @@ import { BrandContextMenu } from './brand-context-menu.tsx'
 import { FeaturesMenu } from './features-menu.tsx'
 import { KodyMark } from './kody-mark.tsx'
 import { SiteLink } from './site-link.tsx'
-import { lazy, Suspense, useEffect, useState } from 'react'
+import { lazy, Suspense, useState } from 'react'
+import { useCloseOnNavigation } from './close-on-navigation.ts'
 import type { OrganizationSession } from './org-switcher.tsx'
 import {
 	colors,
@@ -71,9 +73,10 @@ export function SiteHeader(props: SiteHeaderProps) {
 	const workspaceHref = personal
 		? workspaceHomeHref(personal)
 		: '/account/organizations'
-	useEffect(() => {
-		dismissOpenPopoverPanel(document.getElementById(menuPanelId))
-	}, [props.currentPathname])
+	const closeOnNavigation = useCloseOnNavigation<HTMLDivElement>(
+		dismissOpenPopoverPanel,
+		{ on: 'path' },
+	)
 	function onMenuToggle(event: { newState?: string }) {
 		setMenuOpen(event.newState === 'open')
 	}
@@ -93,7 +96,7 @@ export function SiteHeader(props: SiteHeaderProps) {
 							marginLeft: 'auto',
 							display: 'flex',
 							alignItems: 'center',
-							gap: '1rem',
+							gap: spacing.md,
 						}}
 					>
 						{props.loggedIn ? (
@@ -101,7 +104,13 @@ export function SiteHeader(props: SiteHeaderProps) {
 								<SiteLink href={workspaceHref} css={navLoginCss}>
 									Workspace
 								</SiteLink>
-								<div css={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+								<div
+									css={{
+										display: 'flex',
+										alignItems: 'center',
+										gap: spacing.xs,
+									}}
+								>
 									<CommandTrigger />
 									<Suspense
 										fallback={
@@ -167,7 +176,9 @@ export function SiteHeader(props: SiteHeaderProps) {
 							<SiteLink href={workspaceHref} css={navLoginCss}>
 								Workspace
 							</SiteLink>
-							<div css={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+							<div
+								css={{ display: 'flex', alignItems: 'center', gap: spacing.xs }}
+							>
 								<CommandTrigger />
 								<Suspense
 									fallback={
@@ -192,7 +203,10 @@ export function SiteHeader(props: SiteHeaderProps) {
 						</SiteLink>
 					)}
 				</div>
-				<button
+				<Button
+					size="md"
+					variant="secondary"
+					iconOnly
 					type="button"
 					popoverTarget={menuPanelId}
 					aria-label="Menu"
@@ -205,8 +219,9 @@ export function SiteHeader(props: SiteHeaderProps) {
 						<span />
 						<span />
 					</span>
-				</button>
+				</Button>
 				<div
+					ref={closeOnNavigation}
 					id={menuPanelId}
 					popover="auto"
 					css={menuPanelCss}
@@ -267,7 +282,7 @@ const PhoneAccountGroups = lazy(() =>
 
 const headerCss: CSSObject = {
 	position: 'sticky' as const,
-	top: 0,
+	top: 'var(--desktop-toolbar-height, 0px)',
 	zIndex: 10,
 	background: colors.background,
 	'@supports (background: oklch(from white l c h / 0.85))': {
@@ -282,19 +297,18 @@ const navCss: CSSObject = {
 	maxWidth: layoutMaxWidths.extended,
 	marginInline: 'auto',
 	padding: `${siteHeaderNavPaddingBlock} ${pageGutter}`,
-	paddingLeft: `max(${pageGutter}, calc(var(--desktop-corner-width, 0px) - max(0px, (100vw - ${layoutMaxWidths.extended}) / 2)))`,
 	display: 'flex',
 	alignItems: 'center',
-	gap: '1.8rem',
+	gap: spacing.xl,
 	flexWrap: 'wrap' as const,
-	'@media (max-width: 820px)': { gap: '0.75rem' },
-	'@media (min-width: 821px) and (max-width: 1000px)': { gap: '0.8rem' },
+	'@media (max-width: 820px)': { gap: spacing.md },
+	'@media (min-width: 821px) and (max-width: 1000px)': { gap: spacing.md },
 }
 
 const brandCss: CSSObject = {
 	display: 'inline-flex',
 	alignItems: 'center',
-	gap: '0.7rem',
+	gap: spacing.sm,
 	minHeight: siteHeaderBrandMinHeight,
 	font: `700 1.75rem/1 ${typography.fontFamilyDisplay}`,
 	color: colors.text,
@@ -313,8 +327,8 @@ const headerNavMq = '@media (max-width: 820px)'
 const navLinksCss: CSSObject = {
 	display: 'flex',
 	alignItems: 'center',
-	'@media (min-width: 821px) and (max-width: 1000px)': { gap: '0.8rem' },
-	gap: '1.6rem',
+	'@media (min-width: 821px) and (max-width: 1000px)': { gap: spacing.md },
+	gap: spacing.lg,
 	marginRight: 'auto',
 	'& > a': {
 		color: colors.textMuted,
@@ -331,40 +345,21 @@ const navLinksCss: CSSObject = {
 const navActionsCss: CSSObject = {
 	display: 'flex',
 	alignItems: 'center',
-	gap: '0.9rem',
+	gap: spacing.md,
 	// The links are gone at this width, so the actions take the free space
 	// and keep the toggle pinned to the right edge.
-	[headerNavMq]: { display: 'flex', marginLeft: 'auto', gap: '0.5rem' },
+	[headerNavMq]: { display: 'flex', marginLeft: 'auto', gap: spacing.sm },
 }
 
 const menuToggleCss: CSSObject = {
-	display: 'none',
-	marginLeft: 0,
-	alignItems: 'center',
-	justifyContent: 'center',
-	width: '44px',
-	height: '44px',
-	padding: 0,
-	borderRadius: '12px',
-	border: `1.5px solid ${colors.border}`,
-	background: 'transparent',
-	color: colors.text,
-	cursor: 'pointer',
-	transition: `border-color ${transitions.fast}, background-color ${transitions.fast}, scale ${transitions.fast}`,
-	'&:active': { scale: '0.94' },
-	[hoverMq]: {
-		'&:hover': { borderColor: colors.textMuted },
-	},
-	'@media (prefers-reduced-motion: reduce)': {
-		'&:active': { scale: 'none' },
-	},
-	[headerNavMq]: { display: 'inline-flex' },
+	'&&': { display: 'none' },
+	[headerNavMq]: { '&&': { display: 'inline-flex' } },
 }
 
 /** Three rules that fold into a cross. Transform-only, so it stays composited. */
 const burgerCss: CSSObject = {
 	display: 'grid',
-	gap: '4px',
+	gap: spacing.xs,
 	width: '18px',
 	'& > span': {
 		display: 'block',
@@ -403,11 +398,11 @@ const menuPanelCss: CSSObject = {
 	maxHeight: 'calc(100dvh - 5.5rem)',
 	overflowY: 'auto' as const,
 	margin: 0,
-	padding: '0.5rem',
+	padding: spacing.sm,
 	// No base `display`: a closed popover must keep the UA's `display: none`,
 	// or the invisible fixed panel keeps swallowing taps where the menu was.
 	// The `display … allow-discrete` transition holds `grid` through the exit.
-	gap: '0.35rem',
+	gap: spacing.xs,
 	border: `1.5px solid ${colors.border}`,
 	borderRadius: '18px',
 	backgroundColor: colors.surface,
@@ -453,10 +448,10 @@ const menuPanelCss: CSSObject = {
 
 const menuGroupCss: CSSObject = {
 	display: 'grid',
-	gap: '0.15rem',
+	gap: spacing.xs,
 	'& + &': {
-		marginTop: '0.35rem',
-		paddingTop: '0.5rem',
+		marginTop: spacing.xs,
+		paddingTop: spacing.sm,
 		borderTop: `1px solid ${colors.border}`,
 	},
 	'& > a': {
@@ -464,7 +459,7 @@ const menuGroupCss: CSSObject = {
 		alignItems: 'center',
 		// Comfortable target on a phone, not a cramped text link.
 		minHeight: '44px',
-		padding: '0 0.85rem',
+		padding: `0 ${spacing.md}`,
 		borderRadius: '12px',
 		color: colors.text,
 		textDecoration: 'none',
@@ -487,7 +482,7 @@ const navLoginCss: CSSObject = {
 	fontSize: '0.98rem',
 	color: colors.text,
 	textDecoration: 'none',
-	padding: '0.7rem 0.25rem',
+	padding: `${spacing.sm} ${spacing.xs}`,
 	whiteSpace: 'nowrap' as const,
 	'&:hover': { color: colors.primaryText },
 }

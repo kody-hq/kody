@@ -170,7 +170,6 @@ async function loadUsage(
 		org: {
 			id: stableUserId as never,
 			slug: 'usage-user',
-			displayName: null,
 			personal: true,
 		},
 		now,
@@ -290,7 +289,7 @@ test('loadAccountUsageData returns plan rows and authoritative UserMeter daily c
 	})
 })
 
-test('purchasable Pro with credits runs past the include on credits; at $0 it stops at the include', async () => {
+test('purchasable Pro with credits runs beyond your included amount on credits; at $0 it stops at the include', async () => {
 	const purchasablePro = {
 		plan: 'free',
 		stripePlan: 'pro',
@@ -447,7 +446,6 @@ test('team org usage loads plan and wallet by org id, not the viewer person', as
 		org: {
 			id: teamOrgId as never,
 			slug: 'acme',
-			displayName: 'Acme',
 			personal: false,
 		},
 		now,

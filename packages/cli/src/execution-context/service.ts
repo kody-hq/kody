@@ -1,18 +1,22 @@
 import { compareVersions } from './auto-update.js'
 import { execFileSync } from 'node:child_process'
+import type { ConnectionState } from './health.js'
 import {
 	existsSync,
 	mkdirSync,
 	readFileSync,
 	realpathSync,
+	renameSync,
 	rmSync,
 	writeFileSync,
 } from 'node:fs'
 import { homedir, tmpdir, userInfo } from 'node:os'
 import { dirname, join, sep } from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { killProcessTree, windowsCommandLine } from '../process-tree.js'
 import { contextDir } from './keystore.js'
 import { managedEnvComment, unitWithoutEnv } from './service-env.js'
+import { nodeUpgradeHint, stableNodePath } from './node-path.js'
 
 /**
  * `kody daemon install`: run one execution context's daemon as a per-user
@@ -76,6 +80,33 @@ export type ServicePaths = {
 	workingDir: string
 }
 
+/**
+ * Present once Kody refused this context for good (revoked or deleted). The
+ * daemon, `kody context revoke|delete`, and any signed call Kody rejects that
+ * way write it; name lookups and per-context commands skip such contexts.
+ */
+function contextStoppedPath(apiUrl: string, ecid: string) {
+	return join(contextDir(apiUrl, ecid), 'stopped.json')
+}
+
+export function markContextGoneForGood(
+	apiUrl: string,
+	ecid: string,
+	reason: 'revoked' | 'deleted',
+) {
+	writeJson(contextStoppedPath(apiUrl, ecid), {
+		reason:
+			reason === 'revoked'
+				? 'Kody revoked this context'
+				: 'Kody no longer knows this context (deleted)',
+		at: new Date().toISOString(),
+	})
+}
+
+export function isContextGoneForGood(apiUrl: string, ecid: string) {
+	return existsSync(contextStoppedPath(apiUrl, ecid))
+}
+
 export function servicePaths(input: {
 	apiUrl: string
 	ecid: string
@@ -106,7 +137,7 @@ export function servicePaths(input: {
 						),
 		logPath: join(dir, 'daemon.log'),
 		statePath: join(dir, 'daemon.json'),
-		stoppedPath: join(dir, 'stopped.json'),
+		stoppedPath: contextStoppedPath(input.apiUrl, input.ecid),
 		stopRequestedPath: join(dir, 'stop-requested.json'),
 		workingDir: dir,
 	}
@@ -136,14 +167,17 @@ export type DaemonProgram = {
 	version: string
 }
 
-/** The node binary and CLI entry this process runs, with symlinks resolved. */
+/**
+ * The CLI entry this process runs (symlinks resolved) and the path of its
+ * node that survives a Node.js upgrade.
+ */
 export function currentProgram(version: string): DaemonProgram {
 	const entry = process.argv[1] ?? ''
 	let resolved = entry
 	try {
 		resolved = realpathSync(entry)
 	} catch {}
-	return { node: process.execPath, entry: resolved, version }
+	return { node: stableNodePath(process.execPath), entry: resolved, version }
 }
 
 export type UnitInput = {
@@ -152,7 +186,6 @@ export type UnitInput = {
 	apiUrl: string
 	program: DaemonProgram
 	paths: ServicePaths
-	maxConcurrent?: number
 	env?: NodeJS.ProcessEnv
 	platform?: NodeJS.Platform
 	/** `kody daemon env` variables plus hand-added ones kept from the old file. */
@@ -169,9 +202,6 @@ function daemonArgs(input: UnitInput) {
 		input.ecid,
 		'--api-url',
 		input.apiUrl,
-		...(input.maxConcurrent === undefined
-			? []
-			: ['--max-concurrent', String(input.maxConcurrent)]),
 	]
 }
 
@@ -239,7 +269,7 @@ export function systemdUnit(input: UnitInput) {
 		...envCommentLines(input, '# '),
 		'[Unit]',
 		`Description=Kody execution context ${input.contextName.replace(/[\n\r]/g, ' ')} (${input.ecid})`,
-		'Documentation=https://kody.codes/docs/use/execution-contexts',
+		'Documentation=https://kody.codes/docs/execution-contexts',
 		'StartLimitIntervalSec=300',
 		'StartLimitBurst=5',
 		'',
@@ -311,7 +341,7 @@ ${Object.entries(env)
 	<key>ExitTimeOut</key>
 	<integer>90</integer>
 	<key>ProcessType</key>
-	<string>Background</string>
+	<string>Interactive</string>
 	<key>StandardOutPath</key>
 	<string>${xml(input.paths.logPath)}</string>
 	<key>StandardErrorPath</key>
@@ -456,12 +486,36 @@ export function programInUnit(text: string, manager: ServiceManager) {
 	return { node: values[0] ?? null, entry: values[1] ?? null }
 }
 
+/** The service's program is gone (say, after a Node.js upgrade): the problem to report. */
+export function missingProgram(
+	unitText: string,
+	manager: ServiceManager,
+	exists: (path: string) => boolean = existsSync,
+): ServiceProblem | null {
+	const program = programInUnit(unitText, manager)
+	const missing = [program.node, program.entry].filter(
+		(path) => !path || !exists(path),
+	)
+	if (missing.length === 0) return null
+	return {
+		code: 'program-missing',
+		message: `The service starts a program that no longer exists (${missing.join(', ') || 'unreadable unit'}), for example because ${nodeUpgradeHint}. It cannot start again until the service file is rewritten.`,
+		fix: 'kody daemon install',
+	}
+}
+
+/** The node launchd loaded for the job (it keeps that until bootout), if shown. */
+function launchdLoadedNode(printed: string) {
+	const args = /\barguments = \{\s*\n\s*([^\n]+)/.exec(printed)?.[1]?.trim()
+	return args || /\bprogram = ([^\n]+)/.exec(printed)?.[1]?.trim() || null
+}
+
 export type CommandRunner = (
 	command: string,
 	args: Array<string>,
 ) => { ok: boolean; stdout: string; stderr: string }
 
-const runCommand: CommandRunner = (command, args) => {
+export const runCommand: CommandRunner = (command, args) => {
 	try {
 		const stdout = execFileSync(command, args, {
 			encoding: 'utf8',
@@ -497,6 +551,8 @@ export type ServiceRuntimeState = {
 	version: string
 	service: ServiceManager | null
 	startedAt: string
+	/** Rewritten every 30s while the daemon runs (`kody daemon health`). */
+	connection?: ConnectionState
 }
 
 type StoppedState = { reason: string; at: string }
@@ -511,10 +567,19 @@ function readJson<T>(path: string): T | null {
 
 export function writeJson(path: string, value: unknown) {
 	mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
-	writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 })
+	// Renamed into place, so a reader never sees a half-written file.
+	const temp = `${path}.${process.pid}.tmp`
+	writeFileSync(temp, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 })
+	try {
+		renameSync(temp, path)
+	} catch {
+		// Windows refuses to replace a file another process has open.
+		rmSync(temp, { force: true })
+		writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 })
+	}
 }
 
-type ServiceProblem = {
+export type ServiceProblem = {
 	code:
 		| 'unsupported-platform'
 		| 'running-as-root'
@@ -528,9 +593,13 @@ type ServiceProblem = {
 		| 'linger-disabled'
 		| 'linger-unknown'
 		| 'not-enabled'
+		| 'not-loaded'
 		| 'not-running'
 		| 'restart-pending'
 		| 'key-needs-passphrase'
+		| 'unit-reload-pending'
+		| 'node-unsupported'
+		| 'auto-update-failed'
 	message: string
 	fix: string | null
 }
@@ -634,16 +703,18 @@ function managerState(input: {
 	}
 	const printed = input.run('launchctl', ['print', launchdTarget(input.ecid)])
 	const disabled = input.run('launchctl', ['print-disabled', `gui/${uid()}`])
+	const reachable = printed.ok || disabled.ok
 	const pid = Number(printed.stdout.match(/\bpid = (\d+)/)?.[1])
+	const isDisabled = new RegExp(
+		`"${launchdLabel(input.ecid).replace(/\./g, '\\.')}" => (true|disabled)`,
+	).test(disabled.stdout)
 	return {
-		reachable: true,
-		enabled:
-			printed.ok &&
-			!new RegExp(
-				`"${launchdLabel(input.ecid).replace(/\./g, '\\.')}" => (true|disabled)`,
-			).test(disabled.stdout),
-		running: /\bstate = running\b/.test(printed.stdout),
-		pid: Number.isInteger(pid) && pid > 0 ? pid : null,
+		reachable,
+		loaded: printed.ok,
+		enabled: disabled.ok ? !isDisabled : printed.ok ? true : null,
+		running: printed.ok && /\bstate = running\b/.test(printed.stdout),
+		pid: printed.ok && Number.isInteger(pid) && pid > 0 ? pid : null,
+		loadedNode: printed.ok ? launchdLoadedNode(printed.stdout) : null,
 	}
 }
 
@@ -752,16 +823,8 @@ export function serviceStatus(input: {
 		return base
 	}
 	const program = programInUnit(unitText!, manager)
-	const missing = [program.node, program.entry].filter(
-		(path) => !path || !exists(path),
-	)
-	if (missing.length > 0) {
-		base.problems.push({
-			code: 'program-missing',
-			message: `The service starts a program that no longer exists (${missing.join(', ') || 'unreadable unit'}), for example after a Node.js upgrade.`,
-			fix: 'kody daemon install',
-		})
-	}
+	const missing = missingProgram(unitText!, manager, exists)
+	if (missing) base.problems.push(missing)
 	const ephemeral = program.entry
 		? ephemeralRuntimeReason(program.entry, input.tmpDir)
 		: null
@@ -786,6 +849,18 @@ export function serviceStatus(input: {
 		})
 	}
 	const state = managerState({ manager, ecid: input.ecid, run })
+	if (
+		'loadedNode' in state &&
+		state.loadedNode &&
+		program.node &&
+		state.loadedNode !== program.node
+	) {
+		base.problems.push({
+			code: 'unit-reload-pending',
+			message: `launchd still has the old service definition loaded (it starts ${state.loadedNode}), so a crash or restart starts that until the next login.`,
+			fix: 'kody daemon install',
+		})
+	}
 	if (manager === 'taskscheduler' && !state.reachable) {
 		base.problems.push({
 			code: 'user-manager-unavailable',
@@ -825,10 +900,18 @@ export function serviceStatus(input: {
 			})
 		}
 	}
+	if (manager === 'launchd' && !state.reachable) {
+		base.problems.push({
+			code: 'user-manager-unavailable',
+			message:
+				'launchd GUI session is not reachable (for example over SSH with nobody logged in at the Mac). The service starts at the next login.',
+			fix: 'kody daemon install (from a logged-in Mac session)',
+		})
+	}
 	base.enabled = state.enabled
 	base.running = state.running
 	base.pid = state.pid
-	if (!state.enabled && !base.stopped) {
+	if (state.enabled === false && !base.stopped) {
 		base.problems.push({
 			code: 'not-enabled',
 			message:
@@ -836,10 +919,28 @@ export function serviceStatus(input: {
 			fix: 'kody daemon install',
 		})
 	}
+	if (
+		'loaded' in state &&
+		state.reachable &&
+		!state.loaded &&
+		state.enabled === true &&
+		!base.stopped
+	) {
+		base.problems.push({
+			code: 'not-loaded',
+			message: 'The service is installed but not loaded in launchd.',
+			fix: 'kody daemon restart (or kody daemon install)',
+		})
+	}
 	if (!state.running && !base.stopped) {
 		base.stopRequested = readJson<{ at: string }>(paths.stopRequestedPath)
 	}
-	if (!state.running && !base.stopped && !base.stopRequested) {
+	if (
+		!state.running &&
+		!base.stopped &&
+		!base.stopRequested &&
+		!(manager === 'launchd' && !state.reachable)
+	) {
 		base.problems.push({
 			code: 'not-running',
 			message: 'The service is not running.',
@@ -883,7 +984,9 @@ export function formatServiceStatus(
 							? 'stopped for good'
 							: status.stopRequested
 								? `stopped (kody daemon stop, ${status.stopRequested.at}); start it with: kody daemon start`
-								: 'not running (crashed or failed to start)'
+								: status.problems.some((p) => p.code === 'not-loaded')
+									? 'not loaded in launchd'
+									: 'not running (crashed or failed to start)'
 			}`,
 		)
 		if (status.installed) {
@@ -904,21 +1007,98 @@ export function formatServiceStatus(
 	return lines.join('\n')
 }
 
+const launchdUnloadPollMs = 200
+const launchdUnloadMaxAttempts = 150
+const launchdBootstrapRetryDelaysMs = [100, 200, 400, 800, 1000]
+
+function isTransientLaunchdBootstrapError(stderr: string) {
+	return /(?:operation )?(?:already|now) in progress|\b5:\s*Input\/output error\b|\b(?:36|37):\s/i.test(
+		stderr,
+	)
+}
+
+function isNoGuiSessionError(stderr: string) {
+	return /domain does not support|could not find domain|no such process|\b125:/i.test(
+		stderr,
+	)
+}
+
+async function waitForLaunchdUnload(
+	run: CommandRunner,
+	target: string,
+	delay: (ms: number) => Promise<void>,
+) {
+	for (let attempt = 0; attempt < launchdUnloadMaxAttempts; attempt++) {
+		if (!run('launchctl', ['print', target]).ok) return true
+		await delay(launchdUnloadPollMs)
+	}
+	return !run('launchctl', ['print', target]).ok
+}
+
+async function bootstrapLaunchd(input: {
+	run: CommandRunner
+	domain: string
+	unitPath: string
+	delay: (ms: number) => Promise<void>
+}) {
+	let result = input.run('launchctl', [
+		'bootstrap',
+		input.domain,
+		input.unitPath,
+	])
+	for (const delayMs of launchdBootstrapRetryDelaysMs) {
+		if (result.ok || !isTransientLaunchdBootstrapError(result.stderr)) break
+		await input.delay(delayMs)
+		result = input.run('launchctl', ['bootstrap', input.domain, input.unitPath])
+	}
+	return result
+}
+
+async function launchdKickstartOrBootstrap(input: {
+	ecid: string
+	unitPath?: string
+	kill: boolean
+	run: CommandRunner
+	delay: (ms: number) => Promise<void>
+}) {
+	const target = launchdTarget(input.ecid)
+	const kickstartArgs = input.kill
+		? ['kickstart', '-k', target]
+		: ['kickstart', target]
+	const kickstarted = input.run('launchctl', kickstartArgs)
+	if (kickstarted.ok || !input.unitPath) return kickstarted
+	const printed = input.run('launchctl', ['print', target])
+	if (printed.ok) return kickstarted
+	input.run('launchctl', ['enable', target])
+	return await bootstrapLaunchd({
+		run: input.run,
+		domain: `gui/${uid()}`,
+		unitPath: input.unitPath,
+		delay: input.delay,
+	})
+}
+
 export type InstallResult = {
 	changed: boolean
 	restarted: boolean
+	/** A start or restart was issued, so a new daemon process should report in. */
+	launched: boolean
+	/** The service manager rejected loading or starting the service. */
+	failed?: boolean
 	warnings: Array<string>
 }
 
 /** Writes the unit and (re)starts it. Running it again repairs the service. */
-export function installService(input: {
+export async function installService(input: {
 	unit: string
 	paths: ServicePaths
 	ecid: string
 	restart: boolean
 	run?: CommandRunner
-}): InstallResult {
+	delay?: (ms: number) => Promise<void>
+}): Promise<InstallResult> {
 	const run = input.run ?? runCommand
+	const delay = input.delay ?? ((ms: number) => sleep(ms))
 	const warnings: Array<string> = []
 	let previous: string | null = null
 	try {
@@ -953,6 +1133,7 @@ export function installService(input: {
 		return {
 			changed,
 			restarted: active && (changed || input.restart),
+			launched: !active || changed || input.restart,
 			warnings,
 		}
 	}
@@ -981,38 +1162,80 @@ export function installService(input: {
 		return {
 			changed,
 			restarted: running && (changed || input.restart),
+			launched: !running || changed || input.restart,
 			warnings,
 		}
 	}
 	const target = launchdTarget(input.ecid)
-	const loaded = run('launchctl', ['print', target]).ok
+	const printed = run('launchctl', ['print', target])
+	const loaded = printed.ok
 	run('launchctl', ['enable', target])
-	if (loaded && !changed) {
+	// launchd keeps the definition it loaded, even after the file changes.
+	const loadedNode = loaded ? launchdLoadedNode(printed.stdout) : null
+	const stale =
+		loadedNode !== null &&
+		loadedNode !== programInUnit(input.unit, 'launchd').node
+	if (loaded && !changed && !stale) {
+		const running = /\bstate = running\b/.test(printed.stdout)
 		if (input.restart)
 			must('launchctl', ['kickstart', '-k', target], 'restart the service')
-		return { changed, restarted: input.restart, warnings }
+		else if (!running)
+			must('launchctl', ['kickstart', target], 'start the service')
+		return {
+			changed,
+			restarted: running && input.restart,
+			launched: !running || input.restart,
+			warnings,
+		}
 	}
-	if (loaded) run('launchctl', ['bootout', target])
-	const booted = run('launchctl', [
-		'bootstrap',
-		`gui/${uid()}`,
-		input.paths.unitPath,
-	])
+	const domain = `gui/${uid()}`
+	if (loaded) {
+		run('launchctl', ['bootout', target])
+		await waitForLaunchdUnload(run, target, delay)
+	}
+	const booted = await bootstrapLaunchd({
+		run,
+		domain,
+		unitPath: input.paths.unitPath,
+		delay,
+	})
 	if (!booted.ok) {
+		const detail = booted.stderr.trim() || 'unknown error'
+		const noGuiSession =
+			!loaded &&
+			(isNoGuiSessionError(booted.stderr) ||
+				!run('launchctl', ['print', domain]).ok)
 		warnings.push(
-			`launchctl bootstrap failed (${booted.stderr.trim()}). Over SSH with nobody logged in at the Mac, the service starts at the next login.`,
+			noGuiSession
+				? `launchctl bootstrap failed (${detail}). Over SSH with nobody logged in at the Mac, the service starts at the next login (or run \`kody daemon install\` from a logged-in session).`
+				: `launchctl bootstrap failed (${detail}). The service was not loaded or started. Run \`kody daemon install\` to retry.`,
 		)
+		return {
+			changed: changed || stale,
+			restarted: false,
+			launched: false,
+			failed: true,
+			warnings,
+		}
 	}
-	return { changed, restarted: loaded, warnings }
+	return {
+		changed: changed || stale,
+		restarted: loaded,
+		launched: true,
+		warnings,
+	}
 }
 
-export function restartService(input: {
+export async function restartService(input: {
 	manager: ServiceManager
 	ecid: string
 	statePath?: string
+	unitPath?: string
 	run?: CommandRunner
+	delay?: (ms: number) => Promise<void>
 }) {
 	const run = input.run ?? runCommand
+	const delay = input.delay ?? ((ms: number) => sleep(ms))
 	if (input.manager === 'taskscheduler') {
 		if (input.statePath) endScheduledTask(input.ecid, input.statePath, run)
 		const started = run('schtasks.exe', [
@@ -1036,17 +1259,26 @@ export function restartService(input: {
 					'restart',
 					`${serviceName(input.ecid)}.service`,
 				]))
-			: run('launchctl', ['kickstart', '-k', launchdTarget(input.ecid)])
+			: await launchdKickstartOrBootstrap({
+					ecid: input.ecid,
+					...(input.unitPath ? { unitPath: input.unitPath } : {}),
+					kill: true,
+					run,
+					delay,
+				})
 	if (!result.ok)
 		throw new Error(`Could not restart the service: ${result.stderr.trim()}`)
 }
 
-export function startService(input: {
+export async function startService(input: {
 	manager: ServiceManager
 	ecid: string
+	unitPath?: string
 	run?: CommandRunner
+	delay?: (ms: number) => Promise<void>
 }) {
 	const run = input.run ?? runCommand
+	const delay = input.delay ?? ((ms: number) => sleep(ms))
 	const unit = `${serviceName(input.ecid)}.service`
 	if (input.manager === 'taskscheduler') {
 		const name = scheduledTaskName(input.ecid)
@@ -1061,7 +1293,13 @@ export function startService(input: {
 			? (run('systemctl', ['--user', 'reset-failed', unit]),
 				run('systemctl', ['--user', 'start', unit]))
 			: (run('launchctl', ['enable', launchdTarget(input.ecid)]),
-				run('launchctl', ['kickstart', launchdTarget(input.ecid)]))
+				await launchdKickstartOrBootstrap({
+					ecid: input.ecid,
+					...(input.unitPath ? { unitPath: input.unitPath } : {}),
+					kill: false,
+					run,
+					delay,
+				}))
 	if (!result.ok)
 		throw new Error(`Could not start the service: ${result.stderr.trim()}`)
 }

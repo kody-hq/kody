@@ -255,6 +255,23 @@ function buildAdminUserListWhereClause(
 	}
 }
 
+/** `adminUserList.total` with no filters: live person accounts. */
+export async function countLiveAdminUsers(
+	env: Pick<Env, 'APP_DB'>,
+	now: Date,
+): Promise<number> {
+	const { whereClause, params } = buildAdminUserListWhereClause(
+		{ query: '', role: null, verification: null, status: 'live' },
+		now,
+	)
+	const row = await env.APP_DB.prepare(
+		`SELECT COUNT(*) AS total FROM users u ${whereClause}`,
+	)
+		.bind(...params)
+		.first<{ total: number }>()
+	return row?.total ?? 0
+}
+
 export async function loadAdminUsersData(
 	env: Env,
 	requestUrl: string,

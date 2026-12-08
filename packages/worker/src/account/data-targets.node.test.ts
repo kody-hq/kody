@@ -37,6 +37,7 @@ function matchFor(target: UserScopedDataTarget) {
 test('operator-owned tables are explicit deletion/export exclusions', () => {
 	using db = createMigratedDb()
 	const expectedTables = [
+		'data_backfill_progress',
 		'platform_oauth_apps',
 		'platform_provider_marks',
 		'repo_session_storage_bucket_cursor',
@@ -69,7 +70,8 @@ test('operator-owned tables are explicit deletion/export exclusions', () => {
 								? 'Operator-owned provider brand marks'
 								: table === 'scheduled_lane_leases'
 									? 'Platform single-flight leases'
-									: table.startsWith('repo_session_')
+									: table.startsWith('repo_session_') ||
+										  table === 'data_backfill_progress'
 										? 'Platform-owned'
 										: 'operator-owned system email',
 					),
@@ -134,4 +136,21 @@ test('account deletion statements never bind a LIKE or GLOB pattern (D1 caps pat
 			expect(param.startsWith('%') || param.endsWith('%')).toBe(false)
 		}
 	}
+})
+
+test('exported account tables keep a rowid for export keyset paging', () => {
+	using db = createMigratedDb()
+	const exportedTables = new Set(['users'])
+	for (const target of accountUserDataTargets) {
+		if (isExcludedFromAccountExport(target)) continue
+		exportedTables.add(matchFor(target).table)
+	}
+	const withoutRowid = [...exportedTables].filter((table) => {
+		const tableList = db
+			.prepare('SELECT wr FROM pragma_table_list WHERE name = ?')
+			.get(table) as { wr?: number } | undefined
+		return tableList?.wr === 1
+	})
+	// accountExportSection pages d1_table rows by rowid (export.ts).
+	expect(withoutRowid).toEqual([])
 })

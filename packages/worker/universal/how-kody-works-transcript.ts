@@ -11,7 +11,7 @@ import {
 
 export { transcriptFileLang } from './interactive-guide-transcript.ts'
 
-const whatShippedSource = `import { packageStorage } from 'kody:runtime'
+const whatShippedSource = `import { credential, packageStorage } from 'kody:runtime'
 
 const login = 'kody-bot'
 const seenKey = 'lastSeenEventId'
@@ -27,12 +27,12 @@ export default async function whatShipped() {
 }
 
 async function listShipped(sinceId: string | null) {
-	const response = await fetch(
+	const github = await credential('github')
+	const response = await github.fetch(
 		\`https://api.github.com/users/\${login}/events/public\`,
 		{
 			headers: {
 				Accept: 'application/vnd.github+json',
-				Authorization: 'Bearer {{secret:githubAccessToken}}',
 				'X-GitHub-Api-Version': '2022-11-28',
 			},
 		},
@@ -97,7 +97,7 @@ const readmeAskOnly = `# kody-bot-shipped
 
 ## Intent
 
-Tell me what kody-bot shipped — published releases and new public repos —
+Tell me what kody-bot shipped (published releases and new public repos)
 since I last asked.
 `
 
@@ -105,7 +105,7 @@ const readmeWithMail = `# kody-bot-shipped
 
 ## Intent
 
-Tell me what kody-bot shipped — published releases and new public repos —
+Tell me what kody-bot shipped (published releases and new public repos)
 since I last asked. Email me only when that list is not empty.
 `
 
@@ -136,7 +136,10 @@ const packageJsonAskOnly = `{
   },
   "kody": {
     "id": "kody-bot-shipped",
-    "description": "What kody-bot shipped since you last asked."
+    "description": "What kody-bot shipped since you last asked.",
+    "credentials": {
+      "github": { "description": "Read kody-bot's public GitHub events" }
+    }
   }
 }`
 
@@ -151,6 +154,9 @@ function packageJsonWithJob(enabled: boolean) {
   "kody": {
     "id": "kody-bot-shipped",
     "description": "What kody-bot shipped since you last asked.",
+    "credentials": {
+      "github": { "description": "Read kody-bot's public GitHub events" }
+    },
     "jobs": {
       "daily-digest": {
         "entry": "./src/daily-digest.ts",
@@ -171,13 +177,15 @@ export const howKodyWorksPackageFiles = {
 	'src/daily-digest.ts': dailyDigestSource,
 } as const
 
-const fetchShipsCode = `export default async function main() {
-	const response = await fetch(
+const fetchShipsCode = `import { credential } from 'kody:runtime'
+
+export default async function main() {
+	const github = await credential('github')
+	const response = await github.fetch(
 		'https://api.github.com/users/kody-bot/events/public',
 		{
 			headers: {
 				Accept: 'application/vnd.github+json',
-				Authorization: 'Bearer {{secret:githubAccessToken}}',
 				'X-GitHub-Api-Version': '2022-11-28',
 			},
 		},
@@ -678,11 +686,11 @@ export const howKodyWorksTranscriptActs: Array<TranscriptAct> = [
 			{
 				role: 'files',
 				summary: 'Write the export in the temporary clone',
-				note: 'Written in the clone, then committed with `git_author` — never a guessed identity — and pushed with the last setup command.',
+				note: 'Written in the clone, then committed with `git_author`, never a guessed identity, and pushed with the last setup command.',
 				files: [
 					{
 						path: 'package.json',
-						summary: 'Export only — no job yet',
+						summary: 'Export only, no job yet',
 						lang: 'json',
 						content: packageJsonAskOnly,
 					},
@@ -706,7 +714,7 @@ export const howKodyWorksTranscriptActs: Array<TranscriptAct> = [
 					{
 						name: 'execute',
 						summary: 'Publish Artifacts HEAD as the owned package',
-						note: 'Publish reads the pushed HEAD. The export is now invocable from any agent. No job yet — that waits until you ask to be notified.',
+						note: 'Publish reads the pushed HEAD. The export is now invocable from any agent. No job yet. That waits until you ask to be notified.',
 						inputs: [
 							{
 								name: 'code',
@@ -775,7 +783,7 @@ export const howKodyWorksTranscriptActs: Array<TranscriptAct> = [
 					},
 					{
 						name: 'execute',
-						summary: 'Invoke the export — no model rewriting the filter',
+						summary: 'Invoke the export, with no model rewriting the filter',
 						note: 'A static `kody:@` import calls the export as written. No model rewrites the filter. The compact kody-bot memory one-liner can appear again on execute.',
 						inputs: [
 							{
@@ -895,7 +903,7 @@ export const howKodyWorksTranscriptActs: Array<TranscriptAct> = [
 					{
 						name: 'execute',
 						summary: 'Test the no-argument wrapper the scheduler will call',
-						note: 'The wrapper takes no arguments so a cron can call it. `shipped` is empty, so `emailed` is false — quiet on purpose.',
+						note: 'The wrapper takes no arguments so a cron can call it. `shipped` is empty, so `emailed` is false. Quiet on purpose.',
 						inputs: [
 							{
 								name: 'code',

@@ -6,7 +6,11 @@ import type {
 } from '#mcp/runtime-helper-manifest.ts'
 import { authorize, packageResource } from '#worker/authorization/authorize.ts'
 import { getSavedPackageById } from '#worker/package-registry/repo.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
+import { createPackageEventTools } from '#worker/package-invocations/subscription-dispatch.ts'
+import {
+	entitlementEmailForOwner,
+	ownerIdFromCaller,
+} from '#worker/request-context/owner-id.ts'
 import {
 	createPackageStorageAccessDeniedMessage,
 	createPackageStorageKodyTools,
@@ -14,6 +18,12 @@ import {
 import { claimedPackageStamp } from '#worker/credentials/package-stamp.ts'
 import { resolveCredential } from '#worker/credentials/resolve-credential.ts'
 import { verifyLocalExecutePackageBinding } from '#worker/package-runtime/local-execute-package-binding.ts'
+import { PromiseLruCache } from '#worker/package-registry/published-package-cache.ts'
+import {
+	pushServerTiming,
+	type ServerTimingEntry,
+} from '#worker/server-timing.ts'
+import { executionContextRunAccessReuseMs } from './execution-context-run-access.ts'
 
 /**
  * Local-execute CapabilityProxy packageStorage / packageSecrets host tools.
@@ -86,7 +96,7 @@ function readPackageSecretCall(args: unknown) {
  * with execute on package A must not stamp package B to skip ad-hoc
  * credential Use checks.
  */
-export async function authorizeLocalExecuteOwnedPackageId(input: {
+async function authorizeLocalExecuteOwnedPackageId(input: {
 	db: D1Database
 	env: Env
 	request: RequestContext | null
@@ -118,6 +128,16 @@ export async function authorizeLocalExecuteOwnedPackageId(input: {
  * names. A bare package id fails, so sandbox code cannot claim a package
  * identity by naming it.
  */
+/**
+ * `package:execute` grants an execution-context run already passed, reused for
+ * {@link executionContextRunAccessReuseMs} like the run's own access check.
+ * Failures are never reused; the binding signature is still verified per call.
+ */
+const runPackageExecuteGrants = new PromiseLruCache<string>({
+	ttlMs: executionContextRunAccessReuseMs,
+	limit: 512,
+})
+
 export async function authorizeLocalExecutePackageBinding(input: {
 	db: D1Database
 	env: Env
@@ -133,18 +153,30 @@ export async function authorizeLocalExecutePackageBinding(input: {
 			actor: input.request?.actor?.userId ?? null,
 		},
 	})
-	return await authorizeLocalExecuteOwnedPackageId({
-		db: input.db,
-		env: input.env,
-		request: input.request,
-		orgUserId: input.orgUserId,
-		packageId,
+	const authorizeOwned = () =>
+		authorizeLocalExecuteOwnedPackageId({
+			db: input.db,
+			env: input.env,
+			request: input.request,
+			orgUserId: input.orgUserId,
+			packageId,
+		})
+	if (input.request?.credential.kind !== 'execution-context-run') {
+		return await authorizeOwned()
+	}
+	// The whole request context is in the key, so only the same run, actor,
+	// org, membership, profile, and scopes reuse a grant.
+	return await runPackageExecuteGrants.getOrCreate({
+		cacheKey: JSON.stringify([input.orgUserId, packageId, input.request]),
+		create: authorizeOwned,
 	})
 }
 
 export async function createCapabilityProxyPackageHostTools(input: {
 	env: Env
 	callerContext: McpCallerContext
+	waitUntil?: (promise: Promise<unknown>) => void
+	serverTiming?: Array<ServerTimingEntry>
 }): Promise<AdditionalKodyTools> {
 	const orgUserId = ownerIdFromCaller(input.callerContext)
 	if (!orgUserId) return {}
@@ -169,11 +201,15 @@ export async function createCapabilityProxyPackageHostTools(input: {
 				tools: createPackageStorageKodyTools({
 					env: input.env,
 					userId: authorized.userId,
-					email: input.callerContext.user?.email ?? null,
+					email: entitlementEmailForOwner(
+						input.callerContext,
+						authorized.userId,
+					),
 					grantedPackageIds: authorized.grantedPackageIds,
 					// The verified binding is the calling package, so its bucket
 					// passes the owner-only check (same as a hosted bound call).
 					runPackageId: authorized.packageId,
+					serverTiming: input.serverTiming,
 				}),
 				grantedPackageIds: authorized.grantedPackageIds,
 			}
@@ -252,13 +288,18 @@ export async function createCapabilityProxyPackageHostTools(input: {
 			| 'packageStorageGet'
 			| 'packageStorageList'
 			| 'packageStorageSql'
+			| 'packageStorageSqlBatch'
 			| 'packageStorageSet'
 			| 'packageStorageDelete'
 			| 'packageStorageClear',
 		args: unknown,
 	) => {
 		const { binding, rest } = readPackageBindingFromArgs(args)
-		const entry = await storageToolsFor(binding)
+		const entry = await pushServerTiming(
+			input.serverTiming,
+			'storage_authority',
+			() => storageToolsFor(binding),
+		)
 		const authorizedPackageId = [...entry.grantedPackageIds][0]!
 		const tool = entry.tools[name]
 		if (!tool) {
@@ -274,6 +315,8 @@ export async function createCapabilityProxyPackageHostTools(input: {
 			storageCall('packageStorageList', args),
 		packageStorageSql: async (args: unknown) =>
 			storageCall('packageStorageSql', args),
+		packageStorageSqlBatch: async (args: unknown) =>
+			storageCall('packageStorageSqlBatch', args),
 		packageStorageSet: async (args: unknown) =>
 			storageCall('packageStorageSet', args),
 		packageStorageDelete: async (args: unknown) =>
@@ -291,6 +334,34 @@ export async function createCapabilityProxyPackageHostTools(input: {
 			return {
 				has: await packageSecretTools.has(alias, binding || null),
 			}
+		},
+		packageEventDispatch: async (args: unknown) => {
+			const { binding, rest } = readPackageBindingFromArgs(args)
+			const authorized = await authorizeLocalExecutePackageId({
+				env: input.env,
+				callerContext: input.callerContext,
+				packageBinding: binding,
+			})
+			const savedPackage = await getSavedPackageById(input.env.APP_DB, {
+				userId: authorized.userId,
+				packageId: authorized.packageId,
+			})
+			if (!savedPackage) {
+				throw new Error(
+					`events.dispatch cannot emit as package "${authorized.packageId}": the package was not found.`,
+				)
+			}
+			return await createPackageEventTools({
+				env: input.env,
+				baseUrl: input.callerContext.baseUrl,
+				callerContext: input.callerContext,
+				packageContext: {
+					packageId: savedPackage.id,
+					kodyId: savedPackage.kodyId,
+					sourceId: savedPackage.sourceId,
+				},
+				waitUntil: input.waitUntil,
+			}).dispatch(rest)
 		},
 	}
 }

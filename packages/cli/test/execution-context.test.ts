@@ -50,6 +50,13 @@ import {
 	encryptPrivateKey,
 	resolveWrappingKey,
 } from '../src/execution-context/keystore.js'
+import {
+	daemonInput,
+	ServerSocket,
+	serverFrames,
+	SilentSocket,
+	welcome,
+} from './execution-context-harness.js'
 
 test('context key round trips through passphrase and keyring wrapping', async () => {
 	const { privateKeyJwk } = await generateContextKey()
@@ -178,52 +185,6 @@ test('registering with a scoped credential keeps the server message', async () =
 		},
 	)
 })
-
-/** Opens, answers nothing: the production failure where welcome never came. */
-class SilentSocket extends EventTarget {
-	static instances: Array<SilentSocket> = []
-	readonly OPEN = 1
-	readyState = 1
-	closed: { code: number; reason: string } | null = null
-	constructor(readonly url: string) {
-		super()
-		SilentSocket.instances.push(this)
-	}
-	send(_data?: string) {}
-	close(code = 1000, reason = '') {
-		if (this.closed) return
-		this.closed = { code, reason }
-		this.readyState = 3
-		const event = Object.assign(new Event('close'), { code, reason })
-		queueMicrotask(() => this.dispatchEvent(event))
-	}
-}
-
-async function daemonInput(overrides: Record<string, unknown> = {}) {
-	const { privateKeyJwk } = await generateContextKey()
-	const lines: Array<string> = []
-	return {
-		lines,
-		input: {
-			apiUrl: 'https://api.kody.test',
-			ecid: 'ec_test',
-			privateKey: await importContextKey(privateKeyJwk),
-			serverKeys: [],
-			maxConcurrent: 1,
-			client: { name: 'kody-cli', version: '0.0.0' },
-			capabilities: {},
-			execute: async () => ({ isError: false }),
-			log: (line: string) => lines.push(line),
-			fetchFn: (async () =>
-				Response.json({
-					ticket: 'ticket_1',
-					expiresAt: '2099-01-01T00:00:00.000Z',
-				})) as typeof fetch,
-			WebSocketImpl: SilentSocket as unknown as typeof WebSocket,
-			...overrides,
-		},
-	}
-}
 
 test('a connection with no welcome frame times out with a clear error', async () => {
 	SilentSocket.instances = []
@@ -470,6 +431,41 @@ test('kody chain show and add read the chain out of the API response', async () 
 	])
 })
 
+test('kody context list and name lookups follow every list page', async () => {
+	const requested: Array<string> = []
+	const fetchFn = (async (url: URL | string) => {
+		const parsed = new URL(url)
+		requested.push(parsed.search)
+		if (parsed.pathname !== '/v1/execution-contexts')
+			return Response.json({ chain: { entries: [{ kind: 'cloud' }] } })
+		const second = parsed.searchParams.get('cursor') === 'page-2'
+		return Response.json({
+			contexts: [
+				second
+					? { id: 'ec_late', name: 'late', status: 'online', usable: true }
+					: { id: 'ec_early', name: 'early', status: 'online', usable: true },
+			],
+			nextCursor: second ? null : 'page-2',
+		})
+	}) as typeof fetch
+	let text = ''
+	await runExecutionContextCommand({
+		command: 'context',
+		positionals: ['list'],
+		values: {},
+		apiUrl: 'https://api.kody.test',
+		token: async () => 'kody_at_test',
+		clientVersion: '0.0.0',
+		write: (chunk) => {
+			text += chunk
+		},
+		fetchFn,
+	})
+	assert.match(text, /early \(ec_early\)/)
+	assert.match(text, /late \(ec_late\)/)
+	assert.deepEqual(requested, ['?limit=100', '?limit=100&cursor=page-2'])
+})
+
 test('kody chain show prints names and an offline marker, and add on an empty chain keeps cloud last', async () => {
 	let chain: Record<string, unknown> = {
 		entries: [],
@@ -569,71 +565,6 @@ test('the daemon accepts runs naming its API origin and refuses any other origin
 	)
 })
 
-/**
- * A Kody-side socket that opens with a signed welcome. Like Node's
- * WebSocket, close() only accepts 1000 or 3000-4999.
- */
-class ServerSocket extends SilentSocket {
-	static frames: Array<string> = []
-	static answerPings = false
-	sent: Array<string> = []
-	constructor(url: string) {
-		super(url)
-		const frames = ServerSocket.frames
-		setTimeout(() => {
-			for (const data of frames) {
-				this.dispatchEvent(Object.assign(new Event('message'), { data }))
-			}
-		}, 0)
-	}
-	override send(data = '') {
-		this.sent.push(data)
-		if (data === ecpPingFrame && ServerSocket.answerPings) {
-			queueMicrotask(() =>
-				this.dispatchEvent(
-					Object.assign(new Event('message'), { data: ecpPongFrame }),
-				),
-			)
-		}
-	}
-	override close(code = 1000, reason = '') {
-		if (code !== 1000 && (code < 3000 || code > 4999)) {
-			throw new DOMException('invalid code', 'InvalidAccessError')
-		}
-		super.close(code, reason)
-	}
-}
-
-async function serverFrames(
-	frames: Array<Pick<EcpFramePayload, 't' | 'body'> & { kid?: string }>,
-) {
-	const { privateKeyJwk } = await generateContextKey()
-	const privateKey = await importContextKey(privateKeyJwk)
-	const signed = await Promise.all(
-		frames.map((frame, index) =>
-			signFrame({
-				privateKey,
-				kid: frame.kid ?? 'srv_test',
-				payload: {
-					v: 1,
-					t: frame.t,
-					ec: 'ec_test',
-					sid: 'sid_test',
-					seq: index + 1,
-					ts: Date.now(),
-					body: frame.body,
-				},
-			}),
-		),
-	)
-	return {
-		signed,
-		serverKeys: [{ kid: 'srv_test', x: privateKeyJwk.x, notAfter: 4e12 }],
-	}
-}
-
-const welcome = { t: 'welcome', body: { sid: 'sid_test', grantVersion: 1 } }
-
 test('a half-dead socket that stops answering pings is closed with a heartbeat code', async () => {
 	SilentSocket.instances = []
 	const { signed, serverKeys } = await serverFrames([welcome])
@@ -657,6 +588,53 @@ test('a half-dead socket that stops answering pings is closed with a heartbeat c
 			ecpPingFrame,
 		),
 	)
+})
+
+test('a machine that slept through a ping pings again instead of reconnecting', async () => {
+	SilentSocket.instances = []
+	const { signed, serverKeys } = await serverFrames([welcome])
+	ServerSocket.frames = signed
+	const realNow = Date.now
+	let sleptMs = 0
+	class SleepySocket extends ServerSocket {
+		pings = 0
+		override send(data = '') {
+			this.sent.push(data)
+			if (data !== ecpPingFrame) return
+			this.pings += 1
+			// The first ping goes out just before the machine sleeps: monotonic
+			// timers stop while the wall clock moves on, and no pong is read.
+			if (this.pings === 1) {
+				sleptMs = 10 * 60_000
+				return
+			}
+			queueMicrotask(() =>
+				this.dispatchEvent(
+					Object.assign(new Event('message'), { data: ecpPongFrame }),
+				),
+			)
+		}
+	}
+	Date.now = () => realNow() + sleptMs
+	try {
+		const abort = new AbortController()
+		setTimeout(() => abort.abort(), 300)
+		const { input, lines } = await daemonInput({
+			serverKeys,
+			pingMs: 40,
+			pongTimeoutMs: 20,
+			signal: abort.signal,
+			WebSocketImpl: SleepySocket as unknown as typeof WebSocket,
+		})
+		const closed = await runDaemonConnection(input)
+		assert.deepEqual(closed, { code: 1000, reason: 'shutdown' })
+		assert.match(lines.join('\n'), /asleep or stalled for about 600s/)
+		assert.ok(!lines.some((line) => /did not answer a ping/.test(line)))
+		const socket = SilentSocket.instances[0] as unknown as SleepySocket
+		assert.ok(socket.pings >= 2)
+	} finally {
+		Date.now = realNow
+	}
 })
 
 test('a socket that answers pings stays connected until shutdown', async () => {
@@ -746,6 +724,83 @@ test('a run the local deadline stops reports cancelReason deadline, not a code e
 	assert.equal(result?.body.runId, runId)
 	assert.equal(result?.body.isError, true)
 	assert.equal(result?.body.cancelReason, 'deadline')
+})
+
+test('a run past its deadline frees its slot while its executor is still draining', async () => {
+	SilentSocket.instances = []
+	const runId = 'run_draining'
+	const { signed, serverKeys } = await serverFrames([
+		welcome,
+		{
+			t: 'run.request',
+			body: {
+				runId,
+				deadline: Date.now() + 50,
+				acceptBy: Date.now() + 5_000,
+				requestedBy: { userId: 'user_requester', handle: 'requester' },
+				source: { kind: 'code', code: 'export default () => 1', sha256: 'x' },
+				params: {},
+				credentialPicks: {},
+				limits: { timeoutMs: 50, maxResultBytes: 102_400, memoryMb: 512 },
+				grantVersion: 1,
+				apiUrl: 'https://api.kody.test',
+			},
+		},
+		{ t: 'run.commit', body: { runId } },
+	])
+	ServerSocket.frames = signed
+	const abort = new AbortController()
+	const activity = { runs: 0 }
+	let started = false
+	let finishExecutor = () => {}
+	let hopSignal: AbortSignal | null = null
+	const { input } = await daemonInput({
+		serverKeys,
+		signal: abort.signal,
+		activity,
+		WebSocketImpl: ServerSocket as unknown as typeof WebSocket,
+		execute: ({ fetchFn }: { fetchFn: typeof fetch }) => {
+			started = true
+			// A leftover hop that never settles on its own.
+			void fetchFn('https://api.kody.test/v1/capability-proxy/call', {
+				method: 'POST',
+				body: '{}',
+			}).catch(() => {})
+			return new Promise((resolve) => {
+				finishExecutor = () => resolve({ isError: true, content: [] })
+			})
+		},
+		fetchFn: (async (resource: unknown, init?: RequestInit) => {
+			if (!String(resource).includes('/v1/capability-proxy/')) {
+				return Response.json({
+					ticket: 'ticket_1',
+					expiresAt: '2099-01-01T00:00:00.000Z',
+				})
+			}
+			hopSignal = init?.signal ?? null
+			return await new Promise<Response>(() => {})
+		}) as unknown as typeof fetch,
+	})
+	let sawRunning = false
+	let freedWhileDraining = false
+	const poll = setInterval(() => {
+		if (activity.runs > 0) sawRunning = true
+		if (sawRunning && started && activity.runs === 0) {
+			freedWhileDraining = true
+			finishExecutor()
+			abort.abort()
+		}
+	}, 5)
+	const giveUp = setTimeout(() => {
+		finishExecutor()
+		abort.abort()
+	}, 5_000)
+	await runDaemonConnection(input)
+	clearInterval(poll)
+	clearTimeout(giveUp)
+	assert.ok(sawRunning)
+	assert.ok(freedWhileDraining, 'the slot stayed held until hops drained')
+	assert.equal((hopSignal as AbortSignal | null)?.aborted, true)
 })
 
 test('hello tells Kody which runs this daemon still holds after a reconnect', async () => {
@@ -890,7 +945,6 @@ test('runs get the grant egress from welcome, re-applied on grant.update', async
 		serverKeys,
 		signal: abort.signal,
 		WebSocketImpl: ServerSocket as unknown as typeof WebSocket,
-		maxConcurrent: 2,
 		execute: async (run: Parameters<ContextRunExecutor>[0]) => {
 			seen.push(run.egress)
 			if (seen.length === 2) setTimeout(() => abort.abort(), 20)
@@ -995,12 +1049,25 @@ export default async function main(p) {
 	const hello = frames.find((frame) => frame.t === 'hello')
 	assert.deepEqual(
 		(hello?.body.capabilities as { features?: unknown }).features,
-		['host-operator-only'],
+		[
+			'host-operator-only',
+			'typescript-source',
+			'package-runtime-store',
+			'run-start-ack',
+			'cancel-timing',
+		],
 	)
 	const update = frames.find((frame) => frame.t === 'capabilities.update')
 	assert.deepEqual(
 		(update?.body.capabilities as { features?: unknown }).features,
-		['host-operator-only', 'fs'],
+		[
+			'host-operator-only',
+			'typescript-source',
+			'package-runtime-store',
+			'run-start-ack',
+			'cancel-timing',
+			'fs',
+		],
 	)
 	const result = frames.find((frame) => frame.t === 'run.result')
 	assert.ok(result, 'the daemon never sent run.result')
@@ -1018,7 +1085,7 @@ export default async function main(p) {
 	assert.equal(existsSync(join(outside, 'nope.txt')), false)
 })
 
-test('runs up to the grant-capped concurrency at once and report a timing breakdown', async () => {
+test('runs up to the grant concurrency at once and report a timing breakdown', async () => {
 	SilentSocket.instances = []
 	const now = Date.now()
 	const runRequest = (runId: string) => ({
@@ -1063,7 +1130,6 @@ test('runs up to the grant-capped concurrency at once and report a timing breakd
 		serverKeys,
 		signal: abort.signal,
 		WebSocketImpl: ServerSocket as unknown as typeof WebSocket,
-		maxConcurrent: 4,
 		execute: async (_run: Parameters<ContextRunExecutor>[0]) => {
 			inFlight += 1
 			peak = Math.max(peak, inFlight)
@@ -1486,6 +1552,89 @@ test('a daemon another daemon replaced stands down instead of flapping', async (
 	})
 	assert.equal(await runDaemon(input), 'replaced')
 	assert.equal(tickets, 1, 'no reconnect loop')
+})
+
+test('a drain waits for a run whose slot was released to report before closing', async () => {
+	SilentSocket.instances = []
+	const runId = 'run_released_drain'
+	const { signed, serverKeys } = await serverFrames([
+		welcome,
+		{
+			t: 'run.request',
+			body: {
+				runId,
+				deadline: Date.now() + 50,
+				acceptBy: Date.now() + 5_000,
+				requestedBy: { userId: 'user_requester', handle: 'requester' },
+				source: { kind: 'code', code: 'export default () => 1', sha256: 'x' },
+				params: {},
+				credentialPicks: {},
+				limits: { timeoutMs: 50, maxResultBytes: 102_400, memoryMb: 512 },
+				grantVersion: 1,
+				apiUrl: 'https://api.kody.test',
+			},
+		},
+		{ t: 'run.commit', body: { runId } },
+		{ t: 'run.cancel', body: { runId } },
+	])
+	ServerSocket.frames = signed.slice(0, -1)
+	const drain = new AbortController()
+	const activity = { runs: 0 }
+	let cancelAck: EcpFramePayload | undefined
+	let cancelSent = false
+	let finishedAt = 0
+	let finishExecutor = () => {}
+	const { input } = await daemonInput({
+		serverKeys,
+		closeSettleMs: 20,
+		drainSignal: drain.signal,
+		activity,
+		WebSocketImpl: ServerSocket as unknown as typeof WebSocket,
+		execute: () =>
+			new Promise((resolve) => {
+				finishExecutor = () => {
+					finishedAt = Date.now()
+					resolve({ isError: true, content: [] })
+				}
+			}),
+	})
+	let sawRunning = false
+	const poll = setInterval(() => {
+		if (activity.runs > 0) sawRunning = true
+		if (sawRunning && activity.runs === 0 && !drain.signal.aborted) {
+			drain.abort()
+			SilentSocket.instances[0]!.dispatchEvent(
+				new MessageEvent('message', { data: signed.at(-1)! }),
+			)
+			cancelSent = true
+		}
+		if (cancelSent && !cancelAck) {
+			const socket = SilentSocket.instances[0] as ServerSocket
+			cancelAck = socket.sent
+				.filter((data) => data !== ecpPingFrame)
+				.map(
+					(data) =>
+						decodeEnvelopePayload(
+							parseEnvelope(JSON.parse(data))!.p,
+						) as EcpFramePayload,
+				)
+				.find((frame) => frame.t === 'run.cancel.ack')
+			if (cancelAck) finishExecutor()
+		}
+	}, 5)
+	const giveUp = setTimeout(() => finishExecutor(), 5_000)
+	const closed = await runDaemonConnection(input)
+	const closedAt = Date.now()
+	clearInterval(poll)
+	clearTimeout(giveUp)
+	assert.deepEqual(closed, { code: 1000, reason: 'shutdown' })
+	assert.ok(drain.signal.aborted, 'the slot was released before the drain')
+	assert.equal(cancelAck?.body.runId, runId)
+	assert.equal((cancelAck?.body.timing as { hopCount?: number })?.hopCount, 0)
+	assert.ok(
+		finishedAt > 0 && closedAt >= finishedAt,
+		'the connection stayed open until the executor settled',
+	)
 })
 
 test('an update drain holds the connection while background commands run', async () => {

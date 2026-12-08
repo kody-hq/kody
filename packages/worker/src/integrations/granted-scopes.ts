@@ -10,6 +10,7 @@
  * unknown. Nothing here revokes a token or an app authorization.
  */
 import { isGithubOauthApp } from '#worker/integrations/upstream-revoke.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 export const grantedScopesSourceValues = [
 	'github-x-oauth-scopes',
@@ -78,7 +79,8 @@ async function readGithubTokenScopes(input: {
 		const header = response.headers.get('x-oauth-scopes')
 		if (!response.ok || header == null) return null
 		return parseScopeList(header) ?? []
-	} catch {
+	} catch (error) {
+		reportHandledError('read-github-token-scopes-fetch', error)
 		return null
 	}
 }

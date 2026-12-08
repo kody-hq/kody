@@ -1,4 +1,7 @@
 /** @jsxImportSource @emotion/react */
+import { stackCss } from '../components/layout.tsx'
+import { Tooltip } from '../components/tooltip.tsx'
+import { Button } from '../components/button.tsx'
 import { formatTimestamp } from '../components/local-timestamp.tsx'
 import type {
 	AccountIntegrationListItem,
@@ -6,8 +9,8 @@ import type {
 } from '#universal/loader-data.ts'
 import type { ReactNode } from 'react'
 import type { CSSObject } from '@emotion/react'
-import { SiteLink } from '../components/site-link.tsx'
 import { OrgAppMemberConnections } from './account-integrations-member-connections.tsx'
+import { RecordCloseAction } from './record-close-action.tsx'
 import { CopyTextButton } from '../components/copy-text-button.tsx'
 import { ProviderMark } from '../components/provider-icons.tsx'
 import { renderIcon } from '../components/icon.tsx'
@@ -41,21 +44,18 @@ import {
 	detailLabelCss,
 	detailValueCss,
 	getAccentCalloutCss,
-	getGhostButtonCss,
-	getPillButtonCss,
 	hoverMq,
 	insetCardCss,
-	primaryLinkCss,
 	sectionTitleCss,
 } from '#universal/styles/style-primitives.ts'
 import {
 	type IntegrationUsageDraft,
 	accountsConnectedCopy,
+	buildIntegrationHref,
 	connectActionLabel,
 	connectionLabel,
 	connectionStatusLabel,
 	credentialsConnectionsHref,
-	dangerButtonCss,
 	shouldShowReconnectAction,
 	formatList,
 	formatOptional,
@@ -110,6 +110,7 @@ function renderBuiltInIndicator(input?: { tooltipId?: string }) {
 		)
 	}
 	return (
+		// oxlint-disable-next-line kody-custom/prefer-shared-button -- focusable badge that anchors a tooltip, not an action
 		<button
 			type="button"
 			data-testid="built-in-indicator"
@@ -117,9 +118,7 @@ function renderBuiltInIndicator(input?: { tooltipId?: string }) {
 			css={builtInIndicatorCss}
 		>
 			{BuiltInIcon()}
-			<span id={tooltipId} role="tooltip" aria-hidden="true">
-				Provided by Kody
-			</span>
+			<Tooltip id={tooltipId}>Provided by Kody</Tooltip>
 		</button>
 	)
 }
@@ -178,7 +177,7 @@ const builtInBadgeCss: CSSObject = {
 	boxSizing: 'border-box' as const,
 	width: '1.35rem',
 	height: '1.35rem',
-	padding: '0.22rem',
+	padding: spacing.xs,
 	overflow: 'hidden',
 	flex: 'none',
 	borderRadius: radius.full,
@@ -194,7 +193,7 @@ const builtInIndicatorCss: CSSObject = {
 	boxSizing: 'border-box' as const,
 	width: '1.35rem',
 	height: '1.35rem',
-	padding: '0.22rem',
+	padding: spacing.xs,
 	appearance: 'none' as const,
 	font: 'inherit',
 	flex: 'none',
@@ -203,47 +202,6 @@ const builtInIndicatorCss: CSSObject = {
 	backgroundColor: colors.primarySoft,
 	color: colors.primaryText,
 	cursor: 'help',
-	'& [role="tooltip"]': {
-		position: 'absolute' as const,
-		left: '50%',
-		bottom: 'calc(100% + 0.45rem)',
-		transform: 'translateX(-50%)',
-		width: 'max-content',
-		maxWidth: 'min(16rem, calc(100vw - 2rem))',
-		padding: `${spacing.xs} ${spacing.sm}`,
-		borderRadius: radius.md,
-		backgroundColor: colors.surface,
-		color: colors.text,
-		fontSize: typography.fontSize.sm,
-		fontWeight: 400,
-		lineHeight: 1.4,
-		textAlign: 'left' as const,
-		boxShadow: shadows.md,
-		border: `1px solid ${colors.border}`,
-		pointerEvents: 'none' as const,
-		opacity: 0,
-		visibility: 'hidden' as const,
-		zIndex: 3,
-	},
-	'& [role="tooltip"]::after': {
-		content: '""',
-		position: 'absolute' as const,
-		top: '100%',
-		left: '50%',
-		transform: 'translateX(-50%)',
-		border: '6px solid transparent',
-		borderTopColor: colors.surface,
-	},
-	[hoverMq]: {
-		'&:hover [role="tooltip"]': {
-			opacity: 1,
-			visibility: 'visible' as const,
-		},
-	},
-	'&:focus-visible [role="tooltip"]': {
-		opacity: 1,
-		visibility: 'visible' as const,
-	},
 }
 
 const connectionCardCss: CSSObject = {
@@ -253,7 +211,12 @@ const connectionCardCss: CSSObject = {
 	padding: spacing.md,
 }
 
-const highlightedConnectionCardCss: CSSObject = {
+const connectionNameCss: CSSObject = {
+	fontWeight: typography.fontWeight.semibold,
+	color: colors.text,
+}
+
+const managedConnectionCardCss: CSSObject = {
 	...connectionCardCss,
 	borderColor: colors.primary,
 	boxShadow: `inset 3px 0 0 ${colors.primary}`,
@@ -261,14 +224,14 @@ const highlightedConnectionCardCss: CSSObject = {
 }
 
 export type IntegrationRecordProps = {
+	canWriteShared: boolean
 	/** Team org whose integrations are shown; null for the personal org. */
 	orgSlug?: string | null
 	selectedApp: AccountOauthAppListItem
 	integrations: ReadonlyArray<AccountIntegrationListItem>
 	apps: ReadonlyArray<AccountOauthAppListItem>
-	savedPackages: ReadonlyArray<{ id: string; kodyId: string }>
-	highlightedConnectionName: string | null
-	highlightedConnection: AccountIntegrationListItem | null
+	managedConnectionName: string | null
+	managedConnection: AccountIntegrationListItem | null
 	currentHref: string
 	currentSearch: string
 	deleteAppConfirmation: { armed: boolean; arm: () => void; reset: () => void }
@@ -303,9 +266,8 @@ export function renderIntegrationRecord(props: IntegrationRecordProps) {
 		selectedApp,
 		integrations,
 		apps,
-		savedPackages,
-		highlightedConnectionName,
-		highlightedConnection,
+		managedConnectionName,
+		managedConnection,
 		currentHref,
 		currentSearch,
 		deleteAppConfirmation,
@@ -318,6 +280,7 @@ export function renderIntegrationRecord(props: IntegrationRecordProps) {
 		usageSavingName,
 		onRotated,
 		orgSlug,
+		canWriteShared,
 	} = props
 	return (
 		<section css={recordBodyCss}>
@@ -355,8 +318,8 @@ export function renderIntegrationRecord(props: IntegrationRecordProps) {
 					<p css={descriptionCss}>
 						{accountsConnectedCopy(selectedApp.connections.length)}
 					</p>
-					{isBuiltInApp(selectedApp) ? null : (
-						<button
+					{!canWriteShared || isBuiltInApp(selectedApp) ? null : (
+						<Button
 							type="button"
 							data-testid="delete-integration"
 							aria-label={
@@ -369,7 +332,7 @@ export function renderIntegrationRecord(props: IntegrationRecordProps) {
 									? `Click again to delete "${oauthAppTitle(selectedApp)}" and every connected account`
 									: `Delete "${oauthAppTitle(selectedApp)}" and every connected account`
 							}
-							css={dangerButtonCss}
+							variant="danger"
 							onBlur={deleteAppConfirmation.reset}
 							onClick={() => {
 								if (deleteAppConfirmation.armed)
@@ -380,7 +343,7 @@ export function renderIntegrationRecord(props: IntegrationRecordProps) {
 							{deleteAppConfirmation.armed
 								? 'Confirm delete'
 								: 'Delete integration'}
-						</button>
+						</Button>
 					)}
 				</div>
 			</header>
@@ -388,384 +351,399 @@ export function renderIntegrationRecord(props: IntegrationRecordProps) {
 			{isBuiltInApp(selectedApp) ? null : (
 				<OrgAppMemberConnections app={selectedApp} />
 			)}
-			<section css={{ display: 'grid', gap: spacing.sm }}>
-				<h3 css={sectionTitleCss}>Connections</h3>
-				{selectedApp.connections.length === 0 ? (
-					<div
-						css={{
-							display: 'grid',
-							gap: spacing.sm,
-							justifyItems: 'start',
-						}}
-					>
-						<p css={descriptionCss}>No accounts connected yet.</p>
-						<SiteLink
-							href={buildConnectOauthHref({
-								name: selectedApp.slug,
-								appSlug: selectedApp.slug,
-								orgSlug,
-							})}
+			{canWriteShared ? (
+				<section css={{ display: 'grid', gap: spacing.sm }}>
+					<h3 css={sectionTitleCss}>Connections</h3>
+					{selectedApp.connections.length === 0 ? (
+						<div
 							css={{
-								...getPillButtonCss({ size: 'sm' }),
-								display: 'inline-flex',
-								textDecoration: 'none',
+								display: 'grid',
+								gap: spacing.sm,
+								justifyItems: 'start',
 							}}
 						>
-							Connect
-						</SiteLink>
-					</div>
-				) : (
-					<div
-						css={{
-							display: 'grid',
-							gap: spacing.sm,
-						}}
-					>
-						{selectedApp.connections.map((connectionRef) => {
-							const connection = integrations.find(
-								(entry) => entry.name === connectionRef.name,
-							)
-							const highlighted =
-								connectionRef.name === highlightedConnectionName
-							const status = connection
-								? connectionStatusLabel(connection)
-								: 'Needs setup'
-							const showReconnect = connection
-								? shouldShowReconnectAction(connection)
-								: true
-							const connectHref =
-								connection?.lastAuthFailure?.who === 'you'
-									? withConnectOauthOrg(
-											connection.lastAuthFailure.reconnectHref,
-											orgSlug,
-										)
-									: buildConnectOauthHref({
-											orgSlug,
-											name: connectionRef.name,
-											appSlug: connection?.platform
-												? undefined
-												: (connection?.appSlug ?? selectedApp.slug),
-										})
-							const disconnectConfirmation = getDisconnectConfirmation(
-								connectionRef.name,
-							)
-							const confirmingDisconnect = disconnectConfirmation.armed
-							const disconnectLabel = connectionLabel(
-								connection ?? connectionRef,
-							)
-							return (
-								<article
-									key={connectionRef.name}
-									data-testid="integration-connection"
-									data-highlighted={highlighted ? 'true' : undefined}
-									css={
-										highlighted
-											? highlightedConnectionCardCss
-											: connectionCardCss
-									}
-								>
-									<div
-										css={{
-											display: 'grid',
-											gap: spacing.xs,
-										}}
-									>
-										<SiteLink
-											href={integrationsRoute.buildDetailHref(
-												connectionRef.name,
-												currentSearch,
-											)}
-											resetScroll={false}
-											css={primaryLinkCss}
-										>
-											{connection
-												? integrationDisplayName(connection)
-												: connectionRef.accountLabel?.trim() ||
-													connectionRef.name}
-										</SiteLink>
-										<p
-											css={{
-												...descriptionCss,
-												margin: 0,
-											}}
-										>
-											<code>{connectionRef.name}</code>
-											{' · '}
-											{status}
-											{connection
-												? ` · ${formatOauthScopeSummary({
-														selectedCount:
-															connection.authorization?.scopes.length ?? 0,
-														menuCount: resolveOauthScopeMenu({
-															allowedScopes: connection.platformAllowedScopes,
-															selectedScopes: connection.authorization?.scopes,
-														}).length,
-													})}`
-												: ''}
-											{connection
-												? ` · ${
-														connection.usageMode === 'packages'
-															? 'Specific packages'
-															: 'Any context'
-													}`
-												: ''}
-										</p>
-										{connection?.lastAuthFailure ? (
-											<p
-												css={{
-													...getAccentCalloutCss({
-														accentColor:
-															connection.lastAuthFailure.who === 'you'
-																? colors.danger
-																: colors.border,
-													}),
-													margin: 0,
-													padding: spacing.sm,
-													color: colors.textMuted,
-													fontSize: '0.95rem',
-													lineHeight: 1.5,
-												}}
-											>
-												{connection.lastAuthFailure.why}
-											</p>
-										) : null}
-									</div>
-									{connection ? (
-										<ConnectionUsageForm
-											connection={connection}
-											savedPackages={savedPackages}
-											draft={usageDraftFor(connection)}
-											saving={usageSavingName === connection.name}
-											onDraftChange={(draft) =>
-												setUsageDraft(connection.name, draft)
-											}
-											onSave={() => void submitUsage(connection)}
-										/>
-									) : null}
-									<div
-										css={{
-											display: 'flex',
-											flexWrap: 'wrap',
-											gap: spacing.xs,
-										}}
-									>
-										{showReconnect ? (
-											<SiteLink
-												href={connectHref}
-												css={{
-													...getPillButtonCss({
-														size: 'sm',
-													}),
-													display: 'inline-flex',
-													textDecoration: 'none',
-												}}
-											>
-												{connectActionLabel(status)}
-											</SiteLink>
-										) : null}
-										{orgSlug ? (
-											<SiteLink
-												href={credentialsConnectionsHref(
-													orgSlug,
-													connectionRef.name,
-												)}
-												css={getGhostButtonCss({ size: 'sm' })}
-											>
-												Open in Credentials
-											</SiteLink>
-										) : null}
-										<button
-											type="button"
-											data-testid="disconnect-connection"
-											aria-label={
-												confirmingDisconnect
-													? `Confirm disconnect ${disconnectLabel}`
-													: `Disconnect ${disconnectLabel}`
-											}
-											title={
-												confirmingDisconnect
-													? `Click again to disconnect ${disconnectLabel}`
-													: `Disconnect ${disconnectLabel}`
-											}
-											css={dangerButtonCss}
-											onBlur={disconnectConfirmation.reset}
-											onClick={() => {
-												if (disconnectConfirmation.armed)
-													void startDisconnect(connection ?? connectionRef)
-												else disconnectConfirmation.arm()
-											}}
-										>
-											{confirmingDisconnect
-												? 'Confirm disconnect'
-												: 'Disconnect'}
-										</button>
-									</div>
-								</article>
-							)
-						})}
-						<AddAccountForm
-							slug={selectedApp.slug}
-							platform={selectedApp.platform === true}
-							existingNames={[
-								...integrations.map((entry) => entry.name),
-								...apps.map((app) => app.slug),
-							]}
-							open={isAddAccountFormOpen(currentHref)}
-							openHref={buildAddAccountHref(currentHref)}
-						/>
-					</div>
-				)}
-			</section>
-
-			{renderAdvancedDetails(
-				<>
-					<section css={detailGridCss}>
-						{renderIntegrationDetail('Provider', selectedApp.provider)}
-						{renderIntegrationDetail('Slug', selectedApp.slug)}
-						{renderIntegrationDetail(
-							'Label',
-							formatOptional(selectedApp.label),
-						)}
-						{renderIntegrationDetail('Client ID', selectedApp.clientId)}
-						{renderIntegrationDetail(
-							'Client secret',
-							selectedApp.hasClientSecret ? 'Stored' : 'None',
-						)}
-						{renderIntegrationDetail('Token URL', selectedApp.tokenUrl)}
-						{renderIntegrationDetail(
-							'Authorize URL',
-							formatOptional(selectedApp.authorizeUrl),
-						)}
-						{renderIntegrationDetail(
-							'API base URL',
-							formatOptional(selectedApp.apiBaseUrl),
-						)}
-						{renderIntegrationDetail('Flow', selectedApp.flow)}
-						{renderIntegrationDetail(
-							'PKCE',
-							selectedApp.usePkce == null
-								? selectedApp.flow === 'pkce'
-									? 'Default on'
-									: 'Default off'
-								: selectedApp.usePkce
-									? 'Enabled'
-									: 'Disabled',
-						)}
-						{renderIntegrationDetail(
-							'Token exchange style',
-							formatOptional(selectedApp.tokenExchangeStyle),
-						)}
-						{renderIntegrationDetail(
-							'Created',
-							formatTimestamp(selectedApp.createdAt),
-						)}
-						{renderIntegrationDetail(
-							'Updated',
-							formatTimestamp(selectedApp.updatedAt),
-						)}
-					</section>
-					{highlightedConnection ? (
-						<section css={insetCardCss}>
-							<h3 css={sectionTitleCss}>Selected connection</h3>
-							<div css={detailGridCss}>
-								{renderIntegrationDetail(
-									'Connection key',
-									highlightedConnection.name,
-								)}
-								{renderIntegrationDetail(
-									'Requested scopes',
-									formatList(highlightedConnection.authorization?.scopes),
-								)}
-								{renderIntegrationDetail(
-									'Granted scopes',
-									formatGrantedScopesDetail(
-										highlightedConnection.grantedScopes,
-									),
-								)}
-								{highlightedConnection.platformAllowedScopes &&
-								highlightedConnection.platformAllowedScopes.length > 0
-									? renderIntegrationDetail(
-											'Available scopes',
-											formatList(highlightedConnection.platformAllowedScopes),
-										)
-									: null}
-								{renderIntegrationDetail(
-									'Required hosts',
-									formatList(highlightedConnection.requiredHosts),
-								)}
-							</div>
-							{highlightedConnection.grantedScopes &&
-							formatScopeGrantNotice({
-								granted: highlightedConnection.grantedScopes.scopes,
-								missing: highlightedConnection.grantedScopes.missing,
-								extra: highlightedConnection.grantedScopes.extra,
-							}) ? (
-								<p
-									css={descriptionCss}
-									data-testid="integration-scope-grant-mismatch"
-								>
-									{formatScopeGrantNotice({
-										granted: highlightedConnection.grantedScopes.scopes,
-										missing: highlightedConnection.grantedScopes.missing,
-										extra: highlightedConnection.grantedScopes.extra,
-									})}{' '}
-									Reconnect to request the current list again.
-								</p>
-							) : null}
-							<p css={descriptionCss}>
-								Need different access? Copy this prompt for your agent. It
-								explains how to add or remove scopes on this connection and
-								reconnect so the token matches.
-							</p>
-							<CopyTextButton
-								value={buildChangeIntegrationScopesPrompt({
-									name: highlightedConnection.name,
-									platform: highlightedConnection.platform === true,
-									currentScopes: highlightedConnection.authorization?.scopes,
-									allowedScopes: highlightedConnection.platformAllowedScopes,
+							<p css={descriptionCss}>No accounts connected yet.</p>
+							<Button
+								href={buildConnectOauthHref({
+									name: selectedApp.slug,
+									appSlug: selectedApp.slug,
 									orgSlug,
 								})}
-								idleLabel="Copy scope prompt"
-								variant="ghost"
-								size="sm"
+								variant="primary"
+								css={{ display: 'inline-flex', textDecoration: 'none' }}
+							>
+								Connect
+							</Button>
+						</div>
+					) : (
+						<div
+							css={{
+								display: 'grid',
+								gap: spacing.sm,
+							}}
+						>
+							{selectedApp.connections.map((connectionRef) => {
+								const connection = integrations.find(
+									(entry) => entry.name === connectionRef.name,
+								)
+								const managed = connectionRef.name === managedConnectionName
+								const status = connection
+									? connectionStatusLabel(connection)
+									: 'Needs setup'
+								const showReconnect = connection
+									? shouldShowReconnectAction(connection)
+									: true
+								const connectHref =
+									connection?.lastAuthFailure?.who === 'you'
+										? withConnectOauthOrg(
+												connection.lastAuthFailure.reconnectHref,
+												orgSlug,
+											)
+										: buildConnectOauthHref({
+												orgSlug,
+												name: connectionRef.name,
+												appSlug: connection?.platform
+													? undefined
+													: (connection?.appSlug ?? selectedApp.slug),
+											})
+								const disconnectConfirmation = getDisconnectConfirmation(
+									connectionRef.name,
+								)
+								const confirmingDisconnect = disconnectConfirmation.armed
+								const disconnectLabel = connectionLabel(
+									connection ?? connectionRef,
+								)
+								return (
+									<article
+										key={connectionRef.name}
+										aria-label={disconnectLabel}
+										data-testid="integration-connection"
+										data-managed={managed ? 'true' : undefined}
+										css={managed ? managedConnectionCardCss : connectionCardCss}
+									>
+										<div
+											css={{
+												display: 'grid',
+												gap: spacing.xs,
+											}}
+										>
+											<span css={connectionNameCss}>
+												{connection
+													? integrationDisplayName(connection)
+													: connectionRef.accountLabel?.trim() ||
+														connectionRef.name}
+											</span>
+											<p
+												css={{
+													...descriptionCss,
+													margin: 0,
+												}}
+											>
+												<code>{connectionRef.name}</code>
+												{' · '}
+												{status}
+												{connection
+													? ` · ${formatOauthScopeSummary({
+															selectedCount:
+																connection.authorization?.scopes.length ?? 0,
+															menuCount: resolveOauthScopeMenu({
+																allowedScopes: connection.platformAllowedScopes,
+																selectedScopes:
+																	connection.authorization?.scopes,
+															}).length,
+														})}`
+													: ''}
+												{connection
+													? ` · ${
+															connection.usageMode === 'packages'
+																? 'Specific packages'
+																: 'Any context'
+														}`
+													: ''}
+											</p>
+											{connection?.lastAuthFailure ? (
+												<p
+													css={{
+														...getAccentCalloutCss({
+															accentColor:
+																connection.lastAuthFailure.who === 'you'
+																	? colors.danger
+																	: colors.border,
+														}),
+														margin: 0,
+														padding: spacing.sm,
+														color: colors.textMuted,
+														fontSize: '0.95rem',
+														lineHeight: 1.5,
+													}}
+												>
+													{connection.lastAuthFailure.why}
+												</p>
+											) : null}
+										</div>
+										{managed && connection ? (
+											<ConnectionUsageForm
+												connection={connection}
+												draft={usageDraftFor(connection)}
+												saving={usageSavingName === connection.name}
+												onDraftChange={(draft) =>
+													setUsageDraft(connection.name, draft)
+												}
+												onSave={() => void submitUsage(connection)}
+											/>
+										) : null}
+										<div
+											css={{
+												display: 'flex',
+												flexWrap: 'wrap',
+												gap: spacing.xs,
+											}}
+										>
+											{managed ? (
+												<>
+													{showReconnect ? (
+														<Button
+															href={connectHref}
+															variant="primary"
+															css={{
+																display: 'inline-flex',
+																textDecoration: 'none',
+															}}
+														>
+															{connectActionLabel(status)}
+														</Button>
+													) : null}
+													{orgSlug ? (
+														<Button
+															href={credentialsConnectionsHref(
+																orgSlug,
+																connectionRef.name,
+															)}
+															variant="secondary"
+														>
+															Open in Credentials
+														</Button>
+													) : null}
+													<Button
+														type="button"
+														data-testid="disconnect-connection"
+														aria-label={
+															confirmingDisconnect
+																? `Confirm disconnect ${disconnectLabel}`
+																: `Disconnect ${disconnectLabel}`
+														}
+														title={
+															confirmingDisconnect
+																? `Click again to disconnect ${disconnectLabel}`
+																: `Disconnect ${disconnectLabel}`
+														}
+														variant="danger"
+														onBlur={disconnectConfirmation.reset}
+														onClick={() => {
+															if (disconnectConfirmation.armed)
+																void startDisconnect(
+																	connection ?? connectionRef,
+																)
+															else disconnectConfirmation.arm()
+														}}
+													>
+														{confirmingDisconnect
+															? 'Confirm disconnect'
+															: 'Disconnect'}
+													</Button>
+													<RecordCloseAction
+														href={buildIntegrationHref(
+															selectedApp,
+															currentSearch,
+															currentHref,
+														)}
+														ariaLabel={`Close ${disconnectLabel}`}
+													/>
+												</>
+											) : (
+												<Button
+													href={integrationsRoute.buildDetailHref(
+														connectionRef.name,
+														currentSearch,
+														currentHref,
+													)}
+													resetScroll={false}
+													aria-label={`Manage connection ${disconnectLabel}`}
+													variant="secondary"
+												>
+													Manage connection
+												</Button>
+											)}
+										</div>
+									</article>
+								)
+							})}
+							<AddAccountForm
+								slug={selectedApp.slug}
+								platform={selectedApp.platform === true}
+								existingNames={[
+									...integrations.map((entry) => entry.name),
+									...apps.map((app) => app.slug),
+								]}
+								open={isAddAccountFormOpen(currentHref)}
+								openHref={buildAddAccountHref(currentHref)}
 							/>
-						</section>
-					) : null}
-					{isBuiltInApp(selectedApp) ? null : (
-						<section css={insetCardCss}>
-							<h3 css={sectionTitleCss}>Rotate client credentials</h3>
-							<p css={descriptionCss}>
-								Rotating credentials updates this shared registration once.
-								Every connection below will use the new client id and client
-								secret on the next authorize or token exchange.
-							</p>
-							{selectedApp.connections.length > 0 ? (
-								<ul
-									css={{
-										margin: 0,
-										paddingLeft: spacing.lg,
-										display: 'grid',
-										gap: spacing.xs,
-										color: colors.text,
-									}}
-								>
-									{selectedApp.connections.map((connection) => (
-										<li key={`rotate-${connection.name}`}>
-											{connection.accountLabel?.trim() || connection.name} (
-											<code>{connection.name}</code>)
-										</li>
-									))}
-								</ul>
-							) : (
-								<p css={descriptionCss}>
-									No connections currently share these credentials.
-								</p>
-							)}
-							<RotateCredentialsForm app={selectedApp} onRotated={onRotated} />
-						</section>
+						</div>
 					)}
-				</>,
-			)}
+				</section>
+			) : null}
+
+			{canWriteShared &&
+				renderAdvancedDetails(
+					<>
+						<section css={detailGridCss}>
+							{renderIntegrationDetail('Provider', selectedApp.provider)}
+							{renderIntegrationDetail('Slug', selectedApp.slug)}
+							{renderIntegrationDetail(
+								'Label',
+								formatOptional(selectedApp.label),
+							)}
+							{renderIntegrationDetail('Client ID', selectedApp.clientId)}
+							{renderIntegrationDetail(
+								'Client secret',
+								selectedApp.hasClientSecret ? 'Stored' : 'None',
+							)}
+							{renderIntegrationDetail('Token URL', selectedApp.tokenUrl)}
+							{renderIntegrationDetail(
+								'Authorize URL',
+								formatOptional(selectedApp.authorizeUrl),
+							)}
+							{renderIntegrationDetail(
+								'API base URL',
+								formatOptional(selectedApp.apiBaseUrl),
+							)}
+							{renderIntegrationDetail('Flow', selectedApp.flow)}
+							{renderIntegrationDetail(
+								'PKCE',
+								selectedApp.usePkce == null
+									? selectedApp.flow === 'pkce'
+										? 'Default on'
+										: 'Default off'
+									: selectedApp.usePkce
+										? 'Enabled'
+										: 'Disabled',
+							)}
+							{renderIntegrationDetail(
+								'Token exchange style',
+								formatOptional(selectedApp.tokenExchangeStyle),
+							)}
+							{renderIntegrationDetail(
+								'Created',
+								formatTimestamp(selectedApp.createdAt),
+							)}
+							{renderIntegrationDetail(
+								'Updated',
+								formatTimestamp(selectedApp.updatedAt),
+							)}
+						</section>
+						{managedConnection ? (
+							<section css={[insetCardCss, stackCss('sm')]}>
+								<h3 css={sectionTitleCss}>Selected connection</h3>
+								<div css={detailGridCss}>
+									{renderIntegrationDetail(
+										'Connection key',
+										managedConnection.name,
+									)}
+									{renderIntegrationDetail(
+										'Requested scopes',
+										formatList(managedConnection.authorization?.scopes),
+									)}
+									{renderIntegrationDetail(
+										'Granted scopes',
+										formatGrantedScopesDetail(managedConnection.grantedScopes),
+									)}
+									{managedConnection.platformAllowedScopes &&
+									managedConnection.platformAllowedScopes.length > 0
+										? renderIntegrationDetail(
+												'Available scopes',
+												formatList(managedConnection.platformAllowedScopes),
+											)
+										: null}
+									{renderIntegrationDetail(
+										'Required hosts',
+										formatList(managedConnection.requiredHosts),
+									)}
+								</div>
+								{managedConnection.grantedScopes &&
+								formatScopeGrantNotice({
+									granted: managedConnection.grantedScopes.scopes,
+									missing: managedConnection.grantedScopes.missing,
+									extra: managedConnection.grantedScopes.extra,
+								}) ? (
+									<p
+										css={descriptionCss}
+										data-testid="integration-scope-grant-mismatch"
+									>
+										{formatScopeGrantNotice({
+											granted: managedConnection.grantedScopes.scopes,
+											missing: managedConnection.grantedScopes.missing,
+											extra: managedConnection.grantedScopes.extra,
+										})}{' '}
+										Reconnect to request the current list again.
+									</p>
+								) : null}
+								<p css={descriptionCss}>
+									Need different access? Copy this prompt for your agent. It
+									explains how to add or remove scopes on this connection and
+									reconnect so the token matches.
+								</p>
+								<CopyTextButton
+									value={buildChangeIntegrationScopesPrompt({
+										name: managedConnection.name,
+										platform: managedConnection.platform === true,
+										currentScopes: managedConnection.authorization?.scopes,
+										allowedScopes: managedConnection.platformAllowedScopes,
+										orgSlug,
+									})}
+									idleLabel="Copy scope prompt"
+									variant="ghost"
+									size="sm"
+								/>
+							</section>
+						) : null}
+						{isBuiltInApp(selectedApp) ? null : (
+							<section css={[insetCardCss, stackCss('sm')]}>
+								<h3 css={sectionTitleCss}>Rotate client credentials</h3>
+								<p css={descriptionCss}>
+									Rotating credentials updates this shared registration once.
+									Every connection below will use the new client id and client
+									secret on the next authorize or token exchange.
+								</p>
+								{selectedApp.connections.length > 0 ? (
+									<ul
+										css={{
+											margin: 0,
+											paddingLeft: spacing.lg,
+											display: 'grid',
+											gap: spacing.xs,
+											color: colors.text,
+										}}
+									>
+										{selectedApp.connections.map((connection) => (
+											<li key={`rotate-${connection.name}`}>
+												{connection.accountLabel?.trim() || connection.name} (
+												<code>{connection.name}</code>)
+											</li>
+										))}
+									</ul>
+								) : (
+									<p css={descriptionCss}>
+										No connections currently share these credentials.
+									</p>
+								)}
+								<RotateCredentialsForm
+									app={selectedApp}
+									onRotated={onRotated}
+								/>
+							</section>
+						)}
+					</>,
+				)}
 		</section>
 	)
 }

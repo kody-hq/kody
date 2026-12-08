@@ -5,17 +5,8 @@ import type {
 	AccountOauthAppListItem,
 } from '#universal/loader-data.ts'
 import { orgResourcePath, relocateAccountHref } from '#universal/org-pages.ts'
-import { getDangerPillCss } from '#universal/styles/style-primitives.ts'
 
 export const integrationsRoute = createListDetailLinks('/account/integrations')
-
-function buildOauthAppHref(appSlug: string, search = '', currentHref = '') {
-	const path = `/account/integrations/apps/${encodeURIComponent(appSlug)}`
-	const href = search
-		? `${path}?${new URLSearchParams(search).toString()}`
-		: path
-	return currentHref ? relocateAccountHref(href, currentHref) : href
-}
 
 export function oauthAppTitle(app: AccountOauthAppListItem) {
 	return app.label?.trim() || app.provider || app.slug
@@ -42,18 +33,18 @@ function findAppForConnection(
 	)
 }
 
+/** The app's view: every connection stays read-only until one is managed. */
 export function buildIntegrationHref(
 	app: AccountOauthAppListItem,
 	search = '',
 	currentHref = '',
 ) {
-	if (isBuiltInApp(app)) {
-		const first = app.connections[0]
-		return first
-			? integrationsRoute.buildDetailHref(first.name, search, currentHref)
-			: relocateAccountHref('/account/integrations', currentHref)
-	}
-	return buildOauthAppHref(app.slug, search, currentHref)
+	const lane = isBuiltInApp(app) ? 'built-in' : 'apps'
+	const path = `/account/integrations/${lane}/${encodeURIComponent(app.slug)}`
+	const href = search
+		? `${path}?${new URLSearchParams(search).toString()}`
+		: path
+	return currentHref ? relocateAccountHref(href, currentHref) : href
 }
 
 export function accountsConnectedCopy(count: number) {
@@ -82,7 +73,7 @@ export type IntegrationUsageDraft = {
 
 export type IntegrationsSelection =
 	| { kind: 'list' | 'approval' }
-	| { kind: 'app'; appSlug: string }
+	| { kind: 'app'; appSlug: string; builtIn: boolean }
 	| { kind: 'connection'; connectionName: string }
 
 export function resolveIntegrationsSelection(input: {
@@ -90,16 +81,15 @@ export function resolveIntegrationsSelection(input: {
 	apps: ReadonlyArray<AccountOauthAppListItem>
 	integrations: ReadonlyArray<AccountIntegrationListItem>
 }) {
-	const selectedAppSlug =
-		input.selection.kind === 'app' ? input.selection.appSlug : null
-	if (selectedAppSlug != null) {
+	if (input.selection.kind === 'app') {
+		const { appSlug, builtIn } = input.selection
 		const app =
 			input.apps.find(
-				(entry) => entry.slug === selectedAppSlug && !isBuiltInApp(entry),
+				(entry) => entry.slug === appSlug && isBuiltInApp(entry) === builtIn,
 			) ?? null
 		return {
 			selectedApp: app,
-			highlightedConnectionName: null as string | null,
+			managedConnectionName: null as string | null,
 			missingKind: app ? null : ('integration' as const),
 		}
 	}
@@ -110,24 +100,21 @@ export function resolveIntegrationsSelection(input: {
 	if (connectionName == null) {
 		return {
 			selectedApp: null,
-			highlightedConnectionName: null,
+			managedConnectionName: null,
 			missingKind: null,
 		}
 	}
 	const connection = input.integrations.find(
 		(entry) => entry.name === connectionName,
 	)
-	if (!connection) {
-		return {
-			selectedApp: null,
-			highlightedConnectionName: connectionName,
-			missingKind: 'connection' as const,
-		}
-	}
-	const app = findAppForConnection(input.apps, connection)
+	const app = connection
+		? findAppForConnection(input.apps, connection)
+		: (input.apps.find((entry) =>
+				entry.connections.some((ref) => ref.name === connectionName),
+			) ?? null)
 	return {
 		selectedApp: app,
-		highlightedConnectionName: connectionName,
+		managedConnectionName: connectionName,
 		missingKind: app ? null : ('connection' as const),
 	}
 }
@@ -150,8 +137,6 @@ export function filterOauthApps(
 		]),
 	)
 }
-
-export const dangerButtonCss = getDangerPillCss({ size: 'sm' })
 
 export function formatList(values: Array<string> | null | undefined) {
 	if (!values || values.length === 0) return 'None'

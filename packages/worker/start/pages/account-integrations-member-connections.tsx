@@ -1,9 +1,10 @@
 /** @jsxImportSource @emotion/react */
-import { useQueryClient } from '@tanstack/react-query'
-import { useCallback, useEffect, useState } from 'react'
-import { useParams } from '@tanstack/react-router'
-import { SiteLink } from '../components/site-link.tsx'
-import { settleConnectionResources } from '../connection-resource-settlement.ts'
+import { Button } from '../components/button.tsx'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useState } from 'react'
+import { Link, useParams } from '@tanstack/react-router'
+import { orgResourcePath } from '#universal/org-pages.ts'
+import { settleCredentialConnectionResources } from '../connection-resource-settlement.ts'
 import { useMatchedPageScope } from '../use-matched-page-scope.ts'
 import { formatTimestampDate } from '../components/local-timestamp.tsx'
 import { buildConnectOauthHref } from '#universal/oauth-connect.ts'
@@ -15,14 +16,10 @@ import type {
 import { colors, spacing } from '#universal/styles/tokens.ts'
 import {
 	descriptionCss,
-	getPillButtonCss,
 	insetCardCss,
 	sectionTitleCss,
 } from '#universal/styles/style-primitives.ts'
-import {
-	dangerButtonCss,
-	oauthAppTitle,
-} from './account-integrations-shared.ts'
+import { oauthAppTitle } from './account-integrations-shared.ts'
 import {
 	loadOrgAppMemberConnectionsFn,
 	revokeOrgAppMemberConnectionFn,
@@ -44,29 +41,32 @@ function memberName(connection: OrgAppMemberConnection) {
 export function OrgAppMemberConnections(props: {
 	app: AccountOauthAppListItem
 }) {
-	const { orgSlug } = useParams({ strict: false }) as { orgSlug?: string }
+	const { orgSlug = '' } = useParams({ strict: false }) as { orgSlug?: string }
 	const appSlug = props.app.slug
 	const queryClient = useQueryClient()
 	const { actorKey } = useMatchedPageScope()
-	const [data, setData] = useState<OrgAppMemberConnectionsData | null>(null)
-	const [message, setMessage] = useState<string | null>(null)
+	const connections = useQuery({
+		queryKey: ['org-app-member-connections', orgSlug, appSlug],
+		queryFn: () =>
+			loadOrgAppMemberConnectionsFn({ data: { orgSlug: orgSlug!, appSlug } }),
+		enabled: Boolean(orgSlug),
+		retry: false,
+		refetchOnWindowFocus: false,
+	})
+	const data: OrgAppMemberConnectionsData | null = connections.data ?? null
+	const [actionMessage, setMessage] = useState<string | null>(null)
+	const message =
+		actionMessage ??
+		(connections.error
+			? connections.error instanceof Error
+				? connections.error.message
+				: 'Unable to load connections.'
+			: null)
 	const [armed, setArmed] = useState<string | null>(null)
 	const [revoking, setRevoking] = useState<string | null>(null)
-	const reload = useCallback(async () => {
-		if (!orgSlug) return
-		try {
-			setData(
-				await loadOrgAppMemberConnectionsFn({ data: { orgSlug, appSlug } }),
-			)
-		} catch (error) {
-			setMessage(
-				error instanceof Error ? error.message : 'Unable to load connections.',
-			)
-		}
-	}, [orgSlug, appSlug])
-	useEffect(() => {
-		void reload()
-	}, [reload])
+	async function reload() {
+		await connections.refetch()
+	}
 	if (!orgSlug || !data?.teamOrg) return null
 	if (!data.canConnectOwn && !data.own && !data.canManage) return null
 	const title = oauthAppTitle(props.app)
@@ -92,9 +92,7 @@ export function OrgAppMemberConnections(props: {
 			await Promise.all([
 				reload(),
 				// The page header counts the app's connections.
-				settleConnectionResources(queryClient, actorKey, orgSlug, [
-					'loadIntegrationsPage',
-				]),
+				settleCredentialConnectionResources(queryClient, actorKey, orgSlug, []),
 			])
 		} catch (error) {
 			setMessage(
@@ -111,10 +109,10 @@ export function OrgAppMemberConnections(props: {
 		const verb = connection.yours ? 'Disconnect' : 'Revoke'
 		const confirming = armed === connection.credentialId
 		return (
-			<button
+			<Button
 				type="button"
 				data-testid="revoke-member-connection"
-				css={dangerButtonCss}
+				variant="danger"
 				disabled={revoking === connection.credentialId}
 				onBlur={() => setArmed(null)}
 				onClick={() => void revoke(connection)}
@@ -125,7 +123,7 @@ export function OrgAppMemberConnections(props: {
 					: confirming
 						? `Confirm ${verb.toLowerCase()}`
 						: verb}
-			</button>
+			</Button>
 		)
 	}
 
@@ -154,6 +152,21 @@ export function OrgAppMemberConnections(props: {
 						{connection.accountLabel ? `${connection.accountLabel} · ` : null}
 						Connected {formatTimestampDate(connection.connectedAt)}
 					</span>
+					<span css={descriptionCss}>Connection: {connection.name}</span>
+					<span css={descriptionCss}>
+						Allowed hosts: {connection.hosts.join(', ') || 'None'}
+					</span>
+					{connection.yours ? (
+						<Link
+							to={orgResourcePath(
+								orgSlug,
+								'credentials',
+								encodeURIComponent(connection.credentialId),
+							)}
+						>
+							Manage your credential
+						</Link>
+					) : null}
 				</div>
 				{revokeButton(connection)}
 			</li>
@@ -177,23 +190,24 @@ export function OrgAppMemberConnections(props: {
 				<ul css={{ display: 'grid', gap: spacing.sm, margin: 0, padding: 0 }}>
 					{row(data.own)}
 				</ul>
-			) : data.canConnectOwn ? (
-				<SiteLink
+			) : null}
+			{data.canConnectOwn ? (
+				<Button
 					href={buildConnectOauthHref({
 						name: appSlug,
 						appSlug,
 						orgSlug,
 						mode: 'personal',
 					})}
+					variant="primary"
 					css={{
-						...getPillButtonCss({ size: 'sm' }),
 						display: 'inline-flex',
 						justifySelf: 'start',
 						textDecoration: 'none',
 					}}
 				>
-					Connect your own account
-				</SiteLink>
+					{data.own ? 'Reconnect your account' : 'Connect your own account'}
+				</Button>
 			) : null}
 			{data.canManage ? (
 				others.length === 0 ? (

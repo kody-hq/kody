@@ -3,6 +3,10 @@ import {
 	loadOrgUsageWarningsEnabled,
 	updateOrgUsageWarnings,
 } from '#worker/orgs/usage-warnings.ts'
+import {
+	loadOrgSessionAnalyticsState,
+	updateOrgSessionAnalytics,
+} from '#worker/session-analytics/consent.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import {
 	orgHasPermission,
@@ -25,8 +29,14 @@ import {
 	loadOrgProfileVisibility,
 	type OrgProfileVisibility,
 } from '#worker/orgs/org-public-profile.ts'
-import { softDeleteOrg } from '#worker/orgs/soft-delete.ts'
-import type { OrgSettingsLoaderData } from '#universal/loader-data.ts'
+import {
+	AccountDeletionWritersActiveError,
+	softDeleteOrg,
+} from '#worker/orgs/soft-delete.ts'
+import type {
+	OrgSettingsCustomDomainsView,
+	OrgSettingsLoaderData,
+} from '#universal/loader-data.ts'
 import { routes } from '#universal/routes.ts'
 import { packageAppCustomDomainsCnameTargetFromBaseUrl } from '#worker/package-app-custom-hostnames/cname-target.ts'
 import {
@@ -39,10 +49,10 @@ import {
 	syncPackageAppCustomHostname,
 } from '#worker/package-app-custom-hostnames/service.ts'
 
-async function loadCustomDomainsView(
+export async function loadCustomDomainsView(
 	env: Env,
 	orgId: string,
-): Promise<OrgSettingsLoaderData['customDomains']> {
+): Promise<OrgSettingsCustomDomainsView | null> {
 	try {
 		const listed = await listPackageAppCustomHostnames({ env, orgId })
 		return {
@@ -88,28 +98,33 @@ export async function loadOrgSettingsData(input: {
 	// Signup orgs keep identity and deletion on Account pages even when
 	// another owner somehow holds org:write on that org.
 	const teamOrg = !input.org.personal
-	const canWrite = await orgHasPermission(input.env, input.user, 'org:write')
-	const canManage = teamOrg && canWrite
+	const { env, user, org } = input
+	const db = env.APP_DB
+	const [
+		canWrite,
+		canDelete,
+		profileVisibility,
+		memberCreation,
+		usageWarnings,
+		analyticsState,
+	] = await Promise.all([
+		orgHasPermission(env, user, 'org:write'),
+		teamOrg && orgHasPermission(env, user, 'org:delete'),
+		teamOrg ? loadOrgProfileVisibility(db, org.id) : null,
+		teamOrg ? loadOrgMemberCreation(db, org.id) : null,
+		loadOrgUsageWarningsEnabled(db, org.id),
+		loadOrgSessionAnalyticsState(db, org.id),
+	])
 	return {
 		ok: true,
-		org: input.org,
-		canManage,
+		org,
+		canManage: teamOrg && canWrite,
 		canManageDomains: canWrite,
-		canDelete:
-			teamOrg && (await orgHasPermission(input.env, input.user, 'org:delete')),
-		profileVisibility: teamOrg
-			? await loadOrgProfileVisibility(input.env.APP_DB, input.org.id)
-			: null,
-		customDomains: canWrite
-			? await loadCustomDomainsView(input.env, input.org.id)
-			: null,
-		memberCreation: teamOrg
-			? await loadOrgMemberCreation(input.env.APP_DB, input.org.id)
-			: null,
-		usageWarnings: await loadOrgUsageWarningsEnabled(
-			input.env.APP_DB,
-			input.org.id,
-		),
+		canDelete,
+		profileVisibility,
+		memberCreation,
+		usageWarnings,
+		sessionAnalytics: { state: analyticsState, canChange: canWrite },
 	}
 }
 
@@ -172,7 +187,7 @@ export async function updateOrganizationProfile(
 }
 
 /**
- * Owners choose what every Member may create without a grant. Explicit
+ * Controls what every Member may create without a grant. Explicit
  * `package:create`, `secret:create`, and `integration:create` grants still
  * apply when a setting is off.
  */
@@ -218,8 +233,8 @@ export async function updateOrganizationMemberCreation(
 }
 
 /**
- * Owners turn the org's usage warnings on or off: the 80% and 100% usage
- * emails and the monthly heads-up on hosted execute responses.
+ * Toggle the org's 80% and 100% usage emails and the monthly heads-up on
+ * hosted execute responses.
  */
 export async function updateOrganizationUsageWarnings(
 	input: OrganizationWriteContext & { enabled: boolean },
@@ -247,6 +262,37 @@ export async function updateOrganizationUsageWarnings(
 		)
 	}
 	return operationResult({ ok: true, usageWarnings: updated.enabled })
+}
+
+export async function updateOrganizationSessionAnalytics(
+	input: OrganizationWriteContext & { enabled: boolean },
+) {
+	const { env, request, user } = input
+	const access = await resolveOrgManagementAccess({
+		request,
+		env,
+		user,
+		orgSlug: input.orgSlug,
+		permission: 'org:write',
+	})
+	if (!access.ok) {
+		return operationResult({ ok: false, error: access.error }, access.status)
+	}
+	const updated = await updateOrgSessionAnalytics(env.APP_DB, {
+		orgId: access.org.id,
+		enabled: input.enabled,
+		audit: orgAuditWriterFromRequest(env, user.request),
+	})
+	if (!updated.ok) {
+		return operationResult(
+			{ ok: false, error: updated.error },
+			updated.code === 'not_found' ? 404 : 409,
+		)
+	}
+	return operationResult({
+		ok: true,
+		sessionAnalytics: { state: updated.state, canChange: true },
+	})
 }
 
 export async function removeOrganizationPhoto(input: OrganizationWriteContext) {
@@ -372,11 +418,18 @@ export async function deleteOrganization(
 			400,
 		)
 	}
-	await softDeleteOrg({
-		env,
-		orgId: access.org.id,
-		actorUserId: user.mcpUser.userId,
-	})
+	try {
+		await softDeleteOrg({
+			env,
+			orgId: access.org.id,
+			actorUserId: user.mcpUser.userId,
+		})
+	} catch (error) {
+		if (error instanceof AccountDeletionWritersActiveError) {
+			return operationResult({ ok: false, error: error.message }, 409)
+		}
+		throw error
+	}
 	return operationResult({
 		ok: true,
 		redirectTo: routes.accountOrganizations.href(),

@@ -1,6 +1,8 @@
 import { nextState } from '@kody-internal/shared/state-machine.ts'
+import { utf8ByteLength } from '@kody-internal/shared/backup-restore-safety.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
+import { McpCallerError } from '#mcp/caller-error.ts'
 import { listOwnerIdsPendingDeletion } from '#worker/account/owner-deletion-state.ts'
 import {
 	credentialNeedEnforcementScope,
@@ -10,21 +12,38 @@ import {
 	listSavedPackagesByUserId,
 	listSavedPackagesPage,
 } from '#worker/package-registry/repo.ts'
+import { planCodemodApplyWrites } from './apply-write-plan.ts'
 import { isSavedPackageLocked } from '#worker/package-registry/package-publish-lock.ts'
 import { refreshSavedPackageProjection } from '#worker/package-registry/service.ts'
 import { loadPackageSourceBySourceId } from '#worker/package-registry/source.ts'
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
 import { getPackageScopeByUserId } from '#worker/package-registry/user-scope.ts'
-import { resolveArtifactSourceHead } from '#worker/repo/artifacts.ts'
+import {
+	resolveArtifactSourceBranchTip,
+	resolveArtifactSourceHead,
+} from '#worker/repo/artifacts.ts'
+import {
+	getStagedJson,
+	putStagedJson,
+} from '#worker/repo/chunked-kv-staging.ts'
 import {
 	createSnapshotFilesWorkspace,
+	repoCheckKinds,
 	runRepoChecks,
 	type RepoCheckRunResult,
 } from '#worker/repo/checks.ts'
 import {
-	syncArtifactSourceSnapshot,
-	syncPublishedSourceSnapshotOnly,
+	fastForwardPackageCodemodBranch,
+	writePackageCodemodBranch,
 } from '#worker/repo/source-sync.ts'
+import {
+	closeKodyPackageMergeRequest,
+	openKodyPackageMergeRequest,
+	recordKodyPackageMergeRequestHistory,
+} from '#worker/app/package-merge-requests.ts'
+import { sourceSyncSessionIdPrefix } from '#worker/repo/repo-session-due.ts'
+import { repoSessionRpc } from '#worker/repo/repo-session-rpc.ts'
+import { publishedPublishChecksAreCurrent } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import {
 	createPackageCodemodRun,
 	getPackageCodemodRunById,
@@ -33,8 +52,12 @@ import {
 	updatePackageCodemodRunItem,
 	updatePackageCodemodRunFilters,
 	updatePackageCodemodRunStatus,
+	type PackageCodemodRunItemRecord,
 	type PackageCodemodRunRecord,
-	hasPackageCodemodRunItemForPackage,
+	getLatestPackageCodemodRunItemForCodemod,
+	hasDeclinedPackageCodemodRunItem,
+	countPackageCodemodRunItemsByStatus,
+	getPackageCodemodRunItemForPackage,
 } from './ledger.ts'
 import { getPackageCodemodById } from './registry.ts'
 import { packageCodemodRunState } from './package-codemod-run-state.ts'
@@ -48,10 +71,18 @@ import { computePackageAppCapabilityHostFacts } from './package-app-capability-c
 import { isRepoCheckResourceLimitMessage } from '#worker/repo/isolated-runner-limit-message.ts'
 import type {
 	PackageCodemod,
-	PackageCodemodApplyMode,
 	PackageCodemodContext,
 	PackageCodemodFinding,
 } from './types.ts'
+import {
+	parseJsonText,
+	reportHandledError,
+} from '#worker/outbound/typed-failure.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
+import { notifyKodyMigrationOwners } from './migration-owner-notice.ts'
 
 export type PackageCodemodRunMode = 'scan' | 'dry-run' | 'apply' | 'revert'
 
@@ -74,7 +105,7 @@ export type PackageCodemodRunFilters = {
 	scope?: typeof credentialNeedEnforcementScope
 }
 
-export type PackageCodemodItemStatus =
+type PackageCodemodItemStatus =
 	| 'detected'
 	| 'clean'
 	| 'dry_run_ok'
@@ -82,11 +113,14 @@ export type PackageCodemodItemStatus =
 	| 'needs_manual'
 	| 'skipped_drift'
 	| 'skipped_unpublished'
+	| 'skipped_opted_out'
 	| 'applied'
+	| 'proposed'
+	| 'declined'
 	| 'reverted'
 	| 'failed'
 
-export type PackageCodemodRunItemResult = {
+type PackageCodemodRunItemResult = {
 	itemId: string
 	userId: OwnerId
 	packageId: string
@@ -96,6 +130,7 @@ export type PackageCodemodRunItemResult = {
 	findings: Array<PackageCodemodFinding>
 	beforeCommit: string | null
 	afterCommit: string | null
+	proposedCommit?: string | null
 	checkSummary: { ok: boolean; newFailures: Array<string> } | null
 	error: string | null
 }
@@ -109,7 +144,11 @@ export type PackageCodemodRunStepResult = {
 	summary: Partial<Record<PackageCodemodItemStatus, number>>
 	/** Page size this step used; can be below the requested limit. */
 	limit: number
+	/** Item counts by status for the whole run so far, read from the ledger. */
+	runSummary: Partial<Record<PackageCodemodItemStatus, number>>
 }
+
+type PackageCodemodPageResult = Omit<PackageCodemodRunStepResult, 'runSummary'>
 
 type PersistedItemResult = PackageCodemodRunItemResult & {
 	revertSnapshotKey?: string | null
@@ -123,6 +162,14 @@ const heavyDefaultStepLimit = 5
 const heavyMaxStepLimit = 10
 const fleetScanPageSize = 50
 const maxFleetPagesPerStep = 5
+/**
+ * Per-step work budget. A step stops taking new packages once it has spent
+ * this long or loaded this much published source, and returns a cursor at the
+ * last package it finished, so one step never outgrows the API isolate's CPU
+ * or memory no matter how large the packages on its page are.
+ */
+const packageCodemodStepTimeBudgetMs = 15_000
+const packageCodemodStepSourceByteBudget = 8 * 1024 * 1024
 const revertSnapshotTtlSeconds = 90 * 24 * 60 * 60
 
 type CodemodRevertSnapshot = {
@@ -258,6 +305,7 @@ function emptyItemResult(input: {
 	changedPaths?: Array<string>
 	beforeCommit?: string | null
 	afterCommit?: string | null
+	proposedCommit?: string | null
 	checkSummary?: PackageCodemodRunItemResult['checkSummary']
 	revertSnapshotKey?: string | null
 	ownerDetail?: Record<string, unknown> | null
@@ -272,11 +320,52 @@ function emptyItemResult(input: {
 		findings: input.findings ?? [],
 		beforeCommit: input.beforeCommit ?? null,
 		afterCommit: input.afterCommit ?? null,
+		proposedCommit: input.proposedCommit ?? null,
 		checkSummary: input.checkSummary ?? null,
 		error: input.error ?? null,
 		revertSnapshotKey: input.revertSnapshotKey ?? null,
 		ownerDetail: input.ownerDetail ?? null,
 	}
+}
+
+function sourceByteLength(files: Record<string, string>) {
+	let bytes = 0
+	for (const content of Object.values(files)) bytes += utf8ByteLength(content)
+	return bytes
+}
+
+function recordedItemToPublicItem(
+	record: PackageCodemodRunItemRecord,
+): PackageCodemodRunItemResult {
+	return {
+		itemId: record.id,
+		userId: record.userId,
+		packageId: record.packageId,
+		kodyId: record.kodyId,
+		status: record.status as PackageCodemodItemStatus,
+		changedPaths: record.changedPaths,
+		findings: record.findings,
+		beforeCommit: record.beforeCommit,
+		afterCommit: record.afterCommit,
+		...(record.proposedCommit != null
+			? { proposedCommit: record.proposedCommit }
+			: {}),
+		checkSummary: parseRecordedCheckSummary(record.checkSummaryJson),
+		error: record.error,
+	}
+}
+
+// The ledger clips oversized summaries, so a stored value may not parse.
+function parseRecordedCheckSummary(
+	json: string | null,
+): PackageCodemodRunItemResult['checkSummary'] {
+	if (json == null) return null
+	const parsed = parseJsonText(json)
+	if (parsed.kind === 'ok') {
+		return parsed.value as PackageCodemodRunItemResult['checkSummary']
+	}
+	reportHandledError('package-codemod-recorded-check-summary', parsed.message)
+	return null
 }
 
 function toPublicItem(item: PersistedItemResult): PackageCodemodRunItemResult {
@@ -290,6 +379,9 @@ function toPublicItem(item: PersistedItemResult): PackageCodemodRunItemResult {
 		findings: item.findings,
 		beforeCommit: item.beforeCommit,
 		afterCommit: item.afterCommit,
+		...(item.proposedCommit != null
+			? { proposedCommit: item.proposedCommit }
+			: {}),
 		checkSummary: item.checkSummary,
 		error: item.error,
 	}
@@ -400,8 +492,8 @@ async function reconcileRunFilters(
 		const stored = parseStoredFiltersJson(current.filtersJson)
 		if (normalizeFiltersJson(stored) === input.requestedJson) return current
 		if (!widensExclusionsOnly(stored, input.requested)) {
-			throw new Error(
-				`Package codemod run "${current.id}" filters do not match the requested filters.`,
+			throw new McpCallerError(
+				`Package codemod run "${current.id}" filters do not match the requested filters: the run stored ${normalizeFiltersJson(stored)}, this step sent ${input.requestedJson}. Continue with the stored filters (or omit filters and packageIds to inherit them), or omit runId and cursor to start a new run for different packages. A continuation may only add excludePackageIds.`,
 			)
 		}
 		const changed = await updatePackageCodemodRunFilters(db, {
@@ -439,20 +531,22 @@ async function ensureRun(input: {
 			input.runId,
 		)
 		if (!existing) {
-			throw new Error(`Package codemod run "${input.runId}" was not found.`)
+			throw new McpCallerError(
+				`Package codemod run "${input.runId}" was not found.`,
+			)
 		}
 		if (existing.codemodId !== input.codemodId) {
-			throw new Error(
+			throw new McpCallerError(
 				`Package codemod run "${input.runId}" belongs to codemod "${existing.codemodId}", not "${input.codemodId}".`,
 			)
 		}
 		if (existing.mode !== input.mode) {
-			throw new Error(
+			throw new McpCallerError(
 				`Package codemod run "${input.runId}" is mode "${existing.mode}", not "${input.mode}".`,
 			)
 		}
 		if (existing.scopeUserId !== scopeUserId) {
-			throw new Error(
+			throw new McpCallerError(
 				`Package codemod run "${input.runId}" scope does not match the requested scope.`,
 			)
 		}
@@ -462,7 +556,7 @@ async function ensureRun(input: {
 			input.revertOfRunId != null &&
 			(existing.revertOfRunId ?? null) !== input.revertOfRunId
 		) {
-			throw new Error(
+			throw new McpCallerError(
 				`Package codemod run "${input.runId}" revertOfRunId does not match the requested value.`,
 			)
 		}
@@ -639,22 +733,18 @@ async function detectPublishedDrift(input: {
 	expectedCommit: string
 }): Promise<boolean> {
 	try {
-		const head = await resolveArtifactSourceHead(input.env, input.repoId)
-		if (!head.commit) return true
+		const head = await withDeadline(
+			{
+				label: 'artifacts.source_head',
+				timeoutMs: outboundTimeoutMs.artifacts,
+			},
+			() => resolveArtifactSourceHead(input.env, input.repoId),
+		)
 		return head.commit !== input.expectedCommit
-	} catch {
+	} catch (error) {
+		reportHandledError('detect-published-drift-resolve-head', error)
 		return true
 	}
-}
-
-function resolvePackageCodemodApplyMode(
-	codemod: PackageCodemod,
-): PackageCodemodApplyMode {
-	return codemod.applyMode ?? 'head-and-published'
-}
-
-function usesPublishedOnlyLane(codemod: PackageCodemod) {
-	return resolvePackageCodemodApplyMode(codemod) === 'published-only'
 }
 
 async function persistItem(
@@ -671,6 +761,7 @@ async function persistItem(
 		status: result.status,
 		beforeCommit: result.beforeCommit,
 		afterCommit: result.afterCommit,
+		proposedCommit: result.proposedCommit ?? null,
 		changedPaths: result.changedPaths,
 		findings: result.findings,
 		checkSummaryJson:
@@ -686,6 +777,7 @@ async function runChecksOnFiles(input: {
 	env: Env
 	baseUrl: string
 	userId: OwnerId
+	sourceId: string
 	files: Record<string, string>
 	manifestPath: string
 	sourceRoot: string
@@ -697,12 +789,14 @@ async function runChecksOnFiles(input: {
 		env: input.env,
 		baseUrl: input.baseUrl,
 		userId: input.userId,
+		sourceId: input.sourceId,
 		requirePackageDocs: false,
 		// The engine already walked the import closure for host facts; the
 		// warn-only capability check would walk it twice more per item.
 		followCapabilityImports: false,
 		// Platform migrations must still transform legacy credential patterns
 		// before phase 2/3 stamp enforcement (#3836).
+		// Remove when: issue #3836 phase 3 enforces credential stamps on every package.
 		enforceCredentialStamp: false,
 	})
 }
@@ -751,7 +845,7 @@ async function processScanItem(input: {
 	files: Record<string, string>
 	beforeCommit: string | null
 }): Promise<PersistedItemResult> {
-	const findings = input.codemod.detect(input.files, input.context)
+	const findings = await input.codemod.detect(input.files, input.context)
 	const status: PackageCodemodItemStatus =
 		findings.length > 0 ? 'detected' : 'clean'
 	return emptyItemResult({
@@ -792,7 +886,7 @@ async function processTransformGates(input: {
 > {
 	const itemId = crypto.randomUUID()
 	const { context } = input
-	const transformed = input.codemod.transform(input.files, context)
+	const transformed = await input.codemod.transform(input.files, context)
 	if (!transformed.changed && transformed.needsManual.length > 0) {
 		return {
 			kind: 'terminal',
@@ -823,7 +917,7 @@ async function processTransformGates(input: {
 			}),
 		}
 	}
-	const secondPass = input.codemod.transform(transformed.files, context)
+	const secondPass = await input.codemod.transform(transformed.files, context)
 	if (secondPass.changed) {
 		return {
 			kind: 'terminal',
@@ -846,6 +940,7 @@ async function processTransformGates(input: {
 		env: input.env,
 		baseUrl: input.baseUrl,
 		userId: input.savedPackage.userId,
+		sourceId: input.savedPackage.sourceId,
 		files: input.files,
 		manifestPath: input.manifestPath,
 		sourceRoot: input.sourceRoot,
@@ -854,6 +949,7 @@ async function processTransformGates(input: {
 		env: input.env,
 		baseUrl: input.baseUrl,
 		userId: input.savedPackage.userId,
+		sourceId: input.savedPackage.sourceId,
 		files: transformed.files,
 		manifestPath: input.manifestPath,
 		sourceRoot: input.sourceRoot,
@@ -937,9 +1033,143 @@ async function findLandedPublish(input: {
 			Object.keys(actual).length === expected.length &&
 			expected.every(([path, content]) => actual[path] === content)
 		return same ? landedCommit : null
-	} catch {
+	} catch (error) {
+		reportHandledError('find-landed-publish-reload', error)
 		return null
 	}
+}
+
+function codemodBranchName(codemodId: string) {
+	return `kody/codemod-${codemodId}`
+}
+
+export async function publishCodemodBranchCommit(input: {
+	env: Env
+	baseUrl: string
+	userId: OwnerId
+	sourceId: string
+	branch: string
+	commit: string
+}) {
+	const sessionId = `${sourceSyncSessionIdPrefix}${input.sourceId}-codemod-${crypto.randomUUID()}`
+	return await withDeadline(
+		{
+			label: 'repo_session.publish_from_external_ref',
+			timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+		},
+		() =>
+			repoSessionRpc(input.env, sessionId).publishFromExternalRef({
+				sessionId,
+				sourceId: input.sourceId,
+				userId: input.userId,
+				newCommit: input.commit,
+				branch: input.branch,
+				expectedHead: input.commit,
+				baseUrl: input.baseUrl,
+				credentialNeedsApproved: true,
+				requirePackageDocs: false,
+				enforceCredentialStamp: false,
+				enforceAppCapabilities: false,
+			}),
+	)
+}
+
+function codemodPublishFailure(
+	prefix: string,
+	result: Awaited<ReturnType<typeof publishCodemodBranchCommit>>,
+) {
+	const kinds =
+		result.status === 'checks_failed'
+			? repoCheckKinds.filter((kind) =>
+					result.failed_checks.some((check) => check.kind === kind),
+				)
+			: []
+	return `${prefix} returned ${result.status}${kinds.length ? ` (${kinds.join(', ')})` : ''}.`
+}
+
+/**
+ * A codemod commit can be live with its publish unfinished: the publish moved
+ * published_commit, then died before the credential needs and the publish
+ * checks seal were written. Publishing that commit again finishes it; once it
+ * is sealed this is a no-op. Returns the error when finishing failed.
+ */
+async function finishLandedCodemodPublish(input: {
+	env: Env
+	baseUrl: string
+	userId: OwnerId
+	sourceId: string
+	branch: string
+	commit: string
+}): Promise<string | null> {
+	if (
+		await publishedPublishChecksAreCurrent({
+			env: input.env,
+			sourceId: input.sourceId,
+			publishedCommit: input.commit,
+		})
+	) {
+		return null
+	}
+	try {
+		const result = await publishCodemodBranchCommit(input)
+		if (
+			result.status === 'already_published' ||
+			result.status === 'published'
+		) {
+			return null
+		}
+		return codemodPublishFailure('Finishing the landed publish', result)
+	} catch (error) {
+		reportHandledError('finish-landed-codemod-publish', error)
+		return getErrorMessage(error)
+	}
+}
+
+/**
+ * A publish can also land after apply recorded it failed (a timed out call
+ * that finished later, or a step killed mid-publish). A later apply then
+ * finds nothing left to transform (clean, or only manual findings) with the
+ * codemod branch tip live, and finishes it.
+ */
+async function finishLiveCodemodCommit(input: {
+	env: Env
+	baseUrl: string
+	userId: OwnerId
+	source: { id: string; repo_id: string }
+	branch: string
+	publishedCommit: string
+}): Promise<string | null> {
+	if (
+		await publishedPublishChecksAreCurrent({
+			env: input.env,
+			sourceId: input.source.id,
+			publishedCommit: input.publishedCommit,
+		})
+	) {
+		return null
+	}
+	try {
+		const branchTip = await resolveArtifactSourceBranchTip(
+			input.env,
+			input.source.repo_id,
+			input.branch,
+		)
+		if (branchTip !== input.publishedCommit) return null
+	} catch (error) {
+		reportHandledError('finish-live-codemod-commit-branch-tip', error)
+		return null
+	}
+	const failure = await finishLandedCodemodPublish({
+		env: input.env,
+		baseUrl: input.baseUrl,
+		userId: input.userId,
+		sourceId: input.source.id,
+		branch: input.branch,
+		commit: input.publishedCommit,
+	})
+	return failure
+		? `The migration is live at ${input.publishedCommit}, but finishing its publish failed: ${failure}`
+		: null
 }
 
 async function processPackageForMode(input: {
@@ -951,13 +1181,30 @@ async function processPackageForMode(input: {
 	runId: string
 	waitUntil?: (promise: Promise<unknown>) => void
 	subscriptionCache: ReturnType<typeof createPackageCodemodSubscriptionCache>
+	chargeSourceBytes: (bytes: number) => void
 }): Promise<PersistedItemResult> {
+	if (
+		(input.mode === 'scan' || input.mode === 'apply') &&
+		(await hasDeclinedPackageCodemodRunItem(input.env.APP_DB, {
+			packageId: input.savedPackage.id,
+			codemodId: input.codemod.id,
+		}))
+	) {
+		return emptyItemResult({
+			itemId: crypto.randomUUID(),
+			userId: input.savedPackage.userId,
+			packageId: input.savedPackage.id,
+			kodyId: input.savedPackage.kodyId,
+			status: 'declined',
+		})
+	}
 	const loaded = await loadPackageSourceBySourceId({
 		env: input.env,
 		baseUrl: input.baseUrl,
 		userId: input.savedPackage.userId,
 		sourceId: input.savedPackage.sourceId,
 	})
+	input.chargeSourceBytes(sourceByteLength(loaded.files))
 	const publishedCommit = loaded.source.published_commit
 	if (publishedCommit == null) {
 		return emptyItemResult({
@@ -968,22 +1215,13 @@ async function processPackageForMode(input: {
 			status: 'skipped_unpublished',
 		})
 	}
-	const applyMode = resolvePackageCodemodApplyMode(input.codemod)
-	const drifted = await detectPublishedDrift({
-		env: input.env,
-		repoId: loaded.source.repo_id,
-		expectedCommit: publishedCommit,
-	})
-	// published-only codemods may scan/dry-run/apply against the published
-	// tree even when default-branch HEAD has moved; head-and-published keeps
-	// today's skipped_drift gate.
-	if (drifted && applyMode !== 'published-only') {
+	if (input.mode !== 'scan' && input.savedPackage.codemodsOptedOutAt != null) {
 		return emptyItemResult({
 			itemId: crypto.randomUUID(),
 			userId: input.savedPackage.userId,
 			packageId: input.savedPackage.id,
 			kodyId: input.savedPackage.kodyId,
-			status: 'skipped_drift',
+			status: 'skipped_opted_out',
 			beforeCommit: publishedCommit,
 		})
 	}
@@ -999,6 +1237,22 @@ async function processPackageForMode(input: {
 	})
 	switch (input.mode) {
 		case 'scan':
+			if (
+				await detectPublishedDrift({
+					env: input.env,
+					repoId: loaded.source.repo_id,
+					expectedCommit: publishedCommit,
+				})
+			) {
+				return emptyItemResult({
+					itemId: crypto.randomUUID(),
+					userId: input.savedPackage.userId,
+					packageId: input.savedPackage.id,
+					kodyId: input.savedPackage.kodyId,
+					status: 'skipped_drift',
+					beforeCommit: publishedCommit,
+				})
+			}
 			return await processScanItem({
 				codemod: input.codemod,
 				savedPackage: input.savedPackage,
@@ -1044,6 +1298,23 @@ async function processPackageForMode(input: {
 				manifestPath: loaded.source.manifest_path,
 				sourceRoot: loaded.source.source_root,
 			})
+			if (
+				gated.kind === 'terminal' &&
+				(gated.result.status === 'clean' ||
+					gated.result.status === 'needs_manual')
+			) {
+				return {
+					...gated.result,
+					error: await finishLiveCodemodCommit({
+						env: input.env,
+						baseUrl: input.baseUrl,
+						userId: input.savedPackage.userId,
+						source: loaded.source,
+						branch: codemodBranchName(input.codemod.id),
+						publishedCommit,
+					}),
+				}
+			}
 			if (gated.kind === 'terminal') return gated.result
 
 			const prePublishDrift = await detectPublishedDrift({
@@ -1051,26 +1322,13 @@ async function processPackageForMode(input: {
 				repoId: loaded.source.repo_id,
 				expectedCommit: publishedCommit,
 			})
-			const publishedOnlyApply =
-				prePublishDrift && applyMode === 'published-only'
-			if (prePublishDrift && !publishedOnlyApply) {
-				return emptyItemResult({
-					itemId: gated.itemId,
-					userId: input.savedPackage.userId,
-					packageId: input.savedPackage.id,
-					kodyId: input.savedPackage.kodyId,
-					status: 'skipped_drift',
-					changedPaths: gated.changedPaths,
-					findings: gated.findings,
-					ownerDetail: gated.ownerDetail,
-					beforeCommit: publishedCommit,
-					checkSummary: gated.checkSummary,
-				})
-			}
 			const revertSnapshotKey = buildPackageCodemodRevertSnapshotKvKey({
 				userId: input.savedPackage.userId,
 				itemId: gated.itemId,
 			})
+			const migrationChangeDescription = gated.ownerDetail
+				? (JSON.stringify(gated.ownerDetail, null, 2) ?? '')
+				: gated.findings.map((finding) => finding.message).join('\n')
 			const snapshot: CodemodRevertSnapshot = {
 				codemodId: input.codemod.id,
 				userId: input.savedPackage.userId,
@@ -1078,64 +1336,199 @@ async function processPackageForMode(input: {
 				beforeCommit: publishedCommit,
 				files: loaded.files,
 			}
-			await input.env.BUNDLE_ARTIFACTS_KV.put(
-				revertSnapshotKey,
-				JSON.stringify(snapshot),
-				{ expirationTtl: revertSnapshotTtlSeconds },
-			)
+			await putStagedJson({
+				kv: input.env.BUNDLE_ARTIFACTS_KV,
+				key: revertSnapshotKey,
+				value: snapshot,
+				expirationTtl: revertSnapshotTtlSeconds,
+			})
 
 			const locked = isSavedPackageLocked(input.savedPackage.lockedAt)
-			// published-only fleet migrations always finalize published_commit
-			// (including locked packages via allowLockedPublish) so they never
-			// leave a pending approve-publish tip on HEAD or kody-published.
-			// Approving a sibling pending HEAD after this uses allowForce on the
-			// approve-publish action (owner click is the overwrite confirmation).
-			// head-and-published keeps the existing locked → pending path.
-			const promotePublished = applyMode === 'published-only' ? true : !locked
-			const allowLockedPublish =
-				applyMode === 'published-only' && locked ? true : undefined
-			const commitMessage = `codemod(${input.codemod.id}): ${input.codemod.description}`
-
+			const branch = codemodBranchName(input.codemod.id)
+			const commitMessage = `codemod(${input.codemod.id}): ${input.codemod.description}\n\nKody-Migration: ${input.codemod.id}`
+			const previousItem = await getLatestPackageCodemodRunItemForCodemod(
+				input.env.APP_DB,
+				{
+					packageId: input.savedPackage.id,
+					codemodId: input.codemod.id,
+				},
+			)
+			if (
+				previousItem?.proposedCommit &&
+				previousItem.beforeCommit === publishedCommit &&
+				(previousItem.status === 'proposed' ||
+					previousItem.status === 'applied')
+			) {
+				const branchTip = await resolveArtifactSourceBranchTip(
+					input.env,
+					loaded.source.repo_id,
+					branch,
+				)
+				if (branchTip === previousItem.proposedCommit) {
+					return emptyItemResult({
+						itemId: gated.itemId,
+						userId: input.savedPackage.userId,
+						packageId: input.savedPackage.id,
+						kodyId: input.savedPackage.kodyId,
+						status: previousItem.status === 'proposed' ? 'proposed' : 'applied',
+						changedPaths: gated.changedPaths,
+						findings: gated.findings,
+						ownerDetail: gated.ownerDetail,
+						beforeCommit: publishedCommit,
+						...(previousItem.afterCommit
+							? { afterCommit: previousItem.afterCommit }
+							: {}),
+						proposedCommit: branchTip,
+						checkSummary: gated.checkSummary,
+						revertSnapshotKey,
+					})
+				}
+			}
 			let afterCommit: string | null = null
+			let proposedCommit: string | null = null
 			let publishError: string | null = null
+			let needsMergeRequest = prePublishDrift
+			const branchFirstPath = !locked && !prePublishDrift
 			try {
-				afterCommit = publishedOnlyApply
-					? await syncPublishedSourceSnapshotOnly({
+				if (locked || prePublishDrift) {
+					const branchCommit = await writePackageCodemodBranch({
+						env: input.env,
+						userId: input.savedPackage.userId,
+						sourceId: input.savedPackage.sourceId,
+						files: gated.transformedFiles,
+						editPaths: planCodemodApplyWrites({
+							before: loaded.files,
+							after: gated.transformedFiles,
+							expectedChangedPaths: gated.changedPaths,
+						}),
+						expectedPublishedCommit: publishedCommit,
+						branch,
+						commitMessage,
+					})
+					proposedCommit = branchCommit
+					if (locked) {
+						await openKodyPackageMergeRequest({
 							env: input.env,
-							baseUrl: input.baseUrl,
-							userId: input.savedPackage.userId,
-							sourceId: input.savedPackage.sourceId,
-							files: gated.transformedFiles,
-							expectedPublishedCommit: publishedCommit,
-							promotePublished,
-							...(allowLockedPublish === true
-								? { allowLockedPublish: true }
-								: {}),
-							commitMessage,
+							ownerUserId: input.savedPackage.userId,
+							packageId: input.savedPackage.id,
+							branch,
+							codemodId: input.codemod.id,
+							title: `Kody migration ${input.codemod.id}: ${input.codemod.description}`,
+							description: [
+								'What changes:',
+								migrationChangeDescription,
+								'',
+								'If this is never merged, the package may stop working as the platform evolves.',
+							].join('\n'),
 						})
-					: await syncArtifactSourceSnapshot({
-							env: input.env,
-							baseUrl: input.baseUrl,
+						return emptyItemResult({
+							itemId: gated.itemId,
 							userId: input.savedPackage.userId,
-							sourceId: input.savedPackage.sourceId,
-							files: gated.transformedFiles,
-							destructiveOverwriteConfirmed: true,
-							// Platform migrations do not wait in the owner approval queue.
-							credentialNeedsApproved: true,
-							promotePublished,
-							...(allowLockedPublish === true
-								? { allowLockedPublish: true }
-								: {}),
-							commitMessage,
-							// Align with runChecksOnFiles preflight (requirePackageDocs:
-							// false, enforceCredentialStamp: false) so legacy packages
-							// without README/AGENTS and pre-stamp credential shapes can
-							// publish approved transforms. Other publish checks still run.
-							requirePackageDocs: false,
-							enforceCredentialStamp: false,
+							packageId: input.savedPackage.id,
+							kodyId: input.savedPackage.kodyId,
+							status: 'proposed',
+							changedPaths: gated.changedPaths,
+							findings: gated.findings,
+							ownerDetail: gated.ownerDetail,
+							beforeCommit: publishedCommit,
+							proposedCommit,
+							checkSummary: gated.checkSummary,
+							revertSnapshotKey,
 						})
+					}
+					const published = await publishCodemodBranchCommit({
+						env: input.env,
+						baseUrl: input.baseUrl,
+						userId: input.savedPackage.userId,
+						sourceId: loaded.source.id,
+						branch,
+						commit: branchCommit,
+					})
+					afterCommit =
+						published.status === 'published' ||
+						published.status === 'already_published'
+							? published.published_commit
+							: null
+					if (!afterCommit) {
+						throw new Error(
+							codemodPublishFailure('Codemod branch publish', published),
+						)
+					}
+				} else {
+					const branchCommit = await writePackageCodemodBranch({
+						env: input.env,
+						userId: input.savedPackage.userId,
+						sourceId: input.savedPackage.sourceId,
+						files: gated.transformedFiles,
+						editPaths: planCodemodApplyWrites({
+							before: loaded.files,
+							after: gated.transformedFiles,
+							expectedChangedPaths: gated.changedPaths,
+						}),
+						expectedPublishedCommit: publishedCommit,
+						branch,
+						commitMessage,
+					})
+					proposedCommit = branchCommit
+					const published = await publishCodemodBranchCommit({
+						env: input.env,
+						baseUrl: input.baseUrl,
+						userId: input.savedPackage.userId,
+						sourceId: loaded.source.id,
+						branch,
+						commit: branchCommit,
+					})
+					afterCommit =
+						published.status === 'published' ||
+						published.status === 'already_published'
+							? published.published_commit
+							: null
+					if (!afterCommit) {
+						throw new Error(
+							codemodPublishFailure('Codemod branch publish', published),
+						)
+					}
+					const fastForward = await fastForwardPackageCodemodBranch({
+						env: input.env,
+						userId: input.savedPackage.userId,
+						sourceId: loaded.source.id,
+						branch,
+						commit: branchCommit,
+						expectedDefaultBranchCommit: publishedCommit,
+					})
+					needsMergeRequest = fastForward === 'main_moved'
+				}
 			} catch (error) {
+				reportHandledError('process-package-for-mode-publish', error)
 				publishError = getErrorMessage(error)
+			}
+			if (branchFirstPath && publishError) {
+				const landedCommit = await findLandedPublish({
+					env: input.env,
+					baseUrl: input.baseUrl,
+					savedPackage: input.savedPackage,
+					beforeCommit: publishedCommit,
+					transformedFiles: gated.transformedFiles,
+				})
+				afterCommit = landedCommit ?? afterCommit
+				if (!afterCommit) {
+					return emptyItemResult({
+						itemId: gated.itemId,
+						userId: input.savedPackage.userId,
+						packageId: input.savedPackage.id,
+						kodyId: input.savedPackage.kodyId,
+						status: 'failed',
+						changedPaths: gated.changedPaths,
+						findings: gated.findings,
+						ownerDetail: gated.ownerDetail,
+						beforeCommit: publishedCommit,
+						proposedCommit,
+						checkSummary: gated.checkSummary,
+						revertSnapshotKey,
+						error: publishError,
+					})
+				}
+				needsMergeRequest = true
 			}
 			afterCommit ??= await findLandedPublish({
 				env: input.env,
@@ -1144,10 +1537,21 @@ async function processPackageForMode(input: {
 				beforeCommit: publishedCommit,
 				transformedFiles: gated.transformedFiles,
 			})
+			let finishError: string | null = null
+			if (afterCommit != null && publishError) {
+				const failure = await finishLandedCodemodPublish({
+					env: input.env,
+					baseUrl: input.baseUrl,
+					userId: input.savedPackage.userId,
+					sourceId: loaded.source.id,
+					branch,
+					commit: afterCommit,
+				})
+				finishError = failure
+					? `The migration is live at ${afterCommit}, but finishing its publish failed: ${failure} A later apply run retries it.`
+					: null
+			}
 			if (afterCommit == null) {
-				const retained = publishedOnlyApply
-					? 'A revert snapshot was retained; default-branch HEAD was not moved.'
-					: 'A revert snapshot was retained; repo HEAD may be ahead of published_commit.'
 				return emptyItemResult({
 					itemId: gated.itemId,
 					userId: input.savedPackage.userId,
@@ -1160,13 +1564,45 @@ async function processPackageForMode(input: {
 					beforeCommit: publishedCommit,
 					checkSummary: gated.checkSummary,
 					revertSnapshotKey,
-					error: `${
-						publishError ??
-						(publishedOnlyApply
-							? 'syncPublishedSourceSnapshotOnly returned no published commit.'
-							: 'syncArtifactSourceSnapshot returned no published commit.')
-					} ${retained}`,
+					error: publishError
+						? `${publishError} The repo HEAD may be ahead of the published snapshot. A revert snapshot was retained.`
+						: 'Codemod publish returned no published commit.',
 				})
+			}
+			if (needsMergeRequest && proposedCommit) {
+				try {
+					await openKodyPackageMergeRequest({
+						env: input.env,
+						ownerUserId: input.savedPackage.userId,
+						packageId: input.savedPackage.id,
+						branch,
+						codemodId: input.codemod.id,
+						title: `Bring Kody migration ${input.codemod.id} into main`,
+						description:
+							'This migration is already live. Merge it into main before the next publish.',
+					})
+				} catch (error) {
+					reportHandledError('open-kody-package-migration-request', error)
+					publishError = getErrorMessage(error)
+				}
+			} else if (!needsMergeRequest && afterCommit) {
+				try {
+					await recordKodyPackageMergeRequestHistory({
+						env: input.env,
+						ownerUserId: input.savedPackage.userId,
+						packageId: input.savedPackage.id,
+						branch,
+						codemodId: input.codemod.id,
+						baseCommit: publishedCommit,
+						headCommit: afterCommit,
+						mergedCommit: afterCommit,
+						title: `Kody migration ${input.codemod.id}: ${input.codemod.description}`,
+						description: migrationChangeDescription,
+					})
+					proposedCommit = afterCommit
+				} catch (error) {
+					reportHandledError('record-kody-package-migration-history', error)
+				}
 			}
 			try {
 				await refreshSavedPackageProjection({
@@ -1223,8 +1659,10 @@ async function processPackageForMode(input: {
 				ownerDetail: gated.ownerDetail,
 				beforeCommit: publishedCommit,
 				afterCommit,
+				proposedCommit,
 				checkSummary: gated.checkSummary,
 				revertSnapshotKey,
+				error: finishError,
 			})
 		}
 		case 'revert':
@@ -1234,6 +1672,307 @@ async function processPackageForMode(input: {
 			throw new Error(`Unknown package codemod mode: ${String(exhaustive)}`)
 		}
 	}
+}
+
+async function processRevertPackage(input: {
+	env: Env
+	baseUrl: string
+	codemod: PackageCodemod
+	run: PackageCodemodRunRecord
+	priorItem: PackageCodemodRunItemRecord
+	waitUntil?: (promise: Promise<unknown>) => void
+	subscriptionCache: ReturnType<typeof createPackageCodemodSubscriptionCache>
+}): Promise<PersistedItemResult> {
+	const { priorItem } = input
+	const itemId = crypto.randomUUID()
+	const branch = `kody/codemod-${input.codemod.id}`
+	if (priorItem.status === 'proposed') {
+		await closeKodyPackageMergeRequest({
+			env: input.env,
+			ownerUserId: priorItem.userId,
+			packageId: priorItem.packageId,
+			branch,
+			codemodId: input.codemod.id,
+		})
+		await updatePackageCodemodRunItem(input.env.APP_DB, {
+			id: priorItem.id,
+			status: 'reverted',
+		})
+		return emptyItemResult({
+			itemId,
+			userId: priorItem.userId,
+			packageId: priorItem.packageId,
+			kodyId: priorItem.kodyId,
+			status: 'reverted',
+			beforeCommit: priorItem.beforeCommit,
+			afterCommit: priorItem.beforeCommit,
+		})
+	}
+	if (priorItem.status !== 'applied' || priorItem.afterCommit == null) {
+		return emptyItemResult({
+			itemId,
+			userId: priorItem.userId,
+			packageId: priorItem.packageId,
+			kodyId: priorItem.kodyId,
+			status: 'failed',
+			error: `Applied item "${priorItem.id}" is missing afterCommit for revert.`,
+		})
+	}
+	const snapshotKey =
+		priorItem.revertSnapshotKey ??
+		buildPackageCodemodRevertSnapshotKvKey({
+			userId: priorItem.userId,
+			itemId: priorItem.id,
+		})
+	const kv = input.env.BUNDLE_ARTIFACTS_KV
+	let snapshot = await getStagedJson<CodemodRevertSnapshot>({
+		kv,
+		key: snapshotKey,
+	})
+	// Remove after 2027-03-08 or 90 days after rollout, whichever is later.
+	if (!snapshot) {
+		const legacy = await kv.get<CodemodRevertSnapshot>(snapshotKey, 'json')
+		if (typeof legacy?.codemodId === 'string') snapshot = legacy
+	}
+	if (!snapshot) {
+		return emptyItemResult({
+			itemId,
+			userId: priorItem.userId,
+			packageId: priorItem.packageId,
+			kodyId: priorItem.kodyId,
+			status: 'failed',
+			beforeCommit: priorItem.afterCommit,
+			error: `Missing revert snapshot for item "${priorItem.id}".`,
+		})
+	}
+	if (
+		snapshot.userId !== priorItem.userId ||
+		snapshot.packageId !== priorItem.packageId
+	) {
+		return emptyItemResult({
+			itemId,
+			userId: priorItem.userId,
+			packageId: priorItem.packageId,
+			kodyId: priorItem.kodyId,
+			status: 'failed',
+			beforeCommit: priorItem.afterCommit,
+			error: `Revert snapshot ownership mismatch for item "${priorItem.id}".`,
+		})
+	}
+	const savedPackage = (
+		await listSavedPackagesByUserId(input.env.APP_DB, {
+			userId: priorItem.userId,
+		})
+	).find((candidate) => candidate.id === priorItem.packageId)
+	if (!savedPackage) {
+		return emptyItemResult({
+			itemId,
+			userId: priorItem.userId,
+			packageId: priorItem.packageId,
+			kodyId: priorItem.kodyId,
+			status: 'failed',
+			error: `Saved package "${priorItem.packageId}" was not found for revert.`,
+		})
+	}
+	const loaded = await loadPackageSourceBySourceId({
+		env: input.env,
+		baseUrl: input.baseUrl,
+		userId: priorItem.userId,
+		sourceId: savedPackage.sourceId,
+	})
+	const currentPublished = loaded.source.published_commit
+	if (currentPublished == null) {
+		return emptyItemResult({
+			itemId,
+			userId: priorItem.userId,
+			packageId: priorItem.packageId,
+			kodyId: priorItem.kodyId,
+			status: 'skipped_unpublished',
+		})
+	}
+	const locked = isSavedPackageLocked(savedPackage.lockedAt)
+	if (currentPublished !== priorItem.afterCommit) {
+		return emptyItemResult({
+			itemId,
+			userId: priorItem.userId,
+			packageId: priorItem.packageId,
+			kodyId: priorItem.kodyId,
+			status: 'skipped_drift',
+			beforeCommit: priorItem.afterCommit,
+		})
+	}
+	if (!locked) {
+		const head = await withDeadline(
+			{
+				label: 'artifacts.source_head',
+				timeoutMs: outboundTimeoutMs.artifacts,
+			},
+			() => resolveArtifactSourceHead(input.env, loaded.source.repo_id),
+		)
+		if (head.commit !== priorItem.afterCommit) {
+			return emptyItemResult({
+				itemId,
+				userId: priorItem.userId,
+				packageId: priorItem.packageId,
+				kodyId: priorItem.kodyId,
+				status: 'skipped_drift',
+				beforeCommit: priorItem.afterCommit,
+			})
+		}
+	}
+	await closeKodyPackageMergeRequest({
+		env: input.env,
+		ownerUserId: priorItem.userId,
+		packageId: priorItem.packageId,
+		branch,
+		codemodId: input.codemod.id,
+		updateLedger: false,
+	})
+	const revertBranch = `kody/revert-${input.codemod.id}`
+	const revertCommit = await writePackageCodemodBranch({
+		env: input.env,
+		userId: priorItem.userId,
+		sourceId: savedPackage.sourceId,
+		files: snapshot.files,
+		editPaths: planCodemodApplyWrites({
+			before: loaded.files,
+			after: snapshot.files,
+		}),
+		expectedPublishedCommit: currentPublished,
+		branch: revertBranch,
+		commitMessage: `revert codemod(${input.codemod.id}): ${input.codemod.description}\n\nKody-Migration: ${input.codemod.id}`,
+	})
+	if (locked) {
+		await openKodyPackageMergeRequest({
+			env: input.env,
+			ownerUserId: priorItem.userId,
+			packageId: priorItem.packageId,
+			branch: revertBranch,
+			codemodId: input.codemod.id,
+			title: `Revert Kody migration ${input.codemod.id}: ${input.codemod.description}`,
+			description: 'Review this revert of a merged Kody migration.',
+		})
+		const notice = notifyKodyMigrationOwners({
+			env: input.env,
+			baseUrl: input.baseUrl,
+			codemodId: input.codemod.id,
+			items: [
+				{
+					userId: priorItem.userId,
+					kodyId: priorItem.kodyId,
+					packageId: priorItem.packageId,
+				},
+			],
+		}).catch((error) => {
+			reportHandledError('notify-kody-migration-owners', error)
+		})
+		if (input.waitUntil) input.waitUntil(notice)
+		else await notice
+		return emptyItemResult({
+			itemId,
+			userId: priorItem.userId,
+			packageId: priorItem.packageId,
+			kodyId: priorItem.kodyId,
+			status: 'proposed',
+			changedPaths: planCodemodApplyWrites({
+				before: loaded.files,
+				after: snapshot.files,
+			}),
+			beforeCommit: currentPublished,
+			proposedCommit: revertCommit,
+		})
+	}
+	const sessionId = `${sourceSyncSessionIdPrefix}${loaded.source.id}-codemod-revert-${crypto.randomUUID()}`
+	const published = await withDeadline(
+		{
+			label: 'repo_session.publish_from_external_ref',
+			timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+		},
+		() =>
+			repoSessionRpc(input.env, sessionId).publishFromExternalRef({
+				sessionId,
+				sourceId: loaded.source.id,
+				userId: priorItem.userId,
+				newCommit: revertCommit,
+				branch: revertBranch,
+				expectedHead: revertCommit,
+				baseUrl: input.baseUrl,
+				credentialNeedsApproved: true,
+				requirePackageDocs: false,
+				enforceCredentialStamp: false,
+				enforceAppCapabilities: false,
+				requestedByUserId: priorItem.userId,
+			}),
+	)
+	const afterCommit =
+		published.status === 'published' || published.status === 'already_published'
+			? published.published_commit
+			: null
+	if (!afterCommit) {
+		throw new Error(codemodPublishFailure('Codemod revert publish', published))
+	}
+	await openKodyPackageMergeRequest({
+		env: input.env,
+		ownerUserId: priorItem.userId,
+		packageId: priorItem.packageId,
+		branch: revertBranch,
+		codemodId: input.codemod.id,
+		title: `Bring Kody migration revert ${input.codemod.id} into main`,
+		description:
+			'This revert is already live. Merge it into main before the next publish.',
+	})
+	const notice = notifyKodyMigrationOwners({
+		env: input.env,
+		baseUrl: input.baseUrl,
+		codemodId: input.codemod.id,
+		items: [
+			{
+				userId: priorItem.userId,
+				kodyId: priorItem.kodyId,
+				packageId: priorItem.packageId,
+			},
+		],
+	}).catch((error) => {
+		reportHandledError('notify-kody-migration-owners', error)
+	})
+	if (input.waitUntil) input.waitUntil(notice)
+	else await notice
+	await updatePackageCodemodRunItem(input.env.APP_DB, {
+		id: priorItem.id,
+		status: 'reverted',
+		afterCommit,
+	})
+	try {
+		await dispatchPackageCodemodSubscriptionEvent({
+			env: input.env,
+			userId: priorItem.userId,
+			topic: packageCodemodRevertedTopic,
+			codemodId: input.codemod.id,
+			codemodDescription: input.codemod.description,
+			packageId: priorItem.packageId,
+			kodyId: priorItem.kodyId,
+			runId: input.run.id,
+			itemId,
+			changedPaths: priorItem.changedPaths,
+			beforeCommit: priorItem.afterCommit,
+			afterCommit,
+			waitUntil: input.waitUntil,
+			subscriptionCache: input.subscriptionCache,
+		})
+	} catch (error) {
+		reportHandledError('dispatch-package-codemod-reverted-event', error)
+	}
+	return emptyItemResult({
+		itemId,
+		userId: priorItem.userId,
+		packageId: priorItem.packageId,
+		kodyId: priorItem.kodyId,
+		status: 'reverted',
+		changedPaths: priorItem.changedPaths,
+		beforeCommit: currentPublished,
+		afterCommit,
+		proposedCommit: revertCommit,
+	})
 }
 
 async function processRevertStep(input: {
@@ -1246,7 +1985,7 @@ async function processRevertStep(input: {
 	limit: number
 	waitUntil?: (promise: Promise<unknown>) => void
 	subscriptionCache: ReturnType<typeof createPackageCodemodSubscriptionCache>
-}): Promise<PackageCodemodRunStepResult> {
+}): Promise<PackageCodemodPageResult> {
 	if (!input.run.revertOfRunId) {
 		throw new Error('revert mode requires revertOfRunId on the run.')
 	}
@@ -1263,7 +2002,6 @@ async function processRevertStep(input: {
 			runId: input.run.revertOfRunId,
 			afterId: cursor,
 			limit: fleetScanPageSize,
-			status: 'applied',
 			...(scopeUserIdFilter != null ? { userId: scopeUserIdFilter } : {}),
 		})
 		if (page.length === 0) {
@@ -1288,6 +2026,9 @@ async function processRevertStep(input: {
 		)
 		for (const priorItem of page) {
 			cursor = priorItem.id
+			if (priorItem.status !== 'applied' && priorItem.status !== 'proposed') {
+				continue
+			}
 			if (input.scope.kind !== 'user' && input.scope.kind !== 'fleet') {
 				const exhaustive: never = input.scope
 				throw new Error(`Unknown package codemod scope: ${String(exhaustive)}`)
@@ -1310,291 +2051,21 @@ async function processRevertStep(input: {
 				// package, so there is nothing to revert. Skip like a filter miss.
 				continue
 			}
-			const itemId = crypto.randomUUID()
 			let result: PersistedItemResult
 			try {
-				const snapshotKey =
-					priorItem.revertSnapshotKey ??
-					buildPackageCodemodRevertSnapshotKvKey({
-						userId: priorItem.userId,
-						itemId: priorItem.id,
-					})
-				const raw = await input.env.BUNDLE_ARTIFACTS_KV.get(snapshotKey)
-				if (raw == null) {
-					result = emptyItemResult({
-						itemId,
-						userId: priorItem.userId,
-						packageId: priorItem.packageId,
-						kodyId: priorItem.kodyId,
-						status: 'failed',
-						beforeCommit: priorItem.afterCommit,
-						error: `Missing revert snapshot for item "${priorItem.id}".`,
-					})
-				} else {
-					const snapshot = JSON.parse(raw) as CodemodRevertSnapshot
-					if (
-						snapshot.userId !== priorItem.userId ||
-						snapshot.packageId !== priorItem.packageId
-					) {
-						result = emptyItemResult({
-							itemId,
-							userId: priorItem.userId,
-							packageId: priorItem.packageId,
-							kodyId: priorItem.kodyId,
-							status: 'failed',
-							beforeCommit: priorItem.afterCommit,
-							error: `Revert snapshot ownership mismatch for item "${priorItem.id}".`,
-						})
-					} else {
-						const savedPackage = (
-							await listSavedPackagesByUserId(input.env.APP_DB, {
-								userId: priorItem.userId,
-							})
-						).find((candidate) => candidate.id === priorItem.packageId)
-						if (!savedPackage) {
-							result = emptyItemResult({
-								itemId,
-								userId: priorItem.userId,
-								packageId: priorItem.packageId,
-								kodyId: priorItem.kodyId,
-								status: 'failed',
-								error: `Saved package "${priorItem.packageId}" was not found for revert.`,
-							})
-						} else {
-							const loaded = await loadPackageSourceBySourceId({
-								env: input.env,
-								baseUrl: input.baseUrl,
-								userId: priorItem.userId,
-								sourceId: savedPackage.sourceId,
-							})
-							const expectedHead = priorItem.afterCommit
-							if (expectedHead == null) {
-								result = emptyItemResult({
-									itemId,
-									userId: priorItem.userId,
-									packageId: priorItem.packageId,
-									kodyId: priorItem.kodyId,
-									status: 'failed',
-									error: `Applied item "${priorItem.id}" is missing afterCommit for revert drift check.`,
-								})
-							} else {
-								const head = await resolveArtifactSourceHead(
-									input.env,
-									loaded.source.repo_id,
-								)
-								const headMatchesAfter = head.commit === priorItem.afterCommit
-								// Aligned apply (HEAD still at afterCommit) must revert via
-								// syncArtifactSourceSnapshot so HEAD and published stay
-								// together. Published-only apply left HEAD alone — revert
-								// only when published_commit is still at after/before.
-								const publishedOnlyRevert =
-									usesPublishedOnlyLane(input.codemod) && !headMatchesAfter
-								if (publishedOnlyRevert) {
-									const publishedCommit = loaded.source.published_commit
-									const publishedStillAtAfter =
-										publishedCommit === priorItem.afterCommit
-									// Require published tip still at afterCommit. A locked
-									// aligned apply leaves published at beforeCommit while
-									// HEAD holds the pending commit — if HEAD then drifted,
-									// published-only "revert" would no-op and falsely mark
-									// reverted while approve-publish can still promote it.
-									if (publishedCommit == null || !publishedStillAtAfter) {
-										result = emptyItemResult({
-											itemId,
-											userId: priorItem.userId,
-											packageId: priorItem.packageId,
-											kodyId: priorItem.kodyId,
-											status: 'skipped_drift',
-											beforeCommit: priorItem.afterCommit,
-											error:
-												publishedCommit === priorItem.beforeCommit
-													? 'Published commit is still at the pre-apply tip while HEAD has moved; unlock/align before revert so a pending HEAD commit is not left publishable.'
-													: null,
-										})
-									} else {
-										const locked = isSavedPackageLocked(savedPackage.lockedAt)
-										const afterCommit = await syncPublishedSourceSnapshotOnly({
-											env: input.env,
-											baseUrl: input.baseUrl,
-											userId: priorItem.userId,
-											sourceId: savedPackage.sourceId,
-											files: snapshot.files,
-											expectedPublishedCommit: publishedCommit,
-											promotePublished: true,
-											...(locked ? { allowLockedPublish: true } : {}),
-											commitMessage: `revert codemod(${input.codemod.id})`,
-										})
-										if (afterCommit == null) {
-											result = emptyItemResult({
-												itemId,
-												userId: priorItem.userId,
-												packageId: priorItem.packageId,
-												kodyId: priorItem.kodyId,
-												status: 'failed',
-												error:
-													'syncPublishedSourceSnapshotOnly returned no published commit.',
-											})
-										} else {
-											try {
-												await refreshSavedPackageProjection({
-													env: input.env,
-													baseUrl: input.baseUrl,
-													userId: priorItem.userId,
-													packageId: priorItem.packageId,
-													sourceId: savedPackage.sourceId,
-													audit: null,
-												})
-											} catch (error) {
-												console.error(
-													JSON.stringify({
-														message:
-															'package-codemod revert projection refresh failed',
-														packageId: priorItem.packageId,
-														error: getErrorMessage(error),
-													}),
-												)
-											}
-											await dispatchPackageCodemodSubscriptionEvent({
-												env: input.env,
-												userId: priorItem.userId,
-												topic: packageCodemodRevertedTopic,
-												codemodId: input.codemod.id,
-												codemodDescription: input.codemod.description,
-												packageId: priorItem.packageId,
-												kodyId: priorItem.kodyId,
-												runId: input.run.id,
-												itemId,
-												changedPaths: priorItem.changedPaths,
-												beforeCommit: priorItem.afterCommit,
-												afterCommit,
-												waitUntil: input.waitUntil,
-												subscriptionCache: input.subscriptionCache,
-											})
-											await updatePackageCodemodRunItem(input.env.APP_DB, {
-												id: priorItem.id,
-												status: 'reverted',
-											})
-											result = emptyItemResult({
-												itemId,
-												userId: priorItem.userId,
-												packageId: priorItem.packageId,
-												kodyId: priorItem.kodyId,
-												status: 'reverted',
-												changedPaths: priorItem.changedPaths,
-												beforeCommit: priorItem.afterCommit,
-												afterCommit,
-											})
-										}
-									}
-								} else {
-									const drifted = await detectPublishedDrift({
-										env: input.env,
-										repoId: loaded.source.repo_id,
-										expectedCommit: expectedHead,
-									})
-									if (drifted) {
-										result = emptyItemResult({
-											itemId,
-											userId: priorItem.userId,
-											packageId: priorItem.packageId,
-											kodyId: priorItem.kodyId,
-											status: 'skipped_drift',
-											beforeCommit: priorItem.afterCommit,
-										})
-									} else {
-										const locked = isSavedPackageLocked(savedPackage.lockedAt)
-										const publishedOnlyAlignedRevert = usesPublishedOnlyLane(
-											input.codemod,
-										)
-										const afterCommit = await syncArtifactSourceSnapshot({
-											env: input.env,
-											baseUrl: input.baseUrl,
-											userId: priorItem.userId,
-											sourceId: savedPackage.sourceId,
-											files: snapshot.files,
-											destructiveOverwriteConfirmed: true,
-											credentialNeedsApproved: true,
-											promotePublished: publishedOnlyAlignedRevert
-												? true
-												: !locked,
-											...(publishedOnlyAlignedRevert && locked
-												? { allowLockedPublish: true }
-												: {}),
-											commitMessage: `revert codemod(${input.codemod.id})`,
-											// Same docs + stamp exemptions as apply and preflight.
-											requirePackageDocs: false,
-											enforceCredentialStamp: false,
-										})
-										if (afterCommit == null) {
-											result = emptyItemResult({
-												itemId,
-												userId: priorItem.userId,
-												packageId: priorItem.packageId,
-												kodyId: priorItem.kodyId,
-												status: 'failed',
-												error:
-													'syncArtifactSourceSnapshot returned no published commit.',
-											})
-										} else {
-											try {
-												await refreshSavedPackageProjection({
-													env: input.env,
-													baseUrl: input.baseUrl,
-													userId: priorItem.userId,
-													packageId: priorItem.packageId,
-													sourceId: savedPackage.sourceId,
-													audit: null,
-												})
-											} catch (error) {
-												console.error(
-													JSON.stringify({
-														message:
-															'package-codemod revert projection refresh failed',
-														packageId: priorItem.packageId,
-														error: getErrorMessage(error),
-													}),
-												)
-											}
-											await dispatchPackageCodemodSubscriptionEvent({
-												env: input.env,
-												userId: priorItem.userId,
-												topic: packageCodemodRevertedTopic,
-												codemodId: input.codemod.id,
-												codemodDescription: input.codemod.description,
-												packageId: priorItem.packageId,
-												kodyId: priorItem.kodyId,
-												runId: input.run.id,
-												itemId,
-												changedPaths: priorItem.changedPaths,
-												beforeCommit: priorItem.afterCommit,
-												afterCommit,
-												waitUntil: input.waitUntil,
-												subscriptionCache: input.subscriptionCache,
-											})
-											await updatePackageCodemodRunItem(input.env.APP_DB, {
-												id: priorItem.id,
-												status: 'reverted',
-											})
-											result = emptyItemResult({
-												itemId,
-												userId: priorItem.userId,
-												packageId: priorItem.packageId,
-												kodyId: priorItem.kodyId,
-												status: 'reverted',
-												changedPaths: priorItem.changedPaths,
-												beforeCommit: priorItem.afterCommit,
-												afterCommit,
-											})
-										}
-									}
-								}
-							}
-						}
-					}
-				}
+				result = await processRevertPackage({
+					env: input.env,
+					baseUrl: input.baseUrl,
+					codemod: input.codemod,
+					run: input.run,
+					priorItem,
+					waitUntil: input.waitUntil,
+					subscriptionCache: input.subscriptionCache,
+				})
 			} catch (error) {
+				reportHandledError('process-revert-step-item', error)
 				result = emptyItemResult({
-					itemId,
+					itemId: crypto.randomUUID(),
 					userId: priorItem.userId,
 					packageId: priorItem.packageId,
 					kodyId: priorItem.kodyId,
@@ -1656,12 +2127,12 @@ async function processRevertStep(input: {
  */
 const maxUnfinishedAttempts = 2
 const unfinishedAttemptTtlSeconds = 7 * 24 * 60 * 60
-export const operatorExcludedFinding: PackageCodemodFinding = {
+const operatorExcludedFinding: PackageCodemodFinding = {
 	path: null,
 	message:
 		'Excluded from this run by the operator; handle this package manually.',
 }
-export const unfinishedAttemptsError =
+const unfinishedAttemptsError =
 	'Skipped: earlier attempts on this package did not finish (the step ran out of time or memory).'
 
 function unfinishedAttemptKvKey(runId: string, packageId: string) {
@@ -1732,7 +2203,7 @@ async function closeAdaptiveStepLimit(input: {
 	)
 }
 
-export async function runPackageCodemodStep(input: {
+type PackageCodemodStepInput = {
 	env: Env
 	baseUrl: string
 	initiatedByUserId: string
@@ -1745,10 +2216,25 @@ export async function runPackageCodemodStep(input: {
 	limit?: number
 	revertOfRunId?: string
 	waitUntil?: (promise: Promise<unknown>) => void
-}): Promise<PackageCodemodRunStepResult> {
+}
+
+export async function runPackageCodemodStep(
+	input: PackageCodemodStepInput,
+): Promise<PackageCodemodRunStepResult> {
+	const page = await runPackageCodemodPage(input)
+	const runSummary = (await countPackageCodemodRunItemsByStatus(
+		input.env.APP_DB,
+		page.runId,
+	)) as PackageCodemodRunStepResult['runSummary']
+	return { ...page, runSummary }
+}
+
+async function runPackageCodemodPage(
+	input: PackageCodemodStepInput,
+): Promise<PackageCodemodPageResult> {
 	const codemod = getPackageCodemodById(input.codemodId)
 	if (!codemod) {
-		throw new Error(`Unknown package codemod "${input.codemodId}".`)
+		throw new McpCallerError(`Unknown package codemod "${input.codemodId}".`)
 	}
 	switch (input.mode) {
 		case 'scan':
@@ -1763,12 +2249,14 @@ export async function runPackageCodemodStep(input: {
 	}
 	const limit = resolveStepLimit(input.mode, input.limit)
 	if (input.mode === 'revert' && !input.revertOfRunId && !input.runId) {
-		throw new Error('revert mode requires revertOfRunId.')
+		throw new McpCallerError('revert mode requires revertOfRunId.')
 	}
 	// A cursor is only meaningful when continuing an existing run; accepting
 	// one on a fresh run would silently skip everything before the cursor.
 	if (input.cursor != null && !input.runId) {
-		throw new Error('cursor requires runId to continue an existing run.')
+		throw new McpCallerError(
+			'cursor requires runId to continue an existing run.',
+		)
 	}
 	const run = await ensureRun({
 		env: input.env,
@@ -1804,27 +2292,48 @@ export async function runPackageCodemodStep(input: {
 		})
 		const filters = input.filters ?? parseStoredFiltersJson(run.filtersJson)
 		const excluded = new Set(filters.excludePackageIds ?? [])
-		const { packages, nextCursor } = await listCandidatePackages({
-			env: input.env,
-			scope: input.scope,
-			filters,
-			cursor: input.cursor ?? null,
-			limit: stepLimit,
-		})
+		const { packages, nextCursor: listedNextCursor } =
+			await listCandidatePackages({
+				env: input.env,
+				scope: input.scope,
+				filters,
+				cursor: input.cursor ?? null,
+				limit: stepLimit,
+			})
 		const items: Array<PackageCodemodRunItemResult> = []
 		const summary: Partial<Record<PackageCodemodItemStatus, number>> = {}
+		const startedAt = Date.now()
+		let sourceBytes = 0
+		const chargeSourceBytes = (bytes: number) => {
+			sourceBytes += bytes
+		}
+		let lastFinishedPackageId: string | null = null
+		let budgetCursor: string | null = null
 		for (const savedPackage of packages) {
+			if (
+				lastFinishedPackageId != null &&
+				(Date.now() - startedAt >= packageCodemodStepTimeBudgetMs ||
+					sourceBytes >= packageCodemodStepSourceByteBudget)
+			) {
+				budgetCursor = lastFinishedPackageId
+				break
+			}
+			lastFinishedPackageId = savedPackage.id
 			let result: PersistedItemResult
 			// Read-only modes only: an interrupted apply may already have
 			// published, so it must not be recorded as a plain failure.
 			const tracksAttempts = input.mode !== 'apply'
-			if (
-				tracksAttempts &&
-				(await hasPackageCodemodRunItemForPackage(input.env.APP_DB, {
-					runId: run.id,
-					packageId: savedPackage.id,
-				}))
-			) {
+			// Any recorded item means an earlier attempt finished this package.
+			const recorded = await getPackageCodemodRunItemForPackage(
+				input.env.APP_DB,
+				{ runId: run.id, packageId: savedPackage.id },
+			)
+			if (recorded != null) {
+				// A retried page returns what an earlier attempt recorded, so a
+				// pager that counts items still sees every package once.
+				const item = recordedItemToPublicItem(recorded)
+				items.push(item)
+				incrementSummary(summary, item.status)
 				continue
 			}
 			if (excluded.has(savedPackage.id)) {
@@ -1877,8 +2386,10 @@ export async function runPackageCodemodStep(input: {
 					runId: run.id,
 					waitUntil: input.waitUntil,
 					subscriptionCache,
+					chargeSourceBytes,
 				})
 			} catch (error) {
+				reportHandledError('run-package-codemod-step-item', error)
 				result = emptyItemResult({
 					itemId: crypto.randomUUID(),
 					userId: savedPackage.userId,
@@ -1898,11 +2409,31 @@ export async function runPackageCodemodStep(input: {
 			items.push(toPublicItem(result))
 			incrementSummary(summary, result.status)
 		}
+		if (input.mode === 'apply') {
+			const noticedItems = items.filter(
+				(item) =>
+					item.status === 'proposed' ||
+					(item.status === 'applied' && item.proposedCommit != null),
+			)
+			if (noticedItems.length > 0) {
+				const notice = notifyKodyMigrationOwners({
+					env: input.env,
+					baseUrl: input.baseUrl,
+					codemodId: input.codemodId,
+					items: noticedItems,
+				}).catch((error) => {
+					reportHandledError('notify-kody-migration-owners', error)
+				})
+				if (input.waitUntil) input.waitUntil(notice)
+				else await notice
+			}
+		}
 		await closeAdaptiveStepLimit({
 			env: input.env,
 			runId: run.id,
 			limit: stepLimit,
 		})
+		const nextCursor = budgetCursor ?? listedNextCursor
 		if (nextCursor == null) {
 			nextState(packageCodemodRunState, run.status, { type: 'COMPLETE' })
 			await updatePackageCodemodRunStatus(input.env.APP_DB, {
@@ -1939,7 +2470,8 @@ export async function runPackageCodemodStep(input: {
 				id: run.id,
 				status: 'failed',
 			})
-		} catch {
+		} catch (statusError) {
+			reportHandledError('run-package-codemod-step-mark-failed', statusError)
 			// Best-effort: surface the original step error, not the status write.
 		}
 		throw error

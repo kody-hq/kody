@@ -372,7 +372,7 @@ export const packageCollaboratorSetCapability = defineDomainCapability(
 		contextRuns: 'deny',
 		orgPermission: 'none',
 		description:
-			'Add a team, a person, or everyone in this organization as a collaborator on one package in the organization this request is bound to, or change the preset of one who already is. Pass exactly one of team_slug, team_id, username, user_id, everyone: true, or profile_id (an agent profile, profiles experiment), and a preset (read, use, contribute, or manage). read shares only the source: they can read, clone, and fork it into their own Kody (packageFork) but cannot run the package or open its app. A username outside this organization becomes an outside collaborator. everyone covers current and future members, resolved live, so someone who leaves loses it at once; the package stays private to everyone else. Owners already have full access. You need manage access on the package. Member, team, and org grants are audited like accessGrant; profile grants are not audited yet.',
+			"Set one package collaborator's preset (read/use/contribute/manage) in the bound org. Requires package manage access. Pass exactly one of team_slug, team_id, username, user_id, everyone: true, or profile_id (profiles experiment). Read allows source, clone and packageFork, not runs or app access. External usernames become outside collaborators. Everyone covers current and future members only; Owners already have full access. Member/team/org grants are audited like accessGrant; profile grants are not yet audited.",
 		keywords: [
 			'collaborators',
 			'package',
@@ -406,7 +406,7 @@ export const packageCollaboratorSetCapability = defineDomainCapability(
 				.min(1)
 				.optional()
 				.describe(
-					'A profile id from profileList (profiles experiment). Every parent profile must already hold the preset on this package; the profile never gets more than the person it acts for.',
+					'A profile id from profileList. Every parent profile must already hold the preset on this package; the profile never gets more than the person it acts for.',
 				),
 			everyone: z
 				.boolean()

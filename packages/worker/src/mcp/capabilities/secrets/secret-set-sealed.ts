@@ -26,7 +26,7 @@ import { McpCallerError } from '#mcp/caller-error.ts'
 import { saveSecret } from '#mcp/secrets/service.ts'
 
 /** A sealed token fills a header or the body; its saved Key keeps that. */
-export const sealedTokenKeyPlacement: CredentialFillPlacement = {
+const sealedTokenKeyPlacement: CredentialFillPlacement = {
 	headers: true,
 	body: true,
 }
@@ -61,14 +61,14 @@ export async function saveSealedTokenSecret(
 		loginExchange?: z.infer<typeof loginExchangeSchema>
 		description?: string
 		expiresAt?: string | null
-		userEmail: string
+		userEmail: string | null
 		storageContext: StorageContext | null
 	},
 ) {
 	const sealedName = sealedTokenNameFromInput(input.sealedToken)
 	if (!sealedName) {
 		throw new McpCallerError(
-			'sealed_token must be the {{integration-token:kody-sealed.…}} value a token request in this run returned (for example an access_token field).',
+			'sealed_token must be the sealed value a token request in this run returned (for example an access_token field).',
 		)
 	}
 	const orgId = ownerIdFromCaller(ctx.callerContext)
@@ -196,7 +196,7 @@ async function saveSealedRefreshTokenLogin(
 		loginExchange: z.infer<typeof loginExchangeSchema>
 		description?: string
 		expiresAt?: string | null
-		userEmail: string
+		userEmail: string | null
 		storageContext: StorageContext | null
 	},
 ) {

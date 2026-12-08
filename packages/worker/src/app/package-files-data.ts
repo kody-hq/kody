@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	skillFileReadResource,
 	type SkillReadResource,
@@ -35,7 +36,6 @@ import {
 	getPackageRawHref,
 	getPackageTreeHref,
 	isPublicTreeDefaultRefAlias,
-	normalizePackageFilesPath,
 	type PackageFilesView,
 } from '#universal/package-files.ts'
 import {
@@ -65,11 +65,10 @@ import {
 	getCommunityPackageAssetBaseHref,
 	getCommunityPackageAssetBaseHrefForViewedCommit,
 } from '#universal/package-readme-images.ts'
-
-export function readPackageFilesSelectedPath(requestUrl: string) {
-	const url = new URL(requestUrl, 'http://localhost')
-	return normalizePackageFilesPath(url.searchParams.get('path'))
-}
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 async function toLoaderData(input: {
 	env: Env
@@ -287,7 +286,8 @@ async function resolvePublicTreeCommit(input: {
 			)
 			headCommit = head.commit
 			defaultBranch = head.branch?.trim() || fallbackDefaultBranchName
-		} catch {
+		} catch (error) {
+			reportHandledError('resolve-public-tree-commit-head-read', error)
 			headCommit = input.publishedCommit
 		}
 	}
@@ -356,7 +356,12 @@ async function loadPublicTreeFilesUncached(input: {
 			if (snapshot?.files) {
 				return { files: snapshot.files, fromPinnedSnapshot: false }
 			}
-		} catch {
+		} catch (error) {
+			reportHandledError(
+				'load-public-tree-files-published-snapshot-read',
+				error,
+			)
+
 			// Fall through to git / the pinned snapshot.
 		}
 	}
@@ -370,7 +375,8 @@ async function loadPublicTreeFilesUncached(input: {
 			if (treeSnapshot?.files) {
 				return { files: treeSnapshot.files, fromPinnedSnapshot: false }
 			}
-		} catch {
+		} catch (error) {
+			reportHandledError('load-public-tree-files-artifact-snapshot-read', error)
 			// Fall through to the pinned snapshot.
 		}
 	}
@@ -388,7 +394,8 @@ async function loadPublicTreeFilesUncached(input: {
 			if (pinnedSnapshot?.files) {
 				return { files: pinnedSnapshot.files, fromPinnedSnapshot: true }
 			}
-		} catch {
+		} catch (error) {
+			reportHandledError('load-public-tree-files-pinned-snapshot-read', error)
 			// Same empty-tree result as a missing pinned snapshot.
 		}
 	}
@@ -457,7 +464,7 @@ async function loadCommunityListingPublicTree(input: {
 	return { source, resolved, loaded, urlRef }
 }
 
-export async function loadAccountPackageFilesData(input: {
+async function loadAccountPackageFilesData(input: {
 	env: Env
 	request: Request
 	userId: string
@@ -467,6 +474,7 @@ export async function loadAccountPackageFilesData(input: {
 	ref?: string
 	serverTiming?: Array<ServerTimingEntry>
 	isListed?: boolean
+	ownerProfilePublic: boolean
 }): Promise<PackageFilesLoaderData | null> {
 	const record = await getSavedPackageById(input.env.APP_DB, {
 		userId: input.userId,
@@ -474,10 +482,7 @@ export async function loadAccountPackageFilesData(input: {
 	})
 	if (!record) return null
 
-	const [source, ownerRow] = await Promise.all([
-		getEntitySourceById(input.env.APP_DB, record.sourceId),
-		getUserSocialRowByUsername(input.env.APP_DB, input.username),
-	])
+	const source = await getEntitySourceById(input.env.APP_DB, record.sourceId)
 	const treeRef = input.ref?.trim() ?? ''
 	const resolved = await resolvePublicTreeCommit({
 		env: input.env,
@@ -508,7 +513,8 @@ export async function loadAccountPackageFilesData(input: {
 				sourceId: record.sourceId,
 			})
 			files = packageSource.files
-		} catch {
+		} catch (error) {
+			reportHandledError('load-account-package-files-source-read', error)
 			files = {}
 		}
 	}
@@ -561,7 +567,7 @@ export async function loadAccountPackageFilesData(input: {
 				})
 			: null,
 		description: record.description,
-		ownerProfilePublic: ownerRow?.profile_visibility === 'public',
+		ownerProfilePublic: input.ownerProfilePublic,
 	})
 }
 
@@ -624,7 +630,8 @@ export async function loadPlainRepoFilesData(input: {
 				commit: resolved.commit,
 			})
 			if (tree) files = tree
-		} catch {
+		} catch (error) {
+			reportHandledError('load-plain-repo-files-artifact-tree-read', error)
 			files = {}
 		}
 	}
@@ -694,15 +701,28 @@ export async function loadAccessiblePackageFilesData(input: {
 	serverTiming?: Array<ServerTimingEntry>
 	/** Org whose community installs badge the fork control (`?org=`). */
 	installOrg?: string | null
+	includeRepoActions?: boolean
 }): Promise<PackageFilesLoaderData | null> {
-	const page = await loadPackagePage({
+	const pageInput = {
 		env: input.env,
 		request: input.request,
 		username: input.username,
 		kodyId: input.kodyId,
 		installOrg: input.installOrg,
-	})
+		includeManagementDetails: false,
+		includeOpenMergeRequestCount: input.includeRepoActions !== false,
+	}
+	const detailPage =
+		input.includeRepoActions === false
+			? undefined
+			: await loadPackagePage(pageInput)
+	const page =
+		detailPage ?? (await loadPackagePage({ ...pageInput, view: 'files' }))
 	if (page.kind !== 'page') return null
+	const loadRepoActions = () =>
+		detailPage?.kind === 'page'
+			? buildPackageRepoActionsForPage(detailPage, input.env)
+			: undefined
 
 	if (page.listing?.listing) {
 		const data = await loadCommunityPackageFilesData({
@@ -720,16 +740,13 @@ export async function loadAccessiblePackageFilesData(input: {
 			viewerCanManage: page.viewerCanManage,
 			viewerCanManageAccess: page.viewerCanManageAccess,
 			viewerCanSeeConnectedPeople: page.viewerCanSeeConnectedPeople,
+			openMergeRequestCount: page.openMergeRequestCount,
 			isPrivate: page.ownerPackage?.isPrivate ?? false,
 			username: page.username,
 			kodyId: page.kodyId,
 			description: page.listing.listing.description,
 			ownerProfilePublic: page.ownerProfilePublic,
-			repoActions: await buildPackageRepoActionsForPage(
-				page,
-				input.env,
-				input.request,
-			),
+			repoActions: await loadRepoActions(),
 		}
 	}
 
@@ -757,18 +774,12 @@ export async function loadAccessiblePackageFilesData(input: {
 		return data
 			? {
 					...data,
-					repoActions: await buildPackageRepoActionsForPage(
-						page,
-						input.env,
-						input.request,
-					),
+					repoActions: await loadRepoActions(),
 				}
 			: null
 	}
 
 	if (!page.viewerIsOwner) return null
-	const user = await readAuthenticatedAppUser(input.request, input.env)
-	if (!user) return null
 	const data = await loadAccountPackageFilesData({
 		env: input.env,
 		request: input.request,
@@ -779,6 +790,7 @@ export async function loadAccessiblePackageFilesData(input: {
 		ref: input.ref,
 		serverTiming: input.serverTiming,
 		isListed: page.ownerPackage.hasCommunityListing,
+		ownerProfilePublic: page.ownerProfilePublic,
 	})
 	if (!data) return null
 	return {
@@ -786,13 +798,9 @@ export async function loadAccessiblePackageFilesData(input: {
 		viewerCanManage: page.viewerCanManage,
 		viewerCanManageAccess: page.viewerCanManageAccess,
 		viewerCanSeeConnectedPeople: page.viewerCanSeeConnectedPeople,
+		openMergeRequestCount: page.openMergeRequestCount,
 		description: page.ownerPackage.description,
-		ownerProfilePublic: page.ownerProfilePublic,
-		repoActions: await buildPackageRepoActionsForPage(
-			page,
-			input.env,
-			input.request,
-		),
+		repoActions: await loadRepoActions(),
 	}
 }
 
@@ -875,7 +883,12 @@ export async function loadPackagePageHasAgentsDocs(input: {
 			if (snapshot?.files) {
 				return findRootPackageDoc(snapshot.files, 'AGENTS.md') != null
 			}
-		} catch {
+		} catch (error) {
+			reportHandledError(
+				'load-package-page-has-agents-docs-listing-snapshot-read',
+				error,
+			)
+
 			// Listing pages stay up when the snapshot read fails; hide the
 			// Agent docs link instead of 404ing visitors on a dead tree URL.
 		}
@@ -896,7 +909,12 @@ export async function loadPackagePageHasAgentsDocs(input: {
 			sourceId: input.ownerSourceId,
 		})
 		return findRootPackageDoc(loaded.files, 'AGENTS.md') != null
-	} catch {
+	} catch (error) {
+		reportHandledError(
+			'load-package-page-has-agents-docs-owner-source-read',
+			error,
+		)
+
 		return false
 	}
 }
@@ -969,7 +987,8 @@ export async function loadOwnerPackageReadme(input: {
 	let source: Awaited<ReturnType<typeof getEntitySourceById>> = null
 	try {
 		source = await getEntitySourceById(input.env.APP_DB, input.sourceId)
-	} catch {
+	} catch (error) {
+		reportHandledError('load-owner-package-readme-source-read', error)
 		return { content: null, commit: null }
 	}
 	if (!source || source.user_id !== input.userId) {
@@ -991,7 +1010,8 @@ export async function loadOwnerPackageReadme(input: {
 			return fromPublished
 				? { content: fromPublished, commit: publishedCommit }
 				: { content: null, commit: null }
-		} catch {
+		} catch (error) {
+			reportHandledError('load-owner-package-readme-published-read', error)
 			// Published snapshot unreadable — do not leak live HEAD to guests.
 			return { content: null, commit: null }
 		}
@@ -1043,7 +1063,8 @@ async function loadOwnerPackageReadmeFromArtifactsHead(input: {
 			content: readmeFromFiles(files),
 			commit: resolved.commit,
 		}
-	} catch {
+	} catch (error) {
+		reportHandledError('load-owner-package-readme-from-artifacts-head', error)
 		return { content: null, commit: null }
 	}
 }
@@ -1077,13 +1098,21 @@ async function readPackageFileRawBytes(input: {
 	let bytes: Uint8Array | null = null
 	if (input.sourceRepoId && input.commit) {
 		try {
-			bytes = await readArtifactFileAtCommit({
-				env: input.env,
-				repoId: input.sourceRepoId,
-				commit: input.commit,
-				filePath: input.filePath,
-			})
-		} catch {
+			bytes = await withDeadline(
+				{
+					label: 'artifacts.read_file_at_commit',
+					timeoutMs: outboundTimeoutMs.git,
+				},
+				() =>
+					readArtifactFileAtCommit({
+						env: input.env,
+						repoId: input.sourceRepoId!,
+						commit: input.commit!,
+						filePath: input.filePath,
+					}),
+			)
+		} catch (error) {
+			reportHandledError('read-package-file-raw-bytes-artifact-read', error)
 			bytes = null
 		}
 	}
@@ -1137,7 +1166,7 @@ export async function loadCommunityPackageFileRaw(input: {
 	return { ...raw, isPrivate: false }
 }
 
-export async function loadAccountPackageFileRaw(input: {
+async function loadAccountPackageFileRaw(input: {
 	env: Env
 	request: Request
 	userId: string
@@ -1184,7 +1213,8 @@ export async function loadAccountPackageFileRaw(input: {
 				sourceId: record.sourceId,
 			})
 			files = packageSource.files
-		} catch {
+		} catch (error) {
+			reportHandledError('load-account-package-file-raw-source-read', error)
 			files = {}
 		}
 	}
@@ -1210,7 +1240,7 @@ export async function loadAccountPackageFileRaw(input: {
 	}
 }
 
-export async function loadPlainRepoFileRaw(input: {
+async function loadPlainRepoFileRaw(input: {
 	env: Env
 	request: Request
 	ownerUserId: string
@@ -1257,7 +1287,8 @@ export async function loadPlainRepoFileRaw(input: {
 				commit: resolved.commit,
 			})
 			if (tree) files = tree
-		} catch {
+		} catch (error) {
+			reportHandledError('load-plain-repo-file-raw-artifact-tree-read', error)
 			files = {}
 		}
 	}

@@ -1,6 +1,11 @@
 import { seedStableUserIdFromEmail } from '../tools/seed-sql.ts'
 import { executeE2eD1Command } from './d1-utils.ts'
-import { expect, test, waitForClientHydration } from './playwright-utils.ts'
+import {
+	createRequestGate,
+	expect,
+	test,
+	waitForClientHydration,
+} from './playwright-utils.ts'
 
 function sqlString(value: string) {
 	return `'${value.replaceAll("'", "''")}'`
@@ -73,6 +78,39 @@ INSERT INTO usage_connection_daily (
 	await expect(page.getByTestId('connection-usage-automations')).toHaveCount(0)
 	await expect(page.getByTestId('connection-usage-people')).toHaveCount(0)
 	await expect(page.locator('body')).not.toContainText('tok_owner_private')
+
+	const agentNamesGate = createRequestGate()
+	const agentNamesRequested = createRequestGate()
+	const isAgentsList = (url: URL) => {
+		const prefix = '/_serverFn/'
+		return (
+			url.pathname.startsWith(prefix) &&
+			Buffer.from(url.pathname.slice(prefix.length), 'base64url')
+				.toString()
+				.includes('loadConnectionsPage') &&
+			decodeURIComponent(url.search).includes('"list"')
+		)
+	}
+	const agentNamesFinished = createRequestGate()
+	await page.route(isAgentsList, async (route) => {
+		agentNamesRequested.resolve()
+		await agentNamesGate.promise
+		await route.continue()
+		agentNamesFinished.resolve()
+	})
+	try {
+		await page.goto(`/@${slug}/-/agents/usage`)
+		await waitForClientHydration(page)
+		await agentNamesRequested.promise
+		await expect(page.getByTestId('connection-usage-entry')).toContainText(
+			'1,440',
+		)
+		await expect(page.getByTestId('connection-usage-entry')).toHaveCount(1)
+	} finally {
+		agentNamesGate.resolve()
+	}
+	await agentNamesFinished.promise
+	await page.unroute(isAgentsList)
 
 	// The same member's personal Agents page shows only personal usage.
 	await page.goto(`/@${member.username}/-/agents`)

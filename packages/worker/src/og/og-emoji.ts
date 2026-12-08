@@ -3,6 +3,7 @@
  * render as .notdef boxes unless we supply images. Same approach as
  * epic-camp-tickets: `loadAdditionalAsset` + Twemoji SVG → data URI.
  */
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { bytesToBase64 } from '@kody-internal/shared/base64.ts'
 
 const TWEMOJI_SVG_BASE =
@@ -34,7 +35,7 @@ export function emojiToTwemojiCodes(emoji: string): Array<string> {
 	return [stripped, raw]
 }
 
-export function twemojiSvgUrl(code: string): string {
+function twemojiSvgUrl(code: string): string {
 	return `${TWEMOJI_SVG_BASE}/${code}.svg`
 }
 
@@ -62,7 +63,8 @@ export async function loadTwemojiDataUri(emoji: string): Promise<string> {
 			const dataUri = svgToDataUri(svg)
 			dataUriByEmoji.set(emoji, dataUri)
 			return dataUri
-		} catch {
+		} catch (error) {
+			reportHandledError('fetch-og-twemoji-svg', error)
 			continue
 		}
 	}

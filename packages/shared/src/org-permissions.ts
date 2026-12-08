@@ -31,6 +31,12 @@ const resourceActions = {
 		'delete',
 		'manage_access',
 	],
+	// One power a machine offers (the shell, a named command, local network
+	// destinations, a host folder). Like `execution_context:execute`, `use`
+	// counts only as a grant on the capability itself, never from a role, so
+	// checks read the grant directly. Who may grant it is decided on its
+	// context (`execution_context:manage_access`).
+	machine_capability: ['use'],
 } as const
 
 /** A permission family: the `resource-type` half of a permission string. */
@@ -146,6 +152,22 @@ export const retiredOrgPermissionNames = [
 const retiredOrgPermissions: ReadonlySet<string> = new Set(
 	retiredOrgPermissionNames,
 )
+
+export function rollbackReadableOrgPermission<T>(value: T) {
+	if (value === 'integration:view') return 'integration:read'
+	if (value === 'secret:read') return 'secret:read_local'
+	return value
+}
+
+export function readStoredOrgPermissions(
+	values: ReadonlyArray<unknown>,
+): Array<OrgPermission> {
+	return [
+		...new Set(
+			values.map(rollbackReadableOrgPermission).filter(isOrgPermission),
+		),
+	]
+}
 
 export function withoutRetiredOrgPermissions<T>(
 	values: ReadonlyArray<T>,

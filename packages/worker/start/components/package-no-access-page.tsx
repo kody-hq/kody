@@ -1,14 +1,12 @@
 /** @jsxImportSource @emotion/react */
+import { Button } from './button.tsx'
+import { PublicPackageSecurityAuditSection } from './package-security-audit-report.tsx'
+import type { PackageSecurityAuditView } from '#universal/package-security-audit-rubric.ts'
 import { publicAsset } from '../public-assets.ts'
-import { SiteLink } from './site-link.tsx'
 import { CopyTextButton } from './copy-text-button.tsx'
 import { ErrorAgentPromptButton } from './error-agent-prompt-button.tsx'
 import { routes } from '#universal/routes.ts'
 import { buildPackageNoAccessErrorAgentPrompt } from '#universal/error-agent-prompt-presets.ts'
-import {
-	getGhostButtonCss,
-	getPillButtonCss,
-} from '#universal/styles/style-primitives.ts'
 import { colors, typography } from '#universal/styles/tokens.ts'
 import {
 	illustratedErrorActionsCss,
@@ -17,6 +15,7 @@ import {
 	illustratedErrorImageCss,
 	illustratedErrorPageCss,
 } from '#client/illustrated-error-page.ts'
+import { layoutMaxWidths } from '#universal/styles/style-primitives.ts'
 
 export type PackageNoAccessPageProps = {
 	username: string
@@ -25,6 +24,8 @@ export type PackageNoAccessPageProps = {
 	viewerUsername: string
 	/** Canonical hosted origin for an internet-visible app. */
 	packageAppHref?: string | null
+	/** Public graded audit of an internet-visible package. */
+	securityAudit?: PackageSecurityAuditView | null
 }
 
 /**
@@ -32,8 +33,14 @@ export type PackageNoAccessPageProps = {
  * illustrated 404 — a shared private-app handoff must not look unpublished.
  */
 export function PackageNoAccessPage(props: PackageNoAccessPageProps) {
-	const { username, kodyId, packageName, viewerUsername, packageAppHref } =
-		props
+	const {
+		username,
+		kodyId,
+		packageName,
+		viewerUsername,
+		packageAppHref,
+		securityAudit,
+	} = props
 	const packageHref = routes.communityPackage.href({ username, kodyId })
 	const sharingDocsHref = routes.docDetail.href({ slug: 'package-sharing' })
 	const requestMessage = [
@@ -68,13 +75,14 @@ export function PackageNoAccessPage(props: PackageNoAccessPageProps) {
 			</p>
 			<nav aria-label="What to try next" css={illustratedErrorActionsCss}>
 				{packageAppHref ? (
-					<SiteLink
+					<Button
 						href={packageAppHref}
 						data-testid="package-app-origin-link"
-						css={getPillButtonCss()}
+						variant="primary"
+						size="lg"
 					>
 						Open the app
-					</SiteLink>
+					</Button>
 				) : null}
 				<CopyTextButton
 					value={requestMessage}
@@ -83,17 +91,19 @@ export function PackageNoAccessPage(props: PackageNoAccessPageProps) {
 					variant="pill"
 					ariaLabel="Copy an access request message for the package owner"
 				/>
-				<SiteLink href={sharingDocsHref} css={getPillButtonCss({ size: 'sm' })}>
+				<Button href={sharingDocsHref} variant="primary">
 					How sharing works
-				</SiteLink>
-				<SiteLink
-					href={routes.home.href()}
-					css={getGhostButtonCss({ size: 'sm' })}
-				>
+				</Button>
+				<Button href={routes.home.href()} variant="secondary">
 					Go home
-				</SiteLink>
+				</Button>
 			</nav>
 			<ErrorAgentPromptButton prompt={prompt} />
+			{securityAudit ? (
+				<div css={securityAuditCss}>
+					<PublicPackageSecurityAuditSection audit={securityAudit} />
+				</div>
+			) : null}
 		</section>
 	)
 }
@@ -102,4 +112,10 @@ const packageNameCss = {
 	fontFamily: typography.fontFamilyMono,
 	fontSize: '0.95em',
 	color: colors.text,
+}
+
+const securityAuditCss = {
+	width: '100%',
+	maxWidth: layoutMaxWidths.narrow,
+	textAlign: 'left' as const,
 }

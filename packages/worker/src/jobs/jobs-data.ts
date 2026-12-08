@@ -1,3 +1,4 @@
+import { timeBindingCalls } from '#worker/binding-round-trip-timing.ts'
 import type { JobsServiceContract } from '@kody-internal/shared/jobs/rpc.ts'
 import {
 	createD1JobsStore,
@@ -16,7 +17,7 @@ export type JobsDataEnv = Pick<Env, 'JOBS' | 'APP_DB'>
 export function jobsService(env: JobsDataEnv): JobsServiceContract | null {
 	const jobs = env.JOBS
 	if (!jobs) return null
-	return jobs as unknown as JobsServiceContract
+	return timeBindingCalls('JOBS', jobs) as unknown as JobsServiceContract
 }
 
 /**

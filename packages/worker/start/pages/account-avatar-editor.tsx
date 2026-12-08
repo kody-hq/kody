@@ -1,4 +1,9 @@
 /** @jsxImportSource @emotion/react */
+import { useHotkeys } from '@tanstack/react-hotkeys'
+import { appHotkeys } from '../commands/hotkeys.ts'
+import { ShortcutContext } from '../commands/shortcut-context.tsx'
+import { fieldDescriptionCss } from '#universal/styles/style-primitives.ts'
+import { Button } from '../components/button.tsx'
 import { uiState, uiContext, sendUiEvent } from '#client/ui-actor.ts'
 import { useActor } from '@xstate/react'
 import {
@@ -6,7 +11,8 @@ import {
 	type AvatarCropState,
 } from '#client/routes/avatar-crop-state.ts'
 import type { CSSObject } from '@emotion/react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
+import { useResourceLifetime } from '../lib/primitives.ts'
 import {
 	clampTransform,
 	coverScale,
@@ -30,10 +36,6 @@ import {
 	userAvatarMinDimension,
 } from '#universal/user-avatar-limits.ts'
 import {
-	getGhostButtonCss,
-	getPillButtonCss,
-} from '#universal/styles/style-primitives.ts'
-import {
 	colors,
 	mq,
 	radius,
@@ -41,7 +43,6 @@ import {
 	spacing,
 	typography,
 } from '#universal/styles/tokens.ts'
-import { accountFieldNoteCss } from './account-management-components.tsx'
 const previewMaxDimension = 1600
 const zoomStep = 1.15
 const panStep = 16
@@ -128,7 +129,7 @@ export function AccountAvatarEditor({
 		},
 		[bounds, updateTransform],
 	)
-	useEffect(() => {
+	useResourceLifetime(() => {
 		const generationRef = generation
 		const ownGeneration = ++generationRef.current
 		transitionCrop({
@@ -211,9 +212,9 @@ export function AccountAvatarEditor({
 			document.body.style.overflow = oldOverflow
 		}
 	}, [file, updateTransform, transitionCrop])
-	useEffect(() => {
+	useResourceLifetime(() => {
 		const node = stage.current
-		if (!node || status !== 'ready') return
+		if (!node || status !== 'ready') return () => {}
 		const pointers = new Map<number, { x: number; y: number }>()
 		let distance = 0
 		let last = { x: 0, y: 0 }
@@ -383,7 +384,45 @@ export function AccountAvatarEditor({
 	const maximum = box ? maxScale(box) : 1
 	const canZoom = maximum - cover > 0.001
 	const busy = status === 'decoding' || status === 'applying'
+	function pan(x: number, y: number) {
+		const current = bounds()
+		if (current)
+			updateTransform(panBy(current, geometry.current.transform, x, y))
+	}
+	useHotkeys(
+		[
+			{ hotkey: appHotkeys['avatar.panLeft'], callback: () => pan(panStep, 0) },
+			{
+				hotkey: appHotkeys['avatar.panRight'],
+				callback: () => pan(-panStep, 0),
+			},
+			{ hotkey: appHotkeys['avatar.panUp'], callback: () => pan(0, panStep) },
+			{
+				hotkey: appHotkeys['avatar.panDown'],
+				callback: () => pan(0, -panStep),
+			},
+			{
+				hotkey: appHotkeys['avatar.zoomIn'],
+				callback: () => zoom(transform.scale * zoomStep),
+			},
+			{
+				hotkey: appHotkeys['avatar.zoomInEquals'],
+				callback: () => zoom(transform.scale * zoomStep),
+			},
+			{
+				hotkey: appHotkeys['avatar.zoomOut'],
+				callback: () => zoom(transform.scale / zoomStep),
+			},
+			{
+				hotkey: appHotkeys['avatar.zoomOutUnderscore'],
+				callback: () => zoom(transform.scale / zoomStep),
+			},
+		],
+		// The zoom slider keeps its own arrow keys.
+		{ target: dialog, enabled: status === 'ready' },
+	)
 	return (
+		// oxlint-disable-next-line kody-custom/no-raw-dialog -- crop editor captures arrow and zoom keys on the dialog itself.
 		<dialog
 			aria-busy={busy}
 			ref={dialog}
@@ -394,45 +433,20 @@ export function AccountAvatarEditor({
 				event.preventDefault()
 				close()
 			}}
-			onKeyDown={(event) => {
-				if (
-					status !== 'ready' ||
-					(event.target instanceof HTMLInputElement &&
-						event.target.type === 'range')
-				)
-					return
-				const directions: Record<string, [number, number]> = {
-					ArrowLeft: [panStep, 0],
-					ArrowRight: [-panStep, 0],
-					ArrowUp: [0, panStep],
-					ArrowDown: [0, -panStep],
-				}
-				const delta = directions[event.key]
-				const current = bounds()
-				if (delta && current) {
-					event.preventDefault()
-					updateTransform(panBy(current, geometry.current.transform, ...delta))
-				} else if (event.key === '+' || event.key === '=') {
-					event.preventDefault()
-					zoom(transform.scale * zoomStep)
-				} else if (event.key === '-' || event.key === '_') {
-					event.preventDefault()
-					zoom(transform.scale / zoomStep)
-				}
-			}}
 		>
+			<ShortcutContext id="avatar" />
 			<div css={editorShellCss}>
 				<div css={editorCopyCss}>
 					<h3 id="avatar-editor-title" css={editorTitleCss}>
 						Crop your avatar
 					</h3>
-					<p css={accountFieldNoteCss}>
+					<p css={fieldDescriptionCss}>
 						Drag to reposition. Pinch, scroll, or use the slider to zoom. The
 						circle is how your avatar will look.
 					</p>
 				</div>
 				{status === 'decoding' ? (
-					<p css={accountFieldNoteCss}>Reading photo…</p>
+					<p css={fieldDescriptionCss}>Reading photo…</p>
 				) : null}
 				{status === 'ready' && previewUrl ? (
 					<div
@@ -458,15 +472,16 @@ export function AccountAvatarEditor({
 				) : null}
 				{status === 'ready' ? (
 					<div css={editorZoomRowCss}>
-						<button
+						<Button
 							type="button"
 							aria-label="Zoom out"
 							disabled={!canZoom || transform.scale <= cover}
+							variant="secondary"
 							css={editorZoomButtonCss}
 							onClick={() => zoom(transform.scale / zoomStep)}
 						>
 							−
-						</button>
+						</Button>
 						<input
 							type="range"
 							min={cover}
@@ -479,15 +494,16 @@ export function AccountAvatarEditor({
 							css={editorZoomSliderCss}
 							onChange={(event) => zoom(Number(event.currentTarget.value))}
 						/>
-						<button
+						<Button
 							type="button"
 							aria-label="Zoom in"
 							disabled={!canZoom || transform.scale >= maximum}
+							variant="secondary"
 							css={editorZoomButtonCss}
 							onClick={() => zoom(transform.scale * zoomStep)}
 						>
 							+
-						</button>
+						</Button>
 					</div>
 				) : null}
 				{error ? (
@@ -503,22 +519,24 @@ export function AccountAvatarEditor({
 					</p>
 				) : null}
 				<div css={editorActionsCss}>
-					<button
+					<Button
 						type="button"
 						disabled={status === 'applying'}
+						variant="secondary"
 						css={editorGhostButtonCss}
 						onClick={close}
 					>
 						Cancel
-					</button>
-					<button
+					</Button>
+					<Button
 						type="button"
 						disabled={busy || status !== 'ready'}
+						variant="primary"
 						css={editorApplyButtonCss}
 						onClick={() => void apply()}
 					>
 						{status === 'applying' ? 'Preparing…' : 'Use photo'}
-					</button>
+					</Button>
 				</div>
 			</div>
 		</dialog>
@@ -667,17 +685,14 @@ const editorZoomRowCss: CSSObject = {
 	gap: spacing.sm,
 }
 
-const editorZoomButtonCss = [
-	getGhostButtonCss({ size: 'sm' }),
-	{
-		minWidth: '2.75rem',
-		minHeight: '2.75rem',
-		padding: 0,
-		fontSize: '1.25rem',
-		lineHeight: 1,
-		touchAction: 'manipulation',
-	},
-]
+const editorZoomButtonCss = {
+	minWidth: '2.75rem',
+	minHeight: '2.75rem',
+	padding: 0,
+	fontSize: '1.25rem',
+	lineHeight: 1,
+	touchAction: 'manipulation',
+}
 
 const editorZoomSliderCss: CSSObject = {
 	width: '100%',
@@ -710,24 +725,18 @@ const editorActionsCss: CSSObject = {
 	},
 }
 
-const editorGhostButtonCss = [
-	getGhostButtonCss({ size: 'sm' }),
-	{
-		touchAction: 'manipulation',
-		[mq.mobile]: {
-			minHeight: '2.75rem',
-			width: '100%',
-		},
+const editorGhostButtonCss = {
+	touchAction: 'manipulation',
+	[mq.mobile]: {
+		minHeight: '2.75rem',
+		width: '100%',
 	},
-]
+}
 
-const editorApplyButtonCss = [
-	getPillButtonCss({ size: 'sm' }),
-	{
-		touchAction: 'manipulation',
-		[mq.mobile]: {
-			minHeight: '2.75rem',
-			width: '100%',
-		},
+const editorApplyButtonCss = {
+	touchAction: 'manipulation',
+	[mq.mobile]: {
+		minHeight: '2.75rem',
+		width: '100%',
 	},
-]
+}

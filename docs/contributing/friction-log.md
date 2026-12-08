@@ -1,122 +1,55 @@
 # Friction log
 
-Contributor and agent papercuts while working in this repository live as GitHub
-issues labeled `friction`. They are not files in the tree.
-
-This is not [platform friction](../guides/platform-friction.md). That guide is
-for user-facing Kody product feedback. This page is for developing the
-`kody-hq/kody` repo: confusing docs, a test that only fails locally, a command
-that needs a secret handshake, a type that lies.
-
-This page is the policy for humans and agents: when to file, where it belongs,
-and how to judge fixes. Durable API, qualify, daily investigation steps, and
-operator controls live in
-[@kentcdodds/friction-log](https://kody.codes/@kentcdodds/friction-log). Do not
-write entries under `.agents/friction-log/`. Prefer fewer high-signal issues and
-one clear contract over aliases, special-cases, or session noise.
+File contributor papercuts as cards on the
+[Kody factory](https://kody.codes/@kody/kody-factory) board (org `kody`), not as
+files in this repo. For user-facing product feedback, use
+[platform friction](../guides/platform-friction.md).
 
 ## When to file
 
-File when the pain is **durable**, **recurring**, and has a **clear owner** plus
-a **reproducible contract gap** (missing step, lying type, broken harness,
-docs/code mismatch). The next agent should be able to act without your session.
-A brittle test that was not a great test to begin with counts — file it.
-
-Do **not** file:
-
-- one-off agent confusion or "I don't know the API once"
-- overly session-specific nits that will not help the next run
-- noise or speculation with no reproducible gap
-
-Search open `friction` issues first (`gh issue list --label friction` or
-`kody:@kentcdodds/friction-log/scan`). Comment on a match instead of opening a
-duplicate.
-
-`create` / `file` also **soft-skip** (no throw; result lands in `skipped`) when
-qualify fails: missing/invalid `target`, no reproducible gap, or
-session-bound/transient shape. Treat soft-skip as "do not file," not as a
-retry-with-aliases signal.
-
-Fix obvious, low-risk friction in the current change when it is already in
-scope. Still mention the fix. File an issue only for leftover or out-of-scope
-papercuts that still meet the bar above.
+File durable, recurring friction with a clear owner and a reproducible contract
+gap, such as a missing setup step, misleading type, or brittle test. The next
+agent should be able to act without your session. Fix obvious, low-risk
+papercuts in scope and mention the fix; file only qualifying leftovers. Reuse
+the title of an open card for the same papercut and leave soft-skipped items
+unfiled rather than retrying under an alias.
 
 ## Where it belongs
 
-Both `create` and `file` require
-`target: { host: 'github' | 'kody', repo: string }`.
+Pass the required `target` for the owner of the contract:
 
-| Ownership                                                                                | `target`                                                                                                     | Route                                                                                           |
-| ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------- |
-| **Platform / this GitHub repo** (docs, harness, worker contracts, contributor tooling)   | `{ host: 'github', repo: 'kody-hq/kody' }`                                                                   | GitHub `friction` issue on that repo (never raw `gh issue create` or a raw GitHub issues POST). |
-| **Another GitHub repo** with its own friction label workflow                             | `{ host: 'github', repo: 'owner/repo' }`                                                                     | GitHub `friction` issue on that `owner/repo`.                                                   |
-| **A Kody package** (saved package README, export shape, package job, package-owned docs) | `{ host: 'kody', repo: '@owner/leaf' }` (or the package's kody id / identity string the live export accepts) | Wakes **Patch** via grok-bot. No GitHub issue.                                                  |
+- This repo: `{ host: 'github', repo: 'kody-hq/kody' }`.
+- Another GitHub repo on the factory board:
+  `{ host: 'github', repo: 'owner/repo' }`.
+- An export, job, README, or other package contract:
+  `{ host: 'kody', repo: '@owner/leaf' }`.
 
 ## How to fix
 
-For builders, the daily sweep, and in-scope ship-pr fixes:
-
-- Prefer **one clear contract** over aliases, dual call paths, fallbacks, or
-  "compat" layers that special-case callers.
-- Fix the **real owner** (platform contract or package contract). Do not paper
-  over a gap by special-casing a package, caller, or account owner in platform
-  code.
-- Do not hardcode a specific owner's packages, listings, or identity into
-  product surfaces or examples when a neutral example or existing help
-  destination works.
-- Ship clear durable bugs promptly; park (skip / `friction-skipped`) items that
-  still need a product or ops decision.
-- If a proposed fix invents a second way to do the same thing, reject it and fix
-  the contract instead (or revert).
-- Keep skills and contributing stubs thin; durable API and daily behavior live
-  in the package
-  ([Keep agent context lean](../principles/lean-agent-context.md)).
-
-## Labels
-
-| Label              | Purpose                                                                 |
-| ------------------ | ----------------------------------------------------------------------- |
-| `friction`         | Marks a repo papercut. Applied by the issue form, `create`, and `file`. |
-| `friction-skipped` | Daily sweep will not re-investigate until this label is removed.        |
-
-This repository does not define labels in-tree (no `.github/labels.yml`). Create
-or update them with the GitHub API or `gh label create` / `gh label edit`. The
-live `friction-skipped` label description should match the table above.
+Fix the owning platform or package contract rather than adding aliases,
+fallbacks, or caller-specific behavior. Use neutral examples or the existing
+help destination. Ship clear bugs promptly; record `needs-kent` when a product
+or ops decision is still needed.
 
 ## File an entry
 
-Humans can use the
-[Friction issue form](../../.github/ISSUE_TEMPLATE/friction.yml), which applies
-the `friction` label.
+Run `kody:@kody/kody-factory/friction/file` on Kody cloud (`--context cloud`)
+with `target` and `items` (a one-element array is fine):
 
-Agents file leftovers through `kody:@kentcdodds/friction-log/file` (`target` +
-`items`, including a one-element array) via prefer-local CLI execute when
-available
-([prefer-local-cli-execute](../../.agents/skills/prefer-local-cli-execute/SKILL.md)).
-Use `./create` only for its top-level single-issue fields (not `items`). If
-`--local` cannot run, fix the environment so local works. Open API / MCP `api`
-cannot invoke this package export, and hosted MCP `execute` is banned. Always
-pass `target`. Contract, fields, soft-skip shapes, and examples live in the
-[package](https://kody.codes/@kentcdodds/friction-log).
+```bash
+npx @kodycodes/cli execute --org kody --context cloud \
+  --invoke kody:@kody/kody-factory/friction/file \
+  --params '{"target":{"host":"github","repo":"kody-hq/kody"},"items":[{"title":"…","whatHappened":"…","whatYouWanted":"…","howToReproduce":"…","preliminaryInvestigation":"…"}]}'
+```
 
-[file-friction](../../.agents/skills/file-friction/SKILL.md) is the short entry
-point outside the ship-pr leftover pass. Ship-pr uses `./file` before Discord.
+Use the hosted command for the ship-pr friction step too: it emits the event
+that routes the card. Keep ship-pr ticks local. Set `priority: 0` or
+`security: true` for qualifying items that need immediate routing.
 
-Do not use `gh issue create` or `kody:@kentcdodds/github/request` POST to
-`/repos/kody-hq/kody/issues`. Those paths can omit the `friction` label, so the
-daily sweep never sees the issue.
-
-## Daily sweep
-
-`@kentcdodds/friction-log` runs the daily job. Daily sweep eligibility is:
-open + `friction` + NOT `friction-skipped`. Eligibility does not scrape issue
-comments. When any issues are eligible, the package may spawn one Cursor Cloud
-Agent on `kody-hq/kody` `main`.
-
-Daily agent instructions (outcomes, skip/unskip, record-outcome) come from the
-package when spawned (`agent-prompt` and package `AGENTS.md`). On skip, apply
-the GitHub label `friction-skipped`. Unskip by removing `friction-skipped`. When
-acting on a Kent reply after a skip, remove `friction-skipped` if present.
-
-Package imports for operators and agents:
-[https://kody.codes/@kentcdodds/friction-log](https://kody.codes/@kentcdodds/friction-log).
+Add `"dryRun": true` to preview filing. See the
+[factory package](https://kody.codes/@kody/kody-factory) for fields, card tags,
+and nightly triage. In a nightly triage run, put `Fixes <card link>` in the PR
+body and finish with `friction/record-outcome` as directed by the session
+prompt. Use the
+[file-friction skill](../../.agents/skills/file-friction/SKILL.md) outside
+ship-pr's leftover pass.

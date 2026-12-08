@@ -52,7 +52,7 @@ export async function assertSystemEmailGraphAuthority(db: D1Database) {
  * only when the cutover invariant is broken; the marker CHECK then aborts and
  * rolls back the entire D1 batch.
  */
-export function systemEmailAuthorityGuardStatement(db: D1Database) {
+function systemEmailAuthorityGuardStatement(db: D1Database) {
 	return db.prepare(
 		`INSERT INTO system_email_graph_authority (
 			singleton, authority, cutover_at, graph_mismatch_count,

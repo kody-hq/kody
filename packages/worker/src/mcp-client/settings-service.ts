@@ -9,7 +9,11 @@ import {
 	type McpServerRef,
 } from '@kody-internal/shared/mcp-servers.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
-import { normalizeAllowedPackages } from '#mcp/secrets/allowed-packages.ts'
+import {
+	normalizeAllowedPackages,
+	planPackageLock,
+	type PackageLockOutcome,
+} from '#mcp/secrets/allowed-packages.ts'
 import {
 	encryptMcpServerOAuthClientSecret,
 	mcpServerOAuthClientSecretContext,
@@ -22,6 +26,7 @@ import {
 	resolveMcpClientMetadataUrl,
 } from './client-id-metadata.ts'
 import { createMcpClientHubClient } from './hub-client.ts'
+import { isIntegrationNameTaken } from '#worker/integrations/repo.ts'
 import {
 	allowedPackagesAuditChange,
 	credentialAuditActions,
@@ -50,6 +55,7 @@ import {
 	listMcpServerSettingRows,
 	updateMcpServerSettingLastErrorRow,
 	updateMcpServerSettingRow,
+	renameMcpServerSettingRow,
 	updateMcpServerSettingUsageRow,
 } from './settings-repo.ts'
 import type {
@@ -65,10 +71,9 @@ import {
 	normalizeMcpServerUsageMode,
 	type McpServerUsageMode,
 } from './usage-mode.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
-export { mcpServerOAuthCallbackPath } from './client-id-metadata.ts'
-
-export function buildMcpServerOAuthCallbackUrl(baseUrl: string) {
+function buildMcpServerOAuthCallbackUrl(baseUrl: string) {
 	const origin = baseUrl.trim().replace(/\/+$/, '')
 	return `${origin}${mcpServerOAuthCallbackPath}`
 }
@@ -128,7 +133,7 @@ export async function listMcpServerSettings(input: {
 	return rows.map(toMetadata)
 }
 
-export async function listEnabledMcpServerRefs(input: {
+async function listEnabledMcpServerRefs(input: {
 	env: Pick<Env, 'APP_DB'>
 	userId: OwnerId
 }): Promise<Array<EnabledMcpServerRef>> {
@@ -145,7 +150,7 @@ export async function listEnabledMcpServerRefs(input: {
 }
 
 export const enabledMcpServerRefsCacheTtlMs = 30_000
-export const enabledMcpServerRefsCacheLimit = 200
+const enabledMcpServerRefsCacheLimit = 200
 
 function createEnabledMcpServerRefsCache() {
 	return new PromiseLruCache<ReadonlyArray<EnabledMcpServerRef>>({
@@ -377,6 +382,68 @@ export async function setMcpServerEnabled(input: {
 	return toMetadata(row)
 }
 
+/**
+ * Renames a saved server in place. Its id stays, so grants, package
+ * credential mappings, OAuth state, and history follow.
+ */
+export async function renameMcpServer(input: {
+	env: Env
+	userId: OwnerId
+	id: string
+	name: string
+}): Promise<McpServerSettingMetadata> {
+	const name = validateNameOrThrow(input.name)
+	const existing = await getMcpServerSettingRowById({
+		db: input.env.APP_DB,
+		userId: input.userId,
+		id: input.id,
+	})
+	if (!existing) {
+		throw new McpCallerError(mcpServerSettingNotFoundMessage)
+	}
+	const hub = createMcpClientHubClient({
+		env: input.env,
+		userId: input.userId,
+	})
+	if (existing.name === name) {
+		// Repairs the hub label when an earlier rename saved the name first.
+		await hub.renameServer({ serverId: existing.id, name })
+		return toMetadata(existing)
+	}
+	if (
+		await isIntegrationNameTaken({
+			db: input.env.APP_DB,
+			userId: input.userId,
+			name,
+		})
+	) {
+		throw new McpCallerError(
+			`An OAuth connection or MCP server named "${name}" already exists in this org. Pick another name.`,
+		)
+	}
+	const row = {
+		...existing,
+		name,
+		updated_at: new Date().toISOString(),
+	} satisfies McpServerSettingRow
+	const updated = await renameMcpServerSettingRow({
+		db: input.env.APP_DB,
+		userId: input.userId,
+		id: existing.id,
+		fromName: existing.name,
+		toName: name,
+		updatedAt: row.updated_at,
+	})
+	if (!updated) {
+		throw new McpCallerError(
+			'The server changed while renaming it. Try the rename again.',
+		)
+	}
+	invalidateEnabledMcpServerRefsCache({ userId: input.userId })
+	await hub.renameServer({ serverId: existing.id, name })
+	return toMetadata(row)
+}
+
 export async function deleteMcpServer(input: {
 	env: Env
 	userId: OwnerId
@@ -547,8 +614,9 @@ export async function setMcpServerUsage(input: {
 }
 
 /**
- * One-way lock: switch the server to `packages` and grant this saved package.
- * Additional grants accumulate. Unlocking or removing a grant is website-only.
+ * Agent-facing package lock. See `planPackageLock`: the first lock applies,
+ * widening an existing lock returns `approval_required` and changes nothing.
+ * The website usage action requires `integration:write` on the server.
  */
 export async function lockMcpServerToPackage(input: {
 	env: Pick<Env, 'APP_DB'>
@@ -556,7 +624,11 @@ export async function lockMcpServerToPackage(input: {
 	id: string
 	packageId: string
 	audit: OrgAuditWriter | null
-}): Promise<McpServerSettingMetadata> {
+}): Promise<{
+	outcome: PackageLockOutcome
+	server: McpServerSettingMetadata
+	packageKodyId: string
+}> {
 	const packageId = input.packageId.trim()
 	if (!packageId) {
 		throw new McpCallerError('Package id is required.')
@@ -576,24 +648,28 @@ export async function lockMcpServerToPackage(input: {
 	if (!savedPackage) {
 		throw new McpCallerError('Saved package not found for this user.')
 	}
-	if (
-		existing.usage_mode === 'packages' &&
-		existing.allowedPackageIds.includes(packageId)
-	) {
-		return toMetadata(existing)
-	}
-	const allowedPackageIds = normalizeAllowedPackages([
-		...existing.allowedPackageIds,
+	const plan = planPackageLock({
+		usageMode: normalizeMcpServerUsageMode(existing.usage_mode),
+		allowedPackageIds: existing.allowedPackageIds,
 		packageId,
-	])
-	return setMcpServerUsage({
+	})
+	const packageKodyId = savedPackage.kodyId
+	if (plan.outcome !== 'locked') {
+		return {
+			outcome: plan.outcome,
+			server: toMetadata(existing),
+			packageKodyId,
+		}
+	}
+	const server = await setMcpServerUsage({
 		env: input.env,
 		userId: input.userId,
 		id: input.id,
 		usageMode: 'packages',
-		allowedPackageIds,
+		allowedPackageIds: plan.allowedPackageIds,
 		audit: input.audit,
 	})
+	return { outcome: 'locked', server, packageKodyId }
 }
 
 export async function setMcpServerLastError(input: {
@@ -661,7 +737,8 @@ export async function persistMcpServerLastErrorIfChanged(input: {
 			id: input.id,
 			lastError: input.lastError,
 		})
-	} catch {
+	} catch (error) {
+		reportHandledError('persist-mcp-server-last-error-write', error)
 		// Status reads and reconnect results stay valid if D1 persist fails.
 	}
 }

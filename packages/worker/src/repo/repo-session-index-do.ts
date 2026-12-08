@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import * as Sentry from '@sentry/cloudflare'
 import { DurableObject } from 'cloudflare:workers'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
@@ -9,10 +10,15 @@ import {
 	editedActiveDueBefore,
 	nextOwnerDueAt,
 	repoSessionCleanupReason,
+	sourceSyncSessionIdPrefix,
 	unusedActiveDueBefore,
 } from './repo-session-due.ts'
 import { repoSessionRpc } from './repo-session-rpc.ts'
 import { repoSessionRowSchema, type RepoSessionRow } from './types.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 const schemaVersionKey = 'schema_version'
 const hydratedFromD1Key = 'hydrated_from_d1'
@@ -286,10 +292,13 @@ class RepoSessionIndexBase extends DurableObject<Env> {
 				`SELECT * FROM repo_sessions
 				WHERE (status IN ('published', 'discarded') AND expires_at IS NOT NULL AND expires_at <= ?)
 					OR (status = 'active' AND last_checkpoint_at IS NULL AND updated_at <= ?)
+					OR (status = 'active' AND id LIKE ? AND last_checkpoint_commit = base_commit AND updated_at <= ?)
 					OR (status = 'active' AND last_checkpoint_at IS NOT NULL AND updated_at <= ?)
 				ORDER BY updated_at ASC, id ASC
 				LIMIT ?`,
 				now.toISOString(),
+				unusedActiveDueBefore(now),
+				`${sourceSyncSessionIdPrefix}%`,
 				unusedActiveDueBefore(now),
 				editedActiveDueBefore(now),
 				limit,
@@ -316,7 +325,11 @@ class RepoSessionIndexBase extends DurableObject<Env> {
 			)
 		}
 		if (dueAt == null) {
-			await this.ctx.storage.deleteAlarm().catch(() => undefined)
+			await this.ctx.storage
+				.deleteAlarm()
+				.catch((error: unknown) =>
+					reportHandledError('schedule-next-due-delete-alarm', error),
+				)
 			return
 		}
 		const alarmAt = Math.max(Date.parse(dueAt), Date.now())
@@ -533,11 +546,18 @@ class RepoSessionIndexBase extends DurableObject<Env> {
 		let errors = 0
 		for (const row of due) {
 			try {
-				await repoSessionRpc(this.env, row.id).cleanupSessionBranch({
-					sessionId: row.id,
-					userId: ownerId,
-					reason: repoSessionCleanupReason(row.status),
-				})
+				await withDeadline(
+					{
+						label: 'repo_session.cleanup_session_branch',
+						timeoutMs: outboundTimeoutMs.durableObject,
+					},
+					() =>
+						repoSessionRpc(this.env, row.id).cleanupSessionBranch({
+							sessionId: row.id,
+							userId: ownerId,
+							reason: repoSessionCleanupReason(row.status),
+						}),
+				)
 				deleted += 1
 			} catch (error) {
 				errors += 1
@@ -599,7 +619,11 @@ class RepoSessionIndexBase extends DurableObject<Env> {
 	async purge(input: { ownerId: OwnerId }): Promise<{ ok: true }> {
 		const ownerId = this.assertOwner(input.ownerId)
 		await this.ctx.blockConcurrencyWhile(async () => {
-			await this.ctx.storage.deleteAlarm().catch(() => undefined)
+			await this.ctx.storage
+				.deleteAlarm()
+				.catch((error: unknown) =>
+					reportHandledError('repo-session-index-purge-delete-alarm', error),
+				)
 			await this.ctx.storage.deleteAll()
 			this.initializeSchema()
 			this.assertOwner(ownerId)

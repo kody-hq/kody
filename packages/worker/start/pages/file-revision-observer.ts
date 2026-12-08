@@ -1,4 +1,5 @@
-import { useEffect, useEffectEvent } from 'react'
+import { useResourceLifetime } from '../lib/primitives.ts'
+import { useEffectEvent } from 'react'
 import { fileIdSchema } from '#universal/files.ts'
 
 export function useFileRevisionObserver({
@@ -16,8 +17,8 @@ export function useFileRevisionObserver({
 }) {
 	const receiveRevision = useEffectEvent(onRevision)
 	const loseAccess = useEffectEvent(onUnavailable)
-	useEffect(() => {
-		if (!enabled) return
+	useResourceLifetime(() => {
+		if (!enabled) return () => {}
 		const url = new URL(
 			`/file-session/${encodeURIComponent(orgSlug)}/${fileId}`,
 			location.origin,

@@ -1,53 +1,44 @@
 /** @jsxImportSource @emotion/react */
-import { loadPageQuery, createPageQuery, usePageQuery } from '../page-query.ts'
-import { createFileRoute } from '@tanstack/react-router'
+import { loadPageQuery, usePageQuery } from '../page-query.ts'
+import { createFileRoute, notFound } from '@tanstack/react-router'
 import { AccountConnectionsPage } from '../pages/account-connections.tsx'
-import { loadConnectionsPage } from '#start/server/account-collections'
-import { connectionUsageQuery } from '../connection-usage-query.ts'
-import { documentHead } from '../components/document-head.ts'
-const pageQuery = createPageQuery('loadConnectionsPage', loadConnectionsPage, {
-	staleTime: 60_000,
-})
+import { connectionsPageQuery as pageQuery } from '../connections-page-query.ts'
+import { staticDocumentHead } from '../components/document-head.ts'
 
 export const Route = createFileRoute('/_app/@{$orgSlug}_/-/agents')({
 	staticData: {
+		sessionVerification: 'page-data',
 		presentationSearchKeys: ['q'],
 		workspaceSwitch: { section: 'agents' },
 		navigation: { rail: 'workspace', item: 'agents' },
 		orgScope: { section: 'agents' },
 	},
-	beforeLoad: ({ location, params }) => ({
-		queryInput: { orgSlug: params.orgSlug, view: 'list' as const },
-		pageQueryInput: location.pathname + location.searchStr,
-	}),
-	shouldReload: ({ context }) => !context.inPlaceNavigation,
-	loader: async ({ context, preload, params }) => {
-		const [page] = await Promise.all([
-			loadPageQuery(
-				context.queryClient,
-				pageQuery(context.actorKey, context.queryInput),
-				preload,
-			),
-			context.queryClient.ensureQueryData({
-				...connectionUsageQuery(context.actorKey, params.orgSlug),
-				revalidateIfStale: true,
-			}),
-		])
-		return page
+	beforeLoad: ({ location, params }) => {
+		if (!params.orgSlug) throw notFound()
+		return {
+			queryInput: { orgSlug: params.orgSlug, view: 'list' as const },
+			pageQueryInput: location.pathname + location.searchStr,
+		}
 	},
-	head: ({ loaderData }) => documentHead(loaderData?.head),
+	shouldReload: ({ context }) => !context.inPlaceNavigation,
+	loader: ({ context, preload }) =>
+		loadPageQuery(
+			context.queryClient,
+			pageQuery(context.actorKey, context.queryInput),
+			preload,
+		),
+	head: staticDocumentHead('orgAgents'),
 	component: Page,
 })
 function Page() {
-	const { orgSlug } = Route.useParams()
 	const { payload } = usePageData()
-	const { pageQueryInput } = Route.useRouteContext()
+	const { pageQueryInput, queryInput } = Route.useRouteContext()
 	return (
 		<AccountConnectionsPage
 			view={{ kind: 'list' }}
 			payload={payload}
 			currentHref={pageQueryInput}
-			orgSlug={orgSlug}
+			orgSlug={queryInput.orgSlug}
 		/>
 	)
 }

@@ -16,24 +16,16 @@ Kody’s public HTTP API is versioned under `/v1` at
 
 ## Principle
 
-We do not break people and their packages. Changes within `/v1` are additive
-whenever possible: new operations, optional fields, and new error codes that
-existing clients can ignore.
+Within `/v1`, prefer additive changes: new operations, optional fields, and
+error codes clients can ignore. See
+[No breaking changes](../principles/no-breaking-changes.md).
 
 ## When something must change
 
-If a breaking change is unavoidable, we use a phased migration:
-
-1. **Ship a codemod** when the change can be applied automatically to packages
-   and configs, so most users never have to do the migration by hand.
-2. **If a codemod is not possible**, announce early (docs, Discord, and email
-   when impact warrants it) with prompts users can hand their agents, plus
-   manual steps when needed.
-3. **Keep the old path working** for a deprecation window proportional to how
-   long the surface has existed, how complicated the migration is, and how
-   impactful the change is.
-4. **Only then** remove or fail the old shape, after the window and after
-   leftover cleanup of dual-writes and shims.
+Ship a codemod when possible; otherwise announce early with agent prompts or
+manual steps. Keep the old behavior through a deprecation window based on age,
+migration difficulty, and impact. After the window, finish dual-write and shim
+cleanup before removing the old shape.
 
 ## How deprecation is signaled
 
@@ -64,6 +56,6 @@ Prefer backing off for at least that many seconds before retrying.
 
 ## Related
 
-- [Open API](./open-api.md) — minting tokens and calling operations
+- [Open API](./open-api.md) - minting tokens and calling operations
 - Engineering principle:
   [No breaking changes](../principles/no-breaking-changes.md)

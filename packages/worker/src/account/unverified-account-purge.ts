@@ -1,14 +1,14 @@
 /**
  * soft-delete-read-filter: opt-out
  *
- * Purge scans and claims unverified person accounts, including rows already
- * soft-deleted or mid-deletion.
+ * Purge scans and claims live unverified person accounts, including rows
+ * mid-deletion (`deleting_at` set), and its platform-account exemption reads
+ * `orgs` rows whether or not they are soft-deleted.
  */
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { invalidatePackageAppOwnerCacheForDbUserId } from '#app/package-app-owner.ts'
 import { personalOrgIdFromUserRow } from '#worker/orgs/personal-org-id.ts'
 import * as Sentry from '@sentry/cloudflare'
-import { shouldRunRetentionCron } from '@kody-internal/shared/jobs/scheduled-lanes.ts'
 import { utcSqliteTimestamp } from '@kody-internal/shared/date-keys.ts'
 import { runD1WithRetry } from '#worker/d1-retry.ts'
 import { auditDatabaseFromEnv, logAuditEvent } from '#worker/audit-log.ts'
@@ -20,34 +20,47 @@ import {
 	AccountDeletionBillingError,
 	AccountDeletionCleanupError,
 	AccountDeletionInventoryError,
-	deleteUserAccount,
 } from '#app/account-deletion.ts'
 
-export { shouldRunRetentionCron as shouldRunUnverifiedAccountPurgeCron }
+import { hardDeleteLivePersonWithOrgs } from '#worker/orgs/hard-purge.ts'
+import {
+	assertUserDeleteNotBlockedAsSoleOwner,
+	soleOwnerWithOtherMembersReason,
+	UserDeleteBlockedSoleOwnerError,
+} from '#worker/orgs/soft-delete.ts'
 
 export const unverifiedAccountPurgeDays = 7
 export const unverifiedAccountPurgeBatchSize = 5
+/**
+ * How many skipped accounts one run reads past. A skipped account keeps its
+ * place at the head of the oldest-first page, so without this a page of them
+ * would keep every newer account from being purged.
+ */
+const unverifiedAccountPurgeMaxSkippedPerRun = 40
 /**
  * Total wall-clock budget for one unverified-account purge run. Matches the
  * retention lane: each hourly tick deletes bounded batches until the eligible
  * set is drained or this budget is exhausted.
  */
-export const unverifiedAccountPurgeRunTimeBudgetMs = 20_000
+const unverifiedAccountPurgeRunTimeBudgetMs = 20_000
 /**
  * Skip rows whose `deleting_at` is newer than this window. Each claim restamps
  * `deleting_at`, so a failed deletion retries after this backoff instead of
  * every hourly tick or never.
  */
-export const unverifiedAccountPurgeRetryBackoffMs = 6 * 60 * 60 * 1000
+const unverifiedAccountPurgeRetryBackoffMs = 6 * 60 * 60 * 1000
 /**
  * Upper bound for the compact failure reason written to the audit row and
  * returned in per-account outcomes: `<ErrorName>: <first warning or message>`.
  */
-export const unverifiedAccountPurgeFailureReasonMaxLength = 200
+const unverifiedAccountPurgeFailureReasonMaxLength = 200
 
 const millisecondsPerDay = 24 * 60 * 60 * 1000
 
 const unverifiedPersonEligibilitySql = [
+	// Soft-deleted accounts keep their restore window; the soft-delete purge
+	// lane (orgs/purge.ts) owns hard-deleting them once it ends.
+	'users.deleted_at IS NULL',
 	'email_verified_at IS NULL',
 	// Leftover platform accounts are ordinary orgs whose creator is null.
 	// They never complete email login, so this unverified sweep would delete
@@ -83,16 +96,18 @@ type UnverifiedAccountClaim =
 	| { claimed: false }
 	| { claimed: true; created: boolean; deletingAt: string }
 
-export type UnverifiedAccountPurgeOutcomeKind =
+type UnverifiedAccountPurgeOutcomeKind =
 	| 'purged'
 	| 'failed'
 	| 'skipped_claim'
+	/** Only Owner of a team org that still has other members; nothing changed. */
+	| 'skipped_sole_owner'
 
 /**
  * Per-account result of one purge pass. Identifies the account by stable id
  * only; emails and usernames never leave the lane.
  */
-export type UnverifiedAccountPurgeOutcome = {
+type UnverifiedAccountPurgeOutcome = {
 	stableUserId: OwnerId
 	ageDays: number
 	outcome: UnverifiedAccountPurgeOutcomeKind
@@ -111,6 +126,8 @@ export type UnverifiedAccountPurgeResult = {
 export type UnverifiedAccountPurgeCandidate = {
 	stableUserId: OwnerId
 	ageDays: number
+	/** The purge would skip this account (`skipped_sole_owner`). */
+	blockedAsSoleOwner: boolean
 }
 
 function cutoffIso(now: Date, millisecondsAgo: number) {
@@ -245,8 +262,15 @@ async function listUnverifiedAccountsPage(input: {
 	ageCutoff: string
 	retryBackoffCutoff: string
 	batchSize: number
+	excludeDbUserIds?: ReadonlyArray<number>
 }) {
-	const conditions = unverifiedAccountSqlConditions().join('\n			AND ')
+	const excluded = input.excludeDbUserIds ?? []
+	const conditions = [
+		...unverifiedAccountSqlConditions(),
+		...(excluded.length > 0
+			? [`id NOT IN (${excluded.map(() => '?').join(', ')})`]
+			: []),
+	].join('\n			AND ')
 	const { results } = await runD1WithRetry(() =>
 		input.db
 			.prepare(
@@ -256,10 +280,33 @@ async function listUnverifiedAccountsPage(input: {
 				ORDER BY (deleting_at IS NULL) DESC, datetime(created_at) ASC, id ASC
 				LIMIT ?`,
 			)
-			.bind(input.ageCutoff, input.retryBackoffCutoff, input.batchSize)
+			.bind(
+				input.ageCutoff,
+				input.retryBackoffCutoff,
+				...excluded,
+				input.batchSize,
+			)
 			.all<UnverifiedAccountRow>(),
 	)
 	return results ?? []
+}
+
+async function appendReplacementForSkippedAccount(input: {
+	db: D1Database
+	ageCutoff: string
+	retryBackoffCutoff: string
+	page: Array<UnverifiedAccountRow>
+	skipped: number
+}) {
+	if (input.skipped > unverifiedAccountPurgeMaxSkippedPerRun) return
+	const [next] = await listUnverifiedAccountsPage({
+		db: input.db,
+		ageCutoff: input.ageCutoff,
+		retryBackoffCutoff: input.retryBackoffCutoff,
+		batchSize: 1,
+		excludeDbUserIds: input.page.map((queued) => queued.id),
+	})
+	if (next) input.page.push(next)
 }
 
 async function claimUnverifiedAccountForPurge(input: {
@@ -318,18 +365,40 @@ export async function listUnverifiedAccountPurgeCandidates(input: {
 	candidates: Array<UnverifiedAccountPurgeCandidate>
 }> {
 	const now = input.now ?? new Date()
+	const cutoffs = purgeCutoffs(now)
 	const page = await listUnverifiedAccountsPage({
 		db: input.env.APP_DB,
-		...purgeCutoffs(now),
+		...cutoffs,
 		batchSize: input.batchSize ?? unverifiedAccountPurgeBatchSize,
 	})
-	return {
-		scanned: page.length,
-		candidates: page.map((account) => ({
+	const candidates: Array<UnverifiedAccountPurgeCandidate> = []
+	let skipped = 0
+	// Same read-past as the purge, so the preview lists every account it visits.
+	for (const account of page) {
+		let blockedAsSoleOwner = false
+		try {
+			await assertUserDeleteNotBlockedAsSoleOwner({
+				db: input.env.APP_DB,
+				userId: account.stable_user_id,
+			})
+		} catch (error) {
+			if (!(error instanceof UserDeleteBlockedSoleOwnerError)) throw error
+			blockedAsSoleOwner = true
+			skipped += 1
+			await appendReplacementForSkippedAccount({
+				db: input.env.APP_DB,
+				...cutoffs,
+				page,
+				skipped,
+			})
+		}
+		candidates.push({
 			stableUserId: account.stable_user_id,
 			ageDays: ageDays(account.created_at, now),
-		})),
+			blockedAsSoleOwner,
+		})
 	}
+	return { scanned: page.length, candidates }
 }
 
 export async function pruneUnverifiedAccounts(input: {
@@ -358,12 +427,57 @@ export async function pruneUnverifiedAccounts(input: {
 		batchSize,
 	})
 	result.scanned = page.length
+	let skipped = 0
+	// Replacements appended for skipped accounts are visited in this same pass.
 	for (const account of page) {
 		if (Date.now() - startedAtMs >= timeBudgetMs) {
 			result.timeBudgetExhausted = true
 			break
 		}
 		const accountAgeDays = ageDays(account.created_at, now)
+		const personalOrgId = personalOrgIdFromUserRow({
+			personal_org_id: account.personal_org_id,
+			stable_user_id: account.stable_user_id,
+		})
+		// Checked before the claim so a blocked account is never fenced.
+		try {
+			await assertUserDeleteNotBlockedAsSoleOwner({
+				db: input.env.APP_DB,
+				userId: account.stable_user_id,
+			})
+		} catch (error) {
+			if (!(error instanceof UserDeleteBlockedSoleOwnerError)) throw error
+			result.outcomes.push({
+				stableUserId: account.stable_user_id,
+				ageDays: accountAgeDays,
+				outcome: 'skipped_sole_owner',
+			})
+			try {
+				await logAuditEvent({
+					db: auditDatabaseFromEnv(input.env),
+					category: 'account',
+					action: 'unverified_account_purge_skipped',
+					result: 'failure',
+					email: account.email,
+					reason: soleOwnerWithOtherMembersReason,
+				})
+			} catch (auditError) {
+				console.warn('unverified_account_purge_audit_failed', {
+					userId: account.stable_user_id,
+					error: auditError,
+				})
+			}
+			skipped += 1
+			await appendReplacementForSkippedAccount({
+				db: input.env.APP_DB,
+				ageCutoff,
+				retryBackoffCutoff,
+				page,
+				skipped,
+			})
+			result.scanned = page.length
+			continue
+		}
 		const claim = await claimUnverifiedAccountForPurge({
 			db: input.env.APP_DB,
 			dbUserId: account.id,
@@ -379,14 +493,11 @@ export async function pruneUnverifiedAccounts(input: {
 			continue
 		}
 		try {
-			await deleteUserAccount({
+			await hardDeleteLivePersonWithOrgs({
 				env: input.env,
 				dbUserId: account.id,
-				mcpUserId: personalOrgIdFromUserRow({
-					personal_org_id: account.personal_org_id,
-					stable_user_id: account.stable_user_id,
-				}),
 				personUserId: account.stable_user_id,
+				personalOrgId,
 			})
 			try {
 				await logAuditEvent({

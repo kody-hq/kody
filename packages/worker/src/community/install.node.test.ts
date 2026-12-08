@@ -1,3 +1,5 @@
+import type * as ChecksModule from '#worker/repo/checks.ts'
+import type * as EntitySourcesModule from '#worker/repo/entity-sources.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 
@@ -7,6 +9,8 @@ const mockModule = vi.hoisted(() => ({
 	persistPreparedCommunityFork: vi.fn(),
 	runRepoChecks: vi.fn(),
 	refreshSavedPackageProjection: vi.fn(),
+	recordPackageAppPublish: vi.fn(async (_input: unknown) => {}),
+	packageAppProfileIsCurrent: vi.fn(async (_input: unknown) => true),
 	getSavedPackageById: vi.fn(),
 	existingFork: null as null | Record<string, unknown>,
 }))
@@ -46,7 +50,7 @@ vi.mock('#worker/package-registry/repo.ts', () => ({
 }))
 
 vi.mock('#worker/repo/checks.ts', async (importOriginal) => {
-	const actual = await importOriginal<typeof import('#worker/repo/checks.ts')>()
+	const actual = await importOriginal<typeof ChecksModule>()
 	return {
 		...actual,
 		runRepoChecks: mockModule.runRepoChecks,
@@ -57,6 +61,17 @@ vi.mock('#worker/package-registry/service.ts', () => ({
 	refreshSavedPackageProjection: mockModule.refreshSavedPackageProjection,
 }))
 
+vi.mock('#worker/package-runtime/package-app-authority.ts', () => ({
+	recordPackageAppPublish: mockModule.recordPackageAppPublish,
+	packageAppProfileIsCurrent: mockModule.packageAppProfileIsCurrent,
+}))
+
+vi.mock('#worker/repo/entity-sources.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof EntitySourcesModule>()),
+	getEntitySourceById: async () => ({ published_commit: 'commit-live' }),
+}))
+
+import { PackageAppProfileGrantsMissingError } from '#worker/package-runtime/package-app-profile.ts'
 import {
 	installCommunityListing,
 	installPrivatePackageFork,
@@ -94,6 +109,7 @@ function preparedFork(overrides: { crossScopeReferences?: unknown } = {}) {
 		targetName: '@userb/demo',
 		files,
 		crossScopeReferences: [],
+		leftoverOriginReferences: [],
 		...overrides,
 	}
 }
@@ -101,6 +117,7 @@ function preparedFork(overrides: { crossScopeReferences?: unknown } = {}) {
 function forkResult(
 	overrides: {
 		crossScopeReferences?: unknown
+		leftoverOriginReferences?: unknown
 		files?: Record<string, string>
 		filesCount?: number
 		originCommit?: string
@@ -109,13 +126,16 @@ function forkResult(
 	return {
 		...forkFields,
 		crossScopeReferences: [],
+		leftoverOriginReferences: [],
 		filesCount: 2,
 		files,
 		...overrides,
 	}
 }
 
-function install(overrides: { waitUntil?: () => void } = {}) {
+function install(
+	overrides: { waitUntil?: () => void; creatorUserId?: string } = {},
+) {
 	return installCommunityListing({
 		env,
 		baseUrl: 'https://kody.test',
@@ -150,6 +170,7 @@ test('install publishes clean forks, keeps failed checks inert, and propagates e
 	await expect(install()).resolves.toEqual({
 		status: 'installed',
 		...forkFields,
+		leftoverOriginReferences: [],
 	})
 	// The user's trust/acknowledgement decision is pinned to the commit they
 	// saw, so a concurrent republish cannot swap in unreviewed content.
@@ -194,17 +215,38 @@ test('install publishes clean forks, keeps failed checks inert, and propagates e
 		waitUntil: undefined,
 	})
 
+	expect(mockModule.recordPackageAppPublish).not.toHaveBeenCalled()
+
 	const waitUntil = vi.fn()
-	await install({ waitUntil })
+	await install({ waitUntil, creatorUserId: 'person-b' })
 	expect(mockModule.refreshSavedPackageProjection).toHaveBeenLastCalledWith(
 		expect.objectContaining({ waitUntil, sourceFiles: files }),
 	)
+	// The installer is the fork's publisher, so its app acts as their profile.
+	expect(mockModule.recordPackageAppPublish).toHaveBeenCalledWith({
+		db: env.APP_DB,
+		scope: { orgId: ownerIdFromStored('user-b'), packageId: 'package-1' },
+		personId: 'person-b',
+	})
+
+	// A clean install still carries the leftover-origin warning.
+	const leftoverOriginReferences = [
+		{ file: 'src/index.ts', line: 3, snippet: String.raw`'\u0040usera/demo'` },
+	]
+	mockModule.persistPreparedCommunityFork.mockResolvedValue(
+		forkResult({ leftoverOriginReferences }),
+	)
+	await expect(install()).resolves.toEqual({
+		status: 'installed',
+		...forkFields,
+		leftoverOriginReferences,
+	})
 
 	mockModule.prepareCommunityFork.mockResolvedValue(
 		preparedFork({ crossScopeReferences }),
 	)
 	mockModule.persistPreparedCommunityFork.mockResolvedValue(
-		forkResult({ crossScopeReferences }),
+		forkResult({ crossScopeReferences, leftoverOriginReferences }),
 	)
 	const failedCheck = {
 		kind: 'bundle',
@@ -221,6 +263,7 @@ test('install publishes clean forks, keeps failed checks inert, and propagates e
 		...forkFields,
 		failedChecks: [failedCheck],
 		crossScopeReferences,
+		leftoverOriginReferences,
 	})
 	expect(mockModule.refreshSavedPackageProjection).not.toHaveBeenCalled()
 
@@ -360,6 +403,7 @@ test('install returns the existing fork instead of forking again', async () => {
 			message: 'You already forked this listing as "@userb/demo".',
 			failedChecks: [],
 			crossScopeReferences: [],
+			leftoverOriginReferences: [],
 		})
 		// Published fork: installed under its live name.
 		mockModule.getSavedPackageById.mockResolvedValueOnce({
@@ -420,4 +464,76 @@ test('private package fork uses the reader-checked prepare and publishes clean f
 		}),
 		{ claimId: 'test-claim' },
 	)
+})
+
+test('a fork whose app profile its installer cannot back reports adaptation, then and on retry', async () => {
+	mockCleanInstall()
+	mockModule.refreshSavedPackageProjection.mockRejectedValueOnce(
+		new PackageAppProfileGrantsMissingError({
+			missing: [{ permission: 'admin site role', label: 'Admin tools' }],
+		}),
+	)
+	expect(await install()).toMatchObject({
+		status: 'adaptation_required',
+		failedChecks: [
+			{
+				kind: 'capabilities',
+				ok: false,
+				message: expect.stringContaining('admin site role for Admin tools'),
+			},
+		],
+	})
+
+	mockModule.existingFork = {
+		id: 'fork-existing',
+		listingId: 'listing-1',
+		forkerUserId: 'user-b',
+		originCommit: 'commit-1',
+		forkedPackageId: 'package-existing',
+		forkedSourceId: 'source-existing',
+		targetKodyId: 'demo',
+		createdAt: '2026-10-23T18:00:00.000Z',
+		adoptedAt: null,
+		adoptionNote: null,
+	}
+	try {
+		mockModule.getSavedPackageById.mockResolvedValueOnce({
+			id: 'package-existing',
+			name: '@userb/demo',
+			sourceId: 'source-existing',
+			hasApp: true,
+		})
+		mockModule.packageAppProfileIsCurrent.mockResolvedValueOnce(false)
+		expect(await install({ creatorUserId: 'person-b' })).toMatchObject({
+			status: 'adaptation_required',
+			alreadyInstalled: true,
+			failedChecks: [
+				{
+					kind: 'capabilities',
+					message: expect.stringContaining('no working profile'),
+				},
+			],
+		})
+		expect(mockModule.packageAppProfileIsCurrent).toHaveBeenLastCalledWith(
+			expect.objectContaining({
+				scope: { orgId: expect.anything(), packageId: 'package-existing' },
+				commit: 'commit-live',
+			}),
+		)
+		// An install with no installer has no publisher, so it is never current.
+		mockModule.packageAppProfileIsCurrent.mockClear()
+		mockModule.getSavedPackageById.mockResolvedValueOnce({
+			id: 'package-existing',
+			name: '@userb/demo',
+			sourceId: 'source-existing',
+			hasApp: true,
+		})
+		expect(await install()).toMatchObject({
+			status: 'adaptation_required',
+			alreadyInstalled: true,
+		})
+		expect(mockModule.packageAppProfileIsCurrent).not.toHaveBeenCalled()
+	} finally {
+		mockModule.existingFork = null
+	}
 })

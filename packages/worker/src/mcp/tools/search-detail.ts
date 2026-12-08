@@ -1,3 +1,5 @@
+import { loadModuleSourceParser } from '#worker/module-source.ts'
+import { buildPackageSearchProjection } from '#worker/package-registry/manifest.ts'
 import { resolveHostedPackageAppUrl } from '@kody-internal/shared/public-urls.ts'
 import { resolvePublicPackageAppLocation } from '#worker/package-app-public-url.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
@@ -5,11 +7,7 @@ import { callerHasRole } from '#mcp/capabilities/access-control.ts'
 import type { McpRegistrationAgent } from '#mcp/mcp-registration-agent.ts'
 import { getPackageAppBaseUrl } from '#worker/app-base-url.ts'
 import { importGuideCatalog } from '#worker/guide-catalog-modules.ts'
-import {
-	guideNotFoundMessage,
-	resolveCatalogGuide,
-	suggestCatalogGuideIds,
-} from '#worker/guides/resolve-catalog-guide.ts'
+import { resolveVisibleCatalogGuide } from '#worker/guides/resolve-catalog-guide.ts'
 import {
 	getJoinedIntegration,
 	toJoinedIntegrationConfig,
@@ -18,6 +16,10 @@ import { applySavedPackageForkListingAncestry } from '#worker/community/fork-lis
 import { resolveSavedPackageRefWithCommunityProvenance } from '#worker/package-registry/repo.ts'
 import { getPackageNameLeaf } from '#worker/package-registry/package-name.ts'
 import { loadPackageSourceBySourceId } from '#worker/package-registry/source.ts'
+import {
+	AuthorizationError,
+	authorizePackageRead,
+} from '#worker/authorization/authorize.ts'
 
 import { collectIntegrationPackageSuggestions } from './integration-package-suggestions.ts'
 import { parseEntityRef } from './search-format.ts'
@@ -30,6 +32,10 @@ import {
 } from './search-mcp-servers.ts'
 import { countRelatedCapabilityOperations } from './search-related-capabilities.ts'
 import type { SearchRowsAndRegistry } from './search-types.ts'
+
+function packageNotFound() {
+	return new McpCallerError('Saved package not found for this user.')
+}
 
 export async function resolveEntityDetail(input: {
 	agent: McpRegistrationAgent
@@ -95,20 +101,10 @@ export async function resolveEntityDetail(input: {
 		const { guides } = await importGuideCatalog()
 		// Entity lookup: catalog id, slug, or a merged-doc alias.
 		const includeAdmin = callerHasRole(input.callerContext, 'admin')
-		const resolved = resolveCatalogGuide(guides, ref.id)
-		if (!resolved) {
-			throw new McpCallerError(
-				guideNotFoundMessage(
-					suggestCatalogGuideIds(guides, ref.id, { includeAdmin }),
-				),
-			)
-		}
-		const guide =
-			guides.find((candidate) => candidate.id === resolved.id) ?? null
-		if (!guide || (guide.adminOnly && !includeAdmin)) {
-			throw new McpCallerError('Guide not found.')
-		}
-		const section = ref.section ?? resolved.aliasSection
+		const { guide, aliasSection } = resolveVisibleCatalogGuide(guides, ref.id, {
+			includeAdmin,
+		})
+		const section = ref.section ?? aliasSection
 		return {
 			type: 'guide' as const,
 			id: guide.id,
@@ -145,8 +141,16 @@ export async function resolveEntityDetail(input: {
 				})
 			: [null]
 		if (!record) {
-			throw new McpCallerError('Saved package not found for this user.')
+			throw packageNotFound()
 		}
+		// A package the caller cannot read reads exactly as a missing one.
+		await authorizePackageRead(
+			{ env, request: input.callerContext.request },
+			{ id: record.id, userId: record.userId, label: record.name },
+		).catch((error: unknown) => {
+			if (error instanceof AuthorizationError) throw packageNotFound()
+			throw error
+		})
 		const loaded = await loadPackageSourceBySourceId({
 			env,
 			baseUrl: input.callerContext.baseUrl,
@@ -164,6 +168,10 @@ export async function resolveEntityDetail(input: {
 			record,
 			manifest: loaded.manifest,
 			files: loaded.files,
+			exports: buildPackageSearchProjection(loaded.manifest, {
+				files: loaded.files,
+				parser: await loadModuleSourceParser(),
+			}).exports,
 			publishedCommit: loaded.source?.published_commit ?? null,
 			baseUrl: input.callerContext.baseUrl,
 			ownerUsername,

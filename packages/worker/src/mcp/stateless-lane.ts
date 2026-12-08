@@ -13,6 +13,7 @@
  * so the lanes cannot drift apart. Lane usage is recorded to Analytics
  * Engine (see `protocol-metrics.ts`); the legacy lane is retired once its
  * traffic stops.
+ * Remove when: MCP protocol metrics show no 2025-era lane traffic.
  */
 
 import type { exports as workerExports } from 'cloudflare:workers'
@@ -32,6 +33,8 @@ import { runWithDynamicWorkerEvaluationBudget } from '#worker/dynamic-worker-eva
 import { runWithInboundRequestSignal } from './inbound-request-signal.ts'
 import { buildKodyMcpServerInfo } from './kody-mcp-server-info.ts'
 import { detachedExecuteWorkLimitMs } from './execute-transport-budget.ts'
+import { registerMcpTasks } from './tasks/register-mcp-tasks.ts'
+import type { McpTaskPrincipal } from './tasks/store.ts'
 
 /**
  * Serve one modern-era `/mcp` request. Called after `handleMcpRequest` has
@@ -47,6 +50,7 @@ export async function handleStatelessMcpRequest(input: {
 	parsedBody?: unknown
 	/** OAuth client the bearer grant was issued to (MCP Events principal). */
 	oauthClientId?: string | null
+	taskPrincipal?: McpTaskPrincipal
 }): Promise<Response> {
 	const { request, env, ctx, callerContext } = input
 	const handler = createMcpHandler(
@@ -66,10 +70,24 @@ export async function handleStatelessMcpRequest(input: {
 				...(instructions ? { instructions } : {}),
 				jsonSchemaValidator: new CfWorkerJsonSchemaValidator(),
 			})
-			await registerTools(
-				createStatelessRegistrationAgent({ server, env, ctx, callerContext }),
-			)
-			await registerPackageSkillsExtensionWhenEnabled({
+			const startExecuteTask = await registerMcpTasks({
+				server,
+				env,
+				ctx,
+				request,
+				parsedBody: input.parsedBody,
+				...(input.taskPrincipal && { principal: input.taskPrincipal }),
+			})
+			await registerTools({
+				...createStatelessRegistrationAgent({
+					server,
+					env,
+					ctx,
+					callerContext,
+				}),
+				...(startExecuteTask && { startExecuteTask }),
+			})
+			registerPackageSkillsExtensionWhenEnabled({
 				server,
 				env,
 				callerContext,
@@ -87,6 +105,7 @@ export async function handleStatelessMcpRequest(input: {
 			// The Durable Object McpAgent lane owns 2025-era traffic (sessions,
 			// SSE streams, resumability); rejecting legacy here keeps exactly
 			// one lane authoritative per era.
+			// Remove when: MCP protocol metrics show no 2025-era lane traffic.
 			legacy: 'reject',
 			onerror: (error) => console.warn('mcp-stateless-lane-error', error),
 		},

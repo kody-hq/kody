@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { cliFlagNames, resolveCommand, runCli } from '../src/cli.ts'
 import { commandHelpTree, type CommandHelpNode } from '../src/command-help.ts'
@@ -135,4 +136,65 @@ test('the help tree covers exactly the commands the CLI dispatches', () => {
 		assert.equal(resolveCommand([node.name]).command, node.name)
 	}
 	assert.throws(() => resolveCommand(['not-a-command']), /Unknown command/)
+})
+
+test('every subcommand runCli dispatches has a help entry', () => {
+	const source = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8')
+	const dispatcher = source.slice(
+		source.indexOf('export async function runCli('),
+	)
+	const blocks = [
+		...dispatcher.matchAll(
+			/((?:^\t{2,3}case '[a-z-]+':\n)*)^\t{2,3}case '([a-z-]+)': \{\n([\s\S]*?)(?=^\t{2,3}case '[a-z-]+':|^\t{2,3}default:)/gm,
+		),
+	]
+	assert.ok(blocks.length > 15, 'the scan finds the dispatcher cases')
+	let checked = 0
+	for (const [, fallThrough = '', name = '', block = ''] of blocks) {
+		const names = [...fallThrough.matchAll(/case '([a-z-]+)'/g)]
+			.map((match) => match[1]!)
+			.concat(name)
+		const dispatched = new Set(
+			[
+				...block.matchAll(/\b(?:action|subcommand)\s*[!=]==\s*'([a-z-]+)'/g),
+				...[
+					...block.matchAll(
+						/switch \((?:action|subcommand)\) \{([\s\S]*?)\n\t+\}/g,
+					),
+				].flatMap((match) => [...match[1]!.matchAll(/case '([a-z-]+)':/g)]),
+			].map((match) => match[1]!),
+		)
+		const documented = commandHelpTree
+			.filter((node) => names.includes(node.name))
+			.flatMap((node) => (node.subcommands ?? []).map((sub) => sub.name))
+		for (const subcommand of dispatched) {
+			checked += 1
+			assert.ok(
+				documented.includes(subcommand),
+				`kody ${names.join('|')} ${subcommand} is dispatched but missing from commandHelpTree in src/command-help.ts`,
+			)
+		}
+	}
+	assert.ok(checked > 10, 'the scan finds dispatched subcommands')
+})
+
+test('dev check help lists --build local, and the limit advice says it needs no experiment', async () => {
+	const help = await capture(['dev', 'check', '--help'])
+	assert.equal(help.code, 0)
+	assert.match(help.stdout, /kody dev check .*\[--build local\]/)
+	assert.ok(
+		section(help.stdout, 'Flags').some((line) =>
+			line.trimStart().startsWith('--build local'),
+		),
+	)
+	const { publishOutsideCloudAdvice } =
+		await import('../src/publish-limit-advice.ts')
+	assert.match(
+		publishOutsideCloudAdvice,
+		/Both of those publish commands need the Execution contexts experiment/,
+	)
+	assert.match(
+		publishOutsideCloudAdvice,
+		/`kody dev check --build local` [^.]* works without the experiment\./,
+	)
 })

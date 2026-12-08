@@ -2,7 +2,7 @@ import type { EmailVerificationResult } from '#universal/token-outcomes.ts'
 import {
 	auditDatabaseFromEnv,
 	getRequestIp,
-	logAuditEvent,
+	deferAuditEvent,
 } from '#worker/audit-log.ts'
 import { verifyEmailClaimReleaseToken } from '#app/email-claim-release.ts'
 
@@ -51,7 +51,7 @@ export async function executeVerifyEmailClaimRelease({
 	const requestIp = getRequestIp(request) ?? undefined
 
 	if (!result.ok) {
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'account',
 			action: 'email_claim_release_verify',
@@ -68,7 +68,7 @@ export async function executeVerifyEmailClaimRelease({
 		}
 	}
 
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(env),
 		category: 'account',
 		action: 'email_claim_release_verify',

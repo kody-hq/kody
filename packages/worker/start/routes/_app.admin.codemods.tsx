@@ -10,6 +10,7 @@ const pageQuery = createPageQuery('loadAdminCodemods', loadAdminCodemods, {
 
 export const Route = createFileRoute('/_app/admin/codemods')({
 	staticData: {
+		sessionVerification: 'page-data',
 		navigation: { rail: 'admin', item: 'codemods' },
 	},
 	loaderDeps: ({ search }) => search,

@@ -10,16 +10,18 @@ import {
 	loadSkillHistory,
 	restoreSkillVersion,
 } from '#start/server/skill-history'
-import { colors } from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 import { SiteLink } from '../components/site-link.tsx'
 import { SkillReadAcknowledgement } from '../components/skill-read-acknowledgement.tsx'
+import { Select } from '../components/input.tsx'
+import { Button } from '../components/button.tsx'
+import { Checkbox } from '../components/choice-controls.tsx'
 
 type History = Awaited<ReturnType<typeof loadSkillHistory>>
 
 const historyQuery = createPageQuery('loadSkillHistory', loadSkillHistory, {
 	staleTime: 0,
 	gcTime: 0,
-	freshAuthorization: true,
 })
 
 export function SkillHistory(props: {
@@ -82,14 +84,6 @@ function SkillHistoryView({
 	}
 	const versionLabel = (version: History['versions'][number]) =>
 		`${version.commit.slice(0, 8)}${version.commit === result?.currentCommit ? ' (current)' : ''}${version.createdAt ? ` · ${new Date(version.createdAt).toLocaleString()}` : ''}${version.publishedBy ? ` · @${version.publishedBy}` : ''}`
-	const controlStyle = {
-		padding: '0.4rem 0.55rem',
-		border: `1px solid ${colors.border}`,
-		borderRadius: '0.35rem',
-		color: colors.text,
-		background: colors.surface,
-		maxWidth: '100%' as const,
-	}
 	async function restore() {
 		if (!result || loading) return
 		const isCurrent = capture()
@@ -131,16 +125,21 @@ function SkillHistoryView({
 				flexDirection: 'column',
 				minHeight: 0,
 				flex: 1,
-				gap: '0.75rem',
+				gap: spacing.md,
 			}}
 		>
 			{error ? (
 				<p role="alert">
 					{error}{' '}
 					{read.isError ? (
-						<button type="button" onClick={() => void read.refetch()}>
+						<Button
+							type="button"
+							variant="secondary"
+							size="xs"
+							onClick={() => void read.refetch()}
+						>
 							Retry
-						</button>
+						</Button>
 					) : null}
 				</p>
 			) : null}
@@ -175,28 +174,27 @@ function SkillHistoryView({
 							display: 'flex',
 							flexWrap: 'wrap',
 							alignItems: 'center',
-							gap: '0.75rem',
+							gap: spacing.md,
 						}}
 					>
 						<label>
 							Version{' '}
-							<select
+							<Select
+								size="sm"
 								aria-label="Skill version"
 								disabled={loading || restoring}
 								value={result.commit}
 								onChange={(event) => select({ commit: event.target.value })}
-								css={controlStyle}
 							>
 								{result.versions.map((version) => (
 									<option key={version.commit} value={version.commit}>
 										{versionLabel(version)}
 									</option>
 								))}
-							</select>
+							</Select>
 						</label>
 						<label>
-							<input
-								type="checkbox"
+							<Checkbox
 								checked={showChanges}
 								onChange={(event) => setShowChanges(event.target.checked)}
 							/>{' '}
@@ -205,7 +203,8 @@ function SkillHistoryView({
 						{showChanges ? (
 							<label>
 								Compare with{' '}
-								<select
+								<Select
+									size="sm"
 									aria-label="Compare skill version"
 									disabled={loading || restoring}
 									value={result.compare ?? ''}
@@ -217,7 +216,6 @@ function SkillHistoryView({
 											path: undefined,
 										})
 									}
-									css={controlStyle}
 								>
 									<option value="" disabled>
 										No earlier version
@@ -229,18 +227,19 @@ function SkillHistoryView({
 												{versionLabel(version)}
 											</option>
 										))}
-								</select>
+								</Select>
 							</label>
 						) : null}
 						{result.canRestore && result.commit !== result.currentCommit ? (
-							<button
+							<Button
+								variant="secondary"
+								size="xs"
 								type="button"
 								disabled={loading || restoring}
-								css={controlStyle}
 								onClick={() => setConfirm(true)}
 							>
 								Restore this version
-							</button>
+							</Button>
 						) : null}
 					</div>
 					{confirm ? (
@@ -250,27 +249,30 @@ function SkillHistoryView({
 								{result.commit.slice(0, 8)}? This publishes a new revision and
 								leaves other skills unchanged.
 							</p>
-							<button
+							<Button
+								variant="secondary"
+								size="xs"
 								type="button"
 								disabled={loading || restoring}
 								onClick={() => void restore()}
-								css={controlStyle}
 							>
 								{restoring ? 'Restoring…' : 'Restore and publish'}
-							</button>{' '}
-							<button
+							</Button>{' '}
+							<Button
+								variant="secondary"
+								size="xs"
 								type="button"
 								disabled={restoring}
 								onClick={() => setConfirm(false)}
-								css={controlStyle}
 							>
 								Cancel
-							</button>
+							</Button>
 						</div>
 					) : null}
 					<label>
 						File{' '}
-						<select
+						<Select
+							size="sm"
 							aria-label="Skill history file"
 							disabled={loading || restoring}
 							value={result.path}
@@ -281,7 +283,6 @@ function SkillHistoryView({
 									path: event.target.value,
 								})
 							}
-							css={controlStyle}
 						>
 							{result.files.map((file) => (
 								<option key={file.path} value={file.path}>
@@ -291,7 +292,7 @@ function SkillHistoryView({
 										: ''}
 								</option>
 							))}
-						</select>
+						</Select>
 					</label>
 					{!error ? (
 						<div
@@ -305,12 +306,12 @@ function SkillHistoryView({
 						>
 							{showChanges ? (
 								result.diffUnavailable ? (
-									<p css={{ padding: '1rem' }}>
+									<p css={{ padding: spacing.md }}>
 										These files have too many changes to compare here. Turn off
 										Show changes to read each version.
 									</p>
 								) : result.binary ? (
-									<p css={{ padding: '1rem' }}>
+									<p css={{ padding: spacing.md }}>
 										Binary file,{' '}
 										{
 											result.files.find((file) => file.path === result.path)
@@ -323,7 +324,7 @@ function SkillHistoryView({
 										aria-label="Skill file changes"
 										css={{
 											margin: 0,
-											padding: '1rem',
+											padding: spacing.md,
 											whiteSpace: 'pre-wrap',
 											overflowWrap: 'anywhere',
 											fontSize: '0.8rem',
@@ -364,7 +365,7 @@ function SkillHistoryView({
 									aria-label="Historical skill file"
 									css={{
 										margin: 0,
-										padding: '1rem',
+										padding: spacing.md,
 										whiteSpace: 'pre-wrap',
 										overflowWrap: 'anywhere',
 										fontSize: '0.8rem',
@@ -373,7 +374,7 @@ function SkillHistoryView({
 									{result.content.text}
 								</pre>
 							) : result.content?.blob ? (
-								<p css={{ padding: '1rem' }}>
+								<p css={{ padding: spacing.md }}>
 									<a
 										href={`data:${result.content.mimeType};base64,${result.content.blob}`}
 										download={result.path.split('/').at(-1)}
@@ -382,7 +383,7 @@ function SkillHistoryView({
 									</a>
 								</p>
 							) : (
-								<p css={{ padding: '1rem' }}>
+								<p css={{ padding: spacing.md }}>
 									This file is absent in the selected version.
 								</p>
 							)}

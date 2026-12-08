@@ -18,7 +18,7 @@ export function GaugeChart({
 	height,
 	ariaLabel,
 }: {
-	values: { id: string; label: string; value: number; display: string }[]
+	values: Array<{ id: string; label: string; value: number; display: string }>
 	range?: [number, number]
 	thresholds?: [number, number]
 	height: number

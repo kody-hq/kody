@@ -22,8 +22,6 @@ export const secretAuthorityHeaderName = 'x-kody-secret-authority'
  */
 export const secretAuthorityArgName = '__kodySecretAuthorityPackageId'
 
-export const runtimeStorageSymbol = Symbol.for('kody.runtimeStorage')
-
 type SecretAuthorityScope = {
 	grantedPackageIds: ReadonlySet<string>
 	currentPackageId: string | null
@@ -61,6 +59,52 @@ export function runWithCurrentSecretAuthority<T>(
 
 export function getSecretAuthorityScope() {
 	return secretAuthorityStorage.getStore() ?? null
+}
+
+/**
+ * Marks a call that reached the host from run code over a channel no package
+ * is bound to: the run's shared fetch gateway or its generic capability
+ * dispatchers. Any module in the run can use those channels, so such a call
+ * cannot be attributed to one package's code. Package-bound channels clear
+ * the mark. Host code that acts for a package outside run code never sets it.
+ */
+export type UnboundSandboxCall = {
+	surface: 'hosted' | 'app'
+	pattern: 'shared_fetch' | 'shared_capability'
+	/** Packages loaded into the run, from the host's own grant set. */
+	loadedPackageIds?: ReadonlyArray<string> | null
+}
+
+/** A package-bound fetch that reported changed shared globals. */
+export type BoundSandboxCallIntrinsics = {
+	surface: 'hosted' | 'app'
+	packageId: string
+	changedIntrinsics: ReadonlyArray<string>
+}
+
+const unboundSandboxCallStorage = new AsyncLocalStorage<{
+	call: UnboundSandboxCall | null
+	boundIntrinsics: BoundSandboxCallIntrinsics | null
+}>()
+
+/** `call` null means the channel is bound to a package. */
+export function runAsSandboxCall<T>(
+	call: UnboundSandboxCall | null,
+	fn: () => T,
+	boundIntrinsics: BoundSandboxCallIntrinsics | null = null,
+): T {
+	return unboundSandboxCallStorage.run(
+		{ call, boundIntrinsics: call ? null : boundIntrinsics },
+		fn,
+	)
+}
+
+export function getUnboundSandboxCall(): UnboundSandboxCall | null {
+	return unboundSandboxCallStorage.getStore()?.call ?? null
+}
+
+export function getBoundSandboxCallIntrinsics(): BoundSandboxCallIntrinsics | null {
+	return unboundSandboxCallStorage.getStore()?.boundIntrinsics ?? null
 }
 
 /**

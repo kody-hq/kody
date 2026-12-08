@@ -10,11 +10,12 @@ import { unusablePasswordHash } from '#worker/identity/usable-password.ts'
 import { normalizeUsername } from '#worker/identity/username.ts'
 import { auditDatabaseFromEnv, logAuditEvent } from '#worker/audit-log.ts'
 import { bumpAccessEpochStatement } from '#worker/authorization/access-compile.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 export const personalOrgRepairLimitDefault = 200
 export const personalOrgRepairLimitMax = 500
 
-export type PersonalOrgRepairOutcome =
+type PersonalOrgRepairOutcome =
 	| 'repaired'
 	| 'skipped_org_soft_deleted'
 	| 'skipped_slug_taken'
@@ -59,7 +60,7 @@ type ScanRow = {
 }
 
 /** Coarse signup path from the stored password marker and first MCP client. */
-export function personalOrgSignupPath(row: {
+function personalOrgSignupPath(row: {
 	password_hash: string | null
 	mcp_client_name: string | null
 }) {
@@ -226,6 +227,7 @@ export async function runPersonalOrgRepair(input: {
 				].join(';'),
 			})
 		} catch (error) {
+			reportHandledError('run-personal-org-repair-user', error)
 			result.counts.failed++
 			result.outcomes.push({
 				stableUserId: row.stable_user_id,

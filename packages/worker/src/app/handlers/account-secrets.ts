@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	recordConnectGrantedScopes,
 	resolveTokenEndpointClientSecret,
@@ -44,10 +45,11 @@ import {
 	withCredentialAudit,
 } from '#mcp/capabilities/secrets/secret-set-opt-in.ts'
 import { normalizeAllowedHosts } from '#mcp/secrets/allowed-hosts.ts'
+import { isPublicCredentialEndpoint } from '#worker/integrations/secure-credential-url.ts'
 import { normalizeAllowedPackages } from '#mcp/secrets/allowed-packages.ts'
 import { classifyBulkApprovalHosts } from '#mcp/secrets/host-approval.ts'
 import type { StorageContext } from '#mcp/storage.ts'
-import { filterValidApprovalHosts } from '#mcp/secrets/approval-host-shape.ts'
+import { filterValidApprovalHosts } from '#universal/approval-host-shape.ts'
 import { normalizeBulkPackageSecretApprovalNames } from '#mcp/secrets/package-approval-url.ts'
 import {
 	deleteSecret,
@@ -63,6 +65,7 @@ import {
 	setSecretsAllowedHosts,
 	setSecretsAllowedPackages,
 } from '#mcp/secrets/service.ts'
+import { assertPlaceholderSecretName } from '#mcp/secrets/secret-name-references.ts'
 import type { SecretScope } from '#mcp/secrets/types.ts'
 import {
 	credentialHostsSchema,
@@ -123,7 +126,10 @@ import {
 	recordCredentialAudit,
 } from '#worker/credentials/credential-audit.ts'
 import { listSavedPackagesByUserId } from '#worker/package-registry/repo.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
+import {
+	entitlementEmailForOwner,
+	ownerIdFromCaller,
+} from '#worker/request-context/owner-id.ts'
 import {
 	requireWebsitePermission,
 	requireWebsiteIntegrationPermission,
@@ -138,6 +144,10 @@ import { normalizeSecretExpiresAt } from '@kody-internal/shared/secret-expires-a
 import { safeParseHost } from '@kody-internal/shared/url-hosts.ts'
 import { waitUntil } from 'cloudflare:workers'
 import { z } from 'zod'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 type AccountEditableSecretScope = Extract<SecretScope, 'package' | 'user'>
 
@@ -299,6 +309,7 @@ export async function saveAccountOAuthApp(input: {
 			},
 		})
 	} catch (error) {
+		reportHandledError('save-account-oauth-app', error)
 		return operationResult(
 			{
 				ok: false,
@@ -696,11 +707,15 @@ async function refuseUnconfirmedDeviceReplace(input: {
 		})
 		return null
 	} catch (error) {
-		if (!(error instanceof LiveOauthAppReplaceError)) return null
-		return operationResult(
-			{ ok: false, error: error.message, code: error.code },
-			400,
-		)
+		if (error instanceof LiveOauthAppReplaceError) {
+			return operationResult(
+				{ ok: false, error: error.message, code: error.code },
+				400,
+			)
+		}
+		// The device connect re-checks the live connection guard when it persists.
+		reportHandledError('refuse-unconfirmed-device-replace-check', error)
+		return null
 	}
 }
 
@@ -937,6 +952,17 @@ export async function exchangeAccountOAuthToken(input: {
 		tokenExchangeStyle: input.fields.tokenExchangeStyle?.trim() ?? null,
 	})
 
+	if (
+		flow === 'confidential' &&
+		!input.fields.clientSecret?.trim() &&
+		new URLSearchParams(paramsRaw).get('grant_type') !== 'authorization_code'
+	) {
+		// A saved client secret only ever backs the browser code exchange.
+		return operationResult(
+			{ ok: false, error: 'Only the authorization_code grant is allowed.' },
+			400,
+		)
+	}
 	if (flow === 'confidential') {
 		clientSecret = await resolveTokenEndpointClientSecret({
 			env: input.env,
@@ -1116,11 +1142,22 @@ async function exchangeOAuthToken(input: {
 		)
 	}
 
-	const response = await fetch(input.tokenUrl, {
-		method: 'POST',
-		headers: exchangeRequest.headers,
-		body: exchangeRequest.body,
-	})
+	if (!isPublicCredentialEndpoint(input.tokenUrl)) {
+		return operationResult(
+			{ ok: false, error: 'Token URL must use https and a public host.' },
+			400,
+		)
+	}
+	const response = await withDeadline(
+		{ label: 'credential_token.exchange', timeoutMs: outboundTimeoutMs.http },
+		(signal) =>
+			fetch(input.tokenUrl, {
+				method: 'POST',
+				headers: exchangeRequest.headers,
+				body: exchangeRequest.body,
+				signal,
+			}),
+	)
 	const text = await response.text()
 	let payload: unknown = null
 	try {
@@ -1132,32 +1169,34 @@ async function exchangeOAuthToken(input: {
 		payload && typeof payload === 'object' && !Array.isArray(payload)
 			? (payload as Record<string, unknown>)
 			: null
-	if (!response.ok) {
-		return operationResult(
-			buildOAuthTokenExchangeFailurePayload({
-				providerStatus: response.status,
-				payload: payloadRecord,
+	if (
+		!response.ok ||
+		!payloadRecord ||
+		isOAuthTokenExchangeSoftFailure(payloadRecord)
+	) {
+		const failure = buildOAuthTokenExchangeFailurePayload({
+			providerStatus: response.status,
+			payload: payloadRecord,
+			sentCredentials: [
+				input.clientSecret,
+				input.params.get('client_secret'),
+				input.params.get('code'),
+				input.params.get('code_verifier'),
+				input.params.get('refresh_token'),
+			],
+		})
+		// The only record of why a provider refused an exchange.
+		console.warn(
+			'oauth-token-exchange-failed',
+			JSON.stringify({
+				tokenHost: safeParseHost(input.tokenUrl),
+				providerStatus: failure.providerStatus,
+				providerError: failure.providerError ?? null,
+				providerErrorDescription: failure.error_description ?? null,
+				contentType: response.headers.get('content-type'),
 			}),
-			oauthTokenExchangeFailureHttpStatus(),
 		)
-	}
-	if (!payloadRecord) {
-		return operationResult(
-			buildOAuthTokenExchangeFailurePayload({
-				providerStatus: response.status,
-				payload: null,
-			}),
-			oauthTokenExchangeFailureHttpStatus(),
-		)
-	}
-	if (isOAuthTokenExchangeSoftFailure(payloadRecord)) {
-		return operationResult(
-			buildOAuthTokenExchangeFailurePayload({
-				providerStatus: response.status,
-				payload: payloadRecord,
-			}),
-			oauthTokenExchangeFailureHttpStatus(),
-		)
+		return operationResult(failure, oauthTokenExchangeFailureHttpStatus())
 	}
 	return operationResult(
 		z
@@ -1491,7 +1530,7 @@ async function handleApprovalAction(input: {
 						{
 							ok: false,
 							error:
-								'None of the requested hosts are valid. The approval link may have been truncated — copy it again.',
+								'None of the requested hosts are valid. The approval link may have been truncated. Copy it again.',
 						},
 						400,
 					)
@@ -1552,7 +1591,7 @@ async function handleApprovalAction(input: {
 						{
 							ok: false,
 							error:
-								'None of the requested hosts are valid. The approval link may have been truncated — copy it again.',
+								'None of the requested hosts are valid. The approval link may have been truncated. Copy it again.',
 						},
 						400,
 					)
@@ -1628,6 +1667,7 @@ async function handleApprovalAction(input: {
 		const _exhaustive: never = approval
 		throw new Error(`Unsupported approval kind: ${String(_exhaustive)}`)
 	} catch (error) {
+		reportHandledError('handle-approval-action', error)
 		return operationResult(
 			{
 				ok: false,
@@ -1944,6 +1984,7 @@ export async function saveAccountSecret(input: {
 			}
 		}
 	} catch (error) {
+		reportHandledError('save-account-secret-validate', error)
 		return operationResult(
 			{
 				ok: false,
@@ -1957,6 +1998,7 @@ export async function saveAccountSecret(input: {
 	let renamedInPlace = false
 	if (willRenameInPlace && currentSecret) {
 		try {
+			assertPlaceholderSecretName(name)
 			// Audited once below, after the save succeeds, so a rolled back
 			// rename leaves no audit row.
 			const renamed = await renameSecret({
@@ -1982,6 +2024,7 @@ export async function saveAccountSecret(input: {
 			}
 			renamedInPlace = true
 		} catch (error) {
+			reportHandledError('save-account-secret-rename', error)
 			return operationResult(
 				{
 					ok: false,
@@ -2040,16 +2083,21 @@ export async function saveAccountSecret(input: {
 		}
 	}
 
+	const secretCaller = {
+		request: input.user.request,
+		user: input.user.mcpUser,
+	}
 	let saved: Awaited<ReturnType<typeof saveSecret>>
+	let credentialId: string
 	try {
 		saved = await saveSecret({
 			env: input.env,
 			audit: orgAuditWriterFromRequest(input.env, input.user.request),
-			userId: ownerIdFromCaller({
-				request: input.user.request,
-				user: input.user.mcpUser,
-			}),
-			userEmail: input.user.mcpUser.email,
+			userId: ownerIdFromCaller(secretCaller),
+			userEmail: entitlementEmailForOwner(
+				secretCaller,
+				ownerIdFromCaller(secretCaller),
+			),
 			name,
 			value,
 			scope,
@@ -2119,7 +2167,7 @@ export async function saveAccountSecret(input: {
 				}),
 			})
 		}
-		await setSecretAllowedPackages({
+		const updated = await setSecretAllowedPackages({
 			env: input.env,
 			audit: orgAuditWriterFromRequest(input.env, input.user.request),
 			userId: ownerIdFromCaller({
@@ -2134,7 +2182,9 @@ export async function saveAccountSecret(input: {
 				packageId,
 			}),
 		})
+		credentialId = updated.credentialId
 	} catch (error) {
+		reportHandledError('save-account-secret-save', error)
 		const saveError =
 			error instanceof Error ? error.message : 'Unable to save secret.'
 		if (renamedInPlace && currentSecret) {
@@ -2152,7 +2202,8 @@ export async function saveAccountSecret(input: {
 					storageContext: getSecretContextForAccountSecret(currentSecret),
 				})
 				renamedInPlace = false
-			} catch {
+			} catch (error) {
+				reportHandledError('save-account-secret-rename-rollback', error)
 				// Rename stuck at the new name, surface it so the editor can
 				// retarget currentId instead of 404ing on the prior casing.
 				return operationResult(
@@ -2227,6 +2278,7 @@ export async function saveAccountSecret(input: {
 				})
 			}
 		} catch (error) {
+			reportHandledError('save-account-secret-provider-link', error)
 			providerLinkError =
 				error instanceof Error
 					? error.message
@@ -2248,6 +2300,7 @@ export async function saveAccountSecret(input: {
 				storageContext: getSecretContextForAccountSecret(currentSecret),
 			})
 		} catch (error) {
+			reportHandledError('save-account-secret-previous-name-cleanup', error)
 			// New secret is already saved; leaving the prior name is recoverable.
 			renameCleanupError =
 				error instanceof Error
@@ -2285,6 +2338,7 @@ export async function saveAccountSecret(input: {
 	}
 	return operationResult({
 		ok: true,
+		credentialId,
 		selectedSecret,
 		...(providerLinkError ? { providerLinkError } : {}),
 		...(renameCleanupError ? { renameCleanupError } : {}),

@@ -1,68 +1,74 @@
-import { expect, test } from 'vitest'
-
+import { expect, test, vi } from 'vitest'
 import {
+	previewSeedExtraEmails,
+	previewSeedFirstPartyPackagesFromLabels,
 	previewSeedFlagKeysFromLabels,
 	previewSeedPlanFromLabels,
-	previewSeedTeamOrgFromLabels,
-	readPreviewSeedFlagLabels,
 } from './preview-seed-flags.ts'
 
-test('preview-flag labels become allowlisted seed flag keys', () => {
+test('preview seed flags skip a label whose key is not allowlisted yet', () => {
+	const warn = vi.fn()
 	expect(
-		previewSeedFlagKeysFromLabels([
-			'friction',
-			'preview-flag:execution-contexts',
-			'preview-flag:demo-indicator',
-			'preview-flag:mcp-events-extension',
-			'preview-flag:execution-contexts',
-		]),
-	).toEqual(['execution-contexts', 'demo-indicator', 'mcp-events-extension'])
-	expect(previewSeedFlagKeysFromLabels(['bug'])).toEqual([])
-})
-
-test('a preview-flag label outside the allowlist fails closed', () => {
-	expect(() =>
-		previewSeedFlagKeysFromLabels(['preview-flag:mcp-skills-extension']),
-	).toThrow(/not an allowlisted preview seed flag/)
-	expect(() => previewSeedFlagKeysFromLabels(['preview-flag:'])).toThrow(
-		/not an allowlisted preview seed flag/,
+		previewSeedFlagKeysFromLabels(
+			[
+				'preview-flag:execution-contexts',
+				'preview-flag:not-a-real-flag',
+				'preview-flag:execution-contexts',
+				'documentation',
+			],
+			warn,
+		),
+	).toEqual(['execution-contexts'])
+	expect(warn).toHaveBeenCalledOnce()
+	expect(warn.mock.calls[0]?.[0]).toContain('preview-flag:not-a-real-flag')
+	expect(warn.mock.calls[0]?.[0]).toContain(
+		'tools/preview-seed-flag-allowlist.ts',
 	)
-	expect(() =>
-		previewSeedFlagKeysFromLabels(['preview-flag:not-a-flag']),
-	).toThrow(/not an allowlisted preview seed flag/)
 })
 
-test('label JSON must be an array of strings', () => {
-	expect(readPreviewSeedFlagLabels('["preview-flag:demo-indicator"]')).toEqual([
-		'preview-flag:demo-indicator',
+test('preview seed opts into MCP Tasks only with its label', () => {
+	expect(previewSeedFlagKeysFromLabels([])).not.toContain('mcp-tasks')
+	expect(previewSeedFlagKeysFromLabels(['preview-flag:mcp-tasks'])).toEqual([
+		'mcp-tasks',
 	])
-	expect(() => readPreviewSeedFlagLabels('null')).toThrow(
-		/JSON array of label names/,
-	)
-	expect(() => readPreviewSeedFlagLabels('{')).toThrow(
-		/JSON array of label names/,
-	)
-	expect(() => readPreviewSeedFlagLabels('[1]')).toThrow(
-		/JSON array of label names/,
-	)
 })
 
-test('preview-plan labels pick the seed plan and default to free', () => {
-	expect(previewSeedPlanFromLabels(['friction'])).toBe('free')
+test('preview seed installs first-party packages only with its label', () => {
 	expect(
-		previewSeedPlanFromLabels(['preview-plan:pro', 'preview-plan:pro']),
-	).toBe('pro')
-	expect(() => previewSeedPlanFromLabels(['preview-plan:platinum'])).toThrow(
-		'is not a plan',
-	)
-	expect(() =>
-		previewSeedPlanFromLabels(['preview-plan:pro', 'preview-plan:max']),
-	).toThrow('Only one preview-plan: label')
+		previewSeedFirstPartyPackagesFromLabels([
+			'documentation',
+			'preview-seed:first-party-packages',
+		]),
+	).toBe(true)
+	expect(
+		previewSeedFirstPartyPackagesFromLabels(['preview-seed:team-org']),
+	).toBe(false)
 })
 
-test('the preview-seed:team-org label opts into the team org seed', () => {
-	expect(previewSeedTeamOrgFromLabels(['friction'])).toBeNull()
-	expect(previewSeedTeamOrgFromLabels(['preview-seed:team-org'])).toBe(
-		'preview-team',
+test('preview seed defaults to pro when installing first-party packages unless overridden', () => {
+	expect(previewSeedPlanFromLabels([])).toBe('free')
+	expect(previewSeedPlanFromLabels(['preview-seed:first-party-packages'])).toBe(
+		'pro',
 	)
+	expect(
+		previewSeedPlanFromLabels([
+			'preview-seed:first-party-packages',
+			'preview-plan:standard',
+		]),
+	).toBe('standard')
+	expect(
+		previewSeedPlanFromLabels([
+			'preview-seed:first-party-packages',
+			'preview-plan:free',
+		]),
+	).toBe('free')
+})
+
+test('every preview seeds one account per e2e runner', () => {
+	expect(previewSeedExtraEmails()).toEqual([
+		'ec-e2e-ubuntu-latest@example.com',
+		'ec-e2e-macos-latest@example.com',
+		'ec-e2e-windows-latest@example.com',
+		'ec-e2e-windows-11-arm@example.com',
+	])
 })

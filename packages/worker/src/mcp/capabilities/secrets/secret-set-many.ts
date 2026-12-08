@@ -1,4 +1,7 @@
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
+import {
+	entitlementEmailForOwner,
+	ownerIdFromCaller,
+} from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -85,7 +88,7 @@ export const secretSetManyCapability = defineDomainCapability(
 		contextRuns: 'deny',
 		orgPermission: ['secret:write', 'secret:create'],
 		description:
-			'Assert authorization for, and optionally atomically persist, multiple secret references for the signed-in user (API keys, PATs, HMAC secrets). Use assertOnly before a multi-write that must not partially succeed. Do not use this for OAuth access or refresh tokens — `/connect/oauth` and `createAuthenticatedFetch` / `integrationTokenRefresh` persist those on the connection. Host use is authorized through secret policy approvals. Saved secrets are consumed in outbound `fetch` calls by placeholder, e.g. `{{secret:name}}`, resolved only for approved hosts.',
+			'Assert authorization for, and optionally atomically persist, multiple secret references for the signed-in user (API keys, PATs, HMAC secrets). Use assertOnly before a multi-write that must not partially succeed. Do not use this for OAuth access or refresh tokens — `/connect/oauth` and `createAuthenticatedFetch` / `integrationTokenRefresh` persist those on the connection. Host use is authorized through secret policy approvals. Code uses saved secrets through a declared need and `credential(key).fetch`, sent only to approved hosts.',
 		keywords: [
 			'secret',
 			'persist',
@@ -103,7 +106,7 @@ export const secretSetManyCapability = defineDomainCapability(
 		inputSchema: secretSetManyInputSchema,
 		outputSchema: secretSetManyOutputSchema,
 		async handler(parsed, ctx: CapabilityContext) {
-			const user = requireMcpUser(ctx.callerContext)
+			requireMcpUser(ctx.callerContext)
 			const { authorityPackageId, storageContext } =
 				resolveCallerSecretAuthority({
 					storageContext: ctx.callerContext.storageContext,
@@ -153,7 +156,10 @@ export const secretSetManyCapability = defineDomainCapability(
 					? orgAuditWriterFromCaller(ctx.env, ctx.callerContext)
 					: null,
 				userId: ownerIdFromCaller(ctx.callerContext),
-				userEmail: user.email,
+				userEmail: entitlementEmailForOwner(
+					ctx.callerContext,
+					ownerIdFromCaller(ctx.callerContext),
+				),
 				secrets: parsed.secrets.map((secret) => ({
 					name: secret.name,
 					value: secret.value as string,

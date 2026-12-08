@@ -8,7 +8,7 @@ import {
 
 const searchToolHttpInputSchema = z.object(searchToolInputSchema)
 
-export const searchToolHttpOutputSchema = z.object({
+const searchToolHttpOutputSchema = z.object({
 	content: z.array(z.unknown()),
 	structuredContent: z.record(z.string(), z.unknown()),
 	isError: z.boolean(),
@@ -27,10 +27,12 @@ export const searchToolOperationDefinition: NativeApiOperationDefinition = {
 	readOnly: true,
 	async handler(params, ctx) {
 		const args = parseNativeInput(searchToolHttpInputSchema, params)
-		return runSearchTool({
+		const result = await runSearchTool({
 			env: ctx.env,
 			callerContext: ctx.callerContext,
 			args,
+			...(ctx.waitUntil ? { waitUntil: ctx.waitUntil } : {}),
 		})
+		return { ...result, isError: result.isError ?? false }
 	},
 }

@@ -1,7 +1,9 @@
 /** @jsxImportSource @emotion/react */
+import { stackCss } from '../components/layout.tsx'
+import { Button } from '../components/button.tsx'
 import { WorkspaceEmptyFolder } from './workspace-empty-folder.tsx'
 import type { ReactNode } from 'react'
-import { colors } from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 import { workspaceDirectoryMediaType } from '#universal/workspace-page.ts'
 import { kodyLogoOutlinedSvgMarkup } from '../brand/kody-logo.ts'
 import { SiteLink } from '../components/site-link.tsx'
@@ -26,7 +28,7 @@ export function PublicFileShell({
 }: {
 	scope: { orgSlug: string; rootId: string; token: string }
 	file: SharedItem
-	files: SharedItem[]
+	files: Array<SharedItem>
 	children: ReactNode
 	openUse?: boolean
 }) {
@@ -34,7 +36,7 @@ export function PublicFileShell({
 		`/shared-files/${scope.orgSlug}/${scope.rootId}/${scope.token}?item=${id}`
 	const asset = `/shared-file-assets/${scope.orgSlug}/${scope.rootId}/${scope.token}/${file.id}`
 	const byId = new Map(files.map((item) => [item.id, item])),
-		chain: SharedItem[] = [],
+		chain: Array<SharedItem> = [],
 		seen = new Set<string>()
 	let current: SharedItem | undefined = file
 	while (current && !seen.has(current.id)) {
@@ -57,7 +59,7 @@ export function PublicFileShell({
 	return (
 		<div
 			css={{
-				height: '100dvh',
+				height: 'calc(100dvh - var(--desktop-toolbar-height, 0px))',
 				display: 'flex',
 				flexDirection: 'column',
 				background: colors.background,
@@ -68,14 +70,14 @@ export function PublicFileShell({
 				css={{
 					display: 'flex',
 					alignItems: 'center',
-					gap: 16,
-					padding: '10px 20px',
+					gap: spacing.md,
+					padding: `${spacing.sm} ${spacing.lg}`,
 					borderBottom: `1px solid ${colors.border}`,
 					flexShrink: 0,
 					minWidth: 0,
 					'@media(max-width:600px)': {
-						padding: '8px 12px',
-						gap: 8,
+						padding: `${spacing.sm} ${spacing.md}`,
+						gap: spacing.sm,
 						flexWrap: 'wrap',
 					},
 				}}
@@ -98,7 +100,7 @@ export function PublicFileShell({
 					css={{
 						display: 'flex',
 						alignItems: 'center',
-						gap: 7,
+						gap: spacing.sm,
 						minWidth: 0,
 						flex: 1,
 						overflowX: 'auto',
@@ -117,7 +119,7 @@ export function PublicFileShell({
 							key={item.id}
 							css={{
 								display: 'inline-flex',
-								gap: 7,
+								gap: spacing.sm,
 								alignItems: 'center',
 								minWidth: 0,
 								maxWidth:
@@ -161,7 +163,7 @@ export function PublicFileShell({
 				<div
 					css={{
 						display: 'flex',
-						gap: 5,
+						gap: spacing.xs,
 						alignItems: 'center',
 						marginLeft: 'auto',
 					}}
@@ -188,19 +190,19 @@ export function PublicFileShell({
 				{directory ? (
 					<div
 						css={{
+							...stackCss('lg'),
 							width: '100%',
 							maxWidth: 1040,
 							boxSizing: 'border-box',
 							marginInline: 'auto',
-							padding: 'clamp(18px, 4vw, 32px) clamp(14px, 4vw, 24px)',
+							padding: `clamp(${spacing.md}, 4vw, ${spacing.xl}) clamp(${spacing.md}, 4vw, ${spacing.lg})`,
 						}}
 					>
 						<div
 							css={{
 								display: 'flex',
-								gap: 12,
+								gap: spacing.md,
 								alignItems: 'center',
-								marginBottom: 24,
 							}}
 						>
 							<ShareIcon kind="folder" />
@@ -225,9 +227,9 @@ export function PublicFileShell({
 										href={href(item.id)}
 										css={{
 											display: 'flex',
-											gap: 12,
+											gap: spacing.md,
 											alignItems: 'center',
-											padding: '13px 8px',
+											padding: `${spacing.md} ${spacing.sm}`,
 											borderBottom: `1px solid ${colors.borderSubtle}`,
 											fontSize: 14,
 											color: colors.text,
@@ -257,7 +259,13 @@ export function PublicFileShell({
 								))
 							)}
 						</div>
-						<p css={{ color: colors.textMuted, fontSize: 12, marginTop: 20 }}>
+						<p
+							css={{
+								color: colors.textMuted,
+								fontSize: 12,
+								margin: 0,
+							}}
+						>
 							Shared by @{scope.orgSlug}
 						</p>
 					</div>
@@ -271,10 +279,10 @@ export function PublicFileShell({
 									maxWidth: 880,
 									width: '100%',
 									boxSizing: 'border-box',
-									padding: '12px 28px 32px',
+									padding: `${spacing.md} ${spacing.xl} ${spacing.xl}`,
 									marginInline: 'auto',
 									display: 'grid',
-									gap: 4,
+									gap: spacing.xs,
 								}}
 							>
 								{items.map((item) => (
@@ -312,16 +320,22 @@ export function SharedFileUnavailable() {
 	return (
 		<div
 			css={{
-				minHeight: '100dvh',
+				minHeight: 'calc(100dvh - var(--desktop-toolbar-height, 0px))',
 				display: 'grid',
 				placeItems: 'center',
 				background: colors.background,
 				color: colors.text,
-				padding: 24,
+				padding: spacing.lg,
 				boxSizing: 'border-box',
 			}}
 		>
-			<div css={{ maxWidth: 360, textAlign: 'center' }}>
+			<div
+				css={{
+					...stackCss('md', 'center'),
+					maxWidth: 360,
+					textAlign: 'center',
+				}}
+			>
 				<span
 					aria-label="Kody"
 					css={{ display: 'inline-block', width: 96, height: 28 }}
@@ -329,13 +343,22 @@ export function SharedFileUnavailable() {
 						__html: kodyLogoOutlinedSvgMarkup('currentColor'),
 					}}
 				/>
-				<h1 css={{ fontSize: 22, marginTop: 28 }}>This link is unavailable</h1>
-				<p css={{ fontSize: 14, lineHeight: 1.6, color: colors.textMuted }}>
+				<h1 css={{ fontSize: 22, margin: `${spacing.md} 0 0` }}>
+					This link is unavailable
+				</h1>
+				<p
+					css={{
+						fontSize: 14,
+						lineHeight: 1.6,
+						color: colors.textMuted,
+						margin: 0,
+					}}
+				>
 					Ask the sender for a new link or a direct invitation.
 				</p>
-				<SiteLink href="/login" css={shareActionCss}>
+				<Button href="/login" variant="secondary" size="sm">
 					Sign in to Kody <ShareIcon kind="arrow" />
-				</SiteLink>
+				</Button>
 			</div>
 		</div>
 	)

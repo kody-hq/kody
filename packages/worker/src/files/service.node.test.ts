@@ -2,6 +2,10 @@ import { setFeatureFlagOrgOverride } from '#worker/feature-flags/service.ts'
 import { resolvePublicFileScope } from './public-links.ts'
 import { filesDomain } from '#mcp/capabilities/files/domain.ts'
 import type { FileMetadata } from '#universal/files.ts'
+import {
+	workspacePageMediaType,
+	writeWorkspacePage,
+} from '#universal/workspace-page.ts'
 import { inviteCreateCapability } from '#mcp/capabilities/access/invites.ts'
 import { fileInvitationOffer, acceptFileInvitation } from './invitations.ts'
 import { createProfile, revokeProfile } from '#worker/profiles/service.ts'
@@ -30,8 +34,8 @@ import { authorizeGrantTarget } from '#mcp/capabilities/access/shared.ts'
 import {
 	deleteFile,
 	getFile,
-	getFileDescriptor,
 	getFileAsset,
+	listFileDirectory,
 	listFiles,
 	writeFile,
 	manageFile,
@@ -76,12 +80,25 @@ async function fixture() {
 	const store = {
 		revision: vi.fn(async () => null),
 		objectProvider: vi.fn(async () => null),
-		storageStatus: vi.fn(async () => ({ active: null, providers: [] })),
+		storageUsage: vi.fn(async () => ({
+			includedBytes: 1048576,
+			usedBytes: 0,
+			external: false,
+		})),
 		list: vi.fn(async () => [file, hidden]),
 		metadata: vi.fn(
 			async (_owner: string, _id: string): Promise<FileMetadata> => file,
 		),
-		read: vi.fn(async () => ({ ...file, content: 'private text' })),
+		read: vi.fn(
+			async (
+				_owner: string,
+				_id: string,
+				_revisionId?: string,
+			): Promise<FileMetadata & { content: string }> => ({
+				...file,
+				content: 'private text',
+			}),
+		),
 		write: vi.fn(async (input) => ({
 			ok: true as const,
 			file: { ...file, id: input.fileId, content: input.content },
@@ -226,12 +243,34 @@ test('grant management cannot bypass a restricted ancestor through a direct chil
 	}
 })
 
+test('file listing reuses the permission tree and includes trash only on request', async () => {
+	const f = await fixture()
+	try {
+		const trashed = { ...f.file, trashedAt: '2026-12-01T00:00:00.000Z' }
+		f.store.list.mockResolvedValue([trashed, f.hidden])
+		await f.grant('file', trashed.id, ['file:read'])
+
+		expect((await listFiles(f.context())).files).toEqual([])
+		expect(f.store.list).toHaveBeenCalledTimes(1)
+		expect(
+			(await listFiles(f.context(), true)).files.map((file) => file.id),
+		).toEqual([trashed.id])
+		expect(f.store.list).toHaveBeenCalledTimes(2)
+	} finally {
+		f.sqlite.close()
+	}
+})
+
 test('file reads are filtered, and a read grant never permits writing or deleting', async () => {
 	const f = await fixture()
-	expect((await listFiles(f.context())).files).toEqual([])
+	expect(await listFiles(f.context())).toMatchObject({
+		files: [],
+		storage: { usedBytes: null },
+	})
 	await expect(getFile(f.context(), f.file.id)).rejects.toThrow()
 	expect(f.store.read).not.toHaveBeenCalled()
 	await f.grant('file', f.file.id, ['file:read'])
+	expect((await listFiles(f.context())).storage.usedBytes).toBeNull()
 	expect((await listFiles(f.context())).files.map((file) => file.id)).toEqual([
 		f.file.id,
 	])
@@ -451,19 +490,26 @@ test('a file invitation is visible only to its recipient and accepts into file a
 	f.sqlite.close()
 })
 
-test('preview descriptors enforce grants without loading file contents', async () => {
+test('binary previews enforce grants without loading file contents', async () => {
 	const f = await fixture()
-	await expect(getFileDescriptor(f.context(), f.file.id)).rejects.toThrow()
+	f.store.metadata.mockResolvedValue({
+		...f.file,
+		mediaType: 'image/png',
+		encoding: 'base64',
+	})
+	const preview = (revisionId?: string) =>
+		getFile(f.context(), f.file.id, revisionId, { streamBinary: true })
+	await expect(preview()).rejects.toThrow()
 	expect(f.store.metadata).not.toHaveBeenCalled()
 	await f.grant('file', f.file.id, ['file:read'])
-	expect(await getFileDescriptor(f.context(), f.file.id)).toMatchObject({
+	expect(await preview()).toMatchObject({
 		file: { id: f.file.id, content: '' },
 		access: { write: false, delete: false },
 	})
 	expect(f.store.read).not.toHaveBeenCalled()
-	await expect(
-		getFileDescriptor(f.context(), f.file.id, crypto.randomUUID()),
-	).rejects.toThrow('File revision not found')
+	await expect(preview(crypto.randomUUID())).rejects.toThrow(
+		'File revision not found',
+	)
 })
 
 test('private range reads authorize once, use the owning namespace, and do not decode file bodies', async () => {
@@ -587,8 +633,193 @@ test('folder contributors can create inside their folder without root creation a
 			f.context(f.reader, null),
 		)
 	await expect(createChild(folder.id)).resolves.toMatchObject({ ok: true })
-	await expect(createChild()).rejects.toThrow(/access/)
-	await expect(createChild(f.hidden.id)).rejects.toThrow(/access/)
+	await expect(createChild()).rejects.toMatchObject({
+		code: 'missing_permission',
+		message: expect.stringMatching(/^Missing file:create\. An org Owner /),
+	})
+	await expect(createChild(f.hidden.id)).rejects.toThrow(
+		`Missing file:write on file "${f.hidden.id}". An org Owner can grant it.`,
+	)
+	await expect(createChild(crypto.randomUUID())).rejects.toThrow(
+		'Parent page or directory not found.',
+	)
 	expect(f.store.write).toHaveBeenCalledTimes(1)
 	f.sqlite.close()
+})
+
+const genericDenial = 'You do not have access to this file operation.'
+
+test('a missing file or ancestor reads as not found, not as a permission denial', async () => {
+	const f = await fixture()
+	try {
+		const orphan = { ...f.file, parentId: crypto.randomUUID() }
+		f.store.metadata.mockImplementation(async (_owner, id) =>
+			id === orphan.id ? orphan : (null as unknown as FileMetadata),
+		)
+		await f.grant('file', f.hidden.id, ['file:read'])
+		const missing = getFile(f.context(), crypto.randomUUID())
+		await expect(missing).rejects.toThrow('File not found.')
+		await expect(missing).rejects.not.toThrow(genericDenial)
+		await expect(getFile(f.context(), orphan.id)).rejects.toThrow(
+			'Parent page or directory not found.',
+		)
+		await expect(listFileDirectory(f.context(), orphan.id)).rejects.toThrow(
+			'Parent page or directory not found.',
+		)
+		expect(f.store.read).not.toHaveBeenCalled()
+	} finally {
+		f.sqlite.close()
+	}
+})
+
+test('file denials surface the authorizer message instead of a generic sentence', async () => {
+	const f = await fixture()
+	try {
+		await expect(getFile(f.context(), f.file.id)).rejects.toMatchObject({
+			name: 'AuthorizationError',
+			code: 'missing_permission',
+			message: expect.stringMatching(/^Missing file:read\. An org Owner /),
+		})
+		const directory = { ...f.file, accessMode: 'restricted' as const }
+		f.store.metadata.mockResolvedValue(directory)
+		await f.grant('org', f.owner, ['file:read'])
+		await expect(listFileDirectory(f.context(), directory.id)).rejects.toThrow(
+			`Missing file:read on file "${directory.id}". An org Owner can grant it.`,
+		)
+		f.store.metadata.mockResolvedValue(f.file)
+		await f.grant('file', f.file.id, ['file:read'])
+		const write = writeFile(f.context(), {
+			file_id: f.file.id,
+			write_id: crypto.randomUUID(),
+			base_revision_id: f.file.revisionId,
+			content: 'unauthorized',
+		})
+		await expect(write).rejects.toThrow(
+			`Missing file:write on file "${f.file.id}". An org Owner can grant it.`,
+		)
+		await expect(write).rejects.not.toThrow(genericDenial)
+		await expect(deleteFile(f.context(), f.file.id)).rejects.toThrow(
+			`Missing file:delete on file "${f.file.id}". An org Owner can grant it.`,
+		)
+		expect(f.store.write).not.toHaveBeenCalled()
+	} finally {
+		f.sqlite.close()
+	}
+})
+
+test('a profile denial names the profile grant the file operation lacks', async () => {
+	const f = await fixture()
+	try {
+		const ownerContext = f.context(f.owner, 'owner')
+		const profile = await createProfile(
+			{
+				env: f.env,
+				request: ownerContext.callerContext.request!,
+				orgId: f.owner,
+				actor: { userId: f.owner, profileId: null, isOwner: true },
+				holds: () => true,
+			},
+			{
+				name: 'file-reviewer',
+				grants: [
+					{
+						resourceType: 'file',
+						resourceId: f.file.id,
+						permissions: ['file:read'],
+					},
+				],
+			},
+		)
+		const scoped = {
+			env: f.env,
+			callerContext: createMcpCallerContext({
+				baseUrl: 'http://localhost',
+				source: { kind: 'session' },
+				user: ownerContext.callerContext.user,
+				orgBinding: {
+					org: { id: ownerIdFromStored(f.owner), slug: 'file-owner' },
+					role: 'owner',
+				},
+				profileId: profile.id,
+			}),
+		}
+		await expect(
+			writeFile(scoped, {
+				file_id: f.file.id,
+				write_id: crypto.randomUUID(),
+				base_revision_id: f.file.revisionId,
+				content: 'no access',
+			}),
+		).rejects.toMatchObject({
+			code: 'profile_grant',
+			message: `Profile "file-reviewer" was not granted file:write on file "${f.file.id}". The person it acts for can grant it with accessGrant (resource_type "file", subject_type "profile", subject_id the profile id).`,
+		})
+	} finally {
+		f.sqlite.close()
+	}
+})
+
+test('a page patch that cannot apply returns the current version and page without writing', async () => {
+	const f = await fixture()
+	try {
+		const kept = crypto.randomUUID(),
+			added = crypto.randomUUID(),
+			olderRevisionId = crypto.randomUUID()
+		const head = writeWorkspacePage([
+			{ id: kept, kind: 'paragraph', text: 'Kept' },
+			{ id: added, kind: 'paragraph', text: 'Added later' },
+		])
+		f.store.read.mockImplementation(
+			async (_owner: string, _id: string, revisionId?: string) => {
+				if (
+					revisionId &&
+					revisionId !== f.file.revisionId &&
+					revisionId !== olderRevisionId
+				)
+					throw new Error('File revision not found.')
+				return {
+					...f.file,
+					mediaType: workspacePageMediaType,
+					content:
+						revisionId === olderRevisionId
+							? writeWorkspacePage([
+									{ id: kept, kind: 'paragraph', text: 'Kept' },
+								])
+							: head,
+				}
+			},
+		)
+		const patch = (base_revision_id: string, block_id: string) =>
+			patchPage(f.context(f.owner, 'owner'), {
+				file_id: f.file.id,
+				write_id: crypto.randomUUID(),
+				base_revision_id,
+				operations: [{ kind: 'move', block_id, after_id: null }],
+			})
+		const current = {
+			ok: false,
+			code: 'invalid_patch',
+			current_revision_id: f.file.revisionId,
+			current: head,
+		}
+		const missing = crypto.randomUUID()
+		expect(await patch(f.file.revisionId, missing)).toEqual({
+			...current,
+			operation_index: 0,
+			message: `operations[0]: No block has id ${missing}. Use an id from the current page.`,
+		})
+		expect(await patch(olderRevisionId, added)).toMatchObject({
+			...current,
+			operation_index: 0,
+			message: expect.stringContaining('rebuild it from current'),
+		})
+		expect(await patch(crypto.randomUUID(), kept)).toMatchObject({
+			...current,
+			operation_index: null,
+			message: expect.stringContaining('base_revision_id is not a version'),
+		})
+		expect(f.store.write).not.toHaveBeenCalled()
+	} finally {
+		f.sqlite.close()
+	}
 })

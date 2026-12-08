@@ -1,19 +1,22 @@
 /** @jsxImportSource @emotion/react */
+import { Button } from './button.tsx'
 import {
-	useEffect,
-	useLayoutEffect,
+	useCallback,
 	useRef,
 	useState,
 	useSyncExternalStore,
 	type ReactNode,
 } from 'react'
+import { useExternalInstanceSync } from '../lib/primitives.ts'
 import { useResponsiveSidebar } from './use-responsive-sidebar.ts'
 import { parseSidebarPreferences } from '#universal/sidebar-preferences.ts'
 import {
 	useSidebarPreferences,
 	saveSidebarPreferences,
 } from './sidebar-preferences.tsx'
-import { colors } from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
+import { renderIcon } from './icon.tsx'
+import { ResizeSeparator } from './resize-separator.tsx'
 
 const key = 'kody.files.explorer'
 const defaults = { width: 232, hidden: false }
@@ -44,9 +47,10 @@ function read() {
 }
 function subscribe(listener: () => void) {
 	listeners.add(listener)
+	saveSidebarPreferences({ explorer: read() })
 	const storage = (event: StorageEvent) => {
 		if (event.key === key) {
-			read()
+			saveSidebarPreferences({ explorer: read() })
 			listener()
 		}
 	}
@@ -68,38 +72,6 @@ function update(changes: Partial<typeof defaults>) {
 	}
 	for (const listener of listeners) listener()
 }
-const control = {
-	display: 'grid',
-	placeItems: 'center',
-	width: 28,
-	height: 28,
-	padding: 0,
-	border: 0,
-	borderRadius: 4,
-	background: 'transparent',
-	color: colors.textMuted,
-	cursor: 'pointer',
-	'&:hover': {
-		background: `color-mix(in srgb, ${colors.text} 8%, transparent)`,
-	},
-}
-function PanelIcon({ open }: { open: boolean }) {
-	return (
-		<svg
-			aria-hidden="true"
-			width="16"
-			height="16"
-			viewBox="0 0 16 16"
-			fill="none"
-			stroke="currentColor"
-			strokeWidth="1.2"
-		>
-			<rect x="1.5" y="2" width="13" height="12" rx="2" />
-			<path d="M6 2v12" />
-			<path d={open ? 'm10 5-3 3 3 3' : 'm8 5 3 3-3 3'} />
-		</svg>
-	)
-}
 export function WorkspaceExplorerLayout({
 	sidebar,
 	children,
@@ -117,10 +89,6 @@ export function WorkspaceExplorerLayout({
 		read,
 		() => initial.explorer,
 	)
-	useEffect(
-		() => saveSidebarPreferences({ explorer: preferences }),
-		[preferences],
-	)
 	const responsive = useResponsiveSidebar(
 		preferences.hidden,
 		'(max-width: 1000px)',
@@ -129,39 +97,28 @@ export function WorkspaceExplorerLayout({
 	const [flyout, setFlyout] = useState(false),
 		[available, setAvailable] = useState(800),
 		[dragWidth, setDragWidth] = useState<number | null>(null)
-	const root = useRef<HTMLDivElement>(null),
-		panel = useRef<HTMLElement>(null),
+	const panel = useRef<HTMLElement>(null),
 		trigger = useRef<HTMLButtonElement>(null)
 	const opening = useRef<ReturnType<typeof setTimeout> | undefined>(undefined),
 		closing = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
-	const drag = useRef<{
-		id: number
-		x: number
-		start: number
-		width: number
-	} | null>(null)
 	const maximum = Math.max(180, Math.min(360, Math.floor(available * 0.45)))
 	const width = Math.max(180, Math.min(maximum, dragWidth ?? preferences.width))
 	const visible = !browsing && (!hidden || flyout)
-	useLayoutEffect(() => {
-		const element = root.current
+	const root = useCallback((element: HTMLDivElement | null) => {
 		if (!element) return
 		const observer = new ResizeObserver(() =>
 			setAvailable(element.getBoundingClientRect().width),
 		)
 		observer.observe(element)
-		return () => observer.disconnect()
-	}, [])
-	useEffect(() => {
-		onVisibilityChange?.(visible)
-	}, [visible, onVisibilityChange])
-	useEffect(
-		() => () => {
+		return () => {
+			observer.disconnect()
 			clearTimeout(opening.current)
 			clearTimeout(closing.current)
-		},
-		[],
-	)
+		}
+	}, [])
+	useExternalInstanceSync(() => {
+		onVisibilityChange?.(visible)
+	}, [visible, onVisibilityChange])
 	function reveal(intent = false) {
 		clearTimeout(closing.current)
 		clearTimeout(opening.current)
@@ -207,7 +164,7 @@ export function WorkspaceExplorerLayout({
 					position: 'relative',
 					marginInline: 'calc(-1 * var(--workspace-panel-gutter, 0px))',
 					width: 'calc(100% + 2 * var(--workspace-panel-gutter, 0px))',
-					paddingInline: 12,
+					paddingInline: spacing.md,
 					borderBottom: 0,
 					'&::after': {
 						content: '""',
@@ -319,20 +276,17 @@ export function WorkspaceExplorerLayout({
 						display: 'flex',
 						flexDirection: 'column',
 						overflow: 'auto',
-						padding: 8,
-						'& > div:first-of-type': { marginInlineEnd: 24 },
+						padding: spacing.sm,
+						'& > div:first-of-type': { marginInlineEnd: spacing.lg },
 					}}
 				>
 					{sidebar}
 				</div>
-				<button
-					css={{
-						...control,
-						position: 'absolute',
-						right: 7,
-						top: 10,
-						zIndex: 1,
-					}}
+				<Button
+					variant="ghost"
+					size="xs"
+					iconOnly
+					css={{ position: 'absolute', right: 7, top: 10, zIndex: 1 }}
 					aria-label={hidden ? 'Keep file explorer open' : 'Hide file explorer'}
 					title={hidden ? 'Keep file explorer open' : 'Hide file explorer'}
 					onClick={() => {
@@ -342,98 +296,36 @@ export function WorkspaceExplorerLayout({
 						setFlyout(false)
 					}}
 				>
-					<PanelIcon open={!hidden} />
-				</button>
-				<div
-					role="separator"
-					aria-label="Resize file explorer"
-					aria-orientation="vertical"
-					aria-valuemin={180}
-					aria-valuemax={maximum}
-					aria-valuenow={width}
-					tabIndex={0}
+					{renderIcon(hidden ? 'sidebar-expand' : 'sidebar-collapse', {
+						size: '16px',
+					})}
+				</Button>
+				<ResizeSeparator
+					label="Resize file explorer"
+					value={width}
+					min={180}
+					max={maximum}
+					reset={() => 232}
+					onDrag={(value) => setDragWidth(value)}
+					onResize={(value) => update({ width: value })}
 					css={{
 						position: 'absolute',
 						right: -3,
 						top: 0,
 						bottom: 0,
 						width: 6,
-						cursor: 'col-resize',
-						touchAction: 'none',
-						'&:hover, &:focus-visible': {
-							background: `color-mix(in srgb, ${colors.text} 20%, transparent)`,
-						},
 						'@media(max-width:600px)': { display: 'none' },
-					}}
-					onDoubleClick={() => update({ width: 232 })}
-					onKeyDown={(event) => {
-						const next =
-							event.key === 'ArrowLeft'
-								? width - 16
-								: event.key === 'ArrowRight'
-									? width + 16
-									: event.key === 'Home'
-										? 180
-										: event.key === 'End'
-											? maximum
-											: null
-						if (next !== null) {
-							event.preventDefault()
-							update({ width: Math.max(180, Math.min(maximum, next)) })
-						}
-					}}
-					onPointerDown={(event) => {
-						if (event.button !== 0) return
-						event.preventDefault()
-						event.currentTarget.focus()
-						event.currentTarget.setPointerCapture(event.pointerId)
-						drag.current = {
-							id: event.pointerId,
-							x: event.clientX,
-							start: width,
-							width,
-						}
-						setDragWidth(width)
-					}}
-					onPointerMove={(event) => {
-						if (drag.current?.id !== event.pointerId) return
-						const value = Math.max(
-							180,
-							Math.min(
-								maximum,
-								drag.current.start + event.clientX - drag.current.x,
-							),
-						)
-						drag.current.width = value
-						setDragWidth(value)
-					}}
-					onPointerUp={(event) => {
-						if (drag.current?.id !== event.pointerId) return
-						update({ width: drag.current.width })
-						drag.current = null
-						setDragWidth(null)
-						if (event.currentTarget.hasPointerCapture(event.pointerId))
-							event.currentTarget.releasePointerCapture(event.pointerId)
-					}}
-					onPointerCancel={() => {
-						drag.current = null
-						setDragWidth(null)
-					}}
-					onLostPointerCapture={() => {
-						drag.current = null
-						setDragWidth(null)
 					}}
 				/>
 			</aside>
 			{children(
 				hidden && !browsing ? (
-					<button
+					<Button
 						ref={trigger}
-						css={{
-							...control,
-							flexShrink: 0,
-							background: colors.background,
-						}}
+						variant="ghost"
+						size="xs"
+						iconOnly
+						css={{ flexShrink: 0, background: colors.background }}
 						aria-label="Show file explorer"
 						title="Show file explorer"
 						aria-expanded={flyout}
@@ -447,19 +339,8 @@ export function WorkspaceExplorerLayout({
 						}}
 						onClick={() => reveal()}
 					>
-						<svg
-							aria-hidden="true"
-							width="16"
-							height="16"
-							viewBox="0 0 16 16"
-							fill="none"
-							stroke="currentColor"
-							strokeWidth="1.35"
-							strokeLinecap="round"
-						>
-							<path d="M2.5 4h11M2.5 8h11M2.5 12h11" />
-						</svg>
-					</button>
+						{renderIcon('menu', { size: '16px' })}
+					</Button>
 				) : null,
 			)}
 		</div>

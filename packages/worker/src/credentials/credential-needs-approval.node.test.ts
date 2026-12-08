@@ -1,3 +1,5 @@
+import type * as IsolatedArtifactRebuildModule from '#worker/repo/isolated-artifact-rebuild.ts'
+import type * as CapabilityApprovalServiceModule from '#worker/package-capabilities/capability-approval-service.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
@@ -15,6 +17,9 @@ const mocks = vi.hoisted(() => ({
 	computeError: null as Error | null,
 	source: null as EntitySourceRow | null,
 	publishFromExternalRef: vi.fn(),
+	stageUploadedPublishBuild: vi.fn(),
+	persistUploaded: vi.fn(),
+	advanceServingCommit: vi.fn(),
 	publishSession: vi.fn(),
 	liveSessionIds: new Set<string>(),
 	loadCapabilityApprovalSummary: vi.fn(),
@@ -30,7 +35,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('./credential-needs-closure.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof NeedsClosure>()),
 	loadPublishedCredentialNeeds: async () => mocks.before,
-	computeCredentialNeedsClosure: async () => {
+	computeCredentialNeedsForPublishOrBackfill: async () => {
 		if (mocks.computeError) throw mocks.computeError
 		return { needs: mocks.after, conflicts: [] }
 	},
@@ -49,21 +54,49 @@ vi.mock('#worker/repo/repo-session-rpc.ts', () => ({
 	repoSessionRpc: () => ({
 		publishFromExternalRef: (...args: Array<unknown>) =>
 			mocks.publishFromExternalRef(...args),
+		stageUploadedPublishBuild: (...args: Array<unknown>) =>
+			mocks.stageUploadedPublishBuild(...args),
 		publishSession: (...args: Array<unknown>) => mocks.publishSession(...args),
 	}),
 }))
 
-vi.mock('#worker/package-capabilities/capability-approval-service.ts', () => ({
-	loadCapabilityApprovalSummary: (...args: Array<unknown>) =>
-		mocks.loadCapabilityApprovalSummary(...args),
-	approvePackageCapabilitySet: (...args: Array<unknown>) =>
-		mocks.approvePackageCapabilitySet(...args),
-	CapabilityApprovalError: mocks.CapabilityApprovalError,
+vi.mock(
+	'#worker/repo/isolated-artifact-rebuild.ts',
+	async (importOriginal) => ({
+		...(await importOriginal<typeof IsolatedArtifactRebuildModule>()),
+		createIsolatedArtifactRebuildRunner: () => ({
+			persistUploaded: (...args: Array<unknown>) =>
+				mocks.persistUploaded(...args),
+			touch: async () => {},
+			discard: async () => {},
+		}),
+	}),
+)
+
+vi.mock('#worker/package-capabilities/serving-commit-advance.ts', () => ({
+	advanceServingCommit: (...args: Array<unknown>) =>
+		mocks.advanceServingCommit(...args),
 }))
+
+vi.mock(
+	'#worker/package-capabilities/capability-approval-service.ts',
+	async (importOriginal) => ({
+		capabilityReviewFingerprint: (
+			await importOriginal<typeof CapabilityApprovalServiceModule>()
+		).capabilityReviewFingerprint,
+		loadCapabilityApprovalSummary: (...args: Array<unknown>) =>
+			mocks.loadCapabilityApprovalSummary(...args),
+		approvePackageCapabilitySet: (...args: Array<unknown>) =>
+			mocks.approvePackageCapabilitySet(...args),
+		CapabilityApprovalError: mocks.CapabilityApprovalError,
+	}),
+)
 
 const {
 	describeCredentialNeedChange,
+	describeCredentialNeedForReview,
 	diffCredentialNeeds,
+	diffCredentialNeedsForPublish,
 	pausedSessionMovedMessage,
 	requireCredentialNeedsApproval,
 } = await import('./credential-needs-approval.ts')
@@ -147,6 +180,9 @@ beforeEach(() => {
 	mocks.after = []
 	mocks.computeError = null
 	mocks.publishFromExternalRef.mockReset()
+	mocks.stageUploadedPublishBuild.mockReset()
+	mocks.persistUploaded.mockReset()
+	mocks.advanceServingCommit.mockReset()
 	mocks.publishSession.mockReset()
 	mocks.liveSessionIds.clear()
 	mocks.loadCapabilityApprovalSummary.mockReset()
@@ -209,6 +245,29 @@ test('only added or reshaped needs count as a change', () => {
 	])
 })
 
+test('turning a need into a prefix slot reshapes it; dropping the prefix does not', () => {
+	const wide = need('google', { prefix: true })
+	const changes = diffCredentialNeeds([need('google')], [wide])
+	expect(changes).toEqual([
+		{
+			key: 'google',
+			change: 'changed',
+			before: { kind: 'secret', provider: 'resend', multiple: false },
+			after: {
+				kind: 'secret',
+				provider: 'resend',
+				multiple: false,
+				prefix: true,
+			},
+		},
+	])
+	expect(describeCredentialNeedChange(changes[0]!)).toContain(
+		'names that start with this key and a hyphen',
+	)
+	expect(diffCredentialNeeds([wide], [need('google')])).toEqual([])
+	expect(diffCredentialNeeds([wide], [wide])).toEqual([])
+})
+
 test('turning on owner credentials for visitors reshapes a need; turning it off does not', () => {
 	const shared = need('DB', { ownerCredentialForVisitors: true })
 	const changes = diffCredentialNeeds([need('DB')], [shared])
@@ -258,6 +317,15 @@ test('switching who supplies a need reshapes it; dropping publisher sharing does
 			diffCredentialNeeds([publisher], [executor])[0]!,
 		),
 	).toContain('each person who uses it supplies their own, optional')
+})
+
+test('review copy explains an open credential kind without repeating its key', () => {
+	expect(
+		describeCredentialNeedForReview(
+			{ provider: 'reporting', multiple: false },
+			'reporting',
+		),
+	).toBe('Needs a credential · any kind that can make requests')
 })
 
 test('a private package publishes credential-need changes without approval; internet-visible still pauses', async () => {
@@ -360,6 +428,39 @@ test('a needs change queues one pending approval per package; unchanged, removed
 			publishedCommit: 'commit-later',
 		}),
 	).resolves.toEqual([])
+})
+
+test('compute-only credential delta shares the publish pause conditions without queuing approval', async () => {
+	const visible = await setup({ internetVisible: true })
+	mocks.before = [need('OLD')]
+	mocks.after = [need('NEW')]
+	const changes = await diffCredentialNeedsForPublish({
+		env: visible.env,
+		source: visible.source,
+		pendingCommit: 'commit-new',
+		files: { 'package.json': manifestContent },
+	})
+	expect(changes).toMatchObject([{ key: 'NEW', change: 'added' }])
+	await expect(
+		loadPendingPackageApprovals({
+			env: visible.env,
+			ownerUserId: ownerId,
+			packageId: visible.packageId,
+			publishedCommit: 'commit-old',
+		}),
+	).resolves.toEqual([])
+
+	const privatePackage = await setup({ internetVisible: false })
+	mocks.before = [need('OLD')]
+	mocks.after = [need('NEW')]
+	await expect(
+		diffCredentialNeedsForPublish({
+			env: privatePackage.env,
+			source: privatePackage.source,
+			pendingCommit: 'commit-new',
+			files: { 'package.json': manifestContent },
+		}),
+	).resolves.toBeNull()
 })
 
 test('approving needs on a private package does not pin internet-visible capabilities', async () => {
@@ -541,7 +642,6 @@ test('approving publishes the paused commit past the pause; a moved base superse
 			expectedHead: 'commit-new',
 			allowForce: false,
 			destructiveOverwriteConfirmed: false,
-			allowLockedPublish: true,
 			credentialNeedsApproved: true,
 			rebuildPackageArtifacts: true,
 			deferBundleCheckToRebuild: true,
@@ -633,6 +733,92 @@ test('approving publishes the paused commit past the pause; a moved base superse
 	)
 })
 
+test('approval resumes the sealed upload for a paused commit instead of rebuilding on Kody', async () => {
+	const t = await setup()
+	mocks.after = [need('NEW')]
+	const pauseInput = {
+		env: t.env,
+		source: t.source,
+		pendingCommit: 'commit-paused',
+		files: { 'package.json': manifestContent },
+		requestedByUserId: 'person-publisher',
+	}
+	const cloudPause = await requireCredentialNeedsApproval(pauseInput)
+	const offloadPause = await requireCredentialNeedsApproval({
+		...pauseInput,
+		pausedExternalPublish: {
+			allowForce: false,
+			destructiveOverwriteConfirmed: false,
+			uploadedBuildId: 'pb_local',
+		},
+	})
+	expect(offloadPause?.requestId).toBe(cloudPause?.requestId)
+	mocks.publishFromExternalRef
+		.mockResolvedValueOnce({
+			status: 'published',
+			published_commit: 'commit-paused',
+		})
+		.mockResolvedValueOnce({
+			status: 'already_published',
+			published_commit: 'commit-paused',
+		})
+	const uploadedTarget = {
+		kind: 'module',
+		bundleKind: 'module',
+		artifactName: '.',
+		entryPoint: 'src/index.ts',
+	}
+	mocks.stageUploadedPublishBuild.mockResolvedValue({
+		ok: true,
+		stagingKey: 'repo-artifact-rebuild-staging:v1:owner:stage',
+		targets: [{ target: uploadedTarget, uploadedBytes: 1 }],
+	})
+	mocks.persistUploaded
+		.mockRejectedValueOnce(new Error('artifact storage unavailable'))
+		.mockResolvedValueOnce({
+			ok: true,
+			message: 'stored',
+			results: [{ ok: true, message: 'stored', target: uploadedTarget }],
+		})
+	const approve = () =>
+		approveCredentialNeedsRequest({
+			env: t.env,
+			request: new Request('https://kody.test/approve'),
+			savedPackage: {
+				id: t.packageId,
+				sourceId: t.source.id,
+				isInternetVisible: true,
+			} as SavedPackageRecord,
+			ownerUserId: ownerId,
+			actorUserId: 'person-approver',
+			requestId: offloadPause!.requestId,
+		})
+	await expect(approve()).rejects.toThrow('artifact storage unavailable')
+	expect(mocks.approvePackageCapabilitySet).not.toHaveBeenCalled()
+	expect(mocks.advanceServingCommit).not.toHaveBeenCalled()
+	mocks.source = { ...t.source, published_commit: 'commit-paused' }
+
+	await expect(approve()).resolves.toEqual({ ok: true })
+	expect(mocks.publishFromExternalRef).toHaveBeenLastCalledWith(
+		expect.objectContaining({
+			rebuildPackageArtifacts: false,
+			uploadedBuildId: 'pb_local',
+			expectedHead: 'commit-paused',
+			requestedByUserId: 'person-publisher',
+		}),
+	)
+	expect(mocks.stageUploadedPublishBuild).toHaveBeenLastCalledWith(
+		expect.objectContaining({
+			buildId: 'pb_local',
+			publishedCommit: 'commit-paused',
+			sourceId: t.source.id,
+		}),
+	)
+	expect(mocks.advanceServingCommit).toHaveBeenCalledWith(
+		expect.objectContaining({ commit: 'commit-paused' }),
+	)
+})
+
 test('approving a paused session publish re-runs that session at the paused commit', async () => {
 	const t = await setup({ internetVisible: true })
 	const savedPackage = {
@@ -697,7 +883,6 @@ test('approving a paused session publish re-runs that session at the paused comm
 			sessionId: 'source-sync-1',
 			force: true,
 			destructiveOverwriteConfirmed: true,
-			allowLockedPublish: true,
 			credentialNeedsApproved: true,
 			expectedHeadCommit: 'commit-paused',
 		}),

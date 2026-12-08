@@ -2,8 +2,6 @@ import {
 	executionContextsFlagKey,
 	featureFlagDefinitions,
 	mcpEventsExtensionFlagKey,
-	mcpSkillsExtensionFlagKey,
-	profilesFlagKey,
 	publishOffloadFlagKey,
 	type FeatureFlagKey,
 } from './registry.ts'
@@ -54,25 +52,6 @@ export const selfServeExperiments = [
 		linkedFlagKeys: [publishOffloadFlagKey],
 	},
 	{
-		id: 'profiles',
-		flagKey: profilesFlagKey,
-		title: 'Profiles',
-		summary:
-			'Give an agent or bot its own identity in an org, with only the access you hand it, an optional expiry, and sub-profiles for the agents it starts. A profile only reaches what you and every parent profile granted it, including packages shared with it from their Collaborators tab.',
-		docsSlug: 'profiles',
-		stage:
-			'Early access: mint a token for a profile (tokenCreate profile_id) or hand a sub-agent its own sub-profile (profileHandoff).',
-	},
-	{
-		id: 'package-skills',
-		flagKey: mcpSkillsExtensionFlagKey,
-		title: 'Package skills over MCP',
-		summary:
-			'Serve the Agent Skills your packages ship (skills/<name>/SKILL.md) to MCP hosts that support Skills over MCP. Publishing skills works without this.',
-		docsSlug: 'package-skills',
-		stage: 'Draft MCP extension: host support is partial.',
-	},
-	{
 		id: 'mcp-events',
 		flagKey: mcpEventsExtensionFlagKey,
 		title: 'MCP Events',
@@ -121,8 +100,8 @@ export const notSelfServeExperimentFlags: Partial<
 > = {
 	'files-workspace':
 		'Architecture review and controlled experimenter rollout are required before self-serve access.',
-	'repo-push-queue':
-		'Infrastructure kill switch evaluated per repo, not a user-facing feature.',
+	'ci-oidc-exchange':
+		'Gates a credential authority boundary (CI tokens become profile tokens), so orgs are enrolled deliberately rather than self-serve.',
 	'publish-offload':
 		'Turned on and off with the execution-contexts experiment (its linkedFlagKeys), so publishing from a context needs no second opt-in.',
 }

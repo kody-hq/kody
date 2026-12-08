@@ -63,6 +63,7 @@ async function createTeamEnv() {
 		now,
 	)
 	insertGrantPermission.run('grant-write', 'package:write')
+	insertGrantPermission.run('grant-write', 'package:publish')
 	return {
 		APP_DB: createD1FromSqlite(sqlite),
 	} as unknown as Env
@@ -105,7 +106,7 @@ test('team package lock returns an outcome and persists the lock in the owning o
 		packageId: 'pkg-team',
 	})
 	expect(response?.status).toBe(200)
-	expect(response.data).toEqual({ ok: true, packageId: 'pkg-team' })
+	expect(response.data).toMatchObject({ ok: true, packageId: 'pkg-team' })
 	const persisted = await env.APP_DB.prepare(
 		'SELECT id, user_id, kody_id, name, locked_at FROM saved_packages WHERE id = ?',
 	)

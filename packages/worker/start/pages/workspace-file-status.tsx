@@ -1,6 +1,6 @@
 /** @jsxImportSource @emotion/react */
-import { colors } from '#universal/styles/tokens.ts'
-import { getSecondaryButtonCss } from '#universal/styles/style-primitives.ts'
+import { Button } from '../components/button.tsx'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 
 export function WorkspaceFileStatus({
 	message,
@@ -10,18 +10,17 @@ export function WorkspaceFileStatus({
 	action?: { label: string; href: string } | { label: string; run: () => void }
 }) {
 	const control = {
-		...getSecondaryButtonCss(),
 		fontSize: 12,
 		minHeight: 28,
-		padding: '4px 10px',
+		padding: `${spacing.xs} ${spacing.sm}`,
 	}
 	return (
 		<div
 			css={{
 				display: 'grid',
 				justifyItems: 'center',
-				gap: 12,
-				padding: '28px 16px',
+				gap: spacing.md,
+				padding: `${spacing.xl} ${spacing.md}`,
 				textAlign: 'center',
 			}}
 		>
@@ -33,13 +32,25 @@ export function WorkspaceFileStatus({
 			</p>
 			{action &&
 				('href' in action ? (
-					<a css={control} href={action.href}>
+					<Button
+						variant="secondary"
+						size="md"
+						reloadDocument
+						css={control}
+						href={action.href}
+					>
 						{action.label}
-					</a>
+					</Button>
 				) : (
-					<button type="button" css={control} onClick={action.run}>
+					<Button
+						type="button"
+						variant="secondary"
+						size="md"
+						css={control}
+						onClick={action.run}
+					>
 						{action.label}
-					</button>
+					</Button>
 				))}
 		</div>
 	)

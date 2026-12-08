@@ -64,7 +64,7 @@ export type RepoPushQueueLimits = {
 	busyBackoffMs: ReadonlyArray<number>
 }
 
-export const defaultRepoPushQueueLimits: RepoPushQueueLimits = {
+const defaultRepoPushQueueLimits: RepoPushQueueLimits = {
 	budgetMs: repoPushQueueBudgetMs,
 	bodyLimitBytes: artifactsReceivePackBodyLimitBytes,
 	chunkBytes: repoPushQueueChunkBytes,
@@ -156,11 +156,13 @@ class BodyTimeoutError extends Error {}
  * landed. One push at a time is sent to Artifacts; Artifacts busy responses
  * (writers outside this queue) are retried with jittered backoff. Before each
  * send, command old-oids are checked against tips this queue last landed; when
- * every command is already known-stale the queue answers `ng <ref> fetch first`
- * without an Artifacts exchange. Every push has a 90s budget from arrival; the
- * deadline is checked before each send. An attempt already in flight is never
- * aborted by the budget: cutting a pack off mid-upload is worse than finishing
- * it.
+ * the client asked for report-status and every command is already known-stale
+ * the queue answers `ng <ref> fetch first` without an Artifacts exchange.
+ * Clients that did not request report-status still send. Every push has a 90s
+ * budget from arrival; the deadline is checked before each send. An attempt
+ * already in flight is not aborted at that 90s mark (cutting a pack off
+ * mid-upload is worse than finishing it), but a stalled exchange is aborted
+ * after {@link RepoPushQueueLimits.responseGraceMs}, including during upload.
  *
  * Shutdown: Cloudflare stops an outgoing instance's storage access when a
  * new version takes over, and lets requests that do not touch storage
@@ -262,6 +264,7 @@ export class RepoPushQueue {
 			if (error instanceof QueueFullError) {
 				return this.#reject('full', { waitMs: 0 })
 			}
+			console.info('repo-push-queue-enqueue-land', error)
 			return this.#reject('unavailable', { waitMs: 0 })
 		} finally {
 			this.#landingCount -= 1
@@ -359,13 +362,15 @@ export class RepoPushQueue {
 		} catch (error) {
 			this.#reservedBytes -= Math.min(reserved, this.#reservedBytes)
 			if (inFlight) {
+				// Only waits for the flush to settle; the land error is rethrown below.
 				await (inFlight as Promise<unknown>).catch(() => {})
 			}
 			if (reader) {
 				try {
 					await reader.cancel()
-				} catch {
+				} catch (cancelError) {
 					// already errored or closed
+					console.info('repo-push-queue-land-cancel-reader', cancelError)
 				}
 			}
 			await this.#deleteQuietly(id, chunkCount + 1)
@@ -380,8 +385,12 @@ export class RepoPushQueue {
 		const next = this.#waiting.shift()
 		if (!next) return
 		this.#running = next
+		// oxlint-disable-next-line kody-custom/no-floating-promise -- The active request awaits next.settle while this chain drains and advances the queue.
 		void this.#process(next)
-			.catch(() => this.#reject('unavailable', { entry: next }))
+			.catch((error: unknown) => {
+				console.info('repo-push-queue-pump-process', error)
+				return this.#reject('unavailable', { entry: next })
+			})
 			.then(async (response) => {
 				next.settle(response)
 				await this.#deleteQuietly(next.id, next.chunkCount)
@@ -399,7 +408,8 @@ export class RepoPushQueue {
 		if (entry.bytes <= this.#limits.inMemorySendBytes) {
 			try {
 				loaded = await this.#loadChunks(entry)
-			} catch {
+			} catch (error) {
+				console.info('repo-push-queue-process-load-chunks', error)
 				return this.#reject('unavailable', { entry })
 			}
 		}
@@ -427,7 +437,8 @@ export class RepoPushQueue {
 				stats,
 				parsed?.commands ?? null,
 			)
-		} catch {
+		} catch (error) {
+			console.info('repo-push-queue-process-exchange', error)
 			return this.#reject('unavailable', {
 				entry,
 				waitMs: (stats.firstSendAt ?? this.#now()) - entry.landedAt,
@@ -450,7 +461,8 @@ export class RepoPushQueue {
 			const prefix = await this.#loadCommandPrefix(entry, loaded)
 			if (!prefix) return null
 			return parseReceivePackCommands(prefix)
-		} catch {
+		} catch (error) {
+			console.info('repo-push-queue-peek-commands', error)
 			return null
 		}
 	}
@@ -635,10 +647,11 @@ export class RepoPushQueue {
 	async #deleteQuietly(id: string, chunkCount: number) {
 		try {
 			await this.#store.deleteEntry(id, chunkCount)
-		} catch {
+		} catch (error) {
 			// A fenced (replaced) instance cannot delete; the new instance
 			// clears leftovers when it starts.
 			this.#log({ event: 'abandoned-cleanup-failed', entryId: id })
+			console.info('repo-push-queue-delete-entry', error)
 		}
 	}
 

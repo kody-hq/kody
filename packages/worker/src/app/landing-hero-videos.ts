@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { cachified } from '@epic-web/cachified'
 import { deferWork } from '#worker/deferred-work.ts'
 import { createKvCachifiedCache } from '#worker/kv-cachified.ts'
@@ -20,7 +21,7 @@ import {
 const heroVideosTtlMs = 5 * 60 * 1000
 const heroVideosStaleWhileRevalidateMs = 60 * 60 * 1000
 const youtubeFetchTimeoutMs = 2_500
-export const landingHeroVideosCacheKeyPrefix = 'landing-hero-videos:v5:'
+const landingHeroVideosCacheKeyPrefix = 'landing-hero-videos:v5:'
 
 export function buildLandingHeroVideosCacheKey(playlistId: string) {
 	return `${landingHeroVideosCacheKeyPrefix}${playlistId}`
@@ -112,7 +113,8 @@ async function fetchPlaylistItemsApi(input: {
 			pageToken = parsed.nextPageToken
 		}
 		return uniqueLandingHeroVideos(videos)
-	} catch {
+	} catch (error) {
+		reportHandledError('fetch-playlist-items-api', error)
 		return uniqueLandingHeroVideos(videos)
 	}
 }

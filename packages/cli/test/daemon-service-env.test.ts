@@ -1,3 +1,4 @@
+import type { CommandRunner } from '../src/execution-context/service.js'
 import assert from 'node:assert/strict'
 import {
 	existsSync,
@@ -73,10 +74,7 @@ async function storeContext(ecid: string) {
 function fakeSystemd() {
 	const state = { active: false, enabled: false }
 	const calls: Array<Array<string>> = []
-	const run: import('../src/execution-context/service.js').CommandRunner = (
-		command,
-		args,
-	) => {
+	const run: CommandRunner = (command, args) => {
 		calls.push([command, ...args])
 		if (command === 'loginctl') return { ok: true, stdout: 'yes\n', stderr: '' }
 		if (args[1] === 'show') {
@@ -95,9 +93,7 @@ function fakeSystemd() {
 	return { run, calls }
 }
 
-function commandEnv(
-	run: import('../src/execution-context/service.js').CommandRunner,
-) {
+function commandEnv(run: CommandRunner) {
 	const lines: Array<string> = []
 	return {
 		lines,

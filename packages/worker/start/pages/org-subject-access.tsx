@@ -1,4 +1,10 @@
 /** @jsxImportSource @emotion/react */
+import { Field } from '../components/field.tsx'
+import {
+	fieldLabelCss,
+	fieldDescriptionCss,
+} from '#universal/styles/style-primitives.ts'
+import { Button } from '../components/button.tsx'
 import type {
 	OrgGrantRevokeResult,
 	OrgSubjectAccessGrant,
@@ -15,16 +21,16 @@ import {
 } from '#universal/org-pages.ts'
 import type { OrgSubjectAccessItem } from '#universal/org-people-mutations.ts'
 import {
-	getDangerPillCss,
-	getPillButtonCss,
-} from '#universal/styles/style-primitives.ts'
-import {
 	colors,
 	radius,
 	spacing,
 	typography,
 } from '#universal/styles/tokens.ts'
-import type { QueryKey } from '@tanstack/react-query'
+import { useQuery, type QueryKey } from '@tanstack/react-query'
+import { loadOrgSubjectAccessOptions } from '#start/server/org-management'
+import { createPageQuery } from '../page-query.ts'
+import { usePageSectionVisibility } from '../components/page-section.tsx'
+import { useMatchedPageScope } from '../use-matched-page-scope.ts'
 import type { RowSelectionState } from '@tanstack/react-table'
 import { useMemo, useState } from 'react'
 import { renderIcon } from '../components/icon.tsx'
@@ -37,10 +43,6 @@ import {
 	AccountManagementShell,
 	AccountPageHeader,
 	accountActionsCss,
-	accountFieldCss,
-	accountFieldLabelCss,
-	accountFieldNoteCss,
-	accountInputCss,
 } from './account-management-components.tsx'
 import {
 	grantOrganizationSubjectAccess,
@@ -61,6 +63,8 @@ import {
 	type RecordTableColumn,
 	type RecordTableRow,
 } from './record-table.tsx'
+import { Input, Select } from '../components/input.tsx'
+import { Checkbox } from '../components/choice-controls.tsx'
 
 type Preset = OrgSubjectAccessItem['preset']
 type Message = { tone: 'info' | 'error'; text: string }
@@ -106,6 +110,11 @@ function subjectLabel(subject: AccessSubject) {
 		(subject.username ? `@${subject.username}` : subject.userId)
 	)
 }
+
+const subjectAccessOptionsQuery = createPageQuery(
+	'loadOrgSubjectAccessOptions',
+	loadOrgSubjectAccessOptions,
+)
 
 /** `user:<id>`, `team:<id>`, or `org`, as the grant mutation takes it. */
 function subjectKey(subject: AccessSubject) {
@@ -211,6 +220,18 @@ function OrgSubjectAccessContent({
 }) {
 	const [message, setMessage] = useState<Message | null>(null)
 	const subject = data.subject
+	const { actorKey } = useMatchedPageScope()
+	const { observeSection, shouldLoad } = usePageSectionVisibility()
+	const canAddAccess =
+		data.canManage && (subject.kind !== 'user' || subject.role !== 'owner')
+	const accessOptions = useQuery({
+		...subjectAccessOptionsQuery(actorKey, {
+			slug: data.org.slug,
+			subject: subjectKey(subject),
+		}),
+		enabled: canAddAccess && shouldLoad && !data.options,
+	})
+	const options = data.options ?? accessOptions.data
 	const label = subjectLabel(subject)
 	const href = subjectHref(subject, data.org.slug)
 	const direct = sortByGroup(
@@ -226,10 +247,9 @@ function OrgSubjectAccessContent({
 					grant.resourceId === result.resourceId &&
 					grant.resourceType === result.resourceType,
 			)?.resourceLabel ??
-			[
-				...(data.options?.packages ?? []),
-				...(data.options?.credentials ?? []),
-			].find((option) => option.resourceId === result.resourceId)?.label ??
+			[...(options?.packages ?? []), ...(options?.credentials ?? [])].find(
+				(option) => option.resourceId === result.resourceId,
+			)?.label ??
 			result.resourceId
 		return result.resourceType === 'app' ? `the ${known} app` : known
 	}
@@ -330,14 +350,25 @@ function OrgSubjectAccessContent({
 					/>
 				</AccountManagementPanel>
 			) : null}
-			{data.options ? (
-				<AddAccessForm
-					data={data}
-					options={data.options}
-					label={subject.kind === 'org' ? 'every member' : label}
-					queryKey={queryKey}
-					labelFor={labelFor}
-				/>
+			{canAddAccess ? (
+				<div
+					ref={observeSection}
+					css={{ minBlockSize: 1 }}
+					data-testid="access-options-section"
+				>
+					{accessOptions.isError ? (
+						<p role="status">Access options could not load.</p>
+					) : null}
+					{options ? (
+						<AddAccessForm
+							data={data}
+							options={options}
+							label={subject.kind === 'org' ? 'every member' : label}
+							queryKey={queryKey}
+							labelFor={labelFor}
+						/>
+					) : null}
+				</div>
 			) : null}
 		</AccountManagementShell>
 	)
@@ -461,10 +492,10 @@ function AccessGrantTable(props: {
 								},
 								canSelect: (row) => row.values?.canRevoke === true,
 								actions: (_selected, selectedIds) => (
-									<button
+									<Button
 										type="button"
 										data-testid="access-bulk-remove"
-										css={getDangerPillCss({ size: 'sm' })}
+										variant="danger"
 										disabled={bulk.isPending}
 										onBlur={() => setArmed(false)}
 										onKeyDown={(event) => {
@@ -500,7 +531,7 @@ function AccessGrantTable(props: {
 										{armed
 											? `Confirm remove ${selectedIds.length}`
 											: 'Remove selected'}
-									</button>
+									</Button>
 								),
 							}
 						: undefined,
@@ -536,8 +567,10 @@ function AccessGrantTable(props: {
 							</RecordTableSelect>
 						) : null}
 						{filtered ? (
-							<button
+							<Button
 								type="button"
+								variant="ghost"
+								size="sm"
 								onClick={() => {
 									setQuery('')
 									setType('')
@@ -545,7 +578,7 @@ function AccessGrantTable(props: {
 								}}
 							>
 								Clear filters
-							</button>
+							</Button>
 						) : null}
 					</>
 				}
@@ -597,7 +630,7 @@ function GrantAccessCell({
 		isEditableType(resourceType)
 	) {
 		return (
-			<select
+			<Select
 				aria-label={`Access to ${grant.resourceLabel}`}
 				data-testid="access-grant-preset"
 				value={
@@ -606,7 +639,6 @@ function GrantAccessCell({
 						: (grant.preset ?? '')
 				}
 				disabled={change.isPending}
-				data-field-ring
 				css={selectCss}
 				onChange={(event) => {
 					const preset = event.currentTarget.value as Preset
@@ -640,7 +672,7 @@ function GrantAccessCell({
 						{choice.label.split(':')[0]}
 					</option>
 				))}
-			</select>
+			</Select>
 		)
 	}
 	const groups =
@@ -681,11 +713,11 @@ function RemoveGrantButton({
 	const [armed, setArmed] = useState(false)
 	const revoke = useOrgPeopleMutation(queryKey, revokeOrganizationGrant)
 	return (
-		<button
+		<Button
 			type="button"
 			data-testid="access-grant-remove"
 			aria-label={`${armed ? 'Confirm remove' : 'Remove'} ${grant.resourceLabel}`}
-			css={getDangerPillCss({ size: 'sm' })}
+			variant="danger"
 			disabled={revoke.isPending}
 			onBlur={() => setArmed(false)}
 			onKeyDown={(event) => {
@@ -719,7 +751,7 @@ function RemoveGrantButton({
 		>
 			{renderIcon('close', { size: '1.05rem' })}
 			{armed ? 'Confirm' : 'Remove'}
-		</button>
+		</Button>
 	)
 }
 
@@ -836,35 +868,31 @@ function AddAccessForm({
 						)
 					}}
 				>
-					<label css={accountFieldCss}>
-						<span css={accountFieldLabelCss}>Organization</span>
-						<select
-							disabled
-							value={data.org.slug}
-							data-field-ring
-							css={selectCss}
-						>
+					<Field
+						label="Organization"
+						description={
+							<>
+								Access is granted inside @{data.org.slug}. Credentials are not
+								moved or copied to another organization.
+							</>
+						}
+					>
+						<Select disabled value={data.org.slug} css={selectCss}>
 							<option value={data.org.slug}>@{data.org.slug}</option>
-						</select>
-						<span css={accountFieldNoteCss}>
-							Access is granted inside @{data.org.slug}. Credentials are not
-							moved or copied to another organization.
-						</span>
-					</label>
-					<label css={accountFieldCss}>
-						<span css={accountFieldLabelCss}>Filter</span>
-						<input
+						</Select>
+					</Field>
+					<Field label="Filter">
+						<Input
 							type="search"
 							value={filter}
 							placeholder="Search packages and credentials"
 							data-testid="access-add-filter"
-							css={accountInputCss}
 							onChange={(event) => setFilter(event.currentTarget.value)}
 						/>
-					</label>
+					</Field>
 					{options.packages.length > 0 ? (
 						<fieldset css={fieldsetCss} disabled={mutation.isPending}>
-							<legend css={accountFieldLabelCss}>Packages</legend>
+							<legend css={fieldLabelCss}>Packages</legend>
 							<div css={checkListCss}>
 								{options.packages.filter(matches).map((option) => {
 									const checked = packageIds.includes(option.resourceId)
@@ -875,8 +903,7 @@ function AddAccessForm({
 												data-testid="access-add-package"
 												data-resource-id={option.resourceId}
 											>
-												<input
-													type="checkbox"
+												<Checkbox
 													checked={checked}
 													css={checkboxCss}
 													onChange={() =>
@@ -887,7 +914,7 @@ function AddAccessForm({
 													<span css={checkLabelCss}>{option.label}</span>
 													{option.detail &&
 													!option.label.includes(option.detail) ? (
-														<span css={accountFieldNoteCss}>
+														<span css={fieldDescriptionCss}>
 															{option.detail}
 														</span>
 													) : null}
@@ -898,8 +925,7 @@ function AddAccessForm({
 													css={[checkRowCss, nestedCheckCss]}
 													data-testid="access-add-app"
 												>
-													<input
-														type="checkbox"
+													<Checkbox
 														checked={appIds.includes(option.resourceId)}
 														css={checkboxCss}
 														onChange={() =>
@@ -915,12 +941,18 @@ function AddAccessForm({
 									)
 								})}
 							</div>
-							<label css={accountFieldCss}>
-								<span css={accountFieldLabelCss}>Package access</span>
-								<select
+							<Field
+								label="Package access"
+								description={
+									<>
+										Packages run with {label}'s own credential access. Add the
+										credentials those packages read too.
+									</>
+								}
+							>
+								<Select
 									value={packagePreset}
 									data-testid="access-add-package-preset"
-									data-field-ring
 									css={selectCss}
 									onChange={(event) =>
 										setPackagePreset(event.currentTarget.value as Preset)
@@ -931,17 +963,13 @@ function AddAccessForm({
 											{choice.label}
 										</option>
 									))}
-								</select>
-								<span css={accountFieldNoteCss}>
-									Packages run with {label}'s own credential access. Add the
-									credentials those packages read too.
-								</span>
-							</label>
+								</Select>
+							</Field>
 						</fieldset>
 					) : null}
 					{options.credentials.length > 0 ? (
 						<fieldset css={fieldsetCss} disabled={mutation.isPending}>
-							<legend css={accountFieldLabelCss}>Credentials</legend>
+							<legend css={fieldLabelCss}>Credentials</legend>
 							<div css={checkListCss}>
 								{options.credentials.filter(matches).map((option) => (
 									<label
@@ -950,8 +978,7 @@ function AddAccessForm({
 										data-testid="access-add-credential"
 										data-resource-id={option.resourceId}
 									>
-										<input
-											type="checkbox"
+										<Checkbox
 											checked={credentialIds.includes(option.resourceId)}
 											css={checkboxCss}
 											onChange={() =>
@@ -962,18 +989,16 @@ function AddAccessForm({
 											<span css={checkLabelCss}>{option.label}</span>
 											{option.detail &&
 											!option.label.includes(option.detail) ? (
-												<span css={accountFieldNoteCss}>{option.detail}</span>
+												<span css={fieldDescriptionCss}>{option.detail}</span>
 											) : null}
 										</span>
 									</label>
 								))}
 							</div>
-							<label css={accountFieldCss}>
-								<span css={accountFieldLabelCss}>Credential access</span>
-								<select
+							<Field label="Credential access">
+								<Select
 									value={credentialPreset}
 									data-testid="access-add-credential-preset"
-									data-field-ring
 									css={selectCss}
 									onChange={(event) =>
 										setCredentialPreset(event.currentTarget.value as Preset)
@@ -984,8 +1009,8 @@ function AddAccessForm({
 											{choice.label}
 										</option>
 									))}
-								</select>
-							</label>
+								</Select>
+							</Field>
 						</fieldset>
 					) : null}
 					{message ? (
@@ -994,11 +1019,11 @@ function AddAccessForm({
 						</AccountManagementMessage>
 					) : null}
 					<div css={accountActionsCss}>
-						<button
+						<Button
 							type="submit"
 							data-testid="access-add-save"
 							disabled={items.length === 0 || mutation.isPending}
-							css={getPillButtonCss({ size: 'sm' })}
+							variant="primary"
 						>
 							{renderIcon('plus', { size: '1.05rem' })}
 							{mutation.isPending
@@ -1006,7 +1031,7 @@ function AddAccessForm({
 								: items.length > 0
 									? `Give access to ${items.length}`
 									: 'Give access'}
-						</button>
+						</Button>
 					</div>
 				</form>
 			)}
@@ -1053,7 +1078,7 @@ const personCss = {
 
 const rowTextCss = {
 	display: 'grid',
-	gap: '0.15rem',
+	gap: spacing.xs,
 	minWidth: 0,
 	flex: '1 1 12rem',
 }
@@ -1120,8 +1145,7 @@ const formCss = {
 }
 
 const selectCss = {
-	...accountInputCss,
-	padding: '0.55rem 0.7rem',
+	padding: `${spacing.sm} ${spacing.sm}`,
 }
 
 const fieldsetCss = {
@@ -1150,7 +1174,7 @@ const checkRowCss = {
 	display: 'flex',
 	alignItems: 'flex-start',
 	gap: spacing.sm,
-	padding: '0.7rem 0.9rem',
+	padding: `${spacing.sm} ${spacing.md}`,
 	borderRadius: radius.card,
 	border: `1.5px solid ${colors.border}`,
 	backgroundColor: colors.surface,
@@ -1166,14 +1190,14 @@ const nestedCheckCss = {
 }
 
 const checkboxCss = {
-	marginTop: '0.2rem',
+	marginTop: spacing.xs,
 	accentColor: colors.primary,
 	flexShrink: 0,
 }
 
 const checkTextCss = {
 	display: 'grid',
-	gap: '0.15rem',
+	gap: spacing.xs,
 	minWidth: 0,
 }
 

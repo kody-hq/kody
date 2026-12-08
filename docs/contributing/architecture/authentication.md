@@ -41,6 +41,14 @@ Referral share links set a separate last-wins `kody_ref` cookie (one week, not
 overwrites the previous referrer. Signup persists a `referrals` row from that
 cookie. See [Referral Pro credit](./entitlements.md#referral-pro-credit).
 
+First-touch marketing attribution uses a separate first-touch-wins
+`kody_first_touch` cookie with the same conventions (one week, `Path=/`,
+`SameSite=Lax`, `Secure` on HTTPS, not `httpOnly`). The browser writes it on the
+first page view and never overwrites it, so it survives new tabs. Password and
+OAuth signup read it from the request `Cookie` header when the account is
+created, re-apply the parse caps, persist the `utm_*` and `first_touch_*`
+columns, and clear it.
+
 The cookie payload stores:
 
 - `v: 2`
@@ -101,9 +109,10 @@ choice, and email verification return to the same consent request. Every
 self-serve path requires choosing a permanent username before the account
 exists:
 
-- Password signup: the shared username field on `/signup` (prefilled from the
-  email local part as they type), with live availability, suggestions, and an
-  explicit permanence confirmation before create
+- Password signup: the shared username field on `/signup` (the person types it;
+  editing the email never fills, changes, or re-checks it), with live
+  availability, suggestions, and an explicit permanence confirmation before
+  create
 - Social signup: after the provider callback verifies the identity, the person
   lands on `/signup/choose-username` (same shared field). The verified provider
   identity is held in a short-lived signed `kody_oauth_pending` cookie (CSRF,
@@ -290,9 +299,9 @@ successful resend invalidates earlier reads. The first terminal failure fans
 `email_verification_stall_alert` lane fans `user.email_verification.stalled`.
 `/admin/users` and `adminUserList` accept `verification=stalled` for the same
 derived set. See
-[the admin events guide](../../guides/admin-events.md#useremailverificationfailed-admins)
+[the admin events guide](../../guides/admin-events.md#useremail_verificationfailed-admins)
 and
-[stalled verification](../../guides/admin-events.md#useremailverificationstalled-admins).
+[stalled verification](../../guides/admin-events.md#useremail_verificationstalled-admins).
 
 Operators can unblock a stranded signup without a raw D1 write:
 
@@ -317,13 +326,14 @@ assistant features:
   authorize URL). Users can resend the verification email and continue once the
   link succeeds; continue returns to `redirectTo` when present, otherwise
   `/onboarding`.
-- **Onboarding** (`/onboarding`): verified users only. Unverified HTML requests
-  redirect to `/pending-verification`. Loader/API data still exposes
-  `emailVerified` and withholds MCP URL/setup until verified as defense in
-  depth. `needsOnboarding` means incomplete overall setup (`!emailVerified` or
-  no MCP grant). Account keeps an inline verification card for resend/status;
-  home and account banners do not show the connect-agent callout while
-  unverified.
+- **Onboarding** (`/onboarding`): the
+  [index loader](../../../packages/worker/src/app/handlers/onboarding.ts)
+  resumes a verified user's wizard based on their connected agents and access
+  progress. It sends signed-in, unverified users to `/pending-verification`. The
+  [onboarding data builder](../../../packages/worker/src/app/onboarding-data.ts)
+  exposes `emailVerified` and withholds the personalized MCP URL and setup
+  prompts until verification. Its `needsOnboarding` flag means the email is
+  unverified or no MCP client is connected.
 - **MCP OAuth authorize**: `/oauth/authorize` rejects approval before creating a
   grant/token when the account email is unverified
   (`403 email_verification_required`). The authorize HTML is server-rendered
@@ -346,6 +356,11 @@ assistant features:
   reads `orgId` and fails closed without it. `personId` names the person the
   grant acts as; credential resolution still uses the grant subject `userId`.
   There is no feature flag.
+- [Org binding lookup](../../../packages/worker/src/orgs/repo.ts) resolves a
+  normalized slug to an active org where the person has a live membership or
+  qualifying grant. Callers resolving multiple slugs use
+  `loadOrgBindingsForSlugs`, which batches lookups within D1's parameter limit
+  and omits slugs with no binding.
 - **MCP requests**: `handleMcpRequest` in `packages/worker/src/mcp-auth.ts` is
   the single chokepoint for `/mcp`. After token validation it checks
   `users.email_verified_at` (via `isAccountEmailVerified`) and rejects
@@ -391,7 +406,7 @@ never locked out.
 
 Both are opt-in and adapted from the Epic Stack.
 
-**TOTP two-factor** (`packages/worker/src/app/two-factor.ts`):
+**TOTP two-factor** (`packages/worker/src/identity/two-factor.ts`):
 
 - The `verifications` table (Epic Stack shape: `type` + `target` with TOTP
   config) stores secrets. An active row with `type = '2fa'` and
@@ -462,23 +477,35 @@ after the restore window is `hardPurgeSoftDeletedUser`
 - Successful soft delete best-effort fans `user.deleted` to admin-owned
   packages. Successful password signup, social-login signup, and admin person
   account creation fan `user.created`. See
-  [the admin events guide](../../guides/admin-events.md#user-created-and-deleted-admins).
+  [the admin events guide](../../guides/admin-events.md#user-created-deleted-and-guest-claimed-admins).
 - The handler stamps `deleted_at`, soft-deletes sole-member orgs, and cancels
   Kody Stripe subscriptions. Restore within 30 UTC days is `restoreUserAccount`.
   The JSON body is
   `{ ok, softDeleted: true, restoreWindowDays: 30, userId, deletedAt, deletedOrgIds }`
   plus a `Set-Cookie` that destroys the session. It does not hard-delete rows or
   refund unused time. Prorated refunds run with the later hard purge.
+- Signing in to a soft-deleted account inside the restore window never issues a
+  session. Password login (`authenticateWebsite`), the provider callback, and
+  passkey verification each call `startAccountRecovery`
+  (`packages/worker/src/identity/account-recovery-operations.ts`), which sets
+  the 15-minute signed `kody_account_recovery` cookie
+  (`packages/worker/src/app/account-recovery-session.ts`) and clears any session
+  cookie. `/restore-account` shows the deletion date with "Restore my account"
+  and "Sign out". Restore calls `restoreUserAccount`, then issues the session,
+  or the `/verify` step when two-factor is on and the proof was not a passkey. A
+  provider proof can also release the deleted account to start a new one. A
+  wrong password still returns the generic 401.
 - After the 30-day restore window, the purge lane hard-deletes across the
-  surfaces below. While `SOFT_DELETE_PURGE_ENABLED` is not `true`, that lane
-  only lists soft-deleted candidates. The same lane also finishes legacy
-  deletions from the flow before soft delete: person rows left with
-  `deleting_at` set and `deleted_at` null after a cleanup step warned. Those
-  owners asked for a hard deletion and were never offered a restore window, so
-  they skip the window and the flag, and keep the lane's claim, six-hour retry
-  backoff, and `user.purge_failed` audit. The lane purges the personal org
-  graph, then re-runs `deleteUserAccount` on the fenced row; storage that is
-  already gone counts as done. The deletion is the same across:
+  surfaces below. Production sets `SOFT_DELETE_PURGE_ENABLED` to `true`. Where
+  it is not `true` (preview and test), that lane only lists soft-deleted
+  candidates. The same lane also finishes legacy deletions from the flow before
+  soft delete: person rows left with `deleting_at` set and `deleted_at` null
+  after a cleanup step warned. Those owners asked for a hard deletion and were
+  never offered a restore window, so they skip the window and the flag, and keep
+  the lane's claim, six-hour retry backoff, and `user.purge_failed` audit. The
+  lane re-runs `deleteUserAccount` on the fenced row, then purges the personal
+  org graph; storage that is already gone counts as done. The deletion is the
+  same across:
   - the user's active package workflow instances, terminated first so no step
     writes after the purge; if any termination fails, deletion stops before
     purging anything and keeps the account fenced so a retry can still find the
@@ -531,8 +558,10 @@ Related handlers:
 - `GET /login` and `GET /signup`: `packages/worker/start/routes/login.tsx` and
   `packages/worker/start/routes/signup.tsx`
 - Native sign-out function: `packages/worker/start/server/security-mutations.ts`
-- `POST /session`: `packages/worker/src/app/handlers/session.ts` for session
-  status checks
+- [`POST /session`](../../../packages/worker/src/app/handlers/session.ts):
+  session status checks, including pending organization invite counts. The
+  [website session loader](../../../packages/worker/src/app/session-info.ts)
+  skips the invite-count read by default.
 - `GET /account`: `packages/worker/start/routes/_app.account.tsx` (redirects to
   login if missing session)
 
@@ -661,21 +690,20 @@ shared host does not clear sibling apps.
 - max age is the **remaining** lifetime of the `kody_session` that minted the
   handoff (7 days, or 30 days with remember-me), snapshotted into the token as
   `sessExp` and into the cookie as `expiresAt`. Browser `Max-Age` and a
-  server-side `expiresAt` check in `readPackageAppSession` both use that
-  instant, so the package-app cookie cannot outlive the parent session.
-  Remember-me renewal on the app origin does not extend an already-issued
-  package-app cookie; a later handoff mints a new snapshot. Tokens without
-  `sessExp`, and cookies without `expiresAt`, use a 12 hour lifetime from
-  mint/`issuedAt`
+  [server-side `expiresAt` check](../../../packages/worker/src/app/package-app-session.ts)
+  both use that snapshot, not a live lookup of the parent session. Remember-me
+  renewal on the app origin does not extend an already-issued package-app
+  cookie; a later handoff mints a new snapshot. Tokens without `sessExp` use a
+  12-hour lifetime from
+  [handoff exchange](../../../packages/worker/src/app/package-app-handoff.ts).
 - signed with a **derived** secret,
   `sha256Base64Url('kody-package-app-session:v2:' + COOKIE_SECRET)`, so a value
   signed for this cookie can never verify as a `kody_session`
-- payload is `{ v: 3, stableUserId, pkgUsername, app, issuedAt, expiresAt? }` —
-  a shape the app session schema rejects, so the two cannot be confused even by
-  name substitution. Readers also accept legacy host-wide `v: 2` cookies (no
-  `app` field / unhashed name) until the next login/handoff or logout clears
-  them. New cookies always set `expiresAt`; readers treat a missing field as the
-  12 hour mint/`issuedAt` fallback above.
+- payload is `{ v: 3, stableUserId, pkgUsername, app, issuedAt, expiresAt }` — a
+  shape the app session schema rejects, so the two cannot be confused even by
+  name substitution. `expiresAt` is required. Host-wide `v: 2` cookies and
+  unhashed `__Host-kody_pkg_session` / `kody_pkg_session` names are not read
+  (#3906).
 - the `__Host-` prefix on secure requests forbids a `Domain` attribute, so
   sibling subdomains cannot plant a shadow cookie under this name
 - sibling subdomains are still same-site (until the Public Suffix List entry),
@@ -770,244 +798,122 @@ Setup and operational details: `docs/contributing/social-login.md`.
 
 ## OAuth for MCP
 
-OAuth endpoints are implemented in `packages/worker/src/oauth-handlers.ts` and
-routed from `packages/worker/src/index.ts`.
+Kody is an OAuth 2.1 plus OpenID Connect authorization-code provider
+(`@cloudflare/workers-oauth-provider`, patched in
+`patches/@cloudflare+workers-oauth-provider+1.2.1.patch`). Handlers:
+`packages/worker/src/oauth-handlers.ts`; provider options (endpoints, TTLs,
+CIMD, `onError`): `packages/worker/src/oauth-provider-options.ts`.
 
-- Authorization endpoint: `/oauth/authorize`
-- Token endpoint: `/oauth/token` (via provider; also RFC 7009 revocation)
-- Client registration: `/oauth/register` (via provider), plus Client ID Metadata
-  Documents (`clientIdMetadataDocumentEnabled` in
-  `packages/worker/src/origin-handler.ts`): a client may present an HTTPS URL as
-  its `client_id` with no registration step. Signed-in users can also mint a
-  confidential pre-registered client from `/account/mcp-oauth-clients` (Account
-  → Agents → Advanced). That page is user-minted clients, not inbound host
-  grants. Account → Agents (`/@<slug>/-/agents`) lists inbound grants from
-  `listUserGrants` (paged) joined with `lookupClient` for a best-effort label,
-  authorized time, and revoke. The account UI groups those unique `clientId`s by
-  display name, shows a public icon when the host kind already has an SVG, and
-  sorts last-used newest-first, then connected time. Timestamps are grant
-  `createdAt` (connected time) plus last-used from UserMeter
-  `inbound_mcp_connection_last_used` (successful `/mcp` bearer validation, keyed
-  by inbound OAuth `clientId`, 5-minute Durable Object debounce, `waitUntil` so
-  it is not on the awaited hot path). Unknown last-used renders as "never" and
-  is the revoke signal; Connected remains grant `createdAt`. Revoke deletes the
-  last-used row with the grant. Onboarding Step 3 completion is two known agent
-  ecosystems, not raw grant count, not unique `clientId`s, and not
-  `users.mcp_client_name`. `user_mcp_oauth_clients` stores the account-owned
-  metadata. The provider stores the secret hash in `OAUTH_KV` via
-  `env.OAUTH_PROVIDER.createClient()`. List and revoke are scoped to the owning
-  `user_id`. The plaintext secret is shown once and never written to D1. MCP
-  `2026-07-28` deprecates RFC 7591 dynamic registration in favor of CIMD, so
-  both stay enabled: clients without a pre-registered credential that do not use
-  CIMD register via `/oauth/register`. Kody patches the provider
-  (`patches/@cloudflare+workers-oauth-provider+1.2.1.patch`, modelled on
-  cloudflare/workers-oauth-provider#333) with three options wired in
-  `oauth-provider-options.ts`. `clientIdMetadataDocuments` pins Codex's
-  documents (`https://chatgpt.com/oauth/codex/client.json` and the
-  `.../oauth/codex/<callback_id>/client.json` template,
-  `packages/worker/src/oauth-known-cimd-clients.ts`): they are never fetched,
-  because chatgpt.com answers Worker fetches with 404 or 403 while serving 200
-  elsewhere. `onClientIdMetadataDocumentResolved` stashes every document that
-  validated live, in isolate memory only; after a successful token response or
-  an approved authorization the stashed document becomes the last known good
-  copy in `BUNDLE_ARTIFACTS_KV` (14 days, rewritten at most daily), so anonymous
-  lookups never write KV. `clientIdMetadataDocumentFallback`
-  (`packages/worker/src/oauth-cimd-last-known-good.ts`) runs when a live fetch
-  fails, for every lookup (authorize page, approve, code exchange, refresh):
-  timeouts, network errors, 5xx and 429 use the last known good copy for any
-  host; 401, 403 and 404 do so only for hosts known to refuse Worker fetches
-  (today chatgpt.com), because elsewhere a 4xx means the publisher withdrew the
-  document; 410 and invalid documents never fall back. ChatGPT's
-  `https://chatgpt.com/oauth/client.json` also has a built-in fallback document
-  used when no last known good copy exists. The provider validates pinned,
-  stored, and built-in documents exactly like fetched ones, and a fallback copy
-  is never re-stored, so its age only grows. When nothing resolves, the provider
-  throws `CimdFetchError`: authorize shows a "could not load this app's details"
-  card with the host, status, a Retry link, and for Codex the
-  `codex mcp login <server> --oauth-client-registration dcr` override; a DCR
-  client_id with no stored registration (`Invalid client_id` from
-  `parseAuthRequest`) shows a separate "not registered" card that tells the user
-  to log out and back in, or remove and re-add Kody. Both log
-  `oauth-authorize-unknown-client` (kind `cimd` or `dcr`, host, normalized path,
-  error type, `page_load` or `decision`) and an `authorize` failure audit row
-  with reason `unknown_client:<kind>[:<error>]:<surface>`. The token endpoint
-  still returns generic `invalid_client`, and token errors are reported through
-  `onError` with the client id (read before the provider consumes the body) and,
-  for CIMD, reason `invalid_client:cimd:<error>` plus the host and fetch reason.
-  CIMD metadata fetches rely on the `global_fetch_strictly_public` compatibility
-  flag in `packages/worker/wrangler.jsonc` for SSRF safety; the provider only
-  advertises `client_id_metadata_document_supported` when both are set. ChatGPT
-  CIMD documents prefer `private_key_jwt` while also offering `none`; the
-  provider negotiates the mutually supported public method `none` and requires
-  PKCE. `onError.internal` category `client-id-metadata-document` is reported to
-  Sentry. Authorization-server metadata advertises `S256` PKCE only.
-- Kody-as-client (user-added remote MCP servers) hosts its own CIMD at
-  `/oauth/client-metadata.json`. The document is origin-exact: `client_id`
-  matches the fetch URL, and `redirect_uris` lists
-  `{origin}/account/mcp-servers/oauth/callback`. The MCP client OAuth provider
-  sets `clientMetadataUrl` to the canonical HTTPS document URL so the SDK
-  prefers CIMD and falls back to DCR. Local `http` origins omit
-  `clientMetadataUrl`.
-- The official CLI (`@kodycodes/cli`) hosts its CIMD at
-  `/oauth/cli-client-metadata.json`. The document is origin-exact: `client_id`
-  matches the fetch URL, and `redirect_uris` lists the fixed loopback
-  `http://127.0.0.1:43742/callback` so the CLI can use SEP-991 instead of
-  deprecated DCR.
-- Supported scopes: `openid`, `profile`, `email` (additive; `openid` enables ID
-  tokens and the UserInfo endpoint). These are OIDC identity claims, not a
-  permission menu. MCP access is one grant: a valid token for this origin's
-  `/mcp` audience receives the full assistant. `/oauth/authorize` describes that
-  grant in plain language and keeps the OIDC names in a technical disclosure.
-  See [0049](../decisions/0049-no-mcp-capability-oauth-scopes.md).
-- Kody's MCP authorization server is an **OAuth 2.1 + OpenID Connect
-  Authorization Code** provider with CIMD and RFC 9728 resource metadata. Issuer
-  is the app origin (`getAppBaseUrl`). `sub` identifies the connection: personal
-  (and personal-org) grants use the account `stable_user_id`; organization
-  grants use `org:<orgId>:user:<userId>` so one person can connect both a
-  personal and an org account to the same OIDC client. Grants without `orgId`
-  fail closed on `/mcp`; refresh keeps the stamped subject. ID tokens are RS256
-  JWTs signed with `OIDC_SIGNING_PRIVATE_KEY_PEM` (`kid` =
-  `OIDC_SIGNING_KEY_ID`). Discovery: `/.well-known/openid-configuration`; JWKS:
-  `/.well-known/jwks.json`; UserInfo: `/oauth/userinfo` (Bearer access token;
-  fail-closed when email is unverified). RP-Initiated Logout: `/oauth/logout`
-  (`post_logout_redirect_uri` needs a valid `id_token_hint` and an exact
-  registered redirect URI). RFC 7009 revocation is the token endpoint
-  (`/oauth/token`); both `/.well-known/openid-configuration` and
-  `/.well-known/oauth-authorization-server` advertise that URL as
-  `revocation_endpoint`. OpenID Connect discovery also lists
-  `revocation_endpoint_auth_methods_supported` matching
-  `token_endpoint_auth_methods_supported` (`none`, `client_secret_basic`,
-  `client_secret_post`) so public clients are not left with RFC 8414's omitted
-  default of `client_secret_basic` only. Authorization-server metadata from
-  `@cloudflare/workers-oauth-provider` omits that auth-methods array. Token
-  responses from `/oauth/token` gain an `id_token` when the granted scope
-  includes `openid` (authorization_code and refresh_token grants; refresh omits
-  `nonce`). The provider handles the token path internally and does not inject
-  `env.OAUTH_PROVIDER` there (or on UserInfo/logout, which run before
-  `oauthProvider.fetch`), so those OIDC helpers come from `resolveOAuthHelpers`
-  over `OAUTH_KV`. Implicit and Hybrid response types are not advertised or
-  accepted. Authorization responses that send the client back to `redirect_uri`
-  (successful `code` redirects and OAuth/OIDC error redirects) include RFC 9207
-  `iss` equal to the discovery issuer (`getAppBaseUrl`). Authorization-server
-  metadata advertises `authorization_response_iss_parameter_supported: true`.
-  `@cloudflare/workers-oauth-provider` adds `iss` on success only when
-  `AuthRequest.issuer` is set; Kody assigns that field from `getAppBaseUrl` and
-  stamps `iss` on every outbound client redirect so a missing provider field
-  cannot omit it. Local HTML or JSON authorize errors that do not redirect to
-  the client do not include `iss`. Kody is not OpenID Certified. `/api/me`
-  remains the OAuth-protected JSON helper for grant props; it is not the OIDC
-  UserInfo endpoint.
-- On `/oauth/authorize`, unauthenticated users can log in with the same methods
-  as `/login` (password, social providers including GitHub, and passkey) inline,
-  or via top-nav / “full sign-in page” links, or create an account from **New to
-  Kody? Create an account** (and the footer signup link). Those flows preserve
-  the full authorize URL in `redirectTo` so successful login or signup returns
-  to the original OAuth request (client_id, redirect_uri, PKCE, state, scope,
-  org). After auth, `prompt=login` is stripped from that resume target so the
-  new session is not treated as signed-out on the consent screen. Password
-  signup lands on `/pending-verification` with that safe `redirectTo` preserved
-  for continue-after-verify. The authorize tab itself should stay open when the
-  email link is opened elsewhere, so the original OAuth query remains resumable.
-  Signup never auto-approves; the person clicks Approve after they return. **Try
-  it out** creates a guest person and finishes authorization in the same
-  request. Unclaimed guest sessions carry `guest` from `loadSessionInfo`.
-  Signed-in vs signed-out chrome on that page comes from the SSR-embedded app
-  session; the route does not wait on a separate browser `/session` fetch before
-  rendering approve or login. Social buttons use the same SSR-embedded provider
-  list as `/login`, so a full-document load does not wait on
-  `/auth/providers.json`. The approve control stays inert until hydration so the
-  visible button cannot submit a GET that drops `client_id`.
-- Approval is rejected before `completeAuthorization` when the account email is
-  unverified, so no grant/token is created until verification succeeds.
+| Endpoint                            | Purpose                                                                          |
+| ----------------------------------- | -------------------------------------------------------------------------------- |
+| `/oauth/authorize`                  | consent, inline login or signup, org binding                                     |
+| `/oauth/token`                      | tokens and RFC 7009 revocation (`revocation_endpoint`)                           |
+| `/oauth/register`                   | RFC 7591 DCR (kept beside CIMD; MCP `2026-07-28` deprecates it)                  |
+| `/.well-known/openid-configuration` | discovery (also `/.well-known/oauth-authorization-server`)                       |
+| `/.well-known/jwks.json`            | RS256 keys (`OIDC_SIGNING_PRIVATE_KEY_PEM`, `kid` = `OIDC_SIGNING_KEY_ID`)       |
+| `/oauth/userinfo`                   | UserInfo (bearer; fails closed on unverified email)                              |
+| `/oauth/logout`                     | RP-initiated logout (valid `id_token_hint` plus exact registered redirect)       |
+| `/oauth/client-metadata.json`       | Kody's own CIMD as an MCP client (`{origin}/account/mcp-servers/oauth/callback`) |
+| `/oauth/cli-client-metadata.json`   | CLI CIMD (loopback `http://127.0.0.1:43742/callback`, SEP-991)                   |
+| `/api/me`                           | OAuth-protected grant props JSON; not UserInfo                                   |
 
-Token lifetimes are set on the `OAuthProvider` in
-`packages/worker/src/oauth-provider-options.ts`:
+**Clients.** A client may present an HTTPS URL as `client_id` (CIMD,
+`clientIdMetadataDocumentEnabled`), register via DCR, or be a confidential
+client minted at `/account/mcp-oauth-clients` (secret hash in `OAUTH_KV`,
+plaintext shown once, metadata in `user_mcp_oauth_clients`, scoped to the owning
+`user_id`). CIMD fetches rely on the `global_fetch_strictly_public`
+compatibility flag for SSRF safety.
 
-- Access tokens keep the provider default of 1 hour
-- Refresh tokens are issued with no expiry (`refreshTokenTTL: undefined`). The
-  provider default is 30 days; omitting the option keeps that default, so the
-  explicit `undefined` is required
-- Dynamically registered clients are stored with no KV expiry
-  (`clientRegistrationTTL: undefined`). The provider default is 90 days. Clients
-  created through `OAuthHelpers.createClient()` are unexpiring. A DCR client
-  record that already has a KV TTL still expires at that instant unless the host
-  re-registers
+**Account, Agents** (`/@<slug>/-/agents`) lists inbound grants from
+`listUserGrants` joined with `lookupClient`, grouped by display name. Last used
+comes from UserMeter `inbound_mcp_connection_last_used` (stamped on successful
+`/mcp` validation, 5-minute DO debounce, `waitUntil`); "never" is the revoke
+signal. Revoke deletes that row with the grant. Onboarding step 3 counts two
+known agent ecosystems, not grants or client ids.
 
-`completeAuthorization` passes `revokeExistingGrants: false` so concurrent MCP
-hosts that share one `client_id` (OpenAI CIMD surfaces such as ChatGPT and the
-Codex app use the same client metadata URL and redirect URI) each keep a grant.
-The provider default (`true`) would delete every older grant for that
-user+client on every reconnect, which 401s `/mcp` on the sibling surface and
-fails refresh with `invalid_grant` (`grant_not_found`). After each successful
-authorization, `pruneUserClientOAuthGrants`
-(`packages/worker/src/oauth-grant-prune.ts`) keeps the newest 10 grants per
-user+client (oldest excess only). It does not prune by `createdAt` age — refresh
-tokens do not expire, so an old grant can still be actively refreshed on a
-sibling host. Revoking a grant still deletes its tokens. A `connection_pruned`
-audit event is recorded when pruning revokes anything. Token/refresh failures
-report `code` + `internal.category`/`reason` (and client id when available)
-through `onError` → `reportOAuthProviderError` without logging tokens, secrets,
-or emails.
+**CIMD resilience** (the patch adds three options):
 
-The provider still rotates refresh tokens on use and keeps only the current hash
-plus the immediately previous hash on the grant. MCP hosts on one machine often
-share one stored client and each keep their own copy of the last refresh token
-they saw, so a second host presenting the previous token must not mint a third
-token and invalidate the sibling. `packages/worker/src/oauth-refresh-family.ts`
-intercepts `POST /oauth/token` refresh grants:
+- `clientIdMetadataDocuments` pins Codex documents
+  (`oauth-known-cimd-clients.ts`); chatgpt.com refuses Worker fetches, so they
+  are never fetched.
+- `onClientIdMetadataDocumentResolved` stashes live-validated documents in
+  isolate memory; after a successful token or approval the stash becomes the
+  last known good copy in `BUNDLE_ARTIFACTS_KV` (14 days, rewritten at most
+  daily). Anonymous lookups never write KV.
+- `clientIdMetadataDocumentFallback` (`oauth-cimd-last-known-good.ts`) uses the
+  last known good copy on timeouts, network errors, 5xx and 429 for any host,
+  and on 401, 403, 404 only for hosts known to refuse Worker fetches. 410 and
+  invalid documents never fall back. Fallback copies are validated like fetched
+  ones and never re-stored.
+- Nothing resolves: `CimdFetchError` shows a "could not load this app's details"
+  card (host, status, Retry, and for Codex the
+  `codex mcp login <server> --oauth-client-registration dcr` override). An
+  unknown DCR `client_id` shows a "not registered" card. Both log
+  `oauth-authorize-unknown-client` and an `authorize` failure audit row
+  (`unknown_client:<kind>[:<error>]:<surface>`). The token endpoint still
+  returns generic `invalid_client`, reported through `onError`.
 
-- Reuse of the current family's previous refresh token returns the stored
-  current access and refresh tokens. The grant does not rotate again, even when
-  that access token is near expiry — only presenting the current refresh token
-  rotates. The sibling can then refresh with the current token.
-- A one-hour replay record keyed by the consumed refresh-token hash returns that
-  same current family when the hash still matches the grant's current token,
-  even when the stored access token is near expiry. After the next rotation the
-  old replay no longer matches and the consumed token is `invalid_grant`. The
-  one-hour TTL is maximum retention, not guaranteed acceptance.
-- Tokens that are neither current, previous, nor a still-matching replay do not
-  mint. Stolen refresh tokens therefore cannot walk the family forever; they
-  work only while they remain the current or previous token, or while a replay
-  still matches the grant's current hash.
-- Previous-token reuse and matching replay skip the isolate lock so a
-  current-token rotation cannot turn a still-valid previous token into
-  `invalid_grant`. Provider rotation for one `userId`/`grantId` pair is
-  serialized in the handling isolate. After a rotation the isolate remembers the
-  new family in memory so a waiter can reuse it even when Workers KV still
-  serves the pre-rotation miss. Isolate memory keeps only the current replay
-  entry and is dropped when the handling isolate revokes that grant. Revoke
-  marks the grant forgotten immediately so lock-skipping reuse cannot serve
-  cached tokens, then waits for any in-flight persist so a later remember cannot
-  rewrite deleted-grant tokens. That is isolate-local, not a cross-isolate
-  Durable Object lock. Two current-token refreshes that land on different
-  isolates can still race the provider before a snapshot is visible. A revoke
-  that lands on another isolate can leave residual memory until that isolate
-  exits.
-- Encrypted snapshots live in `BUNDLE_ARTIFACTS_KV` under
-  `derived-cache:v1:mcp-oauth-refresh-family:` / `-replay:` with KV TTLs of two
-  hours and one hour. Account deletion prefix-deletes the user's keys; the TTL
-  covers any key written by a refresh that races deletion. Snapshot writes are
-  best-effort: a KV or encrypt failure does not replace the provider's minted
-  response.
+**Grant model.** OIDC scopes (`openid`, `profile`, `email`) are identity claims,
+not a permission menu: a token for this origin's `/mcp` audience is the full
+assistant ([0049](../decisions/0049-no-mcp-capability-oauth-scopes.md)). Consent
+binds the grant to one org ([0064](../decisions/0064-oauth-org-binding.md)) via
+`?org=<slug>`, a hidden field for one org, or a required picker; approval stamps
+`orgId` and `personId` (`grantBindingFields`). Grants without `orgId` fail
+closed on `/mcp`. `sub` is the `stable_user_id` for personal grants and
+`org:<orgId>:user:<userId>` for org grants. Only `S256` PKCE is advertised
+(ChatGPT negotiates public method `none` with PKCE). No implicit or hybrid
+flows. Every client redirect carries RFC 9207 `iss` (`getAppBaseUrl`), stamped
+by Kody even when the provider would omit it. Kody is not OpenID Certified.
 
-`/mcp` is protected by `packages/worker/src/mcp-auth.ts`:
+**Authorize page.** Signed-out users can log in inline (password, social,
+passkey) or sign up; `redirectTo` keeps the full authorize URL, `prompt=login`
+is stripped after auth, and signup never auto-approves. **Try it out** creates a
+guest and completes in one request (claim code stored only as a SHA-256 lookup
+hash, `guest/guest-accounts.ts`). The page is SSR'd with session and provider
+list; Approve stays inert until hydration, and a `kody_hp` request without
+`client_id` is treated as an interrupted resubmit. Approval is refused before
+`completeAuthorization` when email is unverified.
 
-- Requires `Authorization: Bearer <token>`
-- Token is validated via OAuth provider helpers (`unwrapToken`)
-- Audience must match the app origin or `<origin>/mcp`
-- Token OIDC scopes are not checked for MCP capability access. Audience,
-  identity, email verification, suspension, and password-change gates apply; the
-  token is then the full assistant
-- Requests without a Bearer token return `401` with `WWW-Authenticate` carrying
-  RFC 9728 `resource_metadata` (and scopes). RFC 6750 omits `error` when
-  credentials are absent
-- A present but rejected Bearer token returns `401` with RFC 6750
-  `error="invalid_token"` plus `error_description` and the same
-  `resource_metadata`, so hosts that refresh on that challenge can do so without
-  starting a new browser login
-- The account email must be verified; unverified accounts receive a
-  `403 email_verification_required` response (see the email verification section
-  above)
+**Lifetimes** (`oauth-provider-options.ts`): access tokens 1 hour; refresh
+tokens never expire (`refreshTokenTTL: undefined`, explicit because omission
+means 30 days); DCR clients never expire (`clientRegistrationTTL: undefined`).
+
+**Sibling hosts.** `completeAuthorization` passes `revokeExistingGrants: false`
+because OpenAI surfaces share one `client_id`; the default would 401 the
+sibling. `pruneUserClientOAuthGrants` keeps the newest 10 grants per user and
+client (`connection_pruned` audit), never pruning by age.
+
+**Refresh families** (`oauth-refresh-family.ts` intercepts refresh grants):
+
+- Reusing the previous refresh token returns the stored current tokens without
+  rotating; only the current token rotates.
+- A one-hour replay record keyed by the consumed hash returns the current family
+  while it still matches the grant; after the next rotation it is
+  `invalid_grant`.
+- Any other token mints nothing, so a stolen token cannot walk the family.
+- Rotation is serialized per grant in the handling isolate only (not across
+  isolates). Revoke forgets the grant immediately and waits for in-flight
+  persists.
+- Encrypted snapshots live in `BUNDLE_ARTIFACTS_KV`
+  (`derived-cache:v1:mcp-oauth-refresh-family:` and `-replay:`, TTL 2 h and 1
+  h); account deletion prefix-deletes them. Writes are best-effort.
+
+**OAuth helpers off the provider path.** `env.OAUTH_PROVIDER` exists only inside
+the provider's `fetch` wrapper. Token, UserInfo, logout, soft delete, purge
+lanes, export and platform-DO callers use `resolveOAuthHelpers`
+(`oauth-helpers.ts`), which builds the same helpers over `OAUTH_KV` from the
+shared options (the library loads from the pre-bundled `oauth-provider.mjs`
+module so it stays off platform and runtime startup).
+
+**`/mcp` enforcement** (`packages/worker/src/mcp-auth.ts`):
+
+- `Authorization: Bearer <token>`, validated with `unwrapToken`; audience must
+  be the origin or `<origin>/mcp`. OIDC scopes are not checked.
+- No bearer: `401` with RFC 9728 `resource_metadata` and no `error`. Rejected
+  bearer: `401` `error="invalid_token"` with `error_description`, so hosts can
+  refresh without a new login.
+- Then email verification (`403 email_verification_required`), suspension
+  (`403 account_suspended`) and password-change gates.
 
 ## What to read when changing auth
 

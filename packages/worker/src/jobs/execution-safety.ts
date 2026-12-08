@@ -1,5 +1,6 @@
 import { errorCauseChainIncludes } from '@kody-internal/shared/error-message.ts'
 import { isRetryableD1LockError } from '#worker/d1-retry.ts'
+import { isStorageMovingError } from '#worker/package-invocations/infrastructure-codes.ts'
 import { isDurableObjectIsolateResetMessage } from '#worker/sentry-options.ts'
 import { isStorageEstimateReadError } from '#worker/storage-estimate-error.ts'
 import {
@@ -10,8 +11,8 @@ import type { RunRecord, RunRecordHandle } from '#worker/run-records/types.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import type { JobExecutionOutcome, PersistedJobCallerContext } from './types.ts'
 
-export const jobRetryBaseDelayMs = 5_000
-export const jobRetryMaximumDelayMs = 5 * 60 * 1_000
+const jobRetryBaseDelayMs = 5_000
+const jobRetryMaximumDelayMs = 5 * 60 * 1_000
 /**
  * How long after a publish a run keeps retrying while that publish's job
  * bundle is still being built and no earlier bundle exists to serve.
@@ -31,7 +32,7 @@ export function buildScheduledJobIdempotencyKey(input: {
 
 /**
  * D1 blips, Durable Object isolate resets (including "instance is no longer
- * active"), and storage-estimate misses. Sandbox execute often returns these
+ * active"), storage-estimate misses, and package storage frozen by a transfer. Sandbox execute often returns these
  * on `result.error` instead of throwing; claimed scheduled runs must promote
  * that string through this helper so JobManager backs off the same occurrence.
  */
@@ -40,7 +41,8 @@ export function isTransientJobExecutionError(error: unknown) {
 		error instanceof TransientJobExecutionError ||
 		isRetryableD1LockError(error) ||
 		errorCauseChainIncludes(error, isDurableObjectIsolateResetMessage) ||
-		isStorageEstimateReadError(error)
+		isStorageEstimateReadError(error) ||
+		isStorageMovingError(error)
 	)
 }
 
@@ -63,7 +65,7 @@ export function computeJobRetryAt(input: { now: Date; retryCount: number }) {
 	return new Date(input.now.valueOf() + delayMs).toISOString()
 }
 
-export function replayScheduledJobRun(run: RunRecord): JobExecutionOutcome {
+function replayScheduledJobRun(run: RunRecord): JobExecutionOutcome {
 	const finishedAt = run.finishedAt ?? run.startedAt
 	switch (run.status) {
 		case 'success':
@@ -123,6 +125,7 @@ export async function executeOrReplayScheduledJobRun(input: {
  * Use the blob stored on the job row. Execution rebinds identity to that
  * row's owner, so a legacy blob whose user is a member person (not the org
  * id) still runs. A missing blob stays missing.
+ * Remove when: no org still has the legacy equal-id shape (`orgs.id` equals the person's stable user id, #3053).
  */
 export function resolveScheduledJobCallerContext(input: {
 	callerContext: PersistedJobCallerContext | null
@@ -134,6 +137,7 @@ export function resolveScheduledJobCallerContext(input: {
  * Request for a scheduled tick's run record. Prefer the job row's persisted
  * caller when present; otherwise stamp from the enablement on `source` so
  * legacy / package-synced rows still record started_by as the enabler.
+ * Permanent: stored data or clients from before this change still exist.
  */
 export function resolveScheduledJobRunRequest(input: {
 	callerContext: PersistedJobCallerContext | null

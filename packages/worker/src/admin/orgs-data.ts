@@ -6,10 +6,7 @@
  */
 import { d1ContainsLikePattern } from '#worker/d1-like-pattern.ts'
 import { resolveEffectiveUserBudgetMicroUsd } from '#worker/orgs/billing.ts'
-import {
-	isWithinSoftDeleteRestoreWindow,
-	softDeleteRestoreDeadlineIso,
-} from '#worker/soft-delete/window.ts'
+import { softDeleteRestoreDeadlineIso } from '#worker/soft-delete/window.ts'
 import { loadAdminCreditWalletByOrgId } from '#worker/admin/credit-grants.ts'
 import {
 	parseEntitlementLadder,
@@ -22,6 +19,10 @@ import { resolveAdminPlanOverlay } from '#universal/referral-program.ts'
 import { resolveEffectivePlanWithSecondAgentGift } from '#universal/second-agent-standard-gift.ts'
 import { resolveUserPlanFromRow } from '#worker/entitlements/service.ts'
 import { parseOwnerId } from '@kody-internal/shared/owner-person-ids.ts'
+import {
+	orgRoles,
+	type OrgRole,
+} from '@kody-internal/shared/request-context.ts'
 import type { AppEnv } from '#worker/env-schema.ts'
 
 type AdminOrgDb = AppEnv['APP_DB']
@@ -69,10 +70,14 @@ type AdminOrgMemberRow = {
 }
 
 export type AdminOrgKind = 'personal' | 'team'
-export type AdminOrgRole = 'owner' | 'admin' | 'member' | 'billing'
+type AdminOrgRole = OrgRole
+
+function isAdminOrgRole(role: string): role is AdminOrgRole {
+	return (orgRoles as ReadonlyArray<string>).includes(role)
+}
 export type AdminOrgStatus = 'live' | 'deleted' | 'all'
 
-export type AdminOrgListItem = {
+type AdminOrgListItem = {
 	id: string
 	slug: string
 	displayName: string | null
@@ -125,7 +130,7 @@ export type AdminOrgDetail = {
 		stripeCreditsEligible: boolean
 		creditsEligible: boolean
 	}
-	seats: { live: number; billingOnly: number }
+	seats: { live: number; billingOnly: number; comped: number | null }
 	members: Array<{
 		stableUserId: string
 		username: string
@@ -146,12 +151,12 @@ export type AdminOrgDetail = {
 		adminCreditsEligible: boolean
 		unlocked: boolean
 		balanceMicroUsd: number
-		recent: AdminOrgWalletLedgerItem[]
+		recent: Array<AdminOrgWalletLedgerItem>
 	}
 	teamsCount: number
 }
 
-export type AdminOrgWalletLedgerItem = {
+type AdminOrgWalletLedgerItem = {
 	kind: 'top_up' | 'auto_refill' | 'admin_grant' | 'debit'
 	amountMicroUsd: number
 	description: string
@@ -328,8 +333,7 @@ export async function listAdminUserOrgMemberships(
 		.bind(stableUserId)
 		.all<AdminOrgMembershipRow>()
 	return (rows.results ?? []).flatMap((row: AdminOrgMembershipRow) => {
-		if (row.role !== 'owner' && row.role !== 'member' && row.role !== 'billing')
-			return []
+		if (!isAdminOrgRole(row.role)) return []
 		return [
 			{
 				orgId: row.org_id,
@@ -374,6 +378,7 @@ type OrgDetailRow = {
 	live_seats: number
 	billing_only: number
 	teams_count: number
+	comped_seats: number | null
 }
 
 export async function loadAdminOrgDetail(
@@ -388,7 +393,7 @@ export async function loadAdminOrgDetail(
 		.prepare(
 			`SELECT o.id, o.slug, o.display_name, o.plan, o.stripe_plan,
 			        o.entitlement_ladder, o.stripe_customer_id, o.admin_credits_eligible,
-			        o.stripe_credits_eligible, o.second_agent_standard_gift_expires_at,
+			        o.stripe_credits_eligible, o.comped_seats, o.second_agent_standard_gift_expires_at,
 			        o.referral_standard_credit_expires_at, o.default_user_budget_micro_usd,
 			        o.automation_budget_micro_usd, o.created_at, o.updated_at,
 			        o.suspended_at, o.deleted_at, o.deleting_at,
@@ -464,14 +469,13 @@ export async function loadAdminOrgDetail(
 			stripeCreditsEligible: Number(row.stripe_credits_eligible) === 1,
 			creditsEligible: entitlement.creditsEligible,
 		},
-		seats: { live: row.live_seats, billingOnly: row.billing_only },
+		seats: {
+			live: row.live_seats,
+			billingOnly: row.billing_only,
+			comped: row.comped_seats,
+		},
 		members: (members.results ?? []).flatMap((member: AdminOrgMemberRow) => {
-			if (
-				member.role !== 'owner' &&
-				member.role !== 'member' &&
-				member.role !== 'billing'
-			)
-				return []
+			if (!isAdminOrgRole(member.role)) return []
 			const individualBudget = member.monthly_budget_micro_usd ?? null
 			return [
 				{
@@ -510,13 +514,4 @@ export async function loadAdminOrgDetail(
 		},
 		teamsCount: row.teams_count,
 	}
-}
-
-export function adminOrgDeletedRestoreState(deletedAt: string | null) {
-	return deletedAt
-		? {
-				restoreDeadline: softDeleteRestoreDeadlineIso(deletedAt),
-				restorable: isWithinSoftDeleteRestoreWindow(deletedAt),
-			}
-		: null
 }

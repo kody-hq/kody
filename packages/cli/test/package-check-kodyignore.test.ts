@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -90,4 +90,94 @@ test('CLI .kodyignore matcher matches the server semantics', () => {
 	assert.equal(negated('src/__tests__/case.ts'), true)
 	assert.equal(negated('types/__tests__/runtime.d.ts'), false)
 	assert.equal(negated(''), false)
+})
+
+test('tracked dangling or escaping symlinks are rejected unless .kodyignore excludes them', async () => {
+	const root = await mkdtemp(join(tmpdir(), 'kody-symlink-check-'))
+	const outside = await mkdtemp(join(tmpdir(), 'kody-symlink-outside-'))
+	try {
+		await writeTree(root, {
+			...baseTree,
+			'.kodyignore': 'video/\n',
+		})
+		await mkdir(join(root, 'video'), { recursive: true })
+		await symlink('../media/clips', join(root, 'video/media'))
+		await execFileAsync('git', ['init', '-q', root])
+		await execFileAsync('git', ['add', '.'], { cwd: root })
+
+		// Ignored dangling symlink under video/ is cleanly skipped.
+		const ignoredTree = await collectPackageCheckFiles(root)
+		assert.equal('video/media' in ignoredTree.files, false)
+
+		// Unignored dangling symlink is rejected with a clear message naming the path and target.
+		await symlink('../missing-target', join(root, 'src/dangling'))
+		await execFileAsync('git', ['add', 'src/dangling'], { cwd: root })
+		await assert.rejects(
+			() => collectPackageCheckFiles(root),
+			(error: unknown) => {
+				assert.ok(error instanceof Error)
+				assert.equal(
+					error.message,
+					'Tracked symlink `src/dangling` points to `../missing-target`, which is missing from the package (publish clones only files git tracks). Commit the files it points to in its place, remove the symlink from git, or list it in `.kodyignore` next to package.json.',
+				)
+				return true
+			},
+		)
+
+		await rm(join(root, 'src/dangling'))
+		const outsideTarget = join(outside, 'secret.txt')
+		await writeFile(outsideTarget, 'outside\n')
+		await symlink(outsideTarget, join(root, 'src/escaping'))
+		await execFileAsync('git', ['add', '-A'], { cwd: root })
+		await assert.rejects(
+			() => collectPackageCheckFiles(root),
+			(error: unknown) => {
+				assert.ok(error instanceof Error)
+				assert.equal(
+					error.message,
+					`Tracked symlink \`src/escaping\` points to \`${outsideTarget}\`, which is outside the repo (publish clones only files git tracks). Commit the files it points to in its place, remove the symlink from git, or list it in \`.kodyignore\` next to package.json.`,
+				)
+				return true
+			},
+		)
+	} finally {
+		await rm(root, { recursive: true, force: true })
+		await rm(outside, { recursive: true, force: true })
+	}
+})
+
+test('a nested package may link to files tracked elsewhere in its repo', async () => {
+	const repo = await mkdtemp(join(tmpdir(), 'kody-symlink-repo-'))
+	try {
+		const root = join(repo, 'packages/app')
+		await writeTree(root, baseTree)
+		await mkdir(join(repo, 'shared'), { recursive: true })
+		await writeFile(join(repo, 'shared/notes.txt'), 'shared notes\n')
+		await symlink('../../../shared/notes.txt', join(root, 'src/notes.txt'))
+		await execFileAsync('git', ['init', '-q', repo])
+		await execFileAsync('git', ['add', '.'], { cwd: repo })
+		const tree = await collectPackageCheckFiles(root)
+		assert.equal(tree.files['src/notes.txt'], 'shared notes\n')
+	} finally {
+		await rm(repo, { recursive: true, force: true })
+	}
+})
+
+test('includeBinaryContents: false records binaryFiles sizes without base64-encoding bytes', async () => {
+	const root = await mkdtemp(join(tmpdir(), 'kody-binary-opt-'))
+	try {
+		await writeTree(root, baseTree)
+		await mkdir(join(root, 'public'), { recursive: true })
+		await writeFile(
+			join(root, 'public/clip.mp4'),
+			Buffer.from([0xff, 0xfe, 0x00, 0x01]),
+		)
+		const tree = await collectPackageCheckFiles(root, {
+			includeBinaryContents: false,
+		})
+		assert.equal(tree.binaryFiles['public/clip.mp4'], 4)
+		assert.deepEqual(tree.binaryContents, {})
+	} finally {
+		await rm(root, { recursive: true, force: true })
+	}
 })

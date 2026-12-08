@@ -21,13 +21,23 @@ credentials, credentials granted to it (`allowed_packages`), and package storage
 when its published source uses it or the published source cannot be read.
 Implicit user-credential read for self-authored packages is not a declaration
 and adds nothing, so account-wide credentials do not move the fingerprint.
-Approving the capability set **records** a lockfile-like dependency snapshot
-with the fingerprint and enqueues a `went_public` request on the shared
-`package_approval_requests` queue (same page as credential-needs pauses). The
-owner Approves that request to flip internet-visible on. Secret values never
-appear on that page or in package code. Regular packages keep floating on
-current `published_commit`
+Approving the capability set **records** a
+[dependency snapshot](../../packages/worker/src/package-capabilities/dependency-snapshot.ts)
+with the fingerprint. The snapshot pins the root and resolved dependency commits
+and stores the reviewed declarations for later review. Comparing dependency pins
+ignores those declarations. The visibility flow uses a `went_public` request on
+the shared `package_approval_requests` queue (same page as credential-needs
+pauses). The owner Approves that request to flip internet-visible on. Secret
+values never appear on that page or in package code. Regular packages keep
+floating on current `published_commit`
 ([ADR 0069](./decisions/0069-internet-visible-capability-pinning.md)).
+
+The
+[capability computation](../../packages/worker/src/package-capabilities/compute-package-capability-set.ts)
+uses the app entry's static import graph for app dependencies, inherited
+credential needs, storage use, and profile grants. The approval snapshot also
+keeps declared credential needs (bound and unbound) for comparing reviews,
+separately from the capability-set fingerprint.
 
 Turning internet-visible on (settings toggle or `packageUpdate`) records the
 `went_public` request right away when the capability set is not yet approved.
@@ -58,6 +68,94 @@ step (`security-audit-next-step.ts`): audit, record with
 `published_commit`, and `fingerprint`, then hand the owner the approval link.
 The audit is informational and approves nothing.
 
+## Republishing an approved app
+
+The approval page distinguishes a separate credential-needs pause from a held
+capability review. The former describes the serving version's access; the latter
+shows the newer version's access and summarizes what changed. For a held
+self-publish, the
+[approval service](../../packages/worker/src/package-capabilities/capability-approval-service.ts)
+checks a review fingerprint that includes the held commit. If the credential
+delta is unavailable or the reviewed version changes, reload the page and review
+the current changes before approving.
+
+Every runtime reader (members, the owner, jobs, module calls, and anonymous
+visitors) runs `serving_commit`, so members and the public never run different
+commits. A publish moves `published_commit` before its build finishes, so
+everyone keeps the previous commit until `serving_commit` advances.
+
+`advanceServingCommit` (`package-capabilities/serving-commit-advance.ts`) moves
+the serving pointer once a build is complete. For an internet-visible app with
+an approved commit that served (`getServedPackageCapabilityApproval`), it
+computes the new commit's capability set first:
+
+- When every entry is already in that approval (the same set or a narrower one),
+  it inserts the carried-forward approval and advances the pointer in the
+  [same D1 batch](../../packages/worker/src/package-capabilities/serving-commit-advance.node.test.ts).
+- When the set asks for more, or cannot be checked, the pointer does not move.
+  The source records the commit as `entity_sources.held_commit` and everyone
+  stays on the approved commit. Approving it (`approvePackageCapabilitySet`) or
+  turning internet-visible off (`clearInternetVisible`) calls
+  `releaseHeldServingCommit`, which advances to the held commit. A newer publish
+  replaces the hold.
+- A commit that already has its own approval (approved while it built) advances
+  and is marked served.
+
+A public app that went live through self-publish also
+[holds a commit with changed credential needs](../../packages/worker/src/package-capabilities/serving-commit-advance.ts)
+for review against the serving commit, including when the capability comparison
+would otherwise allow it to advance.
+
+Anonymous HTTP visitors still read the commit their cached approval names
+(`toPinnedSourceView`), which only differs from the serving commit while that
+cache trails an advance. Anonymous realtime sockets need the approved commit to
+be the serving commit. An app that was never approved keeps returning 403 to
+anonymous visitors, and its republishes advance for members. Apps that are not
+internet-visible never hold a commit. There is no members-only preview of a held
+commit; test it with local dev or a dev check.
+
+Everything else an app runs follows the same commit. Jobs sync only when a
+commit starts serving. `advanceServingCommit` runs on the source's serving
+update queue, the only writer of the source's job rows. It first checks the
+commit's jobs (plan limits and that each new schedule can be placed:
+`syncPublishedPackageJobs` with `checkOnly`, which writes nothing), then moves
+the pointer, then syncs the rows to the commit that now serves, as the publisher
+or, on release, the approver. A check that fails throws before the pointer
+moves, so the hold stays and approving again retries it. A commit that loses the
+pointer to a newer publish never has rows written for it, so a job it removed is
+not deleted and keeps its enabled state. A sync that fails after the pointer
+moved is finished by the retry, by the next advance on the source even when that
+one does not serve, or by approving again (`releaseHeldServingCommit` settles
+the serving commit when nothing is held). Publish-time projection syncs jobs to
+the serving commit only, so a held build never adds, removes, re-enables, or
+rewrites a job. Subscriptions, skills, and package metadata are projected at
+publish and settled back on hold through the settle a failed rebuild uses
+(`refreshSavedPackageProjection` with `rebuildArtifacts: false`), then projected
+again on release. Readers that load a manifest by source
+(`loadPackageManifestBySourceId`, `loadManifestsForSavedPackages`) read
+`toUnheldSourceView`, the serving commit while the published one is held, so
+webhooks, events, subscription dispatch, secret access, and enablements follow
+it too. Capability checks pin the commit they inspect (`commit`).
+
+[`loadHeldForApproval`](../../packages/worker/src/package-capabilities/held-for-approval.ts)
+reads the recorded hold for an internet-visible app; it does not compare
+capability sets. It returns both commits when the held commit matches the
+published tip and a
+[different commit still serves](../../packages/worker/src/package-capabilities/serving-commit-advance.node.test.ts).
+The `entity_sources.published_commit` column is the internal tip and does name
+the held commit; nothing reports it to callers as published. A held publish is
+its own status, `held_for_approval`, built by
+[`loadHeldForApprovalPublishStatus`](../../packages/worker/src/mcp/capabilities/packages/held-for-approval-publish-status.ts).
+See [Held publishes](../use/packages.md#held-publishes) for API and CLI results.
+
+The
+[serving update](../../packages/worker/src/package-capabilities/serving-commit-advance.ts)
+requests an email notice when it first records the hold, whether the publish was
+direct or automatic. The
+[email goes to the package-owning account's owners](../../packages/worker/src/package-capabilities/held-for-approval-notice.ts),
+not necessarily the publisher. Waiting lists holds as `publish-held` items until
+approval, and the owner package page shows the approval link.
+
 ## Self-publish
 
 `packageUpdate` (`internet_visible: true`) and the settings toggle approve going
@@ -77,11 +175,8 @@ public themselves when `evaluateSelfPublish`
   capability fingerprint;
 - the caller has `package:publish` on the package.
 
-It does not wait on the `credential-need-enforcement` flag. The credential door
-refuses every credential to a self-published package
-(`self-published-package-guard.ts`), so declaring nothing stays equivalent to
-using nothing while public this way. Agents still cannot self-approve a
-non-empty capability set.
+It does not wait on the `credential-need-enforcement` flag. See the credential
+guard below for what happens before the owner reviews a change.
 
 It is evaluated in three places, all through `attemptSelfPublish`: when
 `packageUpdate` sets `internet_visible: true` (again on every re-toggle), when
@@ -89,7 +184,7 @@ the settings toggle turns internet-visible on, and when
 `packageSecurityAuditRecord` records a `pass` while a `went_public` request is
 pending. Anything that fails a check stays pending for the owner, and the
 response's `self_publish_blocker` names the first failed check (`not_audited`
-and `audit_concerns` for the audit).
+and `audit_not_passed` for the audit).
 
 `selfPublishPackage` then records the capability pin (refusing if the package
 was published again since the audited commit), enqueues or reuses the one
@@ -104,14 +199,15 @@ pending for the owner and an owner Approve never reads as self-publish;
 request the audit saw and never enqueues one, so a request the owner withdrew
 meanwhile is not replaced.
 
-The credential door (`resolveCredential`) refuses every credential to a package
-that is internet-visible and whose latest approved `went_public` request is a
-self-publish one, with `credential_need_undeclared`
-(`self-published-package-guard.ts`). That covers by-name helpers that
-credential-need enforcement does not limit (`secretJwtSign`,
-`integrationTokenRefresh`, `kody.mcp`). It holds whatever the package declares
-later, and whether or not credential-need enforcement is on, until the owner
-approves going public again (turn internet-visible off, then on).
+The
+[credential guard](../../packages/worker/src/credentials/self-published-package-guard.ts)
+rejects package credential resolution with `credential_need_undeclared` while
+the app is internet-visible and its latest approved `went_public` request is a
+self-publish without a linked owner capability approval. This applies even with
+credential-need enforcement off. When the owner approves a reviewed change, the
+[approval service](../../packages/worker/src/package-capabilities/capability-approval-service.ts)
+links the owner approval to that request; the guard then defers to normal
+credential resolution.
 
 ## Publisher-supplied credentials in apps
 

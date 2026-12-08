@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { Button } from '../components/button.tsx'
 import { useMatchedPageScope } from '../use-matched-page-scope.ts'
 import { parseCommunityListingCategory } from '#universal/community-categories.ts'
 import type { CSSObject } from '@emotion/react'
@@ -14,13 +15,11 @@ import {
 	typography,
 } from '#universal/styles/tokens.ts'
 import {
-	getGhostButtonCss,
-	getPillButtonCss,
+	layoutMaxWidths,
 	visuallyHiddenCss,
 } from '#universal/styles/style-primitives.ts'
 import { EntityExplainer, resolveEntityExplainer } from './entity-explainer.tsx'
 import { CommunityListingsContent } from '../components/community-listings-content.tsx'
-import { SiteLink } from '../components/site-link.tsx'
 import { CommunityInstallOrgSelect } from '../components/community-install-org-select.tsx'
 import { useCommunityInstallOrg } from '../use-community-install-org.ts'
 export function CommunityRoute({ data }: { data: CommunityIndexLoaderData }) {
@@ -31,6 +30,7 @@ export function CommunityRoute({ data }: { data: CommunityIndexLoaderData }) {
 	const category = parseCommunityListingCategory(params.get('category'))
 	const [draft, setDraft] = useState(searchQuery)
 	const [previousQuery, setPreviousQuery] = useState(searchQuery)
+	const [installOrgOpen, setInstallOrgOpen] = useState(false)
 	if (previousQuery !== searchQuery) {
 		setPreviousQuery(searchQuery)
 		setDraft(searchQuery)
@@ -38,9 +38,12 @@ export function CommunityRoute({ data }: { data: CommunityIndexLoaderData }) {
 	const explainer = resolveEntityExplainer('community')
 	const navigate = useNavigate()
 	// Read the org from the URL, not `data`, which can lag a picker switch.
-	const { org: installOrg, picker: installOrgPicker } = useCommunityInstallOrg(
-		actorKey != null,
-	)
+	const {
+		org: installOrg,
+		picker: installOrgPicker,
+		pickerPending,
+		pickerError,
+	} = useCommunityInstallOrg(actorKey != null, installOrgOpen)
 	return (
 		<section css={communityPageCss}>
 			<header css={communityHeadCss}>
@@ -85,6 +88,7 @@ export function CommunityRoute({ data }: { data: CommunityIndexLoaderData }) {
 						<label htmlFor="pkg-q" css={visuallyHiddenCss}>
 							Search public packages
 						</label>
+						{/* oxlint-disable-next-line kody-custom/no-raw-form-control -- borderless input inside the search pill */}
 						<input
 							id="pkg-q"
 							type="search"
@@ -103,17 +107,37 @@ export function CommunityRoute({ data }: { data: CommunityIndexLoaderData }) {
 						{installOrg ? (
 							<input type="hidden" name="org" value={installOrg} />
 						) : null}
-						<button type="submit" css={getPillButtonCss({ size: 'sm' })}>
+						<Button type="submit" variant="primary">
 							Search
-						</button>
+						</Button>
 					</form>
-					{installOrgPicker ? (
+					{actorKey != null ? (
 						<div
 							data-rise
 							style={{ '--rise': '3' } as CSSProperties}
 							css={installOrgRowCss}
 						>
-							<CommunityInstallOrgSelect picker={installOrgPicker} />
+							<Button
+								type="button"
+								variant="secondary"
+								aria-expanded={installOrgOpen}
+								onClick={() => setInstallOrgOpen(!installOrgOpen)}
+							>
+								{installOrgOpen
+									? 'Close workspace picker'
+									: 'Choose fork workspace'}
+							</Button>
+							{installOrgOpen ? (
+								pickerError ? (
+									<span role="alert">Could not load workspaces.</span>
+								) : pickerPending ? (
+									<span role="status">Loading workspaces…</span>
+								) : installOrgPicker ? (
+									<CommunityInstallOrgSelect picker={installOrgPicker} />
+								) : (
+									<span role="status">No other fork workspaces available.</span>
+								)
+							) : null}
 						</div>
 					) : null}
 				</div>
@@ -132,31 +156,34 @@ export function CommunityRoute({ data }: { data: CommunityIndexLoaderData }) {
 
 			<div css={communityCloseCss}>
 				<p>
-					Built something useful? Ask your agent to publish it back — every fork
+					Built something useful? Ask your agent to publish it back. Every fork
 					keeps its own history, and ratings come only from people who actually
 					ran it.
 				</p>
-				<SiteLink href={routes.onboarding.href()} css={closeButtonCss}>
+				<Button href={routes.onboarding.href()} variant="secondary">
 					Connect your agent
-				</SiteLink>
+				</Button>
 			</div>
 		</section>
 	)
 }
 
 const installOrgRowCss = {
+	display: 'flex',
+	flexWrap: 'wrap',
+	alignItems: 'center',
+	gap: spacing.sm,
 	marginTop: spacing.md,
 } satisfies CSSObject
 
 /* The route owns its gutters — the app shell leaves redesigned marketing
-   paths unpadded. 72rem browse measure. */
+   paths unpadded. */
 const communityPageCss = {
-	maxWidth: '72rem',
+	maxWidth: layoutMaxWidths.extended,
 	marginInline: 'auto',
 	width: '100%',
 	boxSizing: 'border-box' as const,
-	padding:
-		'clamp(3rem, 7vw, 5rem) clamp(1.25rem, 4vw, 2.5rem) clamp(4rem, 8vw, 6.5rem)',
+	padding: `clamp(${spacing['2xl']}, 7vw, calc(${spacing['2xl']} + ${spacing.xl})) clamp(${spacing.lg}, 4vw, ${spacing['2xl']}) clamp(calc(${spacing['2xl']} + ${spacing.md}), 8vw, calc(${spacing['2xl']} + ${spacing['2xl']} + ${spacing.sm}))`,
 } satisfies CSSObject
 
 /* Split head: browse pages earn Kody at their side, not overhead. The
@@ -164,7 +191,7 @@ const communityPageCss = {
 const communityHeadCss = {
 	display: 'grid',
 	gridTemplateColumns: 'minmax(0, 1fr) clamp(150px, 22vw, 230px)',
-	gap: 'clamp(1.5rem, 4vw, 3.5rem)',
+	gap: `clamp(${spacing.lg}, 4vw, calc(${spacing['2xl']} + ${spacing.sm}))`,
 	alignItems: 'center',
 	position: 'relative' as const,
 	// See `pageHeadCss`: the fabric is a backdrop, so it paints under the head.
@@ -194,7 +221,7 @@ const communityHeadCss = {
 const communityTitleRowCss = {
 	display: 'flex',
 	alignItems: 'center',
-	gap: '0.15rem',
+	gap: spacing.xs,
 	minWidth: 0,
 	'@media (max-width: 720px)': {
 		justifyContent: 'center',
@@ -214,7 +241,7 @@ const headTitleCss = {
 } satisfies CSSObject
 
 const headSubCss = {
-	margin: '1rem 0 0',
+	margin: `${spacing.md} 0 0`,
 	color: colors.textMuted,
 	fontSize: '1.08rem',
 	maxWidth: '46ch',
@@ -226,7 +253,7 @@ const headSubCss = {
 
 /* Search: connected-pill grammar, one field + one verb. */
 const searchPillCss = {
-	marginTop: '1.8rem',
+	marginTop: spacing.xl,
 	display: 'grid',
 	gridTemplateColumns: 'minmax(0, 1fr) auto',
 	alignItems: 'stretch',
@@ -234,7 +261,7 @@ const searchPillCss = {
 	backgroundColor: colors.surface,
 	border: `1.5px solid ${colors.border}`,
 	borderRadius: '999px',
-	padding: '0.3rem',
+	padding: spacing.xs,
 	transition: `border-color 160ms ${transitions.easeOut}, box-shadow 160ms ${transitions.easeOut}`,
 	'&:focus-within': {
 		borderColor: colors.primary,
@@ -251,7 +278,7 @@ const searchInputCss = {
 	backgroundColor: 'transparent',
 	border: 'none',
 	borderRadius: '999px',
-	padding: '0.7rem 1.1rem',
+	padding: `${spacing.sm} ${spacing.md}`,
 	minWidth: 0,
 	'&::placeholder': { color: colors.textMuted, opacity: 1 },
 	'&:focus': { outline: 'none' },
@@ -270,12 +297,12 @@ const communityArtCss = {
 
 /* Publish close: the community runs on forks coming back. */
 const communityCloseCss = {
-	marginTop: 'clamp(3rem, 7vw, 4.5rem)',
-	paddingTop: 'clamp(1.8rem, 4vw, 2.5rem)',
+	marginTop: `clamp(${spacing['2xl']}, 7vw, calc(${spacing['2xl']} + ${spacing.lg}))`,
+	paddingTop: `clamp(${spacing.xl}, 4vw, ${spacing['2xl']})`,
 	borderTop: `1px solid ${colors.border}`,
 	display: 'flex',
 	alignItems: 'center',
-	gap: '1.2rem',
+	gap: spacing.md,
 	flexWrap: 'wrap' as const,
 	'& > p': {
 		flex: 1,
@@ -285,5 +312,3 @@ const communityCloseCss = {
 		fontSize: '0.98rem',
 	},
 } satisfies CSSObject
-
-const closeButtonCss = getGhostButtonCss({ size: 'sm' })

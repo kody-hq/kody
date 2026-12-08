@@ -2,7 +2,10 @@ import {
 	parseKodyPackageSpecifier,
 	packageSpecifierPrefix,
 } from './package-import-resolution.ts'
-import { collectLiteralImportNodes } from './import-specifiers.ts'
+import {
+	collectModuleImportNodesCached,
+	type ModuleImportNodesCache,
+} from './import-specifiers.ts'
 
 export type StaticKodyPackageImport = {
 	filePath: string
@@ -15,16 +18,19 @@ export function isTypeDeclarationFilePath(filePath: string) {
 	return /\.d\.[cm]?ts$/.test(filePath)
 }
 
-function collectStaticKodyPackageImportsFromSource(input: {
+async function collectStaticKodyPackageImportsFromSource(input: {
 	filePath: string
 	source: string
 	includeTypeOnly?: boolean
-}): Array<StaticKodyPackageImport> {
+	importNodesCache?: ModuleImportNodesCache
+}): Promise<Array<StaticKodyPackageImport>> {
 	const imports: Array<StaticKodyPackageImport> = []
-	for (const node of collectLiteralImportNodes(input.source, {
-		includeTypeOnly: input.includeTypeOnly,
-		filePath: input.filePath,
-	})) {
+	const { literalImports } = await collectModuleImportNodesCached(
+		input.importNodesCache,
+		input.source,
+		{ includeTypeOnly: input.includeTypeOnly, filePath: input.filePath },
+	)
+	for (const node of literalImports) {
 		if (node.kind !== 'static') continue
 		if (!node.specifier.startsWith(packageSpecifierPrefix)) continue
 		const parsedSpecifier = parseKodyPackageSpecifier(node.specifier)
@@ -38,30 +44,35 @@ function collectStaticKodyPackageImportsFromSource(input: {
 	return imports
 }
 
-export function collectStaticKodyPackageImportsFromFiles(
+export async function collectStaticKodyPackageImportsFromFiles(
 	files: Record<string, string>,
 	options?: {
 		includeTypeDeclarations?: boolean
 		includeTypeOnly?: boolean
+		importNodesCache?: ModuleImportNodesCache
 	},
-): Array<StaticKodyPackageImport> {
-	return Object.entries(files)
-		.filter(
-			([filePath]) =>
-				options?.includeTypeDeclarations === true ||
-				!isTypeDeclarationFilePath(filePath),
-		)
-		.flatMap(([filePath, source]) =>
-			collectStaticKodyPackageImportsFromSource({
+): Promise<Array<StaticKodyPackageImport>> {
+	const imports: Array<StaticKodyPackageImport> = []
+	for (const [filePath, source] of Object.entries(files)) {
+		if (
+			options?.includeTypeDeclarations !== true &&
+			isTypeDeclarationFilePath(filePath)
+		) {
+			continue
+		}
+		imports.push(
+			...(await collectStaticKodyPackageImportsFromSource({
 				filePath,
 				source,
 				includeTypeOnly: options?.includeTypeOnly,
-			}),
+				importNodesCache: options?.importNodesCache,
+			})),
 		)
-		.sort(
-			(left, right) =>
-				left.packageName.localeCompare(right.packageName) ||
-				left.exportName.localeCompare(right.exportName) ||
-				left.filePath.localeCompare(right.filePath),
-		)
+	}
+	return imports.sort(
+		(left, right) =>
+			left.packageName.localeCompare(right.packageName) ||
+			left.exportName.localeCompare(right.exportName) ||
+			left.filePath.localeCompare(right.filePath),
+	)
 }

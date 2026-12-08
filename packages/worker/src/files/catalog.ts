@@ -181,7 +181,7 @@ export class FileCatalog<T extends FileMetadata> {
 	setPageLinks(
 		sourceId: string,
 		revisionId: string,
-		references: { fileId: string; path: string }[],
+		references: Array<{ fileId: string; path: string }>,
 	) {
 		this.storage.sql.exec(
 			'DELETE FROM file_page_links WHERE source_id=?',
@@ -200,7 +200,7 @@ export class FileCatalog<T extends FileMetadata> {
 	}
 	pagesMissingLinks(
 		mediaType: string,
-		allowedIds: string[],
+		allowedIds: Array<string>,
 		limit: number,
 		after?: string,
 	) {
@@ -220,7 +220,11 @@ export class FileCatalog<T extends FileMetadata> {
 			)
 			.toArray()
 	}
-	referencingPages(targetId: string, paths: string[], allowedIds: string[]) {
+	referencingPages(
+		targetId: string,
+		paths: Array<string>,
+		allowedIds: Array<string>,
+	) {
 		return this.storage.sql
 			.exec<{ source_id: string }>(
 				`SELECT DISTINCT links.source_id FROM file_page_links links

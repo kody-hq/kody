@@ -1,3 +1,4 @@
+import type * as FillPlacementOptInsModule from '#worker/credentials/fill-placement-opt-ins.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
@@ -40,9 +41,7 @@ import { IntegrationHostNotAllowedError } from '#mcp/execute-modules/integration
 vi.mock(
 	'#worker/credentials/fill-placement-opt-ins.ts',
 	async (importOriginal) => ({
-		...(await importOriginal<
-			typeof import('#worker/credentials/fill-placement-opt-ins.ts')
-		>()),
+		...(await importOriginal<typeof FillPlacementOptInsModule>()),
 		readFillPlacementOptIn: async () => ({
 			query: true,
 			path: true,
@@ -255,7 +254,7 @@ test('fetch gateway blocks or expands secret placeholders based on host approval
 				secretName: 'spotifyRefreshToken',
 				host: 'example.com',
 				approvalUrl: expect.stringMatching(
-					/\/connect\/secrets\?name=spotifyRefreshToken&hosts=example\.com$/,
+					/\/@ada\/-\/connect\/secrets\?name=spotifyRefreshToken&hosts=example\.com$/,
 				),
 			}),
 		],
@@ -782,7 +781,7 @@ test('fetch gateway bulk host approval uses the secret scope, not the package ru
 		),
 	)
 	expect(approvals?.bulkApprovalUrl).toBe(
-		'https://example.com/connect/secrets?names=accessToken%2CrefreshToken&hosts=api.example.com',
+		'https://example.com/@ada/-/connect/secrets?names=accessToken%2CrefreshToken&hosts=api.example.com',
 	)
 	expect(approvals?.entries[0]?.approvalUrl).not.toContain('scope=package')
 })

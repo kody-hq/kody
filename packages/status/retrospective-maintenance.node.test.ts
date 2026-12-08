@@ -19,7 +19,7 @@ function retrospectiveRequest(input: {
 		headers.set('authorization', input.authorization ?? 'Bearer shared-secret')
 	}
 	return new Request(
-		'https://status.kody.codes/__maintenance/incidents/10/retrospective',
+		'https://status.kody.build/__maintenance/incidents/10/retrospective',
 		{
 			method: input.method ?? 'POST',
 			headers,
@@ -147,7 +147,7 @@ function deleteRequest(input: {
 	if (input.authorization !== null) {
 		headers.set('authorization', input.authorization ?? 'Bearer shared-secret')
 	}
-	return new Request('https://status.kody.codes/__maintenance/incidents/11', {
+	return new Request('https://status.kody.build/__maintenance/incidents/11', {
 		method: input.method ?? 'DELETE',
 		headers,
 	})

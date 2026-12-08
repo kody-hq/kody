@@ -10,11 +10,6 @@ import type { RunSurface } from './types.ts'
 
 export type ActivationMilestone = 'package_run_succeeded' | 'package_activated'
 
-export const activationMilestoneValues = [
-	'package_run_succeeded',
-	'package_activated',
-] as const satisfies ReadonlyArray<ActivationMilestone>
-
 export type PackageRunSuccessRecord = {
 	packageId: string
 	successCount: number

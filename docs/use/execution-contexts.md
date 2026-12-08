@@ -1,46 +1,26 @@
 # Execution contexts
 
-Run `execute` and automations on your own machine instead of Kody cloud. Usage,
-setup, and behavior live in the
+For setup, routing, and sharing, see the
 [Execution contexts guide](../guides/execution-contexts.md)
-(`search({ entity: "guide:execution_contexts" })`).
-
-Execution contexts are an experiment. Turn them on at
-[`/account/experiments`](https://kody.codes/account/experiments) or with
-`experimentSet({ experiment: "execution-contexts", enabled: true })`.
+(`guide:execution_contexts`). This reference covers fields and daemon behavior.
 
 ## Fields
 
-- `execute` takes `context` (id or name), `fallback: "chain"`, `chain` (up to 3
-  contexts, `"cloud"` only last), and `requires: ["fs" | "lan"]`. See
-  [Execute and workflows](./execute.md#execution-contexts).
-- Results carry `ranOn`:
-  `{ kind, id, name, attempts, fellBackToCloud, workerUnits }`. `attempts[]` is
-  `{ target, name?, outcome, reason? }` for each skipped entry (`offline`,
-  `busy`, `rejected`, …). `workerUnits` is 0 on a context and, on Kody cloud, 1
-  only the first time that worker runs that UTC day. An in-progress cloud
-  response omits it. `runGet` `metadata.ranOn` does not include it. See
-  [Search and execute](../guides/search-and-execute.md).
-- Automations take `execution` with the same shape plus
-  `whenOffline: "fail" | "queue"` and `queueMinutes` (default 60, max 1440).
-  Read and set overrides with `automationExecutionGet` /
-  `automationExecutionSet`.
-- Every run on a context uses the requester's own credentials exactly as in Kody
-  cloud, and credentialed requests leave from Kody cloud, so credential values
-  never reach the machine. `execute`'s `credentials` map is stored on the run
-  lease; the machine cannot override those picks.
-- The operator's own runs on a context have the same Kody access as in Kody
-  cloud, workflows included. On a shared context, someone else's runs need their
-  opt-in (`executionContextOptIn`, `POST /v1/execution-contexts/{id}/opt-in`, or
-  the context's page). Opting in is consent: while their run is active, the
-  operator's machine can use their credentials (GitHub, email and others they
-  have connected) and read the responses, and the operator sees their code,
-  inputs, logs and results. Without the opt-in the context is skipped
-  (`not_opted_in`) and the chain falls through; a run that names the context
-  without `fallback: "chain"` fails instead. Their runs start no workflows and
-  get `context_run_denied` from Kody APIs kept for Kody cloud. Host folders in
-  the grant stay on the operator's own runs only; shared runs do not mount them
-  (`fs_operator_only` if a run `requires: ["fs"]`).
+- Run inputs: `context` (id or name), `fallback: "chain"`, `chain`, and
+  `requires`. See
+  [routing](../guides/execution-contexts.md#the-chain-and-cloud-fallback).
+- `ranOn`: `{ kind, id, name, attempts, fellBackToCloud, workerUnits }`.
+  Attempts contain `{ target, name?, outcome, reason? }`. A context charges zero
+  worker units; cloud charges one the first time that worker runs that UTC day.
+  In-progress cloud responses and `runGet` metadata omit the count.
+- Automations read the stored chain on each run after `executionChainSet`. Use
+  `automationExecutionGet` / `automationExecutionSet` for overrides. See
+  [automation routing](../guides/execution-contexts.md#automations) and
+  [time limits](../guides/execution-contexts.md#time-limits-on-a-machine).
+- The run lease retains the execute `credentials` map. Read
+  [Sharing a context](../guides/execution-contexts.md#sharing-a-context) before
+  opting in: the operator can see code, inputs, logs, and results.
+
 - Capabilities: `executionContextList`, `executionContextGet`,
   `executionContextUpdate`, `executionContextRevoke`, `executionContextDelete`,
   `executionContextRunList`, `executionContextRunCancel`, `executionChainGet`,
@@ -48,11 +28,20 @@ Execution contexts are an experiment. Turn them on at
   `executionContextSharePreview`, and the sharing capabilities. Find them with
   `search({ query: "execution context" })`. Shared-box access notices appear
   once in execute and search `notices` (`context-elevation` for a grantee;
-  `context-misconfigured` for the operator). See
+  `context-misconfigured` for the operator). The operator also gets
+  `context-open-shell` while the machine has host commands on and the shell has
+  no package list. It stays on the context page and in what is waiting on you
+  until you limit the shell to listed packages, turn host commands off on the
+  machine, or dismiss it with fingerprint `open-shell` to keep the shell as it
+  is. On the context page the notice lists the packages and programs that used
+  the shell in the last 30 days; `executionContextShellSuggestions` returns the
+  same with example commands. List those packages for the shell, or define the
+  programs as named commands on the machine. See
   [Shared-box best practices](../guides/execution-contexts.md#shared-box-best-practices).
 - Token scopes: reads (`executionContextList`, `executionContextGet`, sharing
   and run lists, `executionChainGet`) need `execution_context:read`. Sharing
   changes (`executionContextShareSet`, `executionContextShareRemove`,
+  `executionContextMachineAccessGrant`, `executionContextMachineAccessRevoke`,
   `executionContextAttach`, `executionContextDetach`) need
   `execution_context:manage_access`. `executionContextNoticeDismiss`,
   `executionChainSet`, opt-in and opt-out need `execution_context:execute`. A
@@ -63,16 +52,39 @@ Execution contexts are an experiment. Turn them on at
   `kody daemon install | status [--json] | logs | start | stop | restart | uninstall`,
   `kody daemon auto-update [on | off | status]` (on by default), `kody update`,
   `kody context policy allow <path> [--mode ro|rw]`,
-  `kody daemon [--max-concurrent <n>]` (`KODY_CONTEXT_MAX_CONCURRENT`, 1 to 8,
-  default 2), `kody chain show | add | remove`,
+  `kody context capability [list] | add command|lan <file.json> | remove command|lan <name>`
+  (defines named commands and local network destinations on this machine and
+  tells Kody their names; the operator's runs can use a named command and reach
+  a named local network destination),
+  `kody daemon config set max-concurrent <n>` (1 to 8, default 2; applies live
+  to a running daemon, no restart), `kody chain show | add | remove`,
   `kody context commands [status | on | off] [--context <name>] [--json]`,
   `kody context cancel-run <name> <run id>`.
-- Cancel a run on a machine with `executionContextRunCancel({ id, run_id })`
-  (Open API `POST /v1/execution-contexts/{id}/runs/{run_id}/cancel`). It ends
-  cancelled with `cancelReason: "user_cancelled"` in run history (its run record
-  is status `error`). Once execute returned an in-progress runId, closing the
-  CLI or MCP client does not cancel the run; disconnecting before execute
-  returns can.
+- [Cancel a run](../guides/execution-contexts.md#cancel-a-run) for the API, CLI,
+  and cancellation result.
+
+## Listing machines
+
+`executionContextList` returns one page, ordered by name (id breaks ties). Omit
+`cursor` for the first page and pass `nextCursor` as `cursor` until it is
+`null`. The default `limit` is 20; the maximum is 100.
+
+`unutilized` summarizes live contexts outside your chain that you can use or opt
+in to, across all pages. It does not check whether the machines are online. It
+returns a count and names the contexts when there are at most three. It is
+omitted when there are none.
+
+## Registration limits
+
+Registration counts unrevoked contexts owned by the org, excluding those it only
+attaches from elsewhere. One person may own 10 in an org on Free, 20 on Standard
+and Pro, or 50 on Max. Free uses one org-wide pool of 10; paid plans multiply
+the per-seat amount by live seats (at least one).
+
+A registration over either cap returns HTTP 429 `entitlement_limit`.
+`details.resource` is `execution_contexts_per_seat` or
+`execution_contexts_per_org`. Revoke an unused context with
+`kody context revoke <name>`, or upgrade if available.
 
 ## Auto-update
 
@@ -89,19 +101,106 @@ chain meanwhile.
 It never downgrades. A failed download or install keeps the old version running
 and retries with backoff (1h, doubling to 24h); a new version that crashes right
 after starting is skipped and the old one takes over again. Each step is logged
-in the daemon log (`kody daemon logs`).
+in the daemon log (`kody daemon logs`), including a check that found nothing
+newer and a latest version that is skipped because it failed to start here.
+`kody daemon health --json` reports the last check and its error; see
+[liveness](#liveness-and-health-checks).
 
 - `kody daemon auto-update status` (`--json`): on or off, the last check, the
   latest version, and recent updates. `kody daemon status` shows it too.
 - `kody daemon auto-update off` / `on`: the machine-wide switch, stored as
   `autoUpdate` in `execution-context-policy.json`. Running daemons pick it up at
   their next check. `KODY_DAEMON_AUTO_UPDATE=0` turns it off for one daemon.
-- The desktop app: **This machine** (in the web account menu) > Turn off / Turn
-  on automatic updates.
+- The desktop app: **This machine** (in the web account menu) > the **Automatic
+  updates** toggle.
 - The context page shows the daemon's CLI version and whether auto-update is on.
+  While the daemon is online, its operator also sees the daemon's problems with
+  their fix: an auto-update that failed (with its error), a service file whose
+  program is gone, or a Node.js older than the CLI supports.
+
+### Node.js upgrades
+
+The service starts `node` by a path that survives upgrades when one resolves to
+the same binary: Homebrew's `opt` link (`/opt/homebrew/opt/node/bin/node`, or
+`opt/node@22` for a versioned formula), fnm's `default` alias, or mise's major
+folder. Otherwise it keeps the path `node` runs from (nvm, volta, and asdf keep
+each version until you remove it; the official installer and distribution
+packages already use a fixed path).
+
+When an upgrade removes the `node` a daemon runs on anyway, auto-update proves
+and runs the new version with the node that still exists (the stable alias, then
+`PATH`), rewrites the service file onto it the way `kody daemon install` does,
+and keeps running in place until the service manager reads the new file (next
+login or boot). Each step is logged. If no supported node is found, it stays on
+the old version and logs the fix. A stable alias can move to another Node.js
+major, so the daemon checks its Node.js against the CLI's supported range at
+start and before each update, and names the fix when it is too old.
+`kody daemon status` reports `program-missing`, `unit-reload-pending` (launchd
+still holds the old definition), and the fix for each: `kody daemon install`.
 
 Existing installs need nothing: a daemon started from a CLI that has auto-update
 turns it on at its next restart (or run `kody update` once).
+
+A daemon started from a source or branch build (the CLI's unreleased `0.0.0-...`
+version run from a git checkout, such as `node packages/cli/dist/bin.js daemon`
+in a checkout) keeps running its own code: it never hands off to an installed
+release and never auto-updates, whatever the policy says. It says so in one line
+at start, and `kody daemon auto-update status` reports it. Benchmarks and branch
+tests measure the code you started.
+
+## Liveness and health checks
+
+The daemon pings Kody every 30 seconds on every connection, including each one
+it opens after a drop. No answer within 10 seconds, or a socket that stopped
+without a close event, closes that connection and opens a new one. Three more
+guards make a daemon that cannot recover exit nonzero, so systemd, launchd, the
+Windows task, or a container restart policy starts it again:
+
+- No working connection to Kody for 30 minutes of running time while no run is
+  in flight: a daemon under a service, an update supervisor, or in a container
+  logs why and exits 1. A daemon in a terminal keeps retrying, since nothing
+  would start it again.
+- An event loop stuck for 5 minutes: a watchdog thread kills the process.
+- A machine that sleeps does not trip either one; both count running time.
+
+`kody daemon health` reads the state file the daemon rewrites every 30 seconds,
+so it needs no network and no login. It exits 0 when a daemon is running and
+heard Kody within `--max-age` seconds (default 120), and 1 when no daemon runs,
+the daemon is frozen, or it has been disconnected or unanswered for longer.
+`--json` prints `healthy`, `reason` (`ok`, `not-running`, `no-health-data`,
+`stalled`, `disconnected`, `heartbeat-stale`), `connected`, `lastHeartbeatAt`,
+`lastHeartbeatAgeSeconds`, and the last auto-update check with its error.
+`kody daemon status --json` carries the same object as `health` and exits 1 when
+a running daemon is unhealthy.
+
+In a container, run an init process and add the health check:
+
+```yaml
+services:
+  kody:
+    image: your-kody-image
+    command: ['kody', 'daemon']
+    init: true
+    restart: unless-stopped
+    healthcheck:
+      test: ['CMD', 'kody', 'daemon', 'health']
+      interval: 60s
+      timeout: 20s
+      start_period: 60s
+      retries: 3
+```
+
+The Dockerfile form is
+`HEALTHCHECK --interval=60s --timeout=20s --start-period=60s --retries=3 CMD kody daemon health`.
+
+`init: true` matters: Linux ignores a kill signal that PID 1 sends itself, so
+without an init process the watchdog cannot end a frozen daemon. The daemon logs
+a warning when it starts as PID 1. Docker marks a failing container `unhealthy`
+but does not restart it on its own; Swarm and Kubernetes do, and plain Docker or
+Compose needs a watcher such as
+[autoheal](https://github.com/willfarrell/docker-autoheal). Keep the CLI store
+(`~/.local/share/kody/cli`, or `KODY_CLI_STORE_DIR`) on a volume so an
+auto-updated version survives a recreated container.
 
 ## One runner per machine
 
@@ -117,12 +216,15 @@ naming the other process and stops instead of reconnecting in a loop.
 Install the desktop app from
 [kody-hq/kody-desktop releases](https://github.com/kody-hq/kody-desktop/releases/latest)
 (canonical) or the shareable shortcut
-[https://kody.codes/download](https://kody.codes/download). The desktop app and
-the CLI share this machine's registration and its runner:
+[https://kody.codes/download](https://kody.codes/download), which recommends a
+build and offers other installers. On Windows, trust the sideloading certificate
+once, then open the App Installer link
+([Windows install](../../packages/desktop/README.md#windows-install-and-updates)).
+The desktop app and the CLI share this machine's registration and its runner:
 
 - When `kody daemon install` set up a service, or a daemon already runs, the app
-  adopts it. **This machine** shows that runner and its version, and Pause,
-  Resume, and Restart control the service
+  adopts it. **This machine** shows that runner (hover the status line for its
+  version), and Pause, Resume, and Restart control the service
   (`kody daemon start | stop | restart`).
 - Setup offers **Use this machine's existing registration** when the CLI already
   registered this machine, instead of creating a second context. It checks first
@@ -203,17 +305,23 @@ that app without asking you again.
 The Kody desktop app (0.1.5 or later) includes a Contacts entitlement. Packages
 that use the macOS Contacts framework to resolve names, phone numbers, or email
 addresses get a separate Contacts prompt. That consent belongs to the desktop
-app's own runner, not an adopted CLI service or terminal daemon.
+app's own runner, not an adopted CLI service or terminal daemon. Reminders and
+Calendars (EventKit) get their own prompt the same way.
 
-macOS checks the app that runs the daemon:
+macOS asks for, and lists in System Settings › Privacy & Security, the process
+responsible for the daemon. Every program a run starts, a named command
+included, counts as that process:
 
 - **Kody desktop app runs the runner** (no CLI service or terminal daemon):
   macOS asks for **Kody**. Use desktop 0.1.4 or later for Messages Automation,
-  and 0.1.5 or later for Contacts.
-- **CLI service** (`kody daemon install`, a LaunchAgent) or **`kody daemon` in a
-  terminal**: macOS checks that `node` binary or the terminal app, not Kody,
-  even when the desktop app shows the runner as adopted. It may deny control
-  without asking.
+  and 0.1.5 or later for Contacts. The desktop app has no Reminders or Calendars
+  entitlement, so use a CLI service for EventKit.
+- **CLI service** (`kody daemon install`, a LaunchAgent): macOS asks for
+  **node**, the binary the LaunchAgent starts (the first path in its
+  `ProgramArguments`), even when the desktop app shows the runner as adopted. A
+  named command that runs `/usr/bin/swift` with an EventKit script shows a
+  Reminders prompt for `node` on first use, and the entry is listed as `node`.
+- **`kody daemon` in a terminal**: macOS asks for the terminal app.
 
 To send Messages through the Kody app on a machine with a CLI service, remove
 the service but keep the registration, then let the app run the runner:
@@ -235,7 +343,7 @@ Contacts if the run looks up names. The runner then stops when you quit the app.
 - Runtime: `kody.command.run`, `start`, `status`, `output`, `kill`, `list` from
   `kody:runtime`. See the
   [Execution contexts guide](../guides/execution-contexts.md#run-commands-on-the-machine).
-  Saved packages (including imported community packages) can call
+  Saved packages (including forks owned by the context's org) can call
   `kody.command.*` too, under the same machine opt-in and grant.
 - Grant: `grant.commands: { enabled, enabledAt }` on `executionContextGet`.
   `executionContextUpdate` accepts only `enabled: false`; `enabled: true` fails
@@ -245,6 +353,100 @@ Contacts if the run looks up names. The runner then stops when you quit the app.
   `commands_operator_only`, and legacy command shares confer nothing. Commands
   get the daemon's environment without `KODY_*` variables and cannot use a
   credential folder as `cwd`.
+- Named local network destinations: with the local network off, a run's `fetch`
+  to an address and port that the machine defined with
+  `kody context capability add lan` goes through once Kody allows it. The same
+  rules as named commands apply (the operator or a grant, the
+  `machine_capability:use` scope, the package rule), and the same errors. Only
+  IP addresses match: a host name is never matched, even one that resolves to a
+  listed address. Each use is audited as `lan_used` with the name, address and
+  port. Egress mode `none` still refuses everything.
+- Host folders have names too: `kody context policy show` lists each allowed
+  folder with the name Kody knows it by (the folder's own name). The first time
+  a run touches a folder, Kody checks its package rule and records allowed use
+  as `fs_used` with that name and the run's packages. If the folder has not been
+  reported, the operation fails with `EACCES`. On the machine, use
+  `kody context policy show` to check the folder and restart the daemon to
+  report the current policy. Folders stay for the operator's own runs.
+- Named commands:
+  `kody.command.run({ capability: 'kdocker', args: ['restart', 'plex'] })` (and
+  `start`) runs a command the machine defined with
+  `kody context capability add command`. The machine's definition fixes the
+  executable, folder, environment and timeout ceiling, no shell is involved, and
+  the arguments must match one of its allowed shapes. Only `args`, `timeoutMs`
+  and `maxOutputBytes` are accepted. It works with the shell
+  (`kody context commands`) off. The machine's operator can use one, and so can
+  anyone the operator shared it with (see the next item). A token needs the
+  `machine_capability:use` scope, and every saved package the run loaded
+  directly must belong to the context's owning org by default. Kody's audit row
+  holds the name and arguments, not the executable path. Errors:
+  `machine_capability_off` (the machine defines no such command),
+  `machine_capability_not_granted`, `machine_capability_package_not_allowed`
+  (names the packages), `machine_command_args_refused` (lists the allowed
+  shapes). The definition format, pattern rules and an example are in
+  [Define a named command](../guides/execution-contexts.md#define-a-named-command).
+- Sharing machine access: the operator shares one named command or local network
+  destination with a person, a team, or everyone in the org using
+  `executionContextMachineAccessGrant`
+  (`{ id, kind: "command" | "lan", name, username | team_slug | everyone: true }`).
+  The person also needs the context shared with them, and their runs then use it
+  by name like the operator's. `executionContextMachineAccessList` shows each
+  entry and who has it; `executionContextMachineAccessRevoke` takes a grant
+  back, and the next use is refused. The unrestricted shell and host folders are
+  never shared. The machine needs CLI 3.42.0 or later.
+- Profiles: a run acting as a profile uses a named command or local network
+  destination only when the profile, and every parent profile, was given it.
+  Give one of your own profiles an entry you can use yourself with
+  `executionContextMachineAccessGrant` and `profile_id` in place of a person
+  (parents first). You take it back with `executionContextMachineAccessRevoke`.
+  A profile grant never widens what you can use. A run acting as a profile can
+  only pass an entry down to its own sub-profiles.
+  `executionContextMachineAccessList` shows you the grants on your own profiles
+  when you do not manage the machine.
+- Packages: with an empty allowlist, ad hoc code and packages owned by the
+  context's owning org can use an entry, including forks that belong to that
+  org. For host folders, the shell, and the whole local network, Kody checks
+  both directly loaded packages and transitive dependencies. An error names the
+  blocked package and its owning org. If a published bundle is missing
+  dependency package IDs, republish the named package before the run can use
+  these entries under the default rule. To allow another org's package, the
+  operator passes the full list of package ids to
+  `executionContextMachineAccessPackagesSet`
+  (`{ id, kind: "shell" | "command" | "lan" | "fs", name, package_ids }`; the
+  unrestricted shell is kind `shell`, name `shell`, on a machine with host
+  commands on). With packages listed, a run may use the entry only when every
+  saved package it loaded directly is on the list, and code that is not a saved
+  package may not use it. Include the blocked packages and all directly loaded
+  packages, and keep any existing entries you still want to allow. An empty list
+  restores the default ownership rule. If another org cannot use the context
+  itself, the operator can attach it with `executionContextAttach` and share
+  access there. Attachment does not allow that org's packages by itself. For
+  example, from the CLI:
+
+  ```sh
+  kody api executionContextMachineAccessPackagesSet --params '{"id":"my-machine","kind":"fs","name":"workspace","package_ids":["SAVED_PACKAGE_ID"]}'
+  ```
+
+  A machine with the whole local network turned on also lists it, as kind `lan`,
+  name `*`, and each run's first use of a local address and port is audited as
+  `lan_used`. It cannot be shared. With whole LAN enabled, Kody refuses runs
+  until the connected daemon reports Kody CLI 3.44.0 or newer. The operator can
+  run `kody update` on the machine and let it reconnect. The package list covers
+  local addresses and `localhost` and `.local` names, not other host names that
+  resolve to a local address, so define named destinations for a strict limit.
+
+- In the app: a context's detail page has a Machine access section that lists
+  its named commands, local network destinations and host folders with who holds
+  each one, and any package limit. The operator gives or takes back access
+  there. Someone the machine is shared with sees the entries their own profiles
+  hold and can give one of their profiles an entry. Host folders are listed as
+  operator only.
+- A saved package the run loaded directly must declare each named command and
+  local network destination it uses in
+  [`kody.machine`](./packages.md#machine-access-kodymachine). Otherwise the call
+  fails with `machine_need_undeclared`, which names the package and the JSON to
+  add. Code that is not a saved package declares nothing. For host folders a
+  missing declaration is recorded and does not fail the run yet.
 - Errors: `execution_context_commands_off` (the machine has not opted in),
   `execution_context_command_not_granted` (the caller lacks the command grant),
   `execution_context_command_requires_context` (the run is in Kody cloud or a

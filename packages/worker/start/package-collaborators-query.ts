@@ -3,5 +3,4 @@ import { loadPackageCollaborators } from '#start/server/package-collaborators'
 export const collaboratorsPageQuery = createPageQuery(
 	'loadPackageCollaborators',
 	loadPackageCollaborators,
-	{ freshAuthorization: true },
 )

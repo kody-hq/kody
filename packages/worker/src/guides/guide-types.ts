@@ -1,4 +1,4 @@
-export type GuideCategory = 'platform' | 'provider'
+type GuideCategory = 'platform' | 'provider'
 
 /**
  * Who the page is written for. `agents` marks a playbook the connected
@@ -7,7 +7,7 @@ export type GuideCategory = 'platform' | 'provider'
  */
 export type GuideAudience = 'everyone' | 'agents'
 
-export type GuideFrontmatter = {
+type GuideFrontmatter = {
 	/** Stable MCP guide id (snake_case), e.g. `integration_bootstrap`. */
 	id: string
 	title: string
@@ -62,4 +62,7 @@ export type Guide = GuideFrontmatter & {
  * `parseGuideMarkdown` itself) can reference this module without pulling
  * `parse-frontmatter.ts`'s parser into its bundle.
  */
-export type GuideMetadata = Omit<Guide, 'body'>
+export type GuideMetadata = Omit<Guide, 'body'> & {
+	/** Section headings (level >= 2) extracted from the guide body for search. */
+	headings: ReadonlyArray<string>
+}

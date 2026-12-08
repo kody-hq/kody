@@ -1,17 +1,31 @@
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
+import {
+	d1OverloadHeaderValue,
+	transientOverloadHeader,
+} from '@kody-internal/shared/d1-retry.ts'
 import { expect, test } from 'vitest'
 import { McpCallerError } from '#mcp/caller-error.ts'
+import { buildRepoSessionInactiveMessage } from '#worker/repo/repo-session-caller-error.ts'
+import { TriggerEnablementError } from '#worker/enablements/trigger-enablement-error.ts'
+import { ExecuteRateLimitedError } from '#mcp/execute-admission.ts'
+import { AccountDeletionWritersActiveError } from '#worker/account/deletion-state.ts'
 import {
 	AuthorizationError,
 	LivePersonRequiredError,
 } from '#worker/authorization/authorize.ts'
 import { wrapArtifactsGitHttpError } from '#worker/repo/artifacts-git-retry.ts'
 import { consoleError } from '#worker/test-support/console-spies.ts'
+import { AuthorizationUnavailableError } from '#worker/authorization/authorization-unavailable.ts'
 import { QuarantinedInboundReplyError } from '#worker/email/quarantined-inbound-reply.ts'
-import { publishComputeLimitMessage } from '#worker/repo/isolated-runner-limit-message.ts'
+import {
+	publishComputeLimitMessage,
+	uploadedBuildPersistLimitMessage,
+} from '#worker/repo/isolated-runner-limit-message.ts'
+import { DeadlineExceededError } from '@kody-internal/shared/with-deadline.ts'
 import { RemoteRefNotConfirmedError } from '#worker/repo/remote-ref-not-confirmed-error.ts'
 import {
 	ApiError,
+	apiErrorResponse,
 	computeLimitExceededMessage,
 	serverRestartedMessage,
 	toApiError,
@@ -56,6 +70,20 @@ function artifactsGitHttpError(statusCode: number) {
 	}
 	return error
 }
+
+test('toApiError maps an outbound deadline to a retryable 503', () => {
+	const error = toApiError(
+		new Error('authorize failed', {
+			cause: new DeadlineExceededError(
+				'execution_context.authorize_run_call',
+				150_000,
+			),
+		}),
+	)
+	expect(error).toMatchObject({ status: 503, code: 'internal_error' })
+	expect(error.message).toContain('execution_context.authorize_run_call')
+	expect(error.headers).toMatchObject({ 'Retry-After': '5' })
+})
 
 test('toApiError maps a quarantined inbound reply refusal to 409 quarantined_inbound_reply', () => {
 	const refused = new QuarantinedInboundReplyError()
@@ -137,7 +165,22 @@ test('toApiError maps transient D1 unavailability to a retryable 503', () => {
 		})
 		expect(apiError.message).not.toContain('D1')
 		expect(apiError.message).not.toContain('reference')
+		expect(apiError.headers[transientOverloadHeader]).toBe(
+			message.includes('D1 DB is overloaded')
+				? d1OverloadHeaderValue
+				: undefined,
+		)
 	}
+})
+
+test('does not mark caller-supplied D1 overload text as transient', () => {
+	const apiError = toApiError(
+		new McpCallerError(
+			'D1_ERROR: D1 DB is overloaded. Requests queued for too long.',
+		),
+	)
+	expect(apiError.status).toBe(400)
+	expect(apiError.headers[transientOverloadHeader]).toBeUndefined()
 })
 
 test('toApiError remaps exhausted artifact-rebuild D1 export wrappers to 503 (KODY-AP)', () => {
@@ -251,6 +294,43 @@ test('toApiError adds required_scope and mint_scopes to credential-scope denials
 	})
 })
 
+test('toApiError maps authorization_unavailable to a retryable 503, apart from a denial', () => {
+	const apiError = toApiError(
+		new AuthorizationUnavailableError({ cause: new Error('D1 down') }),
+	)
+	expect(apiError).toMatchObject({
+		status: 503,
+		code: 'authorization_unavailable',
+		headers: { 'Retry-After': '30' },
+	})
+	expect(apiError.message).toContain('(authorization_unavailable)')
+	expect(apiError.headers[transientOverloadHeader]).toBeUndefined()
+})
+
+test.each([
+	[
+		new Error('D1_ERROR: D1 DB is overloaded. Requests queued for too long.'),
+		d1OverloadHeaderValue,
+	],
+	[
+		new McpCallerError(
+			'D1_ERROR: D1 DB is overloaded. Requests queued for too long.',
+		),
+		null,
+	],
+])(
+	'marks authorization unavailability only for a trusted D1 overload: %s',
+	(cause, marker) => {
+		const error = new AuthorizationUnavailableError({ cause })
+		const response = apiErrorResponse(toApiError(error))
+
+		expect(response.status).toBe(503)
+		expect(response.headers.get('Retry-After')).toBe('30')
+		expect(response.headers.get('Cache-Control')).toBe('no-store')
+		expect(response.headers.get(transientOverloadHeader)).toBe(marker)
+	},
+)
+
 test('toApiError leaves role denials without mint scopes', () => {
 	const apiError = toApiError(
 		new AuthorizationError({
@@ -284,6 +364,20 @@ test('toApiError maps missing published-snapshot McpCallerError to a clear clien
 	expect(apiError.message).not.toBe(
 		'Internal error. Retry later or report it if it persists.',
 	)
+})
+
+test('toApiError maps a published repo session refusal from Durable Object RPC to a 400 with its guidance', () => {
+	// RPC rebuilds the thrown McpCallerError as a plain Error that keeps its name.
+	const rpcError = Object.assign(
+		new Error(buildRepoSessionInactiveMessage('session-1', 'published')),
+		{ name: 'McpCallerError' },
+	)
+	const apiError = toApiError(rpcError, { operation: 'repoRunChecks' })
+	expect(apiError).toMatchObject({
+		status: 400,
+		code: 'invalid_request',
+		message: expect.stringContaining('Call repoOpenSession'),
+	})
 })
 
 test('toApiError maps McpCallerError wrapping retryable D1 to a retryable 503', () => {
@@ -351,6 +445,22 @@ test('toApiError maps a bare deploy reset to a retryable server-restart 503', ()
 		message: serverRestartedMessage,
 		headers: { 'Retry-After': '5' },
 	})
+})
+
+test('toApiError keeps the uploaded-build limit message when its cause is a raw reset', () => {
+	const message = uploadedBuildPersistLimitMessage({
+		distinctBuilds: 1,
+		batch: [{ path: 'src/index.ts (module)', bytes: 1_024 }],
+	})
+	const apiError = toApiError(
+		new McpCallerError(message, {
+			cause: new Error(
+				'Durable Object exceeded its CPU time limit and was reset.',
+			),
+		}),
+	)
+	expect(apiError).toMatchObject({ status: 400, code: 'invalid_request' })
+	expect(apiError.message).toBe(message)
 })
 
 test('toApiError surfaces a publish compute-limit caller error as-is even when its cause is a raw reset', () => {
@@ -456,4 +566,61 @@ test('toApiError reports a profile denial as profile_grant, not insufficient_sco
 			}),
 		),
 	).toMatchObject({ status: 403, code: 'profile_inactive' })
+})
+
+test('toApiError maps a deletion refused by active writes to a retryable 409 naming the holders', () => {
+	const error = new AccountDeletionWritersActiveError(
+		1,
+		[{ holder: 'packagePublish', acquiredAt: '2099-01-01 00:00:00' }],
+		Date.UTC(2099, 0, 1, 0, 0, 30),
+	)
+	expect(toApiError(error)).toMatchObject({
+		status: 409,
+		code: 'account_writes_active',
+		message: expect.stringContaining(
+			'Held by: packagePublish (started 30s ago).',
+		),
+		details: {
+			active_writes: 1,
+			held_by: [
+				{ holder: 'packagePublish', acquired_at: '2099-01-01 00:00:00' },
+			],
+			retryable: true,
+		},
+	})
+})
+
+test('the execute runaway brake answers 429 with Retry-After, not a server error', () => {
+	const brake = new ExecuteRateLimitedError({
+		limitPerMinute: 300,
+		retryAfterMs: 12_300,
+	})
+	const apiError = toApiError(new Error('execute failed', { cause: brake }))
+	expect(apiError.status).toBe(429)
+	expect(apiError.headers).toEqual({ 'Retry-After': '13' })
+	expect(apiError.toBody()).toEqual({
+		error: {
+			code: 'rate_limited',
+			message: brake.message,
+			details: { code: 'execute_rate_limited', retryAfterSeconds: 13 },
+		},
+	})
+})
+
+test('toApiError keeps a trigger refusal reason in details', () => {
+	const error = toApiError(
+		new TriggerEnablementError(
+			'email_approval_required',
+			'Subscription "email.message.received" runs only for a sender you approve.',
+		),
+	)
+	expect(error.status).toBe(400)
+	expect(error.toBody()).toEqual({
+		error: {
+			code: 'invalid_request',
+			message:
+				'Subscription "email.message.received" runs only for a sender you approve.',
+			details: { code: 'email_approval_required' },
+		},
+	})
 })

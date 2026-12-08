@@ -9,4 +9,4 @@ npm run control-kody -- request GET /@jane/-/workflows --contains 'Workflows'
 
 ## Assert
 
-- `/@{$orgSlug}/-/workflows`, `/@{$orgSlug}/-/workflows/$workflowId`
+- `/@{$orgSlug}/-/workflows`, `/@{$orgSlug}/-/workflows/{-$workflowId}`

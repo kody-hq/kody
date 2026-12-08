@@ -17,17 +17,42 @@ import {
 } from '#worker/community/pending-fork-lookup.ts'
 import { describePackageCredentialNeeds } from '#worker/credentials/package-credential-needs.ts'
 import { isPackageCredentialSuppliersEnabled } from '#worker/credentials/credential-suppliers-flag.ts'
+import { loadModuleSourceParser } from '#worker/module-source.ts'
 import { buildPackageSearchProjection } from '#worker/package-registry/manifest.ts'
+import { packageMachineNeedsFor } from '#worker/package-registry/types.ts'
 import { buildPackageImportSpecifier } from '#worker/package-registry/package-import-specifier.ts'
 import { resolvePackageOwnerContext } from '#worker/package-registry/package-owner.ts'
 import { getSavedPackageWithCommunityProvenanceById } from '#worker/package-registry/repo.ts'
-import { loadPackageSourceBySourceId } from '#worker/package-registry/source.ts'
+import {
+	loadPackageSourceBySourceId,
+	loadServingPackageSourceBySourceId,
+} from '#worker/package-registry/source.ts'
+import {
+	describeKodyAuthoredCommit,
+	getKodyAuthoredPublishedCommit,
+} from '#worker/package-codemods/kody-commit.ts'
+import { buildPackageCapabilityApprovalUrl } from '#worker/package-capabilities/capability-approval-url.ts'
+import { loadPackageAppRunsAs } from '#worker/package-runtime/package-app-authority.ts'
+import { heldForApprovalFromSource } from '#worker/package-capabilities/held-for-approval.ts'
+import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
+import { servingCommitForSource } from '#worker/repo/serving-commit.ts'
+import { listPublishedBundleArtifactProvenance } from '#worker/repo/published-bundle-artifacts-repo.ts'
 import {
 	buildPlainRepoPromotionErrorMessage,
 	findPlainRepoPromotionHint,
 } from '#worker/repo/user-repos.ts'
-import { authorize, packageResource } from '#worker/authorization/authorize.ts'
+import {
+	AuthorizationError,
+	authorize,
+	authorizePackageRead,
+	packageResource,
+} from '#worker/authorization/authorize.ts'
 import { packageDetailSchema } from './shared.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import {
+	describePackageInOtherOrgs,
+	findReadablePackageInOtherOrgs,
+} from '#worker/package-registry/other-org-package-hint.ts'
 
 export const getPackageCapability = defineDomainCapability(
 	capabilityDomainNames.packages,
@@ -36,7 +61,7 @@ export const getPackageCapability = defineDomainCapability(
 		contextRuns: 'allow',
 		orgPermission: 'package:read',
 		description:
-			'Load one saved package metadata record for the signed-in user, including community-fork source listing provenance, the full export array, callable export contracts, and FYI metadata for associated package-scoped secrets (names and package_id, never values), and its credential needs with how each resolves for you (`credentials.needs`). For a single export contract, prefer search({ entity: "package:{kodyId}#{subpath}" }). Does not return README, AGENTS.md, or source files; use repoOpenSession + repoReadFile (or packageGetGitRemote) for those.',
+			'Read saved package metadata: fork provenance, exports/contracts, scoped secret metadata (never values), credentials.needs resolution and machine.needs. serving_commit is live; publish-authorized users see held_commit and approval_url for pending approval. For one export use search({ entity: "package:{kodyId}#{subpath}" }). For README, AGENTS.md or source use repoOpenSession + repoReadFile or packageGetGitRemote.',
 		keywords: ['package', 'get', 'read', 'metadata', 'exports', 'imports'],
 		readOnly: true,
 		idempotent: true,
@@ -90,23 +115,52 @@ export const getPackageCapability = defineDomainCapability(
 						}),
 					)
 				}
-				throw new McpCallerError('Saved package not found for this user.')
+				const elsewhere = await findReadablePackageInOtherOrgs({
+					env: ctx.env,
+					request,
+					lookup: { packageId: args.package_id },
+				})
+				throw new McpCallerError(
+					`Saved package not found for this user.${describePackageInOtherOrgs(elsewhere)}`,
+				)
 			}
-			await authorize(
-				{ env: ctx.env, request },
-				'package:read',
-				packageResource(saved),
-			)
-			const loaded = await loadPackageSourceBySourceId({
+			await authorizePackageRead({ env: ctx.env, request }, saved)
+			// A held publish is not live, so the record describes the serving
+			// commit and names the held one beside it.
+			const held =
+				saved.hasApp && saved.isInternetVisible
+					? heldForApprovalFromSource(
+							await getEntitySourceById(ctx.env.APP_DB, saved.sourceId),
+						)
+					: null
+			const loaded = await (
+				held ? loadServingPackageSourceBySourceId : loadPackageSourceBySourceId
+			)({
 				env: ctx.env,
 				baseUrl: ctx.callerContext.baseUrl,
 				userId: owner.ownerUserId,
 				sourceId: saved.sourceId,
 			})
-			const projection = buildPackageSearchProjection(
-				loaded.manifest,
-				loaded.files,
-			)
+			// An approval can land between the two reads: trust the loaded row.
+			const servingCommit = servingCommitForSource(loaded.source)
+			const showHeld =
+				held !== null &&
+				servingCommit === held.servingCommit &&
+				(await authorize(
+					{ env: ctx.env, request },
+					'package:write',
+					packageResource(saved),
+				).then(
+					() => true,
+					(error: unknown) => {
+						if (error instanceof AuthorizationError) return false
+						throw error
+					},
+				))
+			const projection = buildPackageSearchProjection(loaded.manifest, {
+				files: loaded.files,
+				parser: await loadModuleSourceParser(),
+			})
 			const packageSecretsById = await listPackageSecretsByPackageIds({
 				env: ctx.env,
 				userId: owner.ownerUserId,
@@ -119,7 +173,10 @@ export const getPackageCapability = defineDomainCapability(
 				db: ctx.env.APP_DB,
 				orgId: owner.ownerUserId,
 				request,
-			}).catch(() => false)
+			}).catch((flagError: unknown) => {
+				reportHandledError('package-get-credential-suppliers-flag', flagError)
+				return false
+			})
 			const credentialNeeds = await describePackageCredentialNeeds({
 				env: ctx.env,
 				request,
@@ -127,8 +184,14 @@ export const getPackageCapability = defineDomainCapability(
 				sourceId: saved.sourceId,
 				packageId: saved.id,
 				supplierSemanticsEnabled: suppliersEnabled,
+				...(held ? { source: loaded.source } : {}),
 			})
 			const publishedCommit = loaded.source.published_commit ?? null
+			const kodyCommit = await getKodyAuthoredPublishedCommit(ctx.env.APP_DB, {
+				userId: owner.ownerUserId,
+				packageId: saved.id,
+				publishedCommit,
+			})
 			const outsideBuild = showBuildOrigin
 				? await getCommittedPublishBuildOrigin({
 						db: ctx.env.APP_DB,
@@ -136,7 +199,51 @@ export const getPackageCapability = defineDomainCapability(
 						commit: publishedCommit,
 					})
 				: null
+			// Informational only: a failed read must not fail packageGet.
+			const provenanceArtifacts = publishedCommit
+				? await listPublishedBundleArtifactProvenance(ctx.env.APP_DB, {
+						userId: owner.ownerUserId,
+						sourceId: saved.sourceId,
+						publishedCommit,
+					}).catch((provenanceError: unknown) => {
+						reportHandledError(
+							'package-get-provenance-artifacts',
+							provenanceError,
+						)
+						return []
+					})
+				: []
+			const runsAs = saved.hasApp
+				? await loadPackageAppRunsAs({
+						env: ctx.env,
+						scope: { orgId: owner.ownerUserId, packageId: saved.id },
+					}).catch((error: unknown) => {
+						console.warn(
+							'packageGet: could not read who the app runs as, so app_runs_as_warning is omitted',
+							error,
+						)
+						return null
+					})
+				: null
 			return {
+				...(runsAs?.status === 'unavailable'
+					? { app_runs_as_warning: runsAs.message }
+					: {}),
+				...(publishedCommit && provenanceArtifacts.length > 0
+					? {
+							provenance: {
+								commit: publishedCommit,
+								artifacts: provenanceArtifacts.map((artifact) => ({
+									kind: artifact.artifactKind,
+									name: artifact.artifactName,
+									entry_point: artifact.entryPoint,
+									built_in: artifact.builtIn,
+									context_name: artifact.builtContextName,
+									bundle_sha256: artifact.bundleSha256,
+								})),
+							},
+						}
+					: {}),
 				...(outsideBuild
 					? {
 							build_origin: {
@@ -157,9 +264,23 @@ export const getPackageCapability = defineDomainCapability(
 					? ('private' as const)
 					: ('public' as const),
 				internet_visible: saved.isInternetVisible,
+				redirect_page_to_app: saved.redirectPageToApp === true,
 				locked_at: saved.lockedAt ?? null,
 				source_id: saved.sourceId,
-				published_commit: loaded.source.published_commit ?? null,
+				published_commit: publishedCommit,
+				serving_commit: servingCommit,
+				kody_commit: kodyCommit
+					? { ...kodyCommit, message: describeKodyAuthoredCommit(kodyCommit) }
+					: null,
+				held_commit: held && showHeld ? held.heldCommit : null,
+				approval_url:
+					held && showHeld
+						? buildPackageCapabilityApprovalUrl({
+								baseUrl: ctx.callerContext.baseUrl,
+								username: owner.ownerScope,
+								kodyId: saved.kodyId,
+							})
+						: null,
 				source_listing_id: saved.sourceListingId,
 				listing_current: saved.listingCurrent,
 				listing_kody_id: saved.listingKodyId,
@@ -177,6 +298,14 @@ export const getPackageCapability = defineDomainCapability(
 						loaded.manifest.kody.invalidCredentialSlots ?? {},
 					).map(([key, message]) => ({ key, message })),
 					suppliersEnabled,
+				},
+				machine: {
+					needs: Object.keys(loaded.manifest.kody.machine ?? {}).flatMap(
+						(name) =>
+							packageMachineNeedsFor(loaded.manifest.kody.machine, name).map(
+								(need) => ({ name, ...need }),
+							),
+					),
 				},
 				exports: (projection.exports ?? []).map((exportDetail) => ({
 					subpath: exportDetail.subpath,

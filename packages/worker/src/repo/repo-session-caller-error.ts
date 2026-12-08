@@ -1,35 +1,24 @@
-/**
- * Stable phrase from RepoSession DO `requireSession` when a session is no
- * longer `active` (typically `published`). Subclass identity does not survive
- * Durable Object RPC, so MCP observability matches this phrase to keep those
- * expected workflow misses on `mcp-event` and out of Sentry.
- */
-export const repoSessionInactiveMessagePhrase =
-	'; open a new session before continuing.'
-
-export function isRepoSessionInactiveMessage(message: string) {
-	return (
-		message.startsWith('Repo session "') &&
-		message.includes(repoSessionInactiveMessagePhrase)
-	)
-}
+import type { RepoSessionStatus } from './repo-session-state.ts'
 
 /**
- * Stable phrases from RepoSession DO `getSessionState` when the catalog has no
- * row for the given id (or the row belongs to another user). Agents often pass
- * placeholders (`none`, `null`) or stale ids; treat those as caller-correctable
- * so they stay on `mcp-event` and out of Sentry. KODY-CLOUDFLARE-5V.
- *
- * Match allows an optional trailing guidance sentence after the period.
+ * Session-state preconditions from RepoSession DO `getSessionState`: the id
+ * does not resolve for this user (agents pass placeholders such as `none` or
+ * stale ids, KODY-CLOUDFLARE-5V) or the session is no longer `active`
+ * (KODY-9B, KODY-JZ). The DO throws these as `McpCallerError`, whose name
+ * survives RPC, so every surface answers 4xx and keeps them out of Sentry.
  */
-export function isRepoSessionNotFoundMessage(message: string) {
-	return (
-		message.startsWith('Repo session "') &&
-		/" was not found(\.| for this user\.)/.test(message)
-	)
+export function buildRepoSessionInactiveMessage(
+	sessionId: string,
+	status: RepoSessionStatus,
+) {
+	const closed =
+		status === 'published'
+			? 'is published, so it is closed: its publish already ran (repoGetSession shows the result in last_publish).'
+			: `is ${status}, so it is closed.`
+	return `Repo session "${sessionId}" ${closed} Call repoOpenSession to start a new session for further edits or checks.`
 }
 
-export const repoSessionNotFoundGuidance =
+const repoSessionNotFoundGuidance =
 	'Use repoListSessions or repoOpenSession to obtain a valid session_id.'
 
 export function buildRepoSessionNotFoundMessage(sessionId: string) {
@@ -46,7 +35,7 @@ export function buildRepoSessionNotFoundForUserMessage(sessionId: string) {
  * RPC (subclass identity lost), MCP observability matches this phrase.
  * KODY-CLOUDFLARE-5M.
  */
-export const gitPushNotFastForwardMessagePhrase = 'not a simple fast-forward'
+const gitPushNotFastForwardMessagePhrase = 'not a simple fast-forward'
 
 export function isGitPushNotFastForwardMessage(message: string) {
 	return message.includes(gitPushNotFastForwardMessagePhrase)
@@ -68,6 +57,62 @@ export function isGitPushNotFastForwardError(error: unknown) {
 	}
 	if (!('message' in error) || typeof error.message !== 'string') return false
 	return isGitPushNotFastForwardMessage(error.message)
+}
+
+/**
+ * Stable prefix for caller-correctable rebase conflicts across DO RPC.
+ * See {@link toRepoSessionRebaseCallerError} for the mapped git errors.
+ */
+const repoSessionRebaseStoppedMessagePrefix =
+	'repoRebaseSession did not rebase the session: '
+
+export function isRepoSessionRebaseStoppedMessage(message: string) {
+	return message.startsWith(repoSessionRebaseStoppedMessagePrefix)
+}
+
+function readGitErrorFilepaths(error: object) {
+	const data = 'data' in error ? error.data : null
+	if (typeof data !== 'object' || data === null || !('filepaths' in data)) {
+		return []
+	}
+	const { filepaths } = data
+	return Array.isArray(filepaths)
+		? filepaths.filter((path): path is string => typeof path === 'string')
+		: []
+}
+
+const repoSessionRebaseReapplyGuidance =
+	'The session keeps your edits, now committed on its branch at the old base. Open a new repo session on the latest source and reapply your changes there.'
+
+/**
+ * Map an isomorphic-git merge/checkout conflict from a session rebase to an
+ * actionable caller error. Returns null for anything else (missing objects,
+ * transport failures) so platform faults still reach Sentry.
+ */
+export function toRepoSessionRebaseCallerError(error: unknown) {
+	if (typeof error !== 'object' || error === null) return null
+	const code =
+		'code' in error && typeof error.code === 'string' ? error.code : null
+	const files = readGitErrorFilepaths(error).join(', ')
+	switch (code) {
+		case 'MergeConflictError':
+			return new Error(
+				`${repoSessionRebaseStoppedMessagePrefix}the latest source and the session both changed these files and git cannot merge them: ${files}. ${repoSessionRebaseReapplyGuidance}`,
+				{ cause: error },
+			)
+		case 'MergeNotSupportedError':
+			return new Error(
+				`${repoSessionRebaseStoppedMessagePrefix}the latest source cannot be merged automatically (for example a file and a folder at the same path). ${repoSessionRebaseReapplyGuidance}`,
+				{ cause: error },
+			)
+		case 'CheckoutConflictError':
+			return new Error(
+				`${repoSessionRebaseStoppedMessagePrefix}the latest source would overwrite files that git does not track in this session (often ignored files): ${files}. Delete or move those files with repoEditFiles, then retry repoRebaseSession.`,
+				{ cause: error },
+			)
+		default:
+			return null
+	}
 }
 
 /**
@@ -108,10 +153,9 @@ export function buildRepoSearchEmptyPatternCallerMessage() {
  * not survive Durable Object RPC. Also match the pre-normalization wording
  * so in-flight events from the old "reject any `..`" guard stay off Sentry.
  */
-export const repoDisallowedPathMessagePhrase =
-	'is not allowed for repo session paths'
+const repoDisallowedPathMessagePhrase = 'is not allowed for repo session paths'
 
-export const repoLegacyDisallowedPathMessagePhrase =
+const repoLegacyDisallowedPathMessagePhrase =
 	'paths cannot contain ".." or ".git" segments'
 
 export function isRepoDisallowedPathMessage(message: string) {
@@ -239,10 +283,10 @@ export function isRepoSessionStructuralEditCallerMessage(message: string) {
  * Object RPC, so MCP observability and capabilities match these phrases.
  * KODY-A6, KODY-CA (repoReadFile).
  */
-export const repoSessionDirectoryTargetGuidance =
+const repoSessionDirectoryTargetGuidance =
 	'Pass a file path (for example src/index.ts), not a folder.'
 
-export const repoSessionDirectoryTargetMessagePhrase =
+const repoSessionDirectoryTargetMessagePhrase =
 	'is a directory. Pass a file path'
 
 export type RepoSessionDirectoryTargetKind =
@@ -372,10 +416,11 @@ export function externalPathFromRawWorkspaceEisdirMessage(
  * prefix (in-flight DO builds, or a forgotten wrap) so they stay off Sentry.
  * The legacy `git apply patch: …` form from the first wrap stays matched via
  * the shared prefix.
+ * Permanent: stored data or clients from before this change still exist.
  */
-export const repoApplyPatchCallerMessagePrefix = 'git apply patch'
+const repoApplyPatchCallerMessagePrefix = 'git apply patch'
 
-export const repoApplyPatchMalformedGuidance =
+const repoApplyPatchMalformedGuidance =
 	'Hunk header line counts (the numbers after @@) must match the hunk body.'
 
 export function isRepoSessionApplyPatchCallerMessage(message: string) {
@@ -401,4 +446,60 @@ export function isRepoSessionApplyPatchCallerMessage(message: string) {
 
 export function buildRepoApplyPatchParseCallerMessage(parseMessage: string) {
 	return `${repoApplyPatchCallerMessagePrefix} is malformed: ${parseMessage}. ${repoApplyPatchMalformedGuidance}`
+}
+
+/**
+ * Stable phrase when a session opened on an empty plain repo publishes before
+ * any file exists, so there is no commit to make the repo's first. Matched in
+ * MCP observability so the expected workflow miss stays out of Sentry.
+ */
+const repoSessionEmptyPublishMessagePhrase = '" has no files to publish yet.'
+
+export function buildRepoSessionEmptyPublishMessage(sessionId: string) {
+	return `Repo session "${sessionId}${repoSessionEmptyPublishMessagePhrase} Add files with repoEditFiles, then call repoPublishSession again.`
+}
+
+export function isRepoSessionEmptyPublishMessage(message: string) {
+	return (
+		message.startsWith('Repo session "') &&
+		message.includes(repoSessionEmptyPublishMessagePhrase)
+	)
+}
+
+/**
+ * Stable phrase when a session opened on an empty plain repo publishes or
+ * rebases after another writer gave the repo its first commit. The histories
+ * are unrelated, so the only repair is a new session. Caller-correctable.
+ */
+const repoSessionEmptyBaseMovedMessagePhrase =
+	'" opened on an empty repo that now has commits from another writer.'
+
+export function buildRepoSessionEmptyBaseMovedMessage(sessionId: string) {
+	return `Repo session "${sessionId}${repoSessionEmptyBaseMovedMessagePhrase} Open a new repo session with repoOpenSession and reapply your changes there.`
+}
+
+export function isRepoSessionEmptyBaseMovedMessage(message: string) {
+	return (
+		message.startsWith('Repo session "') &&
+		message.includes(repoSessionEmptyBaseMovedMessagePhrase)
+	)
+}
+
+/**
+ * Stable phrase from RepoSession DO `openSession` when `default_branch` names a
+ * branch other than the source's default branch. Caller-correctable.
+ */
+export function isRepoSessionSourceBranchMismatchMessage(message: string) {
+	return (
+		message.startsWith('Source "') && message.includes('" is published from "')
+	)
+}
+
+/**
+ * Stable phrase from RepoSession DO `restoreFiles` when a requested path does
+ * not exist at the restore commit (agents guess paths or restore files they
+ * just created). Caller-correctable, so it stays out of Sentry.
+ */
+export function isRepoRestorePathNotFoundMessage(message: string) {
+	return message.startsWith('Path "') && message.includes('" was not found at ')
 }

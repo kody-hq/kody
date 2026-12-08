@@ -5,7 +5,7 @@ import type { CapabilityContext } from '#mcp/capabilities/types.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { secretPageOrgSlugFromCaller } from '#mcp/secrets/package-approval-url.ts'
 import { readStoredCredentialPlacement } from '#worker/credentials/credential-fields.ts'
-import { effectiveFillPlacement } from '#worker/credentials/fill-placement-enforcement.ts'
+import { pendingPlacementApprovalParts } from '#worker/credentials/fill-placement-enforcement.ts'
 import { readFillPlacementOptIn } from '#worker/credentials/fill-placement-opt-ins.ts'
 import { buildCredentialPlacementApprovalUrl } from '#worker/credentials/placement-approval-links.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
@@ -31,7 +31,7 @@ export const credentialPlacementApprovalLinkCapability = defineDomainCapability(
 		contextRuns: 'allow',
 		orgPermission: 'none',
 		description:
-			'Build the owner-approval link that lets a saved user Key (secret) be filled into the request query, URL path, or body, for example a body-auth API like Plaid. Returns `approval_url` (`/connect/secrets?name=…&placement=…`, optionally with `hosts` to approve in the same click). It never changes placement: the owner must open the link, read the warning that the host may store the value, and approve. Show the link to the owner and stop; retry only after they approve. Use it when a fetch fails with credential_placement_refused for the query, path, or body (that error already carries the same link). Needs Use on the credential.',
+			'Build the owner-approval link that lets a saved user Key (secret) be filled into the request query, URL path, or body, for example a body-auth API like Plaid. Returns `approval_url` (`/@<org-slug>/-/connect/secrets?name=…&placement=…`, optionally with `hosts` to approve in the same click). It never changes placement: the owner must open the link, read the warning that the host may store the value, and approve. Show the link to the owner and stop; retry only after they approve. Use it when a fetch fails with credential_placement_refused for the query, path, or body (that error already carries the same link). Needs Use on the credential.',
 		keywords: [
 			'credential',
 			'secret',
@@ -48,10 +48,7 @@ export const credentialPlacementApprovalLinkCapability = defineDomainCapability(
 		idempotent: true,
 		destructive: false,
 		inputSchema: z.object({
-			name: z
-				.string()
-				.min(1)
-				.describe('The saved user Key (secret) name, as in {{secret:name}}.'),
+			name: z.string().min(1).describe('The saved user Key (secret) name.'),
 			parts: z
 				.array(z.enum(placementApprovalParts))
 				.min(1)
@@ -92,15 +89,18 @@ export const credentialPlacementApprovalLinkCapability = defineDomainCapability(
 			})
 			if (!stored) {
 				throw new McpCallerError(
-					`No saved user Key named "${name}" in this org. Save it first (send the owner to /connect/secret-set), then request placement.`,
+					`No saved user Key named "${name}" in this org. Save it first (send the owner to /@<org-slug>/-/credentials/new?kind=secret), then request placement.`,
 				)
 			}
 			const optIn = await readFillPlacementOptIn(ctx.env.APP_DB, stored.id)
-			const effective = effectiveFillPlacement(stored.placement, optIn) ?? {}
 			const parts = placementApprovalParts.filter((part) =>
 				args.parts.includes(part),
 			)
-			const pendingParts = parts.filter((part) => effective[part] !== true)
+			const pendingParts = pendingPlacementApprovalParts(
+				stored.placement,
+				optIn,
+				parts,
+			)
 			const approvalUrl = buildCredentialPlacementApprovalUrl({
 				baseUrl: ctx.callerContext.baseUrl,
 				names: [name],

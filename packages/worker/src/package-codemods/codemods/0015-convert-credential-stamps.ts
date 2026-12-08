@@ -18,11 +18,6 @@ import type {
 	PackageCodemodTransformResult,
 } from '../types.ts'
 
-export {
-	credentialStampConvertCodemodId as convertCredentialStampsCodemodId,
-	credentialStampConvertMessages as convertCredentialStampsMessages,
-}
-
 const packageManifestPath = 'package.json'
 
 function normalizeSnapshotPath(path: string) {
@@ -120,12 +115,12 @@ function remapConvertFilesToSnapshot(
 	return next
 }
 
-function detectConvertCredentialStamps(
+async function detectConvertCredentialStamps(
 	files: Record<string, string>,
 	context: PackageCodemodContext,
-): Array<PackageCodemodFinding> {
+): Promise<Array<PackageCodemodFinding>> {
 	const located = locatePackage(files, context)
-	const result = convertCredentialStampFiles({
+	const result = await convertCredentialStampFiles({
 		files: located.files,
 		packageName: context.packageName,
 	})
@@ -147,12 +142,12 @@ function detectConvertCredentialStamps(
 	return []
 }
 
-function transformConvertCredentialStamps(
+async function transformConvertCredentialStamps(
 	files: Record<string, string>,
 	context: PackageCodemodContext,
-): PackageCodemodTransformResult {
+): Promise<PackageCodemodTransformResult> {
 	const located = locatePackage(files, context)
-	const result = convertCredentialStampFiles({
+	const result = await convertCredentialStampFiles({
 		files: located.files,
 		packageName: context.packageName,
 	})
@@ -192,7 +187,6 @@ export const convertCredentialStampsCodemod: PackageCodemod = {
 	id: credentialStampConvertCodemodId,
 	description:
 		'Convert published packages to sealed credential stamps when safe: declare allowlisted missing bare deps (remix), and fill inferred kody.credentials descriptions. Does not strip |scope= placeholders. Skips Kent holdouts and packages that still need an owner/API change (issue #3836).',
-	applyMode: 'published-only',
 	detect: detectConvertCredentialStamps,
 	transform: transformConvertCredentialStamps,
 }

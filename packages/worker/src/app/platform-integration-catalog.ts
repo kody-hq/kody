@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	buildPlatformConnectOauthHref,
 	selectConnectablePlatformApps,
@@ -55,14 +56,19 @@ export async function loadPlatformIntegrationCatalog(input: {
 	env: Pick<Env, 'APP_DB'>
 	userId: string | null
 	order?: ReadonlyArray<string>
+	reads?: {
+		joined: ReturnType<typeof listJoinedIntegrations>
+		marks: ReturnType<typeof listPlatformProviderMarks>
+	}
 }): Promise<Array<PlatformIntegrationCatalogItem>> {
 	try {
 		const [platformApps, joined, marks] = await Promise.all([
 			listAvailablePlatformApps({ env: input.env }),
-			input.userId
-				? listJoinedIntegrations({ env: input.env, userId: input.userId })
-				: Promise.resolve([]),
-			listPlatformProviderMarks({ db: input.env.APP_DB }),
+			input.reads?.joined ??
+				(input.userId
+					? listJoinedIntegrations({ env: input.env, userId: input.userId })
+					: Promise.resolve([])),
+			input.reads?.marks ?? listPlatformProviderMarks({ db: input.env.APP_DB }),
 		])
 		const connectable = selectConnectablePlatformApps({
 			platformApps,
@@ -83,7 +89,8 @@ export async function loadPlatformIntegrationCatalog(input: {
 			description: app.description,
 			connectHref: buildPlatformConnectOauthHref(app.slug),
 		}))
-	} catch {
+	} catch (error) {
+		reportHandledError('load-platform-integration-catalog', error)
 		return []
 	}
 }

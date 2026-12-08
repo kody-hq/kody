@@ -4,7 +4,11 @@ import {
 	resolvePackageExportPath,
 } from '#worker/package-registry/manifest.ts'
 import type { AuthoredPackageJson } from '#worker/package-registry/types.ts'
-import type { ModuleSourceParseError } from '#worker/module-source.ts'
+import {
+	isPlainJavaScriptModule,
+	type ModuleSourceParseError,
+	plainJavaScriptTypeSyntaxAdvice,
+} from '#worker/module-source.ts'
 import { UserCodeError } from '#worker/user-code-error.ts'
 import {
 	getBarePackageNameFromSpecifier,
@@ -44,7 +48,7 @@ export type UndeclaredBarePackageImport = {
  * or vendored at node_modules/<name>/package.json. devDependencies do not
  * count — createWorker only installs dependencies.
  */
-export function isBarePackageResolvableFromPackageSource(input: {
+function isBarePackageResolvableFromPackageSource(input: {
 	packageName: string
 	declaredDependencies: ReadonlyArray<string>
 	sourceFiles: Record<string, string>
@@ -61,7 +65,7 @@ export function isBarePackageResolvableFromPackageSource(input: {
 	)
 }
 
-export function parseDeclaredNpmDependencyNames(
+function parseDeclaredNpmDependencyNames(
 	packageJsonContent: string | null | undefined,
 ) {
 	if (!packageJsonContent) return [] as Array<string>
@@ -100,6 +104,12 @@ const nodeBuiltinPackageNames = new Set([
 	'_http_incoming',
 	'_http_outgoing',
 	'_http_server',
+	'_stream_duplex',
+	'_stream_passthrough',
+	'_stream_readable',
+	'_stream_transform',
+	'_stream_wrap',
+	'_stream_writable',
 	'_tls_common',
 	'_tls_wrap',
 	'assert',
@@ -200,22 +210,22 @@ function resolveBundlerLocalImportPath(input: {
 /** Bundler specifiers (or the parse error) per module path. */
 type BundlerSpecifiersCache = Map<
 	string,
-	ReturnType<typeof parseBundlerResolvedSpecifiers>
+	Awaited<ReturnType<typeof parseBundlerResolvedSpecifiers>>
 >
 
-function bundlerSpecifiersFor(
+async function bundlerSpecifiersFor(
 	cache: BundlerSpecifiersCache,
 	filePath: string,
 	source: string,
 ) {
 	const cached = cache.get(filePath)
 	if (cached) return cached
-	const result = parseBundlerResolvedSpecifiers(source, { filePath })
+	const result = await parseBundlerResolvedSpecifiers(source, { filePath })
 	cache.set(filePath, result)
 	return result
 }
 
-function collectBundlerReachableSourceFilePaths(input: {
+async function collectBundlerReachableSourceFilePaths(input: {
 	files: Record<string, string>
 	entryPoint: string
 	rootPackage: ReturnType<typeof readRootPackage>
@@ -244,7 +254,11 @@ function collectBundlerReachableSourceFilePaths(input: {
 		if (!isBundlerParsedModuleSourcePath(filePath)) {
 			continue
 		}
-		const parsed = bundlerSpecifiersFor(input.specifiersCache, filePath, source)
+		const parsed = await bundlerSpecifiersFor(
+			input.specifiersCache,
+			filePath,
+			source,
+		)
 		if (!parsed.ok) {
 			unparseableFiles.set(filePath, { path: filePath, ...parsed.error })
 			continue
@@ -296,16 +310,16 @@ function collectBundlerReachableSourceFilePaths(input: {
  * kody.app.client.externals as resolved (left for the page import map).
  * Node builtins and unparseable sources are handled by the validator.
  */
-export function collectUndeclaredBarePackageImports(input: {
+export async function collectUndeclaredBarePackageImports(input: {
 	manifest: AuthoredPackageJson
 	sourceFiles: Record<string, string>
 	entryPoints: ReadonlyArray<PackageBundleImportTarget>
 	declaredDependencies?: ReadonlyArray<string>
-}): {
+}): Promise<{
 	undeclared: Array<UndeclaredBarePackageImport>
 	unparseableFiles: Array<string>
 	parseFailures: Array<BareImportParseFailure>
-} {
+}> {
 	const declaredDependencies =
 		input.declaredDependencies ??
 		parseDeclaredNpmDependencyNames(input.sourceFiles['package.json'] ?? null)
@@ -322,7 +336,7 @@ export function collectUndeclaredBarePackageImports(input: {
 
 	for (const target of input.entryPoints) {
 		const entryPoint = normalizePackageWorkspacePath(target.path)
-		const reachable = collectBundlerReachableSourceFilePaths({
+		const reachable = await collectBundlerReachableSourceFilePaths({
 			files: input.sourceFiles,
 			entryPoint,
 			rootPackage,
@@ -335,7 +349,11 @@ export function collectUndeclaredBarePackageImports(input: {
 			if (!isBundlerParsedModuleSourcePath(filePath)) continue
 			const source = input.sourceFiles[filePath]
 			if (source == null) continue
-			const parsed = bundlerSpecifiersFor(specifiersCache, filePath, source)
+			const parsed = await bundlerSpecifiersFor(
+				specifiersCache,
+				filePath,
+				source,
+			)
 			if (!parsed.ok) {
 				unparseableFiles.set(filePath, { path: filePath, ...parsed.error })
 				continue
@@ -392,7 +410,7 @@ export function collectUndeclaredBarePackageImports(input: {
 	}
 }
 
-export function formatUndeclaredBarePackageImportsMessage(
+function formatUndeclaredBarePackageImportsMessage(
 	undeclared: ReadonlyArray<UndeclaredBarePackageImport>,
 ) {
 	const details = undeclared.map(
@@ -420,18 +438,21 @@ function formatUnparseableBareImportFilesMessage(
 ) {
 	return (
 		`Package entry source could not be parsed for bare-import dependency checks (${failures.map(formatBareImportParseFailure).join('; ')}). ` +
-		'Fix the syntax so publish can verify declared dependencies before advancing published_commit.'
+		'Fix the syntax so publish can verify declared dependencies before advancing published_commit.' +
+		(failures.some(({ path }) => isPlainJavaScriptModule(path))
+			? ` ${plainJavaScriptTypeSyntaxAdvice}`
+			: '')
 	)
 }
 
-export function validateBarePackageImportDeclarations(input: {
+export async function validateBarePackageImportDeclarations(input: {
 	manifest: AuthoredPackageJson
 	sourceFiles: Record<string, string>
 	entryPoints: ReadonlyArray<PackageBundleImportTarget>
 	declaredDependencies?: ReadonlyArray<string>
 }) {
 	const { undeclared, unparseableFiles, parseFailures } =
-		collectUndeclaredBarePackageImports(input)
+		await collectUndeclaredBarePackageImports(input)
 	if (unparseableFiles.length > 0) {
 		return {
 			ok: false as const,
@@ -460,9 +481,7 @@ export function validateBarePackageImportDeclarations(input: {
  * package imports (createWorker marked them external because install/resolution
  * did not inline them).
  */
-export function listUnresolvedBarePackageNames(
-	specifiers: ReadonlyArray<string>,
-) {
+function listUnresolvedBarePackageNames(specifiers: ReadonlyArray<string>) {
 	return [
 		...new Set(
 			specifiers

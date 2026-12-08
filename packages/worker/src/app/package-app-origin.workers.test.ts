@@ -1,5 +1,7 @@
 import { env, exports } from 'cloudflare:workers'
-import { beforeEach, expect, test } from 'vitest'
+import { applyD1Migrations, type D1Migration } from 'cloudflare:test'
+import { beforeEach, expect, test, vi } from 'vitest'
+import { resetIsolateState } from '@kody-internal/shared/isolate-state-test-support.ts'
 import { ensurePackageAppCustomHostnamesTestSchema } from '#worker/test-support/package-app-custom-hostnames-test-schema.ts'
 import { ensureAuditEventsTestSchema } from '#worker/test-support/audit-events-test-schema.ts'
 import { createAuthCookie, setAuthSessionSecret } from '#app/auth-session.ts'
@@ -8,6 +10,13 @@ import {
 	handlePackageAppRequest,
 } from '#app/handlers/package-app.ts'
 import { packageAppHandoffQueryParam } from '#app/package-app-handoff.ts'
+import { packageAppHostEntryQueryParam } from '@kody-internal/shared/public-urls.ts'
+import {
+	approvePackageAppRun,
+	listPackageAppRunApprovals,
+	removePackageAppRunApproval,
+} from '#app/package-app-run-consent.ts'
+import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { invalidatePackageAppOwnerCache } from '#app/package-app-owner.ts'
 import { buildUnmatchedPackageAppOriginPathMessage } from '#worker/package-runtime/package-app-synthetic.ts'
 import {
@@ -29,6 +38,20 @@ import {
 	seedAccount,
 } from '#worker/test-support/workers-seed.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
+import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
+import {
+	buildPackageAppWorkerTemplateKvKey,
+	buildPublishedSourceManifestSnapshotKvKey,
+	writePublishedSourceSnapshot,
+} from '#worker/package-runtime/published-runtime-artifacts.ts'
+import { createCountingD1 } from '#worker/test-support/counting-d1.ts'
+import { invalidateInvokeContractFreshness } from '#worker/package-invocations/invoke-contract-cache.ts'
+import { resolveSavedPackageForPackageAppSlug } from '#worker/package-invocations/module-artifacts.ts'
+import { resolveInternetVisibleApprovedCommit } from '#app/package-app-internet-visible.ts'
+import {
+	approvedCommitCache,
+	invalidateApprovedCommit,
+} from '#worker/package-capabilities/approved-commit-cache.ts'
 
 // Different ports on purpose: swapping origins by mutating a `URL` keeps the
 // original port, and identical ports would hide that.
@@ -44,6 +67,7 @@ const ownerUsername = 'pkg-owner'
 // Hosted package apps are served from the owner's own subdomain of the
 // package-app origin; the bare origin only redirects.
 const ownerPackageAppOrigin = `https://${ownerUsername}.packages.isolated.test`
+const ownerDemoAppOrigin = `https://demo--${ownerUsername}.packages.isolated.test`
 
 /**
  * The generated `Env` types pin production var literals, so origin overrides go
@@ -122,7 +146,7 @@ const teamRunnerEmail = 'acme-runner@example.com'
 const teamReaderEmail = 'acme-reader@example.com'
 const teamGuestEmail = 'acme-guest@example.com'
 const teamOrgId = testStableUserIdFromEmail('acme-apps-org@example.com')
-const teamPackageAppOrigin = `https://${teamOrgSlug}.packages.isolated.test`
+const teamDemoAppOrigin = `https://demo--${teamOrgSlug}.packages.isolated.test`
 
 async function sessionCookieFor(email: string) {
 	setAuthSessionSecret(env.COOKIE_SECRET)
@@ -212,7 +236,7 @@ async function outcome(response: Response) {
 	return { status: response.status, body: await response.text() }
 }
 
-test('hosted package apps move to the owner subdomain behind a single-use handoff', async () => {
+test('hosted package apps move to their own host behind a single-use handoff', async () => {
 	silenceExpectedConsoleWarns(['Package app handoff rejected.'])
 	configureOrigins({
 		packageAppBaseUrl: packageAppOrigin,
@@ -223,9 +247,9 @@ test('hosted package apps move to the owner subdomain behind a single-use handof
 	const legacyEntryUrl = `${appOrigin}/@${ownerUsername}/packages/demo/report`
 
 	// 1. The app origin never executes package code: /open mints a handoff token
-	// and redirects to the owner's package-app subdomain, where the username
-	// lives in the hostname and the path carries only the package mount. Query
-	// preserved. Bare /packages/{name}/… still hands off for old links.
+	// and redirects to the app's own {leaf}--{handle} host, which serves the app
+	// at its root. Query preserved. Bare /packages/{name}/… still hands off for
+	// old links.
 	const appOriginResponse = await workerFetch(`${entryUrl}?tab=1`, {
 		headers: { Cookie: sessionCookie },
 	})
@@ -233,8 +257,8 @@ test('hosted package apps move to the owner subdomain behind a single-use handof
 	const handoffLocation = new URL(
 		appOriginResponse.headers.get('Location') ?? '',
 	)
-	expect(handoffLocation.origin).toBe(ownerPackageAppOrigin)
-	expect(handoffLocation.pathname).toBe('/demo/report')
+	expect(handoffLocation.origin).toBe(ownerDemoAppOrigin)
+	expect(handoffLocation.pathname).toBe('/report')
 	expect(handoffLocation.searchParams.get('tab')).toBe('1')
 	const handoffToken = handoffLocation.searchParams.get(
 		packageAppHandoffQueryParam,
@@ -245,7 +269,7 @@ test('hosted package apps move to the owner subdomain behind a single-use handof
 	})
 	expect(bareMountHandoff.status).toBe(302)
 	expect(new URL(bareMountHandoff.headers.get('Location') ?? '').pathname).toBe(
-		'/demo/report',
+		'/report',
 	)
 
 	// 2. The owner subdomain exchanges the token for its own host-scoped cookie,
@@ -277,7 +301,7 @@ test('hosted package apps move to the owner subdomain behind a single-use handof
 	expect(packageSessionMaxAge).toBeGreaterThan(7 * 24 * 60 * 60 - 30)
 	expect(packageSessionMaxAge).toBeLessThanOrEqual(7 * 24 * 60 * 60)
 	const cleanLocation = new URL(handoffResponse.headers.get('Location') ?? '')
-	expect(cleanLocation.origin).toBe(ownerPackageAppOrigin)
+	expect(cleanLocation.origin).toBe(ownerDemoAppOrigin)
 	expect(cleanLocation.searchParams.has(packageAppHandoffQueryParam)).toBe(
 		false,
 	)
@@ -308,7 +332,7 @@ test('hosted package apps move to the owner subdomain behind a single-use handof
 			name: 'same-origin POST',
 			url: cleanLocation,
 			method: 'POST',
-			origin: ownerPackageAppOrigin,
+			origin: ownerDemoAppOrigin,
 		},
 		{
 			name: 'cross-origin OPTIONS',
@@ -361,7 +385,7 @@ test('hosted package apps move to the owner subdomain behind a single-use handof
 	)
 	const sameOriginUpgrade = await workerFetch(
 		new URL('/demo/ws', cleanLocation),
-		withPackageSession({ Upgrade: 'websocket', Origin: ownerPackageAppOrigin }),
+		withPackageSession({ Upgrade: 'websocket', Origin: ownerDemoAppOrigin }),
 	)
 	expect(sameOriginUpgrade.status).toBe(404)
 
@@ -446,7 +470,7 @@ test('hosted package apps move to the owner subdomain behind a single-use handof
 	}
 
 	// 7. Legacy path-based URLs on the bare package-app origin redirect to the
-	// owning user's subdomain (dropping any handoff token, keeping the query).
+	// app's own host (dropping any handoff token, keeping the query).
 	const legacyUrl = new URL(
 		`${packageAppOrigin}/@${ownerUsername}/packages/demo/report?tab=1`,
 	)
@@ -454,7 +478,7 @@ test('hosted package apps move to the owner subdomain behind a single-use handof
 	const legacyResponse = await workerFetch(legacyUrl)
 	expect(legacyResponse.status).toBe(302)
 	expect(legacyResponse.headers.get('Location')).toBe(
-		`${ownerPackageAppOrigin}/demo/report?tab=1`,
+		`${ownerDemoAppOrigin}/report?tab=1`,
 	)
 
 	// 8. The bare package-app origin and a bare user subdomain are plausible
@@ -489,6 +513,93 @@ test('hosted package apps move to the owner subdomain behind a single-use handof
 	expect(visitorOnHandoffMount.headers.get('Location')).toBe(
 		`${appOrigin}/@other-user/demo`,
 	)
+})
+
+test('a package app serves at the root of its own {leaf}--{handle} host and signs in back to it', async () => {
+	configureOrigins({
+		packageAppBaseUrl: packageAppOrigin,
+		runtime: 'production',
+	})
+	const sessionCookie = await seedOwnerSessionCookie()
+	const appHostOrigin = `https://demo--${ownerUsername}.packages.isolated.test`
+
+	// 1. No session: the terminal page links to the app origin, marked so the
+	// handoff comes back to this host instead of the owner's shared subdomain.
+	const signedOut = await workerFetch(`${appHostOrigin}/report?tab=1`, {
+		headers: { Accept: 'application/json' },
+	})
+	expect(signedOut.status).toBe(403)
+	const nextStep = ((await signedOut.json()) as { next_step: string }).next_step
+	const entryUrl = new URL(
+		/https:\/\/\S+/.exec(nextStep)?.[0].replace(/\.$/, '') ?? '',
+	)
+	expect(`${entryUrl.origin}${entryUrl.pathname}`).toBe(
+		`${appOrigin}/@${ownerUsername}/packages/demo/open/report`,
+	)
+	expect(entryUrl.searchParams.get('tab')).toBe('1')
+
+	// 2. The app origin hands off to the app host root: no `/demo` prefix, the
+	// query is kept and the marker does not reach the app.
+	const appOriginResponse = await workerFetch(entryUrl, {
+		headers: { Cookie: sessionCookie },
+	})
+	expect(appOriginResponse.status).toBe(302)
+	const handoffLocation = new URL(
+		appOriginResponse.headers.get('Location') ?? '',
+	)
+	expect(handoffLocation.origin).toBe(appHostOrigin)
+	expect(handoffLocation.pathname).toBe('/report')
+	expect([...handoffLocation.searchParams.keys()].sort()).toEqual(
+		[packageAppHandoffQueryParam, 'tab'].sort(),
+	)
+
+	// An unmarked entry URL hands off to the same app host, never the owner's
+	// shared subdomain.
+	const unmarked = new URL(entryUrl)
+	unmarked.search = ''
+	const unmarkedResponse = await workerFetch(unmarked, {
+		headers: { Cookie: sessionCookie },
+	})
+	expect(new URL(unmarkedResponse.headers.get('Location') ?? '').origin).toBe(
+		appHostOrigin,
+	)
+
+	// 3. The app host exchanges the token for its own host-only cookie.
+	const handoffResponse = await workerFetch(handoffLocation)
+	expect(handoffResponse.status).toBe(302)
+	const setCookie =
+		handoffResponse.headers
+			.getSetCookie()
+			.find((cookie) => cookie.startsWith('__Host-kody_pkg_session_')) ?? ''
+	expect(setCookie).not.toContain('Domain=')
+	const cleanLocation = new URL(handoffResponse.headers.get('Location') ?? '')
+	expect(cleanLocation.toString()).toBe(`${appHostOrigin}/report?tab=1`)
+	const packageSessionCookie = setCookie.split(';')[0] ?? ''
+
+	// 4. With the session, requests reach package-app serving for the app named
+	// by the host (none is seeded, so the saved package lookup 404s). A
+	// cross-origin mutating request, including one from the owner's shared
+	// subdomain, is refused before package code runs.
+	const served = await outcome(
+		await workerFetch(cleanLocation, {
+			headers: { Cookie: packageSessionCookie },
+		}),
+	)
+	expect(served.status).toBe(404)
+	expect(served.body).toContain('Saved package app not found')
+	const crossOrigin = await workerFetch(cleanLocation, {
+		method: 'POST',
+		headers: { Cookie: packageSessionCookie, Origin: ownerPackageAppOrigin },
+	})
+	expect(crossOrigin.status).toBe(403)
+
+	// 5. Platform routes stay under `/-/`, and labels that are not an app host
+	// fail closed.
+	expect((await workerFetch(`${appHostOrigin}/-/health`)).status).toBe(200)
+	expect(
+		(await workerFetch(`https://xn--${ownerUsername}.packages.isolated.test/`))
+			.status,
+	).toBe(404)
 })
 
 test('production package apps fail closed when origin isolation is missing or unsafe', async () => {
@@ -541,7 +652,7 @@ test('createPackageCodeRequest drops credential headers in the workers runtime',
 		new Request(`${ownerPackageAppOrigin}/packages/demo/save`, {
 			method: 'POST',
 			headers: {
-				Cookie: 'kody_session=owner; __Host-kody_pkg_session=package',
+				Cookie: 'kody_session=owner; __Host-kody_pkg_session_testhash=package',
 				Authorization: 'Bearer owner-token',
 				'Proxy-Authorization': 'Basic owner',
 				'X-Kody-Connector-Session-Key': 'internal',
@@ -583,8 +694,8 @@ test('team org private apps hand off and open for owners and execute-granted mem
 		const handoffLocation = new URL(
 			appOriginResponse.headers.get('Location') ?? '',
 		)
-		expect(handoffLocation.origin).toBe(teamPackageAppOrigin)
-		expect(handoffLocation.pathname).toBe('/demo')
+		expect(handoffLocation.origin).toBe(teamDemoAppOrigin)
+		expect(handoffLocation.pathname).toBe('/')
 		expect(
 			handoffLocation.searchParams.get(packageAppHandoffQueryParam),
 		).toBeTruthy()
@@ -621,7 +732,7 @@ test('team org private apps hand off and open for owners and execute-granted mem
 	})
 	expect(personalHandoff.status).toBe(302)
 	expect(new URL(personalHandoff.headers.get('Location') ?? '').origin).toBe(
-		`https://${teamOwnerUsername}.packages.isolated.test`,
+		`https://demo--${teamOwnerUsername}.packages.isolated.test`,
 	)
 
 	for (const email of [teamReaderEmail, teamGuestEmail]) {
@@ -636,6 +747,110 @@ test('team org private apps hand off and open for owners and execute-granted mem
 			`${appOrigin}/@${teamOrgSlug}/demo`,
 		)
 	}
+})
+
+test('shared app confirmation gates handoff and blocks a previously established session after removal', async () => {
+	configureOrigins({
+		packageAppBaseUrl: packageAppOrigin,
+		runtime: 'production',
+	})
+	await seedPackageAppAccessFixture()
+	const { privateApp, orgSlug, people } = accessFixture
+	const personId = personIdFromStored(
+		testStableUserIdFromEmail(people.collaborator.email),
+	)
+	const cookie = await sessionCookieFor(people.collaborator.email)
+	const entry = `${appOrigin}/@${orgSlug}/packages/${privateApp.slug}/open/report?tab=1`
+	const navigate = () =>
+		workerFetch(entry, { headers: { Cookie: cookie, Accept: 'text/html' } })
+	const ask = await navigate()
+	expect(ask.status).toBe(302)
+	expect(ask.headers.getSetCookie()).toEqual([])
+	const consent = new URL(ask.headers.get('Location') ?? '')
+	expect(consent.origin).toBe(appOrigin)
+	expect(consent.pathname).toBe('/oauth/package-app/run-as-me')
+	expect(consent.searchParams.get('returnTo')).toBe(
+		new URL(entry).pathname + '?tab=1',
+	)
+	await expect(
+		listPackageAppRunApprovals(env.APP_DB, personId),
+	).resolves.toEqual([])
+
+	await approvePackageAppRun(env.APP_DB, personId, privateApp.id)
+	await approvePackageAppRun(env.APP_DB, personId, privateApp.id)
+	await expect(
+		listPackageAppRunApprovals(env.APP_DB, personId),
+	).resolves.toEqual([
+		expect.objectContaining({ packageId: privateApp.id, publisher: orgSlug }),
+	])
+	const handoff = new URL((await navigate()).headers.get('Location') ?? '')
+	expect(handoff.origin).toBe(
+		`https://${privateApp.slug}--${orgSlug}.packages.isolated.test`,
+	)
+	expect(handoff.pathname).toBe('/report')
+	expect(handoff.searchParams.get(packageAppHandoffQueryParam)).toBeTruthy()
+	const exchange = await workerFetch(handoff)
+	expect(exchange.status).toBe(302)
+	expect(
+		exchange.headers
+			.getSetCookie()
+			.some((value) => value.startsWith('__Host-kody_pkg_session_')),
+	).toBe(true)
+	const hostedUrl = exchange.headers.get('Location') ?? ''
+	const session = exchange.headers.getSetCookie()[0]?.split(';')[0] ?? ''
+	const lastOpened = () =>
+		env.APP_DB.prepare(
+			`SELECT package_id AS packageId, org_id AS orgId, person_id AS personId
+			 FROM package_app_last_opened`,
+		).all()
+	// The handoff only mints the session; the served page is the open.
+	await expect(lastOpened()).resolves.toMatchObject({ results: [] })
+	// Fixture packages have no source, so a page past consent reaches the
+	// runtime and fails there (500) instead of asking again.
+	consoleError.mockImplementation(() => {})
+	const served = await workerFetch(hostedUrl, {
+		headers: { Cookie: session, Accept: 'text/html' },
+	})
+	expect(served.status).toBe(500)
+	await vi.waitFor(async () => {
+		await expect(lastOpened()).resolves.toMatchObject({
+			results: [
+				{ packageId: privateApp.id, orgId: accessFixture.orgId, personId },
+			],
+		})
+	})
+	await env.APP_DB.prepare('DELETE FROM package_app_last_opened').run()
+
+	// An in-flight handoff must not mint another session after approval is removed.
+	const pendingHandoff = (await navigate()).headers.get('Location') ?? ''
+	await removePackageAppRunApproval(env.APP_DB, personId, privateApp.id)
+	const blockedExchange = await workerFetch(pendingHandoff, {
+		headers: { Accept: 'text/html' },
+	})
+	// The app host asks for consent marked so the retry comes back to it.
+	const blockedConsent = new URL(blockedExchange.headers.get('Location') ?? '')
+	expect(`${blockedConsent.origin}${blockedConsent.pathname}`).toBe(
+		`${consent.origin}${consent.pathname}`,
+	)
+	expect(blockedConsent.searchParams.get('returnTo')).toBe(
+		`${consent.searchParams.get('returnTo')}&${packageAppHostEntryQueryParam}=1`,
+	)
+	expect(blockedExchange.headers.getSetCookie()).toEqual([])
+	expect((await navigate()).headers.get('Location')).toBe(consent.toString())
+	const blockedRequest = await workerFetch(hostedUrl, {
+		headers: { Cookie: session, Accept: 'application/json' },
+	})
+	expect(blockedRequest.status).toBe(403)
+	expect(blockedRequest.headers.getSetCookie()).toEqual([])
+	await expect(blockedRequest.json()).resolves.toMatchObject({
+		error: 'app_run_confirmation_required',
+	})
+	// A page that stops at the confirmation is not an open.
+	const blockedPage = await workerFetch(hostedUrl, {
+		headers: { Cookie: session, Accept: 'text/html' },
+	})
+	expect(blockedPage.status).toBe(302)
+	await expect(lastOpened()).resolves.toMatchObject({ results: [] })
 })
 
 test('denied handoff for a real private package still redirects to the package page (no-access HTML is covered by package-page + e2e)', async () => {
@@ -703,7 +918,7 @@ test('internet-visible apps serve signed-out visitors anonymously; private apps 
 	expect(publicEntry.status).toBe(200)
 	expect(publicEntry.headers.get('Location')).toBeNull()
 	const publicBody = await publicEntry.text()
-	const publicAppUrl = `${accessFixtureOrigin}/${publicApp.slug}?tab=1`
+	const publicAppUrl = `https://${publicApp.slug}--${orgSlug}.packages.isolated.test/?tab=1`
 	expect(publicBody).toContain(publicAppUrl)
 	expect(publicBody).toContain('data-testid="package-app-origin-link"')
 	expect(publicBody).not.toContain(packageAppHandoffQueryParam)
@@ -865,8 +1080,10 @@ test('internet-visible apps serve signed-out visitors anonymously; private apps 
 	)
 	expect(ownerPost.status).toBe(307)
 	const ownerPostLocation = new URL(ownerPost.headers.get('Location') ?? '')
-	expect(ownerPostLocation.origin).toBe(accessFixtureOrigin)
-	expect(ownerPostLocation.pathname).toBe(`/${privateApp.slug}`)
+	expect(ownerPostLocation.origin).toBe(
+		`https://${privateApp.slug}--${orgSlug}.packages.isolated.test`,
+	)
+	expect(ownerPostLocation.pathname).toBe('/')
 	expect(ownerPostLocation.searchParams.get('tab')).toBe('1')
 	expect(ownerPostLocation.searchParams.has(packageAppHandoffQueryParam)).toBe(
 		false,
@@ -905,6 +1122,22 @@ test('internet-visible apps serve signed-out visitors anonymously; private apps 
 			'2026-10-14T00:00:00.000Z',
 		)
 		.run()
+	await env.APP_DB.prepare(
+		`INSERT OR REPLACE INTO entity_sources (
+			id, user_id, entity_kind, entity_id, repo_id, published_commit,
+			serving_commit, manifest_path, source_root, created_at, updated_at
+		) VALUES (?, ?, 'package', ?, ?, 'commit-open-site', 'commit-open-site',
+			'package.json', '/', ?, ?)`,
+	)
+		.bind(
+			`src-${openSiteId}`,
+			accessFixture.orgId,
+			openSiteId,
+			`repo-${openSiteId}`,
+			'2026-10-14T00:00:00.000Z',
+			'2026-10-14T00:00:00.000Z',
+		)
+		.run()
 	const openSiteHeaders: Array<HeadersInit> = [{}, { Cookie: outsiderSession }]
 	for (const headers of openSiteHeaders) {
 		const openSite = await workerFetch(
@@ -914,7 +1147,7 @@ test('internet-visible apps serve signed-out visitors anonymously; private apps 
 		expect(openSite.status).toBe(200)
 		expect(openSite.headers.get('Location')).toBeNull()
 		await expect(openSite.text()).resolves.toContain(
-			`${accessFixtureOrigin}/open-site`,
+			`https://open-site--${orgSlug}.packages.isolated.test/`,
 		)
 	}
 })
@@ -977,3 +1210,942 @@ async function sessionCookieForFixtureOutsider(
 	})
 	return setCookies[0]?.split(';')[0] ?? ''
 }
+
+test('from the cutover the path address answers every method with a 308 to the app host', async () => {
+	configureOrigins({
+		packageAppBaseUrl: packageAppOrigin,
+		runtime: 'production',
+	})
+	const sessionCookie = await seedOwnerSessionCookie()
+	const mutableEnv = env as unknown as Record<string, string | undefined>
+	const appHostOrigin = `https://demo--${ownerUsername}.packages.isolated.test`
+	const pathAddress = `${ownerPackageAppOrigin}/demo/report?tab=1`
+	try {
+		// Before the cutover moment the path address is still served (a signed-out
+		// request reaches the app gate, not a redirect).
+		mutableEnv.PACKAGE_APP_PATH_MOUNT_CUTOVER_AT = new Date(Date.now() + 60_000)
+			.toISOString()
+			.replace(/\.\d{3}Z$/, 'Z')
+		const before = await workerFetch(pathAddress, {
+			headers: { Accept: 'application/json' },
+		})
+		expect(before.status).toBe(403)
+
+		mutableEnv.PACKAGE_APP_PATH_MOUNT_CUTOVER_AT = '2020-01-01T00:00:00Z'
+		for (const method of ['GET', 'POST', 'DELETE']) {
+			const after = await workerFetch(pathAddress, { method })
+			expect(after.status).toBe(308)
+			expect(after.headers.get('Location')).toBe(
+				`${appHostOrigin}/report?tab=1`,
+			)
+		}
+		const legacyMount = await workerFetch(
+			`${ownerPackageAppOrigin}/packages/demo/report`,
+			{ method: 'POST' },
+		)
+		expect(legacyMount.status).toBe(308)
+		expect(legacyMount.headers.get('Location')).toBe(`${appHostOrigin}/report`)
+
+		// Reserved platform paths stay on the owner's host.
+		const health = await workerFetch(`${ownerPackageAppOrigin}/-/health`)
+		expect(health.status).not.toBe(308)
+
+		// "Open app" hands off straight to the app host, not through the redirect.
+		const open = await workerFetch(
+			`${appOrigin}/@${ownerUsername}/packages/demo/open/report`,
+			{ headers: { Cookie: sessionCookie } },
+		)
+		expect(open.status).toBe(302)
+		const handoff = new URL(open.headers.get('Location') ?? '')
+		expect(handoff.origin).toBe(appHostOrigin)
+		expect(handoff.pathname).toBe('/report')
+	} finally {
+		delete mutableEnv.PACKAGE_APP_PATH_MOUNT_CUTOVER_AT
+	}
+})
+
+test('a package-app request reads its handle once, whether or not the handle exists', async () => {
+	configureOrigins({
+		packageAppBaseUrl: packageAppOrigin,
+		runtime: 'production',
+	})
+	await seedOwnerSessionCookie()
+	const mutableEnv = env as unknown as Record<string, unknown>
+	const realDb = env.APP_DB
+	const handleReads: Array<string> = []
+	// Capture prepare once: request instrumentation rewraps the binding's
+	// methods, and calling back through it would recurse.
+	const realPrepare = realDb.prepare.bind(realDb)
+	mutableEnv.APP_DB = {
+		prepare(query: string) {
+			if (/FROM handles h/.test(query)) handleReads.push(query)
+			return realPrepare(query)
+		},
+		batch: realDb.batch.bind(realDb),
+		exec: realDb.exec.bind(realDb),
+		withSession: realDb.withSession.bind(realDb),
+		dump: realDb.dump.bind(realDb),
+	}
+	try {
+		const unknown = await workerFetch(
+			'https://nobody-here.packages.isolated.test/my-app/n',
+		)
+		expect(unknown.status).toBe(403)
+		expect(unknown.headers.get('X-Kody-Handoff')).toBe('required')
+		expect(handleReads).toHaveLength(1)
+
+		// Misses are not kept across requests.
+		await workerFetch('https://nobody-here.packages.isolated.test/my-app/n')
+		expect(handleReads).toHaveLength(2)
+
+		handleReads.length = 0
+		const known = await workerFetch(`${ownerPackageAppOrigin}/demo/report`, {
+			headers: { Accept: 'application/json' },
+		})
+		expect(known.status).toBe(403)
+		expect(handleReads.length).toBeLessThanOrEqual(1)
+	} finally {
+		mutableEnv.APP_DB = realDb
+	}
+})
+
+test('approved internet-visible immutable assets stay public only for signed-out visitors', async () => {
+	configureOrigins({
+		packageAppBaseUrl: packageAppOrigin,
+		runtime: 'production',
+	})
+	await seedPackageAppAccessFixture()
+	const { orgSlug, publicApp } = accessFixture
+	const { TEST_MIGRATIONS } = env as Env & {
+		TEST_MIGRATIONS: Array<D1Migration>
+	}
+	await applyD1Migrations(
+		env.APP_DB,
+		TEST_MIGRATIONS.filter(({ name }) =>
+			name.endsWith('-package-app-served-commits.sql'),
+		),
+	)
+	const source = await getEntitySourceById(env.APP_DB, `src-${publicApp.id}`)
+	if (!source) throw new Error('Missing fixture source')
+	const content = JSON.stringify({
+		name: `@${orgSlug}/${publicApp.slug}`,
+		kody: {
+			description: 'Immutable asset test fixture',
+			app: {
+				entry: './app.ts',
+				assets: { directory: 'public', immutable: ['chunks'] },
+			},
+		},
+	})
+	await writePublishedSourceSnapshot({
+		env,
+		source,
+		files: {
+			'package.json': content,
+			'public/chunks/fixture.123.js': 'export default "immutable"',
+			'public/ordinary.css': 'body {}',
+		},
+	})
+	const heldCommit = 'commit-cost-public-held'
+	await writePublishedSourceSnapshot({
+		env,
+		source: { ...source, published_commit: heldCommit },
+		files: {
+			'package.json': content,
+			'public/chunks/fixture.123.js': 'export default "held"',
+			'public/chunks/fixture.124.js': 'export default "held only"',
+		},
+	})
+	await env.APP_DB.prepare(
+		'UPDATE entity_sources SET published_commit = ?, held_commit = ? WHERE id = ?',
+	)
+		.bind(heldCommit, heldCommit, source.id)
+		.run()
+	const previousCommit = 'commit-cost-public-previous'
+	await writePublishedSourceSnapshot({
+		env,
+		source: { ...source, published_commit: previousCommit },
+		files: {
+			'package.json': content,
+			'public/chunks/fixture.122.js': 'export default "previous"',
+		},
+	})
+	await env.APP_DB.prepare(
+		`INSERT INTO package_capability_approvals (
+			id, package_id, owner_user_id, published_commit, fingerprint,
+			capability_set_json, approved_by_user_id, approved_at, created_at, served_at
+		) VALUES ('approval-cost-public-previous', ?, ?, ?, 'previous', '[]',
+			?, '2026-10-01', '2026-10-01', '2026-10-01')`,
+	)
+		.bind(publicApp.id, source.user_id, previousCommit, source.user_id)
+		.run()
+	await env.APP_DB.prepare(
+		`INSERT INTO package_app_served_commits
+			(package_id, owner_user_id, published_commit, internet_visible, served_at)
+		VALUES (?, ?, ?, 1, '2026-10-01')`,
+	)
+		.bind(publicApp.id, source.user_id, previousCommit)
+		.run()
+	const base = `${accessFixtureOrigin}/${publicApp.slug}/_assets`
+	const url = `${base}/chunks/fixture.123.js`
+	const anonymous = await workerFetch(url)
+	expect(anonymous.status).toBe(200)
+	expect(anonymous.headers.get('Cache-Control')).toBe(
+		'public, max-age=31536000, immutable',
+	)
+	expect(anonymous.headers.get('Vary')).toBeNull()
+	await expect(anonymous.text()).resolves.toBe('export default "immutable"')
+	const signedIn = await workerFetch(url, {
+		headers: {
+			Cookie: await packageAppSessionCookieFor('member', publicApp.slug),
+		},
+	})
+	expect(signedIn.status).toBe(200)
+	expect(signedIn.headers.get('Cache-Control')).toBe(
+		'private, max-age=31536000, immutable',
+	)
+	expect(signedIn.headers.get('Vary')).toContain('Cookie')
+	const ownerHeaders = {
+		Cookie: await packageAppSessionCookieFor('owner', publicApp.slug),
+	}
+	const owner = await workerFetch(url, { headers: ownerHeaders })
+	expect(owner.status).toBe(200)
+	expect(owner.headers.get('Cache-Control')).toBe(
+		'private, max-age=31536000, immutable',
+	)
+	expect(owner.headers.get('Vary')).toContain('Cookie')
+	await expect(owner.text()).resolves.toBe('export default "immutable"')
+	const heldOnly = await workerFetch(`${base}/chunks/fixture.124.js`, {
+		headers: ownerHeaders,
+	})
+	expect(heldOnly.status).toBe(404)
+	expect(heldOnly.headers.get('Cache-Control')).toBe('no-store')
+	const ordinary = await workerFetch(`${base}/ordinary.css`)
+	expect(ordinary.status).toBe(200)
+	expect(ordinary.headers.get('Cache-Control')).toBe('private, max-age=300')
+	expect(ordinary.headers.get('Vary')).toContain('Cookie')
+	const previous = await workerFetch(`${base}/chunks/fixture.122.js`)
+	expect(previous.status).toBe(200)
+	expect(previous.headers.get('Cache-Control')).toBe(
+		'public, max-age=31536000, immutable',
+	)
+	await expect(previous.text()).resolves.toBe('export default "previous"')
+	const missing = await workerFetch(`${base}/chunks/fixture.missing.js`)
+	expect(missing.status).toBe(404)
+	expect(missing.headers.get('Cache-Control')).toBe('no-store')
+})
+
+test('a package-app request looks its package slug up once, hit or miss', async () => {
+	silenceExpectedConsoleErrors([
+		'Package app handler failed:',
+		'package-app-http-error',
+	])
+	configureOrigins({
+		packageAppBaseUrl: packageAppOrigin,
+		runtime: 'production',
+	})
+	await seedPackageAppAccessFixture()
+	const { orgId, privateApp } = accessFixture
+	await env.APP_DB.prepare(
+		`INSERT OR REPLACE INTO package_slug_redirects (
+			user_id, old_slug, package_id, created_at
+		) VALUES (?, 'old-demo', ?, '2026-10-14T00:00:00.000Z')`,
+	)
+		.bind(orgId, privateApp.id)
+		.run()
+	const mutableEnv = env as unknown as Record<string, unknown>
+	const realDb = env.APP_DB
+	const reads: Array<{ query: 'live' | 'redirect'; slug: unknown }> = []
+	const readsFor = (slug: string) => ({
+		live: reads.filter((read) => read.query === 'live' && read.slug === slug)
+			.length,
+		redirect: reads.filter(
+			(read) => read.query === 'redirect' && read.slug === slug,
+		).length,
+	})
+	let admissionReads = 0
+	const realPrepare = realDb.prepare.bind(realDb)
+	mutableEnv.APP_DB = {
+		prepare(query: string) {
+			const statement = realPrepare(query)
+			if (query.startsWith('WITH owner AS')) {
+				admissionReads++
+				return statement
+			}
+			const kind = /FROM package_slug_redirects/.test(query)
+				? 'redirect'
+				: /FROM saved_packages[\s\S]*substr\(/.test(query)
+					? 'live'
+					: null
+			if (!kind) return statement
+			const bind = statement.bind.bind(statement)
+			return Object.assign(statement, {
+				bind: (...values: Array<unknown>) => {
+					reads.push({ query: kind, slug: values[1] })
+					return bind(...values)
+				},
+			})
+		},
+		batch: realDb.batch.bind(realDb),
+		exec: realDb.exec.bind(realDb),
+		withSession: realDb.withSession.bind(realDb),
+		dump: realDb.dump.bind(realDb),
+	}
+	const fetchAsMember = async (slug: string) =>
+		await workerFetch(`${accessFixtureOrigin}/${slug}/n`, {
+			headers: {
+				Cookie: await packageAppSessionCookieFor('member', slug),
+				Accept: 'application/json',
+			},
+		})
+	try {
+		const unknown = await workerFetch(`${accessFixtureOrigin}/no-such-app/n`)
+		expect(unknown.status).toBe(403)
+		expect(unknown.headers.get('X-Kody-Handoff')).toBe('required')
+		expect(admissionReads).toBe(1)
+		expect(readsFor('no-such-app')).toEqual({ live: 0, redirect: 0 })
+
+		reads.length = 0
+		const unknownForMember = await fetchAsMember('no-such-app')
+		expect(unknownForMember.status).toBe(404)
+		expect(await unknownForMember.text()).toContain(
+			'Saved package app not found.',
+		)
+		expect(readsFor('no-such-app')).toEqual({ live: 1, redirect: 1 })
+
+		reads.length = 0
+		const renamed = await fetchAsMember('old-demo')
+		expect(renamed.status).toBe(308)
+		expect(renamed.headers.get('Location')).toBe(`/${privateApp.slug}/n`)
+		expect(readsFor('old-demo')).toEqual({ live: 1, redirect: 1 })
+
+		reads.length = 0
+		const hit = await fetchAsMember(privateApp.slug)
+		// The fixture has no published source, so serve answers 500.
+		expect(hit.status).toBe(500)
+		expect(readsFor(privateApp.slug).redirect).toBe(0)
+		// At most one: the isolate's freshness cache may already hold the hit.
+		expect(readsFor(privateApp.slug).live).toBeLessThanOrEqual(1)
+	} finally {
+		mutableEnv.APP_DB = realDb
+	}
+})
+
+test('anonymous serving overlaps breaker and template reads with the manifest but denies before loading', async () => {
+	configureOrigins({
+		packageAppBaseUrl: packageAppOrigin,
+		runtime: 'production',
+	})
+	await seedPackageAppAccessFixture()
+	const { orgId, orgSlug, publicApp } = accessFixture
+	const sourceId = `src-${publicApp.id}`
+	const publishedCommit = 'commit-overlapping-reads'
+	await env.APP_DB.batch([
+		env.APP_DB.prepare(
+			'UPDATE entity_sources SET published_commit = ?, serving_commit = ? WHERE id = ?',
+		).bind(publishedCommit, publishedCommit, sourceId),
+		env.APP_DB.prepare(
+			"UPDATE package_capability_approvals SET published_commit = ? WHERE id = 'approval-cost-public'",
+		).bind(publishedCommit),
+	])
+	const source = await getEntitySourceById(env.APP_DB, sourceId)
+	if (!source) throw new Error('Missing fixture source')
+	await writePublishedSourceSnapshot({
+		env,
+		source: { ...source, published_commit: publishedCommit },
+		files: {
+			'package.json': JSON.stringify({
+				name: `@${orgSlug}/${publicApp.slug}`,
+				kody: {
+					description: 'Overlapping reads fixture',
+					app: { entry: './app.ts' },
+				},
+			}),
+		},
+	})
+	resetIsolateState()
+	approvedCommitCache.delete(publicApp.id)
+	invalidateInvokeContractFreshness({
+		userId: orgId,
+		packageIdOrKodyIds: [publicApp.id],
+		packageAppSlugs: [publicApp.slug],
+		sourceId,
+	})
+	const realKv = env.BUNDLE_ARTIFACTS_KV
+	const realLoader = env.APP_LOADER
+	const identity = { sourceId, publishedCommit }
+	const manifestKey = buildPublishedSourceManifestSnapshotKvKey(identity)
+	const templateKey = buildPackageAppWorkerTemplateKvKey(identity)
+	const breakerKey = `package-app-usage-breaker:v1:${orgId}:-`
+	const reads: Array<string> = []
+	let readsBeforeManifestResolved: Array<string> | undefined
+	const loader = { get: vi.fn(), load: vi.fn() }
+	const now = Date.now()
+	const mutableEnv = env as unknown as {
+		BUNDLE_ARTIFACTS_KV: unknown
+		APP_LOADER: unknown
+	}
+	mutableEnv.APP_LOADER = loader
+	mutableEnv.BUNDLE_ARTIFACTS_KV = {
+		async get(key: string, type: 'json') {
+			reads.push(key)
+			if (key === manifestKey) {
+				const manifest = await realKv.get(key, type)
+				readsBeforeManifestResolved = reads.slice()
+				return manifest
+			}
+			if (key === templateKey) throw new Error('Unused template read failed')
+			if (key === breakerKey) {
+				return {
+					v: 1,
+					openedAt: now,
+					retryAt: now + 60_000,
+					denial: {
+						kind: 'compute',
+						details: {
+							resource: 'unique_worker_days',
+							plan: 'pro',
+							limit: 350,
+							current: 351,
+							creditsStatus: 'add_credits',
+						},
+					},
+				}
+			}
+			return await realKv.get(key, type)
+		},
+	}
+	try {
+		const response = await workerFetch(
+			`https://${publicApp.slug}--${orgSlug}.packages.isolated.test/`,
+			{ headers: { Accept: 'application/json' } },
+		)
+		await response.body?.cancel()
+		expect(readsBeforeManifestResolved).toEqual(
+			expect.arrayContaining([breakerKey, templateKey, manifestKey]),
+		)
+		expect(response.status).toBe(429)
+		expect(response.headers.get('Server-Timing')).toMatch(/\busageGate;dur=/)
+		expect(response.headers.get('Server-Timing')).not.toMatch(
+			/\bappLoader;dur=/,
+		)
+		expect(reads.filter((key) => key === breakerKey)).toHaveLength(1)
+		expect(loader.get).not.toHaveBeenCalled()
+		expect(loader.load).not.toHaveBeenCalled()
+	} finally {
+		mutableEnv.BUNDLE_ARTIFACTS_KV = realKv
+		mutableEnv.APP_LOADER = realLoader
+		resetIsolateState()
+		approvedCommitCache.delete(publicApp.id)
+		await env.APP_DB.prepare(
+			"UPDATE package_capability_approvals SET published_commit = ? WHERE id = 'approval-cost-public'",
+		)
+			.bind(publicApp.approvedCommit)
+			.run()
+	}
+})
+
+test.each(['wildcard', 'custom'] as const)(
+	'cold anonymous %s admission takes one primary D1 call and observes publication and approval changes',
+	async (host) => {
+		configureOrigins({
+			packageAppBaseUrl: packageAppOrigin,
+			runtime: 'production',
+		})
+		await seedPackageAppAccessFixture()
+		const { orgId, orgSlug, publicApp } = accessFixture
+		await env.APP_DB.batch([
+			env.APP_DB.prepare(
+				'UPDATE entity_sources SET published_commit = ?, serving_commit = ?, held_commit = NULL WHERE id = ?',
+			).bind(
+				publicApp.approvedCommit,
+				publicApp.approvedCommit,
+				`src-${publicApp.id}`,
+			),
+			env.APP_DB.prepare(
+				"DELETE FROM package_capability_approvals WHERE package_id = ? AND id <> 'approval-cost-public'",
+			).bind(publicApp.id),
+		])
+		const source = await getEntitySourceById(env.APP_DB, `src-${publicApp.id}`)
+		if (!source) throw new Error('Missing fixture source')
+		const customHostname = 'admission.customer-test.example'
+		if (host === 'custom') {
+			await env.APP_DB.prepare(
+				`INSERT INTO package_app_custom_hostnames (
+					id, hostname, binding_kind, package_id, hostname_status, ssl_status,
+					created_at, updated_at
+				) VALUES ('admission-host', ?, 'app', ?, 'active', 'active', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+			)
+				.bind(customHostname, publicApp.id)
+				.run()
+		}
+		const rollbackCommit = 'commit-cost-public-rollback'
+		const unapprovedCommit = 'commit-cost-public-unapproved'
+		const asset = '/_assets/__version.json'
+		for (const commit of [publicApp.approvedCommit, rollbackCommit]) {
+			await writePublishedSourceSnapshot({
+				env,
+				source: { ...source, published_commit: commit },
+				files: {
+					'package.json': JSON.stringify({
+						name: `@${orgSlug}/${publicApp.slug}`,
+						kody: {
+							description: 'Anonymous admission fixture',
+							app: { entry: './app.ts' },
+						},
+					}),
+				},
+			})
+		}
+		const origin =
+			host === 'custom'
+				? `https://${customHostname}`
+				: `https://${publicApp.slug}--${orgSlug}.packages.isolated.test`
+		const realDb = env.APP_DB
+		const counting = createCountingD1(realDb)
+		const mutableEnv = env as unknown as { APP_DB: D1Database }
+		const invalidate = () => {
+			invalidateInvokeContractFreshness({
+				userId: orgId,
+				packageIdOrKodyIds: [publicApp.id],
+				packageAppSlugs: [publicApp.slug],
+				sourceId: source.id,
+			})
+			approvedCommitCache.delete(publicApp.id)
+		}
+		const setCommits = async (commit: string | null) => {
+			await realDb
+				.prepare(
+					'UPDATE entity_sources SET published_commit = ?, serving_commit = ? WHERE id = ?',
+				)
+				.bind(commit, commit, source.id)
+				.run()
+			invalidate()
+		}
+		const assertServes = async (commit: string) => {
+			const response = await workerFetch(origin + asset)
+			expect(response.status).toBe(200)
+			await expect(response.json()).resolves.toMatchObject({
+				publishedCommit: commit,
+			})
+			return response
+		}
+		const assertDenied = async () => {
+			const response = await workerFetch(origin + asset)
+			expect(response.status).toBe(403)
+			expect(response.headers.get('X-Kody-Handoff')).toBe('required')
+		}
+		invalidate()
+		mutableEnv.APP_DB = counting.db
+		try {
+			const cold = await assertServes(publicApp.approvedCommit)
+			expect(cold.headers.get('Server-Timing')).toMatch(/\badmission;dur=/)
+			const hostnameReads = counting.statements.filter((sql) =>
+				sql.includes('FROM package_app_custom_hostnames'),
+			)
+			expect(hostnameReads).toHaveLength(host === 'custom' ? 1 : 0)
+			expect(counting.roundTrips - hostnameReads.length).toBe(1)
+			expect(counting.statements).toContainEqual(
+				expect.stringMatching(/^WITH owner AS /),
+			)
+
+			counting.reset()
+			await assertServes(publicApp.approvedCommit)
+			expect(counting.roundTrips).toBe(0)
+
+			await setCommits(null)
+			await assertDenied()
+			await setCommits(publicApp.approvedCommit)
+			await realDb
+				.prepare(
+					'UPDATE saved_packages SET is_internet_visible = 0 WHERE id = ?',
+				)
+				.bind(publicApp.id)
+				.run()
+			invalidate()
+			await assertDenied()
+			await realDb
+				.prepare(
+					'UPDATE saved_packages SET is_internet_visible = 1 WHERE id = ?',
+				)
+				.bind(publicApp.id)
+				.run()
+			invalidate()
+			await assertServes(publicApp.approvedCommit)
+
+			await realDb
+				.prepare(
+					`INSERT INTO package_capability_approvals (
+					id, package_id, owner_user_id, published_commit, fingerprint,
+					capability_set_json, approved_by_user_id, approved_at, created_at, served_at
+				) VALUES ('approval-rollback', ?, ?, ?, 'rollback', '[]', ?, '2026-09-01', '2026-09-01', '2026-09-01')`,
+				)
+				.bind(publicApp.id, orgId, rollbackCommit, orgId)
+				.run()
+			await setCommits(unapprovedCommit)
+			await assertServes(rollbackCommit)
+			await setCommits(publicApp.approvedCommit)
+			await assertServes(publicApp.approvedCommit)
+			await setCommits(rollbackCommit)
+			await assertServes(rollbackCommit)
+			await realDb
+				.prepare(
+					'DELETE FROM package_capability_approvals WHERE package_id = ?',
+				)
+				.bind(publicApp.id)
+				.run()
+			approvedCommitCache.delete(publicApp.id)
+			await assertDenied()
+		} finally {
+			mutableEnv.APP_DB = realDb
+			invalidate()
+		}
+	},
+)
+
+async function seedAdmissionRefreshFixture() {
+	configureOrigins({
+		packageAppBaseUrl: packageAppOrigin,
+		runtime: 'production',
+	})
+	await seedPackageAppAccessFixture()
+	const { orgId, orgSlug, publicApp } = accessFixture
+	const db = env.APP_DB
+	const sourceId = `src-${publicApp.id}`
+	await db.batch([
+		db
+			.prepare(
+				'UPDATE entity_sources SET published_commit = ?, serving_commit = ?, held_commit = NULL WHERE id = ?',
+			)
+			.bind(publicApp.approvedCommit, publicApp.approvedCommit, sourceId),
+		db
+			.prepare(
+				"DELETE FROM package_capability_approvals WHERE package_id = ? AND id <> 'approval-cost-public'",
+			)
+			.bind(publicApp.id),
+	])
+	const invalidate = () => {
+		invalidateInvokeContractFreshness({
+			userId: orgId,
+			packageIdOrKodyIds: [publicApp.id],
+			packageAppSlugs: [publicApp.slug],
+			sourceId,
+		})
+		invalidateApprovedCommit(publicApp.id)
+	}
+	invalidate()
+	return {
+		db,
+		orgId,
+		orgSlug,
+		publicApp,
+		sourceId,
+		invalidate,
+		asset: '/_assets/__version.json',
+		wildcard: `https://${publicApp.slug}--${orgSlug}.packages.isolated.test`,
+	}
+}
+
+function interceptAdmission(
+	db: D1Database,
+	afterRead: () => Promise<void> | void,
+) {
+	const wrapped = createCountingD1(db)
+	return {
+		batch: wrapped.db.batch,
+		exec: wrapped.db.exec,
+		withSession: wrapped.db.withSession,
+		dump: wrapped.db.dump,
+		prepare(query: string) {
+			const statement = wrapped.db.prepare(query)
+			if (!query.startsWith('WITH owner AS')) return statement
+			return {
+				...statement,
+				bind(...values: Array<unknown>) {
+					const bound = statement.bind(...values)
+					return {
+						...bound,
+						async first() {
+							const row = await bound.first()
+							await afterRead()
+							return row
+						},
+					}
+				},
+			} as D1PreparedStatement
+		},
+	}
+}
+
+test('an admission snapshot read before approval invalidation cannot restore the revoked approval', async () => {
+	const { db, publicApp, invalidate, asset, wildcard } =
+		await seedAdmissionRefreshFixture()
+	const mutableEnv = env as unknown as { APP_DB: D1Database }
+	const prepare = db.prepare.bind(db)
+	let invalidated = false
+	mutableEnv.APP_DB = interceptAdmission(db, async () => {
+		if (!invalidated) {
+			invalidated = true
+			await prepare(
+				'DELETE FROM package_capability_approvals WHERE package_id = ?',
+			)
+				.bind(publicApp.id)
+				.run()
+			invalidateApprovedCommit(publicApp.id)
+		}
+	})
+	try {
+		expect((await workerFetch(wildcard + asset)).status).toBe(403)
+		expect(invalidated).toBe(true)
+		expect((await workerFetch(wildcard + asset)).status).toBe(403)
+	} finally {
+		mutableEnv.APP_DB = db
+		invalidate()
+	}
+})
+
+test('anonymous admission gives up without a cached denial during continual invalidation', async () => {
+	const { db, publicApp, invalidate, asset, wildcard } =
+		await seedAdmissionRefreshFixture()
+	const mutableEnv = env as unknown as { APP_DB: D1Database }
+	let reads = 0
+	mutableEnv.APP_DB = interceptAdmission(db, () => {
+		reads++
+		invalidateApprovedCommit('unrelated-package')
+	})
+	try {
+		const response = await workerFetch(wildcard + asset)
+		expect(response.status).toBe(403)
+		expect(reads).toBe(2)
+		expect(approvedCommitCache.get(publicApp.id)).toBeNull()
+	} finally {
+		mutableEnv.APP_DB = db
+		invalidate()
+	}
+})
+
+async function publishAdmissionRefreshFixture(
+	fixture: Awaited<ReturnType<typeof seedAdmissionRefreshFixture>>,
+) {
+	const { db, publicApp, orgSlug, orgId, sourceId } = fixture
+	const source = await getEntitySourceById(db, sourceId)
+	if (!source) throw new Error('Missing fixture source')
+	const newCommit = 'commit-cost-public-refresh'
+	for (const commit of [publicApp.approvedCommit, newCommit]) {
+		await writePublishedSourceSnapshot({
+			env,
+			source: { ...source, published_commit: commit },
+			files: {
+				'package.json': JSON.stringify({
+					name: `@${orgSlug}/${publicApp.slug}`,
+					kody: {
+						description: 'Admission refresh fixture',
+						app: { entry: './app.ts' },
+					},
+				}),
+			},
+		})
+	}
+	await db.batch([
+		db
+			.prepare(
+				'UPDATE entity_sources SET published_commit = ?, serving_commit = ? WHERE id = ?',
+			)
+			.bind(newCommit, newCommit, sourceId),
+		db
+			.prepare(
+				`INSERT INTO package_capability_approvals (
+				id, package_id, owner_user_id, published_commit, fingerprint,
+				capability_set_json, approved_by_user_id, approved_at, created_at, served_at
+			) VALUES ('approval-cost-refresh', ?, ?, ?, 'refresh', '[]', ?, '2026-10-01', '2026-10-01', '2026-10-01')`,
+			)
+			.bind(publicApp.id, orgId, newCommit, orgId),
+	])
+	return newCommit
+}
+
+test('an older admission read cannot overwrite an approval cached after it began', async () => {
+	const fixture = await seedAdmissionRefreshFixture()
+	const { db, orgId, publicApp, invalidate, asset, wildcard } = fixture
+	const lookup = await resolveSavedPackageForPackageAppSlug({
+		db,
+		userId: orgId,
+		slug: publicApp.slug,
+	})
+	const mutableEnv = env as unknown as { APP_DB: D1Database }
+	let newerApproval: string | undefined
+	let reads = 0
+	mutableEnv.APP_DB = interceptAdmission(db, async () => {
+		reads++
+		if (reads !== 1) return
+		newerApproval = await publishAdmissionRefreshFixture(fixture)
+		await expect(
+			resolveInternetVisibleApprovedCommit({
+				env: { ...env, APP_DB: db },
+				lookup,
+			}),
+		).resolves.toBe(newerApproval)
+	})
+	try {
+		const response = await workerFetch(wildcard + asset)
+		expect(response.status).toBe(200)
+		expect(reads).toBe(2)
+		await expect(response.json()).resolves.toMatchObject({
+			publishedCommit: newerApproval,
+		})
+		await expect(approvedCommitCache.get(publicApp.id)).resolves.toBe(
+			newerApproval,
+		)
+		const next = await workerFetch(wildcard + asset)
+		expect(next.status).toBe(200)
+		await expect(next.json()).resolves.toMatchObject({
+			publishedCommit: newerApproval,
+		})
+		expect(reads).toBe(2)
+	} finally {
+		mutableEnv.APP_DB = db
+		invalidate()
+	}
+})
+
+test('a cold custom host refreshes an older cached approval for subsequent requests', async () => {
+	const fixture = await seedAdmissionRefreshFixture()
+	const { db, publicApp, invalidate, asset } = fixture
+	const hostname = 'admission-refresh.customer-test.example'
+	try {
+		const newCommit = await publishAdmissionRefreshFixture(fixture)
+		approvedCommitCache.set(
+			publicApp.id,
+			Promise.resolve(publicApp.approvedCommit),
+		)
+		await db
+			.prepare(
+				`INSERT INTO package_app_custom_hostnames (
+					id, hostname, binding_kind, package_id, hostname_status, ssl_status,
+					created_at, updated_at
+				) VALUES ('admission-refresh-host', ?, 'app', ?, 'active', 'active', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+			)
+			.bind(hostname, publicApp.id)
+			.run()
+
+		const first = await workerFetch(`https://${hostname}${asset}`)
+		expect(first.status).toBe(200)
+		expect(first.headers.get('Server-Timing')).toMatch(/\badmission;dur=/)
+		await expect(first.json()).resolves.toMatchObject({
+			publishedCommit: newCommit,
+		})
+		const second = await workerFetch(`https://${hostname}${asset}`)
+		expect(second.status).toBe(200)
+		expect(second.headers.get('Server-Timing')).not.toMatch(/\badmission;dur=/)
+		await expect(second.json()).resolves.toMatchObject({
+			publishedCommit: newCommit,
+		})
+	} finally {
+		invalidate()
+	}
+})
+
+test.each(['republished', 'revoked'] as const)(
+	'a cold manifest source rechecks a warm approval after it was %s',
+	async (change) => {
+		const fixture = await seedAdmissionRefreshFixture()
+		const { db, orgId, publicApp, sourceId, invalidate, wildcard, asset } =
+			fixture
+		try {
+			const commit = await publishAdmissionRefreshFixture(fixture)
+			const warm = await workerFetch(wildcard + asset)
+			expect(warm.status).toBe(200)
+			await warm.body?.cancel()
+			invalidateInvokeContractFreshness({
+				userId: orgId,
+				packageIdOrKodyIds: [publicApp.id],
+				packageAppSlugs: [publicApp.slug],
+				sourceId,
+			})
+			await resolveSavedPackageForPackageAppSlug({
+				db,
+				userId: orgId,
+				slug: publicApp.slug,
+			})
+			await expect(approvedCommitCache.get(publicApp.id)).resolves.toBe(commit)
+			if (change === 'revoked') {
+				await db
+					.prepare(
+						'DELETE FROM package_capability_approvals WHERE package_id = ?',
+					)
+					.bind(publicApp.id)
+					.run()
+			} else {
+				approvedCommitCache.set(
+					publicApp.id,
+					Promise.resolve(publicApp.approvedCommit),
+				)
+			}
+
+			const response = await workerFetch(wildcard + asset)
+			expect(response.headers.get('Server-Timing')).toMatch(/\badmission;dur=/)
+			if (change === 'revoked') {
+				expect(response.status).toBe(403)
+				expect(response.headers.get('X-Kody-Handoff')).toBe('required')
+				expect((await workerFetch(wildcard + asset)).status).toBe(403)
+			} else {
+				expect(response.status).toBe(200)
+				await expect(response.json()).resolves.toMatchObject({
+					publishedCommit: commit,
+				})
+			}
+		} finally {
+			invalidate()
+		}
+	},
+)
+
+test.each(['warm', 'cold'] as const)(
+	'a slug reassigned to another package does not poison the old package’s %s approval',
+	async (cache) => {
+		const fixture = await seedAdmissionRefreshFixture()
+		const { db, orgId, orgSlug, publicApp, invalidate, asset, wildcard } =
+			fixture
+		const { unapprovedPublicApp } = accessFixture
+		try {
+			await resolveSavedPackageForPackageAppSlug({
+				db,
+				userId: orgId,
+				slug: publicApp.slug,
+			})
+			if (cache === 'warm') {
+				approvedCommitCache.set(
+					publicApp.id,
+					Promise.resolve(publicApp.approvedCommit),
+				)
+			}
+			await db.batch([
+				db
+					.prepare(
+						'UPDATE saved_packages SET name = ?, kody_id = ? WHERE id = ?',
+					)
+					.bind(`@${orgSlug}/moved-site`, 'moved-site', publicApp.id),
+				db
+					.prepare(
+						'UPDATE saved_packages SET name = ?, kody_id = ? WHERE id = ?',
+					)
+					.bind(
+						`@${orgSlug}/${publicApp.slug}`,
+						publicApp.slug,
+						unapprovedPublicApp.id,
+					),
+			])
+
+			expect((await workerFetch(wildcard + asset)).status).toBe(403)
+			if (cache === 'warm') {
+				await expect(approvedCommitCache.get(publicApp.id)).resolves.toBe(
+					publicApp.approvedCommit,
+				)
+			} else {
+				expect(approvedCommitCache.get(publicApp.id)).toBeNull()
+			}
+		} finally {
+			invalidate()
+		}
+	},
+)

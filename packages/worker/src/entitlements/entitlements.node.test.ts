@@ -9,7 +9,6 @@ import {
 	buildEntitlementUpgradeHint,
 	buildJobIntervalFloorMessage,
 	jobIntervalFloorErrorCode,
-	parseBudgetLimitMessage,
 	parseComputeOverageLimitMessage,
 	parseEntitlementLimitMessage,
 	parseJobIntervalFloorMessage,
@@ -28,7 +27,6 @@ import {
 	consumeDailyEntitlement,
 	consumeExecuteUniqueWorkerDay,
 	estimateEntitlementStorageEntryByteDelta,
-	findCachedUserAccountByStableUserId,
 	getCachedUserEntitlement,
 	getCachedUserPlan,
 	getUserEntitlement,
@@ -626,19 +624,6 @@ test('getCachedUserPlan caches per db binding and never caches failures', async 
 	} as unknown as D1Database
 	await expect(getCachedUserPlan(flaky, context)).rejects.toThrow('D1 blip')
 	expect(await getCachedUserPlan(flaky, context)).toBe('pro')
-})
-
-test('findCachedUserAccountByStableUserId caches the account reverse-resolution per db', async () => {
-	const { userId, db, queries } = await createPlannedUserDb('pro')
-	const account = { email: plannedEmail, plan: 'pro', emailVerified: false }
-	expect(await findCachedUserAccountByStableUserId(db, userId)).toEqual(account)
-	expect(await findCachedUserAccountByStableUserId(db, userId)).toEqual(account)
-	expect(
-		queries.filter((query) =>
-			query.sql.includes('u.email, o.plan, u.email_verified_at'),
-		),
-	).toHaveLength(1)
-	expect(await findCachedUserAccountByStableUserId(db, '  ')).toBeNull()
 })
 
 test('assertWithinEntitlement passes under the limit, throws at it, and enforces finite max ordinary limits', async () => {
@@ -1443,7 +1428,7 @@ test('legacy Pro and manual Pro grants keep pre-cut scheduled-job ceilings', asy
 	}
 })
 
-test('org budget limit messages round-trip', () => {
+test('org budget limit messages explain user and automation denials', () => {
 	const user = new BudgetLimitError({
 		kind: 'user',
 		orgSlug: 'acme',
@@ -1451,7 +1436,9 @@ test('org budget limit messages round-trip', () => {
 		spentMicroUsd: 50_000_000,
 		budgetMicroUsd: 50_000_000,
 	})
-	expect(parseBudgetLimitMessage(user.message)).toEqual(user.details)
+	expect(user.message).toBe(
+		'@sam reached their monthly budget in org @acme ($50.00 of $50.00). An org Owner or Billing member can raise it.',
+	)
 
 	const automation = new BudgetLimitError({
 		kind: 'automation',
@@ -1459,7 +1446,9 @@ test('org budget limit messages round-trip', () => {
 		spentMicroUsd: 10_000_000,
 		budgetMicroUsd: 10_000_000,
 	})
-	expect(parseBudgetLimitMessage(automation.message)?.kind).toBe('automation')
+	expect(automation.message).toBe(
+		'Automation in org @acme reached its monthly budget. An org Owner or Billing member can raise it.',
+	)
 	expect(buildBudgetLimitMessage(user.details)).toBe(user.message)
 })
 

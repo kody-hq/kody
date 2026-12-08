@@ -1,6 +1,13 @@
 /** @jsxImportSource @emotion/react */
+import { Textarea } from '../components/input.tsx'
+import { Button } from '../components/button.tsx'
 import { htmlPreviewMaxBytes } from '#universal/html-preview.ts'
-import { Menu } from '@base-ui/react/menu'
+import {
+	Menu,
+	MenuContent,
+	MenuItem,
+	MenuTrigger,
+} from '../components/menu.tsx'
 import { useId, useRef, useState } from 'react'
 import {
 	maxSlideTextBoxes,
@@ -14,12 +21,8 @@ import {
 	type SlideTextOffset,
 	type SlideTextSlot,
 } from '#universal/presentation-slide-layouts.ts'
-import { colors, radius } from '#universal/styles/tokens.ts'
-import {
-	getGhostButtonCss,
-	getPrimaryButtonCss,
-} from '#universal/styles/style-primitives.ts'
-import { ScopedMenuPopup } from '../components/scoped-menu-popup.tsx'
+import { spacing, colors, radius } from '#universal/styles/tokens.ts'
+import { getButtonCss } from '#universal/styles/style-primitives.ts'
 import {
 	overlayItemCss,
 	overlayPopupCss,
@@ -62,7 +65,7 @@ function slideMoveBounds(box: HTMLElement | null) {
 	}
 }
 
-function snapSlideOffset(value: number, guides: number[]) {
+function snapSlideOffset(value: number, guides: Array<number>) {
 	let guideIndex: number | undefined
 	let distance = 6
 	for (const [index, guide] of guides.entries()) {
@@ -216,7 +219,8 @@ function SlideField({
 				overflowWrap: 'anywhere',
 			}}
 		>
-			<button
+			<Button
+				variant="ghost"
 				type="button"
 				aria-label={'Move ' + label}
 				title={'Move ' + label + ' (hold Alt or Option to disable snapping)'}
@@ -234,7 +238,7 @@ function SlideField({
 					borderRadius: radius.sm,
 					fontSize: 13,
 					lineHeight: 1,
-					padding: 3,
+					padding: `calc(${spacing.xs} * 3 / 4)`,
 					'@media (hover: none)': { opacity: 1 },
 					'&:active': { cursor: 'grabbing' },
 				}}
@@ -292,8 +296,9 @@ function SlideField({
 				}}
 			>
 				<span aria-hidden="true">✥</span>
-			</button>
-			<button
+			</Button>
+			<Button
+				variant="ghost"
 				type="button"
 				aria-label={'Resize ' + label}
 				title={'Resize ' + label}
@@ -312,7 +317,7 @@ function SlideField({
 					borderRadius: radius.sm,
 					fontSize: 13,
 					lineHeight: 1,
-					padding: 3,
+					padding: `calc(${spacing.xs} * 3 / 4)`,
 					'@media (hover: none)': { opacity: 1 },
 				}}
 				onPointerDown={(event) => {
@@ -350,9 +355,10 @@ function SlideField({
 				}}
 			>
 				<span aria-hidden="true">{fixedHeight ? '↘' : '↔'}</span>
-			</button>
+			</Button>
 			{onRemove && (
-				<button
+				<Button
+					variant="ghost"
 					type="button"
 					aria-label={'Remove ' + label}
 					title={'Remove ' + label}
@@ -368,13 +374,13 @@ function SlideField({
 						borderRadius: radius.sm,
 						fontSize: 13,
 						lineHeight: 1,
-						padding: 3,
+						padding: `calc(${spacing.xs} * 3 / 4)`,
 						'@media (hover: none)': { opacity: 1 },
 					}}
 					onClick={onRemove}
 				>
 					<span aria-hidden="true">×</span>
-				</button>
+				</Button>
 			)}
 			{image && (
 				<img
@@ -390,7 +396,7 @@ function SlideField({
 						{value || label}
 						{'\u200b'}
 					</div>
-					<textarea
+					<Textarea
 						aria-label={label}
 						placeholder={label}
 						value={value}
@@ -458,7 +464,7 @@ export function PresentationLayoutEditor({
 	const [draft, setDraft] = useState(initial)
 	const [error, setError] = useState<string>()
 	const [selection, setSelection] = useState<
-		SlideTextSlot | number | number[]
+		SlideTextSlot | number | Array<number>
 	>()
 	const [guides, setGuides] = useState<SlideGuides>()
 	const textSizeId = useId()
@@ -667,7 +673,7 @@ export function PresentationLayoutEditor({
 	return (
 		<ModalDialog label={label} width={960} onClose={onClose}>
 			<form
-				css={{ display: 'grid', gap: 12 }}
+				css={{ display: 'grid', gap: `calc(${spacing.xs} * 12 / 4)` }}
 				onSubmit={(event) => {
 					event.preventDefault()
 					if (!draft.title.trim() || loadingImage) return
@@ -687,7 +693,7 @@ export function PresentationLayoutEditor({
 						display: 'flex',
 						alignItems: 'center',
 						justifySelf: 'start',
-						gap: 6,
+						gap: `calc(${spacing.xs} * 6 / 4)`,
 					}}
 				>
 					Slide background
@@ -869,7 +875,7 @@ export function PresentationLayoutEditor({
 						display: 'flex',
 						alignItems: 'center',
 						minHeight: 34,
-						gap: 8,
+						gap: spacing.sm,
 					}}
 				>
 					{selectedText && (
@@ -899,7 +905,8 @@ export function PresentationLayoutEditor({
 								css={{ display: 'flex', gap: 2 }}
 							>
 								{slideTextAlignments.map((align) => (
-									<button
+									<Button
+										variant="ghost"
 										key={align}
 										type="button"
 										aria-pressed={
@@ -909,7 +916,7 @@ export function PresentationLayoutEditor({
 										}
 										onClick={() => formatText({ align })}
 										css={[
-											getGhostButtonCss({ size: 'sm' }),
+											getButtonCss({ variant: 'ghost', size: 'sm' }),
 											{
 												'&[aria-pressed="true"]': {
 													background: colors.primarySoft,
@@ -922,7 +929,7 @@ export function PresentationLayoutEditor({
 											: align === 'center'
 												? 'Center'
 												: 'Right'}
-									</button>
+									</Button>
 								))}
 							</div>
 						</>
@@ -930,7 +937,13 @@ export function PresentationLayoutEditor({
 					{selected && selectedIndex !== undefined && (
 						<>
 							{selected.shape && (
-								<label css={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+								<label
+									css={{
+										display: 'flex',
+										alignItems: 'center',
+										gap: `calc(${spacing.xs} * 6 / 4)`,
+									}}
+								>
 									Fill
 									<input
 										type="color"
@@ -947,90 +960,96 @@ export function PresentationLayoutEditor({
 									/>
 								</label>
 							)}
-							<button
+							<Button
 								type="button"
-								css={getGhostButtonCss({ size: 'sm' })}
+								variant="ghost"
+								size="sm"
 								disabled={selectedIndex === 0}
 								onClick={() => moveLayer(-1)}
 							>
 								Send backward
-							</button>
-							<button
+							</Button>
+							<Button
 								type="button"
-								css={getGhostButtonCss({ size: 'sm' })}
+								variant="ghost"
+								size="sm"
 								disabled={selectedIndex === textBoxes.length - 1}
 								onClick={() => moveLayer(1)}
 							>
 								Bring forward
-							</button>
+							</Button>
 						</>
 					)}
 					{textBoxes.length > 0 && (
-						<Menu.Root>
-							<Menu.Trigger css={getGhostButtonCss({ size: 'sm' })}>
+						<Menu>
+							<MenuTrigger css={getButtonCss({ variant: 'ghost', size: 'sm' })}>
 								Arrange
-							</Menu.Trigger>
-							<Menu.Portal container={menuContainer}>
-								<Menu.Positioner side="top" sideOffset={4} align="start">
-									<ScopedMenuPopup css={overlayPopupCss}>
-										<Menu.Item
-											css={overlayItemCss}
-											disabled={selectedObjects.length === textBoxes.length}
-											onClick={() =>
-												setSelection(
-													textBoxes.length === 1
-														? 0
-														: textBoxes.map((_, index) => index),
-												)
-											}
-										>
-											Select all objects
-										</Menu.Item>
-										{(
-											[
-												['Align left', 'x', 0],
-												['Center horizontally', 'x', 0.5],
-												['Align right', 'x', 1],
-												['Align top', 'y', 0],
-												['Center vertically', 'y', 0.5],
-												['Align bottom', 'y', 1],
-												['Distribute horizontally', 'x', 'distribute'],
-												['Distribute vertically', 'y', 'distribute'],
-											] as const
-										).map(([label, axis, alignment]) => (
-											<Menu.Item
-												key={label}
-												css={overlayItemCss}
-												disabled={
-													selectedObjects.length === 0 ||
-													(alignment === 'distribute' &&
-														selectedObjects.length < 3)
-												}
-												onClick={() => arrangeObjects(axis, alignment)}
-											>
-												{label}
-											</Menu.Item>
-										))}
-									</ScopedMenuPopup>
-								</Menu.Positioner>
-							</Menu.Portal>
-						</Menu.Root>
+							</MenuTrigger>
+							<MenuContent
+								scopeHotkeys
+								container={menuContainer}
+								side="top"
+								sideOffset={4}
+								align="start"
+								css={overlayPopupCss}
+								aria-label="Options"
+							>
+								<MenuItem
+									css={overlayItemCss}
+									disabled={selectedObjects.length === textBoxes.length}
+									onClick={() =>
+										setSelection(
+											textBoxes.length === 1
+												? 0
+												: textBoxes.map((_, index) => index),
+										)
+									}
+								>
+									Select all objects
+								</MenuItem>
+								{(
+									[
+										['Align left', 'x', 0],
+										['Center horizontally', 'x', 0.5],
+										['Align right', 'x', 1],
+										['Align top', 'y', 0],
+										['Center vertically', 'y', 0.5],
+										['Align bottom', 'y', 1],
+										['Distribute horizontally', 'x', 'distribute'],
+										['Distribute vertically', 'y', 'distribute'],
+									] as const
+								).map(([label, axis, alignment]) => (
+									<MenuItem
+										key={label}
+										css={overlayItemCss}
+										disabled={
+											selectedObjects.length === 0 ||
+											(alignment === 'distribute' && selectedObjects.length < 3)
+										}
+										onClick={() => arrangeObjects(axis, alignment)}
+									>
+										{label}
+									</MenuItem>
+								))}
+							</MenuContent>
+						</Menu>
 					)}
 				</div>
 				{error && <p role="alert">{error}</p>}
-				<div css={{ display: 'flex', justifyContent: 'end', gap: 8 }}>
+				<div css={{ display: 'flex', justifyContent: 'end', gap: spacing.sm }}>
 					<div
 						ref={menuContainer}
-						css={{ display: 'flex', gap: 4, marginInlineEnd: 'auto' }}
+						css={{ display: 'flex', gap: spacing.xs, marginInlineEnd: 'auto' }}
 					>
-						<button
+						<Button
 							type="button"
-							css={getGhostButtonCss()}
+							variant="ghost"
+							size="sm"
 							disabled={textBoxes.length >= maxSlideTextBoxes}
 							onClick={() => addObject()}
 						>
 							Add text box
-						</button>
+						</Button>
 						<input
 							ref={imageInput}
 							type="file"
@@ -1043,51 +1062,57 @@ export function PresentationLayoutEditor({
 								if (file) void addImage(file)
 							}}
 						/>
-						<button
+						<Button
 							type="button"
-							css={getGhostButtonCss()}
+							variant="ghost"
+							size="sm"
 							disabled={loadingImage || textBoxes.length >= maxSlideTextBoxes}
 							onClick={() => imageInput.current?.click()}
 						>
 							{loadingImage ? 'Adding image…' : 'Add image'}
-						</button>
-						<Menu.Root>
-							<Menu.Trigger
-								css={getGhostButtonCss()}
+						</Button>
+						<Menu>
+							<MenuTrigger
+								css={getButtonCss({ variant: 'ghost' })}
 								disabled={textBoxes.length >= maxSlideTextBoxes}
 							>
 								Add shape
-							</Menu.Trigger>
-							<Menu.Portal container={menuContainer}>
-								<Menu.Positioner side="top" sideOffset={4} align="start">
-									<ScopedMenuPopup css={overlayPopupCss}>
-										<Menu.Item
-											css={overlayItemCss}
-											onClick={() => addObject('rectangle')}
-										>
-											Rectangle
-										</Menu.Item>
-										<Menu.Item
-											css={overlayItemCss}
-											onClick={() => addObject('ellipse')}
-										>
-											Ellipse
-										</Menu.Item>
-									</ScopedMenuPopup>
-								</Menu.Positioner>
-							</Menu.Portal>
-						</Menu.Root>
+							</MenuTrigger>
+							<MenuContent
+								scopeHotkeys
+								container={menuContainer}
+								side="top"
+								sideOffset={4}
+								align="start"
+								css={overlayPopupCss}
+								aria-label="Options"
+							>
+								<MenuItem
+									css={overlayItemCss}
+									onClick={() => addObject('rectangle')}
+								>
+									Rectangle
+								</MenuItem>
+								<MenuItem
+									css={overlayItemCss}
+									onClick={() => addObject('ellipse')}
+								>
+									Ellipse
+								</MenuItem>
+							</MenuContent>
+						</Menu>
 					</div>
-					<button type="button" css={getGhostButtonCss()} onClick={onClose}>
+					<Button type="button" variant="ghost" size="sm" onClick={onClose}>
 						Cancel
-					</button>
-					<button
+					</Button>
+					<Button
 						type="submit"
-						css={getPrimaryButtonCss()}
+						variant="primary"
+						size="sm"
 						disabled={!draft.title.trim() || loadingImage}
 					>
 						{editing ? 'Save' : 'Add slide'}
-					</button>
+					</Button>
 				</div>
 			</form>
 		</ModalDialog>

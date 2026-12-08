@@ -327,6 +327,21 @@ test('buildOpenApiHttpRequest splits path / query / body like MCP api params', (
 	)
 })
 
+test('jobRunNow uses the job id in the path and preserves wait: false in the body', () => {
+	assert.deepEqual(
+		buildOpenApiHttpRequest({
+			route: {
+				operationId: 'jobRunNow',
+				method: 'POST',
+				pathTemplate: '/v1/jobs/{id}/run',
+				pathParamNames: ['id'],
+			},
+			params: { id: 'job-123', wait: false },
+		}),
+		{ method: 'POST', path: '/v1/jobs/job-123/run', body: { wait: false } },
+	)
+})
+
 test('assertApiOperationAllowed refuses bootstrap redeem', () => {
 	assert.throws(
 		() => assertApiOperationAllowed(cliCredentialBootstrapRedeemOperationId),
@@ -525,6 +540,66 @@ test('loadOpenApiOperations keeps the parsed route map on disk by content hash a
 	}
 })
 
+test('loadOpenApiOperations falls back to the persisted route map when the API is down and fails on a cold cache', async () => {
+	const previousCacheDir = process.env.KODY_CACHE_DIR
+	process.env.KODY_CACHE_DIR = mkdtempSync(join(tmpdir(), 'kody-openapi-down-'))
+	const apiUrl = 'https://api.openapi-down.test'
+	let mode: 'up' | 'unreachable' | 'error' = 'unreachable'
+	const fetchFn = (async () => {
+		if (mode === 'unreachable') throw new TypeError('fetch failed')
+		if (mode === 'error') return new Response('down', { status: 503 })
+		return new Response(
+			JSON.stringify({
+				paths: { '/v1/account/usage': { get: { operationId: 'usageGet' } } },
+			}),
+			{ status: 200, headers: { etag: '"hash-a"' } },
+		)
+	}) as typeof fetch
+	const notices: Array<string> = []
+	const load = async () => {
+		clearOpenApiRouteCache()
+		const operations = await loadOpenApiOperations({
+			apiUrl,
+			fetchFn,
+			notice: (text) => notices.push(text),
+		})
+		return operations.get('usageGet')?.pathTemplate
+	}
+	try {
+		await assert.rejects(load(), (error: unknown) => {
+			assert.ok(error instanceof OpenApiError)
+			assert.match(error.message, /Could not load OpenAPI/)
+			return true
+		})
+		mode = 'up'
+		assert.equal(await load(), '/v1/account/usage')
+		assert.deepEqual(notices, [])
+		mode = 'unreachable'
+		assert.equal(await load(), '/v1/account/usage')
+		mode = 'error'
+		assert.equal(await load(), '/v1/account/usage')
+		assert.equal(notices.length, 2)
+		assert.match(
+			notices[0] ?? '',
+			/\(unreachable\).*Newer API routes may be missing/,
+		)
+		assert.match(notices[1] ?? '', /\(HTTP 503\)/)
+		clearOpenApiRouteCache()
+		await assert.rejects(
+			loadOpenApiOperations({
+				apiUrl: `${apiUrl}/other-base`,
+				fetchFn,
+				notice: () => {},
+			}),
+			OpenApiError,
+		)
+	} finally {
+		clearOpenApiRouteCache()
+		if (previousCacheDir === undefined) delete process.env.KODY_CACHE_DIR
+		else process.env.KODY_CACHE_DIR = previousCacheDir
+	}
+})
+
 test('openApiRequest keeps the status, error code, reason and request id of a server failure', async () => {
 	const events: Array<OpenApiHttpDebugEvent> = []
 	const fetchFn = (async () =>
@@ -567,6 +642,42 @@ test('openApiRequest keeps the status, error code, reason and request id of a se
 	assert.match(
 		line,
 		/^debug: POST https:\/\/api\.kody\.codes\/v1\/packages\/check -> HTTP 503, code internal_error, reason origin_unreachable, request id ray-42, /,
+	)
+})
+
+test('openApiRequest keeps the run id and idempotency key of an execute whose answer failed', async () => {
+	const fetchFn = (async () =>
+		Response.json(
+			{
+				error: {
+					code: 'internal_error',
+					message: 'Execute had already started run run-7.',
+					details: {
+						reason: 'origin_resource_limit',
+						step: 'execute_run',
+						run_id: 'run-7',
+						idempotency_key: 'key-7',
+					},
+				},
+			},
+			{ status: 503, headers: { 'X-Kody-Request-Id': 'ray-7' } },
+		)) as typeof fetch
+	await assert.rejects(
+		() =>
+			openApiRequest({
+				token: 'tok',
+				apiUrl: 'https://api.kody.codes',
+				method: 'POST',
+				path: 'v1/execute',
+				body: { code: 'export default () => 1' },
+				fetchFn,
+			}),
+		(error: unknown) => {
+			assert.ok(error instanceof OpenApiError)
+			assert.equal(error.runId, 'run-7')
+			assert.equal(error.idempotencyKey, 'key-7')
+			return true
+		},
 	)
 })
 

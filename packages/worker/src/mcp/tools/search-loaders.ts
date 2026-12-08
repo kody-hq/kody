@@ -18,10 +18,12 @@ import {
 } from '#worker/authorization/authorize.ts'
 
 import { buildSavedPackageSearchRows } from './search-package-rows.ts'
+import { loadCachedSearchPackageRows } from './search-result-cache.ts'
 import type {
 	LoadedPackageRows,
 	OptionalSearchRowsResult,
 } from './search-types.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 export async function loadOptionalSearchRows(input: {
 	userId: OwnerId | null
@@ -101,15 +103,22 @@ export async function loadSearchRowsAndRegistry(input: {
 								{ userId: ownerId },
 							),
 						})
-						return await buildSavedPackageSearchRows({
-							env: input.env,
+						const records = savedPackages.filter(
+							(pkg) =>
+								(input.includeHiddenPackages ? true : !pkg.hidden) &&
+								reveal(pkg),
+						)
+						return await loadCachedSearchPackageRows({
+							ownerId,
 							baseUrl: input.callerContext.baseUrl,
-							userId: ownerId,
-							records: savedPackages.filter(
-								(pkg) =>
-									(input.includeHiddenPackages ? true : !pkg.hidden) &&
-									reveal(pkg),
-							),
+							records,
+							build: () =>
+								buildSavedPackageSearchRows({
+									env: input.env,
+									baseUrl: input.callerContext.baseUrl,
+									userId: ownerId,
+									records,
+								}),
 						})
 					},
 					loadUserSecrets: async () => {
@@ -145,7 +154,13 @@ export async function loadSearchRowsAndRegistry(input: {
 									env: input.env,
 									userId: input.userId,
 									packageId: input.callerContext.storageContext?.packageId,
-								}).catch(() => [])
+								}).catch((refsError: unknown) => {
+									reportHandledError(
+										'load-search-rows-and-registry-mcp-server-refs',
+										refsError,
+									)
+									return []
+								})
 							)
 								.filter((ref) => revealIntegration(ref.serverId))
 								.map((ref) => ref.serverId),

@@ -3,6 +3,7 @@ import {
 	type ManagedOrg,
 } from '#app/org-management-access.ts'
 import { buildUserAvatarUrl } from '#worker/community/public-urls.ts'
+import { listGrants } from '#worker/orgs/access-writes.ts'
 import { listOutsideCollaborators } from '#worker/orgs/org-collaborators-list.ts'
 import { listOrgGrantsForView } from '#worker/orgs/org-grants-view.ts'
 import type {
@@ -16,12 +17,14 @@ export async function loadOrgCollaboratorsData(input: {
 	user: Parameters<typeof orgHasPermission>[1]
 	org: ManagedOrg
 }): Promise<OrgCollaboratorsLoaderData> {
-	const canManage =
+	const db = input.env.APP_DB
+	const orgId = input.org.id
+	const userGrants = listGrants({ db, orgId, subjectType: 'user' })
+	const [canManage, people, grants] = await Promise.all([
 		!input.org.personal &&
-		(await orgHasPermission(input.env, input.user, 'member:write'))
-	const [people, grants] = await Promise.all([
-		listOutsideCollaborators(input.env.APP_DB, input.org.id),
-		listOrgGrantsForView(input.env.APP_DB, input.org.id),
+			orgHasPermission(input.env, input.user, 'member:write'),
+		userGrants.then((rows) => listOutsideCollaborators(db, orgId, rows)),
+		userGrants.then((rows) => listOrgGrantsForView(db, orgId, rows)),
 	])
 	const grantsById = new Map(grants.map((grant) => [grant.id, grant]))
 	return {

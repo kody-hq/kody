@@ -1,10 +1,30 @@
+import type { StagedCredentialImport } from './module-graph-workspace.ts'
 import { base64ToBytes, bytesToBase64 } from '@kody-internal/shared/base64.ts'
 import type { WorkerLoaderModules } from '#worker/worker-loader-types.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
 import { repoRelativeSourceFiles } from '#worker/repo/published-source-files.ts'
+import { deleteKvKeysByPrefix } from '#worker/kv-delete.ts'
+import {
+	hydrateWasmModuleRecords,
+	wasmModuleRecordsForTemplate,
+	writeWasmModuleRecord,
+	type SerializedWasmModuleRef,
+	type WasmModuleRecords,
+} from './package-wasm-modules.ts'
+import {
+	restoreLinkedArtifactGroups,
+	storeLinkedArtifactGroups,
+} from './linked-artifact-store.ts'
 import { repairInlinedFacadeBindingsInArtifact } from './inlined-facade-binding-repair.ts'
 import {
+	deletePublishedPayload,
+	publishedPayloadChunkPrefix,
+	putPublishedPayload,
+	readPublishedPayloadJson,
+} from './published-payload-kv.ts'
+import {
 	isRepairableArtifactKind,
+	repairGlobalObjectFetchReadsInArtifact,
 	repairPreBindingPublishedArtifact,
 } from './pre-binding-artifact-repair.ts'
 
@@ -97,6 +117,7 @@ type SerializedWorkerLoaderModule =
 			text?: string
 			dataBase64?: string
 			json?: object
+			wasm?: SerializedWasmModuleRef
 	  }
 
 export type PublishedSourceSnapshot = {
@@ -151,6 +172,7 @@ export type PublishedBundleArtifact = {
 	modules: WorkerLoaderModules
 	dependencies: Array<BundleArtifactDependency>
 	dynamicDependencies?: Array<BundleArtifactDynamicDependency>
+	credentialImports?: Array<StagedCredentialImport>
 	packageContext: {
 		packageId: string
 		kodyId: string
@@ -169,6 +191,8 @@ type StoredPublishedBundleArtifact = Omit<
 	'modules'
 > & {
 	modules: Record<string, SerializedWorkerLoaderModule>
+	/** Bytes or pointers for every `{ wasm: { sha256 } }` module entry. */
+	wasmModules?: WasmModuleRecords
 	/**
 	 * Present on platform-injection-built artifacts from before decision
 	 * 0057. Readers reject those payloads so Remix-injected modules stop
@@ -206,35 +230,79 @@ function getBundleArtifactsKv(env: Env) {
 	return kv
 }
 
-function serializeWorkerLoaderModules(
-	modules: WorkerLoaderModules,
-): Record<string, SerializedWorkerLoaderModule> {
-	return Object.fromEntries(
-		Object.entries(modules).map(([path, module]) => {
-			if (typeof module === 'string') {
-				return [path, module]
-			}
-			return [
-				path,
-				{
-					...(module.js !== undefined ? { js: module.js } : {}),
-					...(module.cjs !== undefined ? { cjs: module.cjs } : {}),
-					...(module.text !== undefined ? { text: module.text } : {}),
-					...(module.data !== undefined
-						? { dataBase64: bytesToBase64(new Uint8Array(module.data)) }
-						: {}),
-					...(module.json !== undefined ? { json: module.json } : {}),
-				} satisfies SerializedWorkerLoaderModule,
-			]
-		}),
-	)
+async function serializeWorkerLoaderModules(input: {
+	env: Env
+	modules: WorkerLoaderModules
+}): Promise<{
+	modules: Record<string, SerializedWorkerLoaderModule>
+	wasmModules: WasmModuleRecords
+}> {
+	const wasmModules: WasmModuleRecords = {}
+	const entries: Array<[string, SerializedWorkerLoaderModule]> = []
+	for (const [path, module] of Object.entries(input.modules)) {
+		if (typeof module === 'string') {
+			entries.push([path, module])
+			continue
+		}
+		let wasm: SerializedWasmModuleRef | undefined
+		if (module.wasm !== undefined) {
+			wasm = await writeWasmModuleRecord({
+				env: input.env,
+				bytes: module.wasm,
+				records: wasmModules,
+			})
+		}
+		entries.push([
+			path,
+			{
+				...(module.js !== undefined ? { js: module.js } : {}),
+				...(module.cjs !== undefined ? { cjs: module.cjs } : {}),
+				...(module.text !== undefined ? { text: module.text } : {}),
+				...(module.data !== undefined
+					? { dataBase64: bytesToBase64(new Uint8Array(module.data)) }
+					: {}),
+				...(module.json !== undefined ? { json: module.json } : {}),
+				...(wasm ? { wasm } : {}),
+			} satisfies SerializedWorkerLoaderModule,
+		])
+	}
+	return { modules: Object.fromEntries(entries), wasmModules }
 }
 
-function deserializeWorkerLoaderModules(
-	modules: Record<string, SerializedWorkerLoaderModule>,
-): WorkerLoaderModules {
+async function deserializeWorkerLoaderModules(input: {
+	env: Env
+	modules: Record<string, SerializedWorkerLoaderModule>
+	wasmModules: WasmModuleRecords | undefined
+}): Promise<WorkerLoaderModules> {
+	const wasmShas = Object.values(input.modules).flatMap((module) =>
+		typeof module !== 'string' && module.wasm ? [module.wasm.sha256] : [],
+	)
+	const artifactRecordReads = new Map<
+		string,
+		Promise<WasmModuleRecords | null>
+	>()
+	const wasmBytes =
+		wasmShas.length > 0
+			? await hydrateWasmModuleRecords({
+					env: input.env,
+					records: input.wasmModules,
+					shas: wasmShas,
+					readArtifactRecords: (kvKey) => {
+						let read = artifactRecordReads.get(kvKey)
+						if (!read) {
+							read = readPublishedPayloadJson<{
+								wasmModules?: WasmModuleRecords
+							}>(getBundleArtifactsKv(input.env), kvKey).then(
+								(stored) => stored?.wasmModules ?? null,
+							)
+							artifactRecordReads.set(kvKey, read)
+						}
+						return read
+					},
+				})
+			: null
 	return Object.fromEntries(
-		Object.entries(modules).map(([path, module]) => {
+		Object.entries(input.modules).map(([path, module]) => {
 			if (typeof module === 'string') {
 				return [path, module]
 			}
@@ -248,6 +316,9 @@ function deserializeWorkerLoaderModules(
 						? { data: base64ToBytes(module.dataBase64).buffer }
 						: {}),
 					...(module.json !== undefined ? { json: module.json } : {}),
+					...(module.wasm !== undefined
+						? { wasm: wasmBytes!.get(module.wasm.sha256)! }
+						: {}),
 				},
 			]
 		}),
@@ -290,7 +361,8 @@ export async function writePublishedCredentialNeeds(input: {
 	publishedCommit: string
 	needs: unknown
 }) {
-	await getBundleArtifactsKv(input.env).put(
+	await putPublishedPayload(
+		getBundleArtifactsKv(input.env),
 		buildPublishedCredentialNeedsKvKey(input),
 		JSON.stringify(input.needs),
 	)
@@ -302,9 +374,9 @@ export async function readPublishedCredentialNeeds(input: {
 	sourceId: string
 	publishedCommit: string
 }): Promise<unknown> {
-	return await getBundleArtifactsKv(input.env).get(
+	return await readPublishedPayloadJson(
+		getBundleArtifactsKv(input.env),
 		buildPublishedCredentialNeedsKvKey(input),
-		'json',
 	)
 }
 
@@ -322,7 +394,8 @@ export async function writePublishedCredentialStamp(input: {
 	publishedCommit: string
 	stamp: unknown
 }) {
-	await getBundleArtifactsKv(input.env).put(
+	await putPublishedPayload(
+		getBundleArtifactsKv(input.env),
 		buildPublishedCredentialStampKvKey(input),
 		JSON.stringify(input.stamp),
 	)
@@ -334,9 +407,9 @@ export async function readPublishedCredentialStamp(input: {
 	sourceId: string
 	publishedCommit: string
 }): Promise<unknown> {
-	return await getBundleArtifactsKv(input.env).get(
+	return await readPublishedPayloadJson(
+		getBundleArtifactsKv(input.env),
 		buildPublishedCredentialStampKvKey(input),
-		'json',
 	)
 }
 
@@ -347,7 +420,7 @@ export function buildPublishedPublishChecksKvKey(input: {
 	return `${publishChecksPrefix}:v1:${input.sourceId}:${input.publishedCommit}`
 }
 
-export type StoredPublishChecksRecord = {
+type StoredPublishChecksRecord = {
 	version: number
 }
 
@@ -475,6 +548,52 @@ export function hasPublishedRuntimeArtifacts(env: Env) {
 	)
 }
 
+const snapshotChunkChars = 64 * 1024
+
+function* snapshotJsonChunks(
+	snapshot: Omit<PublishedSourceSnapshot, 'files'>,
+	files: Record<string, string>,
+) {
+	yield JSON.stringify(snapshot).slice(0, -1) + ',"files":{'
+	let separator = ''
+	for (const path of Object.keys(files)) {
+		yield separator + JSON.stringify(path) + ':"'
+		separator = ','
+		const content = files[path]!
+		for (let start = 0; start < content.length;) {
+			let end = Math.min(start + snapshotChunkChars, content.length)
+			const last = content.charCodeAt(end - 1)
+			if (end < content.length && last >= 0xd800 && last <= 0xdbff) end--
+			yield JSON.stringify(content.slice(start, end)).slice(1, -1)
+			start = end
+		}
+		yield '"'
+	}
+	yield '}}'
+}
+
+function snapshotKvValue(snapshot: PublishedSourceSnapshot) {
+	let chars = 0
+	for (const path of Object.keys(snapshot.files)) {
+		chars += path.length + snapshot.files[path]!.length + 6
+		if (chars <= 4 * snapshotChunkChars) continue
+		const { files, ...metadata } = snapshot
+		const encoder = new TextEncoder()
+		return function* () {
+			let text = ''
+			for (const part of snapshotJsonChunks(metadata, files)) {
+				text += part
+				if (text.length >= snapshotChunkChars) {
+					yield encoder.encode(text)
+					text = ''
+				}
+			}
+			if (text) yield encoder.encode(text)
+		}
+	}
+	return JSON.stringify(snapshot)
+}
+
 export async function writePublishedSourceSnapshot(input: {
 	env: Env
 	source: EntitySourceRow
@@ -534,8 +653,13 @@ export async function writePublishedSourceSnapshot(input: {
 		publishedCommit: input.source.published_commit,
 	}
 	await Promise.all([
-		getBundleArtifactsKv(input.env).put(key, JSON.stringify(snapshot)),
-		getBundleArtifactsKv(input.env).put(
+		putPublishedPayload(
+			getBundleArtifactsKv(input.env),
+			key,
+			snapshotKvValue(snapshot),
+		),
+		putPublishedPayload(
+			getBundleArtifactsKv(input.env),
 			manifestKey,
 			JSON.stringify(manifestSnapshot),
 		),
@@ -559,13 +683,18 @@ export async function readPublishedSourceSnapshot(input: {
 	env: Env
 	sourceId: string
 	publishedCommit: string | null
+	maxBytes?: number
 }) {
 	if (!input.publishedCommit) return null
 	const key = buildPublishedSourceSnapshotKvKey({
 		sourceId: input.sourceId,
 		publishedCommit: input.publishedCommit,
 	})
-	const stored = await getBundleArtifactsKv(input.env).get(key, 'json')
+	const stored = await readPublishedPayloadJson(
+		getBundleArtifactsKv(input.env),
+		key,
+		input.maxBytes,
+	)
 	if (!stored || typeof stored !== 'object') return null
 	const snapshot = stored as PublishedSourceSnapshot
 	if (
@@ -620,7 +749,10 @@ export async function readPublishedSourceManifestSnapshot(input: {
 		sourceId: input.sourceId,
 		publishedCommit: input.publishedCommit,
 	})
-	const stored = await getBundleArtifactsKv(input.env).get(key, 'json')
+	const stored = await readPublishedPayloadJson(
+		getBundleArtifactsKv(input.env),
+		key,
+	)
 	if (!stored || typeof stored !== 'object') return null
 	const snapshot = stored as PublishedSourceManifestSnapshot
 	if (
@@ -693,7 +825,8 @@ export async function persistPublishedSourceManifestSnapshot(input: {
 		sourceId: input.source.id,
 		publishedCommit: input.source.published_commit,
 	})
-	await getBundleArtifactsKv(input.env).put(
+	await putPublishedPayload(
+		getBundleArtifactsKv(input.env),
 		key,
 		JSON.stringify(manifestSnapshot),
 	)
@@ -707,19 +840,36 @@ export async function deletePublishedSourceSnapshot(input: {
 }) {
 	if (!input.publishedCommit) return
 	await Promise.all([
-		getBundleArtifactsKv(input.env).delete(
+		deletePublishedPayload(
+			getBundleArtifactsKv(input.env),
 			buildPublishedSourceSnapshotKvKey({
 				sourceId: input.sourceId,
 				publishedCommit: input.publishedCommit,
 			}),
 		),
-		getBundleArtifactsKv(input.env).delete(
+		deletePublishedPayload(
+			getBundleArtifactsKv(input.env),
 			buildPublishedSourceManifestSnapshotKvKey({
 				sourceId: input.sourceId,
 				publishedCommit: input.publishedCommit,
 			}),
 		),
 	])
+}
+
+export async function deletePublishedSourceSnapshotsForSource(
+	kv: KVNamespace,
+	sourceId: string,
+) {
+	await Promise.all(
+		[
+			buildPublishedSourceSnapshotKvKey({ sourceId, publishedCommit: '' }),
+			buildPublishedSourceManifestSnapshotKvKey({
+				sourceId,
+				publishedCommit: '',
+			}),
+		].map((prefix) => deleteKvKeysByPrefix({ kv, prefix })),
+	)
 }
 
 export async function writePublishedBundleArtifact(input: {
@@ -736,17 +886,42 @@ export async function writePublishedBundleArtifact(input: {
 			artifactName: input.artifact.artifactName,
 			entryPoint: input.artifact.entryPoint,
 		})
-	const serialized = JSON.stringify({
-		...input.artifact,
-		modules: serializeWorkerLoaderModules(input.artifact.modules),
-	})
 	const kv = getBundleArtifactsKv(input.env)
+	const serializedModules = await serializeWorkerLoaderModules({
+		env: input.env,
+		modules: input.artifact.modules,
+	})
+	const { modules, linkedArtifacts } = await storeLinkedArtifactGroups({
+		kv,
+		sourceId: input.artifact.sourceId,
+		publishedCommit: input.artifact.publishedCommit,
+		modules: serializedModules.modules,
+	})
+	const hasWasmModules = Object.keys(serializedModules.wasmModules).length > 0
+	const stored = {
+		...input.artifact,
+		modules,
+		...(linkedArtifacts.length > 0 ? { linkedArtifacts } : {}),
+	}
+	const serialized = JSON.stringify(
+		hasWasmModules
+			? { ...stored, wasmModules: serializedModules.wasmModules }
+			: stored,
+	)
 	await Promise.all([
-		kv.put(kvKey, serialized),
+		putPublishedPayload(kv, kvKey, serialized),
 		writePackageAppWorkerTemplatePart({
 			kv,
 			artifact: input.artifact,
-			serialized,
+			serialized: hasWasmModules
+				? JSON.stringify({
+						...stored,
+						wasmModules: wasmModuleRecordsForTemplate({
+							records: serializedModules.wasmModules,
+							artifactKvKey: kvKey,
+						}),
+					})
+				: serialized,
 		}),
 	])
 	return kvKey
@@ -795,9 +970,11 @@ async function writePackageAppWorkerTemplatePart(input: {
 		publishedCommit: artifact.publishedCommit,
 	}
 	if (artifact.kind === 'app') {
-		await input.kv.put(
+		await putPublishedPayload(
+			input.kv,
 			buildPackageAppWorkerTemplateKvKey(identity),
 			input.serialized,
+			{ omitIfOversized: true },
 		)
 		return
 	}
@@ -808,9 +985,11 @@ async function writePackageAppWorkerTemplatePart(input: {
 			entryPoint: artifact.entryPoint,
 			mainModule: artifact.mainModule,
 		}
-		await input.kv.put(
+		await putPublishedPayload(
+			input.kv,
 			buildPackageAppClientPointerKvKey(identity),
 			JSON.stringify(pointer),
+			{ omitIfOversized: true },
 		)
 	}
 }
@@ -830,12 +1009,25 @@ export type PackageAppWorkerTemplateParts = {
  * (both halves in parallel). Packages published before templates existed
  * read nothing here, and callers fall back to the identity-row path.
  */
+export async function readRawPackageAppWorkerTemplate(input: {
+	env: Env
+	sourceId: string
+	publishedCommit: string
+}) {
+	return await readPublishedPayloadJson(
+		getBundleArtifactsKv(input.env),
+		buildPackageAppWorkerTemplateKvKey(input),
+	)
+}
+
 export async function readPackageAppWorkerTemplate(input: {
 	env: Env
 	sourceId: string
 	publishedCommit: string
 	appEntry: string
 	clientEntry: string | null
+	rawApp?: Promise<unknown>
+	verify?: VerifyStoredBundleArtifact
 }): Promise<PackageAppWorkerTemplateParts> {
 	const kv = getBundleArtifactsKv(input.env)
 	const identity = {
@@ -843,12 +1035,21 @@ export async function readPackageAppWorkerTemplate(input: {
 		publishedCommit: input.publishedCommit,
 	}
 	const [storedApp, storedClient] = await Promise.all([
-		kv.get(buildPackageAppWorkerTemplateKvKey(identity), 'json'),
+		(input.rawApp ?? readRawPackageAppWorkerTemplate(input)).then((stored) =>
+			restoreLinkedArtifactGroups({ kv, stored }),
+		),
 		input.clientEntry
-			? kv.get(buildPackageAppClientPointerKvKey(identity), 'json')
+			? readPublishedPayloadJson(
+					kv,
+					buildPackageAppClientPointerKvKey(identity),
+				)
 			: null,
 	])
-	const app = parseStoredPublishedBundleArtifact(storedApp)
+	const app = await parseStoredPublishedBundleArtifact(
+		input.env,
+		storedApp,
+		input.verify,
+	)
 	const appMatches =
 		app?.kind === 'app' &&
 		app.sourceId === input.sourceId &&
@@ -874,21 +1075,34 @@ export async function readPackageAppWorkerTemplate(input: {
 export async function readPublishedBundleArtifact(input: {
 	env: Env
 	kvKey: string
+	verify?: VerifyStoredBundleArtifact
 }) {
-	return parseStoredPublishedBundleArtifact(
-		await getBundleArtifactsKv(input.env).get(input.kvKey, 'json'),
+	const kv = getBundleArtifactsKv(input.env)
+	return await parseStoredPublishedBundleArtifact(
+		input.env,
+		await restoreLinkedArtifactGroups({
+			kv,
+			stored: await readPublishedPayloadJson(kv, input.kvKey),
+		}),
+		input.verify,
 	)
 }
 
-function parseStoredPublishedBundleArtifact(
+type VerifyStoredBundleArtifact = (
+	artifact: PublishedBundleArtifact,
+) => Promise<boolean>
+
+async function parseStoredPublishedBundleArtifact(
+	env: Env,
 	stored: unknown,
-): PublishedBundleArtifact | null {
+	verify?: VerifyStoredBundleArtifact,
+): Promise<PublishedBundleArtifact | null> {
 	if (!stored || typeof stored !== 'object') return null
 	const artifact = stored as StoredPublishedBundleArtifact
 	if (!isUsableStoredPublishedBundleArtifact(artifact)) {
 		return null
 	}
-	const loaded = {
+	const loaded: PublishedBundleArtifact = {
 		version: artifact.version,
 		kind: artifact.kind,
 		artifactName: artifact.artifactName,
@@ -898,24 +1112,34 @@ function parseStoredPublishedBundleArtifact(
 		mainModule: artifact.mainModule,
 		dynamicDependencies: artifact.dynamicDependencies ?? [],
 		dependencies: artifact.dependencies,
+		...(Array.isArray(artifact.credentialImports) && {
+			credentialImports: artifact.credentialImports,
+		}),
 		packageContext: artifact.packageContext
 			? {
 					...artifact.packageContext,
 					sourceId: artifact.packageContext.sourceId ?? artifact.sourceId,
 				}
 			: null,
-		modules: deserializeWorkerLoaderModules(artifact.modules),
+		modules: await deserializeWorkerLoaderModules({
+			env,
+			modules: artifact.modules,
+			wasmModules: artifact.wasmModules,
+		}),
 		createdAt: artifact.createdAt,
 		...(artifact.packageBindingRewrite === undefined
 			? {}
 			: { packageBindingRewrite: artifact.packageBindingRewrite }),
-	} satisfies PublishedBundleArtifact
+	}
+	if (verify && !(await verify(loaded))) return null
 	// Browser bundles (`app-client`) are served byte-identical: the pre-binding
 	// repair imports the shared runtime module, which only resolves inside a
 	// Worker isolate. Only isolate-loaded kinds get the read-time repair.
 	if (!isRepairableArtifactKind(loaded.kind)) return loaded
 	return repairInlinedFacadeBindingsInArtifact(
-		repairPreBindingPublishedArtifact(loaded),
+		await repairGlobalObjectFetchReadsInArtifact(
+			await repairPreBindingPublishedArtifact(loaded),
+		),
 	)
 }
 
@@ -923,5 +1147,25 @@ export async function deletePublishedBundleArtifact(input: {
 	env: Env
 	kvKey: string
 }) {
-	await getBundleArtifactsKv(input.env).delete(input.kvKey)
+	await deletePublishedPayload(getBundleArtifactsKv(input.env), input.kvKey)
+}
+
+export async function deleteUnreferencedPublishedBundlesForSource(input: {
+	kv: KVNamespace
+	sourceId: string
+	referencedKeys: ReadonlyArray<string>
+}) {
+	const retainedKeys = new Set(input.referencedKeys)
+	const retainedChunkPrefixes = new Set(
+		await Promise.all(input.referencedKeys.map(publishedPayloadChunkPrefix)),
+	)
+	await deleteKvKeysByPrefix({
+		kv: input.kv,
+		prefix: `${bundleArtifactPrefix}:v${bundleArtifactVersion}:${input.sourceId}:`,
+		shouldDelete(key) {
+			if (retainedKeys.has(key)) return false
+			const chunkPrefix = key.split(':', 6).join(':') + ':'
+			return !retainedChunkPrefixes.has(chunkPrefix)
+		},
+	})
 }

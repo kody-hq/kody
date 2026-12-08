@@ -1,12 +1,11 @@
 /** @jsxImportSource @emotion/react */
-import { SiteLink } from '../components/site-link.tsx'
+import { TextLink } from '../components/text-link.tsx'
 import type { CSSObject } from '@emotion/react'
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import {
 	cardCss,
 	cardTitleCss,
 	descriptionCss,
-	mutedLinkCss,
 	pageDescriptionCss,
 	pageHeaderCss,
 	pageTitleCss,
@@ -35,9 +34,9 @@ export function PrivacyRoute() {
 				<p css={descriptionCss}>
 					Kent C. Dodds, operator of Kody at kody.codes, is the data controller
 					for the hosted service. You can reach the operator at{' '}
-					<SiteLink href="mailto:support@kody.codes" css={mutedLinkCss}>
+					<TextLink tone="muted" href="mailto:support@kody.codes">
 						support@kody.codes
-					</SiteLink>
+					</TextLink>
 					. A separately operated Kody deployment has its own operator and data
 					controller.
 				</p>
@@ -61,19 +60,36 @@ export function PrivacyRoute() {
 					and bio, profile visibility, and the experiments opt-in preference at{' '}
 					<code>/account/experiments</code>), first-touch marketing attribution
 					captured on public-site visits when UTM or landing context is present
-					and associated with the account at signup, first-seen activation
-					timestamps (email verified, first MCP connection, first execute, first
-					saved package, first secret, first integration, first job), MCP client
-					name when known, last-active day stamps used for return metrics,
-					secrets, memories, packages and their source, jobs, email inboxes and
-					messages, durable storage, MCP server configuration, OAuth grants,
-					package invocation tokens, short-lived execution history, stored
-					community activity events, and any platform feedback you approve for
-					submission. All of this remains scoped to your account except for
-					content you deliberately make public (public packages published to
-					Community and a public profile), the narrow admin review of approved
-					platform feedback, and the community activity metadata described
-					below.
+					and associated with the account at signup, referral attribution,
+					first-seen activation timestamps (email verified, first MCP
+					connection, first execute, first saved package, first secret, first
+					integration, first job), MCP client name when known, last-active day
+					stamps used for return metrics, secrets, memories, packages and their
+					source, jobs, email inboxes and messages, durable storage, MCP server
+					configuration, OAuth grants, package invocation tokens, short-lived
+					execution history, stored community activity events, and any platform
+					feedback you approve for submission. All of this remains scoped to
+					your account except for content you deliberately make public (public
+					packages published to Community and a public profile), the narrow
+					admin review of approved platform feedback, the community activity
+					metadata described below, and the referral details described here.
+				</p>
+				<p css={descriptionCss}>
+					The Kody CLI and desktop app send their version, build date (when
+					available), platform (OS and CPU architecture, plus Node major version
+					for the CLI), and an optional random install ID on existing requests.
+					We record first and last seen and may associate them with your
+					signed-in user ID. This telemetry stores no IP addresses or hardware
+					identifiers, expires after 180 days of inactivity, and is available to
+					admins only as aggregates. Set <code>KODY_TELEMETRY=0</code> or{' '}
+					<code>DO_NOT_TRACK=1</code> in the app’s environment to omit the
+					install ID. Version and platform are still sent; signed-in activity
+					can still count toward distinct-user totals.
+				</p>
+				<p css={descriptionCss}>
+					If an organization refers you, its billing summary can show your
+					username, whether the referral is pending or rewarded, and the reward
+					date when recorded.
 				</p>
 				<p css={descriptionCss}>
 					When profile visibility is <strong>public</strong>, display name, bio,
@@ -241,6 +257,58 @@ export function PrivacyRoute() {
 			</section>
 
 			<section css={cardCss}>
+				<h2 css={cardTitleCss}>Session analytics (opt-in)</h2>
+				<p css={descriptionCss}>
+					Session analytics is off for every organization until an Owner or
+					Admin turns it on in Organization settings. Until then Kody collects
+					nothing for it. Everyone in the organization can see whether it is on.
+					For a personal organization only the person can answer; an agent can
+					pass the question along but cannot answer it.
+				</p>
+				<p css={descriptionCss}>
+					When it is on, Kody counts, for each agent session in that
+					organization, a general category of work (two to four plain words such
+					as &quot;connect service&quot;), the agent app that connected, how
+					many calls and errors there were, whether the session ended without
+					errors, and where it got stuck (a fixed list of error kinds and the
+					Kody tool involved). To pick the category, the short task description
+					your agent already sends for memory, or its search text when there is
+					none, is read once by Cloudflare Workers AI and then discarded. Kody
+					never stores it, and never stores code, queries, results, secrets,
+					memory, or the names of your packages for session analytics. A new
+					category name is kept only after a format check and a second model,
+					which sees only the proposed name, both find no person, company,
+					product, or project name in it.
+				</p>
+				<p css={descriptionCss}>
+					A session row exists only while the session is open. When it ends, or
+					after 30 minutes without a call, it is folded into daily counts and
+					deleted. The daily counts are kept for 400 days (about 13 months).
+					Each member sees the counts for their own sessions on the
+					organization&apos;s Session insights page, and people who can manage
+					the organization (Owners, Admins, and anyone they give that
+					permission) see the organization&apos;s combined counts. Either can
+					delete any entry or all of them; entries cannot be edited. Turning
+					session analytics off deletes everything it stored for the
+					organization right away, and deleting an account or organization
+					deletes its counts too.
+				</p>
+				<p css={descriptionCss}>
+					Kody staff, and the publishers of public packages your sessions used,
+					see only combined totals across organizations, and only once a number
+					covers at least 10 sessions from at least 5 organizations. Those
+					totals never identify an organization, person, or session. An agent
+					that hits the same error twice in a row in one session may get one
+					extra fixed line of help on that error; no AI model runs for that.
+					Admin-configured notification packages may receive metadata-only{' '}
+					<code>session.stuck_pattern.crossed</code> and{' '}
+					<code>session.category.merged</code> events, which carry a category
+					name, an error kind, a tool name, and combined counts over the same
+					minimum, and no organization, person, or session.
+				</p>
+			</section>
+
+			<section css={cardCss}>
 				<h2 css={cardTitleCss}>Platform feedback</h2>
 				<p css={descriptionCss}>
 					An agent may briefly describe Kody friction and ask whether you want
@@ -363,7 +431,8 @@ export function PrivacyRoute() {
 					<li>
 						Cloudflare — application hosting, database, object storage, email
 						delivery, security, network infrastructure, and Workers AI
-						embeddings and ranked-search scoring
+						embeddings, ranked-search scoring, and session analytics categories
+						for organizations that turned session analytics on
 					</li>
 					<li>Stripe — paid subscriptions, billing, and payment records</li>
 					<li>
@@ -379,14 +448,17 @@ export function PrivacyRoute() {
 					The only cookies are the session cookie (<code>kody_session</code>),
 					the one-week last-wins referral cookie (<code>kody_ref</code>) set by
 					share links that add <code>?ref=</code> to any page (for example{' '}
-					<code>/?ref=&lt;username&gt;</code>), and the package-app session
-					cookie on <code>kody.run</code> (
+					<code>/?ref=&lt;username&gt;</code>), the one-week first-party
+					first-touch cookie (<code>kody_first_touch</code>) that keeps the
+					UTMs, landing path, and referrer of your first visit until signup
+					reads and clears it, and the package-app session cookie on{' '}
+					<code>kody.run</code> (
 					<code>__Host-kody_pkg_session_&lt;hash&gt;</code> on HTTPS,{' '}
 					<code>kody_pkg_session_&lt;hash&gt;</code> on HTTP; one cookie per
 					package app on shared hosts). Short-lived cookies support two-factor
 					verification, passkey challenges, and OAuth login. Analytics (Fathom)
-					is cookieless. The browser uses sessionStorage for first-touch signup
-					attribution and scroll restoration, not tracking cookies.
+					is cookieless. The browser uses sessionStorage for scroll restoration,
+					not tracking cookies.
 				</p>
 			</section>
 
@@ -398,9 +470,9 @@ export function PrivacyRoute() {
 					modal, and to re-enter your password when the account has one. You can
 					also ask to access, correct, delete, restrict, or receive your
 					personal data, or object to its processing, by emailing{' '}
-					<SiteLink href="mailto:support@kody.codes" css={mutedLinkCss}>
+					<TextLink tone="muted" href="mailto:support@kody.codes">
 						support@kody.codes
-					</SiteLink>
+					</TextLink>
 					. Which rights apply depends on where you live. We may need to verify
 					your identity before acting on a request.
 				</p>
@@ -426,17 +498,17 @@ export function PrivacyRoute() {
 			</section>
 
 			<p css={{ margin: 0 }}>
-				<SiteLink href="/pricing" css={mutedLinkCss}>
+				<TextLink tone="muted" href="/pricing">
 					Pricing
-				</SiteLink>
+				</TextLink>
 				{' · '}
-				<SiteLink href="/terms" css={mutedLinkCss}>
+				<TextLink tone="muted" href="/terms">
 					Terms
-				</SiteLink>
+				</TextLink>
 				{' · '}
-				<SiteLink href="/" css={mutedLinkCss}>
+				<TextLink tone="muted" href="/">
 					Back home
-				</SiteLink>
+				</TextLink>
 			</p>
 		</section>
 	)

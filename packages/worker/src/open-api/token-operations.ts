@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { z } from 'zod'
 import {
 	apiTokenScopeDescriptions,
@@ -19,6 +20,7 @@ import {
 	type ApiTokenOrgBinding,
 } from '#worker/api-tokens/service.ts'
 import { redeemCliCredentialBootstrap } from '#worker/api-tokens/cli-credential-bootstrap.ts'
+import { orgAuditWriterFromCaller } from '#worker/orgs/org-audit.ts'
 import type { ApiInvocationContext } from './context.ts'
 import { ApiError, invalidRequest, notFound } from './errors.ts'
 import {
@@ -137,7 +139,7 @@ export const tokenCreateInputSchema = z
 			.max(64)
 			.optional()
 			.describe(
-				'Bind the token to one of your profiles (guide:profiles), so every request with it acts as that profile: it reaches only what you, the profile, and every parent profile allow. A profile-bound caller may only name itself or a sub-profile, and its own profile is the default. The token never outlives the profile chain. Profiles experiment only.',
+				'Bind the token to one of your profiles (guide:profiles), so every request with it acts as that profile: it reaches only what you, the profile, and every parent profile allow. A profile-bound caller may only name itself or a sub-profile, and its own profile is the default. The token never outlives the profile chain.',
 			),
 		lifetime: lifetimeAliasSchema
 			.optional()
@@ -292,11 +294,17 @@ async function rotateOrThrow(ctx: ApiInvocationContext, tokenId: string) {
 	return rotated
 }
 
-async function revokeOrThrow(ctx: ApiInvocationContext, tokenId: string) {
+async function revokeOrThrow(
+	ctx: ApiInvocationContext,
+	tokenId: string,
+	reason: 'explicit_token_id' | 'explicit_current_token',
+) {
 	const revoked = await revokeApiToken({
 		db: ctx.env.APP_DB,
 		userId: userIdOf(ctx),
 		tokenId,
+		audit: orgAuditWriterFromCaller(ctx.env, ctx.callerContext),
+		reason,
 	})
 	if (!revoked) throw notFound(`Active API token "${tokenId}" not found.`)
 	return { id: tokenId, revoked: true as const }
@@ -453,6 +461,7 @@ export const tokenOperationDefinitions: Record<
 			}
 			return mintApiToken({
 				db: ctx.env.APP_DB,
+				auditDb: ctx.env.AUDIT_DB,
 				userId: userIdOf(ctx),
 				orgId: ctx.callerContext.request?.org.id ?? userIdOf(ctx),
 				orgBinding,
@@ -503,7 +512,11 @@ export const tokenOperationDefinitions: Record<
 		readOnly: false,
 		async handler(params, ctx) {
 			parseNativeInput(emptyInputSchema, params)
-			return revokeOrThrow(ctx, requireTokenPrincipal(ctx).id)
+			return revokeOrThrow(
+				ctx,
+				requireTokenPrincipal(ctx).id,
+				'explicit_current_token',
+			)
 		},
 	},
 	tokenGet: {
@@ -545,7 +558,7 @@ export const tokenOperationDefinitions: Record<
 		readOnly: false,
 		async handler(params, ctx) {
 			const input = parseNativeInput(tokenIdInputSchema, params)
-			return revokeOrThrow(ctx, resolveTokenIdInput(input))
+			return revokeOrThrow(ctx, resolveTokenIdInput(input), 'explicit_token_id')
 		},
 	},
 	profileHandoff: {
@@ -604,7 +617,13 @@ export const tokenOperationDefinitions: Record<
 				}
 			} catch (error) {
 				await revokeProfile(caller, { profileId: profile.id }).catch(
-					() => undefined,
+					(rollbackError: unknown) => {
+						// The token create still fails; the new profile stays active until revoked.
+						reportHandledError(
+							'api_token.revoke_profile_rollback',
+							rollbackError,
+						)
+					},
 				)
 				throw error
 			}
@@ -673,6 +692,7 @@ export const cliCredentialBootstrapRedeemDefinition: NativeApiOperationDefinitio
 			const input = parseNativeInput(bootstrapRedeemInputSchema, params)
 			const redeemed = await redeemCliCredentialBootstrap({
 				db: ctx.env.APP_DB,
+				auditDb: ctx.env.AUDIT_DB,
 				code: input.code,
 				env: ctx.env,
 				lifetime: input.lifetime,

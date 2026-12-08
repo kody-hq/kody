@@ -1,6 +1,8 @@
+import type * as PublishedRuntimeArtifactsModule from '#worker/package-runtime/published-runtime-artifacts.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { McpCallerError } from '#mcp/caller-error.ts'
+import { wrapArtifactsGitHttpError } from './artifacts-git-retry.ts'
 
 const mockModule = vi.hoisted(() => ({
 	getEntitySourceById: vi.fn(),
@@ -23,7 +25,8 @@ vi.mock('./artifact-source-snapshot.ts', () => ({
 		mockModule.readArtifactSourceSnapshot(...args),
 }))
 
-vi.mock('./artifact-file.ts', () => ({
+vi.mock('./artifact-file.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof import('./artifact-file.ts')>()),
 	readArtifactTreeAtCommit: (...args: Array<unknown>) =>
 		mockModule.readArtifactTreeAtCommit(...args),
 }))
@@ -34,9 +37,9 @@ vi.mock('#worker/package-registry/repo.ts', () => ({
 }))
 
 vi.mock('#worker/package-runtime/published-runtime-artifacts.ts', async () => {
-	const actual = await vi.importActual<
-		typeof import('#worker/package-runtime/published-runtime-artifacts.ts')
-	>('#worker/package-runtime/published-runtime-artifacts.ts')
+	const actual = await vi.importActual<typeof PublishedRuntimeArtifactsModule>(
+		'#worker/package-runtime/published-runtime-artifacts.ts',
+	)
 	return {
 		...actual,
 		loadPublishedSourceManifestSnapshot: (...args: Array<unknown>) =>
@@ -52,6 +55,8 @@ vi.mock('#worker/package-runtime/published-runtime-artifacts.ts', async () => {
 
 const { loadPublishedEntityManifest, loadPublishedEntitySource } =
 	await import('./published-source.ts')
+const { canVerifyComposedCredentialImport, StagedCredentialEvidenceReadError } =
+	await import('#worker/credentials/credential-needs-closure.ts')
 
 function createSourceRow() {
 	return {
@@ -223,6 +228,49 @@ test('loadPublishedEntitySource surfaces a caller-facing error when heal fails',
 	)
 })
 
+test('composed credential verification falls back for a missing Git revision, not a transient Git read', async () => {
+	mockModule.getEntitySourceById.mockResolvedValue(createSourceRow())
+	mockModule.getSavedPackageById.mockResolvedValue(null)
+	mockModule.loadPublishedSourceSnapshot.mockResolvedValue(null)
+	mockModule.readArtifactSourceSnapshot.mockResolvedValue(null)
+	const verify = () =>
+		canVerifyComposedCredentialImport({
+			env,
+			userId: loadInput.userId,
+			edge: {
+				importer: null,
+				specifier: 'kody:@kentcdodds/example-package',
+				pin: { sourceId: 'source-1', publishedCommit: 'historical-commit' },
+				embeddedPins: [],
+			},
+		})
+	const wrap = (error: Error) =>
+		wrapArtifactsGitHttpError({
+			operation: 'git fetch',
+			remote: 'https://artifacts.example.test/package.git',
+			error,
+		})
+	mockModule.readArtifactTreeAtCommit.mockRejectedValueOnce(
+		wrap(
+			Object.assign(new Error('Could not find historical-commit'), {
+				code: 'NotFoundError',
+			}),
+		),
+	)
+	await expect(verify()).resolves.toBe(false)
+	expect(mockModule.readArtifactTreeAtCommit).toHaveBeenCalledWith({
+		env,
+		repoId: 'repo-1',
+		commit: 'historical-commit',
+	})
+	mockModule.readArtifactTreeAtCommit.mockRejectedValueOnce(
+		wrap(new Error('HTTP Error: 503 Could not find upstream host')),
+	)
+	await expect(verify()).rejects.toBeInstanceOf(
+		StagedCredentialEvidenceReadError,
+	)
+})
+
 test('loadPublishedEntitySource exposes stored snapshot createdAt as the publish clock', async () => {
 	mockModule.getEntitySourceById.mockResolvedValue(createSourceRow())
 	mockModule.loadPublishedSourceSnapshot.mockResolvedValue({
@@ -239,10 +287,12 @@ test('loadPublishedEntitySource exposes stored snapshot createdAt as the publish
 			'index.js': 'export const value = "ok"',
 		},
 		createdAt: '2026-04-20T00:05:00.000Z',
+		invalidateArtifactsBefore: '2026-04-20T00:06:00.000Z',
 	})
 
 	const source = await loadPublishedEntitySource(loadInput)
 
 	expect(source.snapshotCreatedAt).toBe('2026-04-20T00:05:00.000Z')
+	expect(source.invalidateArtifactsBefore).toBe('2026-04-20T00:06:00.000Z')
 	expect(mockModule.persistPublishedSourceSnapshot).not.toHaveBeenCalled()
 })

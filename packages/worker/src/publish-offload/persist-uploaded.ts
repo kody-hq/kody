@@ -1,6 +1,11 @@
-import type { PublishedPackageArtifactBuildTarget } from '#worker/package-runtime/package-artifact-targets.ts'
+import {
+	publishedPackageArtifactBuildKey,
+	type PublishedPackageArtifactBuildTarget,
+} from '#worker/package-runtime/package-artifact-targets.ts'
+import { isPackageWasmModulesEnabledForOwner } from '#worker/package-runtime/package-wasm-flag.ts'
 import {
 	persistPublishedPackageArtifactTargets,
+	type PersistPublishedPackageArtifactTargetResult,
 	type PublishedPackageArtifactBuilders,
 } from '#worker/package-runtime/published-bundle-artifact-persist.ts'
 import { mergePublishedArtifactDependencies } from '#worker/package-runtime/module-graph-import-rewriting.ts'
@@ -12,34 +17,55 @@ import type { ModuleImportNodesCache } from '#worker/package-runtime/import-spec
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
 import type { WorkerLoaderModules } from '#worker/worker-loader-types.ts'
-import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
-import { serverRebuildSampleSize } from './policy.ts'
+import {
+	parseJsonText,
+	reportHandledError,
+} from '#worker/outbound/typed-failure.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
+import { decodeUntrusted } from '#worker/decode-request-body.ts'
+import { publishBuildDocumentSchema } from './document-schema.ts'
+import {
+	publishBuildArtifactWriteDeadlineMs,
+	publishBuildDependencyResolveDeadlineMs,
+	uploadedBuildPersistBatchBytes,
+} from './policy.ts'
 import {
 	finishPublishBuild,
 	getPublishBuild,
-	parsePublishBuildDocument,
+	readPublishBuildDocument,
 	publishBuildBlobKey,
 } from './store.ts'
 import {
 	collectLinkedPackageImports,
+	type LinkedDependencyArtifactCache,
 	linkUploadedPackageImports,
 } from './link-dependencies.ts'
 import type {
-	PersistUploadedPublishBuildResult,
 	PublishBuildModuleEntry,
+	UploadedPublishBuildTarget,
 	PublishBuildTargetEntry,
 } from './types.ts'
 import {
-	assertServerRebuildMatches,
+	assertSameBuildUploadMatches,
 	assertSupportedBuilderVersion,
 	matchUploadedTargets,
-	pickServerRebuildSample,
 	PublishBuildVerificationError,
+	selectUploadedTargets,
 	verifySourceManifest,
 	verifyUploadedTargetModules,
 } from './verify.ts'
 
 const decoder = new TextDecoder()
+
+function uploadedTargetBytes(target: PublishBuildTargetEntry) {
+	return Object.values(target.modules).reduce(
+		(total, module) => total + module.size,
+		0,
+	)
+}
 
 async function readModule(input: {
 	bucket: R2Bucket
@@ -49,17 +75,27 @@ async function readModule(input: {
 	const parts: Array<Uint8Array> = []
 	let size = 0
 	for (const chunk of input.entry.chunks) {
-		const object = await input.bucket.get(
-			publishBuildBlobKey(input.buildId, chunk),
+		const bytes = await withDeadline(
+			{ label: 'publish_build_blob.get', timeoutMs: outboundTimeoutMs.r2 },
+			async () => {
+				const object = await input.bucket.get(
+					publishBuildBlobKey(input.buildId, chunk),
+				)
+				return object ? new Uint8Array(await object.arrayBuffer()) : null
+			},
 		)
-		if (!object) {
+		if (!bytes) {
 			throw new PublishBuildVerificationError(
 				`chunk ${chunk.slice(0, 12)} was never uploaded (or expired); upload the build again.`,
 			)
 		}
-		const bytes = new Uint8Array(await object.arrayBuffer())
 		parts.push(bytes)
 		size += bytes.byteLength
+		if (size > input.entry.size) {
+			throw new PublishBuildVerificationError(
+				'an uploaded module is larger than its manifest size.',
+			)
+		}
 	}
 	const joined = new Uint8Array(size)
 	let offset = 0
@@ -83,10 +119,19 @@ async function readModule(input: {
 			return { cjs: decoder.decode(body) }
 		case 'text':
 			return { text: decoder.decode(body) }
-		case 'json':
-			return { json: JSON.parse(decoder.decode(body)) as object }
+		case 'json': {
+			const parsed = parseJsonText(decoder.decode(body))
+			if (parsed.kind === 'invalid_json') {
+				throw new PublishBuildVerificationError(
+					'an uploaded JSON module is not valid JSON.',
+				)
+			}
+			return { json: parsed.value as object }
+		}
 		case 'data':
 			return { data: body.slice().buffer }
+		case 'wasm':
+			return { wasm: body.slice().buffer }
 		default:
 			throw new PublishBuildVerificationError(
 				`an uploaded module has unknown kind "${kind}".`,
@@ -144,57 +189,140 @@ export function createUploadedTargetBuilders(
 	}
 }
 
-/**
- * Publish offload commit step, run on the RepoSession that owns the publish:
- * verify the sealed upload against the pushed commit, link the Kody
- * packages it imports (6C), re-check a sample by rebuilding it here, then
- * write every target the same way a rebuild does
- * (one KV value per target, then the batched D1 rows). The caller advances
- * `serving_commit` only after this returns ok.
- */
-export async function persistUploadedPublishBuild(input: {
+/** The org flag publish checks apply to `.wasm` imports, for uploaded builds. */
+async function assertUploadedWasmAllowed(input: {
+	modules: WorkerLoaderModules
+	isAllowed: () => Promise<boolean>
+}) {
+	const wasmPath = Object.entries(input.modules).find(
+		([, module]) => typeof module !== 'string' && module.wasm !== undefined,
+	)?.[0]
+	if (wasmPath && !(await input.isAllowed())) {
+		throw new PublishBuildVerificationError(
+			`"${wasmPath}" is WebAssembly, which needs WebAssembly support (early access) for this package's org.`,
+		)
+	}
+}
+
+type RejectedUpload = { ok: false; message: string }
+
+async function rejectUpload(input: {
+	db: D1Database
+	buildId: string
+	message: string
+}): Promise<RejectedUpload> {
+	try {
+		await finishPublishBuild({
+			db: input.db,
+			buildId: input.buildId,
+			status: 'rejected',
+			message: input.message,
+		})
+	} catch (error) {
+		// The publish is refused either way; the row stays sealed until expiry.
+		reportHandledError('publish_builds.finish_rejected', error)
+	}
+	return {
+		ok: false,
+		message: `Publish build rejected: ${input.message}`,
+	}
+}
+
+/** The sealed build row and document for this publish, or why not. */
+async function loadSealedUpload(input: {
 	env: Env
 	buildId: string
-	communityListed: boolean
-	baseUrl: string
+	source: EntitySourceRow
+	publishedCommit: string
+}) {
+	const row = await getPublishBuild(input.env.APP_DB, input.buildId)
+	const stored = row
+		? await readPublishBuildDocument({
+				bucket: input.env.REPO_SESSION_BLOBS,
+				row,
+			})
+		: ({ kind: 'missing' } as const)
+	if (stored.kind === 'invalid_json') {
+		throw new PublishBuildVerificationError(
+			'the sealed build document is not valid JSON.',
+		)
+	}
+	const decoded =
+		stored.kind === 'ok'
+			? decodeUntrusted(publishBuildDocumentSchema, stored.value)
+			: null
+	if (decoded?.kind === 'invalid_shape') {
+		throw new PublishBuildVerificationError(
+			`the sealed build document is malformed: ${decoded.message}`,
+		)
+	}
+	const document = decoded?.value
+	if (
+		!row ||
+		!document ||
+		row.source_id !== input.source.id ||
+		row.commit_sha !== input.publishedCommit ||
+		document.commit !== input.publishedCommit
+	) {
+		throw new PublishBuildVerificationError(
+			'the sealed build does not match this publish.',
+		)
+	}
+	assertSupportedBuilderVersion(document)
+	return { row, document }
+}
+
+/** Wall time per step, logged as it goes: a CPU limit reset loses anything held. */
+function createStepLog(input: {
+	sourceId: string
+	buildId: string
+	batch?: { targets: number; uploadedBytes: number }
+}) {
+	// The clock only advances at I/O, so a step that does no I/O is counted
+	// with the next one that does.
+	let stepStartedAt = Date.now()
+	const stepMs: Record<string, number> = {}
+	return (step: string) => {
+		const now = Date.now()
+		stepMs[step] = (stepMs[step] ?? 0) + (now - stepStartedAt)
+		stepStartedAt = now
+		console.info(
+			JSON.stringify({
+				event: 'publish_upload_persist_step',
+				sourceId: input.sourceId,
+				buildId: input.buildId,
+				step,
+				totalMs: stepMs[step],
+				...input.batch,
+			}),
+		)
+	}
+}
+
+/**
+ * Publish offload commit, first step, run once on the RepoSession that owns
+ * the publish: check the sealed upload against the pushed commit (the file
+ * manifest and the target list). It reads no module bytes. The targets are
+ * then stored in bounded batches by
+ * {@link persistUploadedPublishBuildTargets}.
+ */
+export async function verifyUploadedPublishBuild(input: {
+	env: Env
+	buildId: string
 	userId: string
 	source: EntitySourceRow
-	savedPackage: SavedPackageRecord
 	publishedCommit: string
 	sourceFiles: Record<string, string>
 	targets: ReadonlyArray<PublishedPackageArtifactBuildTarget>
-	rebuildSample: (
-		targets: Array<PublishedPackageArtifactBuildTarget>,
-	) => Promise<
-		Array<{ mainModule: string; moduleHashes: Record<string, string> } | Error>
-	>
-}): Promise<PersistUploadedPublishBuildResult> {
-	const db = input.env.APP_DB
-	const reject = async (message: string) => {
-		await finishPublishBuild({
-			db,
-			buildId: input.buildId,
-			status: 'rejected',
-			message,
-		}).catch(() => {})
-		return {
-			ok: false as const,
-			message: `Publish build rejected: ${message}`,
-		}
-	}
+}): Promise<
+	{ ok: true; targets: Array<UploadedPublishBuildTarget> } | RejectedUpload
+> {
+	const log = createStepLog({
+		sourceId: input.source.id,
+		buildId: input.buildId,
+	})
 	try {
-		const row = await getPublishBuild(db, input.buildId)
-		const document = row ? parsePublishBuildDocument(row) : null
-		if (
-			!row ||
-			!document ||
-			row.source_id !== input.source.id ||
-			row.commit_sha !== input.publishedCommit ||
-			document.commit !== input.publishedCommit
-		) {
-			return await reject('the sealed build does not match this publish.')
-		}
-		assertSupportedBuilderVersion(document)
+		const { document } = await loadSealedUpload(input)
 		await verifySourceManifest({
 			serverFiles: input.sourceFiles,
 			claimed: document.files,
@@ -203,33 +331,131 @@ export async function persistUploadedPublishBuild(input: {
 			expected: input.targets,
 			uploaded: document.targets,
 		})
+		const kept = new Map<string, PublishBuildTargetEntry>()
+		for (const { target, uploaded } of matched) {
+			const buildKey = publishedPackageArtifactBuildKey(target)
+			const first = kept.get(buildKey)
+			if (first) assertSameBuildUploadMatches({ kept: first, uploaded })
+			else kept.set(buildKey, uploaded)
+		}
+		log('verify-source')
+		return {
+			ok: true,
+			targets: matched.map(({ target, uploaded }) => ({
+				target,
+				uploadedBytes: uploadedTargetBytes(uploaded),
+			})),
+		}
+	} catch (error) {
+		if (error instanceof PublishBuildVerificationError) {
+			return await rejectUpload({
+				db: input.env.APP_DB,
+				buildId: input.buildId,
+				message: error.message,
+			})
+		}
+		throw error
+	}
+}
+
+/**
+ * Publish offload commit, one batch: read, verify, and link the uploaded
+ * modules of `targets` (one bounded batch of the build), then write them
+ * the way a rebuild does
+ * (the batched D1 identity rows, then one KV value per target). Each batch
+ * runs in its own throwaway isolate and has its own dependency caches. The
+ * build stays sealed on successful batches and storage errors; verification
+ * errors reject it. Finalize commits the build after every batch is stored.
+ */
+export async function persistUploadedPublishBuildTargets(input: {
+	env: Env
+	buildId: string
+	baseUrl: string
+	userId: string
+	source: EntitySourceRow
+	savedPackage: SavedPackageRecord
+	publishedCommit: string
+	sourceFiles: Record<string, string>
+	targets: ReadonlyArray<PublishedPackageArtifactBuildTarget>
+}): Promise<
+	| { ok: true; results: Array<PersistPublishedPackageArtifactTargetResult> }
+	| { ok: false; retrySmallerBatch: true }
+	| RejectedUpload
+> {
+	try {
+		const { row, document } = await loadSealedUpload(input)
+		const matched = selectUploadedTargets({
+			expected: input.targets,
+			uploaded: document.targets,
+		})
+		const log = createStepLog({
+			sourceId: input.source.id,
+			buildId: input.buildId,
+			batch: {
+				targets: matched.length,
+				uploadedBytes: matched.reduce(
+					(total, { uploaded }) => total + uploadedTargetBytes(uploaded),
+					0,
+				),
+			},
+		})
 		const ownPackageId = input.savedPackage.id
+		let wasmAllowed: Promise<boolean> | undefined
+		const isWasmAllowed = () =>
+			(wasmAllowed ??= isPackageWasmModulesEnabledForOwner(
+				input.env.APP_DB,
+				input.userId,
+			))
 		const bucket = input.env.REPO_SESSION_BLOBS
 		const prepared = new Map<
 			PublishedPackageArtifactBuildTarget,
-			Awaited<ReturnType<PublishedPackageArtifactBuilders['buildModuleBundle']>>
+			UploadedTargetBundle
 		>()
-		// One parse per module and one load per Kody dependency for the whole
-		// build, instead of once per target (about 100 targets on big packages).
+		// One parse per module and one load per Kody dependency for the batch.
 		const importNodesCache: ModuleImportNodesCache = new Map()
 		const loadedPackages = new Map<string, LoadedDependencyPackage>()
+		const artifactCache: LinkedDependencyArtifactCache = new Map()
+		const targetCountByBuild = new Map<string, number>()
+		for (const { target } of matched) {
+			const key = publishedPackageArtifactBuildKey(target)
+			targetCountByBuild.set(key, (targetCountByBuild.get(key) ?? 0) + 1)
+		}
+		let batchBytes = 0
+		// Targets that share a build (an export and the jobs on its file) are
+		// kept in one batch and get the first one's verified, linked upload.
+		const linkedBuilds = new Map<string, PublishBuildTargetEntry>()
 		for (const { target, uploaded } of matched) {
+			const buildKey = publishedPackageArtifactBuildKey(target)
+			const kept = linkedBuilds.get(buildKey)
+			if (kept) {
+				assertSameBuildUploadMatches({ kept, uploaded })
+				continue
+			}
+			linkedBuilds.set(buildKey, uploaded)
 			const dependencies =
 				target.bundleKind === 'app-client'
 					? []
-					: await resolveKodyDependenciesForEntryPoint({
-							env: input.env,
-							baseUrl: input.baseUrl,
-							userId: input.userId,
-							sourceFiles: input.sourceFiles,
-							entryPoint: target.entryPoint,
-							importNodesCache,
-							loadedPackages,
-						})
+					: await withDeadline(
+							{
+								label: 'publish_build.resolve_dependencies',
+								timeoutMs: publishBuildDependencyResolveDeadlineMs,
+							},
+							() =>
+								resolveKodyDependenciesForEntryPoint({
+									env: input.env,
+									baseUrl: input.baseUrl,
+									userId: input.userId,
+									sourceFiles: input.sourceFiles,
+									entryPoint: target.entryPoint,
+									importNodesCache,
+									loadedPackages,
+								}),
+						)
+			log('resolve-dependencies')
 			const linkedImports =
 				target.bundleKind === 'app-client'
 					? new Map<string, string>()
-					: collectLinkedPackageImports({
+					: await collectLinkedPackageImports({
 							sourceFiles: input.sourceFiles,
 							entryPoint: target.entryPoint,
 							importNodesCache,
@@ -239,12 +465,15 @@ export async function persistUploadedPublishBuild(input: {
 				buildId: input.buildId,
 				uploaded,
 			})
+			log('read-modules')
+			await assertUploadedWasmAllowed({ modules, isAllowed: isWasmAllowed })
 			const { referencedLinkedImports } = await verifyUploadedTargetModules({
 				uploaded,
 				modules,
 				ownPackageId,
 				linkedImports,
 			})
+			log('verify-modules')
 			const linked = await linkUploadedPackageImports({
 				env: input.env,
 				baseUrl: input.baseUrl,
@@ -252,7 +481,20 @@ export async function persistUploadedPublishBuild(input: {
 				modules,
 				linkedImports,
 				referenced: referencedLinkedImports,
+				artifactCache,
 			})
+			log('link-imports')
+			// Each target serializes its own artifact, even when the linked
+			// modules or the entire prepared build are shared in memory.
+			batchBytes +=
+				(uploadedTargetBytes(uploaded) + linked.linkedBytes) *
+				targetCountByBuild.get(buildKey)!
+			if (
+				targetCountByBuild.size > 1 &&
+				batchBytes > uploadedBuildPersistBatchBytes
+			) {
+				return { ok: false, retrySmallerBatch: true }
+			}
 			prepared.set(target, {
 				mainModule: uploaded.mainModule,
 				modules: linked.modules,
@@ -260,56 +502,36 @@ export async function persistUploadedPublishBuild(input: {
 					dependencies,
 					publishedArtifactDependencies: linked.publishedArtifactDependencies,
 				}),
+				...(referencedLinkedImports.size === linkedImports.size && {
+					credentialImports: linked.credentialImports,
+				}),
 			})
 		}
-		const sample = pickServerRebuildSample(
-			matched,
-			serverRebuildSampleSize({ communityListed: input.communityListed }),
+		const results = await withDeadline(
+			{
+				label: 'publish_build.write_artifacts',
+				timeoutMs: publishBuildArtifactWriteDeadlineMs,
+			},
+			() =>
+				persistPublishedPackageArtifactTargets({
+					env: input.env,
+					userId: input.userId,
+					source: { ...input.source, published_commit: input.publishedCommit },
+					savedPackage: input.savedPackage,
+					targets: input.targets,
+					builtIn: { origin: row.origin, contextName: row.context_name },
+					...createUploadedTargetBuilders(prepared),
+				}),
 		)
-		const rebuilt = await input.rebuildSample(
-			sample.map((entry) => entry.target),
-		)
-		for (const [index, entry] of sample.entries()) {
-			const result = rebuilt[index]
-			if (!result || result instanceof Error) {
-				return await reject(
-					`the server could not rebuild "${entry.uploaded.entryPoint}" to compare it: ${result ? result.message : 'no result'}.`,
-				)
-			}
-			assertServerRebuildMatches({ uploaded: entry.uploaded, rebuilt: result })
-		}
-		const results = await persistPublishedPackageArtifactTargets({
-			env: input.env,
-			userId: input.userId,
-			source: { ...input.source, published_commit: input.publishedCommit },
-			savedPackage: input.savedPackage,
-			targets: input.targets,
-			...createUploadedTargetBuilders(prepared),
-		})
-		const failed = results.filter((result) => !result.ok)
-		if (failed.length > 0) {
-			// Not a verification verdict: storage failed. Leave the build sealed
-			// so the same upload can be committed again.
-			return {
-				ok: false,
-				message: failed
-					.map((result) => (result.ok ? '' : getErrorMessage(result.error)))
-					.join('; '),
-			}
-		}
-		await finishPublishBuild({
-			db,
-			buildId: input.buildId,
-			status: 'committed',
-		})
-		return {
-			ok: true,
-			targetCount: matched.length,
-			sampledTargetCount: sample.length,
-		}
+		log('write-artifacts')
+		return { ok: true, results }
 	} catch (error) {
 		if (error instanceof PublishBuildVerificationError) {
-			return await reject(error.message)
+			return await rejectUpload({
+				db: input.env.APP_DB,
+				buildId: input.buildId,
+				message: error.message,
+			})
 		}
 		throw error
 	}

@@ -126,6 +126,7 @@ test('versions compare numerically and npm ranges resolve the way npm does', () 
 	assert.ok(!update.isNewer('3.11.0', '3.16.1'))
 	assert.ok(!update.isNewer('3.16.1', '3.16.1'))
 	assert.ok(update.isNewer('3.17.0', '3.17.0-beta.1'))
+	assert.ok(update.isNewer('3.17.0-beta.10', '3.17.0-beta.2'))
 	assert.ok(update.satisfies('1.4.2', '^1.2.0'))
 	assert.ok(!update.satisfies('2.0.0', '^1.2.0'))
 	assert.ok(update.satisfies('0.3.5', '^0.3.1'))
@@ -265,6 +266,84 @@ test('a failed update keeps the old version and backs off', async () => {
 	assert.equal(update.backoffMs(10), 24 * 3_600_000)
 })
 
+test('a deleted daemon node does not block the update: the smoke test runs the node that still exists', async () => {
+	const gone = '/opt/homebrew/Cellar/node/26.13.1_4/bin/node'
+	const opt = '/opt/homebrew/opt/node/bin/node'
+	const ran: Array<string> = []
+	const store = freshStore()
+	const result = await update.checkForUpdate({
+		selfVersion: '3.71.8',
+		enabled: true,
+		store,
+		fetchFn: registry({ version: '3.71.12' }),
+		deps: {
+			...deps,
+			node: () => ({ path: opt, version: '26.14.0' }),
+			smokeTest: (entry, node) => {
+				ran.push(node)
+				return smokeOk(entry)
+			},
+		},
+	})
+	assert.equal(result.kind, 'ready')
+	assert.deepEqual(ran, [opt])
+	assert.ok(!ran.includes(gone))
+
+	// No node at all: the error says what happened and how to fix it.
+	const none = await update.checkForUpdate({
+		selfVersion: '3.71.8',
+		enabled: true,
+		store: freshStore(),
+		fetchFn: registry({ version: '3.71.12' }),
+		deps: { ...deps, node: () => null },
+	})
+	assert.equal(none.kind, 'failed')
+	assert.match(
+		(none as { error: string }).error,
+		/no Node\.js to run kody 3\.71\.12 with: .* no longer exists \(a Node\.js upgrade removes the old version folder\).*then run: kody daemon install/,
+	)
+})
+
+test("a node outside the new version's engines range keeps the old version", async () => {
+	const store = freshStore()
+	const tarball = gzipSync(
+		Buffer.concat([
+			tarEntry(
+				'package/package.json',
+				JSON.stringify({
+					name: '@kodycodes/cli',
+					version: '3.72.0',
+					engines: { node: '>=22.19' },
+				}),
+			),
+			tarEntry('package/dist/bin.js', "console.log('3.72.0')\n"),
+			Buffer.alloc(1024),
+		]),
+	)
+	let smoked = false
+	const result = await update.checkForUpdate({
+		selfVersion: '3.71.8',
+		enabled: true,
+		store,
+		fetchFn: registry({ version: '3.72.0', tarball }),
+		deps: {
+			...deps,
+			node: () => ({ path: '/usr/local/bin/node', version: '20.11.0' }),
+			smokeTest: (entry) => {
+				smoked = true
+				return smokeOk(entry)
+			},
+		},
+	})
+	assert.equal(result.kind, 'failed')
+	assert.equal(
+		(result as { error: string }).error,
+		'kody 3.72.0 needs Node.js >=22.19, but /usr/local/bin/node is v20.11.0. Install a supported Node.js, then run: kody daemon install',
+	)
+	assert.equal(smoked, false)
+	assert.equal(update.readCurrent(store), null)
+})
+
 test('a tarball path outside the package is refused', () => {
 	const dest = mkdtempSync(join(tmpdir(), 'kody-extract-'))
 	assert.throws(
@@ -284,15 +363,26 @@ test('the off switch is stored in the local policy and wins everywhere', async (
 		JSON.stringify({ version: 1, fs: [{ path: configHome, mode: 'ro' }] }),
 	)
 	assert.deepEqual(
-		update.autoUpdateSetting(await fsAccess.readLocalPolicy(policyPath), {}),
+		update.autoUpdateSetting({
+			policy: await fsAccess.readLocalPolicy(policyPath),
+			sourceBuild: false,
+			env: {},
+		}),
 		{ enabled: true, source: 'default' },
 	)
 	await fsAccess.setLocalAutoUpdateEnabled({ enabled: false, policyPath })
 	const policy = await fsAccess.readLocalPolicy(policyPath)
 	assert.equal(policy.fs.length, 1, 'other policy entries are kept')
-	assert.equal(update.autoUpdateSetting(policy, {}).enabled, false)
 	assert.equal(
-		update.autoUpdateSetting(null, { KODY_DAEMON_AUTO_UPDATE: '0' }).source,
+		update.autoUpdateSetting({ policy, sourceBuild: false, env: {} }).enabled,
+		false,
+	)
+	assert.equal(
+		update.autoUpdateSetting({
+			policy: null,
+			sourceBuild: false,
+			env: { KODY_DAEMON_AUTO_UPDATE: '0' },
+		}).source,
 		'env',
 	)
 	const counts = { meta: 0, tarball: 0 }
@@ -312,7 +402,7 @@ test('the off switch is stored in the local policy and wins everywhere', async (
 	)
 })
 
-test('the updater waits for runs and background commands before relaunching', async () => {
+test('the updater waits for background commands, not runs, before relaunching', async () => {
 	const store = freshStore()
 	const busy = { runs: 1, background: 1 }
 	const lines: Array<string> = []
@@ -336,18 +426,14 @@ test('the updater waits for runs and background commands before relaunching', as
 		void updater
 	})
 	await new Promise((resolve) => setTimeout(resolve, 200))
-	assert.equal(readyAt, 0, 'not while a run is in flight')
-	busy.runs = 0
-	await new Promise((resolve) => setTimeout(resolve, 100))
 	assert.equal(readyAt, 0, 'not while a background command runs')
 	const releasedAt = Date.now()
+	// A run still in flight does not hold the update: the drain finishes it.
 	busy.background = 0
 	assert.equal(await ready, '3.16.1')
 	assert.ok(readyAt >= releasedAt)
-	assert.match(
-		lines.join('\n'),
-		/Waiting for 1 run\(s\) and 1 background command\(s\)/,
-	)
+	assert.equal(busy.runs, 1)
+	assert.match(lines.join('\n'), /Waiting for 1 background command\(s\)/)
 	assert.match(lines.join('\n'), /updating kody 3\.11\.0 to 3\.16\.1/)
 
 	const off: Array<string> = []
@@ -426,6 +512,52 @@ test('the supervisor relaunches onto newer versions and falls back when one cras
 		null,
 		'a version that crashed on start is not retried right away',
 	)
+})
+
+test('the supervisor relaunches with the node that still exists, and stays put when there is none', async () => {
+	const store = freshStore()
+	await update.checkForUpdate({
+		selfVersion: '3.11.0',
+		enabled: true,
+		store,
+		fetchFn: registry({ version: '3.16.1' }),
+		deps,
+	})
+	const first = update.readCurrent(store)!
+	const commands: Array<string> = []
+	const lines: Array<string> = []
+	const outcome = await update.superviseNewerVersion({
+		first,
+		selfVersion: '3.11.0',
+		args: [],
+		log: (line) => lines.push(line),
+		store,
+		node: () => '/opt/homebrew/opt/node/bin/node',
+		spawnFn: ((command: string) => {
+			commands.push(command)
+			const child = new FakeChild()
+			setTimeout(() => child.emit('exit', 0, null), 5)
+			return child
+		}) as never,
+	})
+	assert.deepEqual(outcome, { kind: 'exit', code: 0 })
+	assert.deepEqual(commands, ['/opt/homebrew/opt/node/bin/node'])
+	assert.match(
+		lines.join('\n'),
+		/with \/opt\/homebrew\/opt\/node\/bin\/node, since .* no longer exists/,
+	)
+
+	const none = await update.superviseNewerVersion({
+		first,
+		selfVersion: '3.11.0',
+		args: [],
+		log: (line) => lines.push(line),
+		store,
+		node: () => null,
+		spawnFn: (() => assert.fail('nothing to spawn')) as never,
+	})
+	assert.deepEqual(none, { kind: 'fallback' })
+	assert.match(lines.at(-1)!, /could not start kody 3\.16\.1: no Node\.js/)
 })
 
 test('one runner per context: a second daemon is refused and names the first', () => {
@@ -541,13 +673,16 @@ test('a failing check is logged and retried instead of stopping the updater', as
 		firstDelayMs: 0,
 		intervalMs: 20,
 	})
-	await new Promise((resolve) => setTimeout(resolve, 200))
+	// Poll instead of one fixed sleep: slow CI timers (Windows) may fire late.
+	const failures = () =>
+		lines.filter((line) => line.includes('check failed')).length
+	const deadline = Date.now() + 5_000
+	while (failures() < 2 && Date.now() < deadline) {
+		await new Promise((resolve) => setTimeout(resolve, 20))
+	}
 	updater.stop()
 	assert.match(lines.join('\n'), /Auto-update: check failed/)
-	assert.ok(
-		lines.filter((line) => line.includes('check failed')).length >= 2,
-		'it keeps checking on schedule',
-	)
+	assert.ok(failures() >= 2, 'it keeps checking on schedule')
 })
 
 test('the idle deadline forces the update and says so', async () => {
@@ -660,4 +795,83 @@ test('a lock whose pid now belongs to another process, or predates boot, is take
 			chmodSync(path, 0o600)
 		}
 	}
+})
+
+test('the updater logs a check that found nothing newer, once, and a skipped bad version', async () => {
+	const store = freshStore()
+	const lines: Array<string> = []
+	const updater = update.startDaemonUpdater({
+		selfVersion: '3.11.0',
+		setting: async () => ({ enabled: true, source: 'default' }),
+		busy: () => ({ runs: 0, background: 0 }),
+		log: (line) => lines.push(line),
+		onReady: () => {},
+		store,
+		fetchFn: registry({ version: '3.11.0' }),
+		deps,
+		firstDelayMs: 3_600_000,
+	})
+	assert.equal((await updater.checkNow()).kind, 'up-to-date')
+	assert.equal((await updater.checkNow()).kind, 'up-to-date')
+	updater.stop()
+	assert.equal(
+		lines.filter((line) =>
+			line.includes('checked npm; kody 3.11.0 is current (latest is 3.11.0)'),
+		).length,
+		1,
+		lines.join('\n'),
+	)
+
+	writeFileSync(
+		join(store, 'update-state.json'),
+		JSON.stringify({ bad: ['3.12.0'] }),
+	)
+	const skipped: Array<string> = []
+	const next = update.startDaemonUpdater({
+		selfVersion: '3.11.0',
+		setting: async () => ({ enabled: true, source: 'default' }),
+		busy: () => ({ runs: 0, background: 0 }),
+		log: (line) => skipped.push(line),
+		onReady: () => {},
+		store,
+		fetchFn: registry({ version: '3.12.0' }),
+		deps,
+		firstDelayMs: 3_600_000,
+	})
+	assert.deepEqual(await next.checkNow(), {
+		kind: 'up-to-date',
+		latest: '3.12.0',
+		skippedBad: true,
+	})
+	next.stop()
+	assert.match(
+		skipped.join('\n'),
+		/kody 3\.12\.0 failed to start on this machine before, so it is skipped/,
+	)
+})
+
+test('a source build keeps its own code: auto-update and handoff are off', () => {
+	const checkout = mkdtempSync(join(tmpdir(), 'kody-source-build-'))
+	mkdirSync(join(checkout, '.git'))
+	const cliDir = join(checkout, 'packages', 'cli', 'dist')
+	mkdirSync(cliDir, { recursive: true })
+	const bundled = mkdtempSync(join(tmpdir(), 'kody-bundled-cli-'))
+	for (const version of ['0.0.0-semantically-released', '0.0.0', 'dev']) {
+		assert.equal(update.isSourceBuild(version, cliDir), true, version)
+		assert.equal(update.isSourceBuild(version, bundled), false, version)
+	}
+	assert.equal(update.isSourceBuild('1.4.0', cliDir), false)
+	assert.equal(update.isSourceBuild('0.1.0', cliDir), false)
+	assert.deepEqual(
+		update.autoUpdateSetting({
+			policy: { autoUpdate: { enabled: true } },
+			sourceBuild: true,
+			env: {},
+		}),
+		{ enabled: false, source: 'source-build' },
+	)
+	assert.match(
+		update.sourceBuildLine('0.0.0-semantically-released'),
+		/keeps running its own code, with no handoff to an installed release and no auto-update/,
+	)
 })

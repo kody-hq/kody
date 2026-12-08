@@ -161,30 +161,20 @@ test('leaving an owner page opens that workspace Overview by org slug', () => {
 	).toBe('/@acme-public')
 })
 
-test('Agent profiles sits right after Agents, marked as an experiment while the flag is off', () => {
-	const agentsGroup = (groups: Array<AccountRailGroup>) =>
-		groups.find((group) => group.items.some((item) => item.id === 'agents'))
+test('Agent profiles sits right after Agents', () => {
+	const agents =
+		rails.team.find((group) => group.items.some((item) => item.id === 'agents'))
 			?.items ?? []
-	const off = agentsGroup(rails.team)
-	const offIds = off.map((item) => item.id)
-	expect(offIds[offIds.indexOf('agents') + 1]).toBe('profiles')
-	expect(off.find((item) => item.id === 'profiles')).toMatchObject({
-		badge: 'Experiment',
+	const ids = agents.map((item) => item.id)
+	expect(ids[ids.indexOf('agents') + 1]).toBe('profiles')
+	const profiles = agents.find((item) => item.id === 'profiles')
+	expect(profiles).toMatchObject({
 		label: 'Agent profiles',
 		href: '/@acme/-/profiles',
 	})
-	const on = agentsGroup(
-		workspaceRailGroups({
-			orgSlug: 'acme',
-			personal: false,
-			role: 'member',
-			profiles: true,
-		}),
-	)
-	expect(on.find((item) => item.id === 'profiles')?.badge).toBeUndefined()
+	expect(profiles?.experiment).toBeUndefined()
 })
-
-test('Execution contexts sits right after Jobs in Build, marked as an experiment while the flag is off', () => {
+test('Execution contexts sits right after Jobs in Build, marked as an experiment', () => {
 	const build = (groups: Array<AccountRailGroup>) =>
 		groups
 			.find((group) => group.label === 'Build')
@@ -193,7 +183,7 @@ test('Execution contexts sits right after Jobs in Build, marked as an experiment
 	expect(offIds[offIds.indexOf('jobs') + 1]).toBe('execution-contexts')
 	expect(
 		items(rails.team).find((item) => item.id === 'execution-contexts'),
-	).toMatchObject({ badge: 'Experiment' })
+	).toMatchObject({ experiment: true })
 	const flagged = workspaceRailGroups({
 		orgSlug: 'acme',
 		personal: false,
@@ -209,8 +199,8 @@ test('Execution contexts sits right after Jobs in Build, marked as an experiment
 		icon: 'server',
 	})
 	expect(
-		items(flagged).find((item) => item.id === 'execution-contexts')?.badge,
-	).toBeUndefined()
+		items(flagged).find((item) => item.id === 'execution-contexts'),
+	).toMatchObject({ experiment: true })
 	const collaborator = workspaceRailGroups({
 		orgSlug: 'acme',
 		personal: false,
@@ -232,6 +222,7 @@ test('Files appears in the workspace rail only when enabled', () => {
 	})
 	expect(items(enabled).find((item) => item.id === 'files')).toMatchObject({
 		href: '/@acme/-/files',
+		experiment: true,
 	})
 })
 

@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { McpCallerError } from '#mcp/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import { declarePackageAppCapabilitiesCodemodId } from '#worker/package-codemods/codemods/0018-declare-package-app-capabilities.ts'
@@ -50,6 +51,7 @@ const outputSchema = z.object({
 					computedCalls: count,
 					mcpCalls: count,
 					unresolvedImports: count,
+					computedImports: count,
 					unknownCapabilityNames: count,
 					credentialNamedCalls: count,
 				}),
@@ -96,8 +98,8 @@ export const adminPackageAppCapabilityMigrationReportCapability =
 						packageId: args.packageId,
 					})
 					if (!report) {
-						throw new Error(
-							`No ${declarePackageAppCapabilitiesCodemodId} dry run or apply with that id.`,
+						throw new McpCallerError(
+							`Codemod run not found: no ${declarePackageAppCapabilitiesCodemodId} dry run or apply with that id.`,
 						)
 					}
 					return report

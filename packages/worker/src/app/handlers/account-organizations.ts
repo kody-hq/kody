@@ -23,7 +23,7 @@ export async function loadAccountOrganizationsData(
 ): Promise<AccountOrganizationsLoaderData> {
 	const [snapshot, profile] = await Promise.all([
 		loadAccountOrganizationSnapshot(env, user, { includeRestorable: true }),
-		loadAccountProfileData(user, env),
+		loadAccountProfileData(user, env, { includeFormerEmails: false }),
 	])
 	return {
 		ok: true,

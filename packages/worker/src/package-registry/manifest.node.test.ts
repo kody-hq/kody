@@ -1,6 +1,15 @@
-import { expect, test } from 'vitest'
+import { loadModuleSourceParser } from '#worker/module-source.ts'
+import { expect, expectTypeOf, test } from 'vitest'
+import {
+	type WebhookSignedPayload,
+	webhookSignedPayloadValues,
+} from '@kody-internal/shared/webhook-signed-payload.ts'
+import type { PackageWebhookListItem } from '#universal/loader-data.ts'
+import type { WebhookVerificationConfig } from '#worker/webhooks/types.ts'
+import { webhookVerificationPublicSchema } from '#worker/mcp/capabilities/webhooks/shared.ts'
 import {
 	buildPackageSearchProjection,
+	getPackageAppAssetsDeclaration,
 	getPackageAppAssetsDirectory,
 	getPackageAppClientReadableCookieNames,
 	getPackageAppClientEntryPath,
@@ -12,7 +21,68 @@ import {
 import {
 	assertKodyDescriptionLength,
 	KODY_DESCRIPTION_MAX_LENGTH,
+	packageWebhookDefinitionSchema,
+	packageWebhookHmacVerificationSchema,
 } from './types.ts'
+
+const parser = await loadModuleSourceParser()
+
+test('manifest and public webhook verification share the signed payload enum and types', () => {
+	const authored =
+		packageWebhookHmacVerificationSchema.shape.signedPayload.unwrap()
+	const publicOutput = webhookVerificationPublicSchema
+		.unwrap()
+		.options[0].shape.signedPayload.unwrap()
+	expect(authored.options).toEqual(webhookSignedPayloadValues)
+	expect(publicOutput).toBe(authored)
+
+	type LoaderHmac = Extract<
+		PackageWebhookListItem['verification'],
+		{ type: 'hmac-sha1' | 'hmac-sha256' }
+	>
+	expectTypeOf<LoaderHmac['signedPayload']>().toEqualTypeOf<
+		WebhookSignedPayload | undefined
+	>()
+	expectTypeOf<WebhookVerificationConfig['signedPayload']>().toEqualTypeOf<
+		WebhookSignedPayload | undefined
+	>()
+})
+
+test('Standard Webhooks requires all replay headers and the fixed symmetric scheme', () => {
+	const webhook = {
+		name: 'incoming',
+		export: './incoming',
+		verification: {
+			type: 'hmac-sha256',
+			header: 'webhook-signature',
+			encoding: 'base64',
+			secretName: 'signing-key',
+			profile: 'standard-webhooks',
+		},
+		replay: {
+			deliveryIdHeader: 'webhook-id',
+			timestampHeader: 'webhook-timestamp',
+			timestampFormat: 'unix-seconds',
+		},
+	}
+	expect(packageWebhookDefinitionSchema.safeParse(webhook).success).toBe(true)
+	expect(
+		packageWebhookDefinitionSchema.safeParse({ ...webhook, replay: undefined })
+			.success,
+	).toBe(false)
+	for (const change of [
+		{ deliveryIdHeader: 'Webhook-Signature' },
+		{ toleranceSeconds: 301 },
+		{ timestampFormat: 'unix-millis' },
+	]) {
+		expect(
+			packageWebhookDefinitionSchema.safeParse({
+				...webhook,
+				replay: { ...webhook.replay, ...change },
+			}).success,
+		).toBe(false)
+	}
+})
 
 function parse(
 	name: string,
@@ -90,6 +160,34 @@ const messageIdSchema = {
 	additionalProperties: false,
 }
 
+test('kody.app.desktop declares an install icon and a menu-bar page inside the app', () => {
+	const manifest = parse('@kentcdodds/weather', {
+		app: {
+			entry: './src/app.ts',
+			desktop: {
+				icon: '/icons/icon-512.png',
+				menuBar: { path: '/menubar', tooltip: 'Weather now' },
+			},
+		},
+	})
+	expect(manifest.kody.app?.desktop).toEqual({
+		icon: '/icons/icon-512.png',
+		menuBar: { path: '/menubar', tooltip: 'Weather now' },
+	})
+	for (const desktop of [
+		{ icon: 'https://evil.example/icon.png' },
+		{ icon: '//evil.example/icon.png' },
+		{ menuBar: { path: 'menubar' } },
+		{ menuBar: { path: '/menubar', size: '360x480' } },
+		{ window: true },
+	])
+		expect(() =>
+			parse('@kentcdodds/weather', {
+				app: { entry: './src/app.ts', desktop },
+			}),
+		).toThrow()
+})
+
 test('parseAuthoredPackageJson accepts kody.app.client and kody.app.assets next to the Worker entry', () => {
 	const manifest = parse('@kentcdodds/browser-app', {
 		app: {
@@ -106,6 +204,10 @@ test('parseAuthoredPackageJson accepts kody.app.client and kody.app.assets next 
 	expect(getPackageAppEntryPath(manifest)).toBe('src/app.ts')
 	expect(getPackageAppClientEntryPath(manifest)).toBe('src/client.tsx')
 	expect(getPackageAppAssetsDirectory(manifest)).toBe('public')
+	expect(getPackageAppAssetsDeclaration(manifest)).toEqual({
+		directory: 'public',
+		immutablePrefixes: [],
+	})
 	expect(getPackageAppClientExternals(manifest)).toEqual([])
 
 	const workerOnly = parse('@kentcdodds/worker-app', {
@@ -134,6 +236,46 @@ test('parseAuthoredPackageJson accepts kody.app.client and kody.app.assets next 
 		{ mode: 'published' },
 	)
 	expect(published.kody.app).toEqual({ entry: './app/router.ts' })
+})
+
+test('normalizes immutable asset directory declarations and rejects unsafe paths', () => {
+	const assets = (value: unknown) =>
+		parse('@kentcdodds/browser-app', {
+			app: { entry: './app.ts', assets: value },
+		})
+	expect(
+		getPackageAppAssetsDeclaration(
+			assets({
+				directory: './public/',
+				immutable: ['./chunks/', 'vendor/icons'],
+			}),
+		),
+	).toEqual({
+		directory: 'public',
+		immutablePrefixes: ['chunks', 'vendor/icons'],
+	})
+	for (const prefix of [
+		'',
+		' ',
+		'.',
+		'../chunks',
+		'foo/../chunks',
+		'/chunks',
+		'C:/chunks',
+		'foo//chunks',
+		'chunks\\images',
+		'**/*.js',
+	]) {
+		expect(() =>
+			assets({ directory: './public', immutable: [prefix] }),
+		).toThrow('Invalid package.json')
+	}
+	expect(() => assets({ directory: 'public', immutable: [] })).toThrow(
+		'Invalid package.json',
+	)
+	expect(() => assets({ directory: '/public', immutable: ['chunks'] })).toThrow(
+		'Invalid package.json',
+	)
 })
 
 test('kody.app.cookies.clientReadable accepts bounded non-empty names', () => {
@@ -623,6 +765,74 @@ test('kody.emits mcp: true opts a topic into MCP Events; false or absent does no
 	).toThrow(/expected boolean[\s\S]*\.mcp/)
 })
 
+test('form-sorted webhook signing accepts delivery-ID-only replay and no timestamp', () => {
+	const verification = {
+		type: 'hmac-sha1',
+		header: 'x-form-signature',
+		secretName: 'formSigningKey',
+		encoding: 'base64',
+		signedPayload: 'url.form-sorted',
+	}
+	for (const replay of [undefined, { deliveryIdHeader: 'x-delivery-id' }]) {
+		const manifest = parse(
+			'@kentcdodds/sentry-bridge',
+			sentryHook({ verification, replay }),
+			sentryExports,
+		)
+		expect(manifest.kody.webhooks?.[0]?.verification).toEqual(verification)
+		expect(manifest.kody.webhooks?.[0]?.replay).toEqual(replay)
+	}
+})
+
+test.each(['received', 'dedupe'] as const)(
+	'form-signed webhooks preserve formFields %s',
+	(formFields) => {
+		const verification = {
+			...hmac('x-form-signature', 'formSigningKey'),
+			signedPayload: 'url.form-sorted',
+			formFields,
+		}
+		const manifest = parse(
+			'@kentcdodds/sentry-bridge',
+			sentryHook({ verification }),
+			sentryExports,
+		)
+		expect(manifest.kody.webhooks?.[0]?.verification).toEqual(verification)
+	},
+)
+
+test('formFields requires form signing', () => {
+	expect(() =>
+		parse(
+			'@kentcdodds/sentry-bridge',
+			sentryHook({
+				verification: {
+					...hmac('x-form-signature', 'formSigningKey'),
+					signedPayload: 'body',
+					formFields: 'dedupe',
+				},
+			}),
+			sentryExports,
+		),
+	).toThrow(/verification.formFields requires signedPayload "url.form-sorted"/)
+})
+
+test('form-signed webhooks cannot use JSON params mode', () => {
+	const verification = {
+		...hmac('x-form-signature', 'formSigningKey'),
+		signedPayload: 'url.form-sorted',
+	}
+	expect(() =>
+		parse(
+			'@kentcdodds/sentry-bridge',
+			sentryHook({ verification, inputMode: 'params' }),
+			sentryExports,
+		),
+	).toThrow(
+		/Form-signed webhooks receive the request; inputMode "params" requires a JSON body/,
+	)
+})
+
 test('parseAuthoredPackageJson accepts kody.webhooks with verification, replay, challenge, and trusted rate limits', () => {
 	const sentryVerification = hmac(
 		'sentry-hook-signature',
@@ -829,9 +1039,10 @@ test('buildPackageSearchProjection extracts export metadata, referenced types, a
 			},
 		),
 		{
-			'src/index.ts':
-				'export const ignored = "types file should be preferred for metadata"',
-			'src/index.d.ts': `/**
+			files: {
+				'src/index.ts':
+					'export const ignored = "types file should be preferred for metadata"',
+				'src/index.d.ts': `/**
  * Look up the forecast for a city.
  */
 export declare function forecast(city: string): Promise<string>
@@ -841,6 +1052,8 @@ export declare function forecast(city: string): Promise<string>
  */
 export declare const celsiusToFahrenheit: (value: number) => number
 `,
+			},
+			parser,
 		},
 	)
 
@@ -884,7 +1097,8 @@ export declare const celsiusToFahrenheit: (value: number) => number
 			},
 		),
 		{
-			'src/launch-cursor-cloud-agent.d.ts': `type LaunchCursorCloudAgentInput = {
+			files: {
+				'src/launch-cursor-cloud-agent.d.ts': `type LaunchCursorCloudAgentInput = {
 	prompt: string
 	repository: RepositoryTarget
 	mode?: LaunchMode
@@ -911,6 +1125,8 @@ type UnrelatedLocalType = {
  */
 export declare function launch(input: LaunchCursorCloudAgentInput): Promise<Response>
 `,
+			},
+			parser,
 		},
 	)
 
@@ -960,7 +1176,8 @@ export declare function launch(input: LaunchCursorCloudAgentInput): Promise<Resp
 			},
 		),
 		{
-			'src/index.ts': `type GenericBound = {
+			files: {
+				'src/index.ts': `type GenericBound = {
 	value: string
 }
 
@@ -984,6 +1201,8 @@ export const format = (value: string): string => value.trim()
 
 export const genericFormat = <T extends GenericBound>(input: T): string => input.value
 `,
+			},
+			parser,
 		},
 	)
 
@@ -1015,7 +1234,8 @@ export const genericFormat = <T extends GenericBound>(input: T): string => input
 			},
 		),
 		{
-			'src/index.ts': `type HugeInput = {
+			files: {
+				'src/index.ts': `type HugeInput = {
 ${oversizedFields}
 }
 
@@ -1027,6 +1247,8 @@ export function run(huge: HugeInput, small: SmallInput): string {
 	return small.value
 }
 `,
+			},
+			parser,
 		},
 	)
 	expect(
@@ -1080,13 +1302,14 @@ test('buildPackageSearchProjection follows local default-export bindings and one
 					},
 				},
 			),
-			files,
+			{ files: files, parser },
 		).exports[0]
 
 	const spotifyExport = project(
 		{
 			'src/search.ts': `import type { SearchParams } from '../lib/export-types.ts'
 import { searchCatalog } from '../lib/search-catalog.ts'
+import { loadModuleSourceParser } from '#worker/module-source.ts'
 
 /**
  * Search the Spotify catalog.
@@ -1230,4 +1453,90 @@ test('parseAuthoredPackageJson treats a missing exports field as no exports', ()
 	expect(() => parse('@acme/board', {}, { exports: null })).toThrow(
 		/Invalid package.json/,
 	)
+})
+
+test('parseAuthoredPackageJson authoring refuses leaves that break the per-app host label', () => {
+	expect(() => parse('@kentcdodds/xn')).toThrow(/reads as an internationalized/)
+	expect(parse('@kentcdodds/xn', {}, { mode: 'published' }).kody.id).toBe('xn')
+	expect(
+		parse('@kentcdodds/ai', { app: { entry: './src/app.ts' } }).kody.id,
+	).toBe('ai')
+
+	// 49 + 2 + 12 = 63 fits; one more character does not.
+	const fits = 'a'.repeat(49)
+	const tooLong = 'a'.repeat(50)
+	const app = { app: { entry: './src/app.ts' } }
+	expect(parse(`@twelve-chars/${fits}`, app).kody.id).toBe(fits)
+	expect(() => parse(`@twelve-chars/${tooLong}`, app)).toThrow(
+		/is 64 characters, over the 63 character limit.*at most 49 characters/,
+	)
+	// The limit only applies to packages that serve an app, and never to a
+	// published snapshot.
+	expect(parse(`@twelve-chars/${tooLong}`).kody.id).toBe(tooLong)
+	expect(
+		parse(`@twelve-chars/${tooLong}`, app, { mode: 'published' }).kody.id,
+	).toBe(tooLong)
+})
+
+test('oidc-jwt verification validates at publish and projects as its own scheme', () => {
+	const pushExports = { exports: { './push': './src/push.ts' } }
+	const pushHook = (verification: Record<string, unknown>) => ({
+		webhooks: [{ name: 'push', export: './push', verification }],
+	})
+	const oidc = {
+		type: 'oidc-jwt',
+		issuer: 'https://idp.acme.dev',
+		jwksUrl: 'https://idp.acme.dev/.well-known/jwks.json',
+		audience: 'https://hooks.acme.dev/pubsub-push',
+		sub: 'Acme:Push',
+		email: 'push-sender@acme.dev',
+	}
+	const parsed = parse('@acme/pubsub-push', pushHook(oidc), pushExports)
+	expect(parsed.kody.webhooks?.[0]?.verification).toEqual(oidc)
+	expect(buildPackageSearchProjection(parsed).webhooks).toEqual([
+		{
+			...webhookDefaults,
+			name: 'push',
+			exportName: './push',
+			verification: oidc,
+		},
+	])
+	const { email: _email, sub: _sub, ...unpinned } = oidc
+	expect(
+		parse('@acme/pubsub-push', pushHook(unpinned), pushExports).kody
+			.webhooks?.[0]?.verification,
+	).toEqual(unpinned)
+
+	const rejects = (verification: Record<string, unknown>) =>
+		expect(() =>
+			parse('@acme/pubsub-push', pushHook(verification), pushExports),
+		).toThrow(/verification/)
+	rejects({ ...oidc, issuer: undefined })
+	rejects({ ...oidc, jwksUrl: undefined })
+	rejects({ ...oidc, audience: undefined })
+	rejects({ ...oidc, issuer: 'http://idp.acme.dev' })
+	rejects({ ...oidc, issuer: 'idp.acme.dev' })
+	rejects({ ...oidc, audience: 'pubsub-push' })
+	rejects({ ...oidc, jwksUrl: 'http://idp.acme.dev/jwks' })
+	rejects({ ...oidc, jwksUrl: 'https://user:pass@idp.acme.dev/jwks' })
+	rejects({ ...oidc, jwksUrl: 'https://idp.acme.dev/jwks#keys' })
+	rejects({ ...oidc, issuer: 'https://idp.acme.dev#tenant' })
+	rejects({ ...oidc, issuer: 'https://idp.acme.dev#' })
+	rejects({ ...oidc, jwksUrl: '' })
+	rejects({ ...oidc, jwksUrl: 'not a url' })
+	const fragmentAudience = {
+		...oidc,
+		audience: 'https://push.acme.dev/hook#rx',
+	}
+	expect(
+		parse('@acme/pubsub-push', pushHook(fragmentAudience), pushExports).kody
+			.webhooks?.[0]?.verification,
+	).toEqual(fragmentAudience)
+	rejects({ ...oidc, email: 'not-an-email' })
+	rejects({ ...oidc, email: '' })
+	rejects({ ...oidc, sub: '' })
+	rejects({ ...oidc, sub: 123 })
+	rejects({ ...oidc, claims: { sub: '123' } })
+	rejects({ ...oidc, header: 'x-token' })
+	rejects({ ...oidc, type: 'google-oidc' })
 })

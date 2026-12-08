@@ -1,7 +1,8 @@
+import { acceptQuality } from '@kody-internal/shared/accept-header.ts'
 import {
 	guestClaimCapabilityName,
 	guestClaimFinishCapabilityName,
-	guestClaimUrl,
+	readGuestClaimUrl,
 	guestPhase,
 	readGuestAccountByPerson,
 } from '#worker/guest/guest-accounts.ts'
@@ -54,6 +55,12 @@ import { scheduleKitSubscriberSync } from '#worker/kit/subscriber-sync.ts'
 import { isCredentialInvalidatedByStoredPasswordChange } from '#worker/password-change-lockout.ts'
 import { grantHasRetiredConnectionProfile } from '#worker/orgs/oauth-grant.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
+import { isolateMemo } from '#worker/isolate-memo.ts'
+import {
+	allowReplicaReads,
+	runOnD1Primary,
+	settleReplicaReadResponse,
+} from '#worker/d1-replica-reads.ts'
 
 export const mcpResourcePath = '/mcp'
 export const protectedResourceMetadataPath =
@@ -74,8 +81,8 @@ type OAuthExecutionContext = ExecutionContext & {
 
 /**
  * RFC 9728 path-aware PRM URL for `<origin>/mcp`
- * (`/.well-known/oauth-protected-resource/mcp`). v1 of the OAuth provider
- * serves only this document; the root well-known path is not an alias.
+ * (`/.well-known/oauth-protected-resource/mcp`). This is the document the
+ * `/mcp` challenge names and the only one whose `resource` is a token audience.
  */
 export function mcpProtectedResourceMetadataUrl(origin: string) {
 	return `${origin}${protectedResourceMetadataPath}${mcpResourcePath}`
@@ -89,15 +96,50 @@ export function mcpProtectedResourceMetadataUrl(origin: string) {
  */
 export function buildProtectedResourceMetadata(origin: string) {
 	return {
+		...buildOriginProtectedResourceMetadata(origin),
 		resource: mcpOAuthResourceUri(origin),
+	}
+}
+
+/**
+ * PRM for the origin itself, served at the root well-known path. RFC 9728
+ * section 3.3 requires `resource` to be the identifier the well-known URL was
+ * built from, so this document names `<origin>`, never `<origin>/mcp`. It
+ * tells scanners which authorization server and scopes protect this origin.
+ * MCP clients do not reach it: the `/mcp` challenge and the path-aware
+ * document both answer first, and tokens stay bound to `<origin>/mcp`.
+ */
+function buildOriginProtectedResourceMetadata(origin: string) {
+	return {
+		resource: origin,
 		authorization_servers: [origin],
 		scopes_supported: mcpOauthScopes,
 		bearer_methods_supported: ['header'],
 	}
 }
 
-export function isProtectedResourceMetadataRequest(pathname: string) {
-	return pathname === `${protectedResourceMetadataPath}${mcpResourcePath}`
+export function handleOriginProtectedResourceMetadataRequest(
+	request: Request,
+	origin: string,
+) {
+	if (request.method === 'OPTIONS') {
+		return new Response(null, {
+			status: 204,
+			headers: { 'Content-Length': '0' },
+		})
+	}
+	if (request.method !== 'GET' && request.method !== 'HEAD') {
+		return new Response('Method not allowed', {
+			status: 405,
+			headers: { Allow: 'GET, HEAD, OPTIONS' },
+		})
+	}
+	return new Response(
+		request.method === 'HEAD'
+			? null
+			: JSON.stringify(buildOriginProtectedResourceMetadata(origin)),
+		{ headers: { 'Content-Type': 'application/json' } },
+	)
 }
 
 export const mcpInvalidTokenDescription =
@@ -173,14 +215,7 @@ export function createMcpMissingCredentialResponse(origin: string) {
 }
 
 function acceptsMediaType(accept: string, mediaType: string) {
-	return accept.split(',').some((range) => {
-		const [type, ...parameters] = range.trim().split(';')
-		if (type?.trim() !== mediaType) return false
-		const quality = parameters
-			.map((parameter) => parameter.trim())
-			.find((parameter) => parameter.startsWith('q='))
-		return quality ? Number(quality.slice(2)) > 0 : true
-	})
+	return acceptQuality(accept, mediaType) > 0
 }
 
 export function isBrowserMcpNavigation(request: Request) {
@@ -240,7 +275,7 @@ export function withMcpCors(request: Request, response: Response) {
 	})
 }
 
-export function createEmailVerificationRequiredResponse(origin: string) {
+function createEmailVerificationRequiredResponse(origin: string) {
 	return Response.json(
 		{
 			error: 'email_verification_required',
@@ -252,7 +287,7 @@ export function createEmailVerificationRequiredResponse(origin: string) {
 	)
 }
 
-export function createAccountSuspendedResponse() {
+function createAccountSuspendedResponse() {
 	return Response.json(
 		{
 			error: 'account_suspended',
@@ -330,6 +365,32 @@ export function mcpParsedBodyNeedsAccountWriteLease(parsedBody: unknown) {
 	)
 }
 
+/**
+ * JSON-RPC methods that only read `APP_DB` and may read a D1 replica on the
+ * stateless lane. `execute`, `api`, and every other tool may write, so they
+ * read the primary.
+ */
+const replicaReadMethods = new Set(['ping', 'server/discover', 'tools/list'])
+const replicaReadTools = new Set(['search'])
+
+export function mcpParsedBodyReadsOnly(parsedBody: unknown) {
+	const messages = Array.isArray(parsedBody) ? parsedBody : [parsedBody]
+	return (
+		messages.length > 0 &&
+		messages.every((message) => {
+			if (!isRecord(message) || message['id'] === undefined) return false
+			const method = message['method']
+			if (method !== 'tools/call')
+				return typeof method === 'string' && replicaReadMethods.has(method)
+			const params = isRecord(message['params']) ? message['params'] : null
+			return (
+				typeof params?.['name'] === 'string' &&
+				replicaReadTools.has(params['name'])
+			)
+		})
+	)
+}
+
 function jsonRpcMessageNeedsAccountWriteLease(
 	message: Record<string, unknown>,
 ) {
@@ -338,8 +399,6 @@ function jsonRpcMessageNeedsAccountWriteLease(
 	const name = typeof params?.['name'] === 'string' ? params['name'] : null
 	return name !== 'search'
 }
-
-let statelessLaneMemo: Promise<typeof StatelessLane> | null = null
 
 // The stateless lane pulls in the MCP server SDK; load it on the first MCP
 // request instead of during Worker startup (see startup-budget.md).
@@ -359,15 +418,9 @@ function unsettle<T>(settled: Settled<T>): T {
 	throw settled.error
 }
 
-function loadStatelessLane() {
-	statelessLaneMemo ??= import('./mcp/stateless-lane.ts').catch(
-		(error: unknown) => {
-			statelessLaneMemo = null
-			throw error
-		},
-	)
-	return statelessLaneMemo
-}
+const loadStatelessLane: () => Promise<typeof StatelessLane> = isolateMemo(
+	() => import('./mcp/stateless-lane.ts'),
+)
 
 export async function handleMcpRequest({
 	request,
@@ -505,9 +558,21 @@ export async function handleMcpRequest({
 	// the same way browser cookies die — hosts then refresh, the revoked grant
 	// fails, and they start a new OAuth flow.
 	let tokenCreatedAtMs = tokenSummary.createdAt * 1000
+	let taskGrantId =
+		!providerAuth && tokenSummary.userId === mcpUser.userId
+			? tokenSummary.grantId
+			: null
 	if (providerTokenPromise) {
 		const unwrapped = unsettle(await providerTokenPromise)
-		if (unwrapped) tokenCreatedAtMs = unwrapped.createdAt * 1000
+		if (unwrapped) {
+			tokenCreatedAtMs = unwrapped.createdAt * 1000
+			if (
+				unwrapped.grant.clientId === providerAuth?.clientId &&
+				unwrapped.userId === mcpUser.userId
+			) {
+				taskGrantId = unwrapped.grantId
+			}
+		}
 	}
 	if (
 		isCredentialInvalidatedByStoredPasswordChange({
@@ -541,6 +606,7 @@ export async function handleMcpRequest({
 	// by the stateless SDK v2 lane. Every authenticated request records a
 	// lane data point so legacy-lane retirement is a metrics decision — see
 	// ./mcp/protocol-metrics.ts for the readout query.
+	// Remove when: MCP protocol metrics show no 2025-era lane traffic.
 	const classification = await classifyMcpProtocolRequest(request)
 	recordMcpProtocolEvent(env, {
 		lane: classification.lane,
@@ -549,6 +615,7 @@ export async function handleMcpRequest({
 		clientName: classification.clientName,
 		clientVersion: classification.clientVersion,
 		packageIdentityParam: classification.packageIdentityParam,
+		eventsSupport: classification.eventsSupport,
 		// person-keyed (not personal org)
 		userId: personalOrgId(mcpUser.userId),
 		requestHost: (() => {
@@ -559,8 +626,10 @@ export async function handleMcpRequest({
 			}
 		})(),
 	})
+	// Connection bookkeeping reads and writes the primary, so it never sends
+	// a read-only call on a replica back to the primary.
 	ctx.waitUntil(
-		(async () => {
+		runOnD1Primary(async () => {
 			const before = await env.APP_DB.prepare(
 				`SELECT first_mcp_connected_at FROM users WHERE stable_user_id = ?${andLiveDeletedAtSql()}`,
 			)
@@ -577,18 +646,20 @@ export async function handleMcpRequest({
 					email: mcpUser.email,
 				})
 			}
-		})().catch((error) => {
+		}).catch((error) => {
 			console.warn('mcp-first-connected-kit-sync-failed', error)
 		}),
 	)
 	const inboundClientId = tokenSummary.grant.clientId?.trim()
 	if (inboundClientId) {
 		ctx.waitUntil(
-			recordInboundMcpConnectionLastUsed({
-				env,
-				userId: personalOrgId(mcpUser.userId),
-				clientId: inboundClientId,
-			}).catch((error) => {
+			runOnD1Primary(() =>
+				recordInboundMcpConnectionLastUsed({
+					env,
+					userId: personalOrgId(mcpUser.userId),
+					clientId: inboundClientId,
+				}),
+			).catch((error) => {
 				console.warn('mcp-inbound-connection-last-used-failed', error)
 			}),
 		)
@@ -601,6 +672,13 @@ export async function handleMcpRequest({
 				: []
 
 		const serveMcp = async () => {
+			// The Durable Object lane reads its own binding, so only the
+			// stateless lane reads a replica.
+			if (
+				classification.lane === 'modern' &&
+				mcpParsedBodyReadsOnly(classification.parsedBody)
+			)
+				allowReplicaReads(request)
 			const response =
 				classification.lane === 'legacy'
 					? await fetchMcp(
@@ -616,11 +694,26 @@ export async function handleMcpRequest({
 							ctx,
 							callerContext,
 							oauthClientId: inboundClientId || null,
+							...(taskGrantId &&
+							inboundClientId &&
+							callerContext.request?.org.id
+								? {
+										taskPrincipal: {
+											grantId: taskGrantId,
+											userId: mcpUser.userId,
+											orgId: callerContext.request.org.id,
+											clientId: inboundClientId,
+										},
+									}
+								: {}),
 							...(classification.parsedBody === undefined
 								? {}
 								: { parsedBody: classification.parsedBody }),
 						})
-			return guardLegacyLaneSseResponse(legacyRequestIds, response)
+			return guardLegacyLaneSseResponse(
+				legacyRequestIds,
+				await settleReplicaReadResponse(response),
+			)
 		}
 		const guestExpiresAt = authContext.context.guestExpiresAt
 		if (
@@ -634,7 +727,7 @@ export async function handleMcpRequest({
 				guestErrorPayload({
 					code: 'guest_claim_required',
 					blocked: 'running code and saving changes',
-					claimUrl: guest ? guestClaimUrl(origin, guest.claimCode) : null,
+					claimUrl: guest ? await readGuestClaimUrl(env, origin, guest) : null,
 				}),
 			)
 		}

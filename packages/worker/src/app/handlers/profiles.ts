@@ -1,7 +1,7 @@
 /**
- * Website adapter for the Agent profiles page (ADR 0092). Every read and
- * write goes through the existing profile capabilities and token
- * operations, so the page has exactly the authority MCP and the API have.
+ * Website adapter for the Agent profiles page (ADR 0092). Mutations use the
+ * profile and access capabilities or token operations. The profile list, token
+ * list, and grant choices load separately.
  */
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import {
@@ -17,7 +17,6 @@ import { createApiInvocationContext } from '#worker/open-api/context.ts'
 import { invokeApiOperation } from '#worker/open-api/invoke.ts'
 import { isPersonalOrg } from '#worker/orgs/is-personal-org.ts'
 import { loadOrgBindingForSlug, type OrgBinding } from '#worker/orgs/repo.ts'
-import { isProfilesEnabledFor } from '#worker/profiles/flag.ts'
 import { profileOrgLevelAllowlist } from '#worker/profiles/rules.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import { packageCollaboratorPermissions } from '#universal/package-collaborators.ts'
@@ -79,7 +78,13 @@ async function loadScope(input: ScopedInput): Promise<ProfilesScope | null> {
 
 async function callProfileCapability(
 	scope: ProfilesScope,
-	name: 'profileList' | 'profileCreate' | 'profileUpdate' | 'profileRevoke',
+	name:
+		| 'profileList'
+		| 'profileCreate'
+		| 'profileUpdate'
+		| 'profileRevoke'
+		| 'accessGrant'
+		| 'accessRevoke',
 	args: Record<string, unknown>,
 ): Promise<Record<string, unknown>> {
 	const registry = await getStaticRegistry()
@@ -249,6 +254,7 @@ async function toProfileItems(
 				resourceType === 'package' ? packages.get(resourceId) : undefined
 			return [
 				{
+					grantId: text(grant.grantId),
 					resourceType,
 					resourceId,
 					permissions,
@@ -325,14 +331,17 @@ async function loadGrantOptions(
 	orgSlug: string,
 ): Promise<Array<ProfileGrantOption>> {
 	const db = env.APP_DB
-	const packages = await db
-		.prepare(
-			`SELECT id, name FROM saved_packages
+	const [packages, secretOptions] = await Promise.all([
+		db
+			.prepare(
+				`SELECT id, name FROM saved_packages
 			 WHERE user_id = ?${andLiveDeletedAtSql()}
 			 ORDER BY name ASC LIMIT ?`,
-		)
-		.bind(orgId, maxPackageGrantOptions)
-		.all<{ id: string; name: string }>()
+			)
+			.bind(orgId, maxPackageGrantOptions)
+			.all<{ id: string; name: string }>(),
+		loadSecretGrantOptions(env, request, orgId),
+	])
 	return [
 		{
 			resourceType: 'org',
@@ -346,7 +355,7 @@ async function loadGrantOptions(
 			label: row.name,
 			permissions: [...packageCollaboratorPermissions],
 		})),
-		...(await loadSecretGrantOptions(env, request, orgId)),
+		...secretOptions,
 	]
 }
 
@@ -386,6 +395,17 @@ async function loadSecretGrantOptions(
 	]
 }
 
+export async function loadProfileGrantOptions(input: ScopedInput) {
+	const scope = await loadScope(input)
+	if (!scope) return { notFound: true } as const
+	return loadGrantOptions(
+		input.env,
+		scope.ctx.callerContext.request,
+		scope.binding.org.id,
+		input.orgSlug,
+	)
+}
+
 export async function loadProfilesPageData(
 	input: ScopedInput & { allMembers: boolean },
 ): Promise<ProfilesPageData | { notFound: true }> {
@@ -394,9 +414,6 @@ export async function loadProfilesPageData(
 	const db = input.env.APP_DB
 	const org = scope.binding.org
 	const userId = input.user.mcpUser.userId
-	if (!(await isProfilesEnabledFor(db, userId, org.id))) {
-		return { enabled: false, orgSlug: input.orgSlug }
-	}
 	const isOwner =
 		scope.personal ||
 		scope.binding.role === 'owner' ||
@@ -404,55 +421,48 @@ export async function loadProfilesPageData(
 	const allMembers = input.allMembers && isOwner && !scope.personal
 	const viewer = { userId, username: input.user.username, isOwner }
 	try {
-		const [listed, tokens, grantOptions] = await Promise.all([
-			callProfileCapability(
-				scope,
-				'profileList',
-				allMembers ? { all_members: true } : {},
-			),
-			callTokenOperation(scope, input.env, 'tokenList', {
-				include_inactive: true,
-			}),
-			loadGrantOptions(
-				input.env,
-				scope.ctx.callerContext.request,
-				org.id,
-				input.orgSlug,
-			),
-		])
+		const listed = await callProfileCapability(
+			scope,
+			'profileList',
+			allMembers ? { all_members: true } : {},
+		)
+		const profiles = await toProfileItems(
+			db,
+			input.orgSlug,
+			org.id,
+			rawProfiles(listed.profiles),
+		)
 		return {
-			enabled: true,
 			orgSlug: input.orgSlug,
 			orgId: org.id,
 			personalOrg: scope.personal,
 			viewer,
 			allMembers,
-			profiles: await toProfileItems(
-				db,
-				input.orgSlug,
-				org.id,
-				rawProfiles(listed.profiles),
-			),
-			tokens: toTokenItems(tokens.tokens, org.id),
-			grantOptions,
+			profiles,
 			listError: null,
 		}
 	} catch (error) {
 		const failure = failureOf(error)
 		if (!failure) throw error
 		return {
-			enabled: true,
 			orgSlug: input.orgSlug,
 			orgId: org.id,
 			personalOrg: scope.personal,
 			viewer,
 			allMembers,
 			profiles: [],
-			tokens: [],
-			grantOptions: [],
 			listError: failure.message,
 		}
 	}
+}
+
+export async function loadProfileTokens(input: ScopedInput) {
+	const scope = await loadScope(input)
+	if (!scope) return { notFound: true } as const
+	const result = await callTokenOperation(scope, input.env, 'tokenList', {
+		include_inactive: true,
+	})
+	return toTokenItems(result.tokens, scope.binding.org.id)
 }
 
 export type ProfileGrantInput = {
@@ -504,6 +514,32 @@ export async function revokeProfileForUser(
 	return runScoped(input, async (scope) => {
 		await callProfileCapability(scope, 'profileRevoke', {
 			profile_id: input.profileId,
+		})
+		return { ok: true as const }
+	})
+}
+
+export async function grantProfileAccessForUser(
+	input: ScopedInput & { profileId: string; grant: ProfileGrantInput },
+) {
+	return runScoped(input, async (scope) => {
+		await callProfileCapability(scope, 'accessGrant', {
+			resource_type: input.grant.resourceType,
+			resource_id: input.grant.resourceId,
+			subject_type: 'profile',
+			subject_id: input.profileId,
+			permissions: input.grant.permissions,
+		})
+		return { ok: true as const }
+	})
+}
+
+export async function revokeProfileGrantForUser(
+	input: ScopedInput & { grantId: string },
+) {
+	return runScoped(input, async (scope) => {
+		await callProfileCapability(scope, 'accessRevoke', {
+			grant_id: input.grantId,
 		})
 		return { ok: true as const }
 	})

@@ -74,8 +74,10 @@ export const Route = createFileRoute('/_app/@{$orgSlug}_/-/files')({
 	loaderDeps: ({ search }) => ({
 		fileId: search.file,
 		newPage: search.new === true && search.page === true,
+		includeTrash: search.trash ? (true as const) : undefined,
 	}),
 	staticData: {
+		sessionVerification: 'page-data',
 		workspaceSwitch: { section: 'files' },
 		navigation: { rail: 'workspace', item: 'files' },
 		orgScope: { section: 'files' },
@@ -85,7 +87,7 @@ export const Route = createFileRoute('/_app/@{$orgSlug}_/-/files')({
 			context.queryClient,
 			filesPageQuery(context.actorKey, {
 				orgSlug: params.orgSlug,
-				fileId: deps.fileId,
+				...deps,
 			}),
 			preload,
 		)
@@ -124,10 +126,14 @@ function Page() {
 	} = Route.useSearch()
 	const { actorKey } = Route.useRouteContext()
 	const data = usePageQuery(
-		filesPageQuery(actorKey, { orgSlug, fileId: file }),
+		filesPageQuery(actorKey, {
+			orgSlug,
+			fileId: file,
+			includeTrash: trash ? true : undefined,
+		}),
 	).data
 	const byId = new Map(data.files.map((item) => [item.id, item]))
-	const ancestors: string[] = []
+	const ancestors: Array<string> = []
 	const seen = new Set<string>()
 	let next = file ? byId.get(file)?.parentId : isNew ? parent : undefined
 	while (next && !seen.has(next)) {
@@ -155,7 +161,9 @@ function Page() {
 	}))
 	let collapsed = tree.collapsed
 	if (tree.navigation !== navigation) {
-		const revealed = new Set(tree.orgSlug === orgSlug ? tree.collapsed : [])
+		const revealed = new Set(
+			tree.orgSlug === orgSlug ? tree.collapsed : ['system:packages'],
+		)
 		for (const id of ancestors) revealed.delete(id)
 		if (collection === 'packages') revealed.delete('system:packages')
 		collapsed = revealed

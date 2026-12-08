@@ -22,7 +22,7 @@ type WaterfallValue = {
 }
 
 export function waterfallIntervals(
-	values: WaterfallValue[],
+	values: Array<WaterfallValue>,
 	hideTotal?: boolean,
 ) {
 	const rows: Array<{
@@ -80,7 +80,7 @@ export function WaterfallChart({
 	showDataLabels,
 	hideTotal,
 }: {
-	values: WaterfallValue[]
+	values: Array<WaterfallValue>
 	ariaLabel: string
 	height: number
 	xAxisTitle?: string

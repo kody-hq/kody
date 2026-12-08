@@ -1,30 +1,56 @@
 import {
 	errorCauseChainIncludes,
+	getErrorCauseChain,
 	getErrorMessage,
 } from '@kody-internal/shared/error-message.ts'
 import {
 	isDurableObjectIsolateResetMessage,
 	isDurableObjectIsolateResourceLimitResetMessage,
+	isDurableObjectOverloadedMessage,
 } from '#worker/sentry-options.ts'
 
 /**
  * Bounded backoff for sandbox execution. The final delay gives deploy drains
  * time to finish before the last attempt reaches a fresh isolate.
  */
-export const durableObjectResetRetryDelaysMs = [100, 500, 1_500] as const
+const durableObjectResetRetryDelaysMs = [100, 500, 1_500] as const
 
 /**
  * Memory/CPU isolate resets and DO SQLite SQLITE_NOMEM. Deterministic for the
  * same work on a fresh isolate — callers should fail closed with an
  * actionable message instead of burning the transient-reset retry budget.
  */
+export function getDurableObjectIsolateResourceLimitResetMessage(
+	error: unknown,
+) {
+	return getErrorCauseChain(error)
+		.map(getErrorMessage)
+		.find(isDurableObjectIsolateResourceLimitResetMessage)
+}
+
 export function isDurableObjectIsolateResourceLimitResetError(error: unknown) {
-	if (typeof error === 'string') {
-		return isDurableObjectIsolateResourceLimitResetMessage(error)
-	}
-	return errorCauseChainIncludes(
-		error,
-		isDurableObjectIsolateResourceLimitResetMessage,
+	return getDurableObjectIsolateResourceLimitResetMessage(error) !== undefined
+}
+
+const resetRetriesExhaustedPattern =
+	/ could not recover after \d+ transient Durable Object reset attempts\b/
+
+/**
+ * Message for work that kept hitting transient resets until its retries ran
+ * out. A later run lands on a fresh isolate, so the caller may retry it.
+ */
+export function durableObjectResetRetriesExhaustedMessage(input: {
+	operation: string
+	attempts: number
+	context: string
+	error: unknown
+}) {
+	return `${input.operation} could not recover after ${input.attempts} transient Durable Object reset attempts ${input.context}: ${getErrorMessage(input.error)}`
+}
+
+export function isDurableObjectResetRetriesExhaustedError(error: unknown) {
+	return errorCauseChainIncludes(error, (message) =>
+		resetRetriesExhaustedPattern.test(message),
 	)
 }
 
@@ -42,6 +68,16 @@ export function isTransientDurableObjectResetError(error: unknown) {
 		return isDurableObjectIsolateResetMessage(error)
 	}
 	return errorCauseChainIncludes(error, isDurableObjectIsolateResetMessage)
+}
+
+export function classifyTransientDurableObjectError(
+	error: unknown,
+): 'reset' | 'overloaded' | null {
+	if (isTransientDurableObjectResetError(error)) return 'reset'
+	if (errorCauseChainIncludes(error, isDurableObjectOverloadedMessage)) {
+		return 'overloaded'
+	}
+	return null
 }
 
 function assertNotAborted(signal: AbortSignal | undefined) {

@@ -31,6 +31,8 @@ import {
 	runLogRpc,
 	summarizeRunRecords,
 	loadWorkspaceRunCharts,
+	readWorkflowStepExternalWrites,
+	recordRunExternalWrite,
 	updateRunErrorTriage,
 	updateRunningRunRecordMetadata,
 } from './service.ts'
@@ -41,6 +43,7 @@ import {
 	runRecordPlatformInterruptedErrorName,
 	runRecordRetentionDays,
 	runRecordRetentionEmptyBackoffMinMs,
+	runRecordRetentionMinPassIntervalMs,
 	runRecordRetentionEveryNFinishes,
 	runRecordStaleRunningTtlMsBackground,
 	runRecordStaleRunningTtlMsJob,
@@ -66,6 +69,12 @@ type SeedRun = {
 	errorTriage?: 'ignored' | 'resolved' | null
 	idempotencyKey?: string | null
 }
+
+const summarizeStatementPrefix = 'SELECT surface, COUNT(*) AS total'
+const reconcileStatementPrefix =
+	'SELECT id, started_at, surface, idempotency_key, stale_after FROM runs'
+/** Heal-on-read reload of one row (`healStaleRunningRecord`). */
+const healPageStatementPrefix = 'SELECT r.* FROM runs r WHERE r.id = ? LIMIT 1'
 
 const dayMs = 24 * 60 * 60 * 1000
 const iso = (ms: number) => new Date(ms).toISOString()
@@ -940,6 +949,40 @@ test('cap and stale retention journey', async () => {
 		})
 	}
 
+	{
+		const userId = uniqueUserId('subscription-budget')
+		await seedRuns(userId, [
+			{
+				id: 'live-subscription',
+				status: 'running',
+				startedAt: iso(Date.now() - backgroundExecutorTimeoutMs + 10_000),
+				surface: 'subscription',
+				idempotencyKey: 'delivery-live',
+			},
+			{
+				id: 'stranded-subscription',
+				status: 'running',
+				startedAt: iso(
+					Date.now() - runRecordStaleRunningTtlMsBackground - 1_000,
+				),
+				surface: 'subscription',
+				idempotencyKey: 'delivery-stranded',
+			},
+		])
+		expect((await getRun(userId, 'live-subscription'))?.run.status).toBe(
+			'running',
+		)
+		await armRetentionOnNextFinish(userId, 2)
+		await finishOk(userId, 'retention-trigger', { name: 'retention-trigger' })
+		expect(
+			await summarizeRunRecords({ env, userId, since: iso(0) }),
+		).toMatchObject({ running: 1, ignored: 1 })
+		expect((await getRun(userId, 'stranded-subscription'))?.run).toMatchObject({
+			status: 'error',
+			errorName: runRecordPlatformInterruptedErrorName,
+		})
+	}
+
 	// --- queued deliveries stay auto-ignored; scheduled ticks stay visible and releasable ---
 	{
 		const userId = uniqueUserId('idempotent-platform-interrupt')
@@ -962,7 +1005,9 @@ test('cap and stale retention journey', async () => {
 			{
 				id: 'stale-subscription-delivery',
 				status: 'running',
-				startedAt: staleShortStartedAt,
+				startedAt: iso(
+					Date.now() - runRecordStaleRunningTtlMsBackground - 1_000,
+				),
 				surface: 'subscription',
 				idempotencyKey: 'delivery-123',
 			},
@@ -1310,6 +1355,10 @@ test('alarm lifecycle: fresh arm, self-termination when idle, re-arm after idle,
 				Date.now() - (runRecordRetentionDays + 3) * dayMs,
 			).slice(0, 10)
 			state.storage.sql.exec(`UPDATE run_day_counts SET day = ?`, oldDay)
+			state.storage.sql.exec(
+				`UPDATE run_location_day_counts SET day = ?`,
+				oldDay,
+			)
 			seedRunLogMeta(instance, { finishesSinceRetention: 0 })
 			await state.storage.deleteAlarm()
 			await instance.alarm()
@@ -1369,9 +1418,12 @@ test('empty over-cap retention backs off; summarize memos; list does not reconci
 			},
 		)
 		await finishOk(userId, 'now-evictable', { name: 'now-evictable' })
+		// Pulled in from the 30s empty backoff to the pass-interval floor.
 		const pulledIn = await getAlarm(userId)
 		expect(pulledIn).toBeTypeOf('number')
-		expect(pulledIn).toBeLessThan(Date.now() + 5_000)
+		expect(pulledIn).toBeLessThan(
+			Date.now() + runRecordRetentionMinPassIntervalMs + 1_000,
+		)
 	}
 
 	// Same-since summarize reuses the isolate memo; list heals page rows only.
@@ -1388,8 +1440,8 @@ test('empty over-cap retention backs off; summarize memos; list does not reconci
 		}
 		const since = iso(startedAtBase - 1_000)
 		const summarizeOp = async () =>
-			(await getSqlBillingStats({ env, userId })).ops.find(
-				(op) => op.op === 'summarize',
+			(await getSqlBillingStats({ env, userId })).statements.find((statement) =>
+				statement.sql.startsWith(summarizeStatementPrefix),
 			)
 		expect((await summarizeRunRecords({ env, userId, since })).total).toBe(3)
 		const summarizeAfterFirst = await summarizeOp()
@@ -1405,9 +1457,11 @@ test('empty over-cap retention backs off; summarize memos; list does not reconci
 			await listRuns(userId)
 		}
 		const afterLists = await getSqlBillingStats({ env, userId })
-		expect(afterLists.ops.some((op) => op.op === 'reconcileStaleRunning')).toBe(
-			false,
-		)
+		expect(
+			afterLists.statements.some((statement) =>
+				statement.sql.startsWith(reconcileStatementPrefix),
+			),
+		).toBe(false)
 
 		await finishOk(userId, 'hot-3', { name: 'hot-3' }, startedAtBase + 3_000)
 		expect((await summarizeRunRecords({ env, userId, since })).total).toBe(4)
@@ -1435,11 +1489,17 @@ test('empty over-cap retention backs off; summarize memos; list does not reconci
 			}),
 		])
 		const stats = await getSqlBillingStats({ env, userId })
-		expect(stats.ops.some((op) => op.op === 'reconcileStaleRunning')).toBe(
-			false,
-		)
 		expect(
-			stats.ops.some((op) => op.op === 'healStaleRunning' && op.calls >= 1),
+			stats.statements.some((statement) =>
+				statement.sql.startsWith(reconcileStatementPrefix),
+			),
+		).toBe(false)
+		expect(
+			stats.statements.some(
+				(statement) =>
+					statement.sql.startsWith(healPageStatementPrefix) &&
+					statement.calls >= 1,
+			),
 		).toBe(true)
 	}
 
@@ -1827,13 +1887,35 @@ test('dashboard aggregates complete owner history and excludes exports, child ru
 	expect(charts.countsSince).toBeNull()
 })
 
+test('a finish that moves startedAt to another UTC day moves its day count too', async () => {
+	const userId = uniqueUserId('dashboard-moved-day')
+	const now = new Date()
+	const today = Date.parse(now.toISOString().slice(0, 10) + 'T00:00:00.000Z')
+	const id = crypto.randomUUID()
+	const context = { surface: 'webhook' as const, name: 'github' }
+	expect(
+		await ensureRunRecordStarted({
+			env,
+			handle: handleFor(userId, id, context, today - 60_000),
+		}),
+	).toBe(true)
+	await finishRunRecord({
+		env,
+		handle: handleFor(userId, id, context, today + 60_000),
+		status: 'success',
+	})
+	const charts = await loadWorkspaceRunCharts({ env, userId, now })
+	expect(charts.days.at(-2)).toMatchObject({ success: 0, error: 0, running: 0 })
+	expect(charts.days.at(-1)).toMatchObject({ success: 1, error: 0, running: 0 })
+})
+
 test('dashboard day counts survive the 2000-run cap across several UTC days', async () => {
 	const userId = uniqueUserId('dashboard-cap')
+	// Relative to the real clock: retention deletes runs older than 30 real days.
 	const dayCount = 7
-	const today = new Date()
-	today.setUTCHours(0, 0, 0, 0)
-	const now = new Date(today.getTime() + 18 * 60 * 60 * 1000)
-	const windowStart = new Date(today.getTime() - (dayCount - 1) * dayMs)
+	const todayStart = Math.floor(Date.now() / dayMs) * dayMs
+	const now = new Date(todayStart + 18 * 60 * 60 * 1000)
+	const windowStart = new Date(todayStart - (dayCount - 1) * dayMs)
 	const perDay = Math.floor(runRecordMaxRunsPerUser / dayCount) + 1
 	const totalCounted = perDay * dayCount
 	expect(totalCounted).toBeGreaterThan(runRecordMaxRunsPerUser)
@@ -2039,4 +2121,100 @@ test("closeStoppedWorkflowAttemptRuns closes only that workflow instance's runni
 		errorName: 'workflow_attempt_stopped',
 		errorTriage: null,
 	})
+
+	const cancelledRun = await start('wf-4')
+	expect(
+		await closeStoppedWorkflowAttemptRuns({
+			env,
+			userId,
+			workflowId: 'wf-4',
+			outcome: 'cancelled',
+		}),
+	).toEqual([cancelledRun])
+	expect((await getRun(userId, cancelledRun))?.run).toMatchObject({
+		status: 'error',
+		errorName: 'workflow_attempt_stopped',
+		errorTriage: 'ignored',
+		triagedBy: 'system:workflow-cancel',
+	})
+})
+
+test('external writes count on a running workflow run and its running parent, and survive the finish', async () => {
+	const userId = uniqueUserId('external-writes')
+	const workflowId = `wf-writes-${crypto.randomUUID()}`
+	const step = beginRunRecord({
+		env,
+		userId,
+		context: baseContext({ surface: 'workflow', workflowId }),
+	})
+	if (!step) throw new Error('expected a workflow run')
+	await ensureRunRecordStarted({ env, handle: step })
+	const contextRun = beginRunRecord({
+		env,
+		userId,
+		context: baseContext({
+			surface: 'workflow',
+			workflowId,
+			parentRunId: step.id,
+		}),
+	})
+	if (!contextRun) throw new Error('expected a context run')
+	await ensureRunRecordStarted({ env, handle: contextRun })
+	const write = {
+		method: 'POST',
+		target: 'https://chat.example.test',
+		status: 200,
+		at: '2026-12-01T00:00:00.000Z',
+	}
+
+	await recordRunExternalWrite({ env, userId, runId: contextRun.id, write })
+	expect(
+		await readWorkflowStepExternalWrites({
+			env,
+			userId,
+			workflowId,
+			runId: step.id,
+		}),
+	).toEqual({ count: 1, writes: [write] })
+	// A retry has no handle for the earlier attempt; the workflow's rows show the write.
+	expect(
+		await readWorkflowStepExternalWrites({
+			env,
+			userId,
+			workflowId,
+			runId: null,
+		}),
+	).toEqual({ count: 1, writes: [write] })
+
+	await finishRunRecord({
+		env,
+		handle: step,
+		status: 'error',
+		error: new Error('a later call failed'),
+	})
+	expect(
+		(await getRunRecord({ env, userId, runId: step.id }))?.run.metadata,
+	).toMatchObject({
+		side_effect_count: 1,
+		side_effect_writes: [write],
+	})
+	// A late finish (a context that returns after its run was closed) keeps
+	// the writes too.
+	await finishRunRecord({ env, handle: contextRun, status: 'success' })
+	await finishRunRecord({ env, handle: contextRun, status: 'success' })
+	expect(
+		(await getRunRecord({ env, userId, runId: contextRun.id }))?.run.metadata,
+	).toMatchObject({ side_effect_count: 1 })
+	// A finished run takes no more writes.
+	await recordRunExternalWrite({ env, userId, runId: step.id, write })
+	expect(
+		(
+			await readWorkflowStepExternalWrites({
+				env,
+				userId,
+				workflowId,
+				runId: step.id,
+			})
+		).count,
+	).toBe(1)
 })

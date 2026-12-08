@@ -140,10 +140,11 @@ export const runListCapability = defineDomainCapability(
 	capabilityDomainNames.runs,
 	{
 		name: 'runList',
+		walletGuard: 'run_read',
 		contextRuns: 'allow',
 		orgPermission: 'job:read',
 		description:
-			'List recent execution history across jobs, webhooks, package apps, workflows, ad-hoc execute, and other runtimes so you can debug failures or inspect what ran. Ad-hoc execute runs are included for both success and error. Terminal rows may include a bounded metadata.result snapshot. By default, ignored/resolved error runs are hidden (error_triage defaults to open); use runUpdate or runUpdateBulk to triage noise, or pass error_triage all/ignored/resolved to inspect those rows. Pass status success (or omit status with error_triage all) for a recent "what ran" list. Records are retained about 30 days, capped per user, and cap-pruned in this order: handled errors, successes, then open errors.',
+			'List recent job, webhook, app, workflow and execute runs, including ad hoc successes/errors. Terminal runs may include bounded metadata.result. error_triage defaults open: pass all/ignored/resolved or triage with runUpdate/runUpdateBulk. For recent work use status success or error_triage all. Retained about 30 days; per-user cap prunes handled errors, then successes, then open errors.',
 		keywords: [
 			'run',
 			'runs',

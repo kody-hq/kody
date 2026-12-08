@@ -12,6 +12,7 @@ const pageQuery = createPageQuery(
 
 export const Route = createFileRoute('/_app/account_/connected-apps')({
 	staticData: {
+		sessionVerification: 'page-data',
 		navigation: { rail: 'account', item: 'connected-apps' },
 	},
 	context: () => ({ pageQueryInput: {} }),
@@ -26,9 +27,13 @@ export const Route = createFileRoute('/_app/account_/connected-apps')({
 })
 function Page() {
 	const { payload } = usePageData()
-	const { pageLocation: location } = Route.useRouteContext()
+	const { actorKey, pageLocation: location } = Route.useRouteContext()
 	return (
-		<AccountConnectedAppsPage payload={payload} currentHref={location.href} />
+		<AccountConnectedAppsPage
+			payload={payload}
+			currentHref={location.href}
+			actorKey={actorKey}
+		/>
 	)
 }
 

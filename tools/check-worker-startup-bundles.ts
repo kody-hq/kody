@@ -13,6 +13,11 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
+import { publishBuilderArtifactPath } from '../packages/shared/src/publish-builder-artifact.ts'
+import {
+	buildServedPublishBuilder,
+	publishBuilderDigestDefine,
+} from './vite-publish-builder.ts'
 import { ensureGuideCatalogModules } from './build-guide-catalog-modules.ts'
 import { ensureWorkerBundlerModules } from './build-worker-bundler-modules.ts'
 import { isExecutedDirectly, resolveLocalBinary } from './node-runtime.ts'
@@ -24,11 +29,13 @@ import {
 import {
 	buildOriginProductionViteBundle,
 	findOriginViteDeferredAssets,
+	findTwoByteOriginServerModules,
 } from './origin-vite-startup-build.ts'
+import { checkClientEntryBudget } from './site-perf/check-client-entry-budget.ts'
 import {
 	reportStartupBundleOverages,
 	type StartupBundleOverage,
-} from './startup-bundle-overage-issue.ts'
+} from './startup-bundle-overage-report.ts'
 import {
 	attributeGeneratedBytes,
 	diffAttributedSources,
@@ -152,6 +159,7 @@ export const startupBundles: ReadonlyArray<StartupBundleSpec> = [
 			'/node_modules/@cloudflare/shell/dist/git/',
 			'/node_modules/postal-mime/',
 			'/node_modules/acorn/',
+			'/node_modules/@babel/parser/',
 			'/packages/worker/src/identity/disposable-email-domains.ts',
 		],
 	},
@@ -172,6 +180,7 @@ export const startupBundles: ReadonlyArray<StartupBundleSpec> = [
 			'/node_modules/@cloudflare/shell/dist/git/',
 			'/node_modules/postal-mime/',
 			'/node_modules/acorn/',
+			'/node_modules/@babel/parser/',
 			'/packages/worker/src/identity/disposable-email-domains.ts',
 		],
 	},
@@ -323,6 +332,35 @@ function assertExactModuleSet(
 	)
 }
 
+/**
+ * Wrangler keeps an externalized `import()` specifier as written, so it must
+ * resolve from the entry to a module the dry-run actually uploaded.
+ */
+async function assertRelativeDynamicImportsResolve(
+	entryPath: string,
+	name: string,
+) {
+	const source = await readFile(entryPath, 'utf8')
+	const specifiers = new Set(
+		Array.from(
+			source.matchAll(/\bimport\(\s*["'](\.\.?\/[^"']+)["']\s*\)/g),
+			(match) => match[1]!,
+		),
+	)
+	const missing: Array<string> = []
+	for (const specifier of specifiers) {
+		try {
+			await stat(path.resolve(path.dirname(entryPath), specifier))
+		} catch {
+			missing.push(specifier)
+		}
+	}
+	if (missing.length === 0) return
+	throw new Error(
+		`${name} startup bundle imports ${missing.join(', ')}, which the dry-run did not upload at that path (find_additional_modules path mismatch?).`,
+	)
+}
+
 async function assertWranglerAdditionalModules(
 	outputDir: string,
 	name: string,
@@ -372,9 +410,35 @@ function assertOriginViteDeferredChunks(
 	}
 }
 
+async function assertOriginViteModulesStayOneByte(
+	build: { entryPath: string; assetsDir: string },
+	assetNames: ReadonlyArray<string>,
+	name: string,
+) {
+	const modulePaths = [
+		build.entryPath,
+		...assetNames
+			.filter((assetName) => assetName.endsWith('.js'))
+			.map((assetName) => path.join(build.assetsDir, assetName)),
+	]
+	const modules = await Promise.all(
+		modulePaths.map(async (modulePath) => ({
+			name: path.basename(modulePath),
+			source: await readFile(modulePath, 'utf8'),
+		})),
+	)
+	const twoByteModules = findTwoByteOriginServerModules(modules)
+	if (twoByteModules.length > 0) {
+		throw new Error(
+			`${name} Vite server build emitted ${twoByteModules.length} module(s) with characters above U+00FF. workerd keeps every module source on the isolate heap and V8 stores these at two bytes per character, which is what pushed the shared jobs isolate into "Worker exceeded memory limit". Keep the SSR codegen ASCII-only in vite.config.ts. Offenders: ${twoByteModules.slice(0, 10).join(', ')}`,
+		)
+	}
+}
+
 async function inspectViteOriginStartupBundle(
 	definition: StartupBundleDefinition,
 	outputRoot: string,
+	builderDigest: string,
 ) {
 	const build = await buildOriginProductionViteBundle(
 		path.join(outputRoot, definition.name),
@@ -384,9 +448,19 @@ async function inspectViteOriginStartupBundle(
 		readFile(build.sourceMapPath, 'utf8'),
 		readdir(build.assetsDir),
 	])
+	await stat(
+		path.join(build.clientDir, publishBuilderArtifactPath(builderDigest)),
+	)
 	const sources = readSourceMapSources(sourceMapText, definition.name)
 	assertDeferredSourcesStayOutOfMain(definition, sources)
 	assertOriginViteDeferredChunks(assetNames, definition.name)
+	await assertOriginViteModulesStayOneByte(build, assetNames, definition.name)
+	const clientBudget = await checkClientEntryBudget({
+		buildDir: build.outDir,
+	})
+	console.log(
+		`${definition.name} homepage client JS: ${String(clientBudget.bytes)} / ${String(clientBudget.budgetBytes)} bytes (${clientBudget.asset})`,
+	)
 	return {
 		name: definition.name,
 		size,
@@ -400,6 +474,7 @@ async function inspectWranglerStartupBundle(
 	definition: StartupBundleDefinition,
 	outputRoot: string,
 	wranglerBinary: string,
+	builderDigest: string,
 ) {
 	const outputDir = path.join(outputRoot, definition.name)
 	const cwd = path.join(repoRoot, definition.packageDir)
@@ -424,6 +499,8 @@ async function inspectWranglerStartupBundle(
 			wranglerConfig,
 			'--env',
 			'production',
+			'--define',
+			`${publishBuilderDigestDefine}:${JSON.stringify(builderDigest)}`,
 		],
 		{
 			cwd,
@@ -438,8 +515,14 @@ async function inspectWranglerStartupBundle(
 		readFile(sourceMapPath, 'utf8'),
 	])
 	const sources = readSourceMapSources(sourceMapText, definition.name)
+	if (!(await readFile(entryPath, 'utf8')).includes(builderDigest)) {
+		throw new Error(
+			`${definition.name} bundle is missing the published builder digest`,
+		)
+	}
 	assertDeferredSourcesStayOutOfMain(definition, sources)
 	await assertWranglerAdditionalModules(outputDir, definition.name)
+	await assertRelativeDynamicImportsResolve(entryPath, definition.name)
 
 	return {
 		name: definition.name,
@@ -454,15 +537,21 @@ async function inspectStartupBundle(
 	definition: StartupBundleDefinition,
 	outputRoot: string,
 	wranglerBinary: string,
+	builderDigest: string,
 ) {
 	switch (definition.bundler) {
 		case 'vite':
-			return inspectViteOriginStartupBundle(definition, outputRoot)
+			return inspectViteOriginStartupBundle(
+				definition,
+				outputRoot,
+				builderDigest,
+			)
 		case 'wrangler':
 			return inspectWranglerStartupBundle(
 				definition,
 				outputRoot,
 				wranglerBinary,
+				builderDigest,
 			)
 		default: {
 			const exhaustive: never = definition.bundler
@@ -472,16 +561,9 @@ async function inspectStartupBundle(
 }
 
 /**
- * Builds the three production entry modules and enforces deterministic
- * startup proxies: reviewed main-module size budgets and import-graph
- * boundaries for code that must stay deferred. Cloudflare's measured startup
- * CPU varies by validation host, so this gate stays deterministic (bytes and
- * import graph); `check-worker-startup-time.ts` adds the sampled-CPU
- * tripwire on top of it.
- *
- * Byte overages warn and open/update a tracking GitHub issue on main CI; they
- * never fail this check or block Deploy. Deferred-source / additional-module
- * regressions still fail hard.
+ * Builds the three production entries, reports reviewed byte-budget overages,
+ * and enforces deferred-source and additional-module boundaries.
+ * `check-worker-startup-time.ts` separately checks sampled startup CPU.
  */
 export async function checkWorkerStartupBundles(
 	options: StartupBundleCheckArgs = {
@@ -492,6 +574,7 @@ export async function checkWorkerStartupBundles(
 	},
 ) {
 	await Promise.all([ensureWorkerBundlerModules(), ensureGuideCatalogModules()])
+	const { digest: builderDigest } = await buildServedPublishBuilder()
 	const budget = await readStartupBundleBudget()
 	const compareOutdir = await resolveCompareOutdir(options)
 	const outputRoot = options.keepOutdir
@@ -516,6 +599,7 @@ export async function checkWorkerStartupBundles(
 					withStartupBundleBudget(spec, budget),
 					outputRoot,
 					wranglerBinary,
+					builderDigest,
 				),
 			),
 		)

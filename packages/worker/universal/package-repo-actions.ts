@@ -41,7 +41,27 @@ export type PackageRepoActions = {
 	 * control.
 	 */
 	packageAppOriginHref?: string | null
+	/**
+	 * Install as a desktop app: set with Open app when the app has its own
+	 * hosted origin. The flag-gated action installs through the desktop bridge
+	 * or offers the browser handoff.
+	 */
+	packageAppInstall?: PackageAppInstallTarget | null
 	follow?: PackageRepoFollowAction | null
+}
+
+/** What the desktop shell needs to install one hosted package app. */
+export type PackageAppInstallTarget = {
+	owner: string
+	packageName: string
+	name: string
+	/** Initial allowed origin. Also allows Kody handoff/sign-in pages and handoff destinations, including custom domains. */
+	appOrigin: string
+	iconUrl: string | null
+	/** `kody.app.desktop.icon` on the app origin, for the launcher. */
+	installIconUrl?: string | null
+	/** Null clears a publisher-declared item, not an item set by `menuBar.set`. Omission preserves either. */
+	menuBar?: { path: string; tooltip?: string } | null
 }
 
 export type PackageRepoFollowAction = {

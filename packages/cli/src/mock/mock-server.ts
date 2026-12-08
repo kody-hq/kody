@@ -15,7 +15,9 @@ import {
 	notImplementedInMock,
 	StructuredCliError,
 } from '../structured-error.js'
+import { isReadOnlyStorageSqlQuery } from '@kody-internal/shared/storage-sql-statement.ts'
 import { unmockedRequestError } from './mock-fetch-gateway.js'
+import { resetMockStorage } from './reset-mock-storage.js'
 import {
 	isMockCapabilityPath,
 	isMockOpenApiOperation,
@@ -32,13 +34,29 @@ import {
 	packageStorageList,
 	packageStorageSet,
 	packageStorageSql,
+	packageStorageSqlBatch,
 	readMockSession,
 	type MockSessionState,
 } from './mock-storage.js'
 
+/** Same wording as hosted: writes through readOnlyPackageStorage() fail. */
+const mockPackageStorageReadOnlyWriteMessage =
+	'This package storage handle is read-only, so writes are not allowed. ' +
+	'It can only get, list, and run a single read-only SQL statement (SELECT, WITH ... SELECT, EXPLAIN, or schema PRAGMA). ' +
+	'Use packageStorage() from kody:runtime in a job, webhook, or export to write, or in the app when the app needs to write (its approval then asks for read and write).'
+
+function assertMockPackageStorageWritable(args: unknown) {
+	if ((args as { readOnly?: unknown } | undefined)?.readOnly === true) {
+		throw new Error(mockPackageStorageReadOnlyWriteMessage)
+	}
+}
+
 export type MockServerOptions = {
+	allowPackageStorage?: boolean
 	sessionId?: string
 	resetStorage?: boolean
+	/** Status lines (the reset notice). */
+	onStatus?: (message: string) => void
 	host?: string
 	port?: number
 	/** Fixed package id for scratch packageStorage in local package runs. */
@@ -75,14 +93,15 @@ export async function startMockServer(
 		options.sessionId?.trim() ||
 		defaultMockSessionId(options.env ?? process.env)
 	if (options.resetStorage) {
-		// Close SQLite handles before wiping the session directory so reset
-		// does not leave a live connection to a deleted file.
-		closePackageSqlDbsForSession(sessionIdForClose)
+		await resetMockStorage({
+			sessionId: sessionIdForClose,
+			env: options.env,
+			onStatus: options.onStatus,
+		})
 	}
 	const { sessionId } = await loadMockSession({
 		sessionId: options.sessionId,
 		env: options.env,
-		reset: options.resetStorage,
 	})
 	const packageId = options.packageId ?? `local-${sessionId}`
 	const orgSlug = options.orgSlug?.trim() || 'mock-org'
@@ -94,6 +113,7 @@ export async function startMockServer(
 			getState,
 			mutateState: (change) => mutateMockSession({ sessionId, env }, change),
 			packageId,
+			allowPackageStorage: options.allowPackageStorage ?? true,
 			orgSlug,
 			env,
 		})
@@ -129,8 +149,10 @@ export async function startMockServer(
 
 /** Ensure a mock is running and return its API origin + token for CLI wiring. */
 export async function ensureMockTarget(input: {
+	allowPackageStorage?: boolean
 	sessionId?: string
 	resetStorage?: boolean
+	onStatus?: (message: string) => void
 	packageId?: string
 	orgSlug?: string
 	env?: NodeJS.ProcessEnv
@@ -151,8 +173,10 @@ export async function ensureMockTarget(input: {
 		}
 	}
 	const server = await startMockServer({
+		allowPackageStorage: input.allowPackageStorage,
 		sessionId: input.sessionId,
 		resetStorage: input.resetStorage,
+		onStatus: input.onStatus,
 		packageId: input.packageId,
 		orgSlug: input.orgSlug,
 		env: input.env,
@@ -166,6 +190,7 @@ export async function ensureMockTarget(input: {
 }
 
 type RequestCtx = {
+	allowPackageStorage: boolean
 	getState: () => Promise<MockSessionState>
 	mutateState: <T>(change: (state: MockSessionState) => T) => Promise<T>
 	packageId: string
@@ -347,6 +372,18 @@ async function dispatchCapabilityCall(
 	ctx: RequestCtx,
 ): Promise<unknown> {
 	const state = await ctx.getState()
+	if (
+		!ctx.allowPackageStorage &&
+		/^kody\.(?:__mockPackageStorage|packageStorage)/.test(pathKey)
+	) {
+		throw new StructuredCliError({
+			code: 'package_storage_requires_export',
+			message:
+				'Local package state is only reachable from package exports. Run kody execute --local --target mock --invoke <export> (or import the export).',
+			fix: 'Run kody execute --local --target mock --invoke <export> (or import the export).',
+			target: 'mock',
+		})
+	}
 	switch (pathKey) {
 		case 'kody.metaGetCurrentUser':
 			return mockCurrentUser(state, ctx.orgSlug)
@@ -378,6 +415,7 @@ async function dispatchCapabilityCall(
 		}
 		case 'kody.__mockPackageStorageSet':
 		case 'kody.packageStorageSet': {
+			assertMockPackageStorageWritable(args[0])
 			const input = args[0] as { key?: string; value?: unknown }
 			await ctx.mutateState((latest) =>
 				packageStorageSet(
@@ -391,6 +429,7 @@ async function dispatchCapabilityCall(
 		}
 		case 'kody.__mockPackageStorageDelete':
 		case 'kody.packageStorageDelete': {
+			assertMockPackageStorageWritable(args[0])
 			const key = String((args[0] as { key?: string })?.key ?? '')
 			const deleted = await ctx.mutateState((latest) =>
 				packageStorageDelete(latest, ctx.packageId, key),
@@ -400,6 +439,33 @@ async function dispatchCapabilityCall(
 		case 'kody.__mockPackageStorageList':
 		case 'kody.packageStorageList': {
 			return { entries: packageStorageList(state, ctx.packageId) }
+		}
+		case 'kody.packageEventDispatch': {
+			const input = (args[0] ?? {}) as {
+				topic?: unknown
+				idempotencyKey?: unknown
+			}
+			const topic = typeof input.topic === 'string' ? input.topic.trim() : ''
+			if (!topic) {
+				throw new Error('events.dispatch requires a non-empty topic.')
+			}
+			const idempotencyKey =
+				typeof input.idempotencyKey === 'string'
+					? input.idempotencyKey.trim()
+					: ''
+			if (!idempotencyKey) {
+				throw new Error('events.dispatch requires a non-empty idempotencyKey.')
+			}
+			return {
+				topic,
+				source: {
+					type: 'package',
+					packageId: ctx.packageId,
+					kodyId: ctx.packageId,
+				},
+				idempotencyKey,
+				status: 'delivered_inline',
+			}
 		}
 		case 'kody.__mockPackageStorageSql':
 		case 'kody.packageStorageSql': {
@@ -414,6 +480,12 @@ async function dispatchCapabilityCall(
 					'packageStorage().sql requires a non-empty query string.',
 				)
 			}
+			if (
+				(args[0] as { readOnly?: unknown } | undefined)?.readOnly === true &&
+				!isReadOnlyStorageSqlQuery(query)
+			) {
+				throw new Error(mockPackageStorageReadOnlyWriteMessage)
+			}
 			return packageStorageSql(
 				state,
 				ctx.packageId,
@@ -423,6 +495,21 @@ async function dispatchCapabilityCall(
 					: Array.isArray(input.bindings)
 						? input.bindings
 						: [],
+				ctx.env,
+			)
+		}
+		case 'kody.__mockPackageStorageSqlBatch':
+		case 'kody.packageStorageSqlBatch': {
+			const input = (args[0] ?? {}) as {
+				statements?: unknown
+				readOnly?: unknown
+			}
+			if (input.readOnly === true)
+				throw new Error(mockPackageStorageReadOnlyWriteMessage)
+			return packageStorageSqlBatch(
+				state,
+				ctx.packageId,
+				input.statements,
 				ctx.env,
 			)
 		}

@@ -5,10 +5,8 @@ import {
 	AuthorizationError,
 	authorize,
 } from '#worker/authorization/authorize.ts'
-import {
-	parseCredentialHostsInput,
-	updateCredentialHosts,
-} from '#worker/credentials/credential-hosts.ts'
+import { parseCredentialHostsInput } from '#universal/credential-host-input.ts'
+import { updateCredentialHosts } from '#worker/credentials/credential-hosts.ts'
 import {
 	credentialPermissionFamily,
 	credentialResource,
@@ -18,6 +16,7 @@ import {
 import { operationResult } from '#app/operation-result.ts'
 import { orgAuditWriterFromRequest } from '#worker/orgs/org-audit.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
+import { loadPinnedCredentialEditTarget } from '#worker/credentials/credential-edit-target.ts'
 import type { SetCredentialHostsResponse } from '#universal/credentials-list.ts'
 
 export async function setCredentialHosts(input: {
@@ -43,11 +42,16 @@ export async function setCredentialHosts(input: {
 	const request = input.user.request
 	const orgId = ownerIdFromCaller({ request, user: input.user.mcpUser })
 	try {
-		const credential = await getOrgCredential(
-			input.env.APP_DB,
-			orgId,
-			credentialId,
-		)
+		const id = credentialId
+		const orgCredential = await getOrgCredential(input.env.APP_DB, orgId, id)
+		const pinned = orgCredential
+			? null
+			: await loadPinnedCredentialEditTarget({
+					env: input.env,
+					request,
+					credentialId: id,
+				})
+		const credential = orgCredential ?? pinned?.credential
 		if (!credential?.live) {
 			await authorize(
 				{ env: input.env, request },
@@ -66,7 +70,8 @@ export async function setCredentialHosts(input: {
 		)
 		const updated = await updateCredentialHosts({
 			db: input.env.APP_DB,
-			orgId,
+			orgId: pinned?.orgId ?? orgId,
+			pinnedOrgId: pinned?.pinnedOrgId,
 			credentialId: credential.id,
 			hosts: parsed.hosts,
 			audit: orgAuditWriterFromRequest(input.env, request),

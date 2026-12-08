@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { Button } from '../components/button.tsx'
 import type { CSSObject } from '@emotion/react'
 import {
 	profilePageCss,
@@ -20,22 +21,20 @@ import { ProfileContent } from '../components/profile-content.tsx'
 import { renderProfileIdentity } from '../components/profile-identity.tsx'
 import { ProfileRepositorySearchInput } from '../components/profile-search-field.tsx'
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
-import {
-	fieldCss,
-	fieldLabelCss,
-	getPillButtonCss,
-} from '#universal/styles/style-primitives.ts'
+import { fieldCss, fieldLabelCss } from '#universal/styles/style-primitives.ts'
 export function ProfileRoute({
 	data: savedData,
 	currentHref,
 	basePath,
 	orgHomeHref,
+	repositoryCountsOrg,
 }: {
 	data: ProfileLoaderData
 	currentHref: string
 	basePath?: string
 	/** Set for members viewing their team org's public page. */
 	orgHomeHref?: string | null
+	repositoryCountsOrg?: string
 }) {
 	const { actorKey } = useRouteContext({ from: '__root__' })
 	const pendingProfile = usePendingProfile(actorKey)
@@ -110,12 +109,9 @@ export function ProfileRoute({
 						filters={filters}
 					/>
 				</label>
-				<button
-					type="submit"
-					css={{ ...getPillButtonCss({ size: 'sm' }), alignSelf: 'end' }}
-				>
+				<Button type="submit" variant="primary" css={{ alignSelf: 'end' }}>
 					Search
-				</button>
+				</Button>
 			</form>
 
 			{visibleList ? (
@@ -134,6 +130,11 @@ export function ProfileRoute({
 					dir={filters.dir}
 					isSelf={readyShell?.isSelf === true}
 					queryAppliedByLoader={queryAppliedByLoader}
+					repositoryCounts={
+						repositoryCountsOrg
+							? { orgSlug: repositoryCountsOrg, actorKey }
+							: undefined
+					}
 				/>
 			) : null}
 		</>

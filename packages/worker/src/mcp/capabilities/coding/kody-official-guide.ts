@@ -5,6 +5,7 @@ import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
 import { maxChars } from '#mcp/tools/search-constants.ts'
 import { resolveMarkdownDocument } from '#worker/guides/document-sections.ts'
+import { resolveVisibleCatalogGuide } from '#worker/guides/resolve-catalog-guide.ts'
 import {
 	guideMetadataList,
 	importGuideCatalog,
@@ -29,22 +30,15 @@ const advertisedGuides = guideMetadataList.filter(
 )
 
 function buildCapabilityDescription(): string {
-	return [
-		'Load an official Kody guide from execute-module code (markdown, bundled from the kody repository).',
-		'Prefer `search({ entity: "guide:{id}" })` to read a guide — do not execute this capability just to load documentation. Oversized guides return a table of contents; pass `section` or use `guide:{id}#{slug}` on search. Line anchors use `section: "L165"` or `section: "L165-L180"` (same as `guide:{id}#L165`).',
-		'Use this from execute-module code when you need the markdown body programmatically.',
-		'The `guide` input lists each available id. Discover guides with `search({ query: "… guide" })`.',
-	].join('\n')
+	return 'Load official Kody guide Markdown programmatically from execute code. To read a guide yourself, use search({ entity: "guide:{id}" }). For a long guide, request a heading or line range: section: "L165-L180" here, or guide:{id}#L165-L180 in search. Find IDs with search({ query: "… guide" }).'
 }
-
-const unknownGuideError = 'Unknown Kody guide.'
 
 const guideFieldSchema = z
 	.string()
 	.min(1)
 	.describe(
 		[
-			'Which guide to load.',
+			'Which guide to load (id or page slug, same as `guide:{id}` on search).',
 			...advertisedGuides.map((guide) => `\`${guide.id}\`: ${guide.summary}`),
 		].join(' '),
 	)
@@ -125,18 +119,17 @@ export const kodyOfficialGuideCapability = defineDomainCapability(
 		outputSchema,
 		async handler(args, ctx: CapabilityContext) {
 			const { guides } = await importGuideCatalog()
-			const guide = guides.find((candidate) => candidate.id === args.guide)
-			if (
-				!guide ||
-				(guide.adminOnly && !callerHasRole(ctx.callerContext, 'admin'))
-			) {
-				throw new Error(unknownGuideError)
-			}
+			const { guide, aliasSection } = resolveVisibleCatalogGuide(
+				guides,
+				args.guide,
+				{ includeAdmin: callerHasRole(ctx.callerContext, 'admin') },
+			)
+			const section = args.section ?? aliasSection
 			const resolved = resolveMarkdownDocument({
 				markdown: guide.body,
 				maxChars,
 				entityRef: `guide:${guide.id}`,
-				...(args.section ? { section: args.section } : {}),
+				...(section ? { section } : {}),
 			})
 			return {
 				title: guide.title,

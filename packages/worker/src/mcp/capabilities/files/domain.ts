@@ -21,6 +21,7 @@ import {
 import {
 	fileStorageConfigSchema,
 	fileStorageStatusSchema,
+	fileStorageUsageSchema,
 } from '#universal/file-storage.ts'
 import {
 	commentCommandSchema,
@@ -47,6 +48,7 @@ import {
 	fileMetadataSchema,
 	fileWriteOutputSchema,
 	fileWriteSchema,
+	pagePatchOutputSchema,
 } from '#universal/files.ts'
 import {
 	getFileThreadComments,
@@ -480,6 +482,7 @@ export const filesDomain = defineDomain({
 				files: z.array(fileMetadataSchema.extend({ access: fileAccessSchema })),
 				can_create: z.boolean(),
 				writes_enabled: z.boolean(),
+				storage: fileStorageUsageSchema,
 			}),
 			handler: (args, ctx) => listFiles(ctx, args.include_trash),
 		}),
@@ -550,9 +553,9 @@ export const filesDomain = defineDomain({
 			readOnly: false,
 			destructive: false,
 			description:
-				'Edit workspace page blocks by stable ID with an atomic batch of insert, replace, remove, and move operations. Read fileGet first, supply its headVersion (or revisionId when absent) as base_revision_id and a unique write_id. A null after_id inserts or moves to the beginning. Replacement retains the supplied block ID. Moving existing blocks is available on Pages without live collaboration. Stale bases return a revision conflict without overwriting newer work. Reuse the same write_id and operations when retrying.',
+				'Atomically edit page blocks by stable ID. Read fileGet first: use headVersion (else revisionId) as base_revision_id and a new UUID as write_id. Insert {kind, after_id, block}, replace {kind, block}, remove {kind, block_id}, or move {kind, block_id, after_id}; null after_id means first. Replace keeps the block ID. Examples (see input schema for block shapes): {"kind":"insert","after_id":null,"block":{"id":"<new uuid>","kind":"paragraph","text":"Hello"}}. On revision_conflict or invalid_patch nothing was written; rebuild from current, use current_revision_id as base_revision_id and send a new write_id. Reuse write_id only for the identical request.',
 			inputSchema: pagePatchSchema,
-			outputSchema: fileWriteOutputSchema,
+			outputSchema: pagePatchOutputSchema,
 			handler: (args, ctx) => patchPage(ctx, args),
 		}),
 		defineDomainCapability(domain, {

@@ -74,6 +74,7 @@ async function proxyOpenApiSpec(
 			method: 'GET',
 			headers: upstreamHeaders,
 			redirect: 'follow',
+			signal: AbortSignal.timeout(30_000),
 		})
 	} catch (error) {
 		console.error('api-docs-openapi-fetch-failed', error)

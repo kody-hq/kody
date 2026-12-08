@@ -4,7 +4,7 @@ export const repoPushedTopic = 'repo.pushed'
 export const repoCreatedTopic = 'repo.created'
 export const repoDeletedTopic = 'repo.deleted'
 
-export const repoSubscriptionTopics = [
+const repoSubscriptionTopics = [
 	repoPushedTopic,
 	repoCreatedTopic,
 	repoDeletedTopic,
@@ -93,7 +93,7 @@ const cloudflareArtifactsRepoPushedEventSchema = z.object({
 	metadata: artifactsEventMetadataSchema,
 })
 
-export const cloudflareArtifactsRepoEventSchema = z.discriminatedUnion('type', [
+const cloudflareArtifactsRepoEventSchema = z.discriminatedUnion('type', [
 	cloudflareArtifactsRepoCreatedEventSchema,
 	cloudflareArtifactsRepoDeletedEventSchema,
 	cloudflareArtifactsRepoPushedEventSchema,
@@ -148,16 +148,12 @@ export function isSessionBranchRef(ref: string) {
 	return branch.startsWith('sessions/')
 }
 
-/**
- * Durable published-only codemod tip (`kody-published`). Fleet apply pushes
- * here so published OIDs stay fetchable without moving default-branch HEAD;
- * those pushes must not fan out as `repo.pushed`.
- */
-export function isKodyPublishedBranchRef(ref: string) {
+export function isKodyOwnedBranchRef(ref: string) {
+	if (ref.startsWith('refs/kody/staged/')) return true
 	const branch = ref.startsWith('refs/heads/')
 		? ref.slice('refs/heads/'.length)
 		: ref
-	return branch === 'kody-published'
+	return branch.startsWith('kody/') || branch === 'kody-published'
 }
 
 /**

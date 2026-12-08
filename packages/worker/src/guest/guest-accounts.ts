@@ -4,11 +4,15 @@
  * Full access lasts {@link guestFullAccessMs}; the account is then read-only
  * for {@link guestHoldMs} and deleted through the account-deletion path.
  */
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	mintPersonId,
 	type OwnerId,
 	type PersonId,
 } from '@kody-internal/shared/owner-person-ids.ts'
+import { sha256Hex } from '@kody-internal/shared/sha256.ts'
+import { timingSafeEqualString } from '@kody-internal/shared/timing-safe.ts'
+import { openPlatformSecret, sealPlatformSecret } from '#mcp/secrets/crypto.ts'
 import { checkRateLimit, type RateLimitConfig } from '#worker/rate-limit.ts'
 import { mintPersonalOrgIdForSignup } from '#worker/orgs/signup-provision.ts'
 import { personalOrgProvisionStatements } from '#worker/orgs/provision.ts'
@@ -19,6 +23,7 @@ export const guestFullAccessMs = 24 * 60 * 60 * 1000
 export const guestHoldMs = 7 * 24 * 60 * 60 * 1000
 /** Agent guidance: show the claim link again once this much time is left. */
 export const guestReminderWindowMs = 2 * 60 * 60 * 1000
+export const guestClaimReservationStaleWindowMs = 10 * 60 * 1000
 
 /** Guest addresses never receive mail; `.invalid` is reserved (RFC 2606). */
 export const guestEmailDomain = 'guest.kody.invalid'
@@ -33,7 +38,7 @@ export const guestCreateIpRateLimit: RateLimitConfig = {
 }
 
 /** Guest creations across the platform per day. */
-export const guestCreateDailyRateLimit: RateLimitConfig = {
+const guestCreateDailyRateLimit: RateLimitConfig = {
 	maxRequests: 1000,
 	windowSeconds: 24 * 60 * 60,
 }
@@ -51,14 +56,17 @@ export const guestLimitOverrides: ReadonlyArray<readonly [string, number]> = [
 	['email_receives_per_day', 0],
 	['execute_calls_per_minute', 30],
 ]
-export const guestLimitOverrideReason = ceilingLimitOverrideReason
+const guestLimitOverrideReason = ceilingLimitOverrideReason
 
 export type GuestPhase = 'active' | 'hold'
 
 export type GuestAccount = {
 	personId: PersonId
 	personalOrgId: OwnerId
-	claimCode: string
+	/** SHA-256 lookup hash of the claim code (`guest_accounts.claim_code`). */
+	claimCodeLookup: string
+	/** Sealed claim code for display. Null after claim. */
+	claimCodeEncrypted: string | null
 	clientName: string | null
 	expiresAt: string
 	deleteAt: string
@@ -72,6 +80,7 @@ type GuestAccountRow = {
 	person_id: string
 	personal_org_id: string
 	claim_code: string
+	claim_code_encrypted: string | null
 	client_name: string | null
 	expires_at: string
 	delete_at: string
@@ -79,13 +88,16 @@ type GuestAccountRow = {
 	claimed_at: string | null
 	claimed_into_person_id: string | null
 	claimed_into_org_id: string | null
+	claim_attempt_id: string | null
+	claim_attempt_at: string | null
 }
 
 function toGuestAccount(row: GuestAccountRow): GuestAccount {
 	return {
 		personId: row.person_id as PersonId,
 		personalOrgId: row.personal_org_id as OwnerId,
-		claimCode: row.claim_code,
+		claimCodeLookup: row.claim_code,
+		claimCodeEncrypted: row.claim_code_encrypted,
 		clientName: row.client_name,
 		expiresAt: row.expires_at,
 		deleteAt: row.delete_at,
@@ -106,11 +118,11 @@ function randomToken(length: number) {
 	return out
 }
 
-export function mintGuestClaimCode() {
+function mintGuestClaimCode() {
 	return randomToken(24)
 }
 
-export function isGuestClaimCodeShape(value: string) {
+function isGuestClaimCodeShape(value: string) {
 	return /^[a-z2-9]{24}$/.test(value)
 }
 
@@ -132,9 +144,59 @@ export function guestClaimUrl(baseUrl: string, claimCode: string) {
 	return `${baseUrl.replace(/\/+$/, '')}/claim/${claimCode}`
 }
 
-/** Display form for copy: `kody.codes/claim/<code>`. */
-export function guestClaimLinkLabel(claimUrl: string) {
-	return claimUrl.replace(/^https?:\/\//, '')
+export type GuestSecretEnv = Pick<Env, 'APP_DB' | 'SECRET_STORE_KEY'>
+
+/** Lookup hash stored in guest_accounts.claim_code. */
+export function guestClaimCodeHash(claimCode: string) {
+	return sha256Hex(`guest-claim-url:${claimCode}`)
+}
+
+function guestClaimCodeContext(personId: string) {
+	return `guest:${personId}:claim-code`
+}
+
+function sealGuestClaimCode(
+	env: Pick<Env, 'SECRET_STORE_KEY'>,
+	personId: string,
+	claimCode: string,
+) {
+	return sealPlatformSecret(
+		env,
+		'guest-claim-code',
+		guestClaimCodeContext(personId),
+		claimCode,
+	)
+}
+
+/** The guest's own claim code, opened for display. Null fails closed. */
+export async function readGuestClaimCode(
+	env: Pick<Env, 'SECRET_STORE_KEY'>,
+	guest: GuestAccount,
+): Promise<string | null> {
+	if (!guest.claimCodeEncrypted) return null
+	const code = await openPlatformSecret(
+		env,
+		'guest-claim-code',
+		guestClaimCodeContext(guest.personId),
+		guest.claimCodeEncrypted,
+	).catch((error: unknown) => {
+		reportHandledError('open-guest-claim-code', error)
+		return null
+	})
+	if (!code || !isGuestClaimCodeShape(code)) return null
+	const expected = await guestClaimCodeHash(code)
+	return (await timingSafeEqualString(expected, guest.claimCodeLookup))
+		? code
+		: null
+}
+
+export async function readGuestClaimUrl(
+	env: Pick<Env, 'SECRET_STORE_KEY'>,
+	baseUrl: string,
+	guest: GuestAccount,
+) {
+	const code = await readGuestClaimCode(env, guest)
+	return code ? guestClaimUrl(baseUrl, code) : null
 }
 
 export async function readGuestAccountByPerson(
@@ -148,16 +210,69 @@ export async function readGuestAccountByPerson(
 	return row ? toGuestAccount(row) : null
 }
 
-export async function readGuestAccountByClaimCode(
+export async function reserveGuestClaim(
 	db: D1Database,
+	input: {
+		personId: string
+		attemptId: string
+		now: string
+		staleBefore: string
+	},
+): Promise<boolean> {
+	const result = await db
+		.prepare(
+			`UPDATE guest_accounts
+			 SET claim_attempt_id = ?, claim_attempt_at = ?
+			 WHERE person_id = ? AND claimed_at IS NULL
+			   AND (claim_attempt_id IS NULL OR claim_attempt_at < ?)`,
+		)
+		.bind(input.attemptId, input.now, input.personId, input.staleBefore)
+		.run()
+	return (result.meta.changes ?? 0) > 0
+}
+
+export async function renewGuestClaim(
+	db: D1Database,
+	input: { personId: string; attemptId: string; now: string },
+): Promise<boolean> {
+	const result = await db
+		.prepare(
+			`UPDATE guest_accounts SET claim_attempt_at = ?
+			 WHERE person_id = ? AND claim_attempt_id = ? AND claimed_at IS NULL`,
+		)
+		.bind(input.now, input.personId, input.attemptId)
+		.run()
+	return (result.meta.changes ?? 0) > 0
+}
+
+export async function releaseGuestClaim(
+	db: D1Database,
+	input: { personId: string; attemptId: string },
+): Promise<boolean> {
+	const result = await db
+		.prepare(
+			`UPDATE guest_accounts
+			 SET claim_attempt_id = NULL, claim_attempt_at = NULL
+			 WHERE person_id = ? AND claim_attempt_id = ? AND claimed_at IS NULL`,
+		)
+		.bind(input.personId, input.attemptId)
+		.run()
+	return (result.meta.changes ?? 0) > 0
+}
+
+export async function readGuestAccountByClaimCode(
+	env: GuestSecretEnv,
 	claimCode: string,
 ): Promise<GuestAccount | null> {
 	if (!isGuestClaimCodeShape(claimCode)) return null
-	const row = await db
-		.prepare(`SELECT * FROM guest_accounts WHERE claim_code = ?`)
-		.bind(claimCode)
+	const hash = await guestClaimCodeHash(claimCode)
+	const row = await env.APP_DB.prepare(
+		`SELECT * FROM guest_accounts WHERE claim_code = ?`,
+	)
+		.bind(hash)
 		.first<GuestAccountRow>()
-	return row ? toGuestAccount(row) : null
+	if (!row || !(await timingSafeEqualString(row.claim_code, hash))) return null
+	return toGuestAccount(row)
 }
 
 /** Grants minted for a merged guest resolve to the claiming person. */
@@ -200,20 +315,6 @@ export async function readClaimedGuestOrgForSlug(
 	return row ? (row.org_id as OwnerId) : null
 }
 
-/** Guest person ids merged into `personId` (their grants belong to it). */
-export async function listGuestAliasesForPerson(
-	db: D1Database,
-	personId: string,
-): Promise<Array<PersonId>> {
-	const rows = await db
-		.prepare(
-			`SELECT person_id FROM guest_accounts WHERE claimed_into_person_id = ?`,
-		)
-		.bind(personId)
-		.all<{ person_id: string }>()
-	return (rows.results ?? []).map((row) => row.person_id as PersonId)
-}
-
 export type GuestCreateResult =
 	| {
 			ok: true
@@ -234,12 +335,12 @@ export type GuestCreateResult =
  * overrides in one D1 batch (one transaction).
  */
 export async function createGuestAccount(input: {
-	db: D1Database
+	env: GuestSecretEnv
 	requestIp: string | null
 	clientName: string | null
 	now?: Date
 }): Promise<GuestCreateResult> {
-	const { db } = input
+	const db = input.env.APP_DB
 	const ipKey = input.requestIp?.trim() || 'unknown'
 	const ipLimit = await checkRateLimit(
 		db,
@@ -282,6 +383,12 @@ export async function createGuestAccount(input: {
 		const username = `guest-${suffix}`
 		const email = `${suffix}@${guestEmailDomain}`
 		const claimCode = mintGuestClaimCode()
+		const claimCodeHash = await guestClaimCodeHash(claimCode)
+		const claimCodeEncrypted = await sealGuestClaimCode(
+			input.env,
+			personId,
+			claimCode,
+		)
 		try {
 			const results = await db.batch([
 				db.prepare('PRAGMA defer_foreign_keys = ON'),
@@ -325,14 +432,15 @@ export async function createGuestAccount(input: {
 				db
 					.prepare(
 						`INSERT INTO guest_accounts (
-							person_id, personal_org_id, claim_code, client_name, guest_slug,
-							expires_at, delete_at, created_at
-						) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+							person_id, personal_org_id, claim_code, claim_code_encrypted,
+							client_name, guest_slug, expires_at, delete_at, created_at
+						) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 					)
 					.bind(
 						personId,
 						orgId,
-						claimCode,
+						claimCodeHash,
+						claimCodeEncrypted,
 						clientName,
 						username,
 						expiresAt,
@@ -389,39 +497,65 @@ export async function createGuestAccount(input: {
 	throw lastError
 }
 
-/** Statements that turn a guest into a regular account (claim). */
+/**
+ * Finalize an in-place claim or merge. Check changes at claimStatementIndex
+ * after batching these statements to tell whether the claim was recorded.
+ */
 export function guestConversionStatements(
 	db: D1Database,
 	input: {
 		personId: string
 		orgId: string
 		now: string
+		attemptId: string
 		intoPersonId?: string
 		intoOrgId?: string
+		convertedUser?: { id: number; username: string }
 	},
 ) {
-	return [
-		db
-			.prepare(
-				`UPDATE guest_accounts
-				 SET claimed_at = ?, claimed_into_person_id = ?, claimed_into_org_id = ?
-				 WHERE person_id = ? AND claimed_at IS NULL`,
-			)
-			.bind(
-				input.now,
-				input.intoPersonId ?? null,
-				input.intoOrgId ?? null,
-				input.personId,
-			),
-		db
-			.prepare(
-				`DELETE FROM org_limit_overrides WHERE org_id = ? AND reason = ?`,
-			)
-			.bind(input.orgId, guestLimitOverrideReason),
-		db
-			.prepare(`DELETE FROM guest_claim_codes WHERE person_id = ?`)
-			.bind(input.personId),
-	]
+	const convertedUserGuard = input.convertedUser
+		? `AND EXISTS (
+				SELECT 1 FROM users
+				WHERE id = ? AND username = ? AND guest_expires_at IS NULL AND deleted_at IS NULL
+			)`
+		: ''
+	const convertedUserBindings = input.convertedUser
+		? [input.convertedUser.id, input.convertedUser.username]
+		: []
+	return {
+		claimStatementIndex: 0,
+		statements: [
+			db
+				.prepare(
+					`UPDATE guest_accounts
+					 SET claimed_at = ?, claimed_into_person_id = ?, claimed_into_org_id = ?,
+					     claim_code_encrypted = NULL, claim_attempt_id = NULL, claim_attempt_at = NULL
+					 WHERE person_id = ? AND claimed_at IS NULL
+					   AND EXISTS (
+					     SELECT 1 FROM guest_accounts
+					     WHERE person_id = ? AND claimed_at IS NULL AND claim_attempt_id = ?
+					   )
+					   ${convertedUserGuard}`,
+				)
+				.bind(
+					input.now,
+					input.intoPersonId ?? null,
+					input.intoOrgId ?? null,
+					input.personId,
+					input.personId,
+					input.attemptId,
+					...convertedUserBindings,
+				),
+			db
+				.prepare(
+					`DELETE FROM org_limit_overrides WHERE org_id = ? AND reason = ?`,
+				)
+				.bind(input.orgId, guestLimitOverrideReason),
+			db
+				.prepare(`DELETE FROM guest_claim_codes WHERE person_id = ?`)
+				.bind(input.personId),
+		],
+	}
 }
 
 /** Grant props for a merged guest's grant, rebound to the claiming person. */

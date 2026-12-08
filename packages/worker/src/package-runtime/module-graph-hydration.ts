@@ -7,8 +7,10 @@ import {
 } from '#worker/package-registry/manifest.ts'
 import { assertNotSealedSecretProviderExport } from '#mcp/secrets/secret-providers/sealed-export.ts'
 import type { WorkerLoaderModules } from '#worker/worker-loader-types.ts'
+import type { ExecutedPackage } from '#worker/credentials/reported-caller.ts'
 import type { PublishedBundleArtifact } from './published-runtime-artifacts.ts'
 import {
+	missingSavedPackageAdvice,
 	parseKodyPackageSpecifier,
 	resolveSavedPackageImport,
 } from './package-import-resolution.ts'
@@ -22,6 +24,7 @@ import {
 	collectDynamicPackageImportsFromModules,
 	createPublishedBundleArtifact,
 	installDynamicPackageArtifactModules,
+	reportedCallerModulesForArtifact,
 } from './module-graph-artifacts.ts'
 import { buildKodyImportableModuleBundle } from './module-graph-bundle-builders.ts'
 import {
@@ -56,7 +59,13 @@ export async function resolveCurrentDynamicPackageArtifact(input: {
 	})
 	if (!resolution) {
 		throw new Error(
-			`Dynamic Kody package import "${input.specifier}" could not find saved package "${parsed.packageName}" in this org. To use a package from another org, communityFork it into this org and import the copy.`,
+			`Dynamic Kody package import "${input.specifier}" could not find saved package "${parsed.packageName}" in this org. ${await missingSavedPackageAdvice(
+				{
+					env: input.env,
+					orgId: input.userId,
+					packageName: parsed.packageName,
+				},
+			)}`,
 		)
 	}
 	const { row } = resolution
@@ -87,10 +96,10 @@ export async function resolveCurrentDynamicPackageArtifact(input: {
 	})
 	if (
 		loadedArtifact?.artifact &&
-		!publishedArtifactNeedsPackageBindingRebuild({
+		!(await publishedArtifactNeedsPackageBindingRebuild({
 			artifact: loadedArtifact.artifact,
 			sourceFiles: loaded.files,
-		})
+		}))
 	) {
 		return loadedArtifact.artifact
 	}
@@ -105,6 +114,7 @@ export async function resolveCurrentDynamicPackageArtifact(input: {
 		sourceFiles: loaded.files,
 		entryPoint,
 		rootPackageId: row.id,
+		recordCredentialImports: true,
 	})
 	await persistPublishedBundleArtifact({
 		env: input.env,
@@ -117,6 +127,7 @@ export async function resolveCurrentDynamicPackageArtifact(input: {
 		modules: rebuilt.modules,
 		dependencies: rebuilt.dependencies,
 		dynamicDependencies: rebuilt.dynamicDependencies,
+		credentialImports: rebuilt.credentialImports,
 		packageContext: {
 			packageId: row.id,
 			kodyId: row.kodyId,
@@ -133,6 +144,7 @@ export async function resolveCurrentDynamicPackageArtifact(input: {
 		modules: rebuilt.modules,
 		dependencies: rebuilt.dependencies,
 		dynamicDependencies: rebuilt.dynamicDependencies,
+		credentialImports: rebuilt.credentialImports,
 		packageContext: {
 			packageId: row.id,
 			kodyId: row.kodyId,
@@ -143,6 +155,7 @@ export async function resolveCurrentDynamicPackageArtifact(input: {
 
 export type HydratedKodyRuntimeModules = {
 	modules: WorkerLoaderModules
+	reportedCallerModules?: Record<string, ExecutedPackage>
 	/**
 	 * Saved-package UUIDs of the published artifacts installed for literal
 	 * dynamic `import("kody:@...")` targets during hydration. Host-resolved
@@ -160,8 +173,9 @@ export async function hydrateKodyRuntimeModules(input: {
 	userId: string
 	modules: WorkerLoaderModules
 }): Promise<HydratedKodyRuntimeModules> {
-	const modules = refreshKodyRuntimeModules(input.modules)
+	const modules = await refreshKodyRuntimeModules(input.modules)
 	const installedArtifacts = new Map<string, string>()
+	const reportedCallerModules: Record<string, ExecutedPackage> = {}
 	const resolvedArtifacts = new Map<
 		string,
 		{
@@ -213,13 +227,21 @@ export async function hydrateKodyRuntimeModules(input: {
 				})
 				continue
 			}
-			const installedArtifactMainModule = installDynamicPackageArtifactModules({
-				modules,
-				modulePath: entry.modulePath,
-				specifier: entry.specifier,
-				artifact: resolved.artifact,
-			})
+			const installedArtifactMainModule =
+				await installDynamicPackageArtifactModules({
+					modules,
+					modulePath: entry.modulePath,
+					specifier: entry.specifier,
+					artifact: resolved.artifact,
+				})
 			resolved.installedArtifactMainModule = installedArtifactMainModule
+			Object.assign(
+				reportedCallerModules,
+				reportedCallerModulesForArtifact(
+					resolved.artifact,
+					installedArtifactMainModule,
+				),
+			)
 			installedArtifacts.set(resolved.artifactKey, installedArtifactMainModule)
 			installedDynamicImport = true
 		}
@@ -240,7 +262,10 @@ export async function hydrateKodyRuntimeModules(input: {
 					parseKodyPackageSpecifier(specifier).packageName
 			}
 			return {
-				modules: refreshKodyRuntimeModules(modules),
+				modules: await refreshKodyRuntimeModules(modules),
+				...(Object.keys(reportedCallerModules).length && {
+					reportedCallerModules,
+				}),
 				dynamicDependencyPackageIds,
 				dynamicDependencyPackageNames,
 			}

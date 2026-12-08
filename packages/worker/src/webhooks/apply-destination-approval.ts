@@ -71,6 +71,7 @@ function listInjectionSites(destination: {
 	body: string
 }) {
 	const sites: Array<string> = []
+	// oxlint-disable-next-line kody-custom/no-string-url-parsing -- a template: `new URL` would percent-encode the {{placeholders}} it looks for
 	const fragmentIndex = destination.url.indexOf('#')
 	const urlWithoutFragment =
 		fragmentIndex === -1
@@ -189,7 +190,7 @@ export async function fingerprintHttpApplyDestination(
 	return fingerprintDestinationSnapshot(snapshot)
 }
 
-export async function fingerprintDestinationSnapshot(
+async function fingerprintDestinationSnapshot(
 	snapshot: HttpApplyDestinationSnapshot,
 ) {
 	const material = JSON.stringify({
@@ -250,7 +251,7 @@ export function buildWebhookApplyDestinationApprovalRequiredMessage(input: {
 			]
 		: []
 	return [
-		'HTTP webhookUrlApply requires owner approval for this outbound registration (prompt-injection / confused-deputy protection). This uses the same account approval flow as secret host approval (/connect/secrets), secret package grants, and locked-package publish approval: send the owner the approval_url, wait for them to Allow on the website, then retry. Agents cannot grant access.',
+		'HTTP webhookUrlApply requires owner approval for this outbound registration (prompt-injection / confused-deputy protection). This uses the same account approval flow as secret host approval (/@<org-slug>/-/connect/secrets), secret package grants, and locked-package publish approval: send the owner the approval_url, wait for them to Allow on the website, then retry. Agents cannot grant access.',
 		'',
 		`approval_url: ${input.approvalUrl}`,
 		`method: ${input.destination.method}`,
@@ -405,10 +406,12 @@ function legacyRowMatchesCredential(
 	const pinned = rowCredentialId(row)
 	if (resolvedCredentialId == null) {
 		// No auth credential on the destination: legacy rows without a pin match.
+		// Permanent: stored data or clients from before this change still exist.
 		return pinned == null
 	}
 	// A pin must equal today's resolved id. Unpinned legacy rows are upgraded
 	// only when migration has not yet attached an id (should be rare after 0123).
+	// Permanent: stored data or clients from before this change still exist.
 	if (pinned == null) return true
 	return pinned === resolvedCredentialId
 }

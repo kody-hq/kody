@@ -33,6 +33,11 @@ export class WorkerdDownloadStalledError extends Error {}
 /** A reset, refused connection, HTTP/2 stream error, or 5xx: worth a retry. */
 export class WorkerdDownloadNetworkError extends Error {}
 
+/** GitHub release downloads return transient 403/429s when CI runners are throttled. */
+function isRetryableWorkerdDownloadStatus(status: number) {
+	return status >= 500 || status === 403 || status === 429
+}
+
 /** GitHub's release CDN can 504 for a minute; back off 1s, 2s, 4s, 8s (#5036). */
 const workerdDownloadAttempts = 5
 const workerdDownloadRetryDelayMs = 1_000
@@ -106,6 +111,7 @@ export async function ensureWorkerdBinary(
 		env?: NodeJS.ProcessEnv
 		cacheDir?: string
 		target?: WorkerdTarget
+		offline?: boolean
 		fetchFn?: typeof fetch
 		onDownload?: (url: string) => void
 		idleTimeoutMs?: number
@@ -120,6 +126,11 @@ export async function ensureWorkerdBinary(
 		target,
 	)
 	if (existsSync(binaryPath)) return binaryPath
+	if (input.offline) {
+		throw new Error(
+			'workerd is not cached and cannot be downloaded offline. Set KODY_WORKERD_PATH to a local workerd binary, or run without --offline first.',
+		)
+	}
 
 	const url = workerdAssetUrl(target)
 	const download = () => {
@@ -252,8 +263,9 @@ async function fetchAndWrite(input: {
 		)
 	}
 	if (!response.ok || !response.body) {
-		const ErrorClass =
-			response.status >= 500 ? WorkerdDownloadNetworkError : Error
+		const ErrorClass = isRetryableWorkerdDownloadStatus(response.status)
+			? WorkerdDownloadNetworkError
+			: Error
 		throw new ErrorClass(
 			`Could not download workerd from ${input.url} (HTTP ${response.status}).`,
 		)

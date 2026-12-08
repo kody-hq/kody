@@ -11,6 +11,7 @@ export const Route = createFileRoute(
 	'/_app/@{$username}_/$kodyId_/approve-publish',
 )({
 	staticData: {
+		sessionVerification: 'page-data',
 		workspaceLayout: 'resource',
 		navigation: { rail: 'workspace', item: 'packages' },
 	},

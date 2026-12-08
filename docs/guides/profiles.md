@@ -4,52 +4,24 @@ title: Profiles
 summary:
   Give an agent or bot its own scoped identity in an org, with a snapshot of
   your access, an expiry that only shortens, and sub-profiles for the agents it
-  starts. An experiment you turn on at /account/experiments.
+  starts.
 category: platform
 audience: agents
 ---
 
 # Profiles
 
-A profile is an identity in one org that an agent or bot acts as instead of
-acting as you. You decide its starting access when you create it. It gets more
-only when someone explicitly grants it something, such as sharing a package with
-it, or when it creates something and gets the creator grant on it. It never
-holds more than you and its parents hold.
-
-> [!WATCH] https://www.youtube.com/watch?v=fNMqSD2NB9w Watch: Kody agent
-> profiles: scoped access for every agent
-
-Profiles are an experiment. Turn them on at `/account/experiments` or with
-`experimentSet({ experiment: "profiles", enabled: true })`. You can create,
-list, shorten, and revoke profiles, share packages with them, and mint tokens
-that let an agent act as one (see
-[Hand a sub-agent its own token](#hand-a-sub-agent-its-own-token)).
-
-The **Agent profiles** page at `/account/profiles` (or `/@{org}/-/profiles` in a
-team org) shows the same profiles as a tree of parents and sub-profiles. From
-the browser you can create, list, shorten, and revoke profiles and mint or
-revoke profile tokens; share packages from a package's **Collaborators** tab. It
-is not your public profile.
+Give an agent a scoped identity in one org. Set its initial grants and expiry,
+then use a profile token. Manage it at `/account/profiles` or
+`/@{org}/-/profiles`; share one package from its **Collaborators** tab.
 
 ## How access is checked
 
-A request running as a profile reaches something only when all of these allow
-it: your own live access, the profile's grants, every parent profile's grants,
-and the credential's scopes. Being an org Owner does not skip a profile's
-limits. A denial names the layer that blocked it:
-
-- `profile_grant`:
-  `Profile "helper" was not granted package:execute on package @acme/tools` (or
-  `Parent profile "agent" does not hold ...`). Credentials are named the same
-  way: `Profile "helper" was not granted secret:use on credential "notes-key"`.
-- `profile_inactive`: the profile or a parent was revoked or expired.
-
-Open API and the CLI report these as 403 `profile_grant` or `profile_inactive`,
-never `insufficient_scope`: a new token alone cannot fix them. Grant the profile
-access (the message also says when the token lacks the scope), or use an active
-profile. Sharing a package with a profile does not share the credentials its
-code uses; grant each credential to the profile too.
+The request needs your live access, each profile's grant up the chain, and the
+credential's scopes. Owner status does not bypass this. HTTP/CLI
+`403 profile_grant` names the missing layer; `403 profile_inactive` means a
+profile in the chain expired or was revoked. A new token alone fixes neither.
+Sharing a package does not grant the credentials its code uses.
 
 ## Share a package with a profile
 
@@ -137,15 +109,12 @@ returns `{ profile, token }`; give the sub-agent `token.token` as its
 
 ## What runs as a profile
 
-- Credentials, memory, and execution contexts need a grant in the profile chain;
-  without one they are refused or skipped (`profile_grant`).
-- Host commands on a context need `execution_context:command` in every layer of
-  the profile chain, even on a machine you operate.
-- Jobs, triggers, and app visits that a profile turns on keep running as that
-  profile. When it or a parent is revoked or expires, they pause with
-  `paused_reason: "profile_inactive"` and stay paused until an active credential
-  turns them on again.
-- Runs record the profile id and chain, so activity shows which agent did it.
+A profile needs its own grants for credentials, memory, execution contexts, host
+commands, and apps; see
+[resource rules](../use/profiles.md#what-a-profile-can-use). Jobs, triggers, and
+app visits keep the profile that enabled them. An inactive chain pauses them
+with `paused_reason: "profile_inactive"` until re-enabled by an active
+credential. Activity records the profile ID and chain.
 
 ## Shorten or revoke
 

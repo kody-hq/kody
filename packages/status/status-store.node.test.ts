@@ -1,6 +1,9 @@
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
+import { statusIncidentWindowPath } from '@kody-internal/shared/status-incident-window.ts'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { StatusStore, type StatusWorkerEnv } from './status-store.ts'
+import { parseManualIncidentAction } from './manual-incidents.ts'
+import worker from './worker.ts'
 
 function createStore() {
 	const db = new DatabaseSync(':memory:')
@@ -32,25 +35,176 @@ function createStore() {
 	const env = {
 		PRIMARY_ORIGIN: 'https://kody.codes',
 		PACKAGE_APP_ORIGIN: 'https://kody.run',
-		STATUS_PAGE_URL: 'https://status.kody.codes',
+		STATUS_PAGE_URL: 'https://status.kody.build',
 		ALERT_EMAIL_TO: 'ops@example.com',
 		ALERT_EMAIL_FROM: 'status@example.com',
 	} as StatusWorkerEnv
 	const store = new StatusStore(ctx as unknown as DurableObjectState, env)
-	return { db, store }
+	return { db, env, store }
 }
 
 const now = Date.parse('2026-10-12T15:00:00.000Z')
+
+test('manual and probe incidents are independent, and manual lifecycle affects public status', async () => {
+	const { db, store } = createStore()
+	vi.stubGlobal(
+		'fetch',
+		vi.fn(async () => new Response(null, { status: 503 })),
+	)
+	const payload = {
+		action: 'create',
+		confirmPublic: true,
+		title: 'Delayed requests',
+		bodyMarkdown: 'Some **requests** are delayed.',
+		impact: 'degraded',
+		components: ['app'],
+	}
+	const create = parseManualIncidentAction(payload)!
+	const result = await store.changeManualIncident(create)
+	expect(result).toMatchObject({
+		ok: true,
+		incidents: [{ id: 1, resolvedAt: null }],
+	})
+	const open = await store.getSnapshot()
+	expect(open.overallStatus).toBe('down')
+	expect(open.openIncidents).toEqual([])
+	expect(open.manualIncidents).toHaveLength(1)
+	const probeId = insertIncident(db, 'app', new Date(now).toISOString(), null)
+	await store.changeManualIncident(
+		parseManualIncidentAction({
+			action: 'update',
+			confirmPublic: true,
+			id: 1,
+			note: 'We are monitoring recovery.',
+		})!,
+	)
+	await store.changeManualIncident(
+		parseManualIncidentAction({
+			action: 'resolve',
+			confirmPublic: true,
+			id: 1,
+			note: 'Recovered.',
+		})!,
+	)
+	const resolved = await store.getSnapshot()
+	expect(resolved.openIncidents).toMatchObject([
+		{ id: probeId, resolvedAt: null },
+	])
+	expect(resolved.manualIncidents).toMatchObject([
+		{
+			id: 1,
+			resolvedAt: expect.any(String),
+			updates: [
+				{ action: 'create' },
+				{ action: 'update' },
+				{ action: 'resolve' },
+			],
+		},
+	])
+	expect(
+		db.prepare('SELECT DISTINCT id FROM ops_pages ORDER BY id').all(),
+	).toEqual([{ id: 'manual:1:create' }, { id: 'manual:1:resolve' }])
+})
+
+test('the authenticated incident window endpoint distinguishes manual and probe IDs', async () => {
+	const { db, env, store } = createStore()
+	const startedAt = new Date(now).toISOString()
+	const resolvedAt = new Date(now + 60_000).toISOString()
+	const probeId = insertIncident(db, 'app', startedAt, resolvedAt)
+	db.prepare(
+		'INSERT INTO manual_incidents (id, started_at, content) VALUES (?, ?, ?)',
+	).run(
+		probeId,
+		now,
+		JSON.stringify({
+			startedAt,
+			resolvedAt: null,
+			components: ['mcp', 'app_db'],
+			title: 'Fixture incident',
+			bodyMarkdown: 'No body in response.',
+			updates: [],
+		}),
+	)
+	const secret = 'test-incident-secret'
+	const statusEnv = {
+		...env,
+		ASSETS: { fetch: vi.fn() },
+		STATUS_INCIDENT_EVENT_SECRET: secret,
+		STATUS_STORE: {
+			idFromName: () => ({}),
+			get: () => store,
+		} as unknown as StatusWorkerEnv['STATUS_STORE'],
+	}
+	for (const [kind, components, end] of [
+		['manual', ['mcp', 'app_db'], null],
+		['probe', ['app'], resolvedAt],
+	] as const) {
+		const request = new Request(
+			new URL(
+				statusIncidentWindowPath({ kind, id: probeId }),
+				env.STATUS_PAGE_URL,
+			),
+			{
+				headers: { Authorization: `Bearer ${secret}` },
+			},
+		) as Parameters<typeof worker.fetch>[0]
+		const response = await worker.fetch(request, statusEnv)
+		expect(response.status).toBe(200)
+		expect(response.headers.get('Cache-Control')).toBe('no-store')
+		expect(await response.json()).toEqual({
+			incident: { kind, id: probeId, startedAt, resolvedAt: end, components },
+		})
+	}
+	const missing = new Request(
+		new URL(
+			statusIncidentWindowPath({ kind: 'manual', id: probeId + 1 }),
+			env.STATUS_PAGE_URL,
+		),
+		{
+			headers: { Authorization: `Bearer ${secret}` },
+		},
+	) as Parameters<typeof worker.fetch>[0]
+	expect((await worker.fetch(missing, statusEnv)).status).toBe(404)
+})
+
+test('manual incident editorial checks require confirmation and reject private copy', () => {
+	const payload = {
+		action: 'create',
+		confirmPublic: true,
+		title: 'Degraded requests',
+		bodyMarkdown: 'Some requests are delayed.',
+		impact: 'degraded',
+	}
+	expect(parseManualIncidentAction(payload)).not.toBeNull()
+	for (const value of [
+		'me@example.com',
+		'@user',
+		'@owner/pkg',
+		'%40handle',
+		'550e8400-e29b-41d4-a716-446655440000',
+		'kody_at_example',
+		'Authorization: Bearer test-secret',
+	]) {
+		expect(
+			parseManualIncidentAction({ ...payload, bodyMarkdown: value }),
+		).toBeNull()
+	}
+	expect(
+		parseManualIncidentAction({ ...payload, confirmPublic: false }),
+	).toBeNull()
+})
 
 beforeEach(() => {
 	vi.useFakeTimers({ toFake: ['Date'] })
 	vi.setSystemTime(now)
 	vi.spyOn(console, 'info').mockImplementation(() => {})
+	vi.spyOn(console, 'warn').mockImplementation(() => {})
 })
 
 afterEach(() => {
 	vi.useRealTimers()
 	vi.restoreAllMocks()
+	vi.unstubAllGlobals()
 })
 
 function insertIncident(
@@ -84,6 +238,382 @@ function dailyFailed(db: DatabaseSync, component: string, day: string) {
 		.prepare(`SELECT failed FROM daily_stats WHERE component = ? AND day = ?`)
 		.get(component, day)?.failed
 }
+
+test('exclude persists exact probe attribution without rewriting the incident, samples or daily rollups', async () => {
+	const { db, store } = createStore()
+	vi.stubGlobal(
+		'fetch',
+		vi.fn(async () => new Response(null, { status: 503 })),
+	)
+	const probeId = insertIncident(
+		db,
+		'package_execution',
+		'2026-10-12T13:20:00.000Z',
+		'2026-10-12T13:23:00.000Z',
+	)
+	for (const time of ['13:19', '13:20', '13:21'])
+		insertFailedSample(db, 'package_execution', `2026-10-12T${time}:00.000Z`)
+	db.prepare(
+		`INSERT INTO samples (component, checked_at, ok) VALUES ('package_execution', ?, 1)`,
+	).run(Date.parse('2026-10-12T13:22:00.000Z'))
+	db.prepare(
+		`INSERT INTO daily_stats (component, day, total, failed) VALUES ('package_execution', '2026-10-12', 100, 2)`,
+	).run()
+	const input = {
+		action: 'exclude',
+		confirmPublic: true,
+		id: probeId,
+		actor: 'site-admin-id',
+		reason: 'probe false positive',
+	}
+	expect(parseManualIncidentAction({ ...input, reason: ' ' })).toBeNull()
+	expect(parseManualIncidentAction({ ...input, reason: '@private' })).toBeNull()
+	expect(parseManualIncidentAction({ ...input, actor: undefined })).toBeNull()
+	expect(
+		await store.changeManualIncident(parseManualIncidentAction(input)!),
+	).toEqual({
+		ok: true,
+		incidents: [],
+		excludedAttempts: [{ day: '2026-10-12', total: 3, failed: 2 }],
+	})
+	expect(
+		await store.changeManualIncident(parseManualIncidentAction(input)!),
+	).toEqual({ ok: false, error: 'conflict' })
+	expect(await store.deleteIncident(probeId)).toEqual({
+		ok: false,
+		error: 'excluded',
+	})
+	expect(db.prepare('SELECT id FROM incidents').all()).toEqual([
+		{ id: probeId },
+	])
+	expect(db.prepare('SELECT COUNT(*) AS count FROM samples').get()).toEqual({
+		count: 4,
+	})
+	expect(dailyFailed(db, 'package_execution', '2026-10-12')).toBe(2)
+	expect(
+		db
+			.prepare(
+				'SELECT actor, excluded_at, reason FROM probe_incident_exclusions',
+			)
+			.get(),
+	).toEqual({
+		actor: 'site-admin-id',
+		excluded_at: now,
+		reason: 'probe false positive',
+	})
+
+	db.prepare('DELETE FROM samples').run()
+	const snapshot = await store.getSnapshot()
+	expect(snapshot.recentIncidents).toMatchObject([
+		{ id: probeId, excludedReason: 'probe false positive' },
+	])
+	expect(
+		snapshot.components.find(
+			(component) => component.id === 'package_execution',
+		),
+	).toMatchObject({
+		uptimePct: 100,
+		days: [{ day: '2026-10-12', total: 98, failed: 0, incidentMinutes: 0 }],
+	})
+
+	vi.setSystemTime(Date.parse('2027-01-10T13:00:00.000Z'))
+	const afterUptimeWindow = await store.getSnapshot()
+	expect(afterUptimeWindow.recentIncidents).toMatchObject([
+		{ id: probeId, excludedReason: 'probe false positive' },
+	])
+})
+
+test('deleting a separate pruned incident preserves the excluded contribution', async () => {
+	const { db, store } = createStore()
+	vi.stubGlobal(
+		'fetch',
+		vi.fn(async () => new Response(null, { status: 503 })),
+	)
+	const excluded = insertIncident(
+		db,
+		'package_execution',
+		'2026-10-12T11:00:00.000Z',
+		'2026-10-12T11:01:00.000Z',
+	)
+	const deleted = insertIncident(
+		db,
+		'package_execution',
+		'2026-10-12T12:00:00.000Z',
+		'2026-10-12T12:03:00.000Z',
+	)
+	insertFailedSample(db, 'package_execution', '2026-10-12T11:00:00.000Z')
+	db.prepare(
+		`INSERT INTO daily_stats (component, day, total, failed) VALUES ('package_execution', '2026-10-12', 100, 2)`,
+	).run()
+	expect(
+		await store.changeManualIncident({
+			action: 'exclude',
+			id: excluded,
+			actor: 'site-admin-id',
+			reason: 'probe false positive',
+		}),
+	).toMatchObject({ ok: true })
+	db.prepare('DELETE FROM samples').run()
+	vi.setSystemTime(Date.parse('2026-10-14T15:00:00.000Z'))
+	expect(await store.deleteIncident(deleted)).toMatchObject({ ok: true })
+	expect(dailyFailed(db, 'package_execution', '2026-10-12')).toBe(1)
+	const snapshot = await store.getSnapshot()
+	expect(
+		snapshot.components.find(
+			(component) => component.id === 'package_execution',
+		),
+	).toMatchObject({
+		uptimePct: 100,
+		days: [
+			{ day: '2026-10-12', total: 99, failed: 0, incidentMinutes: 0 },
+			expect.anything(),
+			expect.anything(),
+		],
+	})
+})
+
+test('exclude rejects failures already accounted for after deleting an older incident', async () => {
+	const { db, store } = createStore()
+	vi.stubGlobal(
+		'fetch',
+		vi.fn(async () => new Response(null, { status: 503 })),
+	)
+	const component = 'package_execution'
+	const deleted = insertIncident(
+		db,
+		component,
+		'2026-10-11T13:00:00.000Z',
+		'2026-10-12T10:00:00.000Z',
+	)
+	const first = insertIncident(
+		db,
+		component,
+		'2026-10-12T11:00:00.000Z',
+		'2026-10-12T11:02:00.000Z',
+	)
+	const later = insertIncident(
+		db,
+		component,
+		'2026-10-12T12:00:00.000Z',
+		'2026-10-12T12:02:00.000Z',
+	)
+	insertFailedSample(db, component, '2026-10-12T11:00:00.000Z')
+	insertFailedSample(db, component, '2026-10-12T12:00:00.000Z')
+	db.prepare(
+		`INSERT INTO daily_stats (component, day, total, failed) VALUES (?, '2026-10-12', 700, 302)`,
+	).run(component)
+	const exclude = (id: number) =>
+		store.changeManualIncident({
+			action: 'exclude',
+			id,
+			actor: 'site-admin-id',
+			reason: 'probe false positive',
+		})
+	expect(await exclude(first)).toMatchObject({ ok: true })
+	expect(await store.deleteIncident(deleted)).toMatchObject({ ok: true })
+	expect(dailyFailed(db, component, '2026-10-12')).toBe(1)
+	expect(await exclude(later)).toEqual({
+		ok: false,
+		error: 'samples-unavailable',
+	})
+	expect(
+		db.prepare('SELECT incident_id FROM probe_incident_exclusions').all(),
+	).toEqual([{ incident_id: first }])
+	const snapshot = await store.getSnapshot()
+	expect(
+		snapshot.components.find((entry) => entry.id === component),
+	).toMatchObject({
+		uptimePct: 100,
+		days: [{ day: '2026-10-12', total: 699, failed: 0, incidentMinutes: 2 }],
+	})
+})
+
+test('exclude refuses expired samples and does not estimate the correction', async () => {
+	const { db, store } = createStore()
+	const id = insertIncident(
+		db,
+		'package_execution',
+		'2026-10-11T10:00:00.000Z',
+		'2026-10-11T10:03:00.000Z',
+	)
+	expect(
+		await store.changeManualIncident(
+			parseManualIncidentAction({
+				action: 'exclude',
+				confirmPublic: true,
+				id,
+				actor: 'site-admin-id',
+				reason: 'probe false positive',
+			})!,
+		),
+	).toEqual({ ok: false, error: 'samples-unavailable' })
+	expect(db.prepare('SELECT id FROM incidents').all()).toEqual([{ id }])
+	expect(
+		db.prepare('SELECT incident_id FROM probe_incident_exclusions').all(),
+	).toEqual([])
+})
+
+test('attach preserves the manual body and adds precisely the declared minutes to an unsampled day', async () => {
+	const { db, store } = createStore()
+	vi.setSystemTime(Date.parse('2026-12-05T16:00:00.000Z'))
+	vi.stubGlobal(
+		'fetch',
+		vi.fn(async () => new Response(null, { status: 503 })),
+	)
+	const bodyMarkdown = 'Published **retro** with a missing execute permission.'
+	await store.changeManualIncident(
+		parseManualIncidentAction({
+			action: 'create',
+			confirmPublic: true,
+			title: 'Published retrospective',
+			bodyMarkdown,
+			impact: 'major_outage',
+		})!,
+	)
+	const attach = parseManualIncidentAction({
+		action: 'attach',
+		confirmPublic: true,
+		actor: 'site-admin-id',
+		id: 1,
+		component: 'package_execution',
+		windows: [
+			{
+				startedAt: '2026-12-04T19:15:00.000Z',
+				resolvedAt: '2026-12-04T21:12:00.000Z',
+			},
+			{
+				startedAt: '2026-12-04T21:48:00.000Z',
+				resolvedAt: '2026-12-04T21:57:00.000Z',
+			},
+		],
+	})!
+	expect(await store.changeManualIncident(attach)).toEqual({
+		ok: false,
+		error: 'conflict',
+	})
+	await store.changeManualIncident(
+		parseManualIncidentAction({
+			action: 'resolve',
+			confirmPublic: true,
+			id: 1,
+		})!,
+	)
+	db.prepare(
+		`INSERT INTO daily_stats (component, day, total, failed) VALUES ('package_execution', '2026-12-04', 50, 0)`,
+	).run()
+	expect(await store.changeManualIncident(attach)).toEqual({
+		ok: false,
+		error: 'conflict',
+	})
+	db.prepare('DELETE FROM daily_stats').run()
+	db.prepare(
+		`INSERT INTO daily_stats (component, day, total, failed) VALUES ('package_execution', '2026-12-05', 480, 0)`,
+	).run()
+	expect(await store.changeManualIncident(attach)).toMatchObject({
+		ok: true,
+		incidents: [{ id: 1, bodyMarkdown }],
+	})
+
+	const snapshot = await store.getSnapshot()
+	expect(snapshot.manualIncidents).toEqual([])
+	expect(snapshot.attachedIncidents).toMatchObject([
+		{ component: 'package_execution', incident: { id: 1, bodyMarkdown } },
+	])
+	expect(
+		snapshot.components.find(
+			(component) => component.id === 'package_execution',
+		),
+	).toMatchObject({
+		uptimePct: (480 / 606) * 100,
+		days: [
+			{
+				day: '2026-12-04',
+				total: 126,
+				failed: 126,
+				incidentMinutes: 126,
+				declaredOutageMinutes: 126,
+			},
+			{ day: '2026-12-05', total: 480, failed: 0, incidentMinutes: 0 },
+		],
+	})
+	expect(
+		db
+			.prepare('SELECT actor, incident_id FROM manual_incident_attachments')
+			.get(),
+	).toEqual({ actor: 'site-admin-id', incident_id: 1 })
+	expect(db.prepare('SELECT id FROM manual_incidents').all()).toEqual([
+		{ id: 1 },
+	])
+	expect(db.prepare('SELECT COUNT(*) AS count FROM samples').get()).toEqual({
+		count: 0,
+	})
+	const updatedBody = 'An explicit public edit to the attached write-up.'
+	expect(
+		await store.changeManualIncident({
+			action: 'update',
+			id: 1,
+			bodyMarkdown: updatedBody,
+		}),
+	).toMatchObject({
+		ok: true,
+		incidents: [{ id: 1, bodyMarkdown: updatedBody }],
+	})
+	expect(
+		await store.changeManualIncident({ action: 'resolve', id: 1 }),
+	).toEqual({ ok: false, error: 'resolved' })
+	const updatedSnapshot = await store.getSnapshot()
+	expect(updatedSnapshot.manualIncidents).toEqual([])
+	expect(updatedSnapshot.attachedIncidents).toMatchObject([
+		{
+			component: 'package_execution',
+			incident: { id: 1, bodyMarkdown: updatedBody },
+		},
+	])
+	expect(await store.changeManualIncident({ action: 'list' })).toEqual({
+		ok: true,
+		incidents: updatedSnapshot.attachedIncidents?.map(
+			({ incident, ...attachment }) => ({ ...incident, attachment }),
+		),
+	})
+})
+
+test('the incident window uses attached outage spans rather than the write-up timestamps', async () => {
+	const { db, store } = createStore()
+	const publishedAt = new Date(now).toISOString()
+	db.prepare(
+		'INSERT INTO manual_incidents (id, started_at, resolved_at, content) VALUES (?, ?, ?, ?)',
+	).run(
+		1,
+		now,
+		now,
+		JSON.stringify({
+			startedAt: publishedAt,
+			resolvedAt: publishedAt,
+			components: ['app'],
+		}),
+	)
+	const startedAt = '2026-10-11T09:00:00.000Z'
+	const resolvedAt = '2026-10-11T12:30:00.000Z'
+	const attach = parseManualIncidentAction({
+		action: 'attach',
+		confirmPublic: true,
+		id: 1,
+		actor: 'site-admin-id',
+		component: 'jobs',
+		windows: [
+			{ startedAt: '2026-10-11T12:00:00.000Z', resolvedAt },
+			{ startedAt, resolvedAt: '2026-10-11T09:15:00.000Z' },
+		],
+	})!
+	expect(await store.changeManualIncident(attach)).toMatchObject({ ok: true })
+	expect(await store.getIncidentWindow({ kind: 'manual', id: 1 })).toEqual({
+		kind: 'manual',
+		id: 1,
+		startedAt,
+		resolvedAt,
+		components: ['app', 'jobs'],
+	})
+})
 
 test('deleteIncident removes a resolved incident and clears its day', async () => {
 	const { db, store } = createStore()
@@ -194,4 +724,59 @@ test('deleteIncident refuses open and unknown incidents', async () => {
 	})
 	expect(db.prepare(`SELECT id FROM incidents`).all()).toEqual([{ id: openId }])
 	expect(dailyFailed(db, 'app_db', '2026-10-12')).toBe(2)
+})
+
+test('origin HTTP 503 does not open storage incidents', async () => {
+	const { db, store } = createStore()
+	const fetchImpl = (async (input: RequestInfo | URL) => {
+		const url = typeof input === 'string' ? input : input.toString()
+		if (url.startsWith('https://kody.codes/health/components')) {
+			return new Response(null, { status: 503 })
+		}
+		if (url.startsWith('https://kody.codes/health')) {
+			return new Response(null, { status: 503 })
+		}
+		if (url.startsWith('https://kody.codes/mcp')) {
+			return new Response(null, { status: 503 })
+		}
+		if (url.startsWith('https://kody.run/__runtime/health')) {
+			return new Response(
+				JSON.stringify({
+					status: 'ok',
+					commitSha: 'abc123def4567890abcdef1234567890abcdef12',
+				}),
+			)
+		}
+		if (url.startsWith('https://kody-jobs.internal/health/components')) {
+			return new Response(
+				JSON.stringify({
+					ok: true,
+					components: [{ id: 'jobs_db', ok: true, latencyMs: 1 }],
+				}),
+			)
+		}
+		if (url.startsWith('https://kody-jobs.internal/health')) {
+			return new Response(
+				JSON.stringify({
+					ok: true,
+					commit: 'abc123def4567890abcdef1234567890abcdef12',
+				}),
+			)
+		}
+		return new Response(null, { status: 503 })
+	}) as typeof fetch
+	vi.stubGlobal('fetch', fetchImpl)
+
+	for (let tick = 0; tick < 3; tick += 1) {
+		await store.runProbes()
+	}
+
+	expect(
+		db.prepare(`SELECT component FROM incidents ORDER BY component`).all(),
+	).toEqual([{ component: 'app' }, { component: 'mcp' }])
+	expect(
+		db
+			.prepare(`SELECT COUNT(*) AS n FROM samples WHERE component = 'app_db'`)
+			.get(),
+	).toEqual({ n: 0 })
 })

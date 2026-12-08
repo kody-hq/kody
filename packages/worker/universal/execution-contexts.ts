@@ -1,12 +1,14 @@
+import { ecpMaxChainContexts } from '@kody-internal/shared/execution-context-protocol/frames.ts'
 /**
- * Website contract for execution contexts: the list, detail and chain shapes
- * the API returns (docs/design execution-contexts-ui-plan section 12), plus the
- * pure chain helpers and labels the page uses. Kody cloud is always the last
- * chain entry; contexts are ordered above it.
+ * Website contracts and helpers for context pages and chains. If a chain
+ * includes Kody cloud, it is last.
  */
 
-export const maxChainContexts = 3
+export const maxChainContexts = ecpMaxChainContexts
 const unutilizedNamedMax = 3
+
+export const executionContextListDefaultLimit = 20
+export const executionContextListMaxLimit = 100
 const revokedVisibleDays = 30
 
 const executionContextUnusableReasons = [
@@ -99,12 +101,67 @@ export type ExecutionContextSharing = {
 	accessRoster?: ExecutionContextAccessRoster
 }
 
+export type ExecutionContextMachineAccessSubject =
+	| { kind: 'everyone' }
+	| { kind: 'team'; slug: string }
+	| { kind: 'user'; handle: string }
+	| { kind: 'profile'; id: string; name: string }
+
+export type ExecutionContextMachineAccessEntry = {
+	id: string
+	kind: 'shell' | 'command' | 'lan' | 'fs'
+	name: string
+	description: string | null
+	/** Host folders are never shared. */
+	shareable: boolean
+	/** Set for people who manage the machine. Empty means no package limit. */
+	allowedPackages?: Array<{ id: string; name: string }>
+	grants: Array<{
+		grantId: string
+		subject: ExecutionContextMachineAccessSubject
+	}>
+}
+
+/**
+ * What the machine defines and who holds each entry. Someone who does not
+ * manage the machine gets only the entries granted to their own profiles.
+ */
+export type ExecutionContextMachineAccess = {
+	/** Only the operator shares with people, teams or everyone. */
+	canGrant: boolean
+	capabilities: Array<ExecutionContextMachineAccessEntry>
+	/** The viewer's own active profiles in this org. */
+	profiles: Array<{ id: string; name: string }>
+}
+
+export const machineAccessKindLabels: Record<
+	ExecutionContextMachineAccessEntry['kind'],
+	string
+> = {
+	shell: 'Unrestricted shell',
+	command: 'Named commands',
+	lan: 'Local network destinations',
+	fs: 'Host folders',
+}
+
+export function machineAccessSubjectLabel(
+	subject: ExecutionContextMachineAccessSubject,
+	orgSlug: string,
+) {
+	if (subject.kind === 'everyone') return `Everyone in @${orgSlug}`
+	if (subject.kind === 'team') return `Team ${subject.slug}`
+	if (subject.kind === 'profile') return `Profile ${subject.name}`
+	return `@${subject.handle}`
+}
+
 export type ExecutionContextGrantSummary = {
 	fs: number
 	fsMode?: 'read' | 'write'
 	egress: { mode: ExecutionContextEgressMode; hosts?: number }
 	runtime: 'all' | 'none' | { mode: 'allowlist'; count: number }
 	timeoutMs: number
+	/** True when an explicit grant.limits.timeoutMs overrides every surface budget. */
+	timeoutMsExplicit?: boolean
 	/** Host commands (ADR 0093): on only after the machine opted in locally. */
 	commands?: boolean
 }
@@ -119,8 +176,21 @@ type ExecutionContextBoxEntry = {
 	resource: string | null
 }
 
+/** What the unrestricted shell was used for, from the audit log. */
+export type ExecutionContextShellUse = {
+	commands: number
+	/** Older shell commands exist beyond the ones counted. */
+	more: boolean
+	adHocCommands: number
+	packages: Array<{ id: string; name: string; commands: number }>
+	programs: Array<{ program: string; commands: number; needShell: number }>
+	morePrograms: number
+}
+
 export type ExecutionContextListItem = {
 	/** The viewer's own excess-access notice (ADR 0096). */
+	/** The operator's undismissed notice that the shell has no package list. */
+	openShell?: { fingerprint: string; use?: ExecutionContextShellUse }
 	elevation?: {
 		fingerprint: string
 		dismissed: boolean
@@ -152,6 +222,11 @@ export type ExecutionContextListItem = {
 	revokedAt: string | null
 	/** Server-side pause: routing skips the context until it is resumed. */
 	paused?: ExecutionContextPause | null
+	hopRecording?: {
+		enabled: boolean
+		expiresAt: string | null
+		remainingMs: number
+	}
 	canPause?: boolean
 	canResume?: boolean
 	canControlDaemon?: boolean
@@ -304,11 +379,15 @@ export type ExecutionContextsPageData =
 			enabled: true
 			orgSlug: string
 			personalOrg: boolean
-			teams: Array<{ slug: string; name: string; orgSlug: string }>
-			attachableOrgs: Array<{ slug: string; name?: string }>
 			contexts: Array<ExecutionContextListItem>
+			/** The page's cursor; null on the first page. */
+			cursor: string | null
+			/** Cursor for the next page; null when this page is the last. */
+			nextCursor: string | null
 			chain: ExecutionChain
 			unutilized: ExecutionContextUnutilized | null
+			/** Resolved context details for chain entries outside this page. */
+			chainContexts: Array<ExecutionContextListItem>
 			selected: ExecutionContextListItem | null
 			selectedMissing: boolean
 	  }
@@ -599,8 +678,12 @@ export function runtimeLabel(runtime: ExecutionContextGrantSummary['runtime']) {
 	return runtime.count === 0 ? 'none' : `${runtime.count} allowed`
 }
 
-function timeoutLabel(timeoutMs: number) {
-	return `${Math.round(timeoutMs / 1000)} s`
+function timeoutLabel(
+	grant: Pick<ExecutionContextGrantSummary, 'timeoutMs' | 'timeoutMsExplicit'>,
+) {
+	if (grant.timeoutMsExplicit === false) return 'matches cloud'
+	const seconds = `${Math.round(grant.timeoutMs / 1000)} s`
+	return grant.timeoutMsExplicit ? `${seconds} (override)` : seconds
 }
 
 /** Compact grants cell for the table. */
@@ -613,7 +696,7 @@ export function grantSummaryCell(grant: ExecutionContextGrantSummary) {
 		pluralize(grant.fs, 'path'),
 		egress,
 		`Kody APIs: ${runtimeLabel(grant.runtime)}`,
-		timeoutLabel(grant.timeoutMs),
+		timeoutLabel(grant),
 	].join(' · ')
 }
 
@@ -623,7 +706,7 @@ export function grantSummaryDetail(grant: ExecutionContextGrantSummary) {
 		`Filesystem: ${pluralize(grant.fs, 'path')}`,
 		`Egress: ${egressLabel(grant.egress.mode)}`,
 		`Kody APIs: ${runtimeLabel(grant.runtime)}`,
-		`Timeout: ${timeoutLabel(grant.timeoutMs)}`,
+		`Timeout: ${timeoutLabel(grant)}`,
 		`Commands: ${grant.commands ? 'on' : 'off'}`,
 	].join(' · ')
 }
@@ -907,8 +990,15 @@ const executionContextAuditLabels: Record<string, string> = {
 	chain_removed: 'Removed from a chain',
 	commands_enabled: 'Commands turned on (on the machine)',
 	commands_disabled: 'Commands turned off',
+	machine_capabilities_changed:
+		'Machine access definitions changed (on the machine)',
 	command_started: 'Command started',
 	command_finished: 'Command finished',
+	lan_used: 'Local network destination used',
+	fs_used: 'Host folder used',
+	machine_access_granted: 'Machine access shared',
+	machine_access_revoked: 'Machine access taken back',
+	machine_access_packages_changed: 'Machine access packages changed',
 	run_cancelled: 'Run cancelled',
 	paused: 'Paused',
 	resumed: 'Resumed',

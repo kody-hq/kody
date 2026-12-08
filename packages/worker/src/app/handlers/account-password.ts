@@ -12,7 +12,7 @@ import { checkRateLimit } from '#app/rate-limit.ts'
 import {
 	auditDatabaseFromEnv,
 	getRequestIp,
-	logAuditEvent,
+	deferAuditEvent,
 } from '#worker/audit-log.ts'
 import { createDb, usersTable } from '#worker/db.ts'
 import { isUsablePasswordHash } from '#worker/identity/usable-password.ts'
@@ -87,7 +87,7 @@ export async function changeAccountPassword({
 	const newPassword = parsed.success ? parsed.value.newPassword : ''
 
 	if (!parsed.success || !newPassword) {
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'auth',
 			action: 'password_change',
@@ -105,7 +105,7 @@ export async function changeAccountPassword({
 
 	const passwordError = getPasswordPolicyError(newPassword)
 	if (passwordError) {
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'auth',
 			action: 'password_change',
@@ -132,7 +132,7 @@ export async function changeAccountPassword({
 		passwordChangeRateLimitConfig,
 	)
 	if (!rateLimit.allowed) {
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'auth',
 			action: 'password_change',
@@ -154,7 +154,7 @@ export async function changeAccountPassword({
 	const hasUsablePassword = isUsablePasswordHash(userRecord.password_hash)
 	if (hasUsablePassword) {
 		if (!currentPassword) {
-			void logAuditEvent({
+			deferAuditEvent({
 				db: auditDatabaseFromEnv(env),
 				category: 'auth',
 				action: 'password_change',
@@ -174,7 +174,7 @@ export async function changeAccountPassword({
 			userRecord.password_hash,
 		)
 		if (!passwordValid) {
-			void logAuditEvent({
+			deferAuditEvent({
 				db: auditDatabaseFromEnv(env),
 				category: 'auth',
 				action: 'password_change',
@@ -194,7 +194,7 @@ export async function changeAccountPassword({
 			}
 		}
 		if (currentPassword === newPassword) {
-			void logAuditEvent({
+			deferAuditEvent({
 				db: auditDatabaseFromEnv(env),
 				category: 'auth',
 				action: 'password_change',
@@ -239,7 +239,7 @@ export async function changeAccountPassword({
 	}
 
 	if (!result.ok) {
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'auth',
 			action: 'password_change',
@@ -268,7 +268,7 @@ export async function changeAccountPassword({
 		}
 	}
 
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(env),
 		category: 'auth',
 		action: 'password_change',

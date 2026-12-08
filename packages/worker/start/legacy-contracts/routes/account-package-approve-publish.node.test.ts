@@ -25,7 +25,6 @@ const loaderData: AccountPackageApprovePublishLoaderData = {
 	filesHref: '/@kodykoala/gmail-drafts/tree/main',
 	packageHref: '/@kodykoala/gmail-drafts',
 	listing: null,
-	listingWillLagAfterPromote: false,
 	secretMountCompatNotice: null,
 	allowedPackagesPublishNotice: null,
 	diff: {
@@ -41,7 +40,31 @@ const loaderData: AccountPackageApprovePublishLoaderData = {
 	},
 }
 
-test('approve-publish SSR renders the promote card without a browser location', async () => {
+test('approve publish renders the existing oidc-jwt webhook warning as a publish notice', async () => {
+	const notice =
+		'Warning: Pin the claim that identifies the token sender. See https://kody.codes/docs/credentials#webhook-verification.'
+	const html = await renderToString(
+		jsx(AccountPackageApprovePublishRoute, {
+			payload: {
+				...loaderData,
+				package: {
+					...loaderData.package,
+					name: '@acme/push',
+					kodyId: 'push',
+					lockedAt: null,
+				},
+				oidcWebhookPublishNotice: notice,
+			},
+			username: 'acme',
+			kodyId: 'push',
+		}),
+		'/@acme/push/approve-publish',
+	)
+	expect(html).toContain('data-testid="oidc-webhook-publish-notice"')
+	expect(html).toContain(notice)
+})
+
+test('protected package approval URL directs owners to merge requests', async () => {
 	// Workers SSR has no `location` global. The previous setup-phase read of
 	// `location.pathname` threw and streamed a blank document for the
 	// documented locked-package approval_url.
@@ -56,7 +79,7 @@ test('approve-publish SSR renders the promote card without a browser location', 
 		approvePublishHref,
 	)
 
-	expect(html).toContain('Approve package publish')
+	expect(html).toContain('Review merge requests')
 	expect(html).toContain('data-testid="package-approve-publish-card"')
 	expect(html).toContain('@kodykoala/gmail-drafts')
 	// Commit ids live in a collapsed Details disclosure; the slug is gone.
@@ -73,7 +96,8 @@ test('approve-publish SSR renders the promote card without a browser location', 
 		'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
 	)
 	expect(html).not.toContain('Kody id')
-	expect(html).toContain('Promote this commit')
+	expect(html).toContain('Push changes to a branch and open a merge request.')
+	expect(html).not.toContain('data-testid="approve-package-publish"')
 	expect(html).toContain('Browse published files')
 	expect(html).toContain('data-testid="package-publish-diff"')
 	expect(html).toContain('README.md')
@@ -95,7 +119,6 @@ test('unlocked approve-publish SSR offers Publish HEAD', async () => {
 
 	expect(html).toContain('Publish HEAD')
 	expect(html).toContain('data-testid="approve-package-publish"')
-	expect(html).not.toContain('Promote this commit')
 })
 
 test('approve-publish with nothing pending uses a plain up-to-date title', async () => {
@@ -103,6 +126,7 @@ test('approve-publish with nothing pending uses a plain up-to-date title', async
 		jsx(AccountPackageApprovePublishRoute, {
 			payload: {
 				...loaderData,
+				package: { ...loaderData.package, lockedAt: null },
 				pendingCommit: loaderData.publishedCommit,
 				alreadyPublished: true,
 				pendingIsDefaultHead: true,
@@ -121,7 +145,6 @@ test('approve-publish with nothing pending uses a plain up-to-date title', async
 	expect(html).toContain('data-testid="approve-publish-empty-state"')
 	expect(html).toContain('You are all caught up.')
 	expect(html).not.toContain('Current published commit')
-	expect(html).not.toContain('Commit to promote')
 	expect(html).not.toContain('HEAD to publish')
 	expect(html).not.toContain('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa')
 	expect(html).toContain('Back to package')
@@ -150,20 +173,22 @@ test('approve-publish for an already-published commit pin does not claim HEAD is
 	expect(html).not.toContain('No unpublished commit is waiting')
 })
 
-test('approve-publish holds Promote while publish checks run for the commit', async () => {
+test('approve-publish holds Publish HEAD while checks run for an unlocked commit', async () => {
 	const html = await renderToString(
 		jsx(AccountPackageApprovePublishRoute, {
-			payload: loaderData,
+			payload: {
+				...loaderData,
+				package: { ...loaderData.package, lockedAt: null },
+			},
 			username: 'kodykoala',
 			kodyId: 'gmail-drafts',
 		}),
 		approvePublishHref,
 	)
 	expect(html).toContain('data-testid="approve-publish-checks-running"')
-	const promote = html.slice(
-		html.lastIndexOf('<button', html.indexOf('Promote this commit')),
-	)
-	expect(promote.slice(0, promote.indexOf('>'))).toContain('disabled')
+	const actionIndex = html.indexOf('data-testid="approve-package-publish"')
+	const publish = html.slice(html.lastIndexOf('<button', actionIndex))
+	expect(publish.slice(0, publish.indexOf('>'))).toContain('disabled')
 })
 
 test('approve-publish lists each publish check failure for a commit that cannot publish', async () => {
@@ -175,7 +200,7 @@ test('approve-publish lists each publish check failure for a commit that cannot 
 				status: 'failed',
 				failedChecks: [{ kind: 'credentials', message: failure }],
 			},
-			locked: true,
+			locked: false,
 		}),
 		approvePublishHref,
 	)
@@ -183,4 +208,37 @@ test('approve-publish lists each publish check failure for a commit that cannot 
 	expect(html).toContain('Publish checks failed for this commit')
 	expect(html).toContain('credentials')
 	expect(html).toContain('Credential stamp publish gate')
+})
+
+test('protected merge-request checks explain when checks run and preserve real results', async () => {
+	const mergeRequestsUrl = 'https://kody.test/merge-requests'
+	const protectedRefusal = await renderToString(
+		jsx(PublishChecksPanel, {
+			state: {
+				status: 'unavailable',
+				error: `This package is protected. Push changes to a branch and open a merge request: ${mergeRequestsUrl}`,
+			},
+			locked: true,
+		}),
+		approvePublishHref,
+	)
+	expect(protectedRefusal).toContain(
+		'data-testid="approve-publish-checks-protected"',
+	)
+	expect(protectedRefusal).toContain(
+		'Checks run on the merge result when you merge.',
+	)
+
+	const realFailure = await renderToString(
+		jsx(PublishChecksPanel, {
+			state: {
+				status: 'failed',
+				failedChecks: [{ kind: 'credentials', message: 'Check failed.' }],
+			},
+			locked: true,
+		}),
+		approvePublishHref,
+	)
+	expect(realFailure).toContain('data-testid="approve-publish-checks-failed"')
+	expect(realFailure).toContain('Check failed.')
 })

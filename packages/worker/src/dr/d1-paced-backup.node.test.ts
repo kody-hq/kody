@@ -5,16 +5,20 @@ import { expect, test, vi } from 'vitest'
 import {
 	pacedD1RetentionTierForDay,
 	pacedD1SealedDataKey,
+	pacedD1SealedDataPartKey,
 	pacedD1SealedIndexKey,
+	pacedD1SealedIndexPartKey,
 	pacedD1SealedManifestKey,
 	pacedD1StagingDataKey,
 	pacedD1StagingDataPartKey,
+	pacedD1StagingIndexKey,
 	pacedD1StagingIndexPartKey,
 	pacedD1StagingManifestKey,
 	pacedD1StagingProgressKey,
 	parsePacedD1NightManifest,
 	parsePacedD1ProgressCursor,
 } from '@kody-internal/shared/backup-d1-paced.ts'
+import { sha256HexOfText } from '@kody-internal/shared/backup-d1-paced-encode.ts'
 import {
 	DrBackupPreconditionFailedError,
 	type DrBackupS3Client,
@@ -22,17 +26,24 @@ import {
 } from '#worker/dr/backup-s3.ts'
 import {
 	d1PacedBackupPartMaxBytes,
+	d1PacedBackupRunTimeBudgetMs,
 	d1PacedBackupTickByteBudget,
 	parseD1PacedSources,
 	resolvePacedD1Binding,
 	runD1PacedBackupTick,
 	runD1PacedBackupWatchdogTick,
+	runD1PacedFreshnessTick,
 	shouldRunD1PacedBackupCatchUpCron,
 	shouldRunD1PacedBackupCron,
 	shouldRunD1PacedBackupWatchdogCron,
 	shouldRunD1PacedFreshnessCron,
 	shouldRunD1PacedRestoreDrillCron,
 } from '#worker/dr/d1-paced-backup.ts'
+import { isD1PacedBackupConfigured } from '#worker/dr/d1-paced-backup-schedule.ts'
+import {
+	D1PacedBackupLeaseLostError,
+	claimD1PacedBackupLease,
+} from '#worker/dr/d1-paced-backup-lease.ts'
 import { sealPacedD1SourceNight } from '#worker/dr/d1-paced-backup-seal.ts'
 import {
 	D1PacedRestoreDrillError,
@@ -43,7 +54,10 @@ import {
 	readLatestD1PacedRestoreDrill,
 	setD1PacedRestoreDrillSourceActive,
 } from '#worker/dr/d1-paced-restore-drill-progress.ts'
-import { collectD1PacedStatus } from '#worker/dr/d1-paced-status.ts'
+import {
+	collectD1PacedStatus,
+	handleD1PacedForceFullBaseRequest,
+} from '#worker/dr/d1-paced-status.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 
 const day = '2026-10-24'
@@ -121,6 +135,18 @@ function seedSqlite(rowCount = 3) {
 	return sqlite
 }
 
+/** APP_DB holds the scheduled lane leases the paced backup tick claims. */
+function createAppD1(sqlite: DatabaseSync) {
+	sqlite.exec(`
+		CREATE TABLE scheduled_lane_leases (
+			lane TEXT PRIMARY KEY,
+			holder TEXT NOT NULL,
+			expires_at TEXT NOT NULL
+		);
+	`)
+	return createD1FromSqlite(sqlite)
+}
+
 function sourcesJson(
 	entries: Array<{ binding: string; name: string; id: string }>,
 ) {
@@ -129,7 +155,6 @@ function sourcesJson(
 
 function createEnv(overrides: Record<string, unknown> = {}) {
 	return {
-		DR_D1_PACED_BACKUP_ENABLED: 'true',
 		DR_D1_PACED_RESTORE_DRILL_ENABLED: 'true',
 		DR_BACKUP_ACCOUNT_ID: 'acct',
 		DR_BACKUP_BUCKET_NAME: 'bucket',
@@ -138,7 +163,7 @@ function createEnv(overrides: Record<string, unknown> = {}) {
 		DR_D1_PACED_SOURCES: sourcesJson([
 			{ binding: 'APP_DB', name: 'kody', id: appId },
 		]),
-		APP_DB: createD1FromSqlite(seedSqlite()),
+		APP_DB: createAppD1(seedSqlite()),
 		AUDIT_DB: createD1FromSqlite(seedSqlite(1)),
 		...overrides,
 	} as unknown as Env
@@ -199,12 +224,17 @@ test('parseD1PacedSources requires UUID ids and known bindings', () => {
 	).toThrow(/UUID/)
 })
 
-test('not configured skips without touching S3', async () => {
+test('DR S3 credentials alone configure the paced lane', () => {
+	expect(isD1PacedBackupConfigured(createEnv() as unknown as Env)).toBe(true)
+	expect(isD1PacedBackupConfigured({} as unknown as Env)).toBe(false)
+})
+
+test('missing DR S3 credentials skip without touching S3', async () => {
 	const { client, objects } = createMemoryS3()
 	const putSpy = vi.spyOn(client, 'put')
 	expect(
 		await runD1PacedBackupTick({
-			env: { DR_D1_PACED_BACKUP_ENABLED: 'false' } as unknown as Env,
+			env: {} as unknown as Env,
 			now: at('01:00'),
 			s3: client,
 		}),
@@ -212,7 +242,6 @@ test('not configured skips without touching S3', async () => {
 	expect(
 		await runD1PacedBackupTick({
 			env: {
-				DR_D1_PACED_BACKUP_ENABLED: 'true',
 				DR_BACKUP_ACCOUNT_ID: 'acct',
 				DR_BACKUP_BUCKET_NAME: 'bucket',
 				DR_BACKUP_ACCESS_KEY_ID: 'key',
@@ -240,7 +269,7 @@ test('one full night writes a shadow staging manifest and seals it', async () =>
 		skipped: false,
 		manifestsWritten: 1,
 		nightsSealed: 1,
-		tablesCompleted: 1,
+		tablesCompleted: 2,
 		day,
 	})
 	const raw = await client.getText(pacedD1StagingManifestKey(day, 'kody'))
@@ -248,7 +277,10 @@ test('one full night writes a shadow staging manifest and seals it', async () =>
 	const manifest = parsePacedD1NightManifest(JSON.parse(raw!.text))
 	expect(manifest.shadow).toBe(true)
 	expect(manifest.databaseId).toBe(appId)
-	expect(Object.keys(manifest.tables)).toEqual(['items'])
+	expect(Object.keys(manifest.tables)).toEqual([
+		'items',
+		'scheduled_lane_leases',
+	])
 	expect(manifest.tables.items?.mode).toBe('full')
 	expect(manifest.tables.items?.count).toBe(3)
 	// Finalize always leaves a parts pointer (never a monolithic TSV body).
@@ -308,7 +340,7 @@ test('byte-capped part flush keeps buffer bounded and resumes after crash', asyn
 			.run(`i${i}`, body)
 	}
 	const env = createEnv({
-		APP_DB: createD1FromSqlite(sqlite),
+		APP_DB: createAppD1(sqlite),
 	})
 	let peakBuffered = 0
 	const partMaxBytes = 8_000
@@ -400,7 +432,7 @@ test('full base past the old 8 MiB tick cap finishes in one tick with bounded pa
 	expect(rowCount * body.length).toBeLessThan(d1PacedBackupTickByteBudget)
 
 	const result = await runD1PacedBackupTick({
-		env: createEnv({ APP_DB: createD1FromSqlite(sqlite) }),
+		env: createEnv({ APP_DB: createAppD1(sqlite) }),
 		now: at('01:00'),
 		s3: client,
 		walkerOpts: { minGapMs: 0, sleep: async () => {} },
@@ -428,7 +460,7 @@ test('full base past the old 8 MiB tick cap finishes in one tick with bounded pa
 test('resume mid-table continues from lastRowid across ticks', async () => {
 	const { client, objects } = createMemoryS3()
 	const env = createEnv({
-		APP_DB: createD1FromSqlite(seedSqlite(6)),
+		APP_DB: createAppD1(seedSqlite(6)),
 	})
 	let nowMs = 0
 	const first = await runD1PacedBackupTick({
@@ -543,7 +575,7 @@ test('seal resume skips already-sealed tables instead of re-verifying them', asy
 		.prepare(`INSERT INTO _rate_limits (key, count) VALUES (?, ?)`)
 		.run('x', 1)
 	const env = createEnv({
-		APP_DB: createD1FromSqlite(sqlite),
+		APP_DB: createAppD1(sqlite),
 	})
 	await runD1PacedBackupTick({
 		env,
@@ -600,7 +632,7 @@ test('seal resume skips already-sealed tables instead of re-verifying them', asy
 	})
 	expect(finished).toMatchObject({
 		complete: true,
-		tablesSealed: 2,
+		tablesSealed: 3,
 	})
 	expect(objects.has(notesDataKey)).toBe(true)
 	expect(objects.has(notesIndexKey)).toBe(true)
@@ -616,7 +648,7 @@ test('catch-up seeds today after finishing a stranded older night', async () => 
 	const { client } = createMemoryS3()
 	const olderDay = '2026-10-23'
 	const env = createEnv({
-		APP_DB: createD1FromSqlite(seedSqlite(4)),
+		APP_DB: createAppD1(seedSqlite(4)),
 	})
 	let nowMs = 0
 	const stranded = await runD1PacedBackupTick({
@@ -663,7 +695,7 @@ test('catch-up seeds today after finishing a stranded older night', async () => 
 test('delta night reuses previous staging manifest and index', async () => {
 	const { client } = createMemoryS3()
 	const sqlite = seedSqlite(2)
-	const env = createEnv({ APP_DB: createD1FromSqlite(sqlite) })
+	const env = createEnv({ APP_DB: createAppD1(sqlite) })
 	const baseDay = '2026-10-23' // Friday
 	const nextDay = '2026-10-24' // Saturday — daily / delta (Sunday forces full)
 	await runD1PacedBackupTick({
@@ -692,6 +724,120 @@ test('delta night reuses previous staging manifest and index', async () => {
 		(manifest.tables.items?.upserts ?? 0) +
 			(manifest.tables.items?.deletes ?? 0),
 	).toBeGreaterThan(0)
+})
+
+test('delta resume seeks the previous index part instead of rereading from part 0', async () => {
+	const { client, objects } = createMemoryS3()
+	const sqlite = new DatabaseSync(':memory:')
+	sqlite.exec(`
+		CREATE TABLE items (
+			id TEXT PRIMARY KEY NOT NULL,
+			body TEXT NOT NULL
+		);
+	`)
+	const rowCount = 60
+	const insert = sqlite.prepare(`INSERT INTO items (id, body) VALUES (?, ?)`)
+	for (let i = 1; i <= rowCount; i += 1) insert.run(`i${i}`, 'x'.repeat(500))
+	const env = createEnv({ APP_DB: createAppD1(sqlite) })
+	const baseDay = '2026-10-23' // Friday
+	const nextDay = '2026-10-24' // Saturday, a delta night
+	// Small parts so the previous night's index spans many part files, like
+	// the night after a weekly full base.
+	const base = await runD1PacedBackupTick({
+		env,
+		now: new Date(`${baseDay}T01:00:00.000Z`),
+		s3: client,
+		partMaxBytes: 2_000,
+		walkerOpts: { ...fastWalker, minPage: 2, maxPage: 2 },
+	})
+	expect(base.nightsSealed).toBe(1)
+	const prevIndexPartKeyPattern = new RegExp(
+		`/${baseDay}/.*index/items\\.parts/`,
+	)
+	const prevIndexParts = [...objects.keys()].filter(
+		(key) => key.startsWith('daily/') && prevIndexPartKeyPattern.test(key),
+	).length
+	expect(prevIndexParts).toBeGreaterThan(10)
+
+	sqlite
+		.prepare(`UPDATE items SET body = ? WHERE id = ?`)
+		.run('changed', `i${rowCount - 5}`)
+	sqlite.prepare(`DELETE FROM items WHERE id = ?`).run('i30')
+
+	const reference = createMemoryS3()
+	for (const [key, value] of objects) reference.objects.set(key, value)
+	await runD1PacedBackupTick({
+		env,
+		now: new Date(`${nextDay}T01:00:00.000Z`),
+		s3: reference.client,
+		walkerOpts: fastWalker,
+	})
+	await sqlite.exec(`DELETE FROM scheduled_lane_leases`)
+
+	let prevIndexReads = 0
+	const getBytes = client.getBytes.bind(client)
+	client.getBytes = async (key) => {
+		if (prevIndexPartKeyPattern.test(key)) prevIndexReads += 1
+		return await getBytes(key)
+	}
+	let nowMs = 0
+	const perTickReads: Array<number> = []
+	let ticks = 0
+	while (ticks < 200) {
+		ticks += 1
+		prevIndexReads = 0
+		const tick = await runD1PacedBackupTick({
+			env,
+			now: new Date(`${nextDay}T01:00:00.000Z`),
+			s3: client,
+			walkerOpts: {
+				minPage: 2,
+				maxPage: 2,
+				minGapMs: 0,
+				budgetMs: 50,
+				sleep: async () => {
+					nowMs += 100
+				},
+				now: () => nowMs,
+			},
+		})
+		perTickReads.push(prevIndexReads)
+		if (tick.manifestsWritten === 1) break
+	}
+	// One page per tick, so the night takes many resumes.
+	expect(ticks).toBeGreaterThan(20)
+	// Each resume reads only the part under the cursor and the next one,
+	// never the whole previous index again.
+	expect(Math.max(...perTickReads)).toBeLessThanOrEqual(2)
+
+	const manifestKey = pacedD1StagingManifestKey(nextDay, 'kody')
+	const resumed = parsePacedD1NightManifest(
+		JSON.parse((await client.getText(manifestKey))!.text),
+	)
+	const oneTick = parsePacedD1NightManifest(
+		JSON.parse((await reference.client.getText(manifestKey))!.text),
+	)
+	expect(resumed.tables.items?.mode).toBe('delta')
+	expect(resumed.tables.items).toMatchObject({
+		count: rowCount - 1,
+		upserts: 1,
+		deletes: 1,
+		checksum: oneTick.tables.items?.checksum,
+	})
+	const deltaLines = async (store: ReturnType<typeof createMemoryS3>) => {
+		const dataPrefix = `staging/${nextDay}/d1-paced/kody/data/items.parts/`
+		const lines: Array<string> = []
+		for (const key of [...store.objects.keys()].filter((key) =>
+			key.startsWith(dataPrefix),
+		)) {
+			const text = (await store.client.getText(key))!.text
+			lines.push(...text.split('\n').filter(Boolean))
+		}
+		return lines.sort()
+	}
+	const resumedLines = await deltaLines({ client, objects })
+	expect(resumedLines).toEqual(await deltaLines(reference))
+	expect(resumedLines.filter((line) => line.startsWith('D\t'))).toHaveLength(1)
 })
 
 test('missing JOBS_DB binding is skipped without failing the tick', async () => {
@@ -744,6 +890,45 @@ test('watchdog passes on the first sealed night without yesterday', async () => 
 	})
 })
 
+test('a seal still running at 06:15 waits for freshness after the grace hour', async () => {
+	const { client, objects } = createMemoryS3()
+	const env = createEnv()
+	await runD1PacedBackupTick({
+		env,
+		now: at('01:00'),
+		s3: client,
+		walkerOpts: fastWalker,
+	})
+	objects.delete(
+		pacedD1SealedManifestKey(pacedD1RetentionTierForDay(day), appId, day),
+	)
+	await expect(
+		runD1PacedBackupWatchdogTick({ env, now: at('06:15'), s3: client }),
+	).resolves.toMatchObject({
+		skipped: true,
+		reason: 'seal-pending',
+		missingSealedSources: 0,
+		sealPendingSources: 1,
+	})
+	await expect(
+		runD1PacedFreshnessTick({ env, now: at('11:45'), s3: client }),
+	).resolves.toMatchObject({ skipped: true, missingSealedSources: 0 })
+	await expect(
+		runD1PacedFreshnessTick({ env, now: at('12:45'), s3: client }),
+	).rejects.toThrow(`paced D1 sealed night missing: kody:${day}`)
+})
+
+test("watchdog pages when tonight's walk never staged a source", async () => {
+	const { client } = createMemoryS3()
+	await expect(
+		runD1PacedBackupWatchdogTick({
+			env: createEnv(),
+			now: at('06:15'),
+			s3: client,
+		}),
+	).rejects.toThrow(`kody:staging:${day}, kody:sealed:${day}`)
+})
+
 test('catch-up reseals a day that has staging but no sealed manifest', async () => {
 	const { client, objects } = createMemoryS3()
 	const env = createEnv()
@@ -785,7 +970,7 @@ async function sealTwoSourcesForDrill() {
 	const { client } = createMemoryS3()
 	const appSqlite = seedSqlite()
 	const env = createEnv({
-		APP_DB: createD1FromSqlite(appSqlite),
+		APP_DB: createAppD1(appSqlite),
 		DR_D1_PACED_SOURCES: sourcesJson([
 			{ binding: 'APP_DB', name: 'kody', id: appId },
 			{ binding: 'AUDIT_DB', name: 'kody-audit', id: auditId },
@@ -816,7 +1001,7 @@ const sundayAt = (time: string) => new Date(`2026-10-25T${time}:00.000Z`)
 test('restore drill verifies sealed night against live counts', async () => {
 	const { client } = createMemoryS3()
 	const appSqlite = seedSqlite()
-	const env = createEnv({ APP_DB: createD1FromSqlite(appSqlite) })
+	const env = createEnv({ APP_DB: createAppD1(appSqlite) })
 	await runD1PacedBackupTick({
 		env,
 		now: at('01:00'),
@@ -1038,7 +1223,7 @@ test('paced status reports staging and sealed presence', async () => {
 	const { client } = createMemoryS3()
 	const appSqlite = seedSqlite()
 	applyDrillProgressMigration(appSqlite)
-	const env = createEnv({ APP_DB: createD1FromSqlite(appSqlite) })
+	const env = createEnv({ APP_DB: createAppD1(appSqlite) })
 	expect(
 		await collectD1PacedStatus({ env, now: at('01:00'), s3: client }),
 	).toMatchObject({
@@ -1071,4 +1256,612 @@ test('paced status reports staging and sealed presence', async () => {
 		sealedPresent: true,
 		bound: true,
 	})
+})
+
+function seedWideItems(rowCount: number) {
+	const sqlite = new DatabaseSync(':memory:')
+	sqlite.exec(
+		`CREATE TABLE items (id TEXT PRIMARY KEY NOT NULL, body TEXT NOT NULL);`,
+	)
+	for (let i = 1; i <= rowCount; i += 1) {
+		sqlite
+			.prepare(`INSERT INTO items (id, body) VALUES (?, ?)`)
+			.run(`i${i}`, 'x'.repeat(2000))
+	}
+	return sqlite
+}
+
+function gate() {
+	let open!: () => void
+	const opened = new Promise<void>((resolve) => (open = resolve))
+	return { open, opened }
+}
+
+/** A tick that stops inside its first page until `resume.open()` is called. */
+function startPausedTick(input: {
+	env: Env
+	client: DrBackupS3Client
+	now: Date
+	pageSize: number
+}) {
+	const paused = gate()
+	const resume = gate()
+	let pages = 0
+	const tick = runD1PacedBackupTick({
+		env: input.env,
+		now: input.now,
+		s3: input.client,
+		partMaxBytes: 8_000,
+		walkerOpts: {
+			minPage: input.pageSize,
+			maxPage: input.pageSize,
+			minGapMs: 0,
+			sleep: async () => {},
+			onPage: async () => {
+				pages += 1
+				if (pages !== 1) return
+				paused.open()
+				await resume.opened
+			},
+		},
+	})
+	return { tick, paused: paused.opened, resume: resume.open }
+}
+
+async function runNightToSeal(input: {
+	env: Env
+	client: DrBackupS3Client
+	day: string
+}) {
+	for (let minute = 10; minute < 20; minute += 1) {
+		const result = await runD1PacedBackupTick({
+			env: input.env,
+			now: new Date(`${input.day}T01:${minute}:00.000Z`),
+			s3: input.client,
+			partMaxBytes: 8_000,
+			walkerOpts: { ...fastWalker, minPage: 2, maxPage: 2 },
+		})
+		if (result.nightsSealed > 0 || result.reason === 'already-complete') return
+	}
+	throw new Error(`night ${input.day} did not seal`)
+}
+
+async function drillItems(input: {
+	env: Env
+	client: DrBackupS3Client
+	day: string
+}) {
+	await runD1PacedRestoreDrillTick({
+		env: input.env,
+		now: new Date('2026-11-01T07:05:00.000Z'),
+		s3: input.client,
+		day: input.day,
+	}).catch(() => {})
+	const run = await readLatestD1PacedRestoreDrill(input.env.APP_DB)
+	return run?.sources[0]?.tables.find((table) => table.table === 'items')
+}
+
+test('a second backup tick skips while the first still holds the lane', async () => {
+	const { client } = createMemoryS3()
+	const sqlite = seedWideItems(40)
+	const env = createEnv({ APP_DB: createAppD1(sqlite) })
+	const baseDay = '2026-10-25'
+	const deltaDay = '2026-10-26'
+
+	const first = startPausedTick({
+		env,
+		client,
+		now: new Date(`${baseDay}T01:00:00.000Z`),
+		pageSize: 3,
+	})
+	await first.paused
+	const overlapping = await runD1PacedBackupTick({
+		env,
+		now: new Date(`${baseDay}T01:00:01.000Z`),
+		s3: client,
+		partMaxBytes: 8_000,
+		walkerOpts: { ...fastWalker, minPage: 2, maxPage: 2 },
+	})
+	expect(overlapping).toMatchObject({ skipped: true, reason: 'lease-held' })
+	first.resume()
+	await first.tick
+
+	await runNightToSeal({ env, client, day: baseDay })
+	await runNightToSeal({ env, client, day: deltaDay })
+	applyDrillProgressMigration(sqlite)
+	expect(await drillItems({ env, client, day: deltaDay })).toMatchObject({
+		manifestCount: 40,
+		restoredCount: 40,
+		ok: true,
+	})
+})
+
+test('a tick that outlived its lease stops before writing over the tick that took the lane', async () => {
+	vi.useFakeTimers({ toFake: ['Date'] })
+	try {
+		const { client } = createMemoryS3()
+		const sqlite = seedWideItems(40)
+		const env = createEnv({ APP_DB: createAppD1(sqlite) })
+		const baseDay = '2026-10-25'
+		const deltaDay = '2026-10-26'
+		vi.setSystemTime(new Date(`${baseDay}T01:00:00.000Z`))
+
+		const stale = startPausedTick({
+			env,
+			client,
+			now: new Date(`${baseDay}T01:00:00.000Z`),
+			pageSize: 3,
+		})
+		await stale.paused
+		// The stale tick hangs past its lease, so the next tick takes the lane
+		// and writes the same table from the same starting progress.
+		vi.setSystemTime(new Date(`${baseDay}T01:05:00.000Z`))
+		let pages = 0
+		const takeover = await runD1PacedBackupTick({
+			env,
+			now: new Date(`${baseDay}T01:05:00.000Z`),
+			s3: client,
+			partMaxBytes: 8_000,
+			walkerOpts: {
+				...fastWalker,
+				minPage: 2,
+				maxPage: 2,
+				onPage: () => {
+					pages += 1
+				},
+				shouldStop: () => pages >= 4,
+			},
+		})
+		expect(takeover).toMatchObject({ skipped: false, tablesCompleted: 0 })
+
+		stale.resume()
+		await expect(stale.tick).rejects.toBeInstanceOf(D1PacedBackupLeaseLostError)
+
+		await runNightToSeal({ env, client, day: baseDay })
+		vi.setSystemTime(new Date(`${deltaDay}T01:00:00.000Z`))
+		await runNightToSeal({ env, client, day: deltaDay })
+		const manifest = parsePacedD1NightManifest(
+			JSON.parse(
+				(await client.getText(pacedD1StagingManifestKey(deltaDay, 'kody')))!
+					.text,
+			),
+		)
+		expect(manifest.tables.items).toMatchObject({ count: 40, deletes: 0 })
+		applyDrillProgressMigration(sqlite)
+		expect(await drillItems({ env, client, day: deltaDay })).toMatchObject({
+			manifestCount: 40,
+			restoredCount: 40,
+			ok: true,
+		})
+	} finally {
+		vi.useRealTimers()
+	}
+})
+
+/**
+ * Repeat the last `items` part of a night as one more part, with the parts
+ * pointer and night manifest digests rewritten to match: the artifact shape
+ * two overlapping ticks used to leave behind.
+ */
+async function repeatLastItemsPart(input: {
+	objects: Map<string, { bytes: Uint8Array; etag: string }>
+	day: string
+	location: 'staging' | 'sealed'
+}) {
+	const tier = pacedD1RetentionTierForDay(input.day)
+	const sealed = input.location === 'sealed'
+	const keys = {
+		manifest: sealed
+			? pacedD1SealedManifestKey(tier, appId, input.day)
+			: pacedD1StagingManifestKey(input.day, 'kody'),
+		data: sealed
+			? pacedD1SealedDataKey(tier, appId, input.day, 'items')
+			: pacedD1StagingDataKey(input.day, 'kody', 'items'),
+		index: sealed
+			? pacedD1SealedIndexKey(tier, appId, input.day, 'items')
+			: pacedD1StagingIndexKey(input.day, 'kody', 'items'),
+		dataPart: (part: number) =>
+			sealed
+				? pacedD1SealedDataPartKey(tier, appId, input.day, 'items', part)
+				: pacedD1StagingDataPartKey(input.day, 'kody', 'items', part),
+		indexPart: (part: number) =>
+			sealed
+				? pacedD1SealedIndexPartKey(tier, appId, input.day, 'items', part)
+				: pacedD1StagingIndexPartKey(input.day, 'kody', 'items', part),
+	}
+	const readText = (key: string) =>
+		new TextDecoder().decode(input.objects.get(key)!.bytes)
+	const writeText = (key: string, text: string) => {
+		const bytes = encode(text)
+		input.objects.set(key, { bytes, etag: etagFor(bytes) })
+	}
+	const pointer = JSON.parse(readText(keys.data)) as {
+		partCount: number
+		dataSha256: string
+		indexSha256: string
+		dataPartDigests: Array<string>
+		indexPartDigests: Array<string>
+	}
+	const last = pointer.partCount - 1
+	input.objects.set(
+		keys.dataPart(last + 1),
+		input.objects.get(keys.dataPart(last))!,
+	)
+	input.objects.set(
+		keys.indexPart(last + 1),
+		input.objects.get(keys.indexPart(last))!,
+	)
+	pointer.partCount += 1
+	pointer.dataPartDigests.push(pointer.dataPartDigests[last]!)
+	pointer.indexPartDigests.push(pointer.indexPartDigests[last]!)
+	pointer.dataSha256 = await sha256HexOfText(
+		`${pointer.dataPartDigests.join('\n')}\n`,
+	)
+	pointer.indexSha256 = await sha256HexOfText(
+		`${pointer.indexPartDigests.join('\n')}\n`,
+	)
+	writeText(keys.data, `${JSON.stringify(pointer)}\n`)
+	writeText(keys.index, `${JSON.stringify(pointer)}\n`)
+	const manifest = JSON.parse(readText(keys.manifest)) as {
+		tables: Record<string, { dataSha256: string; indexSha256: string }>
+	}
+	manifest.tables.items!.dataSha256 = pointer.dataSha256
+	manifest.tables.items!.indexSha256 = pointer.indexSha256
+	writeText(keys.manifest, `${JSON.stringify(manifest)}\n`)
+}
+
+test('seal rejects a table index that repeats a rowid and writes nothing sealed for it', async () => {
+	const { client, objects } = createMemoryS3()
+	const env = createEnv({ APP_DB: createAppD1(seedWideItems(12)) })
+	await runNightToSeal({ env, client, day })
+	for (const key of objects.keys()) {
+		if (!key.startsWith('staging/')) objects.delete(key)
+	}
+	await repeatLastItemsPart({ objects, day, location: 'staging' })
+
+	await expect(
+		sealPacedD1SourceNight({
+			s3: client,
+			source: { binding: 'APP_DB', name: 'kody', id: appId },
+			day,
+		}),
+	).rejects.toThrow(
+		'paced D1 index for kody.items on 2026-10-24 is not strictly increasing: [9] follows [12]',
+	)
+	expect(
+		[...objects.keys()].filter((key) => !key.startsWith('staging/')),
+	).toEqual([])
+})
+
+test('restore drill counts a rowid the full base carries twice once, like a restore', async () => {
+	const { client, objects } = createMemoryS3()
+	const sqlite = seedWideItems(12)
+	const env = createEnv({ APP_DB: createAppD1(sqlite) })
+	const baseDay = '2026-10-25'
+	await runNightToSeal({ env, client, day: baseDay })
+	await repeatLastItemsPart({ objects, day: baseDay, location: 'sealed' })
+	applyDrillProgressMigration(sqlite)
+
+	expect(await drillItems({ env, client, day: baseDay })).toMatchObject({
+		manifestCount: 12,
+		restoredCount: 12,
+		ok: true,
+	})
+})
+
+function forceFullBaseRequest(day: string, secret = 'restore-secret') {
+	return new Request(
+		`https://kody.codes/__maintenance/dr-paced-force-full-base?day=${day}`,
+		{ method: 'POST', headers: { Authorization: `Bearer ${secret}` } },
+	)
+}
+
+test('a force-full-base request cuts a full base on a weekday night', async () => {
+	const { client } = createMemoryS3()
+	const sqlite = seedSqlite(2)
+	const env = createEnv({
+		APP_DB: createAppD1(sqlite),
+		DR_RESTORE_SECRET: 'restore-secret',
+	})
+	const baseDay = '2026-10-23' // Friday
+	const nextDay = '2026-10-24' // Saturday, normally a delta night
+	await runD1PacedBackupTick({
+		env,
+		now: new Date(`${baseDay}T01:00:00.000Z`),
+		s3: client,
+		walkerOpts: fastWalker,
+	})
+	const requestedAt = new Date(`${baseDay}T15:00:00.000Z`)
+	expect(
+		(
+			await handleD1PacedForceFullBaseRequest(
+				forceFullBaseRequest(nextDay, 'wrong'),
+				env,
+				client,
+				requestedAt,
+			)
+		).status,
+	).toBe(401)
+	const tick = await claimD1PacedBackupLease(env.APP_DB)
+	expect(
+		(
+			await handleD1PacedForceFullBaseRequest(
+				forceFullBaseRequest(nextDay),
+				env,
+				client,
+				requestedAt,
+			)
+		).status,
+	).toBe(409)
+	await tick!.release()
+	const accepted = await handleD1PacedForceFullBaseRequest(
+		forceFullBaseRequest(nextDay),
+		env,
+		client,
+		requestedAt,
+	)
+	expect(accepted.status).toBe(200)
+	await runD1PacedBackupTick({
+		env,
+		now: new Date(`${nextDay}T01:00:00.000Z`),
+		s3: client,
+		walkerOpts: fastWalker,
+	})
+	const raw = await client.getText(pacedD1StagingManifestKey(nextDay, 'kody'))
+	const manifest = parsePacedD1NightManifest(JSON.parse(raw!.text))
+	expect(manifest.retentionTier).toBe('daily')
+	expect(manifest.tables.items?.mode).toBe('full')
+	expect(manifest.tables.items?.count).toBe(2)
+	const late = await handleD1PacedForceFullBaseRequest(
+		forceFullBaseRequest(nextDay),
+		env,
+		client,
+		new Date(`${nextDay}T02:00:00.000Z`),
+	)
+	expect(late.status).toBe(409)
+})
+
+test('a force-full-base request only accepts today or tomorrow', async () => {
+	const { client } = createMemoryS3()
+	const env = createEnv({ DR_RESTORE_SECRET: 'restore-secret' })
+	const response = await handleD1PacedForceFullBaseRequest(
+		forceFullBaseRequest('2026-10-20'),
+		env,
+		client,
+		new Date('2026-10-23T15:00:00.000Z'),
+	)
+	expect(response.status).toBe(400)
+})
+
+const sunday = '2026-10-25'
+
+function seedNarrowItems(rowCount: number) {
+	const sqlite = new DatabaseSync(':memory:')
+	sqlite.exec(
+		`CREATE TABLE items (id TEXT PRIMARY KEY NOT NULL, body TEXT NOT NULL);`,
+	)
+	const insert = sqlite.prepare(`INSERT INTO items (id, body) VALUES (?, ?)`)
+	sqlite.exec('BEGIN')
+	for (let i = 1; i <= rowCount; i += 1) insert.run(`i${i}`, 'b')
+	sqlite.exec('COMMIT')
+	return sqlite
+}
+
+/**
+ * Replays a Sunday on the 5 minute cron from 00:00 to the 07:00 DR health
+ * check, charging simulated D1 time per page. A tick still running at a cron
+ * mark holds the lane, so that mark does no work. Returns UTC HH:MM seal times.
+ */
+async function replaySundayToHealthCheck(input: {
+	rowsPerSource: number
+	pageMs: number
+	budgets?: { timeBudgetMs: number; tickByteBudget: number }
+}) {
+	const { client } = createMemoryS3()
+	const sources = [
+		{ binding: 'APP_DB', name: 'kody', id: appId },
+		{ binding: 'AUDIT_DB', name: 'kody-audit', id: auditId },
+		{ binding: 'JOBS_DB', name: 'kody-jobs', id: jobsId },
+	]
+	const env = createEnv({
+		DR_D1_PACED_SOURCES: sourcesJson(sources),
+		APP_DB: createAppD1(seedNarrowItems(input.rowsPerSource)),
+		AUDIT_DB: createD1FromSqlite(seedNarrowItems(input.rowsPerSource)),
+		JOBS_DB: createD1FromSqlite(seedNarrowItems(input.rowsPerSource)),
+	})
+	const tier = pacedD1RetentionTierForDay(sunday)
+	const healthCheckMs = Date.parse(`${sunday}T07:00:00.000Z`)
+	const sealedAt = new Map<string, string>()
+	vi.useFakeTimers({ toFake: ['Date'] })
+	try {
+		let mark = Date.parse(`${sunday}T00:00:00.000Z`)
+		vi.setSystemTime(mark)
+		for (; mark < healthCheckMs; mark += 5 * 60_000) {
+			if (sealedAt.size === sources.length) break
+			if (Date.now() > mark) continue
+			vi.setSystemTime(mark)
+			await runD1PacedBackupTick({
+				env,
+				now: new Date(mark),
+				s3: client,
+				...input.budgets,
+				walkerOpts: {
+					minPage: 20,
+					maxPage: 20,
+					minGapMs: 0,
+					sleep: async () => {},
+					onPage: () => {
+						vi.setSystemTime(Date.now() + input.pageMs)
+					},
+				},
+			})
+			for (const source of sources) {
+				if (sealedAt.has(source.name)) continue
+				const sealed = await client.head(
+					pacedD1SealedManifestKey(tier, source.id, sunday),
+				)
+				if (sealed.exists) {
+					sealedAt.set(source.name, new Date().toISOString().slice(11, 16))
+				}
+			}
+		}
+	} finally {
+		vi.useRealTimers()
+	}
+	return sealedAt
+}
+
+test('a Sunday base too big for 45s ticks still seals all three sources before the 07:00 health check', async () => {
+	// 1,800 pages at 3s each is 90 tick-minutes, more than the ~63 that 45s
+	// ticks every 5 minutes fit before 07:00 (the 2026-11-22 overrun shape).
+	const night = { rowsPerSource: 12_000, pageMs: 3_000 }
+	const weekdaySized = await replaySundayToHealthCheck({
+		...night,
+		budgets: {
+			timeBudgetMs: d1PacedBackupRunTimeBudgetMs,
+			tickByteBudget: d1PacedBackupTickByteBudget,
+		},
+	})
+	expect(weekdaySized.size).toBeLessThan(3)
+
+	const sealedAt = await replaySundayToHealthCheck(night)
+	expect([...sealedAt.keys()].sort()).toEqual([
+		'kody',
+		'kody-audit',
+		'kody-jobs',
+	])
+	// Headroom: done before 04:00, three hours ahead of the health check.
+	for (const time of sealedAt.values()) expect(time < '04:00').toBe(true)
+}, 60_000)
+
+test('a large parted table seal stops between parts on budget and resumes without recopying', async () => {
+	const { client, objects } = createMemoryS3()
+	const env = createEnv({ APP_DB: createAppD1(seedWideItems(20)) })
+	await runNightToSeal({ env, client, day })
+	const tier = pacedD1RetentionTierForDay(day)
+	let partCount = 0
+	while (
+		objects.has(pacedD1StagingDataPartKey(day, 'kody', 'items', partCount))
+	)
+		partCount += 1
+	expect(partCount).toBeGreaterThan(4)
+	const partKeys = Array.from({ length: partCount }, (_, i) => [
+		pacedD1SealedDataPartKey(tier, appId, day, 'items', i),
+		pacedD1SealedIndexPartKey(tier, appId, day, 'items', i),
+	])
+	const sealedManifestKey = pacedD1SealedManifestKey(tier, appId, day)
+	const tipKeys = [
+		pacedD1SealedDataKey(tier, appId, day, 'items'),
+		pacedD1SealedIndexKey(tier, appId, day, 'items'),
+	]
+	const sealedBodies = new Map(
+		partKeys.flat().map((key) => [key, objects.get(key)!.bytes]),
+	)
+	for (const key of [...partKeys.flat(), ...tipKeys, sealedManifestKey]) {
+		objects.delete(key)
+	}
+
+	const putKeys: Array<string> = []
+	const originalPut = client.put.bind(client)
+	client.put = async (key, body, options) => {
+		putKeys.push(key)
+		const result = await originalPut(key, body, options)
+		// Each sealed part pair costs one simulated second.
+		if (partKeys.some(([, indexKey]) => indexKey === key)) {
+			vi.setSystemTime(Date.now() + 1_000)
+		}
+		return result
+	}
+	const source = { binding: 'APP_DB' as const, name: 'kody', id: appId }
+	vi.useFakeTimers({ toFake: ['Date'] })
+	try {
+		const stalled = await sealPacedD1SourceNight({
+			s3: client,
+			source,
+			day,
+			startedAtMs: Date.now(),
+			timeBudgetMs: 2_500,
+		})
+		expect(stalled.complete).toBe(false)
+		expect(partKeys.map(([dataKey]) => objects.has(dataKey!))).toEqual(
+			Array.from({ length: partCount }, (_, i) => i < 3),
+		)
+		for (const key of [...tipKeys, sealedManifestKey]) {
+			expect(objects.has(key)).toBe(false)
+		}
+	} finally {
+		vi.useRealTimers()
+	}
+
+	putKeys.length = 0
+	const finished = await sealPacedD1SourceNight({ s3: client, source, day })
+	expect(finished.complete).toBe(true)
+	expect(putKeys).not.toContain(partKeys[0]![0])
+	expect(putKeys).not.toContain(partKeys[2]![1])
+	expect(putKeys).toContain(partKeys[3]![0])
+	expect(putKeys).toContain(sealedManifestKey)
+	for (const [key, bytes] of sealedBodies) {
+		expect(objects.get(key)?.bytes).toEqual(bytes)
+	}
+})
+
+test('a parted table seal makes progress when index validation alone uses the whole budget', async () => {
+	const { client, objects } = createMemoryS3()
+	const env = createEnv({ APP_DB: createAppD1(seedWideItems(20)) })
+	await runNightToSeal({ env, client, day })
+	const tier = pacedD1RetentionTierForDay(day)
+	let partCount = 0
+	while (
+		objects.has(pacedD1StagingDataPartKey(day, 'kody', 'items', partCount))
+	)
+		partCount += 1
+	expect(partCount).toBeGreaterThan(4)
+	const sealedManifestKey = pacedD1SealedManifestKey(tier, appId, day)
+	for (let i = 0; i < partCount; i += 1) {
+		objects.delete(pacedD1SealedDataPartKey(tier, appId, day, 'items', i))
+		objects.delete(pacedD1SealedIndexPartKey(tier, appId, day, 'items', i))
+	}
+	objects.delete(pacedD1SealedDataKey(tier, appId, day, 'items'))
+	objects.delete(pacedD1SealedIndexKey(tier, appId, day, 'items'))
+	objects.delete(sealedManifestKey)
+
+	const stagingIndexKeys = new Set(
+		Array.from({ length: partCount }, (_, i) =>
+			pacedD1StagingIndexPartKey(day, 'kody', 'items', i),
+		),
+	)
+	const originalGetBytes = client.getBytes.bind(client)
+	client.getBytes = async (key) => {
+		// Each staging index read costs one simulated second, so validating the
+		// whole index outlasts a 2s budget on its own.
+		if (stagingIndexKeys.has(key)) vi.setSystemTime(Date.now() + 1_000)
+		return originalGetBytes(key)
+	}
+	const source = { binding: 'APP_DB' as const, name: 'kody', id: appId }
+	vi.useFakeTimers({ toFake: ['Date'] })
+	try {
+		let calls = 0
+		let complete = false
+		while (!complete && calls <= partCount) {
+			calls += 1
+			const result = await sealPacedD1SourceNight({
+				s3: client,
+				source,
+				day,
+				startedAtMs: Date.now(),
+				timeBudgetMs: 2_000,
+			})
+			if (calls === 1) {
+				expect(result.complete).toBe(false)
+				expect(
+					objects.has(pacedD1SealedDataPartKey(tier, appId, day, 'items', 0)),
+				).toBe(true)
+			}
+			complete = result.complete
+		}
+		expect(complete).toBe(true)
+		expect(objects.has(sealedManifestKey)).toBe(true)
+	} finally {
+		vi.useRealTimers()
+	}
 })

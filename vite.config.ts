@@ -1,4 +1,9 @@
 import { officeViewers } from './tools/vite-office-viewers.ts'
+import {
+	buildServedPublishBuilder,
+	publishBuilderDigestDefine,
+	servePublishBuilder,
+} from './tools/vite-publish-builder.ts'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { cloudflare } from '@cloudflare/vite-plugin'
@@ -20,6 +25,7 @@ import { inlineCssText } from './tools/vite-inline-css-text.ts'
 import { markdownAsText } from './tools/vite-markdown-as-text.ts'
 import { harfbuzzWorker } from './tools/vite-harfbuzz-worker.ts'
 import { flattenClientPreloads } from './tools/vite-flatten-client-preloads.ts'
+import { portableStartManifest } from './tools/vite-portable-start-manifest.ts'
 import { workerWholeGraphReload } from './tools/vite-worker-whole-graph-reload.ts'
 
 const root = path.dirname(fileURLToPath(import.meta.url))
@@ -59,9 +65,20 @@ const redactServerAliases = [
 	replacement: '@tanstack/redact/server',
 }))
 
+// The static asset handler redirects literal @ in an asset path to %40.
+function clientChunkFileName({ name }: { name: string }) {
+	return name.includes('@')
+		? `assets/${name.replace(/[^A-Za-z0-9._-]/g, '_')}-[hash].js`
+		: 'assets/[name]-[hash].js'
+}
+
 export default defineConfig(async ({ command }) => {
 	await ensureWorkerBundlerModules()
 	await ensureGuideCatalogModules()
+	const publishBuilder = await buildServedPublishBuilder()
+	const publishBuilderDefines = {
+		[publishBuilderDigestDefine]: JSON.stringify(publishBuilder.digest),
+	}
 
 	const auxiliaryWorkers: Array<{
 		configPath: string
@@ -176,9 +193,18 @@ export default defineConfig(async ({ command }) => {
 		publicDir: 'packages/worker/public',
 		define: {
 			__KODY_APP_COMMIT_SHA__: JSON.stringify(bakedAppCommitSha),
+			...publishBuilderDefines,
 		},
 		environments: {
 			client: {
+				build: {
+					rolldownOptions: {
+						output: {
+							chunkFileNames: clientChunkFileName,
+							entryFileNames: clientChunkFileName,
+						},
+					},
+				},
 				// Prebundle the late-injected Buffer polyfill and lazy feature
 				// dependencies so first use cannot reload an unfinished form.
 				optimizeDeps: {
@@ -198,6 +224,15 @@ export default defineConfig(async ({ command }) => {
 					rolldownOptions: {
 						output: {
 							sourcemapExcludeSources: true,
+							// workerd keeps every module's source text on the isolate
+							// heap and V8 doubles any source holding a character above
+							// U+00FF. Escaping them (and dropping whitespace) took the
+							// idle isolate from 95 MB to 56 MB of the 128 MB limit.
+							minify: {
+								compress: false,
+								mangle: false,
+								codegen: { asciiOnly: true },
+							},
 							codeSplitting: {
 								groups: [
 									{
@@ -227,6 +262,7 @@ export default defineConfig(async ({ command }) => {
 			outDir: process.env.KODY_VITE_OUTDIR ?? 'dist',
 		},
 		plugins: [
+			servePublishBuilder(publishBuilder),
 			officeViewers(),
 			harfbuzzWorker(),
 			markdownAsText(),
@@ -252,6 +288,7 @@ export default defineConfig(async ({ command }) => {
 				auxiliaryWorkers,
 			}),
 			workerWholeGraphReload(),
+			process.env.KODY_DEV_RUNTIME_BUILD === '1' && portableStartManifest(root),
 			redact(),
 			...flattenClientPreloads(
 				tanstackStart({

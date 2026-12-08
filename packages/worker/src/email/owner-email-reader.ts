@@ -5,7 +5,7 @@ import {
 	mailboxDeliveryEventToEmailDeliveryEventRecord,
 	mailboxMessageToEmailMessageRecord,
 } from './mailbox-record-mappers.ts'
-import { loadEmailAttachmentContent, loadRawMime } from './service.ts'
+import { loadEmailAttachmentContent } from './service.ts'
 import type {
 	EmailAttachmentRecord,
 	EmailClassification,
@@ -18,7 +18,7 @@ import type {
 	EmailProcessingStatus,
 } from './types.ts'
 
-export type OwnerEmailReaderEnv = MailboxEnv & {
+type OwnerEmailReaderEnv = MailboxEnv & {
 	EMAIL_BLOBS?: R2Bucket
 }
 
@@ -32,10 +32,11 @@ function ownerMailbox(input: OwnerReadBase) {
 }
 
 export async function getOwnerEmailMessageById(
-	input: OwnerReadBase & { messageId: string },
+	input: OwnerReadBase & { messageId: string; includeTextBody?: boolean },
 ): Promise<EmailMessageRecord | null> {
 	const message = await ownerMailbox(input).getMessage({
 		messageId: input.messageId,
+		...(input.includeTextBody === false ? { includeTextBody: false } : {}),
 	})
 	return message
 		? mailboxMessageToEmailMessageRecord(message, input.ownerId)
@@ -45,6 +46,7 @@ export async function getOwnerEmailMessageById(
 export async function listOwnerEmailMessages(
 	input: OwnerReadBase & {
 		inboxId?: string | null
+		inboxIds?: ReadonlyArray<string> | null
 		direction?: EmailDirection | null
 		processingStatus?: EmailProcessingStatus | null
 		deliveryStatus?: EmailDeliveryStatus | null
@@ -55,6 +57,7 @@ export async function listOwnerEmailMessages(
 ): Promise<Array<EmailMessageRecord>> {
 	const listed = await ownerMailbox(input).listMessages({
 		inboxId: input.inboxId,
+		inboxIds: input.inboxIds,
 		direction: input.direction,
 		processingStatus: input.processingStatus,
 		deliveryStatus: input.deliveryStatus,
@@ -71,6 +74,7 @@ export async function searchOwnerEmailMessages(
 	input: OwnerReadBase & {
 		query: string
 		inboxId?: string | null
+		inboxIds?: ReadonlyArray<string> | null
 		direction?: EmailDirection | null
 		processingStatus?: EmailProcessingStatus | null
 		deliveryStatus?: EmailDeliveryStatus | null
@@ -82,6 +86,7 @@ export async function searchOwnerEmailMessages(
 	const searched = await ownerMailbox(input).searchMessages({
 		query: input.query,
 		inboxId: input.inboxId,
+		inboxIds: input.inboxIds,
 		direction: input.direction,
 		processingStatus: input.processingStatus,
 		deliveryStatus: input.deliveryStatus,
@@ -98,6 +103,7 @@ export async function listOwnerEmailMessagesPage(
 	input: OwnerReadBase & {
 		query: string
 		view: EmailMessageView
+		inboxIds?: ReadonlyArray<string> | null
 		pageSize: number
 		offset: number
 	},
@@ -106,6 +112,7 @@ export async function listOwnerEmailMessagesPage(
 	const filters = {
 		view: input.view,
 		query: input.query || null,
+		inboxIds: input.inboxIds,
 	}
 	const [{ total }, listed] = await Promise.all([
 		mailbox.countMessages(filters),
@@ -113,11 +120,13 @@ export async function listOwnerEmailMessagesPage(
 			? mailbox.searchMessages({
 					query: input.query,
 					view: input.view,
+					inboxIds: input.inboxIds,
 					limit: input.pageSize,
 					offset: input.offset,
 				})
 			: mailbox.listMessages({
 					view: input.view,
+					inboxIds: input.inboxIds,
 					limit: input.pageSize,
 					offset: input.offset,
 				}),
@@ -139,7 +148,7 @@ export async function listOwnerEmailAttachmentsForMessage(
 	return attachments.map(mailboxAttachmentToEmailAttachmentRecord)
 }
 
-export async function getOwnerEmailAttachmentRecordById(
+async function getOwnerEmailAttachmentRecordById(
 	input: OwnerReadBase & { attachmentId: string },
 ): Promise<EmailAttachmentRecord | null> {
 	const attachment = await ownerMailbox(input).getAttachment({
@@ -185,19 +194,3 @@ export async function listOwnerEmailDeliveryEvents(
 		mailboxDeliveryEventToEmailDeliveryEventRecord(event, input.ownerId),
 	)
 }
-
-export async function loadOwnerEmailRawMime(
-	input: OwnerReadBase & {
-		blobs: R2Bucket
-		messageId: string
-	},
-): Promise<string | null> {
-	const message = await getOwnerEmailMessageById(input)
-	if (!message) return null
-	return loadRawMime({ blobs: input.blobs, message })
-}
-
-export {
-	mailboxAttachmentToEmailAttachmentRecord,
-	mailboxMessageToEmailMessageRecord,
-} from './mailbox-record-mappers.ts'

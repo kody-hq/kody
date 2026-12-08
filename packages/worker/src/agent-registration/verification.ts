@@ -3,7 +3,7 @@ import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	auditDatabaseFromEnv,
 	getRequestIp,
-	logAuditEvent,
+	deferAuditEvent,
 } from '#worker/audit-log.ts'
 import { normalizeEmailAddress } from '#worker/email/address.ts'
 import { isAccountEmailVerified } from '#worker/identity/email-verification-state.ts'
@@ -31,8 +31,6 @@ export type AgentClaimUser = {
 	personId: string
 	email: string
 }
-
-export type { AgentClaimOrg, AgentClaimRequest } from './claim-types.ts'
 
 export type AgentClaimLookupResult =
 	| { kind: 'found'; request: AgentClaimRequest }
@@ -131,7 +129,7 @@ async function checkUserCode(input: {
 	if (
 		(await hashAgentRegistrationSecret(userCode)) !== input.row.user_code_hash
 	) {
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(input.env),
 			category: 'oauth',
 			action: 'agent_claim',
@@ -198,7 +196,7 @@ export async function decideAgentClaimForPerson(input: {
 			decision: 'denied',
 			userId: personId,
 		})
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(input.env),
 			category: 'oauth',
 			action: 'agent_claim',
@@ -230,7 +228,7 @@ export async function decideAgentClaimForPerson(input: {
 		userId: personId,
 		orgId: org.orgId,
 	})
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(input.env),
 		category: 'oauth',
 		action: 'agent_claim',

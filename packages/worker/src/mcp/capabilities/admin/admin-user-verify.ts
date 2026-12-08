@@ -1,3 +1,5 @@
+import { recordMarketingVerifiedAccount } from '#worker/newsletter/consent-outbox.ts'
+import { onEmailVerified } from '#worker/identity/email-verified.ts'
 import { z } from 'zod'
 import {
 	AdminEmailVerificationError,
@@ -84,6 +86,14 @@ export const adminUserVerifyCapability = defineDomainCapability(
 								ctx.env.APP_DB,
 								target,
 							)
+							await recordMarketingVerifiedAccount({
+								env: ctx.env,
+								stableUserId: user.stableUserId,
+							})
+							await onEmailVerified({
+								env: ctx.env,
+								stableUserId: user.stableUserId,
+							})
 							return { user, verifyUrl: null, expiresAt: null }
 						}
 						const minted = await mintAdminEmailVerificationUrl({

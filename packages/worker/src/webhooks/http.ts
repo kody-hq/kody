@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { readRequestBodyUpTo } from '#worker/read-request-body-up-to.ts'
@@ -12,20 +13,22 @@ import {
 } from '#worker/account/account-suspension.ts'
 import { checkRateLimit } from '#app/rate-limit.ts'
 import { findPublicOwnerIdentityByHandle } from '#worker/identity/user-lookup.ts'
-import { attestedPackageStamp } from '#worker/credentials/package-stamp.ts'
 import {
 	buildCredentialPlacementRefusedWebhookError,
 	credentialPlacementRefusedCode,
 	readCredentialPlacementRefusalFromInvocationBody,
 } from '#worker/credentials/placement-refusal.ts'
-import { resolveCredential } from '#worker/credentials/resolve-credential.ts'
-import { PackageSecretAccessDeniedError } from '#mcp/secrets/package-access.ts'
+import {
+	resolveWebhookSecretNeed,
+	WebhookSecretNeedUnmappedError,
+} from './secret-needs.ts'
 import { getWebhookEnablementPresence } from '#worker/enablements/repo.ts'
 import { planEnablementRuns } from '#worker/enablements/run-gate.ts'
 import { jsonResponse } from '#worker/json-response.ts'
 import {
 	listPackageWebhooks,
 	webhookHmacVerification,
+	webhookOidcJwtVerification,
 } from '#worker/package-registry/manifest.ts'
 import { resolveSavedPackageRef } from '#worker/package-registry/repo.ts'
 import { loadPackageManifestBySourceId } from '#worker/package-registry/source.ts'
@@ -38,16 +41,21 @@ import {
 import {
 	buildWebhookDeliveryIdempotencyKey,
 	buildWebhookTimestampBodyPayload,
+	buildWebhookUrlFormSortedPayload,
 	isWebhookTimestampWithinTolerance,
 	parseWebhookReplayTimestamp,
 	matchWebhookIngressUrlSecret,
 	providedWebhookHmacValues,
 	verifyWebhookHmacSignature,
+	verifyStandardWebhookSignature,
 } from './crypto.ts'
 import {
+	type AckWebhookDelivery,
 	dispatchWebhookInvocation,
+	markAckWebhookDelivery,
 	readWebhookInvocationResult,
 	recordWebhookDelivery,
+	webhookAckQueuedHoldMs,
 } from './delivery.ts'
 import {
 	createWebhookDispatchQueueMessage,
@@ -61,6 +69,7 @@ import {
 	storeWebhookDispatchPayload,
 } from './dispatch-payload-store.ts'
 import { collectSafeWebhookHeaders } from './headers.ts'
+import { verifyWebhookOidcJwt } from './oidc-jwt.ts'
 import {
 	buildWebhookCallerIdempotencyHashParams,
 	buildWebhookExportParams,
@@ -85,6 +94,10 @@ import {
 	webhookRateLimitConfigFor,
 	webhookSyncInvocationTimeoutMs,
 } from './types.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 function decodePathComponent(value: string) {
 	try {
@@ -99,7 +112,7 @@ function decodePathComponent(value: string) {
  * previous) URL secret matches the ingress path. Name alone is not identity
  * when several URLs share that name.
  */
-export async function resolveWebhookEndpointForIngress(input: {
+async function resolveWebhookEndpointForIngress(input: {
 	db: D1Database
 	userId: string
 	packageId: string
@@ -133,7 +146,7 @@ export async function resolveWebhookEndpointForIngress(input: {
 	return null
 }
 
-export function parseWebhookIngressPath(pathname: string) {
+function parseWebhookIngressPath(pathname: string) {
 	const parts = pathname.split('/').filter(Boolean)
 	if (
 		parts.length !== 5 ||
@@ -382,25 +395,6 @@ async function readBodyWithCap(
 	return { ok: true, bytes: read.bytes }
 }
 
-async function runWithTimeout<T>(
-	promise: Promise<T>,
-	timeoutMs: number,
-): Promise<T> {
-	let timeoutId: ReturnType<typeof setTimeout> | undefined
-	try {
-		return await Promise.race([
-			promise,
-			new Promise<T>((_resolve, reject) => {
-				timeoutId = setTimeout(() => {
-					reject(new Error('Webhook sync invocation timed out.'))
-				}, timeoutMs)
-			}),
-		])
-	} finally {
-		if (timeoutId !== undefined) clearTimeout(timeoutId)
-	}
-}
-
 function methodNotAllowedResponse(allow: string) {
 	return jsonResponse(
 		{
@@ -412,28 +406,6 @@ function methodNotAllowedResponse(allow: string) {
 		},
 		{ status: 405, headers: { Allow: allow } },
 	)
-}
-
-async function resolveWebhookChallengeSecret(input: {
-	env: Env
-	userId: OwnerId
-	packageId: string
-	baseUrl: string
-	secretName: string
-}) {
-	const resolved = await resolveCredential({
-		env: input.env,
-		orgId: input.userId,
-		actor: null,
-		packageStamp: attestedPackageStamp(input.packageId),
-		baseUrl: input.baseUrl,
-		credential: { use: 'webhook-secret', name: input.secretName },
-	}).catch((error: unknown) => {
-		if (error instanceof PackageSecretAccessDeniedError) return null
-		throw error
-	})
-	if (!resolved?.found || !resolved.value) return null
-	return resolved.value
 }
 
 export async function handleWebhookIngressRequest(
@@ -463,12 +435,14 @@ export async function handleWebhookIngressRequest(
 		followRedirects: true,
 	})
 	if (!savedPackage) return notFoundResponse()
+	// A package moved to another org keeps serving its old URL in place.
+	const packageOwnerId = savedPackage.userId
 
 	// Several URLs may share a declared name; match the path secret to the
 	// endpoint that owns it (current or still-live previous), not the oldest.
 	const matched = await resolveWebhookEndpointForIngress({
 		db: env.APP_DB,
-		userId: routeOwner.ownerId,
+		userId: packageOwnerId,
 		packageId: savedPackage.id,
 		webhookName: route.webhookName,
 		urlSecret: route.urlSecret,
@@ -480,7 +454,7 @@ export async function handleWebhookIngressRequest(
 	}
 	const enablementPresence = await getWebhookEnablementPresence({
 		db: env.APP_DB,
-		orgId: routeOwner.ownerId,
+		orgId: packageOwnerId,
 		endpointId: matched.endpoint.id,
 	})
 	if (enablementPresence === 'off') {
@@ -495,13 +469,14 @@ export async function handleWebhookIngressRequest(
 		const loaded = await loadPackageManifestBySourceId({
 			env,
 			baseUrl,
-			userId: routeOwner.ownerId,
+			userId: packageOwnerId,
 			sourceId: savedPackage.sourceId,
 		})
 		declared = listPackageWebhooks(loaded.manifest).find(
 			(webhook) => webhook.name === route.webhookName,
 		)
-	} catch {
+	} catch (error) {
+		reportHandledError('load-webhook-declared-manifest', error)
 		declared = undefined
 	}
 
@@ -532,14 +507,14 @@ export async function handleWebhookIngressRequest(
 		return notFoundResponse()
 	}
 
-	const resolveChallengeSecret = (secretName: string) =>
-		resolveWebhookChallengeSecret({
+	const resolveChallengeSecret = async (secretName: string) => {
+		const { value } = await resolveWebhookSecretNeed({
 			env,
-			userId: liveEndpoint.userId,
-			packageId: liveEndpoint.packageId,
-			baseUrl,
-			secretName,
+			endpoint: liveEndpoint,
+			key: secretName.trim(),
 		})
+		return value
+	}
 
 	async function rejectAccountStateWithoutDelivery(input: {
 		httpStatus: number
@@ -709,6 +684,18 @@ export async function handleWebhookIngressRequest(
 			waitUntil,
 		})
 
+	const verification = webhookHmacVerification(declared.verification)
+	if (
+		verification?.signedPayload === 'url.form-sorted' &&
+		request.headers
+			.get('content-type')
+			?.split(';', 1)[0]
+			?.trim()
+			.toLowerCase() !== 'application/x-www-form-urlencoded'
+	) {
+		return rejectUnauthorized('unsupported_content_type')
+	}
+
 	let replayTimestampToken: string | undefined
 	if (declared.replay?.timestampHeader) {
 		const timestampFormat = declared.replay.timestampFormat
@@ -740,21 +727,32 @@ export async function handleWebhookIngressRequest(
 		replayTimestampToken = parsedTimestamp.timestampToken
 	}
 
-	if (declared.replay?.deliveryIdHeader) {
-		const deliveryIdValue = request.headers
-			.get(declared.replay.deliveryIdHeader)
-			?.trim()
-		if (!deliveryIdValue) {
-			return rejectUnauthorized('missing_delivery_id')
+	const replayDeliveryId = declared.replay?.deliveryIdHeader
+		? request.headers.get(declared.replay.deliveryIdHeader)?.trim()
+		: undefined
+	if (declared.replay?.deliveryIdHeader && !replayDeliveryId) {
+		return rejectUnauthorized('missing_delivery_id')
+	}
+
+	// A declared `oidc-jwt` scheme never falls back to URL-secret-only auth.
+	// The bearer token is read here and stays out of the export headers.
+	const oidcVerification = webhookOidcJwtVerification(declared.verification)
+	if (oidcVerification) {
+		const oidcResult = await verifyWebhookOidcJwt({
+			authorization: request.headers.get('authorization'),
+			verification: oidcVerification,
+			nowMs: Date.parse(receivedAt),
+		})
+		if (!oidcResult.ok) {
+			return rejectUnauthorized(oidcResult.error)
 		}
 	}
 
 	// A declared HMAC scheme never falls back to URL-secret-only auth.
 	// Webhooks that declare no verification are permanently supported as
-	// `{ type: 'url-secret' }`: senders like Gmail Pub/Sub and Microsoft Graph
-	// cannot sign. The log counts requests that rely on the implicit default,
+	// `{ type: 'url-secret' }`: senders like Microsoft Graph cannot sign.
+	// Permanent: the log counts requests that rely on the implicit default,
 	// even ones a later check rejects.
-	const verification = webhookHmacVerification(declared.verification)
 	let matchedHmacSource: WebhookHmacVerificationSecret['source'] | null = null
 	let observedPreviousHmacCiphertext: string | null = null
 	if (!verification) {
@@ -783,7 +781,11 @@ export async function handleWebhookIngressRequest(
 			})
 			hmacSecrets = resolved.secrets
 			previousHmacSecretEncrypted = resolved.previousHmacSecretEncrypted
-		} catch {
+		} catch (error) {
+			if (error instanceof WebhookSecretNeedUnmappedError) {
+				return rejectUnauthorized(error.message)
+			}
+			reportHandledError('resolve-webhook-verification-secrets', error)
 			return rejectUnauthorized(
 				verification.secretName
 					? `verification_secret_missing:${verification.secretName}`
@@ -800,6 +802,12 @@ export async function handleWebhookIngressRequest(
 				timestampToken: replayTimestampToken,
 				body: bodyBuffer,
 			})
+		} else if (signedPayload === 'url.form-sorted') {
+			hmacPayload = buildWebhookUrlFormSortedPayload({
+				url: request.url,
+				body: bodyBytes,
+				formFields: verification.formFields,
+			})
 		}
 		const providedValues = providedWebhookHmacValues({
 			provided,
@@ -809,6 +817,23 @@ export async function handleWebhookIngressRequest(
 		})
 		let matched: WebhookHmacVerificationSecret | null = null
 		for (const secret of hmacSecrets) {
+			if (verification.profile === 'standard-webhooks') {
+				if (
+					replayDeliveryId &&
+					replayTimestampToken &&
+					(await verifyStandardWebhookSignature({
+						secret: secret.value,
+						deliveryId: replayDeliveryId,
+						timestampToken: replayTimestampToken,
+						body: bodyBuffer,
+						provided,
+					}))
+				) {
+					matched = secret
+					break
+				}
+				continue
+			}
 			for (const candidate of providedValues) {
 				if (
 					await verifyWebhookHmacSignature({
@@ -848,7 +873,12 @@ export async function handleWebhookIngressRequest(
 			? [declared.replay.deliveryIdHeader]
 			: []),
 		webhookIdempotencyKeyHeader,
-	]
+	].filter(
+		// The verified bearer token never reaches package code, even when a
+		// replay header names `Authorization`.
+		(header) =>
+			!oidcVerification || header.trim().toLowerCase() !== 'authorization',
+	)
 	const safeHeaders = collectSafeWebhookHeaders(request, extraAllowedHeaders)
 	const requestParams = buildWebhookExportParams({
 		packageKodyId: savedPackage.kodyId,
@@ -880,15 +910,15 @@ export async function handleWebhookIngressRequest(
 		? stripUntrustedWebhookSyntheticFields(paramsMode.params)
 		: requestParams
 	const deliveryId = crypto.randomUUID()
-	const callerIdempotencyKey = readWebhookCallerIdempotencyKey({
-		request,
-		json: requestParams.request.json,
-		allowBodyKey: declared.inputMode === 'params',
-	})
-	const providerDeliveryId =
-		!callerIdempotencyKey && declared.replay?.deliveryIdHeader
-			? request.headers.get(declared.replay.deliveryIdHeader)?.trim()
-			: undefined
+	const callerIdempotencyKey =
+		verification?.profile === 'standard-webhooks'
+			? undefined
+			: readWebhookCallerIdempotencyKey({
+					request,
+					json: requestParams.request.json,
+					allowBodyKey: declared.inputMode === 'params',
+				})
+	const providerDeliveryId = callerIdempotencyKey ? undefined : replayDeliveryId
 	const idempotencyKey = callerIdempotencyKey
 		? callerIdempotencyKey
 		: providerDeliveryId
@@ -1022,12 +1052,58 @@ export async function handleWebhookIngressRequest(
 			})
 			return ackQueueMessageTooLargeResponse()
 		}
+		const ackDelivery: AckWebhookDelivery = {
+			endpoint: message.endpoint,
+			kodyId: savedPackage.kodyId,
+			deliveryId,
+			payloadBytes: bodyBytes.byteLength,
+			receivedAt,
+		}
+		// The row exists before the 202 so an accepted delivery is never
+		// invisible, even when its consumer is killed before it records.
+		const accepted = await markAckWebhookDelivery({
+			env,
+			delivery: ackDelivery,
+			state: 'accepted',
+			holdMs: webhookAckQueuedHoldMs,
+			enablement: plan.runs[0],
+		})
+		if (!accepted) {
+			if (message.payloadKvKey) {
+				await deleteWebhookDispatchPayload({
+					kv: env.BUNDLE_ARTIFACTS_KV,
+					key: message.payloadKvKey,
+				}).catch((error) => {
+					console.error('webhook-dispatch-payload-delete-failed', {
+						endpointId: liveEndpoint.id,
+						error,
+					})
+				})
+			}
+			console.error('webhook-dispatch-accept-record-failed', {
+				endpointId: liveEndpoint.id,
+				deliveryId,
+			})
+			return dispatchUnavailableResponse()
+		}
 		try {
 			await enqueueWebhookDispatch({
 				queue: env.WEBHOOK_DISPATCH_QUEUE,
 				message,
 			})
 		} catch (error) {
+			await recordWebhookDelivery({
+				env,
+				endpoint: liveEndpoint,
+				kodyId: savedPackage.kodyId,
+				outcome: 'failed',
+				httpStatus: 503,
+				error: 'dispatch_unavailable',
+				payloadBytes: bodyBytes.byteLength,
+				invocationId: deliveryId,
+				startedAt: receivedAt,
+				waitUntil,
+			})
 			if (message.payloadKvKey) {
 				await deleteWebhookDispatchPayload({
 					kv: env.BUNDLE_ARTIFACTS_KV,
@@ -1065,20 +1141,26 @@ export async function handleWebhookIngressRequest(
 			endpoint: liveEndpoint,
 			secretMatch,
 		})
-		const response = await runWithTimeout(
-			dispatchWebhookInvocation({
-				env,
-				baseUrl,
-				endpoint: liveEndpoint,
-				packageKodyId: savedPackage.kodyId,
-				exportName: declared.exportName,
-				params: exportParams,
-				idempotencyKey,
-				claimOwner: deliveryId,
-				...(idempotencyParamsHash ? { idempotencyParamsHash } : {}),
-				...(idempotencyHashParams ? { idempotencyHashParams } : {}),
-			}),
-			webhookSyncInvocationTimeoutMs,
+		const response = await withDeadline(
+			{
+				label: 'webhook.sync_invocation',
+				timeoutMs: webhookSyncInvocationTimeoutMs,
+				drainMs: outboundTimeoutMs.durableObject,
+			},
+			(signal) =>
+				dispatchWebhookInvocation({
+					env,
+					baseUrl,
+					endpoint: liveEndpoint,
+					packageKodyId: savedPackage.kodyId,
+					exportName: declared.exportName,
+					params: exportParams,
+					idempotencyKey,
+					claimOwner: deliveryId,
+					...(idempotencyParamsHash ? { idempotencyParamsHash } : {}),
+					...(idempotencyHashParams ? { idempotencyHashParams } : {}),
+					signal,
+				}),
 		)
 		if (response.status === 409) {
 			await recordWebhookDelivery({
@@ -1144,6 +1226,7 @@ export async function handleWebhookIngressRequest(
 		})
 		return jsonResponse(response.body, { status: response.status })
 	} catch (error) {
+		reportHandledError('invoke-webhook-export', error)
 		const deliveryRun = await recordWebhookDelivery({
 			env,
 			endpoint: liveEndpoint,

@@ -4,6 +4,7 @@ import { pageNavigationForMatches } from './page-navigation.ts'
 
 type WorkspaceLayoutPolicy = 'private' | 'profile' | 'resource'
 declare module '@tanstack/router-core' {
+	// oxlint-disable-next-line typescript/consistent-type-definitions -- declaration merging
 	interface StaticDataRouteOption {
 		workspaceLayout?: WorkspaceLayoutPolicy
 	}
@@ -19,7 +20,7 @@ type LayoutMatch = Parameters<typeof pageNavigationForMatches>[0][number] & {
 
 /** Presentation only. Each existing loader still authorizes its own resource. */
 export function workspaceLayoutNavigation(
-	matches: readonly LayoutMatch[],
+	matches: ReadonlyArray<LayoutMatch>,
 	session: Pick<SessionInfo, 'username' | 'organizations'> | null,
 ) {
 	if (
@@ -51,6 +52,7 @@ export function workspaceLayoutNavigation(
 		if (org) return { ...navigation, orgSlug: username }
 		// A legacy rename can leave the username apart from the personal org
 		// slug; the rail then falls back to the personal org.
+		// Permanent: saved MCP client configs keep pointing at legacy app hosts, so those hosts keep serving.
 		return session.username === username
 			? { ...navigation, orgSlug: null }
 			: null

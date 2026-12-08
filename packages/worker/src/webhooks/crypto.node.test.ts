@@ -1,8 +1,10 @@
+import { createHmac } from 'node:crypto'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test } from 'vitest'
 import {
 	buildWebhookDeliveryIdempotencyKey,
 	buildWebhookTimestampBodyPayload,
+	buildWebhookUrlFormSortedPayload,
 	computeWebhookHmacSignature,
 	generateWebhookUrlSecret,
 	hashWebhookUrlSecret,
@@ -10,9 +12,80 @@ import {
 	matchWebhookIngressUrlSecret,
 	parseWebhookReplayTimestamp,
 	providedWebhookHmacValues,
+	verifyStandardWebhookSignature,
 	verifyWebhookHmacSignature,
 	webhookUrlSecretMatches,
 } from './crypto.ts'
+
+test('form-sorted payload percent-decodes raw bytes before decoding UTF-8', () => {
+	const encoder = new TextEncoder()
+	const body = new Uint8Array([
+		...encoder.encode('?first='),
+		0xc3,
+		...encoder.encode('%A9&%F0%90%80%80=astral&%EE%80%80=bmp&a=%ZZ'),
+	])
+	const url = 'https://public.example/path?query=%2F'
+	expect(
+		new TextDecoder().decode(buildWebhookUrlFormSortedPayload({ url, body })),
+	).toBe(`${url}?firstéa%ZZ𐀀astral\uE000bmp`)
+})
+
+test.each([
+	[undefined, 'a+bzbabz'],
+	['received', 'a+bzbabz'],
+	['dedupe', 'a+babz'],
+] as const)(
+	'form-sorted payload handles repeated fields in %s mode',
+	(formFields, expected) => {
+		const url = 'https://public.example/path'
+		const body = new TextEncoder().encode('b=z&a=%2B&%62=a&b=%7A')
+		expect(
+			new TextDecoder().decode(
+				buildWebhookUrlFormSortedPayload({ url, body, formFields }),
+			),
+		).toBe(url + expected)
+		expect(
+			new TextDecoder().decode(
+				buildWebhookUrlFormSortedPayload({
+					url,
+					body: new Uint8Array(),
+					formFields,
+				}),
+			),
+		).toBe(url)
+	},
+)
+
+test('Standard Webhooks verifies the raw key and binds the ID, timestamp, and unmodified body', async () => {
+	const key = Buffer.from(Array.from({ length: 32 }, (_, index) => 255 - index))
+	const deliveryId = 'msg_example'
+	const timestampToken = '1745228724'
+	const bodyText = '{ "value": 1 }'
+	const body = new TextEncoder().encode(bodyText).buffer
+	const signature = createHmac('sha256', key)
+		.update(`${deliveryId}.${timestampToken}.${bodyText}`)
+		.digest('base64')
+	const valid = {
+		secret: `whsec_${key.toString('base64')}`,
+		deliveryId,
+		timestampToken,
+		body,
+		provided: `v2a,ignored v1,${signature}`,
+	}
+	expect(await verifyStandardWebhookSignature(valid)).toBe(true)
+	for (const change of [
+		{ deliveryId: 'msg_other' },
+		{ timestampToken: '1745228725' },
+		{ body: new TextEncoder().encode('{"value":1}').buffer },
+		{ provided: `v2a,${signature}` },
+		{ secret: 'whsec_not-base64' },
+		{ secret: key.toString('base64') },
+	]) {
+		expect(await verifyStandardWebhookSignature({ ...valid, ...change })).toBe(
+			false,
+		)
+	}
+})
 
 test('webhook URL secrets hash for storage and compare in constant time', async () => {
 	const secret = await generateWebhookUrlSecret()

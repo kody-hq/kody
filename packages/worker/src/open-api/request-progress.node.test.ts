@@ -21,42 +21,44 @@ function createKv() {
 }
 
 const progress = {
-	packageName: '@danj/audible',
-	fileCount: 178,
-	totalBytes: 1_960_000,
-	maxFiles: 2_000,
-	maxTotalBytes: 32 * 1024 * 1024,
-}
+	step: 'execute_run',
+	runId: '55088ed5-95c8-4aa3-96b1-7e4d4b9368e0',
+	idempotencyKey: null,
+} as const
 
-test('reads back the last step a request recorded', async () => {
+test('records nothing outside an API request or for an unsafe request id', async () => {
+	const { env, store } = createKv()
+	await recordApiRequestProgress(progress)
+	await runWithApiRequestProgress(
+		{ env, requestId: 'not a ray id: x' },
+		async () => {
+			await recordApiRequestProgress(progress)
+		},
+	)
+	await runWithApiRequestProgress({ env, requestId: null }, async () => {
+		await recordApiRequestProgress(progress)
+	})
+	expect(store.size).toBe(0)
+})
+
+test('reads back the run an execute request started', async () => {
 	const { env } = createKv()
 	await runWithApiRequestProgress(
-		{ env, requestId: 'a58d7375e847dfaf' },
+		{ env, requestId: 'a59c8773280b0071' },
 		async () => {
-			await recordApiRequestProgress({ ...progress, step: 'checks' })
 			await recordApiRequestProgress({
-				...progress,
-				step: 'artifact_reuse_scan',
+				step: 'execute_run',
+				runId: '55088ed5-95c8-4aa3-96b1-7e4d4b9368e0',
+				idempotencyKey: null,
 			})
 		},
 	)
 	expect(
-		await readApiRequestProgress({ env, requestId: 'a58d7375e847dfaf' }),
-	).toEqual({ ...progress, step: 'artifact_reuse_scan' })
-	expect(await readApiRequestProgress({ env, requestId: 'other' })).toBeNull()
-})
-
-test('records nothing outside an API request or for an unsafe request id', async () => {
-	const { env, store } = createKv()
-	await recordApiRequestProgress({ ...progress, step: 'checks' })
-	await runWithApiRequestProgress(
-		{ env, requestId: 'not a ray id: x' },
-		async () => {
-			await recordApiRequestProgress({ ...progress, step: 'checks' })
-		},
-	)
-	await runWithApiRequestProgress({ env, requestId: null }, async () => {
-		await recordApiRequestProgress({ ...progress, step: 'checks' })
+		await readApiRequestProgress({ env, requestId: 'a59c8773280b0071' }),
+	).toEqual({
+		step: 'execute_run',
+		runId: '55088ed5-95c8-4aa3-96b1-7e4d4b9368e0',
+		idempotencyKey: null,
 	})
-	expect(store.size).toBe(0)
+	expect(await readApiRequestProgress({ env, requestId: 'other' })).toBeNull()
 })

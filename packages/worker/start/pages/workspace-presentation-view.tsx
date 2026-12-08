@@ -1,4 +1,9 @@
 /** @jsxImportSource @emotion/react */
+import {
+	useResourceLifetime,
+	useExternalInstanceSync,
+} from '../lib/primitives.ts'
+import { Button } from '../components/button.tsx'
 import type { CSSObject } from '@emotion/react'
 import { downloadBlob } from '#client/download-blob.ts'
 import {
@@ -11,18 +16,17 @@ import {
 	lazy,
 	Suspense,
 	useCallback,
-	useEffect,
 	useId,
 	useRef,
 	useState,
 	type ReactNode,
 } from 'react'
-import { getGhostButtonCss } from '#universal/styles/style-primitives.ts'
+import { getButtonCss } from '#universal/styles/style-primitives.ts'
 import type {
 	CommentAnchor,
 	FilePresence,
 } from '#universal/file-collaboration.ts'
-import { colors, typography } from '#universal/styles/tokens.ts'
+import { spacing, colors, typography } from '#universal/styles/tokens.ts'
 import { fileAssetUrl } from '#universal/file-assets.ts'
 import { htmlTimelineMaxBytes } from '#universal/html-preview.ts'
 import { HtmlPreview } from './file-viewers/html-file-viewer.tsx'
@@ -58,7 +62,7 @@ const PresentationPrintDialog = lazy(() =>
 )
 
 const controlCss: CSSObject = {
-	...getGhostButtonCss({ size: 'sm' }),
+	...getButtonCss({ variant: 'ghost', size: 'sm' }),
 	height: 32,
 	minHeight: 32,
 	boxSizing: 'border-box',
@@ -114,7 +118,8 @@ function PresentationAction({
 			{children}
 		</a>
 	) : (
-		<button
+		<Button
+			variant="ghost"
 			type="button"
 			css={[iconControlCss, alignEnd && { marginLeft: 'auto' }]}
 			aria-label={label}
@@ -123,7 +128,7 @@ function PresentationAction({
 			onClick={onClick}
 		>
 			{children}
-		</button>
+		</Button>
 	)
 	return (
 		<ControlTooltip trigger={trigger} forceOpen={showTooltip}>
@@ -183,7 +188,7 @@ export function WorkspacePresentationView({
 	onShare?: () => void
 	onComment?: (anchor: PresentationCommentAnchor) => void
 	commentJump?: { anchor: PresentationCommentAnchor }
-	presenters?: FilePresence[]
+	presenters?: Array<FilePresence>
 	onPresent?: (slideId: string | undefined, fragment?: number) => void
 }) {
 	const [slideId, setSlideId] = useState<string>()
@@ -219,11 +224,12 @@ export function WorkspacePresentationView({
 	}>()
 	const presenting = Boolean(live)
 	const [startingLive, setStartingLive] = useState(false)
+	const canResumePresentation = Boolean(onPresent)
 	const sessionKey = fileId ? `kody-live:${orgSlug}:${fileId}` : undefined
-	useEffect(() => {
-		if (!fileId || !sessionKey || !onPresent) return
+	useResourceLifetime(() => {
+		if (!fileId || !sessionKey || !canResumePresentation) return () => {}
 		const id = sessionStorage.getItem(sessionKey)
-		if (!id) return
+		if (!id) return () => {}
 		let active = true
 		void setWorkspacePresentationSession({
 			data: { orgSlug, fileId, id, command: 'resume' },
@@ -245,7 +251,7 @@ export function WorkspacePresentationView({
 		return () => {
 			active = false
 		}
-	}, [orgSlug, fileId, sessionKey, Boolean(onPresent)])
+	}, [orgSlug, fileId, sessionKey, canResumePresentation, setFragment])
 	const [muted, setMuted] = useState(!showNotes)
 	const [media, setMedia] = useState<PresentationMediaState>()
 	const [audienceLink, setAudienceLink] = useState<string>()
@@ -253,8 +259,8 @@ export function WorkspacePresentationView({
 	const [copiedInvitation, setCopiedInvitation] = useState<{ link: string }>()
 	const invitationCopied =
 		copiedInvitation !== undefined && copiedInvitation.link === invitationLink
-	useEffect(() => {
-		if (!copiedInvitation) return
+	useResourceLifetime(() => {
+		if (!copiedInvitation) return () => {}
 		const timer = window.setTimeout(() => setCopiedInvitation(undefined), 2500)
 		return () => window.clearTimeout(timer)
 	}, [copiedInvitation])
@@ -294,13 +300,13 @@ export function WorkspacePresentationView({
 	}
 	const [copiedAt, setCopiedAt] = useState<number>()
 	const copied = copiedAt !== undefined
-	useEffect(() => {
-		if (copiedAt === undefined) return
+	useResourceLifetime(() => {
+		if (copiedAt === undefined) return () => {}
 		const timer = window.setTimeout(() => setCopiedAt(undefined), 1500)
 		return () => window.clearTimeout(timer)
 	}, [copiedAt])
-	useEffect(() => {
-		if (!live || !fileId) return
+	useResourceLifetime(() => {
+		if (!live || !fileId) return () => {}
 		const memberLink = new URL(
 			`/shared-files/${encodeURIComponent(orgSlug)}/${fileId}/${presentationMemberAudienceToken}?session=${live.id}`,
 			location.origin,
@@ -337,25 +343,25 @@ export function WorkspacePresentationView({
 		return () => {
 			active = false
 		}
-	}, [presenting, orgSlug, fileId, onShare, live])
+	}, [orgSlug, fileId, live])
 	const [following, setFollowing] = useState<string>()
 	const publish = useRef(onPresent)
-	useEffect(() => {
+	useExternalInstanceSync(() => {
 		publish.current = onPresent
 	}, [onPresent])
-	useEffect(() => () => publish.current?.(undefined), [])
+	useResourceLifetime(() => () => publish.current?.(undefined), [])
 	const presenter = presenters.find((person) => person.sessionId === following)
 	const followedSlideId = presenter?.presentingSlideId ?? publicFollow?.slideId
 	const followedFragment =
 		presenter?.presentingFragment ?? publicFollow?.fragment
-	useEffect(() => {
+	useExternalInstanceSync(() => {
 		if (followedSlideId) {
 			setSlideId(followedSlideId)
 			setFragment(followedFragment ?? 0)
 		} else if (following) setFollowing(undefined)
-	}, [following, followedSlideId, followedFragment])
+	}, [following, followedSlideId, followedFragment, setFragment])
 	const handledCommentJump = useRef<typeof commentJump>(undefined)
-	useEffect(() => {
+	useExternalInstanceSync(() => {
 		if (!commentJump || commentJump === handledCommentJump.current) return
 		handledCommentJump.current = commentJump
 		if (publicFollow?.enabled || live) return
@@ -370,7 +376,7 @@ export function WorkspacePresentationView({
 		setFollowing(undefined)
 		setSlideId(slideId)
 		setFragment(fragment)
-	}, [commentJump, content, live, publicFollow?.enabled])
+	}, [commentJump, content, live, publicFollow?.enabled, setFragment])
 
 	const stage = useRef<HTMLDivElement>(null)
 	const toolbar = useRef<HTMLDivElement>(null)
@@ -392,8 +398,8 @@ export function WorkspacePresentationView({
 
 	const [revealNotice, setRevealNotice] = useState('')
 	const handledHash = useRef<string>(undefined)
-	useEffect(() => {
-		if (publicFollow?.enabled || live) return
+	useResourceLifetime(() => {
+		if (publicFollow?.enabled || live) return () => {}
 		const readLink = () => {
 			const hash = location.hash
 			if (handledHash.current === hash) return
@@ -422,7 +428,7 @@ export function WorkspacePresentationView({
 		readLink()
 		addEventListener('hashchange', readLink)
 		return () => removeEventListener('hashchange', readLink)
-	}, [content, live, publicFollow?.enabled])
+	}, [content, live, publicFollow?.enabled, setFragment])
 
 	const [error, setError] = useState('')
 	let presentation: ReturnType<typeof readWorkspacePresentation> | undefined
@@ -445,9 +451,9 @@ export function WorkspacePresentationView({
 		presentation?.liveDataAvailable ||
 		Object.keys(presentation?.dataSources ?? {}).length,
 	)
-	useEffect(() => {
+	useResourceLifetime(() => {
 		const currentFile = dataFileId
-		if (!hasLiveData || !currentFile) return
+		if (!hasLiveData || !currentFile) return () => {}
 		let active = true
 		let timer: ReturnType<typeof setTimeout>
 		async function refresh(sourceDeckId: string) {
@@ -480,8 +486,8 @@ export function WorkspacePresentationView({
 			? `/shared-file-assets/${encodeURIComponent(orgSlug)}/${encodeURIComponent(publicAssetScope.rootId)}/${encodeURIComponent(publicAssetScope.token)}/${timelineFile.fileId}?revision=${timelineFile.revisionId}${publicAssetScope.sessionId && publicAssetScope.deckId ? `&session=${publicAssetScope.sessionId}&deck=${publicAssetScope.deckId}${publicAssetScope.invite ? '&invite=1' : ''}` : ''}`
 			: fileAssetUrl(orgSlug, timelineFile.fileId, timelineFile.revisionId))
 	const [asset, setAsset] = useState<{ url: string; content?: string }>()
-	useEffect(() => {
-		if (!timelineUrl) return
+	useResourceLifetime(() => {
+		if (!timelineUrl) return () => {}
 		const controller = new AbortController()
 		void (async () => {
 			try {
@@ -515,11 +521,12 @@ export function WorkspacePresentationView({
 	const hasSlide = Boolean(slide)
 	const canShowRail = showNotes && !presenting && !followedSlideId
 	const showRail = railOpen && canShowRail
-	useEffect(() => {
+	useResourceLifetime(() => {
 		const container = stage.current
 		const controls = toolbar.current
 		const notes = notesPane.current
-		if (!hasSlide || !notesVisible || !container || !controls || !notes) return
+		if (!hasSlide || !notesVisible || !container || !controls || !notes)
+			return () => {}
 		const observer = new ResizeObserver(() => {
 			const height = Math.round(notes.getBoundingClientRect().height)
 			const max = Math.max(
@@ -583,13 +590,13 @@ export function WorkspacePresentationView({
 			}
 		: presentation?.audienceData
 	const liveSlideId = presenting ? slide?.id : undefined
-	useEffect(() => {
-		publish.current?.(liveSlideId, liveSlideId ? currentFragment : undefined)
+	useExternalInstanceSync(() => {
+		onPresent?.(liveSlideId, liveSlideId ? currentFragment : undefined)
 	}, [liveSlideId, currentFragment, onPresent])
 
 	const queue = useRef(Promise.resolve())
-	useEffect(() => {
-		if (!live || !fileId || !liveSlideId) return
+	useResourceLifetime(() => {
+		if (!live || !fileId || !liveSlideId) return () => {}
 		let active = true
 		const publishPosition = () => {
 			queue.current = queue.current
@@ -732,11 +739,11 @@ export function WorkspacePresentationView({
 					display: 'flex',
 					alignItems: 'center',
 					justifyContent: 'flex-start',
-					gap: 3,
+					gap: `calc(${spacing.xs} * 3 / 4)`,
 					flexShrink: 0,
 					boxSizing: 'border-box',
 					flexWrap: 'wrap',
-					padding: '4px 10px',
+					padding: `${spacing.xs} calc(${spacing.xs} * 10 / 4)`,
 					borderBottom: `1px solid ${colors.borderSubtle}`,
 					background: colors.surface,
 					fontSize: typography.fontSize.sm,
@@ -765,7 +772,7 @@ export function WorkspacePresentationView({
 					css={{
 						fontVariantNumeric: 'tabular-nums',
 						color: colors.textMuted,
-						paddingInline: 4,
+						paddingInline: spacing.xs,
 					}}
 				>
 					{index + 1} / {presentation.slides.length}
@@ -853,15 +860,19 @@ export function WorkspacePresentationView({
 					</svg>
 				</PresentationAction>
 				{onPresent && !presenter && (
-					<button
+					<Button
+						variant="ghost"
 						type="button"
-						css={[controlCss, { paddingInline: 8, gap: 5 }]}
+						css={[
+							controlCss,
+							{ paddingInline: spacing.sm, gap: `calc(${spacing.xs} * 5 / 4)` },
+						]}
 						disabled={startingLive}
 						onClick={() => void toggleLive()}
 					>
 						{renderIcon(presenting ? 'close' : 'announcement')}
 						{presenting ? 'End live' : 'Go live'}
-					</button>
+					</Button>
 				)}
 				{presenting && (
 					<div
@@ -954,7 +965,8 @@ export function WorkspacePresentationView({
 				)}
 				{!presenting &&
 					(presenter ? [presenter] : presenters).map((person) => (
-						<button
+						<Button
+							variant="ghost"
 							type="button"
 							css={controlCss}
 							key={person.sessionId}
@@ -963,7 +975,7 @@ export function WorkspacePresentationView({
 							}}
 						>
 							{presenter ? 'Stop following' : 'Follow ' + person.actor.name}
-						</button>
+						</Button>
 					))}
 				{showNotes && composition && !live && !publicFollow?.enabled && (
 					<PresentationAction
@@ -1082,7 +1094,7 @@ export function WorkspacePresentationView({
 			{showNotes && presentation.importDiagnostics?.length ? (
 				<details
 					css={{
-						padding: '6px 12px',
+						padding: `calc(${spacing.xs} * 6 / 4) calc(${spacing.xs} * 12 / 4)`,
 						maxHeight: 120,
 						overflow: 'auto',
 						flexShrink: 0,

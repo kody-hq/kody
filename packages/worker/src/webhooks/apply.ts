@@ -1,8 +1,10 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { normalizeHost } from '#mcp/secrets/allowed-hosts.ts'
 import { buildSecretHostApprovalUrl } from '#mcp/secrets/host-approval.ts'
+import { secretPageOrgSlugFromCaller } from '#mcp/secrets/package-approval-url.ts'
 import { attestedPackageStamp } from '#worker/credentials/package-stamp.ts'
 import { resolveCredential } from '#worker/credentials/resolve-credential.ts'
 import { getJoinedIntegration } from '#worker/integrations/service.ts'
@@ -196,6 +198,7 @@ async function authorizeApplyRequest(input: {
 		if (!resolved.allowedHosts.includes(host)) {
 			const approvalUrl = buildSecretHostApprovalUrl({
 				baseUrl: input.baseUrl,
+				orgSlug: secretPageOrgSlugFromCaller({ request: input.request }),
 				name: secretName,
 				scope: resolved.scope ?? 'user',
 				requestedHost: host,
@@ -307,7 +310,6 @@ function applyFetchInit(input: {
 		headers: input.headers,
 		body: input.body,
 		redirect: 'manual',
-		signal: AbortSignal.timeout(applyRequestTimeoutMs),
 	}
 }
 
@@ -318,7 +320,10 @@ async function fetchApplyDestination(input: {
 	body?: string
 }): Promise<Response> {
 	try {
-		return await fetch(input.url, applyFetchInit(input))
+		return await fetch(input.url, {
+			...applyFetchInit(input),
+			signal: AbortSignal.timeout(applyRequestTimeoutMs),
+		})
 	} catch (error) {
 		if (error instanceof DOMException && error.name === 'TimeoutError') {
 			throw new McpCallerError('Destination request timed out.')
@@ -348,7 +353,11 @@ async function readApplyResponseBody(response: Response): Promise<string> {
 				if (remaining > 0) {
 					body += decoder.decode(value.slice(0, remaining), { stream: true })
 				}
-				void reader.cancel().catch(() => {})
+				void reader
+					.cancel()
+					.catch((error: unknown) =>
+						reportHandledError('cancel-webhook-apply-response-body', error),
+					)
 				break
 			}
 			totalBytes += value.byteLength
@@ -357,7 +366,11 @@ async function readApplyResponseBody(response: Response): Promise<string> {
 		body += decoder.decode()
 		return body
 	} catch (error) {
-		void reader.cancel().catch(() => {})
+		void reader
+			.cancel()
+			.catch((error: unknown) =>
+				reportHandledError('cancel-webhook-apply-response-body', error),
+			)
 		throw error
 	}
 }
@@ -492,7 +505,7 @@ export function isFormUrlEncodedContentType(contentType: string | null) {
 	)
 }
 
-export function isJsonContentType(contentType: string | null) {
+function isJsonContentType(contentType: string | null) {
 	if (!contentType) return false
 	return (
 		contentType.split(';', 1)[0]!.trim().toLowerCase() === 'application/json'
@@ -500,12 +513,12 @@ export function isJsonContentType(contentType: string | null) {
 }
 
 /** Escape a value for splicing into a JSON string literal (quotes/backslashes). */
-export function escapeForJsonString(value: string) {
+function escapeForJsonString(value: string) {
 	return JSON.stringify(value).slice(1, -1)
 }
 
 /** Form-urlencoded serialization of a single value (spaces become `+`). */
-export function formEncodeApplicationValue(value: string) {
+function formEncodeApplicationValue(value: string) {
 	return new URLSearchParams({ v: value }).toString().slice('v='.length)
 }
 
@@ -555,7 +568,7 @@ export function httpDestinationIncludesWebhookUrlPlaceholder(destination: {
 	return countWebhookUrlPlaceholdersInFormBody(body) >= 1
 }
 
-export function httpDestinationIncludesWebhookSecretPlaceholder(destination: {
+function httpDestinationIncludesWebhookSecretPlaceholder(destination: {
 	url: string
 	headers?: Record<string, string>
 	body?: string

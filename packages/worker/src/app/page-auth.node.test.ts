@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest'
 import { createAuthCookie, setAuthSessionSecret } from './auth-session.ts'
 import { requireAuthenticatedPageUser } from './page-auth.ts'
+import { hasResolvedRequestFeatureFlags } from './request-feature-flags-cache.ts'
 import { executePreparedD1Batch } from '#worker/test-support/d1-prepared-batch.ts'
 
 import { isOrgBindingMembershipQuery } from '#worker/test-support/org-binding-query.ts'
@@ -64,6 +65,16 @@ function authFixture() {
 	}
 	return { state, env, request }
 }
+
+test('a data request can authenticate without starting a second shell flag read', async () => {
+	const { env, request } = authFixture()
+	const original = await request()
+	const user = await requireAuthenticatedPageUser(original, env, {
+		prefetchFeatureFlags: false,
+	})
+	expect(user).toMatchObject({ mcpUser: { userId: stableUserId } })
+	expect(hasResolvedRequestFeatureFlags(original)).toBe(false)
+})
 
 test('RPC page targets survive anonymous, missing, deleting and suspended account redirects', async () => {
 	const { state, env, request } = authFixture()

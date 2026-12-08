@@ -89,6 +89,20 @@ test('a timeout re-read tells a landed approval apart from one still running', (
 	expect(capabilityApprovalLanded(reread(), input)).toBe(false)
 	expect(
 		capabilityApprovalLanded(
+			reread({
+				fingerprintMatchesApproval: true,
+				review: {
+					previousCommit: 'approved',
+					isHeld: true,
+					declarationsUnavailable: false,
+					changes: [],
+				},
+			}),
+			input,
+		),
+	).toBe(false)
+	expect(
+		capabilityApprovalLanded(
 			reread({ fingerprintMatchesApproval: true }),
 			input,
 		),

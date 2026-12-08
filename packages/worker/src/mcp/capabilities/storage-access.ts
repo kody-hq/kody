@@ -8,12 +8,13 @@ import {
 import { getSavedPackageById } from '#worker/package-registry/repo.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import {
+	buildPackageStorageId,
 	isPackageOwnedStorageId,
 	packageIdFromCanonicalPackageStorageId,
 	packageIdFromStorageId,
 } from '#worker/storage-ids.ts'
 
-export function createStorageBucketAccessDeniedMessage(input: {
+function createStorageBucketAccessDeniedMessage(input: {
 	capabilityName: string
 	packageId: string
 	storageId: string
@@ -76,6 +77,10 @@ export function authorizeCapabilityStorageId(input: {
  * `packageIdFromStorageId` as a best-effort mapper: when a row exists, check
  * the permission; when it does not, leave the bucket reachable so non-package
  * UUID buckets keep working.
+ *
+ * A saved package's bare id (UUID or custom) is refused: no surface writes that
+ * bucket, so it would open empty and read like a schema problem instead of a
+ * wrong id.
  */
 export async function authorizePackageBucketAccess(input: {
 	env: Env
@@ -83,8 +88,7 @@ export async function authorizePackageBucketAccess(input: {
 	storageId: string
 	permission: 'package:read' | 'package:write'
 }) {
-	const packageId = packageIdFromStorageId(input.storageId)
-	if (!packageId) return
+	const packageId = packageIdFromStorageId(input.storageId) ?? input.storageId
 	const ownerId = ownerIdFromCaller(input.callerContext)
 	const saved = await getSavedPackageById(input.env.APP_DB, {
 		userId: ownerId,
@@ -104,7 +108,18 @@ export async function authorizePackageBucketAccess(input: {
 	}
 	if (input.permission === 'package:read') {
 		await authorize(authorizeCtx, 'package:read', packageResource(saved))
-		return
+	} else {
+		await authorizePackageWrite(authorizeCtx, saved)
 	}
-	await authorizePackageWrite(authorizeCtx, saved)
+	if (input.storageId === packageId) {
+		throw new McpCallerError(createBarePackageIdStorageMessage(input.storageId))
+	}
+}
+
+function createBarePackageIdStorageMessage(packageId: string) {
+	const storageId = buildPackageStorageId(packageId)
+	return (
+		`storage_id "${packageId}" is a bare package id. ` +
+		`That package's packageStorage() bucket is "${storageId}"; pass storage_id: "${storageId}".`
+	)
 }

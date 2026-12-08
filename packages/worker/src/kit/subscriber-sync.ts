@@ -4,6 +4,8 @@
  * lifecycle only adds/removes tags when the email already exists in Kit.
  */
 
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import { mapWithConcurrency } from '#worker/concurrency.ts'
 import { waitUntil } from 'cloudflare:workers'
 import { parseStripePlanName } from '#universal/plans.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
@@ -43,7 +45,7 @@ function resolveKitSignedUpTagId(raw: string | undefined): number | null {
 	return resolvePositiveIntId(raw, DEFAULT_KIT_SIGNED_UP_TAG_ID)
 }
 
-export const KIT_SYNC_REQUEST_TIMEOUT_MS = 8_000
+const KIT_SYNC_REQUEST_TIMEOUT_MS = 8_000
 
 export const kitLifecycleTagNames = {
 	signedUp: 'signed_up::kody',
@@ -77,7 +79,7 @@ type KitJson = {
 }
 
 const kitSyncConcurrency = 4
-export const kitSubscriberSyncSweepLimit = 80
+const kitSubscriberSyncSweepLimit = 80
 
 function kitHeaders(apiKey: string): HeadersInit {
 	return {
@@ -121,7 +123,8 @@ async function kitFetch(
 async function readKitJson(response: Response): Promise<KitJson | null> {
 	try {
 		return (await response.json()) as KitJson
-	} catch {
+	} catch (error) {
+		reportHandledError('read-kit-response-json', error)
 		return null
 	}
 }
@@ -333,7 +336,7 @@ export async function syncExistingKitSubscriber(input: {
 	return { synced: true, subscriberId }
 }
 
-export function resolveKitApiKey(env: Pick<Env, 'KIT_API_KEY'>): string | null {
+function resolveKitApiKey(env: Pick<Env, 'KIT_API_KEY'>): string | null {
 	const apiKey = env.KIT_API_KEY?.trim()
 	return apiKey || null
 }
@@ -374,7 +377,7 @@ type KitUserRow = {
 	stripe_plan: string | null
 }
 
-export async function maybeSyncKitSubscriberForUser(input: {
+async function maybeSyncKitSubscriberForUser(input: {
 	env: Pick<Env, 'APP_DB' | 'KIT_API_KEY' | 'KIT_SIGNED_UP_TAG_ID'>
 	email?: string | null
 	stableUserId?: string | null
@@ -422,27 +425,6 @@ export function scheduleKitSubscriberSync(input: {
 	waitUntil(
 		maybeSyncKitSubscriberForUser(input).catch((error) => {
 			console.warn('Failed to sync Kit subscriber:', error)
-		}),
-	)
-}
-
-async function mapWithConcurrency<T>(
-	items: ReadonlyArray<T>,
-	concurrency: number,
-	mapper: (item: T) => Promise<void>,
-): Promise<void> {
-	if (items.length === 0) return
-	const limit = Math.max(1, Math.min(concurrency, items.length))
-	let nextIndex = 0
-	await Promise.all(
-		Array.from({ length: limit }, async () => {
-			while (nextIndex < items.length) {
-				const index = nextIndex
-				nextIndex += 1
-				const item = items[index]
-				if (item === undefined) return
-				await mapper(item)
-			}
 		}),
 	)
 }

@@ -1,11 +1,15 @@
 /** @jsxImportSource @emotion/react */
-import { LoadingIndicator } from '../components/loading-indicator.tsx'
+import { Field } from '../components/field.tsx'
+import { Button } from '../components/button.tsx'
 import { createUiFeedback, type UiFeedback } from '#client/ui-feedback.ts'
 import { useState, type FormEvent } from 'react'
 import { useInviteHandoff } from '../use-invite-handoff.ts'
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
-	loadPackageInviteLinks,
+	useMutation,
+	useQueryClient,
+	type QueryKey,
+} from '@tanstack/react-query'
+import {
 	createPackageInviteLink,
 	revokePackageInviteLink,
 } from '#start/server/invite-links'
@@ -16,10 +20,6 @@ import { formatTimestampDate } from '../components/local-timestamp.tsx'
 import {
 	AccountManagementPanel,
 	accountActionsCss,
-	accountFieldCss,
-	accountFieldLabelCss,
-	accountFieldNoteCss,
-	accountInputCss,
 } from './account-management-components.tsx'
 import { renderIcon } from '../components/icon.tsx'
 import type { ScopedInviteLinkView } from '#universal/loader-data.ts'
@@ -27,11 +27,6 @@ import {
 	type PackageCollaboratorPreset,
 	packageCollaboratorPresetDescription,
 } from '#universal/package-collaborators.ts'
-
-import {
-	getDangerPillCss,
-	getPillButtonCss,
-} from '#universal/styles/style-primitives.ts'
 import {
 	colors,
 	radius,
@@ -53,6 +48,7 @@ import {
 	rowTextCss,
 	selectCss,
 } from './package-collaborators-parts.tsx'
+import { Input, Select } from '../components/input.tsx'
 
 type CreatedLink = { id: string; url: string }
 
@@ -82,11 +78,14 @@ export function PackageInviteLinksPanel(props: {
 	orgSlug: string
 	personal: boolean
 	actorKey: string | null
+	links: Array<ScopedInviteLinkView>
+	queryKey: QueryKey
 }) {
+	const { actorKey, ...panelProps } = props
 	return (
 		<PackageInviteLinksContent
 			key={JSON.stringify([props.actorKey, props.username, props.kodyId])}
-			{...props}
+			{...panelProps}
 		/>
 	)
 }
@@ -95,34 +94,23 @@ function PackageInviteLinksContent({
 	kodyId,
 	orgSlug,
 	personal,
-	actorKey,
+	links,
+	queryKey,
 }: {
 	username: string
 	kodyId: string
 	orgSlug: string
 	personal: boolean
-	actorKey: string | null
+	links: Array<ScopedInviteLinkView>
+	queryKey: QueryKey
 }) {
 	const client = useQueryClient()
 	const capture = useSubmitterScope()
 	const page = { username, kodyId }
-	const queryKey = ['packageInviteLinks', actorKey, page] as const
-	const query = useQuery({
-		queryKey,
-		meta: { actorKey },
-		queryFn: async ({ signal }) => {
-			const result = await loadPackageInviteLinks({ data: page, signal })
-			return result.links
-		},
-		staleTime: 0,
-		retry: false,
-	})
-	const links = query.data ?? []
-	const loadError = query.error?.message
 	const [preset, setPreset] = useState<PackageCollaboratorPreset>('use')
 	const [maxUses, setMaxUses] = useState('1')
 	const [expiresInDays, setExpiresInDays] = useState('7')
-	const [created, setCreated] = useInviteHandoff<CreatedLink>(query.data)
+	const [created, setCreated] = useInviteHandoff<CreatedLink>(links)
 	const [feedback, setFeedback] = useState<UiFeedback | null>(() =>
 		createUiFeedback(null, 'info'),
 	)
@@ -271,14 +259,14 @@ function PackageInviteLinksContent({
 					</span>
 				</span>
 				<span css={rowActionsCss}>
-					<button
+					<Button
 						type="button"
 						disabled={busy !== null}
-						css={getDangerPillCss({ size: 'sm' })}
+						variant="danger"
 						onClick={() => revoke(link.id)}
 					>
 						{busy === `revoke:${link.id}` ? 'Revoking…' : 'Revoke'}
-					</button>
+					</Button>
 				</span>
 			</li>
 		)
@@ -298,9 +286,11 @@ function PackageInviteLinksContent({
 				css={formCss}
 				onSubmit={create}
 			>
-				<label css={accountFieldCss}>
-					<span css={accountFieldLabelCss}>Access</span>
-					<select
+				<Field
+					label="Access"
+					description={<>{packageCollaboratorPresetDescription(preset)}.</>}
+				>
+					<Select
 						aria-label="Access for the invite link"
 						value={preset}
 						css={selectCss}
@@ -310,49 +300,40 @@ function PackageInviteLinksContent({
 						}}
 					>
 						{renderPresetOptions(preset)}
-					</select>
-					<p css={accountFieldNoteCss}>
-						{packageCollaboratorPresetDescription(preset)}.
-					</p>
-				</label>
-				<label css={accountFieldCss}>
-					<span css={accountFieldLabelCss}>Max uses</span>
-					<input
+					</Select>
+				</Field>
+				<Field
+					label="Max uses"
+					description="One person per use. Leave blank to let anyone with the link accept."
+				>
+					<Input
 						value={maxUses}
-						data-field-ring
 						inputMode="numeric"
 						autoComplete="off"
 						placeholder="Unlimited"
 						aria-label="Max uses"
-						css={accountInputCss}
 						onChange={(event) => setMaxUses(event.currentTarget.value)}
 					/>
-					<p css={accountFieldNoteCss}>
-						One person per use. Leave blank to let anyone with the link accept.
-					</p>
-				</label>
-				<label css={accountFieldCss}>
-					<span css={accountFieldLabelCss}>Expires in days</span>
-					<input
+				</Field>
+				<Field label="Expires in days">
+					<Input
 						value={expiresInDays}
-						data-field-ring
 						inputMode="numeric"
 						autoComplete="off"
 						aria-label="Expires in days"
-						css={accountInputCss}
 						onChange={(event) => setExpiresInDays(event.currentTarget.value)}
 					/>
-				</label>
+				</Field>
 				<div css={accountActionsCss}>
-					<button
+					<Button
 						type="submit"
 						disabled={busy !== null}
 						data-testid="package-invite-link-create"
-						css={getPillButtonCss({ size: 'sm' })}
+						variant="primary"
 					>
 						{renderIcon('link', { size: '1.05rem' })}
 						{busy === 'create' ? 'Creating…' : 'Create invite link'}
-					</button>
+					</Button>
 				</div>
 			</form>
 			{warnings.map((warning) => (
@@ -376,47 +357,68 @@ function PackageInviteLinksContent({
 			{createdUrl ? (
 				<div css={createdCss} data-testid="package-invite-link-url">
 					<code css={createdCodeCss}>{createdUrl}</code>
-					<button
+					<Button
 						type="button"
-						css={getPillButtonCss({ size: 'sm' })}
+						variant="primary"
 						onClick={() => void copyAgain()}
 					>
 						{renderIcon('copy', { size: '1.05rem' })}
 						Copy again
-					</button>
+					</Button>
 				</div>
 			) : null}
-			{loadError ? (
-				<p role="alert" css={errorCss}>
-					{loadError}
-				</p>
-			) : query.isPending ? (
-				<LoadingIndicator label="Loading invite links…" />
-			) : links.length > 0 ? (
-				<ul css={linksListCss} data-testid="package-invite-links">
+			{links.length > 0 ? (
+				<ul css={listCss} data-testid="package-invite-links">
 					{links.map(renderLink)}
 				</ul>
 			) : (
-				<p css={linksEmptyCss}>No active invite links.</p>
+				<p css={mutedCopyCss}>No active invite links.</p>
 			)}
 		</AccountManagementPanel>
 	)
 }
 
+export function PackageInviteLinksPlaceholder() {
+	return (
+		<AccountManagementPanel
+			title="Share with a link"
+			description="Anyone who accepts the link gets this access to the package."
+		>
+			<div
+				css={{
+					display: 'grid',
+					gap: spacing.md,
+					'& > span': {
+						height: '2.5rem',
+						borderRadius: radius.card,
+						background: colors.borderSubtle,
+					},
+				}}
+				aria-hidden="true"
+			>
+				<span />
+				<span />
+				<span css={{ width: '45%' }} />
+				<span css={{ height: '3rem', width: '12rem' }} />
+				<span css={{ height: '5rem' }} />
+			</div>
+		</AccountManagementPanel>
+	)
+}
+
 const statusCss = {
-	margin: `${spacing.md} 0 0`,
+	margin: 0,
 	color: colors.text,
 }
 
 const errorCss = {
-	margin: `${spacing.md} 0 0`,
+	margin: 0,
 	color: colors.danger,
 }
 
 const createdCss = {
 	display: 'grid',
 	gap: spacing.sm,
-	marginTop: spacing.lg,
 	padding: spacing.md,
 	borderRadius: radius.card,
 	border: `1.5px solid ${colors.border}`,
@@ -427,14 +429,4 @@ const createdCodeCss = {
 	fontSize: typography.fontSize.sm,
 	overflowWrap: 'anywhere' as const,
 	color: colors.text,
-}
-
-const linksListCss = {
-	...listCss,
-	marginTop: spacing.lg,
-}
-
-const linksEmptyCss = {
-	...mutedCopyCss,
-	marginTop: spacing.lg,
 }

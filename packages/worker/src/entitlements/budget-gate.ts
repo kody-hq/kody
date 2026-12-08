@@ -16,13 +16,18 @@ import {
 	readUserBudgetMicroUsd,
 	resolveEffectiveUserBudgetMicroUsd,
 } from '#worker/orgs/billing.ts'
-import { BudgetLimitError, isBudgetLimitError } from './errors.ts'
+import { isBudgetLimitError, type BudgetLimitError } from './errors.ts'
 import {
 	checkUserMeterBudgetAndRecord,
 	type UserMeterEnv,
 	userMeterRpc,
 } from './user-meter-client.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
+import { deferWork } from '#worker/deferred-work.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 type OrgBudgetHitEmailEnv = Pick<
 	Env,
@@ -94,16 +99,18 @@ function notifyBudgetHitFireAndForget(input: {
 	budgetError: BudgetLimitError
 	now?: Date
 }) {
-	void sendBudgetHitEmail({
-		env: input.env,
-		db: input.db,
-		orgId: input.orgId,
-		details: input.budgetError.details,
-		actorUserId: input.actorUserId,
-		now: input.now,
-	}).catch((error: unknown) => {
-		console.warn('org-budget-hit-email-failed', error)
-	})
+	deferWork('org-budget-hit-email-failed', () =>
+		sendBudgetHitEmail({
+			env: input.env,
+			db: input.db,
+			orgId: input.orgId,
+			details: input.budgetError.details,
+			actorUserId: input.actorUserId,
+			now: input.now,
+		}).catch((error: unknown) => {
+			console.warn('org-budget-hit-email-failed', error)
+		}),
+	)
 }
 
 export async function assertWithinOrgBudget(input: {
@@ -176,6 +183,7 @@ export function shouldMutateBudgetMtdForMonth(
  * Map a background run (job, webhook, subscription) to its org budget gate
  * context. Enablement runs and inherited runs bill their person; legacy
  * Automation bills the org's automation budget.
+ * Remove when: no org still has the legacy equal-id shape (`orgs.id` equals the person's stable user id, #3053).
  */
 export function orgBudgetForJobExecution(input: {
 	orgId: OwnerId
@@ -281,76 +289,6 @@ type AttributionSpendShare = {
 }
 
 /**
- * After a funded credit debit, attribute the spent micro-USD into org budget
- * MTD counters. The real-time gate only checks (delta 0); settlement is what
- * advances spend so member/automation budgets can block later work.
- *
- * Prefer {@link syncOrgBudgetSpendFromCreditLedger}: it recomputes absolute
- * MTD from committed ledger debits (idempotent recovery). This incremental
- * helper remains for tests and one-shot attribution of a known delta.
- *
- * Splits by overage-only `usage_attribution_daily` actor weights when present;
- * otherwise attributes the debit to the org billing id as the member actor
- * (personal-org soak: org id equals the owner user id).
- */
-export async function recordOrgBudgetSpendAfterCreditDebit(input: {
-	db: D1Database
-	env: UserMeterEnv
-	orgId: OwnerId
-	month: string
-	debitedMicroUsd: number
-	includes?: ReadonlyArray<BudgetSpendAttributionInclude>
-	now?: Date
-}): Promise<void> {
-	const debit = Math.max(0, Math.floor(Number(input.debitedMicroUsd)))
-	if (debit === 0) return
-	const now = input.now ?? new Date()
-	if (!shouldMutateBudgetMtdForMonth(input.month, now)) {
-		return
-	}
-	const shares = await loadBudgetSpendShares({
-		db: input.db,
-		orgId: input.orgId,
-		month: input.month,
-		includes: input.includes,
-	})
-	const totalWeight = shares.reduce((sum, share) => sum + share.weight, 0)
-	if (totalWeight <= 0 || shares.length === 0) {
-		await recordOrgBudgetSpend({
-			db: input.db,
-			env: input.env,
-			orgId: input.orgId,
-			actorUserId: input.orgId,
-			automationSource: null,
-			deltaMicroUsd: debit,
-			now,
-			month: input.month,
-		})
-		return
-	}
-	let allocated = 0
-	for (let index = 0; index < shares.length; index += 1) {
-		const share = shares[index]!
-		const isLast = index === shares.length - 1
-		const slice = isLast
-			? debit - allocated
-			: Math.floor((debit * share.weight) / totalWeight)
-		allocated += slice
-		if (slice <= 0) continue
-		await recordOrgBudgetSpend({
-			db: input.db,
-			env: input.env,
-			orgId: input.orgId,
-			actorUserId: share.actorUserId,
-			automationSource: share.automationSource,
-			deltaMicroUsd: slice,
-			now,
-			month: input.month,
-		})
-	}
-}
-
-/**
  * Idempotent org budget MTD sync from committed `credit_ledger_entries`
  * debits. Uses UserMeter `replaceBudgetSpendFromLedger` (absolute replace)
  * so a failed post-debit write is repaired on the next settle without
@@ -409,11 +347,18 @@ export async function syncOrgBudgetSpendFromCreditLedger(input: {
 	}
 
 	const meter = userMeterRpc({ env: input.env, userId: input.orgId })
-	await meter.replaceBudgetSpendFromLedger({
-		month: input.month,
-		users,
-		automation,
-	})
+	await withDeadline(
+		{
+			label: 'meter.replace_budget_spend_from_ledger',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			meter.replaceBudgetSpendFromLedger({
+				month: input.month,
+				users,
+				automation,
+			}),
+	)
 }
 
 async function sumOrgCreditDebitMicroUsd(input: {
@@ -520,5 +465,3 @@ function nextUtcMonthDay(month: string): string {
 	}
 	return `${year}-${String(monthIndex + 1).padStart(2, '0')}-01`
 }
-
-export { BudgetLimitError }

@@ -15,7 +15,7 @@ import {
 	spacing,
 	typography,
 } from '#universal/styles/tokens.ts'
-import { getAuthInputCss } from '#universal/styles/style-primitives.ts'
+import { Input } from '../components/input.tsx'
 
 type Slot = ReactNode
 
@@ -53,21 +53,19 @@ export function RecordTableSearch(props: {
 		}
 	}
 	return (
-		<input
+		<Input
 			type="text"
 			role="searchbox"
 			inputMode="search"
 			autoComplete="off"
 			autoCorrect="off"
 			spellCheck={false}
-			data-field-ring={props.variant === 'plain' ? undefined : true}
 			disabled={props.disabled}
 			value={draft ?? props.value}
 			placeholder={props.placeholder}
 			aria-label={props.label}
 			onChange={(event) => update(event.currentTarget.value)}
 			css={{
-				...getAuthInputCss(),
 				appearance: 'none',
 				WebkitAppearance: 'none',
 				flex: '1 1 12rem',
@@ -80,7 +78,7 @@ export function RecordTableSearch(props: {
 							borderRadius: 0,
 							boxShadow: 'none',
 							outline: 'none',
-							padding: '4px 6px',
+							padding: `${spacing.xs} ${spacing.sm}`,
 							minHeight: 28,
 							fontSize: 13,
 							'&:focus-visible': {
@@ -97,6 +95,8 @@ export function RecordTableSelect(props: {
 	label: string
 	value: string
 	onChange: (value: string) => void
+	onOpenChange?: (open: boolean) => void
+	optionsStatus?: string
 	children: Slot
 }) {
 	const id = useId()
@@ -126,6 +126,8 @@ export function RecordTableSelect(props: {
 				placeholder={options.find((option) => option.id === '')?.label}
 				options={options}
 				onChange={props.onChange}
+				onOpenChange={props.onOpenChange}
+				optionsStatus={props.optionsStatus}
 			/>
 		</div>
 	)
@@ -223,6 +225,8 @@ export function RecordChips(props: {
 	items: Array<string>
 	active?: boolean
 	empty?: string
+	/** Show at most this many chips, then a "+N more" chip naming the rest in its title. */
+	max?: number
 }) {
 	{
 		if (props.items.length === 0) {
@@ -230,20 +234,28 @@ export function RecordChips(props: {
 				<span css={{ color: colors.textMuted }}>{props.empty}</span>
 			) : null
 		}
+		const shown =
+			props.max == null ? props.items : props.items.slice(0, props.max)
+		const hidden = props.items.slice(shown.length)
 		return (
 			<span
 				css={{
 					display: 'flex',
-					gap: '0.3rem',
+					gap: spacing.xs,
 					flexWrap: 'wrap',
 					overflow: 'hidden',
 				}}
 			>
-				{props.items.map((item) => (
+				{shown.map((item) => (
 					<span key={item} css={props.active ? activeChipCss : chipCss}>
 						{item}
 					</span>
 				))}
+				{hidden.length ? (
+					<span css={chipCss} title={hidden.join(', ')}>
+						+{hidden.length} more
+					</span>
+				) : null}
 			</span>
 		)
 	}

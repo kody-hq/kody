@@ -6,8 +6,12 @@ import {
 } from '@tanstack/react-query'
 import { isNotFound } from '@tanstack/react-router'
 import {
+	loadEmailDeliveryEvents,
+	loadEmailSenderOptions,
+	loadEmailUsage,
 	loadEmailList,
 	loadEmailDetail,
+	loadEmailText,
 	loadEmailDestinations,
 } from '#start/server/email'
 import {
@@ -40,7 +44,54 @@ function emailDetailQuery(
 		meta: { actorKey: actor },
 	})
 }
-function emailDestinationsQuery(actor: string | null) {
+export function emailTextQuery(
+	actor: string | null,
+	org: string | null,
+	messageId: string,
+) {
+	return queryOptions({
+		queryKey: emailKeys.text(actor, org, messageId),
+		queryFn: ({ signal }) =>
+			loadEmailText({ data: { org, messageId }, signal }),
+		staleTime: 10_000,
+		meta: { actorKey: actor },
+	})
+}
+export function emailSenderOptionsQuery(
+	actor: string | null,
+	org: string | null,
+	messageId: string,
+) {
+	return queryOptions({
+		queryKey: emailKeys.senderOptions(actor, org, messageId),
+		queryFn: ({ signal }) =>
+			loadEmailSenderOptions({ data: { org, messageId }, signal }),
+		staleTime: 10_000,
+		meta: { actorKey: actor },
+	})
+}
+export function emailDeliveryEventsQuery(
+	actor: string | null,
+	org: string | null,
+	messageId: string,
+) {
+	return queryOptions({
+		queryKey: emailKeys.deliveryEvents(actor, org, messageId),
+		queryFn: ({ signal }) =>
+			loadEmailDeliveryEvents({ data: { org, messageId }, signal }),
+		staleTime: 10_000,
+		meta: { actorKey: actor },
+	})
+}
+export function emailUsageQuery(actor: string | null, org: string | null) {
+	return queryOptions({
+		queryKey: emailKeys.usage(actor, org),
+		queryFn: ({ signal }) => loadEmailUsage({ data: { org }, signal }),
+		staleTime: 30_000,
+		meta: { actorKey: actor },
+	})
+}
+export function emailDestinationsQuery(actor: string | null) {
 	return queryOptions({
 		queryKey: emailKeys.destinations(actor),
 		queryFn: ({ signal }) => loadEmailDestinations({ signal }),
@@ -53,7 +104,6 @@ function queries(actor: string | null, input: EmailResourceInput) {
 	return [
 		emailListQuery(actor, list),
 		emailDetailQuery(actor, list.org, messageId),
-		emailDestinationsQuery(actor),
 	] as const
 }
 export async function loadEmailResources(
@@ -61,12 +111,11 @@ export async function loadEmailResources(
 	actor: string | null,
 	input: EmailResourceInput,
 ) {
-	const [list, detail, destinations] = queries(actor, input)
+	const [list, detail] = queries(actor, input)
 	// Start every independent read before awaiting, including on the server.
 	await Promise.all([
 		client.ensureQueryData({ ...list, revalidateIfStale: true }),
 		client.ensureQueryData({ ...detail, revalidateIfStale: true }),
-		client.ensureQueryData({ ...destinations, revalidateIfStale: true }),
 	])
 }
 export function useEmailResources(
@@ -81,8 +130,7 @@ export function useEmailResources(
 	const detail = useSuspenseQuery(
 		emailDetailQuery(actor, input.list.org, input.messageId),
 	)
-	const destinations = useSuspenseQuery(emailDestinationsQuery(actor))
-	for (const result of [list, detail, destinations])
+	for (const result of [list, detail])
 		if (isNotFound(result.error)) throw result.error
 	if (isEmailMissingGrant(list.data))
 		return { missingGrant: true as const, payload: undefined }
@@ -91,6 +139,5 @@ export function useEmailResources(
 		payload: list.data
 			? { ...list.data, selectedMessage: detail.data }
 			: undefined,
-		destinations: destinations.data,
 	}
 }

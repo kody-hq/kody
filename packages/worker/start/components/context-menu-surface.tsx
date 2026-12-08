@@ -2,22 +2,14 @@
 import {
 	createContext,
 	useContext,
-	useEffect,
-	useId,
+	useCallback,
 	useRef,
 	useState,
 	type ReactNode,
 	type DragEventHandler,
 } from 'react'
 import { createTouchHold } from './touch-hold.ts'
-import { colors } from '#universal/styles/tokens.ts'
-import { Menu } from '@base-ui/react/menu'
-import { HotkeysProvider } from '@tanstack/react-hotkeys'
-import {
-	overlayItemCss,
-	overlayPopupCss,
-	overlayPositionerCss,
-} from './overlay-styles.ts'
+import { Menu, MenuContent, MenuItem } from './menu.tsx'
 
 export type ContextAction = {
 	id: string
@@ -48,6 +40,7 @@ export function ContextMenuButton({
 }) {
 	const open = useContext(ContextMenuOpener)
 	return (
+		// oxlint-disable-next-line kody-custom/prefer-shared-button -- draggable menu-opener primitive; the caller styles it through className
 		<button
 			type="button"
 			disabled={disabled}
@@ -78,19 +71,21 @@ export function ContextMenuSurface({
 	resolve: (
 		target: Element,
 		point?: { x: number; y: number },
-	) => ContextAction[] | undefined
+	) => Array<ContextAction> | undefined
 }) {
 	const trigger = useRef<HTMLElement | null>(null)
-	const hotkeyScope = useId()
 	const [hold] = useState(createTouchHold)
 	const suppressClick = useRef<{ until: number; target: Element } | null>(null)
 	const [open, setOpen] = useState<{
 		anchor: { getBoundingClientRect: () => DOMRect }
 		container: HTMLElement | null
-		actions: ContextAction[]
+		actions: Array<ContextAction>
 		label: string
 	} | null>(null)
-	useEffect(() => hold.cancel, [hold])
+	const cancelHoldOnDetach = useCallback(
+		(node: HTMLDivElement | null) => (node ? hold.cancel : undefined),
+		[hold],
+	)
 	function actionsAt(
 		target: EventTarget | null,
 		fromContextMenu = false,
@@ -119,7 +114,7 @@ export function ContextMenuSurface({
 		target: Element,
 		x: number,
 		y: number,
-		actions: ContextAction[],
+		actions: Array<ContextAction>,
 	) {
 		trigger.current =
 			target.closest<HTMLElement>(
@@ -142,6 +137,7 @@ export function ContextMenuSurface({
 			}}
 		>
 			<div
+				ref={cancelHoldOnDetach}
 				css={{
 					display: 'contents',
 					'& [data-workspace-item], & [data-page-block-id], & input[data-context-menu-input]':
@@ -215,51 +211,34 @@ export function ContextMenuSurface({
 				}}
 			>
 				{children}
-				<HotkeysProvider
-					scope={'context-menu-' + hotkeyScope}
-					enabled={!!open}
-					exclusive
+				<Menu
+					open={!!open}
+					onOpenChange={(next) => {
+						if (!next) setOpen(null)
+					}}
 				>
-					<Menu.Root
-						modal={false}
-						open={!!open}
-						onOpenChange={(next) => {
-							if (!next) setOpen(null)
-						}}
+					<MenuContent
+						container={open?.container ?? undefined}
+						anchor={open?.anchor}
+						sideOffset={0}
+						aria-label={open?.label ?? 'Context actions'}
+						finalFocus={(type) =>
+							type === 'keyboard' ? trigger.current : false
+						}
+						css={{ minWidth: 180 }}
 					>
-						<Menu.Portal container={open?.container ?? undefined}>
-							<Menu.Positioner
-								anchor={open?.anchor}
-								align="start"
-								css={overlayPositionerCss}
+						{open?.actions.map((action) => (
+							<MenuItem
+								key={action.id}
+								disabled={action.disabled}
+								tone={action.danger ? 'danger' : 'default'}
+								onClick={() => void action.run()}
 							>
-								<Menu.Popup
-									aria-label={open?.label}
-									finalFocus={(type) =>
-										type === 'keyboard' ? trigger.current : false
-									}
-									css={{ ...overlayPopupCss, minWidth: 180 }}
-								>
-									{open?.actions.map((action) => (
-										<Menu.Item
-											key={action.id}
-											disabled={action.disabled}
-											css={{
-												...overlayItemCss,
-												minHeight: 32,
-												color: action.danger ? colors.danger : colors.text,
-												'@media (pointer: coarse)': { minHeight: 44 },
-											}}
-											onClick={() => void action.run()}
-										>
-											{action.label}
-										</Menu.Item>
-									))}
-								</Menu.Popup>
-							</Menu.Positioner>
-						</Menu.Portal>
-					</Menu.Root>
-				</HotkeysProvider>
+								{action.label}
+							</MenuItem>
+						))}
+					</MenuContent>
+				</Menu>
 			</div>
 		</ContextMenuOpener>
 	)

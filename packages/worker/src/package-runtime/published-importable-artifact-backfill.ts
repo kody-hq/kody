@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { rebuildPublishedPackageArtifactsViaRepoSession } from '#mcp/capabilities/repo/package-artifact-rebuild.ts'
@@ -20,7 +21,7 @@ import {
 import { hasPublishedRuntimeArtifacts } from './published-runtime-artifacts.ts'
 
 /** Keyset page size when walking `saved_packages` for gap detection. */
-export const publishedImportableArtifactBackfillScanPageSize = 50
+const publishedImportableArtifactBackfillScanPageSize = 50
 
 /**
  * Soft per-step budget for apply. Rebuilds are DO/esbuild-heavy; keep one
@@ -31,7 +32,7 @@ export const publishedImportableArtifactBackfillApplyLimitMax = 10
 export const publishedImportableArtifactBackfillScanLimitDefault = 50
 export const publishedImportableArtifactBackfillScanLimitMax = 200
 
-export type PublishedImportableArtifactBackfillOutcome =
+type PublishedImportableArtifactBackfillOutcome =
 	| {
 			packageId: string
 			ownerUserId: OwnerId
@@ -350,6 +351,10 @@ export async function runPublishedImportableArtifactBackfill(input: {
 				outcome: 'rebuilt',
 			})
 		} catch (error) {
+			reportHandledError(
+				'run-published-importable-artifact-backfill-package',
+				error,
+			)
 			failedPackages += 1
 			outcomes.push({
 				packageId: savedPackage.id,

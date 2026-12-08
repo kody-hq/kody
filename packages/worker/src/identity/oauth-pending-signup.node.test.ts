@@ -1,3 +1,4 @@
+import type { DatabaseSync } from 'node:sqlite'
 import {
 	createOauthPendingSignupCookie,
 	readOauthPendingSignup,
@@ -39,7 +40,6 @@ async function pendingCookie(input: {
 			displayName: 'Pending User',
 			suggestedUsername: input.suggestedUsername ?? 'pending-gh',
 			redirectTo: input.redirectTo ?? null,
-			attribution: null,
 			csrf: input.csrf ?? 'csrf-token-value',
 			accessToken: null,
 			issuedAt: input.issuedAt ?? Date.now(),
@@ -59,7 +59,6 @@ test('pending signup cookie encrypts provider access tokens at rest', async () =
 			displayName: 'Discord User',
 			suggestedUsername: 'discord-user',
 			redirectTo: null,
-			attribution: null,
 			csrf: 'csrf-discord',
 			accessToken: plaintextToken,
 			issuedAt: Date.now(),
@@ -161,6 +160,13 @@ test('completeOauthPendingSignup creates the account once and rejects bad csrf',
 		.prepare(`SELECT username, email FROM users WHERE email = ?`)
 		.get('pending@example.com') as { username: string; email: string }
 	expect(user.username).toBe('chosen-handle')
+	expect(
+		sqlite
+			.prepare(
+				`SELECT COUNT(*) AS count FROM notification_preferences WHERE kind = 'newsletter'`,
+			)
+			.get(),
+	).toEqual({ count: 0 })
 
 	// Pending cookie is cleared (single-use).
 	expect(
@@ -260,7 +266,7 @@ test('username availability endpoint reports status and rate limits', async () =
 	expect(limited.data).toMatchObject({ ok: false, code: 'rate_limited' })
 })
 
-function countUsers(sqlite: import('node:sqlite').DatabaseSync) {
+function countUsers(sqlite: DatabaseSync) {
 	return (
 		sqlite.prepare(`SELECT COUNT(*) AS n FROM users`).get() as { n: number }
 	).n

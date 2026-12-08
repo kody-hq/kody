@@ -12,6 +12,7 @@ import { PackageRealtimeSession } from '#worker/package-runtime/realtime-session
 import { DynamicCallableWorkflow } from '#worker/package-runtime/package-workflows.ts'
 import { PackageAppRuntimeBridge } from '#worker/package-runtime/package-app.ts'
 import { servePackageAppRequest } from '#worker/package-runtime/package-app-serve.ts'
+import { runWithDeferredWork } from '#worker/deferred-work.ts'
 import { KodyFetchGateway } from '#mcp/fetch-gateway.ts'
 import { DynamicWorkerUsageTail } from '#worker/usage/dynamic-worker-cpu.ts'
 import {
@@ -23,14 +24,17 @@ import {
 	isPackageAppRequestPath,
 } from '#app/handlers/package-app.ts'
 import {
+	createVerifiedCustomHostnameResolver,
 	handlePackageAppOriginRequest,
-	resolveVerifiedCustomHostnameIfEnabled,
+	type ResolveVerifiedCustomHostname,
 } from '#app/package-app-origin.ts'
+import { withPackageHostHttps } from '#app/package-host-https.ts'
 import {
 	isAllowedRequestHost,
 	refuseNonCanonicalProductionHost,
 } from '#app/canonical-host.ts'
 import { runWithDynamicWorkerEvaluationBudget } from '#worker/dynamic-worker-evaluation-budget.ts'
+import { respondToRuntimeStorageUnavailable } from '#worker/runtime-worker-storage-unavailable.ts'
 
 /**
  * Package runtime Worker entrypoint (script `kody-runtime`, deployed from
@@ -71,32 +75,28 @@ class RuntimeWorkerServiceEntrypoint
 	implements RuntimeWorkerServiceContract
 {
 	async fetch(request: Request): Promise<Response> {
-		const receivedAt = Date.now()
-		return runWithDynamicWorkerEvaluationBudget(
-			async () =>
-				await fetchRuntimeWorkerRequest(
-					request,
-					this.env,
-					this.ctx,
-					receivedAt,
-				),
-		)
+		return fetchRuntimeWorkerRequest(request, this.env, this.ctx)
 	}
 
 	async servePackageApp(input: RuntimePackageAppServeInput): Promise<Response> {
 		return runWithDynamicWorkerEvaluationBudget(
 			async () =>
-				await servePackageAppRequest({
-					request: input.request,
-					env: this.env,
-					owner: input.owner,
-					visitor: input.visitor,
-					identity: input.identity ?? null,
-					consentPrincipal: input.consentPrincipal ?? null,
-					approvedPublishedCommit: input.approvedPublishedCommit,
-					packagePath: input.packagePath,
-					dispatch: input.dispatch,
-				}),
+				await runWithDeferredWork(
+					(promise) => this.ctx.waitUntil(promise),
+					() =>
+						servePackageAppRequest({
+							request: input.request,
+							env: this.env,
+							owner: input.owner,
+							visitor: input.visitor,
+							identity: input.identity ?? null,
+							consentPrincipal: input.consentPrincipal ?? null,
+							approvedPublishedCommit: input.approvedPublishedCommit,
+							visitSession: input.visitSession ?? null,
+							packagePath: input.packagePath,
+							dispatch: input.dispatch,
+						}),
+				),
 		)
 	}
 }
@@ -109,19 +109,46 @@ export type RuntimeWorkerService = RuntimeWorkerServiceEntrypoint
 
 const runtimeWorkerHandler = {
 	async fetch(request: Request, env: Env, ctx: ExecutionContext) {
-		const receivedAt = Date.now()
-		return runWithDynamicWorkerEvaluationBudget(
-			async () =>
-				await fetchRuntimeWorkerRequest(request, env, ctx, receivedAt),
-		)
+		return fetchRuntimeWorkerRequest(request, env, ctx)
 	},
 } satisfies ExportedHandler<Env>
 
-async function fetchRuntimeWorkerRequest(
+function fetchRuntimeWorkerRequest(
 	request: Request,
 	env: Env,
 	ctx: Pick<ExecutionContext, 'waitUntil'>,
-	receivedAt?: number,
+) {
+	const receivedAt = Date.now()
+	const resolveCustomHostname = createVerifiedCustomHostnameResolver(
+		request,
+		env,
+	)
+	return withPackageHostHttps({
+		request,
+		env,
+		isVerifiedCustomHostname: async () =>
+			Boolean(await resolveCustomHostname()),
+		run: (serve) =>
+			respondToRuntimeStorageUnavailable(() =>
+				runWithDynamicWorkerEvaluationBudget(serve),
+			),
+		serve: () =>
+			dispatchRuntimeWorkerRequest(
+				request,
+				env,
+				ctx,
+				receivedAt,
+				resolveCustomHostname,
+			),
+	})
+}
+
+async function dispatchRuntimeWorkerRequest(
+	request: Request,
+	env: Env,
+	ctx: Pick<ExecutionContext, 'waitUntil'>,
+	receivedAt: number,
+	resolveCustomHostname: ResolveVerifiedCustomHostname,
 ) {
 	const url = new URL(request.url)
 
@@ -149,10 +176,7 @@ async function fetchRuntimeWorkerRequest(
 	if (nonCanonicalHost) {
 		// Customer custom hostnames are not in the sync allowlist. Let a
 		// verified app binding through; everything else keeps the 404.
-		const customHostname = await resolveVerifiedCustomHostnameIfEnabled(
-			request,
-			env,
-		)
+		const customHostname = await resolveCustomHostname()
 		if (!customHostname) return nonCanonicalHost
 	}
 
@@ -160,12 +184,15 @@ async function fetchRuntimeWorkerRequest(
 		request,
 		env,
 		ctx,
-		receivedAt === undefined ? undefined : { receivedAt },
+		{ receivedAt, resolveCustomHostname },
 	)
 	if (packageAppOriginResponse) return packageAppOriginResponse
 
 	if (isPackageAppRequestPath(url.pathname)) {
-		return handlePackageAppRequest(request, env)
+		return runWithDeferredWork(
+			(promise) => ctx.waitUntil(promise),
+			() => handlePackageAppRequest(request, env),
+		)
 	}
 
 	return new Response('Not Found', { status: 404 })

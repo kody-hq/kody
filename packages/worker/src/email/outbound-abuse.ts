@@ -22,6 +22,10 @@ import {
 } from './outbound-paused-subscription-event.ts'
 import type { EmailDeliveryStatus } from './types.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 /**
  * Bounced sends tolerated per user per UTC day before outbound email is
@@ -131,15 +135,22 @@ async function countProviderDeliveryEventsToday(input: {
 	now: Date
 }) {
 	const dayStart = `${utcDayKey(input.now)}T00:00:00.000Z`
-	const result = await mailboxRpc({
-		env: input.env,
-		userId: input.userId,
-	}).countDeliveryEvents({
-		ownerId: input.userId,
-		eventType: input.eventType,
-		provider: 'cloudflare-email',
-		createdAtGte: dayStart,
-	})
+	const result = await withDeadline(
+		{
+			label: 'mailbox.count_delivery_events',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			mailboxRpc({
+				env: input.env,
+				userId: input.userId,
+			}).countDeliveryEvents({
+				ownerId: input.userId,
+				eventType: input.eventType,
+				provider: 'cloudflare-email',
+				createdAtGte: dayStart,
+			}),
+	)
 	return result.count
 }
 

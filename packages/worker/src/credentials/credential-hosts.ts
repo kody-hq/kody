@@ -1,12 +1,15 @@
 /**
- * Editing where a Key or an OAuth connection may be sent. Only the website
- * edits these: an agent that could add a host could send the value anywhere.
- * Every change is committed together with its audit event.
+ * Reads and persists editable hosts for Keys and user-managed OAuth
+ * connections. The website handler authorizes the write and validates input.
  */
 import { safeParseHost } from '@kody-internal/shared/url-hosts.ts'
+import {
+	ownerIdFromStored,
+	type OwnerId,
+} from '@kody-internal/shared/owner-person-ids.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { normalizeAllowedHosts } from '#mcp/secrets/allowed-hosts.ts'
-import { classifyApprovalHosts } from '#mcp/secrets/approval-host-shape.ts'
+import { credentialHostsLimitError } from '#universal/credential-host-input.ts'
 import type { CredentialHostSettings } from '#universal/credentials-list.ts'
 import {
 	type OrgAuditWriter,
@@ -14,91 +17,7 @@ import {
 } from '#worker/orgs/org-audit.ts'
 import { bumpUsableCredentialsGeneration } from './credential-read-generation.ts'
 import { getOrgCredential, type OrgCredential } from './credential-ids.ts'
-
-export const credentialHostsMax = 20
-/** A bound on one request, above any list an existing credential holds. */
-const credentialHostsInputMax = 200
-
-export type ParsedCredentialHosts =
-	| { ok: true; hosts: Array<string> }
-	| { ok: false; error: string }
-
-const otherSchemePattern = /^[a-z][a-z0-9+.-]*:\/\//
-
-function parseCredentialHost(
-	raw: string,
-): { ok: true; host: string } | { ok: false; error: string } {
-	const entry = raw.trim().toLowerCase()
-	if (entry.startsWith('http://')) {
-		return {
-			ok: false,
-			error: `"${raw.trim()}": Kody sends credentials only over HTTPS. Enter the host without http://.`,
-		}
-	}
-	if (!entry.startsWith('https://') && otherSchemePattern.test(entry)) {
-		return {
-			ok: false,
-			error: `"${raw.trim()}": enter a host name such as api.example.com.`,
-		}
-	}
-	const host = entry.replace(/^https:\/\//, '').replace(/\/$/, '')
-	if (host.includes('*')) {
-		return {
-			ok: false,
-			error: `"${raw.trim()}": wildcards are not supported. List each host.`,
-		}
-	}
-	if (/[:/?#@\s\\]/.test(host)) {
-		return {
-			ok: false,
-			error: `"${raw.trim()}": enter just the host name, with no port, path, or query.`,
-		}
-	}
-	const { valid, rejected } = classifyApprovalHosts([host])
-	const accepted = valid[0]
-	if (!accepted || rejected.length > 0) {
-		return {
-			ok: false,
-			error: `"${raw.trim()}" is not a valid host name.`,
-		}
-	}
-	if (
-		accepted === 'localhost' ||
-		accepted.endsWith('.localhost') ||
-		/^[\d.]+$/.test(accepted) ||
-		accepted.startsWith('[')
-	) {
-		return {
-			ok: false,
-			error: `"${raw.trim()}": enter a public host name, not localhost or an IP address.`,
-		}
-	}
-	return { ok: true, host: accepted }
-}
-
-/**
- * Validates hosts typed on the website: public host names only, `https://`
- * optional, nothing that would send a credential over plain HTTP. Returns
- * the lowercased, deduplicated, sorted list.
- */
-export function parseCredentialHostsInput(
-	raw: ReadonlyArray<unknown>,
-): ParsedCredentialHosts {
-	if (raw.length > credentialHostsInputMax) {
-		return { ok: false, error: 'Too many hosts in one request.' }
-	}
-	const hosts: Array<string> = []
-	for (const value of raw) {
-		if (typeof value !== 'string') {
-			return { ok: false, error: 'Hosts must be text.' }
-		}
-		if (!value.trim()) continue
-		const parsed = parseCredentialHost(value)
-		if (!parsed.ok) return parsed
-		hosts.push(parsed.host)
-	}
-	return { ok: true, hosts: normalizeAllowedHosts(hosts) }
-}
+import { assertCredentialManagedInOrg } from './personal-credentials.ts'
 
 function parseHostList(json: string | null | undefined) {
 	try {
@@ -235,16 +154,16 @@ function sameHosts(left: ReadonlyArray<string>, right: ReadonlyArray<string>) {
 }
 
 /**
- * Replaces the editable hosts of one Key or OAuth connection of `orgId`. A
- * connection keeps its fixed hosts whatever is submitted. The caller has
- * already authorized the manager's write permission and parsed `hosts` with
- * `parseCredentialHostsInput`.
+ * Replaces editable hosts and audits changes. For OAuth, retain stored fixed
+ * hosts and include the token host when writing. The caller authorizes the
+ * edit and parses `hosts` with `parseCredentialHostsInput`.
  */
 export async function updateCredentialHosts(input: {
 	db: D1Database
 	orgId: string
 	credentialId: string
 	hosts: Array<string>
+	pinnedOrgId?: OwnerId
 	audit: OrgAuditWriter
 }): Promise<CredentialHostSettings & { changed: boolean }> {
 	const credential = await getOrgCredential(
@@ -255,6 +174,12 @@ export async function updateCredentialHosts(input: {
 	if (!credential?.live) {
 		throw new McpCallerError('No credential with that id in this org.')
 	}
+	await assertCredentialManagedInOrg(
+		input.db,
+		ownerIdFromStored(input.orgId),
+		credential,
+		input.pinnedOrgId,
+	)
 	const read = await readHostSettings(input.db, input.orgId, credential)
 	if ('refused' in read) throw new McpCallerError(read.refused)
 	const editable = normalizeAllowedHosts(input.hosts).filter(
@@ -265,15 +190,11 @@ export async function updateCredentialHosts(input: {
 			'Keep at least one host. To stop using this credential, delete it instead.',
 		)
 	}
-	// A list already over the cap may still shrink or be saved unchanged.
-	if (
-		editable.length > credentialHostsMax &&
-		editable.length > read.settings.hosts.length
-	) {
-		throw new McpCallerError(
-			`A credential can allow at most ${credentialHostsMax} hosts.`,
-		)
-	}
+	const limitError = credentialHostsLimitError(
+		editable.length,
+		read.settings.hosts.length,
+	)
+	if (limitError) throw new McpCallerError(limitError)
 	const settings = { hosts: editable, fixedHosts: read.settings.fixedHosts }
 	if (sameHosts(editable, read.settings.hosts)) {
 		return { ...settings, changed: false }

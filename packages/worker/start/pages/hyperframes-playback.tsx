@@ -1,5 +1,9 @@
 /** @jsxImportSource @emotion/react */
-import { useEffect, useRef, useState } from 'react'
+import {
+	useExternalInstanceSync,
+	useResourceLifetime,
+} from '../lib/primitives.ts'
+import { useRef, useState } from 'react'
 import type {
 	PresentationAudienceData,
 	readWorkspacePresentation,
@@ -15,19 +19,14 @@ import {
 	hyperframesVendorFiles,
 } from '#universal/hyperframes-vendor.ts'
 
-let vendorScripts: Promise<string[]> | undefined
 function loadVendorScripts() {
-	vendorScripts ??= Promise.all(
+	return Promise.all(
 		hyperframesVendorFiles.map(async (name) => {
 			const response = await fetch(hyperframesVendorPath + name)
 			if (!response.ok) throw new Error('HyperFrames is unavailable.')
 			return response.text()
 		}),
-	).catch((error: unknown) => {
-		vendorScripts = undefined
-		throw error
-	})
-	return vendorScripts
+	)
 }
 
 type PlaybackPosition = {
@@ -99,7 +98,7 @@ export function HyperframesPlayback({
 	const serializedData = JSON.stringify(data ?? {})
 	const dataRef = useRef(serializedData)
 	dataRef.current = serializedData
-	useEffect(() => {
+	useExternalInstanceSync(() => {
 		frame.current?.contentWindow?.postMessage(
 			{
 				type: 'deck-data',
@@ -123,10 +122,19 @@ export function HyperframesPlayback({
 	reportPosition.current = onPosition
 	const frameReady = useRef(onFrameReady)
 	frameReady.current = onFrameReady
-	useEffect(() => {
-		frame.current?.contentWindow?.postMessage(mediaRef.current, location.origin)
+	useExternalInstanceSync(() => {
+		frame.current?.contentWindow?.postMessage(
+			{
+				type: 'media',
+				muted,
+				report: Boolean(onMedia),
+				remote: remoteMedia,
+				elapsed: mediaElapsedMs,
+			},
+			location.origin,
+		)
 	}, [muted, onMedia, remoteMedia, mediaElapsedMs])
-	useEffect(() => {
+	useResourceLifetime(() => {
 		function receiveMedia(event: MessageEvent) {
 			if (
 				event.origin !== location.origin ||
@@ -153,9 +161,16 @@ export function HyperframesPlayback({
 		view?.addEventListener('message', receiveMedia)
 		return () => view?.removeEventListener('message', receiveMedia)
 	}, [])
-	useEffect(() => {
+	useExternalInstanceSync(() => {
 		frame.current?.contentWindow?.postMessage(
-			{ type: 'position', ...initial },
+			{
+				type: 'position',
+				index: initial.index,
+				fragment: initial.fragment,
+				slideId: initial.slideId,
+				revealId: initial.revealId,
+				locked: initial.locked,
+			},
 			location.origin,
 		)
 	}, [
@@ -165,7 +180,7 @@ export function HyperframesPlayback({
 		initial.revealId,
 		initial.locked,
 	])
-	useEffect(() => {
+	useResourceLifetime(() => {
 		const themeQuery = matchMedia('(prefers-color-scheme: dark)')
 		const updateTheme = () =>
 			frame.current?.contentWindow?.postMessage(

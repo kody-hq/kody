@@ -10,14 +10,14 @@ import { McpCallerError } from '#mcp/caller-error.ts'
 import { stableUserIdSchema } from './admin-shared.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 
-export const adminFeatureFlagOverrideSchema = z.object({
+const adminFeatureFlagOverrideSchema = z.object({
 	stableUserId: stableUserIdSchema,
 	username: z.string(),
 	enabled: z.boolean(),
 	updatedAt: z.string(),
 })
 
-export const adminFeatureFlagOrgOverrideSchema = z.object({
+const adminFeatureFlagOrgOverrideSchema = z.object({
 	orgId: z.string(),
 	slug: z.string(),
 	displayName: z.string().nullable(),
@@ -28,11 +28,12 @@ export const adminFeatureFlagOrgOverrideSchema = z.object({
 	updatedAt: z.string(),
 })
 
-export const featureFlagSuccessMetricSchema = z.object({
+const featureFlagSuccessMetricSchema = z.object({
 	eventType: z.enum(usageEventTypes),
 	measure: z.enum(['event_count', 'error_rate', 'avg_duration_ms']),
 	goal: z.enum(['increase', 'decrease']),
 	hypothesis: z.string(),
+	target: z.number().finite().min(0).optional(),
 })
 
 const featureFlagMetricCohortSchema = z.object({
@@ -43,27 +44,46 @@ const featureFlagMetricCohortSchema = z.object({
 	avgDurationMs: z.number().nullable(),
 })
 
-export const adminFeatureFlagMetricReadoutSchema = z.discriminatedUnion(
-	'status',
-	[
-		z.object({
-			status: z.literal('unavailable'),
-			reason: z.string(),
-		}),
-		z.object({
-			status: z.literal('ok'),
-			windowStart: z.string(),
-			windowEnd: z.string(),
-			on: featureFlagMetricCohortSchema,
-			off: featureFlagMetricCohortSchema,
-			override: featureFlagMetricCohortSchema,
-			overrideUsers: z.number().int().min(0),
-			orgOverride: featureFlagMetricCohortSchema,
-			orgOverrideUsers: z.number().int().min(0),
-			mixedUsers: z.number().int().min(0),
-		}),
-	],
-)
+const adminFeatureFlagMetricReadoutSchema = z.discriminatedUnion('status', [
+	z.object({
+		status: z.literal('unavailable'),
+		reason: z.string(),
+	}),
+	z.object({
+		status: z.literal('ok'),
+		windowStart: z.string(),
+		windowEnd: z.string(),
+		on: featureFlagMetricCohortSchema,
+		off: featureFlagMetricCohortSchema,
+		override: featureFlagMetricCohortSchema,
+		overrideUsers: z.number().int().min(0),
+		orgOverride: featureFlagMetricCohortSchema,
+		orgOverrideUsers: z.number().int().min(0),
+		mixedUsers: z.number().int().min(0),
+	}),
+])
+
+const mcpEventsClientSupportCountsSchema = z.object({
+	users: z.number().int().min(0),
+	doesNotAdvertise: z.number().int().min(0),
+	advertisesNotSubscribed: z.number().int().min(0),
+	subscribed: z.number().int().min(0),
+})
+
+const mcpEventsClientSupportReadoutSchema = z.discriminatedUnion('status', [
+	z.object({
+		status: z.literal('unavailable'),
+		reason: z.string(),
+	}),
+	mcpEventsClientSupportCountsSchema.extend({
+		status: z.literal('ok'),
+		windowStart: z.string(),
+		windowEnd: z.string(),
+		clients: z.array(
+			mcpEventsClientSupportCountsSchema.extend({ clientName: z.string() }),
+		),
+	}),
+])
 
 export const adminFeatureFlagSchema = z.object({
 	key: z.string(),
@@ -73,6 +93,7 @@ export const adminFeatureFlagSchema = z.object({
 	stale: z.boolean(),
 	successMetric: featureFlagSuccessMetricSchema.nullable(),
 	metricReadout: adminFeatureFlagMetricReadoutSchema.optional(),
+	clientSupportReadout: mcpEventsClientSupportReadoutSchema.optional(),
 	global: z
 		.object({
 			enabled: z.boolean(),
@@ -89,7 +110,7 @@ export const adminFeatureFlagSchema = z.object({
 
 export function assertFeatureFlagKey(key: string): FeatureFlagKey {
 	if (!isFeatureFlagKey(key)) {
-		throw new Error(
+		throw new McpCallerError(
 			`Unknown feature flag key "${key}". Valid keys: ${featureFlagKeys.join(', ')}.`,
 		)
 	}
@@ -144,21 +165,21 @@ export async function resolveTargetUser(
 
 export async function resolveTargetOrg(
 	db: D1Database,
-	input: { orgId?: string; orgSlug?: string },
+	input: { orgId?: string; org?: string },
 ): Promise<{ orgId: string; slug: string }> {
-	if (input.orgId !== undefined && input.orgSlug !== undefined) {
-		throw new McpCallerError('Provide either orgId or orgSlug, not both.')
+	if (input.orgId !== undefined && input.org !== undefined) {
+		throw new McpCallerError('Provide either orgId or org, not both.')
 	}
-	if (input.orgId === undefined && input.orgSlug === undefined) {
-		throw new McpCallerError('Provide either orgId or orgSlug.')
+	if (input.orgId === undefined && input.org === undefined) {
+		throw new McpCallerError('Provide either orgId or org.')
 	}
 	const byId = input.orgId !== undefined
 	const value = byId
 		? (input.orgId ?? '').trim()
-		: (input.orgSlug ?? '').trim().replace(/^@/, '').toLowerCase()
+		: (input.org ?? '').trim().replace(/^@/, '').toLowerCase()
 	if (!value) {
 		throw new McpCallerError(
-			byId ? 'orgId must not be empty.' : 'orgSlug must not be empty.',
+			byId ? 'orgId must not be empty.' : 'org must not be empty.',
 		)
 	}
 	const row = await db
@@ -171,7 +192,7 @@ export async function resolveTargetOrg(
 		throw new McpCallerError(
 			byId
 				? `Organization not found for orgId ${value}.`
-				: `Organization not found for orgSlug "${value}".`,
+				: `Organization not found for org "${value}".`,
 		)
 	}
 	return { orgId: row.id, slug: row.slug }

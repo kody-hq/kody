@@ -15,6 +15,7 @@ export const Route = createFileRoute(
 	'/_app/@{$orgSlug}_/-/integrations_/apps/$appSlug',
 )({
 	staticData: {
+		sessionVerification: 'page-data',
 		presentationSearchKeys: ['q'],
 		workspaceSwitch: {
 			section: 'integrations',
@@ -56,7 +57,11 @@ function Page() {
 		<AccountIntegrationsPage
 			payload={payload}
 			currentHref={location.href}
-			selection={{ kind: 'app', appSlug: Route.useParams().appSlug }}
+			selection={{
+				kind: 'app',
+				appSlug: Route.useParams().appSlug,
+				builtIn: false,
+			}}
 		/>
 	)
 }

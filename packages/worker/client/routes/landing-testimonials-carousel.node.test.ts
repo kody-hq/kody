@@ -119,9 +119,16 @@ test('lane placements wrap with a seam copy instead of leaving a hole', () => {
 		{ itemIndex: 0, x: count * stride - 10, seam: true },
 	])
 	expect(wide.length).toBeLessThanOrEqual(count + 2)
+	const fullLane = lane(stride, cardWidth, count * stride, 0)
+	expect(
+		fullLane
+			.filter((placement) => !placement.seam)
+			.sort((left, right) => left.itemIndex - right.itemIndex)
+			.map((placement) => placement.x),
+	).toEqual([0, stride, stride * 2, stride * 3])
 })
 
-test('narrow swipe moves the leading card off the origin instead of pinning it', () => {
+test('narrow swipe keeps the visible leading copy on the real card', () => {
 	expect(lane(320, 308, 375, 0)).toContainEqual({
 		itemIndex: 0,
 		x: 0,
@@ -162,36 +169,61 @@ test('narrow swipe moves the leading card off the origin instead of pinning it',
 	).toEqual([])
 })
 
-test('an exiting card stays on the negative lane instead of snapping to the origin', () => {
-	const [stride, cardWidth] = [500, 480]
+test('the only visible lap -1 copy is the real card', () => {
+	expect(lane(500, 480, 300, 100).filter((p) => p.itemIndex === 0)).toEqual([
+		{ itemIndex: 0, x: -100, seam: false },
+	])
+})
+
+test('a seam clone keeps an exiting card on the negative lane', () => {
+	const [stride, cardWidth, count] = [500, 480, 4]
 	const offset = Math.round(cardWidth * 0.75)
 	const placements = lane(stride, cardWidth, 1200, offset)
 	const leading = placements.filter((p) => p.itemIndex === 0)
 	expect(leading.some((p) => p.x === 0)).toBe(false)
 	expect(leading).toContainEqual({ itemIndex: 0, x: -offset, seam: false })
+	expect(leading).toContainEqual({
+		itemIndex: 0,
+		x: count * stride - offset,
+		seam: true,
+	})
 	expect(placements.find((p) => p.itemIndex === 1)?.x).toBe(stride - offset)
 
 	const cards = [0, 1, 2, 3].map(() => ({
 		hidden: false,
 		style: { transform: '' },
 	}))
-	const clone = { hidden: false, style: { transform: '' } }
-	const used = new Set<(typeof cards)[number] | typeof clone>()
+	const seamClones: Array<(typeof cards)[number]> = []
+	const used = new Set<(typeof cards)[number]>()
+	let seamSlot = 0
 	for (const placement of placements) {
 		const source = cards[placement.itemIndex]
 		if (!source) continue
-		const node = placement.seam ? clone : source
+		let node = source
+		if (placement.seam) {
+			node = seamClones[seamSlot] ?? { hidden: false, style: { transform: '' } }
+			seamClones[seamSlot] = node
+			seamSlot += 1
+		}
 		placeLaneCard(node, placement.x)
 		used.add(node)
 	}
 	parkUnusedLaneCards(cards, used)
-	parkUnusedLaneCards([clone], used)
+	parkUnusedLaneCards(seamClones, used)
 
 	expect(cards[0]).toEqual({
 		hidden: false,
 		style: { transform: `translate3d(${-offset}px, 0, 0)` },
 	})
-	for (const card of [...cards, clone].filter((node) => !used.has(node))) {
+	expect(seamClones).toContainEqual({
+		hidden: false,
+		style: {
+			transform: `translate3d(${count * stride - offset}px, 0, 0)`,
+		},
+	})
+	for (const card of [...cards, ...seamClones].filter(
+		(node) => !used.has(node),
+	)) {
 		expect(card).toEqual({
 			hidden: true,
 			style: { transform: PARKED_TRANSFORM },
@@ -200,7 +232,10 @@ test('an exiting card stays on the negative lane instead of snapping to the orig
 })
 
 test('unused cards keep a parked transform instead of snapping to the origin', () => {
-	const onStage = { hidden: true, style: { transform: PARKED_TRANSFORM } }
+	const onStage = {
+		hidden: true,
+		style: { transform: PARKED_TRANSFORM },
+	}
 	const exiting = {
 		hidden: false,
 		style: { transform: 'translate3d(-360px, 0, 0)' },
@@ -213,7 +248,10 @@ test('unused cards keep a parked transform instead of snapping to the origin', (
 	parkUnusedLaneCards([onStage, exiting], new Set([onStage]))
 	parkUnusedLaneCards([clone], new Set())
 
-	const parked = { hidden: true, style: { transform: PARKED_TRANSFORM } }
+	const parked = {
+		hidden: true,
+		style: { transform: PARKED_TRANSFORM },
+	}
 	expect(onStage).toEqual({
 		hidden: false,
 		style: { transform: 'translate3d(140px, 0, 0)' },

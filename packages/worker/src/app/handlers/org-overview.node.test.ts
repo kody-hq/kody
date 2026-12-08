@@ -1,49 +1,39 @@
 import { DatabaseSync } from 'node:sqlite'
 import { beforeEach, expect, test, vi } from 'vitest'
+import { consoleError } from '#worker/test-support/console-spies.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
 
 const mocks = vi.hoisted(() => ({
 	readAuthenticatedAppUser: vi.fn(),
-	loadProfileData: vi.fn(),
 	loadOrgRepositoriesData: vi.fn(),
-	loadAccountActivityData: vi.fn(),
-	loadAccountJobsData: vi.fn(),
-	loadWorkspaceRunCharts: vi.fn(),
-	loadOrgUsagePageResult: vi.fn(),
+	loadOrgOpenableAppsData: vi.fn(),
+	loadOverviewRunHistory: vi.fn(),
+	loadOverviewRunLocations: vi.fn(),
+	loadOverviewUpcomingJobs: vi.fn(),
+	canReadOrgBilling: vi.fn(),
+	loadOrgBillingSummary: vi.fn(),
+	loadSkillMetrics: vi.fn(),
 }))
 
 vi.mock('#app/skill-metrics.ts', () => ({
-	loadSkillMetrics: vi.fn().mockResolvedValue({
-		skillCount: 0,
-		packageCount: 0,
-		instructionReads: 0,
-		supportingFileReads: 0,
-		readers: 0,
-		since: '2026-01-01',
-		topSkills: [],
-		dailyReads: [],
-		skillActivity: [],
-		recentReads: [],
-	}),
-}))
-vi.mock('#worker/run-records/service.ts', () => ({
-	loadWorkspaceRunCharts: mocks.loadWorkspaceRunCharts,
+	loadSkillMetrics: mocks.loadSkillMetrics,
 }))
 vi.mock('#app/handlers/org-usage.ts', () => ({
-	loadOrgUsagePageResult: mocks.loadOrgUsagePageResult,
+	canReadOrgBilling: mocks.canReadOrgBilling,
+	loadOrgBillingSummary: mocks.loadOrgBillingSummary,
 }))
 vi.mock('#app/org-repositories-data.ts', () => ({
 	loadOrgRepositoriesData: mocks.loadOrgRepositoriesData,
 }))
-vi.mock('#app/profile-data.ts', () => ({
-	loadProfileData: mocks.loadProfileData,
+vi.mock('#app/org-apps-data.ts', () => ({
+	loadOrgOpenableAppsData: mocks.loadOrgOpenableAppsData,
 }))
-vi.mock('#app/account-activity-data.ts', () => ({
-	loadAccountActivityData: mocks.loadAccountActivityData,
-}))
-vi.mock('#app/account-jobs-data.ts', () => ({
-	loadAccountJobsData: mocks.loadAccountJobsData,
+vi.mock('#app/workspace-overview-data.ts', async (importOriginal) => ({
+	...(await importOriginal<Record<string, unknown>>()),
+	loadOverviewRunHistory: mocks.loadOverviewRunHistory,
+	loadOverviewRunLocations: mocks.loadOverviewRunLocations,
+	loadOverviewUpcomingJobs: mocks.loadOverviewUpcomingJobs,
 }))
 
 vi.mock('#app/authenticated-user.ts', () => ({
@@ -97,8 +87,14 @@ vi.mock('@tanstack/react-start/server', () => ({
 }))
 vi.mock('#app/env.ts', () => ({ getEnv: () => native.env }))
 
-const { loadOrgOverview } =
-	await import('../../../start/server/org-management.ts')
+const {
+	loadOrgOverview,
+	loadOrgOverviewBilling,
+	loadOrgOverviewRepositories,
+	loadOrgOverviewRunLocations,
+	loadOrgOverviewSkills,
+	loadOrgOverviewUpcomingJobs,
+} = await import('../../../start/server/org-management.ts')
 
 const adaId = 'person-ada'
 const bobId = 'person-bob'
@@ -146,37 +142,23 @@ async function getOverview(env: Env, orgSlug: string) {
 
 beforeEach(() => {
 	vi.clearAllMocks()
-	mocks.loadWorkspaceRunCharts.mockResolvedValue({
-		since: '2026-01-01T00:00:00.000Z',
-		until: '2026-01-07T12:00:00.000Z',
-		countsSince: null,
-		days: [],
-		sources: [],
-	})
-	mocks.loadOrgUsagePageResult.mockResolvedValue({
-		kind: 'denied',
-		status: 403,
-	})
-	mocks.loadProfileData.mockResolvedValue({ packages: [] })
 	mocks.loadOrgRepositoriesData.mockResolvedValue({ packages: [] })
-	mocks.loadAccountActivityData.mockResolvedValue({
-		summary: {
-			since: '2025-12-31T12:00:00.000Z',
-			total: 0,
-			errors: 0,
-			running: 0,
-			ignored: 0,
-			resolved: 0,
-		},
+	mocks.loadOrgOpenableAppsData.mockResolvedValue({ username: '', apps: [] })
+	mocks.loadOverviewRunHistory.mockResolvedValue({
+		charts: { since: '2026-01-01T00:00:00.000Z' },
+		summary: { total: 0, errors: 0, running: 0 },
 		runs: [],
 	})
-	mocks.loadAccountJobsData.mockResolvedValue({ jobs: [] })
+	mocks.loadOverviewUpcomingJobs.mockResolvedValue([])
+	mocks.loadOrgBillingSummary.mockResolvedValue(null)
+	mocks.loadSkillMetrics.mockResolvedValue({ skillCount: 0 })
 	mocks.readAuthenticatedAppUser.mockReset()
 	native.setResponseHeader.mockClear()
 	mocks.readAuthenticatedAppUser.mockResolvedValue({
 		username: 'ada-renamed',
 		mcpUser: { userId: adaId },
 	})
+	mocks.canReadOrgBilling.mockResolvedValue(true)
 })
 
 test('signed-out visitors go to login', async () => {
@@ -218,32 +200,43 @@ async function grantOrgJobRead(env: Env) {
 	).run()
 }
 
-function expectReadersScopedToAcme(readers: Array<unknown>) {
-	for (const reader of readers) {
-		expect(reader).toHaveBeenCalledWith(
-			expect.objectContaining({
-				user: expect.objectContaining({
-					request: expect.objectContaining({
-						org: expect.objectContaining({ id: 'org-acme' }),
-					}),
-				}),
-			}),
-		)
-	}
-}
-
 test.each(['owner', 'member', 'billing'])(
 	'a team org %s gets a dashboard scoped to the org',
 	async (role) => {
 		const env = await createEnv()
+		const canReadBilling = role !== 'member'
+		mocks.canReadOrgBilling.mockResolvedValue(canReadBilling)
 		await setAcmeRole(env, role)
 		mocks.loadOrgRepositoriesData.mockResolvedValue({
 			packages: [{ kodyId: 'team-repo' }],
 		})
+		mocks.loadOrgOpenableAppsData.mockResolvedValue({
+			username: 'acme',
+			apps: [{ kodyId: 'team-app', appHref: '/@acme/packages/team-app/open' }],
+		})
 		const result = await getOverview(env, 'acme')
 		expect(result.slug).toBe('acme')
-		expect(result.repositories).toEqual([{ kodyId: 'team-repo' }])
-		expect(mocks.loadProfileData).not.toHaveBeenCalled()
+		expect(result.canReadBilling).toBe(canReadBilling)
+		expect(result.apps).toEqual([
+			{ kodyId: 'team-app', appHref: '/@acme/packages/team-app/open' },
+		])
+		expect(mocks.loadOrgOpenableAppsData).toHaveBeenCalledWith(
+			expect.objectContaining({
+				binding: expect.objectContaining({
+					org: expect.objectContaining({ id: 'org-acme' }),
+					role,
+				}),
+				user: expect.objectContaining({
+					mcpUser: expect.objectContaining({ userId: adaId }),
+				}),
+				limit: 12,
+			}),
+		)
+		expect(mocks.loadOrgRepositoriesData).not.toHaveBeenCalled()
+		expect(mocks.loadOverviewUpcomingJobs).not.toHaveBeenCalled()
+		await expect(
+			loadOrgOverviewRepositories({ data: { slug: 'acme' } }),
+		).resolves.toEqual([{ kodyId: 'team-repo' }])
 		expect(mocks.loadOrgRepositoriesData).toHaveBeenCalledWith(
 			expect.objectContaining({
 				binding: expect.objectContaining({
@@ -253,19 +246,49 @@ test.each(['owner', 'member', 'billing'])(
 				limit: 5,
 			}),
 		)
-		expectReadersScopedToAcme([
-			mocks.loadAccountJobsData,
-			mocks.loadOrgUsagePageResult,
-		])
+		await loadOrgOverviewUpcomingJobs({ data: { slug: 'acme' } })
+		expect(mocks.loadOverviewUpcomingJobs).toHaveBeenCalledWith({
+			env,
+			userId: 'org-acme',
+		})
 	},
 )
+
+test('the personal org overview reads repositories like any org', async () => {
+	const env = await createEnv()
+	await getOverview(env, 'ada')
+	await loadOrgOverviewRepositories({ data: { slug: 'ada' } })
+	expect(mocks.loadOrgRepositoriesData).toHaveBeenCalledWith(
+		expect.objectContaining({
+			binding: expect.objectContaining({
+				org: expect.objectContaining({ id: adaId }),
+				role: 'owner',
+			}),
+			limit: 5,
+		}),
+	)
+})
+
+test('a rejected billing access check does not fail Overview', async () => {
+	const env = await createEnv()
+	const error = new Error('Billing access unavailable')
+	mocks.canReadOrgBilling.mockRejectedValue(error)
+	consoleError.mockImplementation(() => {})
+
+	const result = await getOverview(env, 'ada')
+
+	expect(result.canReadBilling).toBe(true)
+	expect(consoleError).toHaveBeenCalledWith(
+		'overview billing access check failed',
+		error,
+	)
+})
 
 test('an Owner gets org run history on the dashboard', async () => {
 	const env = await createEnv()
 	const result = await getOverview(env, 'acme')
 	expect(result.runHistory).not.toBeNull()
-	expectReadersScopedToAcme([mocks.loadAccountActivityData])
-	expect(mocks.loadWorkspaceRunCharts).toHaveBeenCalledWith({
+	expect(mocks.loadOverviewRunHistory).toHaveBeenCalledWith({
 		env,
 		userId: 'org-acme',
 	})
@@ -278,12 +301,10 @@ test.each(['member', 'billing'])(
 		await setAcmeRole(env, role)
 		const result = await getOverview(env, 'acme')
 		expect(result.runHistory).toBeNull()
-		expect(result).not.toHaveProperty('runs')
-		expect(result).not.toHaveProperty('summary')
-		expect(mocks.loadAccountActivityData).not.toHaveBeenCalled()
-		expect(mocks.loadWorkspaceRunCharts).not.toHaveBeenCalled()
+		expect(mocks.loadOverviewRunHistory).not.toHaveBeenCalled()
 		// The rest of the dashboard still loads.
-		expect(mocks.loadAccountJobsData).toHaveBeenCalled()
+		await loadOrgOverviewUpcomingJobs({ data: { slug: 'acme' } })
+		expect(mocks.loadOverviewUpcomingJobs).toHaveBeenCalled()
 	},
 )
 
@@ -293,21 +314,55 @@ test('a Member with an org job:read grant gets run history', async () => {
 	await grantOrgJobRead(env)
 	const result = await getOverview(env, 'acme')
 	expect(result.runHistory).not.toBeNull()
-	expectReadersScopedToAcme([mocks.loadAccountActivityData])
-	expect(mocks.loadWorkspaceRunCharts).toHaveBeenCalledWith({
+	expect(mocks.loadOverviewRunHistory).toHaveBeenCalledWith({
 		env,
 		userId: 'org-acme',
 	})
 })
 
-test('an org you do not belong to is a 404', async () => {
-	await expect(getOverview(await createEnv(), 'bob')).rejects.toMatchObject({
-		isNotFound: true,
+test('Run locations is deferred and checks run-history access on its own request', async () => {
+	const env = await createEnv()
+	await setAcmeRole(env, 'member')
+	await getOverview(env, 'acme')
+	await expect(
+		loadOrgOverviewRunLocations({ data: { slug: 'acme' } }),
+	).resolves.toBeNull()
+	expect(mocks.loadOverviewRunLocations).not.toHaveBeenCalled()
+
+	await grantOrgJobRead(env)
+	await getOverview(env, 'acme')
+	expect(mocks.loadOverviewRunLocations).not.toHaveBeenCalled()
+
+	mocks.loadOverviewRunLocations.mockResolvedValue(null)
+	await loadOrgOverviewRunLocations({ data: { slug: 'acme' } })
+	expect(mocks.loadOverviewRunLocations).toHaveBeenCalledExactlyOnceWith({
+		env,
+		userId: 'org-acme',
 	})
-	expect(mocks.loadProfileData).not.toHaveBeenCalled()
-	expect(mocks.loadAccountActivityData).not.toHaveBeenCalled()
-	expect(mocks.loadAccountJobsData).not.toHaveBeenCalled()
 })
+
+test('an org you do not belong to is a 404 for every overview read', async () => {
+	const env = await createEnv()
+	for (const read of [
+		loadOrgOverview,
+		loadOrgOverviewBilling,
+		loadOrgOverviewRunLocations,
+		loadOrgOverviewSkills,
+	]) {
+		native.env = env
+		native.request = new Request('https://kody.test/@bob/-/overview')
+		await expect(read({ data: { slug: 'bob' } })).rejects.toMatchObject({
+			isNotFound: true,
+		})
+	}
+	expect(mocks.loadOrgRepositoriesData).not.toHaveBeenCalled()
+	expect(mocks.loadOrgOpenableAppsData).not.toHaveBeenCalled()
+	expect(mocks.loadOverviewRunHistory).not.toHaveBeenCalled()
+	expect(mocks.loadOverviewUpcomingJobs).not.toHaveBeenCalled()
+	expect(mocks.loadOrgBillingSummary).not.toHaveBeenCalled()
+	expect(mocks.loadSkillMetrics).not.toHaveBeenCalled()
+})
+
 test('grant-only collaborators cannot read the org dashboard', async () => {
 	const env = await createEnv()
 	await env.APP_DB.prepare('DELETE FROM org_memberships WHERE org_id = ?')
@@ -323,102 +378,34 @@ test('grant-only collaborators cannot read the org dashboard', async () => {
 	await expect(getOverview(env, 'acme')).rejects.toMatchObject({
 		isNotFound: true,
 	})
-	expect(mocks.loadProfileData).not.toHaveBeenCalled()
+	native.request = new Request('https://kody.test/@acme/-/overview')
+	await expect(
+		loadOrgOverviewBilling({ data: { slug: 'acme' } }),
+	).rejects.toMatchObject({ isNotFound: true })
 	expect(mocks.loadOrgRepositoriesData).not.toHaveBeenCalled()
-	expect(mocks.loadAccountActivityData).not.toHaveBeenCalled()
-	expect(mocks.loadAccountJobsData).not.toHaveBeenCalled()
-	expect(mocks.loadWorkspaceRunCharts).not.toHaveBeenCalled()
-	expect(mocks.loadOrgUsagePageResult).not.toHaveBeenCalled()
+	expect(mocks.loadOrgOpenableAppsData).not.toHaveBeenCalled()
+	expect(mocks.loadOverviewRunHistory).not.toHaveBeenCalled()
+	expect(mocks.loadOverviewUpcomingJobs).not.toHaveBeenCalled()
+	expect(mocks.loadOrgBillingSummary).not.toHaveBeenCalled()
 })
 
-test('dashboard shows only runnable jobs, soonest first, and caps activity', async () => {
-	const job = { enabled: true, killSwitchEnabled: false, expired: false }
-	mocks.loadAccountJobsData.mockResolvedValue({
-		jobs: [
-			{ ...job, id: 'later', nextRunAt: '2026-10-23T10:00:00Z' },
-			{
-				...job,
-				id: 'paused',
-				enabled: false,
-				nextRunAt: '2026-10-20T10:00:00Z',
-			},
-			{
-				...job,
-				id: 'stopped',
-				killSwitchEnabled: true,
-				nextRunAt: '2026-10-20T10:00:00Z',
-			},
-			{
-				...job,
-				id: 'expired',
-				expired: true,
-				nextRunAt: '2026-10-20T10:00:00Z',
-			},
-			{ ...job, id: 'next', nextRunAt: '2026-10-22T10:00:00Z' },
-		],
-	})
-	mocks.loadAccountActivityData.mockResolvedValue({
-		summary: {
-			since: '2025-12-31T12:00:00.000Z',
-			total: 99,
-			errors: 3,
-			running: 1,
-			ignored: 0,
-			resolved: 0,
-		},
-		runs: Array.from({ length: 12 }, (_, i) => ({ id: String(i) })),
-	})
-	mocks.loadWorkspaceRunCharts.mockResolvedValue({
-		since: '2026-01-01T00:00:00.000Z',
-		until: '2026-01-07T12:00:00.000Z',
-		countsSince: '2026-01-03',
-		days: [
-			{ day: '2026-01-01', success: 0, error: 0, running: 0 },
-			{ day: '2026-01-02', success: 0, error: 0, running: 0 },
-			{ day: '2026-01-03', success: 10, error: 2, running: 0 },
-			{ day: '2026-01-04', success: 0, error: 0, running: 0 },
-			{ day: '2026-01-05', success: 0, error: 0, running: 0 },
-			{ day: '2026-01-06', success: 0, error: 0, running: 0 },
-			{ day: '2026-01-07', success: 0, error: 0, running: 0 },
-		],
-		sources: [{ surface: 'execute', count: 12 }],
-	})
-	const result = await getOverview(await createEnv(), 'ada')
-	expect(result.upcomingJobs.map((job) => job.id)).toEqual(['next', 'later'])
-	expect(result.runHistory?.runs).toHaveLength(6)
-	// Total/Running come from charts; Open errors stays Activity untriaged.
-	expect(result.runHistory?.summary).toMatchObject({
-		since: '2026-01-01T00:00:00.000Z',
-		total: 12,
-		running: 0,
-		errors: 3,
-	})
-	expect(mocks.loadProfileData).toHaveBeenCalledWith(
-		expect.anything(),
-		expect.anything(),
-		'ada-renamed',
-		undefined,
-		{ query: '', limit: 5 },
-	)
-})
-
-test('dashboard uses the scoped billing reader and returns only dashboard fields', async () => {
-	mocks.loadOrgUsagePageResult.mockResolvedValue({
-		kind: 'data',
-		payload: {
-			whereItWent: { rows: [] },
-			includedCompute: [],
-			creditsAlarm: null,
-			privateExtra: 'not-needed',
-		},
-	})
-	const result = await getOverview(await createEnv(), 'ada')
-	expect(result.billing).toEqual({
+test('billing and skills are separate reads scoped to the org', async () => {
+	const billing = {
 		whereItWent: { rows: [] },
 		includedCompute: [],
 		creditsAlarm: null,
-	})
-	expect(mocks.loadOrgUsagePageResult).toHaveBeenCalledWith(
+	}
+	mocks.loadOrgBillingSummary.mockResolvedValue(billing)
+	const env = await createEnv()
+	const overview = await getOverview(env, 'ada')
+	expect(overview).not.toHaveProperty('billing')
+	expect(overview).not.toHaveProperty('skillMetrics')
+	expect(mocks.loadOrgBillingSummary).not.toHaveBeenCalled()
+	expect(mocks.loadSkillMetrics).not.toHaveBeenCalled()
+
+	const result = await loadOrgOverviewBilling({ data: { slug: 'ada' } })
+	expect(result).toEqual({ billing })
+	expect(mocks.loadOrgBillingSummary).toHaveBeenCalledWith(
 		expect.objectContaining({
 			orgSlug: 'ada',
 			user: expect.objectContaining({
@@ -428,7 +415,6 @@ test('dashboard uses the scoped billing reader and returns only dashboard fields
 			}),
 		}),
 	)
-	expect(mocks.loadWorkspaceRunCharts).toHaveBeenCalledWith(
-		expect.objectContaining({ userId: adaId }),
-	)
+	const skills = await loadOrgOverviewSkills({ data: { slug: 'ada' } })
+	expect(skills).toEqual({ skillMetrics: { skillCount: 0 } })
 })

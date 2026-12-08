@@ -1,4 +1,5 @@
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { bytesToBase64Url } from '@kody-internal/shared/base64.ts'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import { timingSafeEqualString } from '@kody-internal/shared/timing-safe.ts'
@@ -7,12 +8,16 @@ import { withAccountWriteLease } from '#worker/account/deletion-state.ts'
 import { isCredentialInvalidatedByStoredPasswordChange } from '#worker/password-change-lockout.ts'
 import type { UserMeterEnv } from '#worker/entitlements/user-meter-client.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
-import { loadOrgSlug } from '#worker/orgs/owner-emails.ts'
+import {
+	loadOrgSlug,
+	loadOrgUsernameFallback,
+} from '#worker/orgs/owner-emails.ts'
 import { cliTokenScopes, mintCliToken } from './cli-token.ts'
 import { localExecuteOrgPermissions } from './legacy-scope-rewrite.ts'
 import {
 	apiTokenScopeIncludes,
 	normalizeApiTokenScopes,
+	readStoredApiTokenScopes,
 	type ApiTokenScope,
 } from './scopes.ts'
 import {
@@ -104,7 +109,7 @@ function generateBootstrapCodeSecret() {
 	)
 }
 
-export function formatCliBootstrapCode(input: ParsedCliBootstrapCode) {
+function formatCliBootstrapCode(input: ParsedCliBootstrapCode) {
 	return `${cliBootstrapCodePrefix}${input.codeId}_${input.secret}`
 }
 
@@ -196,7 +201,9 @@ async function pruneExpiredBootstrapCodes(input: {
 			input.now.toISOString(),
 		)
 		.run()
-		.catch(() => undefined)
+		.catch((error: unknown) =>
+			reportHandledError('prune-expired-bootstrap-codes-delete', error),
+		)
 }
 
 function hasExplicitLifetime(input: {
@@ -285,6 +292,7 @@ export async function mintCliCredentialBootstrap(input: {
 	 * Defaults to `user` so new CLI credentials cover every org the person
 	 * can access (selected per request with `?org=`). Pass `org` only when
 	 * deliberately minting a legacy org-bound token.
+	 * Permanent: org-bound and legacy-scoped tokens stay valid until they expire or are revoked.
 	 */
 	orgBinding?: ApiTokenOrgBinding
 	name?: string
@@ -457,6 +465,7 @@ function requireBootstrapOrgId(orgId: unknown): string {
  */
 export async function redeemCliCredentialBootstrap(input: {
 	db: D1Database
+	auditDb?: D1Database
 	code: string
 	lifetime?: string | null
 	idleTtlSeconds?: number
@@ -565,33 +574,30 @@ export async function redeemCliCredentialBootstrap(input: {
 				storedPasswordChangedAt: user.password_changed_at,
 			})
 
-		const consumedAt = now.toISOString()
-		const burned = await input.db
-			.prepare(
-				`UPDATE cli_credential_bootstrap_codes
+		if (invalidated) {
+			const consumedAt = now.toISOString()
+			await input.db
+				.prepare(
+					`UPDATE cli_credential_bootstrap_codes
 				 SET consumed_at = ?
 				 WHERE id = ? AND consumed_at IS NULL AND expires_at > ?`,
-			)
-			.bind(consumedAt, row.id, consumedAt)
-			.run()
-		if ((burned.meta.changes ?? 0) !== 1) {
-			throw new McpCallerError('CLI bootstrap code was already redeemed.')
-		}
-		if (invalidated) {
+				)
+				.bind(consumedAt, row.id, consumedAt)
+				.run()
 			throw new McpCallerError('Invalid CLI bootstrap code.')
 		}
 
 		let scopes: Array<ApiTokenScope>
 		try {
-			scopes = normalizeApiTokenScopes(
-				JSON.parse(row.scopes_json) as Array<unknown>,
-			)
+			scopes = readStoredApiTokenScopes(row.scopes_json)
 		} catch {
 			throw new McpCallerError('Stored bootstrap scopes are invalid.')
 		}
 
 		const token = await mintCliToken({
 			db: input.db,
+			bootstrapCodeId: row.id,
+			...(input.auditDb ? { auditDb: input.auditDb } : {}),
 			userId: row.user_id,
 			orgId,
 			orgBinding,
@@ -608,7 +614,19 @@ export async function redeemCliCredentialBootstrap(input: {
 			},
 			now,
 		})
-		const loginOrgSlug = await loadOrgSlug(input.db, orgId).catch(() => null)
+		// Personal orgs may have no `orgs` row; their slug is the username.
+		// Without a slug the CLI parks the token as pending behind the older login.
+		const loginOrgSlug =
+			(await loadOrgSlug(input.db, orgId).catch((error: unknown) => {
+				reportHandledError('burn-and-mint-load-org-slug', error)
+				return null
+			})) ??
+			(await loadOrgUsernameFallback(input.db, orgId).catch(
+				(error: unknown) => {
+					reportHandledError('burn-and-mint-load-org-username-fallback', error)
+					return null
+				},
+			))
 		return {
 			token,
 			userId: row.user_id,

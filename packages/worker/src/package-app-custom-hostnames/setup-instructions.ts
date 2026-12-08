@@ -7,7 +7,7 @@ import type { PackageAppCustomHostnameDnsRecord } from '#worker/package-app-cust
  * customer's registrable domain removed (`@` for the apex), which is what most
  * provider forms expect in their Name / Host field.
  */
-export type PackageAppCustomHostnameSetupRecord = {
+type PackageAppCustomHostnameSetupRecord = {
 	type: 'CNAME' | 'TXT'
 	name: string
 	relative_name: string
@@ -28,7 +28,7 @@ export type PackageAppCustomHostnameSetup = {
 	provider_notes: Array<string>
 }
 
-export const packageAppCustomHostnameProviderNotes: ReadonlyArray<string> = [
+const packageAppCustomHostnameProviderNotes: ReadonlyArray<string> = [
 	'Cloudflare DNS: set Proxy status to "DNS only" (grey cloud). A proxied (orange cloud) record never validates.',
 	'GoDaddy, Namecheap, Squarespace, Porkbun, and most registrar DNS forms add your domain to the Name automatically. Enter relative_name (for example "apps" or "_cf-custom-hostname.apps"), not the full name.',
 	'Route 53, Google Cloud DNS, and other zone-file style editors take the full name. Use name (a trailing dot is fine).',

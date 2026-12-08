@@ -1,6 +1,11 @@
 /** @jsxImportSource @emotion/react */
-import { ModalDialog } from '../components/modal-dialog.tsx'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery } from '@tanstack/react-query'
+import { loadAccountDeleteConfirmation } from '#start/server/account-page'
+import { createPageQuery } from '../page-query.ts'
+import { useMatchedPageScope } from '../use-matched-page-scope.ts'
+import { Field } from '../components/field.tsx'
+import { Button } from '../components/button.tsx'
+import { Dialog } from '../components/dialog.tsx'
 import { PasswordRevealInput } from '../components/password-reveal-input.tsx'
 import type { CSSObject } from '@emotion/react'
 import { useState, type FormEvent } from 'react'
@@ -13,22 +18,30 @@ import { deleteOwnAccount } from '#start/server/security-mutations'
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import {
 	getAccentCalloutCss,
-	getDangerPillCss,
-	getGhostButtonCss,
+	fieldCss,
+	fieldLabelCss,
+	fieldDescriptionCss,
 } from '#universal/styles/style-primitives.ts'
-import {
-	accountActionsCss,
-	accountFieldCss,
-	accountFieldLabelCss,
-	accountFieldNoteCss,
-	accountInputCss,
-} from './account-management-components.tsx'
+import { accountActionsCss } from './account-management-components.tsx'
+import { Input } from '../components/input.tsx'
 
-export function AccountDeletePanel(props: { hasUsablePassword: boolean }) {
+const deleteConfirmationQuery = createPageQuery(
+	'loadAccountDeleteConfirmation',
+	loadAccountDeleteConfirmation,
+	{ staleTime: 0 },
+)
+
+export function AccountDeletePanel() {
 	const [confirmation, setConfirmation] = useState('')
 	const [password, setPassword] = useState('')
-	const queryClient = useQueryClient()
 	const [open, setOpen] = useState(false)
+	const { actorKey } = useMatchedPageScope()
+	const requirements = useQuery({
+		...deleteConfirmationQuery(actorKey, undefined),
+		enabled: open,
+	})
+	const ready = requirements.isSuccess && !requirements.isFetching
+	const hasUsablePassword = requirements.data?.hasUsablePassword === true
 
 	function closeDialog() {
 		if (deletion.isPending) return
@@ -63,10 +76,9 @@ export function AccountDeletePanel(props: { hasUsablePassword: boolean }) {
 
 			return accountDeletedHomePath()
 		},
-		onSuccess: async (href) => {
-			// Stop outstanding reads before discarding the signed-in browser cache.
-			await queryClient.cancelQueries()
-			queryClient.clear()
+		onSuccess: (href) => {
+			// A new document drops the old cache. Clearing it while this page is
+			// mounted can start protected reads after the session has been revoked.
 			window.location.assign(href)
 		},
 	})
@@ -74,14 +86,15 @@ export function AccountDeletePanel(props: { hasUsablePassword: boolean }) {
 	function handleDeleteSubmit(event: FormEvent<HTMLFormElement>) {
 		event.preventDefault()
 		if (
+			!ready ||
 			deletion.isPending ||
 			confirmation.trim() !== accountDeletionConfirmationPhrase ||
-			(props.hasUsablePassword && !password)
+			(hasUsablePassword && !password)
 		)
 			return
 		deletion.mutate({
 			confirmation,
-			...(props.hasUsablePassword ? { password } : {}),
+			...(hasUsablePassword ? { password } : {}),
 		})
 	}
 
@@ -91,36 +104,38 @@ export function AccountDeletePanel(props: { hasUsablePassword: boolean }) {
 		const confirmationMatches =
 			confirmation.trim() === accountDeletionConfirmationPhrase
 		const canSubmit =
+			ready &&
 			confirmationMatches &&
-			(!props.hasUsablePassword || password.length > 0) &&
+			(!hasUsablePassword || password.length > 0) &&
 			!isDeleting
 
 		return (
 			<>
 				<div css={{ display: 'grid', gap: spacing.md, maxWidth: '36rem' }}>
-					<p css={accountFieldNoteCss}>
+					<p css={fieldDescriptionCss}>
 						This permanently deletes your account, packages, jobs, email,
 						secrets, and stored data. Download an export first if you want a
 						copy.
 					</p>
 					<div css={accountActionsCss}>
-						<button
+						<Button
 							type="button"
 							data-testid="delete-account"
-							css={getDangerPillCss({ size: 'sm' })}
+							variant="danger"
 							onClick={openDialog}
 						>
 							Delete account
-						</button>
+						</Button>
 					</div>
 				</div>
 				{open && (
-					<ModalDialog
-						alert
+					<Dialog
+						open
+						role="alertdialog"
 						flush
-						label="Delete your Kody account?"
-						width={512}
-						testId="delete-account-dialog"
+						aria-label="Delete your Kody account?"
+						size="md"
+						data-testid="delete-account-dialog"
 						onClose={closeDialog}
 					>
 						<form css={deleteDialogFormCss} onSubmit={handleDeleteSubmit}>
@@ -138,28 +153,36 @@ export function AccountDeletePanel(props: { hasUsablePassword: boolean }) {
 									confirm.
 								</p>
 							</div>
-							<label css={accountFieldCss}>
-								<span css={accountFieldLabelCss}>
-									Type {accountDeletionConfirmationPhrase}
-								</span>
-								<input
+							{requirements.isError ? (
+								<p role="alert">
+									Couldn’t load confirmation requirements.{' '}
+									<Button
+										type="button"
+										onClick={() => void requirements.refetch()}
+									>
+										Retry
+									</Button>
+								</p>
+							) : !ready ? (
+								<p role="status">Loading confirmation requirements…</p>
+							) : null}
+							<Field label={<>Type {accountDeletionConfirmationPhrase}</>}>
+								<Input
 									type="text"
 									name="confirmation"
 									data-testid="delete-account-confirmation"
-									data-field-ring
 									autoComplete="off"
 									spellCheck={false}
 									required
 									value={confirmation}
-									css={accountInputCss}
 									onInput={updateConfirmation}
 								/>
-							</label>
-							{props.hasUsablePassword ? (
-								<div css={accountFieldCss}>
+							</Field>
+							{hasUsablePassword ? (
+								<div css={fieldCss}>
 									<label
 										htmlFor="delete-account-current-password"
-										css={accountFieldLabelCss}
+										css={fieldLabelCss}
 									>
 										Current password
 									</label>
@@ -171,7 +194,6 @@ export function AccountDeletePanel(props: { hasUsablePassword: boolean }) {
 										required
 										{...passwordManagerIgnoreProps}
 										value={password}
-										css={accountInputCss}
 										onInput={updatePassword}
 									/>
 								</div>
@@ -189,25 +211,25 @@ export function AccountDeletePanel(props: { hasUsablePassword: boolean }) {
 								</p>
 							) : null}
 							<div css={accountActionsCss}>
-								<button
+								<Button
 									type="button"
 									disabled={isDeleting}
-									css={getGhostButtonCss({ size: 'sm' })}
+									variant="secondary"
 									onClick={closeDialog}
 								>
 									Cancel
-								</button>
-								<button
+								</Button>
+								<Button
 									type="submit"
 									disabled={!canSubmit}
 									data-testid="delete-account-confirm"
-									css={getDangerPillCss({ size: 'sm' })}
+									variant="danger"
 								>
 									{isDeleting ? 'Deleting…' : 'Delete account'}
-								</button>
+								</Button>
 							</div>
 						</form>
-					</ModalDialog>
+					</Dialog>
 				)}
 			</>
 		)

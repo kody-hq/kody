@@ -3,6 +3,7 @@ import {
 	bytesToBase64Url,
 } from '@kody-internal/shared/base64.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
+import { isolateMemoByKey } from '#worker/isolate-memo.ts'
 
 const ivBytes = 12
 
@@ -17,31 +18,23 @@ const ciphertextVersion = 'v2'
 const textEncoder = new TextEncoder()
 const textDecoder = new TextDecoder()
 
-const derivedEncryptionKeyCache = new Map<string, Promise<CryptoKey>>()
+const derivedEncryptionKeys = isolateMemoByKey((cacheKey) =>
+	crypto.subtle
+		.digest('SHA-256', textEncoder.encode(cacheKey))
+		.then((digest) =>
+			crypto.subtle.importKey('raw', digest, 'AES-GCM', false, [
+				'encrypt',
+				'decrypt',
+			]),
+		),
+)
 
 function buildAad(purpose: string, context: string) {
 	return textEncoder.encode(`kody.${ciphertextVersion}|${purpose}|${context}`)
 }
 
 function deriveEncryptionKey(secret: string, purpose: string) {
-	const cacheKey = `${purpose}:${secret}`
-	const cached = derivedEncryptionKeyCache.get(cacheKey)
-	if (cached) return cached
-
-	const derivationPromise = crypto.subtle
-		.digest('SHA-256', textEncoder.encode(`${purpose}:${secret}`))
-		.then((digest) =>
-			crypto.subtle.importKey('raw', digest, 'AES-GCM', false, [
-				'encrypt',
-				'decrypt',
-			]),
-		)
-		.catch((error) => {
-			derivedEncryptionKeyCache.delete(cacheKey)
-			throw error
-		})
-	derivedEncryptionKeyCache.set(cacheKey, derivationPromise)
-	return derivationPromise
+	return derivedEncryptionKeys(`${purpose}:${secret}`)
 }
 
 async function encryptWithKey(
@@ -111,10 +104,37 @@ const webhookUrlSecretPurpose = 'webhook-url-secret'
 const webhookHmacSecretPurpose = 'webhook-hmac-secret'
 /** Client-supplied `whsec_` signing secrets on mcp_event_subscriptions. */
 const mcpEventSubscriptionSecretPurpose = 'mcp-event-subscription-secret'
+const mcpTaskArtifactPurpose = 'mcp-task-artifact'
 /** Pre-registered OAuth client secrets for user-added MCP servers. */
 const mcpServerOAuthClientSecretPurpose = 'mcp-server-oauth-client-secret'
 /** Session tokens a `login` credential's exchange returned (never code-readable). */
 const loginCredentialSessionPurpose = 'login-credential-session'
+
+export function encryptMcpTaskArtifact(
+	env: Pick<Env, 'SECRET_STORE_KEY'>,
+	value: string,
+	context: string,
+) {
+	return encryptWithKey(
+		env.SECRET_STORE_KEY,
+		mcpTaskArtifactPurpose,
+		context,
+		value,
+	)
+}
+
+export function decryptMcpTaskArtifact(
+	env: Pick<Env, 'SECRET_STORE_KEY'>,
+	payload: string,
+	context: string,
+) {
+	return decryptWithKey(
+		env.SECRET_STORE_KEY,
+		mcpTaskArtifactPurpose,
+		context,
+		payload,
+	)
+}
 
 /** AAD context for a user-owned secret ciphertext. */
 export function userSecretContext(userId: OwnerId) {
@@ -512,5 +532,63 @@ export function openFileShareValue(
 		`file-share-${purpose}`,
 		context,
 		ciphertext,
+	)
+}
+
+/**
+ * Platform-owned bearer material at rest (not organization credentials). Each
+ * class gets its own purpose so ciphertexts never cross lanes, and callers
+ * bind the AAD context to the owning identity so a row swap fails to open.
+ */
+export type PlatformSecretPurpose =
+	| 'mcp-client-oauth-storage'
+	| 'totp-secret'
+	| 'guest-claim-code'
+	| 'integration-device-session'
+	| 'credential-needs-backfill-cursor'
+
+export function sealPlatformSecret(
+	env: Pick<Env, 'SECRET_STORE_KEY'>,
+	purpose: PlatformSecretPurpose,
+	context: string,
+	value: string,
+) {
+	return encryptWithKey(requirePlatformKey(env), purpose, context, value)
+}
+
+function requirePlatformKey(env: Pick<Env, 'SECRET_STORE_KEY'>) {
+	if (!env.SECRET_STORE_KEY) {
+		throw new Error('SECRET_STORE_KEY is not configured.')
+	}
+	return env.SECRET_STORE_KEY
+}
+
+export async function openPlatformSecret(
+	env: Pick<Env, 'SECRET_STORE_KEY'>,
+	purpose: PlatformSecretPurpose,
+	context: string,
+	payload: string,
+) {
+	try {
+		return await decryptWithKey(
+			requirePlatformKey(env),
+			purpose,
+			context,
+			payload,
+		)
+	} catch {
+		throw new Error('Unable to decrypt platform secret.')
+	}
+}
+
+/** Shape check only: `v2.<iv>.<ciphertext>`. Opening still verifies the AAD. */
+export function isSealedSecretPayload(value: unknown): value is string {
+	if (typeof value !== 'string') return false
+	const parts = value.split('.')
+	return (
+		parts.length === 3 &&
+		parts[0] === ciphertextVersion &&
+		/^[A-Za-z0-9_-]+$/.test(parts[1] ?? '') &&
+		/^[A-Za-z0-9_-]+$/.test(parts[2] ?? '')
 	)
 }

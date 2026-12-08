@@ -2,7 +2,10 @@ import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { insertEnablement } from '#worker/enablements/repo.ts'
 import { ensureEntitlementTestSchema } from '#worker/entitlements/test-schema.ts'
 import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
-import { ensureSavedPackageInternetVisibleColumn } from '#worker/package-registry/internet-visible-column-test-schema.ts'
+import {
+	ensureSavedPackageOwnerSettingColumns,
+	ensureSavedPackageInternetVisibleColumn,
+} from '#worker/package-registry/internet-visible-column-test-schema.ts'
 import { ensureSoftDeleteTestColumns } from '#worker/soft-delete/test-schema.ts'
 import { ensurePersonalOrg } from '#worker/orgs/provision.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
@@ -93,7 +96,28 @@ export async function ensurePackageSubscriptionTestSchema(db: D1Database) {
 			created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP),
 			PRIMARY KEY (user_id, old_slug)
 		)`,
+		`CREATE TABLE IF NOT EXISTS package_owner_redirects (
+			old_owner_id TEXT NOT NULL,
+			old_slug TEXT NOT NULL,
+			package_id TEXT NOT NULL,
+			transfer_id TEXT NOT NULL,
+			created_at TEXT NOT NULL,
+			PRIMARY KEY (old_owner_id, old_slug)
+		)`,
 		entitySourcesTableSql,
+		`CREATE TABLE IF NOT EXISTS package_capability_approvals (
+			id TEXT PRIMARY KEY NOT NULL,
+			package_id TEXT NOT NULL,
+			owner_user_id TEXT NOT NULL,
+			published_commit TEXT NOT NULL,
+			fingerprint TEXT NOT NULL,
+			capability_set_json TEXT NOT NULL,
+			dependency_snapshot_json TEXT NOT NULL DEFAULT '{}',
+			approved_by_user_id TEXT NOT NULL,
+			approved_at TEXT NOT NULL,
+			created_at TEXT NOT NULL,
+			served_at TEXT
+		)`,
 		`CREATE TABLE IF NOT EXISTS published_bundle_artifacts (
 			id TEXT PRIMARY KEY,
 			user_id TEXT NOT NULL,
@@ -104,6 +128,9 @@ export async function ensurePackageSubscriptionTestSchema(db: D1Database) {
 			entry_point TEXT NOT NULL,
 			kv_key TEXT NOT NULL,
 			dependencies_json TEXT NOT NULL DEFAULT '[]',
+			built_in TEXT,
+			built_context_name TEXT,
+			bundle_sha256 TEXT,
 			created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
 			updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 		)`,
@@ -123,6 +150,7 @@ export async function ensurePackageSubscriptionTestSchema(db: D1Database) {
 		// Column already present on newer schemas.
 	}
 	await ensureSavedPackageInternetVisibleColumn(db)
+	await ensureSavedPackageOwnerSettingColumns(db)
 	try {
 		await db
 			.prepare(`ALTER TABLE saved_packages ADD COLUMN locked_at TEXT`)

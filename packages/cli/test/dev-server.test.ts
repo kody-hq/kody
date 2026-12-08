@@ -15,8 +15,11 @@ import { test } from 'node:test'
 import psList from 'ps-list'
 import {
 	formatDevEvent,
+	createLocalKodyLogParser,
+	devEventServerError,
 	parseWorkerdStdoutLine,
 	runtimeErrorFix,
+	type DevEvent,
 } from '../src/dev/dev-events.js'
 import { appLogMarker } from '../src/dev/dev-protocol.js'
 import { shouldIgnoreWatchPath } from '../src/dev/dev-watcher.js'
@@ -128,6 +131,19 @@ test('kody dev streams tagged console logs and source-maps runtime errors', asyn
 		)
 		assert.ok(runtimeError.type === 'runtime_error')
 		assert.equal(runtimeError.request?.path, '/boom')
+		server.emit({
+			type: 'log',
+			source: 'workerd',
+			level: 'error',
+			message: 'local kody: db down',
+			request: null,
+		})
+		const serverErrors = server.status().serverErrors.map((e) => e.message)
+		assert.ok(
+			serverErrors.some((message) => /kaboom \(GET \/boom\)/.test(message)),
+			'status keeps the runtime error for kody app check',
+		)
+		assert.equal(serverErrors.at(-1), 'local kody: db down')
 
 		const log = await waitFor(
 			async () =>
@@ -209,6 +225,113 @@ test('parseWorkerdStdoutLine reads tagged app logs and passes plain lines throug
 		message: 'hello',
 		request: null,
 	})
+})
+
+test('local Kody log parser keeps every line of a multi-line wrangler console.error', () => {
+	const events: Array<unknown> = []
+	const parser = createLocalKodyLogParser((event) => events.push(event))
+	for (const line of [
+		'\u001b[31m\u2718 \u001b[41;31m[\u001b[41;97mERROR\u001b[41;31m]\u001b[0m \u001b[1mpackage-app-http-error {\u001b[0m',
+		'',
+		"    requestId: 'a15c',",
+		'    status: 500,',
+		"    phase: 'package-entrypoint'",
+		'  }',
+		'',
+		'',
+		'\u001b[31m\u2718 \u001b[41;31m[\u001b[41;97mERROR\u001b[41;31m]\u001b[0m \u001b[1mcaught Error: boom\u001b[0m',
+		'      at explode (index.js:3:9)',
+		'      at Object.fetch (index.js:7:3)',
+		'[wrangler:info] GET /throw 500 Internal Server Error (96ms)',
+		'plain console.log line',
+		'\u25b2 [WARNING] experimental API',
+		'',
+		'\u2718 [ERROR] db fallback used { code: 42 }',
+	]) {
+		parser.push(line)
+	}
+	assert.equal(events.length, 2)
+	parser.flush()
+	assert.deepEqual(
+		events.map((event) => (event as { message: string }).message),
+		[
+			"package-app-http-error {\n  requestId: 'a15c',\n  status: 500,\n  phase: 'package-entrypoint'\n}",
+			'caught Error: boom\nat explode (index.js:3:9)\nat Object.fetch (index.js:7:3)',
+			'db fallback used { code: 42 }',
+		],
+	)
+	assert.deepEqual(events[2], {
+		type: 'log',
+		source: 'workerd',
+		level: 'error',
+		message: 'db fallback used { code: 42 }',
+		request: null,
+	})
+})
+
+test('local Kody log parser turns the host cookie-drop warning into a cookie_dropped event', () => {
+	const events: Array<DevEvent> = []
+	const parser = createLocalKodyLogParser((event) => events.push(event))
+	parser.push(
+		'\u001b[33m\u25b2 \u001b[43;33m[\u001b[43;30mWARNING\u001b[43;33m]\u001b[0m \u001b[1mpackage-app-set-cookie-name-dropped {"hostname":"notes--origin.localhost","pathname":"/login","dropped":["session","theme"]}\u001b[0m',
+	)
+	parser.push('\u25b2 [WARNING] experimental API')
+	parser.flush()
+	assert.deepEqual(events, [
+		{
+			type: 'cookie_dropped',
+			cookies: ['session', 'theme'],
+			request: null,
+			path: '/login',
+		},
+	])
+	const formatted = formatDevEvent(events[0]!)
+	assert.equal(formatted.stream, 'stderr')
+	assert.match(
+		formatted.text,
+		/^\[\/login\] warn: Dropped Set-Cookie "session", "theme"/,
+	)
+	assert.match(formatted.text, /\$\{packageContext\.cookiePrefix\}session/)
+	assert.match(
+		devEventServerError(events[0]!) ?? '',
+		/packageContext\.cookiePrefix.*\(\/login\)$/,
+	)
+})
+
+test('local Kody log parser suppresses transient capability-proxy disconnect noise', () => {
+	const events: Array<DevEvent> = []
+	const parser = createLocalKodyLogParser((event) => events.push(event))
+	for (const line of [
+		'\u2718 [ERROR] Error inside ProxyWorker (the affected request failed; the dev server continues): POST http://127.0.0.1:8787/v1/capability-proxy/call (failed after 1 attempt): Network connection lost.',
+		'\u2718 [ERROR] real app error: Network connection lost',
+		'    at fetch (/app/index.ts:4:1)',
+		'\u2718 [ERROR] app error: upstream failed',
+		'    Error inside ProxyWorker: POST /v1/capability-proxy/call: Network connection lost.',
+	]) {
+		parser.push(line)
+	}
+	parser.flush()
+	assert.deepEqual(
+		events.map((event) => (event.type === 'log' ? event.message : null)),
+		[
+			'real app error: Network connection lost\nat fetch (/app/index.ts:4:1)',
+			'app error: upstream failed\nError inside ProxyWorker: POST /v1/capability-proxy/call: Network connection lost.',
+		],
+	)
+})
+
+test('parseWorkerdStdoutLine reads the dev entry cookie-drop report', () => {
+	assert.deepEqual(
+		parseWorkerdStdoutLine(
+			`${appLogMarker}${JSON.stringify({ kind: 'cookie_dropped', cookies: ['session'], request: { id: '4', method: 'POST', path: '/login' } })}`,
+		),
+		{
+			type: 'cookie_dropped',
+			cookies: ['session'],
+			request: { id: '4', method: 'POST', path: '/login' },
+			path: null,
+		},
+	)
 })
 
 test('runtime errors from a CommonJS require() of a Node builtin carry a fix line', () => {

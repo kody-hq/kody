@@ -1,11 +1,15 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
+import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
+import { getStagedJson, putStagedJson } from './chunked-kv-staging.ts'
+import type { PublishedPackageArtifactBuildTarget } from '#worker/package-runtime/package-artifact-targets.ts'
 import {
 	createIsolatedArtifactRebuildRunner,
 	isolatedArtifactRebuildStagingKeyBelongsToUser,
 	isolatedArtifactRebuildStagingKeyForUser,
 	isolatedArtifactRebuildStagingKeyPrefix,
 } from './isolated-artifact-rebuild.ts'
+import { runPackageCheckArtifactBuild } from './package-check-artifact-build.ts'
 
 test('staging keys are user-namespaced and ownership-checked', () => {
 	const key = isolatedArtifactRebuildStagingKeyForUser('user-1')
@@ -40,11 +44,10 @@ test('createIsolatedArtifactRebuildRunner returns null without bindings', () => 
 })
 
 test('runner touches staging TTL, fans out one target chunk per throwaway DO, and maps reset errors', async () => {
-	const put = vi.fn(async () => undefined)
-	const get = vi.fn(async () =>
-		JSON.stringify({ sourceFiles: { 'package.json': '{}' } }),
-	)
-	const del = vi.fn(async () => undefined)
+	const { kv: memory } = createMemoryKvNamespace()
+	const put = vi.fn(memory.put.bind(memory))
+	const get = vi.fn(memory.get.bind(memory))
+	const del = vi.fn(memory.delete.bind(memory))
 	const runIsolatedArtifactRebuild = vi.fn(async () => ({
 		ok: true,
 		message: 'rebuilt',
@@ -59,12 +62,23 @@ test('runner touches staging TTL, fans out one target chunk per throwaway DO, an
 	if (!runner) throw new Error('expected runner')
 
 	const stagingKey = `${isolatedArtifactRebuildStagingKeyPrefix}user-1:stage-1`
+	const staged = { sourceFiles: { 'package.json': '{}' } }
+	await putStagedJson({
+		kv: memory,
+		key: stagingKey,
+		value: staged,
+		expirationTtl: 60,
+	})
+	put.mockClear()
 	await runner.touch(stagingKey)
-	expect(get).toHaveBeenCalledWith(stagingKey, 'text')
-	expect(put).toHaveBeenCalledWith(
-		stagingKey,
-		JSON.stringify({ sourceFiles: { 'package.json': '{}' } }),
-		{ expirationTtl: 15 * 60 },
+	expect(put).toHaveBeenCalledWith(stagingKey, expect.any(String), {
+		expirationTtl: 15 * 60,
+	})
+	expect(put).toHaveBeenCalledWith(`${stagingKey}:chunk:0`, expect.anything(), {
+		expirationTtl: 15 * 60,
+	})
+	await expect(getStagedJson({ kv: memory, key: stagingKey })).resolves.toEqual(
+		staged,
 	)
 
 	const target = {
@@ -104,9 +118,25 @@ test('runner touches staging TTL, fans out one target chunk per throwaway DO, an
 	expect(resetOutcome.message).toContain(
 		'search({ entity: "guide:heavy_work_offload" })',
 	)
+	expect(resetOutcome.message).toContain('even on its own')
 	expect(resetOutcome.results).toEqual([
 		expect.objectContaining({ ok: false, target }),
 	])
+	expect(resetOutcome).not.toHaveProperty('retrySmallerBatch')
+
+	// Several builds shared the isolate, so none is "too large on its own".
+	runIsolatedArtifactRebuild.mockRejectedValueOnce(
+		new Error('Durable Object exceeded its CPU time limit and was reset.'),
+	)
+	await expect(
+		runner.run({
+			...runInput,
+			targets: [
+				target,
+				{ ...target, kind: 'app' as const, bundleKind: 'app' as const },
+			],
+		}),
+	).resolves.toMatchObject({ ok: false, retrySmallerBatch: true })
 
 	// Deploy resets must not be remapped to "package too large" — callers retry.
 	runIsolatedArtifactRebuild.mockRejectedValueOnce(
@@ -118,4 +148,340 @@ test('runner touches staging TTL, fans out one target chunk per throwaway DO, an
 
 	await runner.discard(stagingKey)
 	expect(del).toHaveBeenCalledWith(stagingKey)
+	expect(del).toHaveBeenCalledWith(`${stagingKey}:chunk:0`)
+})
+
+test('a singleton build check RPC memory limit is an actionable bundle failure', async () => {
+	const { build, runIsolatedArtifactBuildCheck, target } = buildCheckHarness()
+	runIsolatedArtifactBuildCheck.mockRejectedValueOnce(
+		new Error('Worker has exceeded memory limit.'),
+	)
+
+	const result = await build([target])
+	expect(result).toMatchObject({ kind: 'bundle', ok: false })
+	expect(result.message).toContain('src/index.ts (module)')
+	expect(result.message).toContain('even on its own')
+	expect(result.message).toContain('Split very large entrypoints')
+	expect(result.message).toContain('kody dev check --build local')
+	expect(runIsolatedArtifactBuildCheck).toHaveBeenCalledTimes(1)
+})
+
+test('a build check RPC memory limit in a cause splits the distinct builds', async () => {
+	const { build, runIsolatedArtifactBuildCheck, target } = buildCheckHarness()
+	const other = {
+		...target,
+		entryPoint: 'src/other.ts',
+		artifactName: './other',
+	}
+	runIsolatedArtifactBuildCheck.mockRejectedValueOnce(
+		new Error('RPC failed', {
+			cause: new Error('Worker has exceeded memory limit.'),
+		}),
+	)
+
+	await expect(build([target, other])).resolves.toMatchObject({
+		kind: 'bundle',
+		ok: true,
+	})
+	expect(
+		runIsolatedArtifactBuildCheck.mock.calls.map(
+			([request]) => request.targets,
+		),
+	).toEqual([[target, other], [target], [other]])
+
+	const deployReset = new Error(
+		'Durable Object reset because its code was updated.',
+	)
+	runIsolatedArtifactBuildCheck.mockRejectedValueOnce(deployReset)
+	await expect(build([target])).rejects.toBe(deployReset)
+})
+
+function buildCheckHarness() {
+	const runIsolatedArtifactBuildCheck = vi.fn(
+		async ({
+			targets,
+		}: {
+			targets: Array<PublishedPackageArtifactBuildTarget>
+		}) => ({
+			ok: true,
+			message: 'Built.',
+			results: targets.map((target) => ({
+				target,
+				ok: true,
+				message: 'Built.',
+			})),
+		}),
+	)
+	const { kv } = createMemoryKvNamespace()
+	const runner = createIsolatedArtifactRebuildRunner({
+		REPO_SESSION: {
+			idFromName: (name: string) => ({ name }),
+			get: () => ({ runIsolatedArtifactBuildCheck }),
+		},
+		BUNDLE_ARTIFACTS_KV: kv,
+	} as unknown as Env)
+	if (!runner) throw new Error('expected runner')
+	const target = {
+		kind: 'module',
+		bundleKind: 'module',
+		artifactName: '.',
+		entryPoint: 'src/index.ts',
+	} satisfies PublishedPackageArtifactBuildTarget
+	return {
+		target,
+		runIsolatedArtifactBuildCheck,
+		build: (targets: Array<PublishedPackageArtifactBuildTarget>) =>
+			runPackageCheckArtifactBuild({
+				runner,
+				stagingKey: 'staging-key',
+				manifestContent: JSON.stringify({
+					name: '@example/check',
+					kody: { id: 'check', description: 'Check fixture.' },
+				}),
+				userId: ownerIdFromStored('user-1'),
+				baseUrl: 'https://kody.test',
+				targets,
+			}),
+	}
+}
+
+test('targets that build the same bundle share one isolate chunk', async () => {
+	const { chunkArtifactTargetsPerIsolate, isolatedArtifactRebuildChunkSize } =
+		await import('./isolated-artifact-rebuild.ts')
+	// The reported shape: an export and five jobs on one entry file that
+	// statically imports a large kody:@ package.
+	const jobTargets = [
+		'daily-week-0635-0650',
+		'daily-week-0640-0655',
+		'daily-week-0645',
+		'daily-week-0700',
+		'daily-week-check',
+	].map((artifactName) => ({
+		kind: 'job' as const,
+		artifactName,
+		entryPoint: 'src/job.ts',
+		bundleKind: 'module' as const,
+	}))
+	const targets = [
+		{
+			kind: 'module' as const,
+			artifactName: '.',
+			entryPoint: 'src/job.ts',
+			bundleKind: 'module' as const,
+		},
+		{
+			kind: 'importable-module' as const,
+			artifactName: '.',
+			entryPoint: 'src/job.ts',
+			bundleKind: 'importable-module' as const,
+		},
+		...jobTargets,
+	]
+	const chunks = chunkArtifactTargetsPerIsolate(targets)
+	expect(chunks).toHaveLength(1)
+	expect(new Set(chunks[0])).toEqual(new Set(targets))
+	const distinctEntries = Array.from(
+		{ length: isolatedArtifactRebuildChunkSize + 1 },
+		(_, index) => ({
+			kind: 'job' as const,
+			artifactName: `job-${index}`,
+			entryPoint: `src/job-${index}.ts`,
+			bundleKind: 'module' as const,
+		}),
+	)
+	expect(
+		chunkArtifactTargetsPerIsolate([...distinctEntries, ...jobTargets]).map(
+			(chunk) => chunk.length,
+		),
+	).toEqual([isolatedArtifactRebuildChunkSize, 1 + jobTargets.length])
+})
+
+test('memoized builders build an export and the jobs on its entry once', async () => {
+	const {
+		buildPublishedPackageArtifactTargetBundle,
+		memoizePublishedPackageArtifactBuilders,
+	} =
+		await import('#worker/package-runtime/published-bundle-artifact-persist.ts')
+	const calls: Array<string> = []
+	const bundle = (label: string) => async (args: { entryPoint: string }) => {
+		calls.push(`${label}:${args.entryPoint}`)
+		return { mainModule: 'bundle.js', modules: {}, dependencies: [] }
+	}
+	const builders = memoizePublishedPackageArtifactBuilders({
+		buildAppBundle: bundle('app'),
+		buildAppClientBundle: bundle('app-client'),
+		buildModuleBundle: bundle('module'),
+		buildImportableModuleBundle: bundle('importable-module'),
+	})
+	const targets: Array<PublishedPackageArtifactBuildTarget> = [
+		{ kind: 'module', entryPoint: 'src/job.ts', bundleKind: 'module' },
+		{
+			kind: 'importable-module',
+			entryPoint: 'src/job.ts',
+			bundleKind: 'importable-module',
+		},
+		...['a', 'b', 'c', 'd', 'e'].map(
+			(artifactName): PublishedPackageArtifactBuildTarget => ({
+				kind: 'job',
+				artifactName,
+				entryPoint: 'src/job.ts',
+				bundleKind: 'module',
+			}),
+		),
+		{
+			kind: 'job',
+			artifactName: 'f',
+			entryPoint: 'src/other.ts',
+			bundleKind: 'module',
+		},
+	]
+	const built = await Promise.all(
+		targets.map((target) =>
+			buildPublishedPackageArtifactTargetBundle({ ...builders, target }),
+		),
+	)
+	expect(calls.sort()).toEqual([
+		'importable-module:src/job.ts',
+		'module:src/job.ts',
+		'module:src/other.ts',
+	])
+	expect(built[0]).toBe(built[2])
+})
+
+test('the reuse scan spreads a 65-artifact package over throwaway isolates and maps indexes back', async () => {
+	const { isolatedArtifactReuseScanChunkSize } =
+		await import('./isolated-artifact-rebuild.ts')
+	const targets = Array.from({ length: 65 }, (_, index) => ({
+		kind: 'module' as const,
+		artifactName: `./export-${index}`,
+		entryPoint: `src/export-${index}.ts`,
+		bundleKind: 'module' as const,
+	}))
+	// Every third target changed since the published commit.
+	const runIsolatedArtifactReuseScan = vi.fn(
+		async (request: {
+			targets: Array<{ entryPoint: string }>
+		}): Promise<{ ok: true; reusableIndexes: Array<number> }> => ({
+			ok: true,
+			reusableIndexes: request.targets.flatMap((target, index) =>
+				Number(target.entryPoint.match(/\d+/)![0]) % 3 === 0 ? [] : [index],
+			),
+		}),
+	)
+	const idFromName = vi.fn((name: string) => ({ name }))
+	const runner = createIsolatedArtifactRebuildRunner({
+		REPO_SESSION: {
+			idFromName,
+			get: vi.fn(() => ({ runIsolatedArtifactReuseScan })),
+		},
+		BUNDLE_ARTIFACTS_KV: { put: vi.fn(), get: vi.fn(), delete: vi.fn() },
+	} as unknown as Env)
+	if (!runner) throw new Error('expected runner')
+	const request = {
+		stagingKey: `${isolatedArtifactRebuildStagingKeyPrefix}user-1:stage-1`,
+		userId: ownerIdFromStored('user-1'),
+		source: { id: 'source-1', manifest_path: 'package.json', source_root: '/' },
+		targets,
+	}
+	const outcome = await runner.reuseScan(request)
+	expect(
+		runIsolatedArtifactReuseScan.mock.calls.map(
+			([chunk]) => chunk.targets.length,
+		),
+	).toEqual([
+		isolatedArtifactReuseScanChunkSize,
+		isolatedArtifactReuseScanChunkSize,
+		isolatedArtifactReuseScanChunkSize,
+		isolatedArtifactReuseScanChunkSize,
+		1,
+	])
+	expect(new Set(idFromName.mock.calls.map(([name]) => name)).size).toBe(5)
+	expect(outcome).toEqual({
+		ok: true,
+		reusableIndexes: targets.flatMap((_, index) =>
+			index % 3 === 0 ? [] : [index],
+		),
+	})
+
+	runIsolatedArtifactReuseScan.mockRejectedValueOnce(
+		new Error(
+			"Durable Object's isolate exceeded its memory limit and was reset.",
+		),
+	)
+	const reset = await runner.reuseScan(request)
+	expect(reset.ok).toBe(false)
+	expect(reset.ok ? '' : reset.message).toContain('memory or CPU limits')
+
+	runIsolatedArtifactReuseScan.mockRejectedValueOnce(
+		new Error('Worker has exceeded memory limit.'),
+	)
+	await expect(runner.reuseScan(request)).resolves.toMatchObject({
+		ok: false,
+		message: expect.stringContaining('memory or CPU limits'),
+	})
+})
+
+test('persistUploaded runs one batch on a throwaway DO and maps an isolate reset to the caller message', async () => {
+	const runIsolatedUploadedBuildPersist = vi.fn(async () => ({
+		ok: true,
+		message: 'stored',
+		results: [],
+	}))
+	const idFromName = vi.fn((name: string) => ({ name }))
+	const runner = createIsolatedArtifactRebuildRunner({
+		REPO_SESSION: {
+			idFromName,
+			get: () => ({ runIsolatedUploadedBuildPersist }),
+		},
+		BUNDLE_ARTIFACTS_KV: {},
+	} as unknown as Env)
+	if (!runner) throw new Error('expected runner')
+	const target = {
+		kind: 'module' as const,
+		artifactName: '.',
+		entryPoint: 'src/index.ts',
+		bundleKind: 'module' as const,
+	}
+	const request = {
+		stagingKey: `${isolatedArtifactRebuildStagingKeyPrefix}user-1:stage-1`,
+		buildId: 'pb_1',
+		sourceId: 'source-1',
+		userId: ownerIdFromStored('user-1'),
+		publishedCommit: 'commit-1',
+		baseUrl: 'https://kody.test',
+		targets: [target],
+	}
+	await expect(
+		runner.persistUploaded(request, 'batch too big'),
+	).resolves.toEqual({
+		ok: true,
+		message: 'stored',
+		results: [],
+	})
+	expect(runIsolatedUploadedBuildPersist).toHaveBeenCalledWith(request)
+	expect(idFromName).toHaveBeenCalledWith(
+		expect.stringMatching(/^isolated-artifact-rebuild-user-1-/),
+	)
+	runIsolatedUploadedBuildPersist.mockRejectedValueOnce(
+		new Error(
+			"Durable Object's isolate exceeded its memory limit and was reset.",
+		),
+	)
+	await expect(
+		runner.persistUploaded(request, 'batch too big'),
+	).resolves.toEqual({
+		ok: false,
+		message: 'batch too big',
+		results: [{ ok: false, message: 'batch too big', target }],
+	})
+	const multiple = {
+		...request,
+		targets: [target, { ...target, entryPoint: 'src/another.ts' }],
+	}
+	runIsolatedUploadedBuildPersist.mockRejectedValueOnce(
+		new Error('Durable Object exceeded its CPU time limit and was reset.'),
+	)
+	await expect(
+		runner.persistUploaded(multiple, 'batch too big'),
+	).resolves.toMatchObject({ ok: false, retrySmallerBatch: true })
 })

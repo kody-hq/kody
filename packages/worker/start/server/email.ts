@@ -45,25 +45,46 @@ export const loadEmailList = createServerFn({ method: 'GET' })
 				view: data.view,
 				page: data.page,
 				pageSize: data.pageSize,
+				includeMailboxSummary: false,
 			}),
 		)
 		if ('missingGrant' in result) return result
-		const { selectedMessage: _selectedMessage, ...list } = result
+		const {
+			selectedMessage: _selectedMessage,
+			inboxes: _inboxes,
+			usage: _usage,
+			...list
+		} = result
 		return list
 	})
-export const loadEmailDetail = createServerFn({ method: 'GET' })
-	.validator((input: { org: string | null; messageId: string }) => {
-		validateList({
-			...input,
-			query: '',
-			view: 'inbox',
-			page: 1,
-			pageSize: 25,
-		})
-		if (typeof input.messageId !== 'string' || !input.messageId.trim())
-			throw new Error('Invalid email message')
-		return { org: input.org, messageId: input.messageId }
+export const loadEmailUsage = createServerFn({ method: 'GET' })
+	.validator((data: { org: string | null }) =>
+		validateList({ ...data, query: '', view: 'inbox', page: 1, pageSize: 25 }),
+	)
+	.handler(async ({ data }) => {
+		const { bindings, user } = await emailContext(data.org, emailListHref(data))
+		const { readAccountEmailUsage } =
+			await import('../../src/app/account-email-data.ts')
+		return unlessEmailReadMissing(() =>
+			readAccountEmailUsage({ env: bindings, user }),
+		)
 	})
+
+function validateDetail(input: { org: string | null; messageId: string }) {
+	validateList({
+		...input,
+		query: '',
+		view: 'inbox',
+		page: 1,
+		pageSize: 25,
+	})
+	if (typeof input.messageId !== 'string' || !input.messageId.trim())
+		throw new Error('Invalid email message')
+	return { org: input.org, messageId: input.messageId }
+}
+
+export const loadEmailDetail = createServerFn({ method: 'GET' })
+	.validator(validateDetail)
 	.handler(async ({ data }) => {
 		const { bindings, user } = await emailContext(
 			data.org,
@@ -82,17 +103,90 @@ export const loadEmailDetail = createServerFn({ method: 'GET' })
 				env: bindings,
 				user,
 				messageId: data.messageId,
+				includeTextBody: false,
+				includeDeliveryEvents: false,
+				includeSenderOptions: false,
 			}),
 		)
 		// The list result carries the missing-grant state for the page.
-		if (detail && 'missingGrant' in detail) return null
-		return detail
-			? {
-					...detail,
-					headers: detail.headers ? readJsonRecord(detail.headers) : null,
-				}
-			: null
+		if (!detail || 'missingGrant' in detail) return null
+		const { text_body: _textBody, ...display } = detail
+		return {
+			...display,
+			headers: display.headers ? readJsonRecord(display.headers) : null,
+		}
 	})
+export const loadEmailText = createServerFn({ method: 'GET' })
+	.validator(validateDetail)
+	.handler(async ({ data }) => {
+		const { bindings, user } = await emailContext(
+			data.org,
+			emailListHref({
+				org: data.org,
+				query: '',
+				view: 'inbox',
+				page: 1,
+				pageSize: 25,
+			}),
+		)
+		const { loadAccountEmailText } =
+			await import('../../src/app/account-email-data.ts')
+		const text = await unlessEmailReadMissing(() =>
+			loadAccountEmailText({ env: bindings, user, messageId: data.messageId }),
+		)
+		return typeof text === 'string' ? text : null
+	})
+
+export const loadEmailDeliveryEvents = createServerFn({ method: 'GET' })
+	.validator(validateDetail)
+	.handler(async ({ data }) => {
+		const { bindings, user } = await emailContext(
+			data.org,
+			emailListHref({
+				org: data.org,
+				query: '',
+				view: 'inbox',
+				page: 1,
+				pageSize: 25,
+			}),
+		)
+		const { loadAccountEmailDeliveryEvents } =
+			await import('../../src/app/account-email-data.ts')
+		const events = await unlessEmailReadMissing(() =>
+			loadAccountEmailDeliveryEvents({
+				env: bindings,
+				user,
+				messageId: data.messageId,
+			}),
+		)
+		return 'missingGrant' in events ? [] : events
+	})
+
+export const loadEmailSenderOptions = createServerFn({ method: 'GET' })
+	.validator(validateDetail)
+	.handler(async ({ data }) => {
+		const { bindings, user } = await emailContext(
+			data.org,
+			emailListHref({
+				org: data.org,
+				query: '',
+				view: 'inbox',
+				page: 1,
+				pageSize: 25,
+			}),
+		)
+		const { loadAccountEmailSenderOptions } =
+			await import('../../src/app/account-email-data.ts')
+		const options = await unlessEmailReadMissing(() =>
+			loadAccountEmailSenderOptions({
+				env: bindings,
+				user,
+				messageId: data.messageId,
+			}),
+		)
+		return options && 'missingGrant' in options ? null : options
+	})
+
 export const loadEmailDestinations = createServerFn({ method: 'GET' }).handler(
 	async () => {
 		// Notification destinations belong to the signed-in actor, not an org.

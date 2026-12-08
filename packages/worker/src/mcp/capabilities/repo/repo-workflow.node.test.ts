@@ -6,6 +6,21 @@ import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import type * as RepoSessions from '#worker/repo/repo-sessions.ts'
 
+import type { advanceServingCommit } from '#worker/package-capabilities/serving-commit-advance.ts'
+
+vi.mock('#worker/package-capabilities/serving-commit-advance.ts', async () => {
+	const { advanceEntitySourceServingCommit } =
+		await import('#worker/repo/entity-sources.ts')
+	return {
+		advanceServingCommit: (input: Parameters<typeof advanceServingCommit>[0]) =>
+			advanceEntitySourceServingCommit(input.env.APP_DB, {
+				id: input.sourceId,
+				userId: input.userId,
+				commit: input.commit,
+			}),
+	}
+})
+
 const mockModule = vi.hoisted(() => ({
 	getActiveRepoSessionByConversation: vi.fn(),
 	countActiveRepoSessions: vi.fn<typeof RepoSessions.countActiveRepoSessions>(
@@ -29,7 +44,20 @@ vi.mock('#worker/repo/repo-sessions.ts', () => ({
 }))
 
 vi.mock('#worker/repo/entity-sources.ts', () => ({
-	advanceEntitySourceServingCommit: async () => true,
+	advanceEntitySourceServingCommit: async (
+		_db: D1Database,
+		input: { id: string; userId: string; commit: string },
+	) => {
+		mockModule.getEntitySourceByIdForUser.mockResolvedValue({
+			id: input.id,
+			user_id: input.userId,
+			entity_kind: 'package',
+			entity_id: 'package-1',
+			published_commit: input.commit,
+			serving_commit: input.commit,
+		})
+		return true
+	},
 	getEntitySourceByIdForUser: (...args: Array<unknown>) =>
 		mockModule.getEntitySourceByIdForUser(...args),
 }))
@@ -99,10 +127,19 @@ function setupRepoRpc() {
 		sessionCommit: vi.fn(),
 		runChecks: vi.fn(),
 		publishSession: vi.fn(),
-		listPublishedPackageArtifactTargets: vi.fn(
-			async (): Promise<Array<unknown>> => [],
+		finishPackagePublish: vi.fn(
+			async (input: { userId: string; publishedCommit: string }) => {
+				mockModule.getEntitySourceByIdForUser.mockResolvedValue({
+					id: 'source-package-1',
+					user_id: input.userId,
+					entity_kind: 'package',
+					entity_id: 'package-1',
+					published_commit: input.publishedCommit,
+					serving_commit: input.publishedCommit,
+				})
+				return { state: 'published', error_message: null as string | null }
+			},
 		),
-		rebuildPublishedPackageArtifact: vi.fn(),
 	}
 	mockModule.repoSessionRpc.mockReturnValue(rpc)
 	return rpc
@@ -298,12 +335,6 @@ test('repo edit → commit → checks → publish session workflow', async () =>
 })
 
 test('repoPublishSession covers base_moved repair, artifact rebuild, and rebuild failures', async () => {
-	const target = {
-		kind: 'module',
-		artifactName: '.',
-		entryPoint: 'src/index.ts',
-		bundleKind: 'module',
-	}
 	const publishedOk = {
 		status: 'ok',
 		sessionId: 'session-1',
@@ -323,7 +354,6 @@ test('repoPublishSession covers base_moved repair, artifact rebuild, and rebuild
 			}),
 		)
 		rpc.publishSession.mockResolvedValueOnce(publishResult)
-		rpc.listPublishedPackageArtifactTargets.mockResolvedValueOnce([target])
 		return rpc
 	}
 	const publish = () =>
@@ -358,6 +388,7 @@ test('repoPublishSession covers base_moved repair, artifact rebuild, and rebuild
 		sessionId: 'session-1',
 		userId: ownerIdFromStored('user-1'),
 		rebuildPackageArtifacts: false,
+		trackPackageFinalization: true,
 		expectedPackageScope: 'user',
 		privateVisibilityChangeConfirmed: false,
 		requestedByUserId: 'user-1',
@@ -365,18 +396,16 @@ test('repoPublishSession covers base_moved repair, artifact rebuild, and rebuild
 			actor: expect.objectContaining({ userId: 'user-1' }),
 		}),
 	})
-	expect(publishRpc.rebuildPublishedPackageArtifact).toHaveBeenCalledWith({
+	expect(publishRpc.finishPackagePublish).toHaveBeenCalledWith({
 		sessionId: 'session-1',
-		sourceId: 'source-package-1',
 		userId: ownerIdFromStored('user-1'),
 		publishedCommit: 'commit-new',
-		target,
-		baseUrl: 'https://heykody.dev',
 	})
 
 	const failureRpc = setupPublish(publishedOk)
-	failureRpc.rebuildPublishedPackageArtifact.mockRejectedValueOnce(
-		new Error('bundle too large'),
-	)
+	failureRpc.finishPackagePublish.mockResolvedValueOnce({
+		state: 'finalization_failed',
+		error_message: 'Bundle artifact rebuild failed: bundle too large.',
+	})
 	await expect(publish()).rejects.toThrow(/bundle artifact rebuild failed/i)
 })

@@ -2,6 +2,7 @@ import { expect, test } from 'vitest'
 import {
 	composeStatusEmail,
 	decideStatusEmail,
+	describeStatusEmail,
 	defaultDailyEmailLimit,
 	reminderIntervalMs,
 	type EmailPolicyInput,
@@ -9,6 +10,14 @@ import {
 } from './email-policy.ts'
 
 const baseNow = Date.UTC(2026, 7, 4, 12, 0, 0)
+
+function compose(input: Parameters<typeof describeStatusEmail>[0]) {
+	return composeStatusEmail({
+		...describeStatusEmail(input),
+		appBaseUrl: 'https://kody.codes',
+		statusPageUrl: 'https://status.kody.build',
+	})
+}
 
 function openIncident(
 	overrides: Partial<OpenIncidentSummary> = {},
@@ -89,21 +98,21 @@ test('composed emails carry component names, status page link, and escape html',
 		'daily_reminder',
 		'all_clear',
 	] as const) {
-		const content = composeStatusEmail({
+		const content = compose({
 			kind,
 			openIncidents: [incident],
-			statusPageUrl: 'https://status.kody.codes',
 			now: baseNow,
 		})
-		expect(content.subject).toContain('[kody status]')
-		expect(content.text).toContain('https://status.kody.codes')
-		expect(content.html).toContain('https://status.kody.codes')
+		expect(content.subject).not.toContain('[kody status]')
+		expect(content.text).toContain('https://status.kody.build')
+		expect(content.html).toContain('https://status.kody.build')
 		expect(content.html).not.toContain('<script>')
+		expect(content.html).toContain('class="kody-card"')
+		expect(content.text.match(/https:\/\/status\.kody\.build/g)).toHaveLength(1)
 	}
-	const opened = composeStatusEmail({
+	const opened = compose({
 		kind: 'incident_opened',
 		openIncidents: [incident],
-		statusPageUrl: 'https://status.kody.codes',
 		now: baseNow,
 	})
 	expect(opened.subject).toContain('App & API')
@@ -123,19 +132,20 @@ test('outage emails annotate active relevant Cloudflare incidents', () => {
 	]
 	const annotation =
 		'Possibly related Cloudflare incident: R2 Availability Issues (investigating)'
-	const compose = (kind: 'incident_opened' | 'daily_reminder' | 'all_clear') =>
-		composeStatusEmail({
+	const composeWithProvider = (
+		kind: 'incident_opened' | 'daily_reminder' | 'all_clear',
+	) =>
+		compose({
 			kind,
 			openIncidents: kind === 'all_clear' ? [] : [openIncident()],
-			statusPageUrl: 'https://status.kody.codes',
 			now: baseNow,
 			providerIncidents,
 		})
-	const opened = compose('incident_opened')
+	const opened = composeWithProvider('incident_opened')
 	expect(opened.text).toContain(annotation)
 	expect(opened.html).toContain('Possibly related Cloudflare incident')
-	expect(compose('daily_reminder').text).toContain(annotation)
-	expect(compose('all_clear').text).not.toContain(
+	expect(composeWithProvider('daily_reminder').text).toContain(annotation)
+	expect(composeWithProvider('all_clear').text).not.toContain(
 		'Possibly related Cloudflare incident',
 	)
 })

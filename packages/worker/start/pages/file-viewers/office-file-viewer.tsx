@@ -1,7 +1,9 @@
 /** @jsxImportSource @emotion/react */
+import { ShortcutContext } from '../../commands/shortcut-context.tsx'
 import { WorkspaceFileStatus } from '../workspace-file-status.tsx'
 import { colors } from '#universal/styles/tokens.ts'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
+import { useExternalInstanceSync } from '../../lib/primitives.ts'
 import scripts from 'virtual:kody-office-viewers'
 function OfficeViewer({
 	kind,
@@ -35,10 +37,12 @@ function OfficeViewer({
 			)
 		}
 	}
-	useEffect(() => {
+	const frameRef = useCallback((node: HTMLIFrameElement | null) => {
+		frame.current = node
+		if (!node) return
 		const handle = (event: MessageEvent) => {
 			if (
-				event.source === frame.current?.contentWindow &&
+				event.source === node.contentWindow &&
 				event.origin === 'null' &&
 				event.data?.type === 'kody-office-preview-status'
 			) {
@@ -50,13 +54,13 @@ function OfficeViewer({
 			}
 		}
 		window.addEventListener('message', handle)
-		frame.current?.contentWindow?.postMessage(
-			{ type: 'kody-office-preview-probe' },
-			'*',
-		)
-		return () => window.removeEventListener('message', handle)
+		node.contentWindow?.postMessage({ type: 'kody-office-preview-probe' }, '*')
+		return () => {
+			frame.current = null
+			window.removeEventListener('message', handle)
+		}
 	}, [])
-	useEffect(() => {
+	useExternalInstanceSync(() => {
 		const controller = new AbortController()
 		void fetch(src, { signal: controller.signal })
 			.then((response) => {
@@ -84,26 +88,29 @@ function OfficeViewer({
 			/>
 		)
 	return (
-		<iframe
-			ref={frame}
-			title={name}
-			src={href}
-			sandbox="allow-scripts"
-			referrerPolicy="no-referrer"
-			onLoad={() => {
-				ready.current = true
-				send()
-			}}
-			css={{
-				display: 'block',
-				width: '100%',
-				height: inline ? 460 : '100%',
-				minHeight: inline ? 460 : 0,
-				flex: 1,
-				border: 0,
-				background: colors.background,
-			}}
-		/>
+		<>
+			{kind === 'pptx' ? <ShortcutContext id="slides" /> : null}
+			<iframe
+				ref={frameRef}
+				title={name}
+				src={href}
+				sandbox="allow-scripts"
+				referrerPolicy="no-referrer"
+				onLoad={() => {
+					ready.current = true
+					send()
+				}}
+				css={{
+					display: 'block',
+					width: '100%',
+					height: inline ? 460 : '100%',
+					minHeight: inline ? 460 : 0,
+					flex: 1,
+					border: 0,
+					background: colors.background,
+				}}
+			/>
+		</>
 	)
 }
 type Props = Omit<Parameters<typeof OfficeViewer>[0], 'kind'>

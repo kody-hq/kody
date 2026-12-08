@@ -1,14 +1,15 @@
-import type { SecretPlaceholderRequestPlacementHit } from '#worker/credentials/secret-placeholder-request-placement.ts'
-import { errorCauseChainIncludes } from '@kody-internal/shared/error-message.ts'
-import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
-import { isDurableObjectIsolateResourceLimitResetMessage } from '#worker/sentry-options.ts'
-import type {
-	PackageBundleTarget,
-	PackageTypecheckTarget,
-	RepoCheckKind,
-	RepoCheckResult,
-} from './checks.ts'
-import type { ResolvedSecretProviderSlots } from '#worker/credentials/secret-provider-slots.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import { isThrowawayIsolateResourceLimitError } from '#worker/sentry-options.ts'
+import type { PackageBundleTarget, PackageTypecheckTarget } from './checks.ts'
+import {
+	type CredentialTreeChunk,
+	type CredentialTreeChunkRequest,
+	type CredentialTreeScanPlan,
+	planCredentialTreeScan,
+	scanCredentialTreeChunkModules,
+} from './credential-pattern-check.ts'
+import { deleteStagedValue, putStagedJson } from './chunked-kv-staging.ts'
+import { collectStaticKodyPackageImportsFromFiles } from '#worker/package-runtime/static-kody-imports.ts'
 import {
 	isRepoCheckStep,
 	repoCheckStepLabel,
@@ -20,9 +21,12 @@ import {
 } from './isolated-runner-limit-message.ts'
 import {
 	formatPublishSizeHints,
-	publishSizeHints,
 	type PublishSizeHints,
 } from './publish-size-hints.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 /**
  * Heavy repo-check phases (esbuild-wasm bundle validation, TypeScript
@@ -79,10 +83,24 @@ export type IsolatedCheckPhaseRequest =
 			typecheckTargets: Array<PackageTypecheckTarget>
 	  }
 	| {
-			phase: 'credentials'
+			phase: 'credentials-plan'
 			stagingKey: string
 			userId: string
-			secretProviders?: ResolvedSecretProviderSlots
+			/** Most syntax nodes the modules of one chunk hold. */
+			maxChunkAstNodes: number
+			stampOnly?: boolean
+	  }
+	| {
+			phase: 'credentials-chunk'
+			stagingKey: string
+			userId: string
+			chunk: CredentialTreeChunkRequest
+	  }
+	| {
+			phase: 'credentials-stamp-imports'
+			stagingKey: string
+			userId: string
+			paths: Array<string>
 	  }
 
 /**
@@ -108,46 +126,70 @@ export type IsolatedCheckPhaseOutcome = {
 	message: string
 	/** Staging expired or missing: a Kody failure, not an authored one. */
 	failureOrigin?: 'platform'
-	/** `credentials` phase only: staged files the stamp merge rewrote. */
-	changedFiles?: Record<string, string>
-	/** `credentials` phase only. */
-	stampKeys?: Array<string>
-	/** `credentials` phase only: fetches putting a placeholder in a request part. */
-	requestPlacementHits?: Array<SecretPlaceholderRequestPlacementHit>
-	/** `credentials` phase only: fetch bodies the gateway would still scan. */
-	fetchBodyHits?: Array<{ path: string; line: number }>
+	/** `credentials-plan` phase only. */
+	credentialPlan?: CredentialTreeScanPlan
+	/** `credentials-chunk` phase only: one part per module of the chunk. */
+	credentialChunkModules?: Array<CredentialTreeChunk>
+	credentialDependencyNames?: Array<string>
+}
+
+/** Error carrying an incomplete or failed isolated credential phase result. */
+export class IsolatedCredentialScanFailure extends Error {
+	readonly outcome: IsolatedCheckPhaseOutcome
+
+	constructor(outcome: IsolatedCheckPhaseOutcome) {
+		super(outcome.message)
+		this.name = 'IsolatedCredentialScanFailure'
+		this.outcome = outcome
+	}
+}
+
+/** Execute a credential scan phase against the isolate's staged source files. */
+export async function runIsolatedCredentialPhase(
+	input: Extract<IsolatedCheckPhaseRequest, { phase: `credentials-${string}` }>,
+	sourceFiles: Record<string, string>,
+): Promise<IsolatedCheckPhaseOutcome> {
+	switch (input.phase) {
+		case 'credentials-plan':
+			return {
+				ok: true,
+				message: '',
+				credentialPlan: await planCredentialTreeScan(
+					sourceFiles,
+					input.maxChunkAstNodes,
+					input.stampOnly,
+				),
+			}
+		case 'credentials-chunk':
+			return {
+				ok: true,
+				message: '',
+				credentialChunkModules: await scanCredentialTreeChunkModules(
+					sourceFiles,
+					input.chunk,
+				),
+			}
+		case 'credentials-stamp-imports': {
+			const imports = await collectStaticKodyPackageImportsFromFiles(
+				Object.fromEntries(
+					input.paths.map((path) => [path, sourceFiles[path]!]),
+				),
+			)
+			return {
+				ok: true,
+				message: '',
+				credentialDependencyNames: [
+					...new Set(imports.map((item) => item.packageName)),
+				],
+			}
+		}
+	}
 }
 
 type IsolatedCheckPhaseStub = {
 	runIsolatedCheckPhase(
 		input: IsolatedCheckPhaseRequest,
 	): Promise<IsolatedCheckPhaseOutcome>
-}
-
-/**
- * The whole authoring publish check run (`runAuthoringPublishChecksOnFiles`)
- * for a staged in-memory tree, as `packageCheck` (`kody dev check`) asks.
- */
-export type IsolatedAuthoringChecksRequest = {
-	stagingKey: string
-	userId: OwnerId
-	baseUrl: string
-	sourceId?: string
-	expectedPackageScope?: string
-	deferBundleCheckToRebuild?: boolean
-	typecheckRanOffWorker?: boolean
-}
-
-export type IsolatedAuthoringChecksOutcome = {
-	ok: boolean
-	results: Array<RepoCheckResult>
-}
-
-type IsolatedAuthoringChecksStub = {
-	runIsolatedAuthoringChecks(
-		input: IsolatedAuthoringChecksRequest,
-	): Promise<IsolatedAuthoringChecksOutcome>
-	takeLastCheckStep(): Promise<RepoCheckStep | null>
 }
 
 export type IsolatedCheckPhaseRunner = {
@@ -159,21 +201,15 @@ export type IsolatedCheckPhaseRunner = {
 	discard(stagingKey: string): Promise<void>
 }
 
-function isDurableObjectResourceLimitResetError(error: unknown) {
-	// Remap only memory/CPU limits. Deploy resets must keep propagating.
-	return errorCauseChainIncludes(
-		error,
-		isDurableObjectIsolateResourceLimitResetMessage,
-	)
-}
-
 function phaseStep(request: IsolatedCheckPhaseRequest): RepoCheckStep {
 	switch (request.phase) {
 		case 'bundle-chunk':
 			return 'bundle'
 		case 'typecheck':
 			return 'typecheck'
-		case 'credentials':
+		case 'credentials-plan':
+		case 'credentials-chunk':
+		case 'credentials-stamp-imports':
 			return 'credentials'
 		default: {
 			const exhaustive: never = request
@@ -190,8 +226,14 @@ function phaseLabel(request: IsolatedCheckPhaseRequest) {
 				.join(', ')}`
 		case 'typecheck':
 			return 'The TypeScript typecheck'
-		case 'credentials':
-			return 'The credential stamp scan'
+		case 'credentials-plan':
+			return 'Planning the credential stamp scan'
+		case 'credentials-chunk':
+			return request.chunk.visit.length === 1
+				? `The credential stamp scan of the executable module "${request.chunk.visit[0]!.path}"`
+				: `The credential stamp scan of ${request.chunk.visit.length} module(s) starting at "${request.chunk.visit[0]?.path ?? ''}"`
+		case 'credentials-stamp-imports':
+			return 'Scanning package imports for credential stamp pins'
 		default: {
 			const exhaustive: never = request
 			throw new Error(`Unexpected check phase: ${JSON.stringify(exhaustive)}`)
@@ -217,13 +259,12 @@ export function createIsolatedCheckPhaseRunner(
 	return {
 		async stage(input) {
 			const stagingKey = isolatedCheckStagingKeyForUser(input.userId)
-			await stagingKv.put(
-				stagingKey,
-				JSON.stringify({ sourceFiles: input.sourceFiles }),
-				{
-					expirationTtl: stagingTtlSeconds,
-				},
-			)
+			await putStagedJson({
+				kv: stagingKv,
+				key: stagingKey,
+				value: { sourceFiles: input.sourceFiles },
+				expirationTtl: stagingTtlSeconds,
+			})
 			return stagingKey
 		},
 		async run(request) {
@@ -236,12 +277,23 @@ export function createIsolatedCheckPhaseRunner(
 				),
 			) as unknown as IsolatedCheckPhaseStub
 			try {
-				return await stub.runIsolatedCheckPhase(request)
+				return await withDeadline(
+					{
+						label: 'stub.run_isolated_check_phase',
+						timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+					},
+					() => stub.runIsolatedCheckPhase(request),
+				)
 			} catch (error) {
-				if (isDurableObjectResourceLimitResetError(error)) {
+				if (isThrowawayIsolateResourceLimitError(error)) {
+					const splitAdvice =
+						request.phase === 'credentials-chunk' &&
+						request.chunk.visit.length === 1
+							? ' Split the server bundle into smaller modules (for example, enable code splitting for SSR chunks).'
+							: ''
 					return {
 						ok: false,
-						message: `${isolatedCheckRunnerLimitMessage(phaseLabel(request))} ${repoCheckStepResourceLimitAdvice(phaseStep(request))}`,
+						message: `${isolatedCheckRunnerLimitMessage(phaseLabel(request))}${splitAdvice} ${repoCheckStepResourceLimitAdvice(phaseStep(request))}`,
 					}
 				}
 				throw error
@@ -249,9 +301,10 @@ export function createIsolatedCheckPhaseRunner(
 		},
 		async discard(stagingKey) {
 			try {
-				await stagingKv.delete(stagingKey)
-			} catch {
+				await deleteStagedValue({ kv: stagingKv, key: stagingKey })
+			} catch (error) {
 				// Best effort: the staging entry expires via its TTL anyway.
+				reportHandledError('isolated-check-discard-staging', error)
 			}
 		},
 	}
@@ -286,120 +339,16 @@ export async function readLastCheckStep(stub: {
 	takeLastCheckStep?: () => Promise<unknown>
 }): Promise<RepoCheckStep | null> {
 	try {
-		const recorded = await stub.takeLastCheckStep?.()
-		return isRepoCheckStep(recorded) ? recorded : null
-	} catch {
-		return null
-	}
-}
-
-function repoCheckKindForStep(step: RepoCheckStep | null): RepoCheckKind {
-	switch (step) {
-		case 'credentials':
-			return 'credentials'
-		case 'lint':
-			return 'lint'
-		case 'typecheck':
-			return 'typecheck'
-		default:
-			return 'bundle'
-	}
-}
-
-/**
- * Run the full authoring publish checks for an in-memory tree in a fresh,
- * throwaway `REPO_SESSION` isolate, the same kind of Durable Object isolate
- * publish runs its checks in. `packageCheck` used to run them inline in the
- * shared origin request isolate, where a large tree (every module parsed for
- * the credential stamp, lint, and the bundler snapshot) could push that
- * isolate over its memory limit. That reset killed the request and the API
- * edge could only answer 503 "temporarily unavailable".
- *
- * Returns null when the env lacks the bindings (unit tests, minimal envs);
- * callers then run the checks inline.
- */
-export async function runAuthoringChecksInIsolate(input: {
-	env: Env | undefined
-	userId: OwnerId
-	baseUrl: string
-	files: Record<string, string>
-	binaryFileSizes?: Record<string, number>
-	sourceId?: string
-	expectedPackageScope?: string
-	deferBundleCheckToRebuild?: boolean
-	typecheckRanOffWorker?: boolean
-	kodyIgnoredDeclarationFiles?: Array<string>
-}): Promise<IsolatedAuthoringChecksOutcome | null> {
-	const namespace = (
-		input.env as (Env & { REPO_SESSION?: DurableObjectNamespace }) | undefined
-	)?.REPO_SESSION
-	const stagingKv = (
-		input.env as (Env & { BUNDLE_ARTIFACTS_KV?: KVNamespace }) | undefined
-	)?.BUNDLE_ARTIFACTS_KV
-	if (!namespace || !stagingKv) return null
-	const stagingKey = isolatedCheckStagingKeyForUser(input.userId)
-	await stagingKv.put(
-		stagingKey,
-		JSON.stringify({
-			sourceFiles: input.files,
-			...(input.binaryFileSizes
-				? { binaryFileSizes: input.binaryFileSizes }
-				: {}),
-			...(input.kodyIgnoredDeclarationFiles?.length
-				? { kodyIgnoredDeclarationFiles: input.kodyIgnoredDeclarationFiles }
-				: {}),
-		}),
-		{ expirationTtl: stagingTtlSeconds },
-	)
-	try {
-		const stubId = namespace.idFromName(
-			`isolated-authoring-checks-${input.userId}-${crypto.randomUUID()}`,
+		const recorded = await withDeadline(
+			{
+				label: 'stub.take_last_check_step',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() => stub.takeLastCheckStep?.(),
 		)
-		const stub = namespace.get(stubId) as unknown as IsolatedAuthoringChecksStub
-		try {
-			return await stub.runIsolatedAuthoringChecks({
-				stagingKey,
-				userId: input.userId,
-				baseUrl: input.baseUrl,
-				...(input.sourceId ? { sourceId: input.sourceId } : {}),
-				...(input.expectedPackageScope !== undefined
-					? { expectedPackageScope: input.expectedPackageScope }
-					: {}),
-				...(input.deferBundleCheckToRebuild === true
-					? { deferBundleCheckToRebuild: true }
-					: {}),
-				...(input.typecheckRanOffWorker === true
-					? { typecheckRanOffWorker: true }
-					: {}),
-			})
-		} catch (error) {
-			if (isDurableObjectResourceLimitResetError(error)) {
-				// The step marker lives in the reset instance's storage. The reset
-				// stub stays broken, so a new stub for the same id reads it.
-				const step = await readLastCheckStep(
-					namespace.get(stubId) as unknown as IsolatedAuthoringChecksStub,
-				)
-				return {
-					ok: false,
-					results: [
-						{
-							kind: repoCheckKindForStep(step),
-							ok: false,
-							message: authoringChecksResourceLimitMessage(
-								step,
-								publishSizeHints({ files: input.files }),
-							),
-						},
-					],
-				}
-			}
-			throw error
-		}
-	} finally {
-		try {
-			await stagingKv.delete(stagingKey)
-		} catch {
-			// Best effort: the staging entry expires via its TTL anyway.
-		}
+		return isRepoCheckStep(recorded) ? recorded : null
+	} catch (error) {
+		reportHandledError('read-last-check-step-take', error)
+		return null
 	}
 }

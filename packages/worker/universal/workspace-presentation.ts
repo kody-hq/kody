@@ -129,8 +129,8 @@ export const workspacePresentationSchema = z
 	})
 
 export function presentationRevealIds(slide: {
-	revealIds?: string[]
-	fragments?: number[]
+	revealIds?: Array<string>
+	fragments?: Array<number>
 }) {
 	return (
 		slide.revealIds ??
@@ -141,7 +141,7 @@ export function presentationRevealIds(slide: {
 }
 
 export function resolvePresentationReveal(
-	slide: { revealIds?: string[]; fragments?: number[] },
+	slide: { revealIds?: Array<string>; fragments?: Array<number> },
 	id: string,
 ) {
 	const index = presentationRevealIds(slide).indexOf(id)
@@ -170,7 +170,7 @@ export function readWorkspacePresentation(content: string) {
 
 function publicTimelineHtml(html: string) {
 	if (!/application\/hyperframes-slideshow\+json/i.test(html)) return html
-	const pending: DefaultTreeAdapterTypes.Node[] = [
+	const pending: Array<DefaultTreeAdapterTypes.Node> = [
 		parse(html, { sourceCodeLocationInfo: true }),
 	]
 	const replacements: Array<{ start: number; end: number; json: string }> = []

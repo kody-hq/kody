@@ -57,6 +57,7 @@ async function review(data: ReturnType<typeof validate>) {
 		})
 	}
 	const page = await loadPackagePage({
+		view: 'tab',
 		env: bindings,
 		request: original,
 		username: data.username,

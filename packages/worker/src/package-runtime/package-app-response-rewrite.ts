@@ -6,14 +6,17 @@ import {
 import {
 	type PackageAppAudience,
 	appendPackageAppVary,
+	isPublicImmutablePackageAppAsset,
+	markPublicImmutablePackageAppAsset,
 	privateCacheControl,
 } from './package-app-cache-headers.ts'
 import {
 	enforcePackageAppSetCookieHttpOnly,
 	type PackageAppCookieFinding,
 } from './package-app-cookie-httponly.ts'
-import { isPackageAppOwnCookieName } from './package-app-cookie-prefix.ts'
+import { isPackageAppOwnCookieName } from '@kody-internal/shared/package-app-cookie-name.ts'
 import {
+	packageAppDispatchTimingHeader,
 	packageAppRequestIdHeader,
 	packageAppRuntimeErrorHeader,
 	packageAppRuntimeRunIdHeader,
@@ -45,6 +48,15 @@ export type PackageAppResponseRewrite = {
 	httpOnly?: { clientReadable: ReadonlyArray<string> }
 	stripRuntimeRunId?: boolean
 	cacheAudience?: PackageAppAudience
+	/**
+	 * Set at the package-app host boundary. Package-app hosts are same-site
+	 * with each other, so a sibling host's page gets this host's cookies on
+	 * its subresource loads. Only anonymous responses to cookieless requests
+	 * and anonymous public immutable assets (shared-cached without
+	 * `Vary: Cookie`) stay loadable cross-origin; everything else is
+	 * `Cross-Origin-Resource-Policy: same-origin`.
+	 */
+	resourcePolicy?: { requestHasCookies: boolean }
 	appendSetCookies?: Array<string>
 	serverTiming?: Array<ServerTimingEntry>
 	/**
@@ -108,7 +120,11 @@ export function applyPackageAppResponseRewrite(
 		runtimeRunId: response.headers.get(packageAppRuntimeRunIdHeader),
 	}
 	const webSocket = response.webSocket ?? null
+	const publicImmutableAsset = isPublicImmutablePackageAppAsset(response)
 	const finish = (result: Response) => {
+		if (publicImmutableAsset && rewrite.cacheAudience !== 'signed-in') {
+			markPublicImmutablePackageAppAsset(result)
+		}
 		for (const onReport of rewrite.onReport ?? []) onReport(report)
 		return { response: result, report }
 	}
@@ -120,6 +136,10 @@ export function applyPackageAppResponseRewrite(
 	}
 	let changed = false
 	const headers = new Headers(response.headers)
+	if (headers.has(packageAppDispatchTimingHeader)) {
+		headers.delete(packageAppDispatchTimingHeader)
+		changed = true
+	}
 
 	const packageCookies =
 		typeof response.headers.getSetCookie === 'function'
@@ -202,7 +222,17 @@ export function applyPackageAppResponseRewrite(
 					privateCacheControl(headers.get('Cache-Control')),
 				)
 			}
-			appendPackageAppVary(headers, 'Cookie')
+			if (rewrite.cacheAudience === 'signed-in' || !publicImmutableAsset) {
+				appendPackageAppVary(headers, 'Cookie')
+				changed = true
+			}
+		}
+		if (
+			rewrite.resourcePolicy &&
+			(rewrite.cacheAudience !== 'anonymous' ||
+				(rewrite.resourcePolicy.requestHasCookies && !publicImmutableAsset))
+		) {
+			headers.set('Cross-Origin-Resource-Policy', 'same-origin')
 			changed = true
 		}
 		if (rewrite.serverTiming && rewrite.serverTiming.length > 0) {

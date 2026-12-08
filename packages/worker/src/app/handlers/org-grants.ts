@@ -88,6 +88,7 @@ export async function loadOrgGrantsData(input: {
 	env: Env
 	user: AuthenticatedAppUser
 	org: ManagedOrg
+	includeOrgWideAccess?: boolean
 }): Promise<OrgGrantsLoaderData> {
 	const canManage = await orgHasPermission(
 		input.env,
@@ -100,7 +101,7 @@ export async function loadOrgGrantsData(input: {
 		org: input.org,
 		canManage,
 		orgWideRead:
-			canManage && !input.org.personal
+			canManage && !input.org.personal && input.includeOrgWideAccess !== false
 				? {
 						subjects: await listOrgWideReadSubjects(
 							input.env.APP_DB,
@@ -410,9 +411,14 @@ function memberLabel(member: {
 }
 
 /**
- * Members (Owners already hold every permission) and teams an organization
- * grant can give read-only access to, with the reads each already holds.
+ * Members other than Owners and Admins, and teams, with their direct org-wide
+ * read, create, and manage grants.
  */
+export async function loadOrgWideAccessSubjects(env: Env, orgId: string) {
+	const grants = await listOrgGrantsForView(env.APP_DB, orgId)
+	return { subjects: await listOrgWideReadSubjects(env.APP_DB, orgId, grants) }
+}
+
 async function listOrgWideReadSubjects(
 	db: D1Database,
 	orgId: string,

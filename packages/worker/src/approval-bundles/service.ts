@@ -11,6 +11,7 @@ import {
 } from '#worker/orgs/org-audit.ts'
 import { listPendingPackageApprovalRequestsForOwner } from '#worker/package-capabilities/approval-requests-repo.ts'
 import { listSavedPackagesByUserId } from '#worker/package-registry/repo.ts'
+import { listPackageAppProfileReviews } from '#worker/package-runtime/package-app-profile.ts'
 import {
 	approvalBundleCreatedVia,
 	approvalBundleMaxItems,
@@ -19,7 +20,7 @@ import {
 	approvalItemKey,
 	groupApprovalItems,
 	parseApprovalItemKey,
-	type ApprovalBundleLoaderData,
+	type ApprovalLinkView,
 	type ApprovalItemRef,
 	type ApprovalItemType,
 	type ApprovalItemView,
@@ -104,11 +105,20 @@ async function candidateRefs(
 		const packages = await listSavedPackagesByUserId(env.APP_DB, {
 			userId: request.org.id,
 		})
+		// A private app joins when its access waits for an owner (ADR 0104).
+		const reviews = await listPackageAppProfileReviews({
+			db: env.APP_DB,
+			orgId: request.org.id,
+			packageIds: packages
+				.filter((savedPackage) => savedPackage.hasApp)
+				.map((savedPackage) => savedPackage.id),
+		})
 		refs.push(
 			...packages
 				.filter(
 					(savedPackage) =>
-						savedPackage.isInternetVisible &&
+						(savedPackage.isInternetVisible ||
+							reviews.get(savedPackage.id)?.status === 'pending') &&
 						namesPackage(filter.packages, savedPackage),
 				)
 				.map((savedPackage) => ({
@@ -266,21 +276,26 @@ export function approvalBundleExpiresAt(bundle: ApprovalBundleRecord) {
 	return new Date(Date.parse(bundle.createdAt) + approvalBundleTtlMs)
 }
 
-/** The bundle as the viewer sees it now; only the person it was made for can open it. */
+/**
+ * Open an approval link id for the viewer; only the person it was made for can
+ * open it. Agents share both bundle ids and credential proposal ids under
+ * `/-/approvals/`, so an id that is no bundle may still be a live proposal the
+ * viewer can decide.
+ */
 export async function loadApprovalBundleView(input: {
 	viewer: ApprovalViewer
 	bundleId: string
 	now?: Date
-}): Promise<ApprovalBundleLoaderData> {
+}): Promise<ApprovalLinkView> {
 	const { viewer } = input
 	const personId = viewer.request.actor?.userId
-	if (!personId) return { ok: false, reason: 'not-found' }
+	if (!personId) return { ok: false, reason: 'unavailable' }
 	const bundle = await getApprovalBundleForPerson(viewer.env.APP_DB, {
 		id: input.bundleId,
 		orgId: viewer.request.org.id,
 		personUserId: personId,
 	})
-	if (!bundle) return { ok: false, reason: 'not-found' }
+	if (!bundle) return await loadProposalLink(viewer, input.bundleId)
 	const expiresAt = approvalBundleExpiresAt(bundle)
 	if (expiresAt.getTime() <= (input.now ?? new Date()).getTime()) {
 		return { ok: false, reason: 'expired' }
@@ -305,4 +320,17 @@ export async function loadApprovalBundleView(input: {
 			groups: groupApprovalItems(items),
 		},
 	}
+}
+
+async function loadProposalLink(
+	viewer: ApprovalViewer,
+	proposalId: string,
+): Promise<ApprovalLinkView> {
+	const item = await loadApprovalItemView(viewer, {
+		type: 'credential-picks',
+		proposalId,
+	})
+	return item.status === 'pending' && item.reviewHref
+		? { ok: false, reason: 'proposal', href: item.reviewHref }
+		: { ok: false, reason: 'unavailable' }
 }

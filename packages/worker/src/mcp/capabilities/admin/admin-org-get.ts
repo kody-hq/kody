@@ -1,4 +1,6 @@
+import { orgRoles } from '@kody-internal/shared/request-context.ts'
 import { z } from 'zod'
+import { McpCallerError } from '#mcp/caller-error.ts'
 import { loadAdminOrgDetail } from '#worker/admin/orgs-data.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -35,12 +37,16 @@ export const adminOrgDetailSchema = z.object({
 		stripeCreditsEligible: z.boolean(),
 		creditsEligible: z.boolean(),
 	}),
-	seats: z.object({ live: z.number().int(), billingOnly: z.number().int() }),
+	seats: z.object({
+		live: z.number().int(),
+		billingOnly: z.number().int(),
+		comped: z.number().int().nullable(),
+	}),
 	members: z.array(
 		z.object({
 			stableUserId: z.string(),
 			username: z.string(),
-			role: z.enum(['owner', 'admin', 'member', 'billing']),
+			role: z.enum(orgRoles),
 			joinedAt: z.string(),
 			membershipDeletedAt: z.string().nullable(),
 			userDeletedAt: z.string().nullable(),
@@ -97,7 +103,13 @@ export const adminOrgGetCapability = defineDomainCapability(
 					orgId: args.orgId,
 					slug: args.org,
 				})
-				if (!detail) throw new Error('Organization not found.')
+				if (!detail) {
+					throw new McpCallerError(
+						args.orgId === undefined
+							? `Organization not found for org "${args.org}". Deleted organizations are included, so no org has this slug. Check the slug, or pass orgId (orgs.id) instead.`
+							: `Organization not found for orgId "${args.orgId}". Deleted organizations are included, so no org has this id. A personal org id can differ from the person's stable_user_id; check it, or pass org (the slug) instead.`,
+					)
+				}
 				return detail
 			})
 		},

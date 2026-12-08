@@ -1,3 +1,4 @@
+import { UpgradeRequiredError } from '#mcp/upgrade-required-error.ts'
 import { GuestRestrictionError } from '#worker/guest/guest-errors.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
@@ -9,17 +10,24 @@ import {
 	getErrorMessage,
 } from '@kody-internal/shared/error-message.ts'
 import { McpCallerError, isMcpCallerError } from '#mcp/caller-error.ts'
+import { PersonalApiTokenCapError } from '#worker/api-tokens/service.ts'
+import { AuthorizationUnavailableError } from '#worker/authorization/authorization-unavailable.ts'
+import { TriggerEnablementError } from '#worker/enablements/trigger-enablement-error.ts'
+import { ExecuteRateLimitedError } from '#mcp/execute-admission.ts'
+import { findWalletGuardLimitError } from '#worker/wallet-guard/enforce.ts'
 import {
 	executionContextErrorCodes,
 	isExecutionContextError,
 } from '#worker/execution-contexts/errors.ts'
 import { EncodedPlaceholderError } from '#mcp/secrets/encoded-placeholder.ts'
+import { AppConsentRequiredError } from '#worker/app-visit/consent-required.ts'
 import {
 	AuthorizationError,
 	LivePersonRequiredError,
 } from '#worker/authorization/authorize.ts'
 import {
 	AccountDeletionInProgressError,
+	AccountDeletionWritersActiveError,
 	AccountWriteLeaseLostError,
 } from '#worker/account/deletion-state.ts'
 import {
@@ -30,24 +38,32 @@ import {
 import { isQuarantinedInboundReplyError } from '#worker/email/quarantined-inbound-reply.ts'
 import {
 	classifyRetryableD1Error,
+	d1OverloadHeaderValue,
 	isRetryableD1LockMessage,
 	readD1RetryAttempts,
 	transientDatabaseUnavailableMessage,
+	transientOverloadHeader,
 } from '#worker/d1-retry.ts'
-import { reportInfraHiccup } from '#worker/infra-hiccup-sentry.ts'
+import { captureInfraHiccup } from '#worker/infra-hiccup-sentry.ts'
+import { isDeadlineExceededError } from '@kody-internal/shared/with-deadline.ts'
 import { isPublishComputeLimitMessage } from '#worker/repo/isolated-runner-limit-message.ts'
 import { readRemoteRefNotConfirmedError } from '#worker/repo/remote-ref-not-confirmed-error.ts'
 import {
 	ArtifactsGitUnavailableError,
-	artifactsGitTemporarilyUnavailableMessage,
 	isArtifactsGitTransientRemapError,
 	toArtifactsGitUnavailableError,
 } from '#worker/repo/artifacts-git-retry.ts'
-
-export { artifactsGitTemporarilyUnavailableMessage }
 export { transientDatabaseUnavailableMessage }
 
 const transientDatabaseRetryAfterSeconds = '5'
+
+function hasD1OverloadCause(error: unknown) {
+	return getErrorCauseChain(error).some(
+		(entry) =>
+			!(entry instanceof McpCallerError) &&
+			classifyRetryableD1Error(getErrorMessage(entry)) === 'overloaded',
+	)
+}
 
 /**
  * A bare Durable Object CPU or memory reset (not a D1 / DO SQLite error) is
@@ -104,6 +120,7 @@ const platformApiErrorCodes = [
 	'insufficient_scope',
 	'profile_grant',
 	'profile_inactive',
+	'app_consent_required',
 	'email_verification_required',
 	'account_suspended',
 	'guest_not_allowed',
@@ -113,16 +130,22 @@ const platformApiErrorCodes = [
 	'not_found',
 	'method_not_allowed',
 	'account_deleting',
+	'account_writes_active',
 	'payload_too_large',
 	'unsupported_media_type',
 	'rate_limited',
 	'entitlement_limit',
 	'capability_error',
 	'quarantined_inbound_reply',
+	'authorization_unavailable',
 	'package_import_unresolved',
 	'package_import_unpublished',
 	'unsupported_dynamic_package_import',
+	'package_graph_resource_limit',
+	'package_graph_too_large',
+	'package_wasm_blocked',
 	'publish_not_applied',
+	'upgrade_required',
 	'internal_error',
 ] as const
 
@@ -223,6 +246,16 @@ export function toApiError(
 	},
 ): ApiError {
 	if (error instanceof ApiError) return error
+	const deadline = getErrorCauseChain(error).find(isDeadlineExceededError)
+	if (deadline) {
+		return new ApiError({
+			status: 503,
+			code: 'internal_error',
+			message: `Kody did not get an answer in time (${deadline.label}). Try again in a moment.`,
+			headers: { 'Retry-After': transientDatabaseRetryAfterSeconds },
+			cause: error,
+		})
+	}
 	if (error instanceof GuestRestrictionError) {
 		return new ApiError({
 			status: 403,
@@ -232,6 +265,20 @@ export function toApiError(
 				claim_url: error.payload.claim_url,
 				claim_capability: error.payload.claim_capability,
 				claim_finish_capability: error.payload.claim_finish_capability,
+			},
+			cause: error,
+		})
+	}
+	if (error instanceof AuthorizationUnavailableError) {
+		return new ApiError({
+			status: 503,
+			code: error.code,
+			message: error.message,
+			headers: {
+				'Retry-After': String(error.retryAfterSeconds),
+				...(hasD1OverloadCause(error)
+					? { [transientOverloadHeader]: d1OverloadHeaderValue }
+					: {}),
 			},
 			cause: error,
 		})
@@ -276,6 +323,19 @@ export function toApiError(
 			cause: error,
 		})
 	}
+	if (error instanceof AppConsentRequiredError) {
+		return new ApiError({
+			status: 403,
+			code: error.code,
+			message: error.message,
+			details: {
+				consent: error.consent,
+				consent_url: error.consentUrl,
+				...(error.need ? { need: error.need } : {}),
+			},
+			cause: error,
+		})
+	}
 	if (error instanceof LivePersonRequiredError) {
 		return new ApiError({
 			status: 403,
@@ -284,6 +344,25 @@ export function toApiError(
 			details: {
 				capability: error.capabilityName,
 				denial: 'live_person_required',
+			},
+			cause: error,
+		})
+	}
+	const writersActive = getErrorCauseChain(error).find(
+		(entry) => entry instanceof AccountDeletionWritersActiveError,
+	)
+	if (writersActive) {
+		return new ApiError({
+			status: 409,
+			code: 'account_writes_active',
+			message: writersActive.message,
+			details: {
+				active_writes: writersActive.activeWriteCount,
+				held_by: writersActive.blockingLeases.map((lease) => ({
+					holder: lease.holder,
+					acquired_at: lease.acquiredAt,
+				})),
+				retryable: true,
 			},
 			cause: error,
 		})
@@ -303,6 +382,51 @@ export function toApiError(
 			code: 'account_deleting',
 			message:
 				'Account deletion is in progress; retry after the current write finishes.',
+			cause: error,
+		})
+	}
+	const executeBrake = getErrorCauseChain(error).find(
+		(entry): entry is ExecuteRateLimitedError =>
+			entry instanceof ExecuteRateLimitedError,
+	)
+	if (executeBrake) {
+		const retryAfterSeconds = Math.max(
+			1,
+			Math.ceil(executeBrake.retryAfterMs / 1000),
+		)
+		return new ApiError({
+			status: 429,
+			code: 'rate_limited',
+			message: executeBrake.message,
+			details: { code: executeBrake.code, retryAfterSeconds },
+			headers: { 'Retry-After': String(retryAfterSeconds) },
+			cause: error,
+		})
+	}
+	const walletGuardError = findWalletGuardLimitError(error)
+	if (walletGuardError) {
+		return new ApiError({
+			status: 429,
+			code: 'rate_limited',
+			message: walletGuardError.message,
+			details: walletGuardError.details,
+			headers: {
+				'Retry-After': String(walletGuardError.details.retryAfterSeconds),
+			},
+			cause: error,
+		})
+	}
+	const upgradeRequired = getErrorCauseChain(error).find(
+		(entry) => entry instanceof UpgradeRequiredError,
+	)
+	if (upgradeRequired) {
+		return new ApiError({
+			status: 426,
+			code: 'upgrade_required',
+			message: upgradeRequired.message,
+			details: {
+				minimum_cli_version: upgradeRequired.minimumCliVersion,
+			},
 			cause: error,
 		})
 	}
@@ -415,13 +539,18 @@ export function toApiError(
 	// with Retry-After rather than becoming a 400 invalid_request. Match only
 	// non-caller entries: a McpCallerError message can echo caller input (for
 	// example a job id of "SQLITE_BUSY") and must not turn a 404 into a 503.
-	const transientD1Entry = getErrorCauseChain(error).find(
-		(entry) =>
-			!(entry instanceof McpCallerError) &&
-			isRetryableD1LockMessage(getErrorMessage(entry)),
-	)
+	// An Artifacts git request that lost its connection carries the same bare
+	// "Network connection lost." a D1 binding does (KODY-DW); it is mapped as
+	// an Artifacts failure below.
+	const transientD1Entry = isArtifactsGitTransientRemapError(error)
+		? undefined
+		: getErrorCauseChain(error).find(
+				(entry) =>
+					!(entry instanceof McpCallerError) &&
+					isRetryableD1LockMessage(getErrorMessage(entry)),
+			)
 	if (transientD1Entry !== undefined) {
-		void reportInfraHiccup({
+		captureInfraHiccup({
 			kind: 'd1_transient',
 			operation: context?.operation ?? 'open_api',
 			attempts: readD1RetryAttempts(error),
@@ -431,15 +560,33 @@ export function toApiError(
 			status: 503,
 			code: 'internal_error',
 			message: transientDatabaseUnavailableMessage,
-			headers: { 'Retry-After': transientDatabaseRetryAfterSeconds },
+			headers: {
+				'Retry-After': transientDatabaseRetryAfterSeconds,
+				...(hasD1OverloadCause(error)
+					? { [transientOverloadHeader]: d1OverloadHeaderValue }
+					: {}),
+			},
 			cause: error,
+		})
+	}
+	if (error instanceof PersonalApiTokenCapError) {
+		return new ApiError({
+			status: 409,
+			code: 'invalid_request',
+			message: error.message,
 		})
 	}
 	if (isMcpCallerError(error) || isJobIntervalFloorError(error)) {
 		const message = getErrorMessage(error)
-		return /\bnot found\b/i.test(message)
-			? notFound(message)
-			: invalidRequest(message)
+		if (/\bnot found\b/i.test(message)) return notFound(message)
+		// A trigger refusal keeps its reason, so a client can tell "needs
+		// approval" from a bad request without parsing the message.
+		return invalidRequest(
+			message,
+			error instanceof TriggerEnablementError
+				? { code: error.code }
+				: undefined,
+		)
 	}
 	if (error instanceof EncodedPlaceholderError) {
 		return invalidRequest(error.message)

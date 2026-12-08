@@ -10,6 +10,8 @@ export const profileTreeMaxDepth = 5
 export type ProfileStatus = 'active' | 'expired' | 'revoked' | 'parent_inactive'
 
 type ProfileGrantItem = {
+	/** Null for grants listed without an id. */
+	grantId: string | null
 	resourceType: string
 	resourceId: string
 	permissions: Array<string>
@@ -55,26 +57,17 @@ export type ProfilesViewer = {
 	isOwner: boolean
 }
 
-export type ProfilesPageData =
-	| { enabled: false; orgSlug: string }
-	| {
-			enabled: true
-			orgSlug: string
-			orgId: string
-			personalOrg: boolean
-			viewer: ProfilesViewer
-			/** Owner listing every member's profiles (`all_members: true`). */
-			allMembers: boolean
-			profiles: Array<ProfileItem>
-			tokens: Array<ProfileTokenItem>
-			/**
-			 * Grants the viewer may hand a new top-level profile, as resources
-			 * they can pick. Sub-profiles pick from their parent's grants.
-			 */
-			grantOptions: Array<ProfileGrantOption>
-			/** `profileList` refused (e.g. no `profile:manage`): its message. */
-			listError: string | null
-	  }
+export type ProfilesPageData = {
+	orgSlug: string
+	orgId: string
+	personalOrg: boolean
+	viewer: ProfilesViewer
+	/** Owner listing every member's profiles (`all_members: true`). */
+	allMembers: boolean
+	profiles: Array<ProfileItem>
+	/** `profileList` refused (e.g. no `profile:manage`): its message. */
+	listError: string | null
+}
 
 export type ProfileGrantOption = {
 	resourceType: string

@@ -1,4 +1,5 @@
 import { isExecutedDirectly } from '../node-runtime.ts'
+import apiWorkerBundleInputs from './api-worker-bundle-inputs.json' with { type: 'json' }
 
 /**
  * Production deploy path classification:
@@ -79,6 +80,18 @@ const jobsSharedPathPrefix = 'packages/shared/src/jobs/'
 const fleetSharedExactPaths = new Set([
 	'packages/shared/src/d1-retry.ts',
 	'packages/shared/src/chat.ts',
+])
+
+const publishBuilderFleetPaths = new Set([
+	'packages/shared/src/backup-restore-safety.ts',
+	'packages/shared/src/jobs/disabled-reason.ts',
+	'packages/shared/src/jobs/package-job-id.ts',
+	'packages/shared/src/jobs/package-job-schedule.ts',
+	'packages/shared/src/jobs/repo.ts',
+	'packages/shared/src/jobs/storage-id.ts',
+	'packages/shared/src/jobs/store.ts',
+	'tools/build-publish-builder.mjs',
+	'tools/vite-publish-builder.ts',
 ])
 
 const platformPathPrefixes = [
@@ -249,6 +262,14 @@ function classifyPath(path: string): PathClass {
 	) {
 		scripts.add('origin')
 	}
+	if (
+		publishBuilderFleetPaths.has(path) ||
+		path.startsWith('packages/worker/universal/styles/')
+	) {
+		scripts.add('origin')
+		scripts.add('platform')
+		scripts.add('runtime')
+	}
 
 	if (scripts.size > 0) return { kind: 'scripts', scripts: [...scripts] }
 	return { kind: 'unknown' }
@@ -334,10 +355,21 @@ async function readStdinPaths() {
 		.filter((line) => line.length > 0)
 }
 
+const apiWorkerBundlePaths = new Set(apiWorkerBundleInputs)
+
+export function shouldDeployApiWorker(paths: ReadonlyArray<string>): boolean {
+	return paths.some(
+		(file) =>
+			file === '.github/workflows/deploy.yml' ||
+			file.startsWith('packages/api-worker/') ||
+			apiWorkerBundlePaths.has(file),
+	)
+}
+
 export async function main() {
 	const paths = await readStdinPaths()
 	process.stdout.write(
-		`${formatGitHubDeployOutputs(classifyProductionDeployPaths(paths))}\n`,
+		`${formatGitHubDeployOutputs(classifyProductionDeployPaths(paths))}\ndeploy_api_worker=${shouldDeployApiWorker(paths)}\n`,
 	)
 }
 

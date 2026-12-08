@@ -9,7 +9,10 @@ import {
 import { jobsData } from '#worker/jobs/jobs-data.ts'
 import { publishedPublishChecksAreCurrent } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import { getSavedPackageByIdInAnyOrg } from '#worker/package-registry/repo.ts'
-import { resolveArtifactSourceHead } from '#worker/repo/artifacts.ts'
+import {
+	resolveArtifactSourceBranchTip,
+	resolveArtifactSourceHead,
+} from '#worker/repo/artifacts.ts'
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
 import { readPublishGitNoteFromArtifactsRepo } from '#worker/repo/publish-git-notes.ts'
 import { repoSessionRpc } from '#worker/repo/repo-session-rpc.ts'
@@ -17,6 +20,10 @@ import {
 	adminMutationCapabilityAccess,
 	auditAdminCapabilityInvocation,
 } from './admin-shared.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 const outcomeSchema = z.object({
 	packageId: z.string(),
@@ -101,6 +108,34 @@ function rebuiltOutcome<State extends object>(
 	}
 }
 
+async function resolveCodemodBranchForPublishedCommit(input: {
+	env: Env
+	packageId: string
+	repoId: string
+	publishedCommit: string
+}): Promise<string | null> {
+	const migration = await input.env.APP_DB.prepare(
+		`SELECT runs.codemod_id
+		FROM package_codemod_run_items AS items
+		JOIN package_codemod_runs AS runs ON runs.id = items.run_id
+		WHERE items.package_id = ? AND items.proposed_commit = ?
+		ORDER BY items.created_at DESC
+		LIMIT 1`,
+	)
+		.bind(input.packageId, input.publishedCommit)
+		.first<{ codemod_id: string }>()
+	if (!migration) return null
+	const branch = `kody/codemod-${migration.codemod_id}`
+	const tip = await withDeadline(
+		{
+			label: 'artifacts.source_branch_tip',
+			timeoutMs: outboundTimeoutMs.artifacts,
+		},
+		() => resolveArtifactSourceBranchTip(input.env, input.repoId, branch),
+	)
+	return tip === input.publishedCommit ? branch : null
+}
+
 async function resumePackage(input: {
 	env: Env
 	baseUrl: string
@@ -129,8 +164,23 @@ async function resumePackage(input: {
 	const withCommit = { ...base, publishedCommit }
 	try {
 		// Only the live tip is finished; the source itself is never moved.
-		const head = await resolveArtifactSourceHead(input.env, source.repo_id)
-		if (head.commit !== publishedCommit) {
+		const head = await withDeadline(
+			{
+				label: 'artifacts.source_head',
+				timeoutMs: outboundTimeoutMs.artifacts,
+			},
+			() => resolveArtifactSourceHead(input.env, source.repo_id),
+		)
+		const branch =
+			head.commit === publishedCommit
+				? null
+				: await resolveCodemodBranchForPublishedCommit({
+						env: input.env,
+						packageId: input.packageId,
+						repoId: source.repo_id,
+						publishedCommit,
+					})
+		if (head.commit !== publishedCommit && branch == null) {
 			return { ...withCommit, outcome: 'skipped_head_differs' }
 		}
 		const ownerUserId = source.user_id
@@ -192,22 +242,27 @@ async function resumePackage(input: {
 			})
 			return rebuiltOutcome(state, rebuild)
 		}
-		const result = await repoSessionRpc(
-			input.env,
-			sessionId,
-		).publishFromExternalRef({
-			sessionId,
-			sourceId: source.id,
-			userId: ownerUserId,
-			newCommit: publishedCommit,
-			expectedHead: publishedCommit,
-			allowForce: false,
-			baseUrl: input.baseUrl,
-			rebuildPackageArtifacts: false,
-			requestedByUserId: null,
-			deferBundleCheckToRebuild: true,
-			resumeFinalize: true,
-		})
+		const result = await withDeadline(
+			{
+				label: 'repo_session.publish_from_external_ref',
+				timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+			},
+			() =>
+				repoSessionRpc(input.env, sessionId).publishFromExternalRef({
+					sessionId,
+					sourceId: source.id,
+					userId: ownerUserId,
+					newCommit: publishedCommit,
+					...(branch ? { branch } : {}),
+					expectedHead: publishedCommit,
+					allowForce: false,
+					baseUrl: input.baseUrl,
+					rebuildPackageArtifacts: false,
+					requestedByUserId: null,
+					deferBundleCheckToRebuild: true,
+					resumeFinalize: true,
+				}),
+		)
 		if (result.status !== 'already_published') {
 			return {
 				...state,
@@ -239,7 +294,7 @@ export const adminPublishFinalizeResumeCapability = defineDomainCapability(
 		name: 'adminPublishFinalizeResume',
 		contextRuns: 'deny',
 		description:
-			'Finish an interrupted publish of the live published commit for specific saved packages: a publish that moved published_commit but died (Durable Object reset or CPU limit) before the credential stamp, package projection and job attribution, publish note, and bundle artifacts landed. Re-runs checks and those steps at the current published commit only (a sealed commit with attributed jobs and a publish note skips straight to the artifact rebuild); never moves the source or published_commit, and skips packages whose Artifacts HEAD differs. dryRun default is true (reports sealed, stale job count, whether the publish note exists, and unbuilt bundle artifact targets).',
+			'Resume interrupted credential stamping, projection, job attribution, publish note and artifacts at the live published_commit. Re-runs checks unless already sealed with attribution and note (then rebuilds only). Never moves source/tip. Skip commits not at Artifacts HEAD or on a matching ledger kody/codemod branch. dryRun defaults true; returns seal, stale jobs, note and missing artifact targets.',
 		keywords: [
 			'admin',
 			'package',
@@ -277,6 +332,78 @@ export const adminPublishFinalizeResumeCapability = defineDomainCapability(
 				{
 					successReason: (result) =>
 						`dry_run=${result.dryRun};${result.outcomes.map((entry) => `${entry.packageId}=${entry.outcome}`).join(',')}`,
+				},
+			)
+		},
+	},
+)
+
+export const adminAdoptPackageFinalizationCapability = defineDomainCapability(
+	capabilityDomainNames.admin,
+	{
+		...adminMutationCapabilityAccess,
+		destructive: true,
+		name: 'adminAdoptPackageFinalization',
+		contextRuns: 'deny',
+		description:
+			'Adopt a sealed, noted package publish into durable artifact and serving finalization. Requires the exact published and prior serving commits. Defaults to dry run; repeat with the same inputs to read the tracked outcome.',
+		keywords: ['admin', 'publish', 'finalize', 'adopt', 'package'],
+		inputSchema: z.object({
+			packageId: z.string().min(1),
+			expectedSealedCommit: z.string().min(1),
+			expectedPriorServingCommit: z.string().min(1),
+			dryRun: z.boolean().optional(),
+		}),
+		outputSchema: z.discriminatedUnion('outcome', [
+			z.object({ outcome: z.literal('would_schedule') }),
+			z.object({ outcome: z.literal('scheduled') }),
+			z.object({ outcome: z.literal('refused'), reason: z.string() }),
+			z.object({
+				outcome: z.literal('tracked'),
+				status: z.object({
+					state: z.string(),
+					published_commit: z.string().nullable(),
+					error_message: z.string().nullable(),
+				}),
+			}),
+		]),
+		async handler(args, ctx) {
+			const dryRun = args.dryRun !== false
+			return auditAdminCapabilityInvocation(
+				ctx,
+				'adminAdoptPackageFinalization',
+				async () => {
+					const pkg = await getSavedPackageByIdInAnyOrg(
+						ctx.env.APP_DB,
+						args.packageId,
+					)
+					if (!pkg)
+						return {
+							outcome: 'refused' as const,
+							reason: 'Saved package not found.',
+						}
+					return await withDeadline(
+						{
+							label: 'repo_session.adopt_package_finalization',
+							timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+						},
+						() =>
+							repoSessionRpc(
+								ctx.env,
+								`admin-adopt-publish-${pkg.sourceId}-${args.expectedSealedCommit}`,
+							).adoptPackageFinalization({
+								...args,
+								dryRun,
+								sourceId: pkg.sourceId,
+								userId: pkg.userId,
+							}),
+					)
+				},
+				{
+					successReason: (result) =>
+						`dry_run=${dryRun};package=${args.packageId};outcome=${result.outcome}`,
+					resultOf: (result) =>
+						result.outcome === 'refused' ? 'failure' : 'success',
 				},
 			)
 		},

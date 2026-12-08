@@ -1,10 +1,7 @@
 /** @jsxImportSource @emotion/react */
+import { Button } from '../components/button.tsx'
 import { useRef, useState } from 'react'
-import {
-	getGhostButtonCss,
-	getPrimaryButtonCss,
-} from '#universal/styles/style-primitives.ts'
-import { colors } from '#universal/styles/tokens.ts'
+import { spacing, colors } from '#universal/styles/tokens.ts'
 import { ModalDialog } from '../components/modal-dialog.tsx'
 
 export function PagePrintDialog({
@@ -29,7 +26,7 @@ export function PagePrintDialog({
 	}
 	return (
 		<ModalDialog label="Print page" width={880} onClose={onClose}>
-			<div css={{ display: 'grid', gap: 12 }}>
+			<div css={{ display: 'grid', gap: `calc(${spacing.xs} * 12 / 4)` }}>
 				<h2 css={{ margin: 0, fontSize: '1rem' }}>Print page</h2>
 				<iframe
 					ref={frame}
@@ -50,22 +47,21 @@ export function PagePrintDialog({
 						{error}
 					</p>
 				)}
-				<div css={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-					<button
-						type="button"
-						css={getGhostButtonCss({ size: 'sm' })}
-						onClick={onClose}
-					>
+				<div
+					css={{ display: 'flex', justifyContent: 'flex-end', gap: spacing.sm }}
+				>
+					<Button type="button" variant="ghost" size="sm" onClick={onClose}>
 						Cancel
-					</button>
-					<button
+					</Button>
+					<Button
 						type="button"
-						css={getPrimaryButtonCss()}
+						variant="primary"
+						size="sm"
 						onClick={print}
 						disabled={!ready}
 					>
 						Print or save PDF
-					</button>
+					</Button>
 				</div>
 			</div>
 		</ModalDialog>

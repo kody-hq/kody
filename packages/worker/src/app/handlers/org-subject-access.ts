@@ -139,16 +139,17 @@ export function parseOrgAccessSubjectKey(
 }
 
 async function loadAccessTeam(db: D1Database, orgId: string, teamId: string) {
-	const teams = await listTeams(db, orgId)
-	return teams.find((team) => team.id === teamId) ?? null
+	const [team] = await listTeams(db, orgId, [teamId])
+	return team ?? null
 }
 
 /**
  * One subject's access in this organization: for a person, grants made to
  * them directly, through a team, or to everyone in the organization; for a
  * team, its own grants plus what everyone in the organization has; for the
- * whole organization, its own grants. Also what the viewer may add. Null
- * when the subject is not one here.
+ * whole organization, its own grants. Includes grant options when the viewer
+ * may manage access and `includeOptions` is not false. Null for an unknown
+ * subject.
  */
 export async function loadOrgSubjectAccessData(input: {
 	env: Env
@@ -156,6 +157,7 @@ export async function loadOrgSubjectAccessData(input: {
 	org: ManagedOrg
 	userId?: string
 	subject?: OrgAccessSubjectRef
+	includeOptions?: boolean
 }): Promise<OrgSubjectAccessLoaderData | null> {
 	const ref: OrgAccessSubjectRef | null =
 		input.subject ??
@@ -174,7 +176,7 @@ export async function loadOrgSubjectAccessData(input: {
 	const [canManage, allGrants, memberCount] = await Promise.all([
 		orgHasPermission(input.env, input.user, 'member:write'),
 		listOrgGrantsForView(db, input.org.id),
-		countOrgMembers(db, input.org.id),
+		team ? 0 : countOrgMembers(db, input.org.id),
 	])
 	const grants: Array<OrgSubjectAccessGrant> = []
 	for (const grant of allGrants) {
@@ -211,7 +213,13 @@ export async function loadOrgSubjectAccessData(input: {
 				}
 			: { kind: 'org', memberCount },
 		grants,
-		options: canManage ? await loadGrantOptions(input, grants) : null,
+		options:
+			canManage && input.includeOptions !== false
+				? await loadGrantOptions(
+						input,
+						grants.filter((grant) => grant.via === 'direct'),
+					)
+				: null,
 	}
 }
 
@@ -220,6 +228,7 @@ async function loadPersonAccess(input: {
 	user: AuthenticatedAppUser
 	org: ManagedOrg
 	userId: string
+	includeOptions?: boolean
 }): Promise<OrgSubjectAccessLoaderData | null> {
 	const db = input.env.APP_DB
 	const subject = await loadAccessSubject(db, input.org.id, input.userId)
@@ -250,8 +259,14 @@ async function loadPersonAccess(input: {
 		})
 	}
 	const options =
-		canManage && subject.role !== 'owner' && subject.role !== 'admin'
-			? await loadGrantOptions(input, grants)
+		canManage &&
+		subject.role !== 'owner' &&
+		subject.role !== 'admin' &&
+		input.includeOptions !== false
+			? await loadGrantOptions(
+					input,
+					grants.filter((grant) => grant.via === 'direct'),
+				)
 			: null
 	return {
 		ok: true,
@@ -275,37 +290,53 @@ async function loadPersonAccess(input: {
 	}
 }
 
+export async function loadOrgSubjectGrantOptions(input: {
+	env: Env
+	user: AuthenticatedAppUser
+	org: ManagedOrg
+	subject: OrgAccessSubjectRef
+}) {
+	if (!(await orgHasPermission(input.env, input.user, 'member:write')))
+		return null
+	const db = input.env.APP_DB
+	const target = await resolveGrantTarget(db, input.org, input.subject)
+	if (!target.ok) return null
+	const direct = await listGrants({ db, orgId: input.org.id, ...target })
+	return loadGrantOptions(input, direct)
+}
+
 /** Packages and credentials in this organization the viewer may share. */
 async function loadGrantOptions(
 	input: { env: Env; user: AuthenticatedAppUser; org: ManagedOrg },
-	grants: ReadonlyArray<OrgSubjectAccessGrant>,
+	grants: ReadonlyArray<{ resourceType: string; resourceId: string }>,
 ): Promise<{
 	packages: Array<OrgSubjectAccessOption>
 	credentials: Array<OrgSubjectAccessOption>
 }> {
 	const db = input.env.APP_DB
 	const direct = new Set(
-		grants
-			.filter((grant) => grant.via === 'direct')
-			.map((grant) => `${grant.resourceType}:${grant.resourceId}`),
+		grants.map((grant) => `${grant.resourceType}:${grant.resourceId}`),
 	)
 	const access = await computeEffectivePermissions({
 		env: input.env,
 		request: input.user.request,
 	})
-	const packageRows = await db
-		.prepare(
-			`SELECT id, name, kody_id, has_app FROM saved_packages
+	const [packageRows, credentials] = await Promise.all([
+		db
+			.prepare(
+				`SELECT id, name, kody_id, has_app FROM saved_packages
 			 WHERE user_id = ? AND deleted_at IS NULL
 			 ORDER BY name ASC LIMIT ?`,
-		)
-		.bind(input.org.id, maxPackageOptions)
-		.all<{
-			id: string
-			name: string | null
-			kody_id: string | null
-			has_app: number | null
-		}>()
+			)
+			.bind(input.org.id, maxPackageOptions)
+			.all<{
+				id: string
+				name: string | null
+				kody_id: string | null
+				has_app: number | null
+			}>(),
+		loadCredentialOptions(input, access, direct),
+	])
 	const packages: Array<OrgSubjectAccessOption> = []
 	for (const row of packageRows.results ?? []) {
 		if (direct.has(`package:${row.id}`)) continue
@@ -337,7 +368,7 @@ async function loadGrantOptions(
 	}
 	return {
 		packages,
-		credentials: await loadCredentialOptions(input, access, direct),
+		credentials,
 	}
 }
 

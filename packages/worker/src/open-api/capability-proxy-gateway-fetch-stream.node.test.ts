@@ -1,10 +1,13 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import { ecpGatewayHopTimingHeader } from '@kody-internal/shared/execution-context-protocol/index.ts'
 import { expect, test, vi } from 'vitest'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { ApiError } from './errors.ts'
 import { nativeApiOperationDefinitions } from './native-operations.ts'
 import {
 	assertGatewayFetchContentLength,
+	capabilityProxyGatewayFetchResponse,
+	gatewayFetchCredentialsHeaderName,
 	gatewayFetchHeadersHeaderName,
 	gatewayFetchMethodHeaderName,
 	gatewayFetchPackageIdHeaderName,
@@ -42,6 +45,14 @@ test('parseCapabilityProxyGatewayFetchStreamHeaders reads metadata and rejects b
 		url: 'https://example.com/upload',
 		method: 'GET',
 	})
+	expect(() =>
+		parseCapabilityProxyGatewayFetchStreamHeaders(
+			streamHeaders({
+				[gatewayFetchCredentialsHeaderName]:
+					'{"demoToken":[{"name":"old-label"}]}',
+			}),
+		),
+	).toThrow('pinned credential ID arrays')
 	expect(
 		parseCapabilityProxyGatewayFetchStreamHeaders(
 			streamHeaders({
@@ -141,6 +152,8 @@ test('runCapabilityProxyGatewayFetchStream forwards the body stream and returns 
 				[gatewayFetchUrlHeaderName]: 'https://example.com/upload',
 				[gatewayFetchMethodHeaderName]: 'POST',
 				[gatewayFetchPackageIdHeaderName]: 'pkg-owned',
+				[gatewayFetchCredentialsHeaderName]:
+					'{"demoToken":[{"id":"pinned-id"}],"skip":[]}',
 				[gatewayFetchHeadersHeaderName]: JSON.stringify({
 					authorization: 'Bearer {{secret:demoToken|scope=user}}',
 				}),
@@ -178,10 +191,18 @@ test('runCapabilityProxyGatewayFetchStream forwards the body stream and returns 
 		request: Request
 		props: {
 			claimedPackageId?: string | null
+			legacyCredentialPicks?: unknown
 			storageContext: { packageId: string | null }
 		}
 	}
 	expect(gatewayArg.props.claimedPackageId).toBe('pkg-owned')
+	expect(gatewayArg.props.legacyCredentialPicks).toEqual({
+		demoToken: [{ id: 'pinned-id' }],
+		skip: [],
+	})
+	expect(
+		gatewayArg.request.headers.has(gatewayFetchCredentialsHeaderName),
+	).toBe(false)
 	expect(gatewayArg.props.storageContext.packageId).toBeNull()
 	expect(gatewayArg.request.url).toBe('https://example.com/upload')
 	expect(gatewayArg.request.method).toBe('POST')
@@ -194,6 +215,48 @@ test('runCapabilityProxyGatewayFetchStream forwards the body stream and returns 
 	)
 	expect(gatewayArg.request.headers.get('x-kody-secret-authority')).toBeNull()
 	expect(await gatewayArg.request.text()).toBe('raw-bytes')
+})
+
+test('gateway responses preserve origin timing and overwrite the reserved hop timing header', async () => {
+	const originTiming =
+		'operation;dur=999;desc="origin, operation", dispatch;dur=999, lease;dur=999'
+	const upstream = () =>
+		new Response('upstream-body', {
+			status: 201,
+			statusText: 'Created',
+			headers: {
+				'Content-Type': 'text/plain',
+				'Server-Timing': originTiming,
+				[ecpGatewayHopTimingHeader]: 'operation;dur=999',
+			},
+		})
+	const serverTiming = [{ name: 'operation', durationMs: 12 }]
+	const response = capabilityProxyGatewayFetchResponse(upstream(), {
+		principal: {
+			kind: 'execution-context-run',
+			ecid: 'ec-1',
+			runId: 'run-1',
+			deadline: 123,
+			scopes: null,
+			runtime: { mode: 'all' },
+			byOperator: true,
+		},
+		serverTiming,
+	})
+	expect(response.headers.get('Server-Timing')).toBe(originTiming)
+	expect(response.headers.get(ecpGatewayHopTimingHeader)).toBe(
+		'operation;dur=12',
+	)
+	expect(response.headers.get('Content-Type')).toBe('text/plain')
+	expect(response.status).toBe(201)
+	expect(response.statusText).toBe('Created')
+	expect(await response.text()).toBe('upstream-body')
+	expect(
+		capabilityProxyGatewayFetchResponse(upstream(), {
+			principal: { kind: 'mcp' },
+			serverTiming,
+		}).headers.get('Server-Timing'),
+	).toBe(originTiming)
 })
 
 test('runCapabilityProxyGatewayFetchStream propagates missing-secret caller errors', async () => {
@@ -234,6 +297,7 @@ function contextRunStream(
 	runtime: { mode: 'all' } | { mode: 'list'; paths: Array<string> } = {
 		mode: 'all',
 	},
+	credentials?: string,
 ) {
 	return runCapabilityProxyGatewayFetchStream({
 		ctx: {
@@ -246,6 +310,7 @@ function contextRunStream(
 				scopes: null,
 				runtime,
 				byOperator,
+				callMap: new Map([['demoToken', [{ id: 'lease-id' }]]]),
 			},
 			callerContext: {
 				baseUrl: 'https://heykody.dev',
@@ -262,6 +327,9 @@ function contextRunStream(
 				method: 'POST',
 				headers: {
 					[gatewayFetchUrlHeaderName]: 'https://example.com/upload',
+					...(credentials
+						? { [gatewayFetchCredentialsHeaderName]: credentials }
+						: {}),
 					[gatewayFetchHeadersHeaderName]: JSON.stringify({
 						authorization: 'Bearer {{secret:demoToken}}',
 					}),
@@ -280,6 +348,20 @@ test('runCapabilityProxyGatewayFetchStream lets every context run use its own cr
 		expect(await response.text()).toBe('ok')
 	}
 	expect(executeGatewayFetch).toHaveBeenCalledTimes(2)
+	expect(executeGatewayFetch).toHaveBeenCalledWith(
+		expect.objectContaining({
+			props: expect.objectContaining({
+				legacyCredentialPicks: { demoToken: [{ id: 'lease-id' }] },
+			}),
+		}),
+	)
+	await expect(
+		contextRunStream(
+			false,
+			{ mode: 'all' },
+			'{"demoToken":[{"id":"untrusted"}]}',
+		),
+	).rejects.toThrow('Execution context runs cannot send')
 })
 
 test('runCapabilityProxyGatewayFetchStream honors the context runtime allowlist', async () => {

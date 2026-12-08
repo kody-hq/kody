@@ -60,7 +60,8 @@ async function readCachedResults(
 		const body = (await cached.json()) as { results?: unknown }
 		if (!Array.isArray(body.results)) return null
 		return body.results as Array<HighlightedCode>
-	} catch {
+	} catch (error) {
+		console.info('highlight-worker-cache-read-failed', error)
 		return null
 	}
 }
@@ -81,7 +82,7 @@ async function writeCachedResults(
 			}),
 		)
 	} catch (error) {
-		console.debug('highlight-worker-cache-write-failed', error)
+		console.info('highlight-worker-cache-write-failed', error)
 	}
 }
 
@@ -103,7 +104,8 @@ const handler = {
 		let parsed: unknown
 		try {
 			parsed = await request.json()
-		} catch {
+		} catch (error) {
+			console.info('highlight-worker-invalid-json', error)
 			return Response.json({ error: 'Invalid JSON.' }, { status: 400 })
 		}
 		const snippets = parseSnippets(parsed)

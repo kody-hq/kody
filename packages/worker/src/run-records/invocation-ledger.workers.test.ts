@@ -16,6 +16,7 @@ import {
 	getPackageInvocationRecord,
 	getRunRecord,
 	releasePackageInvocationRecord,
+	resetFailedPackageInvocationRecords,
 	stagePackageInvocationResultRecord,
 	touchPackageInvocationRecord,
 } from './service.ts'
@@ -23,8 +24,9 @@ import {
 	packageInvocationLedgerRetentionDays,
 	runRecordPlatformInterruptedErrorName,
 	runRecordRetentionEveryNFinishes,
-	runRecordStaleRunningTtlMsShortLived,
+	runRecordStaleRunningTtlMsForSurface,
 	type RunRecordContext,
+	type RunSurface,
 } from './types.ts'
 
 function uniqueUserId(label: string): OwnerId {
@@ -155,14 +157,14 @@ async function sqlExec(
 	})
 }
 
-/** Backdates a running row past the short-lived stale TTL. */
 async function backdateRunningRow(
 	userId: string,
 	runId: string,
+	surface: RunSurface,
 	extraMs: number,
 ) {
 	const staleStartedAt = new Date(
-		Date.now() - runRecordStaleRunningTtlMsShortLived - extraMs,
+		Date.now() - runRecordStaleRunningTtlMsForSurface(surface) - extraMs,
 	).toISOString()
 	await sqlExec(
 		userId,
@@ -244,7 +246,12 @@ test('late failed subscription finish reopens a system-ignored platform interrup
 	)
 	if (!claimed.handle) throw new Error('Expected a fresh subscription claim.')
 	const runId = claimed.handle.id
-	const staleStartedAt = await backdateRunningRow(userId, runId, 1_000)
+	const staleStartedAt = await backdateRunningRow(
+		userId,
+		runId,
+		'subscription',
+		1_000,
+	)
 
 	expect((await getRun(userId, runId))?.run).toMatchObject({
 		status: 'error',
@@ -553,6 +560,41 @@ test('release frees the in-progress claim and finishes the running row as error 
 	})
 })
 
+test('reset lists ledger rows by key prefix and deletes only the failed ones, and only on apply', async () => {
+	const userId = uniqueUserId('reset')
+	const failed = await claim(userId, 'delivery-a:enablement:e1')
+	await finish(userId, failed, failedOutcome('denied'))
+	const completed = await claim(userId, 'delivery-b:enablement:e1')
+	await finish(userId, completed)
+	const other = await claim(userId, 'delivery-ab:enablement:e1')
+	await finish(userId, other, failedOutcome('denied'))
+	const reset = (apply: boolean) =>
+		resetFailedPackageInvocationRecords({
+			env,
+			userId,
+			tokenId: 'token-1',
+			packageId: 'pkg-1',
+			idempotencyKeyPrefixes: ['delivery-a', 'delivery-b'],
+			apply,
+		})
+
+	const dryRun = await reset(false)
+	expect(
+		dryRun.records.map((record) => [record.idempotencyKey, record.status]),
+	).toEqual([
+		['delivery-a:enablement:e1', 'failed'],
+		['delivery-b:enablement:e1', 'completed'],
+	])
+	expect(dryRun.deletedIds).toEqual([])
+	expect(await getLedger(userId, 'delivery-a:enablement:e1')).not.toBeNull()
+
+	const applied = await reset(true)
+	expect(applied.deletedIds).toEqual([failed.invocationId])
+	expect(await getLedger(userId, 'delivery-a:enablement:e1')).toBeNull()
+	expect(await getLedger(userId, 'delivery-b:enablement:e1')).not.toBeNull()
+	expect(await getLedger(userId, 'delivery-ab:enablement:e1')).not.toBeNull()
+})
+
 test('DO-local retention prunes terminal ledger rows after 90 days and keeps in-progress rows', async () => {
 	const userId = uniqueUserId('retention')
 	const expiredCreatedAt = new Date(
@@ -656,7 +698,7 @@ test('a keyed package invocation keeps its started log when the running row is l
 	expect(running?.run.status).toBe('running')
 	expect(running?.logs.map((entry) => entry.message)).toEqual(startedLog)
 
-	await backdateRunningRow(userId, runId, 5_000)
+	await backdateRunningRow(userId, runId, 'export', 5_000)
 	const interrupted = await getRun(userId, runId)
 	expect(interrupted?.run).toMatchObject({
 		status: 'error',

@@ -1,11 +1,9 @@
 /** @jsxImportSource @emotion/react */
-import { useEffect, useId, useRef, useState } from 'react'
+import { useResourceLifetime } from '../lib/primitives.ts'
+import { Button } from '../components/button.tsx'
+import { useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { colors } from '#universal/styles/tokens.ts'
-import {
-	getGhostButtonCss,
-	getPrimaryButtonCss,
-} from '#universal/styles/style-primitives.ts'
+import { spacing, colors } from '#universal/styles/tokens.ts'
 import { ModalDialog } from '../components/modal-dialog.tsx'
 import { Combobox } from '../components/combobox.tsx'
 import { nativePresentationComposition } from '#universal/native-presentation-composition.ts'
@@ -63,14 +61,14 @@ export function PresentationPrintDialog({
 		? deck.viewport.width / deck.viewport.height
 		: 16 / 9
 	const complete = ready.size === deck.slides.length
-	useEffect(() => {
-		if (complete || error) return
+	useResourceLifetime(() => {
+		if (ready.size === deck.slides.length || error) return () => {}
 		const timeout = window.setTimeout(
 			() => setError('Some slides could not finish rendering.'),
 			30_000,
 		)
 		return () => window.clearTimeout(timeout)
-	}, [complete, error, ready])
+	}, [deck.slides.length, error, ready])
 	function print() {
 		if (!complete) return
 		try {
@@ -84,14 +82,14 @@ export function PresentationPrintDialog({
 	}
 	return (
 		<ModalDialog label="Print presentation" width={880} onClose={onClose}>
-			<div css={{ display: 'grid', gap: 12 }}>
+			<div css={{ display: 'grid', gap: `calc(${spacing.xs} * 12 / 4)` }}>
 				<div
 					css={{
 						display: 'flex',
 						flexWrap: 'wrap',
 						alignItems: 'center',
 						justifyContent: 'space-between',
-						gap: 8,
+						gap: spacing.sm,
 					}}
 				>
 					<h2 css={{ margin: 0, fontSize: '1rem' }}>Print presentation</h2>
@@ -188,7 +186,7 @@ export function PresentationPrintDialog({
 				<div
 					css={{
 						display: 'flex',
-						gap: 8,
+						gap: spacing.sm,
 						justifyContent: 'flex-end',
 						alignItems: 'center',
 					}}
@@ -198,21 +196,18 @@ export function PresentationPrintDialog({
 							{ready.size} of {deck.slides.length} slides ready
 						</span>
 					)}
-					<button
-						type="button"
-						css={getGhostButtonCss({ size: 'sm' })}
-						onClick={onClose}
-					>
+					<Button type="button" variant="ghost" size="sm" onClick={onClose}>
 						Cancel
-					</button>
-					<button
+					</Button>
+					<Button
 						type="button"
-						css={getPrimaryButtonCss()}
+						variant="primary"
+						size="sm"
 						disabled={!complete}
 						onClick={print}
 					>
 						Print or save PDF
-					</button>
+					</Button>
 				</div>
 			</div>
 		</ModalDialog>

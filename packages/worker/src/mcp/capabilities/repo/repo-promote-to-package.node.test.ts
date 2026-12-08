@@ -1,3 +1,5 @@
+import type * as PublishedRuntimeArtifactsModule from '#worker/package-runtime/published-runtime-artifacts.ts'
+import type * as OrgAuditModule from '#worker/orgs/org-audit.ts'
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
 import {
 	ownerIdFromStored,
@@ -17,6 +19,8 @@ const mockModule = vi.hoisted(() => ({
 	assertWithinEntitlement: vi.fn(),
 	repoSessionRpc: vi.fn(),
 	updateEntitySource: vi.fn(),
+	getEntitySourceById: vi.fn(),
+	readPublishedSourceSnapshot: vi.fn(),
 	upsertSavedPackageVector: vi.fn(),
 	refreshSavedPackageProjection: vi.fn(),
 	deleteUserRepo: vi.fn(),
@@ -60,6 +64,23 @@ vi.mock('#worker/repo/repo-session-rpc.ts', () => ({
 vi.mock('#worker/repo/entity-sources.ts', () => ({
 	updateEntitySource: (...args: Array<unknown>) =>
 		mockModule.updateEntitySource(...args),
+	getEntitySourceById: (...args: Array<unknown>) =>
+		mockModule.getEntitySourceById(...args),
+}))
+
+vi.mock(
+	'#worker/package-runtime/published-runtime-artifacts.ts',
+	async (importOriginal) => ({
+		...(await importOriginal<typeof PublishedRuntimeArtifactsModule>()),
+		readPublishedSourceSnapshot: (...args: Array<unknown>) =>
+			mockModule.readPublishedSourceSnapshot(...args),
+	}),
+)
+
+const auditWriter = { write: vi.fn() }
+vi.mock('#worker/orgs/org-audit.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof OrgAuditModule>()),
+	optionalOrgAuditWriter: () => auditWriter,
 }))
 
 vi.mock('#worker/package-registry/vectorize.ts', () => ({
@@ -228,14 +249,8 @@ test('repoPromoteToPackage rejects repos without package.json at HEAD', async ()
 	expect(mockModule.repoSessionRpc).not.toHaveBeenCalled()
 })
 
-test('repoPromoteToPackage seeds published_commit from the opened session base so publish is not treated as a stale session', async () => {
+test('repoPromoteToPackage leaves published_commit unset until publish stores the snapshot', async () => {
 	const { rpc, promote } = setup()
-	// HEAD snapshot can lag a concurrent git-lane push; the opened session
-	// base is the commit publishSession will compare against.
-	mockModule.resolveArtifactSourceHead.mockResolvedValue({
-		branch: 'main',
-		commit: 'commit-stale',
-	})
 
 	const result = await promote()
 
@@ -256,15 +271,21 @@ test('repoPromoteToPackage seeds published_commit from the opened session base s
 			expectedPackageScope: 'user',
 		}),
 	)
-	expect(mockModule.updateEntitySource).toHaveBeenCalledWith(
-		expect.anything(),
-		expect.objectContaining({
-			id: 'source-1',
-			entityKind: 'package',
-			manifestPath: 'package.json',
-			publishedCommit: 'commit-1',
-		}),
-	)
+	// Only publishSession writes the pointer, after the snapshot is stored.
+	// A promote that dies before then leaves no published commit behind.
+	expect(mockModule.updateEntitySource.mock.calls).toEqual([
+		[
+			expect.anything(),
+			{
+				id: 'source-1',
+				userId: ownerIdFromStored('user-1'),
+				entityKind: 'package',
+				entityId: result.package_id,
+				manifestPath: 'package.json',
+				sourceRoot: '/',
+			},
+		],
+	])
 	expect(rpc.publishSession).toHaveBeenCalled()
 	expect(mockModule.publishCommunityListing).toHaveBeenCalledWith(
 		expect.objectContaining({
@@ -290,6 +311,74 @@ test('repoPromoteToPackage hands the promoting credential to the package project
 	)
 })
 
+test('repoPromoteToPackage leaves the first publish audit row to publishSession', async () => {
+	const { promote } = setup()
+
+	await promote()
+
+	// publishSession records the first publish. A second row from the
+	// projection refresh would emit `package.created` twice.
+	expect(mockModule.refreshSavedPackageProjection).toHaveBeenCalledWith(
+		expect.objectContaining({ firstPublish: true, audit: null }),
+	)
+})
+
+async function promoteRecoveredAfterFinalize(
+	savedPackageStamp: (insertedAt: string) => string,
+) {
+	const { rpc, promote } = setup()
+	rpc.publishSession.mockRejectedValue(new Error('session bookkeeping failed'))
+	mockModule.getEntitySourceById.mockResolvedValue({
+		id: 'source-1',
+		published_commit: 'commit-1',
+	})
+	mockModule.readPublishedSourceSnapshot.mockResolvedValue({ files: {} })
+	mockModule.getSavedPackageById.mockImplementation(async () => ({
+		updatedAt: savedPackageStamp(
+			mockModule.insertSavedPackage.mock.calls[0]?.[1].updated_at,
+		),
+	}))
+	const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+	await promote()
+	consoleError.mockRestore()
+}
+
+test('repoPromoteToPackage records the first publish itself when publish threw before its projection refresh', async () => {
+	await promoteRecoveredAfterFinalize((insertedAt) => insertedAt)
+
+	expect(mockModule.refreshSavedPackageProjection).toHaveBeenCalledWith(
+		expect.objectContaining({ firstPublish: true, audit: auditWriter }),
+	)
+})
+
+test('repoPromoteToPackage writes no second audit row when publish threw after its projection refresh', async () => {
+	await promoteRecoveredAfterFinalize(() => '2999-01-01T00:00:00.000Z')
+
+	expect(mockModule.refreshSavedPackageProjection).toHaveBeenCalledWith(
+		expect.objectContaining({ firstPublish: true, audit: null }),
+	)
+})
+
+test('repoPromoteToPackage finishes a recovered promote when the saved package stamp cannot be read', async () => {
+	const { rpc, promote } = setup()
+	rpc.publishSession.mockRejectedValue(new Error('session bookkeeping failed'))
+	mockModule.getEntitySourceById.mockResolvedValue({
+		id: 'source-1',
+		published_commit: 'commit-1',
+	})
+	mockModule.readPublishedSourceSnapshot.mockResolvedValue({ files: {} })
+	mockModule.getSavedPackageById.mockRejectedValue(new Error('D1 is down'))
+	const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+
+	await promote()
+	consoleError.mockRestore()
+
+	expect(mockModule.refreshSavedPackageProjection).toHaveBeenCalledWith(
+		expect.objectContaining({ firstPublish: true, audit: auditWriter }),
+	)
+	expect(mockModule.deleteUserRepo).toHaveBeenCalledWith(...deletedRepo)
+})
+
 test('repoPromoteToPackage inherits repo visibility, not package.json private', async () => {
 	const { promote } = setup({
 		repoIsPrivate: true,
@@ -302,7 +391,7 @@ test('repoPromoteToPackage inherits repo visibility, not package.json private', 
 	expect(mockModule.publishCommunityListing).not.toHaveBeenCalled()
 })
 
-test('repoPromoteToPackage rolls back the kind flip and published_commit when publish reports base_moved', async () => {
+test('repoPromoteToPackage rolls back the kind flip when publish reports base_moved', async () => {
 	const { rpc, deleted, promote } = setup({
 		publish: {
 			status: 'base_moved',
@@ -317,10 +406,7 @@ test('repoPromoteToPackage rolls back the kind flip and published_commit when pu
 	expect(mockModule.updateEntitySource.mock.calls).toEqual([
 		[
 			expect.anything(),
-			expect.objectContaining({
-				entityKind: 'package',
-				publishedCommit: 'commit-1',
-			}),
+			expect.not.objectContaining({ publishedCommit: expect.anything() }),
 		],
 		[
 			expect.anything(),

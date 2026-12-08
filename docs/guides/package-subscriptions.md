@@ -16,19 +16,14 @@ category: platform
 
 # Package subscriptions and events
 
-Use package subscriptions when a saved package should react to Kody-owned event
-topics. The saved package remains the top-level entity; subscriptions are nested
-manifest metadata and package runtime handlers.
-
-Watch:
-[Kody subscriptions: email and Discord events wake your agents](https://www.youtube.com/watch?v=8Tx8YpLh2y8)
-and
-[Kody triggers by example: schedules, webhooks, email, and events](https://www.youtube.com/watch?v=Atn8dO_ZGs0).
+A saved package reacts to Kody event topics through handlers declared in its
+manifest. This page is the event contract reference: manifest shape, testing,
+package-emitted topics, then one section per built-in topic. Choosing between
+subscriptions, jobs, workflows and webhooks: [Triggers](./triggers.md). Videos:
+[subscriptions](https://www.youtube.com/watch?v=8Tx8YpLh2y8),
+[triggers by example](https://www.youtube.com/watch?v=Atn8dO_ZGs0).
 
 ## Manifest shape
-
-Declare subscriptions in `package.json#kody.subscriptions` as a record keyed by
-event topic:
 
 ```json
 {
@@ -48,75 +43,40 @@ event topic:
 }
 ```
 
-Each subscription definition supports:
+- `handler` (required): package-local module path.
+- `description` (optional): shown in package detail and listings.
+- `filters` (optional): topic-specific dispatcher metadata.
 
-- `handler` (required): package-local module path for the event handler.
-- `description` (optional): human-readable purpose for package detail and
-  subscription listings.
-- `filters` (optional): topic-specific metadata reserved for dispatchers.
-
-Package checks normalize handler paths and build published bundle artifacts for
-subscription handlers. Runtime dispatch invokes the handler through the normal
-package execution path with package context, package-owned storage,
-package-owned secrets, and `kody:runtime`.
+Checks normalize handler paths and build handler artifacts. Dispatch runs the
+handler on the normal package path with context, storage, secrets and
+`kody:runtime`.
 
 ## Discovery
 
-Use `search` for package subscription work, then call the built-in
-`packageSubscriptionsList` capability to inspect the signed-in user's declared
-subscriptions:
+`packageSubscriptionsList({ "topic": "email.message.received" })` lists scoped
+`name`, `package_id`, topic, handler, description and filters for the signed-in
+user. Check it before debugging dispatch or adding fan-out.
 
-```json
-{
-	"topic": "email.message.received"
-}
-```
-
-The result lists scoped package `name`, `package_id`, topic, handler,
-description, and filters. Use this before debugging event dispatch, building
-fan-out, or deciding whether a package already subscribes to a topic.
-
-Host wake paths (email, Discord-driven package events, webhooks that fan out via
-subscriptions, integrations, and the other subscription discovery helpers) read
-a per-user KV cache of the computed topic→package map rather than loading every
-saved package manifest. The manifest remains the only source of truth; publish
-and unpublish refresh the cache. Prefer that pattern (normalized source +
-computed cache, invalidate on the write that changes the source, no TTL) over a
-denormalized topic-index table.
+Wake paths read a per-user KV cache of the topic-to-package map, refreshed on
+publish and unpublish; the manifest stays the source of truth. Prefer that
+pattern (normalized source, computed cache invalidated on write, no TTL) over a
+denormalized index table.
 
 ## Local testing before publish
 
-MCP-only agents validate unpublished subscription wiring with `repoRunChecks`,
-publish, then smoke with `packageSubscriptionDispatch` (below).
-
-When Node ≥22 and `@kodycodes/cli` are available, you can also exercise the
-handler locally before publish with `kody dev emit`:
-
-```bash
-npx @kodycodes/cli@latest dev emit email.message.received --body ./fixtures/event.json
-```
-
-That delivers the platform subscription envelope (`synthetic: true`, and an
-`idempotency_key` when the body omits one) to the local handler declared in
-`package.json#kody.subscriptions`. On `--target mock` (the `kody dev` default),
-any declared event type is allowed — the mock does not restrict to the live
-platform catalog. See
-[Package lifecycle → Validate and test before publish](./package-lifecycle.md#validate-and-test-before-publish)
-for the other surfaces (exports, jobs, webhooks) and for hosts without a CLI.
+`npx @kodycodes/cli@latest dev emit email.message.received --body ./fixtures/event.json`
+delivers the subscription envelope (`synthetic: true`, plus an `idempotency_key`
+when the body has none) to the local handler. On mock any declared topic is
+allowed. MCP-only agents: `repoRunChecks`, publish, then
+[synthetic dispatch](#synthetic-dispatch). All surfaces:
+[Validate and test before publish](./package-lifecycle.md#validate-and-test-before-publish).
 
 ## Synthetic dispatch
 
-`packageSubscriptionDispatch` is the **interactive MCP** post-publish smoke test
-for **one** declared subscription handler on **one** owner-scoped saved package.
-It is a platform-marked real-surface run with real side effects. Call it after
-publish to verify handler wiring without waiting for production fan-out.
-
-Package reuse is a static `import … from 'kody:@scope/pkg/export'` (declare
-`kody.dependencies`). See [Package reuse](../use/packages.md#package-reuse).
-
-Look up the package with the scoped `@owner/leaf` name from
-`packageSubscriptionsList` (or `package_id` when the name is not known). See
-[Synthetic event dispatch](../use/synthetic-event-dispatch.md) for the fields.
+`packageSubscriptionDispatch` runs **one** declared handler on **one**
+owner-scoped saved package after publish, as a real run with real side effects.
+Use the scoped name from `packageSubscriptionsList` (or `package_id`). Fields:
+[Synthetic event dispatch](../use/synthetic-event-dispatch.md).
 
 ```json
 {
@@ -126,67 +86,45 @@ Look up the package with the scoped `@owner/leaf` name from
 }
 ```
 
-For stored inbound mail, replay with `email_message_id` instead of `params`.
-Pass exactly one of `params` or `email_message_id`. There is no caller
-`idempotency_key` — the platform generates internal idempotency keys.
-
-Final `published` and `already_published` results from
-`packagePublishExternalPush` include `test_hints.subscriptions[]` with a starter
-snippet per declared topic when subscriptions are present. For a `dispatched`
-result, poll the workflow to completion before reading its final publish result.
-Failed and non-fast-forward results have no test hints. The CLI
-(`kody package publish`) exits 0 for `published`, `already_published`, and
-`dispatched`; refusal statuses (`checks_failed`, `not_fast_forward`, `locked`,
-`approval_required`, and any other non-success status) exit 1 with the error on
-stderr.
+Pass exactly one of `params` or `email_message_id` (replays stored inbound
+mail). There is no caller `idempotency_key`. Final `published` and
+`already_published` publish results include `test_hints.subscriptions[]` with a
+starter per topic; poll a `dispatched` publish to completion first.
 
 ### Handler guidance
 
-- **Platform markers.** The platform sets top-level `synthetic: true` and, for
-  stored-mail replay, `replay_of`. Real event dispatch strips caller-supplied
-  `synthetic` and `replay_of` from handler envelopes. Run records agree with the
-  handler payload.
-- **`params` or `email_message_id`.** Fixture `params` merge into the handler
-  envelope before markers are added. `email_message_id` rebuilds the stored
-  inbound email envelope from D1.
-- **Treat synthetic identically to production.** Handlers run the same code path
-  unless a deliberately visible irreversible-side-effect guard says otherwise.
-- **Start minimal.** Begin with `{}` or the smallest object your handler
-  accepts, then add fields until the smoke test covers the branches you care
-  about.
-- **Filters are not applied.** Production dispatch for package-emitted topics
-  skips subscribers when `filters` do not match the payload; synthetic dispatch
-  always runs the named package. Put filter-matching fields inside `params` when
-  testing filter-dependent code paths.
-- **Admin-only topics** gate **production** fan-out on admin role; synthetic
-  dispatch still runs your handler directly for smoke testing. Signed-in admins
-  can read those topics in the Admin docs section.
-- **Activity.** Synthetic runs appear on the `subscription` surface. Handler
-  failures do not emit `run.error.recorded` (recursion guard).
-
-Full call semantics and examples:
-[Synthetic event dispatch](../use/synthetic-event-dispatch.md).
+- The platform sets `synthetic: true` (and `replay_of` for mail replay) and
+  strips caller-supplied copies on real dispatch.
+- `params` merge into the envelope before markers; `email_message_id` rebuilds
+  the stored envelope from D1.
+- Run the same code path for synthetic and production unless a visible guard
+  protects an irreversible effect.
+- Start with `{}` or the smallest accepted object, then add fields.
+- Filters are not applied: synthetic dispatch always runs the named package, so
+  put filter-matching fields in `params`.
+- Admin-only topics gate production fan-out on admin role; synthetic dispatch
+  still runs the handler.
+- Synthetic runs show on the `subscription` surface; handler failures do not
+  emit `run.error.recorded` (recursion guard).
 
 ## Package-emitted topics (`@scope/...`)
 
-Packages can define their own event topics and emit to them; every other package
-saved by the same user that declares the topic in `kody.subscriptions` receives
-the event. There is no cross-user delivery.
+A package can emit its own topics; other packages saved by the same user that
+subscribe receive them. No cross-user delivery.
 
 ### Declaring emitted topics
 
-Declare topics in `package.json#kody.emits`. Topics must use the scoped form
-`@{username}/topic.name` with a lower-dot-case body, and the scope must match
-the emitting package's npm scope. Set `"mcp": true` on a topic to also expose it
-over [MCP Events](./mcp-events.md) (flag-gated; nothing is exposed by default):
+Declare `package.json#kody.emits` with `@{username}/topic.name` (lower-dot-case,
+scope matching the package). `"mcp": true` also exposes a topic over
+[MCP Events](./mcp-events.md) (flag-gated).
 
 ```json
 {
-	"name": "@kentcdodds/discord-gateway",
+	"name": "@scope/discord-gateway",
 	"kody": {
 		"description": "Discord gateway.",
 		"emits": {
-			"@kentcdodds/discord.message.created": {
+			"@scope/discord.message.created": {
 				"description": "A Discord message was created.",
 				"payloadSchema": {
 					"type": "object",
@@ -203,50 +141,50 @@ over [MCP Events](./mcp-events.md) (flag-gated; nothing is exposed by default):
 }
 ```
 
-`payloadSchema` is optional. When present it must be a JSON Schema subset with
-root `"type": "object"`; supported keywords are `type`, `description`,
-`properties`, `required`, `additionalProperties` (boolean), `items`, `enum`,
-`const`, `minLength`, `maxLength`, `minimum`, `maximum`, `minItems`, and
-`maxItems`. Unsupported keywords fail package checks at publish time so authors
-never rely on silently ignored constraints. Declared schemas appear in package
-search/detail projections so subscribers can discover payload shapes.
+Optional `payloadSchema` is a JSON Schema subset with root `"type": "object"`:
+`type`, `description`, `properties`, `required`, `additionalProperties`
+(boolean), `items`, `enum`, `const`, `minLength`, `maxLength`, `minimum`,
+`maximum`, `minItems`, `maxItems`. Other keywords fail checks. Schemas appear in
+search and detail.
 
 ### Emitting
 
-`events` is bound only in package jobs, subscription handlers, and package apps.
-Emit from those runtimes (including package modules they load):
+Jobs, exports, subscription and webhook handlers, apps and `execute` calls that
+import a package export can emit. Kody uses the emitting package's identity and
+`kody.emits`, even when another package calls its code
+([tests](../../packages/worker/src/package-runtime/package-events-surfaces.workers.test.ts)):
 
 ```ts
 import { events } from 'kody:runtime'
 
 await events.dispatch({
-	topic: '@kentcdodds/discord.message.created',
+	topic: '@scope/discord.message.created',
 	idempotencyKey: `discord:message-create:${message.id}`,
 	payload: { messageId: message.id, channelId: message.channelId },
 })
 ```
 
-Rules:
-
-- The topic must be declared in the emitting package's `kody.emits`.
-- `idempotencyKey` is required; payloads must be JSON objects and are validated
-  against `payloadSchema` when declared.
-- Payloads are capped at 64 KiB (canonical JSON). Store large data with
-  `packageStorage()` and emit a reference instead.
-- `events.dispatch` is unavailable in ad hoc `execute` runs — topics belong to
-  packages. Statically importing a package export from `execute` does not bind
-  `events`.
+- The topic must be in the package's `kody.emits`.
+- `idempotencyKey` is required; payloads are JSON objects, validated against
+  `payloadSchema`, capped at 64 KiB (store large data and emit a reference).
+- Ad hoc snippets have no package identity, so direct `events.dispatch` fails.
+  Put the emit in a saved export and call it (static
+  `import postMessage from 'kody:@scope/rooms/post-message'`).
+- The
+  [local runtime rejects `events.dispatch`](../../packages/worker/src/package-runtime/local-execute-runtime-support.ts);
+  emit from a hosted run.
 
 ### Delivery semantics
 
-Dispatch is asynchronous and durable: `events.dispatch` validates the event,
-enqueues it on the `kody-package-events-dispatch` Queue (with DLQ), and returns
-`{ topic, source, idempotencyKey, status: "enqueued" }` immediately. Emitters
-never observe subscriber results or latency; check each subscriber's run records
-for handler outcomes.
+`events.dispatch` enqueues on `kody-package-events-dispatch` (with DLQ) and
+returns `{ topic, source, idempotencyKey, status: "enqueued" }`. Without the
+Queue binding (local, preview) or on enqueue failure it
+[delivers inline](../../packages/worker/src/package-invocations/subscription-dispatch.ts)
+with `status: "delivered_inline"`. Status is the path, not handler success;
+check subscriber runs.
 
-The Queue consumer resolves the emitting user's subscribed packages at delivery
-time and invokes each `subscription:@scope/topic` handler with:
+The consumer resolves the emitting org's subscribers at delivery time and calls
+each `subscription:@scope/topic` handler with:
 
 ```ts
 type PackageEventEnvelope = {
@@ -257,30 +195,26 @@ type PackageEventEnvelope = {
 }
 ```
 
-- Per-subscriber invocations are exactly-once keyed on
-  `(source package, subscriber package, topic, idempotencyKey)`, so Queue
-  redelivery replays stored results instead of re-running handlers.
-- Infrastructure failures before handler code runs retry via the Queue (3
-  attempts, then the `kody-package-events-dispatch-dlq` dead-letter queue).
-  Terminal handler failures do not retry — a stored failed invocation replays
-  rather than re-running — and stay visible in run records.
-- Event-driven chains carry a nested invocation depth budget (max 8 hops), so
-  emit cycles between packages terminate.
-- In environments without the Queue binding (local dev, preview) — or when an
-  enqueue fails — dispatch falls back to inline delivery with the same consumer
-  code path and reports `status: "delivered_inline"` instead of `"enqueued"`.
+- Exactly once per
+  `(source package, subscriber package, topic, idempotencyKey)`; redelivery
+  replays stored results.
+- At most 4 package events deliver per account at a time; others wait (a few
+  seconds up to 5 minutes) without using retries or delaying other accounts.
+- Infrastructure failures before handler code retry 3 times, then go to
+  `kody-package-events-dispatch-dlq`. Handler failures do not retry and stay in
+  run records.
+- Chains have a depth budget of 8 hops, so emit cycles end.
 
 ### Filters on package-emitted topics
 
-A subscription to a package-emitted topic may declare `filters`; every filter
-key must be present in the event payload with an equal JSON value or the
+Every filter key must be in the payload with an equal JSON value, or the
 subscriber is skipped:
 
 ```json
 {
 	"kody": {
 		"subscriptions": {
-			"@kentcdodds/discord.message.created": {
+			"@scope/discord.message.created": {
 				"handler": "./src/on-general-chat-message.ts",
 				"filters": { "channelId": "1470913684598423592" }
 			}
@@ -289,22 +223,15 @@ subscriber is skipped:
 }
 ```
 
-Platform-owned topics (below) keep their existing behavior: their dispatchers
-define whether and how `filters` apply.
+Platform-owned topics define their own filter behavior.
 
 ## `email.message.received`
 
-Accepted stored inbound email dispatches `email.message.received` after Kody
-stores the message and attachment metadata. Quarantined mail uses
-`email.message.quarantined` instead.
-
-Dispatch is asynchronous: once the message is stored, Kody enqueues its delivery
-effects on the `kody-package-events-dispatch` Queue, and the consumer invokes
-subscribers within seconds, outside the Email Routing invocation. The sender's
-SMTP acknowledgement never waits on handlers. Each delivery is independent, so
-handlers for separate messages run concurrently and may start in any order; use
-`message.received_at` when order matters. A delivery whose dispatch hits an
-infrastructure failure is retried by the inbound reconciliation sweep.
+Accepted inbound mail dispatches after storage (quarantined mail uses
+`email.message.quarantined`). Delivery is asynchronous via
+`kody-package-events-dispatch`, within seconds; SMTP never waits on handlers.
+Messages run concurrently in any order (sort by `message.received_at`);
+infrastructure failures are retried by the inbound reconciliation sweep.
 
 Handlers receive a metadata-first payload:
 
@@ -341,42 +268,32 @@ type EmailMessageReceivedEvent = {
 }
 ```
 
-Do not expect parsed bodies or attachment bytes in the event. Fetch full message
-bodies, parsed headers beyond the event metadata, or attachment bytes only when
-the handler needs them with `emailMessageGet`, `emailAttachmentGet`, or the
-package runtime `email` helper.
+No bodies or attachment bytes; fetch them only when needed with
+`emailMessageGet`, `emailAttachmentGet`, or the runtime `email` helper.
 
 ## `email.message.quarantined`
 
-Quarantined stored inbound email dispatches `email.message.quarantined` instead
-of `email.message.received`. The payload matches `email.message.received` with
-`event: 'email.message.quarantined'`. Reclassifying a message later does not
-retroactively dispatch either topic. `email.reply` refuses that message
-(`quarantined_inbound_reply`) until it is released with `emailMessageClassify`
-(`classification: "accepted"`) or Not spam on `/@<slug>/-/email`.
+Same payload as `email.message.received` with
+`event: 'email.message.quarantined'`. Reclassifying never dispatches
+retroactively. `email.reply` refuses it (`quarantined_inbound_reply`) until
+`emailMessageClassify` (`classification: "accepted"`) or Not spam on
+`/@<slug>/-/email` releases it.
 
 ## `email.message.delivery.updated`
 
-Outbound Email Sending lifecycle changes dispatch
-`email.message.delivery.updated`. The payload contains metadata for the owned
-Kody message plus the provider event id, delivery status, terminal flag,
-recipient, SMTP delivery fields, optional bounce/failure/rejection/complaint
-details, and provider event timestamp.
-
-Use this topic for delivery notifications and bounce or complaint workflows. Do
-not resend on `deferred`: Cloudflare still has provider retries pending.
-Provider event ids are stored idempotently, so duplicate Queue delivery does not
-dispatch duplicate package invocations. Out-of-order events remain available in
-delivery history but do not dispatch after a newer status.
+Outbound sending lifecycle changes. Payload: owned message metadata, provider
+event id, delivery status, terminal flag, recipient, SMTP fields, optional
+bounce, failure, rejection or complaint details, and provider timestamp. Do not
+resend on `deferred` (provider retries pending). Provider ids dedupe Queue
+redelivery; out-of-order events stay in history but do not dispatch after a
+newer status.
 
 ## `run.error.recorded`
 
-When a user-scoped Activity / run record finishes with `status: 'error'`, Kody
-dispatches `run.error.recorded` to packages saved by that same user that declare
-the topic. Delivery is best-effort after a successful run-record Durable Object
-write — there is no Queue / DLQ for this topic. Failures during subscriber
-discovery or package-invocation infrastructure are logged and do not fail the
-observed run.
+A user-scoped run finishing with `status: 'error'` dispatches to that user's
+subscribed packages. Child runs (with a parent) do not; the parent dispatches
+once. Best-effort after the run-record write (no Queue or DLQ); discovery or
+invocation failures are logged and never fail the observed run.
 
 Handlers receive a metadata-first payload:
 
@@ -407,37 +324,20 @@ type RunErrorRecordedEvent = {
 }
 ```
 
-`activity_url` is built from the trusted deployment origin and links to
-`/@<slug>/-/activity/<runId>`. The event deliberately omits log lines and the
-full run `metadata` blob — fetch detail with `runGet` when needed. Error name
-and message use the same truncation budget as the stored run record.
-
-Recursion guard: runs whose surface is `subscription` never emit this event.
-Subscription-handler failures themselves create run records; emitting again
-would recurse. Successful runs and `execute` successes (which are not persisted)
-never emit. Failed `execute` calls do persist and do emit.
-
-Use this topic for notifier packages that email, write to Sheets, spawn an
-agent, or otherwise react when something in the user's account fails.
+`activity_url` (trusted origin) links `/@<slug>/-/activity/<runId>`. Logs and
+full `metadata` are omitted (use `runGet`); error fields use the run-record
+truncation. Runs on the `subscription` surface never emit (recursion guard).
+Successful runs never emit; failed `execute` calls do. Use for notifiers that
+email, write to Sheets or spawn an agent.
 
 ## `integration.auth.failed`
 
-When host-side OAuth token refresh fails with reconnectable caller state —
-missing refresh token on a sign-in that expires, provider HTTP 4xx /
-`invalid_grant` (except 429), missing secrets, host-approval gaps, or invalid
-connection config — Kody dispatches `integration.auth.failed` to packages saved
-by that same user that declare the topic. Every classified reconnectable attempt
-emits. The platform does not coalesce repeats; notifier packages decide how
-often to ping, typically by pairing this topic with `integration.auth.succeeded`
-and storing last-known health in package storage. Provider HTTP 5xx, provider
-HTTP 429 (rate limit; not a dead grant), and missing connections do not emit.
-Neither does a non-expiring grant (no refresh token and no access-token expiry
-at connect): refresh returns `refreshed: false` and emits neither auth topic.
-
-Delivery is best-effort after the refresh caller error is classified — there is
-no Queue / DLQ for this topic. Failures during subscriber discovery or
-package-invocation infrastructure are logged and do not change the refresh error
-the caller sees.
+Emitted on every classified reconnectable refresh failure: missing refresh token
+on an expiring sign-in, provider 4xx or `invalid_grant` (not 429), missing
+secrets, host-approval gaps, invalid config. No coalescing: pair with
+`integration.auth.succeeded` and store health in package storage. Not emitted
+for 5xx, 429, missing connections, or non-expiring grants (`refreshed: false`).
+Best-effort, no Queue or DLQ; failures never change the caller's refresh error.
 
 Handlers receive a metadata-first payload:
 
@@ -473,32 +373,19 @@ type IntegrationAuthFailedEvent = {
 }
 ```
 
-`reconnect_url` is built from the trusted deployment origin and links to
-`/connect/oauth?provider=<name>`. When `account_label` looks like an email it
-also adds `loginHint` so Google/OIDC can preselect that account. `account_url`
-is the connection detail page (`/@<slug>/-/integrations/<name>`). The event
-deliberately omits token values, secret values, client secrets, and secret
-names. A short-lived access token that refreshes cleanly never emits. Successful
-Google refreshes persist `userinfo.email` onto an empty `account_label` so later
-reconnect pings can name the account.
-
-Use this topic for notifier packages that post to Discord, email, or otherwise
-ask the owner to reconnect a dead grant.
+`reconnect_url` (trusted origin) links `/connect/oauth?provider=<name>`, with
+`loginHint` when `account_label` looks like an email. `account_url` is
+`/@<slug>/-/integrations/<name>`. No token values, secrets or secret names.
+Successful Google refreshes fill an empty `account_label` from `userinfo.email`.
+Use for reconnect notifiers.
 
 ## `integration.auth.succeeded`
 
-When host-side OAuth token refresh persists a new access token, or
-`/connect/oauth` finishes saving tokens for a connection, Kody dispatches
-`integration.auth.succeeded` to packages saved by that same user that declare
-the topic. Every successful refresh and every successful connect persist emits.
-Sequential attempts are not coalesced; concurrent in-flight refreshes of the
-same connection share one attempt. The platform does not track working ↔ failed
-itself; notifier packages store that edge in package storage so a later failure
-can notify only on the working → failed transition.
-
-Delivery is best-effort after the tokens are written. Failures during subscriber
-discovery or package-invocation infrastructure are logged and do not change the
-refresh result or the connect response.
+Emitted when a refresh persists a new access token or `/connect/oauth` saves
+tokens, to that user's subscribed packages. Sequential attempts are not
+coalesced; concurrent refreshes share one. Kody does not track working versus
+failed; store the edge yourself to notify only on transitions. Best-effort after
+tokens are written; failures never change the refresh or connect result.
 
 Handlers receive a metadata-first payload:
 
@@ -523,43 +410,30 @@ type IntegrationAuthSucceededEvent = {
 }
 ```
 
-`source` is `refresh` for `refreshIntegrationTokens` and `oauth_connect` for the
-`/connect/oauth` persist path. `account_url` is built from the trusted
-deployment origin and links to `/@<slug>/-/integrations/<name>`. The event
-deliberately omits token values, secret values, client secrets, and secret
-names.
-
-Use this topic with `integration.auth.failed` to flip stored health back to
-working after a reconnect, or to send an all-clear.
+`source` is `refresh` (`refreshIntegrationTokens`) or `oauth_connect`.
+`account_url` (trusted origin) links `/@<slug>/-/integrations/<name>`. No token
+values, secrets or secret names. Pair with `integration.auth.failed` for
+all-clears.
 
 ## `mcp.server.disconnected` / `mcp.server.reconnected`
 
-When a saved, enabled outbound MCP server leaves `ready` and stays unavailable
-after the hub's lightweight reconnect (two `connectToServer` + discover
-attempts, no OAuth restart), Kody dispatches `mcp.server.disconnected` to
-packages saved by that same user that declare the topic. When that down episode
-later observes `ready` again, Kody dispatches `mcp.server.reconnected` with the
-same `server.episode_id`.
+`mcp.server.disconnected` fires when a saved, enabled MCP server leaves `ready`
+and stays down after the hub's lightweight reconnect (two `connectToServer` plus
+discover attempts, no OAuth restart); `mcp.server.reconnected` follows with the
+same `server.episode_id` on recovery.
 
-Never-ready servers (still `authenticating` after add, with no stored tokens and
-no token-recovery `last_error`), disabled servers, and in-flight `connecting` /
-`connected` / `discovering` states do not emit. A durable token-recovery park
-(`authenticating` plus “no refresh token” / phase token exchange) is a working →
-failed flip: the hub infers previously-ready when the episode bit is missing,
-stamps `last_error`, and queues `mcp.server.disconnected` without the
-lightweight retry. Waiting and search peeks, account-page snapshots, and hub
-mutations dispatch that pending event to same-user packages that declare the
-topic (for example a Discord notifier). Those requests pass `waitUntil` so the
-package invoke can finish after the response; the hub acks only the dispatched
-event ids after fan-out returns complete. Incomplete discovery, retryable invoke
-failures, and a failed enabled-server lookup leave the event pending instead of
-acking it. `mcpServerReconnect` tries stored refresh first, then mints a new
-authorization URL; listener packages should not call it on every event.
-
-Delivery is best-effort after the hub observes the transition — there is no
-Queue / DLQ for these topics. Failures during subscriber discovery or
-package-invocation infrastructure are logged and do not fail the MCP tool call
-or snapshot that noticed the change.
+- No emit for never-ready servers (`authenticating` with no tokens and no
+  token-recovery `last_error`), disabled servers, or `connecting` / `connected`
+  / `discovering`.
+- A token-recovery park (`authenticating` plus "no refresh token" or token
+  exchange phase) counts as working to failed: the hub stamps `last_error` and
+  queues the event without the retry.
+- Waiting and search peeks, account snapshots and hub mutations dispatch pending
+  events; the hub acks only ids whose fan-out completed. Incomplete discovery,
+  retryable invoke failures or a failed server lookup leave it pending.
+- `mcpServerReconnect` tries refresh, then mints an auth URL; do not call it on
+  every event.
+- Best-effort, no Queue or DLQ; failures never fail the noticing call.
 
 Handlers receive a metadata-first payload:
 
@@ -579,30 +453,19 @@ type McpServerConnectionEvent = {
 }
 ```
 
-`account_url` is built from the trusted deployment origin and links to
-`/@<slug>/-/mcp-servers/<id>`. The event omits server URLs, OAuth tokens, bearer
-headers, auth URLs, and discovered tool lists. Fetch live status with
-`mcpServerList` when needed. Idempotency keys include the topic, episode id, and
-subscriber package id, so one disconnected and one reconnected invoke per
-episode.
-
-Use these topics for notifier packages that post to Discord or otherwise tell
-the owner an MCP server (for example `home`) dropped or came back. Do not scrape
-run-error strings for connection health.
+`account_url` links `/@<slug>/-/mcp-servers/<id>`. No server URLs, tokens,
+headers, auth URLs or tool lists (`mcpServerList` for live status). Keys include
+topic, episode id and subscriber, so one invoke each per episode. Use for
+connection-health notifiers rather than parsing run errors.
 
 ## `repo.pushed`
 
-When Cloudflare Artifacts reports commits pushed to a Kody-managed Artifacts
-repo (plain repo or package), Kody dispatches `repo.pushed` to packages saved by
-that same user that declare the topic. Delivery is durable via the
-`kody-artifacts-repo-events` Queue (with DLQ). Session fork repos, session
-workspace branch pushes (`sessions/<id>`), and publish git-notes
-(`refs/notes/commits`) never emit. Opening a repo session git-pushes the session
-ref, and delivering it as `repo.pushed` would let a handler that opens another
-session loop. Publish attaches a metadata note after the source-branch push;
-that second git update is not a content push. Events for other
-`ARTIFACTS_NAMESPACE` values are ignored. Handlers that only care about default
-branch content should still check `push.ref`.
+Cloudflare Artifacts pushes to a Kody-managed repo (plain or package) dispatch
+to the owner's subscribed packages via the `kody-artifacts-repo-events` Queue
+(with DLQ). Session fork repos, `sessions/<id>` pushes (opening a session pushes
+one, which would loop) and `refs/notes/commits` publish notes never emit;
+`ARTIFACTS_NAMESPACE` values are ignored. Check `push.ref` if you only care
+about the default branch.
 
 Handlers receive a metadata-first payload:
 
@@ -641,14 +504,10 @@ type RepoPushedEvent = {
 }
 ```
 
-`repo_id` is the Artifacts repo name (also stored on `entity_sources.repo_id`).
-`name` is the user-facing plain-repo name or package npm name when known; The
-package name leaf is set for packages. For `entity_kind: 'package'`, a push
-updates live HEAD but does not mean the package published commit advanced — use
-publish / external-push / reconcile for activation.
-
-Idempotency keys include the after commit, ref, and subscriber package id, so
-Queue redelivery is safe.
+`repo_id` is the Artifacts repo name (`entity_sources.repo_id`); `name` is the
+plain-repo or package name when known. For packages, a push moves HEAD, not
+`published_commit`. Keys include after commit, ref and subscriber, so redelivery
+is safe.
 
 ## `repo.created` / `repo.deleted`
 
@@ -658,19 +517,16 @@ Account-level Artifacts create/delete events map to `repo.created` and
 fan-out and Queue delivery match `repo.pushed`. Unmatched deletes (D1 row
 already gone) are acknowledged without retry.
 
+<a id="followpublished"></a>
+
 ## `follow.published`
 
-`follow.published` fires when a package's live version moves: `published_commit`
-advanced. Followers of that package who still have create-level access receive
-the event on packages in **their** org that declare the topic. Filters narrow
-which of those handlers run; a filter never grants a topic the manifest does not
-declare.
-
-Anyone signed in can follow a public package (`is_private = 0`). A private
-package requires `package:read` on that package (a `use` grant includes read;
-`package:execute` alone does not). Losing that access pauses the follow. At zero
-credits the handler is skipped, the skip is stored on the follow, and nothing is
-queued.
+Fires when `published_commit` advances. Followers with create-level access
+receive it on packages in **their** org that declare the topic (filters narrow,
+never grant). Public packages (`is_private = 0`) are followable by anyone signed
+in; private ones need `package:read` (a `use` grant includes it;
+`package:execute` does not), and losing it pauses the follow. At zero credits
+the skip is stored on the follow and nothing is queued.
 
 ```ts
 type FollowPublishedEvent = {
@@ -683,39 +539,29 @@ type FollowPublishedEvent = {
 }
 ```
 
-`target.name` is `@handle/name`. The payload does not include internal ids.
-Create, list, and remove follows with `followAdd` / `followList` /
-`followRemove` (`kody follow add` / `kody follow list` on the CLI), or with
-**Follow** on the package or repo page. Each follow chooses its events
-(`published`, `pushed`, or both); a follow only delivers the events it chose.
-The workspace's Follows page (`/@<slug>/-/follows`) lists them with status and
-pause reason.
+`target.name` is `@handle/name`; no internal ids. Manage follows with
+`followAdd` / `followList` / `followRemove` (`kody follow add` / `list`) or
+**Follow** on the package or repo page; each chooses `published`, `pushed` or
+both. `/@<slug>/-/follows` shows status and pause reasons.
 
-When no package subscription in the follower org has an enablement turned on for
-the topic, the event is not lost: after the same access recheck, Kody stores it
-as a **Recent update** on that follow (one entry per published version or per
-coalesced push window, latest 20 per follow, kept 30 days, zero credits). The
-Follows page and the package Follow panel say which selected events nothing
-handles and list those entries; `followList` returns them as `recent_updates`.
-Handled events, events a subscription's filters drop, zero-credit skips, failed
-handlers or incomplete subscription discovery, paused follows, and pushes the
-follower cannot read are not recorded. See
-[decision 0081](../contributing/decisions/0081-follow-recent-updates-default-delivery.md).
-See the [follow CLI contract](../contributing/contracts/follow-cli.md).
+**Recent updates.** With no enabled subscription for the topic in the follower
+org, Kody stores the event (after the access recheck) on the follow: one per
+version or push window, latest 20, kept 30 days, zero credits. The Follows page
+and Follow panel list them; `followList` returns `recent_updates`. Not recorded:
+handled or filter-dropped events, zero-credit skips, failed handlers or
+incomplete discovery, paused follows, unreadable pushes. See
+[decision 0081](../contributing/decisions/0081-follow-recent-updates-default-delivery.md)
+and the [follow CLI contract](../contributing/contracts/follow-cli.md).
 
 ## `follow.pushed`
 
-`follow.pushed` fires when the target's default branch moves. Pushes inside a
-five-minute window collapse into one pending record (one row per target) and
-flush on the scheduled follow-maintenance lane. Each event carries at most 20
-commits; `push.commits_truncated` is true when `total_commits_count` is larger.
-
-Push delivery is stricter than create. A package follow also needs
-`package:read` on that package. A plain-repo follow needs org-wide
-`package:read` in the owner org. A package grant is not enough for a repo, and a
-grant preset name is never the check. If the follow exists but push is not
-allowed, the push is skipped and the follow stays active so `follow.published`
-can still fire. Owners cannot turn push follows off.
+Fires when the default branch moves. Pushes in a five-minute window collapse
+into one pending row per target, flushed by follow maintenance; at most 20
+commits (`push.commits_truncated` when `total_commits_count` is larger). Package
+follows also need `package:read` on the package; repo follows need org-wide
+`package:read` in the owner org (package grants and preset names do not count).
+Disallowed pushes are skipped and the follow stays active for
+`follow.published`. Owners cannot disable push follows.
 
 ```ts
 type FollowPushedEvent = {
@@ -744,25 +590,21 @@ type FollowPushedEvent = {
 
 ## `community.fork.upstream_updated`
 
-When a public package you forked is republished and the listing pin moves, Kody
-delivers `community.fork.upstream_updated` to packages saved by the forking
-account that declare the topic. The event is a compatibility alias emitted from
-the follow pipeline in the same turn as `follow.published`, with the payload
-shape below. Emission walks every fork of the listing that is still behind the
-new pin (forking the same listing twice produces two events). A paused follow
-still leaves those fork subscribers receiving the alias. Republishes that keep
-the same pinned commit do not emit, and forks already at the new pinned commit
-are skipped. Forking the listing also follows the upstream package for the org
-the fork landed in (the forker's personal org, or the active org when the fork
-is made into a team org). Watching a public package without forking it is
-supported: `followAdd` on `@handle/name` delivers `follow.published` (and
-`follow.pushed` when you can read the target). The alias itself still requires a
-fork, because its payload names that fork.
+**Deprecated; will be removed.** Switch to `follow.published` (one per active
+follow, upstream in `target.name`, no `fork`, `listing`, `previous` or `current`
+fields). To receive `follow.published`, use an active follow with `published` in
+its events. If the follow is paused, missing, or only has `pushed`, use
+`followAdd` with `events` including `published` (and `pushed` to keep it).
 
-The alias runs on the follow publish path. Subscriber discovery and invocation
-failures are logged and do not fail the publish. Idempotency keys include the
-listing id, the new pinned commit, the fork id, and the subscriber package id,
-so a repeated notify replays stored results instead of re-running handlers.
+The alias fires to the forking account's subscribed packages when a forked
+public listing republishes and its pin moves, emitted alongside
+`follow.published` when both apply. Kody emits one alias event per fork still
+behind the new pin, even if the follow is paused or absent. Same-pin republishes
+and forks already at the pin are skipped. Forking follows the upstream in the
+fork's org (personal, or the active team org). To watch without forking,
+`followAdd` on `@handle/name`. Discovery and invoke failures never fail the
+publish; keys (listing id, pinned commit, fork id, subscriber) replay stored
+results.
 
 Handlers receive a metadata-only payload:
 
@@ -792,29 +634,20 @@ type CommunityForkUpstreamUpdatedEvent = {
 }
 ```
 
-`fork.package_id` and `fork.kody_id` identify your forked package (it may still
-be an inert fork with no live saved package). `fork.origin_commit` is the
-listing commit your fork last absorbed. `previous` and `current` are the
-listing's pinned commit and author-supplied `package.json#version` before and
-after the republish. `listing` and `publisher` are read when the event is
-delivered, so if the listing republished again before delivery they describe the
-newer release; key rebase logic on `current.pinned_commit`. The event omits
-listing source and the publisher's account identifiers. Read upstream files from
-`listing.public_url` or the community capabilities. When your changes are
-ported, publish with `repoPublishSession` and `absorbed_upstream_commit` (see
-[Community packages](../use/community-packages.md)).
-
-Use this topic for packages that auto-rebase a fork, open a review session, or
-post a Discord ping when an upstream package changes.
+`fork.package_id` / `fork.kody_id` name your fork (possibly inert);
+`fork.origin_commit` is the last absorbed listing commit. `previous` / `current`
+hold pinned commit and `package.json#version`. `listing` and `publisher` are
+read at delivery and may describe a newer release, so key on
+`current.pinned_commit`. No listing source or publisher identifiers; read files
+from `listing.public_url` or community capabilities. After porting, publish with
+`repoPublishSession` and `absorbed_upstream_commit`
+([Community packages](../use/community-packages.md)).
 
 ## `package.codemod.applied`
 
-After a successful package codemod **apply**, Kody dispatches
-`package.codemod.applied` to packages saved by the **owning user** of the
-migrated package that declare the topic. Delivery follows the same best-effort
-host dispatch path as `run.error.recorded` — there is no Queue / DLQ for this
-topic. Failures during subscriber discovery or package-invocation infrastructure
-are logged and do not fail the codemod apply.
+A successful codemod **apply** dispatches to the migrated package owner's
+subscribed packages, best-effort like `run.error.recorded` (no Queue or DLQ;
+failures never fail the apply).
 
 Handlers receive a metadata-first payload:
 
@@ -839,63 +672,24 @@ type PackageCodemodSubscriptionEnvelope = {
 }
 ```
 
-`changed_paths` lists published-tree paths the codemod transform modified.
-`before_commit` and `after_commit` are the package's published commit before and
-after apply. The event deliberately omits file contents — fetch the current
-published source with repo or package capabilities when a handler needs diffs or
-full files. Apply does not rewrite community listing snapshots; only the owning
-saved package advances. `run.item_id` is the apply ledger item id.
-
-Use this topic for notifier packages that record migrations, ping owners, or
-trigger follow-up automation when platform codemods rewrite user package source.
+`changed_paths` lists modified published paths; `before_commit` / `after_commit`
+are the published commits around apply; `run.item_id` is the apply ledger item.
+No file contents (fetch source when needed). Listing snapshots are not
+rewritten; only the owning package advances.
 
 ## `package.codemod.reverted`
 
-After a successful package codemod **revert**, Kody dispatches
-`package.codemod.reverted` to packages saved by the **owning user** of the
-restored package that declare the topic. Delivery semantics match
-`package.codemod.applied` and `run.error.recorded`.
-
-Handlers receive the same envelope shape with
-`event: 'package.codemod.reverted'`:
-
-```ts
-type PackageCodemodSubscriptionEnvelope = {
-	event: 'package.codemod.reverted'
-	codemod: {
-		id: string
-		description: string
-	}
-	package: {
-		package_id: string
-		kody_id: string
-	}
-	run: {
-		run_id: string
-		item_id: string
-	}
-	changed_paths: Array<string>
-	before_commit: string | null
-	after_commit: string | null
-}
-```
-
-For revert, `before_commit` is the post-codemod published commit (the source
-apply item's `afterCommit`) and `after_commit` is the restored pre-codemod
-commit. `changed_paths` is copied from the source apply item (paths the codemod
-originally changed), not recomputed at revert time. `run.item_id` is the new
-revert-run ledger item id. Revert snapshots expire from KV after 90 days, so
-revert and this event are unavailable once the snapshot is gone.
-
-Use this topic when automation must react to an operator or user undoing a prior
-codemod apply.
+A successful **revert** dispatches the same envelope with
+`event: 'package.codemod.reverted'` and the same delivery. `before_commit` is
+the post-codemod commit (the apply item's `afterCommit`), `after_commit` the
+restored commit; `changed_paths` is copied from the apply item; `run.item_id` is
+the revert ledger item. Revert snapshots expire from KV after 90 days, after
+which neither revert nor this event is available.
 
 ## Resource change events
 
-When something in an org changes, Kody sends one event to the org's packages
-that subscribe to its topic. Every event comes from a successful change that the
-org audit log recorded, so a change that is not audited does not emit, and a
-failed or denied change never emits.
+Each audited, successful org change sends one event to subscribed org packages;
+unaudited, failed or denied changes never emit.
 
 | Resource                                             | Topics                                                                                                            |
 | ---------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
@@ -906,9 +700,9 @@ failed or denied change never emits.
 | Org membership                                       | `membership.created`, `membership.updated`, `membership.deleted`                                                  |
 | Memories                                             | `memory.created`, `memory.updated`, `memory.deleted`                                                              |
 
-`credential.rotated` means a credential got a new value. `package.created` is a
-package's first publish, and later publishes are `package.published`. Access
-changes (grants) are `<resource>.updated` with `changed_fields: ['access']`.
+`credential.rotated` is a new value; `package.created` is the first publish
+(later ones are `package.published`); grant changes are `<resource>.updated`
+with `changed_fields: ['access']`.
 
 ```ts
 type ResourceChangeEvent = {

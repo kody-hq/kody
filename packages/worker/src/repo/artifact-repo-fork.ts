@@ -1,8 +1,13 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
+	collectChangedForkFiles,
 	rewriteForkedPackageSelfReferences,
 	rewritePackageManifestForFork,
+	scanLeftoverOriginReferences,
 } from '#worker/community/fork-scan.ts'
+import type { LeftoverOriginReference } from '#worker/community/types.ts'
+import { storePublishedCredentialNeeds } from '#worker/credentials/credential-needs-closure.ts'
 import { writePublishedSourceSnapshot } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import {
 	readArtifactFileAtCommit,
@@ -12,7 +17,7 @@ import { writeArtifactSourceSnapshot } from './artifact-source-snapshot.ts'
 import {
 	getArtifactsBinding,
 	isArtifactRepoNotFoundError,
-	isLoopbackArtifactsRemote,
+	isSnapshotOnlyArtifactsRemote,
 	resolveArtifactSourceHead,
 	resolveExistingArtifactSourceRepo,
 	type ArtifactBootstrapAccess,
@@ -25,13 +30,21 @@ import {
 	isArtifactsGitWrappedFailureError,
 	isIsomorphicGitPackfileCorruptionError,
 } from './artifacts-git-retry.ts'
-import { updateEntitySource } from './entity-sources.ts'
+import {
+	claimEntitySourcePublishAttempt,
+	moveEntitySourcePublishedCommit,
+} from './entity-sources.ts'
+import { PublishSupersededError } from './publish-superseded-error.ts'
 import { syncArtifactSourceSnapshot } from './source-sync.ts'
 import type { EntitySourceRow } from './types.ts'
 import {
 	pushServerTiming,
 	type ServerTimingEntry,
 } from '#worker/server-timing.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export async function forkArtifactRepo(input: {
 	env: Env
@@ -48,6 +61,11 @@ export async function forkArtifactRepo(input: {
 export type PersistForkedArtifactRepoResult = {
 	copiedOriginCommit: string
 	destCommit: string | null
+	/**
+	 * Leftover origin references in the tree persist rewrote from dest HEAD.
+	 * Absent when persist wrote the prepared tree, whose scan still holds.
+	 */
+	leftoverOriginReferences?: Array<LeftoverOriginReference>
 }
 
 /**
@@ -65,7 +83,7 @@ export type PersistForkedArtifactRepoResult = {
  * session path and `publishSession({ force: true })`, which the overwrite
  * gate correctly rejects for a brand-new fork. When dest HEAD matches the
  * listing pin used in prepare, `changedFiles` apply. When dest HEAD is
- * ahead of that pin, only dest HEAD's `package.json` is rewritten so
+ * ahead of that pin, the rewrite is derived again from dest HEAD's tree so
  * pin-relative edits cannot revert later origin commits.
  */
 export async function persistForkedArtifactRepoContents(input: {
@@ -86,14 +104,25 @@ export async function persistForkedArtifactRepoContents(input: {
 		input.source.repo_id,
 	)
 	const info = destRepo ? await destRepo.info() : null
-	if (info?.remote && isLoopbackArtifactsRemote(info.remote)) {
+	if (info?.remote && isSnapshotOnlyArtifactsRemote(input.env, info.remote)) {
 		return await pushServerTiming(
 			input.serverTiming,
 			'fork-loopback-snapshot',
 			async () => {
+				const attempt = await claimEntitySourcePublishAttempt(
+					input.env.APP_DB,
+					{ id: input.source.id, userId: input.source.user_id },
+				)
+				if (attempt === null) throw new PublishSupersededError()
 				const snapshot = await writeArtifactSourceSnapshot({
 					env: input.env,
 					repoId: input.source.repo_id,
+					files: input.files,
+				})
+				await storePublishedCredentialNeeds({
+					env: input.env,
+					source: input.source,
+					publishedCommit: snapshot.published_commit,
 					files: input.files,
 				})
 				await writePublishedSourceSnapshot({
@@ -104,15 +133,18 @@ export async function persistForkedArtifactRepoContents(input: {
 					},
 					files: input.files,
 				})
-				const marked = await updateEntitySource(input.env.APP_DB, {
+				const marked = await moveEntitySourcePublishedCommit(input.env.APP_DB, {
 					id: input.source.id,
 					userId: input.source.user_id,
+					attempt,
+					expectedCommit: input.source.published_commit,
 					publishedCommit: snapshot.published_commit,
+					manifestPath: input.source.manifest_path,
+					sourceRoot: input.source.source_root,
+					externalCheckUntil: input.source.external_check_until,
 				})
 				if (!marked) {
-					throw new Error(
-						`Forked source "${input.source.id}" could not be marked at dest commit ${snapshot.published_commit}.`,
-					)
+					throw new PublishSupersededError()
 				}
 				return {
 					copiedOriginCommit: input.originCommit,
@@ -122,9 +154,9 @@ export async function persistForkedArtifactRepoContents(input: {
 		)
 	}
 
-	const destHead = await resolveArtifactSourceHead(
-		input.env,
-		input.source.repo_id,
+	const destHead = await withDeadline(
+		{ label: 'artifacts.source_head', timeoutMs: outboundTimeoutMs.artifacts },
+		() => resolveArtifactSourceHead(input.env, input.source.repo_id),
 	)
 	if (!destHead.commit) {
 		throw new Error(
@@ -132,21 +164,30 @@ export async function persistForkedArtifactRepoContents(input: {
 		)
 	}
 
-	const filesToSync =
+	const destHeadRewrite =
 		destHead.commit === input.originCommit
-			? input.changedFiles
-			: await buildDestHeadRewriteFiles({
+			? null
+			: await buildDestHeadRewrite({
 					env: input.env,
 					repoId: input.source.repo_id,
 					destHead: destHead.commit,
 					expectedPackageScope: input.expectedPackageScope,
 					targetKodyId: input.targetKodyId,
 				})
+	const filesToSync = destHeadRewrite?.files ?? input.changedFiles
+	const leftovers = destHeadRewrite?.leftoverOriginReferences
+		? { leftoverOriginReferences: destHeadRewrite.leftoverOriginReferences }
+		: {}
 	if (Object.keys(filesToSync).length === 0) {
 		// No rewrite diff means dest HEAD already has the forked tree, but
 		// published_commit must still have a matching KV snapshot. Writing
 		// the tip without a snapshot leaves package loads permanently broken
 		// in production (#3497).
+		const attempt = await claimEntitySourcePublishAttempt(input.env.APP_DB, {
+			id: input.source.id,
+			userId: input.source.user_id,
+		})
+		if (attempt === null) throw new PublishSupersededError()
 		const treeFiles = await readArtifactTreeAtCommit({
 			env: input.env,
 			repoId: input.source.repo_id,
@@ -159,6 +200,12 @@ export async function persistForkedArtifactRepoContents(input: {
 				`Forked source "${input.source.id}" has no rewrite diff at dest HEAD ${destHead.commit}, but the artifact tree could not be read to build a published snapshot.`,
 			)
 		}
+		await storePublishedCredentialNeeds({
+			env: input.env,
+			source: input.source,
+			publishedCommit: destHead.commit,
+			files,
+		})
 		await writePublishedSourceSnapshot({
 			env: input.env,
 			source: {
@@ -167,19 +214,23 @@ export async function persistForkedArtifactRepoContents(input: {
 			},
 			files,
 		})
-		const marked = await updateEntitySource(input.env.APP_DB, {
+		const marked = await moveEntitySourcePublishedCommit(input.env.APP_DB, {
 			id: input.source.id,
 			userId: input.source.user_id,
+			attempt,
+			expectedCommit: input.source.published_commit,
 			publishedCommit: destHead.commit,
+			manifestPath: input.source.manifest_path,
+			sourceRoot: input.source.source_root,
+			externalCheckUntil: input.source.external_check_until,
 		})
 		if (!marked) {
-			throw new Error(
-				`Forked source "${input.source.id}" could not be marked at dest HEAD ${destHead.commit}.`,
-			)
+			throw new PublishSupersededError()
 		}
 		return {
 			copiedOriginCommit: destHead.commit,
 			destCommit: destHead.commit,
+			...leftovers,
 		}
 	}
 	const destCommit = await syncArtifactSourceSnapshot({
@@ -198,22 +249,34 @@ export async function persistForkedArtifactRepoContents(input: {
 	return {
 		copiedOriginCommit: destHead.commit,
 		destCommit,
+		...leftovers,
 	}
 }
 
-async function buildDestHeadRewriteFiles(input: {
+async function buildDestHeadRewrite(input: {
 	env: Env
 	repoId: string
 	destHead: string
 	expectedPackageScope: string
 	targetKodyId: string
-}): Promise<Record<string, string>> {
-	const bytes = await readArtifactFileAtCommit({
-		env: input.env,
-		repoId: input.repoId,
-		commit: input.destHead,
-		filePath: 'package.json',
-	})
+}): Promise<{
+	files: Record<string, string>
+	/** Null when dest HEAD's tree could not be read, so nothing was scanned. */
+	leftoverOriginReferences: Array<LeftoverOriginReference> | null
+}> {
+	const bytes = await withDeadline(
+		{
+			label: 'artifacts.read_file_at_commit',
+			timeoutMs: outboundTimeoutMs.git,
+		},
+		() =>
+			readArtifactFileAtCommit({
+				env: input.env,
+				repoId: input.repoId,
+				commit: input.destHead,
+				filePath: 'package.json',
+			}),
+	)
 	if (!bytes) {
 		throw new Error(
 			`Forked artifact repo "${input.repoId}" is missing package.json at ${input.destHead}.`,
@@ -225,8 +288,66 @@ async function buildDestHeadRewriteFiles(input: {
 		expectedPackageScope: input.expectedPackageScope,
 		targetKodyId: input.targetKodyId,
 	})
-	if (rewritten.content === manifestContent) return {}
-	return { 'package.json': rewritten.content }
+	const originPackageName = rewritten.originName ?? ''
+	if (originPackageName !== rewritten.targetName) {
+		// The fork's own name and renamed emits topics must follow into source
+		// files, or the fork keeps matching the origin. Re-derive from dest
+		// HEAD's tree so later origin commits are kept.
+		const tree = await readDestHeadTree(input)
+		if (tree) {
+			const originFiles = { ...tree, 'package.json': manifestContent }
+			const rewrittenFiles = rewriteForkedPackageSelfReferences({
+				files: { ...originFiles, 'package.json': rewritten.content },
+				originPackageName,
+				nextPackageName: rewritten.targetName,
+				topicRenames: rewritten.topicRenames,
+			})
+			return {
+				files: collectChangedForkFiles({ originFiles, rewrittenFiles }),
+				leftoverOriginReferences: scanLeftoverOriginReferences({
+					files: rewrittenFiles,
+					originPackageName,
+					nextPackageName: rewritten.targetName,
+				}),
+			}
+		}
+	}
+	return {
+		files:
+			rewritten.content === manifestContent
+				? {}
+				: { 'package.json': rewritten.content },
+		leftoverOriginReferences:
+			originPackageName === rewritten.targetName ? [] : null,
+	}
+}
+
+async function readDestHeadTree(input: {
+	env: Env
+	repoId: string
+	destHead: string
+}) {
+	try {
+		return await readArtifactTreeAtCommit({
+			env: input.env,
+			repoId: input.repoId,
+			commit: input.destHead,
+		})
+	} catch (error) {
+		// Permanent: an unreadable tree must not fail the fork. The user loses
+		// the source-side rewrite and fixes those references before the fork's
+		// first publish.
+		console.warn(
+			JSON.stringify({
+				message: 'fork dest head tree unreadable',
+				repoId: input.repoId,
+				destHead: input.destHead,
+				impact: 'fork rewrite applied to package.json only',
+				error: error instanceof Error ? error.message : String(error),
+			}),
+		)
+		return null
+	}
 }
 
 export function shouldFallbackFromArtifactFork(error: unknown) {
@@ -273,12 +394,19 @@ export async function resolveCommunityForkArtifactsGitFallbackTree(input: {
 }): Promise<{ files: Record<string, string>; originCommit: string } | null> {
 	let destHeadCommit: string | null = null
 	try {
-		const destHead = await resolveArtifactSourceHead(
-			input.env,
-			input.destRepoId,
+		const destHead = await withDeadline(
+			{
+				label: 'artifacts.source_head',
+				timeoutMs: outboundTimeoutMs.artifacts,
+			},
+			() => resolveArtifactSourceHead(input.env, input.destRepoId),
 		)
 		destHeadCommit = destHead.commit
-	} catch {
+	} catch (error) {
+		reportHandledError(
+			'resolve-community-fork-artifacts-git-fallback-tree-dest-head',
+			error,
+		)
 		// Cannot tell whether preparedFiles match the copied dest HEAD. Abort
 		// rather than risk publishing a stale listing-pin tree.
 		return null
@@ -300,7 +428,12 @@ export async function resolveCommunityForkArtifactsGitFallbackTree(input: {
 			repoId: input.originRepoId,
 			commit: destHeadCommit,
 		})
-	} catch {
+	} catch (error) {
+		// The caller rethrows the original fork error when this returns null.
+		reportHandledError(
+			'resolve-community-fork-artifacts-git-fallback-tree-origin-tree',
+			error,
+		)
 		return null
 	}
 	const packageJson = originTree?.['package.json']
@@ -320,6 +453,7 @@ export async function resolveCommunityForkArtifactsGitFallbackTree(input: {
 			},
 			originPackageName: input.listingName,
 			nextPackageName: input.targetName,
+			topicRenames: rewrittenManifest.topicRenames,
 		}),
 	}
 }

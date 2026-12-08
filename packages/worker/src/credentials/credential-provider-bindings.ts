@@ -1,7 +1,7 @@
 /**
  * Custom secret provider (vault) bindings for the Credentials page. The
- * credentials list contract leaves them out of `credentialKinds`, so the page
- * lists them in their own section. Nothing here selects a value.
+ * page lists live org bindings separately from `credentialKinds`. The door
+ * label uses the active credential's name, with the stored name as fallback.
  */
 import type { CredentialProviderBindingItem } from '#universal/credentials-list.ts'
 import { readCredentialFillPlacement } from './fill-placement.ts'
@@ -22,7 +22,9 @@ export async function listCredentialProviderBindings(
 ): Promise<Array<CredentialProviderBindingItem>> {
 	const result = await db
 		.prepare(
-			`SELECT id, provider_id, provider, package_id, door_secret_name,
+			`SELECT id, provider_id, provider, package_id,
+				coalesce((SELECT name FROM secret_entries WHERE id = door_credential_id AND deleted_at IS NULL),
+					door_secret_name) AS door_secret_name,
 				placement_json, updated_at
 			FROM secret_provider_bindings
 			WHERE user_id = ? AND id IS NOT NULL AND deleted_at IS NULL`,

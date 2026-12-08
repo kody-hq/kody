@@ -2,10 +2,8 @@ import { existsSync } from 'node:fs'
 import { spawn, type ChildProcessByStdio } from 'node:child_process'
 import path from 'node:path'
 import type { Readable } from 'node:stream'
-import { text } from 'node:stream/consumers'
 import { setTimeout as delay } from 'node:timers/promises'
-
-export const nodeBin = process.execPath
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 export const wranglerBin = resolveWranglerBinary()
 
 export type SpawnedProcess = ChildProcessByStdio<null, Readable, Readable> & {
@@ -47,30 +45,24 @@ export function captureOutput(stream: NodeJS.ReadableStream | null) {
 	return () => output
 }
 
-export async function readOutput(stream: NodeJS.ReadableStream | null) {
-	if (!stream) {
-		return ''
-	}
-
-	return text(stream)
-}
-
 export async function stopProcess(proc: SpawnedProcess) {
 	let exited = false
-	void proc.exited
-		.then(() => {
+	const settled = proc.exited.then(
+		() => {
 			exited = true
-		})
-		.catch(() => {
+		},
+		(error: unknown) => {
 			exited = true
-		})
+			reportHandledError('stop-process-exit', error)
+		},
+	)
 
 	proc.kill('SIGINT')
-	await Promise.race([proc.exited.catch(() => null), delay(5_000)])
+	await Promise.race([settled, delay(5_000)])
 
 	if (!exited) {
 		proc.kill('SIGKILL')
-		await proc.exited.catch(() => null)
+		await settled
 	}
 }
 

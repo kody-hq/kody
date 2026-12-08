@@ -1,12 +1,13 @@
 /** @jsxImportSource @emotion/react */
+import { Button } from '../../components/button.tsx'
 import type { CSSObject } from '@emotion/react'
 import { useState } from 'react'
 import { SiteLink } from '../../components/site-link.tsx'
 import { CopyTextButton } from '../../components/copy-text-button.tsx'
 import { composioAlternatives as page } from '#universal/acquisition/composioAlternatives.ts'
 import { acquisitionPageMeta } from '#universal/acquisition/metadata.ts'
-import { colors, typography } from '#universal/styles/tokens.ts'
-import { getPillButtonCss } from '#universal/styles/style-primitives.ts'
+import { colors, typography, spacing } from '#universal/styles/tokens.ts'
+import { layoutMaxWidths } from '#universal/styles/style-primitives.ts'
 const architectures = {
 	personal: {
 		label: 'My own workflows',
@@ -65,6 +66,7 @@ export function ComposioAlternativesPage() {
 					{(
 						Object.keys(architectures) as Array<keyof typeof architectures>
 					).map((key) => (
+						// oxlint-disable-next-line kody-custom/prefer-shared-button -- selectable option row
 						<button
 							key={key}
 							type="button"
@@ -158,9 +160,9 @@ export function ComposioAlternativesPage() {
 						Connect your agent to Kody and try a GitHub lookup, then run the
 						same saved tool from another agent.
 					</p>
-					<SiteLink href="/onboarding" css={getPillButtonCss()}>
+					<Button href="/onboarding" variant="primary" size="lg">
 						Get started with Kody
-					</SiteLink>
+					</Button>
 				</div>
 				<div className="prompt">
 					<p>{page.prompt}</p>
@@ -189,9 +191,9 @@ export function ComposioAlternativesPage() {
 	)
 }
 const styles: CSSObject = {
-	maxWidth: '72rem',
+	maxWidth: layoutMaxWidths.extended,
 	margin: '0 auto',
-	padding: '4rem 1.5rem 6rem',
+	padding: `calc(${spacing['2xl']} + ${spacing.md}) ${spacing.lg} calc(${spacing['2xl']} + ${spacing['2xl']})`,
 	color: colors.text,
 	'& h1, & h2': {
 		fontFamily: typography.fontFamilyDisplay,
@@ -208,9 +210,9 @@ const styles: CSSObject = {
 	'& .opening': {
 		display: 'grid',
 		gridTemplateColumns: '1.3fr 1fr',
-		gap: '4rem',
+		gap: `calc(${spacing['2xl']} + ${spacing.md})`,
 		alignItems: 'end',
-		marginBottom: '3.5rem',
+		marginBottom: `calc(${spacing['2xl']} + ${spacing.sm})`,
 	},
 	'& .opening p:first-child': {
 		fontSize: '1.45rem',
@@ -232,10 +234,10 @@ const styles: CSSObject = {
 	'& .choices button': {
 		display: 'flex',
 		justifyContent: 'space-between',
-		gap: '1rem',
+		gap: spacing.md,
 		font: 'inherit',
 		fontWeight: 600,
-		padding: '1.4rem',
+		padding: spacing.lg,
 		border: 0,
 		background: colors.surface,
 		color: colors.text,
@@ -247,9 +249,9 @@ const styles: CSSObject = {
 		color: colors.onPrimary,
 	},
 	'& .architecture': { display: 'grid', gridTemplateColumns: '1.2fr 1fr' },
-	'& .ownership-map': { padding: '2rem', background: colors.surface },
+	'& .ownership-map': { padding: spacing.xl, background: colors.surface },
 	'& .map-title': {
-		margin: '0 0 1.5rem',
+		margin: `0 0 ${spacing.lg}`,
 		fontFamily: typography.fontFamilyMono,
 		fontSize: '0.8rem',
 		color: colors.textMuted,
@@ -257,13 +259,13 @@ const styles: CSSObject = {
 	'& .endpoints': {
 		display: 'grid',
 		gridTemplateColumns: '1fr 1fr',
-		gap: '1rem',
+		gap: spacing.md,
 	},
 	'& .endpoints div': {
 		border: `1px solid ${colors.border}`,
 		borderRadius: '0.4rem',
 		background: colors.background,
-		padding: '1rem',
+		padding: spacing.md,
 		fontSize: '0.9rem',
 		textAlign: 'center',
 	},
@@ -275,47 +277,54 @@ const styles: CSSObject = {
 	},
 	'& .operation': {
 		border: `2px solid ${colors.primary}`,
-		padding: '1.5rem',
+		padding: spacing.lg,
 		textAlign: 'center',
 		borderRadius: '0.5rem',
 	},
 	'& .operation strong': { display: 'block', fontSize: '1.2rem' },
 	'& .operation span': {
 		display: 'block',
-		marginTop: '0.4rem',
+		marginTop: spacing.sm,
 		color: colors.textMuted,
 		fontSize: '0.85rem',
 	},
 	'& .ownership-map small': {
 		display: 'block',
-		marginTop: '1.5rem',
+		marginTop: spacing.lg,
 		color: colors.textMuted,
 		fontSize: '0.75rem',
 	},
-	'& .recommendation': { padding: '3rem 2rem', alignSelf: 'center' },
+	'& .recommendation': {
+		padding: `${spacing['2xl']} ${spacing.xl}`,
+		alignSelf: 'center',
+	},
 	'& .recommendation p': { color: colors.textMuted },
 	'& .alternatives': {
-		padding: '5rem 0',
+		padding: `calc(${spacing['2xl']} + ${spacing.xl}) 0`,
 		borderBottom: `1px solid ${colors.border}`,
 	},
 	'& .alternatives h2': { maxWidth: '22ch' },
 	'& dl': {
 		display: 'grid',
 		gridTemplateColumns: '1fr 1fr',
-		gap: '4rem',
-		margin: '2.5rem 0 0',
+		gap: `calc(${spacing['2xl']} + ${spacing.md})`,
+		margin: `${spacing['2xl']} 0 0`,
 	},
 	'& dt': { fontSize: '1.2rem', fontWeight: 600 },
-	'& dd': { margin: '0.75rem 0 0', lineHeight: 1.7, color: colors.textMuted },
+	'& dd': {
+		margin: `${spacing.md} 0 0`,
+		lineHeight: 1.7,
+		color: colors.textMuted,
+	},
 	'& .evaluation': {
 		display: 'grid',
 		gridTemplateColumns: '1fr 1.2fr',
-		gap: '5rem',
-		padding: '5rem 0',
+		gap: `calc(${spacing['2xl']} + ${spacing.xl})`,
+		padding: `calc(${spacing['2xl']} + ${spacing.xl}) 0`,
 	},
 	'& .evaluation p': { color: colors.textMuted },
-	'& ol': { margin: 0, paddingLeft: '1.6rem' },
-	'& li': { padding: '0 0 1.2rem 0.6rem', lineHeight: 1.6 },
+	'& ol': { margin: 0, paddingLeft: spacing.lg },
+	'& li': { padding: `0 0 ${spacing.md} ${spacing.sm}`, lineHeight: 1.6 },
 	'& li::marker': {
 		color: colors.primaryText,
 		fontFamily: typography.fontFamilyMono,
@@ -323,43 +332,46 @@ const styles: CSSObject = {
 	'& .trial': {
 		display: 'grid',
 		gridTemplateColumns: '1fr 1.2fr',
-		gap: '3rem',
-		padding: '2.5rem',
+		gap: spacing['2xl'],
+		padding: spacing['2xl'],
 		background: colors.primarySoft,
 		borderRadius: '1rem',
 		scrollMarginTop: '6rem',
 	},
 	'& .prompt': {
 		borderLeft: `2px solid ${colors.primary}`,
-		paddingLeft: '2rem',
+		paddingLeft: spacing.xl,
 	},
 	'& .prompt p': { marginTop: 0 },
 	'& .references': {
 		display: 'grid',
 		gridTemplateColumns: '1fr 1fr',
-		gap: '3rem',
-		paddingTop: '4rem',
+		gap: spacing['2xl'],
+		paddingTop: `calc(${spacing['2xl']} + ${spacing.md})`,
 	},
-	'& .references h2': { fontSize: '1.25rem', marginBottom: '1rem' },
+	'& .references h2': { fontSize: '1.25rem', marginBottom: spacing.md },
 	'& .references a': {
 		display: 'block',
-		padding: '0.45rem 0',
+		padding: `${spacing.sm} 0`,
 		fontSize: '0.9rem',
 	},
 	'@media (max-width: 760px)': {
-		padding: '2rem 1.25rem 4rem',
+		padding: `${spacing.xl} ${spacing.lg} calc(${spacing['2xl']} + ${spacing.md})`,
 		'& h1': { fontSize: '2.65rem' },
 		'& .opening, & .architecture, & .evaluation, & .trial, & .references, & dl':
-			{ gridTemplateColumns: '1fr', gap: '2rem' },
-		'& .opening': { marginBottom: '2rem' },
+			{ gridTemplateColumns: '1fr', gap: spacing.xl },
+		'& .opening': { marginBottom: spacing.xl },
 		'& .opening p:first-child': { marginTop: 0 },
-		'& .choices button': { padding: '1rem', fontSize: '0.9rem' },
-		'& .ownership-map': { padding: '1.25rem' },
-		'& .recommendation': { padding: '0 1.25rem 2rem' },
-		'& .endpoints': { gap: '0.5rem' },
-		'& .endpoints div': { padding: '0.8rem 0.5rem', fontSize: '0.8rem' },
-		'& .alternatives, & .evaluation': { padding: '3rem 0' },
-		'& .trial': { padding: '1.5rem' },
-		'& .prompt': { paddingLeft: '1rem' },
+		'& .choices button': { padding: spacing.md, fontSize: '0.9rem' },
+		'& .ownership-map': { padding: spacing.lg },
+		'& .recommendation': { padding: `0 ${spacing.lg} ${spacing.xl}` },
+		'& .endpoints': { gap: spacing.sm },
+		'& .endpoints div': {
+			padding: `${spacing.md} ${spacing.sm}`,
+			fontSize: '0.8rem',
+		},
+		'& .alternatives, & .evaluation': { padding: `${spacing['2xl']} 0` },
+		'& .trial': { padding: spacing.lg },
+		'& .prompt': { paddingLeft: spacing.md },
 	},
 }

@@ -3,5 +3,4 @@ import { loadPackageAppConnectedPeople } from '#start/server/package-app-connect
 export const connectedPeoplePageQuery = createPageQuery(
 	'loadPackageAppConnectedPeople',
 	loadPackageAppConnectedPeople,
-	{ freshAuthorization: true },
 )

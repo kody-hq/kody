@@ -2,7 +2,7 @@ import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import {
 	auditDatabaseFromEnv,
 	getRequestIp,
-	logAuditEvent,
+	deferAuditEvent,
 } from '#worker/audit-log.ts'
 import { mcpOauthScopes } from '#worker/mcp-oauth-scopes.ts'
 import { mcpOAuthResourceUri } from '#worker/oauth-provider-options.ts'
@@ -43,7 +43,7 @@ export const deviceGrantUnauthorizedClientMessage =
  * Scopes are the OIDC trio (ADR 0049). An omitted scope means all three, as on
  * `/oauth/authorize`.
  */
-export function resolveDeviceScopes(scope: string | null) {
+function resolveDeviceScopes(scope: string | null) {
 	const requested = (scope ?? '').split(/\s+/).filter(Boolean)
 	if (requested.length === 0)
 		return { ok: true as const, scopes: mcpOauthScopes }
@@ -97,7 +97,7 @@ export async function handleDeviceAuthorizationRequest(
 		return oauthErrorResponse('invalid_request', 'client_id is required.')
 	}
 	if (!isDeviceGrantClientAllowed(appOrigin, clientId)) {
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'oauth',
 			action: 'device_authorization',
@@ -152,7 +152,7 @@ export async function handleDeviceAuthorizationRequest(
 			503,
 		)
 	}
-	void logAuditEvent({
+	deferAuditEvent({
 		db: auditDatabaseFromEnv(env),
 		category: 'oauth',
 		action: 'device_authorization',

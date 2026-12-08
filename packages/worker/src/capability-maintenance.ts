@@ -3,6 +3,7 @@ import {
 	MaintenanceClientError,
 	MaintenanceFailureError,
 } from './maintenance-handler.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { getStaticRegistry } from './mcp/capabilities/registry.ts'
 import { reindexCapabilityVectors } from './mcp/capabilities/capability-reindex.ts'
 import { reindexJobVectors } from './jobs/job-reindex.ts'
@@ -268,7 +269,10 @@ export async function handleCapabilityReindexRequest(
 		secret: env.CAPABILITY_REINDEX_SECRET,
 		notConfiguredMessage: 'Capability reindex is not configured',
 		run: async () => {
-			const body = await request.json().catch(() => null)
+			const body = await request.json().catch((error: unknown) => {
+				reportHandledError('handle-capability-reindex-request-body-json', error)
+				return null
+			})
 			const parsed = parseCapabilityReindexBody(body)
 			if (!parsed.ok) {
 				throw new MaintenanceClientError(parsed.error)

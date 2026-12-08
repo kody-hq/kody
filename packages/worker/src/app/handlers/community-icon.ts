@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	buildCommunityIconFallbackSvg,
 	communityIconCacheControl,
@@ -8,10 +9,8 @@ import {
 import { getCommunityListingById } from '#worker/community/repo.ts'
 import { getCanonicalAppBaseUrl } from '#worker/app-base-url.ts'
 import { deferWork } from '#worker/deferred-work.ts'
-import {
-	anonymousHtmlEdgeCacheHeader,
-	workerDefaultCache,
-} from '#app/anonymous-html-edge-cache.ts'
+import { anonymousHtmlEdgeCacheHeader } from '#app/anonymous-html-edge-cache.ts'
+import { workerDefaultCache } from '#app/worker-default-cache.ts'
 
 type CommunityIconParams = { iconCommit: string; listingId: string }
 
@@ -43,7 +42,7 @@ export function buildCommunityIconCacheRequest(
 	})
 }
 
-export function isCommunityIconCacheStoreable(response: Response) {
+function isCommunityIconCacheStoreable(response: Response) {
 	return (
 		response.status === 200 &&
 		response.headers.get('Cache-Control') === communityIconCacheControl &&
@@ -94,7 +93,11 @@ export async function serveCommunityIconFromCache(input: {
 		input.env,
 		input.params,
 	)
-	const cached = await cache.match(cacheKey).catch(() => undefined)
+	const cached = await cache.match(cacheKey).catch((error: unknown) => {
+		// Hot path: one log per failed read, then the uncached fallback.
+		reportHandledError('serve-community-icon-from-cache-match', error)
+		return undefined
+	})
 	if (cached) return withIconCacheLookup(cached, 'HIT')
 
 	const response = await input.next()
@@ -102,7 +105,7 @@ export async function serveCommunityIconFromCache(input: {
 		const entry = buildSharedIconEntry(response.clone())
 		input.ctx.waitUntil(
 			cache.put(cacheKey, entry).catch((error: unknown) => {
-				console.debug('community-icon-cache-put-failed', error)
+				reportHandledError('serve-community-icon-from-cache-put', error)
 			}),
 		)
 	}

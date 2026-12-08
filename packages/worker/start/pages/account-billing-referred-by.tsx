@@ -1,19 +1,19 @@
 /** @jsxImportSource @emotion/react */
+import { Button } from '../components/button.tsx'
 import { useState } from 'react'
 import type { ReferredByState } from '#universal/referral-program.ts'
 import { spacing } from '#universal/styles/tokens.ts'
 import {
 	descriptionCss,
-	getPillButtonCss,
+	fieldCss,
+	fieldLabelCss,
 } from '#universal/styles/style-primitives.ts'
 import { requestAddReferrer } from '../billing-checkout.ts'
 import {
-	accountFieldCss,
-	accountFieldLabelCss,
-	accountInputCss,
 	AccountManagementMessage,
 	AccountManagementPanel,
 } from './account-management-components.tsx'
+import { Input } from '../components/input.tsx'
 
 /**
  * "Referred by" for an existing account. A referral, not a discount: it
@@ -33,8 +33,8 @@ export function ReferredByPanel(props: {
 	if (state.state === 'closed') return null
 
 	if (state.state === 'attributed') {
-		const who = state.referrerUsername
-			? `@${state.referrerUsername}`
+		const who = state.referrerHandle
+			? `@${state.referrerHandle}`
 			: 'Another Kody user'
 		return (
 			<AccountManagementPanel title="Referred by">
@@ -62,7 +62,7 @@ export function ReferredByPanel(props: {
 		}
 		setState({
 			state: 'attributed',
-			referrerUsername: result.referrerUsername,
+			referrerHandle: result.referrerHandle,
 			status: 'pending',
 		})
 	}
@@ -70,7 +70,7 @@ export function ReferredByPanel(props: {
 	return (
 		<AccountManagementPanel
 			title="Referred by"
-			description="Did someone send you to Kody? Add their username or referral link within 72 hours of signing up, before your first paid invoice. This credits them: once you both verify your email and that invoice is paid, you each get one month of Pro. It is not a promo code and takes nothing off your price. It can be set once."
+			description="Did someone send you to Kody? Add their username, organization handle, or referral link within 72 hours of signing up, before your first paid invoice. Once you both verify your email and that invoice is paid, you get one month of Pro on your personal account, and so does the referrer: a username credits that person's personal account, an organization handle credits that organization. It is not a promo code and takes nothing off your price. It can be set once."
 		>
 			<form
 				css={{ display: 'grid', gap: spacing.sm }}
@@ -79,9 +79,9 @@ export function ReferredByPanel(props: {
 					void submit()
 				}}
 			>
-				<div css={accountFieldCss}>
-					<label htmlFor="referred-by" css={accountFieldLabelCss}>
-						Referrer's username or link
+				<div css={fieldCss}>
+					<label htmlFor="referred-by" css={fieldLabelCss}>
+						Referrer's username, organization, or link
 					</label>
 					<div
 						css={{
@@ -91,7 +91,7 @@ export function ReferredByPanel(props: {
 							alignItems: 'center',
 						}}
 					>
-						<input
+						<Input
 							id="referred-by"
 							type="text"
 							name="referred-by"
@@ -100,17 +100,16 @@ export function ReferredByPanel(props: {
 							maxLength={256}
 							placeholder="@username or kody.codes/?ref=username"
 							value={referrer}
-							data-field-ring
-							css={{ ...accountInputCss, flex: '1 1 16rem' }}
+							css={{ flex: '1 1 16rem' }}
 							onChange={(event) => setReferrer(event.currentTarget.value)}
 						/>
-						<button
+						<Button
 							type="submit"
 							disabled={pending || !referrer.trim()}
-							css={getPillButtonCss({ size: 'sm' })}
+							variant="primary"
 						>
 							{pending ? 'Saving…' : 'Save referrer'}
-						</button>
+						</Button>
 					</div>
 				</div>
 				{error ? (

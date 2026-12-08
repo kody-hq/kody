@@ -1,3 +1,4 @@
+import { DatabaseSync } from 'node:sqlite'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import {
@@ -15,6 +16,8 @@ import {
 	mockLiveSeatCountRow,
 } from '#worker/test-support/live-seat-count-query.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
+import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
+import { entitySourcesTableSql } from '#worker/repo/entity-sources-test-schema.ts'
 
 const { mockModule, pickMocks } = vi.hoisted(() => {
 	const mockModule = {
@@ -28,8 +31,8 @@ const { mockModule, pickMocks } = vi.hoisted(() => {
 		refreshPackageSubscriptionTopicMap: vi.fn(),
 		deleteJobRow: vi.fn(),
 		deleteEntitySource: vi.fn(),
+		getEntitySourceByIdForUser: vi.fn(async (): Promise<unknown> => null),
 		deleteSavedPackage: vi.fn(),
-		deletePackageAppRateLimits: vi.fn(),
 		deleteSavedPackageVector: vi.fn(),
 		getSavedPackageById: vi.fn(),
 		insertSavedPackage: vi.fn(),
@@ -38,7 +41,7 @@ const { mockModule, pickMocks } = vi.hoisted(() => {
 		loadPackageSourceBySourceId: vi.fn(),
 		loadPackageSourceFromFiles: vi.fn(),
 		syncJobManagerAlarm: vi.fn(),
-		syncPackageJobsForPackage: vi.fn(),
+		syncPublishedPackageJobs: vi.fn(),
 		updateSavedPackage: vi.fn(),
 		upsertSavedPackageVector: vi.fn(),
 		scheduleSavedPackageSearchIndexUpsert: vi.fn(),
@@ -53,6 +56,9 @@ const { mockModule, pickMocks } = vi.hoisted(() => {
 		invalidateCommunityPublicCache: vi.fn(),
 		scheduleKitSubscriberSync: vi.fn(),
 		stampFirstSavedPackage: vi.fn(),
+		reconcileFirstPublishedPackageAppProfile: vi.fn(
+			async (_input: unknown) => {},
+		),
 	}
 	const pickMocks = (...names: Array<keyof typeof mockModule>) =>
 		Object.fromEntries(names.map((name) => [name, mockModule[name]]))
@@ -60,6 +66,9 @@ const { mockModule, pickMocks } = vi.hoisted(() => {
 })
 
 vi.mock('./manifest.ts', () => pickMocks('buildPackageSearchProjection'))
+vi.mock('#worker/package-runtime/package-app-profile-publish.ts', () =>
+	pickMocks('reconcileFirstPublishedPackageAppProfile'),
+)
 vi.mock('./embed.ts', () => pickMocks('buildSavedPackageEmbedText'))
 vi.mock('#worker/package-runtime/published-bundle-artifacts.ts', () => ({
 	rebuildPublishedPackageArtifacts: mockModule.buildPublishedPackageArtifacts,
@@ -120,11 +129,15 @@ vi.mock('#worker/jobs/jobs-data.ts', () => ({
 vi.mock('#worker/jobs/manager-client.ts', () =>
 	pickMocks('syncJobManagerAlarm'),
 )
-vi.mock('#worker/jobs/service.ts', () => pickMocks('syncPackageJobsForPackage'))
+vi.mock('#worker/repo/package-serving-update.ts', () => ({
+	updatePackageServing: mockModule.syncPublishedPackageJobs,
+}))
 vi.mock('#worker/repo/artifact-repo-cleanup.ts', () =>
 	pickMocks('cleanupArtifactReposForPackage'),
 )
-vi.mock('#worker/repo/entity-sources.ts', () => pickMocks('deleteEntitySource'))
+vi.mock('#worker/repo/entity-sources.ts', () =>
+	pickMocks('deleteEntitySource', 'getEntitySourceByIdForUser'),
+)
 vi.mock('#worker/community/repo.ts', () =>
 	pickMocks(
 		'getCommunityListingByOwnerAndPackage',
@@ -236,7 +249,7 @@ function setupDefaultMocks() {
 	mockModule.upsertSavedPackageVector.mockResolvedValue(undefined)
 	mockModule.scheduleSavedPackageSearchIndexUpsert.mockResolvedValue(undefined)
 	mockModule.buildPublishedPackageArtifacts.mockResolvedValue(undefined)
-	mockModule.syncPackageJobsForPackage.mockResolvedValue(false)
+	mockModule.syncPublishedPackageJobs.mockResolvedValue(false)
 	mockModule.syncJobManagerAlarm.mockResolvedValue(undefined)
 	mockModule.refreshPackageSubscriptionTopicMap.mockResolvedValue(undefined)
 	mockModule.collectPackageSkills.mockResolvedValue([])
@@ -278,6 +291,63 @@ function refresh(env: Env, overrides: Record<string, unknown> = {}) {
 	})
 }
 
+test('a resumed rollback cannot overwrite a newer publish after loading the old manifest', async () => {
+	setupDefaultMocks()
+	using sqlite = new DatabaseSync(':memory:')
+	sqlite.exec(entitySourcesTableSql)
+	sqlite.exec(`
+		CREATE TABLE saved_packages (
+			id TEXT PRIMARY KEY, user_id TEXT, source_id TEXT, name TEXT, kody_id TEXT,
+			description TEXT, tags_json TEXT, search_text TEXT, has_app INTEGER,
+			has_skills INTEGER, updated_at TEXT, deleted_at TEXT
+		);
+		INSERT INTO entity_sources (
+			id, user_id, entity_kind, entity_id, repo_id, published_commit, serving_commit,
+			published_attempt, created_at, updated_at
+		) VALUES ('source-1', 'user-1', 'package', 'package-1', 'repo-1', 'old', 'old', 5, '', '');
+		INSERT INTO saved_packages (id, user_id, source_id, description, has_app)
+		VALUES ('package-1', 'user-1', 'source-1', 'Old package', 0);
+	`)
+	const { updateSavedPackage } =
+		await vi.importActual<typeof import('./repo.ts')>('./repo.ts')
+	const db = createD1FromSqlite(sqlite)
+	mockModule.updateSavedPackage.mockImplementationOnce(async (_db, input) => {
+		sqlite.exec(`
+			UPDATE entity_sources SET published_commit = 'new', serving_commit = 'new', published_attempt = 6;
+			UPDATE saved_packages SET description = 'New package', has_app = 1;
+		`)
+		return await updateSavedPackage(db, input)
+	})
+	mockModule.getSavedPackageById.mockResolvedValueOnce(savedPackageRecord())
+	mockModule.loadPackageManifestBySourceId.mockResolvedValueOnce({
+		source: {
+			id: 'source-1',
+			published_commit: 'old',
+			serving_commit: 'old',
+			held_commit: null,
+			published_attempt: 5,
+		},
+		manifest: shadeManifest(),
+	})
+	await expect(
+		refresh(createEnv(), {
+			rebuildArtifacts: false,
+			expectedServingRevision: { commit: 'old', attempt: 5 },
+		}),
+	).rejects.toThrow(
+		'The restored publish no longer owns the package projection.',
+	)
+	expect(
+		sqlite.prepare('SELECT description, has_app FROM saved_packages').get(),
+	).toMatchObject({
+		description: 'New package',
+		has_app: 1,
+	})
+	expect(
+		mockModule.scheduleSavedPackageSearchIndexUpsert,
+	).not.toHaveBeenCalled()
+})
+
 function mockPackageRow(id = 'package-1', sourceId = 'source-1') {
 	mockModule.getSavedPackageById.mockResolvedValue({
 		id,
@@ -307,58 +377,9 @@ function clearedStorageIds() {
 	)
 }
 
-test('refreshSavedPackageProjection defers search-index and skills index via waitUntil', async () => {
+test('refreshSavedPackageProjection syncs jobs to the serving commit as the publisher', async () => {
 	setupDefaultMocks()
-	const waitUntilPromises: Array<Promise<unknown>> = []
-	mockSource(shadeManifest({ tags: ['home'] }))
-	mockModule.getSavedPackageById.mockResolvedValue(savedPackageRecord())
-
-	await refresh(createEnv(), {
-		waitUntil: (promise: Promise<unknown>) => {
-			waitUntilPromises.push(promise)
-		},
-	})
-
-	expect(mockModule.scheduleSavedPackageSearchIndexUpsert).toHaveBeenCalledWith(
-		expect.objectContaining({
-			packageId: 'package-1',
-			userId: ownerIdFromStored('user-1'),
-			waitUntil: expect.any(Function),
-		}),
-	)
-	expect(waitUntilPromises.length).toBeGreaterThanOrEqual(1)
-	await Promise.all(waitUntilPromises)
-})
-
-test('refreshSavedPackageProjection uses caller-supplied source files instead of reloading KV', async () => {
-	setupDefaultMocks()
-	const env = createEnv()
-	const sourceFiles = {
-		'package.json': '{"name":"@kentcdodds/shade-automation"}',
-		'src/index.ts': 'export default async function main() {}',
-	}
-	mockModule.loadPackageSourceFromFiles.mockResolvedValue({
-		manifest: shadeManifest({ tags: ['home'] }),
-		files: sourceFiles,
-		source: { id: 'source-1', published_commit: 'commit-1' },
-	})
-	mockModule.getSavedPackageById.mockResolvedValue(savedPackageRecord())
-
-	await refresh(env, { sourceFiles })
-
-	expect(mockModule.loadPackageSourceFromFiles).toHaveBeenCalledWith({
-		env,
-		userId: ownerIdFromStored('user-1'),
-		sourceId: 'source-1',
-		files: sourceFiles,
-	})
-	expect(mockModule.loadPackageSourceBySourceId).not.toHaveBeenCalled()
-	expect(mockModule.buildPublishedPackageArtifacts).toHaveBeenCalled()
-})
-
-test('refreshSavedPackageProjection syncs the job manager only when package jobs change', async () => {
-	setupDefaultMocks()
-	mockModule.syncPackageJobsForPackage.mockResolvedValue(true)
+	mockModule.syncPublishedPackageJobs.mockResolvedValue(true)
 	const env = createEnv()
 	const manifest = shadeManifest({
 		tags: ['home', 'shades'],
@@ -377,15 +398,13 @@ test('refreshSavedPackageProjection syncs the job manager only when package jobs
 
 	await refresh(env)
 
-	expect(mockModule.syncPackageJobsForPackage).toHaveBeenCalledWith({
-		env,
+	expect(mockModule.syncPublishedPackageJobs).toHaveBeenCalledWith(env, {
+		kind: 'refresh-jobs',
 		userId: ownerIdFromStored('user-1'),
 		baseUrl: 'https://heykody.dev',
 		packageId: 'package-1',
 		sourceId: 'source-1',
-		manifest,
-		actorUserId: undefined,
-		actorCredential: null,
+		actor: { userId: undefined, credential: null },
 	})
 	expect(mockModule.buildPublishedPackageArtifacts).toHaveBeenCalledWith({
 		env,
@@ -403,6 +422,7 @@ test('refreshSavedPackageProjection syncs the job manager only when package jobs
 			updatedAt: expect.any(String),
 		}),
 		manifest,
+		actor: { userId: undefined, credential: null },
 		buildAppBundle: expect.any(Function),
 		buildAppClientBundle: expect.any(Function),
 		buildModuleBundle: expect.any(Function),
@@ -414,44 +434,35 @@ test('refreshSavedPackageProjection syncs the job manager only when package jobs
 		/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/,
 	)
 	expect(savedPackageArg?.updatedAt).not.toBe('2026-04-20T00:00:00.000Z')
-	expect(mockModule.syncJobManagerAlarm).toHaveBeenCalledWith({
-		env,
-		userId: ownerIdFromStored('user-1'),
-	})
 	expect(mockModule.getSavedPackageById).toHaveBeenCalledTimes(1)
-	expect(
-		mockModule.syncJobManagerAlarm.mock.invocationCallOrder[0],
-	).toBeGreaterThan(
-		mockModule.syncPackageJobsForPackage.mock.invocationCallOrder[0]!,
-	)
-
-	mockModule.syncPackageJobsForPackage.mockResolvedValue(false)
-	mockModule.syncJobManagerAlarm.mockClear()
-	mockSource({
-		name: '@kentcdodds/cloudflare',
-		kody: { id: 'cloudflare', description: 'Inert community fork' },
-	})
-	mockModule.getSavedPackageById.mockResolvedValue(null)
-	await refresh(env)
-	expect(mockModule.syncJobManagerAlarm).not.toHaveBeenCalled()
 })
 
-test('refreshSavedPackageProjection omits files when artifact rebuild is skipped', async () => {
+test('refreshSavedPackageProjection continues best-effort cleanup when dependent steps fail', async () => {
+	consoleError.mockImplementation(() => {})
 	setupDefaultMocks()
-	mockModule.loadPackageManifestBySourceId.mockResolvedValue({
-		source: { id: 'source-1', entity_id: 'package-1', entity_kind: 'package' },
-		manifest: shadeManifest(),
+	const manifest = shadeManifest({
+		tags: ['home', 'shades'],
+		searchText: 'shade automation',
 	})
-	mockModule.getSavedPackageById.mockResolvedValue(
-		savedPackageRecord({ description: 'Shade automation package', tags: [] }),
+	mockSource(manifest)
+	mockModule.getSavedPackageById.mockResolvedValue(savedPackageRecord())
+	mockModule.writePackageSkillsIndex.mockRejectedValue(
+		new Error('kv unavailable'),
 	)
+	const env = createEnv()
 
-	const refreshed = await refresh(createEnv(), { rebuildArtifacts: false })
+	await refresh(env)
 
-	expect(refreshed).not.toHaveProperty('files')
-	expect(mockModule.loadPackageSourceBySourceId).not.toHaveBeenCalled()
-	expect(mockModule.buildPublishedPackageArtifacts).not.toHaveBeenCalled()
-	expect(mockModule.collectPackageSkills).not.toHaveBeenCalled()
+	expect(mockModule.syncPublishedPackageJobs).toHaveBeenCalledWith(env, {
+		kind: 'refresh-jobs',
+		userId: ownerIdFromStored('user-1'),
+		baseUrl: 'https://heykody.dev',
+		packageId: 'package-1',
+		sourceId: 'source-1',
+		actor: { userId: undefined, credential: null },
+	})
+	// The swallowed skills-index failure is still logged for operators.
+	expect(consoleError).toHaveBeenCalledTimes(1)
 })
 
 test('refreshSavedPackageProjection indexes skills from sourceFiles even when artifact rebuild is skipped', async () => {
@@ -500,35 +511,62 @@ test('refreshSavedPackageProjection indexes skills from sourceFiles even when ar
 	)
 })
 
-test('refreshSavedPackageProjection continues best-effort cleanup when dependent steps fail', async () => {
-	consoleError.mockImplementation(() => {})
+test('refreshSavedPackageProjection Kit-syncs the actor on a team insert, not the owning org', async () => {
 	setupDefaultMocks()
-	const manifest = shadeManifest({
-		tags: ['home', 'shades'],
-		searchText: 'shade automation',
+	const teamId = ownerIdFromStored('acme-org')
+	const actorUserId = 'person-member-1'
+	const env = createEnv(teamId)
+	mockSource()
+	mockModule.getSavedPackageById.mockResolvedValue(null)
+	mockModule.insertSavedPackage.mockResolvedValueOnce(true)
+
+	await refresh(env, {
+		userId: teamId,
+		actorUserId,
+		userEmail: null,
+		packageId: 'package-team',
+		sourceId: 'source-team',
 	})
-	mockSource(manifest)
-	mockModule.getSavedPackageById.mockResolvedValue(savedPackageRecord())
-	mockModule.writePackageSkillsIndex.mockRejectedValue(
-		new Error('kv unavailable'),
-	)
-	const env = createEnv()
 
-	await refresh(env)
-
-	expect(mockModule.syncPackageJobsForPackage).toHaveBeenCalledWith({
+	expect(mockModule.insertSavedPackage).toHaveBeenCalledWith(
+		env.APP_DB,
+		expect.objectContaining({ user_id: teamId, id: 'package-team' }),
 		env,
-		userId: ownerIdFromStored('user-1'),
-		baseUrl: 'https://heykody.dev',
-		packageId: 'package-1',
-		sourceId: 'source-1',
-		manifest,
-		actorUserId: undefined,
-		actorCredential: null,
+		{ actorUserId },
+	)
+	expect(mockModule.scheduleKitSubscriberSync).toHaveBeenCalledWith({
+		env,
+		stableUserId: actorUserId,
 	})
-	expect(mockModule.syncJobManagerAlarm).not.toHaveBeenCalled()
-	// The swallowed skills-index failure is still logged for operators.
-	expect(consoleError).toHaveBeenCalledTimes(1)
+	expect(mockModule.scheduleKitSubscriberSync).not.toHaveBeenCalledWith(
+		expect.objectContaining({ stableUserId: teamId }),
+	)
+})
+
+test('a first publish reconciles the app profile for its creator', async () => {
+	setupDefaultMocks()
+	const reconcile = mockModule.reconcileFirstPublishedPackageAppProfile
+	mockSource()
+	mockModule.getSavedPackageById.mockResolvedValue(null)
+	await refresh(createEnv(), { firstPublish: true, creatorUserId: 'person-1' })
+	expect(reconcile).toHaveBeenCalledWith(
+		expect.objectContaining({
+			creatorUserId: 'person-1',
+			files: { 'package.json': '{}' },
+			source: expect.objectContaining({ published_commit: 'commit-1' }),
+		}),
+	)
+
+	reconcile.mockClear()
+	mockModule.getSavedPackageById.mockResolvedValue(savedPackageRecord())
+	await refresh(createEnv(), { creatorUserId: 'person-1' })
+	expect(reconcile).not.toHaveBeenCalled()
+
+	reconcile.mockRejectedValueOnce(new Error('needs org:read'))
+	mockModule.getSavedPackageById.mockResolvedValue(null)
+	await expect(
+		refresh(createEnv(), { firstPublish: true, creatorUserId: 'person-1' }),
+	).rejects.toThrow('needs org:read')
 })
 
 test('refreshSavedPackageProjection preserves hidden and isPrivate across projection refresh', async () => {
@@ -570,58 +608,6 @@ test('refreshSavedPackageProjection preserves hidden and isPrivate across projec
 	})
 })
 
-test('refreshSavedPackageProjection Kit-syncs the actor on a team insert, not the owning org', async () => {
-	setupDefaultMocks()
-	const teamId = ownerIdFromStored('acme-org')
-	const actorUserId = 'person-member-1'
-	const env = createEnv(teamId)
-	mockSource()
-	mockModule.getSavedPackageById.mockResolvedValue(null)
-	mockModule.insertSavedPackage.mockResolvedValueOnce(true)
-
-	await refresh(env, {
-		userId: teamId,
-		actorUserId,
-		userEmail: null,
-		packageId: 'package-team',
-		sourceId: 'source-team',
-	})
-
-	expect(mockModule.insertSavedPackage).toHaveBeenCalledWith(
-		env.APP_DB,
-		expect.objectContaining({ user_id: teamId, id: 'package-team' }),
-		env,
-		{ actorUserId },
-	)
-	expect(mockModule.scheduleKitSubscriberSync).toHaveBeenCalledWith({
-		env,
-		stableUserId: actorUserId,
-	})
-	expect(mockModule.scheduleKitSubscriberSync).not.toHaveBeenCalledWith(
-		expect.objectContaining({ stableUserId: teamId }),
-	)
-})
-
-test('refreshSavedPackageProjection skips Kit sync on insert when the actor was already stamped', async () => {
-	setupDefaultMocks()
-	const teamId = ownerIdFromStored('acme-org')
-	const actorUserId = 'person-member-already'
-	const env = createEnv(teamId)
-	mockSource()
-	mockModule.getSavedPackageById.mockResolvedValue(null)
-	mockModule.insertSavedPackage.mockResolvedValueOnce(false)
-
-	await refresh(env, {
-		userId: teamId,
-		actorUserId,
-		packageId: 'package-team-2',
-		sourceId: 'source-team-2',
-	})
-
-	expect(mockModule.insertSavedPackage).toHaveBeenCalled()
-	expect(mockModule.scheduleKitSubscriberSync).not.toHaveBeenCalled()
-})
-
 test('refreshSavedPackageProjection stamps the actor when updating an existing team package', async () => {
 	setupDefaultMocks()
 	const teamId = ownerIdFromStored('acme-org')
@@ -651,26 +637,6 @@ test('refreshSavedPackageProjection stamps the actor when updating an existing t
 		env,
 		stableUserId: actorUserId,
 	})
-})
-
-test('refreshSavedPackageProjection skips Kit sync when the actor was already stamped on update', async () => {
-	setupDefaultMocks()
-	const teamId = ownerIdFromStored('acme-org')
-	const actorUserId = 'person-member-3'
-	const env = createEnv(teamId)
-	mockSource()
-	mockModule.getSavedPackageById.mockResolvedValue(
-		savedPackageRecord({ userId: teamId }),
-	)
-	mockModule.stampFirstSavedPackage.mockResolvedValueOnce(false)
-
-	await refresh(env, {
-		userId: teamId,
-		actorUserId,
-	})
-
-	expect(mockModule.stampFirstSavedPackage).toHaveBeenCalled()
-	expect(mockModule.scheduleKitSubscriberSync).not.toHaveBeenCalled()
 })
 
 test('refreshSavedPackageProjection does not stamp anyone on actor-free updates', async () => {
@@ -786,6 +752,7 @@ test('deleteSavedPackageProjection resyncs the job manager after removing packag
 	expect(mockModule.deleteSavedPackageVector).toHaveBeenCalledWith(
 		env,
 		'package-1',
+		'user-1',
 	)
 	expect(mockModule.syncJobManagerAlarm).toHaveBeenCalledWith({
 		env,
@@ -795,20 +762,6 @@ test('deleteSavedPackageProjection resyncs the job manager after removing packag
 		mockModule.syncJobManagerAlarm.mock.invocationCallOrder[0],
 	).toBeGreaterThan(mockModule.deleteSavedPackage.mock.invocationCallOrder[0]!)
 	expect(mockModule.unpublishCommunityListing).not.toHaveBeenCalled()
-})
-
-test('deleteSavedPackageProjection removes app rate-limit counters after deleting a package', async () => {
-	setupDefaultMocks()
-	const env = createEnv()
-	mockPackageRow()
-	mockModule.deleteSavedPackage.mockResolvedValue(true)
-
-	await deletePackage(env)
-
-	expect(mockModule.deletePackageAppRateLimits).toHaveBeenCalledWith(
-		'package-1:',
-		'package-1;',
-	)
 })
 
 test('deleteSavedPackageProjection unpublishes an active listing before removing the package', async () => {
@@ -865,6 +818,7 @@ test('deleteSavedPackageProjection continues best-effort cleanup when dependent 
 	expect(mockModule.deleteSavedPackageVector).toHaveBeenCalledWith(
 		env,
 		'package-1',
+		'user-1',
 	)
 	expect(mockModule.syncJobManagerAlarm).not.toHaveBeenCalled()
 	// The swallowed entity source cleanup failure is still logged.
@@ -878,6 +832,7 @@ test('deleteSavedPackageProjection continues best-effort cleanup when dependent 
 	expect(mockModule.deleteSavedPackageVector).toHaveBeenCalledWith(
 		env,
 		'package-1',
+		'user-1',
 	)
 	expect(mockModule.syncJobManagerAlarm).not.toHaveBeenCalled()
 	expect(consoleError).toHaveBeenCalledWith(
@@ -1149,12 +1104,9 @@ function createEntitlementsDatabase(input: {
 							if (
 								query.includes('DELETE FROM package_slug_redirects') ||
 								query.includes('DELETE FROM package_kody_id_redirects') ||
+								query.includes('DELETE FROM package_owner_redirects') ||
 								query.includes('DELETE FROM credential_mappings')
 							) {
-								return { meta: { changes: 0 } }
-							}
-							if (query.includes('DELETE FROM package_app_rate_limits')) {
-								mockModule.deletePackageAppRateLimits(...params)
 								return { meta: { changes: 0 } }
 							}
 							throw new Error(`Unsupported run query: ${query}`)

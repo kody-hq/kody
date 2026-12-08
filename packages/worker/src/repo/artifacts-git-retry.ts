@@ -22,7 +22,7 @@ import {
  * app-logic defect we can fix in-repo. Call sites that fetch then read
  * must keep both steps inside `runArtifactsGitWithRetry`.
  */
-export const artifactsGitHttpRetryDelaysMs = [50, 150] as const
+const artifactsGitHttpRetryDelaysMs = [50, 150] as const
 
 /**
  * Status class for exhausted Artifacts git failures after call-site retries.
@@ -34,16 +34,9 @@ export type ArtifactsGitExhaustedStatusClass =
 	| 'http_429'
 	| 'packfile_corruption'
 	| 'timeout'
+	| 'network'
 	| 'missing_object'
 	| 'unknown'
-
-/**
- * Legacy constant kept for message-substring detectors (for example vendor
- * outage heuristics). Prefer `ArtifactsGitUnavailableError` / `toApiError`
- * for new call sites — exhausted failures no longer tell callers to retry.
- */
-export const artifactsGitTemporarilyUnavailableMessage =
-	'The package source is temporarily unavailable. Retry the call.'
 
 const artifactsGitWrappedFailureMessagePattern =
 	/^Artifacts (?:listServerRefs|git fetch|git clone) failed for /i
@@ -53,7 +46,7 @@ const artifactsGitWrappedFailureMessagePattern =
  * way retries cannot fix). Includes a report id and a coarse upstream class so
  * bug reports can be traced without leaking remotes or hosts.
  */
-export function buildArtifactsGitUnavailableMessage(input: {
+function buildArtifactsGitUnavailableMessage(input: {
 	reportId: string
 	statusClass: ArtifactsGitExhaustedStatusClass
 }) {
@@ -61,7 +54,7 @@ export function buildArtifactsGitUnavailableMessage(input: {
 	return `The package source could not be read after retries (${classLabel}). Report id: ${input.reportId}.`
 }
 
-export function artifactsGitStatusClassLabel(
+function artifactsGitStatusClassLabel(
 	statusClass: ArtifactsGitExhaustedStatusClass,
 ) {
 	switch (statusClass) {
@@ -73,6 +66,8 @@ export function artifactsGitStatusClassLabel(
 			return 'corrupt pack'
 		case 'timeout':
 			return 'read timeout'
+		case 'network':
+			return 'network connection lost'
 		case 'missing_object':
 			return 'missing object or ref'
 		case 'unknown':
@@ -111,7 +106,7 @@ export function isArtifactsGitMissingObjectError(error: unknown) {
 	return false
 }
 
-export function isArtifactsGitWrappedFailureMessage(message: string) {
+function isArtifactsGitWrappedFailureMessage(message: string) {
 	return artifactsGitWrappedFailureMessagePattern.test(message.trim())
 }
 
@@ -133,6 +128,9 @@ export function classifyArtifactsGitExhaustedFailure(error: unknown): {
 	}
 	if (isArtifactsGitTimeoutError(error)) {
 		return { statusClass: 'timeout', httpStatus }
+	}
+	if (isArtifactsGitNetworkLossError(error)) {
+		return { statusClass: 'network', httpStatus }
 	}
 	if (isArtifactsGitMissingObjectError(error)) {
 		return { statusClass: 'missing_object', httpStatus }
@@ -243,7 +241,7 @@ export function isTransientArtifactsGitHttpError(error: unknown) {
  * is unique to that check; match it anywhere in the cause chain so HTTP-200
  * corrupt packs and 5xx-interrupted uploads both retry.
  */
-export function isIsomorphicGitPackfileCorruptionMessage(message: string) {
+function isIsomorphicGitPackfileCorruptionMessage(message: string) {
 	return /Packfile payload corrupted/i.test(message)
 }
 
@@ -280,11 +278,37 @@ export function isArtifactsGitTimeoutError(error: unknown) {
 	return false
 }
 
+const networkConnectionLostPattern =
+	/^(?:Error:\s*)?Network connection lost\.?$/i
+
+const wrappedNetworkConnectionLostPattern =
+	/:\s*(?:Error:\s*)?Network connection lost\.?$/i
+
+/**
+ * The Workers runtime dropped the connection mid git request (KODY-DW). The
+ * bare sentence is the same one a D1 binding reports, so outside a git
+ * operation only the Artifacts wrapper tells the two apart. A wrapper that
+ * crossed a sandbox boundary keeps only its message, so the wrapped sentence
+ * counts too.
+ */
+function isArtifactsGitNetworkLossError(error: unknown) {
+	return getErrorCauseChain(error).some((entry) => {
+		if (!(entry instanceof Error)) return false
+		const message = entry.message.trim()
+		return (
+			networkConnectionLostPattern.test(message) ||
+			(isArtifactsGitWrappedFailureMessage(message) &&
+				wrappedNetworkConnectionLostPattern.test(message))
+		)
+	})
+}
+
 export function isTransientArtifactsGitError(error: unknown) {
 	return (
 		isTransientArtifactsGitHttpError(error) ||
 		isIsomorphicGitPackfileCorruptionError(error) ||
-		isArtifactsGitTimeoutError(error)
+		isArtifactsGitTimeoutError(error) ||
+		isArtifactsGitNetworkLossError(error)
 	)
 }
 
@@ -321,7 +345,7 @@ export function isArtifactsGitTransientErrorMessage(message: string) {
 	)
 }
 
-export function isArtifactsGitTimeoutMessage(message: string) {
+function isArtifactsGitTimeoutMessage(message: string) {
 	return /Artifacts git request timed out after \d+ms/.test(message)
 }
 
@@ -345,6 +369,12 @@ export function isArtifactsGitTransientRemapError(error: unknown) {
 		)
 	) {
 		return false
+	}
+	if (
+		isArtifactsGitWrappedFailureError(error) &&
+		isArtifactsGitNetworkLossError(error)
+	) {
+		return true
 	}
 	return chain.some((entry) => {
 		if (!(entry instanceof Error)) return false

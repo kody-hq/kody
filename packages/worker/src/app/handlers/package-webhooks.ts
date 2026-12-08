@@ -1,6 +1,7 @@
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
+import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import {
 	loadPackageWebhooksData,
 	packageWebhookItemId,
@@ -10,12 +11,20 @@ import { isMcpCallerError, McpCallerError } from '#mcp/caller-error.ts'
 import {
 	auditDatabaseFromEnv,
 	getRequestIp,
+	deferAuditEvent,
 	logAuditEvent,
 } from '#worker/audit-log.ts'
-import { normalizeUsername } from '#worker/identity/username.ts'
+import {
+	checkPermission,
+	computeEffectivePermissions,
+	packageResource,
+} from '#worker/authorization/authorize.ts'
+import { loadOrgBindingForSlug } from '#worker/orgs/repo.ts'
+import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 import { operationResult } from '../operation-result.ts'
 import { resolveSavedPackage } from '#worker/package-invocations/module-artifacts.ts'
 import {
+	deleteOrphanedWebhookEndpointForUser,
 	isWebhookUrlMinted,
 	mintWebhookUrlForUser,
 	revealWebhookUrlForWebsite,
@@ -36,6 +45,12 @@ type AuthenticatedUser = WebhooksUser &
 		'email' | 'request'
 	>
 
+/**
+ * The package's webhooks as the signed-in person sees them, bound to the
+ * `:username` org. Not found when they cannot read the package there;
+ * forbidden when they can read it but lack Owner or Manage access, since the
+ * URLs are credentials.
+ */
 async function authorizePackageWebhooks(
 	request: Request,
 	params: { username: string; kodyId: string },
@@ -45,21 +60,44 @@ async function authorizePackageWebhooks(
 	if (!user) {
 		return { status: 401 as const, error: 'Unauthorized.' }
 	}
-	if (normalizeUsername(params.username) !== normalizeUsername(user.username)) {
-		return { status: 404 as const, error: 'Package not found.' }
-	}
+	const notFound = { status: 404 as const, error: 'Package not found.' }
+	const binding = await loadOrgBindingForSlug(
+		env.APP_DB,
+		user.mcpUser.userId,
+		params.username,
+	)
+	if (!binding) return notFound
 	const savedPackage = await resolveSavedPackage({
 		db: env.APP_DB,
-		userId: ownerIdFromCaller({
-			request: user.request,
-			user: user.mcpUser,
-		}),
+		userId: binding.org.id,
 		packageIdOrKodyId: params.kodyId.trim(),
 	})
-	if (!savedPackage) {
-		return { status: 404 as const, error: 'Package not found.' }
+	if (!savedPackage) return notFound
+	const boundRequest = deriveRequestContext({
+		user: user.mcpUser,
+		source: { kind: 'session' },
+		orgBinding: binding,
+	})
+	const access = await computeEffectivePermissions({
+		env,
+		request: boundRequest,
+	})
+	const resource = packageResource(savedPackage)
+	if (!checkPermission(access, 'package:read', resource).allowed) {
+		return notFound
 	}
-	return { status: 200 as const, user, packageKodyId: savedPackage.kodyId }
+	if (!checkPermission(access, 'package:manage_access', resource).allowed) {
+		return {
+			status: 403 as const,
+			error:
+				'Only org Owners and people with Manage access on this package can see its webhooks.',
+		}
+	}
+	return {
+		status: 200 as const,
+		user: { ...user, request: boundRequest },
+		packageKodyId: savedPackage.kodyId,
+	}
 }
 
 export async function readPackageWebhooksData(
@@ -121,6 +159,62 @@ export function revealPackageWebhook(input: PackageWebhookInput) {
 		approvalUrl: null,
 	}))
 }
+/** Same access as the rest of this page: org Owners and package managers. */
+export async function removeOrphanedPackageWebhookEndpoint(input: {
+	request: Request
+	params: { username: string; kodyId: string }
+	env: Env
+	endpointId: string
+}) {
+	const { request, params, env } = input
+	const access = await authorizePackageWebhooks(request, params, env)
+	if (access.status !== 200)
+		return operationResult({ ok: false, error: access.error }, access.status)
+	const { user, packageKodyId } = access
+	const endpointId = input.endpointId.trim()
+	const audit = (result: 'success' | 'failure', reason?: string) =>
+		logAuditEvent({
+			db: auditDatabaseFromEnv(env),
+			category: 'account',
+			action: 'webhook_endpoint_delete',
+			result,
+			email: user.email,
+			ip: getRequestIp(request) ?? undefined,
+			path: new URL(request.url).pathname,
+			reason: [
+				`package=${packageKodyId}`,
+				`endpoint=${endpointId}`,
+				...(reason ? [reason] : []),
+			].join(' '),
+		})
+	const failure = 'Unable to remove the webhook URL.'
+	try {
+		const removed = await deleteOrphanedWebhookEndpointForUser({
+			env,
+			request: user.request,
+			baseUrl: getAppBaseUrl({ env, requestUrl: request.url }),
+			userId: ownerIdFromCaller({ request: user.request, user: user.mcpUser }),
+			kodyId: packageKodyId,
+			endpointId,
+		})
+		await audit('success', `webhook=${removed.name}`)
+		const payload: PackageWebhooksActionPayload = { ok: true }
+		return operationResult(payload)
+	} catch (error) {
+		const detail = error instanceof Error ? error.message : failure
+		await audit('failure', detail)
+		if (isMcpCallerError(error)) {
+			return operationResult({ ok: false, error: detail }, 400)
+		}
+		console.error('package webhook endpoint removal failed', {
+			packageKodyId,
+			endpointId,
+			error,
+		})
+		return operationResult({ ok: false, error: failure }, 500)
+	}
+}
+
 function webhookTarget(
 	env: Env,
 	request: Request,
@@ -164,7 +258,7 @@ async function changePackageWebhook(
 	}
 
 	const audit = (result: 'success' | 'failure', reason?: string) => {
-		void logAuditEvent({
+		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'account',
 			action: auditActionFor(intent),
@@ -201,6 +295,7 @@ async function changePackageWebhook(
 		// Caller mistakes (undeclared webhook, not minted, legacy secret)
 		// carry safe messages. Anything else is an infrastructure failure
 		// whose text must not reach the browser.
+		// Remove when: no webhook endpoint still signs with a named secret instead of package-owned HMAC.
 		if (isMcpCallerError(error)) {
 			return operationResult({ ok: false, error: detail }, 400)
 		}

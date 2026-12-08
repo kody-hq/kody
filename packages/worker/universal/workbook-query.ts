@@ -8,7 +8,7 @@ import {
 } from './workspace-workbook.ts'
 
 type Value = string | number | boolean | null
-type Row = Value[]
+type Row = Array<Value>
 type Aggregate = 'sum' | 'avg' | 'count' | 'min' | 'max'
 type Expression =
 	| { kind: 'column'; column: number }
@@ -151,7 +151,7 @@ function invalid(): never {
 }
 
 class QueryParser {
-	private readonly tokens: string[] = []
+	private readonly tokens: Array<string> = []
 	private index = 0
 	private readonly width: number
 	private readonly startColumn: number
@@ -430,7 +430,7 @@ class QueryParser {
 	}
 
 	private where(): Predicate {
-		const and = (): Predicate[] => {
+		const and = (): Array<Predicate> => {
 			const conditions = [this.condition()]
 			while (this.accept('and')) conditions.push(this.condition())
 			return conditions
@@ -456,7 +456,7 @@ class QueryParser {
 	}
 
 	parse() {
-		const all: Expression[] = Array.from(
+		const all: Array<Expression> = Array.from(
 			{ length: this.width },
 			(_, column) => ({ kind: 'column', column }),
 		)
@@ -516,8 +516,8 @@ class QueryParser {
 	}
 }
 
-function groupRows(rows: Row[], columns: Expression[]) {
-	const buckets = new Map<string, Row[]>()
+function groupRows(rows: Array<Row>, columns: Array<Expression>) {
+	const buckets = new Map<string, Array<Row>>()
 	for (const row of rows) {
 		const key = JSON.stringify(
 			columns.map((column) => expressionValue(column, row)),
@@ -529,7 +529,7 @@ function groupRows(rows: Row[], columns: Expression[]) {
 	return buckets
 }
 
-function compareColumns(a: Row, b: Row, columns: Expression[]) {
+function compareColumns(a: Row, b: Row, columns: Array<Expression>) {
 	for (const column of columns) {
 		const difference = compare(
 			expressionValue(column, a),
@@ -541,7 +541,7 @@ function compareColumns(a: Row, b: Row, columns: Expression[]) {
 }
 
 export function runWorkbookQuery(
-	rows: Row[],
+	rows: Array<Row>,
 	query: string,
 	headerCount: number | undefined,
 	startColumn: number,
@@ -616,7 +616,7 @@ export function runWorkbookQuery(
 			? [filtered]
 			: filtered.map((row) => [row])
 	const aggregateRows = (
-		record: Row[],
+		record: Array<Row>,
 		column: number,
 		aggregate: Aggregate,
 	): Value => {
@@ -638,7 +638,7 @@ export function runWorkbookQuery(
 		)
 		return aggregate === 'avg' ? sum / values.length : sum
 	}
-	const evaluate = (record: Row[], expression: Expression) =>
+	const evaluate = (record: Array<Row>, expression: Expression) =>
 		expressionValue(expression, record[0] ?? [], (column, aggregate) =>
 			aggregateRows(record, column, aggregate),
 		)

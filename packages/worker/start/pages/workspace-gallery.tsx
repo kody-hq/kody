@@ -1,10 +1,11 @@
 /** @jsxImportSource @emotion/react */
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useRef, useState, type ReactNode } from 'react'
+import { useLayoutMeasure } from '../lib/primitives.ts'
 import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual'
 import type { FileMetadata } from '#universal/files.ts'
 import { workspaceDirectoryMediaType } from '#universal/workspace-page.ts'
 import { fileAssetUrl } from '#universal/file-assets.ts'
-import { colors } from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 import { SiteLink } from '../components/site-link.tsx'
 
 import { WorkspaceEmptyFolder } from './workspace-empty-folder.tsx'
@@ -19,7 +20,7 @@ export function WorkspaceGallery({
 	renderPreview,
 	pointerHover = true,
 }: {
-	files: FileMetadata[]
+	files: Array<FileMetadata>
 	orgSlug: string
 	itemHref?: (id: string) => string
 	activeId?: string
@@ -56,20 +57,21 @@ export function WorkspaceGallery({
 				]),
 			].sort((a, b) => a - b),
 	})
-	useLayoutEffect(() => {
-		if (selectedIndex >= 0)
+	const stripRef = useCallback(
+		(node: HTMLDivElement | null) => {
+			strip.current = node
+			if (!node || selectedIndex < 0) return
 			virtual.scrollToIndex(selectedIndex, { align: 'auto' })
-	}, [selectedIndex, virtual])
-	useLayoutEffect(() => {
-		if (!strip.current || selectedIndex < 0) return
-		const observer = new ResizeObserver(() =>
-			virtual.scrollToIndex(selectedIndex, { align: 'auto' }),
-		)
-		observer.observe(strip.current)
-		return () => observer.disconnect()
-	}, [selectedIndex, virtual])
+			const observer = new ResizeObserver(() =>
+				virtual.scrollToIndex(selectedIndex, { align: 'auto' }),
+			)
+			observer.observe(node)
+			return () => observer.disconnect()
+		},
+		[selectedIndex, virtual],
+	)
 
-	useLayoutEffect(() => {
+	useLayoutMeasure(() => {
 		if (!pendingFocus.current) return
 		const item = strip.current?.querySelector<HTMLElement>(
 			`[data-browser-item="${CSS.escape(pendingFocus.current)}"]`,
@@ -78,7 +80,7 @@ export function WorkspaceGallery({
 			pendingFocus.current = null
 			item.focus({ preventScroll: true })
 		}
-	})
+	}, [selectedId, files])
 	function select(file: FileMetadata) {
 		if (requestedSelection.current === file.id) return
 		requestedSelection.current = file.id
@@ -125,7 +127,7 @@ export function WorkspaceGallery({
 								flexDirection: 'column',
 								alignItems: 'center',
 								justifyContent: 'center',
-								gap: 16,
+								gap: spacing.md,
 								color: colors.text,
 								textDecoration: 'none',
 								'& svg': { width: 72, height: 72 },
@@ -139,7 +141,7 @@ export function WorkspaceGallery({
 					))}
 			</div>
 			<div
-				ref={strip}
+				ref={stripRef}
 				role="group"
 				aria-label="Gallery filmstrip"
 				css={{
@@ -205,6 +207,7 @@ export function WorkspaceGallery({
 						const file = files[item.index]!
 						const active = selectedId === file.id
 						return (
+							// oxlint-disable-next-line kody-custom/prefer-shared-button -- gallery tile is the selectable item
 							<button
 								key={item.key}
 								type="button"
@@ -223,11 +226,11 @@ export function WorkspaceGallery({
 									transform: `translateX(${item.start + 6 - virtual.getTotalSize() / 2}px)`,
 									width: 92,
 									height: 96,
-									padding: 5,
+									padding: spacing.xs,
 									display: 'flex',
 									flexDirection: 'column',
 									alignItems: 'center',
-									gap: 5,
+									gap: spacing.xs,
 									font: 'inherit',
 									color: colors.text,
 									background: active ? colors.primarySoft : 'transparent',

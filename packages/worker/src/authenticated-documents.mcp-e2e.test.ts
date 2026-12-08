@@ -52,7 +52,7 @@ test('native account documents render authorized initial state and protect anony
 		['/account/mcp-oauth-clients', ['MCP OAuth clients', 'No clients yet']],
 		[
 			`/@${user.username}/-/waiting`,
-			['Waiting', 'Connect your agent', 'data-testid="waiting-item-first-use"'],
+			['Waiting', 'data-testid="waiting-item-first-use"'],
 		],
 		[
 			`/@${user.username}/-/agents`,
@@ -78,6 +78,8 @@ test('native account documents render authorized initial state and protect anony
 		expect.soft(response.headers.get('cache-control')).toContain('no-store')
 		const html = visibleHtml(await response.text())
 		for (const marker of markers) expect.soft(html).toContain(marker)
+		if (path.endsWith('/-/waiting'))
+			expect.soft(html).not.toContain('data-testid="waiting-item-onboarding"')
 		expect.soft(html).not.toContain('data-testid="internal-error-page"')
 		expect.soft(html).not.toContain('aria-label="Session"')
 		const anonymous = await fetch(new URL(path, server.origin), {

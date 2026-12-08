@@ -1,13 +1,9 @@
+import type { PublishedPackageArtifactBuildTarget } from '#worker/package-runtime/package-artifact-targets.ts'
 import type { PublishBuildOrigin } from './policy.ts'
 
 export type { PublishBuildStatus } from './publish-build-state.ts'
 
-/**
- * Bump when the builder's output or the build document changes shape. The
- * server rejects documents from any other version so a stale CLI or daemon
- * cannot upload bundles the server would not build the same way.
- */
-export const publishBuilderVersion = 2
+export { publishBuilderVersion } from '@kody-internal/shared/execution-context-protocol/frames.ts'
 
 export type PublishBuildFileEntry = {
 	path: string
@@ -43,11 +39,21 @@ export type PublishBuildDocument = {
 
 export type UploadedPublishBuildRef = {
 	buildId: string
-	communityListed: boolean
 	origin: PublishBuildOrigin
 	contextName: string | null
 }
 
-export type PersistUploadedPublishBuildResult =
-	| { ok: true; targetCount: number; sampledTargetCount: number }
+export type UploadedPublishBuildTarget = {
+	target: PublishedPackageArtifactBuildTarget
+	/** Bytes the builder uploaded for the target, before linking. */
+	uploadedBytes: number
+}
+
+/** The verified upload's targets and the staging key its batches read. */
+export type StageUploadedPublishBuildResult =
+	| {
+			ok: true
+			stagingKey: string
+			targets: Array<UploadedPublishBuildTarget>
+	  }
 	| { ok: false; message: string }

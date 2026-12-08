@@ -7,7 +7,7 @@ import { formatCompactNumber } from '#client/charts/chart-theme.ts'
 import { Chart } from './chart.tsx'
 import { tooltipRows } from './tooltip-content.ts'
 
-type Distribution = { label: string; color: string; values: number[] }
+type Distribution = { label: string; color: string; values: Array<number> }
 
 export function BoxWhiskerChart({
 	distributions,
@@ -19,7 +19,7 @@ export function BoxWhiskerChart({
 	hideGridlines,
 	reverseDomain,
 }: {
-	distributions: Distribution[]
+	distributions: Array<Distribution>
 	ariaLabel: string
 	height: number
 	xAxisTitle?: string
@@ -31,7 +31,7 @@ export function BoxWhiskerChart({
 	const definition = useMemo(() => {
 		const observations = new Map<
 			string,
-			{ group: number; value: number; id: string }[]
+			Array<{ group: number; value: number; id: string }>
 		>()
 		for (const [group, { color, values }] of distributions.entries()) {
 			const points = observations.get(color) ?? []

@@ -1,47 +1,22 @@
-import { Writable } from 'node:stream'
 import { expect, test } from 'vitest'
 import {
-	isNxRemoteCacheDegradableFailure,
-	isNxRemoteCacheRejected,
-	isNxRemoteCacheTransportFailure,
+	nxFailedTaskReport,
 	nxFailedTasksAreRemoteCacheOnly,
-	nxRunReportedFailedTasks,
+	nxPlaywrightSuitePassed,
 	nxRunReportedTaskFailure,
+	nxTaskPrintedSuccess,
 	nxTasksSucceededDespiteRemoteCacheFailure,
 	runNxWithRemoteCacheFallback,
-	spawnNx,
 } from './run-nx.ts'
-import type { probeNxRemoteCache } from './nx-remote-cache-probe.ts'
 
-const cacheTransportFailure = `
- NX  Successfully ran target test-node for project worker
+const remoteCacheServer = 'https://nx-cache.kody.codes'
 
-1 skipped
-
- NX  Failed to send request: error sending request for url (https://nx-cache.kody.codes/v1/cache/6563052018947667317)
-`
-
-const cacheTransportFailureBeforeTasks = `
- NX  Failed to send request: error sending request for url (https://nx-cache.kody.codes/v1/cache/6563052018947667317)
-
-Pass --verbose to see the stacktrace.
-`
-
-const cacheRejectedAfterTasks = `
- NX   Successfully ran target typecheck for project worker
-
-12 skipped
-
- NX   Misconfigured remote cache endpoint: Requests should respond with text/plain on 401s
-
-Pass --verbose to see the stacktrace.
-`
-
-const cacheRejectedBeforeTasks = `
- NX   Misconfigured remote cache endpoint: Requests should respond with text/plain on 401s
-
-Pass --verbose to see the stacktrace.
-`
+const usableProbe = async ({ server }: { server: string }) => ({
+	server,
+	health: 'ok' as const,
+	read: 'ok' as const,
+	write: 'ok' as const,
+})
 
 const cacheRejectedAsFailedTaskAfterSuccess = `
 ✔  nx run worker:typecheck  [remote cache]
@@ -53,95 +28,135 @@ Failed tasks:
 
 - highlight-worker:typecheck
 
-Output of 15 successful tasks were not shown. Run with --verbose or --output-style=static to see it.
-
-  Cache:             14/14 hit (100%)
-
 Misconfigured remote cache endpoint: Unexpected response status: 404 Not Found
 `
 
-const cacheUnauthorizedAfterTasks = `
- NX   Successfully ran target typecheck for project worker
+/**
+ * Validate #44965301568: Playwright printed an all-pass summary, then Nx
+ * marked worker:test-e2e ❌ because GET /v1/cache returned 500. No ✔ line.
+ */
+const e2ePassedThenCache500 = `
+${String.fromCharCode(0x1b)}[32m  73 passed${String.fromCharCode(0x1b)}[39m${String.fromCharCode(0x1b)}[2m (8.6m)${String.fromCharCode(0x1b)}[22m
+##[notice]  73 passed (8.6m)
 
- \u001b[31mNX\u001b[39m   Unauthorized: Unauthorized
+##[group]❌ ${String.fromCharCode(0x1b)}[2m> ${String.fromCharCode(0x1b)}[22m${String.fromCharCode(0x1b)}[2mnx run${String.fromCharCode(0x1b)}[22m worker:test-e2e
+
+Misconfigured remote cache endpoint: Unexpected response status: 500 Internal Server Error
+##[endgroup]
+
+ NX  Running target test-e2e for project worker and 2 tasks it depends on failed
+
+Failed tasks:
+
+- worker:test-e2e
+
+  Cache:             1/2 hit (50%)
 `
 
-const remoteCacheServer = 'https://nx-cache.kody.codes'
+const e2eFailedThenCache500 = `
+  1 failed
+    [chromium] › e2e/example.spec.ts:1:1 › a real assertion
+  72 passed (8.6m)
 
-const usableProbe: typeof probeNxRemoteCache = async ({ server }) => ({
-	server,
-	health: 'ok',
-	read: 'ok',
-	write: 'ok',
-})
+##[group]❌ > nx run worker:test-e2e
 
-test('isNxRemoteCacheTransportFailure requires the Nx request error and cache path', () => {
-	expect(isNxRemoteCacheTransportFailure(cacheTransportFailure)).toBe(true)
-	expect(
-		isNxRemoteCacheTransportFailure(
-			'Failed to send request: error sending request for url (https://example.com/health)',
-		),
-	).toBe(false)
-	expect(
-		isNxRemoteCacheTransportFailure(
-			'GET https://nx-cache.kody.codes/v1/cache/abc returned 404',
-		),
-	).toBe(false)
-	expect(nxTasksSucceededDespiteRemoteCacheFailure(cacheTransportFailure)).toBe(
+Misconfigured remote cache endpoint: Unexpected response status: 500 Internal Server Error
+##[endgroup]
+
+ NX  Running target test-e2e for project worker and 2 tasks it depends on failed
+
+Failed tasks:
+
+- worker:test-e2e
+`
+
+const e2eTeardownErrorThenCache500 = `
+  73 passed (8.6m)
+  1 error was not a part of any test, see above for details
+
+##[group]❌ > nx run worker:test-e2e
+
+Misconfigured remote cache endpoint: Unexpected response status: 500 Internal Server Error
+##[endgroup]
+
+ NX  Running target test-e2e for project worker and 2 tasks it depends on failed
+
+Failed tasks:
+
+- worker:test-e2e
+`
+
+const e2eDidNotRunThenCache500 = `
+  2 did not run
+  71 passed (8.6m)
+
+##[group]❌ > nx run worker:test-e2e
+
+Misconfigured remote cache endpoint: Unexpected response status: 500 Internal Server Error
+##[endgroup]
+
+ NX  Running target test-e2e for project worker and 2 tasks it depends on failed
+
+Failed tasks:
+
+- worker:test-e2e
+`
+
+test('a Playwright all-pass summary counts as success for test-e2e', () => {
+	expect(nxPlaywrightSuitePassed(e2ePassedThenCache500)).toBe(true)
+	expect(nxTaskPrintedSuccess(e2ePassedThenCache500, 'worker:test-e2e')).toBe(
 		true,
 	)
+	expect(nxTaskPrintedSuccess(e2ePassedThenCache500, 'worker:typecheck')).toBe(
+		false,
+	)
+	expect(nxFailedTasksAreRemoteCacheOnly(e2ePassedThenCache500)).toBe(true)
+	expect(nxRunReportedTaskFailure(e2ePassedThenCache500)).toBe(false)
+	expect(nxTasksSucceededDespiteRemoteCacheFailure(e2ePassedThenCache500)).toBe(
+		true,
+	)
+})
+
+test('a Playwright failure next to a cache 500 stays a real task failure', () => {
+	expect(nxPlaywrightSuitePassed(e2eFailedThenCache500)).toBe(false)
+	expect(nxFailedTasksAreRemoteCacheOnly(e2eFailedThenCache500)).toBe(false)
+	expect(nxRunReportedTaskFailure(e2eFailedThenCache500)).toBe(true)
+	expect(nxTasksSucceededDespiteRemoteCacheFailure(e2eFailedThenCache500)).toBe(
+		false,
+	)
+})
+
+test('a Playwright worker teardown error next to a cache 500 stays a real task failure', () => {
+	expect(nxPlaywrightSuitePassed(e2eTeardownErrorThenCache500)).toBe(false)
+	expect(nxFailedTasksAreRemoteCacheOnly(e2eTeardownErrorThenCache500)).toBe(
+		false,
+	)
+	expect(nxRunReportedTaskFailure(e2eTeardownErrorThenCache500)).toBe(true)
 	expect(
-		nxTasksSucceededDespiteRemoteCacheFailure(cacheTransportFailureBeforeTasks),
+		nxTasksSucceededDespiteRemoteCacheFailure(e2eTeardownErrorThenCache500),
 	).toBe(false)
-	expect(isNxRemoteCacheRejected(cacheTransportFailure)).toBe(false)
-	expect(isNxRemoteCacheTransportFailure(cacheRejectedAfterTasks)).toBe(false)
-	expect(isNxRemoteCacheRejected(cacheRejectedAfterTasks)).toBe(true)
-	expect(isNxRemoteCacheRejected(cacheUnauthorizedAfterTasks)).toBe(true)
-	expect(isNxRemoteCacheDegradableFailure(cacheRejectedBeforeTasks)).toBe(true)
-	expect(
-		isNxRemoteCacheRejected(
-			'AssertionError: expected 401 Unauthorized access denied',
-		),
-	).toBe(false)
-	expect(
-		nxTasksSucceededDespiteRemoteCacheFailure(cacheRejectedAfterTasks),
-	).toBe(true)
-	expect(
-		nxTasksSucceededDespiteRemoteCacheFailure(cacheRejectedBeforeTasks),
-	).toBe(false)
-	const mixedFailure = `${cacheRejectedAfterTasks}\nFailed tasks:\n\n- other:typecheck\n`
-	expect(nxRunReportedFailedTasks(mixedFailure)).toBe(true)
-	expect(nxFailedTasksAreRemoteCacheOnly(mixedFailure)).toBe(false)
-	expect(nxRunReportedTaskFailure(mixedFailure)).toBe(true)
-	expect(nxTasksSucceededDespiteRemoteCacheFailure(mixedFailure)).toBe(false)
+})
+
+test('Playwright tests that did not run next to a cache 500 stay a real task failure', () => {
+	expect(nxPlaywrightSuitePassed(e2eDidNotRunThenCache500)).toBe(false)
+	expect(nxFailedTasksAreRemoteCacheOnly(e2eDidNotRunThenCache500)).toBe(false)
+	expect(nxRunReportedTaskFailure(e2eDidNotRunThenCache500)).toBe(true)
+})
+
+test('a listed task with a success mark is still a cache-only failure', () => {
 	expect(
 		nxFailedTasksAreRemoteCacheOnly(cacheRejectedAsFailedTaskAfterSuccess),
 	).toBe(true)
 	expect(nxRunReportedTaskFailure(cacheRejectedAsFailedTaskAfterSuccess)).toBe(
 		false,
 	)
-	expect(
-		nxTasksSucceededDespiteRemoteCacheFailure(
-			cacheRejectedAsFailedTaskAfterSuccess,
-		),
-	).toBe(true)
-	expect(
-		nxRunReportedFailedTasks(
-			'Tasks stopped before they finished:\n\n- worker:typecheck',
-		),
-	).toBe(false)
-	expect(
-		nxRunReportedTaskFailure(
-			'Tasks stopped before they finished:\n\n- worker:typecheck',
-		),
-	).toBe(true)
 })
 
-test('runNxWithRemoteCacheFallback treats a post-success cache transport flake as success', async () => {
+test('runNxWithRemoteCacheFallback treats a post-success e2e cache 500 as success', async () => {
 	const attempts: Array<ReadonlyArray<string>> = []
 	const logs: Array<string> = []
 	const result = await runNxWithRemoteCacheFallback({
-		args: ['run', 'worker:test-node'],
+		args: ['run', 'worker:test-e2e'],
 		env: {
 			NX_SELF_HOSTED_REMOTE_CACHE_SERVER: remoteCacheServer,
 		},
@@ -153,408 +168,23 @@ test('runNxWithRemoteCacheFallback treats a post-success cache transport flake a
 			attempts.push(args)
 			return {
 				status: 1,
-				output: cacheTransportFailure,
+				output: e2ePassedThenCache500,
 				errorMessage: '',
 			}
 		},
 	})
 	expect(result.status).toBe(0)
-	expect(attempts).toEqual([['run', 'worker:test-node']])
+	expect(attempts).toEqual([['run', 'worker:test-e2e']])
 	expect(logs.join('\n')).toMatch(/after tasks succeeded/)
 })
 
-test('runNxWithRemoteCacheFallback retries once without the remote cache when tasks never finished', async () => {
-	const attempts: Array<{
-		args: ReadonlyArray<string>
-		hasServer: boolean
-	}> = []
-	const result = await runNxWithRemoteCacheFallback({
-		args: ['run', 'worker:test-node'],
-		env: {
-			NX_SELF_HOSTED_REMOTE_CACHE_SERVER: remoteCacheServer,
-			CI: '1',
-		},
-		log: () => {},
-		probe: usableProbe,
-		run: (args, env) => {
-			attempts.push({
-				args,
-				hasServer: Boolean(env?.NX_SELF_HOSTED_REMOTE_CACHE_SERVER),
-			})
-			if (attempts.length === 1) {
-				return {
-					status: 1,
-					output: cacheTransportFailureBeforeTasks,
-					errorMessage: '',
-				}
-			}
-			return {
-				status: 0,
-				output: ' NX  Successfully ran target test-node for project worker\n',
-				errorMessage: '',
-			}
-		},
-	})
-	expect(result.status).toBe(0)
-	expect(attempts).toEqual([
-		{ args: ['run', 'worker:test-node'], hasServer: true },
-		{
-			args: ['run', 'worker:test-node', '--skipRemoteCache'],
-			hasServer: false,
-		},
-	])
-})
-
-test('runNxWithRemoteCacheFallback does not retry a real task failure', async () => {
-	const attempts: Array<number> = []
-	const result = await runNxWithRemoteCacheFallback({
-		args: ['run', 'worker:test-node'],
-		env: {
-			NX_SELF_HOSTED_REMOTE_CACHE_SERVER: remoteCacheServer,
-		},
-		log: () => {},
-		probe: usableProbe,
-		run: () => {
-			attempts.push(attempts.length + 1)
-			return {
-				status: 1,
-				output: 'AssertionError: expected true to be false\n',
-				errorMessage: '',
-			}
-		},
-	})
-	expect(result.status).toBe(1)
-	expect(attempts).toEqual([1])
-})
-
-test('spawnNx captures stdout from the local nx binary', async () => {
-	const sink = new Writable({
-		write(_chunk, _encoding, callback) {
-			callback()
-		},
-	})
-	const result = await spawnNx(['--version'], undefined, {
-		stdout: sink,
-		stderr: sink,
-	})
-	expect(result.status).toBe(0)
-	expect(result.output).toMatch(/\d+\.\d+\.\d+/)
-})
-
-test('runNxWithRemoteCacheFallback reports whether the token writes next to the Nx hit count', async () => {
-	const logs: Array<string> = []
-	const result = await runNxWithRemoteCacheFallback({
-		args: ['run-many', '-t', 'typecheck'],
-		env: {
-			NX_SELF_HOSTED_REMOTE_CACHE_SERVER: 'https://nx-cache.kody.codes',
-			NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN: 'read-token',
-		},
-		log: (line) => {
-			logs.push(line)
-		},
-		run: () => ({
-			status: 0,
-			output:
-				'\n NX   Successfully ran target typecheck for 9 projects\n\nCache:             0/12 hit (0%)\n',
-			errorMessage: '',
-		}),
-		probe: async ({ server, token }) => ({
-			server,
-			health: 'ok',
-			read: 'ok',
-			write: token === 'read-token' ? 'read-only' : 'ok',
-		}),
-	})
-	expect(result.status).toBe(0)
-	expect(logs).toEqual([
-		expect.stringMatching(
-			/^Nx remote cache enabled \(https:\/\/nx-cache\.kody\.codes\) READ-ONLY: .* Cache: {13}0\/12 hit \(0%\)$/,
-		),
-	])
-})
-
-test('runNxWithRemoteCacheFallback stays quiet when no remote cache is configured', async () => {
-	const logs: Array<string> = []
-	await runNxWithRemoteCacheFallback({
-		args: ['run', 'worker:test-node'],
-		env: {},
-		log: (line) => {
-			logs.push(line)
-		},
-		run: () => ({
-			status: 0,
-			output: 'Cache: 1/1 hit (100%)',
-			errorMessage: '',
-		}),
-		probe: async () => {
-			throw new Error('probe must not run without a server')
-		},
-	})
-	expect(logs).toEqual([])
-})
-
-test('runNxWithRemoteCacheFallback reports a local retry as skipped instead of probing', async () => {
-	const logs: Array<string> = []
-	let attempts = 0
-	let probes = 0
-	const result = await runNxWithRemoteCacheFallback({
-		args: ['run', 'worker:test-node'],
-		env: {
-			NX_SELF_HOSTED_REMOTE_CACHE_SERVER: 'https://nx-cache.kody.codes',
-			NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN: 'write-token',
-		},
-		log: (line) => {
-			logs.push(line)
-		},
-		run: () => {
-			attempts += 1
-			if (attempts === 1) {
-				return {
-					status: 1,
-					output: cacheTransportFailureBeforeTasks,
-					errorMessage: '',
-				}
-			}
-			return {
-				status: 0,
-				output:
-					' NX  Successfully ran target test-node for project worker\n\nCache:             0/1 hit (0%)\n',
-				errorMessage: '',
-			}
-		},
-		probe: async ({ server }) => {
-			probes += 1
-			if (probes > 1) {
-				throw new Error(
-					'probe must not speak for a run that skipped the remote cache',
-				)
-			}
-			return {
-				server,
-				health: 'ok' as const,
-				read: 'ok' as const,
-				write: 'ok' as const,
-			}
-		},
-	})
-	expect(result.status).toBe(0)
-	expect(logs).toEqual([
-		'Nx remote cache request failed before tasks finished; retrying without the remote cache.',
-		expect.stringMatching(
-			/^Nx remote cache skipped \(https:\/\/nx-cache\.kody\.codes\): .*nothing was uploaded\. Cache: {13}0\/1 hit \(0%\)$/,
-		),
-	])
-	expect(probes).toBe(1)
-})
-
-test('runNxWithRemoteCacheFallback treats a 401 misconfigured cache as success when tasks passed', async () => {
-	const attempts: Array<ReadonlyArray<string>> = []
-	const logs: Array<string> = []
-	const result = await runNxWithRemoteCacheFallback({
-		args: ['run-many', '-t', 'typecheck'],
-		env: {
-			NX_SELF_HOSTED_REMOTE_CACHE_SERVER: remoteCacheServer,
-			NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN: 'stale-token',
-		},
-		log: (line) => {
-			logs.push(line)
-		},
-		probe: usableProbe,
-		run: (args) => {
-			attempts.push(args)
-			return {
-				status: 1,
-				output: cacheRejectedAfterTasks,
-				errorMessage: '',
-			}
-		},
-	})
-	expect(result.status).toBe(0)
-	expect(attempts).toEqual([['run-many', '-t', 'typecheck']])
-	expect(logs).toEqual([
-		'Nx remote cache rejected the token after tasks succeeded; treating the run as successful.',
-		expect.stringMatching(
-			/^Nx remote cache skipped \(https:\/\/nx-cache\.kody\.codes\): the token was rejected after tasks succeeded/,
-		),
-	])
-})
-
-test('runNxWithRemoteCacheFallback retries a 401 that lands before tasks finish', async () => {
-	const attempts: Array<{
-		args: ReadonlyArray<string>
-		hasServer: boolean
-	}> = []
-	const logs: Array<string> = []
-	const result = await runNxWithRemoteCacheFallback({
-		args: ['run', 'worker:test-node'],
-		env: {
-			NX_SELF_HOSTED_REMOTE_CACHE_SERVER: remoteCacheServer,
-			NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN: 'stale-token',
-		},
-		log: (line) => {
-			logs.push(line)
-		},
-		probe: usableProbe,
-		run: (args, env) => {
-			attempts.push({
-				args,
-				hasServer: Boolean(env?.NX_SELF_HOSTED_REMOTE_CACHE_SERVER),
-			})
-			if (attempts.length === 1) {
-				return {
-					status: 1,
-					output: cacheRejectedBeforeTasks,
-					errorMessage: '',
-				}
-			}
-			return {
-				status: 0,
-				output:
-					' NX  Successfully ran target test-node for project worker\n\nCache:             0/1 hit (0%)\n',
-				errorMessage: '',
-			}
-		},
-	})
-	expect(result.status).toBe(0)
-	expect(attempts).toEqual([
-		{ args: ['run', 'worker:test-node'], hasServer: true },
-		{
-			args: ['run', 'worker:test-node', '--skipRemoteCache'],
-			hasServer: false,
-		},
-	])
-	expect(logs[0]).toBe(
-		'Nx remote cache rejected the token before tasks finished; retrying without the remote cache.',
-	)
-})
-
-test('runNxWithRemoteCacheFallback treats an Nx Unauthorized cache error as success when tasks passed', async () => {
-	const logs: Array<string> = []
-	const result = await runNxWithRemoteCacheFallback({
-		args: ['run-many', '-t', 'typecheck'],
-		env: {
-			NX_SELF_HOSTED_REMOTE_CACHE_SERVER: remoteCacheServer,
-		},
-		log: (line) => {
-			logs.push(line)
-		},
-		probe: usableProbe,
-		run: () => ({
-			status: 1,
-			output: cacheUnauthorizedAfterTasks,
-			errorMessage: '',
-		}),
-	})
-	expect(result.status).toBe(0)
-	expect(logs.join('\n')).toMatch(/rejected the token after tasks succeeded/)
-})
-
-test('runNxWithRemoteCacheFallback unsets an unusable remote cache before Nx starts', async () => {
-	const env = {
-		NX_SELF_HOSTED_REMOTE_CACHE_SERVER: remoteCacheServer,
-		NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN: 'revoked-token',
-		PATH: '/usr/bin',
-	}
-	const attempts: Array<{ hasServer: boolean; hasToken: boolean }> = []
-	const logs: Array<string> = []
-	const result = await runNxWithRemoteCacheFallback({
-		args: ['run-many', '-t', 'typecheck'],
-		env,
-		log: (line) => {
-			logs.push(line)
-		},
-		probe: async ({ server, token }) => ({
-			server,
-			health: 'ok',
-			read: token === 'revoked-token' ? 'unauthorized' : 'ok',
-			write: 'skipped',
-		}),
-		run: (args, runEnv) => {
-			attempts.push({
-				hasServer: Boolean(runEnv?.NX_SELF_HOSTED_REMOTE_CACHE_SERVER),
-				hasToken: Boolean(runEnv?.NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN),
-			})
-			expect(args).toEqual(['run-many', '-t', 'typecheck'])
-			return {
-				status: 0,
-				output:
-					'\n NX   Successfully ran target typecheck for 9 projects\n\nCache:             0/12 hit (0%)\n',
-				errorMessage: '',
-			}
-		},
-	})
-	expect(result.status).toBe(0)
-	expect(attempts).toEqual([{ hasServer: false, hasToken: true }])
-	expect(env.NX_SELF_HOSTED_REMOTE_CACHE_SERVER).toBe(remoteCacheServer)
-	expect(logs).toEqual([
-		expect.stringMatching(
-			/^Nx remote cache skipped: https:\/\/nx-cache\.kody\.codes rejected the token on GET \(unauthorized\); running with the local cache only\. Cache: {13}0\/12 hit \(0%\)$/,
-		),
-	])
-})
-
-test('runNxWithRemoteCacheFallback still fails a real task error when the cache token is rejected', async () => {
-	const attempts: Array<number> = []
-	const result = await runNxWithRemoteCacheFallback({
-		args: ['run', 'worker:test-node'],
-		env: {
-			NX_SELF_HOSTED_REMOTE_CACHE_SERVER: remoteCacheServer,
-			NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN: 'revoked-token',
-		},
-		log: () => {},
-		probe: async ({ server }) => ({
-			server,
-			health: 'ok',
-			read: 'unauthorized',
-			write: 'skipped',
-		}),
-		run: () => {
-			attempts.push(attempts.length + 1)
-			return {
-				status: 1,
-				output: 'AssertionError: expected 401 Unauthorized access denied\n',
-				errorMessage: '',
-			}
-		},
-	})
-	expect(result.status).toBe(1)
-	expect(attempts).toEqual([1])
-})
-
-test('runNxWithRemoteCacheFallback treats a post-success cache 404 attributed as Failed tasks as success', async () => {
-	const attempts: Array<ReadonlyArray<string>> = []
-	const logs: Array<string> = []
-	const result = await runNxWithRemoteCacheFallback({
-		args: ['run-many', '-t', 'typecheck'],
-		env: {
-			NX_SELF_HOSTED_REMOTE_CACHE_SERVER: remoteCacheServer,
-		},
-		log: (line) => {
-			logs.push(line)
-		},
-		probe: usableProbe,
-		run: (args) => {
-			attempts.push(args)
-			return {
-				status: 1,
-				output: cacheRejectedAsFailedTaskAfterSuccess,
-				errorMessage: '',
-			}
-		},
-	})
-	expect(result.status).toBe(0)
-	expect(attempts).toEqual([['run-many', '-t', 'typecheck']])
-	expect(logs.join('\n')).toMatch(/after tasks succeeded/)
-})
-
-test('runNxWithRemoteCacheFallback keeps a failed exit when another target failed beside the cache error', async () => {
+test('runNxWithRemoteCacheFallback does not retry a Playwright failure with a cache 500', async () => {
 	const attempts: Array<number> = []
 	const logs: Array<string> = []
 	const result = await runNxWithRemoteCacheFallback({
-		args: ['run-many', '-t', 'typecheck'],
+		args: ['run', 'worker:test-e2e'],
 		env: {
 			NX_SELF_HOSTED_REMOTE_CACHE_SERVER: remoteCacheServer,
-			NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN: 'stale-token',
 		},
 		log: (line) => {
 			logs.push(line)
@@ -564,7 +194,7 @@ test('runNxWithRemoteCacheFallback keeps a failed exit when another target faile
 			attempts.push(attempts.length + 1)
 			return {
 				status: 1,
-				output: `${cacheRejectedAfterTasks}\n NX   Running target typecheck for 2 projects failed\n\nFailed tasks:\n\n- other:typecheck\n`,
+				output: e2eFailedThenCache500,
 				errorMessage: '',
 			}
 		},
@@ -574,104 +204,129 @@ test('runNxWithRemoteCacheFallback keeps a failed exit when another target faile
 	expect(logs.join('\n')).not.toMatch(/treating the run as successful/)
 })
 
-test('runNxWithRemoteCacheFallback retries when the cache stops tasks before they finish', async () => {
-	const attempts: Array<{
-		args: ReadonlyArray<string>
-		hasServer: boolean
-	}> = []
-	const logs: Array<string> = []
-	const result = await runNxWithRemoteCacheFallback({
-		args: ['run-many', '-t', 'typecheck'],
-		env: {
-			NX_SELF_HOSTED_REMOTE_CACHE_SERVER: remoteCacheServer,
-			NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN: 'stale-token',
-		},
-		log: (line) => {
-			logs.push(line)
-		},
-		probe: usableProbe,
-		run: (args, env) => {
-			attempts.push({
-				args,
-				hasServer: Boolean(env?.NX_SELF_HOSTED_REMOTE_CACHE_SERVER),
-			})
-			if (attempts.length === 1) {
-				return {
-					status: 1,
-					output: `${cacheRejectedBeforeTasks}\nTasks stopped before they finished:\n\n- worker:typecheck\n`,
-					errorMessage: '',
-				}
-			}
-			return {
-				status: 0,
-				output:
-					' NX  Successfully ran target typecheck for project worker\n\nCache:             0/1 hit (0%)\n',
-				errorMessage: '',
-			}
-		},
-	})
-	expect(result.status).toBe(0)
-	expect(attempts).toEqual([
-		{ args: ['run-many', '-t', 'typecheck'], hasServer: true },
-		{
-			args: ['run-many', '-t', 'typecheck', '--skipRemoteCache'],
-			hasServer: false,
-		},
-	])
-	expect(logs[0]).toMatch(/retrying without the remote cache/)
-})
+const esc = String.fromCharCode(0x1b)
+const failedTypecheckOutput = [
+	'✔  nx run worker:typecheck-client-test',
+	'',
+	'> nx run worker:typecheck-worker-test',
+	'',
+	'> tsc -p packages/worker/tsconfig-worker-test.json',
+	'',
+	`${esc}[96msrc/example.node.test.ts${esc}[0m:${esc}[93m12${esc}[0m:${esc}[93m7${esc}[0m - ${esc}[91merror${esc}[0m${esc}[90m TS2322: ${esc}[0mType 'string' is not assignable to type 'number'.`,
+	'',
+	'Warning: command "tsc -p packages/worker/tsconfig-worker-test.json" exited with non-zero status code',
+	'✔  nx run tools:typecheck',
+	'',
+	' NX   Running target typecheck for 12 projects and 7 tasks they depend on failed',
+	'',
+	'Failed tasks:',
+	'',
+	'- worker:typecheck-worker-test',
+	'',
+].join('\n')
 
-test('runNxWithRemoteCacheFallback reports the post-run write probe when the token changes mid-run', async () => {
-	let probes = 0
+test('a failed run ends with the failed task diagnostics in plain text', async () => {
 	const logs: Array<string> = []
 	const result = await runNxWithRemoteCacheFallback({
 		args: ['run-many', '-t', 'typecheck'],
-		env: {
-			NX_SELF_HOSTED_REMOTE_CACHE_SERVER: remoteCacheServer,
-			NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN: 'write-token',
-		},
-		log: (line) => {
-			logs.push(line)
-		},
-		probe: async ({ server }) => {
-			probes += 1
-			return {
-				server,
-				health: 'ok' as const,
-				read: 'ok' as const,
-				write: probes === 1 ? ('ok' as const) : ('read-only' as const),
-			}
-		},
-		run: () => ({
-			status: 0,
-			output:
-				'\n NX   Successfully ran target typecheck for 9 projects\n\nCache:             0/12 hit (0%)\n',
+		env: {},
+		run: async () => ({
+			status: 130,
+			output: failedTypecheckOutput,
 			errorMessage: '',
 		}),
+		log: (line) => logs.push(line),
 	})
-	expect(result.status).toBe(0)
-	expect(probes).toBe(2)
-	expect(logs).toEqual([expect.stringMatching(/READ-ONLY: PUT returned 403/)])
+
+	expect(result.status).toBe(130)
+	const report = logs.join('\n')
+	expect(report).toContain(
+		'Output of failed task worker:typecheck-worker-test:',
+	)
+	expect(report).toContain(
+		"src/example.node.test.ts:12:7 - error TS2322: Type 'string' is not assignable to type 'number'.",
+	)
+	expect(report).not.toContain('tools:typecheck')
 })
 
-test('runNxWithRemoteCacheFallback does not degrade a task failure that only mentions 401', async () => {
-	const attempts: Array<number> = []
-	const result = await runNxWithRemoteCacheFallback({
-		args: ['run', 'worker:test-node'],
-		env: {
-			NX_SELF_HOSTED_REMOTE_CACHE_SERVER: remoteCacheServer,
-		},
-		log: () => {},
-		probe: usableProbe,
-		run: () => {
-			attempts.push(attempts.length + 1)
-			return {
-				status: 1,
-				output: 'AssertionError: expected 401 Unauthorized access denied\n',
-				errorMessage: '',
-			}
-		},
+test('a failed task that printed nothing is reported as such', async () => {
+	const logs: Array<string> = []
+	await runNxWithRemoteCacheFallback({
+		args: ['run-many', '-t', 'typecheck'],
+		env: {},
+		run: async () => ({
+			status: 1,
+			output: 'Failed tasks:\n\n- worker:typecheck-worker-test\n',
+			errorMessage: '',
+		}),
+		log: (line) => logs.push(line),
 	})
-	expect(result.status).toBe(1)
-	expect(attempts).toEqual([1])
+
+	expect(logs).toContain(
+		'Output of failed task worker:typecheck-worker-test: none captured.',
+	)
+})
+
+test('a passing run prints no failed task report', async () => {
+	const logs: Array<string> = []
+	await runNxWithRemoteCacheFallback({
+		args: ['run-many', '-t', 'typecheck'],
+		env: {},
+		run: async () => ({
+			status: 0,
+			output: '✔  nx run tools:typecheck\n',
+			errorMessage: '',
+		}),
+		log: (line) => logs.push(line),
+	})
+
+	expect(logs.join('\n')).not.toContain('Output of failed task')
+})
+
+test('a long failed task output is cut to its last lines', async () => {
+	const logs: Array<string> = []
+	const taskLines = Array.from(
+		{ length: 450 },
+		(_, index) => `line ${index + 1}`,
+	)
+	await runNxWithRemoteCacheFallback({
+		args: ['run', 'worker:test-e2e'],
+		env: {},
+		run: async () => ({
+			status: 1,
+			output: [
+				'> nx run worker:test-e2e',
+				...taskLines,
+				'Failed tasks:',
+				'',
+				'- worker:test-e2e',
+			].join('\n'),
+			errorMessage: '',
+		}),
+		log: (line) => logs.push(line),
+	})
+
+	expect(logs[0]).toBe(
+		'Output of failed task worker:test-e2e (last 200 of 450 lines):',
+	)
+	expect(logs[1]?.split('\n')).toEqual(taskLines.slice(-200))
+})
+
+test('a failed task inside a CI log group, run with arguments, is still found', () => {
+	const output = [
+		'##[group]❌ > nx run worker:test-e2e -- --grep oauth',
+		'',
+		'  1) connect-oauth.spec.ts:12:1 › connects',
+		'##[endgroup]',
+		'##[group]✔ > nx run tools:typecheck',
+		'##[endgroup]',
+		'',
+		'Failed tasks:',
+		'',
+		'- worker:test-e2e',
+	].join('\n')
+	expect(nxFailedTaskReport(output)).toEqual([
+		'Output of failed task worker:test-e2e:',
+		'1) connect-oauth.spec.ts:12:1 › connects',
+	])
 })

@@ -7,6 +7,7 @@ import {
 	type Page,
 	waitForClientHydration,
 } from './playwright-utils.ts'
+import { observeRehearsalOauthAuthorizations } from './rehearsal-oauth.ts'
 
 function sqlString(value: string) {
 	return `'${value.replaceAll("'", "''")}'`
@@ -26,27 +27,10 @@ async function captureBothThemes(page: Page, name: string) {
 	await page.emulateMedia({ colorScheme: null })
 }
 
-// Only the provider's authorization page is simulated in the browser; the
-// callback, token exchange, and storage run through the app and mock worker.
-async function routeMockAuthorize(
-	page: Page,
-	authorizeUrl: string,
-	id: string,
-) {
-	const authorizations: Array<string> = []
-	await page.route(`${authorizeUrl}?**`, async (route) => {
-		const authorization = new URL(route.request().url())
-		authorizations.push(authorization.searchParams.get('client_id') ?? '')
-		const callback = new URL(authorization.searchParams.get('redirect_uri')!)
-		callback.searchParams.set('code', `rehearsal-code-${id}`)
-		callback.searchParams.set('state', authorization.searchParams.get('state')!)
-		await route.fulfill({ status: 302, headers: { location: callback.href } })
-	})
-	return authorizations
-}
-
 test('a member connects their own account through the org app, and an owner revokes it', async ({
 	page,
+	browser,
+	baseURL,
 	seedE2eUser,
 	login,
 }) => {
@@ -75,7 +59,7 @@ INSERT INTO org_memberships (org_id, user_id, role, created_at) VALUES
 	const mock = readE2eCloudflareMockState()
 	const provider = `rehearsal-${id}`
 	const authorizeUrl = `${mock.origin}/__mocks/rehearsal/oauth/authorize`
-	const authorizations = await routeMockAuthorize(page, authorizeUrl, id)
+	const authorizations = observeRehearsalOauthAuthorizations(page, authorizeUrl)
 
 	// The owner registers the org's OAuth app (client secret stays host-side).
 	await login({ email: owner.email, password: owner.password, mode: 'login' })
@@ -99,85 +83,104 @@ INSERT INTO org_memberships (org_id, user_id, role, created_at) VALUES
 		page.getByText("You're connected.", { exact: true }),
 	).toBeVisible({ timeout: 20_000 })
 
-	// The member finds "connect your own account" on the chooser.
-	await page.context().clearCookies()
-	await login({ email: member.email, password: member.password, mode: 'login' })
-	await page.goto(`/connect/oauth?org=${orgSlug}`)
-	await waitForClientHydration(page)
-	const option = page
-		.getByRole('link')
-		.filter({ hasText: "Connect your own account through this org's app" })
-	await expect(option).toHaveCount(1)
-	await captureBothThemes(page, '1-chooser')
-	const optionHref = new URL(
-		(await option.getAttribute('href'))!,
-		'https://kody.local',
-	)
-	expect(optionHref.searchParams.get('mode')).toBe('personal')
-	expect(optionHref.searchParams.get('org')).toBe(orgSlug)
-	const appSlug = optionHref.searchParams.get('app')!
-	expect(appSlug).toBeTruthy()
-	// The documented short form omits `provider`.
-	await page.goto(
-		`/connect/oauth?${new URLSearchParams({ org: orgSlug, app: appSlug, mode: 'personal' })}`,
-	)
-	await waitForClientHydration(page)
-	await expect(
-		page.getByRole('note').filter({ hasText: 'Connect your own account' }),
-	).toBeVisible()
-	await expect(page.locator('input[name="oauthClientSecret"]')).toHaveCount(0)
-	await captureBothThemes(page, '2-personal-connect')
-	await page.getByRole('button', { name: `Continue to ${provider}` }).click()
-	await expect(
-		page.getByText("You're connected.", { exact: true }),
-	).toBeVisible()
-	// The member's authorization used the org app's client id.
-	expect(authorizations).toEqual(['rehearsal-client', 'rehearsal-client'])
+	const memberContext = await browser.newContext({ baseURL })
+	try {
+		const signedIn = await memberContext.request.post('/auth', {
+			data: { email: member.email, password: member.password, mode: 'login' },
+		})
+		expect(signedIn.ok(), await signedIn.text()).toBe(true)
+		const memberPage = await memberContext.newPage()
+		const memberAuthorizations = observeRehearsalOauthAuthorizations(
+			memberPage,
+			authorizeUrl,
+		)
+		// The member finds "connect your own account" on the chooser.
+		await memberPage.goto(`/connect/oauth?org=${orgSlug}`)
+		await waitForClientHydration(memberPage)
+		const option = memberPage
+			.getByRole('link')
+			.filter({ hasText: "Connect your own account through this org's app" })
+		await expect(option).toHaveCount(1)
+		await captureBothThemes(memberPage, '1-chooser')
+		const optionHref = new URL(
+			(await option.getAttribute('href'))!,
+			'https://kody.local',
+		)
+		expect(optionHref.searchParams.get('mode')).toBe('personal')
+		expect(optionHref.searchParams.get('org')).toBe(orgSlug)
+		const appSlug = optionHref.searchParams.get('app')!
+		expect(appSlug).toBeTruthy()
+		const detail = `/@${orgSlug}/-/integrations/apps/${appSlug}`
+		const memberSection = memberPage.getByTestId('org-app-member-connections')
+		// The documented short form omits `provider`.
+		await memberPage.goto(
+			`/connect/oauth?${new URLSearchParams({ org: orgSlug, app: appSlug, mode: 'personal' })}`,
+		)
+		await waitForClientHydration(memberPage)
+		await expect(
+			memberPage
+				.getByRole('note')
+				.filter({ hasText: 'Connect your own account' }),
+		).toBeVisible()
+		await expect(
+			memberPage.locator('input[name="oauthClientSecret"]'),
+		).toHaveCount(0)
+		await captureBothThemes(memberPage, '2-personal-connect')
+		await memberPage
+			.getByRole('button', { name: `Continue to ${provider}` })
+			.click()
+		await expect(
+			memberPage.getByText("You're connected.", { exact: true }),
+		).toBeVisible()
+		// The member's authorization used the org app's client id.
+		expect(
+			[...authorizations, ...memberAuthorizations].map((url) =>
+				url.searchParams.get('client_id'),
+			),
+		).toEqual(['rehearsal-client', 'rehearsal-client'])
 
-	const detail = `/@${orgSlug}/-/integrations/apps/${appSlug}`
-	await page.goto(detail)
-	await waitForClientHydration(page)
-	const memberSection = page.getByTestId('org-app-member-connections')
-	await expect(memberSection.getByText('You', { exact: true })).toBeVisible()
-	await expect(
-		memberSection.getByRole('link', { name: 'Connect your own account' }),
-	).toHaveCount(0)
-	// A member without manage access never sees other members' list.
-	await expect(
-		memberSection.getByRole('list', { name: "Members' own connections" }),
-	).toHaveCount(0)
-	await captureBothThemes(page, '3-member-app-detail')
+		await memberPage.goto(detail)
+		await waitForClientHydration(memberPage)
+		await expect(memberSection.getByText('You', { exact: true })).toBeVisible()
+		await expect(
+			memberSection.getByRole('link', { name: 'Connect your own account' }),
+		).toHaveCount(0)
+		// A member without manage access never sees other members' list.
+		await expect(
+			memberSection.getByRole('list', { name: "Members' own connections" }),
+		).toHaveCount(0)
+		await captureBothThemes(memberPage, '3-member-app-detail')
 
-	// The owner sees metadata only and revokes it.
-	await page.context().clearCookies()
-	await login({ email: owner.email, password: owner.password, mode: 'login' })
-	await page.goto(detail)
-	await waitForClientHydration(page)
-	const list = memberSection.getByRole('list', {
-		name: "Members' own connections",
-	})
-	await expect(list).toContainText(`@${member.username}`)
-	await expect(list).not.toContainText('rehearsal-secret')
-	await captureBothThemes(page, '4-owner-member-connections')
-	const revoke = list.getByTestId('revoke-member-connection')
-	await revoke.click()
-	await expect(revoke).toHaveText('Confirm revoke')
-	await revoke.click()
-	await expect(
-		memberSection.getByText(
-			'No other member has connected their own account yet.',
-			{
-				exact: true,
-			},
-		),
-	).toBeVisible()
+		// The owner sees metadata only and revokes it.
+		await page.goto(detail)
+		await waitForClientHydration(page)
+		const ownerSection = page.getByTestId('org-app-member-connections')
+		const list = ownerSection.getByRole('list', {
+			name: "Members' own connections",
+		})
+		await expect(list).toContainText(`@${member.username}`)
+		await expect(list).not.toContainText('rehearsal-secret')
+		await captureBothThemes(page, '4-owner-member-connections')
+		const revoke = list.getByTestId('revoke-member-connection')
+		await revoke.click()
+		await expect(revoke).toHaveText('Confirm revoke')
+		await revoke.click()
+		await expect(
+			ownerSection.getByText(
+				'No other member has connected their own account yet.',
+				{
+					exact: true,
+				},
+			),
+		).toBeVisible()
 
-	// The member's connection is gone.
-	await page.context().clearCookies()
-	await login({ email: member.email, password: member.password, mode: 'login' })
-	await page.goto(detail)
-	await waitForClientHydration(page)
-	await expect(
-		memberSection.getByRole('link', { name: 'Connect your own account' }),
-	).toBeVisible()
+		// Reload the member's existing signed-in page after the owner revokes access.
+		await memberPage.reload()
+		await waitForClientHydration(memberPage)
+		await expect(
+			memberSection.getByRole('link', { name: 'Connect your own account' }),
+		).toBeVisible()
+	} finally {
+		await memberContext.close()
+	}
 })

@@ -26,17 +26,18 @@ import {
 } from './fork-outdated-copy-button.tsx'
 import { getCommunityListingHref } from '#universal/community-links.ts'
 import { renderCommunityListingName } from './community-listing-name.tsx'
-import { communityStatusPillBoxCss } from '#universal/community-status-pill.ts'
+import { Badge, getBadgeCss } from './badge.tsx'
 import {
 	buildCommunityIndexHref,
 	defaultCommunityListingSort,
 	type CommunityListingSort,
 } from '#universal/community-search.ts'
 import type { CommunityIndexGroup } from '#universal/loader-data.ts'
-import { colors, transitions } from '#universal/styles/tokens.ts'
+import { colors, transitions, spacing } from '#universal/styles/tokens.ts'
 import {
 	getSurfaceCardCss,
 	visuallyHiddenCss,
+	getSquircleCss,
 } from '#universal/styles/style-primitives.ts'
 
 /**
@@ -66,9 +67,9 @@ function formatCount(count: number, noun: string) {
 function communitySortHint(sort: CommunityListingSort) {
 	switch (sort) {
 		case 'newest':
-			return 'Newest first — last published, including updates.'
+			return 'Newest first: last published, including updates.'
 		case 'best':
-			return 'Best first — ratings, then recency.'
+			return 'Best first: ratings, then recency.'
 		default: {
 			const exhaustive: never = sort
 			throw new Error(`Unhandled community listing sort: ${String(exhaustive)}`)
@@ -199,13 +200,14 @@ function renderCommunityListingCard(
 					{listing.trusted || listing.viewerInstall ? (
 						<span css={listingBadgeGroupCss}>
 							{listing.trusted ? (
-								<span
+								<Badge
+									tone="accent"
 									data-testid={`community-listing-trusted-${listing.id}`}
 									title="An admin reviewed this exact version and marked it trusted."
-									css={communityBadgePillCss}
+									css={{ cursor: 'help' }}
 								>
 									Trusted
-								</span>
+								</Badge>
 							) : null}
 							{renderCommunityViewerInstallBadge({ listing })}
 						</span>
@@ -329,9 +331,9 @@ function renderCommunityViewerInstallBadge(input: {
 		const testId = `community-listing-viewer-install-${input.listing.id}`
 		if (install.status === 'installed') {
 			return (
-				<span data-testid={testId} css={communityViewerInstallStatusCss}>
+				<Badge tone="accent" data-testid={testId}>
 					Installed
-				</span>
+				</Badge>
 			)
 		}
 		return renderCopyPromptPill({
@@ -430,25 +432,25 @@ export function CommunityListingsContent(props: CommunityListingsContentProps) {
 /* ---------- styles ---------- */
 
 const browseToolbarCss = {
-	margin: 'clamp(2.2rem, 5vw, 3.5rem) 0 0',
+	margin: `clamp(${spacing.xl}, 5vw, calc(${spacing['2xl']} + ${spacing.sm})) 0 0`,
 	display: 'flex',
 	flexDirection: 'column' as const,
-	gap: '0.9rem',
+	gap: spacing.md,
 } satisfies CSSObject
 
 const categoryNavCss = {
 	display: 'flex',
 	flexWrap: 'wrap' as const,
 	alignItems: 'center',
-	gap: '0.4rem',
+	gap: spacing.sm,
 	'& a': {
 		display: 'inline-flex',
 		alignItems: 'center',
 		minHeight: '44px',
 		backgroundColor: colors.surface,
 		border: `1.5px solid ${colors.border}`,
-		borderRadius: '999px',
-		padding: '0.35rem 0.85rem',
+		...getSquircleCss('sm'),
+		padding: `${spacing.xs} ${spacing.md}`,
 	},
 } satisfies CSSObject
 
@@ -456,15 +458,15 @@ const sortToolbarCss = {
 	display: 'flex',
 	alignItems: 'center',
 	justifyContent: 'space-between',
-	gap: '0.8rem 1.2rem',
+	gap: `${spacing.md} ${spacing.md}`,
 	flexWrap: 'wrap' as const,
 } satisfies CSSObject
 
 const overviewCss = {
 	display: 'flex',
 	flexDirection: 'column' as const,
-	gap: 'clamp(1.8rem, 4vw, 2.6rem)',
-	marginTop: '1rem',
+	gap: `clamp(${spacing.xl}, 4vw, ${spacing['2xl']})`,
+	marginTop: spacing.md,
 } satisfies CSSObject
 
 const overviewSectionCss = {
@@ -475,9 +477,9 @@ const overviewHeadCss = {
 	display: 'flex',
 	alignItems: 'flex-end',
 	justifyContent: 'space-between',
-	gap: '0.8rem 1.2rem',
+	gap: `${spacing.md} ${spacing.md}`,
 	flexWrap: 'wrap' as const,
-	marginBottom: '0.85rem',
+	marginBottom: spacing.md,
 } satisfies CSSObject
 
 const overviewTitleCss = {
@@ -488,7 +490,7 @@ const overviewTitleCss = {
 } satisfies CSSObject
 
 const overviewHintCss = {
-	margin: '0.25rem 0 0',
+	margin: `${spacing.xs} 0 0`,
 	color: colors.textMuted,
 	fontSize: '0.88rem',
 } satisfies CSSObject
@@ -512,8 +514,8 @@ const sortGroupCss = {
 	alignItems: 'stretch',
 	backgroundColor: colors.surface,
 	border: `1.5px solid ${colors.border}`,
-	borderRadius: '999px',
-	padding: '0.2rem',
+	...getSquircleCss('md'),
+	padding: spacing.xs,
 } satisfies CSSObject
 
 const sortLinkCss = {
@@ -521,8 +523,8 @@ const sortLinkCss = {
 	alignItems: 'center',
 	justifyContent: 'center',
 	minHeight: '44px',
-	padding: '0.3rem 0.95rem',
-	borderRadius: '999px',
+	padding: `${spacing.xs} ${spacing.md}`,
+	...getSquircleCss('sm'),
 	color: colors.textMuted,
 	fontSize: '0.88rem',
 	fontWeight: 650,
@@ -540,11 +542,11 @@ const sortLinkCss = {
 
 const listingGridCss = {
 	listStyle: 'none',
-	margin: '1rem 0 0',
+	margin: `${spacing.md} 0 0`,
 	padding: 0,
 	display: 'grid',
 	gridTemplateColumns: 'repeat(auto-fill, minmax(min(19rem, 100%), 1fr))',
-	gap: '1rem',
+	gap: spacing.md,
 } satisfies CSSObject
 
 /* Surface card with green hover border + lift; whole card is the target via
@@ -567,7 +569,7 @@ const listingCardCss = mergeCss(getSurfaceCardCss({ interactive: true }), {
 const listingHeadCss = {
 	display: 'flex',
 	alignItems: 'flex-start',
-	gap: '0.7rem',
+	gap: spacing.sm,
 } satisfies CSSObject
 
 const listingTitleBlockCss = {
@@ -575,7 +577,7 @@ const listingTitleBlockCss = {
 	flex: 1,
 	display: 'flex',
 	flexDirection: 'column' as const,
-	gap: '0.4rem',
+	gap: spacing.sm,
 } satisfies CSSObject
 
 const listingNameCss = {
@@ -603,26 +605,11 @@ const listingLinkCss = {
 	},
 } satisfies CSSObject
 
-const communityViewerInstallStatusCss = {
-	...communityStatusPillBoxCss,
-	color: colors.primaryText,
-	backgroundColor: `oklch(from ${colors.primary} l c h / 0.13)`,
-} satisfies CSSObject
-
-/* The prototype's `.badge-trusted` pill; the detail head reuses it without
-   the card's trailing-edge push. Same box as Install / Installed. */
-const communityBadgePillCss = {
-	...communityStatusPillBoxCss,
-	color: colors.primaryText,
-	backgroundColor: `oklch(from ${colors.primary} l c h / 0.13)`,
-	cursor: 'help',
-} satisfies CSSObject
-
 const listingBadgeGroupCss = {
 	display: 'flex',
 	alignItems: 'center',
 	flexWrap: 'wrap' as const,
-	gap: '0.35rem',
+	gap: spacing.xs,
 } satisfies CSSObject
 
 const listingDescriptionCss = {
@@ -640,26 +627,19 @@ const communityTagListCss = {
 	padding: 0,
 	display: 'flex',
 	flexWrap: 'wrap' as const,
-	gap: '0.35rem',
+	gap: spacing.xs,
 } satisfies CSSObject
 
-const communityTagPillCss = {
-	fontSize: '0.8rem',
-	fontWeight: 550,
-	color: colors.textMuted,
-	border: `1px solid ${colors.border}`,
-	borderRadius: '999px',
-	padding: '0.1rem 0.6rem',
-} satisfies CSSObject
+const communityTagPillCss = getBadgeCss('neutral')
 
 /* Stats sit on the card floor, over a top hairline. */
 const statsCss = {
 	margin: 'auto 0 0',
-	paddingTop: '0.8rem',
+	paddingTop: spacing.md,
 	borderTop: `1px solid ${colors.border}`,
 	display: 'flex',
 	flexWrap: 'wrap' as const,
-	gap: '0.3rem 1.1rem',
+	gap: `${spacing.xs} ${spacing.md}`,
 	fontSize: '0.88rem',
 	color: colors.textMuted,
 	'& span': {

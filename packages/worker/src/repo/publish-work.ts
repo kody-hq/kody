@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { errorCauseChainIncludes } from '@kody-internal/shared/error-message.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { shouldStoreArtifactBlobAsLatin1 } from '#universal/package-file-media.ts'
@@ -27,6 +28,7 @@ import type {
 import { runAuthoringPublishChecks } from './authoring-publish-checks.ts'
 import {
 	runRepoChecks,
+	scanPublishedCredentialStampInIsolation,
 	type RepoCheckKind,
 	type RepoCheckResult,
 } from './checks.ts'
@@ -50,6 +52,14 @@ import {
 } from './publish-size-hints.ts'
 import type { PublishPhaseTimings } from './publish-phase-timing.ts'
 import type { EntitySourceRow } from './types.ts'
+import type {
+	PackageAppProfileReconcileResult,
+	PackageAppProfileScan,
+} from '#worker/package-runtime/package-app-profile-publish.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 /**
  * Heavy publish work (checks, credential scans and stamps, credential-needs
@@ -66,14 +76,22 @@ import type { EntitySourceRow } from './types.ts'
  */
 
 const stagingTtlSeconds = 15 * 60
-/** Below the 25 MiB KV value limit, with headroom. */
-const stagingChunkMaxBytes = 20 * 1024 * 1024
+const stagedFileChunkChars = 64 * 1024
+const stagedBatchMaxBytes = 4 * 1024 * 1024
 
-type StagedPublishWorkManifest = {
-	version: 1
+type PublishWorkStagingManifest = {
+	version: 'publish-files-v1'
 	chunkCount: number
-	byteLength: number
-	kodyIgnoredDeclarationFiles?: Array<string>
+	kodyIgnoredDeclarationFiles: Array<string>
+}
+
+function publishWorkChunkKey(stagingKey: string, index: number) {
+	return `${stagingKey}:chunk:${index}`
+}
+
+async function readPublishWorkStagingManifest(kv: KVNamespace, key: string) {
+	const manifest = await kv.get<PublishWorkStagingManifest>(key, 'json')
+	return manifest?.version === 'publish-files-v1' ? manifest : null
 }
 
 /**
@@ -113,14 +131,9 @@ export function createPublishWorkTree(input: {
 	}
 }
 
-function stagingChunkKey(stagingKey: string, index: number) {
-	return `${stagingKey}:chunk:${index}`
-}
-
 /**
  * Stage a file tree in KV for publish work isolates. Publish snapshots can be
- * up to the Artifacts pack ceiling, past one KV value, so the encoded JSON is
- * split into byte chunks under a small manifest entry.
+ * up to the Artifacts pack ceiling, past one KV value, so it is chunked.
  */
 export async function stagePublishWorkFiles(input: {
 	kv: KVNamespace
@@ -128,31 +141,52 @@ export async function stagePublishWorkFiles(input: {
 	tree: PublishWorkTree
 }) {
 	const stagingKey = isolatedCheckStagingKeyForUser(input.userId)
-	const bytes = new TextEncoder().encode(JSON.stringify(input.tree.files))
-	const chunkCount = Math.max(
-		1,
-		Math.ceil(bytes.byteLength / stagingChunkMaxBytes),
-	)
-	for (let index = 0; index < chunkCount; index += 1) {
-		const chunk = bytes.slice(
-			index * stagingChunkMaxBytes,
-			(index + 1) * stagingChunkMaxBytes,
+	const options = { expirationTtl: stagingTtlSeconds }
+	const encoder = new TextEncoder()
+	let chunkCount = 0
+	let batch: Array<string> = []
+	let batchBytes = 2
+	const flush = async () => {
+		await input.kv.put(
+			publishWorkChunkKey(stagingKey, chunkCount),
+			`[${batch.join(',')}]`,
+			options,
 		)
-		await input.kv.put(stagingChunkKey(stagingKey, index), chunk.buffer, {
-			expirationTtl: stagingTtlSeconds,
-		})
+		chunkCount++
+		batch = []
+		batchBytes = 2
 	}
-	const manifest: StagedPublishWorkManifest = {
-		version: 1,
-		chunkCount,
-		byteLength: bytes.byteLength,
-		...(input.tree.kodyIgnoredDeclarationFiles.length > 0
-			? { kodyIgnoredDeclarationFiles: input.tree.kodyIgnoredDeclarationFiles }
-			: {}),
+	for (const path of Object.keys(input.tree.files)) {
+		const content = input.tree.files[path]!
+		for (
+			let start = 0;
+			start < Math.max(content.length, 1);
+			start += stagedFileChunkChars
+		) {
+			const end = start + stagedFileChunkChars
+			const entry = JSON.stringify([
+				path,
+				content.slice(start, end),
+				end >= content.length,
+			])
+			const entryBytes = encoder.encode(entry).byteLength + 1
+			if (batchBytes + entryBytes > stagedBatchMaxBytes && batch.length) {
+				await flush()
+			}
+			batch.push(entry)
+			batchBytes += entryBytes
+		}
 	}
-	await input.kv.put(stagingKey, JSON.stringify(manifest), {
-		expirationTtl: stagingTtlSeconds,
-	})
+	if (batch.length) await flush()
+	await input.kv.put(
+		stagingKey,
+		JSON.stringify({
+			version: 'publish-files-v1',
+			chunkCount,
+			kodyIgnoredDeclarationFiles: input.tree.kodyIgnoredDeclarationFiles,
+		} satisfies PublishWorkStagingManifest),
+		options,
+	)
 	return stagingKey
 }
 
@@ -160,30 +194,33 @@ export async function loadStagedPublishWorkFiles(input: {
 	kv: KVNamespace
 	stagingKey: string
 }): Promise<PublishWorkTree | null> {
-	const manifest = await input.kv.get<StagedPublishWorkManifest>(
+	const manifest = await readPublishWorkStagingManifest(
+		input.kv,
 		input.stagingKey,
-		'json',
 	)
-	if (!manifest || manifest.version !== 1) return null
-	const bytes = new Uint8Array(manifest.byteLength)
-	let offset = 0
-	for (let index = 0; index < manifest.chunkCount; index += 1) {
-		const chunk = await input.kv.get(
-			stagingChunkKey(input.stagingKey, index),
-			'arrayBuffer',
+	if (!manifest) return null
+	const files: Record<string, string> = Object.create(null)
+	let parts: Array<string> = []
+	for (let index = 0; index < manifest.chunkCount; index++) {
+		const chunk = await input.kv.get<Array<[string, string, boolean]>>(
+			publishWorkChunkKey(input.stagingKey, index),
+			'json',
 		)
 		if (!chunk) return null
-		bytes.set(new Uint8Array(chunk), offset)
-		offset += chunk.byteLength
+		for (const [path, part, last] of chunk) {
+			parts.push(part)
+			if (last) {
+				files[path] = parts.join('')
+				parts = []
+			}
+		}
 	}
-	if (offset !== manifest.byteLength) return null
-	return {
-		files: JSON.parse(new TextDecoder().decode(bytes)) as Record<
-			string,
-			string
-		>,
-		kodyIgnoredDeclarationFiles: manifest.kodyIgnoredDeclarationFiles ?? [],
-	}
+	return parts.length
+		? null
+		: {
+				files,
+				kodyIgnoredDeclarationFiles: manifest.kodyIgnoredDeclarationFiles,
+			}
 }
 
 async function discardStagedPublishWorkFiles(input: {
@@ -191,16 +228,18 @@ async function discardStagedPublishWorkFiles(input: {
 	stagingKey: string
 }) {
 	try {
-		const manifest = await input.kv.get<StagedPublishWorkManifest>(
+		const manifest = await readPublishWorkStagingManifest(
+			input.kv,
 			input.stagingKey,
-			'json',
 		)
+		if (!manifest) return
 		await input.kv.delete(input.stagingKey)
-		for (let index = 0; index < (manifest?.chunkCount ?? 0); index += 1) {
-			await input.kv.delete(stagingChunkKey(input.stagingKey, index))
+		for (let index = 0; index < manifest.chunkCount; index++) {
+			await input.kv.delete(publishWorkChunkKey(input.stagingKey, index))
 		}
-	} catch {
+	} catch (error) {
 		// Best effort: staging entries expire via their TTL anyway.
+		reportHandledError('discard-staged-publish-work-files-delete', error)
 	}
 }
 
@@ -208,11 +247,16 @@ function isSnapshotBinaryFile(path: string, content: string) {
 	return content.includes('\0') || shouldStoreArtifactBlobAsLatin1(path)
 }
 
+function isWasmModulePath(path: string) {
+	return path.toLowerCase().endsWith('.wasm')
+}
+
 /**
  * Check workspace over a snapshot file map (`bytesToSnapshotString`
  * encoding), read in place rather than copied. Binary blobs read as empty
- * and stat by size, the same shape `packageCheck` (`kody dev check`)
- * checks, so publish and dev check agree.
+ * and stat by size, except `.wasm` modules which preserve their snapshot
+ * bytes so Wasm checks (sha256, size caps, denylist, bundling) inspect the
+ * real binary instead of 0 bytes.
  */
 export function createPublishSnapshotCheckWorkspace(
 	files: Record<string, string>,
@@ -227,6 +271,7 @@ export function createPublishSnapshotCheckWorkspace(
 		async readFile(path: string) {
 			const file = snapshotFile(path)
 			if (!file) return null
+			if (isWasmModulePath(file.path)) return file.content
 			return isSnapshotBinaryFile(file.path, file.content) ? '' : file.content
 		},
 		async stat(path: string) {
@@ -259,6 +304,7 @@ export type PublishWorkChecksInput = {
 	typecheckRanOffWorker?: boolean
 	requirePackageDocs?: boolean
 	enforceCredentialStamp?: boolean
+	enforceAppCapabilities?: boolean
 }
 
 export type PublishWorkChecksResult = {
@@ -326,6 +372,21 @@ type PublishWorkOps = {
 		input: { source: EntitySourceRow; publishedCommit: string }
 		result: { forceArtifactRebuild: boolean }
 	}
+	'package-app-profile-scan': {
+		input: PublishWorkPackageAppProfileInput
+		result: PackageAppProfileScan | null
+	}
+	'package-app-profile-grants': {
+		input: PublishWorkPackageAppProfileInput & { scan: PackageAppProfileScan }
+		result: PackageAppProfileReconcileResult
+	}
+}
+
+export type PublishWorkPackageAppProfileInput = {
+	source: EntitySourceRow
+	publishedCommit: string
+	publisherId: string
+	baseUrl: string
 }
 
 export type PublishWorkOp = keyof PublishWorkOps
@@ -351,6 +412,8 @@ export type ExternalRefCloneRequest = {
 	userId: OwnerId
 	source: EntitySourceRow
 	commit: string
+	/** Branch to clone instead of the default branch; `expectedHead` is its tip. */
+	branch?: string
 	expectedHead?: string | null
 	/** Published commit to test ancestry against before the clone is dropped. */
 	previousCommit: string | null
@@ -401,6 +464,9 @@ export type PublishHeavyWork = {
 		source: EntitySourceRow
 		publishedCommit: string
 	}): Promise<{ forceArtifactRebuild: boolean }>
+	reconcilePackageAppProfile(
+		input: PublishWorkPackageAppProfileInput,
+	): Promise<PackageAppProfileReconcileResult>
 }
 
 /**
@@ -453,6 +519,9 @@ export function createInlinePublishHeavyWork(input: {
 				checksInput.mode === 'authoring'
 					? await runAuthoringPublishChecks({
 							...common,
+							requirePackageDocs: checksInput.requirePackageDocs,
+							enforceCredentialStamp: checksInput.enforceCredentialStamp,
+							enforceAppCapabilities: checksInput.enforceAppCapabilities,
 							...(checksInput.deferBundleCheckToRebuild === true
 								? { deferBundleCheckToRebuild: true }
 								: {}),
@@ -486,7 +555,7 @@ export function createInlinePublishHeavyWork(input: {
 				}
 			}
 			const patternNotice = noticesInput.includePatternNotice
-				? credentialPatternNoticeForFiles(
+				? await credentialPatternNoticeForFiles(
 						publishedFiles,
 						input.publishedFilesSourceRoot ?? source.source_root,
 					)
@@ -555,6 +624,8 @@ export function createInlinePublishHeavyWork(input: {
 				source: stampInput.source,
 				publishedCommit: stampInput.publishedCommit,
 				files: publishedFiles,
+				scanInIsolation: (input) =>
+					scanPublishedCredentialStampInIsolation(input),
 			})
 			// The checker version is sealed by finalize once the whole publish is
 			// durable, so an interrupted finalize stays resumable.
@@ -581,6 +652,18 @@ export function createInlinePublishHeavyWork(input: {
 							userId: projectionInput.auditUserId,
 						})
 					: null,
+			})
+		},
+		async reconcilePackageAppProfile(profileInput) {
+			const { reconcilePackageAppProfile } =
+				await import('#worker/package-runtime/package-app-profile-publish.ts')
+			return await reconcilePackageAppProfile({
+				env,
+				source: profileInput.source,
+				publishedCommit: profileInput.publishedCommit,
+				publisherId: profileInput.publisherId,
+				files: publishedFiles,
+				baseUrl: profileInput.baseUrl,
 			})
 		},
 		async refreshAlreadyPublishedSnapshot(refreshInput) {
@@ -628,11 +711,13 @@ const publishWorkOpSteps: Record<PublishWorkOp, RepoCheckStep | null> = {
 	checks: null,
 	notices: 'credentials',
 	approval: 'package-checks',
-	'write-snapshot': 'finalize',
+	'write-snapshot': 'source-snapshot',
 	'store-credential-needs': 'package-checks',
 	'store-credential-stamp': 'credentials',
 	'refresh-projection': 'finalize',
-	'refresh-already-published-snapshot': 'finalize',
+	'refresh-already-published-snapshot': 'source-snapshot',
+	'package-app-profile-scan': 'app-profile-scan',
+	'package-app-profile-grants': 'app-profile-grants',
 }
 
 /** Run one publish work step over a staged tree already in this isolate. */
@@ -676,6 +761,25 @@ export async function runPublishWorkStep<Op extends PublishWorkOp>(input: {
 				return null
 			case 'refresh-already-published-snapshot':
 				return await work.refreshAlreadyPublishedSnapshot(typed.input)
+			case 'package-app-profile-scan': {
+				const { scanPublishedPackageAppProfile } =
+					await import('#worker/package-runtime/package-app-profile-publish.ts')
+				return await scanPublishedPackageAppProfile({
+					env: input.env,
+					source: typed.input.source,
+					files: tree.files,
+					baseUrl: typed.input.baseUrl,
+				})
+			}
+			case 'package-app-profile-grants': {
+				const { reconcilePackageAppProfile } =
+					await import('#worker/package-runtime/package-app-profile-publish.ts')
+				return await reconcilePackageAppProfile({
+					env: input.env,
+					files: tree.files,
+					...typed.input,
+				})
+			}
 			default: {
 				const exhaustive: never = typed
 				throw new Error(
@@ -791,7 +895,8 @@ async function stagedPublishSizeHints(input: {
 					? requestInput.source.source_root
 					: ''
 		return publishSizeHints({ files: tree.files, sourceRoot })
-	} catch {
+	} catch (error) {
+		reportHandledError('staged-publish-size-hints-read', error)
 		return null
 	}
 }
@@ -805,6 +910,7 @@ async function stagedPublishSizeHints(input: {
  */
 export function createIsolatedPublishWorkRunner(
 	env: Env | undefined,
+	offloadedBuild = false,
 ): PublishWorkRunner | null {
 	const namespace = (
 		env as (Env & { REPO_SESSION?: DurableObjectNamespace }) | undefined
@@ -833,8 +939,12 @@ export function createIsolatedPublishWorkRunner(
 			const stubId = freshStubId(request.userId, request.op)
 			const stub = stubFor(stubId)
 			try {
-				return (await stub.runIsolatedPublishWork(
-					request,
+				return (await withDeadline(
+					{
+						label: 'stub.run_isolated_publish_work',
+						timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+					},
+					() => stub.runIsolatedPublishWork(request),
 				)) as PublishWorkResult<typeof request.op>
 			} catch (error) {
 				if (!isResourceLimitReset(error)) throw error
@@ -846,10 +956,10 @@ export function createIsolatedPublishWorkRunner(
 					(await readLastCheckStep(stubFor(stubId))) ??
 					publishWorkOpSteps[request.op] ??
 					'staging'
-				const sizeHints = await stagedPublishSizeHints({
-					kv,
-					request,
-				})
+				const sizeHints =
+					step === 'staging' || step === 'source-snapshot'
+						? null
+						: await stagedPublishSizeHints({ kv, request })
 				if (request.op === 'checks') {
 					return {
 						ok: false,
@@ -865,18 +975,30 @@ export function createIsolatedPublishWorkRunner(
 						typeof request.op
 					>
 				}
-				throw new Error(publishComputeLimitMessage(step, sizeHints), {
-					cause: error,
-				})
+				throw new Error(
+					publishComputeLimitMessage(step, sizeHints, offloadedBuild),
+					{
+						cause: error,
+					},
+				)
 			}
 		},
 		async cloneExternalRef(request) {
 			const stub = freshStub(request.userId, 'clone')
 			try {
-				return await stub.runIsolatedExternalRefClone(request)
+				return await withDeadline(
+					{
+						label: 'stub.run_isolated_external_ref_clone',
+						timeoutMs: outboundTimeoutMs.durableObjectLongWork,
+					},
+					() => stub.runIsolatedExternalRefClone(request),
+				)
 			} catch (error) {
 				if (!isResourceLimitReset(error)) throw error
-				throw new Error(publishComputeLimitMessage('clone'), { cause: error })
+				throw new Error(
+					publishComputeLimitMessage('clone', null, offloadedBuild),
+					{ cause: error },
+				)
 			}
 		},
 		async discard(stagingKey) {
@@ -1005,5 +1127,20 @@ export function bindPublishHeavyWork(input: {
 				userId,
 				input: refreshInput,
 			}),
+		async reconcilePackageAppProfile(profileInput) {
+			const scan = await runner.run({
+				op: 'package-app-profile-scan',
+				stagingKey,
+				userId,
+				input: profileInput,
+			})
+			if (!scan) return { status: 'skipped' }
+			return await runner.run({
+				op: 'package-app-profile-grants',
+				stagingKey,
+				userId,
+				input: { ...profileInput, scan },
+			})
+		},
 	}
 }

@@ -13,7 +13,11 @@ export type EmailListInput = {
 	page: number
 	pageSize: number
 }
-export type EmailListData = Omit<AccountEmailLoaderData, 'selectedMessage'>
+export type EmailListData = Omit<
+	AccountEmailLoaderData,
+	'selectedMessage' | 'usage' | 'inboxes'
+>
+export type EmailPageData = EmailListData & { selectedMessage: EmailDetail }
 /** A member without the org-wide `email:read` grant. Expected, not a failure. */
 export type EmailMissingGrant = { missingGrant: 'email:read' }
 export type EmailListResult = EmailListData | EmailMissingGrant
@@ -93,6 +97,20 @@ export const emailKeys = {
 		] as const,
 	detail: (actor: string | null, org: string | null, id: string | null) =>
 		[...emailKeys.all(actor, org), 'detail', id] as const,
+	text: (actor: string | null, org: string | null, id: string) =>
+		[...emailKeys.all(actor, org), 'text', id] as const,
+	senderOptions: (
+		actor: string | null,
+		org: string | null,
+		messageId: string,
+	) => [...emailKeys.all(actor, org), 'sender-options', messageId] as const,
+	deliveryEvents: (
+		actor: string | null,
+		org: string | null,
+		messageId: string,
+	) => [...emailKeys.all(actor, org), 'delivery-events', messageId] as const,
+	usage: (actor: string | null, org: string | null) =>
+		[...emailKeys.all(actor, org), 'usage'] as const,
 	destinations: (actor: string | null) =>
 		['email-destinations', actor] as const,
 	mutations: (actor: string | null, org: string | null) =>

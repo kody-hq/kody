@@ -8,7 +8,7 @@ import {
 } from '#universal/blog-taxonomy.ts'
 import { BLOG_IMAGE_PATTERN } from '#universal/blog-images.ts'
 
-export type BlogPostFrontmatter = {
+type BlogPostFrontmatter = {
 	title: string
 	date: string
 	/** Last meaningful revision (`YYYY-MM-DD`, not before `date`), or null. */
@@ -82,7 +82,7 @@ function parseBooleanField(
  * updated: YYYY-MM-DD (optional; not before date)
  * description: <string>
  * order: <number>
- * category: essays | how-to | updates | stories
+ * category: essays | how-to | updates | stories | technical
  * series: <series slug> (optional)
  * featured: true | false (optional; default false)
  * image: /images/<file> (optional)

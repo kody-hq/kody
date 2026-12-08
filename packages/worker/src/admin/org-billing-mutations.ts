@@ -1,6 +1,8 @@
 import { utcSqliteTimestamp } from '@kody-internal/shared/date-keys.ts'
 import {
+	creditAdminGrantIdempotencyKeyMaxLength,
 	creditAdminGrantNoteMaxLength,
+	microUsdPerCent,
 	validateCreditAdminGrantCents,
 } from '#universal/credits.ts'
 import {
@@ -24,6 +26,7 @@ import {
 } from '#worker/entitlements/service.ts'
 import {
 	countLiveFreeOwnedOrgs,
+	countLiveSeats,
 	FreeOrgLimitError,
 	effectiveFreeOrgSql,
 	isPaidOrgBilling,
@@ -43,11 +46,14 @@ import {
 	type AdminOrgTarget,
 } from './org-limit-overrides.ts'
 
-export const orgBillingAuditActions = {
+const orgBillingAuditActions = {
 	planSet: 'admin_plan_set',
 	creditsGranted: 'admin_credits_granted',
 	creditEligibilitySet: 'admin_credit_eligibility_set',
+	compedSeatsSet: 'admin_comped_seats_set',
 } as const
+
+export const maxCompedSeats = 100_000
 
 export const freeOrgCapDowngradeGuardSql = `
 	AND NOT EXISTS (
@@ -73,9 +79,9 @@ const freeOrgDowngradeRaceMessage =
 	'Downgrading this organization to free would give an Owner more than 2 free organizations. Make one of their organizations paid or delete one first.'
 
 export class AdminOrgBillingMutationError extends Error {
-	readonly status: 400 | 404
+	readonly status: 400 | 404 | 409
 
-	constructor(status: 400 | 404, message: string) {
+	constructor(status: 400 | 404 | 409, message: string) {
 		super(message)
 		this.name = 'AdminOrgBillingMutationError'
 		this.status = status
@@ -349,6 +355,46 @@ export async function setAdminOrgPlan(input: {
 	return { orgId: org.id, previous, next: input.plan, changed: true }
 }
 
+function normalizeCreditGrantIdempotencyKey(value: unknown): string | null {
+	if (value === undefined || value === null) return null
+	const key = typeof value === 'string' ? value.trim() : ''
+	if (!key || key.length > creditAdminGrantIdempotencyKeyMaxLength) {
+		throw new AdminOrgBillingMutationError(
+			400,
+			`Idempotency key must be 1 to ${creditAdminGrantIdempotencyKeyMaxLength} characters.`,
+		)
+	}
+	return key
+}
+
+/**
+ * The grant an earlier call with `idempotencyKey` made, or null. A key reused
+ * for a different organization or amount is refused instead of replayed.
+ */
+async function findIdempotentAdminCreditGrant(
+	db: D1Database,
+	input: { idempotencyKey: string; orgId: string; amountCents: number },
+): Promise<{ orgId: string; entryId: string; amountCents: number } | null> {
+	const row = await db
+		.prepare(
+			`SELECT id, user_id, amount_micro_usd FROM credit_ledger_entries
+			 WHERE idempotency_key = ?`,
+		)
+		.bind(input.idempotencyKey)
+		.first<{ id: string; user_id: string; amount_micro_usd: number }>()
+	if (!row) return null
+	if (
+		row.user_id !== input.orgId ||
+		row.amount_micro_usd !== input.amountCents * microUsdPerCent
+	) {
+		throw new AdminOrgBillingMutationError(
+			409,
+			'That idempotency key was already used for a different credit grant.',
+		)
+	}
+	return { orgId: row.user_id, entryId: row.id, amountCents: input.amountCents }
+}
+
 export async function grantAdminCreditsToOrg(input: {
 	env: Env
 	audit: OrgAuditWriter
@@ -356,9 +402,16 @@ export async function grantAdminCreditsToOrg(input: {
 	grantedBy: { stableUserId: string; email: string }
 	amountCents: unknown
 	reason: unknown
+	/** Retries with the same key return the original grant (`replayed`). */
+	idempotencyKey?: unknown
 	platformAudit?: AdminOrgPlatformAudit
 	now?: Date
-}): Promise<{ orgId: string; entryId: string; amountCents: number }> {
+}): Promise<{
+	orgId: string
+	entryId: string
+	amountCents: number
+	replayed: boolean
+}> {
 	const normalized = validateCreditAdminGrantCents(input.amountCents)
 	if (!normalized.ok) {
 		throw new AdminOrgBillingMutationError(400, normalized.error)
@@ -367,8 +420,18 @@ export async function grantAdminCreditsToOrg(input: {
 		input.reason,
 		creditAdminGrantNoteMaxLength,
 	)
+	const idempotencyKey = normalizeCreditGrantIdempotencyKey(
+		input.idempotencyKey,
+	)
 	const db = input.env.APP_DB
 	const org = await resolveAdminOrgTarget(db, input.target)
+	const replay = idempotencyKey
+		? { idempotencyKey, orgId: org.id, amountCents: normalized.cents }
+		: null
+	if (replay) {
+		const original = await findIdempotentAdminCreditGrant(db, replay)
+		if (original) return { ...original, replayed: true }
+	}
 	const now = input.now ?? new Date()
 	const entitlement = await getUserEntitlement(db, {
 		userId: org.id,
@@ -381,24 +444,36 @@ export async function grantAdminCreditsToOrg(input: {
 		grantedByUserId: input.grantedBy.stableUserId,
 		amountCents: normalized.cents,
 		note: reason,
+		idempotencyKey,
 		now,
 	})
-	await runAppDbBatchWithOrgAudit({
-		appDb: db,
-		audit: input.audit,
-		statements: grant.statements,
-		event: {
-			orgId: org.id,
-			action: orgBillingAuditActions.creditsGranted,
-			resourceType: 'credit_wallet',
-			resourceId: grant.entryId,
-			details: {
-				amountCents: normalized.cents,
-				entryId: grant.entryId,
-				reason,
+	try {
+		await runAppDbBatchWithOrgAudit({
+			appDb: db,
+			audit: input.audit,
+			statements: grant.statements,
+			event: {
+				orgId: org.id,
+				action: orgBillingAuditActions.creditsGranted,
+				resourceType: 'credit_wallet',
+				resourceId: grant.entryId,
+				details: {
+					amountCents: normalized.cents,
+					entryId: grant.entryId,
+					reason,
+				},
 			},
-		},
-	})
+		})
+	} catch (error) {
+		// A concurrent call with the same key won the unique index.
+		const original = replay
+			? await findIdempotentAdminCreditGrant(db, replay)
+			: null
+		if (original && original.entryId !== grant.entryId) {
+			return { ...original, replayed: true }
+		}
+		throw error
+	}
 	invalidateCachedUserEntitlement(db, org.id)
 	await writePlatformAudit({
 		env: input.env,
@@ -410,6 +485,7 @@ export async function grantAdminCreditsToOrg(input: {
 		orgId: org.id,
 		entryId: grant.entryId,
 		amountCents: normalized.cents,
+		replayed: false,
 	}
 }
 
@@ -461,4 +537,85 @@ export async function setAdminOrgCreditEligibility(input: {
 		reason: `org_id=${org.id};credits_eligible=${next};previous=${previous};reason=${reason}`,
 	})
 	return { orgId: org.id, previous, next, changed: true }
+}
+
+/** Sets the manual plan's seat cap; null means uncapped. */
+export async function setAdminOrgCompedSeats(input: {
+	env: Env
+	audit: OrgAuditWriter
+	target: AdminOrgTarget
+	compedSeats: number | null
+	reason: unknown
+	platformAudit?: AdminOrgPlatformAudit
+	now?: Date
+}): Promise<{
+	orgId: string
+	previous: number | null
+	next: number | null
+	changed: boolean
+	liveSeats: number
+}> {
+	const reason = normalizeOrgLimitOverrideReason(input.reason)
+	const next = input.compedSeats
+	if (
+		next !== null &&
+		(!Number.isInteger(next) || next < 1 || next > maxCompedSeats)
+	) {
+		throw new AdminOrgBillingMutationError(
+			400,
+			`Comped seats must be a whole number from 1 to ${maxCompedSeats}, or null for no cap.`,
+		)
+	}
+	const db = input.env.APP_DB
+	const org = await resolveAdminOrgTarget(db, input.target)
+	const current = await db
+		.prepare(
+			`SELECT comped_seats FROM orgs WHERE id = ? AND deleted_at IS NULL`,
+		)
+		.bind(org.id)
+		.first<{ comped_seats: number | null }>()
+	if (!current) throw new AdminOrgBillingMutationError(404, 'Org not found.')
+	const previous = current.comped_seats
+	const liveSeats = await countLiveSeats(db, org.id)
+	if (previous === next) {
+		return { orgId: org.id, previous, next, changed: false, liveSeats }
+	}
+	const result = await runAppDbBatchWithOrgAudit({
+		appDb: db,
+		audit: input.audit,
+		onlyIfChanged: true,
+		statements: [
+			db
+				.prepare(
+					`UPDATE orgs SET comped_seats = ?, updated_at = ?
+					 WHERE id = ? AND deleted_at IS NULL AND comped_seats IS ?`,
+				)
+				.bind(
+					next,
+					utcSqliteTimestamp(input.now ?? new Date()),
+					org.id,
+					previous,
+				),
+		],
+		event: {
+			orgId: org.id,
+			action: orgBillingAuditActions.compedSeatsSet,
+			resourceType: 'org_billing',
+			resourceId: org.id,
+			details: { previous, next, liveSeats, reason },
+		},
+	})
+	if (!result.changed) {
+		throw new AdminOrgBillingMutationError(
+			409,
+			'Comped seats changed while saving. Reload and try again.',
+		)
+	}
+	await writePlatformAudit({
+		env: input.env,
+		audit: input.platformAudit,
+		action: 'adminOrgCompedSeatsSet',
+		reason: `org_id=${org.id};comped_seats=${next ?? 'none'};previous=${previous ?? 'none'};live_seats=${liveSeats};reason=${reason}`,
+	})
+	return { orgId: org.id, previous, next, changed: true, liveSeats }
 }

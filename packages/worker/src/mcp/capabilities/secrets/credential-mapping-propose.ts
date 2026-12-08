@@ -202,7 +202,7 @@ export const credentialMappingProposeCapability = defineDomainCapability(
 		contextRuns: 'deny',
 		orgPermission: 'none',
 		description:
-			'Propose which credentials a package uses: org default mappings (defaults), your own defaults (mine), per-trigger mappings for your instance of a cron job, subscription, or webhook (triggers), and triggers to turn on with no mapping (enable). Never writes a mapping. Returns an approval URL to send to the person; nothing changes until they review it and click Approve, which applies every change at once and turns on every trigger it maps or enables. A webhook URL must be minted before it can be approved; minting alone does not turn it on. email.message.received and email.message.quarantined run only for a sender: pass sender (kind member, address, domain, or any_authenticated, and value except for any_authenticated) so the approval link names who it runs for. view.canApprove false lists what to fix first in view.changes[].error, view.enable[].error, and view.errors (unknown need or trigger, unminted webhook, missing or ambiguous credential with a createUrl, kind or provider mismatch, org defaults without package:write). Once the person approves, credentialTriggerPickSet can set those trigger picks again later. Needs package:execute on the package.',
+			'Propose package credential mappings: org defaults, mine, per-trigger picks, or enable without a mapping. Requires package:execute; nothing changes until the person clicks Approve, which applies all changes and enables the triggers. Mint webhook URLs before approval; minting does not enable them. For email.message.received or email.message.quarantined, pass sender.kind (member/address/domain/any_authenticated) and value except for any_authenticated. If view.canApprove is false, fix errors in view.changes, view.enable or view.errors; use createUrl for missing credentials. Org defaults require package:write. After approval use credentialTriggerPickSet for later picks.',
 		keywords: [
 			'credential',
 			'credentials',
@@ -272,7 +272,7 @@ export const credentialMappingProposeCapability = defineDomainCapability(
 							.nullable()
 							.optional()
 							.describe(
-								'Person id, email address, or bare domain. Omit for any_authenticated.',
+								'Person id (user_id from orgMemberList), email address, or bare domain. Omit for any_authenticated.',
 							),
 					})
 					.optional()

@@ -17,6 +17,8 @@ import {
 	resolveCreditWalletState,
 	resolveEffectivePlan,
 	resolveEntitlementLimit,
+	resolveEntitlementLimits,
+	type PlanLimits,
 	resolveWeeklyEntitlementLimit,
 	type DailyEntitlementResource,
 	type EntitlementResource,
@@ -26,6 +28,7 @@ import {
 import { laterIsoTimestamp } from '#universal/referral-program.ts'
 import { resolvePlanOverlay } from '#universal/second-agent-standard-gift.ts'
 import { countInternalUserEmailMessages } from '#worker/email/mailbox-internal-read.ts'
+import { createPromiseLruCacheByBinding } from '#worker/package-registry/published-package-cache.ts'
 import { jobsData, type JobsDataEnv } from '#worker/jobs/jobs-data.ts'
 import type { RepoSessionIndexEnv } from '#worker/repo/repo-session-index-client.ts'
 import { countActiveRepoSessions } from '#worker/repo/repo-sessions.ts'
@@ -38,7 +41,6 @@ import {
 	ComputeOverageLimitError,
 	EntitlementLimitError,
 	buildEntitlementUpgradeHint,
-	isBudgetLimitError,
 } from './errors.ts'
 import { orgBillingPath, orgUsagePath } from '#universal/org-pages.ts'
 import { countLiveSeats } from '#worker/orgs/billing.ts'
@@ -63,6 +65,10 @@ import {
 	andLiveDeletedAtSql,
 	liveDeletedAtSql,
 } from '#worker/soft-delete/live-sql.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export type EntitlementUsageEnv = UserMeterEnv &
 	RepoSessionIndexEnv &
@@ -81,7 +87,7 @@ const publicFreeEntitlement: UserEntitlement = {
  * `o.` prefix via {@link userEntitlementColumnsSql}) wherever a sweep
  * already has the org row, then call {@link resolveUserEntitlementFromRow}.
  */
-export const userEntitlementColumns = [
+const userEntitlementColumns = [
 	'plan',
 	'stripe_plan',
 	'entitlement_ladder',
@@ -114,7 +120,7 @@ export type UserEntitlementRow = {
  * Stripe refresh) or an admin decision (`admin_credits_eligible`, never
  * touched by Stripe). Only an effective `pro` plan uses it.
  */
-export function hasStoredCreditsEligibility(
+function hasStoredCreditsEligibility(
 	row: Pick<
 		UserEntitlementRow,
 		'stripe_credits_eligible' | 'admin_credits_eligible'
@@ -159,6 +165,20 @@ export function resolveUserPlanFromRow(
 }
 
 /**
+ * Whether the organization pays for a plan or holds a manual grant: a
+ * plan-retaining Stripe subscription (`stripe_plan`) or a non-Free base
+ * plan. A temporary Pro overlay (second-agent trial, referral month) is not
+ * paid, so that organization can still check out and use a promo code.
+ */
+export function hasPaidOrGrantedPlanFromRow(row: UserEntitlementRow): boolean {
+	return (
+		Boolean(row.stripe_plan) ||
+		resolveEffectivePlan(parseStoredPlanName(row.plan), row.stripe_plan) !==
+			'free'
+	)
+}
+
+/**
  * Subscribed on the purchasable Pro Stripe price (not a gift or referral
  * overlay). Only these accounts can buy credits or use auto-refill.
  */
@@ -173,7 +193,7 @@ export function isPayingForCreditsPro(row: UserEntitlementRow): boolean {
  * Read the prepaid credit balance (micro-USD). Missing wallet rows are a
  * zero balance.
  */
-export async function readCreditWalletBalanceMicroUsd(
+async function readCreditWalletBalanceMicroUsd(
 	db: D1Database,
 	stableUserId: string,
 ): Promise<number> {
@@ -239,7 +259,7 @@ export async function resolveUserEntitlementFromRow(input: {
 	row: UserEntitlementRow
 	now?: Date
 	/** When set, skip the credit_wallets balance query. */
-	balanceMicroUsd?: number
+	balanceMicroUsd?: number | Promise<number>
 }): Promise<UserEntitlement> {
 	const { plan, ladder, creditsEligible } = resolveUserPlanFromRow(
 		input.row,
@@ -342,6 +362,31 @@ export async function resolveLiveEntitlementForResource(input: {
 		}),
 		resource: input.resource,
 	})
+}
+
+/**
+ * Effective limit table with live limit overrides, for the denial-of-wallet
+ * guards: an admin raise binds on the next call.
+ */
+export async function resolveLiveOverriddenLimits(input: {
+	db: D1Database
+	userId: OwnerId
+	email: string | null | undefined
+	now?: Date
+}): Promise<PlanLimits> {
+	const now = input.now ?? new Date()
+	return resolveEntitlementLimits(
+		await withLiveLimitOverrides({
+			db: input.db,
+			orgId: input.userId,
+			entitlement: getCachedUserEntitlement(input.db, {
+				userId: input.userId,
+				email: input.email,
+			}),
+			now,
+		}),
+		now,
+	)
 }
 
 /**
@@ -461,60 +506,22 @@ export type StableUserAccount = {
 const entitlementLookupCacheTtlMs = 60_000
 const entitlementLookupCacheMaxEntries = 1_000
 
-type EntitlementLookupCacheEntry<T> = {
-	value: Promise<T>
-	expiresAtMs: number
-}
-
 function createEntitlementLookupCache<T>() {
-	const cachesByDb = new WeakMap<
-		D1Database,
-		Map<string, EntitlementLookupCacheEntry<T>>
-	>()
+	const caches = createPromiseLruCacheByBinding<T>({
+		ttlMs: entitlementLookupCacheTtlMs,
+		limit: entitlementLookupCacheMaxEntries,
+	})
 	return {
-		async getOrCreate(
-			db: D1Database,
-			key: string,
-			create: () => Promise<T>,
-		): Promise<T> {
-			let cache = cachesByDb.get(db)
-			if (!cache) {
-				cache = new Map()
-				cachesByDb.set(db, cache)
-			}
-			const nowMs = Date.now()
-			const existing = cache.get(key)
-			if (existing && existing.expiresAtMs > nowMs) {
-				return await existing.value
-			}
-			const value = create()
-			// Never cache failures: a D1 blip must not pin an error for the TTL.
-			value.catch(() => {
-				if (cache.get(key)?.value === value) cache.delete(key)
-			})
-			if (cache.size >= entitlementLookupCacheMaxEntries) {
-				const oldestKey = cache.keys().next().value
-				if (oldestKey !== undefined) cache.delete(oldestKey)
-			}
-			cache.set(key, {
-				value,
-				expiresAtMs: nowMs + entitlementLookupCacheTtlMs,
-			})
-			return await value
+		getOrCreate(db: D1Database, key: string, create: () => Promise<T>) {
+			return caches.for(db).getOrCreate({ cacheKey: key, create })
 		},
 		deleteByKeyPrefix(db: D1Database, keyPrefix: string) {
-			const cache = cachesByDb.get(db)
-			if (!cache) return
-			for (const key of [...cache.keys()]) {
-				if (key.startsWith(keyPrefix)) cache.delete(key)
-			}
+			caches.for(db).deleteWhere((key) => key.startsWith(keyPrefix))
 		},
 	}
 }
 
 const cachedUserEntitlements = createEntitlementLookupCache<UserEntitlement>()
-const cachedStableUserAccounts =
-	createEntitlementLookupCache<StableUserAccount | null>()
 
 /**
  * {@link getUserEntitlement} behind the short-TTL hot-path cache. Use only
@@ -558,10 +565,11 @@ async function withLiveLimitOverrides(input: {
 	db: D1Database
 	orgId: string
 	entitlement: Promise<UserEntitlement>
-	resource: EntitlementResource
+	/** Omit when the caller only reads override-backed limits. */
+	resource?: EntitlementResource
 	now: Date
 }): Promise<UserEntitlement> {
-	if (!isLimitOverrideResource(input.resource)) {
+	if (input.resource && !isLimitOverrideResource(input.resource)) {
 		return await input.entitlement
 	}
 	const [entitlement, limitOverrides] = await Promise.all([
@@ -586,23 +594,6 @@ export async function getCachedUserPlan(
 	input: { userId: string; email: string | null | undefined },
 ): Promise<PlanName> {
 	return (await getCachedUserEntitlement(db, input)).plan
-}
-
-/**
- * {@link findUserAccountByStableUserId} behind the short-TTL hot-path cache,
- * for per-fetch account reverse-resolution in the fetch gateway.
- */
-export async function findCachedUserAccountByStableUserId(
-	db: D1Database,
-	stableUserId: string,
-): Promise<StableUserAccount | null> {
-	const trimmed = stableUserId.trim()
-	if (!trimmed) return null
-	return await cachedStableUserAccounts.getOrCreate(
-		db,
-		trimmed,
-		async () => await findUserAccountByStableUserId(db, trimmed),
-	)
 }
 
 /**
@@ -663,12 +654,16 @@ async function ensureUserMeterCounterInitializedAtZero(input: {
 	updatedAt: string
 }) {
 	const meter = userMeterRpc({ env: input.env, userId: input.userId })
-	await meter.initialize({
-		resource: input.resource,
-		day: input.day,
-		count: 0,
-		updatedAt: input.updatedAt,
-	})
+	await withDeadline(
+		{ label: 'meter.initialize', timeoutMs: outboundTimeoutMs.durableObject },
+		() =>
+			meter.initialize({
+				resource: input.resource,
+				day: input.day,
+				count: 0,
+				updatedAt: input.updatedAt,
+			}),
+	)
 }
 
 /**
@@ -687,11 +682,15 @@ export async function readDailyEntitlementResourceUsage(input: {
 	const day = utcDayKey(now)
 	const updatedAt = now.toISOString()
 	const meter = userMeterRpc({ env: input.env, userId: input.userId })
-	let result = await meter.read({
-		resource,
-		day,
-		now: updatedAt,
-	})
+	let result = await withDeadline(
+		{ label: 'meter.read', timeoutMs: outboundTimeoutMs.durableObject },
+		() =>
+			meter.read({
+				resource,
+				day,
+				now: updatedAt,
+			}),
+	)
 	if (result.outcome === 'needs_bootstrap') {
 		await ensureUserMeterCounterInitializedAtZero({
 			env: input.env,
@@ -700,11 +699,15 @@ export async function readDailyEntitlementResourceUsage(input: {
 			day,
 			updatedAt,
 		})
-		result = await meter.read({
-			resource,
-			day,
-			now: updatedAt,
-		})
+		result = await withDeadline(
+			{ label: 'meter.read', timeoutMs: outboundTimeoutMs.durableObject },
+			() =>
+				meter.read({
+					resource,
+					day,
+					now: updatedAt,
+				}),
+		)
 		if (result.outcome === 'needs_bootstrap') {
 			throw new Error(
 				'UserMeter daily entitlement read still needs bootstrap after initialize.',
@@ -718,7 +721,7 @@ export async function readDailyEntitlementResourceUsage(input: {
  * Sum UserMeter daily rows for the UTC week containing `now`. Missing days
  * count as zero; does not bootstrap today's key.
  */
-export async function readWeeklyEntitlementResourceUsage(input: {
+async function readWeeklyEntitlementResourceUsage(input: {
 	env: UserMeterEnv
 	userId: OwnerId
 	resource: EntitlementResource
@@ -729,12 +732,16 @@ export async function readWeeklyEntitlementResourceUsage(input: {
 	const startDay = utcWeekStart(now)
 	const endDay = utcDayKey(now)
 	const meter = userMeterRpc({ env: input.env, userId: input.userId })
-	const result = await meter.readRange({
-		resource,
-		startDay,
-		endDay,
-		now: now.toISOString(),
-	})
+	const result = await withDeadline(
+		{ label: 'meter.read_range', timeoutMs: outboundTimeoutMs.durableObject },
+		() =>
+			meter.readRange({
+				resource,
+				startDay,
+				endDay,
+				now: now.toISOString(),
+			}),
+	)
 	return result.count
 }
 
@@ -774,7 +781,13 @@ export async function readUserMeterEntitlementUsageSnapshot(input: {
 		now: updatedAt,
 	}
 
-	let snapshot = await meter.readUsageSnapshot(request)
+	let snapshot = await withDeadline(
+		{
+			label: 'meter.read_usage_snapshot',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() => meter.readUsageSnapshot(request),
+	)
 	const missingDaily = snapshot.daily
 		.filter((entry) => entry.outcome === 'needs_bootstrap')
 		.map((entry) => entry.resource)
@@ -814,7 +827,13 @@ export async function readUserMeterEntitlementUsageSnapshot(input: {
 				: Promise.resolve(),
 		])
 		if (missingDaily.length > 0 || shouldInitializeStorage) {
-			snapshot = await meter.readUsageSnapshot(request)
+			snapshot = await withDeadline(
+				{
+					label: 'meter.read_usage_snapshot',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() => meter.readUsageSnapshot(request),
+			)
 		}
 	}
 
@@ -895,7 +914,7 @@ function serializeByteEstimateValue(value: unknown): string {
 	}
 }
 
-export function estimateEntitlementStorageBytes(value: unknown): number {
+function estimateEntitlementStorageBytes(value: unknown): number {
 	return utf8ByteLength(serializeByteEstimateValue(value))
 }
 
@@ -909,7 +928,7 @@ export function estimateEntitlementStorageEntryBytes(input: {
 	)
 }
 
-export function estimateEntitlementStorageByteDelta(input: {
+function estimateEntitlementStorageByteDelta(input: {
 	nextBytes: number
 	existingBytes?: number | null
 }) {
@@ -1125,19 +1144,38 @@ export async function bootstrapOwnerD1StorageBytes(input: {
 }): Promise<{ bytes: number; created: boolean }> {
 	const nowIso = (input.now ?? new Date()).toISOString()
 	const meter = userMeterRpc({ env: input.env, userId: input.userId })
-	const current = await meter.readStorageBytes()
+	const current = await withDeadline(
+		{
+			label: 'meter.read_storage_bytes',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() => meter.readStorageBytes(),
+	)
 	if (current.outcome === 'ready') {
 		return { bytes: current.bytes, created: false }
 	}
 	const bytes = await calculateUserD1StorageBytes(input)
-	const initResult = await meter.initializeStorageBytes({
-		bytes,
-		updatedAt: nowIso,
-	})
+	const initResult = await withDeadline(
+		{
+			label: 'meter.initialize_storage_bytes',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			meter.initializeStorageBytes({
+				bytes,
+				updatedAt: nowIso,
+			}),
+	)
 	if (initResult.created) {
 		return { bytes, created: true }
 	}
-	const after = await meter.readStorageBytes()
+	const after = await withDeadline(
+		{
+			label: 'meter.read_storage_bytes',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() => meter.readStorageBytes(),
+	)
 	if (after.outcome === 'needs_bootstrap') {
 		throw new Error(
 			'UserMeter storage bytes still need bootstrap after cold init race.',
@@ -1180,15 +1218,28 @@ export async function reconcileUserD1StorageBytes(input: {
 	const meter = userMeterRpc({ env: input.env, userId: input.userId })
 
 	// Step 1: Capture meter revision BEFORE computing physical sum.
-	const currentState = await meter.readStorageBytes()
+	const currentState = await withDeadline(
+		{
+			label: 'meter.read_storage_bytes',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() => meter.readStorageBytes(),
+	)
 
 	if (currentState.outcome === 'needs_bootstrap') {
 		// Cold init path: compute physical sum and initialize the singleton.
 		const bytes = await calculateUserD1StorageBytes(input)
-		const initResult = await meter.initializeStorageBytes({
-			bytes,
-			updatedAt: nowIso,
-		})
+		const initResult = await withDeadline(
+			{
+				label: 'meter.initialize_storage_bytes',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() =>
+				meter.initializeStorageBytes({
+					bytes,
+					updatedAt: nowIso,
+				}),
+		)
 		if (!initResult.created) {
 			// Init race: another caller created the singleton between read and
 			// initializeStorageBytes; do not overwrite their state. Defer.
@@ -1204,11 +1255,18 @@ export async function reconcileUserD1StorageBytes(input: {
 	const bytes = await calculateUserD1StorageBytes(input)
 
 	// Step 4: CAS — apply only when revision still matches.
-	const casResult = await meter.reconcileStorageBytes({
-		bytes,
-		expectedRevision: capturedRevision,
-		updatedAt: nowIso,
-	})
+	const casResult = await withDeadline(
+		{
+			label: 'meter.reconcile_storage_bytes',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			meter.reconcileStorageBytes({
+				bytes,
+				expectedRevision: capturedRevision,
+				updatedAt: nowIso,
+			}),
+	)
 
 	if (casResult.outcome === 'needs_bootstrap') {
 		// Meter was purged between read and CAS (e.g. account deletion).
@@ -1411,7 +1469,13 @@ async function seedStorageBytesFromPhysical(input: {
 		jobs: jobsStoreForOwnerStorageReconcile(input.db, input.env),
 	})
 	const meter = userMeterRpc({ env: input.env, userId: input.userId })
-	const result = await meter.readStorageBytes()
+	const result = await withDeadline(
+		{
+			label: 'meter.read_storage_bytes',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() => meter.readStorageBytes(),
+	)
 	if (result.outcome === 'needs_bootstrap') {
 		throw new Error(
 			'UserMeter storage bytes still need bootstrap after physical seed.',
@@ -1434,7 +1498,13 @@ export async function readStorageBytesFromUserMeter(input: {
 	now: Date
 }): Promise<number> {
 	const meter = userMeterRpc({ env: input.env, userId: input.userId })
-	const result = await meter.readStorageBytes()
+	const result = await withDeadline(
+		{
+			label: 'meter.read_storage_bytes',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() => meter.readStorageBytes(),
+	)
 	if (result.outcome === 'needs_bootstrap') {
 		// Synthetic/unknown contexts have no account row. Preserve their zero
 		// usage semantics without materializing durable state for a non-user.
@@ -1445,9 +1515,8 @@ export async function readStorageBytesFromUserMeter(input: {
 }
 
 /**
- * Authoritative current usage for any entitlement resource: daily counters
- * via UserMeter, concurrent workflows via RunLog workflow projections, and
- * everything else via the legacy D1 helpers.
+ * Reads current usage from the resource's authoritative store. Per-operation
+ * limits such as `email_message_bytes` need a usage value from the caller.
  */
 export async function readCurrentEntitlementResourceUsage(input: {
 	db: D1Database
@@ -1532,24 +1601,19 @@ export type EntitlementOrgPaths = {
 
 /**
  * Signup/charged org slug plus Usage and Billing paths. Billing falls back to
- * a placeholder when the org cannot be read so denials still render.
+ * a placeholder when the org row is missing so denials still render.
  */
 export async function entitlementOrgPaths(
 	db: D1Database,
 	userId: string,
 ): Promise<EntitlementOrgPaths> {
-	try {
-		const org = await getOrgById(db, userId)
-		if (org?.slug) {
-			return {
-				orgSlug: org.slug,
-				billingPath: orgBillingPath(org.slug),
-				usagePath: orgUsagePath(org.slug),
-			}
+	const org = await getOrgById(db, userId)
+	if (org?.slug) {
+		return {
+			orgSlug: org.slug,
+			billingPath: orgBillingPath(org.slug),
+			usagePath: orgUsagePath(org.slug),
 		}
-	} catch {
-		// A test double that does not model orgs still owes the caller a limit
-		// error. Production D1 returns null when the org is missing.
 	}
 	return {
 		orgSlug: null,
@@ -1558,9 +1622,28 @@ export async function entitlementOrgPaths(
 	}
 }
 
-/** Signup org billing page, or a placeholder when the org cannot be read. */
-export async function entitlementBillingPath(db: D1Database, userId: string) {
-	return (await entitlementOrgPaths(db, userId)).billingPath
+/**
+ * The storage byte limit {@link assertWithinEntitlement} would enforce, for
+ * writes that check the limit inside the storage Durable Object instead of
+ * before it.
+ */
+export async function readStorageBytesEntitlementLimit(input: {
+	db: D1Database
+	userId: OwnerId
+	email: string | null | undefined
+}): Promise<number> {
+	const now = new Date()
+	const entitlement = await withLiveLimitOverrides({
+		db: input.db,
+		orgId: input.userId,
+		entitlement: getCachedUserEntitlement(input.db, {
+			userId: input.userId,
+			email: input.email,
+		}),
+		resource: 'storage_bytes',
+		now,
+	})
+	return resolveEntitlementLimit(entitlement, 'storage_bytes', now)
 }
 
 export async function assertWithinStorageBytesEntitlement(input: {
@@ -1608,11 +1691,18 @@ export async function assertWithinStorageBytesEntitlement(input: {
 	const meter = userMeterRpc({ env: input.env, userId: input.userId })
 
 	for (let attempt = 0; attempt < storageBytesBootstrapMaxAttempts; attempt++) {
-		const result = await meter.reserveStorageBytes({
-			requested,
-			limit,
-			updatedAt,
-		})
+		const result = await withDeadline(
+			{
+				label: 'meter.reserve_storage_bytes',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() =>
+				meter.reserveStorageBytes({
+					requested,
+					limit,
+					updatedAt,
+				}),
+		)
 
 		if (result.outcome === 'needs_bootstrap') {
 			if (
@@ -1654,7 +1744,13 @@ export async function assertWithinStorageBytesEntitlement(input: {
 					input.env as Partial<Pick<Env, 'JOBS'>>,
 				),
 			})
-			const afterReconcile = await meter.readStorageBytes()
+			const afterReconcile = await withDeadline(
+				{
+					label: 'meter.read_storage_bytes',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() => meter.readStorageBytes(),
+			)
 			if (afterReconcile.outcome === 'needs_bootstrap') {
 				throw new Error(
 					'UserMeter storage bytes still need bootstrap after physical reconcile.',
@@ -1801,7 +1897,11 @@ export async function consumeDailyEntitlement(
 		...input,
 		resource,
 		window,
-		run: (meter) => meter.consume(consumeInput),
+		run: (meter) =>
+			withDeadline(
+				{ label: 'meter.consume', timeoutMs: outboundTimeoutMs.durableObject },
+				() => meter.consume(consumeInput),
+			),
 	})
 	if (!result.consumed) {
 		await throwDailyEntitlementDenial({ ...input, resource, window, result })
@@ -1894,15 +1994,22 @@ export async function consumeExecuteUniqueWorkerDay(input: {
 		resource,
 		window,
 		run: (meter) =>
-			meter.claimDynamicWorkerDayWithinLimit({
-				workerId: input.workerId,
-				resource,
-				day: window.day,
-				limit: window.limit,
-				createdAt: window.updatedAt,
-				weekStart: window.weekStart,
-				weekLimit: window.weekLimit,
-			}),
+			withDeadline(
+				{
+					label: 'meter.claim_dynamic_worker_day_within_limit',
+					timeoutMs: outboundTimeoutMs.durableObject,
+				},
+				() =>
+					meter.claimDynamicWorkerDayWithinLimit({
+						workerId: input.workerId,
+						resource,
+						day: window.day,
+						limit: window.limit,
+						createdAt: window.updatedAt,
+						weekStart: window.weekStart,
+						weekLimit: window.weekLimit,
+					}),
+			),
 	})
 	if (result.deniedWindow) {
 		await throwDailyEntitlementDenial({ ...input, resource, window, result })
@@ -2168,8 +2275,6 @@ export async function assertWithinComputeInclude(input: {
 	})
 }
 
-export { isBudgetLimitError }
-
 export type RefundDailyEntitlementInput = {
 	env: UserMeterEnv
 	userId: OwnerId
@@ -2190,9 +2295,13 @@ export async function refundDailyEntitlement(
 	const day = utcDayKey(now)
 	const updatedAt = now.toISOString()
 	const meter = userMeterRpc({ env: input.env, userId: input.userId })
-	await meter.refund({
-		resource,
-		day,
-		updatedAt,
-	})
+	await withDeadline(
+		{ label: 'meter.refund', timeoutMs: outboundTimeoutMs.durableObject },
+		() =>
+			meter.refund({
+				resource,
+				day,
+				updatedAt,
+			}),
+	)
 }

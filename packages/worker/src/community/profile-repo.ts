@@ -1,4 +1,5 @@
 import { d1ContainsLikePattern } from '#worker/d1-like-pattern.ts'
+import { allInChunks } from '#worker/d1-chunked-reads.ts'
 import { chunkArray } from '@kody-internal/shared/chunk.ts'
 import { utcSqliteTimestamp } from '@kody-internal/shared/date-keys.ts'
 import { parseTagsJson } from '@kody-internal/shared/tags-json.ts'
@@ -165,16 +166,6 @@ export async function deleteCommunityActivityEventsByListingId(
 		.run()
 }
 
-export async function deleteCommunityActivityEventsByActor(
-	db: D1Database,
-	actorUserId: string,
-): Promise<void> {
-	await db
-		.prepare(`DELETE FROM community_activity_events WHERE actor_user_id = ?`)
-		.bind(actorUserId)
-		.run()
-}
-
 function mapActivityRow(
 	row: Record<string, unknown>,
 	type: CommunityActivityEventType,
@@ -332,6 +323,7 @@ export async function listPublicProfilePackages(
 		ownerStableUserId: string
 		query?: string
 		limit?: number
+		packageSlugs?: Array<string>
 		/** When true, include private and hidden packages (own-profile inventory). */
 		includePrivate?: boolean
 	},
@@ -345,6 +337,13 @@ export async function listPublicProfilePackages(
 				'saved_packages.deleted_at IS NULL',
 			]
 	const bindings: Array<unknown> = [input.ownerStableUserId]
+	if (input.packageSlugs) {
+		if (input.packageSlugs.length === 0) return []
+		conditions.push(
+			`saved_packages.kody_id IN (${input.packageSlugs.map(() => '?').join(', ')})`,
+		)
+		bindings.push(...input.packageSlugs)
+	}
 	const tokens = extractCommunityListingLikeTokens(input.query ?? '')
 	if (tokens.length > 0) {
 		const tokenClauses = tokens.map((token) => {
@@ -365,13 +364,19 @@ export async function listPublicProfilePackages(
 				saved_packages.created_at, saved_packages.updated_at,
 				saved_packages.source_id, saved_packages.is_private,
 				saved_packages.hidden, saved_packages.has_app,
-				es.published_commit
+				es.published_commit, cl.id AS listing_id,
+				cl.kody_id AS listing_kody_id, cl.published_at AS listing_published_at,
+				cl.pinned_commit AS listing_pinned_commit
 			FROM saved_packages
 			LEFT JOIN entity_sources AS es
 				ON es.id = saved_packages.source_id
 				AND es.user_id = saved_packages.user_id
 				AND es.entity_kind = 'package'
 				AND es.entity_id = saved_packages.id
+			LEFT JOIN community_listings AS cl
+				ON cl.owner_user_id = saved_packages.user_id
+				AND cl.package_id = saved_packages.id
+				AND cl.status = 'active'${andLiveDeletedAtSql('cl')}
 			WHERE ${conditions.join(' AND ')}
 				AND (es.id IS NULL OR es.deleted_at IS NULL)
 			ORDER BY saved_packages.updated_at DESC${limitClause}`,
@@ -382,101 +387,43 @@ export async function listPublicProfilePackages(
 			: statement.bind(...bindings, input.limit)
 	const rows = await bound.all<Record<string, unknown>>()
 
-	const packages = (rows.results ?? []).map((row) => ({
-		packageId: String(row['id']),
-		name: String(row['name']),
-		kodyId: String(row['kody_id']),
-		description: String(row['description']),
-		tags: parseTagsJson(row['tags_json']),
-		updatedAt: String(row['updated_at']),
-		createdAt: String(row['created_at']),
-		sourceId: String(row['source_id']),
-		communityListingId: null as string | null,
-		communityListingKodyId: null as string | null,
-		communityPublishedAt: null as string | null,
-		needsRepublish: false,
-		hasPackage: true,
-		hasApp: Number(row['has_app']) === 1,
-		webhookCount: 0,
-		jobCount: 0,
-		isPrivate: Number(row['is_private']) === 1,
-		hidden: Number(row['hidden']) === 1,
-		publishedCommit:
-			row['published_commit'] == null ? null : String(row['published_commit']),
-		listingIconCommit: null as string | null,
-		repoIconCommit: null as string | null,
-	}))
-
-	if (packages.length === 0) return packages
-
-	const packageIds = packages.map((pkg) => pkg.packageId)
-	// The listing's own `kody_id` travels with its id: it only moves on republish,
-	// so it is the id the public URL actually resolves under.
-	const listingByPackageId = new Map<
-		string,
-		{
-			id: string
-			kodyId: string | null
-			publishedAt: string
-			pinnedCommit: string
-			sourcePublishedCommit: string | null
-		}
-	>()
-	for (const idChunk of chunkArray(packageIds, maxSqlBindingsPerChunk)) {
-		const placeholders = idChunk.map(() => '?').join(', ')
-		const listingRows = await db
-			.prepare(
-				`SELECT cl.id, cl.package_id, cl.kody_id, cl.published_at, cl.pinned_commit,
-					es.published_commit AS source_published_commit
-				FROM community_listings AS cl
-				JOIN saved_packages AS sp
-					ON sp.id = cl.package_id
-					AND sp.user_id = cl.owner_user_id
-				LEFT JOIN entity_sources AS es
-					ON es.id = sp.source_id
-					AND es.user_id = sp.user_id
-					AND es.entity_kind = 'package'
-					AND es.entity_id = sp.id
-				WHERE cl.owner_user_id = ?
-					AND cl.status = 'active'
-					AND cl.package_id IN (${placeholders})${andLiveDeletedAtSql('cl')}${andLiveDeletedAtSql('sp')}${andLiveDeletedAtSql('es')}`,
-			)
-			.bind(input.ownerStableUserId, ...idChunk)
-			.all<{
-				id: string
-				package_id: string
-				kody_id: string | null
-				published_at: string
-				pinned_commit: string
-				source_published_commit: string | null
-			}>()
-		for (const listingRow of listingRows.results ?? []) {
-			listingByPackageId.set(listingRow.package_id, {
-				id: listingRow.id,
-				kodyId: listingRow.kody_id,
-				publishedAt: String(listingRow.published_at),
-				pinnedCommit: String(listingRow.pinned_commit),
-				sourcePublishedCommit:
-					listingRow.source_published_commit == null
-						? null
-						: String(listingRow.source_published_commit),
-			})
-		}
-	}
-
-	return packages.map((pkg) => {
-		const listing = listingByPackageId.get(pkg.packageId)
+	return (rows.results ?? []).map((row) => {
+		const publishedCommit =
+			row['published_commit'] == null ? null : String(row['published_commit'])
+		const listingPinnedCommit =
+			row['listing_pinned_commit'] == null
+				? null
+				: String(row['listing_pinned_commit'])
+		const listingId =
+			row['listing_id'] == null ? null : String(row['listing_id'])
 		return {
-			...pkg,
-			communityListingId: listing?.id ?? null,
-			communityListingKodyId: listing?.kodyId ?? null,
-			communityPublishedAt: listing?.publishedAt ?? null,
+			packageId: String(row['id']),
+			name: String(row['name']),
+			kodyId: String(row['kody_id']),
+			description: String(row['description']),
+			tags: parseTagsJson(row['tags_json']),
+			updatedAt: String(row['updated_at']),
+			createdAt: String(row['created_at']),
+			sourceId: String(row['source_id']),
+			communityListingId: listingId,
+			communityListingKodyId:
+				row['listing_kody_id'] == null ? null : String(row['listing_kody_id']),
+			communityPublishedAt:
+				listingId === null ? null : String(row['listing_published_at']),
 			needsRepublish: listingNeedsRepublish({
-				listingPinnedCommit: listing?.pinnedCommit,
-				sourcePublishedCommit: listing?.sourcePublishedCommit,
+				listingPinnedCommit,
+				sourcePublishedCommit: publishedCommit,
 			}),
+			hasPackage: true,
+			hasApp: Number(row['has_app']) === 1,
+			webhookCount: 0,
+			jobCount: 0,
+			isPrivate: Number(row['is_private']) === 1,
+			hidden: Number(row['hidden']) === 1,
+			publishedCommit,
 			listingIconCommit:
-				listing?.sourcePublishedCommit ?? listing?.pinnedCommit ?? null,
+				listingId === null ? null : (publishedCommit ?? listingPinnedCommit),
+			repoIconCommit: null,
 		}
 	})
 }
@@ -587,20 +534,22 @@ export async function countWebhooksByPackageId(
 ): Promise<Map<string, number>> {
 	const counts = new Map<string, number>()
 	if (input.packageIds.length === 0) return counts
-	for (const idChunk of chunkArray(input.packageIds, maxSqlBindingsPerChunk)) {
-		const placeholders = idChunk.map(() => '?').join(', ')
-		const rows = await db
-			.prepare(
-				`SELECT package_id, COUNT(*) AS count
-				FROM webhook_endpoints
-				WHERE user_id = ? AND package_id IN (${placeholders})${andLiveDeletedAtSql()}
-				GROUP BY package_id`,
-			)
-			.bind(input.ownerStableUserId, ...idChunk)
-			.all<{ package_id: string; count: number }>()
-		for (const row of rows.results ?? []) {
-			counts.set(String(row.package_id), Number(row.count ?? 0))
-		}
+	const rows = await allInChunks<{ package_id: string; count: number }, string>(
+		db,
+		input.packageIds,
+		maxSqlBindingsPerChunk,
+		(idChunk) =>
+			db
+				.prepare(
+					`SELECT package_id, COUNT(*) AS count
+					FROM webhook_endpoints
+					WHERE user_id = ? AND package_id IN (${idChunk.map(() => '?').join(', ')})${andLiveDeletedAtSql()}
+					GROUP BY package_id`,
+				)
+				.bind(input.ownerStableUserId, ...idChunk),
+	)
+	for (const row of rows) {
+		counts.set(String(row.package_id), Number(row.count ?? 0))
 	}
 	return counts
 }

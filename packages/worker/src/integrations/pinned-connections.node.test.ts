@@ -3,6 +3,7 @@
  * OAuth app lives in their personal org, is pinned to that org, and ends
  * when an admin revokes it, the member leaves, or the app is deleted.
  */
+import type * as CloudflareWorkersModule from 'cloudflare:workers'
 import { DatabaseSync } from 'node:sqlite'
 import {
 	ownerIdFromStored,
@@ -24,6 +25,7 @@ import {
 	loadPinnedOrgId,
 } from '#worker/credentials/personal-credentials.ts'
 import { createOrganization } from '#worker/orgs/create-organization.ts'
+import { offboardOrgMember } from '#worker/orgs/offboarding.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
@@ -35,7 +37,10 @@ import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.t
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
 import { integrationUsableInOrgSql } from './connected.ts'
-import { persistUserOauthAppClientSecret } from './credentials.ts'
+import {
+	persistUserOauthAppClientSecret,
+	renameIntegrationConnection,
+} from './credentials.ts'
 import {
 	pinnedConnectionName,
 	resolvePinnedConnectTarget,
@@ -52,7 +57,7 @@ import { upsertOauthApp } from './repo.ts'
 import { deleteOauthAppWithConnections } from './service.ts'
 
 vi.mock('cloudflare:workers', async (importOriginal) => ({
-	...(await importOriginal<typeof import('cloudflare:workers')>()),
+	...(await importOriginal<typeof CloudflareWorkersModule>()),
 	waitUntil: () => {},
 }))
 
@@ -414,7 +419,7 @@ test('admins list members’ connections without tokens and revoke them upstream
 		upstream: 'revoked',
 	})
 	expect(fetchMock).toHaveBeenCalledTimes(1)
-	expect(String((fetchMock.mock.calls[0] as unknown[])[0])).toBe(
+	expect(String((fetchMock.mock.calls[0] as Array<unknown>)[0])).toBe(
 		'https://api.github.com/applications/fixture-client-id/token',
 	)
 	expect(
@@ -471,6 +476,50 @@ test('leaving or removal wipes the member’s pinned connections and revokes ups
 		.bind(t.personalOf('ann'))
 		.first<{ n: number }>()
 	expect(remaining!.n).toBe(0)
+})
+
+test('offboarding a Member deletes the connection and its stored tokens', async () => {
+	const t = await setup()
+	const saved = await t.connect('ann', t.orgs.acme)
+	if (!saved.ok) throw new Error(saved.error)
+	const ownerGrant = () =>
+		t.db
+			.prepare(`SELECT g.deleted_at
+		FROM grants g JOIN grant_permissions p ON p.grant_id = g.id
+		WHERE g.org_id = ? AND g.resource_id = ? AND p.permission = 'integration:write'`)
+			.bind(t.orgs.acme.id, saved.credentialId)
+			.first()
+	expect(await ownerGrant()).toEqual({ deleted_at: null })
+	const readCiphertexts = () =>
+		t.db
+			.prepare(
+				'SELECT access_token_encrypted, refresh_token_encrypted FROM user_integrations WHERE id = ?',
+			)
+			.bind(saved.credentialId)
+			.first<{
+				access_token_encrypted: string | null
+				refresh_token_encrypted: string | null
+			}>()
+	const before = await readCiphertexts()
+	expect(before?.access_token_encrypted).toBeTruthy()
+	expect(before?.refresh_token_encrypted).toBeTruthy()
+	const fetchMock = stubUpstream(204)
+	await offboardOrgMember({
+		appDb: t.db,
+		env: t.env,
+		orgId: t.orgs.acme.id,
+		memberUserId: t.ids.ann,
+		memberLeftVoluntarily: true,
+	})
+	expect(await readCiphertexts()).toBeNull()
+	expect(await ownerGrant()).toEqual({ deleted_at: expect.any(String) })
+	expect(
+		await listPinnedConnectionsForOrg({
+			db: t.db,
+			pinnedOrgId: t.orgs.acme.id,
+		}),
+	).toEqual([])
+	expect(fetchMock).toHaveBeenCalledTimes(1)
 })
 
 test('deleting the org app cuts members off: wiped and revoked upstream', async () => {
@@ -636,4 +685,30 @@ test('a plain reconnect link for a pinned connection goes back through the org a
 			name: saved.integrationName,
 		}),
 	).resolves.toBeNull()
+})
+
+test('reconnecting a renamed pinned connection refreshes it under its new name', async () => {
+	const t = await setup()
+	const saved = await t.connect('ann', t.orgs.acme)
+	if (!saved.ok) throw new Error(saved.error)
+	const annHome = t.personalOf('ann')
+	await renameIntegrationConnection({
+		env: t.env,
+		userId: annHome,
+		credentialId: saved.credentialId,
+		fromName: saved.integrationName,
+		toName: 'renamed-github',
+	})
+	const again = await t.connect('ann', t.orgs.acme)
+	expect(again).toMatchObject({
+		ok: true,
+		credentialId: saved.credentialId,
+		integrationName: 'renamed-github',
+	})
+	const { results } = await t.db
+		.prepare(`SELECT id, name FROM user_integrations WHERE user_id = ?`)
+		.bind(annHome)
+		.all()
+	expect(results).toEqual([{ id: saved.credentialId, name: 'renamed-github' }])
+	expect(await t.usableIn(annHome, t.orgs.acme.id)).toBe(1)
 })

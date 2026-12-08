@@ -1,16 +1,141 @@
 import { env } from 'cloudflare:workers'
 import { runInDurableObject } from 'cloudflare:test'
 import { expect, test } from 'vitest'
-import { seedAccount } from '#worker/test-support/workers-seed.ts'
+import { createMcpCallerContext } from '#mcp/context.ts'
+import { runWithCurrentSecretAuthority } from '#mcp/secrets/secret-authority.ts'
+import {
+	grantPackageAppProfile,
+	seedPackageAppPublisherProfile,
+} from '#worker/test-support/package-app-publisher-profile.ts'
+import {
+	ensurePackageSubscriptionTestSchema,
+	seedAccount,
+} from '#worker/test-support/workers-seed.ts'
+import { ensureSecretBucketsTestSchema } from '#worker/secrets-test-schema.ts'
 import { ensureUsersTestSchema } from '#worker/users-test-schema.ts'
 import {
 	packageRealtimeSessionRpc,
 	type PackageRealtimeSession,
 	resolvePackageAppWorkerBuildInput,
 } from './realtime-session.ts'
+import {
+	forgetPackageAppRunsAs,
+	PackageAppRunsAsUnavailableError,
+	packageAppRunsAsUnavailableMessages,
+} from './package-app-authority.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
+import { createPackageRunRealtimeTool } from './package-run-realtime.ts'
 
-import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import {
+	ownerIdFromStored,
+	personIdFromStored,
+} from '@kody-internal/shared/owner-person-ids.ts'
+
+test('package run realtime honors app grants and credential scopes', async () => {
+	const db = env.APP_DB
+	const id = crypto.randomUUID()
+	const email = `realtime-${id}@example.com`
+	const personId = testStableUserIdFromEmail(email)
+	await ensureUsersTestSchema({ db, columns: ['email_verified_at'] })
+	await seedAccount({
+		db,
+		email,
+		username: `realtime-${id}`,
+		stableUserId: personId,
+	})
+	await ensurePackageSubscriptionTestSchema(db)
+	await ensureSecretBucketsTestSchema(db)
+	const packageId = `package-${id}`
+	const now = new Date().toISOString()
+	await db
+		.prepare(
+			`INSERT INTO saved_packages (id, user_id, name, kody_id, description, source_id, has_app, created_at, updated_at)
+		 VALUES (?, ?, ?, ?, 'Realtime test', ?, 1, ?, ?)`,
+		)
+		.bind(
+			packageId,
+			personId,
+			`@realtime/${packageId}`,
+			packageId,
+			`source-${id}`,
+			now,
+			now,
+		)
+		.run()
+	const profileInput = { db, orgId: personId, packageId, publisherId: personId }
+	const profile = await seedPackageAppPublisherProfile(profileInput)
+	await grantPackageAppProfile({
+		...profileInput,
+		grants: [
+			{ resourceType: 'app', resourceId: packageId, permissions: ['app:read'] },
+			{
+				resourceType: 'app',
+				resourceId: 'other-package',
+				permissions: ['app:execute'],
+			},
+		],
+	})
+	const context = {
+		baseUrl: 'https://example.com',
+		user: {
+			userId: personIdFromStored(personId),
+			email,
+			displayName: 'Realtime test',
+		},
+		storageContext: {
+			appId: packageId,
+			packageId,
+			storageId: null,
+			sessionId: null,
+		},
+	}
+	const withProfile = createPackageRunRealtimeTool({
+		env,
+		packageId,
+		callerContext: createMcpCallerContext({
+			...context,
+			source: { kind: 'session' },
+			profileId: profile.profileId,
+		}),
+	})
+	const scoped = createPackageRunRealtimeTool({
+		env,
+		packageId,
+		callerContext: createMcpCallerContext({
+			...context,
+			source: { kind: 'api-token', tokenId: 'realtime-test' },
+			scopes: ['app:read'],
+		}),
+	})
+	const write = { operation: 'broadcast', data: 'hello' }
+	await runWithCurrentSecretAuthority(packageId, async () => {
+		await expect(withProfile(write)).rejects.toMatchObject({
+			code: 'profile_grant',
+			permission: 'app:execute',
+		})
+		await expect(scoped(write)).rejects.toMatchObject({
+			code: 'credential_scope',
+			permission: 'app:execute',
+		})
+		await expect(withProfile({ operation: 'listSessions' })).resolves.toEqual({
+			sessions: [],
+		})
+	})
+	await expect(withProfile(write)).rejects.toThrow(
+		/verified package app context/,
+	)
+})
+
+const memberConnect = {
+	visitSession: {
+		stableUserId: 'member-person',
+		issuedAt: Date.now(),
+		expiresAt: Date.now() + 60 * 60 * 1000,
+		handle: 'kentcdodds',
+		kodyId: 'example',
+	},
+}
+
 function createBinding(
 	overrides?: Partial<{
 		userId: string
@@ -99,6 +224,7 @@ test('package realtime connect upgrades through the real durable object stub and
 			},
 		}),
 		'chat',
+		memberConnect,
 	)
 
 	expect(response.status).toBe(101)
@@ -143,7 +269,10 @@ test('package realtime session broadcast and disconnect paths tolerate partial d
 				close: () => void
 			}
 			stateSnapshot: {
-				sessions: Record<string, { id: string; topics?: Array<string> }>
+				sessions: Record<
+					string,
+					{ id: string; topics?: Array<string>; visitSession?: unknown }
+				>
 			}
 			broadcast: (input: {
 				facet?: string | null
@@ -176,8 +305,8 @@ test('package realtime session broadcast and disconnect paths tolerate partial d
 
 		anyInstance.stateSnapshot = {
 			sessions: {
-				'session-1': { id: 'session-1' },
-				'session-2': { id: 'session-2' },
+				'session-1': { id: 'session-1', ...memberConnect },
+				'session-2': { id: 'session-2', ...memberConnect },
 			},
 		}
 		anyInstance.getSocketBySessionId = (sessionId) => ({
@@ -195,7 +324,7 @@ test('package realtime session broadcast and disconnect paths tolerate partial d
 
 		anyInstance.stateSnapshot = {
 			sessions: {
-				'session-1': { id: 'session-1', topics: [] },
+				'session-1': { id: 'session-1', topics: [], ...memberConnect },
 			},
 		}
 
@@ -261,6 +390,7 @@ test('package realtime session closes open sockets without running hooks once th
 						connectedAt: '2026-09-23T00:00:00.000Z',
 						lastSeenAt: '2026-09-23T00:00:00.000Z',
 						topics: [],
+						...memberConnect,
 					},
 				},
 			}
@@ -305,6 +435,7 @@ test('package realtime session closes open sockets without running hooks once th
 			headers: { Upgrade: 'websocket' },
 		}),
 		'main',
+		memberConnect,
 	)
 	expect(connect.status).toBe(403)
 	await expect(connect.json()).resolves.toMatchObject({
@@ -327,7 +458,7 @@ test('package realtime session closes open sockets without running hooks once th
 	)
 })
 
-test('package realtime builds only for a personal org, never as a team org', async () => {
+test('package realtime builds a team-org app as its runs-as person and refuses when there is nobody to run as', async () => {
 	await ensureUsersTestSchema({
 		db: env.APP_DB,
 		columns: ['email_verified_at'],
@@ -355,14 +486,38 @@ test('package realtime builds only for a personal org, never as a team org', asy
 		return binding
 	}
 
-	await expect(
-		resolvePackageAppWorkerBuildInput({ env, binding: bindingFor(teamOrgId) }),
-	).rejects.toThrow(
-		"Package realtime serves only a person's own personal-org apps.",
+	await ensureSecretBucketsTestSchema(env.APP_DB)
+	const build = (userId: string) =>
+		resolvePackageAppWorkerBuildInput({ env, binding: bindingFor(userId) })
+	const { packageId } = bindingFor(teamOrgId)
+	const scope = { orgId: ownerIdFromStored(teamOrgId), packageId }
+
+	// No publisher and no chosen person: a team org has nobody to run as.
+	await expect(build(teamOrgId)).rejects.toThrow(
+		packageAppRunsAsUnavailableMessages['not-set'],
 	)
-	const personal = await resolvePackageAppWorkerBuildInput({
-		env,
-		binding: bindingFor(personId),
-	}).catch((error: unknown) => error)
-	expect(String(personal)).not.toContain('personal-org apps')
+
+	// With a publisher in the org and its app profile, the build gets past the
+	// runs-as check and stops later, at the app lookup.
+	await seedPackageAppPublisherProfile({
+		db: env.APP_DB,
+		orgId: teamOrgId,
+		packageId,
+		publisherId: personId,
+	})
+	forgetPackageAppRunsAs(scope)
+	const stopped = await build(teamOrgId).catch((error: unknown) => error)
+	expect(stopped).toBeInstanceOf(Error)
+	expect(stopped).not.toBeInstanceOf(PackageAppRunsAsUnavailableError)
+
+	// The publisher left the org, so HTTP calls would be refused. So is realtime.
+	await env.APP_DB.prepare(
+		`DELETE FROM org_memberships WHERE org_id = ? AND user_id = ?`,
+	)
+		.bind(teamOrgId, personId)
+		.run()
+	forgetPackageAppRunsAs(scope)
+	await expect(build(teamOrgId)).rejects.toBeInstanceOf(
+		PackageAppRunsAsUnavailableError,
+	)
 })

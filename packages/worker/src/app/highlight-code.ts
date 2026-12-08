@@ -1,3 +1,4 @@
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { parseKodyMarkdown } from '#universal/markdown.ts'
 import type { BlockNode } from '@tanstack/markdown'
 import {
@@ -12,6 +13,10 @@ import {
 	type HighlightSnippet,
 } from '#universal/highlighted-code.ts'
 import type { ServerTimingEntry } from '#worker/server-timing.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 
 export type HighlightEnv = {
 	HIGHLIGHT?: Fetcher
@@ -70,7 +75,9 @@ async function readOriginCache(snippets: Array<HighlightSnippet>) {
 		if (body.results.length !== snippets.length) return null
 		if (!body.results.every(isHighlightedCode)) return null
 		return body.results
-	} catch {
+	} catch (error) {
+		// Hot path: one log per failed read, then the uncached fallback.
+		reportHandledError('read-origin-cache', error)
 		return null
 	}
 }
@@ -92,7 +99,7 @@ async function writeOriginCache(
 			}),
 		)
 	} catch (error) {
-		console.debug('highlight-origin-cache-write-failed', error)
+		reportHandledError('write-origin-cache', error)
 	}
 }
 
@@ -119,13 +126,15 @@ export async function highlightSnippets(
 	}
 
 	try {
-		const response = await highlight.fetch(
-			`${highlightServiceOrigin}/highlight`,
-			{
-				method: 'POST',
-				headers: { 'content-type': 'application/json' },
-				body: JSON.stringify({ snippets }),
-			},
+		const response = await withDeadline(
+			{ label: 'highlight.render', timeoutMs: outboundTimeoutMs.http },
+			(signal) =>
+				highlight.fetch(`${highlightServiceOrigin}/highlight`, {
+					method: 'POST',
+					signal,
+					headers: { 'content-type': 'application/json' },
+					body: JSON.stringify({ snippets }),
+				}),
 		)
 		if (!response.ok) {
 			throw new Error(`highlight worker ${response.status}`)
@@ -150,7 +159,7 @@ export async function highlightSnippets(
 		)
 		return body.results
 	} catch (error) {
-		console.debug('highlight-binding-failed', error)
+		reportHandledError('highlight-snippets-binding', error)
 		recordHighlight(options?.serverTiming, startedAt, 'fallback')
 		return snippets.map((snippet) =>
 			plainHighlightedCode(snippet.code, snippet.lang),
