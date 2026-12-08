@@ -116,8 +116,9 @@ function saveLogin(url: string) {
 			tokenType: 'bearer',
 			expiresAt: Date.now() + 120_000,
 			scope: 'org:execute package:write',
+			apiUrl,
 		},
-		createFileBackend(fileStorePath(url)),
+		createFileBackend(fileStorePath(url, undefined, apiUrl)),
 	)
 }
 

@@ -328,8 +328,13 @@ test('kody org list and org use work for agents', async () => {
 		})
 		assert.equal(useCode, 0, stdout)
 		assert.match(stdout, /Active org is now acme/)
-		// The CLI may move the store into the OS keyring when it writes.
-		assert.equal(loadCredentials(mcpUrl)?.org, 'acme')
+		// The CLI stores credentials per API host (paired API for this MCP URL).
+		assert.equal(
+			loadCredentials(mcpUrl, undefined, undefined, {
+				apiUrl: 'https://api.multi-org.test',
+			})?.org,
+			'acme',
+		)
 	} finally {
 		clearKeyring()
 		if (previousHome === undefined) delete process.env.HOME

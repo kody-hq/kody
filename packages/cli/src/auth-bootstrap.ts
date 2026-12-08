@@ -339,10 +339,13 @@ function saveRedeemedCredential(input: {
 	resolution?: StoreResolution
 }): { backend: SecretBackend } {
 	const mcpUrl = input.mcpUrl || defaultMcpUrl
+	const apiUrl = input.stored.apiUrl
 	if (!input.org) {
 		// Without an org the token would sit in `pending` while commands keep
-		// using the active org's older login.
-		const active = loadCredentials(mcpUrl, input.backend, input.resolution)
+		// using the active org's older login for this API host.
+		const active = loadCredentials(mcpUrl, input.backend, input.resolution, {
+			apiUrl,
+		})
 		if (active?.org) {
 			throw new Error(
 				`Bootstrap redeem named no org, so the new credential would not replace the saved login for org "${active.org}". Run \`kody logout --org ${active.org}\`, then mint a new code and run \`kody auth bootstrap\` again.`,
@@ -359,11 +362,12 @@ function saveRedeemedCredential(input: {
 			expiresAt,
 			scopes: input.stored.scopes ?? [],
 			...(input.org ? { org: input.org } : {}),
-			apiUrl: input.stored.apiUrl,
+			apiUrl,
 			...(input.orgBinding ? { orgBinding: input.orgBinding } : {}),
 		}),
 		input.backend,
 		input.resolution,
+		{ apiUrl },
 	)
 }
 
@@ -533,6 +537,7 @@ export async function authBootstrapWithScopes(input: {
 				input.mcpUrl || defaultMcpUrl,
 				input.backend,
 				input.resolution,
+				{ apiUrl },
 			)?.org,
 		orgBinding: redeemed.org_binding,
 		backend: input.backend,
