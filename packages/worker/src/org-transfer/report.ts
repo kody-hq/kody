@@ -12,6 +12,22 @@ const text = (row: OrgTransferRow, column: string) => String(row[column] ?? '')
 export const orgTransferMemoriesStayNote =
 	'Memories are personal and stay with their owner; they are not moved.' as const
 
+export function summarizeTransferEnablement(
+	row: OrgTransferRow,
+	packageLabel: (packageId: string) => string,
+	targetMemberIds: ReadonlySet<string>,
+) {
+	const enabler = text(row, 'enabler_user_id')
+	return {
+		package: packageLabel(text(row, 'package_id')),
+		trigger_kind: text(row, 'trigger_kind'),
+		trigger_name: text(row, 'trigger_name'),
+		state: text(row, 'state'),
+		enabler_user_id: enabler,
+		enabler_is_target_member: targetMemberIds.has(enabler),
+	}
+}
+
 /**
  * What a transfer moves, as counts and names. Built from plan rows by naming
  * columns explicitly, so ciphertext and other row values never reach output.
@@ -40,14 +56,7 @@ export type OrgTransferSummary = {
 		new_path_prefix: string
 		manage_path: string
 	}>
-	enablements: Array<{
-		package: string
-		trigger_kind: string
-		trigger_name: string
-		state: string
-		enabler_user_id: string
-		enabler_is_target_member: boolean
-	}>
+	enablements: Array<ReturnType<typeof summarizeTransferEnablement>>
 	jobs: Array<{ id: string; name: string; package: string; schedule: string }>
 	storages: Array<{ storage_id: string; kind: string }>
 	orphans: Array<{ table: string; key: string; reason: string }>
@@ -129,16 +138,9 @@ export function summarizeOrgTransferPlan(
 				manage_path: orgSectionRestPath(plan.to.slug, 'webhooks'),
 			}
 		}),
-		enablements: plan.moves.enablements.map((row) => ({
-			package: packageLabel(text(row, 'package_id')),
-			trigger_kind: text(row, 'trigger_kind'),
-			trigger_name: text(row, 'trigger_name'),
-			state: text(row, 'state'),
-			enabler_user_id: text(row, 'enabler_user_id'),
-			enabler_is_target_member: plan.targetMemberIds.has(
-				text(row, 'enabler_user_id'),
-			),
-		})),
+		enablements: plan.moves.enablements.map((row) =>
+			summarizeTransferEnablement(row, packageLabel, plan.targetMemberIds),
+		),
 		jobs: plan.jobs.map((job) => ({
 			id: job.id,
 			name: job.record.name,

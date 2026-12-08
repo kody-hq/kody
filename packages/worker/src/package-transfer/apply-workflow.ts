@@ -7,6 +7,7 @@ import {
 import type { OrgTransferFinding } from '#worker/org-transfer/findings.ts'
 import { runOrgResourceTransfer } from '#worker/org-transfer/apply.ts'
 import { defaultOrgTransferEffects } from '#worker/org-transfer/effects.ts'
+import type { EnablementTransferMode } from '#worker/org-transfer/plan.ts'
 import { isActiveSiteAdmin } from '#worker/identity/permissions-db.ts'
 import { buildSentryOptions } from '#worker/sentry-options.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
@@ -32,6 +33,7 @@ export type OrgTransferApplyPayload = {
 	packageIds: Array<string>
 	credentialIds: Array<string>
 	subscriptionRepoints?: ReadonlyArray<SubscriptionRepoint>
+	enablements?: EnablementTransferMode
 	expectedFingerprint: string
 	wholeOrg?: { skipOrphans: boolean }
 }
@@ -154,6 +156,7 @@ export async function runOrgTransferApply(input: {
 			packageIds: payload.packageIds,
 			credentialIds: payload.credentialIds,
 			subscriptionRepoints: payload.subscriptionRepoints,
+			enablements: payload.enablements,
 			mode: 'dry-run',
 			expectedFingerprint: payload.expectedFingerprint,
 			skipScans: true,
@@ -223,6 +226,7 @@ export async function runOrgTransferApply(input: {
 			packageIds: payload.packageIds,
 			credentialIds: payload.credentialIds,
 			subscriptionRepoints: payload.subscriptionRepoints,
+			enablements: payload.enablements,
 			mode: 'apply',
 			expectedFingerprint: payload.expectedFingerprint,
 			transferId: input.instanceId,

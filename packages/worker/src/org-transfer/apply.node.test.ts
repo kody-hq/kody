@@ -1268,7 +1268,7 @@ test('an enabler outside the target org blocks with a coded finding', async () =
 		{
 			code: 'enabler_not_target_member',
 			message:
-				'Enablement webhook:ping of alpha is enabled by person-outsider, who is not a member of @haveman.',
+				'Enablement alpha webhook:ping is enabled by person-outsider, who is not a member of @haveman. Before apply, add person-outsider to @haveman or turn the enablement off.',
 			table: 'enablements',
 			subject: 'alpha webhook:ping',
 		},
