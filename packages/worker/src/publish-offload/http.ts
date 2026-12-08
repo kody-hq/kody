@@ -3,6 +3,7 @@ import { decodeJsonRequestBody } from '#worker/decode-request-body.ts'
 import {
 	assertNever,
 	deadlineFailure,
+	reportHandledError,
 	type DeadlineFailure,
 } from '#worker/outbound/typed-failure.ts'
 import {
@@ -39,6 +40,8 @@ import { publishBuilderVersion, type PublishBuildDocument } from './types.ts'
 const basePath = '/v1/publish-builds/'
 const sha256Pattern = /^[0-9a-f]{64}$/
 const buildIdPattern = /^pb_[0-9a-f]{24}$/
+const retryableR2Error = /\((?:10001|10043|10054|10058)\)$/u
+const chunkPutMaxAttempts = 3
 
 type ParsedRoute =
 	| { kind: 'status'; buildId: string }
@@ -312,15 +315,44 @@ async function runPublishBuildRoute(input: {
 		clock,
 	})
 	if (reserved.kind !== 'reserved') return reserved
+	await putChunk(bucket, key, bytes, clock)
+	return json({ ok: true, sha256: route.sha256 })
+}
+
+async function putChunk(
+	bucket: R2Bucket,
+	key: string,
+	bytes: Uint8Array,
+	clock?: DeadlineClock,
+) {
 	await withDeadline(
 		{
 			label: 'publish_build_blob.put',
 			timeoutMs: outboundTimeoutMs.r2,
 			clock,
 		},
-		() => bucket.put(key, bytes),
+		async (signal) => {
+			for (let attempt = 1; ; attempt++) {
+				signal.throwIfAborted()
+				try {
+					await bucket.put(key, bytes)
+					return
+				} catch (error) {
+					if (
+						attempt >= chunkPutMaxAttempts ||
+						!(error instanceof Error) ||
+						!retryableR2Error.test(error.message.trim())
+					) {
+						throw error
+					}
+					reportHandledError('publish_build_blob.put_retry', error)
+				}
+				await new Promise((resolve) =>
+					setTimeout(resolve, 125 * 2 ** (attempt - 1) * (1 + Math.random())),
+				)
+			}
+		},
 	)
-	return json({ ok: true, sha256: route.sha256 })
 }
 
 async function sealRoute(input: {
