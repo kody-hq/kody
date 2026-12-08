@@ -289,6 +289,11 @@ export async function updateSavedPackage(
 		 * Used so a concurrent clearer cannot be overwritten by a stale writer.
 		 */
 		expectedUpdatedAt?: string
+		expectedServingRevision?: {
+			sourceId: string
+			commit: string
+			attempt: number
+		}
 		/**
 		 * Audits visibility, internet visible, and listing changes. Required so
 		 * a new settings write path cannot skip the audit; metadata refreshes
@@ -347,16 +352,30 @@ export async function updateSavedPackage(
 
 	const expectedUpdatedAtClause =
 		input.expectedUpdatedAt === undefined ? '' : ' AND updated_at = ?'
-	const bindValues =
-		input.expectedUpdatedAt === undefined
-			? [...values, input.packageId, input.userId]
-			: [...values, input.packageId, input.userId, input.expectedUpdatedAt]
+	const revision = input.expectedServingRevision
+	const expectedRevisionClause = revision
+		? ` AND EXISTS (
+			SELECT 1 FROM entity_sources s WHERE s.id = saved_packages.source_id
+				AND s.id = ? AND s.user_id = saved_packages.user_id
+				AND s.published_commit = ? AND s.serving_commit = ?
+				AND s.published_attempt = ? AND s.held_commit IS NULL${andLiveDeletedAtSql('s')}
+		)`
+		: ''
+	const bindValues = [
+		...values,
+		input.packageId,
+		input.userId,
+		...(input.expectedUpdatedAt === undefined ? [] : [input.expectedUpdatedAt]),
+		...(revision
+			? [revision.sourceId, revision.commit, revision.commit, revision.attempt]
+			: []),
+	]
 
 	const update = db
 		.prepare(
 			`UPDATE saved_packages
 			SET ${assignments.join(', ')}
-			WHERE id = ? AND user_id = ?${andLiveDeletedAtSql()}${expectedUpdatedAtClause}`,
+			WHERE id = ? AND user_id = ?${andLiveDeletedAtSql()}${expectedUpdatedAtClause}${expectedRevisionClause}`,
 		)
 		.bind(...bindValues)
 	// Visibility decides who may open the app, so it moves the org access

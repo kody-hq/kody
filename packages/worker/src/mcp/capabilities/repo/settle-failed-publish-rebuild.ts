@@ -1,7 +1,10 @@
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import * as Sentry from '@sentry/cloudflare'
 import { clearPublishedPublishChecksVersion } from '#worker/package-runtime/published-runtime-artifacts.ts'
-import { refreshSavedPackageProjection } from '#worker/package-registry/service.ts'
+import {
+	PackageProjectionSupersededError,
+	refreshSavedPackageProjection,
+} from '#worker/package-registry/service.ts'
 import {
 	getEntitySourceByIdForUser,
 	revertEntitySourcePublishedCommit,
@@ -98,9 +101,20 @@ export async function settleFailedPublishRebuild(input: {
 			packageId: input.packageId,
 			sourceId: input.sourceId,
 			rebuildArtifacts: false,
+			...(input.expectedPublishedAttempt !== undefined && {
+				expectedServingRevision: {
+					commit: restoredCommit,
+					attempt: input.expectedPublishedAttempt,
+				},
+			}),
 			audit: null,
 		})
 	} catch (error) {
+		if (
+			input.expectedPublishedAttempt !== undefined &&
+			error instanceof PackageProjectionSupersededError
+		)
+			return { status: 'superseded' }
 		Sentry.captureException(error, {
 			tags: { scope: input.sentryScope },
 			extra: {
