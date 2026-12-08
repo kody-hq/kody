@@ -16,6 +16,7 @@ import {
 	ArtifactTreeRepoNotFoundError,
 	readArtifactTreeAtCommit,
 } from './artifact-file.ts'
+import { classifyArtifactsGitExhaustedFailure } from './artifacts-git-retry.ts'
 import { readArtifactSourceSnapshot } from './artifact-source-snapshot.ts'
 import { getEntitySourceById } from './entity-sources.ts'
 
@@ -69,9 +70,12 @@ async function describeMissingPublishedSnapshot(input: {
 	}
 	// Keep Artifacts remotes/hosts out of the caller-facing message; attach
 	// the recovery cause for logs/Sentry without leaking it into Open API.
+	const gitFailure = classifyArtifactsGitExhaustedFailure(input.cause)
 	const ErrorClass =
 		input.cause === undefined ||
-		input.cause instanceof ArtifactTreeRepoNotFoundError
+		input.cause instanceof ArtifactTreeRepoNotFoundError ||
+		(gitFailure.statusClass === 'missing_object' &&
+			gitFailure.httpStatus === null)
 			? PublishedSourceUnavailableError
 			: McpCallerError
 	return new ErrorClass(

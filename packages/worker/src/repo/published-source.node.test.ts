@@ -2,6 +2,7 @@ import type * as PublishedRuntimeArtifactsModule from '#worker/package-runtime/p
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { McpCallerError } from '#mcp/caller-error.ts'
+import { wrapArtifactsGitHttpError } from './artifacts-git-retry.ts'
 
 const mockModule = vi.hoisted(() => ({
 	getEntitySourceById: vi.fn(),
@@ -54,6 +55,8 @@ vi.mock('#worker/package-runtime/published-runtime-artifacts.ts', async () => {
 
 const { loadPublishedEntityManifest, loadPublishedEntitySource } =
 	await import('./published-source.ts')
+const { canVerifyComposedCredentialImport, StagedCredentialEvidenceReadError } =
+	await import('#worker/credentials/credential-needs-closure.ts')
 
 function createSourceRow() {
 	return {
@@ -222,6 +225,49 @@ test('loadPublishedEntitySource surfaces a caller-facing error when heal fails',
 			error instanceof McpCallerError &&
 			error.message.includes('@kentcdodds/example-package') &&
 			error.message.includes('Republish the package'),
+	)
+})
+
+test('composed credential verification falls back for a missing Git revision, not a transient Git read', async () => {
+	mockModule.getEntitySourceById.mockResolvedValue(createSourceRow())
+	mockModule.getSavedPackageById.mockResolvedValue(null)
+	mockModule.loadPublishedSourceSnapshot.mockResolvedValue(null)
+	mockModule.readArtifactSourceSnapshot.mockResolvedValue(null)
+	const verify = () =>
+		canVerifyComposedCredentialImport({
+			env,
+			userId: loadInput.userId,
+			edge: {
+				importer: null,
+				specifier: 'kody:@kentcdodds/example-package',
+				pin: { sourceId: 'source-1', publishedCommit: 'historical-commit' },
+				embeddedPins: [],
+			},
+		})
+	const wrap = (error: Error) =>
+		wrapArtifactsGitHttpError({
+			operation: 'git fetch',
+			remote: 'https://artifacts.example.test/package.git',
+			error,
+		})
+	mockModule.readArtifactTreeAtCommit.mockRejectedValueOnce(
+		wrap(
+			Object.assign(new Error('Could not find historical-commit'), {
+				code: 'NotFoundError',
+			}),
+		),
+	)
+	await expect(verify()).resolves.toBe(false)
+	expect(mockModule.readArtifactTreeAtCommit).toHaveBeenCalledWith({
+		env,
+		repoId: 'repo-1',
+		commit: 'historical-commit',
+	})
+	mockModule.readArtifactTreeAtCommit.mockRejectedValueOnce(
+		wrap(new Error('HTTP Error: 503 Could not find upstream host')),
+	)
+	await expect(verify()).rejects.toBeInstanceOf(
+		StagedCredentialEvidenceReadError,
 	)
 })
 
