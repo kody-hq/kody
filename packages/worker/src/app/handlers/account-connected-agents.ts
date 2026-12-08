@@ -1,7 +1,10 @@
 import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { operationResult } from '#app/operation-result.ts'
-import { deleteMcpEventSubscriptionsForOauthClient } from '#mcp/events/subscriptions-repo.ts'
+import {
+	deleteMcpEventSubscriptionsForOauthClient,
+	deleteTeamMcpEventSubscriptionsForOauthClient,
+} from '#mcp/events/subscriptions-repo.ts'
 import type { AccountConnectedAgentsLoaderData } from '#universal/loader-data.ts'
 import {
 	auditDatabaseFromEnv,
@@ -99,7 +102,7 @@ export async function revokeAccountConnectedAgent({
 		)
 	}
 
-	const { personId, orgId } = connectedAgentsScope(user)
+	const { personId, orgId, personalOrg } = connectedAgentsScope(user)
 	const revoked = await revokeConnectedMcpAgent({
 		helpers,
 		userId: personId,
@@ -107,27 +110,25 @@ export async function revokeAccountConnectedAgent({
 		orgId,
 		env,
 	})
-	if ('error' in revoked) {
-		// Retry cleanup when grants are already gone but subscription
-		// rows may have survived a prior partial revoke.
-		if (!revoked.clientRemains) {
-			await deleteMcpEventSubscriptionsForOauthClient({
-				db: env.APP_DB,
-				oauthClientId: clientId,
-				userId: personId,
-			})
-		}
-		return operationResult(
-			{ ok: false, error: 'Connected agent not found.' },
-			404,
-		)
-	}
-	if (!revoked.clientRemains) {
+	if (!personalOrg) {
+		await deleteTeamMcpEventSubscriptionsForOauthClient({
+			db: env.APP_DB,
+			oauthClientId: clientId,
+			userId: personId,
+			orgId,
+		})
+	} else if (!revoked.clientRemains) {
 		await deleteMcpEventSubscriptionsForOauthClient({
 			db: env.APP_DB,
 			oauthClientId: clientId,
 			userId: personId,
 		})
+	}
+	if ('error' in revoked) {
+		return operationResult(
+			{ ok: false, error: 'Connected agent not found.' },
+			404,
+		)
 	}
 
 	deferAuditEvent({

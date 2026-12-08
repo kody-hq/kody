@@ -678,6 +678,21 @@ export async function deleteMcpEventSubscriptionsForOauthClient(input: {
 	return result.meta?.changes ?? 0
 }
 
+export async function deleteTeamMcpEventSubscriptionsForOauthClient(input: {
+	db: D1Database
+	oauthClientId: string
+	userId: OwnerId
+	orgId: OwnerId
+}): Promise<void> {
+	await input.db
+		.prepare(
+			`DELETE FROM mcp_event_subscriptions
+			 WHERE team_org_id = ? AND user_id = ? AND oauth_client_id = ?${andLiveDeletedAtSql()}`,
+		)
+		.bind(input.orgId, input.userId, input.oauthClientId)
+		.run()
+}
+
 /** Every grant of the user was revoked (password change / reset). */
 export async function deleteMcpEventSubscriptionsForUser(input: {
 	db: D1Database

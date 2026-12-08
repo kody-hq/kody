@@ -370,6 +370,29 @@ test('connected agents API on a team org lists and revokes only agents approved 
 		expect.objectContaining({ clientId: 'client-a', grantIds: ['grant-team'] }),
 	])
 
+	sqlite
+		.prepare(
+			`INSERT INTO mcp_event_subscriptions (
+				id, user_id, oauth_client_id, event_name, arguments_json,
+				callback_url, secret_encrypted, team_org_id
+			) VALUES
+				('sub_team', ?, 'client-a', 'demo.ping', '{}', 'https://hooks.example.com/kody', 'x', ?),
+				('sub_retry', ?, 'client-b', 'demo.ping', '{}', 'https://hooks.example.com/kody', 'x', ?),
+				('sub_other_team', ?, 'client-a', 'demo.ping', '{}', 'https://hooks.example.com/kody', 'x', 'org-other'),
+				('sub_other_person', 'other-person', 'client-a', 'demo.ping', '{}', 'https://hooks.example.com/kody', 'x', ?),
+				('sub_other_client', ?, 'client-c', 'demo.ping', '{}', 'https://hooks.example.com/kody', 'x', ?)`,
+		)
+		.run(
+			personId,
+			teamOrgId,
+			personId,
+			teamOrgId,
+			personId,
+			teamOrgId,
+			personId,
+			teamOrgId,
+		)
+
 	const notInTeam = await call({ intent: 'revoke', clientId: 'client-b' })
 	expect(notInTeam.status).toBe(404)
 	expect(helpers.revokeGrant).not.toHaveBeenCalled()
@@ -380,13 +403,13 @@ test('connected agents API on a team org lists and revokes only agents approved 
 	expect(helpers.revokeGrant).toHaveBeenCalledWith('grant-team', personId)
 	expect(revoked.body).toEqual({ ok: true })
 	expect((await call()).body.agents).toEqual([])
-	// Cursor is still connected to the signup org, so its subscriptions stay.
+	// The stale team subscription is also cleaned up when the grant is already gone.
 	expect(
 		sqlite
-			.prepare(`SELECT id FROM mcp_event_subscriptions`)
+			.prepare(`SELECT id FROM mcp_event_subscriptions ORDER BY id`)
 			.all()
 			.map((row) => row['id']),
-	).toEqual(['sub_a'])
+	).toEqual(['sub_a', 'sub_other_client', 'sub_other_person', 'sub_other_team'])
 
 	signInTo(personId)
 	const personal = await call()
