@@ -3,6 +3,7 @@ import { reviewTransferReleases } from '#worker/package-transfer/release-plan.ts
 import { prepareTransferReleaseCutover } from '#worker/package-transfer/release-cutover.ts'
 import { createIsolatedArtifactRebuildRunner } from '#worker/repo/isolated-artifact-rebuild.ts'
 import type { PackageTransferDetails } from '#worker/package-transfer/review.ts'
+import type { PackageTransferTimings } from '#worker/package-transfer/timings.ts'
 import {
 	createPackageJobCallerContext,
 	serializeCallerContext,
@@ -38,6 +39,8 @@ export function defaultOrgTransferEffects(input: {
 	env: Env
 	baseUrl: string
 	actor: { userId: string; username: string | null }
+	planningSignal?: AbortSignal
+	timings?: PackageTransferTimings
 }): OrgTransferEffects {
 	const { env, baseUrl } = input
 	return {
@@ -50,6 +53,8 @@ export function defaultOrgTransferEffects(input: {
 							...review,
 							env,
 							baseUrl,
+							signal: input.planningSignal,
+							timings: input.timings,
 							maxPackages: details.transfer === 'packages' ? 16 : undefined,
 							subscriptionRepoints: (details as Partial<PackageTransferDetails>)
 								.subscription_repoints,

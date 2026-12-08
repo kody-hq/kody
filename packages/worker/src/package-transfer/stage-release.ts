@@ -1,3 +1,4 @@
+import type { PackageTransferTimings } from './timings.ts'
 import { PublishedPayloadLimitError } from '#worker/package-runtime/published-payload-kv.ts'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
@@ -274,6 +275,9 @@ export async function stageRenamedTransferRelease(input: {
 	subscriptions?: ReadonlyMap<string, string>
 	subscriberCommit?: string
 	requiredEmittedTopics?: ReadonlyArray<string>
+	signal?: AbortSignal
+	timings?: PackageTransferTimings
+	serialBuildChunks?: boolean
 }): Promise<{ stage: TransferStage } | TransferStageFailure> {
 	const { env } = input
 	let failure: TransferStagingFailure = 'published_source_read_failed'
@@ -304,6 +308,7 @@ export async function stageRenamedTransferRelease(input: {
 			maxBytes: transferSnapshotMaxBytes,
 		})
 		if (!snapshot) return { failure: 'no_published_source' }
+		input.signal?.throwIfAborted()
 		const stays = await pinnedDependenciesStayingInSource({
 			db: env.APP_DB,
 			sourceId: source.id,
@@ -343,6 +348,7 @@ export async function stageRenamedTransferRelease(input: {
 		if (!manifestContent) return { failure }
 		failure = 'renamed_build_failed'
 		const runner = createIsolatedArtifactRebuildRunner(env)
+		input.signal?.throwIfAborted()
 		if (!runner)
 			return renamedBuildFailure('The artifact build runner is unavailable.')
 		const expiresAt =
@@ -352,7 +358,9 @@ export async function stageRenamedTransferRelease(input: {
 			sourceFiles: files,
 		})
 		const bundles: TransferStage['bundles'] = []
+		const finishBuild = input.timings?.start('builds', input.packageId)
 		try {
+			input.signal?.throwIfAborted()
 			const result = await runPackageCheckArtifactBuild({
 				runner,
 				stagingKey,
@@ -362,20 +370,25 @@ export async function stageRenamedTransferRelease(input: {
 				expectedPackageScope: input.to.slug,
 				rootPackageId: input.packageId,
 				saveStagedBundles: true,
+				signal: input.signal,
+				serialChunks: input.serialBuildChunks,
 				onStagedBundle: (target, bundle) => {
 					bundles.push({ target, ...bundle })
 				},
 			})
 			if (!result.ok) return renamedBuildFailure(result.message)
 		} catch (error) {
+			input.signal?.throwIfAborted()
 			reportHandledError(
 				'stage-renamed-transfer-build',
 				summarizeInvocationError(error) ?? 'The artifact builder failed.',
 			)
 			return renamedBuildFailure(error)
 		} finally {
+			finishBuild?.()
 			await runner.discard(stagingKey)
 		}
+		input.signal?.throwIfAborted()
 		const contentHash = await fingerprintTransferRelease(
 			source.published_commit,
 			rewritten.files,
@@ -385,12 +398,14 @@ export async function stageRenamedTransferRelease(input: {
 			JSON.stringify([contentHash, input.packageId, crypto.randomUUID()]),
 		)
 		const filesKey = `package-transfer:files:${stageId}`
+		input.signal?.throwIfAborted()
 		await putStagedJson({
 			kv: env.BUNDLE_ARTIFACTS_KV,
 			key: filesKey,
 			value: rewritten.files,
 			expirationTtl: isolatedArtifactRebuildStagingTtlSeconds,
 		})
+		input.signal?.throwIfAborted()
 		failure = 'staged_git_ref_unavailable'
 		const git = await stagePackageTransferCommit({
 			env,
@@ -399,7 +414,9 @@ export async function stageRenamedTransferRelease(input: {
 			contentHash: stageId,
 			files: rewritten.files,
 			editPaths: rewritten.edits,
+			signal: input.signal,
 			async beforePush(git) {
+				input.signal?.throwIfAborted()
 				try {
 					await storePublishedCredentialNeeds({
 						env,
@@ -417,6 +434,7 @@ export async function stageRenamedTransferRelease(input: {
 						error,
 					)
 				}
+				input.signal?.throwIfAborted()
 				await env.APP_DB.prepare(
 					`INSERT INTO package_transfer_staged_releases
 					(repo_id, ref, source_id, branch, old_commit, staged_commit, expires_at)
@@ -452,6 +470,7 @@ export async function stageRenamedTransferRelease(input: {
 			},
 		}
 	} catch (error) {
+		input.signal?.throwIfAborted()
 		if (error instanceof UnverifiedTransferEventDispatch)
 			return { failure: 'renamed_source_invalid', message: error.message }
 		if (error instanceof PublishedPayloadLimitError)

@@ -15,6 +15,7 @@ import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
 import type { IsolatedArtifactRebuildRunner } from '#worker/repo/isolated-artifact-rebuild.ts'
 import type { stagePackageTransferCommit } from '#worker/repo/published-source-sync.ts'
 import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
+import { addPackage } from '#worker/test-support/credential-transfer.ts'
 import {
 	createEffects,
 	dst,
@@ -39,7 +40,7 @@ import {
 } from './reconcile-releases.ts'
 import { rewriteTransferRelease } from './renamed-release.ts'
 import { collectEventDispatchEdits } from './rewrite-event-dispatch.ts'
-import { packageTransferScope } from './run.ts'
+import { packageTransferScope, runPackageTransfer } from './run.ts'
 
 const git = vi.hoisted(() => ({
 	verify: vi.fn(),
@@ -55,6 +56,10 @@ const approvedCapabilities = [
 ]
 vi.mock('#worker/jobs/jobs-data.ts', () => ({
 	jobsData: () => ({ listJobsForUser: async () => [] }),
+}))
+vi.mock('#worker/org-transfer/storage-copy.ts', async (importOriginal) => ({
+	...(await importOriginal<object>()),
+	isOwnerStorageEmpty: async () => true,
 }))
 vi.mock('#worker/mcp-client/hub-transfer.ts', () => ({
 	mcpClientHubTransferStub: ({ userId }: { userId: string }) => ({
@@ -93,6 +98,161 @@ vi.mock(
 )
 
 let stage: TransferStage
+
+test('profiles a seven-package dry run without exceeding two concurrent build chunks', async () => {
+	const { sqlite, db } = await seed()
+	const { kv } = createMemoryKvNamespace()
+	const env = { APP_DB: db, BUNDLE_ARTIFACTS_KV: kv } as Env
+	const selections = [18, 5, 345, 16, 13, 11, 15].map((count, index) => {
+		const name = `cell-${index}`
+		return { name, count, id: addPackage(sqlite, name, 'export default 1') }
+	})
+	for (const { name, count, id } of selections) {
+		const sourceId = `src-${name}`
+		sqlite
+			.prepare(
+				"UPDATE entity_sources SET entity_id = ?, manifest_path = 'package.json' WHERE id = ?",
+			)
+			.run(id, sourceId)
+		const exports = Object.fromEntries(
+			Array.from({ length: Math.ceil(count / 2) }, (_, i) => [
+				`./entry-${i}`,
+				`./entry-${i}.ts`,
+			]),
+		)
+		await writePublishedSourceSnapshot({
+			env,
+			source: (await getEntitySourceById(db, sourceId))!,
+			files: {
+				'package.json': JSON.stringify({
+					name: `@bradhave/${name}`,
+					version: '1.0.0',
+					exports,
+					kody: { description: 'Fixture' },
+				}),
+				...Object.fromEntries(
+					Object.values(exports).map((path) => [
+						path.slice(2),
+						'export default 1',
+					]),
+				),
+			},
+		})
+	}
+	let active = 0
+	let peak = 0
+	const previousBuild = buildCheck.getMockImplementation()
+	const previousStage = git.stage.getMockImplementation()
+	buildCheck.mockImplementation(async ({ targets }) => {
+		peak = Math.max(peak, ++active)
+		await new Promise<void>((resolve) => setTimeout(resolve, 25))
+		active--
+		return {
+			ok: true,
+			message: 'Built',
+			results: targets.map((target) => ({
+				ok: true,
+				target,
+				message: 'Built',
+				stagedBundle: { key: 'fixture', sha256: 'fixture' },
+			})),
+		}
+	})
+	git.stage.mockImplementation(async (request) => {
+		const identity = {
+			ref: `refs/kody/staged/${request.contentHash}`,
+			commit: `staged-${request.repoId}`,
+			branch: 'main',
+		}
+		await request.beforePush?.(identity)
+		return identity
+	})
+	try {
+		const input = {
+			env,
+			baseUrl: 'https://example.test',
+			actor: { userId: 'person-brad', username: null },
+			fromOrgId: src,
+			toOrgId: dst,
+			packageIds: selections.map(({ id }) => id),
+			mode: 'dry-run' as const,
+		}
+		const result = await runPackageTransfer(input)
+		sqlite
+			.prepare(`INSERT INTO published_bundle_artifacts (
+			id, user_id, source_id, published_commit, artifact_kind, entry_point,
+			kv_key, dependencies_json, created_at, updated_at
+		) VALUES ('advisory-a', ?, 'src-beta', 'commit-1', 'module', 'a', 'advisory-a', '[]', ?, ?),
+		         ('advisory-b', ?, 'src-beta', 'commit-1', 'module', 'b', 'advisory-b', '[]', ?, ?)`)
+			.run(src, now, now, src, now, now)
+		const get = kv.get.bind(kv)
+		const reads = vi
+			.spyOn(kv, 'get')
+			.mockImplementation((key, ...options) =>
+				String(key) === 'advisory-b'
+					? new Promise(() => {})
+					: get(key, ...options),
+			)
+		vi.useFakeTimers({ shouldAdvanceTime: true })
+		let partial
+		try {
+			const run = runPackageTransfer(input)
+			await vi.waitFor(() =>
+				expect(
+					reads.mock.calls.some(([key]) => String(key) === 'advisory-b'),
+				).toBe(true),
+			)
+			await vi.advanceTimersByTimeAsync(30_000)
+			partial = await run
+		} finally {
+			vi.useRealTimers()
+			reads.mockRestore()
+		}
+		expect(partial.fingerprint).toBe(result.fingerprint)
+		expect(partial.sourceReferenceScan).toMatchObject({
+			scanned: 1,
+			next_cursor: 'advisory-a',
+		})
+		const repeated = await runPackageTransfer({
+			...input,
+			sourceReferenceCursor: partial.sourceReferenceScan!.next_cursor!,
+		})
+		expect(repeated.fingerprint).toBe(result.fingerprint)
+		expect(repeated.refusals).toEqual(result.refusals)
+		expect(result.applied).toBe(false)
+		expect(result.refusals).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({
+					message: expect.stringContaining('128 build targets'),
+				}),
+			]),
+		)
+		expect(
+			result.timings?.filter(({ phase }) => phase === 'staging'),
+		).toHaveLength(7)
+		expect(
+			result.timings?.filter(({ phase }) => phase === 'builds'),
+		).toHaveLength(6)
+		expect(result.timings?.map(({ phase }) => phase)).toEqual(
+			expect.arrayContaining([
+				'graph',
+				'moved_package_credentials',
+				'source_reference_scan',
+			]),
+		)
+		expect(result.timings?.every(({ completed }) => completed)).toBe(true)
+		expect(peak).toBe(2)
+		if (process.env['KODY_PROFILE_TRANSFER'])
+			process.stdout.write(
+				`transfer fixture timings ${JSON.stringify(result.timings?.map(({ phase, elapsed_ms }) => [phase, elapsed_ms]))}\n`,
+			)
+	} finally {
+		buildCheck.mockReset()
+		if (previousBuild) buildCheck.mockImplementation(previousBuild)
+		git.stage.mockReset()
+		if (previousStage) git.stage.mockImplementation(previousStage)
+	}
+})
 
 test('renames literal require specifiers in a source-root snapshot using repository paths', async () => {
 	const manifestPath = 'packages/demo/package.json'

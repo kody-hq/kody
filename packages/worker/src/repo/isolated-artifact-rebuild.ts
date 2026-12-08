@@ -464,6 +464,7 @@ export function batchUploadedBuildTargets(
  */
 export async function runIsolatedArtifactRebuildWaves(input: {
 	chunks: ReadonlyArray<Array<PublishedPackageArtifactBuildTarget>>
+	serial?: boolean
 	runChunk(
 		targets: Array<PublishedPackageArtifactBuildTarget>,
 	): Promise<IsolatedArtifactRebuildOutcome>
@@ -476,7 +477,7 @@ export async function runIsolatedArtifactRebuildWaves(input: {
 }) {
 	const waves = chunkArray(
 		input.chunks,
-		isolatedArtifactRebuildChunkConcurrency,
+		input.serial ? 1 : isolatedArtifactRebuildChunkConcurrency,
 	)
 	let failed = false
 	for (const [waveIndex, wave] of waves.entries()) {

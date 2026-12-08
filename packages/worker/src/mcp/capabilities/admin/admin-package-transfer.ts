@@ -118,6 +118,20 @@ const credentialTransferDetailsSchema = z.object({
 	),
 })
 
+export const packageTransferTimingsSchema = z
+	.array(
+		z.object({
+			phase: z.string(),
+			package_id: z.string().optional(),
+			elapsed_ms: z.number().int().nonnegative(),
+			completed: z.boolean(),
+		}),
+	)
+	.nullable()
+	.describe(
+		'Dry-run wall time in milliseconds by phase, including each staged package and build. Excluded from the plan fingerprint.',
+	)
+
 export const packageTransferDetailsSchema = z.object({
 	transfer: z.literal('packages'),
 	package_ids: z.array(z.string()),
@@ -229,6 +243,7 @@ export const adminPackageTransferCapability = defineDomainCapability(
 		}),
 		outputSchema: orgTransferOutputSchema.extend({
 			scope: packageTransferDetailsSchema,
+			timings: packageTransferTimingsSchema,
 			source_reference_scan: z
 				.object({
 					scanned: z.number().int().nonnegative(),
@@ -313,6 +328,7 @@ export const adminPackageTransferCapability = defineDomainCapability(
 					const scan = result.sourceReferenceScan
 					return {
 						...output,
+						timings: result.timings,
 						...(apply
 							? {
 									mode: 'apply' as const,

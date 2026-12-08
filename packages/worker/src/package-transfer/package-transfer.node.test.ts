@@ -23,6 +23,7 @@ import {
 	packageTransferDryRunBudgetMs,
 	packageTransferScope,
 	packageTransferSourceScanBudget,
+	runPackageTransfer,
 	scanPackageTransferSourceReferences,
 	withSubscriberEdges,
 } from '#worker/package-transfer/run.ts'
@@ -51,6 +52,44 @@ import {
 } from '#worker/test-support/org-transfer.ts'
 
 const jobsMock = vi.hoisted(() => ({ jobs: [] as Array<unknown> }))
+
+test('a slow package transfer plan returns a budget refusal before the execute deadline', async () => {
+	let finishLookup!: (value: {
+		id: string
+		slug: string
+		suspended_at: null
+	}) => void
+	const first = vi.fn(
+		() =>
+			new Promise((resolve) => {
+				finishLookup = resolve
+			}),
+	)
+	const prepare = vi.fn(() => ({ bind: () => ({ first }) }))
+	vi.useFakeTimers()
+	try {
+		const plan = runPackageTransfer({
+			env: { APP_DB: { prepare } } as unknown as Env,
+			baseUrl: 'https://kody.test',
+			actor: { userId: 'person-brad', username: null },
+			fromOrgId: src,
+			toOrgId: dst,
+			packageIds: [pkgA],
+			mode: 'dry-run',
+		})
+		await Promise.all([
+			expect(plan).rejects.toThrow(
+				`Transfer refused: the dry run did not complete within the ${packageTransferDryRunBudgetMs / 1000}s planning budget. No fingerprint was issued. Phase timings: [{"phase":"graph","elapsed_ms":${packageTransferDryRunBudgetMs},"completed":false}]`,
+			),
+			vi.advanceTimersByTimeAsync(packageTransferDryRunBudgetMs),
+		])
+		finishLookup({ id: src, slug: 'bradhave', suspended_at: null })
+		await vi.advanceTimersByTimeAsync(0)
+		expect(prepare).toHaveBeenCalledTimes(1)
+	} finally {
+		vi.useRealTimers()
+	}
+})
 const servingEmits = new Map<string, Record<string, { description: string }>>()
 const servingSubscriptions = new Map<
 	string,
@@ -925,14 +964,69 @@ test('the source reference scan bounds KV concurrency and stops at its budget', 
 	expect(maxInFlight).toBeLessThanOrEqual(
 		packageTransferSourceScanBudget.concurrency,
 	)
-	// Past the wall-clock budget, a scan reads one page and hands back a cursor.
+	// Past the wall-clock budget, a scan hands back a cursor after the first wave.
 	let clock = 0
 	const late = await scan({
 		cursor: first.next_cursor,
 		nowMs: () => (clock += packageTransferSourceScanBudget.budgetMs),
 	})
-	expect(late.scanned).toBe(packageTransferSourceScanBudget.pageSize)
+	expect(late.scanned).toBe(packageTransferSourceScanBudget.concurrency)
 	expect(late.next_cursor).not.toBeNull()
+})
+
+test('the source reference scan resumes at the contiguous completed prefix of a timed-out wave', async () => {
+	const { sqlite, db } = await seed()
+	for (const [id, sourceId] of [
+		['a', 'src-beta'],
+		['b', 'src-beta'],
+		['c', 'src-gamma'],
+	] as const) {
+		insertArtifact(sqlite, { id, owner: src, sourceId, kvKey: id })
+	}
+	const { kv, gets } = fakeKv({
+		a: 'kody:@bradhave/alpha',
+		c: 'kody:@bradhave/alpha',
+	})
+	const read = kv.get.bind(kv)
+	let slow = true
+	const input = {
+		env: {
+			APP_DB: db,
+			BUNDLE_ARTIFACTS_KV: {
+				get: (key: string, type: 'stream') =>
+					key === 'b' && slow ? new Promise(() => {}) : read(key, type),
+			},
+		} as unknown as Env,
+		fromOrgId: src,
+		fromSlug: 'bradhave',
+		packageIds: [pkgA],
+		budget: { ...packageTransferSourceScanBudget, budgetMs: 100 },
+	}
+	vi.useFakeTimers()
+	try {
+		const first = scanPackageTransferSourceReferences({
+			...input,
+			cursor: null,
+		})
+		await vi.advanceTimersByTimeAsync(100)
+		expect(await first).toMatchObject({
+			scanned: 1,
+			next_cursor: 'a',
+			references: [{ importer_id: pkgB }],
+		})
+		slow = false
+		expect(
+			await scanPackageTransferSourceReferences({ ...input, cursor: 'a' }),
+		).toMatchObject({
+			scanned: 2,
+			next_cursor: null,
+			references: [{ importer_id: pkgC }],
+		})
+		expect(gets).toEqual(['a', 'c', 'b', 'c'])
+	} finally {
+		await vi.runOnlyPendingTimersAsync()
+		vi.useRealTimers()
+	}
 })
 
 function countingDb(db: D1Database) {

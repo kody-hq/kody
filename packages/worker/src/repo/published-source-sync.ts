@@ -333,6 +333,7 @@ export async function stagePackageTransferCommit(input: {
 	contentHash: string
 	files: Record<string, string>
 	editPaths: ReadonlyArray<string>
+	signal?: AbortSignal
 	beforePush?: (stage: {
 		ref: string
 		commit: string
@@ -391,6 +392,7 @@ export async function stagePackageTransferCommit(input: {
 		ref,
 		value: commit,
 	})
+	input.signal?.throwIfAborted()
 	await withDeadline(
 		{ label: 'git.push', timeoutMs: outboundTimeoutMs.git },
 		() =>

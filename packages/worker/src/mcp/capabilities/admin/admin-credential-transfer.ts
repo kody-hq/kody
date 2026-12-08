@@ -22,6 +22,7 @@ import {
 import {
 	ownsOrg,
 	packageTransferDetailsSchema,
+	packageTransferTimingsSchema,
 	subscriptionRepointsInput,
 } from './admin-package-transfer.ts'
 
@@ -80,6 +81,7 @@ export const adminCredentialTransferCapability = defineDomainCapability(
 		}),
 		outputSchema: orgTransferOutputSchema.extend({
 			scope: packageTransferDetailsSchema,
+			timings: packageTransferTimingsSchema,
 			workflow: z
 				.object({
 					instance_id: z.string(),
@@ -161,6 +163,7 @@ export const adminCredentialTransferCapability = defineDomainCapability(
 						const plannedOutput = orgTransferResultOutput(planned)
 						const base = {
 							...plannedOutput,
+							timings: planned.timings,
 							mode: 'apply' as const,
 							scope: packageTransferDetailsSchema.parse(plannedOutput.scope),
 							credential_use_scan: null,
@@ -216,6 +219,7 @@ export const adminCredentialTransferCapability = defineDomainCapability(
 						: []
 					return {
 						...output,
+						timings: result.timings,
 						outcome:
 							scanRefusals.length > 0 ? ('refused' as const) : output.outcome,
 						blockers: [...output.blockers, ...(usage?.blockers ?? [])],
