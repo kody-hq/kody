@@ -51,7 +51,7 @@ export async function packageTransferDryRunIdPrefix(actorId: string) {
 	return `package-dry-run-${(await sha256Hex(actorId)).slice(0, 32)}-`
 }
 
-export async function runPackageTransferDryRunJob(input: {
+async function runPackageTransferDryRunJob(input: {
 	env: Env
 	instanceId: string
 	payload: PackageTransferDryRunPayload
