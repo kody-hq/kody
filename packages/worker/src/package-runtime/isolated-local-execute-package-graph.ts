@@ -1,20 +1,12 @@
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 /**
- * `POST /v1/local-execute/package-graph` without risking the API isolate.
+ * Serve imported package graphs outside the API isolate.
  *
- * A graph build loads every imported package's published artifacts (or its
- * source) and rewrites them, which takes hundreds of MB for a large private
- * package. Built inside `KodyApi`, one such build reset the shared isolate and
- * every other in-flight request with it (execution-context `execute` 503s,
- * 2026-11-13). Now:
- *
- * 1. The API isolate resolves each direct import to its package id and
- *    serving commit (D1 reads, permission-checked) and hashes them with the
- *    org, base URL, and worker version into a content-addressed cache key.
+ * 1. The API resolves direct imports and keys the graph on their serving
+ *    commits and artifact rows, plus the org, base URL, and worker version.
  * 2. A throwaway `REPO_SESSION` Durable Object reads or builds the unsigned
- *    graph, checks the served-size limit, and signs it for the caller.
- * 3. The API forwards the response body over RPC as a stream. It never
- *    buffers the compressed graph, decodes module text, or serializes it.
+ *    graph, checks the served-size limit, signs it, and serializes the response.
+ * 3. The API forwards the JSON response body from RPC as a stream.
  */
 import {
 	automationInternalSpecifierMarker,
@@ -172,10 +164,10 @@ export type IsolatedLocalExecutePackageGraphServeOutcome =
 	| IsolatedPackageGraphFailure
 
 /**
- * Serve a signed package graph for `code`: from the cache when every direct
- * import's serving commit matches a stored build, else from a build in a
- * throwaway isolate. Call inside the request's permission scope
- * (`runWithRequestPermissions`) so direct imports are access-checked here.
+ * Serve a signed package graph for `code`. A throwaway isolate handles both
+ * cache hits and builds for code with package imports. Call inside the
+ * request's permission scope (`runWithRequestPermissions`) so direct imports
+ * are access-checked here.
  */
 export async function serveLocalExecutePackageGraph(input: {
 	env: Env

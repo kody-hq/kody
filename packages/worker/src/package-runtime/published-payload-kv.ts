@@ -237,6 +237,7 @@ async function openChunks(
 	)
 }
 
+/** Read inline or chunked JSON, with an optional byte limit before parsing the payload. */
 export async function readPublishedPayloadJson<T = unknown>(
 	kv: KVNamespace,
 	key: string,

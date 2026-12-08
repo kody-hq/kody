@@ -186,8 +186,8 @@ function canonicalJson(value: unknown): string {
 }
 
 /**
- * SHA-256 (hex) of the summary with keys and list entries sorted, so the
- * same plan always hashes the same regardless of row read order.
+ * SHA-256 (hex) of the summary with keys and list entries sorted, excluding
+ * the user storage bucket inventory count and transient staging details.
  */
 export async function fingerprintOrgTransferSummary(
 	summary: OrgTransferSummary,

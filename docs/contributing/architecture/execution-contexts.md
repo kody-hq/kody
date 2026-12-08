@@ -273,6 +273,11 @@ package rule allows ad hoc code and checks package ownership against the
 context's org: entry packages for named commands and destinations, the full
 served graph for shell, whole LAN and host folders.
 
+The [package check](../../../packages/worker/src/execution-contexts/commands.ts)
+uses an owner-scoped lookup for the default decision. It uses a cross-org
+package lookup only to label already-refused packages in the error, including
+the owning org and whether the package is a transitive dependency.
+
 **Package declarations:** every entry package of a run using a named command or
 network destination must declare it in its served published `kody.machine` by
 name and kind (`packagesNotDeclaring` in `machine-needs.ts`), else

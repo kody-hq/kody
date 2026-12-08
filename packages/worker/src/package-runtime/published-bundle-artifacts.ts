@@ -536,9 +536,11 @@ function currentPublishedSnapshot(input: {
  * bundler inputs are unchanged and captured `kody:@` dependency commits
  * still match those sources' current `published_commit`. Artifacts are
  * keyed by commit, so reuse writes the same modules under the new commit
- * key and retargets the identity row. Returns false (rebuild) when prior
+ * key and retargets the identity row if it is unchanged and the new commit
+ * is still live. Returns false (rebuild) when prior
  * artifacts or snapshots are missing, inputs changed, bundled dependency
- * snapshots are stale, or the copy fails.
+ * snapshots are stale, or the copy or guarded row update fails. Propagates
+ * cancellation via `signal`.
  */
 export async function reusePublishedPackageArtifactIfUnchanged(input: {
 	env: Env

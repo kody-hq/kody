@@ -123,7 +123,8 @@ name, with the manifest and imports rewritten for the move. In the dry run,
 `summary.package_releases` lists each package's staging result and each
 approval's `carry` or `reset` decision. A staged result includes the commit,
 content hash, target capability fingerprint, and `expires_at`. The plan
-fingerprint covers the staged content hash. See
+fingerprint covers the staged content hash but omits the staging ref and expiry.
+For failed staging, it includes the failure code but omits the detail. See
 [how staging works](#how-staging-works) for build inputs and failure details.
 
 A
