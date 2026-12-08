@@ -159,12 +159,20 @@ export class SessionPublishFinalization {
 			sourceId: current.sourceId,
 			commit: current.commit,
 		}
-		const builtTargets = (
-			await listPublishedBundleArtifactProvenance(this.env.APP_DB, {
-				...revision,
-				publishedCommit: current.commit,
-			})
-		).length
+		let builtTargets: number
+		try {
+			builtTargets = (
+				await listPublishedBundleArtifactProvenance(this.env.APP_DB, {
+					...revision,
+					publishedCommit: current.commit,
+				})
+			).length
+		} catch (cause) {
+			reportHandledError('repo-session-finalization-provenance', cause)
+			const retry = { ...current, leaseUntil: Date.now() + waveLeaseMs }
+			await this.write(retry, retry.leaseUntil)
+			return { record: retry, progressed: false }
+		}
 		const madeProgress =
 			current.builtTargets !== undefined && builtTargets > current.builtTargets
 		const priorAttempts = madeProgress ? 0 : current.attempts
@@ -236,7 +244,13 @@ export class SessionPublishFinalization {
 						}),
 				)
 				if ((result.remainingTargetCount ?? 0) > 0) {
-					const next = { ...claimed, leaseUntil: 0, lastAttemptTimedOut: false }
+					const next = {
+						...claimed,
+						// Repairs can finish without adding an artifact row.
+						attempts: result.rebuiltTargetCount > 0 ? 0 : claimed.attempts,
+						leaseUntil: 0,
+						lastAttemptTimedOut: false,
+					}
 					await this.write(next, Date.now())
 					return { record: next, progressed: true }
 				}

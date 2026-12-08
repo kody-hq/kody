@@ -183,6 +183,44 @@ const finalizationInput = {
 	startedAt: '2026-12-08T03:04:00.000Z',
 }
 
+test('provenance outages rearm the alarm without consuming rebuild attempts', async () => {
+	vi.useFakeTimers()
+	try {
+		resetMocks()
+		const { storage, setAlarm } = finalizationStorage()
+		const { env } = createCtx()
+		const close = vi.fn(async () => {})
+		const wake = () => new SessionPublishFinalization(storage, env, close)
+		const source = {
+			published_commit: 'commit-new',
+			serving_commit: 'commit-old',
+		}
+		mockModule.getEntitySourceByIdForUser.mockResolvedValue(source)
+		const provenance = mockModule.listPublishedBundleArtifactProvenance
+		const rebuild = mockModule.rebuildPublishedPackageArtifactsViaRepoSession
+		provenance.mockRejectedValue(new Error('provenance unavailable'))
+		await wake().schedule(finalizationInput)
+		for (let attempt = 0; attempt < 7; attempt++) {
+			setAlarm.mockClear()
+			await wake().alarm()
+			expect(await wake().status()).toMatchObject({ state: 'finalizing' })
+			expect(setAlarm).toHaveBeenCalledWith(Date.now() + 150_000)
+			await vi.advanceTimersByTimeAsync(150_000)
+		}
+		expect(rebuild).not.toHaveBeenCalled()
+		provenance.mockResolvedValue([])
+		rebuild.mockImplementationOnce(async () => {
+			source.serving_commit = 'commit-new'
+			return { rebuiltTargetCount: 1 }
+		})
+		await wake().alarm()
+		expect(rebuild).toHaveBeenCalledTimes(1)
+		expect(await wake().status()).toMatchObject({ state: 'published' })
+	} finally {
+		vi.useRealTimers()
+	}
+})
+
 test('a dropped caller mid-wave leaves a lease and alarm that resume the remaining targets', async () => {
 	vi.useFakeTimers()
 	try {
@@ -258,6 +296,41 @@ test('a dropped caller mid-wave leaves a lease and alarm that resume the remaini
 	} finally {
 		vi.useRealTimers()
 	}
+})
+
+test('successful repair-only waves reset attempts even when the artifact row count is unchanged', async () => {
+	resetMocks()
+	const { storage } = finalizationStorage()
+	const { env } = createCtx()
+	const close = async () => {}
+	const wake = () => new SessionPublishFinalization(storage, env, close)
+	const source = {
+		published_commit: 'commit-new',
+		serving_commit: 'commit-old',
+	}
+	mockModule.getEntitySourceByIdForUser.mockResolvedValue(source)
+	mockModule.listPublishedBundleArtifactProvenance.mockResolvedValue(
+		Array.from({ length: 33 }, () => ({})),
+	)
+	const rebuild = mockModule.rebuildPublishedPackageArtifactsViaRepoSession
+	for (const remainingTargetCount of [25, 17, 9, 1]) {
+		rebuild.mockResolvedValueOnce({
+			rebuiltTargetCount: 8,
+			remainingTargetCount,
+		})
+	}
+	rebuild.mockImplementationOnce(async () => {
+		source.serving_commit = 'commit-new'
+		return { rebuiltTargetCount: 1 }
+	})
+	await wake().schedule(finalizationInput)
+	for (let wave = 0; wave < 4; wave++) {
+		await wake().alarm()
+		expect(await wake().status()).toMatchObject({ state: 'finalizing' })
+	}
+	await wake().alarm()
+	expect(rebuild).toHaveBeenCalledTimes(5)
+	expect(await wake().status()).toMatchObject({ state: 'published' })
 })
 
 test('a repeatedly stalled finalizer stops with a durable reason and an untracked publish is ignored', async () => {
