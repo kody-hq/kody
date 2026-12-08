@@ -1,5 +1,6 @@
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
+import { getWebhookEnablementPresence } from '#worker/enablements/repo.ts'
 import {
 	insertSavedPackage,
 	resolveSavedPackageRef,
@@ -1472,11 +1473,25 @@ test('default and explicit move have the same plan and transfer enablements with
 	])
 })
 
+function insertCronEnablement(
+	sqlite: DatabaseSync,
+	input: { id: string; enabler: string; state: 'on' | 'paused' | 'off' },
+) {
+	sqlite
+		.prepare(
+			`INSERT INTO enablements (
+				id, org_id, package_id, trigger_kind, trigger_name, instance_id,
+				enabler_user_id, state, origin, enabled_at, updated_at
+			) VALUES (?, ?, ?, 'cron', 'nightly', '', ?, ?, 'enabled', ?, ?)`,
+		)
+		.run(input.id, src, pkgA, input.enabler, input.state, now, now)
+}
+
 test.each(['on', 'paused'] as const)(
 	'leave reports and refuses to strand a %s enablement',
 	async (state) => {
 		const { sqlite, db } = await seed()
-		insertEnablement(sqlite, { id: 'live', enabler: 'person-brad', state })
+		insertCronEnablement(sqlite, { id: 'live', enabler: 'person-brad', state })
 		const planned = await planOrApplyEnablements({
 			db,
 			mode: 'dry-run',
@@ -1488,8 +1503,8 @@ test.each(['on', 'paused'] as const)(
 			enablements: [
 				{
 					package: '@bradhave/alpha',
-					trigger_kind: 'webhook',
-					trigger_name: 'ping',
+					trigger_kind: 'cron',
+					trigger_name: 'nightly',
 					state,
 					enabler: 'person-brad',
 					enabler_is_target_member: true,
@@ -1515,6 +1530,58 @@ test.each(['on', 'paused'] as const)(
 	},
 )
 
+test.each(['off', 'on', 'paused'])(
+	'leave refuses to strand a %s webhook enablement',
+	async (state) => {
+		const { sqlite, db } = await seed()
+		insertEnablement(sqlite, { id: 'webhook', enabler: 'person-brad', state })
+		if (state === 'off') {
+			sqlite
+				.prepare("UPDATE enablements SET disabled_at = ? WHERE id = 'webhook'")
+				.run(now)
+			expect(
+				await getWebhookEnablementPresence({
+					db,
+					orgId: src,
+					endpointId: 'hook-1',
+				}),
+			).toBe('off')
+			expect(
+				await getWebhookEnablementPresence({
+					db,
+					orgId: dst,
+					endpointId: 'hook-1',
+				}),
+			).toBe('never')
+		}
+		const planned = await planOrApplyEnablements({
+			db,
+			mode: 'dry-run',
+			enablements: 'leave',
+		})
+		expect(planned.refusals).toEqual([
+			expect.objectContaining({
+				code: 'webhook_enablement_left_in_source',
+				message:
+					"The webhook endpoint for alpha webhook:ping moves with the package, so its enablement must move too. Use enablements: 'move'.",
+			}),
+		])
+		const applied = await planOrApplyEnablements({
+			db,
+			mode: 'apply',
+			enablements: 'leave',
+			expectedFingerprint: planned.fingerprint,
+		})
+		expect(applied.outcome).toBe('refused')
+		expect(applied.refusals).toEqual(planned.refusals)
+		expect(
+			sqlite
+				.prepare("SELECT user_id FROM webhook_endpoints WHERE id = 'hook-1'")
+				.get(),
+		).toEqual({ user_id: src })
+	},
+)
+
 test('the choice affects the fingerprint even with no enablements, and leave keeps off rows', async () => {
 	const { sqlite, db } = await seed()
 	const defaultPlan = await planOrApplyEnablements({ db, mode: 'dry-run' })
@@ -1533,7 +1600,7 @@ test('the choice affects the fingerprint even with no enablements, and leave kee
 	expect(changed.outcome).toBe('refused')
 	expect(changed.refusals.map(({ code }) => code)).toEqual(['plan_drifted'])
 
-	insertEnablement(sqlite, {
+	insertCronEnablement(sqlite, {
 		id: 'off',
 		enabler: 'person-outsider',
 		state: 'off',
@@ -1561,31 +1628,55 @@ test('the choice affects the fingerprint even with no enablements, and leave kee
 	)
 })
 
-test('leave rolls back if an enablement turns on after the plan was checked', async () => {
-	const { sqlite, db } = await seed()
-	insertEnablement(sqlite, { id: 'off', enabler: 'person-brad', state: 'off' })
-	const planned = await planOrApplyEnablements({
-		db,
-		mode: 'dry-run',
-		enablements: 'leave',
-	})
-	const applied = await planOrApplyEnablements({
-		db,
-		mode: 'apply',
-		enablements: 'leave',
-		expectedFingerprint: planned.fingerprint,
-		beforeCommit: () => {
+test.each([
+	{
+		description: 'an enablement turns on',
+		change: (sqlite: DatabaseSync) => {
 			sqlite
 				.prepare("UPDATE enablements SET state = 'on' WHERE id = 'off'")
 				.run()
 		},
-	})
-	expect(applied.outcome).toBe('failed')
-	expect(applied.failure?.failed_step).toBe('commit')
-	expect(
-		sqlite.prepare('SELECT user_id FROM saved_packages WHERE id = ?').get(pkgA),
-	).toEqual({ user_id: src })
-})
+	},
+	{
+		description: 'an off webhook enablement appears',
+		change: (sqlite: DatabaseSync) => {
+			insertEnablement(sqlite, {
+				id: 'webhook',
+				enabler: 'person-brad',
+				state: 'off',
+			})
+		},
+	},
+])(
+	'leave rolls back if $description after the plan was checked',
+	async ({ change }) => {
+		const { sqlite, db } = await seed()
+		insertCronEnablement(sqlite, {
+			id: 'off',
+			enabler: 'person-brad',
+			state: 'off',
+		})
+		const planned = await planOrApplyEnablements({
+			db,
+			mode: 'dry-run',
+			enablements: 'leave',
+		})
+		const applied = await planOrApplyEnablements({
+			db,
+			mode: 'apply',
+			enablements: 'leave',
+			expectedFingerprint: planned.fingerprint,
+			beforeCommit: () => change(sqlite),
+		})
+		expect(applied.outcome).toBe('failed')
+		expect(applied.failure?.failed_step).toBe('commit')
+		expect(
+			sqlite
+				.prepare('SELECT user_id FROM saved_packages WHERE id = ?')
+				.get(pkgA),
+		).toEqual({ user_id: src })
+	},
+)
 
 test('a named signing secret the target lacks blocks only when no key is stored', async () => {
 	const { sqlite, db } = await seed()

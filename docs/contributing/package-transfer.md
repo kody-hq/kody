@@ -47,10 +47,12 @@ verification secrets are resealed in place for the target owner.
 `enablements: 'move'` is the default. Like `adminOrgResourceTransfer`, it moves
 the selected packages' cron, subscription, and webhook enablements, preserving
 their `on`, `paused`, or `off` state. Set `enablements: 'leave'` to keep off
-enablements in the source org without creating any cross-org pins. Apply refuses
-if any selected package has an on or paused enablement that would stay. Turn
-those enablements off or choose `'move'` and review a new dry run. The option is
-part of the fingerprint; use the same choice on apply.
+cron and subscription enablements in the source org without creating any
+cross-org pins. Apply refuses if any would stay on or paused, or if any webhook
+enablement would stay, even if it is off. Webhook enablements must move with
+their endpoints to preserve disabled ingress behavior. Turn off live cron or
+subscription enablements or choose `'move'` and review a new dry run. The option
+is part of the fingerprint; use the same choice on apply.
 
 In the dry run, `scope.enablements_mode` shows the resolved option, and
 `scope.enablements` lists each package, trigger kind and name, state, enabler,
@@ -93,7 +95,10 @@ source org. Like a GitHub repo transfer:
 - `enabler_not_target_member`: add the named enabler to the target org or turn
   off the listed trigger before applying.
 - `enablements_left_live_in_source`: `enablements: 'leave'` would leave an on or
-  paused enablement in the source. Turn it off or move it.
+  paused cron or subscription enablement in the source. Turn it off or move it.
+- `webhook_enablement_left_in_source`: the webhook endpoint moves with the
+  package, so its enablement must move too, even if it is off. Use
+  `enablements: 'move'`.
 - `webhook_signing_secret_missing`: a webhook verifies with a secret that has no
   sealed snapshot and is not set in the target.
 - `package_not_in_source`: an id is not a live package of the source org.

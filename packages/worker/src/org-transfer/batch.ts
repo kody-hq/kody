@@ -163,9 +163,10 @@ export function buildOrgTransferStatements(input: {
 			db
 				.prepare(
 					`SELECT CASE WHEN EXISTS (
-						SELECT 1 FROM enablements WHERE org_id = ? AND state <> 'off'
+						SELECT 1 FROM enablements WHERE org_id = ?
+						AND (state <> 'off' OR trigger_kind = 'webhook')
 						AND package_id IN (SELECT value FROM json_each(?))
-					) THEN json('live enablement would stay in source') END`,
+					) THEN json('live or webhook enablement would stay in source') END`,
 				)
 				.bind(
 					fromId,

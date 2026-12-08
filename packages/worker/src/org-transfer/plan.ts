@@ -757,12 +757,20 @@ export function planOrgTransfer(
 	for (const row of source.enablements) {
 		const packageId = text(row, 'package_id')
 		if (!packageIds.has(packageId)) continue
-		const trigger = `${text(row, 'trigger_kind')}:${text(row, 'trigger_name')}`
+		const triggerKind = text(row, 'trigger_kind')
+		const trigger = `${triggerKind}:${text(row, 'trigger_name')}`
 		const subject = `${packageLabel(packageId)} ${trigger}`
 		const live = text(row, 'state') !== 'off'
 		if (enablementMode === 'leave') {
 			retainedEnablements.push(row)
-			if (live) {
+			if (triggerKind === 'webhook') {
+				blockers.push({
+					code: 'webhook_enablement_left_in_source',
+					message: `The webhook endpoint for ${subject} moves with the package, so its enablement must move too. Use enablements: 'move'.`,
+					table: 'enablements',
+					subject,
+				})
+			} else if (live) {
 				blockers.push({
 					code: 'enablements_left_live_in_source',
 					message: `Enablement ${subject} is ${text(row, 'state')} in the source org. Turn it off or use enablements: 'move' before applying.`,
