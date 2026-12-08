@@ -6,6 +6,7 @@
 
 import { access, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import {
 	detectCredentialedFetchInSource,
 	mocksSuggestionDetail,
@@ -509,7 +510,9 @@ async function tryAttachedDevCall(input: {
 			operation: string,
 			args: Record<string, unknown>,
 		) => Promise<unknown>,
+		kind: 'attached' | 'one-shot',
 	) => Promise<unknown>
+	isFailure?: (result: unknown) => boolean
 	io: DevIo
 	/** Closed once the running server handled the call (no fallback needed). */
 	closeMock?: () => Promise<void>
@@ -532,7 +535,7 @@ async function tryAttachedDevCall(input: {
 	if (!session) return null
 	let first: unknown
 	try {
-		first = await input.steps(session.call)
+		first = await input.steps(session.call, session.kind)
 	} catch (error) {
 		await input.closeMock?.()
 		throw error
@@ -549,7 +552,18 @@ async function tryAttachedDevCall(input: {
 		'status' in first &&
 		typeof first.status === 'number' &&
 		first.status >= 400
-	return failed ? 1 : 0
+	return failed || input.isFailure?.(first) ? 1 : 0
+}
+
+function devJobRunStatus(result: unknown) {
+	return result &&
+		typeof result === 'object' &&
+		'run' in result &&
+		result.run &&
+		typeof result.run === 'object' &&
+		'status' in result.run
+		? result.run.status
+		: undefined
 }
 
 export async function runDevJob(input: {
@@ -598,7 +612,8 @@ export async function runDevJob(input: {
 		requireRunningServer: input.wait === false,
 		io: input.io,
 		closeMock: input.auth.closeMock,
-		steps: async (call) => {
+		isFailure: (result) => devJobRunStatus(result) === 'error',
+		steps: async (call, kind) => {
 			const listed = await call('jobList', {})
 			if (listed === devCallUnavailable) return listed
 			const jobs =
@@ -612,10 +627,34 @@ export async function runDevJob(input: {
 					target: input.target,
 				})
 			}
-			return await call('jobRunNow', {
+			const started = await call('jobRunNow', {
 				id: match.id,
 				...(input.wait === false ? { wait: false } : {}),
 			})
+			if (
+				kind !== 'one-shot' ||
+				!started ||
+				typeof started !== 'object' ||
+				!('status' in started) ||
+				started.status !== 'in_progress' ||
+				!('run_id' in started) ||
+				typeof started.run_id !== 'string'
+			) {
+				return started
+			}
+			for (;;) {
+				const result = await call('runGet', { run_id: started.run_id })
+				const status = devJobRunStatus(result)
+				if (status === 'success' || status === 'error') return result
+				if (status !== 'running') {
+					throw new StructuredCliError({
+						code: 'dev_local_call_failed',
+						message: 'Local Kody returned an invalid job run status.',
+						target: input.target,
+					})
+				}
+				await delay(500)
+			}
 		},
 	})
 	if (attached !== null) return attached

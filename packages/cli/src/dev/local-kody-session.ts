@@ -44,6 +44,7 @@ export async function resolveLocalKodySession(input: {
 			return body?.result
 		}
 		return {
+			kind: 'attached' as const,
 			api: registration.localKody,
 			call,
 			sync: async () => {
@@ -77,12 +78,16 @@ export async function resolveLocalKodySession(input: {
 		})
 		await upstream.sync()
 		return {
+			kind: 'one-shot' as const,
 			api: { origin: kody.origin, apiToken: kody.apiToken },
 			call: async (operation: string, args: Record<string, unknown>) => {
 				const packageId = upstream.packageId()
 				return await upstream.call(
 					operation,
-					packageId && operation !== 'jobList' && operation !== 'jobRunNow'
+					packageId &&
+						operation !== 'jobList' &&
+						operation !== 'jobRunNow' &&
+						operation !== 'runGet'
 						? { ...args, package_id: packageId }
 						: args,
 				)

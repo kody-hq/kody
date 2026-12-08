@@ -18,7 +18,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { resolveDevAuth } from '../src/dev-command.js'
+import { resolveDevAuth, runDevJob } from '../src/dev-command.js'
 import { defaultDevPort, reserveDevPort } from '../src/dev/dev-port.js'
 import {
 	createLocalKodyUpstream,
@@ -80,6 +80,77 @@ function getBytes(url: string, host: string) {
 		req.end()
 	})
 }
+
+test(
+	'a standalone dev job keeps local Kody alive after the bounded wait',
+	{
+		skip:
+			!devRuntimeBuilt &&
+			!process.env.KODY_REQUIRE_DEV_RUNTIME &&
+			'build @kodycodes/dev-runtime first',
+		timeout: 240_000,
+	},
+	async () => {
+		const root = await realpath(await mkdtemp(join(tmpdir(), 'kody-dev-job-')))
+		const previousCache = process.env.KODY_CACHE_DIR
+		const previousStub = process.env.KODY_DEV_STUB_RUNTIME
+		process.env.KODY_CACHE_DIR = join(root, 'cache')
+		delete process.env.KODY_DEV_STUB_RUNTIME
+		const cwd = join(root, 'package')
+		try {
+			await writeTree(cwd, {
+				'package.json': JSON.stringify({
+					name: '@local/standalone-job',
+					version: '0.0.0',
+					type: 'module',
+					exports: { '.': './job.ts' },
+					kody: {
+						description: 'Standalone dev job fixture',
+						jobs: {
+							slow: {
+								entry: './job.ts',
+								schedule: { type: 'interval', every: '1d' },
+								enabled: false,
+							},
+						},
+					},
+				}),
+				'README.md': '# Standalone job fixture\n',
+				'AGENTS.md': '# Agents\n\nLocal fixture only.\n',
+				'job.ts': `export default async function job() {
+					await new Promise(resolve => setTimeout(resolve, 48_000))
+					return { finished: true }
+				}`,
+			})
+			let output = ''
+			assert.equal(
+				await runDevJob({
+					target: 'mock',
+					auth: { token: 'mock', apiUrl: 'https://api.kody.codes' },
+					cwd,
+					jobName: 'slow',
+					json: true,
+					io: {
+						stdout: (text) => {
+							output += text
+						},
+						stderr: () => {},
+					},
+				}),
+				0,
+			)
+			const settled = JSON.parse(output)
+			assert.equal(settled.run?.status, 'success', output)
+			assert.deepEqual(settled.result, { finished: true }, output)
+		} finally {
+			if (previousCache === undefined) delete process.env.KODY_CACHE_DIR
+			else process.env.KODY_CACHE_DIR = previousCache
+			if (previousStub === undefined) delete process.env.KODY_DEV_STUB_RUNTIME
+			else process.env.KODY_DEV_STUB_RUNTIME = previousStub
+			await rm(root, { recursive: true, force: true, maxRetries: 10 })
+		}
+	},
+)
 
 test(
 	'kody dev --target mock serves the client module packageContext.clientModuleUrl names',
