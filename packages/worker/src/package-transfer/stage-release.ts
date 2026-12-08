@@ -47,6 +47,7 @@ import { runPackageCheckArtifactBuild } from '#worker/repo/package-check-artifac
 import { normalizeRepoWorkspacePath } from '#worker/repo/manifest.ts'
 import { listPublishedBundleArtifactsBySourceId } from '#worker/repo/published-bundle-artifacts-repo.ts'
 import { stagePackageTransferCommit } from '#worker/repo/published-source-sync.ts'
+import type { VerifiedDependencyRewrite } from './dependency-rewrites.ts'
 import type { TransferStagingFailure } from './approval-disposition.ts'
 import { rewriteTransferRelease } from './renamed-release.ts'
 import { UnverifiedTransferEventDispatch } from './rewrite-event-dispatch.ts'
@@ -292,6 +293,7 @@ export async function stageRenamedTransferRelease(input: {
 	to: { id: OwnerId; slug: string }
 	targetName: string
 	renames: ReadonlyMap<string, string>
+	rewriteTargets?: ReadonlyMap<string, VerifiedDependencyRewrite>
 	subscriptions?: ReadonlyMap<string, string>
 	subscriberCommit?: string
 	requiredEmittedTopics?: ReadonlyArray<string>
@@ -465,8 +467,9 @@ export async function stageRenamedTransferRelease(input: {
 								{ key, sha256, dependencyPins, credentialImportGraphs },
 							) => {
 								completed.push({ target, key, sha256 })
+								if (input.checkpoint || input.rewriteTargets?.size)
+									pins.push(...dependencyPins)
 								if (!input.checkpoint) return
-								pins.push(...dependencyPins)
 								graphs.push(...(credentialImportGraphs ?? []))
 							},
 						})
@@ -493,6 +496,17 @@ export async function stageRenamedTransferRelease(input: {
 					packageName,
 					transitive,
 				} of wave.pins) {
+					const target = packageName && input.rewriteTargets?.get(packageName)
+					if (
+						target &&
+						(target.source_id !== sourceId ||
+							target.serving_commit !== publishedCommit)
+					) {
+						return {
+							failure: 'renamed_build_failed',
+							message: `Dependency ${packageName} changed while staging ${input.targetName}. Run a fresh dry run.`,
+						}
+					}
 					const previous = pinned.get(sourceId)
 					const named = packageName && stagedDependencyPins.get(packageName)
 					if (

@@ -27,6 +27,10 @@ import {
 	src,
 } from '#worker/test-support/org-transfer.ts'
 import { prepareTransferReleaseCutover } from './release-cutover.ts'
+import {
+	guardDependencyRewrite,
+	type DependencyRewrite,
+} from './dependency-rewrites.ts'
 import { reviewTransferReleases } from './release-plan.ts'
 import {
 	fingerprintTransferRelease,
@@ -40,6 +44,7 @@ import {
 } from './reconcile-releases.ts'
 import { rewriteTransferRelease } from './renamed-release.ts'
 import { collectEventDispatchEdits } from './rewrite-event-dispatch.ts'
+import type { PackageTransferDetails } from './review.ts'
 import { packageTransferScope, runPackageTransfer } from './run.ts'
 
 const git = vi.hoisted(() => ({
@@ -982,6 +987,8 @@ async function fixture(
 					...input,
 					env,
 					baseUrl: 'https://example.test',
+					dependencyRewrites: (input.details as Partial<PackageTransferDetails>)
+						.dependency_rewrites,
 					mappingsMoved: [],
 				}),
 			async prepareReleaseCutover(input) {
@@ -999,15 +1006,21 @@ async function fixture(
 		skipOrphans: true,
 		transferId: 'transfer',
 	}
-	const restage = (packageIds?: Array<string>) =>
+	const restage = (
+		packageIds?: Array<string>,
+		dependencyRewrites?: ReadonlyArray<DependencyRewrite>,
+		expectedFingerprint?: string,
+	) =>
 		runOrgResourceTransfer({
 			...args,
 			mode: 'dry-run',
+			expectedFingerprint,
 			...(packageIds && {
 				scope: packageTransferScope({
 					env,
 					baseUrl: 'https://example.test',
 					packageIds,
+					dependencyRewrites,
 					transferId: args.transferId,
 				}),
 			}),
@@ -1030,6 +1043,136 @@ async function fixture(
 			}),
 	}
 }
+
+test('rewrites a retained dependency to a serving destination package and refuses target drift', async () => {
+	const { env, sqlite, restage } = await fixture()
+	const rewrite = { from: '@bradhave/beta', to: '@haveman/helper' }
+	const helper = addPackage(sqlite, 'helper', 'export default 42')
+	sqlite
+		.prepare('UPDATE saved_packages SET user_id = ?, name = ? WHERE id = ?')
+		.run(dst, rewrite.to, helper)
+	sqlite
+		.prepare('UPDATE entity_sources SET user_id = ? WHERE id = ?')
+		.run(dst, 'src-helper')
+	const original = {
+		'package.json': JSON.stringify({
+			name: '@bradhave/alpha',
+			version: '1.0.0',
+			exports: { '.': './index.ts' },
+			kody: {
+				description: 'Fixture consumer',
+				dependencies: { [rewrite.from]: '*' },
+			},
+		}),
+		'index.ts': `import run from 'kody:${rewrite.from}/run'\nexport default run\n`,
+	}
+	await writePublishedSourceSnapshot({
+		env,
+		source: (await getEntitySourceById(env.APP_DB, 'src-alpha'))!,
+		files: original,
+	})
+	sqlite
+		.prepare(`INSERT INTO published_bundle_artifacts (
+			id, user_id, source_id, published_commit, artifact_kind, entry_point,
+			kv_key, dependencies_json, created_at, updated_at
+		) VALUES ('alpha-module', ?, 'src-alpha', 'commit-1', 'module',
+		          'index.ts', 'alpha-module', ?, ?, ?)`)
+		.run(
+			src,
+			JSON.stringify([{ sourceId: 'src-beta', packageName: rewrite.from }]),
+			now,
+			now,
+		)
+
+	const without = await restage([pkgA])
+	expect(without.refusals).toEqual(
+		expect.arrayContaining([
+			expect.objectContaining({ code: 'pinned_dependency_stays_in_source' }),
+		]),
+	)
+	buildCheck.mockImplementationOnce(async ({ userId, targets }) => {
+		expect(userId).toBe(dst)
+		return {
+			ok: true,
+			message: 'Built',
+			results: targets.map((target) => ({
+				ok: true,
+				message: 'Built',
+				target,
+			})),
+		}
+	})
+	const reviewed = await restage([pkgA], [rewrite])
+	expect(reviewed.refusals).toEqual([])
+	const mapping = {
+		...rewrite,
+		package_id: helper,
+		source_id: 'src-helper',
+		serving_commit: 'commit-1',
+	}
+	expect(reviewed.summary.scope).toMatchObject({
+		dependency_rewrites: [mapping],
+	})
+	const files = git.stage.mock.lastCall![0].files
+	expect(JSON.parse(files['package.json']!).kody.dependencies).toEqual({
+		[rewrite.to]: '*',
+	})
+	expect(files['index.ts']).toContain(`kody:${rewrite.to}/run`)
+	expect(
+		(
+			await readPublishedSourceSnapshot({
+				env,
+				sourceId: 'src-alpha',
+				publishedCommit: 'commit-1',
+			})
+		)?.files,
+	).toEqual(original)
+
+	const foreign = await restage(
+		[pkgA],
+		[{ ...rewrite, to: '@elsewhere/helper' }],
+	)
+	expect(foreign.refusals).toEqual(
+		expect.arrayContaining([
+			expect.objectContaining({ code: 'dependency_rewrite_invalid' }),
+		]),
+	)
+
+	sqlite
+		.prepare(
+			"UPDATE entity_sources SET serving_commit = 'commit-2' WHERE id = 'src-helper'",
+		)
+		.run()
+	const changed = await restage([pkgA], [rewrite], reviewed.fingerprint)
+	expect(changed.refusals).toEqual(
+		expect.arrayContaining([expect.objectContaining({ code: 'plan_drifted' })]),
+	)
+	await expect(
+		guardDependencyRewrite(env.APP_DB, dst, mapping).first(),
+	).rejects.toThrow()
+	sqlite
+		.prepare(
+			"UPDATE entity_sources SET published_commit = '', serving_commit = NULL WHERE id = 'src-helper'",
+		)
+		.run()
+	const unpublished = await restage([pkgA], [rewrite], reviewed.fingerprint)
+	expect(unpublished.refusals).toEqual(
+		expect.arrayContaining([
+			expect.objectContaining({
+				code: 'dependency_rewrite_target_unavailable',
+			}),
+		]),
+	)
+	sqlite.prepare('DELETE FROM saved_packages WHERE id = ?').run(helper)
+	const missing = await restage([pkgA], [rewrite], reviewed.fingerprint)
+	expect(missing.refusals).toEqual(
+		expect.arrayContaining([
+			expect.objectContaining({
+				code: 'dependency_rewrite_target_unavailable',
+			}),
+		]),
+	)
+})
 
 test.each(['fast_forwarded', 'main_moved'] as const)(
 	'commits D1 cutover before reconciliation: %s',

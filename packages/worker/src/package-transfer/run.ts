@@ -28,6 +28,11 @@ import { listPackageEmittedEvents } from '#worker/package-registry/manifest.ts'
 import { loadServingPackageManifestBySourceId } from '#worker/package-registry/source.ts'
 import { storageRunnerTransferStub } from '#worker/storage-runner.ts'
 import { createIsolatedArtifactRebuildRunner } from '#worker/repo/isolated-artifact-rebuild.ts'
+import {
+	guardDependencyRewrite,
+	reviewDependencyRewrites,
+	type DependencyRewrite,
+} from './dependency-rewrites.ts'
 import { narrowOrgTransferSnapshotToPackages } from './narrow.ts'
 import { loadPackageTransferSnapshot } from './snapshot.ts'
 import {
@@ -169,6 +174,9 @@ export function buildPackageTransferStatements(input: {
 }): Array<D1PreparedStatement> {
 	const { db, details, now } = input
 	const statements: Array<D1PreparedStatement> = []
+	for (const rewrite of details.dependency_rewrites ?? []) {
+		statements.push(guardDependencyRewrite(db, input.toOrgId, rewrite))
+	}
 	for (const row of details.subscription_repoints ?? []) {
 		statements.push(
 			db
@@ -266,6 +274,7 @@ export function packageTransferScope(input: {
 	/** Credentials to move in the same batch (adminCredentialTransfer). */
 	credentialIds?: Array<string>
 	subscriptionRepoints?: ReadonlyArray<SubscriptionRepoint>
+	dependencyRewrites?: ReadonlyArray<DependencyRewrite>
 	enablements?: EnablementTransferMode
 	transferId: string
 	nowMs?: () => number
@@ -420,6 +429,21 @@ export function packageTransferScope(input: {
 			}
 			const warnings = [...reviewed.warnings]
 			const details: PackageTransferDetails = { ...reviewed.details }
+			if (input.dependencyRewrites?.length) {
+				const rewrites = await reviewDependencyRewrites(
+					env.APP_DB,
+					plan,
+					input.dependencyRewrites,
+				)
+				details.dependency_rewrites = rewrites.verified
+				blockers.push(...rewrites.blockers)
+				if (!createIsolatedArtifactRebuildRunner(env)) {
+					blockers.push({
+						code: 'dependency_rewrite_invalid',
+						message: 'Dependency rewrites require the artifact build runner.',
+					})
+				}
+			}
 			if (credentialIds.size > 0) {
 				const credentialReview = await reviewCredentialTransfer({
 					env,
@@ -627,6 +651,7 @@ type PackageTransferInput = {
 	/** Credentials to move in the same batch (adminCredentialTransfer). */
 	credentialIds?: Array<string>
 	subscriptionRepoints?: ReadonlyArray<SubscriptionRepoint>
+	dependencyRewrites?: ReadonlyArray<DependencyRewrite>
 	enablements?: EnablementTransferMode
 	mode: OrgTransferMode
 	expectedFingerprint?: string
@@ -704,6 +729,7 @@ async function runPackageTransferPlan(
 			packageIds: input.packageIds,
 			credentialIds: input.credentialIds,
 			subscriptionRepoints: input.subscriptionRepoints,
+			dependencyRewrites: input.dependencyRewrites,
 			enablements: input.enablements,
 			transferId,
 			applyGate: input.applyGate,

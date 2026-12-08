@@ -35,6 +35,7 @@ import {
 } from '#worker/repo/chunked-kv-staging.ts'
 import { isolatedArtifactRebuildStagingTtlSeconds } from '#worker/repo/isolated-artifact-rebuild.ts'
 import { TransferCheckpointRefused } from './stage-release.ts'
+import type { DependencyRewrite } from './dependency-rewrites.ts'
 
 const inlineCheckpointMaxBytes = 384 * 1024
 
@@ -47,6 +48,7 @@ export type OrgTransferApplyPayload = {
 	packageIds: Array<string>
 	credentialIds: Array<string>
 	subscriptionRepoints?: ReadonlyArray<SubscriptionRepoint>
+	dependencyRewrites?: ReadonlyArray<DependencyRewrite>
 	enablements?: EnablementTransferMode
 	expectedFingerprint: string
 	dryRunJobId?: string
@@ -297,6 +299,7 @@ export async function runOrgTransferApply(input: {
 			packageIds: payload.packageIds,
 			credentialIds: payload.credentialIds,
 			subscriptionRepoints: payload.subscriptionRepoints,
+			dependencyRewrites: payload.dependencyRewrites,
 			enablements: payload.enablements,
 			mode: 'dry-run',
 			expectedFingerprint: payload.expectedFingerprint,
@@ -368,6 +371,7 @@ export async function runOrgTransferApply(input: {
 			packageIds: payload.packageIds,
 			credentialIds: payload.credentialIds,
 			subscriptionRepoints: payload.subscriptionRepoints,
+			dependencyRewrites: payload.dependencyRewrites,
 			enablements: payload.enablements,
 			mode: 'apply',
 			expectedFingerprint: payload.expectedFingerprint,

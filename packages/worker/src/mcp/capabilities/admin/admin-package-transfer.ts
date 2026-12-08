@@ -3,6 +3,7 @@ import { McpCallerError } from '#mcp/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
+import { kodyPackageDependencySchema } from '#worker/package-registry/types.ts'
 import { runPackageTransfer } from '#worker/package-transfer/run.ts'
 import {
 	orgTransferApplyInstanceId,
@@ -26,6 +27,18 @@ const redirectSchema = z.object({
 })
 
 const enablementTransferModeSchema = z.enum(['move', 'leave'])
+
+const dependencyRewriteSchema = z.object({
+	from: kodyPackageDependencySchema.max(256),
+	to: kodyPackageDependencySchema.max(256),
+})
+const dependencyRewritesInput = z
+	.array(dependencyRewriteSchema)
+	.max(50)
+	.optional()
+	.describe(
+		'Rewrite static imports of source packages left behind to published, serving packages in the destination. Use the same mappings for dry run and apply.',
+	)
 
 const subscriptionRepointSchema = z.object({
 	packageId: z.string().min(1).max(128),
@@ -196,6 +209,15 @@ export const packageTransferDetailsSchema = z.object({
 	credential_transfer: credentialTransferDetailsSchema
 		.optional()
 		.describe('Set when the batch also moves credentials.'),
+	dependency_rewrites: z
+		.array(
+			dependencyRewriteSchema.extend({
+				package_id: z.string(),
+				source_id: z.string(),
+				serving_commit: z.string(),
+			}),
+		)
+		.optional(),
 	subscription_repoints: z
 		.array(
 			subscriptionRepointSchema.extend({
@@ -249,6 +271,7 @@ export const adminPackageTransferCapability = defineDomainCapability(
 					'dry-run stages package releases without moving resources; apply starts the transfer workflow.',
 				),
 			subscriptionRepoints: subscriptionRepointsInput,
+			dependencyRewrites: dependencyRewritesInput,
 			enablements: enablementTransferModeSchema
 				.optional()
 				.describe(
@@ -361,6 +384,7 @@ export const adminPackageTransferCapability = defineDomainCapability(
 						toOrgId: args.toOrgId,
 						packageIds,
 						subscriptionRepoints: args.subscriptionRepoints,
+						dependencyRewrites: args.dependencyRewrites,
 						enablements: args.enablements,
 						mode: 'dry-run',
 						skipScans: apply,
@@ -383,6 +407,7 @@ export const adminPackageTransferCapability = defineDomainCapability(
 								toOrgId: args.toOrgId,
 								packageIds,
 								subscriptionRepoints: args.subscriptionRepoints,
+								dependencyRewrites: args.dependencyRewrites,
 								enablements: args.enablements,
 								credentialIds: [],
 								expectedFingerprint: args.expectedFingerprint!,
@@ -492,6 +517,7 @@ export const adminPackageTransferDryRunJobCapability = defineDomainCapability(
 			toOrgId: z.string().min(1).optional(),
 			packageIds: z.array(z.string().min(1)).min(1).max(16).optional(),
 			subscriptionRepoints: subscriptionRepointsInput,
+			dependencyRewrites: dependencyRewritesInput,
 			enablements: enablementTransferModeSchema
 				.optional()
 				.describe(
@@ -518,6 +544,7 @@ export const adminPackageTransferDryRunJobCapability = defineDomainCapability(
 							toOrgId ||
 							packageIds ||
 							args.subscriptionRepoints ||
+							args.dependencyRewrites ||
 							args.enablements ||
 							args.sourceReferenceCursor
 						)
@@ -558,6 +585,7 @@ export const adminPackageTransferDryRunJobCapability = defineDomainCapability(
 							toOrgId,
 							packageIds: [...new Set(packageIds)],
 							subscriptionRepoints: args.subscriptionRepoints,
+							dependencyRewrites: args.dependencyRewrites,
 							enablements: args.enablements ?? 'move',
 							sourceReferenceCursor: args.sourceReferenceCursor,
 						},

@@ -24,6 +24,7 @@ import {
 } from './stage-release.ts'
 import { StagedTransferCredentialNeedsUnavailable } from './staged-credential-needs.ts'
 import type { VerifiedSubscriptionRepoint } from './subscription-repoints.ts'
+import type { VerifiedDependencyRewrite } from './dependency-rewrites.ts'
 
 type ReviewSubject = {
 	id: string
@@ -60,6 +61,7 @@ export async function reviewTransferReleases(input: {
 	dryRunJobId?: string
 	timings?: PackageTransferTimings
 	subscriptionRepoints?: ReadonlyArray<VerifiedSubscriptionRepoint>
+	dependencyRewrites?: ReadonlyArray<VerifiedDependencyRewrite>
 	mappingsMoved: Parameters<
 		typeof reviewStagedTransferCapabilities
 	>[0]['mappingsMoved']
@@ -73,6 +75,12 @@ export async function reviewTransferReleases(input: {
 			String(row['name']),
 			transferredPackageName(row, plan.to.slug),
 		]),
+	)
+	for (const rewrite of input.dependencyRewrites ?? []) {
+		renames.set(rewrite.from, rewrite.to)
+	}
+	const rewriteTargets = new Map(
+		input.dependencyRewrites?.map((rewrite) => [rewrite.to, rewrite]),
 	)
 	const kv = env.BUNDLE_ARTIFACTS_KV
 	const expected = input.expectedFingerprint
@@ -132,6 +140,7 @@ export async function reviewTransferReleases(input: {
 					(input.canStage
 						? await stageRenamedTransferRelease({
 								...dependencyContext,
+								rewriteTargets,
 								baseUrl: input.baseUrl,
 								packageId: id,
 								subscriptions,
@@ -180,11 +189,13 @@ export async function reviewTransferReleases(input: {
 			if (
 				'failure' in release &&
 				!release.message &&
-				(subscriptions.size > 0 || requiredEmittedTopics.length > 0)
+				(subscriptions.size > 0 ||
+					requiredEmittedTopics.length > 0 ||
+					input.dependencyRewrites?.length)
 			) {
 				release = {
 					...release,
-					message: `A staged release for ${dependencyContext.targetName} is required to repoint subscriptions. Fix the release failure and run a fresh dry run.`,
+					message: `A staged release for ${dependencyContext.targetName} is required to ${input.dependencyRewrites?.length ? 'rewrite dependencies' : 'repoint subscriptions'}. Fix the release failure and run a fresh dry run.`,
 				}
 			}
 			if ('failure' in release && !release.message) {
