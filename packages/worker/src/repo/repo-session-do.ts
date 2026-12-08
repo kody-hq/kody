@@ -105,6 +105,7 @@ import {
 	loadPublishedSourceSnapshot,
 	writePublishedSourceSnapshot,
 } from '#worker/package-runtime/published-runtime-artifacts.ts'
+import type { StagedCredentialImport } from '#worker/package-runtime/module-graph-workspace.ts'
 import { planRepoSessionContentEdits } from './plan-repo-session-content-edits.ts'
 import { searchRepoWorkspace } from './repo-session-search.ts'
 // Keep serving reconciliation off the RepoSession startup graph.
@@ -4158,6 +4159,7 @@ class RepoSessionBase extends DurableObject<Env> {
 		prepareCache: PreparedKodyGraphCache
 		onResolvedDependencies?: (
 			dependencies: ReadonlyArray<BundleArtifactDependency>,
+			credentialImports: Array<StagedCredentialImport>,
 		) => void
 	}): Promise<PublishedPackageArtifactBuilders> {
 		const {
@@ -4278,6 +4280,11 @@ class RepoSessionBase extends DurableObject<Env> {
 		const dependencyPins: NonNullable<
 			IsolatedArtifactRebuildTargetResult['stagedBundle']
 		>['dependencyPins'] = []
+		const credentialImportGraphs: NonNullable<
+			NonNullable<
+				IsolatedArtifactRebuildTargetResult['stagedBundle']
+			>['credentialImportGraphs']
+		> = []
 		const builders = await this.publishedPackageArtifactBuilders({
 			userId: input.userId,
 			baseUrl: input.baseUrl,
@@ -4285,7 +4292,9 @@ class RepoSessionBase extends DurableObject<Env> {
 			...(input.rootPackageId ? { rootPackageId: input.rootPackageId } : {}),
 			prepareCache: new Map(),
 			...(input.saveStagedBundles && {
-				onResolvedDependencies(dependencies) {
+				onResolvedDependencies(dependencies, credentialImports) {
+					if (credentialImports.length > 0)
+						credentialImportGraphs.push(credentialImports)
 					for (const {
 						sourceId,
 						publishedCommit,
@@ -4331,12 +4340,14 @@ class RepoSessionBase extends DurableObject<Env> {
 								stagedBundle: {
 									...stagedBundle,
 									dependencyPins: dependencyPins.splice(0),
+									credentialImportGraphs: credentialImportGraphs.splice(0),
 								},
 							}
 						: {}),
 				})
 			} catch (error) {
 				dependencyPins.length = 0
+				credentialImportGraphs.length = 0
 				results.push({
 					...artifactBuildCheckTargetFailure(target, error),
 					...(saving && { retryableStagedWrite: true as const }),

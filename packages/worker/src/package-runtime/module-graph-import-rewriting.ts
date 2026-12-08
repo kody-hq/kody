@@ -165,6 +165,10 @@ type RewriteState = {
 	 * rewrite pass.
 	 */
 	publishedArtifactDependencies: Array<BundleArtifactDependency>
+	composedCredentialPins: Map<
+		string,
+		{ publishedCommit: string; dependencies: Array<BundleArtifactDependency> }
+	>
 	firstBundleMissingDependencyIds?: { id: string; name: string }
 	reportedCallerModules: Record<string, ExecutedPackage>
 	/** Row id and build time of each composed published artifact. */
@@ -275,6 +279,10 @@ async function maybeEnsurePublishedArtifactTarget(input: {
 			}
 		}
 	}
+	input.state.composedCredentialPins.set(input.specifier, {
+		publishedCommit: artifact.artifact.publishedCommit,
+		dependencies: artifact.artifact.dependencies,
+	})
 	Object.assign(
 		input.state.reportedCallerModules,
 		reportedCallerModulesForArtifact(
@@ -886,6 +894,7 @@ export type PreparedKodyGraph = {
 	moduleRoles: ReadonlyMap<string, KodyGraphModuleRole>
 	packages: LoadedKodyGraphPackages
 	publishedArtifactDependencies: Array<BundleArtifactDependency>
+	composedCredentialPins: Readonly<RewriteState['composedCredentialPins']>
 	firstBundleMissingDependencyIds?: { id: string; name: string }
 	/**
 	 * Row id and build time of each composed published artifact, so a cache
@@ -997,6 +1006,7 @@ export async function prepareKodyGraphFiles(input: {
 		dynamicPackageImports: new Map(),
 		packages: new Map(),
 		publishedArtifactDependencies: [],
+		composedCredentialPins: new Map(),
 		reportedCallerModules: {},
 		publishedArtifactVersions: [],
 		hasTypedPublishedArtifactModules: false,
@@ -1060,6 +1070,7 @@ export async function prepareKodyGraphFiles(input: {
 		moduleRoles,
 		packages: state.packages,
 		publishedArtifactDependencies: state.publishedArtifactDependencies,
+		composedCredentialPins: state.composedCredentialPins,
 		firstBundleMissingDependencyIds: state.firstBundleMissingDependencyIds,
 		reportedCallerModules: state.reportedCallerModules,
 		publishedArtifactVersions: state.publishedArtifactVersions,

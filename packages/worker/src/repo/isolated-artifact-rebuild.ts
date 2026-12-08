@@ -1,3 +1,4 @@
+import type { StagedCredentialImport } from '#worker/package-runtime/module-graph-workspace.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { chunkArray } from '@kody-internal/shared/chunk.ts'
 import { errorCauseChainIncludes } from '@kody-internal/shared/error-message.ts'
@@ -157,6 +158,7 @@ export type IsolatedArtifactRebuildTargetResult = {
 			packageName?: string
 			transitive?: true
 		}>
+		credentialImportGraphs?: Array<Array<StagedCredentialImport>>
 	}
 	target: PublishedPackageArtifactBuildTarget
 }

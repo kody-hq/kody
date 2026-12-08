@@ -567,6 +567,7 @@ export async function buildKodyModuleBundle(input: {
 					dependencies: await resolveKodyDependenciesForEntryPoint({
 						...input,
 						loadedPackages: packages,
+						composedCredentialPins: prepared.composedCredentialPins,
 					}),
 					publishedArtifactDependencies,
 				})
@@ -689,6 +690,7 @@ export async function buildKodyImportableModuleBundle(input: {
 					dependencies: await resolveKodyDependenciesForEntryPoint({
 						...input,
 						loadedPackages: packages,
+						composedCredentialPins: prepared.composedCredentialPins,
 					}),
 					publishedArtifactDependencies,
 				}),
@@ -768,6 +770,7 @@ export async function buildKodyAppBundle(input: {
 						dependencies: await resolveKodyDependenciesForEntryPoint({
 							...input,
 							loadedPackages: packages,
+							composedCredentialPins: prepared.composedCredentialPins,
 						}),
 						publishedArtifactDependencies,
 					}),

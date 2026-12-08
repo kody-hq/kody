@@ -72,6 +72,16 @@ vi.mock('#worker/repo/entity-sources.ts', () => ({
 }))
 
 vi.mock('#worker/repo/published-source.ts', () => ({
+	PublishedSourceUnavailableError: class extends Error {},
+	loadPublishedEntitySource: async (input: {
+		sourceId: string
+		source: { published_commit: string }
+	}) => ({
+		files:
+			mocks.snapshots.get(
+				`${input.sourceId}:${input.source.published_commit}`,
+			) ?? {},
+	}),
 	loadPublishedEntityManifest: async (input: { sourceId: string }) => ({
 		manifest: mocks.manifests.get(input.sourceId),
 	}),
@@ -760,6 +770,134 @@ test('a transitive staging pin preserves its importer supplier override unless t
 			},
 		}),
 	).rejects.toThrow('Staged credential needs conflict with a dependency.')
+})
+
+test('staged credential verification follows rebuilt edges or exact historical artifact pins', async () => {
+	mocks.supplierFlag.mockResolvedValue(true)
+	const wrapper = manifest('@acme/wrapper', {
+		calendar: {
+			kind: 'secret',
+			description: 'Calendar.',
+			supplier: 'publisher',
+		},
+	})
+	const nested = (extra: boolean) =>
+		manifest('@acme/nested', {
+			calendar: {
+				kind: 'secret',
+				description: 'Calendar.',
+				supplier: 'executor',
+			},
+			...(extra
+				? { newKey: { kind: 'secret' as const, description: 'New.' } }
+				: {}),
+		})
+	function files(
+		packageManifest: AuthoredPackageJson,
+		entry = 'export default 1',
+	) {
+		return {
+			'package.json': JSON.stringify(packageManifest),
+			'index.ts': entry,
+		}
+	}
+	addPackage({
+		name: '@acme/wrapper',
+		sourceId: 'wrapper',
+		commit: 'w1',
+		files: files(wrapper, "export { default } from 'kody:@acme/nested'"),
+		storedNeeds: [
+			{
+				key: 'calendar',
+				kind: 'secret',
+				provider: 'calendar',
+				description: 'Old closure.',
+				multiple: false,
+				supplier: 'publisher',
+			},
+		],
+	})
+	addPackage({
+		name: '@acme/nested',
+		sourceId: 'nested',
+		commit: 'n2',
+		files: files(nested(true)),
+	})
+	mocks.snapshots.set('nested:n1', files(nested(false)))
+	const root = {
+		env,
+		source: {
+			id: 'root',
+			user_id: 'org-1',
+			entity_kind: 'package',
+			manifest_path: 'package.json',
+			source_root: '/',
+		} as never,
+		files: files(
+			manifest('@acme/root', undefined),
+			"export { default } from 'kody:@acme/wrapper'",
+		),
+		stagedDependencyPins: new Map(),
+	}
+	const wrapperEdge = {
+		importer: null,
+		specifier: 'kody:@acme/wrapper',
+		pin: {
+			sourceId: 'wrapper',
+			publishedCommit: 'w1',
+			packageName: '@acme/wrapper',
+		},
+	}
+	const live = await preparePinnedStagedCredentialNeeds({
+		...root,
+		credentialImportGraphs: [
+			[
+				wrapperEdge,
+				{
+					importer: wrapperEdge.specifier,
+					specifier: 'kody:@acme/nested',
+					pin: {
+						sourceId: 'nested',
+						publishedCommit: 'n2',
+						packageName: '@acme/nested',
+					},
+				},
+			],
+		],
+	})
+	expect(live.needs).toEqual([
+		expect.objectContaining({
+			key: 'calendar',
+			supplier: 'publisher',
+			from: '@acme/wrapper',
+		}),
+		expect.objectContaining({ key: 'newKey', from: '@acme/nested' }),
+	])
+	const historical = await preparePinnedStagedCredentialNeeds({
+		...root,
+		credentialImportGraphs: [
+			[
+				{
+					...wrapperEdge,
+					embeddedPins: [{ sourceId: 'nested', publishedCommit: 'n1' }],
+				},
+			],
+		],
+	})
+	expect(historical.needs).toEqual([
+		expect.objectContaining({
+			key: 'calendar',
+			supplier: 'publisher',
+			from: '@acme/wrapper',
+		}),
+	])
+	expect(historical.digest).not.toBe(live.digest)
+	await expect(
+		preparePinnedStagedCredentialNeeds({
+			...root,
+			credentialImportGraphs: [[{ ...wrapperEdge, embeddedPins: [] }]],
+		}),
+	).rejects.toThrow('Republish "@acme/wrapper"')
 })
 
 test('a dependency lookup failure throws instead of yielding a partial closure', async () => {

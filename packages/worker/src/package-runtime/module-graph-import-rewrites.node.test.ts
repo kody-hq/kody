@@ -434,6 +434,8 @@ test('live dependency observations exclude historical pins from composed artifac
 		kodyId: dependency.kodyId,
 		publishedCommit: 'dep-old',
 	}
+	const wrapperEntry =
+		loaded.manifest.exports?.['.']?.replace(/^\.\//u, '') ?? 'index.js'
 	mockModule.getSavedPackageByName.mockImplementation(
 		async (_db, { name }) =>
 			[wrapper, dependency].find((row) => row.name === name) ?? null,
@@ -441,7 +443,14 @@ test('live dependency observations exclude historical pins from composed artifac
 	mockModule.loadPackageSourceBySourceId.mockImplementation(
 		async ({ sourceId }) =>
 			sourceId === wrapper.sourceId
-				? loaded
+				? {
+						...loaded,
+						manifest: { ...loaded.manifest, dependencies: [dependency.name] },
+						files: {
+							...loaded.files,
+							[wrapperEntry]: `export { value } from 'kody:${dependency.name}'`,
+						},
+					}
 				: {
 						...loaded,
 						source: {
@@ -462,6 +471,7 @@ test('live dependency observations exclude historical pins from composed artifac
 						artifact: {
 							kind: 'importable-module',
 							mainModule: 'index.js',
+							publishedCommit: 'commit-1',
 							modules: {
 								'index.js': 'export const value = "built with dep-old"',
 							},
@@ -507,16 +517,64 @@ test('live dependency observations exclude historical pins from composed artifac
 			publishedCommit: 'dep-current',
 		}),
 	)
-	expect(onResolvedDependencies).toHaveBeenNthCalledWith(1, [
+	expect(onResolvedDependencies).toHaveBeenNthCalledWith(
+		1,
+		[
+			expect.objectContaining({
+				sourceId: wrapper.sourceId,
+				publishedCommit: 'commit-1',
+			}),
+		],
+		[
+			{
+				importer: null,
+				specifier: `kody:${wrapper.name}`,
+				pin: {
+					sourceId: wrapper.sourceId,
+					publishedCommit: 'commit-1',
+					packageName: wrapper.name,
+				},
+				embeddedPins: [
+					{
+						sourceId: dependency.sourceId,
+						publishedCommit: 'dep-old',
+						packageName: undefined,
+					},
+				],
+			},
+		],
+	)
+	expect(onResolvedDependencies).toHaveBeenNthCalledWith(
+		2,
+		[
+			expect.objectContaining({
+				sourceId: dependency.sourceId,
+				publishedCommit: 'dep-current',
+			}),
+		],
+		[
+			expect.objectContaining({
+				importer: null,
+				specifier: `kody:${dependency.name}`,
+				pin: {
+					sourceId: dependency.sourceId,
+					publishedCommit: 'dep-current',
+					packageName: dependency.name,
+				},
+			}),
+		],
+	)
+	mockModule.loadPublishedBundleArtifactByIdentity.mockResolvedValue(null)
+	await buildKodyModuleBundle({ ...input, entryPoint: 'wrapper.js' })
+	expect(onResolvedDependencies).toHaveBeenNthCalledWith(3, expect.any(Array), [
 		expect.objectContaining({
-			sourceId: wrapper.sourceId,
-			publishedCommit: 'commit-1',
+			importer: null,
+			specifier: `kody:${wrapper.name}`,
 		}),
-	])
-	expect(onResolvedDependencies).toHaveBeenNthCalledWith(2, [
 		expect.objectContaining({
-			sourceId: dependency.sourceId,
-			publishedCommit: 'dep-current',
+			importer: `kody:${wrapper.name}`,
+			specifier: `kody:${dependency.name}`,
+			pin: expect.objectContaining({ publishedCommit: 'dep-current' }),
 		}),
 	])
 })

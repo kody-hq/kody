@@ -142,6 +142,7 @@ test('profiles a seven-package dry run without exceeding two concurrent build ch
 	let active = 0
 	let peak = 0
 	let pinnedCommit = 'dep-one'
+	let verifyCredentialRead = false
 	const previousBuild = buildCheck.getMockImplementation()
 	const previousStage = git.stage.getMockImplementation()
 	buildCheck.mockImplementation(async ({ targets }) => {
@@ -160,6 +161,15 @@ test('profiles a seven-package dry run without exceeding two concurrent build ch
 					sha256: 'fixture',
 					dependencyPins: [
 						{ sourceId: 'dependency', publishedCommit: pinnedCommit },
+						...(verifyCredentialRead
+							? [
+									{
+										sourceId: 'src-cell-0',
+										publishedCommit: 'commit-1',
+										packageName: '@bradhave/cell-0',
+									},
+								]
+							: []),
 					],
 				},
 			})),
@@ -376,6 +386,42 @@ test('profiles a seven-package dry run without exceeding two concurrent build ch
 				message: 'A staged bundle write did not finish.',
 			}),
 		)
+		verifyCredentialRead = true
+		const credentialKey = buildPublishedCredentialNeedsKvKey({
+			sourceId: 'src-cell-0',
+			publishedCommit: 'commit-1',
+		})
+		await kv.put(credentialKey, '[]')
+		let transientRead = true
+		const credentialRead = vi
+			.spyOn(kv, 'get')
+			.mockImplementation((key, ...options) => {
+				if (String(key) === credentialKey && transientRead) {
+					transientRead = false
+					return Promise.reject(new Error('Temporary credential KV read error'))
+				}
+				return get(key, ...options)
+			})
+		retryError.mockClear()
+		const beforeRetry = buildCheck.mock.calls.length
+		try {
+			expect(
+				await stageRenamedTransferRelease({
+					...stageInput,
+					checkpoint: retryCheckpoint,
+				}),
+			).toHaveProperty('stage')
+		} finally {
+			credentialRead.mockRestore()
+			verifyCredentialRead = false
+		}
+		expect(retryError).toHaveBeenCalledExactlyOnceWith(
+			expect.stringMatching(/-release$/),
+			expect.objectContaining({
+				message: 'Temporary credential KV read error',
+			}),
+		)
+		expect(buildCheck).toHaveBeenCalledTimes(beforeRetry + 1)
 		await expect(
 			runPackageTransfer({
 				...input,

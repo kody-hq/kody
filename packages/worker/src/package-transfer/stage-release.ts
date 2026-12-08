@@ -9,9 +9,13 @@ import { runWithoutRequestPermissions } from '#worker/authorization/authorize.ts
 import {
 	packageSourceFiles,
 	preparePinnedStagedCredentialNeeds,
+	PublishedCredentialNeedsMissingError,
+	StagedCredentialVerificationError,
 	storePublishedCredentialNeeds,
 	UnresolvedStagedCredentialDependencyError,
 } from '#worker/credentials/credential-needs-closure.ts'
+import type { StagedCredentialImport } from '#worker/package-runtime/module-graph-workspace.ts'
+import { PublishedSourceUnavailableError } from '#worker/repo/published-source.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { summarizeInvocationError } from '#worker/package-invocations/invocation-error-summary.ts'
 import { getSavedPackageBySourceId } from '#worker/package-registry/repo.ts'
@@ -404,6 +408,7 @@ export async function stageRenamedTransferRelease(input: {
 			}),
 		)
 		const bundles: TransferStage['bundles'] = []
+		const credentialImportGraphs: Array<Array<StagedCredentialImport>> = []
 		const stagedDependencyPins = new Map<
 			string,
 			{ sourceId: string; publishedCommit: string; transitive?: true }
@@ -427,6 +432,7 @@ export async function stageRenamedTransferRelease(input: {
 							packageName?: string
 							transitive?: true
 						}> = []
+						const graphs: Array<Array<StagedCredentialImport>> = []
 						const result = await runPackageCheckArtifactBuild({
 							runner,
 							stagingKey,
@@ -441,13 +447,17 @@ export async function stageRenamedTransferRelease(input: {
 							...(input.checkpoint
 								? { targets: waveTargets, retryStagedWrites: true }
 								: {}),
-							onStagedBundle: (target, { key, sha256, dependencyPins }) => {
+							onStagedBundle: (
+								target,
+								{ key, sha256, dependencyPins, credentialImportGraphs },
+							) => {
 								completed.push({ target, key, sha256 })
 								if (!input.checkpoint) return
 								pins.push(...dependencyPins)
+								graphs.push(...(credentialImportGraphs ?? []))
 							},
 						})
-						return { result, completed, pins }
+						return { result, completed, pins, graphs }
 					},
 				)
 				if (!wave.result.ok) return renamedBuildFailure(wave.result.message)
@@ -480,6 +490,7 @@ export async function stageRenamedTransferRelease(input: {
 						})
 				}
 				bundles.push(...wave.completed)
+				credentialImportGraphs.push(...(wave.graphs ?? []))
 			}
 		} catch (error) {
 			input.signal?.throwIfAborted()
@@ -501,13 +512,19 @@ export async function stageRenamedTransferRelease(input: {
 						source: { ...source, user_id: input.to.id },
 						files: rewritten.files,
 						stagedDependencyPins,
+						credentialImportGraphs,
 					}).catch((error: unknown) => {
-						const reason =
-							error instanceof UnresolvedStagedCredentialDependencyError
-								? error.message
-								: 'The pinned staged credential needs could not be verified.'
+						if (
+							!(
+								error instanceof StagedCredentialVerificationError ||
+								error instanceof PublishedCredentialNeedsMissingError ||
+								error instanceof PublishedSourceUnavailableError ||
+								error instanceof SyntaxError
+							)
+						)
+							throw error
 						throw new TransferCheckpointRefused(
-							`Transfer refused: ${reason} No fingerprint was issued.`,
+							`Transfer refused: ${error instanceof SyntaxError ? 'The pinned staged credential snapshot is invalid. Republish the dependency and try again.' : error.message} No fingerprint was issued.`,
 						)
 					})
 				: undefined
