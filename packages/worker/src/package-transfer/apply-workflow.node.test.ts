@@ -41,6 +41,7 @@ test('dry-run workflow rechecks ownership for every new checkpoint and does not 
 	const entry = new OrgTransferApplyWorkflow({} as ExecutionContext, env)
 	const event = {
 		instanceId: 'job',
+		workflowName: 'org-transfer',
 		timestamp: new Date(),
 		payload: {
 			dryRun: true,
