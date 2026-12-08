@@ -466,6 +466,58 @@ test('team fan-out delivers a private package only to current members with read 
 	expect(received).toHaveLength(2)
 })
 
+test('team fan-out skips subscriptions removed during authorization', async () => {
+	const { sqlite, env } = createEnv()
+	const orgId = ownerIdFromStored('team-events')
+	const packageId = 'team-source'
+	seedTeam(sqlite, orgId, [stableUserId], packageId)
+	grantTeamPackageRead(sqlite, orgId, packageId, stableUserId)
+	const [removed, kept] = await Promise.all([
+		subscribe(env, {
+			callbackUrl: 'https://hooks.example.com/ok',
+			oauthClientId: 'removed',
+			teamOrgId: orgId,
+		}),
+		subscribe(env, {
+			callbackUrl: 'https://hooks.example.com/ok',
+			oauthClientId: 'kept',
+			teamOrgId: orgId,
+		}),
+	])
+	const db = env.APP_DB
+	const racingDb = {
+		...db,
+		batch: db.batch.bind(db),
+		prepare(query: string) {
+			if (query.includes('FROM feature_flag_user_overrides')) {
+				sqlite
+					.prepare('DELETE FROM mcp_event_subscriptions WHERE id = ?')
+					.run(removed)
+			}
+			return db.prepare(query)
+		},
+	} as D1Database
+	await expect(
+		fanOutPackageEventToMcpSubscriptions({
+			env: { ...env, APP_DB: racingDb },
+			baseUrl,
+			now,
+			message: message({
+				userId: orgId,
+				source: { packageId, kodyId: 'events' },
+			}),
+		}),
+	).resolves.toEqual({
+		status: 'fanned_out',
+		delivered: 1,
+		failed: 0,
+		denied: 1,
+	})
+	expect(received.map((item) => item.headers['x-mcp-subscription-id'])).toEqual(
+		[kept],
+	)
+})
+
 test('team fan-out pages by subscription id and warns at the per-event candidate limit', async () => {
 	consoleWarn.mockImplementation(() => {})
 	const { sqlite, env } = createEnv()

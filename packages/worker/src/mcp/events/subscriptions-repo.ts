@@ -491,41 +491,64 @@ function toDeliverableSubscription(
 	}
 }
 
-/** Indexed candidates with current membership, not a roster-wide scan. */
-export async function listTeamMcpEventSubscriptionPage(input: {
+const liveTeamSubscriptionsSql = `SELECT ${columnNames.map((column) => `s.${column}`).join(', ')},
+	   0 AS oauth_client_revoked, u.id AS feature_flag_user_id,
+	   u.stable_user_id AS person_id,
+	   o.slug AS org_slug, m.role
+	 FROM mcp_event_subscriptions s
+	 JOIN orgs o ON o.id = s.team_org_id${andActiveOrgSql('o')}
+	 JOIN org_memberships m ON m.org_id = s.team_org_id
+	   AND m.user_id = s.user_id${andLiveDeletedAtSql('m')}
+	 JOIN users u ON u.stable_user_id = s.user_id
+	   AND u.suspended_at IS NULL AND u.deleting_at IS NULL${andLiveDeletedAtSql('u')}
+	 LEFT JOIN user_mcp_oauth_clients c ON c.client_id = s.oauth_client_id
+	 WHERE s.team_org_id = ? AND s.event_name = ?
+	   AND o.deleting_at IS NULL AND c.revoked_at IS NULL
+	   AND s.active = 1 AND s.verified_at IS NOT NULL
+	   AND (s.refresh_before IS NULL OR s.refresh_before > ?)${andLiveDeletedAtSql('s')}`
+
+type TeamMcpEventSubscriptionScope = {
 	db: D1Database
 	orgId: OwnerId
 	eventName: string
 	now: Date
-	afterId: string
-	limit: number
-}): Promise<Array<TeamMcpEventSubscription>> {
+}
+
+/** Indexed candidates with current membership, not a roster-wide scan. */
+export async function listTeamMcpEventSubscriptionPage(
+	input: TeamMcpEventSubscriptionScope & {
+		afterId: string
+		limit: number
+	},
+) {
+	return readTeamMcpEventSubscriptions(
+		input,
+		'AND s.id > ? ORDER BY s.id LIMIT ?',
+		[input.afterId, input.limit],
+	)
+}
+
+export async function listLiveTeamMcpEventSubscriptions(
+	input: TeamMcpEventSubscriptionScope & {
+		ids: Array<string>
+	},
+) {
+	if (input.ids.length === 0) return []
+	return readTeamMcpEventSubscriptions(
+		input,
+		`AND s.id IN (${input.ids.map(() => '?').join(', ')})`,
+		input.ids,
+	)
+}
+
+async function readTeamMcpEventSubscriptions(
+	input: TeamMcpEventSubscriptionScope,
+	selection: string,
+	params: Array<string | number>,
+): Promise<Array<TeamMcpEventSubscription>> {
 	const result = await input.db
-		.prepare(
-			`SELECT ${columnNames.map((column) => `s.${column}`).join(', ')},
-			   0 AS oauth_client_revoked, u.id AS feature_flag_user_id,
-			   u.stable_user_id AS person_id,
-			   o.slug AS org_slug, m.role
-			 FROM mcp_event_subscriptions s
-			 JOIN orgs o ON o.id = s.team_org_id${andActiveOrgSql('o')}
-			 JOIN org_memberships m ON m.org_id = s.team_org_id
-			   AND m.user_id = s.user_id${andLiveDeletedAtSql('m')}
-			 JOIN users u ON u.stable_user_id = s.user_id
-			   AND u.suspended_at IS NULL AND u.deleting_at IS NULL${andLiveDeletedAtSql('u')}
-			 LEFT JOIN user_mcp_oauth_clients c ON c.client_id = s.oauth_client_id
-			 WHERE s.team_org_id = ? AND s.event_name = ? AND s.id > ?
-			   AND o.deleting_at IS NULL AND c.revoked_at IS NULL
-			   AND s.active = 1 AND s.verified_at IS NOT NULL
-			   AND (s.refresh_before IS NULL OR s.refresh_before > ?)${andLiveDeletedAtSql('s')}
-			 ORDER BY s.id LIMIT ?`,
-		)
-		.bind(
-			input.orgId,
-			input.eventName,
-			input.afterId,
-			input.now.toISOString(),
-			input.limit,
-		)
+		.prepare(`${liveTeamSubscriptionsSql} ${selection}`)
+		.bind(input.orgId, input.eventName, input.now.toISOString(), ...params)
 		.all<
 			McpEventSubscriptionRow & {
 				oauth_client_revoked: number

@@ -32,6 +32,7 @@ import {
 	decryptMcpEventSubscriptionSigningSecrets,
 	listDeliverableMcpEventSubscriptions,
 	listLiveMcpEventSubscriptionIds,
+	listLiveTeamMcpEventSubscriptions,
 	listTeamMcpEventSubscriptionPage,
 	recordMcpEventDeliveryOutcome,
 	type DeliverableMcpEventSubscription,
@@ -176,7 +177,7 @@ async function* teamDeliveryChunks(input: {
 				return await allowed
 			}),
 		)
-		const chunk = candidates.filter((candidate, i) => {
+		const allowed = candidates.filter((candidate, i) => {
 			const decision = decisions[i]
 			if (decision?.status === 'fulfilled' && decision.value) return true
 			if (decision?.status === 'rejected') {
@@ -189,7 +190,33 @@ async function* teamDeliveryChunks(input: {
 			result.denied += 1
 			return false
 		})
-		if (chunk.length > 0) yield chunk
+		if (allowed.length > 0) {
+			const ids = allowed.map((subscription) => subscription.id)
+			try {
+				const live = await listLiveTeamMcpEventSubscriptions({
+					db,
+					orgId,
+					eventName: message.topic,
+					now: input.now ?? new Date(),
+					ids,
+				})
+				const roles = new Map(
+					allowed.map((subscription) => [subscription.id, subscription.role]),
+				)
+				const chunk = live.filter(
+					(subscription) => roles.get(subscription.id) === subscription.role,
+				)
+				result.denied += allowed.length - chunk.length
+				if (chunk.length > 0) yield chunk
+			} catch (error) {
+				result.failed += allowed.length
+				console.warn('mcp-event-delivery-failed', {
+					subscriptionIds: ids,
+					topic: message.topic,
+					error,
+				})
+			}
+		}
 		if (page.length <= limit) return
 		afterId = candidates.at(-1)!.id
 		remaining -= candidates.length
