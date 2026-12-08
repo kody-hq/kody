@@ -83,8 +83,9 @@ grant, with its past `expires_at`, until you rewrite or revoke it.
 | `email:read`       | Every inbox and message, including sign-in codes they get                                   |
 
 These are read only. Running, editing, triaging runs, sharing, and using a
-credential still need their own grant. Secret values and memories are never
-grantable org-wide.
+credential still need their own grant. Without `job:read`, `job:execute` still
+lets you `runGet` a manual run you started (the `run_id` from `jobRunNow`).
+Secret values and memories are never grantable org-wide.
 
 ## Org-wide manage for packages and apps
 

@@ -437,6 +437,73 @@ test('run history needs org-wide job:read unless scoped to a granted job', async
 	).rejects.toBeInstanceOf(AuthorizationError)
 })
 
+test('a job:execute-only token can read the manual run it started, nothing else', async () => {
+	const { ownerId, owner } = await setup()
+	const request = owner.callerContext.request!
+	const executeOnly = {
+		...owner,
+		callerContext: {
+			...owner.callerContext,
+			request: {
+				...request,
+				credential: {
+					...request.credential,
+					scopes: ['job:execute' as const],
+				},
+			},
+		},
+	}
+	const run = (overrides: Record<string, unknown>) => ({
+		run: {
+			id: 'run-1',
+			jobId: otherJobId,
+			idempotencyKey: null,
+			startedBy: {
+				userId: ownerId,
+				username: null,
+				client: 'mcp',
+				label: null,
+			},
+			metadata: { trigger: 'manual' },
+			...overrides,
+		},
+		logs: [],
+	})
+	const errorOf = (call: Promise<unknown>) =>
+		call.then(
+			() => null,
+			(caught: unknown) => caught,
+		)
+
+	mocks.getRunRecord.mockResolvedValue(run({}))
+	// Past authorization, this fails only on the mocked run row shape.
+	expect(
+		await errorOf(runGetCapability.handler({ run_id: 'run-1' }, executeOnly)),
+	).not.toBeInstanceOf(AuthorizationError)
+
+	for (const denied of [
+		run({ metadata: { trigger: 'scheduled' } }),
+		run({
+			startedBy: {
+				userId: 'someone-else',
+				username: null,
+				client: 'mcp',
+				label: null,
+			},
+		}),
+		run({ startedBy: null }),
+		run({ jobId: null }),
+	]) {
+		mocks.getRunRecord.mockResolvedValue(denied)
+		await expect(
+			runGetCapability.handler({ run_id: 'run-1' }, executeOnly),
+		).rejects.toBeInstanceOf(AuthorizationError)
+	}
+	await expect(
+		runListCapability.handler({}, executeOnly),
+	).rejects.toBeInstanceOf(AuthorizationError)
+})
+
 test('an org grant with job:read lets a Member read run history org-wide, never write', async () => {
 	const { db, ownerId, contextFor } = await setup()
 	const memberId = testStableUserIdFromEmail('member@example.com')

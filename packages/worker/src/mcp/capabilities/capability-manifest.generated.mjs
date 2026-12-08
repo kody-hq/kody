@@ -78359,7 +78359,7 @@ export const capabilityManifest = {
 				{
 					"name": "runGet",
 					"domain": "runs",
-					"description": "Load one retained run with its captured log lines, error details, soft triage fields (error_triage / note / who / when), and (when available) the handler return value as `result` (a bounded snapshot, also at metadata.result) — useful for webhook deliveries, package exports, execute runs, and workflow runs. Works for ignored/resolved runs too. Records are retained about 30 days, capped per user, and pruned failure-last. Runs that started on an execution context stay findable from execution context history for 30 days (outcome, failure reason, error summary, no logs) after the full record is pruned.",
+					"description": "Load one retained run with its captured log lines, error details, soft triage fields (error_triage / note / who / when), and (when available) the handler return value as `result` (a bounded snapshot, also at metadata.result) — useful for webhook deliveries, package exports, execute runs, and workflow runs. Works for ignored/resolved runs too. A caller with job:execute but not job:read can load the manual runs they started (the run_id jobRunNow returns). Records are retained about 30 days, capped per user, and pruned failure-last. Runs that started on an execution context stay findable from execution context history for 30 days (outcome, failure reason, error summary, no logs) after the full record is pruned.",
 					"keywords": [
 						"run",
 						"logs",
@@ -78377,7 +78377,10 @@ export const capabilityManifest = {
 					"readOnly": true,
 					"idempotent": true,
 					"destructive": false,
-					"orgPermission": "job:read",
+					"orgPermission": [
+						"job:read",
+						"job:execute"
+					],
 					"contextRuns": "allow",
 					"requiresLivePerson": "never",
 					"source": "builtin",
