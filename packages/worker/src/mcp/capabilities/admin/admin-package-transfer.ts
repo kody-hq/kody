@@ -24,6 +24,8 @@ const redirectSchema = z.object({
 	package_id: z.string(),
 })
 
+const enablementTransferModeSchema = z.enum(['move', 'leave'])
+
 const subscriptionRepointSchema = z.object({
 	packageId: z.string().min(1).max(128),
 	fromTopic: z.string().min(1).max(512),
@@ -135,6 +137,26 @@ export const packageTransferTimingsSchema = z
 export const packageTransferDetailsSchema = z.object({
 	transfer: z.literal('packages'),
 	package_ids: z.array(z.string()),
+	enablements_mode: enablementTransferModeSchema,
+	enablements: z.array(
+		z.object({
+			package: z.string(),
+			trigger_kind: z.string(),
+			trigger_name: z.string(),
+			state: z.string(),
+			enabler: z.string(),
+			enabler_is_target_member: z.boolean(),
+			disposition: z.enum(['move', 'stay']),
+			reverify_after_apply: z
+				.object({
+					mapped_credential_needs: z.array(z.string()),
+					credentials: z.string(),
+					approvals: z.string(),
+					event_routing: z.string(),
+				})
+				.optional(),
+		}),
+	),
 	redirects_added: z.array(redirectSchema),
 	redirects_restored: z.array(redirectSchema),
 	redirects_ended: z.array(redirectSchema),
@@ -202,7 +224,7 @@ export const adminPackageTransferCapability = defineDomainCapability(
 		name: 'adminPackageTransfer',
 		contextRuns: 'deny',
 		description:
-			'Admin-only: move selected packages (by package id) from one org to another; the acting admin must own both orgs. Package ids stay the same; each package becomes @<target>/<kody_id>. Moves code, git history, published versions, package storage (copied under a short StorageRunner freeze; callers retry), package jobs, webhooks (URLs and signing secrets keep working; the sealed verification secret is resealed in place), subscriptions, the community listing (same id, ratings, forks) and follows. Credentials (unless moved with adminCredentialTransfer), package secrets, repos, integrations, OAuth apps, MCP servers, team and member access do not move: dry-run lists each with a set or connect link in the target. Old @<source>/<name> URLs (webhooks, git, package and listing pages, app hosts) keep serving and old kody: imports keep resolving for callers in the target org with a deprecation warning, until a package with that name is created in or moved into the source org (that ends the redirect, like GitHub). Moving a package back restores its old name. dry-run lists the credentials each package uses, directly or through imported packages (unknown when unreadable), and returns the plan, coded clashes, blockers (old-org importers, broken event edges, missing webhook signing secrets) and warnings, the redirects it adds, restores and ends, and a plan fingerprint. apply refuses on any clash or blocker or a fingerprint drift, holds both orgs\u2019 write leases, writes an R2 backup, switches ownership in one D1 batch with the redirect rows and a package_transfers record, and writes org audit events on both orgs. Audited.',
+			'Admin-only: move selected packages (by package id) from one org to another; the acting admin must own both orgs. Package ids stay the same; each package becomes @<target>/<kody_id>. Moves code, git history, published versions, package storage (copied under a short StorageRunner freeze; callers retry), package jobs, webhooks (URLs and signing secrets keep working; the sealed verification secret is resealed in place), the community listing (same id, ratings, forks) and follows. Enablements (including subscriptions) move with their states by default, like adminOrgResourceTransfer. Set enablements: "leave" to retain off non-webhook enablements in the source; apply refuses if any selected package has a webhook enablement in any state or another enablement that is on or paused. Webhook enablements must move with their endpoints. The dry run lists each enablement, its enabler and target membership, whether it moves or stays, and what to re-verify in the target after apply. Credentials (unless moved with adminCredentialTransfer), package secrets, repos, integrations, OAuth apps, MCP servers, team and member access do not move: dry-run lists each with a set or connect link in the target. Old @<source>/<name> URLs (webhooks, git, package and listing pages, app hosts) keep serving and old kody: imports keep resolving for callers in the target org with a deprecation warning, until a package with that name is created in or moved into the source org (that ends the redirect, like GitHub). Moving a package back restores its old name. dry-run lists the credentials each package uses, directly or through imported packages (unknown when unreadable), and returns the plan, coded clashes, blockers (old-org importers, broken event edges, missing webhook signing secrets) and warnings, the redirects it adds, restores and ends, and a plan fingerprint. apply refuses on any clash or blocker or a fingerprint drift, holds both orgs\u2019 write leases, writes an R2 backup, switches ownership in one D1 batch with the redirect rows and a package_transfers record, and writes org audit events on both orgs. Audited.',
 		keywords: [
 			'admin',
 			'package',
@@ -226,6 +248,11 @@ export const adminPackageTransferCapability = defineDomainCapability(
 					'dry-run stages package releases without moving resources; apply starts the transfer workflow.',
 				),
 			subscriptionRepoints: subscriptionRepointsInput,
+			enablements: enablementTransferModeSchema
+				.optional()
+				.describe(
+					'Defaults to move, preserving enablement states. leave keeps off non-webhook rows in the source and refuses apply if any selected enablement is a webhook, on, or paused. Use the same option for dry-run and apply.',
+				),
 			expectedFingerprint: z
 				.string()
 				.min(1)
@@ -300,6 +327,7 @@ export const adminPackageTransferCapability = defineDomainCapability(
 						toOrgId: args.toOrgId,
 						packageIds,
 						subscriptionRepoints: args.subscriptionRepoints,
+						enablements: args.enablements,
 						mode: 'dry-run',
 						skipScans: apply,
 						expectedFingerprint: args.expectedFingerprint,
@@ -320,6 +348,7 @@ export const adminPackageTransferCapability = defineDomainCapability(
 								toOrgId: args.toOrgId,
 								packageIds,
 								subscriptionRepoints: args.subscriptionRepoints,
+								enablements: args.enablements,
 								credentialIds: [],
 								expectedFingerprint: args.expectedFingerprint!,
 							},

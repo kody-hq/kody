@@ -1112,6 +1112,12 @@ async function reenableApprovedEnablement(input: {
 		id: candidate.enablement.id,
 	})
 	if (!reenabled) throw new Error('Unable to read the re-enabled enablement.')
+	if (reenabled.state === 'off') {
+		return {
+			refusal:
+				'The package or enablement changed while it was being turned back on.',
+		}
+	}
 	return { enablement: reenabled }
 }
 

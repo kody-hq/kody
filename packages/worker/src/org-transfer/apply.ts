@@ -13,6 +13,7 @@ import { buildOrgTransferBackup, orgTransferBackupKey } from './backup.ts'
 import { buildOrgTransferStatements } from './batch.ts'
 import type { OrgTransferFinding } from './findings.ts'
 import {
+	type EnablementTransferMode,
 	type OrgTransferLogoCopy,
 	type OrgTransferPlan,
 	planOrgTransfer,
@@ -153,6 +154,7 @@ export type OrgTransferScope = {
 		actorUserId: string
 	}): Promise<OrgTransferSnapshot>
 	narrow(snapshot: OrgTransferSnapshot): OrgTransferSnapshot
+	enablementMode?: EnablementTransferMode
 	/** Extra findings plus details folded into the fingerprinted summary. */
 	review(input: {
 		plan: OrgTransferPlan
@@ -312,7 +314,10 @@ async function planWithFingerprint(input: {
 	input.planningSignal?.throwIfAborted()
 	const plan = await addStorageClashes(
 		input.effects,
-		planOrgTransfer(input.scope ? input.scope.narrow(snapshot) : snapshot),
+		planOrgTransfer(
+			input.scope ? input.scope.narrow(snapshot) : snapshot,
+			input.scope?.enablementMode,
+		),
 	)
 	input.planningSignal?.throwIfAborted()
 	let details: Record<string, unknown> = {}

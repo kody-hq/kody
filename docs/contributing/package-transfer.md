@@ -12,6 +12,7 @@ await kody.adminPackageTransfer({
 	toOrgId: 'org_target',
 	packageIds: ['package-id-1', 'package-id-2'],
 	mode: 'dry-run', // then 'apply'
+	enablements: 'move', // default; use the same value on apply
 	// On apply: the fingerprint of the dry-run you reviewed.
 	expectedFingerprint: undefined,
 })
@@ -27,9 +28,8 @@ treating the transfer as complete.
 The package id stays the same. The package becomes `@<target>/<kody_id>`.
 
 Moves with the package: code and git history, published versions and artifacts,
-package storage, package jobs, webhooks, subscriptions and other enablements,
-the community listing (same id, ratings, forks), follows, and grants on the
-package, its app, and its jobs.
+package storage, package jobs, webhooks, the community listing (same id,
+ratings, forks), follows, and grants on the package, its app, and its jobs.
 
 Stays in the source org, listed in the dry run with a set or connect link in the
 target:
@@ -41,6 +41,29 @@ target:
 
 Webhook URLs and signing keep working: each endpoint's sealed URL and
 verification secrets are resealed in place for the target owner.
+
+### Enablements
+
+`enablements: 'move'` is the default. Like `adminOrgResourceTransfer`, it moves
+the selected packages' cron, subscription, and webhook enablements, preserving
+their `on`, `paused`, or `off` state. Set `enablements: 'leave'` to keep off
+cron and subscription enablements in the source org without creating any
+cross-org pins. Apply refuses if any would stay on or paused, or if any webhook
+enablement would stay, even if it is off. Webhook enablements must move with
+their endpoints to preserve disabled ingress behavior. Turn off live cron or
+subscription enablements or choose `'move'` and review a new dry run. The option
+is part of the fingerprint; use the same choice on apply.
+
+In the dry run, `scope.enablements_mode` shows the resolved option, and
+`scope.enablements` lists each package, trigger kind and name, state, enabler,
+whether the enabler is a target member, and a `move` or `stay` disposition. The
+top-level `enablements` list still shows only the rows that will move. After
+apply, follow each moved enablement's `reverify_after_apply` checklist in the
+target org: check the enabler's credential access and resolution, relevant
+approvals, and the trigger's schedule, webhook ingress, or event routing. The
+checklist names needs with stored mappings for that enablement. Use
+`scope.credential_use` for the broader source credential inventory; confirm the
+actual credential picks in the target.
 
 ## Old names
 
@@ -69,6 +92,13 @@ source org. Like a GitHub repo transfer:
 - `event_edge_broken`: a subscriber and its emitter would end up in different
   orgs, or a platform-topic subscriber would leave a first-party org for one
   that is not. Move emitters with their subscribers.
+- `enabler_not_target_member`: add the named enabler to the target org or turn
+  off the listed trigger before applying.
+- `enablements_left_live_in_source`: `enablements: 'leave'` would leave an on or
+  paused cron or subscription enablement in the source. Turn it off or move it.
+- `webhook_enablement_left_in_source`: the webhook endpoint moves with the
+  package, so its enablement must move too, even if it is off. Use
+  `enablements: 'move'`.
 - `webhook_signing_secret_missing`: a webhook verifies with a secret that has no
   sealed snapshot and is not set in the target.
 - `package_not_in_source`: an id is not a live package of the source org.
